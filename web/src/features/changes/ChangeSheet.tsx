@@ -2016,7 +2016,8 @@ function PlanBody({
                 <FailureNotice
                   message={
                     failed?.reason === "dns_move_refused"
-                      ? (moveRefusal(failed.detail) ?? t`Check delegation in Traffic path before trying again.`)
+                      ? (moveRefusal(failed.dnsMoveProblem || failed.detail) ??
+                        t`Check delegation in Traffic path before trying again.`)
                       : change.error || t`A step failed, so the change stopped there.`
                   }
                   detail={failed?.reason === "dns_move_refused" ? undefined : failed?.detail}

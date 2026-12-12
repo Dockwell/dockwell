@@ -461,6 +461,8 @@ func (a *API) handleZone(w http.ResponseWriter, r *http.Request, tok Token, aske
 			a.handleAddRecords(w, r, z, asked, rrName, rrType)
 		case "remove_records":
 			a.handleRemoveRecords(w, r, z, asked, rrName, rrType)
+		case "update_records":
+			a.handleUpdateRecords(w, r, z, asked, rrName, rrType)
 		case "change_ttl":
 			a.handleChangeTTL(w, r, z, asked, rrName, rrType)
 		default:
@@ -579,6 +581,24 @@ func (a *API) handleRemoveRecords(w http.ResponseWriter, r *http.Request, z *Zon
 		delete(a.rrsets[z.ID], key)
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"action": a.newAction(asked)})
+}
+
+func (a *API) handleUpdateRecords(w http.ResponseWriter, r *http.Request, z *Zone, asked, rrName, rrType string) {
+	var body struct{ Records []Record }
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Records) != 1 {
+		writeErr(w, http.StatusUnprocessableEntity, "invalid_input", "expected one record")
+		return
+	}
+	if rr := a.rrsets[z.ID][rrName+"/"+rrType]; rr != nil {
+		for i := range rr.Records {
+			if rr.Records[i].Value == body.Records[0].Value {
+				rr.Records[i].Comment = body.Records[0].Comment
+				writeJSON(w, http.StatusCreated, map[string]any{"action": a.newAction(asked)})
+				return
+			}
+		}
+	}
+	writeErr(w, http.StatusNotFound, "not_found", "record not found")
 }
 
 func (a *API) handleChangeTTL(w http.ResponseWriter, r *http.Request, z *Zone, asked, rrName, rrType string) {

@@ -57,6 +57,9 @@ type CloudflareRecord struct {
 	Comment, RouteID, ChangeID                                    string
 	// TakenOnAt is when a record made by hand was taken on; nil for one written.
 	TakenOnAt *time.Time
+	// MoveImportedAt and MoveImportTTL keep a move import’s provenance and original TTL.
+	MoveImportedAt *time.Time
+	MoveImportTTL  int
 	// Replaced is the record a write replaced, whole, as JSON, for undo to write
 	// back; empty when it replaced none.
 	Replaced  string
@@ -69,17 +72,18 @@ type CloudflareRecord struct {
 	ServerID string
 }
 
-const cloudflareRecordColumns = `id, provider, provider_kind, zone_id, zone, name, type, content, proxied, ttl, comment, route_id, change_id, taken_on_at, replaced, state, checked_at, created_at, fleet, server_id`
+const cloudflareRecordColumns = `id, provider, provider_kind, zone_id, zone, name, type, content, proxied, ttl, comment, route_id, change_id, taken_on_at, replaced, state, checked_at, created_at, fleet, server_id, move_imported_at, move_import_ttl`
 
 func scanCloudflareRecord(row interface{ Scan(...any) error }) (CloudflareRecord, error) {
 	var r CloudflareRecord
 	var proxied, fleet int
-	var taken, checked sql.NullInt64
+	var taken, checked, imported sql.NullInt64
 	var created int64
-	if err := row.Scan(&r.ID, &r.Provider, &r.ProviderKind, &r.ZoneID, &r.Zone, &r.Name, &r.Type, &r.Content, &proxied, &r.TTL, &r.Comment, &r.RouteID, &r.ChangeID, &taken, &r.Replaced, &r.State, &checked, &created, &fleet, &r.ServerID); err != nil {
+	if err := row.Scan(&r.ID, &r.Provider, &r.ProviderKind, &r.ZoneID, &r.Zone, &r.Name, &r.Type, &r.Content, &proxied, &r.TTL, &r.Comment, &r.RouteID, &r.ChangeID, &taken, &r.Replaced, &r.State, &checked, &created, &fleet, &r.ServerID, &imported, &r.MoveImportTTL); err != nil {
 		return CloudflareRecord{}, err
 	}
 	r.Proxied, r.TakenOnAt, r.CheckedAt, r.CreatedAt, r.Fleet = proxied != 0, timePtr(taken), timePtr(checked), fromMillis(created), fleet != 0
+	r.MoveImportedAt = timePtr(imported)
 	return r, nil
 }
 
@@ -89,13 +93,15 @@ func (t *Tx) PutCloudflareRecord(ctx context.Context, r CloudflareRecord) error 
 	if r.State == "" {
 		r.State = CloudflarePublished
 	}
-	_, err := t.exec(ctx, `INSERT INTO cloudflare_records (`+cloudflareRecordColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := t.exec(ctx, `INSERT INTO cloudflare_records (`+cloudflareRecordColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET provider = excluded.provider, provider_kind = excluded.provider_kind, zone_id = excluded.zone_id, zone = excluded.zone, name = excluded.name,
 		type = excluded.type, content = excluded.content, proxied = excluded.proxied, ttl = excluded.ttl, comment = excluded.comment,
 		route_id = excluded.route_id, change_id = excluded.change_id, taken_on_at = excluded.taken_on_at, replaced = excluded.replaced,
-		state = excluded.state, checked_at = excluded.checked_at, fleet = excluded.fleet, server_id = excluded.server_id`,
+		state = excluded.state, checked_at = excluded.checked_at, fleet = excluded.fleet, server_id = excluded.server_id,
+		move_imported_at = COALESCE(cloudflare_records.move_imported_at, excluded.move_imported_at),
+		move_import_ttl = CASE WHEN cloudflare_records.move_imported_at IS NULL THEN excluded.move_import_ttl ELSE cloudflare_records.move_import_ttl END`,
 		r.ID, r.Provider, r.ProviderKind, r.ZoneID, r.Zone, strings.ToLower(r.Name), r.Type, r.Content, boolInt(r.Proxied), r.TTL, r.Comment, r.RouteID, r.ChangeID,
-		nullMillis(r.TakenOnAt), r.Replaced, r.State, nullMillis(r.CheckedAt), millis(r.CreatedAt), boolInt(r.Fleet), r.ServerID)
+		nullMillis(r.TakenOnAt), r.Replaced, r.State, nullMillis(r.CheckedAt), millis(r.CreatedAt), boolInt(r.Fleet), r.ServerID, nullMillis(r.MoveImportedAt), r.MoveImportTTL)
 	if t.unique(err) {
 		return fmt.Errorf("a %s record at %s is kept already under another ID, so this one can't be kept beside it, and the change stops here. Plan it again, and if it stops the same way, report it: %w", r.Type, r.Name, ErrConflict)
 	}

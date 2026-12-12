@@ -105,33 +105,20 @@ func (p *Publisher) apply(ctx context.Context, changeID string, route revision.P
 		case letGoRule:
 			return p.letGoOfRecord(ctx, s)
 		case moveFinishRelease:
-			if err := p.verifyMoveBeforeFinish(ctx, route, true); err != nil {
-				return "", err
-			}
 			if route.After.GetPublish().GetReleasePrevious() {
 				return p.releaseMoveRecord(ctx, s)
 			}
 			return p.letGoOfRecord(ctx, s)
-		case moveFinishDelete:
-			if err := p.verifyMoveBeforeFinish(ctx, route, false); err != nil {
-				return "", err
-			}
-			return p.deleteRecord(ctx, changeID, route.ID, s)
 		case moveCancelRelease:
-			if err := p.verifyMoveBeforeCancel(ctx, route, nil); err != nil {
-				return "", err
-			}
 			if route.After.GetPublish().GetReleaseMove() {
 				return p.releaseMoveRecord(ctx, s)
+			}
+			if err := p.restoreImportTTL(ctx, s); err != nil {
+				return "", err
 			}
 			return p.letGoOfRecord(ctx, s)
 		case moveDetachBackup, moveReleaseRecord:
 			return p.releaseMoveRecord(ctx, s)
-		case moveCancelDelete:
-			if err := p.verifyMoveBeforeCancel(ctx, route, nil); err != nil {
-				return "", err
-			}
-			return p.deleteRecord(ctx, changeID, route.ID, s)
 		case moveRemoveConflict:
 			return p.removeConflictRecord(ctx, changeID, route, s)
 		default:
@@ -141,8 +128,7 @@ func (p *Publisher) apply(ctx context.Context, changeID string, route revision.P
 		return p.replaceRecord(ctx, changeID, route, s)
 	case resource.ProviderTakeOnRecord:
 		if s.Mode == moveRetain {
-			// Ownership is promoted only after Finish commits successfully.
-			return "", letGo{s.Routing}
+			return p.markRetainedRecord(ctx, route.ID, s)
 		}
 		if s.HandOverTo != "" {
 			return p.handOverRecord(ctx, changeID, route, s)
@@ -152,6 +138,15 @@ func (p *Publisher) apply(ctx context.Context, changeID string, route revision.P
 		return p.addRule(ctx, changeID, route.ID, route.Server, s)
 	case resource.ProviderRemoveRule:
 		return p.removeRule(ctx, changeID, route.ID, s, route.Before.GetDomain())
+	case resource.ProviderDisableDNSSEC:
+		t, err := p.dnssecChangeTarget(ctx, route.After.GetDomain(), s.Provider)
+		if err != nil {
+			return "", err
+		}
+		if t.zone.ID != s.ZoneID {
+			return "", errors.New("the DNS zone changed. Plan turning off DNSSEC again")
+		}
+		return "", t.dns.(*dnsproviders.Cloudflare).DisableDNSSEC(ctx, t.zone)
 	case resource.ProviderSetZoneMode:
 		return p.setZoneMode(ctx, changeID, s)
 	case resource.ProviderKeepRule:
@@ -263,7 +258,12 @@ func (p *Publisher) createRecordWithID(ctx context.Context, changeID string, rou
 	// or one made since: the record kept isn't put back over it, nor beside it, and
 	// its copy stays kept (the re-check's H1b).
 	theirs := letGo{want.Name + " was changed in " + t.displayName + ", so the record it had before Dockwell wasn't put back. Dockwell keeps a copy of it"}
-	if restore && got.ID == "" && slices.ContainsFunc(there, func(x dnsproviders.Record) bool { return addressLike(x.Type) }) {
+	if restore && got.ID == "" && slices.ContainsFunc(there, func(x dnsproviders.Record) bool {
+		return addressLike(x.Type) && !slices.ContainsFunc(s.RestorePeers, func(peer resource.ProviderRecord) bool {
+			return x.Type == peer.Type && sameCanonicalValue(peer.Type, x.Content, peer.Content) &&
+				x.Proxied == peer.Proxied && x.Comment == peer.Comment
+		})
+	}) {
 		// The copy stays kept, and Activity says so: the provider's info lists it, with
 		// Put back for when its name is free (ADR 0104).
 		p.note(ctx, ActionKept, route.ID, told{Provider: s.Provider, ProviderKind: t.providerKind, Target: s.Target, Name: want.Name, Action: int(s.Action), ChangeID: changeID})
@@ -365,28 +365,6 @@ func (p *Publisher) createRecordWithID(ctx context.Context, changeID string, rou
 	return got.ID, nil
 }
 
-func (p *Publisher) verifyMoveBeforeFinish(ctx context.Context, route revision.PublishRoute, releaseWithoutDelete bool) error {
-	beforePub := route.Before.GetPublish()
-	afterPub := route.After.GetPublish()
-	if beforePub == nil || beforePub.GetMove() == nil || afterPub == nil {
-		return nil
-	}
-	domain := strings.ToLower(strings.TrimSpace(route.After.GetDomain()))
-	var written []store.CloudflareRecord
-	if err := p.DB.View(ctx, func(tx *store.Tx) error {
-		var err error
-		written, err = tx.CloudflareRecordsOf(ctx, route.ID)
-		return err
-	}); err != nil {
-		return err
-	}
-	servers := slices.Clone(route.Servers)
-	if len(servers) == 0 && route.Server != "" {
-		servers = []string{route.Server}
-	}
-	return p.verifyMoveReady(ctx, domain, servers, beforePub.GetProvider(), afterPub.GetProvider(), afterPub.GetWay(), written, nil, releaseWithoutDelete)
-}
-
 // removeConflictRecord removes an extra admin-consented pre-existing record at
 // a live move's destination after saving a pending backup so Cancel or undo can
 // restore it (D4).
@@ -441,15 +419,17 @@ func (p *Publisher) deleteRecord(ctx context.Context, changeID, routeID string, 
 		})
 	}
 	// A fleet route's record held back or taken out isn't at the DNS provider (ADR 0120).
-	var held bool
+	var row store.CloudflareRecord
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
-		row, err := tx.CloudflareRecordByID(ctx, s.Record.ID)
-		held = err == nil && row.State == store.CloudflareWithdrawn
-		return nil
-	}); err != nil {
+		var err error
+		row, err = tx.CloudflareRecordByID(ctx, s.Record.ID)
+		return err
+	}); errors.Is(err, store.ErrNotFound) {
+		return "", letGo{}
+	} else if err != nil {
 		return "", err
 	}
-	if held {
+	if row.State == store.CloudflareWithdrawn {
 		return "", forget()
 	}
 	t, err := p.zoneOf(ctx, s)
@@ -720,39 +700,144 @@ func (p *Publisher) takeOnRecord(ctx context.Context, changeID string, route rev
 	if !strings.EqualFold(there.Name, s.Name) || there.Type != s.Record.Type || !sameCanonicalValue(s.Record.Type, there.Content, s.Record.Content) || there.Proxied != s.Record.Proxied {
 		return "", fmt.Errorf("%s changed at %s after this change was planned. Plan it again", s.Name, t.displayName)
 	}
+	now := p.now()
+	row := store.CloudflareRecord{
+		ID: there.ID, Provider: s.Provider, ProviderKind: t.providerKind, ZoneID: t.zone.ID, Zone: t.zone.Name,
+		Name: there.Name, Type: there.Type, Content: there.Content, Proxied: there.Proxied, TTL: there.TTL,
+		Comment: there.Comment, RouteID: route.ID, ChangeID: changeID, TakenOnAt: &now, CreatedAt: now,
+		Fleet: route.After.GetFleet() != nil && s.Record.Server != "", ServerID: s.Record.Server,
+	}
 	if s.Mode == moveTakeOn {
 		if there.Comment != s.Record.Comment {
 			return "", fmt.Errorf("%s's record was edited at %s after review. Plan the move again", s.Name, t.displayName)
 		}
-		if !there.Proxied && there.TTL != s.Record.TTL {
-			switch dns := t.dns.(type) {
-			case dnsproviders.TTLUpdater:
-				there, err = dns.ChangeTTL(ctx, t.zone, there, s.Record.TTL)
-			case *dnsproviders.Cloudflare:
-				there, err = dns.SetRecordTTL(ctx, t.zone, there.ID, s.Record.TTL)
-			default:
-				err = errors.New("this provider can't change the TTL of a live record")
-			}
-			if err != nil {
-				return "", fmt.Errorf("can't set the fleet TTL for %s at %s: %w", s.Name, t.displayName, err)
-			}
-		}
+		row.MoveImportedAt, row.MoveImportTTL = &now, cmp.Or(s.ImportTTL, there.TTL)
 	}
-	fleet := route.After.GetFleet() != nil && s.Record.Server != ""
-	now := p.now()
-	if err := p.DB.Update(ctx, func(tx *store.Tx) error {
-		return tx.PutCloudflareRecord(ctx, store.CloudflareRecord{
-			ID: there.ID, Provider: s.Provider, ProviderKind: t.providerKind, ZoneID: t.zone.ID, Zone: t.zone.Name, Name: there.Name, Type: there.Type, Content: there.Content,
-			Proxied: there.Proxied, TTL: there.TTL, Comment: there.Comment, RouteID: route.ID, ChangeID: changeID, TakenOnAt: &now, CreatedAt: now,
-			Fleet: fleet, ServerID: s.Record.Server,
-		})
-	}); err != nil {
+	// Keep the original before changing the TTL so an interrupted take-on can
+	// still give the record back with its original settings.
+	if err := p.DB.Update(ctx, func(tx *store.Tx) error { return tx.PutCloudflareRecord(ctx, row) }); err != nil {
 		return "", err
+	}
+	if s.Mode == moveTakeOn && !there.Proxied && there.TTL != s.Record.TTL {
+		there, err = changeRecordTTL(ctx, t, there, s.Record.TTL)
+		if err != nil {
+			return "", fmt.Errorf("can't set the fleet TTL for %s at %s: %w", s.Name, t.displayName, err)
+		}
+		row.TTL = there.TTL
+		if err := p.DB.Update(ctx, func(tx *store.Tx) error { return tx.PutCloudflareRecord(ctx, row) }); err != nil {
+			return "", err
+		}
 	}
 	if mv := route.After.GetPublish().GetMove(); mv != nil && s.Provider == mv.GetProvider() {
 		_ = p.upsertMoveStart(ctx, changeID, route, t)
 	}
 	return "", nil
+}
+
+func changeRecordTTL(ctx context.Context, t *target, record dnsproviders.Record, ttl int) (dnsproviders.Record, error) {
+	switch dns := t.dns.(type) {
+	case dnsproviders.TTLUpdater:
+		return dns.ChangeTTL(ctx, t.zone, record, ttl)
+	case *dnsproviders.Cloudflare:
+		return dns.SetRecordTTL(ctx, t.zone, record.ID, ttl)
+	}
+	return dnsproviders.Record{}, errors.New("this provider can't change the TTL of a live record")
+}
+
+func (p *Publisher) restoreImportTTL(ctx context.Context, s resource.ProviderStep) error {
+	var row store.CloudflareRecord
+	if err := p.DB.View(ctx, func(tx *store.Tx) error {
+		var err error
+		row, err = tx.CloudflareRecordByID(ctx, s.Record.ID)
+		return err
+	}); errors.Is(err, store.ErrNotFound) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if row.TakenOnAt == nil || row.MoveImportTTL <= 0 || row.Proxied || row.State == store.CloudflareWithdrawn {
+		return nil
+	}
+	t, err := p.zoneOf(ctx, s)
+	if err != nil {
+		return err
+	}
+	got, err := t.dns.RecordByID(ctx, t.zone, row.ID)
+	if notFound(err) || errors.Is(err, dnsproviders.ErrOwnershipChanged) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if got.Comment != row.Comment || got.Type != row.Type || got.Proxied ||
+		!sameCanonicalValue(got.Type, got.Content, row.Content) || got.TTL != row.TTL || got.TTL == row.MoveImportTTL {
+		return nil
+	}
+	_, err = changeRecordTTL(ctx, t, got, row.MoveImportTTL)
+	return err
+}
+
+func (p *Publisher) markRetainedRecord(ctx context.Context, routeID string, s resource.ProviderStep) (string, error) {
+	var row store.CloudflareRecord
+	if err := p.DB.View(ctx, func(tx *store.Tx) error {
+		var err error
+		row, err = tx.CloudflareRecordByID(ctx, s.Record.ID)
+		return err
+	}); errors.Is(err, store.ErrNotFound) {
+		return "", letGo{}
+	} else if err != nil {
+		return "", err
+	}
+	if row.RouteID != routeID || row.TakenOnAt == nil {
+		return "", letGo{}
+	}
+	comment := p.Comment(routeID)
+	if row.Comment == comment {
+		return "", letGo{}
+	}
+	oldID := row.ID
+	if row.State != store.CloudflareWithdrawn {
+		t, err := p.zoneOf(ctx, s)
+		if err != nil {
+			return "", err
+		}
+		type commentWriter interface {
+			ChangeRecordComment(context.Context, dnsproviders.Zone, dnsproviders.Record, string) (dnsproviders.Record, error)
+		}
+		writer, ok := t.dns.(commentWriter)
+		if !ok {
+			return "", errors.New("this provider can't mark the imported record as managed")
+		}
+		records, err := t.dns.RecordsAt(ctx, t.zone, row.Name)
+		if err != nil {
+			return "", err
+		}
+		i := slices.IndexFunc(records, func(got dnsproviders.Record) bool {
+			return got.Type == row.Type && got.Proxied == row.Proxied && sameCanonicalValue(got.Type, got.Content, row.Content) &&
+				(got.Comment == comment || (got.ID == row.ID && got.Comment == row.Comment))
+		})
+		if i < 0 {
+			return "", fmt.Errorf("%s's imported record changed at %s. Review Finish move again", row.Name, t.displayName)
+		}
+		got := records[i]
+		if got.Comment != comment {
+			got, err = writer.ChangeRecordComment(ctx, t.zone, got, comment)
+			if err != nil {
+				return "", fmt.Errorf("can't mark the imported record for %s at %s: %w", row.Name, t.displayName, err)
+			}
+		}
+		row.ID = got.ID
+	}
+	row.Comment = comment
+	row.MoveImportedAt = cmp.Or(row.MoveImportedAt, row.TakenOnAt)
+	return "", p.DB.Update(ctx, func(tx *store.Tx) error {
+		if oldID != row.ID {
+			if err := tx.DeleteCloudflareRecord(ctx, oldID); err != nil {
+				return err
+			}
+		}
+		return tx.PutCloudflareRecord(ctx, row)
+	})
 }
 
 // lock makes this change the one writer of a tunnel in Dockwell, waiting for another

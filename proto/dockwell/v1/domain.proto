@@ -1290,6 +1290,8 @@ enum DnsProviderMoveAction {
   // Finish a verified move: switch the route to the destination provider and
   // remove (or release) Dockwell's records at the previous provider.
   DNS_PROVIDER_MOVE_ACTION_FINISH = 3;
+  // Stop signing at the source after the parent DS record has been removed.
+  DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC = 4;
 }
 
 // PlanDnsProviderMoveRequest plans starting, cancelling or finishing a live
@@ -1343,6 +1345,8 @@ enum DnsMovePhase {
   DNS_MOVE_PHASE_FINISHED = 5;
   // Reviewed Cancel applied: destination records removed, current provider kept.
   DNS_MOVE_PHASE_CANCELLED = 6;
+  // The route has switched and source record cleanup remains.
+  DNS_MOVE_PHASE_FINISHING = 7;
 }
 
 // DnsMoveDetailCode is a structured status or waiting reason for an active
@@ -1408,6 +1412,10 @@ enum DnsMoveDetailCode {
   DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE = 28;
   // The move ended or was superseded while the operator was acting on it.
   DNS_MOVE_DETAIL_CODE_MOVE_CHANGED = 29;
+  // Source cleanup must finish before this domain can be changed.
+  DNS_MOVE_DETAIL_CODE_FINISHING = 30;
+  // Cloudflare signing is active and the public DS record has cleared.
+  DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE = 31;
 }
 
 // TrafficDnsMove describes an in-progress move of a fleet domain from one DNS
@@ -1478,6 +1486,8 @@ message TrafficDnsMove {
   string detail_provider = 28;
   // Structured reason Cancel move is currently disabled, when can_cancel is false.
   DnsMoveDetailCode cancel_blocked_code = 29;
+  // The source provides a signing control and public DNS no longer has a DS record.
+  bool can_disable_dnssec = 30;
 }
 
 // TrafficAwaited is a server a fleet domain waits for, and why it isn't ingress yet.

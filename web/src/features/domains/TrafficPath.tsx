@@ -132,13 +132,13 @@ export interface DnsMoveActions {
   moveTargets: readonly DnsProviderInfo[];
   mayMoveDns: boolean;
   mayForceCheck?: boolean | undefined;
-  mayConnectTarget?: boolean | undefined;
   checkingMove: boolean;
   onStart: (providerName: string) => void;
   onPickTarget: () => void;
   onCheckMove: () => void;
   onCancel: (releaseWithoutDelete: boolean) => void;
   onFinish: (releaseWithoutDelete: boolean) => void;
+  onDisableDnssec?: () => void;
 }
 
 /**
@@ -345,13 +345,18 @@ export function TrafficPathSheet({ domain, onClose }: { domain: string; onClose:
     moveTargets,
     mayMoveDns,
     mayForceCheck: isInstallAdmin,
-    mayConnectTarget: isInstallAdmin && providersQuery.isSuccess && moveTargets.length === 0,
     checkingMove,
     onStart: startMove,
     onPickTarget: () => setPickingMove(true),
     onCheckMove: () => void checkMove(),
     onCancel: cancelMove,
     onFinish: finishMove,
+    onDisableDnssec: () =>
+      changeSheet.open({
+        kind: "plan",
+        make: () => domainClient.planDnsProviderMove({ domain, action: DnsProviderMoveAction.DISABLE_DNSSEC }),
+        onClose: refresh,
+      }),
   };
   return (
     <Sheet
@@ -654,6 +659,8 @@ function useDnsMoveLook(): (move: TrafficDnsMove, toLabel: string, now: number) 
           return { status: "deploying", label: t`Ready to switch in ${span} · ${at}` };
         }
         return { status: "healthy", label: t`Ready to switch to ${toLabel}` };
+      case DnsMovePhase.FINISHING:
+        return { status: "deploying", label: t`Finishing move to ${toLabel}` };
       case DnsMovePhase.DELEGATED:
         return { status: "deploying", label: t`Moving to ${toLabel} · waiting for answers` };
       case DnsMovePhase.DUAL_PUBLISHED:
@@ -667,7 +674,7 @@ function useDnsMoveLook(): (move: TrafficDnsMove, toLabel: string, now: number) 
           return { status: "degraded", label: t`Moving to ${toLabel} · can't read delegation` };
         }
         if (move.detailCode === DnsMoveDetailCode.DELEGATION_RETURNING) {
-          return { status: "degraded", label: t`Delegation returning · caches expiring` };
+          return { status: "degraded", label: t`Moving to ${toLabel} · delegation returning` };
         }
         if (move.delegationSplit) {
           return { status: "degraded", label: t`Moving to ${toLabel} · delegation updating` };
@@ -813,13 +820,18 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
       !move.toUnreadable &&
       move.detailCode === DnsMoveDetailCode.UNSPECIFIED &&
       move.expectedNameservers.length > 0;
-    const currentHeading = entry?.proxied ? (
-      <Trans>Current · {fromLabel}, proxied</Trans>
-    ) : (
-      <Trans>
-        Current · {fromLabel}, zone {fromZone}
-      </Trans>
-    );
+    const currentHeading =
+      move.phase === DnsMovePhase.FINISHING ? (
+        <Trans>
+          Previous · {fromLabel}, zone {fromZone}
+        </Trans>
+      ) : entry?.proxied ? (
+        <Trans>Current · {fromLabel}, proxied</Trans>
+      ) : (
+        <Trans>
+          Current · {fromLabel}, zone {fromZone}
+        </Trans>
+      );
     const newHeading = move.destinationEntry?.proxied ? (
       <Trans>New · {toLabel}, proxied</Trans>
     ) : (
@@ -870,6 +882,11 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
               onClick={dnsMoveActions.onCheckMove}
             >
               <Trans>Check again</Trans>
+            </Button>
+          ) : null}
+          {move.canDisableDnssec && dnsMoveActions?.mayForceCheck && dnsMoveActions.onDisableDnssec ? (
+            <Button variant="secondary" size="sm" onClick={dnsMoveActions.onDisableDnssec}>
+              <Trans>Turn off DNSSEC</Trans>
             </Button>
           ) : null}
           {move.canFinish && dnsMoveActions?.mayMoveDns && (!move.fromUnreadable || dnsMoveActions.mayForceCheck) ? (
@@ -985,11 +1002,6 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
             </Button>
           )}
         </div>
-      ) : null}
-      {dnsMoveActions?.mayConnectTarget ? (
-        <RouterButtonLink to="/settings/integrations" hash="integrations-dns" variant="secondary" size="sm">
-          <Trans>Connect another DNS provider</Trans>
-        </RouterButtonLink>
       ) : null}
     </>
   );

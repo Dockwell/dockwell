@@ -2650,6 +2650,7 @@ enum ProviderAction {
   // Puts back a rule made by hand that Dockwell took on or moved: in its tunnel
   // where it was, held again, or as it was before Move it to Dockwell, let go.
   PROVIDER_ACTION_RESTORE_RULE = 12;
+  PROVIDER_ACTION_DISABLE_DNSSEC = 13;
   PROVIDER_ACTION_CREATE_SERVER = 610;
   PROVIDER_ACTION_WAIT_FOR_SERVER = 611;
   PROVIDER_ACTION_DELETE_SERVER = 612;
@@ -3395,6 +3396,8 @@ message StepProgress {
   // hit a verified transient startup race (such as MongoDB's setup leaving port
   // 27017 busy with exit code 48). Numbered in block 700 to 709.
   repeated FirstStartRetry first_start_retries = 700;
+  // Structured parameters for localizing a DNS move refusal. Detail carries its prose.
+  string dns_move_problem = 701;
 }
 
 // FirstStartRetry records one automatic retry after a newly created container's

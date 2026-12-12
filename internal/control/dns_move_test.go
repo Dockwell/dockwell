@@ -6,11 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"net/netip"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,6 +56,25 @@ func (ms *dnsMoveStand) advance(d time.Duration) {
 	ms.clockMu.Lock()
 	ms.now = ms.now.Add(d)
 	ms.clockMu.Unlock()
+}
+
+// advanceObserved represents periodic conclusive probes during a long test
+// interval without doing thousands of identical provider reads.
+func (ms *dnsMoveStand) advanceObserved(t *testing.T, domain string, d time.Duration) {
+	t.Helper()
+	ms.advance(d)
+	at := ms.curTime()
+	if err := ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
+		row, err := tx.DNSProviderMoveOf(t.Context(), domain)
+		if err != nil {
+			return err
+		}
+		row.DelegationConfirmedAt = &at
+		row.DelegationObservedAt = &at
+		return tx.PutDNSProviderMove(t.Context(), row)
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (ms *dnsMoveStand) curTime() time.Time {
@@ -157,7 +178,6 @@ func newDNSMoveStandOn(t *testing.T, backend store.Backend) *dnsMoveStand {
 		now:          time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC),
 	}
 	pub.Now = ms.curTime
-	pub.MoveObservationsSince = ms.now
 	return ms
 }
 
@@ -391,7 +411,6 @@ func testLiveFleetDNSMoveFullLifecycleAndGuards(t *testing.T, backend store.Back
 		t.Fatalf("apply START move: %v (%s)", got.GetState(), got.GetError())
 	}
 
-	sourceSeenAt := ms.curTime()
 	// Both Cloudflare and Hetzner now hold live A records for both servers!
 	if cfRecs := ms.cf.Records("example.com"); len(cfRecs) != 2 {
 		t.Fatalf("Cloudflare records after START = %+v, want 2", cfRecs)
@@ -515,7 +534,7 @@ func testLiveFleetDNSMoveFullLifecycleAndGuards(t *testing.T, backend store.Back
 		t.Fatalf("verified during 48h quiet wait = %+v, want VERIFIED canFinish=false finishReadyAt!=nil QUIET_WAIT", mv)
 	}
 	deadline := mv.GetFinishReadyAt().AsTime()
-	if gotWait := deadline.Sub(sourceSeenAt); gotWait != 48*time.Hour {
+	if gotWait := deadline.Sub(mv.GetDelegatedAt().AsTime()); gotWait != 48*time.Hour {
 		t.Fatalf("fallback quiet wait = %v, want 48h", gotWait)
 	}
 	if _, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
@@ -532,7 +551,7 @@ func testLiveFleetDNSMoveFullLifecycleAndGuards(t *testing.T, backend store.Back
 		{State: dnsproviders.DelegationUnavailable},
 	}
 	for i := range gaps {
-		ms.advance(8 * time.Hour)
+		ms.advance(30 * time.Second)
 		ms.del.SetDelegation("example.com", gaps[i])
 		if _, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
 			Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH,
@@ -559,7 +578,7 @@ func testLiveFleetDNSMoveFullLifecycleAndGuards(t *testing.T, backend store.Back
 		t.Fatalf("finish deadline = %v (canFinish=%v), want %v and false", mv.GetFinishReadyAt().AsTime(), mv.GetCanFinish(), deadline)
 	}
 
-	ms.advance(deadline.Sub(ms.curTime()))
+	ms.advanceObserved(t, domain, deadline.Sub(ms.curTime()))
 	tp, err = ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: domain}))
 	if err != nil {
 		t.Fatal(err)
@@ -727,7 +746,7 @@ func TestLiveFleetDnsMoveCancelApplyGuardAndSameNSRefusal(t *testing.T) {
 	if _, err := ms.f.server.publisher.EvaluateMove(t.Context(), domain); err != nil {
 		t.Fatalf("EvaluateMove: %v", err)
 	}
-	ms.advance(6 * time.Minute)
+	ms.advanceObserved(t, domain, 6*time.Minute)
 	fin, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
 		Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH,
 	}))
@@ -1140,6 +1159,11 @@ func TestLiveFleetDnsMoveStartAdoptMatchingAndConflictTakeover(t *testing.T) {
 	if !slices.ContainsFunc(remaining, func(r hztest.Record) bool { return r.Value == "203.0.113.10" }) {
 		t.Fatalf("Cancel deleted the pre-existing taken-on 203.0.113.10 record! remaining=%+v", remaining)
 	}
+	for _, rr := range ms.hz.RRSets("example.com") {
+		if rr.Name == "import" && rr.Type == "A" && rr.TTL != 300 {
+			t.Fatalf("Cancel left the imported RRSet at TTL %d, want its original 300", rr.TTL)
+		}
+	}
 }
 
 // D5: When the destination provider becomes unreadable before delegation moves,
@@ -1324,9 +1348,32 @@ func TestLiveFleetDnsMoveDNSSECCloudEntryZeroReceiptGuardAndProxiedCheck(t *test
 		t.Fatalf("DNSSEC TrafficPath = dnssecActive:%v detailCode:%v, want true DNSSEC_ACTIVE", mv.GetDnssecActive(), mv.GetDetailCode())
 	}
 
-	// Turn off DNSSEC and finish moving to Hetzner, then start a proxied move
-	// back to Cloudflare to exercise D21!
-	ms.cf.SetDNSSEC("example.com", "disabled")
+	disable := connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+		Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC,
+	})
+	if _, err := ms.dom.PlanDnsProviderMove(ms.admin, disable); err == nil {
+		t.Fatal("turned off DNSSEC while a public DS record was present")
+	}
+	ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+		State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 300,
+	})
+	ms.advance(11 * time.Second)
+	tp, err = ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: domain, CheckDnsMove: true}))
+	if err != nil || !tp.Msg.GetPath().GetDnsMove().GetCanDisableDnssec() {
+		t.Fatalf("DNSSEC disabled action after DS cleared: %v, %v", tp, err)
+	}
+	disablePlan, err := ms.dom.PlanDnsProviderMove(ms.admin, disable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !disablePlan.Msg.GetChange().GetPlan().GetHostAccess() {
+		t.Fatal("turning off DNSSEC must require a passkey")
+	}
+	if got := ms.applyChange(t, disablePlan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("turn off DNSSEC: %s", got.GetError())
+	}
+
+	// Finish moving to Hetzner, then start a proxied move back to Cloudflare.
 	ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
 		State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 300, DSUnchecked: true,
 	})
@@ -1352,7 +1399,7 @@ func TestLiveFleetDnsMoveDNSSECCloudEntryZeroReceiptGuardAndProxiedCheck(t *test
 	if _, err := ms.f.server.publisher.EvaluateMove(t.Context(), domain); err != nil {
 		t.Fatal(err)
 	}
-	ms.advance(6 * time.Minute)
+	ms.advanceObserved(t, domain, 6*time.Minute)
 	finHz, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
 		Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH,
 	}))
@@ -1544,7 +1591,7 @@ func TestLiveFleetDnsMoveDelegatedAtPersistenceAndTerminalRace(t *testing.T) {
 
 	// Advance past the 5 min quiet period, pause a background EvaluateMove
 	// mid-flight, finish the move concurrently, then let the paused probe finish.
-	ms.advance(6 * time.Minute)
+	ms.advanceObserved(t, domain, 6*time.Minute)
 	gated.mu.Lock()
 	gated.armed = true
 	gated.entered = make(chan struct{})
@@ -1619,7 +1666,7 @@ func (ms *dnsMoveStand) removeFleetRoute(t *testing.T, name string) {
 }
 
 func TestLiveFleetDnsMoveCancelAfterObservationGap(t *testing.T) {
-	for _, reason := range []string{"unreadable", "downtime", "restart"} {
+	for _, reason := range []string{"short unreadable", "short downtime", "unreadable", "downtime"} {
 		t.Run(reason, func(t *testing.T) {
 			t.Parallel()
 			ms := newDNSMoveStand(t)
@@ -1649,19 +1696,30 @@ func TestLiveFleetDnsMoveCancelAfterObservationGap(t *testing.T) {
 				t.Fatalf("before the observation gap: %v", err)
 			}
 			switch reason {
-			case "unreadable":
+			case "unreadable", "short unreadable":
 				ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{State: dnsproviders.DelegationUnavailable})
 				ms.advance(30 * time.Second)
 				if _, err := ms.f.server.publisher.EvaluateMove(t.Context(), domain); err != nil {
 					t.Fatal(err)
 				}
+				if reason == "unreadable" {
+					ms.advance(3 * time.Minute)
+					if _, err := ms.f.server.publisher.EvaluateMove(t.Context(), domain); err != nil {
+						t.Fatal(err)
+					}
+				}
 			case "downtime":
 				ms.advance(6 * time.Hour)
-			case "restart":
-				ms.advance(time.Second)
-				ms.f.server.publisher.MoveObservationsSince = ms.curTime()
+			case "short downtime":
+				ms.advance(5 * time.Second)
 			}
 			ms.del.SetDelegation("example.com", source)
+			if strings.HasPrefix(reason, "short ") {
+				if _, err := ms.dom.PlanDnsProviderMove(ms.admin, cancel); err != nil {
+					t.Fatalf("Cancel after a short gap: %v", err)
+				}
+				return
+			}
 			if err := ms.applyWithPasskey(t, earlyCancel.Msg.GetChange()); err == nil || !strings.Contains(err.Error(), "cached delegations") {
 				t.Fatalf("applying the pre-gap Cancel plan = %v, want a wait for cached delegations", err)
 			}
@@ -1717,7 +1775,7 @@ func TestLiveFleetDnsMoveRetainsReviewedImport(t *testing.T) {
 			i := slices.IndexFunc(rows, func(r store.CloudflareRecord) bool {
 				return r.Provider == "hetzner" && r.Name == domain && r.Content == "203.0.113.10"
 			})
-			if i < 0 || (rows[i].TakenOnAt != nil) != takenOn || rows[i].TTL != publish.FleetTTL || rows[i].Comment != "imported by operator" {
+			if i < 0 || (rows[i].TakenOnAt != nil) != takenOn || rows[i].TTL != publish.FleetTTL || (takenOn && rows[i].Comment != "imported by operator") || (!takenOn && (!strings.HasPrefix(rows[i].Comment, "dockwell ") || rows[i].MoveImportedAt == nil)) {
 				t.Fatalf("import receipt (takenOn=%v): %+v", takenOn, rows)
 			}
 			return nil
@@ -1762,5 +1820,315 @@ func TestLiveFleetDnsMoveRetainsReviewedImport(t *testing.T) {
 	ms.removeFleetRoute(t, "retained")
 	if len(ms.hzARecords(domain)) != 0 {
 		t.Fatal("removing the domain left a reviewed, managed record")
+	}
+}
+
+func (ms *dnsMoveStand) establishMove(t *testing.T, name, domain string) {
+	t.Helper()
+	ms.seedLiveFleetDomainOnCloudflare(t, name, domain)
+	ms.del.SetZoneTTL("example.com", 60)
+	ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+		State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+	})
+	start, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+		Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ms.applyChange(t, start.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatal(got.GetError())
+	}
+	if _, err := ms.f.server.publisher.EvaluateMove(t.Context(), domain); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (ms *dnsMoveStand) delegateToHetzner(domain string) {
+	ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+		State: dnsproviders.DelegationAgreed, Nameservers: dnsproviders.HetznerDefaultNameservers, ParentTTL: 60,
+	})
+	for _, ns := range dnsproviders.HetznerDefaultNameservers {
+		ms.del.SetAuthoritative(ns, domain, "A", dnsproviders.AuthoritativeAnswer{
+			Authoritative: true, Addresses: []string{"203.0.113.10", "198.51.100.20"},
+		})
+	}
+}
+
+func TestLiveFleetDnsMoveFinishAfterBlindStretch(t *testing.T) {
+	for _, scenario := range []string{"first switch", "switch back and forth", "unreadable checks"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			ms := newDNSMoveStand(t)
+			const domain = "blind.example.com"
+			ms.establishMove(t, "blind", domain)
+			if scenario == "switch back and forth" {
+				ms.delegateToHetzner(domain)
+				if _, err := ms.f.server.publisher.EvaluateMove(t.Context(), domain); err != nil {
+					t.Fatal(err)
+				}
+				ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+					State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+				})
+			}
+			if scenario == "unreadable checks" {
+				ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{State: dnsproviders.DelegationUnavailable})
+				for range 6 {
+					ms.advance(30 * time.Second)
+					if _, err := ms.f.server.publisher.EvaluateMove(t.Context(), domain); err != nil {
+						t.Fatal(err)
+					}
+				}
+			} else {
+				ms.advance(6 * time.Hour)
+			}
+			ms.delegateToHetzner(domain)
+			finish := connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH})
+			if _, err := ms.dom.PlanDnsProviderMove(ms.admin, finish); err == nil || !strings.Contains(err.Error(), "cached resolvers") {
+				t.Fatalf("Finish after a blind stretch = %v, want a fresh quiet wait", err)
+			}
+			view, err := ms.f.server.publisher.MoveStatus(t.Context(), domain, true, true)
+			if err != nil || view == nil || view.CanFinish || view.FinishReadyAt == nil || !view.FinishReadyAt.Equal(ms.curTime().Add(time.Minute)) {
+				t.Fatalf("view after a blind stretch = %+v, %v", view, err)
+			}
+			ms.advance(61 * time.Second)
+			if _, err := ms.dom.PlanDnsProviderMove(ms.admin, finish); err != nil {
+				t.Fatalf("Finish after the renewed quiet wait: %v", err)
+			}
+		})
+	}
+}
+
+type oneDelegationRead struct {
+	dnsproviders.DelegationReader
+	calls atomic.Int32
+}
+
+func (r *oneDelegationRead) Delegation(ctx context.Context, zone string) (dnsproviders.DelegationResult, error) {
+	if r.calls.Add(1) > 1 {
+		return dnsproviders.DelegationResult{State: dnsproviders.DelegationUnavailable}, nil
+	}
+	return r.DelegationReader.Delegation(ctx, zone)
+}
+
+func TestLiveFleetDnsMoveFinishingRetriesSourceCleanup(t *testing.T) {
+	for _, failDelete := range []bool{false, true} {
+		t.Run(fmt.Sprintf("delete-failure-%t", failDelete), func(t *testing.T) {
+			t.Parallel()
+			ms := newDNSMoveStand(t)
+			const domain = "retry.example.com"
+			var deletes atomic.Int32
+			ms.cf.TooMany = func(request string) bool {
+				if !strings.HasPrefix(request, "DELETE ") || !strings.Contains(request, "/dns_records/") {
+					return false
+				}
+				// No delegation read may occur after either delete begins.
+				ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{State: dnsproviders.DelegationUnavailable})
+				return deletes.Add(1) == 2 && failDelete
+			}
+			ms.establishMove(t, "retry", domain)
+			ms.delegateToHetzner(domain)
+			if _, err := ms.f.server.publisher.EvaluateMove(t.Context(), domain); err != nil {
+				t.Fatal(err)
+			}
+			ms.advance(61 * time.Second)
+			finish := connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH})
+			plan, err := ms.dom.PlanDnsProviderMove(ms.admin, finish)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reads := &oneDelegationRead{DelegationReader: ms.del}
+			ms.f.server.publisher.Delegation = reads
+			got := ms.applyChange(t, plan.Msg.GetChange())
+			ms.f.server.publisher.Delegation = ms.del
+			if count := reads.calls.Load(); count != 1 {
+				t.Fatalf("Finish apply made %d delegation reads, want exactly its preflight", count)
+			}
+			if !failDelete {
+				if got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED || len(ms.cf.Records("example.com")) != 0 {
+					t.Fatalf("Finish = %v (%s), records %+v", got.GetState(), got.GetError(), ms.cf.Records("example.com"))
+				}
+				return
+			}
+			if got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_FAILED || len(ms.cf.Records("example.com")) != 1 {
+				t.Fatalf("interrupted Finish = %v (%s), records %+v", got.GetState(), got.GetError(), ms.cf.Records("example.com"))
+			}
+			row, err := ms.f.server.publisher.EvaluateMove(t.Context(), domain)
+			if err != nil || row == nil || row.Phase != store.DNSMoveFinishing {
+				t.Fatalf("after failed cleanup: %+v, %v", row, err)
+			}
+			if _, err := ms.dom.PlanDnsProviderMove(ms.admin, finish); err == nil {
+				t.Fatal("retry passed without agreed destination delegation")
+			}
+			edit := &dockwellv1.Edit{
+				Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: "retry"},
+				Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+					Domain: domain, Service: "web", Port: 8081, Fleet: &resourcev1.RouteFleet{},
+					Publish: &resourcev1.RoutePublish{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+				}}},
+				Servers: []string{ms.server, ms.second},
+			}
+			_, err = ms.person.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+				Summary: "Change route before DNS cleanup", Edits: []*dockwellv1.Edit{edit},
+			}))
+			var refused *connect.Error
+			if !errors.As(err, &refused) || refused.Meta().Get(authapi.ReasonKey) != "dns_move_refused" ||
+				!strings.Contains(err.Error(), "choose Finish move") {
+				t.Fatalf("route edit during cleanup = %v, want an actionable Finish refusal", err)
+			}
+			ms.delegateToHetzner(domain)
+			plan, err = ms.dom.PlanDnsProviderMove(ms.admin, finish)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := ms.applyChange(t, plan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+				t.Fatalf("retry cleanup: %s", got.GetError())
+			}
+			if left := ms.cf.Records("example.com"); len(left) != 0 || deletes.Load() != 3 {
+				t.Fatalf("retry should delete just the remaining record: %+v, %d deletes", left, deletes.Load())
+			}
+			ms.assertCanEditReleasedRoute(t, "retry", domain, "hetzner")
+		})
+	}
+}
+
+func TestFleetTakeoverRestoresAllReplacedRecords(t *testing.T) {
+	for _, typ := range []string{"A", "CNAME"} {
+		t.Run(typ, func(t *testing.T) {
+			t.Parallel()
+			ms := newDNSMoveStand(t)
+			const domain = "restore.example.com"
+			values := []string{"192.0.2.97", "192.0.2.98"}
+			if typ == "CNAME" {
+				values = []string{"legacy.example.net"}
+			}
+			var takesOver []*resourcev1.TakeOver
+			for _, value := range values {
+				id := ms.cf.Put("example.com", cftest.Record{Name: domain, Type: typ, Content: value, TTL: 300})
+				takesOver = append(takesOver, &resourcev1.TakeOver{RecordId: id})
+			}
+			ms.seedLiveFleetDomainOnCloudflare(t, "restore", domain, takesOver...)
+			ms.removeFleetRoute(t, "restore")
+			var restored []string
+			for _, record := range ms.cf.Records("example.com") {
+				if record.Type == typ && record.Name == domain {
+					restored = append(restored, record.Content)
+				}
+			}
+			slices.Sort(restored)
+			if !slices.Equal(restored, values) {
+				t.Fatalf("restored %s values = %v, want %v", typ, restored, values)
+			}
+		})
+	}
+}
+
+func TestTemporaryZoneReadDoesNotDetachFleetBackup(t *testing.T) {
+	t.Parallel()
+	ms := newDNSMoveStand(t)
+	const domain = "kept.example.com"
+	var limit atomic.Bool
+	ms.hz.TooMany = func(asked string) bool { return limit.Load() && asked == "GET /v1/zones" }
+	ms.seedLiveFleetDomainOnCloudflare(t, "kept", domain)
+	backup, err := json.Marshal(dnsproviders.Record{Name: domain, Type: "A", Content: "192.0.2.99", TTL: 300})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var routeID string
+	if err := ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
+		r, err := tx.GetResource(t.Context(), string(route.Kind), ms.env, "kept")
+		if err != nil {
+			return err
+		}
+		routeID = r.ID
+		return tx.PutCloudflareRecord(t.Context(), store.CloudflareRecord{
+			ID: "pending:kept", RouteID: r.ID, Provider: "hetzner", ProviderKind: "hetzner",
+			ZoneID: "1000", Zone: "example.com", Name: domain, Type: store.CloudflarePendingType,
+			Replaced: string(backup), State: "pending", CreatedAt: ms.curTime(),
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	limit.Store(true)
+	removal := connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+		Summary: "Remove domain",
+		Edits:   []*dockwellv1.Edit{{Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: "kept"}, Delete: true}},
+	})
+	if _, err := ms.person.ProposeChange(t.Context(), removal); err == nil || !strings.Contains(err.Error(), "check where to put back") {
+		t.Fatalf("removal with a temporary zone error = %v", err)
+	}
+	if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+		row, err := tx.CloudflareRecordByID(t.Context(), "pending:kept")
+		if err == nil && row.RouteID != routeID {
+			return errors.New("the backup was detached")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(ms.cf.Records("example.com")) != 2 {
+		t.Fatal("the removal touched live records despite the temporary zone error")
+	}
+}
+
+func TestLiveFleetDnsMoveRestoresEveryDestinationTakeover(t *testing.T) {
+	t.Parallel()
+	ms := newDNSMoveStand(t)
+	const domain = "restore-set.example.com"
+	ms.seedLiveFleetDomainOnCloudflare(t, "restore-set", domain)
+	values := []string{"192.0.2.97", "192.0.2.98", "192.0.2.99"}
+	for _, value := range values {
+		ms.hz.AddRecord("example.com", "restore-set", "A", value, "before the move", 300)
+	}
+	ms.del.SetZoneTTL("example.com", 60)
+	ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+		State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+	})
+	req := &dockwellv1.PlanDnsProviderMoveRequest{
+		Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner",
+	}
+	_, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(req))
+	var refusal *connect.Error
+	if !errors.As(err, &refusal) {
+		t.Fatalf("Start without takeover = %v", err)
+	}
+	var conflicts []struct{ ID string }
+	if err := json.Unmarshal([]byte(refusal.Meta().Get("Dockwell-Conflict-Records")), &conflicts); err != nil || len(conflicts) != len(values) {
+		t.Fatalf("Start conflicts %+v, %v", conflicts, err)
+	}
+	for _, conflict := range conflicts {
+		req.TakesOver = append(req.TakesOver, &resourcev1.TakeOver{RecordId: conflict.ID})
+	}
+	plan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(req))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ms.applyChange(t, plan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatal(got.GetError())
+	}
+	ms.delegateToHetzner(domain)
+	if _, err := ms.f.server.publisher.EvaluateMove(t.Context(), domain); err != nil {
+		t.Fatal(err)
+	}
+	ms.advance(time.Minute)
+	plan, err = ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+		Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ms.applyChange(t, plan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatal(got.GetError())
+	}
+	ms.removeFleetRoute(t, "restore-set")
+	var restored []string
+	for _, record := range ms.hzARecords(domain) {
+		if record.Comment == "before the move" {
+			restored = append(restored, record.Value)
+		}
+	}
+	slices.Sort(restored)
+	if !slices.Equal(restored, values) {
+		t.Fatalf("restored records = %v, want %v", restored, values)
 	}
 }

@@ -57,6 +57,8 @@ export function useDnsMoveDetail(): (
         return t`${zone} mixes nameservers from ${fromLabel} and ${toLabel}. Keep only one provider's nameservers at your registrar.`;
       case DnsMoveDetailCode.DELEGATION_OTHER:
         return t`Public DNS for ${zone} points to nameservers outside ${fromLabel} and ${toLabel}.`;
+      case DnsMoveDetailCode.DNSSEC_CAN_DISABLE:
+        return t`The DS record has cleared. Turn off DNSSEC at ${fromLabel} before changing nameservers.`;
       case DnsMoveDetailCode.DNSSEC_ACTIVE: {
         const signedZone = fromZone || zone;
         return t`Remove the DS record for ${signedZone} at your registrar before turning off DNSSEC at ${fromLabel} and changing nameservers.`;
@@ -77,6 +79,8 @@ export function useDnsMoveDetail(): (
         return type && addr
           ? t`${toLabel} is missing the proxied ${type} record ${addr} for ${domain}.`
           : t`${toLabel} is missing a proxied record for ${domain}.`;
+      case DnsMoveDetailCode.FINISHING:
+        return t`Old DNS records remain for ${domain}. Choose Finish move in Traffic path before editing the domain.`;
       case DnsMoveDetailCode.MOVE_CHANGED:
         return t`The DNS move for ${domain} changed. Open Traffic path to see its current state.`;
       case DnsMoveDetailCode.QUIET_WAIT:

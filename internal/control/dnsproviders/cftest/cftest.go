@@ -398,6 +398,18 @@ func (a *API) zone(w http.ResponseWriter, r *http.Request, t Token, parts []stri
 	case len(parts) == 2 && parts[1] == "dnssec" && r.Method == http.MethodGet:
 		status := cmp.Or(a.DNSSEC[zone], "disabled")
 		succeed(w, map[string]any{"status": status}, nil)
+	case len(parts) == 2 && parts[1] == "dnssec" && r.Method == http.MethodPatch:
+		if !slices.Contains(t.Writes, zone) {
+			fail(w, http.StatusForbidden, 9109, "Unauthorized to access requested resource")
+			return
+		}
+		var body struct{ Status string }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Status != "disabled" {
+			fail(w, http.StatusBadRequest, 1007, "Invalid DNSSEC status")
+			return
+		}
+		a.DNSSEC[zone] = body.Status
+		succeed(w, map[string]string{"status": body.Status}, nil)
 	case len(parts) >= 2 && parts[1] == "dns_records":
 		a.records2(w, r, t, zone, parts[2:])
 	default:
@@ -456,12 +468,20 @@ func (a *API) records2(w http.ResponseWriter, r *http.Request, t Token, zone str
 			fail(w, http.StatusNotFound, 81044, "Record does not exist.")
 			return
 		}
-		var body struct{ TTL int }
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.TTL <= 0 {
+		var body struct {
+			TTL     *int
+			Comment *string
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || (body.TTL != nil && *body.TTL <= 0) {
 			fail(w, http.StatusBadRequest, 9005, "TTL is invalid")
 			return
 		}
-		rec.TTL = body.TTL
+		if body.TTL != nil {
+			rec.TTL = *body.TTL
+		}
+		if body.Comment != nil {
+			rec.Comment = *body.Comment
+		}
 		a.records[zone][parts[0]] = rec
 		succeed(w, rec, nil)
 	case r.Method == http.MethodPost && len(parts) == 0:

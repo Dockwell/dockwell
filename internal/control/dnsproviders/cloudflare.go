@@ -389,5 +389,12 @@ func (c *Cloudflare) DNSSECEnabled(ctx context.Context, zone Zone) (bool, error)
 		return false, err
 	}
 	status := strings.ToLower(strings.TrimSpace(got.Status))
-	return status == "active" || status == "pending", nil
+	return status == "active" || status == "pending" || status == "pending-disabled", nil
+}
+
+// DisableDNSSEC stops signing a Cloudflare zone. The caller checks public DS
+// records before invoking this zone-wide action.
+func (c *Cloudflare) DisableDNSSEC(ctx context.Context, zone Zone) error {
+	_, err := c.call(ctx, http.MethodPatch, "/zones/"+url.PathEscape(zone.ID)+"/dnssec", map[string]string{"status": "disabled"}, nil)
+	return err
 }

@@ -75,7 +75,8 @@ type StepProgress struct {
 	// that in plain words.
 	Detail string `json:"detail,omitempty"`
 	// Reason says what a failure comes down to, when the driver knows.
-	Reason string `json:"reason,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+	DNSMoveProblem string `json:"dns_move_problem,omitempty"`
 	// Lost is true when the server went away during the step, so nothing can
 	// say whether it ran until the server is back.
 	Lost bool `json:"lost,omitempty"`
@@ -519,16 +520,17 @@ func (e *Engine) finished(changeID string, i int, said string, did resource.Acti
 func (e *Engine) failed(changeID string, i int, err error) (*Progress, *Update) {
 	plain, detail := resource.Explain(err)
 	reason, lost := resource.ReasonOf(err), errors.Is(err, resource.ErrLost)
+	var problem string
 	if refused, ok := errors.AsType[*DNSMoveRefusal](err); ok {
 		if data, err := json.Marshal(refused.Problem); err == nil {
-			detail, reason = string(data), ReasonDNSMoveRefused
+			problem, reason = string(data), ReasonDNSMoveRefused
 		}
 	}
 	p, u := e.step(changeID, i, StepFailed, plain)
 	if p == nil {
 		return nil, nil
 	}
-	say := func(s *StepProgress) { s.Detail, s.Reason, s.Lost = detail, reason, lost }
+	say := func(s *StepProgress) { s.Detail, s.Reason, s.Lost, s.DNSMoveProblem = detail, reason, lost, problem }
 	e.pmu.Lock()
 	defer e.pmu.Unlock()
 	if live, ok := e.live[changeID]; ok && i < len(live.Steps) {

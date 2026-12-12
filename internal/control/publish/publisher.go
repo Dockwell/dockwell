@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
@@ -72,9 +74,6 @@ type Publisher struct {
 	// Delegation reads public NS delegation and authoritative DNS answers
 	// (ADR 0138). Nil disables delegation auto-picking and move verification.
 	Delegation dnsproviders.DelegationReader
-	// MoveObservationsSince marks when this control plane started. A move
-	// last observed before then may have changed delegation while it was down.
-	MoveObservationsSince time.Time
 	// Serving reports whether an ingress server is currently healthy for domain
 	// on family (4 or 6), as tracked by the fleet record keeper (ADR 0138).
 	Serving func(server, domain string, family int) (healthy, known bool)
@@ -136,8 +135,11 @@ func (p *Publisher) providerKindOf(ctx context.Context, provider string) string 
 
 func (p *Publisher) target(ctx context.Context, provider, name string) (*target, error) {
 	saved, err := p.Providers.Named(ctx, provider)
+	if errors.Is(err, dnsproviders.ErrNoProvider) {
+		return nil, Unreadable{fmt.Errorf("%s names the DNS provider %s, which isn't connected: %w", name, provider, err)}
+	}
 	if err != nil {
-		return nil, Unreadable{fmt.Errorf("%s names the DNS provider %s, which isn't connected", name, provider)}
+		return nil, err
 	}
 	return p.targetFrom(ctx, saved, name)
 }
@@ -341,6 +343,11 @@ func (p *Publisher) orphanedRouteReceipt(ctx context.Context, r revision.Publish
 // change against what Dockwell wrote for it, what Cloudflare holds at its name, and
 // what its tunnel's document needs.
 func (p *Publisher) Plan(ctx context.Context, changeID string, routes []revision.PublishRoute, providers []revision.PublishProvider) (map[resource.Ref][]resource.Step, error) {
+	var err error
+	routes, err = p.prepareMoveRetries(ctx, routes)
+	if err != nil {
+		return nil, err
+	}
 	out := map[resource.Ref][]resource.Step{}
 	rules := map[string]bool{} // rules a route of this change adds already, by tunnel|hostname
 	inChange := map[string]*resourcev1.Route{}
@@ -398,6 +405,20 @@ func (p *Publisher) Plan(ctx context.Context, changeID string, routes []revision
 }
 
 func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rules map[string]bool, inChange map[string]*resourcev1.Route, serving map[string]*resourcev1.DnsProvider) ([]resource.Step, error) {
+	if r.After.GetPublish().GetDisableMoveDnssec() {
+		want := proto.CloneOf(r.After)
+		want.Publish.DisableMoveDnssec = false
+		if !proto.Equal(r.Before, want) {
+			return nil, errors.New("turn off DNSSEC in a separate plan while the DNS provider move is active")
+		}
+		t, err := p.dnssecChangeTarget(ctx, r.After.GetDomain(), r.After.GetPublish().GetProvider())
+		if err != nil {
+			return nil, err
+		}
+		ps := resource.ProviderStep{Provider: t.provider, ProviderKind: t.providerKind, Action: resource.ProviderDisableDNSSEC, Target: t.zone.Name, ZoneID: t.zone.ID, Name: t.zone.Name}
+		return []resource.Step{step(r, resource.ActionUpdate, ps, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: t.zone.Name, Detail: "Turns off DNSSEC for the entire zone"})}, nil
+	}
+
 	var written, kept []store.CloudflareRecord
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
 		if err := checkEntryRoute(ctx, tx, r); err != nil {
@@ -514,7 +535,7 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 	if cancellingMove && !afterPub.GetReleaseMove() {
 		dstProv := beforePub.GetMove().GetProvider()
 		hasLiveNew := slices.ContainsFunc(written, func(w store.CloudflareRecord) bool {
-			return !keep[w.ID] && w.Provider == dstProv && w.State != store.CloudflareWithdrawn && w.TakenOnAt == nil
+			return !keep[w.ID] && w.Provider == dstProv && w.State != store.CloudflareWithdrawn && (w.TakenOnAt == nil || w.MoveImportTTL > 0)
 		})
 		if hasLiveNew {
 			if _, err := p.target(ctx, dstProv, strings.ToLower(r.After.GetDomain())); err != nil {
@@ -573,8 +594,10 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 		case cancellingMove && afterPub.GetReleaseMove() && k.Provider == beforePub.GetMove().GetProvider():
 			releaseMode = moveCancelRelease
 		default:
-			if _, err := p.zoneOf(ctx, ps); err != nil {
+			if _, err := p.zoneOf(ctx, ps); errors.As(err, new(Unreadable)) {
 				releaseMode = moveDetachBackup
+			} else if err != nil {
+				return nil, fmt.Errorf("can't check where to put back the record for %s. Check the DNS connection and plan again: %w", k.Name, err)
 			}
 		}
 		var old dnsproviders.Record
@@ -585,12 +608,8 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 			ps.Action, ps.Mode = resource.ProviderDeleteRecord, releaseMode
 			ps.Record = &resource.ProviderRecord{ID: k.ID, Type: k.Type}
 			ps.Was = recordWords(old)
-			ps.Routing = "Keeps a copy of the DNS record for manual recovery, separate from this domain"
-			var access []resource.Access
-			if releaseMode != moveDetachBackup {
-				access = append(access, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: k.Name, Detail: ps.Was})
-			}
-			steps = append(steps, step(r, resource.ActionNone, ps, access...))
+			ps.Routing = "Keeps the record under Integrations, with Put back"
+			steps = append(steps, step(r, resource.ActionNone, ps, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: k.Name, Detail: ps.Was}))
 			continue
 		}
 		ps.Action, ps.Pending, ps.To = resource.ProviderRestoreRecord, k.ID, recordWords(old)
@@ -614,8 +633,8 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 		wKind := recordKindOf(*w)
 		rec := &resource.ProviderRecord{ID: w.ID, Type: w.Type, Name: w.Name, Content: w.Content, Proxied: w.Proxied, TTL: w.TTL, Comment: w.Comment}
 		words := recordWords(dnsproviders.Record{Type: w.Type, Content: w.Content, Proxied: w.Proxied})
-		if w.TakenOnAt != nil {
-			words += ", made in " + dnsprovider.DisplayName(wKind) + ", and Dockwell's since"
+		if at := cmp.Or(w.MoveImportedAt, w.TakenOnAt); at != nil {
+			words += ", made in " + dnsprovider.DisplayName(wKind) + " and taken on " + at.Format("2 January")
 		}
 		// A domain moved to another route of the change goes on with it, as it is (the
 		// review's M1). Keep its provider aligned with the receiving route in the same
@@ -706,7 +725,7 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 		if w.Replaced != "" && !published[recordScope{w.Provider, w.ZoneID, strings.ToLower(w.Name)}] {
 			var old dnsproviders.Record
 			if json.Unmarshal([]byte(w.Replaced), &old) == nil {
-				steps = append(steps, step(r, resource.ActionDelete, resource.ProviderStep{
+				restoreAfterDelete = append(restoreAfterDelete, step(r, resource.ActionDelete, resource.ProviderStep{
 					Provider: w.Provider, ProviderKind: wKind, Action: resource.ProviderRestoreRecord, Target: w.Zone, Name: w.Name, To: recordWords(old), ZoneID: w.ZoneID,
 					Pending: pending(w.ID),
 					Record:  &resource.ProviderRecord{Type: old.Type, Name: old.Name, Content: old.Content, Proxied: old.Proxied, TTL: old.TTL, Comment: old.Comment},
@@ -715,6 +734,24 @@ func (p *Publisher) planRoute(ctx context.Context, r revision.PublishRoute, rule
 		}
 	}
 	steps = append(steps, restoreAfterDelete...)
+	// A fleet takeover may replace an entire address set. Its reviewed records
+	// can be restored beside one another, once the managed records are gone.
+	if r.Before.GetFleet() != nil {
+		restores := map[recordScope][]resource.ProviderRecord{}
+		for i := range steps {
+			ps := steps[i].Provider
+			if ps != nil && ps.Action == resource.ProviderRestoreRecord && ps.Pending != "" {
+				scope := recordScope{ps.Provider, ps.ZoneID, strings.ToLower(ps.Name)}
+				restores[scope] = append(restores[scope], *ps.Record)
+			}
+		}
+		for i := range steps {
+			ps := steps[i].Provider
+			if ps != nil && ps.Action == resource.ProviderRestoreRecord && ps.Pending != "" {
+				ps.RestorePeers = restores[recordScope{ps.Provider, ps.ZoneID, strings.ToLower(ps.Name)}]
+			}
+		}
+	}
 	removal, err := p.planRuleRemoval(ctx, r, inChange)
 	if err != nil {
 		return nil, err
@@ -1346,6 +1383,7 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 			base.Record.ID = x.ID
 			base.Record.Comment = x.Comment
 			base.Mode = moveTakeOn
+			base.ImportTTL = x.TTL
 			base.Routing = "Takes on this matching record and applies the fleet TTL without replacing its address"
 			steps = append(steps, step(r, resource.ActionCreate, base, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: name, Detail: base.Was}))
 			continue
@@ -1409,7 +1447,7 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 func retainMoveStep(r revision.PublishRoute, ps resource.ProviderStep, id, words string) resource.Step {
 	ps.Action, ps.Mode, ps.Was = resource.ProviderTakeOnRecord, moveRetain, words
 	ps.Record.ID = id
-	ps.Routing = "Dockwell keeps managing this record after the move, including when the domain is removed"
+	ps.Routing = "Marks this as managed by Dockwell and removes it when the domain is removed"
 	return step(r, resource.ActionNone, ps, resource.Access{Kind: resource.AccessCloudflareTakeover, Path: ps.Name, Detail: words})
 }
 
