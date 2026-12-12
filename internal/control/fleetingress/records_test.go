@@ -858,3 +858,118 @@ func TestDualProviderRecordKeeperWithdrawRestoreKeepOneAndIsolation(t *testing.T
 		}
 	})
 }
+
+// D3: Retry backoff is isolated per (route, provider, zone) scope. When one
+// provider refuses repeatedly during a move and builds a multi-minute backoff,
+// another failing server must still leave the healthy provider within ADR 0120's
+// 30-second budget, and Troubles must name the failing provider.
+func TestDualProviderRecordKeeperBackoffIsolatedPerProvider(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		s := newRecordStand(t, b)
+		s.routes = []Route{{ID: "rte_dual", Environment: "env_a", Name: "www", Domain: "dual.example.com", Ingress: []string{"srv_1", "srv_2", "srv_3"}}}
+		s.healthy = map[string]bool{"srv_1": true, "srv_2": true, "srv_3": true}
+		dualRec := &dualFakeRecorder{fakeRecorder: s.rec}
+		s.records.Recorder = dualRec
+
+		putProvider := func(provider, kind, zoneID, prefix string) {
+			t.Helper()
+			if err := s.db.Update(t.Context(), func(tx *store.Tx) error {
+				for srv, ip := range map[string]string{"srv_1": "192.0.2.1", "srv_2": "192.0.2.2", "srv_3": "192.0.2.3"} {
+					if err := tx.PutCloudflareRecord(t.Context(), store.CloudflareRecord{
+						ID: prefix + srv, Provider: provider, ProviderKind: kind, ZoneID: zoneID, Zone: "example.com",
+						Name: "dual.example.com", Type: "A", Content: ip, TTL: 60,
+						Comment: "dockwell inst rte_dual", RouteID: "rte_dual", ChangeID: "chg_1",
+						State: store.CloudflarePublished, CreatedAt: time.Now(), Fleet: true, ServerID: srv,
+					}); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		putProvider("cloudflare", "cloudflare", "cf-zone", "cf-")
+		putProvider("hetzner", "hetzner", "hz-zone", "hz:")
+
+		stateByProvider := func() map[string]string {
+			t.Helper()
+			out := map[string]string{}
+			if err := s.db.View(t.Context(), func(tx *store.Tx) error {
+				rows, err := tx.CloudflareRecordsOf(t.Context(), "rte_dual")
+				for i := range rows {
+					out[rows[i].Provider+":"+rows[i].ServerID] = rows[i].State
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+
+		// Establish healthy standing across all three servers.
+		s.look(t, goodLooks)
+
+		// Hetzner starts refusing all writes. Fail srv_2 and tick through
+		// several backoff escalations (~3 minutes) so Hetzner sits in a
+		// multi-minute backoff window.
+		dualRec.failProvider = "hetzner"
+		s.set("srv_2", false)
+		s.look(t, badLooks)
+		got := stateByProvider()
+		if got["cloudflare:srv_2"] != store.CloudflareWithdrawn || got["hetzner:srv_2"] != store.CloudflarePublished {
+			t.Fatalf("after srv_2 failed with Hetzner down: %v", got)
+		}
+		// Advance through two retry cycles so Hetzner's backoff grows past 2m.
+		s.now = s.now.Add(retryFirst + time.Second)
+		s.look(t, 1) // retry #2 -> wait = 1m
+		s.now = s.now.Add(2*retryFirst + time.Second)
+		s.look(t, 1) // retry #3 -> wait = 2m
+		s.now = s.now.Add(4*retryFirst + time.Second)
+		s.look(t, 1) // retry #4 -> wait = 4m (multi-minute backoff now active)
+
+		// Now srv_3 fails while Hetzner has nearly 4 full minutes of backoff left.
+		// Measure virtual elapsed time from failure until Cloudflare withdraws srv_3.
+		failedAt := s.now
+		s.set("srv_3", false)
+		s.look(t, badLooks)
+		elapsed := s.now.Sub(failedAt)
+		got = stateByProvider()
+		if got["cloudflare:srv_3"] != store.CloudflareWithdrawn {
+			t.Fatalf("Hetzner backoff delayed Cloudflare withdrawal of srv_3 after %s: %v", elapsed, got)
+		}
+		if elapsed > 30*time.Second {
+			t.Fatalf("Cloudflare withdrawal took %s, exceeding ADR 0120 30s budget", elapsed)
+		}
+		if got["hetzner:srv_3"] != store.CloudflarePublished {
+			t.Fatalf("Hetzner unexpectedly mutated while refusing: %v", got)
+		}
+
+		// Troubles must report one finding for the domain naming the failing provider (hetzner).
+		troubles := s.records.Troubles()
+		var matching []Trouble
+		for _, tr := range troubles {
+			if tr.Domain == "dual.example.com" {
+				matching = append(matching, tr)
+			}
+		}
+		if len(matching) != 1 || matching[0].Provider != "hetzner" || matching[0].Problem == "" {
+			t.Fatalf("Troubles for dual.example.com = %+v, want 1 trouble naming hetzner", matching)
+		}
+
+		// Once Hetzner recovers and its backoff elapses, both srv_2 and srv_3
+		// are withdrawn at Hetzner and the trouble clears.
+		dualRec.failProvider = ""
+		s.now = s.now.Add(retryMost + time.Second)
+		s.look(t, 1)
+		got = stateByProvider()
+		if got["hetzner:srv_2"] != store.CloudflareWithdrawn || got["hetzner:srv_3"] != store.CloudflareWithdrawn {
+			t.Fatalf("Hetzner did not catch up after recovery: %v", got)
+		}
+		for _, tr := range s.records.Troubles() {
+			if tr.Domain == "dual.example.com" && tr.Problem != "" {
+				t.Fatalf("unexpected trouble remaining after Hetzner recovered: %+v", tr)
+			}
+		}
+	})
+}

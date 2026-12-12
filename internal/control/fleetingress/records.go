@@ -88,8 +88,8 @@ type Records struct {
 	wake     chan struct{}
 	looks    map[lookKey]*looks
 	holds    map[lookKey]*hold
-	troubles map[string]*Trouble
-	retry    map[string]retryAt
+	troubles map[troubleKey]*Trouble
+	retry    map[retryKey]retryAt
 }
 
 // Family is an address family: what a server's A records and its AAAA records
@@ -131,6 +131,24 @@ type hold struct {
 type retryAt struct {
 	at   time.Time
 	wait time.Duration
+}
+
+// providerScope identifies one (provider, zone) group of a route's records so a
+// refusal or outage at one provider never delays failover at the other (ADR 0138).
+type providerScope struct {
+	provider, zoneID string
+}
+
+// retryKey scopes record-keeper retry backoff to one route and (provider, zone)
+// group (empty provider/zoneID covers route-level DB or External errors).
+type retryKey struct {
+	routeID, provider, zoneID string
+}
+
+// troubleKey tracks per-(domain, provider, zone) refusal state so alerts name
+// the failing provider accurately while keeping one finding per domain.
+type troubleKey struct {
+	domain, provider, zoneID string
 }
 
 // Trouble is a fleet domain whose records the provider wouldn't change, since when,
@@ -230,14 +248,26 @@ func (r *Records) standingOf(server, domain string, family Family) (healthy, kno
 	return l.healthy, l.known
 }
 
-// Troubles are the fleet domains last looked at, each with what the provider said
-// if it refused to change their records.
+// Troubles are the fleet domains last looked at, each with what the failing
+// provider said if it refused to change their records.
 func (r *Records) Troubles() []Trouble {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]Trouble, 0, len(r.troubles))
+	byDomain := map[string]Trouble{}
 	for _, t := range r.troubles {
-		out = append(out, *t)
+		cur, exists := byDomain[t.Domain]
+		switch {
+		case !exists:
+			byDomain[t.Domain] = *t
+		case t.Problem != "" && cur.Problem == "":
+			byDomain[t.Domain] = *t
+		case t.Problem != "" && cur.Problem != "" && (t.Since.Before(cur.Since) || (t.Since.Equal(cur.Since) && t.Provider < cur.Provider)):
+			byDomain[t.Domain] = *t
+		}
+	}
+	out := make([]Trouble, 0, len(byDomain))
+	for _, t := range byDomain {
+		out = append(out, t)
 	}
 	slices.SortFunc(out, func(a, b Trouble) int { return strings.Compare(a.Domain, b.Domain) })
 	return out
@@ -323,33 +353,54 @@ func (r *Records) Look(ctx context.Context) error {
 	wg.Wait()
 	r.mu.Lock()
 	if r.looks == nil {
-		r.looks, r.holds, r.troubles, r.retry = map[lookKey]*looks{}, map[lookKey]*hold{}, map[string]*Trouble{}, map[string]retryAt{}
+		r.looks, r.holds, r.troubles, r.retry = map[lookKey]*looks{}, map[lookKey]*hold{}, map[troubleKey]*Trouble{}, map[retryKey]retryAt{}
 	}
 	for i, k := range pairs {
 		r.look(k, results[i].healthy, results[i].known)
 	}
 	r.mu.Unlock()
 	now := r.now()
-	seen := map[string]bool{}
+	seenDomains := map[string]bool{}
+	seenRoutes := map[string]bool{}
+	seenTroubles := map[troubleKey]bool{}
 	for i := range routes {
 		rt := &routes[i]
-		seen[rt.Domain] = true
+		seenDomains[rt.Domain] = true
+		seenRoutes[rt.ID] = true
+		routeKey := retryKey{routeID: rt.ID}
 		r.mu.Lock()
-		wait, waiting := r.retry[rt.ID]
+		routeWait, routeWaiting := r.retry[routeKey]
 		r.mu.Unlock()
-		if waiting && now.Before(wait.at) {
+		if routeWaiting && now.Before(routeWait.at) {
+			seenTroubles[troubleKey{domain: rt.Domain}] = true
 			continue
 		}
 		var rows []store.CloudflareRecord
-		err := r.DB.View(ctx, func(tx *store.Tx) error {
+		routeErr := r.DB.View(ctx, func(tx *store.Tx) error {
 			var err error
 			rows, err = tx.CloudflareRecordsOf(ctx, rt.ID)
 			return err
 		})
-		if err == nil {
+		var scopeErrs map[providerScope]error
+		var skipScopes map[providerScope]bool
+		if routeErr == nil {
+			// Check per-(provider, zone) retry backoff so a refusing provider
+			// never holds back withdrawals at a healthy peer provider (D3).
+			skipScopes = map[providerScope]bool{}
+			r.mu.Lock()
+			for j := range rows {
+				if rows[j].Type != "A" && rows[j].Type != "AAAA" {
+					continue
+				}
+				sc := providerScope{rows[j].Provider, rows[j].ZoneID}
+				if w, ok := r.retry[retryKey{rt.ID, sc.provider, sc.zoneID}]; ok && now.Before(w.at) {
+					skipScopes[sc] = true
+				}
+			}
+			r.mu.Unlock()
 			// Provider calls keep their own client timeouts (15 s on Cloudflare as
 			// on main); only waiting on the Hetzner RRSet lock has the 10 s bound (E1).
-			err = r.ChangeDNS(func() error {
+			routeErr = r.ChangeDNS(func() error {
 				if r.External != nil {
 					ipv4, ipv6, err := r.External(ctx, rt.Domain)
 					if err != nil {
@@ -359,40 +410,79 @@ func (r *Records) Look(ctx context.Context) error {
 						return ipv4 && row.Type == "A" || ipv6 && row.Type == "AAAA"
 					})
 				}
-				return r.keep(ctx, rt, rows, addresses)
+				scopeErrs = r.keep(ctx, rt, rows, addresses, skipScopes)
+				return nil
 			})
 		}
 		r.mu.Lock()
-		if err != nil {
+		if routeErr != nil {
 			next := retryFirst
-			if waiting {
-				next = min(2*wait.wait, retryMost)
+			if routeWaiting {
+				next = min(2*routeWait.wait, retryMost)
 			}
-			r.retry[rt.ID] = retryAt{at: now.Add(next), wait: next}
-			t := r.troubles[rt.Domain]
+			r.retry[routeKey] = retryAt{at: now.Add(next), wait: next}
+			tk := troubleKey{domain: rt.Domain}
+			seenTroubles[tk] = true
+			t := r.troubles[tk]
 			if t == nil || t.Problem == "" {
 				provider := ""
 				if len(rows) > 0 {
 					provider = rows[0].Provider
 				}
 				t = &Trouble{Domain: rt.Domain, Provider: provider, Since: now}
-				r.troubles[rt.Domain] = t
+				r.troubles[tk] = t
 				r.logger().WarnContext(ctx, "the DNS provider refused a change to a fleet domain's records, so they stay as they are; other domains go on. Check the provider under Integrations",
-					slog.String("domain", rt.Domain), slog.String("error", err.Error()))
+					slog.String("domain", rt.Domain), slog.String("error", routeErr.Error()))
 			}
-			t.Problem = err.Error()
+			t.Problem = routeErr.Error()
 		} else {
-			delete(r.retry, rt.ID)
-			if t := r.troubles[rt.Domain]; t == nil || t.Problem != "" {
-				r.troubles[rt.Domain] = &Trouble{Domain: rt.Domain}
+			delete(r.retry, routeKey)
+			clearKey := troubleKey{domain: rt.Domain}
+			seenTroubles[clearKey] = true
+			if t := r.troubles[clearKey]; t == nil || t.Problem != "" {
+				r.troubles[clearKey] = &Trouble{Domain: rt.Domain}
+			}
+			for sc := range skipScopes {
+				seenTroubles[troubleKey{rt.Domain, sc.provider, sc.zoneID}] = true
+			}
+			for sc, err := range scopeErrs {
+				rk := retryKey{rt.ID, sc.provider, sc.zoneID}
+				tk := troubleKey{rt.Domain, sc.provider, sc.zoneID}
+				seenTroubles[tk] = true
+				if err != nil {
+					prev, had := r.retry[rk]
+					next := retryFirst
+					if had {
+						next = min(2*prev.wait, retryMost)
+					}
+					r.retry[rk] = retryAt{at: now.Add(next), wait: next}
+					t := r.troubles[tk]
+					if t == nil || t.Problem == "" {
+						t = &Trouble{Domain: rt.Domain, Provider: sc.provider, Since: now}
+						r.troubles[tk] = t
+						r.logger().WarnContext(ctx, "the DNS provider refused a change to a fleet domain's records, so they stay as they are; other domains go on. Check the provider under Integrations",
+							slog.String("domain", rt.Domain), slog.String("provider", sc.provider), slog.String("error", err.Error()))
+					}
+					t.Problem = err.Error()
+				} else {
+					delete(r.retry, rk)
+					if t := r.troubles[tk]; t == nil || t.Problem != "" {
+						r.troubles[tk] = &Trouble{Domain: rt.Domain, Provider: sc.provider}
+					}
+				}
 			}
 		}
 		r.mu.Unlock()
 	}
 	r.mu.Lock()
-	for d := range r.troubles {
-		if !seen[d] {
-			delete(r.troubles, d)
+	for tk := range r.troubles {
+		if !seenDomains[tk.domain] || !seenTroubles[tk] {
+			delete(r.troubles, tk)
+		}
+	}
+	for rk := range r.retry {
+		if !seenRoutes[rk.routeID] {
+			delete(r.retry, rk)
 		}
 	}
 	r.mu.Unlock()
@@ -438,7 +528,9 @@ type held struct {
 // keep takes out the records of a route's servers that don't serve its domain, as
 // long as each name keeps one of each type, puts back or writes those of servers
 // that do, past their hold-down, and moves a record to its server's new address.
-func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRecord, addresses map[string][]netip.Addr) error {
+// It skips any (provider, zone) scope in skipScopes and returns per-scope results
+// so a refusal at one provider never delays failover at another (ADR 0138).
+func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRecord, addresses map[string][]netip.Addr, skipScopes map[providerScope]bool) map[providerScope]error {
 	var excluded map[string]bool
 	if r.Excluded != nil {
 		excluded = r.Excluded()
@@ -452,10 +544,18 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 	type recordGroup struct{ provider, zoneID, name, typ string }
 	groups := map[recordGroup][]held{}
 	var order []recordGroup
+	scopeResults := map[providerScope]error{}
 	for i := range rows {
 		row := &rows[i]
 		if row.Type != "A" && row.Type != "AAAA" {
 			continue
+		}
+		sc := providerScope{row.Provider, row.ZoneID}
+		if skipScopes[sc] {
+			continue
+		}
+		if _, ok := scopeResults[sc]; !ok {
+			scopeResults[sc] = nil
 		}
 		a, err := netip.ParseAddr(row.Content)
 		if err != nil {
@@ -487,13 +587,13 @@ func (r *Records) keep(ctx context.Context, rt *Route, rows []store.CloudflareRe
 	// During a live DNS provider move (ADR 0138), two provider groups exist for
 	// the same (domain, family). Record hold-down transitions at most once per
 	// (server, domain, family) per tick so flapping backoff never doubles, and
-	// isolate errors per provider group so a failure on one provider never blocks
-	// withdrawing an unhealthy server at the other.
+	// isolate errors per (provider, zone) scope so a failure on one provider
+	// never blocks or backs off withdrawing an unhealthy server at the other.
 	backDone := map[lookKey]bool{}
 	outDone := map[lookKey]bool{}
-	var errs []error
 groupLoop:
 	for _, k := range order {
+		sc := providerScope{k.provider, k.zoneID}
 		list := groups[k]
 		family := familyOf(k.typ)
 		if family == IPv6 && r.IPv6Unchecked() {
@@ -510,7 +610,7 @@ groupLoop:
 				continue
 			}
 			if err := r.Recorder.Readdress(ctx, h.row.ID, h.moved); err != nil {
-				errs = append(errs, err)
+				scopeResults[sc] = errors.Join(scopeResults[sc], err)
 				continue groupLoop
 			}
 			r.logger().InfoContext(ctx, "a server's address changed, so its record of a fleet route follows it", slog.String("server", h.server), slog.String("name", h.row.Name), slog.String("provider", k.provider))
@@ -528,7 +628,7 @@ groupLoop:
 				continue
 			}
 			if err := r.Recorder.PutBack(ctx, h.row.ID); err != nil {
-				errs = append(errs, err)
+				scopeResults[sc] = errors.Join(scopeResults[sc], err)
 				continue groupLoop
 			}
 			if !withdrawing {
@@ -580,7 +680,7 @@ groupLoop:
 					// not log "out of DNS", do not hold-down, and do not retry.
 					continue
 				}
-				errs = append(errs, err)
+				scopeResults[sc] = errors.Join(scopeResults[sc], err)
 				break
 			}
 			if h.server != "" {
@@ -593,7 +693,7 @@ groupLoop:
 			r.logger().InfoContext(ctx, "a server doesn't serve a fleet route's domain, so its record is out of DNS until it does", slog.String("server", h.server), slog.String("name", h.row.Name), slog.String("provider", k.provider))
 		}
 	}
-	return errors.Join(errs...)
+	return scopeResults
 }
 
 // isHetznerRow reports whether a fleet receipt belongs to Hetzner DNS from the

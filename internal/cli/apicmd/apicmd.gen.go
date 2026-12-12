@@ -2665,7 +2665,7 @@ func Methods() []*apicli.Method {
 				{Path: "dns_provider", Help: "Destination DNS provider name, required for START."},
 				{Path: "way", Help: "Destination publishing way for START: ROUTE_WAY_OWN_HTTPS or ROUTE_WAY_PROXY on Cloudflare. Unset defaults to ROUTE_WAY_OWN_HTTPS (or preserves ROUTE_WAY_PROXY when moving between Cloudflare providers)."},
 				{Path: "takes_over", Help: "Hand-made records at the destination provider to take over during START (requires admin passkey)."},
-				{Path: "release_without_delete", Help: "For FINISH only: release Dockwell's receipts at the old provider without deleting records there when the old provider is unreachable (requires admin passkey)."},
+				{Path: "release_without_delete", Help: "For FINISH or CANCEL: stop tracking Dockwell's records at the old provider (FINISH) or destination provider (CANCEL) without contacting an unreachable provider (requires admin passkey)."},
 				{Path: "summary", Help: "Optional summary for the timeline."},
 			},
 			Call: apicli.Unary[v1.PlanDnsProviderMoveRequest, v1.PlanDnsProviderMoveResponse](dockwellv1connect.DomainServicePlanDnsProviderMoveProcedure),
@@ -2749,7 +2749,7 @@ func Methods() []*apicli.Method {
 			Effect:    v1.Effect_EFFECT_READ,
 			Fields: []apicli.Field{
 				{Path: "domain", Help: "The domain, such as \"app.example.com\"."},
-				{Path: "check_dns_move", Help: "Force an immediate fresh delegation and authoritative-nameserver check when a DNS provider move is active on this domain (ADR 0138)."},
+				{Path: "check_dns_move", Help: "Force an immediate fresh delegation and authoritative-nameserver check when a DNS provider move is active on this domain (ADR 0138). Only admins may force a check, and the control plane throttles forced checks per domain."},
 			},
 			Call: apicli.Unary[v1.GetTrafficPathRequest, v1.GetTrafficPathResponse](dockwellv1connect.DomainServiceGetTrafficPathProcedure),
 		},

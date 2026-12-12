@@ -62,12 +62,32 @@ const (
 	DelegationSplit DelegationState = "split"
 )
 
-// DelegationResult is the outcome of reading public NS delegation for one zone.
+// Structured reasons for DelegationUnavailable so callers can report the cause
+// accurately without surfacing raw socket or DNS wire errors (ADR 0138).
+const (
+	DelegationReasonNoReply  = "no_reply"
+	DelegationReasonServFail = "servfail"
+	DelegationReasonNXDomain = "nxdomain"
+	DelegationReasonNoNS     = "no_ns"
+	DelegationReasonDisabled = "disabled"
+)
+
+// dnsTypeDS is the IANA DNS RR type code for DS (Delegation Signer, RFC 4034).
+const dnsTypeDS = dnsmessage.Type(43)
+
+// DelegationResult is the outcome of reading public NS delegation, parent
+// referral delegation/TTL, and DS presence for one zone.
 type DelegationResult struct {
-	Zone        string          `json:"zone"`
-	State       DelegationState `json:"state"`
-	Nameservers []string        `json:"nameservers,omitempty"`
-	Detail      string          `json:"detail,omitempty"`
+	Zone              string          `json:"zone"`
+	State             DelegationState `json:"state"`
+	Reason            string          `json:"reason,omitempty"`
+	Nameservers       []string        `json:"nameservers,omitempty"`
+	ParentState       DelegationState `json:"parent_state,omitempty"`
+	ParentNameservers []string        `json:"parent_nameservers,omitempty"`
+	ParentTTL         uint32          `json:"parent_ttl,omitempty"`
+	DSPresent         bool            `json:"ds_present,omitempty"`
+	DSUnchecked       bool            `json:"ds_unchecked,omitempty"`
+	Detail            string          `json:"detail,omitempty"`
 }
 
 // AuthoritativeAnswer is a direct non-recursive (RD=0) answer from one
@@ -81,13 +101,15 @@ type AuthoritativeAnswer struct {
 	Addresses     []string `json:"addresses,omitempty"`
 }
 
-// DelegationReader reads public DNS delegation and verifies answers directly on
-// authoritative nameservers (ADR 0138). Production uses PublicDelegationReader;
-// tests inject FakeDelegationReader or HTTPDelegationReader so no test touches
-// public resolvers.
+// DelegationReader reads public DNS delegation (both recursive and parent-side
+// referral), zone NS/SOA TTLs, DS presence, and direct authoritative answers
+// (ADR 0138). Production uses PublicDelegationReader; tests inject
+// FakeDelegationReader or HTTPDelegationReader so no test touches public
+// resolvers.
 type DelegationReader interface {
 	Delegation(ctx context.Context, zone string) (DelegationResult, error)
 	AuthoritativeLookup(ctx context.Context, nameserver, name, rrType string) (AuthoritativeAnswer, error)
+	ZoneNSAndSOATTL(ctx context.Context, nameservers []string, zone string) (uint32, error)
 }
 
 // ProviderZoneCandidate pairs a connected DNS provider with its zone's assigned
@@ -150,15 +172,15 @@ func NameserversMatch(delegated, assigned []string) bool {
 }
 
 // MatchDelegatedProvider returns the single candidate provider whose assigned
-// nameservers match delegated. When delegation is not agreed, or zero or more
-// than one candidate matches ("can't tell"), ok is false.
+// nameservers match the parent referral and the recursive lookup. An
+// inconclusive answer or anything but a unique match leaves the choice open.
 func MatchDelegatedProvider(delegated DelegationResult, candidates []ProviderZoneCandidate) (ProviderZoneCandidate, bool) {
-	if delegated.State != DelegationAgreed || len(delegated.Nameservers) == 0 {
+	if delegated.State != DelegationAgreed || delegated.ParentState != DelegationAgreed {
 		return ProviderZoneCandidate{}, false
 	}
 	var matched []ProviderZoneCandidate
 	for _, c := range candidates {
-		if NameserversMatch(delegated.Nameservers, c.Nameservers) {
+		if NameserversMatch(delegated.Nameservers, c.Nameservers) && NameserversMatch(delegated.ParentNameservers, c.Nameservers) {
 			matched = append(matched, c)
 		}
 	}
@@ -185,6 +207,10 @@ type PublicDelegationReader struct {
 	// ResolveNS optionally resolves a nameserver hostname to host:port
 	// endpoints (used in loopback unit tests). Nil resolves via Resolvers on port 53.
 	ResolveNS func(ctx context.Context, host string) ([]string, error)
+	// ParentServers optionally returns host:port endpoints for the parent zone's
+	// authoritative servers (used in loopback unit tests). Nil discovers parent
+	// NS via Resolvers and queries them non-recursively.
+	ParentServers func(ctx context.Context, zone string) ([]string, error)
 }
 
 var _ DelegationReader = (*PublicDelegationReader)(nil)
@@ -230,66 +256,287 @@ func checkDialTarget(addr string) error {
 }
 
 // Delegation queries the configured public resolvers in parallel for zone's NS
-// records and requires at least two agreeing answers with zero disagreements.
+// and DS records, and sends a non-recursive (RD=0) referral query to the parent
+// zone's authoritative servers to verify parent-side delegation and referral TTL
+// (ADR 0138).
 func (r *PublicDelegationReader) Delegation(ctx context.Context, zone string) (DelegationResult, error) {
 	z := strings.TrimRight(strings.ToLower(strings.TrimSpace(zone)), ".")
 	if z == "" {
-		return DelegationResult{State: DelegationUnavailable, Detail: "zone is empty"}, nil
+		return DelegationResult{State: DelegationUnavailable, Reason: DelegationReasonNoNS, Detail: "zone is empty"}, nil
 	}
 	overallCtx, cancel := context.WithTimeout(ctx, r.overallTimeout())
 	defer cancel()
 
 	resolvers := r.resolvers()
-	type res struct {
-		ns  []string
-		err error
+	type nsRes struct {
+		ns    []string
+		rcode dnsmessage.RCode
+		noNS  bool
+		err   error
 	}
-	results := make([]res, len(resolvers))
+	nsResults := make([]nsRes, len(resolvers))
+	dsPresent := make([]bool, len(resolvers))
+	var parent parentReferral
+
 	var wg sync.WaitGroup
 	for i, srv := range resolvers {
 		wg.Go(func() {
 			qctx, qcancel := context.WithTimeout(overallCtx, r.queryTimeout())
 			defer qcancel()
-			ns, err := r.queryNS(qctx, srv, z)
-			results[i] = res{ns: ns, err: err}
+			ns, rcode, err := r.queryNS(qctx, srv, z)
+			nsResults[i] = nsRes{ns: ns, rcode: rcode, noNS: err == nil && len(ns) == 0, err: err}
+		})
+		wg.Go(func() {
+			qctx, qcancel := context.WithTimeout(overallCtx, r.queryTimeout())
+			defer qcancel()
+			if hasDS, _ := queryDS(qctx, srv, z, true); hasDS {
+				dsPresent[i] = true
+			}
 		})
 	}
+	wg.Go(func() {
+		parent = r.queryParentReferral(overallCtx, z)
+	})
 	wg.Wait()
+
+	out := DelegationResult{
+		Zone:              z,
+		ParentState:       parent.state,
+		ParentNameservers: parent.nameservers,
+		ParentTTL:         parent.ttl,
+		DSPresent:         parent.dsPresent || slices.Contains(dsPresent, true),
+		DSUnchecked:       !parent.dsChecked,
+	}
 
 	var agreed [][]string
 	var lastErr error
-	for _, one := range results {
+	sawServFail, sawNXDomain, sawNoNS := false, false, false
+	for _, one := range nsResults {
 		if one.err != nil {
 			lastErr = one.err
+			switch one.rcode {
+			case dnsmessage.RCodeServerFailure:
+				sawServFail = true
+			case dnsmessage.RCodeNameError:
+				sawNXDomain = true
+			default:
+			}
 			continue
 		}
-		if len(one.ns) == 0 {
+		if one.noNS {
+			sawNoNS = true
 			continue
 		}
 		agreed = append(agreed, one.ns)
 	}
 	if len(agreed) < 2 {
-		detail := "fewer than two public resolvers answered NS records for " + z
-		if lastErr != nil {
-			detail = lastErr.Error()
+		out.State = DelegationUnavailable
+		switch {
+		case sawServFail:
+			out.Reason = DelegationReasonServFail
+		case sawNXDomain:
+			out.Reason = DelegationReasonNXDomain
+		case sawNoNS:
+			out.Reason = DelegationReasonNoNS
+		default:
+			out.Reason = DelegationReasonNoReply
 		}
-		return DelegationResult{Zone: z, State: DelegationUnavailable, Detail: detail}, nil
+		if lastErr != nil {
+			out.Detail = lastErr.Error()
+		} else {
+			out.Detail = "fewer than two public resolvers answered NS records for " + z
+		}
+		return out, nil
 	}
 	first := agreed[0]
 	for _, other := range agreed[1:] {
 		if !slices.Equal(first, other) {
-			return DelegationResult{
-				Zone:   z,
-				State:  DelegationSplit,
-				Detail: "public resolvers disagree on NS records for " + z,
-			}, nil
+			out.State = DelegationSplit
+			out.Detail = "public resolvers disagree on NS records for " + z
+			return out, nil
 		}
 	}
-	return DelegationResult{
-		Zone:        z,
-		State:       DelegationAgreed,
-		Nameservers: first,
-	}, nil
+	out.State = DelegationAgreed
+	out.Nameservers = first
+	return out, nil
+}
+
+// ZoneNSAndSOATTL queries one of nameservers directly (RD=0) for zone's apex NS
+// and SOA records and returns the maximum TTL among the apex NS TTL, SOA RR TTL,
+// and SOA minimum TTL (ADR 0138).
+func (r *PublicDelegationReader) ZoneNSAndSOATTL(ctx context.Context, nameservers []string, zone string) (uint32, error) {
+	z := strings.TrimRight(strings.ToLower(strings.TrimSpace(zone)), ".")
+	nsList := NormalizeNameservers(nameservers)
+	if z == "" || len(nsList) == 0 {
+		return 0, errors.New("zone TTL lookup needs zone and nameservers")
+	}
+	overallCtx, cancel := context.WithTimeout(ctx, r.overallTimeout())
+	defer cancel()
+
+	want := z + "."
+	var lastErr error
+	for _, ns := range nsList {
+		endpoints, err := r.resolveNameserver(overallCtx, ns)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		for _, ep := range endpoints {
+			var maxTTL uint32
+			gotNS, gotSOA := false, false
+
+			qctx, qcancel := context.WithTimeout(overallCtx, r.queryTimeout())
+			nsMsg, nsErr := exchangeDNS(qctx, ep, z, dnsmessage.TypeNS, false)
+			qcancel()
+			if nsErr == nil && nsMsg.Authoritative && nsMsg.RCode == dnsmessage.RCodeSuccess {
+				for i := range nsMsg.Answers {
+					ans := &nsMsg.Answers[i]
+					if strings.EqualFold(ans.Header.Name.String(), want) && ans.Header.Type == dnsmessage.TypeNS {
+						if ans.Header.TTL > maxTTL {
+							maxTTL = ans.Header.TTL
+						}
+						gotNS = true
+					}
+				}
+			} else if nsErr != nil {
+				lastErr = nsErr
+			}
+
+			qctx2, qcancel2 := context.WithTimeout(overallCtx, r.queryTimeout())
+			soaMsg, soaErr := exchangeDNS(qctx2, ep, z, dnsmessage.TypeSOA, false)
+			qcancel2()
+			if soaErr == nil && soaMsg.Authoritative && soaMsg.RCode == dnsmessage.RCodeSuccess {
+				for i := range soaMsg.Answers {
+					ans := &soaMsg.Answers[i]
+					if strings.EqualFold(ans.Header.Name.String(), want) {
+						if soa, ok := ans.Body.(*dnsmessage.SOAResource); ok {
+							if ans.Header.TTL > maxTTL {
+								maxTTL = ans.Header.TTL
+							}
+							if soa.MinTTL > maxTTL {
+								maxTTL = soa.MinTTL
+							}
+							gotSOA = true
+						}
+					}
+				}
+			} else if soaErr != nil {
+				lastErr = soaErr
+			}
+
+			if gotNS && gotSOA && maxTTL > 0 {
+				return maxTTL, nil
+			}
+		}
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("could not read both authoritative NS and SOA TTLs for %s", z)
+	}
+	return 0, lastErr
+}
+
+type parentReferral struct {
+	state       DelegationState
+	nameservers []string
+	ttl         uint32
+	dsPresent   bool
+	dsChecked   bool
+}
+
+func (r *PublicDelegationReader) queryParentReferral(ctx context.Context, zone string) parentReferral {
+	endpoints := r.parentEndpoints(ctx, zone)
+	peers := make([]parentReferral, min(4, len(endpoints)))
+	var wg sync.WaitGroup
+	for i := range peers {
+		wg.Go(func() {
+			qctx, cancel := context.WithTimeout(ctx, r.queryTimeout())
+			defer cancel()
+			msg, err := exchangeDNS(qctx, endpoints[i], zone, dnsmessage.TypeNS, false)
+			// A provider that hosts both parent and child may return the child's
+			// authoritative apex answer. Only a referral proves a parent NS cut.
+			if err != nil || msg.RCode != dnsmessage.RCodeSuccess || msg.Authoritative || len(msg.Answers) != 0 {
+				return
+			}
+			peer := &peers[i]
+			for j := range msg.Authorities {
+				rr := &msg.Authorities[j]
+				if ns, ok := rr.Body.(*dnsmessage.NSResource); ok && strings.EqualFold(rr.Header.Name.String(), zone+".") {
+					peer.nameservers = append(peer.nameservers, ns.NS.String())
+					peer.ttl = max(peer.ttl, rr.Header.TTL)
+				}
+			}
+			peer.nameservers = NormalizeNameservers(peer.nameservers)
+			if len(peer.nameservers) > 0 {
+				peer.dsPresent, peer.dsChecked = queryDS(qctx, endpoints[i], zone, false)
+			}
+		})
+	}
+	wg.Wait()
+	out := parentReferral{state: DelegationUnavailable}
+	for _, peer := range peers {
+		if len(peer.nameservers) == 0 {
+			continue
+		}
+		switch {
+		case out.state == DelegationUnavailable:
+			out.nameservers, out.state = peer.nameservers, DelegationAgreed
+		case !slices.Equal(out.nameservers, peer.nameservers):
+			out.state = DelegationSplit
+		}
+		out.ttl = max(out.ttl, peer.ttl)
+		out.dsPresent = out.dsPresent || peer.dsPresent
+		out.dsChecked = out.dsChecked || peer.dsChecked
+	}
+	return out
+}
+
+func (r *PublicDelegationReader) parentEndpoints(ctx context.Context, zone string) []string {
+	if r.ParentServers != nil {
+		eps, err := r.ParentServers(ctx, zone)
+		if err != nil {
+			return nil
+		}
+		return eps
+	}
+	// Look for the nearest ancestor with an exact NS answer. Intermediate
+	// labels needn't be zone cuts. The overall timeout bounds the search.
+	cur := zone
+	for ctx.Err() == nil {
+		dot := strings.IndexByte(cur, '.')
+		if dot < 0 || dot+1 >= len(cur) {
+			break
+		}
+		parent := cur[dot+1:]
+		cur = parent
+		var parentNS []string
+		for _, srv := range r.resolvers() {
+			qctx, cancel := context.WithTimeout(ctx, r.queryTimeout())
+			ns, _, err := r.queryNS(qctx, srv, parent)
+			cancel()
+			if err == nil && len(ns) > 0 {
+				parentNS = ns
+				break
+			}
+		}
+		if len(parentNS) == 0 {
+			continue
+		}
+		var endpoints []string
+		limit := min(2, len(parentNS))
+		for _, ns := range parentNS[:limit] {
+			eps, err := r.resolveNameserver(ctx, ns)
+			if err != nil {
+				continue
+			}
+			for _, ep := range eps {
+				if !slices.Contains(endpoints, ep) {
+					endpoints = append(endpoints, ep)
+				}
+			}
+		}
+		return endpoints
+	}
+	return nil
 }
 
 // AuthoritativeLookup queries nameserver directly (RD=0) for name and rrType ("A" or "AAAA").
@@ -377,13 +624,13 @@ func (r *PublicDelegationReader) resolveNameserver(ctx context.Context, ns strin
 	return endpoints, nil
 }
 
-func (r *PublicDelegationReader) queryNS(ctx context.Context, server, zone string) ([]string, error) {
+func (r *PublicDelegationReader) queryNS(ctx context.Context, server, zone string) ([]string, dnsmessage.RCode, error) {
 	msg, err := exchangeDNS(ctx, server, zone, dnsmessage.TypeNS, true)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if msg.RCode != dnsmessage.RCodeSuccess {
-		return nil, fmt.Errorf("%s answered rcode %d for NS %s", server, msg.RCode, zone)
+		return nil, msg.RCode, fmt.Errorf("%s answered rcode %d for NS %s", server, msg.RCode, zone)
 	}
 	want := zone + "."
 	var out []string
@@ -396,7 +643,31 @@ func (r *PublicDelegationReader) queryNS(ctx context.Context, server, zone strin
 			out = append(out, ns.NS.String())
 		}
 	}
-	return NormalizeNameservers(out), nil
+	return NormalizeNameservers(out), msg.RCode, nil
+}
+
+func queryDS(ctx context.Context, server, zone string, recursive bool) (present, checked bool) {
+	msg, err := exchangeDNS(ctx, server, zone, dnsTypeDS, recursive)
+	if err != nil || msg.RCode != dnsmessage.RCodeSuccess || (!recursive && !msg.Authoritative) {
+		return false, false
+	}
+	want := zone + "."
+	for i := range msg.Answers {
+		ans := &msg.Answers[i]
+		if strings.EqualFold(ans.Header.Name.String(), want) && ans.Header.Type == dnsTypeDS {
+			return true, true
+		}
+	}
+	// For a direct negative answer require the parent SOA. An empty packet
+	// or a child-zone SOA does not establish absence at the parent.
+	for i := range msg.Authorities {
+		rr := &msg.Authorities[i]
+		owner := strings.ToLower(rr.Header.Name.String())
+		if rr.Header.Type == dnsmessage.TypeSOA && owner != want && strings.HasSuffix("."+want, "."+owner) {
+			return false, true
+		}
+	}
+	return false, false
 }
 
 func extractAddresses(msg dnsmessage.Message, host string, qtype dnsmessage.Type) []string {
@@ -561,9 +832,11 @@ func (o OffDelegationReader) Delegation(_ context.Context, zone string) (Delegat
 		reason = "public DNS delegation checks are disabled in test mode"
 	}
 	return DelegationResult{
-		Zone:   strings.TrimRight(strings.ToLower(strings.TrimSpace(zone)), "."),
-		State:  DelegationUnavailable,
-		Detail: reason,
+		Zone:        strings.TrimRight(strings.ToLower(strings.TrimSpace(zone)), "."),
+		State:       DelegationUnavailable,
+		Reason:      DelegationReasonDisabled,
+		ParentState: DelegationUnavailable,
+		Detail:      reason,
 	}, nil
 }
 
@@ -574,6 +847,15 @@ func (o OffDelegationReader) AuthoritativeLookup(_ context.Context, nameserver, 
 		reason = "authoritative DNS lookups are disabled in test mode"
 	}
 	return AuthoritativeAnswer{Nameserver: nameserver, Name: name, Type: rrType}, errors.New(reason)
+}
+
+// ZoneNSAndSOATTL returns an error without touching the network.
+func (o OffDelegationReader) ZoneNSAndSOATTL(_ context.Context, _ []string, _ string) (uint32, error) {
+	reason := o.Reason
+	if reason == "" {
+		reason = "zone TTL lookups are disabled in test mode"
+	}
+	return 0, errors.New(reason)
 }
 
 // HTTPDelegationReader reads delegation and authoritative answers from a local
@@ -614,10 +896,46 @@ func (h *HTTPDelegationReader) Delegation(ctx context.Context, zone string) (Del
 	}
 	got.Zone = z
 	got.Nameservers = NormalizeNameservers(got.Nameservers)
+	got.ParentNameservers = NormalizeNameservers(got.ParentNameservers)
 	if got.State == "" {
 		got.State = DelegationUnavailable
 	}
+	if got.State == DelegationUnavailable && got.Reason == "" {
+		got.Reason = DelegationReasonNoReply
+	}
+	if got.State == DelegationAgreed && got.ParentState == "" && len(got.ParentNameservers) == 0 {
+		got.ParentState = DelegationAgreed
+		got.ParentNameservers = slices.Clone(got.Nameservers)
+	}
 	return got, nil
+}
+
+// ZoneNSAndSOATTL queries GET <Base>/zone-ttl?zone=<zone>.
+func (h *HTTPDelegationReader) ZoneNSAndSOATTL(ctx context.Context, _ []string, zone string) (uint32, error) {
+	z := strings.TrimRight(strings.ToLower(strings.TrimSpace(zone)), ".")
+	u := strings.TrimRight(h.Base, "/") + "/zone-ttl?zone=" + url.QueryEscape(z)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, http.NoBody)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := h.doer().Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return 0, fmt.Errorf("zone-ttl stand-in returned %d", resp.StatusCode)
+	}
+	var got struct {
+		TTL uint32 `json:"ttl"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&got); err != nil {
+		return 0, err
+	}
+	if got.TTL == 0 {
+		return 0, errors.New("zone TTL unavailable")
+	}
+	return got.TTL, nil
 }
 
 // AuthoritativeLookup queries GET <Base>/authoritative?ns=<ns>&name=<name>&type=<type>.
@@ -653,6 +971,7 @@ type FakeDelegationReader struct {
 	mu          sync.Mutex
 	delegations map[string]DelegationResult
 	auth        map[string]AuthoritativeAnswer
+	zoneTTLs    map[string]uint32
 	// AuthFunc, when set, answers AuthoritativeLookup dynamically when no
 	// explicit entry was seeded via SetAuthoritative.
 	AuthFunc func(nameserver, name, rrType string) (AuthoritativeAnswer, error)
@@ -665,20 +984,49 @@ func NewFakeDelegationReader() *FakeDelegationReader {
 	return &FakeDelegationReader{
 		delegations: map[string]DelegationResult{},
 		auth:        map[string]AuthoritativeAnswer{},
+		zoneTTLs:    map[string]uint32{},
 	}
 }
 
 // SetDelegation configures the public NS delegation returned for zone.
+// When State is DelegationAgreed and ParentState/ParentNameservers are omitted,
+// the parent referral defaults to matching Nameservers so tests that specifically
+// exercise parent-vs-child disagreement can set ParentState/ParentNameservers
+// explicitly.
 func (f *FakeDelegationReader) SetDelegation(zone string, res DelegationResult) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	z := strings.TrimRight(strings.ToLower(strings.TrimSpace(zone)), ".")
 	res.Zone = z
 	res.Nameservers = NormalizeNameservers(res.Nameservers)
+	res.ParentNameservers = NormalizeNameservers(res.ParentNameservers)
+	if res.State == DelegationAgreed && res.ParentState == "" && len(res.ParentNameservers) == 0 {
+		res.ParentState = DelegationAgreed
+		res.ParentNameservers = slices.Clone(res.Nameservers)
+	}
+	if res.State == DelegationUnavailable && res.Reason == "" {
+		res.Reason = DelegationReasonNoReply
+	}
 	if f.delegations == nil {
 		f.delegations = map[string]DelegationResult{}
 	}
 	f.delegations[z] = res
+}
+
+// SetZoneTTL configures the apex NS/SOA TTL (seconds) returned for zone by
+// ZoneNSAndSOATTL. Setting 0 clears the TTL (simulating an unreadable source).
+func (f *FakeDelegationReader) SetZoneTTL(zone string, ttl uint32) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	z := strings.TrimRight(strings.ToLower(strings.TrimSpace(zone)), ".")
+	if f.zoneTTLs == nil {
+		f.zoneTTLs = map[string]uint32{}
+	}
+	if ttl == 0 {
+		delete(f.zoneTTLs, z)
+	} else {
+		f.zoneTTLs[z] = ttl
+	}
 }
 
 // SetAuthoritative configures the direct authoritative answer for (ns, name, rrType).
@@ -716,9 +1064,21 @@ func (f *FakeDelegationReader) Delegation(_ context.Context, zone string) (Deleg
 	if res, ok := f.delegations[z]; ok {
 		cp := res
 		cp.Nameservers = slices.Clone(res.Nameservers)
+		cp.ParentNameservers = slices.Clone(res.ParentNameservers)
 		return cp, nil
 	}
-	return DelegationResult{Zone: z, State: DelegationUnavailable, Detail: "no delegation configured for " + z}, nil
+	return DelegationResult{Zone: z, State: DelegationUnavailable, Reason: DelegationReasonNoReply, ParentState: DelegationUnavailable, Detail: "no delegation configured for " + z}, nil
+}
+
+// ZoneNSAndSOATTL returns the seeded zone NS/SOA TTL, or an error when unset.
+func (f *FakeDelegationReader) ZoneNSAndSOATTL(_ context.Context, _ []string, zone string) (uint32, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	z := strings.TrimRight(strings.ToLower(strings.TrimSpace(zone)), ".")
+	if ttl, ok := f.zoneTTLs[z]; ok && ttl > 0 {
+		return ttl, nil
+	}
+	return 0, fmt.Errorf("no zone TTL configured for %s", z)
 }
 
 // AuthoritativeLookup returns the seeded authoritative answer, falls back to

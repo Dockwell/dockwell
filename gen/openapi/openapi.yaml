@@ -5347,7 +5347,8 @@ paths:
                   in: query
                   description: |-
                     Force an immediate fresh delegation and authoritative-nameserver check
-                     when a DNS provider move is active on this domain (ADR 0138).
+                     when a DNS provider move is active on this domain (ADR 0138). Only admins
+                     may force a check, and the control plane throttles forced checks per domain.
                   schema:
                     type: boolean
             responses:
@@ -35421,9 +35422,9 @@ components:
                 releaseWithoutDelete:
                     type: boolean
                     description: |-
-                        For FINISH only: release Dockwell's receipts at the old provider without
-                         deleting records there when the old provider is unreachable (requires admin
-                         passkey).
+                        For FINISH or CANCEL: stop tracking Dockwell's records at the old provider
+                         (FINISH) or destination provider (CANCEL) without contacting an unreachable
+                         provider (requires admin passkey).
                 summary:
                     type: string
                     description: Optional summary for the timeline.
@@ -39477,9 +39478,17 @@ components:
                     type: boolean
                     description: |-
                         Transient per-change flag used when finishing a verified move whose
-                         previous provider is unreachable: lets go of Dockwell's receipts at the old
-                         provider without calling it to delete records (requires admin passkey).
+                         previous provider is unreachable: lets go of Dockwell's tracking of old
+                         records without calling the old provider (requires admin passkey).
                          Stripped before storing the revision.
+                releaseMove:
+                    type: boolean
+                    description: |-
+                        Transient per-change flag used when cancelling a move whose destination
+                         provider is unreachable while public delegation stays on the source
+                         provider: lets go of Dockwell's tracking of destination records without
+                         calling the destination (requires admin passkey). Stripped before storing
+                         the revision.
             description: How a route's domain is published at a DNS provider (ADR
                 0104, ADR 0136, ADR 0138).
         RouteRateLimit:
@@ -45106,8 +45115,8 @@ components:
                 detail:
                     type: string
                     description: |-
-                        Short detail when waiting on a specific nameserver, record or unreadable
-                         provider.
+                        Deprecated free-text detail kept for compatibility; the panel formats
+                         detail_code and the structured detail_* fields instead.
                 canCancel:
                     type: boolean
                     description: Whether Cancel move is currently safe to plan.
@@ -45133,6 +45142,109 @@ components:
                     description: When delegation and authoritative answers were last
                         checked.
                     format: date-time
+                toUnreadable:
+                    type: boolean
+                    description: |-
+                        True when the destination provider is unreachable or its token is rejected,
+                         so Cancel needs release_without_delete (admin passkey).
+                dnssecActive:
+                    type: boolean
+                    description: |-
+                        True when the zone has active DNSSEC (public DS record or source signing),
+                         so the registrar nameserver switch must wait until DNSSEC is turned off.
+                finishReadyAt:
+                    type: string
+                    description: |-
+                        Earliest time Finish move may delete old records after delegation moved
+                         (delegated_at plus max of parent referral NS TTL and source zone NS/SOA TTL,
+                         falling back to 48 h when unreadable).
+                    format: date-time
+                cancelReadyAt:
+                    type: string
+                    description: |-
+                        Earliest time Cancel move may delete destination records after delegation
+                         returned to the source provider following an earlier move toward destination.
+                    format: date-time
+                detailCode:
+                    enum:
+                        - DNS_MOVE_DETAIL_CODE_UNSPECIFIED
+                        - DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER
+                        - DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_MISSING
+                        - DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_HELD
+                        - DNS_MOVE_DETAIL_CODE_DESTINATION_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_NO_ASSIGNED_NAMESERVERS
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_NO_REPLY
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_SERVFAIL
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_NXDOMAIN
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_NO_NS
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_DISABLED
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_SPLIT
+                        - DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_MISMATCH
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_MIXED
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_ACTIVE
+                        - DNS_MOVE_DETAIL_CODE_AUTH_UNREACHABLE
+                        - DNS_MOVE_DETAIL_CODE_AUTH_DNS_ERROR
+                        - DNS_MOVE_DETAIL_CODE_AUTH_NOT_AUTHORITATIVE
+                        - DNS_MOVE_DETAIL_CODE_AUTH_NO_RECORDS
+                        - DNS_MOVE_DETAIL_CODE_AUTH_MISSING_ADDRESS
+                        - DNS_MOVE_DETAIL_CODE_PROXIED_RECORD_MISSING
+                        - DNS_MOVE_DETAIL_CODE_QUIET_WAIT
+                        - DNS_MOVE_DETAIL_CODE_CANCEL_QUIET_WAIT
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_AT_DESTINATION
+                        - DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_UNAVAILABLE
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED
+                    type: string
+                    description: Structured status or waiting reason localized by
+                        the panel.
+                    format: enum
+                detailNameserver:
+                    type: string
+                    description: Nameserver referenced by detail_code, when applicable.
+                detailRecordType:
+                    type: string
+                    description: DNS record type ("A" or "AAAA") referenced by detail_code,
+                        when applicable.
+                detailAddress:
+                    type: string
+                    description: IP address referenced by detail_code, when applicable.
+                detailProvider:
+                    type: string
+                    description: Provider connection name referenced by detail_code,
+                        when applicable.
+                cancelBlockedCode:
+                    enum:
+                        - DNS_MOVE_DETAIL_CODE_UNSPECIFIED
+                        - DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER
+                        - DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_MISSING
+                        - DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_HELD
+                        - DNS_MOVE_DETAIL_CODE_DESTINATION_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_NO_ASSIGNED_NAMESERVERS
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_NO_REPLY
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_SERVFAIL
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_NXDOMAIN
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_NO_NS
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_DISABLED
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_SPLIT
+                        - DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_MISMATCH
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_MIXED
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_ACTIVE
+                        - DNS_MOVE_DETAIL_CODE_AUTH_UNREACHABLE
+                        - DNS_MOVE_DETAIL_CODE_AUTH_DNS_ERROR
+                        - DNS_MOVE_DETAIL_CODE_AUTH_NOT_AUTHORITATIVE
+                        - DNS_MOVE_DETAIL_CODE_AUTH_NO_RECORDS
+                        - DNS_MOVE_DETAIL_CODE_AUTH_MISSING_ADDRESS
+                        - DNS_MOVE_DETAIL_CODE_PROXIED_RECORD_MISSING
+                        - DNS_MOVE_DETAIL_CODE_QUIET_WAIT
+                        - DNS_MOVE_DETAIL_CODE_CANCEL_QUIET_WAIT
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_AT_DESTINATION
+                        - DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_UNAVAILABLE
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED
+                    type: string
+                    description: Structured reason Cancel move is currently disabled,
+                        when can_cancel is false.
+                    format: enum
             description: |-
                 TrafficDnsMove describes an in-progress move of a fleet domain from one DNS
                  provider to another (ADR 0138).

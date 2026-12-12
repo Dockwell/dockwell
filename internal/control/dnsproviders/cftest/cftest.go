@@ -38,6 +38,9 @@ type API struct {
 	Nameservers map[string][]string
 	// SSL is each zone's SSL/TLS mode; "full" where it says none.
 	SSL map[string]string
+	// DNSSEC is each zone's DNSSEC status ("active", "pending", "disabled");
+	// "disabled" where it says none (ADR 0138).
+	DNSSEC map[string]string
 	// records are the records written, by zone, then ID.
 	records map[string]map[string]Record
 	// Tunnels are the account's tunnels, by ID.
@@ -128,7 +131,7 @@ var IDs = map[string]string{ //nolint:gosec // permission groups' public IDs, no
 // New is a stand-in that holds zones, and takes token for each of them, reading and
 // writing.
 func New(token string, zones ...string) *API {
-	return &API{Tokens: map[string]Token{token: {Reads: zones, Writes: zones}}, Zones: zones}
+	return &API{Tokens: map[string]Token{token: {Reads: zones, Writes: zones}}, Zones: zones, DNSSEC: map[string]string{}}
 }
 
 // Records are the records in zone now, by name.
@@ -392,6 +395,9 @@ func (a *API) zone(w http.ResponseWriter, r *http.Request, t Token, parts []stri
 		}
 		a.SSL[zone] = body.Value
 		succeed(w, map[string]any{"id": "ssl", "value": body.Value, "editable": true}, nil)
+	case len(parts) == 2 && parts[1] == "dnssec" && r.Method == http.MethodGet:
+		status := cmp.Or(a.DNSSEC[zone], "disabled")
+		succeed(w, map[string]any{"status": status}, nil)
 	case len(parts) >= 2 && parts[1] == "dns_records":
 		a.records2(w, r, t, zone, parts[2:])
 	default:
@@ -633,6 +639,16 @@ func (a *API) SetMode(zone, mode string) {
 		a.SSL = map[string]string{}
 	}
 	a.SSL[zone] = mode
+}
+
+// SetDNSSEC sets zone's DNSSEC status ("active", "pending", "disabled").
+func (a *API) SetDNSSEC(zone, status string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.DNSSEC == nil {
+		a.DNSSEC = map[string]string{}
+	}
+	a.DNSSEC[zone] = status
 }
 
 // OnPut sets BeforePut while requests may be served.

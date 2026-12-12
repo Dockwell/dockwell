@@ -297,6 +297,13 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// RevokeToken makes the test provider refuse the token on subsequent requests.
+func (a *API) RevokeToken(token string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.Tokens, token)
+}
+
 func (a *API) auth(r *http.Request) (Token, bool) {
 	const prefix = "Bearer "
 	h := r.Header.Get("Authorization")

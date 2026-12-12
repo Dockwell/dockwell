@@ -1216,7 +1216,8 @@ message GetTrafficPathRequest {
   // The domain, such as "app.example.com".
   string domain = 1;
   // Force an immediate fresh delegation and authoritative-nameserver check
-  // when a DNS provider move is active on this domain (ADR 0138).
+  // when a DNS provider move is active on this domain (ADR 0138). Only admins
+  // may force a check, and the control plane throttles forced checks per domain.
   bool check_dns_move = 2;
 }
 
@@ -1307,9 +1308,9 @@ message PlanDnsProviderMoveRequest {
   // Hand-made records at the destination provider to take over during START
   // (requires admin passkey).
   repeated dockwell.resource.v1alpha1.TakeOver takes_over = 5;
-  // For FINISH only: release Dockwell's receipts at the old provider without
-  // deleting records there when the old provider is unreachable (requires admin
-  // passkey).
+  // For FINISH or CANCEL: stop tracking Dockwell's records at the old provider
+  // (FINISH) or destination provider (CANCEL) without contacting an unreachable
+  // provider (requires admin passkey).
   bool release_without_delete = 6;
   // Optional summary for the timeline.
   string summary = 7;
@@ -1344,6 +1345,65 @@ enum DnsMovePhase {
   DNS_MOVE_PHASE_CANCELLED = 6;
 }
 
+// DnsMoveDetailCode is a structured status or waiting reason for an active
+// live fleet domain DNS provider move, localized by the panel (ADR 0138).
+enum DnsMoveDetailCode {
+  DNS_MOVE_DETAIL_CODE_UNSPECIFIED = 0;
+  // No ingress server currently serves the domain.
+  DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER = 1;
+  // A serving server's address record is not yet written at the destination.
+  DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_MISSING = 2;
+  // A serving server's destination record is still held (not yet live).
+  DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_HELD = 3;
+  // The destination provider cannot be reached or its token was refused.
+  DNS_MOVE_DETAIL_CODE_DESTINATION_UNREADABLE = 4;
+  // The destination zone returned no assigned authoritative nameservers.
+  DNS_MOVE_DETAIL_CODE_NO_ASSIGNED_NAMESERVERS = 5;
+  // The control server received no answer from public DNS resolvers on port 53.
+  DNS_MOVE_DETAIL_CODE_DELEGATION_NO_REPLY = 6;
+  // Public DNS resolvers returned SERVFAIL for the zone.
+  DNS_MOVE_DETAIL_CODE_DELEGATION_SERVFAIL = 7;
+  // Public DNS resolvers returned NXDOMAIN for the zone.
+  DNS_MOVE_DETAIL_CODE_DELEGATION_NXDOMAIN = 8;
+  // Public DNS returned no NS records at the zone name.
+  DNS_MOVE_DETAIL_CODE_DELEGATION_NO_NS = 9;
+  // Public DNS delegation checks are disabled on this control plane.
+  DNS_MOVE_DETAIL_CODE_DELEGATION_DISABLED = 10;
+  // Independent public resolvers disagree on the zone's nameservers.
+  DNS_MOVE_DETAIL_CODE_DELEGATION_SPLIT = 11;
+  // Child apex NS records changed, but the parent zone still delegates elsewhere.
+  DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_MISMATCH = 12;
+  // Public delegation mixes nameservers from the source and destination providers.
+  DNS_MOVE_DETAIL_CODE_DELEGATION_MIXED = 13;
+  // Public delegation points at nameservers outside the source and destination.
+  DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER = 14;
+  // The zone has active DNSSEC (DS record or source signing); turn it off first.
+  DNS_MOVE_DETAIL_CODE_DNSSEC_ACTIVE = 15;
+  // An assigned destination nameserver did not answer a direct lookup.
+  DNS_MOVE_DETAIL_CODE_AUTH_UNREACHABLE = 16;
+  // An assigned destination nameserver answered with a DNS error code.
+  DNS_MOVE_DETAIL_CODE_AUTH_DNS_ERROR = 17;
+  // An assigned destination nameserver did not answer authoritatively (AA=0).
+  DNS_MOVE_DETAIL_CODE_AUTH_NOT_AUTHORITATIVE = 18;
+  // An assigned destination nameserver returned no records for the domain yet.
+  DNS_MOVE_DETAIL_CODE_AUTH_NO_RECORDS = 19;
+  // An assigned destination nameserver does not answer with an expected address.
+  DNS_MOVE_DETAIL_CODE_AUTH_MISSING_ADDRESS = 20;
+  // A proxied destination record is missing from the destination provider's API.
+  DNS_MOVE_DETAIL_CODE_PROXIED_RECORD_MISSING = 21;
+  // Destination is verified, waiting for cached old delegation TTLs to expire.
+  DNS_MOVE_DETAIL_CODE_QUIET_WAIT = 22;
+  // Delegation returned to the source after visiting the destination; waiting for
+  // cached destination delegation TTLs to expire before removing new records.
+  DNS_MOVE_DETAIL_CODE_CANCEL_QUIET_WAIT = 23;
+  // Public delegation already points at the destination provider.
+  DNS_MOVE_DETAIL_CODE_DELEGATION_AT_DESTINATION = 24;
+  // The parent zone's referral could not be read to confirm delegation.
+  DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_UNAVAILABLE = 25;
+  // The parent answered the referral but its DS records could not be checked.
+  DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED = 26;
+}
+
 // TrafficDnsMove describes an in-progress move of a fleet domain from one DNS
 // provider to another (ADR 0138).
 message TrafficDnsMove {
@@ -1369,8 +1429,8 @@ message TrafficDnsMove {
   repeated string observed_nameservers = 11;
   // True when independent public resolvers disagree on the zone's nameservers.
   bool delegation_split = 12;
-  // Short detail when waiting on a specific nameserver, record or unreadable
-  // provider.
+  // Deprecated free-text detail kept for compatibility; the panel formats
+  // detail_code and the structured detail_* fields instead.
   string detail = 13;
   // Whether Cancel move is currently safe to plan.
   bool can_cancel = 14;
@@ -1385,6 +1445,31 @@ message TrafficDnsMove {
   google.protobuf.Timestamp delegated_at = 18;
   // When delegation and authoritative answers were last checked.
   google.protobuf.Timestamp checked_at = 19;
+  // True when the destination provider is unreachable or its token is rejected,
+  // so Cancel needs release_without_delete (admin passkey).
+  bool to_unreadable = 20;
+  // True when the zone has active DNSSEC (public DS record or source signing),
+  // so the registrar nameserver switch must wait until DNSSEC is turned off.
+  bool dnssec_active = 21;
+  // Earliest time Finish move may delete old records after delegation moved
+  // (delegated_at plus max of parent referral NS TTL and source zone NS/SOA TTL,
+  // falling back to 48 h when unreadable).
+  google.protobuf.Timestamp finish_ready_at = 22;
+  // Earliest time Cancel move may delete destination records after delegation
+  // returned to the source provider following an earlier move toward destination.
+  google.protobuf.Timestamp cancel_ready_at = 23;
+  // Structured status or waiting reason localized by the panel.
+  DnsMoveDetailCode detail_code = 24;
+  // Nameserver referenced by detail_code, when applicable.
+  string detail_nameserver = 25;
+  // DNS record type ("A" or "AAAA") referenced by detail_code, when applicable.
+  string detail_record_type = 26;
+  // IP address referenced by detail_code, when applicable.
+  string detail_address = 27;
+  // Provider connection name referenced by detail_code, when applicable.
+  string detail_provider = 28;
+  // Structured reason Cancel move is currently disabled, when can_cancel is false.
+  DnsMoveDetailCode cancel_blocked_code = 29;
 }
 
 // TrafficAwaited is a server a fleet domain waits for, and why it isn't ingress yet.

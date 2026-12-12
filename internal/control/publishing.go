@@ -138,29 +138,26 @@ func publisher(cfg *Config) *publish.Publisher {
 		})
 		return out, err
 	}
-	p.Routes = func(ctx context.Context) (map[string]*resourcev1.Route, error) {
+	p.Routes = func(ctx context.Context, tx *store.Tx) (map[string]*resourcev1.Route, error) {
 		out := map[string]*resourcev1.Route{}
-		err := cfg.Store.View(ctx, func(tx *store.Tx) error {
-			stored, err := tx.ListKind(ctx, "route")
+		stored, err := tx.ListKind(ctx, "route")
+		if err != nil {
+			return nil, err
+		}
+		for i := range stored {
+			r := &stored[i]
+			if r.Spec == nil {
+				continue
+			}
+			spec, err := cfg.Secrets.Decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
 			if err != nil {
-				return err
+				return nil, fmt.Errorf("can't read the route %s: %w", r.Name, err)
 			}
-			for i := range stored {
-				r := &stored[i]
-				if r.Spec == nil {
-					continue
-				}
-				spec, err := cfg.Secrets.Decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
-				if err != nil {
-					return fmt.Errorf("can't read the route %s: %w", r.Name, err)
-				}
-				if route, ok := spec.(*resourcev1.Route); ok {
-					out[r.ID] = route
-				}
+			if route, ok := spec.(*resourcev1.Route); ok {
+				out[r.ID] = route
 			}
-			return nil
-		})
-		return out, err
+		}
+		return out, nil
 	}
 	return p
 }

@@ -105,20 +105,27 @@ func (p *Publisher) apply(ctx context.Context, changeID string, route revision.P
 		case letGoRule:
 			return p.letGoOfRecord(ctx, s)
 		case moveFinishRelease:
-			if err := p.verifyMoveBeforeFinish(ctx, route); err != nil {
+			if err := p.verifyMoveBeforeFinish(ctx, route, true); err != nil {
 				return "", err
 			}
 			return p.letGoOfRecord(ctx, s)
 		case moveFinishDelete:
-			if err := p.verifyMoveBeforeFinish(ctx, route); err != nil {
+			if err := p.verifyMoveBeforeFinish(ctx, route, false); err != nil {
 				return "", err
 			}
 			return p.deleteRecord(ctx, changeID, route.ID, s)
+		case moveCancelRelease:
+			if err := p.verifyMoveBeforeCancel(ctx, route, nil); err != nil {
+				return "", err
+			}
+			return p.letGoOfRecord(ctx, s)
 		case moveCancelDelete:
-			if err := p.verifyMoveBeforeCancel(ctx, route); err != nil {
+			if err := p.verifyMoveBeforeCancel(ctx, route, nil); err != nil {
 				return "", err
 			}
 			return p.deleteRecord(ctx, changeID, route.ID, s)
+		case moveRemoveConflict:
+			return p.removeConflictRecord(ctx, changeID, route, s)
 		default:
 			return p.deleteRecord(ctx, changeID, route.ID, s)
 		}
@@ -346,40 +353,7 @@ func (p *Publisher) createRecordWithID(ctx context.Context, changeID string, rou
 	return got.ID, nil
 }
 
-func (p *Publisher) verifyMoveBeforeCancel(ctx context.Context, route revision.PublishRoute) error {
-	beforePub := route.Before.GetPublish()
-	beforeMove := beforePub.GetMove()
-	if beforePub == nil || beforeMove == nil {
-		return nil
-	}
-	domain := strings.ToLower(strings.TrimSpace(cmp.Or(route.After.GetDomain(), route.Before.GetDomain())))
-	var toZone, toDisplay string
-	var expectedNS []string
-	if dstTarget, err := p.target(ctx, beforeMove.GetProvider(), domain); err == nil {
-		toZone = dstTarget.zone.Name
-		toDisplay = dstTarget.displayName
-		expectedNS = dnsproviders.NormalizeNameservers(dstTarget.zone.Nameservers)
-	} else {
-		// Fall back to the persisted move row if the destination provider API is
-		// temporarily unreachable so public delegation is still checked.
-		_ = p.DB.View(ctx, func(tx *store.Tx) error {
-			m, merr := tx.DNSProviderMoveOf(ctx, domain)
-			if merr == nil {
-				toZone = m.ToZone
-				toDisplay = dnsprovider.DisplayName(m.ToProviderKind)
-				expectedNS = dnsproviders.NormalizeNameservers(m.ExpectedNameservers)
-			}
-			return nil
-		})
-	}
-	if len(expectedNS) == 0 || toZone == "" {
-		return nil
-	}
-	fromDisplay := dnsprovider.DisplayName(p.providerKindOf(ctx, beforePub.GetProvider()))
-	return p.checkCancelSafe(ctx, domain, toZone, fromDisplay, toDisplay, expectedNS)
-}
-
-func (p *Publisher) verifyMoveBeforeFinish(ctx context.Context, route revision.PublishRoute) error {
+func (p *Publisher) verifyMoveBeforeFinish(ctx context.Context, route revision.PublishRoute, releaseWithoutDelete bool) error {
 	beforePub := route.Before.GetPublish()
 	afterPub := route.After.GetPublish()
 	if beforePub == nil || beforePub.GetMove() == nil || afterPub == nil {
@@ -398,7 +372,46 @@ func (p *Publisher) verifyMoveBeforeFinish(ctx context.Context, route revision.P
 	if len(servers) == 0 && route.Server != "" {
 		servers = []string{route.Server}
 	}
-	return p.verifyMoveReady(ctx, domain, servers, beforePub.GetProvider(), afterPub.GetProvider(), afterPub.GetWay(), written, nil)
+	return p.verifyMoveReady(ctx, domain, servers, beforePub.GetProvider(), afterPub.GetProvider(), afterPub.GetWay(), written, nil, releaseWithoutDelete)
+}
+
+// removeConflictRecord removes an extra admin-consented pre-existing record at
+// a live move's destination after saving a pending backup so Cancel or undo can
+// restore it (D4).
+func (p *Publisher) removeConflictRecord(ctx context.Context, changeID string, route revision.PublishRoute, s resource.ProviderStep) (string, error) {
+	t, err := p.zoneOf(ctx, s)
+	if err != nil {
+		return "", err
+	}
+	old, err := t.dns.RecordByID(ctx, t.zone, s.Record.ID)
+	if notFound(err) {
+		return "", nil
+	}
+	if errors.Is(err, dnsproviders.ErrOwnershipChanged) {
+		return "", fmt.Errorf("%s's record was changed in %s, so Dockwell won't remove it without new consent. Plan it again", s.Name, t.displayName)
+	}
+	if err != nil {
+		return "", fmt.Errorf("can't read the DNS record at %s: %w", s.Name, err)
+	}
+	if !strings.EqualFold(old.Name, s.Name) || old.Type != s.Record.Type || !sameCanonicalValue(old.Type, old.Content, s.Record.Content) || old.Proxied != s.Record.Proxied {
+		return "", fmt.Errorf("%s's record changed at %s after review. Plan the move again before replacing it", s.Name, t.displayName)
+	}
+	b, err := json.Marshal(dnsproviders.Record{ID: old.ID, Type: old.Type, Name: old.Name, Content: old.Content, Proxied: old.Proxied, TTL: old.TTL, Comment: old.Comment, Priority: old.Priority})
+	if err != nil {
+		return "", err
+	}
+	if err := p.DB.Update(ctx, func(tx *store.Tx) error {
+		return tx.PutCloudflareRecord(ctx, store.CloudflareRecord{
+			ID: pending(old.ID), Provider: s.Provider, ProviderKind: t.providerKind, ZoneID: t.zone.ID, Zone: t.zone.Name, Name: old.Name, Type: store.CloudflarePendingType,
+			Content: old.Content, RouteID: route.ID, ChangeID: changeID, Replaced: string(b), State: "pending", CreatedAt: p.now(),
+		})
+	}); err != nil {
+		return "", err
+	}
+	if err := t.dns.Delete(ctx, t.zone, old.ID); err != nil && !notFound(err) {
+		return "", fmt.Errorf("can't remove the conflicting DNS record at %s: %w", s.Name, err)
+	}
+	return "", nil
 }
 
 // deleteRecord removes a record Dockwell wrote, only while it reads as written: one
@@ -569,6 +582,15 @@ func (p *Publisher) replaceRecord(ctx context.Context, changeID string, route re
 	if err := t.dns.Delete(ctx, t.zone, old.ID); err != nil && !notFound(err) {
 		return "", fmt.Errorf("can't remove the record at %s to replace it: %w", s.Name, err)
 	}
+	if s.Mode == moveWriteHeld {
+		if err := p.holdRecord(ctx, changeID, route, s, t); err != nil {
+			return "", err
+		}
+		if mv := route.After.GetPublish().GetMove(); mv != nil && s.Provider == mv.GetProvider() {
+			_ = p.upsertMoveStart(ctx, changeID, route, t)
+		}
+		return "", nil
+	}
 	createdID, err := p.createRecordWithID(ctx, changeID, route, s, replaced)
 	if err != nil {
 		return "", err
@@ -653,16 +675,24 @@ func (p *Publisher) takeOnRecord(ctx context.Context, changeID string, route rev
 	if err != nil {
 		return "", fmt.Errorf("can't read the record at %s to take it on: %w", s.Name, err)
 	}
-	if !strings.EqualFold(there.Name, s.Name) || there.Type != s.Record.Type || there.Content != s.Record.Content || there.Proxied != s.Record.Proxied {
+	if !strings.EqualFold(there.Name, s.Name) || there.Type != s.Record.Type || !sameCanonicalValue(s.Record.Type, there.Content, s.Record.Content) || there.Proxied != s.Record.Proxied {
 		return "", fmt.Errorf("%s changed at %s after this change was planned. Plan it again", s.Name, t.displayName)
 	}
+	fleet := route.After.GetFleet() != nil && s.Record.Server != ""
 	now := p.now()
-	return "", p.DB.Update(ctx, func(tx *store.Tx) error {
+	if err := p.DB.Update(ctx, func(tx *store.Tx) error {
 		return tx.PutCloudflareRecord(ctx, store.CloudflareRecord{
 			ID: there.ID, Provider: s.Provider, ProviderKind: t.providerKind, ZoneID: t.zone.ID, Zone: t.zone.Name, Name: there.Name, Type: there.Type, Content: there.Content,
 			Proxied: there.Proxied, TTL: there.TTL, Comment: there.Comment, RouteID: route.ID, ChangeID: changeID, TakenOnAt: &now, CreatedAt: now,
+			Fleet: fleet, ServerID: s.Record.Server,
 		})
-	})
+	}); err != nil {
+		return "", err
+	}
+	if mv := route.After.GetPublish().GetMove(); mv != nil && s.Provider == mv.GetProvider() {
+		_ = p.upsertMoveStart(ctx, changeID, route, t)
+	}
+	return "", nil
 }
 
 // lock makes this change the one writer of a tunnel in Dockwell, waiting for another

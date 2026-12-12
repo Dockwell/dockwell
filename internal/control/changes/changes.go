@@ -11,6 +11,7 @@ package changes
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -2338,6 +2339,7 @@ var codes = []struct {
 	{revision.ErrNeedsRole, connect.CodePermissionDenied, "needs_role"},
 	{scope.ErrNotFound, connect.CodeNotFound, "not_found"},
 	{revision.ErrLiveProviderMove, connect.CodeFailedPrecondition, "dns_provider_move_unsupported"},
+	{revision.ErrMoveDestinationConflict, connect.CodeFailedPrecondition, "dns_move_destination_conflict"},
 	{revision.ErrInvalid, connect.CodeInvalidArgument, "invalid"},
 	{revision.ErrAlreadyExists, connect.CodeInvalidArgument, "already_exists"},
 	{revision.ErrStale, connect.CodeFailedPrecondition, "plan_stale"},
@@ -2415,6 +2417,31 @@ func (h *Handler) rpcError(ctx context.Context, err error) error {
 		}
 		if providerMove.ToKind != "" {
 			refusal.Meta().Set("Dockwell-To-Provider-Kind", providerMove.ToKind)
+		}
+		if providerMove.IsFleet {
+			refusal.Meta().Set("Dockwell-Fleet", "true")
+		}
+		if providerMove.SubReason != "" {
+			refusal.Meta().Set("Dockwell-Move-Subreason", providerMove.SubReason)
+		}
+		return refusal
+	}
+	var moveConflict *revision.MoveDestinationConflictError
+	if errors.As(err, &moveConflict) {
+		refusal := authapi.ReasonError(connect.CodeFailedPrecondition, err, "dns_move_destination_conflict")
+		if moveConflict.Domain != "" {
+			refusal.Meta().Set("Dockwell-Domain", moveConflict.Domain)
+		}
+		if moveConflict.ToProvider != "" {
+			refusal.Meta().Set("Dockwell-To-Provider", moveConflict.ToProvider)
+		}
+		if moveConflict.ToKind != "" {
+			refusal.Meta().Set("Dockwell-To-Provider-Kind", moveConflict.ToKind)
+		}
+		if len(moveConflict.Records) > 0 {
+			if b, merr := json.Marshal(moveConflict.Records); merr == nil {
+				refusal.Meta().Set("Dockwell-Conflict-Records", string(b))
+			}
 		}
 		return refusal
 	}

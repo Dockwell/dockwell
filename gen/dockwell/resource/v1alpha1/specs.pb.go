@@ -9333,12 +9333,18 @@ type RoutePublish struct {
 	// move.provider. Cleared by a reviewed Cancel or Finish move.
 	Move *RouteDnsMove `protobuf:"bytes,5,opt,name=move,proto3" json:"move,omitempty"`
 	// Transient per-change flag used when finishing a verified move whose
-	// previous provider is unreachable: lets go of Dockwell's receipts at the old
-	// provider without calling it to delete records (requires admin passkey).
+	// previous provider is unreachable: lets go of Dockwell's tracking of old
+	// records without calling the old provider (requires admin passkey).
 	// Stripped before storing the revision.
 	ReleasePrevious bool `protobuf:"varint,6,opt,name=release_previous,json=releasePrevious,proto3" json:"release_previous,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Transient per-change flag used when cancelling a move whose destination
+	// provider is unreachable while public delegation stays on the source
+	// provider: lets go of Dockwell's tracking of destination records without
+	// calling the destination (requires admin passkey). Stripped before storing
+	// the revision.
+	ReleaseMove   bool `protobuf:"varint,7,opt,name=release_move,json=releaseMove,proto3" json:"release_move,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RoutePublish) Reset() {
@@ -9409,6 +9415,13 @@ func (x *RoutePublish) GetMove() *RouteDnsMove {
 func (x *RoutePublish) GetReleasePrevious() bool {
 	if x != nil {
 		return x.ReleasePrevious
+	}
+	return false
+}
+
+func (x *RoutePublish) GetReleaseMove() bool {
+	if x != nil {
+		return x.ReleaseMove
 	}
 	return false
 }
@@ -16890,7 +16903,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x0fRouteCustomCert\x12\x19\n" +
 	"\bcert_pem\x18\x01 \x01(\tR\acertPem\x12\x1d\n" +
 	"\akey_pem\x18\x02 \x01(\tB\x04\xc8\xf3\x18\x01R\x06keyPem\x12'\n" +
-	"\x0fkey_fingerprint\x18\x03 \x01(\tR\x0ekeyFingerprint\"\xae\x02\n" +
+	"\x0fkey_fingerprint\x18\x03 \x01(\tR\x0ekeyFingerprint\"\xd7\x02\n" +
 	"\fRoutePublish\x126\n" +
 	"\x03way\x18\x01 \x01(\x0e2$.dockwell.resource.v1alpha1.RouteWayR\x03way\x12\x16\n" +
 	"\x06tunnel\x18\x02 \x01(\tR\x06tunnel\x12\x1a\n" +
@@ -16898,7 +16911,8 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\n" +
 	"takes_over\x18\x04 \x03(\v2$.dockwell.resource.v1alpha1.TakeOverR\ttakesOver\x12<\n" +
 	"\x04move\x18\x05 \x01(\v2(.dockwell.resource.v1alpha1.RouteDnsMoveR\x04move\x12/\n" +
-	"\x10release_previous\x18\x06 \x01(\bB\x04\xd0\xf3\x18\x01R\x0freleasePrevious\"\xa7\x01\n" +
+	"\x10release_previous\x18\x06 \x01(\bB\x04\xd0\xf3\x18\x01R\x0freleasePrevious\x12'\n" +
+	"\frelease_move\x18\a \x01(\bB\x04\xd0\xf3\x18\x01R\vreleaseMove\"\xa7\x01\n" +
 	"\fRouteDnsMove\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x126\n" +
 	"\x03way\x18\x02 \x01(\x0e2$.dockwell.resource.v1alpha1.RouteWayR\x03way\x12C\n" +

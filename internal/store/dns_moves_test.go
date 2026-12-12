@@ -18,6 +18,7 @@ func TestDNSProviderMovesRoundTrip(t *testing.T) {
 		ctx := t.Context()
 		started := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 		delegated := started.Add(12 * time.Minute)
+		returned := started.Add(20 * time.Minute)
 		checked := started.Add(15 * time.Minute)
 
 		move := store.DNSProviderMove{
@@ -28,6 +29,7 @@ func TestDNSProviderMovesRoundTrip(t *testing.T) {
 			FromProviderKind:    "cloudflare",
 			FromZoneID:          "cf_zone_1",
 			FromZone:            "example.com",
+			FromNameservers:     []string{"ada.ns.cloudflare.com", "bob.ns.cloudflare.com"},
 			ToProvider:          "hetzner",
 			ToProviderKind:      "hetzner",
 			ToZoneID:            "hz_zone_1",
@@ -35,11 +37,22 @@ func TestDNSProviderMovesRoundTrip(t *testing.T) {
 			ToWay:               4,
 			ExpectedNameservers: []string{"helium.ns.hetzner.de", "hydrogen.ns.hetzner.com", "oxygen.ns.hetzner.com"},
 			ObservedNameservers: []string{"ada.ns.cloudflare.com", "bob.ns.cloudflare.com"},
+			DelegationState:     "split",
 			DelegationSplit:     true,
+			EverDelegated:       true,
+			DNSSECActive:        true,
 			FromUnreadable:      false,
-			Detail:              "public resolvers disagree while delegation propagates",
+			ToUnreadable:        true,
+			QuietSeconds:        86400,
+			CancelQuietSeconds:  172800,
+			DetailCode:          "delegation_split",
+			DetailNameserver:    "helium.ns.hetzner.de",
+			DetailRecordType:    "A",
+			DetailAddress:       "203.0.113.10",
+			DetailProvider:      "hetzner",
 			StartChangeID:       "chg_start",
 			StartedAt:           started,
+			SourceReturnedAt:    &returned,
 			CheckedAt:           &checked,
 			UpdatedAt:           checked,
 		}
@@ -55,14 +68,23 @@ func TestDNSProviderMovesRoundTrip(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if got.Domain != "app.example.com" || got.Phase != store.DNSMoveDualPublished || !got.DelegationSplit || got.FromUnreadable {
+			if got.Domain != "app.example.com" || got.Phase != store.DNSMoveDualPublished ||
+				!got.DelegationSplit || !got.EverDelegated || !got.DNSSECActive ||
+				got.FromUnreadable || !got.ToUnreadable || got.QuietSeconds != 86400 || got.CancelQuietSeconds != 172800 ||
+				got.DelegationState != "split" || got.DetailCode != "delegation_split" ||
+				got.DetailNameserver != "helium.ns.hetzner.de" || got.DetailRecordType != "A" ||
+				got.DetailAddress != "203.0.113.10" || got.DetailProvider != "hetzner" {
 				t.Errorf("unexpected move: %+v", got)
 			}
-			if !slices.Equal(got.ExpectedNameservers, move.ExpectedNameservers) || !slices.Equal(got.ObservedNameservers, move.ObservedNameservers) {
-				t.Errorf("nameservers mismatch: expected=%v observed=%v", got.ExpectedNameservers, got.ObservedNameservers)
+			if !slices.Equal(got.FromNameservers, move.FromNameservers) ||
+				!slices.Equal(got.ExpectedNameservers, move.ExpectedNameservers) ||
+				!slices.Equal(got.ObservedNameservers, move.ObservedNameservers) {
+				t.Errorf("nameservers mismatch: from=%v expected=%v observed=%v", got.FromNameservers, got.ExpectedNameservers, got.ObservedNameservers)
 			}
-			if !got.StartedAt.Equal(started) || got.DelegatedAt != nil || got.CheckedAt == nil || !got.CheckedAt.Equal(checked) {
-				t.Errorf("timestamps mismatch: started=%v delegated=%v checked=%v", got.StartedAt, got.DelegatedAt, got.CheckedAt)
+			if !got.StartedAt.Equal(started) || got.DelegatedAt != nil ||
+				got.SourceReturnedAt == nil || !got.SourceReturnedAt.Equal(returned) ||
+				got.CheckedAt == nil || !got.CheckedAt.Equal(checked) {
+				t.Errorf("timestamps mismatch: started=%v delegated=%v returned=%v checked=%v", got.StartedAt, got.DelegatedAt, got.SourceReturnedAt, got.CheckedAt)
 			}
 			active, err := tx.DNSProviderMovesActive(ctx)
 			if err != nil || len(active) != 1 || active[0].Domain != "app.example.com" {

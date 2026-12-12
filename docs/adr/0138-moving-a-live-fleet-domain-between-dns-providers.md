@@ -16,22 +16,23 @@ At the same time, when an operator connects two providers that hold the same zon
 
 ### 1. Learning public delegation and verifying authoritative answers
 
-Dockwell reads public DNS behind a control-plane interface (`dnsproviders.DelegationReader`, never linked into the agent build) with two operations: reading a zone's public delegation (`Delegation`) and querying an authoritative nameserver directly (`AuthoritativeLookup`).
+Dockwell reads public DNS behind a control-plane interface (`dnsproviders.DelegationReader`, never linked into the agent build) with three operations: reading a zone's public delegation (`Delegation`), querying an authoritative nameserver directly (`AuthoritativeLookup`), and reading a source zone's apex NS/SOA TTL (`ZoneNSAndSOATTL`).
 
-#### Public delegation via independent public resolvers
+#### Public delegation via independent public resolvers and parent referrals
 
-- **Method:** `PublicDelegationReader` queries three independent public recursive resolvers in parallel (`1.1.1.1:53`, `8.8.8.8:53`, and `9.9.9.9:53`) for `NS <zone>` using wire DNS (`golang.org/x/net/dns/dnsmessage`) over UDP with automatic TCP fallback on truncation (`TC=1`).
+- **Recursive check:** `PublicDelegationReader` queries three independent public recursive resolvers in parallel (`1.1.1.1:53`, `8.8.8.8:53`, and `9.9.9.9:53`) for `NS <zone>` and `DS <zone>` using wire DNS (`golang.org/x/net/dns/dnsmessage`) over UDP with automatic TCP fallback on truncation (`TC=1`).
+- **Parent-side referral check:** In parallel, `PublicDelegationReader` finds the nearest ancestor with an exact `NS` answer and sends non-recursive (`RD=0`) `NS <zone>` queries to its servers. It uses the referral's authority section and treats an authoritative child apex answer as inconclusive. Disagreement among answering parent servers reports a split.
+- **Source zone TTL & DNSSEC checks:** During live moves, Dockwell also queries the source zone's assigned nameservers directly (`RD=0`) for apex `NS` and `SOA` TTLs (`ZoneNSAndSOATTL`), and reads Cloudflare's DNSSEC status (`GET /zones/{id}/dnssec`) alongside the public `DS` query.
 - **Timeouts:** `3 s` per resolver query and `5 s` overall deadline.
 - **Agreement rule:**
-  - At least **2 of the 3** resolvers must reply `NOERROR` with a non-empty `NS` set.
-  - Every resolver that replies `NOERROR` with `NS` records must return the **exact same normalized set** of nameserver hostnames (lowercase, trailing dot stripped, sorted, deduplicated).
-  - If two or more resolvers answer and disagree, delegation is reported as **split** (cutover in transit).
-  - If fewer than two resolvers answer `NOERROR` with `NS` records (for example egress port 53 is blocked, NXDOMAIN, or SERVFAIL), delegation is reported as **unavailable**.
-- **Why multiple independent public resolvers instead of the host resolver or a root/TLD walk alone:**
+  - At least **2 of the 3** public recursive resolvers must reply `NOERROR` with a non-empty `NS` set, and every answering resolver must return the **exact same normalized set** of nameserver hostnames (lowercase, trailing dot stripped, sorted, deduplicated).
+  - For live move transitions (both Finish and Cancel), the **parent referral** must also agree on the same provider. Requiring both parent referral and 2-of-3 recursive agreement prevents child-only apex NS edits from fooling Finish while still detecting mid-transition split caches naturally.
+  - If two or more resolvers answer and disagree (or if parent and recursive resolvers disagree during cutover), delegation is reported as **split** (or **parent mismatch** when child apex NS points at the destination while the parent still delegates elsewhere).
+  - If fewer than two resolvers answer `NOERROR` with `NS` records, delegation is reported as **unavailable** with a structured cause (`no_reply`, `servfail`, `nxdomain`, `no_ns`, or `disabled`).
+- **Why both public resolvers and parent referral:**
   - A server's host resolver (`/etc/resolv.conf`) may have split-horizon overrides, single-cache staleness, or provider-local shortcuts.
-  - Walking iteratively from root/TLD servers reads the parent zone immediately after a registrar edit, while visitors' recursive resolvers still cache the previous delegation for up to the old NS TTL. Querying multiple independent public resolvers directly observes what public recursive resolvers resolve and naturally reports a mid-transition cutover as `split` instead of prematurely approving deletion.
-  - A parallel 3-resolver query finishes in one round-trip (~100 ms) rather than 3 to 6 sequential hops, which matters for live form checks (`CheckDomain`) and fleet planning (`PlanFleetDomain`), and avoids maintaining hardcoded root-server IPv4/IPv6 glue hints.
-- **Caching:** Interactive route checks (`CheckDomain`, `ListDnsProviders` provider disambiguation, and unpublished `PlanFleetDomain` provider selection) cache conclusive (`agreed`) delegation results for `15 s` and never negative-cache `split` or `unavailable` results. Live move evaluation, move planning (`PlanDnsProviderMove`), and apply-time safety re-checks **never** use cached delegation or authoritative lookup results.
+  - Reading the parent referral alone updates minutes after a registrar edit while visitors' recursive resolvers still cache the previous delegation; reading recursive resolvers alone can be fooled if someone edits the child zone's apex NS RRset without changing registrar delegation. Combining both gates each move transition on genuine registrar delegation AND recursive convergence.
+- **Caching:** Interactive route checks (`CheckDomain` and `ListDnsProviders` provider disambiguation) cache delegation results (`agreed`, `split`, and `unavailable`) for `15 s` when `!fresh` so filtered networks do not stall every form check. `PlanFleetDomain` reads delegation fresh (`fresh=true`) when the caller did not specify `dns_provider` (the panel passes `delegated_provider` explicitly when `ListDnsProviders` resolved it). Live move evaluation, move planning (`PlanDnsProviderMove`), and apply-time safety re-checks **never** use this cache.
 
 #### Comparing NS names against each provider's assigned nameservers
 
@@ -49,13 +50,13 @@ Dockwell reads public DNS behind a control-plane interface (`dnsproviders.Delega
 Delegation "can't tell" when any of the following holds:
 
 - Public delegation is `unavailable` (blocked egress, timeout, SERVFAIL, NXDOMAIN).
-- Public delegation is `split` (answering public resolvers disagree).
+- Public delegation is `split` (answering resolvers or parent servers disagree), or the recursive and parent checks point at different providers.
 - `D` matches **zero** connected candidate zones (for example, the registrar delegates the zone to a third-party DNS host not connected to Dockwell, or still holds mixed NS records).
 - `D` matches **two or more** connected candidate zones (for example, two Cloudflare connections pointing at the same zone ID, or two Hetzner projects sharing Hetzner's fixed nameservers).
 
 When a new route (Add domain, New website, Catalog install) or an unpublished fleet domain (`PlanFleetDomain`) is covered by two or more eligible connected providers for the same most-specific zone:
 
-- If public delegation matches **exactly one** candidate provider zone, Dockwell picks that provider automatically without asking.
+- If both the parent referral and the recursive results match **exactly one** candidate provider zone, Dockwell picks that provider automatically without asking.
 - If delegation can't tell, Dockwell falls back to asking the operator to choose (via `CLOUDFLARE_NAME_AMBIGUOUS_PROVIDER` / `FleetProviderPickerSheet` / `dns_provider`), never guessing alphabetically.
 
 #### Direct authoritative verification of the new provider
@@ -65,7 +66,21 @@ Before a live move can reach `verified` or release old records, Dockwell queries
 - Resolves `ns` to IP address(es), sends `A` (when any serving server has IPv4) and `AAAA` (when any serving server has IPv6) queries for `<domain>`.
 - Requires `RCode == NOERROR` and `Authoritative == true` (`AA=1`) from **every** assigned nameserver.
 - For DNS-only routes (`ROUTE_WAY_OWN_HTTPS`), the returned `A` and `AAAA` sets on every nameserver must contain **every** serving ingress server's public IPv4 and IPv6 address (and at least one live serving server must exist).
-- For Cloudflare proxied routes (`ROUTE_WAY_PROXY`), Cloudflare's authoritative servers return edge anycast addresses rather than origin IPs, so the check verifies that committed destination receipts cover every serving server and address family AND every assigned Cloudflare nameserver returns `AA=1`, `NOERROR`, and at least one public `A` (and `AAAA` when serving IPv6) record.
+- For Cloudflare proxied routes (`ROUTE_WAY_PROXY`), Cloudflare's authoritative servers return edge anycast addresses rather than origin IPs, so the check verifies committed destination receipts, queries the destination provider's API fresh (`RecordsAt`) to confirm every serving server's live proxied origin record is still present, AND confirms every assigned Cloudflare nameserver returns `AA=1`, `NOERROR`, and at least one public `A` (and `AAAA` when serving IPv6) record.
+
+#### Residual-TTL quiet period before deleting records
+
+Seeing 2-of-3 public resolvers return the new nameservers from one vantage point proves only that those caches turned over, not that every ISP, corporate, or anycast resolver cache expired. Parent referral NS TTLs (for example `172800 s` / 48 h on `.com`) and source apex NS/SOA TTLs can keep other resolvers querying the previous provider for up to two days.
+
+- **Quiet period computation:** Dockwell waits from `delegated_at` for the longest parent referral NS TTL and source apex NS/SOA TTL it observed before or after the switch. If either value can't be read after the switch, the wait is at least **48 h**. A shorter TTL read later cannot shorten a wait.
+- **Tracking:** `delegated_at` is set when parent + recursive delegation first cleanly agrees on the destination, is preserved across temporary `planned` record hiccups while delegation still agrees on the destination, and is reset on any delegation regression.
+- **Enforcement:** Finish-with-delete enforces `verified` AND `now >= delegated_at + quiet_period` at both plan time and apply time. Traffic path shows the wait as a short state with the end time (e.g. `Ready to switch in 1 d 4 h · <time>`).
+- **Release exception:** **Finish and release old records** (`release_without_delete`, admin passkey) deletes nothing at the old provider, so cached resolvers still get answers; it stays available immediately once `verified`.
+- **Reverse quiet period on Cancel:** If delegation reached or split toward the destination (`ever_delegated = true`) and later returned cleanly to the source, Cancel waits from `source_returned_at` using the parent referral TTL and the destination apex NS/SOA TTL. Refused plan and apply checks also record delegation regressions so a switch seen between background probes restarts the relevant wait.
+
+#### DNSSEC safety before prompting a nameserver switch
+
+Changing a DNSSEC-signed zone's nameservers while its parent still publishes a `DS` record for the old provider causes validating resolvers to return `SERVFAIL`. Dockwell reads `DS` at the parent and public resolvers (and checks Cloudflare's DNSSEC API when moving from Cloudflare) at Start and during every move evaluation. When DNSSEC is active, Start warns the operator. Traffic path shows the destination nameservers once the parent confirms it has no `DS`, no public resolver reports a cached `DS`, and the destination records are ready. An unreadable parent `DS` check keeps the instructions hidden.
 
 #### Test isolation (`DOCKWELL_TEST=1`)
 
@@ -78,11 +93,12 @@ A live fleet domain DNS provider move is represented in two coordinated places:
 1. **Desired state in revisions (`RoutePublish.move`, field `5` on `RoutePublish`):**
    - While a move is active, `RoutePublish.provider` and `RoutePublish.way` **remain on the current (source) provider**.
    - `RoutePublish.move` (`RouteDnsMove`) names the destination `provider`, destination `way` (`ROUTE_WAY_OWN_HTTPS`, or `ROUTE_WAY_PROXY` on Cloudflare), and optional `takes_over` consent for hand-made records at the destination.
-   - `RoutePublish.release_previous` (field `6`, transient and stripped by `StripTransient` before storing revisions) lets an admin with a passkey release old receipts without calling an unreachable old provider during Finish.
+   - `RoutePublish.release_previous` (field `6`, transient and stripped by `StripTransient` before storing revisions) lets an admin with a passkey release old records without calling an unreachable old provider during Finish.
+   - `RoutePublish.release_move` (field `7`, transient and stripped by `StripTransient`) mirrors `release_previous` for Cancel when the destination provider becomes unreachable before delegation moves (`Cancel and release new records`, admin passkey, gated on confirmed source delegation).
    - Only `internal/revision` writes revisions (`store.DB.Revise`, PRD principle 2). Every action that creates or deletes DNS records (Start, Cancel, Finish) is a reviewed revision through `DomainService.PlanDnsProviderMove`.
 2. **Operational move state (`dns_provider_moves`, migration `0077`):**
-   - Persisted per `domain` (primary key) with pinned `from_*` and `to_*` provider/zone metadata, `phase`, `expected_nameservers`, `observed_nameservers`, `delegation_split`, `from_unreadable`, `detail`, `start_change_id`, `end_change_id`, `started_at`, `delegated_at`, `checked_at`, and `updated_at`.
-   - Updated on `Publisher.Apply` and by read-only delegation/authoritative probes (triggered by `GetTrafficPath`, `PlanDnsProviderMove`, and a 30 s background watcher while any move is active). Probes never modify revisions and never delete DNS records.
+   - Persisted per `domain` (primary key) with pinned `from_*` and `to_*` provider/zone metadata, `from_nameservers`, `phase`, `expected_nameservers`, `observed_nameservers`, `delegation_state`, `delegation_split`, `ever_delegated`, `dnssec_active`, `from_unreadable`, `to_unreadable`, `quiet_seconds`, `cancel_quiet_seconds`, structured `detail_code` and `detail_*` parameters, `start_change_id`, `end_change_id`, `started_at`, `delegated_at`, `source_returned_at`, `checked_at`, and `updated_at`.
+   - Updated on `Publisher.Apply` / `Committed` (store-only row upsert, waking the background watcher without running network probes on the apply path) and by read-only delegation/authoritative probes run in the background by `WatchMoves` (every 30 s while at least one move is active; timer stopped completely when zero moves are active) or on an admin's **Check again** (`GetTrafficPath` with `check_dns_move: true`, admin-only, server-throttled to 10 s per domain with per-domain singleflight). Normal `GetTrafficPath` polls return the last saved row and wake the watcher when older than 30 s without running live DNS work in the request handler. Probe writes re-check the current route revision and move row inside the transaction so they never overwrite a terminal `finished` or `cancelled` phase.
 
 #### Persisted phases
 
@@ -100,15 +116,16 @@ A live fleet domain DNS provider move is represented in two coordinated places:
 When a Start-move plan applies (`RoutePublish.move` set on an active fleet route):
 
 - Existing records at the current provider are kept untouched.
-- For each ingress server and address family, if the current provider already holds a live `published` receipt for that server and family, Dockwell writes the destination record live immediately (`state = published`). If the current provider's receipt is `withdrawn` (unhealthy or held), Dockwell saves a `held:` (`withdrawn`) receipt at the destination instead so an unhealthy server is never published at the destination.
-- Both providers immediately hold matching live records for every serving server, advancing the persisted phase to `dual_published`.
+- If the destination already holds address records that match a serving server's exact type, canonical IP address, and proxied state (the common case after a provider zone import scan), Dockwell takes those records on in place with a reviewed plan step and plan note without recreating them or needing passkey consent. Non-matching records at the destination return `dns_move_destination_conflict` naming the conflicting records, with an admin passkey **Take over and replace** action in Traffic path.
+- For each remaining ingress server and address family, if the current provider already holds a live `published` receipt for that server and family, Dockwell writes the destination record live immediately (`state = published`). If the current provider's receipt is `withdrawn` (unhealthy or held), Dockwell saves a `held:` (`withdrawn`) receipt at the destination instead so an unhealthy server is never published at the destination.
+- Once every serving server's destination record is live and confirmed, the persisted phase advances to `dual_published`.
 
 ### 3. Invariants
 
-1. **The name always has an answer.** Starting a move only adds records at the destination and never deletes at the current provider. Health withdrawals keep at least one live record per family at **each** provider independently. Neither Cancel nor Finish deletes any record unless live DNS confirms the surviving provider is the one visitors use.
-2. **Records stay at the current provider until public delegation and the new provider both answer.** Finish requires `verified` at plan time AND re-verifies public delegation and every destination authoritative nameserver right before deleting any old record during `Publisher.Apply`. If delegation or authoritative answers regress between plan and apply, apply aborts without deleting old records.
-3. **Dockwell never deletes a record it did not make or take on.** Destination conflicts during Start require explicit admin takeover consent with passkey (`AccessCloudflareTakeover`), reusing ADR 0104 and ADR 0136. Deletions during Cancel and Finish run through `Publisher.deleteRecord`, which verifies live record values (and ownership comments on Hetzner), leaves externally edited records intact, emits `cloudflare.let_go` on Hetzner, and preserves replaced-record backups.
-4. **The old connection cannot be removed until the move ends, unless a reviewed action releases its records.** `Publisher.planProvider` refuses removing any `dns.provider` connection named by managed receipts OR by any active `dns_provider_moves` row (`planned`, `dual_published`, `delegated`, `verified`), naming the domain and pointing to Traffic path. Rotating a connection's token to a different zone ID stays refused while receipts exist. Once Finish completes (deleting old records, or releasing old receipts with `release_without_delete` plus admin passkey when the old provider is unreachable), the move ends and the old connection can be removed.
+1. **The name always has an answer.** Starting a move only adds (or takes on) records at the destination and never deletes at the current provider. Health withdrawals keep at least one live record per family at **each** provider independently. Neither Cancel nor Finish deletes any record unless live DNS (both parent referral and 2-of-3 public resolvers) confirms the surviving provider is the one visitors use AND any applicable residual-TTL quiet period has elapsed.
+2. **Records stay at the current provider until public delegation, the new provider, and the quiet period all pass.** Finish-with-delete requires `verified` plus `delegated_at + quiet_period` at plan time AND re-verifies live delegation, authoritative nameservers, proxied API records (when proxied), and quiet period right before deleting any old record during `Publisher.Apply`. If delegation or authoritative answers regress between plan and apply, apply aborts without deleting old records.
+3. **Dockwell never deletes a record it did not make or take on.** Matching destination records during Start are adopted with `taken_on_at` set (so Cancel lets go of them instead of deleting pre-existing records). Non-matching destination conflicts during Start require explicit admin takeover consent with passkey (`AccessCloudflareTakeover`), reusing ADR 0104 and ADR 0136. Deletions during Cancel and Finish run through `Publisher.deleteRecord`, which verifies live record values (and ownership comments on Hetzner), leaves externally edited records intact, emits `cloudflare.let_go` on Hetzner, and preserves replaced-record backups.
+4. **Neither connection can be removed until the move ends, unless a reviewed action releases its records.** `Publisher.planProvider` refuses removing any `dns.provider` connection named by managed receipts OR by any active `dns_provider_moves` row (`planned`, `dual_published`, `delegated`, `verified`), naming the domain and pointing to Traffic path. Rotating a connection's token to a different zone ID stays refused while receipts exist. When either provider becomes unreachable, reviewed passkey-gated release actions (**Finish and release old records** once verified, **Cancel and release new records** while delegation is confirmed on source, or removing the domain when its provider is unreadable) let go of its receipts without contacting the dead API so the move ends and the connection can be removed.
 
 ### 4. Fleet ingress keeper, drift and certificates during a move
 
@@ -116,21 +133,21 @@ When a Start-move plan applies (`RoutePublish.move` set on an active fleet route
   - A failing server (3 failed looks) is withdrawn from **both** providers independently, with the keep-one guard (and Hetzner's `DeleteKeepingOne`) enforced per provider so neither provider can lose its last live record because a sibling exists at the other provider.
   - A recovering server (2 passing looks past hold-down) is restored at **both** providers; hold-down is recorded once per `(server, domain, family)` per tick rather than doubled across two providers.
   - A server whose public address changes is readdressed at **both** providers.
-  - An error from one provider does not block withdrawals or updates at the other provider in the same tick; errors are joined so troubles and retries still report cleanly.
+  - Retry backoff and trouble attribution (`Trouble.Provider`) are keyed per `(route, provider, zone)` scope so a refusing destination provider can never hold back withdrawals at the healthy active provider beyond ADR 0120's 30 s budget.
 - **Drift (`internal/control/publish/drift.go`):** Already groups receipts by `(kind, provider, zoneID)` with isolated per-provider quota scopes, so drift monitors both providers' records during a move. If a destination record goes `gone`, `changed`, or `unreadable`, the move drops out of `verified` and refuses Finish until reconciled.
 - **Route edits during a move:** Adding or removing an ingress server (including awaited servers returning via `domains.Returns`) while `RoutePublish.move` is active updates records at both providers together.
-- **ACME DNS-01 certificates:** Before delegation moves (`planned`, `dual_published`), `RoutePublish.provider` remains the current provider so DNS-01 proves at the delegated provider. Once the move finishes, `RoutePublish.provider` is the new provider. Mid-move certificate renewal during the brief `delegated`/`verified` window and wildcard migration are deferred to Slice 2.
+- **ACME DNS-01 certificates:** Before Finish commits (including during the quiet-period wait), `RoutePublish.provider` remains the current provider so DNS-01 renewals still prove at the source until the move completes. Once Finish applies, `RoutePublish.provider` is the new provider. Mid-move certificate renewal handoff during the quiet-period window and wildcard migration are deferred to Slice 2.
 
 ### 5. Cancel and Finish: reviewed actions in every phase
 
-Both **Cancel move** and **Finish move** are planned via `DomainService.PlanDnsProviderMove` and applied as reviewed revisions:
+Both **Cancel move** and **Finish move** are planned via `DomainService.PlanDnsProviderMove` and applied as reviewed revisions. Both plan time and apply time run the exact same live delegation checks, falling back to persisted `dns_provider_moves` metadata when a provider API is unreadable:
 
 | Phase | Cancel move | Finish move |
 | --- | --- | --- |
-| `planned` | Allowed (unless live delegation already moved to destination). Clears `RoutePublish.move` and removes any Dockwell destination receipts/records. Current provider stays untouched. | Refused: destination does not hold live records for every serving server yet. |
-| `dual_published` | Allowed (re-checked live at plan and apply time). Clears `RoutePublish.move` and removes Dockwell's destination records (honoring ownership proof). Current provider stays live. | Refused: public delegation does not point at the destination provider yet. Names the destination nameservers to set at the registrar. |
-| `delegated` | Refused: public delegation already points at the destination provider, so removing its records would leave the domain with no answer. Point the zone's nameservers back to the original provider first to cancel, or wait for authoritative answers and finish. | Refused: one or more destination authoritative nameservers do not yet answer for every serving server and address family, naming the exact missing nameserver or record. |
-| `verified` | Refused for the same safety invariant: public delegation already points at the destination provider. | Allowed (re-checked live at plan and apply time). Switches `RoutePublish.provider` and `way` to the destination, clears `RoutePublish.move`, and removes Dockwell's old records at the previous provider (or lets go of their receipts when `release_without_delete` is reviewed by an admin with a passkey). Marks the move `finished`. |
+| `planned` | Allowed ONLY when fresh delegation (parent + 2-of-3 recursive) cleanly agrees on the **source** provider (and, if delegation ever reached/split toward destination, past the reverse quiet period). Refused when delegation is unavailable, split, mixed, or moved. When the destination is unreadable and source delegation is confirmed, offers passkey-gated **Cancel and release new records**. | Refused: destination does not hold live records for every serving server yet. |
+| `dual_published` | Same strict source-delegation rule as `planned` (re-checked live at plan and apply time). Clears `RoutePublish.move` and removes Dockwell's destination records (or lets go of taken-on/released records). Current provider stays live. | Refused: public delegation (parent + recursive) does not agree on the destination provider yet. |
+| `delegated` | Refused: public delegation already points at the destination provider, so removing its records would leave the domain with no answer. Point the zone's nameservers back to the original provider and wait out the quiet period to cancel, or wait for authoritative answers and finish. | Refused: one or more destination authoritative nameservers do not yet answer for every serving server and address family. |
+| `verified` | Refused for the same safety invariant: public delegation already points at the destination provider. | Allowed once `delegated_at + quiet_period` has elapsed (re-checked live at plan and apply time), or immediately for passkey-gated **Finish and release old records** (which deletes nothing at the source). Switches `RoutePublish.provider` and `way` to the destination, clears `RoutePublish.move`, removes or releases old records, and marks the move `finished`. |
 
 Undoing a Start-move revision runs the same delegation safety check as Cancel (refusing if delegation already points at the destination). Undoing a Finish-move revision is refused as a direct cross-provider overwrite; moving back uses a fresh delegation-following move in the reverse direction.
 
@@ -141,38 +158,38 @@ Following `design/system/README.md` interaction principles and content rules:
 - **Traffic path (Step 1, DNS):**
   - When no move is active and another connected DNS provider for the project covers the domain's zone (and no cloud entry or tunnel is active), offers a button (`Move to <provider>` when one target exists, or `Move DNS provider` opening a compact picker sheet when several exist) that opens the reviewed Start plan.
   - When a move is active, displays:
-    1. A short `StatusBadge` for the move's phase (`Moving to Hetzner · waiting for delegation`, `Moving to Hetzner · delegation updating`, `Moving to Hetzner · waiting for answers`, or `Ready to switch to Hetzner`) beside its actions (`Check again`, `Copy nameservers` while waiting for delegation, `Cancel move` when `can_cancel`, `Finish move` as primary when `can_finish`, and `Finish and release old records` when `from_unreadable`). No standing paragraphs.
+    1. A short `StatusBadge` for the move's phase (`Moving to Hetzner DNS · syncing records`, `Moving to Hetzner DNS · turn off DNSSEC first`, `Moving to Hetzner DNS · can't read delegation`, `Moving to Hetzner DNS · waiting for delegation`, `Moving to Hetzner DNS · delegation updating`, `Moving to Hetzner DNS · waiting for answers`, `Ready to switch in 1 d 4 h · <time>`, or `Ready to switch to Hetzner DNS`) beside its actions (admin-only `Check again`, `Copy nameservers` only in `dual_published` when DNSSEC is off and public DNS is reachable, `Cancel move` or `Cancel and release new records` when `can_cancel`, `Finish move` as primary when `can_finish`, and `Finish and release old records` when `from_unreadable`). Move details come from structured `DnsMoveDetailCode` fields localized in English and zh-CN; raw server errors stay in logs.
     2. Each provider's rows separately: **Current** (`<from provider>, zone <zone>`) and **New** (`<to provider>, zone <zone>`), each listing its own `A` / `AAAA` rows and server/withdrawn state.
-- **Domains list (`FleetServingRow`):** Shows a compact entry summary (`Moving to <to>` or `Ready to switch to <to>`) beside the Traffic path trigger.
-- **Unchanged refusals (`dns_provider_move_unsupported`):** Single-server domains and direct unstaged provider overwrites keep `dns_provider_move_unsupported` with structured metadata and a localized message with its fix in English and zh-CN.
+- **Domains list (`FleetServingRow`):** Shows a compact entry summary (`Moving to <to>` or `Ready to switch to <to>`, disambiguated with connection name on same-kind moves) beside the Traffic path trigger.
+- **Unchanged refusals (`dns_provider_move_unsupported`):** Single-server domains, direct unstaged fleet overwrites (offering **Open Traffic path**), active cloud entries (`cloud_entry`), identical-nameserver scopes (`same_nameservers`), and same-connection zone changes (`same_connection_different_zone`) carry structured metadata and localized English and zh-CN copy.
 - All panel calls go strictly through the public Connect API and generated `@dockwell/api` client, with full English and zh-CN translations and desktop + phone parity (44 px touch targets on 390 px screens).
 
 ### 7. Slices
 
 1. **Slice 1 (this change):**
-   - `dnsproviders.DelegationReader` interface, `PublicDelegationReader` (3 independent public resolvers + direct authoritative lookup), `Zone.Nameservers` on Cloudflare and Hetzner, in-memory test fake, and `DOCKWELL_TEST_DELEGATION` steerable stand-in under `DOCKWELL_TEST=1`.
+   - `dnsproviders.DelegationReader` interface, `PublicDelegationReader` (3 independent public resolvers + parent referral + DS + source apex NS/SOA TTL + direct authoritative lookup), Cloudflare DNSSEC status reader, `Zone.Nameservers` on Cloudflare and Hetzner, in-memory test fake, and `DOCKWELL_TEST_DELEGATION` steerable stand-in under `DOCKWELL_TEST=1`.
    - Automatic provider picking by public delegation in `CheckDomain`, `ListDnsProviders(domain)`, and `PlanFleetDomain`, falling back to asking when delegation can't tell.
-   - Full move state machine (`dns_provider_moves`, migration `0077`, `RoutePublish.move`), `DomainService.PlanDnsProviderMove` (`START`, `CANCEL`, `FINISH`), live fleet domain record moves across distinct provider/zone scopes, apply-time safety re-checks, per-provider dual maintenance in `fleetingress.Records`, connection removal guard, and keeping `dns_provider_move_unsupported` (with its fix) for single-server routes, direct unstaged overwrites, and same-NS scopes.
-   - Traffic path separate provider rows, short move state and actions (start, check again, copy nameservers, cancel, finish, release old records), Domains list move summary, English and zh-CN catalogs.
+   - Full move state machine (`dns_provider_moves`, migration `0077`, `RoutePublish.move`, `release_previous`, `release_move`), `DomainService.PlanDnsProviderMove` (`START`, `CANCEL`, `FINISH`), matching-record take-on and conflict takeover on Start, residual-TTL quiet-period enforcement on Finish and reverse-delegation Cancel, DNSSEC gating, apply-time safety re-checks, per-provider-scope backoff isolation in `fleetingress.Records`, connection removal guard, and structured `dns_provider_move_unsupported` / `dns_move_destination_conflict` refusals.
+   - Traffic path separate provider rows, short move state with quiet-wait end time, structured localized detail copy, actions (start, takeover, admin check again, copy nameservers, cancel/release, finish/release), Domains list move summary, English and zh-CN catalogs.
    - End-to-end flow `web/e2e/dns-move-flow.ts` on desktop and phone.
 2. **Slice 2 (follow-up):**
    - Live DNS provider moves for single-server routes (direct `A`/`AAAA` and Cloudflare proxy to DNS-only cutovers).
    - Zone-wide batch moves (moving every fleet domain in a zone together under one registrar NS switch).
-   - Mid-move ACME DNS-01 provider handoff during `delegated`/`verified` and migrating shared wildcard `certificate` resources between providers.
+   - Mid-move ACME DNS-01 provider handoff during the quiet-period window (during Slice 1, DNS-01 renewals still prove at the source until Finish commits) and migrating shared wildcard `certificate` resources between providers.
    - Coordinating Hetzner Cloud entries (load balancers / floating IPs) across DNS provider moves without requiring entry removal first.
-   - Optional residual-TTL quiet-period indicator after `delegated_at` and built-in alerts for stalled moves or lost authoritative coverage during a move.
+   - Built-in alerts for stalled moves or lost authoritative coverage during a move.
 
 ### Numbers
 
 - ADR `0138`.
 - Migration `0077_dns_provider_moves.sql`.
 - Proto additions (no `agent.proto` changes, no breaking changes):
-  - `dockwell.resource.v1alpha1.RoutePublish.move = 5` (`RouteDnsMove`), `release_previous = 6`
+  - `dockwell.resource.v1alpha1.RoutePublish.move = 5` (`RouteDnsMove`), `release_previous = 6`, `release_move = 7`
   - `dockwell.v1.DomainService.PlanDnsProviderMove` (`POST /v1/domains/{domain}:moveDns`)
   - `dockwell.v1.ListDnsProvidersRequest.domain = 2`, `ListDnsProvidersResponse.delegated_provider = 2`
   - `dockwell.v1.GetTrafficPathRequest.check_dns_move = 2`
   - `dockwell.v1.TrafficPath.dns_move = 660` (`TrafficDnsMove`)
-  - New messages and enums: `RouteDnsMove`, `DnsProviderMoveAction`, `PlanDnsProviderMoveRequest`, `PlanDnsProviderMoveResponse`, `DnsMovePhase`, `TrafficDnsMove`.
+  - New messages and enums: `RouteDnsMove`, `DnsProviderMoveAction`, `PlanDnsProviderMoveRequest`, `PlanDnsProviderMoveResponse`, `DnsMovePhase`, `DnsMoveDetailCode`, `TrafficDnsMove`.
 
 ## Alternatives considered
 

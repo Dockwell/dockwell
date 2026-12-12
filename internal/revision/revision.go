@@ -102,9 +102,13 @@ var (
 	// when the control plane starts again.
 	ErrInterrupted = errors.New("the control plane stopped partway through the change")
 	// ErrLiveProviderMove means a domain already has DNS receipts in one
-	// provider/zone scope and cannot be moved to a different scope yet
-	// (issue #1156).
-	ErrLiveProviderMove = errors.New("moving a domain between DNS providers is not supported yet")
+	// provider/zone scope and cannot be moved to a different scope directly
+	// (issue #1156, ADR 0138).
+	ErrLiveProviderMove = errors.New("moving a domain between DNS providers directly is not supported")
+	// ErrMoveDestinationConflict means the destination DNS provider of a live
+	// move already holds conflicting records that require admin takeover
+	// consent before Start can replace them (ADR 0138).
+	ErrMoveDestinationConflict = errors.New("the destination DNS provider already holds conflicting records")
 )
 
 // LiveProviderMoveError carries the structured domain and provider names when a
@@ -116,11 +120,38 @@ type LiveProviderMoveError struct {
 	FromKind     string
 	ToProvider   string
 	ToKind       string
-	Message      string
+	IsFleet      bool
+	// SubReason distinguishes specialized refusals: "same_nameservers",
+	// "cloud_entry", "same_connection_different_zone", or "".
+	SubReason string
+	Message   string
 }
 
 func (e *LiveProviderMoveError) Error() string { return e.Message }
 func (e *LiveProviderMoveError) Unwrap() error { return ErrLiveProviderMove }
+
+// MoveConflictRecord describes one unconsented record at a live move's
+// destination provider so the panel can present it for admin takeover consent.
+type MoveConflictRecord struct {
+	ID      string `json:"id"`
+	Type    string `json:"type"`
+	Content string `json:"content"`
+	Proxied bool   `json:"proxied,omitempty"`
+}
+
+// MoveDestinationConflictError is returned when Move Start finds address-like
+// records at the destination that do not match the fleet's servers and lack
+// admin takes_over consent (ADR 0138).
+type MoveDestinationConflictError struct {
+	Domain     string
+	ToProvider string
+	ToKind     string
+	Records    []MoveConflictRecord
+	Message    string
+}
+
+func (e *MoveDestinationConflictError) Error() string { return e.Message }
+func (e *MoveDestinationConflictError) Unwrap() error { return ErrMoveDestinationConflict }
 
 // Surfaces a change can come from, as the store and the audit log record
 // them.
