@@ -36,7 +36,7 @@ func failoverPlanNote(n *dockwellv1.PlanNote, zh bool) (string, bool) {
 		if len(names) > 0 {
 			follow = fmt.Sprintf(deliveryWord(zh, "Automatic failover is off until you rebuild %s as a replica.", "自动故障转移已关闭，请将 %s 重建为副本。"), names[0])
 		}
-		return failoverLossText(bound, zh) + " " + follow, true
+		return failoverLossText(bound, zh) + deliveryWord(zh, " ", "") + follow, true
 	case "database_failover_sync":
 		return deliveryWord(zh, "No committed writes are lost once the standby confirms synchronous replication, but every write waits on it and stalls if it goes down.", "备库确认同步复制后，已提交的写入不会丢失。每次写入都要等待备库，备库中断时写入会暂停。"), true
 	case "database_failover_async":

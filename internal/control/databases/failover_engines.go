@@ -267,10 +267,15 @@ func witnessStatusAt(report *agentv1.DatabaseWitnessReport, arrived time.Time) t
 	return arrived.Add(-time.Duration(report.GetStatusAgeMs()) * time.Millisecond)
 }
 
-// An older PostgreSQL agent reports a replication state without its age.
+func hasUndatedStandbyStatus(report *agentv1.DatabaseWitnessReport) bool {
+	return report != nil && report.StatusAgeMs == nil &&
+		(report.GetInRecovery() || report.GetReplicationState() != "")
+}
+
+// An older PostgreSQL agent reports its recovery status without its age.
 // Preserve its outage evidence until it can send the age with the reading.
 func witnessStatusAtForFailover(report *agentv1.DatabaseWitnessReport, arrived time.Time, engine spec.ReplicaEngine) time.Time {
-	if engine == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && report.GetReplicationState() != "" && report.StatusAgeMs == nil {
+	if engine == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED && hasUndatedStandbyStatus(report) {
 		return arrived
 	}
 	return witnessStatusAt(report, arrived)

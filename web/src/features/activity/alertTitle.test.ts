@@ -91,8 +91,11 @@ describe("a backup's alert title (#1206 audit's re-check, N1)", () => {
       alertTitle({ ...base, condition: AlertRule_Condition.DATABASE_FAILOVER, variant, title: "" }, i18n),
     );
     const zhDetails = variants.map((variant) => fleetAlertDetail({ ...base, variant }, i18n));
-    expect(zhDetails[0]).toContain("42 秒");
+    expect(zhDetails[0]).toContain("最近最多 42 秒的写入可能已丢失。自动故障转移已关闭");
     expect(zhDetails[1]).toBe(zhDetails[0]);
+    expect(
+      fleetAlertDetail({ ...base, variant: "failover_held_back", failoverRetryReason: "failover_retry_standby" }, i18n),
+    ).toContain("正在等待 db-2 停止向 db-1 授予写入权限。");
     expect(zhDetails[2]).toContain("同步复制");
     expect(zhDetails[3]).toContain("30 秒");
     expect(zhDetails[3]).toContain("orders");

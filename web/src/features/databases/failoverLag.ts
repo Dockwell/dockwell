@@ -23,7 +23,7 @@ export function failoverRetryWords(i18n: I18n, reason: string, primary: string, 
     case "failover_retry_primary":
       return i18n._(msg`Waiting for ${primary} to stop taking writes.`);
     case "failover_retry_standby":
-      return i18n._(msg`Waiting for ${standby} to stop renewing write access.`);
+      return i18n._(msg`Waiting for ${standby} to stop granting ${primary} write access.`);
     case "failover_retry_standby_update":
       return i18n._(msg`Waiting for a fresh update from ${standby}.`);
   }

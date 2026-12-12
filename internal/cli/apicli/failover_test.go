@@ -42,6 +42,10 @@ func TestCLIUsesTheRecordedFailoverLossBound(t *testing.T) {
 			}
 		})
 	}
+	wantPlan := "最近最多 42 秒的写入可能已丢失。自动故障转移已关闭，请将 db-1 重建为副本。"
+	if got, _ := failoverPlanNote(note, true); got != wantPlan {
+		t.Fatalf("zh-CN plan detail = %q, want %q", got, wantPlan)
+	}
 	note.Names = note.Names[:4]
 	if got, _ := failoverPlanNote(note, false); !strings.Contains(got, "could not bound the loss window") {
 		t.Fatalf("older plans should show an unknown loss window, got %q", got)

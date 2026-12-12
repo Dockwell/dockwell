@@ -1549,7 +1549,8 @@ export function fleetAlertDetail(
     case "failover_completed":
     case "failover_completed_cache": {
       const loss = failoverLossWords(i18n, a.lossBoundSeconds);
-      return `${loss} ${i18n._(msg`Automatic failover is off until you rebuild ${source} as a replica.`)}`;
+      const separator = i18n.locale.startsWith("zh") ? "" : " ";
+      return `${loss}${separator}${i18n._(msg`Automatic failover is off until you rebuild ${source} as a replica.`)}`;
     }
     case "failover_completed_sync":
       return i18n._(

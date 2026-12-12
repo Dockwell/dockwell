@@ -477,7 +477,7 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
         state: "paused",
         fields: [bytes(16, "failover_retry_standby"), bytes(18, "srv_standby"), bytes(19, longStandby), number(26, 1)],
         label: "waiting to retry",
-        detail: /to stop renewing write access/,
+        detail: /to stop granting .* write access/,
         banner: /is waiting to retry/,
         action: `Open ${longStandby}`,
       },

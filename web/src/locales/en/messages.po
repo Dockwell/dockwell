@@ -20632,8 +20632,8 @@ msgstr "Waiting for another change to finish."
 msgid "Waiting for {primary} to stop taking writes."
 msgstr "Waiting for {primary} to stop taking writes."
 
-msgid "Waiting for {standby} to stop renewing write access."
-msgstr "Waiting for {standby} to stop renewing write access."
+msgid "Waiting for {standby} to stop granting {primary} write access."
+msgstr "Waiting for {standby} to stop granting {primary} write access."
 
 msgid "No client tool"
 msgstr "No client tool"

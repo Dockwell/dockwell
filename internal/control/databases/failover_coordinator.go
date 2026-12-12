@@ -1072,7 +1072,7 @@ func isFailoverRetry(code string) bool {
 	return false
 }
 
-func (h *Handler) pauseFailoverRetry(ctx context.Context, t *armedFailoverTarget, openAlerts map[string]store.Alert, code, changeID string, delay time.Duration) {
+func (h *Handler) pauseFailoverRetry(ctx context.Context, t *armedFailoverTarget, openAlerts map[string]store.Alert, code, changeID string, delay time.Duration, vetoReleaseFailed bool) {
 	dbID, svcName := t.replica.GetDatabaseId(), t.replica.GetService()
 	serverID, serverName := t.standbyID, t.standbyName
 	var reason string
@@ -1084,34 +1084,46 @@ func (h *Handler) pauseFailoverRetry(ctx context.Context, t *armedFailoverTarget
 		reason = fmt.Sprintf("Waiting for %s to stop taking writes.", t.primaryName)
 		serverID, serverName = t.primaryID, t.primaryName
 	case failoverRetryStandby:
-		reason = fmt.Sprintf("Waiting for %s to stop renewing write access.", t.standbyName)
+		reason = fmt.Sprintf("Waiting for %s to stop granting %s write access.", t.standbyName, t.primaryName)
 	case failoverRetryStandbyUpdate:
 		reason = fmt.Sprintf("Waiting for a fresh update from %s.", t.standbyName)
 	}
 
+	shouldAlert := vetoReleaseFailed
 	h.failover.mu.Lock()
 	st := h.failover.dbLocked(dbID)
-	if st.retryCause != code {
-		st.retryCause, st.retryCount = code, 0
+	if !st.cancelledOutage {
+		if st.retryCause != code {
+			st.retryCause, st.retryCount = code, 0
+		}
+		st.retryCount = min(st.retryCount+1, failoverRetryAlertLimit)
+		shouldAlert = shouldAlert || st.retryCount == failoverRetryAlertLimit
+		st.pauseReasonCode, st.pauseReason = code, reason
+		st.blockingChangeID, st.blockingServerID, st.blockingServerName = changeID, serverID, serverName
+		delay = max(delay, database.FailoverRenewInterval)
+		st.countdownDeadline = h.failover.nowMono().Add(delay)
+		st.countdownWallEnd = h.now().Add(delay)
 	}
-	st.retryCount = min(st.retryCount+1, failoverRetryAlertLimit)
-	shouldAlert := st.retryCount == failoverRetryAlertLimit
-	st.pauseReasonCode, st.pauseReason = code, reason
-	st.blockingChangeID, st.blockingServerID, st.blockingServerName = changeID, serverID, serverName
-	delay = max(delay, database.FailoverRenewInterval)
-	st.countdownDeadline = h.failover.nowMono().Add(delay)
-	st.countdownWallEnd = h.now().Add(delay)
 	h.failover.mu.Unlock()
 
-	if shouldAlert {
-		h.openFailoverAlert(ctx, openAlerts, failoverAlertSpec{
-			thing: "failover-held:" + dbID, variant: "failover_held_back", severity: spec.AlertRule_SEVERITY_CRITICAL,
-			dbID: dbID, svcName: svcName, serverID: t.primaryID, serverName: t.primaryName, where: t.standbyName,
-			changeID: changeID, retryReason: code,
-			title:  fmt.Sprintf("Automatic failover for %s was held back", svcName),
-			detail: fmt.Sprintf("%s Writes on %s are unavailable while Dockwell retries.", reason, svcName),
-		})
+	if !shouldAlert {
+		return
 	}
+	alert := failoverAlertSpec{
+		thing: "failover-held:" + dbID, variant: "failover_held_back", severity: spec.AlertRule_SEVERITY_CRITICAL,
+		dbID: dbID, svcName: svcName, serverID: t.primaryID, serverName: t.primaryName, where: t.standbyName,
+		changeID: changeID, retryReason: code,
+		title:  fmt.Sprintf("Automatic failover for %s was held back", svcName),
+		detail: fmt.Sprintf("%s Writes on %s are unavailable while Dockwell retries.", reason, svcName),
+	}
+	// A failed veto release takes precedence over the repeated-retry warning.
+	if vetoReleaseFailed {
+		alert.variant = "failover_failed"
+		alert.retryReason = ""
+		alert.title = fmt.Sprintf("Automatic failover for %s failed", svcName)
+		alert.detail = fmt.Sprintf("Automatic failover is waiting for another change to finish, so %s cannot take writes.", svcName)
+	}
+	h.openFailoverAlert(ctx, openAlerts, alert)
 }
 
 func parsePostgresLSN(raw string) (uint64, bool) {
@@ -1426,8 +1438,8 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 
 		statusAt := witnessStatusAt(lastWitness, lastWitnessAt)
 		postgres := t.replica.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED
-		if rOnline && lastWitnessServer == t.standbyID && lastWitness.GetGeneration() == gen &&
-			lastWitness.GetInRecovery() && lastWitness.GetReplicationState() == "streaming" {
+		currentWitness := rOnline && lastWitnessServer == t.standbyID && lastWitness.GetGeneration() == gen
+		if currentWitness && lastWitness.GetInRecovery() && lastWitness.GetReplicationState() == "streaming" {
 			// Replay delay adds recovery time even if the WAL is safely received.
 			if postgres && monoNow.Sub(witnessStatusAtForFailover(lastWitness, lastWitnessAt, t.replica.GetEngine())) <= failoverWitnessFreshWindow &&
 				lastWitness.GetLagSeconds() > int64(maxLagSec) {
@@ -1435,8 +1447,6 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 					fmt.Sprintf("%s is taking longer than %d s to apply received writes.", t.standbyName, maxLagSec), "", t.standbyID, t.standbyName)
 				return
 			}
-			// An older PostgreSQL agent omits the age. Skip the paired check
-			// until it can date the reading.
 			if paired := engineLag.through(statusAt); !paired.at.IsZero() && monoNow.Sub(statusAt) <= failoverWitnessFreshWindow {
 				_, _, code, reason, ok := evaluateAsyncFailoverLag(t, committedLagInput{maxLagSec: maxLagSec, lastAliveAt: statusAt, healthyPrimary: true}, paired,
 					lastWitness.ReceivedGtids, lastWitness.GetReceivedLsn(), lastWitness.GetCacheReplId())
@@ -1445,6 +1455,11 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 					return
 				}
 			}
+		}
+		if postgres && currentWitness && hasUndatedStandbyStatus(lastWitness) {
+			h.setFailoverPause(dbID, "failover_lag_unknown",
+				fmt.Sprintf("Dockwell could not confirm replication lag to %s.", t.standbyName), "", t.standbyID, t.standbyName)
+			return
 		}
 		h.clearFailoverPause(dbID)
 		return
@@ -2327,7 +2342,7 @@ func (h *Handler) executeAutomaticPromotion(
 			if changeID == "" {
 				changeID = h.replicaApplyingChange(ctx, t.replicaRow.ID)
 			}
-			h.pauseFailoverRetry(ctx, t, openAlerts, failoverRetryChange, changeID, 0)
+			h.pauseFailoverRetry(ctx, t, openAlerts, failoverRetryChange, changeID, 0, false)
 			return
 		}
 		h.holdBackFailover(ctx, t, false, "failover_failed", fmt.Sprintf("Could not plan automatic failover: %v", err), lagSec, lagBytes, openAlerts)
@@ -2348,7 +2363,7 @@ func (h *Handler) executeAutomaticPromotion(
 		rem := barrier - monoNowVeto.Sub(st.lastGrantAt)
 		h.failover.mu.Unlock()
 		_ = h.replicaEngine.Discard(ctx, plan.Change, by)
-		h.pauseFailoverRetry(ctx, t, openAlerts, failoverRetryPrimary, "", rem)
+		h.pauseFailoverRetry(ctx, t, openAlerts, failoverRetryPrimary, "", rem, false)
 		return
 	}
 	if gen > st.vetoedGen {
@@ -2381,7 +2396,7 @@ func (h *Handler) executeAutomaticPromotion(
 	if err != nil {
 		_ = h.replicaEngine.Discard(ctx, plan.Change, by)
 		releaseVetoes(false)
-		h.pauseFailoverRetry(ctx, t, openAlerts, failoverRetryStandby, "", 0)
+		h.pauseFailoverRetry(ctx, t, openAlerts, failoverRetryStandby, "", 0, false)
 		if h.logger != nil {
 			h.logger.WarnContext(ctx, "database failover veto call failed", slog.String("database", svcName), slog.String("error", err.Error()))
 		}
@@ -2404,7 +2419,7 @@ func (h *Handler) executeAutomaticPromotion(
 	if postWait > 0 || boundStale {
 		_ = h.replicaEngine.Discard(ctx, plan.Change, by)
 		if releaseVetoes(true) {
-			h.pauseFailoverRetry(ctx, t, openAlerts, failoverRetryStandbyUpdate, "", postWait)
+			h.pauseFailoverRetry(ctx, t, openAlerts, failoverRetryStandbyUpdate, "", postWait, false)
 			return
 		}
 		h.holdBackFailover(ctx, t, false, "failover_failed",
@@ -2428,29 +2443,14 @@ func (h *Handler) executeAutomaticPromotion(
 					s.vetoedForPromotion = false
 				}
 				h.failover.mu.Unlock()
-				h.pauseFailoverRetry(ctx, t, openAlerts, failoverRetryChange, changeID, 0)
+				h.pauseFailoverRetry(ctx, t, openAlerts, failoverRetryChange, changeID, 0, false)
 				return
 			}
 		}
 		released := releaseVetoes(true)
 		if busy {
 			changeID := revision.BlockingChangeID(err)
-			if !released {
-				h.openFailoverAlert(ctx, openAlerts, failoverAlertSpec{
-					thing:      "failover-held:" + dbID,
-					variant:    "failover_failed",
-					severity:   spec.AlertRule_SEVERITY_CRITICAL,
-					dbID:       dbID,
-					svcName:    svcName,
-					serverID:   t.primaryID,
-					serverName: t.primaryName,
-					where:      t.standbyName,
-					changeID:   changeID,
-					title:      fmt.Sprintf("Automatic failover for %s failed", svcName),
-					detail:     fmt.Sprintf("Automatic failover is waiting for another change to finish, so %s cannot take writes.", svcName),
-				})
-			}
-			h.pauseFailoverRetry(ctx, t, openAlerts, failoverRetryChange, changeID, 0)
+			h.pauseFailoverRetry(ctx, t, openAlerts, failoverRetryChange, changeID, 0, !released)
 			return
 		}
 		msg := fmt.Sprintf("Could not start automatic failover change %s: %v", plan.Change, err)
@@ -2586,10 +2586,23 @@ func (h *Handler) openFailoverAlert(ctx context.Context, openAlerts map[string]s
 		Facts:       string(factsJSON),
 		OpenedAt:    now,
 	}
+	var opened store.Alert
 	if err := h.db.Update(ctx, func(tx *store.Tx) error {
+		// Open and cancel serialize through the store, including when an
+		// in-flight attempt finishes after cancellation.
+		if a.variant == "failover_held_back" {
+			state, err := tx.GetDatabaseFailoverState(ctx, a.dbID)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+			if !state.CancelledOutageAt.IsZero() && state.CancelledPrimaryServer == a.serverID {
+				return nil
+			}
+		}
 		existing, err := tx.OpenAlertFor(ctx, store.DatabaseFailoverAlertRule, a.thing)
 		if err == nil {
 			if matches(existing) {
+				opened = existing
 				return nil
 			}
 			if err := tx.ResolveAlert(ctx, existing.ID, now, "superseded", false); err != nil {
@@ -2598,9 +2611,10 @@ func (h *Handler) openFailoverAlert(ctx context.Context, openAlerts map[string]s
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
+		opened = created
 		return tx.OpenAlert(ctx, created)
-	}); err == nil && openAlerts != nil {
-		openAlerts[a.thing] = created
+	}); err == nil && openAlerts != nil && opened.ID != "" {
+		openAlerts[a.thing] = opened
 	}
 }
 
@@ -2645,6 +2659,12 @@ func (h *Handler) resolveRecoveredFailoverAlerts(ctx context.Context, openAlerts
 	}
 	var toResolve []store.Alert
 	for thing := range openAlerts {
+		if dbID, ok := strings.CutPrefix(thing, "failover-held:"); ok {
+			if _, armed := targetGens[dbID]; !armed && alerts.ReadFacts(openAlerts[thing].Facts).Variant == "failover_held_back" {
+				toResolve = append(toResolve, openAlerts[thing])
+			}
+			continue
+		}
 		if dbID, ok := strings.CutPrefix(thing, "failover-completed:"); ok {
 			if streamingDBs[dbID] || !allDBIDs[dbID] {
 				toResolve = append(toResolve, openAlerts[thing])
@@ -2715,6 +2735,8 @@ func (h *Handler) CancelDatabaseFailover(ctx context.Context, req *connect.Reque
 	st.countdownDeadline = time.Time{}
 	st.countdownWallEnd = time.Time{}
 	st.cancelledOutage = true
+	st.retryCause, st.retryCount = "", 0
+	st.blockingChangeID = ""
 	st.pauseReasonCode = "failover_cancelled"
 	st.pauseReason = fmt.Sprintf("Failover cancelled for this outage on %s. Failover resumes automatically once %s reconnects.", cmp.Or(primaryName, primaryID), cmp.Or(primaryName, primaryID))
 	st.blockingServerID = primaryID
@@ -2736,6 +2758,15 @@ func (h *Handler) CancelDatabaseFailover(ctx context.Context, req *connect.Reque
 			// during the same outage does not re-trigger automatic failover.
 			if err := tx.SetDatabaseFailoverCancelled(ctx, p.db.GetId(), primaryID, now); err != nil {
 				return err
+			}
+			held, err := tx.OpenAlertFor(ctx, store.DatabaseFailoverAlertRule, "failover-held:"+p.db.GetId())
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+			if err == nil && alerts.ReadFacts(held.Facts).Variant == "failover_held_back" {
+				if err := tx.ResolveAlert(ctx, held.ID, now, "cancelled", true); err != nil {
+					return err
+				}
 			}
 			return tx.RecordEvent(ctx, store.Event{
 				ID:      id.New(id.Event),

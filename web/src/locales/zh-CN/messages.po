@@ -20627,8 +20627,8 @@ msgstr "正在等待另一项变更完成。"
 msgid "Waiting for {primary} to stop taking writes."
 msgstr "正在等待 {primary} 停止接受写入。"
 
-msgid "Waiting for {standby} to stop renewing write access."
-msgstr "正在等待 {standby} 停止续期写入权限。"
+msgid "Waiting for {standby} to stop granting {primary} write access."
+msgstr "正在等待 {standby} 停止向 {primary} 授予写入权限。"
 
 msgid "No client tool"
 msgstr "缺少客户端工具"
