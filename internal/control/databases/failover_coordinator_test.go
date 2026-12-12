@@ -191,12 +191,12 @@ func TestFailoverCoordinatorCorroboratedPromotion(t *testing.T) {
 		t.Fatalf("expected system/automatic actor, got %q/%q", f.plans.Actor, f.plans.Via)
 	}
 
-	// Verify H2 data-loss plan note uses "committed writes" and lag+15 s bound.
+	// Verify the plan and the completion alert use the same lease-aware bound.
 	var sawCommittedWritesNote bool
 	for _, n := range f.plans.Notes {
 		if n.Reason == "automatic_failover_data_loss" {
-			if !strings.Contains(n.Message, "committed writes") || !strings.Contains(n.Message, "~17 s") {
-				t.Fatalf("expected committed writes and ~17 s bound in data-loss note, got %q", n.Message)
+			if !strings.Contains(n.Message, "42 s of recent writes") {
+				t.Fatalf("expected a 42 s write-loss bound in the data-loss note, got %q", n.Message)
 			}
 			sawCommittedWritesNote = true
 		}
@@ -243,8 +243,8 @@ func TestFailoverCoordinatorCorroboratedPromotion(t *testing.T) {
 	if len(openAlerts) != 1 || openAlerts[0].RuleID != store.DatabaseFailoverAlertRule {
 		t.Fatalf("expected 1 open database-failover alert, got %+v", openAlerts)
 	}
-	if !strings.Contains(openAlerts[0].Detail, "committed writes") || !strings.Contains(openAlerts[0].Detail, "~17 s") {
-		t.Fatalf("expected committed writes and ~17 s in alert detail, got %q", openAlerts[0].Detail)
+	if !strings.Contains(openAlerts[0].Detail, "42 s of recent writes") || stored.LastLossBoundSeconds == nil || *stored.LastLossBoundSeconds != 42 {
+		t.Fatalf("expected the stored 42 s write-loss bound in the alert, got %q", openAlerts[0].Detail)
 	}
 	var facts alerts.Facts
 	_ = json.Unmarshal([]byte(openAlerts[0].Facts), &facts)
@@ -725,7 +725,7 @@ func TestFailoverCoordinatorSuppressions(t *testing.T) {
 		f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
 			switch call.GetOperation() {
 			case agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE:
-				return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 90_000, AgentUptimeMs: 600_000}, nil
+				return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: 121_000, AgentUptimeMs: 242_000}, nil
 			case agentv1.PostgresReplicaCall_OPERATION_STATUS:
 				return &agentv1.PostgresReplicaResult{State: "broken", InRecovery: true, Address: "10.112.1.2", ReceivedLsn: "0/3000148"}, nil
 			default:
@@ -1193,7 +1193,7 @@ func TestFailoverCoordinatorRestartPersistenceM4(t *testing.T) {
 			SummaryMessage: summaryMsg,
 			Notes: []revision.Note{{
 				Reason: "automatic_failover_data_loss",
-				Names:  []string{"srv_primary", "srv_standby", "3", "4096"},
+				Names:  []string{"srv_primary", "srv_standby", "3", "4096", "async", "43"},
 			}},
 		})
 		if err != nil {
@@ -1253,6 +1253,9 @@ func TestFailoverCoordinatorRestartPersistenceM4(t *testing.T) {
 		}
 		if len(openAlerts) != 1 || openAlerts[0].Thing != "failover-completed:svc_database" {
 			t.Fatalf("expected recovered failover_completed alert, got %+v", openAlerts)
+		}
+		if stored.LastLossBoundSeconds == nil || *stored.LastLossBoundSeconds != 43 || !strings.Contains(openAlerts[0].Detail, "43 s of recent writes") {
+			t.Fatalf("resumed promotion lost the plan's write-loss bound: outcome %+v, alert %+v", stored, openAlerts[0])
 		}
 	})
 
@@ -1514,7 +1517,7 @@ func TestRebuildDatabaseReplicaAndRearm(t *testing.T) {
 		t.Fatalf("expected saved failover policy (60s/20s) to carry over on re-arm, got %+v", svcPolicy)
 	}
 
-	// Verify H2 committed writes + 35 s bound (20+15) and M4 notes are present.
+	// Verify the lag and lease disclosure and the rebuild notes.
 	reasons := map[string]string{}
 	for _, n := range f.plans.Notes {
 		reasons[n.Reason] = n.Message
@@ -1524,8 +1527,8 @@ func TestRebuildDatabaseReplicaAndRearm(t *testing.T) {
 			t.Errorf("missing expected plan note %q (got %v)", want, reasons)
 		}
 	}
-	if !strings.Contains(reasons["database_failover_async"], "committed writes") || !strings.Contains(reasons["database_failover_async"], "35 s") {
-		t.Fatalf("expected H2 committed writes and 35 s bound in rebuild note, got %q", reasons["database_failover_async"])
+	if !strings.Contains(reasons["database_failover_async"], "20 s limit on sampled replication lag") || !strings.Contains(reasons["database_failover_async"], "30 s lease expires") {
+		t.Fatalf("expected the sampled lag limit and write lease in the rebuild note, got %q", reasons["database_failover_async"])
 	}
 }
 

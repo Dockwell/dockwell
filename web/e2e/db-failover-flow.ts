@@ -344,8 +344,8 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
     const sheet = page.getByRole("dialog", { name: "Turn on automatic failover" });
     await sheet.waitFor({ timeout: 15_000 });
     const loss = cache
-      ? "Replication is asynchronous, so recent acknowledged writes that did not reach the replica can be lost."
-      : "Writes stay fast, and failover can lose up to 45 s of recent committed writes.";
+      ? "The backlog limit covers one sample, and later writes can be lost until the old primary's 30 s lease expires."
+      : "Writes can be lost during replication lag, between samples, and until the old primary's 30 s lease expires.";
     await sheet.getByText(loss).waitFor();
     if (sync) {
       await sheet.getByRole("radio", { name: "Synchronous", exact: true }).click();
@@ -376,8 +376,8 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
     const armedSummary = sync
       ? "Fails over to standby example after 45 s · Sync, zero write loss · Lease valid"
       : cache
-        ? "Fails over to standby example after 45 s · Max lag 6 MiB · Lease valid"
-        : "Fails over to standby example after 45 s · Async, max 40 s lag · Lease valid";
+        ? "Fails over to standby example after 45 s · Max sampled lag 6 MiB · Lease valid"
+        : "Fails over to standby example after 45 s · Async, max 40 s sampled lag · Lease valid";
     await panel.getByText(armedSummary).waitFor({ timeout: 20_000 });
     await panel.getByRole("button", { name: "Settings" }).waitFor();
     await panel.getByRole("button", { name: "Turn off" }).waitFor();
@@ -433,6 +433,7 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
       number(7, 40),
       number(9, Number(sync)),
       bytes(10, "promoted"),
+      ...(sync ? [] : [number(12, 48)]),
     ]);
     const rebuilt = [bytes(24, outcome), number(27, 1), bytes(28, primary.id), bytes(29, longPrimary)];
     const states: PhoneStatus[] = [
@@ -475,7 +476,7 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
         replicaState: "fence_pending",
         label: "after failover",
         detail: /Automatic failover is off/,
-        banner: sync ? /Zero committed writes were lost/ : cache ? /Recent acknowledged writes/ : /Last observed lag/,
+        banner: sync ? /Zero committed writes were lost/ : /Up to 48 s of recent writes/,
         action: `Rebuild ${longPrimary} as replica`,
       },
       {
@@ -535,7 +536,7 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
       if (state.state === "armed") {
         await panel.getByRole("button", { name: "Settings" }).click();
         const settings = page.getByRole("dialog", { name: "Automatic failover settings" });
-        const disclosure = sync ? /No committed writes are lost/ : cache ? loss : /lose up to 55 s/;
+        const disclosure = sync ? /No committed writes are lost/ : loss;
         await settings.getByText(disclosure).waitFor();
         await assertPhoneFit(page, `${test.name} settings`);
         const width = await settings.evaluate((el) =>

@@ -28,6 +28,7 @@ import { formatBytes, formatDateTime } from "../../lib/format";
 import { useTimeWords } from "../../lib/time";
 import { useRolePhrase } from "../auth/user";
 import { useBackupName } from "../backups/useBackups";
+import { failoverLossWords } from "../databases/failoverLag";
 import { providerDisplayName } from "../dns/dns";
 import { localAccessName } from "./actor";
 import { useKnownNames } from "./knownNames";
@@ -1522,7 +1523,7 @@ export function alertTitle(
 
 export function fleetAlertDetail(
   a: Pick<NonNullable<Event["alert"]>, "subjectName" | "serverId" | "serverName" | "variant" | "where"> & {
-    value?: number;
+    lossBoundSeconds?: bigint;
   },
   i18n: I18n,
 ): string {
@@ -1544,17 +1545,11 @@ export function fleetAlertDetail(
       return i18n._(
         msg`${source} lost access to Dockwell. Its old primary may still accept writes. Stop the old primary on ${source}.`,
       );
-    case "failover_completed": {
-      const lag = a.value ?? 0;
-      const bound = lag + 15;
-      return i18n._(
-        msg`Last observed lag was ${String(lag)} s (up to ~${String(bound)} s of recent committed writes may have been lost), and automatic failover is now turned off until you rebuild ${source}.`,
-      );
+    case "failover_completed":
+    case "failover_completed_cache": {
+      const loss = failoverLossWords(i18n, a.lossBoundSeconds);
+      return `${loss} ${i18n._(msg`Automatic failover is off until you rebuild ${source} as a replica.`)}`;
     }
-    case "failover_completed_cache":
-      return i18n._(
-        msg`Recent acknowledged writes may have been lost. The age of the last replicated write is unknown.`,
-      );
     case "failover_completed_sync":
       return i18n._(
         msg`Synchronous replication lost zero committed writes, and automatic failover is now turned off until you rebuild ${source}.`,

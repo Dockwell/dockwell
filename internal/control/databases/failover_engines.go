@@ -21,7 +21,6 @@ const (
 	defaultFailoverCacheLag = 4 << 20
 	minFailoverCacheLag     = 1 << 20
 	failoverCacheACKSeconds = 10
-	cacheFailoverDisclosure = "Replication is asynchronous, so recent acknowledged writes that did not reach the replica can be lost."
 )
 
 func cacheFailoverBounds(request, backlog int64) (int64, error) {
@@ -48,17 +47,22 @@ func cacheFailoverPrerequisites(p *placed, replica *spec.PostgresReplica, primar
 	return nil
 }
 
-func asyncFailoverNote(ref resource.Ref, engine spec.ReplicaEngine, seconds uint32, primary string) revision.Note {
-	msg := cacheFailoverDisclosure
-	if !database.ReplicaCache(engine) {
-		msg = fmt.Sprintf("Asynchronous failover can lose up to %d s of recent committed writes (%d s max lag plus ~%d s reporting interval) if %s stops suddenly. Failing over does not re-arm automatically.",
-			seconds+failoverReportingIntervalSec, seconds, failoverReportingIntervalSec, primary)
-	}
-	note := revision.Note{Reason: "database_failover_async", Ref: ref, Message: msg}
+func asyncFailoverNote(ref resource.Ref, engine spec.ReplicaEngine, seconds uint32) revision.Note {
+	lease := int64(database.FailoverLeaseDuration / time.Second)
 	if database.ReplicaCache(engine) {
-		note.Reason = "database_failover_cache_async"
+		return revision.Note{
+			Reason:  "database_failover_cache_async",
+			Ref:     ref,
+			Names:   []string{strconv.FormatInt(lease, 10)},
+			Message: fmt.Sprintf("The backlog limit applies to the last sample. Writes can be lost until the old primary's %d s lease expires.", lease),
+		}
 	}
-	return note
+	return revision.Note{
+		Reason:  "database_failover_async",
+		Ref:     ref,
+		Names:   []string{strconv.FormatUint(uint64(seconds), 10), strconv.FormatInt(lease, 10)},
+		Message: fmt.Sprintf("Automatic failover uses a %d s limit on sampled replication lag. Committed writes can also be lost between samples and until the old primary's %d s lease expires.", seconds, lease),
+	}
 }
 
 // GTID history proves how recently the standby covered all committed writes.
@@ -128,6 +132,23 @@ func (e engineLagTelemetry) snapshot() engineLagTelemetry {
 	e.gtids = slices.Clone(e.gtids)
 	e.caches = slices.Clone(e.caches)
 	return e
+}
+
+// coveredCacheSampleAt finds the latest primary position the promoted cache
+// is known to contain. An ACK alone does not date the oldest missing write.
+func (e engineLagTelemetry) coveredCacheSampleAt(replicaOffset, replicaID string) time.Time {
+	offset, err := strconv.ParseInt(replicaOffset, 10, 64)
+	if err != nil || offset < 0 || replicaID == "" {
+		return time.Time{}
+	}
+	for i := len(e.caches) - 1; i >= 0; i-- {
+		sample := e.caches[i]
+		r := sample.reading
+		if r.GetCacheReplId() == replicaID && r.CachePrimaryOffset != nil && r.GetCachePrimaryOffset() >= 0 && r.GetCachePrimaryOffset() <= offset {
+			return sample.at
+		}
+	}
+	return time.Time{}
 }
 
 // through pairs replication evidence with the latest source reading that

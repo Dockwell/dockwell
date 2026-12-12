@@ -425,7 +425,7 @@ func (s *chaosStand) verifyPromotion() {
 		(!record.LastSyncMode && (record.LastLagSeconds > chaosLagSeconds || record.LastLagBytes > chaosLagBytes && s.engine.cache())) {
 		s.t.Fatalf("promotion breached the reviewed lag bound or lost confirmed synchronous status: %+v", record)
 	}
-	s.checkAcknowledgedWrites()
+	s.checkAcknowledgedWrites(record.LastLossBoundSeconds)
 	s.event("promotion", record)
 }
 

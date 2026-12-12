@@ -941,6 +941,9 @@ msgstr "{server} 重启失败后，{subject} 的自动故障转移已暂停"
 msgid "Automatic failover for {subject} was held back"
 msgstr "{subject} 的自动故障转移已被暂缓"
 
+msgid "Automatic failover is off until you rebuild {source} as a replica."
+msgstr "自动故障转移已关闭，请将 {source} 重建为副本。"
+
 msgid "Backed up the control plane"
 msgstr "已备份控制平面"
 
@@ -1271,11 +1274,6 @@ msgstr "保留了在 {providerName} 中创建的 {0} 记录副本，因为该域
 msgid "Killed {what} (PID {pid}) on {server}, as it didn't stop within 10 s"
 msgstr "已在 {server} 上强制结束 {what}（PID {pid}），因为它在 10 秒内没有停止"
 
-#. placeholder {0}: String(lag)
-#. placeholder {1}: String(bound)
-msgid "Last observed lag was {0} s (up to ~{1} s of recent committed writes may have been lost), and automatic failover is now turned off until you rebuild {source}."
-msgstr "最后观测到的延迟为 {0} 秒（最多可能丢失最近约 {1} 秒的已提交写入），在重建 {source} 之前自动故障转移已关闭。"
-
 msgid "Left a shared terminal on {server}"
 msgstr "离开了 {server} 上的共享终端"
 
@@ -1431,9 +1429,6 @@ msgstr "已放回 {server} 上的 {path}，这里可能让他人重新进入服�
 
 msgid "Read {path} on {server}"
 msgstr "已读取 {server} 上的 {path}"
-
-msgid "Recent acknowledged writes may have been lost. The age of the last replicated write is unknown."
-msgstr "近期已确认的写入可能已丢失，最后一次复制的写入时间未知。"
 
 msgid "Refused a push to {name} whose secret didn't match"
 msgstr "拒绝了一次密钥不匹配的推送到 {name}"
@@ -15878,6 +15873,12 @@ msgstr "只有在应用能够承受时才应用此计划。"
 msgid "Asked from {from}"
 msgstr "从 {from} 发出请求"
 
+msgid "Automatic failover is off until you rebuild {primary} as a replica."
+msgstr "自动故障转移已关闭，请将 {primary} 重建为副本。"
+
+msgid "Automatic failover uses a {limit} s limit on sampled replication lag"
+msgstr "自动故障转移的复制延迟采样上限为 {limit} 秒"
+
 msgid "Back it up first if you need it: undo may not bring it back."
 msgstr "如有需要，请先备份：撤销可能无法恢复。"
 
@@ -16468,8 +16469,8 @@ msgstr "在向其中传入密钥之前，请先阅读文件中的其余部分。
 msgid "Reboot may wait until the next day"
 msgstr "可能要等到次日才会重启"
 
-msgid "Recent acknowledged writes can be lost"
-msgstr "近期已确认的写入可能丢失"
+msgid "Recent writes can be lost"
+msgstr "最近的写入可能丢失"
 
 msgid "Reconnect the app with its own prefixed cache user or run it beside the cache."
 msgstr "请使用带专用键前缀的缓存账号重新连接应用，或将应用与缓存部署在同一台服务器上。"
@@ -16491,9 +16492,6 @@ msgstr "用 {taken} 的副本替换 {server} 上的 {name}"
 
 msgid "Replaces {name} on {server} with the dump from {taken}"
 msgstr "用 {taken} 的转储替换 {server} 上的 {name}"
-
-msgid "Replication is asynchronous, so recent acknowledged writes that did not reach the replica can be lost."
-msgstr "复制是异步的。近期已确认但尚未到达副本的写入可能丢失。"
 
 msgid "Restarts only container {id} on this server"
 msgstr "仅重启此服务器上的容器 {id}"
@@ -16575,6 +16573,9 @@ msgstr "同步故障转移已开启。"
 msgid "Synchronous mode waits for {standby} to flush every commit before acknowledging it."
 msgstr "同步模式会等待 {standby} 落盘每次提交后再返回确认。"
 
+msgid "Synchronous replication lost zero committed writes."
+msgstr "同步复制未丢失已提交的写入。"
+
 msgid "Take out the range that covers everything for it to ban anyone."
 msgstr "去掉覆盖所有地址的范围，它才能封禁任何人。"
 
@@ -16613,6 +16614,9 @@ msgstr "{target} 上的代理在轮换缓存密码时无法断开已有会话"
 
 msgid "The app's cache password crosses each server's bridge in clear text"
 msgstr "应用的缓存密码在两台服务器的网桥上以明文传输"
+
+msgid "The backlog limit applies to the last sample"
+msgstr "复制积压上限适用于上一次采样"
 
 msgid "The blocked addresses can't reach {ports}."
 msgstr "被屏蔽的地址将无法访问 {ports}。"
@@ -16897,6 +16901,18 @@ msgstr "使用其 Dockerfile，基于 <0>{0}</0>。"
 
 msgid "With its Dockerfile."
 msgstr "使用其 Dockerfile。"
+
+msgid "Writes can be lost between samples and until the old primary's lease expires."
+msgstr "采样间隔内和旧主库的租约到期前，写入可能丢失。"
+
+msgid "Writes can be lost between samples and until the old primary's {lease} s lease expires."
+msgstr "采样间隔内和旧主库的 {lease} 秒租约到期前，写入可能丢失。"
+
+msgid "Writes can be lost until the old primary's lease expires."
+msgstr "旧主库的租约到期前，写入可能丢失。"
+
+msgid "Writes can be lost until the old primary's {lease} s lease expires."
+msgstr "旧主库的 {lease} 秒租约到期前，写入可能丢失。"
 
 #. placeholder {0}: list(items)
 msgid "Writes for {0} can be lost on failover."
@@ -19294,11 +19310,6 @@ msgstr "已故障转移到 {toName}，变更未完成"
 msgid "Failing over to {standbyName}"
 msgstr "正在故障转移到 {standbyName}"
 
-#. placeholder {0}: String(lagSec)
-#. placeholder {1}: String(boundSec)
-msgid "Last observed lag was {0} s (up to ~{1} s of recent committed writes may have been lost), and automatic failover is turned off until you rebuild a standby."
-msgstr "最后观测到的延迟为 {0} 秒（最多可能丢失约 {1} 秒内的已提交写入），自动故障转移已关闭，需重建备库后才可重新开启。"
-
 msgid "Linked apps may still point at the old primary."
 msgstr "关联应用可能仍指向旧主库。"
 
@@ -19481,13 +19492,13 @@ msgstr "故障转移等待时间与延迟上限"
 
 #. placeholder {0}: String(waitSec)
 #. placeholder {1}: String(maxLagSec)
-msgid "Fails over to {standbyName} after {0} s · Async, max {1} s lag · {lease}"
-msgstr "{0} 秒后故障转移至 {standbyName} · 异步，最大延迟 {1} 秒 · {lease}"
+msgid "Fails over to {standbyName} after {0} s · Async, max {1} s sampled lag · {lease}"
+msgstr "{0} 秒后故障转移到 {standbyName} · 异步，采样延迟上限 {1} 秒 · {lease}"
 
 #. placeholder {0}: String(waitSec)
 #. placeholder {1}: String(maxLagMiB)
-msgid "Fails over to {standbyName} after {0} s · Max lag {1} MiB · {lease}"
-msgstr "{0} 秒后故障转移到 {standbyName} · 最大延迟 {1} MiB · {lease}"
+msgid "Fails over to {standbyName} after {0} s · Max sampled lag {1} MiB · {lease}"
+msgstr "{0} 秒后故障转移到 {standbyName} · 采样积压上限 {1} MiB · {lease}"
 
 #. placeholder {0}: String(waitSec)
 msgid "Fails over to {standbyName} after {0} s · Sync, zero write loss · {lease}"
@@ -19569,6 +19580,9 @@ msgstr "备用副本 {standbyName} 无法连接，因此在其重新连接前无
 msgid "Synchronous"
 msgstr "同步"
 
+msgid "The backlog limit covers one sample, and later writes can be lost until the old primary's 30 s lease expires."
+msgstr "积压上限按采样计算，随后到旧主库的 30 秒租约到期前的写入可能丢失。"
+
 msgid "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
 msgstr "主库与备用副本之间的隧道经由控制服务器中转。请在服务器页面为它们配置直连路径。"
 
@@ -19621,9 +19635,8 @@ msgstr "控制服务器刚启动，正在等待各服务器重新连接。"
 msgid "Writes are unavailable while {primaryName} checks that its old database process stopped."
 msgstr "在 {primaryName} 确认旧数据库进程已停止之前，无法写入。"
 
-#. placeholder {0}: String(boundLossSec)
-msgid "Writes stay fast, and failover can lose up to {0} s of recent committed writes."
-msgstr "写入保持高速，故障转移最多可能丢失最近 {0} 秒的已提交写入。"
+msgid "Writes can be lost during replication lag, between samples, and until the old primary's 30 s lease expires."
+msgstr "复制延迟期间、采样间隔内和旧主库的 30 秒租约到期前，写入都可能丢失。"
 
 #. placeholder {0}: db.resource?.name ?? db.id
 msgid "{0} to {standbyName}"
@@ -20578,6 +20591,13 @@ msgstr "应用以 {name} 登录，通过跟随数据库的连接"
 
 msgid "Use {name} in an app"
 msgstr "在应用中使用 {name}"
+
+msgid "Recent writes may have been lost. Dockwell could not bound the loss window."
+msgstr "最近的写入可能已丢失。Dockwell 无法确定丢失的时间范围。"
+
+#. placeholder {0}: String(bound)
+msgid "Up to {0} s of recent writes may have been lost."
+msgstr "最近最多 {0} 秒的写入可能已丢失。"
 
 msgid "No client tool"
 msgstr "缺少客户端工具"

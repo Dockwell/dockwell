@@ -130,7 +130,7 @@ func TestIncidentTextSignsInAtThePanel(t *testing.T) {
 		Alert:     &dockwellv1.Alert{Id: "alt_example", OpenTime: timestamppb.Now()},
 		ServiceId: "svc_web",
 		LogState:  dockwellv1.IncidentLogState_INCIDENT_LOG_STATE_PERMISSION_REQUIRED,
-	}, "https://panel.acme.dev")
+	}, "https://panel.acme.dev", false)
 	if want := "then run dockwell login https://panel.acme.dev\n"; !strings.Contains(w.String(), want) {
 		t.Errorf("incident text doesn't say %q:\n%s", want, w.String())
 	}

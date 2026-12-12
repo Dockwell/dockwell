@@ -4699,10 +4699,13 @@ type DatabaseFailoverLastOutcome struct {
 	LagBytes       *int64                 `protobuf:"varint,8,opt,name=lag_bytes,json=lagBytes,proto3,oneof" json:"lag_bytes,omitempty"`
 	Synchronous    bool                   `protobuf:"varint,9,opt,name=synchronous,proto3" json:"synchronous,omitempty"`
 	// One of "promoted", "held_back", "failed", "restore_mismatch".
-	Outcome       string `protobuf:"bytes,10,opt,name=outcome,proto3" json:"outcome,omitempty"`
-	Reason        string `protobuf:"bytes,11,opt,name=reason,proto3" json:"reason,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Outcome string `protobuf:"bytes,10,opt,name=outcome,proto3" json:"outcome,omitempty"`
+	Reason  string `protobuf:"bytes,11,opt,name=reason,proto3" json:"reason,omitempty"`
+	// Upper estimate for recent writes that may be missing after promotion.
+	// Unset when the coordinator could not bound the window.
+	LossBoundSeconds *int64 `protobuf:"varint,12,opt,name=loss_bound_seconds,json=lossBoundSeconds,proto3,oneof" json:"loss_bound_seconds,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *DatabaseFailoverLastOutcome) Reset() {
@@ -4810,6 +4813,13 @@ func (x *DatabaseFailoverLastOutcome) GetReason() string {
 		return x.Reason
 	}
 	return ""
+}
+
+func (x *DatabaseFailoverLastOutcome) GetLossBoundSeconds() int64 {
+	if x != nil && x.LossBoundSeconds != nil {
+		return *x.LossBoundSeconds
+	}
+	return 0
 }
 
 var File_dockwell_v1_database_proto protoreflect.FileDescriptor
@@ -5207,7 +5217,7 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\x11rebuild_server_id\x18\x1c \x01(\tR\x0frebuildServerId\x12.\n" +
 	"\x13rebuild_server_name\x18\x1d \x01(\tR\x11rebuildServerName\x12.\n" +
 	"\x13cache_backlog_bytes\x18\x1e \x01(\x03R\x11cacheBacklogBytes\x12%\n" +
-	"\x0efailure_reason\x18\x1f \x01(\tR\rfailureReason\"\xb8\x03\n" +
+	"\x0efailure_reason\x18\x1f \x01(\tR\rfailureReason\"\x82\x04\n" +
 	"\x1bDatabaseFailoverLastOutcome\x12*\n" +
 	"\x02at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x1b\n" +
 	"\tchange_id\x18\x02 \x01(\tR\bchangeId\x12$\n" +
@@ -5222,10 +5232,12 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\vsynchronous\x18\t \x01(\bR\vsynchronous\x12\x18\n" +
 	"\aoutcome\x18\n" +
 	" \x01(\tR\aoutcome\x12\x16\n" +
-	"\x06reason\x18\v \x01(\tR\x06reasonB\x0e\n" +
+	"\x06reason\x18\v \x01(\tR\x06reason\x121\n" +
+	"\x12loss_bound_seconds\x18\f \x01(\x03H\x02R\x10lossBoundSeconds\x88\x01\x01B\x0e\n" +
 	"\f_lag_secondsB\f\n" +
 	"\n" +
-	"_lag_bytes*\xd9\x02\n" +
+	"_lag_bytesB\x15\n" +
+	"\x13_loss_bound_seconds*\xd9\x02\n" +
 	"\x0eDatabaseEngine\x12\x1f\n" +
 	"\x1bDATABASE_ENGINE_UNSPECIFIED\x10\x00\x12.\n" +
 	"\x1aDATABASE_ENGINE_POSTGRESQL\x10\x01\x1a\x0e\xa2\xbb\x18\n" +

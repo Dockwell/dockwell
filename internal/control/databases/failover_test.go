@@ -141,7 +141,7 @@ func TestConfigureDatabaseFailoverPlanAndNotes(t *testing.T) {
 		case "database_failover_recent_outage":
 			hasRecentOutageNote = true
 		case "database_failover_async":
-			hasAsyncNote = strings.Contains(n.Message, "committed writes") && strings.Contains(n.Message, "45 s")
+			hasAsyncNote = strings.Contains(n.Message, "30 s limit on sampled replication lag") && strings.Contains(n.Message, "30 s lease expires")
 		}
 	}
 	if !hasAgentStopNote || !hasRecentOutageNote || !hasAsyncNote {

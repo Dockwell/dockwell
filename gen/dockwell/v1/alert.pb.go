@@ -607,8 +607,10 @@ type Alert struct {
 	CheckFailures uint32               `protobuf:"varint,43,opt,name=check_failures,json=checkFailures,proto3" json:"check_failures,omitempty"`
 	// The failed change's summary message, for the panel's alert title.
 	SubjectSummaryMessage *ChangeSummary `protobuf:"bytes,44,opt,name=subject_summary_message,json=subjectSummaryMessage,proto3" json:"subject_summary_message,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Recent writes that may be missing after automatic database failover.
+	LossBoundSeconds *int64 `protobuf:"varint,45,opt,name=loss_bound_seconds,json=lossBoundSeconds,proto3,oneof" json:"loss_bound_seconds,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *Alert) Reset() {
@@ -835,6 +837,13 @@ func (x *Alert) GetSubjectSummaryMessage() *ChangeSummary {
 		return x.SubjectSummaryMessage
 	}
 	return nil
+}
+
+func (x *Alert) GetLossBoundSeconds() int64 {
+	if x != nil && x.LossBoundSeconds != nil {
+		return *x.LossBoundSeconds
+	}
+	return 0
 }
 
 // AcknowledgeAlertRequest names an open alert.
@@ -3363,7 +3372,8 @@ var File_dockwell_v1_alert_proto protoreflect.FileDescriptor
 
 const file_dockwell_v1_alert_proto_rawDesc = "" +
 	"\n" +
-	"\x17dockwell/v1/alert.proto\x12\vdockwell.v1\x1a&dockwell/resource/v1alpha1/specs.proto\x1a\x18dockwell/v1/change.proto\x1a\x17dockwell/v1/event.proto\x1a\x15dockwell/v1/log.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc3\t\n" +
+	"\x17dockwell/v1/alert.proto\x12\vdockwell.v1\x1a&dockwell/resource/v1alpha1/specs.proto\x1a\x18dockwell/v1/change.proto\x1a\x17dockwell/v1/event.proto\x1a\x15dockwell/v1/log.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x8d\n" +
+	"\n" +
 	"\x05Alert\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\arule_id\x18\x02 \x01(\tR\x06ruleId\x12\x1b\n" +
@@ -3395,7 +3405,9 @@ const file_dockwell_v1_alert_proto_rawDesc = "" +
 	"\x0erule_threshold\x18) \x01(\rR\rruleThreshold\x12>\n" +
 	"\rcheck_timeout\x18* \x01(\v2\x19.google.protobuf.DurationR\fcheckTimeout\x12%\n" +
 	"\x0echeck_failures\x18+ \x01(\rR\rcheckFailures\x12R\n" +
-	"\x17subject_summary_message\x18, \x01(\v2\x1a.dockwell.v1.ChangeSummaryR\x15subjectSummaryMessage\")\n" +
+	"\x17subject_summary_message\x18, \x01(\v2\x1a.dockwell.v1.ChangeSummaryR\x15subjectSummaryMessage\x121\n" +
+	"\x12loss_bound_seconds\x18- \x01(\x03H\x00R\x10lossBoundSeconds\x88\x01\x01B\x15\n" +
+	"\x13_loss_bound_seconds\")\n" +
 	"\x17AcknowledgeAlertRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"D\n" +
 	"\x18AcknowledgeAlertResponse\x12(\n" +
@@ -3873,6 +3885,7 @@ func file_dockwell_v1_alert_proto_init() {
 	file_dockwell_v1_event_proto_init()
 	file_dockwell_v1_log_proto_init()
 	file_dockwell_v1_options_proto_init()
+	file_dockwell_v1_alert_proto_msgTypes[0].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

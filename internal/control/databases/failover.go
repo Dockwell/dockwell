@@ -140,6 +140,7 @@ type failoverDBState struct {
 	activeChangeID               string
 	activeLagSec                 int64
 	activeLagBytes               int64
+	activeLossBoundSeconds       *int64
 	activeSyncMode               bool
 	syncStandbyDisconnectedSince time.Time
 	syncStalled                  bool
@@ -1240,7 +1241,7 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 			notes = append(notes, *ovNote)
 		}
 	} else {
-		notes = append(notes, asyncFailoverNote(p.ref, engine, maxLagSec, primaryName))
+		notes = append(notes, asyncFailoverNote(p.ref, engine, maxLagSec))
 	}
 	notes = append(notes, linkArmNotes...)
 
@@ -1690,6 +1691,7 @@ func (h *Handler) applyFailoverLease(ctx context.Context, scope string, was, nex
 				st.activeChangeID = ""
 				st.activeLagSec = 0
 				st.activeLagBytes = 0
+				st.activeLossBoundSeconds = nil
 				st.activeSyncMode = false
 				st.syncStandbyDisconnectedSince = time.Time{}
 				st.syncStalled = false
@@ -2082,14 +2084,15 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 	}
 	if storedState.LastOutcome != "" {
 		lo := &v1.DatabaseFailoverLastOutcome{
-			ChangeId:       storedState.LastChangeID,
-			FromServerId:   storedState.LastFromServer,
-			FromServerName: storedState.LastFromName,
-			ToServerId:     storedState.LastToServer,
-			ToServerName:   storedState.LastToName,
-			Synchronous:    storedState.LastSyncMode,
-			Outcome:        storedState.LastOutcome,
-			Reason:         storedState.LastReason,
+			ChangeId:         storedState.LastChangeID,
+			FromServerId:     storedState.LastFromServer,
+			FromServerName:   storedState.LastFromName,
+			ToServerId:       storedState.LastToServer,
+			ToServerName:     storedState.LastToName,
+			Synchronous:      storedState.LastSyncMode,
+			Outcome:          storedState.LastOutcome,
+			Reason:           storedState.LastReason,
+			LossBoundSeconds: storedState.LastLossBoundSeconds,
 		}
 		if !storedState.LastFailoverAt.IsZero() {
 			lo.At = timestamppb.New(storedState.LastFailoverAt)

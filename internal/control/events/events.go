@@ -1024,6 +1024,7 @@ func FromAudit(a *store.Event, look actors.Lookup) *dockwellv1.Event {
 			e.Alert.Reason, e.Alert.Detail = told.Reason, told.Detail
 			e.Alert.Condition, e.Alert.SubjectName = resourcev1.AlertRule_Condition(told.Condition), told.SubjectName
 			e.Alert.Variant, e.Alert.Where, e.Alert.Value = told.Facts.Variant, told.Facts.Where, told.Facts.Value
+			e.Alert.LossBoundSeconds = told.Facts.LossBoundSeconds
 			if told.Facts.Server != "" && e.Alert.GetServerName() == "" {
 				e.Alert.ServerName = told.Facts.Server
 			}

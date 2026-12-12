@@ -848,7 +848,7 @@ func (s *chaosStand) readLagBound() (store.DatabaseFailoverState, error) {
 	return row, err
 }
 
-func (s *chaosStand) checkAcknowledgedWrites() {
+func (s *chaosStand) checkAcknowledgedWrites(storedBound *int64) {
 	s.t.Helper()
 	o := s.observation()
 	acks := o.Acknowledged[s.replica.PrimaryAddress]
@@ -878,6 +878,19 @@ func (s *chaosStand) checkAcknowledgedWrites() {
 	if s.replicationCutAt.IsZero() {
 		s.t.Fatal("missing replication cut time for the asynchronous loss check")
 	}
+	var completion store.Alert
+	s.wait("a completion alert states the write-loss bound", 15*time.Second, func() bool {
+		return s.db.View(s.t.Context(), func(tx *store.Tx) error {
+			var err error
+			completion, err = tx.OpenAlertFor(s.t.Context(), store.DatabaseFailoverAlertRule, "failover-completed:"+chaosDatabase)
+			return err
+		}) == nil
+	})
+	bound := alerts.ReadFacts(completion.Facts).LossBoundSeconds
+	if bound == nil || storedBound == nil || *bound != *storedBound ||
+		!strings.Contains(completion.Detail, fmt.Sprintf("Up to %d s of recent writes may have been lost.", *bound)) {
+		s.t.Fatalf("completion alert did not disclose the stored loss bound: %s (%s)", completion.Detail, completion.Facts)
+	}
 	last := acks[len(acks)-1].At
 	// The reviewed lag applies before the outage. A client that can still
 	// reach the isolated primary may commit until its existing lease expires.
@@ -906,7 +919,11 @@ func (s *chaosStand) checkAcknowledgedWrites() {
 	s.event("async_acknowledgements", map[string]any{
 		"checked": len(acks), "missing_ids": missingIDs, "oldest_missing_ms": oldestMissing.Milliseconds(),
 		"oldest_missing_at_cut_ms": oldestMissingAtCut.Milliseconds(), "past_lease_ms": afterLease.Milliseconds(), "missing_bytes": missingBytes,
+		"disclosed_bound_seconds": *bound,
 	})
+	if oldestMissing > time.Duration(*bound)*time.Second {
+		s.t.Fatalf("new primary lost acknowledged writes spanning %s, beyond the alert's %d s bound", oldestMissing, *bound)
+	}
 	if oldestMissingAtCut > chaosLagSeconds*time.Second || afterLease > 0 || missingBytes > chaosLagBytes {
 		s.t.Fatalf("new primary lost acknowledged writes outside the outage bounds: missing IDs %v, oldest missing at cut %s, past lease %s, missing bytes %d",
 			missingIDs, oldestMissingAtCut, afterLease, missingBytes)

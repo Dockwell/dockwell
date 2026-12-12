@@ -14,7 +14,7 @@ import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { When } from "../shell/When";
 import { DatabaseRebuildSheet } from "./DatabaseRebuildSheet";
-import { cacheFailover } from "./failoverLag";
+import { failoverLossWords } from "./failoverLag";
 
 /** Computes live whole seconds remaining for an active automatic failover countdown. */
 export function useFailoverCountdownSeconds(failover: DatabaseFailoverStatus | undefined): number {
@@ -60,7 +60,7 @@ export function DatabaseFailoverBanner({
   refresh: () => void;
   onPromoteStandby?: () => void;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const sheet = useChangeSheet();
   const transport = useTransport();
   const may = useMay();
@@ -163,8 +163,7 @@ export function DatabaseFailoverBanner({
     const toName = outcome?.toServerName || primaryName;
     const rebuildId = failover.rebuildServerId || outcome?.fromServerId || "";
     const rebuildName = failover.rebuildServerName || outcome?.fromServerName || rebuildId;
-    const lagSec = outcome?.lagSeconds;
-    const boundSec = lagSec !== undefined ? Number(lagSec) + 15 : undefined;
+    const loss = outcome && !outcome.synchronous ? failoverLossWords(i18n, outcome.lossBoundSeconds) : "";
     const changeId = failover.blockingChangeId || failover.activeChangeId || outcome?.changeId || "";
     const changeIncomplete = failover.reasonCode === "failover_change_incomplete";
 
@@ -235,18 +234,12 @@ export function DatabaseFailoverBanner({
               <Trans>
                 Zero committed writes were lost, and automatic failover is turned off until you rebuild a standby.
               </Trans>
-            ) : cacheFailover(db.engine) ? (
-              <Trans>
-                Recent acknowledged writes may have been lost. The age of the last replicated write is unknown.
-              </Trans>
-            ) : lagSec !== undefined && boundSec !== undefined ? (
-              <Trans>
-                Last observed lag was {String(lagSec)} s (up to ~{String(boundSec)} s of recent committed writes may
-                have been lost), and automatic failover is turned off until you rebuild a standby.
-              </Trans>
+            ) : loss ? (
+              loss
             ) : (
               <Trans>Automatic failover is turned off until you rebuild a standby.</Trans>
             )}
+            {changeIncomplete && loss ? ` ${loss}` : null}
           </p>
         </Callout>
         {rebuildId ? (

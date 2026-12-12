@@ -145,9 +145,6 @@ export function DatabaseRebuildSheet({
 
   const label = serverName || serverId;
   const choosingSync = supportsSync && modeInput === DatabaseFailoverMode.SYNC;
-  const parsedLagForCopy = Number.parseInt(lagInput.trim(), 10);
-  const boundLossSec =
-    (Number.isFinite(parsedLagForCopy) && parsedLagForCopy >= MIN_LAG_SECONDS ? parsedLagForCopy : defaultLag) + 15;
   const defaultsSummary = choosingSync
     ? t`Wait ${waitInput.trim() || String(defaultWait)} s`
     : isCache
@@ -210,11 +207,13 @@ export function DatabaseRebuildSheet({
                 </Trans>
               ) : isCache ? (
                 <Trans>
-                  Replication is asynchronous, so recent acknowledged writes that did not reach the replica can be lost.
+                  The backlog limit covers one sample, and later writes can be lost until the old primary's 30 s lease
+                  expires.
                 </Trans>
               ) : (
                 <Trans>
-                  Writes stay fast, and failover can lose up to {String(boundLossSec)} s of recent committed writes.
+                  Writes can be lost during replication lag, between samples, and until the old primary's 30 s lease
+                  expires.
                 </Trans>
               )}
             </p>
