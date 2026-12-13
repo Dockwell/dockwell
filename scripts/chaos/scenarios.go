@@ -140,6 +140,21 @@ func changeKillControl(ctx context.Context, s *stand, r *round) error {
 }
 
 func changeKillDocker(ctx context.Context, s *stand, r *round) error {
+	if was := s.webFromClock; was.ID != "" {
+		info, err := s.docker.Info(ctx)
+		if err != nil {
+			return err
+		}
+		if !info.LiveRestoreEnabled {
+			web := r.before["web"]
+			if len(web) != 1 || web[0].ID != was.ID || !web[0].Started.Equal(was.Started) || !web[0].Started.After(time.Now()) {
+				return fmt.Errorf("web no longer runs in the container %s left with a future start by away/clock", short(was.ID))
+			}
+			say("killing Docker with web's container %s still dated ahead (started at %s)", short(web[0].ID), web[0].Started.Format(time.RFC3339Nano))
+			r.expect["started web"] = 1
+		}
+		s.webFromClock = box{}
+	}
 	return midChange(ctx, s, r, func() error {
 		s.probe.pause()
 		r.restarted = true
@@ -392,7 +407,18 @@ func awayAnswerUnkept(ctx context.Context, s *stand, r *round) error {
 // awayClock jumps the clock ahead while away, so what the agent writes down is from
 // ahead of the control plane's clock once it's back, and has it sent twice.
 func awayClock(ctx context.Context, s *stand, r *round) error {
-	return handBackTwice(ctx, s, r, func() error { return s.clock.ahead(ctx, 2*time.Hour) })
+	if err := handBackTwice(ctx, s, r, func() error { return s.clock.ahead(ctx, 2*time.Hour) }); err != nil {
+		return err
+	}
+	web, err := s.one(ctx, "web")
+	if err != nil {
+		return err
+	}
+	if !web.Started.After(time.Now()) {
+		return fmt.Errorf("web's container %s should still have a future start time after the clock was restored, got %s", short(web.ID), web.Started)
+	}
+	s.webFromClock = web
+	return nil
 }
 
 func handBackTwice(ctx context.Context, s *stand, r *round, before func() error) error {

@@ -437,6 +437,7 @@ func (e *Engine) wall() time.Time { return time.Now().Add(e.ahead) }
 type event struct {
 	action, id string
 	at         time.Time
+	exitCode   int
 }
 
 // emit records what happened to c, in order, as Docker's events do. The caller
@@ -444,7 +445,7 @@ type event struct {
 func (e *Engine) emit(c *container, actions ...string) {
 	for _, a := range actions {
 		e.clock++
-		e.events = append(e.events, event{action: a, id: c.ID, at: e.wall().Add(time.Duration(e.clock) * time.Nanosecond)})
+		e.events = append(e.events, event{action: a, id: c.ID, at: e.wall().Add(time.Duration(e.clock) * time.Nanosecond), exitCode: c.State.ExitCode})
 	}
 	if over := len(e.events) - docker.EventsHeld; over > 0 {
 		e.events = append([]event(nil), e.events[over:]...)
@@ -2467,8 +2468,12 @@ func (e *Engine) serveEvents(w http.ResponseWriter, r *http.Request) {
 		if ev.at.Before(since) || ev.at.After(until) || !wants("container", ev.id) || !wants("event", ev.action) || !wants("type", "container") {
 			continue
 		}
+		attributes := map[string]string{}
+		if ev.action == "die" {
+			attributes["exitCode"] = strconv.Itoa(ev.exitCode)
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"Type": "container", "Action": ev.action, "Actor": map[string]string{"ID": ev.id}, "id": ev.id,
+			"Type": "container", "Action": ev.action, "Actor": map[string]any{"ID": ev.id, "Attributes": attributes}, "id": ev.id,
 			"time": ev.at.Unix(), "timeNano": ev.at.UnixNano(),
 		})
 	}

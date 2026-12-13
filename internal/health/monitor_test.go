@@ -95,6 +95,33 @@ func TestWhatNobodyChecksIsntHealthy(t *testing.T) {
 	}
 }
 
+func TestLastRunningUsesAnInspectionOfTheSameRun(t *testing.T) {
+	if docker.BootTicks() == 0 {
+		t.Skip("needs the Linux boot clock")
+	}
+	e := dockertest.New(t)
+	web := add(e, "web")
+	name := docker.InstanceName(project, "web", 1)
+	started := time.Now().Add(time.Hour)
+	e.Edit(web.ID, func(c *docker.Container) { c.State.StartedAt = started })
+	m := start(t, e, nil)
+	eventually(t, "it inspects the running container", m, func(_ map[string]*dockwellv1.InstanceHealth) bool {
+		stamp, tick := m.LastRunning(web.ID)
+		return stamp.Equal(started) && tick > 0
+	})
+	e.Stop(name)
+	eventually(t, "it reads the same run as stopped", m, stateOf(name, dockwellv1.HealthState_HEALTH_STATE_NOT_RUNNING))
+	if stamp, tick := m.LastRunning(web.ID); !stamp.Equal(started) || tick == 0 {
+		t.Fatalf("the stopped run lost its running inspection, got %s at tick %d", stamp, tick)
+	}
+	newStart := started.Add(time.Minute)
+	e.Edit(web.ID, func(c *docker.Container) { c.State.StartedAt = newStart })
+	eventually(t, "it drops the observation for the old run", m, func(_ map[string]*dockwellv1.InstanceHealth) bool {
+		stamp, tick := m.LastRunning(web.ID)
+		return stamp.Equal(newStart) && tick == 0
+	})
+}
+
 // A replace can keep a container's name and number, so what a report calls it by
 // isn't enough to tell it from the one before: its ID is.
 func TestAReportSaysWhichContainerItMeans(t *testing.T) {

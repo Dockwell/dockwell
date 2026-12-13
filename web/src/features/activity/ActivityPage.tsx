@@ -13,6 +13,7 @@ import {
   type EventBackup,
   type EventDesiredSent,
   EventKind,
+  type EventReconciled,
   type EventServerOutage,
   EventService,
   type EventTerminal,
@@ -51,6 +52,7 @@ import { sentence } from "../../lib/errors";
 import { dayKey, formatBytes, formatClock, formatDateTime, formatWeekday, sameDay } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
 import { useTimeWords } from "../../lib/time";
+import { useServicesNamed } from "../apps/useServices";
 import { initials } from "../auth/user";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { DeploySource } from "../changes/DeploySource";
@@ -1221,7 +1223,9 @@ function Detail({
         {event.reconciled?.reason ? (
           <>
             <dt>{t`Why`}</dt>
-            <dd>{event.reconciled.reason}</dd>
+            <dd>
+              <ReconciledReason event={event} />
+            </dd>
           </>
         ) : null}
       </dl>
@@ -1322,6 +1326,48 @@ function Detail({
       </Panel>
     </div>
   );
+}
+
+function ReconciledReason({ event }: { event: Event }) {
+  const { t } = useLingui();
+  const recovery = event.reconciled;
+  if (!recovery || event.action !== "server.reconciled_waiting") return recovery?.reason;
+  let why: string;
+  switch (recovery.reason) {
+    case "Docker's record of the stop doesn't match the app's current state.":
+      why = t`Docker's record of the stop doesn't match the app's current state.`;
+      break;
+    case "The server's clock changed, so Dockwell can't tell whether someone stopped the app.":
+      why = t`The server's clock changed, so Dockwell can't tell whether someone stopped the app.`;
+      break;
+    default:
+      return recovery.reason;
+  }
+  return (
+    <div>
+      <div>{why}</div>
+      {recovery.kind === "service" && recovery.scope ? (
+        <ReconciledAppLink recovery={recovery} />
+      ) : recovery.kind === "container" && event.subject?.id ? (
+        <RouterButtonLink
+          to="/servers/$serverId/docker/containers"
+          params={{ serverId: event.subject.id }}
+          variant="ghost"
+        >
+          <Trans>Open containers</Trans>
+        </RouterButtonLink>
+      ) : null}
+    </div>
+  );
+}
+
+function ReconciledAppLink({ recovery }: { recovery: EventReconciled }) {
+  const app = useServicesNamed(recovery.scope).get(recovery.name);
+  return app?.id ? (
+    <RouterButtonLink to="/apps/$serviceId" params={{ serviceId: app.id }} variant="ghost">
+      <Trans>Open the app</Trans>
+    </RouterButtonLink>
+  ) : null;
 }
 
 /** An alert, or a mute, in the facts of an event: its rule, where, why it was muted, and what it said. */

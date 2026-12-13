@@ -62,6 +62,8 @@ type stand struct {
 
 	probe *probe
 	clock clock
+	// webFromClock is the container that away/clock left with a future start time.
+	webFromClock box
 }
 
 func newStand(ctx context.Context, bin, agentBin, fakeBin string) (*stand, error) {

@@ -1119,7 +1119,7 @@ func FromAudit(a *store.Event, look actors.Lookup) *dockwellv1.Event {
 		// made fit to show before it kept it.
 		if told, ok := reconciled.ReadTold(a.Detail); ok {
 			e.Reconciled = &dockwellv1.EventReconciled{
-				ServerName: look.Name(a.Target), Kind: told.Kind, Name: told.Name, Reason: told.Reason,
+				ServerName: look.Name(a.Target), Kind: told.Kind, Name: told.Name, Reason: told.Reason, Scope: told.Scope,
 				Dropped: uint32(max(told.Dropped, 0)), //nolint:gosec // at most 1<<20
 			}
 		}

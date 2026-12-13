@@ -269,6 +269,8 @@ type HealthReporter interface {
 	DockerUnreadableSince() time.Time
 	// Changed signals when Report has something new to say.
 	Changed() <-chan struct{}
+	// LastRunning is the start stamp and kernel tick of the last inspection of a running container.
+	LastRunning(id string) (time.Time, uint64)
 }
 
 // PublicAddressListener uses what the control plane knows of a server's public

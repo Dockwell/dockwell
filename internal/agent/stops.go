@@ -4,9 +4,10 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
-	"time"
+	"strconv"
 
 	"github.com/dockwell/dockwell/internal/agent/desired"
 	"github.com/dockwell/dockwell/internal/docker"
@@ -37,6 +38,12 @@ const eventsMargin = 16
 // lostNote is what the journal says of a start the agent made for this.
 const lostNote = "Docker stopped it as Docker came back from being killed, which nobody asked for, so the agent started it."
 
+// These reasons are shown and translated in Activity with a link to the app's controls.
+const (
+	stopRecordMismatch = "Docker's record of the stop doesn't match the app's current state."
+	stopClockChanged   = "The server's clock changed, so Dockwell can't tell whether someone stopped the app."
+)
+
 // whyDown says why a service whose containers are ids, none of which runs, isn't
 // running, from what Docker says happened. ids[0] is the one that stands for it;
 // the rest are what else answers to it and isn't leaving, as what a rollout that
@@ -50,19 +57,17 @@ const lostNote = "Docker stopped it as Docker came back from being killed, which
 // service: it's the one that ran that a person stops, whichever stands now.
 // Otherwise the agent can't say which of them is the service, so it starts
 // none, and says so.
-//
-// ran is the state of ids[0], as Docker read it. Docker's events up to now leave
-// out every event stamped after now, so on a server whose clock went back since
-// the container started, its start is left out, and a person's stop of it would
-// read as a stop with no start before it, which is Docker's own. A container
-// whose own start time is after now is that: unsure, never lost.
-func whyDown(ctx context.Context, c *docker.Client, ids []string, now time.Time, ran docker.State) (desired.Standing, error) {
+func (r *reconciler) whyDown(ctx context.Context, ids []string, ran docker.State, readTick uint64) (desired.Standing, error) {
+	c, now := r.cfg.Docker, r.now()
 	events, err := c.PastEvents(ctx, now)
 	if err != nil {
 		return desired.Standing{}, err
 	}
 	// What happened to each since it last started, or in all Docker holds.
-	type seen struct{ started, stopped, died bool }
+	type seen struct {
+		started, stopped, died bool
+		exitCode               string
+	}
 	of := make([]seen, len(ids))
 	for i := range events {
 		e := &events[i]
@@ -77,6 +82,7 @@ func whyDown(ctx context.Context, c *docker.Client, ids []string, now time.Time,
 			of[k].stopped = true
 		case "die":
 			of[k].died = true
+			of[k].exitCode = e.ExitCode
 		}
 	}
 	for _, s := range of {
@@ -87,29 +93,50 @@ func whyDown(ctx context.Context, c *docker.Client, ids []string, now time.Time,
 	if len(ids) > 1 {
 		return desired.Standing{Unsure: unsure("more than one container answers to it, none of them running, and nothing says someone stopped any of them, so the agent can't say which is the one to start")}, nil
 	}
-	started, stopped, died := of[0].started, of[0].stopped, of[0].died
+	ending := of[0]
 	whole := len(events) < docker.EventsHeld-eventsMargin
+	exitCode, exitErr := strconv.Atoi(ending.exitCode)
+	if exitErr == nil && exitCode != ran.ExitCode {
+		return desired.Standing{Unsure: stopRecordMismatch}, nil
+	}
 	switch {
-	case stopped && started:
-		return desired.Standing{Stopped: true}, nil
-	case stopped && ran.StartedAt.After(now):
-		return desired.Standing{Unsure: unsure("the server's clock went back since it last started, so Docker's events up to now leave its start out, and its stop can't be told from Docker's own")}, nil
-	case stopped:
+	case ending.stopped:
 		// Stopped, with no start before it in what Docker holds.
 		info, err := c.Info(ctx)
 		if err != nil {
 			return desired.Standing{}, err
 		}
-		switch {
-		case info.LiveRestoreEnabled:
+		if info.LiveRestoreEnabled {
 			// It ran on through the engine's restart, so the engine didn't stop
-			// it as it came back: someone did.
+			// it as it came back.
 			return desired.Standing{Stopped: true}, nil
-		case whole:
+		}
+		// The wall clock can omit the start event or put the exit before the
+		// start. A matching running inspection and the daemon's kernel start
+		// let us order that run without comparing their wall times.
+		if r.lastRunning != nil && r.daemonStart != nil && readTick != 0 {
+			started, observed := r.lastRunning(ids[0])
+			if observed != 0 && !started.IsZero() && started.Equal(ran.StartedAt) {
+				daemon := r.daemonStart(ctx)
+				switch {
+				case daemon >= readTick:
+					return desired.Standing{}, errors.New("the Docker daemon started during the stop inspection")
+				case daemon != 0 && daemon < observed:
+					return desired.Standing{Stopped: true}, nil
+				case daemon > observed && ending.died && exitErr == nil:
+					return desired.Standing{Lost: true}, nil
+				}
+			}
+		}
+		if ran.StartedAt.After(now) || ran.FinishedAt.After(now) ||
+			!ran.FinishedAt.IsZero() && ran.FinishedAt.Before(ran.StartedAt) {
+			return desired.Standing{Unsure: stopClockChanged}, nil
+		}
+		if whole {
 			return desired.Standing{Lost: true}, nil
 		}
 		return desired.Standing{Unsure: unsure("Docker no longer holds what happened before it was stopped, so that can have been a person, or Docker as it came back from a restart")}, nil
-	case died:
+	case ending.died:
 		// It ended by itself, and its restart policy left it there.
 		return desired.Standing{Stopped: true}, nil
 	case whole:

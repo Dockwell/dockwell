@@ -26449,6 +26449,10 @@ components:
                     type: integer
                     description: For dropped entries, how many.
                     format: uint32
+                scope:
+                    type: string
+                    description: The resource's scope, to find the app or container
+                        from Activity.
             description: |-
                 EventReconciled is what a server's agent did, or couldn't do, on its own while
                  the control plane was away. The event's action says which: made it again,

@@ -65,6 +65,14 @@ jobs:
           docker version
           sudo -n true
           mkdir -p "$RUNNER_TEMP/dockwell-chaos"
+      - name: Stop classification and the live Docker daemon
+        if: steps.pick.outputs.run == 'true'
+        env:
+          DOCKWELL_TEST_DOCKER: "1"
+        run: >-
+          go test -v -count=1
+          -run '^(TestDaemonStartTickOnRealDocker|TestClockSkewedContainerRecoversWithTheHealthMonitor)$'
+          ./internal/docker ./internal/agent
       # Evidence for ADR 0054, printed and not judged: what Docker leaves in a
       # container's state and events when a person stops it, against when the
       # daemon dies under it. It runs first, so the stand starts on a daemon

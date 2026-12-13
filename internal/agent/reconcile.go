@@ -181,6 +181,9 @@ type reconciler struct {
 	every    time.Duration
 
 	tries map[resource.Ref]*tries
+	// Use the health monitor's running inspections without making a second scan.
+	lastRunning func(id string) (started time.Time, tick uint64)
+	daemonStart func(context.Context) uint64
 
 	// sight is the container of each resource the monitor's last list showed
 	// stopped and unsettled, so a stop is settled only once it has stood for two
@@ -193,11 +196,18 @@ type reconciler struct {
 }
 
 func newReconciler(cfg Config, p *presence, held *unfinished) *reconciler {
-	return &reconciler{
+	r := &reconciler{
 		cfg: cfg, local: resource.Local{Drivers: cfg.Drivers}, presence: p, held: held, now: time.Now,
 		after: cmp.Or(cfg.AwayAfter, DefaultAwayAfter), every: cmp.Or(cfg.ReconcileEvery, DefaultReconcileEvery),
 		tries: map[resource.Ref]*tries{}, sight: map[resource.Ref]string{}, lost: make(chan struct{}, 1),
 	}
+	if cfg.Health != nil {
+		r.lastRunning = cfg.Health.LastRunning
+	}
+	if cfg.Docker != nil {
+		r.daemonStart = cfg.Docker.DaemonStartTick
+	}
+	return r
 }
 
 // run looks every while, and as a stream ends, until ctx ends. While the agent has
@@ -594,6 +604,7 @@ func (r *reconciler) noted(ctx context.Context, at time.Time, list []docker.Cont
 			continue
 		}
 		look, cancel := context.WithTimeout(ctx, lookTimeout)
+		readTick := docker.BootTicks()
 		full, err := r.cfg.Docker.InspectContainer(look, c.ID)
 		if err != nil {
 			cancel()
@@ -609,7 +620,12 @@ func (r *reconciler) noted(ctx context.Context, at time.Time, list []docker.Cont
 			r.sight[ref] = c.ID + "!"
 			continue
 		}
-		standing, err := whyDown(look, r.cfg.Docker, append([]string{c.ID}, of.others...), at, full.State)
+		if full.State.Status != "exited" {
+			cancel()
+			delete(r.sight, ref)
+			continue
+		}
+		standing, err := r.whyDown(look, append([]string{c.ID}, of.others...), full.State, readTick)
 		cancel()
 		if err != nil {
 			continue // Docker didn't answer: the next list asks again
@@ -721,11 +737,12 @@ func (r *reconciler) stillLost(ctx context.Context, ref resource.Ref, id string,
 	if r.cfg.Docker == nil {
 		return false
 	}
+	readTick := docker.BootTicks()
 	full, err := r.cfg.Docker.InspectContainer(ctx, id)
-	if err != nil {
+	if err != nil || full.State.Status != "exited" || full.State.Error != "" {
 		return false
 	}
-	standing, err := whyDown(ctx, r.cfg.Docker, []string{id}, at, full.State)
+	standing, err := r.whyDown(ctx, []string{id}, full.State, readTick)
 	switch {
 	case err != nil:
 		return false
