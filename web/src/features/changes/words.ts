@@ -506,6 +506,10 @@ export function useChangeWords(): ChangeWords {
             const provider = providerDisplayName(access.type);
             return t`${detail} for ${path}, which Dockwell replaced at ${provider} and keeps under Integrations instead of putting it back`;
           }
+          case HostAccessKind.DNS_UNPROXY: {
+            const provider = providerDisplayName(access.type);
+            return t`${detail} for ${path} at ${provider}, a DNS-only record. Anyone can look up the server's address at ${provider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known`;
+          }
           case HostAccessKind.DNSSEC_OFF: {
             const provider = providerDisplayName(access.type);
             return t`DNSSEC for all of ${path} at ${provider}, which turns off, and undo doesn't turn it back on`;

@@ -48,6 +48,7 @@ func TestStoredAccessKindValues(t *testing.T) {
 		AccessDNSDropDelete:      39,
 		AccessDNSRemovalDelete:   40,
 		AccessDNSTakeBack:        41,
+		AccessDNSUnproxy:         42,
 	} {
 		if int(kind) != want {
 			t.Errorf("stored access kind %d was renumbered to %d", want, kind)
@@ -69,6 +70,7 @@ func TestDNSMoveAccessWords(t *testing.T) {
 		{Access{Kind: AccessDNSDropDelete, Path: "app.example.com", Detail: "A 203.0.113.10", Type: "hetzner"}, `Dockwell's "A 203.0.113.10" for app.example.com at Hetzner, which comes off as its server leaves. Adding the server back, or undo, writes it again`},
 		{Access{Kind: AccessDNSRemovalDelete, Path: "app.example.com", Detail: "A 203.0.113.10", Type: "cloudflare"}, `Dockwell's "A 203.0.113.10" for app.example.com at Cloudflare, which comes off as the domain goes. Undo publishes the domain again`},
 		{Access{Kind: AccessDNSTakeBack, Path: "app.example.com", Detail: "A 203.0.113.10", Type: "hetzner"}, `"A 203.0.113.10" for app.example.com at Hetzner, which Dockwell handed to you when DNS management was released and takes back now, so it may delete it later`},
+		{Access{Kind: AccessDNSUnproxy, Path: "app.example.com", Detail: "A 203.0.113.10", Type: "hetzner"}, `"A 203.0.113.10" for app.example.com at Hetzner, a DNS-only record. Anyone can look up the server's address at Hetzner from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known`},
 		{Access{Kind: AccessDNSKeptCopy, Path: "app.example.com", Detail: "A 192.0.2.9", Type: "hetzner"}, `"A 192.0.2.9" for app.example.com, which Dockwell replaced at Hetzner and keeps under Integrations instead of putting it back. Put it back there writes it again`},
 		{Access{Kind: AccessDNSSECOff, Path: "example.com", Type: "cloudflare"}, "DNSSEC for all of example.com at Cloudflare, which turns off, and undo doesn't turn it back on"},
 		{Access{Kind: AccessCertificateProof, Path: "app.example.com", Address: "hetzner", Detail: "cloudflare"}, "app.example.com's HTTPS certificate, which hetzner renews from now on instead of cloudflare. Undo goes back to cloudflare only while public DNS points there"},

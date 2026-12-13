@@ -587,6 +587,13 @@ describe("the plan sheet", () => {
         "It was yours to manage after DNS management was released. Dockwell manages it again and may delete it later.",
     },
     {
+      kind: HostAccessKind.DNS_UNPROXY,
+      access: { path: "app.example.com", detail: "A 203.0.113.10", type: "hetzner", address: "hetzner" },
+      title: "Publishes A 203.0.113.10 for app.example.com at Hetzner without Cloudflare's proxy",
+      detail:
+        "Anyone can look up the server's address at Hetzner from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known.",
+    },
+    {
       kind: HostAccessKind.DNS_KEPT_COPY,
       access: { path: "app.example.com", detail: "A 192.0.2.9", type: "cloudflare", address: "cloudflare" },
       title: "A 192.0.2.9 for app.example.com isn't put back at Cloudflare",
@@ -633,6 +640,64 @@ describe("the plan sheet", () => {
       expect(within(sheet).queryByText(/becomes Dockwell's/)).toBeNull();
       expect(within(sheet).queryByText(/made in Cloudflare/)).toBeNull();
     }
+  });
+
+  // ADR 0138, section 8, part b (B9): leaving Cloudflare's proxy is its own review line, with singular/plural exposure wording.
+  it("says a move leaves Cloudflare's proxy as its own warning", async () => {
+    const planned = webPlanned();
+    const plan = planned.plan;
+    if (!plan) throw new Error("webPlanned has no plan");
+    plan.notes = [
+      create(PlanNoteSchema, {
+        reason: "dns_move_unproxy",
+        names: ["app.example.com", "Hetzner"],
+        message:
+          "app.example.com leaves Cloudflare's proxy for DNS-only records at Hetzner. Anyone can look up the server's address at Hetzner from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known",
+      }),
+    ];
+    renderSheet(proposeWeb, {
+      changes: { proposeChange: () => ({ change: planned }), watchChange: feed<WatchChangeResponse>().stream },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+    expect(
+      within(sheet).getByText("app.example.com leaves Cloudflare's proxy for DNS-only records at Hetzner"),
+    ).toBeVisible();
+    expect(
+      within(sheet).getByText(
+        "Anyone can look up the server's address at Hetzner from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known.",
+      ),
+    ).toBeVisible();
+  });
+
+  // B10: direct cross-provider change on a tunnel-published domain explains to
+  // switch away from the tunnel first and leaves off the dead-end Traffic path button.
+  it("leaves off Open Traffic path when a tunnel-published domain refuses direct provider replacement (B10)", async () => {
+    renderSheet(proposeWeb, {
+      changes: {
+        proposeChange: () => {
+          throw new ConnectError(
+            "tun.example.com already has DNS records at Cloudflare through a tunnel.",
+            Code.FailedPrecondition,
+            new Headers({
+              "dockwell-error": "dns_provider_move_unsupported",
+              "dockwell-domain": "tun.example.com",
+              "dockwell-from-provider": "cloudflare",
+              "dockwell-from-provider-kind": "cloudflare",
+              "dockwell-to-provider": "hetzner",
+              "dockwell-to-provider-kind": "hetzner",
+              "dockwell-move-subreason": "tunnel_way",
+            }),
+          );
+        },
+      },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "The plan didn't work" });
+    expect(
+      within(sheet).getByText(
+        "tun.example.com already has DNS records at Cloudflare through a tunnel. Publish it through Cloudflare's proxy or the server's own HTTPS first, then move it to Hetzner from Traffic path.",
+      ),
+    ).toBeVisible();
+    expect(within(sheet).queryByRole("link", { name: "Open Traffic path" })).toBeNull();
   });
 
   it("names the provider a moved certificate proof renews through", async () => {

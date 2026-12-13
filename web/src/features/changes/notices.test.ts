@@ -137,3 +137,15 @@ describe("what a removal asks (#800)", () => {
     );
   });
 });
+
+describe("a DNS move's passkey kinds (ADR 0138)", () => {
+  it("asks a passkey to leave Cloudflare's proxy", () => {
+    const p = create(PlanSchema, {
+      hostAccess: true,
+      servers: [
+        { serverId: "srv_1", steps: [{ hostAccess: [{ kind: HostAccessKind.DNS_UNPROXY, sameAsRoot: true }] }] },
+      ],
+    });
+    expect(needsPasskey(p)).toBe(true);
+  });
+});

@@ -101,7 +101,8 @@ func moveWaitingOn(v *MoveView) string {
 	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DNSSEC_ACTIVE,
 		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE:
 		return WaitingDNSSEC
-	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER:
+	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER,
+		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4:
 		return WaitingServing
 	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_MISSING,
 		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_HELD,
@@ -284,12 +285,12 @@ func (p *Publisher) moveGaps(ctx context.Context, domain string, ev *moveEval, m
 		return since != nil && now.Sub(*since) >= quiet
 	}
 	askSource := state != delegationStateOther &&
-		(state != delegationStateDestination || !quietOver(finishClock(row), quietPeriodDuration(row.QuietSeconds)))
+		(state != delegationStateDestination || !quietOver(finishClock(row), finishQuiet(row)))
 	// Only a destination public DNS named may have had visitors, not one a
 	// stretch without readings might have (A11).
 	askDestination := state == delegationStateDestination ||
 		(row.DestinationSeen && state != delegationStateOther &&
-			(state != delegationStateSource || !quietOver(row.SourceReturnedAt, quietPeriodDuration(row.CancelQuietSeconds))))
+			(state != delegationStateSource || !quietOver(row.SourceReturnedAt, cancelQuiet(row))))
 	askOther := state == delegationStateOther && ev.delegationState == delegationStateOther
 	if !askSource && !askDestination && !askOther {
 		return nil, true

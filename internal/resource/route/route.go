@@ -304,13 +304,13 @@ func (d *Driver) Validate(spec proto.Message) error {
 	if err := d.checkAccess(r); err != nil {
 		return err
 	}
-	if err := checkPublish(r); err != nil {
-		return err
-	}
 	if err := checkRateLimit(r); err != nil {
 		return err
 	}
 	if err := checkCustomCertOnRoute(r); err != nil {
+		return err
+	}
+	if err := checkPublish(r); err != nil {
 		return err
 	}
 	if err := checkFleet(r); err != nil {
@@ -699,6 +699,22 @@ func ServedFor(rt *resourcev1.Route) string {
 	return ""
 }
 
+// UntrustedCustomCertError says a proxied domain's custom certificate isn't
+// trusted by browsers, so moving it to DNS-only records would fail HTTPS for
+// visitors until the custom certificate is replaced with a full trusted chain,
+// removed for automatic HTTPS, or the move stays proxied.
+type UntrustedCustomCertError struct {
+	Domain              string
+	MissingIntermediate bool
+}
+
+func (e *UntrustedCustomCertError) Error() string {
+	if e.MissingIntermediate {
+		return e.Domain + "'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Upload it with its intermediate certificates, remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy"
+	}
+	return e.Domain + "'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy"
+}
+
 // checkPublish checks how a route's domain is published at Cloudflare, if it is
 // (ADR 0104).
 func checkPublish(r *resourcev1.Route) error {
@@ -716,8 +732,13 @@ func checkPublish(r *resourcev1.Route) error {
 	}
 	switch p.GetWay() {
 	case resourcev1.RouteWay_ROUTE_WAY_FRONT:
-		if p.GetReleaseDnsMove() && (r.GetFleet() == nil || p.GetProvider() != "") {
-			return errors.New("releasing DNS management requires a fleet domain and no managed provider")
+		if p.GetReleaseDnsMove() && p.GetProvider() != "" {
+			return errors.New("releasing DNS management requires no managed provider")
+		}
+		// A domain served from one server proves its certificate through the
+		// provider that publishes it, so with none it couldn't renew (part b).
+		if p.GetReleaseDnsMove() && r.GetFleet() == nil && r.GetProof() == ProofDNS && r.GetTls() != ingress.TLSOff {
+			return fmt.Errorf("%s proves its certificate through its DNS provider, so releasing DNS management would stop it renewing. Finish or cancel the move instead, or set its proof to HTTP first", r.GetDomain())
 		}
 		// Nothing written at Cloudflare: nothing more to say.
 		if p.GetTunnel() != "" || len(p.GetTakesOver()) > 0 || p.GetMove() != nil || p.GetReleasePrevious() || p.GetReleaseMove() || p.GetFinishDnsMove() || p.GetDisableMoveDnssec() || p.GetCancelDnsMove() {
@@ -757,11 +778,22 @@ func checkPublish(r *resourcev1.Route) error {
 		}
 	}
 	if m := p.GetMove(); m != nil {
-		if r.GetFleet() == nil {
-			return errors.New("moving a live domain between DNS providers is only supported for fleet domains served from every server")
-		}
+		// A domain served from one server moves too (ADR 0138, section 8, part b).
 		if p.GetWay() != resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS && p.GetWay() != resourcev1.RouteWay_ROUTE_WAY_PROXY {
-			return errors.New("a DNS provider move only applies to a fleet domain published with direct A or AAAA records")
+			return errors.New("a DNS provider move only applies to a domain published with direct A or AAAA records")
+		}
+		// Visitors who follow a proxied domain to DNS-only records reach its
+		// server directly, so it has to answer HTTPS itself with a certificate
+		// browsers trust (ADR 0138, section 8, part b).
+		if p.GetWay() == resourcev1.RouteWay_ROUTE_WAY_PROXY && m.GetWay() == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS {
+			if r.GetTls() == ingress.TLSOff {
+				return fmt.Errorf("%s serves plain HTTP at its server, so visitors who reach it there directly after a move to DNS-only records would get no HTTPS. Turn on HTTPS for %s first, or move it to another Cloudflare connection and keep the proxy", r.GetDomain(), r.GetDomain())
+			}
+			if cc := r.GetCustomCert(); cc != nil {
+				if warning, missingIntermediate := CustomCertTrustCheck(r.GetDomain(), cc.GetCertPem(), time.Now()); warning != "" {
+					return &UntrustedCustomCertError{Domain: r.GetDomain(), MissingIntermediate: missingIntermediate}
+				}
+			}
 		}
 		if m.GetProvider() == "" {
 			return errors.New("a DNS provider move needs the destination DNS provider, by name")
@@ -779,19 +811,19 @@ func checkPublish(r *resourcev1.Route) error {
 		}
 	}
 	if p.GetReleasePrevious() || p.GetFinishDnsMove() {
-		if r.GetFleet() == nil || p.GetMove() != nil {
-			return errors.New("releasing old DNS records without deleting them only applies when finishing a fleet domain's DNS provider move")
+		if p.GetMove() != nil {
+			return errors.New("releasing old DNS records without deleting them only applies when finishing a domain's DNS provider move")
 		}
 	}
 	if p.GetDisableMoveDnssec() && p.GetMove() == nil {
 		return errors.New("turning off DNSSEC for a move requires an active DNS provider move")
 	}
-	if p.GetCancelDnsMove() && (r.GetFleet() == nil || p.GetMove() != nil) {
-		return errors.New("retrying DNS cancellation requires a fleet domain whose destination cleanup is pending")
+	if p.GetCancelDnsMove() && p.GetMove() != nil {
+		return errors.New("retrying DNS cancellation requires a domain whose destination cleanup is pending")
 	}
 	if p.GetReleaseMove() {
-		if r.GetFleet() == nil || p.GetMove() != nil {
-			return errors.New("releasing destination DNS records without deleting them only applies when cancelling a fleet domain's DNS provider move")
+		if p.GetMove() != nil {
+			return errors.New("releasing destination DNS records without deleting them only applies when cancelling a domain's DNS provider move")
 		}
 	}
 	return nil

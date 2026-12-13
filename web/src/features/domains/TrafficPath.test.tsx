@@ -82,7 +82,7 @@ import { aServer, changed, snapshotComplete } from "../../test/servers";
 import { ChangeSheetProvider } from "../changes/ChangeSheet";
 import { FleetProvider } from "../servers/useFleet";
 import { removeCommand } from "./replicaProblem";
-import { TrafficPathSheet } from "./TrafficPath";
+import { TrafficPathSheet, TrafficPathView } from "./TrafficPath";
 
 const kept = {
   domain: "app.example.com",
@@ -163,6 +163,28 @@ describe("a fleet domain's traffic path", () => {
     expect(within(dns).getByText("A 192.0.2.1")).toBeInTheDocument();
     expect(within(dns).queryByText("Hetzner load balancer")).not.toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Review entry removal" })).toBeInTheDocument();
+  });
+
+  // ADR 0138, section 8, part b: a domain served from one server has no fleet entry to choose.
+  it.each([
+    { oneServer: false, offered: true },
+    { oneServer: true, offered: false },
+  ])("offers a Hetzner entry only to a fleet domain (one server: $oneServer)", async ({ oneServer, offered }) => {
+    const path = { ...kept, oneServer };
+    const listHetznerOptions = vi.fn(() => ({ connected: true }));
+    renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+      auth: { getAuthState: () => authState({ user: { ...mira, role: Role.ADMIN } }) },
+      domains: { getTrafficPath: () => ({ path }) },
+      servers: { listHetznerOptions },
+    });
+    await screen.findByRole("listitem", { name: "DNS" });
+    if (offered) expect(await screen.findByRole("button", { name: "Choose Hetzner entry" })).toBeVisible();
+    else {
+      // Once Hetzner Cloud reads as connected, the button would show at once.
+      await waitFor(() => expect(listHetznerOptions).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(screen.queryByRole("button", { name: "Choose Hetzner entry" })).toBeNull();
+    }
   });
 
   it("shows the direct IPv6 addresses alongside the Hetzner floating IPv4 address", async () => {
@@ -2484,6 +2506,194 @@ describe("a fleet domain's traffic path", () => {
         }),
         expect.anything(),
       );
+    });
+
+    // B2: untrusted custom certificate refusal during Start offers Use automatic
+    // certificate for admins, opening SetCustomCertificate(clear: true).
+    it("offers Use automatic certificate when Start refuses an untrusted custom certificate (B2)", async () => {
+      const user = userEvent.setup();
+      const setCustom = vi.fn((_req: unknown) => ({
+        change: create(ChangeSchema, {
+          id: "chg_clear_cert",
+          summary: "Use automatic certificate for app.example.com",
+          state: ChangeState.PLANNED,
+          plan: { fingerprint: "fp_clear_cert" },
+        }),
+      }));
+      const readyPath = {
+        ...kept,
+        oneServer: true,
+        environmentId: "env_prod",
+        entry: { ...kept.entry, provider: "cloudflare", providerKind: "cloudflare", proxied: true },
+      };
+      renderWithApi(
+        <ChangeSheetProvider>
+          <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+        </ChangeSheetProvider>,
+        {
+          domains: {
+            getTrafficPath: () => ({ path: readyPath }),
+            listDnsProviders: () => ({
+              providers: [
+                {
+                  id: "dnp_cf",
+                  name: "cloudflare",
+                  provider: "cloudflare",
+                  zones: ["example.com"],
+                  everyProject: true,
+                },
+                { id: "dnp_hz", name: "hetzner", provider: "hetzner", zones: ["example.com"], everyProject: true },
+              ],
+            }),
+            planDnsProviderMove: () => {
+              throw new ConnectError(
+                "app.example.com's certificate at its server isn't trusted by browsers",
+                Code.FailedPrecondition,
+                {
+                  "dockwell-error": "dns_move_untrusted_cert",
+                  "dockwell-domain": "app.example.com",
+                },
+              );
+            },
+            setCustomCertificate: setCustom,
+          },
+          resources: {
+            listResources: (req) => ({
+              resources:
+                req.kind === "environment"
+                  ? [{ id: "env_prod", resource: { kind: "environment", scope: "prj_1", name: "production" } }]
+                  : [{ id: "prj_1", resource: { kind: "project", name: "default" } }],
+            }),
+          },
+        },
+      );
+      const dns = await screen.findByRole("listitem", { name: "DNS" });
+      await user.click(await within(dns).findByRole("button", { name: "Move to Hetzner DNS" }));
+      expect(await screen.findByText(/isn't trusted by browsers/)).toBeVisible();
+      await user.click(await screen.findByRole("button", { name: "Use automatic certificate" }));
+      await waitFor(() => expect(setCustom).toHaveBeenCalledTimes(1));
+      expect(setCustom.mock.calls[0]?.[0]).toMatchObject({ domain: "app.example.com", clear: true });
+    });
+
+    // B7: single-server Traffic path says "Served from <server>" and hides the
+    // mesh-off callout, fleet balancing facts and fleet-address replica issues.
+    it("says Served from the server and hides fleet-only callouts and balancing for oneServer (B7)", () => {
+      const oneServerPath = create(TrafficPathSchema, {
+        ...kept,
+        oneServer: true,
+        mesh: false,
+        ingress: kept.ingress.slice(0, 1),
+        replicas: kept.replicas.slice(0, 1).map((r) => ({
+          ...r,
+          fleetAddressProblem: "Update the agent on hz-1 to check its replicas",
+        })),
+      });
+      renderWithApi(<TrafficPathView path={oneServerPath} />, {});
+      expect(screen.getByText("Served from web-1")).toBeVisible();
+      expect(screen.queryByText("Each server sends to its own replicas")).toBeNull();
+      expect(screen.queryByText("The fewest connections, in the same region first")).toBeNull();
+      expect(screen.queryByText(/Update the agent on hz-1/)).toBeNull();
+    });
+
+    // C3 & C5: incomplete intermediate certificate refusal tells the operator to
+    // upload intermediates, and Start waits with a short state until an automatic
+    // certificate is issued.
+    it("mentions intermediate certificates on incomplete chain and shows waiting state before automatic cert is issued (C3, C5)", async () => {
+      const user = userEvent.setup();
+      let step = 0;
+      const readyPath = {
+        ...kept,
+        oneServer: true,
+        environmentId: "env_prod",
+        entry: { ...kept.entry, provider: "cloudflare", providerKind: "cloudflare", proxied: true },
+      };
+      renderWithApi(
+        <ChangeSheetProvider>
+          <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+        </ChangeSheetProvider>,
+        {
+          domains: {
+            getTrafficPath: () => ({ path: readyPath }),
+            listDnsProviders: () => ({
+              providers: [
+                {
+                  id: "dnp_cf",
+                  name: "cloudflare",
+                  provider: "cloudflare",
+                  zones: ["example.com"],
+                  everyProject: true,
+                },
+                { id: "dnp_hz", name: "hetzner", provider: "hetzner", zones: ["example.com"], everyProject: true },
+              ],
+            }),
+            planDnsProviderMove: () => {
+              step += 1;
+              if (step === 1) {
+                throw new ConnectError("untrusted", Code.FailedPrecondition, {
+                  "dockwell-error": "dns_move_untrusted_cert",
+                  "dockwell-domain": "app.example.com",
+                  "dockwell-cert-incomplete": "true",
+                });
+              }
+              throw new ConnectError("not ready", Code.FailedPrecondition, {
+                "dockwell-error": "dns_move_cert_not_ready",
+                "dockwell-domain": "app.example.com",
+              });
+            },
+          },
+          resources: {
+            listResources: (req) => ({
+              resources:
+                req.kind === "environment"
+                  ? [{ id: "env_prod", resource: { kind: "environment", scope: "prj_1", name: "production" } }]
+                  : [{ id: "prj_1", resource: { kind: "project", name: "default" } }],
+            }),
+          },
+        },
+      );
+      const dns = await screen.findByRole("listitem", { name: "DNS" });
+      await user.click(await within(dns).findByRole("button", { name: "Move to Hetzner DNS" }));
+      expect(await screen.findByText(/Upload it with its intermediate certificates/)).toBeVisible();
+      const closeButtons = screen.getAllByRole("button", { name: "Close" });
+      const topClose = closeButtons[closeButtons.length - 1];
+      if (!topClose) throw new Error("expected Close button");
+      await user.click(topClose);
+
+      await user.click(await within(dns).findByRole("button", { name: "Move to Hetzner DNS" }));
+      expect(
+        await screen.findByText(
+          "Waiting for app.example.com's automatic certificate to be issued. Start the move once it's ready.",
+        ),
+      ).toBeVisible();
+    });
+
+    // C4 & C6: awaited servers held during a fleet unproxy move say added when
+    // the move ends, and NO_LIVE_IPV4 explains why Finish waits.
+    it("says an awaited server waits for the move to end (C4) and localizes NO_LIVE_IPV4 (C6)", () => {
+      const path = create(TrafficPathSchema, {
+        ...kept,
+        awaiting: [{ serverId: "srv_3", serverName: "web-3", reason: TrafficAwaitedReason.DNS_MOVE }],
+        dnsMove: {
+          phase: DnsMovePhase.DELEGATED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          detailCode: DnsMoveDetailCode.NO_LIVE_IPV4,
+          canFinish: false,
+          canCancel: false,
+        },
+      });
+      renderWithApi(<TrafficPathView path={path} />, {});
+      expect(screen.getByText("Back · added when the move ends")).toBeVisible();
+      expect(screen.queryByText(/within a minute/)).toBeNull();
+      expect(
+        screen.getByText(
+          "No serving server has a live public IPv4 record at Hetzner yet, so IPv4 visitors would get no answer once Cloudflare's proxy is removed.",
+        ),
+      ).toBeVisible();
     });
   });
 });

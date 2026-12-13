@@ -165,6 +165,10 @@ export function TrafficPathSheet({ domain, onClose }: { domain: string; onClose:
     DomainService.method.planDnsProviderMove,
     path?.environmentId ? { environment: path.environmentId } : undefined,
   ).allowed;
+  const mayClearCustomCert = useMay()(
+    DomainService.method.setCustomCertificate,
+    projectId ? { project: projectId } : undefined,
+  ).allowed;
   const canQueryMoveTargets = Boolean(
     mayMoveDns &&
       projectId &&
@@ -204,7 +208,37 @@ export function TrafficPathSheet({ domain, onClose }: { domain: string; onClose:
           ...(takesOver && takesOver.length > 0 ? { takesOver } : {}),
         }),
       fixRefusal: (err) => {
-        if (reasonOf(err) !== "dns_move_destination_conflict") return undefined;
+        const why = reasonOf(err);
+        if (why === "dns_move_untrusted_cert") {
+          const incomplete = ConnectError.from(err).metadata.get("Dockwell-Cert-Incomplete") === "true";
+          const message = incomplete
+            ? t`${domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Upload it with its intermediate certificates, remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy.`
+            : t`${domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy.`;
+          const action = mayClearCustomCert ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() =>
+                changeSheet.open({
+                  kind: "plan",
+                  make: () => domainClient.setCustomCertificate({ domain, clear: true }),
+                  onClose: refresh,
+                })
+              }
+            >
+              <Trans>Use automatic certificate</Trans>
+            </Button>
+          ) : undefined;
+          return { message, action };
+        }
+        if (why === "dns_move_cert_not_ready") {
+          const failed = ConnectError.from(err).metadata.get("Dockwell-Cert-Failed") === "true";
+          const message = failed
+            ? t`${domain}'s automatic certificate failed to issue. Fix the certificate error on Domains before leaving Cloudflare's proxy.`
+            : t`Waiting for ${domain}'s automatic certificate to be issued. Start the move once it's ready.`;
+          return { message };
+        }
+        if (why !== "dns_move_destination_conflict") return undefined;
         const meta = ConnectError.from(err).metadata;
         const toKind = meta.get("Dockwell-To-Provider-Kind") ?? "";
         const toProv = meta.get("Dockwell-To-Provider") || providerName;
@@ -325,8 +359,9 @@ export function TrafficPathSheet({ domain, onClose }: { domain: string; onClose:
       </Sheet>
     );
   }
+  // A Hetzner entry spreads a fleet domain's traffic; one server has none to spread.
   const entryAction =
-    path && may.allowed && options.data?.connected && !path.dnsMove ? (
+    path && !path.oneServer && may.allowed && options.data?.connected && !path.dnsMove ? (
       path.cloudEntry || path.pendingCloudEntry ? (
         <Button
           size="sm"
@@ -451,6 +486,8 @@ export function TrafficPathView({ path, dnsMoveActions }: { path: Path; dnsMoveA
     if (group) group[1].push(r);
     else byService.push([r.service, [r]]);
   }
+  // The one server serving a non-fleet domain, bound so translators see {server}.
+  const server = path.ingress[0]?.serverName ?? "";
   return (
     <div className="traffic">
       <ol className="traffic-steps">
@@ -483,9 +520,19 @@ export function TrafficPathView({ path, dnsMoveActions }: { path: Path; dnsMoveA
             <Trans>Ingress</Trans>
           </h3>
           <p className="traffic-step-sub">
-            <Trans>
-              {serving} of {path.ingress.length} serving
-            </Trans>
+            {path.oneServer ? (
+              server ? (
+                <Trans comment="Shown in Traffic path for a domain served from one server; {server} is the server's name.">
+                  Served from {server}
+                </Trans>
+              ) : (
+                <Trans>Served from one server</Trans>
+              )
+            ) : (
+              <Trans>
+                {serving} of {path.ingress.length} serving
+              </Trans>
+            )}
           </p>
           <ul className="traffic-list">
             {path.ingress.map((i) => (
@@ -542,12 +589,14 @@ export function TrafficPathView({ path, dnsMoveActions }: { path: Path; dnsMoveA
           <p className="traffic-step-sub">
             {[
               t`${taking} of ${total} taking traffic`,
-              attention > 0 ? plural(attention, { one: "# needs attention", other: "# need attention" }) : "",
+              !path.oneServer && attention > 0
+                ? plural(attention, { one: "# needs attention", other: "# need attention" })
+                : "",
             ]
               .filter(Boolean)
               .join(" · ")}
           </p>
-          {serverWide.length > 0 ? (
+          {!path.oneServer && serverWide.length > 0 ? (
             <ul className="traffic-list traffic-server-wide">
               {serverWide.map((w) => (
                 <ServerWideRow
@@ -594,49 +643,51 @@ export function TrafficPathView({ path, dnsMoveActions }: { path: Path; dnsMoveA
           )}
         </li>
       </ol>
-      {!path.mesh ? (
+      {!path.oneServer && !path.mesh ? (
         <Callout tone="info" title={t`Each server sends to its own replicas`}>
           <Trans>The private network is off, so no server reaches another's replicas.</Trans>
         </Callout>
       ) : null}
-      <dl className="traffic-facts" aria-label={t`Balancing`}>
-        <div>
-          <dt>
-            <Trans>Method</Trans>
-          </dt>
-          <dd>
-            {path.balancing === TrafficBalancing.STICKY ? (
-              <Trans>Back to the replica that served a visitor, else the fewest connections</Trans>
-            ) : (
-              <Trans>The fewest connections, in the same region first</Trans>
-            )}
-          </dd>
-        </div>
-        <div>
-          <dt>
-            <Trans>Health check</Trans>
-          </dt>
-          <dd>
-            <Trans>Connects every {path.probeSeconds} s</Trans>
-          </dd>
-        </div>
-        <div>
-          <dt>
-            <Trans>Draining</Trans>
-          </dt>
-          <dd>
-            <Trans>{path.drainSeconds} s before a replica stops</Trans>
-          </dd>
-        </div>
-        {entry && !entry.tunnel && entry.records.length > 0 ? (
+      {!path.oneServer ? (
+        <dl className="traffic-facts" aria-label={t`Balancing`}>
           <div>
             <dt>
-              <Trans>TTL</Trans>
+              <Trans>Method</Trans>
             </dt>
-            <dd>{entry.proxied ? t`Cloudflare's` : t`${entry.ttl} s`}</dd>
+            <dd>
+              {path.balancing === TrafficBalancing.STICKY ? (
+                <Trans>Back to the replica that served a visitor, else the fewest connections</Trans>
+              ) : (
+                <Trans>The fewest connections, in the same region first</Trans>
+              )}
+            </dd>
           </div>
-        ) : null}
-      </dl>
+          <div>
+            <dt>
+              <Trans>Health check</Trans>
+            </dt>
+            <dd>
+              <Trans>Connects every {path.probeSeconds} s</Trans>
+            </dd>
+          </div>
+          <div>
+            <dt>
+              <Trans>Draining</Trans>
+            </dt>
+            <dd>
+              <Trans>{path.drainSeconds} s before a replica stops</Trans>
+            </dd>
+          </div>
+          {entry && !entry.tunnel && entry.records.length > 0 ? (
+            <div>
+              <dt>
+                <Trans>TTL</Trans>
+              </dt>
+              <dd>{entry.proxied ? t`Cloudflare's` : t`${entry.ttl} s`}</dd>
+            </div>
+          ) : null}
+        </dl>
+      ) : null}
     </div>
   );
 }
@@ -1436,7 +1487,10 @@ export function useAwaitedLook(): (awaited: TrafficAwaited, domain?: string) => 
         fix: state.fix,
       };
     }
-    const status: Status = awaited.reason === TrafficAwaitedReason.READY ? "deploying" : "degraded";
+    const status: Status =
+      awaited.reason === TrafficAwaitedReason.READY || awaited.reason === TrafficAwaitedReason.DNS_MOVE
+        ? "deploying"
+        : "degraded";
     const reason = (() => {
       switch (awaited.reason) {
         case TrafficAwaitedReason.OLD_AGENT:
@@ -1447,6 +1501,8 @@ export function useAwaitedLook(): (awaited: TrafficAwaited, domain?: string) => 
           return t`Back · its private network is off`;
         case TrafficAwaitedReason.READY:
           return t`Back · added within a minute`;
+        case TrafficAwaitedReason.DNS_MOVE:
+          return t`Back · added when the move ends`;
         default:
           return domain ? t`Not serving ${domain} yet` : t`Not serving yet`;
       }
@@ -1542,7 +1598,7 @@ function ReplicaRow({
   const transport = useTransport();
   const known = servers?.find((s) => s.id === replica.serverId);
   const away = known && serverStateKind(known.connection) !== "live" ? stateOf(known) : undefined;
-  const problem = away ? undefined : problemOf(replica, { serviceId: serviceId || undefined });
+  const problem = away || path.oneServer ? undefined : problemOf(replica, { serviceId: serviceId || undefined });
   const hold = away ? undefined : replica.linkHold;
   const status: Status = away
     ? away.status
@@ -1557,8 +1613,8 @@ function ReplicaRow({
   const healthy = !away && !replica.draining && replicaStatus(replica.health) === "healthy";
   // Held out for its link: what says why is the hold, not the network.
   const heldForLink = healthy && Boolean(hold?.passedOver);
-  const alone = healthy && path.mesh && !replica.reachable;
-  const unreachableByMesh = healthy && !heldForLink && !takes && (!path.mesh || !replica.reachable);
+  const alone = !path.oneServer && healthy && path.mesh && !replica.reachable;
+  const unreachableByMesh = !path.oneServer && healthy && !heldForLink && !takes && (!path.mesh || !replica.reachable);
   const blockedByIngress =
     healthy && !heldForLink && !takes && !unreachableByMesh && !replica.fleetAddressProblem && !replica.agentOutdated;
   const hasProblem = Boolean(problem || serverWideOf(replica));

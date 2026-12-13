@@ -1463,6 +1463,10 @@ const (
 	// AccessDNSTakeBack: Dockwell takes back a record, in Detail, that it handed
 	// to the operator when DNS management was released.
 	AccessDNSTakeBack
+	// AccessDNSUnproxy: a domain published through Cloudflare's proxy moves to
+	// a DNS-only record, in Detail, at another provider, which shows visitors
+	// the server's address. Undo cancels the move.
+	AccessDNSUnproxy
 )
 
 // DNSConsent says an access is a reviewed decision about DNS records or a
@@ -1471,7 +1475,7 @@ const (
 func (a Access) DNSConsent() bool {
 	return slices.Contains([]AccessKind{
 		AccessCloudflareTakeover, AccessDNSHandOver, AccessDNSMoveDelete, AccessDNSKeptCopy, AccessDNSSECOff, AccessCertificateProof,
-		AccessDNSCancelDelete, AccessDNSDropDelete, AccessDNSRemovalDelete, AccessDNSTakeBack,
+		AccessDNSCancelDelete, AccessDNSDropDelete, AccessDNSRemovalDelete, AccessDNSTakeBack, AccessDNSUnproxy,
 	}, a.Kind)
 }
 
@@ -1788,6 +1792,8 @@ func AccessWords(a Access) string {
 		return "Dockwell's " + plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", which comes off as the domain goes. Undo publishes the domain again"
 	case AccessDNSTakeBack:
 		return plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", which Dockwell handed to you when DNS management was released and takes back now, so it may delete it later"
+	case AccessDNSUnproxy:
+		return plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", a DNS-only record. Anyone can look up the server's address at " + providerWords(a.Type) + " from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known"
 	case AccessDNSKeptCopy:
 		return plain(a.Detail) + " for " + plain(a.Path) + ", which Dockwell replaced at " + providerWords(a.Type) + " and keeps under Integrations instead of putting it back. Put it back there writes it again"
 	case AccessDNSSECOff:

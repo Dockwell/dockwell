@@ -210,6 +210,63 @@ func TestSideGapTreatsUnresolvedNameserverAsCantTell(t *testing.T) {
 	}
 }
 
+// B5: after delegation returns from a proxied destination to the source,
+// moveGaps keeps checking the destination through CancelQuietSeconds + 300 s
+// (the proxied record TTL) before stopping destination checks.
+func TestMoveGapsChecksProxiedDestinationThroughProxiedTTL(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	now := t0.Add(2 * time.Minute) // past 60s CancelQuietSeconds, inside 60s + 300s
+	del := dnsproviders.NewFakeDelegationReader()
+	del.SetAuthoritative("ns1.hetzner.com", "app.example.com", "A", dnsproviders.AuthoritativeAnswer{
+		Authoritative: true,
+		Addresses:     []string{"203.0.113.10"},
+	})
+	// Destination (Cloudflare proxied) has stopped answering.
+	del.SetAuthoritative("ada.ns.cloudflare.com", "app.example.com", "A", dnsproviders.AuthoritativeAnswer{
+		Authoritative: true,
+		Addresses:     nil,
+	})
+	p := &Publisher{
+		Delegation: del,
+		Now:        func() time.Time { return now },
+	}
+	ev := &moveEval{
+		moveDelegation: moveDelegation{
+			delegationState: delegationStateSource,
+			observedAt:      now,
+		},
+		fromNS:       []string{"ns1.hetzner.com"},
+		expectedNS:   []string{"ada.ns.cloudflare.com"},
+		expected:     []expectedAddr{{server: "srv_1", typ: "A", addr: netip.MustParseAddr("203.0.113.10")}},
+		expectedRead: true,
+	}
+	mc := &moveContext{
+		existing: store.DNSProviderMove{
+			Domain:             "app.example.com",
+			FromProvider:       "hetzner",
+			ToProvider:         "cloudflare",
+			FromWay:            int32(resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS),
+			ToWay:              int32(resourcev1.RouteWay_ROUTE_WAY_PROXY),
+			CancelQuietSeconds: 60,
+			EverDelegated:      true,
+			DestinationSeen:    true,
+			SourceReturnedAt:   &t0,
+		},
+	}
+	gaps, known := p.moveGaps(t.Context(), "app.example.com", ev, mc, "hetzner", "cloudflare",
+		resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS, resourcev1.RouteWay_ROUTE_WAY_PROXY)
+	if !known || len(gaps) != 1 || gaps[0].Side != store.DNSMoveDestination {
+		t.Fatalf("within proxied cancel TTL: gaps=%+v known=%v, want destination gap", gaps, known)
+	}
+	// Past 60s + 300s, destination is no longer probed.
+	now = t0.Add(7 * time.Minute)
+	gaps, known = p.moveGaps(t.Context(), "app.example.com", ev, mc, "hetzner", "cloudflare",
+		resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS, resourcev1.RouteWay_ROUTE_WAY_PROXY)
+	if !known || len(gaps) != 0 {
+		t.Fatalf("after proxied cancel TTL: gaps=%+v known=%v, want no gaps", gaps, known)
+	}
+}
+
 // A move whose route Release DNS management switched to manual DNS before its
 // receipts were detached waits on that release, from the first check that saw
 // it, so a stuck release raises the stall alert; a release that completed

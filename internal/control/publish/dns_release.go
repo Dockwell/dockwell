@@ -215,7 +215,9 @@ func (p *Publisher) releaseStep(ctx context.Context, r revision.PublishRoute, mo
 	slices.Sort(released)
 	ps.Was = strings.Join(released, ", ")
 	ps.Routing = "Existing DNS records stay in place, including addresses of unhealthy or removed servers. Remove outdated addresses at the providers"
-	if r.After.GetTls() != "" || r.ResumingDNSMove {
+	// Only a fleet certificate renews by DNS-01 through a pinned provider; a
+	// domain served from one server renews on its server (part b).
+	if r.After.GetTls() != "" || r.ResumingDNSMove || r.After.GetFleet() == nil {
 		return ps, nil
 	}
 	project := r.Project
@@ -317,7 +319,11 @@ func (p *Publisher) releasedAddresses(ctx context.Context, routeID string) ([]st
 func addressDepartureSteps(r revision.PublishRoute, records []store.ReleasedDNSRecord) []resource.Step {
 	var out []resource.Step
 	for _, record := range records {
-		if !slices.Contains(r.PreviousServers, record.ServerID) || slices.Contains(r.Servers, record.ServerID) {
+		departing := record.ServerID != "" && slices.Contains(r.PreviousServers, record.ServerID) && !slices.Contains(r.Servers, record.ServerID)
+		if !departing && record.ServerID == "" && r.Before.GetFleet() == nil && len(r.PreviousServers) == 1 && !slices.Contains(r.Servers, r.PreviousServers[0]) {
+			departing = true
+		}
+		if !departing {
 			continue
 		}
 		ps := resource.ProviderStep{

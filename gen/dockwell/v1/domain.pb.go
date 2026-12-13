@@ -949,6 +949,8 @@ const (
 	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_LAST_RECORD DnsMoveDetailCode = 38
 	// The route is manual but its release has yet to detach the records.
 	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_RELEASING DnsMoveDetailCode = 39
+	// A move leaving Cloudflare's proxy has no live destination IPv4 record.
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4 DnsMoveDetailCode = 40
 )
 
 // Enum value maps for DnsMoveDetailCode.
@@ -994,6 +996,7 @@ var (
 		37: "DNS_MOVE_DETAIL_CODE_RECORD_CHANGED",
 		38: "DNS_MOVE_DETAIL_CODE_LAST_RECORD",
 		39: "DNS_MOVE_DETAIL_CODE_RELEASING",
+		40: "DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4",
 	}
 	DnsMoveDetailCode_value = map[string]int32{
 		"DNS_MOVE_DETAIL_CODE_UNSPECIFIED":                      0,
@@ -1036,6 +1039,7 @@ var (
 		"DNS_MOVE_DETAIL_CODE_RECORD_CHANGED":                   37,
 		"DNS_MOVE_DETAIL_CODE_LAST_RECORD":                      38,
 		"DNS_MOVE_DETAIL_CODE_RELEASING":                        39,
+		"DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4":                     40,
 	}
 )
 
@@ -1085,6 +1089,9 @@ const (
 	TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_MESH_OFF TrafficAwaitedReason = 5
 	// It can serve the domain, and is added within a minute.
 	TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_READY TrafficAwaitedReason = 6
+	// It can serve the domain, and is added once the DNS move off Cloudflare's
+	// proxy ends so its address isn't exposed without review.
+	TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_DNS_MOVE TrafficAwaitedReason = 7
 )
 
 // Enum value maps for TrafficAwaitedReason.
@@ -1097,6 +1104,7 @@ var (
 		4: "TRAFFIC_AWAITED_REASON_NO_FLEET_ADDRESS",
 		5: "TRAFFIC_AWAITED_REASON_MESH_OFF",
 		6: "TRAFFIC_AWAITED_REASON_READY",
+		7: "TRAFFIC_AWAITED_REASON_DNS_MOVE",
 	}
 	TrafficAwaitedReason_value = map[string]int32{
 		"TRAFFIC_AWAITED_REASON_UNSPECIFIED":      0,
@@ -1106,6 +1114,7 @@ var (
 		"TRAFFIC_AWAITED_REASON_NO_FLEET_ADDRESS": 4,
 		"TRAFFIC_AWAITED_REASON_MESH_OFF":         5,
 		"TRAFFIC_AWAITED_REASON_READY":            6,
+		"TRAFFIC_AWAITED_REASON_DNS_MOVE":         7,
 	}
 )
 
@@ -5399,8 +5408,12 @@ type TrafficPath struct {
 	// Which DNS provider renews the fleet HTTPS certificate of a domain whose DNS
 	// management was released, and where public DNS points (ADR 0138).
 	CertificateRenewal *TrafficCertificateRenewal `protobuf:"bytes,661,opt,name=certificate_renewal,json=certificateRenewal,proto3" json:"certificate_renewal,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// The domain is served from one server: its path shows its DNS, which can
+	// move between providers, and that server, without fleet entries (ADR 0138,
+	// section 8, part b).
+	OneServer     bool `protobuf:"varint,662,opt,name=one_server,json=oneServer,proto3" json:"one_server,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TrafficPath) Reset() {
@@ -5536,6 +5549,13 @@ func (x *TrafficPath) GetCertificateRenewal() *TrafficCertificateRenewal {
 		return x.CertificateRenewal
 	}
 	return nil
+}
+
+func (x *TrafficPath) GetOneServer() bool {
+	if x != nil {
+		return x.OneServer
+	}
+	return false
 }
 
 // TrafficCertificateRenewal says which DNS provider renews a released fleet
@@ -7989,7 +8009,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\venvironment\x18\x01 \x01(\tR\venvironment\x12\x18\n" +
 	"\aservice\x18\x02 \x01(\tR\aservice\"J\n" +
 	"\x18ListTrafficPathsResponse\x12.\n" +
-	"\x05paths\x18\x01 \x03(\v2\x18.dockwell.v1.TrafficPathR\x05paths\"\x9c\x06\n" +
+	"\x05paths\x18\x01 \x03(\v2\x18.dockwell.v1.TrafficPathR\x05paths\"\xbc\x06\n" +
 	"\vTrafficPath\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12/\n" +
 	"\x05entry\x18\x02 \x01(\v2\x19.dockwell.v1.TrafficEntryR\x05entry\x125\n" +
@@ -8006,7 +8026,9 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\bawaiting\x18\x8a\x05 \x03(\v2\x1b.dockwell.v1.TrafficAwaitedR\bawaiting\x12&\n" +
 	"\x0eenvironment_id\x18\x8b\x05 \x01(\tR\renvironmentId\x127\n" +
 	"\bdns_move\x18\x94\x05 \x01(\v2\x1b.dockwell.v1.TrafficDnsMoveR\adnsMove\x12X\n" +
-	"\x13certificate_renewal\x18\x95\x05 \x01(\v2&.dockwell.v1.TrafficCertificateRenewalR\x12certificateRenewal\"\xec\x03\n" +
+	"\x13certificate_renewal\x18\x95\x05 \x01(\v2&.dockwell.v1.TrafficCertificateRenewalR\x12certificateRenewal\x12\x1e\n" +
+	"\n" +
+	"one_server\x18\x96\x05 \x01(\bR\toneServer\"\xec\x03\n" +
 	"\x19TrafficCertificateRenewal\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12#\n" +
 	"\rprovider_kind\x18\x02 \x01(\tR\fproviderKind\x12-\n" +
@@ -8311,7 +8333,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x18DNS_MOVE_PHASE_CANCELLED\x10\x06\x12\x1c\n" +
 	"\x18DNS_MOVE_PHASE_FINISHING\x10\a\x12\x1d\n" +
 	"\x19DNS_MOVE_PHASE_CANCELLING\x10\b\x12\x1c\n" +
-	"\x18DNS_MOVE_PHASE_RELEASING\x10\t*\x9e\x0e\n" +
+	"\x18DNS_MOVE_PHASE_RELEASING\x10\t*\xc5\x0e\n" +
 	"\x11DnsMoveDetailCode\x12$\n" +
 	" DNS_MOVE_DETAIL_CODE_UNSPECIFIED\x10\x00\x123\n" +
 	"/DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER\x10\x01\x123\n" +
@@ -8353,7 +8375,8 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"'DNS_MOVE_DETAIL_CODE_DNSSEC_SWITCH_WAIT\x10$\x12'\n" +
 	"#DNS_MOVE_DETAIL_CODE_RECORD_CHANGED\x10%\x12$\n" +
 	" DNS_MOVE_DETAIL_CODE_LAST_RECORD\x10&\x12\"\n" +
-	"\x1eDNS_MOVE_DETAIL_CODE_RELEASING\x10'*\xa3\x02\n" +
+	"\x1eDNS_MOVE_DETAIL_CODE_RELEASING\x10'\x12%\n" +
+	"!DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4\x10(*\xc8\x02\n" +
 	"\x14TrafficAwaitedReason\x12&\n" +
 	"\"TRAFFIC_AWAITED_REASON_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bTRAFFIC_AWAITED_REASON_DOWN\x10\x01\x12(\n" +
@@ -8361,7 +8384,8 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	" TRAFFIC_AWAITED_REASON_OLD_AGENT\x10\x03\x12+\n" +
 	"'TRAFFIC_AWAITED_REASON_NO_FLEET_ADDRESS\x10\x04\x12#\n" +
 	"\x1fTRAFFIC_AWAITED_REASON_MESH_OFF\x10\x05\x12 \n" +
-	"\x1cTRAFFIC_AWAITED_REASON_READY\x10\x06*|\n" +
+	"\x1cTRAFFIC_AWAITED_REASON_READY\x10\x06\x12#\n" +
+	"\x1fTRAFFIC_AWAITED_REASON_DNS_MOVE\x10\a*|\n" +
 	"\x10TrafficBalancing\x12!\n" +
 	"\x1dTRAFFIC_BALANCING_UNSPECIFIED\x10\x00\x12'\n" +
 	"#TRAFFIC_BALANCING_LEAST_CONNECTIONS\x10\x01\x12\x1c\n" +

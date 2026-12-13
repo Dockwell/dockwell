@@ -185,6 +185,7 @@ Finish, Cancel, and other move plans that delete or release records use reviewed
 | `DNSSEC_OFF` | Turns off DNSSEC for the whole zone | Doesn't turn it back on |
 | `CERTIFICATE_PROOF` | Another provider renews the certificate | Goes back only while public DNS points at the old one |
 | `DNS_TAKE_BACK` | Dockwell takes back a record it released, as the domain publishes through the provider again | Manages it again, and may delete it later |
+| `DNS_UNPROXY` | A domain published through Cloudflare's proxy moves to a DNS-only record, which shows visitors the server's address (section 8, part b) | Cancels the move, and the proxy stays in front |
 
 Each undo claim is tested by applying and undoing. Taking a record on stays `CLOUDFLARE_TAKEOVER`, which names the provider the record is at. A placement reduction during cleanup is planned against both move scopes while the saved route keeps whichever provider that cleanup selected. A last-live-record refusal points back to Release DNS management. Domain removal is an explicit decision to stop serving the name and does not require delegation checks.
 
@@ -225,7 +226,7 @@ Following `design/system/README.md` interaction principles and content rules:
     1. A short `StatusBadge` for the move's phase beside the actions available in that state. When the destination is ready and DNSSEC is clear, the panel shows which nameservers to set at the registrar and offers **Copy nameservers**. Unreadable provider states link to DNS connections in Integrations for admins. Traffic path and change refusals use structured detail codes localized in English and zh-CN.
     2. Each provider's rows separately: **Current** (`<from provider>, zone <zone>`) and **New** (`<to provider>, zone <zone>`), each listing its own `A` / `AAAA` rows and server/withdrawn state.
 - **Domains list (`FleetServingRow`):** Shows a compact entry summary (`Moving to <to>` or `Ready to switch to <to>`, disambiguated with connection name on same-kind moves) beside the Traffic path trigger.
-- **Unchanged refusals (`dns_provider_move_unsupported`):** Single-server domains, direct unstaged fleet overwrites (offering **Open Traffic path**), active cloud entries (`cloud_entry`), identical-nameserver scopes (`same_nameservers`), and same-connection zone changes (`same_connection_different_zone`) carry structured metadata and localized English and zh-CN copy.
+- **Unchanged refusals (`dns_provider_move_unsupported`):** Direct unstaged overwrites on direct A/AAAA routes (offering **Open Traffic path**), tunnel-published routes (`tunnel_way`, saying to switch to Cloudflare's proxy or the server's own HTTPS first without a dead-end Traffic path link), active cloud entries (`cloud_entry`), identical-nameserver scopes (`same_nameservers`), and same-connection zone changes (`same_connection_different_zone`) carry structured metadata and localized English and zh-CN copy.
 - All panel calls go strictly through the public Connect API and generated `@dockwell/api` client, with full English and zh-CN translations and desktop + phone parity (44 px touch targets on 390 px screens).
 
 ### 7. Slices
@@ -265,7 +266,7 @@ Decisions for later parts:
 2. **(c)** A zone batch whose domains belong to several projects needs an install admin, or someone with access to every project in it.
 3. **(d)** It is split as the table says: the single-domain handoff (d1) before (c) if it's sound on its own, and wildcards (d2) with or after (c).
 
-Numbers: `AlertRule.Condition` 660 to 662, and `HostAccessKind` 669 then 740 to 749 (free on main and open branches). Messages this record owns go on from where part (a) left them: `TrafficDnsMove` from 33, `DnsMoveDetailCode` from 40, `DnsProviderMoveAction` from 7 and `RoutePublish` from 14. Part (a) takes migration `0080`; each later part takes the next free number when it lands.
+Numbers: `AlertRule.Condition` 660 to 662, `HostAccessKind` 669 (part b's) then 740 to 749 (free on main and open branches), and `TrafficPath` 662. Messages this record owns go on from where part (a) left them: `TrafficDnsMove` from 33, `DnsMoveDetailCode` from 40, `DnsProviderMoveAction` from 7 and `RoutePublish` from 14. Part (a) takes migration `0080`; each later part takes the next free number when it lands.
 
 #### Part (a): move alerts
 
@@ -314,6 +315,16 @@ A fleet route going from two servers to one mid-move, with a third server in the
 - one passkey approves them;
 - each provider gets one removal, and the second step finds nothing left to remove.
 
+#### Part (b): single-server routes
+
+A domain served from one server and published with direct `A` or `AAAA` records, DNS-only or through Cloudflare's proxy, moves through the same phases, checks and reviewed actions as a fleet domain. Its route at `/` carries the move. The move check, Traffic path and the alerts read it as they read a fleet route. A direct provider change of such a domain is refused with a pointer to Traffic path, as for a fleet domain; it no longer asks to serve it from every server first.
+
+- **Traffic path** opens for a single-server domain while Dockwell publishes it with direct records or while an active move row (including an interrupted release) remains on it, from its row's menu or its Domains row summary (`ListTrafficPaths` includes single-server domains with active moves). It says `Served from <server>` (`one_server`), hides fleet balancing, private-network and fleet-address details, and offers no Hetzner entry.
+- **Destination take-on and conflicts.** Single-server Start uses the same matching-record take-on, structured `dns_move_destination_conflict` takeover, Cancel TTL restore and Finish retention rules as fleet moves, keeping the imported record's existing TTL for a single-server route.
+- **Leaving Cloudflare's proxy.** A proxied record moving to DNS-only exposes the server's address at the destination immediately and drops the proxy (decision 1). `internal/revision` emits the `dns_move_unproxy` review line for every entry point that plans a `DNS_UNPROXY` passkey (Start, direct route edits, undo of Cancel, or server swaps). While a fleet move leaves the proxy, `Returns` holds returning awaited servers instead of silently admitting them without passkey approval, while the fleet consent notes that address changes on already-serving servers follow them during the move. Leaving the proxy is refused when the origin serves plain HTTP, when no serving server has a public IPv4 address (IPv6-only origins), or when a `custom_cert` does not verify against system roots (with Traffic path offering **Use automatic certificate** to clear it as a reviewed step).
+- **Finish and Cancel after a proxied side** both wait the proxied record's 300 s TTL past their quiet periods, fleet or not (and coverage alerts keep checking that side through the extra 300 s). A resolver that asked a proxied provider just before its delegation expired keeps the proxy's addresses that long, and they stop answering for the domain once Finish or Cancel deletes its record there.
+- **Release DNS management** ends a single-server move too, leaving its records at both providers and keeping release bookkeeping (`dns_released_records`, `DNS_TAKE_BACK` on reconnect, and address-departure steps on server move). Its certificate renews on its server, so no DNS provider is pinned. A domain whose effective certificate proof is DNS (explicit `proof: dns` or automatic `autoProof` resolved to `dns`) keeps its provider instead: releasing would leave nothing to renew it, and the refusal says to finish, cancel, or set its proof to HTTP first.
+
 ### Numbers
 
 - ADR `0138`.
@@ -335,6 +346,7 @@ A fleet route going from two servers to one mid-move, with a third server in the
   - `TrafficPath.certificate_renewal = 661` (`TrafficCertificateRenewal`), `DnsProviderMoveAction.DNS_PROVIDER_MOVE_ACTION_MOVE_CERTIFICATE_PROOF = 6`, `ProviderAction.PROVIDER_ACTION_MOVE_CERTIFICATE_PROOF = 16`, `ProviderStep.delegation_confirmed_at = 10`
 - Store: `dns_provider_moves.confirmed_state` (the side of the last conclusive delegation reading) and `dns_released_records`, both in migration `0078`.
 - Slice 2, part (a): `AlertRule.Condition` `CONDITION_DNS_MOVE_STALLED = 660`, `CONDITION_DNS_MOVE_COVERAGE = 661`, `CONDITION_DNS_MOVE_PARTIAL = 662`; `TrafficDnsMove.gaps = 32` (`TrafficDnsMoveGap`, with `full = 10` and `SIDE_OTHER = 3`); `dns_provider_moves.waiting_on`, `waiting_since`, `gaps`, `destination_seen` and `cant_tell_since` in migration `0080`.
+- Slice 2, part (b): `HostAccessKind.HOST_ACCESS_KIND_DNS_UNPROXY = 669` (stored `AccessKind` 42), `TrafficPath.one_server = 662`.
 - `dnsproviders.DelegationReader.ZoneDNSKEY`, and `/dnskey` on the `DOCKWELL_TEST_DELEGATION` stand-in.
   - New messages and enums: `RouteDnsMove`, `DnsProviderMoveAction`, `PlanDnsProviderMoveRequest`, `PlanDnsProviderMoveResponse`, `DnsMovePhase`, `DnsMoveDetailCode`, `TrafficDnsMove`, `TrafficCertificateRenewal`.
 
@@ -347,7 +359,7 @@ A fleet route going from two servers to one mid-move, with a third server in the
 
 ## Consequences
 
-- Fleet domains can move cleanly between Cloudflare and Hetzner DNS (and between separate Cloudflare accounts with distinct nameservers) with zero downtime, verified against public delegation and authoritative nameservers before any old record is removed.
+- Fleet and single-server domains can move cleanly between Cloudflare and Hetzner DNS (and between separate Cloudflare accounts with distinct nameservers) with zero downtime, verified against public delegation and authoritative nameservers before any old record is removed.
 - New routes and fleet domains in overlapping zones pick the delegated provider automatically instead of asking when public delegation identifies one provider.
-- Single-server moves, zone-wide batch moves, wildcard certificate moves, and cloud-entry moves stay explicitly refused with actionable guidance until their part of slice 2 (section 8) lands.
+- Zone-wide batch moves, wildcard certificate moves, and cloud-entry moves stay explicitly refused with actionable guidance until their part of slice 2 (section 8) lands.
 - The agent build links nothing new: all delegation checks and move orchestration live strictly in control-plane packages.

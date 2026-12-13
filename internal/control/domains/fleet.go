@@ -383,8 +383,9 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 
 // awaitedNow is why an awaited server isn't ingress yet, as Returns judges it: down or
 // waiting for its agent, an agent that can't serve fleet routes, its private network off
-// with no replica of its own, or READY, which Returns adds within a minute.
-func (h *Handler) awaitedNow(srv *dockwellv1.Server, mesh map[string]bool, runsReplica bool) dockwellv1.TrafficAwaitedReason {
+// with no replica of its own, DNS_MOVE while a move off Cloudflare's proxy holds it, or
+// READY, which Returns adds within a minute.
+func (h *Handler) awaitedNow(srv *dockwellv1.Server, mesh map[string]bool, runsReplica, leavingProxy bool) dockwellv1.TrafficAwaitedReason {
 	switch srv.GetConnection() {
 	case dockwellv1.Connection_CONNECTION_CONNECTED:
 	case dockwellv1.Connection_CONNECTION_PENDING:
@@ -407,7 +408,11 @@ func (h *Handler) awaitedNow(srv *dockwellv1.Server, mesh map[string]bool, runsR
 	if runsReplica {
 		replicas = []string{srv.GetId()}
 	}
-	return awaitedReason(srv.GetId(), func(string) bool { return true }, mesh, replicas)
+	r := awaitedReason(srv.GetId(), func(string) bool { return true }, mesh, replicas)
+	if r == dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_READY && leavingProxy {
+		return dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_DNS_MOVE
+	}
+	return r
 }
 
 // byHandNames are what the note of records kept by hand names: the domain, "zone"
@@ -614,6 +619,7 @@ func (h *Handler) buildTrafficPath(
 		ProbeSeconds:  uint32(ingress.FleetProbeEvery / time.Second),
 		DrainSeconds:  uint32(fleetingress.DrainFor / time.Second),
 		Routes:        plan.trafficRoutes,
+		OneServer:     !slices.ContainsFunc(plan.routes, func(br boundRoute) bool { return br.spec.GetFleet() != nil }),
 	}
 	for iBr := range plan.routes {
 		br := &plan.routes[iBr]
@@ -654,17 +660,24 @@ func (h *Handler) buildTrafficPath(
 		srv := servers[r.server]
 		n := replicaSampled(statuses[:len(plan.entries)], r.server, r.service)
 		replica := fleetingress.Replica{Server: r.server, Environment: plan.envID, Service: r.service}
-		problem := fleetAddressProblem(h.fleetAddressAgent(r.server), replica, srv.GetName(), statuses)
-		path.Replicas = append(path.Replicas, &dockwellv1.TrafficReplica{
+		tr := &dockwellv1.TrafficReplica{
 			Service: r.service, ServerId: r.server, ServerName: srv.GetName(), Region: srv.GetLabels()[fleetingress.RegionLabel],
-			Health:   h.Fleet.Replica(resource.Ref{Kind: "service", Scope: plan.envID, Name: r.service}, r.server),
-			Draining: fleetReplicaDraining(replica, statuses), Share: share(n), Reachable: mesh[r.server],
-			FleetAddressProblem: problem.text, FleetAddressReason: problem.reason, RangeConflict: shownConflict(problem.conflict, mayOpenNetworks),
-			ReplicaNetworks: problem.networks,
-			EnvironmentId:   plan.envID,
-			AgentOutdated:   problem.reason == dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_AGENT_OUTDATED,
-			LinkHold:        trafficLinkHold(h.Fleet, replica, servers),
-		})
+			Health:        h.Fleet.Replica(resource.Ref{Kind: "service", Scope: plan.envID, Name: r.service}, r.server),
+			Draining:      fleetReplicaDraining(replica, statuses),
+			Share:         share(n),
+			Reachable:     mesh[r.server],
+			EnvironmentId: plan.envID,
+		}
+		if !path.OneServer {
+			problem := fleetAddressProblem(h.fleetAddressAgent(r.server), replica, srv.GetName(), statuses)
+			tr.FleetAddressProblem = problem.text
+			tr.FleetAddressReason = problem.reason
+			tr.RangeConflict = shownConflict(problem.conflict, mayOpenNetworks)
+			tr.ReplicaNetworks = problem.networks
+			tr.AgentOutdated = problem.reason == dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_AGENT_OUTDATED
+			tr.LinkHold = trafficLinkHold(h.Fleet, replica, servers)
+		}
+		path.Replicas = append(path.Replicas, tr)
 		path.Mesh = path.GetMesh() || mesh[r.server]
 	}
 	kinds := h.providerKinds(ctx)
@@ -718,6 +731,9 @@ func (h *Handler) buildTrafficPath(
 	}
 	// The servers its plan left out and the control plane still waits for, each with why it isn't ingress yet
 	// (#1049's review, M4): what the plan promised, kept in sight until it's kept.
+	leavingProxy := slices.ContainsFunc(plan.routes, func(br boundRoute) bool {
+		return leavingProxyMove(br.spec.GetPublish())
+	})
 	for iBr := range plan.routes {
 		br := &plan.routes[iBr]
 		for _, id := range br.spec.GetFleet().GetAwaiting() {
@@ -727,7 +743,7 @@ func (h *Handler) buildTrafficPath(
 			}
 			runs := slices.ContainsFunc(plan.replicas, func(r replicaAt) bool { return r.service == br.spec.GetService() && r.server == id })
 			path.Awaiting = append(path.Awaiting, &dockwellv1.TrafficAwaited{
-				ServerId: id, ServerName: srv.GetName(), Reason: h.awaitedNow(srv, mesh, runs),
+				ServerId: id, ServerName: srv.GetName(), Reason: h.awaitedNow(srv, mesh, runs, leavingProxy),
 			})
 		}
 	}
@@ -750,7 +766,28 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("only an install admin can force a DNS move check"))
 	}
 	domain := strings.ToLower(strings.TrimSpace(req.Msg.GetDomain()))
-	if !slices.ContainsFunc(b.routes, func(br boundRoute) bool { return br.spec.GetFleet() != nil }) {
+	// A domain served from one server has a traffic path while Dockwell
+	// publishes it at a DNS provider, or while an active DNS move (including
+	// an interrupted release) remains on it (ADR 0138, section 8, part b, B6).
+	hasTraffic := slices.ContainsFunc(b.routes, func(br boundRoute) bool {
+		return br.spec.GetFleet() != nil || movable(br.spec.GetPublish())
+	})
+	if !hasTraffic {
+		if err := h.db.View(ctx, func(tx *store.Tx) error {
+			move, err := tx.DNSProviderMoveOf(ctx, domain)
+			if errors.Is(err, store.ErrNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			hasTraffic = store.IsActiveDNSMovePhase(move.Phase)
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+	if !hasTraffic {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s is served from one server, so it has no traffic path across servers", domain))
 	}
 	if h.Fleet == nil || h.Fleet.Servers == nil {
@@ -865,9 +902,17 @@ func (h *Handler) ListTrafficPaths(ctx context.Context, req *connect.Request[doc
 			g.fleet = g.fleet || rt.GetFleet() != nil
 			g.routes = append(g.routes, boundRoute{res: r, spec: rt})
 		}
+		activeMoves := map[string]bool{}
+		moves, err := tx.DNSProviderMovesActive(ctx)
+		if err != nil {
+			return err
+		}
+		for i := range moves {
+			activeMoves[strings.ToLower(moves[i].Domain)] = true
+		}
 		var names []string
 		for domain, g := range byDomain {
-			if !g.fleet {
+			if !g.fleet && !activeMoves[domain] {
 				continue
 			}
 			if svc != "" && !slices.ContainsFunc(g.routes, func(br boundRoute) bool { return br.spec.GetService() == svc }) {
@@ -1299,4 +1344,14 @@ func publicOf(s *dockwellv1.Server) []netip.Addr {
 		}
 	}
 	return out
+}
+
+// movable says a route's publishing writes A or AAAA records at a DNS
+// provider, or moves them, so its DNS provider can move.
+func movable(pub *resourcev1.RoutePublish) bool {
+	if pub.GetMove() != nil {
+		return true
+	}
+	way := pub.GetWay()
+	return pub.GetProvider() != "" && (way == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS || way == resourcev1.RouteWay_ROUTE_WAY_PROXY)
 }

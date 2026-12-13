@@ -5294,9 +5294,10 @@ paths:
             tags:
                 - DomainService
             description: |-
-                ListTrafficPaths says how requests travel for every fleet domain the caller
-                 may see, reading routes once and asking each involved server's agent for
-                 status once per call instead of once per domain.
+                ListTrafficPaths says how requests travel for every fleet domain and every
+                 single-server domain with an active DNS move that the caller may see,
+                 reading routes once and asking each involved server's agent for status once
+                 per call instead of once per domain.
             operationId: DomainService_ListTrafficPaths
             parameters:
                 - name: environment
@@ -5331,10 +5332,11 @@ paths:
             tags:
                 - DomainService
             description: |-
-                GetTrafficPath says how a request for a fleet domain travels: the DNS records
+                GetTrafficPath says how a request for a domain travels: the DNS records
                  Dockwell keeps for it, each ingress server with its health and share of
                  requests, the routes, and the replicas behind them with their health and
-                 share. A domain on one server has none of this.
+                 share. A domain on one server opens this while Dockwell publishes it with
+                 direct records or an active DNS provider move.
             operationId: DomainService_GetTrafficPath
             parameters:
                 - name: domain
@@ -5441,10 +5443,11 @@ paths:
             tags:
                 - DomainService
             description: |-
-                PlanDnsProviderMove plans starting, cancelling or finishing a live fleet
-                 domain's move from one DNS provider to another, following public DNS
-                 delegation and verifying every destination authoritative nameserver before
-                 old records are removed. See docs/adr/0138-moving-a-live-fleet-domain-between-dns-providers.md.
+                PlanDnsProviderMove plans starting, cancelling or finishing a live domain's
+                 move from one DNS provider to another, whether served from every server or
+                 from one, following public DNS delegation and verifying every destination
+                 authoritative nameserver before old records are removed. See
+                 docs/adr/0138-moving-a-live-fleet-domain-between-dns-providers.md.
             operationId: DomainService_PlanDnsProviderMove
             parameters:
                 - name: domain
@@ -29389,6 +29392,7 @@ components:
                         - HOST_ACCESS_KIND_DNS_DROP_DELETE
                         - HOST_ACCESS_KIND_DNS_REMOVAL_DELETE
                         - HOST_ACCESS_KIND_DNS_TAKE_BACK
+                        - HOST_ACCESS_KIND_DNS_UNPROXY
                     type: string
                     description: What it is.
                     format: enum
@@ -45151,6 +45155,7 @@ components:
                         - TRAFFIC_AWAITED_REASON_NO_FLEET_ADDRESS
                         - TRAFFIC_AWAITED_REASON_MESH_OFF
                         - TRAFFIC_AWAITED_REASON_READY
+                        - TRAFFIC_AWAITED_REASON_DNS_MOVE
                     type: string
                     format: enum
             description: TrafficAwaited is a server a fleet domain waits for, and
@@ -45375,6 +45380,7 @@ components:
                         - DNS_MOVE_DETAIL_CODE_RECORD_CHANGED
                         - DNS_MOVE_DETAIL_CODE_LAST_RECORD
                         - DNS_MOVE_DETAIL_CODE_RELEASING
+                        - DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4
                     type: string
                     description: Structured status or waiting reason localized by
                         the panel.
@@ -45435,6 +45441,7 @@ components:
                         - DNS_MOVE_DETAIL_CODE_RECORD_CHANGED
                         - DNS_MOVE_DETAIL_CODE_LAST_RECORD
                         - DNS_MOVE_DETAIL_CODE_RELEASING
+                        - DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4
                     type: string
                     description: Structured reason Cancel move is currently disabled,
                         when can_cancel is false.
@@ -45516,6 +45523,7 @@ components:
                         - DNS_MOVE_DETAIL_CODE_RECORD_CHANGED
                         - DNS_MOVE_DETAIL_CODE_LAST_RECORD
                         - DNS_MOVE_DETAIL_CODE_RELEASING
+                        - DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4
                     type: string
                     description: |-
                         What went wrong, as the move's detail codes say it: an authoritative
@@ -45751,6 +45759,12 @@ components:
                     description: |-
                         Which DNS provider renews the fleet HTTPS certificate of a domain whose DNS
                          management was released, and where public DNS points (ADR 0138).
+                oneServer:
+                    type: boolean
+                    description: |-
+                        The domain is served from one server: its path shows its DNS, which can
+                         move between providers, and that server, without fleet entries (ADR 0138,
+                         section 8, part b).
             description: |-
                 TrafficPath is how a request for a fleet domain travels, in four steps: DNS,
                  ingress, route and replica (ADR 0120).

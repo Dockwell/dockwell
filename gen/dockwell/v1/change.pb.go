@@ -1199,6 +1199,11 @@ const (
 	// Dockwell takes back a record, in detail, that it handed to you when DNS
 	// management was released, as the domain publishes through the provider again.
 	HostAccessKind_HOST_ACCESS_KIND_DNS_TAKE_BACK HostAccessKind = 668
+	// A domain published through Cloudflare's proxy moves to a DNS-only record,
+	// in detail, at another provider: it shows visitors the server's address, and
+	// the proxy no longer covers the server there. Undo cancels the move, and the
+	// proxy stays in front (ADR 0138, section 8, part b).
+	HostAccessKind_HOST_ACCESS_KIND_DNS_UNPROXY HostAccessKind = 669
 )
 
 // Enum value maps for HostAccessKind.
@@ -1246,6 +1251,7 @@ var (
 		666: "HOST_ACCESS_KIND_DNS_DROP_DELETE",
 		667: "HOST_ACCESS_KIND_DNS_REMOVAL_DELETE",
 		668: "HOST_ACCESS_KIND_DNS_TAKE_BACK",
+		669: "HOST_ACCESS_KIND_DNS_UNPROXY",
 	}
 	HostAccessKind_value = map[string]int32{
 		"HOST_ACCESS_KIND_UNSPECIFIED":            0,
@@ -1290,6 +1296,7 @@ var (
 		"HOST_ACCESS_KIND_DNS_DROP_DELETE":        666,
 		"HOST_ACCESS_KIND_DNS_REMOVAL_DELETE":     667,
 		"HOST_ACCESS_KIND_DNS_TAKE_BACK":          668,
+		"HOST_ACCESS_KIND_DNS_UNPROXY":            669,
 	}
 )
 
@@ -19056,7 +19063,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x1cGUESSABLE_SECRET_UNSPECIFIED\x10\x00\x12&\n" +
 	"\"GUESSABLE_SECRET_DATABASE_PASSWORD\x10\x01\x12\x1d\n" +
 	"\x19GUESSABLE_SECRET_PASSWORD\x10\x02\x12\x18\n" +
-	"\x14GUESSABLE_SECRET_KEY\x10\x03*\xf7\v\n" +
+	"\x14GUESSABLE_SECRET_KEY\x10\x03*\x9a\f\n" +
 	"\x0eHostAccessKind\x12 \n" +
 	"\x1cHOST_ACCESS_KIND_UNSPECIFIED\x10\x00\x12,\n" +
 	"'HOST_ACCESS_KIND_DOCKER_DAEMON_SETTINGS\x10\x90\x03\x12'\n" +
@@ -19100,7 +19107,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\"HOST_ACCESS_KIND_DNS_CANCEL_DELETE\x10\x99\x05\x12%\n" +
 	" HOST_ACCESS_KIND_DNS_DROP_DELETE\x10\x9a\x05\x12(\n" +
 	"#HOST_ACCESS_KIND_DNS_REMOVAL_DELETE\x10\x9b\x05\x12#\n" +
-	"\x1eHOST_ACCESS_KIND_DNS_TAKE_BACK\x10\x9c\x05*\xbd\x06\n" +
+	"\x1eHOST_ACCESS_KIND_DNS_TAKE_BACK\x10\x9c\x05\x12!\n" +
+	"\x1cHOST_ACCESS_KIND_DNS_UNPROXY\x10\x9d\x05*\xbd\x06\n" +
 	"\x0eProviderAction\x12\x1f\n" +
 	"\x1bPROVIDER_ACTION_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dPROVIDER_ACTION_CREATE_RECORD\x10\x01\x12!\n" +

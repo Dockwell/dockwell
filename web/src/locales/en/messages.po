@@ -13969,8 +13969,8 @@ msgstr "The passkey prompt closed, so nothing was applied and the plan is still 
 msgid "The plan didn't work"
 msgstr "The plan didn't work"
 
-msgid "This domain already has DNS records at another DNS provider. Serve it from every server and open Traffic path to move its DNS provider following public delegation."
-msgstr "This domain already has DNS records at another DNS provider. Serve it from every server and open Traffic path to move its DNS provider following public delegation."
+msgid "This domain already has DNS records at another DNS provider. Open Traffic path to move its DNS provider following public delegation."
+msgstr "This domain already has DNS records at another DNS provider. Open Traffic path to move its DNS provider following public delegation."
 
 msgid "This private network plan is out of date"
 msgstr "This private network plan is out of date"
@@ -14147,8 +14147,8 @@ msgstr "{cleanupChanged} changed since you reviewed"
 msgid "{cleanupRemoved, plural, one {# artifact removed} other {# artifacts removed}}"
 msgstr "{cleanupRemoved, plural, one {# artifact removed} other {# artifacts removed}}"
 
-msgid "{domain} already has DNS records at {fromName}. Moving them directly to {toName} could leave the name with no answer. Serve {domain} from every server first to move its DNS provider following public delegation."
-msgstr "{domain} already has DNS records at {fromName}. Moving them directly to {toName} could leave the name with no answer. Serve {domain} from every server first to move its DNS provider following public delegation."
+msgid "{domain} already has DNS records at {fromName} through a tunnel. Publish it through Cloudflare's proxy or the server's own HTTPS first, then move it to {toName} from Traffic path."
+msgstr "{domain} already has DNS records at {fromName} through a tunnel. Publish it through Cloudflare's proxy or the server's own HTTPS first, then move it to {toName} from Traffic path."
 
 msgid "{domain} already has DNS records at {fromName}. Open Traffic path to move it to {toName} following public DNS delegation instead of replacing its provider directly."
 msgstr "{domain} already has DNS records at {fromName}. Open Traffic path to move it to {toName} following public DNS delegation instead of replacing its provider directly."
@@ -16114,6 +16114,15 @@ msgstr "Anonymous volume data is deleted permanently"
 msgid "Another writer can claim this tag"
 msgstr "Another writer can claim this tag"
 
+msgid "Anyone can look up the server's address at {provider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known."
+msgstr "Anyone can look up the server's address at {provider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known."
+
+msgid "Anyone can look up the server's address at {toProvider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known."
+msgstr "Anyone can look up the server's address at {toProvider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known."
+
+msgid "Anyone can look up the servers' addresses at {toProvider} from now on, and the proxy no longer protects them. Undo cancels the move while public DNS still points at Cloudflare, but the addresses stay known. This also covers address changes on those servers while the move runs."
+msgstr "Anyone can look up the servers' addresses at {toProvider} from now on, and the proxy no longer protects them. Undo cancels the move while public DNS still points at Cloudflare, but the addresses stay known. This also covers address changes on those servers while the move runs."
+
 msgid "Anyone who can reach this server gets it, around whatever is in front of it."
 msgstr "Anyone who can reach this server gets it, around whatever is in front of it."
 
@@ -16748,6 +16757,9 @@ msgstr "Ports this plan would close on {0}"
 
 msgid "PostgreSQL overrides synchronous_commit"
 msgstr "PostgreSQL overrides synchronous_commit"
+
+msgid "Publishes {detail} for {path} at {provider} without Cloudflare's proxy"
+msgstr "Publishes {detail} for {path} at {provider} without Cloudflare's proxy"
 
 msgid "Pulls {image} again, and replaces {name} only if that's a newer image."
 msgstr "Pulls {image} again, and replaces {name} only if that's a newer image."
@@ -17389,6 +17401,9 @@ msgstr "{detail} for {path} isn't put back at {provider}"
 
 msgid "{domain} is served from {on}, each sending requests to the healthy replicas wherever they run."
 msgstr "{domain} is served from {on}, each sending requests to the healthy replicas wherever they run."
+
+msgid "{domain} leaves Cloudflare's proxy for DNS-only records at {toProvider}"
+msgstr "{domain} leaves Cloudflare's proxy for DNS-only records at {toProvider}"
 
 msgid "{domain} moves to {where}, and its DNS record still points at the server it leaves"
 msgstr "{domain} moves to {where}, and its DNS record still points at the server it leaves"
@@ -18408,6 +18423,9 @@ msgstr "{base}, written by {by} as root"
 
 msgid "{detail} at {path}, made in {provider} by someone else, which Dockwell takes on or replaces, and may delete later"
 msgstr "{detail} at {path}, made in {provider} by someone else, which Dockwell takes on or replaces, and may delete later"
+
+msgid "{detail} for {path} at {provider}, a DNS-only record. Anyone can look up the server's address at {provider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known"
+msgstr "{detail} for {path} at {provider}, a DNS-only record. Anyone can look up the server's address at {provider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known"
 
 msgid "{detail} for {path} at {provider}, which Dockwell handed to you when DNS management was released and takes back now, so it may delete it later"
 msgstr "{detail} for {path} at {provider}, which Dockwell handed to you when DNS management was released and takes back now, so it may delete it later"
@@ -21169,6 +21187,9 @@ msgstr "New DNS records remain for {domain}. Cancel the move in Traffic path or 
 msgid "New DNS records remain for {domain}. Open Traffic path to cancel the move or release DNS management."
 msgstr "New DNS records remain for {domain}. Open Traffic path to cancel the move or release DNS management."
 
+msgid "No serving server has a live public IPv4 record at {toLabel} yet, so IPv4 visitors would get no answer once Cloudflare's proxy is removed."
+msgstr "No serving server has a live public IPv4 record at {toLabel} yet, so IPv4 visitors would get no answer once Cloudflare's proxy is removed."
+
 msgid "Old DNS records remain for {domain}. Finish the move in Traffic path or ask an install admin to release DNS management."
 msgstr "Old DNS records remain for {domain}. Finish the move in Traffic path or ask an install admin to release DNS management."
 
@@ -23884,6 +23905,9 @@ msgstr "Private network off"
 msgid "Ready to switch to {toLabel}"
 msgstr "Ready to switch to {toLabel}"
 
+msgid "Releasing DNS management"
+msgstr "Releasing DNS management"
+
 #. placeholder {0}: path.domain
 msgid "Servers that need attention for {0}"
 msgstr "Servers that need attention for {0}"
@@ -24007,6 +24031,9 @@ msgstr "AAAA records follow the IPv4 check, as the control server has no IPv6"
 
 msgid "Back to the replica that served a visitor, else the fewest connections"
 msgstr "Back to the replica that served a visitor, else the fewest connections"
+
+msgid "Back · added when the move ends"
+msgstr "Back · added when the move ends"
 
 msgid "Back · added within a minute"
 msgstr "Back · added within a minute"
@@ -24226,9 +24253,6 @@ msgstr "Reading the traffic path"
 msgid "Ready to switch in {span} · {at}"
 msgstr "Ready to switch in {span} · {at}"
 
-msgid "Releasing DNS management"
-msgstr "Releasing DNS management"
-
 msgid "Remove Hetzner entry"
 msgstr "Remove Hetzner entry"
 
@@ -24246,6 +24270,13 @@ msgstr "Review entry removal"
 
 msgid "Route"
 msgstr "Route"
+
+msgid "Served from one server"
+msgstr "Served from one server"
+
+#. Shown in Traffic path for a domain served from one server; {server} is the server's name.
+msgid "Served from {server}"
+msgstr "Served from {server}"
 
 msgid "Set these nameservers at your registrar"
 msgstr "Set these nameservers at your registrar"
@@ -24276,6 +24307,12 @@ msgstr "This server doesn't answer with this domain's certificate"
 
 msgid "This server's agent is outdated, so it doesn't serve this domain"
 msgstr "This server's agent is outdated, so it doesn't serve this domain"
+
+msgid "Use automatic certificate"
+msgstr "Use automatic certificate"
+
+msgid "Waiting for {domain}'s automatic certificate to be issued. Start the move once it's ready."
+msgstr "Waiting for {domain}'s automatic certificate to be issued. Start the move once it's ready."
 
 #. placeholder {0}: site.domain
 msgid "Website · {0}"
@@ -24321,6 +24358,15 @@ msgstr "{days} d"
 
 msgid "{days} d {hours} h"
 msgstr "{days} d {hours} h"
+
+msgid "{domain}'s automatic certificate failed to issue. Fix the certificate error on Domains before leaving Cloudflare's proxy."
+msgstr "{domain}'s automatic certificate failed to issue. Fix the certificate error on Domains before leaving Cloudflare's proxy."
+
+msgid "{domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy."
+msgstr "{domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy."
+
+msgid "{domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Upload it with its intermediate certificates, remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy."
+msgstr "{domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Upload it with its intermediate certificates, remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy."
 
 msgid "{hours} h {mins} min"
 msgstr "{hours} h {mins} min"
@@ -35715,9 +35761,6 @@ msgstr "Upload certificate"
 
 msgid "Upload certificate for {domain}"
 msgstr "Upload certificate for {domain}"
-
-msgid "Use automatic certificate"
-msgstr "Use automatic certificate"
 
 #. placeholder {0}: domain.name
 msgid "Use automatic certificate for {0}"

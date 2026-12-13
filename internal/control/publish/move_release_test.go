@@ -91,7 +91,7 @@ func TestDNSMoveReleaseEscapeAcrossAuditStates(t *testing.T) {
 			interrupted, cancel := context.WithCancel(ctx)
 			cancel()
 			step := *steps[0].Provider
-			if _, err := p.releaseDNSManagement(interrupted, changeID, routeID, step); !errors.Is(err, context.Canceled) {
+			if _, err := p.releaseDNSManagement(interrupted, changeID, revision.PublishRoute{ID: routeID}, step); !errors.Is(err, context.Canceled) {
 				t.Fatalf("interrupted release: %v", err)
 			}
 			phase := tc.phase
@@ -146,7 +146,7 @@ func TestDNSMoveReleaseEscapeAcrossAuditStates(t *testing.T) {
 				t.Fatalf("release resume before commit: %+v, %v", retry, err)
 			}
 			for range 2 {
-				if _, err := p.releaseDNSManagement(ctx, changeID, routeID, step); !errors.As(err, new(letGo)) {
+				if _, err := p.releaseDNSManagement(ctx, changeID, revision.PublishRoute{ID: routeID}, step); !errors.As(err, new(letGo)) {
 					t.Fatalf("release retry: %v", err)
 				}
 				check(true)

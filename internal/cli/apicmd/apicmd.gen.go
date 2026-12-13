@@ -2657,7 +2657,7 @@ func Methods() []*apicli.Method {
 			Noun:      "domains",
 			Verb:      "move-dns",
 			Short:     "Plan starting",
-			Long:      "Plan starting, cancelling or finishing a live fleet domain's move from one DNS\nprovider to another, following public DNS delegation and verifying every\ndestination authoritative nameserver before old records are removed. See\ndocs/adr/0138-moving-a-live-fleet-domain-between-dns-providers.md.",
+			Long:      "Plan starting, cancelling or finishing a live domain's move from one DNS\nprovider to another, whether served from every server or from one, following\npublic DNS delegation and verifying every destination authoritative nameserver\nbefore old records are removed. See\ndocs/adr/0138-moving-a-live-fleet-domain-between-dns-providers.md.",
 			Effect:    v1.Effect_EFFECT_PLAN,
 			Fields: []apicli.Field{
 				{Path: "domain", Help: "The domain, such as \"app.example.com\"."},
@@ -2744,8 +2744,8 @@ func Methods() []*apicli.Method {
 			HTTP:      "GET /v1/domains/{domain}/traffic",
 			Noun:      "domains",
 			Verb:      "traffic",
-			Short:     "Say how a request for a fleet domain travels",
-			Long:      "Say how a request for a fleet domain travels: the DNS records Dockwell keeps for\nit, each ingress server with its health and share of requests, the routes, and\nthe replicas behind them with their health and share. A domain on one server has\nnone of this.",
+			Short:     "Say how a request for a domain travels",
+			Long:      "Say how a request for a domain travels: the DNS records Dockwell keeps for it,\neach ingress server with its health and share of requests, the routes, and the\nreplicas behind them with their health and share. A domain on one server opens\nthis while Dockwell publishes it with direct records or an active DNS provider\nmove.",
 			Effect:    v1.Effect_EFFECT_READ,
 			Fields: []apicli.Field{
 				{Path: "domain", Help: "The domain, such as \"app.example.com\"."},
@@ -2759,8 +2759,8 @@ func Methods() []*apicli.Method {
 			HTTP:      "GET /v1/domains/traffic",
 			Noun:      "domains",
 			Verb:      "traffic-paths",
-			Short:     "Say how requests travel for every fleet domain the caller may see",
-			Long:      "Say how requests travel for every fleet domain the caller may see, reading\nroutes once and asking each involved server's agent for status once per call\ninstead of once per domain.",
+			Short:     "Say how requests travel for every fleet domain and every single-server domain with an active DNS move that the caller may see",
+			Long:      "Say how requests travel for every fleet domain and every single-server domain\nwith an active DNS move that the caller may see, reading routes once and asking\neach involved server's agent for status once per call instead of once per\ndomain.",
 			Effect:    v1.Effect_EFFECT_READ,
 			Fields: []apicli.Field{
 				{Path: "environment", Help: "Only fleet domains with a route in this environment, by ID. Empty means every environment the caller may see."},

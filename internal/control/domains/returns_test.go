@@ -115,6 +115,49 @@ func TestAServerThatLeftIsNotAwaited(t *testing.T) {
 	}
 }
 
+// B12: while a fleet route moves away from Cloudflare's proxy to DNS-only
+// records, Returns does not silently admit an awaited server without passkey
+// consent; once the move ends, or on moves that keep the same way, it admits it.
+func TestReturnsHoldsAwaitedServersWhileLeavingProxy(t *testing.T) {
+	ready := func(id string) bool { return id == "srv_3" }
+	mesh := map[string]bool{"srv_1": true, "srv_3": true}
+	fleet := map[string]string{"srv_1": "web-1", "srv_3": "web-3"}
+
+	leaving := []awaited{{
+		ref: resource.Ref{Kind: route.Kind, Scope: "env_1", Name: "proxied"}, revision: 3,
+		spec: &resourcev1.Route{
+			Domain: "proxied.example.com", Service: "web", Port: 8080,
+			Fleet: &resourcev1.RouteFleet{Awaiting: []string{"srv_3"}},
+			Publish: &resourcev1.RoutePublish{
+				Provider: "cloudflare",
+				Way:      resourcev1.RouteWay_ROUTE_WAY_PROXY,
+				Move:     &resourcev1.RouteDnsMove{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+			},
+		},
+		placed: []string{"srv_1"}, replicas: []string{"srv_1"},
+	}}
+	if edits, _, _ := returning(leaving, ready, mesh, fleet); len(edits) != 0 {
+		t.Fatalf("leaving proxy admitted awaited server automatically: %+v", edits)
+	}
+
+	direct := []awaited{{
+		ref: resource.Ref{Kind: route.Kind, Scope: "env_1", Name: "direct"}, revision: 3,
+		spec: &resourcev1.Route{
+			Domain: "direct.example.com", Service: "web", Port: 8080,
+			Fleet: &resourcev1.RouteFleet{Awaiting: []string{"srv_3"}},
+			Publish: &resourcev1.RoutePublish{
+				Provider: "cloudflare",
+				Way:      resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS,
+				Move:     &resourcev1.RouteDnsMove{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+			},
+		},
+		placed: []string{"srv_1"}, replicas: []string{"srv_1"},
+	}}
+	if edits, _, _ := returning(direct, ready, mesh, fleet); len(edits) != 1 || !slices.Equal(edits[0].Servers, []string{"srv_1", "srv_3"}) {
+		t.Fatalf("direct move returning = %+v, want srv_3 admitted", edits)
+	}
+}
+
 // What the traffic path says of an awaited server matches what Returns waits for.
 func TestAnAwaitedServerSaysWhyItWaits(t *testing.T) {
 	h := &Handler{}
@@ -122,19 +165,25 @@ func TestAnAwaitedServerSaysWhyItWaits(t *testing.T) {
 		return &dockwellv1.Server{Id: "srv_3", Name: "web-3", Connection: c}
 	}
 	for _, c := range []struct {
-		srv  *dockwellv1.Server
-		mesh map[string]bool
-		runs bool
-		want dockwellv1.TrafficAwaitedReason
+		srv          *dockwellv1.Server
+		mesh         map[string]bool
+		runs         bool
+		leavingProxy bool
+		want         dockwellv1.TrafficAwaitedReason
 	}{
-		{srv(dockwellv1.Connection_CONNECTION_UNREACHABLE), nil, false, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_DOWN},
-		{srv(dockwellv1.Connection_CONNECTION_PENDING), nil, false, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_WAITING_AGENT},
-		{srv(dockwellv1.Connection_CONNECTION_CONNECTED), nil, false, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_MESH_OFF},
-		{srv(dockwellv1.Connection_CONNECTION_CONNECTED), nil, true, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_READY},
-		{srv(dockwellv1.Connection_CONNECTION_CONNECTED), map[string]bool{"srv_3": true}, false, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_READY},
+		{srv(dockwellv1.Connection_CONNECTION_UNREACHABLE), nil, false, false, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_DOWN},
+		{srv(dockwellv1.Connection_CONNECTION_PENDING), nil, false, false, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_WAITING_AGENT},
+		{srv(dockwellv1.Connection_CONNECTION_CONNECTED), nil, false, false, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_MESH_OFF},
+		{srv(dockwellv1.Connection_CONNECTION_CONNECTED), nil, true, false, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_READY},
+		{srv(dockwellv1.Connection_CONNECTION_CONNECTED), map[string]bool{"srv_3": true}, false, false, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_READY},
+		// C4: while a fleet move leaves Cloudflare's proxy, a ready server waits for the move to end.
+		{srv(dockwellv1.Connection_CONNECTION_CONNECTED), nil, true, true, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_DNS_MOVE},
+		{srv(dockwellv1.Connection_CONNECTION_CONNECTED), map[string]bool{"srv_3": true}, false, true, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_DNS_MOVE},
+		{srv(dockwellv1.Connection_CONNECTION_UNREACHABLE), nil, true, true, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_DOWN},
+		{srv(dockwellv1.Connection_CONNECTION_CONNECTED), nil, false, true, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_MESH_OFF},
 	} {
-		if got := h.awaitedNow(c.srv, c.mesh, c.runs); got != c.want {
-			t.Errorf("%v mesh %v runs %v: %v, want %v", c.srv.GetConnection(), c.mesh, c.runs, got, c.want)
+		if got := h.awaitedNow(c.srv, c.mesh, c.runs, c.leavingProxy); got != c.want {
+			t.Errorf("%v mesh %v runs %v leavingProxy %v: %v, want %v", c.srv.GetConnection(), c.mesh, c.runs, c.leavingProxy, got, c.want)
 		}
 	}
 }

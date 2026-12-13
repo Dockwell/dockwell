@@ -34,6 +34,8 @@ const HZ_TOKEN = "e2e-hetzner-token";
 const CF_TOKEN = "e2e-cloudflare-token";
 const HZ_NS = ["helium.ns.hetzner.de", "hydrogen.ns.hetzner.com", "oxygen.ns.hetzner.com"];
 const FLEET_DOMAIN = "move-fleet.example.com";
+/** A domain served from one server, published through Cloudflare's proxy (ADR 0138, section 8, part b). */
+const ONE_DOMAIN = "move-one.example.com";
 const SEEN_WITHIN = 30_000;
 
 /** A field of a double (wire type 1). */
@@ -197,6 +199,29 @@ function encodeTrafficPath(f: MoveFixture): Buffer {
   ]);
 }
 
+/** The traffic path of a domain served from one server, proxied at Cloudflare. */
+function encodeOneServerPath(f: MoveFixture): Buffer {
+  const rec = bytes(
+    3,
+    Buffer.concat([bytes(1, "A"), bytes(2, "203.0.113.10"), bytes(3, f.serverId), bytes(4, f.serverName)]),
+  );
+  const entry = Buffer.concat([
+    bytes(1, "cloudflare"),
+    bytes(2, "example.com"),
+    rec,
+    flag(5, true),
+    bytes(9, "cloudflare"),
+  ]);
+  return Buffer.concat([
+    bytes(1, ONE_DOMAIN),
+    bytes(2, entry),
+    bytes(3, Buffer.concat([bytes(1, f.serverId), bytes(2, f.serverName), number(4, 1)])),
+    bytes(4, Buffer.concat([bytes(2, "web"), bytes(4, "production"), bytes(5, "default")])),
+    bytes(651, f.envId),
+    flag(662, true), // one_server
+  ]);
+}
+
 function encodeFleetDomains(f: MoveFixture): Buffer {
   const route = Buffer.concat([bytes(1, "rte_move"), bytes(2, "move"), bytes(4, "web"), number(5, 8080)]);
   const srv1 = bytes(5, Buffer.concat([bytes(1, f.serverId), bytes(2, f.serverName)]));
@@ -210,7 +235,22 @@ function encodeFleetDomains(f: MoveFixture): Buffer {
     srv2,
     number(560, 1),
   ]);
-  return bytes(1, domain);
+  // Proxied at Cloudflare from one server: route.publish (113) is way PROXY (1 = 3) through cloudflare (3).
+  const oneRoute = Buffer.concat([
+    bytes(1, "rte_one"),
+    bytes(2, "one"),
+    bytes(4, "web"),
+    number(5, 8080),
+    bytes(113, Buffer.concat([number(1, 3), bytes(3, "cloudflare")])),
+  ]);
+  const one = Buffer.concat([
+    bytes(1, ONE_DOMAIN),
+    bytes(2, f.envId),
+    bytes(3, `https://${ONE_DOMAIN}`),
+    bytes(4, oneRoute),
+    srv1,
+  ]);
+  return Buffer.concat([bytes(1, domain), bytes(1, one)]);
 }
 
 function encodePlanChange(
@@ -427,6 +467,7 @@ export const flow: Flow = {
           const msg = new URL(route.request().url()).searchParams.get("message");
           if (msg) reqBuf = Buffer.from(msg, "base64url");
         }
+        if (reqBuf?.includes(Buffer.from(ONE_DOMAIN))) return answer(bytes(1, encodeOneServerPath(fixture)))(route);
         // check_dns_move is field 2 (tag 0x10, value 1).
         const isForceCheck = Boolean(reqBuf?.includes(Buffer.from([0x10, 0x01])));
         if (isForceCheck) {
@@ -439,6 +480,19 @@ export const flow: Flow = {
       });
       await page.route(planMoveRe, (route) => {
         const post = route.request().postDataBuffer();
+        // Leaving Cloudflare's proxy is its own review line (section 8, decision 1).
+        if (post?.includes(Buffer.from(ONE_DOMAIN)))
+          return answer(
+            encodePlanChange(
+              "chg_move_one",
+              fixture.envId,
+              `Start moving ${ONE_DOMAIN} DNS from Cloudflare to Hetzner`,
+              false,
+              "dns_move_unproxy",
+              `${ONE_DOMAIN} leaves Cloudflare's proxy for DNS-only records at Hetzner. Anyone can look up the server's address at Hetzner from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known`,
+              [ONE_DOMAIN, "Hetzner"],
+            ),
+          )(route);
         // action is field 2 (tag 0x10): START=1, CANCEL=2, FINISH=3
         if (post?.includes(Buffer.from([0x10, 0x02]))) {
           pendingAction = "cancel";
@@ -652,6 +706,32 @@ export const flow: Flow = {
         }
         await shoot(page, "dns-move-finished");
         await sheetAgain.getByRole("button", { name: "Close" }).click();
+
+        // A domain served from one server opens Traffic path from its row, and its move says it
+        // leaves Cloudflare's proxy before anything is written (ADR 0138, section 8, part b).
+        step("DNS move: a single-server domain opens Traffic path and says it leaves Cloudflare's proxy");
+        const oneRow = page.getByRole("row", { name: new RegExp(ONE_DOMAIN.replaceAll(".", "\\.")) });
+        await oneRow
+          .getByRole("button", { name: new RegExp(`Actions for ${ONE_DOMAIN.replaceAll(".", "\\.")}`) })
+          .click();
+        await page.getByRole("menuitem", { name: "Traffic path" }).click();
+        const oneSheet = onTop(page.getByRole("dialog", { name: "Traffic path" }));
+        await oneSheet.getByText(/Served from /).waitFor({ timeout: 15_000 });
+        if ((await oneSheet.getByText("Each server sends to its own replicas").count()) > 0) {
+          fail("Traffic path showed the fleet mesh callout for a domain served from one server");
+        }
+        const oneDns = oneSheet.getByRole("listitem", { name: "DNS" });
+        await oneDns.getByRole("button", { name: "Move to Hetzner DNS" }).click({ timeout: SEEN_WITHIN });
+        const onePlan = onTop(page.getByRole("dialog", { name: "Review plan" }));
+        await onePlan
+          .getByText(`${ONE_DOMAIN} leaves Cloudflare's proxy for DNS-only records at Hetzner`)
+          .waitFor({ timeout: 15_000 });
+        await shoot(page, "dns-move-one-server-unproxy");
+        if ((await oneSheet.getByRole("button", { name: "Choose Hetzner entry" }).count()) > 0) {
+          fail("Traffic path offered a Hetzner entry for a domain served from one server");
+        }
+        await onePlan.getByRole("button", { name: "Cancel" }).click();
+        await oneSheet.getByRole("button", { name: "Close" }).click();
       } finally {
         await page.unroute(watchRe);
         await page.unroute(listDomainsRe);

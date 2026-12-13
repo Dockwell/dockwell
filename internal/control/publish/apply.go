@@ -140,7 +140,7 @@ func (p *Publisher) apply(ctx context.Context, changeID string, route revision.P
 	case resource.ProviderRemoveRule:
 		return p.removeRule(ctx, changeID, route.ID, s, route.Before.GetDomain())
 	case resource.ProviderReleaseDNS:
-		return p.releaseDNSManagement(ctx, changeID, route.ID, s)
+		return p.releaseDNSManagement(ctx, changeID, route, s)
 	case resource.ProviderDNSAddressStays:
 		return "", letGo{s.Routing}
 	case resource.ProviderMoveCertificateProof:
@@ -293,7 +293,7 @@ func (p *Publisher) createRecordWithID(ctx context.Context, changeID string, rou
 	atNow := map[string]bool{}
 	for _, x := range there {
 		atNow[x.ID] = true
-		if x.Type == want.Type && x.Content == want.Content && x.Proxied == want.Proxied && x.Comment == want.Comment {
+		if x.Type == want.Type && sameCanonicalValue(want.Type, x.Content, want.Content) && x.Proxied == want.Proxied && x.Comment == want.Comment {
 			got = x
 		}
 	}
@@ -774,7 +774,12 @@ func (p *Publisher) releaseMoveRecord(ctx context.Context, s resource.ProviderSt
 }
 
 // Releasing management leaves the route and both providers' records in place.
-func (p *Publisher) releaseDNSManagement(ctx context.Context, changeID, routeID string, s resource.ProviderStep) (string, error) {
+func (p *Publisher) releaseDNSManagement(ctx context.Context, changeID string, route revision.PublishRoute, s resource.ProviderStep) (string, error) {
+	routeID := route.ID
+	singleServer := route.Server
+	if singleServer == "" && len(route.PreviousServers) == 1 {
+		singleServer = route.PreviousServers[0]
+	}
 	if err := p.DB.Update(ctx, func(tx *store.Tx) error {
 		move, err := tx.DNSProviderMoveOf(ctx, s.Name)
 		if err != nil {
@@ -792,7 +797,11 @@ func (p *Publisher) releaseDNSManagement(ctx context.Context, changeID, routeID 
 		}
 		for i := range rows {
 			row := &rows[i]
-			if err := rememberReleasedAddress(ctx, tx, *row); err != nil {
+			rec := *row
+			if rec.ServerID == "" && route.Before.GetFleet() == nil {
+				rec.ServerID = singleServer
+			}
+			if err := rememberReleasedAddress(ctx, tx, rec); err != nil {
 				return err
 			}
 			if err := p.keepWithdrawnImport(ctx, tx, *row); err != nil {
@@ -925,7 +934,7 @@ func (p *Publisher) takeOnRecord(ctx context.Context, changeID string, route rev
 	}); err != nil {
 		return "", err
 	}
-	if (s.Mode == moveTakeOn || s.Mode == moveReconnect) && !there.Proxied && there.TTL != s.Record.TTL {
+	if (s.Mode == moveTakeOn || s.Mode == moveReconnect) && !there.Proxied && s.Record.TTL > 1 && there.TTL != s.Record.TTL {
 		there, err = changeRecordTTL(ctx, t, there, s.Record.TTL)
 		if err != nil {
 			return "", fmt.Errorf("can't set the fleet TTL for %s at %s: %w", s.Name, t.displayName, err)

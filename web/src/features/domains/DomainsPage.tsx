@@ -8,6 +8,7 @@ import {
   type Domain,
   type DomainRoute,
   DomainService,
+  type RoutePublish,
   RouteWay,
   type ServiceInfo,
   type TrafficPath,
@@ -191,6 +192,12 @@ function redirectsTo(domain: Domain): string {
 /** An app's key among the routes that reach it. */
 const appKey = (environment: string, name: string) => `${environment}/${name}`;
 
+/** Dockwell publishes a route's A or AAAA records at a DNS provider, or moves them, so its DNS can move. */
+function movableDns(publish: RoutePublish | undefined): boolean {
+  if (publish?.move) return true;
+  return Boolean(publish?.provider && (publish.way === RouteWay.OWN_HTTPS || publish.way === RouteWay.PROXY));
+}
+
 /**
  * Every domain across your apps and servers (Domains-List, Domains-Fleet): what each
  * reaches, and where it stands, in the words an app's page has for it. A domain's state
@@ -373,10 +380,11 @@ export function DomainsPage({
   const sortState = place.sort;
   const listed = sortedRows(rows, sortState, (r) => routeWhere(r.domain, r.route));
   const listPage = pagedRows(listed, place.page);
-  // Read every fleet domain's traffic path in one batched RPC so both the visible rows
-  // and the side Ingress panel stay complete across filters and pages (#1049, E4).
+  // Read every fleet domain's traffic path (and any single-server domain with an active
+  // DNS move, including an interrupted release) in one batched RPC (#1049, E4, B6, B7).
   const hasFleetDomains = (all ?? []).some((d) => d.fleet);
-  const fleetPaths = useFleetPaths(fleet && read === "read" && hasFleetDomains);
+  const hasPublishedDomains = (all ?? []).some((d) => d.routes.some((r) => Boolean(r.publish)));
+  const fleetPaths = useFleetPaths(read === "read" && ((fleet && hasFleetDomains) || hasPublishedDomains));
 
   const privateAt = privateId
     ? (all ?? [])
@@ -407,8 +415,10 @@ export function DomainsPage({
             },
           ]
         : []),
-      // With more than one server, a domain can be served from every one, and back (ADR 0120).
-      ...(fleet && row.domain.fleet
+      // With more than one server, a domain can be served from every one, and back (ADR 0120). One served
+      // from one server has a traffic path too while Dockwell publishes it at a DNS provider, or while a
+      // DNS move (including an interrupted release) is still active (ADR 0138, section 8, part b, B6).
+      ...((fleet && row.domain.fleet) || movableDns(row.route.publish) || fleetPaths.paths.has(row.domain.name)
         ? [
             {
               id: "traffic",
@@ -753,7 +763,7 @@ export function DomainsPage({
                 </Callout>
               ) : null}
               {/* N4: surface a failed refresh directly above the domain list as well as in the side panel, so 1024 and 390 stay informed. */}
-              {fleet && read === "read" && fleetPaths.isError && fleetPaths.paths.size > 0 ? (
+              {fleet && hasFleetDomains && read === "read" && fleetPaths.isError && fleetPaths.paths.size > 0 ? (
                 <div className="domains-fleet-stale">
                   <FleetServingError stale isFetching={fleetPaths.isFetching} onRetry={fleetPaths.refetch} />
                 </div>
@@ -1326,7 +1336,7 @@ function DomainsTable({
           </span>
           <PrivateFact domain={row.domain} route={row.route} open={row.open} />
           <Unserved row={row} />
-          {row.first && fleet && row.domain.fleet && read === "read"
+          {row.first && read === "read" && ((fleet && row.domain.fleet) || fleetPaths.paths.has(row.domain.name))
             ? (() => {
                 const path = fleetPaths.paths.get(row.domain.name);
                 if (path) {
@@ -1339,7 +1349,7 @@ function DomainsTable({
                     />
                   );
                 }
-                return fleetPaths.isError ? (
+                return fleet && row.domain.fleet && fleetPaths.isError ? (
                   <div className="domains-fleet">
                     <FleetServingError isFetching={fleetPaths.isFetching} onRetry={fleetPaths.refetch} />
                   </div>
@@ -1473,7 +1483,11 @@ function PhoneRows({
           row={row}
           read={read}
           fleet={fleet}
-          fleetPath={row.first && fleet && row.domain.fleet ? fleetPaths.paths.get(row.domain.name) : undefined}
+          fleetPath={
+            row.first && ((fleet && row.domain.fleet) || fleetPaths.paths.has(row.domain.name))
+              ? fleetPaths.paths.get(row.domain.name)
+              : undefined
+          }
           fleetPathsError={row.first && fleet && row.domain.fleet && fleetPaths.isError}
           fleetPathsFetching={fleetPaths.isFetching}
           onRetryFleetPaths={fleetPaths.refetch}

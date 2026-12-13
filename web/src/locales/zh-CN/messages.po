@@ -13964,8 +13964,8 @@ msgstr "通行密钥提示已关闭，所以没有应用任何内容，计划仍
 msgid "The plan didn't work"
 msgstr "计划没有成功"
 
-msgid "This domain already has DNS records at another DNS provider. Serve it from every server and open Traffic path to move its DNS provider following public delegation."
-msgstr "此域名在另一个 DNS 提供商已有 DNS 记录。请先从每台服务器提供此域名，再打开流量路径按公开委派迁移其 DNS 提供商。"
+msgid "This domain already has DNS records at another DNS provider. Open Traffic path to move its DNS provider following public delegation."
+msgstr "此域名已在其他 DNS 提供商处有 DNS 记录。请打开流量路径，按公开委派迁移其 DNS 提供商。"
 
 msgid "This private network plan is out of date"
 msgstr "此私有网络计划已过期"
@@ -14142,8 +14142,8 @@ msgstr "{cleanupChanged} 项自审查后已变更"
 msgid "{cleanupRemoved, plural, one {# artifact removed} other {# artifacts removed}}"
 msgstr "{cleanupRemoved, plural, other {已移除 # 个对象}}"
 
-msgid "{domain} already has DNS records at {fromName}. Moving them directly to {toName} could leave the name with no answer. Serve {domain} from every server first to move its DNS provider following public delegation."
-msgstr "{domain} 在 {fromName} 已有 DNS 记录。直接迁至 {toName} 可能导致域名无应答。请先从每台服务器提供 {domain}，再按公开委派迁移其 DNS 提供商。"
+msgid "{domain} already has DNS records at {fromName} through a tunnel. Publish it through Cloudflare's proxy or the server's own HTTPS first, then move it to {toName} from Traffic path."
+msgstr "{domain} 已通过隧道在 {fromName} 存有 DNS 记录。请先改用 Cloudflare 代理或服务器自有 HTTPS 发布，再从流量路径将其迁移至 {toName}。"
 
 msgid "{domain} already has DNS records at {fromName}. Open Traffic path to move it to {toName} following public DNS delegation instead of replacing its provider directly."
 msgstr "{domain} 在 {fromName} 已有 DNS 记录。请打开流量路径按公开 DNS 委派迁移至 {toName}，不要直接替换提供商。"
@@ -16109,6 +16109,15 @@ msgstr "匿名卷中的数据将被永久删除"
 msgid "Another writer can claim this tag"
 msgstr "其他发布者可能抢先使用此标签"
 
+msgid "Anyone can look up the server's address at {provider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known."
+msgstr "从现在起，任何人都可以向 {provider} 查询该服务器的地址，代理不再挡在服务器前面。在公共 DNS 仍指向 Cloudflare 期间，撤销会取消迁移，但该地址仍会保持公开已知。"
+
+msgid "Anyone can look up the server's address at {toProvider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known."
+msgstr "从现在起，任何人都可以向 {toProvider} 查询该服务器的地址，代理不再挡在服务器前面。在公共 DNS 仍指向 Cloudflare 期间，撤销会取消迁移，但该地址仍会保持公开已知。"
+
+msgid "Anyone can look up the servers' addresses at {toProvider} from now on, and the proxy no longer protects them. Undo cancels the move while public DNS still points at Cloudflare, but the addresses stay known. This also covers address changes on those servers while the move runs."
+msgstr "从现在起，任何人都可以向 {toProvider} 查询这些服务器的地址，代理不再挡在它们前面。在公共 DNS 仍指向 Cloudflare 期间，撤销会取消迁移，但这些地址仍会保持公开已知。此项授权也涵盖迁移期间这些服务器的地址变更。"
+
 msgid "Anyone who can reach this server gets it, around whatever is in front of it."
 msgstr "任何能访问此服务器的人都能访问它，并绕过它前面的任何内容。"
 
@@ -16743,6 +16752,9 @@ msgstr "此计划将关闭 {0} 上的以下端口"
 
 msgid "PostgreSQL overrides synchronous_commit"
 msgstr "PostgreSQL 覆盖了 synchronous_commit"
+
+msgid "Publishes {detail} for {path} at {provider} without Cloudflare's proxy"
+msgstr "在 {provider} 上不使用 Cloudflare 代理发布 {path} 的 {detail}"
 
 msgid "Pulls {image} again, and replaces {name} only if that's a newer image."
 msgstr "将重新拉取 {image}，只有镜像更新时才会替换 {name}。"
@@ -17384,6 +17396,9 @@ msgstr "{path} 的 {detail} 不会在 {provider} 恢复"
 
 msgid "{domain} is served from {on}, each sending requests to the healthy replicas wherever they run."
 msgstr "{domain} 由 {on} 提供服务，每台都会把请求发往正常运行的副本，无论副本在哪台服务器上。"
+
+msgid "{domain} leaves Cloudflare's proxy for DNS-only records at {toProvider}"
+msgstr "{domain} 将离开 Cloudflare 代理，改用 {toProvider} 的仅 DNS 记录"
 
 msgid "{domain} moves to {where}, and its DNS record still points at the server it leaves"
 msgstr "{domain} 移到 {where}，但它的 DNS 记录仍指向原来的服务器"
@@ -18403,6 +18418,9 @@ msgstr "{base}，由 {by} 以 root 写入"
 
 msgid "{detail} at {path}, made in {provider} by someone else, which Dockwell takes on or replaces, and may delete later"
 msgstr "{path} 处由他人在 {provider} 中创建的 {detail}，Dockwell 将接管或替换它，之后可能会删除它"
+
+msgid "{detail} for {path} at {provider}, a DNS-only record. Anyone can look up the server's address at {provider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known"
+msgstr "{path} 在 {provider} 的仅 DNS 记录 {detail}。从现在起，任何人都可以向 {provider} 查询该服务器的地址，代理不再挡在服务器前面。在公共 DNS 仍指向 Cloudflare 期间，撤销会取消迁移，但该地址仍会保持公开已知"
 
 msgid "{detail} for {path} at {provider}, which Dockwell handed to you when DNS management was released and takes back now, so it may delete it later"
 msgstr "{provider} 上 {path} 的 {detail}，解除 DNS 管理时已交给你，Dockwell 现在收回它，之后可能会删除它"
@@ -21164,6 +21182,9 @@ msgstr "{domain} 仍有新 DNS 记录。请在流量路径中取消迁移，或�
 msgid "New DNS records remain for {domain}. Open Traffic path to cancel the move or release DNS management."
 msgstr "{domain} 仍有新 DNS 记录。请打开流量路径，取消迁移或解除 DNS 管理。"
 
+msgid "No serving server has a live public IPv4 record at {toLabel} yet, so IPv4 visitors would get no answer once Cloudflare's proxy is removed."
+msgstr "目前没有正在提供服务的服务器在 {toLabel} 上有生效的公网 IPv4 记录，移除 Cloudflare 代理后 IPv4 访客将无法解析。"
+
 msgid "Old DNS records remain for {domain}. Finish the move in Traffic path or ask an install admin to release DNS management."
 msgstr "{domain} 仍有旧 DNS 记录。请在流量路径中完成迁移，或请安装管理员解除 DNS 管理。"
 
@@ -23879,6 +23900,9 @@ msgstr "私有网络已关闭"
 msgid "Ready to switch to {toLabel}"
 msgstr "已就绪，可切换至 {toLabel}"
 
+msgid "Releasing DNS management"
+msgstr "正在解除 DNS 管理"
+
 #. placeholder {0}: path.domain
 msgid "Servers that need attention for {0}"
 msgstr "{0} 需要关注的服务器"
@@ -24002,6 +24026,9 @@ msgstr "由于控制服务器没有 IPv6，AAAA 记录跟随 IPv4 检查"
 
 msgid "Back to the replica that served a visitor, else the fewest connections"
 msgstr "发回之前为访客提供服务的副本，否则选连接最少的副本"
+
+msgid "Back · added when the move ends"
+msgstr "已恢复 · 迁移结束后加入"
 
 msgid "Back · added within a minute"
 msgstr "已恢复 · 一分钟内自动加入"
@@ -24221,9 +24248,6 @@ msgstr "正在读取流量路径"
 msgid "Ready to switch in {span} · {at}"
 msgstr "{span} 后可切换 · {at}"
 
-msgid "Releasing DNS management"
-msgstr "正在解除 DNS 管理"
-
 msgid "Remove Hetzner entry"
 msgstr "移除 Hetzner 入口"
 
@@ -24241,6 +24265,13 @@ msgstr "审核入口移除计划"
 
 msgid "Route"
 msgstr "路由"
+
+msgid "Served from one server"
+msgstr "由单台服务器提供服务"
+
+#. Shown in Traffic path for a domain served from one server; {server} is the server's name.
+msgid "Served from {server}"
+msgstr "由 {server} 提供服务"
 
 msgid "Set these nameservers at your registrar"
 msgstr "在域名注册商处设置这些域名服务器"
@@ -24271,6 +24302,12 @@ msgstr "这台服务器没有用这个域名的证书响应"
 
 msgid "This server's agent is outdated, so it doesn't serve this domain"
 msgstr "这台服务器的代理已过时，因此不提供这个域名"
+
+msgid "Use automatic certificate"
+msgstr "改用自动证书"
+
+msgid "Waiting for {domain}'s automatic certificate to be issued. Start the move once it's ready."
+msgstr "正在等待 {domain} 的自动证书签发。签发完成后再开始迁移。"
 
 #. placeholder {0}: site.domain
 msgid "Website · {0}"
@@ -24316,6 +24353,15 @@ msgstr "{days} 天"
 
 msgid "{days} d {hours} h"
 msgstr "{days} 天 {hours} 小时"
+
+msgid "{domain}'s automatic certificate failed to issue. Fix the certificate error on Domains before leaving Cloudflare's proxy."
+msgstr "{domain} 的自动证书签发失败。请先在“域名”页面修复证书错误，再离开 Cloudflare 代理。"
+
+msgid "{domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy."
+msgstr "{domain} 在其服务器上的证书不受浏览器信任，离开 Cloudflare 代理后访客直连该服务器会遇到证书错误。请移除自定义证书以让 Dockwell 自动签发，或将其迁移至另一个 Cloudflare 连接并保留代理。"
+
+msgid "{domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Upload it with its intermediate certificates, remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy."
+msgstr "{domain} 在其服务器上的证书不受浏览器信任，离开 Cloudflare 代理后访客直连该服务器会遇到证书错误。请连同中间证书一起上传，或移除自定义证书以让 Dockwell 自动签发，或将其迁移至另一个 Cloudflare 连接并保留代理。"
 
 msgid "{hours} h {mins} min"
 msgstr "{hours} 小时 {mins} 分钟"
@@ -35710,9 +35756,6 @@ msgstr "上传证书"
 
 msgid "Upload certificate for {domain}"
 msgstr "为 {domain} 上传证书"
-
-msgid "Use automatic certificate"
-msgstr "改用自动证书"
 
 #. placeholder {0}: domain.name
 msgid "Use automatic certificate for {0}"

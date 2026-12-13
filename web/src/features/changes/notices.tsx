@@ -355,6 +355,11 @@ function useReaches(plan: Plan | undefined): { root: Notice[]; rest: Notice[] } 
           title: t`Dockwell takes back ${detail} for ${path} at ${provider}`,
           detail: t`It was yours to manage after DNS management was released. Dockwell manages it again and may delete it later.`,
         };
+      case HostAccessKind.DNS_UNPROXY:
+        return {
+          title: t`Publishes ${detail} for ${path} at ${provider} without Cloudflare's proxy`,
+          detail: t`Anyone can look up the server's address at ${provider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known.`,
+        };
       case HostAccessKind.DNS_KEPT_COPY:
         return {
           title: t`${detail} for ${path} isn't put back at ${provider}`,
@@ -2489,6 +2494,20 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
                   detail: t`If it's a secret, set it in environment for the app to read instead.`,
                   more: t`Anyone who can read this app can see it, as it can't be hidden there.`,
                 }),
+        };
+      }
+      case "dns_move_unproxy": {
+        const [domain = "", toProvider = "", scope = ""] = note.names;
+        const fleet = scope === "fleet";
+        return {
+          key,
+          title:
+            domain && toProvider
+              ? t`${domain} leaves Cloudflare's proxy for DNS-only records at ${toProvider}`
+              : `${note.message}.`,
+          detail: fleet
+            ? t`Anyone can look up the servers' addresses at ${toProvider} from now on, and the proxy no longer protects them. Undo cancels the move while public DNS still points at Cloudflare, but the addresses stay known. This also covers address changes on those servers while the move runs.`
+            : t`Anyone can look up the server's address at ${toProvider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known.`,
         };
       }
       case "dns_move_dnssec": {

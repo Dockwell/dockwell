@@ -25,8 +25,9 @@ import (
 	"github.com/dockwell/dockwell/internal/store"
 )
 
-// PlanDnsProviderMove plans starting, cancelling or finishing a live fleet
-// domain's move from one DNS provider to another (ADR 0138).
+// PlanDnsProviderMove plans starting, cancelling or finishing a live domain's
+// move from one DNS provider to another, whether it's served from every server
+// or from one (ADR 0138, section 8, part b).
 //
 //nolint:revive // the generated DomainServiceHandler names it
 func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[dockwellv1.PlanDnsProviderMoveRequest]) (*connect.Response[dockwellv1.PlanDnsProviderMoveResponse], error) {
@@ -42,15 +43,13 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 		return nil, err
 	}
 	domain := strings.ToLower(strings.TrimSpace(m.GetDomain()))
-	if !slices.ContainsFunc(b.routes, func(br boundRoute) bool { return br.spec.GetFleet() != nil }) {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s is served from one server, so Dockwell doesn't move its DNS provider yet. Serve %s from every server first", domain, domain))
-	}
+	// The route that publishes the domain: its fleet route, or its route at /
+	// on the one server that serves it.
 	var pubRoute *boundRoute
 	for i := range b.routes {
 		br := &b.routes[i]
-		if br.spec.GetFleet() != nil && br.spec.GetPublish() != nil {
+		if br.spec.GetPublish() != nil && (pubRoute == nil || br.spec.GetFleet() != nil && pubRoute.spec.GetFleet() == nil) {
 			pubRoute = br
-			break
 		}
 	}
 	released := m.GetAction() == dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE ||
@@ -229,7 +228,9 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("an install admin can release DNS management"))
 		}
 		next.Publish = &resourcev1.RoutePublish{Way: resourcev1.RouteWay_ROUTE_WAY_FRONT, ReleaseDnsMove: true}
-		if next.GetTls() == "" {
+		// A fleet certificate renews by DNS-01, so its provider stays pinned. A
+		// domain served from one server renews on its server (part b).
+		if next.GetTls() == "" && next.GetFleet() != nil {
 			provider, zone, err := h.Cloudflare.ReleaseCertificateProvider(ctx, b.projectID, domain, curPub)
 			if err != nil {
 				return nil, h.Changes.Error(ctx, err)

@@ -262,6 +262,7 @@ export function dnsConsent(kind: HostAccessKind): boolean {
     case HostAccessKind.DNS_DROP_DELETE:
     case HostAccessKind.DNS_REMOVAL_DELETE:
     case HostAccessKind.DNS_TAKE_BACK:
+    case HostAccessKind.DNS_UNPROXY:
       return true;
     default:
       return false;

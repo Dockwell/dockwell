@@ -144,6 +144,7 @@ function apiWrapper(api: Api, cache: CacheOptions = {}) {
         listDomains: () => ({}),
         listSigninProviders: () => ({}),
         listDnsProviders: () => ({}),
+        listTrafficPaths: () => ({}),
         ...api.domains,
       });
       service(ServiceService, { listServices: () => ({}), ...api.services });
