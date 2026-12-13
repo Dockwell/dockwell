@@ -148,19 +148,22 @@ type DomainServiceClient interface {
 	// server it runs on, each DNS record Dockwell keeps for it at Cloudflare, and
 	// where its certificate goes. See docs/adr/0120-fleet-ingress.md.
 	PlanFleetDomain(context.Context, *connect.Request[v1.PlanFleetDomainRequest]) (*connect.Response[v1.PlanFleetDomainResponse], error)
-	// PlanDnsProviderMove plans starting, cancelling or finishing a live fleet
-	// domain's move from one DNS provider to another, following public DNS
-	// delegation and verifying every destination authoritative nameserver before
-	// old records are removed. See docs/adr/0138-moving-a-live-fleet-domain-between-dns-providers.md.
+	// PlanDnsProviderMove plans starting, cancelling or finishing a live domain's
+	// move from one DNS provider to another, whether served from every server or
+	// from one, following public DNS delegation and verifying every destination
+	// authoritative nameserver before old records are removed. See
+	// docs/adr/0138-moving-a-live-fleet-domain-between-dns-providers.md.
 	PlanDnsProviderMove(context.Context, *connect.Request[v1.PlanDnsProviderMoveRequest]) (*connect.Response[v1.PlanDnsProviderMoveResponse], error)
-	// GetTrafficPath says how a request for a fleet domain travels: the DNS records
+	// GetTrafficPath says how a request for a domain travels: the DNS records
 	// Dockwell keeps for it, each ingress server with its health and share of
 	// requests, the routes, and the replicas behind them with their health and
-	// share. A domain on one server has none of this.
+	// share. A domain on one server opens this while Dockwell publishes it with
+	// direct records or an active DNS provider move.
 	GetTrafficPath(context.Context, *connect.Request[v1.GetTrafficPathRequest]) (*connect.Response[v1.GetTrafficPathResponse], error)
-	// ListTrafficPaths says how requests travel for every fleet domain the caller
-	// may see, reading routes once and asking each involved server's agent for
-	// status once per call instead of once per domain.
+	// ListTrafficPaths says how requests travel for every fleet domain and every
+	// single-server domain with an active DNS move that the caller may see,
+	// reading routes once and asking each involved server's agent for status once
+	// per call instead of once per domain.
 	ListTrafficPaths(context.Context, *connect.Request[v1.ListTrafficPathsRequest]) (*connect.Response[v1.ListTrafficPathsResponse], error)
 	// RenewCertificate requests an immediate certificate renewal for a domain,
 	// respecting certificate authority rate limits. Refuses when renewal is not
@@ -468,19 +471,22 @@ type DomainServiceHandler interface {
 	// server it runs on, each DNS record Dockwell keeps for it at Cloudflare, and
 	// where its certificate goes. See docs/adr/0120-fleet-ingress.md.
 	PlanFleetDomain(context.Context, *connect.Request[v1.PlanFleetDomainRequest]) (*connect.Response[v1.PlanFleetDomainResponse], error)
-	// PlanDnsProviderMove plans starting, cancelling or finishing a live fleet
-	// domain's move from one DNS provider to another, following public DNS
-	// delegation and verifying every destination authoritative nameserver before
-	// old records are removed. See docs/adr/0138-moving-a-live-fleet-domain-between-dns-providers.md.
+	// PlanDnsProviderMove plans starting, cancelling or finishing a live domain's
+	// move from one DNS provider to another, whether served from every server or
+	// from one, following public DNS delegation and verifying every destination
+	// authoritative nameserver before old records are removed. See
+	// docs/adr/0138-moving-a-live-fleet-domain-between-dns-providers.md.
 	PlanDnsProviderMove(context.Context, *connect.Request[v1.PlanDnsProviderMoveRequest]) (*connect.Response[v1.PlanDnsProviderMoveResponse], error)
-	// GetTrafficPath says how a request for a fleet domain travels: the DNS records
+	// GetTrafficPath says how a request for a domain travels: the DNS records
 	// Dockwell keeps for it, each ingress server with its health and share of
 	// requests, the routes, and the replicas behind them with their health and
-	// share. A domain on one server has none of this.
+	// share. A domain on one server opens this while Dockwell publishes it with
+	// direct records or an active DNS provider move.
 	GetTrafficPath(context.Context, *connect.Request[v1.GetTrafficPathRequest]) (*connect.Response[v1.GetTrafficPathResponse], error)
-	// ListTrafficPaths says how requests travel for every fleet domain the caller
-	// may see, reading routes once and asking each involved server's agent for
-	// status once per call instead of once per domain.
+	// ListTrafficPaths says how requests travel for every fleet domain and every
+	// single-server domain with an active DNS move that the caller may see,
+	// reading routes once and asking each involved server's agent for status once
+	// per call instead of once per domain.
 	ListTrafficPaths(context.Context, *connect.Request[v1.ListTrafficPathsRequest]) (*connect.Response[v1.ListTrafficPathsResponse], error)
 	// RenewCertificate requests an immediate certificate renewal for a domain,
 	// respecting certificate authority rate limits. Refuses when renewal is not

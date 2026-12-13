@@ -1478,4 +1478,81 @@ describe("Domains fleet serving view (E4)", () => {
     const row2 = await screen.findByRole("row", { name: /samekind\.example\.com/ });
     expect(await within(row2).findByText("Moving to Cloudflare (cf-2)")).toBeVisible();
   });
+
+  // B6 & B7: single-server domains with an active DNS move (including an
+  // interrupted release whose stored route is already FRONT) show their move
+  // summary and Traffic path action on the Domains row, without appearing in
+  // the fleet Ingress side panel.
+  it("shows single-server move summaries and Traffic path on interrupted releases without polluting Ingress (B6, B7)", async () => {
+    const user = userEvent.setup();
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const movingSingle = create(DomainSchema, {
+      name: "single-move.example.com",
+      environmentId: ENV,
+      fleet: false,
+      routes: [
+        {
+          id: "rte_sm",
+          name: "single-move",
+          service: "web",
+          port: 8080,
+          publish: { way: RouteWay.OWN_HTTPS, provider: "cloudflare" },
+        },
+      ],
+      servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+    const releasingSingle = create(DomainSchema, {
+      name: "single-release.example.com",
+      environmentId: ENV,
+      fleet: false,
+      routes: [
+        {
+          id: "rte_sr",
+          name: "single-release",
+          service: "web",
+          port: 8080,
+          publish: { way: RouteWay.FRONT },
+        },
+      ],
+      servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+    const movingPath = create(TrafficPathSchema, {
+      domain: "single-move.example.com",
+      oneServer: true,
+      dnsMove: {
+        phase: DnsMovePhase.DUAL_PUBLISHED,
+        fromProvider: "cloudflare",
+        fromProviderKind: "cloudflare",
+        toProvider: "hetzner",
+        toProviderKind: "hetzner",
+      },
+      ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true }],
+    });
+    const releasingPath = create(TrafficPathSchema, {
+      domain: "single-release.example.com",
+      oneServer: true,
+      dnsMove: {
+        phase: DnsMovePhase.RELEASING,
+        fromProvider: "cloudflare",
+        fromProviderKind: "cloudflare",
+        toProvider: "hetzner",
+        toProviderKind: "hetzner",
+      },
+      ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true }],
+    });
+
+    renderDomains([hz1], [movingSingle, releasingSingle], {
+      "single-move.example.com": movingPath,
+      "single-release.example.com": releasingPath,
+    });
+
+    const moveRow = await screen.findByRole("row", { name: /single-move\.example\.com/ });
+    expect(await within(moveRow).findByText("Moving to Hetzner")).toBeVisible();
+    const releaseRow = await screen.findByRole("row", { name: /single-release\.example\.com/ });
+    expect(await within(releaseRow).findByText("Releasing DNS management")).toBeVisible();
+    await user.click(within(releaseRow).getByRole("button", { name: /Actions for single-release\.example\.com/ }));
+    expect(await screen.findByRole("menuitem", { name: "Traffic path" })).toBeVisible();
+    // Single-server domains must not populate the fleet Ingress side panel.
+    expect(screen.queryByRole("heading", { name: "Ingress" })).toBeNull();
+  });
 });

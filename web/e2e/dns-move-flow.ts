@@ -716,10 +716,16 @@ export const flow: Flow = {
           .click();
         await page.getByRole("menuitem", { name: "Traffic path" }).click();
         const oneSheet = onTop(page.getByRole("dialog", { name: "Traffic path" }));
+        await oneSheet.getByText(/Served from /).waitFor({ timeout: 15_000 });
+        if ((await oneSheet.getByText("Each server sends to its own replicas").count()) > 0) {
+          fail("Traffic path showed the fleet mesh callout for a domain served from one server");
+        }
         const oneDns = oneSheet.getByRole("listitem", { name: "DNS" });
         await oneDns.getByRole("button", { name: "Move to Hetzner DNS" }).click({ timeout: SEEN_WITHIN });
         const onePlan = onTop(page.getByRole("dialog", { name: "Review plan" }));
-        await onePlan.getByText(`${ONE_DOMAIN} leaves Cloudflare's proxy at Hetzner`).waitFor({ timeout: 15_000 });
+        await onePlan
+          .getByText(`${ONE_DOMAIN} leaves Cloudflare's proxy for DNS-only records at Hetzner`)
+          .waitFor({ timeout: 15_000 });
         await shoot(page, "dns-move-one-server-unproxy");
         if ((await oneSheet.getByRole("button", { name: "Choose Hetzner entry" }).count()) > 0) {
           fail("Traffic path offered a Hetzner entry for a domain served from one server");

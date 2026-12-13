@@ -213,6 +213,11 @@ func returning(routes []awaited, ready func(string) bool, mesh map[string]bool, 
 	var notes []revision.Note
 	var domains, servers, left []string
 	for _, a := range routes {
+		// While a fleet move is leaving Cloudflare's proxy for DNS-only records,
+		// do not silently add returning servers and expose their addresses
+		// without passkey review (ADR 0138, B12).
+		leavingProxy := a.spec.GetPublish().GetWay() == resourcev1.RouteWay_ROUTE_WAY_PROXY &&
+			a.spec.GetPublish().GetMove().GetWay() == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS
 		var back, still, gone []string
 		for _, id := range a.spec.GetFleet().GetAwaiting() {
 			_, inFleet := fleet[id]
@@ -221,7 +226,7 @@ func returning(routes []awaited, ready func(string) bool, mesh map[string]bool, 
 				// Planned onto it since: nothing to add, and nothing to wait for.
 			case len(fleet) > 0 && !inFleet:
 				gone = append(gone, id)
-			case awaitedReason(id, ready, mesh, a.replicas) == dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_READY:
+			case !leavingProxy && awaitedReason(id, ready, mesh, a.replicas) == dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_READY:
 				back = append(back, id)
 			default:
 				still = append(still, id)

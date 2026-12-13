@@ -119,6 +119,24 @@ func CheckCustomCertChain(domain, certPEM, keyPEM string, now time.Time) (leaf *
 	if err := checkChainOrder(chain); err != nil {
 		return nil, "", err
 	}
+	trustWarning = verifyCertTrust(chain, domain, now)
+	return leaf, trustWarning, nil
+}
+
+// CustomCertTrustWarning checks whether certPEM verifies against the system
+// roots for domain at now, returning a plain-language warning when browsers
+// won't trust the chain (for example, a self-signed or Cloudflare Origin CA
+// certificate). Invalid PEM returns "" so callers leave syntax checks to
+// CheckCustomCertChain / CheckCustomCertOnly.
+func CustomCertTrustWarning(domain, certPEM string, now time.Time) string {
+	chain, err := parseCertChainPEM(strings.TrimSpace(certPEM))
+	if err != nil {
+		return ""
+	}
+	return verifyCertTrust(chain, domain, now)
+}
+
+func verifyCertTrust(chain []*x509.Certificate, domain string, now time.Time) string {
 	intermediates := x509.NewCertPool()
 	for _, c := range chain[1:] {
 		intermediates.AddCert(c)
@@ -129,10 +147,10 @@ func CheckCustomCertChain(domain, certPEM, keyPEM string, now time.Time) (leaf *
 		CurrentTime:   now,
 		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
-	if _, verr := leaf.Verify(opts); verr != nil {
-		trustWarning = fmt.Sprintf("Browsers won't trust this certificate: %s.", verr.Error())
+	if _, verr := chain[0].Verify(opts); verr != nil {
+		return fmt.Sprintf("Browsers won't trust this certificate: %s.", verr.Error())
 	}
-	return leaf, trustWarning, nil
+	return ""
 }
 
 // CheckCustomCertOnly verifies a PEM certificate chain without its key (for edits that

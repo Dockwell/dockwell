@@ -82,7 +82,7 @@ import { aServer, changed, snapshotComplete } from "../../test/servers";
 import { ChangeSheetProvider } from "../changes/ChangeSheet";
 import { FleetProvider } from "../servers/useFleet";
 import { removeCommand } from "./replicaProblem";
-import { TrafficPathSheet } from "./TrafficPath";
+import { TrafficPathSheet, TrafficPathView } from "./TrafficPath";
 
 const kept = {
   domain: "app.example.com",
@@ -2506,6 +2506,93 @@ describe("a fleet domain's traffic path", () => {
         }),
         expect.anything(),
       );
+    });
+
+    // B2: untrusted custom certificate refusal during Start offers Use automatic
+    // certificate for admins, opening SetCustomCertificate(clear: true).
+    it("offers Use automatic certificate when Start refuses an untrusted custom certificate (B2)", async () => {
+      const user = userEvent.setup();
+      const setCustom = vi.fn((_req: unknown) => ({
+        change: create(ChangeSchema, {
+          id: "chg_clear_cert",
+          summary: "Use automatic certificate for app.example.com",
+          state: ChangeState.PLANNED,
+          plan: { fingerprint: "fp_clear_cert" },
+        }),
+      }));
+      const readyPath = {
+        ...kept,
+        oneServer: true,
+        environmentId: "env_prod",
+        entry: { ...kept.entry, provider: "cloudflare", providerKind: "cloudflare", proxied: true },
+      };
+      renderWithApi(
+        <ChangeSheetProvider>
+          <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+        </ChangeSheetProvider>,
+        {
+          domains: {
+            getTrafficPath: () => ({ path: readyPath }),
+            listDnsProviders: () => ({
+              providers: [
+                {
+                  id: "dnp_cf",
+                  name: "cloudflare",
+                  provider: "cloudflare",
+                  zones: ["example.com"],
+                  everyProject: true,
+                },
+                { id: "dnp_hz", name: "hetzner", provider: "hetzner", zones: ["example.com"], everyProject: true },
+              ],
+            }),
+            planDnsProviderMove: () => {
+              throw new ConnectError(
+                "app.example.com's certificate at its server isn't trusted by browsers",
+                Code.FailedPrecondition,
+                {
+                  "dockwell-error": "dns_move_untrusted_cert",
+                  "dockwell-domain": "app.example.com",
+                },
+              );
+            },
+            setCustomCertificate: setCustom,
+          },
+          resources: {
+            listResources: (req) => ({
+              resources:
+                req.kind === "environment"
+                  ? [{ id: "env_prod", resource: { kind: "environment", scope: "prj_1", name: "production" } }]
+                  : [{ id: "prj_1", resource: { kind: "project", name: "default" } }],
+            }),
+          },
+        },
+      );
+      const dns = await screen.findByRole("listitem", { name: "DNS" });
+      await user.click(await within(dns).findByRole("button", { name: "Move to Hetzner DNS" }));
+      expect(await screen.findByText(/isn't trusted by browsers/)).toBeVisible();
+      await user.click(await screen.findByRole("button", { name: "Use automatic certificate" }));
+      await waitFor(() => expect(setCustom).toHaveBeenCalledTimes(1));
+      expect(setCustom.mock.calls[0]?.[0]).toMatchObject({ domain: "app.example.com", clear: true });
+    });
+
+    // B7: single-server Traffic path says "Served from <server>" and hides the
+    // mesh-off callout, fleet balancing facts and fleet-address replica issues.
+    it("says Served from the server and hides fleet-only callouts and balancing for oneServer (B7)", () => {
+      const oneServerPath = create(TrafficPathSchema, {
+        ...kept,
+        oneServer: true,
+        mesh: false,
+        ingress: kept.ingress.slice(0, 1),
+        replicas: kept.replicas.slice(0, 1).map((r) => ({
+          ...r,
+          fleetAddressProblem: "Update the agent on hz-1 to check its replicas",
+        })),
+      });
+      renderWithApi(<TrafficPathView path={oneServerPath} />, {});
+      expect(screen.getByText("Served from web-1")).toBeVisible();
+      expect(screen.queryByText("Each server sends to its own replicas")).toBeNull();
+      expect(screen.queryByText("The fewest connections, in the same region first")).toBeNull();
+      expect(screen.queryByText(/Update the agent on hz-1/)).toBeNull();
     });
   });
 });

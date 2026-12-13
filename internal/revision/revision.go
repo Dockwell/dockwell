@@ -43,6 +43,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/backuppolicy"
 	"github.com/dockwell/dockwell/internal/resource/binding"
+	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/resource/firewall"
 	"github.com/dockwell/dockwell/internal/resource/fleetmesh"
 	"github.com/dockwell/dockwell/internal/resource/network"
@@ -3834,6 +3835,7 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 			maps.Copy(names, more)
 		}
 	}
+	seenUnproxy := map[resource.Ref]bool{}
 	for _, server := range servers {
 		its := byServer[server]
 		sp := ServerPlan{Server: server, Name: names[server]}
@@ -4303,6 +4305,29 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 				for k := range st.HostAccess {
 					a := &st.HostAccess[k]
 					fmt.Fprintf(fp, "  access %d|%s|%s|%s\n", a.Kind, a.Path, a.Detail, a.Address)
+					if a.Kind == resource.AccessDNSUnproxy && !seenUnproxy[it.ref] {
+						seenUnproxy[it.ref] = true
+						toLabel := cmp.Or(dnsprovider.DisplayName(a.Type), a.Address)
+						if a.Type == dnsprovider.Cloudflare && a.Address != "" {
+							toLabel = fmt.Sprintf("%s (%s)", dnsprovider.DisplayName(a.Type), a.Address)
+						}
+						rt, _ := it.spec.(*resourcev1.Route)
+						if rt.GetFleet() != nil {
+							plan.Notes = append(plan.Notes, Note{
+								Reason:  "dns_move_unproxy",
+								Ref:     it.ref,
+								Names:   []string{a.Path, toLabel, "fleet"},
+								Message: fmt.Sprintf("%s leaves Cloudflare's proxy for DNS-only records at %s. Anyone can look up the servers' addresses at %s from now on, and the proxy no longer protects them. Undo cancels the move while public DNS still points at Cloudflare, but the addresses stay known. This also covers address changes on those servers while the move runs", a.Path, toLabel, toLabel),
+							})
+						} else {
+							plan.Notes = append(plan.Notes, Note{
+								Reason:  "dns_move_unproxy",
+								Ref:     it.ref,
+								Names:   []string{a.Path, toLabel},
+								Message: fmt.Sprintf("%s leaves Cloudflare's proxy for DNS-only records at %s. Anyone can look up the server's address at %s from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known", a.Path, toLabel, toLabel),
+							})
+						}
+					}
 				}
 				access[it.id] = append(access[it.id], resource.NewAccess(access[it.id], st.HostAccess)...)
 				if st.Action == resource.ActionDelete {

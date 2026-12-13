@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"strings"
 	"testing"
@@ -245,5 +246,39 @@ func TestCustomCertChainChecksAndObservedStripping(t *testing.T) {
 	readopted := d.Readopted(desired, obs).(*resourcev1.Route)
 	if readopted.GetCustomCert().GetKeyPem() != desired.GetCustomCert().GetKeyPem() {
 		t.Fatal("Readopted failed to restore KeyPem when KeyFingerprint matched")
+	}
+
+	// 7. Moving a proxied domain with a browser-untrusted custom certificate to
+	// DNS-only records is refused (B2), while staying proxied on another
+	// Cloudflare connection is allowed.
+	unproxy := &resourcev1.Route{
+		Domain:     "chain.example.com",
+		Service:    "web",
+		Port:       8080,
+		CustomCert: &resourcev1.RouteCustomCert{CertPem: leafPEM + "\n" + caCertPEM},
+		Publish: &resourcev1.RoutePublish{
+			Provider: "cloudflare",
+			Way:      resourcev1.RouteWay_ROUTE_WAY_PROXY,
+			Move:     &resourcev1.RouteDnsMove{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		},
+	}
+	err = d.Validate(unproxy)
+	var certErr *UntrustedCustomCertError
+	if !errors.As(err, &certErr) || certErr.Domain != "chain.example.com" || !strings.Contains(err.Error(), "isn't trusted by browsers") {
+		t.Fatalf("Validate(unproxy untrusted cert) = %v, want UntrustedCustomCertError", err)
+	}
+	stayProxied := &resourcev1.Route{
+		Domain:     "chain.example.com",
+		Service:    "web",
+		Port:       8080,
+		CustomCert: &resourcev1.RouteCustomCert{CertPem: leafPEM + "\n" + caCertPEM},
+		Publish: &resourcev1.RoutePublish{
+			Provider: "cloudflare",
+			Way:      resourcev1.RouteWay_ROUTE_WAY_PROXY,
+			Move:     &resourcev1.RouteDnsMove{Provider: "cloudflare-2", Way: resourcev1.RouteWay_ROUTE_WAY_PROXY},
+		},
+	}
+	if err := d.Validate(stayProxied); err != nil {
+		t.Fatalf("Validate(stay proxied with custom cert) = %v, want nil", err)
 	}
 }

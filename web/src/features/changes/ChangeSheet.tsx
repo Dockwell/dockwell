@@ -1724,6 +1724,9 @@ function PlanBody({
             : t`${domain} already has DNS records in another zone at ${fromName}. Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet.`;
         }
       }
+      if (dnsMoveSubreason === "tunnel_way") {
+        return t`${domain} already has DNS records at ${fromName} through a tunnel. Publish it through Cloudflare's proxy or the server's own HTTPS first, then move it to ${toName} from Traffic path.`;
+      }
       // A domain served from one server moves the same way (ADR 0138, section 8, part b).
       return t`${domain} already has DNS records at ${fromName}. Open Traffic path to move it to ${toName} following public DNS delegation instead of replacing its provider directly.`;
     }
@@ -1741,7 +1744,7 @@ function PlanBody({
         <Trans>Open Traffic path</Trans>
       </RouterButtonLink>
     ) : reason === "dns_provider_move_unsupported" ? (
-      dnsMoveDomain && dnsMoveSubreason !== "same_nameservers" ? (
+      dnsMoveSubreason === "tunnel_way" ? undefined : dnsMoveDomain && dnsMoveSubreason !== "same_nameservers" ? (
         <RouterButtonLink
           to="/domains"
           search={{ traffic: dnsMoveDomain }}

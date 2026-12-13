@@ -38,7 +38,11 @@ type routesInMemory struct {
 func (m *routesInMemory) Observe(_ context.Context, ref resource.Ref) (*resourcev1.Route, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.routes[ref], nil
+	r := m.routes[ref]
+	if r == nil {
+		return nil, nil
+	}
+	return (&route.Driver{}).AsObserved(r).(*resourcev1.Route), nil
 }
 
 func (*routesInMemory) Check(context.Context, resource.Ref, []resource.Desired) error { return nil }

@@ -1793,7 +1793,7 @@ func AccessWords(a Access) string {
 	case AccessDNSTakeBack:
 		return plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", which Dockwell handed to you when DNS management was released and takes back now, so it may delete it later"
 	case AccessDNSUnproxy:
-		return plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", a DNS-only record that shows visitors the server's address instead of Cloudflare's proxy. Undo cancels the move, and the proxy stays in front"
+		return plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", a DNS-only record. Anyone can look up the server's address at " + providerWords(a.Type) + " from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known"
 	case AccessDNSKeptCopy:
 		return plain(a.Detail) + " for " + plain(a.Path) + ", which Dockwell replaced at " + providerWords(a.Type) + " and keeps under Integrations instead of putting it back. Put it back there writes it again"
 	case AccessDNSSECOff:

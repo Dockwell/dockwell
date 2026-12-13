@@ -614,6 +614,7 @@ func (h *Handler) buildTrafficPath(
 		ProbeSeconds:  uint32(ingress.FleetProbeEvery / time.Second),
 		DrainSeconds:  uint32(fleetingress.DrainFor / time.Second),
 		Routes:        plan.trafficRoutes,
+		OneServer:     !slices.ContainsFunc(plan.routes, func(br boundRoute) bool { return br.spec.GetFleet() != nil }),
 	}
 	for iBr := range plan.routes {
 		br := &plan.routes[iBr]
@@ -654,17 +655,24 @@ func (h *Handler) buildTrafficPath(
 		srv := servers[r.server]
 		n := replicaSampled(statuses[:len(plan.entries)], r.server, r.service)
 		replica := fleetingress.Replica{Server: r.server, Environment: plan.envID, Service: r.service}
-		problem := fleetAddressProblem(h.fleetAddressAgent(r.server), replica, srv.GetName(), statuses)
-		path.Replicas = append(path.Replicas, &dockwellv1.TrafficReplica{
+		tr := &dockwellv1.TrafficReplica{
 			Service: r.service, ServerId: r.server, ServerName: srv.GetName(), Region: srv.GetLabels()[fleetingress.RegionLabel],
-			Health:   h.Fleet.Replica(resource.Ref{Kind: "service", Scope: plan.envID, Name: r.service}, r.server),
-			Draining: fleetReplicaDraining(replica, statuses), Share: share(n), Reachable: mesh[r.server],
-			FleetAddressProblem: problem.text, FleetAddressReason: problem.reason, RangeConflict: shownConflict(problem.conflict, mayOpenNetworks),
-			ReplicaNetworks: problem.networks,
-			EnvironmentId:   plan.envID,
-			AgentOutdated:   problem.reason == dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_AGENT_OUTDATED,
-			LinkHold:        trafficLinkHold(h.Fleet, replica, servers),
-		})
+			Health:        h.Fleet.Replica(resource.Ref{Kind: "service", Scope: plan.envID, Name: r.service}, r.server),
+			Draining:      fleetReplicaDraining(replica, statuses),
+			Share:         share(n),
+			Reachable:     mesh[r.server],
+			EnvironmentId: plan.envID,
+		}
+		if !path.OneServer {
+			problem := fleetAddressProblem(h.fleetAddressAgent(r.server), replica, srv.GetName(), statuses)
+			tr.FleetAddressProblem = problem.text
+			tr.FleetAddressReason = problem.reason
+			tr.RangeConflict = shownConflict(problem.conflict, mayOpenNetworks)
+			tr.ReplicaNetworks = problem.networks
+			tr.AgentOutdated = problem.reason == dockwellv1.FleetAddressReason_FLEET_ADDRESS_REASON_AGENT_OUTDATED
+			tr.LinkHold = trafficLinkHold(h.Fleet, replica, servers)
+		}
+		path.Replicas = append(path.Replicas, tr)
 		path.Mesh = path.GetMesh() || mesh[r.server]
 	}
 	kinds := h.providerKinds(ctx)
@@ -751,8 +759,27 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 	}
 	domain := strings.ToLower(strings.TrimSpace(req.Msg.GetDomain()))
 	// A domain served from one server has a traffic path while Dockwell
-	// publishes it at a DNS provider, so its DNS can move (ADR 0138, section 8, part b).
-	if !slices.ContainsFunc(b.routes, func(br boundRoute) bool { return br.spec.GetFleet() != nil || movable(br.spec.GetPublish()) }) {
+	// publishes it at a DNS provider, or while an active DNS move (including
+	// an interrupted release) remains on it (ADR 0138, section 8, part b, B6).
+	hasTraffic := slices.ContainsFunc(b.routes, func(br boundRoute) bool {
+		return br.spec.GetFleet() != nil || movable(br.spec.GetPublish())
+	})
+	if !hasTraffic {
+		if err := h.db.View(ctx, func(tx *store.Tx) error {
+			move, err := tx.DNSProviderMoveOf(ctx, domain)
+			if errors.Is(err, store.ErrNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			hasTraffic = store.IsActiveDNSMovePhase(move.Phase)
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+	if !hasTraffic {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s is served from one server, so it has no traffic path across servers", domain))
 	}
 	if h.Fleet == nil || h.Fleet.Servers == nil {
@@ -792,7 +819,6 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 	if err != nil {
 		return nil, err
 	}
-	path.OneServer = !slices.ContainsFunc(b.routes, func(br boundRoute) bool { return br.spec.GetFleet() != nil })
 	return connect.NewResponse(&dockwellv1.GetTrafficPathResponse{Path: path}), nil
 }
 
@@ -868,9 +894,17 @@ func (h *Handler) ListTrafficPaths(ctx context.Context, req *connect.Request[doc
 			g.fleet = g.fleet || rt.GetFleet() != nil
 			g.routes = append(g.routes, boundRoute{res: r, spec: rt})
 		}
+		activeMoves := map[string]bool{}
+		moves, err := tx.DNSProviderMovesActive(ctx)
+		if err != nil {
+			return err
+		}
+		for i := range moves {
+			activeMoves[strings.ToLower(moves[i].Domain)] = true
+		}
 		var names []string
 		for domain, g := range byDomain {
-			if !g.fleet {
+			if !g.fleet && !activeMoves[domain] {
 				continue
 			}
 			if svc != "" && !slices.ContainsFunc(g.routes, func(br boundRoute) bool { return br.spec.GetService() == svc }) {

@@ -357,8 +357,8 @@ function useReaches(plan: Plan | undefined): { root: Notice[]; rest: Notice[] } 
         };
       case HostAccessKind.DNS_UNPROXY:
         return {
-          title: t`Shows visitors ${detail} for ${path} at ${provider}`,
-          detail: t`Cloudflare's proxy no longer covers the server there. Undo cancels the move, and the proxy stays in front.`,
+          title: t`Publishes ${detail} for ${path} at ${provider} without Cloudflare's proxy`,
+          detail: t`Anyone can look up the server's address at ${provider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known.`,
         };
       case HostAccessKind.DNS_KEPT_COPY:
         return {
@@ -2497,11 +2497,17 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
         };
       }
       case "dns_move_unproxy": {
-        const [domain = "", toProvider = ""] = note.names;
+        const [domain = "", toProvider = "", scope = ""] = note.names;
+        const fleet = scope === "fleet";
         return {
           key,
-          title: domain && toProvider ? t`${domain} leaves Cloudflare's proxy at ${toProvider}` : `${note.message}.`,
-          detail: t`Its DNS-only records there show visitors the servers' addresses, and the proxy's protection no longer sits in front of them.`,
+          title:
+            domain && toProvider
+              ? t`${domain} leaves Cloudflare's proxy for DNS-only records at ${toProvider}`
+              : `${note.message}.`,
+          detail: fleet
+            ? t`Anyone can look up the servers' addresses at ${toProvider} from now on, and the proxy no longer protects them. Undo cancels the move while public DNS still points at Cloudflare, but the addresses stay known. This also covers address changes on those servers while the move runs.`
+            : t`Anyone can look up the server's address at ${toProvider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known.`,
         };
       }
       case "dns_move_dnssec": {

@@ -120,6 +120,9 @@ function useEntryWords(): (path: TrafficPath) => string {
   const { t } = useLingui();
   return (path) => {
     if (path.dnsMove) {
+      if (path.dnsMove.phase === DnsMovePhase.RELEASING) {
+        return t`Releasing DNS management`;
+      }
       const sameKind =
         providerDisplayName(path.dnsMove.fromProviderKind) === providerDisplayName(path.dnsMove.toProviderKind);
       const toBase = providerDisplayName(path.dnsMove.toProviderKind);
@@ -443,6 +446,30 @@ export function FleetServingRow({
   const issuesId = useId();
   const showServerIssues = serverIssueCount > 0 && (!collapseIssues || issuesOpen);
 
+  if (path.oneServer) {
+    if (!entry) return null;
+    return (
+      <div className="domains-fleet">
+        <div className="domains-fleet-meta">
+          <span className="domains-fleet-entry">{entry}</span>
+          <span className="domains-fleet-sep" aria-hidden="true">
+            ·
+          </span>
+          <button
+            type="button"
+            className="domains-fleet-link"
+            onClick={(event) => {
+              event.stopPropagation();
+              onTraffic(path.domain);
+            }}
+          >
+            <Trans>Traffic path</Trans>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="domains-fleet">
       <div className="domains-fleet-line">
@@ -686,10 +713,11 @@ export function FleetIngressPanel({
   const transport = useTransport();
 
   const { paths, isError, isFetching, refetch } = fleetPaths;
-  if (!hasFleetDomains && paths.size === 0) return null;
-  if (paths.size === 0 && !isError) return null;
+  const fleetOnlyPaths = [...paths.values()].filter((p) => !p.oneServer);
+  if (!hasFleetDomains && fleetOnlyPaths.length === 0) return null;
+  if (fleetOnlyPaths.length === 0 && !isError) return null;
 
-  if (paths.size === 0 && isError) {
+  if (fleetOnlyPaths.length === 0 && isError) {
     return (
       <Panel className="domains-ingress" title={t`Ingress`}>
         <FleetServingError isFetching={isFetching} onRetry={refetch} />
@@ -716,7 +744,7 @@ export function FleetIngressPanel({
     return row;
   };
 
-  for (const path of paths.values()) {
+  for (const path of fleetOnlyPaths) {
     const seenInPath = new Set<string>();
     for (const ing of path.ingress) {
       const row = ensure(ing.serverId, ing.serverName);

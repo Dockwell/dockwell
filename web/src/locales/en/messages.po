@@ -14147,6 +14147,9 @@ msgstr "{cleanupChanged} changed since you reviewed"
 msgid "{cleanupRemoved, plural, one {# artifact removed} other {# artifacts removed}}"
 msgstr "{cleanupRemoved, plural, one {# artifact removed} other {# artifacts removed}}"
 
+msgid "{domain} already has DNS records at {fromName} through a tunnel. Publish it through Cloudflare's proxy or the server's own HTTPS first, then move it to {toName} from Traffic path."
+msgstr "{domain} already has DNS records at {fromName} through a tunnel. Publish it through Cloudflare's proxy or the server's own HTTPS first, then move it to {toName} from Traffic path."
+
 msgid "{domain} already has DNS records at {fromName}. Open Traffic path to move it to {toName} following public DNS delegation instead of replacing its provider directly."
 msgstr "{domain} already has DNS records at {fromName}. Open Traffic path to move it to {toName} following public DNS delegation instead of replacing its provider directly."
 
@@ -16111,6 +16114,15 @@ msgstr "Anonymous volume data is deleted permanently"
 msgid "Another writer can claim this tag"
 msgstr "Another writer can claim this tag"
 
+msgid "Anyone can look up the server's address at {provider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known."
+msgstr "Anyone can look up the server's address at {provider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known."
+
+msgid "Anyone can look up the server's address at {toProvider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known."
+msgstr "Anyone can look up the server's address at {toProvider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known."
+
+msgid "Anyone can look up the servers' addresses at {toProvider} from now on, and the proxy no longer protects them. Undo cancels the move while public DNS still points at Cloudflare, but the addresses stay known. This also covers address changes on those servers while the move runs."
+msgstr "Anyone can look up the servers' addresses at {toProvider} from now on, and the proxy no longer protects them. Undo cancels the move while public DNS still points at Cloudflare, but the addresses stay known. This also covers address changes on those servers while the move runs."
+
 msgid "Anyone who can reach this server gets it, around whatever is in front of it."
 msgstr "Anyone who can reach this server gets it, around whatever is in front of it."
 
@@ -16291,9 +16303,6 @@ msgstr "ClickHouse upgrades in place"
 
 msgid "Clients with their own settings need the new password."
 msgstr "Clients with their own settings need the new password."
-
-msgid "Cloudflare's proxy no longer covers the server there. Undo cancels the move, and the proxy stays in front."
-msgstr "Cloudflare's proxy no longer covers the server there. Undo cancels the move, and the proxy stays in front."
 
 msgid "Connect Cloudflare"
 msgstr "Connect Cloudflare"
@@ -16596,9 +16605,6 @@ msgstr "It uses the device <0>{path}</0>, which is the same as root."
 msgid "It was yours to manage after DNS management was released. Dockwell manages it again and may delete it later."
 msgstr "It was yours to manage after DNS management was released. Dockwell manages it again and may delete it later."
 
-msgid "Its DNS-only records there show visitors the servers' addresses, and the proxy's protection no longer sits in front of them."
-msgstr "Its DNS-only records there show visitors the servers' addresses, and the proxy's protection no longer sits in front of them."
-
 msgid "Its agent is refused from then on."
 msgstr "Its agent is refused from then on."
 
@@ -16752,6 +16758,9 @@ msgstr "Ports this plan would close on {0}"
 msgid "PostgreSQL overrides synchronous_commit"
 msgstr "PostgreSQL overrides synchronous_commit"
 
+msgid "Publishes {detail} for {path} at {provider} without Cloudflare's proxy"
+msgstr "Publishes {detail} for {path} at {provider} without Cloudflare's proxy"
+
 msgid "Pulls {image} again, and replaces {name} only if that's a newer image."
 msgstr "Pulls {image} again, and replaces {name} only if that's a newer image."
 
@@ -16849,9 +16858,6 @@ msgstr "SSH on {0} stays open only from {from}"
 
 msgid "Select {server} for future relay paths"
 msgstr "Select {server} for future relay paths"
-
-msgid "Shows visitors {detail} for {path} at {provider}"
-msgstr "Shows visitors {detail} for {path} at {provider}"
 
 msgid "Some of these servers send {domain} only to their own replicas"
 msgstr "Some of these servers send {domain} only to their own replicas"
@@ -17396,8 +17402,8 @@ msgstr "{detail} for {path} isn't put back at {provider}"
 msgid "{domain} is served from {on}, each sending requests to the healthy replicas wherever they run."
 msgstr "{domain} is served from {on}, each sending requests to the healthy replicas wherever they run."
 
-msgid "{domain} leaves Cloudflare's proxy at {toProvider}"
-msgstr "{domain} leaves Cloudflare's proxy at {toProvider}"
+msgid "{domain} leaves Cloudflare's proxy for DNS-only records at {toProvider}"
+msgstr "{domain} leaves Cloudflare's proxy for DNS-only records at {toProvider}"
 
 msgid "{domain} moves to {where}, and its DNS record still points at the server it leaves"
 msgstr "{domain} moves to {where}, and its DNS record still points at the server it leaves"
@@ -18418,8 +18424,8 @@ msgstr "{base}, written by {by} as root"
 msgid "{detail} at {path}, made in {provider} by someone else, which Dockwell takes on or replaces, and may delete later"
 msgstr "{detail} at {path}, made in {provider} by someone else, which Dockwell takes on or replaces, and may delete later"
 
-msgid "{detail} for {path} at {provider}, a DNS-only record that shows visitors the server's address instead of Cloudflare's proxy. Undo cancels the move, and the proxy stays in front"
-msgstr "{detail} for {path} at {provider}, a DNS-only record that shows visitors the server's address instead of Cloudflare's proxy. Undo cancels the move, and the proxy stays in front"
+msgid "{detail} for {path} at {provider}, a DNS-only record. Anyone can look up the server's address at {provider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known"
+msgstr "{detail} for {path} at {provider}, a DNS-only record. Anyone can look up the server's address at {provider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known"
 
 msgid "{detail} for {path} at {provider}, which Dockwell handed to you when DNS management was released and takes back now, so it may delete it later"
 msgstr "{detail} for {path} at {provider}, which Dockwell handed to you when DNS management was released and takes back now, so it may delete it later"
@@ -23896,6 +23902,9 @@ msgstr "Private network off"
 msgid "Ready to switch to {toLabel}"
 msgstr "Ready to switch to {toLabel}"
 
+msgid "Releasing DNS management"
+msgstr "Releasing DNS management"
+
 #. placeholder {0}: path.domain
 msgid "Servers that need attention for {0}"
 msgstr "Servers that need attention for {0}"
@@ -24238,9 +24247,6 @@ msgstr "Reading the traffic path"
 msgid "Ready to switch in {span} · {at}"
 msgstr "Ready to switch in {span} · {at}"
 
-msgid "Releasing DNS management"
-msgstr "Releasing DNS management"
-
 msgid "Remove Hetzner entry"
 msgstr "Remove Hetzner entry"
 
@@ -24258,6 +24264,13 @@ msgstr "Review entry removal"
 
 msgid "Route"
 msgstr "Route"
+
+msgid "Served from one server"
+msgstr "Served from one server"
+
+#. placeholder {0}: path.ingress[0].serverName
+msgid "Served from {0}"
+msgstr "Served from {0}"
 
 msgid "Set these nameservers at your registrar"
 msgstr "Set these nameservers at your registrar"
@@ -24288,6 +24301,9 @@ msgstr "This server doesn't answer with this domain's certificate"
 
 msgid "This server's agent is outdated, so it doesn't serve this domain"
 msgstr "This server's agent is outdated, so it doesn't serve this domain"
+
+msgid "Use automatic certificate"
+msgstr "Use automatic certificate"
 
 #. placeholder {0}: site.domain
 msgid "Website · {0}"
@@ -24333,6 +24349,9 @@ msgstr "{days} d"
 
 msgid "{days} d {hours} h"
 msgstr "{days} d {hours} h"
+
+msgid "{domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy."
+msgstr "{domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy."
 
 msgid "{hours} h {mins} min"
 msgstr "{hours} h {mins} min"
@@ -35727,9 +35746,6 @@ msgstr "Upload certificate"
 
 msgid "Upload certificate for {domain}"
 msgstr "Upload certificate for {domain}"
-
-msgid "Use automatic certificate"
-msgstr "Use automatic certificate"
 
 #. placeholder {0}: domain.name
 msgid "Use automatic certificate for {0}"

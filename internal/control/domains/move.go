@@ -114,15 +114,6 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 				Names:   []string{domain, fromLabel, toLabel, info.ToZone},
 				Message: fmt.Sprintf("Writes matching records for %s at %s while keeping %s live. Once destination records are live and DNSSEC checks pass, Traffic path will show %s's nameservers for %s to enter at your registrar", domain, toLabel, fromLabel, toLabel, info.ToZone),
 			})
-			// Decision 1 of section 8: leaving the proxy is its own review line.
-			if curPub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_PROXY && toWay == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS {
-				notes = append(notes, revision.Note{
-					Reason:  "dns_move_unproxy",
-					Ref:     ref,
-					Names:   []string{domain, toLabel},
-					Message: fmt.Sprintf("%s leaves Cloudflare's proxy at %s. Its DNS-only records there show visitors the servers' addresses, and the proxy's protection no longer sits in front of them", domain, toLabel),
-				})
-			}
 			if info.DNSSECActive {
 				notes = append(notes, revision.Note{
 					Reason:  "dns_move_dnssec",

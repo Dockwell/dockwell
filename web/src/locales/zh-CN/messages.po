@@ -14142,6 +14142,9 @@ msgstr "{cleanupChanged} 项自审查后已变更"
 msgid "{cleanupRemoved, plural, one {# artifact removed} other {# artifacts removed}}"
 msgstr "{cleanupRemoved, plural, other {已移除 # 个对象}}"
 
+msgid "{domain} already has DNS records at {fromName} through a tunnel. Publish it through Cloudflare's proxy or the server's own HTTPS first, then move it to {toName} from Traffic path."
+msgstr "{domain} 已通过隧道在 {fromName} 存有 DNS 记录。请先改用 Cloudflare 代理或服务器自有 HTTPS 发布，再从流量路径将其迁移至 {toName}。"
+
 msgid "{domain} already has DNS records at {fromName}. Open Traffic path to move it to {toName} following public DNS delegation instead of replacing its provider directly."
 msgstr "{domain} 在 {fromName} 已有 DNS 记录。请打开流量路径按公开 DNS 委派迁移至 {toName}，不要直接替换提供商。"
 
@@ -16106,6 +16109,15 @@ msgstr "匿名卷中的数据将被永久删除"
 msgid "Another writer can claim this tag"
 msgstr "其他发布者可能抢先使用此标签"
 
+msgid "Anyone can look up the server's address at {provider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known."
+msgstr "从现在起，任何人都可以向 {provider} 查询该服务器的地址，代理不再挡在服务器前面。在公共 DNS 仍指向 Cloudflare 期间，撤销会取消迁移，但该地址仍会保持公开已知。"
+
+msgid "Anyone can look up the server's address at {toProvider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known."
+msgstr "从现在起，任何人都可以向 {toProvider} 查询该服务器的地址，代理不再挡在服务器前面。在公共 DNS 仍指向 Cloudflare 期间，撤销会取消迁移，但该地址仍会保持公开已知。"
+
+msgid "Anyone can look up the servers' addresses at {toProvider} from now on, and the proxy no longer protects them. Undo cancels the move while public DNS still points at Cloudflare, but the addresses stay known. This also covers address changes on those servers while the move runs."
+msgstr "从现在起，任何人都可以向 {toProvider} 查询这些服务器的地址，代理不再挡在它们前面。在公共 DNS 仍指向 Cloudflare 期间，撤销会取消迁移，但这些地址仍会保持公开已知。此项授权也涵盖迁移期间这些服务器的地址变更。"
+
 msgid "Anyone who can reach this server gets it, around whatever is in front of it."
 msgstr "任何能访问此服务器的人都能访问它，并绕过它前面的任何内容。"
 
@@ -16286,9 +16298,6 @@ msgstr "ClickHouse 会就地升级"
 
 msgid "Clients with their own settings need the new password."
 msgstr "使用独立设置的客户端需要更新密码。"
-
-msgid "Cloudflare's proxy no longer covers the server there. Undo cancels the move, and the proxy stays in front."
-msgstr "那里的服务器不再受 Cloudflare 代理的保护。撤销会取消迁移，代理继续在前面。"
 
 msgid "Connect Cloudflare"
 msgstr "连接 Cloudflare"
@@ -16591,9 +16600,6 @@ msgstr "它使用设备 <0>{path}</0>，这等同于 root。"
 msgid "It was yours to manage after DNS management was released. Dockwell manages it again and may delete it later."
 msgstr "解除 DNS 管理后它归你管理。Dockwell 将重新管理它，之后可能会删除它。"
 
-msgid "Its DNS-only records there show visitors the servers' addresses, and the proxy's protection no longer sits in front of them."
-msgstr "那里的仅 DNS 记录会向访问者显示服务器的地址，代理的保护也不再挡在它们前面。"
-
 msgid "Its agent is refused from then on."
 msgstr "此后它的代理会被拒绝。"
 
@@ -16747,6 +16753,9 @@ msgstr "此计划将关闭 {0} 上的以下端口"
 msgid "PostgreSQL overrides synchronous_commit"
 msgstr "PostgreSQL 覆盖了 synchronous_commit"
 
+msgid "Publishes {detail} for {path} at {provider} without Cloudflare's proxy"
+msgstr "在 {provider} 上不使用 Cloudflare 代理发布 {path} 的 {detail}"
+
 msgid "Pulls {image} again, and replaces {name} only if that's a newer image."
 msgstr "将重新拉取 {image}，只有镜像更新时才会替换 {name}。"
 
@@ -16844,9 +16853,6 @@ msgstr "{0} 上的 SSH 只对 {from} 开放"
 
 msgid "Select {server} for future relay paths"
 msgstr "将 {server} 选为后续中继路径的服务器"
-
-msgid "Shows visitors {detail} for {path} at {provider}"
-msgstr "在 {provider} 向访问者显示 {path} 的 {detail}"
 
 msgid "Some of these servers send {domain} only to their own replicas"
 msgstr "其中一些服务器只会把 {domain} 发往自己的副本"
@@ -17391,8 +17397,8 @@ msgstr "{path} 的 {detail} 不会在 {provider} 恢复"
 msgid "{domain} is served from {on}, each sending requests to the healthy replicas wherever they run."
 msgstr "{domain} 由 {on} 提供服务，每台都会把请求发往正常运行的副本，无论副本在哪台服务器上。"
 
-msgid "{domain} leaves Cloudflare's proxy at {toProvider}"
-msgstr "{domain} 在 {toProvider} 不再经过 Cloudflare 代理"
+msgid "{domain} leaves Cloudflare's proxy for DNS-only records at {toProvider}"
+msgstr "{domain} 将离开 Cloudflare 代理，改用 {toProvider} 的仅 DNS 记录"
 
 msgid "{domain} moves to {where}, and its DNS record still points at the server it leaves"
 msgstr "{domain} 移到 {where}，但它的 DNS 记录仍指向原来的服务器"
@@ -18413,8 +18419,8 @@ msgstr "{base}，由 {by} 以 root 写入"
 msgid "{detail} at {path}, made in {provider} by someone else, which Dockwell takes on or replaces, and may delete later"
 msgstr "{path} 处由他人在 {provider} 中创建的 {detail}，Dockwell 将接管或替换它，之后可能会删除它"
 
-msgid "{detail} for {path} at {provider}, a DNS-only record that shows visitors the server's address instead of Cloudflare's proxy. Undo cancels the move, and the proxy stays in front"
-msgstr "{provider} 上 {path} 的 {detail}，这条仅 DNS 记录向访问者显示服务器的地址，而不是 Cloudflare 代理。撤销会取消迁移，代理继续在前面"
+msgid "{detail} for {path} at {provider}, a DNS-only record. Anyone can look up the server's address at {provider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known"
+msgstr "{path} 在 {provider} 的仅 DNS 记录 {detail}。从现在起，任何人都可以向 {provider} 查询该服务器的地址，代理不再挡在服务器前面。在公共 DNS 仍指向 Cloudflare 期间，撤销会取消迁移，但该地址仍会保持公开已知"
 
 msgid "{detail} for {path} at {provider}, which Dockwell handed to you when DNS management was released and takes back now, so it may delete it later"
 msgstr "{provider} 上 {path} 的 {detail}，解除 DNS 管理时已交给你，Dockwell 现在收回它，之后可能会删除它"
@@ -23891,6 +23897,9 @@ msgstr "私有网络已关闭"
 msgid "Ready to switch to {toLabel}"
 msgstr "已就绪，可切换至 {toLabel}"
 
+msgid "Releasing DNS management"
+msgstr "正在解除 DNS 管理"
+
 #. placeholder {0}: path.domain
 msgid "Servers that need attention for {0}"
 msgstr "{0} 需要关注的服务器"
@@ -24233,9 +24242,6 @@ msgstr "正在读取流量路径"
 msgid "Ready to switch in {span} · {at}"
 msgstr "{span} 后可切换 · {at}"
 
-msgid "Releasing DNS management"
-msgstr "正在解除 DNS 管理"
-
 msgid "Remove Hetzner entry"
 msgstr "移除 Hetzner 入口"
 
@@ -24253,6 +24259,13 @@ msgstr "审核入口移除计划"
 
 msgid "Route"
 msgstr "路由"
+
+msgid "Served from one server"
+msgstr "由单台服务器提供服务"
+
+#. placeholder {0}: path.ingress[0].serverName
+msgid "Served from {0}"
+msgstr "由 {0} 提供服务"
 
 msgid "Set these nameservers at your registrar"
 msgstr "在域名注册商处设置这些域名服务器"
@@ -24283,6 +24296,9 @@ msgstr "这台服务器没有用这个域名的证书响应"
 
 msgid "This server's agent is outdated, so it doesn't serve this domain"
 msgstr "这台服务器的代理已过时，因此不提供这个域名"
+
+msgid "Use automatic certificate"
+msgstr "改用自动证书"
 
 #. placeholder {0}: site.domain
 msgid "Website · {0}"
@@ -24328,6 +24344,9 @@ msgstr "{days} 天"
 
 msgid "{days} d {hours} h"
 msgstr "{days} 天 {hours} 小时"
+
+msgid "{domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy."
+msgstr "{domain} 在其服务器上的证书不受浏览器信任，离开 Cloudflare 代理后访客直连该服务器会遇到证书错误。请移除自定义证书以让 Dockwell 自动签发，或将其迁移至另一个 Cloudflare 连接并保留代理。"
 
 msgid "{hours} h {mins} min"
 msgstr "{hours} 小时 {mins} 分钟"
@@ -35722,9 +35741,6 @@ msgstr "上传证书"
 
 msgid "Upload certificate for {domain}"
 msgstr "为 {domain} 上传证书"
-
-msgid "Use automatic certificate"
-msgstr "改用自动证书"
 
 #. placeholder {0}: domain.name
 msgid "Use automatic certificate for {0}"

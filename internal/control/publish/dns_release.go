@@ -319,7 +319,11 @@ func (p *Publisher) releasedAddresses(ctx context.Context, routeID string) ([]st
 func addressDepartureSteps(r revision.PublishRoute, records []store.ReleasedDNSRecord) []resource.Step {
 	var out []resource.Step
 	for _, record := range records {
-		if !slices.Contains(r.PreviousServers, record.ServerID) || slices.Contains(r.Servers, record.ServerID) {
+		departing := record.ServerID != "" && slices.Contains(r.PreviousServers, record.ServerID) && !slices.Contains(r.Servers, record.ServerID)
+		if !departing && record.ServerID == "" && r.Before.GetFleet() == nil && len(r.PreviousServers) == 1 && !slices.Contains(r.Servers, r.PreviousServers[0]) {
+			departing = true
+		}
+		if !departing {
 			continue
 		}
 		ps := resource.ProviderStep{

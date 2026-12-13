@@ -289,7 +289,7 @@ func (p *Publisher) moveGaps(ctx context.Context, domain string, ev *moveEval, m
 	// stretch without readings might have (A11).
 	askDestination := state == delegationStateDestination ||
 		(row.DestinationSeen && state != delegationStateOther &&
-			(state != delegationStateSource || !quietOver(row.SourceReturnedAt, quietPeriodDuration(row.CancelQuietSeconds))))
+			(state != delegationStateSource || !quietOver(row.SourceReturnedAt, cancelQuiet(row))))
 	askOther := state == delegationStateOther && ev.delegationState == delegationStateOther
 	if !askSource && !askDestination && !askOther {
 		return nil, true

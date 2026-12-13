@@ -2400,6 +2400,13 @@ func (h *Handler) rpcError(ctx context.Context, err error) error {
 		refusal.Meta().Set("Dockwell-Environment", inUse.Server.Scope)
 		return refusal
 	}
+	if certErr, ok := errors.AsType[*route.UntrustedCustomCertError](err); ok {
+		refusal := authapi.ReasonError(connect.CodeFailedPrecondition, certErr, "dns_move_untrusted_cert")
+		if certErr.Domain != "" {
+			refusal.Meta().Set("Dockwell-Domain", certErr.Domain)
+		}
+		return refusal
+	}
 	if move, ok := errors.AsType[*revision.DNSMoveRefusal](err); ok {
 		refusal := authapi.ReasonError(connect.CodeFailedPrecondition, err, revision.ReasonDNSMoveRefused)
 		if data, err := json.Marshal(move.Problem); err == nil {

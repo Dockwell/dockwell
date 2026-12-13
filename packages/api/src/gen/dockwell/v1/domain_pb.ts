@@ -5357,10 +5357,11 @@ export const DomainService: GenService<{
     output: typeof PlanFleetDomainResponseSchema;
   },
   /**
-   * PlanDnsProviderMove plans starting, cancelling or finishing a live fleet
-   * domain's move from one DNS provider to another, following public DNS
-   * delegation and verifying every destination authoritative nameserver before
-   * old records are removed. See docs/adr/0138-moving-a-live-fleet-domain-between-dns-providers.md.
+   * PlanDnsProviderMove plans starting, cancelling or finishing a live domain's
+   * move from one DNS provider to another, whether served from every server or
+   * from one, following public DNS delegation and verifying every destination
+   * authoritative nameserver before old records are removed. See
+   * docs/adr/0138-moving-a-live-fleet-domain-between-dns-providers.md.
    *
    * @generated from rpc dockwell.v1.DomainService.PlanDnsProviderMove
    */
@@ -5370,10 +5371,11 @@ export const DomainService: GenService<{
     output: typeof PlanDnsProviderMoveResponseSchema;
   },
   /**
-   * GetTrafficPath says how a request for a fleet domain travels: the DNS records
+   * GetTrafficPath says how a request for a domain travels: the DNS records
    * Dockwell keeps for it, each ingress server with its health and share of
    * requests, the routes, and the replicas behind them with their health and
-   * share. A domain on one server has none of this.
+   * share. A domain on one server opens this while Dockwell publishes it with
+   * direct records or an active DNS provider move.
    *
    * @generated from rpc dockwell.v1.DomainService.GetTrafficPath
    */
@@ -5383,9 +5385,10 @@ export const DomainService: GenService<{
     output: typeof GetTrafficPathResponseSchema;
   },
   /**
-   * ListTrafficPaths says how requests travel for every fleet domain the caller
-   * may see, reading routes once and asking each involved server's agent for
-   * status once per call instead of once per domain.
+   * ListTrafficPaths says how requests travel for every fleet domain and every
+   * single-server domain with an active DNS move that the caller may see,
+   * reading routes once and asking each involved server's agent for status once
+   * per call instead of once per domain.
    *
    * @generated from rpc dockwell.v1.DomainService.ListTrafficPaths
    */

@@ -508,7 +508,7 @@ export function useChangeWords(): ChangeWords {
           }
           case HostAccessKind.DNS_UNPROXY: {
             const provider = providerDisplayName(access.type);
-            return t`${detail} for ${path} at ${provider}, a DNS-only record that shows visitors the server's address instead of Cloudflare's proxy. Undo cancels the move, and the proxy stays in front`;
+            return t`${detail} for ${path} at ${provider}, a DNS-only record. Anyone can look up the server's address at ${provider} from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known`;
           }
           case HostAccessKind.DNSSEC_OFF: {
             const provider = providerDisplayName(access.type);
