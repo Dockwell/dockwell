@@ -210,7 +210,10 @@ export function TrafficPathSheet({ domain, onClose }: { domain: string; onClose:
       fixRefusal: (err) => {
         const why = reasonOf(err);
         if (why === "dns_move_untrusted_cert") {
-          const message = t`${domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy.`;
+          const incomplete = ConnectError.from(err).metadata.get("Dockwell-Cert-Incomplete") === "true";
+          const message = incomplete
+            ? t`${domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Upload it with its intermediate certificates, remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy.`
+            : t`${domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy.`;
           const action = mayClearCustomCert ? (
             <Button
               variant="secondary"
@@ -227,6 +230,13 @@ export function TrafficPathSheet({ domain, onClose }: { domain: string; onClose:
             </Button>
           ) : undefined;
           return { message, action };
+        }
+        if (why === "dns_move_cert_not_ready") {
+          const failed = ConnectError.from(err).metadata.get("Dockwell-Cert-Failed") === "true";
+          const message = failed
+            ? t`${domain}'s automatic certificate failed to issue. Fix the certificate error on Domains before leaving Cloudflare's proxy.`
+            : t`Waiting for ${domain}'s automatic certificate to be issued. Start the move once it's ready.`;
+          return { message };
         }
         if (why !== "dns_move_destination_conflict") return undefined;
         const meta = ConnectError.from(err).metadata;
@@ -476,6 +486,8 @@ export function TrafficPathView({ path, dnsMoveActions }: { path: Path; dnsMoveA
     if (group) group[1].push(r);
     else byService.push([r.service, [r]]);
   }
+  // The one server serving a non-fleet domain, bound so translators see {server}.
+  const server = path.ingress[0]?.serverName ?? "";
   return (
     <div className="traffic">
       <ol className="traffic-steps">
@@ -509,8 +521,10 @@ export function TrafficPathView({ path, dnsMoveActions }: { path: Path; dnsMoveA
           </h3>
           <p className="traffic-step-sub">
             {path.oneServer ? (
-              path.ingress[0]?.serverName ? (
-                <Trans>Served from {path.ingress[0].serverName}</Trans>
+              server ? (
+                <Trans comment="Shown in Traffic path for a domain served from one server; {server} is the server's name.">
+                  Served from {server}
+                </Trans>
               ) : (
                 <Trans>Served from one server</Trans>
               )
@@ -1473,7 +1487,10 @@ export function useAwaitedLook(): (awaited: TrafficAwaited, domain?: string) => 
         fix: state.fix,
       };
     }
-    const status: Status = awaited.reason === TrafficAwaitedReason.READY ? "deploying" : "degraded";
+    const status: Status =
+      awaited.reason === TrafficAwaitedReason.READY || awaited.reason === TrafficAwaitedReason.DNS_MOVE
+        ? "deploying"
+        : "degraded";
     const reason = (() => {
       switch (awaited.reason) {
         case TrafficAwaitedReason.OLD_AGENT:
@@ -1484,6 +1501,8 @@ export function useAwaitedLook(): (awaited: TrafficAwaited, domain?: string) => 
           return t`Back · its private network is off`;
         case TrafficAwaitedReason.READY:
           return t`Back · added within a minute`;
+        case TrafficAwaitedReason.DNS_MOVE:
+          return t`Back · added when the move ends`;
         default:
           return domain ? t`Not serving ${domain} yet` : t`Not serving yet`;
       }

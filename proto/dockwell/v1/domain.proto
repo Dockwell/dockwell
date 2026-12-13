@@ -1485,6 +1485,8 @@ enum DnsMoveDetailCode {
   DNS_MOVE_DETAIL_CODE_LAST_RECORD = 38;
   // The route is manual but its release has yet to detach the records.
   DNS_MOVE_DETAIL_CODE_RELEASING = 39;
+  // A move leaving Cloudflare's proxy has no live destination IPv4 record.
+  DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4 = 40;
 }
 
 // TrafficDnsMove describes an in-progress move of a fleet domain from one DNS
@@ -1620,6 +1622,9 @@ enum TrafficAwaitedReason {
   TRAFFIC_AWAITED_REASON_MESH_OFF = 5;
   // It can serve the domain, and is added within a minute.
   TRAFFIC_AWAITED_REASON_READY = 6;
+  // It can serve the domain, and is added once the DNS move off Cloudflare's
+  // proxy ends so its address isn't exposed without review.
+  TRAFFIC_AWAITED_REASON_DNS_MOVE = 7;
 }
 
 // TrafficBalancing is how a fleet domain's ingress picks a replica.

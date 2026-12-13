@@ -264,8 +264,28 @@ func TestCustomCertChainChecksAndObservedStripping(t *testing.T) {
 	}
 	err = d.Validate(unproxy)
 	var certErr *UntrustedCustomCertError
-	if !errors.As(err, &certErr) || certErr.Domain != "chain.example.com" || !strings.Contains(err.Error(), "isn't trusted by browsers") {
-		t.Fatalf("Validate(unproxy untrusted cert) = %v, want UntrustedCustomCertError", err)
+	if !errors.As(err, &certErr) || certErr.Domain != "chain.example.com" || certErr.MissingIntermediate || !strings.Contains(err.Error(), "isn't trusted by browsers") || strings.Contains(err.Error(), "intermediate") {
+		t.Fatalf("Validate(unproxy full private CA chain) = %v, want UntrustedCustomCertError without MissingIntermediate", err)
+	}
+	// C3: a leaf signed by a non-self-signed CA uploaded without its intermediate
+	// flags MissingIntermediate and tells the operator that uploading with its
+	// intermediate certificates fixes it.
+	leafOnly := &resourcev1.Route{
+		Domain:     "chain.example.com",
+		Service:    "web",
+		Port:       8080,
+		CustomCert: &resourcev1.RouteCustomCert{CertPem: leafPEM},
+		Publish: &resourcev1.RoutePublish{
+			Provider: "cloudflare",
+			Way:      resourcev1.RouteWay_ROUTE_WAY_PROXY,
+			Move:     &resourcev1.RouteDnsMove{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+		},
+	}
+	err = d.Validate(leafOnly)
+	var incompleteErr *UntrustedCustomCertError
+	if !errors.As(err, &incompleteErr) || incompleteErr.Domain != "chain.example.com" || !incompleteErr.MissingIntermediate ||
+		!strings.Contains(err.Error(), "Upload it with its intermediate certificates") {
+		t.Fatalf("Validate(unproxy leaf without intermediate) = %v, want MissingIntermediate UntrustedCustomCertError", err)
 	}
 	stayProxied := &resourcev1.Route{
 		Domain:     "chain.example.com",

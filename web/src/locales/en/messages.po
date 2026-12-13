@@ -21187,6 +21187,9 @@ msgstr "New DNS records remain for {domain}. Cancel the move in Traffic path or 
 msgid "New DNS records remain for {domain}. Open Traffic path to cancel the move or release DNS management."
 msgstr "New DNS records remain for {domain}. Open Traffic path to cancel the move or release DNS management."
 
+msgid "No serving server has a live public IPv4 record at {toLabel} yet, so IPv4 visitors would get no answer once Cloudflare's proxy is removed."
+msgstr "No serving server has a live public IPv4 record at {toLabel} yet, so IPv4 visitors would get no answer once Cloudflare's proxy is removed."
+
 msgid "Old DNS records remain for {domain}. Finish the move in Traffic path or ask an install admin to release DNS management."
 msgstr "Old DNS records remain for {domain}. Finish the move in Traffic path or ask an install admin to release DNS management."
 
@@ -24029,6 +24032,9 @@ msgstr "AAAA records follow the IPv4 check, as the control server has no IPv6"
 msgid "Back to the replica that served a visitor, else the fewest connections"
 msgstr "Back to the replica that served a visitor, else the fewest connections"
 
+msgid "Back · added when the move ends"
+msgstr "Back · added when the move ends"
+
 msgid "Back · added within a minute"
 msgstr "Back · added within a minute"
 
@@ -24268,9 +24274,9 @@ msgstr "Route"
 msgid "Served from one server"
 msgstr "Served from one server"
 
-#. placeholder {0}: path.ingress[0].serverName
-msgid "Served from {0}"
-msgstr "Served from {0}"
+#. Shown in Traffic path for a domain served from one server; {server} is the server's name.
+msgid "Served from {server}"
+msgstr "Served from {server}"
 
 msgid "Set these nameservers at your registrar"
 msgstr "Set these nameservers at your registrar"
@@ -24304,6 +24310,9 @@ msgstr "This server's agent is outdated, so it doesn't serve this domain"
 
 msgid "Use automatic certificate"
 msgstr "Use automatic certificate"
+
+msgid "Waiting for {domain}'s automatic certificate to be issued. Start the move once it's ready."
+msgstr "Waiting for {domain}'s automatic certificate to be issued. Start the move once it's ready."
 
 #. placeholder {0}: site.domain
 msgid "Website · {0}"
@@ -24350,8 +24359,14 @@ msgstr "{days} d"
 msgid "{days} d {hours} h"
 msgstr "{days} d {hours} h"
 
+msgid "{domain}'s automatic certificate failed to issue. Fix the certificate error on Domains before leaving Cloudflare's proxy."
+msgstr "{domain}'s automatic certificate failed to issue. Fix the certificate error on Domains before leaving Cloudflare's proxy."
+
 msgid "{domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy."
 msgstr "{domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy."
+
+msgid "{domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Upload it with its intermediate certificates, remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy."
+msgstr "{domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Upload it with its intermediate certificates, remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy."
 
 msgid "{hours} h {mins} min"
 msgstr "{hours} h {mins} min"

@@ -23,6 +23,8 @@ export function useDnsMoveDetail(): (
     switch (move.detailCode) {
       case DnsMoveDetailCode.WAITING_FOR_SERVING_SERVER:
         return t`Waiting for an ingress server to serve ${domain}.`;
+      case DnsMoveDetailCode.NO_LIVE_IPV4:
+        return t`No serving server has a live public IPv4 record at ${toLabel} yet, so IPv4 visitors would get no answer once Cloudflare's proxy is removed.`;
       case DnsMoveDetailCode.DESTINATION_RECORD_MISSING:
         return type && addr
           ? t`Waiting for ${type} record ${addr} at ${toLabel}.`

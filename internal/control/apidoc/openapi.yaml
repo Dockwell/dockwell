@@ -45155,6 +45155,7 @@ components:
                         - TRAFFIC_AWAITED_REASON_NO_FLEET_ADDRESS
                         - TRAFFIC_AWAITED_REASON_MESH_OFF
                         - TRAFFIC_AWAITED_REASON_READY
+                        - TRAFFIC_AWAITED_REASON_DNS_MOVE
                     type: string
                     format: enum
             description: TrafficAwaited is a server a fleet domain waits for, and
@@ -45379,6 +45380,7 @@ components:
                         - DNS_MOVE_DETAIL_CODE_RECORD_CHANGED
                         - DNS_MOVE_DETAIL_CODE_LAST_RECORD
                         - DNS_MOVE_DETAIL_CODE_RELEASING
+                        - DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4
                     type: string
                     description: Structured status or waiting reason localized by
                         the panel.
@@ -45439,6 +45441,7 @@ components:
                         - DNS_MOVE_DETAIL_CODE_RECORD_CHANGED
                         - DNS_MOVE_DETAIL_CODE_LAST_RECORD
                         - DNS_MOVE_DETAIL_CODE_RELEASING
+                        - DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4
                     type: string
                     description: Structured reason Cancel move is currently disabled,
                         when can_cancel is false.
@@ -45520,6 +45523,7 @@ components:
                         - DNS_MOVE_DETAIL_CODE_RECORD_CHANGED
                         - DNS_MOVE_DETAIL_CODE_LAST_RECORD
                         - DNS_MOVE_DETAIL_CODE_RELEASING
+                        - DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4
                     type: string
                     description: |-
                         What went wrong, as the move's detail codes say it: an authoritative

@@ -2405,6 +2405,19 @@ func (h *Handler) rpcError(ctx context.Context, err error) error {
 		if certErr.Domain != "" {
 			refusal.Meta().Set("Dockwell-Domain", certErr.Domain)
 		}
+		if certErr.MissingIntermediate {
+			refusal.Meta().Set("Dockwell-Cert-Incomplete", "true")
+		}
+		return refusal
+	}
+	if certErr, ok := errors.AsType[*revision.UnreadyCertificateError](err); ok {
+		refusal := authapi.ReasonError(connect.CodeFailedPrecondition, certErr, "dns_move_cert_not_ready")
+		if certErr.Domain != "" {
+			refusal.Meta().Set("Dockwell-Domain", certErr.Domain)
+		}
+		if certErr.Failed {
+			refusal.Meta().Set("Dockwell-Cert-Failed", "true")
+		}
 		return refusal
 	}
 	if move, ok := errors.AsType[*revision.DNSMoveRefusal](err); ok {

@@ -2594,5 +2594,106 @@ describe("a fleet domain's traffic path", () => {
       expect(screen.queryByText("The fewest connections, in the same region first")).toBeNull();
       expect(screen.queryByText(/Update the agent on hz-1/)).toBeNull();
     });
+
+    // C3 & C5: incomplete intermediate certificate refusal tells the operator to
+    // upload intermediates, and Start waits with a short state until an automatic
+    // certificate is issued.
+    it("mentions intermediate certificates on incomplete chain and shows waiting state before automatic cert is issued (C3, C5)", async () => {
+      const user = userEvent.setup();
+      let step = 0;
+      const readyPath = {
+        ...kept,
+        oneServer: true,
+        environmentId: "env_prod",
+        entry: { ...kept.entry, provider: "cloudflare", providerKind: "cloudflare", proxied: true },
+      };
+      renderWithApi(
+        <ChangeSheetProvider>
+          <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+        </ChangeSheetProvider>,
+        {
+          domains: {
+            getTrafficPath: () => ({ path: readyPath }),
+            listDnsProviders: () => ({
+              providers: [
+                {
+                  id: "dnp_cf",
+                  name: "cloudflare",
+                  provider: "cloudflare",
+                  zones: ["example.com"],
+                  everyProject: true,
+                },
+                { id: "dnp_hz", name: "hetzner", provider: "hetzner", zones: ["example.com"], everyProject: true },
+              ],
+            }),
+            planDnsProviderMove: () => {
+              step += 1;
+              if (step === 1) {
+                throw new ConnectError("untrusted", Code.FailedPrecondition, {
+                  "dockwell-error": "dns_move_untrusted_cert",
+                  "dockwell-domain": "app.example.com",
+                  "dockwell-cert-incomplete": "true",
+                });
+              }
+              throw new ConnectError("not ready", Code.FailedPrecondition, {
+                "dockwell-error": "dns_move_cert_not_ready",
+                "dockwell-domain": "app.example.com",
+              });
+            },
+          },
+          resources: {
+            listResources: (req) => ({
+              resources:
+                req.kind === "environment"
+                  ? [{ id: "env_prod", resource: { kind: "environment", scope: "prj_1", name: "production" } }]
+                  : [{ id: "prj_1", resource: { kind: "project", name: "default" } }],
+            }),
+          },
+        },
+      );
+      const dns = await screen.findByRole("listitem", { name: "DNS" });
+      await user.click(await within(dns).findByRole("button", { name: "Move to Hetzner DNS" }));
+      expect(await screen.findByText(/Upload it with its intermediate certificates/)).toBeVisible();
+      const closeButtons = screen.getAllByRole("button", { name: "Close" });
+      const topClose = closeButtons[closeButtons.length - 1];
+      if (!topClose) throw new Error("expected Close button");
+      await user.click(topClose);
+
+      await user.click(await within(dns).findByRole("button", { name: "Move to Hetzner DNS" }));
+      expect(
+        await screen.findByText(
+          "Waiting for app.example.com's automatic certificate to be issued. Start the move once it's ready.",
+        ),
+      ).toBeVisible();
+    });
+
+    // C4 & C6: awaited servers held during a fleet unproxy move say added when
+    // the move ends, and NO_LIVE_IPV4 explains why Finish waits.
+    it("says an awaited server waits for the move to end (C4) and localizes NO_LIVE_IPV4 (C6)", () => {
+      const path = create(TrafficPathSchema, {
+        ...kept,
+        awaiting: [{ serverId: "srv_3", serverName: "web-3", reason: TrafficAwaitedReason.DNS_MOVE }],
+        dnsMove: {
+          phase: DnsMovePhase.DELEGATED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          detailCode: DnsMoveDetailCode.NO_LIVE_IPV4,
+          canFinish: false,
+          canCancel: false,
+        },
+      });
+      renderWithApi(<TrafficPathView path={path} />, {});
+      expect(screen.getByText("Back · added when the move ends")).toBeVisible();
+      expect(screen.queryByText(/within a minute/)).toBeNull();
+      expect(
+        screen.getByText(
+          "No serving server has a live public IPv4 record at Hetzner yet, so IPv4 visitors would get no answer once Cloudflare's proxy is removed.",
+        ),
+      ).toBeVisible();
+    });
   });
 });

@@ -701,12 +701,17 @@ func ServedFor(rt *resourcev1.Route) string {
 
 // UntrustedCustomCertError says a proxied domain's custom certificate isn't
 // trusted by browsers, so moving it to DNS-only records would fail HTTPS for
-// visitors until the custom certificate is removed or the move stays proxied.
+// visitors until the custom certificate is replaced with a full trusted chain,
+// removed for automatic HTTPS, or the move stays proxied.
 type UntrustedCustomCertError struct {
-	Domain string
+	Domain              string
+	MissingIntermediate bool
 }
 
 func (e *UntrustedCustomCertError) Error() string {
+	if e.MissingIntermediate {
+		return e.Domain + "'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Upload it with its intermediate certificates, remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy"
+	}
 	return e.Domain + "'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy"
 }
 
@@ -784,8 +789,10 @@ func checkPublish(r *resourcev1.Route) error {
 			if r.GetTls() == ingress.TLSOff {
 				return fmt.Errorf("%s serves plain HTTP at its server, so visitors who reach it there directly after a move to DNS-only records would get no HTTPS. Turn on HTTPS for %s first, or move it to another Cloudflare connection and keep the proxy", r.GetDomain(), r.GetDomain())
 			}
-			if cc := r.GetCustomCert(); cc != nil && CustomCertTrustWarning(r.GetDomain(), cc.GetCertPem(), time.Now()) != "" {
-				return &UntrustedCustomCertError{Domain: r.GetDomain()}
+			if cc := r.GetCustomCert(); cc != nil {
+				if warning, missingIntermediate := CustomCertTrustCheck(r.GetDomain(), cc.GetCertPem(), time.Now()); warning != "" {
+					return &UntrustedCustomCertError{Domain: r.GetDomain(), MissingIntermediate: missingIntermediate}
+				}
 			}
 		}
 		if m.GetProvider() == "" {

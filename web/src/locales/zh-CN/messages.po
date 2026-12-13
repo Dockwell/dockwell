@@ -21182,6 +21182,9 @@ msgstr "{domain} 仍有新 DNS 记录。请在流量路径中取消迁移，或�
 msgid "New DNS records remain for {domain}. Open Traffic path to cancel the move or release DNS management."
 msgstr "{domain} 仍有新 DNS 记录。请打开流量路径，取消迁移或解除 DNS 管理。"
 
+msgid "No serving server has a live public IPv4 record at {toLabel} yet, so IPv4 visitors would get no answer once Cloudflare's proxy is removed."
+msgstr "目前没有正在提供服务的服务器在 {toLabel} 上有生效的公网 IPv4 记录，移除 Cloudflare 代理后 IPv4 访客将无法解析。"
+
 msgid "Old DNS records remain for {domain}. Finish the move in Traffic path or ask an install admin to release DNS management."
 msgstr "{domain} 仍有旧 DNS 记录。请在流量路径中完成迁移，或请安装管理员解除 DNS 管理。"
 
@@ -24024,6 +24027,9 @@ msgstr "由于控制服务器没有 IPv6，AAAA 记录跟随 IPv4 检查"
 msgid "Back to the replica that served a visitor, else the fewest connections"
 msgstr "发回之前为访客提供服务的副本，否则选连接最少的副本"
 
+msgid "Back · added when the move ends"
+msgstr "已恢复 · 迁移结束后加入"
+
 msgid "Back · added within a minute"
 msgstr "已恢复 · 一分钟内自动加入"
 
@@ -24263,9 +24269,9 @@ msgstr "路由"
 msgid "Served from one server"
 msgstr "由单台服务器提供服务"
 
-#. placeholder {0}: path.ingress[0].serverName
-msgid "Served from {0}"
-msgstr "由 {0} 提供服务"
+#. Shown in Traffic path for a domain served from one server; {server} is the server's name.
+msgid "Served from {server}"
+msgstr "由 {server} 提供服务"
 
 msgid "Set these nameservers at your registrar"
 msgstr "在域名注册商处设置这些域名服务器"
@@ -24299,6 +24305,9 @@ msgstr "这台服务器的代理已过时，因此不提供这个域名"
 
 msgid "Use automatic certificate"
 msgstr "改用自动证书"
+
+msgid "Waiting for {domain}'s automatic certificate to be issued. Start the move once it's ready."
+msgstr "正在等待 {domain} 的自动证书签发。签发完成后再开始迁移。"
 
 #. placeholder {0}: site.domain
 msgid "Website · {0}"
@@ -24345,8 +24354,14 @@ msgstr "{days} 天"
 msgid "{days} d {hours} h"
 msgstr "{days} 天 {hours} 小时"
 
+msgid "{domain}'s automatic certificate failed to issue. Fix the certificate error on Domains before leaving Cloudflare's proxy."
+msgstr "{domain} 的自动证书签发失败。请先在“域名”页面修复证书错误，再离开 Cloudflare 代理。"
+
 msgid "{domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy."
 msgstr "{domain} 在其服务器上的证书不受浏览器信任，离开 Cloudflare 代理后访客直连该服务器会遇到证书错误。请移除自定义证书以让 Dockwell 自动签发，或将其迁移至另一个 Cloudflare 连接并保留代理。"
+
+msgid "{domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Upload it with its intermediate certificates, remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy."
+msgstr "{domain} 在其服务器上的证书不受浏览器信任，离开 Cloudflare 代理后访客直连该服务器会遇到证书错误。请连同中间证书一起上传，或移除自定义证书以让 Dockwell 自动签发，或将其迁移至另一个 Cloudflare 连接并保留代理。"
 
 msgid "{hours} h {mins} min"
 msgstr "{hours} 小时 {mins} 分钟"

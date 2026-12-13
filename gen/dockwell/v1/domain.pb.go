@@ -949,6 +949,8 @@ const (
 	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_LAST_RECORD DnsMoveDetailCode = 38
 	// The route is manual but its release has yet to detach the records.
 	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_RELEASING DnsMoveDetailCode = 39
+	// A move leaving Cloudflare's proxy has no live destination IPv4 record.
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4 DnsMoveDetailCode = 40
 )
 
 // Enum value maps for DnsMoveDetailCode.
@@ -994,6 +996,7 @@ var (
 		37: "DNS_MOVE_DETAIL_CODE_RECORD_CHANGED",
 		38: "DNS_MOVE_DETAIL_CODE_LAST_RECORD",
 		39: "DNS_MOVE_DETAIL_CODE_RELEASING",
+		40: "DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4",
 	}
 	DnsMoveDetailCode_value = map[string]int32{
 		"DNS_MOVE_DETAIL_CODE_UNSPECIFIED":                      0,
@@ -1036,6 +1039,7 @@ var (
 		"DNS_MOVE_DETAIL_CODE_RECORD_CHANGED":                   37,
 		"DNS_MOVE_DETAIL_CODE_LAST_RECORD":                      38,
 		"DNS_MOVE_DETAIL_CODE_RELEASING":                        39,
+		"DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4":                     40,
 	}
 )
 
@@ -1085,6 +1089,9 @@ const (
 	TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_MESH_OFF TrafficAwaitedReason = 5
 	// It can serve the domain, and is added within a minute.
 	TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_READY TrafficAwaitedReason = 6
+	// It can serve the domain, and is added once the DNS move off Cloudflare's
+	// proxy ends so its address isn't exposed without review.
+	TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_DNS_MOVE TrafficAwaitedReason = 7
 )
 
 // Enum value maps for TrafficAwaitedReason.
@@ -1097,6 +1104,7 @@ var (
 		4: "TRAFFIC_AWAITED_REASON_NO_FLEET_ADDRESS",
 		5: "TRAFFIC_AWAITED_REASON_MESH_OFF",
 		6: "TRAFFIC_AWAITED_REASON_READY",
+		7: "TRAFFIC_AWAITED_REASON_DNS_MOVE",
 	}
 	TrafficAwaitedReason_value = map[string]int32{
 		"TRAFFIC_AWAITED_REASON_UNSPECIFIED":      0,
@@ -1106,6 +1114,7 @@ var (
 		"TRAFFIC_AWAITED_REASON_NO_FLEET_ADDRESS": 4,
 		"TRAFFIC_AWAITED_REASON_MESH_OFF":         5,
 		"TRAFFIC_AWAITED_REASON_READY":            6,
+		"TRAFFIC_AWAITED_REASON_DNS_MOVE":         7,
 	}
 )
 
@@ -8324,7 +8333,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x18DNS_MOVE_PHASE_CANCELLED\x10\x06\x12\x1c\n" +
 	"\x18DNS_MOVE_PHASE_FINISHING\x10\a\x12\x1d\n" +
 	"\x19DNS_MOVE_PHASE_CANCELLING\x10\b\x12\x1c\n" +
-	"\x18DNS_MOVE_PHASE_RELEASING\x10\t*\x9e\x0e\n" +
+	"\x18DNS_MOVE_PHASE_RELEASING\x10\t*\xc5\x0e\n" +
 	"\x11DnsMoveDetailCode\x12$\n" +
 	" DNS_MOVE_DETAIL_CODE_UNSPECIFIED\x10\x00\x123\n" +
 	"/DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER\x10\x01\x123\n" +
@@ -8366,7 +8375,8 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"'DNS_MOVE_DETAIL_CODE_DNSSEC_SWITCH_WAIT\x10$\x12'\n" +
 	"#DNS_MOVE_DETAIL_CODE_RECORD_CHANGED\x10%\x12$\n" +
 	" DNS_MOVE_DETAIL_CODE_LAST_RECORD\x10&\x12\"\n" +
-	"\x1eDNS_MOVE_DETAIL_CODE_RELEASING\x10'*\xa3\x02\n" +
+	"\x1eDNS_MOVE_DETAIL_CODE_RELEASING\x10'\x12%\n" +
+	"!DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4\x10(*\xc8\x02\n" +
 	"\x14TrafficAwaitedReason\x12&\n" +
 	"\"TRAFFIC_AWAITED_REASON_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bTRAFFIC_AWAITED_REASON_DOWN\x10\x01\x12(\n" +
@@ -8374,7 +8384,8 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	" TRAFFIC_AWAITED_REASON_OLD_AGENT\x10\x03\x12+\n" +
 	"'TRAFFIC_AWAITED_REASON_NO_FLEET_ADDRESS\x10\x04\x12#\n" +
 	"\x1fTRAFFIC_AWAITED_REASON_MESH_OFF\x10\x05\x12 \n" +
-	"\x1cTRAFFIC_AWAITED_REASON_READY\x10\x06*|\n" +
+	"\x1cTRAFFIC_AWAITED_REASON_READY\x10\x06\x12#\n" +
+	"\x1fTRAFFIC_AWAITED_REASON_DNS_MOVE\x10\a*|\n" +
 	"\x10TrafficBalancing\x12!\n" +
 	"\x1dTRAFFIC_BALANCING_UNSPECIFIED\x10\x00\x12'\n" +
 	"#TRAFFIC_BALANCING_LEAST_CONNECTIONS\x10\x01\x12\x1c\n" +

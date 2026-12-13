@@ -965,6 +965,7 @@ func (p *Publisher) evaluateMoveState(
 	servers []string,
 	fromProvider string,
 	toProvider string,
+	fromWay resourcev1.RouteWay,
 	toWay resourcev1.RouteWay,
 	written []store.CloudflareRecord,
 	serving map[string]*resourcev1.DnsProvider,
@@ -1226,6 +1227,22 @@ func (p *Publisher) evaluateMoveState(
 		}
 	}
 
+	// Leaving Cloudflare's proxy for DNS-only records cannot finish without a
+	// live IPv4 record at the destination (for example while a fleet's only
+	// IPv4 server is down and withdrawn) (ADR 0138, C6).
+	effectiveFromWay := cmp.Or(fromWay, resourcev1.RouteWay(existing.FromWay))
+	if effectiveFromWay == resourcev1.RouteWay_ROUTE_WAY_PROXY && toWay == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS {
+		hasLiveIPv4 := len(wantA) > 0 && slices.ContainsFunc(toRows, func(w store.CloudflareRecord) bool {
+			return w.Type == "A" && w.State == store.CloudflarePublished
+		})
+		if !hasLiveIPv4 {
+			res.phase = store.DNSMoveDelegated
+			res.detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4
+			res.detailProvider = toProvider
+			return res, nil
+		}
+	}
+
 	res.phase = store.DNSMoveVerified
 	res.detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED
 	return res, nil
@@ -1328,6 +1345,8 @@ func formatDetailSentence(domain, toProvider string, eval moveEval) string {
 	switch eval.detailCode {
 	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER:
 		return "waiting for at least one ingress server to serve " + domain
+	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4:
+		return fmt.Sprintf("no serving server has a live public IPv4 record at %s, so IPv4 visitors would get no answer once Cloudflare's proxy is removed", toDisplay)
 	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_MISSING:
 		return fmt.Sprintf("waiting for %s %s record (%s) at %s", domain, eval.detailRecordType, eval.detailAddress, toDisplay)
 	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_HELD:
@@ -1393,6 +1412,7 @@ func (p *Publisher) verifyMoveReady(
 	servers []string,
 	fromProvider string,
 	toProvider string,
+	fromWay resourcev1.RouteWay,
 	toWay resourcev1.RouteWay,
 	written []store.CloudflareRecord,
 	serving map[string]*resourcev1.DnsProvider,
@@ -1407,7 +1427,7 @@ func (p *Publisher) verifyMoveReady(
 	}); err != nil {
 		return err
 	}
-	eval, err := p.evaluateMoveState(ctx, domain, servers, fromProvider, toProvider, toWay, written, serving, existing)
+	eval, err := p.evaluateMoveState(ctx, domain, servers, fromProvider, toProvider, fromWay, toWay, written, serving, existing)
 	if err != nil {
 		return err
 	}
@@ -1588,10 +1608,14 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 	if cleanup != "" {
 		fromProvider = mc.existing.FromProvider
 	}
+	fromWay := pub.GetWay()
+	if cleanup != "" && mc.existing.FromWay != 0 {
+		fromWay = resourcev1.RouteWay(mc.existing.FromWay)
+	}
 	// Resolve each authoritative nameserver host once across delegation,
 	// destination verification, and coverage checks (N7).
 	ctx = dnsproviders.WithNameserverCache(ctx)
-	eval, err := p.evaluateMoveState(ctx, domain, mc.servers, fromProvider, mv.GetProvider(), mv.GetWay(), mc.written, nil, mc.existing)
+	eval, err := p.evaluateMoveState(ctx, domain, mc.servers, fromProvider, mv.GetProvider(), fromWay, mv.GetWay(), mc.written, nil, mc.existing)
 	if err != nil {
 		// Unexpected non-provider error (e.g. server lookup failure): log raw
 		// error and leave stored move row untouched.
@@ -1602,10 +1626,6 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 		return nil, err
 	}
 
-	fromWay := pub.GetWay()
-	if cleanup != "" && mc.existing.FromWay != 0 {
-		fromWay = resourcev1.RouteWay(mc.existing.FromWay)
-	}
 	gaps, gapsKnown := p.moveGaps(ctx, domain, &eval, &mc, fromProvider, mv.GetProvider(), fromWay, mv.GetWay())
 	now := p.now()
 	var saved store.DNSProviderMove

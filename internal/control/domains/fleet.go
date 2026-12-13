@@ -383,8 +383,9 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 
 // awaitedNow is why an awaited server isn't ingress yet, as Returns judges it: down or
 // waiting for its agent, an agent that can't serve fleet routes, its private network off
-// with no replica of its own, or READY, which Returns adds within a minute.
-func (h *Handler) awaitedNow(srv *dockwellv1.Server, mesh map[string]bool, runsReplica bool) dockwellv1.TrafficAwaitedReason {
+// with no replica of its own, DNS_MOVE while a move off Cloudflare's proxy holds it, or
+// READY, which Returns adds within a minute.
+func (h *Handler) awaitedNow(srv *dockwellv1.Server, mesh map[string]bool, runsReplica, leavingProxy bool) dockwellv1.TrafficAwaitedReason {
 	switch srv.GetConnection() {
 	case dockwellv1.Connection_CONNECTION_CONNECTED:
 	case dockwellv1.Connection_CONNECTION_PENDING:
@@ -407,7 +408,11 @@ func (h *Handler) awaitedNow(srv *dockwellv1.Server, mesh map[string]bool, runsR
 	if runsReplica {
 		replicas = []string{srv.GetId()}
 	}
-	return awaitedReason(srv.GetId(), func(string) bool { return true }, mesh, replicas)
+	r := awaitedReason(srv.GetId(), func(string) bool { return true }, mesh, replicas)
+	if r == dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_READY && leavingProxy {
+		return dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_DNS_MOVE
+	}
+	return r
 }
 
 // byHandNames are what the note of records kept by hand names: the domain, "zone"
@@ -726,6 +731,9 @@ func (h *Handler) buildTrafficPath(
 	}
 	// The servers its plan left out and the control plane still waits for, each with why it isn't ingress yet
 	// (#1049's review, M4): what the plan promised, kept in sight until it's kept.
+	leavingProxy := slices.ContainsFunc(plan.routes, func(br boundRoute) bool {
+		return leavingProxyMove(br.spec.GetPublish())
+	})
 	for iBr := range plan.routes {
 		br := &plan.routes[iBr]
 		for _, id := range br.spec.GetFleet().GetAwaiting() {
@@ -735,7 +743,7 @@ func (h *Handler) buildTrafficPath(
 			}
 			runs := slices.ContainsFunc(plan.replicas, func(r replicaAt) bool { return r.service == br.spec.GetService() && r.server == id })
 			path.Awaiting = append(path.Awaiting, &dockwellv1.TrafficAwaited{
-				ServerId: id, ServerName: srv.GetName(), Reason: h.awaitedNow(srv, mesh, runs),
+				ServerId: id, ServerName: srv.GetName(), Reason: h.awaitedNow(srv, mesh, runs, leavingProxy),
 			})
 		}
 	}

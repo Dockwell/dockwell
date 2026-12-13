@@ -293,7 +293,7 @@ func (p *Publisher) createRecordWithID(ctx context.Context, changeID string, rou
 	atNow := map[string]bool{}
 	for _, x := range there {
 		atNow[x.ID] = true
-		if x.Type == want.Type && x.Content == want.Content && x.Proxied == want.Proxied && x.Comment == want.Comment {
+		if x.Type == want.Type && sameCanonicalValue(want.Type, x.Content, want.Content) && x.Proxied == want.Proxied && x.Comment == want.Comment {
 			got = x
 		}
 	}

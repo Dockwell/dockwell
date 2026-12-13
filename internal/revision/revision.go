@@ -174,6 +174,17 @@ type MoveDestinationConflictError struct {
 func (e *MoveDestinationConflictError) Error() string { return e.Message }
 func (e *MoveDestinationConflictError) Unwrap() error { return ErrMoveDestinationConflict }
 
+// UnreadyCertificateError is returned when a move off Cloudflare's proxy to
+// DNS-only records starts before the domain's automatic certificate is issued
+// (for example right after switching away from a custom certificate) (ADR 0138, C5).
+type UnreadyCertificateError struct {
+	Domain  string
+	Failed  bool
+	Message string
+}
+
+func (e *UnreadyCertificateError) Error() string { return e.Message }
+
 // Surfaces a change can come from, as the store and the audit log record
 // them.
 const (

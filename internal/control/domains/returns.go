@@ -202,6 +202,13 @@ func (r *Returns) Once(ctx context.Context) error {
 	return nil
 }
 
+// leavingProxyMove reports whether pub has an active DNS provider move off
+// Cloudflare's proxy to DNS-only records.
+func leavingProxyMove(pub *resourcev1.RoutePublish) bool {
+	return pub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_PROXY &&
+		pub.GetMove().GetWay() == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS
+}
+
 // returning decides what Once changes: each route gets each awaited server that's
 // ready, and that reaches the route's replicas, by the private network or by
 // running one itself, as PlanFleetDomain asks of a server it makes ingress.
@@ -216,8 +223,7 @@ func returning(routes []awaited, ready func(string) bool, mesh map[string]bool, 
 		// While a fleet move is leaving Cloudflare's proxy for DNS-only records,
 		// do not silently add returning servers and expose their addresses
 		// without passkey review (ADR 0138, B12).
-		leavingProxy := a.spec.GetPublish().GetWay() == resourcev1.RouteWay_ROUTE_WAY_PROXY &&
-			a.spec.GetPublish().GetMove().GetWay() == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS
+		leavingProxy := leavingProxyMove(a.spec.GetPublish())
 		var back, still, gone []string
 		for _, id := range a.spec.GetFleet().GetAwaiting() {
 			_, inFleet := fleet[id]

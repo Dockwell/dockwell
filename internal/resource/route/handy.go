@@ -3,6 +3,7 @@
 package route
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -129,14 +130,27 @@ func CheckCustomCertChain(domain, certPEM, keyPEM string, now time.Time) (leaf *
 // certificate). Invalid PEM returns "" so callers leave syntax checks to
 // CheckCustomCertChain / CheckCustomCertOnly.
 func CustomCertTrustWarning(domain, certPEM string, now time.Time) string {
+	warning, _ := CustomCertTrustCheck(domain, certPEM, now)
+	return warning
+}
+
+// CustomCertTrustCheck checks whether certPEM verifies against the system
+// roots for domain at now, also reporting when the chain stops before a
+// self-signed root and may simply be missing an intermediate certificate (C3).
+func CustomCertTrustCheck(domain, certPEM string, now time.Time) (warning string, missingIntermediate bool) {
 	chain, err := parseCertChainPEM(strings.TrimSpace(certPEM))
 	if err != nil {
-		return ""
+		return "", false
 	}
-	return verifyCertTrust(chain, domain, now)
+	return verifyCertTrustDetail(chain, domain, now)
 }
 
 func verifyCertTrust(chain []*x509.Certificate, domain string, now time.Time) string {
+	warning, _ := verifyCertTrustDetail(chain, domain, now)
+	return warning
+}
+
+func verifyCertTrustDetail(chain []*x509.Certificate, domain string, now time.Time) (warning string, missingIntermediate bool) {
 	intermediates := x509.NewCertPool()
 	for _, c := range chain[1:] {
 		intermediates.AddCert(c)
@@ -148,9 +162,14 @@ func verifyCertTrust(chain []*x509.Certificate, domain string, now time.Time) st
 		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
 	if _, verr := chain[0].Verify(opts); verr != nil {
-		return fmt.Sprintf("Browsers won't trust this certificate: %s.", verr.Error())
+		var uae x509.UnknownAuthorityError
+		last := chain[len(chain)-1]
+		if errors.As(verr, &uae) && !bytes.Equal(last.RawIssuer, last.RawSubject) {
+			missingIntermediate = true
+		}
+		return fmt.Sprintf("Browsers won't trust this certificate: %s.", verr.Error()), missingIntermediate
 	}
-	return ""
+	return "", false
 }
 
 // CheckCustomCertOnly verifies a PEM certificate chain without its key (for edits that

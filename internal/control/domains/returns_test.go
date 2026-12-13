@@ -165,19 +165,25 @@ func TestAnAwaitedServerSaysWhyItWaits(t *testing.T) {
 		return &dockwellv1.Server{Id: "srv_3", Name: "web-3", Connection: c}
 	}
 	for _, c := range []struct {
-		srv  *dockwellv1.Server
-		mesh map[string]bool
-		runs bool
-		want dockwellv1.TrafficAwaitedReason
+		srv          *dockwellv1.Server
+		mesh         map[string]bool
+		runs         bool
+		leavingProxy bool
+		want         dockwellv1.TrafficAwaitedReason
 	}{
-		{srv(dockwellv1.Connection_CONNECTION_UNREACHABLE), nil, false, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_DOWN},
-		{srv(dockwellv1.Connection_CONNECTION_PENDING), nil, false, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_WAITING_AGENT},
-		{srv(dockwellv1.Connection_CONNECTION_CONNECTED), nil, false, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_MESH_OFF},
-		{srv(dockwellv1.Connection_CONNECTION_CONNECTED), nil, true, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_READY},
-		{srv(dockwellv1.Connection_CONNECTION_CONNECTED), map[string]bool{"srv_3": true}, false, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_READY},
+		{srv(dockwellv1.Connection_CONNECTION_UNREACHABLE), nil, false, false, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_DOWN},
+		{srv(dockwellv1.Connection_CONNECTION_PENDING), nil, false, false, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_WAITING_AGENT},
+		{srv(dockwellv1.Connection_CONNECTION_CONNECTED), nil, false, false, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_MESH_OFF},
+		{srv(dockwellv1.Connection_CONNECTION_CONNECTED), nil, true, false, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_READY},
+		{srv(dockwellv1.Connection_CONNECTION_CONNECTED), map[string]bool{"srv_3": true}, false, false, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_READY},
+		// C4: while a fleet move leaves Cloudflare's proxy, a ready server waits for the move to end.
+		{srv(dockwellv1.Connection_CONNECTION_CONNECTED), nil, true, true, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_DNS_MOVE},
+		{srv(dockwellv1.Connection_CONNECTION_CONNECTED), map[string]bool{"srv_3": true}, false, true, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_DNS_MOVE},
+		{srv(dockwellv1.Connection_CONNECTION_UNREACHABLE), nil, true, true, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_DOWN},
+		{srv(dockwellv1.Connection_CONNECTION_CONNECTED), nil, false, true, dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_MESH_OFF},
 	} {
-		if got := h.awaitedNow(c.srv, c.mesh, c.runs); got != c.want {
-			t.Errorf("%v mesh %v runs %v: %v, want %v", c.srv.GetConnection(), c.mesh, c.runs, got, c.want)
+		if got := h.awaitedNow(c.srv, c.mesh, c.runs, c.leavingProxy); got != c.want {
+			t.Errorf("%v mesh %v runs %v leavingProxy %v: %v, want %v", c.srv.GetConnection(), c.mesh, c.runs, c.leavingProxy, got, c.want)
 		}
 	}
 }

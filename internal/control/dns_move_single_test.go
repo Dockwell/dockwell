@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,11 +26,21 @@ import (
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders/cftest"
+	"github.com/dockwell/dockwell/internal/control/fleet"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
+
+// reportCert records server's latest certificate state for domain on the stand's
+// fake agent hub so C5 certificate readiness checks see realistic agent reports.
+func (ms *dnsMoveStand) reportCert(server, domain string, state dockwellv1.CertificateState, custom bool) {
+	ms.f.config.Agents.Report(server, []*dockwellv1.DomainStatus{{
+		Domain:      domain,
+		Certificate: &dockwellv1.Certificate{State: state, Custom: custom},
+	}}, nil)
+}
 
 // publishOnOne publishes domain from the stand's first server alone, through
 // Cloudflare, the way way says.
@@ -45,6 +56,9 @@ func (ms *dnsMoveStand) publishOnOne(t *testing.T, name, domain string, way reso
 	}
 	if got := ms.applyChange(t, propose(t, ms.person, "Publish "+domain, edit)); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 		t.Fatalf("publish %s: %s (%s)", domain, got.GetState(), got.GetError())
+	}
+	if way == resourcev1.RouteWay_ROUTE_WAY_PROXY {
+		ms.reportCert(ms.server, domain, dockwellv1.CertificateState_CERTIFICATE_STATE_ISSUED, false)
 	}
 }
 
@@ -329,6 +343,7 @@ func TestAProxiedMoveRefusesIPv6OnlyAndUntrustedCustomCert(t *testing.T) {
 		if got := ms.applyChange(t, propose(t, ms.person, "Publish "+domain, edit)); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 			t.Fatalf("publish custom cert: %s (%s)", got.GetState(), got.GetError())
 		}
+		ms.reportCert(ms.server, domain, dockwellv1.CertificateState_CERTIFICATE_STATE_ISSUED, true)
 
 		_, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
 			Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner",
@@ -340,7 +355,8 @@ func TestAProxiedMoveRefusesIPv6OnlyAndUntrustedCustomCert(t *testing.T) {
 			t.Fatalf("Start with untrusted custom cert = %v, want dns_move_untrusted_cert refusal", err)
 		}
 
-		// Clearing the custom certificate as a reviewed step lets Start succeed.
+		// Clearing the custom certificate as a reviewed step leaves Start
+		// waiting until the server reports an issued automatic certificate (C5).
 		cleared, err := ms.dom.SetCustomCertificate(ms.admin, connect.NewRequest(&dockwellv1.SetCustomCertificateRequest{
 			Domain: domain, Clear: true,
 		}))
@@ -350,11 +366,40 @@ func TestAProxiedMoveRefusesIPv6OnlyAndUntrustedCustomCert(t *testing.T) {
 		if got := ms.applyChange(t, cleared.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 			t.Fatalf("apply clear custom cert: %s (%s)", got.GetState(), got.GetError())
 		}
+		// Still reporting the old custom cert: Start waits.
+		_, err = ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner",
+		}))
+		if !errors.As(err, &cerr) || cerr.Meta().Get(authapi.ReasonKey) != "dns_move_cert_not_ready" ||
+			!strings.Contains(err.Error(), "isn't issued yet") {
+			t.Fatalf("Start right after clear (custom still reported) = %v, want dns_move_cert_not_ready", err)
+		}
+		// Automatic certificate pending: Start still waits.
+		ms.reportCert(ms.server, domain, dockwellv1.CertificateState_CERTIFICATE_STATE_PENDING, false)
+		_, err = ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner",
+		}))
+		if !errors.As(err, &cerr) || cerr.Meta().Get(authapi.ReasonKey) != "dns_move_cert_not_ready" ||
+			cerr.Meta().Get("Dockwell-Cert-Failed") != "" {
+			t.Fatalf("Start while automatic cert pending = %v, want dns_move_cert_not_ready (pending)", err)
+		}
+		// Automatic certificate failed: Start refuses with failed metadata.
+		ms.reportCert(ms.server, domain, dockwellv1.CertificateState_CERTIFICATE_STATE_FAILED, false)
+		_, err = ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner",
+		}))
+		if !errors.As(err, &cerr) || cerr.Meta().Get(authapi.ReasonKey) != "dns_move_cert_not_ready" ||
+			cerr.Meta().Get("Dockwell-Cert-Failed") != "true" ||
+			!strings.Contains(err.Error(), "failed to issue") {
+			t.Fatalf("Start while automatic cert failed = %v, want dns_move_cert_not_ready (failed)", err)
+		}
+		// Once the automatic certificate is issued, Start succeeds.
+		ms.reportCert(ms.server, domain, dockwellv1.CertificateState_CERTIFICATE_STATE_ISSUED, false)
 		start, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
 			Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner",
 		}))
 		if err != nil {
-			t.Fatalf("Start after clearing custom cert: %v", err)
+			t.Fatalf("Start after automatic cert issued: %v", err)
 		}
 		if got := ms.applyChange(t, start.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 			t.Fatalf("apply Start after clearing custom cert: %s (%s)", got.GetState(), got.GetError())
@@ -856,4 +901,264 @@ func TestTunnelDirectProviderChangeRefusesWithoutTrafficPathPointer(t *testing.T
 		!strings.Contains(err.Error(), "Publish it through Cloudflare's proxy or the server's own HTTPS first") {
 		t.Fatalf("direct tunnel provider change = %v, want tunnel_way refusal", err)
 	}
+}
+
+// C1: moving a single-server domain to another server while a DNS provider move
+// is in progress replaces the record in place at both providers for both
+// OWN_HTTPS and PROXY sources without hitting the fleet last-record guard.
+func TestASingleServerDomainMovesServerMidMove(t *testing.T) {
+	for _, way := range []resourcev1.RouteWay{resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS, resourcev1.RouteWay_ROUTE_WAY_PROXY} {
+		t.Run(way.String(), func(t *testing.T) {
+			t.Parallel()
+			ms := newDNSMoveStand(t)
+			first, second := ms.addrs[ms.server].String(), ms.addrs[ms.second].String()
+			const domain, name = "midmove.example.com", "midmove"
+			edit := &dockwellv1.Edit{
+				Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: name},
+				Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+					Domain: domain, HostPort: 8080,
+					Publish: &resourcev1.RoutePublish{Provider: "cloudflare", Way: way},
+				}}},
+				Servers: []string{ms.server},
+			}
+			if got := ms.applyChange(t, propose(t, ms.person, "Publish "+domain, edit)); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+				t.Fatalf("publish: %s (%s)", got.GetState(), got.GetError())
+			}
+			if way == resourcev1.RouteWay_ROUTE_WAY_PROXY {
+				ms.reportCert(ms.server, domain, dockwellv1.CertificateState_CERTIFICATE_STATE_ISSUED, false)
+			}
+			ms.moveAction(t, domain, dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, "hetzner")
+
+			// Swap the route from the first server to the second server while
+			// keeping the move active. Both providers must replace in place.
+			swap := &dockwellv1.Edit{
+				Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: name},
+				Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+					Domain: domain, HostPort: 8080,
+					Publish: &resourcev1.RoutePublish{
+						Provider: "cloudflare",
+						Way:      way,
+						Move:     &resourcev1.RouteDnsMove{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+					},
+				}}},
+				Servers: []string{ms.second},
+			}
+			planResp, err := ms.dom.Changes.ProposeChange(ms.admin, connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+				Summary: "Move " + domain + " to second server mid-move",
+				Edits:   []*dockwellv1.Edit{swap},
+			}))
+			if err != nil {
+				t.Fatalf("propose mid-move server swap (%s): %v", way, err)
+			}
+			plan := planResp.Msg.GetChange()
+			var cfReplace, hzReplace, unproxyAccess bool
+			for _, sp := range plan.GetPlan().GetServers() {
+				for _, st := range sp.GetSteps() {
+					ps := st.GetProvider()
+					if ps.GetAction() == dockwellv1.ProviderAction_PROVIDER_ACTION_REPLACE_RECORD {
+						if ps.GetProvider() == "cloudflare" {
+							cfReplace = true
+						}
+						if ps.GetProvider() == "hetzner" {
+							hzReplace = true
+						}
+					}
+					for _, a := range st.GetHostAccess() {
+						if a.GetKind() == dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_UNPROXY {
+							unproxyAccess = true
+						}
+					}
+				}
+			}
+			if !cfReplace || !hzReplace {
+				t.Fatalf("expected in-place replace at both Cloudflare (%v) and Hetzner (%v); servers=%+v", cfReplace, hzReplace, plan.GetPlan().GetServers())
+			}
+			if (way == resourcev1.RouteWay_ROUTE_WAY_PROXY) != unproxyAccess {
+				t.Fatalf("unproxyAccess=%v for %s", unproxyAccess, way)
+			}
+			if got := ms.applyChange(t, plan); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+				t.Fatalf("apply mid-move server swap: %s (%s)", got.GetState(), got.GetError())
+			}
+			cfRecs := ms.cf.Records("example.com")
+			if !slices.ContainsFunc(cfRecs, func(r cftest.Record) bool { return r.Name == domain && r.Content == second }) ||
+				slices.ContainsFunc(cfRecs, func(r cftest.Record) bool { return r.Name == domain && r.Content == first }) {
+				t.Fatalf("Cloudflare records after swap = %+v, want only %s", cfRecs, second)
+			}
+			hzRecs := ms.hzARecords(domain)
+			if len(hzRecs) != 1 || hzRecs[0].Value != second {
+				t.Fatalf("Hetzner records after swap = %+v, want only %s", hzRecs, second)
+			}
+		})
+	}
+}
+
+// C2: a pre-existing destination record carrying this route's own comment but
+// no receipt (for example after Cancel and release new records) must still plan
+// a step on Start so leaving Cloudflare's proxy keeps its passkey and review
+// line, writes a receipt, and lets a later Cancel delete the record.
+func TestASingleServerStartWithCommentedRecordWithoutReceipt(t *testing.T) {
+	t.Parallel()
+	ms := newDNSMoveStand(t)
+	first := ms.addrs[ms.server].String()
+	const domain, name = "commented.example.com", "commented"
+	ms.publishOnOne(t, name, domain, resourcev1.RouteWay_ROUTE_WAY_PROXY)
+	ms.answersAt(cftest.DefaultNameservers, domain, first)
+	ms.del.SetZoneTTL("example.com", 60)
+	ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+		State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+	})
+
+	var routeID string
+	if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+		res, err := tx.GetResource(t.Context(), string(route.Kind), ms.env, name)
+		routeID = res.ID
+		return err
+	}); err != nil {
+		t.Fatalf("lookup route: %v", err)
+	}
+	ms.hz.AddRecord("example.com", "commented", "A", first, ms.f.server.publisher.Comment(routeID), 300)
+
+	startResp, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+		Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner",
+	}))
+	if err != nil {
+		t.Fatalf("Start with commented record without receipt: %v", err)
+	}
+	ch := startResp.Msg.GetChange()
+	var hzSteps int
+	var hasUnproxyAccess bool
+	for _, sp := range ch.GetPlan().GetServers() {
+		for _, st := range sp.GetSteps() {
+			if st.GetProvider().GetProvider() == "hetzner" {
+				hzSteps++
+			}
+			for _, a := range st.GetHostAccess() {
+				if a.GetKind() == dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_UNPROXY {
+					hasUnproxyAccess = true
+				}
+			}
+		}
+	}
+	hasUnproxyNote := slices.ContainsFunc(ch.GetPlan().GetNotes(), func(n *dockwellv1.PlanNote) bool {
+		return n.GetReason() == "dns_move_unproxy"
+	})
+	if hzSteps == 0 || !hasUnproxyAccess || !hasUnproxyNote || !ch.GetPlan().GetHostAccess() {
+		t.Fatalf("Start plan missing step/passkey/note: hzSteps=%d unproxy=%v note=%v hostAccess=%v", hzSteps, hasUnproxyAccess, hasUnproxyNote, ch.GetPlan().GetHostAccess())
+	}
+	if got := ms.applyChange(t, ch); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("apply Start: %s (%s)", got.GetState(), got.GetError())
+	}
+	var hzReceipts int
+	if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+		rows, err := tx.CloudflareRecordsOf(t.Context(), routeID)
+		for _, w := range rows {
+			if w.Provider == "hetzner" {
+				hzReceipts++
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatalf("read receipts: %v", err)
+	}
+	if hzReceipts != 1 {
+		t.Fatalf("Hetzner receipts after Start = %d, want 1", hzReceipts)
+	}
+	ms.moveAction(t, domain, dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_CANCEL, "")
+	if recs := ms.hzARecords(domain); len(recs) != 0 {
+		t.Fatalf("Hetzner records after Cancel = %+v, want none", recs)
+	}
+}
+
+// C6: a fleet move leaving Cloudflare's proxy cannot finish while its only IPv4
+// server is down and withdrawn, even when an IPv6-only server stays healthy.
+func TestAFleetMoveLeavingProxyCannotFinishWhileOnlyIPv4ServerIsDown(t *testing.T) {
+	t.Parallel()
+	ms := newDNSMoveStand(t)
+	first := ms.addrs[ms.server].String()
+	v6 := netip.MustParseAddr("2001:db8::20")
+	ms.setupMu.Lock()
+	ms.addrs[ms.second] = v6
+	ms.setupMu.Unlock()
+	if _, err := ms.f.config.Fleet.SetPublicAddress(t.Context(), ms.second, v6.String(), false, fleet.Setting{}); err != nil {
+		t.Fatalf("SetPublicAddress(v6): %v", err)
+	}
+	const domain, name = "fleet-v4-down.example.com", "fleet-v4-down"
+	edit := &dockwellv1.Edit{
+		Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: name},
+		Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+			Domain: domain, Service: "web", Port: 8080,
+			Fleet:   &resourcev1.RouteFleet{},
+			Publish: &resourcev1.RoutePublish{Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_PROXY},
+		}}},
+		Servers: []string{ms.server, ms.second},
+	}
+	if got := ms.applyChange(t, propose(t, ms.person, "Publish fleet "+domain, edit)); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("publish fleet: %s (%s)", got.GetState(), got.GetError())
+	}
+	var heldIDs []string
+	if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+		rows, err := tx.CloudflareRecordsAll(t.Context())
+		for _, w := range rows {
+			if w.Name == domain && w.State == store.CloudflareWithdrawn {
+				heldIDs = append(heldIDs, w.ID)
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range heldIDs {
+		if err := ms.f.server.publisher.PutBack(t.Context(), id); err != nil {
+			t.Fatalf("PutBack %s: %v", id, err)
+		}
+	}
+	ms.reportCert(ms.server, domain, dockwellv1.CertificateState_CERTIFICATE_STATE_ISSUED, false)
+	ms.reportCert(ms.second, domain, dockwellv1.CertificateState_CERTIFICATE_STATE_ISSUED, false)
+	ms.answersAt(cftest.DefaultNameservers, domain, first)
+	ms.moveAction(t, domain, dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, "hetzner")
+
+	// Move delegation to Hetzner and pass the quiet wait + proxied TTL.
+	ms.del.SetZoneTTL("example.com", 60)
+	ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+		State: dnsproviders.DelegationAgreed, Nameservers: dnsproviders.HetznerDefaultNameservers, ParentTTL: 60,
+	})
+	ms.answersAt(dnsproviders.HetznerDefaultNameservers, domain, first)
+	for _, ns := range dnsproviders.HetznerDefaultNameservers {
+		ms.del.SetAuthoritative(ns, domain, "AAAA", dnsproviders.AuthoritativeAnswer{Authoritative: true, Addresses: []string{v6.String()}})
+	}
+	if row := ms.observeMove(t, domain, "destination"); row.Phase != store.DNSMoveVerified {
+		t.Fatalf("after switch = %+v, want verified", row)
+	}
+	ms.probedThrough(t, domain, 7*time.Minute)
+
+	// Mark the only IPv4 server unhealthy in fleet standing while the IPv6-only
+	// server remains healthy. Even if the last-record guard kept the A record,
+	// no serving server has live IPv4, so Finish must refuse with NO_LIVE_IPV4.
+	var ipv4Up atomic.Bool
+	ms.f.server.publisher.Serving = func(server, _ string, _ int) (bool, bool) {
+		if server == ms.server {
+			return ipv4Up.Load(), true
+		}
+		return true, true
+	}
+
+	// Finish and Finish-and-release must both refuse with NO_LIVE_IPV4.
+	for _, release := range []bool{false, true} {
+		_, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH, ReleaseWithoutDelete: release,
+		}))
+		var cerr *connect.Error
+		if !errors.As(err, &cerr) || !strings.Contains(err.Error(), "no serving server has a live public IPv4 record") {
+			t.Fatalf("Finish(release=%v) while only IPv4 server down = %v, want NO_LIVE_IPV4 refusal", release, err)
+		}
+		var prob revision.DNSMoveProblem
+		if raw := cerr.Meta().Get("Dockwell-Dns-Move"); json.Unmarshal([]byte(raw), &prob) != nil ||
+			prob.Code != dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4 {
+			t.Fatalf("Finish(release=%v) problem = %q, want NO_LIVE_IPV4", release, raw)
+		}
+	}
+
+	// Once the IPv4 server is serving again, Finish succeeds.
+	ipv4Up.Store(true)
+	ms.moveAction(t, domain, dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH, "")
 }

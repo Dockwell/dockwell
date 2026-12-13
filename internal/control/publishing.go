@@ -46,6 +46,12 @@ func publisher(cfg *Config) *publish.Publisher {
 			return records.FamilyStanding(server, domain, f)
 		}
 	}
+	if cfg.Agents != nil {
+		p.DomainCertificate = func(server, domain string) (*dockwellv1.Certificate, bool) {
+			status, connected := cfg.Agents.Domain(server, domain)
+			return status.GetCertificate(), connected
+		}
+	}
 	if cfg.Identity != nil {
 		p.Install = cfg.Identity.InstallID()
 	}

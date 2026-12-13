@@ -489,7 +489,7 @@ export const flow: Flow = {
               `Start moving ${ONE_DOMAIN} DNS from Cloudflare to Hetzner`,
               false,
               "dns_move_unproxy",
-              `${ONE_DOMAIN} leaves Cloudflare's proxy at Hetzner. Its DNS-only records there show visitors the servers' addresses, and the proxy's protection no longer sits in front of them`,
+              `${ONE_DOMAIN} leaves Cloudflare's proxy for DNS-only records at Hetzner. Anyone can look up the server's address at Hetzner from now on, and the proxy no longer protects it. Undo cancels the move while public DNS still points at Cloudflare, but the address stays known`,
               [ONE_DOMAIN, "Hetzner"],
             ),
           )(route);
