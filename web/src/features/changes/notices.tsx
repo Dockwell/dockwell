@@ -355,6 +355,11 @@ function useReaches(plan: Plan | undefined): { root: Notice[]; rest: Notice[] } 
           title: t`Dockwell takes back ${detail} for ${path} at ${provider}`,
           detail: t`It was yours to manage after DNS management was released. Dockwell manages it again and may delete it later.`,
         };
+      case HostAccessKind.DNS_UNPROXY:
+        return {
+          title: t`Shows visitors ${detail} for ${path} at ${provider}`,
+          detail: t`Cloudflare's proxy no longer covers the server there. Undo cancels the move, and the proxy stays in front.`,
+        };
       case HostAccessKind.DNS_KEPT_COPY:
         return {
           title: t`${detail} for ${path} isn't put back at ${provider}`,
@@ -2489,6 +2494,14 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
                   detail: t`If it's a secret, set it in environment for the app to read instead.`,
                   more: t`Anyone who can read this app can see it, as it can't be hidden there.`,
                 }),
+        };
+      }
+      case "dns_move_unproxy": {
+        const [domain = "", toProvider = ""] = note.names;
+        return {
+          key,
+          title: domain && toProvider ? t`${domain} leaves Cloudflare's proxy at ${toProvider}` : `${note.message}.`,
+          detail: t`Its DNS-only records there show visitors the servers' addresses, and the proxy's protection no longer sits in front of them.`,
         };
       }
       case "dns_move_dnssec": {

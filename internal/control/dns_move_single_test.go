@@ -74,7 +74,32 @@ func TestASingleServerDomainMovesItsDNSProvider(t *testing.T) {
 					State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
 				})
 
-				ms.moveAction(t, domain, dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, "hetzner")
+				start, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+					Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner",
+				}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Decision 1: leaving the proxy is its own review line and passkey.
+				proxied := way == resourcev1.RouteWay_ROUTE_WAY_PROXY
+				var unproxy []*dockwellv1.HostAccess
+				for _, sp := range start.Msg.GetChange().GetPlan().GetServers() {
+					for _, st := range sp.GetSteps() {
+						for _, a := range st.GetHostAccess() {
+							if a.GetKind() == dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_UNPROXY {
+								unproxy = append(unproxy, a)
+							}
+						}
+					}
+				}
+				noted := slices.ContainsFunc(start.Msg.GetChange().GetPlan().GetNotes(), func(n *dockwellv1.PlanNote) bool { return n.GetReason() == "dns_move_unproxy" })
+				if proxied != noted || proxied != (len(unproxy) == 1) ||
+					proxied && (unproxy[0].GetDetail() != "A "+first || unproxy[0].GetAddress() != "hetzner" || unproxy[0].GetType() != "hetzner") {
+					t.Fatalf("leaving the proxy: note %v, passkeys %v", noted, unproxy)
+				}
+				if got := ms.applyChange(t, start.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+					t.Fatalf("Start: %s (%s)", got.GetState(), got.GetError())
+				}
 				row := ms.evaluate(t, domain)
 				if row.Phase != store.DNSMoveDualPublished || row.ToProvider != "hetzner" {
 					t.Fatalf("after Start = %+v", row)

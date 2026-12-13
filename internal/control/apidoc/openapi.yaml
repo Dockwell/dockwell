@@ -29389,6 +29389,7 @@ components:
                         - HOST_ACCESS_KIND_DNS_DROP_DELETE
                         - HOST_ACCESS_KIND_DNS_REMOVAL_DELETE
                         - HOST_ACCESS_KIND_DNS_TAKE_BACK
+                        - HOST_ACCESS_KIND_DNS_UNPROXY
                     type: string
                     description: What it is.
                     format: enum

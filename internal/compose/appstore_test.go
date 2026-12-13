@@ -352,7 +352,7 @@ func accessClass(a resource.Access) string {
 	case resource.AccessCloudflareTakeover:
 		return "something taken over at Cloudflare"
 	case resource.AccessDNSHandOver, resource.AccessDNSMoveDelete, resource.AccessDNSKeptCopy, resource.AccessDNSSECOff, resource.AccessCertificateProof,
-		resource.AccessDNSCancelDelete, resource.AccessDNSDropDelete, resource.AccessDNSRemovalDelete, resource.AccessDNSTakeBack:
+		resource.AccessDNSCancelDelete, resource.AccessDNSDropDelete, resource.AccessDNSRemovalDelete, resource.AccessDNSTakeBack, resource.AccessDNSUnproxy:
 		return "a DNS provider move's step"
 	case resource.AccessZoneMode:
 		return "a zone set to Full (strict)"

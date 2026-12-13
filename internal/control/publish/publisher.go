@@ -287,6 +287,26 @@ func desired(name, tunnel string, way resourcev1.RouteWay, facts Facts, comment 
 	return nil, nil
 }
 
+// unproxied has each DNS-only address record a move writes for a domain
+// published through Cloudflare's proxy ask its own passkey: it shows visitors
+// the server's address, and the proxy no longer covers it there (ADR 0138,
+// section 8, part b).
+func unproxied(steps []resource.Step, domain string) {
+	for i := range steps {
+		ps := steps[i].Decision.Provider
+		if ps == nil || ps.Record == nil || ps.Record.Proxied || ps.Record.Type != "A" && ps.Record.Type != "AAAA" {
+			continue
+		}
+		switch ps.Action {
+		case resource.ProviderCreateRecord, resource.ProviderReplaceRecord, resource.ProviderTakeOnRecord:
+			steps[i].Decision.HostAccess = append(steps[i].Decision.HostAccess, resource.Access{
+				Kind: resource.AccessDNSUnproxy, Path: domain, Detail: ps.Record.Type + " " + ps.Record.Content, Address: ps.Provider, Type: ps.ProviderKind,
+			})
+		default:
+		}
+	}
+}
+
 // addressLike are the types a CNAME can't sit beside, nor each other beside one.
 func addressLike(t string) bool { return t == "A" || t == "AAAA" || t == "CNAME" }
 
@@ -539,6 +559,9 @@ func (p *Publisher) planRoute(ctx context.Context, changeID string, r revision.P
 				return nil, err
 			}
 			dstTarget = dt
+			if afterPub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_PROXY && mv.GetWay() == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS {
+				unproxied(dstSteps, strings.ToLower(r.After.GetDomain()))
+			}
 			steps = append(steps, dstSteps...)
 			for id := range dstKept {
 				keep[id] = true

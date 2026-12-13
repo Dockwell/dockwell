@@ -2379,6 +2379,11 @@ enum HostAccessKind {
   // Dockwell takes back a record, in detail, that it handed to you when DNS
   // management was released, as the domain publishes through the provider again.
   HOST_ACCESS_KIND_DNS_TAKE_BACK = 668;
+  // A domain published through Cloudflare's proxy moves to a DNS-only record,
+  // in detail, at another provider: it shows visitors the server's address, and
+  // the proxy no longer covers the server there. Undo cancels the move, and the
+  // proxy stays in front (ADR 0138, section 8, part b).
+  HOST_ACCESS_KIND_DNS_UNPROXY = 669;
 }
 
 // ServerPlan is the part of a plan on one server.
