@@ -3,6 +3,7 @@
 package databases
 
 import (
+	"encoding/json"
 	"errors"
 	"net"
 	"os"
@@ -32,6 +33,7 @@ var chaosCases = []chaosCase{
 	{"agent-renewing", (*chaosStand).crashRenewing},
 	{"agent-fencing", (*chaosStand).crashFencing},
 	{"agent-promoting", (*chaosStand).crashPromoting},
+	{"control-outage", (*chaosStand).restartAfterPrimaryCut},
 	{"control-countdown", (*chaosStand).restartCountdown},
 	{"control-revision", (*chaosStand).restartRevision},
 	{"control-committed", (*chaosStand).restartCommitted},
@@ -62,7 +64,10 @@ func TestDatabaseFailoverChaos(t *testing.T) {
 		var selected []chaosCase
 		scenarios := chaosCases
 		if engine.postgres() {
-			scenarios = append(slices.Clone(scenarios), chaosCase{postgresAsyncCoverage, (*chaosStand).postgresAsyncCoverage})
+			scenarios = append(slices.Clone(scenarios),
+				chaosCase{postgresAsyncCoverage, (*chaosStand).postgresAsyncCoverage},
+				chaosCase{"control-other-boot", (*chaosStand).restartWithOtherBootEvidence},
+			)
 		}
 		for _, scenario := range scenarios {
 			name := engine.name + "/" + scenario.name
@@ -70,7 +75,7 @@ func TestDatabaseFailoverChaos(t *testing.T) {
 				continue
 			}
 			if only == "" && profile == "pr" && !slices.Contains([]string{
-				"postgres/partitions", "postgres/control-revision", "postgres/rebuild", "mysql/over-lag", "valkey/agent-promoting",
+				"postgres/partitions", "postgres/control-outage", "postgres/control-countdown", "postgres/control-revision", "postgres/rebuild", "mysql/over-lag", "valkey/agent-promoting",
 			}, name) {
 				continue
 			}
@@ -88,7 +93,10 @@ func TestDatabaseFailoverChaos(t *testing.T) {
 					if scenario.name == postgresAsyncCoverage {
 						lagSeconds = 60
 					}
-					synchronous := engine.postgres() && scenario.name != "over-lag" && scenario.name != postgresAsyncCoverage
+					if scenario.name == "control-outage" {
+						lagSeconds = defaultFailoverMaxLagSeconds
+					}
+					synchronous := engine.postgres() && scenario.name != "over-lag" && scenario.name != postgresAsyncCoverage && scenario.name != "control-outage"
 					s := newChaosStand(t, engine, engineIndex, synchronous, lagSeconds)
 					scenario.run(s)
 				})
@@ -273,7 +281,7 @@ func (s *chaosStand) crashRenewing() {
 		s.t.Fatalf("primary TCP endpoint must be reachable before the kill: %v", err)
 	}
 	killedAt := time.Now()
-	s.kill(chaosPrimary)
+	s.killAtGate(chaosPrimary, "renew")
 	// Prove the host-facing nftables backstop with connection attempts. A
 	// database query can time out for reasons unrelated to the lease.
 	connectedLate, consecutiveTimeouts := false, 0
@@ -311,7 +319,7 @@ func (s *chaosStand) crashFencing() {
 	s.armGate(chaosPrimary, "fence")
 	s.isolatePrimary()
 	s.awaitGate(chaosPrimary, "fence", 34*time.Second)
-	s.kill(chaosPrimary)
+	s.killAtGate(chaosPrimary, "fence")
 	s.expectPromotion()
 	s.links(true, true, true)
 	s.restart(chaosPrimary)
@@ -323,39 +331,120 @@ func (s *chaosStand) crashPromoting() {
 	s.armGate(chaosReplica, "promote-reply")
 	s.isolatePrimary()
 	s.awaitGate(chaosReplica, "promote-reply", 110*time.Second)
-	s.kill(chaosReplica)
+	hellos := s.observation().Decision.StandbyHellos
+	s.killAtGate(chaosReplica, "promote-reply")
 	s.restart(chaosReplica)
-	s.controlRPC("/resume", nil, nil)
+	s.wait("control plane receives the replacement standby agent's Hello", 20*time.Second, func() bool {
+		return s.observation().Decision.StandbyHellos > hellos
+	})
+	s.expectPromotion()
+}
+
+func (s *chaosStand) restartAfterPrimaryCut() {
+	clock, bootID := failoverBootClock()
+	s.wait("a fresh checkpoint covering writes received by the standby", 40*time.Second, func() bool {
+		var evidence savedPrimaryEvidence
+		ctx := s.t.Context()
+		err := s.db.View(ctx, func(tx *store.Tx) error {
+			raw, err := tx.DatabaseFailoverEvidence(ctx, chaosDatabase)
+			if err != nil {
+				return err
+			}
+			return json.Unmarshal([]byte(raw), &evidence)
+		})
+		if err != nil || evidence.Boot != bootID || len(evidence.Positions) == 0 {
+			return false
+		}
+		now := clock()
+		head := evidence.Positions[len(evidence.Positions)-1]
+		return now.Sub(evidence.GrantAt) <= 2*time.Second && now.Sub(head.At) <= 10*time.Second &&
+			now.Sub(evidence.StreamingAt) <= 10*time.Second && s.observation().Decision.TimedCoverage
+	})
+	s.stage("SIGKILL the control plane immediately after cutting primary links")
+	s.isolatePrimary()
+	s.kill(chaosControl)
+	s.restart(chaosControl)
+	s.verifyStartupHold()
+	s.expectMissingWrites = true
 	s.expectPromotion()
 }
 
 func (s *chaosStand) restartCountdown() {
+	s.stopControlDuringCountdown()
+	s.restart(chaosControl)
+	s.verifyStartupHold()
+	s.wait("restarted control plane holds when replication evidence predates the possible last grant", 65*time.Second, func() bool {
+		o := s.observation()
+		if o.Decision.Countdown || o.Decision.Promoting || len(o.Changes) != 0 {
+			s.t.Fatalf("control plane attempted a promotion with a stale checkpoint: %+v %+v", o.Decision, o.Changes)
+		}
+		return o.Decision.Held && o.hasCriticalAlert("failover_held_back")
+	})
+}
+
+func (s *chaosStand) restartWithOtherBootEvidence() {
+	s.stopControlDuringCountdown()
+	ctx := s.t.Context()
+	if err := s.db.Update(ctx, func(tx *store.Tx) error {
+		raw, err := tx.DatabaseFailoverEvidence(ctx, chaosDatabase)
+		if err != nil {
+			return err
+		}
+		var saved savedPrimaryEvidence
+		if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+			return err
+		}
+		saved.Boot = "previous-boot"
+		encoded, err := json.Marshal(saved)
+		if err != nil {
+			return err
+		}
+		return tx.SaveDatabaseFailoverEvidence(ctx, chaosDatabase, string(encoded))
+	}); err != nil {
+		s.t.Fatal(err)
+	}
+	s.restart(chaosControl)
+	s.verifyStartupHold()
+	s.wait("restarted control plane holds failover when primary evidence is from another boot", 65*time.Second, func() bool {
+		o := s.observation()
+		if o.Decision.Countdown || o.Decision.Promoting || len(o.Changes) != 0 {
+			s.t.Fatalf("control plane attempted a promotion with evidence from another boot: %+v %+v", o.Decision, o.Changes)
+		}
+		return o.Decision.Held && o.Decision.Pause == "failover_lag_unknown" && o.hasCriticalAlert("failover_held_back")
+	})
+}
+
+func (s *chaosStand) stopControlDuringCountdown() {
 	s.stage("SIGKILL the control plane during the failover countdown")
 	s.isolatePrimary()
-	s.wait("live failover countdown starts", 44*time.Second, func() bool {
+	s.wait("live failover countdown with replication evidence too old for restart", 44*time.Second, func() bool {
 		var live chaosCoordinatorState
-		return s.readJSON(s.t.Context(), chaosControl, "/decision", &live) && live.Countdown && !live.Promoting
+		return s.readJSON(s.t.Context(), chaosControl, "/decision", &live) && live.Countdown && !live.Promoting &&
+			live.GrantAgeMS > failoverWALSampleStaleWindow.Milliseconds()
 	})
 	s.kill(chaosControl)
-	s.restart(chaosControl)
-	end := time.Now().Add(55 * time.Second)
-	s.wait("restarted control plane observes its startup hold", time.Minute, func() bool {
+}
+
+func (s *chaosStand) verifyStartupHold() {
+	s.t.Helper()
+	var sawHold bool
+	s.wait("restarted control plane observes its startup hold", failoverStartupMinHold+10*time.Second, func() bool {
+		changes, _ := s.durableEvidence(s.t.Context())
 		var live chaosCoordinatorState
 		if !s.readJSON(s.t.Context(), chaosControl, "/decision", &live) {
 			return false
 		}
-		changes, _ := s.durableEvidence(s.t.Context())
+		if live.StartupHoldMS == 0 {
+			if !sawHold {
+				s.t.Fatal("the restarted control plane did not report an active startup hold")
+			}
+			return true
+		}
+		sawHold = true
 		if live.Countdown || live.Promoting || len(changes) != 0 {
-			s.t.Fatalf("control plane skipped its fresh startup hold: %+v %+v", live, changes)
+			s.t.Fatalf("control plane started a promotion with %d ms of startup hold left: %+v %+v", live.StartupHoldMS, live, changes)
 		}
-		return time.Now().After(end)
-	})
-	s.wait("restarted control plane holds failover when primary lag is unknown", 125*time.Second, func() bool {
-		o := s.observation()
-		if o.Decision.Countdown || o.Decision.Promoting || len(o.Changes) != 0 {
-			s.t.Fatalf("control plane attempted a promotion without fresh primary evidence: %+v %+v", o.Decision, o.Changes)
-		}
-		return o.Decision.Held && o.Decision.Pause == "failover_lag_unknown" && o.hasCriticalAlert("failover_held_back")
+		return false
 	})
 }
 
@@ -368,18 +457,23 @@ func (s *chaosStand) restartRevision() {
 	if !chaosHasChangeState(changes, store.ChangeApplying) {
 		s.t.Fatalf("promotion must be recorded as applying for Engine.Resume: %+v", changes)
 	}
-	s.kill(chaosControl)
+	s.killAtGate(chaosControl, "revision")
 	s.restart(chaosControl)
 	s.expectPromotion()
 }
 
 func (s *chaosStand) restartCommitted() {
-	s.stage("SIGKILL the control plane as soon as the promotion revision is applied")
+	s.stage("SIGKILL the control plane after the change applies and before it records the outcome")
+	s.armGate(chaosControl, "outcome")
 	s.isolatePrimary()
-	s.wait("the promotion record reaches applied", 110*time.Second, func() bool {
-		return s.promotionApplied()
-	})
-	s.kill(chaosControl)
+	s.awaitGate(chaosControl, "outcome", 110*time.Second)
+	changes, alerts := s.durableEvidence(s.t.Context())
+	record, err := s.readLagBound()
+	if err != nil || !chaosHasChangeState(changes, store.ChangeApplied) || record.LastChangeID != "" ||
+		slices.ContainsFunc(alerts, func(a chaosAlert) bool { return a.Variant == "failover_completed" }) {
+		s.t.Fatalf("expected an applied change without a completion outcome or alert: changes=%+v record=%+v alerts=%+v err=%v", changes, record, alerts, err)
+	}
+	s.killAtGate(chaosControl, "outcome")
 	s.restart(chaosControl)
 	s.expectPromotion()
 }
@@ -416,13 +510,18 @@ func (s *chaosStand) newPrimaryWritable() bool {
 
 func (s *chaosStand) expectPromotion() {
 	s.t.Helper()
+	s.expectPromotionWithMode(s.syncMode)
+}
+
+func (s *chaosStand) expectPromotionWithMode(wantSync bool) {
+	s.t.Helper()
 	s.wait("automatic promotion finishes with writes on the replica only", 115*time.Second, func() bool {
 		return s.promotionApplied() && s.newPrimaryWritable()
 	})
-	s.verifyPromotion()
+	s.verifyPromotion(wantSync)
 }
 
-func (s *chaosStand) verifyPromotion() {
+func (s *chaosStand) verifyPromotion(wantSync bool) {
 	s.t.Helper()
 	var record store.DatabaseFailoverState
 	s.wait("durable failover outcome", 75*time.Second, func() bool {
@@ -432,11 +531,13 @@ func (s *chaosStand) verifyPromotion() {
 	if record.Generation != s.replica.GetFailoverGeneration()+1 {
 		s.t.Fatalf("unexpected promotion generation %d: %+v", record.Generation, record)
 	}
-	if (s.syncMode && !record.LastSyncMode) ||
-		(!record.LastSyncMode && (record.LastLagSeconds > int64(s.maxLagSeconds) || record.LastLagBytes > chaosLagBytes && s.engine.cache())) {
-		s.t.Fatalf("promotion breached the reviewed lag bound or lost confirmed synchronous status: %+v", record)
+	if record.LastSyncMode != wantSync {
+		s.t.Fatalf("expected synchronous promotion=%v, got %+v", wantSync, record)
 	}
-	s.checkAcknowledgedWrites(record.LastLossBoundSeconds)
+	if !record.LastSyncMode && (record.LastLagSeconds > int64(s.maxLagSeconds) || record.LastLagBytes > chaosLagBytes && s.engine.cache()) {
+		s.t.Fatalf("promotion breached the reviewed lag bound: %+v", record)
+	}
+	s.checkAcknowledgedWrites(record.LastLossBoundSeconds, record.LastSyncMode)
 	s.event("promotion", record)
 }
 

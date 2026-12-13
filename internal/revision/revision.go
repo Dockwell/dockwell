@@ -5672,6 +5672,31 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 					return err
 				}
 			}
+			var clearEvidenceFor string
+			switch next := it.spec.(type) {
+			case *resourcev1.Service:
+				if prior, ok := it.current.(*resourcev1.Service); ok &&
+					prior.GetDatabaseFailover().GetEnabled() && !next.GetDatabaseFailover().GetEnabled() {
+					clearEvidenceFor = rev.ID
+				}
+			case *resourcev1.PostgresReplica:
+				prior, _ := it.current.(*resourcev1.PostgresReplica)
+				if (next.GetPromoted() && !prior.GetPromoted()) ||
+					(prior.GetAutomaticFailover() && !next.GetAutomaticFailover()) {
+					clearEvidenceFor = next.GetDatabaseId()
+				}
+			case nil:
+				if it.ref.Kind == "service" {
+					clearEvidenceFor = rev.ID
+				} else if prior, ok := it.current.(*resourcev1.PostgresReplica); ok && prior.GetAutomaticFailover() {
+					clearEvidenceFor = prior.GetDatabaseId()
+				}
+			}
+			if clearEvidenceFor != "" {
+				if err := tx.DeleteDatabaseFailoverEvidence(ctx, clearEvidenceFor); err != nil {
+					return err
+				}
+			}
 			// A hook leaves with the source it followed. Undo doesn't restore
 			// its credential (ADR 0046 and ADR 0113).
 			if spec == nil || gitHookSourceChanged(it.current, it.spec) {

@@ -387,6 +387,28 @@ describe("automatic database failover controls (ADR 0137)", () => {
     expect(screen.queryByText("Automatic failover")).toBeNull();
   });
 
+  it("explains the restart limit while failover stays armed", async () => {
+    await activateLocale("zh-CN");
+    try {
+      renderReplicas({
+        failover: create(DatabaseFailoverStatusSchema, {
+          enabled: true,
+          state: "armed",
+          standbyServerName: "db-2",
+          restartEvidenceUnavailable: true,
+        }),
+      });
+      expect(
+        await screen.findByText(
+          "控制服务器无法验证启动时钟和时间命名空间，若主库不可用时控制服务器重启，自动故障转移将暂停。",
+        ),
+      ).toBeVisible();
+      expect(screen.getByText(/db-2/)).toBeVisible();
+    } finally {
+      await activateLocale("en");
+    }
+  });
+
   it("shows prerequisite update link when an agent is outdated", async () => {
     renderReplicas({
       failover: create(DatabaseFailoverStatusSchema, {

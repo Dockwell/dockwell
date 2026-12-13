@@ -60,7 +60,8 @@ func (db *DB) snapshotControl(ctx context.Context, path string, keepOutages bool
 			live = "DELETE FROM server_outages;"
 		}
 		if _, err := copyDB.ExecContext(ctx, `PRAGMA secure_delete = ON;
-			DELETE FROM history_chunks; DELETE FROM history_series; DELETE FROM server_history; `+live+` VACUUM`); err != nil {
+			DELETE FROM history_chunks; DELETE FROM history_series; DELETE FROM server_history;
+			DELETE FROM database_failover_evidence; `+live+` VACUUM`); err != nil {
 			return ControlSnapshot{}, fmt.Errorf("remove history from the snapshot: %w", err)
 		}
 	}
@@ -209,7 +210,7 @@ func (db *DB) copyControlToSQLite(ctx context.Context, path string, keepOutages 
 		}
 		for _, table := range tables {
 			switch table {
-			case "history_chunks", "history_series", "server_history":
+			case "history_chunks", "history_series", "server_history", "database_failover_evidence":
 				continue
 			case "server_outages":
 				if !keepOutages {

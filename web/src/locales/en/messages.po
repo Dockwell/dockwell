@@ -19818,6 +19818,9 @@ msgstr "Synchronous"
 msgid "The backlog limit covers one sample, and later writes can be lost until the old primary's 30 s lease expires."
 msgstr "The backlog limit covers one sample, and later writes can be lost until the old primary's 30 s lease expires."
 
+msgid "The control server cannot verify its boot clock and time namespace, so automatic failover pauses if it restarts during a primary outage."
+msgstr "The control server cannot verify its boot clock and time namespace, so automatic failover pauses if it restarts during a primary outage."
+
 msgid "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
 msgstr "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
 

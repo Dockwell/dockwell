@@ -3,6 +3,7 @@
 package store_test
 
 import (
+	"context"
 	"database/sql"
 	"net/url"
 	"path/filepath"
@@ -62,6 +63,45 @@ func TestABackupLeavesOutWhichServersAreDown(t *testing.T) {
 		}
 		if outages, downs := read(move); outages != 1 || downs != 1 {
 			t.Errorf("a move's copy holds %d outages and %d down events, want the one going on and its event", outages, downs)
+		}
+	})
+}
+
+func TestControlSnapshotsOmitFailoverEvidence(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		ctx := t.Context()
+		db, _ := storetest.Open(t, b)
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			if _, err := tx.AdoptDatabaseFailoverGeneration(ctx, "svc_db", 7, time.Now()); err != nil {
+				return err
+			}
+			return tx.SaveDatabaseFailoverEvidence(ctx, "svc_db", "current boot")
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, snapshot := range []func(context.Context, string) (store.ControlSnapshot, error){db.SnapshotControl, db.SnapshotControlForMove} {
+			path := filepath.Join(t.TempDir(), "snapshot.db")
+			if _, err := snapshot(ctx, path); err != nil {
+				t.Fatal(err)
+			}
+			copyDB, err := store.OpenExisting(ctx, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = copyDB.Close() })
+			if err := copyDB.View(ctx, func(tx *store.Tx) error {
+				copied, err := tx.DatabaseFailoverEvidence(ctx, "svc_db")
+				if err != nil {
+					return err
+				}
+				state, err := tx.GetDatabaseFailoverState(ctx, "svc_db")
+				if err == nil && (copied != "" || state.Generation != 7) {
+					t.Fatalf("snapshot has evidence %q and generation %d", copied, state.Generation)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
 		}
 	})
 }

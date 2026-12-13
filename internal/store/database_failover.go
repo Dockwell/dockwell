@@ -251,3 +251,52 @@ func (t *Tx) RecentServerDown(ctx context.Context, serverID string, since time.T
 	}
 	return true, nil
 }
+
+// DatabaseFailoverEvidence reads the coordinator's boot-scoped evidence, if any.
+func (t *Tx) DatabaseFailoverEvidence(ctx context.Context, databaseID string) (string, error) {
+	var evidence string
+	err := t.queryRow(ctx, "SELECT evidence FROM database_failover_evidence WHERE database_id = ?", databaseID).Scan(&evidence)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return evidence, err
+}
+
+// SaveDatabaseFailoverEvidence checkpoints boot-scoped primary replication
+// evidence. The caller verifies the armed revisions in this transaction.
+func (t *Tx) SaveDatabaseFailoverEvidence(ctx context.Context, databaseID, evidence string) error {
+	if evidence == "" {
+		return t.DeleteDatabaseFailoverEvidence(ctx, databaseID)
+	}
+	result, err := t.exec(ctx, `INSERT INTO database_failover_evidence (database_id, evidence) VALUES (?, ?)
+		ON CONFLICT (database_id) DO UPDATE SET evidence = excluded.evidence
+		WHERE database_failover_evidence.evidence <> excluded.evidence`, databaseID, evidence)
+	if err != nil {
+		return err
+	}
+	return t.durableFailoverEvidenceCommit(ctx, result)
+}
+
+// DeleteDatabaseFailoverEvidence removes obsolete primary evidence.
+func (t *Tx) DeleteDatabaseFailoverEvidence(ctx context.Context, databaseID string) error {
+	result, err := t.exec(ctx, "DELETE FROM database_failover_evidence WHERE database_id = ?", databaseID)
+	if err != nil {
+		return err
+	}
+	return t.durableFailoverEvidenceCommit(ctx, result)
+}
+
+func (t *Tx) durableFailoverEvidenceCommit(ctx context.Context, result sql.Result) error {
+	if t.dialect.backend != Postgres {
+		// SQLite WAL with synchronous=NORMAL survives a process crash. A
+		// kernel crash or power loss changes the boot used to trust evidence.
+		return nil
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n == 0 {
+		return err
+	}
+	// The setting is checked at COMMIT, so a no-op write needs no override.
+	_, err = t.exec(ctx, "SET LOCAL synchronous_commit = on")
+	return err
+}

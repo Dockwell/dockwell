@@ -32,7 +32,12 @@ import (
 
 func setupArmedCoordinatorFixture(t *testing.T) (*replicaFixture, *time.Time) {
 	t.Helper()
-	f := setupFailoverFixture(t, false)
+	return setupArmedCoordinatorOnBackend(t, store.SQLite)
+}
+
+func setupArmedCoordinatorOnBackend(t *testing.T, backend store.Backend) (*replicaFixture, *time.Time) {
+	t.Helper()
+	f := setupFailoverFixtureOnBackend(t, backend, false)
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	f.now = func() time.Time { return now }
 	f.failover.monoNow = func() time.Time { return now }

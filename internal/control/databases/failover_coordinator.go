@@ -48,6 +48,9 @@ func (h *Handler) RunFailoverCoordinator(ctx context.Context) {
 	if h.failover == nil {
 		return
 	}
+	if h.db != nil {
+		go h.runFailoverEvidence(ctx)
+	}
 	h.discardStaleAutoFailoverPlans(ctx)
 	tick := h.failover.tickDur()
 	ticker := time.NewTicker(tick)
@@ -880,6 +883,10 @@ func (h *Handler) recordAutoFailoverOutcome(ctx context.Context, rec *unrecorded
 		return
 	}
 
+	if hook := h.failover.beforeRecordPromotion; hook != nil {
+		hook(ctx)
+	}
+
 	var alreadyRecorded bool
 	if err := h.db.Update(ctx, func(tx *store.Tx) error {
 		cur, err := tx.GetDatabaseFailoverState(ctx, rec.dbID)
@@ -1140,22 +1147,40 @@ func parsePostgresLSN(raw string) (uint64, bool) {
 }
 
 type committedLagInput struct {
-	maxLagSec      uint32
-	lastGrantAt    time.Time
-	lastAliveAt    time.Time
-	healthyPrimary bool
+	maxLagSec       uint32
+	lastGrantAt     time.Time
+	lastAliveAt     time.Time
+	unsavedGrantAge time.Duration
+	healthyPrimary  bool
+}
+
+// A restarted coordinator assumes grants could have continued up to startup.
+// Count that uncertainty as lag as well as aging the saved readings against it.
+func (in committedLagInput) throughRecoveredGrants(startedAt, witnessAt time.Time, peerGrantAgeMS, peerUptimeMS int64) committedLagInput {
+	controlGrant := startedAt
+	if in.lastGrantAt.After(controlGrant) {
+		controlGrant = in.lastGrantAt
+	}
+	latestGrant := latestFailoverGrant(controlGrant, witnessAt, peerGrantAgeMS, peerUptimeMS)
+	in.unsavedGrantAge = latestGrant.Sub(in.lastGrantAt)
+	in.lastGrantAt, in.lastAliveAt = controlGrant, latestGrant
+	return in
 }
 
 // evaluateStreamingConfirmation enforces H1 (standby was confirmed streaming
 // before the primary went quiet) in BOTH asynchronous and synchronous modes.
-func evaluateStreamingConfirmation(primaryName, standbyName string, maxLagSec uint32, hasStreaming bool, lastStreamingAt, lastAliveAt time.Time) (int64, string, string, bool) {
+func evaluateStreamingConfirmation(primaryName, standbyName string, hasStreaming bool, lastStreamingAt time.Time, in committedLagInput) (int64, string, string, bool) {
 	if !hasStreaming {
 		return 0, "failover_held_back",
 			fmt.Sprintf("Standby %s had not confirmed streaming before %s went away.", standbyName, primaryName), false
 	}
-	streamStaleLimit := max(time.Duration(maxLagSec)*time.Second, failoverWALSampleStaleWindow)
-	if !lastAliveAt.IsZero() && !lastStreamingAt.IsZero() && lastAliveAt.Sub(lastStreamingAt) > streamStaleLimit {
-		stoppedAgo := int64(lastAliveAt.Sub(lastStreamingAt).Seconds())
+	streamStaleLimit := max(time.Duration(in.maxLagSec)*time.Second, failoverWALSampleStaleWindow)
+	if !in.lastAliveAt.IsZero() && !lastStreamingAt.IsZero() && in.lastAliveAt.Sub(lastStreamingAt) > streamStaleLimit {
+		stoppedAgo := int64(in.lastAliveAt.Sub(lastStreamingAt).Seconds())
+		if in.unsavedGrantAge > 0 {
+			return stoppedAgo, "failover_standby_unhealthy",
+				fmt.Sprintf("Dockwell could not confirm that %s was still receiving writes from %s before the control server restarted.", standbyName, primaryName), false
+		}
 		return stoppedAgo, "failover_standby_unhealthy",
 			fmt.Sprintf("Standby %s stopped streaming %d s before %s went away.", standbyName, stoppedAgo, primaryName), false
 	}
@@ -1191,6 +1216,10 @@ func evaluatePostgresFailoverLag(t *armedFailoverTarget, in committedLagInput, t
 	}
 	head := telemetry.wal[len(telemetry.wal)-1]
 	if age := in.lastGrantAt.Sub(head.at); age > failoverWALSampleStaleWindow {
+		if in.unsavedGrantAge > 0 {
+			return int64(age.Seconds()), 0, "failover_lag_unknown",
+				fmt.Sprintf("Dockwell could not confirm recent writes on %s from the saved replication readings.", t.primaryName), false
+		}
 		return int64(age.Seconds()), 0, "failover_lag_unknown",
 			fmt.Sprintf("Primary %s's committed WAL report was %d s old at its last renewal.", t.primaryName, int64(age.Seconds())), false
 	}
@@ -1202,20 +1231,22 @@ func evaluatePostgresFailoverLag(t *armedFailoverTarget, in committedLagInput, t
 	if !valid {
 		return 0, 0, "failover_lag_unknown", fmt.Sprintf("Standby %s had not reported its received WAL position.", t.standbyName), false
 	}
-	if receivedLSN >= head.lsn {
-		return 0, 0, "", "", true
-	}
-	lagBytes = int64(min(head.lsn-receivedLSN, 1<<63-1))
-	firstMissing := telemetry.wal[0].at
-	haveCoverage := false
-	for i := len(telemetry.wal) - 2; i >= 0; i-- {
-		if telemetry.wal[i].lsn <= receivedLSN {
-			firstMissing = telemetry.wal[i+1].at
-			haveCoverage = true
-			break
+	lag := in.unsavedGrantAge
+	haveCoverage := true
+	if receivedLSN < head.lsn {
+		lagBytes = int64(min(head.lsn-receivedLSN, 1<<63-1))
+		firstMissing := telemetry.wal[0].at
+		haveCoverage = false
+		for i := len(telemetry.wal) - 2; i >= 0; i-- {
+			if telemetry.wal[i].lsn <= receivedLSN {
+				firstMissing = telemetry.wal[i+1].at
+				haveCoverage = true
+				break
+			}
 		}
+		lag += head.at.Sub(firstMissing)
 	}
-	lagSec = int64((head.at.Sub(firstMissing) + time.Second - 1) / time.Second)
+	lagSec = int64((lag + time.Second - 1) / time.Second)
 	// During startup the first paired sample can be slightly ahead of the
 	// standby, before there is older coverage on record. Require coverage
 	// before promotion and pause a healthy primary only for measured lag.
@@ -1337,8 +1368,13 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 	}
 
 	// 5. Startup hold: max(D, 60 s) after control server start.
-	holdDur := max(time.Duration(waitSec)*time.Second, h.failover.startupHoldMin())
-	if monoNow.Sub(h.failover.startedAt) < holdDur {
+	if err := h.restorePrimaryEvidence(ctx, t); err != nil {
+		if h.logger != nil {
+			h.logger.WarnContext(ctx, "could not read database failover evidence", "database", dbID, "error", err)
+		}
+		return
+	}
+	if h.failover.startupHoldRemaining(monoNow, waitSec) > 0 {
 		h.setFailoverPause(dbID, "failover_startup_hold", "Waiting for servers to reconnect after the control server started.", "", "", "")
 		return
 	}
@@ -1394,6 +1430,9 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 	st = h.failover.dbLocked(dbID)
 	lastGrantAt := st.lastGrantAt
 	lastGrantGen := st.lastGrantGen
+	recovered := st.recoveredEvidence
+	recoveredSyncFlush := st.recoveredSyncFlushLSN
+	missingPrimaryEvidence := recovered == nil && st.evidenceLoaded && lastGrantAt.IsZero()
 	primaryStopPendingAt := st.primaryStopPendingAt
 	peerStopPendingAt := st.peerStopPendingAt
 	lastWitness := proto.CloneOf(st.lastWitness)
@@ -1493,7 +1532,7 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 
 	// 10. Witness corroboration from R.
 	witnessFresh := rOnline && lastWitness != nil && lastWitnessServer == t.standbyID && monoNow.Sub(lastWitnessAt) <= failoverWitnessFreshWindow
-	if t.replica.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
+	if recovered != nil || t.replica.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
 		witnessFresh = witnessFresh && lastWitness.GetGeneration() == gen
 	}
 	if !witnessFresh {
@@ -1573,13 +1612,25 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 		return
 	}
 
+	if missingPrimaryEvidence || (recovered != nil && *recovered != t.evidenceKey()) {
+		h.holdBackFailover(ctx, t, heldBack, "failover_lag_unknown",
+			t.primaryName+"'s last replication sample is missing or too old to bound write loss.", 0, 0, openAlerts)
+		return
+	}
+
 	// 11. S1: enforce H1 pre-outage streaming confirmation in BOTH async and sync
 	// modes. Skip the H2 lag bound ONLY when PostgreSQL itself freshly and
 	// continuously confirmed this standby as synchronous from before the outage;
 	// otherwise apply async rules including the lag bound.
-	syncConfirmed := isConfirmedSynchronous(isSync, syncConfirmedSince, lastSyncConfirmedAt, lastGrantAt, lastAliveAt)
+	receivedLSN := cmp.Or(lastWitness.GetReceivedLsn(), cachedReceivedLSN)
+	lagInput := committedLagInput{maxLagSec: maxLagSec, lastGrantAt: lastGrantAt, lastAliveAt: lastAliveAt}
+	if recovered != nil {
+		isSync = isSync && recoveredSyncCovers(recoveredSyncFlush, receivedLSN)
+		lagInput = lagInput.throughRecoveredGrants(h.failover.startedAt, lastWitnessAt, rGrantAgeMs, rUptimeMs)
+	}
+	syncConfirmed := isConfirmedSynchronous(isSync, syncConfirmedSince, lastSyncConfirmedAt, lagInput.lastGrantAt, lagInput.lastAliveAt)
 	if stoppedAgo, streamCode, streamReason, streamOK := evaluateStreamingConfirmation(
-		t.primaryName, t.standbyName, maxLagSec, hasStreaming, lastStreamingAt, lastAliveAt,
+		t.primaryName, t.standbyName, hasStreaming, lastStreamingAt, lagInput,
 	); !streamOK {
 		if isSync && !syncConfirmed {
 			streamReason = fmt.Sprintf("%s was not yet the confirmed synchronous standby. %s", t.standbyName, streamReason)
@@ -1588,9 +1639,13 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 		return
 	}
 	if !syncConfirmed {
-		receivedLSN := cmp.Or(lastWitness.GetReceivedLsn(), cachedReceivedLSN)
+		if recovered != nil && engineLag.timedCoverage(t.replica.GetEngine(), receivedLSN, lastWitness.ReceivedGtids, lastWitness.GetCacheReplId()).IsZero() {
+			h.holdBackFailover(ctx, t, heldBack, "failover_lag_unknown",
+				fmt.Sprintf("Dockwell could not tell when %s last received the primary's writes.", t.standbyName), 0, 0, openAlerts)
+			return
+		}
 		lagSec, lagBytes, lagCode, lagReason, lagOK := evaluateAsyncFailoverLag(t,
-			committedLagInput{maxLagSec: maxLagSec, lastGrantAt: lastGrantAt, lastAliveAt: lastAliveAt},
+			lagInput,
 			engineLag, lastWitness.ReceivedGtids, receivedLSN, lastWitness.GetCacheReplId())
 		if !lagOK {
 			if isSync {
@@ -2177,6 +2232,8 @@ func (h *Handler) executeAutomaticPromotion(
 	st := h.failover.dbLocked(dbID)
 	preCGrantAt := st.lastGrantAt
 	preCGrantGen := st.lastGrantGen
+	recovered := st.recoveredEvidence
+	recoveredSyncFlush := st.recoveredSyncFlushLSN
 	hasStreaming := st.hasStreamingSample
 	lastStreamingAt := st.lastStreamingAt
 	engineLag := st.engineLag.snapshot()
@@ -2210,6 +2267,10 @@ func (h *Handler) executeAutomaticPromotion(
 	if err != nil || repRow.spec.GetPromoted() || !repRow.spec.GetAutomaticFailover() {
 		return
 	}
+	if recovered != nil && (repRow.row.Revision != recovered.CopyRevision || repRow.row.ChangeID != recovered.CopyChange ||
+		db.revision != recovered.ServiceRevision) {
+		return
+	}
 	state, err := h.replicaCall(ctx, t.standbyID, db.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_STATUS, repRow.spec, "")
 	if err != nil || !state.GetInRecovery() || state.GetAddress() == "" || state.GetState() == "stopped" || state.GetState() == "target_fenced" {
 		h.holdBackFailover(ctx, t, false, "failover_standby_unhealthy", fmt.Sprintf("Standby %s did not confirm it is ready in recovery.", t.standbyName), 0, 0, openAlerts)
@@ -2225,9 +2286,20 @@ func (h *Handler) executeAutomaticPromotion(
 		h.failover.mu.Unlock()
 	}
 	var lagSec, lagBytes int64
-	syncConfirmed := isConfirmedSynchronous(isSync, syncConfirmedSince, lastSyncConfirmedAt, preCGrantAt, lastAliveAt)
+	lagInput := committedLagInput{maxLagSec: maxLagSec, lastGrantAt: preCGrantAt, lastAliveAt: lastAliveAt}
+	if recovered != nil {
+		isSync = isSync && recoveredSyncCovers(recoveredSyncFlush, receivedLSN)
+		lagInput = lagInput.throughRecoveredGrants(h.failover.startedAt, lastWitnessAt, lastWitness.GetLastGrantAgeMs(), lastWitness.GetAgentUptimeMs())
+	}
+	syncConfirmed := isConfirmedSynchronous(isSync, syncConfirmedSince, lastSyncConfirmedAt, lagInput.lastGrantAt, lagInput.lastAliveAt)
+	sampleAt := engineLag.timedCoverage(t.replica.GetEngine(), receivedLSN, state.ReceivedGtids, state.GetCacheReplId())
+	if recovered != nil && !syncConfirmed && sampleAt.IsZero() {
+		h.holdBackFailover(ctx, t, false, "failover_lag_unknown",
+			fmt.Sprintf("Dockwell could not tell when %s last received the primary's writes.", t.standbyName), 0, 0, openAlerts)
+		return
+	}
 	if stoppedAgo, streamCode, streamReason, streamOK := evaluateStreamingConfirmation(
-		t.primaryName, t.standbyName, maxLagSec, hasStreaming, lastStreamingAt, lastAliveAt,
+		t.primaryName, t.standbyName, hasStreaming, lastStreamingAt, lagInput,
 	); !streamOK {
 		if isSync && !syncConfirmed {
 			streamReason = fmt.Sprintf("%s was not yet the confirmed synchronous standby. %s", t.standbyName, streamReason)
@@ -2239,7 +2311,7 @@ func (h *Handler) executeAutomaticPromotion(
 		var lagCode, lagReason string
 		var lagOK bool
 		lagSec, lagBytes, lagCode, lagReason, lagOK = evaluateAsyncFailoverLag(t,
-			committedLagInput{maxLagSec: maxLagSec, lastGrantAt: preCGrantAt, lastAliveAt: lastAliveAt},
+			lagInput,
 			engineLag, state.ReceivedGtids, receivedLSN, state.GetCacheReplId())
 		if !lagOK {
 			if isSync {
@@ -2273,11 +2345,10 @@ func (h *Handler) executeAutomaticPromotion(
 	edits = append([]revision.Edit{{Ref: ref, Spec: next, Base: repRow.row.Revision, Servers: []string{next.GetServer()}}}, edits...)
 
 	cache := cacheReplicaEngine(next.GetEngine())
-	sampleAt := engineLag.timedCoverage(next.GetEngine(), receivedLSN, state.ReceivedGtids, state.GetCacheReplId())
 	var lossBoundSeconds *int64
 	if !syncConfirmed && !sampleAt.IsZero() {
 		controlGrant := h.failover.startedAt
-		if preCGrantGen == gen && !preCGrantAt.IsZero() {
+		if preCGrantGen == gen && !preCGrantAt.IsZero() && (recovered == nil || preCGrantAt.After(controlGrant)) {
 			controlGrant = preCGrantAt
 		}
 		latestGrant := latestFailoverGrant(controlGrant, lastWitnessAt, lastWitness.GetLastGrantAgeMs(), lastWitness.GetAgentUptimeMs())
@@ -2410,13 +2481,28 @@ func (h *Handler) executeAutomaticPromotion(
 		vetoRes.GetAgentUptimeMs(), vetoRes.GetLastGrantAgeMs(), barrier,
 	)
 	controlGrant := h.failover.startedAt
-	if lastCGrantGen == gen && !lastCGrantAt.IsZero() {
+	if lastCGrantGen == gen && !lastCGrantAt.IsZero() && (recovered == nil || lastCGrantAt.After(controlGrant)) {
 		controlGrant = lastCGrantAt
 	}
 	latestGrant := latestFailoverGrant(controlGrant, monoNowPost, vetoRes.GetLastGrantAgeMs(), vetoRes.GetAgentUptimeMs())
 	// The veto may reveal a grant the witness had not yet reported when the plan was proposed.
 	boundStale := lossBoundSeconds != nil && failoverLossBoundSeconds(sampleAt, latestGrant) > *lossBoundSeconds
-	if postWait > 0 || boundStale {
+	syncStale := false
+	if recovered != nil && syncConfirmed {
+		h.failover.mu.Lock()
+		st := h.failover.dbLocked(dbID)
+		syncStale = !isConfirmedSynchronous(true, st.syncConfirmedSince, st.lastSyncConfirmedAt, lastCGrantAt, latestGrant)
+		h.failover.mu.Unlock()
+	}
+	lagStale := false
+	if recovered != nil && !syncConfirmed && latestGrant.After(lagInput.lastAliveAt) {
+		current := committedLagInput{maxLagSec: maxLagSec, lastGrantAt: preCGrantAt}
+		current = current.throughRecoveredGrants(controlGrant, monoNowPost, vetoRes.GetLastGrantAgeMs(), vetoRes.GetAgentUptimeMs())
+		_, _, _, streamOK := evaluateStreamingConfirmation(t.primaryName, t.standbyName, hasStreaming, lastStreamingAt, current)
+		_, _, _, _, lagOK := evaluateAsyncFailoverLag(t, current, engineLag, state.ReceivedGtids, receivedLSN, state.GetCacheReplId())
+		lagStale = !streamOK || !lagOK
+	}
+	if postWait > 0 || boundStale || syncStale || lagStale {
 		_ = h.replicaEngine.Discard(ctx, plan.Change, by)
 		if releaseVetoes(true) {
 			h.pauseFailoverRetry(ctx, t, openAlerts, failoverRetryStandbyUpdate, "", postWait, false)

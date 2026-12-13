@@ -10,6 +10,8 @@ import (
 	"github.com/dockwell/dockwell/internal/database"
 )
 
+const recentFailoverGrants = 16
+
 type failoverGrantTiming struct {
 	nonce [16]byte
 	sent  int64
@@ -51,10 +53,9 @@ func (r *failoverRenewalTiming) record(now time.Time, renew *agentv1.DatabaseLea
 			break
 		}
 	}
-	const recentGrants = 16
-	if len(r.grants) == recentGrants {
+	if len(r.grants) == recentFailoverGrants {
 		copy(r.grants, r.grants[1:])
-		r.grants = r.grants[:recentGrants-1]
+		r.grants = r.grants[:recentFailoverGrants-1]
 	}
 	r.grants = append(r.grants, failoverGrantTiming{nonce: [16]byte(renew.GetNonce()), sent: sent, at: now})
 	return sentAt, timed

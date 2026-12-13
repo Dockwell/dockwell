@@ -530,6 +530,14 @@ export function DatabaseFailoverRow({
             <StatusBadge status={badge.status} label={badge.word} labelIsState />
           </div>
           <p className="database-failover-detail">{detailLine()}</p>
+          {failover.restartEvidenceUnavailable && (
+            <p className="database-failover-detail">
+              <Trans>
+                The control server cannot verify its boot clock and time namespace, so automatic failover pauses if it
+                restarts during a primary outage.
+              </Trans>
+            </p>
+          )}
         </div>
         <div className="database-failover-actions">{renderActions()}</div>
       </div>

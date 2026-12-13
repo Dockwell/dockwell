@@ -5,6 +5,7 @@ package databases
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -173,6 +174,11 @@ func chaosHandle(mux *http.ServeMux, path string, in func() proto.Message, handl
 	})
 }
 
+type chaosAgentHello struct {
+	Session string
+	States  []*agentv1.DatabaseFailoverAgentState
+}
+
 type chaosLeaseState struct {
 	Generation, Vetoed    uint64
 	Armed, Expired, Valid bool
@@ -185,6 +191,7 @@ type chaosCoordinatorState struct {
 	Countdown, Promoting, Held, Sync, Streaming bool
 	Pause, Reason, Change                       string
 	GrantAgeMS, WitnessAgeMS, PeerGrantAgeMS    int64
+	StartupHoldMS                               int64
 	SyncConfirmedAgeMS                          int64
 	TimedCoverage                               bool
 	LagSeconds, LagBytes                        int64
@@ -318,8 +325,9 @@ func chaosServeAgent(t *testing.T, c chaosProcessConfig, role string, mux *http.
 			Expired: rec.LeaseExpired, Valid: valid, RemainingMS: remaining.Milliseconds(), Role: rec.Role,
 		})
 	})
-	chaosHandle(mux, "/hello", func() proto.Message { return &agentv1.ConnectRequest{} }, func(context.Context, proto.Message) (proto.Message, error) {
-		return &agentv1.ConnectRequest{Message: &agentv1.ConnectRequest_Hello{Hello: &agentv1.Hello{DatabaseFailoverStates: mgr.HelloStates()}}}, nil
+	session := rand.Text()
+	mux.HandleFunc("/hello", func(w http.ResponseWriter, _ *http.Request) {
+		chaosWriteJSON(w, chaosAgentHello{Session: session, States: mgr.HelloStates()})
 	})
 	chaosHandle(mux, "/apply-service", func() proto.Message { return &spec.Service{} }, func(ctx context.Context, req proto.Message) (proto.Message, error) {
 		return nil, c.runService(ctx, dc, role, req.(*spec.Service))
@@ -394,6 +402,7 @@ func chaosServeControl(t *testing.T, c chaosProcessConfig, mux *http.ServeMux, c
 	keeper := secretstest.Keeper(db, kinds)
 	h := New(chaosPlanner{}, nil, nil, db, keeper, log)
 	h.FailoverWith(func() string { return chaosControl }, func() {})
+	h.failover.beforeRecordPromotion = func(ctx context.Context) { c.gate(ctx, chaosControl, "outcome") }
 	h.replicaConnected = func(role string) bool {
 		probeCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 		defer cancel()
@@ -452,6 +461,7 @@ func chaosServeControl(t *testing.T, c chaosProcessConfig, mux *http.ServeMux, c
 			Pause: s.pauseReasonCode, Reason: s.pauseReason, Change: s.activeChangeID,
 			GrantAgeMS: age(s.lastGrantAt), WitnessAgeMS: age(s.lastWitnessAt), PeerGrantAgeMS: s.lastWitness.GetLastGrantAgeMs(),
 			PrimaryHellos: primaryHellos.Load(), StandbyHellos: standbyHellos.Load(),
+			StartupHoldMS:      h.failover.startupHoldRemaining(now, chaosWaitSeconds).Milliseconds(),
 			SyncConfirmedAgeMS: age(s.lastSyncConfirmedAt),
 			TimedCoverage:      timedCoverage,
 			LagSeconds:         s.lastStreamingLagSec, LagBytes: s.lastStreamingLagBytes,
@@ -471,14 +481,11 @@ func chaosServeControl(t *testing.T, c chaosProcessConfig, mux *http.ServeMux, c
 		}
 		return res.Msg, nil
 	})
-	mux.HandleFunc("/resume", func(w http.ResponseWriter, _ *http.Request) {
-		go func() {
-			if err := engine.Resume(ctx); err != nil {
-				log.Error("resume failover fixture revisions", "error", err)
-			}
-		}()
-		w.WriteHeader(http.StatusOK)
-	})
+	resume := func() {
+		if err := engine.Resume(ctx); err != nil {
+			log.Error("resume failover fixture revisions", "error", err)
+		}
+	}
 	chaosHandle(mux, "/remove-empty", func() proto.Message { return &v1.Change{} }, func(ctx context.Context, _ proto.Message) (proto.Message, error) {
 		plan, err := engine.RemoveServer(ctx, revision.RemoveServer{Server: chaosEmpty, Summary: "Remove an empty server"}, chaosActor)
 		if err != nil {
@@ -489,31 +496,34 @@ func chaosServeControl(t *testing.T, c chaosProcessConfig, mux *http.ServeMux, c
 	go h.RunFailoverCoordinator(ctx)
 	go h.RunReplicaJobs(ctx)
 	go func() {
-		connected := make(map[string]bool)
+		sessions := make(map[string]string)
 		for ctx.Err() == nil {
 			for _, role := range []string{chaosPrimary, chaosReplica} {
-				res := &agentv1.ConnectRequest{}
 				callCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
-				err := chaosRPC(callCtx, client, c.Peers[role], "/hello", nil, res)
+				raw, err := chaosRequest(callCtx, client, c.Peers[role], "/hello", nil)
 				cancel()
-				if err == nil && !connected[role] {
-					h.AdoptAgentHello(ctx, role, res.GetHello().GetDatabaseFailoverStates())
-					if role == chaosPrimary {
-						primaryHellos.Add(1)
-					} else {
-						standbyHellos.Add(1)
-					}
+				var hello chaosAgentHello
+				if err != nil || json.Unmarshal(raw, &hello) != nil || hello.Session == "" {
+					delete(sessions, role)
+					continue
 				}
-				connected[role] = err == nil
+				// A process can restart between two successful polls.
+				if sessions[role] == hello.Session {
+					continue
+				}
+				sessions[role] = hello.Session
+				h.AdoptAgentHello(ctx, role, hello.States)
+				go resume()
+				if role == chaosPrimary {
+					primaryHellos.Add(1)
+				} else {
+					standbyHellos.Add(1)
+				}
 			}
 			time.Sleep(time.Second)
 		}
 	}()
-	go func() {
-		if err := engine.Resume(ctx); err != nil {
-			log.Error("resume failover fixture revisions on startup", "error", err)
-		}
-	}()
+	go resume()
 }
 
 type chaosProcess struct {
