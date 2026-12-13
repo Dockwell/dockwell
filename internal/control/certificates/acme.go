@@ -164,13 +164,15 @@ type solver struct {
 }
 
 // write writes value at _acme-challenge.<host>, through the provider that proves
-// host, noting it first so a crash leaves nothing behind. When a committed
-// publishing receipt pinned a zone ID for host, the live zone's ID must match
-// it so DNS-01 never writes into a replacement zone with the same name (C12).
-func (s *solver) write(ctx context.Context, provider, host, value string) error {
+// host, noting it first so a crash leaves nothing behind, and returns the
+// zone's assigned authoritative nameservers for propagation waits. When a
+// committed publishing receipt pinned a zone ID for host, the live zone's ID
+// must match it so DNS-01 never writes into a replacement zone with the same
+// name (C12).
+func (s *solver) write(ctx context.Context, provider, host, value string) ([]string, error) {
 	api := s.providers[provider]
 	if api == nil {
-		return fmt.Errorf("the DNS provider %s isn't there", provider)
+		return nil, fmt.Errorf("the DNS provider %s isn't there", provider)
 	}
 	wantZoneID := s.pinnedZones[host]
 	if wantZoneID == "" {
@@ -178,22 +180,22 @@ func (s *solver) write(ctx context.Context, provider, host, value string) error 
 	}
 	zone, ok := zoneFor(s.zones[provider], host)
 	if !ok {
-		return fmt.Errorf("the DNS provider %s's token doesn't reach a zone that holds %s. Give it DNS:Edit there", provider, host)
+		return nil, fmt.Errorf("the DNS provider %s's token doesn't reach a zone that holds %s. Give it DNS:Edit there", provider, host)
 	}
 	if wantZoneID != "" && zone.ID != wantZoneID {
-		return fmt.Errorf("the DNS provider %s holds %s in zone %s instead of pinned zone %s; re-publish %s before issuing its certificate", provider, host, zone.ID, wantZoneID, host)
+		return nil, fmt.Errorf("the DNS provider %s holds %s in zone %s instead of pinned zone %s; re-publish %s before issuing its certificate", provider, host, zone.ID, wantZoneID, host)
 	}
 	n := noted{Provider: provider, ZoneID: zone.ID, Zone: zone.Name, Name: "_acme-challenge." + host, Value: value, At: s.m.now()}
 	if err := s.m.note(ctx, n, ""); err != nil {
-		return err
+		return nil, err
 	}
 	id, err := api.AppendTXT(ctx, zone, n.Name, value)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	n.ID = id
 	s.written = append(s.written, n)
-	return s.m.note(ctx, n, id)
+	return zone.Nameservers, s.m.note(ctx, n, id)
 }
 
 // cleanup deletes every record written, on a context of its own, and forgets them.
@@ -271,15 +273,22 @@ func (m *Manager) order(ctx context.Context, c *acme.Client, names []string, pro
 			name = "*." + name
 		}
 		host := strings.TrimPrefix(name, "*.")
-		if err := s.write(ctx, providerOf(name), host, value); err != nil {
+		ns, err := s.write(ctx, providerOf(name), host, value)
+		if err != nil {
 			return nil, &authzFailed{Names: []string{name}, Err: err}
 		}
 		accept = append(accept, chal)
 		waits = append(waits, u)
 		nameOf[u] = name
 		if m.Propagation != nil {
-			if err := m.Propagation.Wait(ctx, "_acme-challenge."+host, value); err != nil {
-				return nil, &authzFailed{Names: []string{name}, Err: err}
+			var werr error
+			if nw, ok := m.Propagation.(nameserverWaiter); ok && len(ns) > 0 {
+				werr = nw.WaitAt(ctx, ns, "_acme-challenge."+host, value)
+			} else {
+				werr = m.Propagation.Wait(ctx, "_acme-challenge."+host, value)
+			}
+			if werr != nil {
+				return nil, &authzFailed{Names: []string{name}, Err: werr}
 			}
 		}
 	}

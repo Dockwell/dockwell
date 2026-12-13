@@ -66,15 +66,20 @@ type Manager struct {
 	ProviderAPI func(ctx context.Context, name string) (dnsproviders.API, error)
 	// Agents are the servers to give certificates to; nil gives none.
 	Agents Agents
-	// FollowProof is the provider a fleet route whose DNS management was
-	// released renews through at this renewal, read from public DNS, or "" to
-	// keep its pin (ADR 0138). Nil keeps every pin.
+	// FollowProof is the provider a moving or released single-domain DNS-01
+	// route renews through at this renewal, read from public DNS, or "" to
+	// keep its provider or pin (ADR 0138). Nil keeps every provider and pin.
 	FollowProof func(ctx context.Context, routeID, environment, domain, pinned string) (provider, zoneID string)
 
 	// pushed is what each server was last given, as its holders and their
 	// generations.
 	pushedMu sync.Mutex
 	pushed   map[string]string
+
+	// retryDomains are domains whose active DNS move changed its renewal side,
+	// so any holder backing off from an in-flight failure retries right away.
+	retryMu      sync.Mutex
+	retryDomains map[string]bool
 
 	once sync.Once
 	// working holds a place while a tick runs, so ticks never overlap.
@@ -91,6 +96,35 @@ func (m *Manager) Wake() {
 	case m.wakes() <- struct{}{}:
 	default:
 	}
+}
+
+// RetryDomain clears failure backoff on the next tick for any single-domain
+// holder serving domain (for example after an active DNS move switches sides
+// while a renewal was in flight) and wakes the manager without blocking
+// (ADR 0138, section 8, part d1). Healthy certificates are untouched.
+func (m *Manager) RetryDomain(domain string) {
+	domain = strings.ToLower(strings.TrimSpace(domain))
+	if domain == "" {
+		return
+	}
+	m.retryMu.Lock()
+	if m.retryDomains == nil {
+		m.retryDomains = map[string]bool{}
+	}
+	m.retryDomains[domain] = true
+	m.retryMu.Unlock()
+	m.Wake()
+}
+
+func (m *Manager) takeRetryDomains() map[string]bool {
+	m.retryMu.Lock()
+	defer m.retryMu.Unlock()
+	if len(m.retryDomains) == 0 {
+		return nil
+	}
+	out := m.retryDomains
+	m.retryDomains = nil
+	return out
 }
 
 func (m *Manager) wakes() chan struct{} {
@@ -159,8 +193,8 @@ type want struct {
 	// Serves are the routes' domains it serves on each server, which Caddy gets no
 	// certificate of its own for there.
 	Serves map[string][]string
-	// Follow is, by name, the released fleet route whose renewal follows public
-	// DNS among the providers it may renew through.
+	// Follow is, by name, a moving or released single-domain route whose renewal
+	// checks public DNS before ordering.
 	Follow map[string]follow
 	// Prover is, by name, the DNS provider a fleet route names to prove it: the
 	// one publishing it, or the pin of a released one. It says what to fix when
@@ -168,8 +202,11 @@ type want struct {
 	Prover map[string]string
 }
 
-// follow is a released fleet route, for FollowProof.
-type follow struct{ routeID, environment, pinned string }
+// follow is a moving or released single-domain route, for FollowProof.
+type follow struct {
+	routeID, environment, pinned string
+	released                     bool
+}
 
 // wants reads what each holder's certificate should cover, from the routes that
 // prove their domains by DNS, the providers and the shared certificates, and the
@@ -260,8 +297,14 @@ func (m *Manager) wants(ctx context.Context) (map[Holder]*want, map[string][]str
 						}
 						w.Prover[rt.GetDomain()] = certificate.RouteProver(rt)
 					}
-					if pinned := rt.GetPublish().GetCertificateDnsProvider(); pinned != "" && certificate.RoutePublisher(rt) == "" {
-						followFleet(out, rt.GetDomain(), follow{routeID: r.ID, environment: r.Scope, pinned: pinned})
+					if rt.GetPublish().GetMove() != nil {
+						followHolder(out, certificate.FleetHolder(rt.GetDomain()), rt.GetDomain(), follow{
+							routeID: r.ID, environment: r.Scope, pinned: certificate.RoutePublisher(rt),
+						})
+					} else if pinned := rt.GetPublish().GetCertificateDnsProvider(); pinned != "" && certificate.RoutePublisher(rt) == "" {
+						followHolder(out, certificate.FleetHolder(rt.GetDomain()), rt.GetDomain(), follow{
+							routeID: r.ID, environment: r.Scope, pinned: pinned, released: true,
+						})
 					}
 					continue
 				}
@@ -270,6 +313,13 @@ func (m *Manager) wants(ctx context.Context) (map[Holder]*want, map[string][]str
 				}
 				m.place(out, shared, providers, rt.GetDomain(), project, server, panels, proof)
 				pinZone(out, rt.GetDomain(), proof, pinnedZoneID)
+				if rt.GetPublish().GetMove() != nil {
+					if w := out[server]; w != nil && slices.Contains(w.Names, rt.GetDomain()) {
+						followHolder(out, server, rt.GetDomain(), follow{
+							routeID: r.ID, environment: r.Scope, pinned: certificate.RoutePublisher(rt),
+						})
+					}
+				}
 			}
 		}
 		return nil
@@ -347,8 +397,8 @@ func (m *Manager) providerSpecs(ctx context.Context, tx *store.Tx) (map[string]*
 	return out, nil
 }
 
-func followFleet(out map[Holder]*want, domain string, f follow) {
-	if w := out[certificate.FleetHolder(domain)]; w != nil {
+func followHolder(out map[Holder]*want, h Holder, domain string, f follow) {
+	if w := out[h]; w != nil {
 		if w.Follow == nil {
 			w.Follow = map[string]follow{}
 		}
@@ -496,6 +546,7 @@ func (m *Manager) tick(ctx context.Context, wanted map[Holder]*want, zones map[s
 		return err
 	}
 	now := m.now()
+	retried := m.takeRetryDomains()
 	m.markGone(gv, st, live, compromised)
 	holders := make([]Holder, 0, len(wanted))
 	for h := range wanted {
@@ -508,16 +559,25 @@ func (m *Manager) tick(ctx context.Context, wanted map[Holder]*want, zones map[s
 			s = &held{}
 			st[h] = s
 		}
+		if len(retried) > 0 && slices.ContainsFunc(w.Names, func(n string) bool { return retried[strings.ToLower(n)] }) {
+			droppedRetry := slices.ContainsFunc(s.Dropped, func(n string) bool { return retried[strings.ToLower(n)] })
+			if s.Failures > 0 || droppedRetry {
+				s.Next = time.Time{}
+				s.Failures = 0
+				if droppedRetry {
+					s.LastOrder = time.Time{}
+				}
+			}
+		}
 		m.checkWindow(ctx, h, s, now)
 		due := dueNow(s, w.Names, now)
-		// Each renewal asks public DNS again which provider proves a
-		// released fleet domain (ADR 0138).
+		// Each renewal asks public DNS again which provider proves a moving or
+		// released single-domain route (ADR 0138).
 		if due {
 			m.followDelegation(ctx, w)
 		}
 		if name := w.unproven(); name != "" {
-			_, released := w.Follow[name]
-			s.Message = unprovenMessage(name, w.Prover[name], released)
+			s.Message = unprovenMessage(name, w.Prover[name], w.Follow[name].released)
 			continue
 		} else if strings.HasPrefix(s.Message, unprovenPrefix) {
 			s.Message = ""

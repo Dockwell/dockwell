@@ -84,6 +84,10 @@ type Publisher struct {
 	// DomainCertificate returns the latest certificate status reported by server
 	// for domain, or nil before any report arrives. Nil disables the check (C5).
 	DomainCertificate func(server, domain string) (cert *dockwellv1.Certificate, connected bool)
+	// OnRenewalChange is called (non-blocking) when an active DNS provider move's
+	// DNS-01 renewal side changes, so the certificate manager can retry a failing
+	// order on the newly authoritative provider right away (ADR 0138, part d1).
+	OnRenewalChange func(domain string)
 	// Logger logs background DNS move and delegation diagnostics; nil uses slog.Default().
 	Logger *slog.Logger
 

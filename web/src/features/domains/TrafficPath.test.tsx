@@ -22,6 +22,7 @@ import {
   TrafficAwaitedReason,
   TrafficBalancing,
   TrafficDnsMoveGap_Side,
+  TrafficDnsMoveRenewal_Reason,
   TrafficPathSchema,
   TrafficProblem,
 } from "@dockwell/api";
@@ -2692,6 +2693,150 @@ describe("a fleet domain's traffic path", () => {
       expect(
         screen.getByText(
           "No serving server has a live public IPv4 record at Hetzner yet, so IPv4 visitors would get no answer once Cloudflare's proxy is removed.",
+        ),
+      ).toBeVisible();
+    });
+
+    // ADR 0138, section 8, part d1: Traffic path says which provider renews
+    // single-domain DNS-01 certificates during an active move, and why.
+    it.each([
+      {
+        name: "on source before switch",
+        provider: "cloudflare",
+        kind: "cloudflare",
+        reason: TrafficDnsMoveRenewal_Reason.ON_SOURCE,
+        handedOff: false,
+        want: "Renews through Cloudflare · public DNS still points at Cloudflare",
+      },
+      {
+        name: "handed off to destination during quiet period",
+        provider: "hetzner",
+        kind: "hetzner",
+        reason: TrafficDnsMoveRenewal_Reason.DELEGATED_TO_DESTINATION,
+        handedOff: true,
+        want: "Renews through Hetzner · public DNS points at Hetzner",
+      },
+      {
+        name: "handed back after flip to source",
+        provider: "cloudflare",
+        kind: "cloudflare",
+        reason: TrafficDnsMoveRenewal_Reason.RETURNED_TO_SOURCE,
+        handedOff: false,
+        want: "Renews through Cloudflare · public DNS moved back to Cloudflare",
+      },
+      {
+        name: "delegation unsettled",
+        provider: "cloudflare",
+        kind: "cloudflare",
+        reason: TrafficDnsMoveRenewal_Reason.DELEGATION_UNSETTLED,
+        handedOff: false,
+        want: "Renews through Cloudflare · public DNS doesn't agree on Hetzner yet",
+      },
+      {
+        name: "delegation unavailable",
+        provider: "cloudflare",
+        kind: "cloudflare",
+        reason: TrafficDnsMoveRenewal_Reason.DELEGATION_UNAVAILABLE,
+        handedOff: false,
+        want: "Renews through Cloudflare · can't read public DNS now",
+      },
+      {
+        name: "switched during finishing",
+        provider: "hetzner",
+        kind: "hetzner",
+        reason: TrafficDnsMoveRenewal_Reason.SWITCHED,
+        handedOff: true,
+        want: "Renews through Hetzner · the domain moved to Hetzner",
+      },
+      {
+        name: "cancelling",
+        provider: "cloudflare",
+        kind: "cloudflare",
+        reason: TrafficDnsMoveRenewal_Reason.CANCELLING,
+        handedOff: false,
+        want: "Renews through Cloudflare · the move was cancelled",
+      },
+    ])("shows active-move DNS-01 renewal line: $name (d1)", ({ provider, kind, reason, handedOff, want }) => {
+      const path = create(TrafficPathSchema, {
+        ...kept,
+        dnsMove: {
+          phase: DnsMovePhase.VERIFIED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          certificateRenewal: { provider, providerKind: kind, reason, handedOff },
+        },
+      });
+      renderWithApi(<TrafficPathView path={path} />, {});
+      expect(screen.getByText(want)).toBeVisible();
+    });
+
+    it("shows error badge with fix when destination is unreachable or unauthorized during d1 handoff, and disambiguates same-kind providers", () => {
+      const unreachable = create(TrafficPathSchema, {
+        ...kept,
+        dnsMove: {
+          phase: DnsMovePhase.DELEGATED,
+          fromProvider: "cf-old",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "cf-new",
+          toProviderKind: "cloudflare",
+          toZone: "example.com",
+          certificateRenewal: {
+            provider: "cf-new",
+            providerKind: "cloudflare",
+            reason: TrafficDnsMoveRenewal_Reason.DESTINATION_UNAVAILABLE,
+            handedOff: true,
+          },
+        },
+      });
+      const adminActions = {
+        moveTargets: [],
+        mayMoveDns: true,
+        mayForceCheck: true,
+        checkingMove: false,
+        onStart: vi.fn(),
+        onPickTarget: vi.fn(),
+        onCheckMove: vi.fn(),
+        onCancel: vi.fn(),
+        onFinish: vi.fn(),
+      };
+      const { unmount } = renderWithApi(<TrafficPathView path={unreachable} dnsMoveActions={adminActions} />, {});
+      expect(screen.getByText("Renews through Cloudflare (cf-new)")).toBeVisible();
+      expect(
+        screen.getByText(
+          "Public DNS points at Cloudflare (cf-new), but Dockwell can't reach it, so renewal fails. Check DNS connections under Integrations.",
+        ),
+      ).toBeVisible();
+      expect(screen.getByRole("link", { name: "Open DNS connections" })).toBeVisible();
+      unmount();
+
+      const unauthorized = create(TrafficPathSchema, {
+        ...kept,
+        dnsMove: {
+          phase: DnsMovePhase.DELEGATED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          certificateRenewal: {
+            provider: "cloudflare",
+            providerKind: "cloudflare",
+            reason: TrafficDnsMoveRenewal_Reason.DESTINATION_UNAVAILABLE,
+            handedOff: false,
+          },
+        },
+      });
+      renderWithApi(<TrafficPathView path={unauthorized} dnsMoveActions={adminActions} />, {});
+      expect(screen.getByText("Renews through Cloudflare")).toBeVisible();
+      expect(
+        screen.getByText(
+          "Public DNS points at Hetzner, which can't prove this domain for its project, so renewal fails. Check DNS connections under Integrations.",
         ),
       ).toBeVisible();
     });

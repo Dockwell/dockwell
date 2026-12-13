@@ -700,6 +700,7 @@ func (h *Handler) buildTrafficPath(
 		path.Entry = h.trafficEntryForProvider(plan, fromRecs, moveView.Move.FromProvider, moveView.Move.FromProviderKind, moveView.Move.FromZone, false, servers, kinds, true)
 		destEntry := h.trafficEntryForProvider(plan, toRecs, moveView.Move.ToProvider, moveView.Move.ToProviderKind, moveView.Move.ToZone, resourcev1.RouteWay(moveView.Move.ToWay) == resourcev1.RouteWay_ROUTE_WAY_PROXY, servers, kinds, true)
 		path.DnsMove = trafficDNSMoveProto(moveView, destEntry, servers)
+		path.DnsMove.CertificateRenewal = h.moveCertificateRenewal(ctx, plan, moveView)
 	} else {
 		path.Entry = h.trafficEntryFromRecords(plan, servers, kinds)
 	}

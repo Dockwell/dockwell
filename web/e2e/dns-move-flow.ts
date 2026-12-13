@@ -127,6 +127,15 @@ function encodeDnsMove(f: MoveFixture): Buffer | undefined {
           ]),
         )
       : Buffer.alloc(0),
+    // Single-domain DNS-01 certificate renewal handoff (ADR 0138, section 8, part d1).
+    bytes(
+      33,
+      f.stage === "delegated" || f.stage === "quiet_wait" || f.stage === "verified"
+        ? Buffer.concat([bytes(1, "hetzner"), bytes(2, "hetzner"), number(3, 2), flag(4, true)])
+        : f.stage === "split"
+          ? Buffer.concat([bytes(1, "cloudflare"), bytes(2, "cloudflare"), number(3, 4)])
+          : Buffer.concat([bytes(1, "cloudflare"), bytes(2, "cloudflare"), number(3, 1)]),
+    ),
   ]);
 }
 
@@ -588,6 +597,7 @@ export const flow: Flow = {
 
         // Dual-published: separate current & new provider rows, phase badge, copyable nameservers.
         await dns.getByText("Moving to Hetzner · waiting for delegation").waitFor({ timeout: SEEN_WITHIN });
+        await dns.getByText("Renews through Cloudflare · public DNS still points at Cloudflare").waitFor();
         await dns.getByText("Current · Cloudflare, zone example.com").waitFor();
         await dns.getByText("New · Hetzner, zone example.com").waitFor();
         if ((await dns.getByText("A 203.0.113.10").count()) !== 2) {
@@ -659,12 +669,14 @@ export const flow: Flow = {
 
         await dns.getByRole("button", { name: "Check again" }).click();
         await dns.getByText("Moving to Hetzner · delegation updating").waitFor({ timeout: SEEN_WITHIN });
+        await dns.getByText("Renews through Cloudflare · public DNS doesn't agree on Hetzner yet").waitFor();
         if ((await dns.getByRole("button", { name: "Cancel move" }).count()) > 0) {
           fail("Cancel move was still shown during split delegation");
         }
 
         await dns.getByRole("button", { name: "Check again" }).click();
         await dns.getByText("Moving to Hetzner · waiting for answers").waitFor({ timeout: SEEN_WITHIN });
+        await dns.getByText("Renews through Hetzner · public DNS points at Hetzner").waitFor();
         await dns
           .getByText(/oxygen\.ns\.hetzner\.com/)
           .first()
@@ -676,6 +688,7 @@ export const flow: Flow = {
 
         await dns.getByRole("button", { name: "Check again" }).click();
         await dns.getByText(/Ready to switch in 1 d 4 h ·/).waitFor({ timeout: SEEN_WITHIN });
+        await dns.getByText("Renews through Hetzner · public DNS points at Hetzner").waitFor();
         if ((await dns.getByRole("button", { name: "Finish move" }).count()) > 0) {
           fail("Finish move was shown during the quiet-wait period");
         }

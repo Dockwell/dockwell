@@ -1564,6 +1564,11 @@ message TrafficDnsMove {
   // Providers public DNS may send visitors to that didn't answer for a serving
   // server at the last check, one for each side at most (ADR 0138, slice 2).
   repeated TrafficDnsMoveGap gaps = 32;
+  // Which DNS provider renews this domain's single-domain DNS-01 HTTPS
+  // certificate while the move runs, and why (ADR 0138, section 8, part d1).
+  // Unset when HTTPS is off, the domain proves over HTTP, the move is
+  // releasing, or a shared certificate covers it.
+  TrafficDnsMoveRenewal certificate_renewal = 33;
 }
 
 // TrafficDnsMoveGap is a provider that public DNS may send visitors to during a
@@ -1596,6 +1601,45 @@ message TrafficDnsMoveGap {
   // No nameserver of the side answered for the domain at all, so visitors
   // sent there get nothing. Otherwise some answered, in part.
   bool full = 10;
+}
+
+// TrafficDnsMoveRenewal says which DNS provider renews a moving domain's
+// single-domain DNS-01 HTTPS certificate right now, and why (ADR 0138,
+// section 8, part d1).
+message TrafficDnsMoveRenewal {
+  // Why DNS-01 renewals currently use provider.
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    // Public delegation still points at the source provider.
+    REASON_ON_SOURCE = 1;
+    // Public delegation agrees on the destination provider, so renewal hands
+    // off to it during the quiet period.
+    REASON_DELEGATED_TO_DESTINATION = 2;
+    // Public delegation moved back toward the source provider after reaching
+    // the destination, so renewal handed back to the source.
+    REASON_RETURNED_TO_SOURCE = 3;
+    // Public delegation is split, mixed, parent-mismatched or elsewhere, so
+    // renewal stays on the source provider until delegation agrees.
+    REASON_DELEGATION_UNSETTLED = 4;
+    // Public delegation could not be read recently, so renewal stays on the
+    // source provider.
+    REASON_DELEGATION_UNAVAILABLE = 5;
+    // Finish has already switched the route to the destination provider.
+    REASON_SWITCHED = 6;
+    // Cancel has already returned the route to the source provider.
+    REASON_CANCELLING = 7;
+    // Public delegation agrees on the destination provider, but Dockwell
+    // cannot reach or prove through that destination connection right now.
+    REASON_DESTINATION_UNAVAILABLE = 8;
+  }
+  // Connection name that proves DNS-01 renewals right now.
+  string provider = 1;
+  // API kind of provider ("cloudflare", "hetzner").
+  string provider_kind = 2;
+  // Why renewal currently uses provider.
+  Reason reason = 3;
+  // True when renewal uses the move's destination provider.
+  bool handed_off = 4;
 }
 
 // TrafficAwaited is a server a fleet domain waits for, and why it isn't ingress yet.

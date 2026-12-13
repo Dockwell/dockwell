@@ -1746,7 +1746,23 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 	if !wrote && saved.Domain == "" {
 		return nil, nil
 	}
+	if wrote && p.OnRenewalChange != nil {
+		wasHandedOff := mc.hasExisting && moveUsesDestinationRenewal(mc.existing)
+		nowHandedOff := moveUsesDestinationRenewal(saved)
+		if wasHandedOff != nowHandedOff {
+			p.OnRenewalChange(domain)
+		}
+	}
 	return &saved, nil
+}
+
+// moveUsesDestinationRenewal reports whether row's last saved state points
+// single-domain DNS-01 renewals at the destination provider (ADR 0138, part d1).
+func moveUsesDestinationRenewal(row store.DNSProviderMove) bool {
+	return store.IsActiveDNSMovePhase(row.Phase) &&
+		row.Phase != store.DNSMoveCancelling &&
+		row.Phase != store.DNSMoveReleasing &&
+		(row.Phase == store.DNSMoveFinishing || row.DelegationState == delegationStateDestination)
 }
 
 func sameMoveTime(a, b *time.Time) bool {
@@ -2307,6 +2323,7 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 				terminal = store.DNSMoveFinished
 			}
 			now := p.now()
+			var prevHandedOff bool
 			_ = p.DB.Update(ctx, func(tx *store.Tx) error {
 				cur, err := tx.DNSProviderMoveOf(ctx, domain)
 				if errors.Is(err, store.ErrNotFound) {
@@ -2315,6 +2332,7 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 				if err != nil {
 					return err
 				}
+				prevHandedOff = moveUsesDestinationRenewal(cur)
 				cur.Phase = terminal
 				if r.After.GetPublish() != nil {
 					cur.Phase, err = p.reconcileMoveCleanup(ctx, tx, cur, terminal)
@@ -2334,6 +2352,9 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 			p.moveFlightMu.Lock()
 			delete(p.moveForceAt, domain)
 			p.moveFlightMu.Unlock()
+			if p.OnRenewalChange != nil && ((terminal == store.DNSMoveCancelled && prevHandedOff) || (terminal == store.DNSMoveFinished && !prevHandedOff)) {
+				p.OnRenewalChange(domain)
+			}
 			p.wakeMoves(false)
 		}
 	}

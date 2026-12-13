@@ -22,6 +22,8 @@ import {
   type TrafficDnsMove,
   type TrafficDnsMoveGap,
   TrafficDnsMoveGap_Side,
+  type TrafficDnsMoveRenewal,
+  TrafficDnsMoveRenewal_Reason,
   type TrafficEntry,
   type TrafficIngress,
   TrafficProblem,
@@ -1020,8 +1022,14 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
         ) : null}
         {detailText ? <p className="traffic-meta">{detailText}</p> : null}
         {cancelReason ? <p className="traffic-meta">{cancelReason}</p> : null}
+        {move.certificateRenewal ? (
+          <MoveCertificateRenewalLine renewal={move.certificateRenewal} toLabel={toLabel} sameKind={sameKind} />
+        ) : null}
         <div className="traffic-actions">
-          {(move.toUnreadable || move.fromUnreadable) && dnsMoveActions?.mayForceCheck ? (
+          {(move.toUnreadable ||
+            move.fromUnreadable ||
+            move.certificateRenewal?.reason === TrafficDnsMoveRenewal_Reason.DESTINATION_UNAVAILABLE) &&
+          dnsMoveActions?.mayForceCheck ? (
             <RouterButtonLink to="/settings/integrations" hash="integrations-dns" variant="secondary" size="sm">
               <Trans>Open DNS connections</Trans>
             </RouterButtonLink>
@@ -1167,6 +1175,61 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
       ) : null}
     </>
   );
+}
+
+/**
+ * Which DNS provider renews a moving domain's single-domain DNS-01 HTTPS
+ * certificate right now, and why (ADR 0138, section 8, part d1).
+ */
+function MoveCertificateRenewalLine({
+  renewal,
+  toLabel,
+  sameKind,
+}: {
+  renewal: TrafficDnsMoveRenewal;
+  toLabel: string;
+  sameKind: boolean;
+}) {
+  const { t } = useLingui();
+  const provider = dnsProviderLabel(renewal.providerKind, renewal.provider, sameKind);
+  if (renewal.reason === TrafficDnsMoveRenewal_Reason.DESTINATION_UNAVAILABLE) {
+    const detail = renewal.handedOff
+      ? t`Public DNS points at ${provider}, but Dockwell can't reach it, so renewal fails. Check DNS connections under Integrations.`
+      : t`Public DNS points at ${toLabel}, which can't prove this domain for its project, so renewal fails. Check DNS connections under Integrations.`;
+    return (
+      <div className="traffic-renewal">
+        <StatusBadge status="down" label={t`Renews through ${provider}`} />
+        <p className="traffic-meta">{detail}</p>
+      </div>
+    );
+  }
+  let line: string;
+  switch (renewal.reason) {
+    case TrafficDnsMoveRenewal_Reason.ON_SOURCE:
+      line = t`Renews through ${provider} · public DNS still points at ${provider}`;
+      break;
+    case TrafficDnsMoveRenewal_Reason.DELEGATED_TO_DESTINATION:
+      line = t`Renews through ${provider} · public DNS points at ${provider}`;
+      break;
+    case TrafficDnsMoveRenewal_Reason.RETURNED_TO_SOURCE:
+      line = t`Renews through ${provider} · public DNS moved back to ${provider}`;
+      break;
+    case TrafficDnsMoveRenewal_Reason.DELEGATION_UNSETTLED:
+      line = t`Renews through ${provider} · public DNS doesn't agree on ${toLabel} yet`;
+      break;
+    case TrafficDnsMoveRenewal_Reason.DELEGATION_UNAVAILABLE:
+      line = t`Renews through ${provider} · can't read public DNS now`;
+      break;
+    case TrafficDnsMoveRenewal_Reason.SWITCHED:
+      line = t`Renews through ${provider} · the domain moved to ${provider}`;
+      break;
+    case TrafficDnsMoveRenewal_Reason.CANCELLING:
+      line = t`Renews through ${provider} · the move was cancelled`;
+      break;
+    default:
+      line = t`Renews through ${provider}`;
+  }
+  return <p className="traffic-meta">{line}</p>;
 }
 
 /**

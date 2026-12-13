@@ -18,6 +18,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/certificate"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
+	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -422,6 +423,10 @@ func (p *Publisher) checkProviderCertificates(ctx context.Context, pp revision.P
 		if err != nil {
 			return err
 		}
+		autos, err := revision.Proofs(ctx, tx)
+		if err != nil {
+			return err
+		}
 		ids := make([]string, 0, len(routes))
 		for id := range routes {
 			ids = append(ids, id)
@@ -437,7 +442,22 @@ func (p *Publisher) checkProviderCertificates(ctx context.Context, pp revision.P
 				}
 				rt = edited
 			}
-			if rt.GetFleet() == nil || rt.GetTls() != "" || certificate.RouteProver(rt) != name {
+			if rt.GetTls() != "" {
+				continue
+			}
+			isProver := rt.GetFleet() != nil && certificate.RouteProver(rt) == name
+			mv := rt.GetPublish().GetMove()
+			isMoveDest := mv != nil && mv.GetProvider() == name
+			if isMoveDest && rt.GetFleet() == nil {
+				res, err := tx.GetResourceByID(ctx, id)
+				if err != nil {
+					return err
+				}
+				if cmp.Or(rt.GetProof(), autos[res.Scope+"/"+res.Name]) != route.ProofDNS {
+					isMoveDest = false
+				}
+			}
+			if !isProver && !isMoveDest {
 				continue
 			}
 			project, err := projectOfRoute(ctx, tx, id)
@@ -448,17 +468,28 @@ func (p *Publisher) checkProviderCertificates(ctx context.Context, pp revision.P
 			if err != nil {
 				return err
 			}
-			if now, _, _ := certificate.RouteProof(was, rt, project, held); now == "" {
-				continue
+			if isProver {
+				if now, _, _ := certificate.RouteProof(was, rt, project, held); now != "" {
+					if then, _, _ := certificate.RouteProof(will, rt, project, held); then == "" {
+						fix := "Keep " + rt.GetDomain() + "'s project and zone on " + name
+						if certificate.RoutePublisher(rt) == "" {
+							fix += ", or choose Renew through in Traffic path first"
+						}
+						return fmt.Errorf("%s renews the fleet HTTPS certificate for %s, and after this change it can't prove that name for its project, so the certificate stops renewing. %s", name, rt.GetDomain(), fix)
+					}
+				}
 			}
-			if then, _, _ := certificate.RouteProof(will, rt, project, held); then != "" {
-				continue
+			if isMoveDest {
+				destRoute := &resourcev1.Route{
+					Domain:  rt.GetDomain(),
+					Publish: &resourcev1.RoutePublish{Provider: mv.GetProvider(), Way: mv.GetWay()},
+				}
+				if now, _, _ := certificate.RouteProof(was, destRoute, project, held); now != "" {
+					if then, _, _ := certificate.RouteProof(will, destRoute, project, held); then == "" {
+						return fmt.Errorf("%s is the destination of an active DNS provider move for %s and proves its HTTPS certificate once public DNS switches, and after this change it can't prove that name for its project. Keep %s's project and zone on %s, or cancel the move in Traffic path first", name, rt.GetDomain(), rt.GetDomain(), name)
+					}
+				}
 			}
-			fix := "Keep " + rt.GetDomain() + "'s project and zone on " + name
-			if certificate.RoutePublisher(rt) == "" {
-				fix += ", or choose Renew through in Traffic path first"
-			}
-			return fmt.Errorf("%s renews the fleet HTTPS certificate for %s, and after this change it can't prove that name for its project, so the certificate stops renewing. %s", name, rt.GetDomain(), fix)
 		}
 		return nil
 	})

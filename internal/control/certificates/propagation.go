@@ -21,21 +21,49 @@ type Nameservers struct {
 	Every time.Duration
 }
 
+// nameserverWaiter waits for a challenge TXT record directly at a zone's
+// assigned authoritative nameservers instead of reading NS records from the
+// host resolver, which may still cache the retiring provider's nameservers
+// during a move's quiet period (ADR 0138, section 8, part d1).
+type nameserverWaiter interface {
+	WaitAt(ctx context.Context, nameservers []string, name, value string) error
+}
+
 // Wait asks each nameserver of the zone that holds name for its TXT records until
 // every one has value.
 func (n Nameservers) Wait(ctx context.Context, name, value string) error {
-	within, every := n.Within, n.Every
+	within := n.Within
 	if within == 0 {
 		within = 2 * time.Minute
-	}
-	if every == 0 {
-		every = 5 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
 	servers, err := nameserversOf(ctx, name)
 	if err != nil {
 		return err
+	}
+	return n.waitServers(ctx, within, servers, name, value)
+}
+
+// WaitAt asks each listed authoritative nameserver directly for name's TXT
+// records until every one answers value (ADR 0138, section 8, part d1).
+func (n Nameservers) WaitAt(ctx context.Context, nameservers []string, name, value string) error {
+	if len(nameservers) == 0 {
+		return n.Wait(ctx, name, value)
+	}
+	within := n.Within
+	if within == 0 {
+		within = 2 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
+	return n.waitServers(ctx, within, nameservers, name, value)
+}
+
+func (n Nameservers) waitServers(ctx context.Context, within time.Duration, servers []string, name, value string) error {
+	every := n.Every
+	if every == 0 {
+		every = 5 * time.Second
 	}
 	pending := slices.Clone(servers)
 	for {

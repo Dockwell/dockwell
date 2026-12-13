@@ -24247,6 +24247,12 @@ msgstr "Public DNS points at {delegated}, which doesn't serve this project, so r
 msgid "Public DNS points at {delegated}, which doesn't serve this project, so renewal through {pinned} fails. An install admin can add the project to {delegated}."
 msgstr "Public DNS points at {delegated}, which doesn't serve this project, so renewal through {pinned} fails. An install admin can add the project to {delegated}."
 
+msgid "Public DNS points at {provider}, but Dockwell can't reach it, so renewal fails. Check DNS connections under Integrations."
+msgstr "Public DNS points at {provider}, but Dockwell can't reach it, so renewal fails. Check DNS connections under Integrations."
+
+msgid "Public DNS points at {toLabel}, which can't prove this domain for its project, so renewal fails. Check DNS connections under Integrations."
+msgstr "Public DNS points at {toLabel}, which can't prove this domain for its project, so renewal fails. Check DNS connections under Integrations."
+
 msgid "Reading the traffic path"
 msgstr "Reading the traffic path"
 
@@ -24264,6 +24270,30 @@ msgstr "Renewal through {pinned} fails until an install admin has it renew throu
 
 msgid "Renewal through {pinned} fails until it renews through {delegated}."
 msgstr "Renewal through {pinned} fails until it renews through {delegated}."
+
+msgid "Renews through {provider}"
+msgstr "Renews through {provider}"
+
+msgid "Renews through {provider} · can't read public DNS now"
+msgstr "Renews through {provider} · can't read public DNS now"
+
+msgid "Renews through {provider} · public DNS doesn't agree on {toLabel} yet"
+msgstr "Renews through {provider} · public DNS doesn't agree on {toLabel} yet"
+
+msgid "Renews through {provider} · public DNS moved back to {provider}"
+msgstr "Renews through {provider} · public DNS moved back to {provider}"
+
+msgid "Renews through {provider} · public DNS points at {provider}"
+msgstr "Renews through {provider} · public DNS points at {provider}"
+
+msgid "Renews through {provider} · public DNS still points at {provider}"
+msgstr "Renews through {provider} · public DNS still points at {provider}"
+
+msgid "Renews through {provider} · the domain moved to {provider}"
+msgstr "Renews through {provider} · the domain moved to {provider}"
+
+msgid "Renews through {provider} · the move was cancelled"
+msgstr "Renews through {provider} · the move was cancelled"
 
 msgid "Review entry removal"
 msgstr "Review entry removal"

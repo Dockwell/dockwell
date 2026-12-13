@@ -13,17 +13,31 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/big"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/control/agentapi"
+	"github.com/dockwell/dockwell/internal/control/dnsproviders"
+	"github.com/dockwell/dockwell/internal/control/dnsproviders/hztest"
+	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/certificate"
+	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
+	"github.com/dockwell/dockwell/internal/resource/route"
+	"github.com/dockwell/dockwell/internal/resource/service"
 	"github.com/dockwell/dockwell/internal/revision"
+	"github.com/dockwell/dockwell/internal/scope"
+	"github.com/dockwell/dockwell/internal/secrets/secretstest"
 	"github.com/dockwell/dockwell/internal/store"
+	"github.com/dockwell/dockwell/internal/store/storetest"
 )
 
 type fakeAgent struct {
@@ -400,4 +414,296 @@ func TestUnprovenMessageNamesTheFixThatApplies(t *testing.T) {
 			t.Errorf("unprovenMessage(%q, %v) = %q", tc.prover, tc.released, got)
 		}
 	}
+}
+
+// ADR 0138, section 8, part d1: active single-domain DNS moves (both fleet and
+// single-server DNS-01) register Follow with released=false, while routes
+// covered by a shared wildcard certificate stay out of scope (part d2).
+func TestActiveMoveFollowsDelegationAndSkipsWildcards(t *testing.T) {
+	t.Parallel()
+	db, _ := storetest.Open(t, store.SQLite)
+	logger := slog.New(slog.DiscardHandler)
+	if _, err := revision.Setup(t.Context(), db, logger); err != nil {
+		t.Fatal(err)
+	}
+	reg := resource.NewRegistry(scope.ProjectType{}, scope.EnvironmentType{}, dnsprovider.Type{}, certificate.Type{}, &service.Driver{}, &route.Driver{})
+	keeper := secretstest.Keeper(db, reg)
+	eng := revision.New(db, reg, offlineAgents{}, keeper, logger)
+	eng.SetPublisher(nopPublisher{})
+	m := &Manager{DB: db, Keeper: keeper, ControlServer: func() string { return "srv_control" }}
+
+	now := time.Now()
+	if err := db.Update(t.Context(), func(tx *store.Tx) error {
+		return tx.CreateServer(t.Context(), store.Server{ID: "srv_1", Name: "web-1", CreatedAt: now, CertSerial: "x", CertNotAfter: now.Add(time.Hour)})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var orgID string
+	if err := db.View(t.Context(), func(tx *store.Tx) error {
+		org, err := tx.Organization(t.Context())
+		orgID = org.ID
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	apply := func(summary string, edits ...revision.Edit) {
+		t.Helper()
+		p, err := eng.Propose(t.Context(), revision.Proposal{Summary: summary, Actor: "usr_test", Edits: edits})
+		if err != nil {
+			t.Fatalf("%s propose: %v", summary, err)
+		}
+		if err := eng.Apply(t.Context(), p.Change); err != nil {
+			t.Fatalf("%s apply: %v", summary, err)
+		}
+	}
+	apply("Create project", revision.Edit{
+		Ref:  resource.Ref{Kind: scope.ProjectKind, Scope: orgID, Name: "shop"},
+		Spec: &resourcev1.Project{DisplayName: "Shop"},
+	})
+	var prjID string
+	if err := db.View(t.Context(), func(tx *store.Tx) error {
+		r, err := tx.GetResource(t.Context(), string(scope.ProjectKind), orgID, "shop")
+		prjID = r.ID
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	apply("Create environment", revision.Edit{
+		Ref:  resource.Ref{Kind: scope.EnvironmentKind, Scope: prjID, Name: "prod"},
+		Spec: &resourcev1.Environment{DisplayName: "Prod"},
+	})
+	var envID string
+	if err := db.View(t.Context(), func(tx *store.Tx) error {
+		r, err := tx.GetResource(t.Context(), string(scope.EnvironmentKind), prjID, "prod")
+		envID = r.ID
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	move := &resourcev1.RouteDnsMove{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS}
+	apply("Add providers, wildcard and moving routes",
+		revision.Edit{
+			Ref:     resource.Ref{Kind: service.Kind, Scope: envID, Name: "web"},
+			Spec:    &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "nginx:alpine"}}},
+			Servers: []string{"srv_1"},
+		},
+		revision.Edit{
+			Ref: resource.Ref{Kind: dnsprovider.Kind, Scope: orgID, Name: "cloudflare"},
+			Spec: &resourcev1.DnsProvider{
+				Provider: "cloudflare", ApiToken: "cf-token-0123456789abcdefghijklmnopqrstuvwxyz",
+				Zones: []string{"example.com", "example.org"}, Projects: []string{prjID},
+			},
+		},
+		revision.Edit{
+			Ref: resource.Ref{Kind: dnsprovider.Kind, Scope: orgID, Name: "hetzner"},
+			Spec: &resourcev1.DnsProvider{
+				Provider: "hetzner", ApiToken: "hz-token-0123456789abcdefghijklmnopqrstuvwxyz",
+				Zones: []string{"example.com", "example.org"}, Projects: []string{prjID},
+			},
+		},
+		revision.Edit{
+			Ref: resource.Ref{Kind: certificate.Kind, Scope: orgID, Name: "wild-cert"},
+			Spec: &resourcev1.DnsCertificate{
+				Domains: []string{"*.example.org"}, DnsProvider: "cloudflare", Projects: []string{prjID},
+			},
+		},
+		revision.Edit{
+			Ref: resource.Ref{Kind: route.Kind, Scope: envID, Name: "fleet"},
+			Spec: &resourcev1.Route{
+				Domain: "fleet.example.com", Service: "web", Port: 8080,
+				Fleet:   &resourcev1.RouteFleet{},
+				Publish: &resourcev1.RoutePublish{Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS, Move: move},
+			},
+			Servers: []string{"srv_1"},
+		},
+		revision.Edit{
+			Ref: resource.Ref{Kind: route.Kind, Scope: envID, Name: "single"},
+			Spec: &resourcev1.Route{
+				Domain: "single.example.com", Service: "web", Port: 8080, Proof: route.ProofDNS,
+				Publish: &resourcev1.RoutePublish{Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS, Move: move},
+			},
+			Servers: []string{"srv_1"},
+		},
+		revision.Edit{
+			Ref: resource.Ref{Kind: route.Kind, Scope: envID, Name: "wild"},
+			Spec: &resourcev1.Route{
+				Domain: "app.example.org", Service: "web", Port: 8080,
+				Fleet:   &resourcev1.RouteFleet{},
+				Publish: &resourcev1.RoutePublish{Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS, Move: move},
+			},
+			Servers: []string{"srv_1"},
+		},
+	)
+	var fleetID, singleID, wildCertID string
+	if err := db.View(t.Context(), func(tx *store.Tx) error {
+		r1, err := tx.GetResource(t.Context(), string(route.Kind), envID, "fleet")
+		if err != nil {
+			return err
+		}
+		r2, err := tx.GetResource(t.Context(), string(route.Kind), envID, "single")
+		if err != nil {
+			return err
+		}
+		c1, err := tx.GetResource(t.Context(), string(certificate.Kind), orgID, "wild-cert")
+		if err != nil {
+			return err
+		}
+		fleetID, singleID, wildCertID = r1.ID, r2.ID, c1.ID
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	wanted, _, err := m.wants(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fw := wanted[certificate.FleetHolder("fleet.example.com")]
+	if fw == nil || fw.Follow["fleet.example.com"].routeID != fleetID || fw.Follow["fleet.example.com"].released {
+		t.Fatalf("fleet moving route follow = %+v, want routeID=%s released=false", fw, fleetID)
+	}
+	sw := wanted["srv_1"]
+	if sw == nil || sw.Follow["single.example.com"].routeID != singleID || sw.Follow["single.example.com"].released {
+		t.Fatalf("single-server DNS-01 moving route follow = %+v, want routeID=%s released=false", sw, singleID)
+	}
+	cw := wanted[wildCertID]
+	if cw == nil || len(cw.Follow) != 0 {
+		t.Fatalf("shared wildcard certificate should not follow in part d1: %+v", cw)
+	}
+}
+
+// ADR 0138, section 8, part d1: RetryDomain clears failure backoff and dropped
+// waits for a domain whose move switched sides, without touching healthy holders.
+func TestRetryDomainClearsBackoffAndLeavesHealthyAlone(t *testing.T) {
+	t.Parallel()
+	m := newManager(t)
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	m.Now = func() time.Time { return now }
+
+	const failingDomain = "retry-fail.example.com"
+	const healthyDomain = "retry-ok.example.com"
+	failHolder := certificate.FleetHolder(failingDomain)
+	okHolder := certificate.FleetHolder(healthyDomain)
+
+	if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
+		return putJSON(t.Context(), tx, stateSetting, map[string]*held{
+			failHolder: {
+				Gen: 1, Names: []string{failingDomain}, Wanted: []string{failingDomain},
+				NotAfter: now.Add(20 * 24 * time.Hour), RenewAt: now.Add(-time.Hour),
+				Failures: 3, Next: now.Add(8 * time.Minute), Message: "DNS-01 failed",
+			},
+			okHolder: {
+				Gen: 1, Names: []string{healthyDomain}, Wanted: []string{healthyDomain},
+				NotAfter: now.Add(60 * 24 * time.Hour), RenewAt: now.Add(30 * 24 * time.Hour),
+			},
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var followed []string
+	m.FollowProof = func(_ context.Context, _, _, name, _ string) (string, string) {
+		followed = append(followed, name)
+		return "", ""
+	}
+	// Make the retry fail cleanly before ordering by returning an API error, so
+	// we can observe that FollowProof ran immediately for failHolder and NOT okHolder.
+	m.ProviderAPI = func(context.Context, string) (dnsproviders.API, error) {
+		return nil, errors.New("stop after follow")
+	}
+
+	wanted := map[Holder]*want{
+		failHolder: {
+			Holder: failHolder, Name: failingDomain, Names: []string{failingDomain},
+			Provider: map[string]string{failingDomain: "cloudflare"}, ZoneID: map[string]string{},
+			Follow: map[string]follow{failingDomain: {routeID: "rte_1", environment: "env_1", pinned: "cloudflare"}},
+		},
+		okHolder: {
+			Holder: okHolder, Name: healthyDomain, Names: []string{healthyDomain},
+			Provider: map[string]string{healthyDomain: "cloudflare"}, ZoneID: map[string]string{},
+			Follow: map[string]follow{healthyDomain: {routeID: "rte_2", environment: "env_1", pinned: "cloudflare"}},
+		},
+	}
+
+	// Without RetryDomain, failHolder stays in backoff and FollowProof is not called.
+	if err := m.tick(t.Context(), wanted, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(followed) != 0 {
+		t.Fatalf("without RetryDomain, backed-off holder ran FollowProof: %v", followed)
+	}
+
+	// RetryDomain wakes only failHolder (clearing backoff); okHolder stays untouched.
+	m.RetryDomain(failingDomain)
+	m.RetryDomain(healthyDomain)
+	if err := m.tick(t.Context(), wanted, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(followed, []string{failingDomain}) {
+		t.Fatalf("with RetryDomain, FollowProof ran for %v, want [%s]", followed, failingDomain)
+	}
+}
+
+// ADR 0138, section 8, part d1: solver.write returns the written zone's
+// assigned authoritative nameservers so propagation waits don't stall on a
+// host resolver caching the retiring provider's NS records during the quiet period.
+func TestSolverWriteReturnsZoneNameservers(t *testing.T) {
+	t.Parallel()
+	const tok = "hz-waitat-token-0123456789abcdefghijklmnopqrstuvwxyz"
+	fake := hztest.New(tok, "example.com")
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+
+	m := newManager(t)
+	api := &dnsproviders.Hetzner{Token: tok, Base: srv.URL + "/v1", Client: srv.Client(), PollInterval: time.Millisecond}
+	zones, err := api.Zones(t.Context())
+	if err != nil || len(zones) != 1 {
+		t.Fatalf("Zones = %v, %v", zones, err)
+	}
+	s := &solver{
+		m:         m,
+		providers: map[string]dnsproviders.API{"hetzner": api},
+		zones:     map[string][]dnsproviders.Zone{"hetzner": zones},
+	}
+	defer s.cleanup(t.Context())
+	ns, err := s.write(t.Context(), "hetzner", "app.example.com", "challenge-val")
+	if err != nil {
+		t.Fatalf("solver.write: %v", err)
+	}
+	if !slices.Equal(dnsproviders.NormalizeNameservers(ns), dnsproviders.HetznerDefaultNameservers) {
+		t.Fatalf("solver.write returned nameservers %v, want %v", ns, dnsproviders.HetznerDefaultNameservers)
+	}
+	// Verify Nameservers implements nameserverWaiter.
+	var w Waiter = Nameservers{}
+	if _, ok := w.(nameserverWaiter); !ok {
+		t.Fatal("Nameservers does not implement nameserverWaiter")
+	}
+}
+
+type offlineAgents struct{}
+
+func (offlineAgents) Agent(string) (resource.Agent, bool) { return nopAgent{}, true }
+
+type nopAgent struct{}
+
+func (nopAgent) Plan(_ context.Context, desired []resource.Desired) ([]resource.Step, error) {
+	out := make([]resource.Step, len(desired))
+	for i := range desired {
+		out[i] = resource.Step{Ref: desired[i].Ref, Action: resource.ActionCreate}
+	}
+	return out, nil
+}
+func (nopAgent) Apply(context.Context, resource.Step, proto.Message) error { return nil }
+func (nopAgent) Observe(_ context.Context, refs []resource.Ref) ([]proto.Message, error) {
+	return make([]proto.Message, len(refs)), nil
+}
+
+type nopPublisher struct{}
+
+func (nopPublisher) Plan(context.Context, string, []revision.PublishRoute, []revision.PublishProvider) (map[resource.Ref][]resource.Step, error) {
+	return nil, nil
+}
+
+func (nopPublisher) Apply(context.Context, string, revision.PublishRoute, resource.ProviderStep) (string, error) {
+	return "", nil
 }
