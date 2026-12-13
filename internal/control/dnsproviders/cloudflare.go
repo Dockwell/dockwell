@@ -186,6 +186,7 @@ var (
 	_ ProxyAPI          = (*Cloudflare)(nil)
 	_ TunnelAPI         = (*Cloudflare)(nil)
 	_ CapabilityChecker = (*Cloudflare)(nil)
+	_ DNSSECReader      = (*Cloudflare)(nil)
 )
 
 // ErrGlobalKey is a Cloudflare Global API Key offered where an API token goes, which
@@ -305,13 +306,24 @@ func (c *Cloudflare) Zones(ctx context.Context) ([]Zone, error) {
 			Account struct {
 				ID string `json:"id"`
 			} `json:"account"`
+			NameServers       []string `json:"name_servers"`
+			VanityNameServers []string `json:"vanity_name_servers"`
 		}
 		env, err := c.call(ctx, http.MethodGet, "/zones?per_page=50&page="+strconv.Itoa(page), nil, &got)
 		if err != nil {
 			return nil, err
 		}
 		for _, z := range got {
-			out = append(out, Zone{ID: z.ID, Name: strings.ToLower(z.Name), Account: z.Account.ID})
+			ns := z.NameServers
+			if len(z.VanityNameServers) > 0 {
+				ns = append(append([]string(nil), ns...), z.VanityNameServers...)
+			}
+			out = append(out, Zone{
+				ID:          z.ID,
+				Name:        strings.ToLower(z.Name),
+				Account:     z.Account.ID,
+				Nameservers: NormalizeNameservers(ns),
+			})
 		}
 		if env.Info == nil || page >= env.Info.TotalPages {
 			break
@@ -359,5 +371,31 @@ func (c *Cloudflare) Delete(ctx context.Context, zone Zone, id string) error {
 		return ErrNotARecordID
 	}
 	_, err := c.call(ctx, http.MethodDelete, "/zones/"+url.PathEscape(zone.ID)+"/dns_records/"+url.PathEscape(id), nil, nil)
+	return err
+}
+
+// DNSSECEnabled reports whether DNSSEC signing is currently active or pending
+// for zone at Cloudflare (ADR 0138). An error means the signing state is unknown.
+func (c *Cloudflare) DNSSECEnabled(ctx context.Context, zone Zone) (bool, error) {
+	var got struct {
+		Status string `json:"status"`
+	}
+	if _, err := c.call(ctx, http.MethodGet, "/zones/"+url.PathEscape(zone.ID)+"/dnssec", nil, &got); err != nil {
+		return false, err
+	}
+	switch strings.ToLower(strings.TrimSpace(got.Status)) {
+	case "active", "pending", "pending-disabled":
+		return true, nil
+	case "disabled":
+		return false, nil
+	default:
+		return false, fmt.Errorf("Cloudflare returned an unknown DNSSEC signing state for %s", zone.Name)
+	}
+}
+
+// DisableDNSSEC stops signing a Cloudflare zone. The caller checks public DS
+// records before invoking this zone-wide action.
+func (c *Cloudflare) DisableDNSSEC(ctx context.Context, zone Zone) error {
+	_, err := c.call(ctx, http.MethodPatch, "/zones/"+url.PathEscape(zone.ID)+"/dnssec", map[string]string{"status": "disabled"}, nil)
 	return err
 }

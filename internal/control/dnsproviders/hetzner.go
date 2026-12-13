@@ -198,10 +198,13 @@ func (z *hetznerZoneID) UnmarshalJSON(b []byte) error {
 }
 
 type hetznerZoneWire struct {
-	ID   hetznerZoneID `json:"id"`
-	Name string        `json:"name"`
-	Mode string        `json:"mode"`
-	TTL  int           `json:"ttl"`
+	ID                       hetznerZoneID `json:"id"`
+	Name                     string        `json:"name"`
+	Mode                     string        `json:"mode"`
+	TTL                      int           `json:"ttl"`
+	AuthoritativeNameservers struct {
+		Assigned []string `json:"assigned"`
+	} `json:"authoritative_nameservers"`
 }
 
 type hetznerRRSetRecord struct {
@@ -404,11 +407,17 @@ func (h *Hetzner) Zones(ctx context.Context) ([]Zone, error) {
 			if name == "" {
 				continue
 			}
+			ns := NormalizeNameservers(z.AuthoritativeNameservers.Assigned)
+			readOnly := z.Mode != "" && !strings.EqualFold(z.Mode, "primary")
+			if len(ns) == 0 && !readOnly {
+				ns = NormalizeNameservers(HetznerDefaultNameservers)
+			}
 			out = append(out, Zone{
-				ID:         string(z.ID),
-				Name:       name,
-				ReadOnly:   z.Mode != "" && !strings.EqualFold(z.Mode, "primary"),
-				DefaultTTL: z.TTL,
+				ID:          string(z.ID),
+				Name:        name,
+				ReadOnly:    readOnly,
+				DefaultTTL:  z.TTL,
+				Nameservers: ns,
 			})
 		}
 		if got.Meta.Pagination.NextPage == nil || *got.Meta.Pagination.NextPage <= page {
@@ -685,6 +694,35 @@ func (h *Hetzner) CreateRecord(ctx context.Context, zone Zone, r Record) (Record
 		TTL:     outTTL,
 		Comment: r.Comment,
 	}, nil
+}
+
+// ChangeRecordComment updates a single live value's comment without replacing
+// the rest of its RRSet. The returned receipt reflects the new comment digest.
+func (h *Hetzner) ChangeRecordComment(ctx context.Context, zone Zone, record Record, comment string) (Record, error) {
+	key, ok := parseHetznerRecordID(record.ID)
+	if !ok || key.zoneID != zone.ID {
+		return Record{}, ErrNotARecordID
+	}
+	unlock, err := h.lockRRSet(ctx, zone.ID, key.rrName, key.rrType)
+	if err != nil {
+		return Record{}, err
+	}
+	defer unlock()
+	record, err = h.RecordByID(ctx, zone, record.ID)
+	if err != nil {
+		return Record{}, err
+	}
+	path := hetznerRRSetPath(zone.ID, key.rrName, key.rrType) + "/actions/update_records"
+	body := map[string]any{"records": []hetznerRRSetRecord{{Value: key.wireValue, Comment: comment}}}
+	act, err := h.callMutate(ctx, path, body)
+	if err == nil {
+		err = h.waitAction(ctx, act)
+	}
+	if err != nil {
+		return Record{}, err
+	}
+	record.ID, record.Comment = hetznerRecordID(zone.ID, key.rrName, key.rrType, key.wireValue, comment), comment
+	return record, nil
 }
 
 // ChangeTTL updates an existing RRSet's TTL in place via /actions/change_ttl

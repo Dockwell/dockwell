@@ -245,11 +245,34 @@ export function changing(plan: Plan | undefined): PlannedResource[] {
   return (plan?.resources ?? []).filter((r) => r.action !== PlanAction.NONE);
 }
 
+/**
+ * Whether an access is a reviewed decision about DNS records or a certificate at a
+ * provider: taking a record on, or what a DNS provider move gives up (ADR 0104, ADR
+ * 0138). It asks for a passkey, but runs nothing on a server.
+ */
+export function dnsConsent(kind: HostAccessKind): boolean {
+  switch (kind) {
+    case HostAccessKind.CLOUDFLARE_TAKEOVER:
+    case HostAccessKind.DNS_HAND_OVER:
+    case HostAccessKind.DNS_MOVE_DELETE:
+    case HostAccessKind.DNS_KEPT_COPY:
+    case HostAccessKind.DNSSEC_OFF:
+    case HostAccessKind.CERTIFICATE_PROOF:
+    case HostAccessKind.DNS_CANCEL_DELETE:
+    case HostAccessKind.DNS_DROP_DELETE:
+    case HostAccessKind.DNS_REMOVAL_DELETE:
+    case HostAccessKind.DNS_TAKE_BACK:
+      return true;
+    default:
+      return false;
+  }
+}
+
 /** True for what is as good as root on the server, as the plan says, and always for Docker's socket and the server's network. */
 export function asGoodAsRoot(access: HostAccess): boolean {
-  // Taking on a record made in Cloudflare asks for a passkey as root does, but runs
-  // nothing on a server, so it reads as itself, not as root (ADR 0104, section 5).
-  if (access.kind === HostAccessKind.CLOUDFLARE_TAKEOVER) return false;
+  // A decision about DNS records asks for a passkey as root does, but runs nothing
+  // on a server, so it reads as itself, not as root (ADR 0104, section 5).
+  if (dnsConsent(access.kind)) return false;
   return (
     access.sameAsRoot || access.kind === HostAccessKind.DOCKER_SOCKET || access.kind === HostAccessKind.HOST_NETWORK
   );

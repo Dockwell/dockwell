@@ -33,8 +33,14 @@ type API struct {
 	Tokens map[string]Token
 	// Zones are the zones it holds, by name.
 	Zones []string
+	// Nameservers overrides the assigned Cloudflare nameservers per zone (ADR 0138).
+	// Zones without an entry return DefaultNameservers.
+	Nameservers map[string][]string
 	// SSL is each zone's SSL/TLS mode; "full" where it says none.
 	SSL map[string]string
+	// DNSSEC is each zone's DNSSEC status ("active", "pending", "disabled");
+	// "disabled" where it says none (ADR 0138).
+	DNSSEC map[string]string
 	// records are the records written, by zone, then ID.
 	records map[string]map[string]Record
 	// Tunnels are the account's tunnels, by ID.
@@ -125,7 +131,7 @@ var IDs = map[string]string{ //nolint:gosec // permission groups' public IDs, no
 // New is a stand-in that holds zones, and takes token for each of them, reading and
 // writing.
 func New(token string, zones ...string) *API {
-	return &API{Tokens: map[string]Token{token: {Reads: zones, Writes: zones}}, Zones: zones}
+	return &API{Tokens: map[string]Token{token: {Reads: zones, Writes: zones}}, Zones: zones, DNSSEC: map[string]string{}}
 }
 
 // Records are the records in zone now, by name.
@@ -203,6 +209,17 @@ func (a *API) setDocument(t *Tunnel, doc json.RawMessage) {
 		t.Version++
 	}
 	t.Config = bytes.Clone(doc)
+}
+
+// DefaultNameservers are the assigned Cloudflare nameservers returned for zones
+// without a per-zone override in API.Nameservers (ADR 0138).
+var DefaultNameservers = []string{"ada.ns.cloudflare.com", "bob.ns.cloudflare.com"}
+
+func (a *API) nameserversOf(zone string) []string {
+	if ns := a.Nameservers[zone]; len(ns) > 0 {
+		return slices.Clone(ns)
+	}
+	return slices.Clone(DefaultNameservers)
 }
 
 // zoneID is a zone's ID, as Cloudflare gives one.
@@ -285,7 +302,12 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var zones []map[string]any
 		for _, z := range a.Zones {
 			if slices.Contains(t.Reads, z) {
-				zones = append(zones, map[string]any{"id": zoneID(z), "name": z, "account": map[string]string{"id": Account}})
+				zones = append(zones, map[string]any{
+					"id":           zoneID(z),
+					"name":         z,
+					"account":      map[string]string{"id": Account},
+					"name_servers": a.nameserversOf(z),
+				})
 			}
 		}
 		succeed(w, zones, map[string]int{"page": 1, "total_pages": 1})
@@ -340,7 +362,12 @@ func (a *API) zone(w http.ResponseWriter, r *http.Request, t Token, parts []stri
 	}
 	switch {
 	case len(parts) == 1 && r.Method == http.MethodGet:
-		succeed(w, map[string]any{"id": zoneID(zone), "name": zone, "account": map[string]string{"id": Account}}, nil)
+		succeed(w, map[string]any{
+			"id":           zoneID(zone),
+			"name":         zone,
+			"account":      map[string]string{"id": Account},
+			"name_servers": a.nameserversOf(zone),
+		}, nil)
 	case len(parts) == 3 && parts[1] == "settings" && parts[2] == "ssl" && r.Method == http.MethodGet:
 		if !t.has("Zone Settings Read", "Zone Settings Write") {
 			fail(w, http.StatusForbidden, 9109, "Unauthorized to access requested resource")
@@ -368,6 +395,21 @@ func (a *API) zone(w http.ResponseWriter, r *http.Request, t Token, parts []stri
 		}
 		a.SSL[zone] = body.Value
 		succeed(w, map[string]any{"id": "ssl", "value": body.Value, "editable": true}, nil)
+	case len(parts) == 2 && parts[1] == "dnssec" && r.Method == http.MethodGet:
+		status := cmp.Or(a.DNSSEC[zone], "disabled")
+		succeed(w, map[string]any{"status": status}, nil)
+	case len(parts) == 2 && parts[1] == "dnssec" && r.Method == http.MethodPatch:
+		if !slices.Contains(t.Writes, zone) {
+			fail(w, http.StatusForbidden, 9109, "Unauthorized to access requested resource")
+			return
+		}
+		var body struct{ Status string }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Status != "disabled" {
+			fail(w, http.StatusBadRequest, 1007, "Invalid DNSSEC status")
+			return
+		}
+		a.DNSSEC[zone] = body.Status
+		succeed(w, map[string]string{"status": body.Status}, nil)
 	case len(parts) >= 2 && parts[1] == "dns_records":
 		a.records2(w, r, t, zone, parts[2:])
 	default:
@@ -420,6 +462,28 @@ func (a *API) records2(w http.ResponseWriter, r *http.Request, t Token, zone str
 		succeed(w, rec, nil)
 	case !slices.Contains(t.Writes, zone):
 		fail(w, http.StatusForbidden, 10000, "Authentication error")
+	case r.Method == http.MethodPatch && len(parts) == 1:
+		rec, ok := a.records[zone][parts[0]]
+		if !ok {
+			fail(w, http.StatusNotFound, 81044, "Record does not exist.")
+			return
+		}
+		var body struct {
+			TTL     *int
+			Comment *string
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || (body.TTL != nil && *body.TTL <= 0) {
+			fail(w, http.StatusBadRequest, 9005, "TTL is invalid")
+			return
+		}
+		if body.TTL != nil {
+			rec.TTL = *body.TTL
+		}
+		if body.Comment != nil {
+			rec.Comment = *body.Comment
+		}
+		a.records[zone][parts[0]] = rec
+		succeed(w, rec, nil)
 	case r.Method == http.MethodPost && len(parts) == 0:
 		var body Record
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Type == "" || body.Content == "" {
@@ -609,6 +673,16 @@ func (a *API) SetMode(zone, mode string) {
 		a.SSL = map[string]string{}
 	}
 	a.SSL[zone] = mode
+}
+
+// SetDNSSEC sets zone's DNSSEC status ("active", "pending", "disabled").
+func (a *API) SetDNSSEC(zone, status string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.DNSSEC == nil {
+		a.DNSSEC = map[string]string{}
+	}
+	a.DNSSEC[zone] = status
 }
 
 // OnPut sets BeforePut while requests may be served.

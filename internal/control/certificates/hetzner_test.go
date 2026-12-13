@@ -168,18 +168,23 @@ func TestDNS01FleetHeldReceiptUsesChosenProviderAndRefusesTie(t *testing.T) {
 		Publish: &resourcev1.RoutePublish{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
 	}
 
-	// Before the publishing step commits its held receipt, publishedBy returns ""
+	// Before the publishing step commits its held receipt, RouteProof returns ""
 	// so every-project credentials cannot prove an unowned/uncommitted name.
-	var got, zoneID string
-	if err := db.View(t.Context(), func(tx *store.Tx) error {
-		var err error
-		got, zoneID, err = publishedBy(t.Context(), tx, providers, "rte_fleet", fleetRoute)
-		return err
-	}); err != nil {
-		t.Fatal(err)
+	proof := func() (string, string) {
+		t.Helper()
+		var got, zoneID string
+		if err := db.View(t.Context(), func(tx *store.Tx) error {
+			held, err := revision.CertificateHeld(t.Context(), tx, "rte_fleet", fleetRoute)
+			got, zoneID, _ = certificate.RouteProof(providers, fleetRoute, "prj_1", held)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return got, zoneID
 	}
+	got, zoneID := proof()
 	if got != "" || zoneID != "" {
-		t.Fatalf("publishedBy before held receipt = (%q, %q), want empty", got, zoneID)
+		t.Fatalf("RouteProof before held receipt = (%q, %q), want empty", got, zoneID)
 	}
 
 	// Commit the held fleet receipt written by publish.Apply (holdRecord).
@@ -194,22 +199,16 @@ func TestDNS01FleetHeldReceiptUsesChosenProviderAndRefusesTie(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Now publishedBy authorizes Hetzner (not Cloudflare!) AND carries pinned ZoneID "1001" (C12).
-	if err := db.View(t.Context(), func(tx *store.Tx) error {
-		var err error
-		got, zoneID, err = publishedBy(t.Context(), tx, providers, "rte_fleet", fleetRoute)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
+	// Now RouteProof authorizes Hetzner (not Cloudflare!) AND carries pinned ZoneID "1001" (C12).
+	got, zoneID = proof()
 	if got != "hetzner" || zoneID != "1001" {
-		t.Fatalf("publishedBy with committed held fleet receipt = (%q, %q), want (hetzner, 1001)", got, zoneID)
+		t.Fatalf("RouteProof with committed held fleet receipt = (%q, %q), want (hetzner, 1001)", got, zoneID)
 	}
 
 	// And placeFleet places the fleet domain on Hetzner with pinned ZoneID "1001".
 	m := &Manager{DB: db}
 	out := map[Holder]*want{}
-	m.placeFleet(out, nil, providers, "fleet.example.com", "prj_1", "srv_1", nil, got)
+	m.placeFleet(out, nil, providers, "fleet.example.com", "prj_1", "srv_1", nil, got, false)
 	pinZone(out, "fleet.example.com", got, zoneID)
 	w := out[certificate.FleetHolder("fleet.example.com")]
 	if w == nil || w.Provider["fleet.example.com"] != "hetzner" || w.ZoneID["fleet.example.com"] != "1001" {

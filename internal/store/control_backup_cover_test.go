@@ -37,6 +37,7 @@ var noBackupTrigger = map[string]string{
 	"control_moves":           "a move's own record, written through the fence while the store takes no other writes (ADR 0126)",
 	"control_undo":            "the receiver's local fence and return proof, written after it stops taking backups (ADR 0126)",
 	"database_failover_state": "generation high-water mark and outcome; arming and promotion commit revisions that schedule backups, and agents adopt higher generations on connect after a restore (ADR 0137)",
+	"dns_provider_moves":      "live delegation and authoritative probe state refreshed periodically; starting, cancelling and finishing a move commit route revisions that schedule backups (ADR 0138)",
 }
 
 func TestEveryTableHasAControlBackupTriggerOrExclusion(t *testing.T) {

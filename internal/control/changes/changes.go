@@ -11,6 +11,7 @@ package changes
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -2298,7 +2299,7 @@ func intentProto(i *revision.Intent) *dockwellv1.Intent {
 func stepProto(s *revision.StepProgress) *dockwellv1.StepProgress {
 	p := &dockwellv1.StepProgress{
 		ServerId: s.Server, ResourceId: s.ResourceID, Resource: resourcepb.Ref(s.Ref), Action: resourcepb.Action(s.Action),
-		DockerReceipts: s.DockerReceipts, DockerImageReceipts: s.DockerImageReceipts, State: stepStates[s.State], Message: s.Message, Activity: s.Activity, Detail: s.Detail, Reason: s.Reason, Lost: s.Lost,
+		DockerReceipts: s.DockerReceipts, DockerImageReceipts: s.DockerImageReceipts, State: stepStates[s.State], Message: s.Message, Activity: s.Activity, Detail: s.Detail, Reason: s.Reason, Lost: s.Lost, DnsMoveProblem: s.DNSMoveProblem,
 		Wave:  int32(s.Wave), //nolint:gosec // a wave's number, at most the fleet's size
 		Phase: dockwellv1.StepPhase(s.Phase), DoneBytes: s.Done, TotalBytes: s.Total,
 	}
@@ -2338,6 +2339,7 @@ var codes = []struct {
 	{revision.ErrNeedsRole, connect.CodePermissionDenied, "needs_role"},
 	{scope.ErrNotFound, connect.CodeNotFound, "not_found"},
 	{revision.ErrLiveProviderMove, connect.CodeFailedPrecondition, "dns_provider_move_unsupported"},
+	{revision.ErrMoveDestinationConflict, connect.CodeFailedPrecondition, "dns_move_destination_conflict"},
 	{revision.ErrInvalid, connect.CodeInvalidArgument, "invalid"},
 	{revision.ErrAlreadyExists, connect.CodeInvalidArgument, "already_exists"},
 	{revision.ErrStale, connect.CodeFailedPrecondition, "plan_stale"},
@@ -2398,6 +2400,13 @@ func (h *Handler) rpcError(ctx context.Context, err error) error {
 		refusal.Meta().Set("Dockwell-Environment", inUse.Server.Scope)
 		return refusal
 	}
+	if move, ok := errors.AsType[*revision.DNSMoveRefusal](err); ok {
+		refusal := authapi.ReasonError(connect.CodeFailedPrecondition, err, revision.ReasonDNSMoveRefused)
+		if data, err := json.Marshal(move.Problem); err == nil {
+			refusal.Meta().Set("Dockwell-Dns-Move", string(data))
+		}
+		return refusal
+	}
 	var providerMove *revision.LiveProviderMoveError
 	if errors.As(err, &providerMove) {
 		refusal := authapi.ReasonError(connect.CodeFailedPrecondition, err, "dns_provider_move_unsupported")
@@ -2415,6 +2424,31 @@ func (h *Handler) rpcError(ctx context.Context, err error) error {
 		}
 		if providerMove.ToKind != "" {
 			refusal.Meta().Set("Dockwell-To-Provider-Kind", providerMove.ToKind)
+		}
+		if providerMove.IsFleet {
+			refusal.Meta().Set("Dockwell-Fleet", "true")
+		}
+		if providerMove.SubReason != "" {
+			refusal.Meta().Set("Dockwell-Move-Subreason", providerMove.SubReason)
+		}
+		return refusal
+	}
+	var moveConflict *revision.MoveDestinationConflictError
+	if errors.As(err, &moveConflict) {
+		refusal := authapi.ReasonError(connect.CodeFailedPrecondition, err, "dns_move_destination_conflict")
+		if moveConflict.Domain != "" {
+			refusal.Meta().Set("Dockwell-Domain", moveConflict.Domain)
+		}
+		if moveConflict.ToProvider != "" {
+			refusal.Meta().Set("Dockwell-To-Provider", moveConflict.ToProvider)
+		}
+		if moveConflict.ToKind != "" {
+			refusal.Meta().Set("Dockwell-To-Provider-Kind", moveConflict.ToKind)
+		}
+		if len(moveConflict.Records) > 0 {
+			if b, merr := json.Marshal(moveConflict.Records); merr == nil {
+				refusal.Meta().Set("Dockwell-Conflict-Records", string(b))
+			}
 		}
 		return refusal
 	}

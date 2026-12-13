@@ -11,6 +11,7 @@ import {
   ChangeElsewhereSchema,
   ChangeState,
   DatabaseDumpSchema,
+  DnsMoveDetailCode,
   DomainCheckSchema,
   DomainCheckState,
   DroppedMountSchema,
@@ -28,8 +29,10 @@ import {
   PlanStepSchema,
   PlanSummarySchema,
   type PortMappingSchema,
+  ProviderAction,
   ResourceRefSchema,
   RestorePlanSchema,
+  Role,
   RolloutPlanSchema,
   RouteAnswersSchema,
   RouteGoesSchema,
@@ -54,6 +57,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
 import { expectAccessible } from "../../test/a11y";
+import { authState, mira } from "../../test/auth";
 import { applied, moved, openHowItWorks, shopPlanned, watched, webPlanned } from "../../test/changes";
 import {
   type Api,
@@ -492,6 +496,169 @@ describe("the plan sheet", () => {
     await expectAccessible(document.body);
     await user.click(apply);
     await waitFor(() => expect(applies[0]?.fingerprint).toBe("a1b2c3d4e5f60718293a4b5c6d7e8f90"));
+  });
+
+  it("shows the HTTPS line of an unverified DNS release and applies it without a typed code", async () => {
+    const user = userEvent.setup();
+    const applies: ApplyChangeRequest[] = [];
+    const release = webPlanned();
+    const server = release.plan?.servers[0];
+    if (!server) throw new Error("webPlanned has no server");
+    server.steps.push(
+      create(PlanStepSchema, {
+        provider: {
+          action: ProviderAction.RELEASE_DNS,
+          provider: "hetzner",
+          name: "app.example.com",
+          was: "app.example.com A 192.0.2.1 (hetzner)",
+          to: "2026-12-18T15:00:00Z",
+          delegationConfirmedAt: "2026-12-12T10:00:00Z",
+          certificateUnverified: true,
+        },
+      }),
+    );
+    renderSheet(proposeWeb, {
+      changes: {
+        proposeChange: () => ({ change: release }),
+        watchChange: feed<WatchChangeResponse>().stream,
+        applyChange: (req) => {
+          applies.push(req);
+          return { change: release };
+        },
+      },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+    expect(
+      within(sheet).getByText(
+        /Dockwell can't read public DNS now\. It last pointed at hetzner on .*, so the fleet certificate renews there, or HTTPS stops at /,
+      ),
+    ).toBeVisible();
+    expect(within(sheet).getByText("If public DNS moved since, choose Renew through in Traffic path.")).toBeVisible();
+    expect(within(sheet).getByText("app.example.com A 192.0.2.1 (hetzner)")).toBeVisible();
+    expect(within(sheet).queryByLabelText(/Type .* to apply it/)).toBeNull();
+    await user.click(within(sheet).getByRole("button", { name: /Apply plan/ }));
+    await waitFor(() => expect(applies).toHaveLength(1));
+  });
+
+  // R3: each step a DNS provider move takes a passkey for says what it does at the
+  // provider, never that a record made in Cloudflare becomes Dockwell's (ADR 0138).
+  it.each([
+    {
+      kind: HostAccessKind.DNS_HAND_OVER,
+      access: { path: "app.example.com" },
+      title: "Dockwell stops managing app.example.com's DNS records",
+      detail: "They stay at the providers for you to keep current. Publishing it again takes them back after a review.",
+    },
+    {
+      kind: HostAccessKind.DNS_HAND_OVER,
+      access: { path: "app.example.com", detail: "A 203.0.113.10", type: "hetzner", address: "hetzner" },
+      title: "Dockwell stops managing A 203.0.113.10 for app.example.com at Hetzner",
+      detail: "It stays there for you to keep current.",
+    },
+    {
+      kind: HostAccessKind.DNS_MOVE_DELETE,
+      access: { path: "app.example.com", detail: "A 203.0.113.10", type: "hetzner", address: "hetzner" },
+      title: "Deletes Dockwell's A 203.0.113.10 for app.example.com at Hetzner",
+      detail: "The move ends there. Undo can't put it back, but another move can.",
+    },
+    {
+      kind: HostAccessKind.DNS_CANCEL_DELETE,
+      access: { path: "app.example.com", detail: "A 203.0.113.10", type: "hetzner", address: "hetzner" },
+      title: "Deletes Dockwell's A 203.0.113.10 for app.example.com at Hetzner",
+      detail: "Undo starts the move again and writes it back.",
+    },
+    {
+      kind: HostAccessKind.DNS_DROP_DELETE,
+      access: { path: "app.example.com", detail: "A 198.51.100.20", type: "cloudflare", address: "cloudflare" },
+      title: "Deletes Dockwell's A 198.51.100.20 for app.example.com at Cloudflare",
+      detail: "Adding the server back, or undo, writes it again.",
+    },
+    {
+      kind: HostAccessKind.DNS_REMOVAL_DELETE,
+      access: { path: "app.example.com", detail: "A 203.0.113.10", type: "cloudflare", address: "cloudflare" },
+      title: "Deletes Dockwell's A 203.0.113.10 for app.example.com at Cloudflare",
+      detail: "Undo publishes the domain again.",
+    },
+    {
+      kind: HostAccessKind.DNS_TAKE_BACK,
+      access: { path: "app.example.com", detail: "A 203.0.113.10", type: "hetzner", address: "hetzner" },
+      title: "Dockwell takes back A 203.0.113.10 for app.example.com at Hetzner",
+      detail:
+        "It was yours to manage after DNS management was released. Dockwell manages it again and may delete it later.",
+    },
+    {
+      kind: HostAccessKind.DNS_KEPT_COPY,
+      access: { path: "app.example.com", detail: "A 192.0.2.9", type: "cloudflare", address: "cloudflare" },
+      title: "A 192.0.2.9 for app.example.com isn't put back at Cloudflare",
+      detail: "Dockwell keeps it under Integrations, where Put it back writes it again.",
+    },
+    {
+      kind: HostAccessKind.DNSSEC_OFF,
+      access: { path: "example.com", type: "cloudflare", address: "cloudflare" },
+      title: "Turns off DNSSEC for all of example.com at Cloudflare",
+      detail: "Every name in the zone stops being signed. Undo doesn't turn it back on.",
+    },
+    {
+      kind: HostAccessKind.CERTIFICATE_PROOF,
+      access: { path: "app.example.com", detail: "cloudflare", type: "hetzner", address: "hetzner" },
+      title: "hetzner renews app.example.com's HTTPS certificate from now on",
+      detail: "It replaces cloudflare. Undo goes back to cloudflare only while public DNS points there.",
+    },
+    {
+      kind: HostAccessKind.CLOUDFLARE_TAKEOVER,
+      access: { path: "app.example.com", detail: "A 192.0.2.9", type: "hetzner" },
+      title: "app.example.com's A 192.0.2.9, made in Hetzner, becomes Dockwell's",
+      detail: "Dockwell keeps it whole, so undo puts it back.",
+    },
+  ])("words the passkey for $kind as what it does: $title", async ({ kind, access, title, detail }) => {
+    const planned = webPlanned();
+    const plan = planned.plan;
+    const server = plan?.servers[0];
+    if (!plan || !server) throw new Error("webPlanned has no server");
+    plan.hostAccess = true;
+    server.steps.push(
+      create(PlanStepSchema, {
+        resourceId: plan.resources[0]?.id ?? "",
+        hostAccess: [create(HostAccessSchema, { kind, sameAsRoot: true, ...access })],
+        provider: { action: ProviderAction.RELEASE_DNS, provider: "hetzner", name: "app.example.com" },
+      }),
+    );
+    renderSheet(proposeWeb, {
+      changes: { proposeChange: () => ({ change: planned }), watchChange: feed<WatchChangeResponse>().stream },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+    expect(within(sheet).getByText(title)).toBeVisible();
+    expect(within(sheet).getByText(detail)).toBeVisible();
+    if (kind !== HostAccessKind.CLOUDFLARE_TAKEOVER) {
+      expect(within(sheet).queryByText(/becomes Dockwell's/)).toBeNull();
+      expect(within(sheet).queryByText(/made in Cloudflare/)).toBeNull();
+    }
+  });
+
+  it("names the provider a moved certificate proof renews through", async () => {
+    const renew = webPlanned();
+    const server = renew.plan?.servers[0];
+    if (!server) throw new Error("webPlanned has no server");
+    server.steps.push(
+      create(PlanStepSchema, {
+        provider: {
+          action: ProviderAction.MOVE_CERTIFICATE_PROOF,
+          provider: "hetzner",
+          providerKind: "hetzner",
+          name: "app.example.com",
+          was: "cloudflare",
+          to: "hetzner",
+        },
+      }),
+    );
+    renderSheet(proposeWeb, {
+      changes: { proposeChange: () => ({ change: renew }), watchChange: feed<WatchChangeResponse>().stream },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+    expect(within(sheet).getByText("Renew HTTPS for app.example.com through hetzner")).toBeVisible();
+    expect(
+      within(sheet).getByText("Renewed through cloudflare until now. Nothing changes at either provider."),
+    ).toBeVisible();
   });
 
   it("quotes what a spec holds, so it can't write the plan's words", async () => {
@@ -1572,6 +1739,49 @@ describe("the plan sheet", () => {
     expect(sheet.textContent).toContain("find out what its remove does to the folder it runs from");
     // Each of these would lose what the service mounts, or stop what was taken on.
     expect(sheet.textContent).not.toMatch(/keep its data|Stop it in|or remove it there/);
+  });
+
+  it.each([
+    [DnsMoveDetailCode.FINISHING, "app.example.com 仍有旧 DNS 记录。请打开流量路径，完成迁移或解除 DNS 管理。"],
+    [DnsMoveDetailCode.CANCELLING, "app.example.com 仍有新 DNS 记录。请打开流量路径，取消迁移或解除 DNS 管理。"],
+    [
+      DnsMoveDetailCode.RELEASING,
+      "app.example.com 的 DNS 管理仍在解除中。请先在流量路径中重试解除 DNS 管理，再编辑域名。",
+    ],
+    [
+      DnsMoveDetailCode.CANCELLING,
+      "app.example.com 仍有新 DNS 记录。请在流量路径中取消迁移，或请安装管理员解除 DNS 管理。",
+      Role.DEVELOPER,
+    ],
+  ])("localizes the DNS cleanup refusal (%s)", async (code, expected, role = Role.ADMIN) => {
+    await activateLocale("zh-CN");
+    try {
+      const root = createRootRoute({
+        component: () => (
+          <ChangeSheetProvider>
+            <Opener opening={proposeWeb} />
+          </ChangeSheetProvider>
+        ),
+      });
+      const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
+      renderWithApi(<RouterProvider router={router} />, {
+        auth: { getAuthState: () => authState({ user: { ...mira, role } }) },
+        changes: {
+          proposeChange: () => {
+            throw new ConnectError("provider error detail", Code.FailedPrecondition, {
+              "Dockwell-Error": "dns_move_refused",
+              "Dockwell-Dns-Move": JSON.stringify({ code, domain: "app.example.com" }),
+            });
+          },
+          watchChange: feed<WatchChangeResponse>().stream,
+        },
+      });
+      expect(await screen.findByText(expected)).toBeVisible();
+      expect(screen.queryByText(/provider error detail/)).not.toBeInTheDocument();
+    } finally {
+      cleanup();
+      await activateLocale("en");
+    }
   });
 
   it("sets the commands in a refusal apart, as the panel's font joins their dashes", async () => {

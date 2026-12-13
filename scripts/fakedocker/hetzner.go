@@ -21,7 +21,7 @@ const (
 
 // serveHetzner serves a stand-in for Hetzner Cloud's DNS API at addr, which the
 // control plane writes DNS through in place of Hetzner's (DOCKWELL_TEST_HETZNER).
-func serveHetzner(addr string) {
+func serveHetzner(addr string) *hztest.API {
 	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
 	if err != nil {
 		log.Fatalf("can't serve Hetzner's stand-in at the address FAKEDOCKER_HETZNER names: %v", err)
@@ -30,4 +30,5 @@ func serveHetzner(addr string) {
 	api.Tokens[hetznerReadOnlyToken] = hztest.Token{Write: false}
 	srv := &http.Server{Handler: api, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
+	return api
 }

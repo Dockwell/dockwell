@@ -591,8 +591,12 @@ func renderChangeWithOptions(w io.Writer, c *dockwellv1.Change, now time.Time, f
 		}
 		_ = tw.Flush()
 		for _, s := range c.GetSteps() {
-			if s.GetDetail() != "" {
-				fmt.Fprintf(w, "\nWhat the server said: %s\n", sentence(s.GetDetail()))
+			detail := s.GetDetail()
+			// Preview builds carried these parameters in Detail. The step's
+			// Message already gives the operator the refusal in plain text.
+			legacyMoveProblem := s.GetReason() == "dns_move_refused" && s.GetDnsMoveProblem() == "" && json.Valid([]byte(detail))
+			if detail != "" && !legacyMoveProblem {
+				fmt.Fprintf(w, "\nWhat the server said: %s\n", sentence(detail))
 			}
 		}
 	}
@@ -1513,6 +1517,15 @@ var accessKinds = map[dockwellv1.HostAccessKind]resource.AccessKind{
 	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_TUNNEL_RULE:         resource.AccessTunnelRule,
 	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_CLOUDFLARE_TAKEOVER: resource.AccessCloudflareTakeover,
 	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_ZONE_MODE:           resource.AccessZoneMode,
+	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_HAND_OVER:       resource.AccessDNSHandOver,
+	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_MOVE_DELETE:     resource.AccessDNSMoveDelete,
+	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_KEPT_COPY:       resource.AccessDNSKeptCopy,
+	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNSSEC_OFF:          resource.AccessDNSSECOff,
+	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_CERTIFICATE_PROOF:   resource.AccessCertificateProof,
+	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_CANCEL_DELETE:   resource.AccessDNSCancelDelete,
+	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_DROP_DELETE:     resource.AccessDNSDropDelete,
+	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_REMOVAL_DELETE:  resource.AccessDNSRemovalDelete,
+	dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_TAKE_BACK:       resource.AccessDNSTakeBack,
 }
 
 // upTo writes a bound to the second, rounding up, as "1 min 50 s", so it

@@ -154,6 +154,50 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     "w",
     ([, branch = ""], i18n) => i18n._(msg`Add Dockwell's own catalog, following ${branch}`),
   ],
+  // Live fleet domain DNS provider moves (ADR 0138).
+  [
+    /^Release DNS management for (\S+)$/,
+    "d",
+    ([, domain = ""], i18n) => i18n._(msg`Release DNS management for ${domain}`),
+  ],
+  [
+    /^Renew HTTPS for (\S+) through (.+?)$/,
+    "dt",
+    ([, domain = "", provider = ""], i18n) => i18n._(msg`Renew HTTPS for ${domain} through ${provider}`),
+  ],
+  [
+    /^Turn off DNSSEC before moving (\S+) DNS$/,
+    "d",
+    ([, domain = ""], i18n) => i18n._(msg`Turn off DNSSEC before moving ${domain} DNS`),
+  ],
+  [
+    /^Finish moving (\S+) DNS to (.+?) and release old records$/,
+    "dt",
+    ([, domain = "", toProvider = ""], i18n) =>
+      i18n._(msg`Finish moving ${domain} DNS to ${toProvider} and release old records`),
+  ],
+  [
+    /^Cancel moving (\S+) DNS to (.+?) and release new records$/,
+    "dt",
+    ([, domain = "", toProvider = ""], i18n) =>
+      i18n._(msg`Cancel moving ${domain} DNS to ${toProvider} and release new records`),
+  ],
+  [
+    /^Start moving (\S+) DNS from (.+?) to (.+?)$/,
+    "dtt",
+    ([, domain = "", fromProvider = "", toProvider = ""], i18n) =>
+      i18n._(msg`Start moving ${domain} DNS from ${fromProvider} to ${toProvider}`),
+  ],
+  [
+    /^Cancel moving (\S+) DNS to (.+?)$/,
+    "dt",
+    ([, domain = "", toProvider = ""], i18n) => i18n._(msg`Cancel moving ${domain} DNS to ${toProvider}`),
+  ],
+  [
+    /^Finish moving (\S+) DNS to (.+?)$/,
+    "dt",
+    ([, domain = "", toProvider = ""], i18n) => i18n._(msg`Finish moving ${domain} DNS to ${toProvider}`),
+  ],
   [
     /^Put the record for (\S+) back at (\S+)$/,
     "dw",

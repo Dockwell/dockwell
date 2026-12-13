@@ -31,6 +31,21 @@ type Zone struct {
 	// Mode is "primary" (default) or "secondary" (read-only AXFR sync).
 	Mode string
 	TTL  int
+	// Nameservers overrides Hetzner's default assigned authoritative nameservers.
+	Nameservers []string
+}
+
+// DefaultNameservers are Hetzner Cloud DNS's fixed primary authoritative nameservers.
+var DefaultNameservers = []string{"hydrogen.ns.hetzner.com.", "oxygen.ns.hetzner.com.", "helium.ns.hetzner.de."}
+
+func (z *Zone) assignedNameservers() []string {
+	if len(z.Nameservers) > 0 {
+		return slices.Clone(z.Nameservers)
+	}
+	if z.Mode != "" && !strings.EqualFold(z.Mode, "primary") {
+		return nil
+	}
+	return slices.Clone(DefaultNameservers)
 }
 
 // Record is one record inside an RRSet.
@@ -103,6 +118,14 @@ func New(token string, zones ...string) *API {
 		a.AddZone(z, "primary", 3600)
 	}
 	return a
+}
+
+// NumberZonesFrom has the zones added from now on take IDs after n, so two
+// stand-ins can play two accounts, each holding its own copy of one zone.
+func (a *API) NumberZonesFrom(n int64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.nextID = n
 }
 
 // AddZone registers a zone with mode ("primary" or "secondary") and default TTL.
@@ -282,6 +305,13 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// RevokeToken makes the test provider refuse the token on subsequent requests.
+func (a *API) RevokeToken(token string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.Tokens, token)
+}
+
 func (a *API) auth(r *http.Request) (Token, bool) {
 	const prefix = "Bearer "
 	h := r.Header.Get("Authorization")
@@ -300,15 +330,27 @@ func (a *API) handleListZones(w http.ResponseWriter, r *http.Request) {
 	slices.SortFunc(all, func(x, y *Zone) int { return strings.Compare(x.Name, y.Name) })
 	page, perPage := pageParams(r)
 	slice, next := paginate(all, page, perPage)
+	type wireAuthNS struct {
+		Assigned []string `json:"assigned"`
+	}
 	type wireZone struct {
-		ID   int64  `json:"id"`
-		Name string `json:"name"`
-		Mode string `json:"mode"`
-		TTL  int    `json:"ttl"`
+		ID                       int64      `json:"id"`
+		Name                     string     `json:"name"`
+		Mode                     string     `json:"mode"`
+		TTL                      int        `json:"ttl"`
+		AuthoritativeNameservers wireAuthNS `json:"authoritative_nameservers"`
 	}
 	out := make([]wireZone, 0, len(slice))
 	for _, z := range slice {
-		out = append(out, wireZone{ID: z.ID, Name: z.Name, Mode: z.Mode, TTL: z.TTL})
+		out = append(out, wireZone{
+			ID:   z.ID,
+			Name: z.Name,
+			Mode: z.Mode,
+			TTL:  z.TTL,
+			AuthoritativeNameservers: wireAuthNS{
+				Assigned: z.assignedNameservers(),
+			},
+		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"zones": out,
@@ -352,7 +394,15 @@ func (a *API) handleZone(w http.ResponseWriter, r *http.Request, tok Token, aske
 		return
 	}
 	if !hasSub || sub == "" {
-		writeJSON(w, http.StatusOK, map[string]any{"zone": map[string]any{"id": z.ID, "name": z.Name, "mode": z.Mode, "ttl": z.TTL}})
+		writeJSON(w, http.StatusOK, map[string]any{"zone": map[string]any{
+			"id":   z.ID,
+			"name": z.Name,
+			"mode": z.Mode,
+			"ttl":  z.TTL,
+			"authoritative_nameservers": map[string]any{
+				"assigned": z.assignedNameservers(),
+			},
+		}})
 		return
 	}
 	if sub == "rrsets" && r.Method == http.MethodGet {
@@ -419,6 +469,8 @@ func (a *API) handleZone(w http.ResponseWriter, r *http.Request, tok Token, aske
 			a.handleAddRecords(w, r, z, asked, rrName, rrType)
 		case "remove_records":
 			a.handleRemoveRecords(w, r, z, asked, rrName, rrType)
+		case "update_records":
+			a.handleUpdateRecords(w, r, z, asked, rrName, rrType)
 		case "change_ttl":
 			a.handleChangeTTL(w, r, z, asked, rrName, rrType)
 		default:
@@ -537,6 +589,24 @@ func (a *API) handleRemoveRecords(w http.ResponseWriter, r *http.Request, z *Zon
 		delete(a.rrsets[z.ID], key)
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"action": a.newAction(asked)})
+}
+
+func (a *API) handleUpdateRecords(w http.ResponseWriter, r *http.Request, z *Zone, asked, rrName, rrType string) {
+	var body struct{ Records []Record }
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Records) != 1 {
+		writeErr(w, http.StatusUnprocessableEntity, "invalid_input", "expected one record")
+		return
+	}
+	if rr := a.rrsets[z.ID][rrName+"/"+rrType]; rr != nil {
+		for i := range rr.Records {
+			if rr.Records[i].Value == body.Records[0].Value {
+				rr.Records[i].Comment = body.Records[0].Comment
+				writeJSON(w, http.StatusCreated, map[string]any{"action": a.newAction(asked)})
+				return
+			}
+		}
+	}
+	writeErr(w, http.StatusNotFound, "not_found", "record not found")
 }
 
 func (a *API) handleChangeTTL(w http.ResponseWriter, r *http.Request, z *Zone, asked, rrName, rrType string) {

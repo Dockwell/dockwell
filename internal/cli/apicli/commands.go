@@ -334,6 +334,7 @@ var proposers = map[string]bool{
 	"dockwell.v1.BackupService.RestoreBackup":               true,
 	"dockwell.v1.BackupService.UseDestinationAsConnection":  true,
 	"dockwell.v1.DomainService.SetCustomCertificate":        true,
+	"dockwell.v1.DomainService.PlanDnsProviderMove":         true,
 	"dockwell.v1.DomainService.PlanFleetDomain":             true,
 	"dockwell.v1.DomainService.PlanTestAddress":             true,
 	"dockwell.v1.WebsiteService.CreateWebsite":              true,

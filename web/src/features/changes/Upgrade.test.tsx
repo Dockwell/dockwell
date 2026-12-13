@@ -388,7 +388,7 @@ describe("the plan sheet, for an update", () => {
       ),
     );
     const phases = await within(applying).findByRole("list", { name: "How the update is going" });
-    expect(within(phases).getByText("12 of 48 MB")).toBeVisible();
+    expect(await within(phases).findByText("12 of 48 MB")).toBeVisible();
     expect(within(phases).getByRole("progressbar", { name: "Pulled of the image" })).toHaveAttribute(
       "value",
       String(12 << 20),

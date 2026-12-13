@@ -48,6 +48,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dockwell/dockwell/internal/control/dnsproviders/cftest"
+	"github.com/dockwell/dockwell/internal/control/dnsproviders/hztest"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
 	"github.com/dockwell/dockwell/internal/resource/service"
@@ -606,13 +608,20 @@ func main() {
 	}
 	// Cloudflare's API, for the control plane to write DNS through, where a test
 	// names one (DOCKWELL_TEST_CLOUDFLARE, ADR 0088).
+	var cfAPI *cftest.API
 	if addr := os.Getenv("FAKEDOCKER_CLOUDFLARE"); addr != "" {
-		serveCloudflare(addr)
+		cfAPI = serveCloudflare(addr)
 	}
 	// Hetzner Cloud's DNS API, for the control plane to write DNS through, where
 	// a test names one (DOCKWELL_TEST_HETZNER, ADR 0136).
+	var hzAPI *hztest.API
 	if addr := os.Getenv("FAKEDOCKER_HETZNER"); addr != "" {
-		serveHetzner(addr)
+		hzAPI = serveHetzner(addr)
+	}
+	// Steerable public NS delegation and authoritative DNS stand-in
+	// (DOCKWELL_TEST_DELEGATION, ADR 0138).
+	if addr := os.Getenv("FAKEDOCKER_DELEGATION"); addr != "" {
+		serveDelegation(addr, cfAPI, hzAPI)
 	}
 	// GitHub's pages and API, for the control plane to connect as an App, where a
 	// test names one (DOCKWELL_TEST_GITHUB, ADR 0098).

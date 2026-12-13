@@ -9,7 +9,7 @@ import { readListSearch } from "../../features/shell/list";
 /** Reads the list's filters and where it is in them from its URL, leaving out what isn't one. */
 function readSearch(search: Record<string, unknown>): DomainsSearch {
   const out: DomainsSearch = { ...readListSearch(search) };
-  for (const key of ["server", "private"] as const) {
+  for (const key of ["server", "private", "traffic"] as const) {
     const value = search[key];
     if (typeof value === "string" && value !== "") out[key] = value;
   }

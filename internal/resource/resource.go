@@ -1297,9 +1297,9 @@ func (a Access) Leading(to string) Access {
 func (a Access) AsGoodAsRoot() bool {
 	return a.SameAsRoot || a.Kind == AccessDocker || a.Kind == AccessNetwork || a.Kind == AccessBackupOf || a.Kind == AccessServerShell ||
 		a.Kind == AccessNetworkDriver && a.Driver == "host" ||
-		// What someone else made at Cloudflare, which Dockwell may then delete
-		// (ADR 0104).
-		a.Kind == AccessCloudflareTakeover
+		// What someone else made at a DNS provider, which Dockwell may then
+		// delete, and what a DNS provider move gives up (ADR 0104, ADR 0138).
+		a.DNSConsent()
 }
 
 // Who writes to a read-write server path, in its Access's Detail, where that's root
@@ -1433,7 +1433,47 @@ const (
 	AccessDockerDaemon
 	// AccessDockerImagePush sends an exact image to an external registry.
 	AccessDockerImagePush
+	// What a live DNS provider move does that takes an admin's passkey and isn't
+	// taking a record on (ADR 0138). Path is the domain or zone, Address the
+	// provider's connection and Type its kind.
+	//
+	// AccessDNSHandOver: Dockwell stops managing DNS records, which stay at the
+	// provider: Detail is the record, or empty for all of the domain's.
+	AccessDNSHandOver
+	// AccessDNSMoveDelete: Finish deletes Dockwell's own record, in Detail, at the
+	// provider the move retires. Undo can't put it back.
+	AccessDNSMoveDelete
+	// AccessDNSKeptCopy is a record Dockwell replaced, in Detail, that isn't put
+	// back: it stays under Integrations, with Put back.
+	AccessDNSKeptCopy
+	// AccessDNSSECOff turns off DNSSEC for the whole zone at the provider.
+	AccessDNSSECOff
+	// AccessCertificateProof has the provider in Address renew the domain's HTTPS
+	// certificate from now on, instead of the one in Detail.
+	AccessCertificateProof
+	// AccessDNSCancelDelete: Cancel deletes Dockwell's own record, in Detail, at
+	// the move's destination. Undo starts the move again and writes it back.
+	AccessDNSCancelDelete
+	// AccessDNSDropDelete: a server leaves the route during a move, and
+	// Dockwell's record of it, in Detail, comes off. Undo writes it again.
+	AccessDNSDropDelete
+	// AccessDNSRemovalDelete: the domain is removed during a move, and
+	// Dockwell's record, in Detail, comes off. Undo publishes the domain again.
+	AccessDNSRemovalDelete
+	// AccessDNSTakeBack: Dockwell takes back a record, in Detail, that it handed
+	// to the operator when DNS management was released.
+	AccessDNSTakeBack
 )
+
+// DNSConsent says an access is a reviewed decision about DNS records or a
+// certificate at a provider: nothing runs on a server, but it asks an admin's
+// passkey (ADR 0104, ADR 0138).
+func (a Access) DNSConsent() bool {
+	return slices.Contains([]AccessKind{
+		AccessCloudflareTakeover, AccessDNSHandOver, AccessDNSMoveDelete, AccessDNSKeptCopy, AccessDNSSECOff, AccessCertificateProof,
+		AccessDNSCancelDelete, AccessDNSDropDelete, AccessDNSRemovalDelete, AccessDNSTakeBack,
+	}, a.Kind)
+}
 
 // NewAccess lists what to reaches that from doesn't: access it didn't
 // have, or has another way, as read-write where it was read-only, or
@@ -1732,7 +1772,28 @@ func AccessWords(a Access) string {
 		}
 		return out
 	case AccessCloudflareTakeover:
-		return plain(a.Detail) + " at " + plain(a.Path) + ", made in Cloudflare by someone else, which Dockwell replaces or takes on, and may delete later"
+		return plain(a.Detail) + " at " + plain(a.Path) + ", made in " + providerWords(a.Type) + " by someone else, which Dockwell replaces or takes on, and may delete later"
+	case AccessDNSHandOver:
+		if a.Detail == "" {
+			return "the DNS records of " + plain(a.Path) + ", which Dockwell stops managing and leaves at the providers for you. Publishing the domain again takes them back after a review"
+		}
+		return plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", which Dockwell stops managing and leaves there for you. Undo doesn't take it back"
+	case AccessDNSMoveDelete:
+		return "Dockwell's " + plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", which Finish deletes as the move ends there. Undo can't put it back, but another move can"
+	case AccessDNSCancelDelete:
+		return "Dockwell's " + plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", which Cancel deletes. Undo starts the move again and writes it back"
+	case AccessDNSDropDelete:
+		return "Dockwell's " + plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", which comes off as its server leaves. Adding the server back, or undo, writes it again"
+	case AccessDNSRemovalDelete:
+		return "Dockwell's " + plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", which comes off as the domain goes. Undo publishes the domain again"
+	case AccessDNSTakeBack:
+		return plain(a.Detail) + " for " + plain(a.Path) + " at " + providerWords(a.Type) + ", which Dockwell handed to you when DNS management was released and takes back now, so it may delete it later"
+	case AccessDNSKeptCopy:
+		return plain(a.Detail) + " for " + plain(a.Path) + ", which Dockwell replaced at " + providerWords(a.Type) + " and keeps under Integrations instead of putting it back. Put it back there writes it again"
+	case AccessDNSSECOff:
+		return "DNSSEC for all of " + plain(a.Path) + " at " + providerWords(a.Type) + ", which turns off, and undo doesn't turn it back on"
+	case AccessCertificateProof:
+		return plain(a.Path) + "'s HTTPS certificate, which " + plain(a.Address) + " renews from now on instead of " + plain(a.Detail) + ". Undo goes back to " + plain(a.Detail) + " only while public DNS points there"
 	case AccessZoneMode:
 		if a.Detail == "" {
 			return "Full (strict) for " + plain(a.Path) + ", where a proxied name whose server has no valid certificate stops answering"
@@ -1740,6 +1801,15 @@ func AccessWords(a Access) string {
 		return "Full (strict) for " + plain(a.Path) + ", where a name whose server has no valid certificate stops answering: " + plain(a.Detail)
 	}
 	return fmt.Sprintf("access(%d)", int(a.Kind))
+}
+
+// providerWords is a DNS provider's kind as the product names it, Cloudflare
+// when it's not said.
+func providerWords(kind string) string {
+	if kind == "hetzner" {
+		return "Hetzner"
+	}
+	return "Cloudflare"
 }
 
 // securityOptionWords says what a security option takes away, in words.
@@ -3094,6 +3164,10 @@ const (
 	ProviderKeepRule
 	ProviderSetZoneMode
 	ProviderRestoreRule
+	ProviderDisableDNSSEC
+	ProviderReleaseDNS
+	ProviderDNSAddressStays
+	ProviderMoveCertificateProof
 )
 
 // Cloud provider steps create or remove servers and fleet entries.
@@ -3120,7 +3194,11 @@ type ProviderStep struct {
 	Target, Name string
 	// Was is what's there now, To what it writes, in words; Routing what the routing
 	// check found of every other name, for a rule.
-	Was, To, Routing string `json:",omitempty"`
+	Was, To, Routing      string `json:",omitempty"`
+	CertificateUnverified bool   `json:",omitempty"`
+	// DelegationConfirmedAt is when public DNS last pointed at Provider, as
+	// RFC 3339, for a release that can't read delegation now.
+	DelegationConfirmedAt string `json:",omitempty"`
 
 	// ZoneID, Account and Tunnel say where it writes; Record is the record it
 	// writes, or the one it deletes, replaces or takes on, by its ID; Rule is the
@@ -3133,6 +3211,10 @@ type ProviderStep struct {
 	// replace deleted it, for a step that puts it back from there. It's never sent
 	// to Cloudflare.
 	Pending string `json:",omitempty"`
+	// RestorePeers are other records in the same reviewed restoration.
+	RestorePeers []ProviderRecord `json:",omitempty"`
+	// ImportTTL is the TTL of an existing record before the move changes its RRSet.
+	ImportTTL int `json:",omitempty"`
 	// Mode is the SSL/TLS mode a step sets a zone to, such as "strict", or puts
 	// back.
 	Mode string `json:",omitempty"`
@@ -3166,5 +3248,15 @@ func (p *ProviderStep) Key() string {
 	if p == nil {
 		return ""
 	}
-	return fmt.Sprintf("%d|%s|%s", p.Action, p.Target, p.Name)
+	key := fmt.Sprintf("%d|%s|%s", p.Action, p.Target, p.Name)
+	if p.Action == ProviderDNSAddressStays {
+		return key + "|" + p.Provider + "|" + p.Was
+	}
+	if p.Record != nil && p.Record.ID != "" && strings.HasPrefix(p.Mode, "dns_move_") {
+		return key + "|" + p.Record.ID
+	}
+	if len(p.RestorePeers) > 0 {
+		return key + "|" + p.Pending
+	}
+	return key
 }

@@ -441,6 +441,15 @@ var accessKinds = map[resource.AccessKind]dockwellv1.HostAccessKind{
 	resource.AccessTunnelRule:         dockwellv1.HostAccessKind_HOST_ACCESS_KIND_TUNNEL_RULE,
 	resource.AccessCloudflareTakeover: dockwellv1.HostAccessKind_HOST_ACCESS_KIND_CLOUDFLARE_TAKEOVER,
 	resource.AccessZoneMode:           dockwellv1.HostAccessKind_HOST_ACCESS_KIND_ZONE_MODE,
+	resource.AccessDNSHandOver:        dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_HAND_OVER,
+	resource.AccessDNSMoveDelete:      dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_MOVE_DELETE,
+	resource.AccessDNSKeptCopy:        dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_KEPT_COPY,
+	resource.AccessDNSSECOff:          dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNSSEC_OFF,
+	resource.AccessCertificateProof:   dockwellv1.HostAccessKind_HOST_ACCESS_KIND_CERTIFICATE_PROOF,
+	resource.AccessDNSCancelDelete:    dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_CANCEL_DELETE,
+	resource.AccessDNSDropDelete:      dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_DROP_DELETE,
+	resource.AccessDNSRemovalDelete:   dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_REMOVAL_DELETE,
+	resource.AccessDNSTakeBack:        dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_TAKE_BACK,
 }
 
 // HostAccess converts what a resource reaches on its server.
@@ -875,8 +884,8 @@ func Provider(p *resource.ProviderStep) *dockwellv1.ProviderStep {
 	if p == nil {
 		return nil
 	}
-	return &dockwellv1.ProviderStep{Provider: p.Provider, ProviderKind: p.ProviderKind, Action: dockwellv1.ProviderAction(p.Action), Target: p.Target, //nolint:gosec // a small enum
-		Name: p.Name, Was: p.Was, To: p.To, Routing: p.Routing}
+	return &dockwellv1.ProviderStep{Provider: p.Provider, ProviderKind: p.ProviderKind, Action: dockwellv1.ProviderAction(p.Action), Target: p.Target, CertificateUnverified: p.CertificateUnverified, //nolint:gosec // a small enum
+		Name: p.Name, Was: p.Was, To: p.To, Routing: p.Routing, DelegationConfirmedAt: p.DelegationConfirmedAt}
 }
 
 // ProviderFrom reads a step at Cloudflare as the API says it; nil for none. What

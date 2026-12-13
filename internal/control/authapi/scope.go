@@ -137,6 +137,7 @@ var domainFields = map[string]bool{
 	dockwellv1connect.DomainServiceSetCustomCertificateProcedure: true,
 	dockwellv1connect.DomainServiceDownloadCertificateProcedure:  true,
 	dockwellv1connect.DomainServicePlanFleetDomainProcedure:      true,
+	dockwellv1connect.DomainServicePlanDnsProviderMoveProcedure:  true,
 	dockwellv1connect.DomainServiceGetTrafficPathProcedure:       true,
 }
 

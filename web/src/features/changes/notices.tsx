@@ -34,6 +34,7 @@ import { useServices } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { failoverLossWords } from "../databases/failoverLag";
 import { engineOfImage } from "../databases/useDatabases";
+import { providerDisplayName } from "../dns/dns";
 import { UpgradeAgentTextLink, useAgentBehind, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { useMeshWords } from "../servers/meshWords";
 import { useFleetView, useSharedFleetView } from "../servers/useFleet";
@@ -48,6 +49,7 @@ import {
   asGoodAsRoot,
   changing,
   cleansDocker,
+  dnsConsent,
   dockerImageAction,
   dockerImagePasskey,
   dockerLifecycle,
@@ -162,8 +164,8 @@ export function needsPasskey(plan: Plan | undefined): boolean {
   return (
     plan !== undefined &&
     (accessOf(plan).some(asGoodAsRoot) ||
-      // Taking on a record made in Cloudflare takes a fresh passkey, with no typed code (ADR 0104, section 5).
-      accessOf(plan).some((a) => a.kind === HostAccessKind.CLOUDFLARE_TAKEOVER) ||
+      // A decision about DNS records takes a fresh passkey, with no typed code (ADR 0104, section 5; ADR 0138).
+      accessOf(plan).some((a) => dnsConsent(a.kind)) ||
       installs(plan) ||
       reboots(plan) ||
       plan.resources.some((r) => r.resource?.kind === "updates.schedule" && r.action !== PlanAction.NONE) ||
@@ -314,18 +316,74 @@ function useReaches(plan: Plan | undefined): { root: Notice[]; rest: Notice[] } 
   }
   reaches.sort((a, b) => (WORST[a.access.kind] ?? 9) - (WORST[b.access.kind] ?? 9));
 
-  const notice = ({ name, server, access }: (typeof reaches)[number], key: string): Notice => {
-    // Taking on or replacing a record made in Cloudflare runs nothing: it says what's
-    // taken, and that it's kept whole so undo puts it back (ADR 0104, section 5).
-    if (access.kind === HostAccessKind.CLOUDFLARE_TAKEOVER) {
-      const { path, detail } = access;
-      return {
-        key,
-        title: t`${path}'s ${detail}, made in Cloudflare, becomes Dockwell's`,
-        detail: t`Dockwell keeps it whole, so undo puts it back.`,
-        amber: true,
-      };
+  const dnsNotice = (access: HostAccess): { title: string; detail: string } => {
+    const { path, detail } = access;
+    const provider = providerDisplayName(access.type);
+    switch (access.kind) {
+      case HostAccessKind.DNS_HAND_OVER:
+        return detail
+          ? {
+              title: t`Dockwell stops managing ${detail} for ${path} at ${provider}`,
+              detail: t`It stays there for you to keep current.`,
+            }
+          : {
+              title: t`Dockwell stops managing ${path}'s DNS records`,
+              detail: t`They stay at the providers for you to keep current. Publishing it again takes them back after a review.`,
+            };
+      case HostAccessKind.DNS_MOVE_DELETE:
+        return {
+          title: t`Deletes Dockwell's ${detail} for ${path} at ${provider}`,
+          detail: t`The move ends there. Undo can't put it back, but another move can.`,
+        };
+      case HostAccessKind.DNS_CANCEL_DELETE:
+        return {
+          title: t`Deletes Dockwell's ${detail} for ${path} at ${provider}`,
+          detail: t`Undo starts the move again and writes it back.`,
+        };
+      case HostAccessKind.DNS_DROP_DELETE:
+        return {
+          title: t`Deletes Dockwell's ${detail} for ${path} at ${provider}`,
+          detail: t`Adding the server back, or undo, writes it again.`,
+        };
+      case HostAccessKind.DNS_REMOVAL_DELETE:
+        return {
+          title: t`Deletes Dockwell's ${detail} for ${path} at ${provider}`,
+          detail: t`Undo publishes the domain again.`,
+        };
+      case HostAccessKind.DNS_TAKE_BACK:
+        return {
+          title: t`Dockwell takes back ${detail} for ${path} at ${provider}`,
+          detail: t`It was yours to manage after DNS management was released. Dockwell manages it again and may delete it later.`,
+        };
+      case HostAccessKind.DNS_KEPT_COPY:
+        return {
+          title: t`${detail} for ${path} isn't put back at ${provider}`,
+          detail: t`Dockwell keeps it under Integrations, where Put it back writes it again.`,
+        };
+      case HostAccessKind.DNSSEC_OFF:
+        return {
+          title: t`Turns off DNSSEC for all of ${path} at ${provider}`,
+          detail: t`Every name in the zone stops being signed. Undo doesn't turn it back on.`,
+        };
+      case HostAccessKind.CERTIFICATE_PROOF: {
+        const to = access.address;
+        return {
+          title: t`${to} renews ${path}'s HTTPS certificate from now on`,
+          detail: t`It replaces ${detail}. Undo goes back to ${detail} only while public DNS points there.`,
+        };
+      }
+      default:
+        return {
+          title: t`${path}'s ${detail}, made in ${provider}, becomes Dockwell's`,
+          detail: t`Dockwell keeps it whole, so undo puts it back.`,
+        };
     }
+  };
+
+  const notice = ({ name, server, access }: (typeof reaches)[number], key: string): Notice => {
+    // A decision about DNS records runs nothing on a server: it says what it does at
+    // the provider, then whether undo gives it back (ADR 0104, section 5; ADR 0138).
+    if (dnsConsent(access.kind)) return { key, ...dnsNotice(access), amber: true };
     // What a spec holds is quoted where it isn't what a name holds, so it can't write these words.
     const [path, leadsTo] = [plain(access.path), plain(access.leadsTo)];
     // A relabel writes on the server, however read-only the mount is (ADR 0021).
@@ -2433,6 +2491,14 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
                 }),
         };
       }
+      case "dns_move_dnssec": {
+        const [, zone = "", fromProvider = ""] = note.names;
+        return {
+          key,
+          title: zone && fromProvider ? t`${zone} is signed with DNSSEC at ${fromProvider}` : `${note.message}.`,
+          detail: t`Remove the DS record at your registrar before turning off DNSSEC and changing nameservers.`,
+        };
+      }
     }
     const [title, detail] = factAndRest(note.message);
     return { key, title, detail };
@@ -2481,6 +2547,12 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     "fleet_address_slot",
     "fleet_ingress_away",
     "fleet_ingress_waiting",
+    "dns_move_start",
+    "dns_move_take_on",
+    "dns_move_cancel",
+    "dns_move_cancel_release",
+    "dns_move_finish",
+    "dns_move_finish_release",
     "ufw_takeover",
     "ufw_restore",
     "ufw_restore_traffic",
@@ -2628,6 +2700,74 @@ export function useAsides(plan: Plan | undefined, applied: boolean): Notice[] {
       out.push({
         key: `${note.reason}-${i}`,
         title: t`Each server's DNS record is written once it serves ${domain} with its certificate, and taken out within 30 s while it doesn't.`,
+      });
+    }
+    if (note.reason === "dns_move_start") {
+      const [domain = "", fromProvider = "", toProvider = "", zone = ""] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          domain && fromProvider && toProvider
+            ? t`Writes matching records for ${domain} at ${toProvider} while keeping ${fromProvider} live.`
+            : `${note.message}.`,
+        detail:
+          zone && toProvider
+            ? t`Once destination records are live and DNSSEC checks pass, Traffic path will show ${toProvider}'s nameservers for ${zone} to enter at your registrar.`
+            : undefined,
+      });
+    }
+    if (note.reason === "dns_move_take_on") {
+      const [, toProvider = "", rawCount = ""] = note.names;
+      const count = Number(rawCount);
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          toProvider && Number.isFinite(count) && count > 0
+            ? plural(count, {
+                one: `Takes on # matching DNS record already at ${toProvider} without recreating it.`,
+                other: `Takes on # matching DNS records already at ${toProvider} without recreating them.`,
+              })
+            : `${note.message}.`,
+      });
+    }
+    if (note.reason === "dns_move_cancel") {
+      const [domain = "", fromProvider = "", toProvider = ""] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          domain && fromProvider && toProvider
+            ? t`Removes Dockwell's records for ${domain} at ${toProvider} and keeps ${fromProvider} serving.`
+            : `${note.message}.`,
+      });
+    }
+    if (note.reason === "dns_move_cancel_release") {
+      const [domain = "", fromProvider = "", toProvider = ""] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          domain && fromProvider && toProvider
+            ? t`Keeps ${domain} serving through ${fromProvider} and lets go of the new records at ${toProvider} without contacting it.`
+            : `${note.message}.`,
+      });
+    }
+    if (note.reason === "dns_move_finish") {
+      const [domain = "", fromProvider = "", toProvider = ""] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          domain && fromProvider && toProvider
+            ? t`Switches ${domain} to ${toProvider} and removes Dockwell's old records at ${fromProvider}.`
+            : `${note.message}.`,
+      });
+    }
+    if (note.reason === "dns_move_finish_release") {
+      const [domain = "", fromProvider = "", toProvider = ""] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          domain && fromProvider && toProvider
+            ? t`Switches ${domain} to ${toProvider} and lets go of the old records at ${fromProvider} without contacting it.`
+            : `${note.message}.`,
       });
     }
     if (note.reason === "fleet_address_slot") {
