@@ -9,6 +9,7 @@ import {
   ChangeService,
   AlertRule_Condition as Condition,
   DatabaseService,
+  DnsMovePhase,
   DnsProviderMoveAction,
   type Domain,
   DomainService,
@@ -421,6 +422,11 @@ function DnsMoveActions({ domain, size }: { domain: string; size: ButtonProps["s
       {move && admin ? (
         <Button size={size} variant="secondary" loading={checking} onClick={stop(() => void check())}>
           <Trans>Check again</Trans>
+        </Button>
+      ) : null}
+      {move?.phase === DnsMovePhase.RELEASING && admin ? (
+        <Button size={size} variant="primary" onClick={stop(() => plan(DnsProviderMoveAction.RELEASE))}>
+          <Trans>Release DNS management</Trans>
         </Button>
       ) : null}
       {move?.canCancel && mayMove && (!move.toUnreadable || admin) ? (

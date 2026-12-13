@@ -1470,8 +1470,16 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 	}
 	if mc.hasExisting && store.IsActiveDNSMovePhase(mc.existing.Phase) &&
 		pub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT {
-		mc.existing.Phase = store.DNSMoveReleasing
-		return &mc.existing, nil
+		// Release DNS management committed the route but not yet its receipts:
+		// the move waits on that release, for its stall alert (ADR 0138, section 8).
+		row, err := p.saveReleaseWait(ctx, domain, mc)
+		if err != nil {
+			return nil, err
+		}
+		if store.IsActiveDNSMovePhase(row.Phase) {
+			row.Phase = store.DNSMoveReleasing
+		}
+		return &row, nil
 	}
 	if mc.route == nil || mv == nil {
 		// Reconcile any stale active move row if the route was deleted or

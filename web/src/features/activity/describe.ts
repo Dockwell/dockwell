@@ -1507,6 +1507,8 @@ export function alertTitle(
           return i18n._(msg`${subject}'s move to ${where} didn't finish cleaning up`);
         case "dns_move_cancel_cleanup":
           return i18n._(msg`${subject}'s cancelled move to ${where} didn't finish cleaning up`);
+        case "dns_move_release":
+          return i18n._(msg`Releasing ${subject}'s DNS management didn't finish`);
       }
       break;
     case AlertRule_Condition.DNS_MOVE_COVERAGE:
@@ -1573,6 +1575,8 @@ export function fleetAlertDetail(
       return i18n._(msg`Records at the old provider are left.`);
     case "dns_move_cancel_cleanup":
       return i18n._(msg`Records at ${target} are left.`);
+    case "dns_move_release":
+      return i18n._(msg`Dockwell still holds its records at both providers, and route edits wait.`);
     case "dns_move_source_gap":
     case "dns_move_destination_gap":
       return i18n._(msg`Visitors public DNS sends to ${target} may not reach ${service}.`);

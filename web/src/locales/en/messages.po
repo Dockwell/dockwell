@@ -1185,6 +1185,9 @@ msgstr "Disconnected an SSH session on {server}"
 msgid "Dismissed an earlier control plane backup destination"
 msgstr "Dismissed an earlier control plane backup destination"
 
+msgid "Dockwell still holds its records at both providers, and route edits wait."
+msgstr "Dockwell still holds its records at both providers, and route edits wait."
+
 msgid "Download stopped for a backup of {volume}"
 msgstr "Download stopped for a backup of {volume}"
 
@@ -1467,6 +1470,9 @@ msgstr "Refused a push to {name} whose secret didn't match"
 
 msgid "Refused a push whose secret didn't match"
 msgstr "Refused a push whose secret didn't match"
+
+msgid "Releasing {subject}'s DNS management didn't finish"
+msgstr "Releasing {subject}'s DNS management didn't finish"
 
 msgid "Removed a GitHub App"
 msgstr "Removed a GitHub App"
@@ -3210,6 +3216,9 @@ msgstr "Open the server"
 
 msgid "Open the site"
 msgstr "Open the site"
+
+msgid "Release DNS management"
+msgstr "Release DNS management"
 
 msgid "Remove the replica"
 msgstr "Remove the replica"
@@ -24177,9 +24186,6 @@ msgstr "Reading the traffic path"
 
 msgid "Ready to switch in {span} · {at}"
 msgstr "Ready to switch in {span} · {at}"
-
-msgid "Release DNS management"
-msgstr "Release DNS management"
 
 msgid "Releasing DNS management"
 msgstr "Releasing DNS management"

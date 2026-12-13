@@ -150,6 +150,9 @@ func stalledWords(domain, to, waitingOn string) (title, detail string) {
 	case publish.WaitingCancelCleanup:
 		return domain + "'s cancelled move to " + to + " didn't finish cleaning up",
 			"Records at " + to + " are left. Cancel the move again from Traffic path."
+	case publish.WaitingRelease:
+		return "Releasing " + domain + "'s DNS management didn't finish",
+			"Dockwell still holds its records at both providers, and route edits wait. Release DNS management again from Traffic path."
 	default:
 		return domain + "'s move to " + to + " waits", "Open Traffic path to see what it waits on."
 	}

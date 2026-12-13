@@ -1180,6 +1180,9 @@ msgstr "已断开 {server} 上的 SSH 会话"
 msgid "Dismissed an earlier control plane backup destination"
 msgstr "已隐藏先前的控制平面备份目标"
 
+msgid "Dockwell still holds its records at both providers, and route edits wait."
+msgstr "Dockwell 仍在两个服务商处持有它的记录，路由编辑需要等待。"
+
 msgid "Download stopped for a backup of {volume}"
 msgstr "{volume} 的备份下载已中止"
 
@@ -1462,6 +1465,9 @@ msgstr "拒绝了一次密钥不匹配的推送到 {name}"
 
 msgid "Refused a push whose secret didn't match"
 msgstr "拒绝了一次密钥不匹配的推送"
+
+msgid "Releasing {subject}'s DNS management didn't finish"
+msgstr "解除 {subject} 的 DNS 管理未完成"
 
 msgid "Removed a GitHub App"
 msgstr "移除了一个 GitHub 应用"
@@ -3205,6 +3211,9 @@ msgstr "打开服务器"
 
 msgid "Open the site"
 msgstr "打开网站"
+
+msgid "Release DNS management"
+msgstr "解除 DNS 管理"
 
 msgid "Remove the replica"
 msgstr "移除该副本"
@@ -24172,9 +24181,6 @@ msgstr "正在读取流量路径"
 
 msgid "Ready to switch in {span} · {at}"
 msgstr "{span} 后可切换 · {at}"
-
-msgid "Release DNS management"
-msgstr "解除 DNS 管理"
 
 msgid "Releasing DNS management"
 msgstr "正在解除 DNS 管理"

@@ -272,6 +272,7 @@ Each background probe saves what an active move waits on, and since when, in `wa
 | `serving` | No server serves the domain | Bring a server back, then Check again |
 | `finish` | Finish can be planned | Finish move |
 | `finish_cleanup`, `cancel_cleanup` | Finish or Cancel committed and its cleanup didn't complete | Finish move or Cancel move again |
+| `release` | Release DNS management committed the route, and the transaction that detaches its records didn't run | Release DNS management again |
 
 **A DNS move stalls** (`CONDITION_DNS_MOVE_STALLED`, rule `dns-move-stalled`, warning) fires when a move has waited on the same thing for its duration, 24 hours by default. It fires once per domain, from `waiting_since`, so a restart doesn't restart the count. The delegated phase, where the destination doesn't answer yet, is the next rule's.
 

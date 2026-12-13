@@ -438,6 +438,42 @@ describe("what an alert asks you to do (#794)", () => {
       );
     });
 
+    it("releases DNS management again where a release didn't finish", async () => {
+      const user = userEvent.setup();
+      const domains = moving({ phase: DnsMovePhase.RELEASING });
+      renderAt(
+        "/alerts",
+        api([working], {
+          domains,
+          alerts: {
+            listAlerts: () => ({
+              firing: 1,
+              alerts: [
+                firing({
+                  ruleName: "dns-move-stalled",
+                  severity: Severity.WARNING,
+                  condition: Condition.DNS_MOVE_STALLED,
+                  variant: "dns_move_release",
+                  subjectId: "app.example.com",
+                  subjectName: "app.example.com",
+                  where: "Hetzner",
+                }),
+              ],
+            }),
+          },
+        }),
+      );
+      const card = within(await screen.findByRole("region", { name: "Open" })).getByRole("article");
+      expect(card).toHaveTextContent("Releasing app.example.com's DNS management didn't finish");
+      expect(card).toHaveTextContent("Dockwell still holds its records at both providers, and route edits wait.");
+      await user.click(await within(card).findByRole("button", { name: "Release DNS management" }));
+      await waitFor(() => expect(domains.planDnsProviderMove).toHaveBeenCalledTimes(1));
+      expect(domains.planDnsProviderMove).toHaveBeenCalledWith(
+        expect.objectContaining({ domain: "app.example.com", action: DnsProviderMoveAction.RELEASE }),
+        expect.anything(),
+      );
+    });
+
     it("names the provider that stops answering, and finishes a move that can", async () => {
       const user = userEvent.setup();
       const domains = moving({ phase: DnsMovePhase.VERIFIED, canFinish: true });

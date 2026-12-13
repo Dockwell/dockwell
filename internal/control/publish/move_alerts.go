@@ -4,6 +4,7 @@ package publish
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/netip"
 	"time"
@@ -36,6 +37,9 @@ const (
 	// and its cleanup didn't complete.
 	WaitingFinishCleanup = "finish_cleanup"
 	WaitingCancelCleanup = "cancel_cleanup"
+	// WaitingRelease: Release DNS management committed the route, and its
+	// receipts are still Dockwell's.
+	WaitingRelease = "release"
 )
 
 // moveWaitingOn is what a move waits on, as Traffic path shows it now, or ""
@@ -47,6 +51,8 @@ func moveWaitingOn(v *MoveView) string {
 		return WaitingFinishCleanup
 	case store.DNSMoveCancelling:
 		return WaitingCancelCleanup
+	case store.DNSMoveReleasing:
+		return WaitingRelease
 	case store.DNSMoveVerified:
 		if v.CanFinish {
 			return WaitingFinish
@@ -88,6 +94,33 @@ func moveWaitingOn(v *MoveView) string {
 		// Cache waits (the quiet periods, the DS waits) wait on time alone.
 	}
 	return ""
+}
+
+// saveReleaseWait saves that a move whose route Release DNS management already
+// switched to manual DNS waits on that release, keeping when it began, unless
+// the release completed or the move changed meanwhile.
+func (p *Publisher) saveReleaseWait(ctx context.Context, domain string, mc moveContext) (store.DNSProviderMove, error) {
+	row := mc.existing
+	err := p.DB.Update(ctx, func(tx *store.Tx) error {
+		cur, err := tx.DNSProviderMoveOf(ctx, domain)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !store.IsActiveDNSMovePhase(cur.Phase) || cur.StartChangeID != mc.existing.StartChangeID {
+			row = cur
+			return nil
+		}
+		now := p.now()
+		waitFrom(&cur, WaitingRelease, now)
+		// Nobody asks the providers' nameservers about a domain left to its operator.
+		cur.Gaps, cur.CheckedAt, cur.UpdatedAt = nil, &now, now
+		row = cur
+		return tx.PutDNSProviderMove(ctx, cur)
+	})
+	return row, err
 }
 
 // waitFrom saves what row waits on, keeping when it began while it waits on the
