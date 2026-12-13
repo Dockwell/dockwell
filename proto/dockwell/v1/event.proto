@@ -358,6 +358,8 @@ message EventReconciled {
   string reason = 4;
   // For dropped entries, how many.
   uint32 dropped = 5;
+  // The resource's scope, to find the app or container from Activity.
+  string scope = 6;
 }
 
 // EventTaskRun is a scheduled task's run that failed, or the one that succeeded

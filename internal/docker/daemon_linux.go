@@ -50,12 +50,24 @@ func (c *Client) DaemonStartTick(ctx context.Context) uint64 {
 	}); err != nil || cred == nil || cred.Pid <= 0 {
 		return 0
 	}
-	if tick := dockerdStartTick(strconv.FormatInt(int64(cred.Pid), 10)); tick != 0 || cred.Pid != 1 {
+	return daemonStartTick("/proc", c.socket, cred.Pid, readDefaultDockerPID)
+}
+
+func daemonStartTick(proc, socket string, peer int32, defaultPID func() uint64) uint64 {
+	if tick := dockerdStartTick(proc, strconv.FormatInt(int64(peer), 10)); tick != 0 || peer != 1 {
 		return tick
 	}
-	if c.socket != DefaultSocket && c.socket != "/run/docker.sock" {
+	if socket != DefaultSocket && socket != "/run/docker.sock" {
 		return 0
 	}
+	pid := defaultPID()
+	if pid <= 1 || !ownsDefaultSocket(proc, pid) && !inDockerService(proc, strconv.FormatUint(pid, 10)) {
+		return 0
+	}
+	return dockerdStartTick(proc, strconv.FormatUint(pid, 10))
+}
+
+func readDefaultDockerPID() uint64 {
 	file, err := os.Open("/run/docker.pid")
 	if err != nil {
 		return 0
@@ -69,25 +81,25 @@ func (c *Client) DaemonStartTick(ctx context.Context) uint64 {
 	if err != nil {
 		return 0
 	}
+	return parseDockerPID(data)
+}
+
+func parseDockerPID(data []byte) uint64 {
 	pid, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 31)
-	if err != nil || pid <= 1 {
+	if err != nil {
 		return 0
 	}
-	name := strconv.FormatUint(pid, 10)
-	if !OwnsDefaultSocket(pid) && !inDockerService(name) {
-		return 0
-	}
-	return dockerdStartTick(name)
+	return pid
 }
 
 // Only the default system service qualifies when the agent can use Docker's
 // socket but lacks permission to read the root daemon's file descriptors.
-func inDockerService(pid string) bool {
-	init, err := os.ReadFile("/proc/1/comm")
+func inDockerService(proc, pid string) bool {
+	init, err := os.ReadFile(filepath.Join(proc, "1", "comm")) //nolint:gosec // proc is the local proc filesystem
 	if err != nil || strings.TrimSpace(string(init)) != "systemd" {
 		return false
 	}
-	groups, err := os.ReadFile("/proc/" + pid + "/cgroup") //nolint:gosec // pid is from the parsed pidfile
+	groups, err := os.ReadFile(filepath.Join(proc, pid, "cgroup")) //nolint:gosec // pid is from the parsed pidfile
 	if err != nil {
 		return false
 	}
@@ -100,32 +112,49 @@ func inDockerService(pid string) bool {
 	return false
 }
 
-func dockerdStartTick(pid string) uint64 {
-	stat, err := os.ReadFile("/proc/" + pid + "/stat") //nolint:gosec // PID comes from the kernel or the parsed pidfile
+func dockerdStartTick(proc, pid string) uint64 {
+	stat, err := os.ReadFile(filepath.Join(proc, pid, "stat")) //nolint:gosec // PID comes from the kernel or the parsed pidfile
 	if err != nil {
 		return 0
 	}
-	name, fields, found := strings.Cut(string(stat), ") ")
-	if !found || !strings.HasSuffix(name, " (dockerd") {
+	name, tick := procStartTick(stat)
+	if name != "dockerd" {
 		return 0
 	}
-	f := strings.Fields(fields)
-	if len(f) < 20 || f[0] == "Z" || f[0] == "X" {
-		return 0
-	}
-	tick, _ := strconv.ParseUint(f[19], 10, 64)
 	return tick
+}
+
+func procStartTick(stat []byte) (string, uint64) {
+	_, commAndFields, found := strings.Cut(string(stat), " (")
+	end := strings.LastIndexByte(commAndFields, ')')
+	if !found || end < 0 {
+		return "", 0
+	}
+	name := commAndFields[:end]
+	f := strings.Fields(commAndFields[end+1:])
+	if len(f) < 20 || f[0] == "Z" || f[0] == "X" {
+		return name, 0
+	}
+	tick, err := strconv.ParseUint(f[19], 10, 64)
+	if err != nil {
+		return name, 0
+	}
+	return name, tick
 }
 
 // OwnsDefaultSocket checks whether pid holds the listening socket at Docker's
 // default path, which can be shared with systemd for a socket-activated engine.
 func OwnsDefaultSocket(pid uint64) bool {
-	f, err := os.Open("/proc/net/unix")
+	return ownsDefaultSocket("/proc", pid)
+}
+
+func ownsDefaultSocket(proc string, pid uint64) bool {
+	f, err := os.Open(filepath.Join(proc, "net", "unix")) //nolint:gosec // proc is the local proc filesystem
 	if err != nil {
 		return false
 	}
 	defer f.Close()
-	fds := "/proc/" + strconv.FormatUint(pid, 10) + "/fd"
+	fds := filepath.Join(proc, strconv.FormatUint(pid, 10), "fd")
 	s := bufio.NewScanner(f)
 	for s.Scan() {
 		fields := strings.Fields(s.Text())

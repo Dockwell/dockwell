@@ -201,10 +201,8 @@ func newReconciler(cfg Config, p *presence, held *unfinished) *reconciler {
 		after: cmp.Or(cfg.AwayAfter, DefaultAwayAfter), every: cmp.Or(cfg.ReconcileEvery, DefaultReconcileEvery),
 		tries: map[resource.Ref]*tries{}, sight: map[resource.Ref]string{}, lost: make(chan struct{}, 1),
 	}
-	if health, ok := cfg.Health.(interface {
-		LastRunning(string) (time.Time, uint64)
-	}); ok {
-		r.lastRunning = health.LastRunning
+	if cfg.Health != nil {
+		r.lastRunning = cfg.Health.LastRunning
 	}
 	if cfg.Docker != nil {
 		r.daemonStart = cfg.Docker.DaemonStartTick

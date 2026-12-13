@@ -1438,7 +1438,9 @@ type EventReconciled struct {
 	// Why it couldn't put the resource back, for people.
 	Reason string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
 	// For dropped entries, how many.
-	Dropped       uint32 `protobuf:"varint,5,opt,name=dropped,proto3" json:"dropped,omitempty"`
+	Dropped uint32 `protobuf:"varint,5,opt,name=dropped,proto3" json:"dropped,omitempty"`
+	// The resource's scope, to find the app or container from Activity.
+	Scope         string `protobuf:"bytes,6,opt,name=scope,proto3" json:"scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1506,6 +1508,13 @@ func (x *EventReconciled) GetDropped() uint32 {
 		return x.Dropped
 	}
 	return 0
+}
+
+func (x *EventReconciled) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
 }
 
 // EventTaskRun is a scheduled task's run that failed, or the one that succeeded
@@ -3125,14 +3134,15 @@ const file_dockwell_v1_event_proto_rawDesc = "" +
 	"\aversion\x18\x06 \x01(\x05R\aversion\x12!\n" +
 	"\fread_version\x18\a \x01(\x05R\vreadVersion\x12\x1b\n" +
 	"\tchange_id\x18\b \x01(\tR\bchangeId\x12#\n" +
-	"\rprovider_kind\x18\t \x01(\tR\fproviderKind\"\x8c\x01\n" +
+	"\rprovider_kind\x18\t \x01(\tR\fproviderKind\"\xa2\x01\n" +
 	"\x0fEventReconciled\x12\x1f\n" +
 	"\vserver_name\x18\x01 \x01(\tR\n" +
 	"serverName\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12\x16\n" +
 	"\x06reason\x18\x04 \x01(\tR\x06reason\x12\x18\n" +
-	"\adropped\x18\x05 \x01(\rR\adropped\"\xaf\x02\n" +
+	"\adropped\x18\x05 \x01(\rR\adropped\x12\x14\n" +
+	"\x05scope\x18\x06 \x01(\tR\x05scope\"\xaf\x02\n" +
 	"\fEventTaskRun\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04task\x18\x02 \x01(\tR\x04task\x12!\n" +

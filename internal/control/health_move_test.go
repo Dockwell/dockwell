@@ -44,8 +44,9 @@ func (s saysRunning) ScannedAt() time.Time {
 	}
 	return time.Now()
 }
-func (s saysRunning) DockerUnreadableSince() time.Time { return s.blind }
-func (saysRunning) Changed() <-chan struct{}           { return nil }
+func (s saysRunning) DockerUnreadableSince() time.Time     { return s.blind }
+func (saysRunning) Changed() <-chan struct{}               { return nil }
+func (saysRunning) LastRunning(string) (time.Time, uint64) { return time.Time{}, 0 }
 
 // lookout reads, again and again, how web is, whether its server's agent is there
 // to say how a domain is, and whether its server is connected, and keeps when each

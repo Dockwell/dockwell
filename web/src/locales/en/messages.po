@@ -504,6 +504,9 @@ msgstr "Clear filters"
 msgid "Close details"
 msgstr "Close details"
 
+msgid "Docker's record of the stop doesn't match the app's current state."
+msgstr "Docker's record of the stop doesn't match the app's current state."
+
 msgid "Dockwell keeps trying."
 msgstr "Dockwell keeps trying."
 
@@ -603,6 +606,9 @@ msgstr "Open"
 msgid "Open Variables"
 msgstr "Open Variables"
 
+msgid "Open containers"
+msgstr "Open containers"
+
 msgid "Open plan"
 msgstr "Open plan"
 
@@ -663,6 +669,9 @@ msgstr "Terminal"
 
 msgid "The control plane's data was restored or rebuilt from before these were made or changed, so what {server}'s agent keeps of them, values included, may be the only copy of what runs there. Apply them again from the control plane to bring its record up to date."
 msgstr "The control plane's data was restored or rebuilt from before these were made or changed, so what {server}'s agent keeps of them, values included, may be the only copy of what runs there. Apply them again from the control plane to bring its record up to date."
+
+msgid "The server's clock changed, so Dockwell can't tell whether someone stopped the app."
+msgstr "The server's clock changed, so Dockwell can't tell whether someone stopped the app."
 
 msgid "Times"
 msgstr "Times"
@@ -22100,9 +22109,6 @@ msgstr "No ports published"
 
 msgid "Open a container from Docker"
 msgstr "Open a container from Docker"
-
-msgid "Open containers"
-msgstr "Open containers"
 
 msgid "Open replacement"
 msgstr "Open replacement"

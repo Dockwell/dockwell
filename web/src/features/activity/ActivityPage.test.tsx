@@ -38,6 +38,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { activateLocale } from "../../app/i18n";
 import { expectAccessible } from "../../test/a11y";
+import { aHealth, anApp } from "../../test/apps";
 import { authState, mira as signedIn } from "../../test/auth";
 import {
   applied,
@@ -889,6 +890,74 @@ describe("Activity", () => {
       name: /hz-1 left web as it is, and says why/,
     });
     expect(within(detail).getByText("its image is gone")).toBeVisible();
+  });
+
+  it("links the app that needs a start to its existing Start control", async () => {
+    const app = anApp("web", "nginx");
+    const other = anApp(
+      "web",
+      "nginx",
+      {},
+      { id: "svc_other", resource: { kind: "service", scope: "env_qa", name: "web" } },
+    );
+    const reason = "The server's clock changed, so Dockwell can't tell whether someone stopped the app.";
+    renderAt("/activity?event=evt_clock_wait", {
+      events: {
+        watchEvents: feedOf(
+          snapshot([
+            auditEvent({
+              id: "evt_clock_wait",
+              action: "server.reconciled_waiting",
+              kind: EventKind.SERVER,
+              subject: { id: "srv_1", name: "hz-1" },
+              reconciled: { serverName: "hz-1", kind: "service", scope: app.resource?.scope, name: "web", reason },
+            }),
+          ]),
+        ),
+      },
+      services: { listServices: () => ({ services: [other, app] }) },
+      health: { listHealth: () => ({ services: [aHealth(app.id, { state: HealthState.NOT_RUNNING })] }) },
+    });
+    expect(await screen.findByText(reason)).toBeVisible();
+    const appLink = await screen.findByRole("link", { name: "Open the app" });
+    expect(appLink).toHaveAttribute("href", "/apps/svc_web");
+    await userEvent.setup().click(appLink);
+    expect(await screen.findByRole("button", { name: "Start" })).toBeVisible();
+  });
+
+  it.each([
+    ["Docker's record of the stop doesn't match the app's current state.", "Docker 的停止记录与应用的当前状态不符。"],
+    [
+      "The server's clock changed, so Dockwell can't tell whether someone stopped the app.",
+      "服务器的时钟发生了变化，Dockwell 无法确认应用是否由人工停止。",
+    ],
+  ])("translates the recovery reason %s and its link", async (reason, translated) => {
+    await activateLocale("zh-CN");
+    try {
+      renderAt("/activity?event=evt_container_wait", {
+        events: {
+          watchEvents: feedOf(
+            snapshot([
+              auditEvent({
+                id: "evt_container_wait",
+                action: "server.reconciled_waiting",
+                kind: EventKind.SERVER,
+                subject: { id: "srv_1", name: "hz-1" },
+                reconciled: { serverName: "hz-1", kind: "container", name: "web", reason },
+              }),
+            ]),
+          ),
+        },
+      });
+      expect(await screen.findByText(translated)).toBeVisible();
+      expect(await screen.findByRole("link", { name: "打开容器列表" })).toHaveAttribute(
+        "href",
+        "/servers/srv_1/docker/containers",
+      );
+      expect(screen.queryByText(reason)).toBeNull();
+    } finally {
+      await activateLocale("en");
+    }
   });
 
   it("says what the install's settings were set to, and what they were, so they can be put back", async () => {

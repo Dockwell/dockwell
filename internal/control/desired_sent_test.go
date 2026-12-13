@@ -120,7 +120,7 @@ func testWhatAnAgentDidOnItsOwnIsOnTheTimeline(t *testing.T, backend store.Backe
 	if made.GetKind() != dockwellv1.EventKind_EVENT_KIND_SERVER || made.GetReconciled().GetName() != "web" || made.GetReconciled().GetServerName() != "oci-1" {
 		t.Errorf("made: %v", made)
 	}
-	if waiting.GetReconciled().GetReason() != "its image is gone" || dropped.GetReconciled().GetDropped() != 2 {
+	if waiting.GetReconciled().GetReason() != "its image is gone" || waiting.GetReconciled().GetScope() != web.GetScope() || dropped.GetReconciled().GetDropped() != 2 {
 		t.Errorf("waiting %v, dropped %v", waiting, dropped)
 	}
 }

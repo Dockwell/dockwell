@@ -78,6 +78,7 @@ The slice 3 proof ADR 0054 describes is `away/kill-control` and `away/kill-docke
 
 ## Where it runs
 
+- **Every reconciliation profile** checks that the agent can identify the runner's Docker daemon, and that a container started with the clock ahead comes back after a daemon kill on the fake engine.
 - **On a pull request,** in the Chaos on Docker job, when it changes the agent, the control plane, the store, the resource drivers, the harness or the job ([ADR 0050](../adr/0050-ci-runs-what-a-change-needs.md)).
 - **On every push to main,** as every job does, and **nightly,** where each scenario runs three times so a rare race shows.
 - **Before a release:** `scripts/require-green.sh` waits for it, so a tag on a commit where it failed isn't built.

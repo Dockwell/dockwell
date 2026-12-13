@@ -38,6 +38,12 @@ const eventsMargin = 16
 // lostNote is what the journal says of a start the agent made for this.
 const lostNote = "Docker stopped it as Docker came back from being killed, which nobody asked for, so the agent started it."
 
+// These reasons are shown and translated in Activity with a link to the app's controls.
+const (
+	stopRecordMismatch = "Docker's record of the stop doesn't match the app's current state."
+	stopClockChanged   = "The server's clock changed, so Dockwell can't tell whether someone stopped the app."
+)
+
 // whyDown says why a service whose containers are ids, none of which runs, isn't
 // running, from what Docker says happened. ids[0] is the one that stands for it;
 // the rest are what else answers to it and isn't leaving, as what a rollout that
@@ -91,7 +97,7 @@ func (r *reconciler) whyDown(ctx context.Context, ids []string, ran docker.State
 	whole := len(events) < docker.EventsHeld-eventsMargin
 	exitCode, exitErr := strconv.Atoi(ending.exitCode)
 	if exitErr == nil && exitCode != ran.ExitCode {
-		return desired.Standing{Unsure: unsure("Docker's exit event doesn't match the container's exit code")}, nil
+		return desired.Standing{Unsure: stopRecordMismatch}, nil
 	}
 	switch {
 	case ending.stopped:
@@ -100,9 +106,9 @@ func (r *reconciler) whyDown(ctx context.Context, ids []string, ran docker.State
 		if err != nil {
 			return desired.Standing{}, err
 		}
-		if info.LiveRestoreEnabled || ran.OOMKilled {
+		if info.LiveRestoreEnabled {
 			// It ran on through the engine's restart, so the engine didn't stop
-			// it as it came back, or the kernel killed it for using too much memory.
+			// it as it came back.
 			return desired.Standing{Stopped: true}, nil
 		}
 		// The wall clock can omit the start event or put the exit before the
@@ -124,7 +130,7 @@ func (r *reconciler) whyDown(ctx context.Context, ids []string, ran docker.State
 		}
 		if ran.StartedAt.After(now) || ran.FinishedAt.After(now) ||
 			!ran.FinishedAt.IsZero() && ran.FinishedAt.Before(ran.StartedAt) {
-			return desired.Standing{Unsure: unsure("Docker's timestamps disagree and its events don't identify the stop")}, nil
+			return desired.Standing{Unsure: stopClockChanged}, nil
 		}
 		if whole {
 			return desired.Standing{Lost: true}, nil

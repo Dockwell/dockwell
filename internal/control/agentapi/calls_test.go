@@ -1067,6 +1067,8 @@ func (r *healthReporter) Changed() <-chan struct{} { return r.changed }
 
 func (r *healthReporter) ScannedAt() time.Time { return r.scanned }
 
+func (*healthReporter) LastRunning(string) (time.Time, uint64) { return time.Time{}, 0 }
+
 func (r *healthReporter) DockerUnreadableSince() time.Time {
 	r.mu.Lock()
 	defer r.mu.Unlock()

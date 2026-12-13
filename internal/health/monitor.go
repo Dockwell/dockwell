@@ -159,6 +159,7 @@ func (m *Monitor) Running() []string {
 // time an inspection last saw that run alive. The stamp identifies the run
 // even if the wall clock has moved since Docker recorded it.
 func (m *Monitor) LastRunning(id string) (time.Time, uint64) {
+	m.init()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if w := m.watched[id]; w != nil {
@@ -570,6 +571,7 @@ func healthWord(status string) string {
 func (m *Monitor) read(ctx context.Context, id string, w *watched) {
 	ctx, cancel := context.WithTimeout(ctx, m.callTimeout())
 	defer cancel()
+	tick := docker.BootTicks()
 	c, err := m.Client.InspectContainer(ctx, id)
 	if err != nil {
 		return // the next list says whether it has gone
@@ -599,7 +601,7 @@ func (m *Monitor) read(ctx context.Context, id string, w *watched) {
 	}
 	w.started = c.State.StartedAt
 	if s.Running && !s.Restarting {
-		w.runningTick = docker.BootTicks()
+		w.runningTick = tick
 	}
 	w.address = Address(c.NetworkSettings.Networks)
 	if w.check == nil {
