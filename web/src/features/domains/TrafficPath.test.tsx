@@ -21,6 +21,7 @@ import {
   Role,
   TrafficAwaitedReason,
   TrafficBalancing,
+  TrafficDnsMoveGap_Side,
   TrafficPathSchema,
   TrafficProblem,
 } from "@dockwell/api";
@@ -1550,6 +1551,74 @@ describe("a fleet domain's traffic path", () => {
       });
     });
 
+    // ADR 0138, section 8: a provider visitors may reach that doesn't answer for a serving
+    // server says so under its own records.
+    it("says under each provider which nameserver doesn't answer", async () => {
+      const path = create(TrafficPathSchema, {
+        ...kept,
+        environmentId: "env_prod",
+        entry: {
+          provider: "cloudflare",
+          providerKind: "cloudflare",
+          zone: "example.com",
+          records: [{ type: "A", address: "192.0.2.1", serverId: "srv_1", serverName: "web-1" }],
+        },
+        dnsMove: {
+          phase: DnsMovePhase.DELEGATED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          gaps: [
+            {
+              side: TrafficDnsMoveGap_Side.SOURCE,
+              provider: "cloudflare",
+              code: DnsMoveDetailCode.AUTH_UNREACHABLE,
+              nameserver: "ada.ns.cloudflare.com",
+              recordType: "A",
+            },
+            {
+              side: TrafficDnsMoveGap_Side.OTHER,
+              code: DnsMoveDetailCode.AUTH_DNS_ERROR,
+              nameserver: "ns1.elsewhere.example.net",
+              recordType: "A",
+              full: true,
+            },
+            {
+              side: TrafficDnsMoveGap_Side.DESTINATION,
+              provider: "hetzner",
+              code: DnsMoveDetailCode.AUTH_MISSING_ADDRESS,
+              nameserver: "oxygen.ns.hetzner.com",
+              recordType: "A",
+              address: "192.0.2.1",
+              serverId: "srv_1",
+              serverName: "web-1",
+            },
+          ],
+          destinationEntry: {
+            provider: "hetzner",
+            providerKind: "hetzner",
+            zone: "example.com",
+            records: [{ type: "A", address: "192.0.2.1", serverId: "srv_1", serverName: "web-1" }],
+          },
+        },
+      });
+      renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+        domains: { getTrafficPath: () => ({ path }) },
+      });
+      const dns = await screen.findByRole("listitem", { name: "DNS" });
+      const current = within(dns).getByText("Current · Cloudflare, zone example.com").closest("section");
+      const fresh = within(dns).getByText("New · Hetzner, zone example.com").closest("section");
+      if (!current || !fresh) throw new Error("the provider groups are missing");
+      expect(within(current as HTMLElement).getByText("ada.ns.cloudflare.com doesn't answer")).toBeVisible();
+      expect(within(dns).getByText("The nameservers the registrar names don't answer for this domain")).toBeVisible();
+      expect(
+        within(fresh as HTMLElement).getByText("oxygen.ns.hetzner.com doesn't answer with web-1's address 192.0.2.1"),
+      ).toBeVisible();
+    });
+
     it("localizes the structured refusal when Finish loses verification", async () => {
       await activateLocale("zh-CN");
       try {
@@ -1815,6 +1884,42 @@ describe("a fleet domain's traffic path", () => {
         r4.unmount();
       } finally {
         await activateLocale("en");
+      }
+
+      // 5. N8: Copy nameservers shows for delegation states fixed by setting the
+      // registrar's nameservers (MIXED, PARENT_DELEGATION_MISMATCH, NO_NS, NXDOMAIN)
+      // and hides when this server can't confirm DNSSEC.
+      for (const tc of [
+        { code: DnsMoveDetailCode.DELEGATION_MIXED, show: true },
+        { code: DnsMoveDetailCode.PARENT_DELEGATION_MISMATCH, show: true },
+        { code: DnsMoveDetailCode.DELEGATION_NO_NS, show: true },
+        { code: DnsMoveDetailCode.DELEGATION_NXDOMAIN, show: true },
+        { code: DnsMoveDetailCode.DNSSEC_UNCHECKED, show: false },
+      ]) {
+        const path = create(TrafficPathSchema, {
+          ...kept,
+          environmentId: "env_prod",
+          entry: { ...kept.entry, provider: "cloudflare", providerKind: "cloudflare" },
+          dnsMove: {
+            ...baseMove,
+            phase: DnsMovePhase.DUAL_PUBLISHED,
+            canCancel: false,
+            detailCode: tc.code,
+          },
+        });
+        const r = renderWithApi(
+          <ChangeSheetProvider>
+            <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+          </ChangeSheetProvider>,
+          { domains: { getTrafficPath: () => ({ path }) } },
+        );
+        const dns = await screen.findByRole("listitem", { name: "DNS" });
+        if (tc.show) {
+          expect(within(dns).getByRole("button", { name: "Copy nameservers" })).toBeVisible();
+        } else {
+          expect(within(dns).queryByRole("button", { name: "Copy nameservers" })).not.toBeInTheDocument();
+        }
+        r.unmount();
       }
     });
 

@@ -20,6 +20,8 @@ import {
   TrafficBalancing,
   type TrafficCertificateRenewal,
   type TrafficDnsMove,
+  type TrafficDnsMoveGap,
+  TrafficDnsMoveGap_Side,
   type TrafficEntry,
   type TrafficIngress,
   TrafficProblem,
@@ -778,11 +780,14 @@ function ProviderRecordList({
   heading,
   withdrawn,
   emptyText,
+  gap,
 }: {
   entry: TrafficEntry | undefined;
   heading: ReactNode;
   withdrawn: (serverId: string, name: string) => string;
   emptyText?: ReactNode | undefined;
+  /** What a nameserver of this provider failed to answer, while visitors may reach it (ADR 0138, section 8). */
+  gap?: string | undefined;
 }) {
   return (
     <section className="traffic-dns-group">
@@ -803,14 +808,45 @@ function ProviderRecordList({
       ) : emptyText ? (
         <p className="traffic-meta">{emptyText}</p>
       ) : null}
+      {gap ? <StatusBadge status="down" label={gap} /> : null}
     </section>
   );
+}
+
+/** What a provider's nameserver failed to answer, as a short state. */
+function useGapWords(): (gap: TrafficDnsMoveGap | undefined) => string | undefined {
+  const { t } = useLingui();
+  return (gap) => {
+    if (!gap) return undefined;
+    if (gap.side === TrafficDnsMoveGap_Side.OTHER)
+      return t`The nameservers the registrar names don't answer for this domain`;
+    if (gap.full) return t`None of its nameservers answers for this domain`;
+    const ns = gap.nameserver;
+    const type = gap.recordType;
+    const address = gap.address;
+    const server = gap.serverName;
+    switch (gap.code) {
+      case DnsMoveDetailCode.AUTH_DNS_ERROR:
+        return t`${ns} answers with an error`;
+      case DnsMoveDetailCode.AUTH_NOT_AUTHORITATIVE:
+        return t`${ns} doesn't answer authoritatively`;
+      case DnsMoveDetailCode.AUTH_NO_RECORDS:
+        return t`${ns} has no ${type} record for this domain`;
+      case DnsMoveDetailCode.AUTH_MISSING_ADDRESS:
+        return server
+          ? t`${ns} doesn't answer with ${server}'s address ${address}`
+          : t`${ns} doesn't answer with ${address}`;
+      default:
+        return t`${ns} doesn't answer`;
+    }
+  };
 }
 
 function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveActions | undefined }) {
   const { t, i18n } = useLingui();
   const dnsMoveLook = useDnsMoveLook();
   const dnsMoveDetail = useDnsMoveDetail();
+  const gapWords = useGapWords();
   const cancelBlockedNote = useCancelBlockedNote();
   const now = useNow(60_000);
   const connection = useConnectionOf();
@@ -859,15 +895,21 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
         : undefined;
     const detailText = dnsMoveDetail(path.domain, move, fromLabel, toLabel, fromZone, toZone);
     const cancelReason = cancelBlockedNote(move, fromLabel, toLabel, toZone || fromZone || path.domain, now);
-    // D7, D8, D9: Prompt the registrar switch only once every destination
+    // D7, D8, D9, A5, N8: Prompt the registrar switch only once every destination
     // record is live (DUAL_PUBLISHED), DNSSEC is off, destination is readable,
-    // and delegation checks can reach public DNS.
+    // and setting these nameservers at the registrar is the fix.
     const showNameservers =
       move.phase === DnsMovePhase.DUAL_PUBLISHED &&
       !move.dnssecActive &&
       !move.toUnreadable &&
-      move.detailCode === DnsMoveDetailCode.UNSPECIFIED &&
+      (move.detailCode === DnsMoveDetailCode.UNSPECIFIED ||
+        move.detailCode === DnsMoveDetailCode.DELEGATION_OTHER ||
+        move.detailCode === DnsMoveDetailCode.DELEGATION_MIXED ||
+        move.detailCode === DnsMoveDetailCode.PARENT_DELEGATION_MISMATCH ||
+        move.detailCode === DnsMoveDetailCode.DELEGATION_NO_NS ||
+        move.detailCode === DnsMoveDetailCode.DELEGATION_NXDOMAIN) &&
       move.expectedNameservers.length > 0;
+    const otherGap = gapWords(move.gaps.find((g) => g.side === TrafficDnsMoveGap_Side.OTHER));
     const currentHeading =
       move.phase === DnsMovePhase.FINISHING ? (
         <Trans>
@@ -897,6 +939,7 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
         <div className="traffic-dns-move-status">
           <StatusBadge status={look.status} label={look.label} />
         </div>
+        {otherGap ? <StatusBadge status="down" label={otherGap} /> : null}
         {showNameservers ? (
           <div className="traffic-dns-ns">
             <p className="traffic-meta">
@@ -969,12 +1012,14 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
             heading={currentHeading}
             withdrawn={withdrawn}
             emptyText={<Trans>No managed records</Trans>}
+            gap={gapWords(move.gaps.find((g) => g.side === TrafficDnsMoveGap_Side.SOURCE))}
           />
           <ProviderRecordList
             entry={move.destinationEntry}
             heading={newHeading}
             withdrawn={withdrawn}
             emptyText={<Trans>No live records yet</Trans>}
+            gap={gapWords(move.gaps.find((g) => g.side === TrafficDnsMoveGap_Side.DESTINATION))}
           />
         </div>
         {entry?.ipv6Unchecked || move.destinationEntry?.ipv6Unchecked ? (

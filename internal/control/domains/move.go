@@ -337,7 +337,7 @@ func dnsMovePhaseProto(phase string) dockwellv1.DnsMovePhase {
 	}
 }
 
-func trafficDNSMoveProto(v *publish.MoveView, destEntry *dockwellv1.TrafficEntry) *dockwellv1.TrafficDnsMove {
+func trafficDNSMoveProto(v *publish.MoveView, destEntry *dockwellv1.TrafficEntry, servers map[string]*dockwellv1.Server) *dockwellv1.TrafficDnsMove {
 	if v == nil {
 		return nil
 	}
@@ -368,8 +368,27 @@ func trafficDNSMoveProto(v *publish.MoveView, destEntry *dockwellv1.TrafficEntry
 		DetailProvider:      m.DetailProvider,
 		CancelBlockedCode:   v.CancelBlockedCode,
 	}
-	if m.Phase == store.DNSMoveDualPublished && !v.DNSSECActive && !v.ToUnreadable &&
-		v.DetailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED {
+	for _, g := range m.Gaps {
+		gap := &dockwellv1.TrafficDnsMoveGap{
+			Provider: g.Provider, Code: publish.DetailCodeFromString(g.Code),
+			Nameserver: g.Nameserver, RecordType: g.RecordType, Address: g.Address, ServerId: g.ServerID, Full: g.Full,
+		}
+		switch g.Side {
+		case store.DNSMoveSource:
+			gap.Side, gap.ProviderKind = dockwellv1.TrafficDnsMoveGap_SIDE_SOURCE, m.FromProviderKind
+		case store.DNSMoveDestination:
+			gap.Side, gap.ProviderKind = dockwellv1.TrafficDnsMoveGap_SIDE_DESTINATION, m.ToProviderKind
+		case store.DNSMoveOther:
+			gap.Side = dockwellv1.TrafficDnsMoveGap_SIDE_OTHER
+		}
+		if srv := servers[g.ServerID]; srv != nil {
+			gap.ServerName = srv.GetName()
+		}
+		out.Gaps = append(out.Gaps, gap)
+	}
+	// The nameservers to set: once the destination holds every record, and
+	// whenever the registrar needs those exact nameservers set (A5, N8).
+	if m.Phase == store.DNSMoveDualPublished && !v.DNSSECActive && !v.ToUnreadable && showsExpectedNameservers(v.DetailCode) {
 		out.ExpectedNameservers = slices.Clone(m.ExpectedNameservers)
 	}
 
@@ -392,6 +411,23 @@ func trafficDNSMoveProto(v *publish.MoveView, destEntry *dockwellv1.TrafficEntry
 		out.DnssecReadyAt = timestamppb.New(*v.DNSSECReadyAt)
 	}
 	return out
+}
+
+// showsExpectedNameservers says code is a dual-published state whose fix is to
+// set the destination's nameservers at the registrar, so Traffic path and alert
+// cards offer Copy nameservers (A5, N8).
+func showsExpectedNameservers(code dockwellv1.DnsMoveDetailCode) bool {
+	switch code {
+	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED,
+		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER,
+		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_MIXED,
+		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_MISMATCH,
+		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_NO_NS,
+		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_NXDOMAIN:
+		return true
+	default:
+		return false
+	}
 }
 
 func trafficRenewalProto(r *publish.CertificateRenewal) *dockwellv1.TrafficCertificateRenewal {

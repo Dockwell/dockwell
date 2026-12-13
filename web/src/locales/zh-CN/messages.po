@@ -1180,6 +1180,9 @@ msgstr "已断开 {server} 上的 SSH 会话"
 msgid "Dismissed an earlier control plane backup destination"
 msgstr "已隐藏先前的控制平面备份目标"
 
+msgid "Dockwell still holds its records at both providers, and route edits wait."
+msgstr "Dockwell 仍在两个服务商处持有它的记录，路由编辑需要等待。"
+
 msgid "Download stopped for a backup of {volume}"
 msgstr "{volume} 的备份下载已中止"
 
@@ -1215,6 +1218,9 @@ msgstr "结束了已失效登录提供方的会话"
 
 msgid "Ended {member}'s terminal access on {server}"
 msgstr "撤销了 {member} 对 {server} 上终端的访问权限"
+
+msgid "Every record is ready at {target}, and the registrar still points at the old provider."
+msgstr "{target} 上的记录都已就绪，但域名注册商仍指向原来的服务商。"
 
 msgid "Extracted {path} into {to} on {server}"
 msgstr "已将 {server} 上的 {path} 解压到 {to}"
@@ -1396,8 +1402,14 @@ msgstr "计划“{summary}”未通过通行密钥确认"
 msgid "No restore check of {subject} has passed lately"
 msgstr "{subject} 最近没有通过的恢复检查"
 
+msgid "No server serves {subject}, so its move to {where} waits"
+msgstr "没有服务器为 {subject} 提供服务，因此迁移至 {where} 在等待"
+
 msgid "Not running"
 msgstr "没有运行"
+
+msgid "One of {where}'s nameservers doesn't answer for {subject}"
+msgstr "{where} 有一台域名服务器不响应 {subject} 的查询"
 
 msgid "Opened a shell in {container} on {server}"
 msgstr "在 {server} 上的 {container} 中打开了 shell"
@@ -1413,6 +1425,24 @@ msgstr "通过面板打开了一个应用"
 
 msgid "Opened {name} through the panel"
 msgstr "通过面板打开了 {name}"
+
+msgid "Public DNS can't confirm {subject}'s nameservers for its move to {where}"
+msgstr "公开 DNS 无法确认 {subject} 迁移至 {where} 所用的域名服务器"
+
+msgid "Public DNS mixes the providers, points at neither, or names no zone."
+msgstr "公开 DNS 混用了两个服务商、两者都没指向，或未列出任何区域。"
+
+msgid "Public DNS or DNSSEC couldn't be confirmed from this server. The move goes on once it can read public DNS again."
+msgstr "此服务器无法确认公开 DNS 或 DNSSEC。待它重新能够读取公开 DNS 后，迁移将继续。"
+
+msgid "Public DNS sends {subject}'s visitors to nameservers that don't answer for it"
+msgstr "公开 DNS 把 {subject} 的访问者引向不响应它的域名服务器"
+
+msgid "Public DNS still serves {subject}'s old nameservers for its move to {where}"
+msgstr "迁移至 {where} 时，公开 DNS 仍在提供 {subject} 的旧域名服务器"
+
+msgid "Public DNS still serves {where}'s nameservers as {subject} returns"
+msgstr "{subject} 切回时，公开 DNS 仍在提供 {where} 的域名服务器"
 
 msgid "Published {name} at {providerName}, in {where}"
 msgstr "已在 {providerName} 的 {where} 发布 {name}"
@@ -1439,11 +1469,20 @@ msgstr "已放回 {server} 上的 {path}，这里可能让他人重新进入服�
 msgid "Read {path} on {server}"
 msgstr "已读取 {server} 上的 {path}"
 
+msgid "Records at the old provider are left."
+msgstr "原服务商上的记录还在。"
+
+msgid "Records at {target} are left."
+msgstr "{target} 上的记录还在。"
+
 msgid "Refused a push to {name} whose secret didn't match"
 msgstr "拒绝了一次密钥不匹配的推送到 {name}"
 
 msgid "Refused a push whose secret didn't match"
 msgstr "拒绝了一次密钥不匹配的推送"
+
+msgid "Releasing {subject}'s DNS management didn't finish"
+msgstr "解除 {subject} 的 DNS 管理未完成"
 
 msgid "Removed a GitHub App"
 msgstr "移除了一个 GitHub 应用"
@@ -1510,6 +1549,12 @@ msgstr "已请求备份控制平面"
 
 msgid "Resolved: {title}"
 msgstr "已恢复：{title}"
+
+msgid "Resolvers kept the old delegation past its longest TTL, so some visitors still go to the provider they cached."
+msgstr "解析器保留旧委派的时间超过了它最长的 TTL，因此部分访问者仍会去往它们缓存的服务商。"
+
+msgid "Resolvers kept {target}'s delegation past its longest TTL after the registrar switched back, so some visitors still go there."
+msgstr "注册商切回后，解析器保留 {target} 委派的时间超过了它最长的 TTL，因此部分访问者仍会去往那里。"
 
 msgid "Restarted MongoDB after its setup left its port busy"
 msgstr "MongoDB 初始化后端口仍被占用，已重新启动"
@@ -1686,6 +1731,9 @@ msgstr "登录了"
 msgid "Signed out other sessions"
 msgstr "退出了其他会话"
 
+msgid "Some visitors public DNS sends to {target} may not reach {service}."
+msgstr "被公开 DNS 引向 {target} 的部分访问者可能无法访问 {service}。"
+
 msgid "Something Dockwell published at {providerName} is gone"
 msgstr "Dockwell 在 {providerName} 发布的一项内容已不存在"
 
@@ -1721,6 +1769,9 @@ msgstr "不再在 {previous} 上提供面板"
 
 msgid "Stopped {what} (PID {pid}) on {server}"
 msgstr "已在 {server} 上停止 {what}（PID {pid}）"
+
+msgid "Switching nameservers while DNSSEC is on would make {service} fail."
+msgstr "在 DNSSEC 开启时切换域名服务器会让 {service} 无法解析。"
 
 msgid "Synchronous replication lost zero committed writes, and automatic failover is now turned off until you rebuild {source}."
 msgstr "同步复制未丢失任何已提交写入，在重建 {source} 之前自动故障转移已关闭。"
@@ -1758,6 +1809,12 @@ msgstr "控制平面已迁移到此处"
 msgid "The health of {name} changed on {server}"
 msgstr "{name} 在 {server} 上的健康状态发生了变化"
 
+msgid "The move goes on once a healthy server serves {service}."
+msgstr "有健康的服务器为 {service} 提供服务后，迁移才会继续。"
+
+msgid "The move goes on once {target} holds a live record for each serving server."
+msgstr "{target} 为每台提供服务的服务器都有生效的记录后，迁移才会继续。"
+
 msgid "The new control server stopped leading after the undo"
 msgstr "撤销迁移后，新控制服务器已停止主导"
 
@@ -1766,6 +1823,9 @@ msgstr "{subject} 最新检查过的备份无法恢复"
 
 msgid "The private network path between {source} and {target} relays through the control server, so a control-server outage could break peer lease renewal for {service}."
 msgstr "{source} 与 {target} 之间的私有网络路径经由控制服务器中继，控制服务器中断可能会中断 {service} 的对等租约续期。"
+
+msgid "This server can't read public DNS for {subject}'s move to {where}"
+msgstr "此服务器无法为 {subject} 迁移至 {where} 读取公开 DNS"
 
 #. placeholder {0}: cf.name
 msgid "Took a server's record of {0} out of DNS while it's unhealthy"
@@ -1863,6 +1923,15 @@ msgstr "已上传 {path} 到 {server}，{size}"
 
 msgid "Uploaded {path} to {server}, {size}, and unpacked it into {to}"
 msgstr "已上传 {path} 到 {server}，{size}，并解压到 {to}"
+
+msgid "Visitors get no answer for {service} until the registrar names a provider that holds it."
+msgstr "在域名注册商指向持有 {service} 的服务商之前，访问者得不到任何应答。"
+
+msgid "Visitors go to {target}, and old caches have expired."
+msgstr "访问者已转到 {target}，旧的缓存也已过期。"
+
+msgid "Visitors public DNS sends to {target} get no answer for {service}."
+msgstr "被公开 DNS 引向 {target} 的访问者得不到 {service} 的应答。"
 
 msgid "What Dockwell published in {subject} at Cloudflare is gone"
 msgstr "Dockwell 在 Cloudflare 的 {subject} 中发布的内容已不在了"
@@ -2096,6 +2165,9 @@ msgstr "{subject} 没有健康的 Hetzner 入口目标"
 msgid "{subject} has no ingress server to serve it"
 msgstr "{subject} 没有可提供服务的入口服务器"
 
+msgid "{subject} is ready to finish its move to {where}"
+msgstr "{subject} 已可完成迁移至 {where}"
+
 msgid "{subject} isn't running on {server}"
 msgstr "{subject} 未在 {server} 上运行"
 
@@ -2111,8 +2183,20 @@ msgstr "{subject} 已迁移，等待清理"
 msgid "{subject} on {server} can't reach its database"
 msgstr "{server} 上的 {subject} 无法连接到数据库"
 
+msgid "{subject} waits for DNSSEC to be turned off before it moves to {where}"
+msgstr "{subject} 需先关闭 DNSSEC，才能迁移至 {where}"
+
+msgid "{subject} waits for its nameservers to point at {where}"
+msgstr "{subject} 在等待域名服务器指向 {where}"
+
+msgid "{subject}'s cancelled move to {where} didn't finish cleaning up"
+msgstr "{subject} 取消迁移至 {where} 后未完成清理"
+
 msgid "{subject}'s certificate has ended"
 msgstr "{subject} 的证书已过期"
+
+msgid "{subject}'s move to {where} didn't finish cleaning up"
+msgstr "{subject} 迁移至 {where} 未完成清理"
 
 msgid "{target} could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion."
 msgstr "{target} 无法应用中继日志，当前无法写入。请打开变更查看并修复 SQL 错误，然后继续提升。"
@@ -2131,6 +2215,15 @@ msgstr "{total, plural, other {已完成 {done}/# 个步骤}}"
 
 msgid "{value, plural, one {{subject}'s certificate ends within a day} other {{subject}'s certificate ends in # days}}"
 msgstr "{value, plural, other {{subject} 的证书将在 # 天内过期}}"
+
+msgid "{where} doesn't answer for {subject}"
+msgstr "{where} 不响应 {subject} 的查询"
+
+msgid "{where} doesn't answer for {subject} on {server}"
+msgstr "{where} 对 {subject} 的应答缺少 {server} 的地址"
+
+msgid "{where} doesn't hold every record {subject} needs to move"
+msgstr "{where} 缺少 {subject} 迁移所需的记录"
 
 msgid "{where} is down"
 msgstr "{where} 无法访问"
@@ -3092,11 +3185,26 @@ msgstr "更新 {database} 的自动故障转移设置"
 msgid "Upgrade {project} from {from} to {version}"
 msgstr "将 {project} 从 {from} 升级到 {version}"
 
+msgid "Cancel and release new records"
+msgstr "取消并释放新记录"
+
+msgid "Cancel move"
+msgstr "取消迁移"
+
 msgid "Cleanup retry requested"
 msgstr "已请求重试清理"
 
+msgid "Copy nameservers"
+msgstr "复制域名服务器"
+
 msgid "Copy the restart command"
 msgstr "复制重启命令"
+
+msgid "Finish and release old records"
+msgstr "完成迁移并释放旧记录"
+
+msgid "Finish move"
+msgstr "完成迁移"
 
 msgid "Its logs"
 msgstr "查看日志"
@@ -3104,14 +3212,23 @@ msgstr "查看日志"
 msgid "Its uptime check"
 msgstr "查看可用性监测"
 
+msgid "Nameservers copied"
+msgstr "已复制域名服务器"
+
 msgid "Open Backups"
 msgstr "打开备份"
 
 msgid "Open Catalog sources"
 msgstr "打开目录来源"
 
+msgid "Open DNS connections"
+msgstr "打开 DNS 连接"
+
 msgid "Open Domains"
 msgstr "打开域名"
+
+msgid "Open Traffic path"
+msgstr "打开流量路径"
 
 msgid "Open private network"
 msgstr "打开私有网络"
@@ -3128,6 +3245,9 @@ msgstr "打开服务器"
 msgid "Open the site"
 msgstr "打开网站"
 
+msgid "Release DNS management"
+msgstr "解除 DNS 管理"
+
 msgid "Remove the replica"
 msgstr "移除该副本"
 
@@ -3139,6 +3259,9 @@ msgstr "无备库恢复写入"
 
 msgid "Retry cleanup"
 msgstr "重试清理"
+
+msgid "Turn off DNSSEC"
+msgstr "关闭 DNSSEC"
 
 msgid "Acknowledge"
 msgstr "确认"
@@ -4134,6 +4257,15 @@ msgstr "使用 {label} ({host})"
 msgid "Uses no TLS away from this network; alerts require TLS"
 msgstr "在本网络外未使用 TLS，告警要求使用 TLS"
 
+msgid "A DNS move stalls"
+msgstr "DNS 迁移停滞"
+
+msgid "A DNS provider answers in part during a move"
+msgstr "迁移期间 DNS 服务商只部分响应"
+
+msgid "A DNS provider stops answering during a move"
+msgstr "迁移期间 DNS 服务商停止响应"
+
 msgid "A backup fails"
 msgstr "备份失败"
 
@@ -4248,6 +4380,9 @@ msgstr "每周"
 
 msgid "When a disk is fuller than"
 msgstr "磁盘使用超过"
+
+msgid "When a move waits on someone for"
+msgstr "迁移等待处理超过"
 
 msgid "When a run is late by"
 msgstr "运行延迟超过"
@@ -4446,6 +4581,15 @@ msgstr "证书续期失败"
 
 msgid "Change failed"
 msgstr "变更失败"
+
+msgid "DNS move stalled"
+msgstr "DNS 迁移停滞"
+
+msgid "DNS provider answers in part"
+msgstr "DNS 服务商只部分响应"
+
+msgid "DNS provider stopped answering"
+msgstr "DNS 服务商停止响应"
 
 msgid "Database automatic failover"
 msgstr "数据库自动故障转移"
@@ -13693,9 +13837,6 @@ msgstr "{server} 之外还无法访问 {name}。"
 
 msgid "Nothing removed"
 msgstr "未移除任何对象"
-
-msgid "Open Traffic path"
-msgstr "打开流量路径"
 
 msgid "Open the app {name}"
 msgstr "打开应用 {name}"
@@ -23886,9 +24027,6 @@ msgstr "缓存的 DS 记录将在 {span} 后过期 · {at}"
 msgid "Can't read the traffic path"
 msgstr "无法读取流量路径"
 
-msgid "Cancel and release new records"
-msgstr "取消并释放新记录"
-
 msgid "Cancel is available in {span} ({at}), once cached {toLabel} delegations expire."
 msgstr "将在 {span} 后（{at}）、缓存的 {toLabel} 委派过期后允许取消。"
 
@@ -23897,9 +24035,6 @@ msgstr "由于 {zone} 的公开 DNS 已指向 {toLabel}，当前无法取消。"
 
 msgid "Cancel is unavailable until public DNS for {zone} confirms {fromLabel} is serving."
 msgstr "需待 {zone} 的公开 DNS 确认仍由 {fromLabel} 提供解析后才能取消。"
-
-msgid "Cancel move"
-msgstr "取消迁移"
 
 msgid "Cancelling move to {toLabel}"
 msgstr "正在取消迁移至 {toLabel}"
@@ -23923,9 +24058,6 @@ msgstr "每 {0} 秒连接一次"
 msgid "Copy addresses"
 msgstr "复制地址"
 
-msgid "Copy nameservers"
-msgstr "复制域名服务器"
-
 msgid "Current · {fromLabel}, proxied"
 msgstr "当前 · {fromLabel}，已代理"
 
@@ -23944,14 +24076,8 @@ msgstr "移除 Hetzner 入口期间，流量通过 DNS 记录直接到达服务�
 msgid "Dockwell can't read public DNS now, so it keeps renewing through {pinned}."
 msgstr "Dockwell 现在无法读取公开 DNS，因此继续通过 {pinned} 续签。"
 
-msgid "Finish and release old records"
-msgstr "完成迁移并释放旧记录"
-
 msgid "Finish is available after {finishAt}."
 msgstr "{finishAt} 后可以完成迁移。"
-
-msgid "Finish move"
-msgstr "完成迁移"
 
 msgid "Finishing move to {toLabel}"
 msgstr "正在完成迁移至 {toLabel}"
@@ -24034,9 +24160,6 @@ msgstr "正在迁移至 {toLabel} · 等待权威应答"
 msgid "Moving to {toLabel} · waiting for delegation"
 msgstr "正在迁移至 {toLabel} · 等待委派生效"
 
-msgid "Nameservers copied"
-msgstr "已复制域名服务器"
-
 msgid "New · {toLabel}, proxied"
 msgstr "新提供商 · {toLabel}，已代理"
 
@@ -24049,14 +24172,14 @@ msgstr "尚无生效记录"
 msgid "No managed records"
 msgstr "无托管记录"
 
+msgid "None of its nameservers answers for this domain"
+msgstr "它的域名服务器都不响应此域名的查询"
+
 msgid "Not serving yet"
 msgstr "尚未提供服务"
 
 msgid "Not serving {domain} yet"
 msgstr "尚未提供 {domain}"
-
-msgid "Open DNS connections"
-msgstr "打开 DNS 连接"
 
 msgid "Out while {name} is down"
 msgstr "{name} 宕机期间已移出"
@@ -24098,9 +24221,6 @@ msgstr "正在读取流量路径"
 msgid "Ready to switch in {span} · {at}"
 msgstr "{span} 后可切换 · {at}"
 
-msgid "Release DNS management"
-msgstr "解除 DNS 管理"
-
 msgid "Releasing DNS management"
 msgstr "正在解除 DNS 管理"
 
@@ -24137,6 +24257,9 @@ msgstr "当前证书于 {ends} 到期"
 msgid "The fewest connections, in the same region first"
 msgstr "连接最少的副本，优先同一区域"
 
+msgid "The nameservers the registrar names don't answer for this domain"
+msgstr "域名注册商指定的域名服务器不响应此域名的查询"
+
 msgid "The private network is off, so no server reaches another's replicas."
 msgstr "私有网络已关闭，因此服务器无法访问其他服务器上的副本。"
 
@@ -24148,9 +24271,6 @@ msgstr "这台服务器没有用这个域名的证书响应"
 
 msgid "This server's agent is outdated, so it doesn't serve this domain"
 msgstr "这台服务器的代理已过时，因此不提供这个域名"
-
-msgid "Turn off DNSSEC"
-msgstr "关闭 DNSSEC"
 
 #. placeholder {0}: site.domain
 msgid "Website · {0}"
@@ -24202,6 +24322,24 @@ msgstr "{hours} 小时 {mins} 分钟"
 
 msgid "{mins} min"
 msgstr "{mins} 分钟"
+
+msgid "{ns} answers with an error"
+msgstr "{ns} 返回错误"
+
+msgid "{ns} doesn't answer"
+msgstr "{ns} 无响应"
+
+msgid "{ns} doesn't answer authoritatively"
+msgstr "{ns} 的响应不是权威应答"
+
+msgid "{ns} doesn't answer with {address}"
+msgstr "{ns} 的响应中没有 {address}"
+
+msgid "{ns} doesn't answer with {server}'s address {address}"
+msgstr "{ns} 的响应中没有 {server} 的地址 {address}"
+
+msgid "{ns} has no {type} record for this domain"
+msgstr "{ns} 没有此域名的 {type} 记录"
 
 msgid "{pinned} can't prove this domain for its project now, and public DNS points at {anyMatch}, outside the project, so renewal fails. Add the project to the one that holds the live zone under Integrations."
 msgstr "{pinned} 现在无法为此项目证明该域名，且公开 DNS 指向此项目之外的 {anyMatch}，因此续签会失败。请在集成中将此项目添加到持有当前生效区域的那个连接。"

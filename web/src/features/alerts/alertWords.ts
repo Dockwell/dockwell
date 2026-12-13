@@ -48,6 +48,12 @@ function conditionTitle(kind: Condition, threshold: number, i18n: I18n): string 
       return i18n._(msg`Can't reach its database`);
     case Condition.DATABASE_FAILOVER:
       return i18n._(msg`Database automatic failover`);
+    case Condition.DNS_MOVE_STALLED:
+      return i18n._(msg`DNS move stalled`);
+    case Condition.DNS_MOVE_COVERAGE:
+      return i18n._(msg`DNS provider stopped answering`);
+    case Condition.DNS_MOVE_PARTIAL:
+      return i18n._(msg`DNS provider answers in part`);
   }
 }
 

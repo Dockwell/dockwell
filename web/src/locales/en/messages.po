@@ -1185,6 +1185,9 @@ msgstr "Disconnected an SSH session on {server}"
 msgid "Dismissed an earlier control plane backup destination"
 msgstr "Dismissed an earlier control plane backup destination"
 
+msgid "Dockwell still holds its records at both providers, and route edits wait."
+msgstr "Dockwell still holds its records at both providers, and route edits wait."
+
 msgid "Download stopped for a backup of {volume}"
 msgstr "Download stopped for a backup of {volume}"
 
@@ -1220,6 +1223,9 @@ msgstr "Ended the sessions of a sign-in provider that stopped"
 
 msgid "Ended {member}'s terminal access on {server}"
 msgstr "Ended {member}'s terminal access on {server}"
+
+msgid "Every record is ready at {target}, and the registrar still points at the old provider."
+msgstr "Every record is ready at {target}, and the registrar still points at the old provider."
 
 msgid "Extracted {path} into {to} on {server}"
 msgstr "Extracted {path} into {to} on {server}"
@@ -1401,8 +1407,14 @@ msgstr "No passkey confirmed the plan “{summary}”"
 msgid "No restore check of {subject} has passed lately"
 msgstr "No restore check of {subject} has passed lately"
 
+msgid "No server serves {subject}, so its move to {where} waits"
+msgstr "No server serves {subject}, so its move to {where} waits"
+
 msgid "Not running"
 msgstr "Not running"
+
+msgid "One of {where}'s nameservers doesn't answer for {subject}"
+msgstr "One of {where}'s nameservers doesn't answer for {subject}"
 
 msgid "Opened a shell in {container} on {server}"
 msgstr "Opened a shell in {container} on {server}"
@@ -1418,6 +1430,24 @@ msgstr "Opened an app through the panel"
 
 msgid "Opened {name} through the panel"
 msgstr "Opened {name} through the panel"
+
+msgid "Public DNS can't confirm {subject}'s nameservers for its move to {where}"
+msgstr "Public DNS can't confirm {subject}'s nameservers for its move to {where}"
+
+msgid "Public DNS mixes the providers, points at neither, or names no zone."
+msgstr "Public DNS mixes the providers, points at neither, or names no zone."
+
+msgid "Public DNS or DNSSEC couldn't be confirmed from this server. The move goes on once it can read public DNS again."
+msgstr "Public DNS or DNSSEC couldn't be confirmed from this server. The move goes on once it can read public DNS again."
+
+msgid "Public DNS sends {subject}'s visitors to nameservers that don't answer for it"
+msgstr "Public DNS sends {subject}'s visitors to nameservers that don't answer for it"
+
+msgid "Public DNS still serves {subject}'s old nameservers for its move to {where}"
+msgstr "Public DNS still serves {subject}'s old nameservers for its move to {where}"
+
+msgid "Public DNS still serves {where}'s nameservers as {subject} returns"
+msgstr "Public DNS still serves {where}'s nameservers as {subject} returns"
 
 msgid "Published {name} at {providerName}, in {where}"
 msgstr "Published {name} at {providerName}, in {where}"
@@ -1444,11 +1474,20 @@ msgstr "Put back {path} on {server}, which can let someone back in"
 msgid "Read {path} on {server}"
 msgstr "Read {path} on {server}"
 
+msgid "Records at the old provider are left."
+msgstr "Records at the old provider are left."
+
+msgid "Records at {target} are left."
+msgstr "Records at {target} are left."
+
 msgid "Refused a push to {name} whose secret didn't match"
 msgstr "Refused a push to {name} whose secret didn't match"
 
 msgid "Refused a push whose secret didn't match"
 msgstr "Refused a push whose secret didn't match"
+
+msgid "Releasing {subject}'s DNS management didn't finish"
+msgstr "Releasing {subject}'s DNS management didn't finish"
 
 msgid "Removed a GitHub App"
 msgstr "Removed a GitHub App"
@@ -1515,6 +1554,12 @@ msgstr "Requested a control plane backup"
 
 msgid "Resolved: {title}"
 msgstr "Resolved: {title}"
+
+msgid "Resolvers kept the old delegation past its longest TTL, so some visitors still go to the provider they cached."
+msgstr "Resolvers kept the old delegation past its longest TTL, so some visitors still go to the provider they cached."
+
+msgid "Resolvers kept {target}'s delegation past its longest TTL after the registrar switched back, so some visitors still go there."
+msgstr "Resolvers kept {target}'s delegation past its longest TTL after the registrar switched back, so some visitors still go there."
 
 msgid "Restarted MongoDB after its setup left its port busy"
 msgstr "Restarted MongoDB after its setup left its port busy"
@@ -1691,6 +1736,9 @@ msgstr "Signed in"
 msgid "Signed out other sessions"
 msgstr "Signed out other sessions"
 
+msgid "Some visitors public DNS sends to {target} may not reach {service}."
+msgstr "Some visitors public DNS sends to {target} may not reach {service}."
+
 msgid "Something Dockwell published at {providerName} is gone"
 msgstr "Something Dockwell published at {providerName} is gone"
 
@@ -1726,6 +1774,9 @@ msgstr "Stopped serving the panel on {previous}"
 
 msgid "Stopped {what} (PID {pid}) on {server}"
 msgstr "Stopped {what} (PID {pid}) on {server}"
+
+msgid "Switching nameservers while DNSSEC is on would make {service} fail."
+msgstr "Switching nameservers while DNSSEC is on would make {service} fail."
 
 msgid "Synchronous replication lost zero committed writes, and automatic failover is now turned off until you rebuild {source}."
 msgstr "Synchronous replication lost zero committed writes, and automatic failover is now turned off until you rebuild {source}."
@@ -1763,6 +1814,12 @@ msgstr "The control plane moved here"
 msgid "The health of {name} changed on {server}"
 msgstr "The health of {name} changed on {server}"
 
+msgid "The move goes on once a healthy server serves {service}."
+msgstr "The move goes on once a healthy server serves {service}."
+
+msgid "The move goes on once {target} holds a live record for each serving server."
+msgstr "The move goes on once {target} holds a live record for each serving server."
+
 msgid "The new control server stopped leading after the undo"
 msgstr "The new control server stopped leading after the undo"
 
@@ -1771,6 +1828,9 @@ msgstr "The newest checked backup of {subject} doesn't restore"
 
 msgid "The private network path between {source} and {target} relays through the control server, so a control-server outage could break peer lease renewal for {service}."
 msgstr "The private network path between {source} and {target} relays through the control server, so a control-server outage could break peer lease renewal for {service}."
+
+msgid "This server can't read public DNS for {subject}'s move to {where}"
+msgstr "This server can't read public DNS for {subject}'s move to {where}"
 
 #. placeholder {0}: cf.name
 msgid "Took a server's record of {0} out of DNS while it's unhealthy"
@@ -1868,6 +1928,15 @@ msgstr "Uploaded {path} to {server}, {size}"
 
 msgid "Uploaded {path} to {server}, {size}, and unpacked it into {to}"
 msgstr "Uploaded {path} to {server}, {size}, and unpacked it into {to}"
+
+msgid "Visitors get no answer for {service} until the registrar names a provider that holds it."
+msgstr "Visitors get no answer for {service} until the registrar names a provider that holds it."
+
+msgid "Visitors go to {target}, and old caches have expired."
+msgstr "Visitors go to {target}, and old caches have expired."
+
+msgid "Visitors public DNS sends to {target} get no answer for {service}."
+msgstr "Visitors public DNS sends to {target} get no answer for {service}."
 
 msgid "What Dockwell published in {subject} at Cloudflare is gone"
 msgstr "What Dockwell published in {subject} at Cloudflare is gone"
@@ -2101,6 +2170,9 @@ msgstr "{subject} has no healthy Hetzner entry targets"
 msgid "{subject} has no ingress server to serve it"
 msgstr "{subject} has no ingress server to serve it"
 
+msgid "{subject} is ready to finish its move to {where}"
+msgstr "{subject} is ready to finish its move to {where}"
+
 msgid "{subject} isn't running on {server}"
 msgstr "{subject} isn't running on {server}"
 
@@ -2116,8 +2188,20 @@ msgstr "{subject} moved, cleanup pending"
 msgid "{subject} on {server} can't reach its database"
 msgstr "{subject} on {server} can't reach its database"
 
+msgid "{subject} waits for DNSSEC to be turned off before it moves to {where}"
+msgstr "{subject} waits for DNSSEC to be turned off before it moves to {where}"
+
+msgid "{subject} waits for its nameservers to point at {where}"
+msgstr "{subject} waits for its nameservers to point at {where}"
+
+msgid "{subject}'s cancelled move to {where} didn't finish cleaning up"
+msgstr "{subject}'s cancelled move to {where} didn't finish cleaning up"
+
 msgid "{subject}'s certificate has ended"
 msgstr "{subject}'s certificate has ended"
+
+msgid "{subject}'s move to {where} didn't finish cleaning up"
+msgstr "{subject}'s move to {where} didn't finish cleaning up"
 
 msgid "{target} could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion."
 msgstr "{target} could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion."
@@ -2136,6 +2220,15 @@ msgstr "{total, plural, one {{done} of # step done} other {{done} of # steps don
 
 msgid "{value, plural, one {{subject}'s certificate ends within a day} other {{subject}'s certificate ends in # days}}"
 msgstr "{value, plural, one {{subject}'s certificate ends within a day} other {{subject}'s certificate ends in # days}}"
+
+msgid "{where} doesn't answer for {subject}"
+msgstr "{where} doesn't answer for {subject}"
+
+msgid "{where} doesn't answer for {subject} on {server}"
+msgstr "{where} doesn't answer for {subject} on {server}"
+
+msgid "{where} doesn't hold every record {subject} needs to move"
+msgstr "{where} doesn't hold every record {subject} needs to move"
 
 msgid "{where} is down"
 msgstr "{where} is down"
@@ -3097,11 +3190,26 @@ msgstr "Update automatic failover for {database}"
 msgid "Upgrade {project} from {from} to {version}"
 msgstr "Upgrade {project} from {from} to {version}"
 
+msgid "Cancel and release new records"
+msgstr "Cancel and release new records"
+
+msgid "Cancel move"
+msgstr "Cancel move"
+
 msgid "Cleanup retry requested"
 msgstr "Cleanup retry requested"
 
+msgid "Copy nameservers"
+msgstr "Copy nameservers"
+
 msgid "Copy the restart command"
 msgstr "Copy the restart command"
+
+msgid "Finish and release old records"
+msgstr "Finish and release old records"
+
+msgid "Finish move"
+msgstr "Finish move"
 
 msgid "Its logs"
 msgstr "Its logs"
@@ -3109,14 +3217,23 @@ msgstr "Its logs"
 msgid "Its uptime check"
 msgstr "Its uptime check"
 
+msgid "Nameservers copied"
+msgstr "Nameservers copied"
+
 msgid "Open Backups"
 msgstr "Open Backups"
 
 msgid "Open Catalog sources"
 msgstr "Open Catalog sources"
 
+msgid "Open DNS connections"
+msgstr "Open DNS connections"
+
 msgid "Open Domains"
 msgstr "Open Domains"
+
+msgid "Open Traffic path"
+msgstr "Open Traffic path"
 
 msgid "Open private network"
 msgstr "Open private network"
@@ -3133,6 +3250,9 @@ msgstr "Open the server"
 msgid "Open the site"
 msgstr "Open the site"
 
+msgid "Release DNS management"
+msgstr "Release DNS management"
+
 msgid "Remove the replica"
 msgstr "Remove the replica"
 
@@ -3144,6 +3264,9 @@ msgstr "Resume writes without standby"
 
 msgid "Retry cleanup"
 msgstr "Retry cleanup"
+
+msgid "Turn off DNSSEC"
+msgstr "Turn off DNSSEC"
 
 msgid "Acknowledge"
 msgstr "Acknowledge"
@@ -4139,6 +4262,15 @@ msgstr "Use {label} ({host})"
 msgid "Uses no TLS away from this network; alerts require TLS"
 msgstr "Uses no TLS away from this network; alerts require TLS"
 
+msgid "A DNS move stalls"
+msgstr "A DNS move stalls"
+
+msgid "A DNS provider answers in part during a move"
+msgstr "A DNS provider answers in part during a move"
+
+msgid "A DNS provider stops answering during a move"
+msgstr "A DNS provider stops answering during a move"
+
 msgid "A backup fails"
 msgstr "A backup fails"
 
@@ -4253,6 +4385,9 @@ msgstr "Weekly"
 
 msgid "When a disk is fuller than"
 msgstr "When a disk is fuller than"
+
+msgid "When a move waits on someone for"
+msgstr "When a move waits on someone for"
 
 msgid "When a run is late by"
 msgstr "When a run is late by"
@@ -4451,6 +4586,15 @@ msgstr "Certificate renewal failed"
 
 msgid "Change failed"
 msgstr "Change failed"
+
+msgid "DNS move stalled"
+msgstr "DNS move stalled"
+
+msgid "DNS provider answers in part"
+msgstr "DNS provider answers in part"
+
+msgid "DNS provider stopped answering"
+msgstr "DNS provider stopped answering"
 
 msgid "Database automatic failover"
 msgstr "Database automatic failover"
@@ -13698,9 +13842,6 @@ msgstr "Nothing outside {server} reaches {name} yet."
 
 msgid "Nothing removed"
 msgstr "Nothing removed"
-
-msgid "Open Traffic path"
-msgstr "Open Traffic path"
 
 msgid "Open the app {name}"
 msgstr "Open the app {name}"
@@ -23891,9 +24032,6 @@ msgstr "Cached DS records expire in {span} · {at}"
 msgid "Can't read the traffic path"
 msgstr "Can't read the traffic path"
 
-msgid "Cancel and release new records"
-msgstr "Cancel and release new records"
-
 msgid "Cancel is available in {span} ({at}), once cached {toLabel} delegations expire."
 msgstr "Cancel is available in {span} ({at}), once cached {toLabel} delegations expire."
 
@@ -23902,9 +24040,6 @@ msgstr "Cancel is unavailable because public DNS for {zone} already points at {t
 
 msgid "Cancel is unavailable until public DNS for {zone} confirms {fromLabel} is serving."
 msgstr "Cancel is unavailable until public DNS for {zone} confirms {fromLabel} is serving."
-
-msgid "Cancel move"
-msgstr "Cancel move"
 
 msgid "Cancelling move to {toLabel}"
 msgstr "Cancelling move to {toLabel}"
@@ -23928,9 +24063,6 @@ msgstr "Connects every {0} s"
 msgid "Copy addresses"
 msgstr "Copy addresses"
 
-msgid "Copy nameservers"
-msgstr "Copy nameservers"
-
 msgid "Current · {fromLabel}, proxied"
 msgstr "Current · {fromLabel}, proxied"
 
@@ -23949,14 +24081,8 @@ msgstr "Direct DNS carries traffic while the Hetzner entry is removed."
 msgid "Dockwell can't read public DNS now, so it keeps renewing through {pinned}."
 msgstr "Dockwell can't read public DNS now, so it keeps renewing through {pinned}."
 
-msgid "Finish and release old records"
-msgstr "Finish and release old records"
-
 msgid "Finish is available after {finishAt}."
 msgstr "Finish is available after {finishAt}."
-
-msgid "Finish move"
-msgstr "Finish move"
 
 msgid "Finishing move to {toLabel}"
 msgstr "Finishing move to {toLabel}"
@@ -24039,9 +24165,6 @@ msgstr "Moving to {toLabel} · waiting for answers"
 msgid "Moving to {toLabel} · waiting for delegation"
 msgstr "Moving to {toLabel} · waiting for delegation"
 
-msgid "Nameservers copied"
-msgstr "Nameservers copied"
-
 msgid "New · {toLabel}, proxied"
 msgstr "New · {toLabel}, proxied"
 
@@ -24054,14 +24177,14 @@ msgstr "No live records yet"
 msgid "No managed records"
 msgstr "No managed records"
 
+msgid "None of its nameservers answers for this domain"
+msgstr "None of its nameservers answers for this domain"
+
 msgid "Not serving yet"
 msgstr "Not serving yet"
 
 msgid "Not serving {domain} yet"
 msgstr "Not serving {domain} yet"
-
-msgid "Open DNS connections"
-msgstr "Open DNS connections"
 
 msgid "Out while {name} is down"
 msgstr "Out while {name} is down"
@@ -24103,9 +24226,6 @@ msgstr "Reading the traffic path"
 msgid "Ready to switch in {span} · {at}"
 msgstr "Ready to switch in {span} · {at}"
 
-msgid "Release DNS management"
-msgstr "Release DNS management"
-
 msgid "Releasing DNS management"
 msgstr "Releasing DNS management"
 
@@ -24142,6 +24262,9 @@ msgstr "The current certificate ends {ends}"
 msgid "The fewest connections, in the same region first"
 msgstr "The fewest connections, in the same region first"
 
+msgid "The nameservers the registrar names don't answer for this domain"
+msgstr "The nameservers the registrar names don't answer for this domain"
+
 msgid "The private network is off, so no server reaches another's replicas."
 msgstr "The private network is off, so no server reaches another's replicas."
 
@@ -24153,9 +24276,6 @@ msgstr "This server doesn't answer with this domain's certificate"
 
 msgid "This server's agent is outdated, so it doesn't serve this domain"
 msgstr "This server's agent is outdated, so it doesn't serve this domain"
-
-msgid "Turn off DNSSEC"
-msgstr "Turn off DNSSEC"
 
 #. placeholder {0}: site.domain
 msgid "Website · {0}"
@@ -24207,6 +24327,24 @@ msgstr "{hours} h {mins} min"
 
 msgid "{mins} min"
 msgstr "{mins} min"
+
+msgid "{ns} answers with an error"
+msgstr "{ns} answers with an error"
+
+msgid "{ns} doesn't answer"
+msgstr "{ns} doesn't answer"
+
+msgid "{ns} doesn't answer authoritatively"
+msgstr "{ns} doesn't answer authoritatively"
+
+msgid "{ns} doesn't answer with {address}"
+msgstr "{ns} doesn't answer with {address}"
+
+msgid "{ns} doesn't answer with {server}'s address {address}"
+msgstr "{ns} doesn't answer with {server}'s address {address}"
+
+msgid "{ns} has no {type} record for this domain"
+msgstr "{ns} has no {type} record for this domain"
 
 msgid "{pinned} can't prove this domain for its project now, and public DNS points at {anyMatch}, outside the project, so renewal fails. Add the project to the one that holds the live zone under Integrations."
 msgstr "{pinned} can't prove this domain for its project now, and public DNS points at {anyMatch}, outside the project, so renewal fails. Add the project to the one that holds the live zone under Integrations."

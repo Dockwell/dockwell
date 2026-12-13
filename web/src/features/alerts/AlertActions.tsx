@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { createClient } from "@connectrpc/connect";
-import { createConnectQueryKey, useTransport } from "@connectrpc/connect-query";
+import { createConnectQueryKey, useQuery, useTransport } from "@connectrpc/connect-query";
 import {
   type Alert,
   AlertService,
@@ -9,7 +9,10 @@ import {
   ChangeService,
   AlertRule_Condition as Condition,
   DatabaseService,
+  DnsMovePhase,
+  DnsProviderMoveAction,
   type Domain,
+  DomainService,
   type ServiceInfo,
 } from "@dockwell/api";
 import { Button, ButtonLink, type ButtonProps, CopyButton } from "@dockwell/ui";
@@ -254,6 +257,11 @@ export function AlertActions({ alert, size = "sm" }: { alert: Alert; size?: "sm"
     case Condition.CATALOG_SOURCE_STUCK:
       actions = [to("sources", "/catalog/sources", t`Open Catalog sources`)];
       break;
+    case Condition.DNS_MOVE_STALLED:
+    case Condition.DNS_MOVE_COVERAGE:
+    case Condition.DNS_MOVE_PARTIAL:
+      actions = alert.subjectId ? [<DnsMoveActions key="move" domain={alert.subjectId} size={size} />] : [];
+      break;
     default:
       actions = [server];
   }
@@ -346,5 +354,95 @@ function RetryFleetMoveCleanup({ change, size }: { change: string; size: ButtonP
         {said}
       </span>
     </span>
+  );
+}
+
+/**
+ * What resumes or cancels a DNS provider move, as its Traffic path offers it now
+ * (ADR 0138, section 8): copy the nameservers, finish, turn off DNSSEC or check
+ * again; cancel when that's safe; and Traffic path itself, which says the rest.
+ */
+function DnsMoveActions({ domain, size }: { domain: string; size: ButtonProps["size"] }) {
+  const { t } = useLingui();
+  const transport = useTransport();
+  const sheet = useChangeSheet();
+  const read = useQuery(DomainService.method.getTrafficPath, { domain });
+  const path = read.data?.path;
+  const move = path?.dnsMove;
+  const may = useMay();
+  const mayMove = may(
+    DomainService.method.planDnsProviderMove,
+    path?.environmentId ? { environment: path.environmentId } : undefined,
+  ).allowed;
+  const admin = may(ChangeService.method.proposeChange, { install: true }).allowed;
+  const [checking, setChecking] = useState(false);
+  const client = createClient(DomainService, transport);
+  const plan = (action: DnsProviderMoveAction, releaseWithoutDelete = false) =>
+    sheet.open({
+      kind: "plan",
+      make: () => client.planDnsProviderMove({ domain, action, releaseWithoutDelete }),
+      onClose: () => void read.refetch(),
+    });
+  const stop = (act: () => void) => (event: { stopPropagation: () => void }) => {
+    event.stopPropagation();
+    act();
+  };
+  const check = async () => {
+    setChecking(true);
+    try {
+      await client.getTrafficPath({ domain, checkDnsMove: true });
+      await read.refetch();
+    } finally {
+      setChecking(false);
+    }
+  };
+  return (
+    <>
+      {move && move.expectedNameservers.length > 0 ? (
+        <CopyButton
+          text={move.expectedNameservers.join("\n")}
+          label={t`Copy nameservers`}
+          copiedLabel={t`Nameservers copied`}
+          size={size}
+        />
+      ) : null}
+      {move?.canDisableDnssec && admin ? (
+        <Button size={size} variant="secondary" onClick={stop(() => plan(DnsProviderMoveAction.DISABLE_DNSSEC))}>
+          <Trans>Turn off DNSSEC</Trans>
+        </Button>
+      ) : null}
+      {move?.canFinish && mayMove && (!move.fromUnreadable || admin) ? (
+        <Button
+          size={size}
+          variant="primary"
+          onClick={stop(() => plan(DnsProviderMoveAction.FINISH, move.fromUnreadable))}
+        >
+          {move.fromUnreadable ? <Trans>Finish and release old records</Trans> : <Trans>Finish move</Trans>}
+        </Button>
+      ) : null}
+      {move && admin ? (
+        <Button size={size} variant="secondary" loading={checking} onClick={stop(() => void check())}>
+          <Trans>Check again</Trans>
+        </Button>
+      ) : null}
+      {move?.phase === DnsMovePhase.RELEASING && admin ? (
+        <Button size={size} variant="primary" onClick={stop(() => plan(DnsProviderMoveAction.RELEASE))}>
+          <Trans>Release DNS management</Trans>
+        </Button>
+      ) : null}
+      {move?.canCancel && mayMove && (!move.toUnreadable || admin) ? (
+        <Button size={size} variant="ghost" onClick={stop(() => plan(DnsProviderMoveAction.CANCEL, move.toUnreadable))}>
+          {move.toUnreadable ? <Trans>Cancel and release new records</Trans> : <Trans>Cancel move</Trans>}
+        </Button>
+      ) : null}
+      {move && (move.toUnreadable || move.fromUnreadable) && admin ? (
+        <RouterButtonLink to="/settings/integrations" hash="integrations-dns" size={size}>
+          <Trans>Open DNS connections</Trans>
+        </RouterButtonLink>
+      ) : null}
+      <RouterButtonLink to="/domains" search={{ traffic: domain }} icon="arrow-right" size={size}>
+        <Trans>Open Traffic path</Trans>
+      </RouterButtonLink>
+    </>
   );
 }

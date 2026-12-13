@@ -175,10 +175,11 @@ export async function alertsFlow(page: Page, { origin, step, shoot, docker, sock
     await page.getByRole("link", { name: /Rules/ }).click();
     const rules = page.getByRole("table", { name: "Alert rules" });
     await rules.getByRole("row", { name: /server\.connected == false/ }).waitFor();
-    // A header and the seventeen rules an install starts with, the restore checks' two among them (ADR 0068),
+    // A header and the twenty rules an install starts with, the restore checks' two among them (ADR 0068),
     // the one for a catalog that can't follow its branch (ADR 0077), an app's
     // update, which starts off (ADR 0079), a domain gone from Cloudflare (ADR 0104),
-    // and an app that can't reach its database on another server (ADR 0134).
+    // an app that can't reach its database on another server (ADR 0134), and a DNS
+    // move that stalls or loses a provider's answers, fully or in part (ADR 0138, section 8).
     await rules.getByRole("row", { name: /backup\.drill == failed/ }).waitFor();
     await rules.getByRole("row", { name: /backup\.drill\.passed > 2 periods ago/ }).waitFor();
     await rules.getByRole("row", { name: /catalog\.source\.commit != branch/ }).waitFor();
@@ -189,8 +190,11 @@ export async function alertsFlow(page: Page, { origin, step, shoot, docker, sock
     await rules.getByRole("row", { name: /cloudflare\.published != written/ }).waitFor();
     await rules.getByRole("row", { name: /replica\.stopped or replica\.lag_seconds > 30/ }).waitFor();
     await rules.getByRole("row", { name: /link\.reach != ok/ }).waitFor();
-    if ((await rules.getByRole("row").count()) !== 18)
-      fail("Rules doesn't list the seventeen rules an install starts with");
+    await rules.getByRole("row", { name: /dns\.move\.waiting_on != none/ }).waitFor();
+    await rules.getByRole("row", { name: /dns\.move\.provider\.answers == none/ }).waitFor();
+    await rules.getByRole("row", { name: /dns\.move\.provider\.answers == some/ }).waitFor();
+    if ((await rules.getByRole("row").count()) !== 21)
+      fail("Rules doesn't list the twenty rules an install starts with");
     if ((await rules.getByRole("row", { name: /check\.state == down/ }).count()) !== 1)
       fail("Rules doesn't list Address down, which tells the channels when a watched address stops answering");
 

@@ -312,6 +312,14 @@ func (a *API) RevokeToken(token string) {
 	delete(a.Tokens, token)
 }
 
+// GrantToken lets token do what t says again, as a token a test revoked and
+// the person made anew.
+func (a *API) GrantToken(token string, t Token) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.Tokens[token] = t
+}
+
 func (a *API) auth(r *http.Request) (Token, bool) {
 	const prefix = "Bearer "
 	h := r.Header.Get("Authorization")

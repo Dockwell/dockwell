@@ -87,6 +87,12 @@ func (s *signals) of(ctx context.Context, r rule) ([]finding, error) {
 		return s.unpublished(ctx, r)
 	case resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER:
 		return nil, nil
+	case resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED:
+		return s.movesStalled(ctx)
+	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:
+		return s.movesUncovered(ctx, true)
+	case resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL:
+		return s.movesUncovered(ctx, false)
 	case resourcev1.AlertRule_CONDITION_UNSPECIFIED:
 	}
 	return nil, fmt.Errorf("no signal for %v", r.spec.GetCondition())

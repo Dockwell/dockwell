@@ -82,6 +82,33 @@ const dnsTypeDNSKEY = dnsmessage.Type(48)
 // its authoritative nameservers, so Dockwell treats the zone as signed.
 var ErrDNSKEYUnknown = errors.New("can't read the zone's DNSKEY records at every authoritative nameserver")
 
+// ErrNameserverUnresolved says an authoritative nameserver's own host name
+// could not be resolved through the public resolvers, so the lookup could not
+// tell whether that nameserver answers (ADR 0138, N7).
+var ErrNameserverUnresolved = errors.New("can't resolve nameserver")
+
+type nsCacheKey struct{}
+
+type nsCacheEntry struct {
+	done      chan struct{}
+	endpoints []string
+	err       error
+}
+
+type nsCache struct {
+	mu      sync.Mutex
+	entries map[string]*nsCacheEntry
+}
+
+// WithNameserverCache returns a context that resolves each authoritative
+// nameserver hostname at most once across the lookups in a single move check.
+func WithNameserverCache(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(nsCacheKey{}).(*nsCache); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, nsCacheKey{}, &nsCache{entries: map[string]*nsCacheEntry{}})
+}
+
 // DelegationResult is the outcome of reading public NS delegation, parent
 // referral delegation/TTL, and DS presence for one zone.
 type DelegationResult struct {
@@ -640,7 +667,7 @@ func (r *PublicDelegationReader) AuthoritativeLookup(ctx context.Context, namese
 
 	endpoints, err := r.resolveNameserver(overallCtx, ns)
 	if err != nil {
-		return out, fmt.Errorf("can't resolve nameserver %s: %w", ns, err)
+		return out, fmt.Errorf("%w %s: %w", ErrNameserverUnresolved, ns, err)
 	}
 	var lastErr error
 	for _, ep := range endpoints {
@@ -663,43 +690,97 @@ func (r *PublicDelegationReader) AuthoritativeLookup(ctx context.Context, namese
 }
 
 func (r *PublicDelegationReader) resolveNameserver(ctx context.Context, ns string) ([]string, error) {
-	if r.ResolveNS != nil {
-		return r.ResolveNS(ctx, ns)
-	}
 	if _, _, err := net.SplitHostPort(ns); err == nil {
 		return []string{ns}, nil
 	}
 	if ip, err := netip.ParseAddr(strings.Trim(ns, "[]")); err == nil {
 		return []string{net.JoinHostPort(ip.Unmap().String(), "53")}, nil
 	}
-	// Resolve NS host using the configured public resolvers (A first, then AAAA).
-	var endpoints []string
-	for _, qtype := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
-		for _, srv := range r.resolvers() {
-			qctx, cancel := context.WithTimeout(ctx, r.queryTimeout())
-			msg, err := exchangeDNS(qctx, srv, ns, qtype, true)
-			cancel()
-			if err != nil || msg.RCode != dnsmessage.RCodeSuccess {
-				continue
-			}
-			for _, ip := range extractAddresses(msg, ns, qtype) {
-				ep := net.JoinHostPort(ip, "53")
-				if !slices.Contains(endpoints, ep) {
-					endpoints = append(endpoints, ep)
-				}
-			}
-			if len(endpoints) > 0 {
-				break
-			}
+	cache, _ := ctx.Value(nsCacheKey{}).(*nsCache)
+	if cache == nil {
+		return r.resolveNameserverUncached(ctx, ns)
+	}
+	key := strings.TrimRight(strings.ToLower(strings.TrimSpace(ns)), ".")
+	cache.mu.Lock()
+	if entry, ok := cache.entries[key]; ok {
+		cache.mu.Unlock()
+		select {
+		case <-entry.done:
+			return slices.Clone(entry.endpoints), entry.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
-		if len(endpoints) > 0 {
+	}
+	entry := &nsCacheEntry{done: make(chan struct{})}
+	cache.entries[key] = entry
+	cache.mu.Unlock()
+
+	eps, err := r.resolveNameserverUncached(ctx, ns)
+	entry.endpoints, entry.err = eps, err
+	if err != nil && ctx.Err() != nil {
+		cache.mu.Lock()
+		if cache.entries[key] == entry {
+			delete(cache.entries, key)
+		}
+		cache.mu.Unlock()
+	}
+	close(entry.done)
+	return slices.Clone(eps), err
+}
+
+func (r *PublicDelegationReader) resolveNameserverUncached(ctx context.Context, ns string) ([]string, error) {
+	if r.ResolveNS != nil {
+		return r.ResolveNS(ctx, ns)
+	}
+	// Resolve NS host using the configured public resolvers in parallel (A first,
+	// then AAAA), so one dead resolver doesn't burn the lookup's whole budget (N7).
+	resolvers := r.resolvers()
+	for _, qtype := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
+		if endpoints := r.resolveNameserverType(ctx, resolvers, ns, qtype); len(endpoints) > 0 {
+			return endpoints, nil
+		}
+		if ctx.Err() != nil {
 			break
 		}
 	}
-	if len(endpoints) == 0 {
-		return nil, fmt.Errorf("no address records found for %s", ns)
+	return nil, fmt.Errorf("no address records found for %s", ns)
+}
+
+func (r *PublicDelegationReader) resolveNameserverType(ctx context.Context, resolvers []string, ns string, qtype dnsmessage.Type) []string {
+	tctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	results := make(chan []string, len(resolvers))
+	var wg sync.WaitGroup
+	for _, srv := range resolvers {
+		wg.Go(func() {
+			qctx, qcancel := context.WithTimeout(tctx, r.queryTimeout())
+			msg, err := exchangeDNS(qctx, srv, ns, qtype, true)
+			qcancel()
+			if err != nil || msg.RCode != dnsmessage.RCodeSuccess {
+				results <- nil
+				return
+			}
+			var eps []string
+			for _, ip := range extractAddresses(msg, ns, qtype) {
+				ep := net.JoinHostPort(ip, "53")
+				if !slices.Contains(eps, ep) {
+					eps = append(eps, ep)
+				}
+			}
+			results <- eps
+		})
 	}
-	return endpoints, nil
+	var found []string
+	for range resolvers {
+		eps := <-results
+		if len(eps) > 0 {
+			found = eps
+			cancel()
+			break
+		}
+	}
+	wg.Wait()
+	return found
 }
 
 func (r *PublicDelegationReader) queryNS(ctx context.Context, server, zone string) ([]string, dnsmessage.RCode, error) {
@@ -849,6 +930,8 @@ func exchangeUDP(ctx context.Context, server string, wire []byte) (dnsmessage.Me
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	defer stop()
 	if _, err := conn.Write(wire); err != nil {
 		return dnsmessage.Message{}, err
 	}
@@ -874,6 +957,8 @@ func exchangeTCP(ctx context.Context, server string, wire []byte) (dnsmessage.Me
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
+	defer stop()
 	framed := make([]byte, 2+len(wire))
 	binary.BigEndian.PutUint16(framed[:2], uint16(len(wire))) //nolint:gosec // DNS wire messages fit in 16 bits
 	copy(framed[2:], wire)

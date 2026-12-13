@@ -143,6 +143,11 @@ type moveEval struct {
 	toZoneID         string
 	toZone           string
 	toKind           string
+	// fromRows and toRows are the route's address receipts at each side, and
+	// expected the serving addresses, once read (ADR 0138, slice 2's gaps).
+	fromRows, toRows []store.CloudflareRecord
+	expected         []expectedAddr
+	expectedRead     bool
 }
 
 type moveDelegation struct {
@@ -199,6 +204,7 @@ func saveDelegation(row *store.DNSProviderMove, d moveDelegation) {
 	row.ObservedNameservers = d.observedNS
 	row.DelegationSplit = d.split
 	row.EverDelegated = row.EverDelegated || d.reachedDestination || blind
+	row.DestinationSeen = row.DestinationSeen || d.reachedDestination
 	row.QuietSeconds = max(row.QuietSeconds, d.quietSeconds)
 	row.CancelQuietSeconds = max(row.CancelQuietSeconds, d.cancelQuietSeconds)
 	if conclusive {
@@ -419,6 +425,18 @@ func unavailableReasonCode(reason string) dockwellv1.DnsMoveDetailCode {
 func classifyDelegation(delRes dnsproviders.DelegationResult, fromNS, toNS []string) (state string, split bool, detailCode dockwellv1.DnsMoveDetailCode) {
 	switch delRes.State {
 	case dnsproviders.DelegationUnavailable:
+		// N3: when the registrar names nameservers that don't host the zone,
+		// recursive resolvers answer SERVFAIL (or NXDOMAIN), while the parent
+		// referral agrees on those nameservers. If they belong to neither
+		// provider, classify the reading as other so visitors' outage pages
+		// quickly and Copy nameservers shows.
+		if (delRes.Reason == dnsproviders.DelegationReasonServFail || delRes.Reason == dnsproviders.DelegationReasonNXDomain) &&
+			delRes.ParentState == dnsproviders.DelegationAgreed {
+			if parentObs := dnsproviders.NormalizeNameservers(delRes.ParentNameservers); len(parentObs) > 0 &&
+				!hasAnyNS(parentObs, fromNS) && !hasAnyNS(parentObs, toNS) {
+				return delegationStateOther, false, dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER
+			}
+		}
 		return delegationStateUnavailable, false, unavailableReasonCode(delRes.Reason)
 	case dnsproviders.DelegationSplit:
 		if delRes.ParentState == dnsproviders.DelegationAgreed &&
@@ -872,10 +890,14 @@ func (p *Publisher) observeDelegation(ctx context.Context, zone, sourceZone stri
 		return moveDelegation{delegationState: delegationStateUnavailable, observedAt: p.now()}, result, dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_NO_REPLY
 	}
 	state, split, code := classifyDelegation(result, fromNS, toNS)
+	observedNS := dnsproviders.NormalizeNameservers(result.Nameservers)
+	if len(observedNS) == 0 && state == delegationStateOther {
+		observedNS = dnsproviders.NormalizeNameservers(result.ParentNameservers)
+	}
 	observation := moveDelegation{
 		observedAt:         p.now(),
 		delegationState:    state,
-		observedNS:         dnsproviders.NormalizeNameservers(result.Nameservers),
+		observedNS:         observedNS,
 		split:              split,
 		ds:                 result,
 		reachedDestination: hasAnyNS(result.SeenNameservers, toNS) || hasAnyNS(result.Nameservers, toNS) || hasAnyNS(result.ParentNameservers, toNS),
@@ -970,6 +992,7 @@ func (p *Publisher) evaluateMoveState(
 			fromRows = append(fromRows, w)
 		}
 	}
+	res.fromRows, res.toRows = fromRows, toRows
 	for i := range toRows {
 		if toRows[i].State == store.CloudflareUnreadable {
 			res.toUnreadable = true
@@ -1052,6 +1075,7 @@ func (p *Publisher) evaluateMoveState(
 	if err != nil {
 		return res, err
 	}
+	res.expected, res.expectedRead = expected, true
 	if len(expected) == 0 {
 		res.phase = store.DNSMovePlanned
 		res.detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER
@@ -1463,8 +1487,16 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 	}
 	if mc.hasExisting && store.IsActiveDNSMovePhase(mc.existing.Phase) &&
 		pub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT {
-		mc.existing.Phase = store.DNSMoveReleasing
-		return &mc.existing, nil
+		// Release DNS management committed the route but not yet its receipts:
+		// the move waits on that release, for its stall alert (ADR 0138, section 8).
+		row, err := p.saveReleaseWait(ctx, domain, mc)
+		if err != nil {
+			return nil, err
+		}
+		if store.IsActiveDNSMovePhase(row.Phase) {
+			row.Phase = store.DNSMoveReleasing
+		}
+		return &row, nil
 	}
 	if mc.route == nil || mv == nil {
 		// Reconcile any stale active move row if the route was deleted or
@@ -1529,6 +1561,9 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 	if cleanup != "" {
 		fromProvider = mc.existing.FromProvider
 	}
+	// Resolve each authoritative nameserver host once across delegation,
+	// destination verification, and coverage checks (N7).
+	ctx = dnsproviders.WithNameserverCache(ctx)
 	eval, err := p.evaluateMoveState(ctx, domain, mc.servers, fromProvider, mv.GetProvider(), mv.GetWay(), mc.written, nil, mc.existing)
 	if err != nil {
 		// Unexpected non-provider error (e.g. server lookup failure): log raw
@@ -1540,6 +1575,11 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 		return nil, err
 	}
 
+	fromWay := pub.GetWay()
+	if cleanup != "" && mc.existing.FromWay != 0 {
+		fromWay = resourcev1.RouteWay(mc.existing.FromWay)
+	}
+	gaps, gapsKnown := p.moveGaps(ctx, domain, &eval, &mc, fromProvider, mv.GetProvider(), fromWay, mv.GetWay())
 	now := p.now()
 	var saved store.DNSProviderMove
 	wrote := false
@@ -1646,6 +1686,10 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 
 		row.CheckedAt = &now
 		row.UpdatedAt = now
+		if gapsKnown {
+			row.Gaps = gaps
+		}
+		waitNext(&row, p.moveViewFromRow(now, row), now)
 		saved = row
 		wrote = true
 		return tx.PutDNSProviderMove(ctx, row)

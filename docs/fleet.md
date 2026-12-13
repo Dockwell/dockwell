@@ -143,6 +143,14 @@ If a move can't finish or cancel, an install admin can choose **Release DNS mana
 
 **Cancel move** is available while delegation agrees on the current provider. After a switch or an observation gap over two minutes, Traffic path shows when cached delegation to the new provider can expire. If the new provider is unreachable, an admin can choose **Cancel and release new records** with a passkey once Cancel is available. Release leaves the provider's records in place and keeps a copy of replaced records for manual recovery through **Integrations**.
 
+Three built-in alerts watch every move:
+
+- **A DNS move stalls** opens when a move has waited on you, or on a failure, for a day. For example, the registrar still points at the old provider, DNSSEC must go first, the registrar names neither provider, the new provider lacks a record, or Finish is ready. A cache wait doesn't count, and neither does a check that can't read public DNS once.
+- **A DNS provider stops answering during a move** opens as critical when no nameserver of a provider that public DNS may still send visitors to answers for the domain for 5 minutes. It also opens when the registrar names nameservers of neither provider that don't answer, and then offers the new provider's nameservers.
+- **A DNS provider answers in part during a move** opens as a warning when one of its nameservers, or one server's address, is missing for 30 minutes. Traffic path shows which nameserver and address.
+
+Each alert offers what resumes or cancels the move, such as **Copy nameservers**, **Finish move** or **Cancel move**, and opens Traffic path. [ADR 0138](adr/0138-moving-a-live-fleet-domain-between-dns-providers.md), section 8.
+
 When two connected providers cover the same zone for a new route or unpublished fleet domain, Dockwell checks public delegation and picks the delegated provider automatically, asking only when delegation cannot tell. Moving a single-server domain directly between providers, moving a domain with an active Hetzner entry, moving between zones with identical nameservers, or rotating a token to a different zone ID stays refused at plan time (`dns_provider_move_unsupported`) until later slices land; remove a single-server domain first or serve it from every server to move its DNS provider. Switching between two Cloudflare connections that hold the same Cloudflare zone ID stays within one scope and reassigns all records in place.
 
 What changes on a server that takes part:
