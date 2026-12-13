@@ -1489,6 +1489,30 @@ export function alertTitle(
       return i18n._(msg`The catalog ${subject} can't follow its branch`);
     case AlertRule_Condition.DOMAIN_UNPUBLISHED:
       return i18n._(msg`What Dockwell published in ${subject} at Cloudflare is gone`);
+    case AlertRule_Condition.DNS_MOVE_STALLED:
+      switch (a.variant) {
+        case "dns_move_nameservers":
+          return i18n._(msg`${subject} waits for its nameservers to point at ${where}`);
+        case "dns_move_dnssec":
+          return i18n._(msg`${subject} waits for DNSSEC to be turned off before it moves to ${where}`);
+        case "dns_move_delegation":
+          return i18n._(msg`Public DNS can't confirm ${subject}'s nameservers for its move to ${where}`);
+        case "dns_move_destination":
+          return i18n._(msg`${where} doesn't hold every record ${subject} needs to move`);
+        case "dns_move_serving":
+          return i18n._(msg`No server serves ${subject}, so its move to ${where} waits`);
+        case "dns_move_finish":
+          return i18n._(msg`${subject} is ready to finish its move to ${where}`);
+        case "dns_move_finish_cleanup":
+          return i18n._(msg`${subject}'s move to ${where} didn't finish cleaning up`);
+        case "dns_move_cancel_cleanup":
+          return i18n._(msg`${subject}'s cancelled move to ${where} didn't finish cleaning up`);
+      }
+      break;
+    case AlertRule_Condition.DNS_MOVE_COVERAGE:
+      return server
+        ? i18n._(msg`${where} doesn't answer for ${subject} on ${server}`)
+        : i18n._(msg`${where} doesn't answer for ${subject}`);
     case AlertRule_Condition.DATABASE_FAILOVER:
       switch (a.variant) {
         case "failover_completed":
@@ -1532,6 +1556,26 @@ export function fleetAlertDetail(
   const source = a.serverName || a.serverId;
   const target = a.where;
   switch (a.variant) {
+    // ADR 0138, section 8: what a DNS move waits on, or a provider that doesn't answer during one.
+    case "dns_move_nameservers":
+      return i18n._(msg`Every record is ready at ${target}, and the registrar still points at the old provider.`);
+    case "dns_move_dnssec":
+      return i18n._(msg`Switching nameservers while DNSSEC is on would make ${service} fail.`);
+    case "dns_move_delegation":
+      return i18n._(msg`Public resolvers can't be read, disagree, or point at neither provider.`);
+    case "dns_move_destination":
+      return i18n._(msg`The move goes on once ${target} holds a live record for each serving server.`);
+    case "dns_move_serving":
+      return i18n._(msg`The move goes on once a healthy server serves ${service}.`);
+    case "dns_move_finish":
+      return i18n._(msg`Visitors reach ${target}, and old caches have expired.`);
+    case "dns_move_finish_cleanup":
+      return i18n._(msg`Records at the old provider are left.`);
+    case "dns_move_cancel_cleanup":
+      return i18n._(msg`Records at ${target} are left.`);
+    case "dns_move_source_gap":
+    case "dns_move_destination_gap":
+      return i18n._(msg`Visitors public DNS sends to ${target} may not reach ${service}.`);
     case "fleet_replica_replaced":
       return i18n._(msg`${source} was unreachable. A replica of ${service} now runs on ${target}.`);
     case "fleet_replacement_blocked":

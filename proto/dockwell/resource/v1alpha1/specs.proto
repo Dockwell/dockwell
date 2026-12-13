@@ -2798,6 +2798,14 @@ message AlertRule {
     CONDITION_DOMAIN_UNPUBLISHED = 50;
     // A PostgreSQL standby stopped streaming or its replay exceeds threshold seconds.
     CONDITION_DATABASE_REPLICA = 60;
+    // A fleet domain's DNS provider move has waited on a person or a failure,
+    // not a cache timer, for duration, 24 hours by default (ADR 0138, slice 2,
+    // whose track holds 660 to 669).
+    CONDITION_DNS_MOVE_STALLED = 660;
+    // During a DNS provider move, a provider public DNS may send visitors to
+    // doesn't answer authoritatively for a serving server, for duration, 5
+    // minutes by default (ADR 0138, slice 2).
+    CONDITION_DNS_MOVE_COVERAGE = 661;
     // An app on one server can't reach its database on another: the link's check
     // from the app's server has failed for duration, 2 minutes by default (ADR
     // 0134, whose track holds 680 to 689).

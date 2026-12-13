@@ -27,8 +27,29 @@ const MAJORS_ONLY = 3;
 /** Durations a person picks from, as a rule writes them: the control plane's own spelling, so an unchanged one compares equal. */
 const HOLDS = ["1m", "2m", "5m", "10m", "15m", "30m", "1h", "2h"];
 const LATE = ["15m", "30m", "1h", "2h", "6h", "12h"];
+/** How long a DNS move waits on someone before it counts as stalled. */
+const STALLS = ["1h", "6h", "12h", "24h"];
 /** How late a run is before it fires, when a rule doesn't say: the control plane's alert.DefaultLate. */
 const DEFAULT_LATE = "1h";
+
+/** The wait the control plane fills in for a rule that leaves it empty (alert.Rule.Validate). */
+function filledDuration(condition: Condition): string {
+  return condition === Condition.DNS_MOVE_COVERAGE ? "" : defaultDuration(condition);
+}
+
+/** The wait a new rule starts at in the picker. */
+function defaultDuration(condition: Condition): string {
+  switch (condition) {
+    case Condition.BACKUP_LATE:
+      return DEFAULT_LATE;
+    case Condition.DNS_MOVE_STALLED:
+      return "24h";
+    case Condition.DNS_MOVE_COVERAGE:
+      return "5m";
+    default:
+      return "";
+  }
+}
 
 /** The level a rule fires at when it doesn't say, as the control plane fills it in (alert.Rule.Validate). */
 function defaultThreshold(condition: Condition): number {
@@ -62,6 +83,12 @@ export const CONDITIONS: readonly { condition: Condition; label: MessageDescript
   },
   { condition: Condition.CERTIFICATE_FAILED, label: msg`A certificate can't be renewed`, name: "certificate-failed" },
   { condition: Condition.DOMAIN_UNPUBLISHED, label: msg`A published domain goes missing`, name: "domain-unpublished" },
+  { condition: Condition.DNS_MOVE_STALLED, label: msg`A DNS move stalls`, name: "dns-move-stalled" },
+  {
+    condition: Condition.DNS_MOVE_COVERAGE,
+    label: msg`A DNS provider stops answering during a move`,
+    name: "dns-move-coverage",
+  },
   { condition: Condition.DATABASE_REPLICA, label: msg`A database replica stops or lags`, name: "database-replica" },
   {
     condition: Condition.DATABASE_UNREACHABLE,
@@ -85,9 +112,7 @@ function sameKey(spec: {
   channels: readonly string[];
 }): string {
   const threshold = spec.threshold || defaultThreshold(spec.condition);
-  const duration = NO_DURATION.has(spec.condition)
-    ? ""
-    : spec.duration || (spec.condition === Condition.BACKUP_LATE ? DEFAULT_LATE : "");
+  const duration = NO_DURATION.has(spec.condition) ? "" : spec.duration || filledDuration(spec.condition);
   return [spec.condition, threshold, minutesOf(duration), [...spec.channels].sort().join(",")].join("|");
 }
 
@@ -133,7 +158,9 @@ export function RuleSheet({ rule, onClose }: { rule?: AlertRuleInfo; onClose: ()
   // What's shown is what's planned: an empty level or wait starts at the default the control plane would fill in,
   // so a rule left as it was plans no change either way.
   const [threshold, setThreshold] = useState(spec?.threshold || defaultThreshold(condition));
-  const [duration, setDuration] = useState(spec?.duration || (condition === Condition.BACKUP_LATE ? DEFAULT_LATE : ""));
+  const [duration, setDuration] = useState(
+    spec?.duration || (spec ? filledDuration(condition) : defaultDuration(condition)),
+  );
   const [severity, setSeverity] = useState(spec?.severity ?? Severity.WARNING);
   const [repeat, setRepeat] = useState(spec?.repeat ?? "");
   const [named, setNamed] = useState<string[]>(spec?.channels ?? []);
@@ -171,7 +198,7 @@ export function RuleSheet({ rule, onClose }: { rule?: AlertRuleInfo; onClose: ()
   const pick = (next: Condition) => {
     setPicked(next);
     setThreshold(defaultThreshold(next));
-    setDuration(next === Condition.BACKUP_LATE ? DEFAULT_LATE : "");
+    setDuration(defaultDuration(next));
     setRepeat("");
   };
   const twin = sameAs({ condition, threshold, duration, channels: some ? named : [] }, rules, ruleName);
@@ -297,7 +324,14 @@ export function RuleSheet({ rule, onClose }: { rule?: AlertRuleInfo; onClose: ()
                   ]}
                 />
               ) : null}
-              {condition === Condition.BACKUP_LATE ? (
+              {condition === Condition.DNS_MOVE_STALLED ? (
+                <SelectField
+                  label={t`When a move waits on someone for`}
+                  value={duration}
+                  options={withCurrent(STALLS, duration).map((d) => ({ value: d, label: span(d) }))}
+                  onChange={(event) => setDuration(event.target.value)}
+                />
+              ) : condition === Condition.BACKUP_LATE ? (
                 <SelectField
                   label={t`When a run is late by`}
                   value={duration}

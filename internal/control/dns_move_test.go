@@ -141,6 +141,10 @@ func newDNSMoveStandOn(t *testing.T, backend store.Backend) *dnsMoveStand {
 	beforeRun(t, func(srv *Server) {
 		pub := srv.publisher
 		pub.Now = ms.curTime
+		// A move's alerts count by the same clock its probes stamp (ADR 0138, section 8).
+		if srv.alerts != nil {
+			srv.alerts.Now = ms.curTime
+		}
 		pub.Delegation = ms.delegation
 		cloudflare := pub.Providers.Cloudflare
 		pub.Providers.Cloudflare = func(token string) dnsproviders.API {

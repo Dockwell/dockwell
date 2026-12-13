@@ -20,6 +20,8 @@ import {
   TrafficBalancing,
   type TrafficCertificateRenewal,
   type TrafficDnsMove,
+  type TrafficDnsMoveGap,
+  TrafficDnsMoveGap_Side,
   type TrafficEntry,
   type TrafficIngress,
   TrafficProblem,
@@ -778,11 +780,14 @@ function ProviderRecordList({
   heading,
   withdrawn,
   emptyText,
+  gap,
 }: {
   entry: TrafficEntry | undefined;
   heading: ReactNode;
   withdrawn: (serverId: string, name: string) => string;
   emptyText?: ReactNode | undefined;
+  /** What a nameserver of this provider failed to answer, while visitors may reach it (ADR 0138, section 8). */
+  gap?: string | undefined;
 }) {
   return (
     <section className="traffic-dns-group">
@@ -803,14 +808,42 @@ function ProviderRecordList({
       ) : emptyText ? (
         <p className="traffic-meta">{emptyText}</p>
       ) : null}
+      {gap ? <StatusBadge status="down" label={gap} /> : null}
     </section>
   );
+}
+
+/** What a provider's nameserver failed to answer, as a short state. */
+function useGapWords(): (gap: TrafficDnsMoveGap | undefined) => string | undefined {
+  const { t } = useLingui();
+  return (gap) => {
+    if (!gap) return undefined;
+    const ns = gap.nameserver;
+    const type = gap.recordType;
+    const address = gap.address;
+    const server = gap.serverName;
+    switch (gap.code) {
+      case DnsMoveDetailCode.AUTH_DNS_ERROR:
+        return t`${ns} answers with an error`;
+      case DnsMoveDetailCode.AUTH_NOT_AUTHORITATIVE:
+        return t`${ns} doesn't answer authoritatively`;
+      case DnsMoveDetailCode.AUTH_NO_RECORDS:
+        return t`${ns} has no ${type} record for this domain`;
+      case DnsMoveDetailCode.AUTH_MISSING_ADDRESS:
+        return server
+          ? t`${ns} doesn't answer with ${server}'s address ${address}`
+          : t`${ns} doesn't answer with ${address}`;
+      default:
+        return t`${ns} doesn't answer`;
+    }
+  };
 }
 
 function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveActions | undefined }) {
   const { t, i18n } = useLingui();
   const dnsMoveLook = useDnsMoveLook();
   const dnsMoveDetail = useDnsMoveDetail();
+  const gapWords = useGapWords();
   const cancelBlockedNote = useCancelBlockedNote();
   const now = useNow(60_000);
   const connection = useConnectionOf();
@@ -969,12 +1002,14 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
             heading={currentHeading}
             withdrawn={withdrawn}
             emptyText={<Trans>No managed records</Trans>}
+            gap={gapWords(move.gaps.find((g) => g.side === TrafficDnsMoveGap_Side.SOURCE))}
           />
           <ProviderRecordList
             entry={move.destinationEntry}
             heading={newHeading}
             withdrawn={withdrawn}
             emptyText={<Trans>No live records yet</Trans>}
+            gap={gapWords(move.gaps.find((g) => g.side === TrafficDnsMoveGap_Side.DESTINATION))}
           />
         </div>
         {entry?.ipv6Unchecked || move.destinationEntry?.ipv6Unchecked ? (

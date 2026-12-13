@@ -11,6 +11,10 @@
 //      provider rows, copyable nameservers, phone layout and 44 px touch
 //      targets, Cancel move, re-start, Check again across split -> delegated ->
 //      verified phases, Domains list move summary, and Finish move.
+//   3. A stalled move's alert on Alerts names the domain and the provider, and
+//      resumes or cancels it from the move's live state, or opens its Traffic
+//      path; a destination nameserver that doesn't answer shows under its
+//      provider (ADR 0138, section 8).
 
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
@@ -104,7 +108,45 @@ function encodeDnsMove(f: MoveFixture): Buffer | undefined {
     f.stage === "delegated" ? bytes(25, "oxygen.ns.hetzner.com") : Buffer.alloc(0),
     f.stage === "delegated" ? bytes(26, "A") : Buffer.alloc(0),
     f.stage === "delegated" ? bytes(27, "198.51.100.20") : Buffer.alloc(0),
+    // A destination nameserver that lacks edge-2's address while delegation is there (ADR 0138, section 8).
+    f.stage === "delegated"
+      ? bytes(
+          32,
+          Buffer.concat([
+            number(1, 2), // SIDE_DESTINATION
+            bytes(2, "hetzner"),
+            bytes(3, "hetzner"),
+            number(4, 20), // AUTH_MISSING_ADDRESS
+            bytes(5, "oxygen.ns.hetzner.com"),
+            bytes(6, "A"),
+            bytes(7, "198.51.100.20"),
+            bytes(8, "srv_peer"),
+            bytes(9, "edge-2"),
+          ]),
+        )
+      : Buffer.alloc(0),
   ]);
+}
+
+/** One firing alert of a move waiting on its registrar, as ListAlerts says it. */
+function encodeStalledMoveAlert(): Buffer {
+  const opened = bytes(14, encodeTimestamp(new Date(Date.now() - 25 * 3600 * 1000)));
+  const alert = Buffer.concat([
+    bytes(1, "alt_move"),
+    bytes(2, "alr_move"),
+    bytes(3, "dns-move-stalled"),
+    number(4, 660), // CONDITION_DNS_MOVE_STALLED
+    number(5, 1), // SEVERITY_WARNING
+    number(6, 1), // ALERT_STATE_FIRING
+    bytes(7, `${FLEET_DOMAIN} waits for its nameservers to point at Hetzner`),
+    bytes(11, FLEET_DOMAIN),
+    bytes(12, FLEET_DOMAIN),
+    bytes(13, `/domains?traffic=${FLEET_DOMAIN}`),
+    opened,
+    bytes(18, "dns_move_nameservers"),
+    bytes(19, "Hetzner"),
+  ]);
+  return Buffer.concat([bytes(1, alert), number(3, 1)]);
 }
 
 function encodeTrafficPath(f: MoveFixture): Buffer {
@@ -355,6 +397,7 @@ export const flow: Flow = {
       const planMoveRe = /\/dockwell\.v1\.DomainService\/PlanDnsProviderMove(\?|$)/;
       const applyChangeRe = /\/dockwell\.v1\.ChangeService\/ApplyChange(\?|$)/;
       const watchChangeRe = /\/dockwell\.v1\.ChangeService\/WatchChange(\?|$)/;
+      const listAlertsRe = /\/dockwell\.v1\.AlertService\/ListAlerts(\?|$)/;
       let pendingApplied = false;
 
       const frame = (payload: Buffer, flagByte = 0) => {
@@ -514,6 +557,35 @@ export const flow: Flow = {
         await shoot(page, "dns-move-phone");
         await atWidth(page, { width: 1440, height: 900 });
 
+        // A day of waiting on the registrar: the alert says so, with what resumes or cancels the move.
+        step("DNS move: a stalled move's alert resumes or cancels it, and opens its Traffic path");
+        await page.route(listAlertsRe, (route) => answer(encodeStalledMoveAlert())(route));
+        await page.goto(`${origin}/alerts`);
+        const card = page.getByRole("region", { name: "Open" }).getByRole("article").filter({ hasText: FLEET_DOMAIN });
+        await card
+          .getByText(`${FLEET_DOMAIN} waits for its nameservers to point at Hetzner`)
+          .waitFor({ timeout: SEEN_WITHIN });
+        await card
+          .getByText("Every record is ready at Hetzner, and the registrar still points at the old provider.")
+          .waitFor();
+        await card.getByRole("button", { name: "Copy nameservers" }).waitFor({ timeout: SEEN_WITHIN });
+        await card.getByRole("button", { name: "Cancel move" }).waitFor();
+        if ((await card.getByRole("button", { name: "Finish move" }).count()) > 0) {
+          fail("A move that waits on its registrar offered Finish move");
+        }
+        await shoot(page, "dns-move-stalled-alert");
+        await atWidth(page, { width: 390, height: 844 });
+        await fitsPhone(page, "a stalled DNS move's alert");
+        const smallAlert = (await checkTouchTargets(page)).filter((found) => /alerts-actions/.test(found.detail));
+        if (smallAlert.length > 0) {
+          fail(`Alert buttons below 44 px on phone: ${smallAlert.map((f) => f.detail).join("; ")}`);
+        }
+        await atWidth(page, { width: 1440, height: 900 });
+        await card.getByRole("link", { name: "Open Traffic path" }).click();
+        await page.waitForURL((url) => url.pathname === "/domains" && url.searchParams.get("traffic") === FLEET_DOMAIN);
+        await dns.getByText("Moving to Hetzner · waiting for delegation").waitFor({ timeout: SEEN_WITHIN });
+        await page.unroute(listAlertsRe);
+
         // Cancel move while waiting for delegation -> returns to Cloudflare alone.
         step("DNS move: cancel move while waiting for delegation, then re-start and finish");
         await dns.getByRole("button", { name: "Cancel move" }).click();
@@ -539,7 +611,11 @@ export const flow: Flow = {
 
         await dns.getByRole("button", { name: "Check again" }).click();
         await dns.getByText("Moving to Hetzner · waiting for answers").waitFor({ timeout: SEEN_WITHIN });
-        await dns.getByText(/oxygen\.ns\.hetzner\.com/).waitFor();
+        await dns
+          .getByText(/oxygen\.ns\.hetzner\.com/)
+          .first()
+          .waitFor();
+        await dns.getByText("oxygen.ns.hetzner.com doesn't answer with edge-2's address 198.51.100.20").waitFor();
         if ((await dns.getByRole("button", { name: "Cancel move" }).count()) > 0) {
           fail("Cancel move was still shown after delegation moved to Hetzner");
         }
@@ -584,6 +660,7 @@ export const flow: Flow = {
         await page.unroute(planMoveRe);
         await page.unroute(applyChangeRe);
         await page.unroute(watchChangeRe);
+        await page.unroute(listAlertsRe);
         await atWidth(page, { width: 1440, height: 900 });
       }
 

@@ -33,6 +33,8 @@ var later = map[string]string{
 	"update-available":     "alerts.defaults.update-available",
 	"catalog-source-stuck": "alerts.defaults.catalog-source-stuck",
 	"database-replica":     "alerts.defaults.database-replica",
+	"dns-move-stalled":     "alerts.defaults.dns-move-stalled",
+	"dns-move-coverage":    "alerts.defaults.dns-move-coverage",
 }
 
 var defaultRuleNames = func() map[string]bool {

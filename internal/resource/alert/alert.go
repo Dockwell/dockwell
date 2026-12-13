@@ -132,6 +132,10 @@ func (Rule) Validate(spec proto.Message) error {
 	if c == resourcev1.AlertRule_CONDITION_BACKUP_LATE && held == 0 {
 		held = DefaultLate
 	}
+	// A move that waits at once isn't stalled: it waits on someone for a day.
+	if c == resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED && held == 0 {
+		held = DNSMoveStalledFor
+	}
 	// A check that comes back resolves only once it has been up this long, so one
 	// that fails twice and passes once, round and round, stays one alert and
 	// doesn't get around repeat (ADR 0044). Its check says how many failed runs
@@ -276,6 +280,10 @@ func Word(c resourcev1.AlertRule_Condition) string {
 		return "an app that can't reach its database"
 	case resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER:
 		return "automatic database failover"
+	case resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED:
+		return "a DNS move that stalls"
+	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:
+		return "a provider that stops answering during a DNS move"
 	default:
 		return "that condition"
 	}
@@ -323,6 +331,10 @@ func Title(r *resourcev1.AlertRule) string {
 		return "Can't reach its database"
 	case resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER:
 		return "Database automatic failover"
+	case resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED:
+		return "DNS move stalled"
+	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:
+		return "DNS provider stopped answering"
 	default:
 		return "Unknown condition"
 	}
@@ -371,6 +383,10 @@ func Expression(r *resourcev1.AlertRule) string {
 		return "link.reach != ok"
 	case resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER:
 		return "database.failover != ok"
+	case resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED:
+		return "dns.move.waiting_on != none"
+	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:
+		return "dns.move.provider.answers == false"
 	default:
 		return ""
 	}
@@ -391,6 +407,14 @@ type Default struct {
 // before fleet ingress passes over the replica (ADR 0134). The rule's Duration
 // below says the same.
 const DatabaseUnreachableFor = 2 * time.Minute
+
+// DNSMoveStalledFor and DNSMoveGapFor are how long a DNS provider move waits on
+// someone, and a provider it may send visitors to doesn't answer, before the
+// built-in rules open their alerts (ADR 0138, slice 2).
+const (
+	DNSMoveStalledFor = 24 * time.Hour
+	DNSMoveGapFor     = 5 * time.Minute
+)
 
 // Defaults are the rules an install starts with: one for each condition, each
 // sending to every channel, so a new install tells you of what matters as soon as
@@ -417,6 +441,11 @@ func Defaults() []Default {
 		// A path that falls back commits within 20 s, so 2 minutes waits out one (ADR 0134).
 		{"database-unreachable", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DATABASE_UNREACHABLE, Duration: "2m", Severity: critical, Repeat: "4h"}},
 		{"domain-unpublished", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DOMAIN_UNPUBLISHED, Severity: warning, Repeat: "24h"}},
+		// A move waits on a person or a failure, never a cache timer, so a day of it
+		// is worth a word (ADR 0138, slice 2).
+		{"dns-move-stalled", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED, Duration: FormatDuration(DNSMoveStalledFor), Severity: warning, Repeat: "24h"}},
+		// Probes run every 30 s, so 5 minutes rides out a provider's propagation.
+		{"dns-move-coverage", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE, Duration: FormatDuration(DNSMoveGapFor), Severity: critical, Repeat: "4h"}},
 	}
 	return slices.Clip(rules)
 }

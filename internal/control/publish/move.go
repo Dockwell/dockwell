@@ -143,6 +143,11 @@ type moveEval struct {
 	toZoneID         string
 	toZone           string
 	toKind           string
+	// fromRows and toRows are the route's address receipts at each side, and
+	// expected the serving addresses, once read (ADR 0138, slice 2's gaps).
+	fromRows, toRows []store.CloudflareRecord
+	expected         []expectedAddr
+	expectedRead     bool
 }
 
 type moveDelegation struct {
@@ -970,6 +975,7 @@ func (p *Publisher) evaluateMoveState(
 			fromRows = append(fromRows, w)
 		}
 	}
+	res.fromRows, res.toRows = fromRows, toRows
 	for i := range toRows {
 		if toRows[i].State == store.CloudflareUnreadable {
 			res.toUnreadable = true
@@ -1052,6 +1058,7 @@ func (p *Publisher) evaluateMoveState(
 	if err != nil {
 		return res, err
 	}
+	res.expected, res.expectedRead = expected, true
 	if len(expected) == 0 {
 		res.phase = store.DNSMovePlanned
 		res.detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER
@@ -1540,6 +1547,11 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 		return nil, err
 	}
 
+	fromWay := pub.GetWay()
+	if cleanup != "" && mc.existing.FromWay != 0 {
+		fromWay = resourcev1.RouteWay(mc.existing.FromWay)
+	}
+	gaps := p.moveGaps(ctx, domain, &eval, &mc, fromProvider, mv.GetProvider(), fromWay, mv.GetWay())
 	now := p.now()
 	var saved store.DNSProviderMove
 	wrote := false
@@ -1646,6 +1658,8 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 
 		row.CheckedAt = &now
 		row.UpdatedAt = now
+		row.Gaps = gaps
+		waitFrom(&row, moveWaitingOn(p.moveViewFromRow(now, row)), now)
 		saved = row
 		wrote = true
 		return tx.PutDNSProviderMove(ctx, row)

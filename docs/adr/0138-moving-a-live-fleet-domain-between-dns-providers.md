@@ -236,12 +236,67 @@ Following `design/system/README.md` interaction principles and content rules:
    - Full move state machine (`dns_provider_moves`, migration `0078`, `RoutePublish.move`, `release_previous`, `release_move`), `DomainService.PlanDnsProviderMove` (`START`, `CANCEL`, `FINISH`), matching-record take-on and conflict takeover on Start, residual-TTL quiet-period enforcement on Finish and reverse-delegation Cancel, DNSSEC gating, apply-time safety re-checks, per-provider-scope backoff isolation in `fleetingress.Records`, connection removal guard, and structured `dns_provider_move_unsupported` / `dns_move_destination_conflict` refusals.
    - Traffic path separate provider rows, short move state with quiet-wait end time, structured localized detail copy, actions (start, takeover, admin check again, copy nameservers, cancel/release, finish/release), Domains list move summary, English and zh-CN catalogs.
    - End-to-end flow `web/e2e/dns-move-flow.ts` on desktop and phone.
-2. **Slice 2 (follow-up):**
-   - Live DNS provider moves for single-server routes (direct `A`/`AAAA` and Cloudflare proxy to DNS-only cutovers).
-   - Zone-wide batch moves (moving every fleet domain in a zone together under one registrar NS switch).
-   - Mid-move ACME DNS-01 provider handoff during the quiet-period window (during Slice 1, DNS-01 renewals still prove at the source until Finish commits) and migrating shared wildcard `certificate` resources between providers.
-   - Coordinating Hetzner Cloud entries (load balancers / floating IPs) across DNS provider moves without requiring entry removal first.
-   - Built-in alerts for stalled moves or lost authoritative coverage during a move.
+2. **Slice 2 (`#1182`):** five parts, each its own pull request, in the order of section 8.
+
+### 8. Slice 2 plan (amendment, 2026-12-13)
+
+Slice 2 lands as five parts, in this order:
+
+| Part | What it does |
+| --- | --- |
+| (a) Alerts | Two built-in rules watch every active move: a move that stalls, and a provider that stops answering while visitors may still ask it. Each alert's buttons resume or cancel the move. Also a test of a fleet route going from two servers to one with a third server in the fleet. |
+| (b) Single-server routes | Moves a domain one server serves, by the same phases: direct `A`/`AAAA` records, and a Cloudflare proxied record moving to DNS-only at the destination. |
+| (c) Zone batches | Moves every Dockwell domain in a zone under one registrar switch, with one review and one passkey for Start, Cancel and Finish. Each domain keeps its own row and checks; the batch finishes when every one verifies. |
+| (d) Certificates | Hands DNS-01 renewal to the destination during the quiet period, once delegation agrees on it, so a renewal that falls due before Finish still proves. Moves shared wildcard `certificate` resources with their zone's batch. |
+| (e) Hetzner Cloud entries | Moves a domain whose load balancer or floating IP Dockwell keeps at Hetzner, instead of asking for the entry's removal first. |
+
+The order follows what each part needs:
+
+- Alerts come first. Every later part keeps moves running longer and across more domains, so someone hears when one stops.
+- Single-server routes come before batches, because a batch carries every domain in its zone, single-server ones included.
+- Batches come before certificates. A wildcard certificate covers a zone and moves with it, and a batch's longest quiet period is when renewals fall due.
+- Cloud entries come last. They touch only fleet domains behind a Hetzner entry and depend on nothing above.
+
+Numbers: `AlertRule.Condition` 660 and 661, and `HostAccessKind` 669 then 740 to 749 (free on main and open branches). Messages this record owns go on from where slice 1 left them: `TrafficDnsMove` from 32, `DnsMoveDetailCode` from 40, `DnsProviderMoveAction` from 7 and `RoutePublish` from 14. Part (a) takes migration `0079`; each later part takes the next free number when it lands.
+
+#### Part (a): move alerts
+
+Each background probe saves what an active move waits on, and since when, in `waiting_on` and `waiting_since`. Only a person or a failure counts. A cache wait, such as the quiet period or a DS wait, counts as nothing.
+
+| `waiting_on` | When | What resumes it |
+| --- | --- | --- |
+| `nameservers` | Every destination record is live and the registrar still delegates to the source | Copy nameservers, set at the registrar |
+| `dnssec` | Signing or a DS record must go before the switch | Turn off DNSSEC, or Check again once the DS is gone |
+| `delegation` | Public DNS can't be read, disagrees, or points at neither provider | Check again |
+| `destination` | The destination doesn't hold a live record for a serving server, or can't be read | Check again, or fix the connection under Integrations |
+| `serving` | No server serves the domain | Bring a server back, then Check again |
+| `finish` | Finish can be planned | Finish move |
+| `finish_cleanup`, `cancel_cleanup` | Finish or Cancel committed and its cleanup didn't complete | Finish move or Cancel move again |
+
+**A DNS move stalls** (`CONDITION_DNS_MOVE_STALLED`, rule `dns-move-stalled`, warning) fires when a move has waited on the same thing for its duration, 24 hours by default. It fires once per domain, from `waiting_since`, so a restart doesn't restart the count. The delegated phase, where the destination doesn't answer yet, is the next rule's.
+
+The probe also asks the authoritative nameservers of each provider that public DNS may send visitors to:
+
+- **The source:** until delegation agrees on the destination and its quiet period has ended.
+- **The destination:** once delegation reached it, and after a return to the source, until the cancel quiet period ends.
+
+It asks for every serving server's address and family, the way slice 1 verifies the destination: `AA=1`, `NOERROR` and the address, or for a proxied way any address. Each side's first failure is saved in `gaps`. The destination's lookup is skipped when the phase check just made it.
+
+**A provider stops answering during a DNS move** (`CONDITION_DNS_MOVE_COVERAGE`, rule `dns-move-coverage`, critical) fires per domain and side when a gap has held for its duration, 5 minutes by default. That rides out a provider's propagation and a few probes.
+
+Both alerts link to Traffic path. Their buttons come from the move's live state, as Traffic path shows it:
+
+- **To resume:** Copy nameservers, Finish move, Turn off DNSSEC, or Check again.
+- **To cancel:** Cancel move, when it's safe.
+- **Always:** Open Traffic path.
+
+Traffic path lists each gap under its provider. The words are English and zh-CN, as for every alert.
+
+A fleet route going from two servers to one mid-move, with a third server in the fleet, is tested dropping either server:
+
+- the provider steps land on the plans of the server the route leaves and the one it keeps, never the third;
+- one passkey approves them;
+- each provider gets one removal, and the second step finds nothing left to remove.
 
 ### Numbers
 
@@ -263,6 +318,7 @@ Following `design/system/README.md` interaction principles and content rules:
   - `TrafficCertificateRenewal.provider_unproven = 8`, `delegated_outside = 9`, `delegated_ambiguous = 10`, `matching_providers = 11`
   - `TrafficPath.certificate_renewal = 661` (`TrafficCertificateRenewal`), `DnsProviderMoveAction.DNS_PROVIDER_MOVE_ACTION_MOVE_CERTIFICATE_PROOF = 6`, `ProviderAction.PROVIDER_ACTION_MOVE_CERTIFICATE_PROOF = 16`, `ProviderStep.delegation_confirmed_at = 10`
 - Store: `dns_provider_moves.confirmed_state` (the side of the last conclusive delegation reading) and `dns_released_records`, both in migration `0078`.
+- Slice 2, part (a): `AlertRule.Condition` `CONDITION_DNS_MOVE_STALLED = 660`, `CONDITION_DNS_MOVE_COVERAGE = 661`; `TrafficDnsMove.gaps = 32` (`TrafficDnsMoveGap`); `dns_provider_moves.waiting_on`, `waiting_since` and `gaps` in migration `0079`.
 - `dnsproviders.DelegationReader.ZoneDNSKEY`, and `/dnskey` on the `DOCKWELL_TEST_DELEGATION` stand-in.
   - New messages and enums: `RouteDnsMove`, `DnsProviderMoveAction`, `PlanDnsProviderMoveRequest`, `PlanDnsProviderMoveResponse`, `DnsMovePhase`, `DnsMoveDetailCode`, `TrafficDnsMove`, `TrafficCertificateRenewal`.
 
@@ -277,5 +333,5 @@ Following `design/system/README.md` interaction principles and content rules:
 
 - Fleet domains can move cleanly between Cloudflare and Hetzner DNS (and between separate Cloudflare accounts with distinct nameservers) with zero downtime, verified against public delegation and authoritative nameservers before any old record is removed.
 - New routes and fleet domains in overlapping zones pick the delegated provider automatically instead of asking when public delegation identifies one provider.
-- Single-server moves, zone-wide batch moves, wildcard certificate moves, and cloud-entry moves stay explicitly refused with actionable guidance until Slice 2.
+- Single-server moves, zone-wide batch moves, wildcard certificate moves, and cloud-entry moves stay explicitly refused with actionable guidance until their part of slice 2 (section 8) lands.
 - The agent build links nothing new: all delegation checks and move orchestration live strictly in control-plane packages.

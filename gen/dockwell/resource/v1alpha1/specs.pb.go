@@ -1685,6 +1685,14 @@ const (
 	AlertRule_CONDITION_DOMAIN_UNPUBLISHED AlertRule_Condition = 50
 	// A PostgreSQL standby stopped streaming or its replay exceeds threshold seconds.
 	AlertRule_CONDITION_DATABASE_REPLICA AlertRule_Condition = 60
+	// A fleet domain's DNS provider move has waited on a person or a failure,
+	// not a cache timer, for duration, 24 hours by default (ADR 0138, slice 2,
+	// whose track holds 660 to 669).
+	AlertRule_CONDITION_DNS_MOVE_STALLED AlertRule_Condition = 660
+	// During a DNS provider move, a provider public DNS may send visitors to
+	// doesn't answer authoritatively for a serving server, for duration, 5
+	// minutes by default (ADR 0138, slice 2).
+	AlertRule_CONDITION_DNS_MOVE_COVERAGE AlertRule_Condition = 661
 	// An app on one server can't reach its database on another: the link's check
 	// from the app's server has failed for duration, 2 minutes by default (ADR
 	// 0134, whose track holds 680 to 689).
@@ -1714,6 +1722,8 @@ var (
 		40:  "CONDITION_UPDATE_AVAILABLE",
 		50:  "CONDITION_DOMAIN_UNPUBLISHED",
 		60:  "CONDITION_DATABASE_REPLICA",
+		660: "CONDITION_DNS_MOVE_STALLED",
+		661: "CONDITION_DNS_MOVE_COVERAGE",
 		680: "CONDITION_DATABASE_UNREACHABLE",
 		690: "CONDITION_DATABASE_FAILOVER",
 	}
@@ -1735,6 +1745,8 @@ var (
 		"CONDITION_UPDATE_AVAILABLE":     40,
 		"CONDITION_DOMAIN_UNPUBLISHED":   50,
 		"CONDITION_DATABASE_REPLICA":     60,
+		"CONDITION_DNS_MOVE_STALLED":     660,
+		"CONDITION_DNS_MOVE_COVERAGE":    661,
 		"CONDITION_DATABASE_UNREACHABLE": 680,
 		"CONDITION_DATABASE_FAILOVER":    690,
 	}
@@ -17259,7 +17271,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\vTaskRequest\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x16\n" +
 	"\x06method\x18\x02 \x01(\tR\x06method\x12#\n" +
-	"\rexpect_status\x18\x03 \x01(\rR\fexpectStatus\"\xe6\a\n" +
+	"\rexpect_status\x18\x03 \x01(\rR\fexpectStatus\"\xa9\b\n" +
 	"\tAlertRule\x12M\n" +
 	"\tcondition\x18\x01 \x01(\x0e2/.dockwell.resource.v1alpha1.AlertRule.ConditionR\tcondition\x12\x1c\n" +
 	"\tthreshold\x18\x02 \x01(\rR\tthreshold\x12\x1a\n" +
@@ -17267,7 +17279,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\bseverity\x18\x04 \x01(\x0e2..dockwell.resource.v1alpha1.AlertRule.SeverityR\bseverity\x12\x1a\n" +
 	"\bchannels\x18\x05 \x03(\tR\bchannels\x12\x16\n" +
 	"\x06repeat\x18\x06 \x01(\tR\x06repeat\x12\x1a\n" +
-	"\bdisabled\x18\a \x01(\bR\bdisabled\"\xe0\x04\n" +
+	"\bdisabled\x18\a \x01(\bR\bdisabled\"\xa3\x05\n" +
 	"\tCondition\x12\x19\n" +
 	"\x15CONDITION_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16CONDITION_SERVICE_DOWN\x10\x01\x12 \n" +
@@ -17286,7 +17298,9 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x1eCONDITION_CATALOG_SOURCE_STUCK\x10\x1e\x12\x1e\n" +
 	"\x1aCONDITION_UPDATE_AVAILABLE\x10(\x12 \n" +
 	"\x1cCONDITION_DOMAIN_UNPUBLISHED\x102\x12\x1e\n" +
-	"\x1aCONDITION_DATABASE_REPLICA\x10<\x12#\n" +
+	"\x1aCONDITION_DATABASE_REPLICA\x10<\x12\x1f\n" +
+	"\x1aCONDITION_DNS_MOVE_STALLED\x10\x94\x05\x12 \n" +
+	"\x1bCONDITION_DNS_MOVE_COVERAGE\x10\x95\x05\x12#\n" +
 	"\x1eCONDITION_DATABASE_UNREACHABLE\x10\xa8\x05\x12 \n" +
 	"\x1bCONDITION_DATABASE_FAILOVER\x10\xb2\x05\"Q\n" +
 	"\bSeverity\x12\x18\n" +

@@ -1552,6 +1552,36 @@ message TrafficDnsMove {
   bool can_disable_dnssec = 30;
   // Earliest time source signing can be disabled after the DS record clears.
   google.protobuf.Timestamp dnssec_ready_at = 31;
+  // Providers public DNS may send visitors to that didn't answer for a serving
+  // server at the last check, one for each side at most (ADR 0138, slice 2).
+  repeated TrafficDnsMoveGap gaps = 32;
+}
+
+// TrafficDnsMoveGap is a provider that public DNS may send visitors to during a
+// move and that didn't answer for a serving server at the last check.
+message TrafficDnsMoveGap {
+  // Which provider: the move's current one (source) or its new one
+  // (destination).
+  enum Side {
+    SIDE_UNSPECIFIED = 0;
+    SIDE_SOURCE = 1;
+    SIDE_DESTINATION = 2;
+  }
+  Side side = 1;
+  // The connection, and its API kind.
+  string provider = 2;
+  string provider_kind = 3;
+  // What went wrong, as the move's detail codes say it: an authoritative
+  // nameserver unreachable, answering with an error, not authoritatively, with
+  // no records, or without an address.
+  DnsMoveDetailCode code = 4;
+  // The nameserver asked, the record type, and the address it lacked, when one.
+  string nameserver = 5;
+  string record_type = 6;
+  string address = 7;
+  // The server whose address it lacked, when Dockwell knows it.
+  string server_id = 8;
+  string server_name = 9;
 }
 
 // TrafficAwaited is a server a fleet domain waits for, and why it isn't ingress yet.

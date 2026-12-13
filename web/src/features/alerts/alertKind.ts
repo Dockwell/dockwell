@@ -16,6 +16,8 @@ const LABELS = {
   [Condition.DATABASE_UNREACHABLE]: msg`Can't reach its database`,
   [Condition.DATABASE_FAILOVER]: msg`Database automatic failover`,
   [Condition.DOMAIN_UNPUBLISHED]: msg`Domain unpublished`,
+  [Condition.DNS_MOVE_STALLED]: msg`DNS move stalled`,
+  [Condition.DNS_MOVE_COVERAGE]: msg`DNS provider stopped answering`,
   [Condition.BACKUP_FAILED]: msg`Backup failed`,
   [Condition.BACKUP_LATE]: msg`Backup late`,
   [Condition.RESTORE_DRILL_FAILED]: msg`Restore test failed`,

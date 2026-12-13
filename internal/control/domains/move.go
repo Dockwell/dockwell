@@ -337,7 +337,7 @@ func dnsMovePhaseProto(phase string) dockwellv1.DnsMovePhase {
 	}
 }
 
-func trafficDNSMoveProto(v *publish.MoveView, destEntry *dockwellv1.TrafficEntry) *dockwellv1.TrafficDnsMove {
+func trafficDNSMoveProto(v *publish.MoveView, destEntry *dockwellv1.TrafficEntry, servers map[string]*dockwellv1.Server) *dockwellv1.TrafficDnsMove {
 	if v == nil {
 		return nil
 	}
@@ -367,6 +367,22 @@ func trafficDNSMoveProto(v *publish.MoveView, destEntry *dockwellv1.TrafficEntry
 		DetailAddress:       m.DetailAddress,
 		DetailProvider:      m.DetailProvider,
 		CancelBlockedCode:   v.CancelBlockedCode,
+	}
+	for _, g := range m.Gaps {
+		gap := &dockwellv1.TrafficDnsMoveGap{
+			Provider: g.Provider, Code: publish.DetailCodeFromString(g.Code),
+			Nameserver: g.Nameserver, RecordType: g.RecordType, Address: g.Address, ServerId: g.ServerID,
+		}
+		switch g.Side {
+		case store.DNSMoveSource:
+			gap.Side, gap.ProviderKind = dockwellv1.TrafficDnsMoveGap_SIDE_SOURCE, m.FromProviderKind
+		case store.DNSMoveDestination:
+			gap.Side, gap.ProviderKind = dockwellv1.TrafficDnsMoveGap_SIDE_DESTINATION, m.ToProviderKind
+		}
+		if srv := servers[g.ServerID]; srv != nil {
+			gap.ServerName = srv.GetName()
+		}
+		out.Gaps = append(out.Gaps, gap)
 	}
 	if m.Phase == store.DNSMoveDualPublished && !v.DNSSECActive && !v.ToUnreadable &&
 		v.DetailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED {

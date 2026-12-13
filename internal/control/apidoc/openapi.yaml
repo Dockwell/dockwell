@@ -13931,6 +13931,8 @@ components:
                         - CONDITION_UPDATE_AVAILABLE
                         - CONDITION_DOMAIN_UNPUBLISHED
                         - CONDITION_DATABASE_REPLICA
+                        - CONDITION_DNS_MOVE_STALLED
+                        - CONDITION_DNS_MOVE_COVERAGE
                         - CONDITION_DATABASE_UNREACHABLE
                         - CONDITION_DATABASE_FAILOVER
                     type: string
@@ -14034,6 +14036,8 @@ components:
                         - CONDITION_UPDATE_AVAILABLE
                         - CONDITION_DOMAIN_UNPUBLISHED
                         - CONDITION_DATABASE_REPLICA
+                        - CONDITION_DNS_MOVE_STALLED
+                        - CONDITION_DNS_MOVE_COVERAGE
                         - CONDITION_DATABASE_UNREACHABLE
                         - CONDITION_DATABASE_FAILOVER
                     type: string
@@ -14534,6 +14538,8 @@ components:
                         - CONDITION_UPDATE_AVAILABLE
                         - CONDITION_DOMAIN_UNPUBLISHED
                         - CONDITION_DATABASE_REPLICA
+                        - CONDITION_DNS_MOVE_STALLED
+                        - CONDITION_DNS_MOVE_COVERAGE
                         - CONDITION_DATABASE_UNREACHABLE
                         - CONDITION_DATABASE_FAILOVER
                     type: string
@@ -14635,6 +14641,8 @@ components:
                         - CONDITION_UPDATE_AVAILABLE
                         - CONDITION_DOMAIN_UNPUBLISHED
                         - CONDITION_DATABASE_REPLICA
+                        - CONDITION_DNS_MOVE_STALLED
+                        - CONDITION_DNS_MOVE_COVERAGE
                         - CONDITION_DATABASE_UNREACHABLE
                         - CONDITION_DATABASE_FAILOVER
                     type: string
@@ -25960,6 +25968,8 @@ components:
                         - CONDITION_UPDATE_AVAILABLE
                         - CONDITION_DOMAIN_UNPUBLISHED
                         - CONDITION_DATABASE_REPLICA
+                        - CONDITION_DNS_MOVE_STALLED
+                        - CONDITION_DNS_MOVE_COVERAGE
                         - CONDITION_DATABASE_UNREACHABLE
                         - CONDITION_DATABASE_FAILOVER
                     type: string
@@ -45433,9 +45443,96 @@ components:
                     description: Earliest time source signing can be disabled after
                         the DS record clears.
                     format: date-time
+                gaps:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TrafficDnsMoveGap'
+                    description: |-
+                        Providers public DNS may send visitors to that didn't answer for a serving
+                         server at the last check, one for each side at most (ADR 0138, slice 2).
             description: |-
                 TrafficDnsMove describes an in-progress move of a fleet domain from one DNS
                  provider to another (ADR 0138).
+        TrafficDnsMoveGap:
+            type: object
+            properties:
+                side:
+                    enum:
+                        - SIDE_UNSPECIFIED
+                        - SIDE_SOURCE
+                        - SIDE_DESTINATION
+                    type: string
+                    format: enum
+                provider:
+                    type: string
+                    description: The connection, and its API kind.
+                providerKind:
+                    type: string
+                code:
+                    enum:
+                        - DNS_MOVE_DETAIL_CODE_UNSPECIFIED
+                        - DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER
+                        - DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_MISSING
+                        - DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_HELD
+                        - DNS_MOVE_DETAIL_CODE_DESTINATION_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_NO_ASSIGNED_NAMESERVERS
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_NO_REPLY
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_SERVFAIL
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_NXDOMAIN
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_NO_NS
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_DISABLED
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_SPLIT
+                        - DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_MISMATCH
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_MIXED
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_ACTIVE
+                        - DNS_MOVE_DETAIL_CODE_AUTH_UNREACHABLE
+                        - DNS_MOVE_DETAIL_CODE_AUTH_DNS_ERROR
+                        - DNS_MOVE_DETAIL_CODE_AUTH_NOT_AUTHORITATIVE
+                        - DNS_MOVE_DETAIL_CODE_AUTH_NO_RECORDS
+                        - DNS_MOVE_DETAIL_CODE_AUTH_MISSING_ADDRESS
+                        - DNS_MOVE_DETAIL_CODE_PROXIED_RECORD_MISSING
+                        - DNS_MOVE_DETAIL_CODE_QUIET_WAIT
+                        - DNS_MOVE_DETAIL_CODE_CANCEL_QUIET_WAIT
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_AT_DESTINATION
+                        - DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_UNAVAILABLE
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING
+                        - DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_MOVE_CHANGED
+                        - DNS_MOVE_DETAIL_CODE_FINISHING
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE
+                        - DNS_MOVE_DETAIL_CODE_CANCELLING
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_QUIET_WAIT
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_DELEGATION_AT_DESTINATION
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_AT_SOURCE
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_SWITCH_WAIT
+                        - DNS_MOVE_DETAIL_CODE_RECORD_CHANGED
+                        - DNS_MOVE_DETAIL_CODE_LAST_RECORD
+                        - DNS_MOVE_DETAIL_CODE_RELEASING
+                    type: string
+                    description: |-
+                        What went wrong, as the move's detail codes say it: an authoritative
+                         nameserver unreachable, answering with an error, not authoritatively, with
+                         no records, or without an address.
+                    format: enum
+                nameserver:
+                    type: string
+                    description: The nameserver asked, the record type, and the address
+                        it lacked, when one.
+                recordType:
+                    type: string
+                address:
+                    type: string
+                serverId:
+                    type: string
+                    description: The server whose address it lacked, when Dockwell
+                        knows it.
+                serverName:
+                    type: string
+            description: |-
+                TrafficDnsMoveGap is a provider that public DNS may send visitors to during a
+                 move and that didn't answer for a serving server at the last check.
         TrafficEntry:
             type: object
             properties:

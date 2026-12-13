@@ -1,0 +1,351 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package control
+
+import (
+	"net/netip"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/control/dnsproviders"
+	"github.com/dockwell/dockwell/internal/control/dnsproviders/cftest"
+	"github.com/dockwell/dockwell/internal/control/dnsproviders/hztest"
+	"github.com/dockwell/dockwell/internal/control/fleet"
+	"github.com/dockwell/dockwell/internal/control/publish"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/route"
+	"github.com/dockwell/dockwell/internal/store"
+	"github.com/dockwell/dockwell/internal/store/storetest"
+)
+
+// moveRow is domain's move as the store keeps it.
+func (ms *dnsMoveStand) moveRow(t *testing.T, domain string) store.DNSProviderMove {
+	t.Helper()
+	var row store.DNSProviderMove
+	if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+		var err error
+		row, err = tx.DNSProviderMoveOf(t.Context(), domain)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return row
+}
+
+// evaluate checks domain's move now, as its watcher does.
+func (ms *dnsMoveStand) evaluate(t *testing.T, domain string) store.DNSProviderMove {
+	t.Helper()
+	if _, err := ms.f.server.publisher.EvaluateMove(t.Context(), domain); err != nil {
+		t.Fatal(err)
+	}
+	return ms.moveRow(t, domain)
+}
+
+// openAlerts are the stand's open alerts of condition, by the thing each is about.
+func (ms *dnsMoveStand) openAlerts(t *testing.T, condition resourcev1.AlertRule_Condition) map[string]store.Alert {
+	t.Helper()
+	if err := ms.f.server.alerts.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]store.Alert{}
+	if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+		open, err := tx.OpenAlerts(t.Context())
+		for i := range open {
+			if open[i].Condition == int32(condition) {
+				out[open[i].Thing] = open[i]
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// probedThrough moves the clock on by d as a run of conclusive checks would,
+// delegation and DS alike, without a probe for each 30 s of it.
+func (ms *dnsMoveStand) probedThrough(t *testing.T, domain string, d time.Duration) {
+	t.Helper()
+	ms.advance(d)
+	at := ms.curTime()
+	if err := ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
+		row, err := tx.DNSProviderMoveOf(t.Context(), domain)
+		if err != nil {
+			return err
+		}
+		row.DelegationConfirmedAt, row.DelegationObservedAt, row.DSConfirmedAt, row.CheckedAt = &at, &at, &at, &at
+		return tx.PutDNSProviderMove(t.Context(), row)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// answersAt has each of nameservers answer authoritatively for domain with
+// addresses.
+func (ms *dnsMoveStand) answersAt(nameservers []string, domain string, addresses ...string) {
+	for _, ns := range nameservers {
+		ms.del.SetAuthoritative(ns, domain, "A", dnsproviders.AuthoritativeAnswer{Authoritative: true, Addresses: addresses})
+	}
+}
+
+// ADR 0138, section 8: each check saves what a move waits on and since when, and
+// the providers visitors may reach that don't answer for a serving server. The
+// built-in rules open an alert a day into a wait and five minutes into a gap,
+// with the words and the way to Traffic path, and close them as the move goes on.
+func TestDNSMoveAlertsFollowTheMove(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		t.Parallel()
+		ms := newDNSMoveStandOn(t, backend)
+		if err := ms.f.server.alerts.MakeDefaults(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		const domain, name = "alert-move.example.com", "alert-move"
+		first, second := ms.addrs[ms.server].String(), ms.addrs[ms.second].String()
+		ms.answersAt(cftest.DefaultNameservers, domain, first, second)
+		ms.establishMove(t, name, domain)
+		started := ms.curTime()
+		row := ms.evaluate(t, domain)
+		if row.Phase != store.DNSMoveDualPublished || len(row.Gaps) != 0 || row.WaitingOn != publish.WaitingNameservers ||
+			row.WaitingSince == nil || row.WaitingSince.After(started) {
+			t.Fatalf("a move ready for its registrar = phase %s, waiting %q since %v, gaps %+v", row.Phase, row.WaitingOn, row.WaitingSince, row.Gaps)
+		}
+		waitingSince := *row.WaitingSince
+
+		// One of Cloudflare's nameservers loses the second server's address while
+		// visitors still go there.
+		ms.del.SetAuthoritative("bob.ns.cloudflare.com", domain, "A", dnsproviders.AuthoritativeAnswer{Authoritative: true, Addresses: []string{first}})
+		ms.advance(time.Second)
+		row = ms.evaluate(t, domain)
+		want := store.DNSMoveGap{
+			Side: store.DNSMoveSource, Provider: "cloudflare", Code: dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_AUTH_MISSING_ADDRESS.String(),
+			Nameserver: "bob.ns.cloudflare.com", RecordType: "A", Address: second, ServerID: ms.second,
+		}
+		if !slices.Equal(row.Gaps, []store.DNSMoveGap{want}) || row.WaitingSince == nil || !row.WaitingSince.Equal(waitingSince) {
+			t.Fatalf("a source nameserver that lacks an address = gaps %+v, waiting since %v", row.Gaps, row.WaitingSince)
+		}
+		tp, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: domain}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gaps := tp.Msg.GetPath().GetDnsMove().GetGaps(); len(gaps) != 1 || gaps[0].GetSide() != dockwellv1.TrafficDnsMoveGap_SIDE_SOURCE ||
+			gaps[0].GetServerName() != "move-2" || gaps[0].GetProviderKind() != "cloudflare" || gaps[0].GetAddress() != second {
+			t.Fatalf("Traffic path's gaps = %+v", gaps)
+		}
+
+		// Five minutes of the gap opens the critical alert, naming the server.
+		if got := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE); len(got) != 0 {
+			t.Fatalf("a gap opened an alert at once: %+v", got)
+		}
+		ms.probedThrough(t, domain, 5*time.Minute)
+		ms.evaluate(t, domain)
+		gapAlert, ok := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE)["dns-move-gap:"+domain+":source"]
+		if !ok || gapAlert.Title != "Cloudflare doesn't answer for "+domain+" on move-2" || gapAlert.Path != "/domains?traffic="+domain ||
+			gapAlert.ServerID != ms.second || !strings.Contains(gapAlert.Detail, "bob.ns.cloudflare.com lacks "+second) {
+			t.Fatalf("the gap's alert = %+v (%v)", gapAlert, ok)
+		}
+
+		// A day of waiting on the registrar opens the stall alert, counted from
+		// the first check that saw it.
+		if got := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED); len(got) != 0 {
+			t.Fatalf("a move stalled within minutes: %+v", got)
+		}
+		ms.probedThrough(t, domain, 24*time.Hour)
+		if row = ms.evaluate(t, domain); row.WaitingOn != publish.WaitingNameservers || !row.WaitingSince.Equal(waitingSince) {
+			t.Fatalf("a day on, the move waits on %q since %v: %+v", row.WaitingOn, row.WaitingSince, row)
+		}
+		stalled := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED)
+		stall, ok := stalled["dns-move-stalled:"+domain+":nameservers"]
+		if !ok || len(stalled) != 1 || stall.Title != domain+" waits for its nameservers to point at Hetzner" || stall.Path != "/domains?traffic="+domain {
+			t.Fatalf("the stall's alert = %+v", stalled)
+		}
+
+		// The registrar switches: the stall ends at once, and the gap holds while
+		// old caches may still send visitors to Cloudflare.
+		ms.delegateToHetzner(domain)
+		ms.observeMove(t, domain, "destination")
+		if row = ms.moveRow(t, domain); row.Phase != store.DNSMoveVerified || row.WaitingOn != "" || len(row.Gaps) != 1 {
+			t.Fatalf("in the quiet period = phase %s, waiting %q, gaps %+v", row.Phase, row.WaitingOn, row.Gaps)
+		}
+		if got := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED); len(got) != 0 {
+			t.Fatalf("the stall stayed open after the switch: %+v", got)
+		}
+		if got := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE); len(got) != 1 {
+			t.Fatalf("the gap closed while visitors may still reach Cloudflare: %+v", got)
+		}
+
+		// Once the quiet period ends nobody asks Cloudflare: the gap goes, the
+		// move waits on Finish, and the gap's alert closes after five clear minutes.
+		ms.probedThrough(t, domain, 2*time.Minute)
+		if row = ms.evaluate(t, domain); len(row.Gaps) != 0 || row.WaitingOn != publish.WaitingFinish || !row.WaitingSince.Equal(ms.curTime()) {
+			t.Fatalf("after the quiet period = gaps %+v, waiting %q since %v", row.Gaps, row.WaitingOn, row.WaitingSince)
+		}
+		ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE)
+		ms.probedThrough(t, domain, 5*time.Minute)
+		ms.evaluate(t, domain)
+		if got := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE); len(got) != 0 {
+			t.Fatalf("the gap's alert stayed open: %+v", got)
+		}
+	})
+}
+
+// ADR 0138, section 8: once delegation reached the destination, its nameservers
+// are asked too, and the phase check's own lookup gives its gap.
+func TestDNSMoveGapAtTheDestination(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		t.Parallel()
+		ms := newDNSMoveStandOn(t, backend)
+		const domain, name = "dest-gap.example.com", "dest-gap"
+		first, second := ms.addrs[ms.server].String(), ms.addrs[ms.second].String()
+		ms.answersAt(cftest.DefaultNameservers, domain, first, second)
+		ms.establishMove(t, name, domain)
+		ms.delegateToHetzner(domain)
+		ms.del.SetAuthoritative("oxygen.ns.hetzner.com", domain, "A", dnsproviders.AuthoritativeAnswer{Authoritative: true, Addresses: []string{second}})
+		ms.observeMove(t, domain, "destination")
+		row := ms.moveRow(t, domain)
+		want := store.DNSMoveGap{
+			Side: store.DNSMoveDestination, Provider: "hetzner", Code: dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_AUTH_MISSING_ADDRESS.String(),
+			Nameserver: "oxygen.ns.hetzner.com", RecordType: "A", Address: first, ServerID: ms.server,
+		}
+		if row.Phase != store.DNSMoveDelegated || !slices.Equal(row.Gaps, []store.DNSMoveGap{want}) || row.WaitingOn != "" {
+			t.Fatalf("a destination nameserver that lacks an address = phase %s, waiting %q, gaps %+v", row.Phase, row.WaitingOn, row.Gaps)
+		}
+		// The answer comes back: the destination verifies, with no gap.
+		ms.answersAt([]string{"oxygen.ns.hetzner.com"}, domain, first, second)
+		if row = ms.observeMove(t, domain, "destination"); row.Phase != store.DNSMoveVerified || len(row.Gaps) != 0 {
+			t.Fatalf("once it answers = phase %s, gaps %+v", row.Phase, row.Gaps)
+		}
+	})
+}
+
+// addServerAt joins one more server to the stand's fleet, at addr, serving
+// nothing yet.
+func (ms *dnsMoveStand) addServerAt(t *testing.T, name, addr string) string {
+	t.Helper()
+	ing := &routesInMemory{routes: map[resource.Ref]*resourcev1.Route{}}
+	ms.f.addServerNamed(t, name, func() []resource.Type { return []resource.Type{&route.Driver{Ingress: ing}} }, nil)
+	var id string
+	for deadline := time.Now().Add(10 * time.Second); id == "" && time.Now().Before(deadline); {
+		_ = ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+			servers, err := tx.ListServers(t.Context())
+			for i := range servers {
+				if servers[i].Name == name {
+					id = servers[i].ID
+				}
+			}
+			return err
+		})
+	}
+	if id == "" {
+		t.Fatalf("%s never joined", name)
+	}
+	ms.setupMu.Lock()
+	ms.addrs[id] = netip.MustParseAddr(addr)
+	ms.setupMu.Unlock()
+	if _, err := ms.f.config.Fleet.SetPublicAddress(t.Context(), id, addr, false, fleet.Setting{}); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// Slice 1's review: a fleet route going from two servers to one mid-move places
+// its provider steps on the plans of the server it leaves and the one it keeps,
+// never on a third server in the fleet; one passkey approves them, the first
+// delete at each provider takes the record, and the second does nothing.
+func TestTwoServersToOneWithAThirdInTheFleet(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		for _, keepFirst := range []bool{true, false} {
+			t.Run(map[bool]string{true: "drop the second", false: "drop the first"}[keepFirst], func(t *testing.T) {
+				t.Parallel()
+				ms := newDNSMoveStandOn(t, backend)
+				third := ms.addServerAt(t, "move-3", "203.0.113.30")
+				const domain, name = "two-to-one.example.com", "two-to-one"
+				ms.establishMove(t, name, domain)
+				keep, drop := ms.server, ms.second
+				if !keepFirst {
+					keep, drop = drop, keep
+				}
+				kept, dropped := ms.addrs[keep].String(), ms.addrs[drop].String()
+				for _, provider := range []string{"cloudflare", "hetzner"} {
+					if got := ms.receiptsAt(t, domain, provider); !slices.Equal(got, sortedOf(kept, dropped)) {
+						t.Fatalf("before the drop, %s holds %v", provider, got)
+					}
+				}
+				var spec *resourcev1.Route
+				if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+					r, err := tx.GetResource(t.Context(), string(route.Kind), ms.env, name)
+					if err != nil {
+						return err
+					}
+					routes, err := ms.f.server.publisher.Routes(t.Context(), tx)
+					spec = routes[r.ID]
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				cfBefore, hzBefore := len(ms.cf.Calls()), len(ms.hz.Calls())
+				ch := propose(t, ms.person, "Serve "+domain+" from one server", &dockwellv1.Edit{
+					Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: name},
+					Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: spec}},
+					Servers:  []string{keep},
+				})
+				on := map[string]int{}
+				for _, sp := range ch.GetPlan().GetServers() {
+					for _, st := range sp.GetSteps() {
+						if st.GetProvider() != nil {
+							on[sp.GetServerId()]++
+						}
+					}
+				}
+				if on[third] != 0 || on[drop] == 0 || len(on) > 2 {
+					t.Fatalf("provider steps by server = %v (keep %s, drop %s, third %s)", on, keep, drop, third)
+				}
+				if kinds := accessKinds(ch); !slices.Contains(kinds, dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_DROP_DELETE) || !ch.GetPlan().GetHostAccess() {
+					t.Fatalf("the drop asks for %v", kinds)
+				}
+				if done := ms.applyChange(t, ch); done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+					t.Fatalf("drop: %s (%s)", done.GetState(), done.GetError())
+				}
+				for _, provider := range []string{"cloudflare", "hetzner"} {
+					if got := ms.receiptsAt(t, domain, provider); !slices.Equal(got, []string{kept}) {
+						t.Fatalf("after the drop, %s holds %v", provider, got)
+					}
+				}
+				if recs := ms.cf.Records("example.com"); slices.ContainsFunc(recs, func(r cftest.Record) bool { return r.Name == domain && r.Content == dropped }) {
+					t.Fatalf("Cloudflare still has %s: %+v", dropped, recs)
+				}
+				if slices.ContainsFunc(ms.hzARecords(domain), func(r hztest.Record) bool { return r.Value == dropped }) {
+					t.Fatalf("Hetzner still has %s: %+v", dropped, ms.hzARecords(domain))
+				}
+				if n := callsAfter(ms.cf.Calls(), cfBefore, "DELETE ", "/dns_records/"); n != 1 {
+					t.Fatalf("Cloudflare was asked %d deletes, want 1: %v", n, ms.cf.Calls()[cfBefore:])
+				}
+				if n := callsAfter(ms.hz.Calls(), hzBefore, "POST ", "/actions/remove_records"); n != 1 {
+					t.Fatalf("Hetzner was asked %d removals, want 1: %v", n, ms.hz.Calls()[hzBefore:])
+				}
+			})
+		}
+	})
+}
+
+func sortedOf(values ...string) []string {
+	slices.Sort(values)
+	return values
+}
+
+// callsAfter counts the requests after the first `from` calls that are method
+// requests whose path holds within.
+func callsAfter(calls []string, from int, method, within string) int {
+	n := 0
+	for _, c := range calls[from:] {
+		if strings.HasPrefix(c, method) && strings.Contains(c, within) {
+			n++
+		}
+	}
+	return n
+}

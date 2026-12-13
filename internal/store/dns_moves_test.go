@@ -60,6 +60,12 @@ func TestDNSProviderMovesRoundTrip(t *testing.T) {
 			SourceReturnedAt:    &returned,
 			CheckedAt:           &checked,
 			UpdatedAt:           checked,
+			WaitingOn:           "nameservers",
+			WaitingSince:        &delegated,
+			Gaps: []store.DNSMoveGap{{
+				Side: store.DNSMoveSource, Provider: "cloudflare", Code: "DNS_MOVE_DETAIL_CODE_AUTH_MISSING_ADDRESS",
+				Nameserver: "ada.ns.cloudflare.com", RecordType: "A", Address: "203.0.113.10", ServerID: "srv_1",
+			}},
 		}
 		if err := db.Update(ctx, func(tx *store.Tx) error {
 			return tx.PutDNSProviderMove(ctx, move)
@@ -90,6 +96,10 @@ func TestDNSProviderMovesRoundTrip(t *testing.T) {
 				!slices.Equal(got.ExpectedNameservers, move.ExpectedNameservers) ||
 				!slices.Equal(got.ObservedNameservers, move.ObservedNameservers) {
 				t.Errorf("nameservers mismatch: from=%v expected=%v observed=%v", got.FromNameservers, got.ExpectedNameservers, got.ObservedNameservers)
+			}
+			// What it waits on and the gaps its alerts read (ADR 0138, slice 2).
+			if got.WaitingOn != "nameservers" || got.WaitingSince == nil || !got.WaitingSince.Equal(delegated) || !slices.Equal(got.Gaps, move.Gaps) {
+				t.Errorf("waiting and gaps didn't round-trip: %q %v %+v", got.WaitingOn, got.WaitingSince, got.Gaps)
 			}
 			if !got.StartedAt.Equal(started) || got.DelegatedAt != nil ||
 				got.SourceReturnedAt == nil || !got.SourceReturnedAt.Equal(returned) ||
