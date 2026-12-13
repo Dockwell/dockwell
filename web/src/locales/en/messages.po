@@ -1981,6 +1981,9 @@ msgstr "{pathCount, plural, one {Downloaded # item from {server}} other {Downloa
 msgid "{pathCount, plural, one {Started compressing # item into {path} on {server}} other {Started compressing # items into {path} on {server}}}"
 msgstr "{pathCount, plural, one {Started compressing # item into {path} on {server}} other {Started compressing # items into {path} on {server}}}"
 
+msgid "{retry} Writes on {service} are unavailable while Dockwell retries."
+msgstr "{retry} Writes on {service} are unavailable while Dockwell retries."
+
 msgid "{server} and {where} are relayed through the control server"
 msgstr "{server} and {where} are relayed through the control server"
 
@@ -8723,8 +8726,8 @@ msgid "Open servers"
 msgstr "Open servers"
 
 #. placeholder {0}: blockingName || standbyName
+#. placeholder {0}: failover.blockingServerName || failover.blockingServerId
 #. placeholder {0}: reader.name
-#. placeholder {0}: s.serverName
 msgid "Open {0}"
 msgstr "Open {0}"
 
@@ -16421,6 +16424,9 @@ msgstr "No branch or tag is at this commit now"
 msgid "No clear answer for {0}"
 msgstr "No clear answer for {0}"
 
+msgid "No committed writes are lost once the standby confirms synchronous replication, but every write waits on it and stalls if it goes down."
+msgstr "No committed writes are lost once the standby confirms synchronous replication, but every write waits on it and stalls if it goes down."
+
 msgid "No login or address limit found on the old proxy"
 msgstr "No login or address limit found on the old proxy"
 
@@ -16574,6 +16580,9 @@ msgstr "Synchronous failover for {dbName} is on."
 
 msgid "Synchronous failover is on."
 msgstr "Synchronous failover is on."
+
+msgid "Synchronous failover protects writes once confirmed"
+msgstr "Synchronous failover protects writes once confirmed"
 
 msgid "Synchronous mode waits for {standby} to flush every commit before acknowledging it."
 msgstr "Synchronous mode waits for {standby} to flush every commit before acknowledging it."
@@ -19315,6 +19324,9 @@ msgstr "Failed over to {toName}, change incomplete"
 msgid "Failing over to {standbyName}"
 msgstr "Failing over to {standbyName}"
 
+msgid "Failover to {standbyName} is waiting to retry"
+msgstr "Failover to {standbyName} is waiting to retry"
+
 msgid "Linked apps may still point at the old primary."
 msgstr "Linked apps may still point at the old primary."
 
@@ -19463,6 +19475,9 @@ msgstr "Counting down"
 msgid "Dockwell could not confirm replication lag to {standbyName}."
 msgstr "Dockwell could not confirm replication lag to {standbyName}."
 
+msgid "Dockwell could not confirm that replication is ready on {standbyName}."
+msgstr "Dockwell could not confirm that replication is ready on {standbyName}."
+
 #. placeholder {0}: String(maxCacheMiB)
 msgid "Enter a max lag between 1 and {0} MiB."
 msgstr "Enter a max lag between 1 and {0} MiB."
@@ -19506,8 +19521,8 @@ msgid "Fails over to {standbyName} after {0} s · Max sampled lag {1} MiB · {le
 msgstr "Fails over to {standbyName} after {0} s · Max sampled lag {1} MiB · {lease}"
 
 #. placeholder {0}: String(waitSec)
-msgid "Fails over to {standbyName} after {0} s · Sync, zero write loss · {lease}"
-msgstr "Fails over to {standbyName} after {0} s · Sync, zero write loss · {lease}"
+msgid "Fails over to {standbyName} after {0} s · Sync · {lease}"
+msgstr "Fails over to {standbyName} after {0} s · Sync · {lease}"
 
 msgid "Lease renewing"
 msgstr "Lease renewing"
@@ -19526,9 +19541,6 @@ msgstr "Max replication lag (seconds)"
 
 msgid "Needs 3 servers: control server, primary and standby on separate servers."
 msgstr "Needs 3 servers: control server, primary and standby on separate servers."
-
-msgid "No committed writes are lost, but every write waits on the standby and stalls if the standby goes down."
-msgstr "No committed writes are lost, but every write waits on the standby and stalls if the standby goes down."
 
 msgid "Paused after a failed reboot on {primaryName}."
 msgstr "Paused after a failed reboot on {primaryName}."
@@ -19634,6 +19646,9 @@ msgstr "Wait {0} s · Max lag {1} s"
 msgid "Waiting after maintenance on {primaryName} before resuming automatic failover."
 msgstr "Waiting after maintenance on {primaryName} before resuming automatic failover."
 
+msgid "Waiting for a replication update from {standbyName}."
+msgstr "Waiting for a replication update from {standbyName}."
+
 msgid "Waiting for servers to reconnect after the control server started."
 msgstr "Waiting for servers to reconnect after the control server started."
 
@@ -19678,6 +19693,10 @@ msgstr "{standbyName} is applying received relay logs."
 #. placeholder {0}: String(maxLagMiB)
 msgid "{standbyName} is more than {0} MiB behind."
 msgstr "{standbyName} is more than {0} MiB behind."
+
+#. placeholder {0}: String(maxLagSec)
+msgid "{standbyName} is taking longer than {0} s to apply received writes."
+msgstr "{standbyName} is taking longer than {0} s to apply received writes."
 
 msgid "{target} disconnected"
 msgstr "{target} disconnected"
@@ -20603,6 +20622,18 @@ msgstr "Recent writes may have been lost. Dockwell could not bound the loss wind
 #. placeholder {0}: String(bound)
 msgid "Up to {0} s of recent writes may have been lost."
 msgstr "Up to {0} s of recent writes may have been lost."
+
+msgid "Waiting for a fresh update from {standby}."
+msgstr "Waiting for a fresh update from {standby}."
+
+msgid "Waiting for another change to finish."
+msgstr "Waiting for another change to finish."
+
+msgid "Waiting for {primary} to stop taking writes."
+msgstr "Waiting for {primary} to stop taking writes."
+
+msgid "Waiting for {standby} to stop granting {primary} write access."
+msgstr "Waiting for {standby} to stop granting {primary} write access."
 
 msgid "No client tool"
 msgstr "No client tool"

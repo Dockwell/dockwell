@@ -202,8 +202,8 @@ export function DatabaseRebuildSheet({
             <p className="database-line">
               {choosingSync ? (
                 <Trans>
-                  No committed writes are lost, but every write waits on the standby and stalls if the standby goes
-                  down.
+                  No committed writes are lost once the standby confirms synchronous replication, but every write waits
+                  on it and stalls if it goes down.
                 </Trans>
               ) : isCache ? (
                 <Trans>

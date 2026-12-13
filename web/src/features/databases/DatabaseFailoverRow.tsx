@@ -19,7 +19,7 @@ import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpgradeAgentLink } from "../servers/AgentUpdate";
 import { useFailoverCountdownSeconds } from "./DatabaseFailoverBanner";
-import { cacheFailover, MiB } from "./failoverLag";
+import { cacheFailover, failoverRetryWords, MiB } from "./failoverLag";
 
 const MIN_WAIT_SECONDS = 45;
 const MAX_WAIT_SECONDS = 600;
@@ -39,7 +39,7 @@ export function DatabaseFailoverRow({
   onAddReplica?: () => void;
   onPinReplica?: () => void;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const sheet = useChangeSheet();
   const transport = useTransport();
   const may = useMay();
@@ -175,6 +175,9 @@ export function DatabaseFailoverRow({
     return t`Lease valid`;
   };
 
+  const retryReason =
+    failover.state === "paused" ? failoverRetryWords(i18n, failover.reasonCode, primaryName, standbyName) : "";
+
   const detailLine = () => {
     if (failover.state === "counting_down") {
       return t`${primaryName} is unreachable · Failing over to ${standbyName} in ${String(countdownSeconds)} s`;
@@ -186,7 +189,7 @@ export function DatabaseFailoverRow({
     if (failover.state === "armed") {
       const lease = leaseSummary();
       if (isSyncArmed) {
-        return t`Fails over to ${standbyName} after ${String(waitSec)} s · Sync, zero write loss · ${lease}`;
+        return t`Fails over to ${standbyName} after ${String(waitSec)} s · Sync · ${lease}`;
       }
       if (isCache) {
         return t`Fails over to ${standbyName} after ${String(waitSec)} s · Max sampled lag ${String(maxLagMiB)} MiB · ${lease}`;
@@ -194,6 +197,7 @@ export function DatabaseFailoverRow({
       return t`Fails over to ${standbyName} after ${String(waitSec)} s · Async, max ${String(maxLagSec)} s sampled lag · ${lease}`;
     }
     if (failover.state === "paused") {
+      if (retryReason) return retryReason;
       switch (failover.reasonCode) {
         case "failover_primary_locally_fenced":
           return blockingName ? t`Paused because ${blockingName} was locally disarmed.` : t`Paused after local disarm.`;
@@ -228,13 +232,17 @@ export function DatabaseFailoverRow({
           return t`Waiting for servers to reconnect after the control server started.`;
         case "failover_cache_ack_stale":
           return t`${standbyName} has outstanding writes and no confirmed acknowledgment within 10 s.`;
+        case "failover_standby_status_wait":
+          return t`Waiting for a replication update from ${standbyName}.`;
+        case "failover_standby_unhealthy":
+          return t`Dockwell could not confirm that replication is ready on ${standbyName}.`;
+        case "failover_replay_lag":
+          return t`${standbyName} is taking longer than ${String(maxLagSec)} s to apply received writes.`;
         case "failover_lag_unknown":
-          return supportsSync ? failover.reason : t`Dockwell could not confirm replication lag to ${standbyName}.`;
+          return t`Dockwell could not confirm replication lag to ${standbyName}.`;
         case "failover_lag_exceeded":
           if (isCache) return t`${standbyName} is more than ${String(maxLagMiB)} MiB behind.`;
-          if (!supportsSync)
-            return t`${standbyName} could not confirm receiving committed writes within ${String(maxLagSec)} s.`;
-          return failover.reason;
+          return t`${standbyName} could not confirm receiving committed writes within ${String(maxLagSec)} s.`;
         case "failover_failed":
           return t`Automatic failover could not start.`;
         case "failover_desired_stopped":
@@ -310,6 +318,7 @@ export function DatabaseFailoverRow({
     // failed_over, failed automatic failover, and synchronous write stalls so actions are never duplicated on the page (M8, C3).
     if (
       failover.state === "counting_down" ||
+      retryReason ||
       failover.state === "promoting" ||
       failover.state === "failed_over" ||
       (failover.state === "degraded" &&
@@ -417,9 +426,12 @@ export function DatabaseFailoverRow({
       ) : null;
     }
     if (
-      failover.state === "degraded" &&
-      failover.reasonCode === "failover_standby_offline" &&
-      (failover.blockingServerId || failover.standbyServerId)
+      (failover.blockingServerId || failover.standbyServerId) &&
+      ((failover.state === "degraded" && failover.reasonCode === "failover_standby_offline") ||
+        (failover.state === "paused" &&
+          (failover.reasonCode === "failover_standby_status_wait" ||
+            failover.reasonCode === "failover_standby_unhealthy" ||
+            failover.reasonCode === "failover_replay_lag")))
     ) {
       return (
         <div className="database-replica-actions">
@@ -559,7 +571,8 @@ export function DatabaseFailoverRow({
           <p className="database-line">
             {choosingSync ? (
               <Trans>
-                No committed writes are lost, but every write waits on the standby and stalls if the standby goes down.
+                No committed writes are lost once the standby confirms synchronous replication, but every write waits on
+                it and stalls if it goes down.
               </Trans>
             ) : isCache ? (
               <Trans>

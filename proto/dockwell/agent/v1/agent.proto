@@ -4662,6 +4662,11 @@ message DatabaseLeaseRenew {
   optional int64 cache_primary_offset = 729;
   // The agent dropped the write gate and has yet to confirm the old process stopped.
   bool primary_stop_pending = 732;
+  // Monotonic milliseconds at the send anchor used to compute the sample ages.
+  optional int64 sent_boottime_ms = 733;
+  // The last control grant the primary received within the renewal timeout.
+  // Echoing its nonce lets control bound the delivery delay without wall clocks.
+  bytes acknowledged_grant_nonce = 734;
 }
 
 // DatabaseLeaseReply answers a primary's write-lease renewal request (ADR 0137).

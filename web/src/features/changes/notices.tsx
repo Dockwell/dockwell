@@ -1343,6 +1343,13 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           detail: t`Automatic failover is off until you rebuild ${primary} as a replica.`,
         };
       }
+      case "database_failover_sync":
+        return {
+          key,
+          amber: true,
+          title: t`Synchronous failover protects writes once confirmed`,
+          detail: t`No committed writes are lost once the standby confirms synchronous replication, but every write waits on it and stalls if it goes down.`,
+        };
       case "database_failover_sync_rtt": {
         const [primary, standby, ms] = note.names;
         if (!primary || !standby || !ms) break;

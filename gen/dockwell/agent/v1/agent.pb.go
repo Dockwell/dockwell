@@ -28111,8 +28111,13 @@ type DatabaseLeaseRenew struct {
 	CachePrimaryOffset *int64 `protobuf:"varint,729,opt,name=cache_primary_offset,json=cachePrimaryOffset,proto3,oneof" json:"cache_primary_offset,omitempty"`
 	// The agent dropped the write gate and has yet to confirm the old process stopped.
 	PrimaryStopPending bool `protobuf:"varint,732,opt,name=primary_stop_pending,json=primaryStopPending,proto3" json:"primary_stop_pending,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Monotonic milliseconds at the send anchor used to compute the sample ages.
+	SentBoottimeMs *int64 `protobuf:"varint,733,opt,name=sent_boottime_ms,json=sentBoottimeMs,proto3,oneof" json:"sent_boottime_ms,omitempty"`
+	// The last control grant the primary received within the renewal timeout.
+	// Echoing its nonce lets control bound the delivery delay without wall clocks.
+	AcknowledgedGrantNonce []byte `protobuf:"bytes,734,opt,name=acknowledged_grant_nonce,json=acknowledgedGrantNonce,proto3" json:"acknowledged_grant_nonce,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *DatabaseLeaseRenew) Reset() {
@@ -28311,6 +28316,20 @@ func (x *DatabaseLeaseRenew) GetPrimaryStopPending() bool {
 		return x.PrimaryStopPending
 	}
 	return false
+}
+
+func (x *DatabaseLeaseRenew) GetSentBoottimeMs() int64 {
+	if x != nil && x.SentBoottimeMs != nil {
+		return *x.SentBoottimeMs
+	}
+	return 0
+}
+
+func (x *DatabaseLeaseRenew) GetAcknowledgedGrantNonce() []byte {
+	if x != nil {
+		return x.AcknowledgedGrantNonce
+	}
+	return nil
 }
 
 // DatabaseLeaseReply answers a primary's write-lease renewal request (ADR 0137).
@@ -31815,7 +31834,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\vlease_armed\x18\x05 \x01(\bR\n" +
 	"leaseArmed\x12\x12\n" +
 	"\x04role\x18\x06 \x01(\tR\x04role\x125\n" +
-	"\x17live_sync_standby_names\x18\a \x01(\tR\x14liveSyncStandbyNames\"\xb0\t\n" +
+	"\x17live_sync_standby_names\x18\a \x01(\tR\x14liveSyncStandbyNames\"\xb0\n" +
+	"\n" +
 	"\x12DatabaseLeaseRenew\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12\x1e\n" +
@@ -31845,13 +31865,16 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x13cache_backlog_bytes\x18\xd7\x05 \x01(\x03R\x11cacheBacklogBytes\x12#\n" +
 	"\rcache_repl_id\x18\xd8\x05 \x01(\tR\vcacheReplId\x126\n" +
 	"\x14cache_primary_offset\x18\xd9\x05 \x01(\x03H\x05R\x12cachePrimaryOffset\x88\x01\x01\x121\n" +
-	"\x14primary_stop_pending\x18\xdc\x05 \x01(\bR\x12primaryStopPendingB\x14\n" +
+	"\x14primary_stop_pending\x18\xdc\x05 \x01(\bR\x12primaryStopPending\x12.\n" +
+	"\x10sent_boottime_ms\x18\xdd\x05 \x01(\x03H\x06R\x0esentBoottimeMs\x88\x01\x01\x129\n" +
+	"\x18acknowledged_grant_nonce\x18\xde\x05 \x01(\fR\x16acknowledgedGrantNonceB\x14\n" +
 	"\x12_flush_lag_secondsB\x12\n" +
 	"\x10_flush_lag_bytesB\x10\n" +
 	"\x0e_primary_gtidsB\x16\n" +
 	"\x14_cache_pending_bytesB\x18\n" +
 	"\x16_cache_ack_age_secondsB\x17\n" +
-	"\x15_cache_primary_offset\"\xb4\x02\n" +
+	"\x15_cache_primary_offsetB\x13\n" +
+	"\x11_sent_boottime_ms\"\xb4\x02\n" +
 	"\x12DatabaseLeaseReply\x12\x1f\n" +
 	"\vdatabase_id\x18\x01 \x01(\tR\n" +
 	"databaseId\x12\x1e\n" +

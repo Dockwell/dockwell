@@ -4257,6 +4257,7 @@ describe("the plan sheet, once it runs", () => {
     };
 
     const syncNotes = [
+      create(PlanNoteSchema, { reason: "database_failover_sync" }),
       create(PlanNoteSchema, {
         reason: "database_failover_sync_standby_maintenance",
         names: ["db-1", "db-2", "shop-data"],
@@ -4274,6 +4275,7 @@ describe("the plan sheet, once it runs", () => {
     let sheet = await show(syncNotes);
     let callout = sheet.querySelector(".plan-risk");
     expect(callout).not.toBeNull();
+    expect(callout).toHaveTextContent("No committed writes are lost once the standby confirms synchronous replication");
     expect(callout).toHaveTextContent("Writes on db-1 wait until db-2 is back");
     expect(callout).toHaveTextContent("Synchronous failover for shop-data is on.");
     expect(callout).toHaveTextContent("PostgreSQL overrides synchronous_commit");
@@ -4291,6 +4293,7 @@ describe("the plan sheet, once it runs", () => {
       sheet = await show(syncNotes);
       callout = sheet.querySelector(".plan-risk");
       expect(callout).not.toBeNull();
+      expect(callout).toHaveTextContent("备库确认同步复制后，已提交的写入不会丢失。");
       expect(callout).toHaveTextContent("PostgreSQL 覆盖了 synchronous_commit");
       expect(callout).toHaveTextContent("analytics（off）");
       expect(callout).toHaveTextContent("shop 上的 reporting（local）");

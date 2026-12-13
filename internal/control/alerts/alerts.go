@@ -103,6 +103,8 @@ func alertOf(a store.Alert, serverName string, mutes []store.AlertMute, names ac
 	facts := ReadFacts(a.Facts)
 	out.Variant, out.Where, out.Value = facts.Variant, facts.Where, facts.Value
 	out.LossBoundSeconds = facts.LossBoundSeconds
+	out.FailoverChangeUnfinished = facts.FailoverChangeUnfinished
+	out.FailoverRetryReason = facts.FailoverRetryReason
 	out.BuiltInRule, out.RuleThreshold = facts.RuleKind, facts.RuleThreshold
 	out.SubjectSummaryMessage = facts.SubjectSummary
 	if facts.CheckTimeout > 0 {

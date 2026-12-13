@@ -107,6 +107,26 @@ var (
 	ErrLiveProviderMove = errors.New("moving a domain between DNS providers is not supported yet")
 )
 
+// BlockingChangeID returns the applying change that made the requested change busy.
+func BlockingChangeID(err error) string {
+	var busy *busyChangeError
+	if errors.As(err, &busy) {
+		return busy.changeID
+	}
+	return ""
+}
+
+type busyChangeError struct {
+	changeID string
+	error
+}
+
+func (e *busyChangeError) Unwrap() error { return e.error }
+
+func busyChange(changeID, format string, args ...any) error {
+	return &busyChangeError{changeID: changeID, error: fault.New(ErrBusy, format, args...)}
+}
+
 // LiveProviderMoveError carries the structured domain and provider names when a
 // plan is refused because the domain already holds receipts in another scope,
 // so the panel can localize the refusal from its stable code (E5, #1156).
@@ -3177,7 +3197,7 @@ func waitForApplying(ctx context.Context, tx *store.Tx, it *item) error {
 			return err
 		}
 		if slices.ContainsFunc(c.Items, func(ci store.ChangeItem) bool { return scopes[ci.Scope] || scopes[ci.ResourceID] }) {
-			return fault.New(ErrBusy, "%s %s can't go yet: %s, %q, is still applying what's in it, and if that fails it would have nowhere to put things back. Wait for it to end, then try again",
+			return busyChange(c.ID, "%s %s can't go yet: %s, %q, is still applying what's in it, and if that fails it would have nowhere to put things back. Wait for it to end, then try again",
 				it.ref.Kind, it.ref.Name, c.ID, c.Summary)
 		}
 	}

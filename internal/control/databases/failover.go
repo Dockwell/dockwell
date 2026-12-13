@@ -92,14 +92,13 @@ type failoverDBState struct {
 	lastRenewAt          time.Time
 	lastRemainingMs      int64
 	lastPeerRecent       bool
+	renewalTiming        failoverRenewalTiming
 	primaryStopPendingAt time.Time
 	peerStopPendingAt    time.Time
 
 	// Primary-reported WAL flush telemetry for H2 lag bounding and Slice 2 sync confirmation.
 	lastPrimaryFlushLSN      string
 	lastReplicaFlushLSN      string
-	lastPrimaryFlushLagSec   *int64
-	lastPrimaryFlushLagBytes *int64
 	lastPrimaryWALAt         time.Time
 	engineLag                engineLagTelemetry
 	lastPrimarySyncState     string
@@ -148,6 +147,8 @@ type failoverDBState struct {
 	heldBackOutage               bool
 	pauseReasonCode              string
 	pauseReason                  string
+	retryCause                   string
+	retryCount                   int
 	blockingChangeID             string
 	blockingServerID             string
 	blockingServerName           string
@@ -449,10 +450,16 @@ func (h *Handler) HandleWitnessReport(ctx context.Context, serverID string, repo
 		db.lastReceivedLSN = report.GetReceivedLsn()
 	}
 	if report.GetInRecovery() && report.GetReplicationState() == "streaming" {
-		db.lastStreamingAt = cmp.Or(witnessStatusAt(report, now), now)
-		db.lastStreamingLagSec = report.GetLagSeconds()
-		db.lastStreamingLagBytes = report.GetLagBytes()
-		db.hasStreamingSample = true
+		statusAt := witnessStatusAt(report, now)
+		if report.StatusAgeMs == nil {
+			statusAt = now // Older PostgreSQL agents sent no age with a readable status.
+		}
+		if !statusAt.IsZero() {
+			db.lastStreamingAt = statusAt
+			db.lastStreamingLagSec = report.GetLagSeconds()
+			db.lastStreamingLagBytes = report.GetLagBytes()
+			db.hasStreamingSample = true
+		}
 	}
 	if report.GetVetoedGeneration() > db.vetoedGen {
 		db.vetoedGen = report.GetVetoedGeneration()
@@ -596,12 +603,11 @@ func (h *Handler) HandleLeaseRenew(ctx context.Context, serverID string, renew *
 		} else {
 			st.primaryStopPendingAt = time.Time{}
 		}
-		if active.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
-			st.engineLag.capture(now, active.GetEngine(), proto.CloneOf(renew))
-		}
+		sentAt, timed := st.renewalTiming.record(now, renew)
+		st.engineLag.capture(sentAt, active.GetEngine(), renew, timed)
 		// Capture primary-reported flushed WAL and synchronous replication telemetry.
 		if renew.GetPrimaryFlushLsn() != "" && renew.GetWalSampleAgeMs() >= 0 {
-			sampleAt := now.Add(-time.Duration(renew.GetWalSampleAgeMs()) * time.Millisecond)
+			sampleAt := sentAt.Add(-time.Duration(renew.GetWalSampleAgeMs()) * time.Millisecond)
 			st.lastPrimaryFlushLSN = renew.GetPrimaryFlushLsn()
 			st.lastReplicaFlushLSN = renew.GetReplicaFlushLsn()
 			st.lastPrimaryWALAt = sampleAt
@@ -610,18 +616,7 @@ func (h *Handler) HandleLeaseRenew(ctx context.Context, serverID string, renew *
 			st.lastPrimaryLiveSyncNames = renew.GetLiveSyncStandbyNames()
 			st.lastPrimarySyncWaiters = renew.GetSyncWaiters()
 			st.lastPrimarySyncSampled = renew.GetSyncSampled()
-			if renew.FlushLagSeconds != nil {
-				v := renew.GetFlushLagSeconds()
-				st.lastPrimaryFlushLagSec = &v
-			} else {
-				st.lastPrimaryFlushLagSec = nil
-			}
-			if renew.FlushLagBytes != nil {
-				v := renew.GetFlushLagBytes()
-				st.lastPrimaryFlushLagBytes = &v
-			} else {
-				st.lastPrimaryFlushLagBytes = nil
-			}
+
 			// S1: confirm synchronous durability only from a fresh primary sample
 			// taken after the mode change showing pg_stat_replication.sync_state = 'sync',
 			// state = 'streaming', live synchronous_standby_names naming the slot,
@@ -1229,10 +1224,9 @@ func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Re
 	var notes []revision.Note
 	if wantSync {
 		notes = append(notes, revision.Note{
-			Reason: "database_failover_sync",
-			Ref:    p.ref,
-			Message: fmt.Sprintf("Synchronous failover loses zero committed writes if %s stops suddenly, but every write waits on %s and stalls if %s disconnects. Failing over does not re-arm automatically.",
-				primaryName, standbyName, standbyName),
+			Reason:  "database_failover_sync",
+			Ref:     p.ref,
+			Message: fmt.Sprintf("No committed writes are lost once %s confirms synchronous replication, but every write waits on it and stalls if it disconnects.", standbyName),
 		})
 		if rttNote := h.failoverSyncRTTNote(p.ref, primaryID, primaryName, standbyID, standbyName); rttNote != nil {
 			notes = append(notes, *rttNote)
@@ -2447,7 +2441,7 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 		out.Reason = fmt.Sprintf("Promoting %s and updating linked apps.", out.StandbyServerName)
 		return out
 	}
-	if countingDown {
+	if countingDown && !isFailoverRetry(pauseCode) {
 		out.State = "counting_down"
 		out.CountdownRemainingMs = countdownRemMs
 		if !countdownWallEnd.IsZero() {
@@ -2493,6 +2487,7 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 		}
 		out.ReasonCode = pauseCode
 		out.Reason = pauseMsg
+		out.CanCancel = isFailoverRetry(pauseCode) && countingDown && !vetoedForPromotion
 		out.BlockingChangeId = blockingChangeID
 		out.BlockingServerId = blockingServerID
 		out.BlockingServerName = blockingServerName

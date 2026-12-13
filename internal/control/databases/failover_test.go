@@ -1510,7 +1510,7 @@ func TestConfigureDatabaseFailoverSyncModeRTTAndLiveToggle(t *testing.T) {
 		}
 		var hasSyncNote, hasRTTNote bool
 		for _, n := range f.plans.Notes {
-			if n.Reason == "database_failover_sync" && strings.Contains(n.Message, "zero committed writes") {
+			if n.Reason == "database_failover_sync" && strings.Contains(n.Message, "confirms synchronous replication") {
 				hasSyncNote = true
 			}
 			if n.Reason == "database_failover_sync_rtt" && strings.Contains(n.Message, "18 ms") {

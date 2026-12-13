@@ -74,8 +74,10 @@ func render(w io.Writer, msg proto.Message, now time.Time, deliveryZh bool) {
 		incidentText(w, m, "", deliveryZh)
 	case *dockwellv1.ListDatabaseReplicasResponse:
 		generic(w, msg.ProtoReflect(), now)
-		if outcome := m.GetFailover().GetLastOutcome(); outcome.GetOutcome() == "promoted" && !outcome.GetSynchronous() {
-			fmt.Fprintln(w, failoverLossText(outcome.LossBoundSeconds, deliveryZh))
+		if failover := m.GetFailover(); failover.GetState() == "failed_over" {
+			if outcome := failover.GetLastOutcome(); outcome.GetOutcome() == "promoted" && !outcome.GetSynchronous() {
+				fmt.Fprintln(w, failoverLossText(outcome.LossBoundSeconds, deliveryZh))
+			}
 		}
 	case *dockwellv1.ListAlertsResponse:
 		alertsTable(w, m, now)

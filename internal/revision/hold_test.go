@@ -32,7 +32,7 @@ func TestAnInstallRestartingDockerHoldsItsServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := e.holdServers("chg_deploy", on("srv_1"), false, false)
-	if !errors.Is(err, ErrBusy) || !strings.Contains(err.Error(), "chg_install installs updates on web-1 now and restarts Docker there") {
+	if !errors.Is(err, ErrBusy) || BlockingChangeID(err) != "chg_install" || !strings.Contains(err.Error(), "chg_install installs updates on web-1 now and restarts Docker there") {
 		t.Errorf("a deploy while Docker restarts there: %v", err)
 	}
 	if err := e.holdServers("chg_elsewhere", on("srv_2"), false, false); err != nil {

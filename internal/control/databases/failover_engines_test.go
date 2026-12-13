@@ -38,8 +38,8 @@ func TestSQLFailoverLagUsesCommittedCoverage(t *testing.T) {
 			target := &armedFailoverTarget{replica: &spec.PostgresReplica{Engine: tc.engine, FailoverGeneration: 4}}
 			input := committedLagInput{maxLagSec: 5, lastAliveAt: now}
 			var points engineLagTelemetry
-			points.capture(now.Add(-9*time.Second), tc.engine, &agentv1.DatabaseLeaseRenew{Generation: 4, PrimaryGtids: &tc.before})
-			points.capture(now, tc.engine, &agentv1.DatabaseLeaseRenew{Generation: 4, PrimaryGtids: &tc.after})
+			points.capture(now.Add(-9*time.Second), tc.engine, &agentv1.DatabaseLeaseRenew{Generation: 4, PrimaryGtids: &tc.before}, true)
+			points.capture(now, tc.engine, &agentv1.DatabaseLeaseRenew{Generation: 4, PrimaryGtids: &tc.after}, true)
 			if _, _, code, _, ok := evaluateAsyncFailoverLag(target, input, points, &tc.before, "", ""); ok || code != "failover_lag_exceeded" {
 				t.Fatalf("over-lagged standby was accepted: %v, %q", ok, code)
 			}
@@ -49,6 +49,39 @@ func TestSQLFailoverLagUsesCommittedCoverage(t *testing.T) {
 			input.lastAliveAt = now.Add(16 * time.Second)
 			if _, _, code, _, ok := evaluateAsyncFailoverLag(target, input, points, &tc.received, "", ""); ok || code != "failover_lag_unknown" {
 				t.Fatalf("stale source sample was accepted: %v, %q", ok, code)
+			}
+		})
+	}
+}
+
+func TestTimedFailoverSamplesFollowTheReadingTime(t *testing.T) {
+	const gtid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee:1-7"
+	for _, tc := range []struct {
+		name   string
+		engine spec.ReplicaEngine
+		lsn    string
+		gtids  *string
+		stream string
+	}{
+		{"postgres", 0, "0/20", nil, ""},
+		{"mysql", spec.ReplicaEngine_REPLICA_ENGINE_MYSQL, "", new(gtid), ""},
+		{"valkey", spec.ReplicaEngine_REPLICA_ENGINE_VALKEY, "20", nil, "stream"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			point := &agentv1.DatabaseLeaseRenew{
+				Generation: 1, PrimaryFlushLsn: "0/20", PrimaryGtids: new(gtid),
+				CacheBacklogBytes: 1024, CachePrimaryOffset: new(int64(20)), CacheReplId: "stream",
+			}
+			var telemetry engineLagTelemetry
+			telemetry.capture(now.Add(12*time.Second), tc.engine, point, false)
+			telemetry.capture(now.Add(5*time.Second), tc.engine, point, true)
+			if got := telemetry.at; !got.Equal(now.Add(12 * time.Second)) {
+				t.Fatalf("newest timestamp = %v", got)
+			}
+			paired := telemetry.through(now.Add(6 * time.Second))
+			if got := paired.timedCoverage(tc.engine, tc.lsn, tc.gtids, tc.stream); !got.Equal(now.Add(5 * time.Second)) {
+				t.Fatalf("a late untimed renewal hid the timed position at 5 s: got %v", got)
 			}
 		})
 	}
@@ -77,7 +110,7 @@ func TestCacheFailoverRequiresCurrentStreamAndFreshACK(t *testing.T) {
 				telemetry.capture(now, engine, &agentv1.DatabaseLeaseRenew{
 					Generation: 7, CachePendingBytes: &tc.bytes, CacheBacklogBytes: tc.backlog,
 					CacheAckAgeSeconds: &tc.ack, CacheReplId: "stream", CachePrimaryOffset: new(int64(8 << 20)),
-				})
+				}, true)
 				_, _, code, _, ok := evaluateAsyncFailoverLag(target, committedLagInput{lastAliveAt: now}, telemetry, nil, tc.offset, tc.stream)
 				if code != tc.wantCode || ok != (tc.wantCode == "") {
 					t.Fatalf("got code %q and allowed %v, want %q", code, ok, tc.wantCode)

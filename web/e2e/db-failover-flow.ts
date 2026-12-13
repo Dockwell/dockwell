@@ -351,7 +351,7 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
       await sheet.getByRole("radio", { name: "Synchronous", exact: true }).click();
       await sheet
         .getByText(
-          "No committed writes are lost, but every write waits on the standby and stalls if the standby goes down.",
+          "No committed writes are lost once the standby confirms synchronous replication, but every write waits on it and stalls if it goes down.",
         )
         .waitFor();
     } else {
@@ -374,7 +374,7 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
     await armDone.click();
 
     const armedSummary = sync
-      ? "Fails over to standby example after 45 s · Sync, zero write loss · Lease valid"
+      ? "Fails over to standby example after 45 s · Sync · Lease valid"
       : cache
         ? "Fails over to standby example after 45 s · Max sampled lag 6 MiB · Lease valid"
         : "Fails over to standby example after 45 s · Async, max 40 s sampled lag · Lease valid";
@@ -465,10 +465,21 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
         fields: [
           bytes(16, "failover_standby_unhealthy"),
           bytes(17, `Could not read replication status on ${longStandby}. Check the standby before promoting it.`),
+          bytes(18, "srv_standby"),
+          bytes(19, longStandby),
           bytes(24, bytes(10, "held_back")),
         ],
         label: "held back",
-        detail: /Could not read replication status/,
+        detail: /could not confirm that replication is ready/,
+        action: `Open ${longStandby}`,
+      },
+      {
+        state: "paused",
+        fields: [bytes(16, "failover_retry_standby"), bytes(18, "srv_standby"), bytes(19, longStandby), number(26, 1)],
+        label: "waiting to retry",
+        detail: /to stop granting .* write access/,
+        banner: /is waiting to retry/,
+        action: `Open ${longStandby}`,
       },
       {
         state: "failed_over",

@@ -5,7 +5,6 @@ package apicli
 import (
 	"fmt"
 	"strconv"
-	"strings"
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 )
@@ -37,7 +36,9 @@ func failoverPlanNote(n *dockwellv1.PlanNote, zh bool) (string, bool) {
 		if len(names) > 0 {
 			follow = fmt.Sprintf(deliveryWord(zh, "Automatic failover is off until you rebuild %s as a replica.", "自动故障转移已关闭，请将 %s 重建为副本。"), names[0])
 		}
-		return failoverLossText(bound, zh) + " " + follow, true
+		return failoverLossText(bound, zh) + deliveryWord(zh, " ", "") + follow, true
+	case "database_failover_sync":
+		return deliveryWord(zh, "No committed writes are lost once the standby confirms synchronous replication, but every write waits on it and stalls if it goes down.", "备库确认同步复制后，已提交的写入不会丢失。每次写入都要等待备库，备库中断时写入会暂停。"), true
 	case "database_failover_async":
 		if len(names) >= 2 {
 			return fmt.Sprintf(deliveryWord(zh, "Automatic failover uses a %s s limit on sampled replication lag. Committed writes can also be lost between samples and until the old primary's %s s lease expires.", "自动故障转移的复制延迟采样上限为 %s 秒。采样间隔内和旧主库的 %s 秒租约到期前，已提交的写入也可能丢失。"), names[0], names[1]), true
@@ -59,10 +60,10 @@ func failoverIncidentDetail(alert *dockwellv1.Alert, zh bool) string {
 			return alert.GetDetail()
 		}
 		detail := failoverLossText(alert.LossBoundSeconds, zh)
-		if strings.Contains(alert.GetDetail(), "Open the change") {
-			return detail + deliveryWord(zh, " Open the change to check the remaining steps.", " 打开变更以检查剩余步骤。")
+		if alert.GetFailoverChangeUnfinished() {
+			return detail + deliveryWord(zh, " Automatic failover is off. Open the change to check the remaining steps.", "自动故障转移已关闭。请打开变更以检查剩余步骤。")
 		}
-		return detail + deliveryWord(zh, " Automatic failover is off until you rebuild a standby.", " 自动故障转移已关闭，请重建备用副本。")
+		return detail + deliveryWord(zh, " Automatic failover is off until you rebuild a standby.", "自动故障转移已关闭，请重建备用副本。")
 	default:
 		return alert.GetDetail()
 	}
