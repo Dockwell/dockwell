@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,6 +28,7 @@ import (
 	"github.com/dockwell/dockwell/internal/agent/tunnels"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders/cftest"
+	"github.com/dockwell/dockwell/internal/control/publish"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -141,6 +143,18 @@ func newPublishStandIn(t *testing.T, backend store.Backend, cmdline string) *pub
 		Provider: "cloudflare", Zones: []string{"example.com"}, ApiToken: dnsToken, Projects: []string{s.project},
 	})))
 	return &publishStand{dnsStand: s, cf: cf, proc: proc}
+}
+
+// withPublicAddresses gives named test servers public addresses as they join.
+func withPublicAddresses(srv *Server, addresses map[string]netip.Addr) {
+	read := srv.publisher.Server
+	srv.publisher.Server = func(ctx context.Context, server string) (publish.Facts, error) {
+		facts, err := read(ctx, server)
+		if addr, ok := addresses[facts.Name]; ok {
+			facts.Public = []netip.Addr{addr}
+		}
+		return facts, err
+	}
 }
 
 func (s *publishStand) published(name, domain string, takes ...*resourcev1.TakeOver) *dockwellv1.Edit {

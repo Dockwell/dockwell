@@ -81,8 +81,8 @@ func TestAMoveWhoseAnswerIsLostPutsTheRuleBack(t *testing.T) {
 	t.Parallel()
 	withHand := `{"ingress":[{"hostname":"panel.example.com","service":"http://127.0.0.1:7600"},` + wikiByHand + `,{"service":"http_status:404"}]}`
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		beforeRun(t, withAppsPort)
 		s := newPublishStandOn(t, backend)
-		withAppsPort(s)
 		s.cf.SetDocument(webOne, json.RawMessage(withHand))
 		s.loseNextPut()
 		s.failedApply(t, propose(t, s.person, "Publish wiki", s.takingOver("wiki")))

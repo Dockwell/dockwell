@@ -255,10 +255,16 @@ func TestPlanFleetDomainAutoPickTieAndProviderCutover(t *testing.T) {
 	hzSrv := httptest.NewServer(hz)
 	t.Cleanup(hzSrv.Close)
 
+	beforeRun(t, func(srv *Server) {
+		srv.publisher.Providers.Hetzner = func(token string) dnsproviders.API {
+			return &dnsproviders.Hetzner{Token: token, Base: hzSrv.URL + "/v1", Client: hzSrv.Client(), PollInterval: time.Millisecond}
+		}
+		withPublicAddresses(srv, map[string]netip.Addr{
+			"hz-1": netip.MustParseAddr("203.0.113.10"),
+			"hz-2": netip.MustParseAddr("198.51.100.20"),
+		})
+	})
 	s := newPublishStandOn(t, store.SQLite)
-	s.f.server.publisher.Providers.Hetzner = func(token string) dnsproviders.API {
-		return &dnsproviders.Hetzner{Token: token, Base: hzSrv.URL + "/v1", Client: hzSrv.Client(), PollInterval: time.Millisecond}
-	}
 	ing := &routesInMemory{routes: map[resource.Ref]*resourcev1.Route{}}
 	s.f.addServerNamed(t, "hz-2", func() []resource.Type { return []resource.Type{&route.Driver{Ingress: ing}} }, nil)
 	var second string
@@ -276,14 +282,6 @@ func TestPlanFleetDomainAutoPickTieAndProviderCutover(t *testing.T) {
 	}
 	if second == "" {
 		t.Fatal("hz-2 never joined")
-	}
-	addresses := map[string]netip.Addr{s.server: netip.MustParseAddr("203.0.113.10"), second: netip.MustParseAddr("198.51.100.20")}
-	pub := s.f.server.publisher
-	read := pub.Server
-	pub.Server = func(ctx context.Context, server string) (publish.Facts, error) {
-		f, err := read(ctx, server)
-		f.Public = []netip.Addr{addresses[server]}
-		return f, err
 	}
 	ch := changes.New(s.f.engine, nil, s.f.store, nil)
 	dom := domains.New(s.f.engine.Kinds(), s.f.store, nil, nil, nil)
@@ -488,17 +486,13 @@ func TestHetznerEditedCommentAppearsInPublicActivityList(t *testing.T) {
 	hzSrv := httptest.NewServer(hz)
 	t.Cleanup(hzSrv.Close)
 
+	beforeRun(t, func(srv *Server) {
+		srv.publisher.Providers.Hetzner = func(token string) dnsproviders.API {
+			return &dnsproviders.Hetzner{Token: token, Base: hzSrv.URL + "/v1", Client: hzSrv.Client(), PollInterval: time.Millisecond}
+		}
+		withPublicAddresses(srv, map[string]netip.Addr{"hz-1": netip.MustParseAddr("203.0.113.10")})
+	})
 	s := newPublishStandOn(t, store.SQLite)
-	s.f.server.publisher.Providers.Hetzner = func(token string) dnsproviders.API {
-		return &dnsproviders.Hetzner{Token: token, Base: hzSrv.URL + "/v1", Client: hzSrv.Client(), PollInterval: time.Millisecond}
-	}
-	pub := s.f.server.publisher
-	read := pub.Server
-	pub.Server = func(ctx context.Context, server string) (publish.Facts, error) {
-		f, err := read(ctx, server)
-		f.Public = []netip.Addr{netip.MustParseAddr("203.0.113.10")}
-		return f, err
-	}
 
 	apply(t, s.person, propose(t, s.person, "Connect Hetzner DNS", dnsEdit("hetzner", &resourcev1.DnsProvider{
 		Provider: "hetzner", ApiToken: hetznerDNSToken, Zones: []string{"example.com"}, EveryProject: true,
@@ -524,7 +518,7 @@ func TestHetznerEditedCommentAppearsInPublicActivityList(t *testing.T) {
 
 	// Operator edits the record comment directly at Hetzner, then drift runs.
 	hz.ReplaceRecordComment("example.com", "activity", "A", "203.0.113.10", "hand-edited-comment")
-	if err := pub.Sync(t.Context(), "hetzner"); err != nil {
+	if err := s.f.server.publisher.Sync(t.Context(), "hetzner"); err != nil {
 		t.Fatalf("Sync after comment edit: %v", err)
 	}
 
@@ -570,10 +564,16 @@ func TestProviderMoveRefusalAcrossAllEntryPoints(t *testing.T) {
 	hzSrv := httptest.NewServer(hz)
 	t.Cleanup(hzSrv.Close)
 
+	beforeRun(t, func(srv *Server) {
+		srv.publisher.Providers.Hetzner = func(token string) dnsproviders.API {
+			return &dnsproviders.Hetzner{Token: token, Base: hzSrv.URL + "/v1", Client: hzSrv.Client(), PollInterval: time.Millisecond}
+		}
+		withPublicAddresses(srv, map[string]netip.Addr{
+			"hz-1": netip.MustParseAddr("203.0.113.10"),
+			"hz-2": netip.MustParseAddr("198.51.100.20"),
+		})
+	})
 	s := newPublishStandOn(t, store.SQLite)
-	s.f.server.publisher.Providers.Hetzner = func(token string) dnsproviders.API {
-		return &dnsproviders.Hetzner{Token: token, Base: hzSrv.URL + "/v1", Client: hzSrv.Client(), PollInterval: time.Millisecond}
-	}
 	ing := &routesInMemory{routes: map[resource.Ref]*resourcev1.Route{}}
 	s.f.addServerNamed(t, "hz-2", func() []resource.Type { return []resource.Type{&route.Driver{Ingress: ing}} }, nil)
 	var second string
@@ -591,14 +591,6 @@ func TestProviderMoveRefusalAcrossAllEntryPoints(t *testing.T) {
 	}
 	if second == "" {
 		t.Fatal("hz-2 never joined")
-	}
-	addresses := map[string]netip.Addr{s.server: netip.MustParseAddr("203.0.113.10"), second: netip.MustParseAddr("198.51.100.20")}
-	pub := s.f.server.publisher
-	read := pub.Server
-	pub.Server = func(ctx context.Context, server string) (publish.Facts, error) {
-		f, err := read(ctx, server)
-		f.Public = []netip.Addr{addresses[server]}
-		return f, err
 	}
 	ch := changes.New(s.f.engine, nil, s.f.store, nil)
 	dom := domains.New(s.f.engine.Kinds(), s.f.store, nil, nil, nil)

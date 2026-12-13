@@ -36,6 +36,11 @@ import (
 func TestAFleetRouteKeepsARecordOfEachServer(t *testing.T) {
 	t.Parallel()
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		addresses := map[string]netip.Addr{
+			"hz-1": netip.MustParseAddr("198.51.100.7"),
+			"hz-2": netip.MustParseAddr("198.51.100.8"),
+		}
+		beforeRun(t, func(srv *Server) { withPublicAddresses(srv, addresses) })
 		s := newPublishStandOn(t, backend)
 		ing := &routesInMemory{routes: map[resource.Ref]*resourcev1.Route{}}
 		s.f.addServerNamed(t, "hz-2", func() []resource.Type { return []resource.Type{&route.Driver{Ingress: ing}} }, nil)
@@ -54,14 +59,6 @@ func TestAFleetRouteKeepsARecordOfEachServer(t *testing.T) {
 		}
 		if second == "" {
 			t.Fatal("hz-2 never joined")
-		}
-		addresses := map[string]netip.Addr{s.server: netip.MustParseAddr("198.51.100.7"), second: netip.MustParseAddr("198.51.100.8")}
-		pub := s.f.server.publisher
-		read := pub.Server
-		pub.Server = func(ctx context.Context, server string) (publish.Facts, error) {
-			f, err := read(ctx, server)
-			f.Public = []netip.Addr{addresses[server]}
-			return f, err
 		}
 		edit := &dockwellv1.Edit{
 			Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: s.env, Name: "www"},
@@ -130,13 +127,14 @@ func TestAFleetRouteKeepsARecordOfEachServer(t *testing.T) {
 		// The record keeper writes each as its server serves it: hz-1 first, as hz-2
 		// hasn't its certificate yet.
 		serves := map[string]bool{s.server: true}
+		pub := s.f.server.publisher
 		keeper := &fleetingress.Records{
 			DB: s.f.store, Decoder: s.f.server.fleetIngress.records.Decoder, Recorder: pub,
 			Healthy: func(_ context.Context, server, _ string, _ []string, _ fleetingress.Family) (bool, bool) {
 				return serves[server], true
 			},
 			Addresses: func() map[string][]netip.Addr {
-				return map[string][]netip.Addr{s.server: {addresses[s.server]}, second: {addresses[second]}}
+				return map[string][]netip.Addr{s.server: {addresses["hz-1"]}, second: {addresses["hz-2"]}}
 			},
 		}
 		look := func(n int) {
@@ -220,7 +218,7 @@ func TestAFleetRouteKeepsARecordOfEachServer(t *testing.T) {
 			t.Fatal(err)
 		}
 		keeper.Addresses = func() map[string][]netip.Addr {
-			return map[string][]netip.Addr{s.server: {addresses[s.server]}, second: {addresses[second], netip.MustParseAddr(v6.Content)}}
+			return map[string][]netip.Addr{s.server: {addresses["hz-1"]}, second: {addresses["hz-2"], netip.MustParseAddr(v6.Content)}}
 		}
 		// Provider entry holds the direct records and restores them before it
 		// removes its own record. This uses the same fake Cloudflare as the keeper.

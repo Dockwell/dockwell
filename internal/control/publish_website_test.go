@@ -130,10 +130,12 @@ func TestANewWebsitesNameIsCheckedInEveryZoneForAnAdmin(t *testing.T) {
 func TestANewWebsitePublishedThroughTheProxy(t *testing.T) {
 	t.Parallel()
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		beforeRun(t, func(srv *Server) {
+			srv.publisher.Server = func(context.Context, string) (publish.Facts, error) {
+				return publish.Facts{Name: "hz-1", Public: []netip.Addr{netip.MustParseAddr("203.0.113.10")}, WaysOut: []string{"203.0.113.10"}}, nil
+			}
+		})
 		s := newPublishStandOn(t, backend)
-		s.f.server.publisher.Server = func(context.Context, string) (publish.Facts, error) {
-			return publish.Facts{Name: "hz-1", Public: []netip.Addr{netip.MustParseAddr("203.0.113.10")}, WaysOut: []string{"203.0.113.10"}}, nil
-		}
 		made, err := websiteClient(s.b, s.b.origin).CreateWebsite(t.Context(), connect.NewRequest(&dockwellv1.CreateWebsiteRequest{
 			Domain: "docs.example.com", Website: onPort3000(), TrustedProxies: []string{"cloudflare"},
 			Publish: &resourcev1.RoutePublish{Way: resourcev1.RouteWay_ROUTE_WAY_PROXY, Provider: "cloudflare"},
