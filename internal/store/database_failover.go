@@ -251,3 +251,26 @@ func (t *Tx) RecentServerDown(ctx context.Context, serverID string, since time.T
 	}
 	return true, nil
 }
+
+// DatabaseFailoverEvidence reads the coordinator's boot-scoped evidence, if any.
+func (t *Tx) DatabaseFailoverEvidence(ctx context.Context, databaseID string) (string, error) {
+	var evidence string
+	err := t.queryRow(ctx, "SELECT evidence FROM database_failover_evidence WHERE database_id = ?", databaseID).Scan(&evidence)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return evidence, err
+}
+
+// SaveDatabaseFailoverEvidence replaces the evidence independently of outcomes
+// and cancellation. The caller must verify the armed generation in this write
+// transaction before publishing a grant.
+func (t *Tx) SaveDatabaseFailoverEvidence(ctx context.Context, databaseID, evidence string) error {
+	if evidence == "" {
+		_, err := t.exec(ctx, "DELETE FROM database_failover_evidence WHERE database_id = ?", databaseID)
+		return err
+	}
+	_, err := t.exec(ctx, `INSERT INTO database_failover_evidence (database_id, evidence) VALUES (?, ?)
+		ON CONFLICT (database_id) DO UPDATE SET evidence = excluded.evidence`, databaseID, evidence)
+	return err
+}

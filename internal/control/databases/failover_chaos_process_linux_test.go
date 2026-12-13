@@ -185,6 +185,7 @@ type chaosCoordinatorState struct {
 	Countdown, Promoting, Held, Sync, Streaming bool
 	Pause, Reason, Change                       string
 	GrantAgeMS, WitnessAgeMS, PeerGrantAgeMS    int64
+	StartupHoldMS                               int64
 	SyncConfirmedAgeMS                          int64
 	TimedCoverage                               bool
 	LagSeconds, LagBytes                        int64
@@ -394,6 +395,7 @@ func chaosServeControl(t *testing.T, c chaosProcessConfig, mux *http.ServeMux, c
 	keeper := secretstest.Keeper(db, kinds)
 	h := New(chaosPlanner{}, nil, nil, db, keeper, log)
 	h.FailoverWith(func() string { return chaosControl }, func() {})
+	h.failover.beforeRecordPromotion = func(ctx context.Context) { c.gate(ctx, chaosControl, "outcome") }
 	h.replicaConnected = func(role string) bool {
 		probeCtx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 		defer cancel()
@@ -452,6 +454,7 @@ func chaosServeControl(t *testing.T, c chaosProcessConfig, mux *http.ServeMux, c
 			Pause: s.pauseReasonCode, Reason: s.pauseReason, Change: s.activeChangeID,
 			GrantAgeMS: age(s.lastGrantAt), WitnessAgeMS: age(s.lastWitnessAt), PeerGrantAgeMS: s.lastWitness.GetLastGrantAgeMs(),
 			PrimaryHellos: primaryHellos.Load(), StandbyHellos: standbyHellos.Load(),
+			StartupHoldMS:      h.failover.startupHoldRemaining(now, chaosWaitSeconds).Milliseconds(),
 			SyncConfirmedAgeMS: age(s.lastSyncConfirmedAt),
 			TimedCoverage:      timedCoverage,
 			LagSeconds:         s.lastStreamingLagSec, LagBytes: s.lastStreamingLagBytes,
@@ -471,14 +474,11 @@ func chaosServeControl(t *testing.T, c chaosProcessConfig, mux *http.ServeMux, c
 		}
 		return res.Msg, nil
 	})
-	mux.HandleFunc("/resume", func(w http.ResponseWriter, _ *http.Request) {
-		go func() {
-			if err := engine.Resume(ctx); err != nil {
-				log.Error("resume failover fixture revisions", "error", err)
-			}
-		}()
-		w.WriteHeader(http.StatusOK)
-	})
+	resume := func() {
+		if err := engine.Resume(ctx); err != nil {
+			log.Error("resume failover fixture revisions", "error", err)
+		}
+	}
 	chaosHandle(mux, "/remove-empty", func() proto.Message { return &v1.Change{} }, func(ctx context.Context, _ proto.Message) (proto.Message, error) {
 		plan, err := engine.RemoveServer(ctx, revision.RemoveServer{Server: chaosEmpty, Summary: "Remove an empty server"}, chaosActor)
 		if err != nil {
@@ -498,6 +498,7 @@ func chaosServeControl(t *testing.T, c chaosProcessConfig, mux *http.ServeMux, c
 				cancel()
 				if err == nil && !connected[role] {
 					h.AdoptAgentHello(ctx, role, res.GetHello().GetDatabaseFailoverStates())
+					go resume()
 					if role == chaosPrimary {
 						primaryHellos.Add(1)
 					} else {
@@ -509,11 +510,7 @@ func chaosServeControl(t *testing.T, c chaosProcessConfig, mux *http.ServeMux, c
 			time.Sleep(time.Second)
 		}
 	}()
-	go func() {
-		if err := engine.Resume(ctx); err != nil {
-			log.Error("resume failover fixture revisions on startup", "error", err)
-		}
-	}()
+	go resume()
 }
 
 type chaosProcess struct {

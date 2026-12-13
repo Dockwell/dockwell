@@ -34,7 +34,12 @@ import (
 
 func setupFailoverFixture(t *testing.T, relayThroughControl bool) *replicaFixture {
 	t.Helper()
-	f := newReplicaFixture(t, store.SQLite)
+	return setupFailoverFixtureOnBackend(t, store.SQLite, relayThroughControl)
+}
+
+func setupFailoverFixtureOnBackend(t *testing.T, backend store.Backend, relayThroughControl bool) *replicaFixture {
+	t.Helper()
+	f := newReplicaFixture(t, backend)
 	// srv_other acts as the third server (control server C), distinct from
 	// srv_primary (P) and srv_standby (R).
 	f.FailoverWith(func() string { return "srv_other" }, func() {})

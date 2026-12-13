@@ -38,10 +38,11 @@ import (
 )
 
 const (
-	chaosPassword   = "fixture-failover-password"
-	chaosSecret     = "CHAOS_DATABASE_PASSWORD"
-	chaosLagSeconds = 5
-	chaosLagBytes   = 1 << 20
+	chaosPassword    = "fixture-failover-password"
+	chaosSecret      = "CHAOS_DATABASE_PASSWORD"
+	chaosLagSeconds  = 5
+	chaosWaitSeconds = 45
+	chaosLagBytes    = 1 << 20
 )
 
 type chaosEngine struct {
@@ -393,7 +394,7 @@ func newChaosStand(t *testing.T, engine chaosEngine, engineIndex int, synchronou
 		mode = spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC
 	}
 	s.maxLagSeconds = maxLagSeconds
-	svc.DatabaseFailover = &spec.DatabaseFailover{Enabled: true, Mode: mode, WaitSeconds: 45, MaxLagSeconds: maxLagSeconds, MaxLagBytes: chaosLagBytes}
+	svc.DatabaseFailover = &spec.DatabaseFailover{Enabled: true, Mode: mode, WaitSeconds: chaosWaitSeconds, MaxLagSeconds: maxLagSeconds, MaxLagBytes: chaosLagBytes}
 	p.AutomaticFailover, p.Synchronous, p.FailoverGeneration = true, synchronous, 1
 	p.FailoverLeaseKey = make([]byte, 32)
 	if _, err := rand.Read(p.FailoverLeaseKey); err != nil {
@@ -844,10 +845,15 @@ func (s *chaosStand) awaitGate(role, point string, within time.Duration) {
 		_, err := os.Stat(gate + ".hit")
 		return err == nil
 	})
-	if err := os.Remove(gate + ".arm"); err != nil {
+	s.event("gate", role+" "+point)
+}
+
+func (s *chaosStand) killAtGate(role, point string) {
+	s.t.Helper()
+	s.kill(role)
+	if err := os.Remove(filepath.Join(s.config.Dir, role+"-"+point+".arm")); err != nil {
 		s.t.Fatal(err)
 	}
-	s.event("gate", role+" "+point)
 }
 
 func (s *chaosStand) readLagBound() (store.DatabaseFailoverState, error) {
