@@ -20,7 +20,7 @@ const (
 )
 
 type failoverEvidenceKey struct {
-	Primary, Standby              string
+	Primary, Standby, Slot        string
 	ServiceChange, CopyChange     string
 	ServiceRevision, CopyRevision int
 	Generation                    uint64
@@ -30,11 +30,16 @@ type failoverEvidenceKey struct {
 
 func primaryEvidenceKey(rep *spec.PostgresReplica, policy *spec.DatabaseFailover, service, copyRow store.Resource) failoverEvidenceKey {
 	return failoverEvidenceKey{
-		Primary: rep.GetPrimaryServer(), Standby: rep.GetServer(), Generation: rep.GetFailoverGeneration(),
+		Primary: rep.GetPrimaryServer(), Standby: rep.GetServer(), Slot: rep.GetSlot(), Generation: rep.GetFailoverGeneration(),
 		ServiceChange: service.ChangeID, CopyChange: copyRow.ChangeID,
 		ServiceRevision: service.Revision, CopyRevision: copyRow.Revision,
 		Engine: rep.GetEngine(), Mode: policy.GetMode(),
 	}
+}
+
+func (k failoverEvidenceKey) sameReplicationAs(other failoverEvidenceKey) bool {
+	return k.Generation == other.Generation && k.Engine == other.Engine &&
+		k.Primary == other.Primary && k.Standby == other.Standby && k.Slot == other.Slot
 }
 
 func (t *armedFailoverTarget) evidenceKey() failoverEvidenceKey {

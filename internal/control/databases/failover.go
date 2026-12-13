@@ -641,10 +641,15 @@ func (h *Handler) acceptLeaseRenewal(ctx context.Context, tx *store.Tx, serverID
 		}
 		f.restorePrimaryEvidenceLocked(st, key, evidence)
 	}
-	if (st.evidenceKey.Generation != 0 && st.evidenceKey != key) ||
-		(st.recoveredEvidence != nil && *st.recoveredEvidence != key) {
-		st.engineLag = engineLagTelemetry{}
-		st.renewalTiming = failoverRenewalTiming{}
+	previousKey := st.evidenceKey
+	if st.recoveredEvidence != nil {
+		previousKey = *st.recoveredEvidence
+	}
+	if previousKey.Generation != 0 && previousKey != key {
+		if !key.sameReplicationAs(previousKey) {
+			st.engineLag = engineLagTelemetry{}
+			st.renewalTiming = failoverRenewalTiming{}
+		}
 		st.syncConfirmedSince = time.Time{}
 		st.lastSyncConfirmedAt = time.Time{}
 	}
