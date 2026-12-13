@@ -1278,6 +1278,10 @@ message TrafficPath {
   // Which DNS provider renews the fleet HTTPS certificate of a domain whose DNS
   // management was released, and where public DNS points (ADR 0138).
   TrafficCertificateRenewal certificate_renewal = 661;
+  // The domain is served from one server: its path shows its DNS, which can
+  // move between providers, and that server, without fleet entries (ADR 0138,
+  // section 8, part b).
+  bool one_server = 662;
 }
 
 // TrafficCertificateRenewal says which DNS provider renews a released fleet

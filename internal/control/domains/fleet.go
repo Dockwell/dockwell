@@ -792,6 +792,7 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 	if err != nil {
 		return nil, err
 	}
+	path.OneServer = !slices.ContainsFunc(b.routes, func(br boundRoute) bool { return br.spec.GetFleet() != nil })
 	return connect.NewResponse(&dockwellv1.GetTrafficPathResponse{Path: path}), nil
 }
 

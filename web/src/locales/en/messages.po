@@ -13969,8 +13969,8 @@ msgstr "The passkey prompt closed, so nothing was applied and the plan is still 
 msgid "The plan didn't work"
 msgstr "The plan didn't work"
 
-msgid "This domain already has DNS records at another DNS provider. Serve it from every server and open Traffic path to move its DNS provider following public delegation."
-msgstr "This domain already has DNS records at another DNS provider. Serve it from every server and open Traffic path to move its DNS provider following public delegation."
+msgid "This domain already has DNS records at another DNS provider. Open Traffic path to move its DNS provider following public delegation."
+msgstr "This domain already has DNS records at another DNS provider. Open Traffic path to move its DNS provider following public delegation."
 
 msgid "This private network plan is out of date"
 msgstr "This private network plan is out of date"
@@ -14146,9 +14146,6 @@ msgstr "{cleanupChanged} changed since you reviewed"
 
 msgid "{cleanupRemoved, plural, one {# artifact removed} other {# artifacts removed}}"
 msgstr "{cleanupRemoved, plural, one {# artifact removed} other {# artifacts removed}}"
-
-msgid "{domain} already has DNS records at {fromName}. Moving them directly to {toName} could leave the name with no answer. Serve {domain} from every server first to move its DNS provider following public delegation."
-msgstr "{domain} already has DNS records at {fromName}. Moving them directly to {toName} could leave the name with no answer. Serve {domain} from every server first to move its DNS provider following public delegation."
 
 msgid "{domain} already has DNS records at {fromName}. Open Traffic path to move it to {toName} following public DNS delegation instead of replacing its provider directly."
 msgstr "{domain} already has DNS records at {fromName}. Open Traffic path to move it to {toName} following public DNS delegation instead of replacing its provider directly."
@@ -16295,6 +16292,9 @@ msgstr "ClickHouse upgrades in place"
 msgid "Clients with their own settings need the new password."
 msgstr "Clients with their own settings need the new password."
 
+msgid "Cloudflare's proxy no longer covers the server there. Undo cancels the move, and the proxy stays in front."
+msgstr "Cloudflare's proxy no longer covers the server there. Undo cancels the move, and the proxy stays in front."
+
 msgid "Connect Cloudflare"
 msgstr "Connect Cloudflare"
 
@@ -16596,6 +16596,9 @@ msgstr "It uses the device <0>{path}</0>, which is the same as root."
 msgid "It was yours to manage after DNS management was released. Dockwell manages it again and may delete it later."
 msgstr "It was yours to manage after DNS management was released. Dockwell manages it again and may delete it later."
 
+msgid "Its DNS-only records there show visitors the servers' addresses, and the proxy's protection no longer sits in front of them."
+msgstr "Its DNS-only records there show visitors the servers' addresses, and the proxy's protection no longer sits in front of them."
+
 msgid "Its agent is refused from then on."
 msgstr "Its agent is refused from then on."
 
@@ -16846,6 +16849,9 @@ msgstr "SSH on {0} stays open only from {from}"
 
 msgid "Select {server} for future relay paths"
 msgstr "Select {server} for future relay paths"
+
+msgid "Shows visitors {detail} for {path} at {provider}"
+msgstr "Shows visitors {detail} for {path} at {provider}"
 
 msgid "Some of these servers send {domain} only to their own replicas"
 msgstr "Some of these servers send {domain} only to their own replicas"
@@ -17389,6 +17395,9 @@ msgstr "{detail} for {path} isn't put back at {provider}"
 
 msgid "{domain} is served from {on}, each sending requests to the healthy replicas wherever they run."
 msgstr "{domain} is served from {on}, each sending requests to the healthy replicas wherever they run."
+
+msgid "{domain} leaves Cloudflare's proxy at {toProvider}"
+msgstr "{domain} leaves Cloudflare's proxy at {toProvider}"
 
 msgid "{domain} moves to {where}, and its DNS record still points at the server it leaves"
 msgstr "{domain} moves to {where}, and its DNS record still points at the server it leaves"
@@ -18408,6 +18417,9 @@ msgstr "{base}, written by {by} as root"
 
 msgid "{detail} at {path}, made in {provider} by someone else, which Dockwell takes on or replaces, and may delete later"
 msgstr "{detail} at {path}, made in {provider} by someone else, which Dockwell takes on or replaces, and may delete later"
+
+msgid "{detail} for {path} at {provider}, a DNS-only record that shows visitors the server's address instead of Cloudflare's proxy. Undo cancels the move, and the proxy stays in front"
+msgstr "{detail} for {path} at {provider}, a DNS-only record that shows visitors the server's address instead of Cloudflare's proxy. Undo cancels the move, and the proxy stays in front"
 
 msgid "{detail} for {path} at {provider}, which Dockwell handed to you when DNS management was released and takes back now, so it may delete it later"
 msgstr "{detail} for {path} at {provider}, which Dockwell handed to you when DNS management was released and takes back now, so it may delete it later"

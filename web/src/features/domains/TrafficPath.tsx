@@ -325,8 +325,9 @@ export function TrafficPathSheet({ domain, onClose }: { domain: string; onClose:
       </Sheet>
     );
   }
+  // A Hetzner entry spreads a fleet domain's traffic; one server has none to spread.
   const entryAction =
-    path && may.allowed && options.data?.connected && !path.dnsMove ? (
+    path && !path.oneServer && may.allowed && options.data?.connected && !path.dnsMove ? (
       path.cloudEntry || path.pendingCloudEntry ? (
         <Button
           size="sm"

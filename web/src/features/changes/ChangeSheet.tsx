@@ -1659,7 +1659,6 @@ function PlanBody({
     ) : undefined;
   const dnsMoveMeta = failure ? ConnectError.from(failure).metadata : undefined;
   const dnsMoveDomain = dnsMoveMeta?.get("Dockwell-Domain") ?? "";
-  const dnsMoveFleet = dnsMoveMeta?.get("Dockwell-Fleet") === "true";
   const dnsMoveSubreason = dnsMoveMeta?.get("Dockwell-Move-Subreason") ?? "";
   const moveRefusal = useDnsMoveRefusal();
   const refusedMove = reason === "dns_move_refused" ? dnsMoveMeta?.get("Dockwell-Dns-Move") : undefined;
@@ -1725,12 +1724,10 @@ function PlanBody({
             : t`${domain} already has DNS records in another zone at ${fromName}. Moving them to a different zone could leave the name with no answer, so Dockwell doesn't move a domain between DNS zones yet.`;
         }
       }
-      if (dnsMoveFleet) {
-        return t`${domain} already has DNS records at ${fromName}. Open Traffic path to move it to ${toName} following public DNS delegation instead of replacing its provider directly.`;
-      }
-      return t`${domain} already has DNS records at ${fromName}. Moving them directly to ${toName} could leave the name with no answer. Serve ${domain} from every server first to move its DNS provider following public delegation.`;
+      // A domain served from one server moves the same way (ADR 0138, section 8, part b).
+      return t`${domain} already has DNS records at ${fromName}. Open Traffic path to move it to ${toName} following public DNS delegation instead of replacing its provider directly.`;
     }
-    return t`This domain already has DNS records at another DNS provider. Serve it from every server and open Traffic path to move its DNS provider following public delegation.`;
+    return t`This domain already has DNS records at another DNS provider. Open Traffic path to move its DNS provider following public delegation.`;
   })();
   const dnsMoveFix =
     reason === "dns_move_refused" && readDnsMoveProblem(refusedMove)?.domain ? (
@@ -1744,7 +1741,7 @@ function PlanBody({
         <Trans>Open Traffic path</Trans>
       </RouterButtonLink>
     ) : reason === "dns_provider_move_unsupported" ? (
-      dnsMoveFleet && dnsMoveDomain && dnsMoveSubreason !== "same_nameservers" ? (
+      dnsMoveDomain && dnsMoveSubreason !== "same_nameservers" ? (
         <RouterButtonLink
           to="/domains"
           search={{ traffic: dnsMoveDomain }}

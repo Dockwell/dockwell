@@ -587,6 +587,13 @@ describe("the plan sheet", () => {
         "It was yours to manage after DNS management was released. Dockwell manages it again and may delete it later.",
     },
     {
+      kind: HostAccessKind.DNS_UNPROXY,
+      access: { path: "app.example.com", detail: "A 203.0.113.10", type: "hetzner", address: "hetzner" },
+      title: "Shows visitors A 203.0.113.10 for app.example.com at Hetzner",
+      detail:
+        "Cloudflare's proxy no longer covers the server there. Undo cancels the move, and the proxy stays in front.",
+    },
+    {
       kind: HostAccessKind.DNS_KEPT_COPY,
       access: { path: "app.example.com", detail: "A 192.0.2.9", type: "cloudflare", address: "cloudflare" },
       title: "A 192.0.2.9 for app.example.com isn't put back at Cloudflare",
@@ -633,6 +640,31 @@ describe("the plan sheet", () => {
       expect(within(sheet).queryByText(/becomes Dockwell's/)).toBeNull();
       expect(within(sheet).queryByText(/made in Cloudflare/)).toBeNull();
     }
+  });
+
+  // ADR 0138, section 8, part b: leaving Cloudflare's proxy is its own review line, and asks a passkey.
+  it("says a move leaves Cloudflare's proxy as its own warning", async () => {
+    const planned = webPlanned();
+    const plan = planned.plan;
+    if (!plan) throw new Error("webPlanned has no plan");
+    plan.notes = [
+      create(PlanNoteSchema, {
+        reason: "dns_move_unproxy",
+        names: ["app.example.com", "Hetzner"],
+        message:
+          "app.example.com leaves Cloudflare's proxy at Hetzner. Its DNS-only records there show visitors the servers' addresses, and the proxy's protection no longer sits in front of them",
+      }),
+    ];
+    renderSheet(proposeWeb, {
+      changes: { proposeChange: () => ({ change: planned }), watchChange: feed<WatchChangeResponse>().stream },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+    expect(within(sheet).getByText("app.example.com leaves Cloudflare's proxy at Hetzner")).toBeVisible();
+    expect(
+      within(sheet).getByText(
+        "Its DNS-only records there show visitors the servers' addresses, and the proxy's protection no longer sits in front of them.",
+      ),
+    ).toBeVisible();
   });
 
   it("names the provider a moved certificate proof renews through", async () => {

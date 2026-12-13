@@ -8,6 +8,7 @@ import {
   type Domain,
   type DomainRoute,
   DomainService,
+  type RoutePublish,
   RouteWay,
   type ServiceInfo,
   type TrafficPath,
@@ -200,6 +201,12 @@ const appKey = (environment: string, name: string) => `${environment}/${name}`;
  * keeps its place, so nothing moves under the pointer, as the apps list does. What's in
  * the mocks that nothing here can read yet, traffic and DNS records, isn't drawn.
  */
+/** Dockwell publishes a route's A or AAAA records at a DNS provider, or moves them, so its DNS can move. */
+function movableDns(publish: RoutePublish | undefined): boolean {
+  if (publish?.move) return true;
+  return Boolean(publish?.provider && (publish.way === RouteWay.OWN_HTTPS || publish.way === RouteWay.PROXY));
+}
+
 export function DomainsPage({
   search = {},
   onSearch,
@@ -407,8 +414,10 @@ export function DomainsPage({
             },
           ]
         : []),
-      // With more than one server, a domain can be served from every one, and back (ADR 0120).
-      ...(fleet && row.domain.fleet
+      // With more than one server, a domain can be served from every one, and back (ADR 0120). One served
+      // from one server has a traffic path too while Dockwell publishes it at a DNS provider, so its DNS
+      // can move (ADR 0138, section 8, part b).
+      ...((fleet && row.domain.fleet) || movableDns(row.route.publish)
         ? [
             {
               id: "traffic",

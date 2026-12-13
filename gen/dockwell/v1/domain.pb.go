@@ -5399,8 +5399,12 @@ type TrafficPath struct {
 	// Which DNS provider renews the fleet HTTPS certificate of a domain whose DNS
 	// management was released, and where public DNS points (ADR 0138).
 	CertificateRenewal *TrafficCertificateRenewal `protobuf:"bytes,661,opt,name=certificate_renewal,json=certificateRenewal,proto3" json:"certificate_renewal,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// The domain is served from one server: its path shows its DNS, which can
+	// move between providers, and that server, without fleet entries (ADR 0138,
+	// section 8, part b).
+	OneServer     bool `protobuf:"varint,662,opt,name=one_server,json=oneServer,proto3" json:"one_server,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TrafficPath) Reset() {
@@ -5536,6 +5540,13 @@ func (x *TrafficPath) GetCertificateRenewal() *TrafficCertificateRenewal {
 		return x.CertificateRenewal
 	}
 	return nil
+}
+
+func (x *TrafficPath) GetOneServer() bool {
+	if x != nil {
+		return x.OneServer
+	}
+	return false
 }
 
 // TrafficCertificateRenewal says which DNS provider renews a released fleet
@@ -7989,7 +8000,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\venvironment\x18\x01 \x01(\tR\venvironment\x12\x18\n" +
 	"\aservice\x18\x02 \x01(\tR\aservice\"J\n" +
 	"\x18ListTrafficPathsResponse\x12.\n" +
-	"\x05paths\x18\x01 \x03(\v2\x18.dockwell.v1.TrafficPathR\x05paths\"\x9c\x06\n" +
+	"\x05paths\x18\x01 \x03(\v2\x18.dockwell.v1.TrafficPathR\x05paths\"\xbc\x06\n" +
 	"\vTrafficPath\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12/\n" +
 	"\x05entry\x18\x02 \x01(\v2\x19.dockwell.v1.TrafficEntryR\x05entry\x125\n" +
@@ -8006,7 +8017,9 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\bawaiting\x18\x8a\x05 \x03(\v2\x1b.dockwell.v1.TrafficAwaitedR\bawaiting\x12&\n" +
 	"\x0eenvironment_id\x18\x8b\x05 \x01(\tR\renvironmentId\x127\n" +
 	"\bdns_move\x18\x94\x05 \x01(\v2\x1b.dockwell.v1.TrafficDnsMoveR\adnsMove\x12X\n" +
-	"\x13certificate_renewal\x18\x95\x05 \x01(\v2&.dockwell.v1.TrafficCertificateRenewalR\x12certificateRenewal\"\xec\x03\n" +
+	"\x13certificate_renewal\x18\x95\x05 \x01(\v2&.dockwell.v1.TrafficCertificateRenewalR\x12certificateRenewal\x12\x1e\n" +
+	"\n" +
+	"one_server\x18\x96\x05 \x01(\bR\toneServer\"\xec\x03\n" +
 	"\x19TrafficCertificateRenewal\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12#\n" +
 	"\rprovider_kind\x18\x02 \x01(\tR\fproviderKind\x12-\n" +

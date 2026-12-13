@@ -185,6 +185,7 @@ Finish, Cancel, and other move plans that delete or release records use reviewed
 | `DNSSEC_OFF` | Turns off DNSSEC for the whole zone | Doesn't turn it back on |
 | `CERTIFICATE_PROOF` | Another provider renews the certificate | Goes back only while public DNS points at the old one |
 | `DNS_TAKE_BACK` | Dockwell takes back a record it released, as the domain publishes through the provider again | Manages it again, and may delete it later |
+| `DNS_UNPROXY` | A domain published through Cloudflare's proxy moves to a DNS-only record, which shows visitors the server's address (section 8, part b) | Cancels the move, and the proxy stays in front |
 
 Each undo claim is tested by applying and undoing. Taking a record on stays `CLOUDFLARE_TAKEOVER`, which names the provider the record is at. A placement reduction during cleanup is planned against both move scopes while the saved route keeps whichever provider that cleanup selected. A last-live-record refusal points back to Release DNS management. Domain removal is an explicit decision to stop serving the name and does not require delegation checks.
 
@@ -265,7 +266,7 @@ Decisions for later parts:
 2. **(c)** A zone batch whose domains belong to several projects needs an install admin, or someone with access to every project in it.
 3. **(d)** It is split as the table says: the single-domain handoff (d1) before (c) if it's sound on its own, and wildcards (d2) with or after (c).
 
-Numbers: `AlertRule.Condition` 660 to 662, and `HostAccessKind` 669 then 740 to 749 (free on main and open branches). Messages this record owns go on from where part (a) left them: `TrafficDnsMove` from 33, `DnsMoveDetailCode` from 40, `DnsProviderMoveAction` from 7 and `RoutePublish` from 14. Part (a) takes migration `0080`; each later part takes the next free number when it lands.
+Numbers: `AlertRule.Condition` 660 to 662, `HostAccessKind` 669 (part b's) then 740 to 749 (free on main and open branches), and `TrafficPath` 662. Messages this record owns go on from where part (a) left them: `TrafficDnsMove` from 33, `DnsMoveDetailCode` from 40, `DnsProviderMoveAction` from 7 and `RoutePublish` from 14. Part (a) takes migration `0080`; each later part takes the next free number when it lands.
 
 #### Part (a): move alerts
 
@@ -314,6 +315,15 @@ A fleet route going from two servers to one mid-move, with a third server in the
 - one passkey approves them;
 - each provider gets one removal, and the second step finds nothing left to remove.
 
+#### Part (b): single-server routes
+
+A domain served from one server and published with direct `A` or `AAAA` records, DNS-only or through Cloudflare's proxy, moves through the same phases, checks and reviewed actions as a fleet domain. Its route at `/` carries the move. The move check, Traffic path and the alerts read it as they read a fleet route. A direct provider change of such a domain is refused with a pointer to Traffic path, as for a fleet domain; it no longer asks to serve it from every server first.
+
+- **Traffic path** opens for a single-server domain while Dockwell publishes it at a DNS provider, from its row's menu. It says the domain is served from one server (`one_server`), so it offers no Hetzner entry.
+- **Leaving Cloudflare's proxy.** A proxied record moving to DNS-only shows visitors the servers' addresses and drops the proxy (decision 1). The Start plan says so in a review line of its own. Each DNS-only record the move writes asks for a passkey of its own kind, `DNS_UNPROXY`, whose undo cancels the move. A proxied domain that serves plain HTTP at its server isn't moved to DNS-only records, as visitors would reach it without HTTPS; the refusal says to turn on HTTPS first, or move to another Cloudflare proxy.
+- **Finish after a proxied source** waits the proxied record's 300 s TTL past the quiet period, fleet or not. A resolver that asked the source just before its delegation expired keeps the proxy's addresses that long, and they stop answering for the domain once Finish deletes its record there.
+- **Release DNS management** ends a single-server move too, leaving its records at both providers. Its certificate renews on its server, so no DNS provider is pinned. A domain that proves its certificate by DNS keeps its provider instead: releasing would leave nothing to renew it, and the refusal says so.
+
 ### Numbers
 
 - ADR `0138`.
@@ -335,6 +345,7 @@ A fleet route going from two servers to one mid-move, with a third server in the
   - `TrafficPath.certificate_renewal = 661` (`TrafficCertificateRenewal`), `DnsProviderMoveAction.DNS_PROVIDER_MOVE_ACTION_MOVE_CERTIFICATE_PROOF = 6`, `ProviderAction.PROVIDER_ACTION_MOVE_CERTIFICATE_PROOF = 16`, `ProviderStep.delegation_confirmed_at = 10`
 - Store: `dns_provider_moves.confirmed_state` (the side of the last conclusive delegation reading) and `dns_released_records`, both in migration `0078`.
 - Slice 2, part (a): `AlertRule.Condition` `CONDITION_DNS_MOVE_STALLED = 660`, `CONDITION_DNS_MOVE_COVERAGE = 661`, `CONDITION_DNS_MOVE_PARTIAL = 662`; `TrafficDnsMove.gaps = 32` (`TrafficDnsMoveGap`, with `full = 10` and `SIDE_OTHER = 3`); `dns_provider_moves.waiting_on`, `waiting_since`, `gaps`, `destination_seen` and `cant_tell_since` in migration `0080`.
+- Slice 2, part (b): `HostAccessKind.HOST_ACCESS_KIND_DNS_UNPROXY = 669` (stored `AccessKind` 42), `TrafficPath.one_server = 662`.
 - `dnsproviders.DelegationReader.ZoneDNSKEY`, and `/dnskey` on the `DOCKWELL_TEST_DELEGATION` stand-in.
   - New messages and enums: `RouteDnsMove`, `DnsProviderMoveAction`, `PlanDnsProviderMoveRequest`, `PlanDnsProviderMoveResponse`, `DnsMovePhase`, `DnsMoveDetailCode`, `TrafficDnsMove`, `TrafficCertificateRenewal`.
 

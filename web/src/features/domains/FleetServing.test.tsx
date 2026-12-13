@@ -1160,16 +1160,16 @@ describe("Domains fleet serving view (E4)", () => {
       actionLabel: "Serve from every server",
       menuLabel: /Actions for live\.example\.com/,
       wantBody:
-        "live.example.com already has DNS records at Cloudflare. Moving them directly to Hetzner could leave the name with no answer. Serve live.example.com from every server first to move its DNS provider following public delegation.",
-      wantLink: "Read why",
+        "live.example.com already has DNS records at Cloudflare. Open Traffic path to move it to Hetzner following public DNS delegation instead of replacing its provider directly.",
+      wantLink: "Open Traffic path",
     },
     {
       locale: "zh-CN" as const,
       actionLabel: "从所有服务器提供",
       menuLabel: /live\.example\.com 的操作/,
       wantBody:
-        "live.example.com 在 Cloudflare 已有 DNS 记录。直接迁至 Hetzner 可能导致域名无应答。请先从每台服务器提供 live.example.com，再按公开委派迁移其 DNS 提供商。",
-      wantLink: "了解原因",
+        "live.example.com 在 Cloudflare 已有 DNS 记录。请打开流量路径按公开 DNS 委派迁移至 Hetzner，不要直接替换提供商。",
+      wantLink: "打开流量路径",
     },
   ])(
     "localizes the #1156 refusal from structured metadata in $locale (E5)",
@@ -1212,11 +1212,9 @@ describe("Domains fleet serving view (E4)", () => {
         await user.click(within(row).getByRole("button", { name: menuLabel }));
         await user.click(await screen.findByRole("menuitem", { name: actionLabel }));
 
+        // A domain served from one server moves its DNS provider from Traffic path too (ADR 0138, part b).
         const link = await screen.findByRole("link", { name: wantLink });
-        expect(link).toHaveAttribute(
-          "href",
-          "https://github.com/Dockwell/dockwell/blob/main/docs/fleet.md#moving-a-live-domain-between-dns-providers",
-        );
+        expect(link).toHaveAttribute("href", "/domains?traffic=live.example.com");
         expect(screen.getByText(wantBody)).toBeVisible();
         expect(screen.queryByText(/RAW_ENGLISH_SERVER_MESSAGE_SHOULD_NOT_SHOW/)).toBeNull();
       } finally {
@@ -1224,6 +1222,35 @@ describe("Domains fleet serving view (E4)", () => {
       }
     },
   );
+
+  // ADR 0138, section 8, part b: a domain served from one server has a traffic path while
+  // Dockwell publishes it at a DNS provider, so its DNS can move; one published by hand has none.
+  it.each([
+    {
+      name: "published at a DNS provider",
+      publish: { provider: "cloudflare", way: RouteWay.OWN_HTTPS },
+      offered: true,
+    },
+    { name: "published by hand", publish: { way: RouteWay.FRONT }, offered: false },
+  ])("offers Traffic path for a single-server domain $name", async ({ publish, offered }) => {
+    const user = userEvent.setup();
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+    const one = create(DomainSchema, {
+      name: "one.example.com",
+      environmentId: ENV,
+      fleet: false,
+      routes: [{ id: "rte_one", name: "one", service: "web", port: 8080, publish }],
+      servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+    renderDomains([hz1, hz2], [one], {}, { domains: { listDnsProviders: () => ({ providers: [] }) } });
+    const row = await screen.findByRole("row", { name: /one\.example\.com/ });
+    await user.click(within(row).getByRole("button", { name: /Actions for one\.example\.com/ }));
+    const item = await screen.findByRole("menuitem", { name: "Serve from every server" });
+    expect(item).toBeVisible();
+    if (offered) expect(screen.getByRole("menuitem", { name: "Traffic path" })).toBeVisible();
+    else expect(screen.queryByRole("menuitem", { name: "Traffic path" })).toBeNull();
+  });
 
   // F3: Same-connection cross-zone refusal never renders the self-contradictory
   // "at Hetzner. Moving them to Hetzner" message.

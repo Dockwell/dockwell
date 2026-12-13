@@ -165,6 +165,28 @@ describe("a fleet domain's traffic path", () => {
     expect(await screen.findByRole("button", { name: "Review entry removal" })).toBeInTheDocument();
   });
 
+  // ADR 0138, section 8, part b: a domain served from one server has no fleet entry to choose.
+  it.each([
+    { oneServer: false, offered: true },
+    { oneServer: true, offered: false },
+  ])("offers a Hetzner entry only to a fleet domain (one server: $oneServer)", async ({ oneServer, offered }) => {
+    const path = { ...kept, oneServer };
+    const listHetznerOptions = vi.fn(() => ({ connected: true }));
+    renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
+      auth: { getAuthState: () => authState({ user: { ...mira, role: Role.ADMIN } }) },
+      domains: { getTrafficPath: () => ({ path }) },
+      servers: { listHetznerOptions },
+    });
+    await screen.findByRole("listitem", { name: "DNS" });
+    if (offered) expect(await screen.findByRole("button", { name: "Choose Hetzner entry" })).toBeVisible();
+    else {
+      // Once Hetzner Cloud reads as connected, the button would show at once.
+      await waitFor(() => expect(listHetznerOptions).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(screen.queryByRole("button", { name: "Choose Hetzner entry" })).toBeNull();
+    }
+  });
+
   it("shows the direct IPv6 addresses alongside the Hetzner floating IPv4 address", async () => {
     const path = {
       ...kept,
