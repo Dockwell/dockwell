@@ -4,6 +4,7 @@ package control
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,6 +100,17 @@ func TestASingleServerDomainMovesItsDNSProvider(t *testing.T) {
 					t.Fatalf("after the switch = %+v", row)
 				}
 				ms.probedThrough(t, domain, 2*time.Minute)
+				if way == resourcev1.RouteWay_ROUTE_WAY_PROXY {
+					// A resolver may still hold the proxy's addresses for the
+					// proxied record's TTL past the quiet period.
+					_, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+						Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH,
+					}))
+					if err == nil || !strings.Contains(err.Error(), "waiting until") {
+						t.Fatalf("Finish within a proxied record's TTL of the quiet period: %v", err)
+					}
+					ms.probedThrough(t, domain, 5*time.Minute)
+				}
 				ms.moveAction(t, domain, dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH, "")
 				if recs := ms.cf.Records("example.com"); slices.ContainsFunc(recs, func(r cftest.Record) bool { return r.Name == domain }) {
 					t.Fatalf("Cloudflare still holds %s after Finish: %+v", domain, recs)
@@ -112,4 +124,81 @@ func TestASingleServerDomainMovesItsDNSProvider(t *testing.T) {
 			})
 		}
 	})
+}
+
+// Part b: a single-server move cancels while delegation stays on the source,
+// removing the destination's record alone; and removing the domain mid-move
+// ends the move and takes its records off both providers.
+func TestASingleServerMoveCancelsAndGoesWithTheDomain(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		t.Parallel()
+		ms := newDNSMoveStandOn(t, backend)
+		first := ms.addrs[ms.server].String()
+		start := func(name, domain string) {
+			t.Helper()
+			ms.publishOnOne(t, name, domain, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+			ms.answersAt(cftest.DefaultNameservers, domain, first)
+			ms.del.SetZoneTTL("example.com", 60)
+			ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+				State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+			})
+			ms.moveAction(t, domain, dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, "hetzner")
+			if row := ms.evaluate(t, domain); row.Phase != store.DNSMoveDualPublished {
+				t.Fatalf("after Start = %+v", row)
+			}
+		}
+		cfHolds := func(domain string) bool {
+			return slices.ContainsFunc(ms.cf.Records("example.com"), func(r cftest.Record) bool { return r.Name == domain && r.Content == first })
+		}
+
+		const cancelled = "cancel-one.example.com"
+		start("cancel-one", cancelled)
+		ms.moveAction(t, cancelled, dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_CANCEL, "")
+		if got := ms.hzARecords(cancelled); len(got) != 0 || !cfHolds(cancelled) {
+			t.Fatalf("after Cancel, Hetzner holds %+v and Cloudflare %v", got, cfHolds(cancelled))
+		}
+		if row := ms.moveRow(t, cancelled); row.Phase != store.DNSMoveCancelled {
+			t.Fatalf("after Cancel = %+v", row)
+		}
+
+		const removed = "remove-one.example.com"
+		start("remove-one", removed)
+		gone := ms.applyChange(t, propose(t, ms.person, "Remove "+removed, &dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: "remove-one"}, Delete: true,
+		}))
+		if gone.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("remove mid-move: %s (%s)", gone.GetState(), gone.GetError())
+		}
+		if got := ms.hzARecords(removed); len(got) != 0 || cfHolds(removed) {
+			t.Fatalf("after removal, Hetzner holds %+v and Cloudflare %v", got, cfHolds(removed))
+		}
+		if row := ms.moveRow(t, removed); store.IsActiveDNSMovePhase(row.Phase) {
+			t.Fatalf("the removed domain's move is still active: %+v", row)
+		}
+	})
+}
+
+// Part b: a proxied domain that serves plain HTTP isn't moved to DNS-only
+// records, which would send visitors to its server without HTTPS; it may move
+// to another Cloudflare connection's proxy.
+func TestAPlainProxiedDomainKeepsHTTPSThroughAMove(t *testing.T) {
+	ms := newDNSMoveStand(t)
+	const domain, name = "plain-proxied.example.com", "plain-proxied"
+	edit := &dockwellv1.Edit{
+		Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: name},
+		Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+			Domain: domain, Service: "web", Port: 8080, Tls: "off",
+			Publish: &resourcev1.RoutePublish{Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_PROXY},
+		}}},
+		Servers: []string{ms.server},
+	}
+	if got := ms.applyChange(t, propose(t, ms.person, "Publish "+domain, edit)); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("publish: %s (%s)", got.GetState(), got.GetError())
+	}
+	_, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+		Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner",
+	}))
+	if err == nil || !strings.Contains(err.Error(), "serves plain HTTP at its server") || !strings.Contains(err.Error(), "Turn on HTTPS for "+domain) {
+		t.Fatalf("a plain proxied domain moving to DNS-only: %v", err)
+	}
 }

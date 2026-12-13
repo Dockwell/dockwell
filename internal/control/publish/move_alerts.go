@@ -284,7 +284,7 @@ func (p *Publisher) moveGaps(ctx context.Context, domain string, ev *moveEval, m
 		return since != nil && now.Sub(*since) >= quiet
 	}
 	askSource := state != delegationStateOther &&
-		(state != delegationStateDestination || !quietOver(finishClock(row), quietPeriodDuration(row.QuietSeconds)))
+		(state != delegationStateDestination || !quietOver(finishClock(row), finishQuiet(row)))
 	// Only a destination public DNS named may have had visitors, not one a
 	// stretch without readings might have (A11).
 	askDestination := state == delegationStateDestination ||

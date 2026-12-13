@@ -534,7 +534,23 @@ func cancelStatus(now time.Time, delegationState string, detailCode dockwellv1.D
 	return true, nil, dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED
 }
 
-func finishStatus(now time.Time, phase string, delegatedAt *time.Time, quietSeconds int64, fromUnreadable bool) (canFinish bool, finishReadyAt *time.Time) {
+// proxiedRecordTTL is the TTL of a proxied Cloudflare record, Cloudflare's
+// automatic one. A resolver that asked the source just before its delegation
+// expired keeps the proxy's addresses that long, and they stop answering for
+// the domain once Finish deletes its record there (ADR 0138, section 8, part b).
+const proxiedRecordTTL = 300 * time.Second
+
+// finishQuiet is how long Finish waits after the clock finishClock gives: the
+// quiet period, and a proxied source's record TTL on top.
+func finishQuiet(row store.DNSProviderMove) time.Duration {
+	quiet := quietPeriodDuration(row.QuietSeconds)
+	if resourcev1.RouteWay(row.FromWay) == resourcev1.RouteWay_ROUTE_WAY_PROXY {
+		quiet += proxiedRecordTTL
+	}
+	return quiet
+}
+
+func finishStatus(now time.Time, phase string, delegatedAt *time.Time, quiet time.Duration, fromUnreadable bool) (canFinish bool, finishReadyAt *time.Time) {
 	if phase != store.DNSMoveVerified && phase != store.DNSMoveFinishing {
 		return false, nil
 	}
@@ -543,7 +559,6 @@ func finishStatus(now time.Time, phase string, delegatedAt *time.Time, quietSeco
 		// cached resolvers keep working immediately once verified (D1).
 		return true, nil
 	}
-	quiet := quietPeriodDuration(quietSeconds)
 	if delegatedAt == nil {
 		until := now.Add(quiet)
 		return false, &until
@@ -574,7 +589,7 @@ func (p *Publisher) moveViewFromRow(now time.Time, row store.DNSProviderMove) *M
 		row.SourceReturnedAt,
 		row.CancelQuietSeconds,
 	)
-	canFinish, finishReadyAt := finishStatus(now, row.Phase, finishClock(row), row.QuietSeconds, row.FromUnreadable)
+	canFinish, finishReadyAt := finishStatus(now, row.Phase, finishClock(row), finishQuiet(row), row.FromUnreadable)
 	if row.DelegationState != delegationStateDestination {
 		canFinish, finishReadyAt = false, nil
 	}
@@ -1401,7 +1416,7 @@ func (p *Publisher) verifyMoveReady(
 		// continue getting answers while finishing immediately once verified (D1).
 		return nil
 	}
-	quiet := quietPeriodDuration(row.QuietSeconds)
+	quiet := finishQuiet(row)
 	now := p.now()
 	until := now.Add(quiet)
 	if anchor := finishClock(row); anchor != nil {
