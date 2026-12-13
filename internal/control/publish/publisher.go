@@ -893,9 +893,6 @@ func (p *Publisher) checkScopeRule(ctx context.Context, routes []revision.Publis
 
 		// Case 1: Active or starting staged move (RoutePublish.move set, ADR 0138).
 		if mv := pub.GetMove(); mv != nil {
-			if r.After.GetFleet() == nil {
-				return errors.New("moving a live domain between DNS providers is only supported for fleet domains served from every server")
-			}
 			if err := resolveProject(); err != nil {
 				return err
 			}
@@ -1107,16 +1104,11 @@ func providerMoveRefusal(domain, fromProvider, fromKind, toProvider, toKind stri
 			}
 		}
 	}
+	// A domain served from one server moves the same way (ADR 0138, section 8, part b).
 	msg := fmt.Sprintf(
-		"%s already has DNS records at %s. Moving them to %s directly could leave the name with no answer, so Dockwell doesn't move single-server domains between DNS providers yet. Serve %s from every server first to move its DNS provider following public delegation",
-		domain, fromName, toName, domain,
+		"%s already has DNS records at %s. Open Traffic path to move it to %s following public DNS delegation instead of replacing its provider directly",
+		domain, fromName, toName,
 	)
-	if isFleet {
-		msg = fmt.Sprintf(
-			"%s already has DNS records at %s. Open Traffic path to move it to %s following public DNS delegation instead of replacing its provider directly",
-			domain, fromName, toName,
-		)
-	}
 	return &revision.LiveProviderMoveError{
 		Domain:       domain,
 		FromProvider: fromProvider,

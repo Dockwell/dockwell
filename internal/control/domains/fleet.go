@@ -750,7 +750,9 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("only an install admin can force a DNS move check"))
 	}
 	domain := strings.ToLower(strings.TrimSpace(req.Msg.GetDomain()))
-	if !slices.ContainsFunc(b.routes, func(br boundRoute) bool { return br.spec.GetFleet() != nil }) {
+	// A domain served from one server has a traffic path while Dockwell
+	// publishes it at a DNS provider, so its DNS can move (ADR 0138, section 8, part b).
+	if !slices.ContainsFunc(b.routes, func(br boundRoute) bool { return br.spec.GetFleet() != nil || movable(br.spec.GetPublish()) }) {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s is served from one server, so it has no traffic path across servers", domain))
 	}
 	if h.Fleet == nil || h.Fleet.Servers == nil {
@@ -1299,4 +1301,14 @@ func publicOf(s *dockwellv1.Server) []netip.Addr {
 		}
 	}
 	return out
+}
+
+// movable says a route's publishing writes A or AAAA records at a DNS
+// provider, or moves them, so its DNS provider can move.
+func movable(pub *resourcev1.RoutePublish) bool {
+	if pub.GetMove() != nil {
+		return true
+	}
+	way := pub.GetWay()
+	return pub.GetProvider() != "" && (way == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS || way == resourcev1.RouteWay_ROUTE_WAY_PROXY)
 }

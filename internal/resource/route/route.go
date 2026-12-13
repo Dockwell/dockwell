@@ -757,11 +757,14 @@ func checkPublish(r *resourcev1.Route) error {
 		}
 	}
 	if m := p.GetMove(); m != nil {
-		if r.GetFleet() == nil {
-			return errors.New("moving a live domain between DNS providers is only supported for fleet domains served from every server")
-		}
+		// A domain served from one server moves too (ADR 0138, section 8, part b).
 		if p.GetWay() != resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS && p.GetWay() != resourcev1.RouteWay_ROUTE_WAY_PROXY {
-			return errors.New("a DNS provider move only applies to a fleet domain published with direct A or AAAA records")
+			return errors.New("a DNS provider move only applies to a domain published with direct A or AAAA records")
+		}
+		// Visitors who follow a proxied domain to DNS-only records reach its
+		// server directly, so it has to answer HTTPS itself.
+		if p.GetWay() == resourcev1.RouteWay_ROUTE_WAY_PROXY && m.GetWay() == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS && r.GetTls() == ingress.TLSOff {
+			return fmt.Errorf("%s serves plain HTTP at its server, so visitors who reach it there directly after a move to DNS-only records would get no HTTPS. Turn on HTTPS for %s first, or move it to Cloudflare's proxy", r.GetDomain(), r.GetDomain())
 		}
 		if m.GetProvider() == "" {
 			return errors.New("a DNS provider move needs the destination DNS provider, by name")
@@ -779,19 +782,19 @@ func checkPublish(r *resourcev1.Route) error {
 		}
 	}
 	if p.GetReleasePrevious() || p.GetFinishDnsMove() {
-		if r.GetFleet() == nil || p.GetMove() != nil {
-			return errors.New("releasing old DNS records without deleting them only applies when finishing a fleet domain's DNS provider move")
+		if p.GetMove() != nil {
+			return errors.New("releasing old DNS records without deleting them only applies when finishing a domain's DNS provider move")
 		}
 	}
 	if p.GetDisableMoveDnssec() && p.GetMove() == nil {
 		return errors.New("turning off DNSSEC for a move requires an active DNS provider move")
 	}
-	if p.GetCancelDnsMove() && (r.GetFleet() == nil || p.GetMove() != nil) {
-		return errors.New("retrying DNS cancellation requires a fleet domain whose destination cleanup is pending")
+	if p.GetCancelDnsMove() && p.GetMove() != nil {
+		return errors.New("retrying DNS cancellation requires a domain whose destination cleanup is pending")
 	}
 	if p.GetReleaseMove() {
-		if r.GetFleet() == nil || p.GetMove() != nil {
-			return errors.New("releasing destination DNS records without deleting them only applies when cancelling a fleet domain's DNS provider move")
+		if p.GetMove() != nil {
+			return errors.New("releasing destination DNS records without deleting them only applies when cancelling a domain's DNS provider move")
 		}
 	}
 	return nil

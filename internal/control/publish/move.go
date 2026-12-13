@@ -2048,11 +2048,23 @@ func (p *Publisher) loadMoveContext(ctx context.Context, domain string) (moveCon
 			if err != nil {
 				return err
 			}
+			// A domain's move is its published route's: the fleet route, or the
+			// route at / of a domain served from one server (part b). A route
+			// with a move wins, then one that's published.
+			rank := func(spec *resourcev1.Route) int {
+				switch {
+				case spec.GetPublish().GetMove() != nil:
+					return 2
+				case spec.GetPublish() != nil:
+					return 1
+				}
+				return 0
+			}
 			for id, spec := range routes {
-				if spec == nil || !strings.EqualFold(spec.GetDomain(), domain) || spec.GetFleet() == nil {
+				if spec == nil || !strings.EqualFold(spec.GetDomain(), domain) {
 					continue
 				}
-				if spec.GetPublish().GetMove() != nil || mc.route == nil {
+				if mc.route == nil || rank(spec) > rank(mc.route) || rank(spec) == rank(mc.route) && id < mc.routeID {
 					mc.routeID, mc.route = id, spec
 				}
 			}
@@ -2215,7 +2227,7 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 		switch {
 		case r.After.GetPublish().GetReleaseDnsMove():
 			p.wakeMoves(false)
-		case r.After == nil && r.Before.GetFleet() != nil:
+		case r.After == nil:
 			p.removedMoveRoute(ctx, changeID, r)
 		case afterMove != nil:
 			_ = p.upsertMoveStart(ctx, changeID, r, nil)
