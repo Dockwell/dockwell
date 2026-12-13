@@ -128,9 +128,9 @@ func (p *Publisher) moveGaps(ctx context.Context, domain string, ev *moveEval, m
 	quietOver := func(since *time.Time, seconds int64) bool {
 		return since != nil && now.Sub(*since) >= quietPeriodDuration(seconds)
 	}
-	askSource := !(state == delegationStateDestination && quietOver(finishClock(row), row.QuietSeconds))
+	askSource := state != delegationStateDestination || !quietOver(finishClock(row), row.QuietSeconds)
 	askDestination := state == delegationStateDestination ||
-		(row.EverDelegated && !(state == delegationStateSource && quietOver(row.SourceReturnedAt, row.CancelQuietSeconds)))
+		(row.EverDelegated && (state != delegationStateSource || !quietOver(row.SourceReturnedAt, row.CancelQuietSeconds)))
 	if !askSource && !askDestination {
 		return nil
 	}

@@ -220,6 +220,11 @@ func TestDNSMoveGapAtTheDestination(t *testing.T) {
 		if row = ms.observeMove(t, domain, "destination"); row.Phase != store.DNSMoveVerified || len(row.Gaps) != 0 {
 			t.Fatalf("once it answers = phase %s, gaps %+v", row.Phase, row.Gaps)
 		}
+		// Past the quiet period it waits on Finish alone.
+		ms.probedThrough(t, domain, 2*time.Minute)
+		if row = ms.evaluate(t, domain); row.WaitingOn != publish.WaitingFinish || len(row.Gaps) != 0 {
+			t.Fatalf("past the quiet period = waiting %q, gaps %+v", row.WaitingOn, row.Gaps)
+		}
 	})
 }
 
