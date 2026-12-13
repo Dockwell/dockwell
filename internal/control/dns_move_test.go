@@ -120,7 +120,7 @@ func newDNSMoveStand(t *testing.T) *dnsMoveStand {
 	return newDNSMoveStandOn(t, store.SQLite)
 }
 
-func newDNSMoveStandOn(t *testing.T, backend store.Backend) *dnsMoveStand {
+func newDNSMoveStandOn(t *testing.T, backend store.Backend, prepare ...func(*dnsMoveStand, *Server)) *dnsMoveStand {
 	t.Helper()
 	hz := hztest.New(hetznerDNSToken, "example.com")
 	hzSrv := httptest.NewServer(hz)
@@ -171,6 +171,9 @@ func newDNSMoveStandOn(t *testing.T, backend store.Backend) *dnsMoveStand {
 		// Simulate healthy Caddy ingress on our fake servers without dialing public IPs.
 		srv.fleetIngress.records.Healthy = func(_ context.Context, server, _ string, _ []string, _ fleetingress.Family) (bool, bool) {
 			return !ms.isFirst(server) || !ms.keepImportWithdrawn.Load(), true
+		}
+		for _, setup := range prepare {
+			setup(ms, srv)
 		}
 	})
 	s := newPublishStandOn(t, backend)
@@ -2758,20 +2761,21 @@ func TestLiveFleetDnsMoveResumesReviewedCleanup(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ms := newDNSMoveStand(t)
 			const domain = "resume-move.example.com"
-			pub := ms.f.server.publisher
 			finish := tc.action == dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH
-			withdraw := &pub.Providers.Hetzner
-			if finish {
-				withdraw = &pub.Providers.Cloudflare
-			}
-			original := *withdraw
 			started := make(chan struct{})
 			var armed atomic.Bool
-			*withdraw = func(token string) dnsproviders.API {
-				return interruptMoveDelete{RecordAPI: original(token).(dnsproviders.RecordAPI), started: started, armed: &armed}
-			}
+			ms := newDNSMoveStandOn(t, store.SQLite, func(_ *dnsMoveStand, srv *Server) {
+				withdraw := &srv.publisher.Providers.Hetzner
+				if finish {
+					withdraw = &srv.publisher.Providers.Cloudflare
+				}
+				original := *withdraw
+				*withdraw = func(token string) dnsproviders.API {
+					return interruptMoveDelete{RecordAPI: original(token).(dnsproviders.RecordAPI), started: started, armed: &armed}
+				}
+			})
+			pub := ms.f.server.publisher
 			ms.establishMove(t, "resume-move", domain)
 			if finish {
 				ms.delegateToHetzner(domain)
@@ -2954,15 +2958,27 @@ func TestLiveFleetDnsMoveReleasesManagementDuringDelegationOutage(t *testing.T) 
 	for _, phase := range []string{"active", store.DNSMoveFinishing, store.DNSMoveCancelling} {
 		t.Run(phase, func(t *testing.T) {
 			t.Parallel()
-			ms := newDNSMoveStand(t)
 			const domain = "release-management.example.com"
 			var refuse atomic.Bool
-			ms.cf.TooMany = func(asked string) bool {
+			var expiry atomic.Pointer[time.Time]
+			ms := newDNSMoveStandOn(t, store.SQLite, func(ms *dnsMoveStand, srv *Server) {
+				ms.hz.TooMany = func(asked string) bool {
+					return refuse.Load() && strings.HasSuffix(asked, "/actions/remove_records")
+				}
+				readExpiry := srv.publisher.FleetCertificateExpiry
+				srv.publisher.FleetCertificateExpiry = func(ctx context.Context, domain string) (time.Time, error) {
+					if expires := expiry.Load(); expires != nil {
+						return *expires, nil
+					}
+					if readExpiry == nil {
+						return time.Time{}, nil
+					}
+					return readExpiry(ctx, domain)
+				}
+			})
+			ms.cf.Limit(func(asked string) bool {
 				return refuse.Load() && strings.HasPrefix(asked, "DELETE ") && strings.Contains(asked, "/dns_records/")
-			}
-			ms.hz.TooMany = func(asked string) bool {
-				return refuse.Load() && strings.HasSuffix(asked, "/actions/remove_records")
-			}
+			})
 			ms.establishMove(t, "release-management", domain)
 			if phase != "active" {
 				action := dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_CANCEL
@@ -3027,7 +3043,7 @@ func TestLiveFleetDnsMoveReleasesManagementDuringDelegationOutage(t *testing.T) 
 			ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{State: dnsproviders.DelegationUnavailable})
 			cf, hz := ms.cf.Records("example.com"), ms.hzARecords(domain)
 			expires := ms.curTime().Add(24 * time.Hour)
-			ms.f.server.publisher.FleetCertificateExpiry = func(context.Context, string) (time.Time, error) { return expires, nil }
+			expiry.Store(&expires)
 			refuse.Store(true)
 			rel := connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
 				Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE,

@@ -32,8 +32,8 @@ var byHandCNAME = cftest.Record{Type: "CNAME", Name: "vpn.example.com", Content:
 
 // withPublicAddress gives the stand's server a public address, so Own HTTPS can
 // publish it.
-func withPublicAddress(s *publishStand) {
-	pub := s.f.server.publisher
+func withPublicAddress(srv *Server) {
+	pub := srv.publisher
 	read := pub.Server
 	pub.Server = func(ctx context.Context, server string) (publish.Facts, error) {
 		f, err := read(ctx, server)
@@ -86,8 +86,8 @@ func (s *publishStand) applyAndWait(t *testing.T, ch *dockwellv1.Change) *dockwe
 func TestAReplaceAcrossTypesCutShortKeepsTheRecord(t *testing.T) {
 	t.Parallel()
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		beforeRun(t, withPublicAddress)
 		s := newPublishStandOn(t, backend)
-		withPublicAddress(s)
 		id := s.cf.Put("example.com", byHandCNAME)
 		own := s.published("vpn", "vpn.example.com", &resourcev1.TakeOver{RecordId: id})
 		own.GetSpec().GetRoute().GetPublish().Way = resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS
@@ -125,8 +125,8 @@ func TestAReplaceAcrossTypesCutShortKeepsTheRecord(t *testing.T) {
 func TestAReplaceAcrossTypesCutShortNeverPutsTwoAddresses(t *testing.T) {
 	t.Parallel()
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		beforeRun(t, withPublicAddress)
 		s := newPublishStandOn(t, backend)
-		withPublicAddress(s)
 		id := s.cf.Put("example.com", cftest.Record{Type: "A", Name: "vpn.example.com", Content: "203.0.113.9", TTL: 300, Comment: "by hand"})
 		s.applied(t, propose(t, s.person, "Publish vpn", s.published("vpn", "vpn.example.com", &resourcev1.TakeOver{RecordId: id})))
 		recs := s.cf.Records("example.com")

@@ -39,8 +39,8 @@ func takesOver(ch *dockwellv1.Change, name string) bool {
 }
 
 // withAppsPort makes 8080 a port the stand's app publishes on its server.
-func withAppsPort(s *publishStand) {
-	s.f.server.publisher.HostPorts = func(context.Context, string, string) ([]uint32, error) { return []uint32{8080}, nil }
+func withAppsPort(srv *Server) {
+	srv.publisher.HostPorts = func(context.Context, string, string) ([]uint32, error) { return []uint32{8080}, nil }
 }
 
 // A rule made by hand that sends wiki.example.com to the server's proxy already is
@@ -109,8 +109,8 @@ func TestARuleMadeByHandIsTakenOnAndPutBack(t *testing.T) {
 func TestMovingARuleToDockwellByTakingItOut(t *testing.T) {
 	t.Parallel()
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		beforeRun(t, withAppsPort)
 		s := newPublishStandOn(t, backend)
-		withAppsPort(s)
 		s.applied(t, propose(t, s.person, "Publish docs", s.published("docs", "docs.example.com")))
 		doc, _ := s.cf.Document(webOne)
 		withHand := strings.Replace(string(doc), `{"hostname":"*.example.com"`, `{"hostname":"wiki.example.com","service":"http://127.0.0.1:8080","originRequest":{"noTLSVerify":true}},{"hostname":"*.example.com"`, 1)
@@ -140,8 +140,8 @@ func TestMovingARuleToDockwellByTakingItOut(t *testing.T) {
 func TestMovingARuleToDockwellByPointingIt(t *testing.T) {
 	t.Parallel()
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		beforeRun(t, withAppsPort)
 		s := newPublishStandOn(t, backend)
-		withAppsPort(s)
 		withHand := `{"ingress":[{"hostname":"panel.example.com","service":"http://127.0.0.1:7600"},{"hostname":"wiki.example.com","service":"http://127.0.0.1:8080","originRequest":{"noTLSVerify":true}},{"service":"http_status:404"}]}`
 		s.cf.SetDocument(webOne, json.RawMessage(withHand))
 		ch := propose(t, s.person, "Publish wiki", s.takingOver("wiki"))

@@ -79,8 +79,8 @@ func TestAMoveCutShortFinishesAndPutsTheRuleBack(t *testing.T) {
 		t.Run("pointed at the proxy, "+c.name, func(t *testing.T) {
 			t.Parallel()
 			storetest.Each(t, func(t *testing.T, backend store.Backend) {
+				beforeRun(t, withAppsPort)
 				s := newPublishStandOn(t, backend)
-				withAppsPort(s)
 				s.cf.SetDocument(webOne, json.RawMessage(withHand))
 				var after json.RawMessage
 				if c.moved {
@@ -107,8 +107,8 @@ func TestAMoveCutShortFinishesAndPutsTheRuleBack(t *testing.T) {
 		t.Run("taken out, "+c.name, func(t *testing.T) {
 			t.Parallel()
 			storetest.Each(t, func(t *testing.T, backend store.Backend) {
+				beforeRun(t, withAppsPort)
 				s := newPublishStandOn(t, backend)
-				withAppsPort(s)
 				s.applied(t, propose(t, s.person, "Publish docs", s.published("docs", "docs.example.com")))
 				doc, _ := s.cf.Document(webOne)
 				zoned := string(doc)

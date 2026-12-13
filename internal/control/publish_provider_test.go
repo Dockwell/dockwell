@@ -650,10 +650,12 @@ func TestCheckUsesTheMostSpecificConnectedZone(t *testing.T) {
 func TestEveryProjectCanOnlyProveNamesItsRoutesPublish(t *testing.T) {
 	t.Parallel()
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		beforeRun(t, func(srv *Server) {
+			srv.publisher.Server = func(context.Context, string) (publish.Facts, error) {
+				return publish.Facts{Name: "hz-1", Public: []netip.Addr{netip.MustParseAddr("203.0.113.10")}}, nil
+			}
+		})
 		s := newPublishStandOn(t, backend)
-		s.f.server.publisher.Server = func(context.Context, string) (publish.Facts, error) {
-			return publish.Facts{Name: "hz-1", Public: []netip.Addr{netip.MustParseAddr("203.0.113.10")}}, nil
-		}
 		manual := s.route("manual", "manual.example.com")
 		s.applied(t, propose(t, s.person, "Prove a manually pointed name", manual))
 		s.applied(t, propose(t, s.person, "Use Cloudflare for every project", s.provider(func(p *resourcev1.DnsProvider) {
