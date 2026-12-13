@@ -237,7 +237,9 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("an install admin can release DNS management"))
 		}
 		next.Publish = &resourcev1.RoutePublish{Way: resourcev1.RouteWay_ROUTE_WAY_FRONT, ReleaseDnsMove: true}
-		if next.GetTls() == "" {
+		// A fleet certificate renews by DNS-01, so its provider stays pinned. A
+		// domain served from one server renews on its server (part b).
+		if next.GetTls() == "" && next.GetFleet() != nil {
 			provider, zone, err := h.Cloudflare.ReleaseCertificateProvider(ctx, b.projectID, domain, curPub)
 			if err != nil {
 				return nil, h.Changes.Error(ctx, err)

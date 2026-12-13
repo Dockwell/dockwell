@@ -716,8 +716,13 @@ func checkPublish(r *resourcev1.Route) error {
 	}
 	switch p.GetWay() {
 	case resourcev1.RouteWay_ROUTE_WAY_FRONT:
-		if p.GetReleaseDnsMove() && (r.GetFleet() == nil || p.GetProvider() != "") {
-			return errors.New("releasing DNS management requires a fleet domain and no managed provider")
+		if p.GetReleaseDnsMove() && p.GetProvider() != "" {
+			return errors.New("releasing DNS management requires no managed provider")
+		}
+		// A domain served from one server proves its certificate through the
+		// provider that publishes it, so with none it couldn't renew (part b).
+		if p.GetReleaseDnsMove() && r.GetFleet() == nil && r.GetProof() == ProofDNS && r.GetTls() != ingress.TLSOff {
+			return fmt.Errorf("%s proves its certificate through its DNS provider, so releasing DNS management would stop it renewing. Finish or cancel the move instead", r.GetDomain())
 		}
 		// Nothing written at Cloudflare: nothing more to say.
 		if p.GetTunnel() != "" || len(p.GetTakesOver()) > 0 || p.GetMove() != nil || p.GetReleasePrevious() || p.GetReleaseMove() || p.GetFinishDnsMove() || p.GetDisableMoveDnssec() || p.GetCancelDnsMove() {

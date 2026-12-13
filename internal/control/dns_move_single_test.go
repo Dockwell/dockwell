@@ -227,3 +227,55 @@ func TestAPlainProxiedDomainKeepsHTTPSThroughAMove(t *testing.T) {
 		t.Fatalf("a plain proxied domain moving to DNS-only: %v", err)
 	}
 }
+
+// Part b: Release DNS management lets a single-server domain's move go, its
+// records left at both providers for the operator; one that proves its
+// certificate by DNS keeps its provider, as nothing else would renew it.
+func TestASingleServerMoveReleasesDNSManagement(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		t.Parallel()
+		ms := newDNSMoveStandOn(t, backend)
+		first := ms.addrs[ms.server].String()
+		const domain = "release-one.example.com"
+		ms.publishOnOne(t, "release-one", domain, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+		ms.answersAt(cftest.DefaultNameservers, domain, first)
+		ms.del.SetZoneTTL("example.com", 60)
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+		})
+		ms.moveAction(t, domain, dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, "hetzner")
+		ms.evaluate(t, domain)
+		ms.moveAction(t, domain, dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE, "")
+		if row := ms.moveRow(t, domain); store.IsActiveDNSMovePhase(row.Phase) {
+			t.Fatalf("after Release DNS management the move is still active: %+v", row)
+		}
+		if got := ms.receiptsAt(t, domain, "cloudflare"); len(got) != 0 {
+			t.Fatalf("Dockwell still manages %v at Cloudflare", got)
+		}
+		if !slices.ContainsFunc(ms.cf.Records("example.com"), func(r cftest.Record) bool { return r.Name == domain && r.Content == first }) ||
+			len(ms.hzARecords(domain)) != 1 {
+			t.Fatalf("the operator's records went: Cloudflare %+v, Hetzner %+v", ms.cf.Records("example.com"), ms.hzARecords(domain))
+		}
+
+		const proved = "proved-one.example.com"
+		edit := &dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: "proved-one"},
+			Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+				Domain: proved, Service: "web", Port: 8080, Proof: route.ProofDNS,
+				Publish: &resourcev1.RoutePublish{Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+			}}},
+			Servers: []string{ms.server},
+		}
+		if got := ms.applyChange(t, propose(t, ms.person, "Publish "+proved, edit)); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("publish %s: %s (%s)", proved, got.GetState(), got.GetError())
+		}
+		ms.answersAt(cftest.DefaultNameservers, proved, first)
+		ms.moveAction(t, proved, dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, "hetzner")
+		_, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: proved, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE,
+		}))
+		if err == nil || !strings.Contains(err.Error(), "proves its certificate through its DNS provider") {
+			t.Fatalf("releasing a domain that proves by DNS: %v", err)
+		}
+	})
+}
