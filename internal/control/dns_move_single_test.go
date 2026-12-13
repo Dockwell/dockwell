@@ -1073,7 +1073,19 @@ func TestASingleServerStartWithCommentedRecordWithoutReceipt(t *testing.T) {
 // server is down and withdrawn, even when an IPv6-only server stays healthy.
 func TestAFleetMoveLeavingProxyCannotFinishWhileOnlyIPv4ServerIsDown(t *testing.T) {
 	t.Parallel()
-	ms := newDNSMoveStand(t)
+	var ipv4Down atomic.Bool
+	ms := newDNSMoveStandOn(t, store.SQLite, func(ms *dnsMoveStand, srv *Server) {
+		serving := srv.publisher.Serving
+		srv.publisher.Serving = func(server, domain string, family int) (bool, bool) {
+			if ipv4Down.Load() && server == ms.server {
+				return false, true
+			}
+			if serving == nil {
+				return false, false
+			}
+			return serving(server, domain, family)
+		}
+	})
 	first := ms.addrs[ms.server].String()
 	v6 := netip.MustParseAddr("2001:db8::20")
 	ms.setupMu.Lock()
@@ -1134,13 +1146,7 @@ func TestAFleetMoveLeavingProxyCannotFinishWhileOnlyIPv4ServerIsDown(t *testing.
 	// Mark the only IPv4 server unhealthy in fleet standing while the IPv6-only
 	// server remains healthy. Even if the last-record guard kept the A record,
 	// no serving server has live IPv4, so Finish must refuse with NO_LIVE_IPV4.
-	var ipv4Up atomic.Bool
-	ms.f.server.publisher.Serving = func(server, _ string, _ int) (bool, bool) {
-		if server == ms.server {
-			return ipv4Up.Load(), true
-		}
-		return true, true
-	}
+	ipv4Down.Store(true)
 
 	// Finish and Finish-and-release must both refuse with NO_LIVE_IPV4.
 	for _, release := range []bool{false, true} {
@@ -1159,6 +1165,6 @@ func TestAFleetMoveLeavingProxyCannotFinishWhileOnlyIPv4ServerIsDown(t *testing.
 	}
 
 	// Once the IPv4 server is serving again, Finish succeeds.
-	ipv4Up.Store(true)
+	ipv4Down.Store(false)
 	ms.moveAction(t, domain, dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH, "")
 }
