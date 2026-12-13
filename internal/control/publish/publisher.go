@@ -293,13 +293,13 @@ func desired(name, tunnel string, way resourcev1.RouteWay, facts Facts, comment 
 // section 8, part b).
 func unproxied(steps []resource.Step, domain string) {
 	for i := range steps {
-		ps := steps[i].Decision.Provider
+		ps := steps[i].Provider
 		if ps == nil || ps.Record == nil || ps.Record.Proxied || ps.Record.Type != "A" && ps.Record.Type != "AAAA" {
 			continue
 		}
 		switch ps.Action {
 		case resource.ProviderCreateRecord, resource.ProviderReplaceRecord, resource.ProviderTakeOnRecord:
-			steps[i].Decision.HostAccess = append(steps[i].Decision.HostAccess, resource.Access{
+			steps[i].HostAccess = append(steps[i].HostAccess, resource.Access{
 				Kind: resource.AccessDNSUnproxy, Path: domain, Detail: ps.Record.Type + " " + ps.Record.Content, Address: ps.Provider, Type: ps.ProviderKind,
 			})
 		default:

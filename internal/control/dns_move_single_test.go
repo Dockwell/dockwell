@@ -37,17 +37,15 @@ func (ms *dnsMoveStand) publishOnOne(t *testing.T, name, domain string, way reso
 }
 
 // moveAction plans a move action for domain and applies it with a passkey.
-func (ms *dnsMoveStand) moveAction(t *testing.T, domain string, action dockwellv1.DnsProviderMoveAction, provider string) *dockwellv1.Change {
+func (ms *dnsMoveStand) moveAction(t *testing.T, domain string, action dockwellv1.DnsProviderMoveAction, provider string) {
 	t.Helper()
 	plan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{Domain: domain, Action: action, DnsProvider: provider}))
 	if err != nil {
 		t.Fatalf("%s: %v", action, err)
 	}
-	got := ms.applyChange(t, plan.Msg.GetChange())
-	if got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+	if got := ms.applyChange(t, plan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 		t.Fatalf("%s: %s (%s)", action, got.GetState(), got.GetError())
 	}
-	return got
 }
 
 // ADR 0138, section 8, part b: a domain served from one server moves between
