@@ -341,7 +341,7 @@ func (s *chaosStand) restartCountdown() {
 	s.restart(chaosControl)
 	s.verifyStartupHold()
 	s.expectMissingWrites = !s.syncMode
-	s.expectPromotion()
+	s.expectPromotionWithMode(false)
 }
 
 func (s *chaosStand) restartWithOtherBootEvidence() {
@@ -378,16 +378,16 @@ func (s *chaosStand) restartWithOtherBootEvidence() {
 
 func (s *chaosStand) stopControlDuringCountdown() {
 	s.stage("SIGKILL the control plane during the failover countdown")
-	if s.syncMode {
-		s.wait("primary confirms synchronous replication just before the cut", 25*time.Second, func() bool {
-			o := s.observation()
-			return o.Decision.Sync && o.Decision.SyncConfirmedAgeMS >= 0 && o.Decision.SyncConfirmedAgeMS <= 6_000 && o.Decision.GrantAgeMS >= 0 && o.Decision.GrantAgeMS <= 1_500
-		})
-	}
 	s.isolatePrimary()
-	s.wait("live failover countdown starts", 44*time.Second, func() bool {
+	s.wait("live failover countdown with no fresh synchronous proof across restart", 44*time.Second, func() bool {
 		var live chaosCoordinatorState
-		return s.readJSON(s.t.Context(), chaosControl, "/decision", &live) && live.Countdown && !live.Promoting
+		if !s.readJSON(s.t.Context(), chaosControl, "/decision", &live) || !live.Countdown || live.Promoting {
+			return false
+		}
+		// The new control process may have to account for grants up to
+		// its own startup. Require the async bound once that possible
+		// grant is too far from the last synchronous confirmation.
+		return !s.syncMode || live.SyncConfirmedAgeMS > failoverWALSampleStaleWindow.Milliseconds()
 	})
 	s.kill(chaosControl)
 }
@@ -477,13 +477,18 @@ func (s *chaosStand) newPrimaryWritable() bool {
 
 func (s *chaosStand) expectPromotion() {
 	s.t.Helper()
+	s.expectPromotionWithMode(s.syncMode)
+}
+
+func (s *chaosStand) expectPromotionWithMode(wantSync bool) {
+	s.t.Helper()
 	s.wait("automatic promotion finishes with writes on the replica only", 115*time.Second, func() bool {
 		return s.promotionApplied() && s.newPrimaryWritable()
 	})
-	s.verifyPromotion()
+	s.verifyPromotion(wantSync)
 }
 
-func (s *chaosStand) verifyPromotion() {
+func (s *chaosStand) verifyPromotion(wantSync bool) {
 	s.t.Helper()
 	var record store.DatabaseFailoverState
 	s.wait("durable failover outcome", 75*time.Second, func() bool {
@@ -493,11 +498,13 @@ func (s *chaosStand) verifyPromotion() {
 	if record.Generation != s.replica.GetFailoverGeneration()+1 {
 		s.t.Fatalf("unexpected promotion generation %d: %+v", record.Generation, record)
 	}
-	if (s.syncMode && !record.LastSyncMode) ||
-		(!record.LastSyncMode && (record.LastLagSeconds > int64(s.maxLagSeconds) || record.LastLagBytes > chaosLagBytes && s.engine.cache())) {
-		s.t.Fatalf("promotion breached the reviewed lag bound or lost confirmed synchronous status: %+v", record)
+	if record.LastSyncMode != wantSync {
+		s.t.Fatalf("expected synchronous promotion=%v, got %+v", wantSync, record)
 	}
-	s.checkAcknowledgedWrites(record.LastLossBoundSeconds)
+	if !record.LastSyncMode && (record.LastLagSeconds > int64(s.maxLagSeconds) || record.LastLagBytes > chaosLagBytes && s.engine.cache()) {
+		s.t.Fatalf("promotion breached the reviewed lag bound: %+v", record)
+	}
+	s.checkAcknowledgedWrites(record.LastLossBoundSeconds, record.LastSyncMode)
 	s.event("promotion", record)
 }
 

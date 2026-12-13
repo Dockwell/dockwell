@@ -196,8 +196,10 @@ func TestRecoveredSynchronousFailover(t *testing.T) {
 		received  string
 		reconnect string
 		wantSync  bool
+		downtime  time.Duration
 	}{
 		{name: "first standby Hello preserves proof", received: "0/3000200", wantSync: true},
+		{name: "latest possible grant outlasts sync proof", received: "0/3000200", downtime: 15 * time.Second},
 		{name: "standby lacks confirmed flush", received: "0/3000148"},
 		{name: "primary Hello invalidates proof", received: "0/3000200", reconnect: "srv_primary"},
 		{name: "second standby Hello invalidates proof", received: "0/3000200", reconnect: "srv_standby"},
@@ -233,7 +235,7 @@ func TestRecoveredSynchronousFailover(t *testing.T) {
 			f.flushPrimaryEvidence(ctx)
 			grantAt := *now
 			f.up["srv_primary"] = false
-			*now = now.Add(12 * time.Second)
+			*now = now.Add(12*time.Second + tc.downtime)
 			f.failover = newFailoverRuntime()
 			f.failover.bootID = "test-boot"
 			f.failover.monoNow = func() time.Time { return *now }

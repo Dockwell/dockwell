@@ -866,32 +866,31 @@ func (s *chaosStand) readLagBound() (store.DatabaseFailoverState, error) {
 	return row, err
 }
 
-func (s *chaosStand) checkAcknowledgedWrites(storedBound *int64) {
+func (s *chaosStand) checkAcknowledgedWrites(storedBound *int64, confirmedSync bool) {
 	s.t.Helper()
 	o := s.observation()
 	acks := o.Acknowledged[s.replica.PrimaryAddress]
 	if len(acks) < 3 {
 		s.t.Fatal("too few acknowledged writes on the old primary to verify the promotion")
 	}
-	ids := make([]int64, 0, len(acks))
 	if s.syncMode {
-		ids = o.ConfirmedAcknowledgements
-		if len(ids) < 3 {
+		confirmed := o.ConfirmedAcknowledgements
+		if len(confirmed) < 3 {
 			s.t.Fatal("no confirmed synchronous writer workload")
 		}
-	} else {
-		for _, ack := range acks {
-			ids = append(ids, ack.ID)
-		}
-	}
-	missing := s.missingWrites(ids)
-	if s.syncMode {
-		if len(missing) != 0 {
+		if missing := s.missingWrites(confirmed); len(missing) != 0 {
 			s.t.Fatalf("new primary lost acknowledged synchronous commits: %v", missing)
 		}
-		s.event("sync_acknowledgements_survived", ids)
+		s.event("sync_acknowledgements_survived", confirmed)
+	}
+	if confirmedSync {
 		return
 	}
+	ids := make([]int64, 0, len(acks))
+	for _, ack := range acks {
+		ids = append(ids, ack.ID)
+	}
+	missing := s.missingWrites(ids)
 
 	if s.replicationCutAt.IsZero() || s.primaryIsolationAt.IsZero() {
 		s.t.Fatal("missing fault timing for the asynchronous loss check")
