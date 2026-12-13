@@ -257,7 +257,7 @@ The order follows what each part needs:
 - Batches come before certificates. A wildcard certificate covers a zone and moves with it, and a batch's longest quiet period is when renewals fall due.
 - Cloud entries come last. They touch only fleet domains behind a Hetzner entry and depend on nothing above.
 
-Numbers: `AlertRule.Condition` 660 and 661, and `HostAccessKind` 669 then 740 to 749 (free on main and open branches). Messages this record owns go on from where slice 1 left them: `TrafficDnsMove` from 32, `DnsMoveDetailCode` from 40, `DnsProviderMoveAction` from 7 and `RoutePublish` from 14. Part (a) takes migration `0079`; each later part takes the next free number when it lands.
+Numbers: `AlertRule.Condition` 660 and 661, and `HostAccessKind` 669 then 740 to 749 (free on main and open branches). Messages this record owns go on from where slice 1 left them: `TrafficDnsMove` from 32, `DnsMoveDetailCode` from 40, `DnsProviderMoveAction` from 7 and `RoutePublish` from 14. Part (a) takes migration `0080`; each later part takes the next free number when it lands.
 
 #### Part (a): move alerts
 
@@ -319,7 +319,7 @@ A fleet route going from two servers to one mid-move, with a third server in the
   - `TrafficCertificateRenewal.provider_unproven = 8`, `delegated_outside = 9`, `delegated_ambiguous = 10`, `matching_providers = 11`
   - `TrafficPath.certificate_renewal = 661` (`TrafficCertificateRenewal`), `DnsProviderMoveAction.DNS_PROVIDER_MOVE_ACTION_MOVE_CERTIFICATE_PROOF = 6`, `ProviderAction.PROVIDER_ACTION_MOVE_CERTIFICATE_PROOF = 16`, `ProviderStep.delegation_confirmed_at = 10`
 - Store: `dns_provider_moves.confirmed_state` (the side of the last conclusive delegation reading) and `dns_released_records`, both in migration `0078`.
-- Slice 2, part (a): `AlertRule.Condition` `CONDITION_DNS_MOVE_STALLED = 660`, `CONDITION_DNS_MOVE_COVERAGE = 661`; `TrafficDnsMove.gaps = 32` (`TrafficDnsMoveGap`); `dns_provider_moves.waiting_on`, `waiting_since` and `gaps` in migration `0079`.
+- Slice 2, part (a): `AlertRule.Condition` `CONDITION_DNS_MOVE_STALLED = 660`, `CONDITION_DNS_MOVE_COVERAGE = 661`; `TrafficDnsMove.gaps = 32` (`TrafficDnsMoveGap`); `dns_provider_moves.waiting_on`, `waiting_since` and `gaps` in migration `0080`.
 - `dnsproviders.DelegationReader.ZoneDNSKEY`, and `/dnskey` on the `DOCKWELL_TEST_DELEGATION` stand-in.
   - New messages and enums: `RouteDnsMove`, `DnsProviderMoveAction`, `PlanDnsProviderMoveRequest`, `PlanDnsProviderMoveResponse`, `DnsMovePhase`, `DnsMoveDetailCode`, `TrafficDnsMove`, `TrafficCertificateRenewal`.
 
