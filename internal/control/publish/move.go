@@ -86,8 +86,8 @@ const (
 
 type moveCall struct {
 	done chan struct{}
-	// began is when the evaluation started reading the providers and public
-	// DNS. A forced check takes only one that began at or after the force.
+	// began uses the monotonic clock to order probes and explicit requests,
+	// independently of the wall clock used for DNS observations and waits.
 	began time.Time
 	row   *store.DNSProviderMove
 	err   error
@@ -1423,52 +1423,53 @@ func (p *Publisher) verifyMoveReady(
 // fresh delegation and authoritative-nameserver evaluation (singleflight per
 // domain), and persists the updated move state into dns_provider_moves.
 func (p *Publisher) EvaluateMove(ctx context.Context, domain string) (*store.DNSProviderMove, error) {
-	return p.evaluateMoveSingleflight(ctx, domain)
+	return p.evaluateMoveSingleflight(ctx, domain, time.Now())
 }
 
-func (p *Publisher) evaluateMoveSingleflight(ctx context.Context, domain string) (*store.DNSProviderMove, error) {
-	row, _, err := p.evaluateMoveFlight(ctx, domain)
-	return row, err
-}
-
-// evaluateMoveFlight evaluates domain's move, or joins the evaluation already
-// running for it, and says when the evaluation it returns began.
-func (p *Publisher) evaluateMoveFlight(ctx context.Context, domain string) (*store.DNSProviderMove, time.Time, error) {
+// evaluateMoveSingleflight shares one probe per domain. An explicit request
+// waits for any older probe to finish, then takes a probe started since the
+// request. The watcher passes a zero time so it can join any probe.
+func (p *Publisher) evaluateMoveSingleflight(ctx context.Context, domain string, requestedAt time.Time) (*store.DNSProviderMove, error) {
 	domain = strings.ToLower(strings.TrimSpace(domain))
-	p.moveFlightMu.Lock()
-	if p.moveFlight == nil {
-		p.moveFlight = map[string]*moveCall{}
-	}
-	if call, ok := p.moveFlight[domain]; ok {
-		p.moveFlightMu.Unlock()
-		select {
-		case <-call.done:
-			if call.row == nil {
-				return nil, call.began, call.err
-			}
-			cp := *call.row
-			return &cp, call.began, call.err
-		case <-ctx.Done():
-			return nil, time.Time{}, ctx.Err()
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
+		p.moveFlightMu.Lock()
+		call := p.moveFlight[domain]
+		if call == nil {
+			if p.moveFlight == nil {
+				p.moveFlight = map[string]*moveCall{}
+			}
+			call = &moveCall{done: make(chan struct{}), began: time.Now()}
+			p.moveFlight[domain] = call
+			p.moveFlightMu.Unlock()
+
+			call.row, call.err = p.evaluateAndSaveMove(ctx, domain)
+
+			p.moveFlightMu.Lock()
+			delete(p.moveFlight, domain)
+			close(call.done)
+			p.moveFlightMu.Unlock()
+		} else {
+			p.moveFlightMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-call.done:
+				if call.began.Before(requestedAt) {
+					// Only the flight already underway when the request arrived
+					// can be older. Any flight started after it finishes is fresh.
+					continue
+				}
+			}
+		}
+		if call.row == nil {
+			return nil, call.err
+		}
+		cp := *call.row
+		return &cp, call.err
 	}
-	call := &moveCall{done: make(chan struct{}), began: p.now()}
-	p.moveFlight[domain] = call
-	p.moveFlightMu.Unlock()
-
-	row, err := p.evaluateAndSaveMove(ctx, domain)
-	call.row, call.err = row, err
-
-	p.moveFlightMu.Lock()
-	delete(p.moveFlight, domain)
-	close(call.done)
-	p.moveFlightMu.Unlock()
-
-	if row == nil {
-		return nil, call.began, err
-	}
-	cp := *row
-	return &cp, call.began, err
 }
 
 func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*store.DNSProviderMove, error) {
@@ -1715,6 +1716,10 @@ func sameMoveTime(a, b *time.Time) bool {
 // watcher when older than 30 s. Admin-triggered forced checks (force=true) run
 // via per-domain singleflight, throttled to once per 10 s server-side (D13).
 func (p *Publisher) MoveStatus(ctx context.Context, domain string, refresh, force bool) (*MoveView, error) {
+	var requestedAt time.Time
+	if force {
+		requestedAt = time.Now()
+	}
 	domain = strings.ToLower(strings.TrimSpace(domain))
 	var row store.DNSProviderMove
 	found := false
@@ -1775,17 +1780,7 @@ func (p *Publisher) MoveStatus(ctx context.Context, domain string, refresh, forc
 		p.moveFlightMu.Unlock()
 
 		if !throttled {
-			// A forced check may join a probe that began before it. That probe
-			// read the providers before it read public DNS, so its delegation
-			// can be newer than the force while a provider read isn't, such as
-			// a token revoked in between. Only an evaluation that began at or
-			// after the force answers it. One begun after a joined probe ends
-			// always does, so a second try is enough; a third covers a clock
-			// set back.
-			evaluated, began, err := p.evaluateMoveFlight(ctx, domain)
-			for try := 0; err == nil && began.Before(now) && try < 2; try++ {
-				evaluated, began, err = p.evaluateMoveFlight(ctx, domain)
-			}
+			evaluated, err := p.evaluateMoveSingleflight(ctx, domain, requestedAt)
 			if err != nil {
 				return nil, err
 			}
@@ -2312,7 +2307,7 @@ func (p *Publisher) WatchMoves(ctx context.Context, logger *slog.Logger) {
 			}
 			domain := active[i].Domain
 			probes.Go(func() error {
-				if _, err := p.evaluateMoveSingleflight(ctx, domain); err != nil && logger != nil && ctx.Err() == nil {
+				if _, err := p.evaluateMoveSingleflight(ctx, domain, time.Time{}); err != nil && logger != nil && ctx.Err() == nil {
 					logger.WarnContext(ctx, "can't evaluate active DNS provider move", slog.String("domain", domain), slog.String("error", err.Error()))
 				}
 				return nil
