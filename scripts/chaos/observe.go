@@ -73,6 +73,7 @@ type box struct {
 	Health   string
 	Revision string
 	Change   string
+	Started  time.Time
 	Finished time.Time
 }
 
@@ -95,7 +96,8 @@ func (s *stand) boxes(ctx context.Context) (map[string][]box, error) {
 			return nil, err
 		}
 		b := box{
-			ID: c.ID, Image: c.Config.Image, Running: c.State.Running || c.State.Restarting, Error: c.State.Error, Finished: c.State.FinishedAt,
+			ID: c.ID, Image: c.Config.Image, Running: c.State.Running || c.State.Restarting, Error: c.State.Error,
+			Started: c.State.StartedAt, Finished: c.State.FinishedAt,
 			Revision: c.Config.Labels[container.LabelRevision], Change: c.Config.Labels[container.LabelChange],
 		}
 		if c.State.Health != nil {

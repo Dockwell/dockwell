@@ -45,7 +45,7 @@ Every scenario checks these once its fault is put right, with up to 60 s to sett
 4. **Every reconcile reaches Activity once.** Each entry the agent wrote in its journal, read from the journal before the hand-back, is one `server.reconciled_*` event, and no entry is two. A count of dropped entries is one `server.reconciled_dropped`, however often it's sent.
 5. **The store and the agent agree once it's back.** `chaos-1` is connected, `drift list` says nothing of it, and each resource runs the store's live image. At every scenario's end, the harness stops the agent and reads its records with its key: each has that image and a revision no higher than the store's, and there are no extra records. A record can lag after a rollback with no step; the next fill brings it up. After the agent reconnects, the invariants are checked again, including whether it sent a receipt twice.
 
-And as #35 asks, **traffic keeps flowing**: every request to `web` is answered, but while Docker is down and while `web`'s container is gone on purpose.
+And as #35 asks, **traffic keeps flowing**: every request to `web` is answered outside the deliberate outages, including the fixture restart after `away/clock`.
 
 ## The scenarios
 
@@ -73,6 +73,7 @@ The slice 3 proof ADR 0054 describes is `away/kill-control` and `away/kill-docke
 
 - A scenario has a four-minute deadline, including its fault, recovery and checks. Once the fault is put right, it has at most 60 s for the invariants to hold. The cuts take longest, as detecting silence takes about 30 s.
 - The stand is made once, about a minute with its images, and each scenario starts from where the last one left it, with the invariants as its starting state.
+- After `away/clock` passes its checks, the harness restarts `web` in place to clear Docker's future start timestamp. If that timestamp reaches the next round's daemon kill, the agent cannot distinguish the resulting stop from a person's stop and leaves `web` down under ADR 0054 ([#1177](https://github.com/Dockwell/dockwell/issues/1177)).
 - After a scenario fails, the harness starts whichever of `web`, `slow` and `spare` it left stopped, and says so, so one failure isn't counted again against each scenario after it. The failed scenario stays failed.
 - The pull-request job has a 30-minute limit; the nightly job runs three rounds with a 60-minute limit.
 

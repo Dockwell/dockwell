@@ -21,6 +21,8 @@ type scenario struct {
 	// root needs sudo, and real a real Docker Engine.
 	root, real bool
 	run        func(ctx context.Context, s *stand, r *round) error
+	// restore clears fixture state that should not carry into the next scenario.
+	restore func(ctx context.Context, s *stand) error
 }
 
 var scenarios = []scenario{
@@ -37,7 +39,7 @@ var scenarios = []scenario{
 	{name: "away/kill-docker", root: true, real: true, run: awayKillDocker},
 	{name: "away/full-disk", root: true, run: awayFullDisk},
 	{name: "away/answer-unkept", root: true, run: awayAnswerUnkept},
-	{name: "away/clock", root: true, real: true, run: awayClock},
+	{name: "away/clock", root: true, real: true, run: awayClock, restore: restoreWebStartTime},
 	{name: "cache/corrupt", run: cacheCorrupt},
 }
 
@@ -65,7 +67,13 @@ func (s *stand) play(ctx context.Context, sc scenario) error {
 	if err := sc.run(ctx, s, r); err != nil {
 		return err
 	}
-	return s.settle(ctx, r)
+	if err := s.settle(ctx, r); err != nil {
+		return err
+	}
+	if sc.restore != nil {
+		return sc.restore(ctx, s)
+	}
+	return nil
 }
 
 // recover puts the stand back as well as it can after a scenario that failed, so
@@ -393,6 +401,38 @@ func awayAnswerUnkept(ctx context.Context, s *stand, r *round) error {
 // ahead of the control plane's clock once it's back, and has it sent twice.
 func awayClock(ctx context.Context, s *stand, r *round) error {
 	return handBackTwice(ctx, s, r, func() error { return s.clock.ahead(ctx, 2*time.Hour) })
+}
+
+// Docker still dates web's start to the jumped clock after awayClock restores
+// the host clock. Restart that same container after checking the hand-back, so a
+// later daemon kill tests a normal start time (ADR 0054, #1177).
+func restoreWebStartTime(ctx context.Context, s *stand) error {
+	web, err := s.one(ctx, "web")
+	if err != nil {
+		return err
+	}
+	if !web.Running {
+		return errors.New("web stopped before resetting its start time")
+	}
+	if !web.Started.After(time.Now()) {
+		return nil
+	}
+	say("restarting web's container %s after the clock jump (started at %s)", short(web.ID), web.Started.Format(time.RFC3339Nano))
+	s.probe.pause()
+	if err := s.docker.RestartContainerInItsTime(ctx, web.ID); err != nil {
+		return fmt.Errorf("can't restart web after the clock jump: %w", err)
+	}
+	if err := s.probe.resume(ctx); err != nil {
+		return err
+	}
+	restarted, err := s.one(ctx, "web")
+	if err != nil {
+		return err
+	}
+	if restarted.ID != web.ID || !restarted.Running || restarted.Started.IsZero() || restarted.Started.After(time.Now()) {
+		return fmt.Errorf("web didn't restart in place with the restored clock: ID=%s, running=%t, started=%s", short(restarted.ID), restarted.Running, restarted.Started)
+	}
+	return nil
 }
 
 func handBackTwice(ctx context.Context, s *stand, r *round, before func() error) error {
