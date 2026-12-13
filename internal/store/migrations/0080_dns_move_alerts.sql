@@ -8,3 +8,6 @@ ALTER TABLE dns_provider_moves ADD COLUMN gaps TEXT NOT NULL DEFAULT '';
 -- Whether public DNS ever named a destination nameserver, as a blind stretch
 -- doesn't: only then may visitors ask the destination.
 ALTER TABLE dns_provider_moves ADD COLUMN destination_seen INTEGER NOT NULL DEFAULT 0;
+-- When the current stretch of unreadable checks began, so a sustained outage
+-- takes over the wait after ten minutes without backdating across a stop.
+ALTER TABLE dns_provider_moves ADD COLUMN cant_tell_since INTEGER;

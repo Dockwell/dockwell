@@ -1885,6 +1885,42 @@ describe("a fleet domain's traffic path", () => {
       } finally {
         await activateLocale("en");
       }
+
+      // 5. N8: Copy nameservers shows for delegation states fixed by setting the
+      // registrar's nameservers (MIXED, PARENT_DELEGATION_MISMATCH, NO_NS, NXDOMAIN)
+      // and hides when this server can't confirm DNSSEC.
+      for (const tc of [
+        { code: DnsMoveDetailCode.DELEGATION_MIXED, show: true },
+        { code: DnsMoveDetailCode.PARENT_DELEGATION_MISMATCH, show: true },
+        { code: DnsMoveDetailCode.DELEGATION_NO_NS, show: true },
+        { code: DnsMoveDetailCode.DELEGATION_NXDOMAIN, show: true },
+        { code: DnsMoveDetailCode.DNSSEC_UNCHECKED, show: false },
+      ]) {
+        const path = create(TrafficPathSchema, {
+          ...kept,
+          environmentId: "env_prod",
+          entry: { ...kept.entry, provider: "cloudflare", providerKind: "cloudflare" },
+          dnsMove: {
+            ...baseMove,
+            phase: DnsMovePhase.DUAL_PUBLISHED,
+            canCancel: false,
+            detailCode: tc.code,
+          },
+        });
+        const r = renderWithApi(
+          <ChangeSheetProvider>
+            <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+          </ChangeSheetProvider>,
+          { domains: { getTrafficPath: () => ({ path }) } },
+        );
+        const dns = await screen.findByRole("listitem", { name: "DNS" });
+        if (tc.show) {
+          expect(within(dns).getByRole("button", { name: "Copy nameservers" })).toBeVisible();
+        } else {
+          expect(within(dns).queryByRole("button", { name: "Copy nameservers" })).not.toBeInTheDocument();
+        }
+        r.unmount();
+      }
     });
 
     it.each([

@@ -425,6 +425,18 @@ func unavailableReasonCode(reason string) dockwellv1.DnsMoveDetailCode {
 func classifyDelegation(delRes dnsproviders.DelegationResult, fromNS, toNS []string) (state string, split bool, detailCode dockwellv1.DnsMoveDetailCode) {
 	switch delRes.State {
 	case dnsproviders.DelegationUnavailable:
+		// N3: when the registrar names nameservers that don't host the zone,
+		// recursive resolvers answer SERVFAIL (or NXDOMAIN), while the parent
+		// referral agrees on those nameservers. If they belong to neither
+		// provider, classify the reading as other so visitors' outage pages
+		// quickly and Copy nameservers shows.
+		if (delRes.Reason == dnsproviders.DelegationReasonServFail || delRes.Reason == dnsproviders.DelegationReasonNXDomain) &&
+			delRes.ParentState == dnsproviders.DelegationAgreed {
+			if parentObs := dnsproviders.NormalizeNameservers(delRes.ParentNameservers); len(parentObs) > 0 &&
+				!hasAnyNS(parentObs, fromNS) && !hasAnyNS(parentObs, toNS) {
+				return delegationStateOther, false, dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER
+			}
+		}
 		return delegationStateUnavailable, false, unavailableReasonCode(delRes.Reason)
 	case dnsproviders.DelegationSplit:
 		if delRes.ParentState == dnsproviders.DelegationAgreed &&
@@ -878,10 +890,14 @@ func (p *Publisher) observeDelegation(ctx context.Context, zone, sourceZone stri
 		return moveDelegation{delegationState: delegationStateUnavailable, observedAt: p.now()}, result, dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_NO_REPLY
 	}
 	state, split, code := classifyDelegation(result, fromNS, toNS)
+	observedNS := dnsproviders.NormalizeNameservers(result.Nameservers)
+	if len(observedNS) == 0 && state == delegationStateOther {
+		observedNS = dnsproviders.NormalizeNameservers(result.ParentNameservers)
+	}
 	observation := moveDelegation{
 		observedAt:         p.now(),
 		delegationState:    state,
-		observedNS:         dnsproviders.NormalizeNameservers(result.Nameservers),
+		observedNS:         observedNS,
 		split:              split,
 		ds:                 result,
 		reachedDestination: hasAnyNS(result.SeenNameservers, toNS) || hasAnyNS(result.Nameservers, toNS) || hasAnyNS(result.ParentNameservers, toNS),
@@ -1545,6 +1561,9 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 	if cleanup != "" {
 		fromProvider = mc.existing.FromProvider
 	}
+	// Resolve each authoritative nameserver host once across delegation,
+	// destination verification, and coverage checks (N7).
+	ctx = dnsproviders.WithNameserverCache(ctx)
 	eval, err := p.evaluateMoveState(ctx, domain, mc.servers, fromProvider, mv.GetProvider(), mv.GetWay(), mc.written, nil, mc.existing)
 	if err != nil {
 		// Unexpected non-provider error (e.g. server lookup failure): log raw

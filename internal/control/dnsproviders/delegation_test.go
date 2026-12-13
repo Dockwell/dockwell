@@ -14,6 +14,8 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -575,5 +577,80 @@ func TestPublicDelegationReaderZoneDNSKEY(t *testing.T) {
 	}
 	if _, err := (OffDelegationReader{}).ZoneDNSKEY(t.Context(), nil, "example.com"); !errors.Is(err, ErrDNSKEYUnknown) {
 		t.Fatalf("the off reader must treat DNSKEY as unknown: %v", err)
+	}
+}
+
+// N7: resolving an authoritative nameserver's host queries resolvers in parallel
+// so one dead resolver doesn't burn the budget, caches each host once per check
+// under WithNameserverCache, and wraps failures in ErrNameserverUnresolved.
+func TestResolveNameserverFallsBackCachesAndReportsUnresolved(t *testing.T) {
+	t.Parallel()
+	// Resolver 1 drops every UDP packet; resolver 2 answers immediately.
+	deadPC, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = deadPC.Close() })
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			if _, _, rerr := deadPC.ReadFrom(buf); rerr != nil {
+				return
+			}
+		}
+	}()
+
+	var hits atomic.Int32
+	good := startLoopbackDNS(t, func(q dnsmessage.Message, _ bool) dnsmessage.Message {
+		q0 := q.Questions[0]
+		if q0.Type == dnsmessage.TypeA && strings.EqualFold(q0.Name.String(), "ns1.example.net.") {
+			hits.Add(1)
+			return dnsmessage.Message{
+				Header: dnsmessage.Header{RCode: dnsmessage.RCodeSuccess},
+				Answers: []dnsmessage.Resource{{
+					Header: dnsmessage.ResourceHeader{Name: q0.Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60},
+					Body:   &dnsmessage.AResource{A: netip.MustParseAddr("127.0.0.1").As4()},
+				}},
+			}
+		}
+		return dnsmessage.Message{Header: dnsmessage.Header{RCode: dnsmessage.RCodeNameError}}
+	})
+
+	r := &PublicDelegationReader{
+		Resolvers:      []string{deadPC.LocalAddr().String(), good},
+		QueryTimeout:   500 * time.Millisecond,
+		OverallTimeout: 2 * time.Second,
+	}
+	ctx := WithNameserverCache(t.Context())
+	start := time.Now()
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	eps := make([][]string, 2)
+	for i := range 2 {
+		wg.Go(func() {
+			eps[i], errs[i] = r.resolveNameserver(ctx, "ns1.example.net")
+		})
+	}
+	wg.Wait()
+	if time.Since(start) >= 400*time.Millisecond {
+		t.Fatalf("parallel fallback took %v, expected < 400ms despite dead first resolver", time.Since(start))
+	}
+	for i := range 2 {
+		if errs[i] != nil || !slices.Equal(eps[i], []string{"127.0.0.1:53"}) {
+			t.Fatalf("resolve[%d] = (%v, %v), want [127.0.0.1:53]", i, eps[i], errs[i])
+		}
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("WithNameserverCache resolved ns1.example.net %d times, want 1", got)
+	}
+
+	// All resolvers failing to resolve the nameserver wraps ErrNameserverUnresolved.
+	failReader := &PublicDelegationReader{
+		Resolvers:      []string{good},
+		QueryTimeout:   200 * time.Millisecond,
+		OverallTimeout: time.Second,
+	}
+	if _, aerr := failReader.AuthoritativeLookup(t.Context(), "missing.ns.example.net", "app.example.com", "A"); !errors.Is(aerr, ErrNameserverUnresolved) {
+		t.Fatalf("AuthoritativeLookup with unresolvable NS = %v, want ErrNameserverUnresolved", aerr)
 	}
 }

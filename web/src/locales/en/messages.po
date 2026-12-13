@@ -1431,17 +1431,23 @@ msgstr "Opened an app through the panel"
 msgid "Opened {name} through the panel"
 msgstr "Opened {name} through the panel"
 
-msgid "Public DNS can't be read, mixes the providers, or points at neither."
-msgstr "Public DNS can't be read, mixes the providers, or points at neither."
-
 msgid "Public DNS can't confirm {subject}'s nameservers for its move to {where}"
 msgstr "Public DNS can't confirm {subject}'s nameservers for its move to {where}"
+
+msgid "Public DNS mixes the providers, points at neither, or names no zone."
+msgstr "Public DNS mixes the providers, points at neither, or names no zone."
+
+msgid "Public DNS or DNSSEC couldn't be confirmed from this server. The move goes on once it can read public DNS again."
+msgstr "Public DNS or DNSSEC couldn't be confirmed from this server. The move goes on once it can read public DNS again."
 
 msgid "Public DNS sends {subject}'s visitors to nameservers that don't answer for it"
 msgstr "Public DNS sends {subject}'s visitors to nameservers that don't answer for it"
 
 msgid "Public DNS still serves {subject}'s old nameservers for its move to {where}"
 msgstr "Public DNS still serves {subject}'s old nameservers for its move to {where}"
+
+msgid "Public DNS still serves {where}'s nameservers as {subject} returns"
+msgstr "Public DNS still serves {where}'s nameservers as {subject} returns"
 
 msgid "Published {name} at {providerName}, in {where}"
 msgstr "Published {name} at {providerName}, in {where}"
@@ -1551,6 +1557,9 @@ msgstr "Resolved: {title}"
 
 msgid "Resolvers kept the old delegation past its longest TTL, so some visitors still go to the provider they cached."
 msgstr "Resolvers kept the old delegation past its longest TTL, so some visitors still go to the provider they cached."
+
+msgid "Resolvers kept {target}'s delegation past its longest TTL after the registrar switched back, so some visitors still go there."
+msgstr "Resolvers kept {target}'s delegation past its longest TTL after the registrar switched back, so some visitors still go there."
 
 msgid "Restarted MongoDB after its setup left its port busy"
 msgstr "Restarted MongoDB after its setup left its port busy"
@@ -1819,6 +1828,9 @@ msgstr "The newest checked backup of {subject} doesn't restore"
 
 msgid "The private network path between {source} and {target} relays through the control server, so a control-server outage could break peer lease renewal for {service}."
 msgstr "The private network path between {source} and {target} relays through the control server, so a control-server outage could break peer lease renewal for {service}."
+
+msgid "This server can't read public DNS for {subject}'s move to {where}"
+msgstr "This server can't read public DNS for {subject}'s move to {where}"
 
 #. placeholder {0}: cf.name
 msgid "Took a server's record of {0} out of DNS while it's unhealthy"

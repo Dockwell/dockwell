@@ -1426,17 +1426,23 @@ msgstr "通过面板打开了一个应用"
 msgid "Opened {name} through the panel"
 msgstr "通过面板打开了 {name}"
 
-msgid "Public DNS can't be read, mixes the providers, or points at neither."
-msgstr "公开 DNS 无法读取、混用了两个服务商，或两者都没指向。"
-
 msgid "Public DNS can't confirm {subject}'s nameservers for its move to {where}"
 msgstr "公开 DNS 无法确认 {subject} 迁移至 {where} 所用的域名服务器"
+
+msgid "Public DNS mixes the providers, points at neither, or names no zone."
+msgstr "公开 DNS 混用了两个服务商、两者都没指向，或未列出任何区域。"
+
+msgid "Public DNS or DNSSEC couldn't be confirmed from this server. The move goes on once it can read public DNS again."
+msgstr "此服务器无法确认公开 DNS 或 DNSSEC。待它重新能够读取公开 DNS 后，迁移将继续。"
 
 msgid "Public DNS sends {subject}'s visitors to nameservers that don't answer for it"
 msgstr "公开 DNS 把 {subject} 的访问者引向不响应它的域名服务器"
 
 msgid "Public DNS still serves {subject}'s old nameservers for its move to {where}"
 msgstr "迁移至 {where} 时，公开 DNS 仍在提供 {subject} 的旧域名服务器"
+
+msgid "Public DNS still serves {where}'s nameservers as {subject} returns"
+msgstr "{subject} 切回时，公开 DNS 仍在提供 {where} 的域名服务器"
 
 msgid "Published {name} at {providerName}, in {where}"
 msgstr "已在 {providerName} 的 {where} 发布 {name}"
@@ -1546,6 +1552,9 @@ msgstr "已恢复：{title}"
 
 msgid "Resolvers kept the old delegation past its longest TTL, so some visitors still go to the provider they cached."
 msgstr "解析器保留旧委派的时间超过了它最长的 TTL，因此部分访问者仍会去往它们缓存的服务商。"
+
+msgid "Resolvers kept {target}'s delegation past its longest TTL after the registrar switched back, so some visitors still go there."
+msgstr "注册商切回后，解析器保留 {target} 委派的时间超过了它最长的 TTL，因此部分访问者仍会去往那里。"
 
 msgid "Restarted MongoDB after its setup left its port busy"
 msgstr "MongoDB 初始化后端口仍被占用，已重新启动"
@@ -1814,6 +1823,9 @@ msgstr "{subject} 最新检查过的备份无法恢复"
 
 msgid "The private network path between {source} and {target} relays through the control server, so a control-server outage could break peer lease renewal for {service}."
 msgstr "{source} 与 {target} 之间的私有网络路径经由控制服务器中继，控制服务器中断可能会中断 {service} 的对等租约续期。"
+
+msgid "This server can't read public DNS for {subject}'s move to {where}"
+msgstr "此服务器无法为 {subject} 迁移至 {where} 读取公开 DNS"
 
 #. placeholder {0}: cf.name
 msgid "Took a server's record of {0} out of DNS while it's unhealthy"

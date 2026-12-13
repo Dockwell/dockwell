@@ -275,15 +275,17 @@ Each background probe saves what an active move waits on, and since when, in `wa
 | --- | --- | --- |
 | `nameservers` | Every destination record is live and the registrar still delegates to the source | Copy nameservers, set at the registrar |
 | `dnssec` | Signing or a DS record must go before the switch | Turn off DNSSEC |
-| `delegation` | Public DNS mixes the providers, points at neither, names no zone, or can't be read for 10 minutes | Copy nameservers, set at the registrar |
-| `propagation` | Resolvers still serve the old delegation after a switch, or after a switch back | Time: it counts toward a stall only once the quiet period, or after a return the cancel quiet period, has run out |
+| `delegation` | Public DNS mixes the providers, points at neither, disagrees with the parent referral, or names no zone | Copy nameservers, set at the registrar |
+| `cant_read` | This server couldn't read public DNS or DNSSEC for 10 minutes | Move resumes once this server can read public DNS again |
+| `propagation` | Resolvers still serve the old delegation after a switch | Time: it counts toward a stall only once the quiet period has run out |
+| `return` | Resolvers still serve the destination's delegation after a switch back | Time: it counts toward a stall only once the cancel quiet period has run out |
 | `destination` | The destination doesn't hold a live record for a serving server, or can't be read | Open DNS connections, or Cancel move |
 | `serving` | No server serves the domain | A server serving it again |
 | `finish` | Finish can be planned | Finish move |
 | `finish_cleanup`, `cancel_cleanup` | Finish or Cancel committed and its cleanup didn't complete | Finish move or Cancel move again |
 | `release` | Release DNS management committed the route, and the transaction that detaches its records didn't run | Release DNS management again |
 
-A check that can't tell keeps the wait it interrupts, its start and its open alert alike: no public resolver answered, the parent referral or DS can't be read, or the destination's API can't be read. Only an answer that shows how the move stands changes the wait. A move that waited on nothing else waits on `delegation` once public DNS has gone unread for 10 minutes, from the last conclusive reading. A start saved while the clock ran ahead counts from now.
+Cleanup phases (`finish_cleanup`, `cancel_cleanup`, `release`) always take priority over an unreadable delegation check. Outside cleanup, a check that can't tell keeps the wait it interrupts, its start and its open alert for the first 10 minutes of the stretch, timed from `cant_tell_since` (set on the first unreadable check after a conclusive one and cleared on a conclusive one): no public resolver answered, the parent referral or DS can't be read, or the destination's API can't be read. After 10 uninterrupted minutes, the unreadable reading's own wait (`destination` when the destination can't be read, `cant_read` for the rest) takes over counted from `cant_tell_since`, whatever the earlier wait was. A start saved while the clock ran ahead counts from now.
 
 **A DNS move stalls** (`CONDITION_DNS_MOVE_STALLED`, rule `dns-move-stalled`, warning) fires when a move has waited on the same thing for its duration, 24 hours by default, also for a rule made with none. It fires once per domain, from `waiting_since`, so a restart doesn't restart the count. A move whose last check is more than 10 minutes old says nothing either way: an open alert stays as it is, and none opens on a wait the move may have left while the control plane was stopped. A destination nameserver that doesn't answer is the next rules', not a stall; any other reason the delegated phase holds is a `destination` wait.
 
@@ -291,12 +293,12 @@ The probe also asks the authoritative nameservers of each provider that public D
 
 - **The source:** until delegation agrees on the destination and its quiet period has ended.
 - **The destination:** once public DNS named one of its nameservers (`destination_seen`; a stretch without readings doesn't count), until the cancel quiet period ends after a return.
-- **The nameservers the registrar names:** when public DNS agrees on neither provider's.
+- **The nameservers the registrar names:** when public DNS agrees on neither provider's, including when recursive resolvers answer `SERVFAIL` or `NXDOMAIN` while the parent referral agrees on neither provider's nameservers.
 
-It asks for every serving server's address and family, the way slice 1 verifies the destination: `AA=1`, `NOERROR` and the address, or for a proxied way any address. Each lookup has its own timeout, and a side's lookups run at once. Each side's first failure is saved in `gaps`, marked full when no nameserver of the side answered with any of the addresses. When no public resolver answers the control server, the gaps stay as they were.
+It asks for every serving server's address and family, the way slice 1 verifies the destination: `AA=1`, `NOERROR` and the address, or for a proxied way any address. Each lookup gets the overall timeout, a side's lookups run at once, and each nameserver hostname is resolved once per check across the public resolvers in parallel. Each side's first failure is saved in `gaps`, marked full when no nameserver of the side answered with any of the addresses. When no public resolver answers the control server, a nameserver's own host can't be resolved, or an inconclusive check follows an `other` delegation reading, the gaps stay as they were.
 
 - **A provider stops answering during a DNS move** (`CONDITION_DNS_MOVE_COVERAGE`, rule `dns-move-coverage`, critical) fires per domain and side when a full gap has held for its duration, 5 minutes by default. That covers the nameservers the registrar names when they are neither provider's, whose alert offers the new provider's nameservers to copy.
-- **A provider answers in part during a DNS move** (`CONDITION_DNS_MOVE_PARTIAL`, rule `dns-move-partial`, warning) fires for a gap that isn't full, such as one nameserver of several, or one server's address, after 30 minutes by default.
+- **A provider answers in part during a DNS move** (`CONDITION_DNS_MOVE_PARTIAL`, rule `dns-move-partial`, warning) fires for a gap that isn't full, such as one nameserver of several, or one server's address, after 30 minutes by default. A full gap reads `unknown` for the partial rule so alternating full and partial gaps keep its clock without opening a warning on a steady full outage.
 
 The alerts link to Traffic path. Their buttons come from the move's live state, as Traffic path shows it:
 
@@ -332,7 +334,7 @@ A fleet route going from two servers to one mid-move, with a third server in the
   - `TrafficCertificateRenewal.provider_unproven = 8`, `delegated_outside = 9`, `delegated_ambiguous = 10`, `matching_providers = 11`
   - `TrafficPath.certificate_renewal = 661` (`TrafficCertificateRenewal`), `DnsProviderMoveAction.DNS_PROVIDER_MOVE_ACTION_MOVE_CERTIFICATE_PROOF = 6`, `ProviderAction.PROVIDER_ACTION_MOVE_CERTIFICATE_PROOF = 16`, `ProviderStep.delegation_confirmed_at = 10`
 - Store: `dns_provider_moves.confirmed_state` (the side of the last conclusive delegation reading) and `dns_released_records`, both in migration `0078`.
-- Slice 2, part (a): `AlertRule.Condition` `CONDITION_DNS_MOVE_STALLED = 660`, `CONDITION_DNS_MOVE_COVERAGE = 661`, `CONDITION_DNS_MOVE_PARTIAL = 662`; `TrafficDnsMove.gaps = 32` (`TrafficDnsMoveGap`, with `full = 10` and `SIDE_OTHER = 3`); `dns_provider_moves.waiting_on`, `waiting_since`, `gaps` and `destination_seen` in migration `0080`.
+- Slice 2, part (a): `AlertRule.Condition` `CONDITION_DNS_MOVE_STALLED = 660`, `CONDITION_DNS_MOVE_COVERAGE = 661`, `CONDITION_DNS_MOVE_PARTIAL = 662`; `TrafficDnsMove.gaps = 32` (`TrafficDnsMoveGap`, with `full = 10` and `SIDE_OTHER = 3`); `dns_provider_moves.waiting_on`, `waiting_since`, `gaps`, `destination_seen` and `cant_tell_since` in migration `0080`.
 - `dnsproviders.DelegationReader.ZoneDNSKEY`, and `/dnskey` on the `DOCKWELL_TEST_DELEGATION` stand-in.
   - New messages and enums: `RouteDnsMove`, `DnsProviderMoveAction`, `PlanDnsProviderMoveRequest`, `PlanDnsProviderMoveResponse`, `DnsMovePhase`, `DnsMoveDetailCode`, `TrafficDnsMove`, `TrafficCertificateRenewal`.
 

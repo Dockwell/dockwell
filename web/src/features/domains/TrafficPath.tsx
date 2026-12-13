@@ -895,15 +895,19 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
         : undefined;
     const detailText = dnsMoveDetail(path.domain, move, fromLabel, toLabel, fromZone, toZone);
     const cancelReason = cancelBlockedNote(move, fromLabel, toLabel, toZone || fromZone || path.domain, now);
-    // D7, D8, D9: Prompt the registrar switch only once every destination
+    // D7, D8, D9, A5, N8: Prompt the registrar switch only once every destination
     // record is live (DUAL_PUBLISHED), DNSSEC is off, destination is readable,
-    // and delegation checks can reach public DNS.
-    // Also when the registrar names neither provider's nameservers (ADR 0138, section 8, A5).
+    // and setting these nameservers at the registrar is the fix.
     const showNameservers =
       move.phase === DnsMovePhase.DUAL_PUBLISHED &&
       !move.dnssecActive &&
       !move.toUnreadable &&
-      (move.detailCode === DnsMoveDetailCode.UNSPECIFIED || move.detailCode === DnsMoveDetailCode.DELEGATION_OTHER) &&
+      (move.detailCode === DnsMoveDetailCode.UNSPECIFIED ||
+        move.detailCode === DnsMoveDetailCode.DELEGATION_OTHER ||
+        move.detailCode === DnsMoveDetailCode.DELEGATION_MIXED ||
+        move.detailCode === DnsMoveDetailCode.PARENT_DELEGATION_MISMATCH ||
+        move.detailCode === DnsMoveDetailCode.DELEGATION_NO_NS ||
+        move.detailCode === DnsMoveDetailCode.DELEGATION_NXDOMAIN) &&
       move.expectedNameservers.length > 0;
     const otherGap = gapWords(move.gaps.find((g) => g.side === TrafficDnsMoveGap_Side.OTHER));
     const currentHeading =

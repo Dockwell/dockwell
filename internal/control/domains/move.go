@@ -387,9 +387,8 @@ func trafficDNSMoveProto(v *publish.MoveView, destEntry *dockwellv1.TrafficEntry
 		out.Gaps = append(out.Gaps, gap)
 	}
 	// The nameservers to set: once the destination holds every record, and
-	// again when the registrar names neither provider's (A5).
-	if m.Phase == store.DNSMoveDualPublished && !v.DNSSECActive && !v.ToUnreadable &&
-		(v.DetailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED || v.DetailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER) {
+	// whenever the registrar needs those exact nameservers set (A5, N8).
+	if m.Phase == store.DNSMoveDualPublished && !v.DNSSECActive && !v.ToUnreadable && showsExpectedNameservers(v.DetailCode) {
 		out.ExpectedNameservers = slices.Clone(m.ExpectedNameservers)
 	}
 
@@ -412,6 +411,23 @@ func trafficDNSMoveProto(v *publish.MoveView, destEntry *dockwellv1.TrafficEntry
 		out.DnssecReadyAt = timestamppb.New(*v.DNSSECReadyAt)
 	}
 	return out
+}
+
+// showsExpectedNameservers says code is a dual-published state whose fix is to
+// set the destination's nameservers at the registrar, so Traffic path and alert
+// cards offer Copy nameservers (A5, N8).
+func showsExpectedNameservers(code dockwellv1.DnsMoveDetailCode) bool {
+	switch code {
+	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED,
+		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER,
+		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_MIXED,
+		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_MISMATCH,
+		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_NO_NS,
+		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_NXDOMAIN:
+		return true
+	default:
+		return false
+	}
 }
 
 func trafficRenewalProto(r *publish.CertificateRenewal) *dockwellv1.TrafficCertificateRenewal {

@@ -44,10 +44,16 @@ func TestDNSMoveAlertsFromTheMoveRows(t *testing.T) {
 		full.Full, full.Code, full.Address, full.ServerID = true, dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_AUTH_UNREACHABLE.String(), "", ""
 		propagating := move("split.example.com", store.DNSMoveDualPublished, publish.WaitingPropagation, &dayAgo)
 		propagating.QuietSeconds = int64((48 * time.Hour).Seconds())
+		returning := move("return.example.com", store.DNSMoveDualPublished, publish.WaitingReturn, &dayAgo)
+		returning.QuietSeconds = int64(time.Hour.Seconds())
+		returning.CancelQuietSeconds = int64((48 * time.Hour).Seconds())
+		cantRead := move("blind.example.com", store.DNSMoveDualPublished, publish.WaitingCantRead, &hourAgo)
 		rows := []store.DNSProviderMove{
 			move("ns.example.com", store.DNSMoveDualPublished, publish.WaitingNameservers, &dayAgo),
 			move("down.example.com", store.DNSMoveDualPublished, "", nil, full),
 			propagating,
+			returning,
+			cantRead,
 			move("fresh.example.com", store.DNSMoveVerified, publish.WaitingFinish, &hourAgo),
 			move("quiet.example.com", store.DNSMoveVerified, "", nil),
 			move("gap.example.com", store.DNSMoveDualPublished, "", nil, gap),
@@ -76,11 +82,14 @@ func TestDNSMoveAlertsFromTheMoveRows(t *testing.T) {
 		for _, f := range stalled {
 			things[f.thing] = f
 		}
-		// A2: propagation counts only once its quiet period ran out; A6: a stale
-		// row says nothing either way.
-		if len(stalled) != 4 || things["dns-move-stalled:ns.example.com:nameservers"].since != dayAgo ||
+		// A2, N5: propagation and return count only once their quiet period ran out;
+		// A6: a stale row says nothing either way; N8: cant_read never names Copy nameservers.
+		if len(stalled) != 6 || things["dns-move-stalled:ns.example.com:nameservers"].since != dayAgo ||
 			things["dns-move-stalled:fresh.example.com:finish"].facts.Variant != "dns_move_finish" ||
 			!things["dns-move-stalled:split.example.com:propagation"].since.Equal(dayAgo.Add(48*time.Hour)) ||
+			!things["dns-move-stalled:return.example.com:return"].since.Equal(dayAgo.Add(48*time.Hour)) ||
+			things["dns-move-stalled:blind.example.com:cant_read"].facts.Variant != "dns_move_cant_read" ||
+			strings.Contains(things["dns-move-stalled:blind.example.com:cant_read"].detail, "Copy nameservers") ||
 			things["dns-move-stalled:stale.example.com:"].verdict != unknown || !things["dns-move-stalled:stale.example.com:"].prefix {
 			t.Fatalf("stalled moves = %+v", stalled)
 		}
@@ -124,8 +133,10 @@ func TestDNSMoveAlertsFromTheMoveRows(t *testing.T) {
 				}
 			}
 		}
+		// N2: a full gap reads unknown for the partial rule (not fine), so it keeps
+		// any pending partial clock without opening a warning on a steady outage.
 		if verdicts["dns-move-partial:gap.example.com:source"] != holds || verdicts["dns-move-gap:gap.example.com:source"] != fine ||
-			verdicts["dns-move-gap:down.example.com:source"] != holds || verdicts["dns-move-partial:down.example.com:source"] != fine ||
+			verdicts["dns-move-gap:down.example.com:source"] != holds || verdicts["dns-move-partial:down.example.com:source"] != unknown ||
 			verdicts["dns-move-gap:gap.example.com:destination"] != fine ||
 			verdicts["dns-move-gap:ns.example.com:source"] != fine || verdicts["dns-move-gap:stale.example.com:source"] != unknown {
 			t.Fatalf("gap verdicts = %v", verdicts)

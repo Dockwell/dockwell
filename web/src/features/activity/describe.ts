@@ -1497,8 +1497,12 @@ export function alertTitle(
           return i18n._(msg`${subject} waits for DNSSEC to be turned off before it moves to ${where}`);
         case "dns_move_delegation":
           return i18n._(msg`Public DNS can't confirm ${subject}'s nameservers for its move to ${where}`);
+        case "dns_move_cant_read":
+          return i18n._(msg`This server can't read public DNS for ${subject}'s move to ${where}`);
         case "dns_move_propagation":
           return i18n._(msg`Public DNS still serves ${subject}'s old nameservers for its move to ${where}`);
+        case "dns_move_return":
+          return i18n._(msg`Public DNS still serves ${where}'s nameservers as ${subject} returns`);
         case "dns_move_destination":
           return i18n._(msg`${where} doesn't hold every record ${subject} needs to move`);
         case "dns_move_serving":
@@ -1570,10 +1574,18 @@ export function fleetAlertDetail(
     case "dns_move_dnssec":
       return i18n._(msg`Switching nameservers while DNSSEC is on would make ${service} fail.`);
     case "dns_move_delegation":
-      return i18n._(msg`Public DNS can't be read, mixes the providers, or points at neither.`);
+      return i18n._(msg`Public DNS mixes the providers, points at neither, or names no zone.`);
+    case "dns_move_cant_read":
+      return i18n._(
+        msg`Public DNS or DNSSEC couldn't be confirmed from this server. The move goes on once it can read public DNS again.`,
+      );
     case "dns_move_propagation":
       return i18n._(
         msg`Resolvers kept the old delegation past its longest TTL, so some visitors still go to the provider they cached.`,
+      );
+    case "dns_move_return":
+      return i18n._(
+        msg`Resolvers kept ${target}'s delegation past its longest TTL after the registrar switched back, so some visitors still go there.`,
       );
     case "dns_move_destination":
       return i18n._(msg`The move goes on once ${target} holds a live record for each serving server.`);

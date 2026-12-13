@@ -458,3 +458,300 @@ func TestABlindStretchDoesntAskTheDestination(t *testing.T) {
 		t.Fatalf("after a blind stretch = ever delegated %v, destination seen %v, gaps %+v", row.EverDelegated, row.DestinationSeen, row.Gaps)
 	}
 }
+
+// N1, N8: a sustained can't-tell stretch takes over after ten minutes timed
+// from cant_tell_since, whatever the earlier wait was: DS unchecked from the
+// first check still stalls (with cant_read words that never name Copy
+// nameservers), a permanently revoked destination token turns into destination,
+// and a first NO_REPLY after a 30 h control-server stop opens nothing.
+func TestDNSMoveCantTellStretchAndCopyNameservers(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		t.Parallel()
+		ms := newDNSMoveStandOn(t, backend)
+		if err := ms.f.server.alerts.MakeDefaults(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		const domain, name = "n1-cant-tell.example.com", "n1-cant-tell"
+		first, second := ms.addrs[ms.server].String(), ms.addrs[ms.second].String()
+		ms.answersAt(cftest.DefaultNameservers, domain, first, second)
+		ms.seedLiveFleetDomainOnCloudflare(t, name, domain)
+		// N1 (a): DS recursive check fails from the very first check after Start.
+		ms.del.SetZoneTTL("example.com", 60)
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State:                dnsproviders.DelegationAgreed,
+			Nameservers:          cftest.DefaultNameservers,
+			ParentState:          dnsproviders.DelegationAgreed,
+			ParentNameservers:    cftest.DefaultNameservers,
+			ParentTTL:            60,
+			DSRecursiveUnchecked: true,
+		})
+		start, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner",
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ms.applyChange(t, start.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatal(got.GetError())
+		}
+		row := ms.evaluate(t, domain)
+		if row.DetailCode != dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED.String() ||
+			row.WaitingOn != "" || row.CantTellSince == nil {
+			t.Fatalf("first DS unchecked = code %s, waiting %q, cantTell %v", row.DetailCode, row.WaitingOn, row.CantTellSince)
+		}
+		cantTellStart := *row.CantTellSince
+		// N8: DNSSEC_UNCHECKED must not offer ExpectedNameservers.
+		tp, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: domain}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := tp.Msg.GetPath().GetDnsMove().GetExpectedNameservers(); len(got) != 0 {
+			t.Fatalf("DNSSEC_UNCHECKED offered nameservers %v", got)
+		}
+
+		ms.advance(11 * time.Minute)
+		row = ms.evaluate(t, domain)
+		if row.WaitingOn != publish.WaitingCantRead || row.WaitingSince == nil || !row.WaitingSince.Equal(cantTellStart) {
+			t.Fatalf("after 11 m DS unchecked = waiting %q since %v, want %q since %v", row.WaitingOn, row.WaitingSince, publish.WaitingCantRead, cantTellStart)
+		}
+		ms.advance(25 * time.Hour)
+		ms.evaluate(t, domain)
+		stalled := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED)
+		cantRead, ok := stalled["dns-move-stalled:"+domain+":cant_read"]
+		if !ok || strings.Contains(cantRead.Detail, "Copy nameservers") {
+			t.Fatalf("sustained DS unchecked stall alert = %+v (ok=%v)", stalled, ok)
+		}
+
+		// Clear DS unchecked: because DS was unreadable, Q2 keeps a DS switch wait
+		// (WaitingOn == ""), CantTellSince clears, and cant_read resolves at once.
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State:             dnsproviders.DelegationAgreed,
+			Nameservers:       cftest.DefaultNameservers,
+			ParentState:       dnsproviders.DelegationAgreed,
+			ParentNameservers: cftest.DefaultNameservers,
+			ParentTTL:         60,
+		})
+		ms.advance(time.Minute)
+		row = ms.evaluate(t, domain)
+		if row.WaitingOn != "" || row.CantTellSince != nil {
+			t.Fatalf("after DS recovers into DS switch wait = waiting %q, cantTell %v", row.WaitingOn, row.CantTellSince)
+		}
+		if got := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED); len(got) != 0 {
+			t.Fatalf("cant_read alert stayed open after recovery: %+v", got)
+		}
+		// Once the DS switch wait passes, the move waits on nameservers.
+		ms.probedThrough(t, domain, 49*time.Hour)
+		if row = ms.evaluate(t, domain); row.WaitingOn != publish.WaitingNameservers || row.CantTellSince != nil {
+			t.Fatalf("after DS switch wait = waiting %q, cantTell %v", row.WaitingOn, row.CantTellSince)
+		}
+
+		// N1 (b): revoking the destination token for 11 m after a nameservers wait
+		// switches the wait to destination counted from when the revocation began.
+		ms.hz.RevokeToken(hetznerDNSToken)
+		ms.advance(time.Minute)
+		row = ms.evaluate(t, domain)
+		if row.WaitingOn != publish.WaitingNameservers || row.CantTellSince == nil {
+			t.Fatalf("first revoked check = waiting %q, cantTell %v", row.WaitingOn, row.CantTellSince)
+		}
+		revokedAt := *row.CantTellSince
+		ms.advance(11 * time.Minute)
+		row = ms.evaluate(t, domain)
+		if row.WaitingOn != publish.WaitingDestination || row.WaitingSince == nil || !row.WaitingSince.Equal(revokedAt) {
+			t.Fatalf("11 m revoked token = waiting %q since %v, want %q since %v", row.WaitingOn, row.WaitingSince, publish.WaitingDestination, revokedAt)
+		}
+		ms.hz.GrantToken(hetznerDNSToken, hztest.Token{Write: true})
+
+		// N8: delegation codes whose fix is setting the registrar's nameservers
+		// offer ExpectedNameservers; NO_REPLY does not.
+		for _, tc := range []struct {
+			name   string
+			res    dnsproviders.DelegationResult
+			wantNS bool
+		}{
+			{
+				name: "mixed",
+				res: dnsproviders.DelegationResult{
+					State:             dnsproviders.DelegationAgreed,
+					Nameservers:       []string{cftest.DefaultNameservers[0], dnsproviders.HetznerDefaultNameservers[0]},
+					ParentState:       dnsproviders.DelegationAgreed,
+					ParentNameservers: []string{cftest.DefaultNameservers[0], dnsproviders.HetznerDefaultNameservers[0]},
+					ParentTTL:         60,
+				},
+				wantNS: true,
+			},
+			{
+				name: "parent_mismatch",
+				res: dnsproviders.DelegationResult{
+					State:             dnsproviders.DelegationAgreed,
+					Nameservers:       dnsproviders.HetznerDefaultNameservers,
+					ParentState:       dnsproviders.DelegationAgreed,
+					ParentNameservers: []string{"ns1.elsewhere.example.net"},
+					ParentTTL:         60,
+				},
+				wantNS: true,
+			},
+			{
+				name:   "no_ns",
+				res:    dnsproviders.DelegationResult{State: dnsproviders.DelegationUnavailable, Reason: dnsproviders.DelegationReasonNoNS},
+				wantNS: true,
+			},
+			{
+				name:   "nxdomain",
+				res:    dnsproviders.DelegationResult{State: dnsproviders.DelegationUnavailable, Reason: dnsproviders.DelegationReasonNXDomain},
+				wantNS: true,
+			},
+			{
+				name:   "no_reply",
+				res:    dnsproviders.DelegationResult{State: dnsproviders.DelegationUnavailable, Reason: dnsproviders.DelegationReasonNoReply},
+				wantNS: false,
+			},
+		} {
+			ms.del.SetDelegation("example.com", tc.res)
+			ms.advance(time.Minute)
+			ms.evaluate(t, domain)
+			gotTP, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: domain}))
+			if err != nil {
+				t.Fatalf("%s GetTrafficPath: %v", tc.name, err)
+			}
+			hasNS := len(gotTP.Msg.GetPath().GetDnsMove().GetExpectedNameservers()) > 0
+			if hasNS != tc.wantNS {
+				t.Fatalf("%s: ExpectedNameservers present=%v, want %v (code=%v)", tc.name, hasNS, tc.wantNS, gotTP.Msg.GetPath().GetDnsMove().GetDetailCode())
+			}
+		}
+
+		// N1 (c): recover into the quiet period (WaitingOn == ""), stop the control
+		// server for 30 h, and let the first check after boot read NO_REPLY: no
+		// stall alert may open.
+		ms.delegateToHetzner(domain)
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, domain, first, second)
+		ms.advance(time.Minute)
+		if row = ms.evaluate(t, domain); row.Phase != store.DNSMoveVerified || row.WaitingOn != "" || row.CantTellSince != nil {
+			t.Fatalf("in quiet period = phase %s, waiting %q, cantTell %v", row.Phase, row.WaitingOn, row.CantTellSince)
+		}
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State:  dnsproviders.DelegationUnavailable,
+			Reason: dnsproviders.DelegationReasonNoReply,
+		})
+		ms.advance(30 * time.Hour)
+		if row = ms.evaluate(t, domain); row.WaitingOn != "" || row.WaitingSince != nil {
+			t.Fatalf("first NO_REPLY after 30 h stop = waiting %q since %v", row.WaitingOn, row.WaitingSince)
+		}
+		if got := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED); len(got) != 0 {
+			t.Fatalf("first NO_REPLY after 30 h stop opened a stall alert: %+v", got)
+		}
+	})
+}
+
+// N2: when one nameserver stays down and the other flaps every minute, the move
+// alternates between partial and full gaps; a full gap reads unknown for the
+// partial rule so the warning opens on the 30-minute schedule.
+func TestDNSMoveAlternatingFullAndPartialGapsAlert(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		t.Parallel()
+		ms := newDNSMoveStandOn(t, backend)
+		if err := ms.f.server.alerts.MakeDefaults(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		const domain, name = "n2-flap.example.com", "n2-flap"
+		first, second := ms.addrs[ms.server].String(), ms.addrs[ms.second].String()
+		ms.answersAt(cftest.DefaultNameservers, domain, first, second)
+		ms.establishMove(t, name, domain)
+		ms.evaluate(t, domain)
+
+		// ada stays down for good; bob alternates up and down every minute.
+		ms.del.SetAuthoritative("ada.ns.cloudflare.com", domain, "A", dnsproviders.AuthoritativeAnswer{Authoritative: true, RCode: 3})
+		for m := range 35 {
+			if m%2 == 0 {
+				ms.del.SetAuthoritative("bob.ns.cloudflare.com", domain, "A", dnsproviders.AuthoritativeAnswer{Authoritative: true, Addresses: []string{first, second}})
+			} else {
+				ms.del.SetAuthoritative("bob.ns.cloudflare.com", domain, "A", dnsproviders.AuthoritativeAnswer{Authoritative: true, RCode: 3})
+			}
+			ms.probedThrough(t, domain, time.Minute)
+			ms.evaluate(t, domain)
+			ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE)
+			ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL)
+		}
+		partial := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL)
+		if _, ok := partial["dns-move-partial:"+domain+":source"]; !ok {
+			t.Fatalf("alternating full and partial gaps opened no partial warning after 35 m: %+v", partial)
+		}
+		if crit := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE); len(crit) != 0 {
+			t.Fatalf("alternating 1 m full gaps unexpectedly opened critical: %+v", crit)
+		}
+	})
+}
+
+// N3, N4: when the registrar names nameservers that don't host the zone,
+// recursive resolvers answer SERVFAIL (or NXDOMAIN) while the parent referral
+// agrees on those nameservers; Dockwell classifies that as other, asks them,
+// offers Copy nameservers, and keeps the other gap across flaky parent reads
+// so the critical alert still opens after 5 minutes.
+func TestDNSMoveServFailParentReferralOtherAndBlips(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		t.Parallel()
+		ms := newDNSMoveStandOn(t, backend)
+		if err := ms.f.server.alerts.MakeDefaults(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		const domain, name = "n3-servfail-other.example.com", "n3-servfail-other"
+		first, second := ms.addrs[ms.server].String(), ms.addrs[ms.second].String()
+		ms.answersAt(cftest.DefaultNameservers, domain, first, second)
+		ms.establishMove(t, name, domain)
+		ms.evaluate(t, domain)
+
+		elsewhere := []string{"ns1.elsewhere.example.net", "ns2.elsewhere.example.net"}
+		servfailOther := dnsproviders.DelegationResult{
+			State:             dnsproviders.DelegationUnavailable,
+			Reason:            dnsproviders.DelegationReasonServFail,
+			ParentState:       dnsproviders.DelegationAgreed,
+			ParentNameservers: elsewhere,
+			ParentTTL:         60,
+		}
+		ms.del.SetDelegation("example.com", servfailOther)
+		ms.advance(time.Second)
+		row := ms.evaluate(t, domain)
+		if row.DelegationState != "other" || !slices.Equal(row.ObservedNameservers, elsewhere) ||
+			len(row.Gaps) != 1 || row.Gaps[0].Side != store.DNSMoveOther || !row.Gaps[0].Full {
+			t.Fatalf("SERVFAIL with parent elsewhere = state %q observed %v gaps %+v", row.DelegationState, row.ObservedNameservers, row.Gaps)
+		}
+		tp, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: domain}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mv := tp.Msg.GetPath().GetDnsMove(); len(mv.GetExpectedNameservers()) == 0 ||
+			len(mv.GetGaps()) != 1 || mv.GetGaps()[0].GetSide() != dockwellv1.TrafficDnsMoveGap_SIDE_OTHER {
+			t.Fatalf("Traffic path for SERVFAIL+parent other = %+v", mv)
+		}
+		ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE)
+
+		// N4: intermittent PARENT_DELEGATION_UNAVAILABLE blips during the 5 m wait
+		// keep the saved other gap and do not reset the critical alert's clock.
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State:       dnsproviders.DelegationAgreed,
+			Nameservers: elsewhere,
+			ParentState: dnsproviders.DelegationUnavailable,
+		})
+		ms.advance(2 * time.Minute)
+		row = ms.evaluate(t, domain)
+		if len(row.Gaps) != 1 || row.Gaps[0].Side != store.DNSMoveOther {
+			t.Fatalf("flaky parent read dropped the other gap: %+v", row.Gaps)
+		}
+		ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE)
+
+		// NXDOMAIN with parent elsewhere also classifies as other (N3).
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State:             dnsproviders.DelegationUnavailable,
+			Reason:            dnsproviders.DelegationReasonNXDomain,
+			ParentState:       dnsproviders.DelegationAgreed,
+			ParentNameservers: elsewhere,
+			ParentTTL:         60,
+		})
+		ms.advance(4 * time.Minute)
+		ms.evaluate(t, domain)
+		other, ok := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE)["dns-move-gap:"+domain+":other"]
+		if !ok || other.Title != "Public DNS sends "+domain+"'s visitors to nameservers that don't answer for it" ||
+			!strings.Contains(other.Detail, "Copy nameservers") {
+			t.Fatalf("SERVFAIL/NXDOMAIN parent-other critical alert = %+v (ok=%v)", other, ok)
+		}
+	})
+}

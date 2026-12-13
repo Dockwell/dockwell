@@ -26,13 +26,20 @@ const (
 	WaitingNameservers = "nameservers"
 	// WaitingDNSSEC: signing or a DS record must go before the switch.
 	WaitingDNSSEC = "dnssec"
-	// WaitingDelegation: public DNS points at neither provider, mixes them, or
-	// names no zone, or can't be read for long.
+	// WaitingDelegation: public DNS points at neither provider, mixes them,
+	// disagrees with the parent referral, or names no zone.
 	WaitingDelegation = "delegation"
+	// WaitingCantRead: this control server couldn't read public DNS or DNSSEC
+	// for cantTellFor (N1, N8).
+	WaitingCantRead = "cant_read"
 	// WaitingPropagation: public resolvers still serve the old delegation after
-	// the registrar switched, or after it switched back. That is a cache wait
-	// until the quiet period runs out, and a stall only after (A2).
+	// the registrar switched toward the destination. That is a cache wait until
+	// the quiet period runs out, and a stall only after (A2).
 	WaitingPropagation = "propagation"
+	// WaitingReturn: public resolvers still serve the destination's delegation
+	// after the registrar switched back to the source. That is a cache wait until
+	// the cancel quiet period runs out, and a stall only after (N5).
+	WaitingReturn = "return"
 	// WaitingDestination: the destination doesn't hold a live record for a
 	// serving server, or can't be read.
 	WaitingDestination = "destination"
@@ -49,21 +56,33 @@ const (
 	WaitingRelease = "release"
 )
 
-// cantTellFor is how long public DNS may go unread before that is the wait of a
-// move that waited on nothing else (A1).
+// cantTellFor is how long an uninterrupted stretch of unreadable checks keeps
+// the wait it interrupted before taking over (A1, N1).
 const cantTellFor = 10 * time.Minute
 
-// moveWaitingOn is what a move waits on, as Traffic path shows it now, or ""
-// while it waits on time alone. A destination nameserver that doesn't answer
-// is the coverage alerts', so it waits on nothing here (A7).
-func moveWaitingOn(v *MoveView) string {
-	switch v.Move.Phase {
+// phaseWait returns the wait implied by a cleanup phase alone, regardless of
+// what the latest delegation reading returned (N6).
+func phaseWait(phase string) string {
+	switch phase {
 	case store.DNSMoveFinishing:
 		return WaitingFinishCleanup
 	case store.DNSMoveCancelling:
 		return WaitingCancelCleanup
 	case store.DNSMoveReleasing:
 		return WaitingRelease
+	default:
+		return ""
+	}
+}
+
+// moveWaitingOn is what a move waits on, as Traffic path shows it now, or ""
+// while it waits on time alone. A destination nameserver that doesn't answer
+// is the coverage alerts', so it waits on nothing here (A7).
+func moveWaitingOn(v *MoveView) string {
+	if pw := phaseWait(v.Move.Phase); pw != "" {
+		return pw
+	}
+	switch v.Move.Phase {
 	case store.DNSMoveVerified:
 		if v.CanFinish {
 			return WaitingFinish
@@ -90,24 +109,35 @@ func moveWaitingOn(v *MoveView) string {
 		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_NO_ASSIGNED_NAMESERVERS,
 		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_PROXIED_RECORD_MISSING:
 		return WaitingDestination
-	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_SPLIT,
-		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING:
+	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_SPLIT:
 		return WaitingPropagation
-	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_NO_REPLY,
-		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_SERVFAIL,
-		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_NXDOMAIN,
+	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING:
+		return WaitingReturn
+	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_NXDOMAIN,
 		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_NO_NS,
-		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_DISABLED,
 		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_MISMATCH,
 		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_MIXED,
-		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER,
+		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER:
+		return WaitingDelegation
+	case dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_NO_REPLY,
+		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_SERVFAIL,
+		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_DISABLED,
 		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_UNAVAILABLE,
 		dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED:
-		return WaitingDelegation
+		return WaitingCantRead
 	default:
 		// Cache waits (the quiet periods, the DS waits) wait on time alone.
 	}
 	return ""
+}
+
+// cantTellWait is the wait that takes over after cantTellFor of uninterrupted
+// unreadable readings (N1, N8).
+func cantTellWait(code dockwellv1.DnsMoveDetailCode) string {
+	if code == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DESTINATION_UNREADABLE {
+		return WaitingDestination
+	}
+	return WaitingCantRead
 }
 
 // cantTell says code is a reading that can't tell where public DNS points or
@@ -126,43 +156,50 @@ func cantTell(code dockwellv1.DnsMoveDetailCode) bool {
 	}
 }
 
-// waitNext saves what a checked move waits on now. A reading that can't tell
-// keeps the wait it interrupts, its start and its open alert alike: only an
-// answer that shows how the move stands changes the wait (A1). A move that
-// waited on nothing else waits on such a reading once it has lasted cantTellFor,
-// from the last conclusive reading.
+// waitNext saves what a checked move waits on now. Cleanup phases always take
+// priority over unreadable delegation readings (N6). Outside cleanup, a reading
+// that can't tell keeps the wait it interrupts, its start and its open alert
+// for the first cantTellFor of the stretch; once unreadable readings last
+// cantTellFor, the reading's own wait takes over counted from when the stretch
+// began, whatever the earlier wait was (A1, N1).
 func waitNext(row *store.DNSProviderMove, v *MoveView, now time.Time) {
-	waiting := moveWaitingOn(v)
-	if !cantTell(v.DetailCode) {
-		waitFrom(row, waiting, now)
+	if pw := phaseWait(v.Move.Phase); pw != "" {
+		row.CantTellSince = nil
+		waitFrom(row, pw, now)
 		return
 	}
-	switch {
-	case row.WaitingOn != "":
-		waitFrom(row, row.WaitingOn, now)
-	case v.DetailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DESTINATION_UNREADABLE:
-		waitFrom(row, WaitingDestination, now)
-	case row.DelegationConfirmedAt != nil && now.Sub(*row.DelegationConfirmedAt) >= cantTellFor:
-		waitFrom(row, WaitingDelegation, *row.DelegationConfirmedAt)
-	default:
-		waitFrom(row, "", now)
+	if !cantTell(v.DetailCode) {
+		row.CantTellSince = nil
+		waitFrom(row, moveWaitingOn(v), now)
+		return
 	}
+	if row.CantTellSince == nil || row.CantTellSince.After(now) {
+		since := now
+		row.CantTellSince = &since
+	}
+	if now.Sub(*row.CantTellSince) >= cantTellFor {
+		waitFrom(row, cantTellWait(v.DetailCode), *row.CantTellSince)
+		return
+	}
+	waitFrom(row, row.WaitingOn, now)
 }
 
 // StallClock is when a move's wait starts to count toward its stall alert:
-// when it began, but for propagation, once the cache wait it is has run out.
+// when it began, or for propagation and return waits, once the cache wait
+// has run out (A2, N5).
 func StallClock(row store.DNSProviderMove) time.Time {
 	if row.WaitingSince == nil {
 		return time.Time{}
 	}
 	since := *row.WaitingSince
-	if row.WaitingOn != WaitingPropagation {
+	switch row.WaitingOn {
+	case WaitingPropagation:
+		return since.Add(quietPeriodDuration(row.QuietSeconds))
+	case WaitingReturn:
+		return since.Add(quietPeriodDuration(row.CancelQuietSeconds))
+	default:
 		return since
 	}
-	if row.DelegationState == delegationStateReturning {
-		return since.Add(quietPeriodDuration(row.CancelQuietSeconds))
-	}
-	return since.Add(quietPeriodDuration(row.QuietSeconds))
 }
 
 // saveReleaseWait saves that a move whose route Release DNS management already
@@ -183,6 +220,7 @@ func (p *Publisher) saveReleaseWait(ctx context.Context, domain string, mc moveC
 			return nil
 		}
 		now := p.now()
+		cur.CantTellSince = nil
 		waitFrom(&cur, WaitingRelease, now)
 		// Nobody asks the providers' nameservers about a domain left to its operator.
 		cur.Gaps, cur.CheckedAt, cur.UpdatedAt = nil, &now, now
@@ -212,9 +250,10 @@ func waitFrom(row *store.DNSProviderMove, waiting string, now time.Time) {
 // destination and the quiet period has ended, the destination once public DNS
 // named it, until the cancel quiet period ends after a return, and the
 // nameservers the registrar names when they are neither provider's (A5). known
-// is false when this check can't tell, as when public DNS can't be read from
-// here or no nameserver of any side answered, so the gaps saved stay as they
-// were (ADR 0138, section 8).
+// is false when this check can't tell (public DNS gave no reply from here, the
+// last reading was other and this check was inconclusive, a nameserver's own
+// host couldn't be resolved, the servers couldn't be read, or the context was
+// cancelled), so the gaps saved stay as they were (ADR 0138, section 8, N9).
 func (p *Publisher) moveGaps(ctx context.Context, domain string, ev *moveEval, mc *moveContext, fromProvider, toProvider string, fromWay, toWay resourcev1.RouteWay) (gaps []store.DNSMoveGap, known bool) {
 	if p.Delegation == nil {
 		return nil, true
@@ -230,6 +269,13 @@ func (p *Publisher) moveGaps(ctx context.Context, domain string, ev *moveEval, m
 	saveDelegation(&row, ev.moveDelegation)
 	state := ev.delegationState
 	if state != delegationStateSource && state != delegationStateDestination && state != delegationStateOther {
+		// N4: if delegation was last at neither provider (or still carries an
+		// other-side gap), an inconclusive blip must not fall back to asking
+		// the old provider and clear the other-side gap's clock.
+		if mc.existing.DelegationState == delegationStateOther ||
+			slices.ContainsFunc(mc.existing.Gaps, func(g store.DNSMoveGap) bool { return g.Side == store.DNSMoveOther }) {
+			return nil, false
+		}
 		// Split, mixed or unreadable: the last conclusive reading says where
 		// most visitors go, and both may be asked once delegation moved.
 		state = row.ConfirmedState
@@ -277,7 +323,11 @@ func (p *Publisher) moveGaps(ctx context.Context, domain string, ev *moveEval, m
 		asks = append(asks, ask{store.DNSMoveOther, "", ev.observedNS, false})
 	}
 	for _, a := range asks {
-		if g, ok := p.sideGap(ctx, domain, a.side, a.provider, a.nameservers, expected, a.proxied); ok {
+		g, ok, sideKnown := p.sideGap(ctx, domain, a.side, a.provider, a.nameservers, expected, a.proxied)
+		if !sideKnown {
+			return nil, false
+		}
+		if ok {
 			gaps = append(gaps, g)
 		}
 	}
@@ -288,12 +338,14 @@ func (p *Publisher) moveGaps(ctx context.Context, domain string, ev *moveEval, m
 }
 
 // sideGap asks each of a side's nameservers for every expected address, each
-// lookup on its own timeout and all at once, so a slow path doesn't read as one
-// that doesn't answer (A10). It says the side's first failure, if any. The gap
-// is full when no nameserver answered with any of the addresses (A4).
-func (p *Publisher) sideGap(ctx context.Context, domain, side, provider string, nameservers []string, expected []expectedAddr, proxied bool) (store.DNSMoveGap, bool) {
+// lookup on its own overall timeout and all at once, so a slow or dead public
+// resolver still leaves room to try the next resolver (A10, N7). It says the
+// side's first failure, if any. The gap is full when no nameserver answered
+// with any of the addresses (A4). known is false when a nameserver's own host
+// could not be resolved through public resolvers (N7).
+func (p *Publisher) sideGap(ctx context.Context, domain, side, provider string, nameservers []string, expected []expectedAddr, proxied bool) (gap store.DNSMoveGap, hasGap, known bool) {
 	if len(nameservers) == 0 {
-		return store.DNSMoveGap{}, false
+		return store.DNSMoveGap{}, false, true
 	}
 	want := map[string][]netip.Addr{}
 	for _, exp := range expected {
@@ -303,6 +355,7 @@ func (p *Publisher) sideGap(ctx context.Context, domain, side, provider string, 
 		ns, typ, missing string
 		code             dockwellv1.DnsMoveDetailCode
 		some             bool
+		unresolved       bool
 	}
 	var asked []result
 	for _, ns := range nameservers {
@@ -316,14 +369,21 @@ func (p *Publisher) sideGap(ctx context.Context, domain, side, provider string, 
 	for i := range asked {
 		wg.Go(func() {
 			r := &asked[i]
-			lookupCtx, cancel := context.WithTimeout(ctx, dnsproviders.DelegationQueryTimeout)
+			lookupCtx, cancel := context.WithTimeout(ctx, dnsproviders.DelegationOverallTimeout)
 			defer cancel()
 			ans, err := p.Delegation.AuthoritativeLookup(lookupCtx, r.ns, domain, r.typ)
+			if errors.Is(err, dnsproviders.ErrNameserverUnresolved) {
+				r.unresolved = true
+				return
+			}
 			r.code, r.missing = p.checkAuthoritativeAnswer(ctx, r.ns, domain, r.typ, want[r.typ], proxied, ans, err)
 			r.some = err == nil && ans.RCode == 0 && ans.Authoritative && answersWith(ans.Addresses, want[r.typ], proxied)
 		})
 	}
 	wg.Wait()
+	if slices.ContainsFunc(asked, func(r result) bool { return r.unresolved }) {
+		return store.DNSMoveGap{}, false, false
+	}
 	answered := slices.ContainsFunc(asked, func(r result) bool { return r.some })
 	for i := range asked {
 		r := &asked[i]
@@ -333,9 +393,9 @@ func (p *Publisher) sideGap(ctx context.Context, domain, side, provider string, 
 		return store.DNSMoveGap{
 			Side: side, Provider: provider, Code: r.code.String(), Nameserver: r.ns, RecordType: r.typ, Address: r.missing,
 			ServerID: serverOf(expected, r.typ, r.missing), Full: !answered,
-		}, true
+		}, true, true
 	}
-	return store.DNSMoveGap{}, false
+	return store.DNSMoveGap{}, false, true
 }
 
 // answersWith says an authoritative answer holds one of want, or, for a

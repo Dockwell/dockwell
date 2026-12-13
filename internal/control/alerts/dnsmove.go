@@ -89,7 +89,18 @@ func (s *signals) movesUncovered(ctx context.Context, full bool) ([]finding, err
 				continue
 			}
 			for _, g := range m.Gaps {
-				if g.Side != side || g.Full != full {
+				if g.Side != side {
+					continue
+				}
+				if g.Full != full {
+					// N2: a full gap is worse than a partial one, so it reads
+					// unknown for the partial rule instead of fine, keeping its
+					// pending clock and any open warning when a provider
+					// alternates between partial and full without starting one
+					// on a steady full outage.
+					if !full && g.Full {
+						f.verdict = unknown
+					}
 					continue
 				}
 				provider := gapLabel(m, g)
@@ -162,10 +173,16 @@ func stalledWords(domain, to, waitingOn string) (title, detail string) {
 			"Switching nameservers while DNSSEC is on would make the domain fail. Turn off DNSSEC in Traffic path, or cancel the move."
 	case publish.WaitingDelegation:
 		return "Public DNS can't confirm " + domain + "'s nameservers for its move to " + to,
-			"Public DNS can't be read, mixes the providers, or points at neither, so the move can't go on. Copy nameservers in Traffic path and set them at the registrar."
+			"Public DNS mixes the providers, points at neither, or names no zone, so the move can't go on. Copy nameservers in Traffic path and set them at the registrar."
+	case publish.WaitingCantRead:
+		return "This server can't read public DNS for " + domain + "'s move to " + to,
+			"Public DNS or DNSSEC couldn't be confirmed from this server, so the move waits. It goes on once this server can read public DNS again."
 	case publish.WaitingPropagation:
 		return "Public DNS still serves " + domain + "'s old nameservers for its move to " + to,
 			"Resolvers kept the old delegation past its longest TTL, so some visitors still go to the provider they cached. The move goes on as they catch up."
+	case publish.WaitingReturn:
+		return "Public DNS still serves " + to + "'s nameservers as " + domain + " returns",
+			"Resolvers kept " + to + "'s delegation past its longest TTL after the registrar switched back, so some visitors still go there. The move goes on as they catch up."
 	case publish.WaitingDestination:
 		return to + " doesn't hold every record " + domain + " needs to move",
 			"The move goes on once " + to + " holds a live record for each serving server. Open DNS connections from Traffic path if " + to + " can't be read, or cancel the move."

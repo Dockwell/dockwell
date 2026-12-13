@@ -108,4 +108,43 @@ describe("a backup's alert title (#1206 audit's re-check, N1)", () => {
 
     await activateLocale("en");
   });
+
+  it("localizes DNS move stalled variants including cant_read and return in English and zh-CN (N5, N8)", async () => {
+    const base = {
+      subjectName: "app.example.com",
+      serverId: "",
+      serverName: "",
+      where: "Hetzner",
+      value: 0,
+      title: "",
+    };
+    const variants = ["dns_move_delegation", "dns_move_cant_read", "dns_move_propagation", "dns_move_return"];
+
+    await activateLocale("en");
+    const enTitles = variants.map((variant) =>
+      alertTitle({ ...base, condition: AlertRule_Condition.DNS_MOVE_STALLED, variant }, i18n),
+    );
+    const enDetails = variants.map((variant) => fleetAlertDetail({ ...base, variant }, i18n));
+    expect(enTitles[1]).toBe("This server can't read public DNS for app.example.com's move to Hetzner");
+    expect(enDetails[1]).toContain("couldn't be confirmed from this server");
+    expect(enDetails[1]).not.toContain("Copy nameservers");
+    expect(enDetails[0]).not.toContain("can't be read");
+    expect(enTitles[3]).toBe("Public DNS still serves Hetzner's nameservers as app.example.com returns");
+    expect(enDetails[3]).toContain("after the registrar switched back");
+
+    await activateLocale("zh-CN");
+    try {
+      const zhTitles = variants.map((variant) =>
+        alertTitle({ ...base, condition: AlertRule_Condition.DNS_MOVE_STALLED, variant }, i18n),
+      );
+      const zhDetails = variants.map((variant) => fleetAlertDetail({ ...base, variant }, i18n));
+      for (let i = 0; i < variants.length; i++) {
+        expect(zhTitles[i]).not.toBe(enTitles[i]);
+        expect(zhDetails[i]).not.toBe(enDetails[i]);
+        expect(zhDetails[i]?.length ?? 0).toBeGreaterThan(10);
+      }
+    } finally {
+      await activateLocale("en");
+    }
+  });
 });
