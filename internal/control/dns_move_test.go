@@ -1896,7 +1896,8 @@ func TestLiveFleetDnsMoveReleaseDoesNotResurrectAReceipt(t *testing.T) {
 }
 
 type gatedDelegation struct {
-	inner dnsproviders.DelegationReader
+	inner   dnsproviders.DelegationReader
+	holdTTL bool
 
 	mu      sync.Mutex
 	armed   bool
@@ -1909,6 +1910,15 @@ func (g *gatedDelegation) Delegation(ctx context.Context, zone string) (dnsprovi
 }
 
 func (g *gatedDelegation) AuthoritativeLookup(ctx context.Context, ns, name, rrType string) (dnsproviders.AuthoritativeAnswer, error) {
+	if !g.holdTTL {
+		if err := g.pause(ctx); err != nil {
+			return dnsproviders.AuthoritativeAnswer{}, err
+		}
+	}
+	return g.inner.AuthoritativeLookup(ctx, ns, name, rrType)
+}
+
+func (g *gatedDelegation) pause(ctx context.Context) error {
 	g.mu.Lock()
 	pause := g.armed
 	if pause {
@@ -1921,18 +1931,88 @@ func (g *gatedDelegation) AuthoritativeLookup(ctx context.Context, ns, name, rrT
 		select {
 		case <-release:
 		case <-ctx.Done():
-			return dnsproviders.AuthoritativeAnswer{}, ctx.Err()
+			return ctx.Err()
 		}
 	}
-	return g.inner.AuthoritativeLookup(ctx, ns, name, rrType)
+	return nil
 }
 
 func (g *gatedDelegation) ZoneNSAndSOATTL(ctx context.Context, nameservers []string, zone string) (uint32, error) {
+	if g.holdTTL {
+		if err := g.pause(ctx); err != nil {
+			return 0, err
+		}
+	}
 	return g.inner.ZoneNSAndSOATTL(ctx, nameservers, zone)
 }
 
 func (g *gatedDelegation) ZoneDNSKEY(ctx context.Context, nameservers []string, zone string) (bool, error) {
 	return g.inner.ZoneDNSKEY(ctx, nameservers, zone)
+}
+
+type moveWaitContext struct {
+	context.Context
+	onDone func()
+}
+
+func (c moveWaitContext) Done() <-chan struct{} {
+	c.onDone()
+	return c.Context.Done()
+}
+
+func TestLiveFleetDnsMoveEvaluateReadsAfterRequest(t *testing.T) {
+	t.Parallel()
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	ms := newDNSMoveStandOn(t, store.SQLite, func(ms *dnsMoveStand, srv *Server) {
+		srv.publisher.Delegation = &gatedDelegation{
+			inner: ms.del, holdTTL: true, armed: true, entered: entered, release: release,
+		}
+	})
+	const name, domain = "fresh-eval", "fresh-eval.example.com"
+	ms.seedLiveFleetDomainOnCloudflare(t, name, domain)
+	ms.del.SetZoneTTL("example.com", 60)
+	ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+		State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+	})
+	start, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+		Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ms.applyChange(t, start.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatal(got.GetError())
+	}
+
+	// Start wakes the watcher. Its TTL read follows its read of the old delegation.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("watcher did not reach the TTL gate")
+	}
+	ms.delegateToHetzner(domain)
+
+	// Wait until EvaluateMove selects on the in-flight probe before releasing it.
+	waiting := make(chan struct{})
+	request := moveWaitContext{Context: ctx, onDone: sync.OnceFunc(func() { close(waiting) })}
+	go func() {
+		select {
+		case <-waiting:
+			unblock()
+		case <-ctx.Done():
+		}
+	}()
+	row, err := ms.f.server.publisher.EvaluateMove(request, domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row == nil || row.Phase != store.DNSMoveVerified || row.DelegatedAt == nil {
+		t.Fatalf("EvaluateMove after switching delegation = %+v, want verified with delegated_at", row)
+	}
 }
 
 // D1 & D15: delegated_at persists across a temporary drop back to planned while
