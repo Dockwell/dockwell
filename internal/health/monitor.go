@@ -123,6 +123,7 @@ type watched struct {
 	meshAddresses             []string
 	needsMeshDNS, meshEnabled bool // its addresses in this server's private block
 	started                   time.Time
+	runningTick               uint64 // kernel boot ticks when this run was last seen running
 	state                     dockwellv1.HealthState
 	since                     time.Time
 	last                      *Result
@@ -152,6 +153,18 @@ func (m *Monitor) Running() []string {
 	}
 	slices.Sort(ids)
 	return ids
+}
+
+// LastRunning returns the current run's Docker start stamp and the monotonic
+// time an inspection last saw that run alive. The stamp identifies the run
+// even if the wall clock has moved since Docker recorded it.
+func (m *Monitor) LastRunning(id string) (time.Time, uint64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if w := m.watched[id]; w != nil {
+		return w.started, w.runningTick
+	}
+	return time.Time{}, 0
 }
 
 func (m *Monitor) init() {
@@ -581,7 +594,13 @@ func (m *Monitor) read(ctx context.Context, id string, w *watched) {
 	// paused or stopped is so to a check under way too, which then says nothing.
 	w.dockerState = dockerStateOf(s)
 	restarted := !c.State.StartedAt.IsZero() && !c.State.StartedAt.Equal(w.started)
+	if restarted {
+		w.runningTick = 0
+	}
 	w.started = c.State.StartedAt
+	if s.Running && !s.Restarting {
+		w.runningTick = docker.BootTicks()
+	}
 	w.address = Address(c.NetworkSettings.Networks)
 	if w.check == nil {
 		switch hc := c.Config.Healthcheck; {

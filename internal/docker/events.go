@@ -65,6 +65,8 @@ type Event struct {
 	ID string
 	// At is when.
 	At time.Time
+	// ExitCode is Docker's reported exit code on a die event, when present.
+	ExitCode string
 }
 
 // PastEvents is what Docker still holds of what happened up to now, oldest
@@ -91,7 +93,10 @@ func (c *Client) PastEvents(ctx context.Context, now time.Time) ([]Event, error)
 			Type   string `json:"Type"`
 			Action string `json:"Action"`
 			Actor  struct {
-				ID string `json:"ID"`
+				ID         string `json:"ID"`
+				Attributes struct {
+					ExitCode string `json:"exitCode"`
+				}
 			} `json:"Actor"`
 			Time     int64 `json:"time"`
 			TimeNano int64 `json:"timeNano"`
@@ -106,7 +111,7 @@ func (c *Client) PastEvents(ctx context.Context, now time.Time) ([]Event, error)
 		if e.TimeNano == 0 {
 			at = time.Unix(e.Time, 0)
 		}
-		out = append(out, Event{Type: e.Type, Action: e.Action, ID: e.Actor.ID, At: at})
+		out = append(out, Event{Type: e.Type, Action: e.Action, ID: e.Actor.ID, At: at, ExitCode: e.Actor.Attributes.ExitCode})
 		if len(out) > 4*EventsHeld {
 			// More than Docker is known to hold: read no further than is useful.
 			return out, nil

@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"maps"
 	"net/http"
@@ -643,12 +644,102 @@ func TestALostOneIsntStartedBesideAnotherThatCameSince(t *testing.T) {
 	s.nothingStarted(t, lost, since)
 }
 
-// The server's clock was ahead as Docker started web, and has stepped back since:
-// Docker's events up to now leave out web's start, stamped later than now. A
-// person's stop of it then has no start before it in what Docker says, which is
-// how Docker's own stop reads as it comes back from being killed. The agent takes
-// it for unsure, never for lost, and starts nothing (the check of 81a8549a2, H1).
-func TestAStopAfterTheClockWentBackIsntTakenForDockers(t *testing.T) {
+func (s *stand) rememberRunningWeb(t *testing.T) uint64 {
+	t.Helper()
+	web := s.e.Container("web")
+	if web == nil || !web.State.Running {
+		t.Fatal("web was never observed running")
+	}
+	read := docker.BootTicks()
+	if read < 4 {
+		t.Skip("needs the Linux boot clock")
+	}
+	seen := read - 2
+	s.r.lastRunning = func(id string) (time.Time, uint64) {
+		if id == web.ID {
+			return web.State.StartedAt, seen
+		}
+		return time.Time{}, 0
+	}
+	return seen
+}
+
+func TestDockerRestartRecoversTheSameRunAfterAClockCorrection(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		startClock, exitClock time.Duration
+		futureFinish          bool
+	}{
+		{name: "future start", startClock: 2 * time.Hour},
+		{name: "both times in the past, finish before start", startClock: -time.Minute, exitClock: -2 * time.Minute},
+		{name: "future finish with a matching exit event", startClock: -time.Minute, futureFinish: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newStand(t)
+			s.e.SetClockAhead(tc.startClock)
+			s.run(t, webRef, nginx, nil)
+			s.connected()
+			seen := s.rememberRunningWeb(t)
+			was := s.e.Container("web").ID
+			s.e.SetClockAhead(tc.exitClock)
+			s.e.DaemonKilled()
+			s.e.SetClockAhead(0)
+			if tc.futureFinish {
+				s.e.Edit(was, func(c *docker.Container) { c.State.FinishedAt = time.Now().Add(time.Hour) })
+			}
+			s.r.daemonStart = func(context.Context) uint64 { return seen + 1 }
+			s.noted(t)
+			if st := s.stands(t); !st.Lost || st.Stopped || st.Unsure != "" {
+				t.Fatalf("web stands %+v, want Docker's stop", st)
+			}
+			s.r.startLost(t.Context())
+			if web := s.e.Container("web"); web == nil || !web.State.Running || web.ID != was {
+				t.Fatalf("web must run again in the same container, got %+v", web)
+			}
+			if entry := s.said(webRef); entry.What != desired.Started || entry.Reason != lostNote {
+				t.Fatalf("the journal says %+v, want a start after Docker came back", entry)
+			}
+		})
+	}
+}
+
+func TestManualStopAfterClockCorrectionStaysDown(t *testing.T) {
+	for _, action := range []string{"stop", "kill", "stop before daemon restart"} {
+		t.Run(action, func(t *testing.T) {
+			s := newStand(t)
+			s.e.SetClockAhead(2 * time.Hour)
+			s.run(t, webRef, nginx, nil)
+			s.connected()
+			seen := s.rememberRunningWeb(t)
+			s.r.daemonStart = func(context.Context) uint64 { return seen - 1 }
+			s.e.SetClockAhead(0)
+			if action == "kill" {
+				s.e.Kill("web")
+			} else if err := s.e.Client().StopContainer(t.Context(), "web", time.Second); err != nil {
+				t.Fatal(err)
+			}
+			if action == "stop before daemon restart" {
+				s.e.DaemonKilled()
+				s.r.daemonStart = func(context.Context) uint64 { return seen + 1 }
+			}
+			s.noted(t)
+			st := s.stands(t)
+			if st.Lost || (action != "stop before daemon restart" && !st.Stopped) {
+				t.Fatalf("web stands %+v after %s, want the stop kept", st, action)
+			}
+			s.r.startLost(t.Context())
+			s.presence.set(false, time.Now().Add(-time.Hour))
+			s.pass(t)
+			if s.webRuns() {
+				t.Fatalf("started what a person stopped with Docker %s", action)
+			}
+		})
+	}
+}
+
+// Without the running inspection or verified daemon start, a stop with a future
+// start time has too little evidence to tell a person's stop from Docker's.
+func TestAStopAfterTheClockWentBackWithoutEvidenceIsReported(t *testing.T) {
 	s := newStand(t)
 	s.e.SetClockAhead(10 * time.Minute)
 	s.run(t, webRef, nginx, nil)
@@ -660,7 +751,7 @@ func TestAStopAfterTheClockWentBackIsntTakenForDockers(t *testing.T) {
 	}
 	s.noted(t)
 	st := s.stands(t)
-	if st.Lost || st.Stopped || !strings.Contains(st.Unsure, "clock went back") {
+	if st.Lost || st.Stopped || !strings.Contains(st.Unsure, "timestamps disagree") {
 		t.Fatalf("a person's stop after the clock went back stands %+v; want unsure, for the clock", st)
 	}
 	s.r.startLost(t.Context())
@@ -668,6 +759,9 @@ func TestAStopAfterTheClockWentBackIsntTakenForDockers(t *testing.T) {
 	s.pass(t)
 	if s.webRuns() {
 		t.Fatal("started what a person stopped after the clock went back")
+	}
+	if entry := s.said(webRef); entry.What != desired.Waiting || !strings.Contains(entry.Reason, "Start it from the control plane") {
+		t.Fatalf("the journal says %+v, want a wait with an action", entry)
 	}
 
 	// The same stop with the clock right all along is a person's.

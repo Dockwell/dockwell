@@ -45,7 +45,7 @@ Every scenario checks these once its fault is put right, with up to 60 s to sett
 4. **Every reconcile reaches Activity once.** Each entry the agent wrote in its journal, read from the journal before the hand-back, is one `server.reconciled_*` event, and no entry is two. A count of dropped entries is one `server.reconciled_dropped`, however often it's sent.
 5. **The store and the agent agree once it's back.** `chaos-1` is connected, `drift list` says nothing of it, and each resource runs the store's live image. At every scenario's end, the harness stops the agent and reads its records with its key: each has that image and a revision no higher than the store's, and there are no extra records. A record can lag after a rollback with no step; the next fill brings it up. After the agent reconnects, the invariants are checked again, including whether it sent a receipt twice.
 
-And as #35 asks, **traffic keeps flowing**: every request to `web` is answered outside the deliberate outages, including the fixture restart after `away/clock`.
+And as #35 asks, **traffic keeps flowing**: every request to `web` is answered, but while Docker is down and while `web`'s container is gone on purpose.
 
 ## The scenarios
 
@@ -53,7 +53,7 @@ And as #35 asks, **traffic keeps flowing**: every request to `web` is answered o
 |---|---|---|---|
 | `change/kill-agent` | mid-change | kill the agent, start it 3 s later | a step cut short is resumed or failed by the control plane, not half kept |
 | `change/kill-control` | mid-change | kill the control plane, start it 3 s later | an applying change survives its control plane, and the agent finishes what it was doing |
-| `change/kill-docker` | mid-change | kill Docker, start it 3 s later | a step whose engine goes away ends, applied or failed, and the store says which |
+| `change/kill-docker` | mid-change | kill Docker, start it 3 s later | the change ends and the store says how it ended. Without `live-restore`, the second and third rounds require Activity to report the agent restarting the same `web` container that `away/clock` left with a future start time |
 | `change/cut` | mid-change | cut for 40 s | longer than either side's 30 s of silence, so both see the stream gone |
 | `change/full-disk` | mid-change | fill the disk, free it 10 s later | a step whose record can't be kept says so, and the control plane sends it again |
 | `change/clock` | mid-change | the clock 2 h ahead, back 10 s later | timers run on the monotonic clock, and certificates still verify |
@@ -64,7 +64,7 @@ And as #35 asks, **traffic keeps flowing**: every request to `web` is answered o
 | `away/kill-docker` | mid-reconcile | stop `spare`, hold its port and kill Docker; its `always` policy tries it when Docker returns, then the port is freed | Docker must leave `State.Error`, and the agent starts it; the scenario fails if that failed-start condition wasn't reached |
 | `away/full-disk` | mid-reconcile | fill the disk while away, remove `web`, then free the disk | Docker is left alone until the agent can keep its pending action durably, then `web` is made again and its receipt reaches Activity |
 | `away/answer-unkept` | mid-reconcile | the full disk prevents saving the hand-back acknowledgement, then the agent is killed | an entry sent twice is on Activity once |
-| `away/clock` | mid-reconcile | the clock 2 h ahead while away, back before the hand-back, whose acknowledgement can't be kept | an entry from ahead, sent twice, is on Activity once |
+| `away/clock` | mid-reconcile | the clock 2 h ahead while away, back before the hand-back, whose acknowledgement can't be kept | an entry from ahead, sent twice, is on Activity once. Docker keeps the future start time on the running `web` container for the next round |
 | `cache/corrupt` | agent stopped | corrupt the cache | records that don't open are put aside and filled again; nothing on the server changes |
 
 The slice 3 proof ADR 0054 describes is `away/kill-control` and `away/kill-docker` together: the control server stopped, a container removed and one that can't start, the agent restarted, everything back, and Activity saying so.
@@ -73,7 +73,6 @@ The slice 3 proof ADR 0054 describes is `away/kill-control` and `away/kill-docke
 
 - A scenario has a four-minute deadline, including its fault, recovery and checks. Once the fault is put right, it has at most 60 s for the invariants to hold. The cuts take longest, as detecting silence takes about 30 s.
 - The stand is made once, about a minute with its images, and each scenario starts from where the last one left it, with the invariants as its starting state.
-- After `away/clock` passes its checks, the harness restarts `web` in place to clear Docker's future start timestamp. If that timestamp reaches the next round's daemon kill, the agent cannot distinguish the resulting stop from a person's stop and leaves `web` down under ADR 0054 ([#1177](https://github.com/Dockwell/dockwell/issues/1177)).
 - After a scenario fails, the harness starts whichever of `web`, `slow` and `spare` it left stopped, and says so, so one failure isn't counted again against each scenario after it. The failed scenario stays failed.
 - The pull-request job has a 30-minute limit; the nightly job runs three rounds with a 60-minute limit.
 

@@ -160,7 +160,7 @@ func (s systemd) source(ctx context.Context) (source, error) {
 	// and verify the daemon still owns it before accepting the service as our target.
 	listens, err := boundedOutput(cleanCommand(ctx, systemctl, "show", "docker.socket", "--property=Listen", "--value"), 4096)
 	if err != nil || (strings.TrimSpace(string(listens)) != "/run/docker.sock (Stream)" && strings.TrimSpace(string(listens)) != "/var/run/docker.sock (Stream)") ||
-		!ownsSocket(proc) {
+		!docker.OwnsDefaultSocket(uint64(n)) {
 		return source{}, errSource
 	}
 	if err := trustedDirectory(filepath.Dir(configPath)); err != nil {
@@ -198,35 +198,6 @@ func processStarted(proc string) (time.Time, error) {
 	// Linux exposes proc start time in USER_HZ (100 ticks/sec on the
 	// supported architectures). Round up to the end of the sampled tick.
 	return now.Add(time.Duration(ticks+1)*10*time.Millisecond - time.Duration(boot.Nano())), nil
-}
-
-func ownsSocket(proc string) bool {
-	contents, err := readBounded("/proc/net/unix", configLimit)
-	if err != nil {
-		return false
-	}
-	for line := range strings.SplitSeq(string(contents), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != 8 || (fields[7] != "/run/docker.sock" && fields[7] != "/var/run/docker.sock") {
-			continue
-		}
-		f, err := os.Open(filepath.Join(proc, "fd")) //nolint:gosec // proc is an inspected numeric PID below /proc
-		if err != nil {
-			return false
-		}
-		names, err := f.Readdirnames(2048)
-		_ = f.Close()
-		if err != nil && !errors.Is(err, io.EOF) {
-			return false
-		}
-		for _, name := range names {
-			target, err := os.Readlink(filepath.Join(proc, "fd", name))
-			if err == nil && target == "socket:["+fields[6]+"]" {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func (systemd) validate(ctx context.Context, src source, data []byte) error {
