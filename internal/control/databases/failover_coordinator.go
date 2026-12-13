@@ -48,6 +48,9 @@ func (h *Handler) RunFailoverCoordinator(ctx context.Context) {
 	if h.failover == nil {
 		return
 	}
+	if h.db != nil {
+		go h.runFailoverEvidence(ctx)
+	}
 	h.discardStaleAutoFailoverPlans(ctx)
 	tick := h.failover.tickDur()
 	ticker := time.NewTicker(tick)
@@ -1599,7 +1602,7 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 	syncAliveAt := lastAliveAt
 	if recovered != nil {
 		isSync = isSync && recoveredSyncCovers(recoveredSyncFlush, receivedLSN)
-		syncAliveAt = latestFailoverGrant(lastGrantAt, lastWitnessAt, rGrantAgeMs, rUptimeMs)
+		syncAliveAt = latestFailoverGrant(h.failover.startedAt, lastWitnessAt, rGrantAgeMs, rUptimeMs)
 	}
 	syncConfirmed := isConfirmedSynchronous(isSync, syncConfirmedSince, lastSyncConfirmedAt, lastGrantAt, syncAliveAt)
 	if stoppedAgo, streamCode, streamReason, streamOK := evaluateStreamingConfirmation(
@@ -1614,7 +1617,7 @@ func (h *Handler) evaluateFailoverTarget(ctx context.Context, t *armedFailoverTa
 	if !syncConfirmed {
 		if recovered != nil && engineLag.timedCoverage(t.replica.GetEngine(), receivedLSN, lastWitness.ReceivedGtids, lastWitness.GetCacheReplId()).IsZero() {
 			h.holdBackFailover(ctx, t, heldBack, "failover_lag_unknown",
-				fmt.Sprintf("Dockwell could not date a primary position received by %s.", t.standbyName), 0, 0, openAlerts)
+				fmt.Sprintf("Dockwell could not tell when %s last received the primary's writes.", t.standbyName), 0, 0, openAlerts)
 			return
 		}
 		lagSec, lagBytes, lagCode, lagReason, lagOK := evaluateAsyncFailoverLag(t,
@@ -2262,13 +2265,13 @@ func (h *Handler) executeAutomaticPromotion(
 	syncAliveAt := lastAliveAt
 	if recovered != nil {
 		isSync = isSync && recoveredSyncCovers(recoveredSyncFlush, receivedLSN)
-		syncAliveAt = latestFailoverGrant(preCGrantAt, lastWitnessAt, lastWitness.GetLastGrantAgeMs(), lastWitness.GetAgentUptimeMs())
+		syncAliveAt = latestFailoverGrant(h.failover.startedAt, lastWitnessAt, lastWitness.GetLastGrantAgeMs(), lastWitness.GetAgentUptimeMs())
 	}
 	syncConfirmed := isConfirmedSynchronous(isSync, syncConfirmedSince, lastSyncConfirmedAt, preCGrantAt, syncAliveAt)
 	sampleAt := engineLag.timedCoverage(t.replica.GetEngine(), receivedLSN, state.ReceivedGtids, state.GetCacheReplId())
 	if recovered != nil && !syncConfirmed && sampleAt.IsZero() {
 		h.holdBackFailover(ctx, t, false, "failover_lag_unknown",
-			fmt.Sprintf("Dockwell could not date a primary position received by %s.", t.standbyName), 0, 0, openAlerts)
+			fmt.Sprintf("Dockwell could not tell when %s last received the primary's writes.", t.standbyName), 0, 0, openAlerts)
 		return
 	}
 	if stoppedAgo, streamCode, streamReason, streamOK := evaluateStreamingConfirmation(
@@ -2321,7 +2324,7 @@ func (h *Handler) executeAutomaticPromotion(
 	var lossBoundSeconds *int64
 	if !syncConfirmed && !sampleAt.IsZero() {
 		controlGrant := h.failover.startedAt
-		if preCGrantGen == gen && !preCGrantAt.IsZero() {
+		if preCGrantGen == gen && !preCGrantAt.IsZero() && (recovered == nil || preCGrantAt.After(controlGrant)) {
 			controlGrant = preCGrantAt
 		}
 		latestGrant := latestFailoverGrant(controlGrant, lastWitnessAt, lastWitness.GetLastGrantAgeMs(), lastWitness.GetAgentUptimeMs())
@@ -2454,7 +2457,7 @@ func (h *Handler) executeAutomaticPromotion(
 		vetoRes.GetAgentUptimeMs(), vetoRes.GetLastGrantAgeMs(), barrier,
 	)
 	controlGrant := h.failover.startedAt
-	if lastCGrantGen == gen && !lastCGrantAt.IsZero() {
+	if lastCGrantGen == gen && !lastCGrantAt.IsZero() && (recovered == nil || lastCGrantAt.After(controlGrant)) {
 		controlGrant = lastCGrantAt
 	}
 	latestGrant := latestFailoverGrant(controlGrant, monoNowPost, vetoRes.GetLastGrantAgeMs(), vetoRes.GetAgentUptimeMs())

@@ -5,6 +5,8 @@ package databases
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 	"time"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
@@ -14,24 +16,25 @@ import (
 )
 
 const (
-	failoverEvidenceVersion = 1
-	failoverEvidenceMaxAge  = time.Minute
-	failoverEvidenceMaxSize = 1 << 20
+	failoverEvidenceVersion  = 2
+	failoverEvidenceMaxAge   = time.Minute
+	failoverEvidenceMaxSize  = 1 << 20
+	failoverEvidenceInterval = 2 * database.FailoverRenewInterval
 )
 
 type failoverEvidenceKey struct {
-	Primary, Standby, Slot        string
-	ServiceChange, CopyChange     string
-	ServiceRevision, CopyRevision int
-	Generation                    uint64
-	Engine                        spec.ReplicaEngine
-	Mode                          spec.DatabaseFailoverMode
+	Primary, Standby, Slot, CopyID string
+	ServiceChange, CopyChange      string
+	ServiceRevision, CopyRevision  int
+	Generation                     uint64
+	Engine                         spec.ReplicaEngine
+	Mode                           spec.DatabaseFailoverMode
 }
 
 func primaryEvidenceKey(rep *spec.PostgresReplica, policy *spec.DatabaseFailover, service, copyRow store.Resource) failoverEvidenceKey {
 	return failoverEvidenceKey{
 		Primary: rep.GetPrimaryServer(), Standby: rep.GetServer(), Slot: rep.GetSlot(), Generation: rep.GetFailoverGeneration(),
-		ServiceChange: service.ChangeID, CopyChange: copyRow.ChangeID,
+		ServiceChange: service.ChangeID, CopyChange: copyRow.ChangeID, CopyID: copyRow.ID,
 		ServiceRevision: service.Revision, CopyRevision: copyRow.Revision,
 		Engine: rep.GetEngine(), Mode: policy.GetMode(),
 	}
@@ -51,15 +54,15 @@ type savedPrimaryEvidence struct {
 	Boot    string
 	Key     failoverEvidenceKey
 
-	GrantAt, StreamingAt, StopPendingAt time.Time
-	SyncSince, SyncAt                   time.Time
-	SyncFlushLSN                        string
+	GrantAt, StreamingAt, StopPendingAt time.Time `json:",omitzero"`
+	SyncSince, SyncAt                   time.Time `json:",omitzero"`
+	SyncFlushLSN                        string    `json:",omitempty"`
 	Grants                              []savedFailoverGrant
 	Positions                           []savedFailoverPosition
 }
 
 type savedFailoverGrant struct {
-	Nonce [16]byte
+	Nonce []byte
 	Sent  int64
 	At    time.Time
 }
@@ -93,15 +96,19 @@ func (f *failoverRuntime) encodePrimaryEvidence(key failoverEvidenceKey, st *fai
 		e.SyncFlushLSN = st.lastReplicaFlushLSN
 	}
 	for _, grant := range st.renewalTiming.grants {
-		e.Grants = append(e.Grants, savedFailoverGrant{Nonce: grant.nonce, Sent: grant.sent, At: grant.at})
+		if st.lastGrantAt.Sub(grant.at) > failoverLeaseWindow {
+			continue
+		}
+		e.Grants = append(e.Grants, savedFailoverGrant{Nonce: grant.nonce[:], Sent: grant.sent, At: grant.at})
 	}
-	for _, sample := range st.engineLag.wal {
+	cutoff := st.lastGrantAt.Add(-st.evidenceLimit)
+	for _, sample := range recentEvidencePositions(st.engineLag.wal, cutoff, func(s failoverWALSample) time.Time { return s.at }) {
 		e.Positions = append(e.Positions, savedFailoverPosition{At: sample.at, Timed: sample.timed, WAL: sample.lsn})
 	}
-	for _, sample := range st.engineLag.gtids {
+	for _, sample := range recentEvidencePositions(st.engineLag.gtids, cutoff, func(s failoverGTIDSample) time.Time { return s.at }) {
 		e.Positions = append(e.Positions, savedFailoverPosition{At: sample.at, Timed: sample.timed, GTIDs: new(sample.gtid)})
 	}
-	for _, sample := range st.engineLag.caches {
+	for _, sample := range recentEvidencePositions(st.engineLag.caches, cutoff, func(s failoverCacheSample) time.Time { return s.at }) {
 		r := sample.reading
 		e.Positions = append(e.Positions, savedFailoverPosition{At: sample.at, Timed: sample.timed, Cache: &savedFailoverCachePosition{
 			Stream: r.GetCacheReplId(), Offset: r.CachePrimaryOffset, PendingBytes: r.CachePendingBytes,
@@ -114,6 +121,15 @@ func (f *failoverRuntime) encodePrimaryEvidence(key failoverEvidenceKey, st *fai
 		return "", nil
 	}
 	return string(raw), err
+}
+
+// Keep the newest sample even if old so the lag check can report its age.
+func recentEvidencePositions[T any](samples []T, cutoff time.Time, at func(T) time.Time) []T {
+	first := 0
+	for first+1 < len(samples) && at(samples[first]).Before(cutoff) {
+		first++
+	}
+	return samples[first:]
 }
 
 func (f *failoverRuntime) decodePrimaryEvidence(encoded string, key failoverEvidenceKey) (savedPrimaryEvidence, bool) {
@@ -135,11 +151,11 @@ func (f *failoverRuntime) decodePrimaryEvidence(encoded string, key failoverEvid
 		previous = sample.At
 	}
 	if len(e.Grants) > recentFailoverGrants || e.SyncSince.IsZero() != e.SyncAt.IsZero() || e.SyncSince.After(e.SyncAt) || e.SyncAt.After(e.GrantAt) ||
-		e.StreamingAt.After(e.GrantAt) || e.StopPendingAt.After(e.GrantAt) {
+		e.StreamingAt.After(f.startedAt) || e.StopPendingAt.After(e.GrantAt) {
 		return savedPrimaryEvidence{}, false
 	}
 	for _, grant := range e.Grants {
-		if grant.At.IsZero() || grant.At.After(e.GrantAt) || grant.Sent < 0 {
+		if len(grant.Nonce) != 16 || grant.At.IsZero() || grant.At.After(e.GrantAt) || grant.Sent < 0 {
 			return savedPrimaryEvidence{}, false
 		}
 	}
@@ -169,7 +185,7 @@ func (f *failoverRuntime) restorePrimaryEvidenceLocked(st *failoverDBState, key 
 	}
 	st.renewalTiming = failoverRenewalTiming{generation: key.Generation}
 	for _, g := range e.Grants {
-		st.renewalTiming.grants = append(st.renewalTiming.grants, failoverGrantTiming{nonce: g.Nonce, sent: g.Sent, at: g.At})
+		st.renewalTiming.grants = append(st.renewalTiming.grants, failoverGrantTiming{nonce: [16]byte(g.Nonce), sent: g.Sent, at: g.At})
 	}
 	st.engineLag = engineLagTelemetry{generation: key.Generation}
 	for _, sample := range e.Positions {
@@ -239,4 +255,136 @@ func clearSavedSyncEvidence(ctx context.Context, tx *store.Tx, dbID string) erro
 		return err
 	}
 	return tx.SaveDatabaseFailoverEvidence(ctx, dbID, string(evidence))
+}
+
+func (h *Handler) runFailoverEvidence(ctx context.Context) {
+	ticker := time.NewTicker(failoverCoordinatorTick)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			h.flushPrimaryEvidence(ctx)
+		}
+	}
+}
+
+func (h *Handler) flushPrimaryEvidence(ctx context.Context) {
+	f := h.failover
+	f.mu.Lock()
+	now := f.nowMono()
+	var pending []string
+	for id, st := range f.dbs {
+		if f.evidenceDue(st, now) {
+			pending = append(pending, id)
+		}
+	}
+	f.mu.Unlock()
+	for _, id := range pending {
+		if ctx.Err() != nil {
+			return
+		}
+		h.flushDatabaseEvidence(ctx, id)
+	}
+}
+
+func (f *failoverRuntime) evidenceDue(st *failoverDBState, now time.Time) bool {
+	if f.bootID == "" || st.evidenceKey.Generation == 0 || st.lastGrantAt.IsZero() ||
+		st.lastGrantAt.Equal(st.lastSavedGrant) || now.Before(st.evidenceRetryAt) ||
+		now.Sub(st.lastGrantAt) > failoverEvidenceMaxAge {
+		return false
+	}
+	// Save once more when renewals go quiet, even if the last grant fell
+	// inside the normal write interval.
+	return st.lastGrantAt.Sub(st.lastSavedGrant) >= failoverEvidenceInterval ||
+		now.Sub(st.lastGrantAt) >= database.FailoverRenewInterval+database.FailoverRenewTimeout
+}
+
+func (h *Handler) flushDatabaseEvidence(ctx context.Context, dbID string) {
+	ctx, cancel := context.WithTimeout(ctx, database.FailoverRenewTimeout)
+	defer cancel()
+	f := h.failover
+	f.mu.Lock()
+	st := f.dbLocked(dbID)
+	if !f.evidenceDue(st, f.nowMono()) {
+		f.mu.Unlock()
+		return
+	}
+	snapshot := *st
+	snapshot.engineLag = st.engineLag.snapshot()
+	snapshot.renewalTiming.grants = slices.Clone(st.renewalTiming.grants)
+	f.mu.Unlock()
+
+	key := snapshot.evidenceKey
+	raw, err := f.encodePrimaryEvidence(key, &snapshot, snapshot.lastRenewalTimed)
+	if err != nil {
+		return
+	}
+	var saved, obsolete bool
+	err = h.db.Update(ctx, func(tx *store.Tx) error {
+		// A Hello or a failed sync reading may have changed the proof
+		// while this checkpoint was waiting on the store.
+		f.mu.Lock()
+		current := st.evidenceKey == key && (snapshot.syncConfirmedSince.IsZero() ||
+			snapshot.syncConfirmedSince.Equal(st.syncConfirmedSince))
+		f.mu.Unlock()
+		if !current {
+			return nil
+		}
+		// A revision may have disarmed, promoted or deleted the database
+		// since the renewal read it. Do not put its evidence back.
+		service, err := tx.GetResourceByID(ctx, dbID)
+		if errors.Is(err, store.ErrNotFound) {
+			obsolete = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if service.Revision != key.ServiceRevision || service.ChangeID != key.ServiceChange || len(service.Spec) == 0 {
+			obsolete = true
+			return nil
+		}
+		copyRow, err := tx.GetResourceByID(ctx, key.CopyID)
+		if errors.Is(err, store.ErrNotFound) {
+			obsolete = true
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if copyRow.Revision != key.CopyRevision || copyRow.ChangeID != key.CopyChange || len(copyRow.Spec) == 0 {
+			obsolete = true
+			return nil
+		}
+		state, err := tx.GetDatabaseFailoverState(ctx, dbID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if state.Generation > key.Generation {
+			obsolete = true
+			return nil
+		}
+		if err := tx.SaveDatabaseFailoverEvidence(ctx, dbID, raw); err != nil {
+			return err
+		}
+		saved = true
+		return nil
+	})
+	f.mu.Lock()
+	if err != nil {
+		st.evidenceRetryAt = f.nowMono().Add(failoverEvidenceInterval)
+	} else if st.evidenceKey == key {
+		if obsolete {
+			st.evidenceKey = failoverEvidenceKey{}
+		}
+		if saved {
+			st.lastSavedGrant = snapshot.lastGrantAt
+		}
+	}
+	f.mu.Unlock()
+	if err != nil && h.logger != nil && ctx.Err() != context.Canceled {
+		h.logger.WarnContext(ctx, "Could not save replication evidence. Automatic failover may pause after a control server restart.", "database", dbID, "error", err)
+	}
 }

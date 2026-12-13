@@ -97,6 +97,10 @@ type failoverDBState struct {
 	recoveredSyncInvalidated bool
 	recoveredSyncFlushLSN    string
 	evidenceKey              failoverEvidenceKey
+	evidenceLimit            time.Duration
+	evidenceRetryAt          time.Time
+	lastSavedGrant           time.Time
+	lastRenewalTimed         bool
 
 	// Monotonic lease tracking.
 	lastGrantAt          time.Time
@@ -293,6 +297,9 @@ func (h *Handler) FailoverWith(controlServerID func() string, meshWake func()) {
 	h.failover.controlServerID = controlServerID
 	h.failover.meshWake = meshWake
 	h.failover.mu.Unlock()
+	if h.failover.bootID == "" && h.logger != nil {
+		h.logger.Warn("Could not verify the control server's boot clock and time namespace. Automatic database failover may pause after a control server restart.")
+	}
 	if h.agents != nil {
 		h.agents.OnDatabaseFailover(h)
 	}
@@ -548,37 +555,58 @@ func (h *Handler) HandleLeaseRenew(ctx context.Context, serverID string, renew *
 		return reply
 	}
 
-	// The agent accepts only a timely reply and starts the lease at its
-	// request's send time. Cap the store wait to that same renewal window.
+	// Renewals read committed desired state. The evidence writer can be
+	// stalled without taking away the control server's grant.
+	if h.db.Fenced() != nil {
+		return reply
+	}
 	ctx, cancel := context.WithTimeout(ctx, database.FailoverRenewTimeout)
 	defer cancel()
-	var grant bool
-	err := h.db.Update(ctx, func(tx *store.Tx) error {
-		active, storedState, policy, key, err := h.lookupArmedFailoverTx(ctx, tx, dbID)
-		if err != nil {
-			return err
-		}
-		grant, err = h.acceptLeaseRenewal(ctx, tx, serverID, renew, reply, active, storedState, policy, key)
+	var active *spec.PostgresReplica
+	var policy *spec.DatabaseFailover
+	var key failoverEvidenceKey
+	var storedState store.DatabaseFailoverState
+	err := h.db.View(ctx, func(tx *store.Tx) error {
+		var err error
+		active, storedState, policy, key, err = h.lookupArmedFailoverTx(ctx, tx, dbID)
 		return err
 	})
 	if err != nil {
 		if h.logger != nil {
-			h.logger.WarnContext(ctx, "could not record database write lease", "database", dbID, "error", err)
+			h.logger.WarnContext(ctx, "Could not check the primary's write lease. The primary can renew through its standby.", "database", dbID, "error", err)
 		}
 		return reply
 	}
+	if h.db.Fenced() != nil {
+		return reply
+	}
+	grant, clearCancel := h.acceptLeaseRenewal(serverID, renew, reply, active, storedState, policy, key)
 	if grant {
 		reply.Granted = true
 		reply.DurationMs = failoverLeaseWindow.Milliseconds()
 	}
+	if clearCancel {
+		// This is an outage transition, independent of checkpointing. Do
+		// not spend the renewal window waiting for a blocked store writer.
+		clearCtx, stop := context.WithTimeout(ctx, 250*time.Millisecond)
+		defer stop()
+		_ = h.db.Update(clearCtx, func(tx *store.Tx) error {
+			current, err := tx.GetDatabaseFailoverState(clearCtx, dbID)
+			if err != nil || !current.CancelledOutageAt.Equal(storedState.CancelledOutageAt) {
+				return err
+			}
+			return tx.ClearDatabaseFailoverCancelled(clearCtx, dbID, h.now())
+		})
+	}
 	return reply
 }
 
-func (h *Handler) acceptLeaseRenewal(ctx context.Context, tx *store.Tx, serverID string, renew *agentv1.DatabaseLeaseRenew, reply *agentv1.DatabaseLeaseReply, active *spec.PostgresReplica, storedState store.DatabaseFailoverState, svcFailover *spec.DatabaseFailover, key failoverEvidenceKey) (bool, error) {
+func (h *Handler) acceptLeaseRenewal(serverID string, renew *agentv1.DatabaseLeaseRenew, reply *agentv1.DatabaseLeaseReply, active *spec.PostgresReplica, storedState store.DatabaseFailoverState, svcFailover *spec.DatabaseFailover, key failoverEvidenceKey) (granted, clearCancel bool) {
 	dbID := renew.GetDatabaseId()
 	activeGen := active.GetFailoverGeneration()
 	f := h.failover
 	f.mu.Lock()
+	defer f.mu.Unlock()
 
 	var inMemVeto uint64
 	var mismatch bool
@@ -614,9 +642,8 @@ func (h *Handler) acceptLeaseRenewal(ctx context.Context, tx *store.Tx, serverID
 		renew.GetGeneration() <= inMemVeto ||
 		mismatch ||
 		(active != nil && active.GetPromoted() && active.GetPrimaryServer() == serverID) {
-		f.mu.Unlock()
 		reply.Revoked = true
-		return false, nil
+		return false, false
 	}
 
 	// Only grant if this server is the committed armed primary and revision
@@ -628,19 +655,11 @@ func (h *Handler) acceptLeaseRenewal(ctx context.Context, tx *store.Tx, serverID
 		active.GetPrimaryServer() != serverID ||
 		activeGen != renew.GetGeneration() ||
 		activeGen < highWater {
-		f.mu.Unlock()
-		return false, nil
+		return false, false
 	}
 
 	st := f.dbLocked(dbID)
-	if !st.evidenceLoaded && st.lastGrantAt.IsZero() {
-		evidence, err := tx.DatabaseFailoverEvidence(ctx, dbID)
-		if err != nil {
-			f.mu.Unlock()
-			return false, err
-		}
-		f.restorePrimaryEvidenceLocked(st, key, evidence)
-	}
+	st.evidenceLoaded = true
 	previousKey := st.evidenceKey
 	if st.recoveredEvidence != nil {
 		previousKey = *st.recoveredEvidence
@@ -652,8 +671,14 @@ func (h *Handler) acceptLeaseRenewal(ctx context.Context, tx *store.Tx, serverID
 		}
 		st.syncConfirmedSince = time.Time{}
 		st.lastSyncConfirmedAt = time.Time{}
+		st.lastSavedGrant = time.Time{}
 	}
 	st.evidenceKey = key
+	lagSeconds := svcFailover.GetMaxLagSeconds()
+	if lagSeconds < minFailoverMaxLagSeconds {
+		lagSeconds = defaultFailoverMaxLagSeconds
+	}
+	st.evidenceLimit = time.Duration(max(lagSeconds, failoverReportingIntervalSec)+failoverReportingIntervalSec) * time.Second
 	st.recoveredEvidence = nil
 	st.recoveredSyncFlushLSN = ""
 	if f.onRenewAfterVetoCheck != nil {
@@ -730,7 +755,7 @@ func (h *Handler) acceptLeaseRenewal(ctx context.Context, tx *store.Tx, serverID
 			}
 		}
 	}
-	clearPersistedCancel := !st.promoting && (st.cancelledOutage || !storedState.CancelledOutageAt.IsZero())
+	st.lastRenewalTimed = timed
 	if !st.promoting {
 		st.primarySilentSince = time.Time{}
 		st.countdownStartedAt = time.Time{}
@@ -739,22 +764,7 @@ func (h *Handler) acceptLeaseRenewal(ctx context.Context, tx *store.Tx, serverID
 		st.cancelledOutage = false
 		st.heldBackOutage = false
 	}
-	evidence, err := f.encodePrimaryEvidence(key, st, timed)
-	// The veto sees this grant before the reply can be sent. A failed
-	// commit may buy extra waiting time in memory, but grants no lease.
-	f.mu.Unlock()
-	if err != nil {
-		return false, err
-	}
-	if err := tx.SaveDatabaseFailoverEvidence(ctx, dbID, evidence); err != nil {
-		return false, err
-	}
-	if clearPersistedCancel {
-		if err := tx.ClearDatabaseFailoverCancelled(ctx, dbID, h.now()); err != nil {
-			return false, err
-		}
-	}
-	return true, nil
+	return true, !st.promoting && !storedState.CancelledOutageAt.IsZero()
 }
 
 // DesiredDatabaseLeases computes the UDP 51827 peer lease firewall tuples for
@@ -1862,6 +1872,20 @@ func (h *Handler) applyFailoverLease(ctx context.Context, scope string, was, nex
 	// When synchronous replication was active, clear synchronous_standby_names
 	// on the primary first so stalled writes resume immediately (ADR 0137 Slice 2).
 	gen := max(was.GetFailoverGeneration(), next.GetFailoverGeneration())
+	if h.failover != nil {
+		h.failover.mu.Lock()
+		if st := h.failover.dbs[was.GetDatabaseId()]; st != nil {
+			st.evidenceKey = failoverEvidenceKey{}
+		}
+		h.failover.mu.Unlock()
+	}
+	if h.db != nil {
+		if err := h.db.Update(ctx, func(tx *store.Tx) error {
+			return tx.DeleteDatabaseFailoverEvidence(ctx, was.GetDatabaseId())
+		}); err != nil {
+			return "", fmt.Errorf("remove obsolete database failover evidence: %w", err)
+		}
+	}
 	disarmSpec := proto.CloneOf(was)
 	disarmSpec.FailoverGeneration = gen
 	if h.primaryServerRevoked(ctx, was.GetPrimaryServer()) {
@@ -2121,6 +2145,9 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 		Mode:          policy.GetMode(),
 		WaitSeconds:   policy.GetWaitSeconds(),
 		MaxLagSeconds: policy.GetMaxLagSeconds(),
+	}
+	if out.Enabled && h.failover != nil {
+		out.RestartEvidenceUnavailable = h.failover.bootID == ""
 	}
 	if out.Mode == spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_UNSPECIFIED {
 		out.Mode = spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC

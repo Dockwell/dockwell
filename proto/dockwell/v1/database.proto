@@ -1162,6 +1162,8 @@ message DatabaseFailoverStatus {
   int64 cache_backlog_bytes = 30;
   // Stable failure code for a completed promotion attempt that failed.
   string failure_reason = 31;
+  // The control server cannot reuse saved evidence after a process restart.
+  bool restart_evidence_unavailable = 32;
 }
 
 // DatabaseFailoverLastOutcome records the most recent automatic failover result.

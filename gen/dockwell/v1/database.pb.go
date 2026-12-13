@@ -4435,8 +4435,10 @@ type DatabaseFailoverStatus struct {
 	CacheBacklogBytes int64 `protobuf:"varint,30,opt,name=cache_backlog_bytes,json=cacheBacklogBytes,proto3" json:"cache_backlog_bytes,omitempty"`
 	// Stable failure code for a completed promotion attempt that failed.
 	FailureReason string `protobuf:"bytes,31,opt,name=failure_reason,json=failureReason,proto3" json:"failure_reason,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// The control server cannot reuse saved evidence after a process restart.
+	RestartEvidenceUnavailable bool `protobuf:"varint,32,opt,name=restart_evidence_unavailable,json=restartEvidenceUnavailable,proto3" json:"restart_evidence_unavailable,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *DatabaseFailoverStatus) Reset() {
@@ -4684,6 +4686,13 @@ func (x *DatabaseFailoverStatus) GetFailureReason() string {
 		return x.FailureReason
 	}
 	return ""
+}
+
+func (x *DatabaseFailoverStatus) GetRestartEvidenceUnavailable() bool {
+	if x != nil {
+		return x.RestartEvidenceUnavailable
+	}
+	return false
 }
 
 // DatabaseFailoverLastOutcome records the most recent automatic failover result.
@@ -5175,8 +5184,7 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\x0fmax_lag_seconds\x18\b \x01(\rR\rmaxLagSeconds\x12\"\n" +
 	"\rmax_lag_bytes\x18\t \x01(\x03R\vmaxLagBytes\"M\n" +
 	"\x1eRebuildDatabaseReplicaResponse\x12+\n" +
-	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xbe\n" +
-	"\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\x80\v\n" +
 	"\x16DatabaseFailoverStatus\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x14\n" +
 	"\x05state\x18\x02 \x01(\tR\x05state\x12D\n" +
@@ -5217,7 +5225,8 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\x11rebuild_server_id\x18\x1c \x01(\tR\x0frebuildServerId\x12.\n" +
 	"\x13rebuild_server_name\x18\x1d \x01(\tR\x11rebuildServerName\x12.\n" +
 	"\x13cache_backlog_bytes\x18\x1e \x01(\x03R\x11cacheBacklogBytes\x12%\n" +
-	"\x0efailure_reason\x18\x1f \x01(\tR\rfailureReason\"\x82\x04\n" +
+	"\x0efailure_reason\x18\x1f \x01(\tR\rfailureReason\x12@\n" +
+	"\x1crestart_evidence_unavailable\x18  \x01(\bR\x1arestartEvidenceUnavailable\"\x82\x04\n" +
 	"\x1bDatabaseFailoverLastOutcome\x12*\n" +
 	"\x02at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x02at\x12\x1b\n" +
 	"\tchange_id\x18\x02 \x01(\tR\bchangeId\x12$\n" +

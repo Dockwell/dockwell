@@ -21921,6 +21921,10 @@ components:
                     type: string
                     description: Stable failure code for a completed promotion attempt
                         that failed.
+                restartEvidenceUnavailable:
+                    type: boolean
+                    description: The control server cannot reuse saved evidence after
+                        a process restart.
             description: |-
                 DatabaseFailoverStatus describes a database's automatic failover policy,
                  live lease and witness status, and any prerequisite or pause reason (ADR 0137).

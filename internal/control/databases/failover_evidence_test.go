@@ -42,6 +42,7 @@ func TestFailoverEvidenceAfterCoordinatorRestart(t *testing.T) {
 				}); !reply.GetGranted() {
 					t.Fatal("timed renewal was refused")
 				}
+				f.flushPrimaryEvidence(ctx)
 				grantAt := *now
 				if err := f.store.Update(ctx, func(tx *store.Tx) error {
 					raw, err := tx.DatabaseFailoverEvidence(ctx, "svc_database")
@@ -107,8 +108,8 @@ func TestFailoverEvidenceAfterCoordinatorRestart(t *testing.T) {
 					if err := f.store.View(ctx, func(tx *store.Tx) error {
 						record, err := tx.GetDatabaseFailoverState(ctx, "svc_database")
 						if err == nil && (len(f.plans.started) == 0 || record.LastOutcome != "promoted" ||
-							record.LastLossBoundSeconds == nil || *record.LastLossBoundSeconds != 44) {
-							t.Fatalf("expected automatic promotion with a 44 s bound, got change=%q record=%+v pause=%q", f.plans.started, record, st.pauseReasonCode)
+							record.LastLossBoundSeconds == nil || *record.LastLossBoundSeconds != 52) {
+							t.Fatalf("expected automatic promotion with a 52 s bound, got change=%q record=%+v pause=%q", f.plans.started, record, st.pauseReasonCode)
 						}
 						return err
 					}); err != nil {
@@ -186,5 +187,171 @@ func TestFailoverEvidencePositionsRoundTrip(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRecoveredSynchronousFailover(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		received  string
+		reconnect string
+		wantSync  bool
+	}{
+		{name: "first standby Hello preserves proof", received: "0/3000200", wantSync: true},
+		{name: "standby lacks confirmed flush", received: "0/3000148"},
+		{name: "primary Hello invalidates proof", received: "0/3000200", reconnect: "srv_primary"},
+		{name: "second standby Hello invalidates proof", received: "0/3000200", reconnect: "srv_standby"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, now := setupArmedCoordinatorFixture(t)
+			ctx := t.Context()
+			f.failover.bootID = "test-boot"
+			svc := fixturePrimary()
+			svc.DatabaseFailover = &spec.DatabaseFailover{
+				Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_SYNC, WaitSeconds: 45, MaxLagSeconds: 30,
+			}
+			rep := fixtureReplica()
+			rep.FailoverGeneration, rep.AutomaticFailover, rep.Synchronous = 1, true, true
+			f.save(t, "service", replicaEnv, "db", "svc_database", svc, "srv_primary")
+			f.save(t, "database.replica", replicaEnv, "dbr_1", "dbr_1", rep, "srv_standby")
+			for i, lsn := range []string{"0/3000148", "0/3000200"} {
+				*now = now.Add(5 * time.Second)
+				nonce, ack := []byte("covered-renewal!"), []byte("initial-renewal!")
+				if i != 0 {
+					nonce, ack = []byte("head-wal-renewal"), nonce
+				}
+				lease := &agentv1.DatabaseLeaseRenew{
+					DatabaseId: "svc_database", Generation: 1, Nonce: nonce, AcknowledgedGrantNonce: ack,
+					SentBoottimeMs: new(int64(125_000 + i*5000)), PrimaryFlushLsn: lsn,
+					ReplicaFlushLsn: lsn, WalSampleAgeMs: 1000, SyncState: "sync", ReplicaState: "streaming",
+					LiveSyncStandbyNames: rep.GetSlot(), SyncSampled: true,
+				}
+				if !f.HandleLeaseRenew(ctx, "srv_primary", lease).GetGranted() {
+					t.Fatal("timed renewal refused")
+				}
+			}
+			f.flushPrimaryEvidence(ctx)
+			grantAt := *now
+			f.up["srv_primary"] = false
+			*now = now.Add(12 * time.Second)
+			f.failover = newFailoverRuntime()
+			f.failover.bootID = "test-boot"
+			f.failover.monoNow = func() time.Time { return *now }
+			f.failover.startedAt = *now
+			f.FailoverWith(func() string { return "srv_other" }, nil)
+			hello := func(server, role string) {
+				f.AdoptAgentHello(ctx, server, []*agentv1.DatabaseFailoverAgentState{{
+					DatabaseId: "svc_database", Role: role, LeaseArmed: true, HighestGeneration: 1,
+				}})
+			}
+			hello("srv_standby", "standby")
+			if tc.reconnect != "" {
+				role := "standby"
+				if tc.reconnect == "srv_primary" {
+					role = "primary"
+				}
+				hello(tc.reconnect, role)
+				if err := f.store.View(ctx, func(tx *store.Tx) error {
+					raw, err := tx.DatabaseFailoverEvidence(ctx, "svc_database")
+					if err != nil {
+						return err
+					}
+					var e savedPrimaryEvidence
+					if err := json.Unmarshal([]byte(raw), &e); err != nil {
+						return err
+					}
+					if !e.SyncAt.IsZero() || !e.SyncSince.IsZero() || e.SyncFlushLSN != "" {
+						t.Fatalf("Hello kept stale synchronous proof: %+v", e)
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.stepFailoverCoordinator(ctx)
+			*now = now.Add(failoverStartupMinHold + time.Second)
+			f.stepFailoverCoordinator(ctx)
+			peerAge := now.Sub(grantAt).Milliseconds()
+			f.HandleWitnessReport(ctx, "srv_standby", &agentv1.DatabaseWitnessReport{
+				DatabaseId: "svc_database", Generation: 1, InRecovery: true, ReplicationState: "broken",
+				ReceivedLsn: tc.received, LastGrantAgeMs: peerAge, AgentUptimeMs: 250_000, StatusAgeMs: new(int64),
+			})
+			f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+				if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE {
+					return &agentv1.PostgresReplicaResult{VetoedGeneration: 1, LastGrantAgeMs: peerAge, AgentUptimeMs: 250_000}, nil
+				}
+				return &agentv1.PostgresReplicaResult{State: "broken", InRecovery: true, Address: "10.112.1.2", ReceivedLsn: tc.received}, nil
+			}
+			f.stepFailoverCoordinator(ctx)
+			state, _ := testFailoverStoredAndAlerts(t, f)
+			if state.LastOutcome != "promoted" || state.LastSyncMode != tc.wantSync ||
+				(state.LastLossBoundSeconds == nil) != tc.wantSync {
+				t.Fatalf("wrong recovered failover outcome: %+v", state)
+			}
+		})
+	}
+}
+
+func TestFailoverRenewalDoesNotWaitForEvidenceWriter(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f, now := setupArmedCoordinatorOnBackend(t, backend)
+		f.failover.bootID = "test-boot"
+		f.up["srv_standby"] = false
+		ctx := t.Context()
+		held, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		go func() {
+			done <- f.store.Update(ctx, func(*store.Tx) error {
+				close(held)
+				<-release
+				return nil
+			})
+		}()
+		select {
+		case <-held:
+		case err := <-done:
+			t.Fatal(err)
+		}
+		defer func() {
+			close(release)
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		}()
+		*now = now.Add(5 * time.Second)
+		reply := f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{DatabaseId: "svc_database", Generation: 1})
+		if !reply.GetGranted() {
+			t.Fatal("control refused a lease while the evidence writer was blocked and the standby was away")
+		}
+	})
+}
+
+func TestDisarmingRemovesFailoverEvidence(t *testing.T) {
+	f, _ := setupArmedCoordinatorFixture(t)
+	ctx := t.Context()
+	f.failover.bootID = "test-boot"
+	f.flushPrimaryEvidence(ctx)
+	readEvidence := func() string {
+		t.Helper()
+		var raw string
+		if err := f.store.View(ctx, func(tx *store.Tx) error {
+			var err error
+			raw, err = tx.DatabaseFailoverEvidence(ctx, "svc_database")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	if readEvidence() == "" {
+		t.Fatal("expected evidence before disarming")
+	}
+	armed := fixtureReplica()
+	armed.AutomaticFailover, armed.FailoverGeneration = true, 1
+	if _, err := f.applyFailoverLease(ctx, replicaEnv, armed, fixtureReplica()); err != nil {
+		t.Fatal(err)
+	}
+	f.flushPrimaryEvidence(ctx)
+	if readEvidence() != "" {
+		t.Fatal("disarm left evidence behind")
 	}
 }

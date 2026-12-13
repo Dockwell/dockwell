@@ -378,6 +378,12 @@ func (s *chaosStand) restartWithOtherBootEvidence() {
 
 func (s *chaosStand) stopControlDuringCountdown() {
 	s.stage("SIGKILL the control plane during the failover countdown")
+	if s.syncMode {
+		s.wait("primary confirms synchronous replication just before the cut", 25*time.Second, func() bool {
+			o := s.observation()
+			return o.Decision.Sync && o.Decision.SyncConfirmedAgeMS >= 0 && o.Decision.SyncConfirmedAgeMS <= 6_000 && o.Decision.GrantAgeMS >= 0 && o.Decision.GrantAgeMS <= 1_500
+		})
+	}
 	s.isolatePrimary()
 	s.wait("live failover countdown starts", 44*time.Second, func() bool {
 		var live chaosCoordinatorState

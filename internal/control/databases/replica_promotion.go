@@ -472,9 +472,11 @@ func (h *Handler) promoteReplicaFrom(ctx context.Context, scope string, was, p *
 		if p.GetPrimaryAway() {
 			barrierRemaining := func(cGrantAt time.Time, cGrantGen uint64, vr *agentv1.PostgresReplicaResult) time.Duration {
 				var rem time.Duration
-				if cGrantGen == was.GetFailoverGeneration() && !cGrantAt.IsZero() && h.failover != nil {
-					if r := failoverBarrierDuration - h.failover.nowMono().Sub(cGrantAt); r > rem {
-						rem = r
+				if h.failover != nil {
+					now := h.failover.nowMono()
+					rem = max(rem, failoverBarrierDuration-now.Sub(h.failover.startedAt))
+					if cGrantGen == gen && !cGrantAt.IsZero() {
+						rem = max(rem, failoverBarrierDuration-now.Sub(cGrantAt))
 					}
 				}
 				if vr != nil && (vr.GetVetoedGeneration() > 0 || vr.GetAgentUptimeMs() > 0 || vr.GetLastGrantAgeMs() != 0) {

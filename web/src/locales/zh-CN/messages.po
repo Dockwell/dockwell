@@ -19813,6 +19813,9 @@ msgstr "同步"
 msgid "The backlog limit covers one sample, and later writes can be lost until the old primary's 30 s lease expires."
 msgstr "积压上限只在采样时检查。此后到旧主库的 30 秒租约到期前，写入都可能丢失。"
 
+msgid "The control server cannot verify its boot clock and time namespace, so automatic failover pauses if it restarts during a primary outage."
+msgstr "控制服务器无法验证启动时钟和时间命名空间，若主库不可用时控制服务器重启，自动故障转移将暂停。"
+
 msgid "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
 msgstr "主库与备用副本之间的隧道经由控制服务器中转。请在服务器页面为它们配置直连路径。"
 

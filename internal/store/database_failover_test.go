@@ -243,3 +243,32 @@ func TestListApplyingAndRecentFleetChangesFindsOldApplyingPast50Changes(t *testi
 		}
 	})
 }
+
+func TestFailoverEvidenceForcesPostgresCommitDurability(t *testing.T) {
+	storetest.Require(t, store.Postgres)
+	db, location := storetest.Open(t, store.Postgres)
+	ctx := t.Context()
+	storetest.Exec(t, location, `
+		CREATE FUNCTION evidence_unsynced() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			PERFORM set_config('synchronous_commit', 'off', true);
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER evidence_unsynced BEFORE INSERT OR UPDATE ON database_failover_evidence
+			FOR EACH ROW EXECUTE FUNCTION evidence_unsynced();
+		CREATE FUNCTION evidence_assert_synced() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF current_setting('synchronous_commit') <> 'on' THEN
+				RAISE EXCEPTION 'evidence committed without synchronous_commit';
+			END IF;
+			RETURN NULL;
+		END $$;
+		CREATE CONSTRAINT TRIGGER evidence_assert_synced AFTER INSERT OR UPDATE ON database_failover_evidence
+			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION evidence_assert_synced();
+	`)
+	if err := db.Update(ctx, func(tx *store.Tx) error {
+		return tx.SaveDatabaseFailoverEvidence(ctx, "svc_db1", "latest position")
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
