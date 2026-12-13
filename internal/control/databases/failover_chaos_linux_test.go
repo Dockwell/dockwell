@@ -327,8 +327,12 @@ func (s *chaosStand) crashPromoting() {
 	s.armGate(chaosReplica, "promote-reply")
 	s.isolatePrimary()
 	s.awaitGate(chaosReplica, "promote-reply", 110*time.Second)
+	hellos := s.observation().Decision.StandbyHellos
 	s.killAtGate(chaosReplica, "promote-reply")
 	s.restart(chaosReplica)
+	s.wait("control plane receives the replacement standby agent's Hello", 20*time.Second, func() bool {
+		return s.observation().Decision.StandbyHellos > hellos
+	})
 	s.expectPromotion()
 }
 
