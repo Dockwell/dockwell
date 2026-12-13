@@ -371,21 +371,25 @@ func trafficDNSMoveProto(v *publish.MoveView, destEntry *dockwellv1.TrafficEntry
 	for _, g := range m.Gaps {
 		gap := &dockwellv1.TrafficDnsMoveGap{
 			Provider: g.Provider, Code: publish.DetailCodeFromString(g.Code),
-			Nameserver: g.Nameserver, RecordType: g.RecordType, Address: g.Address, ServerId: g.ServerID,
+			Nameserver: g.Nameserver, RecordType: g.RecordType, Address: g.Address, ServerId: g.ServerID, Full: g.Full,
 		}
 		switch g.Side {
 		case store.DNSMoveSource:
 			gap.Side, gap.ProviderKind = dockwellv1.TrafficDnsMoveGap_SIDE_SOURCE, m.FromProviderKind
 		case store.DNSMoveDestination:
 			gap.Side, gap.ProviderKind = dockwellv1.TrafficDnsMoveGap_SIDE_DESTINATION, m.ToProviderKind
+		case store.DNSMoveOther:
+			gap.Side = dockwellv1.TrafficDnsMoveGap_SIDE_OTHER
 		}
 		if srv := servers[g.ServerID]; srv != nil {
 			gap.ServerName = srv.GetName()
 		}
 		out.Gaps = append(out.Gaps, gap)
 	}
+	// The nameservers to set: once the destination holds every record, and
+	// again when the registrar names neither provider's (A5).
 	if m.Phase == store.DNSMoveDualPublished && !v.DNSSECActive && !v.ToUnreadable &&
-		v.DetailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED {
+		(v.DetailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED || v.DetailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER) {
 		out.ExpectedNameservers = slices.Clone(m.ExpectedNameservers)
 	}
 

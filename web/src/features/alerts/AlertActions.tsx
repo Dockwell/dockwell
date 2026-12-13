@@ -259,6 +259,7 @@ export function AlertActions({ alert, size = "sm" }: { alert: Alert; size?: "sm"
       break;
     case Condition.DNS_MOVE_STALLED:
     case Condition.DNS_MOVE_COVERAGE:
+    case Condition.DNS_MOVE_PARTIAL:
       actions = alert.subjectId ? [<DnsMoveActions key="move" domain={alert.subjectId} size={size} />] : [];
       break;
     default:
@@ -433,6 +434,11 @@ function DnsMoveActions({ domain, size }: { domain: string; size: ButtonProps["s
         <Button size={size} variant="ghost" onClick={stop(() => plan(DnsProviderMoveAction.CANCEL, move.toUnreadable))}>
           {move.toUnreadable ? <Trans>Cancel and release new records</Trans> : <Trans>Cancel move</Trans>}
         </Button>
+      ) : null}
+      {move && (move.toUnreadable || move.fromUnreadable) && admin ? (
+        <RouterButtonLink to="/settings/integrations" hash="integrations-dns" size={size}>
+          <Trans>Open DNS connections</Trans>
+        </RouterButtonLink>
       ) : null}
       <RouterButtonLink to="/domains" search={{ traffic: domain }} icon="arrow-right" size={size}>
         <Trans>Open Traffic path</Trans>

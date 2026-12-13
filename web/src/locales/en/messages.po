@@ -1413,6 +1413,9 @@ msgstr "No server serves {subject}, so its move to {where} waits"
 msgid "Not running"
 msgstr "Not running"
 
+msgid "One of {where}'s nameservers doesn't answer for {subject}"
+msgstr "One of {where}'s nameservers doesn't answer for {subject}"
+
 msgid "Opened a shell in {container} on {server}"
 msgstr "Opened a shell in {container} on {server}"
 
@@ -1428,11 +1431,17 @@ msgstr "Opened an app through the panel"
 msgid "Opened {name} through the panel"
 msgstr "Opened {name} through the panel"
 
+msgid "Public DNS can't be read, mixes the providers, or points at neither."
+msgstr "Public DNS can't be read, mixes the providers, or points at neither."
+
 msgid "Public DNS can't confirm {subject}'s nameservers for its move to {where}"
 msgstr "Public DNS can't confirm {subject}'s nameservers for its move to {where}"
 
-msgid "Public resolvers can't be read, disagree, or point at neither provider."
-msgstr "Public resolvers can't be read, disagree, or point at neither provider."
+msgid "Public DNS sends {subject}'s visitors to nameservers that don't answer for it"
+msgstr "Public DNS sends {subject}'s visitors to nameservers that don't answer for it"
+
+msgid "Public DNS still serves {subject}'s old nameservers for its move to {where}"
+msgstr "Public DNS still serves {subject}'s old nameservers for its move to {where}"
 
 msgid "Published {name} at {providerName}, in {where}"
 msgstr "Published {name} at {providerName}, in {where}"
@@ -1539,6 +1548,9 @@ msgstr "Requested a control plane backup"
 
 msgid "Resolved: {title}"
 msgstr "Resolved: {title}"
+
+msgid "Resolvers kept the old delegation past its longest TTL, so some visitors still go to the provider they cached."
+msgstr "Resolvers kept the old delegation past its longest TTL, so some visitors still go to the provider they cached."
 
 msgid "Restarted MongoDB after its setup left its port busy"
 msgstr "Restarted MongoDB after its setup left its port busy"
@@ -1714,6 +1726,9 @@ msgstr "Signed in"
 
 msgid "Signed out other sessions"
 msgstr "Signed out other sessions"
+
+msgid "Some visitors public DNS sends to {target} may not reach {service}."
+msgstr "Some visitors public DNS sends to {target} may not reach {service}."
 
 msgid "Something Dockwell published at {providerName} is gone"
 msgstr "Something Dockwell published at {providerName} is gone"
@@ -1902,11 +1917,14 @@ msgstr "Uploaded {path} to {server}, {size}"
 msgid "Uploaded {path} to {server}, {size}, and unpacked it into {to}"
 msgstr "Uploaded {path} to {server}, {size}, and unpacked it into {to}"
 
-msgid "Visitors public DNS sends to {target} may not reach {service}."
-msgstr "Visitors public DNS sends to {target} may not reach {service}."
+msgid "Visitors get no answer for {service} until the registrar names a provider that holds it."
+msgstr "Visitors get no answer for {service} until the registrar names a provider that holds it."
 
-msgid "Visitors reach {target}, and old caches have expired."
-msgstr "Visitors reach {target}, and old caches have expired."
+msgid "Visitors go to {target}, and old caches have expired."
+msgstr "Visitors go to {target}, and old caches have expired."
+
+msgid "Visitors public DNS sends to {target} get no answer for {service}."
+msgstr "Visitors public DNS sends to {target} get no answer for {service}."
 
 msgid "What Dockwell published in {subject} at Cloudflare is gone"
 msgstr "What Dockwell published in {subject} at Cloudflare is gone"
@@ -3196,6 +3214,9 @@ msgstr "Open Backups"
 msgid "Open Catalog sources"
 msgstr "Open Catalog sources"
 
+msgid "Open DNS connections"
+msgstr "Open DNS connections"
+
 msgid "Open Domains"
 msgstr "Open Domains"
 
@@ -4232,6 +4253,9 @@ msgstr "Uses no TLS away from this network; alerts require TLS"
 msgid "A DNS move stalls"
 msgstr "A DNS move stalls"
 
+msgid "A DNS provider answers in part during a move"
+msgstr "A DNS provider answers in part during a move"
+
 msgid "A DNS provider stops answering during a move"
 msgstr "A DNS provider stops answering during a move"
 
@@ -4553,6 +4577,9 @@ msgstr "Change failed"
 
 msgid "DNS move stalled"
 msgstr "DNS move stalled"
+
+msgid "DNS provider answers in part"
+msgstr "DNS provider answers in part"
 
 msgid "DNS provider stopped answering"
 msgstr "DNS provider stopped answering"
@@ -24138,14 +24165,14 @@ msgstr "No live records yet"
 msgid "No managed records"
 msgstr "No managed records"
 
+msgid "None of its nameservers answers for this domain"
+msgstr "None of its nameservers answers for this domain"
+
 msgid "Not serving yet"
 msgstr "Not serving yet"
 
 msgid "Not serving {domain} yet"
 msgstr "Not serving {domain} yet"
-
-msgid "Open DNS connections"
-msgstr "Open DNS connections"
 
 msgid "Out while {name} is down"
 msgstr "Out while {name} is down"
@@ -24222,6 +24249,9 @@ msgstr "The current certificate ends {ends}"
 
 msgid "The fewest connections, in the same region first"
 msgstr "The fewest connections, in the same region first"
+
+msgid "The nameservers the registrar names don't answer for this domain"
+msgstr "The nameservers the registrar names don't answer for this domain"
 
 msgid "The private network is off, so no server reaches another's replicas."
 msgstr "The private network is off, so no server reaches another's replicas."

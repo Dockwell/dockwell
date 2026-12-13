@@ -102,6 +102,8 @@ func many(r *resourcev1.AlertRule, alerts []store.Alert) string {
 		return fmt.Sprintf("%d DNS provider moves are waiting on someone", n)
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:
 		return fmt.Sprintf("%d DNS providers stopped answering during a move", n)
+	case resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL:
+		return fmt.Sprintf("%d DNS providers answer in part during a move", n)
 	case resourcev1.AlertRule_CONDITION_UNSPECIFIED:
 	}
 	return fmt.Sprintf("%s holds for %d", cmp.Or(alert.Title(r), alerts[0].RuleName), n)

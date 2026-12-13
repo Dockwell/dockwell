@@ -1580,6 +1580,13 @@ describe("a fleet domain's traffic path", () => {
               recordType: "A",
             },
             {
+              side: TrafficDnsMoveGap_Side.OTHER,
+              code: DnsMoveDetailCode.AUTH_DNS_ERROR,
+              nameserver: "ns1.elsewhere.example.net",
+              recordType: "A",
+              full: true,
+            },
+            {
               side: TrafficDnsMoveGap_Side.DESTINATION,
               provider: "hetzner",
               code: DnsMoveDetailCode.AUTH_MISSING_ADDRESS,
@@ -1606,6 +1613,7 @@ describe("a fleet domain's traffic path", () => {
       const fresh = within(dns).getByText("New · Hetzner, zone example.com").closest("section");
       if (!current || !fresh) throw new Error("the provider groups are missing");
       expect(within(current as HTMLElement).getByText("ada.ns.cloudflare.com doesn't answer")).toBeVisible();
+      expect(within(dns).getByText("The nameservers the registrar names don't answer for this domain")).toBeVisible();
       expect(
         within(fresh as HTMLElement).getByText("oxygen.ns.hetzner.com doesn't answer with web-1's address 192.0.2.1"),
       ).toBeVisible();

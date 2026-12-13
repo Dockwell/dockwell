@@ -1408,6 +1408,9 @@ msgstr "没有服务器为 {subject} 提供服务，因此迁移至 {where} 在�
 msgid "Not running"
 msgstr "没有运行"
 
+msgid "One of {where}'s nameservers doesn't answer for {subject}"
+msgstr "{where} 有一台域名服务器不响应 {subject} 的查询"
+
 msgid "Opened a shell in {container} on {server}"
 msgstr "在 {server} 上的 {container} 中打开了 shell"
 
@@ -1423,11 +1426,17 @@ msgstr "通过面板打开了一个应用"
 msgid "Opened {name} through the panel"
 msgstr "通过面板打开了 {name}"
 
+msgid "Public DNS can't be read, mixes the providers, or points at neither."
+msgstr "公开 DNS 无法读取、混用了两个服务商，或两者都没指向。"
+
 msgid "Public DNS can't confirm {subject}'s nameservers for its move to {where}"
 msgstr "公开 DNS 无法确认 {subject} 迁移至 {where} 所用的域名服务器"
 
-msgid "Public resolvers can't be read, disagree, or point at neither provider."
-msgstr "公开解析器无法读取、结果不一致，或指向的不是这两个服务商。"
+msgid "Public DNS sends {subject}'s visitors to nameservers that don't answer for it"
+msgstr "公开 DNS 把 {subject} 的访问者引向不响应它的域名服务器"
+
+msgid "Public DNS still serves {subject}'s old nameservers for its move to {where}"
+msgstr "迁移至 {where} 时，公开 DNS 仍在提供 {subject} 的旧域名服务器"
 
 msgid "Published {name} at {providerName}, in {where}"
 msgstr "已在 {providerName} 的 {where} 发布 {name}"
@@ -1534,6 +1543,9 @@ msgstr "已请求备份控制平面"
 
 msgid "Resolved: {title}"
 msgstr "已恢复：{title}"
+
+msgid "Resolvers kept the old delegation past its longest TTL, so some visitors still go to the provider they cached."
+msgstr "解析器保留旧委派的时间超过了它最长的 TTL，因此部分访问者仍会去往它们缓存的服务商。"
 
 msgid "Restarted MongoDB after its setup left its port busy"
 msgstr "MongoDB 初始化后端口仍被占用，已重新启动"
@@ -1709,6 +1721,9 @@ msgstr "登录了"
 
 msgid "Signed out other sessions"
 msgstr "退出了其他会话"
+
+msgid "Some visitors public DNS sends to {target} may not reach {service}."
+msgstr "被公开 DNS 引向 {target} 的部分访问者可能无法访问 {service}。"
 
 msgid "Something Dockwell published at {providerName} is gone"
 msgstr "Dockwell 在 {providerName} 发布的一项内容已不存在"
@@ -1897,11 +1912,14 @@ msgstr "已上传 {path} 到 {server}，{size}"
 msgid "Uploaded {path} to {server}, {size}, and unpacked it into {to}"
 msgstr "已上传 {path} 到 {server}，{size}，并解压到 {to}"
 
-msgid "Visitors public DNS sends to {target} may not reach {service}."
-msgstr "被公开 DNS 引向 {target} 的访问者可能无法访问 {service}。"
+msgid "Visitors get no answer for {service} until the registrar names a provider that holds it."
+msgstr "在域名注册商指向持有 {service} 的服务商之前，访问者得不到任何应答。"
 
-msgid "Visitors reach {target}, and old caches have expired."
-msgstr "访问者已到达 {target}，旧的缓存也已过期。"
+msgid "Visitors go to {target}, and old caches have expired."
+msgstr "访问者已转到 {target}，旧的缓存也已过期。"
+
+msgid "Visitors public DNS sends to {target} get no answer for {service}."
+msgstr "被公开 DNS 引向 {target} 的访问者得不到 {service} 的应答。"
 
 msgid "What Dockwell published in {subject} at Cloudflare is gone"
 msgstr "Dockwell 在 Cloudflare 的 {subject} 中发布的内容已不在了"
@@ -2160,7 +2178,7 @@ msgid "{subject} waits for its nameservers to point at {where}"
 msgstr "{subject} 在等待域名服务器指向 {where}"
 
 msgid "{subject}'s cancelled move to {where} didn't finish cleaning up"
-msgstr "{subject} 已取消的迁移至 {where} 未完成清理"
+msgstr "{subject} 取消迁移至 {where} 后未完成清理"
 
 msgid "{subject}'s certificate has ended"
 msgstr "{subject} 的证书已过期"
@@ -2190,7 +2208,7 @@ msgid "{where} doesn't answer for {subject}"
 msgstr "{where} 不响应 {subject} 的查询"
 
 msgid "{where} doesn't answer for {subject} on {server}"
-msgstr "{where} 不响应 {subject} 在 {server} 上的查询"
+msgstr "{where} 对 {subject} 的应答缺少 {server} 的地址"
 
 msgid "{where} doesn't hold every record {subject} needs to move"
 msgstr "{where} 缺少 {subject} 迁移所需的记录"
@@ -3190,6 +3208,9 @@ msgstr "打开备份"
 
 msgid "Open Catalog sources"
 msgstr "打开目录来源"
+
+msgid "Open DNS connections"
+msgstr "打开 DNS 连接"
 
 msgid "Open Domains"
 msgstr "打开域名"
@@ -4227,6 +4248,9 @@ msgstr "在本网络外未使用 TLS，告警要求使用 TLS"
 msgid "A DNS move stalls"
 msgstr "DNS 迁移停滞"
 
+msgid "A DNS provider answers in part during a move"
+msgstr "迁移期间 DNS 服务商只部分响应"
+
 msgid "A DNS provider stops answering during a move"
 msgstr "迁移期间 DNS 服务商停止响应"
 
@@ -4548,6 +4572,9 @@ msgstr "变更失败"
 
 msgid "DNS move stalled"
 msgstr "DNS 迁移停滞"
+
+msgid "DNS provider answers in part"
+msgstr "DNS 服务商只部分响应"
 
 msgid "DNS provider stopped answering"
 msgstr "DNS 服务商停止响应"
@@ -24133,14 +24160,14 @@ msgstr "尚无生效记录"
 msgid "No managed records"
 msgstr "无托管记录"
 
+msgid "None of its nameservers answers for this domain"
+msgstr "它的域名服务器都不响应此域名的查询"
+
 msgid "Not serving yet"
 msgstr "尚未提供服务"
 
 msgid "Not serving {domain} yet"
 msgstr "尚未提供 {domain}"
-
-msgid "Open DNS connections"
-msgstr "打开 DNS 连接"
 
 msgid "Out while {name} is down"
 msgstr "{name} 宕机期间已移出"
@@ -24217,6 +24244,9 @@ msgstr "当前证书于 {ends} 到期"
 
 msgid "The fewest connections, in the same region first"
 msgstr "连接最少的副本，优先同一区域"
+
+msgid "The nameservers the registrar names don't answer for this domain"
+msgstr "域名注册商指定的域名服务器不响应此域名的查询"
 
 msgid "The private network is off, so no server reaches another's replicas."
 msgstr "私有网络已关闭，因此服务器无法访问其他服务器上的副本。"

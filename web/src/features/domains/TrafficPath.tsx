@@ -818,6 +818,9 @@ function useGapWords(): (gap: TrafficDnsMoveGap | undefined) => string | undefin
   const { t } = useLingui();
   return (gap) => {
     if (!gap) return undefined;
+    if (gap.side === TrafficDnsMoveGap_Side.OTHER)
+      return t`The nameservers the registrar names don't answer for this domain`;
+    if (gap.full) return t`None of its nameservers answers for this domain`;
     const ns = gap.nameserver;
     const type = gap.recordType;
     const address = gap.address;
@@ -895,12 +898,14 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
     // D7, D8, D9: Prompt the registrar switch only once every destination
     // record is live (DUAL_PUBLISHED), DNSSEC is off, destination is readable,
     // and delegation checks can reach public DNS.
+    // Also when the registrar names neither provider's nameservers (ADR 0138, section 8, A5).
     const showNameservers =
       move.phase === DnsMovePhase.DUAL_PUBLISHED &&
       !move.dnssecActive &&
       !move.toUnreadable &&
-      move.detailCode === DnsMoveDetailCode.UNSPECIFIED &&
+      (move.detailCode === DnsMoveDetailCode.UNSPECIFIED || move.detailCode === DnsMoveDetailCode.DELEGATION_OTHER) &&
       move.expectedNameservers.length > 0;
+    const otherGap = gapWords(move.gaps.find((g) => g.side === TrafficDnsMoveGap_Side.OTHER));
     const currentHeading =
       move.phase === DnsMovePhase.FINISHING ? (
         <Trans>
@@ -930,6 +935,7 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
         <div className="traffic-dns-move-status">
           <StatusBadge status={look.status} label={look.label} />
         </div>
+        {otherGap ? <StatusBadge status="down" label={otherGap} /> : null}
         {showNameservers ? (
           <div className="traffic-dns-ns">
             <p className="traffic-meta">

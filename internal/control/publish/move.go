@@ -204,6 +204,7 @@ func saveDelegation(row *store.DNSProviderMove, d moveDelegation) {
 	row.ObservedNameservers = d.observedNS
 	row.DelegationSplit = d.split
 	row.EverDelegated = row.EverDelegated || d.reachedDestination || blind
+	row.DestinationSeen = row.DestinationSeen || d.reachedDestination
 	row.QuietSeconds = max(row.QuietSeconds, d.quietSeconds)
 	row.CancelQuietSeconds = max(row.CancelQuietSeconds, d.cancelQuietSeconds)
 	if conclusive {
@@ -1559,7 +1560,7 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 	if cleanup != "" && mc.existing.FromWay != 0 {
 		fromWay = resourcev1.RouteWay(mc.existing.FromWay)
 	}
-	gaps := p.moveGaps(ctx, domain, &eval, &mc, fromProvider, mv.GetProvider(), fromWay, mv.GetWay())
+	gaps, gapsKnown := p.moveGaps(ctx, domain, &eval, &mc, fromProvider, mv.GetProvider(), fromWay, mv.GetWay())
 	now := p.now()
 	var saved store.DNSProviderMove
 	wrote := false
@@ -1666,8 +1667,10 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 
 		row.CheckedAt = &now
 		row.UpdatedAt = now
-		row.Gaps = gaps
-		waitFrom(&row, moveWaitingOn(p.moveViewFromRow(now, row)), now)
+		if gapsKnown {
+			row.Gaps = gaps
+		}
+		waitNext(&row, p.moveViewFromRow(now, row), now)
 		saved = row
 		wrote = true
 		return tx.PutDNSProviderMove(ctx, row)

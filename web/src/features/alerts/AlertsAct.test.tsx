@@ -10,6 +10,7 @@ import {
   ChangeSchema,
   ChangeState,
   AlertRule_Condition as Condition,
+  DnsMoveDetailCode,
   DnsMovePhase,
   DnsProviderMoveAction,
   type ProposeChangeRequest,
@@ -438,6 +439,74 @@ describe("what an alert asks you to do (#794)", () => {
       );
     });
 
+    it("says no nameserver answers, and opens DNS connections where a provider can't be read", async () => {
+      const domains = moving({ phase: DnsMovePhase.PLANNED, toUnreadable: true });
+      renderAt(
+        "/alerts",
+        api([working], {
+          domains,
+          alerts: {
+            listAlerts: () => ({
+              firing: 1,
+              alerts: [
+                firing({
+                  ruleName: "dns-move-coverage",
+                  condition: Condition.DNS_MOVE_COVERAGE,
+                  variant: "dns_move_source_gap",
+                  subjectId: "app.example.com",
+                  subjectName: "app.example.com",
+                  where: "Cloudflare",
+                }),
+              ],
+            }),
+          },
+        }),
+      );
+      const card = within(await screen.findByRole("region", { name: "Open" })).getByRole("article");
+      expect(card).toHaveTextContent("Cloudflare doesn't answer for app.example.com");
+      expect(card).toHaveTextContent("Visitors public DNS sends to Cloudflare get no answer for app.example.com.");
+      expect(await within(card).findByRole("link", { name: "Open DNS connections" })).toHaveAttribute(
+        "href",
+        "/settings/integrations#integrations-dns",
+      );
+    });
+
+    it("says where the registrar names neither provider, with the nameservers to set", async () => {
+      const domains = moving({
+        detailCode: DnsMoveDetailCode.DELEGATION_OTHER,
+        expectedNameservers: ["hydrogen.ns.hetzner.com", "oxygen.ns.hetzner.com"],
+      });
+      renderAt(
+        "/alerts",
+        api([working], {
+          domains,
+          alerts: {
+            listAlerts: () => ({
+              firing: 1,
+              alerts: [
+                firing({
+                  ruleName: "dns-move-coverage",
+                  condition: Condition.DNS_MOVE_COVERAGE,
+                  variant: "dns_move_other_gap",
+                  subjectId: "app.example.com",
+                  subjectName: "app.example.com",
+                  where: "the nameservers the registrar names",
+                }),
+              ],
+            }),
+          },
+        }),
+      );
+      const card = within(await screen.findByRole("region", { name: "Open" })).getByRole("article");
+      expect(card).toHaveTextContent(
+        "Public DNS sends app.example.com's visitors to nameservers that don't answer for it",
+      );
+      expect(card).toHaveTextContent(
+        "Visitors get no answer for app.example.com until the registrar names a provider that holds it.",
+      );
+      expect(await within(card).findByRole("button", { name: "Copy nameservers" })).toBeVisible();
+    });
+
     it("releases DNS management again where a release didn't finish", async () => {
       const user = userEvent.setup();
       const domains = moving({ phase: DnsMovePhase.RELEASING });
@@ -474,7 +543,7 @@ describe("what an alert asks you to do (#794)", () => {
       );
     });
 
-    it("names the provider that stops answering, and finishes a move that can", async () => {
+    it("names a provider that answers in part, and finishes a move that can", async () => {
       const user = userEvent.setup();
       const domains = moving({ phase: DnsMovePhase.VERIFIED, canFinish: true });
       renderAt(
@@ -486,9 +555,10 @@ describe("what an alert asks you to do (#794)", () => {
               firing: 1,
               alerts: [
                 firing({
-                  ruleName: "dns-move-coverage",
-                  condition: Condition.DNS_MOVE_COVERAGE,
-                  variant: "dns_move_source_gap",
+                  ruleName: "dns-move-partial",
+                  severity: Severity.WARNING,
+                  condition: Condition.DNS_MOVE_PARTIAL,
+                  variant: "dns_move_source_partial",
                   subjectId: "app.example.com",
                   subjectName: "app.example.com",
                   serverId: "srv_1",
@@ -502,7 +572,7 @@ describe("what an alert asks you to do (#794)", () => {
       );
       const card = within(await screen.findByRole("region", { name: "Open" })).getByRole("article");
       expect(card).toHaveTextContent("Cloudflare doesn't answer for app.example.com on hz-1");
-      expect(card).toHaveTextContent("Visitors public DNS sends to Cloudflare may not reach app.example.com.");
+      expect(card).toHaveTextContent("Some visitors public DNS sends to Cloudflare may not reach app.example.com.");
       expect(within(card).queryByRole("button", { name: "Copy nameservers" })).toBeNull();
       await user.click(await within(card).findByRole("button", { name: "Finish move" }));
       await waitFor(() => expect(domains.planDnsProviderMove).toHaveBeenCalledTimes(1));

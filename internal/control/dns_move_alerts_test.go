@@ -124,7 +124,7 @@ func TestDNSMoveAlertsFollowTheMove(t *testing.T) {
 		row = ms.evaluate(t, domain)
 		want := store.DNSMoveGap{
 			Side: store.DNSMoveSource, Provider: "cloudflare", Code: dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_AUTH_MISSING_ADDRESS.String(),
-			Nameserver: "bob.ns.cloudflare.com", RecordType: "A", Address: second, ServerID: ms.second,
+			Nameserver: "bob.ns.cloudflare.com", RecordType: "A", Address: second, ServerID: ms.second, Full: false,
 		}
 		if !slices.Equal(row.Gaps, []store.DNSMoveGap{want}) || row.WaitingSince == nil || !row.WaitingSince.Equal(waitingSince) {
 			t.Fatalf("a source nameserver that lacks an address = gaps %+v, waiting since %v", row.Gaps, row.WaitingSince)
@@ -138,16 +138,22 @@ func TestDNSMoveAlertsFollowTheMove(t *testing.T) {
 			t.Fatalf("Traffic path's gaps = %+v", gaps)
 		}
 
-		// Five minutes of the gap opens the critical alert, naming the server.
-		if got := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE); len(got) != 0 {
+		// A4: one nameserver of two lacking one server's address is a partial
+		// gap: no critical, and a warning after thirty minutes, naming the server.
+		if got := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL); len(got) != 0 {
 			t.Fatalf("a gap opened an alert at once: %+v", got)
 		}
 		ms.probedThrough(t, domain, 5*time.Minute)
 		ms.evaluate(t, domain)
-		gapAlert, ok := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE)["dns-move-gap:"+domain+":source"]
+		if got := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE); len(got) != 0 {
+			t.Fatalf("a partial gap paged as a provider that stopped answering: %+v", got)
+		}
+		ms.probedThrough(t, domain, 30*time.Minute)
+		ms.evaluate(t, domain)
+		gapAlert, ok := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL)["dns-move-partial:"+domain+":source"]
 		if !ok || gapAlert.Title != "Cloudflare doesn't answer for "+domain+" on move-2" || gapAlert.Path != "/domains?traffic="+domain ||
 			gapAlert.ServerID != ms.second || !strings.Contains(gapAlert.Detail, "bob.ns.cloudflare.com lacks "+second) {
-			t.Fatalf("the gap's alert = %+v (%v)", gapAlert, ok)
+			t.Fatalf("the partial gap's alert = %+v (%v)", gapAlert, ok)
 		}
 
 		// A day of waiting on the registrar opens the stall alert, counted from
@@ -165,6 +171,27 @@ func TestDNSMoveAlertsFollowTheMove(t *testing.T) {
 			t.Fatalf("the stall's alert = %+v", stalled)
 		}
 
+		// A1: a check that can't tell, here the destination's API refusing its
+		// token once, keeps the wait, its start and its open alert; the next
+		// check that can tell goes on with it.
+		ms.hz.RevokeToken(hetznerDNSToken)
+		ms.probedThrough(t, domain, 35*time.Second)
+		if row = ms.evaluate(t, domain); row.DetailCode != dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DESTINATION_UNREADABLE.String() ||
+			row.WaitingOn != publish.WaitingNameservers || !row.WaitingSince.Equal(waitingSince) {
+			t.Fatalf("a check that can't tell = %s, waiting %q since %v", row.DetailCode, row.WaitingOn, row.WaitingSince)
+		}
+		if got := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED); got[stall.Thing].ID != stall.ID {
+			t.Fatalf("a check that can't tell closed the stall's alert: %+v", got)
+		}
+		ms.hz.GrantToken(hetznerDNSToken, hztest.Token{Write: true})
+		ms.probedThrough(t, domain, 35*time.Second)
+		if row = ms.evaluate(t, domain); row.WaitingOn != publish.WaitingNameservers || !row.WaitingSince.Equal(waitingSince) {
+			t.Fatalf("after the check that couldn't tell = waiting %q since %v", row.WaitingOn, row.WaitingSince)
+		}
+		if got := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED); got[stall.Thing].ID != stall.ID {
+			t.Fatalf("the stall's alert didn't hold: %+v", got)
+		}
+
 		// The registrar switches: the stall ends at once, and the gap holds while
 		// old caches may still send visitors to Cloudflare.
 		ms.delegateToHetzner(domain)
@@ -175,20 +202,21 @@ func TestDNSMoveAlertsFollowTheMove(t *testing.T) {
 		if got := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED); len(got) != 0 {
 			t.Fatalf("the stall stayed open after the switch: %+v", got)
 		}
-		if got := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE); len(got) != 1 {
+		if got := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL); len(got) != 1 {
 			t.Fatalf("the gap closed while visitors may still reach Cloudflare: %+v", got)
 		}
 
 		// Once the quiet period ends nobody asks Cloudflare: the gap goes, the
-		// move waits on Finish, and the gap's alert closes after five clear minutes.
+		// move waits on Finish, and the gap's alert closes after its rule's
+		// thirty clear minutes.
 		ms.probedThrough(t, domain, 2*time.Minute)
 		if row = ms.evaluate(t, domain); len(row.Gaps) != 0 || row.WaitingOn != publish.WaitingFinish || !row.WaitingSince.Equal(ms.curTime()) {
 			t.Fatalf("after the quiet period = gaps %+v, waiting %q since %v", row.Gaps, row.WaitingOn, row.WaitingSince)
 		}
-		ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE)
-		ms.probedThrough(t, domain, 5*time.Minute)
+		ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL)
+		ms.probedThrough(t, domain, 30*time.Minute)
 		ms.evaluate(t, domain)
-		if got := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE); len(got) != 0 {
+		if got := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL); len(got) != 0 {
 			t.Fatalf("the gap's alert stayed open: %+v", got)
 		}
 	})
@@ -307,7 +335,7 @@ func TestTwoServersToOneWithAThirdInTheFleet(t *testing.T) {
 						}
 					}
 				}
-				if on[third] != 0 || on[drop] == 0 || len(on) > 2 {
+				if on[third] != 0 || on[drop] == 0 || on[keep] == 0 || len(on) > 2 {
 					t.Fatalf("provider steps by server = %v (keep %s, drop %s, third %s)", on, keep, drop, third)
 				}
 				if kinds := accessKinds(ch); !slices.Contains(kinds, dockwellv1.HostAccessKind_HOST_ACCESS_KIND_DNS_DROP_DELETE) || !ch.GetPlan().GetHostAccess() {
@@ -353,4 +381,80 @@ func callsAfter(calls []string, from int, method, within string) int {
 		}
 	}
 	return n
+}
+
+// A4, A5: no nameserver of a provider answering for the domain is a critical
+// gap; public DNS naming neither provider's nameservers, which hold nothing,
+// is one too, and Traffic path offers the new provider's nameservers to set.
+func TestDNSMoveFullGapsAndNeitherProvider(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		t.Parallel()
+		ms := newDNSMoveStandOn(t, backend)
+		if err := ms.f.server.alerts.MakeDefaults(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		const domain, name = "full-gap.example.com", "full-gap"
+		first, second := ms.addrs[ms.server].String(), ms.addrs[ms.second].String()
+		ms.answersAt(cftest.DefaultNameservers, domain, first, second)
+		ms.establishMove(t, name, domain)
+		ms.evaluate(t, domain)
+		for _, ns := range cftest.DefaultNameservers {
+			ms.del.SetAuthoritative(ns, domain, "A", dnsproviders.AuthoritativeAnswer{Authoritative: true, RCode: 3})
+		}
+		ms.advance(time.Second)
+		if row := ms.evaluate(t, domain); len(row.Gaps) != 1 || !row.Gaps[0].Full || row.Gaps[0].Side != store.DNSMoveSource {
+			t.Fatalf("no Cloudflare nameserver answering = gaps %+v", row.Gaps)
+		}
+		ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE)
+		ms.probedThrough(t, domain, 5*time.Minute)
+		ms.evaluate(t, domain)
+		full, ok := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE)["dns-move-gap:"+domain+":source"]
+		if !ok || full.Title != "Cloudflare doesn't answer for "+domain {
+			t.Fatalf("the full gap's alert = %+v (%v)", full, ok)
+		}
+		if got := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL); len(got) != 0 {
+			t.Fatalf("a full gap also opened a partial one: %+v", got)
+		}
+
+		// The registrar names nameservers of neither provider, which hold nothing.
+		elsewhere := []string{"ns1.elsewhere.example.net", "ns2.elsewhere.example.net"}
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{State: dnsproviders.DelegationAgreed, Nameservers: elsewhere, ParentTTL: 60})
+		ms.advance(time.Second)
+		row := ms.evaluate(t, domain)
+		if len(row.Gaps) != 1 || row.Gaps[0].Side != store.DNSMoveOther || !row.Gaps[0].Full {
+			t.Fatalf("delegation to neither provider = gaps %+v", row.Gaps)
+		}
+		tp, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: domain}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mv := tp.Msg.GetPath().GetDnsMove(); len(mv.GetExpectedNameservers()) == 0 || len(mv.GetGaps()) != 1 ||
+			mv.GetGaps()[0].GetSide() != dockwellv1.TrafficDnsMoveGap_SIDE_OTHER {
+			t.Fatalf("Traffic path's move = %+v", mv)
+		}
+		ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE)
+		ms.probedThrough(t, domain, 5*time.Minute)
+		ms.evaluate(t, domain)
+		other, ok := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE)["dns-move-gap:"+domain+":other"]
+		if !ok || other.Title != "Public DNS sends "+domain+"'s visitors to nameservers that don't answer for it" ||
+			!strings.Contains(other.Detail, "Copy nameservers") {
+			t.Fatalf("the neither-provider gap's alert = %+v (%v)", other, ok)
+		}
+	})
+}
+
+// A11: a stretch without readings doesn't send visitors to the destination,
+// so its nameservers are asked only once public DNS named it.
+func TestABlindStretchDoesntAskTheDestination(t *testing.T) {
+	ms := newDNSMoveStand(t)
+	const domain, name = "blind-dest.example.com", "blind-dest"
+	first, second := ms.addrs[ms.server].String(), ms.addrs[ms.second].String()
+	ms.answersAt(cftest.DefaultNameservers, domain, first, second)
+	ms.establishMove(t, name, domain)
+	ms.evaluate(t, domain)
+	ms.advance(3 * time.Minute)
+	row := ms.evaluate(t, domain)
+	if !row.EverDelegated || row.DestinationSeen || len(row.Gaps) != 0 {
+		t.Fatalf("after a blind stretch = ever delegated %v, destination seen %v, gaps %+v", row.EverDelegated, row.DestinationSeen, row.Gaps)
+	}
 }

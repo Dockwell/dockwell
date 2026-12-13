@@ -52,6 +52,8 @@ function conditionTitle(kind: Condition, threshold: number, i18n: I18n): string 
       return i18n._(msg`DNS move stalled`);
     case Condition.DNS_MOVE_COVERAGE:
       return i18n._(msg`DNS provider stopped answering`);
+    case Condition.DNS_MOVE_PARTIAL:
+      return i18n._(msg`DNS provider answers in part`);
   }
 }
 

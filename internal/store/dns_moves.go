@@ -117,6 +117,9 @@ type DNSProviderMove struct {
 	// Gaps are the providers public DNS may send visitors to that didn't answer
 	// for a serving server at the last check, one for each side at most.
 	Gaps []DNSMoveGap
+	// DestinationSeen says public DNS has named a destination nameserver, as a
+	// stretch without readings doesn't, so visitors may have asked it.
+	DestinationSeen bool
 }
 
 // DNSMoveGap is a provider that public DNS may send visitors to during a move
@@ -131,12 +134,17 @@ type DNSMoveGap struct {
 	RecordType string `json:"record_type,omitempty"`
 	Address    string `json:"address,omitempty"`
 	ServerID   string `json:"server_id,omitempty"`
+	// Full says no nameserver of the side answered for the domain at all, so
+	// visitors sent there get nothing. Otherwise some answered, in part.
+	Full bool `json:"full,omitempty"`
 }
 
-// The sides of a move a gap is on.
+// The sides of a move a gap is on. Other is the nameservers the registrar
+// names when they are neither provider's.
 const (
 	DNSMoveSource      = "source"
 	DNSMoveDestination = "destination"
+	DNSMoveOther       = "other"
 )
 
 func encodeGaps(gaps []DNSMoveGap) string {
@@ -161,7 +169,7 @@ func decodeGaps(raw string) []DNSMoveGap {
 	return out
 }
 
-const dnsProviderMoveColumns = `domain, route_id, phase, from_provider, from_provider_kind, from_zone_id, from_zone, from_nameservers, to_provider, to_provider_kind, to_zone_id, to_zone, to_way, expected_nameservers, observed_nameservers, delegation_state, delegation_split, ever_delegated, dnssec_active, from_unreadable, to_unreadable, quiet_seconds, cancel_quiet_seconds, detail, detail_code, detail_nameserver, detail_record_type, detail_address, detail_provider, start_change_id, end_change_id, started_at, delegated_at, last_source_seen_at, delegation_observed_at, delegation_confirmed_at, confirmed_state, blind_ended_at, ds_confirmed_at, ds_cleared_at, ds_ttl_seconds, ds_quiet_seconds, ds_needs_wait, from_way, from_takeovers, to_takeovers, restore_peers, source_returned_at, checked_at, updated_at, waiting_on, waiting_since, gaps`
+const dnsProviderMoveColumns = `domain, route_id, phase, from_provider, from_provider_kind, from_zone_id, from_zone, from_nameservers, to_provider, to_provider_kind, to_zone_id, to_zone, to_way, expected_nameservers, observed_nameservers, delegation_state, delegation_split, ever_delegated, dnssec_active, from_unreadable, to_unreadable, quiet_seconds, cancel_quiet_seconds, detail, detail_code, detail_nameserver, detail_record_type, detail_address, detail_provider, start_change_id, end_change_id, started_at, delegated_at, last_source_seen_at, delegation_observed_at, delegation_confirmed_at, confirmed_state, blind_ended_at, ds_confirmed_at, ds_cleared_at, ds_ttl_seconds, ds_quiet_seconds, ds_needs_wait, from_way, from_takeovers, to_takeovers, restore_peers, source_returned_at, checked_at, updated_at, waiting_on, waiting_since, gaps, destination_seen`
 
 func encodeNameservers(ns []string) string {
 	if len(ns) == 0 {
@@ -188,7 +196,7 @@ func decodeNameservers(raw string) []string {
 func scanDNSProviderMove(row interface{ Scan(...any) error }) (DNSProviderMove, error) {
 	var m DNSProviderMove
 	var fromNSRaw, expectedRaw, observedRaw, fromTakeovers, toTakeovers, gaps string
-	var split, everDelegated, dnssec, fromUnreadable, toUnreadable, dsNeedsWait int
+	var split, everDelegated, dnssec, fromUnreadable, toUnreadable, dsNeedsWait, destinationSeen int
 	var started, updated int64
 	var delegated, lastSourceSeen, observed, confirmed, blindEnded, sourceReturned, checked, dsConfirmed, dsCleared, waitingSince sql.NullInt64
 	if err := row.Scan(
@@ -200,7 +208,7 @@ func scanDNSProviderMove(row interface{ Scan(...any) error }) (DNSProviderMove, 
 		&m.Detail, &m.DetailCode, &m.DetailNameserver, &m.DetailRecordType, &m.DetailAddress, &m.DetailProvider,
 		&m.StartChangeID, &m.EndChangeID,
 		&started, &delegated, &lastSourceSeen, &observed, &confirmed, &m.ConfirmedState, &blindEnded, &dsConfirmed, &dsCleared, &m.DSTTLSeconds, &m.DSQuietSeconds, &dsNeedsWait, &m.FromWay, &fromTakeovers, &toTakeovers, &m.RestorePeers, &sourceReturned, &checked, &updated,
-		&m.WaitingOn, &waitingSince, &gaps,
+		&m.WaitingOn, &waitingSince, &gaps, &destinationSeen,
 	); err != nil {
 		return DNSProviderMove{}, err
 	}
@@ -228,6 +236,7 @@ func scanDNSProviderMove(row interface{ Scan(...any) error }) (DNSProviderMove, 
 	m.UpdatedAt = fromMillis(updated)
 	m.WaitingSince = timePtr(waitingSince)
 	m.Gaps = decodeGaps(gaps)
+	m.DestinationSeen = destinationSeen != 0
 	return m, nil
 }
 
@@ -240,7 +249,7 @@ func (t *Tx) PutDNSProviderMove(ctx context.Context, m DNSProviderMove) error {
 	if m.Phase == "" {
 		m.Phase = DNSMovePlanned
 	}
-	_, err := t.exec(ctx, `INSERT INTO dns_provider_moves (`+dnsProviderMoveColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := t.exec(ctx, `INSERT INTO dns_provider_moves (`+dnsProviderMoveColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (domain) DO UPDATE SET
 			route_id = excluded.route_id,
 			phase = excluded.phase,
@@ -293,7 +302,8 @@ func (t *Tx) PutDNSProviderMove(ctx context.Context, m DNSProviderMove) error {
 			updated_at = excluded.updated_at,
 			waiting_on = excluded.waiting_on,
 			waiting_since = excluded.waiting_since,
-			gaps = excluded.gaps`,
+			gaps = excluded.gaps,
+			destination_seen = excluded.destination_seen`,
 		domain, m.RouteID, m.Phase,
 		m.FromProvider, m.FromProviderKind, m.FromZoneID, m.FromZone, encodeNameservers(m.FromNameservers),
 		m.ToProvider, m.ToProviderKind, m.ToZoneID, m.ToZone, m.ToWay,
@@ -303,7 +313,7 @@ func (t *Tx) PutDNSProviderMove(ctx context.Context, m DNSProviderMove) error {
 		m.Detail, m.DetailCode, m.DetailNameserver, m.DetailRecordType, m.DetailAddress, m.DetailProvider,
 		m.StartChangeID, m.EndChangeID,
 		millis(m.StartedAt), nullMillis(m.DelegatedAt), nullMillis(m.LastSourceSeenAt), nullMillis(m.DelegationObservedAt), nullMillis(m.DelegationConfirmedAt), m.ConfirmedState, nullMillis(m.BlindEndedAt), nullMillis(m.DSConfirmedAt), nullMillis(m.DSClearedAt), m.DSTTLSeconds, m.DSQuietSeconds, boolInt(m.DSNeedsWait), m.FromWay, encodeNameservers(m.FromTakeovers), encodeNameservers(m.ToTakeovers), m.RestorePeers, nullMillis(m.SourceReturnedAt), nullMillis(m.CheckedAt), millis(m.UpdatedAt),
-		m.WaitingOn, nullMillis(m.WaitingSince), encodeGaps(m.Gaps),
+		m.WaitingOn, nullMillis(m.WaitingSince), encodeGaps(m.Gaps), boolInt(m.DestinationSeen),
 	)
 	if err != nil {
 		return fmt.Errorf("can't save the DNS provider move for %s: %w", domain, err)

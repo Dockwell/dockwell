@@ -90,7 +90,9 @@ func (s *signals) of(ctx context.Context, r rule) ([]finding, error) {
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED:
 		return s.movesStalled(ctx)
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:
-		return s.movesUncovered(ctx)
+		return s.movesUncovered(ctx, true)
+	case resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL:
+		return s.movesUncovered(ctx, false)
 	case resourcev1.AlertRule_CONDITION_UNSPECIFIED:
 	}
 	return nil, fmt.Errorf("no signal for %v", r.spec.GetCondition())

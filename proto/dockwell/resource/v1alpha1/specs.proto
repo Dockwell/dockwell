@@ -2802,10 +2802,14 @@ message AlertRule {
     // not a cache timer, for duration, 24 hours by default (ADR 0138, slice 2,
     // whose track holds 660 to 669).
     CONDITION_DNS_MOVE_STALLED = 660;
-    // During a DNS provider move, a provider public DNS may send visitors to
-    // doesn't answer authoritatively for a serving server, for duration, 5
-    // minutes by default (ADR 0138, slice 2).
+    // During a DNS provider move, no nameserver of a provider public DNS may
+    // send visitors to answers for the domain, for duration, 5 minutes by
+    // default (ADR 0138, slice 2).
     CONDITION_DNS_MOVE_COVERAGE = 661;
+    // During a DNS provider move, a provider public DNS may send visitors to
+    // answers in part: a nameserver of several doesn't, or a serving server's
+    // address is missing, for duration, 30 minutes by default (ADR 0138, slice 2).
+    CONDITION_DNS_MOVE_PARTIAL = 662;
     // An app on one server can't reach its database on another: the link's check
     // from the app's server has failed for duration, 2 minutes by default (ADR
     // 0134, whose track holds 680 to 689).

@@ -35,6 +35,7 @@ var later = map[string]string{
 	"database-replica":     "alerts.defaults.database-replica",
 	"dns-move-stalled":     "alerts.defaults.dns-move-stalled",
 	"dns-move-coverage":    "alerts.defaults.dns-move-coverage",
+	"dns-move-partial":     "alerts.defaults.dns-move-partial",
 }
 
 var defaultRuleNames = func() map[string]bool {

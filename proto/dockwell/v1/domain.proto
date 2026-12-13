@@ -1560,12 +1560,14 @@ message TrafficDnsMove {
 // TrafficDnsMoveGap is a provider that public DNS may send visitors to during a
 // move and that didn't answer for a serving server at the last check.
 message TrafficDnsMoveGap {
-  // Which provider: the move's current one (source) or its new one
-  // (destination).
+  // Which provider: the move's current one (source), its new one
+  // (destination), or the nameservers the registrar names when they are
+  // neither provider's (other).
   enum Side {
     SIDE_UNSPECIFIED = 0;
     SIDE_SOURCE = 1;
     SIDE_DESTINATION = 2;
+    SIDE_OTHER = 3;
   }
   Side side = 1;
   // The connection, and its API kind.
@@ -1582,6 +1584,9 @@ message TrafficDnsMoveGap {
   // The server whose address it lacked, when Dockwell knows it.
   string server_id = 8;
   string server_name = 9;
+  // No nameserver of the side answered for the domain at all, so visitors
+  // sent there get nothing. Otherwise some answered, in part.
+  bool full = 10;
 }
 
 // TrafficAwaited is a server a fleet domain waits for, and why it isn't ingress yet.

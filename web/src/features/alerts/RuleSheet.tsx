@@ -32,12 +32,7 @@ const STALLS = ["1h", "6h", "12h", "24h"];
 /** How late a run is before it fires, when a rule doesn't say: the control plane's alert.DefaultLate. */
 const DEFAULT_LATE = "1h";
 
-/** The wait the control plane fills in for a rule that leaves it empty (alert.Rule.Validate). */
-function filledDuration(condition: Condition): string {
-  return condition === Condition.DNS_MOVE_COVERAGE ? "" : defaultDuration(condition);
-}
-
-/** The wait a new rule starts at in the picker. */
+/** The wait a rule starts at, as the control plane fills it in for one that leaves it empty (alert.Rule.Validate). */
 function defaultDuration(condition: Condition): string {
   switch (condition) {
     case Condition.BACKUP_LATE:
@@ -46,6 +41,8 @@ function defaultDuration(condition: Condition): string {
       return "24h";
     case Condition.DNS_MOVE_COVERAGE:
       return "5m";
+    case Condition.DNS_MOVE_PARTIAL:
+      return "30m";
     default:
       return "";
   }
@@ -89,6 +86,11 @@ export const CONDITIONS: readonly { condition: Condition; label: MessageDescript
     label: msg`A DNS provider stops answering during a move`,
     name: "dns-move-coverage",
   },
+  {
+    condition: Condition.DNS_MOVE_PARTIAL,
+    label: msg`A DNS provider answers in part during a move`,
+    name: "dns-move-partial",
+  },
   { condition: Condition.DATABASE_REPLICA, label: msg`A database replica stops or lags`, name: "database-replica" },
   {
     condition: Condition.DATABASE_UNREACHABLE,
@@ -112,7 +114,7 @@ function sameKey(spec: {
   channels: readonly string[];
 }): string {
   const threshold = spec.threshold || defaultThreshold(spec.condition);
-  const duration = NO_DURATION.has(spec.condition) ? "" : spec.duration || filledDuration(spec.condition);
+  const duration = NO_DURATION.has(spec.condition) ? "" : spec.duration || defaultDuration(spec.condition);
   return [spec.condition, threshold, minutesOf(duration), [...spec.channels].sort().join(",")].join("|");
 }
 
@@ -158,9 +160,7 @@ export function RuleSheet({ rule, onClose }: { rule?: AlertRuleInfo; onClose: ()
   // What's shown is what's planned: an empty level or wait starts at the default the control plane would fill in,
   // so a rule left as it was plans no change either way.
   const [threshold, setThreshold] = useState(spec?.threshold || defaultThreshold(condition));
-  const [duration, setDuration] = useState(
-    spec?.duration || (spec ? filledDuration(condition) : defaultDuration(condition)),
-  );
+  const [duration, setDuration] = useState(spec?.duration || defaultDuration(condition));
   const [severity, setSeverity] = useState(spec?.severity ?? Severity.WARNING);
   const [repeat, setRepeat] = useState(spec?.repeat ?? "");
   const [named, setNamed] = useState<string[]>(spec?.channels ?? []);

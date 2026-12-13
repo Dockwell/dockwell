@@ -38,10 +38,16 @@ func TestDNSMoveAlertsFromTheMoveRows(t *testing.T) {
 			Side: store.DNSMoveSource, Provider: "cloudflare", Code: dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_AUTH_MISSING_ADDRESS.String(),
 			Nameserver: "ada.ns.cloudflare.com", RecordType: "A", Address: "203.0.113.10", ServerID: "srv_1",
 		}
-		staleRow := move("stale.example.com", store.DNSMoveDualPublished, "", nil, gap)
+		staleRow := move("stale.example.com", store.DNSMoveDualPublished, publish.WaitingNameservers, &dayAgo, gap)
 		staleRow.CheckedAt = &stale
+		full := gap
+		full.Full, full.Code, full.Address, full.ServerID = true, dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_AUTH_UNREACHABLE.String(), "", ""
+		propagating := move("split.example.com", store.DNSMoveDualPublished, publish.WaitingPropagation, &dayAgo)
+		propagating.QuietSeconds = int64((48 * time.Hour).Seconds())
 		rows := []store.DNSProviderMove{
 			move("ns.example.com", store.DNSMoveDualPublished, publish.WaitingNameservers, &dayAgo),
+			move("down.example.com", store.DNSMoveDualPublished, "", nil, full),
+			propagating,
 			move("fresh.example.com", store.DNSMoveVerified, publish.WaitingFinish, &hourAgo),
 			move("quiet.example.com", store.DNSMoveVerified, "", nil),
 			move("gap.example.com", store.DNSMoveDualPublished, "", nil, gap),
@@ -58,7 +64,7 @@ func TestDNSMoveAlertsFromTheMoveRows(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		e := &Evaluator{DB: db}
+		e := &Evaluator{DB: db, Now: func() time.Time { return now.Add(-time.Hour) }}
 		e.init()
 		s := &signals{e: e, now: now}
 
@@ -70,8 +76,12 @@ func TestDNSMoveAlertsFromTheMoveRows(t *testing.T) {
 		for _, f := range stalled {
 			things[f.thing] = f
 		}
-		if len(stalled) != 2 || things["dns-move-stalled:ns.example.com:nameservers"].since != dayAgo ||
-			things["dns-move-stalled:fresh.example.com:finish"].facts.Variant != "dns_move_finish" {
+		// A2: propagation counts only once its quiet period ran out; A6: a stale
+		// row says nothing either way.
+		if len(stalled) != 4 || things["dns-move-stalled:ns.example.com:nameservers"].since != dayAgo ||
+			things["dns-move-stalled:fresh.example.com:finish"].facts.Variant != "dns_move_finish" ||
+			!things["dns-move-stalled:split.example.com:propagation"].since.Equal(dayAgo.Add(48*time.Hour)) ||
+			things["dns-move-stalled:stale.example.com:"].verdict != unknown || !things["dns-move-stalled:stale.example.com:"].prefix {
 			t.Fatalf("stalled moves = %+v", stalled)
 		}
 		ns := things["dns-move-stalled:ns.example.com:nameservers"]
@@ -83,7 +93,7 @@ func TestDNSMoveAlertsFromTheMoveRows(t *testing.T) {
 		}}
 		opens, _ := e.judge(rule, stalled, nil, now, false)
 		if len(opens) != 1 || opens[0].SubjectName != "ns.example.com" {
-			t.Fatalf("a day of waiting opens one alert, an hour none: %+v", opens)
+			t.Fatalf("a day of waiting opens one alert, an hour none, propagation within its quiet period none: %+v", opens)
 		}
 		// The registrar switched: the move waits on nothing, so its alert ends now.
 		_, resolves := e.judge(rule, nil, opens, now.Add(time.Minute), false)
@@ -91,20 +101,32 @@ func TestDNSMoveAlertsFromTheMoveRows(t *testing.T) {
 			t.Fatalf("the alert of a move that went on stays open: %+v", resolves)
 		}
 
-		uncovered, err := s.movesUncovered(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
+		// A4: a partial gap holds the warning rule, a full one the critical.
 		verdicts := map[string]verdict{}
-		for _, f := range uncovered {
-			verdicts[f.thing] = f.verdict
-			if f.thing == "dns-move-gap:gap.example.com:source" &&
-				(f.facts.Variant != "dns_move_source_gap" || f.facts.Where != "Cloudflare" || f.serverID != "srv_1" ||
-					!strings.Contains(f.detail, "ada.ns.cloudflare.com lacks 203.0.113.10")) {
-				t.Fatalf("the gap alert says %+v", f)
+		for _, full := range []bool{true, false} {
+			uncovered, err := s.movesUncovered(ctx, full)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range uncovered {
+				verdicts[f.thing] = f.verdict
+				switch f.thing {
+				case "dns-move-partial:gap.example.com:source":
+					if f.facts.Variant != "dns_move_source_partial" || f.facts.Where != "Cloudflare" || f.serverID != "srv_1" ||
+						!strings.Contains(f.detail, "ada.ns.cloudflare.com lacks 203.0.113.10") || !strings.Contains(f.detail, "Check the records at Cloudflare.") {
+						t.Fatalf("the partial gap alert says %+v", f)
+					}
+				case "dns-move-gap:down.example.com:source":
+					if f.facts.Variant != "dns_move_source_gap" || f.title != "Cloudflare doesn't answer for down.example.com" ||
+						strings.Contains(f.detail, "Check the records") {
+						t.Fatalf("the full gap alert says %+v", f)
+					}
+				}
 			}
 		}
-		if verdicts["dns-move-gap:gap.example.com:source"] != holds || verdicts["dns-move-gap:gap.example.com:destination"] != fine ||
+		if verdicts["dns-move-partial:gap.example.com:source"] != holds || verdicts["dns-move-gap:gap.example.com:source"] != fine ||
+			verdicts["dns-move-gap:down.example.com:source"] != holds || verdicts["dns-move-partial:down.example.com:source"] != fine ||
+			verdicts["dns-move-gap:gap.example.com:destination"] != fine ||
 			verdicts["dns-move-gap:ns.example.com:source"] != fine || verdicts["dns-move-gap:stale.example.com:source"] != unknown {
 			t.Fatalf("gap verdicts = %v", verdicts)
 		}

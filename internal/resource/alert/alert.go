@@ -133,8 +133,18 @@ func (Rule) Validate(spec proto.Message) error {
 		held = DefaultLate
 	}
 	// A move that waits at once isn't stalled: it waits on someone for a day.
-	if c == resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED && held == 0 {
-		held = DNSMoveStalledFor
+	// A gap rides out a provider's propagation, and a partial one a flaky
+	// nameserver of several (ADR 0138, section 8, A8).
+	if held == 0 {
+		switch c {
+		case resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED:
+			held = DNSMoveStalledFor
+		case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:
+			held = DNSMoveGapFor
+		case resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL:
+			held = DNSMovePartialFor
+		default:
+		}
 	}
 	// A check that comes back resolves only once it has been up this long, so one
 	// that fails twice and passes once, round and round, stays one alert and
@@ -284,6 +294,8 @@ func Word(c resourcev1.AlertRule_Condition) string {
 		return "a DNS move that stalls"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:
 		return "a provider that stops answering during a DNS move"
+	case resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL:
+		return "a provider that answers in part during a DNS move"
 	default:
 		return "that condition"
 	}
@@ -335,6 +347,8 @@ func Title(r *resourcev1.AlertRule) string {
 		return "DNS move stalled"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:
 		return "DNS provider stopped answering"
+	case resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL:
+		return "DNS provider answers in part"
 	default:
 		return "Unknown condition"
 	}
@@ -386,7 +400,9 @@ func Expression(r *resourcev1.AlertRule) string {
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED:
 		return "dns.move.waiting_on != none"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:
-		return "dns.move.provider.answers == false"
+		return "dns.move.provider.answers == none"
+	case resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL:
+		return "dns.move.provider.answers == some"
 	default:
 		return ""
 	}
@@ -414,6 +430,7 @@ const DatabaseUnreachableFor = 2 * time.Minute
 const (
 	DNSMoveStalledFor = 24 * time.Hour
 	DNSMoveGapFor     = 5 * time.Minute
+	DNSMovePartialFor = 30 * time.Minute
 )
 
 // Defaults are the rules an install starts with: one for each condition, each
@@ -445,7 +462,10 @@ func Defaults() []Default {
 		// is worth a word (ADR 0138, slice 2).
 		{"dns-move-stalled", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED, Duration: FormatDuration(DNSMoveStalledFor), Severity: warning, Repeat: "24h"}},
 		// Probes run every 30 s, so 5 minutes rides out a provider's propagation.
+		// Visitors sent where no nameserver answers get nothing: critical. One
+		// nameserver of several, or one server's address, is a warning (A4).
 		{"dns-move-coverage", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE, Duration: FormatDuration(DNSMoveGapFor), Severity: critical, Repeat: "4h"}},
+		{"dns-move-partial", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL, Duration: FormatDuration(DNSMovePartialFor), Severity: warning, Repeat: "24h"}},
 	}
 	return slices.Clip(rules)
 }

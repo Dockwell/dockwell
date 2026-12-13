@@ -1411,14 +1411,16 @@ func (FleetRangeConflictKind) EnumDescriptor() ([]byte, []int) {
 	return file_dockwell_v1_domain_proto_rawDescGZIP(), []int{17}
 }
 
-// Which provider: the move's current one (source) or its new one
-// (destination).
+// Which provider: the move's current one (source), its new one
+// (destination), or the nameservers the registrar names when they are
+// neither provider's (other).
 type TrafficDnsMoveGap_Side int32
 
 const (
 	TrafficDnsMoveGap_SIDE_UNSPECIFIED TrafficDnsMoveGap_Side = 0
 	TrafficDnsMoveGap_SIDE_SOURCE      TrafficDnsMoveGap_Side = 1
 	TrafficDnsMoveGap_SIDE_DESTINATION TrafficDnsMoveGap_Side = 2
+	TrafficDnsMoveGap_SIDE_OTHER       TrafficDnsMoveGap_Side = 3
 )
 
 // Enum value maps for TrafficDnsMoveGap_Side.
@@ -1427,11 +1429,13 @@ var (
 		0: "SIDE_UNSPECIFIED",
 		1: "SIDE_SOURCE",
 		2: "SIDE_DESTINATION",
+		3: "SIDE_OTHER",
 	}
 	TrafficDnsMoveGap_Side_value = map[string]int32{
 		"SIDE_UNSPECIFIED": 0,
 		"SIDE_SOURCE":      1,
 		"SIDE_DESTINATION": 2,
+		"SIDE_OTHER":       3,
 	}
 )
 
@@ -6181,8 +6185,11 @@ type TrafficDnsMoveGap struct {
 	RecordType string `protobuf:"bytes,6,opt,name=record_type,json=recordType,proto3" json:"record_type,omitempty"`
 	Address    string `protobuf:"bytes,7,opt,name=address,proto3" json:"address,omitempty"`
 	// The server whose address it lacked, when Dockwell knows it.
-	ServerId      string `protobuf:"bytes,8,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
-	ServerName    string `protobuf:"bytes,9,opt,name=server_name,json=serverName,proto3" json:"server_name,omitempty"`
+	ServerId   string `protobuf:"bytes,8,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	ServerName string `protobuf:"bytes,9,opt,name=server_name,json=serverName,proto3" json:"server_name,omitempty"`
+	// No nameserver of the side answered for the domain at all, so visitors
+	// sent there get nothing. Otherwise some answered, in part.
+	Full          bool `protobuf:"varint,10,opt,name=full,proto3" json:"full,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6278,6 +6285,13 @@ func (x *TrafficDnsMoveGap) GetServerName() string {
 		return x.ServerName
 	}
 	return ""
+}
+
+func (x *TrafficDnsMoveGap) GetFull() bool {
+	if x != nil {
+		return x.Full
+	}
+	return false
 }
 
 // TrafficAwaited is a server a fleet domain waits for, and why it isn't ingress yet.
@@ -8057,7 +8071,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x13cancel_blocked_code\x18\x1d \x01(\x0e2\x1e.dockwell.v1.DnsMoveDetailCodeR\x11cancelBlockedCode\x12,\n" +
 	"\x12can_disable_dnssec\x18\x1e \x01(\bR\x10canDisableDnssec\x12B\n" +
 	"\x0fdnssec_ready_at\x18\x1f \x01(\v2\x1a.google.protobuf.TimestampR\rdnssecReadyAt\x122\n" +
-	"\x04gaps\x18  \x03(\v2\x1e.dockwell.v1.TrafficDnsMoveGapR\x04gaps\"\x9f\x03\n" +
+	"\x04gaps\x18  \x03(\v2\x1e.dockwell.v1.TrafficDnsMoveGapR\x04gaps\"\xc3\x03\n" +
 	"\x11TrafficDnsMoveGap\x127\n" +
 	"\x04side\x18\x01 \x01(\x0e2#.dockwell.v1.TrafficDnsMoveGap.SideR\x04side\x12\x1a\n" +
 	"\bprovider\x18\x02 \x01(\tR\bprovider\x12#\n" +
@@ -8071,11 +8085,15 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\aaddress\x18\a \x01(\tR\aaddress\x12\x1b\n" +
 	"\tserver_id\x18\b \x01(\tR\bserverId\x12\x1f\n" +
 	"\vserver_name\x18\t \x01(\tR\n" +
-	"serverName\"C\n" +
+	"serverName\x12\x12\n" +
+	"\x04full\x18\n" +
+	" \x01(\bR\x04full\"S\n" +
 	"\x04Side\x12\x14\n" +
 	"\x10SIDE_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vSIDE_SOURCE\x10\x01\x12\x14\n" +
-	"\x10SIDE_DESTINATION\x10\x02\"\x89\x01\n" +
+	"\x10SIDE_DESTINATION\x10\x02\x12\x0e\n" +
+	"\n" +
+	"SIDE_OTHER\x10\x03\"\x89\x01\n" +
 	"\x0eTrafficAwaited\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
 	"\vserver_name\x18\x02 \x01(\tR\n" +

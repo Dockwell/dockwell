@@ -13933,6 +13933,7 @@ components:
                         - CONDITION_DATABASE_REPLICA
                         - CONDITION_DNS_MOVE_STALLED
                         - CONDITION_DNS_MOVE_COVERAGE
+                        - CONDITION_DNS_MOVE_PARTIAL
                         - CONDITION_DATABASE_UNREACHABLE
                         - CONDITION_DATABASE_FAILOVER
                     type: string
@@ -14038,6 +14039,7 @@ components:
                         - CONDITION_DATABASE_REPLICA
                         - CONDITION_DNS_MOVE_STALLED
                         - CONDITION_DNS_MOVE_COVERAGE
+                        - CONDITION_DNS_MOVE_PARTIAL
                         - CONDITION_DATABASE_UNREACHABLE
                         - CONDITION_DATABASE_FAILOVER
                     type: string
@@ -14540,6 +14542,7 @@ components:
                         - CONDITION_DATABASE_REPLICA
                         - CONDITION_DNS_MOVE_STALLED
                         - CONDITION_DNS_MOVE_COVERAGE
+                        - CONDITION_DNS_MOVE_PARTIAL
                         - CONDITION_DATABASE_UNREACHABLE
                         - CONDITION_DATABASE_FAILOVER
                     type: string
@@ -14643,6 +14646,7 @@ components:
                         - CONDITION_DATABASE_REPLICA
                         - CONDITION_DNS_MOVE_STALLED
                         - CONDITION_DNS_MOVE_COVERAGE
+                        - CONDITION_DNS_MOVE_PARTIAL
                         - CONDITION_DATABASE_UNREACHABLE
                         - CONDITION_DATABASE_FAILOVER
                     type: string
@@ -25970,6 +25974,7 @@ components:
                         - CONDITION_DATABASE_REPLICA
                         - CONDITION_DNS_MOVE_STALLED
                         - CONDITION_DNS_MOVE_COVERAGE
+                        - CONDITION_DNS_MOVE_PARTIAL
                         - CONDITION_DATABASE_UNREACHABLE
                         - CONDITION_DATABASE_FAILOVER
                     type: string
@@ -45461,6 +45466,7 @@ components:
                         - SIDE_UNSPECIFIED
                         - SIDE_SOURCE
                         - SIDE_DESTINATION
+                        - SIDE_OTHER
                     type: string
                     format: enum
                 provider:
@@ -45530,6 +45536,11 @@ components:
                         knows it.
                 serverName:
                     type: string
+                full:
+                    type: boolean
+                    description: |-
+                        No nameserver of the side answered for the domain at all, so visitors
+                         sent there get nothing. Otherwise some answered, in part.
             description: |-
                 TrafficDnsMoveGap is a provider that public DNS may send visitors to during a
                  move and that didn't answer for a serving server at the last check.

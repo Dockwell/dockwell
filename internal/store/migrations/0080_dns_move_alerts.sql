@@ -5,3 +5,6 @@
 ALTER TABLE dns_provider_moves ADD COLUMN waiting_on TEXT NOT NULL DEFAULT '';
 ALTER TABLE dns_provider_moves ADD COLUMN waiting_since INTEGER;
 ALTER TABLE dns_provider_moves ADD COLUMN gaps TEXT NOT NULL DEFAULT '';
+-- Whether public DNS ever named a destination nameserver, as a blind stretch
+-- doesn't: only then may visitors ask the destination.
+ALTER TABLE dns_provider_moves ADD COLUMN destination_seen INTEGER NOT NULL DEFAULT 0;
