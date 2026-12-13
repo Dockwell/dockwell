@@ -33,6 +33,7 @@ var chaosCases = []chaosCase{
 	{"agent-renewing", (*chaosStand).crashRenewing},
 	{"agent-fencing", (*chaosStand).crashFencing},
 	{"agent-promoting", (*chaosStand).crashPromoting},
+	{"control-outage", (*chaosStand).restartAfterPrimaryCut},
 	{"control-countdown", (*chaosStand).restartCountdown},
 	{"control-revision", (*chaosStand).restartRevision},
 	{"control-committed", (*chaosStand).restartCommitted},
@@ -74,7 +75,7 @@ func TestDatabaseFailoverChaos(t *testing.T) {
 				continue
 			}
 			if only == "" && profile == "pr" && !slices.Contains([]string{
-				"postgres/partitions", "postgres/control-countdown", "postgres/control-revision", "postgres/rebuild", "mysql/over-lag", "valkey/agent-promoting",
+				"postgres/partitions", "postgres/control-outage", "postgres/control-countdown", "postgres/control-revision", "postgres/rebuild", "mysql/over-lag", "valkey/agent-promoting",
 			}, name) {
 				continue
 			}
@@ -92,7 +93,10 @@ func TestDatabaseFailoverChaos(t *testing.T) {
 					if scenario.name == postgresAsyncCoverage {
 						lagSeconds = 60
 					}
-					synchronous := engine.postgres() && scenario.name != "over-lag" && scenario.name != postgresAsyncCoverage
+					if scenario.name == "control-outage" {
+						lagSeconds = defaultFailoverMaxLagSeconds
+					}
+					synchronous := engine.postgres() && scenario.name != "over-lag" && scenario.name != postgresAsyncCoverage && scenario.name != "control-outage"
 					s := newChaosStand(t, engine, engineIndex, synchronous, lagSeconds)
 					scenario.run(s)
 				})
@@ -336,12 +340,46 @@ func (s *chaosStand) crashPromoting() {
 	s.expectPromotion()
 }
 
+func (s *chaosStand) restartAfterPrimaryCut() {
+	clock, bootID := failoverBootClock()
+	s.wait("a fresh checkpoint covering writes received by the standby", 40*time.Second, func() bool {
+		var evidence savedPrimaryEvidence
+		ctx := s.t.Context()
+		err := s.db.View(ctx, func(tx *store.Tx) error {
+			raw, err := tx.DatabaseFailoverEvidence(ctx, chaosDatabase)
+			if err != nil {
+				return err
+			}
+			return json.Unmarshal([]byte(raw), &evidence)
+		})
+		if err != nil || evidence.Boot != bootID || len(evidence.Positions) == 0 {
+			return false
+		}
+		now := clock()
+		head := evidence.Positions[len(evidence.Positions)-1]
+		return now.Sub(evidence.GrantAt) <= 2*time.Second && now.Sub(head.At) <= 10*time.Second &&
+			now.Sub(evidence.StreamingAt) <= 10*time.Second && s.observation().Decision.TimedCoverage
+	})
+	s.stage("SIGKILL the control plane immediately after cutting primary links")
+	s.isolatePrimary()
+	s.kill(chaosControl)
+	s.restart(chaosControl)
+	s.verifyStartupHold()
+	s.expectMissingWrites = true
+	s.expectPromotion()
+}
+
 func (s *chaosStand) restartCountdown() {
 	s.stopControlDuringCountdown()
 	s.restart(chaosControl)
 	s.verifyStartupHold()
-	s.expectMissingWrites = !s.syncMode
-	s.expectPromotionWithMode(false)
+	s.wait("restarted control plane holds when replication evidence predates the possible last grant", 65*time.Second, func() bool {
+		o := s.observation()
+		if o.Decision.Countdown || o.Decision.Promoting || len(o.Changes) != 0 {
+			s.t.Fatalf("control plane attempted a promotion with a stale checkpoint: %+v %+v", o.Decision, o.Changes)
+		}
+		return o.Decision.Held && o.hasCriticalAlert("failover_held_back")
+	})
 }
 
 func (s *chaosStand) restartWithOtherBootEvidence() {
@@ -379,15 +417,10 @@ func (s *chaosStand) restartWithOtherBootEvidence() {
 func (s *chaosStand) stopControlDuringCountdown() {
 	s.stage("SIGKILL the control plane during the failover countdown")
 	s.isolatePrimary()
-	s.wait("live failover countdown with no fresh synchronous proof across restart", 44*time.Second, func() bool {
+	s.wait("live failover countdown with replication evidence too old for restart", 44*time.Second, func() bool {
 		var live chaosCoordinatorState
-		if !s.readJSON(s.t.Context(), chaosControl, "/decision", &live) || !live.Countdown || live.Promoting {
-			return false
-		}
-		// The new control process may have to account for grants up to
-		// its own startup. Require the async bound once that possible
-		// grant is too far from the last synchronous confirmation.
-		return !s.syncMode || live.SyncConfirmedAgeMS > failoverWALSampleStaleWindow.Milliseconds()
+		return s.readJSON(s.t.Context(), chaosControl, "/decision", &live) && live.Countdown && !live.Promoting &&
+			live.GrantAgeMS > failoverWALSampleStaleWindow.Milliseconds()
 	})
 	s.kill(chaosControl)
 }

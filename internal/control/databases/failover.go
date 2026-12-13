@@ -100,6 +100,7 @@ type failoverDBState struct {
 	evidenceLimit            time.Duration
 	evidenceRetryAt          time.Time
 	lastSavedGrant           time.Time
+	syncInvalidatedAt        time.Time
 	lastRenewalTimed         bool
 
 	// Monotonic lease tracking.
@@ -678,7 +679,7 @@ func (h *Handler) acceptLeaseRenewal(serverID string, renew *agentv1.DatabaseLea
 	if lagSeconds < minFailoverMaxLagSeconds {
 		lagSeconds = defaultFailoverMaxLagSeconds
 	}
-	st.evidenceLimit = time.Duration(max(lagSeconds, failoverReportingIntervalSec)+failoverReportingIntervalSec) * time.Second
+	st.evidenceLimit = time.Duration(max(lagSeconds, failoverReportingIntervalSec))*time.Second + failoverWALSampleStaleWindow
 	st.recoveredEvidence = nil
 	st.recoveredSyncFlushLSN = ""
 	if f.onRenewAfterVetoCheck != nil {
@@ -700,6 +701,7 @@ func (h *Handler) acceptLeaseRenewal(serverID string, renew *agentv1.DatabaseLea
 	sentAt, timed := st.renewalTiming.record(now, renew)
 	st.engineLag.capture(sentAt, active.GetEngine(), renew, timed)
 	// Capture primary-reported flushed WAL and synchronous replication telemetry.
+	wasSyncConfirmed := !st.syncConfirmedSince.IsZero()
 	if renew.GetPrimaryFlushLsn() != "" && renew.GetWalSampleAgeMs() >= 0 {
 		sampleAt := sentAt.Add(-time.Duration(renew.GetWalSampleAgeMs()) * time.Millisecond)
 		st.lastPrimaryFlushLSN = renew.GetPrimaryFlushLsn()
@@ -754,6 +756,10 @@ func (h *Handler) acceptLeaseRenewal(serverID string, renew *agentv1.DatabaseLea
 				}
 			}
 		}
+	}
+	if wasSyncConfirmed && st.syncConfirmedSince.IsZero() {
+		st.syncInvalidatedAt = now
+		st.evidenceRetryAt = time.Time{}
 	}
 	st.lastRenewalTimed = timed
 	if !st.promoting {

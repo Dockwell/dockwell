@@ -15,10 +15,12 @@ import (
 
 func TestFailoverEvidenceAfterCoordinatorRestart(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		alter func(*savedPrimaryEvidence)
+		name         string
+		alter        func(*savedPrimaryEvidence)
+		restartDelay time.Duration
 	}{
 		{name: "same boot"},
+		{name: "forty seconds of possible unsaved grants", restartDelay: 40 * time.Second},
 		{name: "different boot", alter: func(e *savedPrimaryEvidence) { e.Boot = "old-boot" }},
 		{name: "too old", alter: func(e *savedPrimaryEvidence) { e.GrantAt = e.GrantAt.Add(-time.Minute) }},
 		{name: "wrong revision", alter: func(e *savedPrimaryEvidence) { e.Key.CopyRevision-- }},
@@ -69,7 +71,22 @@ func TestFailoverEvidenceAfterCoordinatorRestart(t *testing.T) {
 				}
 
 				f.up["srv_primary"] = false
-				*now = now.Add(12 * time.Second)
+				restartDelay := tc.restartDelay
+				if restartDelay == 0 {
+					restartDelay = 12 * time.Second
+				} else {
+					// The old process kept granting while the writer was
+					// stalled. The standby only saw an early peer grant.
+					*now = grantAt.Add(restartDelay - 5*time.Second)
+					f.up["srv_primary"] = true
+					if !f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+						DatabaseId: "svc_database", Generation: 1, PrimaryFlushLsn: "0/3000300",
+					}).GetGranted() {
+						t.Fatal("the control server must still grant while the checkpoint writer is stalled")
+					}
+					f.up["srv_primary"] = false
+				}
+				*now = grantAt.Add(restartDelay)
 				f.failover = newFailoverRuntime()
 				f.failover.bootID = "test-boot"
 				f.failover.monoNow = func() time.Time { return *now }
@@ -104,6 +121,13 @@ func TestFailoverEvidenceAfterCoordinatorRestart(t *testing.T) {
 				}
 				f.stepFailoverCoordinator(ctx)
 				st := f.failover.dbs["svc_database"]
+				if tc.restartDelay != 0 {
+					if st.recoveredEvidence == nil || !st.lastGrantAt.Equal(grantAt) || len(f.plans.started) != 0 ||
+						!st.heldBackOutage || st.pauseReasonCode != "failover_standby_unhealthy" {
+						t.Fatalf("the 30 s policy must hold with a usable checkpoint 40 s behind startup: %+v", st)
+					}
+					return
+				}
 				if tc.alter == nil {
 					if err := f.store.View(ctx, func(tx *store.Tx) error {
 						record, err := tx.GetDatabaseFailoverState(ctx, "svc_database")
@@ -192,17 +216,20 @@ func TestFailoverEvidencePositionsRoundTrip(t *testing.T) {
 
 func TestRecoveredSynchronousFailover(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		received  string
-		reconnect string
-		wantSync  bool
-		downtime  time.Duration
+		name                string
+		received            string
+		reconnect           string
+		wantSync            bool
+		wantHold            bool
+		invalidateByRenewal bool
+		downtime            time.Duration
 	}{
 		{name: "first standby Hello preserves proof", received: "0/3000200", wantSync: true},
-		{name: "latest possible grant outlasts sync proof", received: "0/3000200", downtime: 15 * time.Second},
+		{name: "latest possible grant outlasts sync proof", received: "0/3000200", downtime: 15 * time.Second, wantHold: true},
 		{name: "standby lacks confirmed flush", received: "0/3000148"},
 		{name: "primary Hello invalidates proof", received: "0/3000200", reconnect: "srv_primary"},
 		{name: "second standby Hello invalidates proof", received: "0/3000200", reconnect: "srv_standby"},
+		{name: "renewal invalidates proof at the next checkpoint tick", received: "0/3000200", invalidateByRenewal: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, now := setupArmedCoordinatorFixture(t)
@@ -233,6 +260,16 @@ func TestRecoveredSynchronousFailover(t *testing.T) {
 				}
 			}
 			f.flushPrimaryEvidence(ctx)
+			if tc.invalidateByRenewal {
+				*now = now.Add(failoverCoordinatorTick)
+				if !f.HandleLeaseRenew(ctx, "srv_primary", &agentv1.DatabaseLeaseRenew{
+					DatabaseId: "svc_database", Generation: 1, PrimaryFlushLsn: "0/3000200", ReplicaFlushLsn: "0/3000200",
+					SyncState: "async", ReplicaState: "streaming", SyncSampled: true,
+				}).GetGranted() {
+					t.Fatal("renewal with asynchronous replication was refused")
+				}
+				f.flushPrimaryEvidence(ctx)
+			}
 			grantAt := *now
 			f.up["srv_primary"] = false
 			*now = now.Add(12*time.Second + tc.downtime)
@@ -253,6 +290,8 @@ func TestRecoveredSynchronousFailover(t *testing.T) {
 					role = "primary"
 				}
 				hello(tc.reconnect, role)
+			}
+			if tc.reconnect != "" || tc.invalidateByRenewal {
 				if err := f.store.View(ctx, func(tx *store.Tx) error {
 					raw, err := tx.DatabaseFailoverEvidence(ctx, "svc_database")
 					if err != nil {
@@ -263,7 +302,7 @@ func TestRecoveredSynchronousFailover(t *testing.T) {
 						return err
 					}
 					if !e.SyncAt.IsZero() || !e.SyncSince.IsZero() || e.SyncFlushLSN != "" {
-						t.Fatalf("Hello kept stale synchronous proof: %+v", e)
+						t.Fatalf("checkpoint kept stale synchronous proof: %+v", e)
 					}
 					return nil
 				}); err != nil {
@@ -286,6 +325,12 @@ func TestRecoveredSynchronousFailover(t *testing.T) {
 			}
 			f.stepFailoverCoordinator(ctx)
 			state, _ := testFailoverStoredAndAlerts(t, f)
+			if tc.wantHold {
+				if state.LastOutcome != "held_back" || len(f.plans.started) != 0 {
+					t.Fatalf("stale synchronous evidence must hold back: %+v", state)
+				}
+				return
+			}
 			if state.LastOutcome != "promoted" || state.LastSyncMode != tc.wantSync ||
 				(state.LastLossBoundSeconds == nil) != tc.wantSync {
 				t.Fatalf("wrong recovered failover outcome: %+v", state)
@@ -355,5 +400,69 @@ func TestDisarmingRemovesFailoverEvidence(t *testing.T) {
 	f.flushPrimaryEvidence(ctx)
 	if readEvidence() != "" {
 		t.Fatal("disarm left evidence behind")
+	}
+}
+
+func TestCheckpointRetainsWALPositionBeforeLagWindow(t *testing.T) {
+	f, now := setupArmedCoordinatorFixture(t)
+	f.failover.bootID = "test-boot"
+	st := f.failover.dbs["svc_database"]
+	if st.evidenceLimit != 50*time.Second {
+		t.Fatalf("expected a 50 s checkpoint window, got %s", st.evidenceLimit)
+	}
+	samples := []failoverWALSample{
+		{at: now.Add(-75 * time.Second), lsn: 0x80, timed: true},
+		{at: now.Add(-65 * time.Second), lsn: 0x100, timed: true},
+		{at: now.Add(-48 * time.Second), lsn: 0x200, timed: true},
+		{at: now.Add(-38 * time.Second), lsn: 0x300, timed: true},
+		{at: now.Add(-28 * time.Second), lsn: 0x400, timed: true},
+		{at: now.Add(-18 * time.Second), lsn: 0x500, timed: true},
+		{at: now.Add(-8 * time.Second), lsn: 0x600, timed: true},
+	}
+	st.engineLag = engineLagTelemetry{generation: 1, at: samples[len(samples)-1].at, wal: samples}
+	// Use a 45 s cutoff to exercise predecessor retention independently of
+	// the 50 s policy window set by the renewal.
+	for _, tc := range []struct {
+		limit time.Duration
+		first int
+	}{
+		{limit: st.evidenceLimit, first: 1},
+		{limit: 45 * time.Second, first: 2},
+	} {
+		st.evidenceLimit = tc.limit
+		raw, err := f.failover.encodePrimaryEvidence(st.evidenceKey, st, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		restarted := failoverRuntime{bootID: f.failover.bootID, startedAt: *now}
+		var restored failoverDBState
+		restarted.restorePrimaryEvidenceLocked(&restored, st.evidenceKey, raw)
+		if wal := restored.engineLag.wal; len(wal) != len(samples)-tc.first || !wal[0].at.Equal(samples[tc.first].at) || wal[0].lsn != samples[tc.first].lsn {
+			t.Fatalf("window %s did not keep the covered sample: %+v", tc.limit, wal)
+		}
+		replica := &spec.PostgresReplica{FailoverGeneration: 1}
+		lag, _, code, _, ok := evaluatePostgresFailoverLag(&armedFailoverTarget{replica: replica},
+			committedLagInput{maxLagSec: 30, lastGrantAt: *now, lastAliveAt: *now}, restored.engineLag, "0/200")
+		if !ok || lag != 30 {
+			t.Fatalf("window %s lost passing WAL coverage: lag %d, code %s", tc.limit, lag, code)
+		}
+	}
+}
+
+func TestRecoveredPostgresLagIncludesUnsavedGrants(t *testing.T) {
+	grantAt := time.Unix(100, 0)
+	target := &armedFailoverTarget{replica: &spec.PostgresReplica{FailoverGeneration: 1}}
+	telemetry := engineLagTelemetry{generation: 1, wal: []failoverWALSample{
+		{at: grantAt.Add(-35 * time.Second), lsn: 0x100},
+		{at: grantAt.Add(-25 * time.Second), lsn: 0x200},
+		{at: grantAt.Add(-5 * time.Second), lsn: 0x300},
+	}}
+	original := committedLagInput{maxLagSec: 30, lastGrantAt: grantAt, lastAliveAt: grantAt}
+	if lag, _, code, _, ok := evaluatePostgresFailoverLag(target, original, telemetry, "0/100"); !ok || lag != 20 {
+		t.Fatalf("expected 20 s of sampled lag to pass: lag %d, code %s", lag, code)
+	}
+	recovered := original.throughRecoveredGrants(grantAt.Add(12*time.Second), grantAt.Add(time.Minute), 60_000, 120_000)
+	if lag, _, code, _, ok := evaluatePostgresFailoverLag(target, recovered, telemetry, "0/100"); ok || lag != 32 || code != "failover_lag_exceeded" {
+		t.Fatalf("expected 20 s of sampled lag plus 12 s of possible grants to hold: lag %d, code %s", lag, code)
 	}
 }

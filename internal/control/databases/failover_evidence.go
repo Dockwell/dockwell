@@ -123,10 +123,11 @@ func (f *failoverRuntime) encodePrimaryEvidence(key failoverEvidenceKey, st *fai
 	return string(raw), err
 }
 
-// Keep the newest sample even if old so the lag check can report its age.
+// Keep the last sample before the window to establish covered WAL or GTIDs.
+// If all samples are older, keep the newest so the lag check can report its age.
 func recentEvidencePositions[T any](samples []T, cutoff time.Time, at func(T) time.Time) []T {
 	first := 0
-	for first+1 < len(samples) && at(samples[first]).Before(cutoff) {
+	for first+1 < len(samples) && at(samples[first+1]).Before(cutoff) {
 		first++
 	}
 	return samples[first:]
@@ -295,10 +296,19 @@ func (f *failoverRuntime) evidenceDue(st *failoverDBState, now time.Time) bool {
 		now.Sub(st.lastGrantAt) > failoverEvidenceMaxAge {
 		return false
 	}
-	// Save once more when renewals go quiet, even if the last grant fell
-	// inside the normal write interval.
-	return st.lastGrantAt.Sub(st.lastSavedGrant) >= failoverEvidenceInterval ||
-		now.Sub(st.lastGrantAt) >= database.FailoverRenewInterval+database.FailoverRenewTimeout
+	interval := failoverEvidenceInterval
+	if !st.lastPeerRecent {
+		// The standby cannot corroborate later grants while it is away.
+		// Checkpoint each normal renewal while only the control server grants.
+		interval = database.FailoverRenewInterval - failoverCoordinatorTick
+	}
+	// Save a revoked synchronous confirmation on the next tick. If a
+	// checkpoint was in flight, its older grant leaves this change due.
+	return st.syncInvalidatedAt.After(st.lastSavedGrant) ||
+		st.lastGrantAt.Sub(st.lastSavedGrant) >= interval ||
+		// Save the final grant when renewals go quiet, before corroborating
+		// the outage, even if it fell inside the normal write interval.
+		now.Sub(st.lastGrantAt) >= database.FailoverRenewInterval+failoverCoordinatorTick
 }
 
 func (h *Handler) flushDatabaseEvidence(ctx context.Context, dbID string) {
@@ -374,7 +384,9 @@ func (h *Handler) flushDatabaseEvidence(ctx context.Context, dbID string) {
 	})
 	f.mu.Lock()
 	if err != nil {
-		st.evidenceRetryAt = f.nowMono().Add(failoverEvidenceInterval)
+		if st.syncInvalidatedAt.Equal(snapshot.syncInvalidatedAt) {
+			st.evidenceRetryAt = f.nowMono().Add(failoverEvidenceInterval)
+		}
 	} else if st.evidenceKey == key {
 		if obsolete {
 			st.evidenceKey = failoverEvidenceKey{}

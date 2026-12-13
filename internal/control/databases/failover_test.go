@@ -714,6 +714,45 @@ func TestManualPromoteArmedPrimaryAwayWaits35sBarrier(t *testing.T) {
 			t.Fatalf("vetoCalls = %d, want 3", vetoCalls)
 		}
 	})
+	t.Run("waits for a live grant below the vetoed generation", func(t *testing.T) {
+		f := setupFailoverFixture(t, false)
+		now := time.Unix(600, 0)
+		f.failover.monoNow = func() time.Time { return now }
+		f.failover.startedAt = now.Add(-10 * time.Minute)
+		was := fixtureReplica()
+		was.AutomaticFailover, was.FailoverGeneration = true, 1
+		next := proto.CloneOf(was)
+		next.Promoted, next.PrimaryAway = true, true
+		next.AutomaticFailover, next.FailoverGeneration = false, was.GetFailoverGeneration()+3
+		f.up["srv_primary"] = false
+
+		f.failover.mu.Lock()
+		st := f.failover.dbLocked(was.GetDatabaseId())
+		st.lastGrantAt, st.lastGrantGen = now.Add(-time.Second), was.GetFailoverGeneration()
+		f.failover.mu.Unlock()
+
+		var waits []time.Duration
+		f.failover.barrierWait = func(_ context.Context, d time.Duration) error {
+			waits = append(waits, d)
+			now = now.Add(d)
+			return nil
+		}
+		f.ask = func(_ string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
+			if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_VETO_LEASE {
+				if call.GetGeneration() != next.GetFailoverGeneration()-1 {
+					t.Fatalf("unexpected veto generation %d", call.GetGeneration())
+				}
+				return &agentv1.PostgresReplicaResult{VetoedGeneration: call.GetGeneration(), LastGrantAgeMs: 90_000, AgentUptimeMs: 600_000}, nil
+			}
+			return &agentv1.PostgresReplicaResult{}, nil
+		}
+		if _, err := f.promoteReplicaFrom(ctx, replicaEnv, was, next); err != nil {
+			t.Fatal(err)
+		}
+		if len(waits) != 1 || waits[0] != 34*time.Second {
+			t.Fatalf("manual promotion waits = %v, want [34s]", waits)
+		}
+	})
 	t.Run("waits for the control server's own startup barrier", func(t *testing.T) {
 		f := setupFailoverFixture(t, false)
 		now := time.Unix(100, 0)

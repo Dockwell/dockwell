@@ -328,7 +328,7 @@ func evaluateAsyncFailoverLag(t *armedFailoverTarget, in committedLagInput, tele
 		return 0, 0, "failover_lag_unknown", t.primaryName + " reported an unreadable GTID position.", false
 	}
 	if !coveredAt.IsZero() {
-		lagSec = int64((telemetry.at.Sub(coveredAt) + time.Second - 1) / time.Second)
+		lagSec = int64((telemetry.at.Sub(coveredAt) + in.unsavedGrantAge + time.Second - 1) / time.Second)
 		if lagSec <= int64(in.maxLagSec) {
 			return lagSec, 0, "", "", true
 		}

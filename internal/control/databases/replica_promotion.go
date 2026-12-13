@@ -475,7 +475,7 @@ func (h *Handler) promoteReplicaFrom(ctx context.Context, scope string, was, p *
 				if h.failover != nil {
 					now := h.failover.nowMono()
 					rem = max(rem, failoverBarrierDuration-now.Sub(h.failover.startedAt))
-					if cGrantGen == gen && !cGrantAt.IsZero() {
+					if cGrantGen != 0 && cGrantGen <= gen && !cGrantAt.IsZero() {
 						rem = max(rem, failoverBarrierDuration-now.Sub(cGrantAt))
 					}
 				}
