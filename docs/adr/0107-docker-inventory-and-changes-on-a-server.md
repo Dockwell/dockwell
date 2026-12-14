@@ -66,7 +66,7 @@ The network check uses agent call and result tag 405. Docker storage inventory u
 
 Daemon settings use agent Call and CallResult 407, DockerCapabilities 11 and 12, Spec 400, Container 401, PlanStep and PlannedResource 401, and HostAccessKind 400. The public inventory uses DockerContainer 27 and DockerObjectFilter 9 for log rotation.
 
-Unused volume cleanup and bulk cleanup use `DockerCleanupFilters.volumes` 3 and `kinds` 4, `DockerCleanupReason` 14 (`ANONYMOUS`) and 15 (`BACKUP`), `DockerCapabilities.volume_cleanup` 13 and `extended_cleanup` 14, `DockerMaintenancePreviewCall` 5 to 7, and `DockerCleanupProtection` 3 to 5.
+Unused volume cleanup and bulk cleanup use `DockerCleanupFilters.volumes` 3 and `kinds` 4, `DockerCleanupReason` 14 (`ANONYMOUS`) and 15 (`BACKUP`), `DockerCapabilities.volume_cleanup` 13 and `extended_cleanup` 14, `DockerMaintenancePreviewCall` 5 to 7, and `DockerCleanupProtection` 3 to 5. On-demand cleanup preview refresh uses `PreviewDockerCleanupRequest.fresh` 5 and `DockerMaintenancePreviewCall.refresh` 8.
 
 ### Standalone Dockerfile builds
 

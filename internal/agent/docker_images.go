@@ -85,6 +85,9 @@ func (c *calls) dockerImageList(ctx context.Context, ask *agentv1.DockerInventor
 	if err != nil {
 		return nil, errDockerInventory
 	}
+	if c.cfg.disks != nil {
+		c.cfg.disks.invalidateIfImagesDrifted(images)
+	}
 	use, df, diskErr := c.cfg.disks.cached(ctx)
 	if diskErr != nil && !errors.Is(diskErr, errDiskMeasuring) {
 		// The measurement finished without a number. Leave size absent and

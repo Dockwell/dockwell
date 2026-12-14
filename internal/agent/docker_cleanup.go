@@ -360,11 +360,20 @@ func (c *calls) dockerCleanupPreview(ctx context.Context, ask *agentv1.DockerMai
 	if err != nil || pause != nil {
 		return &agentv1.DockerMaintenancePreviewResult{Pause: pause}, err
 	}
+	filters := ask.GetFilters()
 	var use *v1.ServerDiskUse
 	var df *docker.DiskUsage
-	if ask.GetFresh() {
+	switch {
+	case ask.GetFresh():
 		use, df, err = c.cfg.disks.snapshotMode(ctx, true, true)
-	} else {
+	case ask.GetRefresh():
+		err = c.cfg.disks.refreshAsync(ctx)
+	default:
+		if wantsCleanupKind(filters, cleanupImage) && c.cfg.disks.hasCachedImages() {
+			if live, liveErr := c.cfg.Docker.InventoryImages(ctx); liveErr == nil {
+				c.cfg.disks.invalidateIfImagesDrifted(live)
+			}
+		}
 		use, df, err = c.cfg.disks.cached(ctx)
 	}
 	if err != nil {
@@ -374,7 +383,6 @@ func (c *calls) dockerCleanupPreview(ctx context.Context, ask *agentv1.DockerMai
 	if err != nil {
 		return nil, err
 	}
-	filters := ask.GetFilters()
 	var targets []*v1.DockerCleanupTarget
 	if wantsCleanupKind(filters, cleanupContainer) {
 		targets = append(targets, held.stopped...)

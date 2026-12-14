@@ -179,7 +179,7 @@ export function DockerCleanup({
               icon="refresh"
               size="sm"
               variant="ghost"
-              onClick={preview.reviewAgain}
+              onClick={preview.refresh}
               loading={preview.query.isFetching && !preview.query.isPending}
               aria-label={t`Refresh cleanup`}
               title={t`Refresh cleanup`}
@@ -232,7 +232,7 @@ export function DockerCleanup({
       <Unread
         values={unavailable.filter((row) => row.state !== DockerReadState.UNSPECIFIED)}
         servers={servers}
-        retry={preview.reviewAgain}
+        retry={preview.refresh}
       />
 
       {!initialLoading && unsupportedVolumeNames.length > 0 ? (
@@ -277,7 +277,7 @@ export function DockerCleanup({
           tone="warning"
           title={stale ? t`Cleanup candidates changed` : t`Cleanup couldn't be read`}
           actions={
-            <Button size="sm" variant="secondary" onClick={preview.reviewAgain}>
+            <Button size="sm" variant="secondary" onClick={preview.refresh}>
               {stale ? <Trans>Refresh</Trans> : <Trans>Review again</Trans>}
             </Button>
           }

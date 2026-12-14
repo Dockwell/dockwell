@@ -259,7 +259,7 @@ export function DockerPruneSheet({
         <Unread
           values={preview.unavailable.filter((row) => row.state !== DockerReadState.UNSPECIFIED)}
           servers={servers}
-          retry={preview.reviewAgain}
+          retry={preview.refresh}
         />
         {!initialLoading && unsupportedVolumeNames.length > 0 ? (
           <Callout tone="info" title={t`Volume cleanup needs an agent update`}>
@@ -293,7 +293,7 @@ export function DockerPruneSheet({
             tone="warning"
             title={stale ? t`Cleanup candidates changed` : t`Cleanup couldn't be read`}
             actions={
-              <Button size="sm" variant="secondary" onClick={preview.reviewAgain}>
+              <Button size="sm" variant="secondary" onClick={preview.refresh}>
                 {stale ? <Trans>Refresh</Trans> : <Trans>Review again</Trans>}
               </Button>
             }

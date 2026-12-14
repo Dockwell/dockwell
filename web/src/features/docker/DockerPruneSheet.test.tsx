@@ -302,26 +302,35 @@ it("keeps both cleanup pages visible until Refresh finishes", async () => {
   expect(await screen.findByText("cccccccccccc")).toBeVisible();
   expect(screen.queryByText("bbbbbbbbbbbb")).toBeNull();
   expect(review).toBeEnabled();
+  // Initial load reads cached pages; clicking Refresh cleanup asks for fresh on page 1 only.
+  expect(previewDockerCleanup.mock.calls.map(([req]) => ({ pageToken: req.pageToken, fresh: req.fresh }))).toEqual([
+    { pageToken: "", fresh: false },
+    { pageToken: "old-page", fresh: false },
+    { pageToken: "", fresh: true },
+    { pageToken: "new-page", fresh: false },
+  ]);
 });
 
 it("states the consequence and offers Refresh when the cleanup snapshot is stale", async () => {
+  const previewDockerCleanup = vi.fn((_req: PreviewDockerCleanupRequest) => {
+    throw new ConnectError("the Docker cleanup candidates changed", Code.Aborted, {
+      "Dockwell-Error": "docker_cleanup_changed",
+    });
+  });
   renderWithApi(
     <ChangeSheetProvider>
       <DockerPruneSheet kind={DockerCleanupKind.IMAGE} servers={[{ id: "srv_1", name: "alpha" }]} onClose={() => {}} />
     </ChangeSheetProvider>,
     {
-      docker: {
-        previewDockerCleanup: () => {
-          throw new ConnectError("the Docker cleanup candidates changed", Code.Aborted, {
-            "Dockwell-Error": "docker_cleanup_changed",
-          });
-        },
-      },
+      docker: { previewDockerCleanup },
     },
   );
   expect(await screen.findByText("Cleanup candidates changed")).toBeVisible();
   expect(screen.getByText("This preview is out of date and can't be reviewed until you refresh.")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Refresh" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(previewDockerCleanup).toHaveBeenCalledTimes(2));
+  expect(previewDockerCleanup.mock.calls[0]?.[0]?.fresh).toBe(false);
+  expect(previewDockerCleanup.mock.calls[1]?.[0]?.fresh).toBe(true);
 });
 
 it("shows pinned image name:tag instead of bare ID and shows changed reasons per row", () => {

@@ -13,7 +13,7 @@ import {
   ServerService,
 } from "@dockwell/api";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 export type CleanupServer = Pick<Server, "id" | "name">;
 
@@ -237,11 +237,14 @@ export function useCleanupPreview(servers: readonly CleanupServer[], filters: Cl
   const cache = useQueryClient();
   const serverIds = useMemo(() => servers.map((s) => s.id), [servers]);
   const queryKey = useMemo(() => ["docker-cleanup", serverIds, filters] as const, [serverIds, filters]);
+  const freshNext = useRef(false);
   const query = useInfiniteQuery({
     queryKey,
     enabled: enabled && serverIds.length > 0,
-    queryFn: ({ pageParam, signal }) =>
-      client.previewDockerCleanup(
+    queryFn: ({ pageParam, signal }) => {
+      const fresh = pageParam === "" && freshNext.current;
+      if (pageParam === "") freshNext.current = false;
+      return client.previewDockerCleanup(
         {
           serverIds,
           filters: {
@@ -252,9 +255,11 @@ export function useCleanupPreview(servers: readonly CleanupServer[], filters: Cl
           },
           pageSize: 250,
           pageToken: pageParam,
+          fresh,
         },
         { signal },
-      ),
+      );
+    },
     initialPageParam: "",
     getNextPageParam: (last) => last.nextPageToken || undefined,
     placeholderData: (previous) => previous,
@@ -291,6 +296,13 @@ export function useCleanupPreview(servers: readonly CleanupServer[], filters: Cl
 
   const reviewAgain = () => {
     // Refetch rebuilds the page chain from its first page while keeping the current rows visible.
+    freshNext.current = false;
+    void query.refetch();
+  };
+
+  const refresh = () => {
+    // Ask the agent to start a fresh background disk count on page 1 only.
+    freshNext.current = true;
     void query.refetch();
   };
 
@@ -327,6 +339,7 @@ export function useCleanupPreview(servers: readonly CleanupServer[], filters: Cl
     loadingMore,
     hasAnyData,
     reviewAgain,
+    refresh,
     invalidateAfterCleanup,
   };
 }

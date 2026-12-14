@@ -2549,6 +2549,7 @@ func Methods() []*apicli.Method {
 				{Path: "filters"},
 				{Path: "page_size"},
 				{Path: "page_token"},
+				{Path: "fresh", Help: "Starts a fresh background disk count on page 1 instead of reusing a cached snapshot. Ignored when page_token is set."},
 			},
 			Call: apicli.Unary[v1.PreviewDockerCleanupRequest, v1.PreviewDockerCleanupResponse](dockwellv1connect.DockerServicePreviewDockerCleanupProcedure),
 		},

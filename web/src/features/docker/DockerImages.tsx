@@ -412,6 +412,7 @@ export function DockerImages({ servers, fleet }: { servers: readonly Pick<Server
             variant="ghost"
             onClick={() => {
               refresh();
+              cleanup.refresh();
               actions.refreshCapabilities();
             }}
             loading={query.isFetching && !query.isPending}

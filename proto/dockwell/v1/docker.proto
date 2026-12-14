@@ -627,6 +627,9 @@ message PreviewDockerCleanupRequest {
   DockerCleanupFilters filters = 2;
   uint32 page_size = 3;
   string page_token = 4;
+  // Starts a fresh background disk count on page 1 instead of reusing a cached
+  // snapshot. Ignored when page_token is set.
+  bool fresh = 5;
 }
 
 // PreviewDockerCleanupResponse reports eligible and protected artifacts on one page.

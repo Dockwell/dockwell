@@ -5,6 +5,7 @@ import {
   DockerCleanupReason,
   DockerImageState,
   DockerObjectKind,
+  DockerReadState,
   type PlanDockerMaintenanceRequest,
   Role,
   type WatchServersResponse,
@@ -215,4 +216,81 @@ it("drops placeholder rows when switching to another server", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Switch server" }));
   await waitFor(() => expect(asked).toContainEqual(["srv_2"]));
   expect(screen.queryByText("server-one/app:1")).toBeNull();
+});
+
+it("keeps Delete pending while disk use is measuring and settles once the recount lands", async () => {
+  const server = aServer({ id: "srv_1", name: "example-server" });
+  const servers = feed<WatchServersResponse>();
+  servers.push(changed(server), snapshotComplete);
+  const idA = `sha256:${"1".repeat(64)}`;
+  const idB = `sha256:${"2".repeat(64)}`;
+  const idKeep = `sha256:${"3".repeat(64)}`;
+  const objects = [
+    {
+      key: { kind: DockerObjectKind.IMAGE, serverId: server.id, engineId: idA },
+      observedAt: { seconds: 1n },
+      detail: { case: "image" as const, value: { tags: ["row-verbs-a:1"], state: DockerImageState.UNUSED } },
+    },
+    {
+      key: { kind: DockerObjectKind.IMAGE, serverId: server.id, engineId: idB },
+      observedAt: { seconds: 1n },
+      detail: { case: "image" as const, value: { tags: ["row-verbs-b:1"], state: DockerImageState.UNUSED } },
+    },
+    {
+      key: { kind: DockerObjectKind.IMAGE, serverId: server.id, engineId: idKeep },
+      observedAt: { seconds: 1n },
+      detail: {
+        case: "image" as const,
+        value: { tags: ["row-verbs-keep:1", "row-verbs-keep:2"], state: DockerImageState.UNUSED },
+      },
+    },
+  ];
+  let measuring = true;
+  let calls = 0;
+  renderAt("/servers/srv_1/docker/images", {
+    servers: { watchServers: servers.stream },
+    docker: {
+      watchDockerObjects: quietWatch,
+      listDockerObjects: () => ({ objects }),
+      previewDockerCleanup: () => {
+        calls++;
+        if (measuring) {
+          return {
+            snapshot: "a".repeat(64),
+            unavailable: [{ serverId: server.id, state: DockerReadState.UNSPECIFIED }],
+          };
+        }
+        return {
+          snapshot: "b".repeat(64),
+          candidates: [
+            { serverId: server.id, kind: DockerCleanupKind.IMAGE, engineId: idA, evidence: "ev-a" },
+            { serverId: server.id, kind: DockerCleanupKind.IMAGE, engineId: idB, evidence: "ev-b" },
+          ],
+          exclusions: [
+            {
+              serverId: server.id,
+              kind: DockerCleanupKind.IMAGE,
+              engineId: idKeep,
+              reason: DockerCleanupReason.MULTIPLE_TAGS,
+            },
+          ],
+        };
+      },
+    },
+  });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("checkbox", { name: "Select row-verbs-a:1" }));
+  await user.click(screen.getByRole("checkbox", { name: "Select row-verbs-b:1" }));
+  await user.click(screen.getByRole("checkbox", { name: "Select row-verbs-keep:1" }));
+  await waitFor(() => expect(calls).toBeGreaterThanOrEqual(1));
+  const toolbar = screen.getByRole("toolbar", { name: "Actions for the rows selected" });
+  expect(toolbar).toHaveTextContent("3 selected");
+  expect(toolbar).not.toHaveTextContent("Docker couldn't verify that this can be deleted");
+  expect(toolbar).not.toHaveTextContent("This image is gone");
+  expect(screen.getByRole("button", { name: "Delete" })).toBeDisabled();
+
+  // Once the background count finishes, the 1 s measuring poll settles the bar automatically.
+  measuring = false;
+  expect(await screen.findByText("1 skipped (Has more than one tag)", {}, { timeout: 3_000 })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Delete 2" })).toBeEnabled();
 });

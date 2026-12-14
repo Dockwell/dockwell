@@ -3765,6 +3765,8 @@ message DockerMaintenancePreviewCall {
   repeated string protected_volumes = 5;
   repeated string backup_volumes = 6;
   repeated string rollback_volumes = 7;
+  // Clears any cached disk count and starts one background recount without blocking.
+  bool refresh = 8;
 }
 
 // DockerMaintenancePreviewResult contains the bounded Engine projection.

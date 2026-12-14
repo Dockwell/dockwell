@@ -328,3 +328,88 @@ func TestDockerCleanupVolumesAndLargeBatchEndToEnd(t *testing.T) {
 		}
 	})
 }
+
+func TestDockerCleanupPreviewSeesExternalImagesAndFreshRefresh(t *testing.T) {
+	t.Parallel()
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f := startFull(t, backend, nil)
+		b := signedIn(t, f)
+		engine := f.addDockerServer(t)
+		server := f.lastDocker.id.ServerID
+		dockerRPC := dockwellv1connect.NewDockerServiceClient(b, b.origin, connect.WithProtoJSON())
+		serverRPC := dockwellv1connect.NewServerServiceClient(b, b.origin, connect.WithProtoJSON())
+
+		// Warm the 60 s disk-use snapshot via Server Overview (the trigger from #1160).
+		eventually(t, "Server Overview disk use is cached", func() bool {
+			res, err := serverRPC.GetServerDiskUse(t.Context(), connect.NewRequest(&v1.GetServerDiskUseRequest{Id: server}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return res.Msg.GetDiskUse().GetTime() != nil
+		})
+
+		// Pull and tag images directly on the Engine right after warming the cache.
+		engine.AddLocalImage("row-verbs-a:1", dockertest.Image{Size: 16 << 20})
+		engine.AddLocalImage("row-verbs-b:1", dockertest.Image{Size: 16 << 20})
+		engine.AddLocalImage("row-verbs-keep:1", dockertest.Image{Size: 16 << 20})
+		if err := engine.Client().TagImage(t.Context(), "row-verbs-keep:1", "row-verbs-keep:2"); err != nil {
+			t.Fatal(err)
+		}
+
+		// PreviewDockerCleanup (without Fresh) detects image drift and returns all three.
+		imageFilters := &v1.DockerCleanupFilters{
+			TaggedImages: true,
+			Kinds:        []v1.DockerCleanupKind{v1.DockerCleanupKind_DOCKER_CLEANUP_KIND_IMAGE},
+		}
+		preview := dockerCleanupMeasured(t, dockerRPC, &v1.PreviewDockerCleanupRequest{
+			ServerIds: []string{server}, Filters: imageFilters,
+		})
+		if len(preview.GetCandidates()) != 2 {
+			t.Fatalf("candidates = %d, want 2: %v", len(preview.GetCandidates()), preview.GetCandidates())
+		}
+		if !slices.ContainsFunc(preview.GetExclusions(), func(row *v1.DockerCleanupTarget) bool {
+			return strings.HasPrefix(row.GetName(), "row-verbs-keep:") &&
+				row.GetReason() == v1.DockerCleanupReason_DOCKER_CLEANUP_REASON_MULTIPLE_TAGS
+		}) {
+			t.Fatalf("missing MULTIPLE_TAGS exclusion for row-verbs-keep: %v", preview.GetExclusions())
+		}
+
+		// Explicit Fresh: true triggers a non-blocking recount for non-image changes (build cache),
+		// and Fresh: true on a continuation page token is ignored instead of restarting the count.
+		used := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+		cacheRec := docker.DiskUsageCache{ID: strings.Repeat("f", 25), Size: 2048, CreatedAt: used, LastUsedAt: &used}
+		engine.SetBuildCache(cacheRec)
+
+		firstPage, err := dockerRPC.PreviewDockerCleanup(t.Context(), connect.NewRequest(&v1.PreviewDockerCleanupRequest{
+			ServerIds: []string{server}, Filters: imageFilters, PageSize: 1,
+		}))
+		if err != nil || firstPage.Msg.GetNextPageToken() == "" {
+			t.Fatalf("first page = %v, %v", firstPage, err)
+		}
+		secondPage, err := dockerRPC.PreviewDockerCleanup(t.Context(), connect.NewRequest(&v1.PreviewDockerCleanupRequest{
+			ServerIds: []string{server}, Filters: imageFilters, PageSize: 1,
+			PageToken: firstPage.Msg.GetNextPageToken(), Fresh: true,
+		}))
+		if err != nil || len(secondPage.Msg.GetUnavailable()) != 0 {
+			t.Fatalf("continuation page with Fresh=true should not restart measurement: %v, %v", secondPage, err)
+		}
+
+		refreshRes, err := dockerRPC.PreviewDockerCleanup(t.Context(), connect.NewRequest(&v1.PreviewDockerCleanupRequest{
+			ServerIds: []string{server}, Fresh: true,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(refreshRes.Msg.GetUnavailable(), func(row *v1.DockerUnavailable) bool {
+			return row.GetServerId() == server && row.GetState() == v1.DockerReadState_DOCKER_READ_STATE_UNSPECIFIED
+		}) {
+			t.Fatalf("Fresh=true on page 1 did not return measuring state: %v", refreshRes.Msg.GetUnavailable())
+		}
+		afterRefresh := dockerCleanupMeasured(t, dockerRPC, &v1.PreviewDockerCleanupRequest{ServerIds: []string{server}})
+		if !slices.ContainsFunc(afterRefresh.GetCandidates(), func(row *v1.DockerCleanupTarget) bool {
+			return row.GetKind() == v1.DockerCleanupKind_DOCKER_CLEANUP_KIND_BUILD_CACHE && row.GetEngineId() == cacheRec.ID
+		}) {
+			t.Fatalf("Fresh=true recount did not include updated build cache: %v", afterRefresh.GetCandidates())
+		}
+	})
+}

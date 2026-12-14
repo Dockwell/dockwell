@@ -4906,6 +4906,13 @@ paths:
                   in: query
                   schema:
                     type: string
+                - name: fresh
+                  in: query
+                  description: |-
+                    Starts a fresh background disk count on page 1 instead of reusing a cached
+                     snapshot. Ignored when page_token is set.
+                  schema:
+                    type: boolean
             responses:
                 "200":
                     description: OK
