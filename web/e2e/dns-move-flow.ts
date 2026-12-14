@@ -40,6 +40,8 @@ const HZ_NS = ["helium.ns.hetzner.de", "hydrogen.ns.hetzner.com", "oxygen.ns.het
 const FLEET_DOMAIN = "move-fleet.example.com";
 /** A domain served from one server, published through Cloudflare's proxy (ADR 0138, section 8, part b). */
 const ONE_DOMAIN = "move-one.example.com";
+/** A domain added mid-batch on Cloudflare that holds Copy nameservers until it joins (Z1). */
+const LATE_DOMAIN = "blog.example.com";
 const SEEN_WITHIN = 30_000;
 
 /** A field of a double (wire type 1). */
@@ -164,7 +166,7 @@ function encodeStalledMoveAlert(): Buffer {
   return Buffer.concat([bytes(1, alert), number(3, 1)]);
 }
 
-function encodeTrafficPath(f: MoveFixture, inBatch = false): Buffer {
+function encodeTrafficPath(f: MoveFixture, inBatch = false, unjoined = false): Buffer {
   const activeProv = !inBatch && f.stage === "hetzner" ? "hetzner" : "cloudflare";
   const entry = encodeEntry(activeProv, activeProv, "example.com", f.serverId, f.serverName);
   const ingress = [
@@ -196,7 +198,7 @@ function encodeTrafficPath(f: MoveFixture, inBatch = false): Buffer {
       ]),
     ),
   ];
-  const dnsMove = inBatch ? encodeBatchDnsMove(f, false) : encodeDnsMove(f);
+  const dnsMove = inBatch ? encodeBatchDnsMove(f, false, unjoined) : encodeDnsMove(f);
   return Buffer.concat([
     bytes(1, FLEET_DOMAIN),
     bytes(2, entry),
@@ -212,8 +214,8 @@ function encodeTrafficPath(f: MoveFixture, inBatch = false): Buffer {
   ]);
 }
 
-/** Encodes a TrafficDnsMoveBatch (ADR 0138, section 8, part c) covering FLEET_DOMAIN and ONE_DOMAIN. */
-function encodeZoneBatch(): Buffer {
+/** Encodes a TrafficDnsMoveBatch (ADR 0138, section 8, part c) covering FLEET_DOMAIN, ONE_DOMAIN, and (once joined) LATE_DOMAIN. */
+function encodeZoneBatch(unjoined: boolean): Buffer {
   const fleetMember = Buffer.concat([
     bytes(1, FLEET_DOMAIN),
     number(2, 2), // DUAL_PUBLISHED
@@ -221,6 +223,12 @@ function encodeZoneBatch(): Buffer {
   ]);
   const oneMember = Buffer.concat([
     bytes(1, ONE_DOMAIN),
+    number(2, 2), // DUAL_PUBLISHED
+    flag(3, true), // one_server
+    flag(5, true), // can_cancel
+  ]);
+  const lateMember = Buffer.concat([
+    bytes(1, LATE_DOMAIN),
     number(2, 2), // DUAL_PUBLISHED
     flag(3, true), // one_server
     flag(5, true), // can_cancel
@@ -235,13 +243,21 @@ function encodeZoneBatch(): Buffer {
     number(7, 2), // DUAL_PUBLISHED
     bytes(8, fleetMember),
     bytes(8, oneMember),
+    ...(unjoined ? [] : [bytes(8, lateMember)]),
     flag(11, true), // can_cancel
     flag(15, true), // can_act
-    ...HZ_NS.map((ns) => bytes(18, ns)),
+    ...(unjoined
+      ? [
+          bytes(16, LATE_DOMAIN), // unjoined_domains
+          number(24, 42), // detail_code = DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
+          flag(29, true), // can_join
+          number(30, 1), // joinable_unjoined
+        ]
+      : HZ_NS.map((ns) => bytes(18, ns))),
   ]);
 }
 
-function encodeBatchDnsMove(f: MoveFixture, oneServer: boolean): Buffer {
+function encodeBatchDnsMove(f: MoveFixture, oneServer: boolean, unjoined: boolean): Buffer {
   const destEntry = oneServer
     ? Buffer.concat([
         bytes(1, "hetzner"),
@@ -264,14 +280,14 @@ function encodeBatchDnsMove(f: MoveFixture, oneServer: boolean): Buffer {
     bytes(7, "example.com"),
     number(8, 4), // ROUTE_WAY_OWN_HTTPS
     bytes(9, destEntry),
-    ...HZ_NS.map((ns) => bytes(10, ns)),
+    ...(unjoined ? [] : HZ_NS.map((ns) => bytes(10, ns))),
     flag(14, true), // can_cancel
-    bytes(34, encodeZoneBatch()),
+    bytes(34, encodeZoneBatch(unjoined)),
   ]);
 }
 
 /** The traffic path of a domain served from one server, proxied at Cloudflare. */
-function encodeOneServerPath(f: MoveFixture, inBatch = false): Buffer {
+function encodeOneServerPath(f: MoveFixture, inBatch = false, unjoined = false): Buffer {
   const rec = bytes(
     3,
     Buffer.concat([bytes(1, "A"), bytes(2, "203.0.113.10"), bytes(3, f.serverId), bytes(4, f.serverName)]),
@@ -289,7 +305,7 @@ function encodeOneServerPath(f: MoveFixture, inBatch = false): Buffer {
     bytes(3, Buffer.concat([bytes(1, f.serverId), bytes(2, f.serverName), number(4, 1)])),
     bytes(4, Buffer.concat([bytes(2, "web"), bytes(4, "production"), bytes(5, "default")])),
     bytes(651, f.envId),
-    inBatch ? bytes(660, encodeBatchDnsMove(f, true)) : Buffer.alloc(0),
+    inBatch ? bytes(660, encodeBatchDnsMove(f, true, unjoined)) : Buffer.alloc(0),
     flag(662, true), // one_server
   ]);
 }
@@ -491,7 +507,7 @@ export const flow: Flow = {
         serverId: server.id,
         serverName: server.name,
       };
-      let pendingAction: "start" | "cancel" | "finish" = "start";
+      let pendingAction: "start" | "cancel" | "finish" | "join" = "start";
       let pendingChange = {
         id: "chg_move_1",
         summary: `Start moving ${FLEET_DOMAIN} DNS from Cloudflare to Hetzner`,
@@ -532,14 +548,15 @@ export const flow: Flow = {
         }),
       );
       let batchMode = false;
+      let batchUnjoined = false;
       await page.route(listDomainsRe, (route) => answer(encodeFleetDomains(fixture))(route));
       await page.route(listTrafficRe, (route) =>
         answer(
           batchMode
             ? Buffer.concat([
-                bytes(1, encodeTrafficPath(fixture, true)),
-                bytes(1, encodeOneServerPath(fixture, true)),
-                bytes(2, encodeZoneBatch()),
+                bytes(1, encodeTrafficPath(fixture, true, batchUnjoined)),
+                bytes(1, encodeOneServerPath(fixture, true, batchUnjoined)),
+                bytes(2, encodeZoneBatch(batchUnjoined)),
               ])
             : bytes(1, encodeTrafficPath(fixture)),
         )(route),
@@ -551,7 +568,7 @@ export const flow: Flow = {
           if (msg) reqBuf = Buffer.from(msg, "base64url");
         }
         if (reqBuf?.includes(Buffer.from(ONE_DOMAIN))) {
-          return answer(bytes(1, encodeOneServerPath(fixture, batchMode)))(route);
+          return answer(bytes(1, encodeOneServerPath(fixture, batchMode, batchUnjoined)))(route);
         }
         // check_dns_move is field 2 (tag 0x10, value 1).
         const isForceCheck = Boolean(reqBuf?.includes(Buffer.from([0x10, 0x01])));
@@ -561,10 +578,33 @@ export const flow: Flow = {
           else if (fixture.stage === "delegated") fixture.stage = "quiet_wait";
           else if (fixture.stage === "quiet_wait") fixture.stage = "verified";
         }
-        return answer(bytes(1, encodeTrafficPath(fixture, batchMode)))(route);
+        return answer(bytes(1, encodeTrafficPath(fixture, batchMode, batchUnjoined)))(route);
       });
       await page.route(planMoveRe, (route) => {
         const post = route.request().postDataBuffer();
+        // action is field 2 (tag 0x10): START=1, CANCEL=2, FINISH=3, JOIN_BATCH=7
+        if (post?.includes(Buffer.from([0x10, 0x07]))) {
+          pendingAction = "join";
+          pendingChange = {
+            id: "chg_move_join",
+            summary: "Add 1 domain to example.com DNS move to Hetzner",
+            reason: "dns_move_start",
+            message: `Writes matching records for ${LATE_DOMAIN} at Hetzner and joins example.com's move.`,
+            names: [LATE_DOMAIN, "Cloudflare", "Hetzner", "example.com"],
+          };
+          pendingApplied = false;
+          return answer(
+            encodePlanChange(
+              pendingChange.id,
+              fixture.envId,
+              pendingChange.summary,
+              false,
+              pendingChange.reason,
+              pendingChange.message,
+              pendingChange.names,
+            ),
+          )(route);
+        }
         // Leaving Cloudflare's proxy is its own review line (section 8, decision 1).
         if (post?.includes(Buffer.from(ONE_DOMAIN)))
           return answer(
@@ -622,7 +662,8 @@ export const flow: Flow = {
       });
       await page.route(applyChangeRe, (route) => {
         pendingApplied = true;
-        if (pendingAction === "start") fixture.stage = "dual_published";
+        if (pendingAction === "join") batchUnjoined = false;
+        else if (pendingAction === "start") fixture.stage = "dual_published";
         else if (pendingAction === "cancel") fixture.stage = "cloudflare";
         else if (pendingAction === "finish") fixture.stage = "hetzner";
         return answer(
@@ -822,11 +863,15 @@ export const flow: Flow = {
         await onePlan.getByRole("button", { name: "Cancel" }).click();
         await oneSheet.getByRole("button", { name: "Close" }).click();
 
-        // Part 4 (ADR 0138, section 8, part c): zone move batch on Domains and Traffic path (desktop + phone).
+        // Part 4 (ADR 0138, section 8, part c + Z1): a domain added mid-batch
+        // holds Copy nameservers until it joins; once it joins, Domains and
+        // Traffic path show members and one set of copyable nameservers at
+        // 1440 px and 390 px with 44 px phone touch targets.
         step(
-          "DNS move: zone move batch shows once on Domains with members and nameservers, and switches in Traffic path",
+          "DNS move: unjoined domain added mid-batch holds Copy nameservers until it joins, then shows batch cleanly on desktop and phone",
         );
         batchMode = true;
+        batchUnjoined = true;
         await page.reload();
         const batchCard = page.locator(".domains-move-batch");
         await batchCard
@@ -834,16 +879,35 @@ export const flow: Flow = {
           .waitFor({ timeout: SEEN_WITHIN });
         await batchCard.getByRole("button", { name: FLEET_DOMAIN }).waitFor();
         await batchCard.getByRole("button", { name: ONE_DOMAIN }).waitFor();
-        if ((await page.getByRole("button", { name: "Copy nameservers" }).count()) !== 1) {
-          fail("Domains page did not show Copy nameservers exactly once for the zone move batch");
+        // Z1: Copy nameservers MUST be withheld while blog.example.com is unjoined.
+        await batchCard
+          .getByText(`Add ${LATE_DOMAIN} to this move before switching example.com's nameservers.`)
+          .waitFor({ timeout: SEEN_WITHIN });
+        if ((await page.getByRole("button", { name: "Copy nameservers" }).count()) !== 0) {
+          fail("Domains page offered Copy nameservers while an unjoined domain remained in the zone (Z1)");
         }
+        await shoot(page, "dns-move-zone-batch-held");
+        await batchCard.getByRole("button", { name: "Add 1 domain to move" }).click();
+        await onTop(page.getByRole("dialog", { name: "Review plan" })).waitFor({ timeout: 15_000 });
+        await applyTopPlan();
+
+        // Once blog.example.com joins, all 3 members appear and Copy nameservers is offered once!
+        await batchCard.getByRole("button", { name: LATE_DOMAIN }).waitFor({ timeout: SEEN_WITHIN });
+        await batchCard.getByRole("button", { name: "Copy nameservers" }).waitFor({ timeout: SEEN_WITHIN });
+        if ((await page.getByRole("button", { name: "Copy nameservers" }).count()) !== 1) {
+          fail("Domains page did not show Copy nameservers exactly once after unjoined domain joined");
+        }
+        // Z4: Domains card offers zone-wide release worded for the zone.
+        await batchCard.getByRole("button", { name: "Release DNS management for example.com" }).waitFor();
+        await plan.waitFor({ state: "detached" }).catch(() => {});
+        await page.waitForTimeout(300);
         await shoot(page, "dns-move-zone-batch-domains");
 
         // Phone check on Domains page with active zone move batch card.
         await atWidth(page, { width: 390, height: 844 });
         await fitsPhone(page, "Domains page during zone move batch");
         const smallBatchDomains = (await checkTouchTargets(page)).filter((found) =>
-          /domains-batch|domains-move-batch/.test(found.detail),
+          /zone-batch|domains-move-batch/.test(found.detail),
         );
         if (smallBatchDomains.length > 0) {
           fail(`Zone batch controls below 44 px on phone: ${smallBatchDomains.map((f) => f.detail).join("; ")}`);
@@ -854,19 +918,23 @@ export const flow: Flow = {
         await batchCard.getByRole("button", { name: FLEET_DOMAIN }).click();
         const batchSheet = onTop(page.getByRole("dialog", { name: "Traffic path" }));
         const batchDns = batchSheet.getByRole("listitem", { name: "DNS" });
-        await batchDns.getByText("Zone move · example.com · 2 domains").waitFor({ timeout: SEEN_WITHIN });
+        await batchDns.getByText("Zone move · example.com · 3 domains").waitFor({ timeout: SEEN_WITHIN });
         if ((await batchDns.getByRole("button", { name: "Copy nameservers" }).count()) !== 1) {
           fail("Traffic path did not show Copy nameservers once for the zone move batch");
         }
+        // Z4: Traffic path offers Release for the inspected member only.
+        await batchDns.getByRole("button", { name: `Release DNS management for ${FLEET_DOMAIN}` }).waitFor();
         await batchDns.getByRole("button", { name: ONE_DOMAIN }).click();
         await batchSheet.getByText(/Served from /).waitFor({ timeout: SEEN_WITHIN });
+        await batchDns.getByRole("button", { name: `Release DNS management for ${ONE_DOMAIN}` }).waitFor();
+        await page.waitForTimeout(300);
         await shoot(page, "dns-move-zone-batch-traffic");
 
         // Phone check on Traffic path during active zone move batch.
         await atWidth(page, { width: 390, height: 844 });
         await fitsPhone(page, "Traffic path during zone move batch");
         const smallBatchSheet = (await checkTouchTargets(page)).filter((found) =>
-          /traffic-batch|traffic-actions|traffic-dns-move/.test(found.detail),
+          /zone-batch|traffic-actions|traffic-dns-move/.test(found.detail),
         );
         if (smallBatchSheet.length > 0) {
           fail(

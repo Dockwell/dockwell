@@ -115,6 +115,12 @@ export function useDnsMoveDetail(): (
         return domain && domain !== zone
           ? t`Waiting for ${domain} before the zone move for ${zone} can continue.`
           : t`Waiting for every domain in ${zone} before the zone move can continue.`;
+      case DnsMoveDetailCode.BATCH_UNJOINED_DOMAINS:
+        return t`Other domains in ${zone} are still on ${fromLabel}. Add them to the move before switching nameservers.`;
+      case DnsMoveDetailCode.BATCH_BLOCKED_BY_TUNNEL:
+        return t`Another domain in ${zone} uses a Cloudflare tunnel, so switching nameservers would take it offline. Move it off the tunnel or remove its route first.`;
+      case DnsMoveDetailCode.BATCH_BLOCKED_BY_CLOUD_ENTRY:
+        return t`Another domain in ${zone} uses a Hetzner cloud entry, so switching nameservers would take it offline. Remove its Hetzner entry before switching nameservers.`;
       case DnsMoveDetailCode.DNSSEC_QUIET_WAIT:
       case DnsMoveDetailCode.QUIET_WAIT:
       case DnsMoveDetailCode.CANCEL_QUIET_WAIT:

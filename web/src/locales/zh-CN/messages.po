@@ -893,6 +893,9 @@ msgstr "告警触发：{title}"
 msgid "An update of {subject} is out: {where}"
 msgstr "{subject} 有可用更新：{where}"
 
+msgid "Another domain in {service} uses a tunnel or cloud entry on the old provider, so switching nameservers now would take it offline."
+msgstr "{service} 中有其他域名仍在使用旧提供商的隧道或云入口，现在切换名称服务器会导致其离线。"
+
 msgid "Asked GitLab to send a test push"
 msgstr "已请求 GitLab 发送测试推送"
 
@@ -1426,6 +1429,12 @@ msgstr "通过面板打开了一个应用"
 msgid "Opened {name} through the panel"
 msgstr "通过面板打开了 {name}"
 
+msgid "Other Dockwell domains in the same zone are still on the old provider, so switching nameservers now would take them offline."
+msgstr "同一区域中还有其他 Dockwell 域名仍在旧提供商上，现在切换名称服务器会导致它们离线。"
+
+msgid "Other Dockwell domains in {service} are still on the old provider, so switching nameservers now would take them offline."
+msgstr "{service} 中还有其他 Dockwell 域名仍在旧提供商上，现在切换名称服务器会导致它们离线。"
+
 msgid "Public DNS can't confirm {subject}'s nameservers for its move to {where}"
 msgstr "公开 DNS 无法确认 {subject} 迁移至 {where} 所用的域名服务器"
 
@@ -1827,6 +1836,9 @@ msgstr "{subject} 最新检查过的备份无法恢复"
 msgid "The private network path between {source} and {target} relays through the control server, so a control-server outage could break peer lease renewal for {service}."
 msgstr "{source} 与 {target} 之间的私有网络路径经由控制服务器中继，控制服务器中断可能会中断 {service} 的对等租约续期。"
 
+msgid "The zone move goes on once {target} holds a live record for each serving server of {source}."
+msgstr "一旦 {target} 为 {source} 的每台服务中服务器都持有生效记录，区域迁移就会继续。"
+
 msgid "This server can't read public DNS for {subject}'s move to {where}"
 msgstr "此服务器无法为 {subject} 迁移至 {where} 读取公开 DNS"
 
@@ -2204,6 +2216,15 @@ msgstr "{subject} 的证书已过期"
 msgid "{subject}'s move to {where} didn't finish cleaning up"
 msgstr "{subject} 迁移至 {where} 未完成清理"
 
+msgid "{subject}'s move to {where} is held by a domain in the zone that can't join"
+msgstr "{subject} 迁移至 {where} 被区域中无法加入的域名暂缓"
+
+msgid "{subject}'s move to {where} waits because other domains share its zone"
+msgstr "{subject} 迁移至 {where} 正在等待，因为同一区域中还有其他域名"
+
+msgid "{subject}'s move to {where} waits for other domains in the zone to join"
+msgstr "{subject} 迁移至 {where} 正在等待区域中的其他域名加入"
+
 msgid "{target} could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion."
 msgstr "{target} 无法应用中继日志，当前无法写入。请打开变更查看并修复 SQL 错误，然后继续提升。"
 
@@ -2227,6 +2248,9 @@ msgstr "{where} 不响应 {subject} 的查询"
 
 msgid "{where} doesn't answer for {subject} on {server}"
 msgstr "{where} 对 {subject} 的应答缺少 {server} 的地址"
+
+msgid "{where} doesn't hold every record {server} needs for {subject}'s move"
+msgstr "{where} 尚未持有 {server} 为 {subject} 迁移所需的全部记录"
 
 msgid "{where} doesn't hold every record {subject} needs to move"
 msgstr "{where} 缺少 {subject} 迁移所需的记录"
@@ -2280,6 +2304,9 @@ msgstr "，"
 msgid "Accept changed SSH host key for deploy key {name}"
 msgstr "接受部署密钥 {name} 已更改的 SSH 主机密钥"
 
+msgid "Add 1 domain to {zone} DNS move to {toProvider}"
+msgstr "将 1 个域名加入 {zone} 至 {toProvider} 的 DNS 迁移"
+
 msgid "Add Dockwell's own catalog, following {branch}"
 msgstr "添加 Dockwell 自带的应用目录，跟随 {branch}"
 
@@ -2310,8 +2337,8 @@ msgstr "添加网站 {name}"
 msgid "Add the {noun} {name}"
 msgstr "添加{noun} {name}"
 
-msgid "Add {domains} to {zone} DNS move to {toProvider}"
-msgstr "将 {domains} 加入 {zone} 向 {toProvider} 的 DNS 迁移"
+msgid "Add {count} domains to {zone} DNS move to {toProvider}"
+msgstr "将 {count} 个域名加入 {zone} 至 {toProvider} 的 DNS 迁移"
 
 msgid "Add {name}"
 msgstr "添加 {name}"
@@ -2342,6 +2369,12 @@ msgstr "取消将 {domain} 的 DNS 迁移至 {toProvider}"
 
 msgid "Cancel moving {domain} DNS to {toProvider} and release new records"
 msgstr "取消将 {domain} 的 DNS 迁移至 {toProvider} 并释放新记录"
+
+msgid "Cancel moving {zone} (1 domain) DNS to {toProvider}"
+msgstr "取消将 {zone}（1 个域名）的 DNS 迁移至 {toProvider}"
+
+msgid "Cancel moving {zone} (1 domain) DNS to {toProvider} and release new records"
+msgstr "取消将 {zone}（1 个域名）的 DNS 迁移至 {toProvider} 并解除新记录管理"
 
 msgid "Cancel moving {zone} ({count} domains) DNS to {toProvider}"
 msgstr "取消将 {zone}（{count} 个域名）的 DNS 迁移至 {toProvider}"
@@ -2517,6 +2550,12 @@ msgstr "完成将 {domain} 的 DNS 迁移至 {toProvider}"
 msgid "Finish moving {domain} DNS to {toProvider} and release old records"
 msgstr "完成将 {domain} 的 DNS 迁移至 {toProvider} 并释放旧记录"
 
+msgid "Finish moving {zone} (1 domain) DNS to {toProvider}"
+msgstr "完成将 {zone}（1 个域名）的 DNS 迁移至 {toProvider}"
+
+msgid "Finish moving {zone} (1 domain) DNS to {toProvider} and release old records"
+msgstr "完成将 {zone}（1 个域名）的 DNS 迁移至 {toProvider} 并解除旧记录管理"
+
 msgid "Finish moving {zone} ({count} domains) DNS to {toProvider}"
 msgstr "完成将 {zone}（{count} 个域名）的 DNS 迁移至 {toProvider}"
 
@@ -2656,6 +2695,9 @@ msgstr "重启 {on}"
 
 msgid "Release DNS management for {domain}"
 msgstr "解除 {domain} 的 DNS 管理"
+
+msgid "Release DNS management for {zone} (1 domain)"
+msgstr "解除 {zone}（1 个域名）的 DNS 管理"
 
 msgid "Release DNS management for {zone} ({count} domains)"
 msgstr "解除 {zone}（{count} 个域名）的 DNS 管理"
@@ -2870,6 +2912,9 @@ msgstr "显示 {app} 上的 {name}"
 
 msgid "Start moving {domain} DNS from {fromProvider} to {toProvider}"
 msgstr "开始将 {domain} 的 DNS 从 {fromProvider} 迁移至 {toProvider}"
+
+msgid "Start moving {zone} (1 domain) DNS from {fromProvider} to {toProvider}"
+msgstr "开始将 {zone}（1 个域名）的 DNS 从 {fromProvider} 迁移至 {toProvider}"
 
 msgid "Start moving {zone} ({count} domains) DNS from {fromProvider} to {toProvider}"
 msgstr "开始将 {zone}（{count} 个域名）的 DNS 从 {fromProvider} 迁移至 {toProvider}"
@@ -3239,6 +3284,9 @@ msgstr "查看日志"
 msgid "Its uptime check"
 msgstr "查看可用性监测"
 
+msgid "Move zone"
+msgstr "迁移整个区域"
+
 msgid "Nameservers copied"
 msgstr "已复制域名服务器"
 
@@ -3272,8 +3320,15 @@ msgstr "打开服务器"
 msgid "Open the site"
 msgstr "打开网站"
 
+msgid "Open zone move"
+msgstr "打开区域迁移"
+
 msgid "Release DNS management"
 msgstr "解除 DNS 管理"
+
+#. placeholder {0}: batch.zone
+msgid "Release DNS management for {0}"
+msgstr "解除 {0} 的 DNS 管理"
 
 msgid "Remove the replica"
 msgstr "移除该副本"
@@ -3289,6 +3344,10 @@ msgstr "重试清理"
 
 msgid "Turn off DNSSEC"
 msgstr "关闭 DNSSEC"
+
+#. placeholder {0}: batch.joinableUnjoined
+msgid "{0, plural, one {Add # domain to move} other {Add # domains to move}}"
+msgstr "{0, plural, other {将 # 个域名加入迁移}}"
 
 msgid "Acknowledge"
 msgstr "确认"
@@ -21176,6 +21235,12 @@ msgstr "{domain} 在 {toLabel} 的 DNS 记录已更改。请恢复提供服务�
 msgid "A record at {toLabel} is held until its server serves {domain}."
 msgstr "{toLabel} 的一条记录正暂存，待其服务器开始提供 {domain} 后写入。"
 
+msgid "Another domain in {zone} uses a Cloudflare tunnel, so switching nameservers would take it offline. Move it off the tunnel or remove its route first."
+msgstr "{zone} 中有其他域名正在使用 Cloudflare 隧道，切换名称服务器会导致其离线。请先将其移出隧道或移除其路由。"
+
+msgid "Another domain in {zone} uses a Hetzner cloud entry, so switching nameservers would take it offline. Remove its Hetzner entry before switching nameservers."
+msgstr "{zone} 中有其他域名正在使用 Hetzner 云入口，切换名称服务器会导致其离线。请先移除其 Hetzner 入口再切换名称服务器。"
+
 msgid "Cached DS records can cause the new provider’s answers to fail DNSSEC validation."
 msgstr "缓存的 DS 记录可能导致新提供商的应答无法通过 DNSSEC 验证。"
 
@@ -21229,6 +21294,9 @@ msgstr "{domain} 仍有旧 DNS 记录。请在流量路径中完成迁移，或�
 
 msgid "Old DNS records remain for {domain}. Open Traffic path to finish the move or release DNS management."
 msgstr "{domain} 仍有旧 DNS 记录。请打开流量路径，完成迁移或解除 DNS 管理。"
+
+msgid "Other domains in {zone} are still on {fromLabel}. Add them to the move before switching nameservers."
+msgstr "{zone} 中还有其他域名仍在 {fromLabel} 上。请先将它们加入迁移再切换名称服务器。"
 
 msgid "Public DNS delegation checks are turned off on this control plane, so Dockwell can't verify this move."
 msgstr "此控制平面已关闭公开 DNS 委派检查，因此 Dockwell 无法验证此次迁移。"
@@ -23896,9 +23964,6 @@ msgstr "{days, plural, other {# 天后}}"
 msgid "+{extraServing} more"
 msgstr "另有 {extraServing} 台"
 
-msgid "Ask an install admin or someone with access to every project in {zone} to act on this move."
-msgstr "请让安装管理员或拥有 {zone} 中所有项目权限的成员操作此迁移。"
-
 msgid "Choose DNS provider"
 msgstr "选择 DNS 提供商"
 
@@ -23912,20 +23977,11 @@ msgstr "无法检查哪些 DNS 提供商托管 {domain}：{0}"
 msgid "Couldn't determine which project owns {domain}. Try again."
 msgstr "无法确定 {domain} 所属的项目。请重试。"
 
-msgid "Destination nameservers"
-msgstr "目标域名服务器"
-
 msgid "Direct DNS"
 msgstr "直接 DNS"
 
-msgid "Domains in {zone} move"
-msgstr "{zone} 迁移中的域名"
-
 msgid "Each server sends to its own replicas"
 msgstr "每台服务器只将流量发往自己的副本"
-
-msgid "Finish is available after {finishAt}."
-msgstr "{finishAt} 后可以完成迁移。"
 
 msgid "Hetzner DNS"
 msgstr "Hetzner DNS"
@@ -23976,9 +24032,6 @@ msgstr "正在解除 {zone} 的 DNS 管理"
 msgid "Servers that need attention for {0}"
 msgstr "{0} 需要关注的服务器"
 
-msgid "Set these nameservers for {zone} at your registrar"
-msgstr "请在域名注册商处为 {zone} 设置以下域名服务器"
-
 msgid "Through a tunnel"
 msgstr "通过隧道"
 
@@ -24000,9 +24053,6 @@ msgstr "{1} 台中有 {0} 台在提供服务"
 msgid "{healthy} healthy"
 msgstr "{healthy} 台健康"
 
-msgid "{hiddenCount, plural, one {+# domain in another project} other {+# domains in other projects}}"
-msgstr "{hiddenCount, plural, other {另外还有 # 个域名位于其他项目}}"
-
 msgid "{serverIssueCount, plural, one {# server needs attention} other {# servers need attention}}"
 msgstr "{serverIssueCount, plural, other {# 台服务器需要关注}}"
 
@@ -24010,12 +24060,6 @@ msgstr "{serverIssueCount, plural, other {# 台服务器需要关注}}"
 #. placeholder {0}: rows.length
 msgid "{serving} of {0} serving"
 msgstr "{0} 台中有 {serving} 台在提供服务"
-
-msgid "{unjoinedTotal, plural, one {# more domain in {zone} is still on {fromLabel}.} other {# more domains in {zone} are still on {fromLabel}.}}"
-msgstr "{unjoinedTotal, plural, other {{zone} 中还有 # 个域名仍在使用 {fromLabel}。}}"
-
-msgid "{unjoinedTotal, plural, one {Add # domain to move} other {Add # domains to move}}"
-msgstr "{unjoinedTotal, plural, other {将 # 个域名加入迁移}}"
 
 msgid "{withdrawn, plural, one {# record out} other {# records out}}"
 msgstr "{withdrawn, plural, other {# 条记录已移出}}"
@@ -24108,6 +24152,9 @@ msgstr "由于控制服务器没有 IPv6，AAAA 记录跟随 IPv4 检查"
 msgid "Add to {zone} move"
 msgstr "加入 {zone} 迁移"
 
+msgid "Ask an install admin or someone with access to every project in {standaloneZone} to move the whole zone."
+msgstr "请让安装管理员或对 {standaloneZone} 中每个项目都有权限的人员迁移整个区域。"
+
 msgid "Ask an install admin or someone with access to every project in {zone} to add this domain to the move."
 msgstr "请让安装管理员或拥有 {zone} 中所有项目权限的成员将此域名加入迁移。"
 
@@ -24156,9 +24203,6 @@ msgstr "需待 {zone} 的公开 DNS 确认仍由 {fromLabel} 提供解析后才�
 msgid "Cancelling move to {toLabel}"
 msgstr "正在取消迁移至 {toLabel}"
 
-msgid "Checking answers"
-msgstr "正在检查解析响应"
-
 msgid "Choose Hetzner entry"
 msgstr "选择 Hetzner 入口"
 
@@ -24187,14 +24231,17 @@ msgstr "当前 · {fromLabel}，区域 {fromZone}"
 msgid "DNSSEC can be turned off in {span} · {at}"
 msgstr "{span} 后可关闭 DNSSEC · {at}"
 
+msgid "Destination nameservers"
+msgstr "目标域名服务器"
+
 msgid "Direct DNS carries traffic while the Hetzner entry is removed."
 msgstr "移除 Hetzner 入口期间，流量通过 DNS 记录直接到达服务器。"
 
 msgid "Dockwell can't read public DNS now, so it keeps renewing through {pinned}."
 msgstr "Dockwell 现在无法读取公开 DNS，因此继续通过 {pinned} 续签。"
 
-msgid "Finishing"
-msgstr "正在完成"
+msgid "Finish is available after {finishAt}."
+msgstr "{finishAt} 后可以完成迁移。"
 
 msgid "Finishing move to {toLabel}"
 msgstr "正在完成迁移至 {toLabel}"
@@ -24241,20 +24288,20 @@ msgstr "它的代理已过时，因此不提供这个域名"
 msgid "Method"
 msgstr "方法"
 
-msgid "Missing answers"
-msgstr "缺少解析响应"
-
 msgid "Move DNS provider"
 msgstr "迁移 DNS 提供商"
-
-msgid "Move this domain only"
-msgstr "仅迁移此域名"
 
 msgid "Move to {singleTargetLabel}"
 msgstr "迁移至 {singleTargetLabel}"
 
+msgid "Move tunnel domains off the Cloudflare tunnel or remove their routes before moving the zone."
+msgstr "请先将隧道域名移出 Cloudflare 隧道或移除其路由，再迁移该区域。"
+
 msgid "Move zone DNS provider"
 msgstr "迁移区域 DNS 提供商"
+
+msgid "Move zone {standaloneZone} to {toLabel}"
+msgstr "将区域 {standaloneZone} 迁移至 {toLabel}"
 
 msgid "Move zone {zone}"
 msgstr "迁移区域 {zone}"
@@ -24291,6 +24338,9 @@ msgstr "正在迁移至 {toLabel} · 委派更新中"
 
 msgid "Moving to {toLabel} · destination unreadable"
 msgstr "正在迁移至 {toLabel} · 无法访问目标提供商"
+
+msgid "Moving to {toLabel} · other domains in zone"
+msgstr "正在迁移至 {toLabel} · 区域中有其他域名"
 
 msgid "Moving to {toLabel} · syncing records"
 msgstr "正在迁移至 {toLabel} · 正在同步记录"
@@ -24374,14 +24424,11 @@ msgstr "正在读取流量路径"
 msgid "Ready to switch in {span} · {at}"
 msgstr "{span} 后可切换 · {at}"
 
-msgid "Records live"
-msgstr "记录已生效"
-
-msgid "Releasing"
-msgstr "正在解除"
-
 msgid "Remove Hetzner entry"
 msgstr "移除 Hetzner 入口"
+
+msgid "Remove the Hetzner cloud entry on the other domain before moving the zone."
+msgstr "请先移除另一域名上的 Hetzner 云入口，再迁移该区域。"
 
 msgid "Renew through {through}"
 msgstr "改为通过 {through} 续签"
@@ -24435,8 +24482,8 @@ msgstr "由 {server} 提供服务"
 msgid "Set these nameservers at your registrar"
 msgstr "在域名注册商处设置这些域名服务器"
 
-msgid "Syncing records"
-msgstr "正在同步记录"
+msgid "Switching {standaloneZone}'s nameservers now would take {siblingVisibleList} offline because they are still on {fromLabel}."
+msgstr "现在切换 {standaloneZone} 的名称服务器会导致 {siblingVisibleList} 离线，因为它们仍在 {fromLabel} 上。"
 
 msgid "TTL"
 msgstr "TTL"
@@ -24470,9 +24517,6 @@ msgstr "改用自动证书"
 
 msgid "Waiting for {domain}'s automatic certificate to be issued. Start the move once it's ready."
 msgstr "正在等待 {domain} 的自动证书签发。签发完成后再开始迁移。"
-
-msgid "Waiting on cache"
-msgstr "正在等待缓存过期"
 
 #. placeholder {0}: site.domain
 msgid "Website · {0}"
@@ -24516,12 +24560,6 @@ msgstr "{allMatches} 共用公开 DNS 使用的域名服务器，因此通过 {p
 msgid "{attention, plural, one {# needs attention} other {# need attention}}"
 msgstr "{attention, plural, other {# 个需要关注}}"
 
-msgid "{days} d"
-msgstr "{days} 天"
-
-msgid "{days} d {hours} h"
-msgstr "{days} 天 {hours} 小时"
-
 msgid "{domain}'s automatic certificate failed to issue. Fix the certificate error on Domains before leaving Cloudflare's proxy."
 msgstr "{domain} 的自动证书签发失败。请先在“域名”页面修复证书错误，再离开 Cloudflare 代理。"
 
@@ -24530,12 +24568,6 @@ msgstr "{domain} 在其服务器上的证书不受浏览器信任，离开 Cloud
 
 msgid "{domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Upload it with its intermediate certificates, remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy."
 msgstr "{domain} 在其服务器上的证书不受浏览器信任，离开 Cloudflare 代理后访客直连该服务器会遇到证书错误。请连同中间证书一起上传，或移除自定义证书以让 Dockwell 自动签发，或将其迁移至另一个 Cloudflare 连接并保留代理。"
-
-msgid "{hours} h {mins} min"
-msgstr "{hours} 小时 {mins} 分钟"
-
-msgid "{mins} min"
-msgstr "{mins} 分钟"
 
 msgid "{ns} answers with an error"
 msgstr "{ns} 返回错误"
@@ -24589,6 +24621,9 @@ msgstr "{pinned} 现在无法为此项目证明该域名，因此续签会失败
 msgid "{providerName}, zone {0}"
 msgstr "{providerName}，区域 {0}"
 
+msgid "{siblingTotal, plural, one {Switching {standaloneZone}'s nameservers now would take # other domain still on {fromLabel} offline.} other {Switching {standaloneZone}'s nameservers now would take # other domains still on {fromLabel} offline.}}"
+msgstr "{siblingTotal, plural, other {现在切换 {standaloneZone} 的名称服务器会导致仍在 {fromLabel} 上的另外 # 个域名离线。}}"
+
 msgid "{totalMembers, plural, one {# domain} other {# domains}}"
 msgstr "{totalMembers, plural, other {# 个域名}}"
 
@@ -24597,6 +24632,99 @@ msgstr "{zone} 正在进行 DNS 迁移。"
 
 msgid "{zone} is moving to {activeBatchToLabel}."
 msgstr "{zone} 正在迁移至 {activeBatchToLabel}。"
+
+msgid "Add {unjoinedVisibleList} to this move before switching {zone}'s nameservers."
+msgstr "请先将 {unjoinedVisibleList} 加入此次迁移，再切换 {zone} 的名称服务器。"
+
+msgid "Ask an install admin or someone with access to every project in {zone} to act on this move."
+msgstr "请让安装管理员或拥有 {zone} 中所有项目权限的成员操作此迁移。"
+
+msgid "Ask an install admin or someone with access to the remaining projects in {zone} to add the rest."
+msgstr "请让安装管理员或对 {zone} 中其余项目有权限的人员加入剩余域名。"
+
+msgid "Ask an install admin or someone with access to the remaining projects in {zone} to add them to this move."
+msgstr "请让安装管理员或对 {zone} 中其余项目有权限的人员将它们加入此次迁移。"
+
+msgid "Ask an install admin or someone with access to the remaining projects in {zone} to update blocked domains."
+msgstr "请让安装管理员或对 {zone} 中其余项目有权限的人员处理受阻的域名。"
+
+msgid "Checking answers"
+msgstr "正在检查解析响应"
+
+msgid "Copy the DNS records for manual domains in {zone} ({manualVisibleList}) to {toLabel} before switching nameservers."
+msgstr "请先将 {zone} 中手动管理域名（{manualVisibleList}）的 DNS 记录复制到 {toLabel}，再切换名称服务器。"
+
+msgid "Domains in {zone} move"
+msgstr "{zone} 迁移中的域名"
+
+msgid "Finishing"
+msgstr "正在完成"
+
+msgid "Missing answers"
+msgstr "缺少解析响应"
+
+msgid "Moving to {toLabel} · domains still to add"
+msgstr "正在迁移至 {toLabel} · 尚有域名待加入"
+
+msgid "Moving to {toLabel} · held by another domain"
+msgstr "正在迁移至 {toLabel} · 被其他域名暂缓"
+
+msgid "Nameserver switch is held because {blockedVisibleList} uses a Cloudflare tunnel on {fromLabel}. Move it off the tunnel or remove its route before switching nameservers."
+msgstr "名称服务器切换已暂缓，因为 {blockedVisibleList} 正在 {fromLabel} 上使用 Cloudflare 隧道。请先将其移出隧道或移除其路由再切换名称服务器。"
+
+msgid "Nameserver switch is held because {blockedVisibleList} uses a Hetzner cloud entry on {fromLabel}. Remove its Hetzner entry before switching nameservers."
+msgstr "名称服务器切换已暂缓，因为 {blockedVisibleList} 正在 {fromLabel} 上使用 Hetzner 云入口。请先移除其 Hetzner 入口再切换名称服务器。"
+
+msgid "Records live"
+msgstr "记录已生效"
+
+msgid "Release DNS management for {currentDomain}"
+msgstr "解除 {currentDomain} 的 DNS 管理"
+
+msgid "Release DNS management for {zone}"
+msgstr "解除 {zone} 的 DNS 管理"
+
+msgid "Releasing"
+msgstr "正在解除"
+
+msgid "Set these nameservers for {zone} at your registrar"
+msgstr "请在域名注册商处为 {zone} 设置以下域名服务器"
+
+msgid "Syncing records"
+msgstr "正在同步记录"
+
+msgid "Waiting on cache"
+msgstr "正在等待缓存过期"
+
+msgid "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a Cloudflare tunnel on {fromLabel}. Move it off the tunnel or remove its route before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a Cloudflare tunnel on {fromLabel}. Move them off the tunnel or remove their routes before switching nameservers.}}"
+msgstr "{blockedTotal, plural, other {名称服务器切换已暂缓，因为 {zone} 中有 # 个域名正在 {fromLabel} 上使用 Cloudflare 隧道。请先将其移出隧道或移除其路由再切换名称服务器。}}"
+
+msgid "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a Hetzner cloud entry on {fromLabel}. Remove its Hetzner entry before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a Hetzner cloud entry on {fromLabel}. Remove their Hetzner entries before switching nameservers.}}"
+msgstr "{blockedTotal, plural, other {名称服务器切换已暂缓，因为 {zone} 中有 # 个域名正在 {fromLabel} 上使用 Hetzner 云入口。请先移除其 Hetzner 入口再切换名称服务器。}}"
+
+msgid "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a tunnel or Hetzner cloud entry on {fromLabel}. Move it off the tunnel or remove the cloud entry before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a tunnel or Hetzner cloud entry on {fromLabel}. Move them off the tunnel or remove the cloud entries before switching nameservers.}}"
+msgstr "{blockedTotal, plural, other {名称服务器切换已暂缓，因为 {zone} 中有 # 个域名正在 {fromLabel} 上使用隧道或 Hetzner 云入口。请先移出隧道或移除云入口再切换名称服务器。}}"
+
+msgid "{days} d"
+msgstr "{days} 天"
+
+msgid "{days} d {hours} h"
+msgstr "{days} 天 {hours} 小时"
+
+msgid "{hiddenCount, plural, one {+# domain in another project} other {+# domains in other projects}}"
+msgstr "{hiddenCount, plural, other {另外还有 # 个域名位于其他项目}}"
+
+msgid "{hours} h {mins} min"
+msgstr "{hours} 小时 {mins} 分钟"
+
+msgid "{manualTotal, plural, one {Copy the DNS records for # manual domain in {zone} to {toLabel} before switching nameservers.} other {Copy the DNS records for # manual domains in {zone} to {toLabel} before switching nameservers.}}"
+msgstr "{manualTotal, plural, other {请先将 {zone} 中 # 个手动管理域名的 DNS 记录复制到 {toLabel}，再切换名称服务器。}}"
+
+msgid "{mins} min"
+msgstr "{mins} 分钟"
+
+msgid "{unjoinedTotal, plural, one {Add # more domain in {zone} still on {fromLabel} before switching nameservers.} other {Add # more domains in {zone} still on {fromLabel} before switching nameservers.}}"
+msgstr "{unjoinedTotal, plural, other {请先将仍在 {fromLabel} 上的 {zone} 中另外 # 个域名加入迁移，再切换名称服务器。}}"
 
 msgid "Can't tell where it points"
 msgstr "无法判断指向哪里"

@@ -45484,6 +45484,9 @@ components:
                         - DNS_MOVE_DETAIL_CODE_RELEASING
                         - DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4
                         - DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
                     type: string
                     description: Structured status or waiting reason localized by
                         the panel.
@@ -45546,6 +45549,9 @@ components:
                         - DNS_MOVE_DETAIL_CODE_RELEASING
                         - DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4
                         - DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
                     type: string
                     description: Structured reason Cancel move is currently disabled,
                         when can_cancel is false.
@@ -45580,6 +45586,29 @@ components:
                     description: |-
                         The zone move batch this domain belongs to, when moving every Dockwell
                          domain in its zone together (ADR 0138, section 8, part c).
+                siblingZoneDomains:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        For a standalone move: visible Dockwell domains in the same zone still on
+                         from_provider outside this move, whose traffic would go dark on a registrar
+                         switch (ADR 0138, section 8, part c, Z5).
+                hiddenSiblingZoneDomains:
+                    type: integer
+                    description: Count of additional sibling domains in projects the
+                        caller cannot view.
+                    format: int32
+                canStartZoneBatch:
+                    type: boolean
+                    description: True when the caller can convert this standalone
+                        move into a zone batch.
+                siblingBlockedByTunnel:
+                    type: boolean
+                    description: True when a sibling domain in the zone uses a tunnel
+                        or cloud entry.
+                siblingBlockedByCloudEntry:
+                    type: boolean
             description: |-
                 TrafficDnsMove describes an in-progress move of a fleet domain from one DNS
                  provider to another (ADR 0138).
@@ -45693,6 +45722,9 @@ components:
                         - DNS_MOVE_DETAIL_CODE_RELEASING
                         - DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4
                         - DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
                     type: string
                     description: Structured reason batch Cancel is currently disabled,
                         when can_cancel is false.
@@ -45780,6 +45812,9 @@ components:
                         - DNS_MOVE_DETAIL_CODE_RELEASING
                         - DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4
                         - DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
                     type: string
                     description: Structured status or waiting reason for the batch.
                     format: enum
@@ -45796,6 +45831,42 @@ components:
                     type: string
                 detailAddress:
                     type: string
+                canJoin:
+                    type: boolean
+                    description: |-
+                        True when the caller can join at least one unjoined direct-published domain
+                         in the zone into this active batch (Z6).
+                joinableUnjoined:
+                    type: integer
+                    description: Number of unjoined direct-published domains the caller
+                        can act on (Z6).
+                    format: int32
+                blockedZoneDomains:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        Visible domains in the same zone on from_provider that cannot join a batch
+                         (tunnels or cloud entries) and hold the registrar switch (Z1).
+                hiddenBlockedZoneDomains:
+                    type: integer
+                    description: Additional blocking tunnel/cloud-entry domains in
+                        projects the caller cannot view.
+                    format: int32
+                blockedByTunnel:
+                    type: boolean
+                blockedByCloudEntry:
+                    type: boolean
+                manualZoneDomains:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        Visible manual-DNS domains in the same zone, noted when prompting the
+                         registrar switch so the operator copies any manual records first (Z5).
+                hiddenManualZoneDomains:
+                    type: integer
+                    format: int32
             description: |-
                 TrafficDnsMoveBatch summarizes a zone-wide DNS provider move batch across
                  every active member domain in the zone (ADR 0138, section 8, part c).
@@ -45868,6 +45939,9 @@ components:
                         - DNS_MOVE_DETAIL_CODE_RELEASING
                         - DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4
                         - DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
                     type: string
                     format: enum
                 detailNameserver:
@@ -45948,6 +46022,9 @@ components:
                         - DNS_MOVE_DETAIL_CODE_RELEASING
                         - DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4
                         - DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
                     type: string
                     description: |-
                         What went wrong, as the move's detail codes say it: an authoritative

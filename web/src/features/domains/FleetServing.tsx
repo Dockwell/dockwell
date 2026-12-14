@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { createClient, type Transport } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import {
@@ -19,35 +18,24 @@ import {
   type TrafficPath,
   TrafficProblem,
 } from "@dockwell/api";
-import { Button, Callout, CopyButton, Icon, Panel, Sheet, type Status, StatusBadge } from "@dockwell/ui";
+import { Button, Callout, cx, Icon, Panel, Sheet, type Status, StatusBadge } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { type MouseEvent, useId, useMemo, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { sentence } from "../../lib/errors";
-import { formatDateTime } from "../../lib/format";
-import { RouterButtonLink } from "../../lib/links";
 import { useNow } from "../../lib/time";
 import { usePlaces } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { providerCardName, providerDisplayName } from "../dns/dns";
-import { useDnsMoveDetail } from "../dns/moveWords";
 import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { NEED } from "../servers/server";
 import { ServerStateFixButton } from "../servers/serverState";
 import { RefLink } from "../shell/RefLink";
 import { useRefetchOnFleetChange } from "./fleetLive";
-import {
-  type AwaitedLook,
-  dnsProviderLabel,
-  shouldShowBatchNameservers,
-  useAwaitedLook,
-  useBatchCancelBlockedNote,
-  useBatchMemberStatus,
-  useBatchMoveLook,
-  useIngressLook,
-} from "./TrafficPath";
+import { type AwaitedLook, useAwaitedLook, useIngressLook } from "./TrafficPath";
+import { batchProviderLabels, useBatchMoveLook, ZoneMoveBatchBody } from "./ZoneMoveBatchBody";
 import "./FleetServing.css";
 
 /** How long a Domains page's batched traffic-path read stays fresh before a manual refresh or re-entry. */
@@ -890,10 +878,12 @@ export function FleetIngressPanel({
  */
 export function ZoneMoveBatchesPanel({
   batches,
+  highlightedBatch,
   onTraffic,
   onRefresh,
 }: {
   batches: readonly TrafficDnsMoveBatch[];
+  highlightedBatch?: string | undefined;
   onTraffic: (domain: string) => void;
   onRefresh: () => void;
 }) {
@@ -901,7 +891,13 @@ export function ZoneMoveBatchesPanel({
   return (
     <div className="domains-move-batches">
       {batches.map((batch) => (
-        <ZoneMoveBatchCard key={batch.id} batch={batch} onTraffic={onTraffic} onRefresh={onRefresh} />
+        <ZoneMoveBatchCard
+          key={batch.id}
+          batch={batch}
+          highlighted={highlightedBatch === batch.id}
+          onTraffic={onTraffic}
+          onRefresh={onRefresh}
+        />
       ))}
     </div>
   );
@@ -909,52 +905,35 @@ export function ZoneMoveBatchesPanel({
 
 function ZoneMoveBatchCard({
   batch,
+  highlighted,
   onTraffic,
   onRefresh,
 }: {
   batch: TrafficDnsMoveBatch;
+  highlighted: boolean;
   onTraffic: (domain: string) => void;
   onRefresh: () => void;
 }) {
-  const { t, i18n } = useLingui();
+  const { t } = useLingui();
   const transport = useTransport();
   const domainClient = useMemo(() => createClient(DomainService, transport), [transport]);
   const changeSheet = useChangeSheet();
   const isInstallAdmin = useMay()(ChangeService.method.proposeChange, { install: true }).allowed;
   const now = useNow(60_000);
   const batchMoveLook = useBatchMoveLook();
-  const batchMemberStatus = useBatchMemberStatus();
-  const batchCancelBlockedNote = useBatchCancelBlockedNote();
-  const dnsMoveDetail = useDnsMoveDetail();
   const [checking, setChecking] = useState(false);
+  const cardRef = useRef<HTMLDivElement>(null);
 
-  const sameKind = providerDisplayName(batch.fromProviderKind) === providerDisplayName(batch.toProviderKind);
-  const fromLabel = dnsProviderLabel(batch.fromProviderKind, batch.fromProvider, sameKind);
-  const toLabel = dnsProviderLabel(batch.toProviderKind, batch.toProvider, sameKind);
+  useEffect(() => {
+    if (highlighted && typeof cardRef.current?.scrollIntoView === "function") {
+      cardRef.current.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [highlighted]);
+
+  const { toLabel } = batchProviderLabels(batch);
   const zone = batch.zone;
-  const hiddenCount = batch.hiddenMembers;
   const look = batchMoveLook(batch, toLabel, now);
   const anchorDomain = batch.members[0]?.domain ?? "";
-  const unjoinedTotal = batch.unjoinedDomains.length + batch.hiddenUnjoined;
-  const showNameservers = shouldShowBatchNameservers(batch);
-  const finishAt =
-    batch.phase === DnsMovePhase.FINISHING && batch.finishReadyAt
-      ? formatDateTime(timestampDate(batch.finishReadyAt), i18n.locale)
-      : undefined;
-  const detailText = dnsMoveDetail(
-    batch.blockingDomain || zone,
-    {
-      detailCode: batch.detailCode,
-      detailNameserver: batch.detailNameserver,
-      detailRecordType: batch.detailRecordType,
-      detailAddress: batch.detailAddress,
-    },
-    fromLabel,
-    toLabel,
-    zone,
-    zone,
-  );
-  const cancelReason = batchCancelBlockedNote(batch, fromLabel, toLabel, now);
 
   const planBatch = (action: DnsProviderMoveAction, releaseWithoutDelete = false) => {
     if (!anchorDomain) return;
@@ -985,123 +964,26 @@ function ZoneMoveBatchCard({
   const title = batch.phase === DnsMovePhase.RELEASING ? t`Releasing ${zone} DNS` : t`Moving ${zone} to ${toLabel}`;
 
   return (
-    <Panel
-      className="domains-move-batch"
-      title={title}
-      actions={<StatusBadge status={look.status} label={look.label} />}
-    >
-      <div className="domains-batch-body">
-        <ul className="domains-batch-members" aria-label={t`Domains in ${zone} move`}>
-          {batch.members.map((member) => {
-            const mStatus = batchMemberStatus(member);
-            return (
-              <li key={member.domain} className="domains-batch-member">
-                <button type="button" className="domains-batch-member-link" onClick={() => onTraffic(member.domain)}>
-                  <code>{member.domain}</code>
-                </button>
-                <StatusBadge status={mStatus.status} label={mStatus.label} />
-              </li>
-            );
-          })}
-          {hiddenCount > 0 ? (
-            <li className="domains-batch-meta">
-              {plural(hiddenCount, {
-                one: "+# domain in another project",
-                other: "+# domains in other projects",
-              })}
-            </li>
-          ) : null}
-        </ul>
-        {showNameservers ? (
-          <div className="domains-batch-ns">
-            <p className="domains-batch-meta">
-              <Trans>Set these nameservers for {zone} at your registrar</Trans>
-            </p>
-            <ul className="domains-batch-ns-list" aria-label={t`Destination nameservers`}>
-              {batch.expectedNameservers.map((ns) => (
-                <li key={ns}>
-                  <code>{ns}</code>
-                </li>
-              ))}
-            </ul>
-            <div className="domains-batch-actions">
-              <CopyButton
-                text={batch.expectedNameservers.join("\n")}
-                label={t`Copy nameservers`}
-                copiedLabel={t`Nameservers copied`}
-                size="sm"
-              />
-            </div>
-          </div>
-        ) : null}
-        {finishAt ? (
-          <p className="domains-batch-meta">
-            <Trans>Finish is available after {finishAt}.</Trans>
-          </p>
-        ) : null}
-        {detailText ? <p className="domains-batch-meta">{detailText}</p> : null}
-        {cancelReason ? <p className="domains-batch-meta">{cancelReason}</p> : null}
-        {unjoinedTotal > 0 ? (
-          <p className="domains-batch-meta">
-            {plural(unjoinedTotal, {
-              one: `# more domain in ${zone} is still on ${fromLabel}.`,
-              other: `# more domains in ${zone} are still on ${fromLabel}.`,
-            })}
-          </p>
-        ) : null}
-        {!batch.canAct ? (
-          <p className="domains-batch-meta">
-            <Trans>Ask an install admin or someone with access to every project in {zone} to act on this move.</Trans>
-          </p>
-        ) : null}
-        {anchorDomain ? (
-          <div className="domains-batch-actions">
-            {(batch.toUnreadable || batch.fromUnreadable) && isInstallAdmin ? (
-              <RouterButtonLink to="/settings/integrations" hash="integrations-dns" variant="secondary" size="sm">
-                <Trans>Open DNS connections</Trans>
-              </RouterButtonLink>
-            ) : null}
-            {unjoinedTotal > 0 && batch.canAct ? (
-              <Button variant="secondary" size="sm" onClick={() => planBatch(DnsProviderMoveAction.JOIN_BATCH)}>
-                {plural(unjoinedTotal, { one: "Add # domain to move", other: "Add # domains to move" })}
-              </Button>
-            ) : null}
-            {isInstallAdmin ? (
-              <Button variant="secondary" size="sm" loading={checking} onClick={() => void checkAgain()}>
-                <Trans>Check again</Trans>
-              </Button>
-            ) : null}
-            {batch.canDisableDnssec && isInstallAdmin ? (
-              <Button variant="secondary" size="sm" onClick={() => planBatch(DnsProviderMoveAction.DISABLE_DNSSEC)}>
-                <Trans>Turn off DNSSEC</Trans>
-              </Button>
-            ) : null}
-            {batch.canFinish && batch.canAct && (!batch.fromUnreadable || isInstallAdmin) ? (
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => planBatch(DnsProviderMoveAction.FINISH, batch.fromUnreadable)}
-              >
-                {batch.fromUnreadable ? <Trans>Finish and release old records</Trans> : <Trans>Finish move</Trans>}
-              </Button>
-            ) : null}
-            {batch.canCancel && batch.canAct && (!batch.toUnreadable || isInstallAdmin) ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => planBatch(DnsProviderMoveAction.CANCEL, batch.toUnreadable)}
-              >
-                {batch.toUnreadable ? <Trans>Cancel and release new records</Trans> : <Trans>Cancel move</Trans>}
-              </Button>
-            ) : null}
-            {isInstallAdmin ? (
-              <Button variant="ghost" size="sm" onClick={() => planBatch(DnsProviderMoveAction.RELEASE)}>
-                <Trans>Release DNS management</Trans>
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-    </Panel>
+    <div ref={cardRef} id={`batch-${batch.id}`}>
+      <Panel
+        className={cx("domains-move-batch", highlighted && "is-highlighted")}
+        title={title}
+        actions={<StatusBadge status={look.status} label={look.label} />}
+      >
+        <ZoneMoveBatchBody
+          batch={batch}
+          mode="domains"
+          isInstallAdmin={isInstallAdmin}
+          checking={checking}
+          onSelectDomain={onTraffic}
+          onJoinBatch={anchorDomain ? () => planBatch(DnsProviderMoveAction.JOIN_BATCH) : undefined}
+          onCheckAgain={anchorDomain ? () => void checkAgain() : undefined}
+          onDisableDnssec={anchorDomain ? () => planBatch(DnsProviderMoveAction.DISABLE_DNSSEC) : undefined}
+          onFinish={anchorDomain ? (rel) => planBatch(DnsProviderMoveAction.FINISH, rel) : undefined}
+          onCancel={anchorDomain ? (rel) => planBatch(DnsProviderMoveAction.CANCEL, rel) : undefined}
+          onReleaseZone={anchorDomain ? () => planBatch(DnsProviderMoveAction.RELEASE) : undefined}
+        />
+      </Panel>
+    </div>
   );
 }

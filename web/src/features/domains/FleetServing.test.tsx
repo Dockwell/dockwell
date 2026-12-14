@@ -1673,5 +1673,18 @@ describe("Domains fleet serving view (E4)", () => {
       }),
       expect.anything(),
     );
+    await user.keyboard("{Escape}");
+
+    // Z4: Domains batch card offers zone-wide release with its own words.
+    await user.click(screen.getByRole("button", { name: "Release DNS management for example.com" }));
+    await waitFor(() => expect(planned).toHaveBeenCalledTimes(2));
+    expect(planned).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        action: DnsProviderMoveAction.RELEASE,
+        zoneBatch: true,
+        batchId: "dmb_example",
+      }),
+      expect.anything(),
+    );
   });
 });

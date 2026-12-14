@@ -1530,6 +1530,15 @@ enum DnsMoveDetailCode {
   // Another domain in the zone move batch is not ready yet, so the batch waits
   // before finishing or cancelling (ADR 0138, section 8, part c).
   DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY = 41;
+  // Other direct-published Dockwell domains in the same zone are still on the
+  // source provider and must join before switching nameservers (ADR 0138, part c).
+  DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS = 42;
+  // Another domain in the same zone uses a tunnel on the source provider, so
+  // switching nameservers would take it offline (ADR 0138, part c).
+  DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL = 43;
+  // Another domain in the same zone uses a cloud entry on the source provider,
+  // so it must be removed before switching nameservers (ADR 0138, part c).
+  DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY = 44;
 }
 
 // TrafficDnsMove describes an in-progress move of a fleet domain from one DNS
@@ -1615,6 +1624,17 @@ message TrafficDnsMove {
   // The zone move batch this domain belongs to, when moving every Dockwell
   // domain in its zone together (ADR 0138, section 8, part c).
   TrafficDnsMoveBatch batch = 34;
+  // For a standalone move: visible Dockwell domains in the same zone still on
+  // from_provider outside this move, whose traffic would go dark on a registrar
+  // switch (ADR 0138, section 8, part c, Z5).
+  repeated string sibling_zone_domains = 35;
+  // Count of additional sibling domains in projects the caller cannot view.
+  int32 hidden_sibling_zone_domains = 36;
+  // True when the caller can convert this standalone move into a zone batch.
+  bool can_start_zone_batch = 37;
+  // True when a sibling domain in the zone uses a tunnel or cloud entry.
+  bool sibling_blocked_by_tunnel = 38;
+  bool sibling_blocked_by_cloud_entry = 39;
 }
 
 // TrafficDnsMoveBatch summarizes a zone-wide DNS provider move batch across
@@ -1676,6 +1696,22 @@ message TrafficDnsMoveBatch {
   string detail_nameserver = 26;
   string detail_record_type = 27;
   string detail_address = 28;
+  // True when the caller can join at least one unjoined direct-published domain
+  // in the zone into this active batch (Z6).
+  bool can_join = 29;
+  // Number of unjoined direct-published domains the caller can act on (Z6).
+  int32 joinable_unjoined = 30;
+  // Visible domains in the same zone on from_provider that cannot join a batch
+  // (tunnels or cloud entries) and hold the registrar switch (Z1).
+  repeated string blocked_zone_domains = 31;
+  // Additional blocking tunnel/cloud-entry domains in projects the caller cannot view.
+  int32 hidden_blocked_zone_domains = 32;
+  bool blocked_by_tunnel = 33;
+  bool blocked_by_cloud_entry = 34;
+  // Visible manual-DNS domains in the same zone, noted when prompting the
+  // registrar switch so the operator copies any manual records first (Z5).
+  repeated string manual_zone_domains = 35;
+  int32 hidden_manual_zone_domains = 36;
 }
 
 // TrafficDnsMoveBatchMember is one domain's live status within a zone batch.

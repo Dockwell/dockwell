@@ -3,14 +3,18 @@
 package control
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
@@ -19,8 +23,10 @@ import (
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders/cftest"
 	"github.com/dockwell/dockwell/internal/control/place"
+	"github.com/dockwell/dockwell/internal/resource/cloud"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/resource/service"
+	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
@@ -348,22 +354,45 @@ func TestZoneBatchCancelAndMidBatchJoinLeave(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(tpApp.Msg.GetPath().GetDnsMove().GetBatch().GetUnjoinedDomains(), []string{blogDomain}) {
-			t.Fatalf("unjoined_domains = %v, want [%s]", tpApp.Msg.GetPath().GetDnsMove().GetBatch().GetUnjoinedDomains(), blogDomain)
+		batchHeld := tpApp.Msg.GetPath().GetDnsMove().GetBatch()
+		if !slices.Equal(batchHeld.GetUnjoinedDomains(), []string{blogDomain}) {
+			t.Fatalf("unjoined_domains = %v, want [%s]", batchHeld.GetUnjoinedDomains(), blogDomain)
+		}
+		// Z1 + Z6: unjoined domain must hold ExpectedNameservers on both batch and member path,
+		// set BATCH_UNJOINED_DOMAINS, and report can_join=true with joinable_unjoined=1.
+		if len(batchHeld.GetExpectedNameservers()) != 0 || len(tpApp.Msg.GetPath().GetDnsMove().GetExpectedNameservers()) != 0 {
+			t.Fatalf("Z1: ExpectedNameservers leaked while %s is unjoined: batch=%v move=%v",
+				blogDomain, batchHeld.GetExpectedNameservers(), tpApp.Msg.GetPath().GetDnsMove().GetExpectedNameservers())
+		}
+		if batchHeld.GetDetailCode() != dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS ||
+			!batchHeld.GetCanJoin() || batchHeld.GetJoinableUnjoined() != 1 {
+			t.Fatalf("Z1/Z6 batch state while %s unjoined = %+v", blogDomain, batchHeld)
 		}
 
-		// JOIN_BATCH adds blog.example.com in one reviewed change.
+		// JOIN_BATCH adds blog.example.com in one reviewed change (Z2/Z12: zone + count only, no domain names).
 		joinPlan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
 			Domain: appDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_JOIN_BATCH, ZoneBatch: true, BatchId: batchID,
 		}))
 		if err != nil {
 			t.Fatalf("JOIN_BATCH: %v", err)
 		}
+		if got := joinPlan.Msg.GetChange().GetSummary(); got != "Add 1 domain to example.com DNS move to Hetzner" {
+			t.Fatalf("Z2/Z12 JOIN_BATCH summary = %q", got)
+		}
 		if got := ms.applyChange(t, joinPlan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 			t.Fatalf("apply JOIN_BATCH: %s (%s)", got.GetState(), got.GetError())
 		}
 		if r := ms.evaluate(t, blogDomain); r.BatchID != batchID || r.Phase != store.DNSMoveDualPublished {
 			t.Fatalf("joined domain row = %+v", r)
+		}
+		// Once blog.example.com joins and is dual_published, ExpectedNameservers returns.
+		tpAfterJoin, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: appDomain}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(tpAfterJoin.Msg.GetPath().GetDnsMove().GetBatch().GetExpectedNameservers()) == 0 ||
+			len(tpAfterJoin.Msg.GetPath().GetDnsMove().GetExpectedNameservers()) == 0 {
+			t.Fatalf("ExpectedNameservers did not return after %s joined: %+v", blogDomain, tpAfterJoin.Msg.GetPath().GetDnsMove().GetBatch())
 		}
 
 		// Single-domain START on docs.example.com to the same destination auto-joins the active batch.
@@ -666,15 +695,142 @@ func TestZoneBatchPermissionsAndCrossProjectPrivacy(t *testing.T) {
 		batchID := ms.evaluate(t, appDomain).BatchID
 		ms.evaluate(t, shopDomain)
 
+		// Z2: narrowing the batch Start change for devOnlyA must NOT leak shop.example.com
+		// in Summary, Plan.Notes or Edits!
+		assertNoLeak := func(label string, ch *dockwellv1.Change, forbidden ...string) {
+			t.Helper()
+			narrowed := proto.CloneOf(ch)
+			if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+				return changes.Narrow(devOnlyA, tx, narrowed)
+			}); err != nil {
+				t.Fatalf("Narrow %s: %v", label, err)
+			}
+			for _, bad := range forbidden {
+				if strings.Contains(narrowed.GetSummary(), bad) {
+					t.Fatalf("Z2 %s summary leaked %q: %q", label, bad, narrowed.GetSummary())
+				}
+				for _, n := range narrowed.GetPlan().GetNotes() {
+					if strings.Contains(n.GetMessage(), bad) || slices.Contains(n.GetNames(), bad) {
+						t.Fatalf("Z2 %s note leaked %q: %+v", label, bad, n)
+					}
+				}
+				for _, r := range narrowed.GetPlan().GetResources() {
+					if r.GetResource().GetScope() == shopEnvID {
+						t.Fatalf("Z2 %s plan resource leaked project B (%q): %+v", label, bad, r)
+					}
+				}
+			}
+		}
+		assertNoLeak("Start", startBoth.Msg.GetChange(), shopDomain)
+
+		// Z2: single-domain Cancel by devOnlyA must NOT leak shop.example.com in error or problem metadata.
+		_, cancelSingleErr := ms.dom.PlanDnsProviderMove(devOnlyA, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_CANCEL,
+		}))
+		if cancelSingleErr == nil {
+			t.Fatal("single-domain Cancel by devOnlyA succeeded")
+		}
+		if strings.Contains(cancelSingleErr.Error(), shopDomain) {
+			t.Fatalf("Z2 single-domain Cancel error leaked %s: %v", shopDomain, cancelSingleErr)
+		}
+		var cerr *connect.Error
+		if errors.As(cancelSingleErr, &cerr) && strings.Contains(cerr.Meta().Get("Dockwell-Dns-Move-Problem"), shopDomain) {
+			t.Fatalf("Z2 single-domain Cancel problem header leaked %s: %q", shopDomain, cerr.Meta().Get("Dockwell-Dns-Move-Problem"))
+		}
+
+		// Z1 + Z6: publish one unjoined domain in Project A (blog-a) and one in Project B (blog-b).
+		const blogADomain, blogBDomain = "blog-a.example.com", "blog-b.example.com"
+		ms.publishOnOne(t, "blog-a", blogADomain, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+		blogBRoute := &dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: shopEnvID, Name: "blog-b"},
+			Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+				Domain: blogBDomain, Service: "shop", Port: 8080,
+				Publish: &resourcev1.RoutePublish{Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+			}}},
+			Servers: []string{ms.server},
+		}
+		if got := ms.applyChange(t, propose(t, ms.person, "Publish "+blogBDomain, blogBRoute)); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("publish %s: %s (%s)", blogBDomain, got.GetState(), got.GetError())
+		}
+		ms.answersAt(cftest.DefaultNameservers, blogADomain, first)
+		ms.answersAt(cftest.DefaultNameservers, blogBDomain, first)
+
+		// devOnlyA sees blog-a joinable, blog-b hidden, and NO ExpectedNameservers.
+		tpUnjA, err := ms.dom.GetTrafficPath(devOnlyA, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: appDomain}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		bUnjA := tpUnjA.Msg.GetPath().GetDnsMove().GetBatch()
+		if len(bUnjA.GetExpectedNameservers()) != 0 || !slices.Equal(bUnjA.GetUnjoinedDomains(), []string{blogADomain}) ||
+			bUnjA.GetHiddenUnjoined() != 1 || !bUnjA.GetCanJoin() || bUnjA.GetJoinableUnjoined() != 1 {
+			t.Fatalf("Z1/Z6 devOnlyA batch with blog-a + hidden blog-b = %+v", bUnjA)
+		}
+		// Z6: devOnlyA's JOIN_BATCH joins only blog-a (their project) and leaves blog-b hidden.
+		joinA, err := ms.dom.PlanDnsProviderMove(devOnlyA, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_JOIN_BATCH, ZoneBatch: true, BatchId: batchID,
+		}))
+		if err != nil {
+			t.Fatalf("Z6 devOnlyA partial JOIN_BATCH: %v", err)
+		}
+		if len(joinA.Msg.GetChange().GetPlan().GetResources()) != 1 ||
+			joinA.Msg.GetChange().GetSummary() != "Add 1 domain to example.com DNS move to Hetzner" {
+			t.Fatalf("Z2/Z6 devOnlyA JOIN change = %q (%d resources)", joinA.Msg.GetChange().GetSummary(), len(joinA.Msg.GetChange().GetPlan().GetResources()))
+		}
+		if got := ms.applyChange(t, joinA.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("apply devOnlyA JOIN: %s (%s)", got.GetState(), got.GetError())
+		}
+		ms.evaluate(t, blogADomain)
+
+		// Now only blog-b (Project B) remains unjoined: devOnlyA sees ExpectedNameservers STILL held,
+		// can_join=false, joinable_unjoined=0, and JOIN_BATCH returns PermissionDenied without naming blog-b.
+		tpHiddenOnly, err := ms.dom.GetTrafficPath(devOnlyA, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: appDomain}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		bHiddenOnly := tpHiddenOnly.Msg.GetPath().GetDnsMove().GetBatch()
+		if len(bHiddenOnly.GetExpectedNameservers()) != 0 || len(bHiddenOnly.GetUnjoinedDomains()) != 0 ||
+			bHiddenOnly.GetHiddenUnjoined() != 1 || bHiddenOnly.GetCanJoin() || bHiddenOnly.GetJoinableUnjoined() != 0 {
+			t.Fatalf("Z1/Z6 devOnlyA batch with only hidden unjoined = %+v", bHiddenOnly)
+		}
+		if _, err := ms.dom.PlanDnsProviderMove(devOnlyA, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_JOIN_BATCH, ZoneBatch: true, BatchId: batchID,
+		})); err == nil || connect.CodeOf(err) != connect.CodePermissionDenied || strings.Contains(err.Error(), blogBDomain) {
+			t.Fatalf("Z1/Z2/Z6 devOnlyA JOIN with only hidden unjoined = %v, want PermissionDenied without leaking %s", err, blogBDomain)
+		}
+
+		// devBoth joins blog-b; Narrow hides blog-b from devOnlyA, and nameservers return once blog-b is dual_published.
+		joinB, err := ms.dom.PlanDnsProviderMove(devBoth, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_JOIN_BATCH, ZoneBatch: true, BatchId: batchID,
+		}))
+		if err != nil {
+			t.Fatalf("devBoth JOIN blog-b: %v", err)
+		}
+		assertNoLeak("JoinB", joinB.Msg.GetChange(), shopDomain, blogBDomain)
+		if got := ms.applyChange(t, joinB.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("apply devBoth JOIN blog-b: %s (%s)", got.GetState(), got.GetError())
+		}
+		ms.evaluate(t, blogBDomain)
+		tpReady, err := ms.dom.GetTrafficPath(devOnlyA, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: appDomain}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(tpReady.Msg.GetPath().GetDnsMove().GetBatch().GetExpectedNameservers()) == 0 {
+			t.Fatalf("ExpectedNameservers stayed empty after all unjoined domains joined: %+v", tpReady.Msg.GetPath().GetDnsMove().GetBatch())
+		}
+
 		// While shopDomain is blocking Finish (missing answer on Hetzner), Project-A-only developer
 		// must NOT see shop.example.com in members or blocking_domain!
 		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
 			State: dnsproviders.DelegationAgreed, Nameservers: dnsproviders.HetznerDefaultNameservers, ParentTTL: 60,
 		})
 		ms.answersAt(dnsproviders.HetznerDefaultNameservers, appDomain, first)
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, blogADomain, first)
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, blogBDomain, first)
 		ms.del.SetAuthoritative(dnsproviders.HetznerDefaultNameservers[0], shopDomain, "A", dnsproviders.AuthoritativeAnswer{Authoritative: true})
 		ms.del.SetAuthoritative(dnsproviders.HetznerDefaultNameservers[1], shopDomain, "A", dnsproviders.AuthoritativeAnswer{Authoritative: true})
 		ms.observeMove(t, appDomain, "destination")
+		ms.observeMove(t, blogADomain, "destination")
+		ms.observeMove(t, blogBDomain, "destination")
 		ms.observeMove(t, shopDomain, "destination")
 
 		listA, err := ms.dom.ListTrafficPaths(devOnlyA, connect.NewRequest(&dockwellv1.ListTrafficPathsRequest{}))
@@ -685,16 +841,27 @@ func TestZoneBatchPermissionsAndCrossProjectPrivacy(t *testing.T) {
 			t.Fatalf("Project-A-only move_batches = %d, want 1", len(listA.Msg.GetMoveBatches()))
 		}
 		bA := listA.Msg.GetMoveBatches()[0]
-		if len(bA.GetMembers()) != 1 || bA.GetMembers()[0].GetDomain() != appDomain || bA.GetHiddenMembers() != 1 ||
+		if len(bA.GetMembers()) != 2 || bA.GetHiddenMembers() != 2 ||
 			bA.GetCanAct() || bA.GetBlockingDomain() != "" {
 			t.Fatalf("Project-A-only batch leaked cross-project info: %+v", bA)
 		}
 
-		// Fix shopDomain, pass quiet period: Project-A-only developer still cannot Finish,
+		// Fix shopDomain, pass quiet period: Project-A-only developer still cannot Finish
+		// (and single-domain Finish refusal leaks neither shop.example.com nor blog-b.example.com),
 		// while Both-projects developer CAN Finish!
 		ms.answersAt(dnsproviders.HetznerDefaultNameservers, shopDomain, first)
 		ms.observeMove(t, shopDomain, "destination")
-		ms.probedThroughAll(t, 3*time.Minute, appDomain, shopDomain)
+		ms.probedThroughAll(t, 3*time.Minute, appDomain, shopDomain, blogADomain, blogBDomain)
+
+		_, finSingleErr := ms.dom.PlanDnsProviderMove(devOnlyA, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH,
+		}))
+		if finSingleErr == nil || strings.Contains(finSingleErr.Error(), shopDomain) || strings.Contains(finSingleErr.Error(), blogBDomain) {
+			t.Fatalf("Z2 single-domain Finish refusal leaked cross-project domain: %v", finSingleErr)
+		}
+		if errors.As(finSingleErr, &cerr) && (strings.Contains(cerr.Meta().Get("Dockwell-Dns-Move-Problem"), shopDomain) || strings.Contains(cerr.Meta().Get("Dockwell-Dns-Move-Problem"), blogBDomain)) {
+			t.Fatalf("Z2 single-domain Finish problem header leaked cross-project domain: %q", cerr.Meta().Get("Dockwell-Dns-Move-Problem"))
+		}
 
 		if _, err := ms.dom.PlanDnsProviderMove(devOnlyA, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
 			Domain: appDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH, ZoneBatch: true, BatchId: batchID,
@@ -713,6 +880,7 @@ func TestZoneBatchPermissionsAndCrossProjectPrivacy(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Both-projects batch Finish: %v", err)
 		}
+		assertNoLeak("Finish", finishBoth.Msg.GetChange(), shopDomain, blogBDomain)
 		if got := ms.applyChange(t, finishBoth.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 			t.Fatalf("apply Both-projects Finish: %s (%s)", got.GetState(), got.GetError())
 		}
@@ -789,4 +957,766 @@ func TestZoneBatchTakeOverAndRelease(t *testing.T) {
 	if b := ms.batchRow(t, batchID); b.Phase != store.DNSMoveBatchReleased {
 		t.Fatalf("batch phase after Release = %s, want released", b.Phase)
 	}
+}
+
+// Z1 + Z5: a tunnel or active cloud-entry domain added after Start holds
+// ExpectedNameservers on both the batch and member path until removed, while a
+// manual-DNS domain does not block nameservers and is reported in manual_zone_domains.
+func TestZoneBatchHoldsNameserversForTunnelCloudEntryAndListsManual(t *testing.T) {
+	t.Parallel()
+	ms := newDNSMoveStand(t)
+	const appDomain, apiDomain, manualDomain, tunDomain, lbDomain = "app.example.com", "api.example.com", "mail.example.com", "tun.example.com", "lb.example.com"
+	first := ms.addrs[ms.server].String()
+
+	ms.publishOnOne(t, "app", appDomain, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+	ms.publishOnOne(t, "api", apiDomain, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+	ms.answersAt(cftest.DefaultNameservers, appDomain, first)
+	ms.answersAt(cftest.DefaultNameservers, apiDomain, first)
+	ms.del.SetZoneTTL("example.com", 60)
+	ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+		State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+	})
+
+	start, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+		Domain: appDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner", ZoneBatch: true,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ms.applyChange(t, start.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("Start: %s (%s)", got.GetState(), got.GetError())
+	}
+	ms.evaluate(t, appDomain)
+	ms.evaluate(t, apiDomain)
+
+	// Z5: add a manual-DNS route (ROUTE_WAY_FRONT): nameservers stay offered, and manual_zone_domains lists it.
+	manualEdit := &dockwellv1.Edit{
+		Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: "mail"},
+		Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+			Domain: manualDomain, Service: "web", Port: 8080,
+			Publish: &resourcev1.RoutePublish{Way: resourcev1.RouteWay_ROUTE_WAY_FRONT},
+		}}},
+		Servers: []string{ms.server},
+	}
+	if got := ms.applyChange(t, propose(t, ms.person, "Add manual route", manualEdit)); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("add manual route: %s (%s)", got.GetState(), got.GetError())
+	}
+	tpManual, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: appDomain}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := tpManual.Msg.GetPath().GetDnsMove().GetBatch(); len(b.GetExpectedNameservers()) == 0 || !slices.Equal(b.GetManualZoneDomains(), []string{manualDomain}) {
+		t.Fatalf("Z5 batch with manual route = %+v, want nameservers + manual [%s]", b, manualDomain)
+	}
+
+	// Z1: add a tunnel route mid-batch -> ExpectedNameservers cleared on both batch and member path!
+	tunnelEdit := &dockwellv1.Edit{
+		Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: "tun"},
+		Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+			Domain: tunDomain, Service: "web", Port: 8080, Tls: "off",
+			Publish: &resourcev1.RoutePublish{Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL, Tunnel: webOne},
+		}}},
+		Servers: []string{ms.server},
+	}
+	if got := ms.applyChange(t, propose(t, ms.person, "Add tunnel route mid-batch", tunnelEdit)); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("add tunnel route: %s (%s)", got.GetState(), got.GetError())
+	}
+	tpTunnel, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: appDomain}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bTun := tpTunnel.Msg.GetPath().GetDnsMove().GetBatch()
+	if len(bTun.GetExpectedNameservers()) != 0 || len(tpTunnel.Msg.GetPath().GetDnsMove().GetExpectedNameservers()) != 0 ||
+		!slices.Equal(bTun.GetBlockedZoneDomains(), []string{tunDomain}) || !bTun.GetBlockedByTunnel() ||
+		bTun.GetDetailCode() != dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL {
+		t.Fatalf("Z1 batch with mid-batch tunnel = %+v", bTun)
+	}
+	// Remove tunnel route -> nameservers return.
+	if got := ms.applyChange(t, propose(t, ms.person, "Remove tunnel route", &dockwellv1.Edit{
+		Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: "tun"}, Delete: true,
+	})); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("remove tunnel route: %s (%s)", got.GetState(), got.GetError())
+	}
+	tpCleared, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: appDomain}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tpCleared.Msg.GetPath().GetDnsMove().GetBatch().GetExpectedNameservers()) == 0 {
+		t.Fatalf("ExpectedNameservers did not return after tunnel removal")
+	}
+
+	// Z1: add a direct route backed by an active Hetzner cloud entry -> ExpectedNameservers cleared!
+	ms.publishOnOne(t, "lb", lbDomain, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+	if err := ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
+		return tx.PutCloudAsset(t.Context(), store.CloudAsset{
+			ResourceID: "cld_entry_lb", ChangeID: start.Msg.GetChange().GetId(), Kind: string(cloud.EntryKind), Name: lbDomain, State: "ready",
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tpCloud, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: appDomain}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bCloud := tpCloud.Msg.GetPath().GetDnsMove().GetBatch()
+	if len(bCloud.GetExpectedNameservers()) != 0 || len(tpCloud.Msg.GetPath().GetDnsMove().GetExpectedNameservers()) != 0 ||
+		!slices.Equal(bCloud.GetBlockedZoneDomains(), []string{lbDomain}) || !bCloud.GetBlockedByCloudEntry() ||
+		bCloud.GetDetailCode() != dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY {
+		t.Fatalf("Z1 batch with mid-batch cloud entry = %+v", bCloud)
+	}
+}
+
+// Z4, Z5, Z7, Z8, Z12: standalone move with siblings holds ExpectedNameservers
+// and offers Move zone; Undo of an adopted batch Start restores the standalone
+// move and cancels the peer; partial silent detach is still refused; admin can
+// release ONE stuck member inside a batch so the rest can Finish (with singular
+// "(1 domain)" summary); JOIN and auto-join are refused during cancelling/finishing.
+func TestZoneBatchSingleMemberReleaseUndoAdoptAndTerminatingJoinRefusal(t *testing.T) {
+	t.Parallel()
+	ms := newDNSMoveStand(t)
+	const soloDomain, peerDomain, lateDomain = "solo.example.com", "peer.example.com", "late.example.com"
+	first := ms.addrs[ms.server].String()
+
+	ms.publishOnOne(t, "solo", soloDomain, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+	ms.publishOnOne(t, "peer", peerDomain, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+	ms.answersAt(cftest.DefaultNameservers, soloDomain, first)
+	ms.answersAt(cftest.DefaultNameservers, peerDomain, first)
+	ms.del.SetZoneTTL("example.com", 60)
+	ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+		State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+	})
+
+	// Z5: start solo standalone while peer sits on Cloudflare -> ExpectedNameservers withheld, sibling listed.
+	ms.moveAction(t, soloDomain, dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, "hetzner")
+	ms.evaluate(t, soloDomain)
+	tpSolo, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: soloDomain}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dmSolo := tpSolo.Msg.GetPath().GetDnsMove()
+	if len(dmSolo.GetExpectedNameservers()) != 0 || !slices.Equal(dmSolo.GetSiblingZoneDomains(), []string{peerDomain}) || !dmSolo.GetCanStartZoneBatch() {
+		t.Fatalf("Z5 standalone move with sibling = %+v, want empty nameservers + sibling [%s] + can_start_zone_batch", dmSolo, peerDomain)
+	}
+
+	// Adopt solo into a zone batch alongside peer.
+	adoptStart, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+		Domain: soloDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner", ZoneBatch: true,
+	}))
+	if err != nil {
+		t.Fatalf("adopt batch Start: %v", err)
+	}
+	if got := ms.applyChange(t, adoptStart.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("apply adopt Start: %s (%s)", got.GetState(), got.GetError())
+	}
+	batchID := ms.evaluate(t, soloDomain).BatchID
+	ms.evaluate(t, peerDomain)
+	if batchID == "" {
+		t.Fatal("adopted solo has empty batch_id")
+	}
+
+	// Z7: partial silent detach of solo alone while peer stays active must still be refused.
+	partialDetach := &dockwellv1.Edit{
+		Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: "solo"},
+		Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+			Domain: soloDomain, Service: "web", Port: 8080,
+			Publish: &resourcev1.RoutePublish{
+				Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS,
+				Move: &resourcev1.RouteDnsMove{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+			},
+		}}},
+		Servers: []string{ms.server},
+	}
+	if _, err := ms.person.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+		Summary: "Detach solo alone", Edits: []*dockwellv1.Edit{partialDetach},
+	})); err == nil {
+		t.Fatal("Z7: silent partial detach of one member while sibling remains active should be refused")
+	}
+
+	// Z7: Undo of the adopted batch Start succeeds, cancels peer, restores solo to standalone, and cancels the batch.
+	undoResp, err := ms.person.UndoChange(t.Context(), connect.NewRequest(&dockwellv1.UndoChangeRequest{
+		Id: adoptStart.Msg.GetChange().GetId(),
+	}))
+	if err != nil {
+		t.Fatalf("Z7 UndoChange on adopted batch Start: %v", err)
+	}
+	if got := ms.applyChange(t, undoResp.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("Z7 apply Undo of adopted batch Start: %s (%s)", got.GetState(), got.GetError())
+	}
+	if r := ms.moveRow(t, soloDomain); r.BatchID != "" || !store.IsActiveDNSMovePhase(r.Phase) {
+		t.Fatalf("Z7 solo after Undo = %+v, want active standalone (empty batch_id)", r)
+	}
+	if r := ms.moveRow(t, peerDomain); r.Phase != store.DNSMoveCancelled {
+		t.Fatalf("Z7 peer after Undo = %+v, want cancelled", r)
+	}
+	if b := ms.batchRow(t, batchID); b.Phase != store.DNSMoveBatchCancelled {
+		t.Fatalf("Z7 batch after Undo = %+v, want cancelled", b)
+	}
+
+	// Z4: re-start batch adopting solo + peer; peer blocks Finish on Hetzner; admin releases ONLY peer
+	// (single-domain RELEASE, no batch args), unblocking Finish for solo (1 domain)!
+	reStart, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+		Domain: soloDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner", ZoneBatch: true,
+	}))
+	if err != nil {
+		t.Fatalf("re-start batch: %v", err)
+	}
+	if got := ms.applyChange(t, reStart.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("apply re-start: %s (%s)", got.GetState(), got.GetError())
+	}
+	batchID2 := ms.evaluate(t, soloDomain).BatchID
+	ms.evaluate(t, peerDomain)
+
+	// Z8: publish late.example.com, mark batch members cancelling (while batch row stays active),
+	// and verify JOIN_BATCH, auto-join, and preview all reject joining a cancelling batch.
+	ms.publishOnOne(t, "late", lateDomain, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+	if err := ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
+		for _, dom := range []string{soloDomain, peerDomain} {
+			m, err := tx.DNSProviderMoveOf(t.Context(), dom)
+			if err != nil {
+				return err
+			}
+			m.Phase = store.DNSMoveCancelling
+			if err := tx.PutDNSProviderMove(t.Context(), m); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+		Domain: soloDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_JOIN_BATCH, ZoneBatch: true, BatchId: batchID2,
+	})); err == nil || !strings.Contains(err.Error(), "cancelling") {
+		t.Fatalf("Z8 JOIN_BATCH while cancelling = %v, want cancelling refusal", err)
+	}
+	if _, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+		Domain: lateDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner",
+	})); err == nil || !strings.Contains(err.Error(), "cancelling") {
+		t.Fatalf("Z8 single-domain auto-join while cancelling = %v, want cancelling refusal", err)
+	}
+	tpLate, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: lateDomain}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tpLate.Msg.GetZoneBatchPreview() != nil {
+		t.Fatalf("Z8 unjoined preview offered while cancelling: %+v", tpLate.Msg.GetZoneBatchPreview())
+	}
+
+	// Restore active phases and remove late.example.com so Z4 Finish check runs cleanly.
+	if err := ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
+		for _, dom := range []string{soloDomain, peerDomain} {
+			m, err := tx.DNSProviderMoveOf(t.Context(), dom)
+			if err != nil {
+				return err
+			}
+			m.Phase = store.DNSMoveDualPublished
+			if err := tx.PutDNSProviderMove(t.Context(), m); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := ms.applyChange(t, propose(t, ms.person, "Remove late", &dockwellv1.Edit{
+		Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: "late"}, Delete: true,
+	})); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("remove late: %s (%s)", got.GetState(), got.GetError())
+	}
+
+	// Delegate to Hetzner: solo answers, peer does NOT answer -> batch Finish blocked by peer.
+	ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+		State: dnsproviders.DelegationAgreed, Nameservers: dnsproviders.HetznerDefaultNameservers, ParentTTL: 60,
+	})
+	ms.answersAt(dnsproviders.HetznerDefaultNameservers, soloDomain, first)
+	ms.del.SetAuthoritative(dnsproviders.HetznerDefaultNameservers[0], peerDomain, "A", dnsproviders.AuthoritativeAnswer{Authoritative: true})
+	ms.del.SetAuthoritative(dnsproviders.HetznerDefaultNameservers[1], peerDomain, "A", dnsproviders.AuthoritativeAnswer{Authoritative: true})
+	ms.observeMove(t, soloDomain, "destination")
+	ms.observeMove(t, peerDomain, "destination")
+	ms.probedThroughAll(t, 3*time.Minute, soloDomain, peerDomain)
+
+	// Z4: Admin releases ONLY peer.example.com (no zone_batch, no batch_id).
+	relPeer, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+		Domain: peerDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE,
+	}))
+	if err != nil {
+		t.Fatalf("Z4 per-member Release of %s: %v", peerDomain, err)
+	}
+	if relPeer.Msg.GetChange().GetSummary() != "Release DNS management for "+peerDomain {
+		t.Fatalf("Z4 per-member Release summary = %q", relPeer.Msg.GetChange().GetSummary())
+	}
+	if got := ms.applyChange(t, relPeer.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("Z4 apply per-member Release: %s (%s)", got.GetState(), got.GetError())
+	}
+	if r := ms.moveRow(t, peerDomain); store.IsActiveDNSMovePhase(r.Phase) {
+		t.Fatalf("Z4 peer phase after Release = %s, want inactive (cancelled)", r.Phase)
+	}
+	if b := ms.batchRow(t, batchID2); b.Phase != store.DNSMoveBatchActive {
+		t.Fatalf("Z4 batch terminated while solo still active: %+v", b)
+	}
+
+	// Now Finish on the batch succeeds for solo (and Z12 singular summary says "(1 domain)")!
+	finSolo, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+		Domain: soloDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH, ZoneBatch: true, BatchId: batchID2,
+	}))
+	if err != nil {
+		t.Fatalf("Z4 batch Finish after releasing stuck member: %v", err)
+	}
+	if got := finSolo.Msg.GetChange().GetSummary(); got != "Finish moving example.com (1 domain) DNS to Hetzner" {
+		t.Fatalf("Z12 singular Finish summary = %q", got)
+	}
+	if got := ms.applyChange(t, finSolo.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+		t.Fatalf("Z4 apply batch Finish after member release: %s (%s)", got.GetState(), got.GetError())
+	}
+	if b := ms.batchRow(t, batchID2); b.Phase != store.DNSMoveBatchFinished {
+		t.Fatalf("Z4 batch phase = %s, want finished", b.Phase)
+	}
+}
+
+type nthMoveDelete struct {
+	dnsproviders.RecordAPI
+	skipFirst int32
+	fail      bool
+	seen      *atomic.Int32
+	armed     *atomic.Bool
+	started   chan struct{}
+}
+
+type interruptMoveCreate struct {
+	dnsproviders.RecordAPI
+	armed   *atomic.Bool
+	started chan struct{}
+}
+
+func (u interruptMoveCreate) CreateRecord(ctx context.Context, zone dnsproviders.Zone, record dnsproviders.Record) (dnsproviders.Record, error) {
+	if u.armed.CompareAndSwap(true, false) {
+		close(u.started)
+		<-ctx.Done()
+		return dnsproviders.Record{}, ctx.Err()
+	}
+	return u.RecordAPI.CreateRecord(ctx, zone, record)
+}
+
+func (d nthMoveDelete) Delete(ctx context.Context, zone dnsproviders.Zone, id string) error {
+	if d.armed.Load() {
+		n := d.seen.Add(1)
+		if n > d.skipFirst && d.armed.CompareAndSwap(true, false) {
+			if d.fail {
+				return errors.New("temporary provider delete timeout")
+			}
+			close(d.started)
+			<-ctx.Done()
+			return ctx.Err()
+		}
+	}
+	return d.RecordAPI.Delete(ctx, zone, id)
+}
+
+// Z3 + Z9:
+//  1. A two-member batch Finish (fleet + single-server) interrupted after the
+//     first member's Cloudflare deletes succeed resumes cleanly on restart without
+//     refusing "...isn't included".
+//  2. A quick retry (<30 s, before the watcher runs) after one member's deletes
+//     succeeded and the second failed also succeeds cleanly.
+//  3. A failed replan during batch Finish resume marks the change failed cleanly.
+//  4. A single-server Finish interrupted on delete resumes cleanly on restart.
+//  5. A normal non-move single-server route edit resumes cleanly on restart
+//     (confirming single-server resume behavior matches main).
+func TestZoneBatchAndSingleServerResumeAfterRestartAndQuickRetry(t *testing.T) {
+	t.Run("batch Finish resumes after first member deletes on restart (Z3)", func(t *testing.T) {
+		t.Parallel()
+		started := make(chan struct{})
+		var armed atomic.Bool
+		var seen atomic.Int32
+		ms := newDNSMoveStandOn(t, store.SQLite, func(_ *dnsMoveStand, srv *Server) {
+			orig := srv.publisher.Providers.Cloudflare
+			srv.publisher.Providers.Cloudflare = func(token string) dnsproviders.API {
+				return nthMoveDelete{
+					RecordAPI: orig(token).(dnsproviders.RecordAPI),
+					skipFirst: 2, // let fleet member's 2 A deletes succeed, interrupt on 3rd delete (single-server member)
+					seen:      &seen,
+					armed:     &armed,
+					started:   started,
+				}
+			}
+		})
+		pub := ms.f.server.publisher
+		const fleetDom, singleDom = "app.example.com", "api.example.com"
+		first, second := ms.addrs[ms.server].String(), ms.addrs[ms.second].String()
+		ms.seedLiveFleetDomainOnCloudflare(t, "app", fleetDom)
+		ms.publishOnOne(t, "api", singleDom, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+		ms.answersAt(cftest.DefaultNameservers, fleetDom, first, second)
+		ms.answersAt(cftest.DefaultNameservers, singleDom, first)
+		ms.del.SetZoneTTL("example.com", 60)
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+		})
+
+		start, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: fleetDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner", ZoneBatch: true,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ms.applyChange(t, start.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("Start: %s (%s)", got.GetState(), got.GetError())
+		}
+		batchID := ms.evaluate(t, fleetDom).BatchID
+		ms.evaluate(t, singleDom)
+
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: dnsproviders.HetznerDefaultNameservers, ParentTTL: 60,
+		})
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, fleetDom, first, second)
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, singleDom, first)
+		ms.observeMove(t, fleetDom, "destination")
+		ms.observeMove(t, singleDom, "destination")
+		ms.probedThroughAll(t, 3*time.Minute, fleetDom, singleDom)
+
+		finPlan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: fleetDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH, ZoneBatch: true, BatchId: batchID,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := finPlan.Msg.GetChange().GetId()
+		armed.Store(true)
+		if err := ms.applyWithPasskey(t, finPlan.Msg.GetChange()); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+			t.Fatal("third Cloudflare delete did not start")
+		}
+		stopped, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := ms.f.engine.Stop(stopped); err != nil {
+			t.Fatal(err)
+		}
+		old, err := ms.f.engine.Change(t.Context(), id)
+		if err != nil || old.State != store.ChangeApplying {
+			t.Fatalf("interrupted batch Finish state = %s, %v", old.State, err)
+		}
+		if len(ms.cf.Records("example.com")) != 1 {
+			t.Fatalf("expected 1 Cloudflare record left after first 2 deletes, got %+v", ms.cf.Records("example.com"))
+		}
+
+		next := revision.New(ms.f.store, ms.f.kinds, ms.f.agents, ms.f.keeper, slog.New(slog.DiscardHandler))
+		next.SetPublisher(pub)
+		if err := next.Resume(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		next.Wait()
+		resumed, err := next.Change(t.Context(), id)
+		if err != nil || resumed.State != store.ChangeApplied {
+			t.Fatalf("Z3 resumed batch Finish = %s (%s), %v", resumed.State, resumed.Error, err)
+		}
+		if len(ms.cf.Records("example.com")) != 0 {
+			t.Fatalf("Z3 resumed batch Finish left Cloudflare records: %+v", ms.cf.Records("example.com"))
+		}
+		for _, dom := range []string{fleetDom, singleDom} {
+			if r := ms.moveRow(t, dom); r.Phase != store.DNSMoveFinished {
+				t.Fatalf("Z3 %s phase after resumed Finish = %s, want finished", dom, r.Phase)
+			}
+		}
+		if b := ms.batchRow(t, batchID); b.Phase != store.DNSMoveBatchFinished {
+			t.Fatalf("Z3 batch phase after resumed Finish = %s, want finished", b.Phase)
+		}
+	})
+
+	t.Run("batch Finish quick retry within 30s after partial delete failure (Z3)", func(t *testing.T) {
+		t.Parallel()
+		var armed atomic.Bool
+		var seen atomic.Int32
+		ms := newDNSMoveStandOn(t, store.SQLite, func(_ *dnsMoveStand, srv *Server) {
+			orig := srv.publisher.Providers.Cloudflare
+			srv.publisher.Providers.Cloudflare = func(token string) dnsproviders.API {
+				return nthMoveDelete{
+					RecordAPI: orig(token).(dnsproviders.RecordAPI),
+					skipFirst: 2,
+					fail:      true,
+					seen:      &seen,
+					armed:     &armed,
+				}
+			}
+		})
+		const fleetDom, singleDom = "app.example.com", "api.example.com"
+		first, second := ms.addrs[ms.server].String(), ms.addrs[ms.second].String()
+		ms.seedLiveFleetDomainOnCloudflare(t, "app", fleetDom)
+		ms.publishOnOne(t, "api", singleDom, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+		ms.answersAt(cftest.DefaultNameservers, fleetDom, first, second)
+		ms.answersAt(cftest.DefaultNameservers, singleDom, first)
+		ms.del.SetZoneTTL("example.com", 60)
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+		})
+
+		start, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: fleetDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner", ZoneBatch: true,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ms.applyChange(t, start.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("Start: %s (%s)", got.GetState(), got.GetError())
+		}
+		batchID := ms.evaluate(t, fleetDom).BatchID
+		ms.evaluate(t, singleDom)
+
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: dnsproviders.HetznerDefaultNameservers, ParentTTL: 60,
+		})
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, fleetDom, first, second)
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, singleDom, first)
+		ms.observeMove(t, fleetDom, "destination")
+		ms.observeMove(t, singleDom, "destination")
+		ms.probedThroughAll(t, 3*time.Minute, fleetDom, singleDom)
+
+		finPlan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: fleetDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH, ZoneBatch: true, BatchId: batchID,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		armed.Store(true)
+		if got := ms.applyChange(t, finPlan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_FAILED {
+			t.Fatalf("expected first Finish attempt to fail on 3rd delete, got %s", got.GetState())
+		}
+		if len(ms.cf.Records("example.com")) != 1 {
+			t.Fatalf("expected 1 Cloudflare record left after partial failure, got %+v", ms.cf.Records("example.com"))
+		}
+
+		// Immediately retry within <30s (without running watcher): must NOT refuse with "...isn't included"!
+		retryPlan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: fleetDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH, ZoneBatch: true, BatchId: batchID,
+		}))
+		if err != nil {
+			t.Fatalf("Z3 quick retry PlanDnsProviderMove FINISH failed: %v", err)
+		}
+		if got := ms.applyChange(t, retryPlan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("Z3 quick retry apply FINISH: %s (%s)", got.GetState(), got.GetError())
+		}
+		if len(ms.cf.Records("example.com")) != 0 {
+			t.Fatalf("Z3 quick retry left Cloudflare records: %+v", ms.cf.Records("example.com"))
+		}
+		for _, dom := range []string{fleetDom, singleDom} {
+			if r := ms.moveRow(t, dom); r.Phase != store.DNSMoveFinished {
+				t.Fatalf("Z3 %s phase after quick retry = %s, want finished", dom, r.Phase)
+			}
+		}
+		if b := ms.batchRow(t, batchID); b.Phase != store.DNSMoveBatchFinished {
+			t.Fatalf("Z3 batch phase after quick retry = %s, want finished", b.Phase)
+		}
+	})
+
+	t.Run("batch Finish failed replan on restart marks change failed (Z3, Z9)", func(t *testing.T) {
+		t.Parallel()
+		started := make(chan struct{})
+		var armed atomic.Bool
+		var seen atomic.Int32
+		ms := newDNSMoveStandOn(t, store.SQLite, func(_ *dnsMoveStand, srv *Server) {
+			orig := srv.publisher.Providers.Cloudflare
+			srv.publisher.Providers.Cloudflare = func(token string) dnsproviders.API {
+				return nthMoveDelete{
+					RecordAPI: orig(token).(dnsproviders.RecordAPI),
+					skipFirst: 0,
+					seen:      &seen,
+					armed:     &armed,
+					started:   started,
+				}
+			}
+		})
+		pub := ms.f.server.publisher
+		const aDom, bDom = "a.example.com", "b.example.com"
+		first := ms.addrs[ms.server].String()
+		ms.publishOnOne(t, "a", aDom, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+		ms.publishOnOne(t, "b", bDom, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+		ms.answersAt(cftest.DefaultNameservers, aDom, first)
+		ms.answersAt(cftest.DefaultNameservers, bDom, first)
+		ms.del.SetZoneTTL("example.com", 60)
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+		})
+		start, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: aDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner", ZoneBatch: true,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ms.applyChange(t, start.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("Start: %s (%s)", got.GetState(), got.GetError())
+		}
+		batchID := ms.evaluate(t, aDom).BatchID
+		ms.evaluate(t, bDom)
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: dnsproviders.HetznerDefaultNameservers, ParentTTL: 60,
+		})
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, aDom, first)
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, bDom, first)
+		ms.observeMove(t, aDom, "destination")
+		ms.observeMove(t, bDom, "destination")
+		ms.probedThroughAll(t, 3*time.Minute, aDom, bDom)
+
+		finPlan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: aDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH, ZoneBatch: true, BatchId: batchID,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := finPlan.Msg.GetChange().GetId()
+		armed.Store(true)
+		if err := ms.applyWithPasskey(t, finPlan.Msg.GetChange()); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+			t.Fatal("batch Finish delete did not start")
+		}
+		stopped, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := ms.f.engine.Stop(stopped); err != nil {
+			t.Fatal(err)
+		}
+		next := revision.New(ms.f.store, ms.f.kinds, ms.f.agents, ms.f.keeper, slog.New(slog.DiscardHandler))
+		next.SetPublisher(failMoveResumePlan{Publisher: pub})
+		if err := next.Resume(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		next.Wait()
+		resumed, err := next.Change(t.Context(), id)
+		if err != nil || resumed.State != store.ChangeFailed || !strings.Contains(resumed.Error, "can't read the zone") {
+			t.Fatalf("Z9 failed batch replan on resume = %s (%s), %v", resumed.State, resumed.Error, err)
+		}
+	})
+
+	t.Run("single-server Finish resumes cleanly on restart (Z9)", func(t *testing.T) {
+		t.Parallel()
+		started := make(chan struct{})
+		var armed atomic.Bool
+		var seen atomic.Int32
+		ms := newDNSMoveStandOn(t, store.SQLite, func(_ *dnsMoveStand, srv *Server) {
+			orig := srv.publisher.Providers.Cloudflare
+			srv.publisher.Providers.Cloudflare = func(token string) dnsproviders.API {
+				return nthMoveDelete{
+					RecordAPI: orig(token).(dnsproviders.RecordAPI),
+					skipFirst: 0,
+					seen:      &seen,
+					armed:     &armed,
+					started:   started,
+				}
+			}
+		})
+		pub := ms.f.server.publisher
+		const dom = "single-resume.example.com"
+		first := ms.addrs[ms.server].String()
+		ms.publishOnOne(t, "single-resume", dom, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+		ms.answersAt(cftest.DefaultNameservers, dom, first)
+		ms.del.SetZoneTTL("example.com", 60)
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+		})
+		ms.moveAction(t, dom, dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, "hetzner")
+		ms.evaluate(t, dom)
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: dnsproviders.HetznerDefaultNameservers, ParentTTL: 60,
+		})
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, dom, first)
+		ms.observeMove(t, dom, "destination")
+		ms.probedThrough(t, dom, 3*time.Minute)
+
+		finPlan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: dom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := finPlan.Msg.GetChange().GetId()
+		armed.Store(true)
+		if err := ms.applyWithPasskey(t, finPlan.Msg.GetChange()); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+			t.Fatal("single-server Finish delete did not start")
+		}
+		stopped, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := ms.f.engine.Stop(stopped); err != nil {
+			t.Fatal(err)
+		}
+		next := revision.New(ms.f.store, ms.f.kinds, ms.f.agents, ms.f.keeper, slog.New(slog.DiscardHandler))
+		next.SetPublisher(pub)
+		if err := next.Resume(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		next.Wait()
+		resumed, err := next.Change(t.Context(), id)
+		if err != nil || resumed.State != store.ChangeApplied {
+			t.Fatalf("Z9 single-server resumed Finish = %s (%s), %v", resumed.State, resumed.Error, err)
+		}
+		if len(ms.cf.Records("example.com")) != 0 {
+			t.Fatalf("Z9 single-server resumed Finish left Cloudflare records: %+v", ms.cf.Records("example.com"))
+		}
+	})
+
+	t.Run("non-move single-server route update resumes as on main (Z9)", func(t *testing.T) {
+		t.Parallel()
+		started := make(chan struct{})
+		var armed atomic.Bool
+		ms := newDNSMoveStandOn(t, store.SQLite, func(_ *dnsMoveStand, srv *Server) {
+			orig := srv.publisher.Providers.Cloudflare
+			srv.publisher.Providers.Cloudflare = func(token string) dnsproviders.API {
+				return interruptMoveCreate{
+					RecordAPI: orig(token).(dnsproviders.RecordAPI),
+					armed:     &armed,
+					started:   started,
+				}
+			}
+		})
+		pub := ms.f.server.publisher
+		const dom, renamed = "plain-single.example.com", "plain-single-v2.example.com"
+		first := ms.addrs[ms.server].String()
+		ms.publishOnOne(t, "plain-single", dom, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+
+		updChange := propose(t, ms.person, "Rename "+dom+" to "+renamed, &dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: "plain-single"},
+			Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+				Domain: renamed, Service: "web", Port: 8080,
+				Publish: &resourcev1.RoutePublish{Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+			}}},
+			Servers: []string{ms.server},
+		})
+		id := updChange.GetId()
+		armed.Store(true)
+		if _, err := ms.person.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: id})); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-started:
+		case <-time.After(10 * time.Second):
+			t.Fatal("single-server update did not start")
+		}
+		stopped, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := ms.f.engine.Stop(stopped); err != nil {
+			t.Fatal(err)
+		}
+		next := revision.New(ms.f.store, ms.f.kinds, ms.f.agents, ms.f.keeper, slog.New(slog.DiscardHandler))
+		next.SetPublisher(pub)
+		if err := next.Resume(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		next.Wait()
+		resumed, err := next.Change(t.Context(), id)
+		if err != nil || resumed.State != store.ChangeApplied {
+			t.Fatalf("Z9 non-move single-server route resume = %s (%s), %v", resumed.State, resumed.Error, err)
+		}
+		recs := ms.cf.Records("example.com")
+		if !slices.ContainsFunc(recs, func(r cftest.Record) bool { return r.Name == renamed && r.Content == first }) {
+			t.Fatalf("Z9 non-move single-server route resume Cloudflare records = %+v, want %s -> %s", recs, renamed, first)
+		}
+	})
 }

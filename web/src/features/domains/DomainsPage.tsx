@@ -116,6 +116,8 @@ export interface DomainsSearch extends ListSearch {
   private?: string;
   /** The fleet domain whose Traffic path sheet is open, by domain name (ADR 0138). */
   traffic?: string;
+  /** The active zone DNS move batch to highlight on Domains, by batch ID (ADR 0138, Z10). */
+  batch?: string;
   /** Add a domain opens with the page, as the top bar's New offers it (#617). */
   add?: boolean;
 }
@@ -775,6 +777,7 @@ export function DomainsPage({
                   {read === "read" && fleetPaths.moveBatches.length > 0 ? (
                     <ZoneMoveBatchesPanel
                       batches={fleetPaths.moveBatches}
+                      highlightedBatch={search.batch}
                       onTraffic={setTraffic}
                       onRefresh={fleetPaths.refetch}
                     />
@@ -788,6 +791,7 @@ export function DomainsPage({
                     {fleetPaths.moveBatches.length > 0 ? (
                       <ZoneMoveBatchesPanel
                         batches={fleetPaths.moveBatches}
+                        highlightedBatch={search.batch}
                         onTraffic={setTraffic}
                         onRefresh={fleetPaths.refetch}
                       />

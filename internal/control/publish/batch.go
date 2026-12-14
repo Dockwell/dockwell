@@ -20,17 +20,11 @@ import (
 	"github.com/dockwell/dockwell/internal/store"
 )
 
-// BatchMemberView is one active member domain's evaluated move state inside a
-// zone-wide DNS move batch (ADR 0138, section 8, part c).
-type BatchMemberView struct {
-	Move *MoveView
-}
-
 // BatchView is the live evaluated state of a zone-wide DNS move batch, derived
 // directly from its active member rows so it cannot drift from them.
 type BatchView struct {
 	Batch               store.DNSMoveBatch
-	Members             []BatchMemberView
+	Members             []*MoveView
 	Phase               string
 	CanFinish           bool
 	CanCancel           bool
@@ -171,6 +165,77 @@ func reconcileBatchPhase(ctx context.Context, tx *store.Tx, batchID, changeID, h
 	return tx.PutDNSMoveBatch(ctx, batch)
 }
 
+// memberCleanupDoneInTx reports whether an active move row's committed route
+// has already switched (or been deleted) and has zero remaining cleanup records
+// at the retired provider, so a resumed or retried batch Finish/Cancel must not
+// treat it as missing (Z3).
+func (p *Publisher) memberCleanupDoneInTx(ctx context.Context, tx *store.Tx, committed map[string]*resourcev1.Route, m store.DNSProviderMove) (done bool, terminal string) {
+	if committed == nil || m.RouteID == "" {
+		return false, ""
+	}
+	rt, ok := committed[m.RouteID]
+	if !ok || rt == nil {
+		return true, store.DNSMoveCancelled
+	}
+	pub := rt.GetPublish()
+	if pub.GetMove() != nil {
+		return false, ""
+	}
+	if pub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT {
+		rows, rerr := tx.CloudflareRecordsOf(ctx, m.RouteID)
+		kept, kerr := tx.CloudflarePendingOf(ctx, m.RouteID)
+		if rerr == nil && kerr == nil && len(rows) == 0 && len(kept) == 0 {
+			return true, store.DNSMoveCancelled
+		}
+		return false, ""
+	}
+	phase := moveCleanupPhase(m, pub)
+	if phase == "" {
+		return false, ""
+	}
+	rows, rerr := tx.CloudflareRecordsOf(ctx, m.RouteID)
+	kept, kerr := tx.CloudflarePendingOf(ctx, m.RouteID)
+	if rerr != nil || kerr != nil || hasMoveCleanup(m, phase, rows, kept) {
+		return false, ""
+	}
+	if phase == store.DNSMoveFinishing {
+		return true, store.DNSMoveFinished
+	}
+	return true, store.DNSMoveCancelled
+}
+
+// reconcileBatchAfterMember stamps any sibling rows whose cleanup already
+// completed before a crash or retry, then updates the batch row itself (Z3).
+func (p *Publisher) reconcileBatchAfterMember(ctx context.Context, tx *store.Tx, batchID, changeID, hintPhase string, now time.Time) error {
+	if strings.TrimSpace(batchID) == "" {
+		return nil
+	}
+	active, err := tx.DNSProviderMovesActiveInBatch(ctx, batchID)
+	if err != nil {
+		return err
+	}
+	var committed map[string]*resourcev1.Route
+	if len(active) > 0 && p.Routes != nil {
+		committed, _ = p.Routes(ctx, tx)
+	}
+	for i := range active {
+		done, terminal := p.memberCleanupDoneInTx(ctx, tx, committed, active[i])
+		if !done {
+			continue
+		}
+		row := active[i]
+		row.Phase = terminal
+		row.EndChangeID = changeID
+		row.Detail = ""
+		row.DetailCode = ""
+		row.UpdatedAt = now
+		if err := tx.PutDNSProviderMove(ctx, row); err != nil {
+			return err
+		}
+	}
+	return reconcileBatchPhase(ctx, tx, batchID, changeID, hintPhase, now)
+}
+
 // ActiveBatchForZone returns the active DNS move batch covering fromProvider
 // and zone, or nil when none is active.
 func (p *Publisher) ActiveBatchForZone(ctx context.Context, fromProvider, zone string) (*store.DNSMoveBatch, error) {
@@ -270,7 +335,7 @@ func (p *Publisher) ActiveBatchViews(ctx context.Context) ([]*BatchView, error) 
 
 func (p *Publisher) buildBatchViewFromRows(ctx context.Context, batch store.DNSMoveBatch, rows []store.DNSProviderMove) (*BatchView, error) {
 	now := p.now()
-	members := make([]BatchMemberView, 0, len(rows))
+	members := make([]*MoveView, 0, len(rows))
 	for i := range rows {
 		row := rows[i]
 		// Reflect committed releasing/finishing/cancelling route state just like MoveStatus.
@@ -284,18 +349,18 @@ func (p *Publisher) buildBatchViewFromRows(ctx context.Context, batch store.DNSM
 				row.Phase = phase
 			}
 		}
-		members = append(members, BatchMemberView{Move: p.moveViewFromRow(now, row)})
+		members = append(members, p.moveViewFromRow(now, row))
 	}
 	if len(members) == 0 {
 		return nil, nil
 	}
-	slices.SortFunc(members, func(a, b BatchMemberView) int {
-		return strings.Compare(a.Move.Move.Domain, b.Move.Move.Domain)
+	slices.SortFunc(members, func(a, b *MoveView) int {
+		return strings.Compare(a.Move.Domain, b.Move.Domain)
 	})
 	return aggregateBatchView(batch, members), nil
 }
 
-func aggregateBatchView(batch store.DNSMoveBatch, members []BatchMemberView) *BatchView {
+func aggregateBatchView(batch store.DNSMoveBatch, members []*MoveView) *BatchView {
 	bv := &BatchView{
 		Batch:     batch,
 		Members:   members,
@@ -304,7 +369,7 @@ func aggregateBatchView(batch store.DNSMoveBatch, members []BatchMemberView) *Ba
 	}
 	// Backfill batch provider/zone display metadata from members if needed.
 	for i := range members {
-		m := members[i].Move.Move
+		m := members[i].Move
 		if bv.Batch.Zone == "" {
 			bv.Batch.Zone = cmp.Or(m.FromZone, m.ToZone)
 		}
@@ -322,7 +387,7 @@ func aggregateBatchView(batch store.DNSMoveBatch, members []BatchMemberView) *Ba
 	var expectedNS []string
 
 	for i := range members {
-		v := members[i].Move
+		v := members[i]
 		m := v.Move
 		if m.Phase != store.DNSMoveReleasing {
 			allReleasing = false
@@ -412,7 +477,7 @@ func aggregateBatchView(batch store.DNSMoveBatch, members []BatchMemberView) *Ba
 		}
 	case store.DNSMovePlanned, store.DNSMoveDelegated:
 		for i := range members {
-			v := members[i].Move
+			v := members[i]
 			if v.Move.Phase != bv.Phase {
 				continue
 			}
@@ -431,7 +496,7 @@ func aggregateBatchView(batch store.DNSMoveBatch, members []BatchMemberView) *Ba
 		// surface the unverified member's detail; otherwise surface zone-level
 		// delegation/DNSSEC detail.
 		for i := range members {
-			v := members[i].Move
+			v := members[i]
 			if v.DetailCode != 0 {
 				bv.DetailCode = v.DetailCode
 				if anyVerified {
@@ -445,8 +510,8 @@ func aggregateBatchView(batch store.DNSMoveBatch, members []BatchMemberView) *Ba
 		}
 		if bv.DetailCode == 0 && anyVerified {
 			for i := range members {
-				if members[i].Move.Move.Phase == store.DNSMoveDualPublished {
-					bv.BlockingDomain = members[i].Move.Move.Domain
+				if members[i].Move.Phase == store.DNSMoveDualPublished {
+					bv.BlockingDomain = members[i].Move.Domain
 					bv.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY
 					break
 				}
@@ -531,12 +596,19 @@ func (p *Publisher) checkBatchScopeRules(ctx context.Context, routes []revision.
 	startingBatches := map[string]batchIntent{}
 	finishingByBatch := map[string]map[string]bool{}
 	cancellingByBatch := map[string]map[string]bool{}
+	detachingByBatch := map[string]map[string]bool{}
 	deletedDomains := map[string]bool{}
 	var standaloneStarts []struct {
 		domain       string
 		fromProvider string
 		toProvider   string
 		project      string
+	}
+	addTo := func(m map[string]map[string]bool, bid, dom string) {
+		if m[bid] == nil {
+			m[bid] = map[string]bool{}
+		}
+		m[bid][dom] = true
 	}
 
 	resolveZone := func(project, domain, provider string) string {
@@ -602,6 +674,12 @@ func (p *Publisher) checkBatchScopeRules(ctx context.Context, routes []revision.
 						toProvider   string
 						project      string
 					}{domain: dom, fromProvider: afterPub.GetProvider(), toProvider: afterMove.GetProvider(), project: projectOf(r)})
+				} else if prevBid := cmp.Or(beforeMove.GetBatchId(), existingMoves[dom].BatchID); prevBid != "" {
+					// Z7: dropping batch_id returns an adopted standalone move
+					// back to standalone; allowed only when the rest of the
+					// batch cancels together (e.g. Undo of an adopting Start).
+					addTo(detachingByBatch, prevBid, dom)
+					addTo(cancellingByBatch, prevBid, dom)
 				}
 				continue
 			}
@@ -633,7 +711,8 @@ func (p *Publisher) checkBatchScopeRules(ctx context.Context, routes []revision.
 			continue
 		}
 
-		// Ending a move (Finish or Cancel, including cleanup retries restored by prepareMoveRetries).
+		// Ending a move (Finish or Cancel, including cleanup retries restored by
+		// prepareMoveRetries and already-cleaned members on resume, Z3).
 		if beforeMove != nil {
 			bid := cmp.Or(beforeMove.GetBatchId(), existingMoves[dom].BatchID)
 			if bid == "" {
@@ -641,15 +720,17 @@ func (p *Publisher) checkBatchScopeRules(ctx context.Context, routes []revision.
 			}
 			switch afterPub.GetProvider() {
 			case beforeMove.GetProvider():
-				if finishingByBatch[bid] == nil {
-					finishingByBatch[bid] = map[string]bool{}
-				}
-				finishingByBatch[bid][dom] = true
+				addTo(finishingByBatch, bid, dom)
 			case beforePub.GetProvider():
-				if cancellingByBatch[bid] == nil {
-					cancellingByBatch[bid] = map[string]bool{}
+				addTo(cancellingByBatch, bid, dom)
+			}
+		} else if r.ResumingDNSMove || afterPub.GetFinishDnsMove() || afterPub.GetCancelDnsMove() {
+			if bid := existingMoves[dom].BatchID; bid != "" {
+				if afterPub.GetFinishDnsMove() || (!afterPub.GetCancelDnsMove() && afterPub.GetProvider() == existingMoves[dom].ToProvider) {
+					addTo(finishingByBatch, bid, dom)
+				} else {
+					addTo(cancellingByBatch, bid, dom)
 				}
-				cancellingByBatch[bid][dom] = true
 			}
 		}
 	}
@@ -709,45 +790,32 @@ func (p *Publisher) checkBatchScopeRules(ctx context.Context, routes []revision.
 		}
 	}
 
-	// All-or-nothing batch Finish completeness.
-	for bid, included := range finishingByBatch {
-		var missing []string
-		var zone string
-		if err := p.DB.View(ctx, func(tx *store.Tx) error {
-			if b, err := tx.DNSMoveBatchOf(ctx, bid); err == nil {
-				zone = b.Zone
-			}
-			active, err := tx.DNSProviderMovesActiveInBatch(ctx, bid)
-			if err != nil {
-				return err
-			}
-			for i := range active {
-				dom := active[i].Domain
-				if deletedDomains[dom] || included[dom] {
-					continue
-				}
-				missing = append(missing, dom)
-			}
-			return nil
-		}); err != nil {
-			return err
-		}
-		if len(missing) > 0 {
-			slices.Sort(missing)
-			return &revision.DNSMoveRefusal{
-				Problem: revision.DNSMoveProblem{
-					Code:   dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY,
-					Domain: missing[0],
-					Zone:   zone,
-				},
-				Message: fmt.Sprintf("every domain in %s's zone move finishes together, and %s isn't included. Finish the zone move from Traffic path or Domains so every domain verifies and switches together", cmp.Or(zone, missing[0]), strings.Join(missing, ", ")),
-			}
-		}
+	// All-or-nothing batch Finish and whole-batch Cancel completeness (Z2, Z3, Z7, Z11).
+	if err := p.checkBatchEndCompleteness(ctx, finishingByBatch, deletedDomains, nil, false); err != nil {
+		return err
 	}
+	if err := p.checkBatchEndCompleteness(ctx, cancellingByBatch, deletedDomains, detachingByBatch, true); err != nil {
+		return err
+	}
+	return nil
+}
 
-	// Whole-batch Cancel completeness.
-	for bid, included := range cancellingByBatch {
-		var missing []string
+func otherDomainCount(n int) string {
+	if n == 1 {
+		return "1 other domain"
+	}
+	return fmt.Sprintf("%d other domains", n)
+}
+
+func (p *Publisher) checkBatchEndCompleteness(
+	ctx context.Context,
+	byBatch map[string]map[string]bool,
+	deletedDomains map[string]bool,
+	detachingByBatch map[string]map[string]bool,
+	cancel bool,
+) error {
+	for bid, included := range byBatch {
+		missingCount := 0
 		var zone string
 		if err := p.DB.View(ctx, func(tx *store.Tx) error {
 			if b, err := tx.DNSMoveBatchOf(ctx, bid); err == nil {
@@ -757,27 +825,52 @@ func (p *Publisher) checkBatchScopeRules(ctx context.Context, routes []revision.
 			if err != nil {
 				return err
 			}
+			var committed map[string]*resourcev1.Route
+			if len(active) > 0 && p.Routes != nil {
+				committed, _ = p.Routes(ctx, tx)
+			}
 			for i := range active {
 				dom := active[i].Domain
 				if deletedDomains[dom] || included[dom] {
 					continue
 				}
-				missing = append(missing, dom)
+				// Z3: skip members whose route already switched and whose
+				// retired-provider cleanup is already finished.
+				if done, _ := p.memberCleanupDoneInTx(ctx, tx, committed, active[i]); done {
+					continue
+				}
+				missingCount++
 			}
 			return nil
 		}); err != nil {
 			return err
 		}
-		if len(missing) > 0 {
-			slices.Sort(missing)
+		if missingCount > 0 {
+			// Z2: never name missing domains outside the change, since they may
+			// belong to projects the caller cannot view.
+			if cancel && len(detachingByBatch[bid]) > 0 {
+				return &revision.DNSMoveRefusal{
+					Problem: revision.DNSMoveProblem{
+						Code:   dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY,
+						Domain: zone,
+						Zone:   zone,
+						Cancel: true,
+					},
+					Message: fmt.Sprintf("can't detach a domain from %s's zone move while %s in the zone remain active. Cancel the zone move from Traffic path or Domains instead", cmp.Or(zone, "this zone"), otherDomainCount(missingCount)),
+				}
+			}
+			verb, rest := "finishes", "Finish the zone move from Traffic path or Domains so every domain verifies and switches together"
+			if cancel {
+				verb, rest = "cancels", "Cancel the zone move from Traffic path or Domains"
+			}
 			return &revision.DNSMoveRefusal{
 				Problem: revision.DNSMoveProblem{
 					Code:   dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY,
-					Domain: missing[0],
+					Domain: zone,
 					Zone:   zone,
-					Cancel: true,
+					Cancel: cancel,
 				},
-				Message: fmt.Sprintf("every domain in %s's zone move cancels together, and %s isn't included. Cancel the zone move from Traffic path or Domains", cmp.Or(zone, missing[0]), strings.Join(missing, ", ")),
+				Message: fmt.Sprintf("every domain in %s's zone move %s together, and %s in the zone isn't included. %s", cmp.Or(zone, "this zone"), verb, otherDomainCount(missingCount), rest),
 			}
 		}
 	}

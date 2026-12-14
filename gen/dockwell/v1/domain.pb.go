@@ -959,6 +959,15 @@ const (
 	// Another domain in the zone move batch is not ready yet, so the batch waits
 	// before finishing or cancelling (ADR 0138, section 8, part c).
 	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY DnsMoveDetailCode = 41
+	// Other direct-published Dockwell domains in the same zone are still on the
+	// source provider and must join before switching nameservers (ADR 0138, part c).
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS DnsMoveDetailCode = 42
+	// Another domain in the same zone uses a tunnel on the source provider, so
+	// switching nameservers would take it offline (ADR 0138, part c).
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL DnsMoveDetailCode = 43
+	// Another domain in the same zone uses a cloud entry on the source provider,
+	// so it must be removed before switching nameservers (ADR 0138, part c).
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY DnsMoveDetailCode = 44
 )
 
 // Enum value maps for DnsMoveDetailCode.
@@ -1006,6 +1015,9 @@ var (
 		39: "DNS_MOVE_DETAIL_CODE_RELEASING",
 		40: "DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4",
 		41: "DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY",
+		42: "DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS",
+		43: "DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL",
+		44: "DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY",
 	}
 	DnsMoveDetailCode_value = map[string]int32{
 		"DNS_MOVE_DETAIL_CODE_UNSPECIFIED":                      0,
@@ -1050,6 +1062,9 @@ var (
 		"DNS_MOVE_DETAIL_CODE_RELEASING":                        39,
 		"DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4":                     40,
 		"DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY":           41,
+		"DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS":           42,
+		"DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL":          43,
+		"DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY":     44,
 	}
 )
 
@@ -6215,9 +6230,20 @@ type TrafficDnsMove struct {
 	CertificateRenewal *TrafficDnsMoveRenewal `protobuf:"bytes,33,opt,name=certificate_renewal,json=certificateRenewal,proto3" json:"certificate_renewal,omitempty"`
 	// The zone move batch this domain belongs to, when moving every Dockwell
 	// domain in its zone together (ADR 0138, section 8, part c).
-	Batch         *TrafficDnsMoveBatch `protobuf:"bytes,34,opt,name=batch,proto3" json:"batch,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Batch *TrafficDnsMoveBatch `protobuf:"bytes,34,opt,name=batch,proto3" json:"batch,omitempty"`
+	// For a standalone move: visible Dockwell domains in the same zone still on
+	// from_provider outside this move, whose traffic would go dark on a registrar
+	// switch (ADR 0138, section 8, part c, Z5).
+	SiblingZoneDomains []string `protobuf:"bytes,35,rep,name=sibling_zone_domains,json=siblingZoneDomains,proto3" json:"sibling_zone_domains,omitempty"`
+	// Count of additional sibling domains in projects the caller cannot view.
+	HiddenSiblingZoneDomains int32 `protobuf:"varint,36,opt,name=hidden_sibling_zone_domains,json=hiddenSiblingZoneDomains,proto3" json:"hidden_sibling_zone_domains,omitempty"`
+	// True when the caller can convert this standalone move into a zone batch.
+	CanStartZoneBatch bool `protobuf:"varint,37,opt,name=can_start_zone_batch,json=canStartZoneBatch,proto3" json:"can_start_zone_batch,omitempty"`
+	// True when a sibling domain in the zone uses a tunnel or cloud entry.
+	SiblingBlockedByTunnel     bool `protobuf:"varint,38,opt,name=sibling_blocked_by_tunnel,json=siblingBlockedByTunnel,proto3" json:"sibling_blocked_by_tunnel,omitempty"`
+	SiblingBlockedByCloudEntry bool `protobuf:"varint,39,opt,name=sibling_blocked_by_cloud_entry,json=siblingBlockedByCloudEntry,proto3" json:"sibling_blocked_by_cloud_entry,omitempty"`
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *TrafficDnsMove) Reset() {
@@ -6488,6 +6514,41 @@ func (x *TrafficDnsMove) GetBatch() *TrafficDnsMoveBatch {
 	return nil
 }
 
+func (x *TrafficDnsMove) GetSiblingZoneDomains() []string {
+	if x != nil {
+		return x.SiblingZoneDomains
+	}
+	return nil
+}
+
+func (x *TrafficDnsMove) GetHiddenSiblingZoneDomains() int32 {
+	if x != nil {
+		return x.HiddenSiblingZoneDomains
+	}
+	return 0
+}
+
+func (x *TrafficDnsMove) GetCanStartZoneBatch() bool {
+	if x != nil {
+		return x.CanStartZoneBatch
+	}
+	return false
+}
+
+func (x *TrafficDnsMove) GetSiblingBlockedByTunnel() bool {
+	if x != nil {
+		return x.SiblingBlockedByTunnel
+	}
+	return false
+}
+
+func (x *TrafficDnsMove) GetSiblingBlockedByCloudEntry() bool {
+	if x != nil {
+		return x.SiblingBlockedByCloudEntry
+	}
+	return false
+}
+
 // TrafficDnsMoveBatch summarizes a zone-wide DNS provider move batch across
 // every active member domain in the zone (ADR 0138, section 8, part c).
 type TrafficDnsMoveBatch struct {
@@ -6548,8 +6609,24 @@ type TrafficDnsMoveBatch struct {
 	DetailNameserver string `protobuf:"bytes,26,opt,name=detail_nameserver,json=detailNameserver,proto3" json:"detail_nameserver,omitempty"`
 	DetailRecordType string `protobuf:"bytes,27,opt,name=detail_record_type,json=detailRecordType,proto3" json:"detail_record_type,omitempty"`
 	DetailAddress    string `protobuf:"bytes,28,opt,name=detail_address,json=detailAddress,proto3" json:"detail_address,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// True when the caller can join at least one unjoined direct-published domain
+	// in the zone into this active batch (Z6).
+	CanJoin bool `protobuf:"varint,29,opt,name=can_join,json=canJoin,proto3" json:"can_join,omitempty"`
+	// Number of unjoined direct-published domains the caller can act on (Z6).
+	JoinableUnjoined int32 `protobuf:"varint,30,opt,name=joinable_unjoined,json=joinableUnjoined,proto3" json:"joinable_unjoined,omitempty"`
+	// Visible domains in the same zone on from_provider that cannot join a batch
+	// (tunnels or cloud entries) and hold the registrar switch (Z1).
+	BlockedZoneDomains []string `protobuf:"bytes,31,rep,name=blocked_zone_domains,json=blockedZoneDomains,proto3" json:"blocked_zone_domains,omitempty"`
+	// Additional blocking tunnel/cloud-entry domains in projects the caller cannot view.
+	HiddenBlockedZoneDomains int32 `protobuf:"varint,32,opt,name=hidden_blocked_zone_domains,json=hiddenBlockedZoneDomains,proto3" json:"hidden_blocked_zone_domains,omitempty"`
+	BlockedByTunnel          bool  `protobuf:"varint,33,opt,name=blocked_by_tunnel,json=blockedByTunnel,proto3" json:"blocked_by_tunnel,omitempty"`
+	BlockedByCloudEntry      bool  `protobuf:"varint,34,opt,name=blocked_by_cloud_entry,json=blockedByCloudEntry,proto3" json:"blocked_by_cloud_entry,omitempty"`
+	// Visible manual-DNS domains in the same zone, noted when prompting the
+	// registrar switch so the operator copies any manual records first (Z5).
+	ManualZoneDomains       []string `protobuf:"bytes,35,rep,name=manual_zone_domains,json=manualZoneDomains,proto3" json:"manual_zone_domains,omitempty"`
+	HiddenManualZoneDomains int32    `protobuf:"varint,36,opt,name=hidden_manual_zone_domains,json=hiddenManualZoneDomains,proto3" json:"hidden_manual_zone_domains,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *TrafficDnsMoveBatch) Reset() {
@@ -6776,6 +6853,62 @@ func (x *TrafficDnsMoveBatch) GetDetailAddress() string {
 		return x.DetailAddress
 	}
 	return ""
+}
+
+func (x *TrafficDnsMoveBatch) GetCanJoin() bool {
+	if x != nil {
+		return x.CanJoin
+	}
+	return false
+}
+
+func (x *TrafficDnsMoveBatch) GetJoinableUnjoined() int32 {
+	if x != nil {
+		return x.JoinableUnjoined
+	}
+	return 0
+}
+
+func (x *TrafficDnsMoveBatch) GetBlockedZoneDomains() []string {
+	if x != nil {
+		return x.BlockedZoneDomains
+	}
+	return nil
+}
+
+func (x *TrafficDnsMoveBatch) GetHiddenBlockedZoneDomains() int32 {
+	if x != nil {
+		return x.HiddenBlockedZoneDomains
+	}
+	return 0
+}
+
+func (x *TrafficDnsMoveBatch) GetBlockedByTunnel() bool {
+	if x != nil {
+		return x.BlockedByTunnel
+	}
+	return false
+}
+
+func (x *TrafficDnsMoveBatch) GetBlockedByCloudEntry() bool {
+	if x != nil {
+		return x.BlockedByCloudEntry
+	}
+	return false
+}
+
+func (x *TrafficDnsMoveBatch) GetManualZoneDomains() []string {
+	if x != nil {
+		return x.ManualZoneDomains
+	}
+	return nil
+}
+
+func (x *TrafficDnsMoveBatch) GetHiddenManualZoneDomains() int32 {
+	if x != nil {
+		return x.HiddenManualZoneDomains
+	}
+	return 0
 }
 
 // TrafficDnsMoveBatchMember is one domain's live status within a zone batch.
@@ -8973,7 +9106,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x11domain_takes_over\x18\n" +
 	" \x03(\v2\x1b.dockwell.v1.DomainTakeOverR\x0fdomainTakesOver\"J\n" +
 	"\x1bPlanDnsProviderMoveResponse\x12+\n" +
-	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xa0\r\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xc1\x0f\n" +
 	"\x0eTrafficDnsMove\x12/\n" +
 	"\x05phase\x18\x01 \x01(\x0e2\x19.dockwell.v1.DnsMovePhaseR\x05phase\x12#\n" +
 	"\rfrom_provider\x18\x02 \x01(\tR\ffromProvider\x12,\n" +
@@ -9015,7 +9148,12 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x0fdnssec_ready_at\x18\x1f \x01(\v2\x1a.google.protobuf.TimestampR\rdnssecReadyAt\x122\n" +
 	"\x04gaps\x18  \x03(\v2\x1e.dockwell.v1.TrafficDnsMoveGapR\x04gaps\x12S\n" +
 	"\x13certificate_renewal\x18! \x01(\v2\".dockwell.v1.TrafficDnsMoveRenewalR\x12certificateRenewal\x126\n" +
-	"\x05batch\x18\" \x01(\v2 .dockwell.v1.TrafficDnsMoveBatchR\x05batch\"\xf8\t\n" +
+	"\x05batch\x18\" \x01(\v2 .dockwell.v1.TrafficDnsMoveBatchR\x05batch\x120\n" +
+	"\x14sibling_zone_domains\x18# \x03(\tR\x12siblingZoneDomains\x12=\n" +
+	"\x1bhidden_sibling_zone_domains\x18$ \x01(\x05R\x18hiddenSiblingZoneDomains\x12/\n" +
+	"\x14can_start_zone_batch\x18% \x01(\bR\x11canStartZoneBatch\x129\n" +
+	"\x19sibling_blocked_by_tunnel\x18& \x01(\bR\x16siblingBlockedByTunnel\x12B\n" +
+	"\x1esibling_blocked_by_cloud_entry\x18' \x01(\bR\x1asiblingBlockedByCloudEntry\"\xff\f\n" +
 	"\x13TrafficDnsMoveBatch\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04zone\x18\x02 \x01(\tR\x04zone\x12#\n" +
@@ -9049,7 +9187,15 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x0fblocking_domain\x18\x19 \x01(\tR\x0eblockingDomain\x12+\n" +
 	"\x11detail_nameserver\x18\x1a \x01(\tR\x10detailNameserver\x12,\n" +
 	"\x12detail_record_type\x18\x1b \x01(\tR\x10detailRecordType\x12%\n" +
-	"\x0edetail_address\x18\x1c \x01(\tR\rdetailAddress\"\xc4\x04\n" +
+	"\x0edetail_address\x18\x1c \x01(\tR\rdetailAddress\x12\x19\n" +
+	"\bcan_join\x18\x1d \x01(\bR\acanJoin\x12+\n" +
+	"\x11joinable_unjoined\x18\x1e \x01(\x05R\x10joinableUnjoined\x120\n" +
+	"\x14blocked_zone_domains\x18\x1f \x03(\tR\x12blockedZoneDomains\x12=\n" +
+	"\x1bhidden_blocked_zone_domains\x18  \x01(\x05R\x18hiddenBlockedZoneDomains\x12*\n" +
+	"\x11blocked_by_tunnel\x18! \x01(\bR\x0fblockedByTunnel\x123\n" +
+	"\x16blocked_by_cloud_entry\x18\" \x01(\bR\x13blockedByCloudEntry\x12.\n" +
+	"\x13manual_zone_domains\x18# \x03(\tR\x11manualZoneDomains\x12;\n" +
+	"\x1ahidden_manual_zone_domains\x18$ \x01(\x05R\x17hiddenManualZoneDomains\"\xc4\x04\n" +
 	"\x19TrafficDnsMoveBatchMember\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12/\n" +
 	"\x05phase\x18\x02 \x01(\x0e2\x19.dockwell.v1.DnsMovePhaseR\x05phase\x12\x1d\n" +
@@ -9334,7 +9480,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x18DNS_MOVE_PHASE_CANCELLED\x10\x06\x12\x1c\n" +
 	"\x18DNS_MOVE_PHASE_FINISHING\x10\a\x12\x1d\n" +
 	"\x19DNS_MOVE_PHASE_CANCELLING\x10\b\x12\x1c\n" +
-	"\x18DNS_MOVE_PHASE_RELEASING\x10\t*\xf6\x0e\n" +
+	"\x18DNS_MOVE_PHASE_RELEASING\x10\t*\x90\x10\n" +
 	"\x11DnsMoveDetailCode\x12$\n" +
 	" DNS_MOVE_DETAIL_CODE_UNSPECIFIED\x10\x00\x123\n" +
 	"/DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER\x10\x01\x123\n" +
@@ -9378,7 +9524,10 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	" DNS_MOVE_DETAIL_CODE_LAST_RECORD\x10&\x12\"\n" +
 	"\x1eDNS_MOVE_DETAIL_CODE_RELEASING\x10'\x12%\n" +
 	"!DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4\x10(\x12/\n" +
-	"+DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY\x10)*\xc8\x02\n" +
+	"+DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY\x10)\x12/\n" +
+	"+DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS\x10*\x120\n" +
+	",DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL\x10+\x125\n" +
+	"1DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY\x10,*\xc8\x02\n" +
 	"\x14TrafficAwaitedReason\x12&\n" +
 	"\"TRAFFIC_AWAITED_REASON_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bTRAFFIC_AWAITED_REASON_DOWN\x10\x01\x12(\n" +

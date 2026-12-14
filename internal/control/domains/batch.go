@@ -22,20 +22,20 @@ import (
 	"github.com/dockwell/dockwell/internal/control/publish"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/cloud"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/revision"
-	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
 type zoneRoute struct {
-	domain    string
-	projectID string
-	envID     string
-	protected bool
-	br        boundRoute
-	oneServer bool
+	domain        string
+	projectID     string
+	br            boundRoute
+	oneServer     bool
+	hasCloudEntry bool
+	manual        bool
 }
 
 func callerCanViewProject(ctx context.Context, projectID string) bool {
@@ -60,11 +60,7 @@ func callerCanActOnProject(ctx context.Context, projectID string) bool {
 func longestCoveringZone(zones []string, domain string) string {
 	best := ""
 	for _, z := range zones {
-		z = strings.ToLower(strings.TrimSpace(z))
-		if z == "" || !dnsprovider.Covers(z, domain) {
-			continue
-		}
-		if len(z) > len(best) {
+		if dnsprovider.Covers(z, domain) && len(z) > len(best) {
 			best = z
 		}
 	}
@@ -82,81 +78,78 @@ func (h *Handler) providerZones(ctx context.Context, provider string) []string {
 	return saved.Spec.GetZones()
 }
 
-// allPublishedRoutes loads the publishing route of every domain across all
-// projects so zone-batch membership checks never miss a domain in another
-// project (ADR 0138, section 8, part c). Callers must filter output by
-// callerCanViewProject before disclosing domain names.
-func (h *Handler) allPublishedRoutes(ctx context.Context) ([]zoneRoute, error) {
-	var out []zoneRoute
-	err := h.db.View(ctx, func(tx *store.Tx) error {
-		tree, err := scope.Load(ctx, tx)
-		if err != nil {
-			return err
+// activeCloudEntryDomains returns lowercase domains with a non-retired cloud
+// entry in one query, so zone-move checks never do per-domain lookups (Z1, Z11).
+func activeCloudEntryDomains(ctx context.Context, tx *store.Tx) map[string]bool {
+	entries, err := tx.CloudAssets(ctx, string(cloud.EntryKind))
+	if err != nil || len(entries) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(entries))
+	for i := range entries {
+		if entries[i].State != "retired" && entries[i].Name != "" {
+			out[strings.ToLower(strings.TrimSpace(entries[i].Name))] = true
 		}
-		type envMeta struct {
-			projectID string
-			protected bool
-		}
-		envs := map[string]envMeta{}
-		for _, p := range tree.Projects {
-			for _, e := range p.Environments {
-				envs[e.ID] = envMeta{projectID: p.ID, protected: e.Protected}
-			}
-		}
-		stored, err := tx.ListKind(ctx, string(route.Kind))
-		if err != nil {
-			return err
-		}
-		byDomain := map[string]*zoneRoute{}
-		for i := range stored {
-			r := stored[i]
-			if r.Spec == nil {
+	}
+	return out
+}
+
+// collectZoneRoute records one decoded route into byDomain during an existing
+// route scan (findDomain or ListTrafficPaths) without extra DB calls (Z11).
+func collectZoneRoute(byDomain map[string]*zoneRoute, r store.Resource, rt *resourcev1.Route, projectID string, hasCloudEntry bool) {
+	dom := strings.ToLower(strings.TrimSpace(rt.GetDomain()))
+	if dom == "" {
+		return
+	}
+	pub := rt.GetPublish()
+	manual := pub == nil || pub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT
+	cur := byDomain[dom]
+	prefer := cur == nil ||
+		(cur.manual && !manual) ||
+		(!manual && cur.br.spec.GetFleet() == nil && rt.GetFleet() != nil)
+	if !prefer {
+		return
+	}
+	byDomain[dom] = &zoneRoute{
+		domain:        dom,
+		projectID:     projectID,
+		br:            boundRoute{res: r, spec: rt},
+		oneServer:     rt.GetFleet() == nil,
+		hasCloudEntry: hasCloudEntry,
+		manual:        manual,
+	}
+}
+
+func sortZoneRoutes(byDomain map[string]*zoneRoute) []zoneRoute {
+	out := make([]zoneRoute, 0, len(byDomain))
+	for _, zr := range byDomain {
+		out = append(out, *zr)
+	}
+	slices.SortFunc(out, func(a, b zoneRoute) int {
+		return strings.Compare(a.domain, b.domain)
+	})
+	return out
+}
+
+// loadZoneRoutePlacements reads placements only for the specific routes being
+// edited by planDNSMoveBatch (Z11).
+func (h *Handler) loadZoneRoutePlacements(ctx context.Context, routes []zoneRoute) error {
+	if len(routes) == 0 {
+		return nil
+	}
+	return h.db.View(ctx, func(tx *store.Tx) error {
+		for i := range routes {
+			if len(routes[i].br.placed) > 0 {
 				continue
 			}
-			plain, err := tx.Open(ctx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+			placed, err := tx.Placement(ctx, routes[i].br.res.ID, routes[i].br.res.Revision)
 			if err != nil {
 				return err
 			}
-			spec, err := h.kinds.Decode(route.Kind, plain)
-			if err != nil {
-				return err
-			}
-			rt := spec.(*resourcev1.Route)
-			if rt.GetPublish() == nil {
-				continue
-			}
-			dom := strings.ToLower(strings.TrimSpace(rt.GetDomain()))
-			if dom == "" {
-				continue
-			}
-			em := envs[r.Scope]
-			cur := byDomain[dom]
-			// Prefer the fleet publishing route if somehow multiple routes carry Publish.
-			if cur == nil || (rt.GetFleet() != nil && cur.br.spec.GetFleet() == nil) {
-				placed, err := tx.Placement(ctx, r.ID, r.Revision)
-				if err != nil {
-					return err
-				}
-				byDomain[dom] = &zoneRoute{
-					domain:    dom,
-					projectID: em.projectID,
-					envID:     r.Scope,
-					protected: em.protected,
-					br:        boundRoute{res: r, spec: rt, placed: placed},
-					oneServer: rt.GetFleet() == nil,
-				}
-			}
+			routes[i].br.placed = placed
 		}
-		out = make([]zoneRoute, 0, len(byDomain))
-		for _, zr := range byDomain {
-			out = append(out, *zr)
-		}
-		slices.SortFunc(out, func(a, b zoneRoute) int {
-			return strings.Compare(a.domain, b.domain)
-		})
 		return nil
 	})
-	return out, err
 }
 
 func isDirectMoveWay(w resourcev1.RouteWay) bool {
@@ -174,9 +167,40 @@ func routeInZone(fromZones []string, targetZone, domain string) bool {
 	return dnsprovider.Covers(targetZone, domain)
 }
 
+func isTerminatingBatchPhase(phase string) bool {
+	return phase == store.DNSMoveCancelling || phase == store.DNSMoveFinishing || phase == store.DNSMoveReleasing
+}
+
+func movePhaseWords(phase string) string {
+	switch phase {
+	case store.DNSMoveFinishing:
+		return "is still finishing a previous DNS move"
+	case store.DNSMoveCancelling:
+		return "is still cancelling a previous DNS move"
+	case store.DNSMoveReleasing:
+		return "is still releasing DNS management"
+	default:
+		return "still has an active DNS move"
+	}
+}
+
+func terminatingBatchWords(phase string) string {
+	switch phase {
+	case store.DNSMoveCancelling:
+		return "cancelling"
+	case store.DNSMoveFinishing:
+		return "finishing"
+	case store.DNSMoveReleasing:
+		return "releasing DNS management"
+	default:
+		return "ending"
+	}
+}
+
 // zoneBatchPreview computes GetTrafficPathResponse.zone_batch_preview before a
-// move starts on domain (or when an active batch exists in its zone to join).
-func (h *Handler) zoneBatchPreview(ctx context.Context, domain string, pub *resourcev1.RoutePublish, entryZone string) (*dockwellv1.DnsZoneBatchPreview, error) {
+// move starts on domain (or when an active batch exists in its zone to join),
+// reusing allRoutes collected in findDomain (Z11).
+func (h *Handler) zoneBatchPreview(ctx context.Context, domain, selfProjectID string, pub *resourcev1.RoutePublish, entryZone string, allRoutes []zoneRoute) (*dockwellv1.DnsZoneBatchPreview, error) {
 	if h.Cloudflare == nil || h.DNS == nil || pub == nil || pub.GetMove() != nil || !isDirectMoveWay(pub.GetWay()) {
 		return nil, nil
 	}
@@ -185,10 +209,6 @@ func (h *Handler) zoneBatchPreview(ctx context.Context, domain string, pub *reso
 	zone := strings.ToLower(strings.TrimSpace(cmp.Or(longestCoveringZone(fromZones, domain), entryZone)))
 	if zone == "" {
 		return nil, nil
-	}
-	allRoutes, err := h.allPublishedRoutes(ctx)
-	if err != nil {
-		return nil, err
 	}
 	activeBatch, err := h.Cloudflare.ActiveBatchForZone(ctx, fromProvider, zone)
 	if err != nil {
@@ -200,32 +220,24 @@ func (h *Handler) zoneBatchPreview(ctx context.Context, domain string, pub *reso
 			return nil, err
 		}
 		if bv != nil {
-			inBatch := map[string]bool{}
-			canAct := true
-			routeByDomain := map[string]zoneRoute{}
-			for i := range allRoutes {
-				routeByDomain[allRoutes[i].domain] = allRoutes[i]
+			// Z8: never offer joining a batch that is already cancelling, finishing or releasing.
+			if isTerminatingBatchPhase(bv.Phase) {
+				return nil, nil
 			}
+			inBatch := map[string]bool{}
 			for i := range bv.Members {
-				dom := bv.Members[i].Move.Move.Domain
-				inBatch[dom] = true
-				if zr, ok := routeByDomain[dom]; ok && !callerCanActOnProject(ctx, zr.projectID) {
-					canAct = false
-				}
+				inBatch[bv.Members[i].Move.Domain] = true
 			}
 			var visible []string
 			var hidden int32
 			for i := range allRoutes {
 				zr := allRoutes[i]
 				p := zr.br.spec.GetPublish()
-				if p.GetProvider() != fromProvider || p.GetMove() != nil || !isDirectMoveWay(p.GetWay()) || inBatch[zr.domain] {
+				if zr.manual || zr.hasCloudEntry || p.GetProvider() != fromProvider || p.GetMove() != nil || !isDirectMoveWay(p.GetWay()) || inBatch[zr.domain] {
 					continue
 				}
 				if !routeInZone(fromZones, zone, zr.domain) {
 					continue
-				}
-				if !callerCanActOnProject(ctx, zr.projectID) {
-					canAct = false
 				}
 				if callerCanViewProject(ctx, zr.projectID) {
 					visible = append(visible, zr.domain)
@@ -240,7 +252,7 @@ func (h *Handler) zoneBatchPreview(ctx context.Context, domain string, pub *reso
 				Zone:                 zone,
 				Domains:              visible,
 				HiddenDomains:        hidden,
-				CanAct:               canAct,
+				CanAct:               callerCanActOnProject(ctx, selfProjectID),
 				ActiveBatchId:        activeBatch.ID,
 				ActiveToProvider:     activeBatch.ToProvider,
 				ActiveToProviderKind: activeBatch.ToProviderKind,
@@ -255,7 +267,7 @@ func (h *Handler) zoneBatchPreview(ctx context.Context, domain string, pub *reso
 	for i := range allRoutes {
 		zr := allRoutes[i]
 		p := zr.br.spec.GetPublish()
-		if p.GetProvider() != fromProvider || !isDirectMoveWay(p.GetWay()) {
+		if zr.manual || p.GetProvider() != fromProvider || (!isDirectMoveWay(p.GetWay()) && !isTunnelWay(p.GetWay())) {
 			continue
 		}
 		if !routeInZone(fromZones, zone, zr.domain) {
@@ -283,8 +295,10 @@ func (h *Handler) zoneBatchPreview(ctx context.Context, domain string, pub *reso
 }
 
 // trafficMoveBatchProto converts publish.BatchView into its API proto, scoping
-// member and unjoined domain lists to projects the caller may view so no names
-// leak across projects (ADR 0138, section 8, part c).
+// member, unjoined, blocked and manual domain lists to projects the caller may
+// view so no names leak across projects, and holding ExpectedNameservers while
+// any unjoined, tunnel or cloud-entry route sits on from_provider in the zone
+// (ADR 0138, section 8, part c; Z1, Z5, Z6).
 func (h *Handler) trafficMoveBatchProto(ctx context.Context, bv *publish.BatchView, allRoutes []zoneRoute) *dockwellv1.TrafficDnsMoveBatch {
 	if bv == nil {
 		return nil
@@ -298,7 +312,7 @@ func (h *Handler) trafficMoveBatchProto(ctx context.Context, bv *publish.BatchVi
 	var hiddenMembers int32
 	canAct := true
 	for i := range bv.Members {
-		mv := bv.Members[i].Move
+		mv := bv.Members[i]
 		m := mv.Move
 		inBatch[m.Domain] = true
 		zr, hasRoute := routeByDomain[m.Domain]
@@ -341,18 +355,49 @@ func (h *Handler) trafficMoveBatchProto(ctx context.Context, bv *publish.BatchVi
 	zone := strings.ToLower(bv.Batch.Zone)
 	var unjoined []string
 	var hiddenUnjoined int32
+	var joinableUnjoined int32
+	var blocked []string
+	var hiddenBlocked int32
+	var blockedByTunnel, blockedByCloudEntry bool
+	var manualDomains []string
+	var hiddenManual int32
 	if zone != "" {
 		for i := range allRoutes {
 			zr := allRoutes[i]
-			if inBatch[zr.domain] {
+			if inBatch[zr.domain] || !routeInZone(fromZones, zone, zr.domain) {
+				continue
+			}
+			if zr.manual {
+				if callerCanViewProject(ctx, zr.projectID) {
+					manualDomains = append(manualDomains, zr.domain)
+				} else {
+					hiddenManual++
+				}
 				continue
 			}
 			p := zr.br.spec.GetPublish()
-			if p.GetProvider() != bv.Batch.FromProvider || p.GetMove() != nil || !isDirectMoveWay(p.GetWay()) {
+			if p.GetProvider() != bv.Batch.FromProvider {
 				continue
 			}
-			if !routeInZone(fromZones, zone, zr.domain) {
+			if isTunnelWay(p.GetWay()) || zr.hasCloudEntry {
+				if isTunnelWay(p.GetWay()) {
+					blockedByTunnel = true
+				}
+				if zr.hasCloudEntry {
+					blockedByCloudEntry = true
+				}
+				if callerCanViewProject(ctx, zr.projectID) {
+					blocked = append(blocked, zr.domain)
+				} else {
+					hiddenBlocked++
+				}
 				continue
+			}
+			if p.GetMove() != nil || !isDirectMoveWay(p.GetWay()) {
+				continue
+			}
+			if callerCanActOnProject(ctx, zr.projectID) {
+				joinableUnjoined++
 			}
 			if callerCanViewProject(ctx, zr.projectID) {
 				unjoined = append(unjoined, zr.domain)
@@ -372,32 +417,62 @@ func (h *Handler) trafficMoveBatchProto(ctx context.Context, bv *publish.BatchVi
 		}
 	}
 
+	canJoin := joinableUnjoined > 0 && !isTerminatingBatchPhase(bv.Phase)
+	expectedNS := slices.Clone(bv.ExpectedNameservers)
+	detailCode := bv.DetailCode
+
+	// Z1: hold registrar switch nameservers while any unjoined, tunnel or
+	// cloud-entry Dockwell domain still sits on from_provider in this zone.
+	hasUnjoined := len(unjoined)+int(hiddenUnjoined) > 0
+	hasBlocked := len(blocked)+int(hiddenBlocked) > 0
+	if hasUnjoined || hasBlocked {
+		expectedNS = nil
+		if bv.Phase == store.DNSMoveDualPublished && detailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED {
+			switch {
+			case blockedByTunnel:
+				detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
+			case blockedByCloudEntry:
+				detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
+			default:
+				detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
+			}
+		}
+	}
+
 	out := &dockwellv1.TrafficDnsMoveBatch{
-		Id:                  bv.Batch.ID,
-		Zone:                bv.Batch.Zone,
-		FromProvider:        bv.Batch.FromProvider,
-		FromProviderKind:    bv.Batch.FromProviderKind,
-		ToProvider:          bv.Batch.ToProvider,
-		ToProviderKind:      bv.Batch.ToProviderKind,
-		Phase:               dnsMovePhaseProto(bv.Phase),
-		Members:             members,
-		HiddenMembers:       hiddenMembers,
-		CanFinish:           bv.CanFinish,
-		CanCancel:           bv.CanCancel,
-		CancelBlockedCode:   bv.CancelBlockedCode,
-		CanAct:              canAct,
-		UnjoinedDomains:     unjoined,
-		HiddenUnjoined:      hiddenUnjoined,
-		ExpectedNameservers: slices.Clone(bv.ExpectedNameservers),
-		FromUnreadable:      bv.FromUnreadable,
-		ToUnreadable:        bv.ToUnreadable,
-		DnssecActive:        bv.DNSSECActive,
-		CanDisableDnssec:    bv.CanDisableDNSSEC,
-		DetailCode:          bv.DetailCode,
-		BlockingDomain:      blockingDomain,
-		DetailNameserver:    detailNS,
-		DetailRecordType:    detailType,
-		DetailAddress:       detailAddr,
+		Id:                       bv.Batch.ID,
+		Zone:                     bv.Batch.Zone,
+		FromProvider:             bv.Batch.FromProvider,
+		FromProviderKind:         bv.Batch.FromProviderKind,
+		ToProvider:               bv.Batch.ToProvider,
+		ToProviderKind:           bv.Batch.ToProviderKind,
+		Phase:                    dnsMovePhaseProto(bv.Phase),
+		Members:                  members,
+		HiddenMembers:            hiddenMembers,
+		CanFinish:                bv.CanFinish,
+		CanCancel:                bv.CanCancel,
+		CancelBlockedCode:        bv.CancelBlockedCode,
+		CanAct:                   canAct,
+		UnjoinedDomains:          unjoined,
+		HiddenUnjoined:           hiddenUnjoined,
+		ExpectedNameservers:      expectedNS,
+		FromUnreadable:           bv.FromUnreadable,
+		ToUnreadable:             bv.ToUnreadable,
+		DnssecActive:             bv.DNSSECActive,
+		CanDisableDnssec:         bv.CanDisableDNSSEC,
+		DetailCode:               detailCode,
+		BlockingDomain:           blockingDomain,
+		DetailNameserver:         detailNS,
+		DetailRecordType:         detailType,
+		DetailAddress:            detailAddr,
+		CanJoin:                  canJoin,
+		JoinableUnjoined:         joinableUnjoined,
+		BlockedZoneDomains:       blocked,
+		HiddenBlockedZoneDomains: hiddenBlocked,
+		BlockedByTunnel:          blockedByTunnel,
+		BlockedByCloudEntry:      blockedByCloudEntry,
+		ManualZoneDomains:        manualDomains,
+		HiddenManualZoneDomains:  hiddenManual,
 	}
 	if bv.FinishReadyAt != nil {
 		out.FinishReadyAt = timestamppb.New(*bv.FinishReadyAt)
@@ -409,6 +484,92 @@ func (h *Handler) trafficMoveBatchProto(ctx context.Context, bv *publish.BatchVi
 		out.DnssecReadyAt = timestamppb.New(*bv.DNSSECReadyAt)
 	}
 	return out
+}
+
+// applyStandaloneZoneSiblingHold withholds Copy nameservers on a standalone
+// single-domain move when other Dockwell domains in the same zone are still on
+// from_provider, so switching nameservers cannot silently take them dark (Z5).
+func (h *Handler) applyStandaloneZoneSiblingHold(ctx context.Context, path *dockwellv1.TrafficPath, mv *publish.MoveView, allRoutes []zoneRoute) {
+	if path == nil || path.GetDnsMove() == nil || mv == nil || mv.Move.BatchID != "" {
+		return
+	}
+	dom := strings.ToLower(strings.TrimSpace(path.GetDomain()))
+	fromProvider := mv.Move.FromProvider
+	fromZones := h.providerZones(ctx, fromProvider)
+	zone := strings.ToLower(strings.TrimSpace(cmp.Or(mv.Move.FromZone, longestCoveringZone(fromZones, dom))))
+	if zone == "" {
+		return
+	}
+	selfProject := ""
+	for i := range allRoutes {
+		if allRoutes[i].domain == dom {
+			selfProject = allRoutes[i].projectID
+			break
+		}
+	}
+	canStartBatch := callerCanActOnProject(ctx, selfProject)
+	var siblings []string
+	var hiddenSiblings int32
+	var blockedTunnel, blockedCloud bool
+	for i := range allRoutes {
+		zr := allRoutes[i]
+		if zr.domain == dom || zr.manual || !routeInZone(fromZones, zone, zr.domain) {
+			continue
+		}
+		p := zr.br.spec.GetPublish()
+		if p.GetProvider() != fromProvider {
+			continue
+		}
+		if isTunnelWay(p.GetWay()) || zr.hasCloudEntry {
+			if isTunnelWay(p.GetWay()) {
+				blockedTunnel = true
+			}
+			if zr.hasCloudEntry {
+				blockedCloud = true
+			}
+			canStartBatch = false
+			if callerCanViewProject(ctx, zr.projectID) {
+				siblings = append(siblings, zr.domain)
+			} else {
+				hiddenSiblings++
+			}
+			continue
+		}
+		if !isDirectMoveWay(p.GetWay()) {
+			continue
+		}
+		if sm := p.GetMove(); sm != nil && sm.GetProvider() != mv.Move.ToProvider {
+			canStartBatch = false
+		}
+		if !callerCanActOnProject(ctx, zr.projectID) {
+			canStartBatch = false
+		}
+		if callerCanViewProject(ctx, zr.projectID) {
+			siblings = append(siblings, zr.domain)
+		} else {
+			hiddenSiblings++
+		}
+	}
+	if len(siblings)+int(hiddenSiblings) == 0 {
+		return
+	}
+	dm := path.DnsMove
+	dm.ExpectedNameservers = nil
+	dm.SiblingZoneDomains = siblings
+	dm.HiddenSiblingZoneDomains = hiddenSiblings
+	dm.CanStartZoneBatch = canStartBatch
+	dm.SiblingBlockedByTunnel = blockedTunnel
+	dm.SiblingBlockedByCloudEntry = blockedCloud
+	if dm.Phase == dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_DUAL_PUBLISHED && dm.DetailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED {
+		switch {
+		case blockedTunnel:
+			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
+		case blockedCloud:
+			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
+		default:
+			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
+		}
+	}
 }
 
 func (h *Handler) checkBatchPermissions(ctx context.Context, zone string, members []zoneRoute, adminOnly bool, adminMsg string) error {
@@ -440,12 +601,8 @@ func (h *Handler) resolveBatchForAction(ctx context.Context, domain, batchID str
 	return h.Cloudflare.BatchViewByID(ctx, batchID)
 }
 
-func memberDomainList(members []zoneRoute) string {
-	names := make([]string, len(members))
-	for i := range members {
-		names[i] = members[i].domain
-	}
-	return strings.Join(names, ", ")
+func routeRefOf(zr zoneRoute) resource.Ref {
+	return resource.Ref{Kind: route.Kind, Scope: zr.br.res.Scope, Name: zr.br.res.Name}
 }
 
 // planDNSMoveBatch plans a zone-wide DNS provider move batch action in ONE
@@ -459,10 +616,7 @@ func (h *Handler) planDNSMoveBatch(
 ) (*connect.Response[dockwellv1.PlanDnsProviderMoveResponse], error) {
 	anchorDomain := strings.ToLower(strings.TrimSpace(m.GetDomain()))
 	summary := strings.TrimSpace(m.GetSummary())
-	allRoutes, err := h.allPublishedRoutes(ctx)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, errors.New("couldn't read routes for this zone"))
-	}
+	allRoutes := anchor.allRoutes
 	routeByDomain := make(map[string]zoneRoute, len(allRoutes))
 	for i := range allRoutes {
 		routeByDomain[allRoutes[i].domain] = allRoutes[i]
@@ -517,6 +671,9 @@ func (h *Handler) planDNSMoveBatch(
 		var members []zoneRoute
 		for i := range allRoutes {
 			zr := allRoutes[i]
+			if zr.manual {
+				continue
+			}
 			p := zr.br.spec.GetPublish()
 			if p.GetProvider() != fromProvider {
 				continue
@@ -531,6 +688,14 @@ func (h *Handler) planDNSMoveBatch(
 				}
 				return nil, connect.NewError(connect.CodeFailedPrecondition,
 					fmt.Errorf("another domain in %s uses a Cloudflare tunnel, so switching %s's nameservers would take it offline. Ask an install admin to move it off the tunnel first", zone, zone))
+			}
+			if zr.hasCloudEntry {
+				if callerCanViewProject(ctx, zr.projectID) {
+					return nil, connect.NewError(connect.CodeFailedPrecondition,
+						fmt.Errorf("%s uses a Hetzner cloud entry in %s, so it can't move with the zone while the cloud entry is active. Remove the cloud entry on %s before moving the zone", zr.domain, zone, zr.domain))
+				}
+				return nil, connect.NewError(connect.CodeFailedPrecondition,
+					fmt.Errorf("another domain in %s uses a Hetzner cloud entry, so it can't move with the zone while the cloud entry is active. Ask an install admin to remove that cloud entry first", zone))
 			}
 			if !isDirectMoveWay(p.GetWay()) {
 				continue
@@ -549,7 +714,7 @@ func (h *Handler) planDNSMoveBatch(
 				if view, verr := h.Cloudflare.MoveStatus(ctx, zr.domain, false, false); verr == nil && view != nil {
 					if callerCanViewProject(ctx, zr.projectID) {
 						return nil, connect.NewError(connect.CodeFailedPrecondition,
-							fmt.Errorf("%s still has an active DNS move (%s). Finish or cancel it before moving %s", zr.domain, view.Move.Phase, zone))
+							fmt.Errorf("%s %s. Finish or cancel it before moving %s", zr.domain, movePhaseWords(view.Move.Phase), zone))
 					}
 					return nil, connect.NewError(connect.CodeFailedPrecondition,
 						fmt.Errorf("another domain in %s still has an unfinished DNS move. Finish or cancel it first", zone))
@@ -571,6 +736,9 @@ func (h *Handler) planDNSMoveBatch(
 			if !slices.ContainsFunc(dstSaved.Spec.GetZones(), func(z string) bool { return dnsprovider.Covers(z, zr.domain) }) {
 				return nil, authapi.Invalid(fmt.Errorf("%s is in none of %s's zones", zr.domain, toProvider))
 			}
+		}
+		if err := h.loadZoneRoutePlacements(ctx, members); err != nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("couldn't read route placements for this zone"))
 		}
 
 		reqWay := m.GetWay()
@@ -615,32 +783,48 @@ func (h *Handler) planDNSMoveBatch(
 				Servers:  zr.br.placed,
 			})
 		}
-		anchorRef := resource.Ref{Kind: route.Kind, Scope: anchorRoute.res.Scope, Name: anchorRoute.res.Name}
-		domainList := memberDomainList(members)
-		if info, err := h.Cloudflare.CheckMoveStart(ctx, anchor.projectID, anchorDomain, fromProvider, toProvider, firstWay); err == nil && info != nil {
+		// Z2: anchor one note per member route so changes.Narrow never leaks
+		// another project's domain name to a single-project reader.
+		startInfo, _ := h.Cloudflare.CheckMoveStart(ctx, anchor.projectID, anchorDomain, fromProvider, toProvider, firstWay)
+		toZone := zone
+		fromZone := zone
+		dnssecActive := false
+		if startInfo != nil {
+			toZone = cmp.Or(startInfo.ToZone, zone)
+			fromZone = cmp.Or(startInfo.FromZone, zone)
+			dnssecActive = startInfo.DNSSECActive
+		}
+		for i := range members {
+			zr := members[i]
+			ref := routeRefOf(zr)
 			notes = append(notes, revision.Note{
 				Reason:  "dns_move_start",
-				Ref:     anchorRef,
-				Names:   []string{domainList, fromLabel, toLabel, info.ToZone},
-				Message: fmt.Sprintf("Writes matching records for %s at %s while keeping %s live. Once destination records are live and DNSSEC checks pass, Traffic path will show %s's nameservers for %s to enter at your registrar", domainList, toLabel, fromLabel, toLabel, info.ToZone),
+				Ref:     ref,
+				Names:   []string{zr.domain, fromLabel, toLabel, toZone},
+				Message: fmt.Sprintf("Writes matching records for %s at %s while keeping %s live. Once destination records are live and DNSSEC checks pass, Traffic path will show %s's nameservers for %s to enter at your registrar", zr.domain, toLabel, fromLabel, toLabel, toZone),
 			})
-			if info.DNSSECActive {
+			if dnssecActive {
 				notes = append(notes, revision.Note{
 					Reason:  "dns_move_dnssec",
-					Ref:     anchorRef,
-					Names:   []string{domainList, info.FromZone, fromLabel},
-					Message: fmt.Sprintf("%s is signed with DNSSEC at %s. Remove the DS record at your registrar before turning off DNSSEC and changing nameservers", info.FromZone, fromLabel),
+					Ref:     ref,
+					Names:   []string{zr.domain, fromZone, fromLabel},
+					Message: fmt.Sprintf("%s is signed with DNSSEC at %s. Remove the DS record at your registrar before turning off DNSSEC and changing nameservers", fromZone, fromLabel),
 				})
 			}
 		}
 		if summary == "" {
-			summary = fmt.Sprintf("Start moving %s (%d domains) DNS from %s to %s", zone, len(members), fromLabel, toLabel)
+			if len(members) == 1 {
+				summary = fmt.Sprintf("Start moving %s (1 domain) DNS from %s to %s", zone, fromLabel, toLabel)
+			} else {
+				summary = fmt.Sprintf("Start moving %s (%d domains) DNS from %s to %s", zone, len(members), fromLabel, toLabel)
+			}
 		}
 
 	case dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_JOIN_BATCH:
 		curPub := anchorRoute.spec.GetPublish()
 		fromProvider := curPub.GetProvider()
 		var bv *publish.BatchView
+		var err error
 		if m.GetBatchId() != "" {
 			bv, err = h.Cloudflare.BatchViewByID(ctx, m.GetBatchId())
 		} else {
@@ -661,24 +845,27 @@ func (h *Handler) planDNSMoveBatch(
 				Message: "there is no active zone move batch to join",
 			})
 		}
+		// Z8: refuse joining a batch that is already cancelling, finishing or releasing.
+		if isTerminatingBatchPhase(bv.Phase) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition,
+				fmt.Errorf("%s's zone move is already %s, so new domains can't join it", bv.Batch.Zone, terminatingBatchWords(bv.Phase)))
+		}
 		inBatch := map[string]bool{}
-		var existingMembers []zoneRoute
 		for i := range bv.Members {
-			dom := bv.Members[i].Move.Move.Domain
-			inBatch[dom] = true
-			if zr, ok := routeByDomain[dom]; ok {
-				existingMembers = append(existingMembers, zr)
-			}
+			inBatch[bv.Members[i].Move.Domain] = true
 		}
 		fromZones := h.providerZones(ctx, bv.Batch.FromProvider)
 		dstSaved, err := h.DNS.Named(ctx, bv.Batch.ToProvider)
 		if err != nil {
 			return nil, authapi.Invalid(fmt.Errorf("the DNS provider %s isn't connected", bv.Batch.ToProvider))
 		}
+		// Z6: join every unjoined direct-published domain in the zone that the
+		// caller can act on, leaving any other projects' domains unjoined.
 		var joining []zoneRoute
+		inaccessible := 0
 		for i := range allRoutes {
 			zr := allRoutes[i]
-			if inBatch[zr.domain] {
+			if zr.manual || zr.hasCloudEntry || inBatch[zr.domain] {
 				continue
 			}
 			p := zr.br.spec.GetPublish()
@@ -688,20 +875,28 @@ func (h *Handler) planDNSMoveBatch(
 			if !routeInZone(fromZones, bv.Batch.Zone, zr.domain) {
 				continue
 			}
+			if !callerCanActOnProject(ctx, zr.projectID) {
+				inaccessible++
+				continue
+			}
 			joining = append(joining, zr)
 		}
 		if len(joining) == 0 {
+			if inaccessible > 0 {
+				return nil, connect.NewError(connect.CodePermissionDenied,
+					fmt.Errorf("the remaining domains in %s belong to projects you don't have access to. Ask an install admin, or someone with access to those projects, to add them", bv.Batch.Zone))
+			}
 			return nil, connect.NewError(connect.CodeFailedPrecondition,
 				fmt.Errorf("every managed domain in %s is already part of this move", bv.Batch.Zone))
-		}
-		if err := h.checkBatchPermissions(ctx, bv.Batch.Zone, slices.Concat(existingMembers, joining), false, ""); err != nil {
-			return nil, err
 		}
 		for i := range joining {
 			zr := joining[i]
 			if !dnsprovider.Serves(dstSaved.Spec, zr.projectID) {
 				return nil, authapi.Invalid(fmt.Errorf("the DNS provider %s doesn't serve %s's project", bv.Batch.ToProvider, zr.domain))
 			}
+		}
+		if err := h.loadZoneRoutePlacements(ctx, joining); err != nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("couldn't read route placements for this zone"))
 		}
 		fromLabel, toLabel := h.moveProviderLabels(ctx, bv.Batch.FromProvider, bv.Batch.ToProvider)
 		reqWay := m.GetWay()
@@ -728,17 +923,21 @@ func (h *Handler) planDNSMoveBatch(
 				Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: next}},
 				Servers:  zr.br.placed,
 			})
+			// Z2: per-member note anchored on this member's route.
+			notes = append(notes, revision.Note{
+				Reason:  "dns_move_start",
+				Ref:     routeRefOf(zr),
+				Names:   []string{zr.domain, fromLabel, toLabel, bv.Batch.Zone},
+				Message: fmt.Sprintf("Writes matching records for %s at %s while keeping %s live as part of %s's zone move", zr.domain, toLabel, fromLabel, bv.Batch.Zone),
+			})
 		}
-		domainList := memberDomainList(joining)
-		anchorRef := resource.Ref{Kind: route.Kind, Scope: joining[0].br.res.Scope, Name: joining[0].br.res.Name}
-		notes = append(notes, revision.Note{
-			Reason:  "dns_move_start",
-			Ref:     anchorRef,
-			Names:   []string{domainList, fromLabel, toLabel, bv.Batch.Zone},
-			Message: fmt.Sprintf("Writes matching records for %s at %s while keeping %s live as part of %s's zone move", domainList, toLabel, fromLabel, bv.Batch.Zone),
-		})
+		// Z2 & Z12: keep summary to zone + count so no cross-project domain names leak.
 		if summary == "" {
-			summary = fmt.Sprintf("Add %s to %s DNS move to %s", domainList, bv.Batch.Zone, toLabel)
+			if len(joining) == 1 {
+				summary = fmt.Sprintf("Add 1 domain to %s DNS move to %s", bv.Batch.Zone, toLabel)
+			} else {
+				summary = fmt.Sprintf("Add %d domains to %s DNS move to %s", len(joining), bv.Batch.Zone, toLabel)
+			}
 		}
 
 	case dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH:
@@ -754,7 +953,7 @@ func (h *Handler) planDNSMoveBatch(
 		}
 		var members []zoneRoute
 		for i := range bv.Members {
-			dom := bv.Members[i].Move.Move.Domain
+			dom := bv.Members[i].Move.Domain
 			zr, ok := routeByDomain[dom]
 			if !ok {
 				continue
@@ -769,6 +968,9 @@ func (h *Handler) planDNSMoveBatch(
 		}
 		if err := h.checkBatchPermissions(ctx, bv.Batch.Zone, members, m.GetReleaseWithoutDelete(), "an install admin can finish a zone move without contacting the old DNS provider"); err != nil {
 			return nil, err
+		}
+		if err := h.loadZoneRoutePlacements(ctx, members); err != nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("couldn't read route placements for this zone"))
 		}
 		fromLabel, toLabel := h.moveProviderLabels(ctx, bv.Batch.FromProvider, bv.Batch.ToProvider)
 		for i := range members {
@@ -797,28 +999,36 @@ func (h *Handler) planDNSMoveBatch(
 				Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: next}},
 				Servers:  zr.br.placed,
 			})
-		}
-		domainList := memberDomainList(members)
-		anchorRef := resource.Ref{Kind: route.Kind, Scope: members[0].br.res.Scope, Name: members[0].br.res.Name}
-		if m.GetReleaseWithoutDelete() {
-			notes = append(notes, revision.Note{
-				Reason:  "dns_move_finish_release",
-				Ref:     anchorRef,
-				Names:   []string{domainList, fromLabel, toLabel},
-				Message: fmt.Sprintf("Switches %s to %s and lets go of the old records at %s without contacting %s", domainList, toLabel, fromLabel, fromLabel),
-			})
-			if summary == "" {
-				summary = fmt.Sprintf("Finish moving %s (%d domains) DNS to %s and release old records", bv.Batch.Zone, len(members), toLabel)
+			ref := routeRefOf(zr)
+			if m.GetReleaseWithoutDelete() {
+				notes = append(notes, revision.Note{
+					Reason:  "dns_move_finish_release",
+					Ref:     ref,
+					Names:   []string{zr.domain, fromLabel, toLabel},
+					Message: fmt.Sprintf("Switches %s to %s and lets go of the old records at %s without contacting %s", zr.domain, toLabel, fromLabel, fromLabel),
+				})
+			} else {
+				notes = append(notes, revision.Note{
+					Reason:  "dns_move_finish",
+					Ref:     ref,
+					Names:   []string{zr.domain, fromLabel, toLabel},
+					Message: fmt.Sprintf("Switches %s to %s and removes Dockwell's old records at %s", zr.domain, toLabel, fromLabel),
+				})
 			}
-		} else {
-			notes = append(notes, revision.Note{
-				Reason:  "dns_move_finish",
-				Ref:     anchorRef,
-				Names:   []string{domainList, fromLabel, toLabel},
-				Message: fmt.Sprintf("Switches %s to %s and removes Dockwell's old records at %s", domainList, toLabel, fromLabel),
-			})
-			if summary == "" {
-				summary = fmt.Sprintf("Finish moving %s (%d domains) DNS to %s", bv.Batch.Zone, len(members), toLabel)
+		}
+		if summary == "" {
+			if m.GetReleaseWithoutDelete() {
+				if len(members) == 1 {
+					summary = fmt.Sprintf("Finish moving %s (1 domain) DNS to %s and release old records", bv.Batch.Zone, toLabel)
+				} else {
+					summary = fmt.Sprintf("Finish moving %s (%d domains) DNS to %s and release old records", bv.Batch.Zone, len(members), toLabel)
+				}
+			} else {
+				if len(members) == 1 {
+					summary = fmt.Sprintf("Finish moving %s (1 domain) DNS to %s", bv.Batch.Zone, toLabel)
+				} else {
+					summary = fmt.Sprintf("Finish moving %s (%d domains) DNS to %s", bv.Batch.Zone, len(members), toLabel)
+				}
 			}
 		}
 
@@ -835,7 +1045,7 @@ func (h *Handler) planDNSMoveBatch(
 		}
 		var members []zoneRoute
 		for i := range bv.Members {
-			dom := bv.Members[i].Move.Move.Domain
+			dom := bv.Members[i].Move.Domain
 			zr, ok := routeByDomain[dom]
 			if !ok {
 				continue
@@ -850,6 +1060,9 @@ func (h *Handler) planDNSMoveBatch(
 		}
 		if err := h.checkBatchPermissions(ctx, bv.Batch.Zone, members, m.GetReleaseWithoutDelete(), "an install admin can cancel a zone move without contacting the destination DNS provider"); err != nil {
 			return nil, err
+		}
+		if err := h.loadZoneRoutePlacements(ctx, members); err != nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("couldn't read route placements for this zone"))
 		}
 		fromLabel, toLabel := h.moveProviderLabels(ctx, bv.Batch.FromProvider, bv.Batch.ToProvider)
 		for i := range members {
@@ -866,28 +1079,36 @@ func (h *Handler) planDNSMoveBatch(
 				Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: next}},
 				Servers:  zr.br.placed,
 			})
-		}
-		domainList := memberDomainList(members)
-		anchorRef := resource.Ref{Kind: route.Kind, Scope: members[0].br.res.Scope, Name: members[0].br.res.Name}
-		if m.GetReleaseWithoutDelete() {
-			notes = append(notes, revision.Note{
-				Reason:  "dns_move_cancel_release",
-				Ref:     anchorRef,
-				Names:   []string{domainList, fromLabel, toLabel},
-				Message: fmt.Sprintf("Keeps %s serving through %s and lets go of the new records at %s without contacting %s", domainList, fromLabel, toLabel, toLabel),
-			})
-			if summary == "" {
-				summary = fmt.Sprintf("Cancel moving %s (%d domains) DNS to %s and release new records", bv.Batch.Zone, len(members), toLabel)
+			ref := routeRefOf(zr)
+			if m.GetReleaseWithoutDelete() {
+				notes = append(notes, revision.Note{
+					Reason:  "dns_move_cancel_release",
+					Ref:     ref,
+					Names:   []string{zr.domain, fromLabel, toLabel},
+					Message: fmt.Sprintf("Keeps %s serving through %s and lets go of the new records at %s without contacting %s", zr.domain, fromLabel, toLabel, toLabel),
+				})
+			} else {
+				notes = append(notes, revision.Note{
+					Reason:  "dns_move_cancel",
+					Ref:     ref,
+					Names:   []string{zr.domain, fromLabel, toLabel},
+					Message: fmt.Sprintf("Removes Dockwell's records for %s at %s and keeps %s serving", zr.domain, toLabel, fromLabel),
+				})
 			}
-		} else {
-			notes = append(notes, revision.Note{
-				Reason:  "dns_move_cancel",
-				Ref:     anchorRef,
-				Names:   []string{domainList, fromLabel, toLabel},
-				Message: fmt.Sprintf("Removes Dockwell's records for %s at %s and keeps %s serving", domainList, toLabel, fromLabel),
-			})
-			if summary == "" {
-				summary = fmt.Sprintf("Cancel moving %s (%d domains) DNS to %s", bv.Batch.Zone, len(members), toLabel)
+		}
+		if summary == "" {
+			if m.GetReleaseWithoutDelete() {
+				if len(members) == 1 {
+					summary = fmt.Sprintf("Cancel moving %s (1 domain) DNS to %s and release new records", bv.Batch.Zone, toLabel)
+				} else {
+					summary = fmt.Sprintf("Cancel moving %s (%d domains) DNS to %s and release new records", bv.Batch.Zone, len(members), toLabel)
+				}
+			} else {
+				if len(members) == 1 {
+					summary = fmt.Sprintf("Cancel moving %s (1 domain) DNS to %s", bv.Batch.Zone, toLabel)
+				} else {
+					summary = fmt.Sprintf("Cancel moving %s (%d domains) DNS to %s", bv.Batch.Zone, len(members), toLabel)
+				}
 			}
 		}
 
@@ -902,22 +1123,25 @@ func (h *Handler) planDNSMoveBatch(
 		if bv == nil || len(bv.Members) == 0 {
 			return nil, authapi.Invalid(errors.New("this zone has no active DNS move"))
 		}
-		var target *zoneRoute
+		var target []zoneRoute
 		for i := range bv.Members {
-			if zr, ok := routeByDomain[bv.Members[i].Move.Move.Domain]; ok && zr.br.spec.GetPublish().GetMove() != nil {
-				target = &zr
+			if zr, ok := routeByDomain[bv.Members[i].Move.Domain]; ok && zr.br.spec.GetPublish().GetMove() != nil {
+				target = []zoneRoute{zr}
 				break
 			}
 		}
-		if target == nil {
+		if len(target) == 0 {
 			return nil, authapi.Invalid(errors.New("this zone has no active DNS move"))
 		}
-		next := proto.CloneOf(target.br.spec)
+		if err := h.loadZoneRoutePlacements(ctx, target); err != nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("couldn't read route placements for this zone"))
+		}
+		next := proto.CloneOf(target[0].br.spec)
 		next.Publish.DisableMoveDnssec = true
 		edits = append(edits, &dockwellv1.Edit{
-			Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: target.br.res.Scope, Name: target.br.res.Name},
+			Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: target[0].br.res.Scope, Name: target[0].br.res.Name},
 			Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: next}},
-			Servers:  target.br.placed,
+			Servers:  target[0].br.placed,
 		})
 		if summary == "" {
 			summary = fmt.Sprintf("Turn off DNSSEC before moving %s DNS", bv.Batch.Zone)
@@ -937,17 +1161,22 @@ func (h *Handler) planDNSMoveBatch(
 				Message: anchorDomain + " has no active zone move to release",
 			})
 		}
+		var members []zoneRoute
 		for i := range bv.Members {
-			dom := bv.Members[i].Move.Move.Domain
-			zr, ok := routeByDomain[dom]
-			if !ok {
-				continue
+			if zr, ok := routeByDomain[bv.Members[i].Move.Domain]; ok {
+				members = append(members, zr)
 			}
+		}
+		if err := h.loadZoneRoutePlacements(ctx, members); err != nil {
+			return nil, connect.NewError(connect.CodeInternal, errors.New("couldn't read route placements for this zone"))
+		}
+		for i := range members {
+			zr := members[i]
 			curPub := zr.br.spec.GetPublish()
 			next := proto.CloneOf(zr.br.spec)
 			next.Publish = &resourcev1.RoutePublish{Way: resourcev1.RouteWay_ROUTE_WAY_FRONT, ReleaseDnsMove: true}
 			if next.GetTls() == "" && next.GetFleet() != nil {
-				provider, zoneID, err := h.Cloudflare.ReleaseCertificateProvider(ctx, zr.projectID, dom, curPub)
+				provider, zoneID, err := h.Cloudflare.ReleaseCertificateProvider(ctx, zr.projectID, zr.domain, curPub)
 				if err != nil {
 					return nil, h.Changes.Error(ctx, err)
 				}
@@ -960,7 +1189,11 @@ func (h *Handler) planDNSMoveBatch(
 			})
 		}
 		if summary == "" {
-			summary = fmt.Sprintf("Release DNS management for %s (%d domains)", bv.Batch.Zone, len(edits))
+			if len(edits) == 1 {
+				summary = fmt.Sprintf("Release DNS management for %s (1 domain)", bv.Batch.Zone)
+			} else {
+				summary = fmt.Sprintf("Release DNS management for %s (%d domains)", bv.Batch.Zone, len(edits))
+			}
 		}
 
 	default:

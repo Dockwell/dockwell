@@ -118,6 +118,13 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 					return nil, connect.NewError(connect.CodeFailedPrecondition,
 						fmt.Errorf("%s already has a zone move in progress to %s, so %s can't move to %s at the same time. Join, finish or cancel %s's move first", fromZone, activeToLabel, domain, toLabel, fromZone))
 				}
+				// Z8: refuse auto-joining a batch that is already cancelling, finishing or releasing.
+				if bv, bverr := h.Cloudflare.BatchViewByID(ctx, activeBatch.ID); bverr != nil {
+					return nil, bverr
+				} else if bv != nil && isTerminatingBatchPhase(bv.Phase) {
+					return nil, connect.NewError(connect.CodeFailedPrecondition,
+						fmt.Errorf("%s's zone move is already %s, so %s can't join it", fromZone, terminatingBatchWords(bv.Phase), domain))
+				}
 				joinBatchID = activeBatch.ID
 			}
 		}

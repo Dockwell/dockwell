@@ -56,6 +56,7 @@ type domainBinding struct {
 	serverIDs      []string
 	primarySpec    *resourcev1.Route
 	projectDomains map[string]bool
+	allRoutes      []zoneRoute
 }
 
 type boundRoute struct {
@@ -112,9 +113,14 @@ func (h *Handler) findDomain(ctx context.Context, domain string) (*domainBinding
 		if err != nil {
 			return err
 		}
+		cloudEntries := activeCloudEntryDomains(ctx, tx)
 		projectDomains := map[string]map[string]bool{}
+		zoneByDomain := map[string]*zoneRoute{}
 		for i := range stored {
 			r := stored[i]
+			if r.Spec == nil {
+				continue
+			}
 			plain, err := tx.Open(ctx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
 			if err != nil {
 				return err
@@ -125,13 +131,17 @@ func (h *Handler) findDomain(ctx context.Context, domain string) (*domainBinding
 			}
 			rt := spec.(*resourcev1.Route)
 			ep := envProject[r.Scope]
-			if ep.projectID != "" && rt.GetDomain() != "" {
+			dom := strings.ToLower(strings.TrimSpace(rt.GetDomain()))
+			if ep.projectID != "" && dom != "" {
 				if projectDomains[ep.projectID] == nil {
 					projectDomains[ep.projectID] = map[string]bool{}
 				}
-				projectDomains[ep.projectID][strings.ToLower(rt.GetDomain())] = true
+				projectDomains[ep.projectID][dom] = true
 			}
-			if rt.GetDomain() != domain {
+			if dom != "" {
+				collectZoneRoute(zoneByDomain, r, rt, ep.projectID, cloudEntries[dom])
+			}
+			if dom != domain {
 				continue
 			}
 			placed, err := tx.Placement(ctx, r.ID, r.Revision)
@@ -159,6 +169,7 @@ func (h *Handler) findDomain(ctx context.Context, domain string) (*domainBinding
 		}
 		if out != nil {
 			out.projectDomains = projectDomains[out.projectID]
+			out.allRoutes = sortZoneRoutes(zoneByDomain)
 		}
 		return nil
 	})

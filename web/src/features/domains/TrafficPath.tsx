@@ -22,8 +22,6 @@ import {
   TrafficBalancing,
   type TrafficCertificateRenewal,
   type TrafficDnsMove,
-  type TrafficDnsMoveBatch,
-  type TrafficDnsMoveBatchMember,
   type TrafficDnsMoveGap,
   TrafficDnsMoveGap_Side,
   type TrafficDnsMoveRenewal,
@@ -66,7 +64,17 @@ import {
   useReplicaProblem,
   useServerProblem,
 } from "./replicaProblem";
+import {
+  shouldShowBatchNameservers,
+  useBatchCancelBlockedNote,
+  useBatchMemberStatus,
+  useBatchMoveLook,
+  useFormatWaitSpan,
+  ZoneMoveBatchBody,
+} from "./ZoneMoveBatchBody";
 import "./TrafficPath.css";
+
+export { shouldShowBatchNameservers, useBatchCancelBlockedNote, useBatchMemberStatus, useBatchMoveLook };
 
 /** How often the path is read again while it's open: shares and health move. */
 const REFRESH_MS = 5_000;
@@ -476,7 +484,6 @@ export function TrafficPathSheet({
           domainClient.planDnsProviderMove({
             domain: activeDomain,
             action: DnsProviderMoveAction.RELEASE,
-            ...batchArgs,
           }),
         onClose: refresh,
       }),
@@ -794,176 +801,6 @@ function isDelegationUnreadable(code: DnsMoveDetailCode): boolean {
   );
 }
 
-function useFormatWaitSpan(): (readyAt: Date, now: number) => string {
-  const { t } = useLingui();
-  return (readyAt, now) => {
-    const ms = Math.max(0, readyAt.getTime() - now);
-    const totalMin = Math.max(1, Math.ceil(ms / 60_000));
-    const days = Math.floor(totalMin / (24 * 60));
-    const hours = Math.floor((totalMin % (24 * 60)) / 60);
-    const mins = totalMin % 60;
-    if (days > 0 && hours > 0) return t`${days} d ${hours} h`;
-    if (days > 0) return t`${days} d`;
-    if (hours > 0 && mins > 0) return t`${hours} h ${mins} min`;
-    if (hours > 0) return t`${hours} h`;
-    return t`${mins} min`;
-  };
-}
-
-export function shouldShowBatchNameservers(batch: TrafficDnsMoveBatch): boolean {
-  return (
-    batch.phase === DnsMovePhase.DUAL_PUBLISHED &&
-    !batch.dnssecActive &&
-    !batch.toUnreadable &&
-    (batch.detailCode === DnsMoveDetailCode.UNSPECIFIED ||
-      batch.detailCode === DnsMoveDetailCode.DELEGATION_OTHER ||
-      batch.detailCode === DnsMoveDetailCode.DELEGATION_MIXED ||
-      batch.detailCode === DnsMoveDetailCode.PARENT_DELEGATION_MISMATCH ||
-      batch.detailCode === DnsMoveDetailCode.DELEGATION_NO_NS ||
-      batch.detailCode === DnsMoveDetailCode.DELEGATION_NXDOMAIN) &&
-    batch.expectedNameservers.length > 0
-  );
-}
-
-export function useBatchMoveLook(): (
-  batch: TrafficDnsMoveBatch,
-  toLabel: string,
-  now: number,
-) => { status: Status; label: string } {
-  const { t, i18n } = useLingui();
-  const formatWait = useFormatWaitSpan();
-  return (batch, toLabel, now) => {
-    if (
-      (batch.detailCode === DnsMoveDetailCode.DNSSEC_QUIET_WAIT ||
-        batch.detailCode === DnsMoveDetailCode.DNSSEC_SWITCH_WAIT) &&
-      batch.dnssecReadyAt
-    ) {
-      const until = timestampDate(batch.dnssecReadyAt);
-      const span = formatWait(until, now);
-      const at = formatDateTime(until, i18n.locale);
-      const label =
-        batch.detailCode === DnsMoveDetailCode.DNSSEC_SWITCH_WAIT
-          ? t`Cached DS records expire in ${span} · ${at}`
-          : t`DNSSEC can be turned off in ${span} · ${at}`;
-      return { status: "deploying", label };
-    }
-    switch (batch.phase) {
-      case DnsMovePhase.VERIFIED:
-        if (!batch.canFinish && batch.finishReadyAt) {
-          const until = timestampDate(batch.finishReadyAt);
-          const span = formatWait(until, now);
-          const at = formatDateTime(until, i18n.locale);
-          return { status: "deploying", label: t`Ready to switch in ${span} · ${at}` };
-        }
-        return { status: "healthy", label: t`Ready to switch to ${toLabel}` };
-      case DnsMovePhase.FINISHING:
-        return { status: "deploying", label: t`Finishing move to ${toLabel}` };
-      case DnsMovePhase.CANCELLING:
-        return { status: "deploying", label: t`Cancelling move to ${toLabel}` };
-      case DnsMovePhase.RELEASING:
-        return { status: "deploying", label: t`Releasing DNS management` };
-      case DnsMovePhase.DELEGATED:
-        return { status: "deploying", label: t`Moving to ${toLabel} · waiting for answers` };
-      case DnsMovePhase.DUAL_PUBLISHED:
-        if (batch.detailCode === DnsMoveDetailCode.DNSSEC_UNCHECKED) {
-          return { status: "degraded", label: t`Moving to ${toLabel} · can't check DNSSEC` };
-        }
-        if (batch.dnssecActive) {
-          return { status: "degraded", label: t`Moving to ${toLabel} · DNSSEC still active` };
-        }
-        if (isDelegationUnreadable(batch.detailCode)) {
-          return { status: "degraded", label: t`Moving to ${toLabel} · can't read delegation` };
-        }
-        if (batch.detailCode === DnsMoveDetailCode.DELEGATION_RETURNING) {
-          return { status: "degraded", label: t`Moving to ${toLabel} · delegation returning` };
-        }
-        if (batch.detailCode === DnsMoveDetailCode.DELEGATION_SPLIT) {
-          return { status: "degraded", label: t`Moving to ${toLabel} · delegation updating` };
-        }
-        if (
-          batch.detailCode === DnsMoveDetailCode.DELEGATION_MIXED ||
-          batch.detailCode === DnsMoveDetailCode.PARENT_DELEGATION_MISMATCH
-        ) {
-          return { status: "degraded", label: t`Moving to ${toLabel} · delegation mismatch` };
-        }
-        return { status: "deploying", label: t`Moving to ${toLabel} · waiting for delegation` };
-      default:
-        if (batch.toUnreadable) {
-          return { status: "degraded", label: t`Moving to ${toLabel} · destination unreadable` };
-        }
-        return { status: "deploying", label: t`Moving to ${toLabel} · syncing records` };
-    }
-  };
-}
-
-export function useBatchMemberStatus(): (member: TrafficDnsMoveBatchMember) => { status: Status; label: string } {
-  const { t } = useLingui();
-  return (member) => {
-    switch (member.phase) {
-      case DnsMovePhase.VERIFIED:
-        return member.canFinish
-          ? { status: "healthy", label: t`Verified` }
-          : { status: "deploying", label: t`Waiting on cache` };
-      case DnsMovePhase.DELEGATED:
-        return member.hasGap
-          ? { status: "down", label: t`Missing answers` }
-          : { status: "deploying", label: t`Checking answers` };
-      case DnsMovePhase.DUAL_PUBLISHED:
-        return member.hasGap
-          ? { status: "down", label: t`Missing answers` }
-          : { status: "deploying", label: t`Records live` };
-      case DnsMovePhase.FINISHING:
-        return { status: "deploying", label: t`Finishing` };
-      case DnsMovePhase.CANCELLING:
-        return { status: "deploying", label: t`Cancelling` };
-      case DnsMovePhase.RELEASING:
-        return { status: "deploying", label: t`Releasing` };
-      default:
-        return { status: "deploying", label: t`Syncing records` };
-    }
-  };
-}
-
-export function useBatchCancelBlockedNote(): (
-  batch: TrafficDnsMoveBatch,
-  fromLabel: string,
-  toLabel: string,
-  now: number,
-) => string {
-  const { t, i18n } = useLingui();
-  const formatWait = useFormatWaitSpan();
-  return (batch, fromLabel, toLabel, now) => {
-    if (batch.canCancel) return "";
-    const zone = batch.zone;
-    if (batch.cancelBlockedCode === DnsMoveDetailCode.CANCEL_QUIET_WAIT && batch.cancelReadyAt) {
-      const until = timestampDate(batch.cancelReadyAt);
-      const span = formatWait(until, now);
-      const at = formatDateTime(until, i18n.locale);
-      return t`Cancel is available in ${span} (${at}), once cached ${toLabel} delegations expire.`;
-    }
-    if (
-      batch.cancelBlockedCode === DnsMoveDetailCode.DELEGATION_AT_DESTINATION &&
-      (batch.phase === DnsMovePhase.PLANNED ||
-        batch.phase === DnsMovePhase.DUAL_PUBLISHED ||
-        batch.phase === DnsMovePhase.CANCELLING)
-    ) {
-      return batch.phase === DnsMovePhase.CANCELLING
-        ? t`Public DNS for ${zone} points to ${toLabel}. Restore ${fromLabel}'s nameservers at your registrar to finish cancelling.`
-        : t`Cancel is unavailable because public DNS for ${zone} already points at ${toLabel}.`;
-    }
-    if (
-      (batch.phase === DnsMovePhase.PLANNED ||
-        batch.phase === DnsMovePhase.DUAL_PUBLISHED ||
-        batch.phase === DnsMovePhase.CANCELLING) &&
-      batch.cancelBlockedCode !== DnsMoveDetailCode.UNSPECIFIED &&
-      batch.cancelBlockedCode !== batch.detailCode
-    ) {
-      return t`Cancel is unavailable until public DNS for ${zone} confirms ${fromLabel} is serving.`;
-    }
-    return "";
-  };
-}
-
 function useDnsMoveLook(): (move: TrafficDnsMove, toLabel: string, now: number) => { status: Status; label: string } {
   const { t, i18n } = useLingui();
   const formatWait = useFormatWaitSpan();
@@ -1005,6 +842,9 @@ function useDnsMoveLook(): (move: TrafficDnsMove, toLabel: string, now: number) 
         }
         if (move.dnssecActive) {
           return { status: "degraded", label: t`Moving to ${toLabel} · DNSSEC still active` };
+        }
+        if (move.siblingZoneDomains.length + move.hiddenSiblingZoneDomains > 0) {
+          return { status: "degraded", label: t`Moving to ${toLabel} · other domains in zone` };
         }
         if (isDelegationUnreadable(move.detailCode)) {
           return { status: "degraded", label: t`Moving to ${toLabel} · can't read delegation` };
@@ -1142,8 +982,6 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
   const { t, i18n } = useLingui();
   const dnsMoveLook = useDnsMoveLook();
   const batchMoveLook = useBatchMoveLook();
-  const batchMemberStatus = useBatchMemberStatus();
-  const batchCancelBlockedNote = useBatchCancelBlockedNote();
   const dnsMoveDetail = useDnsMoveDetail();
   const gapWords = useGapWords();
   const cancelBlockedNote = useCancelBlockedNote();
@@ -1218,28 +1056,7 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
       const batchLook = batchMoveLook(batch, toLabel, now);
       const zone = batch.zone;
       const totalMembers = batch.members.length + batch.hiddenMembers;
-      const unjoinedTotal = batch.unjoinedDomains.length + batch.hiddenUnjoined;
-      const showNameservers = shouldShowBatchNameservers(batch);
-      const finishAt =
-        batch.phase === DnsMovePhase.FINISHING && batch.finishReadyAt
-          ? formatDateTime(timestampDate(batch.finishReadyAt), i18n.locale)
-          : undefined;
-      const batchDetailText = dnsMoveDetail(
-        batch.blockingDomain || zone,
-        {
-          detailCode: batch.detailCode,
-          detailNameserver: batch.detailNameserver,
-          detailRecordType: batch.detailRecordType,
-          detailAddress: batch.detailAddress,
-        },
-        fromLabel,
-        toLabel,
-        zone,
-        zone,
-      );
-      const batchCancelReason = batchCancelBlockedNote(batch, fromLabel, toLabel, now);
       const countText = plural(totalMembers, { one: "# domain", other: "# domains" });
-      const hiddenCount = batch.hiddenMembers;
       return (
         <div className="traffic-dns-move">
           <p className="traffic-step-sub">
@@ -1251,142 +1068,33 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
             <StatusBadge status={batchLook.status} label={batchLook.label} />
           </div>
           {otherGap ? <StatusBadge status="down" label={otherGap} /> : null}
-          <ul className="traffic-list traffic-batch-members" aria-label={t`Domains in ${zone} move`}>
-            {batch.members.map((member) => {
-              const mStatus = batchMemberStatus(member);
-              const isCurrent = member.domain === path.domain;
-              return (
-                <li key={member.domain} className="traffic-batch-member">
-                  {isCurrent || !dnsMoveActions?.onSelectDomain ? (
-                    <span
-                      className={isCurrent ? "traffic-mono traffic-batch-member-current" : "traffic-mono"}
-                      aria-current={isCurrent ? "true" : undefined}
-                    >
-                      {member.domain}
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="traffic-mono traffic-batch-member-link"
-                      onClick={() => dnsMoveActions.onSelectDomain?.(member.domain)}
-                    >
-                      {member.domain}
-                    </button>
-                  )}
-                  <StatusBadge status={mStatus.status} label={mStatus.label} />
-                </li>
-              );
-            })}
-            {hiddenCount > 0 ? (
-              <li className="traffic-meta">
-                {plural(hiddenCount, {
-                  one: "+# domain in another project",
-                  other: "+# domains in other projects",
-                })}
-              </li>
-            ) : null}
-          </ul>
-          {showNameservers ? (
-            <div className="traffic-dns-ns">
-              <p className="traffic-meta">
-                <Trans>Set these nameservers for {zone} at your registrar</Trans>
-              </p>
-              <ul className="traffic-list traffic-ns-list" aria-label={t`Destination nameservers`}>
-                {batch.expectedNameservers.map((ns) => (
-                  <li key={ns} className="traffic-mono">
-                    {ns}
-                  </li>
-                ))}
-              </ul>
-              <div className="traffic-actions">
-                <CopyButton
-                  text={batch.expectedNameservers.join("\n")}
-                  label={t`Copy nameservers`}
-                  copiedLabel={t`Nameservers copied`}
-                  size="sm"
+          <ZoneMoveBatchBody
+            batch={batch}
+            mode="traffic"
+            currentDomain={path.domain}
+            isInstallAdmin={dnsMoveActions?.mayForceCheck === true}
+            checking={dnsMoveActions?.checkingMove === true}
+            extraOpenConnections={
+              move.certificateRenewal?.reason === TrafficDnsMoveRenewal_Reason.DESTINATION_UNAVAILABLE
+            }
+            extraBeforeActions={
+              move.certificateRenewal ? (
+                <MoveCertificateRenewalLine
+                  renewal={move.certificateRenewal}
+                  toLabel={toLabel}
+                  sameKind={sameKind}
+                  admin={dnsMoveActions?.mayForceCheck === true}
                 />
-              </div>
-            </div>
-          ) : null}
-          {finishAt ? (
-            <p className="traffic-meta">
-              <Trans>Finish is available after {finishAt}.</Trans>
-            </p>
-          ) : null}
-          {batchDetailText ? <p className="traffic-meta">{batchDetailText}</p> : null}
-          {batchCancelReason ? <p className="traffic-meta">{batchCancelReason}</p> : null}
-          {unjoinedTotal > 0 ? (
-            <p className="traffic-meta">
-              {plural(unjoinedTotal, {
-                one: `# more domain in ${zone} is still on ${fromLabel}.`,
-                other: `# more domains in ${zone} are still on ${fromLabel}.`,
-              })}
-            </p>
-          ) : null}
-          {!batch.canAct ? (
-            <p className="traffic-meta">
-              <Trans>Ask an install admin or someone with access to every project in {zone} to act on this move.</Trans>
-            </p>
-          ) : null}
-          {move.certificateRenewal ? (
-            <MoveCertificateRenewalLine
-              renewal={move.certificateRenewal}
-              toLabel={toLabel}
-              sameKind={sameKind}
-              admin={dnsMoveActions?.mayForceCheck === true}
-            />
-          ) : null}
-          <div className="traffic-actions">
-            {(batch.toUnreadable ||
-              batch.fromUnreadable ||
-              move.certificateRenewal?.reason === TrafficDnsMoveRenewal_Reason.DESTINATION_UNAVAILABLE) &&
-            dnsMoveActions?.mayForceCheck ? (
-              <RouterButtonLink to="/settings/integrations" hash="integrations-dns" variant="secondary" size="sm">
-                <Trans>Open DNS connections</Trans>
-              </RouterButtonLink>
-            ) : null}
-            {unjoinedTotal > 0 && batch.canAct && dnsMoveActions?.onJoinBatch ? (
-              <Button variant="secondary" size="sm" onClick={() => dnsMoveActions.onJoinBatch?.(batch.id)}>
-                {plural(unjoinedTotal, { one: "Add # domain to move", other: "Add # domains to move" })}
-              </Button>
-            ) : null}
-            {dnsMoveActions?.onCheckMove && dnsMoveActions.mayForceCheck ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                loading={dnsMoveActions.checkingMove}
-                onClick={dnsMoveActions.onCheckMove}
-              >
-                <Trans>Check again</Trans>
-              </Button>
-            ) : null}
-            {batch.canDisableDnssec && dnsMoveActions?.mayForceCheck && dnsMoveActions.onDisableDnssec ? (
-              <Button variant="secondary" size="sm" onClick={dnsMoveActions.onDisableDnssec}>
-                <Trans>Turn off DNSSEC</Trans>
-              </Button>
-            ) : null}
-            {batch.canFinish &&
-            batch.canAct &&
-            (!batch.fromUnreadable || dnsMoveActions?.mayForceCheck) &&
-            dnsMoveActions?.onFinish ? (
-              <Button variant="primary" size="sm" onClick={() => dnsMoveActions.onFinish(batch.fromUnreadable)}>
-                {batch.fromUnreadable ? <Trans>Finish and release old records</Trans> : <Trans>Finish move</Trans>}
-              </Button>
-            ) : null}
-            {batch.canCancel &&
-            batch.canAct &&
-            (!batch.toUnreadable || dnsMoveActions?.mayForceCheck) &&
-            dnsMoveActions?.onCancel ? (
-              <Button variant="ghost" size="sm" onClick={() => dnsMoveActions.onCancel(batch.toUnreadable)}>
-                {batch.toUnreadable ? <Trans>Cancel and release new records</Trans> : <Trans>Cancel move</Trans>}
-              </Button>
-            ) : null}
-            {dnsMoveActions?.mayForceCheck && dnsMoveActions.onReleaseDns ? (
-              <Button variant="ghost" size="sm" onClick={dnsMoveActions.onReleaseDns}>
-                <Trans>Release DNS management</Trans>
-              </Button>
-            ) : null}
-          </div>
+              ) : null
+            }
+            onSelectDomain={dnsMoveActions?.onSelectDomain}
+            onJoinBatch={dnsMoveActions?.onJoinBatch ? () => dnsMoveActions.onJoinBatch?.(batch.id) : undefined}
+            onCheckAgain={dnsMoveActions?.onCheckMove}
+            onDisableDnssec={dnsMoveActions?.onDisableDnssec}
+            onFinish={dnsMoveActions?.onFinish}
+            onCancel={dnsMoveActions?.onCancel}
+            onReleaseMember={dnsMoveActions?.onReleaseDns}
+          />
           <div className="traffic-dns-groups">
             <ProviderRecordList
               entry={entry}
@@ -1417,15 +1125,27 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
       move.phase === DnsMovePhase.FINISHING && move.finishReadyAt
         ? formatDateTime(timestampDate(move.finishReadyAt), i18n.locale)
         : undefined;
-    const detailText = dnsMoveDetail(path.domain, move, fromLabel, toLabel, fromZone, toZone);
+    const standaloneZone = fromZone || toZone || path.domain;
+    const siblingTotal = move.siblingZoneDomains.length + move.hiddenSiblingZoneDomains;
+    const siblingVisibleList = move.siblingZoneDomains.join(", ");
+    const isSiblingDetailCode =
+      move.detailCode === DnsMoveDetailCode.BATCH_UNJOINED_DOMAINS ||
+      move.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_TUNNEL ||
+      move.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_CLOUD_ENTRY;
+    const detailText =
+      isSiblingDetailCode && siblingTotal > 0
+        ? ""
+        : dnsMoveDetail(path.domain, move, fromLabel, toLabel, fromZone, toZone);
     const cancelReason = cancelBlockedNote(move, fromLabel, toLabel, toZone || fromZone || path.domain, now);
-    // D7, D8, D9, A5, N8: Prompt the registrar switch only once every destination
-    // record is live (DUAL_PUBLISHED), DNSSEC is off, destination is readable,
+    // D7, D8, D9, A5, N8, Z5: Prompt the registrar switch only once every
+    // destination record is live (DUAL_PUBLISHED), DNSSEC is off, destination
+    // is readable, no sibling Dockwell domains share the zone on from_provider,
     // and setting these nameservers at the registrar is the fix.
     const showNameservers =
       move.phase === DnsMovePhase.DUAL_PUBLISHED &&
       !move.dnssecActive &&
       !move.toUnreadable &&
+      siblingTotal === 0 &&
       (move.detailCode === DnsMoveDetailCode.UNSPECIFIED ||
         move.detailCode === DnsMoveDetailCode.DELEGATION_OTHER ||
         move.detailCode === DnsMoveDetailCode.DELEGATION_MIXED ||
@@ -1439,6 +1159,36 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
           <StatusBadge status={look.status} label={look.label} />
         </div>
         {otherGap ? <StatusBadge status="down" label={otherGap} /> : null}
+        {siblingTotal > 0 ? (
+          <div className="zone-batch-hold">
+            <p className="zone-batch-hold-text">
+              {move.hiddenSiblingZoneDomains === 0 && move.siblingZoneDomains.length <= 4
+                ? t`Switching ${standaloneZone}'s nameservers now would take ${siblingVisibleList} offline because they are still on ${fromLabel}.`
+                : plural(siblingTotal, {
+                    one: `Switching ${standaloneZone}'s nameservers now would take # other domain still on ${fromLabel} offline.`,
+                    other: `Switching ${standaloneZone}'s nameservers now would take # other domains still on ${fromLabel} offline.`,
+                  })}
+            </p>
+            {move.siblingBlockedByTunnel ? (
+              <p className="zone-batch-meta">
+                <Trans>
+                  Move tunnel domains off the Cloudflare tunnel or remove their routes before moving the zone.
+                </Trans>
+              </p>
+            ) : move.siblingBlockedByCloudEntry ? (
+              <p className="zone-batch-meta">
+                <Trans>Remove the Hetzner cloud entry on the other domain before moving the zone.</Trans>
+              </p>
+            ) : !move.canStartZoneBatch ? (
+              <p className="zone-batch-meta">
+                <Trans>
+                  Ask an install admin or someone with access to every project in {standaloneZone} to move the whole
+                  zone.
+                </Trans>
+              </p>
+            ) : null}
+          </div>
+        ) : null}
         {showNameservers ? (
           <div className="traffic-dns-ns">
             <p className="traffic-meta">
@@ -1477,6 +1227,17 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
           />
         ) : null}
         <div className="traffic-actions">
+          {siblingTotal > 0 && move.canStartZoneBatch && dnsMoveActions?.mayMoveDns ? (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => dnsMoveActions.onStart(move.toProvider, { zoneBatch: true })}
+            >
+              <Trans>
+                Move zone {standaloneZone} to {toLabel}
+              </Trans>
+            </Button>
+          ) : null}
           {(move.toUnreadable ||
             move.fromUnreadable ||
             move.certificateRenewal?.reason === TrafficDnsMoveRenewal_Reason.DESTINATION_UNAVAILABLE) &&
@@ -1676,17 +1437,6 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
                   <Trans>Move zone {zone}</Trans>
                 </Button>
               )}
-              {zonePreview.canAct ? (
-                singleTarget ? (
-                  <Button variant="ghost" size="sm" onClick={() => dnsMoveActions.onStart(singleTarget.name)}>
-                    <Trans>Move this domain only</Trans>
-                  </Button>
-                ) : (
-                  <Button variant="ghost" size="sm" onClick={() => dnsMoveActions.onPickTarget()}>
-                    <Trans>Move this domain only</Trans>
-                  </Button>
-                )
-              ) : null}
             </div>
             <p className="traffic-meta">
               {!zonePreview.canAct

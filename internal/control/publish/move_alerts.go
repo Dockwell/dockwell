@@ -24,6 +24,10 @@ const (
 	// WaitingNameservers: every destination record is live, and the registrar
 	// still delegates to the source.
 	WaitingNameservers = "nameservers"
+	// WaitingUnjoined: other Dockwell domains in the same zone are still on the
+	// source provider (or use a tunnel or cloud entry), so the registrar switch
+	// must wait until they join or are moved first (ADR 0138, section 8, part c).
+	WaitingUnjoined = "unjoined"
 	// WaitingDNSSEC: signing or a DS record must go before the switch.
 	WaitingDNSSEC = "dnssec"
 	// WaitingDelegation: public DNS points at neither provider, mixes them,

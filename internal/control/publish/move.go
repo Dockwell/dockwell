@@ -2287,7 +2287,9 @@ func (p *Publisher) upsertMoveStart(ctx context.Context, changeID string, rt rev
 			changed := cur.FromWay != int32(pub.GetWay()) || cur.ToWay != int32(mv.GetWay()) || !slices.Equal(cur.FromTakeovers, fromTakeovers) || !slices.Equal(cur.ToTakeovers, toTakeovers)
 			cur.FromWay, cur.ToWay = int32(pub.GetWay()), int32(mv.GetWay())
 			cur.FromTakeovers, cur.ToTakeovers = fromTakeovers, toTakeovers
-			if batchID != "" && cur.BatchID != batchID {
+			oldBatchID := ""
+			if cur.BatchID != batchID {
+				oldBatchID = cur.BatchID
 				cur.BatchID = batchID
 				changed = true
 			}
@@ -2312,6 +2314,11 @@ func (p *Publisher) upsertMoveStart(ctx context.Context, changeID string, rt rev
 			if changed {
 				cur.UpdatedAt = now
 				if err := tx.PutDNSProviderMove(ctx, cur); err != nil {
+					return err
+				}
+			}
+			if oldBatchID != "" && oldBatchID != cur.BatchID {
+				if err := reconcileBatchPhase(ctx, tx, oldBatchID, changeID, store.DNSMoveBatchCancelled, now); err != nil {
 					return err
 				}
 			}
@@ -2418,7 +2425,7 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 				if err := tx.PutDNSProviderMove(ctx, cur); err != nil {
 					return err
 				}
-				return reconcileBatchPhase(ctx, tx, cur.BatchID, changeID, terminalBatchPhase(cur.Phase), now)
+				return p.reconcileBatchAfterMember(ctx, tx, cur.BatchID, changeID, terminalBatchPhase(cur.Phase), now)
 			})
 			p.moveFlightMu.Lock()
 			delete(p.moveForceAt, domain)

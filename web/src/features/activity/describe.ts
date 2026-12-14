@@ -1493,6 +1493,12 @@ export function alertTitle(
       switch (a.variant) {
         case "dns_move_nameservers":
           return i18n._(msg`${subject} waits for its nameservers to point at ${where}`);
+        case "dns_move_unjoined":
+          return i18n._(msg`${subject}'s move to ${where} waits for other domains in the zone to join`);
+        case "dns_move_zone_blocked":
+          return i18n._(msg`${subject}'s move to ${where} is held by a domain in the zone that can't join`);
+        case "dns_move_standalone_siblings":
+          return i18n._(msg`${subject}'s move to ${where} waits because other domains share its zone`);
         case "dns_move_dnssec":
           return i18n._(msg`${subject} waits for DNSSEC to be turned off before it moves to ${where}`);
         case "dns_move_delegation":
@@ -1505,6 +1511,8 @@ export function alertTitle(
           return i18n._(msg`Public DNS still serves ${where}'s nameservers as ${subject} returns`);
         case "dns_move_destination":
           return i18n._(msg`${where} doesn't hold every record ${subject} needs to move`);
+        case "dns_move_batch_destination":
+          return i18n._(msg`${where} doesn't hold every record ${server} needs for ${subject}'s move`);
         case "dns_move_serving":
           return i18n._(msg`No server serves ${subject}, so its move to ${where} waits`);
         case "dns_move_batch_serving":
@@ -1573,6 +1581,18 @@ export function fleetAlertDetail(
     // ADR 0138, section 8: what a DNS move waits on, or a provider that doesn't answer during one.
     case "dns_move_nameservers":
       return i18n._(msg`Every record is ready at ${target}, and the registrar still points at the old provider.`);
+    case "dns_move_unjoined":
+      return i18n._(
+        msg`Other Dockwell domains in ${service} are still on the old provider, so switching nameservers now would take them offline.`,
+      );
+    case "dns_move_zone_blocked":
+      return i18n._(
+        msg`Another domain in ${service} uses a tunnel or cloud entry on the old provider, so switching nameservers now would take it offline.`,
+      );
+    case "dns_move_standalone_siblings":
+      return i18n._(
+        msg`Other Dockwell domains in the same zone are still on the old provider, so switching nameservers now would take them offline.`,
+      );
     case "dns_move_dnssec":
       return i18n._(msg`Switching nameservers while DNSSEC is on would make ${service} fail.`);
     case "dns_move_delegation":
@@ -1591,6 +1611,10 @@ export function fleetAlertDetail(
       );
     case "dns_move_destination":
       return i18n._(msg`The move goes on once ${target} holds a live record for each serving server.`);
+    case "dns_move_batch_destination":
+      return i18n._(
+        msg`The zone move goes on once ${target} holds a live record for each serving server of ${source}.`,
+      );
     case "dns_move_serving":
       return i18n._(msg`The move goes on once a healthy server serves ${service}.`);
     case "dns_move_batch_serving":
