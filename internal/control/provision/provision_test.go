@@ -22,12 +22,17 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	api "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/identity"
 	"github.com/dockwell/dockwell/internal/pki"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/cloud"
+	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
+	"github.com/dockwell/dockwell/internal/resource/route"
+	svcres "github.com/dockwell/dockwell/internal/resource/service"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/secrets"
 	"github.com/dockwell/dockwell/internal/secrets/secretstest"
@@ -347,7 +352,7 @@ func fixture(t *testing.T, backend store.Backend, failure string) (*Manager, *fa
 	f := &fakeCloud{failure: failure, ident: ident, csr: csr}
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
-	kinds := resource.NewRegistry(cloud.Project{}, cloud.Server{}, cloud.Entry{})
+	kinds := resource.NewRegistry(cloud.Project{}, cloud.Server{}, cloud.Entry{}, dnsprovider.Type{}, &route.Driver{}, &svcres.Driver{})
 	keeper := secretstest.Keeper(db, kinds)
 	engine := revision.New(db, kinds, noAgents{}, keeper, log)
 	engine.SetControlServer(control.Server.ID)
@@ -856,7 +861,7 @@ func TestRemovalProtectsAHetznerEntrysLastTarget(t *testing.T) {
 				}
 				plan, err := m.Engine.RemoveServer(ctx, removal, byAdmin)
 				if tc.refused {
-					if err == nil || !strings.Contains(err.Error(), "Add a server to pool edge or remove the Hetzner entry first") {
+					if err == nil || !strings.Contains(err.Error(), "Add a server to pool edge or remove the Hetzner Cloud entry first") {
 						t.Fatalf("unexpected result for last-target removal: %v", err)
 					}
 					if targets, exists, _ := fake.entryState(); !routes.dns || !exists || !slices.Equal(targets, []int64{7}) {
@@ -969,4 +974,360 @@ func TestHetznerBudgetRecoversBeforeAnotherClientsFullRefill(t *testing.T) {
 	if calls.Load() != 3 {
 		t.Fatalf("expected a retry after a rate-limited request, got %d calls", calls.Load())
 	}
+}
+
+func TestPlanEntryMoveGuards(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		m, fake := fixture(t, backend, "")
+		connectProject(t, m)
+		fake.mu.Lock()
+		fake.owner, fake.server = "owner", true
+		fake.mu.Unlock()
+		if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
+			return tx.CreateServer(t.Context(), store.Server{ID: "srv_example", Name: "example", CreatedAt: time.Now()})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		m.EntryRoutes = &fakeRoutes{
+			targets: []Target{{ServerID: "srv_example", Owner: "owner", ProviderID: 7, Healthy: true, Known: true}},
+		}
+		m.entryDrain = time.Millisecond
+		const domain = "guard-entry.example.com"
+
+		// Plan creation before any DNS move starts, then start a move before apply ->
+		// PlanCloud refuses apply (TOCTOU guard).
+		createPlan, err := m.PlanEntry(t.Context(), &api.PlanFleetEntryRequest{Domain: domain, Pool: "edge"}, byAdmin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
+			return tx.PutDNSProviderMove(t.Context(), store.DNSProviderMove{
+				Domain: domain, RouteID: "rte_1", Phase: store.DNSMoveDualPublished,
+				FromProvider: "cloudflare", ToProvider: "hetzner", StartedAt: time.Now(), UpdatedAt: time.Now(),
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Engine.Apply(t.Context(), createPlan.Change); err == nil || !strings.Contains(err.Error(), "DNS provider move") {
+			t.Fatalf("applying entry create during active DNS move = %v, want DNS move refusal", err)
+		}
+
+		// Clear move, create the entry cleanly, then verify remove refusal at both
+		// plan time and apply time (TOCTOU) once a move starts.
+		if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
+			return tx.DeleteDNSProviderMove(t.Context(), domain)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Engine.Apply(t.Context(), createPlan.Change); err != nil {
+			t.Fatalf("apply entry create after move cleared: %v", err)
+		}
+		removePlan, err := m.PlanEntry(t.Context(), &api.PlanFleetEntryRequest{Domain: domain, Remove: true}, byAdmin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
+			return tx.PutDNSProviderMove(t.Context(), store.DNSProviderMove{
+				Domain: domain, RouteID: "rte_1", Phase: store.DNSMoveDualPublished,
+				FromProvider: "cloudflare", ToProvider: "hetzner", StartedAt: time.Now(), UpdatedAt: time.Now(),
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.PlanEntry(t.Context(), &api.PlanFleetEntryRequest{Domain: domain, Remove: true}, byAdmin); err == nil || !strings.Contains(err.Error(), "DNS provider move") {
+			t.Fatalf("PlanEntry(remove) during active DNS move = %v, want DNS move refusal", err)
+		}
+		if err := m.Engine.Apply(t.Context(), removePlan.Change); err == nil || !strings.Contains(err.Error(), "DNS provider move") {
+			t.Fatalf("applying entry remove during active DNS move = %v, want DNS move refusal", err)
+		}
+	})
+}
+
+type stubProvisionAgent struct{}
+
+func (stubProvisionAgent) Agent(string) (resource.Agent, bool) { return stubProvisionAgent{}, true }
+func (stubProvisionAgent) Plan(_ context.Context, desired []resource.Desired) ([]resource.Step, error) {
+	steps := make([]resource.Step, len(desired))
+	for i := range desired {
+		steps[i] = resource.Step{Ref: desired[i].Ref, Decision: resource.Decision{Action: resource.ActionCreate}}
+	}
+	return steps, nil
+}
+func (stubProvisionAgent) Apply(context.Context, resource.Step, proto.Message) error { return nil }
+func (stubProvisionAgent) Observe(_ context.Context, refs []resource.Ref) ([]proto.Message, error) {
+	return make([]proto.Message, len(refs)), nil
+}
+
+// E4, E5, E6, E7:
+//   - E4: TrafficEntry reports creating entries as non-nil with empty Addresses so
+//     TrafficPath marks PendingCloudEntry and hides Move actions.
+//   - E5: Removing a compromised server on a released (manual-DNS) route opens an
+//     alert stating DNS is managed outside Dockwell, naming the entry address and
+//     listing remaining ingress server addresses (never claiming Dockwell withdrew DNS).
+//   - E6/E7: PlanEntry(remove: true) on a released manual-DNS route lists the
+//     ingress servers' public addresses in its review note, plans "Delete the entry
+//     at Hetzner", and applies cleanly through PlanCloud.
+func TestManualDNSRemovalNoteAndCompromisedAlert(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		m, fake := fixture(t, backend, "")
+		connectProject(t, m)
+		fake.mu.Lock()
+		fake.owner, fake.server = "owner", true
+		fake.mu.Unlock()
+		if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
+			for _, srv := range []store.Server{
+				{ID: "srv_1", Name: "edge-1", CreatedAt: time.Now()},
+				{ID: "srv_2", Name: "edge-2", CreatedAt: time.Now()},
+			} {
+				if err := tx.CreateServer(t.Context(), srv); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		m.Fleet = func() []*api.Server {
+			return []*api.Server{
+				{Id: "srv_1", Name: "edge-1", Network: &api.ServerNetwork{Ipv4: &api.PublicAddress{Address: "203.0.113.10"}}},
+				{Id: "srv_2", Name: "edge-2", Network: &api.ServerNetwork{Ipv4: &api.PublicAddress{Address: "198.51.100.20"}}},
+			}
+		}
+		const domain = "manual-lb.example.com"
+
+		var orgID, envID, projectID string
+		if err := m.DB.View(t.Context(), func(tx *store.Tx) error {
+			org, oerr := tx.Organization(t.Context())
+			if oerr != nil {
+				return oerr
+			}
+			orgID = org.ID
+			envs, eerr := tx.ListKind(t.Context(), "environment")
+			if eerr != nil {
+				return eerr
+			}
+			if len(envs) == 0 {
+				return errors.New("no default environment created by revision.Setup")
+			}
+			envID, projectID = envs[0].ID, envs[0].Scope
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Commit a DNS provider for certificate proof + a manual-DNS fleet route
+		// through internal/revision.
+		routeEngine := revision.New(m.DB, resource.NewRegistry(dnsprovider.Type{}, &route.Driver{}, &svcres.Driver{}), stubProvisionAgent{}, m.Secrets, slog.New(slog.DiscardHandler))
+		rtPlan, err := routeEngine.Propose(t.Context(), revision.Proposal{
+			Summary: "Create manual-DNS fleet route",
+			Actor:   byAdmin.Actor,
+			Via:     byAdmin.Via,
+			Edits: []revision.Edit{
+				{
+					Ref:        resource.Ref{Kind: dnsprovider.Kind, Scope: orgID, Name: "cloudflare"},
+					MustCreate: true,
+					Spec:       &spec.DnsProvider{Provider: "cloudflare", ApiToken: fakeToken, Zones: []string{"example.com"}, Projects: []string{projectID}},
+				},
+				{
+					Ref:        resource.Ref{Kind: svcres.Kind, Scope: envID, Name: "web"},
+					MustCreate: true,
+					Servers:    []string{"srv_1", "srv_2"},
+					Spec:       &spec.Service{Runs: &spec.Service_App{App: &spec.Container{Image: "nginx:1.27"}}},
+				},
+				{
+					Ref:        resource.Ref{Kind: route.Kind, Scope: envID, Name: "manual-lb"},
+					MustCreate: true,
+					Servers:    []string{"srv_1", "srv_2"},
+					Spec: &spec.Route{
+						Domain: domain, Service: "web", Port: 8080,
+						Fleet: &spec.RouteFleet{},
+					},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("propose manual-DNS route: %v", err)
+		}
+		if err := routeEngine.Apply(t.Context(), rtPlan.Change); err != nil {
+			t.Fatalf("apply manual-DNS route: %v", err)
+		}
+
+		routing := &fakeRoutes{
+			targets: []Target{{ServerID: "srv_1", Owner: "owner", ProviderID: 7, Healthy: true, Known: true}},
+		}
+		m.EntryRoutes = routing
+		m.entryDrain = time.Millisecond
+
+		// Create the Hetzner Cloud entry.
+		createPlan, err := m.PlanEntry(t.Context(), &api.PlanFleetEntryRequest{Domain: domain, Pool: "edge"}, byAdmin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Engine.Apply(t.Context(), createPlan.Change); err != nil {
+			t.Fatal(err)
+		}
+		a, err := m.asset(t.Context(), createPlan.Resources[0].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// E4: TrafficEntry while creating returns non-nil with empty Addresses.
+		creating := a
+		creating.State = stateCreating
+		if err := m.record(t.Context(), creating); err != nil {
+			t.Fatal(err)
+		}
+		if te, err := m.TrafficEntry(t.Context(), domain); err != nil || te == nil || len(te.GetAddresses()) != 0 || te.GetRemovalPending() {
+			t.Fatalf("E4 TrafficEntry(creating) = (%+v, %v), want non-nil empty addresses + RemovalPending=false", te, err)
+		}
+		if err := m.record(t.Context(), a); err != nil {
+			t.Fatal(err)
+		}
+
+		// E5 + V2 + V3: Compromised server removal on a manual-DNS route
+		// (EntryRoutes.Fallback returns false, nil because Dockwell does not
+		// manage DNS).
+		// 1. Detach path (entryRemoved=false): the entry stays at Hetzner in
+		//    cleanup and keeps billing; title must NOT say "has no ingress
+		//    server", variant is cloud_entry_manual_detached, detail names
+		//    cleanup/billing, the entry address (198.51.100.8), the remaining
+		//    ingress server (198.51.100.20), and how public DNS is checked.
+		routing.direct = false
+		s := &spec.FleetEntry{Provider: Hetzner, Pool: "edge"}
+		if err := m.fallback(t.Context(), &a, s, revision.CloudEdit{RemovedServer: "srv_1", Compromised: true}, false); err != nil {
+			t.Fatalf("E5/V2 manual-DNS compromised detach fallback: %v", err)
+		}
+		var alert store.Alert
+		if err := m.DB.View(t.Context(), func(tx *store.Tx) error {
+			var aerr error
+			alert, aerr = tx.OpenAlertFor(t.Context(), store.CloudEntryUnavailableAlert, domain)
+			return aerr
+		}); err != nil {
+			t.Fatalf("E5/V2 expected open detach unavailable alert: %v", err)
+		}
+		if strings.Contains(alert.Title, "has no ingress server") ||
+			!strings.Contains(alert.Title, "Hetzner Cloud entry with no servers") {
+			t.Fatalf("V2 detach alert title = %q", alert.Title)
+		}
+		if strings.Contains(alert.Detail, "Dockwell withdrew") ||
+			strings.Contains(alert.Detail, "and removed the Hetzner Cloud entry") ||
+			!strings.Contains(alert.Detail, "keeps billing") ||
+			!strings.Contains(alert.Detail, "review entry removal") ||
+			!strings.Contains(alert.Detail, "managed outside Dockwell, so its records may still point at") ||
+			!strings.Contains(alert.Detail, a.IPv4) ||
+			!strings.Contains(alert.Detail, "198.51.100.20") ||
+			!strings.Contains(alert.Detail, "1.1.1.1, 8.8.8.8, 9.9.9.9") {
+			t.Fatalf("V2/V3 detach alert detail = %q", alert.Detail)
+		}
+		if !strings.Contains(alert.Facts, `"variant":"cloud_entry_manual_detached"`) ||
+			!strings.Contains(alert.Facts, a.IPv4) ||
+			!strings.Contains(alert.Facts, "203.0.113.10") {
+			t.Fatalf("V2/V3 detach alert facts = %q", alert.Facts)
+		}
+
+		// V3: resolveUnavailable reads public DNS for the released route.
+		// - Lookup error: stays open (fail-closed).
+		// - Still returning entry IP (198.51.100.8): stays open.
+		// - Still returning removed server IP (203.0.113.10): stays open.
+		// - Returning only remaining ingress server (198.51.100.20): closes!
+		assertAlertOpen := func(wantOpen bool, phase string) {
+			t.Helper()
+			var open bool
+			if err := m.DB.View(t.Context(), func(tx *store.Tx) error {
+				_, aerr := tx.OpenAlertFor(t.Context(), store.CloudEntryUnavailableAlert, domain)
+				if aerr == nil {
+					open = true
+					return nil
+				}
+				if errors.Is(aerr, store.ErrNotFound) {
+					return nil
+				}
+				return aerr
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if open != wantOpen {
+				t.Fatalf("V3 %s: alert open = %v, want %v", phase, open, wantOpen)
+			}
+		}
+		m.LookupPublic = func(context.Context, string) ([]string, error) {
+			return nil, errors.New("resolvers unreachable")
+		}
+		m.resolveUnavailable(t.Context())
+		assertAlertOpen(true, "lookup error")
+
+		m.LookupPublic = func(context.Context, string) ([]string, error) {
+			return []string{a.IPv4, "198.51.100.20"}, nil
+		}
+		m.resolveUnavailable(t.Context())
+		assertAlertOpen(true, "entry IP still in public DNS")
+
+		m.LookupPublic = func(context.Context, string) ([]string, error) {
+			return []string{"203.0.113.10", "198.51.100.20"}, nil
+		}
+		m.resolveUnavailable(t.Context())
+		assertAlertOpen(true, "removed server IP still in public DNS")
+
+		m.LookupPublic = func(context.Context, string) ([]string, error) {
+			return []string{"198.51.100.20"}, nil
+		}
+		m.resolveUnavailable(t.Context())
+		assertAlertOpen(false, "public DNS switched to remaining ingress server")
+
+		// 2. Removed-entry path (entryRemoved=true): says entry was removed,
+		//    includes comma before "so", title does not claim no ingress server,
+		//    variant is cloud_entry_manual_removed, and closes on public DNS.
+		if err := m.fallback(t.Context(), &a, s, revision.CloudEdit{RemovedServer: "srv_1", Compromised: true}, true); err != nil {
+			t.Fatalf("E5/V2 manual-DNS compromised remove fallback: %v", err)
+		}
+		if err := m.DB.View(t.Context(), func(tx *store.Tx) error {
+			var aerr error
+			alert, aerr = tx.OpenAlertFor(t.Context(), store.CloudEntryUnavailableAlert, domain)
+			return aerr
+		}); err != nil {
+			t.Fatalf("E5/V2 expected open removed-entry unavailable alert: %v", err)
+		}
+		if strings.Contains(alert.Title, "has no ingress server") ||
+			!strings.Contains(alert.Title, "removed Hetzner Cloud entry") {
+			t.Fatalf("V2 removed-entry alert title = %q", alert.Title)
+		}
+		if !strings.Contains(alert.Detail, "and removed the Hetzner Cloud entry, but DNS for "+domain+" is managed outside Dockwell, so its records may still point at "+a.IPv4) ||
+			!strings.Contains(alert.Detail, "198.51.100.20") ||
+			!strings.Contains(alert.Detail, "1.1.1.1, 8.8.8.8, 9.9.9.9") ||
+			!strings.Contains(alert.Facts, `"variant":"cloud_entry_manual_removed"`) {
+			t.Fatalf("V2/V3 removed-entry alert detail=%q facts=%q", alert.Detail, alert.Facts)
+		}
+		m.resolveUnavailable(t.Context())
+		assertAlertOpen(false, "removed-entry alert closes once public DNS points at 198.51.100.20")
+
+		// E6/E7: PlanEntry(remove: true) on the manual-DNS route lists both ingress
+		// addresses in the review note, plans "Delete the entry at Hetzner", and
+		// applies cleanly through PlanCloud.
+		removePlan, err := m.PlanEntry(t.Context(), &api.PlanFleetEntryRequest{Domain: domain, Remove: true}, byAdmin)
+		if err != nil {
+			t.Fatalf("E6 PlanEntry(remove) on manual DNS: %v", err)
+		}
+		if len(removePlan.Notes) == 0 ||
+			!strings.Contains(removePlan.Notes[0].Message, "198.51.100.20") ||
+			!strings.Contains(removePlan.Notes[0].Message, "203.0.113.10") {
+			t.Fatalf("E6 manual-DNS removal note = %+v, want both ingress addresses", removePlan.Notes)
+		}
+		stepTo := ""
+		for _, sp := range removePlan.Servers {
+			for _, st := range sp.Steps {
+				if st.Provider != nil && st.Provider.Action == resource.ProviderDeleteEntry {
+					stepTo = st.Provider.To
+				}
+			}
+		}
+		if stepTo != "Delete the entry at Hetzner" {
+			t.Fatalf("E6 manual-DNS removal step To = %q, want \"Delete the entry at Hetzner\"", stepTo)
+		}
+		if err := m.Engine.Apply(t.Context(), removePlan.Change); err != nil {
+			t.Fatalf("E7 apply manual-DNS entry removal: %v", err)
+		}
+		if _, exists, _ := fake.entryState(); exists {
+			t.Fatal("E7 Hetzner entry still exists after manual-DNS removal apply")
+		}
+	})
 }

@@ -664,6 +664,9 @@ func (p *Publisher) CheckMoveStart(ctx context.Context, project, domain, fromPro
 	if err := validateMoveDestination(domain, src, dst, toWay); err != nil {
 		return nil, err
 	}
+	if err := p.checkCloudEntryForMove(ctx, domain, src.provider, src.providerKind, dst.provider, dst.providerKind, toWay); err != nil {
+		return nil, err
+	}
 	dnssecActive := false
 	if p.Delegation != nil {
 		if delRes, derr := p.Delegation.Delegation(ctx, src.zone.Name); derr == nil && delRes.DSPresent {
@@ -742,24 +745,48 @@ func validateMoveDestination(domain string, src, dst *target, toWay resourcev1.R
 	return nil
 }
 
-func (p *Publisher) checkNoActiveCloudEntry(ctx context.Context, domain, fromProvider, fromKind, toProvider, toKind string) error {
-	var hasEntry bool
+// checkCloudEntryForMove allows moving a fleet domain behind a stable ready
+// Hetzner Cloud entry using direct DNS (OWN_HTTPS), while refusing moves while
+// an entry create/remove is in transition or when a proxy destination is asked
+// for (ADR 0138, section 8, part e).
+func (p *Publisher) checkCloudEntryForMove(ctx context.Context, domain, fromProvider, fromKind, toProvider, toKind string, toWay resourcev1.RouteWay) error {
+	var inTransition, needsCleanup, hasReady bool
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
 		entries, err := tx.CloudAssets(ctx, string(cloud.EntryKind))
 		if err != nil {
 			return err
 		}
 		for i := range entries {
-			if strings.EqualFold(entries[i].Name, domain) && entries[i].State != "retired" {
-				hasEntry = true
-				break
+			a := entries[i]
+			if !strings.EqualFold(a.Name, domain) || a.State == "retired" {
+				continue
+			}
+			switch {
+			case cloudEntryReady(ctx, tx, a):
+				hasReady = true
+			case a.State == "cleanup":
+				needsCleanup = true
+			default:
+				inTransition = true
 			}
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
-	if hasEntry {
+	if needsCleanup {
+		return &revision.LiveProviderMoveError{
+			Domain:       domain,
+			FromProvider: fromProvider,
+			FromKind:     fromKind,
+			ToProvider:   toProvider,
+			ToKind:       toKind,
+			IsFleet:      true,
+			SubReason:    "cloud_entry_cleanup",
+			Message:      domain + " has a Hetzner Cloud entry that needs cleanup, so Dockwell can't move its DNS provider yet. Review its removal in Traffic path first",
+		}
+	}
+	if inTransition {
 		return &revision.LiveProviderMoveError{
 			Domain:       domain,
 			FromProvider: fromProvider,
@@ -768,7 +795,19 @@ func (p *Publisher) checkNoActiveCloudEntry(ctx context.Context, domain, fromPro
 			ToKind:       toKind,
 			IsFleet:      true,
 			SubReason:    "cloud_entry",
-			Message:      domain + " uses a cloud entry, so Dockwell can't move its DNS provider while the cloud entry is active. Remove the cloud entry first, move the DNS provider, then add the cloud entry again",
+			Message:      domain + " has a Hetzner Cloud entry change in progress, so Dockwell can't move its DNS provider yet. Wait for the Hetzner Cloud entry change to finish first",
+		}
+	}
+	if hasReady && toWay == resourcev1.RouteWay_ROUTE_WAY_PROXY {
+		return &revision.LiveProviderMoveError{
+			Domain:       domain,
+			FromProvider: fromProvider,
+			FromKind:     fromKind,
+			ToProvider:   toProvider,
+			ToKind:       toKind,
+			IsFleet:      true,
+			SubReason:    "cloud_entry_proxy",
+			Message:      domain + " uses a Hetzner Cloud entry, so Cloudflare's proxy would break its direct TCP pass-through. Move it with DNS-only records instead",
 		}
 	}
 	return nil
@@ -1290,6 +1329,50 @@ func (p *Publisher) expectedServingAddresses(
 	servers []string,
 	fromRows, toRows []store.CloudflareRecord,
 ) ([]expectedAddr, error) {
+	var out []expectedAddr
+	var skipV4, skipV6 bool
+	if entry, ownsV4, ownsV6, err := p.cloudEntryOwnsDNS(ctx, domain); err != nil {
+		return nil, err
+	} else if ownsV4 || ownsV6 {
+		// If mid-move FallbackEntryDNS has already restored direct records and
+		// deleted the entry receipts across both providers, verify the restored
+		// direct addresses instead of the retiring entry address (E1/E7).
+		fellBack := func(typ string) bool {
+			hasEntry, hasPublishedDirect := false, false
+			for _, rows := range [][]store.CloudflareRecord{fromRows, toRows} {
+				for i := range rows {
+					w := &rows[i]
+					if w.Type != typ {
+						continue
+					}
+					if isCloudEntryRecord(*w) {
+						hasEntry = true
+					} else if w.State == store.CloudflarePublished {
+						hasPublishedDirect = true
+					}
+				}
+			}
+			return !hasEntry && hasPublishedDirect
+		}
+		// A Hetzner Cloud entry owns IPv4 (and IPv6 for a load balancer with
+		// IPv6), while a floating IPv4 keeps direct server IPv6 records
+		// (ADR 0138, section 8, part e).
+		if ownsV4 && !fellBack("A") {
+			if a, perr := netip.ParseAddr(strings.TrimSpace(entry.IPv4)); perr == nil {
+				out = append(out, expectedAddr{typ: "A", addr: a.Unmap()})
+				skipV4 = true
+			}
+		}
+		if ownsV6 && !fellBack("AAAA") {
+			if a, perr := netip.ParseAddr(strings.TrimSpace(entry.IPv6)); perr == nil {
+				out = append(out, expectedAddr{typ: "AAAA", addr: a.Unmap()})
+				skipV6 = true
+			}
+		}
+		if skipV4 && skipV6 {
+			return out, nil
+		}
+	}
 	hasPublished := func(srv, typ string, addr netip.Addr) bool {
 		match := func(rows []store.CloudflareRecord) bool {
 			return slices.ContainsFunc(rows, func(w store.CloudflareRecord) bool {
@@ -1304,7 +1387,6 @@ func (p *Publisher) expectedServingAddresses(
 		}
 		return match(fromRows) || match(toRows)
 	}
-	var out []expectedAddr
 	for _, srv := range servers {
 		facts, err := p.Server(ctx, srv)
 		if err != nil {
@@ -1317,7 +1399,7 @@ func (p *Publisher) expectedServingAddresses(
 			if a.Is6() {
 				typ, fam = "AAAA", 6
 			}
-			if seenFamily[typ] {
+			if (typ == "A" && skipV4) || (typ == "AAAA" && skipV6) || seenFamily[typ] {
 				continue
 			}
 			seenFamily[typ] = true

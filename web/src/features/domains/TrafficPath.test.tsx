@@ -162,7 +162,7 @@ describe("a fleet domain's traffic path", () => {
       servers: { listHetznerOptions: () => ({ connected: true }) },
     });
     const dns = await screen.findByRole("listitem", { name: "DNS" });
-    expect(within(dns).getByText("Hetzner entry needs cleanup")).toBeInTheDocument();
+    expect(within(dns).getByText("Hetzner Cloud entry needs cleanup")).toBeInTheDocument();
     expect(within(dns).getByText("A 192.0.2.1")).toBeInTheDocument();
     expect(within(dns).queryByText("Hetzner load balancer")).not.toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Review entry removal" })).toBeInTheDocument();
@@ -1566,8 +1566,9 @@ describe("a fleet domain's traffic path", () => {
         );
       });
 
-      // Clicking Cancel move calls PlanDnsProviderMove with CANCEL.
-      await user.click(within(dns).getByRole("button", { name: "Cancel move" }));
+      // Clicking Cancel move inside the More menu calls PlanDnsProviderMove with CANCEL.
+      await user.click(within(dns).getByRole("button", { name: "More actions for app.example.com move" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Cancel move" }));
       await waitFor(() => {
         expect(planMove).toHaveBeenCalledWith(
           expect.objectContaining({ domain: "app.example.com", action: DnsProviderMoveAction.CANCEL }),
@@ -1763,7 +1764,9 @@ describe("a fleet domain's traffic path", () => {
       );
       const dns = await screen.findByRole("listitem", { name: "DNS" });
       expect(within(dns).getByText("Ready to switch to Hetzner")).toBeVisible();
-      expect(within(dns).queryByRole("button", { name: "Cancel move" })).not.toBeInTheDocument();
+      await user.click(within(dns).getByRole("button", { name: "More actions for app.example.com move" }));
+      expect(screen.queryByRole("menuitem", { name: "Cancel move" })).not.toBeInTheDocument();
+      await user.keyboard("{Escape}");
       const releaseBtn = within(dns).getByRole("button", { name: "Finish and release old records" });
       await user.click(releaseBtn);
       await waitFor(() => {
@@ -1990,14 +1993,18 @@ describe("a fleet domain's traffic path", () => {
         </ChangeSheetProvider>,
         { domains: { getTrafficPath: () => ({ path }) } },
       );
+      const user = userEvent.setup();
       const dns = await screen.findByRole("listitem", { name: "DNS" });
       expect(within(dns).getByText(badge)).toBeVisible();
       expect(within(dns).getByText(heading)).toBeVisible();
-      for (const name of ["Cancel move", "Finish move"]) {
-        const button = within(dns).queryByRole("button", { name });
-        if (name === action) expect(button).toBeVisible();
-        else expect(button).not.toBeInTheDocument();
-      }
+      const finishBtn = within(dns).queryByRole("button", { name: "Finish move" });
+      if (action === "Finish move") expect(finishBtn).toBeVisible();
+      else expect(finishBtn).not.toBeInTheDocument();
+      await user.click(within(dns).getByRole("button", { name: "More actions for app.example.com move" }));
+      const cancelItem = screen.queryByRole("menuitem", { name: "Cancel move" });
+      if (action === "Cancel move") expect(cancelItem).toBeVisible();
+      else expect(cancelItem).not.toBeInTheDocument();
+      await user.keyboard("{Escape}");
       if (unreadable) {
         expect(within(dns).getByText(/got no answer from public DNS resolvers on port 53/)).toBeVisible();
         expect(within(dns).getByRole("button", { name: "Check again" })).toBeVisible();
@@ -2057,8 +2064,10 @@ describe("a fleet domain's traffic path", () => {
         },
       );
       const dns = await screen.findByRole("listitem", { name: "DNS" });
-      const release = within(dns).queryByRole("button", { name: "Release DNS management" });
-      if (role === Role.ADMIN && release) {
+      const more = within(dns).queryByRole("button", { name: "More actions for app.example.com move" });
+      if (role === Role.ADMIN && more) {
+        await user.click(more);
+        const release = await screen.findByRole("menuitem", { name: "Release DNS management" });
         await user.click(release);
         expect(await screen.findByRole("dialog", { name: "Review plan" })).toBeVisible();
         expect(planMove).toHaveBeenCalledWith(
@@ -2068,7 +2077,7 @@ describe("a fleet domain's traffic path", () => {
       } else if (role === Role.ADMIN) {
         throw new Error("the release action is missing");
       } else {
-        expect(release).not.toBeInTheDocument();
+        expect(more).not.toBeInTheDocument();
       }
     });
 
@@ -2150,7 +2159,8 @@ describe("a fleet domain's traffic path", () => {
       );
       const dns = await screen.findByRole("listitem", { name: "DNS" });
       expect(within(dns).getByText("Moving to Hetzner · destination unreadable")).toBeVisible();
-      await user.click(within(dns).getByRole("button", { name: "Cancel and release new records" }));
+      await user.click(within(dns).getByRole("button", { name: "More actions for app.example.com move" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Cancel and release new records" }));
       await waitFor(() => {
         expect(planCancelRel).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -3655,6 +3665,242 @@ describe("a fleet domain's traffic path", () => {
       ).toBeVisible();
       expect(screen.queryByRole("button", { name: "Finish move" })).not.toBeInTheDocument();
       rX5.unmount();
+    });
+
+    it("offers DNS moves on a ready Hetzner Cloud entry and renders entry records during the move (part e)", async () => {
+      const user = userEvent.setup();
+      const onStart = vi.fn();
+
+      // 1. Pre-start on a ready Hetzner Load Balancer queries move targets and offers Move to Hetzner DNS.
+      const readyLbPath = create(TrafficPathSchema, {
+        domain: "lb.example.com",
+        environmentId: "env_1",
+        cloudEntry: {
+          provider: "hetzner",
+          name: "dw-lb-1",
+          location: "fsn1",
+          pool: "web",
+          floatingIp: false,
+          addresses: ["198.51.100.50", "2001:db8::50"],
+        },
+        entry: {
+          provider: "cloudflare",
+          providerKind: "cloudflare",
+          zone: "example.com",
+          ttl: 60,
+          records: [
+            { type: "A", address: "198.51.100.50" },
+            { type: "AAAA", address: "2001:db8::50" },
+          ],
+        },
+        ingress: [{ serverId: "srv_1", serverName: "web-1", healthy: true }],
+      });
+      const rPre = renderWithApi(
+        <TrafficPathView
+          path={readyLbPath}
+          dnsMoveActions={{
+            moveTargets: [
+              create(DnsProviderInfoSchema, {
+                name: "hetzner",
+                provider: "hetzner",
+                zones: ["example.com"],
+              }),
+            ],
+            mayMoveDns: true,
+            mayForceCheck: true,
+            checkingMove: false,
+            onStart,
+            onPickTarget: vi.fn(),
+            onCheckMove: vi.fn(),
+            onCancel: vi.fn(),
+            onFinish: vi.fn(),
+          }}
+        />,
+        {},
+      );
+      expect(screen.getByText("Hetzner load balancer · fsn1 · web")).toBeVisible();
+      expect(screen.getByText("Cloudflare, zone example.com")).toBeVisible();
+      expect(screen.getByText("198.51.100.50")).toBeVisible();
+      expect(screen.getByText("2001:db8::50")).toBeVisible();
+      const moveBtn = screen.getByRole("button", { name: "Move to Hetzner DNS" });
+      await user.click(moveBtn);
+      expect(onStart).toHaveBeenCalledWith("hetzner");
+      rPre.unmount();
+
+      // 2. Active move on a Hetzner Floating IPv4 domain renders the move card (NOT shadowed by cloudEntry),
+      //    labels the entry A record as "Hetzner floating IP", and shows direct server AAAA records beside it.
+      const movingFipPath = create(TrafficPathSchema, {
+        domain: "fip.example.com",
+        environmentId: "env_1",
+        cloudEntry: {
+          provider: "hetzner",
+          name: "dw-fip-1",
+          location: "fsn1",
+          pool: "web",
+          floatingIp: true,
+          addresses: ["198.51.100.51"],
+        },
+        entry: {
+          provider: "cloudflare",
+          providerKind: "cloudflare",
+          zone: "example.com",
+          ttl: 60,
+          records: [
+            { type: "A", address: "198.51.100.51" },
+            { type: "AAAA", address: "2001:db8::10", serverId: "srv_1", serverName: "web-1" },
+          ],
+        },
+        ingress: [{ serverId: "srv_1", serverName: "web-1", healthy: true }],
+        dnsMove: {
+          phase: DnsMovePhase.DUAL_PUBLISHED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          expectedNameservers: ["helium.ns.hetzner.de", "hydrogen.ns.hetzner.com", "oxygen.ns.hetzner.com"],
+          canCancel: true,
+          destinationEntry: {
+            provider: "hetzner",
+            providerKind: "hetzner",
+            zone: "example.com",
+            ttl: 60,
+            records: [
+              { type: "A", address: "198.51.100.51" },
+              { type: "AAAA", address: "2001:db8::10", serverId: "srv_1", serverName: "web-1" },
+            ],
+          },
+        },
+      });
+      const rMove = renderWithApi(
+        <TrafficPathView
+          path={movingFipPath}
+          dnsMoveActions={{
+            moveTargets: [],
+            mayMoveDns: true,
+            mayForceCheck: true,
+            checkingMove: false,
+            onStart: vi.fn(),
+            onPickTarget: vi.fn(),
+            onCheckMove: vi.fn(),
+            onCancel: vi.fn(),
+            onFinish: vi.fn(),
+          }}
+        />,
+        {},
+      );
+      expect(screen.getByText("Hetzner floating IP · fsn1 · web")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Copy nameservers" })).toBeVisible();
+      expect(screen.getAllByText("Hetzner floating IP")).toHaveLength(2);
+      expect(screen.getAllByText("A 198.51.100.51")).toHaveLength(2);
+      expect(screen.getAllByText("AAAA 2001:db8::10")).toHaveLength(2);
+      expect(screen.getAllByText("web-1")).toHaveLength(3); // 2 DNS rows + 1 Ingress row
+      rMove.unmount();
+
+      // 3. pendingCloudEntry hides Move DNS provider actions in TrafficPathSheet.
+      const pendingListDns = vi.fn(() => ({
+        providers: [create(DnsProviderInfoSchema, { name: "hetzner", provider: "hetzner", zones: ["example.com"] })],
+      }));
+      const pendingPath = create(TrafficPathSchema, {
+        domain: "lb.example.com",
+        environmentId: "env_1",
+        pendingCloudEntry: { provider: "hetzner", removalPending: true, cleanupNeeded: false },
+        entry: {
+          provider: "cloudflare",
+          providerKind: "cloudflare",
+          zone: "example.com",
+          ttl: 60,
+          records: [{ type: "A", address: "203.0.113.10", serverId: "srv_1", serverName: "web-1" }],
+        },
+        ingress: [{ serverId: "srv_1", serverName: "web-1", healthy: true }],
+      });
+      const rPending = renderWithApi(<TrafficPathSheet domain="lb.example.com" onClose={() => {}} />, {
+        auth: { getAuthState: () => authState({ user: { ...mira, role: Role.ADMIN } }) },
+        domains: {
+          getTrafficPath: () => ({ path: pendingPath }),
+          listDnsProviders: pendingListDns,
+        },
+        servers: { listHetznerOptions: () => ({ connected: true }) },
+      });
+      await screen.findByText("Hetzner Cloud entry is being removed");
+      expect(pendingListDns).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: /Move to|Move DNS provider/ })).toBeNull();
+      rPending.unmount();
+
+      // 4. E4: Switching entry (both cloudEntry and pendingCloudEntry set, not removalPending)
+      //    hides Move buttons AND hides Remove Hetzner entry while showing setup state.
+      const switchingPath = create(TrafficPathSchema, {
+        domain: "lb.example.com",
+        environmentId: "env_1",
+        cloudEntry: {
+          provider: "hetzner",
+          name: "dw-lb-1",
+          location: "fsn1",
+          pool: "web",
+          floatingIp: false,
+          addresses: ["198.51.100.50"],
+        },
+        pendingCloudEntry: {
+          provider: "hetzner",
+          name: "dw-lb-1",
+          location: "fsn1",
+          pool: "web",
+          removalPending: false,
+          cleanupNeeded: false,
+        },
+        entry: {
+          provider: "cloudflare",
+          providerKind: "cloudflare",
+          zone: "example.com",
+          ttl: 60,
+          records: [{ type: "A", address: "198.51.100.50" }],
+        },
+        ingress: [{ serverId: "srv_1", serverName: "web-1", healthy: true }],
+      });
+      const rSwitching = renderWithApi(<TrafficPathSheet domain="lb.example.com" onClose={() => {}} />, {
+        auth: { getAuthState: () => authState({ user: { ...mira, role: Role.ADMIN } }) },
+        domains: {
+          getTrafficPath: () => ({ path: switchingPath }),
+          listDnsProviders: pendingListDns,
+        },
+        servers: { listHetznerOptions: () => ({ connected: true }) },
+      });
+      await screen.findByText("Hetzner Cloud entry is being set up");
+      expect(screen.getByText("Traffic is moving to the Hetzner Cloud entry.")).toBeVisible();
+      expect(screen.queryByRole("button", { name: /Move to|Move DNS provider/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Remove Hetzner entry|Review entry removal/ })).toBeNull();
+      rSwitching.unmount();
+
+      // 5. E4: Cleanup entry points to Review entry removal (never tells the user to wait) and hides Move.
+      const cleanupPath = create(TrafficPathSchema, {
+        domain: "lb.example.com",
+        environmentId: "env_1",
+        pendingCloudEntry: { provider: "hetzner", removalPending: true, cleanupNeeded: true },
+        entry: {
+          provider: "cloudflare",
+          providerKind: "cloudflare",
+          zone: "example.com",
+          ttl: 60,
+          records: [{ type: "A", address: "203.0.113.10", serverId: "srv_1", serverName: "web-1" }],
+        },
+        ingress: [{ serverId: "srv_1", serverName: "web-1", healthy: true }],
+      });
+      const rCleanup = renderWithApi(<TrafficPathSheet domain="lb.example.com" onClose={() => {}} />, {
+        auth: { getAuthState: () => authState({ user: { ...mira, role: Role.ADMIN } }) },
+        domains: {
+          getTrafficPath: () => ({ path: cleanupPath }),
+          listDnsProviders: pendingListDns,
+        },
+        servers: { listHetznerOptions: () => ({ connected: true }) },
+      });
+      await screen.findByText("Hetzner Cloud entry needs cleanup");
+      expect(
+        screen.getByText("Direct DNS carries traffic while the failed Hetzner Cloud entry waits for cleanup."),
+      ).toBeVisible();
+      expect(await screen.findByRole("button", { name: "Review entry removal" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: /Move to|Move DNS provider/ })).toBeNull();
+      rCleanup.unmount();
     });
   });
 });

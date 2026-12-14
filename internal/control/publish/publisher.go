@@ -954,6 +954,20 @@ func (p *Publisher) planRoute(ctx context.Context, changeID string, r revision.P
 				restores[scope] = append(restores[scope], *ps.Record)
 			}
 		}
+		// Taken-on records let go in the same scope (such as an imported entry
+		// record beside a replaced conflict on Cancel) are also expected peers
+		// of the restoration set so restoring their sibling succeeds.
+		for i := range steps {
+			ps := steps[i].Provider
+			if ps == nil || ps.Record == nil || ps.Action != resource.ProviderDeleteRecord ||
+				(ps.Mode != letGoRule && ps.Mode != moveCancelRelease && ps.Mode != moveFinishRelease) {
+				continue
+			}
+			scope := recordScope{ps.Provider, ps.ZoneID, strings.ToLower(ps.Name)}
+			if len(restores[scope]) > 0 && !slices.Contains(restores[scope], *ps.Record) {
+				restores[scope] = append(restores[scope], *ps.Record)
+			}
+		}
 		for i := range own {
 			ps := own[i].Provider
 			ps.RestorePeers = restores[recordScope{ps.Provider, ps.ZoneID, strings.ToLower(ps.Name)}]
@@ -1010,7 +1024,7 @@ func (p *Publisher) checkScopeRule(ctx context.Context, routes []revision.Publis
 			if err := resolveProject(); err != nil {
 				return err
 			}
-			if err := p.checkNoActiveCloudEntry(ctx, name, pub.GetProvider(), p.providerKindOf(ctx, pub.GetProvider()), mv.GetProvider(), p.providerKindOf(ctx, mv.GetProvider())); err != nil {
+			if err := p.checkCloudEntryForMove(ctx, name, pub.GetProvider(), p.providerKindOf(ctx, pub.GetProvider()), mv.GetProvider(), p.providerKindOf(ctx, mv.GetProvider()), mv.GetWay()); err != nil {
 				return err
 			}
 			srcTarget, err := p.resolveProviderTarget(ctx, project, name, pub.GetProvider(), serving)
@@ -1366,7 +1380,7 @@ func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub
 		// same matching take-on and structured conflict takeover flow as fleet
 		// moves while keeping the generic loop for Dockwell's own records and
 		// same-comment crash/release recovery (ADR 0138, B3, C1, C2).
-		adoptByWant, blocking, err = planMoveDestinationChecks(t, name, comment, want, there, ours, consented)
+		adoptByWant, blocking, err = planMoveDestinationChecks(t, name, func(c string) bool { return c == comment }, want, there, ours, consented)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -1599,7 +1613,8 @@ func (p *Publisher) planReleasedTakeBack(
 // with a structured MoveDestinationConflictError (ADR 0138, D4, B3).
 func planMoveDestinationChecks(
 	t *target,
-	name, comment string,
+	name string,
+	ownComment func(string) bool,
 	want, there []dnsproviders.Record,
 	ours func(id string) *store.CloudflareRecord,
 	consented func(id string) bool,
@@ -1608,7 +1623,7 @@ func planMoveDestinationChecks(
 	var blocking []dnsproviders.Record
 	usedWant := map[int]bool{}
 	for _, x := range there {
-		if !addressLike(x.Type) || ours(x.ID) != nil || x.Comment == comment {
+		if !addressLike(x.Type) || ours(x.ID) != nil || ownComment(x.Comment) {
 			continue
 		}
 		matchedIdx := -1
@@ -1619,7 +1634,7 @@ func planMoveDestinationChecks(
 			if x.Type == d.Type && sameCanonicalValue(d.Type, x.Content, d.Content) && x.Proxied == d.Proxied {
 				// Make sure we don't already own another record for this exact server/type.
 				alreadyOwned := slices.ContainsFunc(there, func(y dnsproviders.Record) bool {
-					return (ours(y.ID) != nil || y.Comment == comment) && y.Type == d.Type && sameCanonicalValue(d.Type, y.Content, d.Content) && y.Proxied == d.Proxied
+					return (ours(y.ID) != nil || ownComment(y.Comment)) && y.Type == d.Type && sameCanonicalValue(d.Type, y.Content, d.Content) && y.Proxied == d.Proxied
 				})
 				if !alreadyOwned {
 					matchedIdx = i
@@ -1674,7 +1689,49 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 	if len(servers) == 0 && r.Server != "" {
 		servers = []string{r.Server}
 	}
-	var want []dnsproviders.Record
+	entry, rawOwnsV4, rawOwnsV6, err := p.cloudEntryOwnsDNS(ctx, name)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Limit entry-aware DNS planning to DNS provider move transitions (E2).
+	// On DNS-neutral edits (such as port changes) or server removals, preserve
+	// existing receipts for every family where CloudEntryOwnsDNS is true (ready,
+	// switching, committed removal before its DNS step, or partial fallback) so
+	// no plan ever deletes an entry-owned record while the record keeper won't
+	// restore direct records (E1). On ServerRemoval, every direct receipt of a
+	// server that left is dropped so no live direct record stays unmanaged (V1).
+	entryMovePlan := !r.RemovesEntry && !r.ServerRemoval && (liveSource != nil || isEntryMoveTransition(r)) && !isEntryNeutralEdit(r)
+	scopeFellBack := func(typ string) bool {
+		hasEntryReceipt := false
+		hasPublishedDirect := false
+		for i := range written {
+			w := &written[i]
+			if !sameRecordScope(*w, t) || w.Type != typ {
+				continue
+			}
+			if isCloudEntryRecord(*w) {
+				hasEntryReceipt = true
+			} else if w.State == store.CloudflarePublished {
+				hasPublishedDirect = true
+			}
+		}
+		return !hasEntryReceipt && hasPublishedDirect
+	}
+	preserveV4 := !r.RemovesEntry && rawOwnsV4 && !entryMovePlan
+	preserveV6 := !r.RemovesEntry && rawOwnsV6 && !entryMovePlan
+	entryOwnsV4 := !r.RemovesEntry && rawOwnsV4 && entryMovePlan && !scopeFellBack("A")
+	entryOwnsV6 := !r.RemovesEntry && rawOwnsV6 && entryMovePlan && !scopeFellBack("AAAA")
+	var entryComment string
+	if !r.RemovesEntry && (rawOwnsV4 || rawOwnsV6) && entry.Marker != "" {
+		entryComment = entryRecordComment(entry)
+	}
+	var want, heldFallback []dnsproviders.Record
+	if entryOwnsV4 {
+		want = append(want, dnsproviders.Record{Type: "A", Name: name, Content: entry.IPv4, TTL: FleetTTL, Comment: entryComment})
+	}
+	if entryOwnsV6 {
+		want = append(want, dnsproviders.Record{Type: "AAAA", Name: name, Content: entry.IPv6, TTL: FleetTTL, Comment: entryComment})
+	}
 	ofServer := map[string]string{} // a record's server, by its content
 	nameOf := map[string]string{}   // a server's name, by its ID
 	for _, server := range servers {
@@ -1689,6 +1746,16 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 		for _, d := range recs {
 			if !d.Proxied {
 				d.TTL = FleetTTL
+			}
+			if (d.Type == "A" && preserveV4) || (d.Type == "AAAA" && preserveV6) {
+				continue
+			}
+			if (d.Type == "A" && entryOwnsV4) || (d.Type == "AAAA" && entryOwnsV6) {
+				if !slices.ContainsFunc(heldFallback, func(x dnsproviders.Record) bool { return x.Type == d.Type && x.Content == d.Content }) {
+					heldFallback = append(heldFallback, d)
+					ofServer[d.Content], nameOf[server] = server, facts.Name
+				}
+				continue
 			}
 			if !slices.ContainsFunc(want, func(x dnsproviders.Record) bool { return x.Type == d.Type && x.Content == d.Content }) {
 				want = append(want, d)
@@ -1712,7 +1779,48 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 	consented := func(id string) bool {
 		return slices.ContainsFunc(pub.GetTakesOver(), func(t *resourcev1.TakeOver) bool { return t.GetRecordId() == id })
 	}
+	ownComment := func(c string) bool {
+		return c == comment || (entryComment != "" && c == entryComment)
+	}
 	keep := map[string]bool{}
+	var droppedPublishedDirect []store.CloudflareRecord
+	if preserveV4 || preserveV6 {
+		for i := range written {
+			w := &written[i]
+			if !sameRecordScope(*w, t) {
+				continue
+			}
+			if (w.Type == "A" && preserveV4) || (w.Type == "AAAA" && preserveV6) {
+				// On a reviewed server removal, drop every direct receipt
+				// (published or withdrawn) belonging to a server that left so no
+				// live direct record stays behind unmanaged during a partial
+				// fallback (E1, V1).
+				if r.ServerRemoval && !isCloudEntryRecord(*w) && w.ServerID != "" && !slices.Contains(servers, w.ServerID) {
+					if w.State == store.CloudflarePublished {
+						droppedPublishedDirect = append(droppedPublishedDirect, *w)
+					}
+					continue
+				}
+				keep[w.ID] = true
+			}
+		}
+		for i := range droppedPublishedDirect {
+			w := &droppedPublishedDirect[i]
+			hasOtherLive := slices.ContainsFunc(written, func(other store.CloudflareRecord) bool {
+				return keep[other.ID] && sameRecordScope(other, t) && other.Type == w.Type && other.State == store.CloudflarePublished
+			})
+			hasLiveEntryAtProvider := entryComment != "" && slices.ContainsFunc(there, func(x dnsproviders.Record) bool {
+				return x.Type == w.Type && x.Comment == entryComment
+			})
+			if !hasOtherLive && !hasLiveEntryAtProvider {
+				srvLabel := w.ServerID
+				if facts, ferr := p.Server(ctx, w.ServerID); ferr == nil && facts.Name != "" {
+					srvLabel = facts.Name
+				}
+				return nil, nil, fmt.Errorf("%s's %s DNS at %s points only at %s, so removing it would leave no %s address there. Retry the Hetzner Cloud entry's fallback first", name, w.Type, t.displayName, srvLabel, w.Type)
+			}
+		}
+	}
 	var steps []resource.Step
 	if liveSource == nil {
 		var reconnectSteps []resource.Step
@@ -1729,22 +1837,36 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 	// Someone else's address record at the name, or a CNAME, stands in the way of
 	// every record, unless an admin agreed to replace it, which the first write does.
 	// During a live DNS provider move (liveSource != nil), pre-existing records at
-	// the destination that already match one of our servers (for example after a
-	// zone import scan) are taken on directly with a reviewed plan step, and any
-	// non-matching records return a structured MoveDestinationConflictError listing
-	// every unconsented record so an admin can take over and replace them (D4).
+	// the destination that already match one of our servers or Hetzner entry (for
+	// example after a zone import scan) are taken on directly with a reviewed plan
+	// step, and any non-matching records return a structured
+	// MoveDestinationConflictError listing every unconsented record so an admin
+	// can take over and replace them (D4, part e).
 	adoptByWant := map[int]dnsproviders.Record{}
 	beforeMove := r.Before.GetPublish().GetMove()
 	retain := beforeMove != nil && r.After.GetPublish().GetMove() == nil && t.provider == beforeMove.GetProvider()
 	var blocking []dnsproviders.Record
 	if liveSource != nil {
-		adoptByWant, blocking, err = planMoveDestinationChecks(t, name, comment, want, there, ours, consented)
+		checkThere := there
+		if preserveV4 || preserveV6 {
+			checkThere = make([]dnsproviders.Record, 0, len(there))
+			for _, x := range there {
+				if (x.Type == "A" && preserveV4) || (x.Type == "AAAA" && preserveV6) {
+					continue
+				}
+				checkThere = append(checkThere, x)
+			}
+		}
+		adoptByWant, blocking, err = planMoveDestinationChecks(t, name, ownComment, want, checkThere, ours, consented)
 		if err != nil {
 			return nil, nil, err
 		}
 	} else {
 		for _, x := range there {
-			if addressLike(x.Type) && ours(x.ID) == nil && x.Comment != comment {
+			if (x.Type == "A" && preserveV4) || (x.Type == "AAAA" && preserveV6) {
+				continue
+			}
+			if addressLike(x.Type) && ours(x.ID) == nil && !ownComment(x.Comment) {
 				blocking = append(blocking, x)
 			}
 		}
@@ -1757,7 +1879,11 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 		})
 	}
 	for i, d := range want {
-		server := ofServer[d.Content]
+		isEntryRec := entryComment != "" && d.Comment == entryComment
+		server := ""
+		if !isEntryRec {
+			server = ofServer[d.Content]
+		}
 		base := resource.ProviderStep{
 			Provider: t.provider, ProviderKind: t.providerKind, Target: t.zone.Name, Name: name, To: p.writesWords(ctx, t, d), ZoneID: t.zone.ID,
 			Record: &resource.ProviderRecord{Type: d.Type, Name: d.Name, Content: d.Content, Proxied: d.Proxied, TTL: d.TTL, Comment: d.Comment, Server: server},
@@ -1775,7 +1901,7 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 			}
 		}
 		if idx := slices.IndexFunc(there, func(x dnsproviders.Record) bool {
-			return (ours(x.ID) != nil || x.Comment == comment) && x.Type == d.Type && sameCanonicalValue(d.Type, x.Content, d.Content) && x.Proxied == d.Proxied
+			return (ours(x.ID) != nil || x.Comment == d.Comment) && x.Type == d.Type && sameCanonicalValue(d.Type, x.Content, d.Content) && x.Proxied == d.Proxied
 		}); idx >= 0 {
 			x := there[idx]
 			keep[x.ID] = true
@@ -1787,35 +1913,38 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 			if (x.TTL != d.TTL && !d.Proxied) || w == nil || !w.Fleet || w.ServerID != server || w.Provider != t.provider {
 				// Ours, at the TTL of a route on one server, under an equivalent
 				// Cloudflare connection name (D3), or without fleet receipt
-				// metadata yet: update TTL in place (on RRSet providers) or
-				// update receipt metadata in place without delete+create (H3, C5).
+				// metadata yet (including pre-upgrade Hetzner entry records):
+				// update TTL in place (on RRSet providers) or update receipt
+				// metadata in place without delete+create (H3, C5, part e).
 				base.Action, base.Was = resource.ProviderReplaceRecord, recordWords(x)
 				base.Record.ID = x.ID
 				steps = append(steps, step(r, resource.ActionUpdate, base))
 			}
 			continue
 		}
-		if idx := slices.IndexFunc(written, func(w store.CloudflareRecord) bool {
-			return (w.State == store.CloudflareWithdrawn || w.State == store.CloudflareWithdrawing) && sameRecordScope(w, t) && w.Type == d.Type && sameCanonicalValue(d.Type, w.Content, d.Content) && w.Proxied == d.Proxied
-		}); idx >= 0 {
-			w := written[idx]
-			keep[w.ID] = true
-			if retain && w.TakenOnAt != nil {
-				steps = append(steps, retainMoveStep(r, base, w.ID, recordWords(d)))
+		if !isEntryRec {
+			if idx := slices.IndexFunc(written, func(w store.CloudflareRecord) bool {
+				return (w.State == store.CloudflareWithdrawn || w.State == store.CloudflareWithdrawing) && sameRecordScope(w, t) && w.Type == d.Type && sameCanonicalValue(d.Type, w.Content, d.Content) && w.Proxied == d.Proxied
+			}); idx >= 0 {
+				w := written[idx]
+				keep[w.ID] = true
+				if retain && w.TakenOnAt != nil {
+					steps = append(steps, retainMoveStep(r, base, w.ID, recordWords(d)))
+					continue
+				}
+				if w.Provider != t.provider || !w.Fleet || w.ServerID != server {
+					// Equivalent connection in the same scope: reassign held and
+					// withdrawn receipts in place instead of deleting and losing
+					// them (E7).
+					steps = append(steps, step(r, resource.ActionNone, resource.ProviderStep{
+						Provider: t.provider, ProviderKind: t.providerKind, Action: resource.ProviderTakeOnRecord, Target: t.zone.Name, Name: name,
+						Was: recordWords(dnsproviders.Record{Type: w.Type, Content: w.Content, Proxied: w.Proxied}), ZoneID: t.zone.ID,
+						Record:     &resource.ProviderRecord{ID: w.ID, Type: w.Type, Name: w.Name, Content: w.Content, Proxied: w.Proxied, TTL: w.TTL, Comment: w.Comment, Server: server},
+						HandOverTo: r.ID, Routing: "Reassigned to " + t.provider + " in the same zone",
+					}))
+				}
 				continue
 			}
-			if w.Provider != t.provider || !w.Fleet || w.ServerID != server {
-				// Equivalent connection in the same scope: reassign held and
-				// withdrawn receipts in place instead of deleting and losing
-				// them (E7).
-				steps = append(steps, step(r, resource.ActionNone, resource.ProviderStep{
-					Provider: t.provider, ProviderKind: t.providerKind, Action: resource.ProviderTakeOnRecord, Target: t.zone.Name, Name: name,
-					Was: recordWords(dnsproviders.Record{Type: w.Type, Content: w.Content, Proxied: w.Proxied}), ZoneID: t.zone.ID,
-					Record:     &resource.ProviderRecord{ID: w.ID, Type: w.Type, Name: w.Name, Content: w.Content, Proxied: w.Proxied, TTL: w.TTL, Comment: w.Comment, Server: server},
-					HandOverTo: r.ID, Routing: "Reassigned to " + t.provider + " in the same zone",
-				}))
-			}
-			continue
 		}
 		if x, ok := adoptByWant[i]; ok {
 			// Start takes on a matching import with the same consent as Add domain (ADR 0104).
@@ -1841,7 +1970,7 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 			base.Record.ID = x.ID
 			if liveSource != nil {
 				base.ImportTTL = x.TTL
-				if liveSource[server+"|"+d.Type] || liveSource["addr:"+d.Content+"|"+d.Type] {
+				if isEntryRec || liveSource[server+"|"+d.Type] || liveSource["addr:"+d.Content+"|"+d.Type] {
 					base.Mode = moveWriteLive
 				} else {
 					base.Mode = moveWriteHeld
@@ -1853,19 +1982,52 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 		}
 		// A server's record is written once it serves the domain, with its
 		// certificate, which the record keeper checks (ADR 0120). During a live
-		// DNS provider move (ADR 0138), servers already live at the current
-		// provider write immediately at the destination so both providers match
-		// as soon as Start applies.
+		// DNS provider move (ADR 0138), entry records and servers already live at
+		// the current provider write immediately at the destination so both
+		// providers match as soon as Start applies.
 		base.Action = resource.ProviderCreateRecord
 		if liveSource != nil {
-			if liveSource[server+"|"+d.Type] || liveSource["addr:"+d.Content+"|"+d.Type] {
+			if isEntryRec || liveSource[server+"|"+d.Type] || liveSource["addr:"+d.Content+"|"+d.Type] {
 				base.Mode = moveWriteLive
 			} else {
 				base.Mode = moveWriteHeld
 				base.To += ", once " + cmp.Or(nameOf[server], server) + " serves " + name
 			}
-		} else {
+		} else if !isEntryRec {
 			base.To += ", once " + cmp.Or(nameOf[server], server) + " serves " + name
+		}
+		steps = append(steps, step(r, resource.ActionCreate, base))
+	}
+	// Keep or create withdrawn direct-server fallback receipts for families
+	// owned by a ready Hetzner Cloud entry so removing the entry or evacuating
+	// a server can restore direct DNS at this provider (ADR 0138, part e).
+	for _, d := range heldFallback {
+		server := ofServer[d.Content]
+		if idx := slices.IndexFunc(written, func(w store.CloudflareRecord) bool {
+			return (w.State == store.CloudflareWithdrawn || w.State == store.CloudflareWithdrawing) &&
+				sameRecordScope(w, t) && w.Type == d.Type && sameCanonicalValue(d.Type, w.Content, d.Content) &&
+				w.Proxied == d.Proxied && w.ServerID == server
+		}); idx >= 0 {
+			w := written[idx]
+			keep[w.ID] = true
+			if w.Provider != t.provider || !w.Fleet {
+				steps = append(steps, step(r, resource.ActionNone, resource.ProviderStep{
+					Provider: t.provider, ProviderKind: t.providerKind, Action: resource.ProviderTakeOnRecord, Target: t.zone.Name, Name: name,
+					Was: recordWords(dnsproviders.Record{Type: w.Type, Content: w.Content, Proxied: w.Proxied}), ZoneID: t.zone.ID,
+					Record:     &resource.ProviderRecord{ID: w.ID, Type: w.Type, Name: w.Name, Content: w.Content, Proxied: w.Proxied, TTL: w.TTL, Comment: w.Comment, Server: server},
+					HandOverTo: r.ID, Routing: "Reassigned to " + t.provider + " in the same zone",
+				}))
+			}
+			continue
+		}
+		base := resource.ProviderStep{
+			Provider: t.provider, ProviderKind: t.providerKind, Action: resource.ProviderCreateRecord,
+			Target: t.zone.Name, Name: name, ZoneID: t.zone.ID,
+			To:     p.writesWords(ctx, t, d) + ", held for direct fallback while the Hetzner Cloud entry is active",
+			Record: &resource.ProviderRecord{Type: d.Type, Name: d.Name, Content: d.Content, Proxied: d.Proxied, TTL: d.TTL, Comment: d.Comment, Server: server},
+		}
+		if liveSource != nil {
+			base.Mode = moveWriteHeld
 		}
 		steps = append(steps, step(r, resource.ActionCreate, base))
 	}

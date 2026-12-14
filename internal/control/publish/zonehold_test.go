@@ -204,8 +204,12 @@ func TestMoveDelegationReachedDestinationAndPostSwitchWords(t *testing.T) {
 		t.Fatalf("X5 other-conn fix = %q", otherFix)
 	}
 	cloudFix := PostSwitchFixSentence(ZoneHoldResult{BlockedCloudEntry: []ZoneCandidateRoute{{Domain: "c.example.com"}}}, "example.com", "cloudflare", "Hetzner", true, false)
-	if !strings.Contains(cloudFix, "cloud entry") || strings.Contains(cloudFix, "Add it to") {
+	if !strings.Contains(cloudFix, "Hetzner Cloud entry") || strings.Contains(cloudFix, "Add it to") {
 		t.Fatalf("X5 cloud-entry fix = %q", cloudFix)
+	}
+	cleanupFix := PostSwitchFixSentence(ZoneHoldResult{BlockedCloudEntry: []ZoneCandidateRoute{{Domain: "c.example.com", CloudEntryCleanup: true}}}, "example.com", "cloudflare", "Hetzner", true, false)
+	if !strings.Contains(cleanupFix, "Review its Hetzner Cloud entry cleanup") || strings.Contains(cleanupFix, "Wait") {
+		t.Fatalf("E4 cloud-entry cleanup fix = %q", cleanupFix)
 	}
 	soloFix := PostSwitchFixSentence(ZoneHoldResult{Unjoined: []ZoneCandidateRoute{{Domain: "s.example.com"}}}, "example.com", "cloudflare", "Hetzner", false, false)
 	if !strings.Contains(soloFix, "Publish it through Hetzner") || strings.Contains(soloFix, "Add it to") {

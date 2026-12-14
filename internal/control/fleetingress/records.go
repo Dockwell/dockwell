@@ -593,7 +593,7 @@ func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[s
 	var scopes []providerScope
 	for i := range rows {
 		row := &rows[i]
-		if row.Type != "A" && row.Type != "AAAA" {
+		if (row.Type != "A" && row.Type != "AAAA") || (row.Fleet && row.ServerID == "") {
 			continue
 		}
 		sc := providerScope{row.Provider, row.ZoneID}

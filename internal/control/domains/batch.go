@@ -22,7 +22,6 @@ import (
 	"github.com/dockwell/dockwell/internal/control/publish"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
-	"github.com/dockwell/dockwell/internal/resource/cloud"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/revision"
@@ -30,12 +29,12 @@ import (
 )
 
 type zoneRoute struct {
-	domain        string
-	projectID     string
-	br            boundRoute
-	oneServer     bool
-	hasCloudEntry bool
-	manual        bool
+	domain            string
+	projectID         string
+	br                boundRoute
+	oneServer         bool
+	cloudEntryBlocked publish.CloudEntryBlockReason
+	manual            bool
 }
 
 func callerCanViewProject(ctx context.Context, projectID string) bool {
@@ -101,14 +100,15 @@ func zoneCandidatesOf(allRoutes []zoneRoute) []publish.ZoneCandidateRoute {
 		zr := allRoutes[i]
 		p := zr.br.spec.GetPublish()
 		out = append(out, publish.ZoneCandidateRoute{
-			RouteID:       zr.br.res.ID,
-			Domain:        zr.domain,
-			Provider:      p.GetProvider(),
-			Way:           p.GetWay(),
-			MoveProvider:  p.GetMove().GetProvider(),
-			HasCloudEntry: zr.hasCloudEntry,
-			Manual:        zr.manual,
-			ProjectID:     zr.projectID,
+			RouteID:           zr.br.res.ID,
+			Domain:            zr.domain,
+			Provider:          p.GetProvider(),
+			Way:               p.GetWay(),
+			MoveProvider:      p.GetMove().GetProvider(),
+			HasCloudEntry:     zr.cloudEntryBlocked != publish.CloudEntryNotBlocked,
+			CloudEntryCleanup: zr.cloudEntryBlocked == publish.CloudEntryNeedsCleanup,
+			Manual:            zr.manual,
+			ProjectID:         zr.projectID,
 		})
 	}
 	return out
@@ -144,25 +144,21 @@ func (h *Handler) classifyZoneHold(ctx context.Context, q publish.ZoneHoldQuery,
 	return res
 }
 
-// activeCloudEntryDomains returns lowercase domains with a non-retired cloud
-// entry in one query, so zone-move checks never do per-domain lookups (Z1, Z11).
-func activeCloudEntryDomains(ctx context.Context, tx *store.Tx) map[string]bool {
-	entries, err := tx.CloudAssets(ctx, string(cloud.EntryKind))
-	if err != nil || len(entries) == 0 {
+// activeCloudEntryStates returns lowercase domains whose Hetzner Cloud entry
+// is mid-transition (creating, switching, draining, cleanup, or pending
+// removal) mapped to whether it is changing or needs cleanup (ADR 0138,
+// section 8, part e). Stable ready entries are movable.
+func activeCloudEntryStates(ctx context.Context, tx *store.Tx) map[string]publish.CloudEntryBlockReason {
+	out, err := publish.BlockingCloudEntryStates(ctx, tx)
+	if err != nil {
 		return nil
-	}
-	out := make(map[string]bool, len(entries))
-	for i := range entries {
-		if entries[i].State != "retired" && entries[i].Name != "" {
-			out[strings.ToLower(strings.TrimSpace(entries[i].Name))] = true
-		}
 	}
 	return out
 }
 
 // collectZoneRoute records one decoded route into byDomain during an existing
 // route scan (findDomain or ListTrafficPaths) without extra DB calls (Z11).
-func collectZoneRoute(byDomain map[string]*zoneRoute, r store.Resource, rt *resourcev1.Route, projectID string, hasCloudEntry bool) {
+func collectZoneRoute(byDomain map[string]*zoneRoute, r store.Resource, rt *resourcev1.Route, projectID string, cloudEntryBlocked publish.CloudEntryBlockReason) {
 	dom := strings.ToLower(strings.TrimSpace(rt.GetDomain()))
 	if dom == "" {
 		return
@@ -177,12 +173,12 @@ func collectZoneRoute(byDomain map[string]*zoneRoute, r store.Resource, rt *reso
 		return
 	}
 	byDomain[dom] = &zoneRoute{
-		domain:        dom,
-		projectID:     projectID,
-		br:            boundRoute{res: r, spec: rt},
-		oneServer:     rt.GetFleet() == nil,
-		hasCloudEntry: hasCloudEntry,
-		manual:        manual,
+		domain:            dom,
+		projectID:         projectID,
+		br:                boundRoute{res: r, spec: rt},
+		oneServer:         rt.GetFleet() == nil,
+		cloudEntryBlocked: cloudEntryBlocked,
+		manual:            manual,
 	}
 }
 
@@ -842,12 +838,20 @@ func (h *Handler) planDNSMoveBatch(
 		}
 		if len(startHold.BlockedCloudEntry) > 0 {
 			zr := startHold.BlockedCloudEntry[0]
+			if zr.CloudEntryCleanup {
+				if callerCanViewProject(ctx, zr.ProjectID) {
+					return nil, connect.NewError(connect.CodeFailedPrecondition,
+						fmt.Errorf("%s has a Hetzner Cloud entry that needs cleanup in %s, so it can't move with the zone yet. Review its removal in Traffic path before moving the zone", zr.Domain, zone))
+				}
+				return nil, connect.NewError(connect.CodeFailedPrecondition,
+					fmt.Errorf("another domain in %s has a Hetzner Cloud entry that needs cleanup, so it can't move with the zone yet. Ask an install admin to review its removal first", zone))
+			}
 			if callerCanViewProject(ctx, zr.ProjectID) {
 				return nil, connect.NewError(connect.CodeFailedPrecondition,
-					fmt.Errorf("%s uses a Hetzner cloud entry in %s, so it can't move with the zone while the cloud entry is active. Remove the cloud entry on %s before moving the zone", zr.Domain, zone, zr.Domain))
+					fmt.Errorf("%s has a Hetzner Cloud entry change in progress in %s, so it can't move with the zone yet. Wait for the Hetzner Cloud entry change to finish before moving the zone", zr.Domain, zone))
 			}
 			return nil, connect.NewError(connect.CodeFailedPrecondition,
-				fmt.Errorf("another domain in %s uses a Hetzner cloud entry, so it can't move with the zone while the cloud entry is active. Ask an install admin to remove that cloud entry first", zone))
+				fmt.Errorf("another domain in %s has a Hetzner Cloud entry change in progress, so it can't move with the zone yet. Wait for the Hetzner Cloud entry change to finish first", zone))
 		}
 		var members []zoneRoute
 		for i := range startHold.StandaloneMoves {

@@ -901,8 +901,8 @@ msgstr "An update of {subject} is out: {where}"
 msgid "Another domain in {service} publishes through a different connection to the same zone, so switching nameservers now would take it offline."
 msgstr "Another domain in {service} publishes through a different connection to the same zone, so switching nameservers now would take it offline."
 
-msgid "Another domain in {service} uses a tunnel or cloud entry on the old provider, so switching nameservers now would take it offline."
-msgstr "Another domain in {service} uses a tunnel or cloud entry on the old provider, so switching nameservers now would take it offline."
+msgid "Another domain in {service} uses a tunnel or has a Hetzner Cloud entry change or cleanup pending on the old provider, so switching nameservers now would take it offline."
+msgstr "Another domain in {service} uses a tunnel or has a Hetzner Cloud entry change or cleanup pending on the old provider, so switching nameservers now would take it offline."
 
 msgid "Asked GitLab to send a test push"
 msgstr "Asked GitLab to send a test push"
@@ -1193,6 +1193,24 @@ msgstr "Dismissed an earlier control plane backup destination"
 
 msgid "Dockwell couldn't read DNS receipts for {service}, so nameservers are held until every route in the zone can be checked."
 msgstr "Dockwell couldn't read DNS receipts for {service}, so nameservers are held until every route in the zone can be checked."
+
+msgid "Dockwell disconnected the compromised server and removed the Hetzner Cloud entry, but DNS for {service} is managed outside Dockwell, so restore a healthy ingress server and update DNS by hand. Dockwell checks public DNS (1.1.1.1, 8.8.8.8, 9.9.9.9) and closes this alert once {service} no longer resolves to {target}."
+msgstr "Dockwell disconnected the compromised server and removed the Hetzner Cloud entry, but DNS for {service} is managed outside Dockwell, so restore a healthy ingress server and update DNS by hand. Dockwell checks public DNS (1.1.1.1, 8.8.8.8, 9.9.9.9) and closes this alert once {service} no longer resolves to {target}."
+
+msgid "Dockwell disconnected the compromised server and removed the Hetzner Cloud entry, but DNS for {service} is managed outside Dockwell, so update its records by hand to point at {source}. Dockwell checks public DNS (1.1.1.1, 8.8.8.8, 9.9.9.9) and closes this alert once {service} no longer resolves to {target}."
+msgstr "Dockwell disconnected the compromised server and removed the Hetzner Cloud entry, but DNS for {service} is managed outside Dockwell, so update its records by hand to point at {source}. Dockwell checks public DNS (1.1.1.1, 8.8.8.8, 9.9.9.9) and closes this alert once {service} no longer resolves to {target}."
+
+msgid "Dockwell disconnected the compromised server and removed the Hetzner Cloud entry, but DNS for {service} is managed outside Dockwell, so update its records by hand."
+msgstr "Dockwell disconnected the compromised server and removed the Hetzner Cloud entry, but DNS for {service} is managed outside Dockwell, so update its records by hand."
+
+msgid "Dockwell disconnected the compromised server, leaving the Hetzner Cloud entry with no servers; it stays at Hetzner and keeps billing until you review its removal. DNS for {service} is managed outside Dockwell, so restore a healthy ingress server, update DNS by hand, and review entry removal. Dockwell checks public DNS (1.1.1.1, 8.8.8.8, 9.9.9.9) and closes this alert once {service} no longer resolves to {target}."
+msgstr "Dockwell disconnected the compromised server, leaving the Hetzner Cloud entry with no servers; it stays at Hetzner and keeps billing until you review its removal. DNS for {service} is managed outside Dockwell, so restore a healthy ingress server, update DNS by hand, and review entry removal. Dockwell checks public DNS (1.1.1.1, 8.8.8.8, 9.9.9.9) and closes this alert once {service} no longer resolves to {target}."
+
+msgid "Dockwell disconnected the compromised server, leaving the Hetzner Cloud entry with no servers; it stays at Hetzner and keeps billing until you review its removal. DNS for {service} is managed outside Dockwell, so update its records by hand and review entry removal."
+msgstr "Dockwell disconnected the compromised server, leaving the Hetzner Cloud entry with no servers; it stays at Hetzner and keeps billing until you review its removal. DNS for {service} is managed outside Dockwell, so update its records by hand and review entry removal."
+
+msgid "Dockwell disconnected the compromised server, leaving the Hetzner Cloud entry with no servers; it stays at Hetzner and keeps billing until you review its removal. DNS for {service} is managed outside Dockwell, so update its records by hand to point at {source}, and review entry removal. Dockwell checks public DNS (1.1.1.1, 8.8.8.8, 9.9.9.9) and closes this alert once {service} no longer resolves to {target}."
+msgstr "Dockwell disconnected the compromised server, leaving the Hetzner Cloud entry with no servers; it stays at Hetzner and keeps billing until you review its removal. DNS for {service} is managed outside Dockwell, so update its records by hand to point at {source}, and review entry removal. Dockwell checks public DNS (1.1.1.1, 8.8.8.8, 9.9.9.9) and closes this alert once {service} no longer resolves to {target}."
 
 msgid "Dockwell still holds its records at both providers, and route edits wait."
 msgstr "Dockwell still holds its records at both providers, and route edits wait."
@@ -2238,6 +2256,12 @@ msgstr "{subject} waits for DNSSEC to be turned off before it moves to {where}"
 
 msgid "{subject} waits for its nameservers to point at {where}"
 msgstr "{subject} waits for its nameservers to point at {where}"
+
+msgid "{subject}'s DNS may still point at the removed Hetzner Cloud entry"
+msgstr "{subject}'s DNS may still point at the removed Hetzner Cloud entry"
+
+msgid "{subject}'s DNS points at a Hetzner Cloud entry with no servers"
+msgstr "{subject}'s DNS points at a Hetzner Cloud entry with no servers"
 
 msgid "{subject}'s cancelled move to {where} didn't finish cleaning up"
 msgstr "{subject}'s cancelled move to {where} didn't finish cleaning up"
@@ -3382,6 +3406,9 @@ msgstr "Resume writes without standby"
 
 msgid "Retry cleanup"
 msgstr "Retry cleanup"
+
+msgid "Review entry removal"
+msgstr "Review entry removal"
 
 msgid "Turn off DNSSEC"
 msgstr "Turn off DNSSEC"
@@ -14293,8 +14320,14 @@ msgstr "{domain} already has conflicting DNS records at {toName} ({summary}). St
 msgid "{domain} already has conflicting DNS records at {toName}. Starting the move without replacing them would serve the wrong address when delegation switches. An admin can take over and replace them, or remove them at {toName} first."
 msgstr "{domain} already has conflicting DNS records at {toName}. Starting the move without replacing them would serve the wrong address when delegation switches. An admin can take over and replace them, or remove them at {toName} first."
 
-msgid "{domain} uses a Hetzner cloud entry, so Dockwell can't move its DNS provider while the cloud entry is active. Remove the cloud entry in Traffic path first, move the DNS provider, then add it again."
-msgstr "{domain} uses a Hetzner cloud entry, so Dockwell can't move its DNS provider while the cloud entry is active. Remove the cloud entry in Traffic path first, move the DNS provider, then add it again."
+msgid "{domain} has a Hetzner Cloud entry change in progress, so Dockwell can't move its DNS provider yet. Wait for the Hetzner Cloud entry change to finish in Traffic path before moving its DNS provider."
+msgstr "{domain} has a Hetzner Cloud entry change in progress, so Dockwell can't move its DNS provider yet. Wait for the Hetzner Cloud entry change to finish in Traffic path before moving its DNS provider."
+
+msgid "{domain} has a Hetzner Cloud entry that needs cleanup, so Dockwell can't move its DNS provider yet. Open Traffic path to review its removal before moving its DNS provider."
+msgstr "{domain} has a Hetzner Cloud entry that needs cleanup, so Dockwell can't move its DNS provider yet. Open Traffic path to review its removal before moving its DNS provider."
+
+msgid "{domain} uses a Hetzner Cloud entry, so Cloudflare's proxy would break its direct TCP pass-through. Move it with DNS-only records instead."
+msgstr "{domain} uses a Hetzner Cloud entry, so Cloudflare's proxy would break its direct TCP pass-through. Move it with DNS-only records instead."
 
 msgid "{domain}'s zones at {fromName} and {toName} share the same assigned nameservers, so public DNS delegation cannot tell them apart. Dockwell can't move live records between zones with identical nameservers."
 msgstr "{domain}'s zones at {fromName} and {toName} share the same assigned nameservers, so public DNS delegation cannot tell them apart. Dockwell can't move live records between zones with identical nameservers."
@@ -21276,6 +21309,9 @@ msgstr "A DNS record for {domain} changed at {toLabel}. Restore the serving addr
 msgid "A record at {toLabel} is held until its server serves {domain}."
 msgstr "A record at {toLabel} is held until its server serves {domain}."
 
+msgid "Another domain in {zone} has a Hetzner Cloud entry change or cleanup pending, so switching nameservers would take it offline. Finish or review its Hetzner Cloud entry cleanup in Traffic path before switching nameservers."
+msgstr "Another domain in {zone} has a Hetzner Cloud entry change or cleanup pending, so switching nameservers would take it offline. Finish or review its Hetzner Cloud entry cleanup in Traffic path before switching nameservers."
+
 msgid "Another domain in {zone} is still on {fromLabel} after {zone} switched to {toLabel}, so it doesn't resolve. Add it to the move or remove its route before finishing."
 msgstr "Another domain in {zone} is still on {fromLabel} after {zone} switched to {toLabel}, so it doesn't resolve. Add it to the move or remove its route before finishing."
 
@@ -21284,9 +21320,6 @@ msgstr "Another domain in {zone} publishes through a different connection to the
 
 msgid "Another domain in {zone} uses a Cloudflare tunnel, so switching nameservers would take it offline. Move it off the tunnel or remove its route first."
 msgstr "Another domain in {zone} uses a Cloudflare tunnel, so switching nameservers would take it offline. Move it off the tunnel or remove its route first."
-
-msgid "Another domain in {zone} uses a Hetzner cloud entry, so switching nameservers would take it offline. Remove its Hetzner entry before switching nameservers."
-msgstr "Another domain in {zone} uses a Hetzner cloud entry, so switching nameservers would take it offline. Remove its Hetzner entry before switching nameservers."
 
 msgid "Cached DS records can cause the new provider’s answers to fail DNSSEC validation."
 msgstr "Cached DS records can cause the new provider’s answers to fail DNSSEC validation."
@@ -24284,8 +24317,14 @@ msgstr "DNSSEC can be turned off in {span} · {at}"
 msgid "Destination nameservers"
 msgstr "Destination nameservers"
 
-msgid "Direct DNS carries traffic while the Hetzner entry is removed."
-msgstr "Direct DNS carries traffic while the Hetzner entry is removed."
+msgid "Direct DNS carries traffic until the Hetzner Cloud entry is ready."
+msgstr "Direct DNS carries traffic until the Hetzner Cloud entry is ready."
+
+msgid "Direct DNS carries traffic while the Hetzner Cloud entry is removed."
+msgstr "Direct DNS carries traffic while the Hetzner Cloud entry is removed."
+
+msgid "Direct DNS carries traffic while the failed Hetzner Cloud entry waits for cleanup."
+msgstr "Direct DNS carries traffic while the failed Hetzner Cloud entry waits for cleanup."
 
 msgid "Dockwell can't read public DNS now, so it keeps renewing through {pinned}."
 msgstr "Dockwell can't read public DNS now, so it keeps renewing through {pinned}."
@@ -24326,11 +24365,14 @@ msgstr "HTTPS renews through {pinned} · public DNS points outside this project"
 msgid "HTTPS renews through {pinned} · {pinned} can't prove it for this project"
 msgstr "HTTPS renews through {pinned} · {pinned} can't prove it for this project"
 
-msgid "Hetzner entry is being removed"
-msgstr "Hetzner entry is being removed"
+msgid "Hetzner Cloud entry is being removed"
+msgstr "Hetzner Cloud entry is being removed"
 
-msgid "Hetzner entry needs cleanup"
-msgstr "Hetzner entry needs cleanup"
+msgid "Hetzner Cloud entry is being set up"
+msgstr "Hetzner Cloud entry is being set up"
+
+msgid "Hetzner Cloud entry needs cleanup"
+msgstr "Hetzner Cloud entry needs cleanup"
 
 msgid "It can't reach replicas on other servers"
 msgstr "It can't reach replicas on other servers"
@@ -24343,6 +24385,13 @@ msgstr "Its agent is outdated, so it doesn't serve the domain"
 
 msgid "Method"
 msgstr "Method"
+
+msgid "More"
+msgstr "More"
+
+#. placeholder {0}: path.domain
+msgid "More actions for {0} move"
+msgstr "More actions for {0} move"
 
 msgid "Move DNS provider"
 msgstr "Move DNS provider"
@@ -24492,9 +24541,6 @@ msgstr "Releasing {zone} DNS · {countText}"
 msgid "Remove Hetzner entry"
 msgstr "Remove Hetzner entry"
 
-msgid "Remove the Hetzner cloud entry on the other domain before moving the zone."
-msgstr "Remove the Hetzner cloud entry on the other domain before moving the zone."
-
 msgid "Renew through {through}"
 msgstr "Renew through {through}"
 
@@ -24531,9 +24577,6 @@ msgstr "Renews through {provider} · the domain moved to {provider}"
 msgid "Renews through {provider} · the move was cancelled"
 msgstr "Renews through {provider} · the move was cancelled"
 
-msgid "Review entry removal"
-msgstr "Review entry removal"
-
 msgid "Route"
 msgstr "Route"
 
@@ -24556,6 +24599,9 @@ msgstr "TTL"
 msgid "Take over and replace"
 msgstr "Take over and replace"
 
+msgid "The Hetzner Cloud entry still carries traffic until Dockwell restores direct DNS."
+msgstr "The Hetzner Cloud entry still carries traffic until Dockwell restores direct DNS."
+
 msgid "The current certificate ends {ends}"
 msgstr "The current certificate ends {ends}"
 
@@ -24577,8 +24623,14 @@ msgstr "This server doesn't answer with this domain's certificate"
 msgid "This server's agent is outdated, so it doesn't serve this domain"
 msgstr "This server's agent is outdated, so it doesn't serve this domain"
 
+msgid "Traffic is moving to the Hetzner Cloud entry."
+msgstr "Traffic is moving to the Hetzner Cloud entry."
+
 msgid "Use automatic certificate"
 msgstr "Use automatic certificate"
+
+msgid "Wait for the Hetzner Cloud entry change on the other domain to finish, or review its cleanup in Traffic path, before moving the zone."
+msgstr "Wait for the Hetzner Cloud entry change on the other domain to finish, or review its cleanup in Traffic path, before moving the zone."
 
 msgid "Waiting for {domain}'s automatic certificate to be issued. Start the move once it's ready."
 msgstr "Waiting for {domain}'s automatic certificate to be issued. Start the move once it's ready."
@@ -24770,17 +24822,14 @@ msgstr "Finishing move"
 msgid "Missing answers"
 msgstr "Missing answers"
 
-msgid "More"
-msgstr "More"
-
 msgid "More actions for {zone} move"
 msgstr "More actions for {zone} move"
 
+msgid "Nameserver switch is held because {blockedVisibleList} has a Hetzner Cloud entry change or cleanup pending on {fromLabel}. Finish or review its Hetzner Cloud entry cleanup in Traffic path before switching nameservers."
+msgstr "Nameserver switch is held because {blockedVisibleList} has a Hetzner Cloud entry change or cleanup pending on {fromLabel}. Finish or review its Hetzner Cloud entry cleanup in Traffic path before switching nameservers."
+
 msgid "Nameserver switch is held because {blockedVisibleList} uses a Cloudflare tunnel on {fromLabel}. Move it off the tunnel or remove its route before switching nameservers."
 msgstr "Nameserver switch is held because {blockedVisibleList} uses a Cloudflare tunnel on {fromLabel}. Move it off the tunnel or remove its route before switching nameservers."
-
-msgid "Nameserver switch is held because {blockedVisibleList} uses a Hetzner cloud entry on {fromLabel}. Remove its Hetzner entry before switching nameservers."
-msgstr "Nameserver switch is held because {blockedVisibleList} uses a Hetzner cloud entry on {fromLabel}. Remove its Hetzner entry before switching nameservers."
 
 msgid "Nameservers don't match"
 msgstr "Nameservers don't match"
@@ -24836,6 +24885,9 @@ msgstr "Waiting for other domains to join"
 msgid "Waiting on cache"
 msgstr "Waiting on cache"
 
+msgid "{blockedTotal, plural, one {# domain in {zone} has a Hetzner Cloud entry change or cleanup pending on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Finish or review its Hetzner Cloud entry cleanup in Traffic path, then add it to the move or publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} have Hetzner Cloud entry changes or cleanups pending on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Finish or review their Hetzner Cloud entry cleanups in Traffic path, then add them to the move or publish them through {toLabel}, or remove their routes before finishing.}}"
+msgstr "{blockedTotal, plural, one {# domain in {zone} has a Hetzner Cloud entry change or cleanup pending on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Finish or review its Hetzner Cloud entry cleanup in Traffic path, then add it to the move or publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} have Hetzner Cloud entry changes or cleanups pending on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Finish or review their Hetzner Cloud entry cleanups in Traffic path, then add them to the move or publish them through {toLabel}, or remove their routes before finishing.}}"
+
 msgid "{blockedTotal, plural, one {# domain in {zone} is still on {fromLabel} (via a tunnel, cloud entry, other connection or separate move) and doesn't resolve after {zone} switched to {toLabel}. Update it to publish through {toLabel} or remove its route before finishing.} other {# domains in {zone} are still on {fromLabel} (via tunnels, cloud entries, other connections or separate moves) and don't resolve after {zone} switched to {toLabel}. Update them to publish through {toLabel} or remove their routes before finishing.}}"
 msgstr "{blockedTotal, plural, one {# domain in {zone} is still on {fromLabel} (via a tunnel, cloud entry, other connection or separate move) and doesn't resolve after {zone} switched to {toLabel}. Update it to publish through {toLabel} or remove its route before finishing.} other {# domains in {zone} are still on {fromLabel} (via tunnels, cloud entries, other connections or separate moves) and don't resolve after {zone} switched to {toLabel}. Update them to publish through {toLabel} or remove their routes before finishing.}}"
 
@@ -24848,20 +24900,20 @@ msgstr "{blockedTotal, plural, one {# domain in {zone} publishes through another
 msgid "{blockedTotal, plural, one {# domain in {zone} uses a Cloudflare tunnel on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Move it off the tunnel and publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} use a Cloudflare tunnel on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Move them off the tunnel and publish them through {toLabel}, or remove their routes before finishing.}}"
 msgstr "{blockedTotal, plural, one {# domain in {zone} uses a Cloudflare tunnel on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Move it off the tunnel and publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} use a Cloudflare tunnel on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Move them off the tunnel and publish them through {toLabel}, or remove their routes before finishing.}}"
 
-msgid "{blockedTotal, plural, one {# domain in {zone} uses a Hetzner cloud entry on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Remove its Hetzner entry and publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} use a Hetzner cloud entry on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Remove their Hetzner entries and publish them through {toLabel}, or remove their routes before finishing.}}"
-msgstr "{blockedTotal, plural, one {# domain in {zone} uses a Hetzner cloud entry on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Remove its Hetzner entry and publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} use a Hetzner cloud entry on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Remove their Hetzner entries and publish them through {toLabel}, or remove their routes before finishing.}}"
-
 msgid "{blockedTotal, plural, one {Blocked by # domain in the zone} other {Blocked by # domains in the zone}}"
 msgstr "{blockedTotal, plural, one {Blocked by # domain in the zone} other {Blocked by # domains in the zone}}"
+
+msgid "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} has a Hetzner Cloud entry change or cleanup pending on {fromLabel}. Finish or review its Hetzner Cloud entry cleanup in Traffic path before switching nameservers.} other {Nameserver switch is held because # domains in {zone} have Hetzner Cloud entry changes or cleanups pending on {fromLabel}. Finish or review their Hetzner Cloud entry cleanups in Traffic path before switching nameservers.}}"
+msgstr "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} has a Hetzner Cloud entry change or cleanup pending on {fromLabel}. Finish or review its Hetzner Cloud entry cleanup in Traffic path before switching nameservers.} other {Nameserver switch is held because # domains in {zone} have Hetzner Cloud entry changes or cleanups pending on {fromLabel}. Finish or review their Hetzner Cloud entry cleanups in Traffic path before switching nameservers.}}"
 
 msgid "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a Cloudflare tunnel on {fromLabel}. Move it off the tunnel or remove its route before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a Cloudflare tunnel on {fromLabel}. Move them off the tunnel or remove their routes before switching nameservers.}}"
 msgstr "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a Cloudflare tunnel on {fromLabel}. Move it off the tunnel or remove its route before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a Cloudflare tunnel on {fromLabel}. Move them off the tunnel or remove their routes before switching nameservers.}}"
 
-msgid "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a Hetzner cloud entry on {fromLabel}. Remove its Hetzner entry before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a Hetzner cloud entry on {fromLabel}. Remove their Hetzner entries before switching nameservers.}}"
-msgstr "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a Hetzner cloud entry on {fromLabel}. Remove its Hetzner entry before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a Hetzner cloud entry on {fromLabel}. Remove their Hetzner entries before switching nameservers.}}"
-
 msgid "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a tunnel, cloud entry, or another connection to {zone}. Update or remove it before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a tunnel, cloud entry, or another connection to {zone}. Update or remove them before switching nameservers.}}"
 msgstr "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a tunnel, cloud entry, or another connection to {zone}. Update or remove it before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a tunnel, cloud entry, or another connection to {zone}. Update or remove them before switching nameservers.}}"
+
+msgid "{blockedVisibleList} has a Hetzner Cloud entry change or cleanup pending on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Finish or review its Hetzner Cloud entry cleanup in Traffic path, then add it to the move or publish it through {toLabel}, or remove its route before finishing."
+msgstr "{blockedVisibleList} has a Hetzner Cloud entry change or cleanup pending on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Finish or review its Hetzner Cloud entry cleanup in Traffic path, then add it to the move or publish it through {toLabel}, or remove its route before finishing."
 
 msgid "{blockedVisibleList} publish through {otherConn}, another connection to {zone}. Publish them through {fromConn} to add them to the move."
 msgstr "{blockedVisibleList} publish through {otherConn}, another connection to {zone}. Publish them through {fromConn} to add them to the move."
@@ -24874,9 +24926,6 @@ msgstr "{blockedVisibleList} publishes through {otherConn}, another connection t
 
 msgid "{blockedVisibleList} uses a Cloudflare tunnel on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Move it off the tunnel and publish it through {toLabel}, or remove its route before finishing."
 msgstr "{blockedVisibleList} uses a Cloudflare tunnel on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Move it off the tunnel and publish it through {toLabel}, or remove its route before finishing."
-
-msgid "{blockedVisibleList} uses a Hetzner cloud entry on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Remove its Hetzner entry and publish it through {toLabel}, or remove its route before finishing."
-msgstr "{blockedVisibleList} uses a Hetzner cloud entry on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Remove its Hetzner entry and publish it through {toLabel}, or remove its route before finishing."
 
 msgid "{days} d"
 msgstr "{days} d"

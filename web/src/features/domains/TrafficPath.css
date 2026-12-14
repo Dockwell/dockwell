@@ -156,7 +156,12 @@
 .traffic-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
+}
+
+.traffic-actions:empty {
+  display: none;
 }
 
 /* Which provider renews a released fleet domain's certificate (ADR 0138). */

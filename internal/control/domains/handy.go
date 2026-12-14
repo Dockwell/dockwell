@@ -113,7 +113,7 @@ func (h *Handler) findDomain(ctx context.Context, domain string) (*domainBinding
 		if err != nil {
 			return err
 		}
-		cloudEntries := activeCloudEntryDomains(ctx, tx)
+		cloudEntries := activeCloudEntryStates(ctx, tx)
 		projectDomains := map[string]map[string]bool{}
 		zoneByDomain := map[string]*zoneRoute{}
 		for i := range stored {

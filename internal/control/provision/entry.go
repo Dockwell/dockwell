@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -62,13 +63,28 @@ func (m *Manager) PlanEntry(ctx context.Context, r *api.PlanFleetEntryRequest, b
 	if r.GetRemove() {
 		row, _, err := m.namedAsset(ctx, cloud.EntryKind, domain)
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, fault.New(revision.ErrInvalid, "%s has no Hetzner entry to remove", domain)
+			return nil, fault.New(revision.ErrInvalid, "%s has no Hetzner Cloud entry to remove", domain)
 		}
 		if err != nil {
 			return nil, err
 		}
-		return m.propose(ctx, by, "Remove the Hetzner entry for "+domain, revision.Edit{Ref: ref, Base: row.Revision},
-			revision.Note{Ref: ref, Message: "Restore direct DNS to healthy ingress servers, wait 60 s for cached DNS, then stop billing for the entry at Hetzner."})
+		moving, manualDNS, err := m.entryMoveAndManualState(ctx, domain)
+		if err != nil {
+			return nil, err
+		}
+		if moving {
+			return nil, fault.New(revision.ErrInvalid, "%s has a DNS provider move in progress, so its Hetzner Cloud entry cannot be removed yet. Finish or cancel the DNS provider move first", domain)
+		}
+		note := "Restore direct DNS to healthy ingress servers, wait 60 s for cached DNS, then stop billing for the Hetzner Cloud entry."
+		if manualDNS {
+			if addrs := m.manualDNSIngressAddresses(ctx, domain, ""); len(addrs) > 0 {
+				note = fmt.Sprintf("DNS for %s is managed outside Dockwell. Point %s at %s before removing the Hetzner Cloud entry, then Dockwell will wait 60 s and stop billing for the entry at Hetzner.", domain, domain, strings.Join(addrs, ", "))
+			} else {
+				note = fmt.Sprintf("DNS for %s is managed outside Dockwell. Point %s at your ingress servers before removing the Hetzner Cloud entry, then Dockwell will wait 60 s and stop billing for the entry at Hetzner.", domain, domain)
+			}
+		}
+		return m.propose(ctx, by, "Remove the Hetzner Cloud entry for "+domain, revision.Edit{Ref: ref, Base: row.Revision},
+			revision.Note{Ref: ref, Message: note})
 	}
 	project, p, err := m.connected(ctx)
 	if err != nil {
@@ -122,6 +138,110 @@ func (m *Manager) PlanEntry(ctx context.Context, r *api.PlanFleetEntryRequest, b
 		}},
 		revision.Note{Ref: ref, Message: fmt.Sprintf("Hetzner lists %s for the %s in %s before usage charges. DNS will point at the entry when it serves the domain.", price, kind, location)},
 		revision.Note{Ref: ref, Message: note})
+}
+
+func (m *Manager) decodeRoute(ctx context.Context, tx *store.Tx, r store.Resource) (*spec.Route, bool) {
+	if m.Secrets != nil {
+		msg, err := m.Secrets.Decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+		if err != nil {
+			return nil, false
+		}
+		rt, ok := msg.(*spec.Route)
+		return rt, ok
+	}
+	var rt spec.Route
+	if proto.Unmarshal(r.Spec, &rt) != nil {
+		return nil, false
+	}
+	return &rt, true
+}
+
+func (m *Manager) entryMoveAndManualState(ctx context.Context, domain string) (moving, manualDNS bool, err error) {
+	err = m.DB.View(ctx, func(tx *store.Tx) error {
+		mv, merr := tx.DNSProviderMoveOf(ctx, domain)
+		if merr == nil && store.IsActiveDNSMovePhase(mv.Phase) {
+			moving = true
+			return nil
+		}
+		if merr != nil && !errors.Is(merr, store.ErrNotFound) {
+			return merr
+		}
+		// If DNS management was released (route now uses ROUTE_WAY_FRONT / manual
+		// DNS), tell the operator honestly that manual DNS stays theirs to update.
+		routes, rerr := tx.ListKind(ctx, "route")
+		if rerr != nil {
+			return rerr
+		}
+		var found, manual bool
+		for i := range routes {
+			rt, ok := m.decodeRoute(ctx, tx, routes[i])
+			if !ok || rt.GetFleet() == nil || !strings.EqualFold(rt.GetDomain(), domain) {
+				continue
+			}
+			found = true
+			pub := rt.GetPublish()
+			if pub == nil || pub.GetWay() == spec.RouteWay_ROUTE_WAY_FRONT || pub.GetWay() == spec.RouteWay_ROUTE_WAY_UNSPECIFIED {
+				manual = true
+			} else {
+				manual = false
+				break
+			}
+		}
+		manualDNS = found && manual
+		return nil
+	})
+	return moving, manualDNS, err
+}
+
+func (m *Manager) manualDNSIngressAddresses(ctx context.Context, domain, excludeServer string) []string {
+	if m.Fleet == nil {
+		return nil
+	}
+	placed := map[string]bool{}
+	_ = m.DB.View(ctx, func(tx *store.Tx) error {
+		routes, err := tx.ListKind(ctx, "route")
+		if err != nil {
+			return err
+		}
+		for i := range routes {
+			rt, ok := m.decodeRoute(ctx, tx, routes[i])
+			if !ok || rt.GetFleet() == nil || !strings.EqualFold(rt.GetDomain(), domain) {
+				continue
+			}
+			servers, err := tx.Placement(ctx, routes[i].ID, routes[i].Revision)
+			if err != nil {
+				continue
+			}
+			for _, s := range servers {
+				if s != "" && s != excludeServer {
+					placed[s] = true
+				}
+			}
+		}
+		return nil
+	})
+	if len(placed) == 0 {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, s := range m.Fleet() {
+		if !placed[s.GetId()] {
+			continue
+		}
+		for _, raw := range []string{s.GetNetwork().GetIpv4().GetAddress(), s.GetNetwork().GetIpv6().GetAddress()} {
+			addr := strings.TrimSpace(raw)
+			if ip, err := netip.ParseAddr(addr); err == nil && resource.IsPublicAddress(ip.Unmap()) {
+				canonical := ip.Unmap().String()
+				if !seen[canonical] {
+					seen[canonical] = true
+					out = append(out, canonical)
+				}
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func configured(a store.CloudAsset) []string {
@@ -665,8 +785,11 @@ func (m *Manager) TrafficEntry(ctx context.Context, domain string) (*api.CloudTr
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
 	}
-	if err != nil || a.State == stateCreating || a.State == stateRetired {
+	if err != nil || a.State == stateRetired {
 		return nil, err
+	}
+	if a.State == stateCreating {
+		return &api.CloudTrafficEntry{Provider: Hetzner, Name: a.Marker, Location: a.Location}, nil
 	}
 	if a.State != stateReady && a.State != stateSwitching {
 		return &api.CloudTrafficEntry{Provider: Hetzner, Name: a.Marker, Location: a.Location, RemovalPending: true, CleanupNeeded: a.State == stateCleanup}, nil
@@ -689,5 +812,6 @@ func (m *Manager) TrafficEntry(ctx context.Context, domain string) (*api.CloudTr
 	return &api.CloudTrafficEntry{
 		Provider: Hetzner, Name: a.Marker, Location: a.Location,
 		Pool: s.GetPool(), FloatingIp: s.GetFloatingIp(), Addresses: addresses,
+		RemovalPending: row.Spec == nil,
 	}, nil
 }

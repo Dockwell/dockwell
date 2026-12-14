@@ -3,13 +3,25 @@
 package domains
 
 import (
+	"context"
+	"errors"
+	"log/slog"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/resource/route"
+	"github.com/dockwell/dockwell/internal/resource/service"
+	"github.com/dockwell/dockwell/internal/revision"
+	"github.com/dockwell/dockwell/internal/scope"
+	"github.com/dockwell/dockwell/internal/secrets/secretstest"
+	"github.com/dockwell/dockwell/internal/store"
+	"github.com/dockwell/dockwell/internal/store/storetest"
 )
 
 // A server the plan left out is added to the route once it's back and can serve
@@ -186,4 +198,136 @@ func TestAnAwaitedServerSaysWhyItWaits(t *testing.T) {
 			t.Errorf("%v mesh %v runs %v leavingProxy %v: %v, want %v", c.srv.GetConnection(), c.mesh, c.runs, c.leavingProxy, got, c.want)
 		}
 	}
+}
+
+type refusingDomainEngine struct {
+	returnsEngine
+	refuseDomain string
+}
+
+func (e refusingDomainEngine) Propose(ctx context.Context, p revision.Proposal) (*revision.Plan, error) {
+	for i := range p.Edits {
+		if rt, ok := p.Edits[i].Spec.(*resourcev1.Route); ok && strings.EqualFold(rt.GetDomain(), e.refuseDomain) {
+			return nil, errors.New(e.refuseDomain + " uses a Hetzner Cloud entry, so changing its servers is refused")
+		}
+	}
+	return e.returnsEngine.Propose(ctx, p)
+}
+
+// V4: Returns.Once plans and applies per domain so a refusal on one domain
+// (such as a Hetzner Cloud entry domain) does not block returning servers for
+// other fleet domains.
+func TestReturnsProposesPerDomainSoOneRefusalDoesNotBlockOthers(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		logger := slog.New(slog.DiscardHandler)
+		if _, err := revision.Setup(t.Context(), db, logger); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now()
+		if err := db.Update(t.Context(), func(tx *store.Tx) error {
+			for _, id := range []string{"srv_1", "srv_2"} {
+				if err := tx.CreateServer(t.Context(), store.Server{ID: id, Name: id, CreatedAt: now, CertSerial: id, CertNotAfter: now}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		kinds := resource.NewRegistry(&dnsprovider.Type{}, &service.Driver{}, &route.Driver{})
+		keeper := secretstest.Keeper(db, kinds)
+		eng := revision.New(db, kinds, agents{}, keeper, logger)
+		var orgID, projectID, env string
+		if err := db.View(t.Context(), func(tx *store.Tx) error {
+			tr, err := scope.Load(t.Context(), tx)
+			if err == nil {
+				orgID = tr.Organization.ID
+				projectID = tr.Projects[0].ID
+				env = tr.Projects[0].Environments[0].ID
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := eng.Propose(t.Context(), revision.Proposal{
+			Summary: "Seed two fleet routes awaiting srv_2",
+			Actor:   "usr_test",
+			Edits: []revision.Edit{
+				{
+					Ref:        resource.Ref{Kind: dnsprovider.Kind, Scope: orgID, Name: "cloudflare"},
+					MustCreate: true,
+					Spec:       &resourcev1.DnsProvider{Provider: "cloudflare", ApiToken: strings.Repeat("a", 32), Zones: []string{"example.com"}, Projects: []string{projectID}},
+				},
+				{
+					Ref:        resource.Ref{Kind: service.Kind, Scope: env, Name: "web"},
+					MustCreate: true,
+					Servers:    []string{"srv_1", "srv_2"},
+					Spec:       &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "nginx:1.27"}}},
+				},
+				{
+					Ref:        resource.Ref{Kind: route.Kind, Scope: env, Name: "entry-rt"},
+					MustCreate: true,
+					Servers:    []string{"srv_1"},
+					Spec:       &resourcev1.Route{Domain: "a-entry.example.com", Service: "web", Port: 8080, Fleet: &resourcev1.RouteFleet{Awaiting: []string{"srv_2"}}},
+				},
+				{
+					Ref:        resource.Ref{Kind: route.Kind, Scope: env, Name: "direct-rt"},
+					MustCreate: true,
+					Servers:    []string{"srv_1"},
+					Spec:       &resourcev1.Route{Domain: "b-direct.example.com", Service: "web", Port: 8080, Fleet: &resourcev1.RouteFleet{Awaiting: []string{"srv_2"}}},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := eng.Apply(t.Context(), plan.Change); err != nil {
+			t.Fatal(err)
+		}
+
+		r := &Returns{
+			DB:      db,
+			Decoder: keeper,
+			Engine:  refusingDomainEngine{returnsEngine: eng, refuseDomain: "a-entry.example.com"},
+			Ready:   func(id string) bool { return id == "srv_2" },
+			Mesh:    func() map[string]bool { return map[string]bool{"srv_1": true, "srv_2": true} },
+			Logger:  logger,
+		}
+		err = r.Once(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "a-entry.example.com") {
+			t.Fatalf("Once() error = %v, want error naming refused a-entry.example.com", err)
+		}
+
+		checkPlaced := func(name string) ([]string, []string) {
+			t.Helper()
+			var placed, awaiting []string
+			if err := db.View(t.Context(), func(tx *store.Tx) error {
+				row, err := tx.GetResource(t.Context(), string(route.Kind), env, name)
+				if err != nil {
+					return err
+				}
+				placed, err = tx.Placement(t.Context(), row.ID, row.Revision)
+				if err != nil {
+					return err
+				}
+				dec, err := keeper.Decode(t.Context(), tx, store.InRevision(row.ID, row.Kind, row.Revision), row.Spec)
+				if err != nil {
+					return err
+				}
+				awaiting = dec.(*resourcev1.Route).GetFleet().GetAwaiting()
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			slices.Sort(placed)
+			return placed, awaiting
+		}
+		if on, wait := checkPlaced("direct-rt"); !slices.Equal(on, []string{"srv_1", "srv_2"}) || len(wait) != 0 {
+			t.Fatalf("direct-rt after Once: placed=%v awaiting=%v, want [srv_1 srv_2] and empty awaiting", on, wait)
+		}
+		if on, wait := checkPlaced("entry-rt"); !slices.Equal(on, []string{"srv_1"}) || !slices.Equal(wait, []string{"srv_2"}) {
+			t.Fatalf("entry-rt after Once: placed=%v awaiting=%v, want unchanged [srv_1] awaiting [srv_2]", on, wait)
+		}
+	})
 }

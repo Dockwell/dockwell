@@ -52,6 +52,7 @@ import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { FleetEntrySheet, useHetznerOptions } from "../servers/ProvisionServer";
 import { type ServerStateFix, ServerStateFixButton, serverStateKind, useServerState } from "../servers/serverState";
 import { useFleetView } from "../servers/useFleet";
+import { ActionMenu, type MenuAction } from "../shell/ActionMenu";
 import { useWebsites } from "../websites/website";
 import { useLiveServerCheck } from "./fleetLive";
 import { LinkHoldAction, LinkHoldReason, LinkHoldState } from "./LinkHold";
@@ -207,7 +208,6 @@ export function TrafficPathSheet({
       projectId &&
       path &&
       !path.dnsMove &&
-      !path.cloudEntry &&
       !path.pendingCloudEntry &&
       path.entry &&
       !path.entry.tunnel &&
@@ -445,9 +445,13 @@ export function TrafficPathSheet({
       </Sheet>
     );
   }
-  // A Hetzner entry spreads a fleet domain's traffic; one server has none to spread.
+  // A Hetzner Cloud entry spreads a fleet domain's traffic; one server has none to spread.
+  const pendingNeedsRemovalReview = Boolean(
+    path?.pendingCloudEntry && (path.pendingCloudEntry.removalPending || path.pendingCloudEntry.cleanupNeeded),
+  );
+  const pendingSettingUp = Boolean(path?.pendingCloudEntry && !pendingNeedsRemovalReview);
   const entryAction =
-    path && !path.oneServer && may.allowed && options.data?.connected && !path.dnsMove ? (
+    path && !path.oneServer && may.allowed && options.data?.connected && !path.dnsMove && !pendingSettingUp ? (
       path.cloudEntry || path.pendingCloudEntry ? (
         <Button
           size="sm"
@@ -601,11 +605,25 @@ export function TrafficPathView({ path, dnsMoveActions }: { path: Path; dnsMoveA
               tone={path.pendingCloudEntry.cleanupNeeded ? "warning" : "info"}
               title={
                 path.pendingCloudEntry.cleanupNeeded
-                  ? t`Hetzner entry needs cleanup`
-                  : t`Hetzner entry is being removed`
+                  ? t`Hetzner Cloud entry needs cleanup`
+                  : path.pendingCloudEntry.removalPending
+                    ? t`Hetzner Cloud entry is being removed`
+                    : t`Hetzner Cloud entry is being set up`
               }
             >
-              <Trans>Direct DNS carries traffic while the Hetzner entry is removed.</Trans>
+              {path.pendingCloudEntry.cleanupNeeded ? (
+                <Trans>Direct DNS carries traffic while the failed Hetzner Cloud entry waits for cleanup.</Trans>
+              ) : path.pendingCloudEntry.removalPending ? (
+                path.cloudEntry ? (
+                  <Trans>The Hetzner Cloud entry still carries traffic until Dockwell restores direct DNS.</Trans>
+                ) : (
+                  <Trans>Direct DNS carries traffic while the Hetzner Cloud entry is removed.</Trans>
+                )
+              ) : path.cloudEntry ? (
+                <Trans>Traffic is moving to the Hetzner Cloud entry.</Trans>
+              ) : (
+                <Trans>Direct DNS carries traffic until the Hetzner Cloud entry is ready.</Trans>
+              )}
             </Callout>
           )}
           <Entry path={path} dnsMoveActions={dnsMoveActions} />
@@ -920,6 +938,8 @@ function ProviderRecordList({
   withdrawn,
   emptyText,
   gap,
+  cloudLabel,
+  cloudAddresses,
 }: {
   entry: TrafficEntry | undefined;
   heading: ReactNode;
@@ -927,22 +947,28 @@ function ProviderRecordList({
   emptyText?: ReactNode | undefined;
   /** What a nameserver of this provider failed to answer, while visitors may reach it (ADR 0138, section 8). */
   gap?: string | undefined;
+  /** Localized Hetzner entry label ("Hetzner load balancer" / "Hetzner floating IP") for entry-owned addresses. */
+  cloudLabel?: string | undefined;
+  cloudAddresses?: string[] | undefined;
 }) {
   return (
     <section className="traffic-dns-group">
       <p className="traffic-step-sub traffic-dns-group-title">{heading}</p>
       {entry && entry.records.length > 0 ? (
         <ul className="traffic-list">
-          {entry.records.map((r) => (
-            <li key={`${r.type} ${r.address}`} className="traffic-item">
-              <span className={r.withdrawn ? "traffic-mono traffic-withdrawn" : "traffic-mono"}>
-                {r.type} {r.address}
-              </span>
-              <span className="traffic-meta">
-                {r.withdrawn ? withdrawn(r.serverId, r.serverName || r.address) : r.serverName}
-              </span>
-            </li>
-          ))}
+          {entry.records.map((r) => {
+            const meta = r.withdrawn
+              ? withdrawn(r.serverId, r.serverName || r.address)
+              : r.serverName || (cloudLabel && !r.serverId && cloudAddresses?.includes(r.address) ? cloudLabel : "");
+            return (
+              <li key={`${r.type} ${r.address}`} className="traffic-item">
+                <span className={r.withdrawn ? "traffic-mono traffic-withdrawn" : "traffic-mono"}>
+                  {r.type} {r.address}
+                </span>
+                <span className="traffic-meta">{meta}</span>
+              </li>
+            );
+          })}
         </ul>
       ) : emptyText ? (
         <p className="traffic-meta">{emptyText}</p>
@@ -1002,25 +1028,8 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
   };
   const entry = path.entry;
   const cloud = path.cloudEntry;
-  if (cloud)
-    return (
-      <>
-        <p className="traffic-step-sub">{cloud.floatingIp ? t`Hetzner floating IP` : t`Hetzner load balancer`}</p>
-        <p className="traffic-step-sub">
-          {cloud.location} · {cloud.pool}
-        </p>
-        <ul className="traffic-list">
-          {[
-            ...cloud.addresses,
-            ...(cloud.floatingIp ? (entry?.records ?? []).filter((r) => r.type === "AAAA").map((r) => r.address) : []),
-          ].map((address) => (
-            <li key={address} className="traffic-item traffic-mono">
-              {address}
-            </li>
-          ))}
-        </ul>
-      </>
-    );
+  const cloudLabel = cloud ? (cloud.floatingIp ? t`Hetzner floating IP` : t`Hetzner load balancer`) : undefined;
+  const cloudSubtitle = cloud ? [cloudLabel, cloud.location, cloud.pool].filter(Boolean).join(" · ") : undefined;
   if (path.dnsMove) {
     const move = path.dnsMove;
     const batch = move.batch;
@@ -1062,6 +1071,7 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
       const countText = plural(totalMembers, { one: "# domain", other: "# domains" });
       return (
         <div className="traffic-dns-move">
+          {cloudSubtitle ? <p className="traffic-step-sub">{cloudSubtitle}</p> : null}
           <p className="traffic-step-sub">
             {batch.phase === DnsMovePhase.RELEASING ? (
               <Trans>
@@ -1111,6 +1121,8 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
               withdrawn={withdrawn}
               emptyText={<Trans>No managed records</Trans>}
               gap={gapWords(move.gaps.find((g) => g.side === TrafficDnsMoveGap_Side.SOURCE))}
+              cloudLabel={cloudLabel}
+              cloudAddresses={cloud?.addresses}
             />
             <ProviderRecordList
               entry={move.destinationEntry}
@@ -1118,6 +1130,8 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
               withdrawn={withdrawn}
               emptyText={<Trans>No live records yet</Trans>}
               gap={gapWords(move.gaps.find((g) => g.side === TrafficDnsMoveGap_Side.DESTINATION))}
+              cloudLabel={cloudLabel}
+              cloudAddresses={cloud?.addresses}
             />
           </div>
           {entry?.ipv6Unchecked || move.destinationEntry?.ipv6Unchecked ? (
@@ -1174,8 +1188,28 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
       move.expectedNameservers.length > 0;
     const siblingOtherConn = move.siblingOtherConnection;
     const standaloneFromConn = move.fromProvider || fromLabel;
+    const standaloneMoreActions: MenuAction[] = [];
+    if (move.canCancel && dnsMoveActions?.mayMoveDns && (!move.toUnreadable || dnsMoveActions.mayForceCheck)) {
+      standaloneMoreActions.push({
+        id: "cancel-move",
+        icon: "undo",
+        danger: true,
+        label: move.toUnreadable ? t`Cancel and release new records` : t`Cancel move`,
+        onSelect: () => dnsMoveActions.onCancel(move.toUnreadable),
+      });
+    }
+    if (dnsMoveActions?.mayForceCheck && dnsMoveActions.onReleaseDns) {
+      standaloneMoreActions.push({
+        id: "release-dns",
+        icon: "x",
+        danger: true,
+        label: t`Release DNS management`,
+        onSelect: dnsMoveActions.onReleaseDns,
+      });
+    }
     return (
       <div className="traffic-dns-move">
+        {cloudSubtitle ? <p className="traffic-step-sub">{cloudSubtitle}</p> : null}
         <div className="traffic-dns-move-status">
           <StatusBadge status={look.status} label={look.label} />
         </div>
@@ -1225,7 +1259,10 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
                 </p>
               ) : move.siblingBlockedByCloudEntry ? (
                 <p className="zone-batch-meta">
-                  <Trans>Remove the Hetzner cloud entry on the other domain before moving the zone.</Trans>
+                  <Trans>
+                    Wait for the Hetzner Cloud entry change on the other domain to finish, or review its cleanup in
+                    Traffic path, before moving the zone.
+                  </Trans>
                 </p>
               ) : move.siblingBlockedByOtherConnection ? (
                 <p className="zone-batch-meta">
@@ -1321,15 +1358,12 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
               {move.fromUnreadable ? <Trans>Finish and release old records</Trans> : <Trans>Finish move</Trans>}
             </Button>
           ) : null}
-          {move.canCancel && dnsMoveActions?.mayMoveDns && (!move.toUnreadable || dnsMoveActions.mayForceCheck) ? (
-            <Button variant="ghost" size="sm" onClick={() => dnsMoveActions.onCancel(move.toUnreadable)}>
-              {move.toUnreadable ? <Trans>Cancel and release new records</Trans> : <Trans>Cancel move</Trans>}
-            </Button>
-          ) : null}
-          {dnsMoveActions?.mayForceCheck && dnsMoveActions.onReleaseDns ? (
-            <Button variant="ghost" size="sm" onClick={dnsMoveActions.onReleaseDns}>
-              <Trans>Release DNS management</Trans>
-            </Button>
+          {standaloneMoreActions.length > 0 ? (
+            <ActionMenu
+              label={t`More actions for ${path.domain} move`}
+              text={t`More`}
+              actions={standaloneMoreActions}
+            />
           ) : null}
         </div>
         <div className="traffic-dns-groups">
@@ -1339,6 +1373,8 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
             withdrawn={withdrawn}
             emptyText={<Trans>No managed records</Trans>}
             gap={gapWords(move.gaps.find((g) => g.side === TrafficDnsMoveGap_Side.SOURCE))}
+            cloudLabel={cloudLabel}
+            cloudAddresses={cloud?.addresses}
           />
           <ProviderRecordList
             entry={move.destinationEntry}
@@ -1346,6 +1382,8 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
             withdrawn={withdrawn}
             emptyText={<Trans>No live records yet</Trans>}
             gap={gapWords(move.gaps.find((g) => g.side === TrafficDnsMoveGap_Side.DESTINATION))}
+            cloudLabel={cloudLabel}
+            cloudAddresses={cloud?.addresses}
           />
         </div>
         {entry?.ipv6Unchecked || move.destinationEntry?.ipv6Unchecked ? (
@@ -1354,6 +1392,164 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
           </p>
         ) : null}
       </div>
+    );
+  }
+  const providerName = entry ? providerDisplayName(entry.providerKind) : "";
+  const moveTargets = dnsMoveActions?.moveTargets ?? [];
+  const singleTarget = moveTargets.length === 1 ? moveTargets[0] : undefined;
+  const singleTargetLabel = singleTarget
+    ? providerDisplayName(singleTarget.provider) === providerName && singleTarget.name
+      ? `${providerCardName(singleTarget.provider)} (${singleTarget.name})`
+      : providerCardName(singleTarget.provider)
+    : "";
+  const zonePreview = dnsMoveActions?.zoneBatchPreview;
+  const zone = zonePreview?.zone ?? "";
+  const zoneTotal = zonePreview ? zonePreview.domains.length + zonePreview.hiddenDomains : 0;
+  const previewList = zonePreview ? zonePreview.domains.join(", ") : "";
+  const previewOtherTotal = zonePreview
+    ? zonePreview.blockedOtherConnectionDomains.length + zonePreview.hiddenBlockedOtherConnectionDomains
+    : 0;
+  const previewOtherList = zonePreview ? zonePreview.blockedOtherConnectionDomains.join(", ") : "";
+  const previewOtherConn = zonePreview?.blockedOtherConnection ?? "";
+  const entryConn = entry?.provider || providerName;
+  const previewOtherNote =
+    zonePreview && (previewOtherTotal > 0 || zonePreview.zoneRecordsUnreadable) ? (
+      <>
+        {zonePreview.zoneRecordsUnreadable ? (
+          <p className="traffic-meta">
+            {t`Dockwell couldn't read DNS receipts for ${zone} to check every domain in the zone.`}
+          </p>
+        ) : null}
+        {previewOtherTotal > 0 ? (
+          <p className="traffic-meta">
+            {zonePreview.hiddenBlockedOtherConnectionDomains === 0 &&
+            zonePreview.blockedOtherConnectionDomains.length <= 4 &&
+            previewOtherConn
+              ? zonePreview.blockedOtherConnectionDomains.length === 1
+                ? t`${previewOtherList} publishes through ${previewOtherConn}, another connection to ${zone}. Publish it through ${entryConn} to move it with the zone.`
+                : t`${previewOtherList} publish through ${previewOtherConn}, another connection to ${zone}. Publish them through ${entryConn} to move them with the zone.`
+              : plural(previewOtherTotal, {
+                  one: `# other domain in ${zone} publishes through another connection to the same zone. Publish it through ${entryConn} to move it with the zone.`,
+                  other: `# other domains in ${zone} publish through another connection to the same zone. Publish them through ${entryConn} to move them with the zone.`,
+                })}
+          </p>
+        ) : null}
+      </>
+    ) : null;
+  const activeBatchToLabel = zonePreview?.activeBatchId
+    ? dnsProviderLabel(
+        zonePreview.activeToProviderKind,
+        zonePreview.activeToProvider,
+        providerDisplayName(zonePreview.activeToProviderKind) === providerName,
+      )
+    : "";
+  const moveActionsBlock = zonePreview?.activeBatchId ? (
+    <div className="traffic-batch-preview">
+      <p className="traffic-meta">
+        {activeBatchToLabel ? (
+          <Trans>
+            {zone} is moving to {activeBatchToLabel}.
+          </Trans>
+        ) : (
+          <Trans>{zone} has a DNS move in progress.</Trans>
+        )}
+      </p>
+      {dnsMoveActions?.mayMoveDns && zonePreview.canAct && dnsMoveActions.onJoinBatch ? (
+        <div className="traffic-actions">
+          <Button variant="secondary" size="sm" onClick={() => dnsMoveActions.onJoinBatch?.(zonePreview.activeBatchId)}>
+            <Trans>Add to {zone} move</Trans>
+          </Button>
+        </div>
+      ) : !zonePreview.canAct ? (
+        <p className="traffic-meta">
+          <Trans>
+            Ask an install admin or someone with access to every project in {zone} to add this domain to the move.
+          </Trans>
+        </p>
+      ) : null}
+    </div>
+  ) : dnsMoveActions?.mayMoveDns && moveTargets.length > 0 ? (
+    zonePreview && zoneTotal >= 2 ? (
+      <div className="traffic-batch-preview">
+        <div className="traffic-actions">
+          {singleTarget ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!zonePreview.canAct}
+              onClick={() => dnsMoveActions.onStart(singleTarget.name, { zoneBatch: true })}
+            >
+              <Trans>
+                Move zone {zone} to {singleTargetLabel}
+              </Trans>
+            </Button>
+          ) : (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!zonePreview.canAct}
+              onClick={() => dnsMoveActions.onPickTarget({ zoneBatch: true })}
+            >
+              <Trans>Move zone {zone}</Trans>
+            </Button>
+          )}
+        </div>
+        <p className="traffic-meta">
+          {!zonePreview.canAct
+            ? t`Moving all ${zoneTotal} domains in ${zone} needs an install admin or access to every project in the zone.`
+            : zonePreview.hiddenDomains === 0 && zonePreview.domains.length <= 4
+              ? t`Moves ${zoneTotal} domains in ${zone} together: ${previewList}.`
+              : t`Moves ${zoneTotal} domains in ${zone} together.`}
+        </p>
+        {previewOtherNote}
+      </div>
+    ) : (
+      <div className="traffic-batch-preview">
+        <div className="traffic-actions">
+          {singleTarget ? (
+            <Button variant="secondary" size="sm" onClick={() => dnsMoveActions.onStart(singleTarget.name)}>
+              <Trans>Move to {singleTargetLabel}</Trans>
+            </Button>
+          ) : (
+            <Button variant="secondary" size="sm" onClick={() => dnsMoveActions.onPickTarget()}>
+              <Trans>Move DNS provider</Trans>
+            </Button>
+          )}
+        </div>
+        {previewOtherNote}
+      </div>
+    )
+  ) : null;
+  if (cloud) {
+    const cloudDirectV6 = cloud.floatingIp
+      ? (entry?.records ?? [])
+          .filter((r) => r.type === "AAAA" && !cloud.addresses.includes(r.address))
+          .map((r) => r.address)
+      : [];
+    const cloudWhere = [cloud.location, cloud.pool].filter(Boolean).join(" · ");
+    const cloudHeading = [cloudLabel, cloudWhere].filter(Boolean).join(" · ");
+    return (
+      <>
+        <p className="traffic-step-sub">{cloudHeading}</p>
+        {entry?.provider && entry.zone ? (
+          <p className="traffic-meta">
+            <Trans>
+              {providerName}, zone {entry.zone}
+            </Trans>
+          </p>
+        ) : null}
+        <ul className="traffic-list">
+          {[...cloud.addresses, ...cloudDirectV6].map((address) => (
+            <li key={address} className="traffic-item traffic-mono">
+              {address}
+            </li>
+          ))}
+        </ul>
+        {entry?.provider && !path.pendingCloudEntry ? moveActionsBlock : null}
+        {path.certificateRenewal ? (
+          <CertificateRenewalLine renewal={path.certificateRenewal} dnsMoveActions={dnsMoveActions} />
+        ) : null}
+      </>
     );
   }
   if (!entry) return null;
@@ -1391,55 +1587,6 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
       </>
     );
   }
-  const providerName = providerDisplayName(entry.providerKind);
-  const moveTargets = dnsMoveActions?.moveTargets ?? [];
-  const singleTarget = moveTargets.length === 1 ? moveTargets[0] : undefined;
-  const singleTargetLabel = singleTarget
-    ? providerDisplayName(singleTarget.provider) === providerName && singleTarget.name
-      ? `${providerCardName(singleTarget.provider)} (${singleTarget.name})`
-      : providerCardName(singleTarget.provider)
-    : "";
-  const zonePreview = dnsMoveActions?.zoneBatchPreview;
-  const zone = zonePreview?.zone ?? "";
-  const zoneTotal = zonePreview ? zonePreview.domains.length + zonePreview.hiddenDomains : 0;
-  const previewList = zonePreview ? zonePreview.domains.join(", ") : "";
-  const previewOtherTotal = zonePreview
-    ? zonePreview.blockedOtherConnectionDomains.length + zonePreview.hiddenBlockedOtherConnectionDomains
-    : 0;
-  const previewOtherList = zonePreview ? zonePreview.blockedOtherConnectionDomains.join(", ") : "";
-  const previewOtherConn = zonePreview?.blockedOtherConnection ?? "";
-  const entryConn = entry.provider || providerName;
-  const previewOtherNote =
-    zonePreview && (previewOtherTotal > 0 || zonePreview.zoneRecordsUnreadable) ? (
-      <>
-        {zonePreview.zoneRecordsUnreadable ? (
-          <p className="traffic-meta">
-            {t`Dockwell couldn't read DNS receipts for ${zone} to check every domain in the zone.`}
-          </p>
-        ) : null}
-        {previewOtherTotal > 0 ? (
-          <p className="traffic-meta">
-            {zonePreview.hiddenBlockedOtherConnectionDomains === 0 &&
-            zonePreview.blockedOtherConnectionDomains.length <= 4 &&
-            previewOtherConn
-              ? zonePreview.blockedOtherConnectionDomains.length === 1
-                ? t`${previewOtherList} publishes through ${previewOtherConn}, another connection to ${zone}. Publish it through ${entryConn} to move it with the zone.`
-                : t`${previewOtherList} publish through ${previewOtherConn}, another connection to ${zone}. Publish them through ${entryConn} to move them with the zone.`
-              : plural(previewOtherTotal, {
-                  one: `# other domain in ${zone} publishes through another connection to the same zone. Publish it through ${entryConn} to move it with the zone.`,
-                  other: `# other domains in ${zone} publish through another connection to the same zone. Publish them through ${entryConn} to move them with the zone.`,
-                })}
-          </p>
-        ) : null}
-      </>
-    ) : null;
-  const activeBatchToLabel = zonePreview?.activeBatchId
-    ? dnsProviderLabel(
-        zonePreview.activeToProviderKind,
-        zonePreview.activeToProvider,
-        providerDisplayName(zonePreview.activeToProviderKind) === providerName,
-      )
-    : "";
   return (
     <>
       <p className="traffic-step-sub">
@@ -1468,87 +1615,7 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
           <Trans>AAAA records follow the IPv4 check, as the control server has no IPv6</Trans>
         </p>
       ) : null}
-      {zonePreview?.activeBatchId ? (
-        <div className="traffic-batch-preview">
-          <p className="traffic-meta">
-            {activeBatchToLabel ? (
-              <Trans>
-                {zone} is moving to {activeBatchToLabel}.
-              </Trans>
-            ) : (
-              <Trans>{zone} has a DNS move in progress.</Trans>
-            )}
-          </p>
-          {dnsMoveActions?.mayMoveDns && zonePreview.canAct && dnsMoveActions.onJoinBatch ? (
-            <div className="traffic-actions">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => dnsMoveActions.onJoinBatch?.(zonePreview.activeBatchId)}
-              >
-                <Trans>Add to {zone} move</Trans>
-              </Button>
-            </div>
-          ) : !zonePreview.canAct ? (
-            <p className="traffic-meta">
-              <Trans>
-                Ask an install admin or someone with access to every project in {zone} to add this domain to the move.
-              </Trans>
-            </p>
-          ) : null}
-        </div>
-      ) : dnsMoveActions?.mayMoveDns && moveTargets.length > 0 ? (
-        zonePreview && zoneTotal >= 2 ? (
-          <div className="traffic-batch-preview">
-            <div className="traffic-actions">
-              {singleTarget ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={!zonePreview.canAct}
-                  onClick={() => dnsMoveActions.onStart(singleTarget.name, { zoneBatch: true })}
-                >
-                  <Trans>
-                    Move zone {zone} to {singleTargetLabel}
-                  </Trans>
-                </Button>
-              ) : (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={!zonePreview.canAct}
-                  onClick={() => dnsMoveActions.onPickTarget({ zoneBatch: true })}
-                >
-                  <Trans>Move zone {zone}</Trans>
-                </Button>
-              )}
-            </div>
-            <p className="traffic-meta">
-              {!zonePreview.canAct
-                ? t`Moving all ${zoneTotal} domains in ${zone} needs an install admin or access to every project in the zone.`
-                : zonePreview.hiddenDomains === 0 && zonePreview.domains.length <= 4
-                  ? t`Moves ${zoneTotal} domains in ${zone} together: ${previewList}.`
-                  : t`Moves ${zoneTotal} domains in ${zone} together.`}
-            </p>
-            {previewOtherNote}
-          </div>
-        ) : (
-          <div className="traffic-batch-preview">
-            <div className="traffic-actions">
-              {singleTarget ? (
-                <Button variant="secondary" size="sm" onClick={() => dnsMoveActions.onStart(singleTarget.name)}>
-                  <Trans>Move to {singleTargetLabel}</Trans>
-                </Button>
-              ) : (
-                <Button variant="secondary" size="sm" onClick={() => dnsMoveActions.onPickTarget()}>
-                  <Trans>Move DNS provider</Trans>
-                </Button>
-              )}
-            </div>
-            {previewOtherNote}
-          </div>
-        )
-      ) : null}
+      {moveActionsBlock}
     </>
   );
 }

@@ -22,14 +22,15 @@ type ZoneRecordReader interface {
 // zone's nameservers would take another Dockwell domain offline (ADR 0138,
 // section 8, part c; Z1, Y1).
 type ZoneCandidateRoute struct {
-	RouteID       string
-	Domain        string
-	Provider      string
-	Way           resourcev1.RouteWay
-	MoveProvider  string
-	HasCloudEntry bool
-	Manual        bool
-	ProjectID     string
+	RouteID           string
+	Domain            string
+	Provider          string
+	Way               resourcev1.RouteWay
+	MoveProvider      string
+	HasCloudEntry     bool
+	CloudEntryCleanup bool
+	Manual            bool
+	ProjectID         string
 }
 
 // ZoneHoldQuery identifies the zone and source provider/zone ID being moved.
@@ -181,10 +182,17 @@ func PostSwitchFixSentence(hold ZoneHoldResult, zone, fromProvider, toLabel stri
 	case hasTunnel:
 		return "Move " + pronoun + " off the Cloudflare tunnel and publish " + pronoun + " through " + toLabel + ", or remove " + routesWord + "."
 	case hasCloud:
-		if plural {
-			return "Remove their Hetzner cloud entries and publish them through " + toLabel + ", or remove their routes."
+		hasCleanup := slices.ContainsFunc(hold.BlockedCloudEntry, func(r ZoneCandidateRoute) bool { return r.CloudEntryCleanup })
+		if hasCleanup {
+			if plural {
+				return "Review their Hetzner Cloud entry cleanups in Traffic path, then add them to the move or publish them through " + toLabel + ", or remove their routes."
+			}
+			return "Review its Hetzner Cloud entry cleanup in Traffic path, then add it to the move or publish it through " + toLabel + ", or remove its route."
 		}
-		return "Remove its Hetzner cloud entry and publish it through " + toLabel + ", or remove its route."
+		if plural {
+			return "Wait for their Hetzner Cloud entry changes to finish, then add them to the move or publish them through " + toLabel + ", or remove their routes."
+		}
+		return "Wait for its Hetzner Cloud entry change to finish, then add it to the move or publish it through " + toLabel + ", or remove its route."
 	case hasStandalone:
 		if plural {
 			return "Finish or cancel their moves, or remove their routes."
@@ -209,7 +217,10 @@ func HoldReasonForOtherGap(hold ZoneHoldResult, zone, fromProvider string, isBat
 	case len(hold.BlockedTunnel) > 0:
 		return "Nameservers are held because another domain in " + zone + " uses a Cloudflare tunnel on the old provider. Move it off the tunnel before switching nameservers."
 	case len(hold.BlockedCloudEntry) > 0:
-		return "Nameservers are held because another domain in " + zone + " uses a Hetzner cloud entry on the old provider. Remove the cloud entry before switching nameservers."
+		if slices.ContainsFunc(hold.BlockedCloudEntry, func(r ZoneCandidateRoute) bool { return r.CloudEntryCleanup }) {
+			return "Nameservers are held because another domain in " + zone + " has a Hetzner Cloud entry that needs cleanup on the old provider. Review its removal in Traffic path before switching nameservers."
+		}
+		return "Nameservers are held because another domain in " + zone + " has a Hetzner Cloud entry change in progress on the old provider. Wait for the Hetzner Cloud entry change to finish before switching nameservers."
 	case isBatch:
 		return "Nameservers are held because other Dockwell domains in " + zone + " are still on the old provider. Add them to " + zone + "'s move on Domains before switching nameservers."
 	default:

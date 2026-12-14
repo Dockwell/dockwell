@@ -166,14 +166,7 @@ func (r *cloudEntryRoutes) Probe(ctx context.Context, a store.CloudAsset) bool {
 
 func cloudOwnsDNS(ctx context.Context, db *store.DB, domain string) (ipv4, ipv6 bool, err error) {
 	err = db.View(ctx, func(tx *store.Tx) error {
-		assets, err := tx.CloudAssets(ctx, string(cloud.EntryKind))
-		for i := range assets {
-			a := &assets[i]
-			if a.Name == domain && (a.State == "ready" || a.State == "switching") {
-				ipv4, ipv6 = a.IPv4 != "", a.IPv6 != ""
-				break
-			}
-		}
+		_, ipv4, ipv6, err = publish.CloudEntryOwnsDNS(ctx, tx, domain)
 		return err
 	})
 	return ipv4, ipv6, err

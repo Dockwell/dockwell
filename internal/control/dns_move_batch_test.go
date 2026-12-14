@@ -1045,11 +1045,11 @@ func TestZoneBatchHoldsNameserversForTunnelCloudEntryAndListsManual(t *testing.T
 		t.Fatalf("ExpectedNameservers did not return after tunnel removal")
 	}
 
-	// Z1: add a direct route backed by an active Hetzner cloud entry -> ExpectedNameservers cleared!
+	// Z1 + ADR 0138 part (e): add a direct route backed by an in-transition Hetzner cloud entry -> ExpectedNameservers cleared!
 	ms.publishOnOne(t, "lb", lbDomain, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
 	if err := ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
 		return tx.PutCloudAsset(t.Context(), store.CloudAsset{
-			ResourceID: "cld_entry_lb", ChangeID: start.Msg.GetChange().GetId(), Kind: string(cloud.EntryKind), Name: lbDomain, State: "ready",
+			ResourceID: "cld_entry_lb", ChangeID: start.Msg.GetChange().GetId(), Kind: string(cloud.EntryKind), Name: lbDomain, State: "switching",
 		})
 	}); err != nil {
 		t.Fatal(err)
