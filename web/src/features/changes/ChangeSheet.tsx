@@ -1700,8 +1700,14 @@ function PlanBody({
     const fromKind = dnsMoveMeta.get("Dockwell-From-Provider-Kind") ?? "";
     const toProvider = dnsMoveMeta.get("Dockwell-To-Provider") ?? "";
     const toKind = dnsMoveMeta.get("Dockwell-To-Provider-Kind") ?? "";
+    if (dnsMoveSubreason === "cloud_entry_cleanup" && domain) {
+      return t`${domain} has a Hetzner Cloud entry that needs cleanup, so Dockwell can't move its DNS provider yet. Open Traffic path to review its removal before moving its DNS provider.`;
+    }
     if (dnsMoveSubreason === "cloud_entry" && domain) {
-      return t`${domain} has a Hetzner cloud entry change in progress, so Dockwell can't move its DNS provider yet. Wait for it to finish in Traffic path before moving its DNS provider.`;
+      return t`${domain} has a Hetzner Cloud entry change in progress, so Dockwell can't move its DNS provider yet. Wait for the Hetzner Cloud entry change to finish in Traffic path before moving its DNS provider.`;
+    }
+    if (dnsMoveSubreason === "cloud_entry_proxy" && domain) {
+      return t`${domain} uses a Hetzner Cloud entry, so Cloudflare's proxy would break its direct TCP pass-through. Move it with DNS-only records instead.`;
     }
     if (domain && (fromKind || fromProvider) && (toKind || toProvider)) {
       let fromName = fromKind ? providerDisplayName(fromKind) : fromProvider;

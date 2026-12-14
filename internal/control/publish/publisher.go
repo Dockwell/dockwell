@@ -1689,23 +1689,47 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 	if len(servers) == 0 && r.Server != "" {
 		servers = []string{r.Server}
 	}
-	entry, hasEntry, err := p.readyCloudEntry(ctx, name)
+	entry, rawOwnsV4, rawOwnsV6, err := p.cloudEntryOwnsDNS(ctx, name)
 	if err != nil {
 		return nil, nil, err
 	}
+	// Limit entry-aware DNS planning to DNS provider move transitions (E2).
+	// On DNS-neutral edits (such as port changes) or server removals, preserve
+	// existing receipts for every family where CloudEntryOwnsDNS is true (ready,
+	// switching, committed removal before its DNS step, or partial fallback) so
+	// no plan ever deletes an entry-owned record while the record keeper won't
+	// restore direct records (E1).
+	entryMovePlan := !r.RemovesEntry && (liveSource != nil || isEntryMoveTransition(r)) && !isEntryNeutralEdit(r)
+	scopeFellBack := func(typ string) bool {
+		hasEntryReceipt := false
+		hasPublishedDirect := false
+		for i := range written {
+			w := &written[i]
+			if !sameRecordScope(*w, t) || w.Type != typ {
+				continue
+			}
+			if isCloudEntryRecord(*w) {
+				hasEntryReceipt = true
+			} else if w.State == store.CloudflarePublished {
+				hasPublishedDirect = true
+			}
+		}
+		return !hasEntryReceipt && hasPublishedDirect
+	}
+	preserveV4 := !r.RemovesEntry && rawOwnsV4 && !entryMovePlan
+	preserveV6 := !r.RemovesEntry && rawOwnsV6 && !entryMovePlan
+	entryOwnsV4 := !r.RemovesEntry && rawOwnsV4 && entryMovePlan && !scopeFellBack("A")
+	entryOwnsV6 := !r.RemovesEntry && rawOwnsV6 && entryMovePlan && !scopeFellBack("AAAA")
 	var entryComment string
-	var entryOwnsV4, entryOwnsV6 bool
-	var want, heldFallback []dnsproviders.Record
-	if hasEntry {
+	if !r.RemovesEntry && (rawOwnsV4 || rawOwnsV6) && entry.Marker != "" {
 		entryComment = entryRecordComment(entry)
-		if entry.IPv4 != "" {
-			entryOwnsV4 = true
-			want = append(want, dnsproviders.Record{Type: "A", Name: name, Content: entry.IPv4, TTL: FleetTTL, Comment: entryComment})
-		}
-		if entry.IPv6 != "" {
-			entryOwnsV6 = true
-			want = append(want, dnsproviders.Record{Type: "AAAA", Name: name, Content: entry.IPv6, TTL: FleetTTL, Comment: entryComment})
-		}
+	}
+	var want, heldFallback []dnsproviders.Record
+	if entryOwnsV4 {
+		want = append(want, dnsproviders.Record{Type: "A", Name: name, Content: entry.IPv4, TTL: FleetTTL, Comment: entryComment})
+	}
+	if entryOwnsV6 {
+		want = append(want, dnsproviders.Record{Type: "AAAA", Name: name, Content: entry.IPv6, TTL: FleetTTL, Comment: entryComment})
 	}
 	ofServer := map[string]string{} // a record's server, by its content
 	nameOf := map[string]string{}   // a server's name, by its ID
@@ -1721,6 +1745,9 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 		for _, d := range recs {
 			if !d.Proxied {
 				d.TTL = FleetTTL
+			}
+			if (d.Type == "A" && preserveV4) || (d.Type == "AAAA" && preserveV6) {
+				continue
 			}
 			if (d.Type == "A" && entryOwnsV4) || (d.Type == "AAAA" && entryOwnsV6) {
 				if !slices.ContainsFunc(heldFallback, func(x dnsproviders.Record) bool { return x.Type == d.Type && x.Content == d.Content }) {
@@ -1755,6 +1782,23 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 		return c == comment || (entryComment != "" && c == entryComment)
 	}
 	keep := map[string]bool{}
+	if preserveV4 || preserveV6 {
+		for i := range written {
+			w := &written[i]
+			if !sameRecordScope(*w, t) {
+				continue
+			}
+			if (w.Type == "A" && preserveV4) || (w.Type == "AAAA" && preserveV6) {
+				// On a reviewed server removal, drop only the removed server's
+				// withdrawn fallback receipt; preserve every live record and
+				// remaining receipt untouched (E1).
+				if r.ServerRemoval && !isCloudEntryRecord(*w) && w.State != store.CloudflarePublished && w.ServerID != "" && !slices.Contains(servers, w.ServerID) {
+					continue
+				}
+				keep[w.ID] = true
+			}
+		}
+	}
 	var steps []resource.Step
 	if liveSource == nil {
 		var reconnectSteps []resource.Step
@@ -1787,6 +1831,9 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 		}
 	} else {
 		for _, x := range there {
+			if (x.Type == "A" && preserveV4) || (x.Type == "AAAA" && preserveV6) {
+				continue
+			}
 			if addressLike(x.Type) && ours(x.ID) == nil && !ownComment(x.Comment) {
 				blocking = append(blocking, x)
 			}
@@ -1944,7 +1991,7 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 		base := resource.ProviderStep{
 			Provider: t.provider, ProviderKind: t.providerKind, Action: resource.ProviderCreateRecord,
 			Target: t.zone.Name, Name: name, ZoneID: t.zone.ID,
-			To:     p.writesWords(ctx, t, d) + ", held for direct fallback while the Hetzner entry is active",
+			To:     p.writesWords(ctx, t, d) + ", held for direct fallback while the Hetzner Cloud entry is active",
 			Record: &resource.ProviderRecord{Type: d.Type, Name: d.Name, Content: d.Content, Proxied: d.Proxied, TTL: d.TTL, Comment: d.Comment, Server: server},
 		}
 		if liveSource != nil {

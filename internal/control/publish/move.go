@@ -750,7 +750,7 @@ func validateMoveDestination(domain string, src, dst *target, toWay resourcev1.R
 // an entry create/remove is in transition or when a proxy destination is asked
 // for (ADR 0138, section 8, part e).
 func (p *Publisher) checkCloudEntryForMove(ctx context.Context, domain, fromProvider, fromKind, toProvider, toKind string, toWay resourcev1.RouteWay) error {
-	var inTransition, hasReady bool
+	var inTransition, needsCleanup, hasReady bool
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
 		entries, err := tx.CloudAssets(ctx, string(cloud.EntryKind))
 		if err != nil {
@@ -761,15 +761,30 @@ func (p *Publisher) checkCloudEntryForMove(ctx context.Context, domain, fromProv
 			if !strings.EqualFold(a.Name, domain) || a.State == "retired" {
 				continue
 			}
-			if cloudEntryReady(ctx, tx, a) {
+			switch {
+			case cloudEntryReady(ctx, tx, a):
 				hasReady = true
-			} else {
+			case a.State == "cleanup":
+				needsCleanup = true
+			default:
 				inTransition = true
 			}
 		}
 		return nil
 	}); err != nil {
 		return err
+	}
+	if needsCleanup {
+		return &revision.LiveProviderMoveError{
+			Domain:       domain,
+			FromProvider: fromProvider,
+			FromKind:     fromKind,
+			ToProvider:   toProvider,
+			ToKind:       toKind,
+			IsFleet:      true,
+			SubReason:    "cloud_entry_cleanup",
+			Message:      domain + " has a Hetzner Cloud entry that needs cleanup, so Dockwell can't move its DNS provider yet. Review its removal in Traffic path first",
+		}
 	}
 	if inTransition {
 		return &revision.LiveProviderMoveError{
@@ -780,11 +795,20 @@ func (p *Publisher) checkCloudEntryForMove(ctx context.Context, domain, fromProv
 			ToKind:       toKind,
 			IsFleet:      true,
 			SubReason:    "cloud_entry",
-			Message:      domain + " has a Hetzner cloud entry change in progress. Wait for it to finish before moving its DNS provider",
+			Message:      domain + " has a Hetzner Cloud entry change in progress, so Dockwell can't move its DNS provider yet. Wait for the Hetzner Cloud entry change to finish first",
 		}
 	}
 	if hasReady && toWay == resourcev1.RouteWay_ROUTE_WAY_PROXY {
-		return fmt.Errorf("%s uses a Hetzner cloud entry, so it must publish with direct DNS rather than Cloudflare's proxy", domain)
+		return &revision.LiveProviderMoveError{
+			Domain:       domain,
+			FromProvider: fromProvider,
+			FromKind:     fromKind,
+			ToProvider:   toProvider,
+			ToKind:       toKind,
+			IsFleet:      true,
+			SubReason:    "cloud_entry_proxy",
+			Message:      domain + " uses a Hetzner Cloud entry, so Cloudflare's proxy would break its direct TCP pass-through. Move it with DNS-only records instead",
+		}
 	}
 	return nil
 }
@@ -1307,19 +1331,43 @@ func (p *Publisher) expectedServingAddresses(
 ) ([]expectedAddr, error) {
 	var out []expectedAddr
 	var skipV4, skipV6 bool
-	if entry, hasEntry, err := p.readyCloudEntry(ctx, domain); err != nil {
+	if entry, ownsV4, ownsV6, err := p.cloudEntryOwnsDNS(ctx, domain); err != nil {
 		return nil, err
-	} else if hasEntry {
-		// A ready Hetzner Cloud entry owns IPv4 (and IPv6 for a load balancer
-		// with IPv6), while a floating IPv4 keeps direct server IPv6 records
-		// (ADR 0138, section 8, part e).
-		if a, perr := netip.ParseAddr(strings.TrimSpace(entry.IPv4)); perr == nil {
-			out = append(out, expectedAddr{typ: "A", addr: a.Unmap()})
-			skipV4 = true
+	} else if ownsV4 || ownsV6 {
+		// If mid-move FallbackEntryDNS has already restored direct records and
+		// deleted the entry receipts across both providers, verify the restored
+		// direct addresses instead of the retiring entry address (E1/E7).
+		fellBack := func(typ string) bool {
+			hasEntry, hasPublishedDirect := false, false
+			for _, rows := range [][]store.CloudflareRecord{fromRows, toRows} {
+				for i := range rows {
+					w := &rows[i]
+					if w.Type != typ {
+						continue
+					}
+					if isCloudEntryRecord(*w) {
+						hasEntry = true
+					} else if w.State == store.CloudflarePublished {
+						hasPublishedDirect = true
+					}
+				}
+			}
+			return !hasEntry && hasPublishedDirect
 		}
-		if a, perr := netip.ParseAddr(strings.TrimSpace(entry.IPv6)); perr == nil {
-			out = append(out, expectedAddr{typ: "AAAA", addr: a.Unmap()})
-			skipV6 = true
+		// A Hetzner Cloud entry owns IPv4 (and IPv6 for a load balancer with
+		// IPv6), while a floating IPv4 keeps direct server IPv6 records
+		// (ADR 0138, section 8, part e).
+		if ownsV4 && !fellBack("A") {
+			if a, perr := netip.ParseAddr(strings.TrimSpace(entry.IPv4)); perr == nil {
+				out = append(out, expectedAddr{typ: "A", addr: a.Unmap()})
+				skipV4 = true
+			}
+		}
+		if ownsV6 && !fellBack("AAAA") {
+			if a, perr := netip.ParseAddr(strings.TrimSpace(entry.IPv6)); perr == nil {
+				out = append(out, expectedAddr{typ: "AAAA", addr: a.Unmap()})
+				skipV6 = true
+			}
 		}
 		if skipV4 && skipV6 {
 			return out, nil

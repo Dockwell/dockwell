@@ -3,12 +3,15 @@
 package publish
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
+
+	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
@@ -46,50 +49,93 @@ func cloudEntryReady(ctx context.Context, tx *store.Tx, a store.CloudAsset) bool
 	return true
 }
 
-// BlockingCloudEntryDomains returns lowercase domains whose Hetzner Cloud
-// entry is mid-transition (creating, switching, draining, cleanup, or pending
-// removal) and therefore holds zone moves until the entry change finishes.
+// CloudEntryBlockReason explains why an in-transition Hetzner Cloud entry
+// blocks starting a DNS provider move or switching zone nameservers.
+type CloudEntryBlockReason int
+
+const (
+	// CloudEntryNotBlocked means the domain has no blocking in-transition entry.
+	CloudEntryNotBlocked CloudEntryBlockReason = iota
+	// CloudEntryChanging means the entry is creating, switching, draining, or
+	// awaiting its committed removal step.
+	CloudEntryChanging
+	// CloudEntryNeedsCleanup means a failed create or removal left the entry in
+	// cleanup state and needs a reviewed entry removal rather than waiting (E4).
+	CloudEntryNeedsCleanup
+)
+
+// CloudEntryOwnsDNS reports whether domain currently has a non-retired Hetzner
+// Cloud entry that owns DNS for IPv4 and/or IPv6 (State == "ready" or
+// "switching", including when a removal revision has already cleared the
+// resource spec before its DNS restore step runs). Both fleetingress.Records
+// (cloudOwnsDNS) and Publisher use this exact predicate so a route plan never
+// deletes an entry-owned record while the record keeper won't restore direct
+// records (ADR 0138, section 8, part e, E1).
+func CloudEntryOwnsDNS(ctx context.Context, tx *store.Tx, domain string) (asset store.CloudAsset, ipv4, ipv6 bool, err error) {
+	entries, err := tx.CloudAssets(ctx, string(cloud.EntryKind))
+	if err != nil {
+		return store.CloudAsset{}, false, false, err
+	}
+	for i := range entries {
+		a := entries[i]
+		if strings.EqualFold(a.Name, domain) && (a.State == "ready" || a.State == "switching") {
+			return a, a.IPv4 != "", a.IPv6 != "", nil
+		}
+	}
+	return store.CloudAsset{}, false, false, nil
+}
+
+// BlockingCloudEntryStates returns lowercase domains whose Hetzner Cloud entry
+// is mid-transition (creating, switching, draining, cleanup, or pending
+// removal) mapped to whether it is changing or needs reviewed cleanup.
 // Stable ready entries are movable (ADR 0138, section 8, part e).
-func BlockingCloudEntryDomains(ctx context.Context, tx *store.Tx) (map[string]bool, error) {
+func BlockingCloudEntryStates(ctx context.Context, tx *store.Tx) (map[string]CloudEntryBlockReason, error) {
 	entries, err := tx.CloudAssets(ctx, string(cloud.EntryKind))
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]bool{}
+	out := map[string]CloudEntryBlockReason{}
 	for i := range entries {
 		a := entries[i]
 		if a.State == "retired" || a.Name == "" {
 			continue
 		}
 		if !cloudEntryReady(ctx, tx, a) {
-			out[strings.ToLower(strings.TrimSpace(a.Name))] = true
+			dom := strings.ToLower(strings.TrimSpace(a.Name))
+			if a.State == "cleanup" {
+				out[dom] = CloudEntryNeedsCleanup
+			} else if out[dom] != CloudEntryNeedsCleanup {
+				out[dom] = CloudEntryChanging
+			}
 		}
 	}
 	return out, nil
 }
 
-// readyCloudEntry returns domain's stable ready Hetzner Cloud entry, if any.
-func (p *Publisher) readyCloudEntry(ctx context.Context, domain string) (store.CloudAsset, bool, error) {
-	if p.DB == nil {
-		return store.CloudAsset{}, false, nil
+// BlockingCloudEntryDomains returns lowercase domains whose Hetzner Cloud
+// entry is mid-transition and holds zone moves until the entry change or
+// cleanup finishes. Stable ready entries are movable (ADR 0138, section 8, part e).
+func BlockingCloudEntryDomains(ctx context.Context, tx *store.Tx) (map[string]bool, error) {
+	states, err := BlockingCloudEntryStates(ctx, tx)
+	if err != nil {
+		return nil, err
 	}
-	var got store.CloudAsset
-	var ok bool
-	err := p.DB.View(ctx, func(tx *store.Tx) error {
-		entries, err := tx.CloudAssets(ctx, string(cloud.EntryKind))
-		if err != nil {
-			return err
-		}
-		for i := range entries {
-			a := entries[i]
-			if strings.EqualFold(a.Name, domain) && cloudEntryReady(ctx, tx, a) {
-				got, ok = a, true
-				return nil
-			}
-		}
-		return nil
+	out := make(map[string]bool, len(states))
+	for dom := range states {
+		out[dom] = true
+	}
+	return out, nil
+}
+
+func (p *Publisher) cloudEntryOwnsDNS(ctx context.Context, domain string) (asset store.CloudAsset, ipv4, ipv6 bool, err error) {
+	if p.DB == nil {
+		return store.CloudAsset{}, false, false, nil
+	}
+	err = p.DB.View(ctx, func(tx *store.Tx) error {
+		asset, ipv4, ipv6, err = CloudEntryOwnsDNS(ctx, tx, domain)
+		return err
 	})
-	return got, ok, err
+	return asset, ipv4, ipv6, err
 }
 
 func (p *Publisher) domainIsManualDNS(ctx context.Context, domain string) (bool, error) {
@@ -481,28 +527,120 @@ func (p *Publisher) restoreEntryDNS(ctx context.Context, t *target, direct []sto
 	return p.deleteEntryReceipts(ctx, t, a.Name)
 }
 
-// checkEntryRoute protects the direct DNS needed by an entry's removal plan,
-// including when deleting a route as part of its project or environment.
-// Finishing a reviewed DNS provider move to direct DNS (OWN_HTTPS) is allowed
-// so a fleet domain behind a Hetzner entry can move between DNS providers
-// without removing the entry first (ADR 0138, section 8, part e).
-func checkEntryRoute(ctx context.Context, tx *store.Tx, r revision.PublishRoute) error {
-	domain := r.Before.GetDomain()
+func sameServerSet(a, b []string) bool {
+	if len(a) == 0 && len(b) == 0 {
+		return true
+	}
+	na := slices.Clone(a)
+	nb := slices.Clone(b)
+	slices.Sort(na)
+	slices.Sort(nb)
+	na = slices.Compact(na)
+	nb = slices.Compact(nb)
+	return slices.Equal(na, nb)
+}
+
+func isEntryMoveTransition(r revision.PublishRoute) bool {
+	if r.Before == nil || r.After == nil {
+		return false
+	}
 	before, after := r.Before.GetPublish(), r.After.GetPublish()
-	finishingMove := before.GetMove() != nil && after != nil && after.GetMove() == nil &&
+	if before == nil || after == nil {
+		return false
+	}
+	if before.GetMove() == nil && after.GetMove() == nil && !r.ResumingDNSMove {
+		return false
+	}
+	if !strings.EqualFold(r.Before.GetDomain(), r.After.GetDomain()) ||
+		r.Before.GetFleet() == nil || r.After.GetFleet() == nil ||
+		r.Before.GetTls() != r.After.GetTls() ||
+		!sameServerSet(r.PreviousServers, r.Servers) {
+		return false
+	}
+	finishingMove := before.GetMove() != nil && after.GetMove() == nil &&
 		after.GetProvider() == before.GetMove().GetProvider() &&
 		after.GetWay() == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS
-	if r.RemovesEntry || r.Before.GetFleet() == nil || before == nil ||
-		(strings.EqualFold(domain, r.After.GetDomain()) && r.After.GetFleet() != nil &&
-			((before.GetProvider() == after.GetProvider() && before.GetWay() == after.GetWay()) || finishingMove)) {
+	return (before.GetProvider() == after.GetProvider() && before.GetWay() == after.GetWay()) || finishingMove
+}
+
+func isEntryNeutralEdit(r revision.PublishRoute) bool {
+	if r.Before == nil || r.After == nil {
+		return false
+	}
+	if !strings.EqualFold(r.Before.GetDomain(), r.After.GetDomain()) ||
+		r.Before.GetFleet() == nil || r.After.GetFleet() == nil ||
+		r.Before.GetTls() != r.After.GetTls() ||
+		!sameServerSet(r.PreviousServers, r.Servers) {
+		return false
+	}
+	before, after := r.Before.GetPublish(), r.After.GetPublish()
+	if proto.Equal(before, after) {
+		return true
+	}
+	// Changing only the manual certificate DNS-01 pin on an already-released
+	// (ROUTE_WAY_FRONT) route touches no DNS records and cannot affect the entry.
+	if before.GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT && after.GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT {
+		bCopy := proto.CloneOf(before)
+		aCopy := proto.CloneOf(after)
+		bCopy.CertificateDnsProvider, bCopy.CertificateDnsZoneId = "", ""
+		aCopy.CertificateDnsProvider, aCopy.CertificateDnsZoneId = "", ""
+		return proto.Equal(bCopy, aCopy)
+	}
+	return false
+}
+
+// checkEntryRoute protects a Hetzner Cloud entry's DNS and target invariants
+// across route edits (ADR 0125; ADR 0138, section 8, part e, E2).
+//
+// While a non-retired Hetzner Cloud entry exists for the domain, Dockwell allows:
+//   - reviewed DNS provider move transitions (Start, Join/Adopt, Finish to
+//     OWN_HTTPS, Cancel), which keep placement and TLS unchanged;
+//   - DNS- and placement-neutral route edits (same domain, fleet, servers, TLS,
+//     and publish spec, such as port or service changes) that cannot affect the
+//     entry's targets or DNS; and
+//   - reviewed server removals whose entry target detach/removal checks already
+//     ran in PlanServerEntryRemoval (r.RemovesEntry or r.ServerRemoval).
+//
+// All other route edits (including moving the route to different servers,
+// deleting the route, turning TLS off, or changing DNS publish settings outside
+// a move) are refused with fact, consequence, and fix naming the Hetzner Cloud
+// entry.
+func checkEntryRoute(ctx context.Context, tx *store.Tx, r revision.PublishRoute) error {
+	if r.RemovesEntry {
+		return nil
+	}
+	domain := cmp.Or(r.Before.GetDomain(), r.After.GetDomain())
+	if domain == "" {
 		return nil
 	}
 	entries, err := tx.CloudAssets(ctx, string(cloud.EntryKind))
 	if err != nil {
 		return err
 	}
-	if slices.ContainsFunc(entries, func(a store.CloudAsset) bool { return strings.EqualFold(a.Name, domain) && a.State != "retired" }) {
-		return fmt.Errorf("remove the Hetzner entry for %s before changing the fleet domain's direct DNS", domain)
+	hasEntry := slices.ContainsFunc(entries, func(a store.CloudAsset) bool {
+		return strings.EqualFold(a.Name, domain) && a.State != "retired"
+	})
+	if !hasEntry {
+		return nil
 	}
-	return nil
+	if r.ServerRemoval && r.Before != nil && r.After != nil &&
+		strings.EqualFold(r.Before.GetDomain(), r.After.GetDomain()) &&
+		r.Before.GetFleet() != nil && r.After.GetFleet() != nil &&
+		r.Before.GetTls() == r.After.GetTls() &&
+		proto.Equal(r.Before.GetPublish(), r.After.GetPublish()) {
+		return nil
+	}
+	if isEntryNeutralEdit(r) || isEntryMoveTransition(r) {
+		return nil
+	}
+	if r.Before == nil {
+		return fmt.Errorf("%s uses a Hetzner Cloud entry, so publishing a new route directly for it could conflict with the entry's DNS. Remove the Hetzner Cloud entry in Traffic path first", domain)
+	}
+	if r.After == nil || !strings.EqualFold(r.Before.GetDomain(), r.After.GetDomain()) || r.After.GetFleet() == nil || r.Before.GetTls() != r.After.GetTls() {
+		return fmt.Errorf("%s uses a Hetzner Cloud entry, so removing this route or changing its domain, fleet setting, or TLS would break the entry's routing. Remove the Hetzner Cloud entry in Traffic path first", domain)
+	}
+	if !sameServerSet(r.PreviousServers, r.Servers) {
+		return fmt.Errorf("%s uses a Hetzner Cloud entry, so changing which servers serve the domain could leave the entry pointing at servers that no longer serve it. Remove the Hetzner Cloud entry in Traffic path before changing the route's servers", domain)
+	}
+	return fmt.Errorf("%s uses a Hetzner Cloud entry, so changing its DNS provider or publish mode directly would break the entry's DNS. Move its DNS provider in Traffic path or remove the Hetzner Cloud entry first", domain)
 }

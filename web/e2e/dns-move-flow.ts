@@ -19,9 +19,10 @@
 //      members and one set of copyable nameservers, switches members inside
 //      Traffic path, and passes 390 px phone layout and 44 px touch-target
 //      checks (ADR 0138, section 8, part c).
-//   5. A fleet domain fronted by a ready Hetzner Cloud load balancer moves
-//      through Traffic path with its entry addresses on desktop (1440 px) and
-//      phone (390 px) (ADR 0138, section 8, part e).
+//   5. Fleet domains fronted by a ready Hetzner Cloud load balancer or floating
+//      IPv4 (with direct IPv6) move through Traffic path with their entry and
+//      direct records on desktop (1440 px) and phone (390 px) (ADR 0138,
+//      section 8, part e).
 
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
@@ -47,6 +48,8 @@ const ONE_DOMAIN = "move-one.example.com";
 const LATE_DOMAIN = "blog.example.com";
 /** A fleet domain fronted by a ready Hetzner load balancer (ADR 0138, section 8, part e). */
 const CLOUD_ENTRY_DOMAIN = "move-lb.example.com";
+/** A fleet domain fronted by a ready Hetzner floating IPv4 with direct IPv6 (ADR 0138, section 8, part e, E7). */
+const FLOATING_ENTRY_DOMAIN = "move-fip.example.com";
 const SEEN_WITHIN = 30_000;
 
 /** A field of a double (wire type 1). */
@@ -395,6 +398,86 @@ function encodeCloudEntryPath(f: MoveFixture, moving: boolean): Buffer {
   ]);
 }
 
+/** The traffic path of a fleet domain fronted by a ready Hetzner floating IPv4 with direct IPv6 (ADR 0138, section 8, part e, E7). */
+function encodeFloatingEntryPath(f: MoveFixture, moving: boolean): Buffer {
+  const mkEntry = (provider: string, kind: string) =>
+    Buffer.concat([
+      bytes(1, provider),
+      bytes(2, "example.com"),
+      bytes(3, Buffer.concat([bytes(1, "A"), bytes(2, "198.51.100.51")])),
+      bytes(3, Buffer.concat([bytes(1, "AAAA"), bytes(2, "2001:db8::10"), bytes(3, "srv_peer"), bytes(4, "edge-2")])),
+      number(6, 60),
+      bytes(9, kind),
+    ]);
+  const cloudEntry = Buffer.concat([
+    bytes(1, "hetzner"),
+    bytes(2, FLOATING_ENTRY_DOMAIN),
+    bytes(3, "fsn1"),
+    bytes(4, "web"),
+    flag(5, true), // floating_ip = true
+    bytes(6, "198.51.100.51"),
+  ]);
+  const ingress = [
+    bytes(3, Buffer.concat([bytes(1, f.serverId), bytes(2, f.serverName), number(4, 1), double(6, 0.5)])),
+    bytes(3, Buffer.concat([bytes(1, "srv_peer"), bytes(2, "edge-2"), number(4, 1), double(6, 0.5)])),
+  ];
+  const route = bytes(4, Buffer.concat([bytes(2, "web"), bytes(4, "production"), bytes(5, "default")]));
+  const replicas = [
+    bytes(
+      5,
+      Buffer.concat([
+        bytes(1, "web"),
+        bytes(2, f.serverId),
+        bytes(3, f.serverName),
+        number(5, 4),
+        double(7, 0.5),
+        flag(8, true),
+      ]),
+    ),
+    bytes(
+      5,
+      Buffer.concat([
+        bytes(1, "web"),
+        bytes(2, "srv_peer"),
+        bytes(3, "edge-2"),
+        number(5, 4),
+        double(7, 0.5),
+        flag(8, true),
+      ]),
+    ),
+  ];
+  const dnsMove = moving
+    ? Buffer.concat([
+        number(1, 2), // DUAL_PUBLISHED
+        bytes(2, "cloudflare"),
+        bytes(3, "cloudflare"),
+        bytes(4, "example.com"),
+        bytes(5, "hetzner"),
+        bytes(6, "hetzner"),
+        bytes(7, "example.com"),
+        number(8, 4), // ROUTE_WAY_OWN_HTTPS
+        bytes(9, mkEntry("hetzner", "hetzner")),
+        ...HZ_NS.map((ns) => bytes(10, ns)),
+        flag(14, true), // can_cancel
+        bytes(33, Buffer.concat([bytes(1, "cloudflare"), bytes(2, "cloudflare"), number(3, 1)])),
+      ])
+    : undefined;
+  return Buffer.concat([
+    bytes(1, FLOATING_ENTRY_DOMAIN),
+    bytes(2, mkEntry("cloudflare", "cloudflare")),
+    ...ingress,
+    route,
+    ...replicas,
+    number(6, 1),
+    number(7, 1),
+    number(8, 2),
+    number(9, 30),
+    bytes(610, cloudEntry),
+    bytes(651, f.envId),
+    dnsMove ? bytes(660, dnsMove) : Buffer.alloc(0),
+  ]);
+}
+
 function encodeFleetDomains(f: MoveFixture): Buffer {
   const route = Buffer.concat([bytes(1, "rte_move"), bytes(2, "move"), bytes(4, "web"), number(5, 8080)]);
   const srv1 = bytes(5, Buffer.concat([bytes(1, f.serverId), bytes(2, f.serverName)]));
@@ -433,7 +516,17 @@ function encodeFleetDomains(f: MoveFixture): Buffer {
     srv2,
     number(560, 1),
   ]);
-  return Buffer.concat([bytes(1, domain), bytes(1, one), bytes(1, cloudDom)]);
+  const fipRoute = Buffer.concat([bytes(1, "rte_fip"), bytes(2, "fip"), bytes(4, "web"), number(5, 8080)]);
+  const fipDom = Buffer.concat([
+    bytes(1, FLOATING_ENTRY_DOMAIN),
+    bytes(2, f.envId),
+    bytes(3, `https://${FLOATING_ENTRY_DOMAIN}`),
+    bytes(4, fipRoute),
+    srv1,
+    srv2,
+    number(560, 1),
+  ]);
+  return Buffer.concat([bytes(1, domain), bytes(1, one), bytes(1, cloudDom), bytes(1, fipDom)]);
 }
 
 function encodePlanChange(
@@ -602,7 +695,7 @@ export const flow: Flow = {
         serverId: server.id,
         serverName: server.name,
       };
-      let pendingAction: "start" | "cancel" | "finish" | "join" | "cloud_start" = "start";
+      let pendingAction: "start" | "cancel" | "finish" | "join" | "cloud_start" | "fip_start" = "start";
       let pendingChange = {
         id: "chg_move_1",
         summary: `Start moving ${FLEET_DOMAIN} DNS from Cloudflare to Hetzner`,
@@ -645,6 +738,7 @@ export const flow: Flow = {
       let batchMode = false;
       let batchUnjoined = false;
       let cloudEntryMoving = false;
+      let floatingEntryMoving = false;
       await page.route(listDomainsRe, (route) => answer(encodeFleetDomains(fixture))(route));
       await page.route(listTrafficRe, (route) =>
         answer(
@@ -653,11 +747,13 @@ export const flow: Flow = {
                 bytes(1, encodeTrafficPath(fixture, true, batchUnjoined)),
                 bytes(1, encodeOneServerPath(fixture, true, batchUnjoined)),
                 bytes(1, encodeCloudEntryPath(fixture, cloudEntryMoving)),
+                bytes(1, encodeFloatingEntryPath(fixture, floatingEntryMoving)),
                 bytes(2, encodeZoneBatch(batchUnjoined)),
               ])
             : Buffer.concat([
                 bytes(1, encodeTrafficPath(fixture)),
                 bytes(1, encodeCloudEntryPath(fixture, cloudEntryMoving)),
+                bytes(1, encodeFloatingEntryPath(fixture, floatingEntryMoving)),
               ]),
         )(route),
       );
@@ -672,6 +768,9 @@ export const flow: Flow = {
         }
         if (reqBuf?.includes(Buffer.from(CLOUD_ENTRY_DOMAIN))) {
           return answer(bytes(1, encodeCloudEntryPath(fixture, cloudEntryMoving)))(route);
+        }
+        if (reqBuf?.includes(Buffer.from(FLOATING_ENTRY_DOMAIN))) {
+          return answer(bytes(1, encodeFloatingEntryPath(fixture, floatingEntryMoving)))(route);
         }
         // check_dns_move is field 2 (tag 0x10, value 1).
         const isForceCheck = Boolean(reqBuf?.includes(Buffer.from([0x10, 0x01])));
@@ -694,6 +793,29 @@ export const flow: Flow = {
             reason: "dns_move_start",
             message: `Writes matching records for ${LATE_DOMAIN} at Hetzner and joins example.com's move.`,
             names: [LATE_DOMAIN, "Cloudflare", "Hetzner", "example.com"],
+          };
+          pendingApplied = false;
+          return answer(
+            encodePlanChange(
+              pendingChange.id,
+              fixture.envId,
+              pendingChange.summary,
+              false,
+              pendingChange.reason,
+              pendingChange.message,
+              pendingChange.names,
+            ),
+          )(route);
+        }
+        // Ready Hetzner Floating IPv4 + direct IPv6 entry move Start (ADR 0138, section 8, part e, E7).
+        if (post?.includes(Buffer.from(FLOATING_ENTRY_DOMAIN))) {
+          pendingAction = "fip_start";
+          pendingChange = {
+            id: "chg_move_fip_start",
+            summary: `Start moving ${FLOATING_ENTRY_DOMAIN} DNS from Cloudflare to Hetzner`,
+            reason: "dns_move_start",
+            message: `Writes matching records for ${FLOATING_ENTRY_DOMAIN} at Hetzner while keeping Cloudflare live.`,
+            names: [FLOATING_ENTRY_DOMAIN, "Cloudflare", "Hetzner", "example.com", ...HZ_NS],
           };
           pendingApplied = false;
           return answer(
@@ -790,6 +912,7 @@ export const flow: Flow = {
         pendingApplied = true;
         if (pendingAction === "join") batchUnjoined = false;
         else if (pendingAction === "cloud_start") cloudEntryMoving = true;
+        else if (pendingAction === "fip_start") floatingEntryMoving = true;
         else if (pendingAction === "start") fixture.stage = "dual_published";
         else if (pendingAction === "cancel") fixture.stage = "cloudflare";
         else if (pendingAction === "finish") fixture.stage = "hetzner";
@@ -1093,8 +1216,7 @@ export const flow: Flow = {
 
         const lbSheet = onTop(page.getByRole("dialog", { name: "Traffic path" }));
         const lbDns = lbSheet.getByRole("listitem", { name: "DNS" });
-        await lbDns.getByText("Hetzner load balancer").waitFor({ timeout: SEEN_WITHIN });
-        await lbDns.getByText("fsn1 · web").waitFor();
+        await lbDns.getByText("Hetzner load balancer · fsn1 · web").waitFor({ timeout: SEEN_WITHIN });
         await lbDns.getByText("Cloudflare, zone example.com").waitFor();
         await lbDns.getByText("198.51.100.50").waitFor();
         await lbDns.getByText("2001:db8::50").waitFor();
@@ -1136,9 +1258,69 @@ export const flow: Flow = {
         if (smallCloudSheet.length > 0) {
           fail(`Cloud entry move buttons below 44 px on phone: ${smallCloudSheet.map((f) => f.detail).join("; ")}`);
         }
-        await shoot(page, "dns-move-cloud-entry-moving-phone");
         await atWidth(page, { width: 1440, height: 900 });
         await lbSheet.getByRole("button", { name: "Close" }).click();
+
+        // Part 5b (E7): ready Hetzner Floating IPv4 + direct IPv6 moves through
+        // Traffic path showing the floating IPv4 entry record beside direct server AAAA.
+        step(
+          "DNS move: ready Hetzner floating IPv4 + direct IPv6 domain moves through Traffic path on desktop and phone",
+        );
+        const fipRow = page.getByRole("row", { name: new RegExp(FLOATING_ENTRY_DOMAIN.replaceAll(".", "\\.")) });
+        await fipRow.getByRole("button", { name: "Traffic path" }).waitFor({ timeout: SEEN_WITHIN });
+        await fipRow.getByRole("button", { name: "Traffic path" }).click();
+
+        const fipSheet = onTop(page.getByRole("dialog", { name: "Traffic path" }));
+        const fipDns = fipSheet.getByRole("listitem", { name: "DNS" });
+        await fipDns.getByText("Hetzner floating IP · fsn1 · web").waitFor({ timeout: SEEN_WITHIN });
+        await fipDns.getByText("Cloudflare, zone example.com").waitFor();
+        await fipDns.getByText("198.51.100.51").waitFor();
+        await fipDns.getByText("2001:db8::10").waitFor();
+        await fipDns.getByRole("button", { name: "Move to Hetzner DNS" }).waitFor();
+        await page.waitForTimeout(300);
+        await shoot(page, "dns-move-cloud-entry-fip-ready");
+
+        await fipDns.getByRole("button", { name: "Move to Hetzner DNS" }).click();
+        const fipStartPlan = onTop(page.getByRole("dialog", { name: "Review plan" }));
+        await fipStartPlan
+          .getByText(/Writes matching records for move-fip\.example\.com at Hetzner/)
+          .waitFor({ timeout: 15_000 });
+        await applyTopPlan();
+
+        await fipDns.getByText("Hetzner floating IP · fsn1 · web").waitFor({ timeout: SEEN_WITHIN });
+        await fipDns.getByText("Moving to Hetzner · waiting for delegation").waitFor();
+        await fipDns.getByText("Current · Cloudflare, zone example.com").waitFor();
+        await fipDns.getByText("New · Hetzner, zone example.com").waitFor();
+        if ((await fipDns.getByText("A 198.51.100.51").count()) !== 2) {
+          fail("Traffic path did not render Current and New provider rows for A 198.51.100.51");
+        }
+        if ((await fipDns.getByText("AAAA 2001:db8::10").count()) !== 2) {
+          fail("Traffic path did not render Current and New provider rows for direct AAAA 2001:db8::10");
+        }
+        if ((await fipDns.getByText("Hetzner floating IP", { exact: true }).count()) !== 2) {
+          fail("Traffic path did not label floating IPv4 records as Hetzner floating IP");
+        }
+        if ((await fipDns.getByText("edge-2", { exact: true }).count()) !== 2) {
+          fail("Traffic path did not attribute direct AAAA records to edge-2 during floating IP move");
+        }
+        if ((await fipDns.getByText("Unhealthy").count()) !== 0) {
+          fail("Traffic path showed withdrawn direct fallback rows as Unhealthy during floating IP move");
+        }
+        await fipDns.getByRole("button", { name: "Copy nameservers" }).waitFor();
+        await plan.waitFor({ state: "detached" }).catch(() => {});
+        await page.waitForTimeout(300);
+        await shoot(page, "dns-move-cloud-entry-fip-moving");
+
+        await atWidth(page, { width: 390, height: 844 });
+        await fitsPhone(page, "Traffic path during Hetzner floating IP DNS move");
+        const smallFipSheet = (await checkTouchTargets(page)).filter((found) =>
+          /traffic-actions|traffic-dns-move/.test(found.detail),
+        );
+        if (smallFipSheet.length > 0) {
+          fail(`Floating IP move buttons below 44 px on phone: ${smallFipSheet.map((f) => f.detail).join("; ")}`);
+        }
+        await atWidth(page, { width: 1440, height: 900 });
+        await fipSheet.getByRole("button", { name: "Close" }).click();
       } finally {
         await page.unroute(watchRe);
         await page.unroute(listDomainsRe);

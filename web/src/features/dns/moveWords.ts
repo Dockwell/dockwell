@@ -120,7 +120,7 @@ export function useDnsMoveDetail(): (
       case DnsMoveDetailCode.BATCH_BLOCKED_BY_TUNNEL:
         return t`Another domain in ${zone} uses a Cloudflare tunnel, so switching nameservers would take it offline. Move it off the tunnel or remove its route first.`;
       case DnsMoveDetailCode.BATCH_BLOCKED_BY_CLOUD_ENTRY:
-        return t`Another domain in ${zone} has a Hetzner cloud entry change in progress, so switching nameservers would take it offline. Wait for its Hetzner entry change to finish before switching nameservers.`;
+        return t`Another domain in ${zone} has a Hetzner Cloud entry change or cleanup pending, so switching nameservers would take it offline. Finish or review its Hetzner Cloud entry cleanup in Traffic path before switching nameservers.`;
       case DnsMoveDetailCode.BATCH_BLOCKED_BY_OTHER_CONNECTION:
         return t`Another domain in ${zone} publishes through a different connection to the same zone, so switching nameservers would take it offline. Publish it through the moving connection first.`;
       case DnsMoveDetailCode.BATCH_ZONE_RECORDS_UNREADABLE:

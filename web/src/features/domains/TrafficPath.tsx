@@ -444,9 +444,13 @@ export function TrafficPathSheet({
       </Sheet>
     );
   }
-  // A Hetzner entry spreads a fleet domain's traffic; one server has none to spread.
+  // A Hetzner Cloud entry spreads a fleet domain's traffic; one server has none to spread.
+  const pendingNeedsRemovalReview = Boolean(
+    path?.pendingCloudEntry && (path.pendingCloudEntry.removalPending || path.pendingCloudEntry.cleanupNeeded),
+  );
+  const pendingSettingUp = Boolean(path?.pendingCloudEntry && !pendingNeedsRemovalReview);
   const entryAction =
-    path && !path.oneServer && may.allowed && options.data?.connected && !path.dnsMove ? (
+    path && !path.oneServer && may.allowed && options.data?.connected && !path.dnsMove && !pendingSettingUp ? (
       path.cloudEntry || path.pendingCloudEntry ? (
         <Button
           size="sm"
@@ -601,10 +605,27 @@ export function TrafficPathView({ path, dnsMoveActions }: { path: Path; dnsMoveA
               title={
                 path.pendingCloudEntry.cleanupNeeded
                   ? t`Hetzner entry needs cleanup`
-                  : t`Hetzner entry is being removed`
+                  : path.pendingCloudEntry.removalPending
+                    ? t`Hetzner entry is being removed`
+                    : t`Hetzner Cloud entry is being set up`
               }
             >
-              <Trans>Direct DNS carries traffic while the Hetzner entry is removed.</Trans>
+              {path.pendingCloudEntry.cleanupNeeded ? (
+                <Trans>
+                  Direct DNS carries traffic while the failed Hetzner Cloud entry waits for cleanup. Use Review entry
+                  removal below to stop billing and finish cleanup.
+                </Trans>
+              ) : path.pendingCloudEntry.removalPending ? (
+                path.cloudEntry ? (
+                  <Trans>The Hetzner Cloud entry still carries traffic until Dockwell restores direct DNS.</Trans>
+                ) : (
+                  <Trans>Direct DNS carries traffic while the Hetzner Cloud entry is removed.</Trans>
+                )
+              ) : path.cloudEntry ? (
+                <Trans>Traffic is moving to the Hetzner Cloud entry. DNS provider moves open once it is ready.</Trans>
+              ) : (
+                <Trans>Direct DNS carries traffic until the Hetzner Cloud entry is ready.</Trans>
+              )}
             </Callout>
           )}
           <Entry path={path} dnsMoveActions={dnsMoveActions} />
@@ -1222,7 +1243,8 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
               ) : move.siblingBlockedByCloudEntry ? (
                 <p className="zone-batch-meta">
                   <Trans>
-                    Wait for the Hetzner cloud entry change on the other domain to finish before moving the zone.
+                    Wait for the Hetzner Cloud entry change on the other domain to finish, or review its cleanup in
+                    Traffic path, before moving the zone.
                   </Trans>
                 </p>
               ) : move.siblingBlockedByOtherConnection ? (
@@ -1491,10 +1513,10 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
           .map((r) => r.address)
       : [];
     const cloudWhere = [cloud.location, cloud.pool].filter(Boolean).join(" · ");
+    const cloudHeading = [cloudLabel, cloudWhere].filter(Boolean).join(" · ");
     return (
       <>
-        <p className="traffic-step-sub">{cloudLabel}</p>
-        {cloudWhere ? <p className="traffic-step-sub">{cloudWhere}</p> : null}
+        <p className="traffic-step-sub">{cloudHeading}</p>
         {entry?.provider && entry.zone ? (
           <p className="traffic-meta">
             <Trans>
@@ -1509,7 +1531,7 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
             </li>
           ))}
         </ul>
-        {entry?.provider ? moveActionsBlock : null}
+        {entry?.provider && !path.pendingCloudEntry ? moveActionsBlock : null}
         {path.certificateRenewal ? (
           <CertificateRenewalLine renewal={path.certificateRenewal} dnsMoveActions={dnsMoveActions} />
         ) : null}

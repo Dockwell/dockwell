@@ -1211,7 +1211,7 @@ func (p *Publisher) checkZoneUnjoinedBeforeEnd(
 		if err != nil {
 			return err
 		}
-		cloudEntries, err := BlockingCloudEntryDomains(ctx, tx)
+		cloudEntries, err := BlockingCloudEntryStates(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -1230,14 +1230,16 @@ func (p *Publisher) checkZoneUnjoinedBeforeEnd(
 			if has && (!cur.Manual || manual) {
 				continue
 			}
+			blockReason := cloudEntries[dom]
 			byDomain[dom] = ZoneCandidateRoute{
-				RouteID:       routeID,
-				Domain:        dom,
-				Provider:      pub.GetProvider(),
-				Way:           pub.GetWay(),
-				MoveProvider:  pub.GetMove().GetProvider(),
-				HasCloudEntry: cloudEntries[dom],
-				Manual:        manual,
+				RouteID:           routeID,
+				Domain:            dom,
+				Provider:          pub.GetProvider(),
+				Way:               pub.GetWay(),
+				MoveProvider:      pub.GetMove().GetProvider(),
+				HasCloudEntry:     blockReason != CloudEntryNotBlocked,
+				CloudEntryCleanup: blockReason == CloudEntryNeedsCleanup,
+				Manual:            manual,
 			}
 		}
 		candidates := make([]ZoneCandidateRoute, 0, len(byDomain))

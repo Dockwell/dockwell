@@ -143,7 +143,8 @@ type LiveProviderMoveError struct {
 	ToKind       string
 	IsFleet      bool
 	// SubReason distinguishes specialized refusals: "same_nameservers",
-	// "cloud_entry", "same_connection_different_zone", or "".
+	// "cloud_entry", "cloud_entry_cleanup", "cloud_entry_proxy",
+	// "same_connection_different_zone", or "".
 	SubReason string
 	Message   string
 }

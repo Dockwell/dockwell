@@ -100,10 +100,10 @@ func (s *signals) loadZoneHoldData(
 				}
 			}
 		}
-		cloudEntries, err := publish.BlockingCloudEntryDomains(ctx, tx)
+		cloudEntries, err := publish.BlockingCloudEntryStates(ctx, tx)
 		if err != nil {
 			out.recordsUnreadable = true
-			cloudEntries = map[string]bool{}
+			cloudEntries = map[string]publish.CloudEntryBlockReason{}
 		}
 		routes, err := tx.ListKind(ctx, string(route.Kind))
 		if err != nil {
@@ -137,14 +137,16 @@ func (s *signals) loadZoneHoldData(
 			if has && (!cur.Manual || manual) {
 				continue
 			}
+			blockReason := cloudEntries[dom]
 			byDomain[dom] = publish.ZoneCandidateRoute{
-				RouteID:       r.ID,
-				Domain:        dom,
-				Provider:      pub.GetProvider(),
-				Way:           way,
-				MoveProvider:  pub.GetMove().GetProvider(),
-				HasCloudEntry: cloudEntries[dom],
-				Manual:        manual,
+				RouteID:           r.ID,
+				Domain:            dom,
+				Provider:          pub.GetProvider(),
+				Way:               way,
+				MoveProvider:      pub.GetMove().GetProvider(),
+				HasCloudEntry:     blockReason != publish.CloudEntryNotBlocked,
+				CloudEntryCleanup: blockReason == publish.CloudEntryNeedsCleanup,
+				Manual:            manual,
 			}
 		}
 		candidates := make([]publish.ZoneCandidateRoute, 0, len(byDomain))
@@ -373,7 +375,17 @@ func (s *signals) movesStalled(ctx context.Context) ([]finding, error) {
 				case hold.HasBlocker():
 					variant = "dns_move_zone_blocked"
 					title = m.Domain + "'s move to " + to + " is held by a domain in the zone that can't join"
-					detail = "Another domain in " + zone + " uses a tunnel or has a Hetzner cloud entry change in progress on the old provider, so switching nameservers now would take it offline. Move it off the tunnel or wait for the cloud entry change to finish before switching nameservers."
+					hasCleanup := slices.ContainsFunc(hold.BlockedCloudEntry, func(r publish.ZoneCandidateRoute) bool { return r.CloudEntryCleanup })
+					switch {
+					case len(hold.BlockedTunnel) == 0 && hasCleanup:
+						detail = "Another domain in " + zone + " has a Hetzner Cloud entry that needs cleanup on the old provider, so switching nameservers now would take it offline. Review its removal in Traffic path before switching nameservers."
+					case len(hold.BlockedTunnel) == 0 && len(hold.BlockedCloudEntry) > 0:
+						detail = "Another domain in " + zone + " has a Hetzner Cloud entry change in progress on the old provider, so switching nameservers now would take it offline. Wait for the Hetzner Cloud entry change to finish before switching nameservers."
+					case hasCleanup:
+						detail = "Another domain in " + zone + " uses a tunnel or has a Hetzner Cloud entry that needs cleanup on the old provider, so switching nameservers now would take it offline. Move it off the tunnel or review the Hetzner Cloud entry removal in Traffic path before switching nameservers."
+					default:
+						detail = "Another domain in " + zone + " uses a tunnel or has a Hetzner Cloud entry change in progress on the old provider, so switching nameservers now would take it offline. Move it off the tunnel or wait for the Hetzner Cloud entry change to finish before switching nameservers."
+					}
 				default:
 					variant = "dns_move_standalone_siblings"
 					title = m.Domain + "'s move to " + to + " waits because other domains share its zone"
@@ -591,7 +603,17 @@ func (s *signals) batchStalledFinding(batchID, batchZone string, members []store
 	case waitingOn == publish.WaitingUnjoined && preSwitchHold.HasBlocker():
 		f.facts = Facts{Variant: "dns_move_zone_blocked", Where: to}
 		f.title = zone + "'s move to " + to + " is held by a domain in the zone that can't join"
-		f.detail = "Another domain in " + zone + " uses a tunnel or has a Hetzner cloud entry change in progress on the old provider, so switching nameservers now would take it offline. Move it off the tunnel or wait for the cloud entry change to finish on Domains before switching nameservers."
+		hasCleanup := slices.ContainsFunc(preSwitchHold.BlockedCloudEntry, func(r publish.ZoneCandidateRoute) bool { return r.CloudEntryCleanup })
+		switch {
+		case len(preSwitchHold.BlockedTunnel) == 0 && hasCleanup:
+			f.detail = "Another domain in " + zone + " has a Hetzner Cloud entry that needs cleanup on the old provider, so switching nameservers now would take it offline. Review its removal in Traffic path before switching nameservers."
+		case len(preSwitchHold.BlockedTunnel) == 0 && len(preSwitchHold.BlockedCloudEntry) > 0:
+			f.detail = "Another domain in " + zone + " has a Hetzner Cloud entry change in progress on the old provider, so switching nameservers now would take it offline. Wait for the Hetzner Cloud entry change to finish before switching nameservers."
+		case hasCleanup:
+			f.detail = "Another domain in " + zone + " uses a tunnel or has a Hetzner Cloud entry that needs cleanup on the old provider, so switching nameservers now would take it offline. Move it off the tunnel or review the Hetzner Cloud entry removal in Traffic path before switching nameservers."
+		default:
+			f.detail = "Another domain in " + zone + " uses a tunnel or has a Hetzner Cloud entry change in progress on the old provider, so switching nameservers now would take it offline. Move it off the tunnel or wait for the Hetzner Cloud entry change to finish before switching nameservers."
+		}
 	case waitingOn == publish.WaitingUnjoined:
 		f.facts = Facts{Variant: "dns_move_unjoined", Where: to}
 		f.title = zone + "'s move to " + to + " waits for other domains in the zone to join"

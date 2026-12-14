@@ -73,6 +73,9 @@ type PublishRoute struct {
 	Project string
 	// RemovesEntry says this change returns the domain to direct DNS first.
 	RemovesEntry bool
+	// ServerRemoval says this change is a reviewed server removal whose entry
+	// target checks already ran in PlanServerEntryRemoval.
+	ServerRemoval bool
 	// ResumingDNSMove means this change already committed a reviewed cleanup.
 	ResumingDNSMove bool
 	// MoveRestorePeers holds the reviewed restoration set during a DNS cleanup retry.
@@ -169,6 +172,7 @@ func (e *Engine) publishing(ctx context.Context, changeID string, items []item, 
 		}
 		pr := publishRouteOf(it, "")
 		pr.RemovesEntry = removedEntries[pr.Before.GetDomain()]
+		pr.ServerRemoval = removal != nil && !pr.RemovesEntry
 		if pr.Before.GetPublish() == nil && pr.After.GetPublish() == nil {
 			continue
 		}

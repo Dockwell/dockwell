@@ -121,7 +121,7 @@ func (m *Manager) PlanCloud(ctx context.Context, change string, edit revision.Cl
 				return nil, err
 			}
 			if moving {
-				return nil, fault.New(revision.ErrInvalid, "finish or cancel the DNS provider move for %s before removing its Hetzner entry", edit.Ref.Name)
+				return nil, fault.New(revision.ErrInvalid, "%s has a DNS provider move in progress, so its Hetzner Cloud entry cannot be removed yet. Finish or cancel the DNS provider move first", edit.Ref.Name)
 			}
 			if manualDNS {
 				stepTo = "Delete the entry at Hetzner"
@@ -153,7 +153,7 @@ func (m *Manager) PlanCloud(ctx context.Context, change string, edit revision.Cl
 			return nil, err
 		}
 		if moving {
-			return nil, fault.New(revision.ErrInvalid, "finish or cancel the DNS provider move for %s before adding a Hetzner entry", edit.Ref.Name)
+			return nil, fault.New(revision.ErrInvalid, "%s has a DNS provider move in progress, so a Hetzner Cloud entry cannot be added yet. Finish or cancel the DNS provider move first", edit.Ref.Name)
 		}
 		connection = s.GetConnectionRevision()
 		steps = []resource.Step{makeStep(resource.ActionCreate, resource.ProviderCreateEntry, s.GetLocation()+" · "+s.GetCost())}

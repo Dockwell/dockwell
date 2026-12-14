@@ -687,10 +687,38 @@ func (h *Handler) buildTrafficPath(
 		if err != nil {
 			return nil, err
 		}
-		if entry.GetRemovalPending() {
-			path.PendingCloudEntry = entry
-		} else {
-			path.CloudEntry = entry
+		if entry != nil {
+			blockReason := publish.CloudEntryNotBlocked
+			if h.db != nil {
+				_ = h.db.View(ctx, func(tx *store.Tx) error {
+					if states, serr := publish.BlockingCloudEntryStates(ctx, tx); serr == nil {
+						blockReason = states[strings.ToLower(strings.TrimSpace(plan.domain))]
+					}
+					return nil
+				})
+			}
+			switch {
+			case len(entry.GetAddresses()) == 0:
+				// Creating, draining, or cleanup: direct DNS carries traffic,
+				// and pending_cloud_entry holds Move actions and renders status (E4).
+				path.PendingCloudEntry = entry
+			case entry.GetRemovalPending() || blockReason != publish.CloudEntryNotBlocked:
+				// Switching or removal-committed-not-yet-restored: the entry
+				// still carries traffic (cloud_entry), AND pending_cloud_entry
+				// marks it in transition so Move actions stay hidden (E4).
+				path.CloudEntry = entry
+				path.PendingCloudEntry = &dockwellv1.CloudTrafficEntry{
+					Provider:       entry.GetProvider(),
+					Name:           entry.GetName(),
+					Location:       entry.GetLocation(),
+					Pool:           entry.GetPool(),
+					FloatingIp:     entry.GetFloatingIp(),
+					RemovalPending: entry.GetRemovalPending(),
+					CleanupNeeded:  entry.GetCleanupNeeded() || blockReason == publish.CloudEntryNeedsCleanup,
+				}
+			default:
+				path.CloudEntry = entry
+			}
 		}
 	}
 	kinds := h.providerKinds(ctx)
@@ -940,9 +968,9 @@ func (h *Handler) ListTrafficPaths(ctx context.Context, req *connect.Request[doc
 			}
 		}
 		hasActiveMove := len(moves) > 0
-		var cloudEntries map[string]bool
+		var cloudEntries map[string]publish.CloudEntryBlockReason
 		if hasActiveMove {
-			cloudEntries = activeCloudEntryDomains(ctx, tx)
+			cloudEntries = activeCloudEntryStates(ctx, tx)
 		}
 		zoneByDomain := map[string]*zoneRoute{}
 		byDomain := map[string]*groupedDomain{}
@@ -1293,7 +1321,7 @@ type addressProblem struct {
 }
 
 func cloudEntryOwnership(ce *dockwellv1.CloudTrafficEntry) (ownsV4, ownsV6 bool, addrs []netip.Addr) {
-	if ce == nil || ce.GetRemovalPending() {
+	if ce == nil || len(ce.GetAddresses()) == 0 {
 		return false, false, nil
 	}
 	for _, raw := range ce.GetAddresses() {
@@ -1311,6 +1339,21 @@ func cloudEntryOwnership(ce *dockwellv1.CloudTrafficEntry) (ownsV4, ownsV6 bool,
 		}
 	}
 	return ownsV4, ownsV6, addrs
+}
+
+func cloudEntryMatchesAddr(addrs []netip.Addr, recType, content string) bool {
+	if len(addrs) == 0 {
+		return false
+	}
+	a, err := netip.ParseAddr(strings.TrimSpace(content))
+	if err != nil {
+		return false
+	}
+	a = a.Unmap()
+	if (recType == "A" && !a.Is4()) || (recType == "AAAA" && !a.Is6()) {
+		return false
+	}
+	return slices.Contains(addrs, a)
 }
 
 func appendMissingCloudEntryRecords(entry *dockwellv1.TrafficEntry, addrs []netip.Addr) {
@@ -1370,17 +1413,21 @@ func (h *Handler) trafficEntryFromRecords(plan *trafficDomainPlan, servers map[s
 				entry.ProviderKind = dnsprovider.Hetzner
 			}
 		}
-		// While a ready Hetzner Cloud entry owns IPv4 (and IPv6 for a load
-		// balancer), direct per-server receipts are held as fallback and must
-		// not appear as withdrawn/unhealthy in Step 1 (ADR 0138, part e).
-		if row.ServerID != "" && ((row.Type == "A" && ownsV4) || (row.Type == "AAAA" && ownsV6)) {
+		// While a Hetzner Cloud entry owns IPv4 (and IPv6 for a load balancer),
+		// direct per-server receipts are held as fallback and must not appear
+		// as withdrawn/unhealthy in Step 1 (ADR 0138, part e). Skip server
+		// attribution ONLY for entry receipts or entry addresses so older
+		// single-server records written before #1189 (ServerID == "") keep
+		// naming their server (E3).
+		isEntryRow := (row.Fleet && row.ServerID == "") || cloudEntryMatchesAddr(entryAddrs, row.Type, row.Content)
+		if !isEntryRow && ((row.Type == "A" && ownsV4) || (row.Type == "AAAA" && ownsV6)) {
 			continue
 		}
 		rec := &dockwellv1.TrafficRecord{Type: row.Type, Address: row.Content, Withdrawn: row.State == store.CloudflareWithdrawn}
 		if rec.Withdrawn && row.CheckedAt != nil {
 			rec.WithdrawnAt = timestamppb.New(*row.CheckedAt)
 		}
-		if row.ServerID != "" {
+		if !isEntryRow {
 			if a, err := netip.ParseAddr(row.Content); err == nil {
 				if s, ok := byAddress[a.Unmap()]; ok {
 					rec.ServerId, rec.ServerName = s, servers[s].GetName()
@@ -1452,14 +1499,15 @@ func (h *Handler) trafficEntryForProvider(
 				entry.ProviderKind = dnsprovider.Hetzner
 			}
 		}
-		if row.ServerID != "" && ((row.Type == "A" && ownsV4) || (row.Type == "AAAA" && ownsV6)) {
+		isEntryRow := (row.Fleet && row.ServerID == "") || cloudEntryMatchesAddr(entryAddrs, row.Type, row.Content)
+		if !isEntryRow && ((row.Type == "A" && ownsV4) || (row.Type == "AAAA" && ownsV6)) {
 			continue
 		}
 		rec := &dockwellv1.TrafficRecord{Type: row.Type, Address: row.Content, Withdrawn: row.State == store.CloudflareWithdrawn}
 		if rec.Withdrawn && row.CheckedAt != nil {
 			rec.WithdrawnAt = timestamppb.New(*row.CheckedAt)
 		}
-		if row.ServerID != "" {
+		if !isEntryRow {
 			if a, err := netip.ParseAddr(row.Content); err == nil {
 				if s, ok := byAddress[a.Unmap()]; ok {
 					rec.ServerId, rec.ServerName = s, servers[s].GetName()

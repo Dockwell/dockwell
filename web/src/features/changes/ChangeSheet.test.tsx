@@ -700,6 +700,52 @@ describe("the plan sheet", () => {
     expect(within(sheet).queryByRole("link", { name: "Open Traffic path" })).toBeNull();
   });
 
+  // E4 & E6: cloud_entry_cleanup points to reviewing entry removal in Traffic path (not "wait"),
+  // and cloud_entry_proxy gives the DNS-only fix.
+  it.each([
+    {
+      subreason: "cloud_entry_cleanup",
+      wantText:
+        "lb.example.com has a Hetzner Cloud entry that needs cleanup, so Dockwell can't move its DNS provider yet. Open Traffic path to review its removal before moving its DNS provider.",
+    },
+    {
+      subreason: "cloud_entry_proxy",
+      wantText:
+        "lb.example.com uses a Hetzner Cloud entry, so Cloudflare's proxy would break its direct TCP pass-through. Move it with DNS-only records instead.",
+    },
+  ])("localizes $subreason refusal with fact, consequence, and fix (E4, E6)", async ({ subreason, wantText }) => {
+    const root = createRootRoute({
+      component: () => (
+        <ChangeSheetProvider>
+          <Opener opening={proposeWeb} />
+        </ChangeSheetProvider>
+      ),
+    });
+    const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
+    renderWithApi(<RouterProvider router={router} />, {
+      changes: {
+        proposeChange: () => {
+          throw new ConnectError(
+            "raw",
+            Code.FailedPrecondition,
+            new Headers({
+              "dockwell-error": "dns_provider_move_unsupported",
+              "dockwell-domain": "lb.example.com",
+              "dockwell-from-provider": "cloudflare",
+              "dockwell-from-provider-kind": "cloudflare",
+              "dockwell-to-provider": "cloudflare-2",
+              "dockwell-to-provider-kind": "cloudflare",
+              "dockwell-move-subreason": subreason,
+            }),
+          );
+        },
+      },
+    });
+    const sheet = await screen.findByRole("dialog", { name: "The plan didn't work" });
+    expect(within(sheet).getByText(wantText)).toBeVisible();
+    expect(within(sheet).getByRole("link", { name: "Open Traffic path" })).toBeVisible();
+  });
+
   it("names the provider a moved certificate proof renews through", async () => {
     const renew = webPlanned();
     const server = renew.plan?.servers[0];

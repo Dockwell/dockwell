@@ -1630,7 +1630,7 @@ export function fleetAlertDetail(
       );
     case "dns_move_zone_blocked":
       return i18n._(
-        msg`Another domain in ${service} uses a tunnel or has a Hetzner cloud entry change in progress on the old provider, so switching nameservers now would take it offline.`,
+        msg`Another domain in ${service} uses a tunnel or has a Hetzner Cloud entry change or cleanup pending on the old provider, so switching nameservers now would take it offline.`,
       );
     case "dns_move_standalone_siblings":
       return i18n._(

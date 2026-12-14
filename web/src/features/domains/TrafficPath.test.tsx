@@ -3708,7 +3708,7 @@ describe("a fleet domain's traffic path", () => {
         />,
         {},
       );
-      expect(screen.getByText("Hetzner load balancer")).toBeVisible();
+      expect(screen.getByText("Hetzner load balancer · fsn1 · web")).toBeVisible();
       expect(screen.getByText("Cloudflare, zone example.com")).toBeVisible();
       expect(screen.getByText("198.51.100.50")).toBeVisible();
       expect(screen.getByText("2001:db8::50")).toBeVisible();
@@ -3817,6 +3817,84 @@ describe("a fleet domain's traffic path", () => {
       expect(pendingListDns).not.toHaveBeenCalled();
       expect(screen.queryByRole("button", { name: /Move to|Move DNS provider/ })).toBeNull();
       rPending.unmount();
+
+      // 4. E4: Switching entry (both cloudEntry and pendingCloudEntry set, not removalPending)
+      //    hides Move buttons AND hides Remove Hetzner entry while showing setup state.
+      const switchingPath = create(TrafficPathSchema, {
+        domain: "lb.example.com",
+        environmentId: "env_1",
+        cloudEntry: {
+          provider: "hetzner",
+          name: "dw-lb-1",
+          location: "fsn1",
+          pool: "web",
+          floatingIp: false,
+          addresses: ["198.51.100.50"],
+        },
+        pendingCloudEntry: {
+          provider: "hetzner",
+          name: "dw-lb-1",
+          location: "fsn1",
+          pool: "web",
+          removalPending: false,
+          cleanupNeeded: false,
+        },
+        entry: {
+          provider: "cloudflare",
+          providerKind: "cloudflare",
+          zone: "example.com",
+          ttl: 60,
+          records: [{ type: "A", address: "198.51.100.50" }],
+        },
+        ingress: [{ serverId: "srv_1", serverName: "web-1", healthy: true }],
+      });
+      const rSwitching = renderWithApi(<TrafficPathSheet domain="lb.example.com" onClose={() => {}} />, {
+        auth: { getAuthState: () => authState({ user: { ...mira, role: Role.ADMIN } }) },
+        domains: {
+          getTrafficPath: () => ({ path: switchingPath }),
+          listDnsProviders: pendingListDns,
+        },
+        servers: { listHetznerOptions: () => ({ connected: true }) },
+      });
+      await screen.findByText("Hetzner Cloud entry is being set up");
+      expect(
+        screen.getByText("Traffic is moving to the Hetzner Cloud entry. DNS provider moves open once it is ready."),
+      ).toBeVisible();
+      expect(screen.queryByRole("button", { name: /Move to|Move DNS provider/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Remove Hetzner entry|Review entry removal/ })).toBeNull();
+      rSwitching.unmount();
+
+      // 5. E4: Cleanup entry points to Review entry removal (never tells the user to wait) and hides Move.
+      const cleanupPath = create(TrafficPathSchema, {
+        domain: "lb.example.com",
+        environmentId: "env_1",
+        pendingCloudEntry: { provider: "hetzner", removalPending: true, cleanupNeeded: true },
+        entry: {
+          provider: "cloudflare",
+          providerKind: "cloudflare",
+          zone: "example.com",
+          ttl: 60,
+          records: [{ type: "A", address: "203.0.113.10", serverId: "srv_1", serverName: "web-1" }],
+        },
+        ingress: [{ serverId: "srv_1", serverName: "web-1", healthy: true }],
+      });
+      const rCleanup = renderWithApi(<TrafficPathSheet domain="lb.example.com" onClose={() => {}} />, {
+        auth: { getAuthState: () => authState({ user: { ...mira, role: Role.ADMIN } }) },
+        domains: {
+          getTrafficPath: () => ({ path: cleanupPath }),
+          listDnsProviders: pendingListDns,
+        },
+        servers: { listHetznerOptions: () => ({ connected: true }) },
+      });
+      await screen.findByText("Hetzner entry needs cleanup");
+      expect(
+        screen.getByText(
+          "Direct DNS carries traffic while the failed Hetzner Cloud entry waits for cleanup. Use Review entry removal below to stop billing and finish cleanup.",
+        ),
+      ).toBeVisible();
+      expect(await screen.findByRole("button", { name: "Review entry removal" })).toBeVisible();
+      expect(screen.queryByRole("button", { name: /Move to|Move DNS provider/ })).toBeNull();
+      rCleanup.unmount();
     });
   });
 });

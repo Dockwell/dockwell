@@ -5,7 +5,9 @@ package provision
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -105,9 +107,25 @@ func (m *Manager) planEntryDetach(ctx context.Context, p Provider, a *store.Clou
 	if !direct && !compromised {
 		return edit, revision.Note{}, entryRemovalRefusal(a.Name, s.GetPool())
 	}
-	words := "Restore direct DNS to the other ingress servers for " + a.Name + ", wait 60 s for cached DNS, then remove the Hetzner entry before evacuating this server."
+	_, manualDNS, _ := m.entryMoveAndManualState(ctx, a.Name)
+	words := "Restore direct DNS to the other ingress servers for " + a.Name + ", wait 60 s for cached DNS, then remove the Hetzner Cloud entry before evacuating this server."
+	if manualDNS {
+		if addrs := m.manualDNSIngressAddresses(ctx, a.Name, server); len(addrs) > 0 {
+			words = fmt.Sprintf("DNS for %s is managed outside Dockwell. Point %s at %s before removing the Hetzner Cloud entry, then evacuate this server.", a.Name, a.Name, strings.Join(addrs, ", "))
+		} else {
+			words = fmt.Sprintf("DNS for %s is managed outside Dockwell. Update %s's DNS records by hand before removing the Hetzner Cloud entry, then evacuate this server.", a.Name, a.Name)
+		}
+	}
 	if compromised {
-		words = "Disconnect the compromised target immediately. Restore other ingress servers' direct DNS for " + a.Name + " or withdraw the entry records if none can serve."
+		if manualDNS {
+			if addrs := m.manualDNSIngressAddresses(ctx, a.Name, server); len(addrs) > 0 {
+				words = fmt.Sprintf("Disconnect the compromised target immediately and remove the Hetzner Cloud entry. DNS for %s is managed outside Dockwell, so update its records by hand to point at %s.", a.Name, strings.Join(addrs, ", "))
+			} else {
+				words = fmt.Sprintf("Disconnect the compromised target immediately and remove the Hetzner Cloud entry. DNS for %s is managed outside Dockwell, so Dockwell cannot change its records; restore a healthy ingress server and update DNS by hand.", a.Name)
+			}
+		} else {
+			words = "Disconnect the compromised target immediately. Restore other ingress servers' direct DNS for " + a.Name + " or withdraw the entry records if none can serve."
+		}
 	}
 	return edit, revision.Note{Ref: ref, Message: words}, nil
 }
@@ -208,6 +226,11 @@ func (m *Manager) fallback(ctx context.Context, a *store.CloudAsset, s *spec.Fle
 	if !direct && !edit.Compromised {
 		return entryRemovalRefusal(a.Name, s.GetPool())
 	}
+	if !direct {
+		if _, manualDNS, merr := m.entryMoveAndManualState(ctx, a.Name); merr == nil && manualDNS {
+			return m.unavailableAlertWithDetail(ctx, a.Name, true, m.manualCompromisedAlertDetail(ctx, *a, edit.RemovedServer))
+		}
+	}
 	return m.unavailableAlert(ctx, a.Name, !direct)
 }
 
@@ -248,7 +271,30 @@ func (m *Manager) recoverCompromisedTargets(ctx context.Context, p Provider, a *
 	return nil
 }
 
+func (m *Manager) manualCompromisedAlertDetail(ctx context.Context, a store.CloudAsset, removedServer string) string {
+	var entryAddrs []string
+	if a.IPv4 != "" {
+		entryAddrs = append(entryAddrs, a.IPv4)
+	}
+	if a.IPv6 != "" {
+		entryAddrs = append(entryAddrs, a.IPv6)
+	}
+	fact := fmt.Sprintf("Dockwell disconnected the compromised server and removed the Hetzner Cloud entry, but DNS for %s is managed outside Dockwell", a.Name)
+	if len(entryAddrs) > 0 {
+		fact += " so its records may still point at " + strings.Join(entryAddrs, ", ")
+	}
+	fact += "."
+	if addrs := m.manualDNSIngressAddresses(ctx, a.Name, removedServer); len(addrs) > 0 {
+		return fmt.Sprintf("%s Update your DNS records by hand to point %s at %s.", fact, a.Name, strings.Join(addrs, ", "))
+	}
+	return fmt.Sprintf("%s Restore a healthy ingress server and update your DNS records by hand to point %s at it.", fact, a.Name)
+}
+
 func (m *Manager) unavailableAlert(ctx context.Context, domain string, firing bool) error {
+	return m.unavailableAlertWithDetail(ctx, domain, firing, "Dockwell withdrew the Hetzner Cloud entry after removing a compromised server. Restore a healthy ingress server to bring the domain back.")
+}
+
+func (m *Manager) unavailableAlertWithDetail(ctx context.Context, domain string, firing bool, detail string) error {
 	return m.DB.Update(ctx, func(tx *store.Tx) error {
 		a, err := tx.OpenAlertFor(ctx, store.CloudEntryUnavailableAlert, domain)
 		if err == nil {
@@ -267,7 +313,7 @@ func (m *Manager) unavailableAlert(ctx context.Context, domain string, firing bo
 			ID: id.New(id.Alert), RuleID: store.CloudEntryUnavailableAlert, RuleName: "Hetzner entry health", Thing: domain,
 			Severity: int32(spec.AlertRule_SEVERITY_CRITICAL), SubjectName: domain,
 			Title:  domain + " has no ingress server to serve it",
-			Detail: "Dockwell withdrew the entry after removing a compromised server. Restore a healthy ingress server to bring the domain back.",
+			Detail: detail,
 			Path:   "/domains", Facts: `{"variant":"cloud_entry_unavailable"}`, OpenedAt: time.Now(),
 		})
 	})

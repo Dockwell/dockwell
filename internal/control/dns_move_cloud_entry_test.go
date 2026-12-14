@@ -59,8 +59,14 @@ func (ms *dnsMoveStand) wireCloudTrafficEntry() {
 			}
 			for i := range assets {
 				a := assets[i]
-				if !strings.EqualFold(a.Name, domain) || a.State == "retired" || a.State == "creating" {
+				if !strings.EqualFold(a.Name, domain) || a.State == "retired" {
 					continue
+				}
+				if a.State == "creating" {
+					out = &dockwellv1.CloudTrafficEntry{
+						Provider: "hetzner", Name: a.Marker, Location: a.Location,
+					}
+					return nil
 				}
 				if a.State != "ready" && a.State != "switching" {
 					out = &dockwellv1.CloudTrafficEntry{
@@ -68,6 +74,12 @@ func (ms *dnsMoveStand) wireCloudTrafficEntry() {
 						RemovalPending: true, CleanupNeeded: a.State == "cleanup",
 					}
 					return nil
+				}
+				removalPending := false
+				if a.ResourceID != "" {
+					if row, rerr := tx.GetResourceByID(ctx, a.ResourceID); rerr == nil && len(row.Spec) == 0 {
+						removalPending = true
+					}
 				}
 				addrs := []string{}
 				if a.IPv4 != "" {
@@ -78,7 +90,7 @@ func (ms *dnsMoveStand) wireCloudTrafficEntry() {
 				}
 				out = &dockwellv1.CloudTrafficEntry{
 					Provider: "hetzner", Name: a.Marker, Location: a.Location, Pool: "web",
-					FloatingIp: a.IPv6 == "", Addresses: addrs,
+					FloatingIp: a.IPv6 == "", Addresses: addrs, RemovalPending: removalPending,
 				}
 				return nil
 			}
@@ -588,6 +600,67 @@ func TestCloudEntryMoveMidMoveFallbackAcrossBothProviders(t *testing.T) {
 		if len(hzRecs) != 1 || hzRecs[0].Value != secondV4 {
 			t.Fatalf("Hetzner after mid-move fallback = %+v, want only %s", hzRecs, secondV4)
 		}
+
+		// E7: Once the entry retires and the leaving server drops off the route,
+		// move evaluation verifies the remaining server's restored direct IPv4
+		// on Hetzner and Finish completes cleanly onto Hetzner direct DNS.
+		lb.State = "retired"
+		if err := ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
+			return tx.PutCloudAsset(t.Context(), lb)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		dropRes, err := ms.person.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+			Summary: "Drop leaving server after fallback",
+			Edits: []*dockwellv1.Edit{{
+				Resource: &dockwellv1.ResourceRef{Kind: "route", Scope: ms.env, Name: "fb-lb"},
+				Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+					Domain: domain, Service: "web", Port: 8080,
+					Fleet: &resourcev1.RouteFleet{},
+					Publish: &resourcev1.RoutePublish{
+						Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS,
+						Move: &resourcev1.RouteDnsMove{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+					},
+				}}},
+				Servers: []string{ms.second},
+			}},
+		}))
+		if err != nil {
+			t.Fatalf("propose drop leaving server after fallback: %v", err)
+		}
+		if got := ms.applyChange(t, dropRes.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("apply drop leaving server = %v (%s)", got.GetState(), got.GetError())
+		}
+		ms.answersTypeAt(hztest.DefaultNameservers, domain, "A", secondV4)
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: hztest.DefaultNameservers, ParentTTL: 60,
+		})
+		ms.evaluate(t, domain)
+		ms.advance(2 * time.Minute)
+		ms.evaluate(t, domain)
+
+		tp, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: domain}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dm := tp.Msg.GetPath().GetDnsMove(); dm.GetPhase() != dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_VERIFIED || !dm.GetCanFinish() {
+			t.Fatalf("move after mid-move fallback + entry retirement = phase=%v canFinish=%v detail=%v", dm.GetPhase(), dm.GetCanFinish(), dm.GetDetailCode())
+		}
+		finishPlan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH,
+		}))
+		if err != nil {
+			t.Fatalf("Plan Finish after mid-move fallback: %v", err)
+		}
+		if got := ms.applyChange(t, finishPlan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("Finish after mid-move fallback = %v (%s)", got.GetState(), got.GetError())
+		}
+		if len(ms.cf.Records("example.com")) != 0 {
+			t.Fatalf("Cloudflare records left after Finish = %+v", ms.cf.Records("example.com"))
+		}
+		if hzAfter := ms.hzRecords(domain, "A"); len(hzAfter) != 1 || hzAfter[0].Value != secondV4 {
+			t.Fatalf("Hetzner records after Finish = %+v, want [%s]", hzAfter, secondV4)
+		}
 	})
 }
 
@@ -711,8 +784,24 @@ func TestZoneBatchIncludesReadyCloudEntryAndBlocksInTransitionEntry(t *testing.T
 		if _, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
 			Domain: lbDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START,
 			DnsProvider: "hetzner", ZoneBatch: true,
-		})); err == nil || !strings.Contains(err.Error(), "cloud entry change in progress") {
-			t.Fatalf("Batch Start with switching cloud entry = %v, want cloud entry change in progress refusal", err)
+		})); err == nil || !strings.Contains(err.Error(), "Hetzner Cloud entry change in progress") {
+			t.Fatalf("Batch Start with switching cloud entry = %v, want Hetzner Cloud entry change in progress refusal", err)
+		}
+
+		// E4: Batch Start with a cleanup-stuck cloud entry points to removal review, not "Wait".
+		if err := ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
+			return tx.PutCloudAsset(t.Context(), store.CloudAsset{
+				ResourceID: "ent_changing", ChangeID: "chg_c", Marker: "dw-c",
+				Kind: string(cloud.EntryKind), Name: changingDomain, IPv4: "198.51.100.62", State: "cleanup",
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: lbDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START,
+			DnsProvider: "hetzner", ZoneBatch: true,
+		})); err == nil || !strings.Contains(err.Error(), "Review its removal in Traffic path") || strings.Contains(err.Error(), "Wait") {
+			t.Fatalf("E4 Batch Start with cleanup cloud entry = %v, want Review its removal (no Wait)", err)
 		}
 
 		// Retire changing.example.com's entry and remove its route so the zone has lb + web.
@@ -885,5 +974,394 @@ func TestDriftRecognizesCloudEntryRecordsOnCloudflareAndHetzner(t *testing.T) {
 	}
 	if entryRow.State != store.CloudflareGone {
 		t.Fatalf("entry receipt after external delete + drift = %q, want gone", entryRow.State)
+	}
+}
+
+type noopCloudEntryProvider struct{}
+
+func (noopCloudEntryProvider) PlanServerEntryRemoval(context.Context, string, bool) ([]revision.Edit, []revision.Note, error) {
+	return nil, nil, nil
+}
+
+func (noopCloudEntryProvider) PlanCloud(context.Context, string, revision.CloudEdit) ([]resource.Step, error) {
+	return nil, nil
+}
+
+func (noopCloudEntryProvider) ApplyCloud(context.Context, store.Change, revision.CloudEdit, resource.ProviderStep) error {
+	return nil
+}
+
+// E1, E2, E4, E6:
+//   - E1: Port-only route edits while an entry is switching, after its removal
+//     revision has committed (cleared spec before DNS step), or during partial
+//     fallback keep every entry-owned / restored direct record intact.
+//   - E2: Changing a route's server placement on an entry domain (such as moving
+//     to servers outside the entry's pool) is refused with fact, consequence, fix.
+//   - E4: In-transition entries (creating, switching, cleanup) mark
+//     PendingCloudEntry and omit ZoneBatchPreview on GetTrafficPath; cleanup
+//     refuses Start with cloud_entry_cleanup pointing to removal review (not wait).
+//   - E6: Moving a ready entry to ROUTE_WAY_PROXY refuses with structured
+//     cloud_entry_proxy and a fix naming DNS-only records.
+func TestCloudEntryRouteEditsKeepDNSDuringTransitionAndRefuseServerChanges(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		t.Parallel()
+		ms := newDNSMoveStandOn(t, backend)
+		ms.wireCloudTrafficEntry()
+		ms.f.engine.SetCloudProvider(noopCloudEntryProvider{})
+		// Wire the exact production keeper External predicate (cloudOwnsDNS).
+		ms.f.server.fleetIngress.records.External = func(ctx context.Context, domain string) (bool, bool, error) {
+			return cloudOwnsDNS(ctx, ms.f.store, domain)
+		}
+
+		const domain, peerDomain = "edit-lb.example.com", "peer-edit.example.com"
+		const lbV4 = "198.51.100.60"
+		ms.seedLiveFleetDomainOnCloudflare(t, "edit-lb", domain)
+		ms.publishOnOne(t, "peer-edit", peerDomain, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+
+		var orgID string
+		if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+			org, oerr := tx.Organization(t.Context())
+			if oerr != nil {
+				return oerr
+			}
+			orgID = org.ID
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Create a real FleetEntry revision via internal/revision so we can later
+		// commit its deletion revision cleanly (E1b).
+		entryCreate, err := ms.f.engine.Propose(t.Context(), revision.Proposal{
+			Summary: "Create fleet entry for test",
+			Actor:   "person:admin",
+			Edits: []revision.Edit{{
+				Ref:        resource.Ref{Kind: cloud.EntryKind, Scope: orgID, Name: domain},
+				MustCreate: true,
+				Spec: &resourcev1.FleetEntry{
+					Provider: "hetzner", Location: "fsn1", Pool: "web",
+					LoadBalancerType: "lb11", ConnectionRevision: 1,
+				},
+			}},
+		})
+		if err != nil {
+			t.Fatalf("propose entry create: %v", err)
+		}
+		if err := ms.f.engine.Apply(t.Context(), entryCreate.Change); err != nil {
+			t.Fatalf("apply entry create: %v", err)
+		}
+		entryID := entryCreate.Resources[0].ID
+
+		lb := store.CloudAsset{
+			ResourceID: entryID, Marker: "dw-edit-1", Kind: string(cloud.EntryKind),
+			Name: domain, IPv4: lbV4, Location: "fsn1", State: "ready",
+		}
+		ms.seedReadyCloudEntry(t, lb, false)
+
+		proposePortEdit := func(port uint32, move *resourcev1.RouteDnsMove, servers []string) (*dockwellv1.Change, error) {
+			pub := &resourcev1.RoutePublish{
+				Provider: "cloudflare",
+				Way:      resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS,
+				Move:     move,
+			}
+			res, perr := ms.person.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+				Summary: "Edit edit-lb route",
+				Edits: []*dockwellv1.Edit{{
+					Resource: &dockwellv1.ResourceRef{Kind: "route", Scope: ms.env, Name: "edit-lb"},
+					Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+						Domain: domain, Service: "web", Port: port,
+						Fleet: &resourcev1.RouteFleet{}, Publish: pub,
+					}}},
+					Servers: servers,
+				}},
+			}))
+			if perr != nil {
+				return nil, perr
+			}
+			return res.Msg.GetChange(), nil
+		}
+
+		// E6: Moving a ready entry to ROUTE_WAY_PROXY returns structured
+		// dns_provider_move_unsupported (cloud_entry_proxy) with fix.
+		_, proxyErr := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START,
+			DnsProvider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_PROXY,
+		}))
+		var cerr *connect.Error
+		if !errors.As(proxyErr, &cerr) ||
+			cerr.Meta().Get(authapi.ReasonKey) != "dns_provider_move_unsupported" ||
+			cerr.Meta().Get("Dockwell-Move-Subreason") != "cloud_entry_proxy" ||
+			!strings.Contains(proxyErr.Error(), "DNS-only records") {
+			t.Fatalf("E6 proxy move refusal = %v, want cloud_entry_proxy with DNS-only fix", proxyErr)
+		}
+
+		// E2: Moving the route to a different server set (outside the entry's
+		// pool / dropping a pool server) is refused with fact, consequence, fix.
+		if _, err := proposePortEdit(8080, nil, []string{ms.second}); err == nil ||
+			!strings.Contains(err.Error(), "Hetzner Cloud entry") ||
+			!strings.Contains(err.Error(), "pointing at servers that no longer serve") ||
+			!strings.Contains(err.Error(), "Remove the Hetzner Cloud entry in Traffic path") {
+			t.Fatalf("E2 server-set change on entry domain = %v, want fact+consequence+fix refusal", err)
+		}
+
+		// E1a: Port-only edit while entry is in State="switching" must keep the
+		// live entry A record on Cloudflare and leave direct A receipts withdrawn.
+		lb.State = "switching"
+		if err := ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
+			return tx.PutCloudAsset(t.Context(), lb)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// E4: GetTrafficPath while switching marks PendingCloudEntry and omits ZoneBatchPreview.
+		tpSwitch, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: domain}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tpSwitch.Msg.GetPath().GetPendingCloudEntry() == nil || tpSwitch.Msg.GetZoneBatchPreview() != nil {
+			t.Fatalf("E4 switching TrafficPath: pending=%+v preview=%+v, want pending set and nil preview",
+				tpSwitch.Msg.GetPath().GetPendingCloudEntry(), tpSwitch.Msg.GetZoneBatchPreview())
+		}
+
+		chg1, err := proposePortEdit(8081, nil, []string{ms.server, ms.second})
+		if err != nil {
+			t.Fatalf("E1a port-only edit during switching: %v", err)
+		}
+		if got := ms.applyChange(t, chg1); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("E1a apply = %v (%s)", got.GetState(), got.GetError())
+		}
+		cfRecs := ms.cf.Records("example.com")
+		hasLiveLB := slices.ContainsFunc(cfRecs, func(r cftest.Record) bool {
+			return strings.EqualFold(r.Name, domain) && r.Type == "A" && r.Content == lbV4
+		})
+		if !hasLiveLB {
+			t.Fatalf("E1a switching port-only edit deleted entry A %s: cf=%+v", lbV4, cfRecs)
+		}
+		if ownsV4, _, err := cloudOwnsDNS(t.Context(), ms.f.store, domain); err != nil || !ownsV4 {
+			t.Fatalf("E1a shared cloudOwnsDNS during switching = (%v, %v), want (true, nil)", ownsV4, err)
+		}
+
+		// E4: Entry in State="cleanup" refuses Start with cloud_entry_cleanup
+		// pointing to removal review (never "Wait") and sets CleanupNeeded in TrafficPath.
+		lb.State = "cleanup"
+		if err := ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
+			return tx.PutCloudAsset(t.Context(), lb)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_, cleanErr := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START,
+			DnsProvider: "hetzner",
+		}))
+		cerr = nil
+		if !errors.As(cleanErr, &cerr) ||
+			cerr.Meta().Get(authapi.ReasonKey) != "dns_provider_move_unsupported" ||
+			cerr.Meta().Get("Dockwell-Move-Subreason") != "cloud_entry_cleanup" ||
+			!strings.Contains(cleanErr.Error(), "Review its removal") ||
+			strings.Contains(cleanErr.Error(), "Wait") {
+			t.Fatalf("E4 cleanup Start refusal = %v, want cloud_entry_cleanup with Review its removal (no Wait)", cleanErr)
+		}
+		tpClean, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: domain}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !tpClean.Msg.GetPath().GetPendingCloudEntry().GetCleanupNeeded() || tpClean.Msg.GetZoneBatchPreview() != nil {
+			t.Fatalf("E4 cleanup TrafficPath: pending=%+v preview=%+v", tpClean.Msg.GetPath().GetPendingCloudEntry(), tpClean.Msg.GetZoneBatchPreview())
+		}
+
+		// E1c: Partial fallback during an active DNS move (Cloudflare already
+		// restored direct A while Hetzner still holds entry A, asset still ready):
+		// neither a port-only edit nor Cancel may delete Cloudflare's restored
+		// direct A or re-create the entry A on Cloudflare.
+		lb.State = "ready"
+		if err := ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
+			return tx.PutCloudAsset(t.Context(), lb)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		ms.answersTypeAt(cftest.DefaultNameservers, domain, "A", lbV4)
+		ms.del.SetZoneTTL("example.com", 60)
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+		})
+		startPlan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START,
+			DnsProvider: "hetzner",
+		}))
+		if err != nil {
+			t.Fatalf("Start move before partial fallback: %v", err)
+		}
+		if got := ms.applyChange(t, startPlan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("Start move apply = %v (%s)", got.GetState(), got.GetError())
+		}
+		// Simulate partial fallback: Cloudflare fell back to direct A (entry
+		// record and receipt deleted, direct server A published), while Hetzner
+		// still holds the entry A.
+		var cfEntryID string
+		var cfDirect []store.CloudflareRecord
+		if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+			rows, rerr := tx.CloudflareRecordsAll(t.Context())
+			for _, r := range rows {
+				if !strings.EqualFold(r.Name, domain) || r.Provider != "cloudflare" || r.Type != "A" {
+					continue
+				}
+				if r.Fleet && r.ServerID == "" {
+					cfEntryID = r.ID
+				} else {
+					cfDirect = append(cfDirect, r)
+				}
+			}
+			return rerr
+		}); err != nil {
+			t.Fatal(err)
+		}
+		ms.cf.Remove("example.com", cfEntryID)
+		if err := ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
+			return tx.DeleteCloudflareRecord(t.Context(), cfEntryID)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range cfDirect {
+			if err := ms.f.server.publisher.PutBack(t.Context(), d.ID); err != nil {
+				t.Fatalf("PutBack restored direct %s: %v", d.ServerID, err)
+			}
+		}
+
+		// Port-only edit during partial fallback keeps Cloudflare's restored direct A
+		// AND Hetzner's entry A without recreating entry A on Cloudflare.
+		activeMove := &resourcev1.RouteDnsMove{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS}
+		chg2, err := proposePortEdit(8082, activeMove, []string{ms.server, ms.second})
+		if err != nil {
+			t.Fatalf("E1c port-only edit during partial fallback: %v", err)
+		}
+		if got := ms.applyChange(t, chg2); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("E1c port-only apply = %v (%s)", got.GetState(), got.GetError())
+		}
+		cfAfterPartial := ms.cf.Records("example.com")
+		var cfDirectLive int
+		for _, r := range cfAfterPartial {
+			if !strings.EqualFold(r.Name, domain) || r.Type != "A" {
+				continue
+			}
+			if r.Content == lbV4 {
+				t.Fatalf("E1c port-only edit re-created entry A on already-restored Cloudflare scope: %+v", cfAfterPartial)
+			}
+			cfDirectLive++
+		}
+		if cfDirectLive != 2 {
+			t.Fatalf("E1c port-only edit dropped restored Cloudflare direct A records: got %d (%+v), want 2", cfDirectLive, cfAfterPartial)
+		}
+		if hzLive := ms.hzRecords(domain, "A"); len(hzLive) != 1 || hzLive[0].Value != lbV4 {
+			t.Fatalf("E1c Hetzner entry A changed during port edit: %+v", hzLive)
+		}
+
+		// Cancel move during partial fallback keeps Cloudflare's 2 restored direct
+		// A records untouched and deletes Hetzner's entry A.
+		cancelPlan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_CANCEL,
+		}))
+		if err != nil {
+			t.Fatalf("E1c Plan Cancel during partial fallback: %v", err)
+		}
+		if got := ms.applyChange(t, cancelPlan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("E1c Cancel apply = %v (%s)", got.GetState(), got.GetError())
+		}
+		if len(ms.hzRecords(domain, "A")) != 0 {
+			t.Fatalf("E1c Hetzner still holds entry A after Cancel: %+v", ms.hzRecords(domain, "A"))
+		}
+		cfAfterCancel := ms.cf.Records("example.com")
+		cfDirectLive = 0
+		for _, r := range cfAfterCancel {
+			if !strings.EqualFold(r.Name, domain) || r.Type != "A" {
+				continue
+			}
+			if r.Content == lbV4 {
+				t.Fatalf("E1c Cancel re-created entry A on already-restored Cloudflare scope: %+v", cfAfterCancel)
+			}
+			cfDirectLive++
+		}
+		if cfDirectLive != 2 {
+			t.Fatalf("E1c Cancel dropped restored Cloudflare direct A records: got %d (%+v), want 2", cfDirectLive, cfAfterCancel)
+		}
+
+		// E1b: Re-enable entry on Cloudflare, then commit the FleetEntry removal
+		// revision (clearing row.Spec) while asset is still ready (DNS step not
+		// yet run): GetTrafficPath sets RemovalPending=true + omits preview, and
+		// a port-only edit keeps the live entry A record on Cloudflare!
+		if err := ms.f.server.publisher.EntryDNS(t.Context(), lb, true, func(string) bool { return true }); err != nil {
+			t.Fatalf("re-enable EntryDNS: %v", err)
+		}
+		entryDelete, err := ms.f.engine.Propose(t.Context(), revision.Proposal{
+			Summary: "Commit entry removal before DNS step",
+			Actor:   "person:admin",
+			Edits: []revision.Edit{{
+				Ref: resource.Ref{Kind: cloud.EntryKind, Scope: orgID, Name: domain},
+			}},
+		})
+		if err != nil {
+			t.Fatalf("propose entry delete: %v", err)
+		}
+		if err := ms.f.engine.Apply(t.Context(), entryDelete.Change); err != nil {
+			t.Fatalf("apply entry delete: %v", err)
+		}
+		tpRemoving, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: domain}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !tpRemoving.Msg.GetPath().GetPendingCloudEntry().GetRemovalPending() || tpRemoving.Msg.GetZoneBatchPreview() != nil {
+			t.Fatalf("E4 committed-removal TrafficPath: pending=%+v preview=%+v",
+				tpRemoving.Msg.GetPath().GetPendingCloudEntry(), tpRemoving.Msg.GetZoneBatchPreview())
+		}
+		chg3, err := proposePortEdit(8083, nil, []string{ms.server, ms.second})
+		if err != nil {
+			t.Fatalf("E1b port-only edit after committed removal: %v", err)
+		}
+		if got := ms.applyChange(t, chg3); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("E1b apply = %v (%s)", got.GetState(), got.GetError())
+		}
+		cfAfterCommitted := ms.cf.Records("example.com")
+		if !slices.ContainsFunc(cfAfterCommitted, func(r cftest.Record) bool {
+			return strings.EqualFold(r.Name, domain) && r.Type == "A" && r.Content == lbV4
+		}) {
+			t.Fatalf("E1b committed-removal port edit deleted entry A %s: cf=%+v", lbV4, cfAfterCommitted)
+		}
+	})
+}
+
+// E3: Single-server DNS receipts written before #1189 have ServerID == "" and
+// Fleet == false; Traffic path must keep attributing them to their server by
+// address rather than dropping ServerId/ServerName.
+func TestLegacySingleServerTrafficPathAttribution(t *testing.T) {
+	t.Parallel()
+	ms := newDNSMoveStand(t)
+	const domain = "legacy-one.example.com"
+	ms.publishOnOne(t, "legacy-one", domain, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+
+	// Clear ServerID on the single-server receipt to match records persisted before #1189.
+	if err := ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
+		rows, err := tx.CloudflareRecordsAll(t.Context())
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			if strings.EqualFold(r.Name, domain) {
+				r.ServerID = ""
+				r.Fleet = false
+				if err := tx.PutCloudflareRecord(t.Context(), r); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	tp, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: domain}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recs := tp.Msg.GetPath().GetEntry().GetRecords()
+	if len(recs) != 1 || recs[0].GetServerId() != ms.server || recs[0].GetServerName() == "" {
+		t.Fatalf("E3 legacy single-server TrafficPath records = %+v, want ServerId=%s and non-empty ServerName", recs, ms.server)
 	}
 }
