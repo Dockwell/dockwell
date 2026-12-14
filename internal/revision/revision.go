@@ -5605,6 +5605,12 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		if err := e.unmoved(ctx, tx.Tx, c, items); err != nil {
 			return err
 		}
+		if err := e.keepDatabaseCopiesOnRemoval(ctx, tx, items, plan.Removes); err != nil {
+			return err
+		}
+		if err := keepPromotedDatabaseCopies(ctx, tx, items, rollback); err != nil {
+			return err
+		}
 		if err := e.checkMeshPaths(items, create == nil); err != nil {
 			return err
 		}

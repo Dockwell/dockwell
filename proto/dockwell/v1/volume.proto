@@ -66,6 +66,18 @@ message VolumeInfo {
   repeated VolumeOnServer servers = 8;
   // The apps that mount it.
   repeated VolumeMount mounted_by = 9;
+  // The preserved old primary, if this volume was left by a database promotion (ADR 0137).
+  RetiredDatabaseCopy retired_database_copy = 690;
+}
+
+// RetiredDatabaseCopy identifies a volume the old primary left after promotion.
+message RetiredDatabaseCopy {
+  string server_id = 1;
+  string server_name = 2;
+  // Dockwell confirmed the old primary stopped and fenced on its server.
+  bool fenced = 3;
+  // The server no longer belongs to the fleet and Dockwell cannot read the data there.
+  bool server_removed = 4;
 }
 
 // VolumeOnServer is a volume on one server.

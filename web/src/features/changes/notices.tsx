@@ -1337,6 +1337,24 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
         const when = scheduleWords(time, zone);
         return { key, title: t`When updates need a reboot, the server goes offline at ${when}` };
       }
+      case "database_retired_copy_kept": {
+        const server = note.names[0];
+        if (!server) break;
+        return {
+          key,
+          title: t`Keeps the old database volume on ${server}`,
+          detail: t`The copy may contain writes missing from the new primary.`,
+        };
+      }
+      case "database_failover_rebuild": {
+        const [standby, primary] = note.names;
+        if (!standby || !primary) break;
+        return {
+          key,
+          title: t`Seeds a fresh standby on ${standby} from ${primary}`,
+          detail: t`The old volume stays where it is.`,
+        };
+      }
       // When the standby last replayed a write, as an instant, worded when the plan is read,
       // so a plan reviewed hours later still says the real age (#1206 audit's re-check, N3).
       case "postgres_replica_freshness": {

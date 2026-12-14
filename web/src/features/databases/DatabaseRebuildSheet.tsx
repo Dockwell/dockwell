@@ -171,9 +171,7 @@ export function DatabaseRebuildSheet({
     >
       <div className="database-failover-sheet">
         <p className="database-line">
-          <Trans>
-            Seed a fresh standby on {label} into a new volume while keeping the fenced old data volume for 7 days.
-          </Trans>
+          <Trans>Seed a fresh standby on {label} in a new volume.</Trans>
         </p>
         <Switch
           checked={rearm}

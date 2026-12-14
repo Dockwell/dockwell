@@ -42,7 +42,7 @@ func recordReplicaFence(ctx context.Context, tx *store.Tx, p *spec.PostgresRepli
 }
 
 func replicaFenceKey(p *spec.PostgresReplica) string {
-	return "postgres.replica.fenced." + p.GetDatabaseId() + "." + p.GetSlot()
+	return store.DatabaseReplicaFenceKey(p.GetDatabaseId(), p.GetSlot())
 }
 
 func replicaJobKey(op agentv1.PostgresReplicaCall_Operation, p *spec.PostgresReplica) string {

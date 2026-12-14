@@ -16814,6 +16814,9 @@ msgstr "Keeps settings edited outside Dockwell"
 msgid "Keeps shared certificate {cert} ({domains}) renewing through {fromProvider}."
 msgstr "Keeps shared certificate {cert} ({domains}) renewing through {fromProvider}."
 
+msgid "Keeps the old database volume on {server}"
+msgstr "Keeps the old database volume on {server}"
+
 msgid "Keeps {domain} serving through {fromProvider} and lets go of the new records at {toProvider} without contacting it."
 msgstr "Keeps {domain} serving through {fromProvider} and lets go of the new records at {toProvider} without contacting it."
 
@@ -17041,6 +17044,9 @@ msgstr "SSH on {0} stays open from nowhere"
 msgid "SSH on {0} stays open only from {from}"
 msgstr "SSH on {0} stays open only from {from}"
 
+msgid "Seeds a fresh standby on {standby} from {primary}"
+msgstr "Seeds a fresh standby on {standby} from {primary}"
+
 msgid "Select {server} for future relay paths"
 msgstr "Select {server} for future relay paths"
 
@@ -17155,6 +17161,9 @@ msgstr "The copy is {size}, unpacked into the new volume before it first starts.
 msgid "The copy is {size}. The server keeps a copy of what's there now for 7 days, and undoing this puts it back."
 msgstr "The copy is {size}. The server keeps a copy of what's there now for 7 days, and undoing this puts it back."
 
+msgid "The copy may contain writes missing from the new primary."
+msgstr "The copy may contain writes missing from the new primary."
+
 msgid "The current update time stays in effect without Dockwell management"
 msgstr "The current update time stays in effect without Dockwell management"
 
@@ -17178,6 +17187,9 @@ msgstr "The move ends there. Undo can't put it back, but another move can."
 
 msgid "The old version may not read its data"
 msgstr "The old version may not read its data"
+
+msgid "The old volume stays where it is."
+msgstr "The old volume stays where it is."
 
 msgid "The private network is off on them."
 msgstr "The private network is off on them."
@@ -20552,8 +20564,8 @@ msgstr "Automatic failover holds back until the rebuilt standby is streaming. Re
 msgid "Rebuild {label} as replica"
 msgstr "Rebuild {label} as replica"
 
-msgid "Seed a fresh standby on {label} into a new volume while keeping the fenced old data volume for 7 days."
-msgstr "Seed a fresh standby on {label} into a new volume while keeping the fenced old data volume for 7 days."
+msgid "Seed a fresh standby on {label} in a new volume."
+msgstr "Seed a fresh standby on {label} in a new volume."
 
 msgid "Turn automatic failover back on in this plan"
 msgstr "Turn automatic failover back on in this plan"
@@ -20603,6 +20615,12 @@ msgstr "Last replayed write: {when}"
 #. placeholder {0}: label(row)
 msgid "Old primary on {0} not fenced yet. Reconnect its agent and check Docker."
 msgstr "Old primary on {0} not fenced yet. Reconnect its agent and check Docker."
+
+msgid "Open old volume"
+msgstr "Open old volume"
+
+msgid "Open stopped copy"
+msgstr "Open stopped copy"
 
 #. placeholder {0}: label(row)
 msgid "Open {0} to stop the old primary"
@@ -35827,8 +35845,17 @@ msgstr "{onlyName} sets no value of its own"
 msgid "{onlyName} uses nothing shared"
 msgstr "{onlyName} uses nothing shared"
 
+msgid "Delete the stopped copy {name}"
+msgstr "Delete the stopped copy {name}"
+
 msgid "Dockwell can't read this volume"
 msgstr "Dockwell can't read this volume"
+
+msgid "Dockwell will confirm the copy is stopped when {server} reconnects."
+msgstr "Dockwell will confirm the copy is stopped when {server} reconnects."
+
+msgid "Export stopped copy"
+msgstr "Export stopped copy"
 
 msgid "Its driver's options stay hidden, as they may hold a password."
 msgstr "Its driver's options stay hidden, as they may hold a password."
@@ -35838,6 +35865,9 @@ msgstr "No app mounts it"
 
 msgid "No app mounts it, so deleting it stops nothing."
 msgstr "No app mounts it, so deleting it stops nothing."
+
+msgid "Old database copy"
+msgstr "Old database copy"
 
 msgid "On its servers"
 msgstr "On its servers"
@@ -35850,6 +35880,15 @@ msgstr "Open {firstName}"
 
 msgid "Reading the volume"
 msgstr "Reading the volume"
+
+msgid "Stopped database copy"
+msgstr "Stopped database copy"
+
+msgid "The copy may still hold data on {server}, which has left the fleet."
+msgstr "The copy may still hold data on {server}, which has left the fleet."
+
+msgid "This copy may contain writes missing from the new primary."
+msgstr "This copy may contain writes missing from the new primary."
 
 #. placeholder {0}: s.containers
 msgid "{0, plural, one {# container uses it} other {# containers use it}}"

@@ -18,7 +18,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file dockwell/v1/volume.proto.
  */
 export const file_dockwell_v1_volume: GenFile = /*@__PURE__*/
-  fileDesc("Chhkb2Nrd2VsbC92MS92b2x1bWUucHJvdG8SC2RvY2t3ZWxsLnYxIh4KEEdldFZvbHVtZVJlcXVlc3QSCgoCaWQYASABKAkiPAoRR2V0Vm9sdW1lUmVzcG9uc2USJwoGdm9sdW1lGAEgASgLMhcuZG9ja3dlbGwudjEuVm9sdW1lSW5mbyKbAgoKVm9sdW1lSW5mbxIKCgJpZBgBIAEoCRIqCghyZXNvdXJjZRgCIAEoCzIYLmRvY2t3ZWxsLnYxLlJlc291cmNlUmVmEhAKCHJldmlzaW9uGAMgASgDEi8KC3VwZGF0ZV90aW1lGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIRCgljaGFuZ2VfaWQYBSABKAkSDgoGZHJpdmVyGAYgASgJEhMKC2hhc19vcHRpb25zGAcgASgIEiwKB3NlcnZlcnMYCCADKAsyGy5kb2Nrd2VsbC52MS5Wb2x1bWVPblNlcnZlchIsCgptb3VudGVkX2J5GAkgAygLMhguZG9ja3dlbGwudjEuVm9sdW1lTW91bnQifgoOVm9sdW1lT25TZXJ2ZXISEQoJc2VydmVyX2lkGAEgASgJEhMKC3NlcnZlcl9uYW1lGAIgASgJEhIKCnNpemVfYnl0ZXMYAyABKAMSDAoEcGF0aBgEIAEoCRISCgpjb250YWluZXJzGAUgASgNEg4KBnVucmVhZBgGIAEoCSJVCgtWb2x1bWVNb3VudBISCgpzZXJ2aWNlX2lkGAEgASgJEg8KB3NlcnZpY2UYAiABKAkSDgoGdGFyZ2V0GAMgASgJEhEKCXJlYWRfb25seRgEIAEoCDLPAgoNVm9sdW1lU2VydmljZRJ3CglHZXRWb2x1bWUSHS5kb2Nrd2VsbC52MS5HZXRWb2x1bWVSZXF1ZXN0Gh4uZG9ja3dlbGwudjEuR2V0Vm9sdW1lUmVzcG9uc2UiK5ACAaC7GAHAuxgCyLsYAtC7GASC0+STAhISEC92MS92b2x1bWVzL3tpZH0axAGiuxi/AQoHdm9sdW1lcxKzAUEgdm9sdW1lIGlzIGEgRG9ja2VyIHZvbHVtZSBvZiBhbiBlbnZpcm9ubWVudCB0aGF0IGl0cyBhcHBzIG1vdW50IGJ5IG5hbWUsIHdoZXJlIHRoZXkga2VlcCB0aGVpciBkYXRhLiBEZWxldGluZyBvbmUgZGVzdHJveXMgaXRzIGRhdGEsIHRob3VnaCBpdHMgc2VydmVyIGtlZXBzIGl0IGZvciA3IGRheXMgZmlyc3QuQqQBCg9jb20uZG9ja3dlbGwudjFCC1ZvbHVtZVByb3RvUAFaN2dpdGh1Yi5jb20vZG9ja3dlbGwvZG9ja3dlbGwvZ2VuL2RvY2t3ZWxsL3YxO2RvY2t3ZWxsdjGiAgNEWFiqAgtEb2Nrd2VsbC5WMcoCC0RvY2t3ZWxsXFYx4gIXRG9ja3dlbGxcVjFcR1BCTWV0YWRhdGHqAgxEb2Nrd2VsbDo6VjFiBnByb3RvMw", [file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("Chhkb2Nrd2VsbC92MS92b2x1bWUucHJvdG8SC2RvY2t3ZWxsLnYxIh4KEEdldFZvbHVtZVJlcXVlc3QSCgoCaWQYASABKAkiPAoRR2V0Vm9sdW1lUmVzcG9uc2USJwoGdm9sdW1lGAEgASgLMhcuZG9ja3dlbGwudjEuVm9sdW1lSW5mbyLdAgoKVm9sdW1lSW5mbxIKCgJpZBgBIAEoCRIqCghyZXNvdXJjZRgCIAEoCzIYLmRvY2t3ZWxsLnYxLlJlc291cmNlUmVmEhAKCHJldmlzaW9uGAMgASgDEi8KC3VwZGF0ZV90aW1lGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIRCgljaGFuZ2VfaWQYBSABKAkSDgoGZHJpdmVyGAYgASgJEhMKC2hhc19vcHRpb25zGAcgASgIEiwKB3NlcnZlcnMYCCADKAsyGy5kb2Nrd2VsbC52MS5Wb2x1bWVPblNlcnZlchIsCgptb3VudGVkX2J5GAkgAygLMhguZG9ja3dlbGwudjEuVm9sdW1lTW91bnQSQAoVcmV0aXJlZF9kYXRhYmFzZV9jb3B5GLIFIAEoCzIgLmRvY2t3ZWxsLnYxLlJldGlyZWREYXRhYmFzZUNvcHkiZQoTUmV0aXJlZERhdGFiYXNlQ29weRIRCglzZXJ2ZXJfaWQYASABKAkSEwoLc2VydmVyX25hbWUYAiABKAkSDgoGZmVuY2VkGAMgASgIEhYKDnNlcnZlcl9yZW1vdmVkGAQgASgIIn4KDlZvbHVtZU9uU2VydmVyEhEKCXNlcnZlcl9pZBgBIAEoCRITCgtzZXJ2ZXJfbmFtZRgCIAEoCRISCgpzaXplX2J5dGVzGAMgASgDEgwKBHBhdGgYBCABKAkSEgoKY29udGFpbmVycxgFIAEoDRIOCgZ1bnJlYWQYBiABKAkiVQoLVm9sdW1lTW91bnQSEgoKc2VydmljZV9pZBgBIAEoCRIPCgdzZXJ2aWNlGAIgASgJEg4KBnRhcmdldBgDIAEoCRIRCglyZWFkX29ubHkYBCABKAgyzwIKDVZvbHVtZVNlcnZpY2USdwoJR2V0Vm9sdW1lEh0uZG9ja3dlbGwudjEuR2V0Vm9sdW1lUmVxdWVzdBoeLmRvY2t3ZWxsLnYxLkdldFZvbHVtZVJlc3BvbnNlIiuQAgGguxgBwLsYAsi7GALQuxgEgtPkkwISEhAvdjEvdm9sdW1lcy97aWR9GsQBorsYvwEKB3ZvbHVtZXMSswFBIHZvbHVtZSBpcyBhIERvY2tlciB2b2x1bWUgb2YgYW4gZW52aXJvbm1lbnQgdGhhdCBpdHMgYXBwcyBtb3VudCBieSBuYW1lLCB3aGVyZSB0aGV5IGtlZXAgdGhlaXIgZGF0YS4gRGVsZXRpbmcgb25lIGRlc3Ryb3lzIGl0cyBkYXRhLCB0aG91Z2ggaXRzIHNlcnZlciBrZWVwcyBpdCBmb3IgNyBkYXlzIGZpcnN0LkKkAQoPY29tLmRvY2t3ZWxsLnYxQgtWb2x1bWVQcm90b1ABWjdnaXRodWIuY29tL2RvY2t3ZWxsL2RvY2t3ZWxsL2dlbi9kb2Nrd2VsbC92MTtkb2Nrd2VsbHYxogIDRFhYqgILRG9ja3dlbGwuVjHKAgtEb2Nrd2VsbFxWMeICF0RvY2t3ZWxsXFYxXEdQQk1ldGFkYXRh6gIMRG9ja3dlbGw6OlYxYgZwcm90bzM", [file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * GetVolumeRequest names a volume.
@@ -131,6 +131,13 @@ export type VolumeInfo = Message<"dockwell.v1.VolumeInfo"> & {
    * @generated from field: repeated dockwell.v1.VolumeMount mounted_by = 9;
    */
   mountedBy: VolumeMount[];
+
+  /**
+   * The preserved old primary, if this volume was left by a database promotion (ADR 0137).
+   *
+   * @generated from field: dockwell.v1.RetiredDatabaseCopy retired_database_copy = 690;
+   */
+  retiredDatabaseCopy?: RetiredDatabaseCopy | undefined;
 };
 
 /**
@@ -139,6 +146,44 @@ export type VolumeInfo = Message<"dockwell.v1.VolumeInfo"> & {
  */
 export const VolumeInfoSchema: GenMessage<VolumeInfo> = /*@__PURE__*/
   messageDesc(file_dockwell_v1_volume, 2);
+
+/**
+ * RetiredDatabaseCopy identifies a volume the old primary left after promotion.
+ *
+ * @generated from message dockwell.v1.RetiredDatabaseCopy
+ */
+export type RetiredDatabaseCopy = Message<"dockwell.v1.RetiredDatabaseCopy"> & {
+  /**
+   * @generated from field: string server_id = 1;
+   */
+  serverId: string;
+
+  /**
+   * @generated from field: string server_name = 2;
+   */
+  serverName: string;
+
+  /**
+   * Dockwell confirmed the old primary stopped and fenced on its server.
+   *
+   * @generated from field: bool fenced = 3;
+   */
+  fenced: boolean;
+
+  /**
+   * The server no longer belongs to the fleet and Dockwell cannot read the data there.
+   *
+   * @generated from field: bool server_removed = 4;
+   */
+  serverRemoved: boolean;
+};
+
+/**
+ * Describes the message dockwell.v1.RetiredDatabaseCopy.
+ * Use `create(RetiredDatabaseCopySchema)` to create a new message.
+ */
+export const RetiredDatabaseCopySchema: GenMessage<RetiredDatabaseCopy> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_volume, 3);
 
 /**
  * VolumeOnServer is a volume on one server.
@@ -196,7 +241,7 @@ export type VolumeOnServer = Message<"dockwell.v1.VolumeOnServer"> & {
  * Use `create(VolumeOnServerSchema)` to create a new message.
  */
 export const VolumeOnServerSchema: GenMessage<VolumeOnServer> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_volume, 3);
+  messageDesc(file_dockwell_v1_volume, 4);
 
 /**
  * VolumeMount is an app that mounts a volume.
@@ -236,7 +281,7 @@ export type VolumeMount = Message<"dockwell.v1.VolumeMount"> & {
  * Use `create(VolumeMountSchema)` to create a new message.
  */
 export const VolumeMountSchema: GenMessage<VolumeMount> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_volume, 4);
+  messageDesc(file_dockwell_v1_volume, 5);
 
 /**
  * VolumeService reads a volume of an environment as its own page shows it: where

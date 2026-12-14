@@ -3053,7 +3053,7 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 			Reason:  "database_failover_rebuild",
 			Ref:     ref,
 			Names:   []string{targetName, primaryName},
-			Message: fmt.Sprintf("Seed a fresh standby on %s from %s into a new volume. The fenced old data volume on %s is kept for 7 days.", targetName, primaryName, targetName),
+			Message: fmt.Sprintf("Seed a fresh standby on %s from %s into a new volume. Keep the old volume where it is.", targetName, primaryName),
 		},
 	}
 	seedNotes, err := replicaSeedSettings(ref, replica, source, primaryName, targetName)

@@ -6,6 +6,7 @@ import {
   BackupMethod,
   BackupSchema,
   BackupState,
+  type PreviewBackupRequest,
   type ProposeChangeRequest,
   type VolumeInfo,
   VolumeInfoSchema,
@@ -161,6 +162,44 @@ describe("a volume's page", () => {
     renderAt("/volumes/vol_1", api(aVolume({ mountedBy: [] })));
     expect(await screen.findByRole("button", { name: "Delete" }, { timeout: 5000 })).toBeVisible();
     expect(screen.getAllByText("No app mounts it").length).toBeGreaterThan(0);
+  });
+
+  it("keeps a stopped database copy unless you review its deletion", async () => {
+    const user = userEvent.setup();
+    const proposals: ProposeChangeRequest[] = [];
+    const routes = api(
+      aVolume({ mountedBy: [], retiredDatabaseCopy: { serverId: SERVER, serverName: "hz-1", fenced: true } }),
+      proposals,
+    );
+    const previewBackup = vi.fn((_request: PreviewBackupRequest) => ({ method: BackupMethod.COPY }));
+    renderAt("/volumes/vol_1", { ...routes, backups: { ...routes.backups, previewBackup } });
+    expect(await screen.findByText("This copy may contain writes missing from the new primary.")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Schedules" })).toBeNull();
+    expect(proposals).toHaveLength(0);
+    await screen.findByRole("table", { name: "Backups of orders, newest first" });
+    await user.click(screen.getByRole("button", { name: "Export stopped copy" }));
+    await waitFor(() => expect(previewBackup.mock.calls[0]?.[0]).toMatchObject({ volumeId: "vol_1", server: SERVER }));
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(proposals).toHaveLength(1));
+    expect(proposals[0]?.summary).toBe("Delete the stopped copy orders");
+  });
+
+  it("keeps a removed server's old copy visible and leaves its existing backups available", async () => {
+    renderAt(
+      "/volumes/vol_1",
+      api(
+        aVolume({
+          servers: [],
+          mountedBy: [],
+          retiredDatabaseCopy: { serverId: SERVER, serverName: "hz-1", fenced: true, serverRemoved: true },
+        }),
+      ),
+    );
+    expect(await screen.findByText("The copy may still hold data on hz-1, which has left the fleet.")).toBeVisible();
+    expect(await screen.findByRole("table", { name: "Backups of orders, newest first" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Export stopped copy" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
   });
 
   it("says why it can't read what a server holds, and reads the rest", async () => {

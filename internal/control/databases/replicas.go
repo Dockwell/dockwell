@@ -514,10 +514,35 @@ func (h *Handler) replicaStatus(ctx context.Context, scope string, p *spec.Postg
 	return out
 }
 
+func (h *Handler) retiredVolumeID(ctx context.Context, scope string, p *spec.PostgresReplica) string {
+	var volumeID string
+	_ = h.db.View(ctx, func(tx *store.Tx) error {
+		var row store.Resource
+		managed, err := tx.DatabaseRetiredVolume(ctx, p.GetDatabaseId(), p.GetSlot())
+		if errors.Is(err, store.ErrNotFound) {
+			row, err = revision.DatabasePrimaryVolume(ctx, tx, scope, p.GetPrimaryVolume())
+			if err == nil {
+				retired, loadErr := revision.DatabaseRetiredCopy(ctx, tx, row, h.decodeResource)
+				if loadErr != nil || retired.DatabaseID != p.GetDatabaseId() || retired.Slot != p.GetSlot() {
+					return loadErr
+				}
+			}
+		} else if err == nil {
+			row, err = tx.GetResourceByID(ctx, managed)
+		}
+		if err == nil && row.Spec != nil {
+			volumeID = row.ID
+		}
+		return err
+	})
+	return volumeID
+}
+
 func (h *Handler) replicaStatusWithFence(ctx context.Context, scope string, p *spec.PostgresReplica) (*v1.DatabaseReplica, bool) {
 	out := &v1.DatabaseReplica{ServerId: p.GetServer(), ServerName: h.replicaServerName(ctx, p.GetServer()), PrimaryServerId: p.GetPrimaryServer(), Port: p.GetPort(), State: "unknown", EnvironmentId: scope}
 	if p.GetPromoted() {
 		out.ServerId, out.ServerName, out.PrimaryServerId = p.GetPrimaryServer(), h.replicaServerName(ctx, p.GetPrimaryServer()), p.GetServer()
+		out.RetiredVolumeId = h.retiredVolumeID(ctx, scope, p)
 		fence := h.fenceOutcome(ctx, p)
 		if out.ServerName == out.ServerId && fence.ServerName != "" {
 			out.ServerName = fence.ServerName

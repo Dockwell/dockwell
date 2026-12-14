@@ -1008,6 +1008,8 @@ message DatabaseReplica {
   bool primary_unanswered = 18;
   // The standby agent needs an update to apply the reviewed cache users.
   bool cache_agent_update_needed = 19;
+  // The old primary's preserved volume, when Dockwell still holds its record (ADR 0137).
+  string retired_volume_id = 690;
 }
 
 // AddDatabaseReplicaRequest selects the server to seed with the primary's data.
