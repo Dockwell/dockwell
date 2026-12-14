@@ -1119,11 +1119,12 @@ func TestWildcardW2SingleProviderPerOrderAndNoWildcardDrop(t *testing.T) {
 		}
 
 		type certHeldState struct {
-			Gen      int      `json:"gen"`
-			Names    []string `json:"names"`
-			Dropped  []string `json:"dropped"`
-			Failures int      `json:"failures"`
-			Message  string   `json:"message"`
+			Gen      int       `json:"gen"`
+			Names    []string  `json:"names"`
+			Dropped  []string  `json:"dropped"`
+			Failures int       `json:"failures"`
+			Message  string    `json:"message"`
+			NotAfter time.Time `json:"not_after"`
 		}
 		readHeld := func() certHeldState {
 			t.Helper()
@@ -1177,45 +1178,18 @@ func TestWildcardW2SingleProviderPerOrderAndNoWildcardDrop(t *testing.T) {
 			t.Fatalf("expected failure count & backoff message on partial failure, got %+v", after)
 		}
 
-		// U2: once the current shared certificate is expired (or within 72h of
-		// expiry), Manager.issue allows dropping the failing name so the other
-		// names reissue instead of staying stranded on an expired certificate,
-		// and CONDITION_CERTIFICATE_FAILED opens an alert for the failing name.
-		if err := ms.f.server.alerts.MakeDefaults(t.Context()); err != nil {
-			t.Fatalf("MakeDefaults: %v", err)
-		}
-		if err := ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
-			raw, err := tx.GetSetting(t.Context(), "certificates.state")
-			if err != nil {
-				return err
-			}
-			var all map[string]map[string]any
-			if err := json.Unmarshal(raw, &all); err != nil {
-				return err
-			}
-			for h, st := range all {
-				if !strings.HasPrefix(h, "crt_") {
-					continue
-				}
-				st["not_after"] = ms.curTime().Add(-1 * time.Hour)
-				st["renew_at"] = ms.curTime().Add(-2 * time.Hour)
-				delete(st, "next")
-				delete(st, "failed_providers")
-				delete(st, "recent_orders")
-			}
-			out, err := json.Marshal(all)
-			if err != nil {
-				return err
-			}
-			return tx.PutSetting(t.Context(), "certificates.state", out)
-		}); err != nil {
-			t.Fatalf("expire shared cert state: %v", err)
-		}
+		// U2: once the current shared certificate expires (advance the stand's
+		// clock past its 90-day NotAfter rather than editing certificates.state
+		// out-of-band, which races with certificates.Run's background tick),
+		// Manager.issue allows dropping the failing name so the other names
+		// reissue instead of staying stranded on an expired certificate, and
+		// CONDITION_CERTIFICATE_FAILED opens an alert for the failing name.
+		ms.advance(91 * 24 * time.Hour)
 		if err := ms.f.server.certificates.Tick(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		expiredAfter := readHeld()
-		if expiredAfter.Gen != before.Gen+1 {
+		if expiredAfter.Gen != before.Gen+1 || !expiredAfter.NotAfter.After(ms.curTime()) {
 			t.Fatalf("expired shared cert was not reissued for remaining names: before=%+v after=%+v", before, expiredAfter)
 		}
 		if !slices.Equal(expiredAfter.Names, []string{"*.example.org"}) {
@@ -1226,6 +1200,9 @@ func TestWildcardW2SingleProviderPerOrderAndNoWildcardDrop(t *testing.T) {
 		}
 
 		// Default certificate-failed rule duration is 10m: seed pending then advance 11m.
+		if err := ms.f.server.alerts.MakeDefaults(t.Context()); err != nil {
+			t.Fatalf("MakeDefaults: %v", err)
+		}
 		_ = ms.openAlerts(t, resourcev1.AlertRule_CONDITION_CERTIFICATE_FAILED)
 		ms.advance(11 * time.Minute)
 		failedAlerts := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_CERTIFICATE_FAILED)
