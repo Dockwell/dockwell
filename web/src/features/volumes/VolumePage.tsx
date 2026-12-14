@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useQuery } from "@connectrpc/connect-query";
-import { type BackupPolicyInfo, BackupService, ChangeService, type VolumeInfo, VolumeService } from "@dockwell/api";
+import {
+  type BackupPolicyInfo,
+  BackupService,
+  ChangeService,
+  Connection,
+  type VolumeInfo,
+  VolumeService,
+} from "@dockwell/api";
 import {
   Button,
   Callout,
@@ -32,6 +39,7 @@ import { PolicySheet } from "../backups/PolicySheet";
 import { useBackups } from "../backups/useBackups";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { MeasuringSize } from "../docker/parts";
+import { useSharedFleetView } from "../servers/useFleet";
 import { EmptyState } from "../shell/EmptyState";
 import { Page } from "../shell/Page";
 import { RefLink } from "../shell/RefLink";
@@ -230,6 +238,8 @@ function Backups({ volume }: { volume: VolumeInfo }) {
   const [scheduling, setScheduling] = useState<{ editing?: BackupPolicyInfo }>();
   const may = useMay();
   const copy = volume.retiredDatabaseCopy;
+  const copyHost = useSharedFleetView()?.servers?.find((server) => server.id === copy?.serverId);
+  const copyOffline = copyHost && copyHost.connection !== Connection.CONNECTED;
   const copyServer = copy ? volume.servers.find((server) => server.serverId === copy.serverId) : undefined;
   const onlyServer = copy ? copyServer : volume.servers.length === 1 ? volume.servers[0] : undefined;
   const choice = [
@@ -241,7 +251,7 @@ function Backups({ volume }: { volume: VolumeInfo }) {
     },
   ];
   const backUp =
-    !copy || (copy.fenced && !copy.serverRemoved && copyServer?.path) ? (
+    !copy || (copy.fenced && !copy.serverRemoved && !copyOffline && copyServer?.path) ? (
       <Button
         size="sm"
         icon="archive"
@@ -260,6 +270,11 @@ function Backups({ volume }: { volume: VolumeInfo }) {
         <span className="volume-spacer" />
         {backups.length > 0 ? backUp : null}
       </div>
+      {copy?.fenced && !copy.serverRemoved && copyOffline ? (
+        <p>
+          <Trans>Export when {copyHost.name} reconnects.</Trans>
+        </p>
+      ) : null}
       {copy ? null : (
         <PoliciesPanel
           policies={policies}

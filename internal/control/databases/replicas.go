@@ -701,7 +701,7 @@ func (h *Handler) RemoveDatabaseReplica(ctx context.Context, req *connect.Reques
 		return nil, err
 	}
 	if row.spec.GetPromoted() {
-		return nil, replicaProblem("replica_promoted", "This replica became the primary. Remove the retired volume from Volumes when you no longer need its data")
+		return nil, replicaProblem("replica_promoted", "This replica became the primary. Delete the old primary's stopped copy from Volumes when you no longer need its data")
 	}
 	primaryRevoked := h.primaryServerRevoked(ctx, row.spec.GetPrimaryServer())
 	if !primaryRevoked {

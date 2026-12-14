@@ -3,15 +3,19 @@
 package revision
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/cloud"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/resource/volume"
 	"github.com/dockwell/dockwell/internal/store"
@@ -21,6 +25,9 @@ import (
 // the inventory existed, use its committed placement and the old Docker name.
 func DatabaseRetiredCopy(ctx context.Context, tx *store.Tx, row store.Resource, decode func(context.Context, *store.Tx, store.SpecAt, []byte) (proto.Message, error)) (store.DatabaseRetiredCopy, error) {
 	retired, err := tx.DatabaseRetiredCopy(ctx, row.ID)
+	if err == nil && retired.Destroyed {
+		return store.DatabaseRetiredCopy{}, store.ErrNotFound
+	}
 	if !errors.Is(err, store.ErrNotFound) {
 		return retired, err
 	}
@@ -41,7 +48,7 @@ func DatabaseRetiredCopy(ctx context.Context, tx *store.Tx, row store.Resource, 
 		rep, _ := value.(*spec.PostgresReplica)
 		if rep.GetPromoted() && rep.GetPrimaryVolume() == target.Name && slices.Contains(servers, rep.GetPrimaryServer()) {
 			// A volume with a reused resource ID can carry different data now.
-			promotion, err := tx.GetRevision(ctx, placement.ID, placement.Revision)
+			promotion, err := databasePromotionTime(ctx, tx, placement, decode)
 			if err != nil {
 				return retired, err
 			}
@@ -49,7 +56,7 @@ func DatabaseRetiredCopy(ctx context.Context, tx *store.Tx, row store.Resource, 
 			if err != nil {
 				return retired, err
 			}
-			if slices.ContainsFunc(deletions, func(d store.Deletion) bool { return !d.CreatedAt.Before(promotion.CreatedAt) }) {
+			if slices.ContainsFunc(deletions, func(d store.Deletion) bool { return !d.CreatedAt.Before(promotion) }) {
 				continue
 			}
 			return retiredDatabaseCopy(ctx, tx, row.ID, rep)
@@ -58,9 +65,37 @@ func DatabaseRetiredCopy(ctx context.Context, tx *store.Tx, row store.Resource, 
 	return retired, store.ErrNotFound
 }
 
+func databasePromotionTime(ctx context.Context, tx *store.Tx, row store.Resource, decode func(context.Context, *store.Tx, store.SpecAt, []byte) (proto.Message, error)) (time.Time, error) {
+	latest, err := tx.GetRevision(ctx, row.ID, row.Revision)
+	if err != nil {
+		return time.Time{}, err
+	}
+	at := latest.CreatedAt
+	for number := row.Revision - 1; number > 0; number-- {
+		previous, err := tx.GetRevision(ctx, row.ID, number)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if previous.Spec == nil {
+			break
+		}
+		value, err := decode(ctx, tx, store.InRevision(row.ID, row.Kind, number), previous.Spec)
+		if err != nil {
+			return time.Time{}, err
+		}
+		rep, _ := value.(*spec.PostgresReplica)
+		if !rep.GetPromoted() {
+			break
+		}
+		at = previous.CreatedAt
+	}
+	return at, nil
+}
+
 func retiredDatabaseCopy(ctx context.Context, tx *store.Tx, volumeID string, rep *spec.PostgresReplica) (store.DatabaseRetiredCopy, error) {
 	retired := store.DatabaseRetiredCopy{
 		VolumeID: volumeID, DatabaseID: rep.GetDatabaseId(), ServerID: rep.GetPrimaryServer(), Slot: rep.GetSlot(),
+		DatabaseName: rep.GetService(), Image: rep.GetImage(), VolumeCreated: rep.GetPrimaryVolumeCreated(),
 	}
 	server, err := tx.GetServer(ctx, retired.ServerID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -68,6 +103,54 @@ func retiredDatabaseCopy(ctx context.Context, tx *store.Tx, volumeID string, rep
 	}
 	retired.ServerName = server.Name
 	return retired, nil
+}
+
+const retiredCopyBackfill = "database.retired-copies.backfilled"
+
+// BackfillDatabaseRetiredCopies records data left by earlier promotions before
+// any new revision can remove the replica rows that identify it.
+func (e *Engine) BackfillDatabaseRetiredCopies(ctx context.Context) error {
+	return e.db.Revise(ctx, func(tx *store.RevisionTx) error {
+		if _, err := tx.GetSetting(ctx, retiredCopyBackfill); !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		rows, err := tx.ListKind(ctx, string(pgreplica.Kind))
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			value, err := e.decode(ctx, tx.Tx, store.InRevision(row.ID, row.Kind, row.Revision), row.Spec)
+			if err != nil {
+				return err
+			}
+			rep, _ := value.(*spec.PostgresReplica)
+			if !rep.GetPromoted() {
+				continue
+			}
+			if err := e.keepExistingDatabaseCopy(ctx, tx, row.Scope, rep); err != nil {
+				return err
+			}
+		}
+		return tx.PutSetting(ctx, retiredCopyBackfill, []byte("1"))
+	})
+}
+
+func (e *Engine) keepExistingDatabaseCopy(ctx context.Context, tx *store.RevisionTx, scope string, rep *spec.PostgresReplica) error {
+	row, err := DatabasePrimaryVolume(ctx, tx.Tx, scope, rep.GetPrimaryVolume())
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	retired, err := DatabaseRetiredCopy(ctx, tx.Tx, row, e.decode)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return tx.KeepDatabaseRetiredCopy(ctx, retired)
 }
 
 // DatabasePrimaryVolume finds a managed placement by its Docker volume name.
@@ -84,7 +167,7 @@ func DatabasePrimaryVolume(ctx context.Context, tx *store.Tx, scope, dockerName 
 	return store.Resource{}, store.ErrNotFound
 }
 
-func keepPromotedDatabaseCopies(ctx context.Context, tx *store.RevisionTx, items []item, rollback bool) error {
+func (e *Engine) keepPromotedDatabaseCopies(ctx context.Context, tx *store.RevisionTx, items []item, rollback bool) error {
 	for i := range items {
 		it := &items[i]
 		if !rollback && it.ref.Kind == volume.Kind && it.base > 0 && it.current == nil && it.spec != nil {
@@ -94,6 +177,11 @@ func keepPromotedDatabaseCopies(ctx context.Context, tx *store.RevisionTx, items
 		}
 		rep, _ := it.spec.(*spec.PostgresReplica)
 		prior, _ := it.current.(*spec.PostgresReplica)
+		if prior.GetPromoted() && it.spec == nil {
+			if err := e.keepExistingDatabaseCopy(ctx, tx, it.ref.Scope, prior); err != nil {
+				return err
+			}
+		}
 		if !rep.GetPromoted() || prior == nil || prior.GetPromoted() || rep.GetPrimaryVolume() == "" {
 			continue
 		}
@@ -113,6 +201,108 @@ func keepPromotedDatabaseCopies(ctx context.Context, tx *store.RevisionTx, items
 		}
 	}
 	return nil
+}
+
+const (
+	retiredCopyDelete      = "database_retired_copy_delete"
+	retiredCopyCloudDelete = "database_retired_copy_cloud_delete"
+)
+
+// DeletesDatabaseRetiredCopy says the reviewed plan destroys a former primary's data.
+func (p *Plan) DeletesDatabaseRetiredCopy() bool {
+	return slices.ContainsFunc(p.Notes, func(n Note) bool { return n.Reason == retiredCopyDelete || n.Reason == retiredCopyCloudDelete })
+}
+
+// RecordCloudServerDeletion commits the provider receipt with the state of the
+// disks it destroyed. A retry after a crash can still use the provider asset
+// to look up the server until this transaction commits.
+func (e *Engine) RecordCloudServerDeletion(ctx context.Context, serverID string, receipt func(*store.Tx) error) error {
+	return e.db.Revise(ctx, func(tx *store.RevisionTx) error {
+		if err := tx.DestroyDatabaseRetiredCopies(ctx, serverID); err != nil {
+			return err
+		}
+		return receipt(tx.Tx)
+	})
+}
+
+func (e *Engine) retiredCopyDeleteNotes(ctx context.Context, tx *store.Tx, items []item, removal *Removal) ([]Note, error) {
+	var notes []Note
+	cloudServers := map[string]bool{}
+	for i := range items {
+		it := &items[i]
+		if it.ref.Kind != cloud.ServerKind || it.spec != nil {
+			continue
+		}
+		asset, err := tx.CloudAsset(ctx, it.id)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if asset.ServerID == "" || cloudServers[asset.ServerID] {
+			continue
+		}
+		cloudServers[asset.ServerID] = true
+		volumes, err := tx.DatabaseRetiredCopiesOnServer(ctx, asset.ServerID)
+		if err != nil {
+			return nil, err
+		}
+		for _, volumeID := range volumes {
+			row, err := tx.GetResourceByID(ctx, volumeID)
+			if err != nil {
+				return nil, err
+			}
+			retired, err := tx.DatabaseRetiredCopy(ctx, volumeID)
+			if err != nil {
+				return nil, err
+			}
+			server := cmp.Or(retired.ServerName, asset.Name)
+			database := cmp.Or(retired.DatabaseName, retired.DatabaseID)
+			notes = append(notes, Note{
+				Reason: retiredCopyCloudDelete, Ref: resource.Ref{Kind: volume.Kind, Scope: row.Scope, Name: row.Name}, Names: []string{database, server},
+				Message: fmt.Sprintf("Deleting %s at Hetzner destroys %s, the old primary's copy of %s. It may contain writes missing from the new primary. Export it off the server first or keep the server.", server, row.Name, database),
+			})
+		}
+	}
+	for i := range items {
+		it := &items[i]
+		if it.ref.Kind != volume.Kind || it.current == nil || (it.spec != nil && len(it.placed) == 0) {
+			continue
+		}
+		if it.spec != nil && !slices.ContainsFunc(it.placed, func(s string) bool { return !slices.Contains(it.servers, s) }) {
+			continue
+		}
+		row := store.Resource{ID: it.id, Scope: it.ref.Scope, Name: it.ref.Name, Revision: it.base}
+		retired, err := DatabaseRetiredCopy(ctx, tx, row, e.decode)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if cloudServers[retired.ServerID] || it.spec != nil && slices.Contains(it.servers, retired.ServerID) {
+			continue
+		}
+		server := cmp.Or(retired.ServerName, retired.ServerID)
+		database := cmp.Or(retired.DatabaseName, retired.DatabaseID)
+		note := Note{Ref: it.ref, Names: []string{database, server}, Reason: retiredCopyDelete}
+		if removal != nil && removal.Server == retired.ServerID && it.forget && it.spec != nil {
+			continue
+		}
+		if slices.Contains(it.placed, retired.ServerID) {
+			receipt, err := tx.GetSetting(ctx, store.DatabaseReplicaFenceKey(retired.DatabaseID, retired.Slot))
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return nil, err
+			}
+			if string(receipt) != "fenced" {
+				return nil, fault.New(ErrInvalid, "Dockwell hasn't confirmed that the old primary is stopped on %s. Reconnect the server and let Dockwell finish fencing it before deleting %s", server, it.ref.Name)
+			}
+		}
+		note.Message = fmt.Sprintf("Deletes %s, the old primary's copy of %s on %s. It may contain writes missing from the new primary. Export it first or keep the copy.", it.ref.Name, database, server)
+		notes = append(notes, note)
+	}
+	return notes, nil
 }
 
 func (e *Engine) keepDatabaseCopiesOnRemoval(ctx context.Context, tx *store.RevisionTx, items []item, removal *Removal) error {

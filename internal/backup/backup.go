@@ -79,6 +79,8 @@ type Manifest struct {
 	OneDatabase string `json:"one_database,omitempty"`
 	// Image is what wrote it, for a dump or a copy of one's files.
 	Image string `json:"image,omitempty"`
+	// RetiredDatabase marks a verified archive of an old primary's data.
+	RetiredDatabase bool `json:"retired_database,omitempty"`
 	// Size is the size of the file, and SHA256 what it hashes to.
 	Size   int64     `json:"size"`
 	SHA256 string    `json:"sha256"`
@@ -260,6 +262,9 @@ type Take struct {
 	// HostPath is the website folder on the server when backing up a website folder
 	// instead of a Docker volume.
 	HostPath string
+	// A verified retired database export always takes a file copy.
+	RetiredVolumeCreated string
+	RetiredImage         string
 }
 
 // Take takes a backup, and says what it is once it's whole on the disk. Nothing
@@ -278,6 +283,9 @@ func (r *Runner) Take(ctx context.Context, take Take) (*Manifest, error) {
 	if err != nil {
 		return nil, r.noVolume(take.Ref, err)
 	}
+	if err := checkRetiredVolume(v, take.RetiredVolumeCreated); err != nil {
+		return nil, err
+	}
 	reached, err := r.reached(ctx, v)
 	if err != nil {
 		return nil, err
@@ -285,6 +293,9 @@ func (r *Runner) Take(ctx context.Context, take Take) (*Manifest, error) {
 	users, err := r.users(ctx, t)
 	if err != nil {
 		return nil, err
+	}
+	if take.RetiredVolumeCreated != "" && len(users.writing()) != 0 {
+		return nil, errors.New("the old primary's volume is in use by a running container. Stop the container before exporting the data")
 	}
 	db := users.database()
 	if take.from != nil {
@@ -304,9 +315,25 @@ func (r *Runner) Take(ctx context.Context, take Take) (*Manifest, error) {
 		return nil, err
 	}
 	m := &Manifest{ID: take.ID, Environment: take.Ref.Scope, Volume: take.Ref.Name, Taken: r.now().UTC(), Reached: reached}
+	if take.RetiredVolumeCreated != "" {
+		kind := kindOfImage(take.RetiredImage)
+		if kind == nil {
+			return nil, errors.New("can't identify the old primary's database image")
+		}
+		m.RetiredDatabase, m.Image, m.Database = true, take.RetiredImage, kind.name
+	}
 	// Again once it's read, before the manifest says so: a link made while the bytes
 	// were read is what they hold, and the backup holds whatever either says.
 	reachedAfter := func() error {
+		if m.RetiredDatabase {
+			current, err := r.Client.InspectVolume(ctx, t.Name)
+			if err != nil {
+				return err
+			}
+			if err := checkRetiredVolume(current, take.RetiredVolumeCreated); err != nil {
+				return err
+			}
+		}
 		more, err := r.reached(ctx, v)
 		for _, p := range more {
 			if !slices.Contains(reached, p) {
@@ -319,7 +346,9 @@ func (r *Runner) Take(ctx context.Context, take Take) (*Manifest, error) {
 	if err := os.MkdirAll(r.dir(take.Ref), 0o700); err != nil {
 		return nil, fmt.Errorf("can't make a place for the backup: %w", err)
 	}
-	if one := take.Database; one != "" {
+	if m.RetiredDatabase {
+		err = r.copyVolume(ctx, take, t, users, m, reachedAfter)
+	} else if one := take.Database; one != "" {
 		// One database alone is a dump of it, from its server running now.
 		switch {
 		case engines.CheckSQLName("database", one) != nil:
@@ -355,6 +384,13 @@ func (r *Runner) Take(ctx context.Context, take Take) (*Manifest, error) {
 	return m, nil
 }
 
+func checkRetiredVolume(v *docker.Volume, expected string) error {
+	if expected != "" && v.CreatedAt != expected {
+		return errors.New("the volume was replaced outside Dockwell after the failover. Choose a backup of the old primary's data")
+	}
+	return nil
+}
+
 // reached says what a volume reaches that's as good as root, where its path leads
 // now, as a plan would have it.
 func (r *Runner) reached(ctx context.Context, v *docker.Volume) ([]string, error) {
@@ -382,7 +418,7 @@ func (r *Runner) reached(ctx context.Context, v *docker.Volume) ([]string, error
 // whatever became of it.
 func (r *Runner) copyVolume(ctx context.Context, take Take, t volume.Target, users *users, m *Manifest, after func() error) (err error) {
 	m.Format = formatArchive
-	if db := users.database(); db != nil {
+	if db := users.database(); db != nil && !m.RetiredDatabase {
 		m.Image = db.image
 	}
 	running := users.writing()

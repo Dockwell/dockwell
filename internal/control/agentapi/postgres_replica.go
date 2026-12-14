@@ -24,6 +24,9 @@ func (s *Session) DatabaseFailoverLease() bool { return s.databaseFailoverLease 
 // promotion, deauthorization, and disarm; ADR 0137 Slice 2).
 func (s *Session) DatabaseFailoverSync() bool { return s.databaseFailoverSync }
 
+// RetiredDatabaseExport reports support for verified old-primary volume backups.
+func (s *Session) RetiredDatabaseExport() bool { return s.retiredDatabaseExport }
+
 // DatabaseFailoverLeaseProblem reports why the agent cannot hold failover leases, if any.
 func (s *Session) DatabaseFailoverLeaseProblem() string { return s.databaseFailoverLeaseProblem }
 

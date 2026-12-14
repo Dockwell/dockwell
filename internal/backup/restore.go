@@ -305,6 +305,9 @@ func (r *Runner) JudgeRestore(ctx context.Context, ref resource.Ref, src resourc
 	if err != nil {
 		return resource.Decision{}, false, err
 	}
+	if m.RetiredDatabase {
+		return resource.Decision{}, false, errors.New("this backup holds the old primary's data. Restore it as a new database to review its writes separately")
+	}
 	t := volume.TargetOf(ref)
 	if _, err := r.Client.InspectVolume(ctx, t.Name); err != nil {
 		return resource.Decision{}, false, r.noVolume(ref, err)
@@ -404,6 +407,9 @@ func (r *Runner) ApplyRestore(ctx context.Context, step resource.Step, src resou
 	m, file, err := r.source(ref, src)
 	if err != nil {
 		return stopping(err)
+	}
+	if m.RetiredDatabase {
+		return stopping(errors.New("this backup holds the old primary's data. Restore it as a new database to review its writes separately"))
 	}
 	if m.OneDatabase != "" {
 		if undone {
@@ -616,12 +622,16 @@ func (r *Runner) replace(ctx context.Context, ref resource.Ref, t volume.Target,
 // unpack replaces what's in a volume with an archive, and says whether it had begun
 // moving what's there out when it stopped: until then, the volume is as it was.
 func (r *Runner) unpack(ctx context.Context, t volume.Target, file string) (swapping bool, err error) {
+	return r.unpackWith(ctx, t, file, "unpack")
+}
+
+func (r *Runner) unpackWith(ctx context.Context, t volume.Target, file, verb string, args ...string) (swapping bool, err error) {
 	f, err := os.Open(file) //nolint:gosec // under the agent's own directory
 	if err != nil {
 		return false, err
 	}
 	defer f.Close()
-	stats, err := r.tool(ctx, t, "unpack", docker.Streams{Stdin: f})
+	stats, err := r.tool(ctx, t, verb, docker.Streams{Stdin: f}, args...)
 	if err != nil {
 		return stats.Swapping, fmt.Errorf("can't unpack the backup into the volume: %w", err)
 	}

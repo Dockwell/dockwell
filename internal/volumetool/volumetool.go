@@ -286,7 +286,8 @@ func (zeros) Read(b []byte) (int, error) {
 
 // Hooks stand in for what only root can do, for a test that isn't.
 type hooks struct {
-	lchown func(path string, uid, gid int) error
+	lchown  func(path string, uid, gid int) error
+	prepare func(staging string, top *tar.Header) error
 }
 
 // Unpack replaces what's in the volume at dir with the archive r. It writes
@@ -306,6 +307,9 @@ func unpack(r io.Reader, dir string, progress Progress, h hooks) (Stats, error) 
 		return Stats{}, fmt.Errorf("can't write to the volume: %w", err)
 	}
 	stats, top, err := extract(r, staging, progress, h)
+	if err == nil && h.prepare != nil {
+		err = h.prepare(staging, top)
+	}
 	if err != nil {
 		_ = os.RemoveAll(staging)
 		return stats, err
@@ -606,7 +610,7 @@ func Verify(r io.Reader) (Stats, error) {
 // on stderr, as JSON lines, the last with Done set. A failure is a plain line
 // and an exit code of 1.
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(args) != 2 {
+	if len(args) != 2 && (len(args) != 3 || args[0] != "unpack-postgres-copy") {
 		fmt.Fprintln(stderr, "usage: "+Command+" pack|unpack|empty|measure <directory>")
 		return 2
 	}
@@ -619,6 +623,12 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		stats, err = Pack(stdout, dir, tell)
 	case "unpack":
 		stats, err = Unpack(stdin, dir, tell)
+	case "unpack-postgres-copy":
+		if len(args) != 3 || !filepath.IsLocal(args[2]) {
+			fmt.Fprintln(stderr, "the new PostgreSQL data directory is outside the volume")
+			return 2
+		}
+		stats, err = unpack(stdin, dir, tell, hooks{lchown: os.Lchown, prepare: preparePostgresCopy(filepath.Clean(args[2]))})
 	case "empty":
 		err = Empty(dir)
 		stats.Done = true

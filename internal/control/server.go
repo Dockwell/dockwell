@@ -419,6 +419,11 @@ type Server struct {
 
 // New builds a Server from cfg.
 func New(cfg Config) (*Server, error) {
+	if cfg.Changes != nil && cfg.Store != nil && cfg.Secrets != nil {
+		if err := cfg.Changes.BackfillDatabaseRetiredCopies(context.Background()); err != nil {
+			return nil, fmt.Errorf("record data kept from earlier database promotions: %w", err)
+		}
+	}
 	if cfg.Logger == nil {
 		return nil, errors.New("control: Config.Logger is required")
 	}

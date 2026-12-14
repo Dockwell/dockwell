@@ -40,7 +40,14 @@ func (c Calls) Preview(ctx context.Context, call *agentv1.BackupPreviewCall) (*a
 
 // Take takes a backup.
 func (c Calls) Take(ctx context.Context, call *agentv1.BackupCall) (*agentv1.BackupResult, error) {
-	m, err := c.Runner.Take(ctx, Take{ID: call.GetId(), Ref: resourcepb.FromRef(call.GetVolume()), Stop: call.GetStop(), Database: call.GetDatabase(), HostPath: call.GetHostPath()})
+	retired := call.GetRetiredDatabase()
+	if retired != nil && (retired.GetVolumeCreated() == "" || retired.GetImage() == "") {
+		return nil, errors.New("can't verify the old primary's volume identity")
+	}
+	m, err := c.Runner.Take(ctx, Take{
+		ID: call.GetId(), Ref: resourcepb.FromRef(call.GetVolume()), Stop: call.GetStop(), Database: call.GetDatabase(), HostPath: call.GetHostPath(),
+		RetiredVolumeCreated: retired.GetVolumeCreated(), RetiredImage: retired.GetImage(),
+	})
 	if err != nil {
 		return nil, err
 	}

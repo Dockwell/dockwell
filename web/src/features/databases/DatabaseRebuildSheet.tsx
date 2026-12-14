@@ -14,6 +14,8 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useEffect, useState } from "react";
 
 import { reasonOf } from "../../lib/errors";
+import { formatBytes } from "../../lib/format";
+import { RouterButtonLink } from "../../lib/links";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpgradeAgentLink } from "../servers/AgentUpdate";
 import { cacheFailover, MiB } from "./failoverLag";
@@ -40,7 +42,7 @@ export function DatabaseRebuildSheet({
   failover: DatabaseFailoverStatus | undefined;
   refresh: () => void;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const sheet = useChangeSheet();
   const transport = useTransport();
   const client = createClient(DatabaseService, transport);
@@ -73,11 +75,33 @@ export function DatabaseRebuildSheet({
     setLagError(undefined);
   }, [open, defaultMode, defaultWait, defaultLag]);
 
-  const fixOutdated = (syncRequested: boolean) => (error: unknown, leave: () => void) => {
-    if (reasonOf(error) !== "failover_agent_outdated" && reasonOf(error) !== "replica_agent_outdated") {
+  const fixRebuild = (syncRequested: boolean) => (error: unknown, leave: () => void) => {
+    const reason = reasonOf(error);
+    const metadata = ConnectError.from(error).metadata;
+    if (reason === "failover_disk_full") {
+      const freeBytes = metadata.get("Dockwell-Free-Bytes");
+      const needBytes = metadata.get("Dockwell-Need-Bytes");
+      if (freeBytes && needBytes) {
+        const free = formatBytes(BigInt(freeBytes), i18n.locale);
+        const need = formatBytes(BigInt(needBytes), i18n.locale);
+        return {
+          message: t`${label} has ${free} free and the new standby needs about ${need}.`,
+          action: (
+            <RouterButtonLink to="/servers/$serverId/docker/cleanup" params={{ serverId }} onClick={leave}>
+              <Trans>Review Docker cleanup</Trans>
+            </RouterButtonLink>
+          ),
+        };
+      }
+    }
+    if (reason === "failover_disk_unread") {
+      return {
+        message: t`Dockwell couldn't measure how much room the standby needs. Check Docker on both servers and try again.`,
+      };
+    }
+    if (reason !== "failover_agent_outdated" && reason !== "replica_agent_outdated") {
       return undefined;
     }
-    const metadata = ConnectError.from(error).metadata;
     const server = metadata.get("Dockwell-Server-Id");
     if (!server) return undefined;
     const name = metadata.get("Dockwell-Server-Name") || server;
@@ -138,7 +162,7 @@ export function DatabaseRebuildSheet({
           maxLagSeconds: rearm && !isCache ? (choosingSync ? defaultLag : parsedLag) : 0,
           maxLagBytes: rearm && isCache ? BigInt(Math.round(parsedLag * MiB)) : 0n,
         }),
-      fixRefusal: fixOutdated(rearm && choosingSync),
+      fixRefusal: fixRebuild(rearm && choosingSync),
       onDone: refresh,
     });
   };

@@ -178,10 +178,12 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 					left := slices.DeleteFunc(slices.Clone(it.placed), func(s string) bool { return s == r.Server })
 					edits = append(edits, Edit{Ref: ref, Spec: it.current, Servers: left, Forget: true, keepUnplaced: len(left) == 0})
 					editedRefs[ref] = true
-					replicaNotes = append(replicaNotes, Note{
-						Reason: "database_retired_copy_kept", Ref: ref, Names: []string{name},
-						Message: fmt.Sprintf("Keep %s on %s. The volume may contain writes missing from the new primary.", ref.Name, name),
-					})
+					if r.CloudDelete == nil {
+						replicaNotes = append(replicaNotes, Note{
+							Reason: "database_retired_copy_kept", Ref: ref, Names: []string{name},
+							Message: fmt.Sprintf("Keep %s on %s. The volume may contain writes missing from the new primary.", ref.Name, name),
+						})
+					}
 					continue
 				}
 			}

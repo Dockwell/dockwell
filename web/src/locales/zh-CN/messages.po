@@ -11914,6 +11914,9 @@ msgstr "推荐"
 msgid "Replace {project}"
 msgstr "替换 {project}"
 
+msgid "Restore the old primary’s data as a separate database so you can check its writes."
+msgstr "将旧主库数据恢复到独立的数据库，以便检查其中的写入。"
+
 msgid "Restore to"
 msgstr "恢复到"
 
@@ -11925,6 +11928,9 @@ msgstr "整体恢复 {server}"
 
 msgid "The backup from {when} · {size}"
 msgstr "{when}的备份 · {size}"
+
+msgid "This backup holds the old primary’s data. An admin can restore it as a separate catalog database, or download it for recovery on another server."
+msgstr "此备份保存了旧主库数据。管理员可以将它恢复到应用目录中的独立数据库，或下载它并在另一台服务器上恢复。"
 
 msgid "To a new database"
 msgstr "恢复为新数据库"
@@ -16493,6 +16499,12 @@ msgstr "{domains} 的 DNS 记录会保留。若要编辑仍通过此提供方发
 msgid "Deletes Dockwell's {detail} for {path} at {provider}"
 msgstr "删除 Dockwell 在 {provider} 为 {path} 创建的 {detail}"
 
+msgid "Deletes {volume}, the old primary’s copy of {database} on {server}"
+msgstr "删除 {server} 上保存 {database} 旧主库数据的卷 {volume}"
+
+msgid "Deleting {server} at Hetzner destroys {volume}, the old primary’s copy of {database}"
+msgstr "在 Hetzner 删除 {server} 会销毁保存 {database} 旧主库数据的卷 {volume}"
+
 msgid "Deny everything else drops the tunnel's next handshake, and SSH over it with it, though it passes the test while the tunnel is up."
 msgstr "“拒绝其他所有流量”会丢弃隧道的下一次握手，经隧道的 SSH 也随之中断，尽管隧道连通时测试仍会通过。"
 
@@ -16810,7 +16822,7 @@ msgid "Keeps shared certificate {cert} ({domains}) renewing through {fromProvide
 msgstr "保持共享证书 {cert}（{domains}）继续通过 {fromProvider} 续期。"
 
 msgid "Keeps the old database volume on {server}"
-msgstr "在 {server} 上保留旧数据库卷"
+msgstr "在 {server} 保留旧主库数据卷"
 
 msgid "Keeps {domain} serving through {fromProvider} and lets go of the new records at {toProvider} without contacting it."
 msgstr "保持 {domain} 通过 {fromProvider} 提供服务，并放弃对 {toProvider} 处新记录的托管而不联系对方。"
@@ -17040,7 +17052,7 @@ msgid "SSH on {0} stays open only from {from}"
 msgstr "{0} 上的 SSH 只对 {from} 开放"
 
 msgid "Seeds a fresh standby on {standby} from {primary}"
-msgstr "从 {primary} 向 {standby} 初始化新的备用库"
+msgstr "从 {primary} 向 {standby} 初始化新的备库"
 
 msgid "Select {server} for future relay paths"
 msgstr "将 {server} 选为后续中继路径的服务器"
@@ -17157,7 +17169,13 @@ msgid "The copy is {size}. The server keeps a copy of what's there now for 7 day
 msgstr "副本大小为 {size}。服务器会把现有内容保留 7 天，撤销即可恢复。"
 
 msgid "The copy may contain writes missing from the new primary."
-msgstr "此副本可能包含新主库缺少的写入。"
+msgstr "旧主库数据可能包含新主库缺少的写入。"
+
+msgid "The copy may contain writes missing from the new primary. Export it first or keep the copy."
+msgstr "旧主库数据可能包含新主库缺少的写入。请先导出或保留这些数据。"
+
+msgid "The copy may contain writes missing from the new primary. Export it off the server first or keep the server."
+msgstr "旧主库数据可能包含新主库缺少的写入。请先将数据导出到别处，或保留服务器。"
 
 msgid "The current update time stays in effect without Dockwell management"
 msgstr "当前更新时间继续生效，Dockwell 将停止管理"
@@ -17180,11 +17198,11 @@ msgstr "{name} 备份的一小时时限只是估计"
 msgid "The move ends there. Undo can't put it back, but another move can."
 msgstr "此提供商上的迁移已结束。撤销无法将其恢复，但再次迁移可以。"
 
+msgid "The old primary’s data stays on {server} and takes up {kept}."
+msgstr "旧主库数据保留在 {server}，占用 {kept}。"
+
 msgid "The old version may not read its data"
 msgstr "旧版本可能无法读取它的数据"
-
-msgid "The old volume stays where it is."
-msgstr "旧卷保留在原处。"
 
 msgid "The private network is off on them."
 msgstr "它们的私有网络已关闭。"
@@ -17880,6 +17898,9 @@ msgstr "{serverShown} 会将 {name} 的数据保留 7 天，之后再删除"
 
 msgid "{server} can't serve fleet addresses, so it won't serve {domain}"
 msgstr "{server} 无法使用集群地址，因此不会提供 {domain}"
+
+msgid "{server} has {free} free and the new standby needs about {need}"
+msgstr "{server} 剩余 {free} 空间，新备库约需 {need}"
 
 msgid "{server} held its password. {apps} on other servers restarts with the new one."
 msgstr "{server} 曾持有它的密码。其他服务器上的 {apps} 会使用新密码重启。"
@@ -20556,14 +20577,23 @@ msgstr "{servers}，未加密"
 msgid "Automatic failover holds back until the rebuilt standby is streaming. Re-arming requires passkey confirmation."
 msgstr "自动故障转移将在重建的备库进入流复制状态后生效。重新开启需要密钥确认。"
 
+msgid "Dockwell couldn't measure how much room the standby needs. Check Docker on both servers and try again."
+msgstr "Dockwell 无法测量备库所需的空间。请检查两台服务器上的 Docker 后重试。"
+
 msgid "Rebuild {label} as replica"
 msgstr "将 {label} 重建为副本"
+
+msgid "Review Docker cleanup"
+msgstr "查看 Docker 清理"
 
 msgid "Seed a fresh standby on {label} in a new volume."
 msgstr "在 {label} 的新卷中初始化备用库。"
 
 msgid "Turn automatic failover back on in this plan"
 msgstr "在此计划中重新开启自动故障转移"
+
+msgid "{label} has {free} free and the new standby needs about {need}."
+msgstr "{label} 剩余 {free} 空间，新备库约需 {need}。"
 
 msgid "{name}'s agent needs an update before rebuilding and arming automatic failover"
 msgstr "在重建并启用自动故障转移前，需要先更新 {name} 上的代理"
@@ -20612,10 +20642,10 @@ msgid "Old primary on {0} not fenced yet. Reconnect its agent and check Docker."
 msgstr "{0} 上的旧主库尚未隔离。请重新连接其代理并检查 Docker。"
 
 msgid "Open old volume"
-msgstr "打开旧卷"
+msgstr "打开旧主库数据卷"
 
 msgid "Open stopped copy"
-msgstr "打开已停止的副本"
+msgstr "打开旧主库数据"
 
 #. placeholder {0}: label(row)
 msgid "Open {0} to stop the old primary"
@@ -35841,16 +35871,20 @@ msgid "{onlyName} uses nothing shared"
 msgstr "{onlyName} 没有使用共享的值"
 
 msgid "Delete the stopped copy {name}"
-msgstr "删除已停止的副本 {name}"
+msgstr "删除旧主库数据 {name}"
 
 msgid "Dockwell can't read this volume"
 msgstr "Dockwell 无法读取这个卷"
 
 msgid "Dockwell will confirm the copy is stopped when {server} reconnects."
-msgstr "{server} 重新连接后，Dockwell 会确认副本已停止。"
+msgstr "{server} 重新连接后，Dockwell 会确认旧主库已停止写入。"
 
 msgid "Export stopped copy"
-msgstr "导出已停止的副本"
+msgstr "导出旧主库数据"
+
+#. placeholder {0}: copyHost.name
+msgid "Export when {0} reconnects."
+msgstr "{0} 重新连接后可以导出。"
 
 msgid "Its driver's options stay hidden, as they may hold a password."
 msgstr "它的驱动选项可能包含密码，所以保持隐藏。"
@@ -35862,7 +35896,7 @@ msgid "No app mounts it, so deleting it stops nothing."
 msgstr "没有应用挂载它，所以删除它不会停止任何东西。"
 
 msgid "Old database copy"
-msgstr "旧数据库副本"
+msgstr "旧主库数据"
 
 msgid "On its servers"
 msgstr "所在服务器"
@@ -35877,13 +35911,13 @@ msgid "Reading the volume"
 msgstr "正在读取卷"
 
 msgid "Stopped database copy"
-msgstr "已停止的数据库副本"
+msgstr "已停止写入的旧主库数据"
 
 msgid "The copy may still hold data on {server}, which has left the fleet."
-msgstr "{server} 已退出服务器集群，副本的数据可能仍在该服务器上。"
+msgstr "{server} 已退出服务器集群，旧主库数据可能仍在该服务器上。"
 
 msgid "This copy may contain writes missing from the new primary."
-msgstr "此副本可能包含新主库缺少的写入。"
+msgstr "旧主库数据可能包含新主库缺少的写入。"
 
 #. placeholder {0}: s.containers
 msgid "{0, plural, one {# container uses it} other {# containers use it}}"

@@ -15189,6 +15189,10 @@ components:
         Backup:
             type: object
             properties:
+                oldPrimaryCopy:
+                    type: boolean
+                    description: A stopped former primary's data. It restores as a
+                        separate database.
                 id:
                     type: string
                     description: The backup's ID, such as "bkp_01JD6Z3R8M9QF2K7T4XW5BNC0V".
@@ -15228,8 +15232,8 @@ components:
                     format: enum
                 database:
                     type: string
-                    description: The database it's a dump of, such as "PostgreSQL".
-                        Empty for any other.
+                    description: The database engine that wrote the backup, such as
+                        "PostgreSQL", when known.
                 sizeBytes:
                     type: string
                     description: Its size on the server's disk, in bytes.

@@ -86,8 +86,13 @@ func (h *Handler) restoreInto(ctx context.Context, b *store.Backup, into, summar
 	if b.OffServer {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, fmt.Errorf("%s isn't on a server now. Fetch it from %s onto a server, then restore it", b.ID, b.Destination), "fetch_first")
 	}
-	if _, connected := h.agents.Session(b.ServerID); !connected {
+	session, connected := h.agents.Session(b.ServerID)
+	if !connected {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, fmt.Errorf("the server that holds %s isn't connected, so it can't restore it now. Try again once it reconnects", b.ID), "fetch_first")
+	}
+	if b.OldPrimaryCopy && !session.RetiredDatabaseExport() {
+		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
+			fmt.Errorf("%s can't restore the old primary's data as a separate database. Upgrade its agent and try again", session.Name()), "agent_too_old")
 	}
 	into = strings.TrimSpace(into)
 	if err := (scope.ProjectType{}).CheckName(into); err != nil {
