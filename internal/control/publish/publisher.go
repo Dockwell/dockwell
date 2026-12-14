@@ -973,6 +973,9 @@ func (p *Publisher) planRoute(ctx context.Context, changeID string, r revision.P
 // dual-publishing through RoutePublish.move, verified against public NS
 // delegation and destination authoritative nameservers before Cancel or Finish.
 func (p *Publisher) checkScopeRule(ctx context.Context, routes []revision.PublishRoute, receiptsByName map[string][]store.CloudflareRecord, serving map[string]*resourcev1.DnsProvider) error {
+	if err := p.checkBatchScopeRules(ctx, routes, serving); err != nil {
+		return err
+	}
 	type plannedScope struct {
 		provider string
 		kind     string

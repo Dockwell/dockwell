@@ -426,3 +426,59 @@ a.traffic-name:hover {
 .traffic-nowrap {
   white-space: nowrap;
 }
+
+/* Zone move batch member list and preview inside Step 1 (ADR 0138, section 8, part c). */
+.traffic-batch-members {
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.traffic-batch-member {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+
+.traffic-batch-member-current {
+  font-weight: 600;
+}
+
+.traffic-batch-member-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  text-align: left;
+  cursor: pointer;
+}
+
+.traffic-batch-member-link:hover,
+.traffic-batch-member-link:focus-visible {
+  text-decoration: underline;
+}
+
+.traffic-batch-member-link:focus-visible {
+  border-radius: 2px;
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.traffic-batch-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+@media (max-width: 720px) {
+  .traffic-batch-member-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-target);
+  }
+}

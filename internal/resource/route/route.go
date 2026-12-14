@@ -809,6 +809,9 @@ func checkPublish(r *resourcev1.Route) error {
 				return errors.New("a DNS provider move takes over a destination DNS record by its ID alone")
 			}
 		}
+		if bid := m.GetBatchId(); bid != "" && (len(bid) > 64 || strings.TrimSpace(bid) != bid || strings.ContainsAny(bid, " \t\r\n")) {
+			return errors.New("a DNS provider move batch ID cannot contain spaces")
+		}
 	}
 	if p.GetReleasePrevious() || p.GetFinishDnsMove() {
 		if p.GetMove() != nil {

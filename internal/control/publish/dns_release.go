@@ -187,7 +187,7 @@ func unrecordedReleaseMove(domain, changeID string, r revision.PublishRoute, p *
 		FromProvider: pub.GetProvider(), FromWay: int32(pub.GetWay()),
 		ToProvider: pub.GetMove().GetProvider(), ToWay: int32(pub.GetMove().GetWay()),
 		FromTakeovers: takeoverIDs(pub.GetTakesOver()), ToTakeovers: takeoverIDs(pub.GetMove().GetTakesOver()),
-		StartedAt: now, UpdatedAt: now,
+		StartedAt: now, UpdatedAt: now, BatchID: pub.GetMove().GetBatchId(),
 	}
 }
 
@@ -287,8 +287,12 @@ func (p *Publisher) removedMoveRoute(ctx context.Context, changeID string, r rev
 		if err != nil {
 			return err
 		}
-		move.Phase, move.EndChangeID, move.UpdatedAt = store.DNSMoveCancelled, changeID, p.now()
-		return tx.PutDNSProviderMove(ctx, move)
+		now := p.now()
+		move.Phase, move.EndChangeID, move.UpdatedAt = store.DNSMoveCancelled, changeID, now
+		if err := tx.PutDNSProviderMove(ctx, move); err != nil {
+			return err
+		}
+		return reconcileBatchPhase(ctx, tx, move.BatchID, changeID, store.DNSMoveBatchCancelled, now)
 	})
 	p.wakeMoves(false)
 }

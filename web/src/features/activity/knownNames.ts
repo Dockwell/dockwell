@@ -51,6 +51,7 @@ export function useKnownNames(): KnownNames {
   ).data?.resources;
   const websites = useConnectQuery(WebsiteService.method.listWebsites, {}, { enabled: false }).data?.websites;
   const domains = useConnectQuery(DomainService.method.listDomains, {}, { enabled: false }).data?.domains;
+  const providers = useConnectQuery(DomainService.method.listDnsProviders, {}, { enabled: false }).data?.providers;
   return useMemo(() => {
     const names = new Set<string>();
     for (const s of servers ?? []) names.add(s.name);
@@ -61,7 +62,10 @@ export function useKnownNames(): KnownNames {
       names.add(w.domain);
     }
     for (const d of domains ?? []) names.add(d.name);
+    for (const p of providers ?? []) {
+      for (const z of p.zones) names.add(z);
+    }
     names.delete("");
     return { has: (name: string) => names.has(name) };
-  }, [servers, services, projects, environments, websites, domains]);
+  }, [servers, services, projects, environments, websites, domains, providers]);
 }

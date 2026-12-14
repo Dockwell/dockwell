@@ -1817,6 +1817,9 @@ msgstr "The health of {name} changed on {server}"
 msgid "The move goes on once a healthy server serves {service}."
 msgstr "The move goes on once a healthy server serves {service}."
 
+msgid "The move goes on once a healthy server serves {source}."
+msgstr "The move goes on once a healthy server serves {source}."
+
 msgid "The move goes on once {target} holds a live record for each serving server."
 msgstr "The move goes on once {target} holds a live record for each serving server."
 
@@ -2077,6 +2080,9 @@ msgstr "{server} cannot enforce failover write leases for {subject}"
 msgid "{server} couldn't see or put back what it should run"
 msgstr "{server} couldn't see or put back what it should run"
 
+msgid "{server} has no serving server, so {subject}'s move to {where} waits"
+msgstr "{server} has no serving server, so {subject}'s move to {where} waits"
+
 msgid "{server} is back"
 msgstr "{server} is back"
 
@@ -2309,6 +2315,9 @@ msgstr "Add the website {name}"
 msgid "Add the {noun} {name}"
 msgstr "Add the {noun} {name}"
 
+msgid "Add {domains} to {zone} DNS move to {toProvider}"
+msgstr "Add {domains} to {zone} DNS move to {toProvider}"
+
 msgid "Add {name}"
 msgstr "Add {name}"
 
@@ -2338,6 +2347,12 @@ msgstr "Cancel moving {domain} DNS to {toProvider}"
 
 msgid "Cancel moving {domain} DNS to {toProvider} and release new records"
 msgstr "Cancel moving {domain} DNS to {toProvider} and release new records"
+
+msgid "Cancel moving {zone} ({count} domains) DNS to {toProvider}"
+msgstr "Cancel moving {zone} ({count} domains) DNS to {toProvider}"
+
+msgid "Cancel moving {zone} ({count} domains) DNS to {toProvider} and release new records"
+msgstr "Cancel moving {zone} ({count} domains) DNS to {toProvider} and release new records"
 
 msgid "Change automatic updates on {name}"
 msgstr "Change automatic updates on {name}"
@@ -2507,6 +2522,12 @@ msgstr "Finish moving {domain} DNS to {toProvider}"
 msgid "Finish moving {domain} DNS to {toProvider} and release old records"
 msgstr "Finish moving {domain} DNS to {toProvider} and release old records"
 
+msgid "Finish moving {zone} ({count} domains) DNS to {toProvider}"
+msgstr "Finish moving {zone} ({count} domains) DNS to {toProvider}"
+
+msgid "Finish moving {zone} ({count} domains) DNS to {toProvider} and release old records"
+msgstr "Finish moving {zone} ({count} domains) DNS to {toProvider} and release old records"
+
 msgid "Forget the GitLab webhook for {name}"
 msgstr "Forget the GitLab webhook for {name}"
 
@@ -2640,6 +2661,9 @@ msgstr "Reboot {on}"
 
 msgid "Release DNS management for {domain}"
 msgstr "Release DNS management for {domain}"
+
+msgid "Release DNS management for {zone} ({count} domains)"
+msgstr "Release DNS management for {zone} ({count} domains)"
 
 msgid "Reload {unit} on {on}"
 msgstr "Reload {unit} on {on}"
@@ -2851,6 +2875,9 @@ msgstr "Show {name} on {app}"
 
 msgid "Start moving {domain} DNS from {fromProvider} to {toProvider}"
 msgstr "Start moving {domain} DNS from {fromProvider} to {toProvider}"
+
+msgid "Start moving {zone} ({count} domains) DNS from {fromProvider} to {toProvider}"
+msgstr "Start moving {zone} ({count} domains) DNS from {fromProvider} to {toProvider}"
 
 msgid "Start {unit} at boot on {on}"
 msgstr "Start {unit} at boot on {on}"
@@ -21184,6 +21211,12 @@ msgstr "Dockwell can't verify {zone} at {to} yet. Check the move in Traffic path
 msgid "Dockwell couldn't check DS records for {zone}. Leave the nameservers as they are and check again."
 msgstr "Dockwell couldn't check DS records for {zone}. Leave the nameservers as they are and check again."
 
+msgid "Every domain in {zone}'s zone move cancels together. Cancel the zone move from Traffic path or Domains."
+msgstr "Every domain in {zone}'s zone move cancels together. Cancel the zone move from Traffic path or Domains."
+
+msgid "Every domain in {zone}'s zone move finishes together. Finish the zone move from Traffic path or Domains once every domain verifies."
+msgstr "Every domain in {zone}'s zone move finishes together. Finish the zone move from Traffic path or Domains once every domain verifies."
+
 msgid "Finish is available after {at}, once cached {from} delegations expire."
 msgstr "Finish is available after {at}, once cached {from} delegations expire."
 
@@ -21259,8 +21292,14 @@ msgstr "This change would remove the last live {type} record for {domain} at {to
 msgid "Waiting for an ingress server to serve {domain}."
 msgstr "Waiting for an ingress server to serve {domain}."
 
+msgid "Waiting for every domain in {zone} before the zone move can continue."
+msgstr "Waiting for every domain in {zone} before the zone move can continue."
+
 msgid "Waiting for records at {toLabel}."
 msgstr "Waiting for records at {toLabel}."
+
+msgid "Waiting for {domain} before the zone move for {zone} can continue."
+msgstr "Waiting for {domain} before the zone move for {zone} can continue."
 
 msgid "Waiting for {type} record {addr} at {toLabel}."
 msgstr "Waiting for {type} record {addr} at {toLabel}."
@@ -23862,6 +23901,9 @@ msgstr "{days, plural, one {in # day} other {in # days}}"
 msgid "+{extraServing} more"
 msgstr "+{extraServing} more"
 
+msgid "Ask an install admin or someone with access to every project in {zone} to act on this move."
+msgstr "Ask an install admin or someone with access to every project in {zone} to act on this move."
+
 msgid "Choose DNS provider"
 msgstr "Choose DNS provider"
 
@@ -23875,11 +23917,20 @@ msgstr "Couldn't check which DNS providers serve {domain}: {0}"
 msgid "Couldn't determine which project owns {domain}. Try again."
 msgstr "Couldn't determine which project owns {domain}. Try again."
 
+msgid "Destination nameservers"
+msgstr "Destination nameservers"
+
 msgid "Direct DNS"
 msgstr "Direct DNS"
 
+msgid "Domains in {zone} move"
+msgstr "Domains in {zone} move"
+
 msgid "Each server sends to its own replicas"
 msgstr "Each server sends to its own replicas"
+
+msgid "Finish is available after {finishAt}."
+msgstr "Finish is available after {finishAt}."
 
 msgid "Hetzner DNS"
 msgstr "Hetzner DNS"
@@ -23902,6 +23953,12 @@ msgstr "More than one DNS provider holds {domain}. Pick which provider should ma
 msgid "Moving to {toLabel}"
 msgstr "Moving to {toLabel}"
 
+msgid "Moving zone {zone} to {toLabel}"
+msgstr "Moving zone {zone} to {toLabel}"
+
+msgid "Moving {zone} to {toLabel}"
+msgstr "Moving {zone} to {toLabel}"
+
 msgid "No ingress server"
 msgstr "No ingress server"
 
@@ -23911,12 +23968,21 @@ msgstr "Private network off"
 msgid "Ready to switch to {toLabel}"
 msgstr "Ready to switch to {toLabel}"
 
+msgid "Ready to switch zone {zone} to {toLabel}"
+msgstr "Ready to switch zone {zone} to {toLabel}"
+
 msgid "Releasing DNS management"
 msgstr "Releasing DNS management"
+
+msgid "Releasing {zone} DNS"
+msgstr "Releasing {zone} DNS"
 
 #. placeholder {0}: path.domain
 msgid "Servers that need attention for {0}"
 msgstr "Servers that need attention for {0}"
+
+msgid "Set these nameservers for {zone} at your registrar"
+msgstr "Set these nameservers for {zone} at your registrar"
 
 msgid "Through a tunnel"
 msgstr "Through a tunnel"
@@ -23939,6 +24005,9 @@ msgstr "{0} of {1} serving"
 msgid "{healthy} healthy"
 msgstr "{healthy} healthy"
 
+msgid "{hiddenCount, plural, one {+# domain in another project} other {+# domains in other projects}}"
+msgstr "{hiddenCount, plural, one {+# domain in another project} other {+# domains in other projects}}"
+
 msgid "{serverIssueCount, plural, one {# server needs attention} other {# servers need attention}}"
 msgstr "{serverIssueCount, plural, one {# server needs attention} other {# servers need attention}}"
 
@@ -23946,6 +24015,12 @@ msgstr "{serverIssueCount, plural, one {# server needs attention} other {# serve
 #. placeholder {0}: rows.length
 msgid "{serving} of {0} serving"
 msgstr "{serving} of {0} serving"
+
+msgid "{unjoinedTotal, plural, one {# more domain in {zone} is still on {fromLabel}.} other {# more domains in {zone} are still on {fromLabel}.}}"
+msgstr "{unjoinedTotal, plural, one {# more domain in {zone} is still on {fromLabel}.} other {# more domains in {zone} are still on {fromLabel}.}}"
+
+msgid "{unjoinedTotal, plural, one {Add # domain to move} other {Add # domains to move}}"
+msgstr "{unjoinedTotal, plural, one {Add # domain to move} other {Add # domains to move}}"
 
 msgid "{withdrawn, plural, one {# record out} other {# records out}}"
 msgstr "{withdrawn, plural, one {# record out} other {# records out}}"
@@ -24035,6 +24110,12 @@ msgstr "through {tunnel}"
 msgid "AAAA records follow the IPv4 check, as the control server has no IPv6"
 msgstr "AAAA records follow the IPv4 check, as the control server has no IPv6"
 
+msgid "Add to {zone} move"
+msgstr "Add to {zone} move"
+
+msgid "Ask an install admin or someone with access to every project in {zone} to add this domain to the move."
+msgstr "Ask an install admin or someone with access to every project in {zone} to add this domain to the move."
+
 msgid "Back to the replica that served a visitor, else the fewest connections"
 msgstr "Back to the replica that served a visitor, else the fewest connections"
 
@@ -24080,6 +24161,9 @@ msgstr "Cancel is unavailable until public DNS for {zone} confirms {fromLabel} i
 msgid "Cancelling move to {toLabel}"
 msgstr "Cancelling move to {toLabel}"
 
+msgid "Checking answers"
+msgstr "Checking answers"
+
 msgid "Choose Hetzner entry"
 msgstr "Choose Hetzner entry"
 
@@ -24108,17 +24192,14 @@ msgstr "Current · {fromLabel}, zone {fromZone}"
 msgid "DNSSEC can be turned off in {span} · {at}"
 msgstr "DNSSEC can be turned off in {span} · {at}"
 
-msgid "Destination nameservers"
-msgstr "Destination nameservers"
-
 msgid "Direct DNS carries traffic while the Hetzner entry is removed."
 msgstr "Direct DNS carries traffic while the Hetzner entry is removed."
 
 msgid "Dockwell can't read public DNS now, so it keeps renewing through {pinned}."
 msgstr "Dockwell can't read public DNS now, so it keeps renewing through {pinned}."
 
-msgid "Finish is available after {finishAt}."
-msgstr "Finish is available after {finishAt}."
+msgid "Finishing"
+msgstr "Finishing"
 
 msgid "Finishing move to {toLabel}"
 msgstr "Finishing move to {toLabel}"
@@ -24165,11 +24246,35 @@ msgstr "Its agent is outdated, so it doesn't serve the domain"
 msgid "Method"
 msgstr "Method"
 
+msgid "Missing answers"
+msgstr "Missing answers"
+
 msgid "Move DNS provider"
 msgstr "Move DNS provider"
 
+msgid "Move this domain only"
+msgstr "Move this domain only"
+
 msgid "Move to {singleTargetLabel}"
 msgstr "Move to {singleTargetLabel}"
+
+msgid "Move zone DNS provider"
+msgstr "Move zone DNS provider"
+
+msgid "Move zone {zone}"
+msgstr "Move zone {zone}"
+
+msgid "Move zone {zone} to {singleTargetLabel}"
+msgstr "Move zone {zone} to {singleTargetLabel}"
+
+msgid "Moves {zoneTotal} domains in {zone} together."
+msgstr "Moves {zoneTotal} domains in {zone} together."
+
+msgid "Moves {zoneTotal} domains in {zone} together: {previewList}."
+msgstr "Moves {zoneTotal} domains in {zone} together: {previewList}."
+
+msgid "Moving all {zoneTotal} domains in {zone} needs an install admin or access to every project in the zone."
+msgstr "Moving all {zoneTotal} domains in {zone} needs an install admin or access to every project in the zone."
 
 msgid "Moving to {toLabel} · DNSSEC still active"
 msgstr "Moving to {toLabel} · DNSSEC still active"
@@ -24274,6 +24379,12 @@ msgstr "Reading the traffic path"
 msgid "Ready to switch in {span} · {at}"
 msgstr "Ready to switch in {span} · {at}"
 
+msgid "Records live"
+msgstr "Records live"
+
+msgid "Releasing"
+msgstr "Releasing"
+
 msgid "Remove Hetzner entry"
 msgstr "Remove Hetzner entry"
 
@@ -24329,6 +24440,9 @@ msgstr "Served from {server}"
 msgid "Set these nameservers at your registrar"
 msgstr "Set these nameservers at your registrar"
 
+msgid "Syncing records"
+msgstr "Syncing records"
+
 msgid "TTL"
 msgstr "TTL"
 
@@ -24362,9 +24476,15 @@ msgstr "Use automatic certificate"
 msgid "Waiting for {domain}'s automatic certificate to be issued. Start the move once it's ready."
 msgstr "Waiting for {domain}'s automatic certificate to be issued. Start the move once it's ready."
 
+msgid "Waiting on cache"
+msgstr "Waiting on cache"
+
 #. placeholder {0}: site.domain
 msgid "Website · {0}"
 msgstr "Website · {0}"
+
+msgid "Zone move · {zone} · {countText}"
+msgstr "Zone move · {zone} · {countText}"
 
 msgid "added when it connects"
 msgstr "added when it connects"
@@ -24473,6 +24593,15 @@ msgstr "{pinned} can't prove this domain for its project now, so renewal fails. 
 #. placeholder {0}: entry.zone
 msgid "{providerName}, zone {0}"
 msgstr "{providerName}, zone {0}"
+
+msgid "{totalMembers, plural, one {# domain} other {# domains}}"
+msgstr "{totalMembers, plural, one {# domain} other {# domains}}"
+
+msgid "{zone} has a DNS move in progress."
+msgstr "{zone} has a DNS move in progress."
+
+msgid "{zone} is moving to {activeBatchToLabel}."
+msgstr "{zone} is moving to {activeBatchToLabel}."
 
 msgid "Can't tell where it points"
 msgstr "Can't tell where it points"

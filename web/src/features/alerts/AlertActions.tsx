@@ -369,18 +369,27 @@ function DnsMoveActions({ domain, size }: { domain: string; size: ButtonProps["s
   const read = useQuery(DomainService.method.getTrafficPath, { domain });
   const path = read.data?.path;
   const move = path?.dnsMove;
+  const batch = move?.batch;
   const may = useMay();
-  const mayMove = may(
-    DomainService.method.planDnsProviderMove,
-    path?.environmentId ? { environment: path.environmentId } : undefined,
-  ).allowed;
+  const mayMove = batch
+    ? batch.canAct
+    : may(
+        DomainService.method.planDnsProviderMove,
+        path?.environmentId ? { environment: path.environmentId } : undefined,
+      ).allowed;
   const admin = may(ChangeService.method.proposeChange, { install: true }).allowed;
   const [checking, setChecking] = useState(false);
   const client = createClient(DomainService, transport);
   const plan = (action: DnsProviderMoveAction, releaseWithoutDelete = false) =>
     sheet.open({
       kind: "plan",
-      make: () => client.planDnsProviderMove({ domain, action, releaseWithoutDelete }),
+      make: () =>
+        client.planDnsProviderMove({
+          domain,
+          action,
+          releaseWithoutDelete,
+          ...(batch ? { zoneBatch: true, batchId: batch.id } : {}),
+        }),
       onClose: () => void read.refetch(),
     });
   const stop = (act: () => void) => (event: { stopPropagation: () => void }) => {
@@ -396,28 +405,31 @@ function DnsMoveActions({ domain, size }: { domain: string; size: ButtonProps["s
       setChecking(false);
     }
   };
+  const expectedNameservers = batch ? batch.expectedNameservers : (move?.expectedNameservers ?? []);
+  const canDisableDnssec = batch ? batch.canDisableDnssec : Boolean(move?.canDisableDnssec);
+  const canFinish = batch ? batch.canFinish : Boolean(move?.canFinish);
+  const canCancel = batch ? batch.canCancel : Boolean(move?.canCancel);
+  const fromUnreadable = batch ? batch.fromUnreadable : Boolean(move?.fromUnreadable);
+  const toUnreadable = batch ? batch.toUnreadable : Boolean(move?.toUnreadable);
+  const phase = batch ? batch.phase : move?.phase;
   return (
     <>
-      {move && move.expectedNameservers.length > 0 ? (
+      {move && expectedNameservers.length > 0 ? (
         <CopyButton
-          text={move.expectedNameservers.join("\n")}
+          text={expectedNameservers.join("\n")}
           label={t`Copy nameservers`}
           copiedLabel={t`Nameservers copied`}
           size={size}
         />
       ) : null}
-      {move?.canDisableDnssec && admin ? (
+      {canDisableDnssec && admin ? (
         <Button size={size} variant="secondary" onClick={stop(() => plan(DnsProviderMoveAction.DISABLE_DNSSEC))}>
           <Trans>Turn off DNSSEC</Trans>
         </Button>
       ) : null}
-      {move?.canFinish && mayMove && (!move.fromUnreadable || admin) ? (
-        <Button
-          size={size}
-          variant="primary"
-          onClick={stop(() => plan(DnsProviderMoveAction.FINISH, move.fromUnreadable))}
-        >
-          {move.fromUnreadable ? <Trans>Finish and release old records</Trans> : <Trans>Finish move</Trans>}
+      {canFinish && mayMove && (!fromUnreadable || admin) ? (
+        <Button size={size} variant="primary" onClick={stop(() => plan(DnsProviderMoveAction.FINISH, fromUnreadable))}>
+          {fromUnreadable ? <Trans>Finish and release old records</Trans> : <Trans>Finish move</Trans>}
         </Button>
       ) : null}
       {move && admin ? (
@@ -425,17 +437,17 @@ function DnsMoveActions({ domain, size }: { domain: string; size: ButtonProps["s
           <Trans>Check again</Trans>
         </Button>
       ) : null}
-      {move?.phase === DnsMovePhase.RELEASING && admin ? (
+      {phase === DnsMovePhase.RELEASING && admin ? (
         <Button size={size} variant="primary" onClick={stop(() => plan(DnsProviderMoveAction.RELEASE))}>
           <Trans>Release DNS management</Trans>
         </Button>
       ) : null}
-      {move?.canCancel && mayMove && (!move.toUnreadable || admin) ? (
-        <Button size={size} variant="ghost" onClick={stop(() => plan(DnsProviderMoveAction.CANCEL, move.toUnreadable))}>
-          {move.toUnreadable ? <Trans>Cancel and release new records</Trans> : <Trans>Cancel move</Trans>}
+      {canCancel && mayMove && (!toUnreadable || admin) ? (
+        <Button size={size} variant="ghost" onClick={stop(() => plan(DnsProviderMoveAction.CANCEL, toUnreadable))}>
+          {toUnreadable ? <Trans>Cancel and release new records</Trans> : <Trans>Cancel move</Trans>}
         </Button>
       ) : null}
-      {move && (move.toUnreadable || move.fromUnreadable) && admin ? (
+      {move && (toUnreadable || fromUnreadable) && admin ? (
         <RouterButtonLink to="/settings/integrations" hash="integrations-dns" size={size}>
           <Trans>Open DNS connections</Trans>
         </RouterButtonLink>

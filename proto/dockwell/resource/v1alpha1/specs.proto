@@ -1972,7 +1972,7 @@ message RoutePublish {
 }
 
 // RouteDnsMove is the destination of an in-progress DNS provider move for a
-// fleet domain (ADR 0138).
+// fleet or single-server domain (ADR 0138).
 message RouteDnsMove {
   // The destination DNS provider, by name. Must differ from RoutePublish.provider
   // and belong to a distinct provider scope with a distinct nameserver set.
@@ -1983,6 +1983,9 @@ message RouteDnsMove {
   // Hand-made records at the destination provider that an admin with a passkey
   // agreed to replace or take on when starting the move.
   repeated TakeOver takes_over = 3;
+  // Optional ID of the zone move batch this route moves with (ADR 0138,
+  // section 8, part c). Empty for a standalone single-domain move.
+  string batch_id = 4;
 }
 
 // A thing at Cloudflare that Dockwell didn't make, which a person agreed it may

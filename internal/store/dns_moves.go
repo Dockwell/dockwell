@@ -123,6 +123,36 @@ type DNSProviderMove struct {
 	// CantTellSince is when the current uninterrupted stretch of unreadable checks
 	// began, cleared on any conclusive reading or cleanup phase (ADR 0138, N1).
 	CantTellSince *time.Time
+	// BatchID links this domain's move to a zone-wide batch in dns_move_batches,
+	// or is empty for a standalone domain move (ADR 0138, section 8, part c).
+	BatchID string
+}
+
+// Persisted phases of a zone-wide DNS move batch (ADR 0138, section 8, part c).
+const (
+	DNSMoveBatchActive    = "active"
+	DNSMoveBatchFinished  = "finished"
+	DNSMoveBatchCancelled = "cancelled"
+	DNSMoveBatchReleased  = "released"
+)
+
+// DNSMoveBatch is the persisted zone-level identity and metadata for a batch
+// move of every Dockwell domain in a zone (ADR 0138, section 8, part c).
+type DNSMoveBatch struct {
+	ID               string
+	Zone             string
+	FromProvider     string
+	FromProviderKind string
+	FromZoneID       string
+	ToProvider       string
+	ToProviderKind   string
+	ToZoneID         string
+	ToZone           string
+	Phase            string
+	StartChangeID    string
+	EndChangeID      string
+	StartedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 // DNSMoveGap is a provider that public DNS may send visitors to during a move
@@ -172,7 +202,7 @@ func decodeGaps(raw string) []DNSMoveGap {
 	return out
 }
 
-const dnsProviderMoveColumns = `domain, route_id, phase, from_provider, from_provider_kind, from_zone_id, from_zone, from_nameservers, to_provider, to_provider_kind, to_zone_id, to_zone, to_way, expected_nameservers, observed_nameservers, delegation_state, delegation_split, ever_delegated, dnssec_active, from_unreadable, to_unreadable, quiet_seconds, cancel_quiet_seconds, detail, detail_code, detail_nameserver, detail_record_type, detail_address, detail_provider, start_change_id, end_change_id, started_at, delegated_at, last_source_seen_at, delegation_observed_at, delegation_confirmed_at, confirmed_state, blind_ended_at, ds_confirmed_at, ds_cleared_at, ds_ttl_seconds, ds_quiet_seconds, ds_needs_wait, from_way, from_takeovers, to_takeovers, restore_peers, source_returned_at, checked_at, updated_at, waiting_on, waiting_since, gaps, destination_seen, cant_tell_since`
+const dnsProviderMoveColumns = `domain, route_id, phase, from_provider, from_provider_kind, from_zone_id, from_zone, from_nameservers, to_provider, to_provider_kind, to_zone_id, to_zone, to_way, expected_nameservers, observed_nameservers, delegation_state, delegation_split, ever_delegated, dnssec_active, from_unreadable, to_unreadable, quiet_seconds, cancel_quiet_seconds, detail, detail_code, detail_nameserver, detail_record_type, detail_address, detail_provider, start_change_id, end_change_id, started_at, delegated_at, last_source_seen_at, delegation_observed_at, delegation_confirmed_at, confirmed_state, blind_ended_at, ds_confirmed_at, ds_cleared_at, ds_ttl_seconds, ds_quiet_seconds, ds_needs_wait, from_way, from_takeovers, to_takeovers, restore_peers, source_returned_at, checked_at, updated_at, waiting_on, waiting_since, gaps, destination_seen, cant_tell_since, batch_id`
 
 func encodeNameservers(ns []string) string {
 	if len(ns) == 0 {
@@ -211,7 +241,7 @@ func scanDNSProviderMove(row interface{ Scan(...any) error }) (DNSProviderMove, 
 		&m.Detail, &m.DetailCode, &m.DetailNameserver, &m.DetailRecordType, &m.DetailAddress, &m.DetailProvider,
 		&m.StartChangeID, &m.EndChangeID,
 		&started, &delegated, &lastSourceSeen, &observed, &confirmed, &m.ConfirmedState, &blindEnded, &dsConfirmed, &dsCleared, &m.DSTTLSeconds, &m.DSQuietSeconds, &dsNeedsWait, &m.FromWay, &fromTakeovers, &toTakeovers, &m.RestorePeers, &sourceReturned, &checked, &updated,
-		&m.WaitingOn, &waitingSince, &gaps, &destinationSeen, &cantTellSince,
+		&m.WaitingOn, &waitingSince, &gaps, &destinationSeen, &cantTellSince, &m.BatchID,
 	); err != nil {
 		return DNSProviderMove{}, err
 	}
@@ -253,7 +283,7 @@ func (t *Tx) PutDNSProviderMove(ctx context.Context, m DNSProviderMove) error {
 	if m.Phase == "" {
 		m.Phase = DNSMovePlanned
 	}
-	_, err := t.exec(ctx, `INSERT INTO dns_provider_moves (`+dnsProviderMoveColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := t.exec(ctx, `INSERT INTO dns_provider_moves (`+dnsProviderMoveColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (domain) DO UPDATE SET
 			route_id = excluded.route_id,
 			phase = excluded.phase,
@@ -308,7 +338,8 @@ func (t *Tx) PutDNSProviderMove(ctx context.Context, m DNSProviderMove) error {
 			waiting_since = excluded.waiting_since,
 			gaps = excluded.gaps,
 			destination_seen = excluded.destination_seen,
-			cant_tell_since = excluded.cant_tell_since`,
+			cant_tell_since = excluded.cant_tell_since,
+			batch_id = excluded.batch_id`,
 		domain, m.RouteID, m.Phase,
 		m.FromProvider, m.FromProviderKind, m.FromZoneID, m.FromZone, encodeNameservers(m.FromNameservers),
 		m.ToProvider, m.ToProviderKind, m.ToZoneID, m.ToZone, m.ToWay,
@@ -318,7 +349,7 @@ func (t *Tx) PutDNSProviderMove(ctx context.Context, m DNSProviderMove) error {
 		m.Detail, m.DetailCode, m.DetailNameserver, m.DetailRecordType, m.DetailAddress, m.DetailProvider,
 		m.StartChangeID, m.EndChangeID,
 		millis(m.StartedAt), nullMillis(m.DelegatedAt), nullMillis(m.LastSourceSeenAt), nullMillis(m.DelegationObservedAt), nullMillis(m.DelegationConfirmedAt), m.ConfirmedState, nullMillis(m.BlindEndedAt), nullMillis(m.DSConfirmedAt), nullMillis(m.DSClearedAt), m.DSTTLSeconds, m.DSQuietSeconds, boolInt(m.DSNeedsWait), m.FromWay, encodeNameservers(m.FromTakeovers), encodeNameservers(m.ToTakeovers), m.RestorePeers, nullMillis(m.SourceReturnedAt), nullMillis(m.CheckedAt), millis(m.UpdatedAt),
-		m.WaitingOn, nullMillis(m.WaitingSince), encodeGaps(m.Gaps), boolInt(m.DestinationSeen), nullMillis(m.CantTellSince),
+		m.WaitingOn, nullMillis(m.WaitingSince), encodeGaps(m.Gaps), boolInt(m.DestinationSeen), nullMillis(m.CantTellSince), m.BatchID,
 	)
 	if err != nil {
 		return fmt.Errorf("can't save the DNS provider move for %s: %w", domain, err)
@@ -375,4 +406,128 @@ func (t *Tx) DeleteDNSProviderMove(ctx context.Context, domain string) error {
 		return fmt.Errorf("can't delete the DNS provider move for %s: %w", d, err)
 	}
 	return nil
+}
+
+// DNSProviderMovesInBatch returns every DNS provider move row belonging to
+// batchID, sorted by domain.
+func (t *Tx) DNSProviderMovesInBatch(ctx context.Context, batchID string) ([]DNSProviderMove, error) {
+	if strings.TrimSpace(batchID) == "" {
+		return nil, nil
+	}
+	return t.dnsProviderMoves(ctx, `WHERE batch_id = ? ORDER BY domain`, batchID)
+}
+
+// DNSProviderMovesActiveInBatch returns every active DNS provider move row
+// belonging to batchID, sorted by domain.
+func (t *Tx) DNSProviderMovesActiveInBatch(ctx context.Context, batchID string) ([]DNSProviderMove, error) {
+	if strings.TrimSpace(batchID) == "" {
+		return nil, nil
+	}
+	return t.dnsProviderMoves(ctx, `WHERE batch_id = ? AND phase IN (?, ?, ?, ?, ?, ?) ORDER BY domain`,
+		batchID, DNSMovePlanned, DNSMoveDualPublished, DNSMoveDelegated, DNSMoveVerified, DNSMoveFinishing, DNSMoveCancelling)
+}
+
+const dnsMoveBatchColumns = `id, zone, from_provider, from_provider_kind, from_zone_id, to_provider, to_provider_kind, to_zone_id, to_zone, phase, start_change_id, end_change_id, started_at, updated_at`
+
+func scanDNSMoveBatch(row interface{ Scan(...any) error }) (DNSMoveBatch, error) {
+	var b DNSMoveBatch
+	var started, updated int64
+	if err := row.Scan(
+		&b.ID, &b.Zone,
+		&b.FromProvider, &b.FromProviderKind, &b.FromZoneID,
+		&b.ToProvider, &b.ToProviderKind, &b.ToZoneID, &b.ToZone,
+		&b.Phase, &b.StartChangeID, &b.EndChangeID,
+		&started, &updated,
+	); err != nil {
+		return DNSMoveBatch{}, err
+	}
+	b.StartedAt = fromMillis(started)
+	b.UpdatedAt = fromMillis(updated)
+	return b, nil
+}
+
+// PutDNSMoveBatch upserts a zone-wide DNS provider move batch row.
+func (t *Tx) PutDNSMoveBatch(ctx context.Context, b DNSMoveBatch) error {
+	id := strings.TrimSpace(b.ID)
+	if id == "" {
+		return errors.New("can't save a DNS move batch without an ID")
+	}
+	zone := strings.ToLower(strings.TrimSpace(b.Zone))
+	if zone == "" {
+		return errors.New("can't save a DNS move batch without a zone")
+	}
+	if b.Phase == "" {
+		b.Phase = DNSMoveBatchActive
+	}
+	_, err := t.exec(ctx, `INSERT INTO dns_move_batches (`+dnsMoveBatchColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET
+			zone = excluded.zone,
+			from_provider = excluded.from_provider,
+			from_provider_kind = excluded.from_provider_kind,
+			from_zone_id = excluded.from_zone_id,
+			to_provider = excluded.to_provider,
+			to_provider_kind = excluded.to_provider_kind,
+			to_zone_id = excluded.to_zone_id,
+			to_zone = excluded.to_zone,
+			phase = excluded.phase,
+			start_change_id = excluded.start_change_id,
+			end_change_id = excluded.end_change_id,
+			started_at = excluded.started_at,
+			updated_at = excluded.updated_at`,
+		id, zone,
+		b.FromProvider, b.FromProviderKind, b.FromZoneID,
+		b.ToProvider, b.ToProviderKind, b.ToZoneID, strings.ToLower(strings.TrimSpace(b.ToZone)),
+		b.Phase, b.StartChangeID, b.EndChangeID,
+		millis(b.StartedAt), millis(b.UpdatedAt),
+	)
+	if err != nil {
+		return fmt.Errorf("can't save the DNS move batch %s: %w", id, err)
+	}
+	return nil
+}
+
+// DNSMoveBatchOf returns the DNS move batch with id, or ErrNotFound.
+func (t *Tx) DNSMoveBatchOf(ctx context.Context, id string) (DNSMoveBatch, error) {
+	id = strings.TrimSpace(id)
+	b, err := scanDNSMoveBatch(t.queryRow(ctx, `SELECT `+dnsMoveBatchColumns+` FROM dns_move_batches WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return DNSMoveBatch{}, fmt.Errorf("the DNS move batch %s: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return DNSMoveBatch{}, fmt.Errorf("can't read the DNS move batch %s: %w", id, err)
+	}
+	return b, nil
+}
+
+// DNSMoveBatchesActive returns every active DNS move batch sorted by zone then ID.
+func (t *Tx) DNSMoveBatchesActive(ctx context.Context) ([]DNSMoveBatch, error) {
+	rows, err := t.query(ctx, `SELECT `+dnsMoveBatchColumns+` FROM dns_move_batches WHERE phase = ? ORDER BY zone, id`, DNSMoveBatchActive)
+	if err != nil {
+		return nil, fmt.Errorf("can't list active DNS move batches: %w", err)
+	}
+	defer rows.Close()
+	var out []DNSMoveBatch
+	for rows.Next() {
+		b, err := scanDNSMoveBatch(rows)
+		if err != nil {
+			return nil, fmt.Errorf("can't read a DNS move batch: %w", err)
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// DNSMoveBatchActiveForZone returns the active DNS move batch for fromProvider
+// and zone, or ErrNotFound.
+func (t *Tx) DNSMoveBatchActiveForZone(ctx context.Context, fromProvider, zone string) (DNSMoveBatch, error) {
+	z := strings.ToLower(strings.TrimSpace(zone))
+	b, err := scanDNSMoveBatch(t.queryRow(ctx, `SELECT `+dnsMoveBatchColumns+` FROM dns_move_batches WHERE phase = ? AND from_provider = ? AND zone = ? ORDER BY started_at DESC LIMIT 1`,
+		DNSMoveBatchActive, fromProvider, z))
+	if errors.Is(err, sql.ErrNoRows) {
+		return DNSMoveBatch{}, fmt.Errorf("an active DNS move batch for %s: %w", z, ErrNotFound)
+	}
+	if err != nil {
+		return DNSMoveBatch{}, fmt.Errorf("can't read the active DNS move batch for %s: %w", z, err)
+	}
+	return b, nil
 }

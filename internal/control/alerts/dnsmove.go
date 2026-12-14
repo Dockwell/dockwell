@@ -3,8 +3,10 @@
 package alerts
 
 import (
+	"cmp"
 	"context"
 	"net/url"
+	"slices"
 	"time"
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
@@ -17,20 +19,30 @@ import (
 // nothing: the watcher checks every 30 s, so ten minutes means it stopped.
 const staleMoveCheck = 10 * time.Minute
 
-// movesStalled is each active DNS provider move that waits on a person or a
-// failure: one thing for each domain and what it waits on, so an alert ends as
-// soon as the move goes on, and a new wait counts from its own start (ADR 0138,
-// section 8). A move whose last check is old says nothing either way, so an
-// open alert stays as it is and one isn't opened on a wait the move may have
-// left while the control plane was stopped (A6).
+// movesStalled is each active DNS provider move (or zone batch) that waits on a
+// person or a failure: one thing per standalone domain (or one per zone batch,
+// ADR 0138, section 8, part c) and what it waits on, so an alert ends as soon
+// as the move goes on, and a new wait counts from its own start. A move whose
+// last check is old says nothing either way, so an open alert stays as it is
+// and one isn't opened on a wait the move may have left while the control plane
+// was stopped (A6).
 func (s *signals) movesStalled(ctx context.Context) ([]finding, error) {
 	moves, err := s.activeMoves(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var out []finding
+	byBatch := map[string][]store.DNSProviderMove{}
+	var batchOrder []string
 	for i := range moves {
 		m := &moves[i]
+		if m.BatchID != "" {
+			if _, seen := byBatch[m.BatchID]; !seen {
+				batchOrder = append(batchOrder, m.BatchID)
+			}
+			byBatch[m.BatchID] = append(byBatch[m.BatchID], *m)
+			continue
+		}
 		if s.staleMove(m) {
 			out = append(out, finding{thing: "dns-move-stalled:" + m.Domain + ":", prefix: true, verdict: unknown})
 			continue
@@ -47,7 +59,136 @@ func (s *signals) movesStalled(ctx context.Context) ([]finding, error) {
 		f.title, f.detail = stalledWords(m.Domain, to, m.WaitingOn)
 		out = append(out, f)
 	}
+	slices.Sort(batchOrder)
+	var batchZones map[string]string
+	if len(batchOrder) > 0 && s.e.DB != nil {
+		batchZones = map[string]string{}
+		_ = s.e.DB.View(ctx, func(tx *store.Tx) error {
+			batches, berr := tx.DNSMoveBatchesActive(ctx)
+			if berr != nil {
+				return berr
+			}
+			for i := range batches {
+				batchZones[batches[i].ID] = batches[i].Zone
+			}
+			return nil
+		})
+	}
+	for _, batchID := range batchOrder {
+		if f, ok := s.batchStalledFinding(batchID, batchZones[batchID], byBatch[batchID]); ok {
+			out = append(out, f)
+		}
+	}
 	return out, nil
+}
+
+// batchStalledFinding aggregates one stall alert per active zone batch (ADR 0138,
+// section 8, part c). Cleanup and blocking waits use the earliest member clock;
+// ready-to-switch (nameservers) and ready-to-finish (finish) fire only when
+// every active member is ready, using the latest member clock.
+func (s *signals) batchStalledFinding(batchID, batchZone string, members []store.DNSProviderMove) (finding, bool) {
+	if len(members) == 0 {
+		return finding{}, false
+	}
+	allStale := true
+	anyStale := false
+	for i := range members {
+		if s.staleMove(&members[i]) {
+			anyStale = true
+		} else {
+			allStale = false
+		}
+	}
+	if allStale {
+		return finding{thing: "dns-move-stalled:batch:" + batchID + ":", prefix: true, verdict: unknown}, true
+	}
+
+	pickEarliest := func(waits ...string) (string, time.Time, string) {
+		for _, w := range waits {
+			var earliest time.Time
+			var firstDomain string
+			for i := range members {
+				m := &members[i]
+				if s.staleMove(m) || m.WaitingOn != w || m.WaitingSince == nil {
+					continue
+				}
+				clk := publish.StallClock(*m)
+				if earliest.IsZero() || clk.Before(earliest) {
+					earliest = clk
+					firstDomain = m.Domain
+				}
+			}
+			if !earliest.IsZero() {
+				return w, earliest, firstDomain
+			}
+		}
+		return "", time.Time{}, ""
+	}
+
+	pickWhenAll := func(w string) (time.Time, bool) {
+		if anyStale {
+			return time.Time{}, false
+		}
+		var latest time.Time
+		for i := range members {
+			m := &members[i]
+			if m.WaitingOn != w || m.WaitingSince == nil {
+				return time.Time{}, false
+			}
+			clk := publish.StallClock(*m)
+			if latest.IsZero() || clk.After(latest) {
+				latest = clk
+			}
+		}
+		return latest, !latest.IsZero()
+	}
+
+	waitingOn, since, blockingDomain := pickEarliest(
+		publish.WaitingFinishCleanup,
+		publish.WaitingCancelCleanup,
+		publish.WaitingRelease,
+		publish.WaitingDNSSEC,
+		publish.WaitingDelegation,
+		publish.WaitingCantRead,
+		publish.WaitingPropagation,
+		publish.WaitingReturn,
+		publish.WaitingDestination,
+		publish.WaitingServing,
+	)
+	if waitingOn == "" {
+		if t, ok := pickWhenAll(publish.WaitingNameservers); ok {
+			waitingOn, since = publish.WaitingNameservers, t
+		} else if t, ok := pickWhenAll(publish.WaitingFinish); ok {
+			waitingOn, since = publish.WaitingFinish, t
+		}
+	}
+	if waitingOn == "" {
+		if anyStale {
+			return finding{thing: "dns-move-stalled:batch:" + batchID + ":", prefix: true, verdict: unknown}, true
+		}
+		return finding{}, false
+	}
+
+	anchor := members[0]
+	zone := cmp.Or(batchZone, anchor.FromZone, anchor.ToZone, anchor.Domain)
+	to := moveLabel(anchor.ToProviderKind, anchor.ToProvider, anchor.FromProviderKind)
+	f := finding{
+		thing:       "dns-move-stalled:batch:" + batchID + ":" + waitingOn,
+		verdict:     holds,
+		since:       since,
+		subjectID:   anchor.Domain,
+		subjectName: zone,
+		path:        trafficPathOf(anchor.Domain),
+		facts:       Facts{Variant: "dns_move_" + waitingOn, Where: to},
+	}
+	if waitingOn == publish.WaitingServing && blockingDomain != "" {
+		f.facts = Facts{Variant: "dns_move_batch_serving", Where: to, Server: blockingDomain}
+		f.title = blockingDomain + " has no serving server, so " + zone + "'s move to " + to + " waits"
+		f.detail = "The move goes on once a healthy server serves " + blockingDomain + ", or cancel the zone move in Traffic path."
+	} else {
+		f.title, f.detail = stalledWords(zone, to, waitingOn)
+	}
+	return f, true
 }
 
 // staleMove says no check has spoken for m lately: the watcher checks every

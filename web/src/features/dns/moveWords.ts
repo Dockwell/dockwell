@@ -111,6 +111,10 @@ export function useDnsMoveDetail(): (
         return t`Cached DS records can cause the new provider’s answers to fail DNSSEC validation.`;
       case DnsMoveDetailCode.MOVE_CHANGED:
         return t`The DNS move for ${domain} changed. Open Traffic path to see its current state.`;
+      case DnsMoveDetailCode.BATCH_MEMBER_NOT_READY:
+        return domain && domain !== zone
+          ? t`Waiting for ${domain} before the zone move for ${zone} can continue.`
+          : t`Waiting for every domain in ${zone} before the zone move can continue.`;
       case DnsMoveDetailCode.DNSSEC_QUIET_WAIT:
       case DnsMoveDetailCode.QUIET_WAIT:
       case DnsMoveDetailCode.CANCEL_QUIET_WAIT:
@@ -165,6 +169,11 @@ export function useDnsMoveRefusal() {
       return mayRelease
         ? t`Public DNS for ${zone} points at ${to}. Restore ${from}'s nameservers at your registrar to cancel, or choose Release DNS management in Traffic path.`
         : t`Public DNS for ${zone} points at ${to}. Restore ${from}'s nameservers at your registrar to cancel, or ask an install admin to release DNS management.`;
+    }
+    if (code === DnsMoveDetailCode.BATCH_MEMBER_NOT_READY) {
+      return problem.cancel
+        ? t`Every domain in ${zone}'s zone move cancels together. Cancel the zone move from Traffic path or Domains.`
+        : t`Every domain in ${zone}'s zone move finishes together. Finish the zone move from Traffic path or Domains once every domain verifies.`;
     }
     return (
       detail(

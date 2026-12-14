@@ -1507,6 +1507,8 @@ export function alertTitle(
           return i18n._(msg`${where} doesn't hold every record ${subject} needs to move`);
         case "dns_move_serving":
           return i18n._(msg`No server serves ${subject}, so its move to ${where} waits`);
+        case "dns_move_batch_serving":
+          return i18n._(msg`${server} has no serving server, so ${subject}'s move to ${where} waits`);
         case "dns_move_finish":
           return i18n._(msg`${subject} is ready to finish its move to ${where}`);
         case "dns_move_finish_cleanup":
@@ -1591,6 +1593,8 @@ export function fleetAlertDetail(
       return i18n._(msg`The move goes on once ${target} holds a live record for each serving server.`);
     case "dns_move_serving":
       return i18n._(msg`The move goes on once a healthy server serves ${service}.`);
+    case "dns_move_batch_serving":
+      return i18n._(msg`The move goes on once a healthy server serves ${source}.`);
     case "dns_move_finish":
       return i18n._(msg`Visitors go to ${target}, and old caches have expired.`);
     case "dns_move_finish_cleanup":

@@ -146,3 +146,126 @@ func TestDNSMoveAlertsFromTheMoveRows(t *testing.T) {
 		}
 	})
 }
+
+// ADR 0138, section 8, part c: a zone move batch raises ONE stall alert for the
+// whole batch (subject = zone, thing = dns-move-stalled:batch:<id>:<waiting>),
+// suppresses premature nameservers/finish waits while any member is still in an
+// earlier phase, and keeps coverage/partial alerts per domain and side.
+func TestDNSMoveBatchAlertsAggregate(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, _ := storetest.Open(t, backend)
+		ctx := t.Context()
+		now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+		earlier := now.Add(-30 * time.Hour)
+		dayAgo := now.Add(-25 * time.Hour)
+		stale := now.Add(-time.Hour)
+		checked := now.Add(-30 * time.Second)
+
+		mkMove := func(batchID, domain, phase, waiting string, since *time.Time, gaps ...store.DNSMoveGap) store.DNSProviderMove {
+			return store.DNSProviderMove{
+				Domain: domain, RouteID: "rte_" + strings.Split(domain, ".")[0], Phase: phase, BatchID: batchID,
+				FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner",
+				StartedAt: earlier, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: waiting, WaitingSince: since, Gaps: gaps,
+			}
+		}
+		gap := store.DNSMoveGap{
+			Side: store.DNSMoveDestination, Provider: "hetzner", Code: dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_AUTH_MISSING_ADDRESS.String(),
+			Nameserver: "hydrogen.ns.hetzner.com", RecordType: "A", Address: "203.0.113.10", ServerID: "srv_1",
+		}
+		staleA := mkMove("dmb_stale", "s1.stale.test", store.DNSMoveDualPublished, publish.WaitingNameservers, &dayAgo)
+		staleB := mkMove("dmb_stale", "s2.stale.test", store.DNSMoveDualPublished, publish.WaitingNameservers, &dayAgo)
+		staleA.CheckedAt, staleB.CheckedAt = &stale, &stale
+
+		batches := []store.DNSMoveBatch{
+			{ID: "dmb_ns", Zone: "ns.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: earlier, UpdatedAt: checked},
+			{ID: "dmb_mixed", Zone: "mixed.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: earlier, UpdatedAt: checked},
+			{ID: "dmb_hold", Zone: "hold.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: earlier, UpdatedAt: checked},
+			{ID: "dmb_fin", Zone: "fin.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: earlier, UpdatedAt: checked},
+			{ID: "dmb_stale", Zone: "stale.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: earlier, UpdatedAt: checked},
+		}
+		rows := []store.DNSProviderMove{
+			// 1. Both dual_published waiting on nameservers -> ONE batch nameservers alert using latest member clock (dayAgo).
+			mkMove("dmb_ns", "a.ns.test", store.DNSMoveDualPublished, publish.WaitingNameservers, &earlier),
+			mkMove("dmb_ns", "b.ns.test", store.DNSMoveDualPublished, publish.WaitingNameservers, &dayAgo),
+			// 2. One dual_published, one planned waiting on destination -> ONE batch destination alert (NOT nameservers).
+			mkMove("dmb_mixed", "a.mixed.test", store.DNSMoveDualPublished, publish.WaitingNameservers, &earlier),
+			mkMove("dmb_mixed", "b.mixed.test", store.DNSMovePlanned, publish.WaitingDestination, &dayAgo),
+			// 3. One verified (finish), one delegated with gap -> NO premature finish alert; gap alert stays per-domain!
+			mkMove("dmb_hold", "a.hold.test", store.DNSMoveVerified, publish.WaitingFinish, &earlier),
+			mkMove("dmb_hold", "b.hold.test", store.DNSMoveDelegated, "", nil, gap),
+			// 4. Both verified waiting on finish -> ONE batch finish alert using latest clock (dayAgo).
+			mkMove("dmb_fin", "a.fin.test", store.DNSMoveVerified, publish.WaitingFinish, &earlier),
+			mkMove("dmb_fin", "b.fin.test", store.DNSMoveVerified, publish.WaitingFinish, &dayAgo),
+			// 5. All members stale -> ONE unknown batch finding holding open alerts.
+			staleA,
+			staleB,
+		}
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			for i := range batches {
+				if err := tx.PutDNSMoveBatch(ctx, batches[i]); err != nil {
+					return err
+				}
+			}
+			for i := range rows {
+				if err := tx.PutDNSProviderMove(ctx, rows[i]); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		e := &Evaluator{DB: db, Now: func() time.Time { return now.Add(-time.Hour) }}
+		e.init()
+		s := &signals{e: e, now: now}
+
+		stalled, err := s.movesStalled(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byThing := map[string]finding{}
+		for _, f := range stalled {
+			byThing[f.thing] = f
+		}
+		if len(stalled) != 4 {
+			t.Fatalf("expected 4 batch stall findings (ns, mixed->destination, fin, stale->unknown), got %d: %+v", len(stalled), stalled)
+		}
+		nsFinding, ok := byThing["dns-move-stalled:batch:dmb_ns:nameservers"]
+		if !ok || nsFinding.subjectName != "ns.test" || !nsFinding.since.Equal(dayAgo) || nsFinding.subjectID != "a.ns.test" {
+			t.Fatalf("batch nameservers finding = %+v", nsFinding)
+		}
+		if _, ok := byThing["dns-move-stalled:batch:dmb_mixed:destination"]; !ok {
+			t.Fatalf("mixed batch should stall on destination, not nameservers: %+v", byThing)
+		}
+		if _, ok := byThing["dns-move-stalled:batch:dmb_hold:finish"]; ok {
+			t.Fatalf("hold batch opened premature finish stall while one member is delegated: %+v", byThing)
+		}
+		finFinding, ok := byThing["dns-move-stalled:batch:dmb_fin:finish"]
+		if !ok || finFinding.subjectName != "fin.test" || !finFinding.since.Equal(dayAgo) {
+			t.Fatalf("batch finish finding = %+v", finFinding)
+		}
+		staleFinding, ok := byThing["dns-move-stalled:batch:dmb_stale:"]
+		if !ok || staleFinding.verdict != unknown || !staleFinding.prefix {
+			t.Fatalf("stale batch finding = %+v", staleFinding)
+		}
+
+		// Coverage/partial alerts remain per domain and side!
+		partial, err := s.movesUncovered(ctx, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sawBPartial, sawAPartial bool
+		for _, f := range partial {
+			if f.thing == "dns-move-partial:b.hold.test:destination" && f.verdict == holds {
+				sawBPartial = true
+			}
+			if f.thing == "dns-move-partial:a.hold.test:destination" && f.verdict == holds {
+				sawAPartial = true
+			}
+		}
+		if !sawBPartial || sawAPartial {
+			t.Fatalf("per-domain partial gap alerts wrong: sawB=%v sawA=%v (%+v)", sawBPartial, sawAPartial, partial)
+		}
+	})
+}

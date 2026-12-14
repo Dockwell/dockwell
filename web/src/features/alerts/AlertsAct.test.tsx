@@ -581,5 +581,62 @@ describe("what an alert asks you to do (#794)", () => {
         expect.anything(),
       );
     });
+
+    it("finishes a zone move batch from its aggregated stall alert with zoneBatch and batchId", async () => {
+      const user = userEvent.setup();
+      const domains = moving({
+        phase: DnsMovePhase.VERIFIED,
+        canFinish: true,
+        batch: {
+          id: "dmb_alert",
+          zone: "example.com",
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          phase: DnsMovePhase.VERIFIED,
+          canFinish: true,
+          canAct: true,
+          members: [
+            { domain: "app.example.com", phase: DnsMovePhase.VERIFIED, canFinish: true },
+            { domain: "api.example.com", phase: DnsMovePhase.VERIFIED, oneServer: true, canFinish: true },
+          ],
+        },
+      });
+      renderAt(
+        "/alerts",
+        api([working], {
+          domains,
+          alerts: {
+            listAlerts: () => ({
+              firing: 1,
+              alerts: [
+                firing({
+                  ruleName: "dns-move-stalled",
+                  severity: Severity.WARNING,
+                  condition: Condition.DNS_MOVE_STALLED,
+                  variant: "dns_move_finish",
+                  subjectId: "app.example.com",
+                  subjectName: "example.com",
+                  where: "Hetzner",
+                }),
+              ],
+            }),
+          },
+        }),
+      );
+      const card = within(await screen.findByRole("region", { name: "Open" })).getByRole("article");
+      await user.click(await within(card).findByRole("button", { name: "Finish move" }));
+      await waitFor(() => expect(domains.planDnsProviderMove).toHaveBeenCalledTimes(1));
+      expect(domains.planDnsProviderMove).toHaveBeenCalledWith(
+        expect.objectContaining({
+          domain: "app.example.com",
+          action: DnsProviderMoveAction.FINISH,
+          zoneBatch: true,
+          batchId: "dmb_alert",
+        }),
+        expect.anything(),
+      );
+    });
   });
 });

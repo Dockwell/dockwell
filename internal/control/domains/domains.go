@@ -140,6 +140,15 @@ type CloudflareChecker interface {
 	// MoveStatus returns the active DNS provider move view for domain, or nil
 	// when no move is active (ADR 0138).
 	MoveStatus(ctx context.Context, domain string, refresh, force bool) (*publish.MoveView, error)
+	// ActiveBatchForZone returns the active zone move batch for fromProvider
+	// and zone, or nil when none is active (ADR 0138, section 8, part c).
+	ActiveBatchForZone(ctx context.Context, fromProvider, zone string) (*store.DNSMoveBatch, error)
+	// BatchViewByID returns the live evaluated batch view for batchID, or nil
+	// when the batch is not active (ADR 0138, section 8, part c).
+	BatchViewByID(ctx context.Context, batchID string) (*publish.BatchView, error)
+	// ActiveBatchViews returns every active zone move batch's live view, sorted
+	// by zone then ID (ADR 0138, section 8, part c).
+	ActiveBatchViews(ctx context.Context) ([]*publish.BatchView, error)
 }
 
 var _ dockwellv1connect.DomainServiceHandler = (*Handler)(nil)

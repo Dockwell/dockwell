@@ -1593,7 +1593,10 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 				cur.DetailCode = ""
 				cur.UpdatedAt = now
 				saved = cur
-				return tx.PutDNSProviderMove(ctx, cur)
+				if err := tx.PutDNSProviderMove(ctx, cur); err != nil {
+					return err
+				}
+				return reconcileBatchPhase(ctx, tx, cur.BatchID, cur.EndChangeID, terminalBatchPhase(cur.Phase), now)
 			}); err != nil {
 				return nil, err
 			}
@@ -1681,8 +1684,11 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 				FromProvider: fromProvider,
 				ToProvider:   mv.GetProvider(),
 				ToWay:        int32(mv.GetWay()),
+				BatchID:      mv.GetBatchId(),
 				StartedAt:    now,
 			}
+		} else if mv.GetBatchId() != "" && row.BatchID == "" {
+			row.BatchID = mv.GetBatchId()
 		}
 		row.RouteID = mc.routeID
 		row.Phase = eval.phase
@@ -1740,7 +1746,15 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 		waitNext(&row, p.moveViewFromRow(now, row), now)
 		saved = row
 		wrote = true
-		return tx.PutDNSProviderMove(ctx, row)
+		if err := tx.PutDNSProviderMove(ctx, row); err != nil {
+			return err
+		}
+		if row.BatchID != "" {
+			if err := upsertBatchRow(ctx, tx, row.BatchID, row.StartChangeID, cmp.Or(row.FromZone, row.ToZone), row.FromProvider, row.FromProviderKind, row.FromZoneID, row.ToProvider, row.ToProviderKind, row.ToZoneID, row.ToZone, now); err != nil {
+				return err
+			}
+		}
+		return nil
 	}); err != nil {
 		return nil, err
 	}
@@ -1838,11 +1852,43 @@ func (p *Publisher) MoveStatus(ctx context.Context, domain string, refresh, forc
 			ToProvider:       mv.GetProvider(),
 			ToProviderKind:   p.providerKindOf(ctx, mv.GetProvider()),
 			ToWay:            int32(mv.GetWay()),
+			BatchID:          mv.GetBatchId(),
 		}
 	}
 
 	now := p.now()
 	if force {
+		// When domain belongs to an active zone batch, one Check again refreshes
+		// every active member of the batch in parallel (ADR 0138, section 8, part c).
+		batchID := row.BatchID
+		if batchID == "" && fallbackRow != nil {
+			batchID = fallbackRow.BatchID
+		}
+		if batchID != "" {
+			if err := p.evaluateBatchSingleflight(ctx, batchID, requestedAt); err != nil {
+				return nil, err
+			}
+			var refreshed store.DNSProviderMove
+			var ok bool
+			if err := p.DB.View(ctx, func(tx *store.Tx) error {
+				m, err := tx.DNSProviderMoveOf(ctx, domain)
+				if errors.Is(err, store.ErrNotFound) {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				refreshed, ok = m, true
+				return nil
+			}); err != nil {
+				return nil, err
+			}
+			if !ok || !store.IsActiveDNSMovePhase(refreshed.Phase) {
+				return nil, nil
+			}
+			return p.moveViewFromRow(p.now(), refreshed), nil
+		}
+
 		p.moveFlightMu.Lock()
 		lastForce := p.moveForceAt[domain]
 		throttled := !lastForce.IsZero() && now.Sub(lastForce) < moveForceThrottle
@@ -2121,7 +2167,7 @@ func withSavedMove(rt *resourcev1.Route, move store.DNSProviderMove) *resourcev1
 	for _, id := range move.FromTakeovers {
 		out.Publish.TakesOver = append(out.Publish.TakesOver, &resourcev1.TakeOver{RecordId: id})
 	}
-	out.Publish.Move = &resourcev1.RouteDnsMove{Provider: move.ToProvider, Way: resourcev1.RouteWay(move.ToWay)}
+	out.Publish.Move = &resourcev1.RouteDnsMove{Provider: move.ToProvider, Way: resourcev1.RouteWay(move.ToWay), BatchId: move.BatchID}
 	for _, id := range move.ToTakeovers {
 		out.Publish.Move.TakesOver = append(out.Publish.Move.TakesOver, &resourcev1.TakeOver{RecordId: id})
 	}
@@ -2234,12 +2280,17 @@ func (p *Publisher) upsertMoveStart(ctx context.Context, changeID string, rt rev
 		toKind = p.providerKindOf(ctx, mv.GetProvider())
 	}
 
+	batchID := mv.GetBatchId()
 	return p.DB.Update(ctx, func(tx *store.Tx) error {
 		cur, err := tx.DNSProviderMoveOf(ctx, domain)
 		if err == nil && store.IsActiveDNSMovePhase(cur.Phase) && cur.ToProvider == mv.GetProvider() && cur.FromProvider == pub.GetProvider() {
 			changed := cur.FromWay != int32(pub.GetWay()) || cur.ToWay != int32(mv.GetWay()) || !slices.Equal(cur.FromTakeovers, fromTakeovers) || !slices.Equal(cur.ToTakeovers, toTakeovers)
 			cur.FromWay, cur.ToWay = int32(pub.GetWay()), int32(mv.GetWay())
 			cur.FromTakeovers, cur.ToTakeovers = fromTakeovers, toTakeovers
+			if batchID != "" && cur.BatchID != batchID {
+				cur.BatchID = batchID
+				changed = true
+			}
 			if len(cur.FromNameservers) == 0 && len(fromNS) > 0 {
 				cur.FromNameservers = fromNS
 				changed = true
@@ -2258,11 +2309,16 @@ func (p *Publisher) upsertMoveStart(ctx context.Context, changeID string, rt rev
 				cur.ToZoneID = toZoneID
 				changed = true
 			}
-			if !changed {
-				return nil
+			if changed {
+				cur.UpdatedAt = now
+				if err := tx.PutDNSProviderMove(ctx, cur); err != nil {
+					return err
+				}
 			}
-			cur.UpdatedAt = now
-			return tx.PutDNSProviderMove(ctx, cur)
+			if cur.BatchID != "" {
+				return upsertBatchRow(ctx, tx, cur.BatchID, changeID, cmp.Or(cur.FromZone, cur.ToZone), cur.FromProvider, cur.FromProviderKind, cur.FromZoneID, cur.ToProvider, cur.ToProviderKind, cur.ToZoneID, cur.ToZone, now)
+			}
+			return nil
 		}
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
@@ -2279,7 +2335,7 @@ func (p *Publisher) upsertMoveStart(ctx context.Context, changeID string, rt rev
 				}
 			}
 		}
-		return tx.PutDNSProviderMove(ctx, store.DNSProviderMove{
+		if err := tx.PutDNSProviderMove(ctx, store.DNSProviderMove{
 			Domain:              domain,
 			RouteID:             rt.ID,
 			Phase:               store.DNSMovePlanned,
@@ -2300,7 +2356,14 @@ func (p *Publisher) upsertMoveStart(ctx context.Context, changeID string, rt rev
 			StartChangeID:       changeID,
 			StartedAt:           now,
 			UpdatedAt:           now,
-		})
+			BatchID:             batchID,
+		}); err != nil {
+			return err
+		}
+		if batchID != "" {
+			return upsertBatchRow(ctx, tx, batchID, changeID, cmp.Or(fromZone, toZone), pub.GetProvider(), fromKind, fromZoneID, mv.GetProvider(), toKind, toZoneID, toZone, now)
+		}
+		return nil
 	})
 }
 
@@ -2352,7 +2415,10 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 				cur.Detail = ""
 				cur.DetailCode = ""
 				cur.UpdatedAt = now
-				return tx.PutDNSProviderMove(ctx, cur)
+				if err := tx.PutDNSProviderMove(ctx, cur); err != nil {
+					return err
+				}
+				return reconcileBatchPhase(ctx, tx, cur.BatchID, changeID, terminalBatchPhase(cur.Phase), now)
 			})
 			p.moveFlightMu.Lock()
 			delete(p.moveForceAt, domain)
