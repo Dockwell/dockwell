@@ -1023,7 +1023,12 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
         {detailText ? <p className="traffic-meta">{detailText}</p> : null}
         {cancelReason ? <p className="traffic-meta">{cancelReason}</p> : null}
         {move.certificateRenewal ? (
-          <MoveCertificateRenewalLine renewal={move.certificateRenewal} toLabel={toLabel} sameKind={sameKind} />
+          <MoveCertificateRenewalLine
+            renewal={move.certificateRenewal}
+            toLabel={toLabel}
+            sameKind={sameKind}
+            admin={dnsMoveActions?.mayForceCheck === true}
+          />
         ) : null}
         <div className="traffic-actions">
           {(move.toUnreadable ||
@@ -1185,20 +1190,26 @@ function MoveCertificateRenewalLine({
   renewal,
   toLabel,
   sameKind,
+  admin,
 }: {
   renewal: TrafficDnsMoveRenewal;
   toLabel: string;
   sameKind: boolean;
+  admin: boolean;
 }) {
   const { t } = useLingui();
   const provider = dnsProviderLabel(renewal.providerKind, renewal.provider, sameKind);
   if (renewal.reason === TrafficDnsMoveRenewal_Reason.DESTINATION_UNAVAILABLE) {
     const detail = renewal.handedOff
-      ? t`Public DNS points at ${provider}, but Dockwell can't reach it, so renewal fails. Check DNS connections under Integrations.`
-      : t`Public DNS points at ${toLabel}, which can't prove this domain for its project, so renewal fails. Check DNS connections under Integrations.`;
+      ? admin
+        ? t`Public DNS points at ${toLabel}, but Dockwell can't reach it, so renewal can fail.`
+        : t`Public DNS points at ${toLabel}, but Dockwell can't reach it, so renewal can fail. An install admin can fix it under Integrations.`
+      : admin
+        ? t`Public DNS points at ${toLabel}, which can't prove this domain for its project, so renewal fails.`
+        : t`Public DNS points at ${toLabel}, which can't prove this domain for its project, so renewal fails. An install admin can fix it under Integrations.`;
     return (
       <div className="traffic-renewal">
-        <StatusBadge status="down" label={t`Renews through ${provider}`} />
+        <StatusBadge status="down" label={t`Can't renew through ${toLabel}`} />
         <p className="traffic-meta">{detail}</p>
       </div>
     );
@@ -1215,7 +1226,9 @@ function MoveCertificateRenewalLine({
       line = t`Renews through ${provider} · public DNS moved back to ${provider}`;
       break;
     case TrafficDnsMoveRenewal_Reason.DELEGATION_UNSETTLED:
-      line = t`Renews through ${provider} · public DNS doesn't agree on ${toLabel} yet`;
+      line = renewal.handedOff
+        ? t`Renews through ${provider} · public DNS doesn't agree yet`
+        : t`Renews through ${provider} · public DNS doesn't agree on ${toLabel} yet`;
       break;
     case TrafficDnsMoveRenewal_Reason.DELEGATION_UNAVAILABLE:
       line = t`Renews through ${provider} · can't read public DNS now`;

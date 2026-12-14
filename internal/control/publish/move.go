@@ -1758,11 +1758,23 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 
 // moveUsesDestinationRenewal reports whether row's last saved state points
 // single-domain DNS-01 renewals at the destination provider (ADR 0138, part d1).
+// Both directions follow one rule (D3, D4): switch only when parent and
+// resolvers agree on a side, and keep ConfirmedState while unsettled or unreadable.
 func moveUsesDestinationRenewal(row store.DNSProviderMove) bool {
-	return store.IsActiveDNSMovePhase(row.Phase) &&
-		row.Phase != store.DNSMoveCancelling &&
-		row.Phase != store.DNSMoveReleasing &&
-		(row.Phase == store.DNSMoveFinishing || row.DelegationState == delegationStateDestination)
+	if !store.IsActiveDNSMovePhase(row.Phase) || row.Phase == store.DNSMoveCancelling || row.Phase == store.DNSMoveReleasing {
+		return false
+	}
+	if row.Phase == store.DNSMoveFinishing {
+		return true
+	}
+	switch row.DelegationState {
+	case delegationStateDestination:
+		return true
+	case delegationStateSource:
+		return false
+	default:
+		return row.ConfirmedState == delegationStateDestination
+	}
 }
 
 func sameMoveTime(a, b *time.Time) bool {
@@ -2323,7 +2335,6 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 				terminal = store.DNSMoveFinished
 			}
 			now := p.now()
-			var prevHandedOff bool
 			_ = p.DB.Update(ctx, func(tx *store.Tx) error {
 				cur, err := tx.DNSProviderMoveOf(ctx, domain)
 				if errors.Is(err, store.ErrNotFound) {
@@ -2332,7 +2343,6 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 				if err != nil {
 					return err
 				}
-				prevHandedOff = moveUsesDestinationRenewal(cur)
 				cur.Phase = terminal
 				if r.After.GetPublish() != nil {
 					cur.Phase, err = p.reconcileMoveCleanup(ctx, tx, cur, terminal)
@@ -2352,7 +2362,7 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 			p.moveFlightMu.Lock()
 			delete(p.moveForceAt, domain)
 			p.moveFlightMu.Unlock()
-			if p.OnRenewalChange != nil && ((terminal == store.DNSMoveCancelled && prevHandedOff) || (terminal == store.DNSMoveFinished && !prevHandedOff)) {
+			if p.OnRenewalChange != nil && (terminal == store.DNSMoveCancelled || terminal == store.DNSMoveFinished) {
 				p.OnRenewalChange(domain)
 			}
 			p.wakeMoves(false)

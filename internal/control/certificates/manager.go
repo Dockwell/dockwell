@@ -78,8 +78,11 @@ type Manager struct {
 
 	// retryDomains are domains whose active DNS move changed its renewal side,
 	// so any holder backing off from an in-flight failure retries right away.
+	// renewHolders queues explicit RenewDomainNow requests so a concurrent tick
+	// writing stateSetting cannot overwrite a renewal requested while it ran.
 	retryMu      sync.Mutex
 	retryDomains map[string]bool
+	renewHolders map[Holder]bool
 
 	once sync.Once
 	// working holds a place while a tick runs, so ticks never overlap.
@@ -124,6 +127,31 @@ func (m *Manager) takeRetryDomains() map[string]bool {
 	}
 	out := m.retryDomains
 	m.retryDomains = nil
+	return out
+}
+
+func (m *Manager) queueRenewHolders(holders []Holder) {
+	if len(holders) == 0 {
+		return
+	}
+	m.retryMu.Lock()
+	if m.renewHolders == nil {
+		m.renewHolders = map[Holder]bool{}
+	}
+	for _, h := range holders {
+		m.renewHolders[h] = true
+	}
+	m.retryMu.Unlock()
+}
+
+func (m *Manager) takeRenewHolders() map[Holder]bool {
+	m.retryMu.Lock()
+	defer m.retryMu.Unlock()
+	if len(m.renewHolders) == 0 {
+		return nil
+	}
+	out := m.renewHolders
+	m.renewHolders = nil
 	return out
 }
 
@@ -182,11 +210,14 @@ type Holder = string
 type want struct {
 	Holder Holder
 	Name   string
-	// Names, the provider that proves each, and any pinned zone ID from a
-	// committed publishing receipt (C12).
-	Names    []string
-	Provider map[string]string
-	ZoneID   map[string]string
+	// Names, the provider that proves each, any pinned zone ID from a committed
+	// publishing receipt (C12), and WaitAtZone for names handed to an active
+	// move's destination whose propagation wait queries the destination zone's
+	// assigned nameservers directly (ADR 0138, part d1, D2).
+	Names      []string
+	Provider   map[string]string
+	ZoneID     map[string]string
+	WaitAtZone map[string]bool
 	// Servers are where its key goes, and Projects whose routes it serves.
 	Servers  []string
 	Projects map[string]bool
@@ -406,8 +437,9 @@ func followHolder(out map[Holder]*want, h Holder, domain string, f follow) {
 	}
 }
 
-// followDelegation has a released fleet route's renewal go through the provider
-// public DNS points at now, when it is one the route may renew through.
+// followDelegation has a moving or released single-domain route's renewal go
+// through the provider public DNS points at now, when it is one the route may
+// renew through.
 func (m *Manager) followDelegation(ctx context.Context, w *want) {
 	if m.FollowProof == nil {
 		return
@@ -419,6 +451,17 @@ func (m *Manager) followDelegation(ctx context.Context, w *want) {
 				w.ZoneID = map[string]string{}
 			}
 			w.ZoneID[name] = zoneID
+			// D2: only names handed to an active move's destination use WaitAt
+			// against the destination zone's assigned nameservers; every other
+			// DNS-01 order (including released routes) keeps Wait unchanged.
+			if !f.released {
+				if w.WaitAtZone == nil {
+					w.WaitAtZone = map[string]bool{}
+				}
+				w.WaitAtZone[name] = true
+			}
+		} else {
+			delete(w.WaitAtZone, name)
 		}
 	}
 }
@@ -547,6 +590,7 @@ func (m *Manager) tick(ctx context.Context, wanted map[Holder]*want, zones map[s
 	}
 	now := m.now()
 	retried := m.takeRetryDomains()
+	renewNow := m.takeRenewHolders()
 	m.markGone(gv, st, live, compromised)
 	holders := make([]Holder, 0, len(wanted))
 	for h := range wanted {
@@ -559,21 +603,43 @@ func (m *Manager) tick(ctx context.Context, wanted map[Holder]*want, zones map[s
 			s = &held{}
 			st[h] = s
 		}
+		if renewNow[h] {
+			s.Next = time.Time{}
+			s.RenewAt = time.Time{}
+			s.LastOrder = time.Time{}
+			s.Rekey = true
+		}
+		m.checkWindow(ctx, h, s, now)
+		followed := false
 		if len(retried) > 0 && slices.ContainsFunc(w.Names, func(n string) bool { return retried[strings.ToLower(n)] }) {
 			droppedRetry := slices.ContainsFunc(s.Dropped, func(n string) bool { return retried[strings.ToLower(n)] })
-			if s.Failures > 0 || droppedRetry {
-				s.Next = time.Time{}
-				s.Failures = 0
-				if droppedRetry {
-					s.LastOrder = time.Time{}
+			waiting := now.Before(s.Next) || (droppedRetry && now.Before(s.LastOrder.Add(orderEvery)))
+			if (s.Failures > 0 || droppedRetry) && waiting && (s.RetryClearedAt.IsZero() || !now.Before(s.RetryClearedAt.Add(retryClearCooldown))) {
+				m.followDelegation(ctx, w)
+				followed = true
+				switched := slices.ContainsFunc(w.Names, func(n string) bool {
+					if !retried[strings.ToLower(n)] {
+						return false
+					}
+					prev, cur := s.FailedProvider[n], w.Provider[n]
+					return prev != "" && cur != "" && cur != prev
+				})
+				if switched {
+					// D1: keep Failures intact so backoff keeps doubling if the
+					// new side fails too; clear only the current wait, at most
+					// once per retryClearCooldown per holder.
+					s.Next = time.Time{}
+					if droppedRetry {
+						s.LastOrder = time.Time{}
+					}
+					s.RetryClearedAt = now
 				}
 			}
 		}
-		m.checkWindow(ctx, h, s, now)
 		due := dueNow(s, w.Names, now)
 		// Each renewal asks public DNS again which provider proves a moving or
 		// released single-domain route (ADR 0138).
-		if due {
+		if due && !followed {
 			m.followDelegation(ctx, w)
 		}
 		if name := w.unproven(); name != "" {
@@ -762,10 +828,13 @@ func dueNow(s *held, names []string, now time.Time) bool {
 }
 
 // orderEvery is how often one holder's certificate is ordered again for names that
-// changed, at most, and droppedEvery how often for a name whose proof failed.
+// changed, at most, droppedEvery how often for a name whose proof failed, and
+// retryClearCooldown how often a DNS move side change may bypass a holder's wait
+// so flapping delegation still honors backoff's 5-tries-per-hour promise (D1).
 const (
-	orderEvery   = time.Hour
-	droppedEvery = 24 * time.Hour
+	orderEvery         = time.Hour
+	droppedEvery       = 24 * time.Hour
+	retryClearCooldown = time.Hour
 )
 
 // weeklyCap is how many certificates Dockwell orders for one registered domain in a
@@ -889,10 +958,12 @@ func (m *Manager) issue(ctx context.Context, w *want, s *held, zones map[string]
 			countOrder(ordered, names, now)
 		}
 	}
+	prevRetryClearedAt := s.RetryClearedAt
 	if err != nil {
 		s.Failures++
 		s.Message = sentence(err.Error())
 		s.Next = now.Add(backoff(s.Failures))
+		s.FailedProvider = failedProvidersOf(w, w.Names)
 		m.logger().Warn("can't get a certificate by DNS; it tries again", "holder", w.Holder, "names", strings.Join(w.Names, ","), "again_in", s.Next.Sub(now).String(), "error", err.Error())
 		return
 	}
@@ -920,6 +991,7 @@ func (m *Manager) issue(ctx context.Context, w *want, s *held, zones map[string]
 		s.Failures++
 		s.Message = sentence(err.Error())
 		s.Next = now.Add(backoff(s.Failures))
+		s.FailedProvider = failedProvidersOf(w, w.Names)
 		return
 	}
 	at := renewAt(got, start, end, hasWindow)
@@ -932,6 +1004,8 @@ func (m *Manager) issue(ctx context.Context, w *want, s *held, zones map[string]
 		s.Dropped = dropped
 		s.Message = fmt.Sprintf("Issued without %s: %s", strings.Join(dropped, ", "), sentence(failed.Err.Error()))
 		s.Next = now.Add(droppedEvery)
+		s.FailedProvider = failedProvidersOf(w, dropped)
+		s.RetryClearedAt = prevRetryClearedAt
 	}
 	m.logger().Info("got a certificate by DNS", "holder", w.Holder, "names", strings.Join(got.Names, ","), "until", got.NotAfter.Format(time.DateOnly))
 }
@@ -952,10 +1026,30 @@ func (m *Manager) apiOf(ctx context.Context, name string) (dnsproviders.API, err
 	return m.DNS.APIFor(p.Spec.GetProvider(), tok)
 }
 
+// failedProvidersOf snapshots which provider tried to prove each name in names.
+func failedProvidersOf(w *want, names []string) map[string]string {
+	out := make(map[string]string, len(names))
+	for _, n := range names {
+		if p := w.Provider[n]; p != "" {
+			out[n] = p
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // orderFor reaches each provider names need, in the zones it was saved with alone,
 // and orders.
 func (m *Manager) orderFor(ctx context.Context, w *want, names []string, saved map[string][]string) (*issued, error) {
-	s := &solver{m: m, providers: map[string]dnsproviders.API{}, zones: map[string][]dnsproviders.Zone{}, pinnedZones: w.ZoneID}
+	s := &solver{
+		m:           m,
+		providers:   map[string]dnsproviders.API{},
+		zones:       map[string][]dnsproviders.Zone{},
+		pinnedZones: w.ZoneID,
+		waitAtZone:  w.WaitAtZone,
+	}
 	for _, name := range names {
 		p := w.Provider[name]
 		if s.providers[p] != nil {

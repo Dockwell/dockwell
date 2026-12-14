@@ -159,6 +159,7 @@ type solver struct {
 	providers   map[string]dnsproviders.API // by provider name
 	zones       map[string][]dnsproviders.Zone
 	pinnedZones map[string]string // by domain -> pinned zone ID from committed receipt (C12)
+	waitAtZone  map[string]bool   // names handed to a move destination: wait at zone NS (D2)
 	// written are the records written, to delete whatever happens.
 	written []noted
 }
@@ -282,7 +283,7 @@ func (m *Manager) order(ctx context.Context, c *acme.Client, names []string, pro
 		nameOf[u] = name
 		if m.Propagation != nil {
 			var werr error
-			if nw, ok := m.Propagation.(nameserverWaiter); ok && len(ns) > 0 {
+			if nw, ok := m.Propagation.(nameserverWaiter); ok && s.waitAtZone[name] && len(ns) > 0 {
 				werr = nw.WaitAt(ctx, ns, "_acme-challenge."+host, value)
 			} else {
 				werr = m.Propagation.Wait(ctx, "_acme-challenge."+host, value)

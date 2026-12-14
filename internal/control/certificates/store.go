@@ -84,6 +84,14 @@ type held struct {
 	Message  string    `json:"message,omitempty"`
 	Failures int       `json:"failures,omitempty"`
 	Next     time.Time `json:"next,omitzero"`
+	// FailedProvider records, by name, which DNS provider failed in the last
+	// failed order or dropped authorization, so RetryDomain only clears a wait
+	// when delegation actually switched to a different side (ADR 0138, part d1).
+	FailedProvider map[string]string `json:"failed_provider,omitempty"`
+	// RetryClearedAt is when RetryDomain last bypassed a wait for this holder,
+	// bounding side-change retries so flapping delegation cannot break backoff's
+	// 5-tries-per-hour promise or use up the registered domain's weekly cap.
+	RetryClearedAt time.Time `json:"retry_cleared_at,omitzero"`
 }
 
 // given is a key servers were given, kept until its certificate ends (ADR 0088).

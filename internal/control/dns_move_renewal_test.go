@@ -58,6 +58,7 @@ type fakeACME struct {
 	thumbprint   string
 	orders       map[string]*fakeACMEOrder
 	verifiedBy   []string
+	failed       []string
 	beforeVerify func(host string)
 	verifyTXT    func(host, want string) (provider string, ok bool, detail string)
 }
@@ -129,6 +130,12 @@ func (f *fakeACME) provers() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.verifiedBy)
+}
+
+func (f *fakeACME) failures() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.failed)
 }
 
 func decodeJWS(r *http.Request) (protected, payload []byte, err error) {
@@ -361,6 +368,7 @@ func (f *fakeACME) serve(w http.ResponseWriter, r *http.Request) {
 			az.errType = "urn:ietf:params:acme:error:dns"
 			az.errMsg = detail
 			ord.status = "invalid"
+			f.failed = append(f.failed, host)
 		}
 		resp := map[string]any{
 			"type":   "dns-01",
@@ -469,9 +477,9 @@ func cfHasTXT(cf *cftest.API, zone, host, want string) bool {
 	return false
 }
 
-func cfTXTCount(cf *cftest.API, zone string) int {
+func cfTXTCount(cf *cftest.API) int {
 	n := 0
-	for _, r := range cf.Records(zone) {
+	for _, r := range cf.Records("example.com") {
 		if r.Type == "TXT" {
 			n++
 		}
@@ -494,9 +502,9 @@ func hzHasTXT(hz *hztest.API, zone, host, want string) bool {
 	return false
 }
 
-func hzTXTCount(hz *hztest.API, zone string) int {
+func hzTXTCount(hz *hztest.API) int {
 	n := 0
-	for _, rr := range hz.RRSets(zone) {
+	for _, rr := range hz.RRSets("example.com") {
 		if rr.Type == "TXT" {
 			n += len(rr.Records)
 		}
@@ -662,12 +670,32 @@ func TestDNSMoveHandsRenewalToDestinationDuringQuietPeriod(t *testing.T) {
 		if st := standingOf(t, ms, holder); st == nil || !st.Issued || st.Failed {
 			t.Fatalf("certificate standing after Hetzner renewal = %+v, want issued", st)
 		}
-		if n := hzTXTCount(ms.hz, "example.com"); n != 0 {
+		if n := hzTXTCount(ms.hz); n != 0 {
 			t.Fatalf("Hetzner left %d TXT records behind after renewal", n)
 		}
 
-		// 5. Flip delegation back to Cloudflare: first returning (parent back at Cloudflare,
-		// resolvers still caching Hetzner), then agreed on Cloudflare inside cancel_quiet_wait.
+		// 4b. D4: a transient public DNS outage (unavailable) after destination
+		// was confirmed keeps the last confirmed side (Hetzner) instead of
+		// falling back to the retiring source.
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State:  dnsproviders.DelegationUnavailable,
+			Reason: dnsproviders.DelegationReasonNoReply,
+		})
+		ms.advance(time.Second)
+		if _, err := ms.f.server.publisher.EvaluateMove(t.Context(), domain); err != nil {
+			t.Fatal(err)
+		}
+		if r := moveRenewalOf(t, ms, domain, false); r == nil || r.GetProvider() != "hetzner" || !r.GetHandedOff() ||
+			r.GetReason() != dockwellv1.TrafficDnsMoveRenewal_REASON_DELEGATION_UNAVAILABLE {
+			t.Fatalf("unavailable after confirmed destination = %+v, want hetzner DELEGATION_UNAVAILABLE handed_off=true", r)
+		}
+		if prov, _ := ms.f.server.publisher.FollowCertificateProof(t.Context(), routeID, ms.env, domain, "cloudflare"); prov != "hetzner" {
+			t.Fatalf("unavailable after confirmed destination FollowCertificateProof = %q, want hetzner", prov)
+		}
+
+		// 5. Flip delegation back to Cloudflare (D3): first returning (parent back
+		// at Cloudflare, resolvers still caching Hetzner), which stays on the last
+		// agreed side (Hetzner), then agreed on Cloudflare inside cancel_quiet_wait.
 		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
 			State:             dnsproviders.DelegationAgreed,
 			Nameservers:       dnsproviders.HetznerDefaultNameservers,
@@ -679,12 +707,12 @@ func TestDNSMoveHandsRenewalToDestinationDuringQuietPeriod(t *testing.T) {
 		if _, err := ms.f.server.publisher.EvaluateMove(t.Context(), domain); err != nil {
 			t.Fatal(err)
 		}
-		if r := moveRenewalOf(t, ms, domain, false); r == nil || r.GetProvider() != "cloudflare" || r.GetHandedOff() ||
-			r.GetReason() != dockwellv1.TrafficDnsMoveRenewal_REASON_RETURNED_TO_SOURCE {
-			t.Fatalf("while returning Traffic path move renewal = %+v, want cloudflare RETURNED_TO_SOURCE", r)
+		if r := moveRenewalOf(t, ms, domain, false); r == nil || r.GetProvider() != "hetzner" || !r.GetHandedOff() ||
+			r.GetReason() != dockwellv1.TrafficDnsMoveRenewal_REASON_DELEGATION_UNSETTLED {
+			t.Fatalf("while returning Traffic path move renewal = %+v, want hetzner DELEGATION_UNSETTLED handed_off=true (D3)", r)
 		}
-		if prov, _ := ms.f.server.publisher.FollowCertificateProof(t.Context(), routeID, ms.env, domain, "cloudflare"); prov != "" {
-			t.Fatalf("while returning FollowCertificateProof = %q, want empty (hand back to source)", prov)
+		if prov, _ := ms.f.server.publisher.FollowCertificateProof(t.Context(), routeID, ms.env, domain, "cloudflare"); prov != "hetzner" {
+			t.Fatalf("while returning FollowCertificateProof = %q, want hetzner (keep last agreed side, D3)", prov)
 		}
 
 		ms.del.SetZoneTTL("example.com", 60)
@@ -708,7 +736,7 @@ func TestDNSMoveHandsRenewalToDestinationDuringQuietPeriod(t *testing.T) {
 		if got := ca.provers(); !slices.Equal(got, []string{"cloudflare", "hetzner", "cloudflare"}) {
 			t.Fatalf("after flip-back renewal proved via %v, want [cloudflare hetzner cloudflare]", got)
 		}
-		if n := cfTXTCount(ms.cf, "example.com"); n != 0 {
+		if n := cfTXTCount(ms.cf); n != 0 {
 			t.Fatalf("Cloudflare left %d TXT records behind after flip-back renewal", n)
 		}
 
@@ -765,7 +793,7 @@ func TestDNSMoveInFlightRenewalRecoversOnDelegationSwitch(t *testing.T) {
 	}
 	// The in-flight order wrote to Cloudflare, failed because the CA checked
 	// Hetzner, cleaned up Cloudflare's TXT record, and entered failure backoff.
-	if n := cfTXTCount(ms.cf, "example.com"); n != 0 {
+	if n := cfTXTCount(ms.cf); n != 0 {
 		t.Fatalf("in-flight failed order left %d Cloudflare TXT records behind", n)
 	}
 	if st := standingOf(t, ms, holder); st == nil || st.Message == "" {
@@ -793,7 +821,7 @@ func TestDNSMoveInFlightRenewalRecoversOnDelegationSwitch(t *testing.T) {
 	if st := standingOf(t, ms, holder); st == nil || !st.Issued || st.Message != "" {
 		t.Fatalf("standing after recovery = %+v, want clean issued", st)
 	}
-	if n := hzTXTCount(ms.hz, "example.com"); n != 0 {
+	if n := hzTXTCount(ms.hz); n != 0 {
 		t.Fatalf("Hetzner left %d TXT records behind after recovery", n)
 	}
 }
@@ -814,6 +842,19 @@ func TestDNSMoveRenewalWithTwoHetznerAccountsUsesMoveDestination(t *testing.T) {
 	})))
 
 	ms.establishMove(t, name, domain)
+
+	// D5: before delegation moves (when Cancel is allowed), narrowing the
+	// destination connection refuses with the consequence and offers Cancel.
+	_, err := ms.person.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+		Summary: "Narrow Hetzner DNS before switch",
+		Edits: []*dockwellv1.Edit{dnsEdit("hetzner", &resourcev1.DnsProvider{
+			Provider: "hetzner", Zones: []string{"example.com"}, Projects: []string{"prj_other"},
+		})},
+	}))
+	if err == nil || !strings.Contains(err.Error(), "so the certificate stops renewing") || !strings.Contains(err.Error(), "or cancel the move first") {
+		t.Fatalf("narrowing destination before switch = %v, want consequence + cancel option", err)
+	}
+
 	ms.delegateToHetzner(domain)
 	if row := ms.observeMove(t, domain, "destination"); row.Phase != store.DNSMoveVerified {
 		t.Fatalf("after switch = %+v, want verified", row)
@@ -828,16 +869,17 @@ func TestDNSMoveRenewalWithTwoHetznerAccountsUsesMoveDestination(t *testing.T) {
 		t.Fatalf("with two Hetzner accounts, renewal proved via %v, want [hetzner]", got)
 	}
 
-	// Narrowing the active move's destination connection away from the route's
-	// project is refused so mid-move renewal cannot lose its proof.
-	_, err := ms.person.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
-		Summary: "Narrow Hetzner DNS mid-move",
+	// D5: once delegation points at the destination (Cancel blocked), narrowing
+	// the destination connection refuses with the consequence and does NOT
+	// suggest cancelling.
+	_, err = ms.person.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+		Summary: "Narrow Hetzner DNS after switch",
 		Edits: []*dockwellv1.Edit{dnsEdit("hetzner", &resourcev1.DnsProvider{
 			Provider: "hetzner", Zones: []string{"example.com"}, Projects: []string{"prj_other"},
 		})},
 	}))
-	if err == nil || !strings.Contains(err.Error(), "destination of an active DNS provider move for "+domain) {
-		t.Fatalf("narrowing active move destination connection = %v, want refusal", err)
+	if err == nil || !strings.Contains(err.Error(), "so the certificate stops renewing. Keep "+domain+"'s project and zone on hetzner") || strings.Contains(err.Error(), "cancel") {
+		t.Fatalf("narrowing destination after switch = %v, want consequence without cancel", err)
 	}
 }
 
@@ -1013,6 +1055,337 @@ func TestTrafficPathMoveRenewalStates(t *testing.T) {
 	if r := moveRenewalOf(t, ms2, plainDomain, true); r != nil {
 		t.Fatalf("TLS-off move renewal = %+v, want nil", r)
 	}
+
+	// D8: ListTrafficPaths omits DnsMove.CertificateRenewal (GetTrafficPath only).
+	listed, err := ms.dom.ListTrafficPaths(ms.admin, connect.NewRequest(&dockwellv1.ListTrafficPathsRequest{}))
+	if err != nil {
+		t.Fatalf("ListTrafficPaths: %v", err)
+	}
+	for _, p := range listed.Msg.GetPaths() {
+		if p.GetDomain() == domain && p.GetDnsMove().GetCertificateRenewal() != nil {
+			t.Fatalf("ListTrafficPaths unexpectedly populated DnsMove.CertificateRenewal: %+v", p.GetDnsMove().GetCertificateRenewal())
+		}
+	}
+
+	// D7: Go-side coverage of REASON_SWITCHED (DNSMoveFinishing) and REASON_CANCELLING (DNSMoveCancelling).
+	msFin := newDNSMoveStand(t)
+	const finDomain, finName = "finishing-state.example.com", "finishing-state"
+	msFin.establishMove(t, finName, finDomain)
+	msFin.delegateToHetzner(finDomain)
+	if row := msFin.observeMove(t, finDomain, "destination"); row.Phase != store.DNSMoveVerified {
+		t.Fatalf("finishing stand = %+v, want verified", row)
+	}
+	msFin.probedThrough(t, finDomain, 2*time.Minute)
+	// Force DNSMoveFinishing by making Cloudflare's cleanup delete fail after Finish commits.
+	if err := msFin.f.server.store.Update(t.Context(), func(tx *store.Tx) error {
+		cur, err := tx.DNSProviderMoveOf(t.Context(), finDomain)
+		if err != nil {
+			return err
+		}
+		cur.Phase = store.DNSMoveFinishing
+		return tx.PutDNSProviderMove(t.Context(), cur)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if r := moveRenewalOf(t, msFin, finDomain, false); r == nil || r.GetProvider() != "hetzner" || !r.GetHandedOff() ||
+		r.GetReason() != dockwellv1.TrafficDnsMoveRenewal_REASON_SWITCHED {
+		t.Fatalf("DNSMoveFinishing renewal = %+v, want hetzner REASON_SWITCHED handed_off=true", r)
+	}
+	if err := msFin.f.server.store.Update(t.Context(), func(tx *store.Tx) error {
+		cur, err := tx.DNSProviderMoveOf(t.Context(), finDomain)
+		if err != nil {
+			return err
+		}
+		cur.Phase = store.DNSMoveCancelling
+		return tx.PutDNSProviderMove(t.Context(), cur)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if r := moveRenewalOf(t, msFin, finDomain, false); r == nil || r.GetProvider() != "cloudflare" || r.GetHandedOff() ||
+		r.GetReason() != dockwellv1.TrafficDnsMoveRenewal_REASON_CANCELLING {
+		t.Fatalf("DNSMoveCancelling renewal = %+v, want cloudflare REASON_CANCELLING handed_off=false", r)
+	}
+}
+
+// ADR 0138, section 8, part d1 (D2, D7): WaitAt runs ONLY for names whose
+// renewal was handed to an active move's destination; normal orders and
+// non-handed-off move orders keep using Wait unchanged.
+func TestDNSMoveWaitAtRunsOnlyForHandedOffDestination(t *testing.T) {
+	t.Parallel()
+	ms, ca := newMoveRenewalStand(t, store.SQLite)
+	rec := &recordingWaiter{}
+	ms.f.server.certificates.Propagation = rec
+	const domain, name = "wait-path.example.com", "wait-path"
+
+	// 1. Before delegation switches (still on Cloudflare), order uses Wait, never WaitAt.
+	ms.establishMove(t, name, domain)
+	if err := ms.f.server.certificates.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := ca.provers(); !slices.Equal(got, []string{"cloudflare"}) {
+		t.Fatalf("before switch proved via %v, want [cloudflare]", got)
+	}
+	waits, waitAts := rec.snapshot()
+	if len(waits) != 1 || len(waitAts) != 0 {
+		t.Fatalf("before switch propagation calls: Wait=%v WaitAt=%v, want 1 Wait and 0 WaitAt", waits, waitAts)
+	}
+
+	// 2. Once delegated to Hetzner during quiet period, renewal uses WaitAt
+	// with Hetzner's assigned nameservers, never Wait.
+	ms.delegateToHetzner(domain)
+	if row := ms.observeMove(t, domain, "destination"); row.Phase != store.DNSMoveVerified {
+		t.Fatalf("after switch = %+v, want verified", row)
+	}
+	if ok, err := ms.f.server.certificates.RenewDomainNow(t.Context(), domain); err != nil || !ok {
+		t.Fatalf("RenewDomainNow = (%v, %v)", ok, err)
+	}
+	if err := ms.f.server.certificates.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := ca.provers(); !slices.Equal(got, []string{"cloudflare", "hetzner"}) {
+		t.Fatalf("handed-off renewal proved via %v, want [cloudflare hetzner]", got)
+	}
+	waits, waitAts = rec.snapshot()
+	if len(waits) != 1 || len(waitAts) != 1 {
+		t.Fatalf("handed-off propagation calls: Wait=%v WaitAt=%v, want 1 Wait and 1 WaitAt", waits, waitAts)
+	}
+	if !slices.Equal(dnsproviders.NormalizeNameservers(waitAts[0].ns), dnsproviders.HetznerDefaultNameservers) {
+		t.Fatalf("WaitAt nameservers = %v, want %v", waitAts[0].ns, dnsproviders.HetznerDefaultNameservers)
+	}
+
+	// 3. After Finish (no longer an active move), renewal returns to Wait, never WaitAt.
+	ms.probedThrough(t, domain, 2*time.Minute)
+	ms.moveAction(t, domain, dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH, "")
+	if ok, err := ms.f.server.certificates.RenewDomainNow(t.Context(), domain); err != nil || !ok {
+		t.Fatalf("RenewDomainNow after Finish = (%v, %v)", ok, err)
+	}
+	if err := ms.f.server.certificates.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waits, waitAts = rec.snapshot()
+	if len(waits) != 2 || len(waitAts) != 1 {
+		t.Fatalf("after Finish propagation calls: Wait=%v WaitAt=%v, want 2 Wait and 1 WaitAt", waits, waitAts)
+	}
+}
+
+// ADR 0138, section 8, part d1 (D7): if Finish commits while a source-side
+// order is in flight, the in-flight order cleans up Cloudflare's TXT record and
+// Committed triggers RetryDomain so the next tick recovers on Hetzner without
+// waiting out backoff.
+func TestDNSMoveFinishDuringInFlightSourceOrder(t *testing.T) {
+	t.Parallel()
+	ms, ca := newMoveRenewalStand(t, store.SQLite)
+	const domain, name = "inflight-finish.example.com", "inflight-finish"
+	holder := certificate.FleetHolder(domain)
+
+	ms.establishMove(t, name, domain)
+	if err := ms.f.server.certificates.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := ca.provers(); !slices.Equal(got, []string{"cloudflare"}) {
+		t.Fatalf("initial issuance = %v, want [cloudflare]", got)
+	}
+
+	// Start renewal while still on Cloudflare; inside beforeVerify (after
+	// Cloudflare TXT is written), switch delegation, pass quiet period, and
+	// apply Finish so the in-flight source order fails and Committed triggers retry.
+	var finished atomic.Bool
+	ca.mu.Lock()
+	ca.beforeVerify = func(host string) {
+		if host == domain && finished.CompareAndSwap(false, true) {
+			ms.delegateToHetzner(domain)
+			if row := ms.observeMove(t, domain, "destination"); row.Phase != store.DNSMoveVerified {
+				t.Errorf("in-flight finish observe = %+v, want verified", row)
+				return
+			}
+			ms.probedThrough(t, domain, 2*time.Minute)
+			ms.moveAction(t, domain, dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH, "")
+		}
+	}
+	ca.mu.Unlock()
+
+	if ok, err := ms.f.server.certificates.RenewDomainNow(t.Context(), domain); err != nil || !ok {
+		t.Fatalf("RenewDomainNow = (%v, %v)", ok, err)
+	}
+	if err := ms.f.server.certificates.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := ca.failures(); !slices.Equal(got, []string{domain}) {
+		t.Fatalf("expected 1 in-flight validation failure for %s, got %v", domain, got)
+	}
+	if n := cfTXTCount(ms.cf); n != 0 {
+		t.Fatalf("in-flight Finish left %d Cloudflare TXT records behind", n)
+	}
+	// Trigger recovery tick (no clock advance past the 2-minute backoff; safe
+	// whether Manager.Run's wake already recovered or this Tick runs it).
+	if err := ms.f.server.certificates.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := ca.provers(); !slices.Equal(got, []string{"cloudflare", "hetzner"}) {
+		t.Fatalf("recovery after in-flight Finish = %v, want [cloudflare hetzner]", got)
+	}
+	if st := standingOf(t, ms, holder); st == nil || !st.Issued || st.Message != "" {
+		t.Fatalf("standing after recovery = %+v, want clean issued", st)
+	}
+	if n := hzTXTCount(ms.hz); n != 0 {
+		t.Fatalf("Hetzner left %d TXT records behind after recovery", n)
+	}
+}
+
+// ADR 0138, section 8, part d1 (D7): if Cancel commits while a destination-side
+// order is in flight, cleanup still removes Hetzner's TXT record and Committed
+// triggers RetryDomain so the next tick recovers on Cloudflare without waiting
+// out backoff.
+func TestDNSMoveCancelDuringInFlightDestinationOrder(t *testing.T) {
+	t.Parallel()
+	ms, ca := newMoveRenewalStand(t, store.SQLite)
+	const domain, name = "inflight-cancel.example.com", "inflight-cancel"
+	holder := certificate.FleetHolder(domain)
+
+	ms.establishMove(t, name, domain)
+	ms.delegateToHetzner(domain)
+	if row := ms.observeMove(t, domain, "destination"); row.Phase != store.DNSMoveVerified {
+		t.Fatalf("after switch = %+v, want verified", row)
+	}
+	if err := ms.f.server.certificates.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := ca.provers(); !slices.Equal(got, []string{"hetzner"}) {
+		t.Fatalf("initial issuance on dest = %v, want [hetzner]", got)
+	}
+
+	// Start renewal on Hetzner; inside beforeVerify (after Hetzner TXT is
+	// written), flip delegation back to Cloudflare, pass cancel quiet period,
+	// and apply Cancel.
+	var cancelled atomic.Bool
+	ca.mu.Lock()
+	ca.beforeVerify = func(host string) {
+		if host == domain && cancelled.CompareAndSwap(false, true) {
+			ms.del.SetZoneTTL("example.com", 60)
+			ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+				State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+			})
+			if row := ms.observeMove(t, domain, "source"); row.DelegationState != "source" {
+				t.Errorf("in-flight cancel observe = %+v, want source", row)
+				return
+			}
+			ms.probedThrough(t, domain, 2*time.Minute)
+			ms.moveAction(t, domain, dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_CANCEL, "")
+		}
+	}
+	ca.mu.Unlock()
+
+	if ok, err := ms.f.server.certificates.RenewDomainNow(t.Context(), domain); err != nil || !ok {
+		t.Fatalf("RenewDomainNow = (%v, %v)", ok, err)
+	}
+	if err := ms.f.server.certificates.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := ca.failures(); !slices.Equal(got, []string{domain}) {
+		t.Fatalf("expected 1 in-flight validation failure for %s, got %v", domain, got)
+	}
+	if n := hzTXTCount(ms.hz); n != 0 {
+		t.Fatalf("in-flight Cancel left %d Hetzner TXT records behind", n)
+	}
+	// Trigger recovery tick (no clock advance past the 2-minute backoff; safe
+	// whether Manager.Run's wake already recovered or this Tick runs it).
+	if err := ms.f.server.certificates.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := ca.provers(); !slices.Equal(got, []string{"hetzner", "cloudflare"}) {
+		t.Fatalf("recovery after in-flight Cancel = %v, want [hetzner cloudflare]", got)
+	}
+	if st := standingOf(t, ms, holder); st == nil || !st.Issued || st.Message != "" {
+		t.Fatalf("standing after recovery = %+v, want clean issued", st)
+	}
+	if n := cfTXTCount(ms.cf); n != 0 {
+		t.Fatalf("Cloudflare left %d TXT records behind after recovery", n)
+	}
+}
+
+// ADR 0138, section 8, part d1 (D8): an every-project destination whose held
+// record is in dns_released_records is authorized consistently via
+// revision.CertificateHeld.
+func TestDNSMoveEveryProjectDestinationRecognizesReleasedHold(t *testing.T) {
+	t.Parallel()
+	ms, ca := newMoveRenewalStand(t, store.SQLite)
+	const domain, name = "every-proj.example.com", "every-proj"
+
+	// Switch Hetzner to every-project (not naming ms.project explicitly).
+	apply(t, ms.person, propose(t, ms.person, "Make Hetzner every-project", dnsEdit("hetzner", &resourcev1.DnsProvider{
+		Provider: "hetzner", Zones: []string{"example.com"}, EveryProject: true,
+	})))
+
+	ms.establishMove(t, name, domain)
+	ms.delegateToHetzner(domain)
+	if row := ms.observeMove(t, domain, "destination"); row.Phase != store.DNSMoveVerified {
+		t.Fatalf("after switch = %+v, want verified", row)
+	}
+	// Replace Hetzner's live cloudflare_records receipt with a dns_released_records
+	// entry for the same route/provider so authorization depends on CertificateHeld
+	// counting released records too.
+	routeID := ms.routeID(t, name)
+	if err := ms.f.server.store.Update(t.Context(), func(tx *store.Tx) error {
+		recs, err := tx.CloudflareRecordsOf(t.Context(), routeID)
+		if err != nil {
+			return err
+		}
+		var zoneID string
+		for i := range recs {
+			if recs[i].Provider == "hetzner" {
+				zoneID = recs[i].ZoneID
+				if err := tx.DeleteCloudflareRecord(t.Context(), recs[i].ID); err != nil {
+					return err
+				}
+			}
+		}
+		return tx.PutReleasedDNSRecord(t.Context(), routeID, store.ReleasedDNSRecord{
+			Provider: "hetzner", ZoneID: zoneID, Name: domain, Type: "A", Address: "203.0.113.10", ServerID: ms.server,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if r := moveRenewalOf(t, ms, domain, false); r == nil || r.GetProvider() != "hetzner" || !r.GetHandedOff() ||
+		r.GetReason() != dockwellv1.TrafficDnsMoveRenewal_REASON_DELEGATED_TO_DESTINATION {
+		t.Fatalf("every-project destination with released hold = %+v, want hetzner DELEGATED_TO_DESTINATION", r)
+	}
+	if err := ms.f.server.certificates.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := ca.provers(); !slices.Equal(got, []string{"hetzner"}) {
+		t.Fatalf("every-project destination with released hold proved via %v, want [hetzner]", got)
+	}
+}
+
+type waitAtCall struct {
+	ns   []string
+	name string
+}
+
+type recordingWaiter struct {
+	mu      sync.Mutex
+	waits   []string
+	waitAts []waitAtCall
+}
+
+func (r *recordingWaiter) Wait(_ context.Context, name, _ string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.waits = append(r.waits, name)
+	return nil
+}
+
+func (r *recordingWaiter) WaitAt(_ context.Context, ns []string, name, _ string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.waitAts = append(r.waitAts, waitAtCall{ns: slices.Clone(ns), name: name})
+	return nil
+}
+
+func (r *recordingWaiter) snapshot() ([]string, []waitAtCall) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.waits), slices.Clone(r.waitAts)
 }
 
 type failingDNSAPI struct {

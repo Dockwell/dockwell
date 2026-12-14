@@ -572,8 +572,10 @@ func TestActiveMoveFollowsDelegationAndSkipsWildcards(t *testing.T) {
 	}
 }
 
-// ADR 0138, section 8, part d1: RetryDomain clears failure backoff and dropped
-// waits for a domain whose move switched sides, without touching healthy holders.
+// ADR 0138, section 8, part d1 (D1): RetryDomain clears only the current wait
+// (keeping Failures intact so backoff keeps doubling), and only when the newly
+// resolved provider differs from the side that last failed. Healthy holders are
+// untouched.
 func TestRetryDomainClearsBackoffAndLeavesHealthyAlone(t *testing.T) {
 	t.Parallel()
 	m := newManager(t)
@@ -591,10 +593,11 @@ func TestRetryDomainClearsBackoffAndLeavesHealthyAlone(t *testing.T) {
 				Gen: 1, Names: []string{failingDomain}, Wanted: []string{failingDomain},
 				NotAfter: now.Add(20 * 24 * time.Hour), RenewAt: now.Add(-time.Hour),
 				Failures: 3, Next: now.Add(8 * time.Minute), Message: "DNS-01 failed",
+				FailedProvider: map[string]string{failingDomain: "cloudflare"},
 			},
 			okHolder: {
 				Gen: 1, Names: []string{healthyDomain}, Wanted: []string{healthyDomain},
-				NotAfter: now.Add(60 * 24 * time.Hour), RenewAt: now.Add(30 * 24 * time.Hour),
+				NotAfter: now.Add(60 * 24 * time.Hour), RenewAt: now.Add(30 * time.Hour * 24),
 			},
 		})
 	}); err != nil {
@@ -602,51 +605,291 @@ func TestRetryDomainClearsBackoffAndLeavesHealthyAlone(t *testing.T) {
 	}
 
 	var followed []string
+	var nextProvider string
 	m.FollowProof = func(_ context.Context, _, _, name, _ string) (string, string) {
 		followed = append(followed, name)
-		return "", ""
+		return nextProvider, ""
 	}
-	// Make the retry fail cleanly before ordering by returning an API error, so
-	// we can observe that FollowProof ran immediately for failHolder and NOT okHolder.
-	m.ProviderAPI = func(context.Context, string) (dnsproviders.API, error) {
+	var ordered []string
+	m.ProviderAPI = func(_ context.Context, provider string) (dnsproviders.API, error) {
+		ordered = append(ordered, provider)
 		return nil, errors.New("stop after follow")
 	}
 
-	wanted := map[Holder]*want{
-		failHolder: {
-			Holder: failHolder, Name: failingDomain, Names: []string{failingDomain},
-			Provider: map[string]string{failingDomain: "cloudflare"}, ZoneID: map[string]string{},
-			Follow: map[string]follow{failingDomain: {routeID: "rte_1", environment: "env_1", pinned: "cloudflare"}},
-		},
-		okHolder: {
-			Holder: okHolder, Name: healthyDomain, Names: []string{healthyDomain},
-			Provider: map[string]string{healthyDomain: "cloudflare"}, ZoneID: map[string]string{},
-			Follow: map[string]follow{healthyDomain: {routeID: "rte_2", environment: "env_1", pinned: "cloudflare"}},
-		},
+	makeWanted := func() map[Holder]*want {
+		return map[Holder]*want{
+			failHolder: {
+				Holder: failHolder, Name: failingDomain, Names: []string{failingDomain},
+				Provider: map[string]string{failingDomain: "cloudflare"}, ZoneID: map[string]string{},
+				Follow: map[string]follow{failingDomain: {routeID: "rte_1", environment: "env_1", pinned: "cloudflare"}},
+			},
+			okHolder: {
+				Holder: okHolder, Name: healthyDomain, Names: []string{healthyDomain},
+				Provider: map[string]string{healthyDomain: "cloudflare"}, ZoneID: map[string]string{},
+				Follow: map[string]follow{healthyDomain: {routeID: "rte_2", environment: "env_1", pinned: "cloudflare"}},
+			},
+		}
 	}
 
 	// Without RetryDomain, failHolder stays in backoff and FollowProof is not called.
-	if err := m.tick(t.Context(), wanted, nil); err != nil {
+	if err := m.tick(t.Context(), makeWanted(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if len(followed) != 0 {
-		t.Fatalf("without RetryDomain, backed-off holder ran FollowProof: %v", followed)
+	if len(followed) != 0 || len(ordered) != 0 {
+		t.Fatalf("without RetryDomain, backed-off holder ran FollowProof=%v ordered=%v", followed, ordered)
 	}
 
-	// RetryDomain wakes only failHolder (clearing backoff); okHolder stays untouched.
+	// With RetryDomain while FollowProof still points at the same failed side
+	// ("cloudflare"), the wait is NOT cleared and no order is attempted.
 	m.RetryDomain(failingDomain)
 	m.RetryDomain(healthyDomain)
-	if err := m.tick(t.Context(), wanted, nil); err != nil {
+	if err := m.tick(t.Context(), makeWanted(), nil); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(followed, []string{failingDomain}) {
-		t.Fatalf("with RetryDomain, FollowProof ran for %v, want [%s]", followed, failingDomain)
+	if !slices.Equal(followed, []string{failingDomain}) || len(ordered) != 0 {
+		t.Fatalf("same-side RetryDomain followed=%v ordered=%v, want [%s] and no order", followed, ordered, failingDomain)
+	}
+
+	// Once FollowProof switches to a different provider ("hetzner"), RetryDomain
+	// clears the wait and retries immediately while keeping Failures intact (3 -> 4).
+	nextProvider = "hetzner"
+	followed = nil
+	m.RetryDomain(failingDomain)
+	m.RetryDomain(healthyDomain)
+	if err := m.tick(t.Context(), makeWanted(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(followed, []string{failingDomain}) || !slices.Equal(ordered, []string{"hetzner"}) {
+		t.Fatalf("switched-side RetryDomain followed=%v ordered=%v, want [%s] and [hetzner]", followed, ordered, failingDomain)
+	}
+	var st map[string]*held
+	if err := m.DB.View(t.Context(), func(tx *store.Tx) error {
+		var err error
+		st, err = states(t.Context(), tx)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := st[failHolder].Failures; got != 4 {
+		t.Fatalf("Failures after switched-side failed retry = %d, want 4 (preserved, not reset)", got)
+	}
+	if got := st[failHolder].FailedProvider[failingDomain]; got != "hetzner" {
+		t.Fatalf("FailedProvider after hetzner failure = %q, want hetzner", got)
+	}
+}
+
+// ADR 0138, section 8, part d1 (D1): flapping delegation calling RetryDomain
+// every minute while orders fail must still honor backoff's 5-tries-per-hour
+// promise and never exhaust the registered domain's weekly cap for other names.
+func TestRetryDomainFlapDoesNotBypassBackoffOrWeeklyCap(t *testing.T) {
+	t.Parallel()
+	const moving, other = "moving.example.com", "other.example.com"
+	mh, oh := certificate.FleetHolder(moving), certificate.FleetHolder(other)
+
+	for _, tc := range []struct {
+		name      string
+		alternate bool
+		maxTotal  int
+	}{
+		// Exact repro from D1 review: RetryDomain every minute while FollowProof stays on source.
+		{name: "same_side_repro", alternate: false, maxTotal: 7},
+		// Alternating flap: FollowProof flips cloudflare <-> hetzner every minute while both fail.
+		{name: "alternating_sides_flap", alternate: true, maxTotal: 8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := newManager(t)
+			now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+			m.Now = func() time.Time { return now }
+			if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
+				return putJSON(t.Context(), tx, stateSetting, map[string]*held{
+					mh: {Gen: 1, Names: []string{moving}, Wanted: []string{moving}, NotAfter: now.Add(20 * 24 * time.Hour), RenewAt: now.Add(-time.Hour)},
+					oh: {Gen: 1, Names: []string{other}, Wanted: []string{other}, NotAfter: now.Add(25 * 24 * time.Hour), RenewAt: now.Add(2 * time.Hour)},
+				})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			var movingOrderTimes []time.Time
+			var tickIdx int
+			m.FollowProof = func(context.Context, string, string, string, string) (string, string) {
+				if tc.alternate && tickIdx%2 == 1 {
+					return "hetzner", ""
+				}
+				return "", ""
+			}
+			m.ProviderAPI = func(_ context.Context, _ string) (dnsproviders.API, error) {
+				return nil, errors.New("write fails")
+			}
+			for tickIdx = range 180 { // three hours, one tick a minute, RetryDomain every minute
+				wanted := map[Holder]*want{
+					mh: {
+						Holder: mh, Name: moving, Names: []string{moving},
+						Provider: map[string]string{moving: "cloudflare"}, ZoneID: map[string]string{},
+						Follow: map[string]follow{moving: {routeID: "rte_1", environment: "env_1", pinned: "cloudflare"}},
+					},
+					oh: {
+						Holder: oh, Name: other, Names: []string{other},
+						Provider: map[string]string{other: "cloudflare"}, ZoneID: map[string]string{},
+					},
+				}
+				var beforeCount int
+				_ = m.DB.View(t.Context(), func(tx *store.Tx) error {
+					st, _ := states(t.Context(), tx)
+					if st[mh] != nil {
+						beforeCount = st[mh].Failures
+					}
+					return nil
+				})
+				m.RetryDomain(moving)
+				if err := m.tick(t.Context(), wanted, nil); err != nil {
+					t.Fatal(err)
+				}
+				var afterCount int
+				_ = m.DB.View(t.Context(), func(tx *store.Tx) error {
+					st, _ := states(t.Context(), tx)
+					if st[mh] != nil {
+						afterCount = st[mh].Failures
+					}
+					return nil
+				})
+				if afterCount < beforeCount {
+					t.Fatalf("tick %d: Failures dropped from %d to %d", tickIdx, beforeCount, afterCount)
+				}
+				if afterCount > beforeCount {
+					movingOrderTimes = append(movingOrderTimes, now)
+				}
+				now = now.Add(time.Minute)
+			}
+			// Verify backoff's 5-tries-per-hour promise holds in every 60-minute sliding window.
+			for i, start := range movingOrderTimes {
+				inHour := 0
+				for _, ts := range movingOrderTimes[i:] {
+					if ts.Sub(start) < time.Hour {
+						inHour++
+					}
+				}
+				if inHour > 5 {
+					t.Fatalf("moving domain made %d orders within 1 hour starting at %s (times=%v), exceeds 5-per-hour promise", inHour, start.Format(time.TimeOnly), movingOrderTimes)
+				}
+			}
+			if len(movingOrderTimes) > tc.maxTotal {
+				t.Fatalf("moving domain made %d orders in 3 h, want <= %d", len(movingOrderTimes), tc.maxTotal)
+			}
+			var st map[string]*held
+			if err := m.DB.View(t.Context(), func(tx *store.Tx) error {
+				var err error
+				st, err = states(t.Context(), tx)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if strings.HasPrefix(st[oh].Message, "Waiting: Dockwell has ordered") {
+				t.Fatalf("unrelated holder %s was blocked by weekly cap: %q", other, st[oh].Message)
+			}
+		})
+	}
+}
+
+// ADR 0138, section 8, part d1 (D2): followDelegation marks WaitAtZone ONLY for
+// active move handoffs (!released), never for released manual-DNS routes or
+// non-handed-off orders.
+func TestFollowDelegationSetsWaitAtZoneOnlyForActiveMoveHandoff(t *testing.T) {
+	t.Parallel()
+	m := newManager(t)
+	m.FollowProof = func(_ context.Context, _, _, name, _ string) (string, string) {
+		switch name {
+		case "active-handed.example.com", "released-follow.example.com":
+			return "hetzner", "1001"
+		default:
+			return "", ""
+		}
+	}
+	w := &want{
+		Holder:   "srv_1",
+		Names:    []string{"active-handed.example.com", "active-source.example.com", "released-follow.example.com", "plain.example.com"},
+		Provider: map[string]string{"active-handed.example.com": "cloudflare", "active-source.example.com": "cloudflare", "released-follow.example.com": "cloudflare", "plain.example.com": "cloudflare"},
+		ZoneID:   map[string]string{},
+		Follow: map[string]follow{
+			"active-handed.example.com":   {routeID: "rte_1", environment: "env_1", pinned: "cloudflare", released: false},
+			"active-source.example.com":   {routeID: "rte_2", environment: "env_1", pinned: "cloudflare", released: false},
+			"released-follow.example.com": {routeID: "rte_3", environment: "env_1", pinned: "cloudflare", released: true},
+		},
+	}
+	m.followDelegation(t.Context(), w)
+	if !w.WaitAtZone["active-handed.example.com"] {
+		t.Fatal("active-handed.example.com should set WaitAtZone=true")
+	}
+	for _, name := range []string{"active-source.example.com", "released-follow.example.com", "plain.example.com"} {
+		if w.WaitAtZone[name] {
+			t.Fatalf("%s unexpectedly set WaitAtZone=true", name)
+		}
+	}
+}
+
+// ADR 0138, section 8, part d1 (D2, D7): runtime test of Nameservers.WaitAt,
+// Wait, and waitServers covering slow polling, missing nameserver timeout
+// diagnostics, and empty-list fallback to Wait.
+func TestNameserversWaitAtAndWaitRuntime(t *testing.T) {
+	t.Parallel()
+	// 1. Slow nameserver answers on 2nd poll -> WaitAt succeeds.
+	polls := map[string]int{}
+	w := Nameservers{
+		Within: 200 * time.Millisecond,
+		Every:  5 * time.Millisecond,
+		check: func(_ context.Context, ns, name, value string) bool {
+			if name != "_acme-challenge.app.example.com" || value != "tok-1" {
+				return false
+			}
+			polls[ns]++
+			return ns == "ns1.hetzner.com" || polls[ns] >= 2
+		},
+	}
+	if err := w.WaitAt(t.Context(), []string{"ns1.hetzner.com", "ns2.hetzner.com"}, "_acme-challenge.app.example.com", "tok-1"); err != nil {
+		t.Fatalf("WaitAt with slow secondary: %v", err)
+	}
+	if polls["ns1.hetzner.com"] != 1 || polls["ns2.hetzner.com"] != 2 {
+		t.Fatalf("poll counts = %v, want ns1=1 ns2=2", polls)
+	}
+
+	// 2. Missing nameserver never answers -> times out naming only the missing server.
+	wTimeout := Nameservers{
+		Within: 30 * time.Millisecond,
+		Every:  5 * time.Millisecond,
+		check: func(_ context.Context, ns, _, _ string) bool {
+			return ns == "ns1.hetzner.com"
+		},
+	}
+	err := wTimeout.WaitAt(t.Context(), []string{"ns1.hetzner.com", "ns2.hetzner.com"}, "_acme-challenge.app.example.com", "tok-2")
+	if err == nil || !strings.Contains(err.Error(), "the zone's nameservers ns2.hetzner.com didn't answer _acme-challenge.app.example.com's challenge record within") {
+		t.Fatalf("WaitAt timeout err = %v, want missing ns2 diagnostic", err)
+	}
+
+	// 3. Empty nameservers passed to WaitAt falls back to Wait (lookupNS).
+	var lookedUp []string
+	var asked []string
+	wFallback := Nameservers{
+		Within: 100 * time.Millisecond,
+		Every:  5 * time.Millisecond,
+		lookupNS: func(_ context.Context, name string) ([]string, error) {
+			lookedUp = append(lookedUp, name)
+			return []string{"ada.ns.cloudflare.com"}, nil
+		},
+		check: func(_ context.Context, ns, _, _ string) bool {
+			asked = append(asked, ns)
+			return true
+		},
+	}
+	if err := wFallback.WaitAt(t.Context(), nil, "_acme-challenge.app.example.com", "tok-3"); err != nil {
+		t.Fatalf("WaitAt empty fallback: %v", err)
+	}
+	if !slices.Equal(lookedUp, []string{"_acme-challenge.app.example.com"}) || !slices.Equal(asked, []string{"ada.ns.cloudflare.com"}) {
+		t.Fatalf("fallback lookupNS=%v asked=%v", lookedUp, asked)
 	}
 }
 
 // ADR 0138, section 8, part d1: solver.write returns the written zone's
-// assigned authoritative nameservers so propagation waits don't stall on a
-// host resolver caching the retiring provider's NS records during the quiet period.
+// assigned authoritative nameservers so handed-off move propagation waits don't
+// stall on a host resolver caching the retiring provider's NS records.
 func TestSolverWriteReturnsZoneNameservers(t *testing.T) {
 	t.Parallel()
 	const tok = "hz-waitat-token-0123456789abcdefghijklmnopqrstuvwxyz"

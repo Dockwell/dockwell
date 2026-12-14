@@ -132,7 +132,7 @@ type CloudflareChecker interface {
 	RenewalOf(ctx context.Context, routeID, environment, domain string, pub *resourcev1.RoutePublish, fresh bool) (*publish.CertificateRenewal, error)
 	// MoveRenewal says which DNS provider renews a moving domain's single-domain
 	// DNS-01 HTTPS certificate from the evaluated move view (ADR 0138, part d1).
-	MoveRenewal(ctx context.Context, view *publish.MoveView, routeID, project, domain string, rt *resourcev1.Route) *publish.MoveRenewal
+	MoveRenewal(ctx context.Context, view *publish.MoveView, routeID, project, domain string, rt *resourcev1.Route) (*publish.MoveRenewal, error)
 	// CertificateProofZone checks that provider can prove domain's certificate
 	// for project and returns the zone ID it holds the domain in.
 	CertificateProofZone(ctx context.Context, project, domain, provider string) (string, error)

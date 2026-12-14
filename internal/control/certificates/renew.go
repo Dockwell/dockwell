@@ -51,6 +51,7 @@ func (m *Manager) RenewDomainNow(ctx context.Context, domain string) (bool, erro
 	if err != nil {
 		return true, err
 	}
+	m.queueRenewHolders(holders)
 	m.Wake()
 	return true, nil
 }

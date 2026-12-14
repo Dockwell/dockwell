@@ -486,7 +486,14 @@ func (p *Publisher) checkProviderCertificates(ctx context.Context, pp revision.P
 				}
 				if now, _, _ := certificate.RouteProof(was, destRoute, project, held); now != "" {
 					if then, _, _ := certificate.RouteProof(will, destRoute, project, held); then == "" {
-						return fmt.Errorf("%s is the destination of an active DNS provider move for %s and proves its HTTPS certificate once public DNS switches, and after this change it can't prove that name for its project. Keep %s's project and zone on %s, or cancel the move in Traffic path first", name, rt.GetDomain(), rt.GetDomain(), name)
+						fix := "Keep " + rt.GetDomain() + "'s project and zone on " + name
+						if row, merr := tx.DNSProviderMoveOf(ctx, strings.ToLower(strings.TrimSpace(rt.GetDomain()))); merr == nil &&
+							store.IsActiveDNSMovePhase(row.Phase) && row.ToProvider == name {
+							if canCancel, _, _ := cancelStatus(p.now(), row.DelegationState, DetailCodeFromString(row.DetailCode), row.EverDelegated, row.SourceReturnedAt, cancelQuiet(row)); canCancel {
+								fix += ", or cancel the move first"
+							}
+						}
+						return fmt.Errorf("%s proves %s's HTTPS certificate once public DNS moves to it, and after this change it can't prove that name for its project, so the certificate stops renewing. %s", name, rt.GetDomain(), fix)
 					}
 				}
 			}

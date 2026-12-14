@@ -411,18 +411,39 @@ const ActionCheck = "dns_provider.check"
 // ErrNoProvider is a named provider that isn't there.
 var ErrNoProvider = errors.New("there's no DNS provider of that name. List them with ListDnsProviders")
 
-// Named returns the saved provider called name.
+// Named returns the saved provider called name, decoding only that provider.
 func (p *Providers) Named(ctx context.Context, name string) (Saved, error) {
-	all, err := p.All(ctx)
+	var out Saved
+	found := false
+	err := p.db.View(ctx, func(tx *store.Tx) error {
+		stored, err := tx.ListKind(ctx, string(dnsprovider.Kind))
+		if err != nil {
+			return err
+		}
+		for i := range stored {
+			r := &stored[i]
+			if r.Name != name || r.Spec == nil {
+				continue
+			}
+			spec, err := p.keeper.Decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+			if err != nil {
+				return fmt.Errorf("can't read the DNS provider %s: %w", r.Name, err)
+			}
+			if d, ok := spec.(*resourcev1.DnsProvider); ok {
+				out = Saved{ID: r.ID, Name: r.Name, Revision: r.Revision, Spec: d}
+				found = true
+			}
+			return nil
+		}
+		return nil
+	})
 	if err != nil {
 		return Saved{}, err
 	}
-	for _, s := range all {
-		if s.Name == name {
-			return s, nil
-		}
+	if !found {
+		return Saved{}, ErrNoProvider
 	}
-	return Saved{}, ErrNoProvider
+	return out, nil
 }
 
 // CloudToken reads the sealed API token of a connected cloud project (for example

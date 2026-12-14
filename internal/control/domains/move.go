@@ -449,9 +449,9 @@ func trafficRenewalProto(r *publish.CertificateRenewal) *dockwellv1.TrafficCerti
 // moveCertificateRenewal computes TrafficDnsMove.certificate_renewal when the
 // moving domain's HTTPS certificate is a single-domain DNS-01 certificate not
 // covered by a shared or wildcard certificate resource (ADR 0138, part d1).
-func (h *Handler) moveCertificateRenewal(ctx context.Context, plan *trafficDomainPlan, view *publish.MoveView) *dockwellv1.TrafficDnsMoveRenewal {
+func (h *Handler) moveCertificateRenewal(ctx context.Context, plan *trafficDomainPlan, view *publish.MoveView) (*dockwellv1.TrafficDnsMoveRenewal, error) {
 	if h.Cloudflare == nil || view == nil || view.Move.Phase == store.DNSMoveReleasing {
-		return nil
+		return nil, nil
 	}
 	var br *boundRoute
 	for i := range plan.routes {
@@ -465,7 +465,7 @@ func (h *Handler) moveCertificateRenewal(ctx context.Context, plan *trafficDomai
 		}
 	}
 	if br == nil || br.spec.GetTls() == ingress.TLSOff {
-		return nil
+		return nil, nil
 	}
 	var projectID string
 	var shared []certificate.Shared
@@ -509,10 +509,10 @@ func (h *Handler) moveCertificateRenewal(ctx context.Context, plan *trafficDomai
 		}
 		return nil
 	}); err != nil {
-		return nil
+		return nil, err
 	}
 	if br.spec.GetFleet() == nil && !singleNeedsDNS {
-		return nil
+		return nil, nil
 	}
 	if len(shared) > 0 && len(br.placed) > 0 {
 		slices.SortFunc(shared, func(a, b certificate.Shared) int { return strings.Compare(a.Name, b.Name) })
@@ -532,17 +532,17 @@ func (h *Handler) moveCertificateRenewal(ctx context.Context, plan *trafficDomai
 			}
 		}
 		if allShared {
-			return nil
+			return nil, nil
 		}
 	}
-	mr := h.Cloudflare.MoveRenewal(ctx, view, br.res.ID, projectID, plan.domain, br.spec)
-	if mr == nil {
-		return nil
+	mr, err := h.Cloudflare.MoveRenewal(ctx, view, br.res.ID, projectID, plan.domain, br.spec)
+	if err != nil || mr == nil {
+		return nil, err
 	}
 	return &dockwellv1.TrafficDnsMoveRenewal{
 		Provider:     mr.Provider,
 		ProviderKind: mr.ProviderKind,
 		Reason:       mr.Reason,
 		HandedOff:    mr.HandedOff,
-	}
+	}, nil
 }

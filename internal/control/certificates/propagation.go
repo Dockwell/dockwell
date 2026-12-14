@@ -19,6 +19,9 @@ type Nameservers struct {
 	Within time.Duration
 	// Every is how often it asks: every 5 seconds unless set.
 	Every time.Duration
+	// lookupNS and check are optional test seams; nil uses real DNS queries.
+	lookupNS func(ctx context.Context, name string) ([]string, error)
+	check    func(ctx context.Context, ns, name, value string) bool
 }
 
 // nameserverWaiter waits for a challenge TXT record directly at a zone's
@@ -38,7 +41,11 @@ func (n Nameservers) Wait(ctx context.Context, name, value string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
-	servers, err := nameserversOf(ctx, name)
+	lookup := nameserversOf
+	if n.lookupNS != nil {
+		lookup = n.lookupNS
+	}
+	servers, err := lookup(ctx, name)
 	if err != nil {
 		return err
 	}
@@ -65,9 +72,13 @@ func (n Nameservers) waitServers(ctx context.Context, within time.Duration, serv
 	if every == 0 {
 		every = 5 * time.Second
 	}
+	check := answers
+	if n.check != nil {
+		check = n.check
+	}
 	pending := slices.Clone(servers)
 	for {
-		pending = slices.DeleteFunc(pending, func(ns string) bool { return answers(ctx, ns, name, value) })
+		pending = slices.DeleteFunc(pending, func(ns string) bool { return check(ctx, ns, name, value) })
 		if len(pending) == 0 {
 			return nil
 		}

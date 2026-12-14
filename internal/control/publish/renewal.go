@@ -5,6 +5,7 @@ package publish
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -215,16 +216,16 @@ type MoveRenewal struct {
 }
 
 // activeMoveDestAuthorized reports whether the move's destination connection
-// may prove domain for project, enforcing project reach and every-project
-// held-record rules (#911).
+// may prove domain for project, reusing revision.CertificateHeld (including
+// released records) and certificate.RouteProof so planning and runtime agree
+// (ADR 0138, #911, D8).
 func (p *Publisher) activeMoveDestAuthorized(
 	ctx context.Context,
-	project, domain string,
+	routeID, project, domain string,
 	rt *resourcev1.Route,
-	written []store.CloudflareRecord,
-) (dnsproviders.Saved, bool) {
-	if p.Providers == nil || rt == nil || project == "" {
-		return dnsproviders.Saved{}, false
+) (dnsproviders.Saved, bool, error) {
+	if p.Providers == nil || p.DB == nil || rt == nil || project == "" {
+		return dnsproviders.Saved{}, false, nil
 	}
 	pub := rt.GetPublish()
 	toProvider, toWay := pub.GetProvider(), pub.GetWay()
@@ -232,32 +233,37 @@ func (p *Publisher) activeMoveDestAuthorized(
 		toProvider, toWay = mv.GetProvider(), mv.GetWay()
 	}
 	if toProvider == "" {
-		return dnsproviders.Saved{}, false
+		return dnsproviders.Saved{}, false, nil
 	}
 	saved, err := p.Providers.Named(ctx, toProvider)
+	if errors.Is(err, dnsproviders.ErrNoProvider) {
+		return dnsproviders.Saved{}, false, nil
+	}
 	if err != nil {
-		return dnsproviders.Saved{}, false
+		return dnsproviders.Saved{}, false, err
 	}
-	if !dnsprovider.Serves(saved.Spec, project) || certificate.ZoneOf(saved.Spec.GetZones(), domain) == "" {
-		return dnsproviders.Saved{}, false
+	var held certificate.Held
+	if err := p.DB.View(ctx, func(tx *store.Tx) error {
+		var err error
+		held, err = revision.CertificateHeld(ctx, tx, routeID, rt)
+		return err
+	}); err != nil {
+		return dnsproviders.Saved{}, false, err
 	}
-	if saved.Spec.GetEveryProject() && !slices.Contains(saved.Spec.GetProjects(), project) {
-		wantProxied := toWay == resourcev1.RouteWay_ROUTE_WAY_PROXY
-		held := slices.ContainsFunc(written, func(r store.CloudflareRecord) bool {
-			if r.Provider != toProvider || !strings.EqualFold(r.Name, domain) {
-				return false
-			}
-			fleetKept := rt.GetFleet() != nil && r.Fleet && (r.State == store.CloudflareWithdrawn || r.State == store.CloudflareWithdrawing)
-			if r.State != store.CloudflarePublished && !fleetKept {
-				return false
-			}
-			return (r.Type == "A" || r.Type == "AAAA") && r.Proxied == wantProxied
-		})
-		if !held {
-			return dnsproviders.Saved{}, false
-		}
+	destRoute := &resourcev1.Route{
+		Domain:  domain,
+		Publish: &resourcev1.RoutePublish{Provider: toProvider, Way: toWay},
 	}
-	return saved, true
+	proof, _, _ := certificate.RouteProof(
+		map[string]*resourcev1.DnsProvider{toProvider: saved.Spec},
+		destRoute,
+		project,
+		held,
+	)
+	if proof == "" {
+		return dnsproviders.Saved{}, false, nil
+	}
+	return saved, true, nil
 }
 
 // followActiveMoveProof handles single-domain DNS-01 renewal handoff during an
@@ -281,11 +287,11 @@ func (p *Publisher) followActiveMoveProof(ctx context.Context, routeID, project,
 	if mc.hasExisting && (mc.existing.Phase == store.DNSMoveCancelling || mc.existing.Phase == store.DNSMoveReleasing) {
 		return true, "", ""
 	}
-	if p.Delegation == nil || p.Providers == nil {
+	if p.Providers == nil {
 		return true, "", ""
 	}
-	toSaved, ok := p.activeMoveDestAuthorized(ctx, project, domain, mc.route, mc.written)
-	if !ok {
+	toSaved, ok, err := p.activeMoveDestAuthorized(ctx, routeID, project, domain, mc.route)
+	if err != nil || !ok {
 		return true, "", ""
 	}
 	pub := mc.route.GetPublish()
@@ -293,10 +299,12 @@ func (p *Publisher) followActiveMoveProof(ctx context.Context, routeID, project,
 
 	var fromNS, toNS []string
 	var fromZone, toZone, pinnedToZoneID string
+	var lastConfirmedDest bool
 	if mc.hasExisting && store.IsActiveDNSMovePhase(mc.existing.Phase) && mc.existing.FromProvider == fromProvider && mc.existing.ToProvider == toProvider {
 		fromNS = dnsproviders.NormalizeNameservers(mc.existing.FromNameservers)
 		toNS = dnsproviders.NormalizeNameservers(mc.existing.ExpectedNameservers)
 		fromZone, toZone, pinnedToZoneID = mc.existing.FromZone, mc.existing.ToZone, mc.existing.ToZoneID
+		lastConfirmedDest = mc.existing.ConfirmedState == delegationStateDestination
 	}
 	if len(toNS) == 0 || toZone == "" || pinnedToZoneID == "" {
 		targetCtx, cancel := context.WithTimeout(ctx, dnsproviders.DelegationOverallTimeout)
@@ -332,21 +340,36 @@ func (p *Publisher) followActiveMoveProof(ctx context.Context, routeID, project,
 			}
 		}
 	}
+	fallback := func() (bool, string, string) {
+		if lastConfirmedDest {
+			return true, toProvider, pinnedToZoneID
+		}
+		return true, "", ""
+	}
+	if p.Delegation == nil {
+		return fallback()
+	}
 	zone := cmp.Or(toZone, fromZone, certificate.ZoneOf(toSaved.Spec.GetZones(), domain))
 	if zone == "" || len(fromNS) == 0 || len(toNS) == 0 || dnsproviders.NameserversMatch(toNS, fromNS) {
-		return true, "", ""
+		return fallback()
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, dnsproviders.DelegationOverallTimeout)
 	defer cancel()
 	delRes, err := p.Delegation.Delegation(checkCtx, zone)
 	if err != nil {
-		return true, "", ""
+		return fallback()
 	}
 	state, _, _ := classifyDelegation(delRes, fromNS, toNS)
-	if state != delegationStateDestination {
+	switch state {
+	case delegationStateDestination:
+		return true, toProvider, pinnedToZoneID
+	case delegationStateSource:
 		return true, "", ""
+	default:
+		// D3, D4: hand over only when parent and resolvers agree on a side;
+		// while unsettled or unreadable, keep the last confirmed side.
+		return fallback()
 	}
-	return true, toProvider, pinnedToZoneID
 }
 
 // MoveRenewal says which DNS provider renews a moving domain's single-domain
@@ -357,20 +380,15 @@ func (p *Publisher) MoveRenewal(
 	view *MoveView,
 	routeID, project, domain string,
 	rt *resourcev1.Route,
-) *MoveRenewal {
+) (*MoveRenewal, error) {
 	if view == nil || rt == nil || view.Move.Phase == store.DNSMoveReleasing {
-		return nil
+		return nil, nil
 	}
 	m := view.Move
-	var written []store.CloudflareRecord
-	if p.DB != nil && routeID != "" {
-		_ = p.DB.View(ctx, func(tx *store.Tx) error {
-			var err error
-			written, err = tx.CloudflareRecordsOf(ctx, routeID)
-			return err
-		})
+	_, destAuth, err := p.activeMoveDestAuthorized(ctx, routeID, project, domain, rt)
+	if err != nil {
+		return nil, err
 	}
-	_, destAuth := p.activeMoveDestAuthorized(ctx, project, domain, rt, written)
 	src := func(reason dockwellv1.TrafficDnsMoveRenewal_Reason) *MoveRenewal {
 		return &MoveRenewal{Provider: m.FromProvider, ProviderKind: m.FromProviderKind, Reason: reason}
 	}
@@ -380,40 +398,46 @@ func (p *Publisher) MoveRenewal(
 	switch m.Phase {
 	case store.DNSMoveFinishing:
 		if !destAuth {
-			return &MoveRenewal{Provider: m.ToProvider, ProviderKind: m.ToProviderKind, Reason: dockwellv1.TrafficDnsMoveRenewal_REASON_DESTINATION_UNAVAILABLE}
+			return &MoveRenewal{Provider: m.ToProvider, ProviderKind: m.ToProviderKind, Reason: dockwellv1.TrafficDnsMoveRenewal_REASON_DESTINATION_UNAVAILABLE}, nil
 		}
 		if m.ToUnreadable {
-			return dst(dockwellv1.TrafficDnsMoveRenewal_REASON_DESTINATION_UNAVAILABLE)
+			return dst(dockwellv1.TrafficDnsMoveRenewal_REASON_DESTINATION_UNAVAILABLE), nil
 		}
-		return dst(dockwellv1.TrafficDnsMoveRenewal_REASON_SWITCHED)
+		return dst(dockwellv1.TrafficDnsMoveRenewal_REASON_SWITCHED), nil
 	case store.DNSMoveCancelling:
-		return src(dockwellv1.TrafficDnsMoveRenewal_REASON_CANCELLING)
+		return src(dockwellv1.TrafficDnsMoveRenewal_REASON_CANCELLING), nil
+	}
+	if moveUsesDestinationRenewal(m) {
+		if !destAuth {
+			return &MoveRenewal{Provider: m.ToProvider, ProviderKind: m.ToProviderKind, Reason: dockwellv1.TrafficDnsMoveRenewal_REASON_DESTINATION_UNAVAILABLE}, nil
+		}
+		if m.ToUnreadable {
+			return dst(dockwellv1.TrafficDnsMoveRenewal_REASON_DESTINATION_UNAVAILABLE), nil
+		}
+		switch m.DelegationState {
+		case delegationStateDestination:
+			return dst(dockwellv1.TrafficDnsMoveRenewal_REASON_DELEGATED_TO_DESTINATION), nil
+		case delegationStateReturning, delegationStateSplit, delegationStateMixed, delegationStateParentMismatch, delegationStateOther:
+			return dst(dockwellv1.TrafficDnsMoveRenewal_REASON_DELEGATION_UNSETTLED), nil
+		default:
+			return dst(dockwellv1.TrafficDnsMoveRenewal_REASON_DELEGATION_UNAVAILABLE), nil
+		}
 	}
 	switch m.DelegationState {
-	case delegationStateDestination:
-		if !destAuth {
-			return src(dockwellv1.TrafficDnsMoveRenewal_REASON_DESTINATION_UNAVAILABLE)
-		}
-		if m.ToUnreadable {
-			return dst(dockwellv1.TrafficDnsMoveRenewal_REASON_DESTINATION_UNAVAILABLE)
-		}
-		return dst(dockwellv1.TrafficDnsMoveRenewal_REASON_DELEGATED_TO_DESTINATION)
 	case delegationStateSource:
 		if m.EverDelegated {
-			return src(dockwellv1.TrafficDnsMoveRenewal_REASON_RETURNED_TO_SOURCE)
+			return src(dockwellv1.TrafficDnsMoveRenewal_REASON_RETURNED_TO_SOURCE), nil
 		}
-		return src(dockwellv1.TrafficDnsMoveRenewal_REASON_ON_SOURCE)
-	case delegationStateReturning:
-		return src(dockwellv1.TrafficDnsMoveRenewal_REASON_RETURNED_TO_SOURCE)
-	case delegationStateSplit, delegationStateMixed, delegationStateParentMismatch, delegationStateOther:
-		return src(dockwellv1.TrafficDnsMoveRenewal_REASON_DELEGATION_UNSETTLED)
+		return src(dockwellv1.TrafficDnsMoveRenewal_REASON_ON_SOURCE), nil
+	case delegationStateSplit, delegationStateMixed, delegationStateParentMismatch, delegationStateOther, delegationStateReturning:
+		return src(dockwellv1.TrafficDnsMoveRenewal_REASON_DELEGATION_UNSETTLED), nil
 	case "":
 		if m.CheckedAt == nil {
-			return src(dockwellv1.TrafficDnsMoveRenewal_REASON_ON_SOURCE)
+			return src(dockwellv1.TrafficDnsMoveRenewal_REASON_ON_SOURCE), nil
 		}
-		return src(dockwellv1.TrafficDnsMoveRenewal_REASON_DELEGATION_UNAVAILABLE)
+		return src(dockwellv1.TrafficDnsMoveRenewal_REASON_DELEGATION_UNAVAILABLE), nil
 	default:
-		return src(dockwellv1.TrafficDnsMoveRenewal_REASON_DELEGATION_UNAVAILABLE)
+		return src(dockwellv1.TrafficDnsMoveRenewal_REASON_DELEGATION_UNAVAILABLE), nil
 	}
 }
 
