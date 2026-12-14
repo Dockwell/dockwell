@@ -124,6 +124,14 @@ func render(w io.Writer, msg proto.Message, now time.Time, deliveryZh bool) {
 		updatesTable(w, m.GetServices(), now)
 	case *dockwellv1.CheckServiceUpdatesResponse:
 		updatesTable(w, m.GetServices(), now)
+	case *dockwellv1.PlanRemainingFailoverStepsResponse:
+		if c := m.GetChange(); c != nil {
+			renderChangeWithOptions(w, c, now, false, deliveryZh)
+		} else if deliveryZh {
+			fmt.Fprintln(w, "故障转移后没有待完成的部署。")
+		} else {
+			fmt.Fprintln(w, "No deployments remain after failover.")
+		}
 	case *dockwellv1.ExportComposeResponse:
 		// The file alone, so it pipes into docker compose -f -. Its comments
 		// say which variables it leaves out.

@@ -2511,6 +2511,8 @@ export type PlanRemainingFailoverStepsRequest = Message<"dockwell.v1.PlanRemaini
   environment: string;
 
   /**
+   * Defaults to the database's last recorded failover change.
+   *
    * @generated from field: string change_id = 4;
    */
   changeId: string;
@@ -2524,7 +2526,8 @@ export const PlanRemainingFailoverStepsRequestSchema: GenMessage<PlanRemainingFa
   messageDesc(file_dockwell_v1_database, 52);
 
 /**
- * PlanRemainingFailoverStepsResponse returns a plan for the unfinished work.
+ * PlanRemainingFailoverStepsResponse returns a plan while deployments remain.
+ * An empty response means Dockwell confirmed that all deployments are settled.
  *
  * @generated from message dockwell.v1.PlanRemainingFailoverStepsResponse
  */

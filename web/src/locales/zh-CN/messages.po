@@ -19917,11 +19917,14 @@ msgstr "正在故障转移到 {standbyName}"
 msgid "Failover to {standbyName} is waiting to retry"
 msgstr "向 {standbyName} 的故障转移正在等待重试"
 
-msgid "Failover to {toName} needs attention"
-msgstr "转移到 {toName} 的变更未完成"
+msgid "Failover to {toName} left deployments unfinished"
+msgstr "故障转移到 {toName} 后，部分部署尚未完成"
 
 msgid "Linked apps may still use the old primary."
 msgstr "关联应用可能仍在使用旧主库。"
+
+msgid "No deployments remain after failover."
+msgstr "故障转移后没有待完成的部署。"
 
 msgid "Open change"
 msgstr "打开变更"

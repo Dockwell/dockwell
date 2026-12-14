@@ -2048,7 +2048,7 @@ func Methods() []*apicli.Method {
 				{Path: "id", Arg: true},
 				{Path: "project"},
 				{Path: "environment"},
-				{Path: "change_id"},
+				{Path: "change_id", Help: "Defaults to the database's last recorded failover change."},
 			},
 			Call: apicli.Unary[v1.PlanRemainingFailoverStepsRequest, v1.PlanRemainingFailoverStepsResponse](dockwellv1connect.DatabaseServicePlanRemainingFailoverStepsProcedure),
 		},

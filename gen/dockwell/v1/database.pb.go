@@ -4405,11 +4405,12 @@ func (x *RebuildDatabaseReplicaResponse) GetChange() *Change {
 
 // PlanRemainingFailoverStepsRequest names the database and the incomplete change.
 type PlanRemainingFailoverStepsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Project       string                 `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
-	Environment   string                 `protobuf:"bytes,3,opt,name=environment,proto3" json:"environment,omitempty"`
-	ChangeId      string                 `protobuf:"bytes,4,opt,name=change_id,json=changeId,proto3" json:"change_id,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Project     string                 `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
+	Environment string                 `protobuf:"bytes,3,opt,name=environment,proto3" json:"environment,omitempty"`
+	// Defaults to the database's last recorded failover change.
+	ChangeId      string `protobuf:"bytes,4,opt,name=change_id,json=changeId,proto3" json:"change_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4472,7 +4473,8 @@ func (x *PlanRemainingFailoverStepsRequest) GetChangeId() string {
 	return ""
 }
 
-// PlanRemainingFailoverStepsResponse returns a plan for the unfinished work.
+// PlanRemainingFailoverStepsResponse returns a plan while deployments remain.
+// An empty response means Dockwell confirmed that all deployments are settled.
 type PlanRemainingFailoverStepsResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Change        *Change                `protobuf:"bytes,1,opt,name=change,proto3" json:"change,omitempty"`

@@ -1001,9 +1001,10 @@ describe("automatic database failover controls (ADR 0137)", () => {
     expect(screen.getAllByRole("link", { name: "Open db-2" })).toHaveLength(1);
   });
 
-  it("warns plainly when late promotion finished after the automatic failover change failed (F3)", async () => {
+  it.each([false, true])("offers recovery actions for incomplete failover (already settled: %s)", async (settled) => {
     const user = userEvent.setup();
-    const planRemainingFailoverSteps = vi.fn(() => ({ change: webPlanned() }));
+    const refresh = vi.fn();
+    const planRemainingFailoverSteps = vi.fn(() => ({ change: settled ? undefined : webPlanned() }));
     const failover = create(DatabaseFailoverStatusSchema, {
       enabled: false,
       state: "failed_over",
@@ -1029,7 +1030,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
     const root = createRootRoute({
       component: () => (
         <ChangeSheetProvider>
-          <DatabaseFailoverBanner db={db} failover={failover} refresh={() => {}} />
+          <DatabaseFailoverBanner db={db} failover={failover} refresh={refresh} />
           <DatabaseReplicas
             db={db}
             replicas={[
@@ -1057,7 +1058,9 @@ describe("automatic database failover controls (ADR 0137)", () => {
       databases: { planRemainingFailoverSteps },
     });
 
-    expect(await screen.findByText("Failover to db-2 needs attention")).toBeVisible();
+    expect(await screen.findByText("Failover to db-2 left deployments unfinished")).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Rebuild db-1 as replica" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open change" })).toHaveAttribute("href", "/changes/chg_fo_incomplete");
     expect(screen.getByText("Linked apps may still use the old primary.")).toBeVisible();
     expect(screen.getByText("Up to 41 s of recent writes may have been lost.")).toBeVisible();
     await user.click(await screen.findByRole("button", { name: "Review remaining steps" }));
@@ -1067,6 +1070,10 @@ describe("automatic database failover controls (ADR 0137)", () => {
         expect.anything(),
       ),
     );
+    if (settled) {
+      expect(await screen.findByText("No deployments remain after failover.")).toBeVisible();
+      expect(refresh).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("keeps one Promote replica action and translated status after turning failover off on a locally disarmed primary (F2)", async () => {

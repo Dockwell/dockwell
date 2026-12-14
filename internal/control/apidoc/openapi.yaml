@@ -36269,6 +36269,8 @@ components:
                     type: string
                 changeId:
                     type: string
+                    description: Defaults to the database's last recorded failover
+                        change.
             description: PlanRemainingFailoverStepsRequest names the database and
                 the incomplete change.
         PlanRemainingFailoverStepsResponse:
@@ -36276,8 +36278,9 @@ components:
             properties:
                 change:
                     $ref: '#/components/schemas/Change'
-            description: PlanRemainingFailoverStepsResponse returns a plan for the
-                unfinished work.
+            description: |-
+                PlanRemainingFailoverStepsResponse returns a plan while deployments remain.
+                 An empty response means Dockwell confirmed that all deployments are settled.
         PlanRemoveServerRequest:
             type: object
             properties:

@@ -1006,9 +1006,6 @@ func (h *Handler) PlanRemainingFailoverSteps(ctx context.Context, req *connect.R
 	if !ok || h.replicaEngine == nil {
 		return nil, replicaProblem("replicas_unavailable", "This control server cannot plan failover changes. Check its fleet mesh")
 	}
-	if m.GetChangeId() == "" {
-		return nil, replicaProblem("failover_change_missing", "The failed change is missing. Open the database to review the current failover")
-	}
 	summary := changesummary.New(changesummary.FinishDatabaseFailover, map[string]string{"database": db.ref.Name})
 	change, err := planner.Planned(ctx, func(by revision.By) (*revision.Plan, error) {
 		return h.replicaEngine.PlanPromotionRecovery(ctx, db.db.GetId(), m.GetChangeId(), revision.Proposal{

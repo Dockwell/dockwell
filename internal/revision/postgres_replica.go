@@ -532,14 +532,19 @@ func markReplicaRetired(items []item) {
 					it.replicaFence = next
 				}
 			}
-			for _, account := range next.GetAccounts() {
-				if it.ref.Name != account.GetName() || !slices.Contains(it.servers, next.GetServer()) {
-					continue
-				}
-				if it.ref.Kind == "database.user" && account.GetUser() != nil || it.ref.Kind == "database.logical" && account.GetDatabase() != nil {
-					it.replicaRetired, it.replicaCarried = next.GetPrimaryServer(), true
-				}
+			if promotionCarriesAccount(next, it.ref, it.servers) {
+				it.replicaRetired, it.replicaCarried = next.GetPrimaryServer(), true
 			}
 		}
 	}
+}
+
+func promotionCarriesAccount(p *spec.PostgresReplica, ref resource.Ref, servers []string) bool {
+	if (ref.Kind != database.UserKind && ref.Kind != database.LogicalKind) || !slices.Contains(servers, p.GetServer()) {
+		return false
+	}
+	return slices.ContainsFunc(p.GetAccounts(), func(account *spec.PostgresReplicaAccount) bool {
+		return account.GetName() == ref.Name &&
+			(ref.Kind == database.UserKind && account.GetUser() != nil || ref.Kind == database.LogicalKind && account.GetDatabase() != nil)
+	})
 }

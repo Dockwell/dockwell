@@ -463,6 +463,7 @@ type RestartTarget struct {
 
 // Edit sets one resource's desired spec; a nil Spec deletes it.
 type Edit struct {
+	recoverPromotion    bool
 	Toolbox             *dockwellv1.HostToolboxOperation
 	DockerStorageGuard  *dockwellv1.DockerStorageGuard
 	DockerStorageCreate bool
@@ -1380,7 +1381,7 @@ func (it item) changes() bool {
 // and where it goes, less the servers that were removed.
 func (it item) targets() []string {
 	if it.recoveryTargets != nil {
-		return it.recoveryTargets
+		return slices.DeleteFunc(slices.Clone(it.recoveryTargets), func(s string) bool { return slices.Contains(it.gone, s) })
 	}
 	if it.signInRepairServer != "" {
 		return []string{it.signInRepairServer}
@@ -2554,6 +2555,17 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool, remov
 			if ed.Base != 0 && it.base != ed.Base {
 				return fault.New(ErrStale, "%s changed while this was being planned, and planning from what was read would undo that. Try again, to plan it from the latest", ed.Ref)
 			}
+			if ed.recoverPromotion {
+				// A recovery deploys the committed spec on its original placement.
+				// Servers that left the fleet are dropped from its targets only.
+				it.spec, it.servers = it.current, it.placed
+				it.recoveryTargets = []string{}
+				if it.encoded, err = encodeOrNil(it.spec); err != nil {
+					return err
+				}
+				items = append(items, it)
+				continue
+			}
 			if ed.MustCreate && it.current != nil {
 				return fault.New(ErrAlreadyExists, "there's already a %s named %s. Pick another name", ed.Ref.Kind, ed.Ref.Name)
 			}
@@ -3049,7 +3061,7 @@ func (e *Engine) check(ctx context.Context, tx *store.Tx, items []item) error {
 				if err != nil {
 					return err
 				}
-				if gone {
+				if gone && (it.recoveryTargets == nil || !slices.Contains(it.placed, s)) {
 					return notInFleet(ctx, tx, s, it.ref.Name)
 				}
 			}

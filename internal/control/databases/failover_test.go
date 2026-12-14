@@ -1845,7 +1845,7 @@ func TestConfigureDatabaseFailoverSyncModeRTTAndLiveToggle(t *testing.T) {
 		_, err := f.RemoveDatabaseReplica(ctx, connect.NewRequest(&v1.RemoveDatabaseReplicaRequest{
 			Id: "svc_database", Server: "srv_standby",
 		}))
-		if err == nil || !strings.Contains(err.Error(), "is stopped and fenced. Promote the replica.") || strings.Contains(err.Error(), "bring the primary back") {
+		if err == nil || !strings.Contains(err.Error(), "is stopped and fenced. Promote replica.") || strings.Contains(err.Error(), "bring the primary back") {
 			t.Fatalf("S9: RemoveDatabaseReplica on fenced primary = %v, want stopped-and-fenced refusal", err)
 		}
 

@@ -1142,10 +1142,12 @@ message PlanRemainingFailoverStepsRequest {
   string id = 1;
   string project = 2;
   string environment = 3;
+  // Defaults to the database's last recorded failover change.
   string change_id = 4;
 }
 
-// PlanRemainingFailoverStepsResponse returns a plan for the unfinished work.
+// PlanRemainingFailoverStepsResponse returns a plan while deployments remain.
+// An empty response means Dockwell confirmed that all deployments are settled.
 message PlanRemainingFailoverStepsResponse {
   Change change = 1;
 }

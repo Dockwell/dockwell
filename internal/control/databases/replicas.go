@@ -712,11 +712,11 @@ func (h *Handler) RemoveDatabaseReplica(ctx context.Context, req *connect.Reques
 		// A primary whose database doesn't answer or is Layer-3 fenced may have left the replica the only good copy,
 		// and removing the replica deletes its volume, so it waits for a healthy primary (#1049's review, H1; ADR 0137 F2).
 		if h.primaryLocallyFenced(row.spec.GetDatabaseId(), row.spec.GetPrimaryServer(), row.spec.GetFailoverGeneration()) {
-			return nil, replicaProblem("replica_primary_unhealthy", "The primary is stopped and fenced, so the standby may hold the only usable copy. Promote the standby")
+			return nil, replicaProblem("replica_primary_unhealthy", "The primary is stopped and fenced, so the replica may hold the only usable copy. Promote replica")
 		}
 		primary, err := h.replicaCall(ctx, row.spec.GetPrimaryServer(), p.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, row.spec, "")
 		if err == nil && primaryReportedFenced(primary) {
-			return nil, replicaProblem("replica_primary_unhealthy", h.replicaServerName(ctx, row.spec.GetPrimaryServer())+" is stopped and fenced. Promote the replica.")
+			return nil, replicaProblem("replica_primary_unhealthy", h.replicaServerName(ctx, row.spec.GetPrimaryServer())+" is stopped and fenced. Promote replica.")
 		}
 		if err != nil {
 			return nil, replicaProblem("replica_primary_unhealthy", "The primary's database on "+h.replicaServerName(ctx, row.spec.GetPrimaryServer())+
@@ -888,7 +888,7 @@ func (h *Handler) applyReplica(ctx context.Context, scope string, was, next *spe
 	case was != nil && next == nil:
 		if h.replicaOnline(was.GetPrimaryServer()) && (h.primaryLocallyFenced(was.GetDatabaseId(), was.GetPrimaryServer(), was.GetFailoverGeneration()) ||
 			h.primaryLayer3Fenced(ctx, scope, was)) {
-			return "", replicaProblem("replica_primary_unhealthy", "The primary is stopped and fenced, so the standby may hold the only usable copy. Promote the standby")
+			return "", replicaProblem("replica_primary_unhealthy", "The primary is stopped and fenced, so the replica may hold the only usable copy. Promote replica")
 		}
 		if was.GetAutomaticFailover() {
 			if _, err := h.applyFailoverLease(ctx, scope, was, &spec.PostgresReplica{FailoverGeneration: was.GetFailoverGeneration()}); err != nil {

@@ -19922,11 +19922,14 @@ msgstr "Failing over to {standbyName}"
 msgid "Failover to {standbyName} is waiting to retry"
 msgstr "Failover to {standbyName} is waiting to retry"
 
-msgid "Failover to {toName} needs attention"
-msgstr "Failover to {toName} needs attention"
+msgid "Failover to {toName} left deployments unfinished"
+msgstr "Failover to {toName} left deployments unfinished"
 
 msgid "Linked apps may still use the old primary."
 msgstr "Linked apps may still use the old primary."
+
+msgid "No deployments remain after failover."
+msgstr "No deployments remain after failover."
 
 msgid "Open change"
 msgstr "Open change"
