@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -812,10 +813,76 @@ func TestWildcardPrivacyForHiddenProjects(t *testing.T) {
 		if err != nil {
 			t.Fatalf("admin batch start: %v", err)
 		}
-		if got := ms.applyChange(t, start.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
-			t.Fatalf("apply start: %s (%s)", got.GetState(), got.GetError())
+		appliedStart := ms.applyChange(t, start.Msg.GetChange())
+		if appliedStart.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("apply start: %s (%s)", appliedStart.GetState(), appliedStart.GetError())
 		}
+		// W1: Start edits only app.example.com (in Alice's project, hidden==0),
+		// yet carries org-level dns_move_wildcard_start notes naming secret-wild
+		// and secret-b.example.com. Admin sees those notes; changes.Narrow for
+		// Alice must strip them even when hidden==0!
+		if !slices.ContainsFunc(appliedStart.GetPlan().GetNotes(), func(n *dockwellv1.PlanNote) bool {
+			return n.GetReason() == "dns_move_wildcard_start"
+		}) {
+			t.Fatalf("admin Start plan missing dns_move_wildcard_start note: %+v", appliedStart.GetPlan().GetNotes())
+		}
+		narrowedStart := proto.CloneOf(appliedStart)
+		if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+			return changes.Narrow(aliceCtx, tx, narrowedStart)
+		}); err != nil {
+			t.Fatalf("changes.Narrow(Start): %v", err)
+		}
+		assertNoSecretLeak("Alice narrowed Start Change (W1)", narrowedStart)
+		for _, n := range narrowedStart.GetPlan().GetNotes() {
+			if strings.HasPrefix(n.GetReason(), "dns_move_wildcard_") {
+				t.Fatalf("Alice narrowed Start Change retained wildcard note: %+v", n)
+			}
+		}
+
+		// W1: Cancel also edits only app.example.com (hidden==0) and carries
+		// org-level dns_move_wildcard_cancel notes; verify Narrow strips them too!
 		batchID := ms.traffic(t, visibleDomain, true).GetDnsMove().GetBatch().GetId()
+		cancelResp, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: visibleDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_CANCEL,
+			ZoneBatch: true, BatchId: batchID,
+		}))
+		if err != nil {
+			t.Fatalf("admin cancel: %v", err)
+		}
+		appliedCancel := ms.applyChange(t, cancelResp.Msg.GetChange())
+		if appliedCancel.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("apply cancel: %s (%s)", appliedCancel.GetState(), appliedCancel.GetError())
+		}
+		if !slices.ContainsFunc(appliedCancel.GetPlan().GetNotes(), func(n *dockwellv1.PlanNote) bool {
+			return n.GetReason() == "dns_move_wildcard_cancel"
+		}) {
+			t.Fatalf("admin Cancel plan missing dns_move_wildcard_cancel note: %+v", appliedCancel.GetPlan().GetNotes())
+		}
+		narrowedCancel := proto.CloneOf(appliedCancel)
+		if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+			return changes.Narrow(aliceCtx, tx, narrowedCancel)
+		}); err != nil {
+			t.Fatalf("changes.Narrow(Cancel): %v", err)
+		}
+		assertNoSecretLeak("Alice narrowed Cancel Change (W1)", narrowedCancel)
+		for _, n := range narrowedCancel.GetPlan().GetNotes() {
+			if strings.HasPrefix(n.GetReason(), "dns_move_wildcard_") {
+				t.Fatalf("Alice narrowed Cancel Change retained wildcard note: %+v", n)
+			}
+		}
+
+		// Restart batch for remaining checks (batch card, Finish, Finish Narrow).
+		start2, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: visibleDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START,
+			DnsProvider: "hetzner", ZoneBatch: true,
+		}))
+		if err != nil {
+			t.Fatalf("admin batch restart: %v", err)
+		}
+		if got := ms.applyChange(t, start2.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("apply restart: %s (%s)", got.GetState(), got.GetError())
+		}
+		batchID = ms.traffic(t, visibleDomain, true).GetDnsMove().GetBatch().GetId()
 
 		// Alice sees shared-wild with ONLY *.example.com (secret-b.example.com filtered out!),
 		// secret-wild counted ONLY under hidden_certificates=1, and can_act=false.
@@ -888,5 +955,599 @@ func TestWildcardPrivacyForHiddenProjects(t *testing.T) {
 			t.Fatalf("changes.Narrow: %v", err)
 		}
 		assertNoSecretLeak("Alice narrowed Finish Change", narrowed)
+	})
+}
+
+type oscillatingDelegationReader struct {
+	dnsproviders.DelegationReader
+	calls     atomic.Int32
+	oscillate atomic.Bool
+}
+
+func (o *oscillatingDelegationReader) Delegation(ctx context.Context, zone string) (dnsproviders.DelegationResult, error) {
+	n := o.calls.Add(1)
+	if o.oscillate.Load() && strings.EqualFold(zone, "example.com") {
+		if n%2 == 1 {
+			return dnsproviders.DelegationResult{
+				State:             dnsproviders.DelegationAgreed,
+				Nameservers:       dnsproviders.HetznerDefaultNameservers,
+				ParentState:       dnsproviders.DelegationAgreed,
+				ParentNameservers: dnsproviders.HetznerDefaultNameservers,
+				ParentTTL:         60,
+			}, nil
+		}
+		return dnsproviders.DelegationResult{
+			State:             dnsproviders.DelegationSplit,
+			ParentState:       dnsproviders.DelegationAgreed,
+			ParentNameservers: dnsproviders.HetznerDefaultNameservers,
+		}, nil
+	}
+	return o.DelegationReader.Delegation(ctx, zone)
+}
+
+// W2: (a) a multi-SAN shared certificate (*.example.com + example.com) resolves
+// its provider once per certificate per pass even if live delegation oscillates,
+// never splitting providers mid-order; (b) if one SAN fails authorization during
+// renewal of an already-issued shared certificate (such as a multi-zone cert
+// whose switched zone fails at source), Manager.issue keeps serving the existing
+// valid certificate instead of dropping *.example.com and reissuing without it.
+func TestWildcardW2SingleProviderPerOrderAndNoWildcardDrop(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		t.Parallel()
+		var followSharedCalls atomic.Int32
+		ms, ca := newMoveRenewalStand(t, backend, func(_ *dnsMoveStand, srv *Server) {
+			origFollow := srv.certificates.FollowSharedProof
+			srv.certificates.FollowSharedProof = func(ctx context.Context, certID, name, pinned string) (string, string) {
+				followSharedCalls.Add(1)
+				return origFollow(ctx, certID, name, pinned)
+			}
+		})
+		osc := &oscillatingDelegationReader{DelegationReader: ms.del}
+		ms.delegation.mu.Lock()
+		ms.delegation.inner = osc
+		ms.delegation.mu.Unlock()
+		origVerify := ca.verifyTXT
+		ca.verifyTXT = func(host, want string) (string, bool, string) {
+			if strings.HasSuffix(host, "example.org") {
+				if cfHasTXT(ms.cf, "example.org", host, want) {
+					return "cloudflare", true, ""
+				}
+				return "", false, "TXT record not found at Cloudflare for example.org"
+			}
+			return origVerify(host, want)
+		}
+		const appDomain = "app.example.com"
+		first := ms.addrs[ms.server].String()
+		second := ms.addrs[ms.second].String()
+
+		// Part (a): shared cert with BOTH *.example.com and example.com.
+		ms.addSharedCert(t, "apex-and-wild", "cloudflare", []string{"*.example.com", "example.com"}, []string{ms.project})
+		ms.seedLiveFleetDomainOnCloudflare(t, "app", appDomain)
+		ms.answersAt(cftest.DefaultNameservers, appDomain, first, second)
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, appDomain, first, second)
+		ms.del.SetZoneTTL("example.com", 60)
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+		})
+
+		// Initial issuance covers both *.example.com and example.com via Cloudflare.
+		if err := ms.f.server.certificates.Tick(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := ca.provers(); !slices.Equal(got, []string{"cloudflare", "cloudflare"}) {
+			t.Fatalf("initial provers = %v, want [cloudflare cloudflare]", got)
+		}
+
+		// Start zone batch -> Hetzner.
+		start, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START,
+			DnsProvider: "hetzner", ZoneBatch: true,
+		}))
+		if err != nil {
+			t.Fatalf("batch start: %v", err)
+		}
+		if got := ms.applyChange(t, start.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("apply start: %s (%s)", got.GetState(), got.GetError())
+		}
+		// Let the initial post-start check settle before oscillating delegation.
+		_ = ms.traffic(t, appDomain, true)
+
+		// Set ms.del to Hetzner for the fake CA while oscillating Delegation
+		// between destination (odd) and split (even): because followDelegation
+		// memoizes FollowSharedProof once per sharedCert, both *.example.com
+		// and example.com get Hetzner together without splitting!
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: dnsproviders.HetznerDefaultNameservers, ParentTTL: 60,
+		})
+		followSharedCalls.Store(0)
+		osc.calls.Store(0)
+		osc.oscillate.Store(true)
+		if ok, err := ms.f.server.certificates.RenewDomainNow(t.Context(), appDomain); err != nil || !ok {
+			t.Fatalf("RenewDomainNow = (%v, %v)", ok, err)
+		}
+		if err := ms.f.server.certificates.Tick(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		osc.oscillate.Store(false)
+		if got := ca.provers(); !slices.Equal(got, []string{"cloudflare", "cloudflare", "hetzner", "hetzner"}) {
+			t.Fatalf("oscillating multi-SAN provers = %v, want [cloudflare cloudflare hetzner hetzner]", got)
+		}
+		if got := followSharedCalls.Load(); got != 1 {
+			t.Fatalf("FollowSharedProof calls during single multi-SAN cert pass = %d, want 1", got)
+		}
+
+		// Restore source delegation so Cancel is allowed, then test Part (b):
+		// multi-zone shared cert where *.example.com fails authorization after
+		// registrar switch while *.example.org passes. Manager.issue must NOT
+		// drop *.example.com and reissue without it!
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+		})
+		ms.advance(time.Minute)
+		_ = ms.traffic(t, appDomain, true)
+		ms.probedThroughAll(t, 49*time.Hour, appDomain)
+		_ = ms.traffic(t, appDomain, true)
+		cancelResp, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_CANCEL,
+			ZoneBatch: true,
+		}))
+		if err != nil {
+			t.Fatalf("batch cancel: %v", err)
+		}
+		if got := ms.applyChange(t, cancelResp.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("apply cancel: %s (%s)", got.GetState(), got.GetError())
+		}
+		apply(t, ms.person, propose(t, ms.person, "Add example.org to cloudflare", &dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Kind: string(dnsprovider.Kind), Name: "cloudflare"},
+			Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_DnsProvider{DnsProvider: &resourcev1.DnsProvider{
+				Provider: dnsprovider.Cloudflare, ApiToken: dnsToken, Zones: []string{"example.com", "example.org"}, Projects: []string{ms.project},
+			}}},
+		}))
+		// Update apex-and-wild into a multi-zone cert covering *.example.com + *.example.org.
+		apply(t, ms.person, propose(t, ms.person, "Make multi-zone cert", &dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Kind: string(certificate.Kind), Name: "apex-and-wild"},
+			Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Certificate{Certificate: &resourcev1.DnsCertificate{
+				Domains: []string{"*.example.com", "*.example.org"}, DnsProvider: "cloudflare", Projects: []string{ms.project},
+			}}},
+		}))
+		ms.del.SetDelegation("example.org", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+		})
+		if err := ms.f.server.certificates.Tick(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+
+		type certHeldState struct {
+			Gen      int      `json:"gen"`
+			Names    []string `json:"names"`
+			Dropped  []string `json:"dropped"`
+			Failures int      `json:"failures"`
+			Message  string   `json:"message"`
+		}
+		readHeld := func() certHeldState {
+			t.Helper()
+			var raw []byte
+			if err := ms.f.store.View(t.Context(), func(tx *store.Tx) error {
+				var err error
+				raw, err = tx.GetSetting(t.Context(), "certificates.state")
+				return err
+			}); err != nil {
+				t.Fatalf("read certificates.state: %v", err)
+			}
+			var all map[string]certHeldState
+			if err := json.Unmarshal(raw, &all); err != nil {
+				t.Fatalf("unmarshal certificates.state: %v", err)
+			}
+			for h, st := range all {
+				if strings.HasPrefix(h, "crt_") {
+					return st
+				}
+			}
+			t.Fatalf("no crt_ holder in certificates.state: %+v", all)
+			return certHeldState{}
+		}
+
+		before := readHeld()
+		if !slices.Contains(before.Names, "*.example.com") || !slices.Contains(before.Names, "*.example.org") {
+			t.Fatalf("before renewal held = %+v, want both *.example.com and *.example.org", before)
+		}
+
+		// Now switch example.com's public delegation to Hetzner (while example.org stays
+		// on Cloudflare), so Cloudflare TXT for *.example.com fails validation while
+		// *.example.org would pass.
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: dnsproviders.HetznerDefaultNameservers, ParentTTL: 60,
+		})
+		if ok, err := ms.f.server.certificates.RenewDomainNow(t.Context(), appDomain); err != nil || !ok {
+			t.Fatalf("RenewDomainNow = (%v, %v)", ok, err)
+		}
+		if err := ms.f.server.certificates.Tick(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+
+		after := readHeld()
+		if after.Gen != before.Gen {
+			t.Fatalf("shared cert was reissued on partial failure! before=%+v after=%+v", before, after)
+		}
+		if !slices.Contains(after.Names, "*.example.com") || len(after.Dropped) != 0 {
+			t.Fatalf("shared cert dropped *.example.com: %+v", after)
+		}
+		if after.Failures == 0 || after.Message == "" {
+			t.Fatalf("expected failure count & backoff message on partial failure, got %+v", after)
+		}
+	})
+}
+
+// W3: whole-zone Release only updates shared certificates to to_provider once
+// public delegation has confirmed the destination (ConfirmedState == destination).
+// During split delegation (where MoveDelegationReachedDestination is true while
+// ConfirmedState is still source), Release keeps shared certificates on source
+// and passes the apply-time X2 check cleanly; after destination confirmation,
+// Release switches them to destination and a raw Release omitting the edit is
+// refused with the W6 wording.
+func TestWildcardW3WholeZoneReleaseConfirmedDestinationOnly(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		t.Parallel()
+		ms := newDNSMoveStandOn(t, backend)
+		const appDomain = "app.example.com"
+		first := ms.addrs[ms.server].String()
+		second := ms.addrs[ms.second].String()
+
+		ms.addSharedCert(t, "example-wild", "cloudflare", []string{"*.example.com"}, []string{ms.project})
+		ms.seedLiveFleetDomainOnCloudflare(t, "app", appDomain)
+		ms.answersAt(cftest.DefaultNameservers, appDomain, first, second)
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, appDomain, first, second)
+		ms.del.SetZoneTTL("example.com", 60)
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+		})
+
+		start, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START,
+			DnsProvider: "hetzner", ZoneBatch: true,
+		}))
+		if err != nil {
+			t.Fatalf("batch start: %v", err)
+		}
+		if got := ms.applyChange(t, start.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("apply start: %s (%s)", got.GetState(), got.GetError())
+		}
+		batchID := ms.traffic(t, appDomain, true).GetDnsMove().GetBatch().GetId()
+
+		// Move delegation into SPLIT while ConfirmedState stays "source".
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State:             dnsproviders.DelegationSplit,
+			ParentState:       dnsproviders.DelegationAgreed,
+			ParentNameservers: dnsproviders.HetznerDefaultNameservers,
+		})
+		ms.advance(time.Minute)
+		_ = ms.traffic(t, appDomain, true)
+
+		// Whole-zone Release during split keeps example-wild on cloudflare and applies cleanly!
+		relSplit, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE,
+			ZoneBatch: true, BatchId: batchID,
+		}))
+		if err != nil {
+			t.Fatalf("whole-zone release during split: %v", err)
+		}
+		if got := ms.applyChange(t, relSplit.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("apply release during split: %s (%s)", got.GetState(), got.GetError())
+		}
+		if got := ms.certSpec(t, "example-wild").GetDnsProvider(); got != "cloudflare" {
+			t.Fatalf("example-wild provider after split release = %q, want cloudflare", got)
+		}
+
+		// Re-publish app.example.com on cloudflare and run a second batch where
+		// delegation IS confirmed at Hetzner before Release.
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+		})
+		repub := propose(t, ms.person, "Republish app.example.com on cloudflare", &dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: "app"},
+			Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+				Domain:  appDomain,
+				Service: "web",
+				Port:    8080,
+				Fleet:   &resourcev1.RouteFleet{},
+				Publish: &resourcev1.RoutePublish{
+					Provider: "cloudflare",
+					Way:      resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS,
+				},
+			}}},
+			Servers: []string{ms.server, ms.second},
+		})
+		if got := ms.applyChange(t, repub); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("republish: %s (%s)", got.GetState(), got.GetError())
+		}
+		start2, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START,
+			DnsProvider: "hetzner", ZoneBatch: true,
+		}))
+		if err != nil {
+			t.Fatalf("batch start 2: %v", err)
+		}
+		if got := ms.applyChange(t, start2.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("apply start 2: %s (%s)", got.GetState(), got.GetError())
+		}
+		batchID2 := ms.traffic(t, appDomain, true).GetDnsMove().GetBatch().GetId()
+
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: dnsproviders.HetznerDefaultNameservers, ParentTTL: 60,
+		})
+		ms.advance(time.Minute)
+		_ = ms.traffic(t, appDomain, true)
+
+		// Raw release omitting the certificate edit after confirmation is refused with W6 wording.
+		if _, err := ms.person.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+			Summary: "Raw release without cert edit",
+			Edits: []*dockwellv1.Edit{{
+				Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: "app"},
+				Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+					Domain:  appDomain,
+					Service: "web",
+					Port:    8080,
+					Fleet:   &resourcev1.RouteFleet{},
+					Publish: &resourcev1.RoutePublish{Way: resourcev1.RouteWay_ROUTE_WAY_FRONT, ReleaseDnsMove: true},
+				}}},
+				Servers: []string{ms.server, ms.second},
+			}},
+		})); err == nil || !strings.Contains(err.Error(), "Plan the release again") {
+			t.Fatalf("raw post-confirmation release without cert edit = %v, want 'Plan the release again'", err)
+		}
+
+		// Planned whole-zone Release after confirmed destination switches example-wild to hetzner.
+		relConfirmed, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE,
+			ZoneBatch: true, BatchId: batchID2,
+		}))
+		if err != nil {
+			t.Fatalf("whole-zone release after confirmation: %v", err)
+		}
+		if got := ms.applyChange(t, relConfirmed.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("apply release after confirmation: %s (%s)", got.GetState(), got.GetError())
+		}
+		if got := ms.certSpec(t, "example-wild").GetDnsProvider(); got != "hetzner" {
+			t.Fatalf("example-wild provider after confirmed release = %q, want hetzner", got)
+		}
+	})
+}
+
+// W4: certificate-only changes run move checks via PlanWithCertificates. While
+// an active zone batch runs, editing a moving certificate to become multi-zone,
+// moving it off the zone, or switching its dns_provider before public DNS
+// confirms the destination is refused; staying single-zone on source, deleting
+// the certificate, or switching to to_provider once confirmed is allowed.
+func TestWildcardW4CertificateOnlyEditsGuardedDuringActiveBatch(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		t.Parallel()
+		ms := newDNSMoveStandOn(t, backend)
+		const appDomain = "app.example.com"
+		first := ms.addrs[ms.server].String()
+		second := ms.addrs[ms.second].String()
+
+		apply(t, ms.person, propose(t, ms.person, "Add example.org to cloudflare", &dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Kind: string(dnsprovider.Kind), Name: "cloudflare"},
+			Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_DnsProvider{DnsProvider: &resourcev1.DnsProvider{
+				Provider: dnsprovider.Cloudflare, ApiToken: dnsToken, Zones: []string{"example.com", "example.org"}, Projects: []string{ms.project},
+			}}},
+		}))
+		ms.addSharedCert(t, "example-wild", "cloudflare", []string{"*.example.com"}, []string{ms.project})
+		ms.addSharedCert(t, "disposable-wild", "cloudflare", []string{"*.example.com"}, []string{ms.project})
+		ms.seedLiveFleetDomainOnCloudflare(t, "app", appDomain)
+		ms.answersAt(cftest.DefaultNameservers, appDomain, first, second)
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, appDomain, first, second)
+		ms.del.SetZoneTTL("example.com", 60)
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+		})
+
+		start, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START,
+			DnsProvider: "hetzner", ZoneBatch: true,
+		}))
+		if err != nil {
+			t.Fatalf("batch start: %v", err)
+		}
+		if got := ms.applyChange(t, start.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("apply start: %s (%s)", got.GetState(), got.GetError())
+		}
+		_ = ms.traffic(t, appDomain, true)
+
+		proposeCert := func(summary, name string, spec *resourcev1.DnsCertificate) (*dockwellv1.Change, error) {
+			ed := &dockwellv1.Edit{
+				Resource: &dockwellv1.ResourceRef{Kind: string(certificate.Kind), Name: name},
+				Delete:   spec == nil,
+			}
+			if spec != nil {
+				ed.Spec = &resourcev1.Spec{Kind: &resourcev1.Spec_Certificate{Certificate: spec}}
+			}
+			res, err := ms.person.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+				Summary: summary,
+				Edits:   []*dockwellv1.Edit{ed},
+			}))
+			if err != nil {
+				return nil, err
+			}
+			return res.Msg.GetChange(), nil
+		}
+
+		// 1. Refuse adding *.example.org (multi-zone) to a moving certificate.
+		if _, err := proposeCert("Make multi-zone", "example-wild", &resourcev1.DnsCertificate{
+			Domains: []string{"*.example.com", "*.example.org"}, DnsProvider: "cloudflare", Projects: []string{ms.project},
+		}); err == nil || !strings.Contains(err.Error(), "outside example.com") {
+			t.Fatalf("cert-only multi-zone edit = %v, want refusal", err)
+		}
+
+		// 2. Refuse switching a moving certificate to hetzner before destination is confirmed.
+		if _, err := proposeCert("Early switch to hetzner", "example-wild", &resourcev1.DnsCertificate{
+			Domains: []string{"*.example.com"}, DnsProvider: "hetzner", Projects: []string{ms.project},
+		}); err == nil || !strings.Contains(err.Error(), "before public DNS confirms") {
+			t.Fatalf("cert-only early switch to hetzner = %v, want refusal", err)
+		}
+
+		// 3. Refuse moving a moving certificate completely off example.com.
+		if _, err := proposeCert("Move off zone", "example-wild", &resourcev1.DnsCertificate{
+			Domains: []string{"*.example.org"}, DnsProvider: "cloudflare", Projects: []string{ms.project},
+		}); err == nil || !strings.Contains(err.Error(), "move off example.com") {
+			t.Fatalf("cert-only move off zone = %v, want refusal", err)
+		}
+
+		// 4. Refuse creating a brand-new multi-zone cert covering example.com + example.org.
+		if _, err := proposeCert("New multi-zone", "bad-multi", &resourcev1.DnsCertificate{
+			Domains: []string{"*.example.com", "*.example.org"}, DnsProvider: "cloudflare", Projects: []string{ms.project},
+		}); err == nil || !strings.Contains(err.Error(), "outside example.com") {
+			t.Fatalf("new multi-zone cert during batch = %v, want refusal", err)
+		}
+
+		// 5. Allow single-zone edit staying on cloudflare (adding example.com apex).
+		chKeep, err := proposeCert("Add apex", "example-wild", &resourcev1.DnsCertificate{
+			Domains: []string{"*.example.com", "example.com"}, DnsProvider: "cloudflare", Projects: []string{ms.project},
+		})
+		if err != nil {
+			t.Fatalf("single-zone cert edit refused: %v", err)
+		}
+		if got := ms.applyChange(t, chKeep); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("apply single-zone cert edit: %s (%s)", got.GetState(), got.GetError())
+		}
+
+		// 6. Allow deleting a moving certificate.
+		chDel, err := proposeCert("Delete disposable cert", "disposable-wild", nil)
+		if err != nil {
+			t.Fatalf("delete moving cert refused: %v", err)
+		}
+		if got := ms.applyChange(t, chDel); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("apply delete moving cert: %s (%s)", got.GetState(), got.GetError())
+		}
+
+		// 7. Once public DNS confirms Hetzner, switching example-wild to hetzner is allowed.
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: dnsproviders.HetznerDefaultNameservers, ParentTTL: 60,
+		})
+		ms.advance(time.Minute)
+		_ = ms.traffic(t, appDomain, true)
+
+		chSwitch, err := proposeCert("Switch to hetzner after confirmation", "example-wild", &resourcev1.DnsCertificate{
+			Domains: []string{"*.example.com", "example.com"}, DnsProvider: "hetzner", Projects: []string{ms.project},
+		})
+		if err != nil {
+			t.Fatalf("post-confirmation cert switch refused: %v", err)
+		}
+		if got := ms.applyChange(t, chSwitch); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("apply post-confirmation cert switch: %s (%s)", got.GetState(), got.GetError())
+		}
+	})
+}
+
+// W7: the install-admin requirement for starting or cancelling a zone move that
+// carries a shared certificate is enforced in checkBatchScopeRules too (covering
+// raw ProposeChange Start/Cancel and UndoChange of Start), while JOIN_BATCH of
+// a developer's own late route onto an active batch remains allowed.
+func TestWildcardW7AdminEnforcedOnRawStartCancelUndoWhileJoinAllowed(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		t.Parallel()
+		ms := newDNSMoveStandOn(t, backend)
+		const appDomain, lateDomain = "app.example.com", "late.example.com"
+		first := ms.addrs[ms.server].String()
+		second := ms.addrs[ms.second].String()
+
+		ms.addSharedCert(t, "example-wild", "cloudflare", []string{"*.example.com"}, []string{ms.project})
+		ms.seedLiveFleetDomainOnCloudflare(t, "app", appDomain)
+		ms.answersAt(cftest.DefaultNameservers, appDomain, first, second)
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, appDomain, first, second)
+		ms.del.SetZoneTTL("example.com", 60)
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+		})
+
+		aliceCtx := changes.AsDockwell(place.WithCaller(t.Context(), place.Caller{
+			UserID: "usr_alice",
+			Grants: []store.Grant{{ProjectID: ms.project, Role: store.RoleDeveloper}},
+		}))
+
+		// 1. Raw batch Start by Alice (who holds the ONLY route in example.com) is refused with PermissionDenied.
+		if _, err := ms.dom.Changes.ProposeChange(aliceCtx, connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+			Summary: "Raw batch start by developer",
+			Edits: []*dockwellv1.Edit{{
+				Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: "app"},
+				Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+					Domain:  appDomain,
+					Service: "web",
+					Port:    8080,
+					Fleet:   &resourcev1.RouteFleet{},
+					Publish: &resourcev1.RoutePublish{
+						Provider: "cloudflare",
+						Way:      resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS,
+						Move: &resourcev1.RouteDnsMove{
+							Provider: "hetzner",
+							Way:      resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS,
+							BatchId:  "dmb_raw_start",
+						},
+					},
+				}}},
+				Servers: []string{ms.server, ms.second},
+			}},
+		})); err == nil || connect.CodeOf(err) != connect.CodePermissionDenied {
+			t.Fatalf("Alice raw batch Start = %v, want PermissionDenied", err)
+		}
+
+		// 2. Admin starts the zone batch legitimately.
+		start, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDomain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START,
+			DnsProvider: "hetzner", ZoneBatch: true,
+		}))
+		if err != nil {
+			t.Fatalf("admin batch start: %v", err)
+		}
+		appliedStart := ms.applyChange(t, start.Msg.GetChange())
+		if appliedStart.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("apply start: %s (%s)", appliedStart.GetState(), appliedStart.GetError())
+		}
+		batchID := ms.traffic(t, appDomain, true).GetDnsMove().GetBatch().GetId()
+
+		// 3. Alice cannot Undo Admin's Start change (even though she holds every edited route).
+		if _, err := ms.dom.Changes.UndoChange(aliceCtx, connect.NewRequest(&dockwellv1.UndoChangeRequest{
+			Id: appliedStart.GetId(),
+		})); err == nil || connect.CodeOf(err) != connect.CodePermissionDenied {
+			t.Fatalf("Alice UndoChange of Start = %v, want PermissionDenied", err)
+		}
+
+		// 4. Alice cannot raw-propose a batch Cancel either.
+		if _, err := ms.dom.Changes.ProposeChange(aliceCtx, connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+			Summary: "Raw cancel by developer",
+			Edits: []*dockwellv1.Edit{{
+				Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: "app"},
+				Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+					Domain:  appDomain,
+					Service: "web",
+					Port:    8080,
+					Fleet:   &resourcev1.RouteFleet{},
+					Publish: &resourcev1.RoutePublish{
+						Provider: "cloudflare",
+						Way:      resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS,
+					},
+				}}},
+				Servers: []string{ms.server, ms.second},
+			}},
+		})); err == nil || connect.CodeOf(err) != connect.CodePermissionDenied {
+			t.Fatalf("Alice raw batch Cancel = %v, want PermissionDenied", err)
+		}
+
+		// 5. Alice CAN still JOIN_BATCH her own late route onto the active batch.
+		ms.seedLiveFleetDomainOnCloudflare(t, "late", lateDomain)
+		ms.answersAt(cftest.DefaultNameservers, lateDomain, first, second)
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, lateDomain, first, second)
+		joinResp, err := ms.dom.PlanDnsProviderMove(aliceCtx, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain:    lateDomain,
+			Action:    dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_JOIN_BATCH,
+			ZoneBatch: true,
+			BatchId:   batchID,
+		}))
+		if err != nil {
+			t.Fatalf("Alice JOIN_BATCH refused: %v", err)
+		}
+		if got := ms.applyChange(t, joinResp.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("apply Alice JOIN_BATCH: %s (%s)", got.GetState(), got.GetError())
+		}
 	})
 }

@@ -594,16 +594,24 @@ func TestSharedWildcardFollowsDelegationWaitAtPinnedZoneAndBackoff(t *testing.T)
 	}
 	zoneID := zones[0].ID
 
-	// 1. FollowSharedProof hands *.example.com to hetzner with WaitAtZone=true and pinned zone ID.
+	// 1. FollowSharedProof hands both *.example.com and example.com on one
+	// shared certificate to hetzner in a single call per pass (W2: never splits
+	// providers across SANs within one order even if live delegation oscillates).
 	var singleCalls, sharedCalls int
 	m.FollowProof = func(context.Context, string, string, string, string) (string, string) {
 		singleCalls++
 		return "", ""
 	}
 	handedOff := true
-	m.FollowSharedProof = func(_ context.Context, certID, name, pinned string) (string, string) {
+	oscillate := true
+	m.FollowSharedProof = func(_ context.Context, certID, _ string, pinned string) (string, string) {
 		sharedCalls++
-		if certID == "crt_wild" && name == "*.example.com" && pinned == "cloudflare" && handedOff {
+		if certID == "crt_wild" && pinned == "cloudflare" && handedOff {
+			if oscillate && sharedCalls > 1 {
+				// If followDelegation wrongly called FollowSharedProof twice in
+				// one pass, the second SAN would split back to source!
+				return "", ""
+			}
 			return "hetzner", zoneID
 		}
 		return "", ""
@@ -611,29 +619,46 @@ func TestSharedWildcardFollowsDelegationWaitAtPinnedZoneAndBackoff(t *testing.T)
 	w := &want{
 		Holder:   "crt_wild",
 		Name:     "example-wild",
-		Names:    []string{"*.example.com"},
-		Provider: map[string]string{"*.example.com": "cloudflare"},
+		Shared:   true,
+		Names:    []string{"*.example.com", "example.com"},
+		Provider: map[string]string{"*.example.com": "cloudflare", "example.com": "cloudflare"},
 		ZoneID:   map[string]string{},
-		Follow:   map[string]follow{"*.example.com": {sharedCert: "crt_wild", pinned: "cloudflare"}},
+		Follow: map[string]follow{
+			"*.example.com": {sharedCert: "crt_wild", pinned: "cloudflare"},
+			"example.com":   {sharedCert: "crt_wild", pinned: "cloudflare"},
+		},
 	}
 	m.followDelegation(t.Context(), w)
 	if singleCalls != 0 || sharedCalls != 1 {
-		t.Fatalf("calls: single=%d shared=%d, want 0, 1", singleCalls, sharedCalls)
+		t.Fatalf("calls: single=%d shared=%d, want 0, 1 (memoized per sharedCert)", singleCalls, sharedCalls)
 	}
-	if w.Provider["*.example.com"] != "hetzner" || w.ZoneID["*.example.com"] != zoneID || !w.WaitAtZone["*.example.com"] {
+	if w.Provider["*.example.com"] != "hetzner" || w.ZoneID["*.example.com"] != zoneID || !w.WaitAtZone["*.example.com"] ||
+		w.Provider["example.com"] != "hetzner" || w.ZoneID["example.com"] != zoneID || !w.WaitAtZone["example.com"] {
 		t.Fatalf("handed off want = %+v", w)
 	}
+	oscillate = false
 
-	// 2. solver.write enforces pinnedZones for wildcard names (*.example.com -> host example.com).
+	// 2. solver.write enforces exact identifier pinnedZones (and never lets a
+	// wildcard authorization cross-read an apex pin).
 	sGood := &solver{
 		m:           m,
 		providers:   map[string]dnsproviders.API{"hetzner": api},
 		zones:       map[string][]dnsproviders.Zone{"hetzner": zones},
-		pinnedZones: map[string]string{"*.example.com": zoneID},
+		pinnedZones: map[string]string{"example.com": "cf-source-zone", "*.example.com": zoneID},
 	}
 	defer sGood.cleanup(t.Context())
-	if ns, err := sGood.write(t.Context(), "hetzner", "example.com", "wild-tok"); err != nil || len(ns) == 0 {
+	if ns, err := sGood.write(t.Context(), "hetzner", "*.example.com", "wild-tok"); err != nil || len(ns) == 0 {
 		t.Fatalf("write pinned match = (%v, %v)", ns, err)
+	}
+	sNoWildPin := &solver{
+		m:           m,
+		providers:   map[string]dnsproviders.API{"hetzner": api},
+		zones:       map[string][]dnsproviders.Zone{"hetzner": zones},
+		pinnedZones: map[string]string{"example.com": "cf-source-zone"},
+	}
+	defer sNoWildPin.cleanup(t.Context())
+	if ns, err := sNoWildPin.write(t.Context(), "hetzner", "*.example.com", "wild-tok-2"); err != nil || len(ns) == 0 {
+		t.Fatalf("wildcard write should not cross-read apex pin: (%v, %v)", ns, err)
 	}
 	sBad := &solver{
 		m:           m,
@@ -641,7 +666,7 @@ func TestSharedWildcardFollowsDelegationWaitAtPinnedZoneAndBackoff(t *testing.T)
 		zones:       map[string][]dnsproviders.Zone{"hetzner": zones},
 		pinnedZones: map[string]string{"*.example.com": "wrong-zone-id"},
 	}
-	if _, err := sBad.write(t.Context(), "hetzner", "example.com", "wild-tok"); err == nil || !strings.Contains(err.Error(), "pinned zone") {
+	if _, err := sBad.write(t.Context(), "hetzner", "*.example.com", "wild-tok"); err == nil || !strings.Contains(err.Error(), "pinned zone") {
 		t.Fatalf("write pinned mismatch = %v, want pinned zone error", err)
 	}
 

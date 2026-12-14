@@ -308,6 +308,12 @@ func (pl *Placer) resourcePlace(ctx context.Context, r store.Resource) (Place, e
 	return pl.scoped(ctx, r.Scope)
 }
 
+// Scope is the place a scope ID makes: an environment's, a project's, or the
+// install's for a server or the organization.
+func (pl *Placer) Scope(ctx context.Context, scopeID string) (Place, error) {
+	return pl.scoped(ctx, scopeID)
+}
+
 // scoped is the place a scope ID makes: an environment's, a project's, or the
 // install's for a server or the organization.
 func (pl *Placer) scoped(ctx context.Context, scopeID string) (Place, error) {

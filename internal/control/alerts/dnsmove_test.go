@@ -3,6 +3,8 @@
 package alerts
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -983,6 +985,75 @@ func TestWildcardCertificateSwitchHoldAlerts(t *testing.T) {
 		}
 		if postF == nil || postF.facts.Variant != "dns_move_wildcard_after_switch" {
 			t.Fatalf("post-switch standalone wildcard stall = %+v, want dns_move_wildcard_after_switch", postF)
+		}
+
+		// W5: unreadable ZoneIDOf on a same-kind second connection names the
+		// failing connection and fix ("Replace cloudflare-b's token in DNS connections").
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			if err := incidentTestChange(ctx, tx, "chg_seed2", store.ChangeApplied, dayAgo); err != nil {
+				return err
+			}
+			if _, err := tx.AddRevision(ctx, store.NewRevision{
+				ID: "dnp_cf_b", Kind: string(dnsprovider.Kind), Scope: "org_1", Name: "cloudflare-b", Change: "chg_seed2", At: now,
+				Spec: mustSpec(&resourcev1.DnsProvider{Provider: dnsprovider.Cloudflare, Zones: []string{"unreadable.test"}, EveryProject: true}),
+			}); err != nil {
+				return err
+			}
+			if _, err := tx.AddRevision(ctx, store.NewRevision{
+				ID: "crt_unreadable", Kind: "certificate", Scope: "org_1", Name: "unreadable-wild", Change: "chg_seed2", At: now,
+				Spec: mustSpec(&resourcev1.DnsCertificate{Domains: []string{"*.unreadable.test"}, DnsProvider: "cloudflare-b", Projects: []string{"prj_1"}}),
+			}); err != nil {
+				return err
+			}
+			_, err := tx.AddRevision(ctx, store.NewRevision{
+				ID: "rt_unread", Kind: string(route.Kind), Scope: "env_1", Name: "unread", Change: "chg_seed2", At: now,
+				Spec: mustSpec(&resourcev1.Route{Domain: "app.unreadable.test", Path: "/", Service: "web", Fleet: &resourcev1.RouteFleet{}, Publish: &resourcev1.RoutePublish{
+					Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS,
+					Move: &resourcev1.RouteDnsMove{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS, BatchId: "dmb_unread"},
+				}}),
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.PutDNSMoveBatch(ctx, store.DNSMoveBatch{
+				ID: "dmb_unread", Zone: "unreadable.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZoneID: "z_cf_1",
+				ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive,
+				StartedAt: dayAgo, UpdatedAt: checked,
+			}); err != nil {
+				return err
+			}
+			return tx.PutDNSProviderMove(ctx, store.DNSProviderMove{
+				Domain: "app.unreadable.test", RouteID: "rt_unread", BatchID: "dmb_unread", Phase: store.DNSMoveDualPublished,
+				FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "unreadable.test", FromZoneID: "z_cf_1",
+				ToProvider: "hetzner", ToProviderKind: "hetzner", ToZone: "unreadable.test",
+				StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked,
+				WaitingOn: publish.WaitingNameservers, WaitingSince: &dayAgo,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		e.DNSZoneID = func(_ context.Context, provider, _ string) (string, error) {
+			if provider == "cloudflare-b" {
+				return "", errors.New("token revoked")
+			}
+			return "z_cf_1", nil
+		}
+		unreadStalled, err := s.movesStalled(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var unreadF *finding
+		for i := range unreadStalled {
+			if unreadStalled[i].thing == "dns-move-stalled:batch:dmb_unread:unjoined" {
+				unreadF = &unreadStalled[i]
+				break
+			}
+		}
+		if unreadF == nil || unreadF.facts.Variant != "dns_move_zone_records_unreadable" ||
+			!strings.Contains(unreadF.detail, "Replace cloudflare-b's token in DNS connections") {
+			t.Fatalf("W5 unreadable provider batch stall = %+v, want cloudflare-b fix", unreadF)
 		}
 	})
 }

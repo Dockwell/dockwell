@@ -720,7 +720,7 @@ export function ZoneMoveBatchBody({
       {cancelReason ? <p className="zone-batch-meta">{cancelReason}</p> : null}
       {!batch.canAct ? (
         <p className="zone-batch-meta">
-          {batch.certificates.length > 0 && !isInstallAdmin ? (
+          {certTotal > 0 && !isInstallAdmin ? (
             <Trans>This move includes a shared certificate. Ask an install admin to act on it.</Trans>
           ) : (
             <Trans>Ask an install admin or someone with access to every project in {zone} to act on this move.</Trans>

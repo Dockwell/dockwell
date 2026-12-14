@@ -4165,7 +4165,8 @@ describe("a fleet domain's traffic path", () => {
       expect(onStartPreview).toHaveBeenCalledWith("hetzner", { zoneBatch: true });
       rPreview.unmount();
 
-      // Non-admin with hidden wildcard certificate gets a disabled Move zone button and no cert leak.
+      // Non-admin with hidden wildcard certificate gets a disabled Move zone button,
+      // install-admin wording (even across multiple visible domains, W6), and no cert leak.
       const rHiddenPreview = renderWithApi(
         <TrafficPathView
           path={previewPath}
@@ -4181,7 +4182,7 @@ describe("a fleet domain's traffic path", () => {
             onFinish: vi.fn(),
             zoneBatchPreview: create(DnsZoneBatchPreviewSchema, {
               zone: "example.com",
-              domains: ["solo.example.com"],
+              domains: ["solo.example.com", "api.example.com"],
               hiddenCertificates: 1,
               canAct: false,
             }),
@@ -4190,8 +4191,119 @@ describe("a fleet domain's traffic path", () => {
         {},
       );
       expect(screen.getByRole("button", { name: "Move zone example.com to Hetzner DNS" })).toBeDisabled();
-      expect(screen.getByText("Moving example.com needs an install admin.")).toBeVisible();
+      expect(
+        screen.getByText("Moving example.com includes a shared certificate and needs an install admin."),
+      ).toBeVisible();
       rHiddenPreview.unmount();
+
+      // W6: hidden-only certificate on standalone move hold and active batch card
+      // also asks for an install admin (not project access), and post-switch hold says "Move zone".
+      const hiddenSoloPath = create(TrafficPathSchema, {
+        domain: "solo.example.com",
+        environmentId: "env_1",
+        entry: {
+          provider: "cloudflare",
+          providerKind: "cloudflare",
+          zone: "example.com",
+          ttl: 60,
+          records: [{ type: "A", address: "203.0.113.10", serverId: "srv_1", serverName: "web-1" }],
+        },
+        ingress: [{ serverId: "srv_1", serverName: "web-1", healthy: true }],
+        dnsMove: {
+          phase: DnsMovePhase.VERIFIED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          detailCode: DnsMoveDetailCode.BATCH_WILDCARD_REQUIRES_BATCH,
+          hiddenSiblingCertificates: 1,
+          canStartZoneBatch: false,
+        },
+      });
+      const rHiddenSolo = renderWithApi(
+        <TrafficPathView
+          path={hiddenSoloPath}
+          dnsMoveActions={{
+            moveTargets: [],
+            mayMoveDns: true,
+            mayForceCheck: false,
+            checkingMove: false,
+            onStart: vi.fn(),
+            onPickTarget: vi.fn(),
+            onCheckMove: vi.fn(),
+            onCancel: vi.fn(),
+            onFinish: vi.fn(),
+          }}
+        />,
+        {},
+      );
+      expect(
+        screen.getByText(
+          /1 shared certificate in example\.com is still on Cloudflare after example\.com switched to Hetzner\. Move zone example\.com or have an install admin update the certificate before finishing\./,
+        ),
+      ).toBeVisible();
+      expect(
+        screen.getByText("Ask an install admin to move the whole zone with its shared certificate."),
+      ).toBeVisible();
+      rHiddenSolo.unmount();
+
+      const hiddenBatchPath = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        environmentId: "env_1",
+        entry: {
+          provider: "cloudflare",
+          providerKind: "cloudflare",
+          zone: "example.com",
+          ttl: 60,
+          records: [{ type: "A", address: "203.0.113.10", serverId: "srv_1", serverName: "web-1" }],
+        },
+        ingress: [{ serverId: "srv_1", serverName: "web-1", healthy: true }],
+        dnsMove: {
+          phase: DnsMovePhase.VERIFIED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          batch: {
+            id: "dmb_hidden_cert",
+            zone: "example.com",
+            fromProvider: "cloudflare",
+            fromProviderKind: "cloudflare",
+            toProvider: "hetzner",
+            toProviderKind: "hetzner",
+            phase: DnsMovePhase.VERIFIED,
+            canAct: false,
+            canFinish: false,
+            members: [{ domain: "app.example.com", phase: DnsMovePhase.VERIFIED, canFinish: false }],
+            hiddenCertificates: 1,
+          },
+        },
+      });
+      const rHiddenBatch = renderWithApi(
+        <TrafficPathView
+          path={hiddenBatchPath}
+          dnsMoveActions={{
+            moveTargets: [],
+            mayMoveDns: true,
+            mayForceCheck: false,
+            checkingMove: false,
+            onStart: vi.fn(),
+            onPickTarget: vi.fn(),
+            onCheckMove: vi.fn(),
+            onCancel: vi.fn(),
+            onFinish: vi.fn(),
+          }}
+        />,
+        {},
+      );
+      expect(
+        screen.getByText("This move includes a shared certificate. Ask an install admin to act on it."),
+      ).toBeVisible();
+      rHiddenBatch.unmount();
     });
   });
 });

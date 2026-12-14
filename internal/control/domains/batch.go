@@ -165,18 +165,47 @@ func (h *Handler) classifyZoneCertHold(ctx context.Context, q publish.ZoneCertif
 		q.ZoneIDOf = h.Cloudflare.ZoneIDOf
 	}
 	if h.db == nil {
-		return publish.ZoneCertificateHoldResult{Unreadable: true}
+		return publish.ZoneCertificateHoldResult{Unreadable: true, UnreadableCertStore: true}
 	}
-	var res publish.ZoneCertificateHoldResult
+	var certs []publish.ZoneCertificate
+	var certsUnreadable bool
+	var recUnreadable bool
+	fromZoneID := strings.TrimSpace(q.FromZoneID)
+	fromKind := strings.TrimSpace(q.FromProviderKind)
 	if err := h.db.View(ctx, func(tx *store.Tx) error {
-		certs, unreadable := publish.LoadZoneCertificates(ctx, tx)
-		res = publish.ClassifyZoneCertificates(ctx, tx, q, certs)
-		if unreadable {
-			res.Unreadable = true
+		certs, certsUnreadable = publish.LoadZoneCertificates(ctx, tx)
+		if fromZoneID == "" {
+			zid, rk, bad := publish.ResolveFromZoneID(ctx, tx, q.Zone, q.FromProvider, fromKind, q.AnchorRouteIDs)
+			if bad {
+				recUnreadable = true
+			} else {
+				if zid != "" {
+					fromZoneID = zid
+				}
+				if rk != "" && fromKind == "" {
+					fromKind = rk
+				}
+			}
 		}
 		return nil
 	}); err != nil {
-		return publish.ZoneCertificateHoldResult{Unreadable: true}
+		return publish.ZoneCertificateHoldResult{Unreadable: true, UnreadableCertStore: true}
+	}
+	if fromZoneID != "" {
+		q.FromZoneID = fromZoneID
+	}
+	if fromKind != "" {
+		q.FromProviderKind = fromKind
+	}
+	// W5: run ClassifyZoneCertificates outside the DB read transaction so live
+	// ZoneIDOf calls never hold a SQLite/Postgres read transaction open.
+	res := publish.ClassifyZoneCertificates(ctx, nil, q, certs)
+	if certsUnreadable {
+		res.Unreadable = true
+		res.UnreadableCertStore = true
+	}
+	if recUnreadable {
+		res.Unreadable = true
 	}
 	return res
 }
@@ -1042,8 +1071,12 @@ func (h *Handler) planDNSMoveBatch(
 			AnchorRouteIDs: []string{anchorRoute.res.ID},
 		})
 		if startHold.RecordsUnreadable || startCertHold.Unreadable {
+			if !startHold.RecordsUnreadable && startCertHold.Unreadable {
+				return nil, connect.NewError(connect.CodeUnavailable,
+					errors.New(startCertHold.UnreadableMessage(zone, "starting the move", callerIsInstallAdmin(ctx))))
+			}
 			return nil, connect.NewError(connect.CodeUnavailable,
-				fmt.Errorf("couldn't read DNS receipts or shared certificates for %s to verify the zone before starting the move. Try again in a moment", zone))
+				fmt.Errorf("couldn't read DNS receipts for %s to verify the zone before starting the move. Check the control plane logs and try again", zone))
 		}
 		if len(startCertHold.BlockedMultiZone) > 0 {
 			c := startCertHold.BlockedMultiZone[0]
@@ -1405,7 +1438,7 @@ func (h *Handler) planDNSMoveBatch(
 		})
 		if finishCertHold.Unreadable {
 			return nil, connect.NewError(connect.CodeUnavailable,
-				fmt.Errorf("couldn't read shared certificates for %s to verify the zone before finishing. Try again in a moment", bv.Batch.Zone))
+				errors.New(finishCertHold.UnreadableMessage(bv.Batch.Zone, "finishing", callerIsInstallAdmin(ctx))))
 		}
 		if len(finishCertHold.BlockedMultiZone) > 0 {
 			c := finishCertHold.BlockedMultiZone[0]
@@ -1548,10 +1581,10 @@ func (h *Handler) planDNSMoveBatch(
 			AnchorRouteIDs:   memberRouteIDs,
 		})
 		cancelAdminMsg := "an install admin can cancel a zone move without contacting the destination DNS provider"
-		if !m.GetReleaseWithoutDelete() && (len(cancelCertHold.Moving) > 0 || len(cancelCertHold.BlockedMultiZone) > 0) {
+		if !m.GetReleaseWithoutDelete() && (len(cancelCertHold.Moving) > 0 || len(cancelCertHold.BlockedMultiZone) > 0 || cancelCertHold.Unreadable) {
 			cancelAdminMsg = fmt.Sprintf("cancelling %s's zone move affects a shared certificate, which only an install admin can do", bv.Batch.Zone)
 		}
-		if err := h.checkBatchPermissions(ctx, bv.Batch.Zone, members, m.GetReleaseWithoutDelete() || len(cancelCertHold.Moving) > 0 || len(cancelCertHold.BlockedMultiZone) > 0, cancelAdminMsg); err != nil {
+		if err := h.checkBatchPermissions(ctx, bv.Batch.Zone, members, m.GetReleaseWithoutDelete() || len(cancelCertHold.Moving) > 0 || len(cancelCertHold.BlockedMultiZone) > 0 || cancelCertHold.Unreadable, cancelAdminMsg); err != nil {
 			return nil, err
 		}
 		if err := h.loadZoneRoutePlacements(ctx, members); err != nil {
@@ -1687,7 +1720,10 @@ func (h *Handler) planDNSMoveBatch(
 			FromZones:        h.providerZones(ctx, bv.Batch.FromProvider),
 			AnchorRouteIDs:   memberRouteIDs,
 		})
-		switchedToDest := false
+		memberMoves := make([]store.DNSProviderMove, 0, len(bv.Members))
+		for i := range bv.Members {
+			memberMoves = append(memberMoves, bv.Members[i].Move)
+		}
 		for i := range members {
 			zr := members[i]
 			curPub := zr.br.spec.GetPublish()
@@ -1699,9 +1735,6 @@ func (h *Handler) planDNSMoveBatch(
 					return nil, h.Changes.Error(ctx, err)
 				}
 				next.Publish.CertificateDnsProvider, next.Publish.CertificateDnsZoneId = provider, zoneID
-				if provider == bv.Batch.ToProvider {
-					switchedToDest = true
-				}
 			}
 			edits = append(edits, &dockwellv1.Edit{
 				Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: zr.br.res.Scope, Name: zr.br.res.Name},
@@ -1709,14 +1742,10 @@ func (h *Handler) planDNSMoveBatch(
 				Servers:  zr.br.placed,
 			})
 		}
-		if !switchedToDest && len(releaseCertHold.Moving) > 0 {
-			for i := range bv.Members {
-				if publish.MoveDelegationReachedDestination(bv.Members[i].Move) {
-					switchedToDest = true
-					break
-				}
-			}
-		}
+		// W3: whole-zone Release only updates shared certificates when public
+		// delegation has confirmed the destination (or Finish already started),
+		// matching route pins and the apply-time X2 check.
+		switchedToDest := publish.BatchDelegationConfirmedDestination(memberMoves) || bv.Phase == store.DNSMoveFinishing
 		if switchedToDest && len(releaseCertHold.Moving) > 0 {
 			_, toLabel := h.moveProviderLabels(ctx, bv.Batch.FromProvider, bv.Batch.ToProvider)
 			for i := range releaseCertHold.Moving {

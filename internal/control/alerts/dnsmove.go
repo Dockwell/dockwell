@@ -31,6 +31,7 @@ type zoneHoldData struct {
 	batchCertHolds      map[string]publish.ZoneCertificateHoldResult
 	standaloneCertHolds map[string]publish.ZoneCertificateHoldResult
 	recordsUnreadable   bool
+	certsUnreadable     bool
 }
 
 func (d zoneHoldData) batchHoldFor(batchID string) publish.ZoneHoldResult {
@@ -59,9 +60,13 @@ func (d zoneHoldData) batchCertHoldFor(batchID string) publish.ZoneCertificateHo
 		if d.recordsUnreadable {
 			h.Unreadable = true
 		}
+		if d.certsUnreadable {
+			h.Unreadable = true
+			h.UnreadableCertStore = true
+		}
 		return h
 	}
-	return publish.ZoneCertificateHoldResult{Unreadable: d.recordsUnreadable}
+	return publish.ZoneCertificateHoldResult{Unreadable: d.recordsUnreadable || d.certsUnreadable, UnreadableCertStore: d.certsUnreadable}
 }
 
 func (d zoneHoldData) standaloneCertHoldFor(domain string) publish.ZoneCertificateHoldResult {
@@ -70,9 +75,13 @@ func (d zoneHoldData) standaloneCertHoldFor(domain string) publish.ZoneCertifica
 		if d.recordsUnreadable {
 			h.Unreadable = true
 		}
+		if d.certsUnreadable {
+			h.Unreadable = true
+			h.UnreadableCertStore = true
+		}
 		return h
 	}
-	return publish.ZoneCertificateHoldResult{Unreadable: d.recordsUnreadable}
+	return publish.ZoneCertificateHoldResult{Unreadable: d.recordsUnreadable || d.certsUnreadable, UnreadableCertStore: d.certsUnreadable}
 }
 
 func (s *signals) loadZoneHoldData(
@@ -92,6 +101,14 @@ func (s *signals) loadZoneHoldData(
 	if s.e.DB == nil || (!needBatches && !needRoutes) {
 		return out
 	}
+	type certQueryItem struct {
+		query  publish.ZoneCertificateHoldQuery
+		recBad bool
+	}
+	var zoneCerts []publish.ZoneCertificate
+	var certsUnreadable bool
+	batchCertQueries := map[string]*certQueryItem{}
+	standaloneCertQueries := map[string]*certQueryItem{}
 	if err := s.e.DB.View(ctx, func(tx *store.Tx) error {
 		if needBatches {
 			batches, err := tx.DNSMoveBatchesActive(ctx)
@@ -181,13 +198,14 @@ func (s *signals) loadZoneHoldData(
 		slices.SortFunc(candidates, func(a, b publish.ZoneCandidateRoute) int {
 			return strings.Compare(a.Domain, b.Domain)
 		})
-		zoneCerts, certsUnreadable := publish.LoadZoneCertificates(ctx, tx)
+		zoneCerts, certsUnreadable = publish.LoadZoneCertificates(ctx, tx)
 		if certsUnreadable {
-			out.recordsUnreadable = true
+			out.certsUnreadable = true
 		}
 
-		// Classify each active batch with the shared Y1/Z1 zone-hold and d2
-		// shared wildcard certificate classifiers.
+		// Classify each active batch with the shared Y1/Z1 zone-hold classifier
+		// and collect cert classification inputs so live ZoneIDOf lookups run
+		// outside the read transaction (W5).
 		for batchID, members := range byBatch {
 			if len(members) == 0 {
 				continue
@@ -222,18 +240,34 @@ func (s *signals) loadZoneHoldData(
 				ProviderZones:    providerZones,
 				ProviderKinds:    providerKinds,
 			}, candidates)
-			out.batchCertHolds[batchID] = publish.ClassifyZoneCertificates(ctx, tx, publish.ZoneCertificateHoldQuery{
-				Zone:             zone,
-				FromProvider:     fromProv,
-				FromProviderKind: fromKind,
-				FromZoneID:       fromZoneID,
-				ToProvider:       toProv,
-				FromZones:        providerZones[fromProv],
-				ProviderZones:    providerZones,
-				ProviderKinds:    providerKinds,
-				AnchorRouteIDs:   anchorIDs,
-				ZoneIDOf:         s.e.DNSZoneID,
-			}, zoneCerts)
+			recBad := false
+			if fromZoneID == "" {
+				zid, rk, bad := publish.ResolveFromZoneID(ctx, tx, zone, fromProv, fromKind, anchorIDs)
+				if bad {
+					recBad = true
+				} else {
+					if zid != "" {
+						fromZoneID = zid
+					}
+					if rk != "" && fromKind == "" {
+						fromKind = rk
+					}
+				}
+			}
+			batchCertQueries[batchID] = &certQueryItem{
+				query: publish.ZoneCertificateHoldQuery{
+					Zone:             zone,
+					FromProvider:     fromProv,
+					FromProviderKind: fromKind,
+					FromZoneID:       fromZoneID,
+					ToProvider:       toProv,
+					FromZones:        providerZones[fromProv],
+					ProviderZones:    providerZones,
+					ProviderKinds:    providerKinds,
+					ZoneIDOf:         s.e.DNSZoneID,
+				},
+				recBad: recBad,
+			}
 		}
 
 		// Classify every standalone move so pre-switch delegation/other-gap
@@ -257,22 +291,62 @@ func (s *signals) loadZoneHoldData(
 				ProviderZones:    providerZones,
 				ProviderKinds:    providerKinds,
 			}, candidates)
-			out.standaloneCertHolds[dom] = publish.ClassifyZoneCertificates(ctx, tx, publish.ZoneCertificateHoldQuery{
-				Zone:             zone,
-				FromProvider:     m.FromProvider,
-				FromProviderKind: m.FromProviderKind,
-				FromZoneID:       m.FromZoneID,
-				ToProvider:       m.ToProvider,
-				FromZones:        providerZones[m.FromProvider],
-				ProviderZones:    providerZones,
-				ProviderKinds:    providerKinds,
-				AnchorRouteIDs:   []string{m.RouteID},
-				ZoneIDOf:         s.e.DNSZoneID,
-			}, zoneCerts)
+			fromZoneID := m.FromZoneID
+			fromKind := m.FromProviderKind
+			recBad := false
+			if fromZoneID == "" {
+				zid, rk, bad := publish.ResolveFromZoneID(ctx, tx, zone, m.FromProvider, fromKind, []string{m.RouteID})
+				if bad {
+					recBad = true
+				} else {
+					if zid != "" {
+						fromZoneID = zid
+					}
+					if rk != "" && fromKind == "" {
+						fromKind = rk
+					}
+				}
+			}
+			standaloneCertQueries[dom] = &certQueryItem{
+				query: publish.ZoneCertificateHoldQuery{
+					Zone:             zone,
+					FromProvider:     m.FromProvider,
+					FromProviderKind: fromKind,
+					FromZoneID:       fromZoneID,
+					ToProvider:       m.ToProvider,
+					FromZones:        providerZones[m.FromProvider],
+					ProviderZones:    providerZones,
+					ProviderKinds:    providerKinds,
+					ZoneIDOf:         s.e.DNSZoneID,
+				},
+				recBad: recBad,
+			}
 		}
 		return nil
 	}); err != nil {
 		out.recordsUnreadable = true
+	}
+	for batchID, item := range batchCertQueries {
+		res := publish.ClassifyZoneCertificates(ctx, nil, item.query, zoneCerts)
+		if certsUnreadable {
+			res.Unreadable = true
+			res.UnreadableCertStore = true
+		}
+		if item.recBad {
+			res.Unreadable = true
+		}
+		out.batchCertHolds[batchID] = res
+	}
+	for dom, item := range standaloneCertQueries {
+		res := publish.ClassifyZoneCertificates(ctx, nil, item.query, zoneCerts)
+		if certsUnreadable {
+			res.Unreadable = true
+			res.UnreadableCertStore = true
+		}
+		if item.recBad {
+			res.Unreadable = true
+		}
+		out.standaloneCertHolds[dom] = res
 	}
 	return out
 }
@@ -407,7 +481,11 @@ func (s *signals) movesStalled(ctx context.Context) ([]finding, error) {
 				default:
 					f.facts = Facts{Variant: "dns_move_zone_records_unreadable", Where: to}
 					f.title = m.Domain + "'s move to " + to + " waits because zone records couldn't be read"
-					f.detail = "Dockwell couldn't read DNS receipts or shared certificates for " + zone + " to verify the zone before finishing. Check Traffic path."
+					if !hold.RecordsUnreadable && certHold.Unreadable {
+						f.detail = certHold.UnreadableMessage(zone, "", true)
+					} else {
+						f.detail = "Dockwell couldn't read DNS receipts or shared certificates for " + zone + " to verify the zone before finishing. Check Traffic path."
+					}
 				}
 				out = append(out, f)
 				continue
@@ -469,7 +547,11 @@ func (s *signals) movesStalled(ctx context.Context) ([]finding, error) {
 				default:
 					variant = "dns_move_zone_records_unreadable"
 					title = m.Domain + "'s move to " + to + " waits because zone records couldn't be read"
-					detail = "Dockwell couldn't read DNS receipts or shared certificates for " + zone + ", so nameservers are held. Check again in Traffic path."
+					if !hold.RecordsUnreadable && certHold.Unreadable {
+						detail = certHold.UnreadableMessage(zone, "", true)
+					} else {
+						detail = "Dockwell couldn't read DNS receipts or shared certificates for " + zone + ", so nameservers are held. Check again in Traffic path."
+					}
 				}
 			}
 		}
@@ -640,7 +722,11 @@ func (s *signals) batchStalledFinding(batchID, batchZone string, members []store
 		default:
 			f.facts = Facts{Variant: "dns_move_zone_records_unreadable", Where: to}
 			f.title = zone + "'s move to " + to + " waits because zone records couldn't be read"
-			f.detail = "Dockwell couldn't read DNS receipts or shared certificates for " + zone + " to verify the zone before finishing. Check the zone move on Domains."
+			if !hold.RecordsUnreadable && certHold.Unreadable {
+				f.detail = certHold.UnreadableMessage(zone, "", true)
+			} else {
+				f.detail = "Dockwell couldn't read DNS receipts or shared certificates for " + zone + " to verify the zone before finishing. Check the zone move on Domains."
+			}
 		}
 		return f, true
 	}
@@ -682,7 +768,11 @@ func (s *signals) batchStalledFinding(batchID, batchZone string, members []store
 	case waitingOn == publish.WaitingUnjoined && (preSwitchHold.RecordsUnreadable || preSwitchCertHold.Unreadable) && !preSwitchHold.HasBlocker() && len(preSwitchHold.Unjoined) == 0 && len(preSwitchHold.StandaloneMoves) == 0:
 		f.facts = Facts{Variant: "dns_move_zone_records_unreadable", Where: to}
 		f.title = zone + "'s move to " + to + " waits because zone records couldn't be read"
-		f.detail = "Dockwell couldn't read DNS receipts or shared certificates for " + zone + ", so nameservers are held until the zone can be checked."
+		if !preSwitchHold.RecordsUnreadable && preSwitchCertHold.Unreadable {
+			f.detail = preSwitchCertHold.UnreadableMessage(zone, "", true)
+		} else {
+			f.detail = "Dockwell couldn't read DNS receipts or shared certificates for " + zone + ", so nameservers are held until the zone can be checked."
+		}
 	case waitingOn == publish.WaitingUnjoined && len(preSwitchHold.BlockedOtherConn) > 0 && len(preSwitchHold.BlockedTunnel) == 0 && len(preSwitchHold.BlockedCloudEntry) == 0:
 		first := preSwitchHold.BlockedOtherConn[0]
 		f.facts = Facts{Variant: "dns_move_zone_other_connection", Where: to, Server: first.Domain}

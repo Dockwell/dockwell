@@ -1278,10 +1278,10 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
                         })
                     : standalonePostSwitch
                       ? move.hiddenSiblingCertificates === 0 && move.siblingCertificates.length === 1
-                        ? t`Shared certificate ${siblingCertVisibleList} is still on ${fromLabel} after ${standaloneZone} switched to ${toLabel}. Move ${standaloneZone} as a zone batch or have an install admin update the certificate before finishing.`
+                        ? t`Shared certificate ${siblingCertVisibleList} is still on ${fromLabel} after ${standaloneZone} switched to ${toLabel}. Move zone ${standaloneZone} or have an install admin update the certificate before finishing.`
                         : plural(siblingCertTotal, {
-                            one: `# shared certificate in ${standaloneZone} is still on ${fromLabel} after ${standaloneZone} switched to ${toLabel}. Move ${standaloneZone} as a zone batch or have an install admin update the certificate before finishing.`,
-                            other: `# shared certificates in ${standaloneZone} are still on ${fromLabel} after ${standaloneZone} switched to ${toLabel}. Move ${standaloneZone} as a zone batch or have an install admin update the certificates before finishing.`,
+                            one: `# shared certificate in ${standaloneZone} is still on ${fromLabel} after ${standaloneZone} switched to ${toLabel}. Move zone ${standaloneZone} or have an install admin update the certificate before finishing.`,
+                            other: `# shared certificates in ${standaloneZone} are still on ${fromLabel} after ${standaloneZone} switched to ${toLabel}. Move zone ${standaloneZone} or have an install admin update the certificates before finishing.`,
                           })
                       : move.hiddenSiblingCertificates === 0 && move.siblingCertificates.length <= 4
                         ? t`Switching ${standaloneZone}'s nameservers outside a zone move would break renewals for shared certificate ${siblingCertVisibleList} on ${fromLabel}.`
@@ -1340,7 +1340,7 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
                 (siblingTotal > 0 || siblingCertTotal > 0) &&
                 !move.siblingBlockedByMultiZoneCert ? (
                 <p className="zone-batch-meta">
-                  {move.siblingCertificates.length > 0 && !dnsMoveActions?.mayForceCheck ? (
+                  {siblingCertTotal > 0 && !dnsMoveActions?.mayForceCheck ? (
                     <Trans>Ask an install admin to move the whole zone with its shared certificate.</Trans>
                   ) : (
                     <Trans>
@@ -1585,7 +1585,7 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
         </div>
         <p className="traffic-meta">
           {!zonePreview.canAct
-            ? zonePreview.certificates.length > 0 && !dnsMoveActions?.mayForceCheck
+            ? previewCertTotal > 0 && !dnsMoveActions?.mayForceCheck
               ? t`Moving ${zone} includes a shared certificate and needs an install admin.`
               : zoneTotal >= 2
                 ? t`Moving all ${zoneTotal} domains in ${zone} needs an install admin or access to every project in the zone.`

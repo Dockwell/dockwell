@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -268,6 +269,10 @@ type Holder = string
 type want struct {
 	Holder Holder
 	Name   string
+	// Shared is true for a shared certificate resource (crt_...), which never
+	// drops names already covered by its current certificate on partial failure
+	// (ADR 0138, W2).
+	Shared bool
 	// Names, the provider that proves each, any pinned zone ID from a committed
 	// publishing receipt (C12), and WaitAtZone for names handed to an active
 	// move's destination whose propagation wait queries the destination zone's
@@ -504,11 +509,22 @@ func (m *Manager) followDelegation(ctx context.Context, w *want) {
 	if m.FollowProof == nil && m.FollowSharedProof == nil {
 		return
 	}
-	for name, f := range w.Follow {
+	type sharedDecision struct {
+		provider string
+		zoneID   string
+	}
+	sharedCache := map[string]sharedDecision{}
+	for _, name := range slices.Sorted(maps.Keys(w.Follow)) {
+		f := w.Follow[name]
 		var provider, zoneID string
 		if f.sharedCert != "" {
-			if m.FollowSharedProof != nil {
+			if dec, ok := sharedCache[f.sharedCert]; ok {
+				provider, zoneID = dec.provider, dec.zoneID
+			} else if m.FollowSharedProof != nil {
+				// W2: resolve one provider per shared certificate per pass so
+				// SANs on the same certificate never split providers mid-order.
 				provider, zoneID = m.FollowSharedProof(ctx, f.sharedCert, name, f.pinned)
+				sharedCache[f.sharedCert] = sharedDecision{provider: provider, zoneID: zoneID}
 			}
 		} else if m.FollowProof != nil {
 			provider, zoneID = m.FollowProof(ctx, f.routeID, f.environment, name, f.pinned)
@@ -560,7 +576,7 @@ func (m *Manager) place(out map[Holder]*want, shared []certificate.Shared, specs
 		}
 		w := out[c.ID]
 		if w == nil {
-			w = &want{Holder: c.ID, Name: c.Name, Names: c.Spec.GetDomains(), Provider: map[string]string{}, ZoneID: map[string]string{}, Projects: map[string]bool{}, Serves: map[string][]string{}}
+			w = &want{Holder: c.ID, Name: c.Name, Shared: true, Names: c.Spec.GetDomains(), Provider: map[string]string{}, ZoneID: map[string]string{}, Projects: map[string]bool{}, Serves: map[string][]string{}}
 			for _, n := range w.Names {
 				w.Provider[n] = c.Spec.GetDnsProvider()
 			}
@@ -1091,7 +1107,19 @@ func (m *Manager) issue(ctx context.Context, w *want, s *held, zones map[string]
 	retryAt := m.now()
 	s.RecentOrders = pruneRecentOrders(s.RecentOrders, retryAt)
 	var failed *authzFailed
-	if errors.As(err, &failed) && len(failed.Names) < len(names) && len(s.RecentOrders) < maxTriesPerHour {
+	canDrop := errors.As(err, &failed) && len(failed.Names) < len(names) && len(s.RecentOrders) < maxTriesPerHour
+	if canDrop && (w.Shared || strings.HasPrefix(w.Holder, "crt_")) {
+		for _, fn := range failed.Names {
+			if slices.ContainsFunc(s.Names, func(cur string) bool { return strings.EqualFold(cur, fn) }) {
+				// W2: never reissue a shared certificate without a name the
+				// current certificate already covers; keep the valid
+				// certificate, back off, and alert instead.
+				canDrop = false
+				break
+			}
+		}
+	}
+	if canDrop {
 		dropped = failed.Names
 		names = slices.DeleteFunc(names, func(n string) bool { return slices.Contains(dropped, n) })
 		if wait := atCap(ledger, names, retryAt); wait != nil {

@@ -104,6 +104,8 @@ type Publisher struct {
 	moveFlightMu      sync.Mutex
 	moveFlight        map[string]*moveCall
 	moveForceAt       map[string]time.Time
+	zoneIDErrMu       sync.Mutex
+	zoneIDErr         map[string]zoneIDFailure
 }
 
 var (
@@ -490,6 +492,11 @@ func (p *Publisher) PlanWithCertificates(ctx context.Context, changeID string, r
 			receiptsByName[k] = append(receiptsByName[k], allReceipts[i])
 		}
 		if err := p.checkScopeRule(ctx, routes, receiptsByName, serving, certs); err != nil {
+			return nil, err
+		}
+	}
+	if len(certs) > 0 {
+		if err := p.checkMovingCertificateEdits(ctx, certs, routes, serving); err != nil {
 			return nil, err
 		}
 	}

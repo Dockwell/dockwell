@@ -15,6 +15,8 @@ import (
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/fault"
+	"github.com/dockwell/dockwell/internal/resource/certificate"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
@@ -618,10 +620,11 @@ func (p *Publisher) evaluateBatchSingleflight(ctx context.Context, batchID strin
 // both plan and apply time (ADR 0138, section 8, parts c & d2).
 func (p *Publisher) checkBatchScopeRules(ctx context.Context, routes []revision.PublishRoute, serving map[string]*resourcev1.DnsProvider, certs []revision.PublishCertificate) error {
 	type batchIntent struct {
-		fromProvider string
-		fromZone     string
-		toProvider   string
-		toZone       string
+		fromProvider   string
+		fromZone       string
+		toProvider     string
+		toZone         string
+		anchorRouteIDs []string
 	}
 	startingBatches := map[string]batchIntent{}
 	finishingByBatch := map[string]map[string]bool{}
@@ -738,6 +741,9 @@ func (p *Publisher) checkBatchScopeRules(ctx context.Context, routes []revision.
 				toProvider:   afterMove.GetProvider(),
 				toZone:       toZone,
 			}
+			if r.ID != "" {
+				want.anchorRouteIDs = []string{r.ID}
+			}
 			if prev, ok := startingBatches[bid]; ok {
 				if prev.fromProvider != want.fromProvider || prev.toProvider != want.toProvider ||
 					(prev.fromZone != "" && want.fromZone != "" && prev.fromZone != want.fromZone) ||
@@ -749,6 +755,9 @@ func (p *Publisher) checkBatchScopeRules(ctx context.Context, routes []revision.
 				}
 				if prev.toZone == "" {
 					prev.toZone = want.toZone
+				}
+				if r.ID != "" {
+					prev.anchorRouteIDs = append(prev.anchorRouteIDs, r.ID)
 				}
 				startingBatches[bid] = prev
 			} else {
@@ -836,9 +845,11 @@ func (p *Publisher) checkBatchScopeRules(ctx context.Context, routes []revision.
 	}
 
 	for bid, intent := range startingBatches {
+		isNewBatch := false
 		if err := p.DB.View(ctx, func(tx *store.Tx) error {
 			existing, err := tx.DNSMoveBatchOf(ctx, bid)
-			if err == nil {
+			switch {
+			case err == nil:
 				if existing.Phase != store.DNSMoveBatchActive {
 					return &revision.DNSMoveRefusal{
 						Problem: revision.DNSMoveProblem{
@@ -865,7 +876,9 @@ func (p *Publisher) checkBatchScopeRules(ctx context.Context, routes []revision.
 					(intent.fromZone != "" && existing.Zone != "" && existing.Zone != intent.fromZone) {
 					return fmt.Errorf("zone batch %s already moves %s from %s to %s", bid, existing.Zone, existing.FromProvider, existing.ToProvider)
 				}
-			} else if !errors.Is(err, store.ErrNotFound) {
+			case errors.Is(err, store.ErrNotFound):
+				isNewBatch = true
+			default:
 				return err
 			}
 			if intent.fromZone != "" {
@@ -882,6 +895,16 @@ func (p *Publisher) checkBatchScopeRules(ctx context.Context, routes []revision.
 			return nil
 		}); err != nil {
 			return err
+		}
+		// W7: enforce the install-admin requirement for starting a new zone
+		// move carrying a shared certificate in checkBatchScopeRules too (not
+		// only in DomainService), while keeping JOIN_BATCH available to project
+		// developers when the batch is already active.
+		if isNewBatch && !AdminCaller(ctx) && intent.fromZone != "" && intent.fromProvider != "" {
+			certHold := p.classifyZoneCertsOutsideTx(ctx, intent.fromZone, intent.fromProvider, "", "", intent.toProvider, intent.anchorRouteIDs, serving)
+			if certHold.HasHold() {
+				return fault.New(revision.ErrNeedsRole, "moving %s includes a shared certificate, which only an install admin can move", intent.fromZone)
+			}
 		}
 	}
 
@@ -960,7 +983,7 @@ func (p *Publisher) checkBatchScopeRules(ctx context.Context, routes []revision.
 		if m.Domain != "" {
 			active = []store.DNSProviderMove{m}
 		}
-		if err := p.checkZoneUnjoinedBeforeEnd(ctx, "", sf.domain, synthetic, active, map[string]bool{sf.domain: true}, deletedDomains, certs, "finish"); err != nil {
+		if err := p.checkZoneUnjoinedBeforeEnd(ctx, "", sf.domain, synthetic, active, map[string]bool{sf.domain: true}, deletedDomains, certs, "finish", true); err != nil {
 			return err
 		}
 	}
@@ -1031,6 +1054,21 @@ func (p *Publisher) checkBatchEndCompleteness(
 		}
 		batch = backfillBatchFromMembers(batch, active)
 		zone := batch.Zone
+		// W7: cancelling a zone move (including Undo of Start) that carries a
+		// shared certificate requires an install admin even when the caller
+		// holds every member route.
+		if cancel && !AdminCaller(ctx) && zone != "" && batch.FromProvider != "" {
+			anchorIDs := make([]string, 0, len(active))
+			for i := range active {
+				if active[i].RouteID != "" {
+					anchorIDs = append(anchorIDs, active[i].RouteID)
+				}
+			}
+			certHold := p.classifyZoneCertsOutsideTx(ctx, zone, batch.FromProvider, batch.FromProviderKind, batch.FromZoneID, batch.ToProvider, anchorIDs, nil)
+			if certHold.HasHold() {
+				return fault.New(revision.ErrNeedsRole, "cancelling %s's zone move affects a shared certificate, which only an install admin can do", zone)
+			}
+		}
 		if missingCount > 0 {
 			// Z2, Y3, Y7: never name missing domains outside the change, link
 			// to the batch view (not the zone as a domain), and match verb number.
@@ -1072,7 +1110,7 @@ func (p *Publisher) checkBatchEndCompleteness(
 		// certificate in the zone still sits on the source zone (unupdated in
 		// this change), so Finish cannot close the batch and strand them.
 		if !cancel && freshFinishingByBatch[bid] && zone != "" && batch.FromProvider != "" && p.Routes != nil {
-			if err := p.checkZoneUnjoinedBeforeEnd(ctx, bid, "", batch, active, included, deletedDomains, certs, "finish"); err != nil {
+			if err := p.checkZoneUnjoinedBeforeEnd(ctx, bid, "", batch, active, included, deletedDomains, certs, "finish", true); err != nil {
 				return err
 			}
 		}
@@ -1123,6 +1161,7 @@ func (p *Publisher) checkBatchReleaseUnjoined(
 		var active []store.DNSProviderMove
 		remainingActive := 0
 		anySwitched := false
+		anyFinishing := false
 		if err := p.DB.View(ctx, func(tx *store.Tx) error {
 			b, err := tx.DNSMoveBatchOf(ctx, bid)
 			if err == nil {
@@ -1138,6 +1177,9 @@ func (p *Publisher) checkBatchReleaseUnjoined(
 				m := active[i]
 				if MoveDelegationReachedDestination(m) {
 					anySwitched = true
+				}
+				if m.Phase == store.DNSMoveFinishing {
+					anyFinishing = true
 				}
 				dom := m.Domain
 				if deletedDomains[dom] || releasing[dom] || m.Phase == store.DNSMoveReleasing {
@@ -1159,7 +1201,11 @@ func (p *Publisher) checkBatchReleaseUnjoined(
 		if batch.Zone == "" || batch.FromProvider == "" {
 			continue
 		}
-		if err := p.checkZoneUnjoinedBeforeEnd(ctx, bid, "", batch, active, releasing, deletedDomains, certs, "release"); err != nil {
+		// W3: whole-zone Release only switches shared certificates once public
+		// delegation confirmed the destination (or Finish already started),
+		// matching BatchDelegationConfirmedDestination in the release planner.
+		requireCertSwitch := BatchDelegationConfirmedDestination(active) || anyFinishing
+		if err := p.checkZoneUnjoinedBeforeEnd(ctx, bid, "", batch, active, releasing, deletedDomains, certs, "release", requireCertSwitch); err != nil {
 			return err
 		}
 	}
@@ -1176,6 +1222,7 @@ func (p *Publisher) checkZoneUnjoinedBeforeEnd(
 	deletedDomains map[string]bool,
 	certs []revision.PublishCertificate,
 	verb string,
+	requireCertSwitch bool,
 ) error {
 	isBatch := bid != ""
 	providerZones := map[string][]string{}
@@ -1191,6 +1238,7 @@ func (p *Publisher) checkZoneUnjoinedBeforeEnd(
 	excluded := make(map[string]bool, len(active)+len(included)+len(deletedDomains))
 	anchorRouteIDs := make([]string, 0, len(active))
 	fromZoneID := batch.FromZoneID
+	fromKind := batch.FromProviderKind
 	for i := range active {
 		excluded[strings.ToLower(active[i].Domain)] = true
 		if active[i].RouteID != "" {
@@ -1198,6 +1246,9 @@ func (p *Publisher) checkZoneUnjoinedBeforeEnd(
 		}
 		if fromZoneID == "" && active[i].FromZoneID != "" {
 			fromZoneID = active[i].FromZoneID
+		}
+		if fromKind == "" && active[i].FromProviderKind != "" {
+			fromKind = active[i].FromProviderKind
 		}
 	}
 	for dom := range included {
@@ -1221,6 +1272,9 @@ func (p *Publisher) checkZoneUnjoinedBeforeEnd(
 
 	var hold ZoneHoldResult
 	var certHold ZoneCertificateHoldResult
+	var storedCerts []ZoneCertificate
+	var certsUnreadable bool
+	var fromReceiptUnreadable bool
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
 		committed, err := p.Routes(ctx, tx)
 		if err != nil {
@@ -1264,7 +1318,7 @@ func (p *Publisher) checkZoneUnjoinedBeforeEnd(
 		hold = ClassifyZoneRoutes(ctx, tx, ZoneHoldQuery{
 			Zone:             batch.Zone,
 			FromProvider:     batch.FromProvider,
-			FromProviderKind: batch.FromProviderKind,
+			FromProviderKind: fromKind,
 			FromZoneID:       fromZoneID,
 			ToProvider:       batch.ToProvider,
 			FromZones:        providerZones[batch.FromProvider],
@@ -1273,48 +1327,71 @@ func (p *Publisher) checkZoneUnjoinedBeforeEnd(
 			ProviderZones:    providerZones,
 			ProviderKinds:    providerKinds,
 		}, candidates)
-		storedCerts, certsUnreadable := LoadZoneCertificates(ctx, tx)
-		if certsUnreadable {
-			certHold.Unreadable = true
-		} else {
-			effectiveCerts := make([]ZoneCertificate, 0, len(storedCerts))
-			for i := range storedCerts {
-				sc := storedCerts[i]
-				if after, ok := editedCertByID[sc.ID]; ok {
-					if after == nil {
-						continue
-					}
-					sc.Spec = after
-				} else if after, ok := editedCertByName[sc.Name]; ok {
-					if after == nil {
-						continue
-					}
-					sc.Spec = after
+		storedCerts, certsUnreadable = LoadZoneCertificates(ctx, tx)
+		if fromZoneID == "" {
+			zid, rk, bad := ResolveFromZoneID(ctx, tx, batch.Zone, batch.FromProvider, fromKind, anchorRouteIDs)
+			if bad {
+				fromReceiptUnreadable = true
+			} else {
+				if zid != "" {
+					fromZoneID = zid
 				}
-				effectiveCerts = append(effectiveCerts, sc)
+				if rk != "" && fromKind == "" {
+					fromKind = rk
+				}
 			}
-			certHold = ClassifyZoneCertificates(ctx, tx, ZoneCertificateHoldQuery{
-				Zone:             batch.Zone,
-				FromProvider:     batch.FromProvider,
-				FromProviderKind: batch.FromProviderKind,
-				FromZoneID:       fromZoneID,
-				ToProvider:       batch.ToProvider,
-				FromZones:        providerZones[batch.FromProvider],
-				ProviderZones:    providerZones,
-				ProviderKinds:    providerKinds,
-				AnchorRouteIDs:   anchorRouteIDs,
-				ZoneIDOf:         p.ZoneIDOf,
-			}, effectiveCerts)
 		}
 		return nil
 	}); err != nil {
 		hold.RecordsUnreadable = true
 	}
 
+	// W5: run ClassifyZoneCertificates outside the read transaction so any
+	// ZoneIDOf call never holds a DB transaction open.
+	switch {
+	case certsUnreadable:
+		certHold.Unreadable = true
+		certHold.UnreadableCertStore = true
+	case fromReceiptUnreadable:
+		certHold.Unreadable = true
+	case !hold.RecordsUnreadable:
+		effectiveCerts := make([]ZoneCertificate, 0, len(storedCerts))
+		for i := range storedCerts {
+			sc := storedCerts[i]
+			if after, ok := editedCertByID[sc.ID]; ok {
+				if after == nil {
+					continue
+				}
+				sc.Spec = after
+			} else if after, ok := editedCertByName[sc.Name]; ok {
+				if after == nil {
+					continue
+				}
+				sc.Spec = after
+			}
+			effectiveCerts = append(effectiveCerts, sc)
+		}
+		certHold = ClassifyZoneCertificates(ctx, nil, ZoneCertificateHoldQuery{
+			Zone:             batch.Zone,
+			FromProvider:     batch.FromProvider,
+			FromProviderKind: fromKind,
+			FromZoneID:       fromZoneID,
+			ToProvider:       batch.ToProvider,
+			FromZones:        providerZones[batch.FromProvider],
+			ProviderZones:    providerZones,
+			ProviderKinds:    providerKinds,
+			ZoneIDOf:         p.ZoneIDOf,
+		}, effectiveCerts)
+	}
+
 	if hold.RecordsUnreadable || certHold.Unreadable {
 		actionGerund := "finishing"
 		if verb == "release" {
 			actionGerund = "releasing"
+		}
+		msg := fmt.Sprintf("couldn't read DNS receipts for %s to verify the zone before %s. Check the control plane logs and try again", batch.Zone, actionGerund)
+		if !hold.RecordsUnreadable && certHold.Unreadable {
+			msg = certHold.UnreadableMessage(batch.Zone, actionGerund, AdminCaller(ctx))
 		}
 		return &revision.DNSMoveRefusal{
 			Problem: revision.DNSMoveProblem{
@@ -1323,7 +1400,7 @@ func (p *Publisher) checkZoneUnjoinedBeforeEnd(
 				BatchID: bid,
 				Zone:    batch.Zone,
 			},
-			Message: fmt.Sprintf("couldn't read DNS receipts or shared certificates for %s to verify the zone before %s. Try again in a moment", batch.Zone, actionGerund),
+			Message: msg,
 		}
 	}
 	leftCount := len(hold.Unjoined) + len(hold.StandaloneMoves) + len(hold.BlockedTunnel) + len(hold.BlockedCloudEntry) + len(hold.BlockedOtherConn)
@@ -1371,7 +1448,7 @@ func (p *Publisher) checkZoneUnjoinedBeforeEnd(
 			Message: fmt.Sprintf("can't %s %s's move to %s because a shared certificate in %s also covers names outside %s. Have an install admin split %s's names into their own certificate first", verb, cmp.Or(standaloneDomain, batch.Zone), toLabel, batch.Zone, batch.Zone, batch.Zone),
 		}
 	}
-	if len(certHold.Moving) > 0 {
+	if requireCertSwitch && len(certHold.Moving) > 0 {
 		fromLabel := cmp.Or(dnsprovider.DisplayName(batch.FromProviderKind), batch.FromProvider)
 		toLabel := cmp.Or(dnsprovider.DisplayName(batch.ToProviderKind), batch.ToProvider)
 		certPhrase, beVerb, negVerb := "a shared wildcard certificate", "is", "isn't"
@@ -1384,13 +1461,13 @@ func (p *Publisher) checkZoneUnjoinedBeforeEnd(
 		switch {
 		case verb == "release":
 			code = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_WILDCARD_REQUIRES_BATCH
-			msg = fmt.Sprintf("can't release %s's zone move to %s while %s in %s %s still on %s. Update the certificate to %s in the same release or finish the zone move instead", batch.Zone, toLabel, certPhrase, batch.Zone, beVerb, fromLabel, toLabel)
+			msg = fmt.Sprintf("can't release %s's zone move to %s while %s in %s %s still on %s. Plan the release again or finish the zone move instead", batch.Zone, toLabel, certPhrase, batch.Zone, beVerb, fromLabel)
 		case isBatch:
 			code = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY
 			msg = fmt.Sprintf("every shared certificate in %s's zone move finishes together, and %s in %s %s updated to %s. Finish the zone move from Traffic path or Domains so every domain and shared certificate switches together", batch.Zone, certPhrase, batch.Zone, negVerb, toLabel)
 		default:
 			code = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_WILDCARD_REQUIRES_BATCH
-			msg = fmt.Sprintf("can't finish %s's move to %s while %s in %s %s still on %s. Move %s as a zone batch in Traffic path, or have an install admin update the certificate to %s first", standaloneDomain, toLabel, certPhrase, batch.Zone, beVerb, fromLabel, batch.Zone, toLabel)
+			msg = fmt.Sprintf("can't finish %s's move to %s while %s in %s %s still on %s. Move zone %s in Traffic path, or have an install admin update the certificate to %s first", standaloneDomain, toLabel, certPhrase, batch.Zone, beVerb, fromLabel, batch.Zone, toLabel)
 		}
 		return &revision.DNSMoveRefusal{
 			Problem: revision.DNSMoveProblem{
@@ -1402,6 +1479,296 @@ func (p *Publisher) checkZoneUnjoinedBeforeEnd(
 				To:      toLabel,
 			},
 			Message: msg,
+		}
+	}
+	return nil
+}
+
+// classifyZoneCertsOutsideTx loads committed shared certificates and resolves
+// the source zone ID inside a short read transaction, then classifies outside
+// the transaction so live ZoneIDOf checks never hold a DB read tx open (W5).
+func (p *Publisher) classifyZoneCertsOutsideTx(
+	ctx context.Context,
+	zone, fromProvider, fromKind, fromZoneID, toProvider string,
+	anchorRouteIDs []string,
+	serving map[string]*resourcev1.DnsProvider,
+) ZoneCertificateHoldResult {
+	providerZones := map[string][]string{}
+	providerKinds := map[string]string{}
+	if p.Providers != nil {
+		if all, err := p.Providers.All(ctx); err == nil {
+			for i := range all {
+				providerZones[all[i].Name] = all[i].Spec.GetZones()
+				providerKinds[all[i].Name] = all[i].Spec.GetProvider()
+			}
+		}
+	}
+	for name, spec := range serving {
+		if spec == nil {
+			delete(providerZones, name)
+			delete(providerKinds, name)
+			continue
+		}
+		providerZones[name] = spec.GetZones()
+		providerKinds[name] = spec.GetProvider()
+	}
+	var storedCerts []ZoneCertificate
+	var certsUnreadable bool
+	var recUnreadable bool
+	if err := p.DB.View(ctx, func(tx *store.Tx) error {
+		storedCerts, certsUnreadable = LoadZoneCertificates(ctx, tx)
+		if fromZoneID == "" {
+			zid, rk, bad := ResolveFromZoneID(ctx, tx, zone, fromProvider, fromKind, anchorRouteIDs)
+			if bad {
+				recUnreadable = true
+			} else {
+				if zid != "" {
+					fromZoneID = zid
+				}
+				if rk != "" && fromKind == "" {
+					fromKind = rk
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		return ZoneCertificateHoldResult{Unreadable: true, UnreadableCertStore: true}
+	}
+	if certsUnreadable {
+		return ZoneCertificateHoldResult{Unreadable: true, UnreadableCertStore: true}
+	}
+	if recUnreadable {
+		return ZoneCertificateHoldResult{Unreadable: true}
+	}
+	return ClassifyZoneCertificates(ctx, nil, ZoneCertificateHoldQuery{
+		Zone:             zone,
+		FromProvider:     fromProvider,
+		FromProviderKind: fromKind,
+		FromZoneID:       fromZoneID,
+		ToProvider:       toProvider,
+		FromZones:        providerZones[fromProvider],
+		ProviderZones:    providerZones,
+		ProviderKinds:    providerKinds,
+		ZoneIDOf:         p.ZoneIDOf,
+	}, storedCerts)
+}
+
+// checkMovingCertificateEdits guards shared wildcard certificate edits while an
+// active non-terminating zone move runs, including certificate-only changes
+// (ADR 0138, W4). Deleting a certificate is always allowed, and switching to
+// to_provider is allowed once public delegation confirmed the destination (or
+// as part of the batch's Finish/Release change).
+func (p *Publisher) checkMovingCertificateEdits(
+	ctx context.Context,
+	certs []revision.PublishCertificate,
+	routes []revision.PublishRoute,
+	serving map[string]*resourcev1.DnsProvider,
+) error {
+	if p == nil || p.DB == nil || len(certs) == 0 {
+		return nil
+	}
+	hasWrite := false
+	for i := range certs {
+		if certs[i].After != nil {
+			hasWrite = true
+			break
+		}
+	}
+	if !hasWrite {
+		return nil
+	}
+
+	// Track batches being finished or released by this same change.
+	finishingOrReleasing := map[string]bool{}
+	for i := range routes {
+		r := &routes[i]
+		beforeMove := r.Before.GetPublish().GetMove()
+		if beforeMove == nil || beforeMove.GetBatchId() == "" {
+			continue
+		}
+		afterPub := r.After.GetPublish()
+		if afterPub == nil || afterPub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT {
+			finishingOrReleasing[beforeMove.GetBatchId()] = true
+			continue
+		}
+		if afterPub.GetMove() == nil && afterPub.GetProvider() == beforeMove.GetProvider() {
+			finishingOrReleasing[beforeMove.GetBatchId()] = true
+		}
+	}
+
+	type activeBatchInfo struct {
+		batch      store.DNSMoveBatch
+		members    []store.DNSProviderMove
+		fromZoneID string
+		fromKind   string
+	}
+	var activeBatches []activeBatchInfo
+	if err := p.DB.View(ctx, func(tx *store.Tx) error {
+		batches, err := tx.DNSMoveBatchesActive(ctx)
+		if err != nil {
+			return err
+		}
+		for i := range batches {
+			b := batches[i]
+			members, merr := tx.DNSProviderMovesActiveInBatch(ctx, b.ID)
+			if merr != nil {
+				return merr
+			}
+			if len(members) == 0 {
+				continue
+			}
+			terminating := false
+			fromZoneID := b.FromZoneID
+			fromKind := b.FromProviderKind
+			var anchorIDs []string
+			for j := range members {
+				m := members[j]
+				if m.Phase == store.DNSMoveCancelling || m.Phase == store.DNSMoveReleasing {
+					terminating = true
+					break
+				}
+				if m.RouteID != "" {
+					anchorIDs = append(anchorIDs, m.RouteID)
+				}
+				if fromZoneID == "" && m.FromZoneID != "" {
+					fromZoneID = m.FromZoneID
+				}
+				if fromKind == "" && m.FromProviderKind != "" {
+					fromKind = m.FromProviderKind
+				}
+			}
+			if terminating {
+				continue
+			}
+			if fromZoneID == "" {
+				if zid, rk, bad := ResolveFromZoneID(ctx, tx, b.Zone, b.FromProvider, fromKind, anchorIDs); !bad {
+					fromZoneID = zid
+					if rk != "" && fromKind == "" {
+						fromKind = rk
+					}
+				}
+			}
+			b = backfillBatchFromMembers(b, members)
+			if b.Zone == "" || b.FromProvider == "" {
+				continue
+			}
+			activeBatches = append(activeBatches, activeBatchInfo{
+				batch:      b,
+				members:    members,
+				fromZoneID: cmp.Or(fromZoneID, b.FromZoneID),
+				fromKind:   cmp.Or(fromKind, b.FromProviderKind),
+			})
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if len(activeBatches) == 0 {
+		return nil
+	}
+
+	providerZones := map[string][]string{}
+	providerKinds := map[string]string{}
+	if p.Providers != nil {
+		if all, err := p.Providers.All(ctx); err == nil {
+			for i := range all {
+				providerZones[all[i].Name] = all[i].Spec.GetZones()
+				providerKinds[all[i].Name] = all[i].Spec.GetProvider()
+			}
+		}
+	}
+	for name, spec := range serving {
+		if spec == nil {
+			delete(providerZones, name)
+			delete(providerKinds, name)
+			continue
+		}
+		providerZones[name] = spec.GetZones()
+		providerKinds[name] = spec.GetProvider()
+	}
+
+	countZoneCoverage := func(spec *resourcev1.DnsCertificate, zone string) (inZone, outsideZone int) {
+		prov := strings.TrimSpace(spec.GetDnsProvider())
+		pZones := providerZones[prov]
+		for _, n := range spec.GetDomains() {
+			host := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(n)), "*.")
+			if host == "" {
+				continue
+			}
+			switch {
+			case len(pZones) > 0:
+				if strings.EqualFold(certificate.ZoneOf(pZones, n), zone) {
+					inZone++
+				} else {
+					outsideZone++
+				}
+			case dnsprovider.Covers(zone, host):
+				inZone++
+			default:
+				outsideZone++
+			}
+		}
+		return inZone, outsideZone
+	}
+
+	for i := range activeBatches {
+		ab := activeBatches[i]
+		b := ab.batch
+		fromLabel := cmp.Or(dnsprovider.DisplayName(ab.fromKind), b.FromProvider)
+		toLabel := cmp.Or(dnsprovider.DisplayName(b.ToProviderKind), b.ToProvider)
+		q := ZoneCertificateHoldQuery{
+			Zone:             b.Zone,
+			FromProvider:     b.FromProvider,
+			FromProviderKind: ab.fromKind,
+			FromZoneID:       ab.fromZoneID,
+			ToProvider:       b.ToProvider,
+			FromZones:        providerZones[b.FromProvider],
+			ProviderZones:    providerZones,
+			ProviderKinds:    providerKinds,
+			ZoneIDOf:         p.ZoneIDOf,
+		}
+		for j := range certs {
+			pc := certs[j]
+			if pc.After == nil {
+				continue
+			}
+			wasMoving := false
+			if pc.Before != nil {
+				beforeHold := ClassifyZoneCertificates(ctx, nil, q, []ZoneCertificate{{
+					ID: pc.ID, Scope: pc.Ref.Scope, Name: pc.Ref.Name, Spec: pc.Before,
+				}})
+				wasMoving = len(beforeHold.Moving) > 0
+			}
+			if wasMoving {
+				inZone, outsideZone := countZoneCoverage(pc.After, b.Zone)
+				if inZone > 0 && outsideZone > 0 {
+					return fmt.Errorf("shared certificate %s can't cover names outside %s while %s's zone move to %s is active, because multi-zone certificates can't hand off renewals or finish with the zone. Put names for other zones in a separate certificate, or finish or cancel %s's zone move first", pc.Ref.Name, b.Zone, b.Zone, toLabel, b.Zone)
+				}
+				if inZone == 0 {
+					return fmt.Errorf("shared certificate %s can't move off %s while %s's zone move to %s is active. Delete the certificate, or finish or cancel %s's zone move first", pc.Ref.Name, b.Zone, b.Zone, toLabel, b.Zone)
+				}
+				beforeProv := strings.TrimSpace(pc.Before.GetDnsProvider())
+				afterProv := strings.TrimSpace(pc.After.GetDnsProvider())
+				if afterProv != beforeProv {
+					if afterProv == b.ToProvider {
+						if !BatchDelegationConfirmedDestination(ab.members) && !finishingOrReleasing[b.ID] {
+							return fmt.Errorf("shared certificate %s can't switch to %s before public DNS confirms %s for %s, as renewals would fail while public DNS still points at %s. Wait for public DNS to confirm %s, or let Finish switch the certificate with the zone move", pc.Ref.Name, toLabel, toLabel, b.Zone, fromLabel, toLabel)
+						}
+						if zones := providerZones[b.ToProvider]; len(zones) > 0 && certificate.Outside(pc.After.GetDomains(), zones) != "" {
+							return fmt.Errorf("shared certificate %s names a domain outside %s's zones, so it can't switch to %s", pc.Ref.Name, toLabel, toLabel)
+						}
+					} else {
+						return fmt.Errorf("shared certificate %s can't switch to %s while %s's zone move to %s is active. Finish or cancel %s's zone move first", pc.Ref.Name, afterProv, b.Zone, toLabel, b.Zone)
+					}
+				}
+				continue
+			}
+			afterHold := ClassifyZoneCertificates(ctx, nil, q, []ZoneCertificate{{
+				ID: pc.ID, Scope: pc.Ref.Scope, Name: pc.Ref.Name, Spec: pc.After,
+			}})
+			if len(afterHold.BlockedMultiZone) > 0 {
+				return fmt.Errorf("shared certificate %s can't cover names in %s together with names outside %s while %s's zone move to %s is active. Put %s's names in their own certificate, or finish or cancel %s's zone move first", pc.Ref.Name, b.Zone, b.Zone, b.Zone, toLabel, b.Zone, b.Zone)
+			}
 		}
 	}
 	return nil

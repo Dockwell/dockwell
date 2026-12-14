@@ -588,24 +588,33 @@ func (h *Handler) moveCertificateRenewal(ctx context.Context, plan *trafficDomai
 					}
 				}
 				pz, pk := h.allProviderZonesAndKinds(ctx)
-				var hold publish.ZoneCertificateHoldResult
-				if err := h.db.View(ctx, func(tx *store.Tx) error {
-					hold = publish.ClassifyZoneCertificates(ctx, tx, publish.ZoneCertificateHoldQuery{
-						Zone:             bv.Batch.Zone,
-						FromProvider:     bv.Batch.FromProvider,
-						FromProviderKind: bv.Batch.FromProviderKind,
-						FromZoneID:       bv.Batch.FromZoneID,
-						ToProvider:       bv.Batch.ToProvider,
-						FromZones:        pz[bv.Batch.FromProvider],
-						ProviderZones:    pz,
-						ProviderKinds:    pk,
-						AnchorRouteIDs:   memberRouteIDs,
-						ZoneIDOf:         h.Cloudflare.ZoneIDOf,
-					}, []publish.ZoneCertificate{zc})
-					return nil
-				}); err != nil {
-					return nil, err
+				fromZoneID := bv.Batch.FromZoneID
+				fromKind := bv.Batch.FromProviderKind
+				if fromZoneID == "" {
+					if err := h.db.View(ctx, func(tx *store.Tx) error {
+						zid, rk, _ := publish.ResolveFromZoneID(ctx, tx, bv.Batch.Zone, bv.Batch.FromProvider, fromKind, memberRouteIDs)
+						if zid != "" {
+							fromZoneID = zid
+						}
+						if rk != "" && fromKind == "" {
+							fromKind = rk
+						}
+						return nil
+					}); err != nil {
+						return nil, err
+					}
 				}
+				hold := publish.ClassifyZoneCertificates(ctx, nil, publish.ZoneCertificateHoldQuery{
+					Zone:             bv.Batch.Zone,
+					FromProvider:     bv.Batch.FromProvider,
+					FromProviderKind: fromKind,
+					FromZoneID:       fromZoneID,
+					ToProvider:       bv.Batch.ToProvider,
+					FromZones:        pz[bv.Batch.FromProvider],
+					ProviderZones:    pz,
+					ProviderKinds:    pk,
+					ZoneIDOf:         h.Cloudflare.ZoneIDOf,
+				}, []publish.ZoneCertificate{zc})
 				inBatch = len(hold.Moving) > 0
 			}
 			if !inBatch {

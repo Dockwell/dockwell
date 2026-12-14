@@ -5,9 +5,13 @@ package publish
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -101,6 +105,75 @@ type ZoneCertificateHoldResult struct {
 	// Unreadable is true when certificate storage or a same-kind provider's
 	// zone ID could not be verified, so callers fail closed and hold.
 	Unreadable bool
+	// UnreadableProviders names any DNS connection whose zone ID could not be
+	// read while verifying shared certificates for this zone (ADR 0138, W5).
+	UnreadableProviders []string
+	// UnreadableCertStore is true when committed shared certificate storage
+	// could not be listed, opened, or decoded.
+	UnreadableCertStore bool
+}
+
+// UnreadableMessage returns an actionable explanation of why shared certificate
+// verification could not complete for zone (ADR 0138, W5). Non-admin callers do
+// not receive DNS connection names they cannot edit.
+func (r ZoneCertificateHoldResult) UnreadableMessage(zone, action string, isAdmin bool) string {
+	if len(r.UnreadableProviders) > 0 {
+		conn := r.UnreadableProviders[0]
+		if isAdmin {
+			if action != "" {
+				return fmt.Sprintf("couldn't read zone %s from %s to verify shared certificates before %s. Replace %s's token in DNS connections", zone, conn, action, conn)
+			}
+			return fmt.Sprintf("Dockwell couldn't read zone %s from %s to verify shared certificates. Replace %s's token in DNS connections.", zone, conn, conn)
+		}
+		if action != "" {
+			return fmt.Sprintf("couldn't read a DNS connection to %s to verify shared certificates before %s. Ask an install admin to check DNS connections", zone, action)
+		}
+		return fmt.Sprintf("Dockwell couldn't read a DNS connection to %s to verify shared certificates. Ask an install admin to check DNS connections.", zone)
+	}
+	if r.UnreadableCertStore {
+		if action != "" {
+			return fmt.Sprintf("a shared certificate couldn't be read to verify %s before %s. Check the control plane logs and try again", zone, action)
+		}
+		return fmt.Sprintf("A shared certificate couldn't be read to verify %s. Check the control plane logs and try again.", zone)
+	}
+	if action != "" {
+		return fmt.Sprintf("couldn't read DNS receipts for %s to verify shared certificates before %s. Check the control plane logs and try again", zone, action)
+	}
+	return fmt.Sprintf("Dockwell couldn't read DNS receipts for %s to verify shared certificates. Check the control plane logs and try again.", zone)
+}
+
+// ResolveFromZoneID reads the source zone ID and provider kind from committed
+// publishing receipts for anchorRouteIDs so callers can close their DB read
+// transaction before ClassifyZoneCertificates runs any live ZoneIDOf check (W5).
+func ResolveFromZoneID(
+	ctx context.Context,
+	reader ZoneRecordReader,
+	zone, fromProvider, fromProviderKind string,
+	anchorRouteIDs []string,
+) (zoneID, kind string, unreadable bool) {
+	kind = strings.TrimSpace(fromProviderKind)
+	if reader == nil || len(anchorRouteIDs) == 0 {
+		return "", kind, false
+	}
+	for _, rid := range anchorRouteIDs {
+		if rid == "" {
+			continue
+		}
+		recs, err := reader.CloudflareRecordsOf(ctx, rid)
+		if err != nil {
+			return "", kind, true
+		}
+		for i := range recs {
+			if recs[i].Provider == fromProvider && recs[i].ZoneID != "" &&
+				(recs[i].Zone == "" || zone == "" || strings.EqualFold(recs[i].Zone, zone)) {
+				if kind == "" {
+					kind = recs[i].ProviderKind
+				}
+				return recs[i].ZoneID, kind, false
+			}
+		}
+	}
+	return "", kind, false
 }
 
 // HasHold reports whether any shared certificate (or unreadable verification)
@@ -136,38 +209,41 @@ func ClassifyZoneCertificates(
 	}
 
 	resolvedFrom := false
+	fromLookupFailed := false
 	resolveFromZoneID := func() {
 		if resolvedFrom || fromZoneID != "" {
 			return
 		}
 		resolvedFrom = true
 		if reader != nil {
-			for _, rid := range q.AnchorRouteIDs {
-				if rid == "" {
-					continue
-				}
-				recs, err := reader.CloudflareRecordsOf(ctx, rid)
-				if err != nil {
-					res.Unreadable = true
-					return
-				}
-				for i := range recs {
-					if recs[i].Provider == q.FromProvider && recs[i].ZoneID != "" &&
-						(recs[i].Zone == "" || strings.EqualFold(recs[i].Zone, zone)) {
-						fromZoneID = recs[i].ZoneID
-						if fromKind == "" {
-							fromKind = recs[i].ProviderKind
-						}
-						return
-					}
-				}
+			zid, kind, bad := ResolveFromZoneID(ctx, reader, zone, q.FromProvider, fromKind, q.AnchorRouteIDs)
+			if bad {
+				res.Unreadable = true
+				return
+			}
+			if kind != "" && fromKind == "" {
+				fromKind = kind
+			}
+			if zid != "" {
+				fromZoneID = zid
+				return
 			}
 		}
 		if fromZoneID == "" && q.ZoneIDOf != nil && q.FromProvider != "" {
 			if zid, err := q.ZoneIDOf(ctx, q.FromProvider, zone); err == nil && zid != "" {
 				fromZoneID = zid
+			} else {
+				fromLookupFailed = true
 			}
 		}
+	}
+
+	addUnreadableProvider := func(provider string) {
+		provider = strings.TrimSpace(provider)
+		if provider == "" || slices.Contains(res.UnreadableProviders, provider) {
+			return
+		}
+		res.UnreadableProviders = append(res.UnreadableProviders, provider)
 	}
 
 	type cachedZone struct {
@@ -242,6 +318,12 @@ func ClassifyZoneCertificates(
 			otherID, ok := resolveOtherZoneID(certProv)
 			if fromZoneID == "" || !ok {
 				res.Unreadable = true
+				if !ok {
+					addUnreadableProvider(certProv)
+				}
+				if fromZoneID == "" && fromLookupFailed {
+					addUnreadableProvider(q.FromProvider)
+				}
 				continue
 			}
 			if otherID != fromZoneID {
@@ -259,22 +341,68 @@ func ClassifyZoneCertificates(
 	}
 	slices.SortFunc(res.Moving, byName)
 	slices.SortFunc(res.BlockedMultiZone, byName)
+	slices.Sort(res.UnreadableProviders)
 	return res
 }
 
+type zoneIDFailure struct {
+	err   error
+	until time.Time
+}
+
+const zoneIDErrTTL = 30 * time.Second
+
 // ZoneIDOf returns the live zone ID of provider for zone using the publisher's
-// short-lived zone cache (ADR 0138, section 8, part d2).
+// short-lived zone cache, caching failures briefly per token fingerprint so
+// repeated polls do not hammer a dead token and replacing the token recovers
+// immediately (ADR 0138, section 8, part d2, W5).
 func (p *Publisher) ZoneIDOf(ctx context.Context, provider, zone string) (string, error) {
 	if p == nil || p.Providers == nil || strings.TrimSpace(provider) == "" || strings.TrimSpace(zone) == "" {
 		return "", errors.New("DNS provider zone lookup is unavailable")
 	}
-	tctx, cancel := context.WithTimeout(ctx, dnsproviders.DelegationOverallTimeout)
-	defer cancel()
-	t, err := p.target(tctx, provider, zone)
+	saved, err := p.Providers.Named(ctx, provider)
+	if errors.Is(err, dnsproviders.ErrNoProvider) {
+		return "", Unreadable{fmt.Errorf("%s names the DNS provider %s, which isn't connected: %w", zone, provider, err)}
+	}
 	if err != nil {
 		return "", err
 	}
+	cacheKey := provider + "\x00" + strings.ToLower(strings.TrimSpace(zone)) + "\x00" + saved.Spec.GetProvider() + "\x00" + strings.Join(saved.Spec.GetZones(), ",")
+	if tok, terr := p.Providers.TokenFor(ctx, saved); terr == nil && tok != "" {
+		sum := sha256.Sum256([]byte(tok))
+		cacheKey += "\x00" + hex.EncodeToString(sum[:8])
+	}
+	now := p.now()
+	p.zoneIDErrMu.Lock()
+	if f, ok := p.zoneIDErr[cacheKey]; ok && now.Before(f.until) {
+		p.zoneIDErrMu.Unlock()
+		return "", f.err
+	}
+	p.zoneIDErrMu.Unlock()
+
+	tctx, cancel := context.WithTimeout(ctx, dnsproviders.DelegationOverallTimeout)
+	defer cancel()
+	t, err := p.targetFrom(tctx, saved, zone)
+	if err != nil {
+		p.zoneIDErrMu.Lock()
+		if p.zoneIDErr == nil {
+			p.zoneIDErr = map[string]zoneIDFailure{}
+		}
+		p.zoneIDErr[cacheKey] = zoneIDFailure{err: err, until: p.now().Add(zoneIDErrTTL)}
+		p.zoneIDErrMu.Unlock()
+		return "", err
+	}
+	p.zoneIDErrMu.Lock()
+	delete(p.zoneIDErr, cacheKey)
+	p.zoneIDErrMu.Unlock()
 	return t.zone.ID, nil
+}
+
+// BatchDelegationConfirmedDestination reports whether the zone batch's latest
+// saved delegation confirmation points at the destination provider (ADR 0138, W3).
+func BatchDelegationConfirmedDestination(members []store.DNSProviderMove) bool {
+	rep, ok := batchRepresentativeMove(members)
+	return ok && rep.ConfirmedState == delegationStateDestination
 }
 
 // batchRepresentativeMove picks the active batch member carrying the most
@@ -333,6 +461,8 @@ func (p *Publisher) FollowSharedCertificateProof(ctx context.Context, certID, na
 	var cert ZoneCertificate
 	var batches []store.DNSMoveBatch
 	membersByBatch := map[string][]store.DNSProviderMove{}
+	fromZoneIDByBatch := map[string]string{}
+	fromKindByBatch := map[string]string{}
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
 		r, err := tx.GetResourceByID(ctx, certID)
 		if err != nil || len(r.Spec) == 0 {
@@ -363,8 +493,32 @@ func (p *Publisher) FollowSharedCertificateProof(ctx context.Context, certID, na
 			if len(ms) == 0 {
 				continue
 			}
+			var anchorIDs []string
+			fromZoneID := b.FromZoneID
+			fromKind := b.FromProviderKind
+			for j := range ms {
+				if ms[j].RouteID != "" {
+					anchorIDs = append(anchorIDs, ms[j].RouteID)
+				}
+				if fromZoneID == "" && ms[j].FromZoneID != "" {
+					fromZoneID = ms[j].FromZoneID
+				}
+				if fromKind == "" && ms[j].FromProviderKind != "" {
+					fromKind = ms[j].FromProviderKind
+				}
+			}
+			if fromZoneID == "" {
+				if zid, rk, bad := ResolveFromZoneID(ctx, tx, b.Zone, b.FromProvider, fromKind, anchorIDs); !bad {
+					fromZoneID = zid
+					if rk != "" && fromKind == "" {
+						fromKind = rk
+					}
+				}
+			}
 			batches = append(batches, b)
 			membersByBatch[b.ID] = ms
+			fromZoneIDByBatch[b.ID] = fromZoneID
+			fromKindByBatch[b.ID] = fromKind
 		}
 		return nil
 	}); err != nil || cert.Spec == nil || len(batches) == 0 {
@@ -401,39 +555,26 @@ func (p *Publisher) FollowSharedCertificateProof(ctx context.Context, certID, na
 		b := batches[i]
 		ms := membersByBatch[b.ID]
 		terminating := false
-		var anchorIDs []string
-		fromZoneID := b.FromZoneID
 		for j := range ms {
 			if ms[j].Phase == store.DNSMoveCancelling || ms[j].Phase == store.DNSMoveReleasing {
 				terminating = true
 				break
 			}
-			if ms[j].RouteID != "" {
-				anchorIDs = append(anchorIDs, ms[j].RouteID)
-			}
-			if fromZoneID == "" && ms[j].FromZoneID != "" {
-				fromZoneID = ms[j].FromZoneID
-			}
 		}
 		if terminating {
 			continue
 		}
-		var hold ZoneCertificateHoldResult
-		_ = p.DB.View(ctx, func(tx *store.Tx) error {
-			hold = ClassifyZoneCertificates(ctx, tx, ZoneCertificateHoldQuery{
-				Zone:             b.Zone,
-				FromProvider:     b.FromProvider,
-				FromProviderKind: b.FromProviderKind,
-				FromZoneID:       fromZoneID,
-				ToProvider:       b.ToProvider,
-				FromZones:        providerZones[b.FromProvider],
-				ProviderZones:    providerZones,
-				ProviderKinds:    providerKinds,
-				AnchorRouteIDs:   anchorIDs,
-				ZoneIDOf:         p.ZoneIDOf,
-			}, []ZoneCertificate{cert})
-			return nil
-		})
+		hold := ClassifyZoneCertificates(ctx, nil, ZoneCertificateHoldQuery{
+			Zone:             b.Zone,
+			FromProvider:     b.FromProvider,
+			FromProviderKind: fromKindByBatch[b.ID],
+			FromZoneID:       fromZoneIDByBatch[b.ID],
+			ToProvider:       b.ToProvider,
+			FromZones:        providerZones[b.FromProvider],
+			ProviderZones:    providerZones,
+			ProviderKinds:    providerKinds,
+			ZoneIDOf:         p.ZoneIDOf,
+		}, []ZoneCertificate{cert})
 		if len(hold.Moving) > 0 {
 			matchedBatch, matchedMembers, found = b, ms, true
 			break
@@ -583,7 +724,7 @@ func (p *Publisher) BatchCertificateRenewal(ctx context.Context, bv *BatchView, 
 	switch bv.Phase {
 	case store.DNSMoveFinishing:
 		if !destAuth {
-			return &MoveRenewal{Provider: toProvider, ProviderKind: toKind, Reason: dockwellv1.TrafficDnsMoveRenewal_REASON_DESTINATION_UNAVAILABLE}, nil
+			return src(dockwellv1.TrafficDnsMoveRenewal_REASON_DESTINATION_UNAVAILABLE), nil
 		}
 		if bv.ToUnreadable {
 			return dst(dockwellv1.TrafficDnsMoveRenewal_REASON_DESTINATION_UNAVAILABLE), nil
@@ -600,7 +741,7 @@ func (p *Publisher) BatchCertificateRenewal(ctx context.Context, bv *BatchView, 
 	rep, hasRep := batchRepresentativeMove(rows)
 	if batchUsesDestinationRenewal(bv.Phase, rows) {
 		if !destAuth {
-			return &MoveRenewal{Provider: toProvider, ProviderKind: toKind, Reason: dockwellv1.TrafficDnsMoveRenewal_REASON_DESTINATION_UNAVAILABLE}, nil
+			return src(dockwellv1.TrafficDnsMoveRenewal_REASON_DESTINATION_UNAVAILABLE), nil
 		}
 		if bv.ToUnreadable {
 			return dst(dockwellv1.TrafficDnsMoveRenewal_REASON_DESTINATION_UNAVAILABLE), nil
@@ -649,7 +790,7 @@ func HoldReasonForOtherGapWithCerts(
 	}
 	switch {
 	case certHold.Unreadable:
-		return "Nameservers are held because Dockwell couldn't verify every shared certificate in " + zone + ". Check the zone move before switching nameservers."
+		return certHold.UnreadableMessage(zone, "", true)
 	case len(certHold.BlockedMultiZone) > 0:
 		return "Nameservers are held because a shared certificate in " + zone + " also covers names outside " + zone + ". Split it into its own certificate before switching nameservers."
 	case !isBatch && len(certHold.Moving) > 0:

@@ -283,7 +283,8 @@ func TestClassifyZoneCertificatesByZoneID(t *testing.T) {
 		t.Fatalf("BlockedMultiZone = %+v, want [multi-zone]", res.BlockedMultiZone)
 	}
 
-	// Unreadable ZoneIDOf on same-kind other connection fails closed.
+	// Unreadable ZoneIDOf on same-kind other connection fails closed and names
+	// the unreadable connection and fix for admins without leaking it to non-admins (W5).
 	unreadable := ClassifyZoneCertificates(ctx, nil, ZoneCertificateHoldQuery{
 		Zone:             "example.com",
 		FromProvider:     "cloudflare",
@@ -294,8 +295,18 @@ func TestClassifyZoneCertificatesByZoneID(t *testing.T) {
 		ProviderKinds:    map[string]string{"cloudflare": "cloudflare", "cloudflare-b": "cloudflare"},
 		ZoneIDOf:         func(context.Context, string, string) (string, error) { return "", errors.New("token revoked") },
 	}, []ZoneCertificate{certs[1]})
-	if !unreadable.Unreadable {
-		t.Fatalf("unreadable same-kind other connection should fail closed: %+v", unreadable)
+	if !unreadable.Unreadable || !slices.Equal(unreadable.UnreadableProviders, []string{"cloudflare-b"}) {
+		t.Fatalf("unreadable same-kind other connection = %+v, want Unreadable=true UnreadableProviders=[cloudflare-b]", unreadable)
+	}
+	if msg := unreadable.UnreadableMessage("example.com", "starting the move", true); !strings.Contains(msg, "cloudflare-b") || !strings.Contains(msg, "Replace cloudflare-b's token in DNS connections") {
+		t.Fatalf("admin unreadable message = %q", msg)
+	}
+	if msg := unreadable.UnreadableMessage("example.com", "starting the move", false); strings.Contains(msg, "cloudflare-b") || !strings.Contains(msg, "Ask an install admin") {
+		t.Fatalf("non-admin unreadable message = %q", msg)
+	}
+	storeErrRes := ZoneCertificateHoldResult{Unreadable: true, UnreadableCertStore: true}
+	if msg := storeErrRes.UnreadableMessage("example.com", "finishing", true); !strings.Contains(msg, "a shared certificate couldn't be read") {
+		t.Fatalf("cert store unreadable message = %q", msg)
 	}
 
 	// HoldReasonForOtherGapWithCerts explains standalone wildcard and multi-zone holds without prompting Copy nameservers.
