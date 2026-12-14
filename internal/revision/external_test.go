@@ -94,6 +94,8 @@ func planLines(p *Plan) []string {
 // runs they go (#849's H1). Before, either planned with 5432 on every address of
 // srv_B and no rule there.
 func TestExternalAccessRulesFollowTheDatabase(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		s := newExternalStand(t, b)
 		has := func(what string, p *Plan, want ...string) {
@@ -144,6 +146,8 @@ func TestExternalAccessRulesFollowTheDatabase(t *testing.T) {
 // on ::0 with no deny, or the tag moved to a port the rules don't cover (#849's M3
 // and M4).
 func TestExternalAccessKeepsItsRules(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		s := newExternalStand(t, b)
 		gone := "its rule that keeps everyone else out is gone"
@@ -183,6 +187,8 @@ func TestExternalAccessKeepsItsRules(t *testing.T) {
 // access is off, would bring the port back with no rules: it's refused, saying to
 // turn it on again from its page (#849's H2). Before, RollBackTo planned it.
 func TestARollbackDoesntBringBackAnUnguardedPort(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		s := newExternalStand(t, b)
 		apply(t, s.e, propose(t, s.e, "Close db to everyone beyond its server", s.run([]string{"srv_A"}), Edit{Ref: s.allowA}, Edit{Ref: s.denyA}))
@@ -205,6 +211,8 @@ func TestARollbackDoesntBringBackAnUnguardedPort(t *testing.T) {
 // leaving or stopping it plans as before, compromised or not (#849's M8). Before, the
 // move was refused with words that asked for a change on the server leaving.
 func TestRemovingAServerMovesItsDatabasesRules(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		s := newExternalStand(t, b)
 		for _, r := range []RemoveServer{
@@ -234,6 +242,8 @@ func TestRemovingAServerMovesItsDatabasesRules(t *testing.T) {
 // Deleting the database deletes its rules in the same change, so no list it had
 // lets anyone reach what comes next on that port (#849's M7).
 func TestDeletingADatabaseTakesItsExternalRules(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		s := newExternalStand(t, b)
 		apply(t, s.e, propose(t, s.e, "Delete db", Edit{Ref: resource.Ref{Kind: "service", Scope: s.env, Name: "db"}}))
@@ -253,6 +263,8 @@ func TestDeletingADatabaseTakesItsExternalRules(t *testing.T) {
 
 // A rule's name says whose external access it keeps, and nothing else reads as one.
 func TestAnExternalRuleNamesItsService(t *testing.T) {
+	t.Parallel()
+
 	name := ExternalRule("svc_01M7PWVFFEJVFN636WN6AEF71G", ExternalDeny)
 	if name != "external-01m7pwvffejvfn636wn6aef71g-deny" {
 		t.Errorf("the rule is named %q", name)
@@ -270,6 +282,8 @@ func TestAnExternalRuleNamesItsService(t *testing.T) {
 // What external access lets in is one network's range at most, 32 of them at most,
 // and never everyone, however it's written (#849's M2).
 func TestExternalAccessNeverLetsEveryoneIn(t *testing.T) {
+	t.Parallel()
+
 	for _, given := range [][]string{
 		nil,
 		{""},
@@ -312,6 +326,8 @@ func TestExternalAccessNeverLetsEveryoneIn(t *testing.T) {
 
 // A port is beyond its server unless it's on loopback alone (#849's M4).
 func TestAPortIsPublicUnlessOnLoopback(t *testing.T) {
+	t.Parallel()
+
 	for ip, want := range map[string]bool{
 		"": true, "0.0.0.0": true, "::": true, "::0": true, "[::]": true, "198.51.100.10": true, "2001:db8::1": true,
 		"127.0.0.1": false, "127.0.0.2": false, "::1": false, "[::1]": false, "::ffff:127.0.0.1": false,
@@ -326,6 +342,8 @@ func TestAPortIsPublicUnlessOnLoopback(t *testing.T) {
 // port never answers before its list does (#849's M6). Before, the service's step ran
 // first, and its port answered everyone until the rules loaded.
 func TestExternalRulesLoadBeforeThePortOpens(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		s := newExternalStand(t, b)
 		apply(t, s.e, propose(t, s.e, "Close db to everyone beyond its server", s.run([]string{"srv_A"}), Edit{Ref: s.allowA}, Edit{Ref: s.denyA}))
@@ -407,6 +425,8 @@ func (s *externalStand) rulesOn(server string) []string {
 // its rules follow it to another server. Before, dropping the tag planned, and then
 // running db on srv_B planned with 5432 open to everyone there.
 func TestTheRulesGuardAPortWhetherTaggedOrNot(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		s := newExternalStand(t, b)
 		untagged := &resourcev1.PortMapping{HostPort: 5432, ContainerPort: 5432}
@@ -428,6 +448,8 @@ func TestTheRulesGuardAPortWhetherTaggedOrNot(t *testing.T) {
 // server answers everyone in between (#849's re-check, N2). Before, both rule deletes
 // ran first.
 func TestRulesGoOnlyOnceThePortIsClosed(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		s := newExternalStand(t, b)
 		moved := propose(t, s.e, "Move db to srv_B", s.run([]string{"srv_B"}, s.tagged))
@@ -452,6 +474,8 @@ func TestRulesGoOnlyOnceThePortIsClosed(t *testing.T) {
 // gone (#849's re-check, N3). And a second mapping beyond the server of the same
 // container port beside the external one is refused (L3).
 func TestExternalAccessRefusesWhatReachesPastItsList(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		e, _, db := setup(t, b, "srv_A")
 		s := &externalStand{t: t, e: e, db: db, env: production(t, db)}
@@ -481,6 +505,8 @@ func TestExternalAccessRefusesWhatReachesPastItsList(t *testing.T) {
 // Drift that's kept, from a container that reads back without the label, keeps the
 // tag on a port it still publishes beyond the server (#849's re-check, N1).
 func TestKeptDriftKeepsTheExternalTag(t *testing.T) {
+	t.Parallel()
+
 	current := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "postgres:17", Ports: []*resourcev1.PortMapping{
 		{HostPort: 5432, ContainerPort: 5432, External: true},
 	}}}}

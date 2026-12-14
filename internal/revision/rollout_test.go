@@ -184,6 +184,8 @@ func (r *rolling) changes(t *testing.T) int {
 // on record, with what the check said, a new revision puts the old spec back, and
 // what ran never stopped.
 func TestAFailingCheckRollsADeployBack(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		apply(t, r.engine, propose(t, r.engine, "Run web", r.edit("good:1")))
@@ -257,6 +259,8 @@ func TestAFailingCheckRollsADeployBack(t *testing.T) {
 // A deploy whose rollout can't stop first and fails is rolled back the same way,
 // with the data its image keeps where it was.
 func TestAStopFirstDeployRollsBackWithItsData(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		apply(t, r.engine, propose(t, r.engine, "Run db", r.edit("db:1")))
@@ -299,6 +303,8 @@ func TestAStopFirstDeployRollsBackWithItsData(t *testing.T) {
 // A restart makes a new container over the same data, but it changes no spec and
 // has nothing to roll back, so a warning of what a rollback leaves would be false.
 func TestARestartSaysNothingOfWhatARollbackLeaves(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		apply(t, r.engine, propose(t, r.engine, "Run db", r.edit("db:1")))
@@ -320,6 +326,8 @@ func TestARestartSaysNothingOfWhatARollbackLeaves(t *testing.T) {
 // said. Nothing tries it again on its own, however often Resume runs, and what
 // the service runs next is what a person says.
 func TestARollbackThatFailsIsVisibleAndNeverLoops(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		apply(t, r.engine, propose(t, r.engine, "Run db", r.edit("db:1")))
@@ -394,6 +402,8 @@ func TestARollbackThatFailsIsVisibleAndNeverLoops(t *testing.T) {
 // A restart is a change with a plan, and no revision: the spec is as it was, so
 // there is nothing to undo, and a new container of it took over.
 func TestARestartIsAChangeWithNoRevision(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		apply(t, r.engine, propose(t, r.engine, "Run web", r.edit("good:1")))
@@ -452,6 +462,8 @@ func TestARestartIsAChangeWithNoRevision(t *testing.T) {
 // A restart that fails is a failed change. There is nothing to roll back, the
 // revision's deployment stays as it was, and what ran goes on.
 func TestARestartThatFailsChangesNothing(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		apply(t, r.engine, propose(t, r.engine, "Run web", r.edit("good:1")))
@@ -479,6 +491,8 @@ func TestARestartThatFailsChangesNothing(t *testing.T) {
 }
 
 func TestAKindThatCantRestartIsRefused(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		_, err := r.engine.Restart(t.Context(), resource.Ref{Kind: container.Kind, Scope: "srv_A", Name: "web"}, By{Actor: "user:usr_mira", Via: ViaPanel}, "")
@@ -536,6 +550,8 @@ func eachStep() iter.Seq2[replacement, string] {
 // neither failed nor rolled back. The next start finishes it, forward: one
 // instance of the new spec.
 func TestAControlPlaneStoppedAtEachStepFinishesTheRollout(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		for way, at := range eachStep() {
 			t.Run(way.name+"/"+at, func(t *testing.T) {
@@ -604,6 +620,8 @@ func (l *lost) Apply(ctx context.Context, step resource.Step, desired proto.Mess
 // not have run, and its rollback commits at once and waits for the server. When
 // the agent is back, it finishes: one instance of the old spec, and no orphan.
 func TestAnAgentLostAtEachStepRollsBackWhenItReturns(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		for way, at := range eachStep() {
 			t.Run(way.name+"/"+at, func(t *testing.T) {
@@ -659,6 +677,8 @@ func TestAnAgentLostAtEachStepRollsBackWhenItReturns(t *testing.T) {
 // finds the server has what it was to put back, so nothing was down, and nothing
 // says so of it.
 func TestARollbackThatFindsNothingToDoSaysWhatRanNeverStopped(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		apply(t, r.engine, propose(t, r.engine, "Run web", r.edit("good:1")))
@@ -785,6 +805,8 @@ func (h *holding) Apply(ctx context.Context, step resource.Step, desired proto.M
 // what ran. Nothing can say it never began, so nothing may: the service was replaced,
 // and down, and "this stopped before it changed anything" would be false.
 func TestACrashMidRollbackDoesntSayNothingChanged(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		apply(t, r.engine, propose(t, r.engine, "Run web", r.edit("db:1")))
@@ -807,6 +829,8 @@ func TestACrashMidRollbackDoesntSayNothingChanged(t *testing.T) {
 // The same crash in an ordinary deploy: it replaced what ran, so its step can't say
 // the server already had it, or that it did nothing.
 func TestACrashMidDeployDoesntSayTheServerAlreadyHadIt(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		apply(t, r.engine, propose(t, r.engine, "Run web", r.edit("db:1")))
@@ -831,6 +855,8 @@ func TestACrashMidDeployDoesntSayTheServerAlreadyHadIt(t *testing.T) {
 // A wait on record says a step never began only until something resumes it: a crash
 // from there on has a step that may have run, with that wait still on record.
 func TestAResumeLeavesNoWaitOnRecord(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		apply(t, r.engine, propose(t, r.engine, "Run web", r.edit("good:1")))
@@ -895,6 +921,8 @@ func TestAResumeLeavesNoWaitOnRecord(t *testing.T) {
 // ran had stopped, so finding the server as it should be says nothing of that: it
 // stays put back, and it was down.
 func TestARollbackStepThatStartedStaysPutBack(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		apply(t, r.engine, propose(t, r.engine, "Run web", r.edit("db:1")))
@@ -954,6 +982,8 @@ func TestARollbackStepThatStartedStaysPutBack(t *testing.T) {
 
 // A restart the control plane's stop cuts off finishes on the next start, once.
 func TestAStoppedRestartFinishesOnce(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		for way, at := range eachStep() {
 			if at == container.PointForgotten {
@@ -1007,6 +1037,8 @@ func TestAStoppedRestartFinishesOnce(t *testing.T) {
 // So it doesn't keep what ran: a new container takes its place, with the old
 // value, and what ran serves until that one is up.
 func TestRollingBackARotationMakesANewContainerWithTheOldValue(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		uses := func(image string) Edit {
@@ -1046,6 +1078,8 @@ func TestRollingBackARotationMakesANewContainerWithTheOldValue(t *testing.T) {
 // reviewed changes neither its action nor its downtime, and it wasn't what the
 // person agreed to take away.
 func TestAPlansFingerprintCoversWhatTheRolloutRemoves(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		apply(t, r.engine, propose(t, r.engine, "Run web", r.edit("good:1")))
@@ -1091,6 +1125,8 @@ func lostWhileStopping(r *rolling, l *lost, name string) func(*http.Request) err
 // A stop-first deploy whose agent is lost as Docker stops the old container. The
 // rollback mustn't read as applied, with its revision live, and nothing running.
 func TestAnAgentLostWhileAStopFirstDeployStopsEndsRunning(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		apply(t, r.engine, propose(t, r.engine, "Run db", r.edit("db:1")))
@@ -1123,6 +1159,8 @@ func TestAnAgentLostWhileAStopFirstDeployStopsEndsRunning(t *testing.T) {
 // Docker stops the old one, then can't remove it, with the agent fine throughout, so
 // the rollback runs at once.
 func TestARemoveThatFailsInAStopFirstDeployEndsRunning(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		apply(t, r.engine, propose(t, r.engine, "Run db", r.edit("db:1")))
@@ -1153,6 +1191,8 @@ func TestARemoveThatFailsInAStopFirstDeployEndsRunning(t *testing.T) {
 // A restart that must stop first, whose agent is lost as the old one stops. Nothing
 // follows a restart that fails, so it waits for the agent, and finishes, once.
 func TestAnAgentLostWhileAStopFirstRestartStopsFinishes(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		apply(t, r.engine, propose(t, r.engine, "Run db", r.edit("db:1")))
@@ -1187,6 +1227,8 @@ func TestAnAgentLostWhileAStopFirstRestartStopsFinishes(t *testing.T) {
 // Two containers writing to one place can corrupt a database, and only the person
 // reading the plan can say whether this one's can take it, so a token can't choose it.
 func TestStartFirstOverDataNeedsAPerson(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		apply(t, r.engine, propose(t, r.engine, "Run db", r.edit("db:1")))
@@ -1214,6 +1256,8 @@ func TestStartFirstOverDataNeedsAPerson(t *testing.T) {
 
 // With nothing shared, choosing to start first asks nothing of anyone.
 func TestStartFirstOverNothingNeedsNoPerson(t *testing.T) {
+	t.Parallel()
+
 	r := setupRolling(t, store.SQLite)
 	apply(t, r.engine, propose(t, r.engine, "Run something plain", r.edit("good:1")))
 	plain := r.edit("good:2")
@@ -1226,6 +1270,8 @@ func TestStartFirstOverNothingNeedsNoPerson(t *testing.T) {
 // A change that failed says when it did. The time it began applying is all the
 // change keeps, which a long deploy takes well away from that.
 func TestAFailedChangeSaysWhenItFailed(t *testing.T) {
+	t.Parallel()
+
 	r := setupRolling(t, store.SQLite)
 	apply(t, r.engine, propose(t, r.engine, "Run web", r.edit("good:1")))
 	p := propose(t, r.engine, "Deploy", r.edit("sick:1"))
@@ -1282,6 +1328,8 @@ func mustCurrent(t *testing.T, e *Engine, changeID string) []item {
 // A plan's fingerprint covers whether a step pulls, so a plan reviewed as running
 // what the server has can't apply as one that asks a registry for something newer.
 func TestAPlansFingerprintCoversThePull(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		apply(t, r.engine, propose(t, r.engine, "Run web", r.edit("good:1")))
@@ -1301,6 +1349,8 @@ func TestAPlansFingerprintCoversThePull(t *testing.T) {
 // A plan's fingerprint covers how a step rolls, so a plan reviewed as having no
 // downtime can't apply as one that has it.
 func TestAPlansFingerprintCoversTheRollout(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		apply(t, r.engine, propose(t, r.engine, "Run web", r.edit("db:1")))
@@ -1319,6 +1369,8 @@ func TestAPlansFingerprintCoversTheRollout(t *testing.T) {
 // isn't a stop by hand: its mark says so, and TestAnAgentLostWhileAStopFirstDeployStopsEndsRunning
 // and its neighbours hold what becomes of that.
 func TestWhatStartsAContainerStoppedByHand(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		stopped := func(t *testing.T) (*rolling, *docker.Container) {
 			t.Helper()
@@ -1498,6 +1550,8 @@ func TestWhatStartsAContainerStoppedByHand(t *testing.T) {
 // both say it, in the same words, each with what to do. It's short, cleaned and masked,
 // and the chain with its IDs stays behind Details.
 func TestAFailedCheckSaysWhatItSaidOnTheDeployAndItsRollback(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		const refused = "GET /healthz on port 8080 was refused: nothing listens on that port on the container's address. Check the port, and that the app listens on every address in its container, not only on localhost"
 		for name, tc := range map[string]struct {
@@ -1581,6 +1635,8 @@ func TestAFailedCheckSaysWhatItSaidOnTheDeployAndItsRollback(t *testing.T) {
 // what's stopped holds no port and writes nothing, so that takes no new plan. A pull
 // that fails says that first.
 func TestADeployOfWhatIsStoppedEndsRunning(t *testing.T) {
+	t.Parallel()
+
 	const started = "web wasn't running, and nothing about it changed, so the same container started"
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		for name, way := range map[string]struct {
@@ -1680,6 +1736,8 @@ func DecodedPlan(t *testing.T, db *store.DB, changeID string) *Plan {
 // makes a new container of the old image, and ends with one, while what ran serves
 // until that's up.
 func TestARollbackPinnedToADigestMakesANewContainer(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		r := setupRolling(t, b)
 		apply(t, r.engine, propose(t, r.engine, "Run web", r.edit("good:1")))

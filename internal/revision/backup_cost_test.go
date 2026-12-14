@@ -86,6 +86,8 @@ func withBackupCost(t *testing.T, backend store.Backend, estimate int64, downtim
 }
 
 func TestABackupCostChangingDoesntInvalidateTheReviewedUpgrade(t *testing.T) {
+	t.Parallel()
+
 	for _, growing := range []bool{true, false} {
 		name := "shrinking"
 		if growing {
@@ -122,6 +124,8 @@ func TestABackupCostChangingDoesntInvalidateTheReviewedUpgrade(t *testing.T) {
 }
 
 func TestABackupDoingSomethingElseStillInvalidatesTheReviewedUpgrade(t *testing.T) {
+	t.Parallel()
+
 	for name, change := range map[string]func(*resource.Step){
 		"id":       func(s *resource.Step) { s.BackupFirst.ID = "bkp_other" },
 		"method":   func(s *resource.Step) { s.BackupFirst.Method = resource.BackupDump },
@@ -149,6 +153,8 @@ func TestABackupDoingSomethingElseStillInvalidatesTheReviewedUpgrade(t *testing.
 }
 
 func TestAServiceDowntimeChangingStillInvalidatesTheReviewedUpgrade(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
 		b := withBackupCost(t, backend, 250625191, 84*time.Second)
 		b.agent.change = func(s *resource.Step) {

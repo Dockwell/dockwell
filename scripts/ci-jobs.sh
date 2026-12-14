@@ -5,7 +5,7 @@
 # files it changes (docs/adr/0050-ci-runs-what-a-change-needs.md).
 #
 #   scripts/ci-jobs.sh needs <job>...    in a job: whether this change needs it
-#   scripts/ci-jobs.sh check             in Install, every job: whether it all passed
+#   scripts/ci-jobs.sh check            in Go and Install, every job: whether their needs passed
 #   scripts/ci-jobs.sh pick [--all]      NUL-separated paths in, jobs=<JSON> out
 #
 # A job's ID is its key in the workflow. A pull request's files are where its
@@ -25,11 +25,10 @@
 # of the queue when that one ends, and the queue is where a push spends most
 # of its time.
 #
-# check is Install, every job, the check a branch rule requires of the Install
-# workflow, whose install legs are a matrix. It fails unless every job in JOBS,
-# what Release snapshot picked, passed, and every other job passed or was
-# skipped: a branch rule counts a skipped job as passing. Build of main may
-# fail, as it only adds a comparison. NEEDS is the needs context, as JSON.
+# check is used by the required Go and Install, every job checks. It fails
+# unless every dependency in JOBS passed and every other dependency passed or
+# was skipped. JOBS comes from the picker. Build of main may fail, as it only
+# adds a comparison. NEEDS is the needs context, as JSON.
 #
 # scripts/ci-jobs-test.sh holds all three to examples, in Licenses and links.
 set -euo pipefail
@@ -39,13 +38,13 @@ shopt -s inherit_errexit
 # listed. Licenses and links and Install, every job always run, and Build of
 # main runs on every pull request, as it can't run this before it builds.
 # every-leg isn't a job: it runs every install leg, not only some.
-ci_jobs="go control-go docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos chaos-failover e2e schema panel panel-tests small-host swarm-docker"
+ci_jobs="go go-test go-build control-go docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos chaos-failover e2e schema panel panel-tests small-host swarm-docker"
 install_jobs="snapshot budgets install systemd every-leg"
 every_job="$ci_jobs $install_jobs"
 
 # What each job is called in its workflow.
 declare -A names=(
-  [go]="Go" [control-go]="Go control plane" [docker-go]="Go on Docker" [caddy-go]="Go on Caddy" [docker-e2e]="Service end to end on Docker"
+  [go]="Go" [go-test]="Go tests" [go-build]="Go build and lint" [control-go]="Go control plane" [docker-go]="Go on Docker" [caddy-go]="Go on Caddy" [docker-e2e]="Service end to end on Docker"
   [catalog-docker]="Catalog on Docker" [store-docker]="Other stores on Docker" [docker-panel]="Panel end to end on Docker" [logs-load]="Log load"
   [containers-load]="Hundreds of containers" [transfers-load]="Transfer load" [e2e]="Panel end to end" [schema]="API schema" [panel]="Panel"
   [panel-tests]="Panel tests" [small-host]="Small host" [chaos]="Chaos on Docker" [swarm-docker]="Swarm import on Docker"
@@ -203,9 +202,11 @@ reasons() {
         [[ -n ${why[$job]:-} ]] || why[$job]="\`$path\` needs it"
       done
     done
-    # Go control plane runs internal/control's tests, which the Go job leaves to it
-    # as they need runners of their own (#998), for whatever needs the Go job.
-    [[ -z ${why[go]:-} ]] || why[control-go]=${why[go]}
+    # Go waits on its test and build jobs. The Go control plane shards also
+    # run for whatever needs Go, on runners of their own (#998).
+    if [[ -n ${why[go]:-} ]]; then
+      for job in go-test go-build control-go; do why[$job]=${why[go]}; done
+    fi
   fi
   for job in $every_job; do
     if [[ -n ${why[$job]:-} ]]; then printf '%s\t%s\n' "$job" "${why[$job]}"; fi

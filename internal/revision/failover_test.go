@@ -23,6 +23,8 @@ import (
 )
 
 func TestArmsDatabaseFailoverAndHoldPolicy(t *testing.T) {
+	t.Parallel()
+
 	off := &spec.DatabaseFailover{Enabled: false, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC, WaitSeconds: 45, MaxLagSeconds: 30}
 	onDefault := &spec.DatabaseFailover{Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC, WaitSeconds: 45, MaxLagSeconds: 30}
 	onTighter := &spec.DatabaseFailover{Enabled: true, Mode: spec.DatabaseFailoverMode_DATABASE_FAILOVER_MODE_ASYNC, WaitSeconds: 60, MaxLagSeconds: 20}
@@ -87,6 +89,8 @@ func TestArmsDatabaseFailoverAndHoldPolicy(t *testing.T) {
 // service policy and its active standby replica) into the removal plan instead
 // of refusing and asking the operator to turn failover off by hand.
 func TestRemoveLiveArmedPrimaryDisarmsInPlan(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		e, fl, db := setup(t, b, "srv_A", "srv_B", "srv_C")
 		e.kinds = e.kinds.With(pgreplica.Type{})
@@ -161,6 +165,8 @@ func TestRemoveLiveArmedPrimaryDisarmsInPlan(t *testing.T) {
 // plan without EVER deleting database.replica, the standby container, or its
 // volume.
 func TestCheckRemovePrimaryDeletesStandby(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		req  RemoveServer
@@ -317,6 +323,8 @@ func TestCheckRemovePrimaryDeletesStandby(t *testing.T) {
 // server with a never-armed replica (PostgreSQL, MySQL, or Redis) keeps main's
 // refusal behavior across every removal mode.
 func TestRemovePrimaryRefusesNeverArmedReplicas(t *testing.T) {
+	t.Parallel()
+
 	engines := []struct {
 		name   string
 		engine spec.ReplicaEngine
@@ -386,6 +394,8 @@ func TestRemovePrimaryRefusesNeverArmedReplicas(t *testing.T) {
 // plans (edits of that app or unrelated apps) still propose and apply cleanly
 // on both SQLite and Postgres.
 func TestCheck4MoveRemovalLinkedApp(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		e, fl, db := setup(t, b, "srv_A", "srv_B", "srv_C")
 		e.kinds = e.kinds.With(pgreplica.Type{}, link.Type{}, variable.Type{}, variable.SecretType{})
