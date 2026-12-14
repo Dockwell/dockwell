@@ -16,6 +16,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { sentence } from "../../lib/errors";
+import { StateLine } from "../apps/DomainStep";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { useAllResources } from "../projects/useProjects";
@@ -73,6 +74,10 @@ export function DnsProviderSheet({
     isHetzner ? (editing?.useCloudProject ?? initialUseCloudProject ?? false) : false,
   );
   const [token, setToken] = useState("");
+  const [tunnelToken, setTunnelToken] = useState("");
+  const [clearTunnelToken, setClearTunnelToken] = useState(false);
+  const [recheck, setRecheck] = useState(0);
+  const immediateCheck = useRef(false);
   // The zones picked, once the check has said which the token reaches: the only one
   // it reaches, or none of several, as a check writes in each one picked; until
   // then, the saved ones.
@@ -96,7 +101,10 @@ export function DnsProviderSheet({
     providerKind,
     effectiveUseCloudProject,
     effectiveUseCloudProject ? "" : token,
+    isHetzner ? "" : tunnelToken,
+    isHetzner ? false : clearTunnelToken,
     picked ?? [],
+    recheck,
   ]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: it checks again whenever the token or the zones change, which `what` holds
   useEffect(() => {
@@ -108,18 +116,27 @@ export function DnsProviderSheet({
       return;
     }
     setChecking(true);
+    const delay = immediateCheck.current ? 0 : CHECK_AFTER_MS;
+    immediateCheck.current = false;
     const timer = setTimeout(async () => {
       try {
         const sendingNewToken = !effectiveUseCloudProject && token !== "";
+        const keepSavedTunnel =
+          !isHetzner && Boolean(editing?.tunnelApiTokenSet) && !clearTunnelToken && tunnelToken === "";
+        const sendName =
+          turningOffCloudReuse ||
+          (effectiveUseCloudProject && !editing?.useCloudProject) ||
+          (sendingNewToken && !keepSavedTunnel)
+            ? ""
+            : (editing?.name ?? "");
         const said = await client.checkDnsProvider({
-          name:
-            sendingNewToken || turningOffCloudReuse || (effectiveUseCloudProject && !editing?.useCloudProject)
-              ? ""
-              : (editing?.name ?? ""),
+          name: sendName,
           provider: providerKind,
           apiToken: effectiveUseCloudProject ? "" : token,
           useCloudProject: effectiveUseCloudProject,
           zones: picked ?? [],
+          ...(!isHetzner && tunnelToken !== "" ? { tunnelApiToken: tunnelToken } : {}),
+          ...(!isHetzner && clearTunnelToken ? { clearTunnelApiToken: true } : {}),
         });
         if (mine !== asked.current) return;
         setAnswer(said);
@@ -132,9 +149,15 @@ export function DnsProviderSheet({
       } finally {
         if (mine === asked.current) setChecking(false);
       }
-    }, CHECK_AFTER_MS);
+    }, delay);
     return () => clearTimeout(timer);
   }, [what, checkable]);
+
+  const checkAgain = () => {
+    if (!checkable || checking) return;
+    immediateCheck.current = true;
+    setRecheck((n) => n + 1);
+  };
 
   const zones = picked ?? [];
   const writes = answer?.state === DnsProviderState.WRITES && !checking;
@@ -145,10 +168,25 @@ export function DnsProviderSheet({
     editing !== undefined &&
     (everyProject !== editing.everyProject || namedProjects.join() !== [...new Set(editing.projects)].sort().join());
   const cloudLinkChanged = editing !== undefined && effectiveUseCloudProject !== editing.useCloudProject;
-  const providerChanged = !editing || token !== "" || cloudLinkChanged || zones.join() !== editing.zones.join();
+  const tunnelChanged = !isHetzner && (tunnelToken !== "" || clearTunnelToken);
+  const hasSecondTunnel =
+    !isHetzner && (tunnelToken !== "" || (Boolean(editing?.tunnelApiTokenSet) && !clearTunnelToken));
+  const tunnelCap = answer?.capabilities.find((c) => c.capability === Capability.TUNNELS);
+  // D1: While a typed second tunnel token doesn't pass verification/Tunnel edit,
+  // keep Review plan disabled so a broken token can't be saved. Allow UNKNOWN
+  // only when the token verified and only its own rights record is unreadable.
+  const tunnelTokenOk =
+    isHetzner ||
+    tunnelToken === "" ||
+    (!checking &&
+      (tunnelCap?.state === CapabilityState.HAS ||
+        (tunnelCap?.state === CapabilityState.UNKNOWN && Boolean(answer?.tunnelTokenVerified))));
+  const providerChanged =
+    !editing || token !== "" || tunnelChanged || cloudLinkChanged || zones.join() !== editing.zones.join();
   const reachReady = everyProject || namedProjects.length > 0;
   const hasCredential = effectiveUseCloudProject || token !== "" || (editing !== undefined && !turningOffCloudReuse);
-  const ready = hasCredential && zones.length > 0 && reachReady && (providerChanged ? writes : reachChanged);
+  const ready =
+    hasCredential && zones.length > 0 && reachReady && tunnelTokenOk && (providerChanged ? writes : reachChanged);
   const offered = [...new Set([...(answer?.reaches ?? []), ...(editing?.zones ?? [])])].sort();
   // The token reaches more than it's used for, whether or not it has written yet.
   const good = answer?.state === DnsProviderState.WRITES || answer?.state === DnsProviderState.REACHES;
@@ -156,6 +194,24 @@ export function DnsProviderSheet({
   const dnsLacks = answer?.capabilities.find(
     (c) => c.capability === Capability.DNS && c.state === CapabilityState.LACKS,
   );
+  const showCloudflareCaps =
+    !isHetzner &&
+    !checking &&
+    answer !== undefined &&
+    answer.capabilities.length > 0 &&
+    (answer.state === DnsProviderState.WRITES ||
+      answer.state === DnsProviderState.REACHES ||
+      answer.state === DnsProviderState.CANT_WRITE);
+  const hasMissingCapability =
+    answer?.capabilities.some((c) => c.state === CapabilityState.LACKS || c.state === CapabilityState.UNKNOWN) ?? false;
+  const canCheckAgain =
+    checkable &&
+    !checking &&
+    answer !== undefined &&
+    (hasMissingCapability ||
+      answer.state === DnsProviderState.CANT_WRITE ||
+      answer.state === DnsProviderState.REFUSED ||
+      answer.state === DnsProviderState.UNREACHABLE);
 
   const review = () =>
     sheet.open({
@@ -181,6 +237,8 @@ export function DnsProviderSheet({
                 projects: namedProjects,
                 everyProject,
                 strictZones: isHetzner ? [] : (editing?.strictZones ?? []).filter((z) => zones.includes(z)),
+                ...(!isHetzner && tunnelToken !== "" ? { tunnelApiToken: tunnelToken } : {}),
+                ...(!isHetzner && clearTunnelToken ? { clearTunnelApiToken: true } : {}),
               },
             },
           },
@@ -259,9 +317,21 @@ export function DnsProviderSheet({
     return raw;
   };
   const topDetail =
-    answer && !checking && answer.state !== DnsProviderState.WRITES && answer.detail
+    answer &&
+    !checking &&
+    answer.state !== DnsProviderState.WRITES &&
+    answer.detail &&
+    !(showCloudflareCaps && dnsLacks)
       ? translateDetail(answer.detail)
       : "";
+  const mainTokenUrl =
+    answer?.tokenUrl ||
+    answer?.capabilities.find((c) => c.capability !== Capability.TUNNELS && c.fixUrl)?.fixUrl ||
+    tokenUrl;
+  const secondTokenUrl = answer?.tunnelTokenUrl || tunnelCap?.fixUrl || mainTokenUrl;
+  const mainMakes = Boolean(answer?.mainTokenMakesTokens || (answer?.makesTokens && !answer?.tunnelTokenMakesTokens));
+  const tunnelMakes = Boolean(answer?.tunnelTokenMakesTokens);
+  const narrowTokenUrl = hasSecondTunnel && tunnelMakes && !mainMakes ? secondTokenUrl : mainTokenUrl;
   // M8: Show zone-specific detail only when it differs from the top-level check message.
   const zoneSaid = (zone: string) => {
     const raw = answer?.zones.find((z) => z.zone === zone && !z.writes)?.detail;
@@ -317,7 +387,7 @@ export function DnsProviderSheet({
                   ? t`Paste a Read & Write API token to stop reusing the Hetzner Cloud token.`
                   : isHetzner
                     ? t`A Read & Write API token from your Hetzner Cloud project.`
-                    : t`An API token with Zone:Read and DNS:Edit for your zones.`
+                    : t`Zone:Read and DNS:Edit; Tunnel:Edit to publish through tunnels.`
               }
               onChange={(event) => {
                 setToken(event.target.value.trim());
@@ -330,13 +400,30 @@ export function DnsProviderSheet({
           </>
         )}
         <div className="dns-sheet-check" aria-live="polite">
-          {checking ? (
-            <StatusBadge status="deploying" label={t`Checking`} labelIsState />
-          ) : answer ? (
-            <StatusBadge status={stateStatus(answer)} label={stateLabel(answer)} labelIsState />
+          {checking || answer ? (
+            <div className="dns-sheet-status">
+              {checking ? (
+                <StatusBadge status="deploying" label={t`Checking`} labelIsState />
+              ) : answer ? (
+                <StatusBadge status={stateStatus(answer)} label={stateLabel(answer)} labelIsState />
+              ) : null}
+              {canCheckAgain ? (
+                <button type="button" className="domain-step-act" onClick={checkAgain}>
+                  <Trans>Check again</Trans>
+                </button>
+              ) : null}
+            </div>
           ) : null}
           {topDetail ? <p className="dns-sheet-said">{topDetail}</p> : null}
-          {!checking && dnsLacks?.fixUrl ? (
+          {showCloudflareCaps ? (
+            <CloudflareCapabilities
+              answer={answer}
+              fallbackUrl={mainTokenUrl}
+              hasSecondTunnel={hasSecondTunnel}
+              typingSecondTunnel={tunnelToken !== ""}
+            />
+          ) : null}
+          {!checking && !showCloudflareCaps && dnsLacks?.fixUrl ? (
             <p className="dns-sheet-said">
               <a href={dnsLacks.fixUrl} target="_blank" rel="noreferrer" className="cp-link">
                 {t`Fix token rights at ${displayName}`}
@@ -344,8 +431,24 @@ export function DnsProviderSheet({
             </p>
           ) : null}
           {answer?.makesTokens && !checking ? (
-            <Callout tone="warning" title={t`Token can create API tokens`}>
-              <Trans>Create a scoped token that can edit DNS only, without API token permissions.</Trans>
+            <Callout
+              tone="warning"
+              title={
+                hasSecondTunnel && mainMakes && tunnelMakes
+                  ? t`Both tokens can make other tokens`
+                  : hasSecondTunnel && tunnelMakes
+                    ? t`The tunnels' token can make other tokens`
+                    : hasSecondTunnel
+                      ? t`The main token can make other tokens`
+                      : t`This token can make other tokens`
+              }
+              actions={
+                <a href={narrowTokenUrl} target="_blank" rel="noreferrer" className="dw-btn dw-btn-ghost dw-btn-sm">
+                  <Trans>Make a narrower one</Trans>
+                </a>
+              }
+            >
+              <Trans>Use a scoped token without API Tokens write or other credential-making rights.</Trans>
             </Callout>
           ) : null}
           {wider ? (
@@ -354,7 +457,7 @@ export function DnsProviderSheet({
               {isHetzner ? null : (
                 <>
                   {" "}
-                  <a href={CLOUDFLARE_TOKENS} target="_blank" rel="noreferrer" className="cp-link">
+                  <a href={mainTokenUrl} target="_blank" rel="noreferrer" className="cp-link">
                     <Trans>Scope it to these zones</Trans>
                   </a>
                 </>
@@ -419,18 +522,230 @@ export function DnsProviderSheet({
             {failure}
           </Callout>
         ) : null}
-        {editing ? null : (
-          <Advanced summary={t`Named ${name}`}>
-            <TextField
-              label={t`Name`}
-              mono
-              value={name}
-              hint={t`What a certificate names it by, in the CLI.`}
-              onChange={(event) => setTypedName(event.target.value)}
-            />
+        {!editing || !isHetzner ? (
+          <Advanced
+            summary={
+              !editing
+                ? tunnelToken
+                  ? t`Named ${name} · Second token for tunnels`
+                  : t`Named ${name}`
+                : clearTunnelToken
+                  ? t`Using the main API token for tunnels`
+                  : tunnelToken || editing.tunnelApiTokenSet
+                    ? t`Second token for tunnels`
+                    : t`One token for DNS and tunnels`
+            }
+          >
+            <div className="dns-sheet-advanced">
+              {editing ? null : (
+                <TextField
+                  label={t`Name`}
+                  mono
+                  value={name}
+                  hint={t`What a certificate names it by, in the CLI.`}
+                  onChange={(event) => setTypedName(event.target.value)}
+                />
+              )}
+              {isHetzner ? null : (
+                <>
+                  <TextField
+                    label={t`Tunnel API token (optional)`}
+                    mono
+                    type="password"
+                    autoComplete="off"
+                    value={tunnelToken}
+                    placeholder={
+                      editing?.tunnelApiTokenSet && !clearTunnelToken ? t`Kept unless you paste one` : undefined
+                    }
+                    hint={t`Separate token with Cloudflare Tunnel:Edit and User API Tokens:Read.`}
+                    onChange={(event) => {
+                      setTunnelToken(event.target.value.trim());
+                      setClearTunnelToken(false);
+                    }}
+                  />
+                  {editing?.tunnelApiTokenSet && tunnelToken === "" ? (
+                    <Switch
+                      checked={clearTunnelToken}
+                      onChange={setClearTunnelToken}
+                      label={t`Remove second token and use the main token for tunnels`}
+                    />
+                  ) : null}
+                </>
+              )}
+            </div>
           </Advanced>
-        )}
+        ) : null}
       </div>
     </Sheet>
+  );
+}
+
+/**
+ * Each right Cloudflare's live check read from the token's own record (ADR 0104,
+ * section 6): DNS, tunnels (with account tunnel count), zone settings, and reading
+ * its own rights, with Add it to this token wherever a right is missing.
+ */
+function CloudflareCapabilities({
+  answer,
+  fallbackUrl,
+  hasSecondTunnel,
+  typingSecondTunnel,
+}: {
+  answer: CheckDnsProviderResponse;
+  fallbackUrl: string;
+  hasSecondTunnel: boolean;
+  typingSecondTunnel: boolean;
+}) {
+  const { t } = useLingui();
+  const find = (cap: Capability) => answer.capabilities.find((c) => c.capability === cap);
+  const own = find(Capability.OWN_RIGHTS);
+  const dns = find(Capability.DNS);
+  const tunnels = find(Capability.TUNNELS);
+  const zoneSettings = find(Capability.ZONE_SETTINGS);
+  const ownMissing = own !== undefined && own.state !== CapabilityState.HAS;
+  const ownIsAccount = Boolean(
+    (own?.fixUrl || answer.tokenUrl) && (own?.fixUrl || answer.tokenUrl) !== CLOUDFLARE_TOKENS,
+  );
+  const tunnelCount = answer.tunnels;
+  const showDnsRow =
+    dns !== undefined && !(answer.state === DnsProviderState.WRITES && dns.state === CapabilityState.HAS);
+  const fixLink = (url: string | undefined, label?: string) => (
+    <a className="domain-step-act" href={url || fallbackUrl} target="_blank" rel="noreferrer">
+      {label ?? t`Add it to this token`}
+    </a>
+  );
+  return (
+    <ul className="dns-sheet-caps" aria-label={t`Token permissions`}>
+      {ownMissing ? (
+        <li>
+          <StateLine status="degraded" action={fixLink(own.fixUrl)}>
+            {hasSecondTunnel
+              ? ownIsAccount
+                ? t`Main token: can't check its rights (add Account API Tokens:Read)`
+                : t`Main token: can't check its rights (add User API Tokens:Read)`
+              : ownIsAccount
+                ? t`Can't check this token's rights (add Account API Tokens:Read)`
+                : t`Can't check this token's rights (add User API Tokens:Read)`}
+          </StateLine>
+        </li>
+      ) : null}
+      {showDnsRow ? (
+        <li>
+          {dns.state === CapabilityState.HAS ? (
+            <StateLine status="healthy">
+              <Trans>Can write DNS</Trans>
+            </StateLine>
+          ) : dns.state === CapabilityState.LACKS ? (
+            <StateLine status="down" action={fixLink(dns.fixUrl)}>
+              {hasSecondTunnel ? <Trans>Main token lacks DNS edit</Trans> : <Trans>The token lacks DNS edit</Trans>}
+            </StateLine>
+          ) : (
+            <StateLine status="unknown" action={ownMissing ? undefined : fixLink(dns.fixUrl)}>
+              {hasSecondTunnel ? <Trans>Main token: can't check DNS edit</Trans> : <Trans>DNS edit: can't check</Trans>}
+            </StateLine>
+          )}
+        </li>
+      ) : null}
+      {tunnels ? (
+        <li>
+          {tunnels.state === CapabilityState.HAS ? (
+            <StateLine status="healthy">
+              {hasSecondTunnel
+                ? tunnelCount === 1
+                  ? t`Tunnels token can publish through tunnels · 1 tunnel in account`
+                  : tunnelCount > 1
+                    ? t`Tunnels token can publish through tunnels · ${tunnelCount} tunnels in account`
+                    : t`Tunnels token can publish through tunnels`
+                : tunnelCount === 1
+                  ? t`Can publish through tunnels · 1 tunnel in account`
+                  : tunnelCount > 1
+                    ? t`Can publish through tunnels · ${tunnelCount} tunnels in account`
+                    : t`Can publish through tunnels`}
+            </StateLine>
+          ) : tunnels.state === CapabilityState.LACKS ? (
+            hasSecondTunnel ? (
+              answer.tunnelTokenVerified ? (
+                <StateLine status={typingSecondTunnel ? "down" : "degraded"} action={fixLink(tunnels.fixUrl)}>
+                  <Trans>
+                    Tunnels token lacks Cloudflare Tunnel:Edit, so Dockwell can't publish through tunnels. Add
+                    Cloudflare Tunnel:Edit to it, or leave it blank.
+                  </Trans>
+                </StateLine>
+              ) : (
+                <StateLine
+                  status="down"
+                  action={fixLink(tunnels.fixUrl || CLOUDFLARE_TOKENS, t`Open Cloudflare tokens`)}
+                >
+                  <Trans>
+                    Tunnels token is wrong or revoked, so Dockwell can't publish through tunnels. Paste a valid token
+                    with Cloudflare Tunnel:Edit, or leave it blank.
+                  </Trans>
+                </StateLine>
+              )
+            ) : (
+              <StateLine status="degraded" action={fixLink(tunnels.fixUrl)}>
+                <Trans>Can't publish through tunnels: the token lacks Cloudflare Tunnel edit</Trans>
+              </StateLine>
+            )
+          ) : hasSecondTunnel ? (
+            answer.tunnelTokenVerified ? (
+              <StateLine status="unknown" action={fixLink(tunnels.fixUrl)}>
+                {tunnelCount === 1
+                  ? t`Tunnels token: can't check edit rights (1 tunnel visible)`
+                  : tunnelCount > 1
+                    ? t`Tunnels token: can't check edit rights (${tunnelCount} tunnels visible)`
+                    : t`Tunnels token: can't check edit rights`}
+              </StateLine>
+            ) : (
+              <StateLine status="unknown">
+                <Trans>
+                  Couldn't verify the tunnels' token at Cloudflare, so its rights aren't known. Check again in a moment.
+                </Trans>
+              </StateLine>
+            )
+          ) : (
+            <StateLine status="unknown" action={ownMissing ? undefined : fixLink(tunnels.fixUrl)}>
+              {tunnelCount === 1
+                ? t`Tunnels: can't check edit rights (1 tunnel visible)`
+                : tunnelCount > 1
+                  ? t`Tunnels: can't check edit rights (${tunnelCount} tunnels visible)`
+                  : t`Tunnels: can't check edit rights`}
+            </StateLine>
+          )}
+        </li>
+      ) : null}
+      {zoneSettings ? (
+        <li>
+          {zoneSettings.state === CapabilityState.HAS ? (
+            <StateLine status="healthy">
+              <Trans>Reads zone settings</Trans>
+            </StateLine>
+          ) : zoneSettings.state === CapabilityState.LACKS ? (
+            <StateLine status="degraded" action={fixLink(zoneSettings.fixUrl)}>
+              {hasSecondTunnel ? (
+                <Trans>Main token lacks Zone Settings read</Trans>
+              ) : (
+                <Trans>The token lacks Zone Settings read</Trans>
+              )}
+            </StateLine>
+          ) : (
+            <StateLine status="unknown" action={ownMissing ? undefined : fixLink(zoneSettings.fixUrl)}>
+              {hasSecondTunnel ? (
+                <Trans>Main token: can't check zone settings</Trans>
+              ) : (
+                <Trans>Zone settings: can't check</Trans>
+              )}
+            </StateLine>
+          )}
+        </li>
+      ) : null}
+      {own && !ownMissing ? (
+        <li>
+          <StateLine status="healthy">
+            {hasSecondTunnel ? <Trans>Main token checks its own rights</Trans> : <Trans>Checks its own rights</Trans>}
+          </StateLine>
+        </li>
+      ) : null}
+    </ul>
   );
 }

@@ -54,6 +54,12 @@ type Capabilities struct {
 	// DNSDetail overrides the default missing-DNS-permission wording for a
 	// provider (for example Hetzner's Read & Write token guidance).
 	DNSDetail string
+	// Verified says the token verified as active at the provider (as a user or
+	// account token), even when its own rights record can't be read.
+	Verified bool
+	// Refused says every verification check was rejected as wrong, revoked, or
+	// inactive, with no transient failure.
+	Refused bool
 }
 
 // Rights by the IDs of their permission groups, as a token's record lists them, with
@@ -129,21 +135,40 @@ func (c *Cloudflare) CheckCapabilities(ctx context.Context, accounts []string, d
 	}
 	var rights Rights
 	var err error
-	if id, ok := c.userTokenID(ctx); ok {
+	if id, ok, userRefused := c.userTokenVerify(ctx); ok {
+		out.Verified = true
 		rights, err = c.userTokenRights(ctx, id)
 	} else {
+		anyRefused := userRefused
+		anyTransient := !userRefused
 		err = errors.New("the token verified at no account")
 		for _, account := range accounts {
 			id, status, verr := c.VerifyAccountToken(ctx, account)
-			if verr != nil || status != "active" {
+			if verr != nil {
+				if isTokenRefusal(verr) {
+					anyRefused = true
+				} else {
+					anyTransient = true
+				}
 				continue
 			}
+			if status != "active" {
+				anyRefused = true
+				continue
+			}
+			out.Verified = true
 			out.Account, out.FixURL = account, strings.Replace(accountTokensPage, "%s", url.PathEscape(account), 1)
 			rights, err = c.AccountTokenRights(ctx, account, id)
 			break
 		}
+		if !out.Verified {
+			out.Refused = anyRefused && !anyTransient
+		}
 	}
 	if err != nil {
+		if !out.Verified && out.Refused {
+			return out
+		}
 		var api *APIError
 		if errors.As(err, &api) && (api.Status == http.StatusForbidden || api.Code == 9109) {
 			out.OwnRights = Lacks
@@ -167,17 +192,29 @@ func (c *Cloudflare) CheckCapabilities(ctx context.Context, accounts []string, d
 	return out
 }
 
-// userTokenID is a user's token's ID, from /user/tokens/verify, which refuses a token
-// an account owns.
-func (c *Cloudflare) userTokenID(ctx context.Context) (string, bool) {
+// userTokenVerify checks whether the token verifies as an active user token at
+// /user/tokens/verify, distinguishing an auth refusal (normal for an account
+// token or a wrong/revoked token) from a transient transport or server error.
+func (c *Cloudflare) userTokenVerify(ctx context.Context) (id string, ok, refused bool) {
 	var got struct {
 		ID     string `json:"id"`
 		Status string `json:"status"`
 	}
-	if _, err := c.call(ctx, http.MethodGet, "/user/tokens/verify", nil, &got); err != nil || got.ID == "" || got.Status != "active" {
-		return "", false
+	if _, err := c.call(ctx, http.MethodGet, "/user/tokens/verify", nil, &got); err != nil {
+		return "", false, isTokenRefusal(err)
 	}
-	return got.ID, true
+	if got.ID == "" || got.Status != "active" {
+		return "", false, true
+	}
+	return got.ID, true, false
+}
+
+func isTokenRefusal(err error) bool {
+	var api *APIError
+	if !errors.As(err, &api) {
+		return false
+	}
+	return api.Status == http.StatusBadRequest || api.Status == http.StatusUnauthorized || api.Status == http.StatusForbidden
 }
 
 // userTokenRights reads a user's token's own record, which needs API Tokens Read.

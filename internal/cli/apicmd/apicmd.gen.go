@@ -2223,6 +2223,8 @@ func Methods() []*apicli.Method {
 				{Path: "zones", Help: "The zones to write a record in. Empty lists the zones the token reaches and writes in none."},
 				{Path: "name", Help: "A saved provider to check again, by name, with what it saved for anything left unset here."},
 				{Path: "use_cloud_project", Help: "Check using the connected cloud project's token for this provider (for Hetzner, the Hetzner Cloud project token from ADR 0125) without resending the secret (ADR 0136)."},
+				{Path: "tunnel_api_token", Help: "A second token for tunnels alone, as typed under Advanced on Cloudflare (ADR 0104, section 6). Unset uses a saved provider's tunnel_api_token when checking a saved provider, unless clear_tunnel_api_token is set.", Sensitive: true},
+				{Path: "clear_tunnel_api_token", Help: "Ignores any saved tunnel_api_token during this check, as when removing the second token so the main API token answers for tunnels again."},
 			},
 			Call: apicli.Unary[v1.CheckDnsProviderRequest, v1.CheckDnsProviderResponse](dockwellv1connect.DomainServiceCheckDnsProviderProcedure),
 		},

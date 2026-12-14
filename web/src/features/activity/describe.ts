@@ -1331,6 +1331,14 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
             title: name ? t`Checked the DNS provider ${name}, writing in its zones` : t`Checked a DNS provider`,
             icon: "globe",
           };
+        case "dns_provider.check_typed":
+          // A newly typed main token checked alongside a saved provider's tunnel token.
+          return {
+            title: name
+              ? t`Checked a new API token for ${name} with its saved tunnel token`
+              : t`Checked a new API token with a saved tunnel token`,
+            icon: "globe",
+          };
         case "secret.reveal":
           return { title: name ? t`Revealed the secret ${name}` : t`Revealed a secret`, icon: "eye" };
         case "secret.copy":

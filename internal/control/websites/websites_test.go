@@ -49,3 +49,54 @@ func TestDomainFrontKeepsMainRouteSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestFrontNotesSkipsPublishedRedirects(t *testing.T) {
+	t.Parallel()
+	tunnelPub := &resourcev1.RoutePublish{
+		Way:      resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL,
+		Provider: "cloudflare",
+		Tunnel:   "327d9d41-b009-413d-8494-7eeeefb3ed2a",
+	}
+	serving := website.Serving{
+		Route: &resourcev1.Route{
+			Domain:         "example.com",
+			Tls:            "off",
+			TrustedProxies: []string{"127.0.0.1"},
+			Publish:        tunnelPub,
+		},
+		Redirects: map[string]*resourcev1.Route{
+			"www.example.com": {
+				Domain:         "www.example.com",
+				Tls:            "off",
+				TrustedProxies: []string{"127.0.0.1"},
+				Publish:        tunnelPub,
+			},
+		},
+	}
+	if got := frontNotes(serving, nil); len(got) != 0 {
+		t.Fatalf("published tunnel redirect should emit no manual add_to_front note, got %+v", got)
+	}
+
+	// An explicit manual redirect (no Publish / ROUTE_WAY_FRONT) still gets an add_to_front note.
+	serving.Redirects["legacy.example.net"] = &resourcev1.Route{
+		Domain:         "legacy.example.net",
+		Tls:            "off",
+		TrustedProxies: []string{"127.0.0.1"},
+	}
+	got := frontNotes(serving, nil)
+	if len(got) != 1 || got[0].Reason != "add_to_front" || len(got[0].Names) != 1 || got[0].Names[0] != "legacy.example.net" {
+		t.Fatalf("expected add_to_front note for manual redirect only, got %+v", got)
+	}
+
+	// Manual site (no Publish) keeps the existing wording naming both domains.
+	manual := website.Serving{
+		Route: &resourcev1.Route{Domain: "example.com", Tls: "off", TrustedProxies: []string{"127.0.0.1"}},
+		Redirects: map[string]*resourcev1.Route{
+			"www.example.com": {Domain: "www.example.com", Tls: "off", TrustedProxies: []string{"127.0.0.1"}},
+		},
+	}
+	gotManual := frontNotes(manual, nil)
+	if len(gotManual) != 1 || gotManual[0].Reason != "add_to_front" {
+		t.Fatalf("manual tunnel redirect should still emit add_to_front note, got %+v", gotManual)
+	}
+}

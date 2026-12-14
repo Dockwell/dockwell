@@ -147,6 +147,20 @@ func (h *Handler) CheckDnsProvider(ctx context.Context, req *connect.Request[doc
 	if provider == "" {
 		provider = dnsprovider.Cloudflare
 	}
+	tunnelToken := m.GetTunnelApiToken()
+	clearTunnelToken := m.GetClearTunnelApiToken()
+	if clearTunnelToken && tunnelToken != "" {
+		return nil, authapi.Invalid(errors.New("this check gives a tunnels token and clears it too. Leave out tunnel_api_token, or clear_tunnel_api_token"))
+	}
+	if provider != dnsprovider.Cloudflare && (tunnelToken != "" || clearTunnelToken) {
+		return nil, authapi.Invalid(errors.New("tunnels are only available on Cloudflare. Leave out tunnel_api_token"))
+	}
+	if strings.ContainsAny(tunnelToken, " \t\r\n") {
+		return nil, authapi.Invalid(errors.New("the tunnels' API token has a space or a line break in it. Paste the token alone"))
+	}
+	if provider == dnsprovider.Cloudflare && dnsprovider.IsGlobalKey(tunnelToken) {
+		return nil, authapi.Invalid(dnsprovider.ErrGlobalKey)
+	}
 	usingSaved := false
 	if useCloudProject {
 		if token != "" {
@@ -163,6 +177,13 @@ func (h *Handler) CheckDnsProvider(ctx context.Context, req *connect.Request[doc
 			return nil, authapi.Invalid(errors.New("a check needs the provider's API token, or a saved provider's name"))
 		}
 		usingSaved = saved.ID != "" && token == saved.Spec.GetApiToken()
+	}
+	usingSavedTunnel := false
+	if tunnelToken == "" && !clearTunnelToken && saved.ID != "" && saved.Spec.GetProvider() == provider && provider == dnsprovider.Cloudflare {
+		if second := saved.Spec.GetTunnelApiToken(); second != "" {
+			tunnelToken = second
+			usingSavedTunnel = true
+		}
 	}
 	clean := make([]string, 0, len(zones))
 	for _, z := range zones {
@@ -182,17 +203,19 @@ func (h *Handler) CheckDnsProvider(ctx context.Context, req *connect.Request[doc
 	r := dnsproviders.Check(ctx, api, clean)
 	// H9 + C9: Drain any previously queued probe cleanups for this pinned
 	// connection and zones now that we have a live API handle, and queue any
-	// new probe cleanup failures for automatic retry.
-	connName := saved.Name
-	if connName == "" {
-		connName = strings.TrimSpace(req.Msg.GetName())
+	// new probe cleanup failures for automatic retry. Only pin to the saved
+	// connection name when the saved main token is being checked.
+	connName := ""
+	if usingSaved {
+		connName = saved.Name
 	}
 	h.DNS.DrainProbeCleanups(ctx, connName, provider, api, r.Found)
 	h.DNS.QueueProbeCleanups(connName, provider, r.PendingCleanups)
 	// A saved provider's token, used again, is on Activity: who, which, and where it
-	// wrote. One as typed isn't saved anywhere yet, as a form's test of storage isn't.
-	if usingSaved {
-		if err := h.recordCheck(ctx, saved, clean, r); err != nil {
+	// wrote. A newly typed main token checked alongside a saved tunnel token is
+	// recorded as that, distinct from re-checking the saved provider.
+	if usingSaved || usingSavedTunnel {
+		if err := h.recordCheck(ctx, saved, clean, r, !usingSaved); err != nil {
 			return nil, err
 		}
 	}
@@ -202,8 +225,8 @@ func (h *Handler) CheckDnsProvider(ctx context.Context, req *connect.Request[doc
 	}
 	if checker, ok := api.(dnsproviders.CapabilityChecker); ok && (r.State == dnsproviders.Writes || r.State == dnsproviders.Reaches || r.State == dnsproviders.CantWrite) {
 		var tunnels dnsproviders.CapabilityChecker
-		if second := saved.Spec.GetTunnelApiToken(); second != "" && usingSaved {
-			if t, err := h.DNS.APIFor(provider, second); err == nil {
+		if tunnelToken != "" {
+			if t, err := h.DNS.APIFor(provider, tunnelToken); err == nil {
 				tunnels, _ = t.(dnsproviders.CapabilityChecker)
 			}
 		}
@@ -222,10 +245,34 @@ func capabilities(ctx context.Context, api dnsproviders.API, checker, tunnels dn
 		accountOf[z.Name] = z.Account
 	}
 	caps := checker.CheckCapabilitiesForZones(ctx, r.Found, r.State == dnsproviders.Writes)
+	out.TokenUrl = caps.FixURL
+	out.MainTokenMakesTokens = caps.MakesTokens
+	tunnelFixURL := caps.FixURL
+	tunnelLacks := "The token lacks Cloudflare Tunnel edit"
+	tunnelUnknown := "Can't check this token's rights"
 	if tunnels != nil {
 		second := tunnels.CheckCapabilitiesForZones(ctx, r.Found, false)
-		caps.Tunnels, caps.TunnelCount = second.Tunnels, second.TunnelCount
+		out.TunnelTokenUrl = cmp.Or(second.FixURL, caps.FixURL)
+		out.TunnelTokenVerified = second.Verified
+		out.TunnelTokenMakesTokens = second.MakesTokens
 		caps.MakesTokens = caps.MakesTokens || second.MakesTokens
+		tunnelFixURL = out.TunnelTokenUrl
+		switch {
+		case !second.Verified && second.Refused:
+			caps.Tunnels, caps.TunnelCount = dnsproviders.Lacks, 0
+			tunnelLacks = "The tunnels' token is wrong or revoked, so Dockwell can't publish through tunnels. Paste a valid token with Cloudflare Tunnel edit, or leave it blank"
+		case !second.Verified:
+			caps.Tunnels, caps.TunnelCount = dnsproviders.Unknown, 0
+			tunnelUnknown = "Couldn't verify the tunnels' token at Cloudflare, so its rights aren't known. Check again in a moment"
+		default:
+			caps.Tunnels, caps.TunnelCount = second.Tunnels, second.TunnelCount
+			tunnelLacks = "The tunnels' token lacks Cloudflare Tunnel edit, so Dockwell can't publish through tunnels. Add Cloudflare Tunnel edit to it, or leave it blank"
+			if second.Account != "" {
+				tunnelUnknown = "The tunnels' token verified, but lacks Account API Tokens read, so its tunnel edit right can't be checked"
+			} else {
+				tunnelUnknown = "The tunnels' token verified, but lacks User API Tokens read, so its tunnel edit right can't be checked"
+			}
+		}
 	}
 	// M6: Only treat a write failure as missing token permissions when the API
 	// actually refused write rights (403 forbidden), never for maintenance,
@@ -234,26 +281,30 @@ func capabilities(ctx context.Context, api dnsproviders.API, checker, tunnels dn
 		caps.DNS = dnsproviders.Lacks
 	}
 	out.Tunnels, out.MakesTokens = int32(min(caps.TunnelCount, 1<<30)), caps.MakesTokens //nolint:gosec // bounded
-	add := func(c dockwellv1.Capability, h dnsproviders.Have, lacks string) {
+	add := func(c dockwellv1.Capability, h dnsproviders.Have, lacks, unknown, fixURL string) {
 		pc := &dockwellv1.ProviderCapability{Capability: c, State: haveOf(h)}
 		switch h {
 		case dnsproviders.Lacks:
-			pc.Detail, pc.FixUrl = lacks, caps.FixURL
+			pc.Detail, pc.FixUrl = lacks, fixURL
 		case dnsproviders.Unknown:
-			pc.Detail, pc.FixUrl = "Can't check this token's rights", caps.FixURL
+			pc.Detail, pc.FixUrl = unknown, fixURL
 		case dnsproviders.Has:
 		}
 		out.Capabilities = append(out.Capabilities, pc)
 	}
 	if caps.SupportsOwnRights {
-		add(dockwellv1.Capability_CAPABILITY_OWN_RIGHTS, caps.OwnRights, "The token lacks API Tokens read, so its other rights can't be checked")
+		ownLacks := "The token lacks User API Tokens read, so its other rights can't be checked"
+		if caps.Account != "" {
+			ownLacks = "The token lacks Account API Tokens read, so its other rights can't be checked"
+		}
+		add(dockwellv1.Capability_CAPABILITY_OWN_RIGHTS, caps.OwnRights, ownLacks, "Can't check this token's rights", caps.FixURL)
 	}
-	add(dockwellv1.Capability_CAPABILITY_DNS, caps.DNS, cmp.Or(caps.DNSDetail, "The token lacks DNS edit"))
+	add(dockwellv1.Capability_CAPABILITY_DNS, caps.DNS, cmp.Or(caps.DNSDetail, "The token lacks DNS edit"), "Can't check this token's rights", caps.FixURL)
 	if caps.SupportsTunnels {
-		add(dockwellv1.Capability_CAPABILITY_TUNNELS, caps.Tunnels, "The token lacks Cloudflare Tunnel edit")
+		add(dockwellv1.Capability_CAPABILITY_TUNNELS, caps.Tunnels, tunnelLacks, tunnelUnknown, tunnelFixURL)
 	}
 	if caps.SupportsZoneSettings {
-		add(dockwellv1.Capability_CAPABILITY_ZONE_SETTINGS, caps.ZoneSettings, "The token lacks Zone Settings read")
+		add(dockwellv1.Capability_CAPABILITY_ZONE_SETTINGS, caps.ZoneSettings, "The token lacks Zone Settings read", "Can't check this token's rights", caps.FixURL)
 	}
 	proxy, _ := api.(dnsproviders.ProxyAPI)
 	for _, zc := range out.Zones {
@@ -300,24 +351,31 @@ func stateOf(s dnsproviders.State) dockwellv1.DnsProviderState {
 
 // checked is what Activity keeps of a check of a saved provider: never its token.
 type checked struct {
-	Zones []string `json:"zones,omitempty"`
-	State string   `json:"state"`
+	Zones          []string `json:"zones,omitempty"`
+	State          string   `json:"state"`
+	MainTokenTyped bool     `json:"main_token_typed,omitempty"`
 }
 
-// recordCheck puts a check of a saved provider on Activity.
-func (h *Handler) recordCheck(ctx context.Context, saved dnsproviders.Saved, zones []string, r dnsproviders.Result) error {
+// recordCheck puts a check of a saved provider on Activity. When mainTokenTyped
+// is true, only the saved tunnel token was used alongside a newly typed main
+// token, so it is recorded under ActionCheckTyped instead of ActionCheck.
+func (h *Handler) recordCheck(ctx context.Context, saved dnsproviders.Saved, zones []string, r dnsproviders.Result, mainTokenTyped bool) error {
 	p, ok := authapi.PrincipalFrom(ctx)
 	if !ok {
 		return nil
 	}
 	client, _ := authapi.ClientFrom(ctx)
-	detail, err := json.Marshal(checked{Zones: zones, State: stateOf(r.State).String()})
+	detail, err := json.Marshal(checked{Zones: zones, State: stateOf(r.State).String(), MainTokenTyped: mainTokenTyped})
 	if err != nil {
 		return err
 	}
+	action := dnsproviders.ActionCheck
+	if mainTokenTyped {
+		action = dnsproviders.ActionCheckTyped
+	}
 	return h.db.Update(context.WithoutCancel(ctx), func(tx *store.Tx) error {
 		return tx.RecordEvent(ctx, store.Event{
-			ID: id.New(id.Event), At: time.Now(), Actor: p.Actor(), Action: dnsproviders.ActionCheck,
+			ID: id.New(id.Event), At: time.Now(), Actor: p.Actor(), Action: action,
 			Subject: saved.ID, Target: saved.ID, Detail: string(detail), Surface: client.Surface(p),
 		})
 	})

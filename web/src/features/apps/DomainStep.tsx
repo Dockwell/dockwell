@@ -5,7 +5,7 @@ import { type CloudflareCheck, CloudflareName, RouteWay, type WayOption } from "
 import { cx, Glyph, SelectField, STATUS, type Status, TextField } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
-import type { ReactNode, Ref } from "react";
+import { type ReactNode, type Ref, useId } from "react";
 
 import { formatClock } from "../../lib/format";
 import { providerCardName, providerDisplayName } from "../dns/dns";
@@ -68,6 +68,7 @@ export function ProviderReach({
  * section 1): `wiki` and `.example.com`, or a whole name typed under Another domain.
  */
 export function DomainName({
+  label,
   sub,
   onSub,
   zone,
@@ -78,6 +79,8 @@ export function DomainName({
   field,
   children,
 }: {
+  /** Field heading, defaulting to Domain. */
+  label?: string;
   sub: string;
   onSub: (value: string) => void;
   /** The zone picked, or "" for another domain. */
@@ -91,17 +94,19 @@ export function DomainName({
   children?: ReactNode;
 }) {
   const { t } = useLingui();
+  const labelId = useId();
+  const fieldLabel = label ?? t`Domain`;
   return (
     <div className="domain-step-name">
-      <span className="dw-field-label" id="domain-step-label">
-        <Trans>Domain</Trans>
+      <span className="dw-field-label" id={labelId}>
+        {fieldLabel}
       </span>
       <div className="domain-step-row">
         <TextField
           ref={field}
           className="domain-step-sub"
-          aria-label={zone ? t`Subdomain` : t`Domain`}
-          aria-describedby="domain-step-label"
+          aria-label={zone ? t`Subdomain` : fieldLabel}
+          aria-describedby={labelId}
           mono
           autoCapitalize="none"
           autoCorrect="off"
@@ -304,10 +309,26 @@ export function NameState(
     /** Why the check couldn't be made, or "". */
     failed: string;
     onAgain: () => void;
+    /** Already served in Dockwell, shown instead of saying the name is free. */
+    usedBy?: { label: string; onLeave: () => void };
   },
 ) {
   const { t } = useLingui();
-  const { check, failed, onAgain, takesOver, onTakesOver } = props;
+  const { check, failed, onAgain, takesOver, onTakesOver, usedBy } = props;
+  if (usedBy) {
+    return (
+      <StateLine
+        status="down"
+        action={
+          <Link className="domain-step-act" to="/domains" search={{ q: props.domain }} onClick={usedBy.onLeave}>
+            <Trans>Open it</Trans>
+          </Link>
+        }
+      >
+        {t`Used by ${usedBy.label}`}
+      </StateLine>
+    );
+  }
   if (failed) {
     return (
       <StateLine status="degraded" action={<Act onClick={onAgain}>{t`Check again`}</Act>}>
@@ -401,20 +422,47 @@ function useWayWords(server: string, address: string, providerName: string) {
   };
 }
 
-/** What fixes a way that's off: a page at Cloudflare, or the catalog's tunnel. */
-function OffAction({ option, onLeave }: { option: WayOption; onLeave: () => void }) {
+/** Localizes well-known control-plane words for a disabled way in. */
+function useWayOffWords() {
+  const { t } = useLingui();
+  return {
+    off: (raw: string): string => {
+      if (raw === "The token lacks Cloudflare Tunnel edit") return t`The token lacks Cloudflare Tunnel edit`;
+      return raw;
+    },
+    action: (raw: string): string => {
+      if (raw === "Add it to this token") return t`Add it to this token`;
+      if (raw === "Add a tunnel") return t`Add a tunnel`;
+      return raw;
+    },
+  };
+}
+
+/** What fixes a way that's off: a page at Cloudflare (with Check again), or the catalog's tunnel. */
+function OffAction({ option, onLeave, onAgain }: { option: WayOption; onLeave: () => void; onAgain?: () => void }) {
+  const { t } = useLingui();
+  const offWords = useWayOffWords();
   if (option.action === "") return null;
+  const label = offWords.action(option.action);
   if (option.actionUrl !== "") {
     return (
-      <a className="domain-step-act" href={option.actionUrl} target="_blank" rel="noreferrer">
-        {option.action}
-      </a>
+      <>
+        <a className="domain-step-act" href={option.actionUrl} target="_blank" rel="noreferrer">
+          {label}
+        </a>
+        {onAgain ? (
+          <>
+            {" · "}
+            <Act onClick={onAgain}>{t`Check again`}</Act>
+          </>
+        ) : null}
+      </>
     );
   }
   if (option.way === RouteWay.OWN_TUNNEL) {
     return (
       <Link className="domain-step-act" to="/catalog/$entryId" params={{ entryId: "cloudflared" }} onClick={onLeave}>
-        {option.action}
+        {label}
       </Link>
     );
   }
@@ -444,6 +492,7 @@ export function WayIn({
   admin,
   onStrict,
   onLeave,
+  onAgain,
 }: {
   check: CloudflareCheck | undefined;
   way: RouteWay;
@@ -460,10 +509,13 @@ export function WayIn({
   admin: boolean;
   onStrict: () => void;
   onLeave: () => void;
+  /** Re-runs the check in place after adding a missing token permission. */
+  onAgain?: () => void;
 }) {
   const { t } = useLingui();
   const providerName = providerDisplayName(check?.providerKind);
   const words = useWayWords(server, address, providerName);
+  const offWords = useWayOffWords();
   if (!check || check.ways.length === 0) return null;
   const flexible = check.sslMode === "flexible";
   const picked = wayOf(check, way, tunnel);
@@ -511,12 +563,12 @@ export function WayIn({
               <span className="domain-step-card-text">
                 <span className="domain-step-card-name">{words.name(w, w.way)}</span>
                 <span className="domain-step-card-hint">
-                  {off ? w.off : words.does(w, w.way, flexible)}
+                  {off ? offWords.off(w.off) : words.does(w, w.way, flexible)}
                   {!off && w.addsRule ? ` · ${t`Adds ${w.addsRule} to ${w.tunnelName}, once`}` : null}
                   {off && w.action ? (
                     <>
                       {" · "}
-                      <OffAction option={w} onLeave={onLeave} />
+                      <OffAction option={w} onLeave={onLeave} onAgain={onAgain} />
                     </>
                   ) : null}
                 </span>
@@ -536,8 +588,11 @@ export function WayIn({
       <dd className="domain-step-way">
         <span>{takeable ? words.name(picked, way) : t`None yet`}</span>
         {!takeable && picked ? (
-          <StateLine status="down" action={picked.action ? <OffAction option={picked} onLeave={onLeave} /> : undefined}>
-            {picked.off}
+          <StateLine
+            status="down"
+            action={picked.action ? <OffAction option={picked} onLeave={onLeave} onAgain={onAgain} /> : undefined}
+          >
+            {offWords.off(picked.off)}
           </StateLine>
         ) : null}
         {takeable && tunnelOff ? (
@@ -547,13 +602,13 @@ export function WayIn({
             status="degraded"
             action={
               tunnelOff.action ? (
-                <OffAction option={tunnelOff} onLeave={onLeave} />
+                <OffAction option={tunnelOff} onLeave={onLeave} onAgain={onAgain} />
               ) : tunnelOff.caughtBy ? (
                 <Act onClick={() => onOpen(true)}>{t`Change`}</Act>
               ) : undefined
             }
           >
-            {tunnelOff.off}
+            {offWords.off(tunnelOff.off)}
           </StateLine>
         ) : null}
         {flexibleLine}

@@ -160,8 +160,9 @@ var (
 		backups.ActionCopySecret,
 		// A test of a destination's keys, before any plan: who tried which storage.
 		backups.ActionTestDestination,
-		// A saved DNS provider's token, used again to write in its zones (ADR 0088).
-		dnsproviders.ActionCheck,
+		// A saved DNS provider's token, used again to write in its zones (ADR 0088),
+		// or a newly typed main token checked alongside its saved tunnel token.
+		dnsproviders.ActionCheck, dnsproviders.ActionCheckTyped,
 		// A certificate's key by DNS going to a server, or revoked as it went (ADR 0088),
 		// or a domain certificate's private key downloaded by an admin.
 		certificates.ActionDeliver, certificates.ActionRevoke, domains.EventCertificateKeyDownloaded,

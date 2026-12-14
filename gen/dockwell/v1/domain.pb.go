@@ -2638,8 +2638,15 @@ type CheckDnsProviderRequest struct {
 	// Hetzner, the Hetzner Cloud project token from ADR 0125) without resending
 	// the secret (ADR 0136).
 	UseCloudProject bool `protobuf:"varint,5,opt,name=use_cloud_project,json=useCloudProject,proto3" json:"use_cloud_project,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// A second token for tunnels alone, as typed under Advanced on Cloudflare
+	// (ADR 0104, section 6). Unset uses a saved provider's tunnel_api_token when
+	// checking a saved provider, unless clear_tunnel_api_token is set.
+	TunnelApiToken string `protobuf:"bytes,6,opt,name=tunnel_api_token,json=tunnelApiToken,proto3" json:"tunnel_api_token,omitempty"`
+	// Ignores any saved tunnel_api_token during this check, as when removing the
+	// second token so the main API token answers for tunnels again.
+	ClearTunnelApiToken bool `protobuf:"varint,7,opt,name=clear_tunnel_api_token,json=clearTunnelApiToken,proto3" json:"clear_tunnel_api_token,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *CheckDnsProviderRequest) Reset() {
@@ -2707,6 +2714,20 @@ func (x *CheckDnsProviderRequest) GetUseCloudProject() bool {
 	return false
 }
 
+func (x *CheckDnsProviderRequest) GetTunnelApiToken() string {
+	if x != nil {
+		return x.TunnelApiToken
+	}
+	return ""
+}
+
+func (x *CheckDnsProviderRequest) GetClearTunnelApiToken() bool {
+	if x != nil {
+		return x.ClearTunnelApiToken
+	}
+	return false
+}
+
 // CheckDnsProviderResponse says what the token may do.
 type CheckDnsProviderResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2725,9 +2746,22 @@ type CheckDnsProviderResponse struct {
 	Tunnels int32 `protobuf:"varint,6,opt,name=tunnels,proto3" json:"tunnels,omitempty"`
 	// The token holds a right that makes credentials, such as API Tokens Write, which
 	// a token Dockwell holds shouldn't (ADR 0099).
-	MakesTokens   bool `protobuf:"varint,7,opt,name=makes_tokens,json=makesTokens,proto3" json:"makes_tokens,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	MakesTokens bool `protobuf:"varint,7,opt,name=makes_tokens,json=makesTokens,proto3" json:"makes_tokens,omitempty"`
+	// The provider's page where the main token is edited or replaced: an
+	// account's tokens page for an account token, or the user's tokens page for a
+	// user token (ADR 0104, section 6).
+	TokenUrl string `protobuf:"bytes,8,opt,name=token_url,json=tokenUrl,proto3" json:"token_url,omitempty"`
+	// The provider's page for the second tunnel token, when one was checked.
+	TunnelTokenUrl string `protobuf:"bytes,9,opt,name=tunnel_token_url,json=tunnelTokenUrl,proto3" json:"tunnel_token_url,omitempty"`
+	// Whether the main token holds a right that makes credentials (ADR 0099).
+	MainTokenMakesTokens bool `protobuf:"varint,10,opt,name=main_token_makes_tokens,json=mainTokenMakesTokens,proto3" json:"main_token_makes_tokens,omitempty"`
+	// Whether the second tunnel token holds a right that makes credentials.
+	TunnelTokenMakesTokens bool `protobuf:"varint,11,opt,name=tunnel_token_makes_tokens,json=tunnelTokenMakesTokens,proto3" json:"tunnel_token_makes_tokens,omitempty"`
+	// Whether the second tunnel token verified as active at the provider. True
+	// even when it lacks API Tokens read so its own rights record can't be read.
+	TunnelTokenVerified bool `protobuf:"varint,12,opt,name=tunnel_token_verified,json=tunnelTokenVerified,proto3" json:"tunnel_token_verified,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *CheckDnsProviderResponse) Reset() {
@@ -2805,6 +2839,41 @@ func (x *CheckDnsProviderResponse) GetTunnels() int32 {
 func (x *CheckDnsProviderResponse) GetMakesTokens() bool {
 	if x != nil {
 		return x.MakesTokens
+	}
+	return false
+}
+
+func (x *CheckDnsProviderResponse) GetTokenUrl() string {
+	if x != nil {
+		return x.TokenUrl
+	}
+	return ""
+}
+
+func (x *CheckDnsProviderResponse) GetTunnelTokenUrl() string {
+	if x != nil {
+		return x.TunnelTokenUrl
+	}
+	return ""
+}
+
+func (x *CheckDnsProviderResponse) GetMainTokenMakesTokens() bool {
+	if x != nil {
+		return x.MainTokenMakesTokens
+	}
+	return false
+}
+
+func (x *CheckDnsProviderResponse) GetTunnelTokenMakesTokens() bool {
+	if x != nil {
+		return x.TunnelTokenMakesTokens
+	}
+	return false
+}
+
+func (x *CheckDnsProviderResponse) GetTunnelTokenVerified() bool {
+	if x != nil {
+		return x.TunnelTokenVerified
 	}
 	return false
 }
@@ -9126,13 +9195,15 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
 	"\x06record\x18\x03 \x01(\tR\x06record\x123\n" +
 	"\akept_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x06keptAt\x12\x1b\n" +
-	"\tname_free\x18\x05 \x01(\bR\bnameFree\"\xae\x01\n" +
+	"\tname_free\x18\x05 \x01(\bR\bnameFree\"\x93\x02\n" +
 	"\x17CheckDnsProviderRequest\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12!\n" +
 	"\tapi_token\x18\x02 \x01(\tB\x04\xc8\xf3\x18\x01R\bapiToken\x12\x14\n" +
 	"\x05zones\x18\x03 \x03(\tR\x05zones\x12\x12\n" +
 	"\x04name\x18\x04 \x01(\tR\x04name\x12*\n" +
-	"\x11use_cloud_project\x18\x05 \x01(\bR\x0fuseCloudProject\"\xb4\x02\n" +
+	"\x11use_cloud_project\x18\x05 \x01(\bR\x0fuseCloudProject\x12.\n" +
+	"\x10tunnel_api_token\x18\x06 \x01(\tB\x04\xc8\xf3\x18\x01R\x0etunnelApiToken\x123\n" +
+	"\x16clear_tunnel_api_token\x18\a \x01(\bR\x13clearTunnelApiToken\"\xa1\x04\n" +
 	"\x18CheckDnsProviderResponse\x123\n" +
 	"\x05state\x18\x01 \x01(\x0e2\x1d.dockwell.v1.DnsProviderStateR\x05state\x12\x18\n" +
 	"\areaches\x18\x02 \x03(\tR\areaches\x12/\n" +
@@ -9140,7 +9211,13 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x06detail\x18\x04 \x01(\tR\x06detail\x12C\n" +
 	"\fcapabilities\x18\x05 \x03(\v2\x1f.dockwell.v1.ProviderCapabilityR\fcapabilities\x12\x18\n" +
 	"\atunnels\x18\x06 \x01(\x05R\atunnels\x12!\n" +
-	"\fmakes_tokens\x18\a \x01(\bR\vmakesTokens\"\xb2\x01\n" +
+	"\fmakes_tokens\x18\a \x01(\bR\vmakesTokens\x12\x1b\n" +
+	"\ttoken_url\x18\b \x01(\tR\btokenUrl\x12(\n" +
+	"\x10tunnel_token_url\x18\t \x01(\tR\x0etunnelTokenUrl\x125\n" +
+	"\x17main_token_makes_tokens\x18\n" +
+	" \x01(\bR\x14mainTokenMakesTokens\x129\n" +
+	"\x19tunnel_token_makes_tokens\x18\v \x01(\bR\x16tunnelTokenMakesTokens\x122\n" +
+	"\x15tunnel_token_verified\x18\f \x01(\bR\x13tunnelTokenVerified\"\xb2\x01\n" +
 	"\x12ProviderCapability\x127\n" +
 	"\n" +
 	"capability\x18\x01 \x01(\x0e2\x17.dockwell.v1.CapabilityR\n" +

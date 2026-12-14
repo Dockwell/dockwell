@@ -1038,6 +1038,7 @@ export function AddDomainSheet({
             admin={admin && providerInfo !== undefined}
             onStrict={toStrict}
             onLeave={onClose}
+            onAgain={cf.again}
           />
         ) : manual ? (
           <DomainRecord
@@ -1055,7 +1056,8 @@ export function AddDomainSheet({
             read={companion}
             on={alsoCompanion}
             onChange={setAlsoCompanion}
-            tunnel={behind || publishes}
+            tunnel={behind}
+            published={publishes}
             env={environment}
             strict
             already={companionAlready}

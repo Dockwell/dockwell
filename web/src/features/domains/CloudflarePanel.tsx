@@ -20,7 +20,7 @@ import { useNow, useTimeWords } from "../../lib/time";
 import { StateLine } from "../apps/DomainStep";
 import { useMay } from "../auth/may";
 import { DnsProviderSheet } from "../dns/DnsProviderSheet";
-import { providerCardName } from "../dns/dns";
+import { CLOUDFLARE_TOKENS, providerCardName } from "../dns/dns";
 
 /**
  * Each connected DNS provider beside the list, as Domains-List draws it (#820,
@@ -101,14 +101,28 @@ function CloudflarePanel({
   const zones = p.zones.join(", ");
   const name = p.name;
   const cardTitle = providerCardName(p.provider);
+  const isHetzner = p.provider === "hetzner";
+  const hasSecondTunnel = !isHetzner && p.tunnelApiTokenSet;
   const facts: [string, ReactNode][] = [[p.zones.length > 1 ? t`Zones` : t`Zone`, <code key="zones">{zones}</code>]];
   if (admin) {
     const records = p.managedRecords;
     facts.push([t`Records`, records === 0 ? t`None yet` : t`${records} managed by Dockwell`]);
     facts.push([t`API token`, <TokenWords key="token" provider={p} rights={rights} />]);
+    if (hasSecondTunnel) {
+      facts.push([t`Tunnels token`, <TunnelTokenWords key="tunnel-token" rights={rights} />]);
+    }
     const readAt = p.readAt ? timestampDate(p.readAt) : undefined;
     facts.push([t`Last sync`, readAt ? time.ago(readAt, now) : t`Not read yet`]);
   }
+  const mainMakes = Boolean(rights?.mainTokenMakesTokens || (rights?.makesTokens && !rights?.tunnelTokenMakesTokens));
+  const tunnelMakes = Boolean(rights?.tunnelTokenMakesTokens);
+  const narrowUrl =
+    hasSecondTunnel && tunnelMakes && !mainMakes
+      ? rights?.tunnelTokenUrl ||
+        rights?.capabilities.find((c) => c.capability === Capability.TUNNELS && c.fixUrl)?.fixUrl ||
+        rights?.tokenUrl ||
+        CLOUDFLARE_TOKENS
+      : rights?.tokenUrl || rights?.capabilities.find((c) => c.fixUrl)?.fixUrl || CLOUDFLARE_TOKENS;
   return (
     <Panel
       className="domains-cloudflare"
@@ -124,6 +138,24 @@ function CloudflarePanel({
         ))}
       </dl>
       {failure ? <StateLine status="degraded">{failure}</StateLine> : null}
+      {rights?.makesTokens ? (
+        <StateLine
+          status="degraded"
+          action={
+            <a className="domain-step-act" href={narrowUrl} target="_blank" rel="noreferrer">
+              {t`Make a narrower one`}
+            </a>
+          }
+        >
+          {hasSecondTunnel && mainMakes && tunnelMakes
+            ? t`Both tokens can make other tokens`
+            : hasSecondTunnel && tunnelMakes
+              ? t`The tunnels' token can make other tokens`
+              : hasSecondTunnel
+                ? t`The main token can make other tokens`
+                : t`This token can make other tokens`}
+        </StateLine>
+      ) : null}
       {admin ? (
         <div className="domains-cloudflare-actions">
           <Button size="sm" icon="refresh" loading={syncing} onClick={() => void sync()}>
@@ -140,20 +172,100 @@ function CloudflarePanel({
 }
 
 /**
- * What the token may do: as checked, once Sync now has; until then, what's known
- * without asking Cloudflare, as each check of a saved token is on Activity.
+ * What the main token may do: as checked, once Sync now has; until then, what's
+ * known without asking Cloudflare, as each check of a saved token is on Activity.
  */
 function TokenWords({ provider, rights }: { provider: DnsProviderInfo; rights: CheckDnsProviderResponse | undefined }) {
   const { t } = useLingui();
   const isHetzner = provider.provider === "hetzner";
+  const hasSecondTunnel = !isHetzner && provider.tunnelApiTokenSet;
   const zones = provider.zones.length;
   if (!rights) {
     const dns = zones === 1 ? t`Edits DNS in its zone` : t`Edits DNS in ${zones} zones`;
     if (isHetzner && provider.useCloudProject) return <>{t`${dns}, via Hetzner Cloud`}</>;
-    return <>{provider.tunnelApiTokenSet ? t`${dns}, a second token for tunnels` : dns}</>;
+    return <>{dns}</>;
   }
-  const has = (c: Capability) => rights.capabilities.find((x) => x.capability === c)?.state === CapabilityState.HAS;
-  const dns = has(Capability.DNS) ? t`Edits DNS` : t`Can't edit DNS`;
+  const cap = (c: Capability) => rights.capabilities.find((x) => x.capability === c);
+  const dnsCap = cap(Capability.DNS);
+  const tunCap = cap(Capability.TUNNELS);
+  const ownCap = cap(Capability.OWN_RIGHTS);
+  const dns = dnsCap?.state === CapabilityState.HAS ? t`Edits DNS` : t`Can't edit DNS`;
   if (isHetzner) return <>{provider.useCloudProject ? t`${dns}, via Hetzner Cloud` : dns}</>;
-  return <>{has(Capability.TUNNELS) ? t`${dns}, publishes through tunnels` : t`${dns}, no tunnels`}</>;
+  if (hasSecondTunnel) {
+    const mainFixUrl =
+      (dnsCap?.state !== CapabilityState.HAS ? dnsCap?.fixUrl : undefined) ||
+      (ownCap?.state !== CapabilityState.HAS ? ownCap?.fixUrl : undefined);
+    return (
+      <>
+        {dns}
+        {mainFixUrl ? (
+          <>
+            {" · "}
+            <a className="domain-step-act" href={mainFixUrl} target="_blank" rel="noreferrer">
+              {t`Add it to this token`}
+            </a>
+          </>
+        ) : null}
+      </>
+    );
+  }
+  const fixUrl =
+    (tunCap?.state !== CapabilityState.HAS ? tunCap?.fixUrl : undefined) ||
+    (ownCap?.state !== CapabilityState.HAS ? ownCap?.fixUrl : undefined) ||
+    (dnsCap?.state !== CapabilityState.HAS ? dnsCap?.fixUrl : undefined);
+  const words =
+    tunCap?.state === CapabilityState.HAS
+      ? t`${dns}, publishes through tunnels`
+      : tunCap?.state === CapabilityState.LACKS
+        ? t`${dns}, lacks Cloudflare Tunnel edit`
+        : tunCap?.state === CapabilityState.UNKNOWN
+          ? t`${dns}, can't check tunnels`
+          : t`${dns}, no tunnels`;
+  return (
+    <>
+      {words}
+      {fixUrl ? (
+        <>
+          {" · "}
+          <a className="domain-step-act" href={fixUrl} target="_blank" rel="noreferrer">
+            {t`Add it to this token`}
+          </a>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+/** What the second tunnels token may do, shown on its own row with its own fix link. */
+function TunnelTokenWords({ rights }: { rights: CheckDnsProviderResponse | undefined }) {
+  const { t } = useLingui();
+  if (!rights) return <>{t`Used for tunnels`}</>;
+  const tunCap = rights.capabilities.find((x) => x.capability === Capability.TUNNELS);
+  if (tunCap?.state === CapabilityState.HAS) return <>{t`Publishes through tunnels`}</>;
+  const fixUrl = tunCap?.fixUrl || rights.tunnelTokenUrl;
+  const words =
+    tunCap?.state === CapabilityState.LACKS
+      ? rights.tunnelTokenVerified
+        ? t`Lacks Cloudflare Tunnel edit`
+        : t`Wrong or revoked`
+      : tunCap?.state === CapabilityState.UNKNOWN
+        ? rights.tunnelTokenVerified
+          ? t`Can't check edit rights`
+          : t`Couldn't verify at Cloudflare`
+        : t`Used for tunnels`;
+  return (
+    <>
+      {words}
+      {fixUrl && (tunCap?.state === CapabilityState.LACKS || rights.tunnelTokenVerified) ? (
+        <>
+          {" · "}
+          <a className="domain-step-act" href={fixUrl} target="_blank" rel="noreferrer">
+            {tunCap?.state === CapabilityState.LACKS && !rights.tunnelTokenVerified
+              ? t`Open Cloudflare tokens`
+              : t`Add it to this token`}
+          </a>
+        </>
+      ) : null}
+    </>
+  );
 }

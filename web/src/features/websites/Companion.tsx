@@ -7,6 +7,7 @@ import {
   ChangeState,
   CloudflareName,
   type CompanionCheck,
+  type Domain,
   type DomainRoute,
   DomainService,
   RouteWay,
@@ -14,7 +15,7 @@ import {
   type WebsiteInfo,
   WebsiteService,
 } from "@dockwell/api";
-import { Button, Callout, cx, Icon, PHONE_QUERY, Sheet, TextField, useMediaQuery } from "@dockwell/ui";
+import { Advanced, Button, Callout, cx, Icon, PHONE_QUERY, Sheet, TextField, useMediaQuery } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useRef, useState } from "react";
@@ -23,7 +24,7 @@ import { reasonOf, sentence } from "../../lib/errors";
 import { onApple } from "../../lib/platform";
 import { useTunnelSwitchName } from "../apps/DomainNote";
 import { DomainRecord, RecordRow, useSettled } from "../apps/DomainRecord";
-import { NameState, ProviderReach, WayIn } from "../apps/DomainStep";
+import { DomainName, NameState, ProviderReach, StateLine, WayIn } from "../apps/DomainStep";
 import { formRefusal, proxyList } from "../apps/domains";
 import { FrontFields, frontOf, type InFront } from "../apps/FrontFields";
 import {
@@ -36,6 +37,7 @@ import {
   type TakeOverInit,
   useCloudflareCheck,
   useInstallAdmin,
+  useZones,
   wayOf,
   zoneOfName,
 } from "../apps/publish";
@@ -43,8 +45,34 @@ import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { dnsProviderEdit, useDnsProviders, useProviderAccessPlan } from "../dns/dns";
 import { domainAdviceOf, forwardToOf } from "../servers/network";
+import { useWebsiteOfEnvironment } from "./website";
 import "../apps/Apps.css";
 import "./Websites.css";
+
+/**
+ * Checks whether typed is already served in Dockwell across visible environments,
+ * returning who uses it so a website form says so live instead of claiming it's free.
+ */
+export function useDomainUsedBy(
+  typed: string,
+  onLeave: () => void,
+  allow?: (domain: Domain) => boolean,
+): { label: string; onLeave: () => void } | undefined {
+  const { t } = useLingui();
+  const mayList = useMay()(DomainService.method.listDomains).allowed;
+  const known = useQuery(DomainService.method.listDomains, {}, { enabled: mayList, retry: false });
+  const websiteOf = useWebsiteOfEnvironment();
+  if (!typed) return undefined;
+  const held = (known.data?.domains ?? []).find((d) => d.name === typed);
+  if (!held || allow?.(held)) return undefined;
+  const site = held.environmentId ? websiteOf?.(held.environmentId) : undefined;
+  if (site) return { label: site.domain || site.name || t`another website`, onLeave };
+  const first = held.routes[0];
+  if (first?.service) return { label: first.service, onLeave };
+  if (first?.redirect) return { label: t`a redirect`, onLeave };
+  if (first?.port) return { label: t`port ${first.port}`, onLeave };
+  return { label: t`another route in Dockwell`, onLeave };
+}
 
 /** What CheckDomain says of a domain's companion (ADR 0070): its www name, or the bare domain for www. */
 export type CompanionRead = {
@@ -119,6 +147,7 @@ function CompanionState({
   server,
   read,
   tunnel,
+  published = false,
   env = "",
   strict = false,
   already = false,
@@ -127,6 +156,8 @@ function CompanionState({
   server: Server;
   read: CompanionRead;
   tunnel: boolean;
+  /** Dockwell publishes the companion at its DNS provider in the same plan (ADR 0104). */
+  published?: boolean;
   env?: string;
   strict?: boolean;
   already?: boolean;
@@ -191,7 +222,7 @@ function CompanionState({
       <Trans>The certificate for {covering} covers it.</Trans>
     </p>
   ) : null;
-  if (c.answersAlike) return wildcard;
+  if (c.answersAlike || published) return wildcard;
   if (tunnel) {
     return (
       <p className="website-companion-said">
@@ -227,6 +258,7 @@ export function CompanionChoice({
   on,
   onChange,
   tunnel,
+  published = false,
   env = "",
   strict = false,
   already = false,
@@ -237,6 +269,8 @@ export function CompanionChoice({
   on: boolean;
   onChange: (on: boolean) => void;
   tunnel: boolean;
+  /** Dockwell publishes the companion at its DNS provider in the same plan (ADR 0104). */
+  published?: boolean;
   /** The environment it's for, by ID, whose own routes don't count as another's. */
   env?: string;
   /** Anything that serves it already keeps it, its own environment's routes too, as for an app's domain. */
@@ -266,6 +300,7 @@ export function CompanionChoice({
         server={server}
         read={read}
         tunnel={tunnel}
+        published={published}
         env={env}
         strict={strict}
         already={already}
@@ -280,10 +315,13 @@ export function OtherDomains({
   site,
   server,
   tunnel,
+  published = false,
 }: {
   site: WebsiteInfo;
   server: Server | undefined;
   tunnel: boolean;
+  /** The website's main route is published by Dockwell at a DNS provider (ADR 0104). */
+  published?: boolean;
 }) {
   const { t } = useLingui();
   const transport = useTransport();
@@ -380,7 +418,14 @@ export function OtherDomains({
               Also answer on <code>{companion}</code>
             </Trans>
           </Button>
-          <CompanionState server={server} read={read} tunnel={tunnel} env={site.environmentId} onLeave={() => {}} />
+          <CompanionState
+            server={server}
+            read={read}
+            tunnel={tunnel}
+            published={published}
+            env={site.environmentId}
+            onLeave={() => {}}
+          />
         </div>
       ) : null}
       <div className="website-others-actions">
@@ -413,6 +458,7 @@ export function OtherDomains({
           site={site}
           server={server}
           tunnel={tunnel}
+          published={published}
           mode={asking}
           mainRoute={routes?.find((d) => d.name === main)?.routes.find((r) => r.id === site.routeId)}
           onClose={() => setAsking(undefined)}
@@ -431,6 +477,7 @@ function DomainSheet({
   site,
   server,
   tunnel,
+  published,
   mode,
   mainRoute,
   onClose,
@@ -438,6 +485,7 @@ function DomainSheet({
   site: WebsiteInfo;
   server: Server | undefined;
   tunnel: boolean;
+  published: boolean;
   mode: "another" | "change";
   mainRoute?: DomainRoute;
   onClose: () => void;
@@ -453,16 +501,28 @@ function DomainSheet({
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState(false);
   const field = useRef<HTMLInputElement>(null);
-  const typed = nameIn(domain, "");
+  const { zones } = useZones(site.id);
   const providers = useDnsProviders().data?.providers ?? [];
   const allZones = providers.flatMap((p) =>
-    p.zones.map((zone) => ({ zone, provider: p.name, providerKind: p.provider || "cloudflare" })),
+    p.zones.map((z) => ({ zone: z, provider: p.name, providerKind: p.provider || "cloudflare" })),
   );
-  const activeZone = zoneOfName(allZones, typed);
+  const [zonePicked, setZonePicked] = useState<string>();
+  const whole = nameIn(domain, "");
+  const coveringZone = zoneOfName(allZones, whole) || zoneOfName(zones, whole);
+  const matchedZone = zones.some((z) => z.zone === coveringZone) ? coveringZone : "";
+  const siteZone = zoneOfName(zones, site.domain);
+  const selectedZone =
+    zones.length === 0
+      ? ""
+      : zonePicked !== undefined && (zonePicked === "" || zones.some((z) => z.zone === zonePicked))
+        ? zonePicked
+        : matchedZone || (domain.includes(".") ? "" : siteZone || (zones[0]?.zone ?? ""));
+  const typed = nameIn(domain, selectedZone);
+  const activeZone = selectedZone || zoneOfName(allZones, typed);
   const connected = activeZone !== "";
   const [providerPicked, setProviderPicked] = useState<{ zone: string; name: string }>({ zone: "", name: "" });
   const pickedProvider = providerPicked.zone === activeZone ? providerPicked.name : "";
-  const zoneInfo = allZones.find((z) => z.zone === activeZone);
+  const zoneInfo = zones.find((z) => z.zone === activeZone) ?? allZones.find((z) => z.zone === activeZone);
   const cf = useCloudflareCheck(
     server?.id ?? "",
     typed,
@@ -485,6 +545,12 @@ function DomainSheet({
     wayPicked && wayOf(cf.check, wayPicked.way, wayPicked.tunnel)?.off === "" ? wayPicked : pickedOf(cf.check);
   const wayAvailable = wayOf(cf.check, chosen.way, chosen.tunnel)?.off === "";
   const behind = wayAvailable && chosen.way === RouteWay.FRONT;
+  const mainWay = mainRoute?.publish?.way ?? RouteWay.UNSPECIFIED;
+  const mainPublished = published || (mainWay !== RouteWay.UNSPECIFIED && mainWay !== RouteWay.FRONT);
+  const mainBehind = mainRoute?.tls === "off" && !mainRoute?.plainForAnyone;
+  const [manualNoCert, setManualNoCert] = useState<boolean>();
+  const [manualHttpsOpen, setManualHttpsOpen] = useState(false);
+  const manualBehind = manualNoCert ?? (mainBehind || tunnel);
   const [pickedFront, setPickedFront] = useState<InFront>();
   const [typedProxies, setTypedProxies] = useState<string>();
   const [proxiesError, setProxiesError] = useState<string>();
@@ -500,7 +566,14 @@ function DomainSheet({
           : "proxy";
   const inFront = pickedFront ?? savedFront;
   const proxies = typedProxies ?? savedProxies.join(", ");
-  const zone = cf.check?.zone ?? "";
+  const zone = cf.check?.zone || selectedZone;
+  const main = site.domain;
+  const list = site.spec?.redirectFrom ?? [];
+  const usedBy = useDomainUsedBy(
+    typed,
+    onClose,
+    (d) => mode === "change" && (d.name === main || list.includes(d.name)),
+  );
   const useHere = () => {
     if (!provider) return;
     sheet.open(
@@ -518,8 +591,6 @@ function DomainSheet({
       onClose: cf.again,
     });
   };
-  const main = site.domain;
-  const list = site.spec?.redirectFrom ?? [];
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: resume Review plan after the name is checked.
   useEffect(() => {
@@ -529,12 +600,12 @@ function DomainSheet({
   }, [waiting, cf.checking]);
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (busy || outsideProject) return;
+    if (busy || outsideProject || ambiguousProvider) return;
     if (cf.checking) {
       setWaiting(true);
       return;
     }
-    if (connected && !wayAvailable) return;
+    if (cf.failed || (connected && !wayAvailable)) return;
     if (typed === "" || /\s/.test(typed)) {
       setError(t`Name the domain, such as example.org.`);
       field.current?.focus();
@@ -549,11 +620,14 @@ function DomainSheet({
             domain: typed,
           };
     const named = proxyList(proxies);
-    if (behind && inFront === "proxy" && named.length === 0) {
+    const needsManualFront = !connected && mainPublished;
+    const activeBehind = connected ? behind : needsManualFront && manualBehind;
+    if (activeBehind && inFront === "proxy" && named.length === 0) {
       setProxiesError(t`Name what connects to this server, as an address or a range.`);
       return;
     }
     const route = behind ? frontOf(true, inFront, named) : routeOfWay(chosen.way, cf.check?.sslMode ?? "");
+    const manualRoute = frontOf(manualBehind, inFront, named);
     const publish = publishOf(chosen.way, chosen.tunnel, cf.check?.provider ?? "", takesOver);
     setBusy(true);
     let change: Change | undefined;
@@ -576,7 +650,16 @@ function DomainSheet({
                     : {}),
                 },
               }
-            : {}),
+            : needsManualFront
+              ? {
+                  domainFront: {
+                    domain: typed,
+                    tls: manualRoute.tls,
+                    trustedProxies: manualRoute.trustedProxies,
+                    ...(manualBehind ? { plainForAnyone: inFront === "anyone" } : {}),
+                  },
+                }
+              : {}),
         })
       ).change;
     } catch (err) {
@@ -630,21 +713,49 @@ function DomainSheet({
       >
         <button type="submit" hidden />
         {failure ? <Callout tone="critical">{failure}</Callout> : null}
-        <TextField
-          ref={field}
-          label={mode === "another" ? t`Domain` : t`New domain`}
-          mono
-          autoCapitalize="none"
-          autoCorrect="off"
-          spellCheck={false}
-          placeholder="example.org"
-          value={domain}
-          error={error}
-          onChange={(event) => {
-            setDomain(event.target.value);
-            setError(undefined);
-          }}
-        />
+        {zones.length > 0 ? (
+          <DomainName
+            label={mode === "another" ? t`Domain` : t`New domain`}
+            field={field}
+            sub={subdomainOf(domain, selectedZone)}
+            onSub={(value) => {
+              const low = nameIn(value, "");
+              const covering = zoneOfName(allZones, low) || zoneOfName(zones, low);
+              const into = zones.some((z) => z.zone === covering) ? covering : "";
+              if (into) setZonePicked(into);
+              else if (covering) setZonePicked("");
+              else if (selectedZone) setZonePicked(selectedZone);
+              setDomain(into ? subdomainOf(low, into) : value);
+              setError(undefined);
+            }}
+            zone={selectedZone}
+            onZone={(next) => {
+              if (next === "" && selectedZone !== "") setDomain(domain.trim() === "" ? "" : typed);
+              else if (next !== "") setDomain(subdomainOf(domain, selectedZone || next));
+              setZonePicked(next);
+              setWayPicked(undefined);
+              setError(undefined);
+            }}
+            zones={zones}
+            error={error}
+          />
+        ) : (
+          <TextField
+            ref={field}
+            label={mode === "another" ? t`Domain` : t`New domain`}
+            mono
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder="example.org"
+            value={domain}
+            error={error}
+            onChange={(event) => {
+              setDomain(event.target.value);
+              setError(undefined);
+            }}
+          />
+        )}
         {outsideProject ? (
           <ProviderReach
             admin={admin}
@@ -652,7 +763,7 @@ function DomainSheet({
             providerKind={cf.check?.providerKind || provider?.provider}
             onUse={useHere}
           />
-        ) : connected ? (
+        ) : connected || cf.checking || cf.failed ? (
           <>
             <NameState
               check={cf.check}
@@ -663,6 +774,7 @@ function DomainSheet({
               companion=""
               failed={cf.failed}
               onAgain={cf.again}
+              usedBy={usedBy}
               takesOver={takesOver}
               onTakesOver={(items) => setConsent({ domain: typed, items })}
               providerKind={zoneInfo?.providerKind}
@@ -670,7 +782,10 @@ function DomainSheet({
                 setProviderPicked({ zone: activeZone, name });
                 setWayPicked(undefined);
               }}
-              onSub={(sub) => setDomain(nameIn(sub, zone))}
+              onSub={(sub) => {
+                setDomain(selectedZone || !cf.check?.zone ? sub : nameIn(sub, cf.check.zone));
+                setError(undefined);
+              }}
             />
             <WayIn
               check={cf.check}
@@ -684,6 +799,7 @@ function DomainSheet({
               admin={admin && provider !== undefined}
               onStrict={toStrict}
               onLeave={onClose}
+              onAgain={cf.again}
             />
             {behind ? (
               <FrontFields
@@ -706,7 +822,95 @@ function DomainSheet({
             ) : null}
           </>
         ) : (
-          <DomainRecord server={server} domain={typed} tunnel={tunnel} tunnelName={switchName} onLeave={onClose} />
+          <>
+            {usedBy ? (
+              <StateLine
+                status="down"
+                action={
+                  <Link className="domain-step-act" to="/domains" search={{ q: typed }} onClick={usedBy.onLeave}>
+                    <Trans>Open it</Trans>
+                  </Link>
+                }
+              >
+                {t`Used by ${usedBy.label}`}
+              </StateLine>
+            ) : null}
+            {mainPublished && typed.includes(".") ? (
+              <StateLine
+                status="unknown"
+                action={
+                  admin ? (
+                    <Link className="domain-step-act" to="/settings/integrations" onClick={onClose}>
+                      <Trans>Connect a DNS provider</Trans>
+                    </Link>
+                  ) : undefined
+                }
+              >
+                {t`${typed} isn't in a connected zone, so Dockwell won't publish its DNS`}
+              </StateLine>
+            ) : null}
+            {mainPublished && manualBehind && inFront !== "anyone" ? (
+              typed.includes(".") ? (
+                <p className="domain-record-lead">
+                  {inFront === "tunnel" ? (
+                    <Trans>
+                      Add <code>{typed}</code> to your tunnel, pointing at <code>http://127.0.0.1:80</code>.
+                    </Trans>
+                  ) : inFront === "cloudflare" ? (
+                    <Trans>
+                      Point <code>{typed}</code> at this server in Cloudflare.
+                    </Trans>
+                  ) : (
+                    <Trans>
+                      Send <code>{typed}</code> to this server from your proxy.
+                    </Trans>
+                  )}
+                </p>
+              ) : null
+            ) : (
+              <DomainRecord
+                server={server}
+                domain={typed}
+                tunnel={mainPublished ? manualBehind && inFront !== "anyone" : tunnel}
+                tunnelName={switchName}
+                onLeave={onClose}
+              />
+            )}
+            {mainPublished ? (
+              <Advanced
+                label={t`HTTPS`}
+                summary={
+                  !manualBehind
+                    ? t`On, with a certificate that comes by itself`
+                    : inFront === "anyone"
+                      ? t`Off: plain HTTP to anyone`
+                      : t`Handled in front of this server`
+                }
+                open={manualHttpsOpen}
+                onOpenChange={setManualHttpsOpen}
+              >
+                <FrontFields
+                  behind="website"
+                  noCertificate={manualBehind}
+                  onNoCertificate={(on) => {
+                    setManualNoCert(on);
+                    setProxiesError(undefined);
+                  }}
+                  inFront={inFront}
+                  onInFront={(value) => {
+                    setPickedFront(value);
+                    setProxiesError(undefined);
+                  }}
+                  proxies={proxies}
+                  onProxies={(value) => {
+                    setTypedProxies(value);
+                    setProxiesError(undefined);
+                  }}
+                  proxiesError={proxiesError}
+                />
+              </Advanced>
+            ) : null}
+          </>
         )}
         {mode === "change" && !list.includes(main) ? (
           <label className="app-check">

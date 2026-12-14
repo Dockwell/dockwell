@@ -82,6 +82,7 @@
   "database_failover.cancel",
   "database_replica.plan",
   "dns_provider.check",
+  "dns_provider.check_typed",
   "file.access",
   "file.access_failed",
   "file.access_unconfirmed",

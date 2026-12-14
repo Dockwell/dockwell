@@ -515,6 +515,13 @@ message CheckDnsProviderRequest {
   // Hetzner, the Hetzner Cloud project token from ADR 0125) without resending
   // the secret (ADR 0136).
   bool use_cloud_project = 5;
+  // A second token for tunnels alone, as typed under Advanced on Cloudflare
+  // (ADR 0104, section 6). Unset uses a saved provider's tunnel_api_token when
+  // checking a saved provider, unless clear_tunnel_api_token is set.
+  string tunnel_api_token = 6 [(dockwell.resource.v1alpha1.sensitive) = true];
+  // Ignores any saved tunnel_api_token during this check, as when removing the
+  // second token so the main API token answers for tunnels again.
+  bool clear_tunnel_api_token = 7;
 }
 
 // CheckDnsProviderResponse says what the token may do.
@@ -535,6 +542,19 @@ message CheckDnsProviderResponse {
   // The token holds a right that makes credentials, such as API Tokens Write, which
   // a token Dockwell holds shouldn't (ADR 0099).
   bool makes_tokens = 7;
+  // The provider's page where the main token is edited or replaced: an
+  // account's tokens page for an account token, or the user's tokens page for a
+  // user token (ADR 0104, section 6).
+  string token_url = 8;
+  // The provider's page for the second tunnel token, when one was checked.
+  string tunnel_token_url = 9;
+  // Whether the main token holds a right that makes credentials (ADR 0099).
+  bool main_token_makes_tokens = 10;
+  // Whether the second tunnel token holds a right that makes credentials.
+  bool tunnel_token_makes_tokens = 11;
+  // Whether the second tunnel token verified as active at the provider. True
+  // even when it lacks API Tokens read so its own rights record can't be read.
+  bool tunnel_token_verified = 12;
 }
 
 // ProviderCapability is one thing a provider's token can do, checked on its own.

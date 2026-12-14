@@ -16,13 +16,14 @@ import {
   useMediaQuery,
 } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
+import { Link } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { reasonOf, sentence } from "../../lib/errors";
 import { onApple } from "../../lib/platform";
 import { useTunnelSwitchName } from "../apps/DomainNote";
 import { DomainRecord } from "../apps/DomainRecord";
-import { DomainName, NameState, ProviderReach, WayIn } from "../apps/DomainStep";
+import { DomainName, NameState, ProviderReach, StateLine, WayIn } from "../apps/DomainStep";
 import { formRefusal, proxyList, refusedField } from "../apps/domains";
 import { FrontFields, frontOf, type InFront } from "../apps/FrontFields";
 import {
@@ -43,7 +44,7 @@ import { type Opening, PlanView } from "../changes/ChangeSheet";
 import { dnsProviderEdit } from "../dns/dns";
 import { defaultServer } from "../servers/pick";
 import { type FleetState, useFleet, useFleetView } from "../servers/useFleet";
-import { CompanionChoice, useCompanion, useCompanionChoice } from "./Companion";
+import { CompanionChoice, useCompanion, useCompanionChoice, useDomainUsedBy } from "./Companion";
 import {
   BLANK,
   type Missing,
@@ -196,6 +197,7 @@ export function NewWebsiteSheet({
   // www for a bare domain, or the bare domain for www, on by what DNS says of it.
   const companion = useCompanion(serverOf(fleet, server)?.id ?? "", typed);
   const [alsoCompanion, setAlsoCompanion] = useCompanionChoice(companion, "", false, publishing);
+  const usedBy = useDomainUsedBy(typed, onClose);
 
   /** Takes you to the first field that was refused, ready to change, as New app does. */
   const revealError = () =>
@@ -438,6 +440,7 @@ export function NewWebsiteSheet({
             onCompanion={() => setCompanionOpen(true)}
             failed={cf.failed}
             onAgain={cf.again}
+            usedBy={usedBy}
             takesOver={takesOver}
             onTakesOver={(items) => setConsent({ domain: typed, items })}
             providerKind={zoneInfo?.providerKind}
@@ -452,6 +455,17 @@ export function NewWebsiteSheet({
               follow(nameIn(next, zone));
             }}
           />
+        ) : usedBy ? (
+          <StateLine
+            status="down"
+            action={
+              <Link className="domain-step-act" to="/domains" search={{ q: typed }} onClick={usedBy.onLeave}>
+                <Trans>Open it</Trans>
+              </Link>
+            }
+          >
+            {t`Used by ${usedBy.label}`}
+          </StateLine>
         ) : null}
         {publishing ? (
           <WayIn
@@ -466,6 +480,7 @@ export function NewWebsiteSheet({
             admin={admin && providerInfo !== undefined}
             onStrict={toStrict}
             onLeave={onClose}
+            onAgain={cf.again}
           />
         ) : connected ? (
           <ProviderReach admin={false} />
@@ -485,7 +500,8 @@ export function NewWebsiteSheet({
             read={companion}
             on={alsoCompanion}
             onChange={setAlsoCompanion}
-            tunnel={behind || publishes}
+            tunnel={behind}
+            published={publishes}
             onLeave={onClose}
           />
         ) : null}

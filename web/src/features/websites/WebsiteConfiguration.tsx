@@ -2,7 +2,7 @@
 
 import { createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
-import { ChangeState, type WebsiteInfo, WebsiteService } from "@dockwell/api";
+import { ChangeState, RouteWay, type WebsiteInfo, WebsiteService } from "@dockwell/api";
 import { Button, cx, Glyph, Icon, Panel, PHONE_QUERY, SelectField, useMediaQuery } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
@@ -391,6 +391,8 @@ export function DomainPanel() {
         ? t`Over plain HTTP, to anyone who reaches the server`
         : t`Through a tunnel or a proxy in front, which ends TLS`;
   const standing = domain && look ? certificate(domain, look, read) : "";
+  const mainWay = domain?.routes[0]?.publish?.way;
+  const published = mainWay !== undefined && mainWay !== RouteWay.UNSPECIFIED && mainWay !== RouteWay.FRONT;
   return (
     <Panel
       title={<Trans>Domain</Trans>}
@@ -422,7 +424,12 @@ export function DomainPanel() {
           </>
         ) : null}
       </dl>
-      <OtherDomains site={site} server={server} tunnel={domain?.routes[0]?.tls === "off"} />
+      <OtherDomains
+        site={site}
+        server={server}
+        tunnel={domain?.routes[0]?.tls === "off" && !published}
+        published={published}
+      />
     </Panel>
   );
 }

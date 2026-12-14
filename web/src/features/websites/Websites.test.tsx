@@ -2384,7 +2384,9 @@ describe("website domains in connected zones", () => {
             }),
         domains: {
           listDomains: () => ({ domains }),
-          listDnsProviders: () => ({ providers: [{ ...provider, provider: admin ? "cloudflare" : "" }] }),
+          listDnsProviders: (req) => ({
+            providers: req.projectId ? [] : [{ ...provider, provider: admin ? "cloudflare" : "" }],
+          }),
           checkDomain: (req) => ({
             cloudflare: req.domain.endsWith(".example.org")
               ? {
@@ -2451,7 +2453,7 @@ describe("website domains in connected zones", () => {
         },
         domains: {
           listDomains: () => ({ domains }),
-          listDnsProviders: () => ({ providers: [provider] }),
+          listDnsProviders: () => ({ providers: [{ ...provider, everyProject: true }] }),
           checkDomain: (req) => ({
             cloudflare: req.domain.endsWith(".example.org")
               ? {
@@ -2469,7 +2471,8 @@ describe("website domains in connected zones", () => {
     );
     await user.click(await screen.findByRole("button", { name: "Send another domain here" }));
     const sheet = await screen.findByRole("dialog", { name: "Send another domain here" });
-    await user.type(within(sheet).getByLabelText("Domain"), "edge.example.org");
+    expect(within(sheet).getByRole("combobox", { name: "Zone" })).toHaveValue("example.org");
+    await user.type(within(sheet).getByRole("textbox", { name: "Subdomain" }), "edge");
     await user.click(await within(sheet).findByRole("radio", { name: /Another proxy/ }));
     const proxies = within(sheet).getByRole("textbox", { name: "What connects to this server" });
     await user.type(proxies, "203.0.113.0/24");
@@ -2483,5 +2486,254 @@ describe("website domains in connected zones", () => {
       trustedProxies: ["203.0.113.0/24"],
       plainForAnyone: false,
     });
+  });
+
+  it("picks connected zones on an existing website's Change domain and Send another domain sheets, and publishes through the tunnel", async () => {
+    const user = userEvent.setup();
+    const asked: UpdateWebsiteRequest[] = [];
+    let failed = true;
+    const tunnelId = "3f2d1c0b-4a5b-4c6d-8e7f-9a0b1c2d3e4f";
+    renderAt(
+      "/websites/prj_blog",
+      api([blog], {
+        websites: {
+          updateWebsite: (req) => {
+            asked.push(req);
+            return { change: planned };
+          },
+        },
+        domains: {
+          listDomains: () => ({ domains }),
+          listDnsProviders: () => ({ providers: [{ ...provider, everyProject: true }] }),
+          checkDomain: (req) => {
+            if (!req.domain.endsWith(".example.org") && req.domain !== "example.org") return {};
+            if (failed) return { cloudflare: { provider: "cloudflare" } };
+            return {
+              cloudflare: {
+                state: CloudflareName.FREE,
+                provider: "cloudflare",
+                zone: "example.org",
+                way: RouteWay.SERVER_TUNNEL,
+                ways: [
+                  {
+                    way: RouteWay.SERVER_TUNNEL,
+                    tunnel: tunnelId,
+                    tunnelName: "web-1",
+                    addsRule: "*.example.org",
+                  },
+                  { way: RouteWay.FRONT },
+                ],
+              },
+            };
+          },
+        },
+        changes: { watchChange: feed<WatchChangeResponse>().stream },
+      }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Change domain" }));
+    const sheet = await screen.findByRole("dialog", { name: "Change domain" });
+    expect(within(sheet).getByRole("combobox", { name: "Zone" })).toHaveValue("example.org");
+    await user.type(within(sheet).getByRole("textbox", { name: "Subdomain" }), "docs");
+    // Unreadable provider check blocks planning and offers Check again.
+    expect(await within(sheet).findByText(/Couldn't read Cloudflare/, {}, { timeout: 3000 })).toBeVisible();
+    await user.click(within(sheet).getByRole("button", { name: /Review plan/ }));
+    expect(asked).toHaveLength(0);
+
+    failed = false;
+    await user.click(within(sheet).getByRole("button", { name: "Check again" }));
+    expect(await within(sheet).findByText("Free in Dockwell and at Cloudflare", {}, { timeout: 3000 })).toBeVisible();
+    expect(sheet).toHaveTextContent(/Through the tunnel web-1 on/);
+    await user.click(within(sheet).getByRole("button", { name: /Review plan/ }));
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]?.domain).toBe("docs.example.org");
+    expect(asked[0]?.domainFront).toMatchObject({
+      domain: "docs.example.org",
+      tls: "off",
+      trustedProxies: ["127.0.0.1"],
+      publish: { way: RouteWay.SERVER_TUNNEL, tunnel: tunnelId, provider: "cloudflare" },
+    });
+  });
+
+  it("shows Used by live in New website and never asks to add www to a tunnel by hand when published", async () => {
+    const user = userEvent.setup();
+    const tunnelId = "3f2d1c0b-4a5b-4c6d-8e7f-9a0b1c2d3e4f";
+    renderAt(
+      "/websites/new",
+      api([blog], {
+        domains: {
+          listDomains: () => ({
+            domains: [
+              ...domains,
+              {
+                name: "taken.example.org",
+                environmentId: "env_app",
+                url: "https://taken.example.org",
+                routes: [{ id: "rte_app", name: "web", service: "wordpress", port: 80 }],
+                servers: [],
+              },
+            ],
+          }),
+          listDnsProviders: () => ({ providers: [{ ...provider, everyProject: true }] }),
+          checkDomain: (req) => ({
+            companion: req.domain === "example.org" ? "www.example.org" : "",
+            companionCheck: req.domain === "example.org" ? { answersAlike: false } : undefined,
+            cloudflare: {
+              state: CloudflareName.FREE,
+              provider: "cloudflare",
+              zone: "example.org",
+              way: RouteWay.SERVER_TUNNEL,
+              ways: [{ way: RouteWay.SERVER_TUNNEL, tunnel: tunnelId, tunnelName: "web-1" }, { way: RouteWay.FRONT }],
+            },
+          }),
+        },
+      }),
+    );
+    const sheet = await screen.findByRole("dialog", { name: "New website" });
+    const sub = within(sheet).getByRole("textbox", { name: "Subdomain" });
+    await user.type(sub, "taken");
+    expect(await within(sheet).findByText(/Used by wordpress/, {}, { timeout: 3000 })).toBeVisible();
+    expect(within(sheet).getByRole("link", { name: "Open it" })).toHaveAttribute(
+      "href",
+      "/domains?q=taken.example.org",
+    );
+    expect(sheet).not.toHaveTextContent("Free in Dockwell and at Cloudflare");
+
+    // On a free published apex domain, opening the companion choice does not ask to add www to the tunnel by hand.
+    await user.clear(sub);
+    expect(
+      await within(sheet).findByText(/example\.org, with www\.example\.org beside it/, {}, { timeout: 3000 }),
+    ).toBeVisible();
+    await user.click(within(sheet).getByRole("button", { name: "Change" }));
+    expect(await within(sheet).findByRole("checkbox", { name: /Also answer on www\.example\.org/ })).toBeVisible();
+    expect(sheet).not.toHaveTextContent(/Add www\.example\.org to your tunnel too/);
+  });
+
+  it("does not ask to add www to a tunnel by hand on a published tunnel website's Domain panel", async () => {
+    const publishedSite = create(WebsiteInfoSchema, {
+      ...apex,
+      spec: apex.spec ? { ...apex.spec, redirectFrom: [] } : undefined,
+    });
+    renderAt(
+      "/websites/prj_apex",
+      api([publishedSite], {
+        domains: {
+          listDomains: () => ({
+            domains: [
+              {
+                name: "example.com",
+                environmentId: "env_apex",
+                url: "https://example.com",
+                routes: [
+                  {
+                    id: "rte_apex",
+                    name: "site",
+                    tls: "off",
+                    trustedProxies: ["127.0.0.1"],
+                    publish: {
+                      way: RouteWay.SERVER_TUNNEL,
+                      tunnel: "3f2d1c0b-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+                      provider: "cloudflare",
+                    },
+                  },
+                ],
+                servers: [],
+              },
+            ],
+          }),
+          checkDomain: () => ({
+            companion: "www.example.com",
+            companionCheck: { answersAlike: false },
+          }),
+        },
+      }),
+    );
+    expect(await screen.findByRole("button", { name: /Also answer on www\.example\.com/ })).toBeVisible();
+    expect(document.body).not.toHaveTextContent(/Add www\.example\.com to your tunnel too/);
+  });
+
+  it("offers a working path for a domain outside connected zones on a tunnel-published website, and defaults to the site's own zone", async () => {
+    const user = userEvent.setup();
+    const asked: UpdateWebsiteRequest[] = [];
+    const tunnelId = "3f2d1c0b-4a5b-4c6d-8e7f-9a0b1c2d3e4f";
+    const publishedSite = create(WebsiteInfoSchema, {
+      ...apex,
+      domain: "docs.example.com",
+      spec: apex.spec ? { ...apex.spec, redirectFrom: [] } : undefined,
+    });
+    renderAt(
+      "/websites/prj_apex",
+      api([publishedSite], {
+        websites: {
+          updateWebsite: (req) => {
+            asked.push(req);
+            return { change: planned };
+          },
+        },
+        domains: {
+          listDomains: () => ({
+            domains: [
+              {
+                name: "docs.example.com",
+                environmentId: "env_apex",
+                url: "https://docs.example.com",
+                routes: [
+                  {
+                    id: "rte_apex",
+                    name: "site",
+                    tls: "off",
+                    trustedProxies: ["127.0.0.1"],
+                    publish: { way: RouteWay.SERVER_TUNNEL, tunnel: tunnelId, provider: "cloudflare" },
+                  },
+                ],
+                servers: [],
+              },
+            ],
+          }),
+          listDnsProviders: () => ({
+            providers: [
+              {
+                id: "dnp_1",
+                name: "cloudflare",
+                provider: "cloudflare",
+                zones: ["aaa.dev", "example.com"],
+                everyProject: true,
+                revision: 7n,
+              },
+            ],
+          }),
+          checkDomain: () => ({}),
+        },
+        changes: { watchChange: feed<WatchChangeResponse>().stream },
+      }),
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Send another domain here" }));
+    const sheet = await screen.findByRole("dialog", { name: "Send another domain here" });
+
+    // D9: Defaults to the website's own zone (.example.com), not alphabetically first (.aaa.dev).
+    const zoneSelect = within(sheet).getByRole("combobox", { name: "Zone" });
+    expect(zoneSelect).toHaveValue("example.com");
+
+    // D3: Picking "Another domain" and typing a name outside connected zones shows why it
+    // won't be published, links to Integrations, shows the tunnel record hint, and sends a
+    // manual domainFront without publish so UpdateWebsite succeeds cleanly.
+    await user.selectOptions(zoneSelect, "");
+    await user.type(within(sheet).getByRole("textbox", { name: "Domain" }), "legacy.example.net");
+    expect(sheet).toHaveTextContent("legacy.example.net isn't in a connected zone, so Dockwell won't publish its DNS");
+    expect(within(sheet).getByRole("link", { name: "Connect a DNS provider" })).toHaveAttribute(
+      "href",
+      "/settings/integrations",
+    );
+    expect(sheet).toHaveTextContent("http://127.0.0.1:80");
+    await user.click(within(sheet).getByRole("button", { name: /Review plan/ }));
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]?.website?.redirectFrom).toEqual(["legacy.example.net"]);
+    expect(asked[0]?.domainFront).toMatchObject({
+      domain: "legacy.example.net",
+      tls: "off",
+      trustedProxies: ["127.0.0.1"],
+      plainForAnyone: false,
+    });
+    expect(asked[0]?.domainFront?.publish).toBeUndefined();
   });
 });
