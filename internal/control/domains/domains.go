@@ -315,7 +315,11 @@ func addCertificateWait(server *dockwellv1.DomainServer, name string, wait *cert
 		status.Certificate = &dockwellv1.Certificate{State: dockwellv1.CertificateState_CERTIFICATE_STATE_PENDING}
 	}
 	c := status.Certificate
-	c.OrderWait = &dockwellv1.CertificateOrderWait{RegisteredDomain: wait.Domain, RetryTime: timestamppb.New(wait.RetryAt)}
+	c.OrderWait = &dockwellv1.CertificateOrderWait{
+		RegisteredDomain: wait.Domain,
+		RetryTime:        timestamppb.New(wait.RetryAt),
+		IssuedCount:      wait.IssuedCount,
+	}
 	if admin {
 		c.OrderWait.Names = wait.Names
 	}

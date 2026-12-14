@@ -290,12 +290,12 @@ export function isRateLimitedTestAddress(domain: Domain): boolean {
 export function certificateMessage(certificate?: Certificate): string {
   const wait = certificate?.orderWait;
   if (!wait?.retryTime) return certificate?.message ?? "";
-  const { registeredDomain } = wait;
+  const { issuedCount, registeredDomain } = wait;
   const retry = formatDateTime(timestampDate(wait.retryTime), i18n.locale);
   const names = wait.names.join(", ");
   return names
-    ? t`Orders for ${names} used Dockwell’s weekly limit for ${registeredDomain}. This certificate has to wait. Dockwell can try again at ${retry}.`
-    : t`Dockwell reached its weekly certificate order limit for ${registeredDomain}. This certificate has to wait. Dockwell can try again at ${retry}.`;
+    ? t`${issuedCount} certificates issued for ${registeredDomain} this week, reaching Dockwell’s limit. Names on those certificates include ${names}. This certificate has to wait. Dockwell can try again at ${retry}.`
+    : t`${issuedCount} certificates issued for ${registeredDomain} this week, reaching Dockwell’s limit. This certificate has to wait. Dockwell can try again at ${retry}.`;
 }
 
 /** The worst of what a domain's servers say, as it needs them all. */

@@ -9507,11 +9507,11 @@ msgstr "静态网站"
 msgid "{0} {1}, from {2}"
 msgstr "{0} {1}，来自 {2}"
 
-msgid "Dockwell reached its weekly certificate order limit for {registeredDomain}. This certificate has to wait. Dockwell can try again at {retry}."
-msgstr "Dockwell 已达到 {registeredDomain} 的每周证书订单上限。此证书需要等待。Dockwell 最早可在 {retry} 重试。"
+msgid "{issuedCount} certificates issued for {registeredDomain} this week, reaching Dockwell’s limit. Names on those certificates include {names}. This certificate has to wait. Dockwell can try again at {retry}."
+msgstr "本周已为 {registeredDomain} 签发 {issuedCount} 张证书，达到 Dockwell 的上限。这些证书涵盖的域名包括 {names}。此证书需要等待。Dockwell 最早可在 {retry} 重试。"
 
-msgid "Orders for {names} used Dockwell’s weekly limit for {registeredDomain}. This certificate has to wait. Dockwell can try again at {retry}."
-msgstr "{names} 的订单已用完 Dockwell 为 {registeredDomain} 设置的每周证书订单额度。此证书需要等待。Dockwell 最早可在 {retry} 重试。"
+msgid "{issuedCount} certificates issued for {registeredDomain} this week, reaching Dockwell’s limit. This certificate has to wait. Dockwell can try again at {retry}."
+msgstr "本周已为 {registeredDomain} 签发 {issuedCount} 张证书，达到 Dockwell 的上限。此证书需要等待。Dockwell 最早可在 {retry} 重试。"
 
 msgid "{plain, plural, one {# variable} other {# variables}}"
 msgstr "{plain, plural, other {# 个变量}}"

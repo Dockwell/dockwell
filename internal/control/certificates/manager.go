@@ -592,7 +592,7 @@ func (m *Manager) Tick(ctx context.Context) error {
 // tick is Tick for what's wanted.
 func (m *Manager) tick(ctx context.Context, wanted map[Holder]*want, zones map[string][]string) error {
 	var st map[string]*held
-	var ordered map[string][]countedOrder
+	var ledger map[string][]countedIssuance
 	var gv map[string]*given
 	var live map[string]string
 	var compromised map[string]bool
@@ -610,7 +610,7 @@ func (m *Manager) tick(ctx context.Context, wanted map[Holder]*want, zones map[s
 		if compromised, err = compromisedOf(ctx, tx, gv, live); err != nil {
 			return err
 		}
-		ordered, err = orders(ctx, tx)
+		ledger, err = issuances(ctx, tx)
 		return err
 	}); err != nil {
 		return err
@@ -695,11 +695,11 @@ func (m *Manager) tick(ctx context.Context, wanted map[Holder]*want, zones map[s
 		}
 		// A key a server that's gone had is replaced whatever the week's count.
 		s.WeeklyWait = nil
-		if wait := atCap(ordered, w.Names, now); wait != nil && !s.Rekey {
+		if wait := atCap(ledger, w.Names, now); wait != nil && !s.Rekey {
 			s.WeeklyWait = wait
 			continue
 		}
-		m.issue(ctx, w, s, zones, ordered, gv)
+		m.issue(ctx, w, s, zones, ledger, gv)
 	}
 	// What's no longer wanted goes, with its key, kept apart where a server had it
 	// until it's revoked or ends.
@@ -722,7 +722,7 @@ func (m *Manager) tick(ctx context.Context, wanted map[Holder]*want, zones map[s
 		if err := pruneGiven(ctx, tx, gv, now); err != nil {
 			return err
 		}
-		if err := saveOrders(ctx, tx, prune(ordered, now)); err != nil {
+		if err := putJSON(ctx, tx, issuancesSetting, prune(ledger, now)); err != nil {
 			return err
 		}
 		if err := m.forgetRemoved(ctx, tx); err != nil {
@@ -856,13 +856,12 @@ func pruneGiven(ctx context.Context, tx *store.Tx, gv map[string]*given, now tim
 
 // dueNow says whether a holder's certificate, as s stands, is ordered now for names:
 // never yet issued, a server that had its key gone, its names changed, one dropped,
-// or time to renew; once the last
-// failure's wait is over, and, for names that changed, an hour after the last order,
-// so routes coming and going don't use up the CA's limits.
+// or time to renew. Attempts wait out backoff and the hourly limit. Name changes
+// also wait an hour after the last order so routes coming and going preserve the CA's limits.
 func dueNow(s *held, names []string, now time.Time) bool {
 	due := s.Gen == 0 || s.Rekey || !slices.Equal(s.Wanted, names) || len(s.Dropped) > 0 || !now.Before(s.RenewAt)
 	switch {
-	case !due || now.Before(s.Next):
+	case !due || now.Before(s.Next) || len(s.RecentOrders) >= maxTriesPerHour:
 		return false
 	case s.Gen > 0 && !s.Rekey && now.Before(s.LastOrder.Add(orderEvery)) && now.Before(s.RenewAt):
 		return false
@@ -872,8 +871,8 @@ func dueNow(s *held, names []string, now time.Time) bool {
 
 // orderEvery is how often one holder's certificate is ordered again for names that
 // changed, at most, droppedEvery how often for a name whose proof failed, and
-// retryClearCooldown / maxTriesPerHour bound DNS move side-change bypasses so
-// backoff's 5-tries-per-hour promise holds (D1, K1).
+// retryClearCooldown bounds DNS move side-change bypasses (D1, K1), and
+// maxTriesPerHour bounds all attempts for a holder.
 const (
 	orderEvery         = time.Hour
 	droppedEvery       = 24 * time.Hour
@@ -882,29 +881,34 @@ const (
 )
 
 const (
-	// weeklyCap is how many certificates Dockwell orders for one registered domain in a
-	// week: under Let's Encrypt's 50, which Caddy's and the panel's share.
+	// weeklyCap counts only certificates the CA issues for a registered domain
+	// in a week. Dockwell leaves room under Let's Encrypt's 50 for Caddy and the
+	// panel. Per-holder backoff and the five attempts per hour separately limit
+	// failed orders to stay within Let's Encrypt's five failed validations per
+	// hostname per hour.
 	weeklyCap = 20
 	orderWeek = 7 * 24 * time.Hour
 )
 
 // WeeklyWait says which registered domain is at the cap, which names used
-// it, and when enough orders age out for another attempt.
+// it, and when enough issuances age out for another attempt.
 type WeeklyWait struct {
-	Domain  string    `json:"domain"`
-	Names   []string  `json:"names,omitempty"`
-	RetryAt time.Time `json:"retry_at"`
+	Domain      string    `json:"domain"`
+	Names       []string  `json:"names,omitempty"`
+	RetryAt     time.Time `json:"retry_at"`
+	IssuedCount uint32    `json:"issued_count"`
 }
 
-// Message describes the wait and, where visible, names the contributing orders.
+// Message describes the wait and, where visible, names the contributing certificates.
 func (w *WeeklyWait) Message(showNames bool) string {
+	fact := fmt.Sprintf("%d certificates issued for %s this week, reaching Dockwell's weekly limit.", w.IssuedCount, w.Domain)
 	if showNames && len(w.Names) > 0 {
-		return fmt.Sprintf("Orders for %s used Dockwell's weekly limit for %s. This certificate has to wait. Dockwell retries automatically when a spot opens.", strings.Join(w.Names, ", "), w.Domain)
+		fact += " Names on those certificates include " + strings.Join(w.Names, ", ") + "."
 	}
-	return fmt.Sprintf("Dockwell reached its weekly certificate order limit for %s. This certificate has to wait. Dockwell retries automatically when a spot opens.", w.Domain)
+	return fact + " This certificate has to wait. Dockwell retries automatically when a spot opens."
 }
 
-func weeklyWait(domain string, entries []countedOrder, now time.Time) *WeeklyWait {
+func weeklyWait(domain string, entries []countedIssuance, now time.Time) *WeeklyWait {
 	if len(entries) < weeklyCap {
 		return nil
 	}
@@ -922,6 +926,7 @@ func weeklyWait(domain string, entries []countedOrder, now time.Time) *WeeklyWai
 	names := map[string]bool{}
 	for _, o := range entries {
 		if now.Sub(o.At) < orderWeek {
+			w.IssuedCount++
 			for _, n := range o.Names {
 				names[n] = true
 			}
@@ -944,20 +949,20 @@ func registered(name string) string {
 }
 
 // atCap returns the wait for the first registered domain at its weekly limit.
-func atCap(ordered map[string][]countedOrder, names []string, now time.Time) *WeeklyWait {
+func atCap(ledger map[string][]countedIssuance, names []string, now time.Time) *WeeklyWait {
 	for _, n := range names {
 		r := registered(n)
-		if wait := weeklyWait(r, ordered[r], now); wait != nil {
+		if wait := weeklyWait(r, ledger[r], now); wait != nil {
 			return wait
 		}
 	}
 	return nil
 }
 
-// prune keeps the orders of the last week.
-func prune(ordered map[string][]countedOrder, now time.Time) map[string][]countedOrder {
-	out := map[string][]countedOrder{}
-	for r, times := range ordered {
+// prune keeps the issuances of the last week.
+func prune(ledger map[string][]countedIssuance, now time.Time) map[string][]countedIssuance {
+	out := map[string][]countedIssuance{}
+	for r, times := range ledger {
 		for _, t := range times {
 			if now.Sub(t.At) < orderWeek {
 				out[r] = append(out[r], t)
@@ -967,15 +972,15 @@ func prune(ordered map[string][]countedOrder, now time.Time) map[string][]counte
 	return out
 }
 
-// countOrder counts an order for names' registered domains.
-func countOrder(ordered map[string][]countedOrder, names []string, now time.Time) {
+// countIssuance counts one issued certificate for each registered domain it covers.
+func countIssuance(ledger map[string][]countedIssuance, names []string, now time.Time) {
 	byDomain := map[string][]string{}
 	for _, n := range names {
 		r := registered(n)
 		byDomain[r] = append(byDomain[r], n)
 	}
 	for r, domainNames := range byDomain {
-		ordered[r] = append(ordered[r], countedOrder{At: now, Names: domainNames})
+		ledger[r] = append(ledger[r], countedIssuance{At: now, Names: domainNames})
 	}
 }
 
@@ -1027,35 +1032,34 @@ func (m *Manager) checkWindow(ctx context.Context, h Holder, s *held, now time.T
 
 // issue orders w's certificate, records it on success, and backs off on failure. A
 // name whose authorization fails is dropped, with why, and the rest ordered.
-func (m *Manager) issue(ctx context.Context, w *want, s *held, zones map[string][]string, ordered map[string][]countedOrder, gv map[string]*given) {
+func (m *Manager) issue(ctx context.Context, w *want, s *held, zones map[string][]string, ledger map[string][]countedIssuance, gv map[string]*given) {
 	now := m.now()
 	names := slices.Clone(w.Names)
 	// Wanted stays the names of what's issued until an order for these succeeds, so
 	// a failed one is tried again.
 	s.LastOrder = now
 	s.RecentOrders = append(pruneRecentOrders(s.RecentOrders, now), now)
-	var dropped []string
-	got, sent, err := m.orderFor(ctx, w, names, zones)
-	if sent {
-		countOrder(ordered, names, now)
+	record := func(at time.Time) {
+		countIssuance(ledger, names, at)
 	}
+	var dropped []string
+	got, err := m.orderFor(ctx, w, names, zones, record)
+	retryAt := m.now()
+	s.RecentOrders = pruneRecentOrders(s.RecentOrders, retryAt)
 	var failed *authzFailed
-	if errors.As(err, &failed) && len(failed.Names) < len(names) {
+	if errors.As(err, &failed) && len(failed.Names) < len(names) && len(s.RecentOrders) < maxTriesPerHour {
 		dropped = failed.Names
 		names = slices.DeleteFunc(names, func(n string) bool { return slices.Contains(dropped, n) })
-		if wait := atCap(ordered, names, now); wait != nil {
+		if wait := atCap(ledger, names, retryAt); wait != nil {
 			s.WeeklyWait = wait
 		} else {
-			s.RecentOrders = append(pruneRecentOrders(s.RecentOrders, now), now)
-			got, sent, err = m.orderFor(ctx, w, names, zones)
-			if sent {
-				countOrder(ordered, names, now)
-			}
+			s.RecentOrders = append(s.RecentOrders, retryAt)
+			got, err = m.orderFor(ctx, w, names, zones, record)
 		}
 	}
 	prevRetryClearedAt := s.RetryClearedAt
 	prevFailed := s.FailedProviders
-	prevRecentOrders := pruneRecentOrders(s.RecentOrders, now)
+	prevRecentOrders := s.RecentOrders
 	prevRenewID := s.RenewID
 	if err != nil {
 		s.Failures++
@@ -1177,7 +1181,7 @@ func pruneRecentOrders(times []time.Time, now time.Time) []time.Time {
 
 // orderFor reaches each provider names need, in the zones it was saved with alone,
 // and orders.
-func (m *Manager) orderFor(ctx context.Context, w *want, names []string, saved map[string][]string) (*issued, bool, error) {
+func (m *Manager) orderFor(ctx context.Context, w *want, names []string, saved map[string][]string, onIssued func(time.Time)) (*issued, error) {
 	s := &solver{
 		m:           m,
 		providers:   map[string]dnsproviders.API{},
@@ -1192,11 +1196,11 @@ func (m *Manager) orderFor(ctx context.Context, w *want, names []string, saved m
 		}
 		api, err := m.apiOf(ctx, p)
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		reached, err := api.Zones(ctx)
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		allowed := saved[p]
 		var zones []dnsproviders.Zone
@@ -1209,17 +1213,11 @@ func (m *Manager) orderFor(ctx context.Context, w *want, names []string, saved m
 	}
 	c, err := m.client(ctx)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, orderTimeout)
 	defer cancel()
-	dir, err := c.Discover(ctx) // cached by client
-	if err != nil {
-		return nil, false, err
-	}
-	sent := trackNewOrder(c, dir.OrderURL)
-	got, err := m.order(ctx, c, names, func(name string) string { return w.Provider[name] }, s)
-	return got, sent.Load(), err
+	return m.order(ctx, c, names, func(name string) string { return w.Provider[name] }, s, onIssued)
 }
 
 // orderTimeout bounds one order: its records' propagation and the CA's checks.

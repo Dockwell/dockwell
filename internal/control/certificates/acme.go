@@ -17,11 +17,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptrace"
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/acme"
@@ -155,49 +153,6 @@ func parseKey(p []byte) (crypto.Signer, error) {
 	return x509.ParseECPrivateKey(b.Bytes)
 }
 
-// trackNewOrder observes the actual new-order POST. Directory, account and
-// nonce requests don't count. Finalization can only follow a successful new
-// order, so it shares that order's slot.
-func trackNewOrder(c *acme.Client, orderURL string) *atomic.Bool {
-	client := http.DefaultClient
-	if c.HTTPClient != nil {
-		client = c.HTTPClient
-	}
-	local := *client
-	transport := local.Transport
-	if transport == nil {
-		transport = http.DefaultTransport
-	}
-	t := &newOrderTransport{transport: transport, url: orderURL}
-	local.Transport = t
-	c.HTTPClient = &local
-	return &t.sent
-}
-
-type newOrderTransport struct {
-	transport http.RoundTripper
-	url       string
-	sent      atomic.Bool
-}
-
-func (t *newOrderTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.Method != http.MethodPost || r.URL.String() != t.url {
-		return t.transport.RoundTrip(r)
-	}
-	ctx := httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{
-		WroteRequest: func(info httptrace.WroteRequestInfo) {
-			if info.Err == nil {
-				t.sent.Store(true)
-			}
-		},
-	})
-	res, err := t.transport.RoundTrip(r.WithContext(ctx))
-	if res != nil {
-		t.sent.Store(true)
-	}
-	return res, err
-}
-
 // solver writes a name's challenge record through the provider whose zone holds it.
 type solver struct {
 	m           *Manager
@@ -284,7 +239,7 @@ func (e *authzFailed) Unwrap() error { return e.Err }
 
 // order gets a certificate for names, each proven by DNS-01 through the provider
 // providerOf names for it, with a key of its own.
-func (m *Manager) order(ctx context.Context, c *acme.Client, names []string, providerOf func(name string) string, s *solver) (*issued, error) {
+func (m *Manager) order(ctx context.Context, c *acme.Client, names []string, providerOf func(name string) string, s *solver, onIssued func(time.Time)) (*issued, error) {
 	defer s.cleanup(ctx)
 	o, err := c.AuthorizeOrder(ctx, acme.DomainIDs(names...))
 	if err != nil {
@@ -369,6 +324,14 @@ func (m *Manager) order(ctx context.Context, c *acme.Client, names []string, pro
 	if err != nil {
 		return nil, fmt.Errorf("finalizing the order: %w", caError(err))
 	}
+	if len(der) == 0 {
+		return nil, errors.New("the certificate authority returned an empty chain")
+	}
+	// The CA has issued the certificate even if Dockwell cannot use it.
+	issuedAt := m.now()
+	if onIssued != nil {
+		onIssued(issuedAt)
+	}
 	leaf, err := x509.ParseCertificate(der[0])
 	if err != nil {
 		return nil, err
@@ -386,7 +349,7 @@ func (m *Manager) order(ctx context.Context, c *acme.Client, names []string, pro
 	slices.Sort(sorted)
 	return &issued{
 		Chain: string(chain), Key: pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kd}),
-		Names: sorted, Serial: leaf.SerialNumber.Text(16), NotAfter: leaf.NotAfter, IssuedAt: m.now(),
+		Names: sorted, Serial: leaf.SerialNumber.Text(16), NotAfter: leaf.NotAfter, IssuedAt: issuedAt,
 	}, nil
 }
 

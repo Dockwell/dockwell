@@ -4696,7 +4696,7 @@ type Certificate struct {
 	Sans []string `protobuf:"bytes,124,rep,name=sans,proto3" json:"sans,omitempty"`
 	// When the issued certificate became valid.
 	NotBefore *timestamppb.Timestamp `protobuf:"bytes,125,opt,name=not_before,json=notBefore,proto3" json:"not_before,omitempty"`
-	// When a DNS-01 certificate has to wait for Dockwell's weekly order limit.
+	// When a DNS-01 certificate has to wait for Dockwell's weekly issuance limit.
 	OrderWait     *CertificateOrderWait `protobuf:"bytes,126,opt,name=order_wait,json=orderWait,proto3" json:"order_wait,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4813,9 +4813,11 @@ func (x *Certificate) GetOrderWait() *CertificateOrderWait {
 type CertificateOrderWait struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	RegisteredDomain string                 `protobuf:"bytes,1,opt,name=registered_domain,json=registeredDomain,proto3" json:"registered_domain,omitempty"`
-	// Names in orders counted toward the limit. Only install admins see this list.
-	Names         []string               `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
-	RetryTime     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=retry_time,json=retryTime,proto3" json:"retry_time,omitempty"`
+	// Names on certificates counted toward the limit. Only install admins see this list.
+	Names     []string               `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
+	RetryTime *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=retry_time,json=retryTime,proto3" json:"retry_time,omitempty"`
+	// Certificates issued for the registered domain in the last week.
+	IssuedCount   uint32 `protobuf:"varint,4,opt,name=issued_count,json=issuedCount,proto3" json:"issued_count,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4869,6 +4871,13 @@ func (x *CertificateOrderWait) GetRetryTime() *timestamppb.Timestamp {
 		return x.RetryTime
 	}
 	return nil
+}
+
+func (x *CertificateOrderWait) GetIssuedCount() uint32 {
+	if x != nil {
+		return x.IssuedCount
+	}
+	return 0
 }
 
 // RenewCertificateRequest asks to renew a domain's certificate now.
@@ -8211,12 +8220,13 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\n" +
 	"not_before\x18} \x01(\v2\x1a.google.protobuf.TimestampR\tnotBefore\x12@\n" +
 	"\n" +
-	"order_wait\x18~ \x01(\v2!.dockwell.v1.CertificateOrderWaitR\torderWait\"\x94\x01\n" +
+	"order_wait\x18~ \x01(\v2!.dockwell.v1.CertificateOrderWaitR\torderWait\"\xb7\x01\n" +
 	"\x14CertificateOrderWait\x12+\n" +
 	"\x11registered_domain\x18\x01 \x01(\tR\x10registeredDomain\x12\x14\n" +
 	"\x05names\x18\x02 \x03(\tR\x05names\x129\n" +
 	"\n" +
-	"retry_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tretryTime\"d\n" +
+	"retry_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tretryTime\x12!\n" +
+	"\fissued_count\x18\x04 \x01(\rR\vissuedCount\"d\n" +
 	"\x17RenewCertificateRequest\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12\x1b\n" +
 	"\tserver_id\x18\x02 \x01(\tR\bserverId\x12\x14\n" +

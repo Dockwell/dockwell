@@ -714,9 +714,8 @@ func TestRetryDomainFlapDoesNotBypassBackoffOrWeeklyCap(t *testing.T) {
 		m.Now = func() time.Time { return now }
 		otherRenewAt := now.Add(2 * time.Hour)
 		if minutes > 180 {
-			// Have other.example.com become due near the end of the 24 h window:
-			// without K1, moving.example.com alone burns all 20 weekly-cap slots
-			// in ~24 h and blocks other.example.com; with K1, moving uses only 11.
+			// Have other.example.com become due near the end of the 24 h window
+			// to check that the moving name's repeated failures leave it room.
 			otherRenewAt = now.Add(time.Duration(minutes-1) * time.Minute)
 		}
 		if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {

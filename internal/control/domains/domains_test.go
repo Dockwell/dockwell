@@ -437,16 +437,18 @@ func TestCertificateWaitKeepsTheAgentStateAndLimitsNameVisibility(t *testing.T) 
 		},
 	}
 	wait := &certificates.WeeklyWait{
-		Domain:  "example.com",
-		Names:   []string{"another-project.example.com"},
-		RetryAt: time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC),
+		Domain:      "example.com",
+		Names:       []string{"another-project.example.com"},
+		IssuedCount: 20,
+		RetryAt:     time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC),
 	}
 	for _, admin := range []bool{false, true} {
 		server := &dockwellv1.DomainServer{Status: issued}
 		addCertificateWait(server, issued.Domain, wait, admin)
 		got := server.GetStatus().GetCertificate()
 		if got.GetState() != issued.Certificate.State || got.GetByDns() != issued.Certificate.ByDns ||
-			got.GetOrderWait().GetRegisteredDomain() != wait.Domain || !got.GetOrderWait().GetRetryTime().AsTime().Equal(wait.RetryAt) {
+			got.GetOrderWait().GetRegisteredDomain() != wait.Domain || got.GetOrderWait().GetIssuedCount() != 20 ||
+			!got.GetOrderWait().GetRetryTime().AsTime().Equal(wait.RetryAt) {
 			t.Fatalf("admin %v: certificate status %v", admin, got)
 		}
 		if (len(got.GetOrderWait().GetNames()) == 1) != admin || strings.Contains(got.GetMessage(), wait.Names[0]) != admin {

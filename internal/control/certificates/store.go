@@ -19,10 +19,10 @@ const (
 	accountSetting = "certificates.account"
 	stateSetting   = "certificates.state"
 	journalSetting = "certificates.journal"
-	// ordersSetting is the timestamp-only ledger, also read by older versions.
-	ordersSetting = "certificates.orders"
-	// caOrdersSetting includes the names in each order.
-	caOrdersSetting = "certificates.ca_orders"
+	// issuancesSetting counts issued certificates by registered domain. Earlier
+	// ledgers (certificates.orders and certificates.ca_orders) mixed successful
+	// and failed attempts, so their entries cannot seed this count.
+	issuancesSetting = "certificates.issuances"
 	// givenSetting keeps each key servers were given, by its certificate's serial,
 	// until the certificate ends: which servers had it, so each goes on its timeline
 	// once, whatever restarts, and so it's revoked if one of them goes.
@@ -90,8 +90,8 @@ type held struct {
 	// the holder's last full success, so RetryDomain only bypasses a wait when
 	// moving to a side that hasn't failed in this streak (ADR 0138, part d1, K1).
 	FailedProviders map[string][]string `json:"failed_providers,omitempty"`
-	// RecentOrders records this holder's order attempts in the last hour so a
-	// side-change bypass never exceeds backoff's 5-tries-per-hour promise (K1).
+	// RecentOrders records all this holder's order attempts in the last hour
+	// so retries and backoff bypasses respect the same hourly bound (D1, K1).
 	RecentOrders []time.Time `json:"recent_orders,omitempty"`
 	// RetryClearedAt is when RetryDomain last bypassed a wait for this holder,
 	// acting as a 1-hour per-holder backstop in addition to FailedProviders.
@@ -173,53 +173,16 @@ func states(ctx context.Context, tx *store.Tx) (map[string]*held, error) {
 	return out, err
 }
 
-// countedOrder is one order sent to the CA, with the names under this registered domain.
-type countedOrder struct {
+// countedIssuance is one certificate the CA issued, with its names under this registered domain.
+type countedIssuance struct {
 	At    time.Time `json:"at"`
-	Names []string  `json:"names,omitempty"`
+	Names []string  `json:"names"`
 }
 
-// orders reads the weekly ledger. The old ledger has no record of which
-// attempts reached the CA, so retain its timestamps until they expire.
-func orders(ctx context.Context, tx *store.Tx) (map[string][]countedOrder, error) {
-	out := map[string][]countedOrder{}
-	if err := getJSON(ctx, tx, caOrdersSetting, &out); err != nil {
-		return nil, err
-	}
-	// Read the legacy ledger too, since a previous binary may have issued an
-	// order during a rollback. Match by timestamp and multiplicity.
-	legacy := map[string][]time.Time{}
-	if err := getJSON(ctx, tx, ordersSetting, &legacy); err != nil {
-		return nil, err
-	}
-	for domain, times := range legacy {
-		seen := map[time.Time]int{}
-		for _, o := range out[domain] {
-			seen[o.At.UTC()]++
-		}
-		for _, at := range times {
-			key := at.UTC()
-			if seen[key] > 0 {
-				seen[key]--
-			} else {
-				out[domain] = append(out[domain], countedOrder{At: at})
-			}
-		}
-	}
-	return out, nil
-}
-
-func saveOrders(ctx context.Context, tx *store.Tx, ordered map[string][]countedOrder) error {
-	if err := putJSON(ctx, tx, caOrdersSetting, ordered); err != nil {
-		return err
-	}
-	legacy := make(map[string][]time.Time, len(ordered))
-	for domain, entries := range ordered {
-		for _, entry := range entries {
-			legacy[domain] = append(legacy[domain], entry.At)
-		}
-	}
-	return putJSON(ctx, tx, ordersSetting, legacy)
+func issuances(ctx context.Context, tx *store.Tx) (map[string][]countedIssuance, error) {
+	out := map[string][]countedIssuance{}
+	err := getJSON(ctx, tx, issuancesSetting, &out)
+	return out, err
 }
 
 // givenKeys reads the keys servers were given, by serial.
