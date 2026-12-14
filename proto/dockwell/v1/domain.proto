@@ -1549,6 +1549,13 @@ enum DnsMoveDetailCode {
   // Public DNS switched to the destination provider while another domain in the
   // zone is still on the source provider and not resolving (ADR 0138, part c).
   DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH = 47;
+  // A shared wildcard certificate in the same zone is still on the source
+  // provider, so a standalone move's nameservers are held until the zone moves
+  // as a batch (ADR 0138, section 8, part d2).
+  DNS_MOVE_DETAIL_CODE_BATCH_WILDCARD_REQUIRES_BATCH = 48;
+  // A shared certificate in this zone also covers names outside the zone and
+  // must be split before moving the zone (ADR 0138, section 8, part d2).
+  DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_MULTI_ZONE_CERT = 49;
 }
 
 // TrafficDnsMove describes an in-progress move of a fleet domain from one DNS
@@ -1650,6 +1657,16 @@ message TrafficDnsMove {
   bool sibling_blocked_by_other_connection = 40;
   bool sibling_zone_records_unreadable = 41;
   string sibling_other_connection = 42;
+  // For a standalone move: visible shared wildcard certificate labels in the
+  // same source zone that hold the registrar switch until the zone moves as a
+  // batch (ADR 0138, section 8, part d2).
+  repeated string sibling_certificates = 43;
+  // Count of additional holding shared certificates in projects the caller
+  // cannot view (ADR 0138, section 8, part d2).
+  int32 hidden_sibling_certificates = 44;
+  // True when a shared certificate in the same zone also covers names outside
+  // the zone and must be split first (ADR 0138, section 8, part d2).
+  bool sibling_blocked_by_multi_zone_cert = 45;
 }
 
 // TrafficDnsMoveBatch summarizes a zone-wide DNS provider move batch across
@@ -1734,6 +1751,31 @@ message TrafficDnsMoveBatch {
   // Connection name shared by visible blocked-by-other-connection domains,
   // when all visible ones use the same connection.
   string blocked_other_connection = 39;
+  // Visible shared wildcard certificates moving with this zone batch and which
+  // DNS provider renews each one right now (ADR 0138, section 8, part d2).
+  repeated TrafficDnsMoveBatchCertificate certificates = 40;
+  // Count of additional moving shared certificates in projects the caller
+  // cannot view (ADR 0138, section 8, part d2).
+  int32 hidden_certificates = 41;
+  // Visible shared certificates covering names outside this zone too, which
+  // hold the switch until split (ADR 0138, section 8, part d2).
+  repeated string blocked_multi_zone_certificates = 42;
+  // Count of additional multi-zone blocking certificates in projects the caller
+  // cannot view (ADR 0138, section 8, part d2).
+  int32 hidden_blocked_multi_zone_certificates = 43;
+}
+
+// TrafficDnsMoveBatchCertificate summarizes one visible shared wildcard
+// certificate resource moving with a zone batch and which DNS provider renews
+// it right now (ADR 0138, section 8, part d2).
+message TrafficDnsMoveBatchCertificate {
+  // Shared certificate resource name (e.g. "example-wild").
+  string name = 1;
+  // Visible domain/wildcard patterns covered by this certificate in the moving
+  // zone, filtered to avoid leaking names from hidden projects.
+  repeated string domains = 2;
+  // Current DNS-01 renewal provider and reason for this certificate.
+  TrafficDnsMoveRenewal renewal = 3;
 }
 
 // TrafficDnsMoveBatchMember is one domain's live status within a zone batch.
@@ -1768,6 +1810,18 @@ message DnsZoneBatchPreview {
   int32 hidden_blocked_other_connection_domains = 9;
   string blocked_other_connection = 10;
   bool zone_records_unreadable = 11;
+  // Visible shared wildcard certificate patterns moving with this zone batch
+  // (ADR 0138, section 8, part d2).
+  repeated string certificates = 12;
+  // Count of additional moving shared certificates in projects the caller
+  // cannot view.
+  int32 hidden_certificates = 13;
+  // Visible shared certificates covering names outside this zone too, which
+  // block starting a zone batch until split.
+  repeated string blocked_multi_zone_certificates = 14;
+  // Count of additional multi-zone blocking certificates in projects the caller
+  // cannot view.
+  int32 hidden_blocked_multi_zone_certificates = 15;
 }
 
 // TrafficDnsMoveGap is a provider that public DNS may send visitors to during a
@@ -1839,6 +1893,13 @@ message TrafficDnsMoveRenewal {
   Reason reason = 3;
   // True when renewal uses the move's destination provider.
   bool handed_off = 4;
+  // Shared certificate resource name when this domain is covered by a moving
+  // shared wildcard certificate; empty for single-domain certificates (ADR 0138,
+  // section 8, part d2).
+  string certificate_name = 5;
+  // Matching domain/wildcard patterns from the shared certificate covering this
+  // domain (ADR 0138, section 8, part d2).
+  repeated string certificate_domains = 6;
 }
 
 // TrafficAwaited is a server a fleet domain waits for, and why it isn't ingress yet.

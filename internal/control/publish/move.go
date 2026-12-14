@@ -1848,6 +1848,11 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 		nowHandedOff := moveUsesDestinationRenewal(saved)
 		if wasHandedOff != nowHandedOff {
 			p.OnRenewalChange(domain)
+			if saved.BatchID != "" {
+				if zone := cmp.Or(saved.FromZone, saved.ToZone); zone != "" {
+					p.OnRenewalChange(zone)
+				}
+			}
 		}
 	}
 	return &saved, nil
@@ -2492,7 +2497,7 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 				terminal = store.DNSMoveFinished
 			}
 			now := p.now()
-			var batchID, hintPhase string
+			var batchID, batchZone, hintPhase string
 			_ = p.DB.Update(ctx, func(tx *store.Tx) error {
 				cur, err := tx.DNSProviderMoveOf(ctx, domain)
 				if errors.Is(err, store.ErrNotFound) {
@@ -2520,6 +2525,7 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 				}
 				if cur.BatchID != "" {
 					batchID = cur.BatchID
+					batchZone = cmp.Or(cur.FromZone, cur.ToZone)
 					hintPhase = terminalBatchPhase(cur.Phase)
 				}
 				return nil
@@ -2534,6 +2540,9 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 			p.moveFlightMu.Unlock()
 			if p.OnRenewalChange != nil && (terminal == store.DNSMoveCancelled || terminal == store.DNSMoveFinished) {
 				p.OnRenewalChange(domain)
+				if batchZone != "" {
+					p.OnRenewalChange(batchZone)
+				}
 			}
 			p.wakeMoves(false)
 		}

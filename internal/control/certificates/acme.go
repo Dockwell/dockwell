@@ -3,6 +3,7 @@
 package certificates
 
 import (
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
@@ -167,18 +168,20 @@ type solver struct {
 // write writes value at _acme-challenge.<host>, through the provider that proves
 // host, noting it first so a crash leaves nothing behind, and returns the
 // zone's assigned authoritative nameservers for propagation waits. When a
-// committed publishing receipt pinned a zone ID for host, the live zone's ID
-// must match it so DNS-01 never writes into a replacement zone with the same
-// name (C12).
+// committed publishing receipt or active move pinned a zone ID for host or its
+// wildcard pattern, the live zone's ID must match it so DNS-01 never writes
+// into a replacement zone with the same name (C12; ADR 0138, part d2).
 func (s *solver) write(ctx context.Context, provider, host, value string) ([]string, error) {
 	api := s.providers[provider]
 	if api == nil {
 		return nil, fmt.Errorf("the DNS provider %s isn't there", provider)
 	}
-	wantZoneID := s.pinnedZones[host]
-	if wantZoneID == "" {
-		wantZoneID = s.pinnedZones[strings.ToLower(host)]
-	}
+	wantZoneID := cmp.Or(
+		s.pinnedZones[host],
+		s.pinnedZones[strings.ToLower(host)],
+		s.pinnedZones["*."+host],
+		s.pinnedZones["*."+strings.ToLower(host)],
+	)
 	zone, ok := zoneFor(s.zones[provider], host)
 	if !ok {
 		return nil, fmt.Errorf("the DNS provider %s's token doesn't reach a zone that holds %s. Give it DNS:Edit there", provider, host)

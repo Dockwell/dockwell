@@ -1236,6 +1236,9 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 				return out
 			}
 		}
+		if cfg.publisher != nil {
+			(*alertsOut).DNSZoneID = cfg.publisher.ZoneIDOf
+		}
 		(*alertsOut).Catalogs = func(ctx context.Context) []alerts.Following {
 			var out []alerts.Following
 			for _, s := range follower.Standings(ctx) {

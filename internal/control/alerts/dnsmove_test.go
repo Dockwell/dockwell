@@ -824,3 +824,165 @@ func TestDNSMoveAlertsHeldDelegationOtherGapEarlySplitStandaloneAndCorruptRoute(
 		}
 	})
 }
+
+// ADR 0138, section 8, part d2: a shared wildcard certificate on a zone without
+// a batch holds a standalone move's nameservers and post-switch Finish alerts
+// (and never prompts Copy nameservers on other-gap alerts); a multi-zone shared
+// certificate holds a zone batch.
+func TestWildcardCertificateSwitchHoldAlerts(t *testing.T) {
+	t.Parallel()
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, _ := storetest.Open(t, backend)
+		ctx := t.Context()
+		now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+		dayAgo := now.Add(-25 * time.Hour)
+		checked := now.Add(-time.Minute)
+
+		mustSpec := func(m proto.Message) []byte {
+			b, err := proto.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return b
+		}
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			if err := incidentTestChange(ctx, tx, "chg_seed", store.ChangeApplied, dayAgo); err != nil {
+				return err
+			}
+			if _, err := tx.AddRevision(ctx, store.NewRevision{
+				ID: "dns_cf", Kind: "dns.provider", Scope: "org_1", Name: "cloudflare", Change: "chg_seed", At: now,
+				Spec: mustSpec(&resourcev1.DnsProvider{Provider: "cloudflare", Zones: []string{"wild.test", "multi.test", "extra.test"}}),
+			}); err != nil {
+				return err
+			}
+			if _, err := tx.AddRevision(ctx, store.NewRevision{
+				ID: "dns_hz", Kind: "dns.provider", Scope: "org_1", Name: "hetzner", Change: "chg_seed", At: now,
+				Spec: mustSpec(&resourcev1.DnsProvider{Provider: "hetzner", Zones: []string{"wild.test", "multi.test"}}),
+			}); err != nil {
+				return err
+			}
+			if _, err := tx.AddRevision(ctx, store.NewRevision{
+				ID: "crt_wild", Kind: "certificate", Scope: "org_1", Name: "wild-cert", Change: "chg_seed", At: now,
+				Spec: mustSpec(&resourcev1.DnsCertificate{Domains: []string{"*.wild.test"}, DnsProvider: "cloudflare", Projects: []string{"prj_1"}}),
+			}); err != nil {
+				return err
+			}
+			if _, err := tx.AddRevision(ctx, store.NewRevision{
+				ID: "crt_multi", Kind: "certificate", Scope: "org_1", Name: "multi-cert", Change: "chg_seed", At: now,
+				Spec: mustSpec(&resourcev1.DnsCertificate{Domains: []string{"*.multi.test", "*.extra.test"}, DnsProvider: "cloudflare", Projects: []string{"prj_1"}}),
+			}); err != nil {
+				return err
+			}
+			if _, err := tx.AddRevision(ctx, store.NewRevision{
+				ID: "rt_solo", Kind: string(route.Kind), Scope: "env_1", Name: "solo", Change: "chg_seed", At: now,
+				Spec: mustSpec(&resourcev1.Route{Domain: "app.wild.test", Path: "/", Service: "web", Fleet: &resourcev1.RouteFleet{}, Publish: &resourcev1.RoutePublish{
+					Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS,
+					Move: &resourcev1.RouteDnsMove{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+				}}),
+			}); err != nil {
+				return err
+			}
+			_, err := tx.AddRevision(ctx, store.NewRevision{
+				ID: "rt_multi", Kind: string(route.Kind), Scope: "env_1", Name: "multi", Change: "chg_seed", At: now,
+				Spec: mustSpec(&resourcev1.Route{Domain: "app.multi.test", Path: "/", Service: "web", Fleet: &resourcev1.RouteFleet{}, Publish: &resourcev1.RoutePublish{
+					Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS,
+					Move: &resourcev1.RouteDnsMove{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS, BatchId: "dmb_multi"},
+				}}),
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			// Standalone move waiting on nameservers with an other-side gap on wild.test (has *.wild.test).
+			if err := tx.PutDNSProviderMove(ctx, store.DNSProviderMove{
+				Domain: "app.wild.test", RouteID: "rt_solo", Phase: store.DNSMoveDualPublished,
+				FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "wild.test",
+				ToProvider: "hetzner", ToProviderKind: "hetzner", ToZone: "wild.test",
+				StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked,
+				WaitingOn: publish.WaitingNameservers, WaitingSince: &dayAgo,
+				Gaps: []store.DNSMoveGap{{Side: store.DNSMoveOther, Full: true, Code: dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_AUTH_NO_RECORDS.String()}},
+			}); err != nil {
+				return err
+			}
+			// Active batch on multi.test blocked by multi-zone certificate (*.multi.test + *.extra.test).
+			if err := tx.PutDNSMoveBatch(ctx, store.DNSMoveBatch{
+				ID: "dmb_multi", Zone: "multi.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare",
+				ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive,
+				StartedAt: dayAgo, UpdatedAt: checked,
+			}); err != nil {
+				return err
+			}
+			return tx.PutDNSProviderMove(ctx, store.DNSProviderMove{
+				Domain: "app.multi.test", RouteID: "rt_multi", BatchID: "dmb_multi", Phase: store.DNSMoveDualPublished,
+				FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "multi.test",
+				ToProvider: "hetzner", ToProviderKind: "hetzner", ToZone: "multi.test",
+				StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked,
+				WaitingOn: publish.WaitingNameservers, WaitingSince: &dayAgo,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		e := &Evaluator{DB: db, Now: func() time.Time { return now }}
+		e.init()
+		s := &signals{e: e, now: now}
+		stalled, err := s.movesStalled(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byThing := map[string]finding{}
+		for _, f := range stalled {
+			byThing[f.thing] = f
+		}
+		wildF, ok := byThing["dns-move-stalled:app.wild.test:unjoined"]
+		if !ok || wildF.facts.Variant != "dns_move_standalone_wildcard" || strings.Contains(wildF.detail, "Copy nameservers") {
+			t.Fatalf("standalone wildcard stall = %+v, want dns_move_standalone_wildcard without Copy nameservers", wildF)
+		}
+		multiF, ok := byThing["dns-move-stalled:batch:dmb_multi:unjoined"]
+		if !ok || multiF.facts.Variant != "dns_move_multi_zone_cert" || strings.Contains(multiF.detail, "Copy nameservers") {
+			t.Fatalf("multi-zone batch stall = %+v, want dns_move_multi_zone_cert without Copy nameservers", multiF)
+		}
+
+		cov, err := s.movesUncovered(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range cov {
+			if f.thing == "dns-move-gap:app.wild.test:other" {
+				if f.verdict != holds || strings.Contains(f.detail, "Copy nameservers") || !strings.Contains(f.detail, "wildcard certificate") {
+					t.Fatalf("standalone wildcard other-gap alert = %+v", f)
+				}
+			}
+		}
+
+		// Post-switch standalone move with wildcard cert holds Finish under dns_move_wildcard_after_switch.
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			return tx.PutDNSProviderMove(ctx, store.DNSProviderMove{
+				Domain: "app.wild.test", RouteID: "rt_solo", Phase: store.DNSMoveVerified,
+				FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "wild.test",
+				ToProvider: "hetzner", ToProviderKind: "hetzner", ToZone: "wild.test",
+				DelegationState: "destination", DelegatedAt: &dayAgo,
+				StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked,
+				WaitingOn: publish.WaitingFinish, WaitingSince: &dayAgo,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		postStalled, err := s.movesStalled(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var postF *finding
+		for i := range postStalled {
+			if postStalled[i].thing == "dns-move-stalled:app.wild.test:unjoined_after_switch" {
+				postF = &postStalled[i]
+				break
+			}
+		}
+		if postF == nil || postF.facts.Variant != "dns_move_wildcard_after_switch" {
+			t.Fatalf("post-switch standalone wildcard stall = %+v, want dns_move_wildcard_after_switch", postF)
+		}
+	})
+}

@@ -1514,6 +1514,14 @@ export function alertTitle(
           return i18n._(msg`${subject}'s move to ${where} is held by a domain in the zone that can't join`);
         case "dns_move_standalone_siblings":
           return i18n._(msg`${subject}'s move to ${where} waits because other domains share its zone`);
+        case "dns_move_standalone_wildcard":
+          return i18n._(msg`${subject}'s move to ${where} waits because a shared wildcard certificate uses its zone`);
+        case "dns_move_multi_zone_cert":
+          return i18n._(msg`${subject}'s move to ${where} is held by a multi-zone shared certificate`);
+        case "dns_move_wildcard_after_switch":
+          return i18n._(
+            msg`A shared certificate in ${subject} is still on the old provider after switching to ${where}`,
+          );
         case "dns_move_dnssec":
           return i18n._(msg`${subject} waits for DNSSEC to be turned off before it moves to ${where}`);
         case "dns_move_delegation":
@@ -1667,6 +1675,18 @@ export function fleetAlertDetail(
     case "dns_move_standalone_siblings":
       return i18n._(
         msg`Other Dockwell domains in the same zone are still on the old provider, so switching nameservers now would take them offline.`,
+      );
+    case "dns_move_standalone_wildcard":
+      return i18n._(
+        msg`A shared wildcard certificate in the same zone is still on the old provider, so switching nameservers outside a zone move would break its renewals.`,
+      );
+    case "dns_move_multi_zone_cert":
+      return i18n._(
+        msg`A shared certificate in ${service} also covers names outside the zone, so it can't move with the zone alone.`,
+      );
+    case "dns_move_wildcard_after_switch":
+      return i18n._(
+        msg`A shared wildcard certificate in ${service} still renews through the old provider after switching to ${target}.`,
       );
     case "dns_move_dnssec":
       return i18n._(msg`Switching nameservers while DNSSEC is on would make ${service} fail.`);

@@ -22,6 +22,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/publish"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/certificate"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/revision"
@@ -142,6 +143,96 @@ func (h *Handler) classifyZoneHold(ctx context.Context, q publish.ZoneHoldQuery,
 		return publish.ZoneHoldResult{RecordsUnreadable: true}
 	}
 	return res
+}
+
+// classifyZoneCertHold delegates to the single shared publish.ClassifyZoneCertificates
+// helper inside a read transaction, failing closed (Unreadable) when storage or
+// a same-kind provider's zone ID cannot be read (ADR 0138, section 8, part d2).
+func (h *Handler) classifyZoneCertHold(ctx context.Context, q publish.ZoneCertificateHoldQuery) publish.ZoneCertificateHoldResult {
+	if q.ProviderZones == nil || q.ProviderKinds == nil {
+		pz, pk := h.allProviderZonesAndKinds(ctx)
+		if q.ProviderZones == nil {
+			q.ProviderZones = pz
+		}
+		if q.ProviderKinds == nil {
+			q.ProviderKinds = pk
+		}
+	}
+	if len(q.FromZones) == 0 && q.FromProvider != "" {
+		q.FromZones = q.ProviderZones[q.FromProvider]
+	}
+	if q.ZoneIDOf == nil && h.Cloudflare != nil {
+		q.ZoneIDOf = h.Cloudflare.ZoneIDOf
+	}
+	if h.db == nil {
+		return publish.ZoneCertificateHoldResult{Unreadable: true}
+	}
+	var res publish.ZoneCertificateHoldResult
+	if err := h.db.View(ctx, func(tx *store.Tx) error {
+		certs, unreadable := publish.LoadZoneCertificates(ctx, tx)
+		res = publish.ClassifyZoneCertificates(ctx, tx, q, certs)
+		if unreadable {
+			res.Unreadable = true
+		}
+		return nil
+	}); err != nil {
+		return publish.ZoneCertificateHoldResult{Unreadable: true}
+	}
+	return res
+}
+
+// visibleCertDomains returns whether the caller in ctx may see cert and the
+// filtered list of domain patterns safe to disclose without leaking names from
+// hidden projects (ADR 0138, section 8, part d2).
+func visibleCertDomains(ctx context.Context, cert publish.ZoneCertificate, zone string, allRoutes []zoneRoute) (bool, []string) {
+	if cert.Spec == nil {
+		return false, nil
+	}
+	admin, mine := callerProjects(ctx)
+	if admin || mine == nil {
+		return true, slices.Clone(cert.Spec.GetDomains())
+	}
+	projects := cert.Spec.GetProjects()
+	if len(projects) == 0 {
+		return false, nil
+	}
+	visibleProjects := 0
+	for _, p := range projects {
+		if mine[p] {
+			visibleProjects++
+		}
+	}
+	if visibleProjects == 0 {
+		return false, nil
+	}
+	if visibleProjects == len(projects) {
+		return true, slices.Clone(cert.Spec.GetDomains())
+	}
+	z := strings.ToLower(strings.TrimSpace(zone))
+	var filtered []string
+	for _, n := range cert.Spec.GetDomains() {
+		low := strings.ToLower(strings.TrimSpace(n))
+		if low == z || low == "*."+z {
+			filtered = append(filtered, n)
+			continue
+		}
+		if slices.ContainsFunc(allRoutes, func(zr zoneRoute) bool {
+			return mine[zr.projectID] && certificate.Covers(low, zr.domain)
+		}) {
+			filtered = append(filtered, n)
+		}
+	}
+	if len(filtered) == 0 {
+		return false, nil
+	}
+	return true, filtered
+}
+
+func certDisplayLabel(domains []string, fallbackName string) string {
+	if len(domains) > 0 {
+		return strings.Join(domains, ", ")
+	}
+	return fallbackName
 }
 
 // activeCloudEntryStates returns lowercase domains whose Hetzner Cloud entry
@@ -332,6 +423,12 @@ func (h *Handler) zoneBatchPreview(ctx context.Context, domain, selfProjectID st
 		FromZones:      fromZones,
 		AnchorRouteIDs: []string{selfRouteID},
 	}, allRoutes)
+	certHold := h.classifyZoneCertHold(ctx, publish.ZoneCertificateHoldQuery{
+		Zone:           zone,
+		FromProvider:   fromProvider,
+		FromZones:      fromZones,
+		AnchorRouteIDs: []string{selfRouteID},
+	})
 	var visible []string
 	var hidden int32
 	canAct := true
@@ -362,9 +459,32 @@ func (h *Handler) zoneBatchPreview(ctx context.Context, domain, selfProjectID st
 			hiddenOther++
 		}
 	}
+	var visibleCerts []string
+	var hiddenCerts int32
+	for i := range certHold.Moving {
+		if vis, doms := visibleCertDomains(ctx, certHold.Moving[i], zone, allRoutes); vis {
+			visibleCerts = append(visibleCerts, certDisplayLabel(doms, certHold.Moving[i].Name))
+		} else {
+			hiddenCerts++
+		}
+	}
+	var blockedMultiZone []string
+	var hiddenBlockedMultiZone int32
+	for i := range certHold.BlockedMultiZone {
+		if vis, doms := visibleCertDomains(ctx, certHold.BlockedMultiZone[i], zone, allRoutes); vis {
+			blockedMultiZone = append(blockedMultiZone, certDisplayLabel(doms, certHold.BlockedMultiZone[i].Name))
+		} else {
+			hiddenBlockedMultiZone++
+		}
+	}
+	if (len(certHold.Moving) > 0 || len(certHold.BlockedMultiZone) > 0) && !callerIsInstallAdmin(ctx) {
+		canAct = false
+	}
 	slices.Sort(visible)
 	slices.Sort(otherDomains)
-	if total < 2 && len(hold.BlockedOtherConn) == 0 && !hold.RecordsUnreadable {
+	slices.Sort(visibleCerts)
+	slices.Sort(blockedMultiZone)
+	if total < 2 && len(hold.BlockedOtherConn) == 0 && !hold.RecordsUnreadable && !certHold.HasHold() {
 		return nil, nil
 	}
 	return &dockwellv1.DnsZoneBatchPreview{
@@ -375,7 +495,11 @@ func (h *Handler) zoneBatchPreview(ctx context.Context, domain, selfProjectID st
 		BlockedOtherConnectionDomains:       otherDomains,
 		HiddenBlockedOtherConnectionDomains: hiddenOther,
 		BlockedOtherConnection:              publish.SingleOtherConnection(visibleOther),
-		ZoneRecordsUnreadable:               hold.RecordsUnreadable,
+		ZoneRecordsUnreadable:               hold.RecordsUnreadable || certHold.Unreadable,
+		Certificates:                        visibleCerts,
+		HiddenCertificates:                  hiddenCerts,
+		BlockedMultiZoneCertificates:        blockedMultiZone,
+		HiddenBlockedMultiZoneCertificates:  hiddenBlockedMultiZone,
 	}, nil
 }
 
@@ -454,6 +578,55 @@ func (h *Handler) trafficMoveBatchProto(ctx context.Context, bv *publish.BatchVi
 		Excluded:         inBatch,
 		AnchorRouteIDs:   memberRouteIDs,
 	}, allRoutes)
+	certHold := h.classifyZoneCertHold(ctx, publish.ZoneCertificateHoldQuery{
+		Zone:             zone,
+		FromProvider:     bv.Batch.FromProvider,
+		FromProviderKind: bv.Batch.FromProviderKind,
+		FromZoneID:       bv.Batch.FromZoneID,
+		ToProvider:       bv.Batch.ToProvider,
+		FromZones:        fromZones,
+		AnchorRouteIDs:   memberRouteIDs,
+	})
+	if (len(certHold.Moving) > 0 || len(certHold.BlockedMultiZone) > 0) && !callerIsInstallAdmin(ctx) {
+		canAct = false
+	}
+	batchCerts := make([]*dockwellv1.TrafficDnsMoveBatchCertificate, 0, len(certHold.Moving))
+	var hiddenCerts int32
+	for i := range certHold.Moving {
+		cert := certHold.Moving[i]
+		vis, doms := visibleCertDomains(ctx, cert, zone, allRoutes)
+		if !vis {
+			hiddenCerts++
+			continue
+		}
+		item := &dockwellv1.TrafficDnsMoveBatchCertificate{
+			Name:    cert.Name,
+			Domains: doms,
+		}
+		if h.Cloudflare != nil {
+			if mr, err := h.Cloudflare.BatchCertificateRenewal(ctx, bv, cert); err == nil && mr != nil {
+				item.Renewal = &dockwellv1.TrafficDnsMoveRenewal{
+					Provider:           mr.Provider,
+					ProviderKind:       mr.ProviderKind,
+					Reason:             mr.Reason,
+					HandedOff:          mr.HandedOff,
+					CertificateName:    cert.Name,
+					CertificateDomains: doms,
+				}
+			}
+		}
+		batchCerts = append(batchCerts, item)
+	}
+	var blockedMultiZone []string
+	var hiddenBlockedMultiZone int32
+	for i := range certHold.BlockedMultiZone {
+		if vis, doms := visibleCertDomains(ctx, certHold.BlockedMultiZone[i], zone, allRoutes); vis {
+			blockedMultiZone = append(blockedMultiZone, certDisplayLabel(doms, certHold.BlockedMultiZone[i].Name))
+		} else {
+			hiddenBlockedMultiZone++
+		}
+	}
+	slices.Sort(blockedMultiZone)
 
 	var unjoined []string
 	var hiddenUnjoined int32
@@ -519,28 +692,31 @@ func (h *Handler) trafficMoveBatchProto(ctx context.Context, bv *publish.BatchVi
 	expectedNS := slices.Clone(bv.ExpectedNameservers)
 	detailCode := bv.DetailCode
 
-	// Z1, Y1, Y2, X3: hold registrar switch nameservers (and post-switch Finish)
-	// while any unjoined, tunnel, cloud-entry or other-connection Dockwell
-	// domain sits in the source zone, or when zone receipts cannot be read.
-	// Once any member's delegation has reached the destination (including split
-	// propagation and mixed delegation), mark post-switch immediately.
+	// Z1, Y1, Y2, X3, d2: hold registrar switch nameservers (and post-switch
+	// Finish) while any unjoined, tunnel, cloud-entry or other-connection
+	// Dockwell domain or multi-zone shared certificate sits in the source zone,
+	// or when zone receipts or certificates cannot be read.
 	hasUnjoined := len(unjoined)+int(hiddenUnjoined) > 0
 	hasBlocked := len(blocked)+int(hiddenBlocked) > 0
-	zoneUnreadable := hold.RecordsUnreadable
+	hasMultiZoneCert := len(certHold.BlockedMultiZone) > 0
+	zoneUnreadable := hold.RecordsUnreadable || certHold.Unreadable
 	anyPostSwitch := bv.Phase == store.DNSMoveVerified || bv.Phase == store.DNSMoveDelegated ||
 		slices.ContainsFunc(bv.Members, func(mv *publish.MoveView) bool {
 			return publish.MoveDelegationReachedDestination(mv.Move)
 		})
-	if hasUnjoined || hasBlocked || zoneUnreadable {
+	if hasUnjoined || hasBlocked || hasMultiZoneCert || zoneUnreadable {
 		expectedNS = nil
 		if !isTerminatingBatchPhase(bv.Phase) && anyPostSwitch {
 			canFinish = false
-			if zoneUnreadable {
-				detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
-			} else {
+			switch {
+			case hasUnjoined || hasBlocked:
 				detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
+			case hasMultiZoneCert:
+				detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_MULTI_ZONE_CERT
+			default:
+				detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
 			}
-		} else if bv.Phase == store.DNSMoveDualPublished && (detailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED || zoneUnreadable) {
+		} else if bv.Phase == store.DNSMoveDualPublished && (detailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED || zoneUnreadable || hasMultiZoneCert) {
 			switch {
 			case zoneUnreadable:
 				detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
@@ -550,6 +726,8 @@ func (h *Handler) trafficMoveBatchProto(ctx context.Context, bv *publish.BatchVi
 				detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
 			case blockedByOtherConn:
 				detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
+			case hasMultiZoneCert:
+				detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_MULTI_ZONE_CERT
 			default:
 				detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
 			}
@@ -557,42 +735,46 @@ func (h *Handler) trafficMoveBatchProto(ctx context.Context, bv *publish.BatchVi
 	}
 
 	out := &dockwellv1.TrafficDnsMoveBatch{
-		Id:                       bv.Batch.ID,
-		Zone:                     bv.Batch.Zone,
-		FromProvider:             bv.Batch.FromProvider,
-		FromProviderKind:         bv.Batch.FromProviderKind,
-		ToProvider:               bv.Batch.ToProvider,
-		ToProviderKind:           bv.Batch.ToProviderKind,
-		Phase:                    dnsMovePhaseProto(bv.Phase),
-		Members:                  members,
-		HiddenMembers:            hiddenMembers,
-		CanFinish:                canFinish,
-		CanCancel:                bv.CanCancel,
-		CancelBlockedCode:        bv.CancelBlockedCode,
-		CanAct:                   canAct,
-		UnjoinedDomains:          unjoined,
-		HiddenUnjoined:           hiddenUnjoined,
-		ExpectedNameservers:      expectedNS,
-		FromUnreadable:           bv.FromUnreadable,
-		ToUnreadable:             bv.ToUnreadable,
-		DnssecActive:             bv.DNSSECActive,
-		CanDisableDnssec:         bv.CanDisableDNSSEC,
-		DetailCode:               detailCode,
-		BlockingDomain:           blockingDomain,
-		DetailNameserver:         detailNS,
-		DetailRecordType:         detailType,
-		DetailAddress:            detailAddr,
-		CanJoin:                  canJoin,
-		JoinableUnjoined:         joinableUnjoined,
-		BlockedZoneDomains:       blocked,
-		HiddenBlockedZoneDomains: hiddenBlocked,
-		BlockedByTunnel:          blockedByTunnel,
-		BlockedByCloudEntry:      blockedByCloudEntry,
-		BlockedByOtherConnection: blockedByOtherConn,
-		ZoneRecordsUnreadable:    zoneUnreadable,
-		BlockedOtherConnection:   publish.SingleOtherConnection(visibleOtherConn),
-		ManualZoneDomains:        manualDomains,
-		HiddenManualZoneDomains:  hiddenManual,
+		Id:                                 bv.Batch.ID,
+		Zone:                               bv.Batch.Zone,
+		FromProvider:                       bv.Batch.FromProvider,
+		FromProviderKind:                   bv.Batch.FromProviderKind,
+		ToProvider:                         bv.Batch.ToProvider,
+		ToProviderKind:                     bv.Batch.ToProviderKind,
+		Phase:                              dnsMovePhaseProto(bv.Phase),
+		Members:                            members,
+		HiddenMembers:                      hiddenMembers,
+		CanFinish:                          canFinish,
+		CanCancel:                          bv.CanCancel,
+		CancelBlockedCode:                  bv.CancelBlockedCode,
+		CanAct:                             canAct,
+		UnjoinedDomains:                    unjoined,
+		HiddenUnjoined:                     hiddenUnjoined,
+		ExpectedNameservers:                expectedNS,
+		FromUnreadable:                     bv.FromUnreadable,
+		ToUnreadable:                       bv.ToUnreadable,
+		DnssecActive:                       bv.DNSSECActive,
+		CanDisableDnssec:                   bv.CanDisableDNSSEC,
+		DetailCode:                         detailCode,
+		BlockingDomain:                     blockingDomain,
+		DetailNameserver:                   detailNS,
+		DetailRecordType:                   detailType,
+		DetailAddress:                      detailAddr,
+		CanJoin:                            canJoin,
+		JoinableUnjoined:                   joinableUnjoined,
+		BlockedZoneDomains:                 blocked,
+		HiddenBlockedZoneDomains:           hiddenBlocked,
+		BlockedByTunnel:                    blockedByTunnel,
+		BlockedByCloudEntry:                blockedByCloudEntry,
+		BlockedByOtherConnection:           blockedByOtherConn,
+		ZoneRecordsUnreadable:              zoneUnreadable,
+		BlockedOtherConnection:             publish.SingleOtherConnection(visibleOtherConn),
+		ManualZoneDomains:                  manualDomains,
+		HiddenManualZoneDomains:            hiddenManual,
+		Certificates:                       batchCerts,
+		HiddenCertificates:                 hiddenCerts,
+		BlockedMultiZoneCertificates:       blockedMultiZone,
+		HiddenBlockedMultiZoneCertificates: hiddenBlockedMultiZone,
 	}
 	if bv.FinishReadyAt != nil {
 		out.FinishReadyAt = timestamppb.New(*bv.FinishReadyAt)
@@ -642,7 +824,19 @@ func (h *Handler) applyStandaloneZoneSiblingHold(ctx context.Context, path *dock
 		Excluded:         map[string]bool{dom: true},
 		AnchorRouteIDs:   []string{selfRouteID},
 	}, allRoutes)
-	canStartBatch := callerCanActOnProject(ctx, selfProject) && !hold.HasBlocker() && !hold.RecordsUnreadable
+	certHold := h.classifyZoneCertHold(ctx, publish.ZoneCertificateHoldQuery{
+		Zone:             zone,
+		FromProvider:     fromProvider,
+		FromProviderKind: mv.Move.FromProviderKind,
+		FromZoneID:       mv.Move.FromZoneID,
+		ToProvider:       mv.Move.ToProvider,
+		FromZones:        fromZones,
+		AnchorRouteIDs:   []string{selfRouteID},
+	})
+	canStartBatch := callerCanActOnProject(ctx, selfProject) && !hold.HasBlocker() && !hold.RecordsUnreadable && !certHold.HasBlocker()
+	if len(certHold.Moving) > 0 && !callerIsInstallAdmin(ctx) {
+		canStartBatch = false
+	}
 	var siblings []string
 	var hiddenSiblings int32
 	for _, list := range [][]publish.ZoneCandidateRoute{hold.Unjoined, hold.StandaloneMoves, hold.BlockedTunnel, hold.BlockedCloudEntry, hold.BlockedOtherConn} {
@@ -661,8 +855,21 @@ func (h *Handler) applyStandaloneZoneSiblingHold(ctx context.Context, path *dock
 			}
 		}
 	}
+	var siblingCerts []string
+	var hiddenSiblingCerts int32
+	for _, list := range [][]publish.ZoneCertificate{certHold.Moving, certHold.BlockedMultiZone} {
+		for i := range list {
+			if vis, doms := visibleCertDomains(ctx, list[i], zone, allRoutes); vis {
+				siblingCerts = append(siblingCerts, certDisplayLabel(doms, list[i].Name))
+			} else {
+				hiddenSiblingCerts++
+			}
+		}
+	}
 	slices.Sort(siblings)
-	if len(siblings)+int(hiddenSiblings) == 0 && !hold.RecordsUnreadable {
+	slices.Sort(siblingCerts)
+	unreadable := hold.RecordsUnreadable || certHold.Unreadable
+	if len(siblings)+int(hiddenSiblings) == 0 && len(siblingCerts)+int(hiddenSiblingCerts) == 0 && !unreadable {
 		return
 	}
 	var visibleOther []publish.ZoneCandidateRoute
@@ -674,6 +881,7 @@ func (h *Handler) applyStandaloneZoneSiblingHold(ctx context.Context, path *dock
 	blockedTunnel := len(hold.BlockedTunnel) > 0
 	blockedCloud := len(hold.BlockedCloudEntry) > 0
 	blockedOther := len(hold.BlockedOtherConn) > 0
+	blockedMultiZone := len(certHold.BlockedMultiZone) > 0
 	dm := path.DnsMove
 	dm.ExpectedNameservers = nil
 	dm.SiblingZoneDomains = siblings
@@ -682,21 +890,29 @@ func (h *Handler) applyStandaloneZoneSiblingHold(ctx context.Context, path *dock
 	dm.SiblingBlockedByTunnel = blockedTunnel
 	dm.SiblingBlockedByCloudEntry = blockedCloud
 	dm.SiblingBlockedByOtherConnection = blockedOther
-	dm.SiblingZoneRecordsUnreadable = hold.RecordsUnreadable
+	dm.SiblingZoneRecordsUnreadable = unreadable
 	dm.SiblingOtherConnection = publish.SingleOtherConnection(visibleOther)
-	// X4: once delegation has reached the destination on a standalone move,
+	dm.SiblingCertificates = siblingCerts
+	dm.HiddenSiblingCertificates = hiddenSiblingCerts
+	dm.SiblingBlockedByMultiZoneCert = blockedMultiZone
+	// X4, d2: once delegation has reached the destination on a standalone move,
 	// hold Finish and surface the post-switch state just like a zone batch.
 	postSwitch := publish.MoveDelegationReachedDestination(mv.Move)
 	if !isTerminatingBatchPhase(mv.Move.Phase) && postSwitch {
 		dm.CanFinish = false
-		if hold.RecordsUnreadable {
-			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
-		} else {
-			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
-		}
-	} else if dm.Phase == dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_DUAL_PUBLISHED && (dm.DetailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED || hold.RecordsUnreadable) {
 		switch {
-		case hold.RecordsUnreadable:
+		case len(siblings)+int(hiddenSiblings) > 0:
+			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
+		case blockedMultiZone:
+			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_MULTI_ZONE_CERT
+		case len(siblingCerts)+int(hiddenSiblingCerts) > 0:
+			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_WILDCARD_REQUIRES_BATCH
+		default:
+			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
+		}
+	} else if dm.Phase == dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_DUAL_PUBLISHED && (dm.DetailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED || unreadable || len(siblingCerts)+int(hiddenSiblingCerts) > 0) {
+		switch {
+		case unreadable:
 			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
 		case blockedTunnel:
 			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
@@ -704,8 +920,12 @@ func (h *Handler) applyStandaloneZoneSiblingHold(ctx context.Context, path *dock
 			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
 		case blockedOther:
 			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
-		default:
+		case len(siblings)+int(hiddenSiblings) > 0:
 			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
+		case blockedMultiZone:
+			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_MULTI_ZONE_CERT
+		default:
+			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_WILDCARD_REQUIRES_BATCH
 		}
 	}
 }
@@ -805,8 +1025,8 @@ func (h *Handler) planDNSMoveBatch(
 				fmt.Errorf("%s already has a zone move in progress to %s. Add domains to that move, or finish or cancel it first", zone, toLabel))
 		}
 
-		// Y1, X8: classify every route in the source zone through the shared
-		// classifier and drive all Start refusals and member selection from it.
+		// Y1, X8, d2: classify every route and shared wildcard certificate in
+		// the source zone through the shared classifiers.
 		startHold := h.classifyZoneHold(ctx, publish.ZoneHoldQuery{
 			Zone:           zone,
 			FromProvider:   fromProvider,
@@ -814,9 +1034,25 @@ func (h *Handler) planDNSMoveBatch(
 			FromZones:      fromZones,
 			AnchorRouteIDs: []string{anchorRoute.res.ID},
 		}, allRoutes)
-		if startHold.RecordsUnreadable {
+		startCertHold := h.classifyZoneCertHold(ctx, publish.ZoneCertificateHoldQuery{
+			Zone:           zone,
+			FromProvider:   fromProvider,
+			ToProvider:     toProvider,
+			FromZones:      fromZones,
+			AnchorRouteIDs: []string{anchorRoute.res.ID},
+		})
+		if startHold.RecordsUnreadable || startCertHold.Unreadable {
 			return nil, connect.NewError(connect.CodeUnavailable,
-				fmt.Errorf("couldn't read DNS receipts for %s to verify every route in the zone before starting the move. Try again in a moment", zone))
+				fmt.Errorf("couldn't read DNS receipts or shared certificates for %s to verify the zone before starting the move. Try again in a moment", zone))
+		}
+		if len(startCertHold.BlockedMultiZone) > 0 {
+			c := startCertHold.BlockedMultiZone[0]
+			if vis, _ := visibleCertDomains(ctx, c, zone, allRoutes); vis {
+				return nil, connect.NewError(connect.CodeFailedPrecondition,
+					fmt.Errorf("shared certificate %s covers names outside %s as well, so it can't move with %s alone. Split %s's names into their own certificate before moving %s", c.Name, zone, zone, zone, zone))
+			}
+			return nil, connect.NewError(connect.CodeFailedPrecondition,
+				fmt.Errorf("a shared certificate in %s covers names outside %s as well, so it can't move with %s alone. Ask an install admin to split %s's names into their own certificate first", zone, zone, zone, zone))
 		}
 		if len(startHold.BlockedOtherConn) > 0 {
 			zr := startHold.BlockedOtherConn[0]
@@ -889,8 +1125,14 @@ func (h *Handler) planDNSMoveBatch(
 		if len(members) == 0 {
 			return nil, authapi.Invalid(fmt.Errorf("there are no managed domains in %s to move", zone))
 		}
-		if err := h.checkBatchPermissions(ctx, zone, members, false, ""); err != nil {
+		if err := h.checkBatchPermissions(ctx, zone, members, len(startCertHold.Moving) > 0, fmt.Sprintf("moving %s includes a shared certificate, which only an install admin can move", zone)); err != nil {
 			return nil, err
+		}
+		for i := range startCertHold.Moving {
+			c := startCertHold.Moving[i]
+			if out := certificate.Outside(c.Spec.GetDomains(), dstSaved.Spec.GetZones()); out != "" {
+				return nil, authapi.Invalid(fmt.Errorf("shared certificate %s names %s, which is in none of %s's zones", c.Name, out, toProvider))
+			}
 		}
 		for i := range members {
 			zr := members[i]
@@ -975,6 +1217,18 @@ func (h *Handler) planDNSMoveBatch(
 					Message: fmt.Sprintf("%s is signed with DNSSEC at %s. Remove the DS record at your registrar before turning off DNSSEC and changing nameservers", fromZone, fromLabel),
 				})
 			}
+		}
+		// d2: anchor shared certificate notes on each certificate's own
+		// org-level ref so changes.Narrow strips them for non-admin readers.
+		for i := range startCertHold.Moving {
+			c := startCertHold.Moving[i]
+			doms := strings.Join(c.Spec.GetDomains(), ", ")
+			notes = append(notes, revision.Note{
+				Reason:  "dns_move_wildcard_start",
+				Ref:     resource.Ref{Kind: certificate.Kind, Scope: c.Scope, Name: c.Name},
+				Names:   []string{c.Name, doms, fromLabel, toLabel, toZone},
+				Message: fmt.Sprintf("Shared certificate %s (%s) moves with %s: renewals hand off to %s once public DNS agrees, and Finish switches the certificate to %s", c.Name, doms, toZone, toLabel, toLabel),
+			})
 		}
 		if summary == "" {
 			if len(members) == 1 {
@@ -1122,8 +1376,12 @@ func (h *Handler) planDNSMoveBatch(
 			})
 		}
 		var members []zoneRoute
+		memberRouteIDs := make([]string, 0, len(bv.Members))
 		for i := range bv.Members {
 			dom := bv.Members[i].Move.Domain
+			if bv.Members[i].Move.RouteID != "" {
+				memberRouteIDs = append(memberRouteIDs, bv.Members[i].Move.RouteID)
+			}
 			zr, ok := routeByDomain[dom]
 			if !ok {
 				continue
@@ -1136,7 +1394,33 @@ func (h *Handler) planDNSMoveBatch(
 				Message: bv.Batch.Zone + " has no active routes left to finish",
 			})
 		}
-		if err := h.checkBatchPermissions(ctx, bv.Batch.Zone, members, m.GetReleaseWithoutDelete(), "an install admin can finish a zone move without contacting the old DNS provider"); err != nil {
+		finishCertHold := h.classifyZoneCertHold(ctx, publish.ZoneCertificateHoldQuery{
+			Zone:             bv.Batch.Zone,
+			FromProvider:     bv.Batch.FromProvider,
+			FromProviderKind: bv.Batch.FromProviderKind,
+			FromZoneID:       bv.Batch.FromZoneID,
+			ToProvider:       bv.Batch.ToProvider,
+			FromZones:        h.providerZones(ctx, bv.Batch.FromProvider),
+			AnchorRouteIDs:   memberRouteIDs,
+		})
+		if finishCertHold.Unreadable {
+			return nil, connect.NewError(connect.CodeUnavailable,
+				fmt.Errorf("couldn't read shared certificates for %s to verify the zone before finishing. Try again in a moment", bv.Batch.Zone))
+		}
+		if len(finishCertHold.BlockedMultiZone) > 0 {
+			c := finishCertHold.BlockedMultiZone[0]
+			if vis, _ := visibleCertDomains(ctx, c, bv.Batch.Zone, allRoutes); vis {
+				return nil, connect.NewError(connect.CodeFailedPrecondition,
+					fmt.Errorf("shared certificate %s covers names outside %s as well, so it can't finish with %s alone. Split %s's names into their own certificate first", c.Name, bv.Batch.Zone, bv.Batch.Zone, bv.Batch.Zone))
+			}
+			return nil, connect.NewError(connect.CodeFailedPrecondition,
+				fmt.Errorf("a shared certificate in %s covers names outside %s as well, so it can't finish with %s alone. Ask an install admin to split %s's names into their own certificate first", bv.Batch.Zone, bv.Batch.Zone, bv.Batch.Zone, bv.Batch.Zone))
+		}
+		adminMsg := "an install admin can finish a zone move without contacting the old DNS provider"
+		if !m.GetReleaseWithoutDelete() && len(finishCertHold.Moving) > 0 {
+			adminMsg = fmt.Sprintf("finishing %s updates a shared certificate, which only an install admin can do", bv.Batch.Zone)
+		}
+		if err := h.checkBatchPermissions(ctx, bv.Batch.Zone, members, m.GetReleaseWithoutDelete() || len(finishCertHold.Moving) > 0, adminMsg); err != nil {
 			return nil, err
 		}
 		if err := h.loadZoneRoutePlacements(ctx, members); err != nil {
@@ -1186,6 +1470,28 @@ func (h *Handler) planDNSMoveBatch(
 				})
 			}
 		}
+		// d2: switch every moving shared wildcard certificate to to_provider in
+		// the same Finish revision so from_provider has no lingering references.
+		for i := range finishCertHold.Moving {
+			c := finishCertHold.Moving[i]
+			if c.Spec.GetDnsProvider() == bv.Batch.ToProvider {
+				continue
+			}
+			nextCert := proto.CloneOf(c.Spec)
+			nextCert.DnsProvider = bv.Batch.ToProvider
+			edits = append(edits, &dockwellv1.Edit{
+				Resource: &dockwellv1.ResourceRef{Kind: string(certificate.Kind), Scope: c.Scope, Name: c.Name},
+				Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Certificate{Certificate: nextCert}},
+			})
+			doms := strings.Join(c.Spec.GetDomains(), ", ")
+			certFromLabel, _ := h.moveProviderLabels(ctx, c.Spec.GetDnsProvider(), bv.Batch.ToProvider)
+			notes = append(notes, revision.Note{
+				Reason:  "dns_move_wildcard_finish",
+				Ref:     resource.Ref{Kind: certificate.Kind, Scope: c.Scope, Name: c.Name},
+				Names:   []string{c.Name, doms, certFromLabel, toLabel},
+				Message: fmt.Sprintf("Switches shared certificate %s (%s) to renew through %s instead of %s", c.Name, doms, toLabel, certFromLabel),
+			})
+		}
 		if summary == "" {
 			if m.GetReleaseWithoutDelete() {
 				if len(members) == 1 {
@@ -1214,8 +1520,12 @@ func (h *Handler) planDNSMoveBatch(
 			})
 		}
 		var members []zoneRoute
+		memberRouteIDs := make([]string, 0, len(bv.Members))
 		for i := range bv.Members {
 			dom := bv.Members[i].Move.Domain
+			if bv.Members[i].Move.RouteID != "" {
+				memberRouteIDs = append(memberRouteIDs, bv.Members[i].Move.RouteID)
+			}
 			zr, ok := routeByDomain[dom]
 			if !ok {
 				continue
@@ -1228,7 +1538,20 @@ func (h *Handler) planDNSMoveBatch(
 				Message: bv.Batch.Zone + " has no active routes left to cancel",
 			})
 		}
-		if err := h.checkBatchPermissions(ctx, bv.Batch.Zone, members, m.GetReleaseWithoutDelete(), "an install admin can cancel a zone move without contacting the destination DNS provider"); err != nil {
+		cancelCertHold := h.classifyZoneCertHold(ctx, publish.ZoneCertificateHoldQuery{
+			Zone:             bv.Batch.Zone,
+			FromProvider:     bv.Batch.FromProvider,
+			FromProviderKind: bv.Batch.FromProviderKind,
+			FromZoneID:       bv.Batch.FromZoneID,
+			ToProvider:       bv.Batch.ToProvider,
+			FromZones:        h.providerZones(ctx, bv.Batch.FromProvider),
+			AnchorRouteIDs:   memberRouteIDs,
+		})
+		cancelAdminMsg := "an install admin can cancel a zone move without contacting the destination DNS provider"
+		if !m.GetReleaseWithoutDelete() && (len(cancelCertHold.Moving) > 0 || len(cancelCertHold.BlockedMultiZone) > 0) {
+			cancelAdminMsg = fmt.Sprintf("cancelling %s's zone move affects a shared certificate, which only an install admin can do", bv.Batch.Zone)
+		}
+		if err := h.checkBatchPermissions(ctx, bv.Batch.Zone, members, m.GetReleaseWithoutDelete() || len(cancelCertHold.Moving) > 0 || len(cancelCertHold.BlockedMultiZone) > 0, cancelAdminMsg); err != nil {
 			return nil, err
 		}
 		if err := h.loadZoneRoutePlacements(ctx, members); err != nil {
@@ -1265,6 +1588,17 @@ func (h *Handler) planDNSMoveBatch(
 					Message: fmt.Sprintf("Removes Dockwell's records for %s at %s and keeps %s serving", zr.domain, toLabel, fromLabel),
 				})
 			}
+		}
+		for i := range cancelCertHold.Moving {
+			c := cancelCertHold.Moving[i]
+			doms := strings.Join(c.Spec.GetDomains(), ", ")
+			certFromLabel, _ := h.moveProviderLabels(ctx, c.Spec.GetDnsProvider(), bv.Batch.ToProvider)
+			notes = append(notes, revision.Note{
+				Reason:  "dns_move_wildcard_cancel",
+				Ref:     resource.Ref{Kind: certificate.Kind, Scope: c.Scope, Name: c.Name},
+				Names:   []string{c.Name, doms, certFromLabel},
+				Message: fmt.Sprintf("Keeps shared certificate %s (%s) renewing through %s", c.Name, doms, certFromLabel),
+			})
 		}
 		if summary == "" {
 			if m.GetReleaseWithoutDelete() {
@@ -1332,7 +1666,11 @@ func (h *Handler) planDNSMoveBatch(
 			})
 		}
 		var members []zoneRoute
+		memberRouteIDs := make([]string, 0, len(bv.Members))
 		for i := range bv.Members {
+			if bv.Members[i].Move.RouteID != "" {
+				memberRouteIDs = append(memberRouteIDs, bv.Members[i].Move.RouteID)
+			}
 			if zr, ok := routeByDomain[bv.Members[i].Move.Domain]; ok {
 				members = append(members, zr)
 			}
@@ -1340,6 +1678,16 @@ func (h *Handler) planDNSMoveBatch(
 		if err := h.loadZoneRoutePlacements(ctx, members); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, errors.New("couldn't read route placements for this zone"))
 		}
+		releaseCertHold := h.classifyZoneCertHold(ctx, publish.ZoneCertificateHoldQuery{
+			Zone:             bv.Batch.Zone,
+			FromProvider:     bv.Batch.FromProvider,
+			FromProviderKind: bv.Batch.FromProviderKind,
+			FromZoneID:       bv.Batch.FromZoneID,
+			ToProvider:       bv.Batch.ToProvider,
+			FromZones:        h.providerZones(ctx, bv.Batch.FromProvider),
+			AnchorRouteIDs:   memberRouteIDs,
+		})
+		switchedToDest := false
 		for i := range members {
 			zr := members[i]
 			curPub := zr.br.spec.GetPublish()
@@ -1351,6 +1699,9 @@ func (h *Handler) planDNSMoveBatch(
 					return nil, h.Changes.Error(ctx, err)
 				}
 				next.Publish.CertificateDnsProvider, next.Publish.CertificateDnsZoneId = provider, zoneID
+				if provider == bv.Batch.ToProvider {
+					switchedToDest = true
+				}
 			}
 			edits = append(edits, &dockwellv1.Edit{
 				Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: zr.br.res.Scope, Name: zr.br.res.Name},
@@ -1358,11 +1709,42 @@ func (h *Handler) planDNSMoveBatch(
 				Servers:  zr.br.placed,
 			})
 		}
+		if !switchedToDest && len(releaseCertHold.Moving) > 0 {
+			for i := range bv.Members {
+				if publish.MoveDelegationReachedDestination(bv.Members[i].Move) {
+					switchedToDest = true
+					break
+				}
+			}
+		}
+		if switchedToDest && len(releaseCertHold.Moving) > 0 {
+			_, toLabel := h.moveProviderLabels(ctx, bv.Batch.FromProvider, bv.Batch.ToProvider)
+			for i := range releaseCertHold.Moving {
+				c := releaseCertHold.Moving[i]
+				if c.Spec.GetDnsProvider() == bv.Batch.ToProvider {
+					continue
+				}
+				nextCert := proto.CloneOf(c.Spec)
+				nextCert.DnsProvider = bv.Batch.ToProvider
+				edits = append(edits, &dockwellv1.Edit{
+					Resource: &dockwellv1.ResourceRef{Kind: string(certificate.Kind), Scope: c.Scope, Name: c.Name},
+					Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Certificate{Certificate: nextCert}},
+				})
+				doms := strings.Join(c.Spec.GetDomains(), ", ")
+				certFromLabel, _ := h.moveProviderLabels(ctx, c.Spec.GetDnsProvider(), bv.Batch.ToProvider)
+				notes = append(notes, revision.Note{
+					Reason:  "dns_move_wildcard_finish",
+					Ref:     resource.Ref{Kind: certificate.Kind, Scope: c.Scope, Name: c.Name},
+					Names:   []string{c.Name, doms, certFromLabel, toLabel},
+					Message: fmt.Sprintf("Switches shared certificate %s (%s) to renew through %s instead of %s", c.Name, doms, toLabel, certFromLabel),
+				})
+			}
+		}
 		if summary == "" {
-			if len(edits) == 1 {
+			if len(members) == 1 {
 				summary = fmt.Sprintf("Release DNS management for %s (1 domain)", bv.Batch.Zone)
 			} else {
-				summary = fmt.Sprintf("Release DNS management for %s (%d domains)", bv.Batch.Zone, len(edits))
+				summary = fmt.Sprintf("Release DNS management for %s (%d domains)", bv.Batch.Zone, len(members))
 			}
 		}
 

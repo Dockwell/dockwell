@@ -29,6 +29,7 @@ func publisher(cfg *Config) *publish.Publisher {
 		p.FleetCertificateExpiry = cfg.certificates.FleetExpiry
 		p.OnRenewalChange = cfg.certificates.RetryDomain
 		cfg.certificates.FollowProof = p.FollowCertificateProof
+		cfg.certificates.FollowSharedProof = p.FollowSharedCertificateProof
 	}
 	if p.Delegation == nil {
 		if testing.Testing() {

@@ -502,6 +502,76 @@ func (p *Publisher) checkProviderCertificates(ctx context.Context, pp revision.P
 				}
 			}
 		}
+		// ADR 0138, section 8, part d2: also protect destination zone coverage
+		// for any shared wildcard certificate moving with an active zone batch
+		// targeting name (even if all routes in the batch use HTTP-01).
+		if batches, berr := tx.DNSMoveBatchesActive(ctx); berr == nil && len(batches) > 0 {
+			certs, unreadable := LoadZoneCertificates(ctx, tx)
+			if !unreadable && len(certs) > 0 {
+				providerZones := map[string][]string{}
+				providerKinds := map[string]string{}
+				for _, s := range saved {
+					providerZones[s.Name] = s.Spec.GetZones()
+					providerKinds[s.Name] = s.Spec.GetProvider()
+				}
+				for i := range batches {
+					b := batches[i]
+					if b.ToProvider != name {
+						continue
+					}
+					members, merr := tx.DNSProviderMovesActiveInBatch(ctx, b.ID)
+					if merr != nil || len(members) == 0 {
+						continue
+					}
+					var anchorIDs []string
+					fromZoneID := b.FromZoneID
+					allCanCancel := true
+					terminating := false
+					for j := range members {
+						m := members[j]
+						if m.Phase == store.DNSMoveCancelling || m.Phase == store.DNSMoveReleasing {
+							terminating = true
+							break
+						}
+						if m.RouteID != "" {
+							anchorIDs = append(anchorIDs, m.RouteID)
+						}
+						if fromZoneID == "" && m.FromZoneID != "" {
+							fromZoneID = m.FromZoneID
+						}
+						if ok, _, _ := cancelStatus(p.now(), m.DelegationState, DetailCodeFromString(m.DetailCode), m.EverDelegated, m.SourceReturnedAt, cancelQuiet(m)); !ok {
+							allCanCancel = false
+						}
+					}
+					if terminating {
+						continue
+					}
+					certHold := ClassifyZoneCertificates(ctx, tx, ZoneCertificateHoldQuery{
+						Zone:             b.Zone,
+						FromProvider:     b.FromProvider,
+						FromProviderKind: b.FromProviderKind,
+						FromZoneID:       fromZoneID,
+						ToProvider:       b.ToProvider,
+						FromZones:        providerZones[b.FromProvider],
+						ProviderZones:    providerZones,
+						ProviderKinds:    providerKinds,
+						AnchorRouteIDs:   anchorIDs,
+						ZoneIDOf:         p.ZoneIDOf,
+					}, certs)
+					for j := range certHold.Moving {
+						c := certHold.Moving[j]
+						if certificate.Outside(c.Spec.GetDomains(), before.GetZones()) == "" &&
+							certificate.Outside(c.Spec.GetDomains(), after.GetZones()) != "" {
+							fix := "Keep " + b.Zone + " on " + name
+							if allCanCancel {
+								fix += ", or cancel " + b.Zone + "'s zone move first"
+							}
+							return fmt.Errorf("%s proves shared certificate %s once public DNS for %s moves to it, and after this change it no longer holds that zone, so the certificate stops renewing. %s", name, c.Name, b.Zone, fix)
+						}
+					}
+				}
+			}
+		}
 		return nil
 	})
 }

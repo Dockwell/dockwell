@@ -70,6 +70,12 @@ type Manager struct {
 	// route renews through at this renewal, read from public DNS, or "" to
 	// keep its provider or pin (ADR 0138). Nil keeps every provider and pin.
 	FollowProof func(ctx context.Context, routeID, environment, domain, pinned string) (provider, zoneID string)
+	// FollowSharedProof is the provider a shared wildcard certificate resource
+	// renews a name through at this renewal when its zone has an active zone
+	// batch, read fresh from public DNS, or "" to keep its saved provider
+	// (ADR 0138, section 8, part d2). Nil keeps every shared certificate on its
+	// saved provider.
+	FollowSharedProof func(ctx context.Context, certID, name, pinned string) (provider, zoneID string)
 
 	// pushed is what each server was last given, as its holders and their
 	// generations.
@@ -132,6 +138,31 @@ func (m *Manager) takeRetryDomains() map[string]bool {
 	out := m.retryDomains
 	m.retryDomains = nil
 	return out
+}
+
+// nameRetried reports whether any domain or zone in retried matches name:
+// exact match, wildcard coverage, or a zone-batch flip covering name
+// (ADR 0138, parts d1 & d2). Callers still verify the resolved provider
+// actually changed to an unfailed side before clearing backoff.
+func nameRetried(retried map[string]bool, name string) bool {
+	low := strings.ToLower(strings.TrimSpace(name))
+	if low == "" {
+		return false
+	}
+	if retried[low] {
+		return true
+	}
+	host := strings.TrimPrefix(low, "*.")
+	isWildcard := host != low
+	for d := range retried {
+		if certificate.Covers(low, d) || dnsprovider.Covers(d, host) {
+			return true
+		}
+		if isWildcard && dnsprovider.Covers(host, d) {
+			return true
+		}
+	}
+	return false
 }
 
 type renewRequest struct {
@@ -260,9 +291,11 @@ type want struct {
 	Prover map[string]string
 }
 
-// follow is a moving or released single-domain route, for FollowProof.
+// follow is a moving or released single-domain route, or a shared wildcard
+// certificate resource (sharedCert != ""), for FollowProof / FollowSharedProof.
 type follow struct {
 	routeID, environment, pinned string
+	sharedCert                   string
 	released                     bool
 }
 
@@ -464,15 +497,23 @@ func followHolder(out map[Holder]*want, h Holder, domain string, f follow) {
 	}
 }
 
-// followDelegation has a moving or released single-domain route's renewal go
-// through the provider public DNS points at now, when it is one the route may
-// renew through.
+// followDelegation has a moving or released single-domain route's renewal, or
+// a shared wildcard certificate whose zone has an active zone batch, go through
+// the provider public DNS points at now when authorized (ADR 0138, parts d1 & d2).
 func (m *Manager) followDelegation(ctx context.Context, w *want) {
-	if m.FollowProof == nil {
+	if m.FollowProof == nil && m.FollowSharedProof == nil {
 		return
 	}
 	for name, f := range w.Follow {
-		if provider, zoneID := m.FollowProof(ctx, f.routeID, f.environment, name, f.pinned); provider != "" {
+		var provider, zoneID string
+		if f.sharedCert != "" {
+			if m.FollowSharedProof != nil {
+				provider, zoneID = m.FollowSharedProof(ctx, f.sharedCert, name, f.pinned)
+			}
+		} else if m.FollowProof != nil {
+			provider, zoneID = m.FollowProof(ctx, f.routeID, f.environment, name, f.pinned)
+		}
+		if provider != "" {
 			w.Provider[name] = provider
 			if w.ZoneID == nil {
 				w.ZoneID = map[string]string{}
@@ -524,6 +565,9 @@ func (m *Manager) place(out map[Holder]*want, shared []certificate.Shared, specs
 				w.Provider[n] = c.Spec.GetDnsProvider()
 			}
 			out[c.ID] = w
+			for _, n := range w.Names {
+				followHolder(out, c.ID, n, follow{sharedCert: c.ID, pinned: c.Spec.GetDnsProvider()})
+			}
 		}
 		w.Servers = append(w.Servers, server)
 		w.Projects[project] = true
@@ -640,8 +684,8 @@ func (m *Manager) tick(ctx context.Context, wanted map[Holder]*want, zones map[s
 		}
 		m.checkWindow(ctx, h, s, now)
 		followed := false
-		if len(retried) > 0 && slices.ContainsFunc(w.Names, func(n string) bool { return retried[strings.ToLower(n)] }) {
-			droppedRetry := slices.ContainsFunc(s.Dropped, func(n string) bool { return retried[strings.ToLower(n)] })
+		if len(retried) > 0 && slices.ContainsFunc(w.Names, func(n string) bool { return nameRetried(retried, n) }) {
+			droppedRetry := slices.ContainsFunc(s.Dropped, func(n string) bool { return nameRetried(retried, n) })
 			waiting := now.Before(s.Next) || (droppedRetry && now.Before(s.LastOrder.Add(orderEvery)))
 			need := 1
 			if droppedRetry && len(w.Names) > 1 {
@@ -653,7 +697,7 @@ func (m *Manager) tick(ctx context.Context, wanted map[Holder]*want, zones map[s
 				m.followDelegation(ctx, w)
 				followed = true
 				switched := slices.ContainsFunc(w.Names, func(n string) bool {
-					if !retried[strings.ToLower(n)] {
+					if !nameRetried(retried, n) {
 						return false
 					}
 					failed := s.FailedProviders[n]

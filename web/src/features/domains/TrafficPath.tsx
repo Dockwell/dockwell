@@ -838,7 +838,28 @@ function useDnsMoveLook(): (move: TrafficDnsMove, toLabel: string, now: number) 
       return { status: "deploying", label };
     }
     switch (move.phase) {
-      case DnsMovePhase.VERIFIED:
+      case DnsMovePhase.VERIFIED: {
+        if (move.siblingZoneRecordsUnreadable || move.detailCode === DnsMoveDetailCode.BATCH_ZONE_RECORDS_UNREADABLE) {
+          return { status: "degraded", label: t`Can't check zone records` };
+        }
+        if (
+          move.siblingBlockedByMultiZoneCert ||
+          move.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_MULTI_ZONE_CERT
+        ) {
+          return { status: "down", label: t`Blocked by multi-zone certificate` };
+        }
+        if (
+          !move.canFinish &&
+          (move.siblingZoneDomains.length +
+            move.hiddenSiblingZoneDomains +
+            move.siblingCertificates.length +
+            move.hiddenSiblingCertificates >
+            0 ||
+            move.detailCode === DnsMoveDetailCode.BATCH_UNJOINED_AFTER_SWITCH ||
+            move.detailCode === DnsMoveDetailCode.BATCH_WILDCARD_REQUIRES_BATCH)
+        ) {
+          return { status: "down", label: t`Waiting on whole-zone move` };
+        }
         if (!move.canFinish && move.finishReadyAt) {
           const until = timestampDate(move.finishReadyAt);
           const span = formatWait(until, now);
@@ -846,6 +867,7 @@ function useDnsMoveLook(): (move: TrafficDnsMove, toLabel: string, now: number) 
           return { status: "deploying", label: t`Ready to switch in ${span} · ${at}` };
         }
         return { status: "healthy", label: t`Ready to switch to ${toLabel}` };
+      }
       case DnsMovePhase.FINISHING:
         return { status: "deploying", label: t`Finishing move to ${toLabel}` };
       case DnsMovePhase.CANCELLING:
@@ -864,7 +886,20 @@ function useDnsMoveLook(): (move: TrafficDnsMove, toLabel: string, now: number) 
         if (move.siblingZoneRecordsUnreadable || move.detailCode === DnsMoveDetailCode.BATCH_ZONE_RECORDS_UNREADABLE) {
           return { status: "degraded", label: t`Moving to ${toLabel} · can't check zone records` };
         }
-        if (move.siblingZoneDomains.length + move.hiddenSiblingZoneDomains > 0) {
+        if (
+          move.siblingBlockedByMultiZoneCert ||
+          move.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_MULTI_ZONE_CERT
+        ) {
+          return { status: "degraded", label: t`Moving to ${toLabel} · blocked by multi-zone certificate` };
+        }
+        if (
+          move.siblingZoneDomains.length +
+            move.hiddenSiblingZoneDomains +
+            move.siblingCertificates.length +
+            move.hiddenSiblingCertificates >
+            0 ||
+          move.detailCode === DnsMoveDetailCode.BATCH_WILDCARD_REQUIRES_BATCH
+        ) {
           return { status: "degraded", label: t`Moving to ${toLabel} · waiting to move whole zone` };
         }
         if (isDelegationUnreadable(move.detailCode)) {
@@ -1097,7 +1132,9 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
               move.certificateRenewal?.reason === TrafficDnsMoveRenewal_Reason.DESTINATION_UNAVAILABLE
             }
             extraBeforeActions={
-              move.certificateRenewal ? (
+              move.certificateRenewal &&
+              (!move.certificateRenewal.certificateName ||
+                !batch.certificates.some((c) => c.name === move.certificateRenewal?.certificateName)) ? (
                 <MoveCertificateRenewalLine
                   renewal={move.certificateRenewal}
                   toLabel={toLabel}
@@ -1151,34 +1188,39 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
     const standaloneZone = fromZone || toZone || path.domain;
     const siblingTotal = move.siblingZoneDomains.length + move.hiddenSiblingZoneDomains;
     const siblingVisibleList = move.siblingZoneDomains.join(", ");
+    const siblingCertTotal = move.siblingCertificates.length + move.hiddenSiblingCertificates;
+    const siblingCertVisibleList = move.siblingCertificates.join(", ");
     const isSiblingDetailCode =
       move.detailCode === DnsMoveDetailCode.BATCH_UNJOINED_DOMAINS ||
       move.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_TUNNEL ||
       move.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_CLOUD_ENTRY ||
       move.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_OTHER_CONNECTION ||
       move.detailCode === DnsMoveDetailCode.BATCH_ZONE_RECORDS_UNREADABLE ||
-      move.detailCode === DnsMoveDetailCode.BATCH_UNJOINED_AFTER_SWITCH;
+      move.detailCode === DnsMoveDetailCode.BATCH_UNJOINED_AFTER_SWITCH ||
+      move.detailCode === DnsMoveDetailCode.BATCH_WILDCARD_REQUIRES_BATCH ||
+      move.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_MULTI_ZONE_CERT;
     const standalonePostSwitch =
       move.detailCode === DnsMoveDetailCode.BATCH_UNJOINED_AFTER_SWITCH ||
       move.phase === DnsMovePhase.DELEGATED ||
       move.phase === DnsMovePhase.VERIFIED;
-    const showSiblingHold = siblingTotal > 0 || move.siblingZoneRecordsUnreadable;
+    const showSiblingHold = siblingTotal > 0 || siblingCertTotal > 0 || move.siblingZoneRecordsUnreadable;
     const detailText =
       isSiblingDetailCode && showSiblingHold
         ? ""
         : dnsMoveDetail(path.domain, move, fromLabel, toLabel, fromZone, toZone);
     const cancelReason = cancelBlockedNote(move, fromLabel, toLabel, toZone || fromZone || path.domain, now);
-    // D7, D8, D9, A5, N8, Z5, Y1: Prompt the registrar switch only once every
-    // destination record is live (DUAL_PUBLISHED), DNSSEC is off, destination
-    // is readable, zone receipts are readable, no sibling Dockwell domains
-    // share the source zone, and setting these nameservers at the registrar is
-    // the fix.
+    // D7, D8, D9, A5, N8, Z5, Y1, d2: Prompt the registrar switch only once
+    // every destination record is live (DUAL_PUBLISHED), DNSSEC is off,
+    // destination is readable, zone receipts/certificates are readable, no
+    // sibling Dockwell domains or shared wildcard certificates share the source
+    // zone, and setting these nameservers at the registrar is the fix.
     const showNameservers =
       move.phase === DnsMovePhase.DUAL_PUBLISHED &&
       !move.dnssecActive &&
       !move.toUnreadable &&
       !move.siblingZoneRecordsUnreadable &&
       siblingTotal === 0 &&
+      siblingCertTotal === 0 &&
       (move.detailCode === DnsMoveDetailCode.UNSPECIFIED ||
         move.detailCode === DnsMoveDetailCode.DELEGATION_OTHER ||
         move.detailCode === DnsMoveDetailCode.DELEGATION_MIXED ||
@@ -1222,7 +1264,31 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
             <div className="zone-batch-hold-stack">
               {move.siblingZoneRecordsUnreadable ? (
                 <p className="zone-batch-hold-text">
-                  {t`Dockwell couldn't read DNS receipts for ${standaloneZone}, so nameservers are held until every route in the zone can be checked.`}
+                  {t`Dockwell couldn't read DNS receipts or shared certificates for ${standaloneZone}, so nameservers are held until the zone can be checked.`}
+                </p>
+              ) : null}
+              {siblingCertTotal > 0 ? (
+                <p className="zone-batch-hold-text">
+                  {move.siblingBlockedByMultiZoneCert
+                    ? move.hiddenSiblingCertificates === 0 && move.siblingCertificates.length === 1
+                      ? t`Shared certificate ${siblingCertVisibleList} also covers names outside ${standaloneZone}, so it can't move with ${standaloneZone} alone. Have an install admin split ${standaloneZone}'s names into their own certificate first.`
+                      : plural(siblingCertTotal, {
+                          one: `# shared certificate in ${standaloneZone} also covers names outside ${standaloneZone}, so it can't move with ${standaloneZone} alone. Have an install admin split ${standaloneZone}'s names into their own certificate first.`,
+                          other: `# shared certificates in ${standaloneZone} also cover names outside ${standaloneZone}, so they can't move with ${standaloneZone} alone. Have an install admin split ${standaloneZone}'s names into their own certificates first.`,
+                        })
+                    : standalonePostSwitch
+                      ? move.hiddenSiblingCertificates === 0 && move.siblingCertificates.length === 1
+                        ? t`Shared certificate ${siblingCertVisibleList} is still on ${fromLabel} after ${standaloneZone} switched to ${toLabel}. Move ${standaloneZone} as a zone batch or have an install admin update the certificate before finishing.`
+                        : plural(siblingCertTotal, {
+                            one: `# shared certificate in ${standaloneZone} is still on ${fromLabel} after ${standaloneZone} switched to ${toLabel}. Move ${standaloneZone} as a zone batch or have an install admin update the certificate before finishing.`,
+                            other: `# shared certificates in ${standaloneZone} are still on ${fromLabel} after ${standaloneZone} switched to ${toLabel}. Move ${standaloneZone} as a zone batch or have an install admin update the certificates before finishing.`,
+                          })
+                      : move.hiddenSiblingCertificates === 0 && move.siblingCertificates.length <= 4
+                        ? t`Switching ${standaloneZone}'s nameservers outside a zone move would break renewals for shared certificate ${siblingCertVisibleList} on ${fromLabel}.`
+                        : plural(siblingCertTotal, {
+                            one: `Switching ${standaloneZone}'s nameservers outside a zone move would break renewals for # shared certificate still on ${fromLabel}.`,
+                            other: `Switching ${standaloneZone}'s nameservers outside a zone move would break renewals for # shared certificates still on ${fromLabel}.`,
+                          })}
                 </p>
               ) : null}
               {siblingTotal > 0 ? (
@@ -1270,12 +1336,18 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
                     Publish domains on other connections through {standaloneFromConn} before moving the zone.
                   </Trans>
                 </p>
-              ) : !move.canStartZoneBatch && siblingTotal > 0 ? (
+              ) : !move.canStartZoneBatch &&
+                (siblingTotal > 0 || siblingCertTotal > 0) &&
+                !move.siblingBlockedByMultiZoneCert ? (
                 <p className="zone-batch-meta">
-                  <Trans>
-                    Ask an install admin or someone with access to every project in {standaloneZone} to move the whole
-                    zone.
-                  </Trans>
+                  {move.siblingCertificates.length > 0 && !dnsMoveActions?.mayForceCheck ? (
+                    <Trans>Ask an install admin to move the whole zone with its shared certificate.</Trans>
+                  ) : (
+                    <Trans>
+                      Ask an install admin or someone with access to every project in {standaloneZone} to move the whole
+                      zone.
+                    </Trans>
+                  )}
                 </p>
               ) : null}
             </div>
@@ -1319,7 +1391,7 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
           />
         ) : null}
         <div className="traffic-actions">
-          {siblingTotal > 0 && move.canStartZoneBatch && dnsMoveActions?.mayMoveDns ? (
+          {(siblingTotal > 0 || siblingCertTotal > 0) && move.canStartZoneBatch && dnsMoveActions?.mayMoveDns ? (
             <Button
               variant="primary"
               size="sm"
@@ -1405,7 +1477,13 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
   const zonePreview = dnsMoveActions?.zoneBatchPreview;
   const zone = zonePreview?.zone ?? "";
   const zoneTotal = zonePreview ? zonePreview.domains.length + zonePreview.hiddenDomains : 0;
+  const previewCertTotal = zonePreview ? zonePreview.certificates.length + zonePreview.hiddenCertificates : 0;
+  const previewMultiZoneTotal = zonePreview
+    ? zonePreview.blockedMultiZoneCertificates.length + zonePreview.hiddenBlockedMultiZoneCertificates
+    : 0;
   const previewList = zonePreview ? zonePreview.domains.join(", ") : "";
+  const previewCertList = zonePreview ? zonePreview.certificates.join(", ") : "";
+  const previewMultiZoneList = zonePreview ? zonePreview.blockedMultiZoneCertificates.join(", ") : "";
   const previewOtherTotal = zonePreview
     ? zonePreview.blockedOtherConnectionDomains.length + zonePreview.hiddenBlockedOtherConnectionDomains
     : 0;
@@ -1413,11 +1491,22 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
   const previewOtherConn = zonePreview?.blockedOtherConnection ?? "";
   const entryConn = entry?.provider || providerName;
   const previewOtherNote =
-    zonePreview && (previewOtherTotal > 0 || zonePreview.zoneRecordsUnreadable) ? (
+    zonePreview && (previewOtherTotal > 0 || previewMultiZoneTotal > 0 || zonePreview.zoneRecordsUnreadable) ? (
       <>
         {zonePreview.zoneRecordsUnreadable ? (
           <p className="traffic-meta">
-            {t`Dockwell couldn't read DNS receipts for ${zone} to check every domain in the zone.`}
+            {t`Dockwell couldn't read DNS receipts or shared certificates for ${zone} to check the zone.`}
+          </p>
+        ) : null}
+        {previewMultiZoneTotal > 0 ? (
+          <p className="traffic-meta">
+            {zonePreview.hiddenBlockedMultiZoneCertificates === 0 &&
+            zonePreview.blockedMultiZoneCertificates.length === 1
+              ? t`Shared certificate ${previewMultiZoneList} also covers names outside ${zone}, so it can't move with ${zone} alone. Have an install admin split ${zone}'s names into their own certificate first.`
+              : plural(previewMultiZoneTotal, {
+                  one: `# shared certificate in ${zone} also covers names outside ${zone}, so it can't move with ${zone} alone. Have an install admin split ${zone}'s names into their own certificate first.`,
+                  other: `# shared certificates in ${zone} also cover names outside ${zone}, so they can't move with ${zone} alone. Have an install admin split ${zone}'s names into their own certificates first.`,
+                })}
           </p>
         ) : null}
         {previewOtherTotal > 0 ? (
@@ -1469,7 +1558,7 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
       ) : null}
     </div>
   ) : dnsMoveActions?.mayMoveDns && moveTargets.length > 0 ? (
-    zonePreview && zoneTotal >= 2 ? (
+    zonePreview && (zoneTotal >= 2 || previewCertTotal > 0 || previewMultiZoneTotal > 0) ? (
       <div className="traffic-batch-preview">
         <div className="traffic-actions">
           {singleTarget ? (
@@ -1496,10 +1585,32 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
         </div>
         <p className="traffic-meta">
           {!zonePreview.canAct
-            ? t`Moving all ${zoneTotal} domains in ${zone} needs an install admin or access to every project in the zone.`
-            : zonePreview.hiddenDomains === 0 && zonePreview.domains.length <= 4
-              ? t`Moves ${zoneTotal} domains in ${zone} together: ${previewList}.`
-              : t`Moves ${zoneTotal} domains in ${zone} together.`}
+            ? zonePreview.certificates.length > 0 && !dnsMoveActions?.mayForceCheck
+              ? t`Moving ${zone} includes a shared certificate and needs an install admin.`
+              : zoneTotal >= 2
+                ? t`Moving all ${zoneTotal} domains in ${zone} needs an install admin or access to every project in the zone.`
+                : t`Moving ${zone} needs an install admin.`
+            : previewCertTotal > 0
+              ? zonePreview.hiddenDomains === 0 &&
+                zonePreview.hiddenCertificates === 0 &&
+                zonePreview.domains.length <= 4 &&
+                zonePreview.certificates.length <= 2
+                ? plural(zoneTotal, {
+                    one: `Moves # domain (${previewList}) and shared certificate ${previewCertList} in ${zone} together.`,
+                    other: `Moves # domains (${previewList}) and shared certificate ${previewCertList} in ${zone} together.`,
+                  })
+                : previewCertTotal === 1
+                  ? plural(zoneTotal, {
+                      one: `Moves # domain and 1 shared certificate in ${zone} together.`,
+                      other: `Moves # domains and 1 shared certificate in ${zone} together.`,
+                    })
+                  : plural(zoneTotal, {
+                      one: `Moves # domain and ${previewCertTotal} shared certificates in ${zone} together.`,
+                      other: `Moves # domains and ${previewCertTotal} shared certificates in ${zone} together.`,
+                    })
+              : zonePreview.hiddenDomains === 0 && zonePreview.domains.length <= 4
+                ? t`Moves ${zoneTotal} domains in ${zone} together: ${previewList}.`
+                : t`Moves ${zoneTotal} domains in ${zone} together.`}
         </p>
         {previewOtherNote}
       </div>
@@ -1637,6 +1748,8 @@ function MoveCertificateRenewalLine({
 }) {
   const { t } = useLingui();
   const provider = dnsProviderLabel(renewal.providerKind, renewal.provider, sameKind);
+  const certPrefix =
+    renewal.certificateDomains.length > 0 ? renewal.certificateDomains.join(", ") : renewal.certificateName;
   if (renewal.reason === TrafficDnsMoveRenewal_Reason.DESTINATION_UNAVAILABLE) {
     const detail = renewal.handedOff
       ? admin
@@ -1680,7 +1793,17 @@ function MoveCertificateRenewalLine({
     default:
       line = t`Renews through ${provider}`;
   }
-  return <p className="traffic-meta">{line}</p>;
+  return (
+    <p className="traffic-meta">
+      {certPrefix ? (
+        <>
+          <code>{certPrefix}</code> · {line}
+        </>
+      ) : (
+        line
+      )}
+    </p>
+  );
 }
 
 /**

@@ -107,8 +107,9 @@ type Publisher struct {
 }
 
 var (
-	_ revision.Publisher        = (*Publisher)(nil)
-	_ revision.PublishCommitter = (*Publisher)(nil)
+	_ revision.Publisher            = (*Publisher)(nil)
+	_ revision.CertificatePublisher = (*Publisher)(nil)
+	_ revision.PublishCommitter     = (*Publisher)(nil)
 )
 
 func (p *Publisher) now() time.Time {
@@ -443,6 +444,13 @@ func (p *Publisher) orphanedRouteReceipt(ctx context.Context, r revision.Publish
 // change against what Dockwell wrote for it, what Cloudflare holds at its name, and
 // what its tunnel's document needs.
 func (p *Publisher) Plan(ctx context.Context, changeID string, routes []revision.PublishRoute, providers []revision.PublishProvider) (map[resource.Ref][]resource.Step, error) {
+	return p.PlanWithCertificates(ctx, changeID, routes, providers, nil)
+}
+
+// PlanWithCertificates plans publishing steps for a change while checking
+// shared wildcard certificate edits alongside routes and DNS providers
+// (ADR 0138, section 8, part d2).
+func (p *Publisher) PlanWithCertificates(ctx context.Context, changeID string, routes []revision.PublishRoute, providers []revision.PublishProvider, certs []revision.PublishCertificate) (map[resource.Ref][]resource.Step, error) {
 	var err error
 	routes, err = p.prepareMoveRetries(ctx, routes)
 	if err != nil {
@@ -481,7 +489,7 @@ func (p *Publisher) Plan(ctx context.Context, changeID string, routes []revision
 			k := strings.ToLower(allReceipts[i].Name)
 			receiptsByName[k] = append(receiptsByName[k], allReceipts[i])
 		}
-		if err := p.checkScopeRule(ctx, routes, receiptsByName, serving); err != nil {
+		if err := p.checkScopeRule(ctx, routes, receiptsByName, serving, certs); err != nil {
 			return nil, err
 		}
 	}
@@ -989,8 +997,8 @@ func (p *Publisher) planRoute(ctx context.Context, changeID string, r revision.P
 // unrelated scopes in the same change. Live fleet domain moves use staged
 // dual-publishing through RoutePublish.move, verified against public NS
 // delegation and destination authoritative nameservers before Cancel or Finish.
-func (p *Publisher) checkScopeRule(ctx context.Context, routes []revision.PublishRoute, receiptsByName map[string][]store.CloudflareRecord, serving map[string]*resourcev1.DnsProvider) error {
-	if err := p.checkBatchScopeRules(ctx, routes, serving); err != nil {
+func (p *Publisher) checkScopeRule(ctx context.Context, routes []revision.PublishRoute, receiptsByName map[string][]store.CloudflareRecord, serving map[string]*resourcev1.DnsProvider, certs []revision.PublishCertificate) error {
+	if err := p.checkBatchScopeRules(ctx, routes, serving, certs); err != nil {
 		return err
 	}
 	type plannedScope struct {

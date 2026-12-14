@@ -149,6 +149,13 @@ type CloudflareChecker interface {
 	// ActiveBatchViews returns every active zone move batch's live view, sorted
 	// by zone then ID (ADR 0138, section 8, part c).
 	ActiveBatchViews(ctx context.Context) ([]*publish.BatchView, error)
+	// ZoneIDOf returns the live zone ID of provider for zone using the cached
+	// provider zone lookup (ADR 0138, section 8, part d2).
+	ZoneIDOf(ctx context.Context, provider, zone string) (string, error)
+	// BatchCertificateRenewal computes which DNS provider renews a shared
+	// wildcard certificate moving with bv and why, without extra live DNS
+	// queries (ADR 0138, section 8, part d2).
+	BatchCertificateRenewal(ctx context.Context, bv *publish.BatchView, cert publish.ZoneCertificate) (*publish.MoveRenewal, error)
 }
 
 var _ dockwellv1connect.DomainServiceHandler = (*Handler)(nil)

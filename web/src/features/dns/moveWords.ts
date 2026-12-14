@@ -127,6 +127,10 @@ export function useDnsMoveDetail(): (
         return t`Dockwell couldn't read DNS receipts for ${zone}, so nameservers are held until every route in the zone can be checked.`;
       case DnsMoveDetailCode.BATCH_UNJOINED_AFTER_SWITCH:
         return t`Another domain in ${zone} is still on ${fromLabel} after ${zone} switched to ${toLabel}, so it doesn't resolve. Add it to the move or remove its route before finishing.`;
+      case DnsMoveDetailCode.BATCH_WILDCARD_REQUIRES_BATCH:
+        return t`A shared wildcard certificate in ${zone} is still on ${fromLabel}, so switching nameservers outside a zone move would break its renewals. Move ${zone} as a zone batch instead.`;
+      case DnsMoveDetailCode.BATCH_BLOCKED_BY_MULTI_ZONE_CERT:
+        return t`A shared certificate in ${zone} also covers names outside ${zone}, so it can't move with ${zone} alone. Have an install admin split ${zone}'s names into their own certificate first.`;
       case DnsMoveDetailCode.DNSSEC_QUIET_WAIT:
       case DnsMoveDetailCode.QUIET_WAIT:
       case DnsMoveDetailCode.CANCEL_QUIET_WAIT:

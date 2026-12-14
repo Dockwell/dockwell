@@ -969,10 +969,10 @@ func TestSingleServerDNS01MoveHandsRenewalToDestinationAndSkipsHTTP01(t *testing
 	}
 }
 
-// ADR 0138, section 8, part d1: wildcard / shared certificate resources are out
-// of scope for d1 (they move in d2). Traffic path omits single-domain move
-// renewal and the shared certificate does not follow the move to Hetzner.
-func TestWildcardCertificateStaysOutOfScopeForD1(t *testing.T) {
+// ADR 0138, section 8, parts d1 & d2: a shared wildcard certificate on a zone
+// without a batch holds a standalone move's switch (and does not hand off
+// without a batch; full wildcard batch handoff is tested in dns_move_wildcard_test.go).
+func TestWildcardCertificateHoldsStandaloneMoveWithoutBatch(t *testing.T) {
 	t.Parallel()
 	ms, ca := newMoveRenewalStand(t, store.SQLite)
 	const domain, name = "wild-app.example.com", "wild-app"
@@ -986,23 +986,37 @@ func TestWildcardCertificateStaysOutOfScopeForD1(t *testing.T) {
 	}))
 
 	ms.establishMove(t, name, domain)
+	// Pre-switch: standalone move holds Copy nameservers because *.example.com uses the zone.
+	tpBefore := ms.traffic(t, domain, false)
+	if got := tpBefore.GetDnsMove().GetExpectedNameservers(); len(got) != 0 {
+		t.Fatalf("standalone move with wildcard cert exposed expected nameservers %v, want empty hold", got)
+	}
+	if !slices.Contains(tpBefore.GetDnsMove().GetSiblingCertificates(), "*.example.com") {
+		t.Fatalf("sibling_certificates = %v, want [*.example.com]", tpBefore.GetDnsMove().GetSiblingCertificates())
+	}
+
 	ms.delegateToHetzner(domain)
 	if row := ms.observeMove(t, domain, "destination"); row.Phase != store.DNSMoveVerified {
 		t.Fatalf("after switch = %+v, want verified", row)
 	}
 
-	// Traffic path omits single-domain move renewal for a wildcard-covered domain.
-	if r := moveRenewalOf(t, ms, domain, false); r != nil {
-		t.Fatalf("wildcard-covered domain Traffic path move renewal = %+v, want nil", r)
+	// Traffic path omits single-domain move renewal for a wildcard-covered domain
+	// on a standalone move and keeps Finish held.
+	tpAfter := ms.traffic(t, domain, false)
+	if r := tpAfter.GetDnsMove().GetCertificateRenewal(); r != nil {
+		t.Fatalf("wildcard-covered standalone move renewal = %+v, want nil", r)
+	}
+	if tpAfter.GetDnsMove().GetCanFinish() {
+		t.Fatal("standalone move with wildcard cert should hold can_finish after switch")
 	}
 
 	// Running certificate manager attempts the wildcard on Cloudflare (fails
-	// because delegation is on Hetzner, confirming it did NOT hand off to Hetzner).
+	// because delegation is on Hetzner, confirming it did NOT hand off without a batch).
 	if err := ms.f.server.certificates.Tick(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if got := ca.provers(); len(got) != 0 {
-		t.Fatalf("wildcard certificate unexpectedly handed off and proved via %v, want none in d1", got)
+		t.Fatalf("wildcard certificate unexpectedly handed off without a batch: %v", got)
 	}
 }
 

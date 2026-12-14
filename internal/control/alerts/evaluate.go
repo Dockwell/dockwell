@@ -217,7 +217,10 @@ type Evaluator struct {
 	// FleetRecords says how the record keeper stands with each fleet domain, for
 	// CONDITION_DOMAIN_UNPUBLISHED (ADR 0120). Nil watches none.
 	FleetRecords func(context.Context) []RecordsTrouble
-	Sender       *Sender
+	// DNSZoneID returns the live zone ID of a DNS provider connection for zone
+	// when matching shared wildcard certificates by zone ID (ADR 0138, part d2).
+	DNSZoneID func(ctx context.Context, provider, zone string) (string, error)
+	Sender    *Sender
 	// Panel is where the panel answers, for links in messages. Empty puts none.
 	Panel  string
 	Logger *slog.Logger

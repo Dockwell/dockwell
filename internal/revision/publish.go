@@ -15,6 +15,7 @@ import (
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/certificate"
 	"github.com/dockwell/dockwell/internal/resource/cloud"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/scope"
@@ -97,6 +98,22 @@ type PublishProvider struct {
 	After  *resourcev1.DnsProvider
 }
 
+// PublishCertificate is a shared DNS-01 certificate resource a change makes,
+// changes or removes, as publishing reads it (ADR 0138, section 8, part d2).
+type PublishCertificate struct {
+	Ref    resource.Ref
+	ID     string
+	Before *resourcev1.DnsCertificate
+	After  *resourcev1.DnsCertificate
+}
+
+// CertificatePublisher is an optional interface a Publisher may implement to
+// inspect shared certificate edits alongside route and provider edits
+// (ADR 0138, section 8, part d2).
+type CertificatePublisher interface {
+	PlanWithCertificates(ctx context.Context, changeID string, routes []PublishRoute, providers []PublishProvider, certs []PublishCertificate) (map[resource.Ref][]resource.Step, error)
+}
+
 // Publisher plans and takes a change's steps at Cloudflare.
 type Publisher interface {
 	// Plan works out the steps routes and DNS providers need at Cloudflare, by
@@ -132,6 +149,7 @@ func (e *Engine) publishing(ctx context.Context, changeID string, items []item, 
 	provided := map[resource.Ref][]resource.Step{}
 	var routes []PublishRoute
 	var providers []PublishProvider
+	var certs []PublishCertificate
 	removedEntries := map[string]bool{}
 	if removal != nil {
 		for i := range items {
@@ -164,6 +182,14 @@ func (e *Engine) publishing(ctx context.Context, changeID string, items []item, 
 			after, _ := it.spec.(*resourcev1.DnsProvider)
 			if before != nil || after != nil {
 				providers = append(providers, PublishProvider{Ref: it.ref, ID: it.id, Before: before, After: after})
+			}
+			continue
+		}
+		if it.ref.Kind == certificate.Kind {
+			before, _ := it.current.(*resourcev1.DnsCertificate)
+			after, _ := it.spec.(*resourcev1.DnsCertificate)
+			if before != nil || after != nil {
+				certs = append(certs, PublishCertificate{Ref: it.ref, ID: it.id, Before: before, After: after})
 			}
 			continue
 		}
@@ -202,7 +228,13 @@ func (e *Engine) publishing(ctx context.Context, changeID string, items []item, 
 	if len(routes) == 0 && len(providers) == 0 {
 		return provided, nil
 	}
-	steps, err := e.publisher.Plan(ctx, changeID, routes, providers)
+	var steps map[resource.Ref][]resource.Step
+	var err error
+	if cp, ok := e.publisher.(CertificatePublisher); ok {
+		steps, err = cp.PlanWithCertificates(ctx, changeID, routes, providers, certs)
+	} else {
+		steps, err = e.publisher.Plan(ctx, changeID, routes, providers)
+	}
 	if err != nil && ctx.Err() == nil && !errors.Is(err, ErrInvalid) && !errors.Is(err, ErrLiveProviderMove) {
 		// What stops publishing stops the plan, in its own words.
 		return nil, fault.New(ErrInvalid, "%w", err)

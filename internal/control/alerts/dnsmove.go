@@ -25,10 +25,12 @@ import (
 const staleMoveCheck = 10 * time.Minute
 
 type zoneHoldData struct {
-	batches           map[string]store.DNSMoveBatch
-	batchHolds        map[string]publish.ZoneHoldResult
-	standaloneHolds   map[string]publish.ZoneHoldResult
-	recordsUnreadable bool
+	batches             map[string]store.DNSMoveBatch
+	batchHolds          map[string]publish.ZoneHoldResult
+	standaloneHolds     map[string]publish.ZoneHoldResult
+	batchCertHolds      map[string]publish.ZoneCertificateHoldResult
+	standaloneCertHolds map[string]publish.ZoneCertificateHoldResult
+	recordsUnreadable   bool
 }
 
 func (d zoneHoldData) batchHoldFor(batchID string) publish.ZoneHoldResult {
@@ -52,6 +54,27 @@ func (d zoneHoldData) standaloneHoldFor(domain string) publish.ZoneHoldResult {
 	return publish.ZoneHoldResult{RecordsUnreadable: d.recordsUnreadable}
 }
 
+func (d zoneHoldData) batchCertHoldFor(batchID string) publish.ZoneCertificateHoldResult {
+	if h, ok := d.batchCertHolds[batchID]; ok {
+		if d.recordsUnreadable {
+			h.Unreadable = true
+		}
+		return h
+	}
+	return publish.ZoneCertificateHoldResult{Unreadable: d.recordsUnreadable}
+}
+
+func (d zoneHoldData) standaloneCertHoldFor(domain string) publish.ZoneCertificateHoldResult {
+	dom := strings.ToLower(strings.TrimSpace(domain))
+	if h, ok := d.standaloneCertHolds[dom]; ok {
+		if d.recordsUnreadable {
+			h.Unreadable = true
+		}
+		return h
+	}
+	return publish.ZoneCertificateHoldResult{Unreadable: d.recordsUnreadable}
+}
+
 func (s *signals) loadZoneHoldData(
 	ctx context.Context,
 	moves []store.DNSProviderMove,
@@ -59,9 +82,11 @@ func (s *signals) loadZoneHoldData(
 	needRoutes bool,
 ) zoneHoldData {
 	out := zoneHoldData{
-		batches:         map[string]store.DNSMoveBatch{},
-		batchHolds:      map[string]publish.ZoneHoldResult{},
-		standaloneHolds: map[string]publish.ZoneHoldResult{},
+		batches:             map[string]store.DNSMoveBatch{},
+		batchHolds:          map[string]publish.ZoneHoldResult{},
+		standaloneHolds:     map[string]publish.ZoneHoldResult{},
+		batchCertHolds:      map[string]publish.ZoneCertificateHoldResult{},
+		standaloneCertHolds: map[string]publish.ZoneCertificateHoldResult{},
 	}
 	needBatches := len(byBatch) > 0
 	if s.e.DB == nil || (!needBatches && !needRoutes) {
@@ -156,8 +181,13 @@ func (s *signals) loadZoneHoldData(
 		slices.SortFunc(candidates, func(a, b publish.ZoneCandidateRoute) int {
 			return strings.Compare(a.Domain, b.Domain)
 		})
+		zoneCerts, certsUnreadable := publish.LoadZoneCertificates(ctx, tx)
+		if certsUnreadable {
+			out.recordsUnreadable = true
+		}
 
-		// Classify each active batch with the shared Y1/Z1 zone-hold function.
+		// Classify each active batch with the shared Y1/Z1 zone-hold and d2
+		// shared wildcard certificate classifiers.
 		for batchID, members := range byBatch {
 			if len(members) == 0 {
 				continue
@@ -177,22 +207,37 @@ func (s *signals) loadZoneHoldData(
 					fromZoneID = members[i].FromZoneID
 				}
 			}
+			fromProv := cmp.Or(batch.FromProvider, anchor.FromProvider)
+			fromKind := cmp.Or(batch.FromProviderKind, anchor.FromProviderKind)
+			toProv := cmp.Or(batch.ToProvider, anchor.ToProvider)
 			out.batchHolds[batchID] = publish.ClassifyZoneRoutes(ctx, tx, publish.ZoneHoldQuery{
 				Zone:             zone,
-				FromProvider:     cmp.Or(batch.FromProvider, anchor.FromProvider),
-				FromProviderKind: cmp.Or(batch.FromProviderKind, anchor.FromProviderKind),
+				FromProvider:     fromProv,
+				FromProviderKind: fromKind,
 				FromZoneID:       fromZoneID,
-				ToProvider:       cmp.Or(batch.ToProvider, anchor.ToProvider),
-				FromZones:        providerZones[cmp.Or(batch.FromProvider, anchor.FromProvider)],
+				ToProvider:       toProv,
+				FromZones:        providerZones[fromProv],
 				Excluded:         excluded,
 				AnchorRouteIDs:   anchorIDs,
 				ProviderZones:    providerZones,
 				ProviderKinds:    providerKinds,
 			}, candidates)
+			out.batchCertHolds[batchID] = publish.ClassifyZoneCertificates(ctx, tx, publish.ZoneCertificateHoldQuery{
+				Zone:             zone,
+				FromProvider:     fromProv,
+				FromProviderKind: fromKind,
+				FromZoneID:       fromZoneID,
+				ToProvider:       toProv,
+				FromZones:        providerZones[fromProv],
+				ProviderZones:    providerZones,
+				ProviderKinds:    providerKinds,
+				AnchorRouteIDs:   anchorIDs,
+				ZoneIDOf:         s.e.DNSZoneID,
+			}, zoneCerts)
 		}
 
 		// Classify every standalone move so pre-switch delegation/other-gap
-		// waits and post-switch checks all share the same hold (Z5, Y1, X1, X4).
+		// waits and post-switch checks all share the same hold (Z5, Y1, X1, X4, d2).
 		for i := range moves {
 			m := &moves[i]
 			if m.BatchID != "" {
@@ -212,6 +257,18 @@ func (s *signals) loadZoneHoldData(
 				ProviderZones:    providerZones,
 				ProviderKinds:    providerKinds,
 			}, candidates)
+			out.standaloneCertHolds[dom] = publish.ClassifyZoneCertificates(ctx, tx, publish.ZoneCertificateHoldQuery{
+				Zone:             zone,
+				FromProvider:     m.FromProvider,
+				FromProviderKind: m.FromProviderKind,
+				FromZoneID:       m.FromZoneID,
+				ToProvider:       m.ToProvider,
+				FromZones:        providerZones[m.FromProvider],
+				ProviderZones:    providerZones,
+				ProviderKinds:    providerKinds,
+				AnchorRouteIDs:   []string{m.RouteID},
+				ZoneIDOf:         s.e.DNSZoneID,
+			}, zoneCerts)
 		}
 		return nil
 	}); err != nil {
@@ -306,12 +363,13 @@ func (s *signals) movesStalled(ctx context.Context) ([]finding, error) {
 		fromLabel := moveLabel(m.FromProviderKind, m.FromProvider, m.ToProviderKind)
 		terminating := m.Phase == store.DNSMoveFinishing || m.Phase == store.DNSMoveCancelling || m.Phase == store.DNSMoveReleasing
 		postSwitch := publish.MoveDelegationReachedDestination(*m)
-		// X4: once a standalone move's delegation reaches the destination and
-		// another domain in the zone still sits on the source zone, hold Finish
-		// and alert about the stranded domain instead of saying ready to finish.
+		// X4, d2: once a standalone move's delegation reaches the destination and
+		// another domain or shared wildcard certificate in the zone still sits on
+		// the source zone, hold Finish and alert instead of saying ready to finish.
 		if !terminating && (postSwitch || m.WaitingOn == publish.WaitingFinish) {
 			hold := holdData.standaloneHoldFor(m.Domain)
-			if hold.HasHold() {
+			certHold := holdData.standaloneCertHoldFor(m.Domain)
+			if hold.HasHold() || certHold.HasHold() {
 				zone := cmp.Or(m.FromZone, m.ToZone, m.Domain)
 				var since time.Time
 				switch {
@@ -333,14 +391,23 @@ func (s *signals) movesStalled(ctx context.Context) ([]finding, error) {
 					path:        trafficPathOf(m.Domain),
 				}
 				_, leftCount := firstHeldDomain(hold)
-				if hold.RecordsUnreadable && leftCount == 0 {
-					f.facts = Facts{Variant: "dns_move_zone_records_unreadable", Where: to}
-					f.title = m.Domain + "'s move to " + to + " waits because zone records couldn't be read"
-					f.detail = "Dockwell couldn't read DNS receipts for " + zone + " to verify every route before finishing. Check Traffic path."
-				} else {
+				switch {
+				case leftCount > 0:
 					variant, srv, title, detail := postSwitchAlertWords(hold, zone, m.FromProvider, fromLabel, to, false)
 					f.facts = Facts{Variant: variant, Where: to, Server: srv}
 					f.title, f.detail = title, detail
+				case len(certHold.BlockedMultiZone) > 0:
+					f.facts = Facts{Variant: "dns_move_multi_zone_cert", Where: to}
+					f.title = m.Domain + "'s move to " + to + " is held by a multi-zone shared certificate"
+					f.detail = "A shared certificate in " + zone + " also covers names outside " + zone + ", so it can't move with " + zone + " alone. Have an install admin split " + zone + "'s names into their own certificate before finishing."
+				case len(certHold.Moving) > 0:
+					f.facts = Facts{Variant: "dns_move_wildcard_after_switch", Where: to}
+					f.title = "A shared certificate in " + zone + " is still on " + fromLabel + " after " + zone + " switched to " + to
+					f.detail = "A shared wildcard certificate in " + zone + " still renews through " + fromLabel + ". Move the whole zone to " + to + " in Traffic path, or have an install admin update the certificate before finishing."
+				default:
+					f.facts = Facts{Variant: "dns_move_zone_records_unreadable", Where: to}
+					f.title = m.Domain + "'s move to " + to + " waits because zone records couldn't be read"
+					f.detail = "Dockwell couldn't read DNS receipts or shared certificates for " + zone + " to verify the zone before finishing. Check Traffic path."
 				}
 				out = append(out, f)
 				continue
@@ -353,43 +420,56 @@ func (s *signals) movesStalled(ctx context.Context) ([]finding, error) {
 		variant := "dns_move_" + waitingOn
 		title, detail := stalledWords(m.Domain, to, waitingOn)
 		var serverFact string
-		// Z5, Y1, X1: never prompt Copy nameservers for a standalone move on
-		// nameservers or delegation waits when another Dockwell domain in the
-		// zone still sits in the source zone or zone receipts cannot be read.
+		// Z5, Y1, X1, d2: never prompt Copy nameservers for a standalone move on
+		// nameservers or delegation waits when another Dockwell domain or shared
+		// wildcard certificate in the zone still sits in the source zone, or zone
+		// state cannot be read.
 		if waitingOn == publish.WaitingNameservers || waitingOn == publish.WaitingDelegation {
 			hold := holdData.standaloneHoldFor(m.Domain)
-			if hold.HasHold() {
+			certHold := holdData.standaloneCertHoldFor(m.Domain)
+			if hold.HasHold() || certHold.HasHold() {
 				zone := cmp.Or(m.FromZone, m.ToZone, m.Domain)
 				waitingOn = publish.WaitingUnjoined
 				switch {
-				case hold.RecordsUnreadable && !hold.HasBlocker() && len(hold.Unjoined) == 0 && len(hold.StandaloneMoves) == 0:
+				case hold.HasBlocker() || len(hold.Unjoined) > 0 || len(hold.StandaloneMoves) > 0:
+					switch {
+					case len(hold.BlockedOtherConn) > 0 && len(hold.BlockedTunnel) == 0 && len(hold.BlockedCloudEntry) == 0:
+						first := hold.BlockedOtherConn[0]
+						variant = "dns_move_zone_other_connection"
+						serverFact = first.Domain
+						title = m.Domain + "'s move to " + to + " is held by " + first.Domain + " on another connection"
+						detail = first.Domain + " publishes through " + first.Provider + ", another connection to " + zone + ", so switching nameservers now would take it offline. Publish it through " + m.FromProvider + " before moving the zone."
+					case hold.HasBlocker():
+						variant = "dns_move_zone_blocked"
+						title = m.Domain + "'s move to " + to + " is held by a domain in the zone that can't join"
+						hasCleanup := slices.ContainsFunc(hold.BlockedCloudEntry, func(r publish.ZoneCandidateRoute) bool { return r.CloudEntryCleanup })
+						switch {
+						case len(hold.BlockedTunnel) == 0 && hasCleanup:
+							detail = "Another domain in " + zone + " has a Hetzner Cloud entry that needs cleanup on the old provider, so switching nameservers now would take it offline. Review its removal in Traffic path before switching nameservers."
+						case len(hold.BlockedTunnel) == 0 && len(hold.BlockedCloudEntry) > 0:
+							detail = "Another domain in " + zone + " has a Hetzner Cloud entry change in progress on the old provider, so switching nameservers now would take it offline. Wait for the Hetzner Cloud entry change to finish before switching nameservers."
+						case hasCleanup:
+							detail = "Another domain in " + zone + " uses a tunnel or has a Hetzner Cloud entry that needs cleanup on the old provider, so switching nameservers now would take it offline. Move it off the tunnel or review the Hetzner Cloud entry removal in Traffic path before switching nameservers."
+						default:
+							detail = "Another domain in " + zone + " uses a tunnel or has a Hetzner Cloud entry change in progress on the old provider, so switching nameservers now would take it offline. Move it off the tunnel or wait for the Hetzner Cloud entry change to finish before switching nameservers."
+						}
+					default:
+						variant = "dns_move_standalone_siblings"
+						title = m.Domain + "'s move to " + to + " waits because other domains share its zone"
+						detail = "Other Dockwell domains in the same zone are still on the old provider, so switching nameservers now would take them offline. Move the whole zone to " + to + " in Traffic path, or cancel the move."
+					}
+				case len(certHold.BlockedMultiZone) > 0:
+					variant = "dns_move_multi_zone_cert"
+					title = m.Domain + "'s move to " + to + " is held by a multi-zone shared certificate"
+					detail = "A shared certificate in " + zone + " also covers names outside " + zone + ", so it can't move with " + zone + " alone. Have an install admin split " + zone + "'s names into their own certificate before switching nameservers."
+				case len(certHold.Moving) > 0:
+					variant = "dns_move_standalone_wildcard"
+					title = m.Domain + "'s move to " + to + " waits because a shared wildcard certificate uses its zone"
+					detail = "A shared wildcard certificate in " + zone + " is still on the old provider, so switching nameservers outside a zone move would break its renewals. Have an install admin move the whole zone to " + to + " in Traffic path, or cancel the move."
+				default:
 					variant = "dns_move_zone_records_unreadable"
 					title = m.Domain + "'s move to " + to + " waits because zone records couldn't be read"
-					detail = "Dockwell couldn't read DNS receipts for every route in the zone, so nameservers are held. Check again in Traffic path."
-				case len(hold.BlockedOtherConn) > 0 && len(hold.BlockedTunnel) == 0 && len(hold.BlockedCloudEntry) == 0:
-					first := hold.BlockedOtherConn[0]
-					variant = "dns_move_zone_other_connection"
-					serverFact = first.Domain
-					title = m.Domain + "'s move to " + to + " is held by " + first.Domain + " on another connection"
-					detail = first.Domain + " publishes through " + first.Provider + ", another connection to " + zone + ", so switching nameservers now would take it offline. Publish it through " + m.FromProvider + " before moving the zone."
-				case hold.HasBlocker():
-					variant = "dns_move_zone_blocked"
-					title = m.Domain + "'s move to " + to + " is held by a domain in the zone that can't join"
-					hasCleanup := slices.ContainsFunc(hold.BlockedCloudEntry, func(r publish.ZoneCandidateRoute) bool { return r.CloudEntryCleanup })
-					switch {
-					case len(hold.BlockedTunnel) == 0 && hasCleanup:
-						detail = "Another domain in " + zone + " has a Hetzner Cloud entry that needs cleanup on the old provider, so switching nameservers now would take it offline. Review its removal in Traffic path before switching nameservers."
-					case len(hold.BlockedTunnel) == 0 && len(hold.BlockedCloudEntry) > 0:
-						detail = "Another domain in " + zone + " has a Hetzner Cloud entry change in progress on the old provider, so switching nameservers now would take it offline. Wait for the Hetzner Cloud entry change to finish before switching nameservers."
-					case hasCleanup:
-						detail = "Another domain in " + zone + " uses a tunnel or has a Hetzner Cloud entry that needs cleanup on the old provider, so switching nameservers now would take it offline. Move it off the tunnel or review the Hetzner Cloud entry removal in Traffic path before switching nameservers."
-					default:
-						detail = "Another domain in " + zone + " uses a tunnel or has a Hetzner Cloud entry change in progress on the old provider, so switching nameservers now would take it offline. Move it off the tunnel or wait for the Hetzner Cloud entry change to finish before switching nameservers."
-					}
-				default:
-					variant = "dns_move_standalone_siblings"
-					title = m.Domain + "'s move to " + to + " waits because other domains share its zone"
-					detail = "Other Dockwell domains in the same zone are still on the old provider, so switching nameservers now would take them offline. Move the whole zone to " + to + " in Traffic path, or cancel the move."
+					detail = "Dockwell couldn't read DNS receipts or shared certificates for " + zone + ", so nameservers are held. Check again in Traffic path."
 				}
 			}
 		}
@@ -496,6 +576,7 @@ func (s *signals) batchStalledFinding(batchID, batchZone string, members []store
 	to := moveLabel(anchor.ToProviderKind, anchor.ToProvider, anchor.FromProviderKind)
 	fromLabel := moveLabel(anchor.FromProviderKind, anchor.FromProvider, anchor.ToProviderKind)
 	hold := holdData.batchHoldFor(batchID)
+	certHold := holdData.batchCertHoldFor(batchID)
 
 	anySwitched := false
 	terminating := waitingOn == publish.WaitingFinishCleanup || waitingOn == publish.WaitingCancelCleanup || waitingOn == publish.WaitingRelease
@@ -527,11 +608,10 @@ func (s *signals) batchStalledFinding(batchID, batchZone string, members []store
 		}
 	}
 
-	// Y2, X3, X5: once delegation reaches the destination (split propagation,
-	// mixed delegation, delegated or verified) and another Dockwell domain
-	// still sits on the source zone, hold Finish and alert with the exact fix
-	// for that domain's kind instead of saying ready to finish or Copy nameservers.
-	if !terminating && (anySwitched || waitingOn == publish.WaitingFinish) && hold.HasHold() {
+	// Y2, X3, X5, d2: once delegation reaches the destination and another
+	// Dockwell domain or a multi-zone shared certificate holds Finish, alert
+	// instead of saying ready to finish or Copy nameservers.
+	if !terminating && (anySwitched || waitingOn == publish.WaitingFinish) && (hold.HasHold() || certHold.HasBlocker()) {
 		_, leftCount := firstHeldDomain(hold)
 		if since.IsZero() {
 			since = switchedSince
@@ -548,14 +628,19 @@ func (s *signals) batchStalledFinding(batchID, batchZone string, members []store
 			subjectName: zone,
 			path:        batchPathOf(batchID),
 		}
-		if hold.RecordsUnreadable && leftCount == 0 {
-			f.facts = Facts{Variant: "dns_move_zone_records_unreadable", Where: to}
-			f.title = zone + "'s move to " + to + " waits because zone records couldn't be read"
-			f.detail = "Dockwell couldn't read DNS receipts for " + zone + " to verify every route before finishing. Check the zone move on Domains."
-		} else {
+		switch {
+		case leftCount > 0:
 			variant, srv, title, detail := postSwitchAlertWords(hold, zone, anchor.FromProvider, fromLabel, to, true)
 			f.facts = Facts{Variant: variant, Where: to, Server: srv}
 			f.title, f.detail = title, detail
+		case len(certHold.BlockedMultiZone) > 0:
+			f.facts = Facts{Variant: "dns_move_multi_zone_cert", Where: to}
+			f.title = zone + "'s move to " + to + " is held by a multi-zone shared certificate"
+			f.detail = "A shared certificate in " + zone + " also covers names outside " + zone + ", so it can't move with " + zone + " alone. Have an install admin split " + zone + "'s names into their own certificate before finishing."
+		default:
+			f.facts = Facts{Variant: "dns_move_zone_records_unreadable", Where: to}
+			f.title = zone + "'s move to " + to + " waits because zone records couldn't be read"
+			f.detail = "Dockwell couldn't read DNS receipts or shared certificates for " + zone + " to verify the zone before finishing. Check the zone move on Domains."
 		}
 		return f, true
 	}
@@ -567,15 +652,14 @@ func (s *signals) batchStalledFinding(batchID, batchZone string, members []store
 		return finding{}, false
 	}
 
-	// Z1, Y1, X1: if another Dockwell domain in the zone still sits in the source
-	// zone (unjoined direct route, tunnel, cloud entry, or another connection to
-	// the same source zone ID), or zone receipts cannot be read, hold any
-	// pre-switch registrar-switch prompt (nameservers or delegation wait) under
-	// WaitingUnjoined so channels never tell anyone to copy nameservers while
-	// switching would take a domain offline.
+	// Z1, Y1, X1, d2: if another Dockwell domain or a multi-zone shared
+	// certificate holds the zone, or zone state cannot be read, hold any
+	// pre-switch registrar-switch prompt under WaitingUnjoined.
 	preSwitchHold := publish.ZoneHoldResult{}
-	if (waitingOn == publish.WaitingNameservers || waitingOn == publish.WaitingDelegation) && hold.HasHold() {
+	preSwitchCertHold := publish.ZoneCertificateHoldResult{}
+	if (waitingOn == publish.WaitingNameservers || waitingOn == publish.WaitingDelegation) && (hold.HasHold() || certHold.HasBlocker()) {
 		preSwitchHold = hold
+		preSwitchCertHold = certHold
 		waitingOn = publish.WaitingUnjoined
 	}
 
@@ -591,10 +675,14 @@ func (s *signals) batchStalledFinding(batchID, batchZone string, members []store
 		facts:       Facts{Variant: "dns_move_" + waitingOn, Where: to},
 	}
 	switch {
-	case waitingOn == publish.WaitingUnjoined && preSwitchHold.RecordsUnreadable && !preSwitchHold.HasBlocker() && len(preSwitchHold.Unjoined) == 0 && len(preSwitchHold.StandaloneMoves) == 0:
+	case waitingOn == publish.WaitingUnjoined && len(preSwitchCertHold.BlockedMultiZone) > 0 && !preSwitchHold.HasBlocker() && len(preSwitchHold.Unjoined) == 0 && len(preSwitchHold.StandaloneMoves) == 0:
+		f.facts = Facts{Variant: "dns_move_multi_zone_cert", Where: to}
+		f.title = zone + "'s move to " + to + " is held by a multi-zone shared certificate"
+		f.detail = "A shared certificate in " + zone + " also covers names outside " + zone + ", so nameservers are held until an install admin splits " + zone + "'s names into their own certificate."
+	case waitingOn == publish.WaitingUnjoined && (preSwitchHold.RecordsUnreadable || preSwitchCertHold.Unreadable) && !preSwitchHold.HasBlocker() && len(preSwitchHold.Unjoined) == 0 && len(preSwitchHold.StandaloneMoves) == 0:
 		f.facts = Facts{Variant: "dns_move_zone_records_unreadable", Where: to}
 		f.title = zone + "'s move to " + to + " waits because zone records couldn't be read"
-		f.detail = "Dockwell couldn't read DNS receipts for " + zone + ", so nameservers are held until every route in the zone can be checked."
+		f.detail = "Dockwell couldn't read DNS receipts or shared certificates for " + zone + ", so nameservers are held until the zone can be checked."
 	case waitingOn == publish.WaitingUnjoined && len(preSwitchHold.BlockedOtherConn) > 0 && len(preSwitchHold.BlockedTunnel) == 0 && len(preSwitchHold.BlockedCloudEntry) == 0:
 		first := preSwitchHold.BlockedOtherConn[0]
 		f.facts = Facts{Variant: "dns_move_zone_other_connection", Where: to, Server: first.Domain}
@@ -713,20 +801,22 @@ func (s *signals) movesUncovered(ctx context.Context, full bool) ([]finding, err
 				}
 				provider := gapLabel(m, g)
 				var otherHoldFix string
-				// X1: when the move's zone is held, an other-side gap alert
-				// must never tell channels to copy and set nameservers.
+				// X1, d2: when the move's zone is held (by another domain or a shared
+				// wildcard certificate), an other-side gap alert must never tell
+				// channels to copy and set nameservers.
 				if side == store.DNSMoveOther && needHold {
 					var hold publish.ZoneHoldResult
+					var certHold publish.ZoneCertificateHoldResult
 					zone := cmp.Or(m.FromZone, m.ToZone, m.Domain)
 					if m.BatchID != "" {
 						hold = holdData.batchHoldFor(m.BatchID)
+						certHold = holdData.batchCertHoldFor(m.BatchID)
 						zone = cmp.Or(holdData.batches[m.BatchID].Zone, zone)
 					} else {
 						hold = holdData.standaloneHoldFor(m.Domain)
+						certHold = holdData.standaloneCertHoldFor(m.Domain)
 					}
-					if hold.HasHold() {
-						otherHoldFix = publish.HoldReasonForOtherGap(hold, zone, m.FromProvider, m.BatchID != "")
-					}
+					otherHoldFix = publish.HoldReasonForOtherGapWithCerts(hold, certHold, zone, m.FromProvider, m.BatchID != "")
 				}
 				f.verdict, f.serverID = holds, g.ServerID
 				f.facts = Facts{Variant: "dns_move_" + side + "_" + kind, Where: provider, Server: names[g.ServerID]}

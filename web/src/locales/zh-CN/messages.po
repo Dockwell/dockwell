@@ -851,6 +851,18 @@ msgstr "某个计划任务在失败后成功了"
 msgid "A service"
 msgstr "某个服务"
 
+msgid "A shared certificate in {service} also covers names outside the zone, so it can't move with the zone alone."
+msgstr "{service} 中的共享证书还涵盖了区域外的名称，因此不能仅随该区域迁移。"
+
+msgid "A shared certificate in {subject} is still on the old provider after switching to {where}"
+msgstr "{subject} 切换到 {where} 后，其中的共享证书仍在旧提供商上"
+
+msgid "A shared wildcard certificate in the same zone is still on the old provider, so switching nameservers outside a zone move would break its renewals."
+msgstr "同一区域中的共享通配符证书仍在旧提供商上，因此在区域迁移之外切换名称服务器会中断其续期。"
+
+msgid "A shared wildcard certificate in {service} still renews through the old provider after switching to {target}."
+msgstr "切换到 {target} 后，{service} 中的共享通配符证书仍通过旧提供商续期。"
+
 msgid "Accepted a terminal invitation on {server}"
 msgstr "接受了 {server} 上的终端邀请"
 
@@ -2273,8 +2285,14 @@ msgstr "{subject} 迁移至 {where} 被区域中无法加入的域名暂缓"
 msgid "{subject}'s move to {where} is held by a domain on another connection"
 msgstr "{subject} 迁移至 {where} 因另一个连接上的域名而暂缓"
 
+msgid "{subject}'s move to {where} is held by a multi-zone shared certificate"
+msgstr "{subject} 向 {where} 的迁移因跨区域共享证书而暂缓"
+
 msgid "{subject}'s move to {where} is held by {server} on another connection"
 msgstr "{subject} 迁移至 {where} 因另一个连接上的 {server} 而暂缓"
+
+msgid "{subject}'s move to {where} waits because a shared wildcard certificate uses its zone"
+msgstr "{subject} 向 {where} 的迁移正在等待，因为有共享通配符证书使用其区域"
 
 msgid "{subject}'s move to {where} waits because other domains share its zone"
 msgstr "{subject} 迁移至 {where} 正在等待，因为同一区域中还有其他域名"
@@ -16788,6 +16806,9 @@ msgstr "保留容器标识和文件。"
 msgid "Keeps settings edited outside Dockwell"
 msgstr "保留在 Dockwell 外更改的设置"
 
+msgid "Keeps shared certificate {cert} ({domains}) renewing through {fromProvider}."
+msgstr "保持共享证书 {cert}（{domains}）继续通过 {fromProvider} 续期。"
+
 msgid "Keeps {domain} serving through {fromProvider} and lets go of the new records at {toProvider} without contacting it."
 msgstr "保持 {domain} 通过 {fromProvider} 提供服务，并放弃对 {toProvider} 处新记录的托管而不联系对方。"
 
@@ -16850,6 +16871,9 @@ msgstr "同时迁移 fail2ban 的 sshd 防护规则。"
 
 msgid "Move {database}"
 msgstr "移动 {database}"
+
+msgid "Moves shared certificate {cert} ({domains}) with {zone}: renewals hand off to {toProvider} once public DNS agrees, and Finish switches the certificate to {toProvider}."
+msgstr "随 {zone} 一同迁移共享证书 {cert}（{domains}）：一旦公共 DNS 达成一致，续期将交由 {toProvider} 处理，完成迁移时将证书切换至 {toProvider}。"
 
 msgid "Moves {names} on, which an install of each can upgrade to."
 msgstr "更新 {names}，已安装的实例可以升级到新版本。"
@@ -17035,6 +17059,9 @@ msgstr "不再跟随分支，停留在此提交，直到你移动它。"
 
 msgid "Stops on every placed server"
 msgstr "在部署此工作负载的所有服务器上停止"
+
+msgid "Switches shared certificate {cert} ({domains}) to renew through {toProvider} instead of {fromProvider}."
+msgstr "将共享证书 {cert}（{domains}）切换为通过 {toProvider} 而非 {fromProvider} 续期。"
 
 msgid "Switches {domain} to {toProvider} and lets go of the old records at {fromProvider} without contacting it."
 msgstr "将 {domain} 切换至 {toProvider}，并放弃对 {fromProvider} 处旧记录的托管而不联系对方。"
@@ -21304,6 +21331,12 @@ msgstr "{domain} 在 {toLabel} 的 DNS 记录已更改。请恢复提供服务�
 msgid "A record at {toLabel} is held until its server serves {domain}."
 msgstr "{toLabel} 的一条记录正暂存，待其服务器开始提供 {domain} 后写入。"
 
+msgid "A shared certificate in {zone} also covers names outside {zone}, so it can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificate first."
+msgstr "{zone} 中的共享证书还涵盖了 {zone} 以外的名称，因此不能仅随 {zone} 迁移。请先让安装管理员将 {zone} 的名称拆分到单独的证书中。"
+
+msgid "A shared wildcard certificate in {zone} is still on {fromLabel}, so switching nameservers outside a zone move would break its renewals. Move {zone} as a zone batch instead."
+msgstr "{zone} 中的共享通配符证书仍在 {fromLabel} 上，因此在区域迁移之外切换名称服务器会中断其续期。请改用区域批次迁移 {zone}。"
+
 msgid "Another domain in {zone} has a Hetzner Cloud entry change or cleanup pending, so switching nameservers would take it offline. Finish or review its Hetzner Cloud entry cleanup in Traffic path before switching nameservers."
 msgstr "{zone} 中有另一个域名存在正在进行或待清理的 Hetzner Cloud 入口变更，切换名称服务器会导致其下线。请在切换名称服务器前，于流量路径中等待该 Hetzner Cloud 入口变更完成或审核其清理。"
 
@@ -24236,6 +24269,9 @@ msgstr "请让安装管理员或对 {standaloneZone} 中每个项目都有权限
 msgid "Ask an install admin or someone with access to every project in {zone} to add this domain to the move."
 msgstr "请让安装管理员或拥有 {zone} 中所有项目权限的成员将此域名加入迁移。"
 
+msgid "Ask an install admin to move the whole zone with its shared certificate."
+msgstr "请让安装管理员连同共享证书一起迁移整个区域。"
+
 msgid "Back to the replica that served a visitor, else the fewest connections"
 msgstr "发回之前为访客提供服务的副本，否则选连接最少的副本"
 
@@ -24260,8 +24296,14 @@ msgstr "已恢复 · 它的私有网络未启用"
 msgid "Balancing"
 msgstr "负载均衡"
 
+msgid "Blocked by multi-zone certificate"
+msgstr "因跨区域证书受阻"
+
 msgid "Cached DS records expire in {span} · {at}"
 msgstr "缓存的 DS 记录将在 {span} 后过期 · {at}"
+
+msgid "Can't check zone records"
+msgstr "无法检查区域记录"
 
 msgid "Can't read the traffic path"
 msgstr "无法读取流量路径"
@@ -24324,11 +24366,11 @@ msgstr "失败的 Hetzner Cloud 入口正等待清理，流量目前由直连 DN
 msgid "Dockwell can't read public DNS now, so it keeps renewing through {pinned}."
 msgstr "Dockwell 现在无法读取公开 DNS，因此继续通过 {pinned} 续签。"
 
-msgid "Dockwell couldn't read DNS receipts for {standaloneZone}, so nameservers are held until every route in the zone can be checked."
-msgstr "Dockwell 无法读取 {standaloneZone} 的 DNS 记录凭据，因此在检查完区域内所有路由前暂缓切换名称服务器。"
+msgid "Dockwell couldn't read DNS receipts or shared certificates for {standaloneZone}, so nameservers are held until the zone can be checked."
+msgstr "Dockwell 无法读取 {standaloneZone} 的 DNS 记录凭据或共享证书，因此在检查完该区域前暂缓切换名称服务器。"
 
-msgid "Dockwell couldn't read DNS receipts for {zone} to check every domain in the zone."
-msgstr "Dockwell 无法读取 {zone} 的 DNS 记录回执，无法检查该区域中的每个域名。"
+msgid "Dockwell couldn't read DNS receipts or shared certificates for {zone} to check the zone."
+msgstr "Dockwell 无法读取 {zone} 的 DNS 记录凭据或共享证书以检查该区域。"
 
 msgid "Finish is available after {finishAt}."
 msgstr "{finishAt} 后可以完成迁移。"
@@ -24421,6 +24463,9 @@ msgstr "一起迁移 {zone} 中的全部 {zoneTotal} 个域名需要安装管理
 msgid "Moving to {toLabel} · DNSSEC still active"
 msgstr "正在迁移至 {toLabel} · DNSSEC 仍处于启用状态"
 
+msgid "Moving to {toLabel} · blocked by multi-zone certificate"
+msgstr "正在迁移至 {toLabel} · 因跨区域证书受阻"
+
 msgid "Moving to {toLabel} · can't check DNSSEC"
 msgstr "正在迁移至 {toLabel} · 无法检查 DNSSEC"
 
@@ -24453,6 +24498,12 @@ msgstr "正在迁移至 {toLabel} · 等待委派生效"
 
 msgid "Moving to {toLabel} · waiting to move whole zone"
 msgstr "正在迁移至 {toLabel} · 等待整区迁移"
+
+msgid "Moving {zone} includes a shared certificate and needs an install admin."
+msgstr "迁移 {zone} 包含共享证书，需要安装管理员操作。"
+
+msgid "Moving {zone} needs an install admin."
+msgstr "迁移 {zone} 需要安装管理员操作。"
 
 msgid "New · {toLabel}, proxied"
 msgstr "新提供商 · {toLabel}，已代理"
@@ -24585,8 +24636,20 @@ msgstr "由 {server} 提供服务"
 msgid "Set these nameservers at your registrar"
 msgstr "在域名注册商处设置这些域名服务器"
 
+msgid "Shared certificate {previewMultiZoneList} also covers names outside {zone}, so it can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificate first."
+msgstr "共享证书 {previewMultiZoneList} 还涵盖了 {zone} 以外的名称，因此不能仅随 {zone} 迁移。请先让安装管理员将 {zone} 的名称拆分到单独的证书中。"
+
+msgid "Shared certificate {siblingCertVisibleList} also covers names outside {standaloneZone}, so it can't move with {standaloneZone} alone. Have an install admin split {standaloneZone}'s names into their own certificate first."
+msgstr "共享证书 {siblingCertVisibleList} 还涵盖了 {standaloneZone} 以外的名称，因此不能仅随 {standaloneZone} 迁移。请先让安装管理员将 {standaloneZone} 的名称拆分到单独的证书中。"
+
+msgid "Shared certificate {siblingCertVisibleList} is still on {fromLabel} after {standaloneZone} switched to {toLabel}. Move {standaloneZone} as a zone batch or have an install admin update the certificate before finishing."
+msgstr "{standaloneZone} 切换到 {toLabel} 后，共享证书 {siblingCertVisibleList} 仍在 {fromLabel} 上。请在完成迁移前以区域批次迁移 {standaloneZone}，或让安装管理员更新该证书。"
+
 msgid "Switching {standaloneZone}'s nameservers now would take {siblingVisibleList} offline because they are still on {fromLabel}."
 msgstr "现在切换 {standaloneZone} 的名称服务器会导致 {siblingVisibleList} 离线，因为它们仍在 {fromLabel} 上。"
+
+msgid "Switching {standaloneZone}'s nameservers outside a zone move would break renewals for shared certificate {siblingCertVisibleList} on {fromLabel}."
+msgstr "在区域迁移之外切换 {standaloneZone} 的名称服务器会中断 {fromLabel} 上共享证书 {siblingCertVisibleList} 的续期。"
 
 msgid "TTL"
 msgstr "TTL"
@@ -24629,6 +24692,9 @@ msgstr "请先在流量路径中等待另一个域名的 Hetzner Cloud 入口变
 
 msgid "Waiting for {domain}'s automatic certificate to be issued. Start the move once it's ready."
 msgstr "正在等待 {domain} 的自动证书签发。签发完成后再开始迁移。"
+
+msgid "Waiting on whole-zone move"
+msgstr "等待整区迁移"
 
 #. placeholder {0}: site.domain
 msgid "Website · {0}"
@@ -24729,6 +24795,9 @@ msgstr "{pinned} 现在无法为此项目证明该域名，因此续签会失败
 msgid "{pinned} can't prove this domain for its project now, so renewal fails. Renew through whichever of {allMatches} holds the live zone."
 msgstr "{pinned} 现在无法为此项目证明该域名，因此续签会失败。请改为通过 {allMatches} 中持有当前生效区域的那个连接续签。"
 
+msgid "{previewMultiZoneTotal, plural, one {# shared certificate in {zone} also covers names outside {zone}, so it can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificate first.} other {# shared certificates in {zone} also cover names outside {zone}, so they can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificates first.}}"
+msgstr "{previewMultiZoneTotal, plural, other {{zone} 中有 # 个共享证书还涵盖了 {zone} 以外的名称，因此不能仅随 {zone} 迁移。请先让安装管理员将 {zone} 的名称拆分到单独的证书中。}}"
+
 msgid "{previewOtherList} publish through {previewOtherConn}, another connection to {zone}. Publish them through {entryConn} to move them with the zone."
 msgstr "{previewOtherList} 通过 {previewOtherConn} 发布，这是指向 {zone} 的另一个连接。请先通过 {entryConn} 发布它们，才能随该区域一起迁移。"
 
@@ -24741,6 +24810,15 @@ msgstr "{previewOtherTotal, plural, other {{zone} 中还有 # 个域名通过同
 #. placeholder {0}: entry.zone
 msgid "{providerName}, zone {0}"
 msgstr "{providerName}，区域 {0}"
+
+msgid "{siblingCertTotal, plural, one {# shared certificate in {standaloneZone} also covers names outside {standaloneZone}, so it can't move with {standaloneZone} alone. Have an install admin split {standaloneZone}'s names into their own certificate first.} other {# shared certificates in {standaloneZone} also cover names outside {standaloneZone}, so they can't move with {standaloneZone} alone. Have an install admin split {standaloneZone}'s names into their own certificates first.}}"
+msgstr "{siblingCertTotal, plural, other {{standaloneZone} 中有 # 个共享证书还涵盖了 {standaloneZone} 以外的名称，因此不能仅随 {standaloneZone} 迁移。请先让安装管理员将 {standaloneZone} 的名称拆分到单独的证书中。}}"
+
+msgid "{siblingCertTotal, plural, one {# shared certificate in {standaloneZone} is still on {fromLabel} after {standaloneZone} switched to {toLabel}. Move {standaloneZone} as a zone batch or have an install admin update the certificate before finishing.} other {# shared certificates in {standaloneZone} are still on {fromLabel} after {standaloneZone} switched to {toLabel}. Move {standaloneZone} as a zone batch or have an install admin update the certificates before finishing.}}"
+msgstr "{siblingCertTotal, plural, other {{standaloneZone} 切换到 {toLabel} 后，仍有 # 个共享证书在 {fromLabel} 上。请在完成迁移前以区域批次迁移 {standaloneZone}，或让安装管理员更新证书。}}"
+
+msgid "{siblingCertTotal, plural, one {Switching {standaloneZone}'s nameservers outside a zone move would break renewals for # shared certificate still on {fromLabel}.} other {Switching {standaloneZone}'s nameservers outside a zone move would break renewals for # shared certificates still on {fromLabel}.}}"
+msgstr "{siblingCertTotal, plural, other {在区域迁移之外切换 {standaloneZone} 的名称服务器会中断仍在 {fromLabel} 上的 # 个共享证书的续期。}}"
 
 msgid "{siblingTotal, plural, one {# other domain in {standaloneZone} is still on {fromLabel} after {standaloneZone} switched to {toLabel}, so it doesn't resolve. Publish it through {toLabel}, move the whole zone, or remove its route before finishing.} other {# other domains in {standaloneZone} are still on {fromLabel} after {standaloneZone} switched to {toLabel}, so they don't resolve. Publish them through {toLabel}, move the whole zone, or remove their routes before finishing.}}"
 msgstr "{siblingTotal, plural, one {{standaloneZone} 切换到 {toLabel} 后，该区域中还有 # 个域名留在 {fromLabel}，因此无法解析。请在完成前通过 {toLabel} 发布它、迁移整个区域，或移除其路由。} other {{standaloneZone} 切换到 {toLabel} 后，该区域中还有 # 个域名留在 {fromLabel}，因此无法解析。请在完成前通过 {toLabel} 发布它们、迁移整个区域，或移除它们的路由。}}"
@@ -24759,6 +24837,15 @@ msgstr "{siblingVisibleList} 通过 {standaloneZone} 的另一个连接 {sibling
 
 msgid "{totalMembers, plural, one {# domain} other {# domains}}"
 msgstr "{totalMembers, plural, other {# 个域名}}"
+
+msgid "{zoneTotal, plural, one {Moves # domain ({previewList}) and shared certificate {previewCertList} in {zone} together.} other {Moves # domains ({previewList}) and shared certificate {previewCertList} in {zone} together.}}"
+msgstr "{zoneTotal, plural, other {将 {zone} 中的 # 个域名（{previewList}）与共享证书 {previewCertList} 一同迁移。}}"
+
+msgid "{zoneTotal, plural, one {Moves # domain and 1 shared certificate in {zone} together.} other {Moves # domains and 1 shared certificate in {zone} together.}}"
+msgstr "{zoneTotal, plural, other {将 {zone} 中的 # 个域名与 1 个共享证书一同迁移。}}"
+
+msgid "{zoneTotal, plural, one {Moves # domain and {previewCertTotal} shared certificates in {zone} together.} other {Moves # domains and {previewCertTotal} shared certificates in {zone} together.}}"
+msgstr "{zoneTotal, plural, other {将 {zone} 中的 # 个域名与 {previewCertTotal} 个共享证书一同迁移。}}"
 
 msgid "{zone} has a DNS move in progress."
 msgstr "{zone} 正在进行 DNS 迁移。"
@@ -24787,9 +24874,6 @@ msgstr "受区域内其他域名阻塞"
 msgid "Can't check DNSSEC"
 msgstr "无法检查 DNSSEC"
 
-msgid "Can't check zone records"
-msgstr "无法检查区域记录"
-
 msgid "Can't read delegation"
 msgstr "无法读取委派"
 
@@ -24804,6 +24888,9 @@ msgstr "正在检查解析响应"
 
 msgid "Copy the DNS records for manual domains in {zone} ({manualVisibleList}) to {toLabel} before switching nameservers."
 msgstr "请先将 {zone} 中手动管理域名（{manualVisibleList}）的 DNS 记录复制到 {toLabel}，再切换名称服务器。"
+
+msgid "Dockwell couldn't read DNS receipts or shared certificates for {zone}, so nameservers are held until the zone can be checked."
+msgstr "Dockwell 无法读取 {zone} 的 DNS 记录凭据或共享证书，因此在检查完该区域前暂缓切换名称服务器。"
 
 msgid "Domains in {zone} move"
 msgstr "{zone} 迁移中的域名"
@@ -24832,6 +24919,12 @@ msgstr "域名服务器不匹配"
 msgid "Other domains still on {fromLabel}"
 msgstr "其他域名仍在 {fromLabel} 上"
 
+msgid "Public DNS points at {toLabel}, which doesn't hold {zone} for this certificate, so renewal fails."
+msgstr "公共 DNS 指向 {toLabel}，但该提供商未持有此证书所需的区域 {zone}，因此续期会失败。"
+
+msgid "Public DNS points at {toLabel}, which doesn't hold {zone} for this certificate, so renewal fails. An install admin can fix it under Integrations."
+msgstr "公共 DNS 指向 {toLabel}，但该提供商未持有此证书所需的区域 {zone}，因此续期会失败。安装管理员可在集成中修复。"
+
 msgid "Ready to finish"
 msgstr "可以完成迁移"
 
@@ -24850,14 +24943,26 @@ msgstr "解除 {zone} 的 DNS 管理"
 msgid "Releasing"
 msgstr "正在解除"
 
+msgid "Renews through {provider} · the zone moved to {provider}"
+msgstr "通过 {provider} 续期 · 该区域已迁移至 {provider}"
+
 msgid "Set these nameservers for {zone} at your registrar"
 msgstr "请在域名注册商处为 {zone} 设置以下域名服务器"
+
+msgid "Shared certificate {multiZoneVisibleList} also covers names outside {zone}, so it can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificate first."
+msgstr "共享证书 {multiZoneVisibleList} 还涵盖了 {zone} 以外的名称，因此不能仅随 {zone} 迁移。请先让安装管理员将 {zone} 的名称拆分到单独的证书中。"
+
+msgid "Shared certificates in {zone} move"
+msgstr "{zone} 迁移中的共享证书"
 
 msgid "Syncing records"
 msgstr "正在同步记录"
 
 msgid "Syncing records to {toLabel}"
 msgstr "正在同步记录至 {toLabel}"
+
+msgid "This move includes a shared certificate. Ask an install admin to act on it."
+msgstr "此迁移包含共享证书，请让安装管理员操作。"
 
 msgid "Waiting for DNSSEC to turn off"
 msgstr "等待关闭 DNSSEC"
@@ -24879,6 +24984,10 @@ msgstr "等待其他域名加入"
 
 msgid "Waiting on cache"
 msgstr "正在等待缓存过期"
+
+#. placeholder {0}: batch.hiddenCertificates
+msgid "{0, plural, one {+# shared certificate in another project} other {+# shared certificates in other projects}}"
+msgstr "{0, plural, other {+ 其他项目中的 # 个共享证书}}"
 
 msgid "{blockedTotal, plural, one {# domain in {zone} has a Hetzner Cloud entry change or cleanup pending on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Finish or review its Hetzner Cloud entry cleanup in Traffic path, then add it to the move or publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} have Hetzner Cloud entry changes or cleanups pending on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Finish or review their Hetzner Cloud entry cleanups in Traffic path, then add them to the move or publish them through {toLabel}, or remove their routes before finishing.}}"
 msgstr "{blockedTotal, plural, one {{zone} 中有 # 个域名在 {fromLabel} 上存在正在进行或待清理的 Hetzner Cloud 入口变更，在 {zone} 切换到 {toLabel} 后无法解析。请先在流量路径中等待该 Hetzner Cloud 入口变更完成或审核其清理，然后将其加入迁移、通过 {toLabel} 发布，或在完成前移除其路由。} other {{zone} 中有 # 个域名在 {fromLabel} 上存在正在进行或待清理的 Hetzner Cloud 入口变更，在 {zone} 切换到 {toLabel} 后无法解析。请先在流量路径中等待这些 Hetzner Cloud 入口变更完成或审核其清理，然后将它们加入迁移、通过 {toLabel} 发布，或在完成前移除它们的路由。}}"
@@ -24942,6 +25051,9 @@ msgstr "{manualTotal, plural, other {请先将 {zone} 中 # 个手动管理域�
 
 msgid "{mins} min"
 msgstr "{mins} 分钟"
+
+msgid "{multiZoneCertTotal, plural, one {# shared certificate in {zone} also covers names outside {zone}, so it can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificate first.} other {# shared certificates in {zone} also cover names outside {zone}, so they can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificates first.}}"
+msgstr "{multiZoneCertTotal, plural, other {{zone} 中有 # 个共享证书还涵盖了 {zone} 以外的名称，因此不能仅随 {zone} 迁移。请先让安装管理员将 {zone} 的名称拆分到单独的证书中。}}"
 
 msgid "{unjoinedTotal, plural, one {# domain in {zone} is still on {fromLabel} after {zone} switched to {toLabel}, so it doesn't resolve. Add it to this move or remove its route before finishing.} other {# domains in {zone} are still on {fromLabel} after {zone} switched to {toLabel}, so they don't resolve. Add them to this move or remove their routes before finishing.}}"
 msgstr "{unjoinedTotal, plural, other {{zone} 切换到 {toLabel} 后，区域内还有 # 个域名仍在 {fromLabel} 上，因此无法解析。完成前请将它们加入此次迁移或移除其路由。}}"
