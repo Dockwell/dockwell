@@ -355,15 +355,16 @@ func (h *Handler) promotionEdits(ctx context.Context, db *placed, selected repli
 	return edits, notes, err
 }
 
-func (h *Handler) repointReplicaLinks(ctx context.Context, tx *store.Tx, db *placed, p *spec.PostgresReplica, endpoint string) ([]revision.Edit, []revision.Note, error) {
-	decode := func(ctx context.Context, tx *store.Tx, at store.SpecAt, stored []byte) (proto.Message, error) {
-		values, rejected, err := h.keeper.DecodeEach(ctx, tx, []store.StoredSpec{{At: at, Spec: stored}})
-		if err != nil {
-			return nil, err
-		}
-		return values[0], rejected[0]
+func (h *Handler) decodeResource(ctx context.Context, tx *store.Tx, at store.SpecAt, stored []byte) (proto.Message, error) {
+	values, rejected, err := h.keeper.DecodeEach(ctx, tx, []store.StoredSpec{{At: at, Spec: stored}})
+	if err != nil {
+		return nil, err
 	}
-	edits, notes, err := revision.RepointServiceLinks(ctx, tx, db.ref, db.spec.GetApp().GetPostgresPrimaryAddress(), endpoint, p.GetPort(), p.GetServer(), decode)
+	return values[0], rejected[0]
+}
+
+func (h *Handler) repointReplicaLinks(ctx context.Context, tx *store.Tx, db *placed, p *spec.PostgresReplica, endpoint string) ([]revision.Edit, []revision.Note, error) {
+	edits, notes, err := revision.RepointServiceLinks(ctx, tx, db.ref, db.spec.GetApp().GetPostgresPrimaryAddress(), endpoint, p.GetPort(), p.GetServer(), h.decodeResource)
 	if errors.Is(err, revision.ErrInvalid) {
 		return nil, nil, replicaProblem("replica_link_cutover", err.Error())
 	}

@@ -24,6 +24,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource/container"
 	"github.com/dockwell/dockwell/internal/resource/firewall"
 	"github.com/dockwell/dockwell/internal/resource/service"
+	"github.com/dockwell/dockwell/internal/resource/volume"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/secrets/secretstest"
@@ -74,7 +75,7 @@ func engineWith(t *testing.T, b store.Backend, servers int) (*Handler, *revision
 	}); err != nil {
 		t.Fatal(err)
 	}
-	kinds := resource.NewRegistry(&container.Driver{}, &firewall.Driver{}, &service.Driver{})
+	kinds := resource.NewRegistry(&container.Driver{}, &firewall.Driver{}, &service.Driver{}, &volume.Driver{})
 	e := revision.New(db, kinds, f, secretstest.Keeper(db, kinds), logger)
 	return New(e, nil, db, logger), e, f, db
 }

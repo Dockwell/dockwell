@@ -1148,7 +1148,7 @@ func (p *Plan) KeyPairs() map[string][]string {
 func (p *Plan) Destructive() bool {
 	// A removal cuts a server off, which nothing puts back (ADR 0090), and an app
 	// moved onto an empty database of another engine leaves its data behind (ADR 0084).
-	if p.Removes != nil || p.Empties != "" {
+	if p.Removes != nil || p.Empties != "" || p.DeletesDatabaseRetiredCopy() {
 		return true
 	}
 	steps := p.Steps()
@@ -3693,6 +3693,17 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 	}
 	// The server a removal takes out takes no step for what it leaves there.
 	removal = leaving(items, removal)
+	if slices.ContainsFunc(items, func(it item) bool {
+		return it.ref.Kind == volumeKind && it.current != nil || cloudKind(it.ref.Kind) && it.spec == nil
+	}) {
+		if err := e.db.View(ctx, func(tx *store.Tx) error {
+			notes, err := e.retiredCopyDeleteNotes(ctx, tx, items, removal)
+			lossNotes = append(lossNotes, notes...)
+			return err
+		}); err != nil {
+			return nil, err
+		}
+	}
 	var servers, removed []string
 	byServer := map[string][]*item{}
 	for i := range items {
@@ -3756,6 +3767,9 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		note := &lossNotes[i]
 		if note.Reason == "ufw_restore_traffic" {
 			fmt.Fprintf(fp, "ufw restore traffic %s|%q\n", ref(note.Ref), note.Names)
+		}
+		if note.Reason == retiredCopyDelete || note.Reason == retiredCopyCloudDelete {
+			fmt.Fprintf(fp, "%s %s|%q\n", note.Reason, ref(note.Ref), retiredCopyNoteNames(note))
 		}
 	}
 	if with.loss != nil {
@@ -5605,6 +5619,12 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		if err := e.unmoved(ctx, tx.Tx, c, items); err != nil {
 			return err
 		}
+		if err := e.keepDatabaseCopiesOnRemoval(ctx, tx, items, plan.Removes); err != nil {
+			return err
+		}
+		if err := e.keepPromotedDatabaseCopies(ctx, tx, items, rollback); err != nil {
+			return err
+		}
 		if err := e.checkMeshPaths(items, create == nil); err != nil {
 			return err
 		}
@@ -5635,6 +5655,18 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		reviewed := plan.Notes
 		if asked != nil && asked.plan != nil {
 			reviewed = asked.plan.Notes
+		}
+		retired, err := e.retiredCopyDeleteNotes(ctx, tx.Tx, items, plan.Removes)
+		if err != nil {
+			return err
+		}
+		for i := range retired {
+			note := &retired[i]
+			if !slices.ContainsFunc(reviewed, func(n Note) bool {
+				return n.Reason == note.Reason && n.Ref == note.Ref && slices.Equal(retiredCopyNoteNames(&n), retiredCopyNoteNames(note))
+			}) {
+				return fault.New(ErrPlanChanged, "%s now holds the old primary's data. Review this change again", note.Ref.Name)
+			}
 		}
 		for i := range items {
 			it := &items[i]

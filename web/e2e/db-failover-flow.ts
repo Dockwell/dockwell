@@ -50,6 +50,7 @@ interface PhoneStatus {
   state: string;
   fields: Buffer[];
   replicaState?: string;
+  retiredVolume?: string;
   updateNeeded?: boolean;
   label: string;
   detail: RegExp;
@@ -174,6 +175,7 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
       ...(phoneStatus ? [bytes(8, primary.id), bytes(11, "f".repeat(112))] : []),
       bytes(16, "dbr_standby"),
       ...(phoneStatus?.updateNeeded ? [number(19, 1)] : []),
+      ...(phoneStatus?.retiredVolume ? [bytes(690, phoneStatus.retiredVolume)] : []),
     ]);
 
   const encodeFailoverStatus = () => {
@@ -484,7 +486,8 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
       {
         state: "failed_over",
         fields: rebuilt,
-        replicaState: "fence_pending",
+        replicaState: "retired",
+        retiredVolume: "vol_stopped_copy",
         label: "after failover",
         detail: /Automatic failover is off/,
         banner: sync ? /Zero committed writes were lost/ : /Up to 48 s of recent writes/,
@@ -543,6 +546,13 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
       if (state.updateNeeded) await panel.getByText("Update needed", { exact: true }).waitFor();
       await panel.getByTitle(longStandby, { exact: true }).first().waitFor();
       if (state.action) await page.getByText(state.action, { exact: true }).waitFor();
+      if (state.retiredVolume) {
+        const copy = panel.getByRole("link", { name: "Open stopped copy" });
+        await copy.waitFor();
+        if ((await copy.getAttribute("href")) !== `/volumes/${state.retiredVolume}`) {
+          throw new Error("db-failover: the stopped copy link did not use the reviewed volume ID");
+        }
+      }
       await assertOverviewFits(`${test.name} ${state.label}`);
       if (state.state === "armed") {
         await panel.getByRole("button", { name: "Settings" }).click();

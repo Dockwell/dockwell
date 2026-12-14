@@ -91,6 +91,18 @@ export function useRestoreWhole(): { restore: (backup: Backup) => void; confirmi
       entries?.find((e) => e.id === install.pin?.entry)?.category === "databases" &&
       Object.keys(install.pin?.needs ?? {}).length === 0;
     if (!offered || !place || !install) {
+      if (backup.oldPrimaryCopy) {
+        sheet.open({
+          kind: "plan",
+          make: () =>
+            Promise.reject(
+              new Error(
+                t`This backup holds the old primary’s data. An admin can restore it as a separate catalog database, or download it for recovery on another server.`,
+              ),
+            ),
+        });
+        return;
+      }
       replace(backup.id);
       return;
     }
@@ -276,20 +288,31 @@ function RestoreSheet({
           <span>{size}</span>
         )}
       </p>
-      <fieldset className="app-front">
-        <legend className="dw-field-label">
-          <Trans>Restore to</Trans>
-        </legend>
-        {choices.map((choice) => (
-          <label key={choice.value} className={to === choice.value ? "app-front-choice is-on" : "app-front-choice"}>
-            <input type="radio" name="restore-to" checked={to === choice.value} onChange={() => setTo(choice.value)} />
-            <span className="app-front-text">
-              <span className="app-front-name">{choice.label}</span>
-              <span className="app-front-hint">{choice.hint}</span>
-            </span>
-          </label>
-        ))}
-      </fieldset>
+      {backup.oldPrimaryCopy ? (
+        <p>
+          <Trans>Restore the old primary’s data as a separate database so you can check its writes.</Trans>
+        </p>
+      ) : (
+        <fieldset className="app-front">
+          <legend className="dw-field-label">
+            <Trans>Restore to</Trans>
+          </legend>
+          {choices.map((choice) => (
+            <label key={choice.value} className={to === choice.value ? "app-front-choice is-on" : "app-front-choice"}>
+              <input
+                type="radio"
+                name="restore-to"
+                checked={to === choice.value}
+                onChange={() => setTo(choice.value)}
+              />
+              <span className="app-front-text">
+                <span className="app-front-name">{choice.label}</span>
+                <span className="app-front-hint">{choice.hint}</span>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )}
       {to === "new" ? (
         <TextField
           label={t`Name`}

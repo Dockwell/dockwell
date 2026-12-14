@@ -140,9 +140,11 @@ type VolumeInfo struct {
 	// Each server it's on, with what it holds there.
 	Servers []*VolumeOnServer `protobuf:"bytes,8,rep,name=servers,proto3" json:"servers,omitempty"`
 	// The apps that mount it.
-	MountedBy     []*VolumeMount `protobuf:"bytes,9,rep,name=mounted_by,json=mountedBy,proto3" json:"mounted_by,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	MountedBy []*VolumeMount `protobuf:"bytes,9,rep,name=mounted_by,json=mountedBy,proto3" json:"mounted_by,omitempty"`
+	// The preserved old primary, if this volume was left by a database promotion (ADR 0137).
+	RetiredDatabaseCopy *RetiredDatabaseCopy `protobuf:"bytes,690,opt,name=retired_database_copy,json=retiredDatabaseCopy,proto3" json:"retired_database_copy,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *VolumeInfo) Reset() {
@@ -238,6 +240,93 @@ func (x *VolumeInfo) GetMountedBy() []*VolumeMount {
 	return nil
 }
 
+func (x *VolumeInfo) GetRetiredDatabaseCopy() *RetiredDatabaseCopy {
+	if x != nil {
+		return x.RetiredDatabaseCopy
+	}
+	return nil
+}
+
+// RetiredDatabaseCopy identifies a volume the old primary left after promotion.
+type RetiredDatabaseCopy struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	ServerId   string                 `protobuf:"bytes,1,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
+	ServerName string                 `protobuf:"bytes,2,opt,name=server_name,json=serverName,proto3" json:"server_name,omitempty"`
+	// Dockwell confirmed the old primary stopped and fenced on its server.
+	Fenced bool `protobuf:"varint,3,opt,name=fenced,proto3" json:"fenced,omitempty"`
+	// The server no longer belongs to the fleet and Dockwell cannot read the data there.
+	ServerRemoved bool `protobuf:"varint,4,opt,name=server_removed,json=serverRemoved,proto3" json:"server_removed,omitempty"`
+	// Dockwell lacks the original volume's recorded identity and cannot verify an export.
+	ExportIdentityMissing bool `protobuf:"varint,5,opt,name=export_identity_missing,json=exportIdentityMissing,proto3" json:"export_identity_missing,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *RetiredDatabaseCopy) Reset() {
+	*x = RetiredDatabaseCopy{}
+	mi := &file_dockwell_v1_volume_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RetiredDatabaseCopy) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RetiredDatabaseCopy) ProtoMessage() {}
+
+func (x *RetiredDatabaseCopy) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_volume_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RetiredDatabaseCopy.ProtoReflect.Descriptor instead.
+func (*RetiredDatabaseCopy) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_volume_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *RetiredDatabaseCopy) GetServerId() string {
+	if x != nil {
+		return x.ServerId
+	}
+	return ""
+}
+
+func (x *RetiredDatabaseCopy) GetServerName() string {
+	if x != nil {
+		return x.ServerName
+	}
+	return ""
+}
+
+func (x *RetiredDatabaseCopy) GetFenced() bool {
+	if x != nil {
+		return x.Fenced
+	}
+	return false
+}
+
+func (x *RetiredDatabaseCopy) GetServerRemoved() bool {
+	if x != nil {
+		return x.ServerRemoved
+	}
+	return false
+}
+
+func (x *RetiredDatabaseCopy) GetExportIdentityMissing() bool {
+	if x != nil {
+		return x.ExportIdentityMissing
+	}
+	return false
+}
+
 // VolumeOnServer is a volume on one server.
 type VolumeOnServer struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -262,7 +351,7 @@ type VolumeOnServer struct {
 
 func (x *VolumeOnServer) Reset() {
 	*x = VolumeOnServer{}
-	mi := &file_dockwell_v1_volume_proto_msgTypes[3]
+	mi := &file_dockwell_v1_volume_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -274,7 +363,7 @@ func (x *VolumeOnServer) String() string {
 func (*VolumeOnServer) ProtoMessage() {}
 
 func (x *VolumeOnServer) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_volume_proto_msgTypes[3]
+	mi := &file_dockwell_v1_volume_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -287,7 +376,7 @@ func (x *VolumeOnServer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VolumeOnServer.ProtoReflect.Descriptor instead.
 func (*VolumeOnServer) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_volume_proto_rawDescGZIP(), []int{3}
+	return file_dockwell_v1_volume_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *VolumeOnServer) GetServerId() string {
@@ -348,7 +437,7 @@ type VolumeMount struct {
 
 func (x *VolumeMount) Reset() {
 	*x = VolumeMount{}
-	mi := &file_dockwell_v1_volume_proto_msgTypes[4]
+	mi := &file_dockwell_v1_volume_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -360,7 +449,7 @@ func (x *VolumeMount) String() string {
 func (*VolumeMount) ProtoMessage() {}
 
 func (x *VolumeMount) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_volume_proto_msgTypes[4]
+	mi := &file_dockwell_v1_volume_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -373,7 +462,7 @@ func (x *VolumeMount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VolumeMount.ProtoReflect.Descriptor instead.
 func (*VolumeMount) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_volume_proto_rawDescGZIP(), []int{4}
+	return file_dockwell_v1_volume_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *VolumeMount) GetServiceId() string {
@@ -412,7 +501,7 @@ const file_dockwell_v1_volume_proto_rawDesc = "" +
 	"\x10GetVolumeRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"D\n" +
 	"\x11GetVolumeResponse\x12/\n" +
-	"\x06volume\x18\x01 \x01(\v2\x17.dockwell.v1.VolumeInfoR\x06volume\"\xf1\x02\n" +
+	"\x06volume\x18\x01 \x01(\v2\x17.dockwell.v1.VolumeInfoR\x06volume\"\xc8\x03\n" +
 	"\n" +
 	"VolumeInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x124\n" +
@@ -426,7 +515,15 @@ const file_dockwell_v1_volume_proto_rawDesc = "" +
 	"hasOptions\x125\n" +
 	"\aservers\x18\b \x03(\v2\x1b.dockwell.v1.VolumeOnServerR\aservers\x127\n" +
 	"\n" +
-	"mounted_by\x18\t \x03(\v2\x18.dockwell.v1.VolumeMountR\tmountedBy\"\xb9\x01\n" +
+	"mounted_by\x18\t \x03(\v2\x18.dockwell.v1.VolumeMountR\tmountedBy\x12U\n" +
+	"\x15retired_database_copy\x18\xb2\x05 \x01(\v2 .dockwell.v1.RetiredDatabaseCopyR\x13retiredDatabaseCopy\"\xca\x01\n" +
+	"\x13RetiredDatabaseCopy\x12\x1b\n" +
+	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
+	"\vserver_name\x18\x02 \x01(\tR\n" +
+	"serverName\x12\x16\n" +
+	"\x06fenced\x18\x03 \x01(\bR\x06fenced\x12%\n" +
+	"\x0eserver_removed\x18\x04 \x01(\bR\rserverRemoved\x126\n" +
+	"\x17export_identity_missing\x18\x05 \x01(\bR\x15exportIdentityMissing\"\xb9\x01\n" +
 	"\x0eVolumeOnServer\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
 	"\vserver_name\x18\x02 \x01(\tR\n" +
@@ -461,29 +558,31 @@ func file_dockwell_v1_volume_proto_rawDescGZIP() []byte {
 	return file_dockwell_v1_volume_proto_rawDescData
 }
 
-var file_dockwell_v1_volume_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_dockwell_v1_volume_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_dockwell_v1_volume_proto_goTypes = []any{
 	(*GetVolumeRequest)(nil),      // 0: dockwell.v1.GetVolumeRequest
 	(*GetVolumeResponse)(nil),     // 1: dockwell.v1.GetVolumeResponse
 	(*VolumeInfo)(nil),            // 2: dockwell.v1.VolumeInfo
-	(*VolumeOnServer)(nil),        // 3: dockwell.v1.VolumeOnServer
-	(*VolumeMount)(nil),           // 4: dockwell.v1.VolumeMount
-	(*ResourceRef)(nil),           // 5: dockwell.v1.ResourceRef
-	(*timestamppb.Timestamp)(nil), // 6: google.protobuf.Timestamp
+	(*RetiredDatabaseCopy)(nil),   // 3: dockwell.v1.RetiredDatabaseCopy
+	(*VolumeOnServer)(nil),        // 4: dockwell.v1.VolumeOnServer
+	(*VolumeMount)(nil),           // 5: dockwell.v1.VolumeMount
+	(*ResourceRef)(nil),           // 6: dockwell.v1.ResourceRef
+	(*timestamppb.Timestamp)(nil), // 7: google.protobuf.Timestamp
 }
 var file_dockwell_v1_volume_proto_depIdxs = []int32{
 	2, // 0: dockwell.v1.GetVolumeResponse.volume:type_name -> dockwell.v1.VolumeInfo
-	5, // 1: dockwell.v1.VolumeInfo.resource:type_name -> dockwell.v1.ResourceRef
-	6, // 2: dockwell.v1.VolumeInfo.update_time:type_name -> google.protobuf.Timestamp
-	3, // 3: dockwell.v1.VolumeInfo.servers:type_name -> dockwell.v1.VolumeOnServer
-	4, // 4: dockwell.v1.VolumeInfo.mounted_by:type_name -> dockwell.v1.VolumeMount
-	0, // 5: dockwell.v1.VolumeService.GetVolume:input_type -> dockwell.v1.GetVolumeRequest
-	1, // 6: dockwell.v1.VolumeService.GetVolume:output_type -> dockwell.v1.GetVolumeResponse
-	6, // [6:7] is the sub-list for method output_type
-	5, // [5:6] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	6, // 1: dockwell.v1.VolumeInfo.resource:type_name -> dockwell.v1.ResourceRef
+	7, // 2: dockwell.v1.VolumeInfo.update_time:type_name -> google.protobuf.Timestamp
+	4, // 3: dockwell.v1.VolumeInfo.servers:type_name -> dockwell.v1.VolumeOnServer
+	5, // 4: dockwell.v1.VolumeInfo.mounted_by:type_name -> dockwell.v1.VolumeMount
+	3, // 5: dockwell.v1.VolumeInfo.retired_database_copy:type_name -> dockwell.v1.RetiredDatabaseCopy
+	0, // 6: dockwell.v1.VolumeService.GetVolume:input_type -> dockwell.v1.GetVolumeRequest
+	1, // 7: dockwell.v1.VolumeService.GetVolume:output_type -> dockwell.v1.GetVolumeResponse
+	7, // [7:8] is the sub-list for method output_type
+	6, // [6:7] is the sub-list for method input_type
+	6, // [6:6] is the sub-list for extension type_name
+	6, // [6:6] is the sub-list for extension extendee
+	0, // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_volume_proto_init() }
@@ -499,7 +598,7 @@ func file_dockwell_v1_volume_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_volume_proto_rawDesc), len(file_dockwell_v1_volume_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

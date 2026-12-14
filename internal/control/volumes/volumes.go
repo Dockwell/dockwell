@@ -25,6 +25,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/service"
 	"github.com/dockwell/dockwell/internal/resource/volume"
+	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/secrets"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -91,6 +92,9 @@ func (h *Handler) GetVolume(ctx context.Context, req *connect.Request[dockwellv1
 		if servers, err = tx.Placement(ctx, r.ID, r.Revision); err != nil {
 			return err
 		}
+		if out.RetiredDatabaseCopy, err = h.retiredDatabaseCopy(ctx, tx, r); err != nil {
+			return err
+		}
 		list, err := tx.ListServers(ctx)
 		if err != nil {
 			return err
@@ -113,6 +117,30 @@ func (h *Handler) GetVolume(ctx context.Context, req *connect.Request[dockwellv1
 }
 
 var errNotFound = errors.New("no such volume")
+
+func (h *Handler) retiredDatabaseCopy(ctx context.Context, tx *store.Tx, row store.Resource) (*dockwellv1.RetiredDatabaseCopy, error) {
+	retired, err := revision.DatabaseRetiredCopy(ctx, tx, row, h.keeper.Decode)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	server, err := tx.GetServer(ctx, retired.ServerID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	removed := errors.Is(err, store.ErrNotFound) || server.RevokedAt != nil
+	fence, err := tx.GetSetting(ctx, store.DatabaseReplicaFenceKey(retired.DatabaseID, retired.Slot))
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	return &dockwellv1.RetiredDatabaseCopy{
+		ServerId: retired.ServerID, ServerName: cmp.Or(server.Name, retired.ServerName, retired.ServerID),
+		ServerRemoved: removed, Fenced: string(fence) == "fenced",
+		ExportIdentityMissing: !retired.HasExportIdentity(),
+	}, nil
+}
 
 // mountedBy are the services of env that mount the volume name, by name.
 func (h *Handler) mountedBy(ctx context.Context, tx *store.Tx, env, name string) ([]*dockwellv1.VolumeMount, error) {

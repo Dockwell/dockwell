@@ -403,7 +403,7 @@ func (m *Manager) waitServer(ctx context.Context, change store.Change, a *store.
 func actor(c store.Change) string { return cmp.Or(c.AppliedBy, c.Actor) }
 
 func (m *Manager) complete(ctx context.Context, a store.CloudAsset, c store.Change, action string, remove bool) error {
-	err := m.DB.Update(ctx, func(tx *store.Tx) error {
+	record := func(tx *store.Tx) error {
 		if remove {
 			if _, err := tx.CloudAsset(ctx, a.ResourceID); errors.Is(err, store.ErrNotFound) {
 				return nil
@@ -424,7 +424,11 @@ func (m *Manager) complete(ctx context.Context, a store.CloudAsset, c store.Chan
 			ID: id.New(id.Event), At: time.Now(), Actor: actor(c), Surface: cmp.Or(c.AppliedVia, c.ProposedVia),
 			Action: action, Subject: a.Name, Target: a.ServerID, Detail: providerID(a.ProviderID),
 		})
-	})
+	}
+	if remove && a.Kind == string(cloud.ServerKind) && a.ServerID != "" {
+		return m.Engine.RecordCloudServerDeletion(ctx, c.ID, a.ServerID, record)
+	}
+	err := m.DB.Update(ctx, record)
 	if err == nil && !remove && a.ServerID != "" && m.UpdateCloud != nil {
 		m.UpdateCloud(cloudServer(a))
 	}

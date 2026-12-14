@@ -32,6 +32,18 @@ function plan(...resources: Record<string, unknown>[]) {
 const openssl = { name: "openssl", installed: "3.0.13-0ubuntu3.4", available: "3.0.13-0ubuntu3.5", security: true };
 
 describe("what asks for the typed code (ADR 0064)", () => {
+  it("asks for the code and passkey when either a volume deletion or server removal loses old primary data", () => {
+    for (const reason of ["database_retired_copy_delete", "database_retired_copy_cloud_delete"]) {
+      const p = create(PlanSchema, {
+        destructive: true,
+        notes: [{ reason }],
+        removes: reason === "database_retired_copy_cloud_delete" ? { serverId: "srv_1" } : undefined,
+      });
+      expect(needsConfirming(p)).toBe(true);
+      expect(needsPasskey(p)).toBe(true);
+    }
+  });
+
   it("asks for the passkey alone for an install that restarts nothing", () => {
     const p = plan({ install: { packages: [openssl] } });
     expect(needsConfirming(p)).toBe(false);

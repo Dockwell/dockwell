@@ -353,6 +353,13 @@ export function DatabaseReplicas({
   );
   const actions = (row: DatabaseReplica) => {
     if (isActiveFailoverStandby(row)) return null;
+    if (row.retiredVolumeId) {
+      return (
+        <RouterButtonLink size="sm" variant="ghost" to="/volumes/$volumeId" params={{ volumeId: row.retiredVolumeId }}>
+          {row.state === "retired" ? t`Open stopped copy` : t`Open old volume`}
+        </RouterButtonLink>
+      );
+    }
     if (row.state === "retired") {
       // Rebuild lives in the top DatabaseFailoverBanner when failed_over so it is never duplicated.
       return null;

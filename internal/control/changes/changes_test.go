@@ -23,9 +23,11 @@ import (
 	dwid "github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/service"
+	"github.com/dockwell/dockwell/internal/resource/volume"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/seal"
+	"github.com/dockwell/dockwell/internal/secrets/secretstest"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
@@ -256,6 +258,80 @@ func TestApplyRefusesAPITokenAndDemandsPasskeyToArmDatabaseFailover(t *testing.T
 	if !errors.As(err, &cerr) || cerr.Meta().Get(authapi.ReasonKey) != authapi.ReasonNeedsStepUp {
 		t.Fatalf("ApplyChange without passkey proof = %v, want %s", err, authapi.ReasonNeedsStepUp)
 	}
+}
+
+func TestOldPrimaryCopyDeletionRequiresReviewAndPasskey(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		h, e, _, db := engineWith(t, backend, 0)
+		ctx := t.Context()
+		key, err := seal.LoadOrCreate(filepath.Join(t.TempDir(), "key"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.auth, err = auth.New(auth.Config{DB: db, Key: key, Logger: slog.New(slog.DiscardHandler)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var env store.Resource
+		keeper := secretstest.Keeper(db, resource.NewRegistry(&volume.Driver{}))
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			envs, err := tx.ListKind(ctx, "environment")
+			if err != nil {
+				return err
+			}
+			env = envs[0]
+			const change, volumeID = "chg_old_primary", "vol_old_primary"
+			now := time.Now()
+			if err := tx.CreateChange(ctx, store.Change{ID: change, State: store.ChangeApplied, CreatedAt: now, Plan: []byte("{}")}); err != nil {
+				return err
+			}
+			raw, err := proto.Marshal(&resourcev1.Volume{Driver: "local"})
+			if err != nil {
+				return err
+			}
+			sealed, err := keeper.Seal(ctx, tx.Tx, store.InRevision(volumeID, string(volume.Kind), 1), raw)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.AddRevision(ctx, store.NewRevision{
+				Kind: string(volume.Kind), Scope: env.ID, Name: "orders-data", ID: volumeID, Number: 1, Change: change, Spec: sealed, At: now,
+			}); err != nil {
+				return err
+			}
+			return tx.KeepDatabaseRetiredCopy(ctx, store.DatabaseRetiredCopy{
+				VolumeID: volumeID, DatabaseID: "svc_orders", DatabaseName: "orders", ServerID: "srv_old", ServerName: "db-1", Slot: "dw_rep_old",
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		user := store.User{ID: "usr_admin", Role: store.RoleOwner}
+		session := authapi.As(ctx, auth.Client{}, auth.Principal{User: user, Session: store.Session{ID: "ses_1", UserID: user.ID}})
+		for _, edit := range []revision.Edit{
+			{Ref: resource.Ref{Kind: volume.Kind, Scope: env.ID, Name: "orders-data"}},
+			{Ref: resource.Ref{Kind: scope.EnvironmentKind, Scope: env.Scope, Name: env.Name}, WithContents: true},
+		} {
+			edits := []revision.Edit{edit}
+			if edit.Ref.Kind == scope.EnvironmentKind {
+				edits = append(edits, revision.Edit{
+					Ref: resource.Ref{Kind: scope.EnvironmentKind, Scope: env.Scope, Name: "staging"}, Spec: &resourcev1.Environment{},
+				})
+			}
+			plan, err := e.Propose(ctx, revision.Proposal{Summary: "Delete old primary data", Actor: "user:usr_admin", Edits: edits})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !plan.DeletesDatabaseRetiredCopy() || !plan.Destructive() {
+				t.Fatalf("delete %s has no old-primary warning: %+v", edit.Ref.Kind, plan.Notes)
+			}
+			for _, check := range []struct{ fingerprint, reason string }{{"", "needs_confirmation"}, {plan.Fingerprint, authapi.ReasonNeedsStepUp}} {
+				_, err := h.ApplyChange(session, connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: plan.Change, Fingerprint: check.fingerprint}))
+				var got *connect.Error
+				if !errors.As(err, &got) || got.Meta().Get(authapi.ReasonKey) != check.reason {
+					t.Fatalf("apply %s: %v, want %s", edit.Ref.Kind, err, check.reason)
+				}
+			}
+		}
+	})
 }
 
 // TestLastCopyReplicaRemovalRequiresPasskey verifies E4: removing the last

@@ -3,6 +3,7 @@
 package backup
 
 import (
+	"cmp"
 	"compress/gzip"
 	"context"
 	"encoding/json"
@@ -409,12 +410,27 @@ func (r *Runner) SeedNew(ctx context.Context, s Seed) error {
 		err = r.seedDump(ctx, s, t, m, file)
 	} else {
 		resource.Progress(ctx, "Unpacking the backup into "+to.Name)
-		_, err = r.unpack(ctx, t, file)
+		err = r.seedArchive(ctx, s, t, m, file)
 	}
 	if err != nil {
 		return errors.Join(fmt.Errorf("the backup didn't restore into %s: %w. The database it was taken of runs as before", s.Service.Name, err), r.emptySeed(ctx, s, t))
 	}
 	return r.noteSeed(s, SeedDone)
+}
+
+func (r *Runner) seedArchive(ctx context.Context, s Seed, t volume.Target, m *Manifest, file string) error {
+	if !m.RetiredDatabase || engines.Repository(m.Image) != "postgres" {
+		_, err := r.unpack(ctx, t, file)
+		return err
+	}
+	found, _ := s.data()
+	data := cmp.Or(s.App.GetEnv()["PGDATA"], found.Engine.Data(engines.Major(s.App.GetImage())))
+	rel, err := filepath.Rel(found.Target, data)
+	if err != nil || !filepath.IsLocal(rel) {
+		return errors.New("the new PostgreSQL data directory is outside its volume. Choose a database that keeps PGDATA in its data volume")
+	}
+	_, err = r.unpackWith(ctx, t, file, "unpack-postgres-copy", rel)
+	return err
 }
 
 // seedDump loads a dump into the new volume, in a loader of the new database's own

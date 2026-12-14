@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useQuery } from "@connectrpc/connect-query";
-import { type BackupPolicyInfo, BackupService, ChangeService, type VolumeInfo, VolumeService } from "@dockwell/api";
+import {
+  type BackupPolicyInfo,
+  BackupService,
+  ChangeService,
+  Connection,
+  type VolumeInfo,
+  VolumeService,
+} from "@dockwell/api";
 import {
   Button,
   Callout,
@@ -32,6 +39,7 @@ import { PolicySheet } from "../backups/PolicySheet";
 import { useBackups } from "../backups/useBackups";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { MeasuringSize } from "../docker/parts";
+import { useSharedFleetView } from "../servers/useFleet";
 import { EmptyState } from "../shell/EmptyState";
 import { Page } from "../shell/Page";
 import { RefLink } from "../shell/RefLink";
@@ -98,7 +106,8 @@ export function VolumePage({ volumeId }: { volumeId: string }) {
       actions={phone ? undefined : <DeleteVolume volume={volume} />}
     >
       <div className="volume-page">
-        <OnServers volume={volume} />
+        <RetiredCopy volume={volume} />
+        {volume.servers.length > 0 || !volume.retiredDatabaseCopy ? <OnServers volume={volume} /> : null}
         <MountedBy volume={volume} />
         <Backups volume={volume} />
         {/* A phone's header has no room for actions, so Delete comes last, as the page reads. */}
@@ -109,6 +118,24 @@ export function VolumePage({ volumeId }: { volumeId: string }) {
         ) : null}
       </div>
     </Page>
+  );
+}
+
+function RetiredCopy({ volume }: { volume: VolumeInfo }) {
+  const { t } = useLingui();
+  const copy = volume.retiredDatabaseCopy;
+  if (!copy) return null;
+  const server = copy.serverName;
+  return (
+    <Callout tone="warning" title={copy.fenced ? t`Stopped database copy` : t`Old database copy`}>
+      {copy.serverRemoved ? (
+        <Trans>The copy may still hold data on {server}, which has left the fleet.</Trans>
+      ) : copy.fenced ? (
+        <Trans>This copy may contain writes missing from the new primary.</Trans>
+      ) : (
+        <Trans>Dockwell will confirm the copy is stopped when {server} reconnects.</Trans>
+      )}
+    </Callout>
   );
 }
 
@@ -210,7 +237,11 @@ function Backups({ volume }: { volume: VolumeInfo }) {
   const [taking, setTaking] = useState(false);
   const [scheduling, setScheduling] = useState<{ editing?: BackupPolicyInfo }>();
   const may = useMay();
-  const onlyServer = volume.servers.length === 1 ? volume.servers[0] : undefined;
+  const copy = volume.retiredDatabaseCopy;
+  const copyHost = useSharedFleetView()?.servers?.find((server) => server.id === copy?.serverId);
+  const copyOffline = copyHost && copyHost.connection !== Connection.CONNECTED;
+  const copyServer = copy ? volume.servers.find((server) => server.serverId === copy.serverId) : undefined;
+  const onlyServer = copy ? copyServer : volume.servers.length === 1 ? volume.servers[0] : undefined;
   const choice = [
     {
       id: volume.id,
@@ -219,16 +250,17 @@ function Backups({ volume }: { volume: VolumeInfo }) {
       ...(onlyServer ? { serverId: onlyServer.serverId, serverName: onlyServer.serverName } : {}),
     },
   ];
-  const backUp = (
-    <Button
-      size="sm"
-      icon="archive"
-      onClick={() => setTaking(true)}
-      {...may(BackupService.method.createBackup, { environment: env }).off}
-    >
-      <Trans>Back up now</Trans>
-    </Button>
-  );
+  const backUp =
+    !copy || (copy.fenced && !copy.serverRemoved && !copy.exportIdentityMissing && !copyOffline && copyServer?.path) ? (
+      <Button
+        size="sm"
+        icon="archive"
+        onClick={() => setTaking(true)}
+        {...may(BackupService.method.createBackup, { environment: env }).off}
+      >
+        {copy ? t`Export stopped copy` : t`Back up now`}
+      </Button>
+    ) : undefined;
   return (
     <section className="volume-backups" aria-labelledby="volume-backups">
       <div className="volume-section-head">
@@ -238,18 +270,35 @@ function Backups({ volume }: { volume: VolumeInfo }) {
         <span className="volume-spacer" />
         {backups.length > 0 ? backUp : null}
       </div>
-      <PoliciesPanel
-        policies={policies}
-        onAdd={() => setScheduling({})}
-        onEdit={(policy) => setScheduling({ editing: policy })}
-      />
+      {copy?.fenced && !copy.serverRemoved && copy.exportIdentityMissing ? (
+        <p>
+          <Trans>Dockwell can’t verify when this volume was created, so export is unavailable.</Trans>
+        </p>
+      ) : copy?.fenced && !copy.serverRemoved && copyOffline ? (
+        <p>
+          <Trans>Export when {copyHost.name} reconnects.</Trans>
+        </p>
+      ) : null}
+      {copy ? null : (
+        <PoliciesPanel
+          policies={policies}
+          onAdd={() => setScheduling({})}
+          onEdit={(policy) => setScheduling({ editing: policy })}
+        />
+      )}
       {backups.length === 0 ? (
         <EmptyState icon="archive" title={t`No backups of ${name} yet`} action={backUp} />
       ) : (
         <BackupRows backups={backups} caption={t`Backups of ${name}, newest first`} />
       )}
       {taking ? (
-        <BackUpSheet volumes={choice} chosen={volume.id} destinations={destinations} onClose={() => setTaking(false)} />
+        <BackUpSheet
+          volumes={choice}
+          chosen={volume.id}
+          serverId={copy?.serverId ?? ""}
+          destinations={destinations}
+          onClose={() => setTaking(false)}
+        />
       ) : null}
       {scheduling ? (
         <PolicySheet
@@ -289,6 +338,8 @@ function DeleteVolume({ volume, size }: { volume: VolumeInfo; size?: "lg" }) {
         </RefLink>
       </span>
     ) : null;
+  const copy = volume.retiredDatabaseCopy;
+  if (copy && (!copy.fenced || copy.serverRemoved)) return null;
   return (
     <span className="volume-delete">
       {why}
@@ -302,7 +353,7 @@ function DeleteVolume({ volume, size }: { volume: VolumeInfo; size?: "lg" }) {
         onClick={() =>
           sheet.open({
             kind: "propose",
-            summary: t`Delete the volume ${name}`,
+            summary: copy ? t`Delete the stopped copy ${name}` : t`Delete the volume ${name}`,
             edits: [{ resource: { kind: "volume", scope: volume.resource?.scope ?? "", name }, delete: true }],
           })
         }

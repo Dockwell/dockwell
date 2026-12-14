@@ -15189,6 +15189,10 @@ components:
         Backup:
             type: object
             properties:
+                oldPrimaryCopy:
+                    type: boolean
+                    description: A stopped former primary's data. It restores as a
+                        separate database.
                 id:
                     type: string
                     description: The backup's ID, such as "bkp_01JD6Z3R8M9QF2K7T4XW5BNC0V".
@@ -15228,8 +15232,8 @@ components:
                     format: enum
                 database:
                     type: string
-                    description: The database it's a dump of, such as "PostgreSQL".
-                        Empty for any other.
+                    description: The database engine that wrote the backup, such as
+                        "PostgreSQL", when known.
                 sizeBytes:
                     type: string
                     description: Its size on the server's disk, in bytes.
@@ -22213,6 +22217,10 @@ components:
                     type: boolean
                     description: The standby agent needs an update to apply the reviewed
                         cache users.
+                retiredVolumeId:
+                    type: string
+                    description: The old primary's preserved volume, when Dockwell
+                        still holds its record (ADR 0137).
             description: DatabaseReplica is a PostgreSQL standby and the latest reading
                 from its agent.
         DatabaseUser:
@@ -38784,6 +38792,27 @@ components:
                 plan:
                     $ref: '#/components/schemas/GitHookPlan'
             description: ResumeGitLabHooksResponse carries the plan prepared for review.
+        RetiredDatabaseCopy:
+            type: object
+            properties:
+                serverId:
+                    type: string
+                serverName:
+                    type: string
+                fenced:
+                    type: boolean
+                    description: Dockwell confirmed the old primary stopped and fenced
+                        on its server.
+                serverRemoved:
+                    type: boolean
+                    description: The server no longer belongs to the fleet and Dockwell
+                        cannot read the data there.
+                exportIdentityMissing:
+                    type: boolean
+                    description: Dockwell lacks the original volume's recorded identity
+                        and cannot verify an export.
+            description: RetiredDatabaseCopy identifies a volume the old primary left
+                after promotion.
         RetryCatalogOwnerRequest:
             type: object
             properties:
@@ -47304,6 +47333,11 @@ components:
                     items:
                         $ref: '#/components/schemas/VolumeMount'
                     description: The apps that mount it.
+                retiredDatabaseCopy:
+                    allOf:
+                        - $ref: '#/components/schemas/RetiredDatabaseCopy'
+                    description: The preserved old primary, if this volume was left
+                        by a database promotion (ADR 0137).
             description: VolumeInfo is a volume as its page shows it.
         VolumeMount:
             type: object

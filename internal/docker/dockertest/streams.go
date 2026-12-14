@@ -242,7 +242,7 @@ func (e *Engine) attachTo(w http.ResponseWriter, r *http.Request, id string) {
 		args = c.Config.Cmd[1:]
 		mounts := e.mountsOf(c)
 		dir, mounted := mounts[args[1]]
-		writes := args[0] != "pack" && args[0] != "measure"
+		writes := args[0] != "pack" && args[0] != "pack-postgres-copy" && args[0] != "measure"
 		switch {
 		case !mounted:
 			code = 1
@@ -251,7 +251,7 @@ func (e *Engine) attachTo(w http.ResponseWriter, r *http.Request, id string) {
 			code = 1
 			_, _ = stderr.Write([]byte("read-only file system\n"))
 		default:
-			args = []string{args[0], dir}
+			args = append([]string{args[0], dir}, args[2:]...)
 		}
 	default:
 		code = 127

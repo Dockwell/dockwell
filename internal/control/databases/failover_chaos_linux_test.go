@@ -5,6 +5,7 @@ package databases
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"slices"
@@ -536,6 +537,25 @@ func (s *chaosStand) verifyPromotion(wantSync bool) {
 	}
 	if !record.LastSyncMode && (record.LastLagSeconds > int64(s.maxLagSeconds) || record.LastLagBytes > chaosLagBytes && s.engine.cache()) {
 		s.t.Fatalf("promotion breached the reviewed lag bound: %+v", record)
+	}
+	if err := s.db.View(s.t.Context(), func(tx *store.Tx) error {
+		retired, err := tx.DatabaseRetiredCopy(s.t.Context(), "vol_primary")
+		if err != nil {
+			return err
+		}
+		if retired.DatabaseID != chaosDatabase || retired.ServerID != chaosPrimary || retired.Slot != s.replica.GetSlot() {
+			return fmt.Errorf("retired copy belongs to the wrong placement: %+v", retired)
+		}
+		evidence, err := tx.DatabaseFailoverEvidence(s.t.Context(), chaosDatabase)
+		if err != nil {
+			return err
+		}
+		if evidence != "" {
+			return errors.New("promotion kept the old write evidence")
+		}
+		return nil
+	}); err != nil {
+		s.t.Fatal(err)
 	}
 	s.checkAcknowledgedWrites(record.LastLossBoundSeconds, record.LastSyncMode)
 	s.event("promotion", record)

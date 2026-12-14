@@ -36,12 +36,13 @@ const (
 
 // tool runs the volume tool on a volume, in a throwaway container made for it
 // from this agent's own binary. The volume is read-only unless the tool writes.
-func (r *Runner) tool(ctx context.Context, t volume.Target, verb string, s docker.Streams) (volumetool.Stats, error) {
-	return r.toolMount(ctx, docker.Mount{Type: "volume", Source: t.Name, Target: helperMount, ReadOnly: verb == "pack" || verb == "measure"}, t.Key, verb, s)
+func (r *Runner) tool(ctx context.Context, t volume.Target, verb string, s docker.Streams, args ...string) (volumetool.Stats, error) {
+	readOnly := verb == "pack" || verb == "pack-postgres-copy" || verb == "measure"
+	return r.toolMount(ctx, docker.Mount{Type: "volume", Source: t.Name, Target: helperMount, ReadOnly: readOnly}, t.Key, verb, s, args...)
 }
 
 // toolMount runs the volume tool on a single Docker mount (volume or bind folder).
-func (r *Runner) toolMount(ctx context.Context, mount docker.Mount, label, verb string, s docker.Streams) (volumetool.Stats, error) {
+func (r *Runner) toolMount(ctx context.Context, mount docker.Mount, label, verb string, s docker.Streams, args ...string) (volumetool.Stats, error) {
 	var stats volumetool.Stats
 	run := randomHex()
 	image := helperRepository + ":" + run
@@ -57,7 +58,7 @@ func (r *Runner) toolMount(ctx context.Context, mount docker.Mount, label, verb 
 	}()
 	req := &docker.CreateRequest{
 		Config: docker.Config{
-			Image: image, Entrypoint: []string{helperBinary}, Cmd: []string{volumetool.Command, verb, helperMount},
+			Image: image, Entrypoint: []string{helperBinary}, Cmd: append([]string{volumetool.Command, verb, helperMount}, args...),
 			User: "0:0", Labels: map[string]string{labelHelper: "1"},
 			OpenStdin: s.Stdin != nil, StdinOnce: s.Stdin != nil,
 		},

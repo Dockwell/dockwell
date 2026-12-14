@@ -740,6 +740,8 @@ func (x *BackupDrill) GetActor() *Actor {
 // Backup is one backup of one volume.
 type Backup struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// A stopped former primary's data. It restores as a separate database.
+	OldPrimaryCopy bool `protobuf:"varint,690,opt,name=old_primary_copy,json=oldPrimaryCopy,proto3" json:"old_primary_copy,omitempty"`
 	// The backup's ID, such as "bkp_01JD6Z3R8M9QF2K7T4XW5BNC0V".
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// The environment its volume is in, by ID.
@@ -756,7 +758,7 @@ type Backup struct {
 	State BackupState `protobuf:"varint,7,opt,name=state,proto3,enum=dockwell.v1.BackupState" json:"state,omitempty"`
 	// How it's taken. Unset until the server says.
 	Method BackupMethod `protobuf:"varint,8,opt,name=method,proto3,enum=dockwell.v1.BackupMethod" json:"method,omitempty"`
-	// The database it's a dump of, such as "PostgreSQL". Empty for any other.
+	// The database engine that wrote the backup, such as "PostgreSQL", when known.
 	Database string `protobuf:"bytes,9,opt,name=database,proto3" json:"database,omitempty"`
 	// Its size on the server's disk, in bytes.
 	SizeBytes int64 `protobuf:"varint,10,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
@@ -844,6 +846,13 @@ func (x *Backup) ProtoReflect() protoreflect.Message {
 // Deprecated: Use Backup.ProtoReflect.Descriptor instead.
 func (*Backup) Descriptor() ([]byte, []int) {
 	return file_dockwell_v1_backup_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *Backup) GetOldPrimaryCopy() bool {
+	if x != nil {
+		return x.OldPrimaryCopy
+	}
+	return false
 }
 
 func (x *Backup) GetId() string {
@@ -2912,8 +2921,9 @@ const file_dockwell_v1_backup_proto_rawDesc = "" +
 	"\vfinished_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"finishedAt\x12(\n" +
 	"\x05actor\x18\n" +
-	" \x01(\v2\x12.dockwell.v1.ActorR\x05actor\"\xbd\t\n" +
-	"\x06Backup\x12\x0e\n" +
+	" \x01(\v2\x12.dockwell.v1.ActorR\x05actor\"\xe8\t\n" +
+	"\x06Backup\x12)\n" +
+	"\x10old_primary_copy\x18\xb2\x05 \x01(\bR\x0eoldPrimaryCopy\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12%\n" +
 	"\x0eenvironment_id\x18\x02 \x01(\tR\renvironmentId\x12\x16\n" +
 	"\x06volume\x18\x03 \x01(\tR\x06volume\x12\x1b\n" +

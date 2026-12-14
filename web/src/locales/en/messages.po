@@ -11919,6 +11919,9 @@ msgstr "Recommended"
 msgid "Replace {project}"
 msgstr "Replace {project}"
 
+msgid "Restore the old primary’s data as a separate database so you can check its writes."
+msgstr "Restore the old primary’s data as a separate database so you can check its writes."
+
 msgid "Restore to"
 msgstr "Restore to"
 
@@ -11930,6 +11933,9 @@ msgstr "Restore {server} whole"
 
 msgid "The backup from {when} · {size}"
 msgstr "The backup from {when} · {size}"
+
+msgid "This backup holds the old primary’s data. An admin can restore it as a separate catalog database, or download it for recovery on another server."
+msgstr "This backup holds the old primary’s data. An admin can restore it as a separate catalog database, or download it for recovery on another server."
 
 msgid "To a new database"
 msgstr "To a new database"
@@ -16498,6 +16504,12 @@ msgstr "DNS records for {domains} stay in place. To edit those routes while they
 msgid "Deletes Dockwell's {detail} for {path} at {provider}"
 msgstr "Deletes Dockwell's {detail} for {path} at {provider}"
 
+msgid "Deletes {volume}, the old primary’s copy of {database} on {server}"
+msgstr "Deletes {volume}, the old primary’s copy of {database} on {server}"
+
+msgid "Deleting {server} at Hetzner destroys {volume}, the old primary’s copy of {database}"
+msgstr "Deleting {server} at Hetzner destroys {volume}, the old primary’s copy of {database}"
+
 msgid "Deny everything else drops the tunnel's next handshake, and SSH over it with it, though it passes the test while the tunnel is up."
 msgstr "Deny everything else drops the tunnel's next handshake, and SSH over it with it, though it passes the test while the tunnel is up."
 
@@ -16814,6 +16826,9 @@ msgstr "Keeps settings edited outside Dockwell"
 msgid "Keeps shared certificate {cert} ({domains}) renewing through {fromProvider}."
 msgstr "Keeps shared certificate {cert} ({domains}) renewing through {fromProvider}."
 
+msgid "Keeps the old database volume on {server}"
+msgstr "Keeps the old database volume on {server}"
+
 msgid "Keeps {domain} serving through {fromProvider} and lets go of the new records at {toProvider} without contacting it."
 msgstr "Keeps {domain} serving through {fromProvider} and lets go of the new records at {toProvider} without contacting it."
 
@@ -17041,6 +17056,9 @@ msgstr "SSH on {0} stays open from nowhere"
 msgid "SSH on {0} stays open only from {from}"
 msgstr "SSH on {0} stays open only from {from}"
 
+msgid "Seeds a fresh standby on {standby} from {primary}"
+msgstr "Seeds a fresh standby on {standby} from {primary}"
+
 msgid "Select {server} for future relay paths"
 msgstr "Select {server} for future relay paths"
 
@@ -17155,6 +17173,18 @@ msgstr "The copy is {size}, unpacked into the new volume before it first starts.
 msgid "The copy is {size}. The server keeps a copy of what's there now for 7 days, and undoing this puts it back."
 msgstr "The copy is {size}. The server keeps a copy of what's there now for 7 days, and undoing this puts it back."
 
+msgid "The copy may contain writes missing from the new primary."
+msgstr "The copy may contain writes missing from the new primary."
+
+msgid "The copy may contain writes missing from the new primary. Export it first or keep the copy."
+msgstr "The copy may contain writes missing from the new primary. Export it first or keep the copy."
+
+msgid "The copy may contain writes missing from the new primary. Export it off the server first or keep the server."
+msgstr "The copy may contain writes missing from the new primary. Export it off the server first or keep the server."
+
+msgid "The copy may contain writes missing from the new primary. Keep the server to preserve the data."
+msgstr "The copy may contain writes missing from the new primary. Keep the server to preserve the data."
+
 msgid "The current update time stays in effect without Dockwell management"
 msgstr "The current update time stays in effect without Dockwell management"
 
@@ -17175,6 +17205,9 @@ msgstr "The hour {name}'s backup gets is a guess"
 
 msgid "The move ends there. Undo can't put it back, but another move can."
 msgstr "The move ends there. Undo can't put it back, but another move can."
+
+msgid "The old primary’s data stays on {server} and takes up {kept}."
+msgstr "The old primary’s data stays on {server} and takes up {kept}."
 
 msgid "The old version may not read its data"
 msgstr "The old version may not read its data"
@@ -17873,6 +17906,9 @@ msgstr "{serverShown} keeps {name}'s data for 7 days, then deletes it"
 
 msgid "{server} can't serve fleet addresses, so it won't serve {domain}"
 msgstr "{server} can't serve fleet addresses, so it won't serve {domain}"
+
+msgid "{server} has {free} free and the new standby needs about {need}"
+msgstr "{server} has {free} free and the new standby needs about {need}"
 
 msgid "{server} held its password. {apps} on other servers restarts with the new one."
 msgstr "{server} held its password. {apps} on other servers restarts with the new one."
@@ -20549,14 +20585,23 @@ msgstr "{servers}, unencrypted"
 msgid "Automatic failover holds back until the rebuilt standby is streaming. Re-arming requires passkey confirmation."
 msgstr "Automatic failover holds back until the rebuilt standby is streaming. Re-arming requires passkey confirmation."
 
+msgid "Dockwell couldn't measure how much room the standby needs. Check Docker on both servers and try again."
+msgstr "Dockwell couldn't measure how much room the standby needs. Check Docker on both servers and try again."
+
 msgid "Rebuild {label} as replica"
 msgstr "Rebuild {label} as replica"
 
-msgid "Seed a fresh standby on {label} into a new volume while keeping the fenced old data volume for 7 days."
-msgstr "Seed a fresh standby on {label} into a new volume while keeping the fenced old data volume for 7 days."
+msgid "Review Docker cleanup"
+msgstr "Review Docker cleanup"
+
+msgid "Seed a fresh standby on {label} in a new volume."
+msgstr "Seed a fresh standby on {label} in a new volume."
 
 msgid "Turn automatic failover back on in this plan"
 msgstr "Turn automatic failover back on in this plan"
+
+msgid "{label} has {free} free and the new standby needs about {need}."
+msgstr "{label} has {free} free and the new standby needs about {need}."
 
 msgid "{name}'s agent needs an update before rebuilding and arming automatic failover"
 msgstr "{name}'s agent needs an update before rebuilding and arming automatic failover"
@@ -20603,6 +20648,12 @@ msgstr "Last replayed write: {when}"
 #. placeholder {0}: label(row)
 msgid "Old primary on {0} not fenced yet. Reconnect its agent and check Docker."
 msgstr "Old primary on {0} not fenced yet. Reconnect its agent and check Docker."
+
+msgid "Open old volume"
+msgstr "Open old volume"
+
+msgid "Open stopped copy"
+msgstr "Open stopped copy"
 
 #. placeholder {0}: label(row)
 msgid "Open {0} to stop the old primary"
@@ -35827,8 +35878,24 @@ msgstr "{onlyName} sets no value of its own"
 msgid "{onlyName} uses nothing shared"
 msgstr "{onlyName} uses nothing shared"
 
+msgid "Delete the stopped copy {name}"
+msgstr "Delete the stopped copy {name}"
+
 msgid "Dockwell can't read this volume"
 msgstr "Dockwell can't read this volume"
+
+msgid "Dockwell can’t verify when this volume was created, so export is unavailable."
+msgstr "Dockwell can’t verify when this volume was created, so export is unavailable."
+
+msgid "Dockwell will confirm the copy is stopped when {server} reconnects."
+msgstr "Dockwell will confirm the copy is stopped when {server} reconnects."
+
+msgid "Export stopped copy"
+msgstr "Export stopped copy"
+
+#. placeholder {0}: copyHost.name
+msgid "Export when {0} reconnects."
+msgstr "Export when {0} reconnects."
 
 msgid "Its driver's options stay hidden, as they may hold a password."
 msgstr "Its driver's options stay hidden, as they may hold a password."
@@ -35838,6 +35905,9 @@ msgstr "No app mounts it"
 
 msgid "No app mounts it, so deleting it stops nothing."
 msgstr "No app mounts it, so deleting it stops nothing."
+
+msgid "Old database copy"
+msgstr "Old database copy"
 
 msgid "On its servers"
 msgstr "On its servers"
@@ -35850,6 +35920,15 @@ msgstr "Open {firstName}"
 
 msgid "Reading the volume"
 msgstr "Reading the volume"
+
+msgid "Stopped database copy"
+msgstr "Stopped database copy"
+
+msgid "The copy may still hold data on {server}, which has left the fleet."
+msgstr "The copy may still hold data on {server}, which has left the fleet."
+
+msgid "This copy may contain writes missing from the new primary."
+msgstr "This copy may contain writes missing from the new primary."
 
 #. placeholder {0}: s.containers
 msgid "{0, plural, one {# container uses it} other {# containers use it}}"

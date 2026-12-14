@@ -901,6 +901,7 @@ func session(ctx context.Context, cfg Config) (err error) {
 	sayFleetAddress(hello, cfg.Fleet)
 	if cfg.Backups != nil {
 		hello.BackupSealVersion = backupseal.ArchiveVersion
+		hello.RetiredDatabaseExport = true
 	}
 	if cfg.toolbox != nil {
 		hello.HostToolboxRecoveryError = cfg.toolbox.recoveryError()

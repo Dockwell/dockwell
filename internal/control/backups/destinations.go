@@ -578,6 +578,10 @@ func (h *Handler) FetchBackup(ctx context.Context, req *connect.Request[dockwell
 	if err != nil {
 		return nil, err
 	}
+	if b.OldPrimaryCopy && !s.RetiredDatabaseExport() {
+		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
+			fmt.Errorf("%s can't read an export of the old primary's data. Upgrade its agent and fetch it again", server.Name), "agent_too_old")
+	}
 	destination, err := h.copyDestination(ctx, b.Destination, path.Dir(b.CopyKey))
 	if err != nil {
 		return nil, h.fail(ctx, err)

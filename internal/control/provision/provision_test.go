@@ -33,6 +33,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	svcres "github.com/dockwell/dockwell/internal/resource/service"
+	"github.com/dockwell/dockwell/internal/resource/volume"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/secrets"
 	"github.com/dockwell/dockwell/internal/secrets/secretstest"
@@ -352,7 +353,7 @@ func fixture(t *testing.T, backend store.Backend, failure string) (*Manager, *fa
 	f := &fakeCloud{failure: failure, ident: ident, csr: csr}
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
-	kinds := resource.NewRegistry(cloud.Project{}, cloud.Server{}, cloud.Entry{}, dnsprovider.Type{}, &route.Driver{}, &svcres.Driver{})
+	kinds := resource.NewRegistry(cloud.Project{}, cloud.Server{}, cloud.Entry{}, dnsprovider.Type{}, &route.Driver{}, &svcres.Driver{}, &volume.Driver{})
 	keeper := secretstest.Keeper(db, kinds)
 	engine := revision.New(db, kinds, noAgents{}, keeper, log)
 	engine.SetControlServer(control.Server.ID)
@@ -391,7 +392,7 @@ func connectProject(t *testing.T, m *Manager) {
 func TestProvisionWithHetzner(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
 		for _, failure := range []string{"", "rate", "create", "lost-response", "action", "join", "cleanup"} {
-			t.Run(failure, func(t *testing.T) {
+			t.Run(cmp.Or(failure, "success"), func(t *testing.T) {
 				m, fake := fixture(t, backend, failure)
 				connectProject(t, m)
 				if failure == "join" {
@@ -468,7 +469,9 @@ func TestProvisionWithHetzner(t *testing.T) {
 					if err := m.ApplyCloud(t.Context(), store.Change{}, stale, resource.ProviderStep{Action: resource.ProviderDeleteServer}); err == nil {
 						t.Fatal("a standalone deletion could apply after the server joined")
 					}
-					edit, note, err := m.Removal(t.Context(), options.GetServers()[0].GetServerId())
+					serverID := options.GetServers()[0].GetServerId()
+					recordOldPrimaryCopy(t, m, serverID)
+					edit, note, err := m.Removal(t.Context(), serverID)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -478,6 +481,7 @@ func TestProvisionWithHetzner(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
+					assertOldPrimaryDeletion(t, remove)
 					if failure == "rate" {
 						fake.mu.Lock()
 						fake.failure = "final-delete"
@@ -485,6 +489,7 @@ func TestProvisionWithHetzner(t *testing.T) {
 						if err := m.Engine.Apply(t.Context(), remove.Change); !errors.Is(err, revision.ErrCloudCleanup) {
 							t.Fatalf("the failed final deletion did not preserve evacuation: %v", err)
 						}
+						assertCopyDestroyed(t, m, false)
 						retry, err := m.PlanDeleteServer(t.Context(), "edge-1", byAdmin)
 						if err != nil {
 							t.Fatalf("could not plan a standalone retry: %v", err)
@@ -492,15 +497,90 @@ func TestProvisionWithHetzner(t *testing.T) {
 						fake.mu.Lock()
 						fake.failure = ""
 						fake.mu.Unlock()
+						assertOldPrimaryDeletion(t, retry)
 						remove = retry
 					}
 					if err := m.Engine.Apply(t.Context(), remove.Change); err != nil {
 						t.Fatal(err)
 					}
+					assertCopyDestroyed(t, m, true)
 				}
 			})
 		}
 	})
+}
+
+func recordOldPrimaryCopy(t *testing.T, m *Manager, serverID string) {
+	t.Helper()
+	ctx := t.Context()
+	if err := m.DB.Revise(ctx, func(tx *store.RevisionTx) error {
+		envs, err := tx.ListKind(ctx, "environment")
+		if err != nil {
+			return err
+		}
+		const change, volumeID = "chg_old_primary", "vol_old_primary"
+		now := time.Now()
+		if err := tx.CreateChange(ctx, store.Change{ID: change, State: store.ChangeApplied, CreatedAt: now, Plan: []byte("{}")}); err != nil {
+			return err
+		}
+		raw, err := proto.Marshal(&spec.Volume{Driver: "local"})
+		if err != nil {
+			return err
+		}
+		sealed, err := m.Secrets.Seal(ctx, tx.Tx, store.InRevision(volumeID, string(volume.Kind), 1), raw)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.AddRevision(ctx, store.NewRevision{
+			Kind: string(volume.Kind), Scope: envs[0].ID, Name: "orders-data", ID: volumeID, Number: 1, Change: change, Spec: sealed, At: now,
+		}); err != nil {
+			return err
+		}
+		if err := tx.PlaceRevision(ctx, volumeID, 1, []string{serverID}, now); err != nil {
+			return err
+		}
+		return tx.KeepDatabaseRetiredCopy(ctx, store.DatabaseRetiredCopy{
+			VolumeID: volumeID, DatabaseID: "svc_orders", DatabaseName: "orders", ServerID: serverID, ServerName: "edge-1", Slot: "dw_rep_old",
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertOldPrimaryDeletion(t *testing.T, plan *revision.Plan) {
+	t.Helper()
+	if !plan.Destructive() || !plan.DeletesDatabaseRetiredCopy() ||
+		slices.ContainsFunc(plan.Notes, func(n revision.Note) bool { return n.Reason == "database_retired_copy_kept" }) ||
+		!slices.ContainsFunc(plan.Notes, func(n revision.Note) bool {
+			return n.Reason == "database_retired_copy_cloud_delete" && n.Ref.Name == "orders-data" &&
+				strings.Contains(n.Message, "old primary's copy of orders") && strings.Contains(n.Message, "writes missing") &&
+				strings.Contains(n.Message, "Keep the server") && !strings.Contains(n.Message, "Export")
+		}) {
+		t.Fatalf("Hetzner deletion plan notes = %+v", plan.Notes)
+	}
+}
+
+func assertCopyDestroyed(t *testing.T, m *Manager, destroyed bool) {
+	t.Helper()
+	if err := m.DB.View(t.Context(), func(tx *store.Tx) error {
+		record, err := tx.DatabaseRetiredCopy(t.Context(), "vol_old_primary")
+		if err != nil {
+			return err
+		}
+		if record.Destroyed != destroyed {
+			t.Errorf("copy destroyed = %t, want %t", record.Destroyed, destroyed)
+		}
+		row, err := tx.GetResourceByID(t.Context(), record.VolumeID)
+		if err != nil {
+			return err
+		}
+		if (row.Spec == nil) != destroyed {
+			t.Errorf("volume %s is deleted = %t, want %t", row.Name, row.Spec == nil, destroyed)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func assertTicket(t *testing.T, m *Manager, id string, expired bool) {

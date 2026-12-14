@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -4249,5 +4250,29 @@ func TestT7TurnOffCallsSetSyncWhenLeftoverLiveSyncReported(t *testing.T) {
 	want := []string{"srv_primary:OPERATION_SET_SYNC", "srv_primary:OPERATION_DISARM_LEASE", "srv_standby:OPERATION_DISARM_LEASE"}
 	if !slices.Equal(ops, want) {
 		t.Fatalf("T7: Turn off ops with leftover live sync = %v, want %v", ops, want)
+	}
+}
+
+func TestRebuildSpaceKeepsRoomForTheOldPrimaryAndNewSeed(t *testing.T) {
+	const gib = 1 << 30
+	ref := resource.Ref{Kind: pgreplica.Kind, Scope: "env_test", Name: "replica"}
+	source := &v1.ServerDiskUse{VolumeUse: []*v1.VolumeDiskUse{{Name: "primary", SizeBytes: 3 * gib}}}
+	target := &v1.ServerDiskUse{
+		SizeBytes: 10 * gib, UsedBytes: 6 * gib,
+		VolumeUse: []*v1.VolumeDiskUse{{Name: "old", SizeBytes: 4 * gib}},
+	}
+	if _, err := rebuildStorageNote(ref, "db-1", "primary", "old", source, target); reasonCodeOf(err) != "failover_disk_full" {
+		t.Fatalf("rebuild with too little free space: %v", err)
+	}
+	target.UsedBytes = 5 * gib
+	note, err := rebuildStorageNote(ref, "db-1", "primary", "old", source, target)
+	if err != nil || !strings.Contains(note.Message, "5.0 GB free") ||
+		len(note.Names) != 4 || note.Names[3] != strconv.FormatInt(4*gib, 10) {
+		t.Fatalf("rebuild with space for both volumes: %+v, %v", note, err)
+	}
+	target.VolumeUse = nil
+	note, err = rebuildStorageNote(ref, "db-1", "primary", "old", source, target)
+	if err != nil || len(note.Names) != 3 {
+		t.Fatalf("rebuild after the old copy was deleted: %+v, %v", note, err)
 	}
 }

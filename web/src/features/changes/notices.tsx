@@ -128,11 +128,14 @@ export function needsConfirming(plan: Plan | undefined): boolean {
 
 /** Whether a removal's steps destroy data, warn, or let two containers write to one place, beside the removal itself. */
 function removalDestroysMore(plan: Plan): boolean {
-  return plan.servers.some((server) =>
-    server.steps.some(
-      (step) =>
-        step.destroysData || step.warnings.length > 0 || (step.rollout?.rolling === true && step.rollout.chosen),
-    ),
+  return (
+    plan.notes.some((n) => n.reason === "database_retired_copy_cloud_delete") ||
+    plan.servers.some((server) =>
+      server.steps.some(
+        (step) =>
+          step.destroysData || step.warnings.length > 0 || (step.rollout?.rolling === true && step.rollout.chosen),
+      ),
+    )
   );
 }
 
@@ -191,6 +194,8 @@ export function needsPasskey(plan: Plan | undefined): boolean {
           "known_password",
           "postgres_replica_promote",
           "database_replica_remove_last_copy",
+          "database_retired_copy_delete",
+          "database_retired_copy_cloud_delete",
         ].includes(n.reason),
       ))
   );
@@ -984,6 +989,25 @@ export function useRisks(plan: Plan | undefined, applied = false, options?: Risk
     ...root,
   ];
 
+  for (const note of plan.notes) {
+    const atHetzner = note.reason === "database_retired_copy_cloud_delete";
+    if (!atHetzner && note.reason !== "database_retired_copy_delete") continue;
+    const [database, server, exportAdvice] = note.names;
+    const volume = note.resource?.name;
+    if (!database || !server || !volume) continue;
+    out.push({
+      key: `old-primary-${note.resource?.scope}/${volume}`,
+      title: atHetzner
+        ? t`Deleting ${server} at Hetzner destroys ${volume}, the old primary’s copy of ${database}`
+        : t`Deletes ${volume}, the old primary’s copy of ${database} on ${server}`,
+      detail: atHetzner
+        ? exportAdvice === "export"
+          ? t`The copy may contain writes missing from the new primary. Export it off the server first or keep the server.`
+          : t`The copy may contain writes missing from the new primary. Keep the server to preserve the data.`
+        : t`The copy may contain writes missing from the new primary. Export it first or keep the copy.`,
+    });
+  }
+
   for (const server of plan.servers) {
     for (const step of server.steps) {
       const name = step.resource?.name ?? step.resourceId;
@@ -1336,6 +1360,35 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
         if (!time) break;
         const when = scheduleWords(time, zone);
         return { key, title: t`When updates need a reboot, the server goes offline at ${when}` };
+      }
+      case "database_retired_copy_kept": {
+        const server = note.names[0];
+        if (!server) break;
+        return {
+          key,
+          title: t`Keeps the old database volume on ${server}`,
+          detail: t`The copy may contain writes missing from the new primary.`,
+        };
+      }
+      case "database_failover_rebuild": {
+        const [standby, primary] = note.names;
+        if (!standby || !primary) break;
+        return {
+          key,
+          title: t`Seeds a fresh standby on ${standby} from ${primary}`,
+        };
+      }
+      case "database_failover_rebuild_space": {
+        const [server, freeBytes, needBytes, keptBytes] = note.names;
+        if (!server || !freeBytes || !needBytes) break;
+        const free = formatBytes(BigInt(freeBytes), i18n.locale);
+        const need = formatBytes(BigInt(needBytes), i18n.locale);
+        const kept = keptBytes === undefined ? undefined : formatBytes(BigInt(keptBytes), i18n.locale);
+        return {
+          key,
+          title: t`${server} has ${free} free and the new standby needs about ${need}`,
+          detail: kept === undefined ? undefined : t`The old primary’s data stays on ${server} and takes up ${kept}.`,
+        };
       }
       // When the standby last replayed a write, as an instant, worded when the plan is read,
       // so a plan reviewed hours later still says the real age (#1206 audit's re-check, N3).

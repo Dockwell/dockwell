@@ -452,7 +452,39 @@ func (h *Handler) run(s *agentapi.Session, b store.Backup, ref resource.Ref, sto
 	if b.PolicyID != "" {
 		h.prune(ctx, s, b, keep)
 	}
-	got, err := s.Backup(ctx, &agentv1.BackupCall{Id: b.ID, Volume: resourcepb.Ref(ref), Stop: stop, Database: b.OneDatabase, HostPath: b.WebsitePath})
+	call := &agentv1.BackupCall{Id: b.ID, Volume: resourcepb.Ref(ref), Stop: stop, Database: b.OneDatabase, HostPath: b.WebsitePath}
+	var got *agentv1.BackupResult
+	err := h.db.View(ctx, func(tx *store.Tx) error {
+		old, err := tx.DatabaseRetiredCopy(ctx, b.VolumeID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil || old.ServerID != b.ServerID {
+			return err
+		}
+		if old.Destroyed {
+			return errors.New("deleting the old primary server at Hetzner destroyed this data. Choose an existing backup")
+		}
+		if !old.HasExportIdentity() {
+			return errors.New("this volume has no recorded identity from the old primary, so it can't be exported. Keep the copy or review its deletion")
+		}
+		if !s.RetiredDatabaseExport() {
+			return fmt.Errorf("%s can't verify the old primary volume. Upgrade its agent and try again", s.Name())
+		}
+		receipt, err := tx.GetSetting(ctx, store.DatabaseReplicaFenceKey(old.DatabaseID, old.Slot))
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if string(receipt) != "fenced" {
+			return fmt.Errorf("the old primary on %s hasn't been confirmed stopped. Wait for it to stop before exporting the data", s.Name())
+		}
+		call.RetiredDatabase = &agentv1.RetiredDatabaseBackup{VolumeCreated: old.VolumeCreated, Image: old.Image}
+		return nil
+	})
+	if err == nil {
+		b.OldPrimaryCopy = call.GetRetiredDatabase() != nil
+		got, err = s.Backup(ctx, call)
+	}
 	done := h.finish(context.WithoutCancel(ctx), b, got, err, surface)
 	// It's on record and the volume is free before this starts, however long it takes.
 	// One recorded as failed, such as the whole volume where one database was asked,
@@ -865,6 +897,10 @@ func (h *Handler) RestoreBackup(ctx context.Context, req *connect.Request[dockwe
 		}
 		return connect.NewResponse(&dockwellv1.RestoreBackupResponse{Change: c}), nil
 	}
+	if b.OldPrimaryCopy {
+		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
+			errors.New("this backup holds the old primary's data. Restore it as a new database to review its writes separately"), "old_primary_restore_separately")
+	}
 	ref := backupRef(b)
 	var notes []revision.Note
 	if b.WebsiteID == "" {
@@ -1091,6 +1127,7 @@ func (h *Handler) protoIn(ctx context.Context, tx *store.Tx, f *rowFacts, b *sto
 		State: states[b.State], Method: resourcepb.BackupMethod(b.Method), Database: b.Database, DatabaseName: b.OneDatabase, SizeBytes: b.SizeBytes, Sha256: b.SHA256,
 		StartedAt: timestamppb.New(b.StartedAt), Actor: f.look.Actor(b.Actor), Error: b.Error, FilesChanged: b.FilesChanged, PolicyId: b.PolicyID,
 		WebsiteId: b.WebsiteID, WebsiteDomain: f.websiteDomain(ctx, tx, h, b), WebsitePath: b.WebsitePath,
+		OldPrimaryCopy: b.OldPrimaryCopy,
 	}
 	if b.State == store.BackupDone {
 		session, connected := h.agents.Session(b.ServerID)

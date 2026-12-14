@@ -336,6 +336,8 @@ enum BackupState {
 
 // Backup is one backup of one volume.
 message Backup {
+  // A stopped former primary's data. It restores as a separate database.
+  bool old_primary_copy = 690;
   // The backup's ID, such as "bkp_01JD6Z3R8M9QF2K7T4XW5BNC0V".
   string id = 1;
   // The environment its volume is in, by ID.
@@ -352,7 +354,7 @@ message Backup {
   BackupState state = 7;
   // How it's taken. Unset until the server says.
   BackupMethod method = 8;
-  // The database it's a dump of, such as "PostgreSQL". Empty for any other.
+  // The database engine that wrote the backup, such as "PostgreSQL", when known.
   string database = 9;
   // Its size on the server's disk, in bytes.
   int64 size_bytes = 10;

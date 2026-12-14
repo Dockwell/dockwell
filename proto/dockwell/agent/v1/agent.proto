@@ -503,6 +503,8 @@ message Hello {
   // supports OPERATION_SET_SYNC and resetting synchronous_standby_names on
   // promotion, deauthorization, and disarm.
   bool database_failover_sync = 693;
+  // The agent verifies the original Docker volume before exporting old primary data (ADR 0137).
+  bool retired_database_export = 694;
   // Supports write leases and promotion for MySQL, MariaDB, Redis and Valkey.
   bool database_failover_engines = 720;
   // Fleet build distribution uses fields 580 through 589 (ADR 0122).
@@ -2057,6 +2059,14 @@ message BackupCall {
   string database = 291;
   // Host folder path when backing up a website's folder instead of a Docker volume.
   string host_path = 504;
+  // Verifies the stopped copy before recording a backup of it (ADR 0137).
+  RetiredDatabaseBackup retired_database = 690;
+}
+
+// RetiredDatabaseBackup identifies the exact old primary's Docker volume and image.
+message RetiredDatabaseBackup {
+  string volume_created = 1;
+  string image = 2;
 }
 
 // ListUpdatesCall asks which package updates wait, read with the server's own

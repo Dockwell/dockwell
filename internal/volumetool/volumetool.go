@@ -87,11 +87,17 @@ type inode struct {
 }
 
 type packer struct {
-	root  string
-	tw    *tar.Writer
-	seen  map[inode]string // the first name of each file with more than one
-	stats Stats
-	tick  ticker
+	root   string
+	tw     *tar.Writer
+	seen   map[inode]string // the first name of each file with more than one
+	filter packFilter
+	stats  Stats
+	tick   ticker
+}
+
+type packFilter struct {
+	skip     func(string) bool
+	contents map[string]string
 }
 
 // Pack writes the volume at dir to w as an archive. A file that can't be read
@@ -99,6 +105,10 @@ type packer struct {
 // changes while it is read is counted, as that's what a copy of a running app
 // comes to.
 func Pack(w io.Writer, dir string, progress Progress) (Stats, error) {
+	return packWithFilter(w, dir, progress, packFilter{})
+}
+
+func packWithFilter(w io.Writer, dir string, progress Progress, filter packFilter) (Stats, error) {
 	if _, err := os.Lstat(filepath.Join(dir, oldDir)); err == nil {
 		return Stats{}, errors.New("an earlier restore of this volume stopped partway, so its files are in two places. " +
 			"Finish that restore from Activity, or restore a backup, before backing it up")
@@ -107,7 +117,7 @@ func Pack(w io.Writer, dir string, progress Progress) (Stats, error) {
 	if err != nil {
 		return Stats{}, err
 	}
-	p := &packer{root: dir, tw: tar.NewWriter(gz), seen: map[inode]string{}, tick: ticker{fn: progress}}
+	p := &packer{root: dir, tw: tar.NewWriter(gz), seen: map[inode]string{}, filter: filter, tick: ticker{fn: progress}}
 	if err := p.add("."); err != nil {
 		return p.stats, err
 	}
@@ -138,6 +148,9 @@ func (p *packer) walk(rel string) error {
 			continue
 		}
 		name := path.Join(rel, e.Name())
+		if p.filter.skip != nil && p.filter.skip(name) {
+			continue
+		}
 		if err := p.add(name); err != nil {
 			return err
 		}
@@ -231,7 +244,13 @@ func (p *packer) add(name string) error {
 		}
 	}
 	p.stats.Files++
-	if fi.Mode().IsRegular() && st.Nlink > 1 {
+	contents, replace := p.filter.contents[name]
+	if replace {
+		if file == nil {
+			return fmt.Errorf("can't safely archive %s", shown(name))
+		}
+		hdr.Size = int64(len(contents))
+	} else if fi.Mode().IsRegular() && st.Nlink > 1 {
 		key := inode{uint64(st.Dev), st.Ino} //nolint:unconvert // Dev's type differs by architecture
 		if first, ok := p.seen[key]; ok {
 			hdr.Typeflag, hdr.Linkname, hdr.Size = tar.TypeLink, first, 0
@@ -243,7 +262,13 @@ func (p *packer) add(name string) error {
 	if err := p.tw.WriteHeader(hdr); err != nil {
 		return fmt.Errorf("can't write %s to the archive: %w", shown(name), err)
 	}
-	if file != nil {
+	if replace {
+		n, err := io.WriteString(p.tw, contents)
+		if err != nil {
+			return fmt.Errorf("can't write %s to the archive: %w", shown(name), err)
+		}
+		p.stats.Bytes += int64(n)
+	} else if file != nil {
 		if err := p.copyFile(name, file, fi); err != nil {
 			return err
 		}
@@ -286,7 +311,8 @@ func (zeros) Read(b []byte) (int, error) {
 
 // Hooks stand in for what only root can do, for a test that isn't.
 type hooks struct {
-	lchown func(path string, uid, gid int) error
+	lchown  func(path string, uid, gid int) error
+	prepare func(staging string, top *tar.Header) error
 }
 
 // Unpack replaces what's in the volume at dir with the archive r. It writes
@@ -306,6 +332,9 @@ func unpack(r io.Reader, dir string, progress Progress, h hooks) (Stats, error) 
 		return Stats{}, fmt.Errorf("can't write to the volume: %w", err)
 	}
 	stats, top, err := extract(r, staging, progress, h)
+	if err == nil && h.prepare != nil {
+		err = h.prepare(staging, top)
+	}
 	if err != nil {
 		_ = os.RemoveAll(staging)
 		return stats, err
@@ -606,7 +635,7 @@ func Verify(r io.Reader) (Stats, error) {
 // on stderr, as JSON lines, the last with Done set. A failure is a plain line
 // and an exit code of 1.
 func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(args) != 2 {
+	if len(args) != 2 && (len(args) != 3 || args[0] != "unpack-postgres-copy") {
 		fmt.Fprintln(stderr, "usage: "+Command+" pack|unpack|empty|measure <directory>")
 		return 2
 	}
@@ -617,8 +646,16 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	switch verb, dir := args[0], args[1]; verb {
 	case "pack":
 		stats, err = Pack(stdout, dir, tell)
+	case "pack-postgres-copy":
+		stats, err = packPostgresCopy(stdout, dir, tell)
 	case "unpack":
 		stats, err = Unpack(stdin, dir, tell)
+	case "unpack-postgres-copy":
+		if len(args) != 3 || !filepath.IsLocal(args[2]) {
+			fmt.Fprintln(stderr, "the new PostgreSQL data directory is outside the volume")
+			return 2
+		}
+		stats, err = unpack(stdin, dir, tell, hooks{lchown: os.Lchown, prepare: preparePostgresCopy(filepath.Clean(args[2]))})
 	case "empty":
 		err = Empty(dir)
 		stats.Done = true

@@ -169,6 +169,24 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 		for i := range loaded {
 			it := loaded[i]
 			ref := it.ref
+			if ref.Kind == "volume" {
+				retired, err := DatabaseRetiredCopy(ctx, tx, placed[i], e.decode)
+				if err != nil && !errors.Is(err, store.ErrNotFound) {
+					return err
+				}
+				if retired.ServerID == r.Server {
+					left := slices.DeleteFunc(slices.Clone(it.placed), func(s string) bool { return s == r.Server })
+					edits = append(edits, Edit{Ref: ref, Spec: it.current, Servers: left, Forget: true, keepUnplaced: len(left) == 0})
+					editedRefs[ref] = true
+					if r.CloudDelete == nil {
+						replicaNotes = append(replicaNotes, Note{
+							Reason: "database_retired_copy_kept", Ref: ref, Names: []string{name},
+							Message: fmt.Sprintf("Keep %s on %s. The volume may contain writes missing from the new primary.", ref.Name, name),
+						})
+					}
+					continue
+				}
+			}
 			if armedReps, ok := armedFailoverReplicas[ref]; ok {
 				svc := it.current.(*resourcev1.Service)
 				ed := removalEdit(it, r.Server, apps, r.MoveTo, r.Compromised)

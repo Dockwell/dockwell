@@ -3296,8 +3296,10 @@ type DatabaseReplica struct {
 	PrimaryUnanswered bool `protobuf:"varint,18,opt,name=primary_unanswered,json=primaryUnanswered,proto3" json:"primary_unanswered,omitempty"`
 	// The standby agent needs an update to apply the reviewed cache users.
 	CacheAgentUpdateNeeded bool `protobuf:"varint,19,opt,name=cache_agent_update_needed,json=cacheAgentUpdateNeeded,proto3" json:"cache_agent_update_needed,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// The old primary's preserved volume, when Dockwell still holds its record (ADR 0137).
+	RetiredVolumeId string `protobuf:"bytes,690,opt,name=retired_volume_id,json=retiredVolumeId,proto3" json:"retired_volume_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *DatabaseReplica) Reset() {
@@ -3461,6 +3463,13 @@ func (x *DatabaseReplica) GetCacheAgentUpdateNeeded() bool {
 		return x.CacheAgentUpdateNeeded
 	}
 	return false
+}
+
+func (x *DatabaseReplica) GetRetiredVolumeId() string {
+	if x != nil {
+		return x.RetiredVolumeId
+	}
+	return ""
 }
 
 // AddDatabaseReplicaRequest selects the server to seed with the primary's data.
@@ -5085,7 +5094,7 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\timport_id\x18\x02 \x01(\tR\bimportId\x12\x18\n" +
 	"\aproject\x18\x03 \x01(\tR\aproject\x12 \n" +
 	"\venvironment\x18\x04 \x01(\tR\venvironment\"\x1e\n" +
-	"\x1cCancelDatabaseImportResponse\"\xa7\x06\n" +
+	"\x1cCancelDatabaseImportResponse\"\xd4\x06\n" +
 	"\x0fDatabaseReplica\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
 	"\vserver_name\x18\x02 \x01(\tR\n" +
@@ -5111,7 +5120,8 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\fplacement_id\x18\x10 \x01(\tR\vplacementId\x120\n" +
 	"\x11current_retention\x18\x11 \x01(\x03H\x04R\x10currentRetention\x88\x01\x01\x12-\n" +
 	"\x12primary_unanswered\x18\x12 \x01(\bR\x11primaryUnanswered\x129\n" +
-	"\x19cache_agent_update_needed\x18\x13 \x01(\bR\x16cacheAgentUpdateNeededB\f\n" +
+	"\x19cache_agent_update_needed\x18\x13 \x01(\bR\x16cacheAgentUpdateNeeded\x12+\n" +
+	"\x11retired_volume_id\x18\xb2\x05 \x01(\tR\x0fretiredVolumeIdB\f\n" +
 	"\n" +
 	"_lag_bytesB\x0e\n" +
 	"\f_lag_secondsB\x15\n" +

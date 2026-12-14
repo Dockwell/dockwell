@@ -30,6 +30,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/resource/service"
 	"github.com/dockwell/dockwell/internal/resource/variable"
+	"github.com/dockwell/dockwell/internal/resource/volume"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/secrets"
@@ -768,6 +769,8 @@ func TestAdditionalReplicaEnginesReviewTheirSeedAndFencing(t *testing.T) {
 			t.Run(engine.name, func(t *testing.T) {
 				f, ctx, p := newReplicaFixture(t, backend), t.Context(), fixtureReplica()
 				p.Engine, p.Image, p.Major, p.Port = engine.spec, engine.image+"@sha256:"+strings.Repeat("a", 64), engine.major, engine.port
+				p.PrimaryVolume = volume.TargetOf(resource.Ref{Kind: volume.Kind, Scope: replicaEnv, Name: "data"}).Name
+				f.save(t, string(volume.Kind), replicaEnv, "data", "vol_primary", &spec.Volume{Driver: "local"}, p.GetPrimaryServer())
 				f.save(t, string(variable.SecretKind), replicaEnv, "ADMIN", "sec_admin", &spec.Secret{Value: "stored-fixture-password"}, "")
 				primary := &spec.Service{Secrets: map[string]string{engine.env: "ADMIN"}, Runs: &spec.Service_App{App: &spec.Container{
 					Image: p.GetImage(), Mounts: []*spec.Mount{{Target: engine.path, Source: &spec.Mount_Volume{Volume: "data"}}},
@@ -879,6 +882,11 @@ func TestAdditionalReplicaEnginesReviewTheirSeedAndFencing(t *testing.T) {
 				if !slices.Equal(f.calls, want) {
 					t.Fatalf("promotion called %v, want %v", f.calls, want)
 				}
+				f.save(t, string(pgreplica.Kind), replicaEnv, edit.Ref.Name, "dbr_standby", promotion, promotion.GetServer())
+				if got := f.replicaStatus(ctx, replicaEnv, promotion); got.GetRetiredVolumeId() != "vol_primary" || got.GetState() != "retired" {
+					t.Fatalf("promoted placement did not identify the retired copy: %+v", got)
+				}
+				f.save(t, string(pgreplica.Kind), replicaEnv, edit.Ref.Name, "dbr_standby", standby, p.GetServer())
 				primary.GetApp().Image = engine.image + "@sha256:" + strings.Repeat("b", 64)
 				f.save(t, "service", replicaEnv, p.GetService(), p.GetDatabaseId(), primary, p.GetPrimaryServer())
 				_, err := f.PromoteDatabaseReplica(ctx, connect.NewRequest(&v1.PromoteDatabaseReplicaRequest{Id: p.GetDatabaseId(), Server: p.GetServer()}))

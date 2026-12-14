@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
@@ -29,6 +30,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/alerts"
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/database"
+	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
@@ -3053,8 +3055,19 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 			Reason:  "database_failover_rebuild",
 			Ref:     ref,
 			Names:   []string{targetName, primaryName},
-			Message: fmt.Sprintf("Seed a fresh standby on %s from %s into a new volume. The fenced old data volume on %s is kept for 7 days.", targetName, primaryName, targetName),
+			Message: fmt.Sprintf("Seed a fresh standby on %s from %s into a new volume.", targetName, primaryName),
 		},
+	}
+	if h.agents != nil {
+		oldVolume := retired.spec.GetPrimaryVolume()
+		if replacingRemoved {
+			oldVolume = ""
+		}
+		storage, err := h.rebuildStorage(ctx, ref, primaryID, targetID, primaryName, targetName, replica.GetPrimaryVolume(), oldVolume)
+		if err != nil {
+			return nil, err
+		}
+		notes = append(notes, storage)
 	}
 	seedNotes, err := replicaSeedSettings(ref, replica, source, primaryName, targetName)
 	if err != nil {
@@ -3301,4 +3314,90 @@ func (h *Handler) RebuildDatabaseReplica(ctx context.Context, req *connect.Reque
 		return nil, err
 	}
 	return connect.NewResponse(&v1.RebuildDatabaseReplicaResponse{Change: change}), nil
+}
+
+func (h *Handler) rebuildStorage(ctx context.Context, ref resource.Ref, primaryID, targetID, primary, target, from, old string) (revision.Note, error) {
+	source, sourceOK := h.agents.Session(primaryID)
+	standby, standbyOK := h.agents.Session(targetID)
+	if !sourceOK || !standbyOK {
+		return revision.Note{}, replicaProblem("failover_agent_offline", "Reconnect both servers to check whether the standby will fit")
+	}
+	ctx, cancel := context.WithTimeout(ctx, agentapi.DiskUseTimeout)
+	defer cancel()
+	group, wait := errgroup.WithContext(ctx)
+	var sourceUse, targetUse *v1.ServerDiskUse
+	for _, server := range []struct {
+		session *agentapi.Session
+		name    string
+		use     **v1.ServerDiskUse
+	}{{source, primary, &sourceUse}, {standby, target, &targetUse}} {
+		group.Go(func() error {
+			use, err := measuredRebuildDisk(wait, server.session)
+			if err != nil {
+				return replicaProblem("failover_disk_unread", fmt.Sprintf("Dockwell couldn't measure the Docker disk on %s. Check Docker on that server and try again", server.name))
+			}
+			*server.use = use
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return revision.Note{}, err
+	}
+	return rebuildStorageNote(ref, target, from, old, sourceUse, targetUse)
+}
+
+func measuredRebuildDisk(ctx context.Context, s *agentapi.Session) (*v1.ServerDiskUse, error) {
+	for {
+		use, err := s.DiskUse(ctx)
+		if err != nil || use.GetTime() != nil {
+			return use, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func rebuildStorageNote(ref resource.Ref, target, from, old string, source, standby *v1.ServerDiskUse) (revision.Note, error) {
+	volumeBytes := func(use *v1.ServerDiskUse, name string) (int64, bool) {
+		for _, v := range use.GetVolumeUse() {
+			if v.GetName() == name {
+				return v.GetSizeBytes(), true
+			}
+		}
+		return -1, false
+	}
+	seed, _ := volumeBytes(source, from)
+	kept, hasCopy := volumeBytes(standby, old)
+	if seed < 0 || hasCopy && kept < 0 || standby.GetSizeBytes() == 0 || standby.GetUsedBytes() > standby.GetSizeBytes() {
+		return revision.Note{}, replicaProblem("failover_disk_unread", "Dockwell couldn't measure how much room the standby needs. Wait for the disk readings on both servers and try again")
+	}
+	free := standby.GetSizeBytes() - standby.GetUsedBytes()
+	// The seed writes a full dataset beside the old copy. Leave room for
+	// growth during the copy, WAL, the standby's first writes and blocks
+	// that the filesystem may reserve for root.
+	dataset := uint64(max(seed, kept))
+	need := dataset + max(dataset/10, standby.GetSizeBytes()/20, 128<<20)
+	size := func(n uint64) string {
+		return human.Size(int64(min(n, math.MaxInt64)))
+	}
+	if free < need {
+		err := authapi.ReasonError(connect.CodeFailedPrecondition,
+			fmt.Errorf("%s has %s free and the standby needs about %s. Free space on %s and try again", target, size(free), size(need), target), "failover_disk_full")
+		err.Meta().Set("Dockwell-Free-Bytes", strconv.FormatUint(free, 10))
+		err.Meta().Set("Dockwell-Need-Bytes", strconv.FormatUint(need, 10))
+		return revision.Note{}, err
+	}
+	note := revision.Note{
+		Reason: "database_failover_rebuild_space", Ref: ref,
+		Names:   []string{target, strconv.FormatUint(free, 10), strconv.FormatUint(need, 10)},
+		Message: fmt.Sprintf("%s has %s free. The new standby needs about %s.", target, size(free), size(need)),
+	}
+	if hasCopy {
+		note.Names = append(note.Names, strconv.FormatInt(kept, 10))
+		note.Message += fmt.Sprintf(" The old primary's data stays on %s and takes up %s.", target, human.Size(kept))
+	}
+	return note, nil
 }
