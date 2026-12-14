@@ -3142,6 +3142,32 @@ describe("Cloudflare on the list (#820)", () => {
     expect(within(panel).getByRole("button", { name: "Replace token" })).toBeVisible();
   });
 
+  it("offers Add it to this token on the Cloudflare panel when Sync now sees missing tunnel rights", async () => {
+    const user = userEvent.setup();
+    const fixUrl = "https://dash.cloudflare.com/acc-1/api-tokens";
+    renderAt(
+      "/domains",
+      withCloudflare([published("wiki.example.com", PublishedState.PUBLISHED)], {
+        syncDnsProvider: () => ({
+          provider: { ...provider, managedRecords: 3, readAt: timestampFromDate(new Date()) },
+        }),
+        checkDnsProvider: () => ({
+          makesTokens: true,
+          capabilities: [
+            { capability: Capability.DNS, state: CapabilityState.HAS },
+            { capability: Capability.TUNNELS, state: CapabilityState.LACKS, fixUrl },
+          ],
+        }),
+      }),
+    );
+    const panel = await screen.findByRole("region", { name: "Cloudflare" }, { timeout: 5000 });
+    await user.click(await within(panel).findByRole("button", { name: "Sync now" }));
+    await waitFor(() => expect(panel).toHaveTextContent("Edits DNS, lacks Cloudflare Tunnel edit"), { timeout: 5000 });
+    expect(within(panel).getByRole("link", { name: "Add it to this token" })).toHaveAttribute("href", fixUrl);
+    expect(panel).toHaveTextContent("This token can make other tokens");
+    expect(within(panel).getByRole("link", { name: "Make a narrower one" })).toBeVisible();
+  });
+
   it("says why Sync now didn't read, and when to try again", async () => {
     const user = userEvent.setup();
     renderAt(

@@ -93,4 +93,52 @@ func TestTheCheckSaysWhatATokenCanPublish(t *testing.T) {
 			t.Fatalf("a token in an answer: %s", text)
 		}
 	}
+
+	// Typing a second tunnel token before saving checks it live without saving it.
+	typed, err := dc.CheckDnsProvider(t.Context(), connect.NewRequest(&dockwellv1.CheckDnsProviderRequest{
+		Provider:       "cloudflare",
+		ApiToken:       dnsToken,
+		TunnelApiToken: tunnelToken,
+		Zones:          []string{"example.com"},
+	}))
+	if err != nil {
+		t.Fatalf("CheckDnsProvider with typed tunnel token: %v", err)
+	}
+	if tun := capabilityOf(typed.Msg, dockwellv1.Capability_CAPABILITY_TUNNELS); tun.GetState() != dockwellv1.CapabilityState_CAPABILITY_STATE_HAS || typed.Msg.GetTunnels() != 2 {
+		t.Errorf("typed second token: %v, %d tunnels", tun, typed.Msg.GetTunnels())
+	}
+	if text := protojson.Format(typed.Msg); strings.Contains(text, dnsToken) || strings.Contains(text, tunnelToken) {
+		t.Fatalf("a typed token leaked in answer: %s", text)
+	}
+
+	// Clearing the saved second token during a check falls back to the main token for tunnels.
+	cleared, err := dc.CheckDnsProvider(t.Context(), connect.NewRequest(&dockwellv1.CheckDnsProviderRequest{
+		Name:                "cloudflare",
+		Zones:               []string{"example.com"},
+		ClearTunnelApiToken: true,
+	}))
+	if err != nil {
+		t.Fatalf("CheckDnsProvider with clear_tunnel_api_token: %v", err)
+	}
+	if tun := capabilityOf(cleared.Msg, dockwellv1.Capability_CAPABILITY_TUNNELS); tun.GetState() != dockwellv1.CapabilityState_CAPABILITY_STATE_LACKS {
+		t.Errorf("cleared second token should fall back to main token lacking tunnels: %v", tun)
+	}
+
+	// Passing both tunnel_api_token and clear_tunnel_api_token is refused.
+	if _, err := dc.CheckDnsProvider(t.Context(), connect.NewRequest(&dockwellv1.CheckDnsProviderRequest{
+		Name:                "cloudflare",
+		TunnelApiToken:      tunnelToken,
+		ClearTunnelApiToken: true,
+	})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Errorf("both tunnel_api_token and clear_tunnel_api_token: got %v, want InvalidArgument", err)
+	}
+
+	// Tunnels token is refused for non-Cloudflare providers.
+	if _, err := dc.CheckDnsProvider(t.Context(), connect.NewRequest(&dockwellv1.CheckDnsProviderRequest{
+		Provider:       "hetzner",
+		ApiToken:       dnsToken,
+		TunnelApiToken: tunnelToken,
+	})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Errorf("hetzner with tunnel_api_token: got %v, want InvalidArgument", err)
+	}
 }

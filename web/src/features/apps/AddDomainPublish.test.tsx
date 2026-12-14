@@ -494,6 +494,50 @@ describe("adding a domain in a connected zone (ADR 0104)", () => {
     expect(within(sheet).queryByRole("checkbox")).toBeNull();
     await user.click(within(sheet).getByRole("button", { name: "Change" }));
     expect(await within(sheet).findByRole("checkbox", {}, { timeout: 3000 })).toBeVisible();
+    // Dockwell publishes www.example.com in the same plan, so never tell the user to add it by hand.
+    expect(sheet).not.toHaveTextContent(/Add www\.example\.com to your tunnel too/);
+  });
+
+  it("offers Add it to this token with Check again when the token lacks Cloudflare Tunnel edit", async () => {
+    const fixUrl = "https://dash.cloudflare.com/acc-1/api-tokens";
+    let upgraded = false;
+    renderAt(
+      "/apps/svc_wordpress",
+      publishApi(
+        () =>
+          upgraded
+            ? free()
+            : free({
+                way: RouteWay.FRONT,
+                ways: [
+                  {
+                    way: RouteWay.SERVER_TUNNEL,
+                    tunnel: TUNNEL,
+                    tunnelName: "web-1",
+                    off: "The token lacks Cloudflare Tunnel edit",
+                    action: "Add it to this token",
+                    actionUrl: fixUrl,
+                  },
+                  { way: RouteWay.PROXY },
+                  { way: RouteWay.OWN_HTTPS },
+                  { way: RouteWay.FRONT },
+                ],
+              }),
+        [],
+      ),
+    );
+    const { user, sheet } = await openSheet();
+    await user.type(within(sheet).getByRole("textbox", { name: "Subdomain" }), "wiki");
+    expect(
+      await within(sheet).findByText(/The token lacks Cloudflare Tunnel edit/, {}, { timeout: 3000 }),
+    ).toBeVisible();
+    expect(within(sheet).getByRole("link", { name: "Add it to this token" })).toHaveAttribute("href", fixUrl);
+    upgraded = true;
+    const state = within(sheet)
+      .getByText(/The token lacks Cloudflare Tunnel edit/)
+      .closest(".domain-step-state") as HTMLElement;
+    await user.click(within(state).getByRole("button", { name: "Check again" }));
+    expect(await within(sheet).findByText("Through the tunnel web-1 on hz-1", {}, { timeout: 3000 })).toBeVisible();
   });
 });
 

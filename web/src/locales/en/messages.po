@@ -7537,6 +7537,12 @@ msgstr "A rule made in Cloudflare in {tunnelName} sends it to {service}"
 msgid "A tunnel only Dockwell writes, about 20 MB on the server"
 msgstr "A tunnel only Dockwell writes, about 20 MB on the server"
 
+msgid "Add a tunnel"
+msgstr "Add a tunnel"
+
+msgid "Add it to this token"
+msgstr "Add it to this token"
+
 #. placeholder {0}: w.addsRule
 #. placeholder {1}: w.tunnelName
 msgid "Adds {0} to {1}, once"
@@ -7595,6 +7601,9 @@ msgstr "Moves the rule made in Cloudflare in {tunnelName} to the server's proxy.
 msgid "None yet"
 msgstr "None yet"
 
+msgid "Open it"
+msgstr "Open it"
+
 msgid "Published already"
 msgstr "Published already"
 
@@ -7621,6 +7630,9 @@ msgstr "Takes on the rule made in Cloudflare in {tunnelName}. Undo puts it back"
 
 msgid "Takes on {record}, made in {providerName}"
 msgstr "Takes on {record}, made in {providerName}"
+
+msgid "The token lacks Cloudflare Tunnel edit"
+msgstr "The token lacks Cloudflare Tunnel edit"
 
 msgid "This server's own HTTPS"
 msgstr "This server's own HTTPS"
@@ -7650,6 +7662,10 @@ msgstr "Use {provider} here"
 
 msgid "Use {under}"
 msgstr "Use {under}"
+
+#. placeholder {0}: usedBy.label
+msgid "Used by {0}"
+msgstr "Used by {0}"
 
 msgid "Way in"
 msgstr "Way in"
@@ -21227,14 +21243,23 @@ msgstr "Too old to read"
 msgid "A Read & Write API token from your Hetzner Cloud project."
 msgstr "A Read & Write API token from your Hetzner Cloud project."
 
-msgid "An API token with Zone:Read and DNS:Edit for your zones."
-msgstr "An API token with Zone:Read and DNS:Edit for your zones."
-
 msgid "Another change updated this RRSet at the same time. Try again."
 msgstr "Another change updated this RRSet at the same time. Try again."
 
 msgid "Another operation is locking this resource at {displayName}. Wait a moment and try again."
 msgstr "Another operation is locking this resource at {displayName}. Wait a moment and try again."
+
+msgid "Can publish through tunnels"
+msgstr "Can publish through tunnels"
+
+msgid "Can publish through tunnels · 1 tunnel in account"
+msgstr "Can publish through tunnels · 1 tunnel in account"
+
+msgid "Can publish through tunnels · {tunnelCount} tunnels in account"
+msgstr "Can publish through tunnels · {tunnelCount} tunnels in account"
+
+msgid "Can write DNS"
+msgstr "Can write DNS"
 
 #. placeholder {0}: zones[0]
 msgid "Can write DNS for {0}"
@@ -21243,6 +21268,12 @@ msgstr "Can write DNS for {0}"
 #. placeholder {0}: zones.length
 msgid "Can write DNS for {0} zones"
 msgstr "Can write DNS for {0} zones"
+
+msgid "Can't check this token's rights"
+msgstr "Can't check this token's rights"
+
+msgid "Can't publish through tunnels: the token lacks Cloudflare Tunnel edit"
+msgstr "Can't publish through tunnels: the token lacks Cloudflare Tunnel edit"
 
 msgid "Can't reach {displayName}"
 msgstr "Can't reach {displayName}"
@@ -21253,11 +21284,14 @@ msgstr "Can't write DNS"
 msgid "Change protection is enabled on this RRSet at {displayName}. Remove change protection and try again."
 msgstr "Change protection is enabled on this RRSet at {displayName}. Remove change protection and try again."
 
+msgid "Checks its own rights"
+msgstr "Checks its own rights"
+
 msgid "Connect Hetzner DNS"
 msgstr "Connect Hetzner DNS"
 
-msgid "Create a scoped token that can edit DNS only, without API token permissions."
-msgstr "Create a scoped token that can edit DNS only, without API token permissions."
+msgid "DNS edit: can't check"
+msgstr "DNS edit: can't check"
 
 #. placeholder {0}: editing.name
 msgid "DNS provider {0}"
@@ -21272,11 +21306,23 @@ msgstr "Fix token rights at {displayName}"
 msgid "Kept unless you paste one"
 msgstr "Kept unless you paste one"
 
+msgid "Make a narrower one"
+msgstr "Make a narrower one"
+
 msgid "Make a token at Cloudflare"
 msgstr "Make a token at Cloudflare"
 
 msgid "Make a token in Hetzner Console"
 msgstr "Make a token in Hetzner Console"
+
+msgid "Named {name} · Second token for tunnels"
+msgstr "Named {name} · Second token for tunnels"
+
+msgid "One token for DNS and tunnels"
+msgstr "One token for DNS and tunnels"
+
+msgid "Optional. Use a separate token with Cloudflare Tunnel:Edit and Account API Tokens:Read."
+msgstr "Optional. Use a separate token with Cloudflare Tunnel:Edit and Account API Tokens:Read."
 
 msgid "Paste a Read & Write API token to stop reusing the Hetzner Cloud token."
 msgstr "Paste a Read & Write API token to stop reusing the Hetzner Cloud token."
@@ -21284,8 +21330,23 @@ msgstr "Paste a Read & Write API token to stop reusing the Hetzner Cloud token."
 msgid "Pick a project, or serve every project."
 msgstr "Pick a project, or serve every project."
 
+msgid "Reads zone settings"
+msgstr "Reads zone settings"
+
+msgid "Remove second token and use the main token for tunnels"
+msgstr "Remove second token and use the main token for tunnels"
+
 msgid "Scope it to these zones"
 msgstr "Scope it to these zones"
+
+msgid "Second token for tunnels"
+msgstr "Second token for tunnels"
+
+msgid "The token lacks DNS edit"
+msgstr "The token lacks DNS edit"
+
+msgid "The token lacks Zone Settings read"
+msgstr "The token lacks Zone Settings read"
 
 #. placeholder {0}: answer?.reaches.length ?? 0
 msgid "The token reaches {0} zones."
@@ -21300,11 +21361,14 @@ msgstr "This Hetzner token lacks write access for DNS. Create a Read & Write API
 msgid "This is a secondary zone, so Dockwell can't edit its records here. Switch it to a primary zone at {displayName} or connect its primary DNS provider."
 msgstr "This is a secondary zone, so Dockwell can't edit its records here. Switch it to a primary zone at {displayName} or connect its primary DNS provider."
 
+msgid "This token can make other tokens"
+msgstr "This token can make other tokens"
+
 msgid "This {displayName} zone or project reached its DNS record limit. Remove unused records or raise the limit in {displayName} Console."
 msgstr "This {displayName} zone or project reached its DNS record limit. Remove unused records or raise the limit in {displayName} Console."
 
-msgid "Token can create API tokens"
-msgstr "Token can create API tokens"
+msgid "Token permissions"
+msgstr "Token permissions"
 
 msgid "Token works · pick its zones"
 msgstr "Token works · pick its zones"
@@ -21312,14 +21376,38 @@ msgstr "Token works · pick its zones"
 msgid "Too many requests at {displayName}. Wait a minute and try again."
 msgstr "Too many requests at {displayName}. Wait a minute and try again."
 
+msgid "Tunnel API token (optional)"
+msgstr "Tunnel API token (optional)"
+
+msgid "Tunnels: can't check edit rights"
+msgstr "Tunnels: can't check edit rights"
+
+msgid "Tunnels: can't check edit rights (1 tunnel visible)"
+msgstr "Tunnels: can't check edit rights (1 tunnel visible)"
+
+msgid "Tunnels: can't check edit rights ({tunnelCount} tunnels visible)"
+msgstr "Tunnels: can't check edit rights ({tunnelCount} tunnels visible)"
+
+msgid "Use a scoped token without API Tokens write or other credential-making rights."
+msgstr "Use a scoped token without API Tokens write or other credential-making rights."
+
 msgid "Use connected Hetzner Cloud token"
 msgstr "Use connected Hetzner Cloud token"
+
+msgid "Using the main API token for tunnels"
+msgstr "Using the main API token for tunnels"
 
 msgid "What a certificate names it by, in the CLI."
 msgstr "What a certificate names it by, in the CLI."
 
 msgid "Wrong token"
 msgstr "Wrong token"
+
+msgid "Zone settings: can't check"
+msgstr "Zone settings: can't check"
+
+msgid "Zone:Read and DNS:Edit for your zones; add Cloudflare Tunnel:Edit, Zone Settings:Read and Account API Tokens:Read to publish through tunnels and check rights."
+msgstr "Zone:Read and DNS:Edit for your zones; add Cloudflare Tunnel:Edit, Zone Settings:Read and Account API Tokens:Read to publish through tunnels and check rights."
 
 msgid "Zones"
 msgstr "Zones"
@@ -23933,6 +24021,12 @@ msgstr "Sync now"
 
 msgid "{dns}, a second token for tunnels"
 msgstr "{dns}, a second token for tunnels"
+
+msgid "{dns}, can't check tunnels"
+msgstr "{dns}, can't check tunnels"
+
+msgid "{dns}, lacks Cloudflare Tunnel edit"
+msgstr "{dns}, lacks Cloudflare Tunnel edit"
 
 msgid "{dns}, no tunnels"
 msgstr "{dns}, no tunnels"
@@ -32572,6 +32666,9 @@ msgstr "Use {0} for every project"
 msgid "Uses Hetzner Cloud token"
 msgstr "Uses Hetzner Cloud token"
 
+msgid "Uses a second token for tunnels"
+msgstr "Uses a second token for tunnels"
+
 msgid "Values your apps use live in <0>Variables</0>"
 msgstr "Values your apps use live in <0>Variables</0>"
 
@@ -35917,6 +36014,19 @@ msgstr "Stop sending {from} to {main}"
 
 msgid "The certificate for {covering} covers it."
 msgstr "The certificate for {covering} covers it."
+
+msgid "a redirect"
+msgstr "a redirect"
+
+msgid "another route in Dockwell"
+msgstr "another route in Dockwell"
+
+msgid "another website"
+msgstr "another website"
+
+#. placeholder {0}: first.port
+msgid "port {0}"
+msgstr "port {0}"
 
 msgid "{companion} is served by {heldFor} here"
 msgstr "{companion} is served by {heldFor} here"

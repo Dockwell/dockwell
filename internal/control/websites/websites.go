@@ -1217,25 +1217,40 @@ func (h *Handler) probe(key reachKey, call *agentv1.ProbeCall, done chan struct{
 	}
 }
 
+// publishesRoute reports whether Dockwell publishes r at a DNS provider (through
+// a tunnel, Cloudflare's proxy, or DNS-only records) rather than leaving routing
+// to a manual front.
+func publishesRoute(r *resourcev1.Route) bool {
+	w := r.GetPublish().GetWay()
+	return w != resourcev1.RouteWay_ROUTE_WAY_UNSPECIFIED && w != resourcev1.RouteWay_ROUTE_WAY_FRONT
+}
+
 // folderNotes say, in the plan, that a website's folder is made with its owner when
 // it isn't there, as the agent does before its services start.
-// frontNotes says, of each other domain a change adds to a site behind a tunnel or a
-// proxy, that it answers only once what's in front sends it here too (ADR 0070): a
-// redirect behind a tunnel is reached through it, and nothing in Dockwell adds a name
-// to someone's tunnel. had are the domains its list wrote before.
+// frontNotes says, of each other domain a change adds to a site behind a manual
+// tunnel or proxy, that it answers only once what's in front sends it here too
+// (ADR 0070): a redirect behind a front Dockwell doesn't manage needs a manual
+// rule there, whereas one Dockwell publishes (ADR 0104) is written in the same
+// plan. had are the domains its list wrote before.
 func frontNotes(serving website.Serving, had map[string]string) []revision.Note {
 	r := serving.Route
-	if r.GetTls() != ingress.TLSOff || r.GetPlainForAnyone() {
-		return nil
-	}
+	mainManualFront := r.GetTls() == ingress.TLSOff && !r.GetPlainForAnyone() && !publishesRoute(r)
 	var out []revision.Note
 	for _, d := range slices.Sorted(maps.Keys(serving.Redirects)) {
 		if _, ok := had[d]; ok {
 			continue
 		}
+		redir := serving.Redirects[d]
+		if redir.GetTls() != ingress.TLSOff || redir.GetPlainForAnyone() || publishesRoute(redir) {
+			continue
+		}
+		msg := fmt.Sprintf("%s is behind your tunnel or proxy. It answers only once that sends it here: add %s there too", d, d)
+		if mainManualFront {
+			msg = fmt.Sprintf("%s is behind your tunnel or proxy, as %s is. It answers only once that sends it here: add %s there too", d, r.GetDomain(), d)
+		}
 		out = append(out, revision.Note{
 			Reason:  "add_to_front",
-			Message: fmt.Sprintf("%s is behind your tunnel or proxy, as %s is. It answers only once that sends it here: add %s there too", d, r.GetDomain(), d),
+			Message: msg,
 			Names:   []string{d},
 		})
 	}

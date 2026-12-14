@@ -222,6 +222,7 @@ export function useInstallDomain({
           admin={admin && providerInfo !== undefined}
           onStrict={toStrict}
           onLeave={() => setOnServer(true)}
+          onAgain={cf.again}
         />
       ) : typed.trim() !== "" ? (
         <DomainRecord server={server} domain={typed} tunnel={false} tunnelName="" onLeave={() => setOnServer(true)} />

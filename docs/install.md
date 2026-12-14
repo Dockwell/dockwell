@@ -162,18 +162,20 @@ A real certificate with no open port, over DNS-01, is [#94](https://github.com/D
 
 This follows [Cloudflare's guide](https://developers.cloudflare.com/tunnel/get-started/), which covers making the tunnel and its token. `cloudflared` connects out to Cloudflare on port 7844, so nothing on the server needs opening for it, and with what's above, a route behind it doesn't answer anyone who comes straight to the server.
 
-**1. Run `cloudflared` on the server's own network,** where it reaches Caddy on loopback. Through Dockwell, that's a container a person approves in the panel, as it isn't kept to a bridge. `--env TUNNEL_TOKEN` alone takes the value from your shell, which keeps it out of your history:
+**1. Run `cloudflared` on the server's own network,** where it reaches Caddy on loopback. Pass the connector token in a file (`--token-file` or `TUNNEL_TOKEN_FILE`) or through `TUNNEL_TOKEN` in the environment, never `--token` on the command line (which shows in the server's process list). Including `--metrics 127.0.0.1:20241` lets Dockwell prove the running connector by its ID. Through Dockwell, that's a container a person approves in the panel, as it isn't kept to a bridge. `--env TUNNEL_TOKEN` alone takes the value from your shell, which keeps it out of your history:
 
 ```sh
 read -rs TUNNEL_TOKEN; export TUNNEL_TOKEN
 dockwell containers create cloudflared --image cloudflare/cloudflared:latest --networks host \
   --restart unless-stopped --env TUNNEL_TOKEN \
-  --command tunnel --command=--no-autoupdate --command run --yes
+  --command tunnel --command=--no-autoupdate --command=--metrics --command 127.0.0.1:20241 --command run --yes
 ```
 
-**2. In Cloudflare, add a published application to the tunnel,** with your domain as its hostname and `http://127.0.0.1:80` as its service. Dockwell's routes go by the hostname, which Cloudflare passes on. Write `http://`: with `https://`, nothing here serves TLS for that name, so the tunnel fails with `tls: internal error`, or a refused connection on a server with no route on a certificate. Write `127.0.0.1`, as `localhost` may reach `::1`, which a route naming `127.0.0.1` doesn't answer. Cloudflare gives up on a response after [125 s](https://developers.cloudflare.com/fundamentals/reference/connection-limits/) with a 524, whatever this server does, so a slow request needs to be something else.
+**2. Connect Cloudflare under Settings -> Integrations** with a token that holds `Zone:Read`, `DNS:Edit`, `Cloudflare Tunnel:Edit`, `Zone Settings:Read`, and `Account API Tokens:Read`. When you add a domain to an app or website in a connected zone, Dockwell picks this server's tunnel by default and writes both the DNS record and the tunnel route in the same plan, so no manual dashboard step is needed.
 
-**3. Say which proxy to believe.** A route that names none works already, and answers `cloudflared` alone, as it's on this server. But every visitor reads as `127.0.0.1`, and your app reads `X-Forwarded-Proto: http`, which can have an app that insists on HTTPS redirect for ever. Naming the tunnel fixes both, and a person approves it, as whoever it names can say any visitor is anyone:
+**Without Cloudflare connected in Dockwell,** add a published application to the tunnel in Cloudflare by hand, with your domain as its hostname and `http://127.0.0.1:80` as its service. Dockwell's routes go by the hostname, which Cloudflare passes on. Write `http://`: with `https://`, nothing here serves TLS for that name, so the tunnel fails with `tls: internal error`, or a refused connection on a server with no route on a certificate. Write `127.0.0.1`, as `localhost` may reach `::1`, which a route naming `127.0.0.1` doesn't answer. Cloudflare gives up on a response after [125 s](https://developers.cloudflare.com/fundamentals/reference/connection-limits/) with a 524, whatever this server does, so a slow request needs to be something else.
+
+**3. Say which proxy to believe (only for manual routes).** Routes Dockwell publishes through a connected Cloudflare tunnel already set `--trusted-proxies 127.0.0.1`. For a manual route that names none, it works already and answers `cloudflared` alone, as it's on this server. But every visitor reads as `127.0.0.1`, and your app reads `X-Forwarded-Proto: http`, which can have an app that insists on HTTPS redirect for ever. Naming the tunnel fixes both, and a person approves it, as whoever it names can say any visitor is anyone:
 
 ```sh
 dockwell routes update www --domain app.example.com --service myapp --port 8080 --tls off --trusted-proxies 127.0.0.1 --yes

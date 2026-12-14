@@ -863,6 +863,9 @@ function ProviderCard({
             <code>{p.zones.join(", ")}</code>
           </span>
           {p.useCloudProject ? <span className="integrations-sub">{t`Uses Hetzner Cloud token`}</span> : null}
+          {!isHetzner && p.tunnelApiTokenSet ? (
+            <span className="integrations-sub">{t`Uses a second token for tunnels`}</span>
+          ) : null}
           {p.provider ? (
             p.everyProject || p.projects.length > 0 ? (
               <span className="integrations-sub">

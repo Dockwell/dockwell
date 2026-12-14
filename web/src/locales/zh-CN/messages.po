@@ -7532,6 +7532,12 @@ msgstr "{tunnelName} 中在 Cloudflare 创建的规则把它发送到 {service}"
 msgid "A tunnel only Dockwell writes, about 20 MB on the server"
 msgstr "只由 Dockwell 写入的隧道，在服务器上约占 20 MB"
 
+msgid "Add a tunnel"
+msgstr "添加隧道"
+
+msgid "Add it to this token"
+msgstr "添加到此令牌"
+
 #. placeholder {0}: w.addsRule
 #. placeholder {1}: w.tunnelName
 msgid "Adds {0} to {1}, once"
@@ -7590,6 +7596,9 @@ msgstr "将 {tunnelName} 中在 Cloudflare 创建的规则改为经由服务器�
 msgid "None yet"
 msgstr "还没有"
 
+msgid "Open it"
+msgstr "打开它"
+
 msgid "Published already"
 msgstr "已经发布"
 
@@ -7616,6 +7625,9 @@ msgstr "将接管 {tunnelName} 中在 Cloudflare 创建的规则。撤销会把�
 
 msgid "Takes on {record}, made in {providerName}"
 msgstr "将接管在 {providerName} 创建的 {record}"
+
+msgid "The token lacks Cloudflare Tunnel edit"
+msgstr "该令牌缺少 Cloudflare Tunnel 编辑权限"
 
 msgid "This server's own HTTPS"
 msgstr "这台服务器自己的 HTTPS"
@@ -7645,6 +7657,10 @@ msgstr "在此使用 {provider}"
 
 msgid "Use {under}"
 msgstr "使用 {under}"
+
+#. placeholder {0}: usedBy.label
+msgid "Used by {0}"
+msgstr "已被 {0} 使用"
 
 msgid "Way in"
 msgstr "访问方式"
@@ -21222,14 +21238,23 @@ msgstr "版本过旧，无法读取"
 msgid "A Read & Write API token from your Hetzner Cloud project."
 msgstr "来自 Hetzner Cloud 项目的读写（Read & Write）API 令牌。"
 
-msgid "An API token with Zone:Read and DNS:Edit for your zones."
-msgstr "一个对你的区域具有 Zone:Read 和 DNS:Edit 权限的 API 令牌。"
-
 msgid "Another change updated this RRSet at the same time. Try again."
 msgstr "另一项更改同时更新了此 RRSet。请重试。"
 
 msgid "Another operation is locking this resource at {displayName}. Wait a moment and try again."
 msgstr "{displayName} 上有另一项操作正在锁定此资源。请稍等片刻后重试。"
+
+msgid "Can publish through tunnels"
+msgstr "可通过隧道发布"
+
+msgid "Can publish through tunnels · 1 tunnel in account"
+msgstr "可通过隧道发布 · 账号中有 1 条隧道"
+
+msgid "Can publish through tunnels · {tunnelCount} tunnels in account"
+msgstr "可通过隧道发布 · 账号中有 {tunnelCount} 条隧道"
+
+msgid "Can write DNS"
+msgstr "可写入 DNS"
 
 #. placeholder {0}: zones[0]
 msgid "Can write DNS for {0}"
@@ -21238,6 +21263,12 @@ msgstr "可以为 {0} 写入 DNS"
 #. placeholder {0}: zones.length
 msgid "Can write DNS for {0} zones"
 msgstr "可以为 {0} 个区域写入 DNS"
+
+msgid "Can't check this token's rights"
+msgstr "无法检查此令牌的权限"
+
+msgid "Can't publish through tunnels: the token lacks Cloudflare Tunnel edit"
+msgstr "无法通过隧道发布：该令牌缺少 Cloudflare Tunnel 编辑权限"
 
 msgid "Can't reach {displayName}"
 msgstr "无法访问 {displayName}"
@@ -21248,11 +21279,14 @@ msgstr "无法写入 DNS"
 msgid "Change protection is enabled on this RRSet at {displayName}. Remove change protection and try again."
 msgstr "{displayName} 上的此 RRSet 已启用变更保护。请移除变更保护后重试。"
 
+msgid "Checks its own rights"
+msgstr "可检查自身权限"
+
 msgid "Connect Hetzner DNS"
 msgstr "连接 Hetzner DNS"
 
-msgid "Create a scoped token that can edit DNS only, without API token permissions."
-msgstr "请创建仅能编辑 DNS 且无 API 令牌管理权限的受限令牌。"
+msgid "DNS edit: can't check"
+msgstr "DNS 编辑：无法检查"
 
 #. placeholder {0}: editing.name
 msgid "DNS provider {0}"
@@ -21267,11 +21301,23 @@ msgstr "在 {displayName} 修复令牌权限"
 msgid "Kept unless you paste one"
 msgstr "保留原值，除非你粘贴新的"
 
+msgid "Make a narrower one"
+msgstr "创建权限更小的令牌"
+
 msgid "Make a token at Cloudflare"
 msgstr "在 Cloudflare 创建令牌"
 
 msgid "Make a token in Hetzner Console"
 msgstr "在 Hetzner Console 创建令牌"
+
+msgid "Named {name} · Second token for tunnels"
+msgstr "名为 {name} · 用于隧道的第二个令牌"
+
+msgid "One token for DNS and tunnels"
+msgstr "DNS 和隧道共用一个令牌"
+
+msgid "Optional. Use a separate token with Cloudflare Tunnel:Edit and Account API Tokens:Read."
+msgstr "可选。使用单独的令牌，具备 Cloudflare Tunnel:Edit 和 Account API Tokens:Read 权限。"
 
 msgid "Paste a Read & Write API token to stop reusing the Hetzner Cloud token."
 msgstr "粘贴一个读写 API 令牌以停止复用 Hetzner Cloud 令牌。"
@@ -21279,8 +21325,23 @@ msgstr "粘贴一个读写 API 令牌以停止复用 Hetzner Cloud 令牌。"
 msgid "Pick a project, or serve every project."
 msgstr "请选择一个项目，或允许所有项目使用。"
 
+msgid "Reads zone settings"
+msgstr "可读取区域设置"
+
+msgid "Remove second token and use the main token for tunnels"
+msgstr "移除第二个令牌，改用主令牌管理隧道"
+
 msgid "Scope it to these zones"
 msgstr "将其范围限定为这些区域"
+
+msgid "Second token for tunnels"
+msgstr "用于隧道的第二个令牌"
+
+msgid "The token lacks DNS edit"
+msgstr "该令牌缺少 DNS 编辑权限"
+
+msgid "The token lacks Zone Settings read"
+msgstr "该令牌缺少区域设置读取权限"
 
 #. placeholder {0}: answer?.reaches.length ?? 0
 msgid "The token reaches {0} zones."
@@ -21295,11 +21356,14 @@ msgstr "此 Hetzner 令牌缺少 DNS 写入权限。请在 Hetzner Console 中�
 msgid "This is a secondary zone, so Dockwell can't edit its records here. Switch it to a primary zone at {displayName} or connect its primary DNS provider."
 msgstr "这是一个辅助区域，Dockwell 无法在此编辑其记录。请在 {displayName} 将其切换为主区域，或连接其主 DNS 提供商。"
 
+msgid "This token can make other tokens"
+msgstr "此令牌可创建其他令牌"
+
 msgid "This {displayName} zone or project reached its DNS record limit. Remove unused records or raise the limit in {displayName} Console."
 msgstr "此 {displayName} 区域或项目已达到 DNS 记录上限。请在 {displayName} Console 中移除未使用的记录或提高限额。"
 
-msgid "Token can create API tokens"
-msgstr "该令牌可以创建 API 令牌"
+msgid "Token permissions"
+msgstr "令牌权限"
 
 msgid "Token works · pick its zones"
 msgstr "令牌可用 · 选择其区域"
@@ -21307,14 +21371,38 @@ msgstr "令牌可用 · 选择其区域"
 msgid "Too many requests at {displayName}. Wait a minute and try again."
 msgstr "对 {displayName} 的请求过于频繁。请等待一分钟后重试。"
 
+msgid "Tunnel API token (optional)"
+msgstr "隧道 API 令牌（可选）"
+
+msgid "Tunnels: can't check edit rights"
+msgstr "隧道：无法检查编辑权限"
+
+msgid "Tunnels: can't check edit rights (1 tunnel visible)"
+msgstr "隧道：无法检查编辑权限（可见 1 条隧道）"
+
+msgid "Tunnels: can't check edit rights ({tunnelCount} tunnels visible)"
+msgstr "隧道：无法检查编辑权限（可见 {tunnelCount} 条隧道）"
+
+msgid "Use a scoped token without API Tokens write or other credential-making rights."
+msgstr "请使用限定范围的令牌，不要包含 API Tokens 写入或其他可创建凭据的权限。"
+
 msgid "Use connected Hetzner Cloud token"
 msgstr "使用已连接的 Hetzner Cloud 令牌"
+
+msgid "Using the main API token for tunnels"
+msgstr "改用主 API 令牌管理隧道"
 
 msgid "What a certificate names it by, in the CLI."
 msgstr "证书在 CLI 中用来指代它的名称。"
 
 msgid "Wrong token"
 msgstr "令牌错误"
+
+msgid "Zone settings: can't check"
+msgstr "区域设置：无法检查"
+
+msgid "Zone:Read and DNS:Edit for your zones; add Cloudflare Tunnel:Edit, Zone Settings:Read and Account API Tokens:Read to publish through tunnels and check rights."
+msgstr "为你的区域提供 Zone:Read 和 DNS:Edit 权限；若要通过隧道发布并检查权限，请添加 Cloudflare Tunnel:Edit、Zone Settings:Read 和 Account API Tokens:Read。"
 
 msgid "Zones"
 msgstr "区域"
@@ -23928,6 +24016,12 @@ msgstr "立即同步"
 
 msgid "{dns}, a second token for tunnels"
 msgstr "{dns}，另有一个用于隧道的令牌"
+
+msgid "{dns}, can't check tunnels"
+msgstr "{dns}，无法检查隧道"
+
+msgid "{dns}, lacks Cloudflare Tunnel edit"
+msgstr "{dns}，缺少 Cloudflare Tunnel 编辑权限"
 
 msgid "{dns}, no tunnels"
 msgstr "{dns}，不含隧道"
@@ -32567,6 +32661,9 @@ msgstr "为所有项目启用 {0}"
 msgid "Uses Hetzner Cloud token"
 msgstr "使用 Hetzner Cloud 令牌"
 
+msgid "Uses a second token for tunnels"
+msgstr "为隧道使用第二个令牌"
+
 msgid "Values your apps use live in <0>Variables</0>"
 msgstr "应用使用的值保存在<0>变量</0>中"
 
@@ -35912,6 +36009,19 @@ msgstr "不再把 {from} 发送到 {main}"
 
 msgid "The certificate for {covering} covers it."
 msgstr "{covering} 的证书已涵盖它。"
+
+msgid "a redirect"
+msgstr "一条重定向"
+
+msgid "another route in Dockwell"
+msgstr "Dockwell 中的其他路由"
+
+msgid "another website"
+msgstr "其他网站"
+
+#. placeholder {0}: first.port
+msgid "port {0}"
+msgstr "端口 {0}"
 
 msgid "{companion} is served by {heldFor} here"
 msgstr "{companion} 已由这里的 {heldFor} 提供服务"

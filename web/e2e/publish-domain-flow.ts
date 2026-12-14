@@ -12,6 +12,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { flow as dnsProviders } from "./dns-providers-flow.ts";
 import type { Flow } from "./flows.ts";
 import { atWidth, LONG_HOSTNAME, onTop } from "./sheets.ts";
 import { bytes, number } from "./wire.ts";
@@ -53,12 +54,23 @@ export function runCloudflared(proc: string): void {
 export const flow: Flow = {
   // After DNS providers connects Cloudflare.
   order: 99.5,
-  run: async (page, { origin, step, shoot, bin, data }) => {
+  run: async (page, run) => {
+    const { origin, step, shoot, bin, data } = run;
     const api = process.env["DOCKWELL_TEST_CLOUDFLARE"];
     const proc = process.env["DOCKWELL_TEST_PROC"];
     if (!api || !proc) {
       step("adding a domain through Cloudflare: there's no stand-in for Cloudflare here");
       return;
+    }
+    // When run standalone (--flow publish-domain), connect Cloudflare first as dns-providers does.
+    const existingProviders = (await (
+      await page.request.post(`${origin}/dockwell.v1.DomainService/ListDnsProviders`, {
+        data: {},
+        headers: { "Content-Type": "application/json", Origin: origin },
+      })
+    ).json()) as { providers?: { name?: string }[] };
+    if (!existingProviders.providers?.some((p) => p.name === "cloudflare")) {
+      await dnsProviders.run(page, run);
     }
     runCloudflared(proc);
     const read = async <T>(path: string): Promise<T> =>

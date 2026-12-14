@@ -67,6 +67,11 @@ func TestANewWebsitePublishedThroughTheTunnel(t *testing.T) {
 				t.Fatalf("the provider's tokens show as a change: %v", r.GetChanges())
 			}
 		}
+		if slices.ContainsFunc(ch.GetPlan().GetNotes(), func(n *dockwellv1.PlanNote) bool {
+			return n.GetReason() == "add_to_front"
+		}) {
+			t.Fatalf("a published tunnel redirect shouldn't ask to add it to the tunnel by hand: %v", ch.GetPlan().GetNotes())
+		}
 		creates := stepsOf(ch, dockwellv1.ProviderAction_PROVIDER_ACTION_CREATE_RECORD)
 		if len(creates) != 2 {
 			t.Fatalf("a record for the domain and for the name that redirects to it: %v", providerSteps(ch))
@@ -83,6 +88,11 @@ func TestANewWebsitePublishedThroughTheTunnel(t *testing.T) {
 		}))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if slices.ContainsFunc(moved.Msg.GetChange().GetPlan().GetNotes(), func(n *dockwellv1.PlanNote) bool {
+			return n.GetReason() == "add_to_front"
+		}) {
+			t.Fatalf("adding a published redirect shouldn't ask to add it to the tunnel by hand: %v", moved.Msg.GetChange().GetPlan().GetNotes())
 		}
 		s.applied(t, moved.Msg.GetChange())
 		if got := recordNames(s); !slices.Equal(got, []string{"faq.example.com", "help.example.com", "manual.example.com"}) {

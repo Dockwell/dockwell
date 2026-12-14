@@ -2638,8 +2638,15 @@ type CheckDnsProviderRequest struct {
 	// Hetzner, the Hetzner Cloud project token from ADR 0125) without resending
 	// the secret (ADR 0136).
 	UseCloudProject bool `protobuf:"varint,5,opt,name=use_cloud_project,json=useCloudProject,proto3" json:"use_cloud_project,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// A second token for tunnels alone, as typed under Advanced on Cloudflare
+	// (ADR 0104, section 6). Unset uses a saved provider's tunnel_api_token when
+	// checking a saved provider, unless clear_tunnel_api_token is set.
+	TunnelApiToken string `protobuf:"bytes,6,opt,name=tunnel_api_token,json=tunnelApiToken,proto3" json:"tunnel_api_token,omitempty"`
+	// Ignores any saved tunnel_api_token during this check, as when removing the
+	// second token so the main API token answers for tunnels again.
+	ClearTunnelApiToken bool `protobuf:"varint,7,opt,name=clear_tunnel_api_token,json=clearTunnelApiToken,proto3" json:"clear_tunnel_api_token,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *CheckDnsProviderRequest) Reset() {
@@ -2703,6 +2710,20 @@ func (x *CheckDnsProviderRequest) GetName() string {
 func (x *CheckDnsProviderRequest) GetUseCloudProject() bool {
 	if x != nil {
 		return x.UseCloudProject
+	}
+	return false
+}
+
+func (x *CheckDnsProviderRequest) GetTunnelApiToken() string {
+	if x != nil {
+		return x.TunnelApiToken
+	}
+	return ""
+}
+
+func (x *CheckDnsProviderRequest) GetClearTunnelApiToken() bool {
+	if x != nil {
+		return x.ClearTunnelApiToken
 	}
 	return false
 }
@@ -9126,13 +9147,15 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
 	"\x06record\x18\x03 \x01(\tR\x06record\x123\n" +
 	"\akept_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x06keptAt\x12\x1b\n" +
-	"\tname_free\x18\x05 \x01(\bR\bnameFree\"\xae\x01\n" +
+	"\tname_free\x18\x05 \x01(\bR\bnameFree\"\x93\x02\n" +
 	"\x17CheckDnsProviderRequest\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12!\n" +
 	"\tapi_token\x18\x02 \x01(\tB\x04\xc8\xf3\x18\x01R\bapiToken\x12\x14\n" +
 	"\x05zones\x18\x03 \x03(\tR\x05zones\x12\x12\n" +
 	"\x04name\x18\x04 \x01(\tR\x04name\x12*\n" +
-	"\x11use_cloud_project\x18\x05 \x01(\bR\x0fuseCloudProject\"\xb4\x02\n" +
+	"\x11use_cloud_project\x18\x05 \x01(\bR\x0fuseCloudProject\x12.\n" +
+	"\x10tunnel_api_token\x18\x06 \x01(\tB\x04\xc8\xf3\x18\x01R\x0etunnelApiToken\x123\n" +
+	"\x16clear_tunnel_api_token\x18\a \x01(\bR\x13clearTunnelApiToken\"\xb4\x02\n" +
 	"\x18CheckDnsProviderResponse\x123\n" +
 	"\x05state\x18\x01 \x01(\x0e2\x1d.dockwell.v1.DnsProviderStateR\x05state\x12\x18\n" +
 	"\areaches\x18\x02 \x03(\tR\areaches\x12/\n" +
