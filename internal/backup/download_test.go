@@ -46,12 +46,19 @@ func TestDownloadStreamsABackupAndStopsOnCancellation(t *testing.T) {
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
 		var received int
+		var dataPart *agentv1.SendFileRequest
 		out, err := calls.Download(t.Context(), ask, func(part *agentv1.SendFileRequest) error {
 			if received == 0 && part.GetName() != "" && part.GetSizeBytes() != size {
 				t.Fatalf("unexpected header: %v", part)
 			}
 			if len(part.GetData()) > files.FrameBytes {
 				t.Fatalf("frame is %d bytes", len(part.GetData()))
+			}
+			if len(part.GetData()) != 0 {
+				if dataPart != nil && part != dataPart {
+					t.Fatal("data frame request was allocated again")
+				}
+				dataPart = part
 			}
 			received += len(part.GetData())
 			return nil

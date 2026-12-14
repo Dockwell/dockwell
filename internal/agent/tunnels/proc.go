@@ -140,7 +140,8 @@ func walkNoLinks(dir int, clean string) (int, error) {
 
 // startOf reads when the process pid started, in ticks since boot.
 func startOf(pid int) (uint64, error) {
-	_, start, ok := stat(os.DirFS("/proc"), strconv.Itoa(pid))
+	var scratch [statBytes]byte
+	_, start, ok := stat(os.DirFS("/proc"), strconv.Itoa(pid), scratch[:])
 	if !ok {
 		return 0, errors.New("no such process")
 	}
