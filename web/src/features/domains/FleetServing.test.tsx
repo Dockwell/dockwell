@@ -21,6 +21,7 @@ import {
   TrafficAwaitedReason,
   TrafficBalancing,
   TrafficDnsMoveBatchSchema,
+  TrafficDnsMoveRenewal_Reason,
   TrafficPathSchema,
   TrafficProblem,
   type WatchServersResponse,
@@ -1695,5 +1696,88 @@ describe("Domains fleet serving view (E4)", () => {
       }),
       expect.anything(),
     );
+  });
+
+  it("shows shared wildcard certificate renewal and hidden counts on the Domains zone batch card (d2)", async () => {
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+    const fleetDom = aFleetDomain("app.example.com", [
+      { id: "srv_1", name: "hz-1" },
+      { id: "srv_2", name: "hz-2" },
+    ]);
+    const batch = create(TrafficDnsMoveBatchSchema, {
+      id: "dmb_wild_card",
+      zone: "example.com",
+      fromProvider: "cloudflare",
+      fromProviderKind: "cloudflare",
+      toProvider: "hetzner",
+      toProviderKind: "hetzner",
+      phase: DnsMovePhase.VERIFIED,
+      canAct: true,
+      canFinish: false,
+      members: [{ domain: "app.example.com", phase: DnsMovePhase.VERIFIED, canFinish: false }],
+      certificates: [
+        {
+          name: "example-wild",
+          domains: ["*.example.com"],
+          renewal: {
+            provider: "hetzner",
+            providerKind: "hetzner",
+            handedOff: true,
+            reason: TrafficDnsMoveRenewal_Reason.DELEGATED_TO_DESTINATION,
+            certificateName: "example-wild",
+            certificateDomains: ["*.example.com"],
+          },
+        },
+        {
+          name: "broken-wild",
+          domains: ["*.staging.example.com"],
+          renewal: {
+            provider: "hetzner",
+            providerKind: "hetzner",
+            handedOff: true,
+            reason: TrafficDnsMoveRenewal_Reason.DESTINATION_UNAVAILABLE,
+            certificateName: "broken-wild",
+            certificateDomains: ["*.staging.example.com"],
+          },
+        },
+      ],
+      hiddenCertificates: 1,
+    });
+    const appPath = create(TrafficPathSchema, {
+      domain: "app.example.com",
+      environmentId: ENV,
+      mesh: true,
+      ingress: [
+        { serverId: "srv_1", serverName: "hz-1", healthy: true },
+        { serverId: "srv_2", serverName: "hz-2", healthy: true },
+      ],
+      dnsMove: {
+        phase: DnsMovePhase.VERIFIED,
+        fromProvider: "cloudflare",
+        fromProviderKind: "cloudflare",
+        toProvider: "hetzner",
+        toProviderKind: "hetzner",
+        batch,
+      },
+    });
+
+    renderDomains(
+      [hz1, hz2],
+      [fleetDom],
+      { "app.example.com": appPath },
+      {
+        domains: {
+          listTrafficPaths: () => ({ paths: [appPath], moveBatches: [batch] }),
+        },
+      },
+    );
+
+    const certList = await screen.findByRole("list", { name: "Shared certificates in example.com move" });
+    expect(within(certList).getByText("*.example.com")).toBeVisible();
+    expect(within(certList).getByText("Renews through Hetzner · public DNS points at Hetzner")).toBeVisible();
+    expect(within(certList).getByText("*.staging.example.com")).toBeVisible();
+    expect(within(certList).getByText("Can't renew through Hetzner")).toBeVisible();
+    expect(within(certList).getByText("+1 shared certificate in another project")).toBeVisible();
   });
 });

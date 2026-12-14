@@ -422,7 +422,15 @@ func (p *Publisher) checkProviderCertificates(ctx context.Context, pp revision.P
 		was[s.Name], will[s.Name] = s.Spec, s.Spec
 	}
 	was[name], will[name] = before, after
-	return p.DB.View(ctx, func(tx *store.Tx) error {
+	type certBatchCheck struct {
+		batch        store.DNSMoveBatch
+		fromZoneID   string
+		fromKind     string
+		allCanCancel bool
+	}
+	var pendingChecks []certBatchCheck
+	var pendingCerts []ZoneCertificate
+	err = p.DB.View(ctx, func(tx *store.Tx) error {
 		routes, err := p.Routes(ctx, tx)
 		if err != nil {
 			return err
@@ -502,8 +510,111 @@ func (p *Publisher) checkProviderCertificates(ctx context.Context, pp revision.P
 				}
 			}
 		}
+		// ADR 0138, section 8, part d2: collect active batches targeting name
+		// inside the read transaction, then verify shared wildcard certificate
+		// coverage outside the transaction so live ZoneIDOf calls never hold a
+		// DB read transaction open (W5).
+		var batchChecks []certBatchCheck
+		var zoneCerts []ZoneCertificate
+		if batches, berr := tx.DNSMoveBatchesActive(ctx); berr == nil && len(batches) > 0 {
+			certs, unreadable := LoadZoneCertificates(ctx, tx)
+			if !unreadable && len(certs) > 0 {
+				zoneCerts = certs
+				for i := range batches {
+					b := batches[i]
+					if b.ToProvider != name {
+						continue
+					}
+					members, merr := tx.DNSProviderMovesActiveInBatch(ctx, b.ID)
+					if merr != nil || len(members) == 0 {
+						continue
+					}
+					var anchorIDs []string
+					fromZoneID := b.FromZoneID
+					fromKind := b.FromProviderKind
+					allCanCancel := true
+					terminating := false
+					for j := range members {
+						m := members[j]
+						if m.Phase == store.DNSMoveCancelling || m.Phase == store.DNSMoveReleasing {
+							terminating = true
+							break
+						}
+						if m.RouteID != "" {
+							anchorIDs = append(anchorIDs, m.RouteID)
+						}
+						if fromZoneID == "" && m.FromZoneID != "" {
+							fromZoneID = m.FromZoneID
+						}
+						if fromKind == "" && m.FromProviderKind != "" {
+							fromKind = m.FromProviderKind
+						}
+						if ok, _, _ := cancelStatus(p.now(), m.DelegationState, DetailCodeFromString(m.DetailCode), m.EverDelegated, m.SourceReturnedAt, cancelQuiet(m)); !ok {
+							allCanCancel = false
+						}
+					}
+					if terminating {
+						continue
+					}
+					if fromZoneID == "" {
+						if zid, rk, bad := ResolveFromZoneID(ctx, tx, b.Zone, b.FromProvider, fromKind, anchorIDs); !bad {
+							fromZoneID = zid
+							if rk != "" && fromKind == "" {
+								fromKind = rk
+							}
+						}
+					}
+					batchChecks = append(batchChecks, certBatchCheck{
+						batch:        b,
+						fromZoneID:   fromZoneID,
+						fromKind:     fromKind,
+						allCanCancel: allCanCancel,
+					})
+				}
+			}
+		}
+		if len(batchChecks) > 0 {
+			pendingChecks = batchChecks
+			pendingCerts = zoneCerts
+		}
 		return nil
 	})
+	if err != nil || len(pendingChecks) == 0 {
+		return err
+	}
+	providerZones := map[string][]string{}
+	providerKinds := map[string]string{}
+	for _, s := range saved {
+		providerZones[s.Name] = s.Spec.GetZones()
+		providerKinds[s.Name] = s.Spec.GetProvider()
+	}
+	for i := range pendingChecks {
+		chk := pendingChecks[i]
+		b := chk.batch
+		certHold := ClassifyZoneCertificates(ctx, nil, ZoneCertificateHoldQuery{
+			Zone:             b.Zone,
+			FromProvider:     b.FromProvider,
+			FromProviderKind: chk.fromKind,
+			FromZoneID:       chk.fromZoneID,
+			ToProvider:       b.ToProvider,
+			FromZones:        providerZones[b.FromProvider],
+			ProviderZones:    providerZones,
+			ProviderKinds:    providerKinds,
+			ZoneIDOf:         p.ZoneIDOf,
+		}, pendingCerts)
+		for j := range certHold.Moving {
+			c := certHold.Moving[j]
+			if certificate.Outside(c.Spec.GetDomains(), before.GetZones()) == "" &&
+				certificate.Outside(c.Spec.GetDomains(), after.GetZones()) != "" {
+				fix := "Keep " + b.Zone + " on " + name
+				if chk.allCanCancel {
+					fix += ", or cancel " + b.Zone + "'s zone move first"
+				}
+				return fmt.Errorf("%s proves shared certificate %s once public DNS for %s moves to it, and after this change it no longer holds that zone, so the certificate stops renewing. %s", name, c.Name, b.Zone, fix)
+			}
+		}
+	}
+	return nil
 }
 
 // projectOfRoute is the project a route's environment is in.

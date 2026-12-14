@@ -3594,7 +3594,9 @@ describe("a fleet domain's traffic path", () => {
         {},
       );
       expect(
-        screen.getByText("Dockwell couldn't read DNS receipts for example.com to check every domain in the zone."),
+        screen.getByText(
+          "Dockwell couldn't read DNS receipts or shared certificates for example.com to check the zone.",
+        ),
       ).toBeVisible();
       rUnreadablePrev.unmount();
 
@@ -3901,6 +3903,407 @@ describe("a fleet domain's traffic path", () => {
       expect(await screen.findByRole("button", { name: "Review entry removal" })).toBeVisible();
       expect(screen.queryByRole("button", { name: /Move to|Move DNS provider/ })).toBeNull();
       rCleanup.unmount();
+    });
+
+    it("renders Part (d2) shared wildcard certificates on zone batches, standalone holds, and single-domain previews", async () => {
+      const user = userEvent.setup();
+
+      // 1. Active zone batch carrying a visible wildcard cert + hidden wildcard cert:
+      //    shows renewal provider & reason inside the batch list without duplicating the standalone renewal line.
+      const batchCertPath = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        environmentId: "env_1",
+        mesh: true,
+        entry: {
+          provider: "cloudflare",
+          providerKind: "cloudflare",
+          zone: "example.com",
+          ttl: 60,
+          records: [{ type: "A", address: "203.0.113.10", serverId: "srv_1", serverName: "web-1" }],
+        },
+        ingress: [{ serverId: "srv_1", serverName: "web-1", healthy: true }],
+        dnsMove: {
+          phase: DnsMovePhase.VERIFIED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          certificateRenewal: {
+            provider: "hetzner",
+            providerKind: "hetzner",
+            handedOff: true,
+            reason: TrafficDnsMoveRenewal_Reason.DELEGATED_TO_DESTINATION,
+            certificateName: "example-wild",
+            certificateDomains: ["*.example.com"],
+          },
+          batch: {
+            id: "dmb_wild",
+            zone: "example.com",
+            fromProvider: "cloudflare",
+            fromProviderKind: "cloudflare",
+            toProvider: "hetzner",
+            toProviderKind: "hetzner",
+            phase: DnsMovePhase.VERIFIED,
+            canAct: true,
+            canFinish: false,
+            members: [
+              { domain: "app.example.com", phase: DnsMovePhase.VERIFIED, canFinish: false },
+              { domain: "api.example.com", phase: DnsMovePhase.VERIFIED, canFinish: false },
+            ],
+            certificates: [
+              {
+                name: "example-wild",
+                domains: ["*.example.com"],
+                renewal: {
+                  provider: "hetzner",
+                  providerKind: "hetzner",
+                  handedOff: true,
+                  reason: TrafficDnsMoveRenewal_Reason.DELEGATED_TO_DESTINATION,
+                  certificateName: "example-wild",
+                  certificateDomains: ["*.example.com"],
+                },
+              },
+            ],
+            hiddenCertificates: 1,
+          },
+        },
+      });
+      const rBatch = renderWithApi(
+        <TrafficPathView
+          path={batchCertPath}
+          dnsMoveActions={{
+            moveTargets: [],
+            mayMoveDns: true,
+            mayForceCheck: true,
+            checkingMove: false,
+            onStart: vi.fn(),
+            onPickTarget: vi.fn(),
+            onCheckMove: vi.fn(),
+            onCancel: vi.fn(),
+            onFinish: vi.fn(),
+          }}
+        />,
+        {},
+      );
+      const certList = screen.getByRole("list", { name: "Shared certificates in example.com move" });
+      expect(within(certList).getByText("*.example.com")).toBeVisible();
+      // Shown once inside the batch list, not duplicated by the standalone renewal paragraph.
+      expect(screen.getAllByText("Renews through Hetzner · public DNS points at Hetzner")).toHaveLength(1);
+      expect(within(certList).getByText("+1 shared certificate in another project")).toBeVisible();
+      rBatch.unmount();
+
+      // 2. Multi-zone certificate hold hides Copy nameservers and names the blocked certificate.
+      const multiZonePath = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        environmentId: "env_1",
+        entry: {
+          provider: "cloudflare",
+          providerKind: "cloudflare",
+          zone: "example.com",
+          ttl: 60,
+          records: [{ type: "A", address: "203.0.113.10", serverId: "srv_1", serverName: "web-1" }],
+        },
+        ingress: [{ serverId: "srv_1", serverName: "web-1", healthy: true }],
+        dnsMove: {
+          phase: DnsMovePhase.DUAL_PUBLISHED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          batch: {
+            id: "dmb_multi",
+            zone: "example.com",
+            fromProvider: "cloudflare",
+            fromProviderKind: "cloudflare",
+            toProvider: "hetzner",
+            toProviderKind: "hetzner",
+            phase: DnsMovePhase.DUAL_PUBLISHED,
+            canAct: true,
+            canCancel: true,
+            detailCode: DnsMoveDetailCode.BATCH_BLOCKED_BY_MULTI_ZONE_CERT,
+            expectedNameservers: ["hydrogen.ns.hetzner.com"],
+            members: [{ domain: "app.example.com", phase: DnsMovePhase.DUAL_PUBLISHED, canCancel: true }],
+            blockedMultiZoneCertificates: ["multi-wild"],
+          },
+        },
+      });
+      const rMulti = renderWithApi(
+        <TrafficPathView
+          path={multiZonePath}
+          dnsMoveActions={{
+            moveTargets: [],
+            mayMoveDns: true,
+            mayForceCheck: true,
+            checkingMove: false,
+            onStart: vi.fn(),
+            onPickTarget: vi.fn(),
+            onCheckMove: vi.fn(),
+            onCancel: vi.fn(),
+            onFinish: vi.fn(),
+          }}
+        />,
+        {},
+      );
+      expect(screen.getByText("Blocked by multi-zone certificate")).toBeVisible();
+      expect(screen.getByText(/Shared certificate multi-wild also covers names outside example\.com/)).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Copy nameservers" })).toBeNull();
+      rMulti.unmount();
+
+      // 3. Standalone move held by a shared wildcard certificate hides nameservers and offers Move zone.
+      const onStart = vi.fn();
+      const soloHoldPath = create(TrafficPathSchema, {
+        domain: "solo.example.com",
+        environmentId: "env_1",
+        entry: {
+          provider: "cloudflare",
+          providerKind: "cloudflare",
+          zone: "example.com",
+          ttl: 60,
+          records: [{ type: "A", address: "203.0.113.10", serverId: "srv_1", serverName: "web-1" }],
+        },
+        ingress: [{ serverId: "srv_1", serverName: "web-1", healthy: true }],
+        dnsMove: {
+          phase: DnsMovePhase.DUAL_PUBLISHED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          canCancel: true,
+          detailCode: DnsMoveDetailCode.BATCH_WILDCARD_REQUIRES_BATCH,
+          siblingCertificates: ["*.example.com"],
+          canStartZoneBatch: true,
+        },
+      });
+      const rSolo = renderWithApi(
+        <TrafficPathView
+          path={soloHoldPath}
+          dnsMoveActions={{
+            moveTargets: [],
+            mayMoveDns: true,
+            mayForceCheck: true,
+            checkingMove: false,
+            onStart,
+            onPickTarget: vi.fn(),
+            onCheckMove: vi.fn(),
+            onCancel: vi.fn(),
+            onFinish: vi.fn(),
+          }}
+        />,
+        {},
+      );
+      expect(
+        screen.getByText(
+          /Switching example\.com's nameservers outside a zone move would break renewals for shared certificate \*\.example\.com on Cloudflare/,
+        ),
+      ).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Copy nameservers" })).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Move zone example.com to Hetzner" }));
+      expect(onStart).toHaveBeenCalledWith("hetzner", { zoneBatch: true });
+      rSolo.unmount();
+
+      // 4. Pre-Start single-domain zone with a wildcard certificate previews a zone move
+      //    (both visible for install admin and hidden-count / disabled for non-admin).
+      const previewPath = create(TrafficPathSchema, {
+        domain: "solo.example.com",
+        environmentId: "env_1",
+        entry: {
+          provider: "cloudflare",
+          providerKind: "cloudflare",
+          zone: "example.com",
+          ttl: 60,
+          records: [{ type: "A", address: "203.0.113.10", serverId: "srv_1", serverName: "web-1" }],
+        },
+        ingress: [{ serverId: "srv_1", serverName: "web-1", healthy: true }],
+      });
+      const previewTargets = [
+        create(DnsProviderInfoSchema, {
+          id: "dnp_hz",
+          name: "hetzner",
+          provider: "hetzner",
+          zones: ["example.com"],
+        }),
+      ];
+      const onStartPreview = vi.fn();
+      const rPreview = renderWithApi(
+        <TrafficPathView
+          path={previewPath}
+          dnsMoveActions={{
+            moveTargets: previewTargets,
+            mayMoveDns: true,
+            mayForceCheck: true,
+            checkingMove: false,
+            onStart: onStartPreview,
+            onPickTarget: vi.fn(),
+            onCheckMove: vi.fn(),
+            onCancel: vi.fn(),
+            onFinish: vi.fn(),
+            zoneBatchPreview: create(DnsZoneBatchPreviewSchema, {
+              zone: "example.com",
+              domains: ["solo.example.com"],
+              certificates: ["*.example.com"],
+              canAct: true,
+            }),
+          }}
+        />,
+        {},
+      );
+      const moveZoneBtn = screen.getByRole("button", { name: "Move zone example.com to Hetzner DNS" });
+      expect(moveZoneBtn).toBeVisible();
+      expect(moveZoneBtn).toBeEnabled();
+      expect(
+        screen.getByText(
+          "Moves 1 domain (solo.example.com) and shared certificate *.example.com in example.com together.",
+        ),
+      ).toBeVisible();
+      await user.click(moveZoneBtn);
+      expect(onStartPreview).toHaveBeenCalledWith("hetzner", { zoneBatch: true });
+      rPreview.unmount();
+
+      // Non-admin with hidden wildcard certificate gets a disabled Move zone button,
+      // install-admin wording (even across multiple visible domains, W6), and no cert leak.
+      const rHiddenPreview = renderWithApi(
+        <TrafficPathView
+          path={previewPath}
+          dnsMoveActions={{
+            moveTargets: previewTargets,
+            mayMoveDns: true,
+            mayForceCheck: false,
+            checkingMove: false,
+            onStart: vi.fn(),
+            onPickTarget: vi.fn(),
+            onCheckMove: vi.fn(),
+            onCancel: vi.fn(),
+            onFinish: vi.fn(),
+            zoneBatchPreview: create(DnsZoneBatchPreviewSchema, {
+              zone: "example.com",
+              domains: ["solo.example.com", "api.example.com"],
+              hiddenCertificates: 1,
+              canAct: false,
+            }),
+          }}
+        />,
+        {},
+      );
+      expect(screen.getByRole("button", { name: "Move zone example.com to Hetzner DNS" })).toBeDisabled();
+      expect(
+        screen.getByText("Moving example.com includes a shared certificate and needs an install admin."),
+      ).toBeVisible();
+      rHiddenPreview.unmount();
+
+      // W6: hidden-only certificate on standalone move hold and active batch card
+      // also asks for an install admin (not project access), and post-switch hold says "Move zone".
+      const hiddenSoloPath = create(TrafficPathSchema, {
+        domain: "solo.example.com",
+        environmentId: "env_1",
+        entry: {
+          provider: "cloudflare",
+          providerKind: "cloudflare",
+          zone: "example.com",
+          ttl: 60,
+          records: [{ type: "A", address: "203.0.113.10", serverId: "srv_1", serverName: "web-1" }],
+        },
+        ingress: [{ serverId: "srv_1", serverName: "web-1", healthy: true }],
+        dnsMove: {
+          phase: DnsMovePhase.VERIFIED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          detailCode: DnsMoveDetailCode.BATCH_WILDCARD_REQUIRES_BATCH,
+          hiddenSiblingCertificates: 1,
+          canStartZoneBatch: false,
+        },
+      });
+      const rHiddenSolo = renderWithApi(
+        <TrafficPathView
+          path={hiddenSoloPath}
+          dnsMoveActions={{
+            moveTargets: [],
+            mayMoveDns: true,
+            mayForceCheck: false,
+            checkingMove: false,
+            onStart: vi.fn(),
+            onPickTarget: vi.fn(),
+            onCheckMove: vi.fn(),
+            onCancel: vi.fn(),
+            onFinish: vi.fn(),
+          }}
+        />,
+        {},
+      );
+      expect(
+        screen.getByText(
+          /1 shared certificate in example\.com is still on Cloudflare after example\.com switched to Hetzner\. Move zone example\.com or have an install admin update the certificate before finishing\./,
+        ),
+      ).toBeVisible();
+      expect(
+        screen.getByText("Ask an install admin to move the whole zone with its shared certificate."),
+      ).toBeVisible();
+      rHiddenSolo.unmount();
+
+      const hiddenBatchPath = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        environmentId: "env_1",
+        entry: {
+          provider: "cloudflare",
+          providerKind: "cloudflare",
+          zone: "example.com",
+          ttl: 60,
+          records: [{ type: "A", address: "203.0.113.10", serverId: "srv_1", serverName: "web-1" }],
+        },
+        ingress: [{ serverId: "srv_1", serverName: "web-1", healthy: true }],
+        dnsMove: {
+          phase: DnsMovePhase.VERIFIED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          batch: {
+            id: "dmb_hidden_cert",
+            zone: "example.com",
+            fromProvider: "cloudflare",
+            fromProviderKind: "cloudflare",
+            toProvider: "hetzner",
+            toProviderKind: "hetzner",
+            phase: DnsMovePhase.VERIFIED,
+            canAct: false,
+            canFinish: false,
+            members: [{ domain: "app.example.com", phase: DnsMovePhase.VERIFIED, canFinish: false }],
+            hiddenCertificates: 1,
+          },
+        },
+      });
+      const rHiddenBatch = renderWithApi(
+        <TrafficPathView
+          path={hiddenBatchPath}
+          dnsMoveActions={{
+            moveTargets: [],
+            mayMoveDns: true,
+            mayForceCheck: false,
+            checkingMove: false,
+            onStart: vi.fn(),
+            onPickTarget: vi.fn(),
+            onCheckMove: vi.fn(),
+            onCancel: vi.fn(),
+            onFinish: vi.fn(),
+          }}
+        />,
+        {},
+      );
+      expect(
+        screen.getByText("This move includes a shared certificate. Ask an install admin to act on it."),
+      ).toBeVisible();
+      rHiddenBatch.unmount();
     });
   });
 });

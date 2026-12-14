@@ -19,6 +19,8 @@ import (
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/auth"
 	"github.com/dockwell/dockwell/internal/control/authapi"
+	"github.com/dockwell/dockwell/internal/control/place"
+	dwid "github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/service"
 	"github.com/dockwell/dockwell/internal/revision"
@@ -375,4 +377,160 @@ func TestLastCopyReplicaRemovalRequiresPasskey(t *testing.T) {
 	})); err != nil {
 		t.Fatalf("F4/E4: ordinary replica removal must not require a passkey or session, got %v", err)
 	}
+}
+
+// TestNarrowKeepsUnanchoredAndProjectNotesWhileStrippingOrgCertNotes verifies U1
+// and W1 together on both Narrow branches (hidden == 0 and hidden > 0):
+//   - A project developer reading their own change sees unanchored notes (empty
+//     ResourceRef such as known_password, and server-scoped refs with empty Kind)
+//     plus notes on their own project's resources, while org-level certificate
+//     notes are stripped.
+//   - On a cross-project change (hidden > 0), a developer holding an edit sees
+//     unanchored notes and notes on held resources (not hidden-project or org
+//     certificate notes), while a reader holding no edits sees none of them.
+func TestNarrowKeepsUnanchoredAndProjectNotesWhileStrippingOrgCertNotes(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		t.Parallel()
+		h, e, fl, db := engineWith(t, b, 1)
+		fl["srv_1"].agent = stubServiceAgent{}
+		ctx := t.Context()
+
+		var orgID, projID, envID string
+		otherProjID := dwid.New(dwid.Project)
+		otherEnvID := dwid.New(dwid.Environment)
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			tree, err := scope.Load(ctx, tx)
+			if err != nil {
+				return err
+			}
+			orgID = tree.Organization.ID
+			projID = tree.Projects[0].ID
+			envID = tree.Projects[0].Environments[0].ID
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		projSpec, err := resource.Encode(&resourcev1.Project{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		envSpec, err := resource.Encode(&resourcev1.Environment{Protection: scope.DefaultProtection(scope.DefaultEnvironment)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			seedChange := dwid.New(dwid.Change)
+			now := time.Now()
+			if err := tx.CreateChange(ctx, store.Change{
+				ID: seedChange, Summary: "Seed second project", Actor: "test", State: store.ChangeApplied, Plan: []byte("{}"), CreatedAt: now, AppliedAt: now,
+			}); err != nil {
+				return err
+			}
+			if _, err := tx.AddRevision(ctx, store.NewRevision{
+				ID: otherProjID, Kind: string(scope.ProjectKind), Scope: orgID, Name: "other", Change: seedChange, At: now, Spec: projSpec,
+			}); err != nil {
+				return err
+			}
+			_, err := tx.AddRevision(ctx, store.NewRevision{
+				ID: otherEnvID, Kind: string(scope.EnvironmentKind), Scope: otherProjID, Name: "production", Change: seedChange, At: now, Spec: envSpec,
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		svcSpec := &resourcev1.Service{
+			Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "nginx:1.27"}},
+		}
+		noteReasons := func(ch *dockwellv1.Change) []string {
+			out := make([]string, 0, len(ch.GetPlan().GetNotes()))
+			for _, n := range ch.GetPlan().GetNotes() {
+				out = append(out, n.GetReason())
+			}
+			slices.Sort(out)
+			return out
+		}
+
+		// 1. hidden == 0: developer holds every edit in the change.
+		ownPlan, err := e.Propose(ctx, revision.Proposal{
+			Summary: "Deploy web",
+			Actor:   "user:usr_dev",
+			Edits: []revision.Edit{{
+				Ref:     resource.Ref{Kind: service.Kind, Scope: envID, Name: "web"},
+				Spec:    svcSpec,
+				Servers: []string{"srv_1"},
+			}},
+			Notes: []revision.Note{
+				{Reason: "known_password", Message: "It signs in as admin with a password everyone knows."},
+				{Reason: "server_note", Ref: resource.Ref{Scope: "srv_1"}, Message: "Uses server storage."},
+				{Reason: "project_edited", Ref: resource.Ref{Kind: service.Kind, Scope: envID, Name: "web"}, Message: "Web note."},
+				{Reason: "project_unedited", Ref: resource.Ref{Kind: service.Kind, Scope: envID, Name: "db"}, Message: "Primary db note."},
+				{Reason: "dns_move_wildcard_start", Ref: resource.Ref{Kind: "certificate", Scope: orgID, Name: "secret-wild"}, Message: "Shared certificate secret-wild moves with example.com."},
+			},
+		})
+		if err != nil {
+			t.Fatalf("Propose ownPlan: %v", err)
+		}
+		devCtx := place.WithCaller(ctx, place.Caller{
+			UserID: "usr_dev",
+			Grants: []store.Grant{{ProjectID: projID, Role: store.RoleDeveloper}},
+		})
+		gotOwn, err := h.change(devCtx, ownPlan.Change)
+		if err != nil {
+			t.Fatalf("h.change(ownPlan): %v", err)
+		}
+		wantOwn := []string{"known_password", "project_edited", "project_unedited", "server_note"}
+		if got := noteReasons(gotOwn); !slices.Equal(got, wantOwn) {
+			t.Fatalf("hidden==0 developer notes = %v, want %v", got, wantOwn)
+		}
+
+		// 2. hidden > 0: change edits resources in both projID and otherProjID.
+		crossPlan, err := e.Propose(ctx, revision.Proposal{
+			Summary: "Cross-project deploy",
+			Actor:   "user:usr_admin",
+			Edits: []revision.Edit{
+				{
+					Ref:     resource.Ref{Kind: service.Kind, Scope: envID, Name: "web2"},
+					Spec:    svcSpec,
+					Servers: []string{"srv_1"},
+				},
+				{
+					Ref:     resource.Ref{Kind: service.Kind, Scope: otherEnvID, Name: "secret-svc"},
+					Spec:    svcSpec,
+					Servers: []string{"srv_1"},
+				},
+			},
+			Notes: []revision.Note{
+				{Reason: "known_password", Message: "It signs in as admin with a password everyone knows."},
+				{Reason: "server_note", Ref: resource.Ref{Scope: "srv_1"}, Message: "Uses server storage."},
+				{Reason: "project_edited", Ref: resource.Ref{Kind: service.Kind, Scope: envID, Name: "web2"}, Message: "Visible project note."},
+				{Reason: "other_project", Ref: resource.Ref{Kind: service.Kind, Scope: otherEnvID, Name: "secret-svc"}, Message: "Hidden project note."},
+				{Reason: "dns_move_wildcard_finish", Ref: resource.Ref{Kind: "certificate", Scope: orgID, Name: "secret-wild"}, Message: "Shared certificate secret-wild switches."},
+			},
+		})
+		if err != nil {
+			t.Fatalf("Propose crossPlan: %v", err)
+		}
+		gotCrossDev, err := h.change(devCtx, crossPlan.Change)
+		if err != nil {
+			t.Fatalf("h.change(crossPlan, dev): %v", err)
+		}
+		wantCrossDev := []string{"known_password", "project_edited", "server_note"}
+		if got := noteReasons(gotCrossDev); !slices.Equal(got, wantCrossDev) {
+			t.Fatalf("hidden>0 editor notes = %v, want %v", got, wantCrossDev)
+		}
+
+		// A reader who holds no edits (anEdit == false) sees no unanchored or hidden notes.
+		outsiderCtx := place.WithCaller(ctx, place.Caller{
+			UserID: "usr_outsider",
+			Grants: []store.Grant{{ProjectID: "prj_unrelated", Role: store.RoleViewer}},
+		})
+		gotCrossOut, err := h.change(outsiderCtx, crossPlan.Change)
+		if err != nil {
+			t.Fatalf("h.change(crossPlan, outsider): %v", err)
+		}
+		if got := noteReasons(gotCrossOut); len(got) != 0 {
+			t.Fatalf("hidden>0 non-editor notes = %v, want empty", got)
+		}
+	})
 }

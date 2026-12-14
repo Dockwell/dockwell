@@ -473,8 +473,9 @@ func trafficRenewalProto(r *publish.CertificateRenewal) *dockwellv1.TrafficCerti
 }
 
 // moveCertificateRenewal computes TrafficDnsMove.certificate_renewal when the
-// moving domain's HTTPS certificate is a single-domain DNS-01 certificate not
-// covered by a shared or wildcard certificate resource (ADR 0138, part d1).
+// moving domain's HTTPS certificate is a single-domain DNS-01 certificate
+// (ADR 0138, part d1), or a shared wildcard certificate moving with the
+// domain's active zone batch (ADR 0138, part d2).
 func (h *Handler) moveCertificateRenewal(ctx context.Context, plan *trafficDomainPlan, view *publish.MoveView) (*dockwellv1.TrafficDnsMoveRenewal, error) {
 	if h.Cloudflare == nil || view == nil || view.Move.Phase == store.DNSMoveReleasing {
 		return nil, nil
@@ -495,6 +496,7 @@ func (h *Handler) moveCertificateRenewal(ctx context.Context, plan *trafficDomai
 	}
 	var projectID string
 	var shared []certificate.Shared
+	sharedScope := map[string]string{}
 	var singleNeedsDNS bool
 	if err := h.db.View(ctx, func(tx *store.Tx) error {
 		env, err := tx.GetResourceByID(ctx, br.res.Scope)
@@ -531,6 +533,7 @@ func (h *Handler) moveCertificateRenewal(ctx context.Context, plan *trafficDomai
 			}
 			if c, ok := spec.(*resourcev1.DnsCertificate); ok {
 				shared = append(shared, certificate.Shared{ID: r.ID, Name: r.Name, Spec: c})
+				sharedScope[r.ID] = r.Scope
 			}
 		}
 		return nil
@@ -551,14 +554,90 @@ func (h *Handler) moveCertificateRenewal(ctx context.Context, plan *trafficDomai
 			panels = h.PanelDomains()
 		}
 		allShared := true
+		var servedCert certificate.Shared
 		for _, server := range br.placed {
-			if _, ok := certificate.Serving(shared, plan.domain, projectID, server, controlServer, panels); !ok {
+			c, ok := certificate.Serving(shared, plan.domain, projectID, server, controlServer, panels)
+			if !ok {
 				allShared = false
 				break
 			}
+			if servedCert.ID == "" {
+				servedCert = c
+			}
 		}
 		if allShared {
-			return nil, nil
+			if view.Move.BatchID == "" || servedCert.Spec == nil {
+				return nil, nil
+			}
+			bv, err := h.Cloudflare.BatchViewByID(ctx, view.Move.BatchID)
+			if err != nil || bv == nil {
+				return nil, err
+			}
+			zc := publish.ZoneCertificate{
+				ID:    servedCert.ID,
+				Scope: sharedScope[servedCert.ID],
+				Name:  servedCert.Name,
+				Spec:  servedCert.Spec,
+			}
+			inBatch := servedCert.Spec.GetDnsProvider() == bv.Batch.ToProvider
+			if !inBatch {
+				memberRouteIDs := make([]string, 0, len(bv.Members))
+				for i := range bv.Members {
+					if bv.Members[i].Move.RouteID != "" {
+						memberRouteIDs = append(memberRouteIDs, bv.Members[i].Move.RouteID)
+					}
+				}
+				pz, pk := h.allProviderZonesAndKinds(ctx)
+				fromZoneID := bv.Batch.FromZoneID
+				fromKind := bv.Batch.FromProviderKind
+				if fromZoneID == "" {
+					if err := h.db.View(ctx, func(tx *store.Tx) error {
+						zid, rk, _ := publish.ResolveFromZoneID(ctx, tx, bv.Batch.Zone, bv.Batch.FromProvider, fromKind, memberRouteIDs)
+						if zid != "" {
+							fromZoneID = zid
+						}
+						if rk != "" && fromKind == "" {
+							fromKind = rk
+						}
+						return nil
+					}); err != nil {
+						return nil, err
+					}
+				}
+				hold := publish.ClassifyZoneCertificates(ctx, nil, publish.ZoneCertificateHoldQuery{
+					Zone:             bv.Batch.Zone,
+					FromProvider:     bv.Batch.FromProvider,
+					FromProviderKind: fromKind,
+					FromZoneID:       fromZoneID,
+					ToProvider:       bv.Batch.ToProvider,
+					FromZones:        pz[bv.Batch.FromProvider],
+					ProviderZones:    pz,
+					ProviderKinds:    pk,
+					ZoneIDOf:         h.Cloudflare.ZoneIDOf,
+				}, []publish.ZoneCertificate{zc})
+				inBatch = len(hold.Moving) > 0
+			}
+			if !inBatch {
+				return nil, nil
+			}
+			mr, err := h.Cloudflare.BatchCertificateRenewal(ctx, bv, zc)
+			if err != nil || mr == nil {
+				return nil, err
+			}
+			var matchingPatterns []string
+			for _, n := range servedCert.Spec.GetDomains() {
+				if certificate.Covers(strings.ToLower(n), strings.ToLower(plan.domain)) {
+					matchingPatterns = append(matchingPatterns, n)
+				}
+			}
+			return &dockwellv1.TrafficDnsMoveRenewal{
+				Provider:           mr.Provider,
+				ProviderKind:       mr.ProviderKind,
+				Reason:             mr.Reason,
+				HandedOff:          mr.HandedOff,
+				CertificateName:    servedCert.Name,
+				CertificateDomains: matchingPatterns,
+			}, nil
 		}
 	}
 	mr, err := h.Cloudflare.MoveRenewal(ctx, view, br.res.ID, projectID, plan.domain, br.spec)

@@ -2572,6 +2572,9 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     "dns_move_cancel_release",
     "dns_move_finish",
     "dns_move_finish_release",
+    "dns_move_wildcard_start",
+    "dns_move_wildcard_finish",
+    "dns_move_wildcard_cancel",
     "ufw_takeover",
     "ufw_restore",
     "ufw_restore_traffic",
@@ -2786,6 +2789,36 @@ export function useAsides(plan: Plan | undefined, applied: boolean): Notice[] {
         title:
           domain && fromProvider && toProvider
             ? t`Switches ${domain} to ${toProvider} and lets go of the old records at ${fromProvider} without contacting it.`
+            : `${note.message}.`,
+      });
+    }
+    if (note.reason === "dns_move_wildcard_start") {
+      const [cert = "", domains = "", , toProvider = "", zone = ""] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          cert && domains && toProvider && zone
+            ? t`Moves shared certificate ${cert} (${domains}) with ${zone}: renewals hand off to ${toProvider} once public DNS agrees, and Finish switches the certificate to ${toProvider}.`
+            : `${note.message}.`,
+      });
+    }
+    if (note.reason === "dns_move_wildcard_finish") {
+      const [cert = "", domains = "", fromProvider = "", toProvider = ""] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          cert && domains && fromProvider && toProvider
+            ? t`Switches shared certificate ${cert} (${domains}) to renew through ${toProvider} instead of ${fromProvider}.`
+            : `${note.message}.`,
+      });
+    }
+    if (note.reason === "dns_move_wildcard_cancel") {
+      const [cert = "", domains = "", fromProvider = ""] = note.names;
+      out.push({
+        key: `${note.reason}-${i}`,
+        title:
+          cert && domains && fromProvider
+            ? t`Keeps shared certificate ${cert} (${domains}) renewing through ${fromProvider}.`
             : `${note.message}.`,
       });
     }

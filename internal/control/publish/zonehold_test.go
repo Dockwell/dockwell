@@ -216,3 +216,107 @@ func TestMoveDelegationReachedDestinationAndPostSwitchWords(t *testing.T) {
 		t.Fatalf("X5 standalone fix = %q", soloFix)
 	}
 }
+
+// ADR 0138, section 8, part d2: ClassifyZoneCertificates matches shared
+// wildcard certificates by zone ID, distinguishes same-zone second connections
+// from different accounts/child zones, classifies multi-zone certs as blocked,
+// and fails closed when a same-kind provider's zone ID cannot be read.
+func TestClassifyZoneCertificatesByZoneID(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	certs := []ZoneCertificate{
+		{ID: "crt_main", Name: "main-wild", Spec: &resourcev1.DnsCertificate{Domains: []string{"*.example.com", "example.com"}, DnsProvider: "cloudflare", Projects: []string{"prj_a"}}},
+		{ID: "crt_same_id", Name: "same-zone-b", Spec: &resourcev1.DnsCertificate{Domains: []string{"*.example.com"}, DnsProvider: "cloudflare-b", Projects: []string{"prj_b"}}},
+		{ID: "crt_other_acct", Name: "other-account", Spec: &resourcev1.DnsCertificate{Domains: []string{"*.example.com"}, DnsProvider: "cloudflare-other", Projects: []string{"prj_c"}}},
+		{ID: "crt_child", Name: "child-zone", Spec: &resourcev1.DnsCertificate{Domains: []string{"*.sub.example.com"}, DnsProvider: "cloudflare", Projects: []string{"prj_a"}}},
+		{ID: "crt_dest", Name: "already-dest", Spec: &resourcev1.DnsCertificate{Domains: []string{"*.example.com"}, DnsProvider: "hetzner", Projects: []string{"prj_a"}}},
+		{ID: "crt_multi", Name: "multi-zone", Spec: &resourcev1.DnsCertificate{Domains: []string{"*.example.com", "*.other.org"}, DnsProvider: "cloudflare", Projects: []string{"prj_a"}}},
+		{ID: "crt_unrelated", Name: "other-zone", Spec: &resourcev1.DnsCertificate{Domains: []string{"*.unrelated.net"}, DnsProvider: "cloudflare", Projects: []string{"prj_a"}}},
+	}
+
+	fromAPICalled := false
+	res := ClassifyZoneCertificates(ctx, nil, ZoneCertificateHoldQuery{
+		Zone:             "example.com",
+		FromProvider:     "cloudflare",
+		FromProviderKind: "cloudflare",
+		FromZoneID:       "z_cf_1",
+		ToProvider:       "hetzner",
+		FromZones:        []string{"example.com", "sub.example.com", "other.org", "unrelated.net"},
+		ProviderZones: map[string][]string{
+			"cloudflare":       {"example.com", "sub.example.com", "other.org", "unrelated.net"},
+			"cloudflare-b":     {"example.com"},
+			"cloudflare-other": {"example.com"},
+			"hetzner":          {"example.com"},
+		},
+		ProviderKinds: map[string]string{
+			"cloudflare":       "cloudflare",
+			"cloudflare-b":     "cloudflare",
+			"cloudflare-other": "cloudflare",
+			"hetzner":          "hetzner",
+		},
+		ZoneIDOf: func(_ context.Context, provider, _ string) (string, error) {
+			switch provider {
+			case "cloudflare":
+				fromAPICalled = true
+				return "z_cf_1", nil
+			case "cloudflare-b":
+				return "z_cf_1", nil
+			case "cloudflare-other":
+				return "z_cf_99", nil
+			default:
+				return "", errors.New("unexpected provider")
+			}
+		},
+	}, certs)
+
+	if fromAPICalled {
+		t.Fatal("fromProvider certificate must match without calling fromProvider API (so Finish-and-release works when fromProvider is unreadable)")
+	}
+	if res.Unreadable {
+		t.Fatalf("unexpected Unreadable: %+v", res)
+	}
+	if len(res.Moving) != 2 || res.Moving[0].Name != "main-wild" || res.Moving[1].Name != "same-zone-b" {
+		t.Fatalf("Moving = %+v, want [main-wild same-zone-b]", res.Moving)
+	}
+	if len(res.BlockedMultiZone) != 1 || res.BlockedMultiZone[0].Name != "multi-zone" {
+		t.Fatalf("BlockedMultiZone = %+v, want [multi-zone]", res.BlockedMultiZone)
+	}
+
+	// Unreadable ZoneIDOf on same-kind other connection fails closed and names
+	// the unreadable connection and fix for admins without leaking it to non-admins (W5).
+	unreadable := ClassifyZoneCertificates(ctx, nil, ZoneCertificateHoldQuery{
+		Zone:             "example.com",
+		FromProvider:     "cloudflare",
+		FromProviderKind: "cloudflare",
+		FromZoneID:       "z_cf_1",
+		ToProvider:       "hetzner",
+		ProviderZones:    map[string][]string{"cloudflare": {"example.com"}, "cloudflare-b": {"example.com"}},
+		ProviderKinds:    map[string]string{"cloudflare": "cloudflare", "cloudflare-b": "cloudflare"},
+		ZoneIDOf:         func(context.Context, string, string) (string, error) { return "", errors.New("token revoked") },
+	}, []ZoneCertificate{certs[1]})
+	if !unreadable.Unreadable || !slices.Equal(unreadable.UnreadableProviders, []string{"cloudflare-b"}) {
+		t.Fatalf("unreadable same-kind other connection = %+v, want Unreadable=true UnreadableProviders=[cloudflare-b]", unreadable)
+	}
+	if msg := unreadable.UnreadableMessage("example.com", "starting the move", true); !strings.Contains(msg, "cloudflare-b") || !strings.Contains(msg, "Replace cloudflare-b's token in DNS connections") {
+		t.Fatalf("admin unreadable message = %q", msg)
+	}
+	if msg := unreadable.UnreadableMessage("example.com", "starting the move", false); strings.Contains(msg, "cloudflare-b") || !strings.Contains(msg, "Ask an install admin") {
+		t.Fatalf("non-admin unreadable message = %q", msg)
+	}
+	storeErrRes := ZoneCertificateHoldResult{Unreadable: true, UnreadableCertStore: true}
+	if msg := storeErrRes.UnreadableMessage("example.com", "finishing", true); !strings.Contains(msg, "a shared certificate couldn't be read") {
+		t.Fatalf("cert store unreadable message = %q", msg)
+	}
+
+	// HoldReasonForOtherGapWithCerts explains standalone wildcard and multi-zone holds without prompting Copy nameservers.
+	if reason := HoldReasonForOtherGapWithCerts(ZoneHoldResult{}, ZoneCertificateHoldResult{Moving: []ZoneCertificate{certs[0]}}, "example.com", "cloudflare", false); !strings.Contains(reason, "wildcard certificate") || strings.Contains(reason, "Copy nameservers") {
+		t.Fatalf("standalone wildcard other-gap reason = %q", reason)
+	}
+	if reason := HoldReasonForOtherGapWithCerts(ZoneHoldResult{}, ZoneCertificateHoldResult{Moving: []ZoneCertificate{certs[0]}}, "example.com", "cloudflare", true); reason != "" {
+		t.Fatalf("batch with single-zone wildcard should not hold nameservers, got %q", reason)
+	}
+	if reason := HoldReasonForOtherGapWithCerts(ZoneHoldResult{}, ZoneCertificateHoldResult{BlockedMultiZone: []ZoneCertificate{certs[5]}}, "example.com", "cloudflare", true); !strings.Contains(reason, "outside example.com") {
+		t.Fatalf("multi-zone cert other-gap reason = %q", reason)
+	}
+}

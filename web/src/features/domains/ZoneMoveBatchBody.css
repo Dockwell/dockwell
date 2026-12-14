@@ -52,6 +52,55 @@
   line-height: 18px;
 }
 
+/* Shared wildcard certificates moving with the zone batch (ADR 0138, section 8, part d2). */
+.zone-batch-certs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: var(--space-2) 0 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+  min-width: 0;
+}
+
+.zone-batch-cert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+}
+
+.zone-batch-cert--traffic {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.zone-batch-cert-name {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.zone-batch-cert-renewal {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.zone-batch-cert-error {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
 .zone-batch-member-current {
   font-weight: 600;
 }

@@ -3,6 +3,7 @@
 package certificates
 
 import (
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
@@ -164,21 +165,23 @@ type solver struct {
 	written []noted
 }
 
-// write writes value at _acme-challenge.<host>, through the provider that proves
-// host, noting it first so a crash leaves nothing behind, and returns the
-// zone's assigned authoritative nameservers for propagation waits. When a
-// committed publishing receipt pinned a zone ID for host, the live zone's ID
-// must match it so DNS-01 never writes into a replacement zone with the same
-// name (C12).
-func (s *solver) write(ctx context.Context, provider, host, value string) ([]string, error) {
+// write writes value at _acme-challenge.<host> for identifier name, through the
+// provider that proves name, noting it first so a crash leaves nothing behind,
+// and returns the zone's assigned authoritative nameservers for propagation
+// waits. When a committed publishing receipt or active move pinned a zone ID
+// for name, the live zone's ID must match it so DNS-01 never writes into a
+// replacement zone with the same name or cross-reads an apex pin for a wildcard
+// (C12; ADR 0138, part d2, W2).
+func (s *solver) write(ctx context.Context, provider, name, value string) ([]string, error) {
 	api := s.providers[provider]
 	if api == nil {
 		return nil, fmt.Errorf("the DNS provider %s isn't there", provider)
 	}
-	wantZoneID := s.pinnedZones[host]
-	if wantZoneID == "" {
-		wantZoneID = s.pinnedZones[strings.ToLower(host)]
-	}
+	host := strings.TrimPrefix(name, "*.")
+	wantZoneID := cmp.Or(
+		s.pinnedZones[name],
+		s.pinnedZones[strings.ToLower(name)],
+	)
 	zone, ok := zoneFor(s.zones[provider], host)
 	if !ok {
 		return nil, fmt.Errorf("the DNS provider %s's token doesn't reach a zone that holds %s. Give it DNS:Edit there", provider, host)
@@ -274,7 +277,7 @@ func (m *Manager) order(ctx context.Context, c *acme.Client, names []string, pro
 			name = "*." + name
 		}
 		host := strings.TrimPrefix(name, "*.")
-		ns, err := s.write(ctx, providerOf(name), host, value)
+		ns, err := s.write(ctx, providerOf(name), name, value)
 		if err != nil {
 			return nil, &authzFailed{Names: []string{name}, Err: err}
 		}

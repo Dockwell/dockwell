@@ -157,6 +157,14 @@ func (e *Engine) keysWith(ctx context.Context, items []item) *keyContext {
 			p, _ := it.spec.(*resourcev1.DnsProvider)
 			k.providers[it.ref.Name] = p
 		}
+		if it.ref.Kind == certificate.Kind {
+			c, _ := it.spec.(*resourcev1.DnsCertificate)
+			k.shared = slices.DeleteFunc(k.shared, func(s certificate.Shared) bool { return s.Name == it.ref.Name })
+			if c != nil {
+				k.shared = append(k.shared, certificate.Shared{ID: it.id, Name: it.ref.Name, Spec: c})
+				slices.SortFunc(k.shared, func(a, b certificate.Shared) int { return strings.Compare(a.Name, b.Name) })
+			}
+		}
 		if it.ref.Kind == scope.EnvironmentKind && it.id != "" {
 			k.projects[it.id] = it.ref.Scope
 		}

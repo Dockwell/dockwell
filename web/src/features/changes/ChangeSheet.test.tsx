@@ -1964,6 +1964,38 @@ describe("the plan sheet", () => {
     );
   });
 
+  it("renders Part (d2) wildcard certificate notes for Start, Finish, and Cancel plans", async () => {
+    const cases: Array<{ reason: string; names: string[]; want: RegExp }> = [
+      {
+        reason: "dns_move_wildcard_start",
+        names: ["example-wild", "*.example.com", "cloudflare", "hetzner", "example.com"],
+        want: /Moves shared certificate example-wild \(\*\.example\.com\) with example\.com: renewals hand off to hetzner/,
+      },
+      {
+        reason: "dns_move_wildcard_finish",
+        names: ["example-wild", "*.example.com", "cloudflare", "hetzner"],
+        want: /Switches shared certificate example-wild \(\*\.example\.com\) to renew through hetzner instead of cloudflare/,
+      },
+      {
+        reason: "dns_move_wildcard_cancel",
+        names: ["example-wild", "*.example.com", "cloudflare"],
+        want: /Keeps shared certificate example-wild \(\*\.example\.com\) renewing through cloudflare/,
+      },
+    ];
+    for (const tc of cases) {
+      const ch = webPlanned();
+      if (ch.plan) {
+        ch.plan.notes = [create(PlanNoteSchema, { reason: tc.reason, names: tc.names })];
+      }
+      const r = renderSheet(proposeWeb, {
+        changes: { proposeChange: () => ({ change: ch }), watchChange: feed<WatchChangeResponse>().stream },
+      });
+      const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+      await within(sheet).findByText(tc.want);
+      r.unmount();
+    }
+  });
+
   it("says first that an app moved onto another engine leaves its data, and asks for the typed code", async () => {
     const moving = webPlanned();
     if (moving.plan) {

@@ -23135,6 +23135,32 @@ components:
                     type: string
                 zoneRecordsUnreadable:
                     type: boolean
+                certificates:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        Visible shared wildcard certificate patterns moving with this zone batch
+                         (ADR 0138, section 8, part d2).
+                hiddenCertificates:
+                    type: integer
+                    description: |-
+                        Count of additional moving shared certificates in projects the caller
+                         cannot view.
+                    format: int32
+                blockedMultiZoneCertificates:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        Visible shared certificates covering names outside this zone too, which
+                         block starting a zone batch until split.
+                hiddenBlockedMultiZoneCertificates:
+                    type: integer
+                    description: |-
+                        Count of additional multi-zone blocking certificates in projects the caller
+                         cannot view.
+                    format: int32
             description: |-
                 DnsZoneBatchPreview summarizes sibling domains sharing the same provider and
                  zone before a zone batch starts, or an active batch this domain can join
@@ -45501,6 +45527,8 @@ components:
                         - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
                         - DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
                         - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
+                        - DNS_MOVE_DETAIL_CODE_BATCH_WILDCARD_REQUIRES_BATCH
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_MULTI_ZONE_CERT
                     type: string
                     description: Structured status or waiting reason localized by
                         the panel.
@@ -45569,6 +45597,8 @@ components:
                         - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
                         - DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
                         - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
+                        - DNS_MOVE_DETAIL_CODE_BATCH_WILDCARD_REQUIRES_BATCH
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_MULTI_ZONE_CERT
                     type: string
                     description: Structured reason Cancel move is currently disabled,
                         when can_cancel is false.
@@ -45635,6 +45665,25 @@ components:
                     type: boolean
                 siblingOtherConnection:
                     type: string
+                siblingCertificates:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        For a standalone move: visible shared wildcard certificate labels in the
+                         same source zone that hold the registrar switch until the zone moves as a
+                         batch (ADR 0138, section 8, part d2).
+                hiddenSiblingCertificates:
+                    type: integer
+                    description: |-
+                        Count of additional holding shared certificates in projects the caller
+                         cannot view (ADR 0138, section 8, part d2).
+                    format: int32
+                siblingBlockedByMultiZoneCert:
+                    type: boolean
+                    description: |-
+                        True when a shared certificate in the same zone also covers names outside
+                         the zone and must be split first (ADR 0138, section 8, part d2).
             description: |-
                 TrafficDnsMove describes an in-progress move of a fleet domain from one DNS
                  provider to another (ADR 0138).
@@ -45754,6 +45803,8 @@ components:
                         - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
                         - DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
                         - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
+                        - DNS_MOVE_DETAIL_CODE_BATCH_WILDCARD_REQUIRES_BATCH
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_MULTI_ZONE_CERT
                     type: string
                     description: Structured reason batch Cancel is currently disabled,
                         when can_cancel is false.
@@ -45847,6 +45898,8 @@ components:
                         - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
                         - DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
                         - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
+                        - DNS_MOVE_DETAIL_CODE_BATCH_WILDCARD_REQUIRES_BATCH
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_MULTI_ZONE_CERT
                     type: string
                     description: Structured status or waiting reason for the batch.
                     format: enum
@@ -45911,9 +45964,57 @@ components:
                     description: |-
                         Connection name shared by visible blocked-by-other-connection domains,
                          when all visible ones use the same connection.
+                certificates:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TrafficDnsMoveBatchCertificate'
+                    description: |-
+                        Visible shared wildcard certificates moving with this zone batch and which
+                         DNS provider renews each one right now (ADR 0138, section 8, part d2).
+                hiddenCertificates:
+                    type: integer
+                    description: |-
+                        Count of additional moving shared certificates in projects the caller
+                         cannot view (ADR 0138, section 8, part d2).
+                    format: int32
+                blockedMultiZoneCertificates:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        Visible shared certificates covering names outside this zone too, which
+                         hold the switch until split (ADR 0138, section 8, part d2).
+                hiddenBlockedMultiZoneCertificates:
+                    type: integer
+                    description: |-
+                        Count of additional multi-zone blocking certificates in projects the caller
+                         cannot view (ADR 0138, section 8, part d2).
+                    format: int32
             description: |-
                 TrafficDnsMoveBatch summarizes a zone-wide DNS provider move batch across
                  every active member domain in the zone (ADR 0138, section 8, part c).
+        TrafficDnsMoveBatchCertificate:
+            type: object
+            properties:
+                name:
+                    type: string
+                    description: Shared certificate resource name (e.g. "example-wild").
+                domains:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        Visible domain/wildcard patterns covered by this certificate in the moving
+                         zone, filtered to avoid leaking names from hidden projects.
+                renewal:
+                    allOf:
+                        - $ref: '#/components/schemas/TrafficDnsMoveRenewal'
+                    description: Current DNS-01 renewal provider and reason for this
+                        certificate.
+            description: |-
+                TrafficDnsMoveBatchCertificate summarizes one visible shared wildcard
+                 certificate resource moving with a zone batch and which DNS provider renews
+                 it right now (ADR 0138, section 8, part d2).
         TrafficDnsMoveBatchMember:
             type: object
             properties:
@@ -45989,6 +46090,8 @@ components:
                         - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
                         - DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
                         - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
+                        - DNS_MOVE_DETAIL_CODE_BATCH_WILDCARD_REQUIRES_BATCH
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_MULTI_ZONE_CERT
                     type: string
                     format: enum
                 detailNameserver:
@@ -46075,6 +46178,8 @@ components:
                         - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
                         - DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
                         - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
+                        - DNS_MOVE_DETAIL_CODE_BATCH_WILDCARD_REQUIRES_BATCH
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_MULTI_ZONE_CERT
                     type: string
                     description: |-
                         What went wrong, as the move's detail codes say it: an authoritative
@@ -46130,6 +46235,19 @@ components:
                 handedOff:
                     type: boolean
                     description: True when renewal uses the move's destination provider.
+                certificateName:
+                    type: string
+                    description: |-
+                        Shared certificate resource name when this domain is covered by a moving
+                         shared wildcard certificate; empty for single-domain certificates (ADR 0138,
+                         section 8, part d2).
+                certificateDomains:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        Matching domain/wildcard patterns from the shared certificate covering this
+                         domain (ADR 0138, section 8, part d2).
             description: |-
                 TrafficDnsMoveRenewal says which DNS provider renews a moving domain's
                  single-domain DNS-01 HTTPS certificate right now, and why (ADR 0138,

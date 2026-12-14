@@ -6,6 +6,8 @@ import {
   DnsMovePhase,
   type TrafficDnsMoveBatch,
   type TrafficDnsMoveBatchMember,
+  type TrafficDnsMoveRenewal,
+  TrafficDnsMoveRenewal_Reason,
 } from "@dockwell/api";
 import { Button, Callout, CopyButton, cx, type Status, StatusBadge } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
@@ -67,13 +69,15 @@ export function batchProviderLabels(
 }
 
 /**
- * Z1: Prompt the registrar switch only when every member is dual-published,
- * DNSSEC is clear, destination is readable, and no unjoined, tunnel or
- * cloud-entry Dockwell domain remains in the zone on from_provider.
+ * Z1, d2: Prompt the registrar switch only when every member is dual-published,
+ * DNSSEC is clear, destination is readable, and no unjoined, tunnel,
+ * cloud-entry, other-connection domain or multi-zone shared certificate holds
+ * the zone.
  */
 export function shouldShowBatchNameservers(batch: TrafficDnsMoveBatch): boolean {
   const unjoinedTotal = batch.unjoinedDomains.length + batch.hiddenUnjoined;
   const blockedTotal = batch.blockedZoneDomains.length + batch.hiddenBlockedZoneDomains;
+  const multiZoneCertTotal = batch.blockedMultiZoneCertificates.length + batch.hiddenBlockedMultiZoneCertificates;
   return (
     batch.phase === DnsMovePhase.DUAL_PUBLISHED &&
     !batch.dnssecActive &&
@@ -82,6 +86,7 @@ export function shouldShowBatchNameservers(batch: TrafficDnsMoveBatch): boolean 
     !batch.blockedByOtherConnection &&
     unjoinedTotal === 0 &&
     blockedTotal === 0 &&
+    multiZoneCertTotal === 0 &&
     (batch.detailCode === DnsMoveDetailCode.UNSPECIFIED ||
       batch.detailCode === DnsMoveDetailCode.DELEGATION_OTHER ||
       batch.detailCode === DnsMoveDetailCode.DELEGATION_MIXED ||
@@ -90,6 +95,38 @@ export function shouldShowBatchNameservers(batch: TrafficDnsMoveBatch): boolean 
       batch.detailCode === DnsMoveDetailCode.DELEGATION_NXDOMAIN) &&
     batch.expectedNameservers.length > 0
   );
+}
+
+/**
+ * Localized DNS-01 certificate renewal line shared by Traffic path and the
+ * Domains zone batch card (ADR 0138, section 8, parts d1 & d2).
+ */
+export function useRenewalReasonLine(): (renewal: TrafficDnsMoveRenewal, toLabel: string, sameKind: boolean) => string {
+  const { t } = useLingui();
+  return (renewal, toLabel, sameKind) => {
+    const base = providerDisplayName(renewal.providerKind);
+    const provider = sameKind && renewal.provider ? `${base} (${renewal.provider})` : base;
+    switch (renewal.reason) {
+      case TrafficDnsMoveRenewal_Reason.ON_SOURCE:
+        return t`Renews through ${provider} · public DNS still points at ${provider}`;
+      case TrafficDnsMoveRenewal_Reason.DELEGATED_TO_DESTINATION:
+        return t`Renews through ${provider} · public DNS points at ${provider}`;
+      case TrafficDnsMoveRenewal_Reason.RETURNED_TO_SOURCE:
+        return t`Renews through ${provider} · public DNS moved back to ${provider}`;
+      case TrafficDnsMoveRenewal_Reason.DELEGATION_UNSETTLED:
+        return renewal.handedOff
+          ? t`Renews through ${provider} · public DNS doesn't agree yet`
+          : t`Renews through ${provider} · public DNS doesn't agree on ${toLabel} yet`;
+      case TrafficDnsMoveRenewal_Reason.DELEGATION_UNAVAILABLE:
+        return t`Renews through ${provider} · can't read public DNS now`;
+      case TrafficDnsMoveRenewal_Reason.SWITCHED:
+        return t`Renews through ${provider} · the zone moved to ${provider}`;
+      case TrafficDnsMoveRenewal_Reason.CANCELLING:
+        return t`Renews through ${provider} · the move was cancelled`;
+      default:
+        return t`Renews through ${provider}`;
+    }
+  };
 }
 
 export function useBatchMoveLook(): (
@@ -118,6 +155,10 @@ export function useBatchMoveLook(): (
       case DnsMovePhase.VERIFIED: {
         if (batch.zoneRecordsUnreadable || batch.detailCode === DnsMoveDetailCode.BATCH_ZONE_RECORDS_UNREADABLE) {
           return { status: "degraded", label: t`Can't check zone records` };
+        }
+        const multiZoneTotal = batch.blockedMultiZoneCertificates.length + batch.hiddenBlockedMultiZoneCertificates;
+        if (multiZoneTotal > 0 || batch.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_MULTI_ZONE_CERT) {
+          return { status: "down", label: t`Blocked by multi-zone certificate` };
         }
         const leftTotal =
           batch.unjoinedDomains.length +
@@ -181,6 +222,10 @@ export function useBatchMoveLook(): (
                   })
                 : t`Blocked by another domain in the zone`,
           };
+        }
+        const multiZoneTotal = batch.blockedMultiZoneCertificates.length + batch.hiddenBlockedMultiZoneCertificates;
+        if (multiZoneTotal > 0 || batch.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_MULTI_ZONE_CERT) {
+          return { status: "degraded", label: t`Blocked by multi-zone certificate` };
         }
         const unjoinedTotal = batch.unjoinedDomains.length + batch.hiddenUnjoined;
         if (batch.detailCode === DnsMoveDetailCode.BATCH_UNJOINED_DOMAINS || unjoinedTotal > 0) {
@@ -335,29 +380,36 @@ export function ZoneMoveBatchBody({
   const batchMemberStatus = useBatchMemberStatus();
   const batchCancelBlockedNote = useBatchCancelBlockedNote();
   const dnsMoveDetail = useDnsMoveDetail();
+  const renewalReasonLine = useRenewalReasonLine();
 
-  const { fromLabel, toLabel } = batchProviderLabels(batch);
+  const { sameKind, fromLabel, toLabel } = batchProviderLabels(batch);
   const zone = batch.zone;
   const hiddenCount = batch.hiddenMembers;
   const unjoinedTotal = batch.unjoinedDomains.length + batch.hiddenUnjoined;
   const blockedTotal = batch.blockedZoneDomains.length + batch.hiddenBlockedZoneDomains;
+  const multiZoneCertTotal = batch.blockedMultiZoneCertificates.length + batch.hiddenBlockedMultiZoneCertificates;
+  const certTotal = batch.certificates.length + batch.hiddenCertificates;
   const manualTotal = batch.manualZoneDomains.length + batch.hiddenManualZoneDomains;
   const showNameservers = shouldShowBatchNameservers(batch);
+  const anyCertDestUnavailable = batch.certificates.some(
+    (c) => c.renewal?.reason === TrafficDnsMoveRenewal_Reason.DESTINATION_UNAVAILABLE,
+  );
 
   const finishAt =
     batch.phase === DnsMovePhase.FINISHING && batch.finishReadyAt
       ? formatDateTime(timestampDate(batch.finishReadyAt), i18n.locale)
       : undefined;
 
-  // Avoid duplicating the generic zone-hold detail when the specific Z1/Y1/Y2 hold callout is shown.
+  // Avoid duplicating the generic zone-hold detail when the specific Z1/Y1/Y2/d2 hold callout is shown.
   const isHoldDetailCode =
     batch.detailCode === DnsMoveDetailCode.BATCH_UNJOINED_DOMAINS ||
     batch.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_TUNNEL ||
     batch.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_CLOUD_ENTRY ||
     batch.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_OTHER_CONNECTION ||
     batch.detailCode === DnsMoveDetailCode.BATCH_ZONE_RECORDS_UNREADABLE ||
-    batch.detailCode === DnsMoveDetailCode.BATCH_UNJOINED_AFTER_SWITCH;
-  const showHoldBox = blockedTotal > 0 || unjoinedTotal > 0 || batch.zoneRecordsUnreadable;
+    batch.detailCode === DnsMoveDetailCode.BATCH_UNJOINED_AFTER_SWITCH ||
+    batch.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_MULTI_ZONE_CERT;
+  const showHoldBox = blockedTotal > 0 || unjoinedTotal > 0 || multiZoneCertTotal > 0 || batch.zoneRecordsUnreadable;
   const postSwitch =
     batch.phase === DnsMovePhase.VERIFIED ||
     batch.phase === DnsMovePhase.DELEGATED ||
@@ -383,6 +435,7 @@ export function ZoneMoveBatchBody({
   const blockedVisibleList = batch.blockedZoneDomains.join(", ");
   const unjoinedVisibleList = batch.unjoinedDomains.join(", ");
   const manualVisibleList = batch.manualZoneDomains.join(", ");
+  const multiZoneVisibleList = batch.blockedMultiZoneCertificates.join(", ");
   const otherConn = batch.blockedOtherConnection;
   const fromConn = batch.fromProvider || fromLabel;
 
@@ -464,6 +517,49 @@ export function ZoneMoveBatchBody({
         ) : null}
       </ul>
 
+      {certTotal > 0 ? (
+        <ul className="zone-batch-certs" aria-label={t`Shared certificates in ${zone} move`}>
+          {batch.certificates.map((cert) => {
+            const label = cert.domains.length > 0 ? cert.domains.join(", ") : cert.name;
+            const ren = cert.renewal;
+            const unavailable = ren?.reason === TrafficDnsMoveRenewal_Reason.DESTINATION_UNAVAILABLE;
+            return (
+              <li key={cert.name} className={cx("zone-batch-cert", mode === "traffic" && "zone-batch-cert--traffic")}>
+                <span className="zone-batch-cert-name">
+                  <code>{label}</code>
+                </span>
+                {ren ? (
+                  unavailable ? (
+                    <div className="zone-batch-cert-error">
+                      <StatusBadge status="down" label={t`Can't renew through ${toLabel}`} />
+                      <p className="zone-batch-cert-renewal">
+                        {ren.handedOff
+                          ? isInstallAdmin
+                            ? t`Public DNS points at ${toLabel}, but Dockwell can't reach it, so renewal can fail.`
+                            : t`Public DNS points at ${toLabel}, but Dockwell can't reach it, so renewal can fail. An install admin can fix it under Integrations.`
+                          : isInstallAdmin
+                            ? t`Public DNS points at ${toLabel}, which doesn't hold ${zone} for this certificate, so renewal fails.`
+                            : t`Public DNS points at ${toLabel}, which doesn't hold ${zone} for this certificate, so renewal fails. An install admin can fix it under Integrations.`}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="zone-batch-cert-renewal">{renewalReasonLine(ren, toLabel, sameKind)}</p>
+                  )
+                ) : null}
+              </li>
+            );
+          })}
+          {batch.hiddenCertificates > 0 ? (
+            <li className="zone-batch-member zone-batch-member--hidden">
+              {plural(batch.hiddenCertificates, {
+                one: "+# shared certificate in another project",
+                other: "+# shared certificates in other projects",
+              })}
+            </li>
+          ) : null}
+        </ul>
+      ) : null}
+
       {showNameservers ? (
         <div className="zone-batch-ns">
           <p className="zone-batch-meta">
@@ -502,7 +598,17 @@ export function ZoneMoveBatchBody({
           <div className="zone-batch-hold-stack">
             {batch.zoneRecordsUnreadable ? (
               <p className="zone-batch-hold-text">
-                {t`Dockwell couldn't read DNS receipts for ${zone}, so nameservers are held until every route in the zone can be checked.`}
+                {t`Dockwell couldn't read DNS receipts or shared certificates for ${zone}, so nameservers are held until the zone can be checked.`}
+              </p>
+            ) : null}
+            {multiZoneCertTotal > 0 ? (
+              <p className="zone-batch-hold-text">
+                {batch.hiddenBlockedMultiZoneCertificates === 0 && batch.blockedMultiZoneCertificates.length === 1
+                  ? t`Shared certificate ${multiZoneVisibleList} also covers names outside ${zone}, so it can't move with ${zone} alone. Have an install admin split ${zone}'s names into their own certificate first.`
+                  : plural(multiZoneCertTotal, {
+                      one: `# shared certificate in ${zone} also covers names outside ${zone}, so it can't move with ${zone} alone. Have an install admin split ${zone}'s names into their own certificate first.`,
+                      other: `# shared certificates in ${zone} also cover names outside ${zone}, so they can't move with ${zone} alone. Have an install admin split ${zone}'s names into their own certificates first.`,
+                    })}
               </p>
             ) : null}
             {blockedTotal > 0 ? (
@@ -614,13 +720,18 @@ export function ZoneMoveBatchBody({
       {cancelReason ? <p className="zone-batch-meta">{cancelReason}</p> : null}
       {!batch.canAct ? (
         <p className="zone-batch-meta">
-          <Trans>Ask an install admin or someone with access to every project in {zone} to act on this move.</Trans>
+          {certTotal > 0 && !isInstallAdmin ? (
+            <Trans>This move includes a shared certificate. Ask an install admin to act on it.</Trans>
+          ) : (
+            <Trans>Ask an install admin or someone with access to every project in {zone} to act on this move.</Trans>
+          )}
         </p>
       ) : null}
       {extraBeforeActions}
 
       <div className="zone-batch-actions">
-        {(batch.toUnreadable || batch.fromUnreadable || extraOpenConnections) && isInstallAdmin ? (
+        {(batch.toUnreadable || batch.fromUnreadable || anyCertDestUnavailable || extraOpenConnections) &&
+        isInstallAdmin ? (
           <RouterButtonLink to="/settings/integrations" hash="integrations-dns" variant="secondary" size="sm">
             <Trans>Open DNS connections</Trans>
           </RouterButtonLink>

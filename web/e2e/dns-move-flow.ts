@@ -174,7 +174,7 @@ function encodeStalledMoveAlert(): Buffer {
   return Buffer.concat([bytes(1, alert), number(3, 1)]);
 }
 
-function encodeTrafficPath(f: MoveFixture, inBatch = false, unjoined = false): Buffer {
+function encodeTrafficPath(f: MoveFixture, inBatch = false, unjoined = false, handedOff = false): Buffer {
   const activeProv = !inBatch && f.stage === "hetzner" ? "hetzner" : "cloudflare";
   const entry = encodeEntry(activeProv, activeProv, "example.com", f.serverId, f.serverName);
   const ingress = [
@@ -206,7 +206,7 @@ function encodeTrafficPath(f: MoveFixture, inBatch = false, unjoined = false): B
       ]),
     ),
   ];
-  const dnsMove = inBatch ? encodeBatchDnsMove(f, false, unjoined) : encodeDnsMove(f);
+  const dnsMove = inBatch ? encodeBatchDnsMove(f, false, unjoined, handedOff) : encodeDnsMove(f);
   return Buffer.concat([
     bytes(1, FLEET_DOMAIN),
     bytes(2, entry),
@@ -222,25 +222,43 @@ function encodeTrafficPath(f: MoveFixture, inBatch = false, unjoined = false): B
   ]);
 }
 
-/** Encodes a TrafficDnsMoveBatch (ADR 0138, section 8, part c) covering FLEET_DOMAIN, ONE_DOMAIN, and (once joined) LATE_DOMAIN. */
-function encodeZoneBatch(unjoined: boolean): Buffer {
+function encodeWildcardRenewal(handedOff: boolean): Buffer {
+  return Buffer.concat([
+    bytes(1, handedOff ? "hetzner" : "cloudflare"),
+    bytes(2, handedOff ? "hetzner" : "cloudflare"),
+    number(3, handedOff ? 2 : 1), // DELEGATED_TO_DESTINATION=2, ON_SOURCE=1
+    ...(handedOff ? [flag(4, true)] : []),
+    bytes(5, "example-wild"),
+    bytes(6, "*.example.com"),
+  ]);
+}
+
+/** Encodes a TrafficDnsMoveBatch (ADR 0138, section 8, parts c & d2) covering FLEET_DOMAIN, ONE_DOMAIN, (once joined) LATE_DOMAIN, and *.example.com. */
+function encodeZoneBatch(unjoined: boolean, handedOff = false): Buffer {
+  const memberPhase = handedOff ? 4 : 2; // VERIFIED=4, DUAL_PUBLISHED=2
   const fleetMember = Buffer.concat([
     bytes(1, FLEET_DOMAIN),
-    number(2, 2), // DUAL_PUBLISHED
-    flag(5, true), // can_cancel
+    number(2, memberPhase),
+    ...(!handedOff ? [flag(5, true)] : []), // can_cancel
   ]);
   const oneMember = Buffer.concat([
     bytes(1, ONE_DOMAIN),
-    number(2, 2), // DUAL_PUBLISHED
+    number(2, memberPhase),
     flag(3, true), // one_server
-    flag(5, true), // can_cancel
+    ...(!handedOff ? [flag(5, true)] : []), // can_cancel
   ]);
   const lateMember = Buffer.concat([
     bytes(1, LATE_DOMAIN),
-    number(2, 2), // DUAL_PUBLISHED
+    number(2, memberPhase),
     flag(3, true), // one_server
-    flag(5, true), // can_cancel
+    ...(!handedOff ? [flag(5, true)] : []), // can_cancel
   ]);
+  const wildcardCert = Buffer.concat([
+    bytes(1, "example-wild"),
+    bytes(2, "*.example.com"),
+    bytes(3, encodeWildcardRenewal(handedOff)),
+  ]);
+  const quietEnd = new Date(Date.now() + 28 * 3600 * 1000);
   return Buffer.concat([
     bytes(1, "dmb_e2e"),
     bytes(2, "example.com"),
@@ -248,11 +266,11 @@ function encodeZoneBatch(unjoined: boolean): Buffer {
     bytes(4, "cloudflare"),
     bytes(5, "hetzner"),
     bytes(6, "hetzner"),
-    number(7, 2), // DUAL_PUBLISHED
+    number(7, memberPhase),
     bytes(8, fleetMember),
     bytes(8, oneMember),
     ...(unjoined ? [] : [bytes(8, lateMember)]),
-    flag(11, true), // can_cancel
+    ...(!handedOff ? [flag(11, true)] : []), // can_cancel
     flag(15, true), // can_act
     ...(unjoined
       ? [
@@ -261,11 +279,14 @@ function encodeZoneBatch(unjoined: boolean): Buffer {
           flag(29, true), // can_join
           number(30, 1), // joinable_unjoined
         ]
-      : HZ_NS.map((ns) => bytes(18, ns))),
+      : handedOff
+        ? [bytes(12, encodeTimestamp(quietEnd))] // finish_ready_at (quiet wait)
+        : HZ_NS.map((ns) => bytes(18, ns))),
+    bytes(40, wildcardCert),
   ]);
 }
 
-function encodeBatchDnsMove(f: MoveFixture, oneServer: boolean, unjoined: boolean): Buffer {
+function encodeBatchDnsMove(f: MoveFixture, oneServer: boolean, unjoined: boolean, handedOff = false): Buffer {
   const destEntry = oneServer
     ? Buffer.concat([
         bytes(1, "hetzner"),
@@ -279,7 +300,7 @@ function encodeBatchDnsMove(f: MoveFixture, oneServer: boolean, unjoined: boolea
       ])
     : encodeEntry("hetzner", "hetzner", "example.com", f.serverId, f.serverName);
   return Buffer.concat([
-    number(1, 2), // DUAL_PUBLISHED
+    number(1, handedOff ? 4 : 2), // VERIFIED=4, DUAL_PUBLISHED=2
     bytes(2, "cloudflare"),
     bytes(3, "cloudflare"),
     bytes(4, "example.com"),
@@ -288,14 +309,15 @@ function encodeBatchDnsMove(f: MoveFixture, oneServer: boolean, unjoined: boolea
     bytes(7, "example.com"),
     number(8, 4), // ROUTE_WAY_OWN_HTTPS
     bytes(9, destEntry),
-    ...(unjoined ? [] : HZ_NS.map((ns) => bytes(10, ns))),
-    flag(14, true), // can_cancel
-    bytes(34, encodeZoneBatch(unjoined)),
+    ...(!unjoined && !handedOff ? HZ_NS.map((ns) => bytes(10, ns)) : []),
+    ...(!handedOff ? [flag(14, true)] : []), // can_cancel
+    bytes(33, encodeWildcardRenewal(handedOff)),
+    bytes(34, encodeZoneBatch(unjoined, handedOff)),
   ]);
 }
 
 /** The traffic path of a domain served from one server, proxied at Cloudflare. */
-function encodeOneServerPath(f: MoveFixture, inBatch = false, unjoined = false): Buffer {
+function encodeOneServerPath(f: MoveFixture, inBatch = false, unjoined = false, handedOff = false): Buffer {
   const rec = bytes(
     3,
     Buffer.concat([bytes(1, "A"), bytes(2, "203.0.113.10"), bytes(3, f.serverId), bytes(4, f.serverName)]),
@@ -313,7 +335,7 @@ function encodeOneServerPath(f: MoveFixture, inBatch = false, unjoined = false):
     bytes(3, Buffer.concat([bytes(1, f.serverId), bytes(2, f.serverName), number(4, 1)])),
     bytes(4, Buffer.concat([bytes(2, "web"), bytes(4, "production"), bytes(5, "default")])),
     bytes(651, f.envId),
-    inBatch ? bytes(660, encodeBatchDnsMove(f, true, unjoined)) : Buffer.alloc(0),
+    inBatch ? bytes(660, encodeBatchDnsMove(f, true, unjoined, handedOff)) : Buffer.alloc(0),
     flag(662, true), // one_server
   ]);
 }
@@ -737,6 +759,7 @@ export const flow: Flow = {
       );
       let batchMode = false;
       let batchUnjoined = false;
+      let batchHandedOff = false;
       let cloudEntryMoving = false;
       let floatingEntryMoving = false;
       await page.route(listDomainsRe, (route) => answer(encodeFleetDomains(fixture))(route));
@@ -744,11 +767,11 @@ export const flow: Flow = {
         answer(
           batchMode
             ? Buffer.concat([
-                bytes(1, encodeTrafficPath(fixture, true, batchUnjoined)),
-                bytes(1, encodeOneServerPath(fixture, true, batchUnjoined)),
+                bytes(1, encodeTrafficPath(fixture, true, batchUnjoined, batchHandedOff)),
+                bytes(1, encodeOneServerPath(fixture, true, batchUnjoined, batchHandedOff)),
                 bytes(1, encodeCloudEntryPath(fixture, cloudEntryMoving)),
                 bytes(1, encodeFloatingEntryPath(fixture, floatingEntryMoving)),
-                bytes(2, encodeZoneBatch(batchUnjoined)),
+                bytes(2, encodeZoneBatch(batchUnjoined, batchHandedOff)),
               ])
             : Buffer.concat([
                 bytes(1, encodeTrafficPath(fixture)),
@@ -764,7 +787,7 @@ export const flow: Flow = {
           if (msg) reqBuf = Buffer.from(msg, "base64url");
         }
         if (reqBuf?.includes(Buffer.from(ONE_DOMAIN))) {
-          return answer(bytes(1, encodeOneServerPath(fixture, batchMode, batchUnjoined)))(route);
+          return answer(bytes(1, encodeOneServerPath(fixture, batchMode, batchUnjoined, batchHandedOff)))(route);
         }
         if (reqBuf?.includes(Buffer.from(CLOUD_ENTRY_DOMAIN))) {
           return answer(bytes(1, encodeCloudEntryPath(fixture, cloudEntryMoving)))(route);
@@ -780,7 +803,7 @@ export const flow: Flow = {
           else if (fixture.stage === "delegated") fixture.stage = "quiet_wait";
           else if (fixture.stage === "quiet_wait") fixture.stage = "verified";
         }
-        return answer(bytes(1, encodeTrafficPath(fixture, batchMode, batchUnjoined)))(route);
+        return answer(bytes(1, encodeTrafficPath(fixture, batchMode, batchUnjoined, batchHandedOff)))(route);
       });
       await page.route(planMoveRe, (route) => {
         const post = route.request().postDataBuffer();
@@ -1148,9 +1171,13 @@ export const flow: Flow = {
         await onTop(page.getByRole("dialog", { name: "Review plan" })).waitFor({ timeout: 15_000 });
         await applyTopPlan();
 
-        // Once blog.example.com joins, all 3 members appear and Copy nameservers is offered once!
+        // Once blog.example.com joins, all 3 members + *.example.com wildcard cert appear and Copy nameservers is offered once!
         await batchCard.getByRole("button", { name: LATE_DOMAIN }).waitFor({ timeout: SEEN_WITHIN });
         await batchCard.getByText("Waiting for delegation").waitFor({ timeout: SEEN_WITHIN });
+        await batchCard.getByText("*.example.com").waitFor({ timeout: SEEN_WITHIN });
+        await batchCard
+          .getByText("Renews through Cloudflare · public DNS still points at Cloudflare")
+          .waitFor({ timeout: SEEN_WITHIN });
         await batchCard.getByRole("button", { name: "Copy nameservers" }).waitFor({ timeout: SEEN_WITHIN });
         if ((await page.getByRole("button", { name: "Copy nameservers" }).count()) !== 1) {
           fail("Domains page did not show Copy nameservers exactly once after unjoined domain joined");
@@ -1181,6 +1208,12 @@ export const flow: Flow = {
         const batchDns = batchSheet.getByRole("listitem", { name: "DNS" });
         await batchDns.getByText("Zone move · example.com to Hetzner · 3 domains").waitFor({ timeout: SEEN_WITHIN });
         await batchDns.getByText("Waiting for delegation").waitFor({ timeout: SEEN_WITHIN });
+        await batchDns.getByText("*.example.com").waitFor({ timeout: SEEN_WITHIN });
+        if (
+          (await batchDns.getByText("Renews through Cloudflare · public DNS still points at Cloudflare").count()) !== 1
+        ) {
+          fail("Traffic path should show the shared wildcard renewal line exactly once inside the zone batch");
+        }
         if ((await batchDns.getByRole("button", { name: "Copy nameservers" }).count()) !== 1) {
           fail("Traffic path did not show Copy nameservers once for the zone move batch");
         }
@@ -1209,6 +1242,37 @@ export const flow: Flow = {
         }
         await atWidth(page, { width: 1440, height: 900 });
         await batchSheet.getByRole("button", { name: "Close" }).click();
+
+        // Part 4b (ADR 0138, section 8, part d2): after delegation agrees on Hetzner
+        // mid-quiet-period, both Domains and Traffic path show *.example.com renewing
+        // through Hetzner with balanced desktop and 390 px phone layout.
+        step("DNS move: shared wildcard certificate hands off to Hetzner in Domains and Traffic path (part d2)");
+        batchHandedOff = true;
+        await page.reload();
+        await batchCard.getByText("*.example.com").waitFor({ timeout: SEEN_WITHIN });
+        await batchCard
+          .getByText("Renews through Hetzner · public DNS points at Hetzner")
+          .waitFor({ timeout: SEEN_WITHIN });
+        await page.waitForTimeout(300);
+        await shoot(page, "dns-move-wildcard-handed-off-domains");
+        await atWidth(page, { width: 390, height: 844 });
+        await fitsPhone(page, "Domains page during handed-off wildcard zone batch");
+        await atWidth(page, { width: 1440, height: 900 });
+
+        await batchCard.getByRole("button", { name: FLEET_DOMAIN }).click();
+        const wildSheet = onTop(page.getByRole("dialog", { name: "Traffic path" }));
+        const wildDns = wildSheet.getByRole("listitem", { name: "DNS" });
+        await wildDns.getByText("*.example.com").waitFor({ timeout: SEEN_WITHIN });
+        if ((await wildDns.getByText("Renews through Hetzner · public DNS points at Hetzner").count()) !== 1) {
+          fail("Traffic path should show handed-off shared wildcard renewal line exactly once");
+        }
+        await page.waitForTimeout(300);
+        await shoot(page, "dns-move-wildcard-handed-off-traffic");
+        await atWidth(page, { width: 390, height: 844 });
+        await fitsPhone(page, "Traffic path during handed-off wildcard zone batch");
+        await atWidth(page, { width: 1440, height: 900 });
+        await wildSheet.getByRole("button", { name: "Close" }).click();
+        batchHandedOff = false;
         batchMode = false;
 
         // Part 5 (ADR 0138, section 8, part e): a fleet domain behind a ready

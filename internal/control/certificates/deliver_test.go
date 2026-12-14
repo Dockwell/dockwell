@@ -567,8 +567,184 @@ func TestActiveMoveFollowsDelegationAndSkipsWildcards(t *testing.T) {
 		t.Fatalf("single-server DNS-01 moving route follow = %+v, want routeID=%s released=false", sw, singleID)
 	}
 	cw := wanted[wildCertID]
-	if cw == nil || len(cw.Follow) != 0 {
-		t.Fatalf("shared wildcard certificate should not follow in part d1: %+v", cw)
+	if cw == nil || cw.Follow["*.example.org"].sharedCert != wildCertID || cw.Follow["*.example.org"].pinned != "cloudflare" || cw.Follow["*.example.org"].released {
+		t.Fatalf("shared wildcard certificate follow = %+v, want sharedCert=%s pinned=cloudflare released=false", cw, wildCertID)
+	}
+}
+
+// ADR 0138, section 8, part d2: a shared wildcard holder calls
+// FollowSharedProof (not FollowProof), marks WaitAtZone, pins its destination
+// zone ID for wildcard names (*.example.com), and wakes on zone/covered-domain
+// RetryDomain while preserving backoff, hourly cap and cooldown.
+func TestSharedWildcardFollowsDelegationWaitAtPinnedZoneAndBackoff(t *testing.T) {
+	t.Parallel()
+	const tok = "hz-wild-token-0123456789abcdefghijklmnopqrstuvwxyz"
+	fake := hztest.New(tok, "example.com")
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+
+	m := newManager(t)
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	m.Now = func() time.Time { return now }
+
+	api := &dnsproviders.Hetzner{Token: tok, Base: srv.URL + "/v1", Client: srv.Client(), PollInterval: time.Millisecond}
+	zones, err := api.Zones(t.Context())
+	if err != nil || len(zones) != 1 {
+		t.Fatalf("Zones = %v, %v", zones, err)
+	}
+	zoneID := zones[0].ID
+
+	// 1. FollowSharedProof hands both *.example.com and example.com on one
+	// shared certificate to hetzner in a single call per pass (W2: never splits
+	// providers across SANs within one order even if live delegation oscillates).
+	var singleCalls, sharedCalls int
+	m.FollowProof = func(context.Context, string, string, string, string) (string, string) {
+		singleCalls++
+		return "", ""
+	}
+	handedOff := true
+	oscillate := true
+	m.FollowSharedProof = func(_ context.Context, certID, _ string, pinned string) (string, string) {
+		sharedCalls++
+		if certID == "crt_wild" && pinned == "cloudflare" && handedOff {
+			if oscillate && sharedCalls > 1 {
+				// If followDelegation wrongly called FollowSharedProof twice in
+				// one pass, the second SAN would split back to source!
+				return "", ""
+			}
+			return "hetzner", zoneID
+		}
+		return "", ""
+	}
+	w := &want{
+		Holder:   "crt_wild",
+		Name:     "example-wild",
+		Shared:   true,
+		Names:    []string{"*.example.com", "example.com"},
+		Provider: map[string]string{"*.example.com": "cloudflare", "example.com": "cloudflare"},
+		ZoneID:   map[string]string{},
+		Follow: map[string]follow{
+			"*.example.com": {sharedCert: "crt_wild", pinned: "cloudflare"},
+			"example.com":   {sharedCert: "crt_wild", pinned: "cloudflare"},
+		},
+	}
+	m.followDelegation(t.Context(), w)
+	if singleCalls != 0 || sharedCalls != 1 {
+		t.Fatalf("calls: single=%d shared=%d, want 0, 1 (memoized per sharedCert)", singleCalls, sharedCalls)
+	}
+	if w.Provider["*.example.com"] != "hetzner" || w.ZoneID["*.example.com"] != zoneID || !w.WaitAtZone["*.example.com"] ||
+		w.Provider["example.com"] != "hetzner" || w.ZoneID["example.com"] != zoneID || !w.WaitAtZone["example.com"] {
+		t.Fatalf("handed off want = %+v", w)
+	}
+	oscillate = false
+
+	// 2. solver.write enforces exact identifier pinnedZones (and never lets a
+	// wildcard authorization cross-read an apex pin).
+	sGood := &solver{
+		m:           m,
+		providers:   map[string]dnsproviders.API{"hetzner": api},
+		zones:       map[string][]dnsproviders.Zone{"hetzner": zones},
+		pinnedZones: map[string]string{"example.com": "cf-source-zone", "*.example.com": zoneID},
+	}
+	defer sGood.cleanup(t.Context())
+	if ns, err := sGood.write(t.Context(), "hetzner", "*.example.com", "wild-tok"); err != nil || len(ns) == 0 {
+		t.Fatalf("write pinned match = (%v, %v)", ns, err)
+	}
+	sNoWildPin := &solver{
+		m:           m,
+		providers:   map[string]dnsproviders.API{"hetzner": api},
+		zones:       map[string][]dnsproviders.Zone{"hetzner": zones},
+		pinnedZones: map[string]string{"example.com": "cf-source-zone"},
+	}
+	defer sNoWildPin.cleanup(t.Context())
+	if ns, err := sNoWildPin.write(t.Context(), "hetzner", "*.example.com", "wild-tok-2"); err != nil || len(ns) == 0 {
+		t.Fatalf("wildcard write should not cross-read apex pin: (%v, %v)", ns, err)
+	}
+	sBad := &solver{
+		m:           m,
+		providers:   map[string]dnsproviders.API{"hetzner": api},
+		zones:       map[string][]dnsproviders.Zone{"hetzner": zones},
+		pinnedZones: map[string]string{"*.example.com": "wrong-zone-id"},
+	}
+	if _, err := sBad.write(t.Context(), "hetzner", "*.example.com", "wild-tok"); err == nil || !strings.Contains(err.Error(), "pinned zone") {
+		t.Fatalf("write pinned mismatch = %v, want pinned zone error", err)
+	}
+
+	// 3. Returning to source clears WaitAtZone.
+	handedOff = false
+	w.Provider["*.example.com"] = "cloudflare"
+	m.followDelegation(t.Context(), w)
+	if w.Provider["*.example.com"] != "cloudflare" || w.WaitAtZone["*.example.com"] {
+		t.Fatalf("returned want = %+v, want cloudflare and WaitAtZone=false", w)
+	}
+
+	// 4. RetryDomain(zone) wakes a backed-off *.example.com holder ONLY when
+	// FollowSharedProof moves to an unfailed provider, keeping Failures intact.
+	if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
+		return putJSON(t.Context(), tx, stateSetting, map[string]*held{
+			"crt_wild": {
+				Gen: 1, Names: []string{"*.example.com"}, Wanted: []string{"*.example.com"},
+				NotAfter: now.Add(20 * 24 * time.Hour), RenewAt: now.Add(-time.Hour),
+				Failures: 3, Next: now.Add(8 * time.Minute), Message: "DNS-01 failed",
+				FailedProviders: map[string][]string{"*.example.com": {"cloudflare"}},
+			},
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	orders := 0
+	m.ProviderAPI = func(_ context.Context, provider string) (dnsproviders.API, error) {
+		orders++
+		return nil, errors.New("order attempted on " + provider)
+	}
+	makeWildWanted := func() map[Holder]*want {
+		return map[Holder]*want{
+			"crt_wild": {
+				Holder:   "crt_wild",
+				Name:     "example-wild",
+				Names:    []string{"*.example.com"},
+				Provider: map[string]string{"*.example.com": "cloudflare"},
+				ZoneID:   map[string]string{},
+				Follow:   map[string]follow{"*.example.com": {sharedCert: "crt_wild", pinned: "cloudflare"}},
+			},
+		}
+	}
+	// While still on failed provider ("cloudflare"), RetryDomain("example.com") does NOT bypass backoff.
+	handedOff = false
+	m.RetryDomain("example.com")
+	if err := m.tick(t.Context(), makeWildWanted(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if orders != 0 {
+		t.Fatalf("orders on still-failed side = %d, want 0", orders)
+	}
+	// Once delegation switches to unfailed provider ("hetzner"), RetryDomain("example.com") clears Next while keeping Failures intact.
+	handedOff = true
+	m.RetryDomain("example.com")
+	if err := m.tick(t.Context(), makeWildWanted(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if orders != 1 {
+		t.Fatalf("orders after flip to hetzner = %d, want 1", orders)
+	}
+	var after *held
+	if err := m.DB.View(t.Context(), func(tx *store.Tx) error {
+		st, err := states(t.Context(), tx)
+		after = st["crt_wild"]
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if after == nil || after.Failures != 4 || !strings.Contains(after.Message, "hetzner") {
+		t.Fatalf("after retry state = %+v, want Failures=4 on hetzner", after)
+	}
+	// Immediate second flip within the 1h cooldown does NOT bypass backoff.
+	m.RetryDomain("app.example.com")
+	if err := m.tick(t.Context(), makeWildWanted(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if orders != 1 {
+		t.Fatalf("orders within 1h cooldown = %d, want 1", orders)
 	}
 }
 
@@ -1176,4 +1352,69 @@ func (nopPublisher) Plan(context.Context, string, []revision.PublishRoute, []rev
 
 func (nopPublisher) Apply(context.Context, string, revision.PublishRoute, resource.ProviderStep) (string, error) {
 	return "", nil
+}
+
+// U2: the shared-certificate no-drop rule protects covered names while the
+// current certificate has at least 72h of validity left, and allows dropping a
+// failing name once near expiry or expired so the other names are not stranded.
+func TestProtectSharedDropRespectsExpiryMargin(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	sharedWant := &want{Holder: "crt_wild", Shared: true, Names: []string{"*.example.com", "*.example.org"}}
+	nonSharedWant := &want{Holder: "srv_1", Names: []string{"app.example.com", "shop.example.org"}}
+
+	for _, tc := range []struct {
+		name   string
+		w      *want
+		s      *held
+		failed []string
+		want   bool
+	}{
+		{
+			name:   "valid with 10d left protects covered name",
+			w:      sharedWant,
+			s:      &held{Gen: 1, Names: []string{"*.example.com", "*.example.org"}, NotAfter: now.Add(10 * 24 * time.Hour)},
+			failed: []string{"*.example.com"},
+			want:   true,
+		},
+		{
+			name:   "within 72h margin allows drop",
+			w:      sharedWant,
+			s:      &held{Gen: 1, Names: []string{"*.example.com", "*.example.org"}, NotAfter: now.Add(48 * time.Hour)},
+			failed: []string{"*.example.com"},
+			want:   false,
+		},
+		{
+			name:   "already expired allows drop",
+			w:      sharedWant,
+			s:      &held{Gen: 1, Names: []string{"*.example.com", "*.example.org"}, NotAfter: now.Add(-1 * time.Hour)},
+			failed: []string{"*.example.com"},
+			want:   false,
+		},
+		{
+			name:   "newly added uncovered name allows drop even with margin",
+			w:      sharedWant,
+			s:      &held{Gen: 1, Names: []string{"*.example.org"}, NotAfter: now.Add(30 * 24 * time.Hour)},
+			failed: []string{"*.example.com"},
+			want:   false,
+		},
+		{
+			name:   "first issuance with zero NotAfter allows drop",
+			w:      sharedWant,
+			s:      &held{},
+			failed: []string{"*.example.com"},
+			want:   false,
+		},
+		{
+			name:   "non-shared server holder keeps drop behavior",
+			w:      nonSharedWant,
+			s:      &held{Gen: 1, Names: []string{"app.example.com", "shop.example.org"}, NotAfter: now.Add(30 * 24 * time.Hour)},
+			failed: []string{"app.example.com"},
+			want:   false,
+		},
+	} {
+		if got := protectSharedDrop(tc.w, tc.s, tc.failed, now); got != tc.want {
+			t.Errorf("%s: protectSharedDrop = %v, want %v", tc.name, got, tc.want)
+		}
+	}
 }

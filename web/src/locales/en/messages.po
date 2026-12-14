@@ -856,6 +856,18 @@ msgstr "A scheduled task succeeded after a failure"
 msgid "A service"
 msgstr "A service"
 
+msgid "A shared certificate in {service} also covers names outside the zone, so it can't move with the zone alone."
+msgstr "A shared certificate in {service} also covers names outside the zone, so it can't move with the zone alone."
+
+msgid "A shared certificate in {subject} is still on the old provider after switching to {where}"
+msgstr "A shared certificate in {subject} is still on the old provider after switching to {where}"
+
+msgid "A shared wildcard certificate in the same zone is still on the old provider, so switching nameservers outside a zone move would break its renewals."
+msgstr "A shared wildcard certificate in the same zone is still on the old provider, so switching nameservers outside a zone move would break its renewals."
+
+msgid "A shared wildcard certificate in {service} still renews through the old provider after switching to {target}."
+msgstr "A shared wildcard certificate in {service} still renews through the old provider after switching to {target}."
+
 msgid "Accepted a terminal invitation on {server}"
 msgstr "Accepted a terminal invitation on {server}"
 
@@ -2278,8 +2290,14 @@ msgstr "{subject}'s move to {where} is held by a domain in the zone that can't j
 msgid "{subject}'s move to {where} is held by a domain on another connection"
 msgstr "{subject}'s move to {where} is held by a domain on another connection"
 
+msgid "{subject}'s move to {where} is held by a multi-zone shared certificate"
+msgstr "{subject}'s move to {where} is held by a multi-zone shared certificate"
+
 msgid "{subject}'s move to {where} is held by {server} on another connection"
 msgstr "{subject}'s move to {where} is held by {server} on another connection"
+
+msgid "{subject}'s move to {where} waits because a shared wildcard certificate uses its zone"
+msgstr "{subject}'s move to {where} waits because a shared wildcard certificate uses its zone"
 
 msgid "{subject}'s move to {where} waits because other domains share its zone"
 msgstr "{subject}'s move to {where} waits because other domains share its zone"
@@ -16793,6 +16811,9 @@ msgstr "Keeps its identity and files."
 msgid "Keeps settings edited outside Dockwell"
 msgstr "Keeps settings edited outside Dockwell"
 
+msgid "Keeps shared certificate {cert} ({domains}) renewing through {fromProvider}."
+msgstr "Keeps shared certificate {cert} ({domains}) renewing through {fromProvider}."
+
 msgid "Keeps {domain} serving through {fromProvider} and lets go of the new records at {toProvider} without contacting it."
 msgstr "Keeps {domain} serving through {fromProvider} and lets go of the new records at {toProvider} without contacting it."
 
@@ -16855,6 +16876,9 @@ msgstr "Move the fail2ban sshd jail with the listener."
 
 msgid "Move {database}"
 msgstr "Move {database}"
+
+msgid "Moves shared certificate {cert} ({domains}) with {zone}: renewals hand off to {toProvider} once public DNS agrees, and Finish switches the certificate to {toProvider}."
+msgstr "Moves shared certificate {cert} ({domains}) with {zone}: renewals hand off to {toProvider} once public DNS agrees, and Finish switches the certificate to {toProvider}."
 
 msgid "Moves {names} on, which an install of each can upgrade to."
 msgstr "Moves {names} on, which an install of each can upgrade to."
@@ -17040,6 +17064,9 @@ msgstr "Stops following its branch, and stays at this commit until you move it."
 
 msgid "Stops on every placed server"
 msgstr "Stops on every placed server"
+
+msgid "Switches shared certificate {cert} ({domains}) to renew through {toProvider} instead of {fromProvider}."
+msgstr "Switches shared certificate {cert} ({domains}) to renew through {toProvider} instead of {fromProvider}."
 
 msgid "Switches {domain} to {toProvider} and lets go of the old records at {fromProvider} without contacting it."
 msgstr "Switches {domain} to {toProvider} and lets go of the old records at {fromProvider} without contacting it."
@@ -21309,6 +21336,12 @@ msgstr "A DNS record for {domain} changed at {toLabel}. Restore the serving addr
 msgid "A record at {toLabel} is held until its server serves {domain}."
 msgstr "A record at {toLabel} is held until its server serves {domain}."
 
+msgid "A shared certificate in {zone} also covers names outside {zone}, so it can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificate first."
+msgstr "A shared certificate in {zone} also covers names outside {zone}, so it can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificate first."
+
+msgid "A shared wildcard certificate in {zone} is still on {fromLabel}, so switching nameservers outside a zone move would break its renewals. Move zone {zone} instead."
+msgstr "A shared wildcard certificate in {zone} is still on {fromLabel}, so switching nameservers outside a zone move would break its renewals. Move zone {zone} instead."
+
 msgid "Another domain in {zone} has a Hetzner Cloud entry change or cleanup pending, so switching nameservers would take it offline. Finish or review its Hetzner Cloud entry cleanup in Traffic path before switching nameservers."
 msgstr "Another domain in {zone} has a Hetzner Cloud entry change or cleanup pending, so switching nameservers would take it offline. Finish or review its Hetzner Cloud entry cleanup in Traffic path before switching nameservers."
 
@@ -24241,6 +24274,9 @@ msgstr "Ask an install admin or someone with access to every project in {standal
 msgid "Ask an install admin or someone with access to every project in {zone} to add this domain to the move."
 msgstr "Ask an install admin or someone with access to every project in {zone} to add this domain to the move."
 
+msgid "Ask an install admin to move the whole zone with its shared certificate."
+msgstr "Ask an install admin to move the whole zone with its shared certificate."
+
 msgid "Back to the replica that served a visitor, else the fewest connections"
 msgstr "Back to the replica that served a visitor, else the fewest connections"
 
@@ -24265,8 +24301,14 @@ msgstr "Back · its private network is off"
 msgid "Balancing"
 msgstr "Balancing"
 
+msgid "Blocked by multi-zone certificate"
+msgstr "Blocked by multi-zone certificate"
+
 msgid "Cached DS records expire in {span} · {at}"
 msgstr "Cached DS records expire in {span} · {at}"
+
+msgid "Can't check zone records"
+msgstr "Can't check zone records"
 
 msgid "Can't read the traffic path"
 msgstr "Can't read the traffic path"
@@ -24329,11 +24371,11 @@ msgstr "Direct DNS carries traffic while the failed Hetzner Cloud entry waits fo
 msgid "Dockwell can't read public DNS now, so it keeps renewing through {pinned}."
 msgstr "Dockwell can't read public DNS now, so it keeps renewing through {pinned}."
 
-msgid "Dockwell couldn't read DNS receipts for {standaloneZone}, so nameservers are held until every route in the zone can be checked."
-msgstr "Dockwell couldn't read DNS receipts for {standaloneZone}, so nameservers are held until every route in the zone can be checked."
+msgid "Dockwell couldn't read DNS receipts or shared certificates for {standaloneZone}, so nameservers are held until the zone can be checked."
+msgstr "Dockwell couldn't read DNS receipts or shared certificates for {standaloneZone}, so nameservers are held until the zone can be checked."
 
-msgid "Dockwell couldn't read DNS receipts for {zone} to check every domain in the zone."
-msgstr "Dockwell couldn't read DNS receipts for {zone} to check every domain in the zone."
+msgid "Dockwell couldn't read DNS receipts or shared certificates for {zone} to check the zone."
+msgstr "Dockwell couldn't read DNS receipts or shared certificates for {zone} to check the zone."
 
 msgid "Finish is available after {finishAt}."
 msgstr "Finish is available after {finishAt}."
@@ -24426,6 +24468,9 @@ msgstr "Moving all {zoneTotal} domains in {zone} needs an install admin or acces
 msgid "Moving to {toLabel} · DNSSEC still active"
 msgstr "Moving to {toLabel} · DNSSEC still active"
 
+msgid "Moving to {toLabel} · blocked by multi-zone certificate"
+msgstr "Moving to {toLabel} · blocked by multi-zone certificate"
+
 msgid "Moving to {toLabel} · can't check DNSSEC"
 msgstr "Moving to {toLabel} · can't check DNSSEC"
 
@@ -24458,6 +24503,12 @@ msgstr "Moving to {toLabel} · waiting for delegation"
 
 msgid "Moving to {toLabel} · waiting to move whole zone"
 msgstr "Moving to {toLabel} · waiting to move whole zone"
+
+msgid "Moving {zone} includes a shared certificate and needs an install admin."
+msgstr "Moving {zone} includes a shared certificate and needs an install admin."
+
+msgid "Moving {zone} needs an install admin."
+msgstr "Moving {zone} needs an install admin."
 
 msgid "New · {toLabel}, proxied"
 msgstr "New · {toLabel}, proxied"
@@ -24590,8 +24641,20 @@ msgstr "Served from {server}"
 msgid "Set these nameservers at your registrar"
 msgstr "Set these nameservers at your registrar"
 
+msgid "Shared certificate {previewMultiZoneList} also covers names outside {zone}, so it can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificate first."
+msgstr "Shared certificate {previewMultiZoneList} also covers names outside {zone}, so it can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificate first."
+
+msgid "Shared certificate {siblingCertVisibleList} also covers names outside {standaloneZone}, so it can't move with {standaloneZone} alone. Have an install admin split {standaloneZone}'s names into their own certificate first."
+msgstr "Shared certificate {siblingCertVisibleList} also covers names outside {standaloneZone}, so it can't move with {standaloneZone} alone. Have an install admin split {standaloneZone}'s names into their own certificate first."
+
+msgid "Shared certificate {siblingCertVisibleList} is still on {fromLabel} after {standaloneZone} switched to {toLabel}. Move zone {standaloneZone} or have an install admin update the certificate before finishing."
+msgstr "Shared certificate {siblingCertVisibleList} is still on {fromLabel} after {standaloneZone} switched to {toLabel}. Move zone {standaloneZone} or have an install admin update the certificate before finishing."
+
 msgid "Switching {standaloneZone}'s nameservers now would take {siblingVisibleList} offline because they are still on {fromLabel}."
 msgstr "Switching {standaloneZone}'s nameservers now would take {siblingVisibleList} offline because they are still on {fromLabel}."
+
+msgid "Switching {standaloneZone}'s nameservers outside a zone move would break renewals for shared certificate {siblingCertVisibleList} on {fromLabel}."
+msgstr "Switching {standaloneZone}'s nameservers outside a zone move would break renewals for shared certificate {siblingCertVisibleList} on {fromLabel}."
 
 msgid "TTL"
 msgstr "TTL"
@@ -24634,6 +24697,9 @@ msgstr "Wait for the Hetzner Cloud entry change on the other domain to finish, o
 
 msgid "Waiting for {domain}'s automatic certificate to be issued. Start the move once it's ready."
 msgstr "Waiting for {domain}'s automatic certificate to be issued. Start the move once it's ready."
+
+msgid "Waiting on whole-zone move"
+msgstr "Waiting on whole-zone move"
 
 #. placeholder {0}: site.domain
 msgid "Website · {0}"
@@ -24734,6 +24800,9 @@ msgstr "{pinned} can't prove this domain for its project now, so renewal fails. 
 msgid "{pinned} can't prove this domain for its project now, so renewal fails. Renew through whichever of {allMatches} holds the live zone."
 msgstr "{pinned} can't prove this domain for its project now, so renewal fails. Renew through whichever of {allMatches} holds the live zone."
 
+msgid "{previewMultiZoneTotal, plural, one {# shared certificate in {zone} also covers names outside {zone}, so it can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificate first.} other {# shared certificates in {zone} also cover names outside {zone}, so they can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificates first.}}"
+msgstr "{previewMultiZoneTotal, plural, one {# shared certificate in {zone} also covers names outside {zone}, so it can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificate first.} other {# shared certificates in {zone} also cover names outside {zone}, so they can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificates first.}}"
+
 msgid "{previewOtherList} publish through {previewOtherConn}, another connection to {zone}. Publish them through {entryConn} to move them with the zone."
 msgstr "{previewOtherList} publish through {previewOtherConn}, another connection to {zone}. Publish them through {entryConn} to move them with the zone."
 
@@ -24746,6 +24815,15 @@ msgstr "{previewOtherTotal, plural, one {# other domain in {zone} publishes thro
 #. placeholder {0}: entry.zone
 msgid "{providerName}, zone {0}"
 msgstr "{providerName}, zone {0}"
+
+msgid "{siblingCertTotal, plural, one {# shared certificate in {standaloneZone} also covers names outside {standaloneZone}, so it can't move with {standaloneZone} alone. Have an install admin split {standaloneZone}'s names into their own certificate first.} other {# shared certificates in {standaloneZone} also cover names outside {standaloneZone}, so they can't move with {standaloneZone} alone. Have an install admin split {standaloneZone}'s names into their own certificates first.}}"
+msgstr "{siblingCertTotal, plural, one {# shared certificate in {standaloneZone} also covers names outside {standaloneZone}, so it can't move with {standaloneZone} alone. Have an install admin split {standaloneZone}'s names into their own certificate first.} other {# shared certificates in {standaloneZone} also cover names outside {standaloneZone}, so they can't move with {standaloneZone} alone. Have an install admin split {standaloneZone}'s names into their own certificates first.}}"
+
+msgid "{siblingCertTotal, plural, one {# shared certificate in {standaloneZone} is still on {fromLabel} after {standaloneZone} switched to {toLabel}. Move zone {standaloneZone} or have an install admin update the certificate before finishing.} other {# shared certificates in {standaloneZone} are still on {fromLabel} after {standaloneZone} switched to {toLabel}. Move zone {standaloneZone} or have an install admin update the certificates before finishing.}}"
+msgstr "{siblingCertTotal, plural, one {# shared certificate in {standaloneZone} is still on {fromLabel} after {standaloneZone} switched to {toLabel}. Move zone {standaloneZone} or have an install admin update the certificate before finishing.} other {# shared certificates in {standaloneZone} are still on {fromLabel} after {standaloneZone} switched to {toLabel}. Move zone {standaloneZone} or have an install admin update the certificates before finishing.}}"
+
+msgid "{siblingCertTotal, plural, one {Switching {standaloneZone}'s nameservers outside a zone move would break renewals for # shared certificate still on {fromLabel}.} other {Switching {standaloneZone}'s nameservers outside a zone move would break renewals for # shared certificates still on {fromLabel}.}}"
+msgstr "{siblingCertTotal, plural, one {Switching {standaloneZone}'s nameservers outside a zone move would break renewals for # shared certificate still on {fromLabel}.} other {Switching {standaloneZone}'s nameservers outside a zone move would break renewals for # shared certificates still on {fromLabel}.}}"
 
 msgid "{siblingTotal, plural, one {# other domain in {standaloneZone} is still on {fromLabel} after {standaloneZone} switched to {toLabel}, so it doesn't resolve. Publish it through {toLabel}, move the whole zone, or remove its route before finishing.} other {# other domains in {standaloneZone} are still on {fromLabel} after {standaloneZone} switched to {toLabel}, so they don't resolve. Publish them through {toLabel}, move the whole zone, or remove their routes before finishing.}}"
 msgstr "{siblingTotal, plural, one {# other domain in {standaloneZone} is still on {fromLabel} after {standaloneZone} switched to {toLabel}, so it doesn't resolve. Publish it through {toLabel}, move the whole zone, or remove its route before finishing.} other {# other domains in {standaloneZone} are still on {fromLabel} after {standaloneZone} switched to {toLabel}, so they don't resolve. Publish them through {toLabel}, move the whole zone, or remove their routes before finishing.}}"
@@ -24764,6 +24842,15 @@ msgstr "{siblingVisibleList} publishes through {siblingOtherConn}, another conne
 
 msgid "{totalMembers, plural, one {# domain} other {# domains}}"
 msgstr "{totalMembers, plural, one {# domain} other {# domains}}"
+
+msgid "{zoneTotal, plural, one {Moves # domain ({previewList}) and shared certificate {previewCertList} in {zone} together.} other {Moves # domains ({previewList}) and shared certificate {previewCertList} in {zone} together.}}"
+msgstr "{zoneTotal, plural, one {Moves # domain ({previewList}) and shared certificate {previewCertList} in {zone} together.} other {Moves # domains ({previewList}) and shared certificate {previewCertList} in {zone} together.}}"
+
+msgid "{zoneTotal, plural, one {Moves # domain and 1 shared certificate in {zone} together.} other {Moves # domains and 1 shared certificate in {zone} together.}}"
+msgstr "{zoneTotal, plural, one {Moves # domain and 1 shared certificate in {zone} together.} other {Moves # domains and 1 shared certificate in {zone} together.}}"
+
+msgid "{zoneTotal, plural, one {Moves # domain and {previewCertTotal} shared certificates in {zone} together.} other {Moves # domains and {previewCertTotal} shared certificates in {zone} together.}}"
+msgstr "{zoneTotal, plural, one {Moves # domain and {previewCertTotal} shared certificates in {zone} together.} other {Moves # domains and {previewCertTotal} shared certificates in {zone} together.}}"
 
 msgid "{zone} has a DNS move in progress."
 msgstr "{zone} has a DNS move in progress."
@@ -24792,9 +24879,6 @@ msgstr "Blocked by another domain in the zone"
 msgid "Can't check DNSSEC"
 msgstr "Can't check DNSSEC"
 
-msgid "Can't check zone records"
-msgstr "Can't check zone records"
-
 msgid "Can't read delegation"
 msgstr "Can't read delegation"
 
@@ -24809,6 +24893,9 @@ msgstr "Checking answers"
 
 msgid "Copy the DNS records for manual domains in {zone} ({manualVisibleList}) to {toLabel} before switching nameservers."
 msgstr "Copy the DNS records for manual domains in {zone} ({manualVisibleList}) to {toLabel} before switching nameservers."
+
+msgid "Dockwell couldn't read DNS receipts or shared certificates for {zone}, so nameservers are held until the zone can be checked."
+msgstr "Dockwell couldn't read DNS receipts or shared certificates for {zone}, so nameservers are held until the zone can be checked."
 
 msgid "Domains in {zone} move"
 msgstr "Domains in {zone} move"
@@ -24837,6 +24924,12 @@ msgstr "Nameservers don't match"
 msgid "Other domains still on {fromLabel}"
 msgstr "Other domains still on {fromLabel}"
 
+msgid "Public DNS points at {toLabel}, which doesn't hold {zone} for this certificate, so renewal fails."
+msgstr "Public DNS points at {toLabel}, which doesn't hold {zone} for this certificate, so renewal fails."
+
+msgid "Public DNS points at {toLabel}, which doesn't hold {zone} for this certificate, so renewal fails. An install admin can fix it under Integrations."
+msgstr "Public DNS points at {toLabel}, which doesn't hold {zone} for this certificate, so renewal fails. An install admin can fix it under Integrations."
+
 msgid "Ready to finish"
 msgstr "Ready to finish"
 
@@ -24855,14 +24948,26 @@ msgstr "Release DNS management for {zone}"
 msgid "Releasing"
 msgstr "Releasing"
 
+msgid "Renews through {provider} · the zone moved to {provider}"
+msgstr "Renews through {provider} · the zone moved to {provider}"
+
 msgid "Set these nameservers for {zone} at your registrar"
 msgstr "Set these nameservers for {zone} at your registrar"
+
+msgid "Shared certificate {multiZoneVisibleList} also covers names outside {zone}, so it can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificate first."
+msgstr "Shared certificate {multiZoneVisibleList} also covers names outside {zone}, so it can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificate first."
+
+msgid "Shared certificates in {zone} move"
+msgstr "Shared certificates in {zone} move"
 
 msgid "Syncing records"
 msgstr "Syncing records"
 
 msgid "Syncing records to {toLabel}"
 msgstr "Syncing records to {toLabel}"
+
+msgid "This move includes a shared certificate. Ask an install admin to act on it."
+msgstr "This move includes a shared certificate. Ask an install admin to act on it."
 
 msgid "Waiting for DNSSEC to turn off"
 msgstr "Waiting for DNSSEC to turn off"
@@ -24884,6 +24989,10 @@ msgstr "Waiting for other domains to join"
 
 msgid "Waiting on cache"
 msgstr "Waiting on cache"
+
+#. placeholder {0}: batch.hiddenCertificates
+msgid "{0, plural, one {+# shared certificate in another project} other {+# shared certificates in other projects}}"
+msgstr "{0, plural, one {+# shared certificate in another project} other {+# shared certificates in other projects}}"
 
 msgid "{blockedTotal, plural, one {# domain in {zone} has a Hetzner Cloud entry change or cleanup pending on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Finish or review its Hetzner Cloud entry cleanup in Traffic path, then add it to the move or publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} have Hetzner Cloud entry changes or cleanups pending on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Finish or review their Hetzner Cloud entry cleanups in Traffic path, then add them to the move or publish them through {toLabel}, or remove their routes before finishing.}}"
 msgstr "{blockedTotal, plural, one {# domain in {zone} has a Hetzner Cloud entry change or cleanup pending on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Finish or review its Hetzner Cloud entry cleanup in Traffic path, then add it to the move or publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} have Hetzner Cloud entry changes or cleanups pending on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Finish or review their Hetzner Cloud entry cleanups in Traffic path, then add them to the move or publish them through {toLabel}, or remove their routes before finishing.}}"
@@ -24947,6 +25056,9 @@ msgstr "{manualTotal, plural, one {Copy the DNS records for # manual domain in {
 
 msgid "{mins} min"
 msgstr "{mins} min"
+
+msgid "{multiZoneCertTotal, plural, one {# shared certificate in {zone} also covers names outside {zone}, so it can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificate first.} other {# shared certificates in {zone} also cover names outside {zone}, so they can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificates first.}}"
+msgstr "{multiZoneCertTotal, plural, one {# shared certificate in {zone} also covers names outside {zone}, so it can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificate first.} other {# shared certificates in {zone} also cover names outside {zone}, so they can't move with {zone} alone. Have an install admin split {zone}'s names into their own certificates first.}}"
 
 msgid "{unjoinedTotal, plural, one {# domain in {zone} is still on {fromLabel} after {zone} switched to {toLabel}, so it doesn't resolve. Add it to this move or remove its route before finishing.} other {# domains in {zone} are still on {fromLabel} after {zone} switched to {toLabel}, so they don't resolve. Add them to this move or remove their routes before finishing.}}"
 msgstr "{unjoinedTotal, plural, one {# domain in {zone} is still on {fromLabel} after {zone} switched to {toLabel}, so it doesn't resolve. Add it to this move or remove its route before finishing.} other {# domains in {zone} are still on {fromLabel} after {zone} switched to {toLabel}, so they don't resolve. Add them to this move or remove their routes before finishing.}}"

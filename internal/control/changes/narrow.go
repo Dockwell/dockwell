@@ -25,7 +25,8 @@ func Narrow(ctx context.Context, tx *store.Tx, c *dockwellv1.Change) error {
 	if !ok || store.RoleRank(place.Holds(caller.Grants, place.Install)) >= store.RoleRank(store.RoleAdmin) {
 		return nil
 	}
-	items, err := place.NewPlacer(tx).Items(ctx, c.GetId())
+	pl := place.NewPlacer(tx)
+	items, err := pl.Items(ctx, c.GetId())
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return nil
@@ -44,11 +45,35 @@ func Narrow(ctx context.Context, tx *store.Tx, c *dockwellv1.Change) error {
 		held[ref{it.Kind, it.Scope, it.Name}] = true
 		anEdit = anEdit || !it.Follows
 	}
-	if hidden == 0 {
-		return nil
-	}
 	sees := func(r *dockwellv1.ResourceRef) bool {
 		return r == nil || held[ref{r.GetKind(), r.GetScope(), r.GetName()}]
+	}
+	// resourcepb.Ref always builds a non-nil ResourceRef even for an empty
+	// resource.Ref{}, and server-scoped notes set Scope with an empty Kind.
+	// Treat both as unanchored notes about the change itself (U1).
+	unanchored := func(r *dockwellv1.ResourceRef) bool {
+		return r == nil || r.GetKind() == ""
+	}
+	if hidden == 0 {
+		// Even when the reader holds every edited item, a note anchored on an
+		// unedited resource outside their reach (such as an organization-level
+		// shared certificate on a zone-move Start or Cancel) must not leak
+		// (ADR 0138, W1). Unanchored notes belong to the change itself and stay (U1).
+		if plan := c.GetPlan(); plan != nil && len(plan.GetNotes()) > 0 {
+			notes := plan.Notes[:0]
+			for _, n := range plan.GetNotes() {
+				r := n.GetResource()
+				if unanchored(r) || sees(r) {
+					notes = append(notes, n)
+					continue
+				}
+				if p, serr := pl.Scope(ctx, r.GetScope()); serr == nil && place.Holds(caller.Grants, p) != "" {
+					notes = append(notes, n)
+				}
+			}
+			plan.Notes = notes
+		}
+		return nil
 	}
 	out := &dockwellv1.ChangeElsewhere{EditsElsewhere: !anEdit}
 	if plan := c.GetPlan(); plan != nil {
@@ -97,8 +122,9 @@ func Narrow(ctx context.Context, tx *store.Tx, c *dockwellv1.Change) error {
 		plan.Servers = servers
 		notes := plan.Notes[:0]
 		for _, n := range plan.GetNotes() {
-			// A note about no one resource is the edits' author's, about them.
-			if n.GetResource() != nil && sees(n.GetResource()) || n.GetResource() == nil && anEdit {
+			// A note about no one resource is the edits' author's, about them (U1).
+			r := n.GetResource()
+			if !unanchored(r) && sees(r) || unanchored(r) && anEdit {
 				notes = append(notes, n)
 			}
 		}
