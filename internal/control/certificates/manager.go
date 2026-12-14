@@ -1108,16 +1108,8 @@ func (m *Manager) issue(ctx context.Context, w *want, s *held, zones map[string]
 	s.RecentOrders = pruneRecentOrders(s.RecentOrders, retryAt)
 	var failed *authzFailed
 	canDrop := errors.As(err, &failed) && len(failed.Names) < len(names) && len(s.RecentOrders) < maxTriesPerHour
-	if canDrop && (w.Shared || strings.HasPrefix(w.Holder, "crt_")) {
-		for _, fn := range failed.Names {
-			if slices.ContainsFunc(s.Names, func(cur string) bool { return strings.EqualFold(cur, fn) }) {
-				// W2: never reissue a shared certificate without a name the
-				// current certificate already covers; keep the valid
-				// certificate, back off, and alert instead.
-				canDrop = false
-				break
-			}
-		}
+	if canDrop && protectSharedDrop(w, s, failed.Names, now) {
+		canDrop = false
 	}
 	if canDrop {
 		dropped = failed.Names
@@ -1427,12 +1419,34 @@ func (m *Manager) issuedParts(ctx context.Context, holder Holder) (key []byte, n
 	return key, names, chain, nil
 }
 
+// sharedDropProtectMargin is how close to expiry a shared certificate must get
+// before partial-order fallback may drop a previously covered failing name so
+// the remaining names are not stranded on an expired certificate (U2).
+const sharedDropProtectMargin = 72 * time.Hour
+
+// protectSharedDrop reports whether partial-order fallback must refuse to drop
+// failedNames from a shared certificate holder: true only while the currently
+// issued certificate is still valid with at least sharedDropProtectMargin left
+// and already covers at least one failing name (W2, U2).
+func protectSharedDrop(w *want, s *held, failedNames []string, now time.Time) bool {
+	if (!w.Shared && !strings.HasPrefix(w.Holder, "crt_")) || s.NotAfter.IsZero() || !now.Before(s.NotAfter.Add(-sharedDropProtectMargin)) {
+		return false
+	}
+	for _, fn := range failedNames {
+		if slices.ContainsFunc(s.Names, func(cur string) bool { return strings.EqualFold(cur, fn) }) {
+			return true
+		}
+	}
+	return false
+}
+
 // Standing is where one certificate by DNS stands, for the API: nothing secret.
 type Standing struct {
 	// Holder is a shared certificate's ID, crt_…, or a server's, srv_…, for its own.
 	Holder     Holder
 	Name       string
 	Names      []string
+	Dropped    []string
 	Provider   string
 	Issued     bool
 	Failed     bool
@@ -1529,7 +1543,7 @@ func (m *Manager) List(ctx context.Context) ([]Standing, error) {
 			projects = append(projects, p)
 		}
 		slices.Sort(projects)
-		one := Standing{Holder: h, Name: w.Name, Names: w.Names, Provider: strings.Join(names, ", "), Message: s.Message, Projects: projects}
+		one := Standing{Holder: h, Name: w.Name, Names: w.Names, Dropped: slices.Clone(s.Dropped), Provider: strings.Join(names, ", "), Message: s.Message, Projects: projects}
 		switch {
 		case s.Gen > 0 && now.Before(s.NotAfter):
 			one.Issued, one.NotAfter, one.Next = true, s.NotAfter, s.RenewAt

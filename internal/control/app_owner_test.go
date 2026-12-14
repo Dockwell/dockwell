@@ -25,6 +25,7 @@ import (
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
 	"github.com/dockwell/dockwell/internal/catalog"
 	"github.com/dockwell/dockwell/internal/control/autoupdate"
+	"github.com/dockwell/dockwell/internal/control/catalogapi"
 	"github.com/dockwell/dockwell/internal/control/owners"
 	"github.com/dockwell/dockwell/internal/control/services"
 	"github.com/dockwell/dockwell/internal/docker"
@@ -891,4 +892,59 @@ func pinAsCatalogWrote(t *testing.T, f *fullServer, ref resource.Ref, project *r
 		t.Fatal(err)
 	}
 	f.engine.Wait()
+}
+
+// U1: a project developer calling OpenCatalogInstall on a held app that signs in
+// with a password everyone knows must still receive the resource-less
+// known_password note (both in the plan response and on GetChange) so the panel's
+// "changed it first" Apply gate stays enforced.
+func TestDeveloperSeesKnownPasswordNoteOnOpenCatalogInstall(t *testing.T) {
+	t.Parallel()
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		const knownPassTop = "owner:\n  knownUser: admin\n  knownPassword: changeme\n"
+		o := startOwning(t, backend, ownedEntry(1, "1.0", firstRelease, "", knownPassTop), &dockwellv1.InstallCatalogEntryRequest{Id: "thing"})
+		var org string
+		if err := o.f.store.View(t.Context(), func(tx *store.Tx) error {
+			tree, err := scope.Load(t.Context(), tx)
+			if err == nil {
+				org = tree.Organization.ID
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		project, _ := proto.CloneOf(o.spec(scope.ProjectKind, org, "thing")).(*resourcev1.Project)
+		project.Catalog.Held = true
+		pinAsCatalogWrote(t, o.f, resource.Ref{Kind: scope.ProjectKind, Scope: org, Name: "thing"}, project)
+		o.addRoute("www", "thing.example.com", 80, 0)
+
+		res, err := o.cat.OpenCatalogInstall(t.Context(), connect.NewRequest(&dockwellv1.OpenCatalogInstallRequest{Id: "thing"}))
+		if err != nil {
+			t.Fatalf("OpenCatalogInstall: %v", err)
+		}
+		hasKnownPassword := func(ch *dockwellv1.Change) bool {
+			for _, n := range ch.GetPlan().GetNotes() {
+				if n.GetReason() == catalogapi.NoteKnownPassword {
+					return true
+				}
+			}
+			return false
+		}
+		ch := res.Msg.GetChange()
+		if !hasKnownPassword(ch) {
+			t.Fatalf("OpenCatalogInstall response missing %s note: %v", catalogapi.NoteKnownPassword, ch.GetPlan().GetNotes())
+		}
+		// Project-scoped developer (no install grant) reads the OpenCatalogInstall
+		// change via GetChange (hidden == 0 in changes.Narrow): the resource-less
+		// known_password note MUST survive so the panel's "changed it first" gate holds.
+		hold := aMember(t, o.f)
+		hold(store.Grant{ProjectID: envProjectByName(t, o.f, "thing"), Role: store.RoleDeveloper})
+		got, err := o.c.GetChange(t.Context(), connect.NewRequest(&dockwellv1.GetChangeRequest{Id: ch.GetId()}))
+		if err != nil {
+			t.Fatalf("developer GetChange: %v", err)
+		}
+		if !hasKnownPassword(got.Msg.GetChange()) {
+			t.Fatalf("GetChange stripped %s note for developer: %v", catalogapi.NoteKnownPassword, got.Msg.GetChange().GetPlan().GetNotes())
+		}
+	})
 }

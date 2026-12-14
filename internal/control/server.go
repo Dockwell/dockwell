@@ -1226,6 +1226,28 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 				}
 				return out, err
 			}
+			// Names dropped from a reissued DNS-01 certificate so failing names
+			// still alert once the other names renew (ADR 0138, U2).
+			(*alertsOut).DroppedCertificates = func(ctx context.Context) ([]alerts.DroppedCertificate, error) {
+				list, err := certs.List(ctx)
+				if err != nil {
+					return nil, err
+				}
+				var out []alerts.DroppedCertificate
+				for i := range list {
+					s := &list[i]
+					if len(s.Dropped) == 0 {
+						continue
+					}
+					out = append(out, alerts.DroppedCertificate{
+						Holder:  s.Holder,
+						Name:    s.Name,
+						Dropped: s.Dropped,
+						Message: s.Message,
+					})
+				}
+				return out, nil
+			}
 		}
 		if f := cfg.fleetIngress; f != nil {
 			(*alertsOut).FleetRecords = func(context.Context) []alerts.RecordsTrouble {

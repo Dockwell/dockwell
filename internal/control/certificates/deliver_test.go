@@ -1353,3 +1353,68 @@ func (nopPublisher) Plan(context.Context, string, []revision.PublishRoute, []rev
 func (nopPublisher) Apply(context.Context, string, revision.PublishRoute, resource.ProviderStep) (string, error) {
 	return "", nil
 }
+
+// U2: the shared-certificate no-drop rule protects covered names while the
+// current certificate has at least 72h of validity left, and allows dropping a
+// failing name once near expiry or expired so the other names are not stranded.
+func TestProtectSharedDropRespectsExpiryMargin(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	sharedWant := &want{Holder: "crt_wild", Shared: true, Names: []string{"*.example.com", "*.example.org"}}
+	nonSharedWant := &want{Holder: "srv_1", Names: []string{"app.example.com", "shop.example.org"}}
+
+	for _, tc := range []struct {
+		name   string
+		w      *want
+		s      *held
+		failed []string
+		want   bool
+	}{
+		{
+			name:   "valid with 10d left protects covered name",
+			w:      sharedWant,
+			s:      &held{Gen: 1, Names: []string{"*.example.com", "*.example.org"}, NotAfter: now.Add(10 * 24 * time.Hour)},
+			failed: []string{"*.example.com"},
+			want:   true,
+		},
+		{
+			name:   "within 72h margin allows drop",
+			w:      sharedWant,
+			s:      &held{Gen: 1, Names: []string{"*.example.com", "*.example.org"}, NotAfter: now.Add(48 * time.Hour)},
+			failed: []string{"*.example.com"},
+			want:   false,
+		},
+		{
+			name:   "already expired allows drop",
+			w:      sharedWant,
+			s:      &held{Gen: 1, Names: []string{"*.example.com", "*.example.org"}, NotAfter: now.Add(-1 * time.Hour)},
+			failed: []string{"*.example.com"},
+			want:   false,
+		},
+		{
+			name:   "newly added uncovered name allows drop even with margin",
+			w:      sharedWant,
+			s:      &held{Gen: 1, Names: []string{"*.example.org"}, NotAfter: now.Add(30 * 24 * time.Hour)},
+			failed: []string{"*.example.com"},
+			want:   false,
+		},
+		{
+			name:   "first issuance with zero NotAfter allows drop",
+			w:      sharedWant,
+			s:      &held{},
+			failed: []string{"*.example.com"},
+			want:   false,
+		},
+		{
+			name:   "non-shared server holder keeps drop behavior",
+			w:      nonSharedWant,
+			s:      &held{Gen: 1, Names: []string{"app.example.com", "shop.example.org"}, NotAfter: now.Add(30 * 24 * time.Hour)},
+			failed: []string{"app.example.com"},
+			want:   false,
+		},
+	} {
+		if got := protectSharedDrop(tc.w, tc.s, tc.failed, now); got != tc.want {
+			t.Errorf("%s: protectSharedDrop = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

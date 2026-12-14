@@ -62,7 +62,12 @@ func (s *signals) of(ctx context.Context, r rule) ([]finding, error) {
 			return nil, err
 		}
 		revocations, err := s.revocations(ctx)
-		return append(out, revocations...), err
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, revocations...)
+		dropped, err := s.droppedCertificates(ctx)
+		return append(out, dropped...), err
 	case resourcev1.AlertRule_CONDITION_BACKUP_FAILED:
 		return s.backupsFailed(ctx)
 	case resourcev1.AlertRule_CONDITION_BACKUP_LATE:
@@ -338,6 +343,52 @@ func (s *signals) revocations(ctx context.Context) ([]finding, error) {
 		return nil
 	})
 	return out, err
+}
+
+// DroppedCertificate is a certificate by DNS that reissued without one or more
+// failing names so the remaining names did not expire (ADR 0138, U2).
+type DroppedCertificate struct {
+	Holder  string
+	Name    string
+	Dropped []string
+	Message string
+}
+
+// droppedCertificates raises CONDITION_CERTIFICATE_FAILED for each name dropped
+// from a reissued certificate so failing names on a shared certificate never go
+// silent once the other names renew. When the name is issued again, it leaves
+// the list and any open alert resolves.
+func (s *signals) droppedCertificates(ctx context.Context) ([]finding, error) {
+	if s.e.DroppedCertificates == nil {
+		return nil, nil
+	}
+	list, err := s.e.DroppedCertificates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []finding
+	for _, d := range list {
+		why := strings.TrimSuffix(strings.TrimSpace(d.Message), ".")
+		if why == "" {
+			why = "Its DNS-01 authorization failed"
+		}
+		for _, name := range d.Dropped {
+			title := name + " was dropped from its certificate"
+			if d.Name != "" {
+				title = name + " was dropped from certificate " + d.Name
+			}
+			out = append(out, finding{
+				thing:       "cert-dropped:" + d.Holder + ":" + name,
+				subjectID:   d.Holder,
+				subjectName: name,
+				path:        "/domains",
+				verdict:     holds,
+				title:       title,
+				detail:      why + ". The remaining names were reissued without " + name + ", so visitors to " + name + " get an HTTPS error until it can be proven again. Domains says what to fix.",
+			})
+		}
+	}
+	return out, nil
 }
 
 // Checks are how the install's checks of a URL stand.

@@ -1580,11 +1580,15 @@ func (h *Handler) planDNSMoveBatch(
 			FromZones:        h.providerZones(ctx, bv.Batch.FromProvider),
 			AnchorRouteIDs:   memberRouteIDs,
 		})
+		if !m.GetReleaseWithoutDelete() && cancelCertHold.Unreadable {
+			return nil, connect.NewError(connect.CodeUnavailable,
+				errors.New(cancelCertHold.UnreadableMessage(bv.Batch.Zone, "cancelling the move", callerIsInstallAdmin(ctx))))
+		}
 		cancelAdminMsg := "an install admin can cancel a zone move without contacting the destination DNS provider"
-		if !m.GetReleaseWithoutDelete() && (len(cancelCertHold.Moving) > 0 || len(cancelCertHold.BlockedMultiZone) > 0 || cancelCertHold.Unreadable) {
+		if !m.GetReleaseWithoutDelete() && (len(cancelCertHold.Moving) > 0 || len(cancelCertHold.BlockedMultiZone) > 0) {
 			cancelAdminMsg = fmt.Sprintf("cancelling %s's zone move affects a shared certificate, which only an install admin can do", bv.Batch.Zone)
 		}
-		if err := h.checkBatchPermissions(ctx, bv.Batch.Zone, members, m.GetReleaseWithoutDelete() || len(cancelCertHold.Moving) > 0 || len(cancelCertHold.BlockedMultiZone) > 0 || cancelCertHold.Unreadable, cancelAdminMsg); err != nil {
+		if err := h.checkBatchPermissions(ctx, bv.Batch.Zone, members, m.GetReleaseWithoutDelete() || len(cancelCertHold.Moving) > 0 || len(cancelCertHold.BlockedMultiZone) > 0, cancelAdminMsg); err != nil {
 			return nil, err
 		}
 		if err := h.loadZoneRoutePlacements(ctx, members); err != nil {

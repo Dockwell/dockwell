@@ -271,3 +271,31 @@ func TestAnAppThatCantReachItsDatabase(t *testing.T) {
 		t.Fatalf("an app on a fleet route: %q", f[0].detail)
 	}
 }
+
+// U2: a name dropped from a reissued shared certificate raises
+// CONDITION_CERTIFICATE_FAILED naming the dropped domain and certificate; when
+// the name is issued again, it leaves the list so any open alert resolves.
+func TestADroppedCertificateNameRaisesCertificateFailedAlert(t *testing.T) {
+	s := &signals{e: &Evaluator{DroppedCertificates: func(context.Context) ([]DroppedCertificate, error) {
+		return []DroppedCertificate{{
+			Holder:  "crt_wild",
+			Name:    "example-wild",
+			Dropped: []string{"*.example.com"},
+			Message: "Issued without *.example.com: DNS-01 authorization failed",
+		}}, nil
+	}}}
+	got, err := s.droppedCertificates(t.Context())
+	if err != nil || len(got) != 1 {
+		t.Fatalf("droppedCertificates = (%+v, %v), want 1 finding", got, err)
+	}
+	f := got[0]
+	if f.verdict != holds || f.thing != "cert-dropped:crt_wild:*.example.com" || f.subjectID != "crt_wild" ||
+		f.subjectName != "*.example.com" || f.path != "/domains" ||
+		f.title != "*.example.com was dropped from certificate example-wild" ||
+		!strings.Contains(f.detail, "Issued without *.example.com") {
+		t.Fatalf("unexpected dropped certificate finding: %+v", f)
+	}
+	if out, err := (&signals{e: &Evaluator{}}).droppedCertificates(t.Context()); out != nil || err != nil {
+		t.Fatalf("with nil DroppedCertificates: (%+v, %v)", out, err)
+	}
+}
