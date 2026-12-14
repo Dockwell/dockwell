@@ -111,7 +111,23 @@ func (m *Manager) PlanCloud(ctx context.Context, change string, edit revision.Cl
 		if edit.Ref.Kind == cloud.ServerKind {
 			return []resource.Step{makeStep(resource.ActionDelete, resource.ProviderDeleteServer, "Delete the server and its local disks after evacuation")}, nil
 		}
-		return []resource.Step{makeStep(resource.ActionDelete, resource.ProviderDeleteEntry, "Restore direct DNS and delete the entry at Hetzner")}, nil
+		// Refuse a planned manual entry removal if a DNS provider move started
+		// before apply, while still allowing server-removal evacuation and
+		// cleanup retries (where edit.Before == nil or edit.RemovedServer != "").
+		stepTo := "Restore direct DNS and delete the entry at Hetzner"
+		if edit.Before != nil && edit.RemovedServer == "" {
+			moving, manualDNS, err := m.entryMoveAndManualState(ctx, edit.Ref.Name)
+			if err != nil {
+				return nil, err
+			}
+			if moving {
+				return nil, fault.New(revision.ErrInvalid, "finish or cancel the DNS provider move for %s before removing its Hetzner entry", edit.Ref.Name)
+			}
+			if manualDNS {
+				stepTo = "Delete the entry at Hetzner"
+			}
+		}
+		return []resource.Step{makeStep(resource.ActionDelete, resource.ProviderDeleteEntry, stepTo)}, nil
 	}
 	if existing, err := m.asset(ctx, edit.ID); err == nil && existing.ChangeID != change {
 		return nil, fault.New(revision.ErrInvalid, "the earlier Hetzner resource still needs removal. Review its cleanup first")
@@ -132,6 +148,13 @@ func (m *Manager) PlanCloud(ctx context.Context, change string, edit revision.Cl
 			makeStep(resource.ActionCreate, resource.ProviderWaitForServer, "Install and enroll the agent"),
 		}
 	case *spec.FleetEntry:
+		moving, _, err := m.entryMoveAndManualState(ctx, edit.Ref.Name)
+		if err != nil {
+			return nil, err
+		}
+		if moving {
+			return nil, fault.New(revision.ErrInvalid, "finish or cancel the DNS provider move for %s before adding a Hetzner entry", edit.Ref.Name)
+		}
 		connection = s.GetConnectionRevision()
 		steps = []resource.Step{makeStep(resource.ActionCreate, resource.ProviderCreateEntry, s.GetLocation()+" · "+s.GetCost())}
 	default:

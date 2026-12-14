@@ -182,9 +182,9 @@ func PostSwitchFixSentence(hold ZoneHoldResult, zone, fromProvider, toLabel stri
 		return "Move " + pronoun + " off the Cloudflare tunnel and publish " + pronoun + " through " + toLabel + ", or remove " + routesWord + "."
 	case hasCloud:
 		if plural {
-			return "Remove their Hetzner cloud entries and publish them through " + toLabel + ", or remove their routes."
+			return "Wait for their Hetzner cloud entry changes to finish, then add them to the move or publish them through " + toLabel + ", or remove their routes."
 		}
-		return "Remove its Hetzner cloud entry and publish it through " + toLabel + ", or remove its route."
+		return "Wait for its Hetzner cloud entry change to finish, then add it to the move or publish it through " + toLabel + ", or remove its route."
 	case hasStandalone:
 		if plural {
 			return "Finish or cancel their moves, or remove their routes."
@@ -209,7 +209,7 @@ func HoldReasonForOtherGap(hold ZoneHoldResult, zone, fromProvider string, isBat
 	case len(hold.BlockedTunnel) > 0:
 		return "Nameservers are held because another domain in " + zone + " uses a Cloudflare tunnel on the old provider. Move it off the tunnel before switching nameservers."
 	case len(hold.BlockedCloudEntry) > 0:
-		return "Nameservers are held because another domain in " + zone + " uses a Hetzner cloud entry on the old provider. Remove the cloud entry before switching nameservers."
+		return "Nameservers are held because another domain in " + zone + " has a Hetzner cloud entry change in progress on the old provider. Wait for it to finish before switching nameservers."
 	case isBatch:
 		return "Nameservers are held because other Dockwell domains in " + zone + " are still on the old provider. Add them to " + zone + "'s move on Domains before switching nameservers."
 	default:

@@ -67,8 +67,19 @@ func (m *Manager) PlanEntry(ctx context.Context, r *api.PlanFleetEntryRequest, b
 		if err != nil {
 			return nil, err
 		}
+		moving, manualDNS, err := m.entryMoveAndManualState(ctx, domain)
+		if err != nil {
+			return nil, err
+		}
+		if moving {
+			return nil, fault.New(revision.ErrInvalid, "finish or cancel the DNS provider move for %s before removing its Hetzner entry", domain)
+		}
+		note := "Restore direct DNS to healthy ingress servers, wait 60 s for cached DNS, then stop billing for the entry at Hetzner."
+		if manualDNS {
+			note = "DNS for this domain is managed outside Dockwell. Point the domain at your ingress servers before removing the Hetzner entry, then Dockwell will wait 60 s and stop billing for the entry at Hetzner."
+		}
 		return m.propose(ctx, by, "Remove the Hetzner entry for "+domain, revision.Edit{Ref: ref, Base: row.Revision},
-			revision.Note{Ref: ref, Message: "Restore direct DNS to healthy ingress servers, wait 60 s for cached DNS, then stop billing for the entry at Hetzner."})
+			revision.Note{Ref: ref, Message: note})
 	}
 	project, p, err := m.connected(ctx)
 	if err != nil {
@@ -122,6 +133,46 @@ func (m *Manager) PlanEntry(ctx context.Context, r *api.PlanFleetEntryRequest, b
 		}},
 		revision.Note{Ref: ref, Message: fmt.Sprintf("Hetzner lists %s for the %s in %s before usage charges. DNS will point at the entry when it serves the domain.", price, kind, location)},
 		revision.Note{Ref: ref, Message: note})
+}
+
+func (m *Manager) entryMoveAndManualState(ctx context.Context, domain string) (moving, manualDNS bool, err error) {
+	err = m.DB.View(ctx, func(tx *store.Tx) error {
+		mv, merr := tx.DNSProviderMoveOf(ctx, domain)
+		if merr == nil && store.IsActiveDNSMovePhase(mv.Phase) {
+			moving = true
+			return nil
+		}
+		if merr != nil && !errors.Is(merr, store.ErrNotFound) {
+			return merr
+		}
+		// If DNS management was released (route now uses ROUTE_WAY_FRONT / manual
+		// DNS), tell the operator honestly that manual DNS stays theirs to update.
+		routes, rerr := tx.ListKind(ctx, "route")
+		if rerr != nil {
+			return rerr
+		}
+		var found, manual bool
+		for i := range routes {
+			var rt spec.Route
+			if err := proto.Unmarshal(routes[i].Spec, &rt); err != nil {
+				continue
+			}
+			if rt.GetFleet() == nil || !strings.EqualFold(rt.GetDomain(), domain) {
+				continue
+			}
+			found = true
+			pub := rt.GetPublish()
+			if pub == nil || pub.GetWay() == spec.RouteWay_ROUTE_WAY_FRONT || pub.GetWay() == spec.RouteWay_ROUTE_WAY_UNSPECIFIED {
+				manual = true
+			} else {
+				manual = false
+				break
+			}
+		}
+		manualDNS = found && manual
+		return nil
+	})
+	return moving, manualDNS, err
 }
 
 func configured(a store.CloudAsset) []string {

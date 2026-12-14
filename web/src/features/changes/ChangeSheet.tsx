@@ -1701,7 +1701,7 @@ function PlanBody({
     const toProvider = dnsMoveMeta.get("Dockwell-To-Provider") ?? "";
     const toKind = dnsMoveMeta.get("Dockwell-To-Provider-Kind") ?? "";
     if (dnsMoveSubreason === "cloud_entry" && domain) {
-      return t`${domain} uses a Hetzner cloud entry, so Dockwell can't move its DNS provider while the cloud entry is active. Remove the cloud entry in Traffic path first, move the DNS provider, then add it again.`;
+      return t`${domain} has a Hetzner cloud entry change in progress, so Dockwell can't move its DNS provider yet. Wait for it to finish in Traffic path before moving its DNS provider.`;
     }
     if (domain && (fromKind || fromProvider) && (toKind || toProvider)) {
       let fromName = fromKind ? providerDisplayName(fromKind) : fromProvider;

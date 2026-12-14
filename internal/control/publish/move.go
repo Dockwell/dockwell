@@ -664,6 +664,9 @@ func (p *Publisher) CheckMoveStart(ctx context.Context, project, domain, fromPro
 	if err := validateMoveDestination(domain, src, dst, toWay); err != nil {
 		return nil, err
 	}
+	if err := p.checkCloudEntryForMove(ctx, domain, src.provider, src.providerKind, dst.provider, dst.providerKind, toWay); err != nil {
+		return nil, err
+	}
 	dnssecActive := false
 	if p.Delegation != nil {
 		if delRes, derr := p.Delegation.Delegation(ctx, src.zone.Name); derr == nil && delRes.DSPresent {
@@ -742,24 +745,33 @@ func validateMoveDestination(domain string, src, dst *target, toWay resourcev1.R
 	return nil
 }
 
-func (p *Publisher) checkNoActiveCloudEntry(ctx context.Context, domain, fromProvider, fromKind, toProvider, toKind string) error {
-	var hasEntry bool
+// checkCloudEntryForMove allows moving a fleet domain behind a stable ready
+// Hetzner Cloud entry using direct DNS (OWN_HTTPS), while refusing moves while
+// an entry create/remove is in transition or when a proxy destination is asked
+// for (ADR 0138, section 8, part e).
+func (p *Publisher) checkCloudEntryForMove(ctx context.Context, domain, fromProvider, fromKind, toProvider, toKind string, toWay resourcev1.RouteWay) error {
+	var inTransition, hasReady bool
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
 		entries, err := tx.CloudAssets(ctx, string(cloud.EntryKind))
 		if err != nil {
 			return err
 		}
 		for i := range entries {
-			if strings.EqualFold(entries[i].Name, domain) && entries[i].State != "retired" {
-				hasEntry = true
-				break
+			a := entries[i]
+			if !strings.EqualFold(a.Name, domain) || a.State == "retired" {
+				continue
+			}
+			if cloudEntryReady(ctx, tx, a) {
+				hasReady = true
+			} else {
+				inTransition = true
 			}
 		}
 		return nil
 	}); err != nil {
 		return err
 	}
-	if hasEntry {
+	if inTransition {
 		return &revision.LiveProviderMoveError{
 			Domain:       domain,
 			FromProvider: fromProvider,
@@ -768,8 +780,11 @@ func (p *Publisher) checkNoActiveCloudEntry(ctx context.Context, domain, fromPro
 			ToKind:       toKind,
 			IsFleet:      true,
 			SubReason:    "cloud_entry",
-			Message:      domain + " uses a cloud entry, so Dockwell can't move its DNS provider while the cloud entry is active. Remove the cloud entry first, move the DNS provider, then add the cloud entry again",
+			Message:      domain + " has a Hetzner cloud entry change in progress. Wait for it to finish before moving its DNS provider",
 		}
+	}
+	if hasReady && toWay == resourcev1.RouteWay_ROUTE_WAY_PROXY {
+		return fmt.Errorf("%s uses a Hetzner cloud entry, so it must publish with direct DNS rather than Cloudflare's proxy", domain)
 	}
 	return nil
 }
@@ -1290,6 +1305,26 @@ func (p *Publisher) expectedServingAddresses(
 	servers []string,
 	fromRows, toRows []store.CloudflareRecord,
 ) ([]expectedAddr, error) {
+	var out []expectedAddr
+	var skipV4, skipV6 bool
+	if entry, hasEntry, err := p.readyCloudEntry(ctx, domain); err != nil {
+		return nil, err
+	} else if hasEntry {
+		// A ready Hetzner Cloud entry owns IPv4 (and IPv6 for a load balancer
+		// with IPv6), while a floating IPv4 keeps direct server IPv6 records
+		// (ADR 0138, section 8, part e).
+		if a, perr := netip.ParseAddr(strings.TrimSpace(entry.IPv4)); perr == nil {
+			out = append(out, expectedAddr{typ: "A", addr: a.Unmap()})
+			skipV4 = true
+		}
+		if a, perr := netip.ParseAddr(strings.TrimSpace(entry.IPv6)); perr == nil {
+			out = append(out, expectedAddr{typ: "AAAA", addr: a.Unmap()})
+			skipV6 = true
+		}
+		if skipV4 && skipV6 {
+			return out, nil
+		}
+	}
 	hasPublished := func(srv, typ string, addr netip.Addr) bool {
 		match := func(rows []store.CloudflareRecord) bool {
 			return slices.ContainsFunc(rows, func(w store.CloudflareRecord) bool {
@@ -1304,7 +1339,6 @@ func (p *Publisher) expectedServingAddresses(
 		}
 		return match(fromRows) || match(toRows)
 	}
-	var out []expectedAddr
 	for _, srv := range servers {
 		facts, err := p.Server(ctx, srv)
 		if err != nil {
@@ -1317,7 +1351,7 @@ func (p *Publisher) expectedServingAddresses(
 			if a.Is6() {
 				typ, fam = "AAAA", 6
 			}
-			if seenFamily[typ] {
+			if (typ == "A" && skipV4) || (typ == "AAAA" && skipV6) || seenFamily[typ] {
 				continue
 			}
 			seenFamily[typ] = true

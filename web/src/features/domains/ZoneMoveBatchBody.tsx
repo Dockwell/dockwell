@@ -524,10 +524,10 @@ export function ZoneMoveBatchBody({
                           })
                       : batch.blockedByCloudEntry && !batch.blockedByTunnel && !batch.blockedByOtherConnection
                         ? batch.hiddenBlockedZoneDomains === 0 && batch.blockedZoneDomains.length === 1
-                          ? t`${blockedVisibleList} uses a Hetzner cloud entry on ${fromLabel} and doesn't resolve after ${zone} switched to ${toLabel}. Remove its Hetzner entry and publish it through ${toLabel}, or remove its route before finishing.`
+                          ? t`${blockedVisibleList} has a Hetzner cloud entry change in progress on ${fromLabel} and doesn't resolve after ${zone} switched to ${toLabel}. Wait for its Hetzner entry change to finish, then add it to the move or publish it through ${toLabel}, or remove its route before finishing.`
                           : plural(blockedTotal, {
-                              one: `# domain in ${zone} uses a Hetzner cloud entry on ${fromLabel} and doesn't resolve after ${zone} switched to ${toLabel}. Remove its Hetzner entry and publish it through ${toLabel}, or remove its route before finishing.`,
-                              other: `# domains in ${zone} use a Hetzner cloud entry on ${fromLabel} and don't resolve after ${zone} switched to ${toLabel}. Remove their Hetzner entries and publish them through ${toLabel}, or remove their routes before finishing.`,
+                              one: `# domain in ${zone} has a Hetzner cloud entry change in progress on ${fromLabel} and doesn't resolve after ${zone} switched to ${toLabel}. Wait for its Hetzner entry change to finish, then add it to the move or publish it through ${toLabel}, or remove its route before finishing.`,
+                              other: `# domains in ${zone} have Hetzner cloud entry changes in progress on ${fromLabel} and don't resolve after ${zone} switched to ${toLabel}. Wait for their Hetzner entry changes to finish, then add them to the move or publish them through ${toLabel}, or remove their routes before finishing.`,
                             })
                         : plural(blockedTotal, {
                             one: `# domain in ${zone} is still on ${fromLabel} (via a tunnel, cloud entry, other connection or separate move) and doesn't resolve after ${zone} switched to ${toLabel}. Update it to publish through ${toLabel} or remove its route before finishing.`,
@@ -551,10 +551,10 @@ export function ZoneMoveBatchBody({
                           })
                       : batch.blockedByCloudEntry && !batch.blockedByTunnel && !batch.blockedByOtherConnection
                         ? batch.hiddenBlockedZoneDomains === 0 && batch.blockedZoneDomains.length <= 4
-                          ? t`Nameserver switch is held because ${blockedVisibleList} uses a Hetzner cloud entry on ${fromLabel}. Remove its Hetzner entry before switching nameservers.`
+                          ? t`Nameserver switch is held because ${blockedVisibleList} has a Hetzner cloud entry change in progress on ${fromLabel}. Wait for its Hetzner entry change to finish before switching nameservers.`
                           : plural(blockedTotal, {
-                              one: `Nameserver switch is held because # domain in ${zone} uses a Hetzner cloud entry on ${fromLabel}. Remove its Hetzner entry before switching nameservers.`,
-                              other: `Nameserver switch is held because # domains in ${zone} use a Hetzner cloud entry on ${fromLabel}. Remove their Hetzner entries before switching nameservers.`,
+                              one: `Nameserver switch is held because # domain in ${zone} has a Hetzner cloud entry change in progress on ${fromLabel}. Wait for its Hetzner entry change to finish before switching nameservers.`,
+                              other: `Nameserver switch is held because # domains in ${zone} have Hetzner cloud entry changes in progress on ${fromLabel}. Wait for their Hetzner entry changes to finish before switching nameservers.`,
                             })
                         : plural(blockedTotal, {
                             one: `Nameserver switch is held because # domain in ${zone} uses a tunnel, cloud entry, or another connection to ${zone}. Update or remove it before switching nameservers.`,

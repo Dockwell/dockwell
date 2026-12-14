@@ -896,8 +896,8 @@ msgstr "{subject} 有可用更新：{where}"
 msgid "Another domain in {service} publishes through a different connection to the same zone, so switching nameservers now would take it offline."
 msgstr "{service} 中有另一个域名通过同一区域的其他连接发布，现在切换名称服务器会导致它离线。"
 
-msgid "Another domain in {service} uses a tunnel or cloud entry on the old provider, so switching nameservers now would take it offline."
-msgstr "{service} 中有其他域名仍在使用旧提供商的隧道或云入口，现在切换名称服务器会导致其离线。"
+msgid "Another domain in {service} uses a tunnel or has a Hetzner cloud entry change in progress on the old provider, so switching nameservers now would take it offline."
+msgstr "{service} 中的另一个域名正在旧服务商上使用隧道或正在变更 Hetzner 云入口，因此现在切换域名服务器会导致它无法访问。"
 
 msgid "Asked GitLab to send a test push"
 msgstr "已请求 GitLab 发送测试推送"
@@ -14288,8 +14288,8 @@ msgstr "{domain} 在 {toName} 已有冲突的 DNS 记录（{summary}）。若不
 msgid "{domain} already has conflicting DNS records at {toName}. Starting the move without replacing them would serve the wrong address when delegation switches. An admin can take over and replace them, or remove them at {toName} first."
 msgstr "{domain} 在 {toName} 已有冲突的 DNS 记录。若不替换就直接开始迁移，委派切换后会返回错误地址。管理员可接管并替换这些记录，或先在 {toName} 将其删除。"
 
-msgid "{domain} uses a Hetzner cloud entry, so Dockwell can't move its DNS provider while the cloud entry is active. Remove the cloud entry in Traffic path first, move the DNS provider, then add it again."
-msgstr "{domain} 正在使用 Hetzner 云入口，因此在云入口启用期间 Dockwell 无法迁移其 DNS 提供商。请先在流量路径中移除云入口，完成 DNS 迁移后再重新添加。"
+msgid "{domain} has a Hetzner cloud entry change in progress, so Dockwell can't move its DNS provider yet. Wait for it to finish in Traffic path before moving its DNS provider."
+msgstr "{domain} 正在变更 Hetzner 云入口，因此 Dockwell 暂时无法迁移其 DNS 服务商。请先在“流量路径”中等待该变更完成，再迁移其 DNS 服务商。"
 
 msgid "{domain}'s zones at {fromName} and {toName} share the same assigned nameservers, so public DNS delegation cannot tell them apart. Dockwell can't move live records between zones with identical nameservers."
 msgstr "{domain} 在 {fromName} 和 {toName} 的区域使用相同的指定域名服务器，公开 DNS 委派无法区分它们。Dockwell 无法在域名服务器相同的区域之间迁移在线记录。"
@@ -21271,6 +21271,9 @@ msgstr "{domain} 在 {toLabel} 的 DNS 记录已更改。请恢复提供服务�
 msgid "A record at {toLabel} is held until its server serves {domain}."
 msgstr "{toLabel} 的一条记录正暂存，待其服务器开始提供 {domain} 后写入。"
 
+msgid "Another domain in {zone} has a Hetzner cloud entry change in progress, so switching nameservers would take it offline. Wait for its Hetzner entry change to finish before switching nameservers."
+msgstr "{zone} 中的另一个域名正在变更 Hetzner 云入口，因此现在切换域名服务器会导致它无法访问。请先等待其 Hetzner 入口变更完成，再切换域名服务器。"
+
 msgid "Another domain in {zone} is still on {fromLabel} after {zone} switched to {toLabel}, so it doesn't resolve. Add it to the move or remove its route before finishing."
 msgstr "{zone} 切换到 {toLabel} 后，区域内另一个域名仍在 {fromLabel} 上，因此无法解析。完成前请将其加入迁移或移除其路由。"
 
@@ -21279,9 +21282,6 @@ msgstr "{zone} 中有另一个域名通过同一区域的其他连接发布，�
 
 msgid "Another domain in {zone} uses a Cloudflare tunnel, so switching nameservers would take it offline. Move it off the tunnel or remove its route first."
 msgstr "{zone} 中有其他域名正在使用 Cloudflare 隧道，切换名称服务器会导致其离线。请先将其移出隧道或移除其路由。"
-
-msgid "Another domain in {zone} uses a Hetzner cloud entry, so switching nameservers would take it offline. Remove its Hetzner entry before switching nameservers."
-msgstr "{zone} 中有其他域名正在使用 Hetzner 云入口，切换名称服务器会导致其离线。请先移除其 Hetzner 入口再切换名称服务器。"
 
 msgid "Cached DS records can cause the new provider’s answers to fail DNSSEC validation."
 msgstr "缓存的 DS 记录可能导致新提供商的应答无法通过 DNSSEC 验证。"
@@ -24487,9 +24487,6 @@ msgstr "正在解除 {zone} 的 DNS 管理 · {countText}"
 msgid "Remove Hetzner entry"
 msgstr "移除 Hetzner 入口"
 
-msgid "Remove the Hetzner cloud entry on the other domain before moving the zone."
-msgstr "请先移除另一域名上的 Hetzner 云入口，再迁移该区域。"
-
 msgid "Renew through {through}"
 msgstr "改为通过 {through} 续签"
 
@@ -24574,6 +24571,9 @@ msgstr "这台服务器的代理已过时，因此不提供这个域名"
 
 msgid "Use automatic certificate"
 msgstr "改用自动证书"
+
+msgid "Wait for the Hetzner cloud entry change on the other domain to finish before moving the zone."
+msgstr "请先等待另一个域名上的 Hetzner 云入口变更完成，再迁移该区域。"
 
 msgid "Waiting for {domain}'s automatic certificate to be issued. Start the move once it's ready."
 msgstr "正在等待 {domain} 的自动证书签发。签发完成后再开始迁移。"
@@ -24771,11 +24771,11 @@ msgstr "更多"
 msgid "More actions for {zone} move"
 msgstr "{zone} 迁移的更多操作"
 
+msgid "Nameserver switch is held because {blockedVisibleList} has a Hetzner cloud entry change in progress on {fromLabel}. Wait for its Hetzner entry change to finish before switching nameservers."
+msgstr "域名服务器切换已暂停，因为 {blockedVisibleList} 在 {fromLabel} 上正在变更 Hetzner 云入口。请先等待其 Hetzner 入口变更完成，再切换域名服务器。"
+
 msgid "Nameserver switch is held because {blockedVisibleList} uses a Cloudflare tunnel on {fromLabel}. Move it off the tunnel or remove its route before switching nameservers."
 msgstr "名称服务器切换已暂缓，因为 {blockedVisibleList} 正在 {fromLabel} 上使用 Cloudflare 隧道。请先将其移出隧道或移除其路由再切换名称服务器。"
-
-msgid "Nameserver switch is held because {blockedVisibleList} uses a Hetzner cloud entry on {fromLabel}. Remove its Hetzner entry before switching nameservers."
-msgstr "名称服务器切换已暂缓，因为 {blockedVisibleList} 正在 {fromLabel} 上使用 Hetzner 云入口。请先移除其 Hetzner 入口再切换名称服务器。"
 
 msgid "Nameservers don't match"
 msgstr "域名服务器不匹配"
@@ -24831,6 +24831,9 @@ msgstr "等待其他域名加入"
 msgid "Waiting on cache"
 msgstr "正在等待缓存过期"
 
+msgid "{blockedTotal, plural, one {# domain in {zone} has a Hetzner cloud entry change in progress on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Wait for its Hetzner entry change to finish, then add it to the move or publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} have Hetzner cloud entry changes in progress on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Wait for their Hetzner entry changes to finish, then add them to the move or publish them through {toLabel}, or remove their routes before finishing.}}"
+msgstr "{blockedTotal, plural, other {{zone} 中有 # 个域名在 {fromLabel} 上正在变更 Hetzner 云入口，在 {zone} 切换到 {toLabel} 后无法解析。请在完成前等待其 Hetzner 入口变更完成，再将其加入迁移或改由 {toLabel} 发布，或者移除其路由。}}"
+
 msgid "{blockedTotal, plural, one {# domain in {zone} is still on {fromLabel} (via a tunnel, cloud entry, other connection or separate move) and doesn't resolve after {zone} switched to {toLabel}. Update it to publish through {toLabel} or remove its route before finishing.} other {# domains in {zone} are still on {fromLabel} (via tunnels, cloud entries, other connections or separate moves) and don't resolve after {zone} switched to {toLabel}. Update them to publish through {toLabel} or remove their routes before finishing.}}"
 msgstr "{blockedTotal, plural, one {{zone} 切换到 {toLabel} 后，该区域中有 # 个域名仍留在 {fromLabel}（通过隧道、云入口、其他连接或单独迁移），因此无法解析。请在完成前将其更新为通过 {toLabel} 发布，或移除其路由。} other {{zone} 切换到 {toLabel} 后，该区域中有 # 个域名仍留在 {fromLabel}（通过隧道、云入口、其他连接或单独迁移），因此无法解析。请在完成前将它们更新为通过 {toLabel} 发布，或移除它们的路由。}}"
 
@@ -24843,20 +24846,20 @@ msgstr "{blockedTotal, plural, other {{zone} 中有 # 个域名通过 {zone} 的
 msgid "{blockedTotal, plural, one {# domain in {zone} uses a Cloudflare tunnel on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Move it off the tunnel and publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} use a Cloudflare tunnel on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Move them off the tunnel and publish them through {toLabel}, or remove their routes before finishing.}}"
 msgstr "{blockedTotal, plural, one {{zone} 切换到 {toLabel} 后，该区域中有 # 个域名仍在 {fromLabel} 上使用 Cloudflare 隧道，因此无法解析。请在完成前将其移出隧道并通过 {toLabel} 发布，或移除其路由。} other {{zone} 切换到 {toLabel} 后，该区域中有 # 个域名仍在 {fromLabel} 上使用 Cloudflare 隧道，因此无法解析。请在完成前将它们移出隧道并通过 {toLabel} 发布，或移除它们的路由。}}"
 
-msgid "{blockedTotal, plural, one {# domain in {zone} uses a Hetzner cloud entry on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Remove its Hetzner entry and publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} use a Hetzner cloud entry on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Remove their Hetzner entries and publish them through {toLabel}, or remove their routes before finishing.}}"
-msgstr "{blockedTotal, plural, one {{zone} 切换到 {toLabel} 后，该区域中有 # 个域名仍在 {fromLabel} 上使用 Hetzner 云入口，因此无法解析。请在完成前移除其 Hetzner 入口并通过 {toLabel} 发布，或移除其路由。} other {{zone} 切换到 {toLabel} 后，该区域中有 # 个域名仍在 {fromLabel} 上使用 Hetzner 云入口，因此无法解析。请在完成前移除它们的 Hetzner 入口并通过 {toLabel} 发布，或移除它们的路由。}}"
-
 msgid "{blockedTotal, plural, one {Blocked by # domain in the zone} other {Blocked by # domains in the zone}}"
 msgstr "{blockedTotal, plural, other {受区域内 # 个域名阻塞}}"
+
+msgid "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} has a Hetzner cloud entry change in progress on {fromLabel}. Wait for its Hetzner entry change to finish before switching nameservers.} other {Nameserver switch is held because # domains in {zone} have Hetzner cloud entry changes in progress on {fromLabel}. Wait for their Hetzner entry changes to finish before switching nameservers.}}"
+msgstr "{blockedTotal, plural, other {域名服务器切换已暂停，因为 {zone} 中有 # 个域名在 {fromLabel} 上正在变更 Hetzner 云入口。请先等待其 Hetzner 入口变更完成，再切换域名服务器。}}"
 
 msgid "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a Cloudflare tunnel on {fromLabel}. Move it off the tunnel or remove its route before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a Cloudflare tunnel on {fromLabel}. Move them off the tunnel or remove their routes before switching nameservers.}}"
 msgstr "{blockedTotal, plural, other {名称服务器切换已暂缓，因为 {zone} 中有 # 个域名正在 {fromLabel} 上使用 Cloudflare 隧道。请先将其移出隧道或移除其路由再切换名称服务器。}}"
 
-msgid "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a Hetzner cloud entry on {fromLabel}. Remove its Hetzner entry before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a Hetzner cloud entry on {fromLabel}. Remove their Hetzner entries before switching nameservers.}}"
-msgstr "{blockedTotal, plural, other {名称服务器切换已暂缓，因为 {zone} 中有 # 个域名正在 {fromLabel} 上使用 Hetzner 云入口。请先移除其 Hetzner 入口再切换名称服务器。}}"
-
 msgid "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a tunnel, cloud entry, or another connection to {zone}. Update or remove it before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a tunnel, cloud entry, or another connection to {zone}. Update or remove them before switching nameservers.}}"
 msgstr "{blockedTotal, plural, other {名称服务器切换已暂缓，因为 {zone} 中有 # 个域名正在使用隧道、云入口或 {zone} 的另一个连接。请先调整或移除再切换名称服务器。}}"
+
+msgid "{blockedVisibleList} has a Hetzner cloud entry change in progress on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Wait for its Hetzner entry change to finish, then add it to the move or publish it through {toLabel}, or remove its route before finishing."
+msgstr "{blockedVisibleList} 在 {fromLabel} 上正在变更 Hetzner 云入口，在 {zone} 切换到 {toLabel} 后无法解析。请在完成前等待其 Hetzner 入口变更完成，再将其加入迁移或改由 {toLabel} 发布，或者移除其路由。"
 
 msgid "{blockedVisibleList} publish through {otherConn}, another connection to {zone}. Publish them through {fromConn} to add them to the move."
 msgstr "{blockedVisibleList} 通过 {otherConn} 发布，这是指向 {zone} 的另一个连接。请先通过 {fromConn} 发布它们，才能加入本次迁移。"
@@ -24869,9 +24872,6 @@ msgstr "{blockedVisibleList} 通过 {zone} 的另一个连接 {otherConn} 发布
 
 msgid "{blockedVisibleList} uses a Cloudflare tunnel on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Move it off the tunnel and publish it through {toLabel}, or remove its route before finishing."
 msgstr "{zone} 切换到 {toLabel} 后，{blockedVisibleList} 仍在 {fromLabel} 上使用 Cloudflare 隧道，因此无法解析。请在完成前将其移出隧道并通过 {toLabel} 发布，或移除其路由。"
-
-msgid "{blockedVisibleList} uses a Hetzner cloud entry on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Remove its Hetzner entry and publish it through {toLabel}, or remove its route before finishing."
-msgstr "{zone} 切换到 {toLabel} 后，{blockedVisibleList} 仍在 {fromLabel} 上使用 Hetzner 云入口，因此无法解析。请在完成前移除其 Hetzner 入口并通过 {toLabel} 发布，或移除其路由。"
 
 msgid "{days} d"
 msgstr "{days} 天"

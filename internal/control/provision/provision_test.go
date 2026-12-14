@@ -970,3 +970,70 @@ func TestHetznerBudgetRecoversBeforeAnotherClientsFullRefill(t *testing.T) {
 		t.Fatalf("expected a retry after a rate-limited request, got %d calls", calls.Load())
 	}
 }
+
+func TestPlanEntryMoveGuards(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		m, fake := fixture(t, backend, "")
+		connectProject(t, m)
+		fake.mu.Lock()
+		fake.owner, fake.server = "owner", true
+		fake.mu.Unlock()
+		if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
+			return tx.CreateServer(t.Context(), store.Server{ID: "srv_example", Name: "example", CreatedAt: time.Now()})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		m.EntryRoutes = &fakeRoutes{
+			targets: []Target{{ServerID: "srv_example", Owner: "owner", ProviderID: 7, Healthy: true, Known: true}},
+		}
+		m.entryDrain = time.Millisecond
+		const domain = "guard-entry.example.com"
+
+		// Plan creation before any DNS move starts, then start a move before apply ->
+		// PlanCloud refuses apply (TOCTOU guard).
+		createPlan, err := m.PlanEntry(t.Context(), &api.PlanFleetEntryRequest{Domain: domain, Pool: "edge"}, byAdmin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
+			return tx.PutDNSProviderMove(t.Context(), store.DNSProviderMove{
+				Domain: domain, RouteID: "rte_1", Phase: store.DNSMoveDualPublished,
+				FromProvider: "cloudflare", ToProvider: "hetzner", StartedAt: time.Now(), UpdatedAt: time.Now(),
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Engine.Apply(t.Context(), createPlan.Change); err == nil || !strings.Contains(err.Error(), "DNS provider move") {
+			t.Fatalf("applying entry create during active DNS move = %v, want DNS move refusal", err)
+		}
+
+		// Clear move, create the entry cleanly, then verify remove refusal at both
+		// plan time and apply time (TOCTOU) once a move starts.
+		if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
+			return tx.DeleteDNSProviderMove(t.Context(), domain)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Engine.Apply(t.Context(), createPlan.Change); err != nil {
+			t.Fatalf("apply entry create after move cleared: %v", err)
+		}
+		removePlan, err := m.PlanEntry(t.Context(), &api.PlanFleetEntryRequest{Domain: domain, Remove: true}, byAdmin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
+			return tx.PutDNSProviderMove(t.Context(), store.DNSProviderMove{
+				Domain: domain, RouteID: "rte_1", Phase: store.DNSMoveDualPublished,
+				FromProvider: "cloudflare", ToProvider: "hetzner", StartedAt: time.Now(), UpdatedAt: time.Now(),
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.PlanEntry(t.Context(), &api.PlanFleetEntryRequest{Domain: domain, Remove: true}, byAdmin); err == nil || !strings.Contains(err.Error(), "DNS provider move") {
+			t.Fatalf("PlanEntry(remove) during active DNS move = %v, want DNS move refusal", err)
+		}
+		if err := m.Engine.Apply(t.Context(), removePlan.Change); err == nil || !strings.Contains(err.Error(), "DNS provider move") {
+			t.Fatalf("applying entry remove during active DNS move = %v, want DNS move refusal", err)
+		}
+	})
+}

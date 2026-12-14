@@ -296,7 +296,7 @@ func TestDNSMoveAlertsHoldNameserversForUnjoinedAndSiblings(t *testing.T) {
 			}
 			provSpec, err := proto.Marshal(&resourcev1.DnsProvider{
 				Provider: "cloudflare",
-				Zones:    []string{"unjoined.test", "tunnel.test", "cloud.test", "sib.test", "manual.test"},
+				Zones:    []string{"unjoined.test", "tunnel.test", "cloud.test", "readycloud.test", "sib.test", "manual.test"},
 			})
 			if err != nil {
 				return err
@@ -329,6 +329,8 @@ func TestDNSMoveAlertsHoldNameserversForUnjoinedAndSiblings(t *testing.T) {
 				{"rt_t2", "t2", "tun.tunnel.test", tunnel},
 				{"rt_c1", "c1", "app.cloud.test", direct},
 				{"rt_c2", "c2", "entry.cloud.test", direct},
+				{"rt_rc1", "rc1", "app.readycloud.test", direct},
+				{"rt_rc2", "rc2", "entry.readycloud.test", direct},
 				{"rt_s1", "s1", "solo.sib.test", direct},
 				{"rt_s2", "s2", "peer.sib.test", direct},
 				{"rt_m1", "m1", "app.manual.test", direct},
@@ -344,8 +346,15 @@ func TestDNSMoveAlertsHoldNameserversForUnjoinedAndSiblings(t *testing.T) {
 		}
 
 		if err := db.Update(ctx, func(tx *store.Tx) error {
+			// In-transition cloud entry blocks; ready cloud entry with IPv4+Marker is joinable (part e).
 			if err := tx.PutCloudAsset(ctx, store.CloudAsset{
-				ResourceID: "cld_entry_1", ChangeID: "chg_seed", Kind: string(cloud.EntryKind), Name: "entry.cloud.test", State: "ready",
+				ResourceID: "cld_entry_1", ChangeID: "chg_seed", Kind: string(cloud.EntryKind), Name: "entry.cloud.test", State: "switching",
+			}); err != nil {
+				return err
+			}
+			if err := tx.PutCloudAsset(ctx, store.CloudAsset{
+				ResourceID: "cld_entry_2", ChangeID: "chg_seed", Kind: string(cloud.EntryKind), Name: "entry.readycloud.test",
+				Marker: "dw-ready-1", IPv4: "198.51.100.55", State: "ready",
 			}); err != nil {
 				return err
 			}
@@ -353,6 +362,7 @@ func TestDNSMoveAlertsHoldNameserversForUnjoinedAndSiblings(t *testing.T) {
 				{ID: "dmb_unjoined", Zone: "unjoined.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: dayAgo, UpdatedAt: checked},
 				{ID: "dmb_tunnel", Zone: "tunnel.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: dayAgo, UpdatedAt: checked},
 				{ID: "dmb_cloud", Zone: "cloud.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: dayAgo, UpdatedAt: checked},
+				{ID: "dmb_readycloud", Zone: "readycloud.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: dayAgo, UpdatedAt: checked},
 				{ID: "dmb_manual", Zone: "manual.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: dayAgo, UpdatedAt: checked},
 			} {
 				if err := tx.PutDNSMoveBatch(ctx, b); err != nil {
@@ -363,6 +373,7 @@ func TestDNSMoveAlertsHoldNameserversForUnjoinedAndSiblings(t *testing.T) {
 				{Domain: "app.unjoined.test", RouteID: "rt_u1", BatchID: "dmb_unjoined", Phase: store.DNSMoveDualPublished, FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "unjoined.test", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingNameservers, WaitingSince: &dayAgo},
 				{Domain: "app.tunnel.test", RouteID: "rt_t1", BatchID: "dmb_tunnel", Phase: store.DNSMoveDualPublished, FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "tunnel.test", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingNameservers, WaitingSince: &dayAgo},
 				{Domain: "app.cloud.test", RouteID: "rt_c1", BatchID: "dmb_cloud", Phase: store.DNSMoveDualPublished, FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "cloud.test", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingNameservers, WaitingSince: &dayAgo},
+				{Domain: "app.readycloud.test", RouteID: "rt_rc1", BatchID: "dmb_readycloud", Phase: store.DNSMoveDualPublished, FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "readycloud.test", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingNameservers, WaitingSince: &dayAgo},
 				{Domain: "solo.sib.test", RouteID: "rt_s1", Phase: store.DNSMoveDualPublished, FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "sib.test", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingNameservers, WaitingSince: &dayAgo},
 				{Domain: "app.manual.test", RouteID: "rt_m1", BatchID: "dmb_manual", Phase: store.DNSMoveDualPublished, FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "manual.test", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingNameservers, WaitingSince: &dayAgo},
 			} {
@@ -390,6 +401,7 @@ func TestDNSMoveAlertsHoldNameserversForUnjoinedAndSiblings(t *testing.T) {
 			"dns-move-stalled:batch:dmb_unjoined:nameservers",
 			"dns-move-stalled:batch:dmb_tunnel:nameservers",
 			"dns-move-stalled:batch:dmb_cloud:nameservers",
+			"dns-move-stalled:batch:dmb_readycloud:nameservers",
 			"dns-move-stalled:solo.sib.test:nameservers",
 		} {
 			if _, exists := byThing[bad]; exists {
@@ -407,6 +419,10 @@ func TestDNSMoveAlertsHoldNameserversForUnjoinedAndSiblings(t *testing.T) {
 		cld := byThing["dns-move-stalled:batch:dmb_cloud:unjoined"]
 		if cld.facts.Variant != "dns_move_zone_blocked" || strings.Contains(cld.detail, "Copy nameservers") {
 			t.Fatalf("cloud-entry-blocked batch alert = %+v", cld)
+		}
+		rcld := byThing["dns-move-stalled:batch:dmb_readycloud:unjoined"]
+		if rcld.facts.Variant != "dns_move_unjoined" || strings.Contains(rcld.detail, "Copy nameservers") {
+			t.Fatalf("ready cloud-entry sibling should be joinable (dns_move_unjoined), got %+v", rcld)
 		}
 		sib := byThing["dns-move-stalled:solo.sib.test:unjoined"]
 		if sib.facts.Variant != "dns_move_standalone_siblings" || sib.path != "/domains?traffic=solo.sib.test" || strings.Contains(sib.detail, "Copy nameservers") {

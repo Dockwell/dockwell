@@ -15,7 +15,6 @@ import (
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
-	"github.com/dockwell/dockwell/internal/resource/cloud"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
@@ -1212,13 +1211,9 @@ func (p *Publisher) checkZoneUnjoinedBeforeEnd(
 		if err != nil {
 			return err
 		}
-		cloudEntries := map[string]bool{}
-		if entries, err := tx.CloudAssets(ctx, string(cloud.EntryKind)); err == nil {
-			for i := range entries {
-				if entries[i].State != "retired" && entries[i].Name != "" {
-					cloudEntries[strings.ToLower(strings.TrimSpace(entries[i].Name))] = true
-				}
-			}
+		cloudEntries, err := BlockingCloudEntryDomains(ctx, tx)
+		if err != nil {
+			return err
 		}
 		byDomain := map[string]ZoneCandidateRoute{}
 		for routeID, rt := range committed {

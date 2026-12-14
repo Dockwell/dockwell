@@ -637,9 +637,14 @@ func (p *Publisher) driftZone(ctx context.Context, held []store.CloudflareRecord
 	for i := range there {
 		byID[there[i].ID] = there[i]
 	}
-	// A record taken on keeps the comment it was made with, so it's read by its ID.
+	// A record taken on keeps the comment it was made with, and a Hetzner Cloud
+	// entry record uses its own fleet-entry comment, so read them by ID when the
+	// commented zone listing did not include them.
 	for i := range held {
-		if held[i].TakenOnAt == nil {
+		if held[i].TakenOnAt == nil && !isCloudEntryRecord(held[i]) {
+			continue
+		}
+		if _, ok := byID[held[i].ID]; ok {
 			continue
 		}
 		if r, err := t.dns.RecordByID(ctx, t.zone, held[i].ID); err == nil {

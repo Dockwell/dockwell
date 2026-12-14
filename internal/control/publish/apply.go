@@ -275,8 +275,9 @@ func (p *Publisher) createRecordWithID(ctx context.Context, changeID string, rou
 		return "", err
 	}
 	want := asRecord(s.Record)
-	fleet := route.After.GetFleet() != nil && s.Record.Server != ""
-	if fleet && s.Action == resource.ProviderCreateRecord && s.Mode != moveWriteLive {
+	isFleetRoute := route.After.GetFleet() != nil
+	fleetServer := isFleetRoute && s.Record.Server != ""
+	if fleetServer && s.Action == resource.ProviderCreateRecord && s.Mode != moveWriteLive {
 		if err := p.holdRecord(ctx, changeID, route, s, t); err != nil {
 			return "", err
 		}
@@ -395,15 +396,17 @@ func (p *Publisher) createRecordWithID(ctx context.Context, changeID string, rou
 		if err != nil {
 			return err
 		}
-		// A fleet route has a record of each server at the name, so only one of the
-		// same server's address stands for this one (ADR 0120).
+		// A fleet route has a record of each server at the name (and may also
+		// keep Hetzner Cloud entry receipts with ServerID == ""), so only a row
+		// with the same type, address and server stands for this one (ADR 0120,
+		// ADR 0138 part e).
 		for i := range was {
 			if !sameRecordScope(was[i], t) {
 				continue
 			}
 			same := was[i].Type == got.Type || !atNow[was[i].ID]
-			if fleet {
-				same = was[i].Type == got.Type && was[i].Content == got.Content
+			if isFleetRoute {
+				same = was[i].Type == got.Type && sameCanonicalValue(got.Type, was[i].Content, got.Content) && was[i].ServerID == s.Record.Server
 			}
 			if was[i].ID != got.ID && strings.EqualFold(was[i].Name, got.Name) && same {
 				if err := carry(was[i], false); err != nil {
@@ -414,7 +417,7 @@ func (p *Publisher) createRecordWithID(ctx context.Context, changeID string, rou
 		return tx.PutCloudflareRecord(ctx, store.CloudflareRecord{
 			ID: got.ID, Provider: s.Provider, ProviderKind: t.providerKind, ZoneID: t.zone.ID, Zone: t.zone.Name, Name: got.Name, Type: got.Type, Content: got.Content,
 			Proxied: got.Proxied, TTL: got.TTL, Comment: got.Comment, RouteID: route.ID, ChangeID: changeID, Replaced: replaced, CreatedAt: p.now(),
-			Fleet: fleet, ServerID: s.Record.Server,
+			Fleet: isFleetRoute, ServerID: s.Record.Server,
 		})
 	})
 	if err != nil {
@@ -585,10 +588,11 @@ func (p *Publisher) replaceRecord(ctx context.Context, changeID string, route re
 	var mine bool
 	var existingRow store.CloudflareRecord
 	replaced := ""
+	isEntryComment := s.Record != nil && strings.HasPrefix(s.Record.Comment, cloudEntryCommentPrefix)
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
 		row, err := tx.CloudflareRecordByID(ctx, old.ID)
 		rowMatch := err == nil && row.RouteID == route.ID && (!hetzner || row.Comment == old.Comment)
-		mine = rowMatch || old.Comment == p.Comment(route.ID)
+		mine = rowMatch || old.Comment == p.Comment(route.ID) || (isEntryComment && old.Comment == s.Record.Comment)
 		if mine && err == nil {
 			// Its own record, written another way: what that one replaced, the new one
 			// stands for now.
@@ -600,7 +604,7 @@ func (p *Publisher) replaceRecord(ctx context.Context, changeID string, route re
 		return "", err
 	}
 	want := asRecord(s.Record)
-	fleet := route.After.GetFleet() != nil && s.Record.Server != ""
+	fleet := route.After.GetFleet() != nil
 	// C5 & H3: If the live record already matches our desired DNS value and
 	// proxy setting, update receipt metadata in place without deleting/recreating
 	// the live record; if only TTL differs, use TTLUpdater.ChangeTTL in place.
@@ -863,9 +867,11 @@ func (p *Publisher) handOverRecord(ctx context.Context, changeID string, route r
 		if s.Target != "" {
 			row.Zone = s.Target
 		}
-		if s.HandOverTo == route.ID && s.Record != nil && s.Record.Server != "" {
+		if s.HandOverTo == route.ID && s.Record != nil {
 			row.Fleet = route.After.GetFleet() != nil
-			row.ServerID = s.Record.Server
+			if s.Record.Server != "" {
+				row.ServerID = s.Record.Server
+			}
 		}
 		return tx.PutCloudflareRecord(ctx, row)
 	}); err != nil {
@@ -899,7 +905,7 @@ func (p *Publisher) takeOnRecord(ctx context.Context, changeID string, route rev
 		ID: there.ID, Provider: s.Provider, ProviderKind: t.providerKind, ZoneID: t.zone.ID, Zone: t.zone.Name,
 		Name: there.Name, Type: there.Type, Content: there.Content, Proxied: there.Proxied, TTL: there.TTL,
 		Comment: there.Comment, RouteID: route.ID, ChangeID: changeID, TakenOnAt: &now, CreatedAt: now,
-		Fleet: route.After.GetFleet() != nil && s.Record.Server != "", ServerID: s.Record.Server,
+		Fleet: route.After.GetFleet() != nil, ServerID: s.Record.Server,
 	}
 	if s.Mode == moveTakeOn {
 		if there.Comment != s.Record.Comment {
@@ -1031,6 +1037,9 @@ func (p *Publisher) markRetainedRecord(ctx context.Context, routeID string, s re
 		return "", letGo{}
 	}
 	comment := p.Comment(routeID)
+	if s.Record != nil && strings.HasPrefix(s.Record.Comment, cloudEntryCommentPrefix) {
+		comment = s.Record.Comment
+	}
 	oldID := row.ID
 	if row.Comment != comment && row.State != store.CloudflareWithdrawn {
 		t, err := p.zoneOf(ctx, s)

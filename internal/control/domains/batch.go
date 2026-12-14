@@ -22,7 +22,6 @@ import (
 	"github.com/dockwell/dockwell/internal/control/publish"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
-	"github.com/dockwell/dockwell/internal/resource/cloud"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/revision"
@@ -144,18 +143,14 @@ func (h *Handler) classifyZoneHold(ctx context.Context, q publish.ZoneHoldQuery,
 	return res
 }
 
-// activeCloudEntryDomains returns lowercase domains with a non-retired cloud
-// entry in one query, so zone-move checks never do per-domain lookups (Z1, Z11).
+// activeCloudEntryDomains returns lowercase domains whose Hetzner Cloud entry
+// is mid-transition (creating, switching, draining, cleanup, or pending
+// removal) and therefore holds zone moves until the entry change finishes
+// (ADR 0138, section 8, part e). Stable ready entries are movable.
 func activeCloudEntryDomains(ctx context.Context, tx *store.Tx) map[string]bool {
-	entries, err := tx.CloudAssets(ctx, string(cloud.EntryKind))
-	if err != nil || len(entries) == 0 {
+	out, err := publish.BlockingCloudEntryDomains(ctx, tx)
+	if err != nil {
 		return nil
-	}
-	out := make(map[string]bool, len(entries))
-	for i := range entries {
-		if entries[i].State != "retired" && entries[i].Name != "" {
-			out[strings.ToLower(strings.TrimSpace(entries[i].Name))] = true
-		}
 	}
 	return out
 }
@@ -844,10 +839,10 @@ func (h *Handler) planDNSMoveBatch(
 			zr := startHold.BlockedCloudEntry[0]
 			if callerCanViewProject(ctx, zr.ProjectID) {
 				return nil, connect.NewError(connect.CodeFailedPrecondition,
-					fmt.Errorf("%s uses a Hetzner cloud entry in %s, so it can't move with the zone while the cloud entry is active. Remove the cloud entry on %s before moving the zone", zr.Domain, zone, zr.Domain))
+					fmt.Errorf("%s has a Hetzner cloud entry change in progress in %s, so it can't move with the zone yet. Wait for that cloud entry change to finish before moving the zone", zr.Domain, zone))
 			}
 			return nil, connect.NewError(connect.CodeFailedPrecondition,
-				fmt.Errorf("another domain in %s uses a Hetzner cloud entry, so it can't move with the zone while the cloud entry is active. Ask an install admin to remove that cloud entry first", zone))
+				fmt.Errorf("another domain in %s has a Hetzner cloud entry change in progress, so it can't move with the zone yet. Wait for that cloud entry change to finish first", zone))
 		}
 		var members []zoneRoute
 		for i := range startHold.StandaloneMoves {
