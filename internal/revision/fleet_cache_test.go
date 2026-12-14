@@ -71,6 +71,8 @@ func restartCacheMoveEngine(t *testing.T, e *Engine) *Engine {
 }
 
 func TestFleetMoveCacheLinkPublicationFailureLetsSourceReadersSwitch(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		e, x, states, env := fleetCacheFixture(t, b, true)
 		ctx := t.Context()
@@ -163,6 +165,8 @@ func TestFleetMoveCacheLinkPublicationFailureLetsSourceReadersSwitch(t *testing.
 }
 
 func TestFleetMoveCacheRechecksReviewAtCommit(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		for _, change := range []string{"user added", "reader added", "reader deleted"} {
 			t.Run(change, func(t *testing.T) {
@@ -214,6 +218,8 @@ func TestFleetMoveCacheRechecksReviewAtCommit(t *testing.T) {
 }
 
 func TestFleetMoveCacheReviewHoldsTheReaderAndItsLink(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		e, x, _, env := fleetCacheFixture(t, b, true)
 		move := reviewCacheMove(t, e, x)
@@ -259,6 +265,8 @@ func TestFleetMoveCacheReviewHoldsTheReaderAndItsLink(t *testing.T) {
 }
 
 func TestFleetMoveCacheRequiresReaderAgentAtReviewAndCutover(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		e, x, states, _ := fleetCacheFixture(t, b, false)
 		ctx := t.Context()
@@ -286,6 +294,8 @@ func TestFleetMoveCacheRequiresReaderAgentAtReviewAndCutover(t *testing.T) {
 }
 
 func TestFleetMoveCacheResumeBeforeCutover(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		for _, failed := range []bool{false, true} {
 			name := "check again"
@@ -341,6 +351,8 @@ func TestFleetMoveCacheResumeBeforeCutover(t *testing.T) {
 }
 
 func TestFleetMoveCacheRollbackRestoresACLsAfterSourceStart(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		for _, restart := range []bool{false, true} {
 			name := "same run"
@@ -402,6 +414,8 @@ func TestFleetMoveCacheRollbackRestoresACLsAfterSourceStart(t *testing.T) {
 }
 
 func TestFleetMoveCacheCleansUpUnobservedACLRecords(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		for _, rollback := range []bool{false, true} {
 			name, retired := "source", "srv_A"
@@ -433,6 +447,8 @@ func TestFleetMoveCacheCleansUpUnobservedACLRecords(t *testing.T) {
 }
 
 func TestFleetMoveCacheUndoReviewsEndpointAndReaders(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		for _, name := range []string{"new remote reader", "existing reader moved", "original pin unavailable"} {
 			t.Run(name, func(t *testing.T) {

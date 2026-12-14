@@ -22,6 +22,8 @@ import (
 )
 
 func TestAlertChannelConnectionRules(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, testAlertChannelConnectionRules)
 }
 
@@ -278,6 +280,8 @@ func testAlertChannelConnectionRules(t *testing.T, backend store.Backend) {
 // Every alert-channel/connection isolation rule must also run at Apply time when
 // a valid plan stays pending while the other side changes before Apply runs.
 func TestAlertChannelConnectionRulesAtApply(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, testAlertChannelConnectionRulesAtApply)
 }
 
@@ -467,6 +471,8 @@ func testAlertChannelConnectionRulesAtApply(t *testing.T, backend store.Backend)
 // connection fails closed for both install admins and non-admin callers, and
 // callers below install admin receive an error naming no other channel or connection.
 func TestAlertChannelDecodeFailureFailsClosed(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, testAlertChannelDecodeFailureFailsClosed)
 }
 
@@ -561,6 +567,8 @@ func testAlertChannelDecodeFailureFailsClosed(t *testing.T, backend store.Backen
 // recognized smtp:// / smtps:// URL secrets block adoption even when the
 // connection's port or TLS mode changed since Disconnect.
 func TestAlertChannelCrossConnectionAndURLSecrets(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, testAlertChannelCrossConnectionAndURLSecrets)
 }
 
@@ -711,6 +719,8 @@ func testAlertChannelCrossConnectionAndURLSecrets(t *testing.T, backend store.Ba
 // with a username requires a password after Keep; supplying a password succeeds,
 // and ordinary inline edits that leave the server/user unchanged keep the password.
 func TestAlertChannelInlineConversionRequiresPassword(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, testAlertChannelInlineConversionRequiresPassword)
 }
 

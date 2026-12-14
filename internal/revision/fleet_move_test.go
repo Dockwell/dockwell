@@ -49,6 +49,8 @@ func (a scriptedVolumeAgent) FleetVolume(_ context.Context, req *agentv1.FleetVo
 }
 
 func TestFleetTransferResumesCallsAndChecksThePublication(t *testing.T) {
+	t.Parallel()
+
 	for _, changed := range []bool{false, true} {
 		name := "unchanged archive"
 		if changed {
@@ -301,6 +303,8 @@ func (a *fleetMoveAgents) Agent(id string) (resource.Agent, bool) {
 }
 
 func TestFleetMoveRollbackWaitsForPossiblyRunningTarget(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		e, x := fleetMoveFixture(t, b)
 		p, err := e.PlanFleetMove(t.Context(), x.service, "srv_B", "", restoreBy())
@@ -325,6 +329,8 @@ func TestFleetMoveRollbackWaitsForPossiblyRunningTarget(t *testing.T) {
 }
 
 func TestFleetMoveAndMoveBack(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		e, x := fleetMoveFixture(t, b)
 		p, err := e.PlanFleetMove(t.Context(), x.service, "srv_B", "", restoreBy())
@@ -385,6 +391,8 @@ func TestFleetMoveAndMoveBack(t *testing.T) {
 }
 
 func TestFleetMoveFailureReturnsServiceToSource(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		for _, phase := range []string{"initial copy", "source stop", "final copy", "verify", "target health"} {
 			t.Run(phase, func(t *testing.T) {
@@ -409,6 +417,8 @@ func TestFleetMoveFailureReturnsServiceToSource(t *testing.T) {
 }
 
 func TestFleetMoveKeepsHealthyDestinationWhileCleanupWaits(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		for _, phase := range []string{"retire source", "source drops", "copy back also fails"} {
 			t.Run(phase, func(t *testing.T) {
@@ -462,6 +472,8 @@ func TestFleetMoveKeepsHealthyDestinationWhileCleanupWaits(t *testing.T) {
 }
 
 func TestFleetMoveRefusesMissingDiskSpace(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		e, x := fleetMoveFixture(t, b)
 		x.room = 5
@@ -475,6 +487,8 @@ func TestFleetMoveRefusesMissingDiskSpace(t *testing.T) {
 }
 
 func TestFleetMoveRetriesConnectedCleanup(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		e, x := fleetMoveFixture(t, b)
 		ctx := t.Context()
@@ -527,6 +541,8 @@ func TestFleetMoveRetriesConnectedCleanup(t *testing.T) {
 }
 
 func TestPreviewFleetLossUsesDrainPlacementAndLeavesPinnedServices(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		e, _, db := setupFleet(t, b, map[string]float64{"srv_A": 0.9, "srv_B": 0.7, "srv_C": 0.4})
 		env := production(t, db)
@@ -553,6 +569,8 @@ func TestPreviewFleetLossUsesDrainPlacementAndLeavesPinnedServices(t *testing.T)
 }
 
 func TestFleetMoveOnlyRefusesMongoDiscoveryWhenReadersEndUpAway(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		e, x := fleetMoveFixture(t, b)
 		e.kinds = e.kinds.With(link.Type{}, variable.Type{})
@@ -672,6 +690,8 @@ func fleetCacheFixture(t *testing.T, b store.Backend, across bool) (*Engine, *fl
 }
 
 func TestFleetMoveManagedCacheUsers(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		for _, phase := range []string{"move and undo", "reader fails", "ACL creation fails"} {
 			t.Run(phase, func(t *testing.T) {
@@ -792,6 +812,8 @@ func (d fleetUserDriver) Observe(ctx context.Context, ref resource.Ref) (proto.M
 }
 
 func TestFleetMoveRefusesAdministratorReaderEvenWithManagedUsers(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		e, x := fleetMoveFixture(t, b)
 		driver := &database.UserDriver{}
@@ -834,6 +856,8 @@ func TestFleetMoveRefusesAdministratorReaderEvenWithManagedUsers(t *testing.T) {
 }
 
 func TestFleetMoveChecksCacheReadersAtTheirDestination(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		for _, tc := range []struct {
 			name, user, want string

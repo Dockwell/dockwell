@@ -23,6 +23,8 @@ import (
 )
 
 func TestSelectedControlBackupDestinationCannotBecomeSFTP(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
 		db, _ := storetest.Open(t, backend)
 		logger := slog.New(slog.DiscardHandler)
@@ -54,6 +56,8 @@ func TestSelectedControlBackupDestinationCannotBecomeSFTP(t *testing.T) {
 }
 
 func TestBackupDestinationConnectionRules(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, testBackupDestinationConnectionRules)
 }
 
@@ -283,6 +287,8 @@ func testBackupDestinationConnectionRules(t *testing.T, backend store.Backend) {
 }
 
 func TestBackupDestinationH1DetachAndRotate(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, testBackupDestinationH1DetachAndRotate)
 }
 
@@ -420,6 +426,8 @@ func testBackupDestinationH1DetachAndRotate(t *testing.T, backend store.Backend)
 }
 
 func TestBackupDestinationH2AndH6(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, testBackupDestinationH2AndH6)
 }
 
@@ -645,6 +653,8 @@ func testBackupDestinationH2AndH6(t *testing.T, backend store.Backend) {
 // L1: every connection/backup refusal must also hold at Apply time when a valid
 // plan stays pending while the other side changes before Apply runs.
 func TestBackupDestinationConnectionRulesAtApply(t *testing.T) {
+	t.Parallel()
+
 	storetest.Each(t, testBackupDestinationConnectionRulesAtApply)
 }
 

@@ -3,7 +3,7 @@
 #
 # Holds scripts/ci-jobs.sh to examples: the jobs each kind of change picks,
 # what a job hears when it asks whether it's needed, how it reads a pull
-# request's files from git, and what Install, every job passes and fails.
+# request's files from git, and what the required Go and Install checks accept.
 # Licenses and links runs this on every change, so a rule that stops matching
 # fails the pull request that changed it.
 #
@@ -20,9 +20,10 @@ failed=0
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
-all="go control-go docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos chaos-failover e2e schema panel panel-tests small-host swarm-docker snapshot budgets install systemd every-leg"
+go_jobs="go go-test go-build control-go"
+all="$go_jobs docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos chaos-failover e2e schema panel panel-tests small-host swarm-docker snapshot budgets install systemd every-leg"
 # Go code: every CI job, the budgets, and some install legs.
-go="go control-go docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos chaos-failover e2e schema panel panel-tests snapshot budgets install systemd"
+go="$go_jobs docker-go caddy-go docker-e2e catalog-docker store-docker docker-panel logs-load containers-load transfers-load chaos chaos-failover e2e schema panel panel-tests snapshot budgets install systemd"
 other_jobs=${all/ small-host/}
 web="schema panel panel-tests e2e docker-panel"
 install="snapshot install systemd every-leg"
@@ -96,9 +97,9 @@ picks "$go" internal/revision/revision.go internal/resource/resource.go
 # What the agent reads of each container is measured by Hundreds of containers, among the Go jobs (#797).
 picks "$go" internal/agent/collect/containers.go
 picks "$go" internal/agent/updates/schedule_files.go
-picks "go control-go docker-go caddy-go" internal/agent/updates/schedule_real_test.go
-picks "go control-go docker-go caddy-go" internal/agent/firewall_ufw_real_test.go
-picks "go control-go docker-go caddy-go" internal/agent/panels/stop_test.go
+picks "$go_jobs docker-go caddy-go" internal/agent/updates/schedule_real_test.go
+picks "$go_jobs docker-go caddy-go" internal/agent/firewall_ufw_real_test.go
+picks "$go_jobs docker-go caddy-go" internal/agent/panels/stop_test.go
 picks "$go" scripts/transfers-load.sh
 picks "$go small-host" scripts/load-files.sh scripts/logfixture/server.go
 picks "$go small-host" internal/build/build.go
@@ -112,12 +113,12 @@ picks "$go" proto/dockwell/v1/file.proto
 picks "small-host" scripts/small-host.py
 picks "small-host" scripts/small-host.sh
 picks "$go" scripts/fakedocker/main.go
-picks "go control-go" ci/github/action.yml ci/gitlab/dockwell-deploy.yml ci/deploy.sh
-picks "go control-go chaos" scripts/chaos/main.go scripts/chaos.sh
-picks "go control-go chaos" scripts/chaos/recovery_test.go
+picks "$go_jobs" ci/github/action.yml ci/gitlab/dockwell-deploy.yml ci/deploy.sh
+picks "$go_jobs chaos" scripts/chaos/main.go scripts/chaos.sh
+picks "$go_jobs chaos" scripts/chaos/recovery_test.go
 picks "chaos" scripts/docker-stops-evidence.sh
 picks "chaos-failover" scripts/chaos-failover.sh
-picks "go control-go docker-go caddy-go chaos-failover" internal/control/databases/failover_chaos_linux_test.go
+picks "$go_jobs docker-go caddy-go chaos-failover" internal/control/databases/failover_chaos_linux_test.go
 picks "$go" scripts/check-panel-size.sh
 picks "$go" internal/catalog/catalog.go
 # The converter, the record of what each store converts to, and the script that
@@ -126,10 +127,10 @@ picks "$go" internal/catalog/convert/rates.json
 picks "$go" scripts/store-e2e.sh
 # go vet ./... compiles a Go file anywhere.
 picks "$go" docs/example/main.go
-picks "go control-go docker-go caddy-go" internal/agent/files/stuck_test.go
-picks "go control-go docker-go caddy-go" internal/cli/api_test.go cmd/dockwell/build_test.go
+picks "$go_jobs docker-go caddy-go" internal/agent/files/stuck_test.go
+picks "$go_jobs docker-go caddy-go" internal/cli/api_test.go cmd/dockwell/build_test.go
 picks "$go" internal/agent/files/stuck_test.go internal/docker/dockertest/fake.go
-picks "go control-go docker-go caddy-go $web" internal/control/changes_test.go web/src/main.tsx
+picks "$go_jobs docker-go caddy-go $web" internal/control/changes_test.go web/src/main.tsx
 picks "$go every-leg" go.mod go.sum
 picks "$go every-leg" tools/go.mod
 picks "$web" web/src/features/apps/AppsPage.tsx
@@ -140,19 +141,19 @@ picks "$web" pnpm-lock.yaml package.json
 picks "$web" design/system/fonts/HostGrotesk-Variable.woff2
 picks "schema panel panel-tests" design/mocks/apps.dc.html design/system/tokens.json
 picks "schema panel panel-tests" packages/mockview/src/mocks.ts
-picks "go control-go docker-e2e catalog-docker e2e" internal/catalog/snapshot/entries/redis.yaml
-picks "go control-go docker-e2e catalog-docker e2e" internal/catalog/snapshot/entries/redis.yaml internal/catalog/snapshot/entries/mariadb.yaml
-picks "go control-go docker-e2e catalog-docker e2e" internal/catalog/snapshot/entries/media/redis-icon.webp
-picks "go control-go docker-e2e catalog-docker e2e" internal/catalog/snapshot/commit
-picks "go control-go docker-e2e catalog-docker e2e" internal/catalog/snapshot/checks/redis.sh
+picks "$go_jobs docker-e2e catalog-docker e2e" internal/catalog/snapshot/entries/redis.yaml
+picks "$go_jobs docker-e2e catalog-docker e2e" internal/catalog/snapshot/entries/redis.yaml internal/catalog/snapshot/entries/mariadb.yaml
+picks "$go_jobs docker-e2e catalog-docker e2e" internal/catalog/snapshot/entries/media/redis-icon.webp
+picks "$go_jobs docker-e2e catalog-docker e2e" internal/catalog/snapshot/commit
+picks "$go_jobs docker-e2e catalog-docker e2e" internal/catalog/snapshot/checks/redis.sh
 # Service end to end on Docker uninstalls with it.
-picks "go control-go containers-load transfers-load docker-e2e small-host snapshot budgets $install" scripts/install.sh
+picks "$go_jobs containers-load transfers-load docker-e2e small-host snapshot budgets $install" scripts/install.sh
 # It runs inside the install legs, under mawk, gawk and busybox awk.
 picks "$go $install" scripts/connected.awk
 picks "$install" scripts/install-test/run.sh
 picks "$install" scripts/sigstore_trusted_root.json
 picks "snapshot budgets" scripts/budgets.sh
-picks "$go" scripts/slow-packages.sh
+picks "$go" scripts/slow-packages.sh scripts/go-package-shard.sh
 picks "snapshot budgets $install" .goreleaser.yaml
 picks "$other_jobs" .github/workflows/ci.yml
 picks "$other_jobs" .github/workflows/chaos.yml
@@ -225,7 +226,11 @@ asks "panel-tests=true run=true" panel-tests internal/control/server.go
 asks "panel-tests=true run=true" panel-tests docs/example/data.json
 asks "panel-tests=false run=false" panel-tests docs/install.md
 asks "panel-tests=false run=false" panel-tests internal/agent/files/stuck_test.go
-# Go control plane runs internal/control's tests for whatever needs the Go job (#998).
+# These jobs run for whatever needs Go.
+asks "go-test=true run=true" go-test internal/revision/revision_test.go
+asks "go-test=false run=false" go-test docs/install.md
+asks "go-build=true run=true" go-build ci/deploy.sh
+asks "go-build=false run=false" go-build docs/install.md
 asks "control-go=true run=true" control-go internal/control/server.go
 asks "control-go=true run=true" control-go internal/catalog/snapshot/entries/redis.yaml
 asks "control-go=true run=true" control-go ci/deploy.sh
@@ -353,6 +358,12 @@ verdict fail '{"snapshot":{"result":"failure"},"budgets":{"result":"skipped"}}' 
 verdict fail '{"snapshot":{"result":"success"},"budgets":{"result":"cancelled"}}' scripts/budgets.sh
 verdict pass '{"snapshot":{"result":"success"},"base":{"result":"failure"},"budgets":{"result":"success"}}' scripts/budgets.sh
 verdict fail '{"snapshot":{"result":"success"},"budgets":{"result":"success"},"install-time":{"result":"failure"}}' scripts/budgets.sh
+# Go uses the same verdict for its build and test shards.
+verdict pass '{"go-build":{"result":"success"},"go-test":{"result":"success"}}' internal/revision/revision_test.go
+verdict fail '{"go-build":{"result":"success"},"go-test":{"result":"failure"}}' internal/revision/revision_test.go
+verdict fail '{"go-build":{"result":"cancelled"},"go-test":{"result":"success"}}' internal/revision/revision_test.go
+verdict fail '{"go-build":{"result":"success"},"go-test":{"result":"skipped"}}' internal/revision/revision_test.go
+verdict pass '{"go-build":{"result":"success"},"go-test":{"result":"success"}}' docs/install.md
 # Without what Release snapshot picked, every job must pass.
 if NEEDS="$web_ok" JOBS='' "$jobs" check >/dev/null; then
   echo "ci-jobs: check without JOBS lets skipped jobs pass" >&2
