@@ -8,8 +8,10 @@ import {
   Callout,
   Icon,
   type IconName,
+  Loading,
   Panel,
   PHONE_QUERY,
+  SkeletonRows,
   StatusBadge,
   Table,
   type TableColumn,
@@ -350,7 +352,7 @@ export function FleetActionsHistory() {
         </Button>
       }
     >
-      {sentence(error.message)}
+      {sentence(error)}
     </Callout>
   ) : null;
   // Older ones are a press away whenever there are any, whatever this page held.
@@ -362,12 +364,20 @@ export function FleetActionsHistory() {
     </div>
   ) : null;
 
+  const isEmpty = Boolean(newest.data && rows.length === 0 && !hasOlder);
+
   let body: React.ReactNode;
   if (!newest.data) {
-    body = error ? null : (
+    body = error ? null : phone ? (
+      <Loading label={t`Loading fleet actions`}>
+        <Panel>
+          <SkeletonRows rows={3} lead="icon" end="pill" />
+        </Panel>
+      </Loading>
+    ) : (
       <Table columns={columns} rows={[]} loading loadingLabel={t`Loading fleet actions`} caption={t`Fleet actions`} />
     );
-  } else if (rows.length === 0 && !hasOlder) {
+  } else if (isEmpty) {
     body = (
       <Panel>
         <EmptyState icon="server" title={t`No fleet actions yet`} action={newAction("lg")}>
@@ -391,7 +401,7 @@ export function FleetActionsHistory() {
                 </span>
                 <span className="fleet-history-text">
                   <span className="fleet-history-title">{row.title}</span>
-                  <span className="fleet-history-sub">{serverWords(row)}</span>
+                  <span className="fleet-history-sub fleet-history-servers-phone">{serverWords(row)}</span>
                   <span className="fleet-history-sub">
                     {wavesOf(row)} · {byWhen(row)}
                   </span>
@@ -417,7 +427,11 @@ export function FleetActionsHistory() {
   }
 
   return (
-    <Page title={t`Fleet actions`} actions={newAction()} phoneAction={newAction()}>
+    <Page
+      title={t`Fleet actions`}
+      actions={isEmpty ? undefined : newAction()}
+      phoneAction={isEmpty ? undefined : newAction()}
+    >
       {failed}
       {body}
       {more}

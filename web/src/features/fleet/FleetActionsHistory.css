@@ -20,10 +20,17 @@
   color: var(--ink-muted);
 }
 
-/* Names wrap, a long one anywhere, so State and its button keep their place at any width. */
+/* Names wrap, a long one anywhere, in mono as machine values, so State and its button keep their place at any width. */
 .fleet-history-servers {
+  font-family: var(--font-mono);
+  font-size: 13px;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.fleet-history-servers-phone {
+  font-family: var(--font-mono);
+  font-size: 12px;
 }
 
 /* A state's word, then how it ended, on one line while there's room. */

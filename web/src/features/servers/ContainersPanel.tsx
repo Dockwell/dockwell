@@ -306,7 +306,7 @@ function PhoneRows({ server, rows }: { server: string; rows: readonly ServerCont
               <span className="containers-phone-text">
                 <span className="containers-phone-name">{c.name}</span>
                 <span className="containers-phone-sub">
-                  {stateWord(c.state)} · {shortImage(c.image)}
+                  {[stateWord(c.state), shortImage(c.image)].filter(Boolean).join(" · ")}
                 </span>
               </span>
               <Icon name="chevron-right" size={16} />

@@ -25868,6 +25868,9 @@ msgstr "a system service"
 msgid "failed"
 msgstr "failed"
 
+msgid "label:value"
+msgstr "label:value"
+
 msgid "min between waves"
 msgstr "min between waves"
 
@@ -25882,6 +25885,9 @@ msgstr "servers a wave"
 
 msgid "the agent's upgrade"
 msgstr "the agent's upgrade"
+
+msgid "waiting for their agents"
+msgstr "waiting for their agents"
 
 #. placeholder {0}: services.length
 msgid "{0, plural, one {Pick the # service every server here has, or type another} other {Pick one of the # services every server here has, or type another}}"
@@ -29905,9 +29911,6 @@ msgstr "Servers matching {matching}, sorted by name"
 
 msgid "Servers, sorted by name"
 msgstr "Servers, sorted by name"
-
-msgid "label:value"
-msgstr "label:value"
 
 #. placeholder {0}: item.name
 msgid "{0} is still at Hetzner"

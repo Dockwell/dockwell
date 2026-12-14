@@ -25863,6 +25863,9 @@ msgstr "系统服务"
 msgid "failed"
 msgstr "失败"
 
+msgid "label:value"
+msgstr "label:value"
+
 msgid "min between waves"
 msgstr "分钟（每批之间）"
 
@@ -25877,6 +25880,9 @@ msgstr "台服务器（每批）"
 
 msgid "the agent's upgrade"
 msgstr "代理升级"
+
+msgid "waiting for their agents"
+msgstr "等待代理连接"
 
 #. placeholder {0}: services.length
 msgid "{0, plural, one {Pick the # service every server here has, or type another} other {Pick one of the # services every server here has, or type another}}"
@@ -29900,9 +29906,6 @@ msgstr "匹配 {matching} 的服务器，按名称排序"
 
 msgid "Servers, sorted by name"
 msgstr "服务器，按名称排序"
-
-msgid "label:value"
-msgstr "label:value"
 
 #. placeholder {0}: item.name
 msgid "{0} is still at Hetzner"

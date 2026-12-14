@@ -119,3 +119,20 @@
   background: var(--critical-soft);
   color: var(--critical);
 }
+
+@media (pointer: coarse), (max-width: 639.98px) {
+  .label-chips-box {
+    min-height: calc(var(--touch-target) + 2px);
+    padding-block: 0;
+  }
+
+  .label-chips-input {
+    height: auto;
+    min-height: var(--touch-target);
+  }
+
+  .label-chips-pick {
+    min-height: var(--touch-target);
+    padding: 0 var(--space-3);
+  }
+}

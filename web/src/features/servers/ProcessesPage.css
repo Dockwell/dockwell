@@ -426,4 +426,9 @@
     flex-basis: 100%;
     min-width: 0;
   }
+
+  .procs-row .procs-link-cell {
+    min-height: var(--touch-target);
+    justify-content: center;
+  }
 }

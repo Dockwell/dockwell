@@ -230,6 +230,22 @@
   padding: var(--space-4);
 }
 
+/* Long server names truncate cleanly inside the inspector's Open button rather than clipping at the card edge. */
+.servers-inspector-actions > .dw-btn {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.servers-inspector-actions > .dw-btn > .dw-btn-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.servers-inspector-actions > .dw-btn > svg {
+  flex: none;
+}
+
 /* ---------- Adding a server ---------- */
 
 .servers-add-step {
@@ -358,9 +374,11 @@
 }
 
 .servers-phone-name {
-  font-size: 16px;
+  font-family: var(--font-mono);
+  font-size: 14px;
   font-weight: 550;
   line-height: 20px;
+  overflow-wrap: anywhere;
 }
 
 .servers-phone-sub {
@@ -403,6 +421,11 @@
   box-shadow: var(--shadow-float);
 }
 
+.servers-phone-chosen > .dw-btn {
+  flex: none;
+  white-space: nowrap;
+}
+
 /* Its close: a finger's target, at the bar's end. */
 .servers-phone-chosen-close {
   flex: none;
@@ -412,7 +435,7 @@
 
 .servers-phone-chosen-text {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
@@ -423,12 +446,13 @@
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 550;
   line-height: 20px;
 }
 
 .servers-phone-chosen-name > span:last-child {
+  font-family: var(--font-mono);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -507,7 +531,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2) var(--space-4);
-  margin-bottom: var(--space-3);
   padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
   border-radius: var(--radius-md);
   background: var(--cobalt-soft);

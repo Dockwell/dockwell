@@ -303,7 +303,12 @@ function ServerSettings({ server }: { server: Server }) {
                       <span className="server-settings-clock-line">
                         <code>{zone}</code>
                         {clockTime ? (
-                          <span className="server-settings-clock">{t`${clockTime} on this server`}</span>
+                          <>
+                            <span className="server-settings-muted" aria-hidden="true">
+                              ·
+                            </span>
+                            <span className="server-settings-clock">{t`${clockTime} on this server`}</span>
+                          </>
                         ) : null}
                       </span>
                       <span className="server-settings-note">

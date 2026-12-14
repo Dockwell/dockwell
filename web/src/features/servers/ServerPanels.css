@@ -69,6 +69,7 @@
 
 .fact-copy-with-set .dw-btn {
   margin-block: calc((20px - var(--h)) / 2);
+  margin-inline-start: -6px;
 }
 
 /* What a fact rests on, under it. */
