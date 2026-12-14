@@ -194,6 +194,10 @@ func runAgentAlone(ctx context.Context, stdio IO, g *globalFlags, logger *slog.L
 // phase has finished. It doesn't force a collection or scavenge the heap.
 func testTransferMemory(ctx context.Context, logger *slog.Logger) func() {
 	ctx, cancel := context.WithCancel(ctx)
+	pageoutFailures, stopPageout := pageout.ObserveForTest(func(attempt pageout.Attempt) {
+		logger.Info("transfer load pageout", "result", attempt.Result, "bytes", uint64(attempt.Bytes),
+			"rss_file_before_kib", attempt.RssFileBeforeKiB, "rss_file_after_kib", attempt.RssFileAfterKiB)
+	})
 	requests := make(chan os.Signal, 1)
 	signal.Notify(requests, syscall.SIGUSR1)
 	go func() {
@@ -207,11 +211,14 @@ func testTransferMemory(ctx context.Context, logger *slog.Logger) func() {
 				goruntime.ReadMemStats(&m)
 				logger.Info("transfer load memory", "heap_alloc", m.HeapAlloc, "heap_inuse", m.HeapInuse,
 					"heap_idle_unreleased", m.HeapIdle-m.HeapReleased, "heap_released", m.HeapReleased,
-					"goroutines", goruntime.NumGoroutine(), "gc_cycles", m.NumGC)
+					"goroutines", goruntime.NumGoroutine(), "gc_cycles", m.NumGC, "pageout_failures", pageoutFailures())
 			}
 		}
 	}()
-	return cancel
+	return func() {
+		stopPageout()
+		cancel()
+	}
 }
 
 // collectAsAnAgent sets the collector's target to agentGC, unless the environment

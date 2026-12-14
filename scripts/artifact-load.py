@@ -74,7 +74,8 @@ def go_memory(pid, agent_log):
                 return (
                     f"Go heap alloc {sample['heap_alloc'] / MB:.2f}, in-use {sample['heap_inuse'] / MB:.2f}, "
                     f"idle unreleased {sample['heap_idle_unreleased'] / MB:.2f}, released {sample['heap_released'] / MB:.2f} MB, "
-                    f"{sample['goroutines']} goroutines, {sample['gc_cycles']} GCs"
+                    f"{sample['goroutines']} goroutines, {sample['gc_cycles']} GCs, "
+                    f"{sample.get('pageout_failures', 'unknown')} pageout failures"
                 )
             if not line:
                 time.sleep(0.01)

@@ -33,6 +33,9 @@ pids=()
 cleanup() {
   for pid in "${pids[@]}" $(jobs -p); do kill "$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true
+  if [[ $go_memory == 1 && -r "$work/agent.log" ]]; then
+    grep -F '"msg":"transfer load pageout"' "$work/agent.log" || true
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -46,6 +49,31 @@ fail() {
   done
   exit 1
 }
+
+runner_memory() {
+  local thp=absent reclaim=absent memory_max=unavailable group limit
+  local cgroup_root=/sys/fs/cgroup
+  if [[ -d /sys/kernel/mm/transparent_hugepage ]]; then thp=present; fi
+  group=$(sed -n 's/^0:://p' /proc/self/cgroup)
+  if [[ $group == /* ]]; then
+    group="$cgroup_root${group%/}"
+    if [[ -e "$group/memory.reclaim" ]]; then reclaim=present; fi
+    # Any visible ancestor's memory.max can constrain a cgroup with a higher limit.
+    while [[ $group == "$cgroup_root" || $group == "$cgroup_root/"* ]]; do
+      if [[ -r "$group/memory.max" ]] && read -r limit <"$group/memory.max"; then
+        if [[ $memory_max == unavailable || $memory_max == max ]]; then
+          memory_max=$limit
+        elif [[ $limit =~ ^[0-9]+$ ]] && ((limit < memory_max)); then
+          memory_max=$limit
+        fi
+      fi
+      group=${group%/*}
+    done
+  fi
+  printf 'runner kernel %s, transparent_hugepage %s, cgroup memory.reclaim %s, cgroup memory.max (bytes) %s\n' \
+    "$(uname -r)" "$thp" "$reclaim" "$memory_max"
+}
+runner_memory
 
 # MB here is 10^6 bytes, as budgets.sh and the PRD's budgets count it; procfs
 # gives KiB.

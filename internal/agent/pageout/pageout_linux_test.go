@@ -83,6 +83,9 @@ func checkReadahead(t *testing.T, executable bool) {
 func TestRefusedPageoutKeepsNormalReadahead(t *testing.T) {
 	kernel := madvise
 	t.Cleanup(func() { madvise = kernel })
+	var attempts []Attempt
+	failures, stop := ObserveForTest(func(attempt Attempt) { attempts = append(attempts, attempt) })
+	t.Cleanup(stop)
 	for _, executable := range []bool{false, true} {
 		var calls []uintptr
 		madvise = func(_ mapping, advice uintptr) error {
@@ -102,6 +105,14 @@ func TestRefusedPageoutKeepsNormalReadahead(t *testing.T) {
 		}
 		if !slices.Equal(calls, want) {
 			t.Errorf("executable %v: advice %v, want %v", executable, calls, want)
+		}
+	}
+	if got := failures(); got != 2 || len(attempts) != 2 {
+		t.Fatalf("got %d failures and %d attempts, want two of each", got, len(attempts))
+	}
+	for _, attempt := range attempts {
+		if attempt.Result != "EPERM" || attempt.Bytes != 0x1000 {
+			t.Errorf("reported %+v, want EPERM and 4096 bytes", attempt)
 		}
 	}
 }
