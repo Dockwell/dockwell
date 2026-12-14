@@ -171,6 +171,7 @@ DatabaseService.ListDatabaseReplicas                 read         viewer     vie
 DatabaseService.ListDatabases                        read         viewer     viewer     project
 DatabaseService.ListLinkReach                        read         viewer     viewer     project
 DatabaseService.PlanDatabaseImport                   plan         admin      admin      project  session
+DatabaseService.PlanRemainingFailoverSteps           plan         admin      admin      project
 DatabaseService.PromoteDatabaseReplica               plan         admin      admin      project
 DatabaseService.RebuildDatabaseReplica               plan         admin      admin      project
 DatabaseService.RemoveDatabaseReplica                plan         admin      admin      project

@@ -436,6 +436,11 @@ export function DatabaseReplicas({
           <p className="database-line">
             <Trans>Replicas follow the primary. Keep backups to recover earlier data.</Trans>
           </p>
+          {primaryFenced && failover?.state !== "paused" ? (
+            <p className="database-line">
+              <Trans>The replica may hold the only usable copy.</Trans>
+            </p>
+          ) : null}
           {meshEnabled === false ? (
             <Callout
               tone="warning"

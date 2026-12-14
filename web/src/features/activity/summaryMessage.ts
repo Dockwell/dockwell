@@ -104,6 +104,8 @@ export function summaryMessageText(message: ChangeSummary, fallback: string, i18
       if (action === "disable") return i18n._(msg`Turn off automatic failover for ${database}`);
       if (action === "update") return i18n._(msg`Update automatic failover for ${database}`);
       return fallback;
+    case Kind.FINISH_DATABASE_FAILOVER:
+      return database ? i18n._(msg`Finish failover for ${database}`) : fallback;
     case Kind.REBUILD_DATABASE_REPLICA:
       return database && server ? i18n._(msg`Rebuild ${database} replica on ${server}`) : fallback;
     case Kind.UNDO:

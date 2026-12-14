@@ -97,6 +97,10 @@ func (p *replicaProposal) Change(ctx context.Context, changeID string) (*revisio
 	return &revision.Record{ID: changeID, State: store.ChangeApplied}, nil
 }
 
+func (*replicaProposal) PlanPromotionRecovery(context.Context, string, string, revision.Proposal) (*revision.Plan, error) {
+	return nil, errors.New("unexpected failover recovery plan")
+}
+
 func (*replicaProposal) Resume(context.Context) error { return nil }
 
 type replicaChangeAPI struct{}
@@ -267,7 +271,7 @@ func TestReplicaCleanupDropsWALBeforeWaitingForTheStandby(t *testing.T) {
 		if err != nil || !strings.Contains(message, "when its server returns") {
 			t.Fatalf("removal while the standby is missing = %q, %v", message, err)
 		}
-		f.operations(t, agentv1.PostgresReplicaCall_OPERATION_DEAUTHORIZE, agentv1.PostgresReplicaCall_OPERATION_REMOVE)
+		f.operations(t, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, agentv1.PostgresReplicaCall_OPERATION_DEAUTHORIZE, agentv1.PostgresReplicaCall_OPERATION_REMOVE)
 		f.retryReplicaJobs(ctx)
 		f.operations(t)
 		f.up[p.GetServer()] = true

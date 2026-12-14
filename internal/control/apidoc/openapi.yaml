@@ -3707,6 +3707,38 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/databases/{id}/failover:reviewRemainingSteps:
+        post:
+            tags:
+                - DatabaseService
+            description: PlanRemainingFailoverSteps reviews the deployments left by
+                a confirmed failover.
+            operationId: DatabaseService_PlanRemainingFailoverSteps
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlanRemainingFailoverStepsRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanRemainingFailoverStepsResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/databases/{id}/imports:
         post:
             tags:
@@ -18143,6 +18175,7 @@ components:
                         - CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER
                         - CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY
                         - CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA
+                        - CHANGE_SUMMARY_KIND_FINISH_DATABASE_FAILOVER
                     type: string
                     format: enum
                 parts:
@@ -36225,6 +36258,26 @@ components:
                         - $ref: '#/components/schemas/Change'
                     description: The change, planned, with its plan.
             description: PlanRebootResponse carries the planned reboot.
+        PlanRemainingFailoverStepsRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                project:
+                    type: string
+                environment:
+                    type: string
+                changeId:
+                    type: string
+            description: PlanRemainingFailoverStepsRequest names the database and
+                the incomplete change.
+        PlanRemainingFailoverStepsResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: PlanRemainingFailoverStepsResponse returns a plan for the
+                unfinished work.
         PlanRemoveServerRequest:
             type: object
             properties:

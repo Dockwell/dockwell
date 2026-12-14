@@ -887,3 +887,122 @@ func TestSyncStandbyMaintenanceNotes(t *testing.T) {
 		_ = e.Discard(ctx, primaryReboot.Change, By{Actor: "test"})
 	})
 }
+
+func TestReviewRemainingFailoverSteps(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		e, fleet, db := setup(t, backend, "srv_A", "srv_B")
+		ctx := t.Context()
+		e.kinds = e.kinds.With(pgreplica.Type{})
+		e.sealer = secretstest.Keeper(db, e.kinds)
+		env := production(t, db)
+		image := "postgres:17.11@sha256:" + strings.Repeat("a", 64)
+		primary := app(env, image, "srv_A")
+		primary.Ref.Name = "db"
+		initial := propose(t, e, "Primary", primary)
+		apply(t, e, initial)
+		databaseID := initial.Resources[0].ID
+		replica := &spec.PostgresReplica{
+			Service: "db", DatabaseId: databaseID, PrimaryServer: "srv_A", Server: "srv_B",
+			Image: image, Major: 17, Port: 5432, FirstUser: "postgres",
+			PrimaryContainer: "primary", PrimaryAddress: "10.112.0.2", PrimaryVolume: "primary-data",
+			Slot: "dw_rep_1234567890abcdef12345678", Password: strings.Repeat("p", 32),
+		}
+		rep := Edit{Ref: resource.Ref{Kind: pgreplica.Kind, Scope: env, Name: "standby"}, Spec: replica, Servers: []string{"srv_B"}}
+		var promoted atomic.Int32
+		e.ManagePostgresReplicas(func(_ context.Context, _ string, _, next *spec.PostgresReplica) (string, error) {
+			if next.GetPromoted() {
+				promoted.Add(1)
+			}
+			return "Replica configured", nil
+		}, nil)
+		apply(t, e, propose(t, e, "Add standby", rep))
+		reader := app(env, "nginx:1.27", "srv_B")
+		reader.Ref.Name = "reader"
+		reader.Spec.(*spec.Service).GetApp().Env = map[string]string{"DB_HOST": "192.0.2.1"}
+		apply(t, e, propose(t, e, "App uses the old primary", reader))
+		primary.Servers = []string{"srv_B"}
+		replica.Promoted, replica.PrimaryAway = true, true
+		fleet["srv_A"].online.Store(false)
+		reader.Spec.(*spec.Service).GetApp().Env["DB_HOST"] = "192.0.2.2"
+		plan := propose(t, e, "Promote and repoint", rep, primary, reader)
+		plain := fleet["srv_B"].agent
+		fleet["srv_B"].agent = hooked{Agent: plain, apply: func(_ context.Context, step resource.Step, _ proto.Message) error {
+			if step.Ref == reader.Ref {
+				return errors.New("reader did not start")
+			}
+			return nil
+		}}
+		by := By{Actor: "user:usr_mira", Via: ViaPanel}
+		if err := e.Start(ctx, plan.Change, by); err != nil {
+			t.Fatal(err)
+		}
+		e.Wait()
+		failed := stored(t, db, plan.Change)
+		if failed.State != store.ChangeFailed || promoted.Load() != 1 {
+			t.Fatalf("original change state = %s, promotions = %d, error = %s", failed.State, promoted.Load(), failed.Error)
+		}
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			return tx.SaveDatabaseFailoverOutcome(ctx, store.DatabaseFailoverState{
+				DatabaseID: databaseID, LastChangeID: plan.Change, LastFromServer: "srv_A",
+				LastToServer: "srv_B", LastOutcome: "promoted", UpdatedAt: time.Now(),
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		fleet["srv_B"].agent = plain
+		request := Proposal{Summary: "Finish failover", Actor: by.Actor, Via: by.Via}
+		remaining, err := e.PlanPromotionRecovery(ctx, databaseID, plan.Change, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if remaining.Revisions != 0 || len(remaining.Servers) != 1 || remaining.Servers[0].Server != "srv_B" ||
+			len(remaining.Servers[0].Steps) != 1 || remaining.Servers[0].Steps[0].Ref != reader.Ref {
+			t.Fatalf("remaining plan includes work other than the failed reader deployment: %+v", remaining)
+		}
+		duplicate, err := e.PlanPromotionRecovery(ctx, databaseID, plan.Change, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		repointing := make(chan struct{})
+		fleet["srv_B"].agent = hooked{Agent: plain, apply: func(ctx context.Context, _ resource.Step, _ proto.Message) error {
+			close(repointing)
+			<-ctx.Done()
+			return ctx.Err()
+		}}
+		if err := e.Start(ctx, remaining.Change, by); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-repointing:
+		case <-time.After(5 * time.Second):
+			t.Fatal("recovery never reached the remaining app deployment")
+		}
+		grace, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
+		defer cancel()
+		if err := e.Stop(grace); err != nil {
+			t.Fatal(err)
+		}
+		if change := stored(t, db, remaining.Change); change.State != store.ChangeApplying {
+			t.Fatalf("interrupted recovery is %s: %s", change.State, change.Error)
+		}
+		fleet["srv_B"].agent = plain
+		e = New(db, e.kinds, fleet, e.sealer, slog.New(slog.DiscardHandler))
+		if err := e.Resume(ctx); err != nil {
+			t.Fatal(err)
+		}
+		e.Wait()
+		if change := stored(t, db, remaining.Change); change.State != store.ChangeApplied {
+			t.Fatalf("resumed recovery is %s: %s", change.State, change.Error)
+		}
+		after := stored(t, db, plan.Change)
+		if !PromotionRemainingStepsApplied(after) || after.State != store.ChangeFailed || promoted.Load() != 1 {
+			t.Fatalf("original change state = %s, linked completion = %v, promotions = %d", after.State, PromotionRemainingStepsApplied(after), promoted.Load())
+		}
+		if got := deployments(t, db, reader.Ref); !slices.Contains(got, "srv_B@2=live") {
+			t.Fatalf("reader deployment = %v, want the promotion's revision live", got)
+		}
+		if err := e.Start(ctx, duplicate.Change, by); !errors.Is(err, ErrStale) {
+			t.Fatalf("second recovery apply = %v, want stale", err)
+		}
+	})
+}

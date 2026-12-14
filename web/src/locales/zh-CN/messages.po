@@ -3296,6 +3296,9 @@ msgstr "将 {wanted} 部署到 {name}"
 msgid "Fail over {database} from {from} to {to}"
 msgstr "将 {database} 从 {from} 故障转移到 {to}"
 
+msgid "Finish failover for {database}"
+msgstr "完成 {database} 的故障转移"
+
 msgid "Move {name} to {destination}"
 msgstr "将 {name} 迁移到 {destination}"
 
@@ -19890,9 +19893,6 @@ msgstr "自动故障转移已关闭，需重建备库后才可重新开启。"
 msgid "Automatic failover paused after failed reboot on {primaryName}"
 msgstr "{primaryName} 重启失败后，自动故障转移已暂停"
 
-msgid "Automatic failover paused after local disarm"
-msgstr "本地解除租约后自动故障转移已暂停"
-
 msgid "Automatic failover suspended after restore"
 msgstr "恢复后自动故障转移已暂停"
 
@@ -19911,23 +19911,17 @@ msgstr "已故障转移到 {toName}"
 msgid "Failed over to {toName} {when}"
 msgstr "{when}已故障转移到 {toName}"
 
-msgid "Failed over to {toName} {when}, change incomplete"
-msgstr "{when}已故障转移到 {toName}，变更未完成"
-
-msgid "Failed over to {toName}, change incomplete"
-msgstr "已故障转移到 {toName}，变更未完成"
-
 msgid "Failing over to {standbyName}"
 msgstr "正在故障转移到 {standbyName}"
 
 msgid "Failover to {standbyName} is waiting to retry"
 msgstr "向 {standbyName} 的故障转移正在等待重试"
 
-msgid "Linked apps may still point at the old primary."
-msgstr "关联应用可能仍指向旧主库。"
+msgid "Failover to {toName} needs attention"
+msgstr "转移到 {toName} 的变更未完成"
 
-msgid "Linked apps may still point at {rebuildName}."
-msgstr "关联应用可能仍指向 {rebuildName}。"
+msgid "Linked apps may still use the old primary."
+msgstr "关联应用可能仍在使用旧主库。"
 
 msgid "Open change"
 msgstr "打开变更"
@@ -19953,14 +19947,20 @@ msgstr "正在将 {standbyName} 提升为主库，并在私有网络上更新关
 msgid "Rebuild {rebuildName} as replica"
 msgstr "将 {rebuildName} 重建为副本"
 
+msgid "Review remaining steps"
+msgstr "审核剩余步骤"
+
 msgid "The database is down while {standbyName} applies its received relay logs."
 msgstr "{standbyName} 正在应用已收到的中继日志，数据库暂不可用。"
 
 msgid "The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check the standby."
 msgstr "旧主库已停止接受写入。备库尚未确认提升。请打开变更或检查备库。"
 
-msgid "The primary was stopped and locally disarmed, so promote the replica to restore the database."
-msgstr "主库已停止并在本地解除防备，请提升副本以恢复数据库。"
+msgid "The primary is stopped and fenced"
+msgstr "主库已停止并被隔离"
+
+msgid "The replica may hold the only usable copy."
+msgstr "备库可能保存着唯一可用的数据。"
 
 msgid "The standby could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion."
 msgstr "备库无法应用中继日志，当前无法写入。请打开变更查看并修复 SQL 错误，然后继续提升。"
@@ -19986,8 +19986,8 @@ msgstr "已提交写入零丢失，自动故障转移已关闭，需重建备库
 msgid "{blockingName} already moved ahead of this backup, so write leases and automatic failover are suspended."
 msgstr "{blockingName} 已超出此备份时的状态，写租约和自动故障转移已暂停。"
 
-msgid "{blockingName} was stopped and locally disarmed, so promote the replica to restore the database."
-msgstr "{blockingName} 已停止并在本地解除防备，请提升副本以恢复数据库。"
+msgid "{blockingName} is stopped and fenced"
+msgstr "{blockingName} 已停止并被隔离"
 
 msgid "{fromName} stopped taking writes. {targetName} did not confirm promotion yet. Open the change or check {targetName}."
 msgstr "{fromName} 已停止接受写入。{targetName} 尚未确认提升。请打开变更或检查 {targetName}。"
@@ -20090,9 +20090,6 @@ msgstr "请输入 {0} 到 {1} 秒之间的等待时间。"
 
 msgid "Failed over"
 msgstr "已故障转移"
-
-msgid "Failed over to {toName}, but the failover change did not finish."
-msgstr "已故障转移到 {toName}，但故障转移变更未完成。"
 
 msgid "Failed over to {toName}. Automatic failover is off."
 msgstr "已故障转移至 {toName}。自动故障转移已关闭。"
@@ -20202,8 +20199,8 @@ msgstr "控制服务器无法验证启动时钟和时间命名空间，若主库
 msgid "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
 msgstr "主库与备用副本之间的隧道经由控制服务器中转。请在服务器页面为它们配置直连路径。"
 
-msgid "The primary is stopped and fenced. Promote the replica to restore the database."
-msgstr "主库已停止并被隔离。请提升副本以恢复数据库。"
+msgid "The primary is stopped and fenced."
+msgstr "主库已停止并被隔离。"
 
 msgid "The primary's server was removed."
 msgstr "主库所在服务器已被移除。"
@@ -20257,12 +20254,15 @@ msgstr "在 {primaryName} 确认旧数据库进程已停止之前，无法写入
 msgid "Writes can be lost during replication lag, between samples, and until the old primary's 30 s lease expires."
 msgstr "复制延迟期间、采样间隔内和旧主库的 30 秒租约到期前，写入都可能丢失。"
 
+msgid "Zero committed writes were lost."
+msgstr "已提交的写入没有丢失。"
+
 #. placeholder {0}: db.resource?.name ?? db.id
 msgid "{0} to {standbyName}"
 msgstr "{0} 至 {standbyName}"
 
-msgid "{blockingName} is stopped and fenced. Promote the replica to restore the database."
-msgstr "{blockingName} 已停止并被隔离。请提升副本以恢复数据库。"
+msgid "{blockingName} is stopped and fenced."
+msgstr "{blockingName} 已停止并被隔离。"
 
 msgid "{blockingName}'s agent needs an update for synchronous failover."
 msgstr "{blockingName} 的代理需要更新后才能使用同步故障转移。"

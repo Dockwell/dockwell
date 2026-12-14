@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -119,12 +120,16 @@ func (r *ReplicaRuntime) source(ctx context.Context, scope string, p *spec.Postg
 		return nil, err
 	}
 	if !c.State.Running || !matchesReplicaEngine(c.Config.Image, p.GetEngine()) {
-		return nil, fmt.Errorf("the primary is not running %s. Start the database before changing its replicas", pgreplica.Name(p.GetEngine()))
+		return nil, primaryNotRunning(p.GetEngine())
 	}
 	if p.GetPrimaryContainer() != "" && p.GetPrimaryContainer() != c.ID {
 		return nil, errors.New("the primary container changed since review. Review a new plan using the current primary")
 	}
 	return c, nil
+}
+
+func primaryNotRunning(engine spec.ReplicaEngine) error {
+	return fmt.Errorf("the primary is not running %s. Start the database before changing its replicas", pgreplica.Name(engine))
 }
 
 func (r *ReplicaRuntime) inspectPrimary(ctx context.Context, scope string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
@@ -936,52 +941,65 @@ func (r *ReplicaRuntime) replicaAddress(ctx context.Context, bridge string) (str
 // carries a Layer 3 fence marker and is not running (ADR 0137 F2).
 const PrimaryFencedState = "primary_fenced"
 
-// primaryLayer3Fenced reports whether the stopped or absent primary container
-// or its volume for p carries a Layer 3 fence marker on this agent. A running
-// container or any failed Docker container list/inspect always returns false
-// (fail closed; ADR 0137 E2, E3, F2, #1164).
-func (r *ReplicaRuntime) primaryLayer3Fenced(ctx context.Context, scope string, p *spec.PostgresReplica) bool {
+// primaryLayer3Fenced needs a successful Docker lookup before a marker can
+// establish that the primary is fenced (ADR 0137).
+func (r *ReplicaRuntime) primaryLayer3Fenced(ctx context.Context, p *spec.PostgresReplica, c *docker.Container) bool {
 	if r.FenceDir == "" {
 		return false
 	}
-	var cid string
-	var vols []string
-	if r.Client != nil {
-		c, err := r.Client.ServiceContainer(ctx, docker.Project(scope), p.GetService())
-		if err != nil {
-			if !docker.IsNotFound(err) {
-				// Fail closed when Docker cannot list or inspect containers so a
-				// running primary is never misreported as fenced (#1164).
-				return false
-			}
-			cid = p.GetPrimaryContainer()
-			if p.GetPrimaryVolume() != "" {
-				vols = append(vols, p.GetPrimaryVolume())
-			}
-		} else if c != nil {
-			if c.State.Running {
-				return false
-			}
-			cid = c.ID
-			for _, m := range c.Mounts {
-				if m.Type == "volume" && m.RW && m.Name != "" {
-					vols = append(vols, m.Name)
-				}
-			}
+	cid, vols := p.GetPrimaryContainer(), []string{p.GetPrimaryVolume()}
+	if c != nil {
+		if c.State.Running || c.State.Restarting || c.State.Paused {
+			return false
 		}
-	} else {
-		cid = p.GetPrimaryContainer()
-		if p.GetPrimaryVolume() != "" {
-			vols = append(vols, p.GetPrimaryVolume())
+		cid, vols = c.ID, nil
+		for _, m := range c.Mounts {
+			if m.Type == "volume" && m.RW && m.Name != "" {
+				vols = append(vols, m.Name)
+			}
 		}
 	}
-	if cid == "" && len(vols) == 0 {
+	if !r.hasPrimaryFence(cid, vols) {
 		return false
 	}
+	// A container may still have the database mounted after its service labels
+	// changed. Only an affirmative list proves no such container is active.
+	var active bool
+	err := r.Client.EachContainer(ctx, nil, func(summary *docker.ContainerSummary) error {
+		switch summary.State {
+		case "created", "exited", "dead":
+			return nil
+		}
+		if summary.ID == cid || summary.ID == p.GetPrimaryContainer() {
+			active = true
+		}
+		for _, mount := range summary.Mounts {
+			if mount.Type == "volume" && mount.RW &&
+				(mount.Name == p.GetPrimaryVolume() || slices.Contains(vols, mount.Name)) {
+				active = true
+			}
+		}
+		return nil
+	})
+	return err == nil && !active
+}
+
+func (r *ReplicaRuntime) hasPrimaryFence(cid string, vols []string) bool {
 	r.fences.Lock()
-	err := r.checkFenced(cid, vols)
-	r.fences.Unlock()
-	return errors.Is(err, errPrimaryFenced)
+	defer r.fences.Unlock()
+	if cid != "" {
+		if found, err := marked(r.marker("container", cid, "")); err == nil && found {
+			return true
+		}
+	}
+	for _, name := range vols {
+		if name != "" {
+			if found, err := marked(r.marker("volume", name, "")); err == nil && found {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (r *ReplicaRuntime) primaryStatus(ctx context.Context, scope string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
@@ -990,18 +1008,18 @@ func (r *ReplicaRuntime) primaryStatus(ctx context.Context, scope string, call *
 		return nil, errors.New("the PostgreSQL replication slot name is invalid")
 	}
 	slot := p.GetSlot()
-	c, err := r.source(ctx, scope, &spec.PostgresReplica{Service: p.GetService(), Engine: p.GetEngine()})
+	if r.Client == nil {
+		return nil, errors.New("cannot check the primary while Docker is unavailable. Reconnect Docker and try again")
+	}
+	c, err := r.Client.LookupServiceContainer(ctx, docker.Project(scope), p.GetService())
 	if err != nil {
-		// Report PrimaryFencedState when the control plane explicitly opts in
-		// (#1164 mixed versions) or when the replica carries failover state
-		// (preserving Slice 1 v0.15.0 F2 recovery while keeping v0.14.0's
-		// last-copy guard intact), and Layer 3 confirms the primary is stopped
-		// or absent with a fence marker.
-		reportFenced := call.GetReportPrimaryFenced() || p.GetFailoverGeneration() > 0 || p.GetAutomaticFailover()
-		if reportFenced && r.primaryLayer3Fenced(ctx, scope, p) {
-			return &agentv1.PostgresReplicaResult{State: PrimaryFencedState}, nil
-		}
 		return nil, err
+	}
+	if call.GetReportPrimaryFenced() && r.primaryLayer3Fenced(ctx, p, c) {
+		return &agentv1.PostgresReplicaResult{State: PrimaryFencedState}, nil
+	}
+	if c == nil || !c.State.Running || !matchesReplicaEngine(c.Config.Image, p.GetEngine()) {
+		return nil, primaryNotRunning(p.GetEngine())
 	}
 	if p.GetEngine() != spec.ReplicaEngine_REPLICA_ENGINE_UNSPECIFIED {
 		return r.nonPostgresPrimaryStatus(ctx, c, p)

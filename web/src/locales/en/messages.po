@@ -3301,6 +3301,9 @@ msgstr "Deploy {wanted} to {name}"
 msgid "Fail over {database} from {from} to {to}"
 msgstr "Fail over {database} from {from} to {to}"
 
+msgid "Finish failover for {database}"
+msgstr "Finish failover for {database}"
+
 msgid "Move {name} to {destination}"
 msgstr "Move {name} to {destination}"
 
@@ -19895,9 +19898,6 @@ msgstr "Automatic failover is turned off until you rebuild a standby."
 msgid "Automatic failover paused after failed reboot on {primaryName}"
 msgstr "Automatic failover paused after failed reboot on {primaryName}"
 
-msgid "Automatic failover paused after local disarm"
-msgstr "Automatic failover paused after local disarm"
-
 msgid "Automatic failover suspended after restore"
 msgstr "Automatic failover suspended after restore"
 
@@ -19916,23 +19916,17 @@ msgstr "Failed over to {toName}"
 msgid "Failed over to {toName} {when}"
 msgstr "Failed over to {toName} {when}"
 
-msgid "Failed over to {toName} {when}, change incomplete"
-msgstr "Failed over to {toName} {when}, change incomplete"
-
-msgid "Failed over to {toName}, change incomplete"
-msgstr "Failed over to {toName}, change incomplete"
-
 msgid "Failing over to {standbyName}"
 msgstr "Failing over to {standbyName}"
 
 msgid "Failover to {standbyName} is waiting to retry"
 msgstr "Failover to {standbyName} is waiting to retry"
 
-msgid "Linked apps may still point at the old primary."
-msgstr "Linked apps may still point at the old primary."
+msgid "Failover to {toName} needs attention"
+msgstr "Failover to {toName} needs attention"
 
-msgid "Linked apps may still point at {rebuildName}."
-msgstr "Linked apps may still point at {rebuildName}."
+msgid "Linked apps may still use the old primary."
+msgstr "Linked apps may still use the old primary."
 
 msgid "Open change"
 msgstr "Open change"
@@ -19958,14 +19952,20 @@ msgstr "Promoting {standbyName} to primary and updating linked apps on the priva
 msgid "Rebuild {rebuildName} as replica"
 msgstr "Rebuild {rebuildName} as replica"
 
+msgid "Review remaining steps"
+msgstr "Review remaining steps"
+
 msgid "The database is down while {standbyName} applies its received relay logs."
 msgstr "The database is down while {standbyName} applies its received relay logs."
 
 msgid "The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check the standby."
 msgstr "The old primary stopped taking writes. The standby did not confirm promotion yet. Open the change or check the standby."
 
-msgid "The primary was stopped and locally disarmed, so promote the replica to restore the database."
-msgstr "The primary was stopped and locally disarmed, so promote the replica to restore the database."
+msgid "The primary is stopped and fenced"
+msgstr "The primary is stopped and fenced"
+
+msgid "The replica may hold the only usable copy."
+msgstr "The replica may hold the only usable copy."
 
 msgid "The standby could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion."
 msgstr "The standby could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion."
@@ -19991,8 +19991,8 @@ msgstr "Zero committed writes were lost, and automatic failover is turned off un
 msgid "{blockingName} already moved ahead of this backup, so write leases and automatic failover are suspended."
 msgstr "{blockingName} already moved ahead of this backup, so write leases and automatic failover are suspended."
 
-msgid "{blockingName} was stopped and locally disarmed, so promote the replica to restore the database."
-msgstr "{blockingName} was stopped and locally disarmed, so promote the replica to restore the database."
+msgid "{blockingName} is stopped and fenced"
+msgstr "{blockingName} is stopped and fenced"
 
 msgid "{fromName} stopped taking writes. {targetName} did not confirm promotion yet. Open the change or check {targetName}."
 msgstr "{fromName} stopped taking writes. {targetName} did not confirm promotion yet. Open the change or check {targetName}."
@@ -20095,9 +20095,6 @@ msgstr "Enter a wait time between {0} and {1} seconds."
 
 msgid "Failed over"
 msgstr "Failed over"
-
-msgid "Failed over to {toName}, but the failover change did not finish."
-msgstr "Failed over to {toName}, but the failover change did not finish."
 
 msgid "Failed over to {toName}. Automatic failover is off."
 msgstr "Failed over to {toName}. Automatic failover is off."
@@ -20207,8 +20204,8 @@ msgstr "The control server cannot verify its boot clock and time namespace, so a
 msgid "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
 msgstr "The primary and standby tunnel runs through the control server. Give them a direct path on Servers."
 
-msgid "The primary is stopped and fenced. Promote the replica to restore the database."
-msgstr "The primary is stopped and fenced. Promote the replica to restore the database."
+msgid "The primary is stopped and fenced."
+msgstr "The primary is stopped and fenced."
 
 msgid "The primary's server was removed."
 msgstr "The primary's server was removed."
@@ -20262,12 +20259,15 @@ msgstr "Writes are unavailable while {primaryName} checks that its old database 
 msgid "Writes can be lost during replication lag, between samples, and until the old primary's 30 s lease expires."
 msgstr "Writes can be lost during replication lag, between samples, and until the old primary's 30 s lease expires."
 
+msgid "Zero committed writes were lost."
+msgstr "Zero committed writes were lost."
+
 #. placeholder {0}: db.resource?.name ?? db.id
 msgid "{0} to {standbyName}"
 msgstr "{0} to {standbyName}"
 
-msgid "{blockingName} is stopped and fenced. Promote the replica to restore the database."
-msgstr "{blockingName} is stopped and fenced. Promote the replica to restore the database."
+msgid "{blockingName} is stopped and fenced."
+msgstr "{blockingName} is stopped and fenced."
 
 msgid "{blockingName}'s agent needs an update for synchronous failover."
 msgstr "{blockingName}'s agent needs an update for synchronous failover."

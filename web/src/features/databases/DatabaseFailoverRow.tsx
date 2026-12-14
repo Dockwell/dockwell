@@ -19,7 +19,7 @@ import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpgradeAgentLink } from "../servers/AgentUpdate";
 import { useFailoverCountdownSeconds } from "./DatabaseFailoverBanner";
-import { cacheFailover, failoverRetryWords, MiB } from "./failoverLag";
+import { cacheFailover, failoverLossWords, failoverRetryWords, MiB } from "./failoverLag";
 
 const MIN_WAIT_SECONDS = 45;
 const MAX_WAIT_SECONDS = 600;
@@ -271,8 +271,10 @@ export function DatabaseFailoverRow({
     }
     if (failover.state === "failed_over") {
       const toName = failover.lastOutcome?.toServerName || primaryName;
-      if (failover.reasonCode === "failover_change_incomplete") {
-        return t`Failed over to ${toName}, but the failover change did not finish.`;
+      if (failover.reasonCode === "failover_change_incomplete" && failover.lastOutcome) {
+        return failover.lastOutcome.synchronous
+          ? t`Zero committed writes were lost.`
+          : failoverLossWords(i18n, failover.lastOutcome.lossBoundSeconds);
       }
       return t`Failed over to ${toName}. Automatic failover is off.`;
     }
@@ -289,9 +291,7 @@ export function DatabaseFailoverRow({
       case "failover_primary_removed":
         return t`The primary's server was removed.`;
       case "failover_primary_locally_fenced":
-        return blockingName
-          ? t`${blockingName} is stopped and fenced. Promote the replica to restore the database.`
-          : t`The primary is stopped and fenced. Promote the replica to restore the database.`;
+        return blockingName ? t`${blockingName} is stopped and fenced.` : t`The primary is stopped and fenced.`;
       case "failover_needs_three_servers":
         return t`Needs 3 servers: control server, primary and standby on separate servers.`;
       case "failover_needs_standby":

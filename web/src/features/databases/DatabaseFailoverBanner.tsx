@@ -203,22 +203,48 @@ export function DatabaseFailoverBanner({
     const rebuildName = failover.rebuildServerName || outcome?.fromServerName || rebuildId;
     const loss = outcome && !outcome.synchronous ? failoverLossWords(i18n, outcome.lossBoundSeconds) : "";
     const changeId = failover.blockingChangeId || failover.activeChangeId || outcome?.changeId || "";
-    const changeIncomplete = failover.reasonCode === "failover_change_incomplete";
+    if (failover.reasonCode === "failover_change_incomplete") {
+      const canReview = may(DatabaseService.method.planRemainingFailoverSteps, where);
+      return (
+        <Callout
+          tone="critical"
+          title={t`Failover to ${toName} needs attention`}
+          actions={
+            changeId &&
+            (canReview.allowed ? (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() =>
+                  sheet.open({
+                    kind: "plan",
+                    make: () => client.planRemainingFailoverSteps({ id: db.id, changeId }),
+                    onDone: refresh,
+                  })
+                }
+              >
+                <Trans>Review remaining steps</Trans>
+              </Button>
+            ) : (
+              <RouterButtonLink to="/changes/$changeId" params={{ changeId }} size="sm" variant="secondary">
+                <Trans>Open change</Trans>
+              </RouterButtonLink>
+            ))
+          }
+        >
+          <p className="database-failover-banner-line">
+            <Trans>Linked apps may still use the old primary.</Trans>
+          </p>
+        </Callout>
+      );
+    }
 
     return (
       <>
         <Callout
-          tone={changeIncomplete ? "critical" : "warning"}
+          tone="warning"
           title={
-            changeIncomplete ? (
-              outcome?.at ? (
-                <When at={timestampDate(outcome.at)}>
-                  {(when) => t`Failed over to ${toName} ${when}, change incomplete`}
-                </When>
-              ) : (
-                t`Failed over to ${toName}, change incomplete`
-              )
-            ) : outcome?.at ? (
+            outcome?.at ? (
               <When at={timestampDate(outcome.at)}>{(when) => t`Failed over to ${toName} ${when}`}</When>
             ) : (
               t`Failed over to ${toName}`
@@ -226,15 +252,10 @@ export function DatabaseFailoverBanner({
           }
           actions={
             <div className="database-replica-actions">
-              {changeIncomplete && changeId ? (
-                <RouterButtonLink to="/changes/$changeId" params={{ changeId }} size="sm" variant="primary">
-                  <Trans>Open change</Trans>
-                </RouterButtonLink>
-              ) : null}
               {failover.canRebuild && rebuildId && canRebuild.allowed ? (
                 <Button
                   size="sm"
-                  variant={changeIncomplete ? "secondary" : "primary"}
+                  variant="primary"
                   className="database-named-action"
                   title={rebuildName}
                   onClick={() => setRebuildOpen(true)}
@@ -253,7 +274,7 @@ export function DatabaseFailoverBanner({
                   {t`Open ${rebuildName}`}
                 </RouterButtonLink>
               ) : null}
-              {!changeIncomplete && changeId ? (
+              {changeId ? (
                 <RouterButtonLink to="/changes/$changeId" params={{ changeId }} size="sm" variant="ghost">
                   <Trans>Open change</Trans>
                 </RouterButtonLink>
@@ -262,13 +283,7 @@ export function DatabaseFailoverBanner({
           }
         >
           <p className="database-failover-banner-line">
-            {changeIncomplete ? (
-              rebuildName ? (
-                <Trans>Linked apps may still point at {rebuildName}.</Trans>
-              ) : (
-                <Trans>Linked apps may still point at the old primary.</Trans>
-              )
-            ) : outcome?.synchronous ? (
+            {outcome?.synchronous ? (
               <Trans>
                 Zero committed writes were lost, and automatic failover is turned off until you rebuild a standby.
               </Trans>
@@ -277,7 +292,6 @@ export function DatabaseFailoverBanner({
             ) : (
               <Trans>Automatic failover is turned off until you rebuild a standby.</Trans>
             )}
-            {changeIncomplete && loss ? ` ${loss}` : null}
           </p>
         </Callout>
         {rebuildId ? (
@@ -434,7 +448,7 @@ export function DatabaseFailoverBanner({
     return (
       <Callout
         tone="warning"
-        title={t`Automatic failover paused after local disarm`}
+        title={blockingName ? t`${blockingName} is stopped and fenced` : t`The primary is stopped and fenced`}
         actions={
           onPromoteStandby || blockingId ? (
             <div className="database-replica-actions">
@@ -460,13 +474,7 @@ export function DatabaseFailoverBanner({
         }
       >
         <p className="database-failover-banner-line">
-          {blockingName ? (
-            <Trans>
-              {blockingName} was stopped and locally disarmed, so promote the replica to restore the database.
-            </Trans>
-          ) : (
-            <Trans>The primary was stopped and locally disarmed, so promote the replica to restore the database.</Trans>
-          )}
+          <Trans>The replica may hold the only usable copy.</Trans>
         </p>
       </Callout>
     );

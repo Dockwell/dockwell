@@ -498,8 +498,9 @@ async function runFailoverCase({ bin, context, data, env, origin, step }: FlowRu
         fields: [...rebuilt, bytes(16, "failover_change_incomplete"), bytes(20, "chg_fo_promote")],
         replicaState: "fence_pending",
         label: "incomplete failover",
-        detail: /the failover change did not finish/,
-        banner: /Linked apps may still point/,
+        detail: sync ? /Zero committed writes were lost/ : /Up to 48 s of recent writes/,
+        banner: /Linked apps may still use the old primary/,
+        action: "Review remaining steps",
       },
     ];
     if (test.engine === "MYSQL") {

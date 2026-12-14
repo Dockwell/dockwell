@@ -668,10 +668,11 @@ type Note struct {
 
 // Proposal is a set of edits someone wants to make.
 type Proposal struct {
-	LossMove       *LossMove
-	FleetMove      *FleetMove
-	Summary        string // what it is for, in the actor's words
-	SummaryMessage *dockwellv1.ChangeSummary
+	promotionRecovery *promotionRecovery
+	LossMove          *LossMove
+	FleetMove         *FleetMove
+	Summary           string // what it is for, in the actor's words
+	SummaryMessage    *dockwellv1.ChangeSummary
 	// ClientSummaryMessage describes an API proposal and is checked against its edits.
 	ClientSummaryMessage *dockwellv1.ChangeSummary
 	// ClientSummaryRefs identifies the edits the client requested before server hooks add their own.
@@ -797,15 +798,16 @@ type Intent struct {
 
 // Plan is what applying a change would do.
 type Plan struct {
-	GitHook        *GitHookEdit          `json:",omitempty"`
-	CatalogOrigin  *CatalogOrigin        `json:",omitempty"`
-	FleetBuilds    []resource.FleetBuild `json:",omitempty"`
-	LossMove       *LossMove             `json:",omitempty"`
-	FleetMove      *FleetMove            `json:",omitempty"`
-	Change         string                // the planned change's ID, to apply or discard
-	Summary        string
-	SummaryMessage *dockwellv1.ChangeSummary `json:",omitempty"`
-	Reverts        string                    // the change this undoes or rolls back, if any
+	PromotionRecovery *promotionRecovery    `json:",omitempty"`
+	GitHook           *GitHookEdit          `json:",omitempty"`
+	CatalogOrigin     *CatalogOrigin        `json:",omitempty"`
+	FleetBuilds       []resource.FleetBuild `json:",omitempty"`
+	LossMove          *LossMove             `json:",omitempty"`
+	FleetMove         *FleetMove            `json:",omitempty"`
+	Change            string                // the planned change's ID, to apply or discard
+	Summary           string
+	SummaryMessage    *dockwellv1.ChangeSummary `json:",omitempty"`
+	Reverts           string                    // the change this undoes or rolls back, if any
 	// Because says why Dockwell made this change on its own: for a rollback,
 	// what failed in the change it rolls back.
 	Because string `json:",omitempty"`
@@ -1162,6 +1164,7 @@ func (p *Plan) Destructive() bool {
 
 // item is one edit with what it starts from.
 type item struct {
+	recoveryTargets    []string
 	resumeDNSMove      bool
 	signInRepairServer string
 	replicaRetired     string
@@ -1376,6 +1379,9 @@ func (it item) changes() bool {
 // targets are the servers applying the item takes steps on: where it is
 // and where it goes, less the servers that were removed.
 func (it item) targets() []string {
+	if it.recoveryTargets != nil {
+		return it.recoveryTargets
+	}
 	if it.signInRepairServer != "" {
 		return []string{it.signInRepairServer}
 	}
@@ -1584,6 +1590,13 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 		if j := slices.IndexFunc(p.Edits, func(ed Edit) bool { return ed.Restore != nil && ed.Ref == items[i].ref }); j >= 0 {
 			restore := *p.Edits[j].Restore
 			items[i].restore = &restore
+		}
+	}
+	if p.promotionRecovery != nil {
+		if err := e.db.View(ctx, func(tx *store.Tx) error {
+			return e.configurePromotionRecovery(ctx, tx, p.promotionRecovery, items)
+		}); err != nil {
+			return nil, err
 		}
 	}
 	// What Dockwell makes or removes for a route this change writes is taken in, as
@@ -1827,6 +1840,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	plan.Change, plan.Summary, plan.Reverts, plan.Notes, plan.RollsBackTo, plan.Intent = changeID, p.Summary, reverts, p.Notes, p.RollsBackTo, p.Intent
 	plan.SummaryMessage = p.SummaryMessage
 	plan.CatalogOrigin = p.CatalogOrigin
+	plan.PromotionRecovery = p.promotionRecovery
 	plan.Drains = slices.Clone(p.Drains)
 	if plan.Gains, err = e.gainsOf(ctx, items); err != nil {
 		return nil, err
@@ -5376,6 +5390,7 @@ func (e *Engine) commit(ctx context.Context, changeID string, by By) (*committed
 			}
 		}
 		held, err = e.holdsToo(ctx, tx, items, fleetMoveIn(asked))
+		held = holdPromotionRecovery(asked, held)
 		return err
 	})
 	if err == nil {
@@ -5595,6 +5610,12 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 				return err
 			}
 		}
+		if recovery := promotionRecoveryIn(asked); recovery != nil {
+			if _, err := e.promotionRecoverySource(ctx, tx.Tx, recovery); err != nil {
+				return err
+			}
+		}
+
 		if !rollback {
 			if err := e.checkFleetCacheReview(ctx, tx.Tx, plan.FleetMove); err != nil {
 				return err
@@ -7076,6 +7097,9 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	for i := range items {
 		it := &items[i]
 		for _, s := range it.servers {
+			if it.recoveryTargets != nil && !slices.Contains(it.recoveryTargets, s) {
+				continue
+			}
 			_, waits := pending[s]
 			if waits || deferred[s] || slices.Contains(it.gone, s) {
 				continue
@@ -7153,6 +7177,11 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	// a link it moved, or by a policy it moved, are the moved one's (ADR 0084); and
 	// a removal's last act is the server leaving the fleet (ADR 0090).
 	then := func(tx *store.RevisionTx) error {
+		if recovery := promotionRecoveryIn(r.asked); recovery != nil {
+			if err := e.completePromotionRecovery(ctx, tx, recovery, c.ID); err != nil {
+				return err
+			}
+		}
 		if plan.FleetMove != nil && !IsRollback(c) {
 			if err := resolveFleetAlerts(ctx, tx.Tx, store.FleetMoveAlertRule, c.ID, e.now()); err != nil {
 				return err
@@ -7609,6 +7638,10 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 			if reviewsDaemonFile(it.spec) {
 				it.servers = ci.Servers
 			}
+			if promotionRecoveryIn(planned) != nil {
+				items = append(items, it)
+				continue
+			}
 			if it.placed, err = e.placement(ctx, tx, it, ci.BaseRevision); err != nil {
 				return err
 			}
@@ -7663,8 +7696,28 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 			}
 			items = append(items, it)
 		}
+		if recovery := promotionRecoveryIn(planned); recovery != nil {
+			if len(items) != len(c.Items) {
+				return fault.New(ErrStale, "A resource changed after the failover recovery plan was applied. Review its current deployment")
+			}
+			return e.configurePromotionRecovery(ctx, tx, recovery, items)
+		}
 		return nil
 	})
+	if c.State == store.ChangeApplying && promotionRecoveryIn(planned) != nil && errors.Is(err, ErrStale) {
+		defer e.letGo(ctx, changeID)
+		before, readErr := decodeProgress(c.Progress)
+		if readErr != nil {
+			return nil, readErr
+		}
+		e.track(changeID, before)
+		for i := range before.Steps {
+			if !before.Steps[i].State.Final() {
+				e.step(changeID, i, StepSkipped, "Skipped because the failover plan is out of date")
+			}
+		}
+		return nil, e.fail(ctx, c, resource.Ref{}, err, err.Error())
+	}
 	if err != nil || c.State != store.ChangeApplying {
 		e.letGo(ctx, changeID)
 		return nil, err
@@ -7699,10 +7752,18 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 		}
 		return nil, e.fail(ctx, c, step.Ref, cause, plain)
 	}
-	if wavesIn(planned) != nil || move != nil {
+	if wavesIn(planned) != nil || move != nil || promotionRecoveryIn(planned) != nil {
 		ended = before.ended
 	}
 	cutover := !IsRollback(c) && fleetCutover(move, &before)
+	if promotionRecoveryIn(planned) != nil {
+		for i := range items {
+			it := &items[i]
+			it.recoveryTargets = slices.DeleteFunc(it.recoveryTargets, func(server string) bool {
+				return before.stepSucceeded(server, it.id)
+			})
+		}
+	}
 	markReplicaRetired(items)
 	var offline []string
 	for i := range items {
@@ -7739,6 +7800,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 	if err := e.db.View(ctx, func(tx *store.Tx) error {
 		var err error
 		held, err = e.holdsToo(ctx, tx, items, move)
+		held = holdPromotionRecovery(planned, held)
 		return err
 	}); err != nil {
 		e.letGo(ctx, changeID)
@@ -7983,6 +8045,11 @@ func (e *Engine) current(ctx context.Context, tx *store.Tx, c store.Change, aske
 		it.dockerStorageGuard = dockerStorageGuardIn(asked, ref)
 		items = append(items, it)
 	}
+	if recovery := promotionRecoveryIn(asked); recovery != nil {
+		if err := e.configurePromotionRecovery(ctx, tx, recovery, items); err != nil {
+			return nil, err
+		}
+	}
 	// Where each service joins its networks, as the plan had it (ADR 0134).
 	if err := e.networksPlaced(ctx, tx, items); err != nil {
 		return nil, err
@@ -8073,7 +8140,7 @@ func (e *Engine) fail(ctx context.Context, c store.Change, at resource.Ref, caus
 	}
 	// The daemon worker restores the reviewed file and activation itself. A
 	// fresh automatic revision would activate Docker without review or passkey.
-	if IsRollback(c) || at.Kind == "docker.daemon" || repairingSignIn || errors.Is(cause, ErrCloudCleanup) ||
+	if IsRollback(c) || at.Kind == "docker.daemon" || repairingSignIn || promotionRecoveryIn(asked) != nil || errors.Is(cause, ErrCloudCleanup) ||
 		asked.any(func(p *ResourcePlan) bool { return p.PromotesPostgres }) && !errors.Is(cause, resource.ErrPostgresDrainAborted) {
 		e.published(c.ID, store.ChangeFailed)
 		return ferr

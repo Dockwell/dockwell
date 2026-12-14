@@ -36,6 +36,7 @@ const (
 	GitHook                = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_GIT_HOOK
 	AutomaticFailover      = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER
 	DatabaseFailoverPolicy = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY
+	FinishDatabaseFailover = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_FINISH_DATABASE_FAILOVER
 	RebuildDatabaseReplica = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA
 )
 

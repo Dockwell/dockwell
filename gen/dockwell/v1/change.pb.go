@@ -305,6 +305,8 @@ const (
 	ChangeSummaryKind_CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY ChangeSummaryKind = 691
 	// database, server for rebuilding a retired primary as a fresh standby (ADR 0137).
 	ChangeSummaryKind_CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA ChangeSummaryKind = 692
+	// Review and finish a confirmed failover's remaining deployments (ADR 0137).
+	ChangeSummaryKind_CHANGE_SUMMARY_KIND_FINISH_DATABASE_FAILOVER ChangeSummaryKind = 693
 )
 
 // Enum value maps for ChangeSummaryKind.
@@ -341,6 +343,7 @@ var (
 		690: "CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER",
 		691: "CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY",
 		692: "CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA",
+		693: "CHANGE_SUMMARY_KIND_FINISH_DATABASE_FAILOVER",
 	}
 	ChangeSummaryKind_value = map[string]int32{
 		"CHANGE_SUMMARY_KIND_UNSPECIFIED":              0,
@@ -374,6 +377,7 @@ var (
 		"CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER":       690,
 		"CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY": 691,
 		"CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA": 692,
+		"CHANGE_SUMMARY_KIND_FINISH_DATABASE_FAILOVER": 693,
 	}
 )
 
@@ -18953,7 +18957,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x1cSYSTEM_SERVICE_GUARD_NETWORK\x10\x04\x1a\v\xa2\xbb\x18\aNetwork\x12/\n" +
 	"\x1dSYSTEM_SERVICE_GUARD_FIREWALL\x10\x05\x1a\f\xa2\xbb\x18\bFirewall\x12+\n" +
 	"\x1bSYSTEM_SERVICE_GUARD_SYSTEM\x10\x06\x1a\n" +
-	"\xa2\xbb\x18\x06System*\x99\n" +
+	"\xa2\xbb\x18\x06System*\xcc\n" +
 	"\n" +
 	"\x11ChangeSummaryKind\x12#\n" +
 	"\x1fCHANGE_SUMMARY_KIND_UNSPECIFIED\x10\x00\x12!\n" +
@@ -18987,7 +18991,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x1cCHANGE_SUMMARY_KIND_GIT_HOOK\x10\x1b\x12+\n" +
 	"&CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER\x10\xb2\x05\x121\n" +
 	",CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY\x10\xb3\x05\x121\n" +
-	",CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA\x10\xb4\x05*\x8f\x01\n" +
+	",CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA\x10\xb4\x05\x121\n" +
+	",CHANGE_SUMMARY_KIND_FINISH_DATABASE_FAILOVER\x10\xb5\x05*\x8f\x01\n" +
 	"\x0eDeployProvider\x12\x1f\n" +
 	"\x1bDEPLOY_PROVIDER_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eDEPLOY_PROVIDER_GITHUB_ACTIONS\x10\x01\x12\x1d\n" +

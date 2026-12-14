@@ -59,5 +59,6 @@
   {"message": {"kind": 691, "parts": {"action": "enable", "database": "orders-db"}}, "english": "Turn on automatic failover for orders-db"},
   {"message": {"kind": 691, "parts": {"action": "disable", "database": "orders-db"}}, "english": "Turn off automatic failover for orders-db"},
   {"message": {"kind": 691, "parts": {"action": "update", "database": "orders-db"}}, "english": "Update automatic failover for orders-db"},
-  {"message": {"kind": 692, "parts": {"database": "orders-db", "server": "db-1"}}, "english": "Rebuild orders-db replica on db-1"}
+  {"message": {"kind": 692, "parts": {"database": "orders-db", "server": "db-1"}}, "english": "Rebuild orders-db replica on db-1"},
+  {"message": {"kind": 693, "parts": {"database": "orders-db"}}, "english": "Finish failover for orders-db"}
 ]

@@ -1497,6 +1497,9 @@ func TestCheck4TurnOffAfterLocalDisarmKeepsAWayForward(t *testing.T) {
 			}})
 			f.ask = func(server string, call *agentv1.PostgresReplicaCall) (*agentv1.PostgresReplicaResult, error) {
 				if server == "srv_primary" && call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS {
+					if !call.GetReportPrimaryFenced() {
+						t.Error("control server did not opt in to the fenced-primary state")
+					}
 					return &agentv1.PostgresReplicaResult{State: database.PrimaryFencedState}, nil
 				}
 				if call.GetOperation() == agentv1.PostgresReplicaCall_OPERATION_STATUS {
@@ -1539,6 +1542,9 @@ func TestCheck4TurnOffAfterLocalDisarmKeepsAWayForward(t *testing.T) {
 				Id: "svc_database", Server: "srv_standby",
 			})); err == nil {
 				t.Fatal("F2: RemoveDatabaseReplica must refuse when the primary is Layer-3 fenced so the last usable copy is not deleted")
+			}
+			if _, err := f.applyReplica(ctx, replicaEnv, rep, nil); reasonCodeOf(err) != "replica_primary_unhealthy" {
+				t.Fatalf("apply a removal reviewed before fencing = %v, want a stopped-and-fenced refusal", err)
 			}
 			if _, err := f.ConfigureDatabaseFailover(ctx, connect.NewRequest(&v1.ConfigureDatabaseFailoverRequest{
 				Id: "svc_database", Enabled: true, WaitSeconds: 45, MaxLagSeconds: 30,
