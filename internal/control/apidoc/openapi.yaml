@@ -45462,6 +45462,14 @@ components:
                     description: |-
                         Providers public DNS may send visitors to that didn't answer for a serving
                          server at the last check, one for each side at most (ADR 0138, slice 2).
+                certificateRenewal:
+                    allOf:
+                        - $ref: '#/components/schemas/TrafficDnsMoveRenewal'
+                    description: |-
+                        Which DNS provider renews this domain's single-domain DNS-01 HTTPS
+                         certificate while the move runs, and why (ADR 0138, section 8, part d1).
+                         Unset when HTTPS is off, the domain proves over HTTP, the move is
+                         releasing, or a shared certificate covers it.
             description: |-
                 TrafficDnsMove describes an in-progress move of a fleet domain from one DNS
                  provider to another (ADR 0138).
@@ -45552,6 +45560,37 @@ components:
             description: |-
                 TrafficDnsMoveGap is a provider that public DNS may send visitors to during a
                  move and that didn't answer for a serving server at the last check.
+        TrafficDnsMoveRenewal:
+            type: object
+            properties:
+                provider:
+                    type: string
+                    description: Connection name that proves DNS-01 renewals right
+                        now.
+                providerKind:
+                    type: string
+                    description: API kind of provider ("cloudflare", "hetzner").
+                reason:
+                    enum:
+                        - REASON_UNSPECIFIED
+                        - REASON_ON_SOURCE
+                        - REASON_DELEGATED_TO_DESTINATION
+                        - REASON_RETURNED_TO_SOURCE
+                        - REASON_DELEGATION_UNSETTLED
+                        - REASON_DELEGATION_UNAVAILABLE
+                        - REASON_SWITCHED
+                        - REASON_CANCELLING
+                        - REASON_DESTINATION_UNAVAILABLE
+                    type: string
+                    description: Why renewal currently uses provider.
+                    format: enum
+                handedOff:
+                    type: boolean
+                    description: True when renewal uses the move's destination provider.
+            description: |-
+                TrafficDnsMoveRenewal says which DNS provider renews a moving domain's
+                 single-domain DNS-01 HTTPS certificate right now, and why (ADR 0138,
+                 section 8, part d1).
         TrafficEntry:
             type: object
             properties:

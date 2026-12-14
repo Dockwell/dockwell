@@ -49,10 +49,10 @@ func TestHetznerDNS01WildcardAndCleanup(t *testing.T) {
 
 	// Write two TXT records for apex (example.com) and wildcard (*.example.com),
 	// which both target _acme-challenge.example.com.
-	if err := s.write(t.Context(), "hetzner", "example.com", "apex-challenge-value"); err != nil {
+	if _, err := s.write(t.Context(), "hetzner", "example.com", "apex-challenge-value"); err != nil {
 		t.Fatalf("write apex: %v", err)
 	}
-	if err := s.write(t.Context(), "hetzner", "example.com", "wild-challenge-value"); err != nil {
+	if _, err := s.write(t.Context(), "hetzner", "example.com", "wild-challenge-value"); err != nil {
 		t.Fatalf("write wildcard: %v", err)
 	}
 	txts, err := api.TXTAt(t.Context(), zones[0], "_acme-challenge.example.com")
@@ -228,7 +228,7 @@ func TestDNS01FleetHeldReceiptUsesChosenProviderAndRefusesTie(t *testing.T) {
 		zones:       map[string][]dnsproviders.Zone{"hetzner": {{ID: "9999", Name: "example.com"}}},
 		pinnedZones: w.ZoneID,
 	}
-	err := sMismatch.write(t.Context(), "hetzner", "fleet.example.com", "challenge-token")
+	_, err := sMismatch.write(t.Context(), "hetzner", "fleet.example.com", "challenge-token")
 	if err == nil || !strings.Contains(err.Error(), "pinned zone 1001") {
 		t.Fatalf("solver.write with mismatched replacement zone ID = %v, want pinned zone refusal", err)
 	}

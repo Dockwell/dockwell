@@ -3,12 +3,15 @@
 package publish
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/certificate"
@@ -203,12 +206,250 @@ func (p *Publisher) projectOfEnvironment(ctx context.Context, environment string
 	return project
 }
 
-// FollowCertificateProof is the provider a released fleet route renews its
-// certificate through at this renewal: the one public DNS points at, read
-// fresh, when it is one the route may renew through. Empty keeps the pin
-// (ADR 0138, Q4).
+// MoveRenewal says which DNS provider proves single-domain DNS-01 renewals
+// during an active DNS provider move, and why (ADR 0138, section 8, part d1).
+type MoveRenewal struct {
+	Provider     string
+	ProviderKind string
+	Reason       dockwellv1.TrafficDnsMoveRenewal_Reason
+	HandedOff    bool
+}
+
+// activeMoveDestAuthorized reports whether the move's destination connection
+// may prove domain for project, reusing revision.CertificateHeld (including
+// released records) and certificate.RouteProof so planning and runtime agree
+// (ADR 0138, #911, D8).
+func (p *Publisher) activeMoveDestAuthorized(
+	ctx context.Context,
+	routeID, project, domain string,
+	rt *resourcev1.Route,
+) (dnsproviders.Saved, bool, error) {
+	if p.Providers == nil || p.DB == nil || rt == nil || project == "" {
+		return dnsproviders.Saved{}, false, nil
+	}
+	pub := rt.GetPublish()
+	toProvider, toWay := pub.GetProvider(), pub.GetWay()
+	if mv := pub.GetMove(); mv != nil {
+		toProvider, toWay = mv.GetProvider(), mv.GetWay()
+	}
+	if toProvider == "" {
+		return dnsproviders.Saved{}, false, nil
+	}
+	saved, err := p.Providers.Named(ctx, toProvider)
+	if errors.Is(err, dnsproviders.ErrNoProvider) {
+		return dnsproviders.Saved{}, false, nil
+	}
+	if err != nil {
+		return dnsproviders.Saved{}, false, err
+	}
+	var held certificate.Held
+	if err := p.DB.View(ctx, func(tx *store.Tx) error {
+		var err error
+		held, err = revision.CertificateHeld(ctx, tx, routeID, rt)
+		return err
+	}); err != nil {
+		return dnsproviders.Saved{}, false, err
+	}
+	destRoute := &resourcev1.Route{
+		Domain:  domain,
+		Publish: &resourcev1.RoutePublish{Provider: toProvider, Way: toWay},
+	}
+	proof, _, _ := certificate.RouteProof(
+		map[string]*resourcev1.DnsProvider{toProvider: saved.Spec},
+		destRoute,
+		project,
+		held,
+	)
+	if proof == "" {
+		return dnsproviders.Saved{}, false, nil
+	}
+	return saved, true, nil
+}
+
+// followActiveMoveProof handles single-domain DNS-01 renewal handoff during an
+// active DNS provider move (ADR 0138, section 8, part d1). handled is false
+// only when the route is a released manual-DNS fleet route that should use
+// slice 1's released-domain followable-set rules.
+func (p *Publisher) followActiveMoveProof(ctx context.Context, routeID, project, domain string) (handled bool, provider, zoneID string) {
+	if p.DB == nil {
+		return false, "", ""
+	}
+	mc, err := p.loadMoveContext(ctx, domain)
+	if err != nil {
+		return false, "", ""
+	}
+	if mc.route != nil && mc.route.GetPublish().GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT && mc.route.GetPublish().GetCertificateDnsProvider() != "" {
+		return false, "", ""
+	}
+	if mc.route == nil || mc.routeID != routeID || mc.route.GetPublish().GetMove() == nil {
+		return true, "", ""
+	}
+	if mc.hasExisting && (mc.existing.Phase == store.DNSMoveCancelling || mc.existing.Phase == store.DNSMoveReleasing) {
+		return true, "", ""
+	}
+	if p.Providers == nil {
+		return true, "", ""
+	}
+	toSaved, ok, err := p.activeMoveDestAuthorized(ctx, routeID, project, domain, mc.route)
+	if err != nil || !ok {
+		return true, "", ""
+	}
+	pub := mc.route.GetPublish()
+	fromProvider, toProvider := pub.GetProvider(), pub.GetMove().GetProvider()
+
+	var fromNS, toNS []string
+	var fromZone, toZone, pinnedToZoneID string
+	var lastConfirmedDest bool
+	if mc.hasExisting && store.IsActiveDNSMovePhase(mc.existing.Phase) && mc.existing.FromProvider == fromProvider && mc.existing.ToProvider == toProvider {
+		fromNS = dnsproviders.NormalizeNameservers(mc.existing.FromNameservers)
+		toNS = dnsproviders.NormalizeNameservers(mc.existing.ExpectedNameservers)
+		fromZone, toZone, pinnedToZoneID = mc.existing.FromZone, mc.existing.ToZone, mc.existing.ToZoneID
+		lastConfirmedDest = mc.existing.ConfirmedState == delegationStateDestination
+	}
+	if len(toNS) == 0 || toZone == "" || pinnedToZoneID == "" {
+		targetCtx, cancel := context.WithTimeout(ctx, dnsproviders.DelegationOverallTimeout)
+		t, terr := p.targetFrom(targetCtx, toSaved, domain)
+		cancel()
+		if terr == nil {
+			if pinnedToZoneID != "" && t.zone.ID != "" && t.zone.ID != pinnedToZoneID {
+				return true, "", ""
+			}
+			if pinnedToZoneID == "" {
+				pinnedToZoneID = t.zone.ID
+			}
+			if toZone == "" {
+				toZone = t.zone.Name
+			}
+			if len(toNS) == 0 {
+				toNS = dnsproviders.NormalizeNameservers(t.zone.Nameservers)
+			}
+		}
+	}
+	if len(fromNS) == 0 || fromZone == "" {
+		if fromSaved, ferr := p.Providers.Named(ctx, fromProvider); ferr == nil {
+			targetCtx, cancel := context.WithTimeout(ctx, dnsproviders.DelegationOverallTimeout)
+			t, terr := p.targetFrom(targetCtx, fromSaved, domain)
+			cancel()
+			if terr == nil {
+				if fromZone == "" {
+					fromZone = t.zone.Name
+				}
+				if len(fromNS) == 0 {
+					fromNS = dnsproviders.NormalizeNameservers(t.zone.Nameservers)
+				}
+			}
+		}
+	}
+	fallback := func() (bool, string, string) {
+		if lastConfirmedDest {
+			return true, toProvider, pinnedToZoneID
+		}
+		return true, "", ""
+	}
+	if p.Delegation == nil {
+		return fallback()
+	}
+	zone := cmp.Or(toZone, fromZone, certificate.ZoneOf(toSaved.Spec.GetZones(), domain))
+	if zone == "" || len(fromNS) == 0 || len(toNS) == 0 || dnsproviders.NameserversMatch(toNS, fromNS) {
+		return fallback()
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, dnsproviders.DelegationOverallTimeout)
+	defer cancel()
+	delRes, err := p.Delegation.Delegation(checkCtx, zone)
+	if err != nil {
+		return fallback()
+	}
+	state, _, _ := classifyDelegation(delRes, fromNS, toNS)
+	switch state {
+	case delegationStateDestination:
+		return true, toProvider, pinnedToZoneID
+	case delegationStateSource:
+		return true, "", ""
+	default:
+		// D3, D4: hand over only when parent and resolvers agree on a side;
+		// while unsettled or unreadable, keep the last confirmed side.
+		return fallback()
+	}
+}
+
+// MoveRenewal says which DNS provider renews a moving domain's single-domain
+// DNS-01 HTTPS certificate from the move's evaluated view without running extra
+// live DNS queries (ADR 0138, section 8, part d1).
+func (p *Publisher) MoveRenewal(
+	ctx context.Context,
+	view *MoveView,
+	routeID, project, domain string,
+	rt *resourcev1.Route,
+) (*MoveRenewal, error) {
+	if view == nil || rt == nil || view.Move.Phase == store.DNSMoveReleasing {
+		return nil, nil
+	}
+	m := view.Move
+	_, destAuth, err := p.activeMoveDestAuthorized(ctx, routeID, project, domain, rt)
+	if err != nil {
+		return nil, err
+	}
+	src := func(reason dockwellv1.TrafficDnsMoveRenewal_Reason) *MoveRenewal {
+		return &MoveRenewal{Provider: m.FromProvider, ProviderKind: m.FromProviderKind, Reason: reason}
+	}
+	dst := func(reason dockwellv1.TrafficDnsMoveRenewal_Reason) *MoveRenewal {
+		return &MoveRenewal{Provider: m.ToProvider, ProviderKind: m.ToProviderKind, Reason: reason, HandedOff: true}
+	}
+	switch m.Phase {
+	case store.DNSMoveFinishing:
+		if !destAuth {
+			return &MoveRenewal{Provider: m.ToProvider, ProviderKind: m.ToProviderKind, Reason: dockwellv1.TrafficDnsMoveRenewal_REASON_DESTINATION_UNAVAILABLE}, nil
+		}
+		if m.ToUnreadable {
+			return dst(dockwellv1.TrafficDnsMoveRenewal_REASON_DESTINATION_UNAVAILABLE), nil
+		}
+		return dst(dockwellv1.TrafficDnsMoveRenewal_REASON_SWITCHED), nil
+	case store.DNSMoveCancelling:
+		return src(dockwellv1.TrafficDnsMoveRenewal_REASON_CANCELLING), nil
+	}
+	if moveUsesDestinationRenewal(m) {
+		if !destAuth {
+			return &MoveRenewal{Provider: m.ToProvider, ProviderKind: m.ToProviderKind, Reason: dockwellv1.TrafficDnsMoveRenewal_REASON_DESTINATION_UNAVAILABLE}, nil
+		}
+		if m.ToUnreadable {
+			return dst(dockwellv1.TrafficDnsMoveRenewal_REASON_DESTINATION_UNAVAILABLE), nil
+		}
+		switch m.DelegationState {
+		case delegationStateDestination:
+			return dst(dockwellv1.TrafficDnsMoveRenewal_REASON_DELEGATED_TO_DESTINATION), nil
+		case delegationStateReturning, delegationStateSplit, delegationStateMixed, delegationStateParentMismatch, delegationStateOther:
+			return dst(dockwellv1.TrafficDnsMoveRenewal_REASON_DELEGATION_UNSETTLED), nil
+		default:
+			return dst(dockwellv1.TrafficDnsMoveRenewal_REASON_DELEGATION_UNAVAILABLE), nil
+		}
+	}
+	switch m.DelegationState {
+	case delegationStateSource:
+		if m.EverDelegated {
+			return src(dockwellv1.TrafficDnsMoveRenewal_REASON_RETURNED_TO_SOURCE), nil
+		}
+		return src(dockwellv1.TrafficDnsMoveRenewal_REASON_ON_SOURCE), nil
+	case delegationStateSplit, delegationStateMixed, delegationStateParentMismatch, delegationStateOther, delegationStateReturning:
+		return src(dockwellv1.TrafficDnsMoveRenewal_REASON_DELEGATION_UNSETTLED), nil
+	case "":
+		if m.CheckedAt == nil {
+			return src(dockwellv1.TrafficDnsMoveRenewal_REASON_ON_SOURCE), nil
+		}
+		return src(dockwellv1.TrafficDnsMoveRenewal_REASON_DELEGATION_UNAVAILABLE), nil
+	default:
+		return src(dockwellv1.TrafficDnsMoveRenewal_REASON_DELEGATION_UNAVAILABLE), nil
+	}
+}
+
+// FollowCertificateProof is the provider a moving or released single-domain
+// DNS-01 route renews its certificate through at this renewal, read fresh from
+// public DNS. Empty keeps the route's provider or pin (ADR 0138, Q4 & part d1).
 func (p *Publisher) FollowCertificateProof(ctx context.Context, routeID, environment, domain, pinned string) (provider, zoneID string) {
+	domain = strings.ToLower(strings.TrimSpace(domain))
 	project := p.projectOfEnvironment(ctx, environment)
+	if handled, prov, zID := p.followActiveMoveProof(ctx, routeID, project, domain); handled {
+		return prov, zID
+	}
 	may, err := p.renewalCandidates(ctx, routeID, project, domain, pinned)
 	if err != nil || len(may.names) == 0 {
 		return "", ""

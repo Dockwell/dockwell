@@ -1747,7 +1747,35 @@ func (p *Publisher) evaluateAndSaveMove(ctx context.Context, domain string) (*st
 	if !wrote && saved.Domain == "" {
 		return nil, nil
 	}
+	if wrote && p.OnRenewalChange != nil {
+		wasHandedOff := mc.hasExisting && moveUsesDestinationRenewal(mc.existing)
+		nowHandedOff := moveUsesDestinationRenewal(saved)
+		if wasHandedOff != nowHandedOff {
+			p.OnRenewalChange(domain)
+		}
+	}
 	return &saved, nil
+}
+
+// moveUsesDestinationRenewal reports whether row's last saved state points
+// single-domain DNS-01 renewals at the destination provider (ADR 0138, part d1).
+// Both directions follow one rule (D3, D4): switch only when parent and
+// resolvers agree on a side, and keep ConfirmedState while unsettled or unreadable.
+func moveUsesDestinationRenewal(row store.DNSProviderMove) bool {
+	if !store.IsActiveDNSMovePhase(row.Phase) || row.Phase == store.DNSMoveCancelling || row.Phase == store.DNSMoveReleasing {
+		return false
+	}
+	if row.Phase == store.DNSMoveFinishing {
+		return true
+	}
+	switch row.DelegationState {
+	case delegationStateDestination:
+		return true
+	case delegationStateSource:
+		return false
+	default:
+		return row.ConfirmedState == delegationStateDestination
+	}
 }
 
 func sameMoveTime(a, b *time.Time) bool {
@@ -2329,6 +2357,9 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 			p.moveFlightMu.Lock()
 			delete(p.moveForceAt, domain)
 			p.moveFlightMu.Unlock()
+			if p.OnRenewalChange != nil && (terminal == store.DNSMoveCancelled || terminal == store.DNSMoveFinished) {
+				p.OnRenewalChange(domain)
+			}
 			p.wakeMoves(false)
 		}
 	}

@@ -24054,6 +24054,9 @@ msgstr "缓存的 DS 记录将在 {span} 后过期 · {at}"
 msgid "Can't read the traffic path"
 msgstr "无法读取流量路径"
 
+msgid "Can't renew through {toLabel}"
+msgstr "无法通过 {toLabel} 续签"
+
 msgid "Cancel is available in {span} ({at}), once cached {toLabel} delegations expire."
 msgstr "将在 {span} 后（{at}）、缓存的 {toLabel} 委派过期后允许取消。"
 
@@ -24242,6 +24245,18 @@ msgstr "公开 DNS 指向 {delegated}，但它不服务于此项目，因此通�
 msgid "Public DNS points at {delegated}, which doesn't serve this project, so renewal through {pinned} fails. An install admin can add the project to {delegated}."
 msgstr "公开 DNS 指向 {delegated}，但它不服务于此项目，因此通过 {pinned} 的续签会失败。安装管理员可以将此项目添加到 {delegated}。"
 
+msgid "Public DNS points at {toLabel}, but Dockwell can't reach it, so renewal can fail."
+msgstr "公开 DNS 指向 {toLabel}，但 Dockwell 无法访问它，因此续签可能会失败。"
+
+msgid "Public DNS points at {toLabel}, but Dockwell can't reach it, so renewal can fail. An install admin can fix it under Integrations."
+msgstr "公开 DNS 指向 {toLabel}，但 Dockwell 无法访问它，因此续签可能会失败。安装管理员可以在“集成”下修复此问题。"
+
+msgid "Public DNS points at {toLabel}, which can't prove this domain for its project, so renewal fails."
+msgstr "公开 DNS 指向 {toLabel}，但它无法为该项目验证此域名，因此续签会失败。"
+
+msgid "Public DNS points at {toLabel}, which can't prove this domain for its project, so renewal fails. An install admin can fix it under Integrations."
+msgstr "公开 DNS 指向 {toLabel}，但它无法为该项目验证此域名，因此续签会失败。安装管理员可以在“集成”下修复此问题。"
+
 msgid "Reading the traffic path"
 msgstr "正在读取流量路径"
 
@@ -24259,6 +24274,33 @@ msgstr "在安装管理员改为通过 {delegated} 续签之前，通过 {pinned
 
 msgid "Renewal through {pinned} fails until it renews through {delegated}."
 msgstr "在改为通过 {delegated} 续签之前，通过 {pinned} 的续签会失败。"
+
+msgid "Renews through {provider}"
+msgstr "通过 {provider} 续签"
+
+msgid "Renews through {provider} · can't read public DNS now"
+msgstr "通过 {provider} 续签 · 目前无法读取公开 DNS"
+
+msgid "Renews through {provider} · public DNS doesn't agree on {toLabel} yet"
+msgstr "通过 {provider} 续签 · 公开 DNS 尚未一致指向 {toLabel}"
+
+msgid "Renews through {provider} · public DNS doesn't agree yet"
+msgstr "通过 {provider} 续签 · 公开 DNS 尚未达成一致"
+
+msgid "Renews through {provider} · public DNS moved back to {provider}"
+msgstr "通过 {provider} 续签 · 公开 DNS 已切回 {provider}"
+
+msgid "Renews through {provider} · public DNS points at {provider}"
+msgstr "通过 {provider} 续签 · 公开 DNS 指向 {provider}"
+
+msgid "Renews through {provider} · public DNS still points at {provider}"
+msgstr "通过 {provider} 续签 · 公开 DNS 仍指向 {provider}"
+
+msgid "Renews through {provider} · the domain moved to {provider}"
+msgstr "通过 {provider} 续签 · 域名已迁移到 {provider}"
+
+msgid "Renews through {provider} · the move was cancelled"
+msgstr "通过 {provider} 续签 · 迁移已取消"
 
 msgid "Review entry removal"
 msgstr "审核入口移除计划"

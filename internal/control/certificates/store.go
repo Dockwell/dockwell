@@ -84,6 +84,20 @@ type held struct {
 	Message  string    `json:"message,omitempty"`
 	Failures int       `json:"failures,omitempty"`
 	Next     time.Time `json:"next,omitzero"`
+	// FailedProviders records, by name, each DNS provider that has failed since
+	// the holder's last full success, so RetryDomain only bypasses a wait when
+	// moving to a side that hasn't failed in this streak (ADR 0138, part d1, K1).
+	FailedProviders map[string][]string `json:"failed_providers,omitempty"`
+	// RecentOrders records this holder's order attempts in the last hour so a
+	// side-change bypass never exceeds backoff's 5-tries-per-hour promise (K1).
+	RecentOrders []time.Time `json:"recent_orders,omitempty"`
+	// RetryClearedAt is when RetryDomain last bypassed a wait for this holder,
+	// acting as a 1-hour per-holder backstop in addition to FailedProviders.
+	RetryClearedAt time.Time `json:"retry_cleared_at,omitzero"`
+	// RenewID is the identifier of the latest RenewDomainNow request applied to
+	// this holder, so a tick starting between saving and queuing never applies
+	// the same manual renewal twice (K4).
+	RenewID string `json:"renew_id,omitempty"`
 }
 
 // given is a key servers were given, kept until its certificate ends (ADR 0088).

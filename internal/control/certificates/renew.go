@@ -30,6 +30,7 @@ func (m *Manager) RenewDomainNow(ctx context.Context, domain string) (bool, erro
 	if len(holders) == 0 {
 		return false, nil
 	}
+	req := m.nextRenewRequest()
 	err = m.DB.Update(ctx, func(tx *store.Tx) error {
 		st, err := states(ctx, tx)
 		if err != nil {
@@ -45,12 +46,14 @@ func (m *Manager) RenewDomainNow(ctx context.Context, domain string) (bool, erro
 			s.RenewAt = time.Time{}
 			s.LastOrder = time.Time{}
 			s.Rekey = true
+			s.RenewID = req.id
 		}
 		return putJSON(ctx, tx, stateSetting, st)
 	})
 	if err != nil {
 		return true, err
 	}
+	m.queueRenewHolders(holders, req)
 	m.Wake()
 	return true, nil
 }

@@ -3,6 +3,7 @@
 package domains
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -18,7 +19,9 @@ import (
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/control/changes"
 	"github.com/dockwell/dockwell/internal/control/publish"
+	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/certificate"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/revision"
@@ -441,4 +444,105 @@ func trafficRenewalProto(r *publish.CertificateRenewal) *dockwellv1.TrafficCerti
 		out.ExpiresAt = timestamppb.New(r.ExpiresAt)
 	}
 	return out
+}
+
+// moveCertificateRenewal computes TrafficDnsMove.certificate_renewal when the
+// moving domain's HTTPS certificate is a single-domain DNS-01 certificate not
+// covered by a shared or wildcard certificate resource (ADR 0138, part d1).
+func (h *Handler) moveCertificateRenewal(ctx context.Context, plan *trafficDomainPlan, view *publish.MoveView) (*dockwellv1.TrafficDnsMoveRenewal, error) {
+	if h.Cloudflare == nil || view == nil || view.Move.Phase == store.DNSMoveReleasing {
+		return nil, nil
+	}
+	var br *boundRoute
+	for i := range plan.routes {
+		r := &plan.routes[i]
+		if r.res.ID == view.Move.RouteID {
+			br = r
+			break
+		}
+		if r.spec.GetPublish() != nil && (br == nil || r.spec.GetFleet() != nil && br.spec.GetFleet() == nil) {
+			br = r
+		}
+	}
+	if br == nil || br.spec.GetTls() == ingress.TLSOff {
+		return nil, nil
+	}
+	var projectID string
+	var shared []certificate.Shared
+	var singleNeedsDNS bool
+	if err := h.db.View(ctx, func(tx *store.Tx) error {
+		env, err := tx.GetResourceByID(ctx, br.res.Scope)
+		if err != nil {
+			return err
+		}
+		projectID = env.Scope
+		if br.spec.GetFleet() == nil {
+			autos, err := revision.Proofs(ctx, tx)
+			if err != nil {
+				return err
+			}
+			singleNeedsDNS = cmp.Or(br.spec.GetProof(), autos[br.res.Scope+"/"+br.res.Name]) == route.ProofDNS
+			if !singleNeedsDNS {
+				return nil
+			}
+		}
+		stored, err := tx.ListKind(ctx, string(certificate.Kind))
+		if err != nil {
+			return err
+		}
+		for i := range stored {
+			r := &stored[i]
+			if r.Spec == nil {
+				continue
+			}
+			plain, err := tx.Open(ctx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+			if err != nil {
+				return err
+			}
+			spec, err := h.kinds.Decode(certificate.Kind, plain)
+			if err != nil {
+				return err
+			}
+			if c, ok := spec.(*resourcev1.DnsCertificate); ok {
+				shared = append(shared, certificate.Shared{ID: r.ID, Name: r.Name, Spec: c})
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if br.spec.GetFleet() == nil && !singleNeedsDNS {
+		return nil, nil
+	}
+	if len(shared) > 0 && len(br.placed) > 0 {
+		slices.SortFunc(shared, func(a, b certificate.Shared) int { return strings.Compare(a.Name, b.Name) })
+		var controlServer string
+		if h.Certificates != nil && h.Certificates.ControlServer != nil {
+			controlServer = h.Certificates.ControlServer()
+		}
+		var panels []string
+		if h.PanelDomains != nil {
+			panels = h.PanelDomains()
+		}
+		allShared := true
+		for _, server := range br.placed {
+			if _, ok := certificate.Serving(shared, plan.domain, projectID, server, controlServer, panels); !ok {
+				allShared = false
+				break
+			}
+		}
+		if allShared {
+			return nil, nil
+		}
+	}
+	mr, err := h.Cloudflare.MoveRenewal(ctx, view, br.res.ID, projectID, plan.domain, br.spec)
+	if err != nil || mr == nil {
+		return nil, err
+	}
+	return &dockwellv1.TrafficDnsMoveRenewal{
+		Provider:     mr.Provider,
+		ProviderKind: mr.ProviderKind,
+		Reason:       mr.Reason,
+		HandedOff:    mr.HandedOff,
+	}, nil
 }

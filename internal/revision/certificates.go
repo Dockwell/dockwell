@@ -185,10 +185,14 @@ func CertificateHeld(ctx context.Context, tx *store.Tx, routeID string, rt *reso
 			continue
 		}
 		var ok bool
-		if pub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL {
+		way := pub.GetWay()
+		if mv := pub.GetMove(); mv != nil && r.Provider == mv.GetProvider() {
+			way = mv.GetWay()
+		}
+		if way == resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL {
 			ok = r.Type == "CNAME" && r.Content == pub.GetTunnel()+".cfargotunnel.com"
 		} else {
-			ok = (r.Type == "A" || r.Type == "AAAA") && r.Proxied == (pub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_PROXY)
+			ok = (r.Type == "A" || r.Type == "AAAA") && r.Proxied == (way == resourcev1.RouteWay_ROUTE_WAY_PROXY)
 		}
 		if _, seen := held[r.Provider]; ok && !seen {
 			held[r.Provider] = r.ZoneID
