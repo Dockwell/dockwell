@@ -137,3 +137,15 @@ The eviction trials used `FADV_DONTNEED`, which reaches the binary's shared page
 Docker's demultiplexer reuses up to 32 KiB of scratch space for the life of an attached stream. Writers with `ReadFrom` still read from a frame-limited reader. A 128-frame allocation test went from 387 allocations to six. In the transfer profile, the old per-frame copying accounted for roughly 512 MB of allocations while staging a 512 MiB backup.
 
 The whole-run transfer peak is unchanged within run-to-run variation, and the 30 MB target stays open. Median agent CPU time for the SFTP send stage fell from 7.53 to 6.56 seconds in the three original combined runs.
+
+## Transfer load on main at `2d75fcf67`
+
+Main's median transfer peak was 33.7 MB here (33.4 to 34.0 MB over three runs), and one CI run on December 13 reached 40.6 MB. Startup already touches about 22 MB of file-backed executable pages, most of its RSS at the peak.
+
+Tunnel discovery reuses one 4 KiB process-stat buffer and parses through the start-time field. A 160-process scan allocated 51 KB, down from 769 KB. Reusing the backup download's data message cut a 16 MiB fixture from 111 KB to 35 KB and from 551 to 23 allocations per copy.
+
+Five alternating pairs on Linux 6.8 with Go 1.27.3 ran four 512 MiB uploads then four downloads. Main's median combined wall time was 18.99 s (12.05 to 25.99), and the candidate with a 16 KiB frame cap on the main stream took 14.53 s (11.92 to 22.75). Median agent CPU was 18.10 s (18.01 to 19.50) and 18.31 s (18.06 to 21.83). The candidate used more CPU in four pairs, so the additional cap was dropped.
+
+Executable reclamation trials also missed the target. Syncing the binary forced writeback before startup faulted pages back in and peaked at 35.5 MB. Dropping mappings before services started peaked at 34.3 MB. Dropping instruction mappings after transfers while keeping the file cache peaked at 34.1 MB. Linux can map cached neighbors back in on a fault. Startup-only trials using a 250 ms random-read hint, dropping instruction mappings with `MADV_DONTNEED`, and skipping early instruction pageout peaked at 35.3, 36.5 and 37.8 MB RSS respectively, against 34.9 MB in the sampled baseline.
+
+On `42d6ae389`, two full transfer runs with the allocation changes peaked at 34.6 and 33.3 MB.

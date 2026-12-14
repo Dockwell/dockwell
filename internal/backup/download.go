@@ -20,6 +20,7 @@ import (
 // Download sends a completed local backup, addressing it by its manifest. A
 // missing copy is distinguished from a read failure so the control plane can
 // give the person the right next action before sending any bytes.
+// send consumes the request and its data before returning.
 func (c Calls) Download(ctx context.Context, in *agentv1.DownloadBackupFile, send func(*agentv1.SendFileRequest) error) (*agentv1.DownloadFileResult, error) {
 	ref, id := resourcepb.FromRef(in.GetVolume()), in.GetId()
 	missing := func() (*agentv1.DownloadFileResult, error) {
@@ -68,6 +69,7 @@ func (c Calls) Download(ctx context.Context, in *agentv1.DownloadBackupFile, sen
 		return nil, err
 	}
 	buf := make([]byte, files.FrameBytes)
+	part := new(agentv1.SendFileRequest)
 	left := size
 	for left > 0 {
 		if err := ctx.Err(); err != nil {
@@ -77,7 +79,8 @@ func (c Calls) Download(ctx context.Context, in *agentv1.DownloadBackupFile, sen
 		if err != nil {
 			return nil, fmt.Errorf("the backup ended before its recorded size: %w", err)
 		}
-		if err := send(&agentv1.SendFileRequest{Data: buf[:n]}); err != nil {
+		part.Data = buf[:n]
+		if err := send(part); err != nil {
 			return nil, err
 		}
 		left -= int64(n)

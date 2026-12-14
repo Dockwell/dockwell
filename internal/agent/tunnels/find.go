@@ -37,6 +37,8 @@ type Finder struct {
 // maxEnviron is as much of a process's environment as is read.
 const maxEnviron = 64 << 10
 
+const statBytes = 4 << 10
+
 // MaxFile is the most of a token or config file that's read: a connector token is
 // about 250 bytes.
 const MaxFile = 4 << 10
@@ -63,12 +65,13 @@ func (f *Finder) Find(ctx context.Context) []*dockwellv1.CloudflaredTunnel {
 	}
 	ownNet := link(f.Proc, "self/ns/net")
 	var out []*dockwellv1.CloudflaredTunnel
+	var statScratch [statBytes]byte
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
 		if err != nil || pid <= 0 {
 			continue
 		}
-		if t := f.one(ctx, pid, ownNet); t != nil {
+		if t := f.one(ctx, pid, ownNet, statScratch[:]); t != nil {
 			out = append(out, t)
 		}
 	}
@@ -77,9 +80,9 @@ func (f *Finder) Find(ctx context.Context) []*dockwellv1.CloudflaredTunnel {
 }
 
 // one reads the process pid, if it's cloudflared running a tunnel.
-func (f *Finder) one(ctx context.Context, pid int, ownNet string) *dockwellv1.CloudflaredTunnel {
+func (f *Finder) one(ctx context.Context, pid int, ownNet string, statScratch []byte) *dockwellv1.CloudflaredTunnel {
 	dir := strconv.Itoa(pid)
-	name, start, ok := stat(f.Proc, dir)
+	name, start, ok := stat(f.Proc, dir, statScratch)
 	if !ok || name != "cloudflared" {
 		return nil
 	}
@@ -119,7 +122,7 @@ func (f *Finder) one(ctx context.Context, pid int, ownNet string) *dockwellv1.Cl
 	}
 	// What's read is the process's only while its PID is: one that changed hands
 	// as it was read is dropped.
-	if _, again, ok := stat(f.Proc, dir); !ok || again != start {
+	if _, again, ok := stat(f.Proc, dir, statScratch); !ok || again != start {
 		return nil
 	}
 	t.ContainerId = collect.ContainerInCgroup(readAtMost(f.Proc, dir+"/cgroup", 16<<10))
@@ -345,18 +348,27 @@ func ownRange(table []byte) string {
 }
 
 // stat reads a process's name and start time, in ticks since boot.
-func stat(proc fs.FS, dir string) (name string, start uint64, ok bool) {
-	b := readAtMost(proc, dir+"/stat", 4<<10)
+func stat(proc fs.FS, dir string, scratch []byte) (name string, start uint64, ok bool) {
+	b := readInto(proc, dir+"/stat", scratch)
 	open, end := bytes.IndexByte(b, '('), bytes.LastIndexByte(b, ')')
 	if open < 0 || end < open {
 		return "", 0, false
 	}
-	rest := strings.Fields(string(b[end+1:]))
-	if len(rest) < 20 || rest[0] == "Z" {
-		return "", 0, false
+	// The state is field 3 and the start time is field 22 in /proc/<pid>/stat.
+	number := 3
+	for field := range bytes.FieldsSeq(b[end+1:]) {
+		switch number {
+		case 3:
+			if bytes.Equal(field, []byte("Z")) {
+				return "", 0, false
+			}
+		case 22:
+			start, err := strconv.ParseUint(string(field), 10, 64)
+			return string(b[open+1 : end]), start, err == nil
+		}
+		number++
 	}
-	start, err := strconv.ParseUint(rest[19], 10, 64)
-	return string(b[open+1 : end]), start, err == nil
+	return "", 0, false
 }
 
 // keptEnv reads only the kept entries out of an environment's NUL-separated list.
@@ -380,12 +392,15 @@ func splitNUL(b []byte) []string {
 }
 
 func readAtMost(fsys fs.FS, name string, n int64) []byte {
+	return readInto(fsys, name, make([]byte, n))
+}
+
+func readInto(fsys fs.FS, name string, b []byte) []byte {
 	f, err := fsys.Open(name)
 	if err != nil {
 		return nil
 	}
 	defer f.Close()
-	b := make([]byte, n)
 	got := 0
 	for got < len(b) {
 		m, err := f.Read(b[got:])
