@@ -65,6 +65,18 @@
   .toolbox-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .toolbox-card-link,
+  .toolbox-list a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-target);
+  }
+
+  .toolbox-preset {
+    min-height: var(--touch-target);
+    padding-inline: var(--space-3);
+  }
 }
 
 .toolbox-presets {

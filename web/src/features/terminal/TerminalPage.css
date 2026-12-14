@@ -356,10 +356,20 @@
 }
 
 @media (max-width: 639.98px) {
+  .terminal-foot {
+    padding-block: var(--space-1);
+  }
+
   .terminal-foot-copy {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
+  }
+
+  .terminal-foot-note a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-target);
   }
 }
 

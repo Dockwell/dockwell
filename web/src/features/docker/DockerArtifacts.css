@@ -230,6 +230,12 @@
   gap: var(--space-1);
 }
 
+@media (pointer: coarse), (max-width: 639.98px) {
+  .docker-disk-category {
+    min-height: var(--touch-target);
+  }
+}
+
 .docker-disk-category svg {
   flex: none;
 }

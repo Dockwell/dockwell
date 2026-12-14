@@ -575,7 +575,6 @@ function WideServers({
             />
           </section>
         ) : null}
-        {shownPicked.length > 0 ? <PickedBar picked={shownPicked} onClear={() => setPicked(new Set())} /> : null}
         <ServersTable
           servers={page.rows}
           tiles={tiles}
@@ -587,6 +586,9 @@ function WideServers({
           page={page}
           picked={mayAct ? picked : undefined}
           onPick={setPicked}
+          pickedBar={
+            shownPicked.length > 0 ? <PickedBar picked={shownPicked} onClear={() => setPicked(new Set())} /> : null
+          }
         />
       </div>
       {chosen ? (
@@ -611,6 +613,7 @@ function ServersTable({
   page,
   picked,
   onPick,
+  pickedBar,
 }: ListProps & {
   tiles: readonly FleetServer[];
   place: ListPlace;
@@ -618,6 +621,8 @@ function ServersTable({
   /** The servers picked for a fleet action; undefined offers no checkboxes. */
   picked?: ReadonlySet<string> | undefined;
   onPick?: (next: ReadonlySet<string>) => void;
+  /** The selection bar above the table, sharing its 12px stack gap as Servers-List draws it. */
+  pickedBar?: ReactNode;
 }) {
   const { t } = useLingui();
   const navigate = useNavigate();
@@ -648,6 +653,7 @@ function ServersTable({
   ];
   return (
     <section className="servers-table" aria-label={t`Server list`}>
+      {pickedBar}
       <Table<Server>
         className="servers-list-table"
         density="compact"

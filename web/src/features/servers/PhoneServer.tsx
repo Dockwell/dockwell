@@ -145,7 +145,7 @@ function PhoneStatus({ server, unread, heard }: { server: Server; unread: boolea
       {/* While nothing can say how it is, what it last said is greyed, not shown as now. */}
       <div className={unread ? "phone-status-grid is-stale" : "phone-status-grid"} aria-disabled={unread || undefined}>
         <div className="phone-status-cell">
-          <Metric label={t`CPU`} value={cpuValue} unit="%" />
+          <Metric label={t`CPU`} value={cpuValue} unit={stats ? "%" : undefined} />
           <Meter label={t`CPU`} share={cpu} text={stale(`${cpuValue}%`)} />
         </div>
         <div className="phone-status-cell">

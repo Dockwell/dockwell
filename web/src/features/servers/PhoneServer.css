@@ -129,8 +129,9 @@
 }
 
 .phone-copy-none .dw-btn {
-  /* The text controls the row height while Set keeps its full touch target. */
+  /* The text controls the row height while Set keeps its full touch target and sits cleanly beside the separator dot. */
   margin-block: calc((18px - var(--h)) / 2);
+  margin-inline-start: -6px;
 }
 
 /* ---------- Sections ---------- */

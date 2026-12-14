@@ -101,12 +101,9 @@ export function Connecting({
   const { t } = useLingui();
   if (error) {
     return (
-      <div className="fleet-note">
-        <p>
-          <Trans>The server list didn't load. Dockwell keeps trying.</Trans>
-        </p>
-        <p className="fleet-error">{error.rawMessage}</p>
-      </div>
+      <Callout tone="critical" title={<Trans>The server list didn't load. Dockwell keeps trying.</Trans>}>
+        <span className="fleet-error">{error.rawMessage}</span>
+      </Callout>
     );
   }
   const label = t`Loading servers`;

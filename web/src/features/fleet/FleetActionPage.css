@@ -171,19 +171,31 @@
   line-height: 18px;
 }
 
-/* A system service's name beside what to do to it. */
+/* A system service's name beside what to do to it: aligned to the input row regardless of hint or error lines. */
 .fleet-action-unit {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) auto;
+  align-items: start;
   gap: var(--space-3);
 }
 
-.fleet-action-unit > .dw-field {
-  flex: 1 1 240px;
+.fleet-action-unit > .dw-seg {
+  margin-top: 24px;
 }
 
-/* The rollout's rows: what each sets, at the left, as the mock lines them up. */
+@media (max-width: 639.98px) {
+  .fleet-action-unit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fleet-action-unit > .dw-seg {
+    margin-top: 0;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}
+
+/* The rollout's rows: what each sets, at the left, top-aligned to each control's first line as Fleet-Action draws them. */
 .fleet-rollout {
   display: flex;
   flex-direction: column;
@@ -193,8 +205,25 @@
 .fleet-rollout-row {
   display: grid;
   grid-template-columns: 120px minmax(0, 1fr);
-  align-items: center;
+  align-items: start;
   gap: var(--space-3);
+}
+
+.fleet-rollout-label {
+  font-weight: 550;
+  line-height: 20px;
+}
+
+.fleet-rollout-row.is-waves > .fleet-rollout-label {
+  padding-top: var(--space-2);
+}
+
+.fleet-rollout-row.is-field > .fleet-rollout-label {
+  padding-top: var(--space-1);
+}
+
+.fleet-rollout-row.is-switch > .fleet-rollout-label {
+  padding-top: 1px;
 }
 
 @media (max-width: 640px) {
@@ -202,10 +231,10 @@
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-2);
   }
-}
 
-.fleet-rollout-label {
-  font-weight: 550;
+  .fleet-rollout-row > .fleet-rollout-label {
+    padding-top: 0;
+  }
 }
 
 .fleet-rollout-one {

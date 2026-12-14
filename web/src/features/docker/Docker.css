@@ -434,6 +434,18 @@
   .docker-filters {
     gap: var(--space-2);
   }
+
+  .docker-fact:has(.dw-link) {
+    align-items: center;
+    padding-block: 0;
+  }
+
+  .docker-fact .dw-link {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
 }
 
 @media (max-width: 389px) {

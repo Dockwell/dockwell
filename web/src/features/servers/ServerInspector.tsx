@@ -79,7 +79,13 @@ export function ServerInspector({
       <RunsHere server={server} />
       <Recent server={server} />
       <div className="servers-inspector-actions">
-        <RouterButtonLink to="/servers/$serverId" params={{ serverId: server.id }} size="sm" icon="arrow-right">
+        <RouterButtonLink
+          to="/servers/$serverId"
+          params={{ serverId: server.id }}
+          size="sm"
+          icon="arrow-right"
+          title={t`Open ${name}`}
+        >
           {t`Open ${name}`}
         </RouterButtonLink>
         <RouterButtonLink to="/servers/$serverId/files" params={{ serverId: server.id }} size="sm" icon="folder">

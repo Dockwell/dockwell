@@ -179,6 +179,7 @@ export function FleetActionPage({
               targets={targets}
               picked={picked}
               selector={selector}
+              phone={phone}
               onSelector={(next) => {
                 const text = selectorText(next.terms, next.bad);
                 onSearch(text === "" ? {} : { selector: text }, { replace: true });
@@ -258,7 +259,6 @@ export function FleetActionPage({
                 ) : null}
                 <SegmentedControl<UnitVerb>
                   label={t`What to do to it`}
-                  size="sm"
                   value={unitVerb}
                   onChange={setUnitVerb}
                   options={[
@@ -350,6 +350,7 @@ function Target({
   targets,
   picked,
   selector,
+  phone,
   onSelector,
   onUseSelector,
 }: {
@@ -357,6 +358,7 @@ function Target({
   targets: readonly Server[];
   picked: string[] | undefined;
   selector: Selector;
+  phone: boolean;
   onSelector: (next: Selector) => void;
   onUseSelector: () => void;
 }) {
@@ -421,7 +423,9 @@ function Target({
           suggestions={labelSuggestions(used)}
           // The labels the fleet uses, a click each (#800); a selector can only match what's there.
           quick={used.size > 0 ? quickLabels(used) : []}
-          placeholder={used.size > 0 ? t`Every server, or a label such as ${example}` : t`Every server`}
+          placeholder={
+            phone ? t`label:value` : used.size > 0 ? t`Every server, or a label such as ${example}` : t`Every server`
+          }
           after={<span className="label-chips-after">{matching}</span>}
         />
       )}
@@ -436,7 +440,13 @@ function Target({
         </ul>
       ) : count > 0 ? (
         <section className="fleet-target-tiles" aria-label={t`Servers targeted`}>
-          <FleetGrid servers={groups ? undefined : tiles} groups={groups} legend={false} readout={false} />
+          <FleetGrid
+            servers={groups ? undefined : tiles}
+            groups={groups}
+            legend={false}
+            readout={false}
+            picture={phone}
+          />
         </section>
       ) : (
         <p className="fleet-target-none">
@@ -479,11 +489,20 @@ function Leaving({
     // One line for each reason, its servers by name; a state's word reads in lower case after the colon.
     const byWhy = new Map<string, Server[]>();
     const add = (why: string, server: Server) => byWhy.set(why, [...(byWhy.get(why) ?? []), server]);
-    for (const s of offline) add(stateOf(s).word.toLocaleLowerCase(i18n.locale), s);
+    for (const s of offline) {
+      add(serverStateKind(s.connection) === "waiting" ? "waiting" : stateOf(s).word.toLocaleLowerCase(i18n.locale), s);
+    }
     for (const s of control) add(t`the control server`, s);
     if (release) for (const s of current) add(t`runs ${release} already`, s);
-    for (const [why, servers] of byWhy) {
+    for (const [key, servers] of byWhy) {
       const names = list(servers);
+      const first = servers[0];
+      const why =
+        key === "waiting" && first
+          ? servers.length === 1
+            ? stateOf(first).word.toLocaleLowerCase(i18n.locale)
+            : t`waiting for their agents`
+          : key;
       lines.push({ icon: "minus", text: t`${names} left out: ${why}` });
     }
   } else if (offline.length > 0) {
@@ -648,7 +667,7 @@ function Rollout({
   const waveWords = useWaveWords();
   return (
     <div className="fleet-rollout">
-      <div className="fleet-rollout-row">
+      <div className="fleet-rollout-row is-waves">
         <span className="fleet-rollout-label">{t`Waves`}</span>
         {waves.length > 0 ? (
           <ol className="fleet-waves" aria-label={t`Waves`}>
@@ -672,11 +691,11 @@ function Rollout({
           </span>
         )}
       </div>
-      <div className="fleet-rollout-row">
+      <div className="fleet-rollout-row is-switch">
         <span className="fleet-rollout-label">{t`Canary`}</span>
         <Switch checked={canary} onChange={onCanary} label={t`One server first, on its own`} />
       </div>
-      <div className="fleet-rollout-row">
+      <div className="fleet-rollout-row is-field">
         <span className="fleet-rollout-label">{t`Batch`}</span>
         <TextField
           aria-label={t`Servers in each wave`}
@@ -689,7 +708,7 @@ function Rollout({
           suffix={t`servers a wave`}
         />
       </div>
-      <div className="fleet-rollout-row">
+      <div className="fleet-rollout-row is-field">
         <span className="fleet-rollout-label">{t`Pause`}</span>
         <TextField
           aria-label={t`Minutes between waves`}
@@ -702,7 +721,7 @@ function Rollout({
           suffix={t`min between waves`}
         />
       </div>
-      <div className="fleet-rollout-row">
+      <div className="fleet-rollout-row is-switch">
         <span className="fleet-rollout-label">{t`Stop if`}</span>
         <Switch
           checked={stopFirst}
