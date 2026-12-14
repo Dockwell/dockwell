@@ -707,5 +707,81 @@ describe("what an alert asks you to do (#794)", () => {
         expect.anything(),
       );
     });
+
+    // V2 + V3: Compromised-server alerts on a released (manual-DNS) route show an
+    // honest title (never claiming no ingress server when remaining servers exist),
+    // state the detach billing/cleanup status and public DNS resolution check, and
+    // offer Review entry removal directly on the detached alert card.
+    it("renders manual-DNS compromised-server alerts with Review entry removal on detach (V2, V3)", async () => {
+      const user = userEvent.setup();
+      const planFleetEntry = vi.fn(() => ({
+        change: create(ChangeSchema, { id: "chg_rm_entry", state: ChangeState.PLANNED, plan: { fingerprint: "rm" } }),
+      }));
+      renderAt(
+        "/alerts",
+        api([working], {
+          changes: { planFleetEntry },
+          alerts: {
+            listAlerts: () => ({
+              firing: 2,
+              alerts: [
+                firing({
+                  id: "alt_detached",
+                  ruleName: "Hetzner Cloud entry health",
+                  severity: Severity.CRITICAL,
+                  variant: "cloud_entry_manual_detached",
+                  subjectName: "detach.example.com",
+                  where: "198.51.100.8, 203.0.113.10",
+                  serverName: "198.51.100.20",
+                }),
+                firing({
+                  id: "alt_removed",
+                  ruleName: "Hetzner Cloud entry health",
+                  severity: Severity.CRITICAL,
+                  variant: "cloud_entry_manual_removed",
+                  subjectName: "removed.example.com",
+                  where: "198.51.100.9, 203.0.113.10",
+                  serverName: "198.51.100.20",
+                }),
+              ],
+            }),
+          },
+        }),
+      );
+      const openRegion = await screen.findByRole("region", { name: "Open" });
+      const cards = within(openRegion).getAllByRole("article");
+      expect(cards).toHaveLength(2);
+      const [detached, removed] = cards;
+      if (!detached || !removed) throw new Error("expected two manual-DNS alert cards");
+
+      expect(
+        within(detached).getByText("detach.example.com's DNS points at a Hetzner Cloud entry with no servers"),
+      ).toBeVisible();
+      expect(within(detached).queryByText(/has no ingress server/)).not.toBeInTheDocument();
+      expect(within(detached).queryByText(/Dockwell withdrew the entry/)).not.toBeInTheDocument();
+      expect(within(detached).getByText(/keeps billing until you review its removal/)).toBeVisible();
+      expect(within(detached).getByText(/198\.51\.100\.20/)).toBeVisible();
+      expect(within(detached).getByText(/1\.1\.1\.1, 8\.8\.8\.8, 9\.9\.9\.9/)).toBeVisible();
+      expect(within(detached).getByRole("link", { name: "Open Traffic path" })).toHaveAttribute(
+        "href",
+        "/domains?traffic=detach.example.com",
+      );
+      await user.click(within(detached).getByRole("button", { name: "Review entry removal" }));
+      await waitFor(() => expect(planFleetEntry).toHaveBeenCalledTimes(1));
+      expect(planFleetEntry).toHaveBeenCalledWith(
+        expect.objectContaining({ domain: "detach.example.com", remove: true }),
+        expect.anything(),
+      );
+
+      expect(
+        within(removed).getByText("removed.example.com's DNS may still point at the removed Hetzner Cloud entry"),
+      ).toBeVisible();
+      expect(within(removed).queryByRole("button", { name: "Review entry removal" })).not.toBeInTheDocument();
+      expect(
+        within(removed).getByText(
+          /removed the Hetzner Cloud entry, but DNS for removed\.example\.com is managed outside Dockwell, so update its records by hand to point at 198\.51\.100\.20/,
+        ),
+      ).toBeVisible();
+    });
   });
 });

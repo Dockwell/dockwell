@@ -1189,6 +1189,24 @@ msgstr "已隐藏先前的控制平面备份目标"
 msgid "Dockwell couldn't read DNS receipts for {service}, so nameservers are held until every route in the zone can be checked."
 msgstr "Dockwell 无法读取 {service} 的 DNS 记录凭据，因此在检查完区域内所有路由前暂缓切换名称服务器。"
 
+msgid "Dockwell disconnected the compromised server and removed the Hetzner Cloud entry, but DNS for {service} is managed outside Dockwell, so restore a healthy ingress server and update DNS by hand. Dockwell checks public DNS (1.1.1.1, 8.8.8.8, 9.9.9.9) and closes this alert once {service} no longer resolves to {target}."
+msgstr "Dockwell 已断开受感染的服务器并移除了 Hetzner Cloud 入口，但 {service} 的 DNS 由外部管理，请恢复一台健康的入口服务器并手动更新 DNS。Dockwell 会检查公共 DNS（1.1.1.1、8.8.8.8、9.9.9.9），并在 {service} 不再解析到 {target} 后自动关闭此告警。"
+
+msgid "Dockwell disconnected the compromised server and removed the Hetzner Cloud entry, but DNS for {service} is managed outside Dockwell, so update its records by hand to point at {source}. Dockwell checks public DNS (1.1.1.1, 8.8.8.8, 9.9.9.9) and closes this alert once {service} no longer resolves to {target}."
+msgstr "Dockwell 已断开受感染的服务器并移除了 Hetzner Cloud 入口，但 {service} 的 DNS 由外部管理，请手动将其记录更新为指向 {source}。Dockwell 会检查公共 DNS（1.1.1.1、8.8.8.8、9.9.9.9），并在 {service} 不再解析到 {target} 后自动关闭此告警。"
+
+msgid "Dockwell disconnected the compromised server and removed the Hetzner Cloud entry, but DNS for {service} is managed outside Dockwell, so update its records by hand."
+msgstr "Dockwell 已断开受感染的服务器并移除了 Hetzner Cloud 入口，但 {service} 的 DNS 由外部管理，请手动更新其记录。"
+
+msgid "Dockwell disconnected the compromised server, leaving the Hetzner Cloud entry with no servers; it stays at Hetzner and keeps billing until you review its removal. DNS for {service} is managed outside Dockwell, so restore a healthy ingress server, update DNS by hand, and review entry removal. Dockwell checks public DNS (1.1.1.1, 8.8.8.8, 9.9.9.9) and closes this alert once {service} no longer resolves to {target}."
+msgstr "Dockwell 已断开受感染的服务器，Hetzner Cloud 入口已无服务器承载；该入口仍保留在 Hetzner 并继续计费，直到您审查其移除计划。{service} 的 DNS 由外部管理，请恢复一台健康的入口服务器，手动更新 DNS，并审查入口移除。Dockwell 会检查公共 DNS（1.1.1.1、8.8.8.8、9.9.9.9），并在 {service} 不再解析到 {target} 后自动关闭此告警。"
+
+msgid "Dockwell disconnected the compromised server, leaving the Hetzner Cloud entry with no servers; it stays at Hetzner and keeps billing until you review its removal. DNS for {service} is managed outside Dockwell, so update its records by hand and review entry removal."
+msgstr "Dockwell 已断开受感染的服务器，Hetzner Cloud 入口已无服务器承载；该入口仍保留在 Hetzner 并继续计费，直到您审查其移除计划。{service} 的 DNS 由外部管理，请手动更新其记录并审查入口移除。"
+
+msgid "Dockwell disconnected the compromised server, leaving the Hetzner Cloud entry with no servers; it stays at Hetzner and keeps billing until you review its removal. DNS for {service} is managed outside Dockwell, so update its records by hand to point at {source}, and review entry removal. Dockwell checks public DNS (1.1.1.1, 8.8.8.8, 9.9.9.9) and closes this alert once {service} no longer resolves to {target}."
+msgstr "Dockwell 已断开受感染的服务器，Hetzner Cloud 入口已无服务器承载；该入口仍保留在 Hetzner 并继续计费，直到您审查其移除计划。{service} 的 DNS 由外部管理，请手动将其记录更新为指向 {source}，并审查入口移除。Dockwell 会检查公共 DNS（1.1.1.1、8.8.8.8、9.9.9.9），并在 {service} 不再解析到 {target} 后自动关闭此告警。"
+
 msgid "Dockwell still holds its records at both providers, and route edits wait."
 msgstr "Dockwell 仍在两个服务商处持有它的记录，路由编辑需要等待。"
 
@@ -2233,6 +2251,12 @@ msgstr "{subject} 需先关闭 DNSSEC，才能迁移至 {where}"
 
 msgid "{subject} waits for its nameservers to point at {where}"
 msgstr "{subject} 在等待域名服务器指向 {where}"
+
+msgid "{subject}'s DNS may still point at the removed Hetzner Cloud entry"
+msgstr "{subject} 的 DNS 可能仍指向已移除的 Hetzner Cloud 入口"
+
+msgid "{subject}'s DNS points at a Hetzner Cloud entry with no servers"
+msgstr "{subject} 的 DNS 指向没有服务器的 Hetzner Cloud 入口"
 
 msgid "{subject}'s cancelled move to {where} didn't finish cleaning up"
 msgstr "{subject} 取消迁移至 {where} 后未完成清理"
@@ -3377,6 +3401,9 @@ msgstr "无备库恢复写入"
 
 msgid "Retry cleanup"
 msgstr "重试清理"
+
+msgid "Review entry removal"
+msgstr "审核入口移除计划"
 
 msgid "Turn off DNSSEC"
 msgstr "关闭 DNSSEC"
@@ -24291,8 +24318,8 @@ msgstr "在 Hetzner Cloud 入口就绪之前，流量仍由直连 DNS 承载。"
 msgid "Direct DNS carries traffic while the Hetzner Cloud entry is removed."
 msgstr "正在移除 Hetzner Cloud 入口，流量目前由直连 DNS 承载。"
 
-msgid "Direct DNS carries traffic while the failed Hetzner Cloud entry waits for cleanup. Use Review entry removal below to stop billing and finish cleanup."
-msgstr "失败的 Hetzner Cloud 入口正在等待清理，流量目前由直连 DNS 承载。请使用下方的「审核移除入口」停止计费并完成清理。"
+msgid "Direct DNS carries traffic while the failed Hetzner Cloud entry waits for cleanup."
+msgstr "失败的 Hetzner Cloud 入口正等待清理，流量目前由直连 DNS 承载。"
 
 msgid "Dockwell can't read public DNS now, so it keeps renewing through {pinned}."
 msgstr "Dockwell 现在无法读取公开 DNS，因此继续通过 {pinned} 续签。"
@@ -24333,14 +24360,14 @@ msgstr "HTTPS 证书通过 {pinned} 续签 · 公开 DNS 指向此项目之外"
 msgid "HTTPS renews through {pinned} · {pinned} can't prove it for this project"
 msgstr "HTTPS 证书通过 {pinned} 续签 · {pinned} 无法为此项目证明该域名"
 
+msgid "Hetzner Cloud entry is being removed"
+msgstr "正在移除 Hetzner Cloud 入口"
+
 msgid "Hetzner Cloud entry is being set up"
 msgstr "正在设置 Hetzner Cloud 入口"
 
-msgid "Hetzner entry is being removed"
-msgstr "正在移除 Hetzner 入口"
-
-msgid "Hetzner entry needs cleanup"
-msgstr "需要清理 Hetzner 入口"
+msgid "Hetzner Cloud entry needs cleanup"
+msgstr "Hetzner Cloud 入口需要清理"
 
 msgid "It can't reach replicas on other servers"
 msgstr "它无法连接其他服务器上的副本"
@@ -24353,6 +24380,13 @@ msgstr "它的代理已过时，因此不提供这个域名"
 
 msgid "Method"
 msgstr "方法"
+
+msgid "More"
+msgstr "更多"
+
+#. placeholder {0}: path.domain
+msgid "More actions for {0} move"
+msgstr "{0} 迁移的更多操作"
 
 msgid "Move DNS provider"
 msgstr "迁移 DNS 提供商"
@@ -24538,9 +24572,6 @@ msgstr "通过 {provider} 续签 · 域名已迁移到 {provider}"
 msgid "Renews through {provider} · the move was cancelled"
 msgstr "通过 {provider} 续签 · 迁移已取消"
 
-msgid "Review entry removal"
-msgstr "审核入口移除计划"
-
 msgid "Route"
 msgstr "路由"
 
@@ -24587,8 +24618,8 @@ msgstr "这台服务器没有用这个域名的证书响应"
 msgid "This server's agent is outdated, so it doesn't serve this domain"
 msgstr "这台服务器的代理已过时，因此不提供这个域名"
 
-msgid "Traffic is moving to the Hetzner Cloud entry. DNS provider moves open once it is ready."
-msgstr "流量正在切换至 Hetzner Cloud 入口。就绪后即可迁移 DNS 服务商。"
+msgid "Traffic is moving to the Hetzner Cloud entry."
+msgstr "流量正在切往 Hetzner Cloud 入口。"
 
 msgid "Use automatic certificate"
 msgstr "改用自动证书"
@@ -24785,9 +24816,6 @@ msgstr "正在完成迁移"
 
 msgid "Missing answers"
 msgstr "缺少解析响应"
-
-msgid "More"
-msgstr "更多"
 
 msgid "More actions for {zone} move"
 msgstr "{zone} 迁移的更多操作"

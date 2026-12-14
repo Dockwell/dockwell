@@ -861,7 +861,7 @@ func TestRemovalProtectsAHetznerEntrysLastTarget(t *testing.T) {
 				}
 				plan, err := m.Engine.RemoveServer(ctx, removal, byAdmin)
 				if tc.refused {
-					if err == nil || !strings.Contains(err.Error(), "Add a server to pool edge or remove the Hetzner entry first") {
+					if err == nil || !strings.Contains(err.Error(), "Add a server to pool edge or remove the Hetzner Cloud entry first") {
 						t.Fatalf("unexpected result for last-target removal: %v", err)
 					}
 					if targets, exists, _ := fake.entryState(); !routes.dns || !exists || !slices.Equal(targets, []int64{7}) {
@@ -1184,14 +1184,18 @@ func TestManualDNSRemovalNoteAndCompromisedAlert(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		// E5: Compromised server removal on a manual-DNS route (EntryRoutes.Fallback
-		// returns false, nil because Dockwell does not manage DNS): alert must NOT
-		// say "Dockwell withdrew", must say managed outside Dockwell, name the entry
-		// address (198.51.100.8), and list the remaining ingress server address (198.51.100.20).
+		// E5 + V2 + V3: Compromised server removal on a manual-DNS route
+		// (EntryRoutes.Fallback returns false, nil because Dockwell does not
+		// manage DNS).
+		// 1. Detach path (entryRemoved=false): the entry stays at Hetzner in
+		//    cleanup and keeps billing; title must NOT say "has no ingress
+		//    server", variant is cloud_entry_manual_detached, detail names
+		//    cleanup/billing, the entry address (198.51.100.8), the remaining
+		//    ingress server (198.51.100.20), and how public DNS is checked.
 		routing.direct = false
 		s := &spec.FleetEntry{Provider: Hetzner, Pool: "edge"}
-		if err := m.fallback(t.Context(), &a, s, revision.CloudEdit{RemovedServer: "srv_1", Compromised: true}); err != nil {
-			t.Fatalf("E5 manual-DNS compromised fallback: %v", err)
+		if err := m.fallback(t.Context(), &a, s, revision.CloudEdit{RemovedServer: "srv_1", Compromised: true}, false); err != nil {
+			t.Fatalf("E5/V2 manual-DNS compromised detach fallback: %v", err)
 		}
 		var alert store.Alert
 		if err := m.DB.View(t.Context(), func(tx *store.Tx) error {
@@ -1199,14 +1203,102 @@ func TestManualDNSRemovalNoteAndCompromisedAlert(t *testing.T) {
 			alert, aerr = tx.OpenAlertFor(t.Context(), store.CloudEntryUnavailableAlert, domain)
 			return aerr
 		}); err != nil {
-			t.Fatalf("E5 expected open unavailable alert: %v", err)
+			t.Fatalf("E5/V2 expected open detach unavailable alert: %v", err)
+		}
+		if strings.Contains(alert.Title, "has no ingress server") ||
+			!strings.Contains(alert.Title, "Hetzner Cloud entry with no servers") {
+			t.Fatalf("V2 detach alert title = %q", alert.Title)
 		}
 		if strings.Contains(alert.Detail, "Dockwell withdrew") ||
-			!strings.Contains(alert.Detail, "managed outside Dockwell") ||
+			strings.Contains(alert.Detail, "and removed the Hetzner Cloud entry") ||
+			!strings.Contains(alert.Detail, "keeps billing") ||
+			!strings.Contains(alert.Detail, "review entry removal") ||
+			!strings.Contains(alert.Detail, "managed outside Dockwell, so its records may still point at") ||
 			!strings.Contains(alert.Detail, a.IPv4) ||
-			!strings.Contains(alert.Detail, "198.51.100.20") {
-			t.Fatalf("E5 manual-DNS compromised alert detail = %q", alert.Detail)
+			!strings.Contains(alert.Detail, "198.51.100.20") ||
+			!strings.Contains(alert.Detail, "1.1.1.1, 8.8.8.8, 9.9.9.9") {
+			t.Fatalf("V2/V3 detach alert detail = %q", alert.Detail)
 		}
+		if !strings.Contains(alert.Facts, `"variant":"cloud_entry_manual_detached"`) ||
+			!strings.Contains(alert.Facts, a.IPv4) ||
+			!strings.Contains(alert.Facts, "203.0.113.10") {
+			t.Fatalf("V2/V3 detach alert facts = %q", alert.Facts)
+		}
+
+		// V3: resolveUnavailable reads public DNS for the released route.
+		// - Lookup error: stays open (fail-closed).
+		// - Still returning entry IP (198.51.100.8): stays open.
+		// - Still returning removed server IP (203.0.113.10): stays open.
+		// - Returning only remaining ingress server (198.51.100.20): closes!
+		assertAlertOpen := func(wantOpen bool, phase string) {
+			t.Helper()
+			var open bool
+			if err := m.DB.View(t.Context(), func(tx *store.Tx) error {
+				_, aerr := tx.OpenAlertFor(t.Context(), store.CloudEntryUnavailableAlert, domain)
+				if aerr == nil {
+					open = true
+					return nil
+				}
+				if errors.Is(aerr, store.ErrNotFound) {
+					return nil
+				}
+				return aerr
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if open != wantOpen {
+				t.Fatalf("V3 %s: alert open = %v, want %v", phase, open, wantOpen)
+			}
+		}
+		m.LookupPublic = func(context.Context, string) ([]string, error) {
+			return nil, errors.New("resolvers unreachable")
+		}
+		m.resolveUnavailable(t.Context())
+		assertAlertOpen(true, "lookup error")
+
+		m.LookupPublic = func(context.Context, string) ([]string, error) {
+			return []string{a.IPv4, "198.51.100.20"}, nil
+		}
+		m.resolveUnavailable(t.Context())
+		assertAlertOpen(true, "entry IP still in public DNS")
+
+		m.LookupPublic = func(context.Context, string) ([]string, error) {
+			return []string{"203.0.113.10", "198.51.100.20"}, nil
+		}
+		m.resolveUnavailable(t.Context())
+		assertAlertOpen(true, "removed server IP still in public DNS")
+
+		m.LookupPublic = func(context.Context, string) ([]string, error) {
+			return []string{"198.51.100.20"}, nil
+		}
+		m.resolveUnavailable(t.Context())
+		assertAlertOpen(false, "public DNS switched to remaining ingress server")
+
+		// 2. Removed-entry path (entryRemoved=true): says entry was removed,
+		//    includes comma before "so", title does not claim no ingress server,
+		//    variant is cloud_entry_manual_removed, and closes on public DNS.
+		if err := m.fallback(t.Context(), &a, s, revision.CloudEdit{RemovedServer: "srv_1", Compromised: true}, true); err != nil {
+			t.Fatalf("E5/V2 manual-DNS compromised remove fallback: %v", err)
+		}
+		if err := m.DB.View(t.Context(), func(tx *store.Tx) error {
+			var aerr error
+			alert, aerr = tx.OpenAlertFor(t.Context(), store.CloudEntryUnavailableAlert, domain)
+			return aerr
+		}); err != nil {
+			t.Fatalf("E5/V2 expected open removed-entry unavailable alert: %v", err)
+		}
+		if strings.Contains(alert.Title, "has no ingress server") ||
+			!strings.Contains(alert.Title, "removed Hetzner Cloud entry") {
+			t.Fatalf("V2 removed-entry alert title = %q", alert.Title)
+		}
+		if !strings.Contains(alert.Detail, "and removed the Hetzner Cloud entry, but DNS for "+domain+" is managed outside Dockwell, so its records may still point at "+a.IPv4) ||
+			!strings.Contains(alert.Detail, "198.51.100.20") ||
+			!strings.Contains(alert.Detail, "1.1.1.1, 8.8.8.8, 9.9.9.9") ||
+			!strings.Contains(alert.Facts, `"variant":"cloud_entry_manual_removed"`) {
+			t.Fatalf("V2/V3 removed-entry alert detail=%q facts=%q", alert.Detail, alert.Facts)
+		}
+		m.resolveUnavailable(t.Context())
+		assertAlertOpen(false, "removed-entry alert closes once public DNS points at 198.51.100.20")
 
 		// E6/E7: PlanEntry(remove: true) on the manual-DNS route lists both ingress
 		// addresses in the review note, plans "Delete the entry at Hetzner", and

@@ -1017,9 +1017,11 @@ export const flow: Flow = {
         await dns.getByText("Moving to Hetzner · waiting for delegation").waitFor({ timeout: SEEN_WITHIN });
         await page.unroute(listAlertsRe);
 
-        // Cancel move while waiting for delegation -> returns to Cloudflare alone.
+        // Cancel move while waiting for delegation (inside the standalone More menu) -> returns to Cloudflare alone.
         step("DNS move: cancel move while waiting for delegation, then re-start and finish");
-        await dns.getByRole("button", { name: "Cancel move" }).click();
+        await dns.getByRole("button", { name: `More actions for ${FLEET_DOMAIN} move` }).click();
+        await page.getByRole("menuitem", { name: "Release DNS management" }).waitFor();
+        await page.getByRole("menuitem", { name: "Cancel move" }).click();
         const cancelPlan = onTop(page.getByRole("dialog", { name: "Review plan" }));
         await cancelPlan
           .getByText(/Removes Dockwell's records for move-fleet\.example\.com at Hetzner/)
@@ -1037,9 +1039,11 @@ export const flow: Flow = {
         await dns.getByRole("button", { name: "Check again" }).click();
         await dns.getByText("Moving to Hetzner · delegation updating").waitFor({ timeout: SEEN_WITHIN });
         await dns.getByText("Renews through Cloudflare · public DNS doesn't agree on Hetzner yet").waitFor();
-        if ((await dns.getByRole("button", { name: "Cancel move" }).count()) > 0) {
+        await dns.getByRole("button", { name: `More actions for ${FLEET_DOMAIN} move` }).click();
+        if ((await page.getByRole("menuitem", { name: "Cancel move" }).count()) > 0) {
           fail("Cancel move was still shown during split delegation");
         }
+        await page.keyboard.press("Escape");
 
         await dns.getByRole("button", { name: "Check again" }).click();
         await dns.getByText("Moving to Hetzner · waiting for answers").waitFor({ timeout: SEEN_WITHIN });
@@ -1049,9 +1053,11 @@ export const flow: Flow = {
           .first()
           .waitFor();
         await dns.getByText("oxygen.ns.hetzner.com doesn't answer with edge-2's address 198.51.100.20").waitFor();
-        if ((await dns.getByRole("button", { name: "Cancel move" }).count()) > 0) {
+        await dns.getByRole("button", { name: `More actions for ${FLEET_DOMAIN} move` }).click();
+        if ((await page.getByRole("menuitem", { name: "Cancel move" }).count()) > 0) {
           fail("Cancel move was still shown after delegation moved to Hetzner");
         }
+        await page.keyboard.press("Escape");
 
         await dns.getByRole("button", { name: "Check again" }).click();
         await dns.getByText(/Ready to switch in 1 d 4 h ·/).waitFor({ timeout: SEEN_WITHIN });

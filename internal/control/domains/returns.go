@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -102,7 +103,10 @@ type awaited struct {
 	placed, replicas []string
 }
 
-// Once adds every awaited server that's ready to its routes, in one change.
+// Once adds every awaited server that's ready to its routes, proposing and
+// applying one change per domain so a refusal on one domain (for example, a
+// Hetzner Cloud entry domain) does not block returning servers for the others
+// (ADR 0138, V4).
 func (r *Returns) Once(ctx context.Context) error {
 	var routes []awaited
 	// The fleet as the store has it, by ID: a server not in it has left, and isn't awaited any more.
@@ -184,22 +188,37 @@ func (r *Returns) Once(ctx context.Context) error {
 	if r.Mesh != nil {
 		mesh = r.Mesh()
 	}
-	edits, notes, summary := returning(routes, r.Ready, mesh, fleet)
-	if len(edits) == 0 {
-		return nil
+	byDomain := map[string][]awaited{}
+	var order []string
+	for _, a := range routes {
+		domain := strings.ToLower(route.Where(a.spec))
+		if _, ok := byDomain[domain]; !ok {
+			order = append(order, domain)
+		}
+		byDomain[domain] = append(byDomain[domain], a)
 	}
+	slices.Sort(order)
 	by := revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic}
-	plan, err := r.Engine.Propose(ctx, revision.Proposal{Summary: summary, Actor: by.Actor, Via: by.Via, Edits: edits, Notes: notes})
-	if err != nil {
-		return err
+	var errs []error
+	for _, domain := range order {
+		edits, notes, summary := returning(byDomain[domain], r.Ready, mesh, fleet)
+		if len(edits) == 0 {
+			continue
+		}
+		plan, err := r.Engine.Propose(ctx, revision.Proposal{Summary: summary, Actor: by.Actor, Via: by.Via, Edits: edits, Notes: notes})
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", domain, err))
+			continue
+		}
+		if err := r.Engine.Apply(ctx, plan.Change); err != nil {
+			// A plan that didn't apply isn't left behind: the next look makes another.
+			_ = r.Engine.Discard(context.WithoutCancel(ctx), plan.Change, by)
+			errs = append(errs, fmt.Errorf("%s: %w", domain, err))
+			continue
+		}
+		r.Logger.InfoContext(ctx, "updated the servers the domains served from every server wait for", slog.String("domain", domain), slog.String("change", plan.Change))
 	}
-	if err := r.Engine.Apply(ctx, plan.Change); err != nil {
-		// A plan that didn't apply isn't left behind: the next look makes another.
-		_ = r.Engine.Discard(context.WithoutCancel(ctx), plan.Change, by)
-		return err
-	}
-	r.Logger.InfoContext(ctx, "updated the servers the domains served from every server wait for", slog.String("change", plan.Change))
-	return nil
+	return errors.Join(errs...)
 }
 
 // leavingProxyMove reports whether pub has an active DNS provider move off

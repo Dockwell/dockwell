@@ -52,6 +52,7 @@ import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { FleetEntrySheet, useHetznerOptions } from "../servers/ProvisionServer";
 import { type ServerStateFix, ServerStateFixButton, serverStateKind, useServerState } from "../servers/serverState";
 import { useFleetView } from "../servers/useFleet";
+import { ActionMenu, type MenuAction } from "../shell/ActionMenu";
 import { useWebsites } from "../websites/website";
 import { useLiveServerCheck } from "./fleetLive";
 import { LinkHoldAction, LinkHoldReason, LinkHoldState } from "./LinkHold";
@@ -604,17 +605,14 @@ export function TrafficPathView({ path, dnsMoveActions }: { path: Path; dnsMoveA
               tone={path.pendingCloudEntry.cleanupNeeded ? "warning" : "info"}
               title={
                 path.pendingCloudEntry.cleanupNeeded
-                  ? t`Hetzner entry needs cleanup`
+                  ? t`Hetzner Cloud entry needs cleanup`
                   : path.pendingCloudEntry.removalPending
-                    ? t`Hetzner entry is being removed`
+                    ? t`Hetzner Cloud entry is being removed`
                     : t`Hetzner Cloud entry is being set up`
               }
             >
               {path.pendingCloudEntry.cleanupNeeded ? (
-                <Trans>
-                  Direct DNS carries traffic while the failed Hetzner Cloud entry waits for cleanup. Use Review entry
-                  removal below to stop billing and finish cleanup.
-                </Trans>
+                <Trans>Direct DNS carries traffic while the failed Hetzner Cloud entry waits for cleanup.</Trans>
               ) : path.pendingCloudEntry.removalPending ? (
                 path.cloudEntry ? (
                   <Trans>The Hetzner Cloud entry still carries traffic until Dockwell restores direct DNS.</Trans>
@@ -622,7 +620,7 @@ export function TrafficPathView({ path, dnsMoveActions }: { path: Path; dnsMoveA
                   <Trans>Direct DNS carries traffic while the Hetzner Cloud entry is removed.</Trans>
                 )
               ) : path.cloudEntry ? (
-                <Trans>Traffic is moving to the Hetzner Cloud entry. DNS provider moves open once it is ready.</Trans>
+                <Trans>Traffic is moving to the Hetzner Cloud entry.</Trans>
               ) : (
                 <Trans>Direct DNS carries traffic until the Hetzner Cloud entry is ready.</Trans>
               )}
@@ -1190,6 +1188,25 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
       move.expectedNameservers.length > 0;
     const siblingOtherConn = move.siblingOtherConnection;
     const standaloneFromConn = move.fromProvider || fromLabel;
+    const standaloneMoreActions: MenuAction[] = [];
+    if (move.canCancel && dnsMoveActions?.mayMoveDns && (!move.toUnreadable || dnsMoveActions.mayForceCheck)) {
+      standaloneMoreActions.push({
+        id: "cancel-move",
+        icon: "undo",
+        danger: true,
+        label: move.toUnreadable ? t`Cancel and release new records` : t`Cancel move`,
+        onSelect: () => dnsMoveActions.onCancel(move.toUnreadable),
+      });
+    }
+    if (dnsMoveActions?.mayForceCheck && dnsMoveActions.onReleaseDns) {
+      standaloneMoreActions.push({
+        id: "release-dns",
+        icon: "x",
+        danger: true,
+        label: t`Release DNS management`,
+        onSelect: dnsMoveActions.onReleaseDns,
+      });
+    }
     return (
       <div className="traffic-dns-move">
         {cloudSubtitle ? <p className="traffic-step-sub">{cloudSubtitle}</p> : null}
@@ -1341,15 +1358,12 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
               {move.fromUnreadable ? <Trans>Finish and release old records</Trans> : <Trans>Finish move</Trans>}
             </Button>
           ) : null}
-          {move.canCancel && dnsMoveActions?.mayMoveDns && (!move.toUnreadable || dnsMoveActions.mayForceCheck) ? (
-            <Button variant="ghost" size="sm" onClick={() => dnsMoveActions.onCancel(move.toUnreadable)}>
-              {move.toUnreadable ? <Trans>Cancel and release new records</Trans> : <Trans>Cancel move</Trans>}
-            </Button>
-          ) : null}
-          {dnsMoveActions?.mayForceCheck && dnsMoveActions.onReleaseDns ? (
-            <Button variant="ghost" size="sm" onClick={dnsMoveActions.onReleaseDns}>
-              <Trans>Release DNS management</Trans>
-            </Button>
+          {standaloneMoreActions.length > 0 ? (
+            <ActionMenu
+              label={t`More actions for ${path.domain} move`}
+              text={t`More`}
+              actions={standaloneMoreActions}
+            />
           ) : null}
         </div>
         <div className="traffic-dns-groups">

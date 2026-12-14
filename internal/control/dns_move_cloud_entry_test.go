@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/netip"
 	"slices"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders/cftest"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders/hztest"
+	"github.com/dockwell/dockwell/internal/control/domains"
 	"github.com/dockwell/dockwell/internal/control/publish"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/cloud"
@@ -1324,6 +1326,248 @@ func TestCloudEntryRouteEditsKeepDNSDuringTransitionAndRefuseServerChanges(t *te
 		}) {
 			t.Fatalf("E1b committed-removal port edit deleted entry A %s: cf=%+v", lbV4, cfAfterCommitted)
 		}
+
+		// V1: Server removal during a partial fallback on a ready Hetzner Cloud entry.
+		t.Run("V1_partial_fallback_server_removal", func(t *testing.T) {
+			ms2 := newDNSMoveStandOn(t, backend)
+			ms2.wireCloudTrafficEntry()
+			ms2.f.engine.SetCloudProvider(noopCloudEntryProvider{})
+			ms2.f.server.fleetIngress.records.External = func(ctx context.Context, d string) (bool, bool, error) {
+				return cloudOwnsDNS(ctx, ms2.f.store, d)
+			}
+			const v1Domain = "v1-partial.example.com"
+			const v1LB = "198.51.100.65"
+			ms2.seedLiveFleetDomainOnCloudflare(t, "v1-partial", v1Domain)
+			v1Asset := store.CloudAsset{
+				ResourceID: "cld_v1_partial", Marker: "dw-v1-1", Kind: string(cloud.EntryKind),
+				Name: v1Domain, IPv4: v1LB, Location: "fsn1", State: "ready",
+			}
+			ms2.seedReadyCloudEntry(t, v1Asset, false)
+
+			// Locate the entry receipt and ms2.second's withdrawn direct A receipt.
+			var entryRec store.CloudflareRecord
+			var secondRec store.CloudflareRecord
+			if err := ms2.f.store.View(t.Context(), func(tx *store.Tx) error {
+				rows, rerr := tx.CloudflareRecordsAll(t.Context())
+				for _, r := range rows {
+					if !strings.EqualFold(r.Name, v1Domain) || r.Provider != "cloudflare" || r.Type != "A" {
+						continue
+					}
+					if r.Fleet && r.ServerID == "" {
+						entryRec = r
+					} else if r.ServerID == ms2.second {
+						secondRec = r
+					}
+				}
+				return rerr
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if entryRec.ID == "" || secondRec.ID == "" {
+				t.Fatalf("missing receipts: entry=%+v second=%+v", entryRec, secondRec)
+			}
+
+			// PutBack runs on ms2.second's direct A (partial fallback while entry stays ready).
+			if err := ms2.f.server.publisher.PutBack(t.Context(), secondRec.ID); err != nil {
+				t.Fatalf("PutBack second server direct A: %v", err)
+			}
+
+			// Case A (last live record refusal): temporarily hide the entry A record
+			// and receipt so Cloudflare has ONLY ms2.second's direct A (ms2.server's
+			// direct A is still withdrawn). PlanRemoveServer(ms2.second) must refuse
+			// because deleting ms2.second's A would leave Cloudflare with no A address.
+			ms2.cf.Remove("example.com", entryRec.ID)
+			if err := ms2.f.store.Update(t.Context(), func(tx *store.Tx) error {
+				return tx.DeleteCloudflareRecord(t.Context(), entryRec.ID)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ms2.person.PlanRemoveServer(t.Context(), connect.NewRequest(&dockwellv1.PlanRemoveServerRequest{
+				ServerId: ms2.second,
+			})); err == nil ||
+				!strings.Contains(err.Error(), "points only at") ||
+				!strings.Contains(err.Error(), "leave no A address") ||
+				!strings.Contains(err.Error(), "Retry the Hetzner Cloud entry's fallback first") {
+				t.Fatalf("V1 last-live-direct PlanRemoveServer = %v, want fact+consequence+fix refusal", err)
+			}
+
+			// Case B (reviewer's exact probe): restore the live entry A beside
+			// ms2.second's published direct A. PlanRemoveServer(ms2.second) applies
+			// and deletes ms2.second's live A at Cloudflare + receipt, leaving only
+			// the entry A live.
+			entryRec.ID = ms2.cf.Put("example.com", cftest.Record{
+				Type: "A", Name: v1Domain, Content: v1LB, TTL: 60, Comment: entryRec.Comment,
+			})
+			if err := ms2.f.store.Update(t.Context(), func(tx *store.Tx) error {
+				return tx.PutCloudflareRecord(t.Context(), entryRec)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			rmPlan, err := ms2.person.PlanRemoveServer(t.Context(), connect.NewRequest(&dockwellv1.PlanRemoveServerRequest{
+				ServerId: ms2.second,
+			}))
+			if err != nil {
+				t.Fatalf("V1 PlanRemoveServer(second) during partial fallback: %v", err)
+			}
+			if got := ms2.applyChange(t, rmPlan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+				t.Fatalf("V1 PlanRemoveServer apply = %v (%s)", got.GetState(), got.GetError())
+			}
+			for _, rec := range ms2.cf.Records("example.com") {
+				if strings.EqualFold(rec.Name, v1Domain) && rec.Type == "A" && rec.Content == secondRec.Content {
+					t.Fatalf("V1 removed server direct A %s stayed live at Cloudflare: %+v", secondRec.Content, ms2.cf.Records("example.com"))
+				}
+			}
+			if !slices.ContainsFunc(ms2.cf.Records("example.com"), func(rec cftest.Record) bool {
+				return strings.EqualFold(rec.Name, v1Domain) && rec.Type == "A" && rec.Content == v1LB
+			}) {
+				t.Fatalf("V1 entry A %s was lost during server removal: %+v", v1LB, ms2.cf.Records("example.com"))
+			}
+			if err := ms2.f.store.View(t.Context(), func(tx *store.Tx) error {
+				rows, rerr := tx.CloudflareRecordsAll(t.Context())
+				for _, r := range rows {
+					if strings.EqualFold(r.Name, v1Domain) && r.ServerID == ms2.second {
+						t.Fatalf("V1 removed server receipt stayed in store: %+v", r)
+					}
+				}
+				return rerr
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+
+		// V5: Editing publish settings on a released (ROUTE_WAY_FRONT) route with a
+		// Hetzner Cloud entry must refuse with "Remove the Hetzner Cloud entry first"
+		// and NOT suggest "Move its DNS provider in Traffic path".
+		t.Run("V5_released_route_refusal_no_impossible_move", func(t *testing.T) {
+			ms3 := newDNSMoveStandOn(t, backend)
+			ms3.wireCloudTrafficEntry()
+			ms3.f.engine.SetCloudProvider(noopCloudEntryProvider{})
+			const relDomain = "v5-released.example.com"
+			// Create a released (ROUTE_WAY_FRONT) fleet route.
+			res, err := ms3.person.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+				Summary: "Seed released fleet route",
+				Edits: []*dockwellv1.Edit{{
+					Resource: &dockwellv1.ResourceRef{Kind: "route", Scope: ms3.env, Name: "v5-rel"},
+					Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+						Domain: relDomain, Service: "web", Port: 8080,
+						Fleet:   &resourcev1.RouteFleet{},
+						Publish: &resourcev1.RoutePublish{Way: resourcev1.RouteWay_ROUTE_WAY_FRONT},
+					}}},
+					Servers: []string{ms3.server, ms3.second},
+				}},
+			}))
+			if err != nil {
+				t.Fatalf("seed released route: %v", err)
+			}
+			if got := ms3.applyChange(t, res.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+				t.Fatalf("apply released route = %v (%s)", got.GetState(), got.GetError())
+			}
+			if err := ms3.f.store.Update(t.Context(), func(tx *store.Tx) error {
+				return tx.PutCloudAsset(t.Context(), store.CloudAsset{
+					ResourceID: "cld_v5_rel", Marker: "dw-v5-1", Kind: string(cloud.EntryKind),
+					Name: relDomain, IPv4: "198.51.100.66", Location: "fsn1", State: "ready",
+				})
+			}); err != nil {
+				t.Fatal(err)
+			}
+			_, err = ms3.person.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+				Summary: "Reconnect released entry domain directly",
+				Edits: []*dockwellv1.Edit{{
+					Resource: &dockwellv1.ResourceRef{Kind: "route", Scope: ms3.env, Name: "v5-rel"},
+					Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+						Domain: relDomain, Service: "web", Port: 8080,
+						Fleet:   &resourcev1.RouteFleet{},
+						Publish: &resourcev1.RoutePublish{Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+					}}},
+					Servers: []string{ms3.server, ms3.second},
+				}},
+			}))
+			if err == nil ||
+				!strings.Contains(err.Error(), "Remove the Hetzner Cloud entry first") ||
+				strings.Contains(err.Error(), "Move its DNS provider in Traffic path") {
+				t.Fatalf("V5 released entry route publish edit = %v, want Remove-only refusal without impossible Move fix", err)
+			}
+		})
+
+		// V4: Returning-servers job plans per domain through the real revision engine
+		// and Publisher so a Hetzner Cloud entry domain's refusal does not block a
+		// normal direct fleet domain from getting its returning server back.
+		t.Run("V4_returning_servers_per_domain_with_cloud_entry", func(t *testing.T) {
+			ms4 := newDNSMoveStandOn(t, backend)
+			ms4.wireCloudTrafficEntry()
+			ms4.f.engine.SetCloudProvider(noopCloudEntryProvider{})
+			const entryDom, directDom = "a-entry-ret.example.com", "b-direct-ret.example.com"
+			seedAwaiting := func(name, dom string) {
+				t.Helper()
+				plan, err := ms4.person.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+					Summary: "Seed awaiting route " + name,
+					Edits: []*dockwellv1.Edit{{
+						Resource: &dockwellv1.ResourceRef{Kind: "route", Scope: ms4.env, Name: name},
+						Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+							Domain: dom, Service: "web", Port: 8080,
+							Fleet:   &resourcev1.RouteFleet{Awaiting: []string{ms4.second}},
+							Publish: &resourcev1.RoutePublish{Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+						}}},
+						Servers: []string{ms4.server},
+					}},
+				}))
+				if err != nil {
+					t.Fatalf("propose %s: %v", name, err)
+				}
+				if got := ms4.applyChange(t, plan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+					t.Fatalf("apply %s = %v (%s)", name, got.GetState(), got.GetError())
+				}
+			}
+			seedAwaiting("entry-ret", entryDom)
+			seedAwaiting("direct-ret", directDom)
+			// Attach a ready Hetzner Cloud entry to entryDom so checkEntryRoute refuses server-set growth.
+			if err := ms4.f.store.Update(t.Context(), func(tx *store.Tx) error {
+				return tx.PutCloudAsset(t.Context(), store.CloudAsset{
+					ResourceID: "cld_v4_entry", Marker: "dw-v4-1", Kind: string(cloud.EntryKind),
+					Name: entryDom, IPv4: "198.51.100.67", Location: "fsn1", State: "ready",
+				})
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			ret := &domains.Returns{
+				DB:      ms4.f.store,
+				Decoder: ms4.f.server.fleetIngress.records.Decoder,
+				Engine:  ms4.f.server.changes,
+				Ready:   func(id string) bool { return id == ms4.second },
+				Mesh:    func() map[string]bool { return map[string]bool{ms4.server: true, ms4.second: true} },
+				Logger:  slog.New(slog.DiscardHandler),
+			}
+			err := ret.Once(t.Context())
+			if err == nil || !strings.Contains(err.Error(), entryDom) || !strings.Contains(err.Error(), "Hetzner Cloud entry") {
+				t.Fatalf("V4 Returns.Once error = %v, want refusal naming %s and Hetzner Cloud entry", err, entryDom)
+			}
+			// Verify directDom got ms4.second back while entryDom stayed on ms4.server alone.
+			checkRoute := func(name string) []string {
+				t.Helper()
+				var on []string
+				if err := ms4.f.store.View(t.Context(), func(tx *store.Tx) error {
+					row, rerr := tx.GetResource(t.Context(), "route", ms4.env, name)
+					if rerr != nil {
+						return rerr
+					}
+					on, rerr = tx.Placement(t.Context(), row.ID, row.Revision)
+					return rerr
+				}); err != nil {
+					t.Fatal(err)
+				}
+				slices.Sort(on)
+				return on
+			}
+			wantBoth := []string{ms4.server, ms4.second}
+			slices.Sort(wantBoth)
+			if got := checkRoute("direct-ret"); !slices.Equal(got, wantBoth) {
+				t.Fatalf("V4 direct-ret servers = %v, want %v (returning server admitted despite entry domain refusal)", got, wantBoth)
+			}
+			if got := checkRoute("entry-ret"); !slices.Equal(got, []string{ms4.server}) {
+				t.Fatalf("V4 entry-ret servers = %v, want [%s]", got, ms4.server)
+			}
+		})
 	})
 }
 

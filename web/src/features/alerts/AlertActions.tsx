@@ -77,6 +77,9 @@ export function serviceAt(
  */
 export function AlertActions({ alert, size = "sm" }: { alert: Alert; size?: "sm" | "md" }) {
   const { t } = useLingui();
+  const may = useMay();
+  const sheet = useChangeSheet();
+  const transport = useTransport();
   const services = useServices().data ?? [];
   const domains = useAllDomains().last?.domains ?? [];
   const checks = useChecks().data?.checks ?? [];
@@ -114,6 +117,41 @@ export function AlertActions({ alert, size = "sm" }: { alert: Alert; size?: "sm"
 
   if (alert.variant === "cloud_entry_targets" || alert.variant === "cloud_entry_unavailable")
     return to("domains", "/domains", t`Open Domains`);
+  if (alert.variant === "cloud_entry_manual_detached" || alert.variant === "cloud_entry_manual_removed") {
+    const domain = alert.subjectName;
+    const canRemoveEntry =
+      alert.variant === "cloud_entry_manual_detached" &&
+      alert.state !== AlertState.RESOLVED &&
+      domain !== "" &&
+      may(ChangeService.method.planFleetEntry, { install: true }).allowed;
+    return (
+      <div className="alerts-actions">
+        {canRemoveEntry ? (
+          <Button
+            variant="primary"
+            size={size}
+            onClick={(e) => {
+              e.stopPropagation();
+              const client = createClient(ChangeService, transport);
+              sheet.open({
+                kind: "plan",
+                make: () => client.planFleetEntry({ domain, remove: true }),
+              });
+            }}
+          >
+            <Trans>Review entry removal</Trans>
+          </Button>
+        ) : null}
+        {domain ? (
+          <RouterButtonLink to="/domains" search={{ traffic: domain }} icon="arrow-right" {...small}>
+            <Trans>Open Traffic path</Trans>
+          </RouterButtonLink>
+        ) : (
+          to("domains", "/domains", t`Open Domains`)
+        )}
+      </div>
+    );
+  }
 
   let actions: (ReactNode | null)[] = [];
   switch (alert.condition) {

@@ -53,7 +53,12 @@ type Manager struct {
 	EntryRoutes EntryRoutes
 	// CheckDNS verifies that a replacement Hetzner Cloud project token can still
 	// reach and write the DNS zones of any Hetzner DNS provider reusing it (M3).
-	CheckDNS        func(ctx context.Context, token string, zones []string) error
+	CheckDNS func(ctx context.Context, token string, zones []string) error
+	// LookupPublic resolves a released (manual-DNS) domain's public A/AAAA
+	// addresses to close manual-DNS compromised-server alerts once DNS moves off
+	// the detached/removed entry and removed server (ADR 0138, V3). Nil uses
+	// dnsproviders.LookupPublicAddresses (1.1.1.1, 8.8.8.8, 9.9.9.9).
+	LookupPublic    func(ctx context.Context, domain string) ([]string, error)
 	Logger          *slog.Logger
 	entryOperations sync.Map
 	targetChecks    sync.Map

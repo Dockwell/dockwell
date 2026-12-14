@@ -162,7 +162,7 @@ describe("a fleet domain's traffic path", () => {
       servers: { listHetznerOptions: () => ({ connected: true }) },
     });
     const dns = await screen.findByRole("listitem", { name: "DNS" });
-    expect(within(dns).getByText("Hetzner entry needs cleanup")).toBeInTheDocument();
+    expect(within(dns).getByText("Hetzner Cloud entry needs cleanup")).toBeInTheDocument();
     expect(within(dns).getByText("A 192.0.2.1")).toBeInTheDocument();
     expect(within(dns).queryByText("Hetzner load balancer")).not.toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Review entry removal" })).toBeInTheDocument();
@@ -1566,8 +1566,9 @@ describe("a fleet domain's traffic path", () => {
         );
       });
 
-      // Clicking Cancel move calls PlanDnsProviderMove with CANCEL.
-      await user.click(within(dns).getByRole("button", { name: "Cancel move" }));
+      // Clicking Cancel move inside the More menu calls PlanDnsProviderMove with CANCEL.
+      await user.click(within(dns).getByRole("button", { name: "More actions for app.example.com move" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Cancel move" }));
       await waitFor(() => {
         expect(planMove).toHaveBeenCalledWith(
           expect.objectContaining({ domain: "app.example.com", action: DnsProviderMoveAction.CANCEL }),
@@ -1763,7 +1764,9 @@ describe("a fleet domain's traffic path", () => {
       );
       const dns = await screen.findByRole("listitem", { name: "DNS" });
       expect(within(dns).getByText("Ready to switch to Hetzner")).toBeVisible();
-      expect(within(dns).queryByRole("button", { name: "Cancel move" })).not.toBeInTheDocument();
+      await user.click(within(dns).getByRole("button", { name: "More actions for app.example.com move" }));
+      expect(screen.queryByRole("menuitem", { name: "Cancel move" })).not.toBeInTheDocument();
+      await user.keyboard("{Escape}");
       const releaseBtn = within(dns).getByRole("button", { name: "Finish and release old records" });
       await user.click(releaseBtn);
       await waitFor(() => {
@@ -1990,14 +1993,18 @@ describe("a fleet domain's traffic path", () => {
         </ChangeSheetProvider>,
         { domains: { getTrafficPath: () => ({ path }) } },
       );
+      const user = userEvent.setup();
       const dns = await screen.findByRole("listitem", { name: "DNS" });
       expect(within(dns).getByText(badge)).toBeVisible();
       expect(within(dns).getByText(heading)).toBeVisible();
-      for (const name of ["Cancel move", "Finish move"]) {
-        const button = within(dns).queryByRole("button", { name });
-        if (name === action) expect(button).toBeVisible();
-        else expect(button).not.toBeInTheDocument();
-      }
+      const finishBtn = within(dns).queryByRole("button", { name: "Finish move" });
+      if (action === "Finish move") expect(finishBtn).toBeVisible();
+      else expect(finishBtn).not.toBeInTheDocument();
+      await user.click(within(dns).getByRole("button", { name: "More actions for app.example.com move" }));
+      const cancelItem = screen.queryByRole("menuitem", { name: "Cancel move" });
+      if (action === "Cancel move") expect(cancelItem).toBeVisible();
+      else expect(cancelItem).not.toBeInTheDocument();
+      await user.keyboard("{Escape}");
       if (unreadable) {
         expect(within(dns).getByText(/got no answer from public DNS resolvers on port 53/)).toBeVisible();
         expect(within(dns).getByRole("button", { name: "Check again" })).toBeVisible();
@@ -2057,8 +2064,10 @@ describe("a fleet domain's traffic path", () => {
         },
       );
       const dns = await screen.findByRole("listitem", { name: "DNS" });
-      const release = within(dns).queryByRole("button", { name: "Release DNS management" });
-      if (role === Role.ADMIN && release) {
+      const more = within(dns).queryByRole("button", { name: "More actions for app.example.com move" });
+      if (role === Role.ADMIN && more) {
+        await user.click(more);
+        const release = await screen.findByRole("menuitem", { name: "Release DNS management" });
         await user.click(release);
         expect(await screen.findByRole("dialog", { name: "Review plan" })).toBeVisible();
         expect(planMove).toHaveBeenCalledWith(
@@ -2068,7 +2077,7 @@ describe("a fleet domain's traffic path", () => {
       } else if (role === Role.ADMIN) {
         throw new Error("the release action is missing");
       } else {
-        expect(release).not.toBeInTheDocument();
+        expect(more).not.toBeInTheDocument();
       }
     });
 
@@ -2150,7 +2159,8 @@ describe("a fleet domain's traffic path", () => {
       );
       const dns = await screen.findByRole("listitem", { name: "DNS" });
       expect(within(dns).getByText("Moving to Hetzner · destination unreadable")).toBeVisible();
-      await user.click(within(dns).getByRole("button", { name: "Cancel and release new records" }));
+      await user.click(within(dns).getByRole("button", { name: "More actions for app.example.com move" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Cancel and release new records" }));
       await waitFor(() => {
         expect(planCancelRel).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -3813,7 +3823,7 @@ describe("a fleet domain's traffic path", () => {
         },
         servers: { listHetznerOptions: () => ({ connected: true }) },
       });
-      await screen.findByText("Hetzner entry is being removed");
+      await screen.findByText("Hetzner Cloud entry is being removed");
       expect(pendingListDns).not.toHaveBeenCalled();
       expect(screen.queryByRole("button", { name: /Move to|Move DNS provider/ })).toBeNull();
       rPending.unmount();
@@ -3857,9 +3867,7 @@ describe("a fleet domain's traffic path", () => {
         servers: { listHetznerOptions: () => ({ connected: true }) },
       });
       await screen.findByText("Hetzner Cloud entry is being set up");
-      expect(
-        screen.getByText("Traffic is moving to the Hetzner Cloud entry. DNS provider moves open once it is ready."),
-      ).toBeVisible();
+      expect(screen.getByText("Traffic is moving to the Hetzner Cloud entry.")).toBeVisible();
       expect(screen.queryByRole("button", { name: /Move to|Move DNS provider/ })).toBeNull();
       expect(screen.queryByRole("button", { name: /Remove Hetzner entry|Review entry removal/ })).toBeNull();
       rSwitching.unmount();
@@ -3886,11 +3894,9 @@ describe("a fleet domain's traffic path", () => {
         },
         servers: { listHetznerOptions: () => ({ connected: true }) },
       });
-      await screen.findByText("Hetzner entry needs cleanup");
+      await screen.findByText("Hetzner Cloud entry needs cleanup");
       expect(
-        screen.getByText(
-          "Direct DNS carries traffic while the failed Hetzner Cloud entry waits for cleanup. Use Review entry removal below to stop billing and finish cleanup.",
-        ),
+        screen.getByText("Direct DNS carries traffic while the failed Hetzner Cloud entry waits for cleanup."),
       ).toBeVisible();
       expect(await screen.findByRole("button", { name: "Review entry removal" })).toBeVisible();
       expect(screen.queryByRole("button", { name: /Move to|Move DNS provider/ })).toBeNull();

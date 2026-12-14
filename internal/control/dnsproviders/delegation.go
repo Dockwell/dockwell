@@ -833,6 +833,105 @@ func queryDS(ctx context.Context, server, zone string, recursive bool) (present,
 	return false, false, 0
 }
 
+func extractResolvedAddresses(msg dnsmessage.Message, host string, qtype dnsmessage.Type) []string {
+	target := strings.TrimRight(strings.ToLower(host), ".") + "."
+	for range len(msg.Answers) {
+		advanced := false
+		for i := range msg.Answers {
+			ans := &msg.Answers[i]
+			if !strings.EqualFold(ans.Header.Name.String(), target) {
+				continue
+			}
+			if cn, ok := ans.Body.(*dnsmessage.CNAMEResource); ok {
+				next := strings.ToLower(cn.CNAME.String())
+				if next != target {
+					target = next
+					advanced = true
+					break
+				}
+			}
+		}
+		if !advanced {
+			break
+		}
+	}
+	return extractAddresses(msg, target, qtype)
+}
+
+// LookupPublicAddresses queries independent public recursive resolvers (default
+// 1.1.1.1, 8.8.8.8, 9.9.9.9) for name's A and AAAA records and returns the
+// union of canonical addresses answered across all responding resolvers. At
+// least min(2, len(resolvers)) resolvers must answer conclusively (NOERROR or
+// NXDOMAIN) for both A and AAAA, so an offline or failing lookup never looks
+// like an empty record set. Under DOCKWELL_TEST=1 / go test, non-loopback
+// resolvers are refused by checkDialTarget.
+func LookupPublicAddresses(ctx context.Context, name string, resolvers ...string) ([]string, error) {
+	host := strings.TrimRight(strings.ToLower(strings.TrimSpace(name)), ".")
+	if host == "" {
+		return nil, errors.New("domain name is empty")
+	}
+	if len(resolvers) == 0 {
+		resolvers = DefaultPublicResolvers
+	}
+	overallCtx, cancel := context.WithTimeout(ctx, DelegationOverallTimeout)
+	defer cancel()
+
+	type res struct {
+		addrs []string
+		ok    bool
+		err   error
+	}
+	qtypes := []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA}
+	got := make([][]res, len(qtypes))
+	var wg sync.WaitGroup
+	for qi, qt := range qtypes {
+		got[qi] = make([]res, len(resolvers))
+		for ri, srv := range resolvers {
+			wg.Go(func() {
+				qctx, qcancel := context.WithTimeout(overallCtx, DelegationQueryTimeout)
+				msg, err := exchangeDNS(qctx, srv, host, qt, true)
+				qcancel()
+				if err != nil {
+					got[qi][ri] = res{err: err}
+					return
+				}
+				switch msg.RCode {
+				case dnsmessage.RCodeSuccess:
+					got[qi][ri] = res{addrs: extractResolvedAddresses(msg, host, qt), ok: true}
+				case dnsmessage.RCodeNameError:
+					got[qi][ri] = res{ok: true}
+				default:
+					got[qi][ri] = res{err: fmt.Errorf("%s answered rcode %d for %s", srv, msg.RCode, host)}
+				}
+			})
+		}
+	}
+	wg.Wait()
+
+	need := min(2, len(resolvers))
+	var out []string
+	for qi := range qtypes {
+		answered := 0
+		var lastErr error
+		for _, r := range got[qi] {
+			if r.ok {
+				answered++
+				out = append(out, r.addrs...)
+			} else if r.err != nil {
+				lastErr = r.err
+			}
+		}
+		if answered < need {
+			if lastErr == nil {
+				lastErr = fmt.Errorf("fewer than %d public resolvers answered for %s", need, host)
+			}
+			return nil, lastErr
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
 func extractAddresses(msg dnsmessage.Message, host string, qtype dnsmessage.Type) []string {
 	want := strings.TrimRight(strings.ToLower(host), ".") + "."
 	var out []string

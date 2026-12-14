@@ -63,7 +63,7 @@ func (m *Manager) PlanEntry(ctx context.Context, r *api.PlanFleetEntryRequest, b
 	if r.GetRemove() {
 		row, _, err := m.namedAsset(ctx, cloud.EntryKind, domain)
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, fault.New(revision.ErrInvalid, "%s has no Hetzner entry to remove", domain)
+			return nil, fault.New(revision.ErrInvalid, "%s has no Hetzner Cloud entry to remove", domain)
 		}
 		if err != nil {
 			return nil, err

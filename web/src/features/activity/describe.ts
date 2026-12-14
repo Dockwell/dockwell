@@ -1429,6 +1429,10 @@ export function alertTitle(
   const where = a.where;
   const value = a.value;
   if (a.variant === "cloud_entry_unavailable") return i18n._(msg`${subject} has no ingress server to serve it`);
+  if (a.variant === "cloud_entry_manual_detached")
+    return i18n._(msg`${subject}'s DNS points at a Hetzner Cloud entry with no servers`);
+  if (a.variant === "cloud_entry_manual_removed")
+    return i18n._(msg`${subject}'s DNS may still point at the removed Hetzner Cloud entry`);
   if (a.variant === "cloud_entry_targets") return i18n._(msg`${subject} has no healthy Hetzner entry targets`);
   if (a.variant === "fleet_move_cleanup" || a.variant === "fleet_move_cleanup_retry") {
     return i18n._(msg`${subject} moved, cleanup pending`);
@@ -1593,6 +1597,34 @@ export function fleetAlertDetail(
   const source = a.serverName || a.serverId;
   const target = a.where;
   switch (a.variant) {
+    case "cloud_entry_manual_detached":
+      if (source && target) {
+        return i18n._(
+          msg`Dockwell disconnected the compromised server, leaving the Hetzner Cloud entry with no servers; it stays at Hetzner and keeps billing until you review its removal. DNS for ${service} is managed outside Dockwell, so update its records by hand to point at ${source}, and review entry removal. Dockwell checks public DNS (1.1.1.1, 8.8.8.8, 9.9.9.9) and closes this alert once ${service} no longer resolves to ${target}.`,
+        );
+      }
+      if (target) {
+        return i18n._(
+          msg`Dockwell disconnected the compromised server, leaving the Hetzner Cloud entry with no servers; it stays at Hetzner and keeps billing until you review its removal. DNS for ${service} is managed outside Dockwell, so restore a healthy ingress server, update DNS by hand, and review entry removal. Dockwell checks public DNS (1.1.1.1, 8.8.8.8, 9.9.9.9) and closes this alert once ${service} no longer resolves to ${target}.`,
+        );
+      }
+      return i18n._(
+        msg`Dockwell disconnected the compromised server, leaving the Hetzner Cloud entry with no servers; it stays at Hetzner and keeps billing until you review its removal. DNS for ${service} is managed outside Dockwell, so update its records by hand and review entry removal.`,
+      );
+    case "cloud_entry_manual_removed":
+      if (source && target) {
+        return i18n._(
+          msg`Dockwell disconnected the compromised server and removed the Hetzner Cloud entry, but DNS for ${service} is managed outside Dockwell, so update its records by hand to point at ${source}. Dockwell checks public DNS (1.1.1.1, 8.8.8.8, 9.9.9.9) and closes this alert once ${service} no longer resolves to ${target}.`,
+        );
+      }
+      if (target) {
+        return i18n._(
+          msg`Dockwell disconnected the compromised server and removed the Hetzner Cloud entry, but DNS for ${service} is managed outside Dockwell, so restore a healthy ingress server and update DNS by hand. Dockwell checks public DNS (1.1.1.1, 8.8.8.8, 9.9.9.9) and closes this alert once ${service} no longer resolves to ${target}.`,
+        );
+      }
+      return i18n._(
+        msg`Dockwell disconnected the compromised server and removed the Hetzner Cloud entry, but DNS for ${service} is managed outside Dockwell, so update its records by hand.`,
+      );
     // ADR 0138, section 8: what a DNS move waits on, or a provider that doesn't answer during one.
     case "dns_move_nameservers":
       return i18n._(msg`Every record is ready at ${target}, and the registrar still points at the old provider.`);

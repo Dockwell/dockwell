@@ -1698,8 +1698,9 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 	// existing receipts for every family where CloudEntryOwnsDNS is true (ready,
 	// switching, committed removal before its DNS step, or partial fallback) so
 	// no plan ever deletes an entry-owned record while the record keeper won't
-	// restore direct records (E1).
-	entryMovePlan := !r.RemovesEntry && (liveSource != nil || isEntryMoveTransition(r)) && !isEntryNeutralEdit(r)
+	// restore direct records (E1). On ServerRemoval, every direct receipt of a
+	// server that left is dropped so no live direct record stays unmanaged (V1).
+	entryMovePlan := !r.RemovesEntry && !r.ServerRemoval && (liveSource != nil || isEntryMoveTransition(r)) && !isEntryNeutralEdit(r)
 	scopeFellBack := func(typ string) bool {
 		hasEntryReceipt := false
 		hasPublishedDirect := false
@@ -1782,6 +1783,7 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 		return c == comment || (entryComment != "" && c == entryComment)
 	}
 	keep := map[string]bool{}
+	var droppedPublishedDirect []store.CloudflareRecord
 	if preserveV4 || preserveV6 {
 		for i := range written {
 			w := &written[i]
@@ -1789,13 +1791,33 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 				continue
 			}
 			if (w.Type == "A" && preserveV4) || (w.Type == "AAAA" && preserveV6) {
-				// On a reviewed server removal, drop only the removed server's
-				// withdrawn fallback receipt; preserve every live record and
-				// remaining receipt untouched (E1).
-				if r.ServerRemoval && !isCloudEntryRecord(*w) && w.State != store.CloudflarePublished && w.ServerID != "" && !slices.Contains(servers, w.ServerID) {
+				// On a reviewed server removal, drop every direct receipt
+				// (published or withdrawn) belonging to a server that left so no
+				// live direct record stays behind unmanaged during a partial
+				// fallback (E1, V1).
+				if r.ServerRemoval && !isCloudEntryRecord(*w) && w.ServerID != "" && !slices.Contains(servers, w.ServerID) {
+					if w.State == store.CloudflarePublished {
+						droppedPublishedDirect = append(droppedPublishedDirect, *w)
+					}
 					continue
 				}
 				keep[w.ID] = true
+			}
+		}
+		for i := range droppedPublishedDirect {
+			w := &droppedPublishedDirect[i]
+			hasOtherLive := slices.ContainsFunc(written, func(other store.CloudflareRecord) bool {
+				return keep[other.ID] && sameRecordScope(other, t) && other.Type == w.Type && other.State == store.CloudflarePublished
+			})
+			hasLiveEntryAtProvider := entryComment != "" && slices.ContainsFunc(there, func(x dnsproviders.Record) bool {
+				return x.Type == w.Type && x.Comment == entryComment
+			})
+			if !hasOtherLive && !hasLiveEntryAtProvider {
+				srvLabel := w.ServerID
+				if facts, ferr := p.Server(ctx, w.ServerID); ferr == nil && facts.Name != "" {
+					srvLabel = facts.Name
+				}
+				return nil, nil, fmt.Errorf("%s's %s DNS at %s points only at %s, so removing it would leave no %s address there. Retry the Hetzner Cloud entry's fallback first", name, w.Type, t.displayName, srvLabel, w.Type)
 			}
 		}
 	}
@@ -1825,7 +1847,17 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 	retain := beforeMove != nil && r.After.GetPublish().GetMove() == nil && t.provider == beforeMove.GetProvider()
 	var blocking []dnsproviders.Record
 	if liveSource != nil {
-		adoptByWant, blocking, err = planMoveDestinationChecks(t, name, ownComment, want, there, ours, consented)
+		checkThere := there
+		if preserveV4 || preserveV6 {
+			checkThere = make([]dnsproviders.Record, 0, len(there))
+			for _, x := range there {
+				if (x.Type == "A" && preserveV4) || (x.Type == "AAAA" && preserveV6) {
+					continue
+				}
+				checkThere = append(checkThere, x)
+			}
+		}
+		adoptByWant, blocking, err = planMoveDestinationChecks(t, name, ownComment, want, checkThere, ours, consented)
 		if err != nil {
 			return nil, nil, err
 		}

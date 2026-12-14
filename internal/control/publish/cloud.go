@@ -202,7 +202,7 @@ func (p *Publisher) entryRows(ctx context.Context, domain string) (*target, []st
 		return nil, nil, err
 	}
 	if moving {
-		return nil, nil, fmt.Errorf("%s has a DNS provider move in progress. Finish or cancel the move before adding a Hetzner entry", domain)
+		return nil, nil, fmt.Errorf("%s has a DNS provider move in progress. Finish or cancel the move before adding a Hetzner Cloud entry", domain)
 	}
 	direct, err := p.entryDirectRows(ctx, domain)
 	if err != nil {
@@ -498,7 +498,7 @@ func (p *Publisher) restoreEntryDNS(ctx context.Context, t *target, direct []sto
 		restored = true
 	}
 	if !restored && !options.Emergency {
-		return errors.New("direct DNS needs at least one healthy ingress server before removing the Hetzner entry")
+		return errors.New("direct DNS needs at least one healthy ingress server before removing the Hetzner Cloud entry")
 	}
 	if options.Exclude != "" {
 		for i := range direct {
@@ -641,6 +641,10 @@ func checkEntryRoute(ctx context.Context, tx *store.Tx, r revision.PublishRoute)
 	}
 	if !sameServerSet(r.PreviousServers, r.Servers) {
 		return fmt.Errorf("%s uses a Hetzner Cloud entry, so changing which servers serve the domain could leave the entry pointing at servers that no longer serve it. Remove the Hetzner Cloud entry in Traffic path before changing the route's servers", domain)
+	}
+	beforeWay := r.Before.GetPublish().GetWay()
+	if beforeWay == resourcev1.RouteWay_ROUTE_WAY_FRONT || beforeWay == resourcev1.RouteWay_ROUTE_WAY_UNSPECIFIED {
+		return fmt.Errorf("%s uses a Hetzner Cloud entry, so changing its DNS publish settings directly would break the entry's DNS. Remove the Hetzner Cloud entry first", domain)
 	}
 	return fmt.Errorf("%s uses a Hetzner Cloud entry, so changing its DNS provider or publish mode directly would break the entry's DNS. Move its DNS provider in Traffic path or remove the Hetzner Cloud entry first", domain)
 }

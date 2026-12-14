@@ -654,3 +654,106 @@ func TestResolveNameserverFallsBackCachesAndReportsUnresolved(t *testing.T) {
 		t.Fatalf("AuthoritativeLookup with unresolvable NS = %v, want ErrNameserverUnresolved", aerr)
 	}
 }
+
+// V3: LookupPublicAddresses queries public resolvers in parallel for A and AAAA
+// (following CNAME chains), returns the union of addresses seen across
+// answering resolvers so a still-caching resolver keeps a stale address visible,
+// and fails closed when fewer than two resolvers answer.
+func TestLookupPublicAddresses(t *testing.T) {
+	t.Parallel()
+	const domain = "manual-lb.example.com."
+	const cnameTarget = "ingress.example.com."
+
+	var r1Stale atomic.Bool
+	r1Stale.Store(true)
+
+	serveAddr := func(ip4 [4]byte, ip6 *[16]byte, viaCNAME bool) string {
+		return startLoopbackDNS(t, func(q dnsmessage.Message, _ bool) dnsmessage.Message {
+			if len(q.Questions) == 0 {
+				return dnsmessage.Message{Header: dnsmessage.Header{RCode: dnsmessage.RCodeFormatError}}
+			}
+			qn := q.Questions[0]
+			if !strings.EqualFold(qn.Name.String(), domain) {
+				return dnsmessage.Message{Header: dnsmessage.Header{RCode: dnsmessage.RCodeNameError}}
+			}
+			var answers []dnsmessage.Resource
+			owner := domain
+			if viaCNAME {
+				answers = append(answers, dnsmessage.Resource{
+					Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName(domain), Type: dnsmessage.TypeCNAME, Class: dnsmessage.ClassINET, TTL: 60},
+					Body:   &dnsmessage.CNAMEResource{CNAME: dnsmessage.MustNewName(cnameTarget)},
+				})
+				owner = cnameTarget
+			}
+			switch qn.Type {
+			case dnsmessage.TypeA:
+				answers = append(answers, dnsmessage.Resource{
+					Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName(owner), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60},
+					Body:   &dnsmessage.AResource{A: ip4},
+				})
+			case dnsmessage.TypeAAAA:
+				if ip6 != nil {
+					answers = append(answers, dnsmessage.Resource{
+						Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName(owner), Type: dnsmessage.TypeAAAA, Class: dnsmessage.ClassINET, TTL: 60},
+						Body:   &dnsmessage.AAAAResource{AAAA: *ip6},
+					})
+				}
+			default:
+			}
+			return dnsmessage.Message{Header: dnsmessage.Header{RCode: dnsmessage.RCodeSuccess}, Answers: answers}
+		})
+	}
+
+	r1 := startLoopbackDNS(t, func(q dnsmessage.Message, _ bool) dnsmessage.Message {
+		qn := q.Questions[0]
+		if qn.Type == dnsmessage.TypeA {
+			ip := [4]byte{198, 51, 100, 20}
+			if r1Stale.Load() {
+				ip = [4]byte{198, 51, 100, 8}
+			}
+			return dnsmessage.Message{
+				Header: dnsmessage.Header{RCode: dnsmessage.RCodeSuccess},
+				Answers: []dnsmessage.Resource{{
+					Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName(domain), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60},
+					Body:   &dnsmessage.AResource{A: ip},
+				}},
+			}
+		}
+		return dnsmessage.Message{Header: dnsmessage.Header{RCode: dnsmessage.RCodeSuccess}}
+	})
+	v6 := netip.MustParseAddr("2001:db8::20").As16()
+	r2 := serveAddr([4]byte{198, 51, 100, 20}, &v6, true)
+	r3 := startLoopbackDNS(t, func(_ dnsmessage.Message, _ bool) dnsmessage.Message {
+		return dnsmessage.Message{Header: dnsmessage.Header{RCode: dnsmessage.RCodeServerFailure}}
+	})
+
+	// While r1 still caches 198.51.100.8 and r2 returns CNAME -> 198.51.100.20 + 2001:db8::20
+	// (2 of 3 answering), union includes both addresses so the stale entry IP is still seen.
+	got, err := LookupPublicAddresses(t.Context(), "manual-lb.example.com", r1, r2, r3)
+	if err != nil {
+		t.Fatalf("LookupPublicAddresses(stale): %v", err)
+	}
+	if !slices.Equal(got, []string{"198.51.100.20", "198.51.100.8", "2001:db8::20"}) {
+		t.Fatalf("LookupPublicAddresses(stale) = %v, want union with stale 198.51.100.8", got)
+	}
+
+	// Once r1 moves to 198.51.100.20, 198.51.100.8 is gone from all answering resolvers.
+	r1Stale.Store(false)
+	got, err = LookupPublicAddresses(t.Context(), "manual-lb.example.com", r1, r2, r3)
+	if err != nil {
+		t.Fatalf("LookupPublicAddresses(updated): %v", err)
+	}
+	if !slices.Equal(got, []string{"198.51.100.20", "2001:db8::20"}) {
+		t.Fatalf("LookupPublicAddresses(updated) = %v, want [198.51.100.20 2001:db8::20]", got)
+	}
+
+	// Fewer than two answering resolvers fails closed.
+	if _, err := LookupPublicAddresses(t.Context(), "manual-lb.example.com", r2, r3, r3); err == nil {
+		t.Fatal("LookupPublicAddresses with only 1 answering resolver succeeded, want error")
+	}
+
+	// Default non-loopback resolvers are refused under go test / DOCKWELL_TEST=1.
+	if _, err := LookupPublicAddresses(t.Context(), "manual-lb.example.com"); err == nil {
+		t.Fatal("LookupPublicAddresses with default public resolvers succeeded in test mode, want refusal")
+	}
+}
