@@ -239,7 +239,7 @@ func (e *authzFailed) Unwrap() error { return e.Err }
 
 // order gets a certificate for names, each proven by DNS-01 through the provider
 // providerOf names for it, with a key of its own.
-func (m *Manager) order(ctx context.Context, c *acme.Client, names []string, providerOf func(name string) string, s *solver) (*issued, error) {
+func (m *Manager) order(ctx context.Context, c *acme.Client, names []string, providerOf func(name string) string, s *solver, onIssued func(time.Time)) (*issued, error) {
 	defer s.cleanup(ctx)
 	o, err := c.AuthorizeOrder(ctx, acme.DomainIDs(names...))
 	if err != nil {
@@ -324,6 +324,14 @@ func (m *Manager) order(ctx context.Context, c *acme.Client, names []string, pro
 	if err != nil {
 		return nil, fmt.Errorf("finalizing the order: %w", caError(err))
 	}
+	if len(der) == 0 {
+		return nil, errors.New("the certificate authority returned an empty chain")
+	}
+	// The CA has issued the certificate even if Dockwell cannot use it.
+	issuedAt := m.now()
+	if onIssued != nil {
+		onIssued(issuedAt)
+	}
 	leaf, err := x509.ParseCertificate(der[0])
 	if err != nil {
 		return nil, err
@@ -341,7 +349,7 @@ func (m *Manager) order(ctx context.Context, c *acme.Client, names []string, pro
 	slices.Sort(sorted)
 	return &issued{
 		Chain: string(chain), Key: pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kd}),
-		Names: sorted, Serial: leaf.SerialNumber.Text(16), NotAfter: leaf.NotAfter, IssuedAt: m.now(),
+		Names: sorted, Serial: leaf.SerialNumber.Text(16), NotAfter: leaf.NotAfter, IssuedAt: issuedAt,
 	}, nil
 }
 

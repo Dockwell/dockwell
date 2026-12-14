@@ -343,6 +343,9 @@ func (h *Handler) ListCertificates(ctx context.Context, _ *connect.Request[dockw
 			continue
 		}
 		c := &dockwellv1.CertificateInfo{Id: s.Holder, Name: s.Name, Domains: s.Names, DnsProvider: s.Provider, Message: s.Message}
+		if s.WeeklyWait != nil && !admin {
+			c.Message = s.WeeklyWait.Message(false)
+		}
 		if h.servers != nil {
 			if srv, err := h.servers.Get(s.Holder); err == nil && srv != nil {
 				c.Name = srv.GetName()

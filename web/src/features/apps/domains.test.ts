@@ -116,6 +116,20 @@ describe("how a domain sorts in the list of them", () => {
     expect(sorted({ ...onServer(), servers: [] } as Domain)).toBe("failing");
   });
 
+  it("shows a weekly issuance wait while the current certificate still serves", () => {
+    const retryTime = { ...inDays(1), nanos: 0 };
+    const orderWait = { registeredDomain: "example.com", names: ["other.example.com"], retryTime, issuedCount: 20 };
+    const look = lookOf(
+      onServer({
+        status: { certificate: { state: CertificateState.ISSUED, expireTime: inDays(7), orderWait } },
+      }),
+    );
+    expect(look).toMatchObject({ state: "serving", warning: true });
+    expect(look.message).toContain("20 certificates issued for example.com this week");
+    expect(look.message).toContain("other.example.com");
+    expect(look.message).toContain("Dockwell can try again at");
+  });
+
   it("says behind a tunnel only of what something ends TLS in front of", () => {
     expect(sorted(onServer(certificate(CertificateState.NONE), { tls: "off" }))).toBe("tunnel");
   });

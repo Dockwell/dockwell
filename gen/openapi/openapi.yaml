@@ -17666,6 +17666,11 @@ components:
                     type: string
                     description: When the issued certificate became valid.
                     format: date-time
+                orderWait:
+                    allOf:
+                        - $ref: '#/components/schemas/CertificateOrderWait'
+                    description: When a DNS-01 certificate has to wait for Dockwell's
+                        weekly issuance limit.
             description: Certificate is where a domain's certificate stands on a server.
         CertificateInfo:
             type: object
@@ -17711,6 +17716,27 @@ components:
                     format: date-time
             description: CertificateInfo is a certificate by DNS-01 and where it stands,
                 without its key.
+        CertificateOrderWait:
+            type: object
+            properties:
+                registeredDomain:
+                    type: string
+                names:
+                    type: array
+                    items:
+                        type: string
+                    description: Names on certificates counted toward the limit. Only
+                        install admins see this list.
+                retryTime:
+                    type: string
+                    format: date-time
+                issuedCount:
+                    type: integer
+                    description: Certificates issued for the registered domain in
+                        the last week.
+                    format: uint32
+            description: CertificateOrderWait says why an order is waiting and when
+                it can resume.
         Change:
             type: object
             properties:

@@ -19,9 +19,10 @@ const (
 	accountSetting = "certificates.account"
 	stateSetting   = "certificates.state"
 	journalSetting = "certificates.journal"
-	// ordersSetting keeps when each registered domain was ordered for, a week of
-	// it, for the weekly cap.
-	ordersSetting = "certificates.orders"
+	// issuancesSetting counts issued certificates by registered domain. Earlier
+	// ledgers (certificates.orders and certificates.ca_orders) mixed successful
+	// and failed attempts, so their entries cannot seed this count.
+	issuancesSetting = "certificates.issuances"
 	// givenSetting keeps each key servers were given, by its certificate's serial,
 	// until the certificate ends: which servers had it, so each goes on its timeline
 	// once, whatever restarts, and so it's revoked if one of them goes.
@@ -81,15 +82,16 @@ type held struct {
 	// with a new key, and the old one revoked.
 	Rekey bool `json:"rekey,omitempty"`
 	// Message says why the last try failed, in the provider's or the CA's words.
-	Message  string    `json:"message,omitempty"`
-	Failures int       `json:"failures,omitempty"`
-	Next     time.Time `json:"next,omitzero"`
+	Message    string      `json:"message,omitempty"`
+	WeeklyWait *WeeklyWait `json:"weekly_wait,omitempty"`
+	Failures   int         `json:"failures,omitempty"`
+	Next       time.Time   `json:"next,omitzero"`
 	// FailedProviders records, by name, each DNS provider that has failed since
 	// the holder's last full success, so RetryDomain only bypasses a wait when
 	// moving to a side that hasn't failed in this streak (ADR 0138, part d1, K1).
 	FailedProviders map[string][]string `json:"failed_providers,omitempty"`
-	// RecentOrders records this holder's order attempts in the last hour so a
-	// side-change bypass never exceeds backoff's 5-tries-per-hour promise (K1).
+	// RecentOrders records all this holder's order attempts in the last hour
+	// so retries and backoff bypasses respect the same hourly bound (D1, K1).
 	RecentOrders []time.Time `json:"recent_orders,omitempty"`
 	// RetryClearedAt is when RetryDomain last bypassed a wait for this holder,
 	// acting as a 1-hour per-holder backstop in addition to FailedProviders.
@@ -171,10 +173,15 @@ func states(ctx context.Context, tx *store.Tx) (map[string]*held, error) {
 	return out, err
 }
 
-// orders reads when each registered domain was ordered for.
-func orders(ctx context.Context, tx *store.Tx) (map[string][]time.Time, error) {
-	out := map[string][]time.Time{}
-	err := getJSON(ctx, tx, ordersSetting, &out)
+// countedIssuance is one certificate the CA issued, with its names under this registered domain.
+type countedIssuance struct {
+	At    time.Time `json:"at"`
+	Names []string  `json:"names"`
+}
+
+func issuances(ctx context.Context, tx *store.Tx) (map[string][]countedIssuance, error) {
+	out := map[string][]countedIssuance{}
+	err := getJSON(ctx, tx, issuancesSetting, &out)
 	return out, err
 }
 

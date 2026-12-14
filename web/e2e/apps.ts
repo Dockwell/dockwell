@@ -27,6 +27,9 @@ import { LONG_HOSTNAME } from "./sheets.ts";
 
 // A real binary asks nothing beyond this machine in a test.
 process.env["DOCKWELL_TEST"] = "1";
+// Pebble resolves test domains to 127.0.0.1. Bind Caddy there so HTTPS can
+// coexist with the runner's loopback alias (#1150).
+process.env["DOCKWELL_TEST_HTTPS_LISTEN"] ??= "127.0.0.1";
 // The control server has a name as long as a cloud's, for every check that a page fits a phone (#738).
 process.env["DOCKWELL_TEST_HOSTNAME"] ??= LONG_HOSTNAME;
 

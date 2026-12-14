@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createConnectQueryKey, createQueryOptions, useQuery, useTransport } from "@connectrpc/connect-query";
 import {
+  type Certificate,
   CertificateProblem,
   CertificateState,
   type Domain,
@@ -13,9 +15,12 @@ import {
   ResourceService,
   type ServiceInfo,
 } from "@dockwell/api";
+import { i18n } from "@lingui/core";
+import { t } from "@lingui/core/macro";
 import { useQueries, useQuery as useTanstackQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 
+import { formatDateTime } from "../../lib/format";
 import { READ_EVERY_MS, READ_TIMEOUT_MS, type StandingRead, useStandingRead } from "../../lib/standing";
 import { useFleetView } from "../servers/useFleet";
 import { environmentOf, nameOf, tidyMessage } from "./app";
@@ -282,6 +287,17 @@ export function isRateLimitedTestAddress(domain: Domain): boolean {
   );
 }
 
+export function certificateMessage(certificate?: Certificate): string {
+  const wait = certificate?.orderWait;
+  if (!wait?.retryTime) return certificate?.message ?? "";
+  const { issuedCount, registeredDomain } = wait;
+  const retry = formatDateTime(timestampDate(wait.retryTime), i18n.locale);
+  const names = wait.names.join(", ");
+  return names
+    ? t`${issuedCount} certificates issued for ${registeredDomain} this week, reaching Dockwell’s limit. Names on those certificates include ${names}. This certificate has to wait. Dockwell can try again at ${retry}.`
+    : t`${issuedCount} certificates issued for ${registeredDomain} this week, reaching Dockwell’s limit. This certificate has to wait. Dockwell can try again at ${retry}.`;
+}
+
 /** The worst of what a domain's servers say, as it needs them all. */
 function heardFrom(domain: Domain, now: number): DomainLook {
   for (const server of domain.servers) {
@@ -296,7 +312,8 @@ function heardFrom(domain: Domain, now: number): DomainLook {
   }
   for (const server of domain.servers) {
     const certificate = server.status?.certificate;
-    if (certificate?.state === CertificateState.FAILED) return { state: "failed", message: certificate.message };
+    if (certificate?.state === CertificateState.FAILED)
+      return { state: "failed", message: certificateMessage(certificate) };
   }
   if (domain.servers.length === 0) return { state: "pending", message: "", orphaned: true };
   // No certificate is asked for behind a tunnel, so there's none to wait for.
@@ -313,7 +330,7 @@ function heardFrom(domain: Domain, now: number): DomainLook {
     undefined,
   );
   if (first && first.at <= now) {
-    const said = certificates.find((certificate) => certificate?.message)?.message ?? "";
+    const said = certificates.map(certificateMessage).find(Boolean) ?? "";
     return { state: "failed", message: said, expired: first };
   }
   const pending = certificates.find(
@@ -322,7 +339,7 @@ function heardFrom(domain: Domain, now: number): DomainLook {
   );
   const silent = domain.servers.find((s) => !s.status?.certificate);
   if (pending !== undefined || silent) {
-    const message = pending?.message ?? "";
+    const message = certificateMessage(pending);
     return {
       state: "pending",
       message,
@@ -333,7 +350,7 @@ function heardFrom(domain: Domain, now: number): DomainLook {
     return { state: "serving", message: "", noCertificate: true };
   }
   // It has a certificate, and may say what's going wrong with getting the next one.
-  const said = certificates.find((certificate) => certificate?.message)?.message ?? "";
+  const said = certificates.map(certificateMessage).find(Boolean) ?? "";
   return {
     state: "serving",
     message: said,

@@ -108,7 +108,7 @@ func TestWhichCertificateServesARoute(t *testing.T) {
 
 // An order waits: on a failure's backoff, an hour after the last for names that
 // changed, and a day for a name that was dropped; and no registered domain is
-// ordered for more than weeklyCap times a week (ADR 0088).
+// issued more than weeklyCap times a week (ADR 0088).
 func TestOrdersAreSpacedAndCapped(t *testing.T) {
 	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	names := []string{"a.example.com", "b.example.com"}
@@ -137,25 +137,25 @@ func TestOrdersAreSpacedAndCapped(t *testing.T) {
 	if r := registered("*.shop.example.co.uk"); r != "example.co.uk" {
 		t.Errorf("registered = %q", r)
 	}
-	ordered := map[string][]time.Time{"example.com": {now.Add(-8 * 24 * time.Hour)}}
+	ordered := map[string][]countedIssuance{"example.com": {{At: now.Add(-8 * 24 * time.Hour)}}}
 	for range weeklyCap - 1 {
-		countOrder(ordered, []string{"*.example.com", "example.com", "app.example.org"}, now)
+		countIssuance(ordered, []string{"*.example.com", "example.com", "app.example.org"}, now)
 	}
-	if busy := atCap(ordered, names, now); busy != "" {
-		t.Errorf("%d orders this week are at the cap for %s", weeklyCap-1, busy)
+	if busy := atCap(ordered, names, now); busy != nil {
+		t.Errorf("%d issuances this week are at the cap: %+v", weeklyCap-1, busy)
 	}
-	countOrder(ordered, []string{"x.example.com"}, now)
-	if busy := atCap(ordered, names, now); busy != "example.com" {
-		t.Errorf("%d orders this week aren't at the cap: %q", weeklyCap, busy)
+	countIssuance(ordered, []string{"x.example.com"}, now)
+	if busy := atCap(ordered, names, now); busy == nil || busy.Domain != "example.com" {
+		t.Errorf("%d issuances this week aren't at the cap: %+v", weeklyCap, busy)
 	}
-	if busy := atCap(ordered, []string{"app.example.org"}, now); busy != "" {
-		t.Errorf("another registered domain is at the cap: %q", busy)
+	if busy := atCap(ordered, []string{"app.example.org"}, now); busy != nil {
+		t.Errorf("another registered domain is at the cap: %+v", busy)
 	}
 	if kept := prune(ordered, now); len(kept["example.com"]) != weeklyCap {
-		t.Errorf("prune kept %d of example.com's orders, want this week's %d", len(kept["example.com"]), weeklyCap)
+		t.Errorf("prune kept %d of example.com's issuances, want this week's %d", len(kept["example.com"]), weeklyCap)
 	}
-	if busy := atCap(ordered, names, now.Add(7*24*time.Hour)); busy != "" {
-		t.Errorf("a week on, still at the cap for %s", busy)
+	if busy := atCap(ordered, names, now.Add(7*24*time.Hour)); busy != nil {
+		t.Errorf("a week on, still at the cap: %+v", busy)
 	}
 }
 
@@ -316,7 +316,7 @@ func TestAnOrderProvesItsNamesByDNS(t *testing.T) {
 	api := challtest{mgmt: p.management}
 	m.ProviderAPI = func(context.Context, string) (dnsproviders.API, error) { return api, nil }
 	w := &want{Holder: "srv_1", Names: []string{"*.example.com", "example.com"}, Provider: map[string]string{"*.example.com": "test", "example.com": "test"}}
-	first, err := m.orderFor(t.Context(), w, w.Names, map[string][]string{"test": {"example.com"}})
+	first, err := m.orderFor(t.Context(), w, w.Names, map[string][]string{"test": {"example.com"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func TestAnOrderProvesItsNamesByDNS(t *testing.T) {
 	if leaf == nil || !slices.Equal(first.Names, []string{"*.example.com", "example.com"}) || leaf.VerifyHostname("app.example.com") != nil || leaf.VerifyHostname("example.com") != nil {
 		t.Fatalf("issued %v for %v", leaf, first.Names)
 	}
-	second, err := m.orderFor(t.Context(), w, w.Names, map[string][]string{"test": {"example.com"}})
+	second, err := m.orderFor(t.Context(), w, w.Names, map[string][]string{"test": {"example.com"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +357,7 @@ func TestANameThatFailsIsDroppedAndTheRestOrdered(t *testing.T) {
 	m.ProviderAPI = func(context.Context, string) (dnsproviders.API, error) { return api, nil }
 	w := &want{Holder: "srv_1", Names: []string{"*.example.com", "app.example.net"}, Provider: map[string]string{"*.example.com": "test", "app.example.net": "test"}}
 	s := &held{}
-	ordered := map[string][]time.Time{}
+	ordered := map[string][]countedIssuance{}
 	m.issue(t.Context(), w, s, map[string][]string{"test": {"example.com"}}, ordered, map[string]*given{})
 	if s.Gen != 1 || !slices.Equal(s.Names, []string{"*.example.com"}) || !slices.Equal(s.Dropped, []string{"app.example.net"}) || !slices.Equal(s.Wanted, w.Names) {
 		t.Fatalf("issued %+v", s)
@@ -373,8 +373,8 @@ func TestANameThatFailsIsDroppedAndTheRestOrdered(t *testing.T) {
 			t.Errorf("a record went into a zone the provider wasn't saved with: %s", name)
 		}
 	}
-	if len(ordered["example.com"]) != 2 || len(ordered["example.net"]) != 1 {
-		t.Errorf("orders counted: %v", ordered)
+	if len(ordered["example.com"]) != 1 || len(ordered["example.net"]) != 0 {
+		t.Errorf("issuances counted: %v", ordered)
 	}
 	if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
 		return putJSON(t.Context(), tx, stateSetting, map[string]*held{"srv_1": s})
