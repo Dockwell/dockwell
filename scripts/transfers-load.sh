@@ -25,6 +25,7 @@ agent=$(realpath "${2:?$usage}")
 mib=${3:-512}
 settle=${LOAD_SETTLE:-30}
 max_mb=${LOAD_MAX_MB:-40}
+go_memory=${LOAD_GO_MEMORY:-1}
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 pids=()
@@ -98,7 +99,7 @@ origin=${link%%/claim#*}
 ticket=$("$work/control" token create 2>>"$work/control.log" | awk '$1 == "dockwell" && $2 == "join" { print $3 }')
 [[ -n "$ticket" ]] || fail "dockwell token create printed no ticket"
 "$work/agent" join --data-dir "$work/agent.d" --name load-agent "$ticket" >"$work/join.log" 2>&1 || fail "the agent build didn't join"
-DOCKER_HOST=unix://$work/docker/docker.sock "$work/agent" run --data-dir "$work/agent.d" --log-format json >"$work/agent.log" 2>&1 &
+DOCKWELL_TEST_TRANSFER_MEMORY="$go_memory" DOCKER_HOST=unix://$work/docker/docker.sock "$work/agent" run --data-dir "$work/agent.d" --log-format json >"$work/agent.log" 2>&1 &
 agent_pid=$!
 pids+=("$agent_pid")
 for _ in $(seq 150); do
@@ -343,7 +344,10 @@ most=$(peak "$agent_pid")
 echo "four 1 MiB binary previews at once, in $((SECONDS - went)) s: agent at most $most MB, budget $max_mb MB"
 awk -v v="$most" -v l="$max_mb" 'BEGIN { exit !(v < l) }' || fail "the agent's memory after previews came to $most MB, past its budget of $max_mb"
 rm -f "$preview_file" "$work"/preview-*.json
-DOCKWELL_LOAD_COOKIE="$cookie" python3 "$root/scripts/artifact-load.py" run "$work" "$origin" "$id" "$agent_pid" "$max_mb" ||
+# LOAD_GO_MEMORY=0 also lets the harness measure an older binary.
+memory_log=()
+if [[ $go_memory == 1 ]]; then memory_log+=("$work/agent.log"); fi
+DOCKWELL_LOAD_COOKIE="$cookie" python3 "$root/scripts/artifact-load.py" run "$work" "$origin" "$id" "$agent_pid" "$max_mb" "${memory_log[@]}" ||
   fail "the artifact transfer run failed"
 own_id=$(api GET /v1/servers | jq -r '.servers[] | select(.controlServer) | .id')
 [[ -n $own_id ]] || fail "the control server isn't among the servers"

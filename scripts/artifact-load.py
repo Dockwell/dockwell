@@ -9,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import sys
 import tarfile
 import threading
@@ -17,6 +18,7 @@ from urllib.parse import urlsplit
 
 FRAME = 128 << 10
 PART = 64 << 20
+MB = 1_000_000
 
 
 def add(tar, name, data):
@@ -58,8 +60,28 @@ def fixture(work, mib):
                 add(tar, prefix + "f" * 85 + f"{n:05d}", b"")
 
 
+def go_memory(pid, agent_log):
+    # The test agent writes one JSON record in response to SIGUSR1. Start at
+    # EOF so an earlier phase's response can't be mistaken for this one.
+    with agent_log.open() as log:
+        log.seek(0, io.SEEK_END)
+        os.kill(pid, signal.SIGUSR1)
+        until = time.monotonic() + 2
+        while time.monotonic() < until:
+            line = log.readline()
+            if '"msg":"transfer load memory"' in line:
+                sample = json.loads(line)
+                return (
+                    f"Go heap alloc {sample['heap_alloc'] / MB:.2f}, in-use {sample['heap_inuse'] / MB:.2f}, "
+                    f"idle unreleased {sample['heap_idle_unreleased'] / MB:.2f}, released {sample['heap_released'] / MB:.2f} MB, "
+                    f"{sample['goroutines']} goroutines, {sample['gc_cycles']} GCs"
+                )
+            if not line:
+                time.sleep(0.01)
+    return "Go memory sample timed out"
 
-def exercise(work, origin, server, cookie, pid, max_mb):
+
+def exercise(work, origin, server, cookie, pid, max_mb, agent_log):
     where = urlsplit(origin)
     path = f"/v1/docker/artifacts/{server}"
     source = work / "artifact.tar"
@@ -186,13 +208,24 @@ def exercise(work, origin, server, cookie, pid, max_mb):
             time.sleep(0.2)
         raise RuntimeError("reviewed archive operation timed out")
 
+    def memory(label):
+        status = Path(f"/proc/{pid}/status").read_text()
+        memory_mb = {}
+        for line in status.splitlines():
+            name, _, value = line.partition(":")
+            if name in ("VmHWM", "VmRSS", "RssAnon", "RssFile"):
+                memory_mb[name] = int(value.split()[0]) * 1024 / MB
+        peak = memory_mb["VmHWM"]
+        print(f"{label}, VmHWM {peak:.1f} MB, VmRSS {memory_mb['VmRSS']:.2f} MB "
+              f"(RssAnon {memory_mb['RssAnon']:.2f}, RssFile {memory_mb['RssFile']:.2f})", flush=True)
+        if agent_log is not None:
+            print(f"  {go_memory(pid, agent_log)}", flush=True)
+        return peak
+
     def measure(label, run):
         started = time.monotonic()
         result = run()
-        status = Path(f"/proc/{pid}/status").read_text()
-        peak = int(next(line.split()[1] for line in status.splitlines() if line.startswith("VmHWM:"))) * 1024 / 1e6
-        progress.append(peak)
-        print(f"{label}, {time.monotonic() - started:.1f}s, VmHWM {peak:.1f} MB", flush=True)
+        progress.append(memory(f"{label}, {time.monotonic() - started:.1f}s"))
         return result
 
     def probes(futures):
@@ -209,13 +242,17 @@ def exercise(work, origin, server, cookie, pid, max_mb):
             time.sleep(0.5)
         return [f.result() for f in futures]
 
+    memory("before artifact transfers")
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         uploaded = measure("four artifact uploads", lambda: probes([pool.submit(upload) for _ in range(4)]))
+
+        started = time.monotonic()
         verified = seal(uploaded[0])
         image = verified["images"][0]["imageId"]
         apply({"load": {"artifactId": uploaded[0], "selectedImageIds": [image]}})
         got = apply({"export": {"sourceKey": {"serverId": server, "imageId": image}}})
         receipt = next(r for step in got["steps"] for r in step.get("dockerImageReceipts", []) if r.get("artifactId"))
+        memory(f"prepare artifact downloads (Seal, load, export), {time.monotonic() - started:.1f}s")
         export = receipt["artifactId"]
         target = f"{path}/{export}/bytes"
 
@@ -253,6 +290,7 @@ def exercise(work, origin, server, cookie, pid, max_mb):
         measure("reject 49,999-member non-image tar", non_image)
         for artifact in [*uploaded[1:], *[item for item in mixed if item], export]:
             call("POST", f"{path}/{artifact}:abort", {})
+    memory("after artifact cleanup")
     if max(progress) >= max_mb:
         raise RuntimeError(f"artifact transfers exceeded the {max_mb:g} MB gate")
 
@@ -260,4 +298,5 @@ def exercise(work, origin, server, cookie, pid, max_mb):
 if sys.argv[1] == "fixture":
     fixture(Path(sys.argv[2]), int(sys.argv[3]))
 else:
-    exercise(Path(sys.argv[2]), sys.argv[3], sys.argv[4], os.environ["DOCKWELL_LOAD_COOKIE"], int(sys.argv[5]), float(sys.argv[6]))
+    exercise(Path(sys.argv[2]), sys.argv[3], sys.argv[4], os.environ["DOCKWELL_LOAD_COOKIE"],
+             int(sys.argv[5]), float(sys.argv[6]), Path(sys.argv[7]) if len(sys.argv) > 7 else None)

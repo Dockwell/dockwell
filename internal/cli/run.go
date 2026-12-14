@@ -12,7 +12,9 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
+	goruntime "runtime"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -175,6 +177,9 @@ const agentGC = 25
 func runAgentAlone(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logger, dir datadir.Dir, id *enroll.Identity, build buildinfo.Info) error {
 	defer collectAsAnAgent(stdio)()
 	defer runOnAgentCPUs(stdio)()
+	if isSet(stdio.Getenv(envTest)) && stdio.Getenv("DOCKWELL_TEST_TRANSFER_MEMORY") == "1" {
+		defer testTransferMemory(ctx, logger)()
+	}
 	pageout.Enable()
 	// Reclaim pages touched during process initialization before starting the
 	// agent's services and their first reads. The later pass reclaims startup code.
@@ -182,6 +187,31 @@ func runAgentAlone(ctx context.Context, stdio IO, g *globalFlags, logger *slog.L
 	startup := time.AfterFunc(10*time.Second, pageout.Executable)
 	defer startup.Stop()
 	return runAgent(ctx, stdio, g, logger, dir, id, build, nil, nil, nil)
+}
+
+// testTransferMemory takes a Go memory snapshot between load phases on request.
+// Reading MemStats briefly stops the world, so the harness only asks after a
+// phase has finished. It doesn't force a collection or scavenge the heap.
+func testTransferMemory(ctx context.Context, logger *slog.Logger) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	requests := make(chan os.Signal, 1)
+	signal.Notify(requests, syscall.SIGUSR1)
+	go func() {
+		defer signal.Stop(requests)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-requests:
+				var m goruntime.MemStats
+				goruntime.ReadMemStats(&m)
+				logger.Info("transfer load memory", "heap_alloc", m.HeapAlloc, "heap_inuse", m.HeapInuse,
+					"heap_idle_unreleased", m.HeapIdle-m.HeapReleased, "heap_released", m.HeapReleased,
+					"goroutines", goruntime.NumGoroutine(), "gc_cycles", m.NumGC)
+			}
+		}
+	}()
+	return cancel
 }
 
 // collectAsAnAgent sets the collector's target to agentGC, unless the environment
