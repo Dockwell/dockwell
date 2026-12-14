@@ -14,6 +14,7 @@ import (
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/control/certificates"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/resource/service"
@@ -424,5 +425,35 @@ func TestARedirectSaysWhereItIsntServed(t *testing.T) {
 	}
 	if len(unserved) != 2 || unserved["www.example.com on srv_on"] || !unserved["old.example.com on srv_old"] {
 		t.Errorf("unserved: %v", unserved)
+	}
+}
+
+func TestCertificateWaitKeepsTheAgentStateAndLimitsNameVisibility(t *testing.T) {
+	issued := &dockwellv1.DomainStatus{
+		Domain: "app.example.com",
+		Certificate: &dockwellv1.Certificate{
+			State: dockwellv1.CertificateState_CERTIFICATE_STATE_ISSUED,
+			ByDns: "connection",
+		},
+	}
+	wait := &certificates.WeeklyWait{
+		Domain:  "example.com",
+		Names:   []string{"another-project.example.com"},
+		RetryAt: time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC),
+	}
+	for _, admin := range []bool{false, true} {
+		server := &dockwellv1.DomainServer{Status: issued}
+		addCertificateWait(server, issued.Domain, wait, admin)
+		got := server.GetStatus().GetCertificate()
+		if got.GetState() != issued.Certificate.State || got.GetByDns() != issued.Certificate.ByDns ||
+			got.GetOrderWait().GetRegisteredDomain() != wait.Domain || !got.GetOrderWait().GetRetryTime().AsTime().Equal(wait.RetryAt) {
+			t.Fatalf("admin %v: certificate status %v", admin, got)
+		}
+		if (len(got.GetOrderWait().GetNames()) == 1) != admin || strings.Contains(got.GetMessage(), wait.Names[0]) != admin {
+			t.Errorf("admin %v: wrong name visibility in %v", admin, got)
+		}
+		if issued.Certificate.OrderWait != nil || issued.Certificate.Message != "" {
+			t.Fatal("the original agent report changed")
+		}
 	}
 }

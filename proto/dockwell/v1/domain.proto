@@ -1103,6 +1103,16 @@ message Certificate {
   repeated string sans = 124;
   // When the issued certificate became valid.
   google.protobuf.Timestamp not_before = 125;
+  // When a DNS-01 certificate has to wait for Dockwell's weekly order limit.
+  CertificateOrderWait order_wait = 126;
+}
+
+// CertificateOrderWait says why an order is waiting and when it can resume.
+message CertificateOrderWait {
+  string registered_domain = 1;
+  // Names in orders counted toward the limit. Only install admins see this list.
+  repeated string names = 2;
+  google.protobuf.Timestamp retry_time = 3;
 }
 
 // CertificateState is where a domain's certificate stands.

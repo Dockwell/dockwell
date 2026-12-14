@@ -17,9 +17,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/acme"
@@ -151,6 +153,49 @@ func parseKey(p []byte) (crypto.Signer, error) {
 		return nil, errors.New("the key isn't PEM")
 	}
 	return x509.ParseECPrivateKey(b.Bytes)
+}
+
+// trackNewOrder observes the actual new-order POST. Directory, account and
+// nonce requests don't count. Finalization can only follow a successful new
+// order, so it shares that order's slot.
+func trackNewOrder(c *acme.Client, orderURL string) *atomic.Bool {
+	client := http.DefaultClient
+	if c.HTTPClient != nil {
+		client = c.HTTPClient
+	}
+	local := *client
+	transport := local.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	t := &newOrderTransport{transport: transport, url: orderURL}
+	local.Transport = t
+	c.HTTPClient = &local
+	return &t.sent
+}
+
+type newOrderTransport struct {
+	transport http.RoundTripper
+	url       string
+	sent      atomic.Bool
+}
+
+func (t *newOrderTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method != http.MethodPost || r.URL.String() != t.url {
+		return t.transport.RoundTrip(r)
+	}
+	ctx := httptrace.WithClientTrace(r.Context(), &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				t.sent.Store(true)
+			}
+		},
+	})
+	res, err := t.transport.RoundTrip(r.WithContext(ctx))
+	if res != nil {
+		t.sent.Store(true)
+	}
+	return res, err
 }
 
 // solver writes a name's challenge record through the provider whose zone holds it.

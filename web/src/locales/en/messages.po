@@ -9512,6 +9512,12 @@ msgstr "Static site"
 msgid "{0} {1}, from {2}"
 msgstr "{0} {1}, from {2}"
 
+msgid "Dockwell reached its weekly certificate order limit for {registeredDomain}. This certificate has to wait. Dockwell can try again at {retry}."
+msgstr "Dockwell reached its weekly certificate order limit for {registeredDomain}. This certificate has to wait. Dockwell can try again at {retry}."
+
+msgid "Orders for {names} used Dockwell’s weekly limit for {registeredDomain}. This certificate has to wait. Dockwell can try again at {retry}."
+msgstr "Orders for {names} used Dockwell’s weekly limit for {registeredDomain}. This certificate has to wait. Dockwell can try again at {retry}."
+
 msgid "{plain, plural, one {# variable} other {# variables}}"
 msgstr "{plain, plural, one {# variable} other {# variables}}"
 

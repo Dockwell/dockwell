@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
@@ -271,6 +272,14 @@ func (h *Handler) ListDomains(ctx context.Context, req *connect.Request[dockwell
 		h.logger.ErrorContext(ctx, "can't list domains", slog.String("error", err.Error()))
 		return nil, connect.NewError(connect.CodeInternal, errors.New("the control plane couldn't read its routes; try again, and check its logs if it keeps failing"))
 	}
+	var waits map[string]map[string]*certificates.WeeklyWait
+	if h.Certificates != nil {
+		waits, err = h.Certificates.WeeklyWaits(ctx)
+		if err != nil {
+			h.logger.WarnContext(ctx, "can't read certificate order waits", "error", err)
+		}
+	}
+	admin, _ := callerProjects(ctx)
 	res := &dockwellv1.ListDomainsResponse{}
 	for _, d := range byName {
 		if env != "" && d.GetEnvironmentId() != env {
@@ -281,6 +290,11 @@ func (h *Handler) ListDomains(ctx context.Context, req *connect.Request[dockwell
 		}
 		slices.SortFunc(d.Routes, func(a, b *dockwellv1.DomainRoute) int { return cmp.Compare(a.GetPath(), b.GetPath()) })
 		slices.SortFunc(d.Servers, func(a, b *dockwellv1.DomainServer) int { return cmp.Compare(a.GetServerName(), b.GetServerName()) })
+		for _, server := range d.Servers {
+			if wait := waits[server.GetServerId()][d.GetName()]; wait != nil {
+				addCertificateWait(server, d.GetName(), wait, admin)
+			}
+		}
 		res.Domains = append(res.Domains, d)
 	}
 	slices.SortFunc(res.Domains, func(a, b *dockwellv1.Domain) int { return cmp.Compare(a.GetName(), b.GetName()) })
@@ -288,6 +302,25 @@ func (h *Handler) ListDomains(ctx context.Context, req *connect.Request[dockwell
 		h.readDNS(ctx, res.Domains)
 	}
 	return connect.NewResponse(res), nil
+}
+
+// addCertificateWait adds the control plane's renewal status to a copy of the
+// agent report, which still describes the certificate currently being served.
+func addCertificateWait(server *dockwellv1.DomainServer, name string, wait *certificates.WeeklyWait, admin bool) {
+	status := proto.CloneOf(server.GetStatus())
+	if status == nil {
+		status = &dockwellv1.DomainStatus{Domain: name}
+	}
+	if status.Certificate == nil {
+		status.Certificate = &dockwellv1.Certificate{State: dockwellv1.CertificateState_CERTIFICATE_STATE_PENDING}
+	}
+	c := status.Certificate
+	c.OrderWait = &dockwellv1.CertificateOrderWait{RegisteredDomain: wait.Domain, RetryTime: timestamppb.New(wait.RetryAt)}
+	if admin {
+		c.OrderWait.Names = wait.Names
+	}
+	c.Message = wait.Message(admin)
+	server.Status = status
 }
 
 // providerKinds maps each connected DNS provider's resource name to its kind

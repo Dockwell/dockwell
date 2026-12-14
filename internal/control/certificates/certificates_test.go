@@ -137,25 +137,25 @@ func TestOrdersAreSpacedAndCapped(t *testing.T) {
 	if r := registered("*.shop.example.co.uk"); r != "example.co.uk" {
 		t.Errorf("registered = %q", r)
 	}
-	ordered := map[string][]time.Time{"example.com": {now.Add(-8 * 24 * time.Hour)}}
+	ordered := map[string][]countedOrder{"example.com": {{At: now.Add(-8 * 24 * time.Hour)}}}
 	for range weeklyCap - 1 {
 		countOrder(ordered, []string{"*.example.com", "example.com", "app.example.org"}, now)
 	}
-	if busy := atCap(ordered, names, now); busy != "" {
-		t.Errorf("%d orders this week are at the cap for %s", weeklyCap-1, busy)
+	if busy := atCap(ordered, names, now); busy != nil {
+		t.Errorf("%d orders this week are at the cap: %+v", weeklyCap-1, busy)
 	}
 	countOrder(ordered, []string{"x.example.com"}, now)
-	if busy := atCap(ordered, names, now); busy != "example.com" {
-		t.Errorf("%d orders this week aren't at the cap: %q", weeklyCap, busy)
+	if busy := atCap(ordered, names, now); busy == nil || busy.Domain != "example.com" {
+		t.Errorf("%d orders this week aren't at the cap: %+v", weeklyCap, busy)
 	}
-	if busy := atCap(ordered, []string{"app.example.org"}, now); busy != "" {
-		t.Errorf("another registered domain is at the cap: %q", busy)
+	if busy := atCap(ordered, []string{"app.example.org"}, now); busy != nil {
+		t.Errorf("another registered domain is at the cap: %+v", busy)
 	}
 	if kept := prune(ordered, now); len(kept["example.com"]) != weeklyCap {
 		t.Errorf("prune kept %d of example.com's orders, want this week's %d", len(kept["example.com"]), weeklyCap)
 	}
-	if busy := atCap(ordered, names, now.Add(7*24*time.Hour)); busy != "" {
-		t.Errorf("a week on, still at the cap for %s", busy)
+	if busy := atCap(ordered, names, now.Add(7*24*time.Hour)); busy != nil {
+		t.Errorf("a week on, still at the cap: %+v", busy)
 	}
 }
 
@@ -316,7 +316,7 @@ func TestAnOrderProvesItsNamesByDNS(t *testing.T) {
 	api := challtest{mgmt: p.management}
 	m.ProviderAPI = func(context.Context, string) (dnsproviders.API, error) { return api, nil }
 	w := &want{Holder: "srv_1", Names: []string{"*.example.com", "example.com"}, Provider: map[string]string{"*.example.com": "test", "example.com": "test"}}
-	first, err := m.orderFor(t.Context(), w, w.Names, map[string][]string{"test": {"example.com"}})
+	first, _, err := m.orderFor(t.Context(), w, w.Names, map[string][]string{"test": {"example.com"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func TestAnOrderProvesItsNamesByDNS(t *testing.T) {
 	if leaf == nil || !slices.Equal(first.Names, []string{"*.example.com", "example.com"}) || leaf.VerifyHostname("app.example.com") != nil || leaf.VerifyHostname("example.com") != nil {
 		t.Fatalf("issued %v for %v", leaf, first.Names)
 	}
-	second, err := m.orderFor(t.Context(), w, w.Names, map[string][]string{"test": {"example.com"}})
+	second, _, err := m.orderFor(t.Context(), w, w.Names, map[string][]string{"test": {"example.com"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +357,7 @@ func TestANameThatFailsIsDroppedAndTheRestOrdered(t *testing.T) {
 	m.ProviderAPI = func(context.Context, string) (dnsproviders.API, error) { return api, nil }
 	w := &want{Holder: "srv_1", Names: []string{"*.example.com", "app.example.net"}, Provider: map[string]string{"*.example.com": "test", "app.example.net": "test"}}
 	s := &held{}
-	ordered := map[string][]time.Time{}
+	ordered := map[string][]countedOrder{}
 	m.issue(t.Context(), w, s, map[string][]string{"test": {"example.com"}}, ordered, map[string]*given{})
 	if s.Gen != 1 || !slices.Equal(s.Names, []string{"*.example.com"}) || !slices.Equal(s.Dropped, []string{"app.example.net"}) || !slices.Equal(s.Wanted, w.Names) {
 		t.Fatalf("issued %+v", s)

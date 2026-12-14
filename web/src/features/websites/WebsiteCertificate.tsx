@@ -19,7 +19,7 @@ import { sentence } from "../../lib/errors";
 import { formatDateTime } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
 import { DomainNote, useDomainState, useSilent } from "../apps/DomainNote";
-import type { DomainLook } from "../apps/domains";
+import { certificateMessage, type DomainLook } from "../apps/domains";
 import { useMay } from "../auth/may";
 import { withStepUpIfAsked } from "../auth/stepUp";
 import { useChangeSheet } from "../changes/ChangeSheet";
@@ -499,6 +499,7 @@ function UploadCertSheet({ domain, onClose }: { domain: string; onClose: () => v
 function ServerCertificate({ server, several }: { server: DomainServer; several: boolean }) {
   const { t, i18n } = useLingui();
   const certificate = server.status?.certificate;
+  const message = certificateMessage(certificate);
   const notBefore =
     certificate?.state === CertificateState.ISSUED && certificate.notBefore
       ? timestampDate(certificate.notBefore)
@@ -574,12 +575,12 @@ function ServerCertificate({ server, several }: { server: DomainServer; several:
           </dd>
         </div>
       ) : null}
-      {certificate?.message ? (
+      {message ? (
         <div className="website-fact">
           <dt>
             <Trans>It says</Trans>
           </dt>
-          <dd>{certificate.message}</dd>
+          <dd>{message}</dd>
         </div>
       ) : null}
     </dl>
