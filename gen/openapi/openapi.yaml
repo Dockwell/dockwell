@@ -18493,6 +18493,29 @@ components:
                     description: |-
                         The token holds a right that makes credentials, such as API Tokens Write, which
                          a token Dockwell holds shouldn't (ADR 0099).
+                tokenUrl:
+                    type: string
+                    description: |-
+                        The provider's page where the main token is edited or replaced: an
+                         account's tokens page for an account token, or the user's tokens page for a
+                         user token (ADR 0104, section 6).
+                tunnelTokenUrl:
+                    type: string
+                    description: The provider's page for the second tunnel token,
+                        when one was checked.
+                mainTokenMakesTokens:
+                    type: boolean
+                    description: Whether the main token holds a right that makes credentials
+                        (ADR 0099).
+                tunnelTokenMakesTokens:
+                    type: boolean
+                    description: Whether the second tunnel token holds a right that
+                        makes credentials.
+                tunnelTokenVerified:
+                    type: boolean
+                    description: |-
+                        Whether the second tunnel token verified as active at the provider. True
+                         even when it lacks API Tokens read so its own rights record can't be read.
             description: CheckDnsProviderResponse says what the token may do.
         CheckDockerNetworkRequest:
             type: object

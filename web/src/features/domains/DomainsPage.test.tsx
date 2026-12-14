@@ -3165,7 +3165,47 @@ describe("Cloudflare on the list (#820)", () => {
     await waitFor(() => expect(panel).toHaveTextContent("Edits DNS, lacks Cloudflare Tunnel edit"), { timeout: 5000 });
     expect(within(panel).getByRole("link", { name: "Add it to this token" })).toHaveAttribute("href", fixUrl);
     expect(panel).toHaveTextContent("This token can make other tokens");
-    expect(within(panel).getByRole("link", { name: "Make a narrower one" })).toBeVisible();
+    expect(within(panel).getByRole("link", { name: "Make a narrower one" })).toHaveAttribute("href", fixUrl);
+  });
+
+  it("shows separate API token and Tunnels token rows with their own links when a second token is set", async () => {
+    const user = userEvent.setup();
+    const mainUrl = "https://dash.cloudflare.com/acc-1/api-tokens";
+    const tunnelUrl = "https://dash.cloudflare.com/profile/api-tokens";
+    const splitProvider = { ...provider, tunnelApiTokenSet: true };
+    renderAt(
+      "/domains",
+      withCloudflare([published("wiki.example.com", PublishedState.PUBLISHED)], {
+        listDnsProviders: () => ({ providers: [splitProvider] }),
+        syncDnsProvider: () => ({
+          provider: { ...splitProvider, managedRecords: 3, readAt: timestampFromDate(new Date()) },
+        }),
+        checkDnsProvider: () => ({
+          makesTokens: true,
+          mainTokenMakesTokens: false,
+          tunnelTokenMakesTokens: true,
+          tokenUrl: mainUrl,
+          tunnelTokenUrl: tunnelUrl,
+          tunnelTokenVerified: true,
+          capabilities: [
+            { capability: Capability.DNS, state: CapabilityState.HAS },
+            { capability: Capability.OWN_RIGHTS, state: CapabilityState.LACKS, fixUrl: mainUrl },
+            { capability: Capability.TUNNELS, state: CapabilityState.LACKS, fixUrl: tunnelUrl },
+          ],
+        }),
+      }),
+    );
+    const panel = await screen.findByRole("region", { name: "Cloudflare" }, { timeout: 5000 });
+    expect(panel).toHaveTextContent("Tunnels token");
+    expect(panel).toHaveTextContent("Used for tunnels");
+    await user.click(await within(panel).findByRole("button", { name: "Sync now" }));
+    await waitFor(() => expect(panel).toHaveTextContent("Lacks Cloudflare Tunnel edit"), { timeout: 5000 });
+    const fixLinks = within(panel).getAllByRole("link", { name: "Add it to this token" });
+    expect(fixLinks).toHaveLength(2);
+    expect(fixLinks[0]).toHaveAttribute("href", mainUrl);
+    expect(fixLinks[1]).toHaveAttribute("href", tunnelUrl);
+    expect(panel).toHaveTextContent("The tunnels' token can make other tokens");
+    expect(within(panel).getByRole("link", { name: "Make a narrower one" })).toHaveAttribute("href", tunnelUrl);
   });
 
   it("says why Sync now didn't read, and when to try again", async () => {

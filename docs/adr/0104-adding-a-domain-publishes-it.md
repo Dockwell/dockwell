@@ -402,7 +402,7 @@ Read from origin/main at ea9b7b17a and every pushed and local branch on 2026-11-
 | `CheckDomainRequest` (domain.proto) | 1 to 3 | `publish` 4, the way the person picked, to check that way |
 | `CheckDomainResponse` (domain.proto) | 1 to 3 | `cloudflare` 4, a new `CloudflareCheck`: zone, record state, record words (an admin's only), types at the name, tunnel, the rule that catches it first, the default way, and each way with why it's off and its action |
 | `CheckDnsProviderRequest` (domain.proto) | 1 to 5 | `tunnel_api_token` 6 (sensitive, optional second token checked live under Advanced); `clear_tunnel_api_token` 7 (checks without any saved second token) |
-| `CheckDnsProviderResponse` (domain.proto) | 1 to 4 | `capabilities` 5 (a new `ProviderCapability`: capability, state, detail, fix link); `tunnels` 6; `makes_tokens` 7 |
+| `CheckDnsProviderResponse` (domain.proto) | 1 to 4 | `capabilities` 5 (a new `ProviderCapability`: capability, state, detail, fix link); `tunnels` 6; `makes_tokens` 7; `token_url` 8; `tunnel_token_url` 9; `main_token_makes_tokens` 10; `tunnel_token_makes_tokens` 11; `tunnel_token_verified` 12 |
 | `DnsZoneCheck` (domain.proto) | 1 to 3 | `ssl_mode` 4; `account_id` 5 |
 | `DnsProviderInfo` (domain.proto) | 1 to 4 | `tunnel_api_token_set` 5 |
 | `Domain` (domain.proto) | 1 to 5 | `published` 6, a new `DomainPublished`: name, way, tunnel, record, state (published, gone from the tunnel, changed at Cloudflare, can be taken on, can be moved), taken on at |

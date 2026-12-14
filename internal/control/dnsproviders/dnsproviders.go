@@ -408,6 +408,11 @@ func (p *Providers) Shown(ctx context.Context) ([]Info, error) {
 // which provider, in which zones (ADR 0088).
 const ActionCheck = "dns_provider.check"
 
+// ActionCheckTyped is a newly typed main token checked alongside a saved
+// provider's tunnel token, kept distinct on Activity from re-checking the saved
+// provider's own token.
+const ActionCheckTyped = "dns_provider.check_typed"
+
 // ErrNoProvider is a named provider that isn't there.
 var ErrNoProvider = errors.New("there's no DNS provider of that name. List them with ListDnsProviders")
 

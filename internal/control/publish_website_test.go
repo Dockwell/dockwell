@@ -170,3 +170,65 @@ func TestANewWebsitePublishedThroughTheProxy(t *testing.T) {
 		}
 	})
 }
+
+// D3: On a website published through a Cloudflare tunnel, adding a redirect
+// domain outside the connected zones succeeds as a manual route with an
+// add_to_front note instead of refusing with no way forward.
+func TestTunnelPublishedWebsiteAddsDomainOutsideConnectedZones(t *testing.T) {
+	t.Parallel()
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		s := newPublishStandOn(t, backend)
+		wc := websiteClient(s.b, s.b.origin)
+		site := onPort3000()
+		made, err := wc.CreateWebsite(t.Context(), connect.NewRequest(&dockwellv1.CreateWebsiteRequest{
+			Domain: "docs.example.com", Website: site, Tls: "off", TrustedProxies: []string{"127.0.0.1"}, Publish: throughWebOne(),
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.applied(t, made.Msg.GetChange())
+		siteID := made.Msg.GetChange().GetPlan().GetResources()[0].GetResource().GetName()
+
+		// Panel path: DomainFront with no publish for legacy.example.net.
+		site.RedirectFrom = []string{"legacy.example.net"}
+		withFront, err := wc.UpdateWebsite(t.Context(), connect.NewRequest(&dockwellv1.UpdateWebsiteRequest{
+			Id:      siteID,
+			Website: site,
+			DomainFront: &dockwellv1.WebsiteDomainFront{
+				Domain:         "legacy.example.net",
+				Tls:            "off",
+				TrustedProxies: []string{"127.0.0.1"},
+			},
+		}))
+		if err != nil {
+			t.Fatalf("adding domain outside connected zones with domainFront: %v", err)
+		}
+		if !slices.ContainsFunc(withFront.Msg.GetChange().GetPlan().GetNotes(), func(n *dockwellv1.PlanNote) bool {
+			return n.GetReason() == "add_to_front" && slices.Contains(n.GetNames(), "legacy.example.net")
+		}) {
+			t.Fatalf("expected add_to_front note for legacy.example.net, got: %v", withFront.Msg.GetChange().GetPlan().GetNotes())
+		}
+		s.applied(t, withFront.Msg.GetChange())
+
+		// Raw API / CLI path: no DomainFront passed; uncovered inherited Publish
+		// is dropped on the new redirect rather than refusing with no way forward.
+		site.RedirectFrom = []string{"legacy.example.net", "other.example.net"}
+		withoutFront, err := wc.UpdateWebsite(t.Context(), connect.NewRequest(&dockwellv1.UpdateWebsiteRequest{
+			Id:      siteID,
+			Website: site,
+		}))
+		if err != nil {
+			t.Fatalf("adding domain outside connected zones without domainFront: %v", err)
+		}
+		if !slices.ContainsFunc(withoutFront.Msg.GetChange().GetPlan().GetNotes(), func(n *dockwellv1.PlanNote) bool {
+			return n.GetReason() == "add_to_front" && slices.Contains(n.GetNames(), "other.example.net")
+		}) {
+			t.Fatalf("expected add_to_front note for other.example.net, got: %v", withoutFront.Msg.GetChange().GetPlan().GetNotes())
+		}
+		s.applied(t, withoutFront.Msg.GetChange())
+
+		if got := recordNames(s); !slices.Equal(got, []string{"docs.example.com"}) {
+			t.Fatalf("cloudflare records should hold only docs.example.com: %v", got)
+		}
+	})
+}

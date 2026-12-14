@@ -50,10 +50,12 @@ export const flow: Flow = {
     }
     await sheet.getByText("Can write DNS for 2 zones").waitFor({ timeout: 30_000 });
     const perms = sheet.getByRole("list", { name: "Token permissions" });
-    await perms.getByText("Can write DNS").waitFor({ timeout: 10_000 });
     await perms.getByText(/Can publish through tunnels/).waitFor({ timeout: 10_000 });
     await perms.getByText("Reads zone settings").waitFor({ timeout: 10_000 });
     await perms.getByText("Checks its own rights").waitFor({ timeout: 10_000 });
+    if ((await perms.innerText()).includes("Can write DNS")) {
+      fail("Token permissions list repeated Can write DNS when the top badge already says it");
+    }
     await shoot(page, "dns-providers-sheet");
     await review.click();
     const plan = page.locator(".plan-sheet");

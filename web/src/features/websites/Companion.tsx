@@ -15,7 +15,7 @@ import {
   type WebsiteInfo,
   WebsiteService,
 } from "@dockwell/api";
-import { Button, Callout, cx, Icon, PHONE_QUERY, Sheet, TextField, useMediaQuery } from "@dockwell/ui";
+import { Advanced, Button, Callout, cx, Icon, PHONE_QUERY, Sheet, TextField, useMediaQuery } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useRef, useState } from "react";
@@ -458,6 +458,7 @@ export function OtherDomains({
           site={site}
           server={server}
           tunnel={tunnel}
+          published={published}
           mode={asking}
           mainRoute={routes?.find((d) => d.name === main)?.routes.find((r) => r.id === site.routeId)}
           onClose={() => setAsking(undefined)}
@@ -476,6 +477,7 @@ function DomainSheet({
   site,
   server,
   tunnel,
+  published,
   mode,
   mainRoute,
   onClose,
@@ -483,6 +485,7 @@ function DomainSheet({
   site: WebsiteInfo;
   server: Server | undefined;
   tunnel: boolean;
+  published: boolean;
   mode: "another" | "change";
   mainRoute?: DomainRoute;
   onClose: () => void;
@@ -507,12 +510,13 @@ function DomainSheet({
   const whole = nameIn(domain, "");
   const coveringZone = zoneOfName(allZones, whole) || zoneOfName(zones, whole);
   const matchedZone = zones.some((z) => z.zone === coveringZone) ? coveringZone : "";
+  const siteZone = zoneOfName(zones, site.domain);
   const selectedZone =
     zones.length === 0
       ? ""
       : zonePicked !== undefined && (zonePicked === "" || zones.some((z) => z.zone === zonePicked))
         ? zonePicked
-        : matchedZone || (domain.includes(".") ? "" : (zones[0]?.zone ?? ""));
+        : matchedZone || (domain.includes(".") ? "" : siteZone || (zones[0]?.zone ?? ""));
   const typed = nameIn(domain, selectedZone);
   const activeZone = selectedZone || zoneOfName(allZones, typed);
   const connected = activeZone !== "";
@@ -541,6 +545,12 @@ function DomainSheet({
     wayPicked && wayOf(cf.check, wayPicked.way, wayPicked.tunnel)?.off === "" ? wayPicked : pickedOf(cf.check);
   const wayAvailable = wayOf(cf.check, chosen.way, chosen.tunnel)?.off === "";
   const behind = wayAvailable && chosen.way === RouteWay.FRONT;
+  const mainWay = mainRoute?.publish?.way ?? RouteWay.UNSPECIFIED;
+  const mainPublished = published || (mainWay !== RouteWay.UNSPECIFIED && mainWay !== RouteWay.FRONT);
+  const mainBehind = mainRoute?.tls === "off" && !mainRoute?.plainForAnyone;
+  const [manualNoCert, setManualNoCert] = useState<boolean>();
+  const [manualHttpsOpen, setManualHttpsOpen] = useState(false);
+  const manualBehind = manualNoCert ?? (mainBehind || tunnel);
   const [pickedFront, setPickedFront] = useState<InFront>();
   const [typedProxies, setTypedProxies] = useState<string>();
   const [proxiesError, setProxiesError] = useState<string>();
@@ -610,11 +620,14 @@ function DomainSheet({
             domain: typed,
           };
     const named = proxyList(proxies);
-    if (behind && inFront === "proxy" && named.length === 0) {
+    const needsManualFront = !connected && mainPublished;
+    const activeBehind = connected ? behind : needsManualFront && manualBehind;
+    if (activeBehind && inFront === "proxy" && named.length === 0) {
       setProxiesError(t`Name what connects to this server, as an address or a range.`);
       return;
     }
     const route = behind ? frontOf(true, inFront, named) : routeOfWay(chosen.way, cf.check?.sslMode ?? "");
+    const manualRoute = frontOf(manualBehind, inFront, named);
     const publish = publishOf(chosen.way, chosen.tunnel, cf.check?.provider ?? "", takesOver);
     setBusy(true);
     let change: Change | undefined;
@@ -637,7 +650,16 @@ function DomainSheet({
                     : {}),
                 },
               }
-            : {}),
+            : needsManualFront
+              ? {
+                  domainFront: {
+                    domain: typed,
+                    tls: manualRoute.tls,
+                    trustedProxies: manualRoute.trustedProxies,
+                    ...(manualBehind ? { plainForAnyone: inFront === "anyone" } : {}),
+                  },
+                }
+              : {}),
         })
       ).change;
     } catch (err) {
@@ -813,7 +835,81 @@ function DomainSheet({
                 {t`Used by ${usedBy.label}`}
               </StateLine>
             ) : null}
-            <DomainRecord server={server} domain={typed} tunnel={tunnel} tunnelName={switchName} onLeave={onClose} />
+            {mainPublished && typed.includes(".") ? (
+              <StateLine
+                status="unknown"
+                action={
+                  admin ? (
+                    <Link className="domain-step-act" to="/settings/integrations" onClick={onClose}>
+                      <Trans>Connect a DNS provider</Trans>
+                    </Link>
+                  ) : undefined
+                }
+              >
+                {t`${typed} isn't in a connected zone, so Dockwell won't publish its DNS`}
+              </StateLine>
+            ) : null}
+            {mainPublished && manualBehind && inFront !== "anyone" ? (
+              typed.includes(".") ? (
+                <p className="domain-record-lead">
+                  {inFront === "tunnel" ? (
+                    <Trans>
+                      Add <code>{typed}</code> to your tunnel, pointing at <code>http://127.0.0.1:80</code>.
+                    </Trans>
+                  ) : inFront === "cloudflare" ? (
+                    <Trans>
+                      Point <code>{typed}</code> at this server in Cloudflare.
+                    </Trans>
+                  ) : (
+                    <Trans>
+                      Send <code>{typed}</code> to this server from your proxy.
+                    </Trans>
+                  )}
+                </p>
+              ) : null
+            ) : (
+              <DomainRecord
+                server={server}
+                domain={typed}
+                tunnel={mainPublished ? manualBehind && inFront !== "anyone" : tunnel}
+                tunnelName={switchName}
+                onLeave={onClose}
+              />
+            )}
+            {mainPublished ? (
+              <Advanced
+                label={t`HTTPS`}
+                summary={
+                  !manualBehind
+                    ? t`On, with a certificate that comes by itself`
+                    : inFront === "anyone"
+                      ? t`Off: plain HTTP to anyone`
+                      : t`Handled in front of this server`
+                }
+                open={manualHttpsOpen}
+                onOpenChange={setManualHttpsOpen}
+              >
+                <FrontFields
+                  behind="website"
+                  noCertificate={manualBehind}
+                  onNoCertificate={(on) => {
+                    setManualNoCert(on);
+                    setProxiesError(undefined);
+                  }}
+                  inFront={inFront}
+                  onInFront={(value) => {
+                    setPickedFront(value);
+                    setProxiesError(undefined);
+                  }}
+                  proxies={proxies}
+                  onProxies={(value) => {
+                    setTypedProxies(value);
+                    setProxiesError(undefined);
+                  }}
+                  proxiesError={proxiesError}
+                />
+              </Advanced>
+            ) : null}
           </>
         )}
         {mode === "change" && !list.includes(main) ? (

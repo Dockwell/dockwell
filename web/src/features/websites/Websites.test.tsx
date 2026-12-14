@@ -2650,4 +2650,90 @@ describe("website domains in connected zones", () => {
     expect(await screen.findByRole("button", { name: /Also answer on www\.example\.com/ })).toBeVisible();
     expect(document.body).not.toHaveTextContent(/Add www\.example\.com to your tunnel too/);
   });
+
+  it("offers a working path for a domain outside connected zones on a tunnel-published website, and defaults to the site's own zone", async () => {
+    const user = userEvent.setup();
+    const asked: UpdateWebsiteRequest[] = [];
+    const tunnelId = "3f2d1c0b-4a5b-4c6d-8e7f-9a0b1c2d3e4f";
+    const publishedSite = create(WebsiteInfoSchema, {
+      ...apex,
+      domain: "docs.example.com",
+      spec: apex.spec ? { ...apex.spec, redirectFrom: [] } : undefined,
+    });
+    renderAt(
+      "/websites/prj_apex",
+      api([publishedSite], {
+        websites: {
+          updateWebsite: (req) => {
+            asked.push(req);
+            return { change: planned };
+          },
+        },
+        domains: {
+          listDomains: () => ({
+            domains: [
+              {
+                name: "docs.example.com",
+                environmentId: "env_apex",
+                url: "https://docs.example.com",
+                routes: [
+                  {
+                    id: "rte_apex",
+                    name: "site",
+                    tls: "off",
+                    trustedProxies: ["127.0.0.1"],
+                    publish: { way: RouteWay.SERVER_TUNNEL, tunnel: tunnelId, provider: "cloudflare" },
+                  },
+                ],
+                servers: [],
+              },
+            ],
+          }),
+          listDnsProviders: () => ({
+            providers: [
+              {
+                id: "dnp_1",
+                name: "cloudflare",
+                provider: "cloudflare",
+                zones: ["aaa.dev", "example.com"],
+                everyProject: true,
+                revision: 7n,
+              },
+            ],
+          }),
+          checkDomain: () => ({}),
+        },
+        changes: { watchChange: feed<WatchChangeResponse>().stream },
+      }),
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Send another domain here" }));
+    const sheet = await screen.findByRole("dialog", { name: "Send another domain here" });
+
+    // D9: Defaults to the website's own zone (.example.com), not alphabetically first (.aaa.dev).
+    const zoneSelect = within(sheet).getByRole("combobox", { name: "Zone" });
+    expect(zoneSelect).toHaveValue("example.com");
+
+    // D3: Picking "Another domain" and typing a name outside connected zones shows why it
+    // won't be published, links to Integrations, shows the tunnel record hint, and sends a
+    // manual domainFront without publish so UpdateWebsite succeeds cleanly.
+    await user.selectOptions(zoneSelect, "");
+    await user.type(within(sheet).getByRole("textbox", { name: "Domain" }), "legacy.example.net");
+    expect(sheet).toHaveTextContent("legacy.example.net isn't in a connected zone, so Dockwell won't publish its DNS");
+    expect(within(sheet).getByRole("link", { name: "Connect a DNS provider" })).toHaveAttribute(
+      "href",
+      "/settings/integrations",
+    );
+    expect(sheet).toHaveTextContent("http://127.0.0.1:80");
+    await user.click(within(sheet).getByRole("button", { name: /Review plan/ }));
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0]?.website?.redirectFrom).toEqual(["legacy.example.net"]);
+    expect(asked[0]?.domainFront).toMatchObject({
+      domain: "legacy.example.net",
+      tls: "off",
+      trustedProxies: ["127.0.0.1"],
+      plainForAnyone: false,
+    });
+    expect(asked[0]?.domainFront?.publish).toBeUndefined();
+  });
 });

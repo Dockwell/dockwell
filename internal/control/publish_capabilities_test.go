@@ -141,4 +141,118 @@ func TestTheCheckSaysWhatATokenCanPublish(t *testing.T) {
 	})); connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Errorf("hetzner with tunnel_api_token: got %v, want InvalidArgument", err)
 	}
+
+	// D1: A wrong/revoked second tunnel token fails verification as LACKS with
+	// TunnelTokenVerified=false, never quietly passing as Unknown.
+	wrongSecond, err := dc.CheckDnsProvider(t.Context(), connect.NewRequest(&dockwellv1.CheckDnsProviderRequest{
+		Provider:       "cloudflare",
+		ApiToken:       dnsToken,
+		TunnelApiToken: "wrong-tunnel-token-0123456789abcdefg",
+		Zones:          []string{"example.com"},
+	}))
+	if err != nil {
+		t.Fatalf("CheckDnsProvider with wrong tunnel token: %v", err)
+	}
+	if tun := capabilityOf(wrongSecond.Msg, dockwellv1.Capability_CAPABILITY_TUNNELS); tun.GetState() != dockwellv1.CapabilityState_CAPABILITY_STATE_LACKS ||
+		wrongSecond.Msg.GetTunnelTokenVerified() || !strings.Contains(tun.GetDetail(), "wrong or revoked") || wrongSecond.Msg.GetTunnels() != 0 {
+		t.Errorf("wrong second tunnel token: %v, verified=%v, tunnels=%d", tun, wrongSecond.Msg.GetTunnelTokenVerified(), wrongSecond.Msg.GetTunnels())
+	}
+
+	// D1: A verified second tunnel token without Tunnel edit reports LACKS with
+	// TunnelTokenVerified=true and a clear detail.
+	const dnsOnlySecond = "cf-dns-only-second-0123456789abcdefg"
+	cf.Tokens[dnsOnlySecond] = cftest.Token{Reads: []string{"example.com"}, Account: true, Rights: []string{"Zone Read", "DNS Write", "Account API Tokens Read"}}
+	lacksSecond, err := dc.CheckDnsProvider(t.Context(), connect.NewRequest(&dockwellv1.CheckDnsProviderRequest{
+		Provider:       "cloudflare",
+		ApiToken:       dnsToken,
+		TunnelApiToken: dnsOnlySecond,
+		Zones:          []string{"example.com"},
+	}))
+	if err != nil {
+		t.Fatalf("CheckDnsProvider with DNS-only tunnel token: %v", err)
+	}
+	if tun := capabilityOf(lacksSecond.Msg, dockwellv1.Capability_CAPABILITY_TUNNELS); tun.GetState() != dockwellv1.CapabilityState_CAPABILITY_STATE_LACKS ||
+		!lacksSecond.Msg.GetTunnelTokenVerified() || !strings.Contains(tun.GetDetail(), "lacks Cloudflare Tunnel edit") {
+		t.Errorf("DNS-only second tunnel token: %v, verified=%v", tun, lacksSecond.Msg.GetTunnelTokenVerified())
+	}
+
+	// D1 + D6 + D7: A verified user tunnel token lacking API Tokens Read reports
+	// UNKNOWN with TunnelTokenVerified=true and the user tokens page as TunnelTokenUrl,
+	// while the account main token keeps its account page as TokenUrl.
+	const blindUserTunnel = "cf-blind-user-tunnel-0123456789abcdef"
+	cf.Tokens[blindUserTunnel] = cftest.Token{Reads: []string{"example.com"}, Rights: []string{"Cloudflare Tunnel Write"}}
+	blindSecond, err := dc.CheckDnsProvider(t.Context(), connect.NewRequest(&dockwellv1.CheckDnsProviderRequest{
+		Provider:       "cloudflare",
+		ApiToken:       dnsToken,
+		TunnelApiToken: blindUserTunnel,
+		Zones:          []string{"example.com"},
+	}))
+	if err != nil {
+		t.Fatalf("CheckDnsProvider with blind user tunnel token: %v", err)
+	}
+	if tun := capabilityOf(blindSecond.Msg, dockwellv1.Capability_CAPABILITY_TUNNELS); tun.GetState() != dockwellv1.CapabilityState_CAPABILITY_STATE_UNKNOWN ||
+		!blindSecond.Msg.GetTunnelTokenVerified() ||
+		blindSecond.Msg.GetTokenUrl() != "https://dash.cloudflare.com/"+cftest.Account+"/api-tokens" ||
+		blindSecond.Msg.GetTunnelTokenUrl() != "https://dash.cloudflare.com/profile/api-tokens" {
+		t.Errorf("blind user tunnel token: %v, verified=%v, tokenUrl=%q, tunnelTokenUrl=%q",
+			tun, blindSecond.Msg.GetTunnelTokenVerified(), blindSecond.Msg.GetTokenUrl(), blindSecond.Msg.GetTunnelTokenUrl())
+	}
+
+	// D6 + D7: When only the second token can make credentials, MakesTokens and
+	// TunnelTokenMakesTokens are true while MainTokenMakesTokens stays false.
+	const makerTunnel = "cf-maker-tunnel-0123456789abcdefghijk"
+	cf.Tokens[makerTunnel] = cftest.Token{Reads: []string{"example.com"}, Rights: []string{"Cloudflare Tunnel Write", "API Tokens Write"}}
+	makerResp, err := dc.CheckDnsProvider(t.Context(), connect.NewRequest(&dockwellv1.CheckDnsProviderRequest{
+		Provider:       "cloudflare",
+		ApiToken:       dnsToken,
+		TunnelApiToken: makerTunnel,
+		Zones:          []string{"example.com"},
+	}))
+	if err != nil {
+		t.Fatalf("CheckDnsProvider with credential-making tunnel token: %v", err)
+	}
+	if !makerResp.Msg.GetMakesTokens() || makerResp.Msg.GetMainTokenMakesTokens() || !makerResp.Msg.GetTunnelTokenMakesTokens() {
+		t.Errorf("maker flags: makes=%v main=%v tunnel=%v",
+			makerResp.Msg.GetMakesTokens(), makerResp.Msg.GetMainTokenMakesTokens(), makerResp.Msg.GetTunnelTokenMakesTokens())
+	}
+
+	// D8: Checking a newly typed main token alongside a saved provider's tunnel
+	// token records dns_provider.check_typed on Activity, not dns_provider.check.
+	const newMainToken = "cf-new-main-token-0123456789abcdefgh"
+	cf.Tokens[newMainToken] = cftest.Token{
+		Reads: []string{"example.com"}, Writes: []string{"example.com"}, Account: true,
+		Rights: []string{"Zone Read", "DNS Write", "Zone Settings Read", "Account API Tokens Read"},
+	}
+	beforeEvts, err := eventClient(b, b.origin).ListEvents(t.Context(), connect.NewRequest(&dockwellv1.ListEventsRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	countAction := func(evts []*dockwellv1.Event, action string) int {
+		n := 0
+		for _, e := range evts {
+			if e.GetAction() == action {
+				n++
+			}
+		}
+		return n
+	}
+	checksBefore := countAction(beforeEvts.Msg.GetEvents(), "dns_provider.check")
+	typedBefore := countAction(beforeEvts.Msg.GetEvents(), "dns_provider.check_typed")
+	if _, err := dc.CheckDnsProvider(t.Context(), connect.NewRequest(&dockwellv1.CheckDnsProviderRequest{
+		Name:     "cloudflare",
+		ApiToken: newMainToken,
+		Zones:    []string{"example.com"},
+	})); err != nil {
+		t.Fatalf("CheckDnsProvider with newly typed main token: %v", err)
+	}
+	afterEvts, err := eventClient(b, b.origin).ListEvents(t.Context(), connect.NewRequest(&dockwellv1.ListEventsRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := countAction(afterEvts.Msg.GetEvents(), "dns_provider.check"); got != checksBefore {
+		t.Errorf("dns_provider.check count changed from %d to %d for a newly typed main token", checksBefore, got)
+	}
+	if got := countAction(afterEvts.Msg.GetEvents(), "dns_provider.check_typed"); got != typedBefore+1 {
+		t.Errorf("dns_provider.check_typed count = %d, want %d", got, typedBefore+1)
+	}
 }

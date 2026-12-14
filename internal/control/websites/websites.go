@@ -660,6 +660,39 @@ func setRedirectFront(r *resourcev1.Route, front website.Front) {
 	r.Publish, r.Proof, r.CustomCert = front.Publish, front.Proof, proto.CloneOf(front.CustomCert)
 }
 
+// dropUncoveredRedirectPublish leaves Publish off a newly added redirect whose
+// inherited provider doesn't cover that domain, so adding a name outside the
+// connected zones falls back to a manual route instead of refusing with no way
+// forward (review of #1203, D3).
+func (h *Handler) dropUncoveredRedirectPublish(ctx context.Context, serving website.Serving, s *site, requested *dockwellv1.WebsiteDomainFront) {
+	if h.DNS == nil {
+		return
+	}
+	asked := strings.ToLower(strings.TrimSpace(requested.GetDomain()))
+	for d, redir := range serving.Redirects {
+		if _, had := s.redirects[d]; had || d == s.rt.GetDomain() {
+			continue
+		}
+		if requested != nil && asked == d {
+			continue
+		}
+		pub := redir.GetPublish()
+		if pub == nil || pub.GetProvider() == "" || pub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_UNSPECIFIED || pub.GetWay() == resourcev1.RouteWay_ROUTE_WAY_FRONT {
+			continue
+		}
+		saved, err := h.DNS.Named(ctx, pub.GetProvider())
+		if err != nil {
+			continue
+		}
+		if !slices.ContainsFunc(saved.Spec.GetZones(), func(z string) bool { return dnsprovider.Covers(z, d) }) {
+			redir.Publish = nil
+			if redir.Proof == route.ProofDNS {
+				redir.Proof = ""
+			}
+		}
+	}
+}
+
 // servedBy is the edit that has publish's DNS provider serve project, where it
 // doesn't yet: an admin's, as a provider is, so the plan shows it as its own step.
 func (h *Handler) servedBy(ctx context.Context, publish *resourcev1.RoutePublish, project string) ([]*dockwellv1.Edit, error) {
@@ -808,6 +841,9 @@ func (h *Handler) UpdateWebsite(ctx context.Context, req *connect.Request[dockwe
 	if requested != nil && asked != domain {
 		redirect := serving.Redirects[asked]
 		setRedirectFront(redirect, domainFront(website.FrontOf(redirect), requested))
+	}
+	if m.GetPublish() == nil {
+		h.dropUncoveredRedirectPublish(ctx, serving, s, requested)
 	}
 	keepEdits(serving, s)
 	served, err := h.servedBy(ctx, m.GetPublish(), s.project.ID)

@@ -3,6 +3,7 @@
 package dnsproviders
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
@@ -26,33 +27,59 @@ func capsOf(t *testing.T, tok cftest.Token, tunnels int) Capabilities {
 // Each right is checked on its own, from the token's own record (ADR 0104, N5).
 func TestCapabilities(t *testing.T) {
 	all := capsOf(t, cftest.Token{Account: true, Rights: []string{"Zone Read", "DNS Write", "Cloudflare Tunnel Write", "Zone Settings Read", "Account API Tokens Read"}}, 3)
-	if all.DNS != Has || all.Tunnels != Has || all.ZoneSettings != Has || all.OwnRights != Has || all.MakesTokens || all.TunnelCount != 3 ||
+	if !all.Verified || all.Refused || all.DNS != Has || all.Tunnels != Has || all.ZoneSettings != Has || all.OwnRights != Has || all.MakesTokens || all.TunnelCount != 3 ||
 		all.Account != cftest.Account || all.FixURL != "https://dash.cloudflare.com/"+cftest.Account+"/api-tokens" {
 		t.Errorf("an account's token with every right: %+v", all)
 	}
 
 	noTunnel := capsOf(t, cftest.Token{Account: true, Rights: []string{"Zone Read", "DNS Write", "Account API Tokens Read"}}, 1)
-	if noTunnel.Tunnels != Lacks || noTunnel.ZoneSettings != Lacks || noTunnel.DNS != Has {
+	if !noTunnel.Verified || noTunnel.Refused || noTunnel.Tunnels != Lacks || noTunnel.ZoneSettings != Lacks || noTunnel.DNS != Has {
 		t.Errorf("a token without the tunnel right: %+v", noTunnel)
 	}
 
 	// A token that can't read its own record: what's proven by writing stands, and
 	// nothing else is taken as present.
 	blind := capsOf(t, cftest.Token{Account: true, Rights: []string{"Zone Read", "DNS Write", "Cloudflare Tunnel Write"}}, 2)
-	if blind.OwnRights != Lacks || blind.Tunnels != Unknown || blind.ZoneSettings != Unknown || blind.DNS != Has || blind.TunnelCount != 2 {
+	if !blind.Verified || blind.Refused || blind.OwnRights != Lacks || blind.Tunnels != Unknown || blind.ZoneSettings != Unknown || blind.DNS != Has || blind.TunnelCount != 2 {
 		t.Errorf("a token that can't read its own rights: %+v", blind)
 	}
 
 	// A token that can make tokens says so.
 	maker := capsOf(t, cftest.Token{Account: true, Rights: []string{"Zone Read", "DNS Write", "Cloudflare Tunnel Write", "Account API Tokens Write"}}, 0)
-	if !maker.MakesTokens || maker.OwnRights != Has {
+	if !maker.Verified || !maker.MakesTokens || maker.OwnRights != Has {
 		t.Errorf("a token that makes tokens: %+v", maker)
 	}
 
 	// A user's token reads its own record at /user/tokens.
 	user := capsOf(t, cftest.Token{Rights: []string{"Zone Read", "DNS Write", "Cloudflare Tunnel Write", "API Tokens Read"}}, 0)
-	if user.OwnRights != Has || user.Tunnels != Has || user.Account != "" || user.FixURL != "https://dash.cloudflare.com/profile/api-tokens" {
+	if !user.Verified || user.Refused || user.OwnRights != Has || user.Tunnels != Has || user.Account != "" || user.FixURL != "https://dash.cloudflare.com/profile/api-tokens" {
 		t.Errorf("a user's token: %+v", user)
+	}
+
+	// A wrong or revoked token is marked Refused, never Verified.
+	api := cftest.New("token", "example.com")
+	srv := httptest.NewServer(api)
+	t.Cleanup(srv.Close)
+	wrong := (&Cloudflare{Token: "wrong-token", Base: srv.URL + "/client/v4", Client: srv.Client()}).CheckCapabilities(t.Context(), []string{cftest.Account}, false)
+	if wrong.Verified || !wrong.Refused || wrong.Tunnels != Unknown {
+		t.Errorf("a wrong token: %+v", wrong)
+	}
+
+	// A transient 503 on account verify leaves Refused false so an outage isn't
+	// misreported as a revoked token.
+	transientSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/client/v4/user/tokens/verify" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"success":false,"errors":[{"code":1000,"message":"Invalid API Token"}]}`))
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"success":false,"errors":[{"code":503,"message":"Service unavailable"}]}`))
+	}))
+	t.Cleanup(transientSrv.Close)
+	outage := (&Cloudflare{Token: "account-token", Base: transientSrv.URL + "/client/v4", Client: transientSrv.Client()}).CheckCapabilities(t.Context(), []string{cftest.Account}, false)
+	if outage.Verified || outage.Refused {
+		t.Errorf("a transient 503 during account verify should not mark Refused: %+v", outage)
 	}
 }
 

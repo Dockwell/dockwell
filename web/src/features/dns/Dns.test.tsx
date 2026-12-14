@@ -79,9 +79,10 @@ describe("DNS providers", () => {
     const sheet = await screen.findByRole("dialog", { name: "Connect Cloudflare" });
     const review = within(sheet).getByRole("button", { name: "Review plan" });
     expect(review).toBeDisabled();
-    expect(sheet).toHaveTextContent(
-      "Zone:Read and DNS:Edit for your zones; add Cloudflare Tunnel:Edit, Zone Settings:Read and Account API Tokens:Read to publish through tunnels and check rights.",
-    );
+    expect(sheet).toHaveTextContent("Zone:Read and DNS:Edit; Tunnel:Edit to publish through tunnels.");
+    await user.click(within(sheet).getByRole("button", { name: /Advanced/ }));
+    expect(sheet).toHaveTextContent("Separate token with Cloudflare Tunnel:Edit and User API Tokens:Read.");
+    expect(sheet).not.toHaveTextContent("Optional. Use a separate token");
 
     await user.type(within(sheet).getByLabelText("API token"), "wrong");
     expect(await within(sheet).findByText("Wrong token", {}, { timeout: 3000 })).toBeVisible();
@@ -228,6 +229,8 @@ describe("DNS providers", () => {
             zones: [{ zone: "example.com", writes: true }],
             tunnels: upgraded ? 2 : 0,
             makesTokens: !upgraded,
+            tokenUrl: fixUrl,
+            mainTokenMakesTokens: !upgraded,
             capabilities: [
               { capability: Capability.OWN_RIGHTS, state: CapabilityState.HAS },
               { capability: Capability.DNS, state: CapabilityState.HAS },
@@ -251,13 +254,15 @@ describe("DNS providers", () => {
     await user.type(within(sheet).getByLabelText("API token"), "right-token");
 
     const perms = await within(sheet).findByRole("list", { name: "Token permissions" }, { timeout: 5000 });
-    expect(perms).toHaveTextContent("Can write DNS");
+    // D5: When top badge already says Can write DNS for example.com, the list does not repeat Can write DNS.
+    expect(perms).not.toHaveTextContent("Can write DNS");
     expect(perms).toHaveTextContent("Can't publish through tunnels: the token lacks Cloudflare Tunnel edit");
     expect(within(perms).getByRole("link", { name: "Add it to this token" })).toHaveAttribute("href", fixUrl);
     expect(perms).toHaveTextContent("Reads zone settings");
     expect(perms).toHaveTextContent("Checks its own rights");
     expect(sheet).toHaveTextContent("This token can make other tokens");
-    expect(within(sheet).getByRole("link", { name: "Make a narrower one" })).toBeVisible();
+    // D7: Make a narrower one opens the account tokens page from the check, not the user page.
+    expect(within(sheet).getByRole("link", { name: "Make a narrower one" })).toHaveAttribute("href", fixUrl);
     await expectAccessible(container);
 
     // After adding Cloudflare Tunnel:Edit at Cloudflare, Check again picks it up in place without re-pasting.
@@ -342,7 +347,11 @@ describe("DNS providers", () => {
     await user.click(within(card).getByRole("button", { name: "Manage" }));
     const sheet = await screen.findByRole("dialog", { name: "DNS provider cloudflare" });
     expect(
-      await within(sheet).findByText("Can publish through tunnels · 1 tunnel in account", {}, { timeout: 5000 }),
+      await within(sheet).findByText(
+        "Tunnels token can publish through tunnels · 1 tunnel in account",
+        {},
+        { timeout: 5000 },
+      ),
     ).toBeVisible();
 
     await user.click(within(sheet).getByRole("button", { name: /Advanced/ }));
@@ -365,6 +374,170 @@ describe("DNS providers", () => {
     expect(proposed.mock.calls[0]?.[0].edits[0]?.spec?.kind.value).toMatchObject({
       clearTunnelApiToken: true,
     });
+  });
+
+  it("blocks saving a wrong or DNS-only second tunnel token, and attributes second-token lines and links cleanly", async () => {
+    const user = userEvent.setup();
+    const mainFixUrl = "https://dash.cloudflare.com/acc-1/api-tokens";
+    const userTokensUrl = "https://dash.cloudflare.com/profile/api-tokens";
+    renderAt("/settings/integrations", {
+      backups: { listBackupDestinations: () => ({ destinations: [] }) },
+      domains: {
+        listDnsProviders: () => ({ providers: [] }),
+        checkDnsProvider: (req) => {
+          if (req.zones.length === 0) return { state: DnsProviderState.REACHES, reaches: ["example.com"] };
+          if (req.tunnelApiToken === "wrong-second") {
+            return {
+              state: DnsProviderState.WRITES,
+              reaches: ["example.com"],
+              zones: [{ zone: "example.com", writes: true }],
+              tokenUrl: mainFixUrl,
+              tunnelTokenUrl: userTokensUrl,
+              tunnelTokenVerified: false,
+              capabilities: [
+                { capability: Capability.OWN_RIGHTS, state: CapabilityState.HAS },
+                { capability: Capability.DNS, state: CapabilityState.HAS },
+                { capability: Capability.TUNNELS, state: CapabilityState.LACKS, fixUrl: userTokensUrl },
+                { capability: Capability.ZONE_SETTINGS, state: CapabilityState.HAS },
+              ],
+            };
+          }
+          if (req.tunnelApiToken === "dns-only-second") {
+            return {
+              state: DnsProviderState.WRITES,
+              reaches: ["example.com"],
+              zones: [{ zone: "example.com", writes: true }],
+              tokenUrl: mainFixUrl,
+              tunnelTokenUrl: mainFixUrl,
+              tunnelTokenVerified: true,
+              capabilities: [
+                { capability: Capability.OWN_RIGHTS, state: CapabilityState.HAS },
+                { capability: Capability.DNS, state: CapabilityState.HAS },
+                { capability: Capability.TUNNELS, state: CapabilityState.LACKS, fixUrl: mainFixUrl },
+                { capability: Capability.ZONE_SETTINGS, state: CapabilityState.HAS },
+              ],
+            };
+          }
+          if (req.tunnelApiToken === "blind-second") {
+            return {
+              state: DnsProviderState.WRITES,
+              reaches: ["example.com"],
+              zones: [{ zone: "example.com", writes: true }],
+              tokenUrl: mainFixUrl,
+              tunnelTokenUrl: userTokensUrl,
+              tunnelTokenVerified: true,
+              makesTokens: true,
+              tunnelTokenMakesTokens: true,
+              mainTokenMakesTokens: false,
+              capabilities: [
+                { capability: Capability.OWN_RIGHTS, state: CapabilityState.LACKS, fixUrl: mainFixUrl },
+                { capability: Capability.DNS, state: CapabilityState.HAS },
+                { capability: Capability.TUNNELS, state: CapabilityState.UNKNOWN, fixUrl: userTokensUrl },
+                { capability: Capability.ZONE_SETTINGS, state: CapabilityState.UNKNOWN, fixUrl: mainFixUrl },
+              ],
+            };
+          }
+          return {
+            state: DnsProviderState.WRITES,
+            reaches: ["example.com"],
+            zones: [{ zone: "example.com", writes: true }],
+            tunnels: 1,
+            tokenUrl: mainFixUrl,
+            tunnelTokenUrl: mainFixUrl,
+            tunnelTokenVerified: true,
+            capabilities: [
+              { capability: Capability.OWN_RIGHTS, state: CapabilityState.HAS },
+              { capability: Capability.DNS, state: CapabilityState.HAS },
+              { capability: Capability.TUNNELS, state: CapabilityState.HAS },
+              { capability: Capability.ZONE_SETTINGS, state: CapabilityState.HAS },
+            ],
+          };
+        },
+      },
+    });
+    const card = await screen.findByRole("article", { name: "Cloudflare" });
+    await user.click(within(card).getByRole("button", { name: "Connect" }));
+    const sheet = await screen.findByRole("dialog", { name: "Connect Cloudflare" });
+    await user.type(within(sheet).getByLabelText("API token"), "main-token");
+    await within(sheet).findByText("Can write DNS for example.com", {}, { timeout: 5000 });
+    const review = within(sheet).getByRole("button", { name: "Review plan" });
+    expect(review).toBeEnabled();
+
+    await user.click(within(sheet).getByRole("button", { name: /Advanced/ }));
+    const tunnelField = within(sheet).getByLabelText("Tunnel API token (optional)");
+
+    // D1: Wrong/revoked second token disables Review plan with fact, consequence, fix.
+    await user.type(tunnelField, "wrong-second");
+    expect(
+      await within(sheet).findByText(/Tunnels token is wrong or revoked, so Dockwell can't publish through tunnels/),
+    ).toBeVisible();
+    expect(review).toBeDisabled();
+
+    // D1: Verified DNS-only second token also disables Review plan.
+    await user.clear(tunnelField);
+    await user.type(tunnelField, "dns-only-second");
+    expect(
+      await within(sheet).findByText(
+        /Tunnels token lacks Cloudflare Tunnel:Edit, so Dockwell can't publish through tunnels/,
+      ),
+    ).toBeVisible();
+    expect(review).toBeDisabled();
+
+    // D1 + D6 + D7: Verified second token lacking API Tokens:Read allows saving, keeps its
+    // own fix link even while the main token lacks OwnRights, and attributes makesTokens to
+    // the tunnels' token with its own tokens page URL.
+    await user.clear(tunnelField);
+    await user.type(tunnelField, "blind-second");
+    expect(await within(sheet).findByText(/Tunnels token: can't check edit rights/)).toBeVisible();
+    expect(review).toBeEnabled();
+    const perms = within(sheet).getByRole("list", { name: "Token permissions" });
+    expect(perms).toHaveTextContent("Main token: can't check its rights (add Account API Tokens:Read)");
+    const fixLinks = within(perms).getAllByRole("link", { name: "Add it to this token" });
+    expect(fixLinks).toHaveLength(2);
+    expect(fixLinks[1]).toHaveAttribute("href", userTokensUrl);
+    expect(sheet).toHaveTextContent("The tunnels' token can make other tokens");
+    expect(within(sheet).getByRole("link", { name: "Make a narrower one" })).toHaveAttribute("href", userTokensUrl);
+
+    // Valid second token enables Review plan.
+    await user.clear(tunnelField);
+    await user.type(tunnelField, "good-second");
+    expect(
+      await within(sheet).findByText("Tunnels token can publish through tunnels · 1 tunnel in account"),
+    ).toBeVisible();
+    expect(review).toBeEnabled();
+  });
+
+  it("does not duplicate DNS-lacks detail above the capability list on Cloudflare", async () => {
+    const user = userEvent.setup();
+    const fixUrl = "https://dash.cloudflare.com/profile/api-tokens";
+    renderAt("/settings/integrations", {
+      backups: { listBackupDestinations: () => ({ destinations: [] }) },
+      domains: {
+        listDnsProviders: () => ({ providers: [] }),
+        checkDnsProvider: (req) => {
+          if (req.zones.length === 0) return { state: DnsProviderState.REACHES, reaches: ["example.com"] };
+          return {
+            state: DnsProviderState.CANT_WRITE,
+            reaches: ["example.com"],
+            zones: [{ zone: "example.com", writes: false, detail: "forbidden" }],
+            detail: "forbidden",
+            capabilities: [
+              { capability: Capability.OWN_RIGHTS, state: CapabilityState.HAS },
+              { capability: Capability.DNS, state: CapabilityState.LACKS, fixUrl },
+              { capability: Capability.TUNNELS, state: CapabilityState.HAS },
+              { capability: Capability.ZONE_SETTINGS, state: CapabilityState.HAS },
+            ],
+          };
+        },
+      },
+    });
+    const card = await screen.findByRole("article", { name: "Cloudflare" });
+    await user.click(within(card).getByRole("button", { name: "Connect" }));
+    const sheet = await screen.findByRole("dialog", { name: "Connect Cloudflare" });
+    await user.type(within(sheet).getByLabelText("API token"), "read-only");
+    const perms = await within(sheet).findByRole("list", { name: "Token permissions" }, { timeout: 5000 });
+    expect(perms).toHaveTextContent("The token lacks DNS edit");
+    expect(sheet).not.toHaveTextContent("This Cloudflare token lacks DNS:Edit permission for this zone.");
   });
 
   it("offers to widen a provider that serves no project", async () => {
