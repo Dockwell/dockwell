@@ -222,17 +222,6 @@ func isDirectMoveWay(w resourcev1.RouteWay) bool {
 	return w == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS || w == resourcev1.RouteWay_ROUTE_WAY_PROXY
 }
 
-func isTunnelWay(w resourcev1.RouteWay) bool {
-	return w == resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL || w == resourcev1.RouteWay_ROUTE_WAY_OWN_TUNNEL
-}
-
-func routeInZone(fromZones []string, targetZone, domain string) bool {
-	if len(fromZones) > 0 {
-		return longestCoveringZone(fromZones, domain) == targetZone
-	}
-	return dnsprovider.Covers(targetZone, domain)
-}
-
 func isTerminatingBatchPhase(phase string) bool {
 	return phase == store.DNSMoveCancelling || phase == store.DNSMoveFinishing || phase == store.DNSMoveReleasing
 }
@@ -291,22 +280,30 @@ func (h *Handler) zoneBatchPreview(ctx context.Context, domain, selfProjectID st
 				return nil, nil
 			}
 			inBatch := map[string]bool{}
+			memberRouteIDs := make([]string, 0, len(bv.Members))
 			for i := range bv.Members {
 				inBatch[bv.Members[i].Move.Domain] = true
+				if bv.Members[i].Move.RouteID != "" {
+					memberRouteIDs = append(memberRouteIDs, bv.Members[i].Move.RouteID)
+				}
 			}
+			// X8: drive the active-batch join preview from the shared classifier.
+			joinHold := h.classifyZoneHold(ctx, publish.ZoneHoldQuery{
+				Zone:             bv.Batch.Zone,
+				FromProvider:     bv.Batch.FromProvider,
+				FromProviderKind: bv.Batch.FromProviderKind,
+				FromZoneID:       bv.Batch.FromZoneID,
+				ToProvider:       bv.Batch.ToProvider,
+				FromZones:        h.providerZones(ctx, bv.Batch.FromProvider),
+				Excluded:         inBatch,
+				AnchorRouteIDs:   memberRouteIDs,
+			}, allRoutes)
 			var visible []string
 			var hidden int32
-			for i := range allRoutes {
-				zr := allRoutes[i]
-				p := zr.br.spec.GetPublish()
-				if zr.manual || zr.hasCloudEntry || p.GetProvider() != fromProvider || p.GetMove() != nil || !isDirectMoveWay(p.GetWay()) || inBatch[zr.domain] {
-					continue
-				}
-				if !routeInZone(fromZones, zone, zr.domain) {
-					continue
-				}
-				if callerCanViewProject(ctx, zr.projectID) {
-					visible = append(visible, zr.domain)
+			for i := range joinHold.Unjoined {
+				zr := joinHold.Unjoined[i]
+				if callerCanViewProject(ctx, zr.ProjectID) {
+					visible = append(visible, zr.Domain)
 				} else {
 					hidden++
 				}
@@ -371,7 +368,7 @@ func (h *Handler) zoneBatchPreview(ctx context.Context, domain, selfProjectID st
 	}
 	slices.Sort(visible)
 	slices.Sort(otherDomains)
-	if total < 2 && len(hold.BlockedOtherConn) == 0 {
+	if total < 2 && len(hold.BlockedOtherConn) == 0 && !hold.RecordsUnreadable {
 		return nil, nil
 	}
 	return &dockwellv1.DnsZoneBatchPreview{
@@ -382,6 +379,7 @@ func (h *Handler) zoneBatchPreview(ctx context.Context, domain, selfProjectID st
 		BlockedOtherConnectionDomains:       otherDomains,
 		HiddenBlockedOtherConnectionDomains: hiddenOther,
 		BlockedOtherConnection:              publish.SingleOtherConnection(visibleOther),
+		ZoneRecordsUnreadable:               hold.RecordsUnreadable,
 	}, nil
 }
 
@@ -525,15 +523,17 @@ func (h *Handler) trafficMoveBatchProto(ctx context.Context, bv *publish.BatchVi
 	expectedNS := slices.Clone(bv.ExpectedNameservers)
 	detailCode := bv.DetailCode
 
-	// Z1, Y1, Y2: hold registrar switch nameservers (and post-switch Finish)
+	// Z1, Y1, Y2, X3: hold registrar switch nameservers (and post-switch Finish)
 	// while any unjoined, tunnel, cloud-entry or other-connection Dockwell
 	// domain sits in the source zone, or when zone receipts cannot be read.
+	// Once any member's delegation has reached the destination (including split
+	// propagation and mixed delegation), mark post-switch immediately.
 	hasUnjoined := len(unjoined)+int(hiddenUnjoined) > 0
 	hasBlocked := len(blocked)+int(hiddenBlocked) > 0
 	zoneUnreadable := hold.RecordsUnreadable
 	anyPostSwitch := bv.Phase == store.DNSMoveVerified || bv.Phase == store.DNSMoveDelegated ||
 		slices.ContainsFunc(bv.Members, func(mv *publish.MoveView) bool {
-			return mv.Move.Phase == store.DNSMoveVerified || mv.Move.Phase == store.DNSMoveDelegated
+			return publish.MoveDelegationReachedDestination(mv.Move)
 		})
 	if hasUnjoined || hasBlocked || zoneUnreadable {
 		expectedNS = nil
@@ -688,7 +688,17 @@ func (h *Handler) applyStandaloneZoneSiblingHold(ctx context.Context, path *dock
 	dm.SiblingBlockedByOtherConnection = blockedOther
 	dm.SiblingZoneRecordsUnreadable = hold.RecordsUnreadable
 	dm.SiblingOtherConnection = publish.SingleOtherConnection(visibleOther)
-	if dm.Phase == dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_DUAL_PUBLISHED && (dm.DetailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED || hold.RecordsUnreadable) {
+	// X4: once delegation has reached the destination on a standalone move,
+	// hold Finish and surface the post-switch state just like a zone batch.
+	postSwitch := publish.MoveDelegationReachedDestination(mv.Move)
+	if !isTerminatingBatchPhase(mv.Move.Phase) && postSwitch {
+		dm.CanFinish = false
+		if hold.RecordsUnreadable {
+			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
+		} else {
+			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
+		}
+	} else if dm.Phase == dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_DUAL_PUBLISHED && (dm.DetailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED || hold.RecordsUnreadable) {
 		switch {
 		case hold.RecordsUnreadable:
 			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
@@ -799,8 +809,8 @@ func (h *Handler) planDNSMoveBatch(
 				fmt.Errorf("%s already has a zone move in progress to %s. Add domains to that move, or finish or cancel it first", zone, toLabel))
 		}
 
-		// Y1: refuse Start if another domain publishes into the same source zone
-		// through a second DNS connection, or if zone receipts cannot be read.
+		// Y1, X8: classify every route in the source zone through the shared
+		// classifier and drive all Start refusals and member selection from it.
 		startHold := h.classifyZoneHold(ctx, publish.ZoneHoldQuery{
 			Zone:           zone,
 			FromProvider:   fromProvider,
@@ -821,62 +831,57 @@ func (h *Handler) planDNSMoveBatch(
 			return nil, connect.NewError(connect.CodeFailedPrecondition,
 				fmt.Errorf("another domain in %s publishes through a different connection to the same zone, so switching %s's nameservers would take it offline. Ask an install admin to publish it through %s first", zone, zone, fromProvider))
 		}
-
-		// Inspect every route in from_zone on from_provider across all projects.
-		var members []zoneRoute
-		for i := range allRoutes {
-			zr := allRoutes[i]
-			if zr.manual {
-				continue
-			}
-			p := zr.br.spec.GetPublish()
-			if p.GetProvider() != fromProvider {
-				continue
-			}
-			if !routeInZone(fromZones, zone, zr.domain) {
-				continue
-			}
-			if isTunnelWay(p.GetWay()) {
-				if callerCanViewProject(ctx, zr.projectID) {
-					return nil, connect.NewError(connect.CodeFailedPrecondition,
-						fmt.Errorf("%s uses a Cloudflare tunnel in %s, so switching %s's nameservers would take it offline. Move %s off the tunnel before moving the zone", zr.domain, zone, zone, zr.domain))
-				}
+		if len(startHold.BlockedTunnel) > 0 {
+			zr := startHold.BlockedTunnel[0]
+			if callerCanViewProject(ctx, zr.ProjectID) {
 				return nil, connect.NewError(connect.CodeFailedPrecondition,
-					fmt.Errorf("another domain in %s uses a Cloudflare tunnel, so switching %s's nameservers would take it offline. Ask an install admin to move it off the tunnel first", zone, zone))
+					fmt.Errorf("%s uses a Cloudflare tunnel in %s, so switching %s's nameservers would take it offline. Move %s off the tunnel before moving the zone", zr.Domain, zone, zone, zr.Domain))
 			}
-			if zr.hasCloudEntry {
-				if callerCanViewProject(ctx, zr.projectID) {
-					return nil, connect.NewError(connect.CodeFailedPrecondition,
-						fmt.Errorf("%s uses a Hetzner cloud entry in %s, so it can't move with the zone while the cloud entry is active. Remove the cloud entry on %s before moving the zone", zr.domain, zone, zr.domain))
-				}
-				return nil, connect.NewError(connect.CodeFailedPrecondition,
-					fmt.Errorf("another domain in %s uses a Hetzner cloud entry, so it can't move with the zone while the cloud entry is active. Ask an install admin to remove that cloud entry first", zone))
-			}
-			if !isDirectMoveWay(p.GetWay()) {
-				continue
-			}
-			if mv := p.GetMove(); mv != nil {
-				if mv.GetProvider() != toProvider {
-					if callerCanViewProject(ctx, zr.projectID) {
-						return nil, connect.NewError(connect.CodeFailedPrecondition,
-							fmt.Errorf("%s already has a DNS provider move in progress to %s. Finish or cancel that move before moving %s", zr.domain, mv.GetProvider(), zone))
-					}
-					return nil, connect.NewError(connect.CodeFailedPrecondition,
-						fmt.Errorf("another domain in %s already has a DNS provider move in progress to a different provider. Finish or cancel that move first", zone))
-				}
-			} else {
-				// Check for pending cleanup (finishing/cancelling/releasing) on a prior move.
-				if view, verr := h.Cloudflare.MoveStatus(ctx, zr.domain, false, false); verr == nil && view != nil {
-					if callerCanViewProject(ctx, zr.projectID) {
-						return nil, connect.NewError(connect.CodeFailedPrecondition,
-							fmt.Errorf("%s %s. Finish or cancel it before moving %s", zr.domain, movePhaseWords(view.Move.Phase), zone))
-					}
-					return nil, connect.NewError(connect.CodeFailedPrecondition,
-						fmt.Errorf("another domain in %s still has an unfinished DNS move. Finish or cancel it first", zone))
-				}
-			}
-			members = append(members, zr)
+			return nil, connect.NewError(connect.CodeFailedPrecondition,
+				fmt.Errorf("another domain in %s uses a Cloudflare tunnel, so switching %s's nameservers would take it offline. Ask an install admin to move it off the tunnel first", zone, zone))
 		}
+		if len(startHold.BlockedCloudEntry) > 0 {
+			zr := startHold.BlockedCloudEntry[0]
+			if callerCanViewProject(ctx, zr.ProjectID) {
+				return nil, connect.NewError(connect.CodeFailedPrecondition,
+					fmt.Errorf("%s uses a Hetzner cloud entry in %s, so it can't move with the zone while the cloud entry is active. Remove the cloud entry on %s before moving the zone", zr.Domain, zone, zr.Domain))
+			}
+			return nil, connect.NewError(connect.CodeFailedPrecondition,
+				fmt.Errorf("another domain in %s uses a Hetzner cloud entry, so it can't move with the zone while the cloud entry is active. Ask an install admin to remove that cloud entry first", zone))
+		}
+		var members []zoneRoute
+		for i := range startHold.StandaloneMoves {
+			cand := startHold.StandaloneMoves[i]
+			if cand.MoveProvider != toProvider {
+				if callerCanViewProject(ctx, cand.ProjectID) {
+					return nil, connect.NewError(connect.CodeFailedPrecondition,
+						fmt.Errorf("%s already has a DNS provider move in progress to %s. Finish or cancel that move before moving %s", cand.Domain, cand.MoveProvider, zone))
+				}
+				return nil, connect.NewError(connect.CodeFailedPrecondition,
+					fmt.Errorf("another domain in %s already has a DNS provider move in progress to a different provider. Finish or cancel that move first", zone))
+			}
+			if zr, ok := routeByDomain[cand.Domain]; ok {
+				members = append(members, zr)
+			}
+		}
+		for i := range startHold.Unjoined {
+			cand := startHold.Unjoined[i]
+			// Check for pending cleanup (finishing/cancelling/releasing) on a prior move.
+			if view, verr := h.Cloudflare.MoveStatus(ctx, cand.Domain, false, false); verr == nil && view != nil {
+				if callerCanViewProject(ctx, cand.ProjectID) {
+					return nil, connect.NewError(connect.CodeFailedPrecondition,
+						fmt.Errorf("%s %s. Finish or cancel it before moving %s", cand.Domain, movePhaseWords(view.Move.Phase), zone))
+				}
+				return nil, connect.NewError(connect.CodeFailedPrecondition,
+					fmt.Errorf("another domain in %s still has an unfinished DNS move. Finish or cancel it first", zone))
+			}
+			if zr, ok := routeByDomain[cand.Domain]; ok {
+				members = append(members, zr)
+			}
+		}
+		slices.SortFunc(members, func(a, b zoneRoute) int {
+			return strings.Compare(a.domain, b.domain)
+		})
 		if len(members) == 0 {
 			return nil, authapi.Invalid(fmt.Errorf("there are no managed domains in %s to move", zone))
 		}
@@ -1006,35 +1011,41 @@ func (h *Handler) planDNSMoveBatch(
 				fmt.Errorf("%s's zone move is already %s, so new domains can't join it", bv.Batch.Zone, terminatingBatchWords(bv.Phase)))
 		}
 		inBatch := map[string]bool{}
+		memberRouteIDs := make([]string, 0, len(bv.Members))
 		for i := range bv.Members {
 			inBatch[bv.Members[i].Move.Domain] = true
+			if bv.Members[i].Move.RouteID != "" {
+				memberRouteIDs = append(memberRouteIDs, bv.Members[i].Move.RouteID)
+			}
 		}
 		fromZones := h.providerZones(ctx, bv.Batch.FromProvider)
 		dstSaved, err := h.DNS.Named(ctx, bv.Batch.ToProvider)
 		if err != nil {
 			return nil, authapi.Invalid(fmt.Errorf("the DNS provider %s isn't connected", bv.Batch.ToProvider))
 		}
-		// Z6: join every unjoined direct-published domain in the zone that the
-		// caller can act on, leaving any other projects' domains unjoined.
+		// Z6, X8: drive JOIN selection from the shared classifier's Unjoined set,
+		// taking every unjoined domain the caller can act on.
+		joinHold := h.classifyZoneHold(ctx, publish.ZoneHoldQuery{
+			Zone:             bv.Batch.Zone,
+			FromProvider:     bv.Batch.FromProvider,
+			FromProviderKind: bv.Batch.FromProviderKind,
+			FromZoneID:       bv.Batch.FromZoneID,
+			ToProvider:       bv.Batch.ToProvider,
+			FromZones:        fromZones,
+			Excluded:         inBatch,
+			AnchorRouteIDs:   memberRouteIDs,
+		}, allRoutes)
 		var joining []zoneRoute
 		inaccessible := 0
-		for i := range allRoutes {
-			zr := allRoutes[i]
-			if zr.manual || zr.hasCloudEntry || inBatch[zr.domain] {
-				continue
-			}
-			p := zr.br.spec.GetPublish()
-			if p.GetProvider() != bv.Batch.FromProvider || p.GetMove() != nil || !isDirectMoveWay(p.GetWay()) {
-				continue
-			}
-			if !routeInZone(fromZones, bv.Batch.Zone, zr.domain) {
-				continue
-			}
-			if !callerCanActOnProject(ctx, zr.projectID) {
+		for i := range joinHold.Unjoined {
+			cand := joinHold.Unjoined[i]
+			if !callerCanActOnProject(ctx, cand.ProjectID) {
 				inaccessible++
 				continue
 			}
-			joining = append(joining, zr)
+			if zr, ok := routeByDomain[cand.Domain]; ok {
+				joining = append(joining, zr)
+			}
 		}
 		if len(joining) == 0 {
 			if inaccessible > 0 {

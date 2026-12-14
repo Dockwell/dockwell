@@ -121,10 +121,13 @@ func (s *signals) loadZoneHoldData(
 			}
 			plain, err := tx.Open(ctx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
 			if err != nil {
+				// X7b: fail closed if a route spec can't be opened or decoded.
+				out.recordsUnreadable = true
 				continue
 			}
 			spec := &resourcev1.Route{}
 			if proto.Unmarshal(plain, spec) != nil {
+				out.recordsUnreadable = true
 				continue
 			}
 			dom := strings.ToLower(strings.TrimSpace(spec.GetDomain()))
@@ -190,10 +193,11 @@ func (s *signals) loadZoneHoldData(
 			}, candidates)
 		}
 
-		// Classify standalone moves waiting on nameservers (Z5, Y1).
+		// Classify every standalone move so pre-switch delegation/other-gap
+		// waits and post-switch checks all share the same hold (Z5, Y1, X1, X4).
 		for i := range moves {
 			m := &moves[i]
-			if m.BatchID != "" || m.WaitingOn != publish.WaitingNameservers {
+			if m.BatchID != "" {
 				continue
 			}
 			dom := strings.ToLower(strings.TrimSpace(m.Domain))
@@ -235,15 +239,24 @@ func firstHeldDomain(hold publish.ZoneHoldResult) (domain string, count int) {
 	return domain, count
 }
 
-func unjoinedAfterSwitchWords(zone, fromLabel, toLabel, firstDomain string, count int) (server, title, detail string) {
-	if count == 1 && firstDomain != "" {
-		return firstDomain,
-			firstDomain + " is still on " + fromLabel + " after " + zone + " switched to " + toLabel,
-			firstDomain + " doesn't resolve while it stays on " + fromLabel + ". Add it to " + zone + "'s move on Domains, or remove its route."
+// postSwitchAlertWords formats the post-switch stranded-domain alert title,
+// detail and panel variant using the exact X5 per-bucket fix wording.
+func postSwitchAlertWords(hold publish.ZoneHoldResult, zone, fromProvider, fromLabel, toLabel string, isBatch bool) (variant, server, title, detail string) {
+	firstDomain, count := firstHeldDomain(hold)
+	canJoinOnly := isBatch && len(hold.Unjoined) > 0 && !hold.HasBlocker() && len(hold.StandaloneMoves) == 0
+	variant = "dns_move_blocked_after_switch"
+	if canJoinOnly {
+		variant = "dns_move_unjoined_after_switch"
 	}
-	return "",
+	fix := publish.PostSwitchFixSentence(hold, zone, fromProvider, toLabel, isBatch, count > 1)
+	if count == 1 && firstDomain != "" {
+		return variant, firstDomain,
+			firstDomain + " is still on " + fromLabel + " after " + zone + " switched to " + toLabel,
+			firstDomain + " doesn't resolve while it stays on " + fromLabel + ". " + fix
+	}
+	return variant, "",
 		"Other domains in " + zone + " are still on " + fromLabel + " after " + zone + " switched to " + toLabel,
-		"Other Dockwell domains in " + zone + " don't resolve while they stay on " + fromLabel + ". Add them to " + zone + "'s move on Domains, or remove their routes."
+		"Other Dockwell domains in " + zone + " don't resolve while they stay on " + fromLabel + ". " + fix
 }
 
 // movesStalled is each active DNS provider move (or zone batch) that waits on a
@@ -266,8 +279,9 @@ func (s *signals) movesStalled(ctx context.Context) ([]finding, error) {
 	needRoutes := false
 	for i := range moves {
 		m := &moves[i]
-		if m.WaitingOn == publish.WaitingNameservers || m.WaitingOn == publish.WaitingFinish ||
-			(m.BatchID != "" && (m.Phase == store.DNSMoveVerified || m.Phase == store.DNSMoveDelegated)) {
+		if m.WaitingOn == publish.WaitingNameservers || m.WaitingOn == publish.WaitingDelegation ||
+			m.WaitingOn == publish.WaitingPropagation || m.WaitingOn == publish.WaitingFinish ||
+			publish.MoveDelegationReachedDestination(*m) {
 			needRoutes = true
 		}
 		if m.BatchID != "" {
@@ -290,26 +304,81 @@ func (s *signals) movesStalled(ctx context.Context) ([]finding, error) {
 			out = append(out, finding{thing: "dns-move-stalled:" + m.Domain + ":", prefix: true, verdict: unknown})
 			continue
 		}
+		to := moveLabel(m.ToProviderKind, m.ToProvider, m.FromProviderKind)
+		fromLabel := moveLabel(m.FromProviderKind, m.FromProvider, m.ToProviderKind)
+		terminating := m.Phase == store.DNSMoveFinishing || m.Phase == store.DNSMoveCancelling || m.Phase == store.DNSMoveReleasing
+		postSwitch := publish.MoveDelegationReachedDestination(*m)
+		// X4: once a standalone move's delegation reaches the destination and
+		// another domain in the zone still sits on the source zone, hold Finish
+		// and alert about the stranded domain instead of saying ready to finish.
+		if !terminating && (postSwitch || m.WaitingOn == publish.WaitingFinish) {
+			hold := holdData.standaloneHoldFor(m.Domain)
+			if hold.HasHold() {
+				zone := cmp.Or(m.FromZone, m.ToZone, m.Domain)
+				var since time.Time
+				switch {
+				case m.WaitingSince != nil:
+					since = publish.StallClock(*m)
+				case m.DelegatedAt != nil:
+					since = *m.DelegatedAt
+				case m.CheckedAt != nil:
+					since = *m.CheckedAt
+				default:
+					since = s.now
+				}
+				f := finding{
+					thing:       "dns-move-stalled:" + m.Domain + ":" + publish.WaitingUnjoinedAfterSwitch,
+					verdict:     holds,
+					since:       since,
+					subjectID:   m.Domain,
+					subjectName: m.Domain,
+					path:        trafficPathOf(m.Domain),
+				}
+				_, leftCount := firstHeldDomain(hold)
+				if hold.RecordsUnreadable && leftCount == 0 {
+					f.facts = Facts{Variant: "dns_move_zone_records_unreadable", Where: to}
+					f.title = m.Domain + "'s move to " + to + " waits because zone records couldn't be read"
+					f.detail = "Dockwell couldn't read DNS receipts for " + zone + " to verify every route before finishing. Check Traffic path."
+				} else {
+					variant, srv, title, detail := postSwitchAlertWords(hold, zone, m.FromProvider, fromLabel, to, false)
+					f.facts = Facts{Variant: variant, Where: to, Server: srv}
+					f.title, f.detail = title, detail
+				}
+				out = append(out, f)
+				continue
+			}
+		}
 		if m.WaitingOn == "" || m.WaitingSince == nil {
 			continue
 		}
-		to := moveLabel(m.ToProviderKind, m.ToProvider, m.FromProviderKind)
 		waitingOn := m.WaitingOn
 		variant := "dns_move_" + waitingOn
 		title, detail := stalledWords(m.Domain, to, waitingOn)
-		// Z5, Y1: never prompt Copy nameservers for a standalone move when other
-		// Dockwell domains in the same zone are still in the source zone (on
-		// from_provider or another connection to the same zone ID), or when
-		// zone receipts cannot be read.
-		if waitingOn == publish.WaitingNameservers {
+		var serverFact string
+		// Z5, Y1, X1: never prompt Copy nameservers for a standalone move on
+		// nameservers or delegation waits when another Dockwell domain in the
+		// zone still sits in the source zone or zone receipts cannot be read.
+		if waitingOn == publish.WaitingNameservers || waitingOn == publish.WaitingDelegation {
 			hold := holdData.standaloneHoldFor(m.Domain)
 			if hold.HasHold() {
+				zone := cmp.Or(m.FromZone, m.ToZone, m.Domain)
 				waitingOn = publish.WaitingUnjoined
-				if hold.RecordsUnreadable && !hold.HasBlocker() && len(hold.Unjoined) == 0 && len(hold.StandaloneMoves) == 0 {
+				switch {
+				case hold.RecordsUnreadable && !hold.HasBlocker() && len(hold.Unjoined) == 0 && len(hold.StandaloneMoves) == 0:
 					variant = "dns_move_zone_records_unreadable"
 					title = m.Domain + "'s move to " + to + " waits because zone records couldn't be read"
 					detail = "Dockwell couldn't read DNS receipts for every route in the zone, so nameservers are held. Check again in Traffic path."
-				} else {
+				case len(hold.BlockedOtherConn) > 0 && len(hold.BlockedTunnel) == 0 && len(hold.BlockedCloudEntry) == 0:
+					first := hold.BlockedOtherConn[0]
+					variant = "dns_move_zone_other_connection"
+					serverFact = first.Domain
+					title = m.Domain + "'s move to " + to + " is held by " + first.Domain + " on another connection"
+					detail = first.Domain + " publishes through " + first.Provider + ", another connection to " + zone + ", so switching nameservers now would take it offline. Publish it through " + m.FromProvider + " before moving the zone."
+				case hold.HasBlocker():
+					variant = "dns_move_zone_blocked"
+					title = m.Domain + "'s move to " + to + " is held by a domain in the zone that can't join"
+					detail = "Another domain in " + zone + " uses a tunnel or cloud entry on the old provider, so switching nameservers now would take it offline. Move it off the tunnel or remove the cloud entry before switching nameservers."
+				default:
 					variant = "dns_move_standalone_siblings"
 					title = m.Domain + "'s move to " + to + " waits because other domains share its zone"
 					detail = "Other Dockwell domains in the same zone are still on the old provider, so switching nameservers now would take them offline. Move the whole zone to " + to + " in Traffic path, or cancel the move."
@@ -319,7 +388,7 @@ func (s *signals) movesStalled(ctx context.Context) ([]finding, error) {
 		f := finding{
 			thing: "dns-move-stalled:" + m.Domain + ":" + waitingOn, verdict: holds, since: publish.StallClock(*m),
 			subjectID: m.Domain, subjectName: m.Domain, path: trafficPathOf(m.Domain),
-			facts: Facts{Variant: variant, Where: to},
+			facts: Facts{Variant: variant, Where: to, Server: serverFact},
 			title: title, detail: detail,
 		}
 		out = append(out, f)
@@ -420,9 +489,9 @@ func (s *signals) batchStalledFinding(batchID, batchZone string, members []store
 	fromLabel := moveLabel(anchor.FromProviderKind, anchor.FromProvider, anchor.ToProviderKind)
 	hold := holdData.batchHoldFor(batchID)
 
-	anyVerified := false
+	anySwitched := false
 	terminating := waitingOn == publish.WaitingFinishCleanup || waitingOn == publish.WaitingCancelCleanup || waitingOn == publish.WaitingRelease
-	var verifiedSince time.Time
+	var switchedSince time.Time
 	for i := range members {
 		m := &members[i]
 		if s.staleMove(m) {
@@ -431,30 +500,33 @@ func (s *signals) batchStalledFinding(batchID, batchZone string, members []store
 		if m.Phase == store.DNSMoveFinishing || m.Phase == store.DNSMoveCancelling || m.Phase == store.DNSMoveReleasing {
 			terminating = true
 		}
-		if m.Phase == store.DNSMoveVerified {
-			anyVerified = true
+		if publish.MoveDelegationReachedDestination(*m) {
+			anySwitched = true
 			var t time.Time
 			switch {
 			case m.DelegatedAt != nil:
 				t = *m.DelegatedAt
+			case m.WaitingSince != nil:
+				t = publish.StallClock(*m)
 			case m.CheckedAt != nil:
 				t = *m.CheckedAt
 			default:
 				t = s.now
 			}
-			if verifiedSince.IsZero() || t.Before(verifiedSince) {
-				verifiedSince = t
+			if switchedSince.IsZero() || t.Before(switchedSince) {
+				switchedSince = t
 			}
 		}
 	}
 
-	// Y2: once delegation switched (any member verified) and another Dockwell
-	// domain still sits on the source zone, hold Finish and alert about it
-	// instead of saying ready to finish.
-	if !terminating && (anyVerified || waitingOn == publish.WaitingFinish) && hold.HasHold() {
-		firstDom, leftCount := firstHeldDomain(hold)
+	// Y2, X3, X5: once delegation reaches the destination (split propagation,
+	// mixed delegation, delegated or verified) and another Dockwell domain
+	// still sits on the source zone, hold Finish and alert with the exact fix
+	// for that domain's kind instead of saying ready to finish or Copy nameservers.
+	if !terminating && (anySwitched || waitingOn == publish.WaitingFinish) && hold.HasHold() {
+		_, leftCount := firstHeldDomain(hold)
 		if since.IsZero() {
-			since = verifiedSince
+			since = switchedSince
 		}
 		if since.IsZero() {
 			since = s.now
@@ -473,8 +545,8 @@ func (s *signals) batchStalledFinding(batchID, batchZone string, members []store
 			f.title = zone + "'s move to " + to + " waits because zone records couldn't be read"
 			f.detail = "Dockwell couldn't read DNS receipts for " + zone + " to verify every route before finishing. Check the zone move on Domains."
 		} else {
-			srv, title, detail := unjoinedAfterSwitchWords(zone, fromLabel, to, firstDom, leftCount)
-			f.facts = Facts{Variant: "dns_move_unjoined_after_switch", Where: to, Server: srv}
+			variant, srv, title, detail := postSwitchAlertWords(hold, zone, anchor.FromProvider, fromLabel, to, true)
+			f.facts = Facts{Variant: variant, Where: to, Server: srv}
 			f.title, f.detail = title, detail
 		}
 		return f, true
@@ -487,13 +559,14 @@ func (s *signals) batchStalledFinding(batchID, batchZone string, members []store
 		return finding{}, false
 	}
 
-	// Z1, Y1: if another Dockwell domain in the zone still sits in the source
+	// Z1, Y1, X1: if another Dockwell domain in the zone still sits in the source
 	// zone (unjoined direct route, tunnel, cloud entry, or another connection to
-	// the same source zone ID), or zone receipts cannot be read, hold the
-	// registrar-switch prompt under WaitingUnjoined so the alert never tells
-	// anyone to copy nameservers while switching would take a domain offline.
+	// the same source zone ID), or zone receipts cannot be read, hold any
+	// pre-switch registrar-switch prompt (nameservers or delegation wait) under
+	// WaitingUnjoined so channels never tell anyone to copy nameservers while
+	// switching would take a domain offline.
 	preSwitchHold := publish.ZoneHoldResult{}
-	if waitingOn == publish.WaitingNameservers && hold.HasHold() {
+	if (waitingOn == publish.WaitingNameservers || waitingOn == publish.WaitingDelegation) && hold.HasHold() {
 		preSwitchHold = hold
 		waitingOn = publish.WaitingUnjoined
 	}
@@ -565,6 +638,32 @@ func (s *signals) movesUncovered(ctx context.Context, full bool) ([]finding, err
 	if full {
 		kind = "gap"
 	}
+	byBatch := map[string][]store.DNSProviderMove{}
+	var batchOrder []string
+	needHold := false
+	for i := range moves {
+		m := &moves[i]
+		if m.BatchID != "" {
+			if _, seen := byBatch[m.BatchID]; !seen {
+				batchOrder = append(batchOrder, m.BatchID)
+			}
+			byBatch[m.BatchID] = append(byBatch[m.BatchID], *m)
+		}
+		if full && publish.MoveDelegationReachedDestination(*m) {
+			needHold = true
+		}
+		for _, g := range m.Gaps {
+			if g.Side == store.DNSMoveOther && g.Full == full {
+				needHold = true
+			}
+		}
+	}
+	var holdData zoneHoldData
+	if needHold {
+		slices.Sort(batchOrder)
+		holdData = s.loadZoneHoldData(ctx, moves, byBatch, true)
+	}
+
 	var out []finding
 	for i := range moves {
 		m := &moves[i]
@@ -595,88 +694,125 @@ func (s *signals) movesUncovered(ctx context.Context, full bool) ([]finding, err
 					continue
 				}
 				provider := gapLabel(m, g)
+				var otherHoldFix string
+				// X1: when the move's zone is held, an other-side gap alert
+				// must never tell channels to copy and set nameservers.
+				if side == store.DNSMoveOther && needHold {
+					var hold publish.ZoneHoldResult
+					zone := cmp.Or(m.FromZone, m.ToZone, m.Domain)
+					if m.BatchID != "" {
+						hold = holdData.batchHoldFor(m.BatchID)
+						zone = cmp.Or(holdData.batches[m.BatchID].Zone, zone)
+					} else {
+						hold = holdData.standaloneHoldFor(m.Domain)
+					}
+					if hold.HasHold() {
+						otherHoldFix = publish.HoldReasonForOtherGap(hold, zone, m.FromProvider, m.BatchID != "")
+					}
+				}
 				f.verdict, f.serverID = holds, g.ServerID
 				f.facts = Facts{Variant: "dns_move_" + side + "_" + kind, Where: provider, Server: names[g.ServerID]}
-				f.title, f.detail = gapWords(m.Domain, provider, g, names[g.ServerID])
+				f.title, f.detail = gapWords(m.Domain, provider, g, names[g.ServerID], otherHoldFix)
 				break
 			}
 			out = append(out, f)
 		}
 	}
-	if full {
-		// Y2: once any member of a zone batch is verified (delegation switched),
-		// any unjoined or blocked domain left on the source zone is offline now,
-		// so raise a critical coverage finding immediately with the batch JOIN action.
-		byBatch := map[string][]store.DNSProviderMove{}
-		var batchOrder []string
-		needHold := false
-		for i := range moves {
-			m := &moves[i]
-			if m.BatchID == "" {
+	if full && needHold {
+		// Y2, X3, X5: once any member of a zone batch sees delegation reach the
+		// destination (split propagation, mixed delegation, delegated or
+		// verified), any unjoined or blocked domain left on the source zone is
+		// offline now, so raise a critical coverage finding immediately.
+		for _, batchID := range batchOrder {
+			members := byBatch[batchID]
+			if len(members) == 0 {
 				continue
 			}
-			if _, seen := byBatch[m.BatchID]; !seen {
-				batchOrder = append(batchOrder, m.BatchID)
-			}
-			byBatch[m.BatchID] = append(byBatch[m.BatchID], *m)
-			if m.Phase == store.DNSMoveVerified {
-				needHold = true
-			}
-		}
-		if needHold {
-			slices.Sort(batchOrder)
-			holdData := s.loadZoneHoldData(ctx, moves, byBatch, true)
-			for _, batchID := range batchOrder {
-				members := byBatch[batchID]
-				if len(members) == 0 {
-					continue
-				}
-				allStale := true
-				anyVerified := false
-				terminating := false
-				for i := range members {
-					m := &members[i]
-					if !s.staleMove(m) {
-						allStale = false
-						if m.Phase == store.DNSMoveVerified {
-							anyVerified = true
-						}
-					}
-					if m.Phase == store.DNSMoveFinishing || m.Phase == store.DNSMoveCancelling || m.Phase == store.DNSMoveReleasing {
-						terminating = true
+			allStale := true
+			anySwitched := false
+			terminating := false
+			for i := range members {
+				m := &members[i]
+				if !s.staleMove(m) {
+					allStale = false
+					if publish.MoveDelegationReachedDestination(*m) {
+						anySwitched = true
 					}
 				}
-				if terminating || (!anyVerified && !allStale) {
-					continue
+				if m.Phase == store.DNSMoveFinishing || m.Phase == store.DNSMoveCancelling || m.Phase == store.DNSMoveReleasing {
+					terminating = true
 				}
-				anchor := members[0]
-				zone := cmp.Or(holdData.batches[batchID].Zone, anchor.FromZone, anchor.ToZone, anchor.Domain)
-				to := moveLabel(anchor.ToProviderKind, anchor.ToProvider, anchor.FromProviderKind)
-				fromLabel := moveLabel(anchor.FromProviderKind, anchor.FromProvider, anchor.ToProviderKind)
-				f := finding{
-					thing:       "dns-move-gap:batch:" + batchID + ":unjoined",
-					verdict:     fine,
-					subjectID:   batchID,
-					subjectName: zone,
-					path:        batchPathOf(batchID),
-				}
-				if allStale {
-					f.verdict = unknown
-					out = append(out, f)
-					continue
-				}
-				hold := holdData.batchHoldFor(batchID)
-				firstDom, leftCount := firstHeldDomain(hold)
-				if leftCount > 0 {
-					srv, title, detail := unjoinedAfterSwitchWords(zone, fromLabel, to, firstDom, leftCount)
-					f.verdict = holds
-					f.facts = Facts{Variant: "dns_move_unjoined_after_switch", Where: to, Server: srv}
-					f.title, f.detail = title, detail
-				} else if hold.RecordsUnreadable {
-					f.verdict = unknown
-				}
+			}
+			if terminating || (!anySwitched && !allStale) {
+				continue
+			}
+			anchor := members[0]
+			zone := cmp.Or(holdData.batches[batchID].Zone, anchor.FromZone, anchor.ToZone, anchor.Domain)
+			to := moveLabel(anchor.ToProviderKind, anchor.ToProvider, anchor.FromProviderKind)
+			fromLabel := moveLabel(anchor.FromProviderKind, anchor.FromProvider, anchor.ToProviderKind)
+			f := finding{
+				thing:       "dns-move-gap:batch:" + batchID + ":unjoined",
+				verdict:     fine,
+				subjectID:   batchID,
+				subjectName: zone,
+				path:        batchPathOf(batchID),
+			}
+			if allStale {
+				f.verdict = unknown
 				out = append(out, f)
+				continue
 			}
+			hold := holdData.batchHoldFor(batchID)
+			_, leftCount := firstHeldDomain(hold)
+			if leftCount > 0 {
+				variant, srv, title, detail := postSwitchAlertWords(hold, zone, anchor.FromProvider, fromLabel, to, true)
+				f.verdict = holds
+				f.facts = Facts{Variant: variant, Where: to, Server: srv}
+				f.title, f.detail = title, detail
+			} else if hold.RecordsUnreadable {
+				f.verdict = unknown
+			}
+			out = append(out, f)
+		}
+
+		// X4: apply the same post-switch coverage rule to standalone moves when
+		// another domain in the zone still sits on the source zone.
+		for i := range moves {
+			m := &moves[i]
+			if m.BatchID != "" {
+				continue
+			}
+			terminating := m.Phase == store.DNSMoveFinishing || m.Phase == store.DNSMoveCancelling || m.Phase == store.DNSMoveReleasing
+			stale := s.staleMove(m)
+			if terminating || (!stale && !publish.MoveDelegationReachedDestination(*m)) {
+				continue
+			}
+			zone := cmp.Or(m.FromZone, m.ToZone, m.Domain)
+			to := moveLabel(m.ToProviderKind, m.ToProvider, m.FromProviderKind)
+			fromLabel := moveLabel(m.FromProviderKind, m.FromProvider, m.ToProviderKind)
+			f := finding{
+				thing:       "dns-move-gap:" + m.Domain + ":unjoined",
+				verdict:     fine,
+				subjectID:   m.Domain,
+				subjectName: m.Domain,
+				path:        trafficPathOf(m.Domain),
+			}
+			if stale {
+				f.verdict = unknown
+				out = append(out, f)
+				continue
+			}
+			hold := holdData.standaloneHoldFor(m.Domain)
+			_, leftCount := firstHeldDomain(hold)
+			if leftCount > 0 {
+				variant, srv, title, detail := postSwitchAlertWords(hold, zone, m.FromProvider, fromLabel, to, false)
+				f.verdict = holds
+				f.facts = Facts{Variant: variant, Where: to, Server: srv}
+				f.title, f.detail = title, detail
+			} else if hold.RecordsUnreadable {
+				f.verdict = unknown
+			}
+			out = append(out, f)
 		}
 	}
 	return out, nil
@@ -780,8 +916,8 @@ func stalledWords(domain, to, waitingOn string) (title, detail string) {
 }
 
 // gapWords is what a provider gap's alert says, in English for channels: the
-// fact, what it means, and the fix for that kind of failure (A9).
-func gapWords(domain, provider string, g store.DNSMoveGap, server string) (title, detail string) {
+// fact, what it means, and the fix for that kind of failure (A9, X1).
+func gapWords(domain, provider string, g store.DNSMoveGap, server, otherHoldFix string) (title, detail string) {
 	who := server
 	if who == "" {
 		who = g.Address
@@ -810,7 +946,11 @@ func gapWords(domain, provider string, g store.DNSMoveGap, server string) (title
 	}
 	switch {
 	case g.Side == store.DNSMoveOther:
-		fix = "Copy nameservers in Traffic path and set them at the registrar."
+		if otherHoldFix != "" {
+			fix = otherHoldFix
+		} else {
+			fix = "Copy nameservers in Traffic path and set them at the registrar."
+		}
 	case g.Full && fix == "Visitors go to its other nameservers or wait until it answers again.":
 		fix = "Visitors sent there get no answer until " + provider + " answers again, or the registrar points elsewhere."
 	}

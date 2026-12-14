@@ -1496,6 +1496,7 @@ export function alertTitle(
         case "dns_move_unjoined":
           return i18n._(msg`${subject}'s move to ${where} waits for other domains in the zone to join`);
         case "dns_move_unjoined_after_switch":
+        case "dns_move_blocked_after_switch":
           return server
             ? i18n._(msg`${server} is still on the old provider after ${subject} switched to ${where}`)
             : i18n._(msg`Other domains in ${subject} are still on the old provider after it switched to ${where}`);
@@ -1538,7 +1539,7 @@ export function alertTitle(
       }
       break;
     case AlertRule_Condition.DNS_MOVE_COVERAGE:
-      if (a.variant === "dns_move_unjoined_after_switch")
+      if (a.variant === "dns_move_unjoined_after_switch" || a.variant === "dns_move_blocked_after_switch")
         return server
           ? i18n._(msg`${server} is still on the old provider after ${subject} switched to ${where}`)
           : i18n._(msg`Other domains in ${subject} are still on the old provider after it switched to ${where}`);
@@ -1606,6 +1607,14 @@ export function fleetAlertDetail(
           )
         : i18n._(
             msg`Other Dockwell domains in ${service} don't resolve while they stay on the old provider. Add them to ${service}'s move on Domains, or remove their routes.`,
+          );
+    case "dns_move_blocked_after_switch":
+      return source
+        ? i18n._(
+            msg`${source} doesn't resolve while it stays on the old provider. Update its route to publish through ${target}, or remove its route.`,
+          )
+        : i18n._(
+            msg`Other Dockwell domains in ${service} don't resolve while they stay on the old provider. Update their routes to publish through ${target}, or remove their routes.`,
           );
     case "dns_move_zone_other_connection":
       return source

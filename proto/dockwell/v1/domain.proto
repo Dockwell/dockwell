@@ -1767,6 +1767,7 @@ message DnsZoneBatchPreview {
   repeated string blocked_other_connection_domains = 8;
   int32 hidden_blocked_other_connection_domains = 9;
   string blocked_other_connection = 10;
+  bool zone_records_unreadable = 11;
 }
 
 // TrafficDnsMoveGap is a provider that public DNS may send visitors to during a

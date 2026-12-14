@@ -1142,7 +1142,12 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
       move.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_TUNNEL ||
       move.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_CLOUD_ENTRY ||
       move.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_OTHER_CONNECTION ||
-      move.detailCode === DnsMoveDetailCode.BATCH_ZONE_RECORDS_UNREADABLE;
+      move.detailCode === DnsMoveDetailCode.BATCH_ZONE_RECORDS_UNREADABLE ||
+      move.detailCode === DnsMoveDetailCode.BATCH_UNJOINED_AFTER_SWITCH;
+    const standalonePostSwitch =
+      move.detailCode === DnsMoveDetailCode.BATCH_UNJOINED_AFTER_SWITCH ||
+      move.phase === DnsMovePhase.DELEGATED ||
+      move.phase === DnsMovePhase.VERIFIED;
     const showSiblingHold = siblingTotal > 0 || move.siblingZoneRecordsUnreadable;
     const detailText =
       isSiblingDetailCode && showSiblingHold
@@ -1176,7 +1181,10 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
         </div>
         {otherGap ? <StatusBadge status="down" label={otherGap} /> : null}
         {showSiblingHold ? (
-          <Callout tone="warning" className="zone-batch-hold">
+          <Callout
+            tone={standalonePostSwitch && !move.siblingZoneRecordsUnreadable ? "critical" : "warning"}
+            className="zone-batch-hold"
+          >
             <div className="zone-batch-hold-stack">
               {move.siblingZoneRecordsUnreadable ? (
                 <p className="zone-batch-hold-text">
@@ -1185,21 +1193,28 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
               ) : null}
               {siblingTotal > 0 ? (
                 <p className="zone-batch-hold-text">
-                  {move.siblingBlockedByOtherConnection &&
-                  !move.siblingBlockedByTunnel &&
-                  !move.siblingBlockedByCloudEntry &&
-                  move.hiddenSiblingZoneDomains === 0 &&
-                  move.siblingZoneDomains.length <= 4 &&
-                  siblingOtherConn
-                    ? move.siblingZoneDomains.length === 1
-                      ? t`${siblingVisibleList} publishes through ${siblingOtherConn}, another connection to ${standaloneZone}. Publish it through ${standaloneFromConn} to move it with the zone.`
-                      : t`${siblingVisibleList} publish through ${siblingOtherConn}, another connection to ${standaloneZone}. Publish them through ${standaloneFromConn} to move them with the zone.`
-                    : move.hiddenSiblingZoneDomains === 0 && move.siblingZoneDomains.length <= 4
-                      ? t`Switching ${standaloneZone}'s nameservers now would take ${siblingVisibleList} offline because they are still on ${fromLabel}.`
+                  {standalonePostSwitch
+                    ? move.hiddenSiblingZoneDomains === 0 && move.siblingZoneDomains.length === 1
+                      ? t`${siblingVisibleList} is still on ${fromLabel} after ${standaloneZone} switched to ${toLabel}, so it doesn't resolve. Publish it through ${toLabel}, move the whole zone, or remove its route before finishing.`
                       : plural(siblingTotal, {
-                          one: `Switching ${standaloneZone}'s nameservers now would take # other domain still on ${fromLabel} offline.`,
-                          other: `Switching ${standaloneZone}'s nameservers now would take # other domains still on ${fromLabel} offline.`,
-                        })}
+                          one: `# other domain in ${standaloneZone} is still on ${fromLabel} after ${standaloneZone} switched to ${toLabel}, so it doesn't resolve. Publish it through ${toLabel}, move the whole zone, or remove its route before finishing.`,
+                          other: `# other domains in ${standaloneZone} are still on ${fromLabel} after ${standaloneZone} switched to ${toLabel}, so they don't resolve. Publish them through ${toLabel}, move the whole zone, or remove their routes before finishing.`,
+                        })
+                    : move.siblingBlockedByOtherConnection &&
+                        !move.siblingBlockedByTunnel &&
+                        !move.siblingBlockedByCloudEntry &&
+                        move.hiddenSiblingZoneDomains === 0 &&
+                        move.siblingZoneDomains.length <= 4 &&
+                        siblingOtherConn
+                      ? move.siblingZoneDomains.length === 1
+                        ? t`${siblingVisibleList} publishes through ${siblingOtherConn}, another connection to ${standaloneZone}. Publish it through ${standaloneFromConn} to move it with the zone.`
+                        : t`${siblingVisibleList} publish through ${siblingOtherConn}, another connection to ${standaloneZone}. Publish them through ${standaloneFromConn} to move them with the zone.`
+                      : move.hiddenSiblingZoneDomains === 0 && move.siblingZoneDomains.length <= 4
+                        ? t`Switching ${standaloneZone}'s nameservers now would take ${siblingVisibleList} offline because they are still on ${fromLabel}.`
+                        : plural(siblingTotal, {
+                            one: `Switching ${standaloneZone}'s nameservers now would take # other domain still on ${fromLabel} offline.`,
+                            other: `Switching ${standaloneZone}'s nameservers now would take # other domains still on ${fromLabel} offline.`,
+                          })}
                 </p>
               ) : null}
               {move.siblingBlockedByTunnel ? (
@@ -1395,19 +1410,28 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
   const previewOtherConn = zonePreview?.blockedOtherConnection ?? "";
   const entryConn = entry.provider || providerName;
   const previewOtherNote =
-    zonePreview && previewOtherTotal > 0 ? (
-      <p className="traffic-meta">
-        {zonePreview.hiddenBlockedOtherConnectionDomains === 0 &&
-        zonePreview.blockedOtherConnectionDomains.length <= 4 &&
-        previewOtherConn
-          ? zonePreview.blockedOtherConnectionDomains.length === 1
-            ? t`${previewOtherList} publishes through ${previewOtherConn}, another connection to ${zone}. Publish it through ${entryConn} to move it with the zone.`
-            : t`${previewOtherList} publish through ${previewOtherConn}, another connection to ${zone}. Publish them through ${entryConn} to move them with the zone.`
-          : plural(previewOtherTotal, {
-              one: `# other domain in ${zone} publishes through another connection to the same zone. Publish it through ${entryConn} to move it with the zone.`,
-              other: `# other domains in ${zone} publish through another connection to the same zone. Publish them through ${entryConn} to move them with the zone.`,
-            })}
-      </p>
+    zonePreview && (previewOtherTotal > 0 || zonePreview.zoneRecordsUnreadable) ? (
+      <>
+        {zonePreview.zoneRecordsUnreadable ? (
+          <p className="traffic-meta">
+            {t`Dockwell couldn't read DNS receipts for ${zone} to check every domain in the zone.`}
+          </p>
+        ) : null}
+        {previewOtherTotal > 0 ? (
+          <p className="traffic-meta">
+            {zonePreview.hiddenBlockedOtherConnectionDomains === 0 &&
+            zonePreview.blockedOtherConnectionDomains.length <= 4 &&
+            previewOtherConn
+              ? zonePreview.blockedOtherConnectionDomains.length === 1
+                ? t`${previewOtherList} publishes through ${previewOtherConn}, another connection to ${zone}. Publish it through ${entryConn} to move it with the zone.`
+                : t`${previewOtherList} publish through ${previewOtherConn}, another connection to ${zone}. Publish them through ${entryConn} to move them with the zone.`
+              : plural(previewOtherTotal, {
+                  one: `# other domain in ${zone} publishes through another connection to the same zone. Publish it through ${entryConn} to move it with the zone.`,
+                  other: `# other domains in ${zone} publish through another connection to the same zone. Publish them through ${entryConn} to move them with the zone.`,
+                })}
+          </p>
+        ) : null}
+      </>
     ) : null;
   const activeBatchToLabel = zonePreview?.activeBatchId
     ? dnsProviderLabel(

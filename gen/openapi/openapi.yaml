@@ -23133,6 +23133,8 @@ components:
                     format: int32
                 blockedOtherConnection:
                     type: string
+                zoneRecordsUnreadable:
+                    type: boolean
             description: |-
                 DnsZoneBatchPreview summarizes sibling domains sharing the same provider and
                  zone before a zone batch starts, or an active batch this domain can join

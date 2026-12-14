@@ -3558,6 +3558,103 @@ describe("a fleet domain's traffic path", () => {
       expect(screen.queryByRole("button", { name: "Finish move" })).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Add 1 domain to move" })).toBeVisible();
       r2.unmount();
+
+      // X8: Start preview surfaces zoneRecordsUnreadable before Start.
+      const rUnreadablePrev = renderWithApi(
+        <TrafficPathView
+          path={previewPath}
+          dnsMoveActions={{
+            ...actions,
+            moveTargets: [
+              create(DnsProviderInfoSchema, {
+                id: "dnp_hz",
+                name: "hetzner",
+                provider: "hetzner",
+                zones: ["example.com"],
+              }),
+            ],
+            zoneBatchPreview: create(DnsZoneBatchPreviewSchema, {
+              zone: "example.com",
+              domains: ["app.example.com"],
+              canAct: true,
+              zoneRecordsUnreadable: true,
+            }),
+          }}
+        />,
+        {},
+      );
+      expect(
+        screen.getByText("Dockwell couldn't read DNS receipts for example.com to check every domain in the zone."),
+      ).toBeVisible();
+      rUnreadablePrev.unmount();
+
+      // X4: standalone post-switch move with sibling hides Finish and shows critical post-switch callout.
+      const standalonePostSwitch = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        entry: baseEntry,
+        ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true }],
+        dnsMove: {
+          phase: DnsMovePhase.VERIFIED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          canFinish: false,
+          siblingZoneDomains: ["late.example.com"],
+          detailCode: DnsMoveDetailCode.BATCH_UNJOINED_AFTER_SWITCH,
+        },
+      });
+      const rSoloPost = renderWithApi(<TrafficPathView path={standalonePostSwitch} dnsMoveActions={actions} />, {});
+      expect(
+        screen.getByText(
+          "late.example.com is still on Cloudflare after example.com switched to Hetzner, so it doesn't resolve. Publish it through Hetzner, move the whole zone, or remove its route before finishing.",
+        ),
+      ).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Finish move" })).not.toBeInTheDocument();
+      rSoloPost.unmount();
+
+      // X5: post-switch batch blocked by another connection gives publish-through-Hetzner fix (never "Add it to").
+      const postSwitchBlocked = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        entry: baseEntry,
+        ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true }],
+        dnsMove: {
+          phase: DnsMovePhase.VERIFIED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          canFinish: false,
+          batch: {
+            id: "dmb_x5",
+            zone: "example.com",
+            fromProvider: "cloudflare",
+            fromProviderKind: "cloudflare",
+            toProvider: "hetzner",
+            toProviderKind: "hetzner",
+            phase: DnsMovePhase.VERIFIED,
+            canFinish: false,
+            canAct: true,
+            blockedZoneDomains: ["blog.example.com"],
+            blockedByOtherConnection: true,
+            blockedOtherConnection: "cloudflare-b",
+            detailCode: DnsMoveDetailCode.BATCH_UNJOINED_AFTER_SWITCH,
+            members: [{ domain: "app.example.com", phase: DnsMovePhase.VERIFIED, canFinish: true }],
+          },
+        },
+      });
+      const rX5 = renderWithApi(<TrafficPathView path={postSwitchBlocked} dnsMoveActions={actions} />, {});
+      expect(
+        screen.getByText(
+          "blog.example.com publishes through cloudflare-b, another connection to example.com, and doesn't resolve after example.com switched to Hetzner. Publish it through Hetzner or remove its route before finishing.",
+        ),
+      ).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Finish move" })).not.toBeInTheDocument();
+      rX5.unmount();
     });
   });
 });

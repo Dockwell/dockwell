@@ -1095,13 +1095,24 @@ func (h *Handler) ListTrafficPaths(ctx context.Context, req *connect.Request[doc
 				}
 			}
 		}
-		// Z5: apply standalone sibling hold on any single-domain move in ListTrafficPaths too.
+		// Z5, X7c: apply standalone sibling hold on any single-domain move in
+		// ListTrafficPaths, and fail closed (clearing nameservers) if a batched
+		// move's batch was absent from ActiveBatchViews or MoveStatus fails.
 		for _, p := range res.Paths {
-			if p.GetDnsMove() != nil && p.GetDnsMove().GetBatch() == nil {
-				if mv, err := h.Cloudflare.MoveStatus(ctx, p.GetDomain(), false, false); err == nil && mv != nil {
-					h.applyStandaloneZoneSiblingHold(ctx, p, mv, allRoutes)
-				}
+			if p.GetDnsMove() == nil || p.GetDnsMove().GetBatch() != nil {
+				continue
 			}
+			dom := strings.ToLower(p.GetDomain())
+			if batchedDomains[dom] {
+				p.DnsMove.ExpectedNameservers = nil
+				continue
+			}
+			mv, err := h.Cloudflare.MoveStatus(ctx, p.GetDomain(), false, false)
+			if err != nil || mv == nil || mv.Move.BatchID != "" {
+				p.DnsMove.ExpectedNameservers = nil
+				continue
+			}
+			h.applyStandaloneZoneSiblingHold(ctx, p, mv, allRoutes)
 		}
 	}
 	return connect.NewResponse(res), nil

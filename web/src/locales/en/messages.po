@@ -1449,6 +1449,9 @@ msgstr "Other Dockwell domains in {service} are still on the old provider, so sw
 msgid "Other Dockwell domains in {service} don't resolve while they stay on the old provider. Add them to {service}'s move on Domains, or remove their routes."
 msgstr "Other Dockwell domains in {service} don't resolve while they stay on the old provider. Add them to {service}'s move on Domains, or remove their routes."
 
+msgid "Other Dockwell domains in {service} don't resolve while they stay on the old provider. Update their routes to publish through {target}, or remove their routes."
+msgstr "Other Dockwell domains in {service} don't resolve while they stay on the old provider. Update their routes to publish through {target}, or remove their routes."
+
 msgid "Other domains in {subject} are still on the old provider after it switched to {where}"
 msgstr "Other domains in {subject} are still on the old provider after it switched to {where}"
 
@@ -2169,6 +2172,9 @@ msgstr "{source} did not finish its planned reboot, so automatic failover stays 
 
 msgid "{source} doesn't resolve while it stays on the old provider. Add it to {service}'s move on Domains, or remove its route."
 msgstr "{source} doesn't resolve while it stays on the old provider. Add it to {service}'s move on Domains, or remove its route."
+
+msgid "{source} doesn't resolve while it stays on the old provider. Update its route to publish through {target}, or remove its route."
+msgstr "{source} doesn't resolve while it stays on the old provider. Update its route to publish through {target}, or remove its route."
 
 msgid "{source} has been away for 30 s, so writes on {service} wait."
 msgstr "{source} has been away for 30 s, so writes on {service} wait."
@@ -24287,6 +24293,9 @@ msgstr "Dockwell can't read public DNS now, so it keeps renewing through {pinned
 msgid "Dockwell couldn't read DNS receipts for {standaloneZone}, so nameservers are held until every route in the zone can be checked."
 msgstr "Dockwell couldn't read DNS receipts for {standaloneZone}, so nameservers are held until every route in the zone can be checked."
 
+msgid "Dockwell couldn't read DNS receipts for {zone} to check every domain in the zone."
+msgstr "Dockwell couldn't read DNS receipts for {zone} to check every domain in the zone."
+
 msgid "Finish is available after {finishAt}."
 msgstr "Finish is available after {finishAt}."
 
@@ -24686,8 +24695,14 @@ msgstr "{previewOtherTotal, plural, one {# other domain in {zone} publishes thro
 msgid "{providerName}, zone {0}"
 msgstr "{providerName}, zone {0}"
 
+msgid "{siblingTotal, plural, one {# other domain in {standaloneZone} is still on {fromLabel} after {standaloneZone} switched to {toLabel}, so it doesn't resolve. Publish it through {toLabel}, move the whole zone, or remove its route before finishing.} other {# other domains in {standaloneZone} are still on {fromLabel} after {standaloneZone} switched to {toLabel}, so they don't resolve. Publish them through {toLabel}, move the whole zone, or remove their routes before finishing.}}"
+msgstr "{siblingTotal, plural, one {# other domain in {standaloneZone} is still on {fromLabel} after {standaloneZone} switched to {toLabel}, so it doesn't resolve. Publish it through {toLabel}, move the whole zone, or remove its route before finishing.} other {# other domains in {standaloneZone} are still on {fromLabel} after {standaloneZone} switched to {toLabel}, so they don't resolve. Publish them through {toLabel}, move the whole zone, or remove their routes before finishing.}}"
+
 msgid "{siblingTotal, plural, one {Switching {standaloneZone}'s nameservers now would take # other domain still on {fromLabel} offline.} other {Switching {standaloneZone}'s nameservers now would take # other domains still on {fromLabel} offline.}}"
 msgstr "{siblingTotal, plural, one {Switching {standaloneZone}'s nameservers now would take # other domain still on {fromLabel} offline.} other {Switching {standaloneZone}'s nameservers now would take # other domains still on {fromLabel} offline.}}"
+
+msgid "{siblingVisibleList} is still on {fromLabel} after {standaloneZone} switched to {toLabel}, so it doesn't resolve. Publish it through {toLabel}, move the whole zone, or remove its route before finishing."
+msgstr "{siblingVisibleList} is still on {fromLabel} after {standaloneZone} switched to {toLabel}, so it doesn't resolve. Publish it through {toLabel}, move the whole zone, or remove its route before finishing."
 
 msgid "{siblingVisibleList} publish through {siblingOtherConn}, another connection to {standaloneZone}. Publish them through {standaloneFromConn} to move them with the zone."
 msgstr "{siblingVisibleList} publish through {siblingOtherConn}, another connection to {standaloneZone}. Publish them through {standaloneFromConn} to move them with the zone."
@@ -24821,8 +24836,20 @@ msgstr "Waiting for other domains to join"
 msgid "Waiting on cache"
 msgstr "Waiting on cache"
 
+msgid "{blockedTotal, plural, one {# domain in {zone} is still on {fromLabel} (via a tunnel, cloud entry, other connection or separate move) and doesn't resolve after {zone} switched to {toLabel}. Update it to publish through {toLabel} or remove its route before finishing.} other {# domains in {zone} are still on {fromLabel} (via tunnels, cloud entries, other connections or separate moves) and don't resolve after {zone} switched to {toLabel}. Update them to publish through {toLabel} or remove their routes before finishing.}}"
+msgstr "{blockedTotal, plural, one {# domain in {zone} is still on {fromLabel} (via a tunnel, cloud entry, other connection or separate move) and doesn't resolve after {zone} switched to {toLabel}. Update it to publish through {toLabel} or remove its route before finishing.} other {# domains in {zone} are still on {fromLabel} (via tunnels, cloud entries, other connections or separate moves) and don't resolve after {zone} switched to {toLabel}. Update them to publish through {toLabel} or remove their routes before finishing.}}"
+
+msgid "{blockedTotal, plural, one {# domain in {zone} publishes through another connection to {zone} and doesn't resolve after {zone} switched to {toLabel}. Publish it through {toLabel} or remove its route before finishing.} other {# domains in {zone} publish through another connection to {zone} and don't resolve after {zone} switched to {toLabel}. Publish them through {toLabel} or remove their routes before finishing.}}"
+msgstr "{blockedTotal, plural, one {# domain in {zone} publishes through another connection to {zone} and doesn't resolve after {zone} switched to {toLabel}. Publish it through {toLabel} or remove its route before finishing.} other {# domains in {zone} publish through another connection to {zone} and don't resolve after {zone} switched to {toLabel}. Publish them through {toLabel} or remove their routes before finishing.}}"
+
 msgid "{blockedTotal, plural, one {# domain in {zone} publishes through another connection to {zone}. Publish it through {fromConn} to add it to the move.} other {# domains in {zone} publish through another connection to {zone}. Publish them through {fromConn} to add them to the move.}}"
 msgstr "{blockedTotal, plural, one {# domain in {zone} publishes through another connection to {zone}. Publish it through {fromConn} to add it to the move.} other {# domains in {zone} publish through another connection to {zone}. Publish them through {fromConn} to add them to the move.}}"
+
+msgid "{blockedTotal, plural, one {# domain in {zone} uses a Cloudflare tunnel on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Move it off the tunnel and publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} use a Cloudflare tunnel on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Move them off the tunnel and publish them through {toLabel}, or remove their routes before finishing.}}"
+msgstr "{blockedTotal, plural, one {# domain in {zone} uses a Cloudflare tunnel on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Move it off the tunnel and publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} use a Cloudflare tunnel on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Move them off the tunnel and publish them through {toLabel}, or remove their routes before finishing.}}"
+
+msgid "{blockedTotal, plural, one {# domain in {zone} uses a Hetzner cloud entry on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Remove its Hetzner entry and publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} use a Hetzner cloud entry on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Remove their Hetzner entries and publish them through {toLabel}, or remove their routes before finishing.}}"
+msgstr "{blockedTotal, plural, one {# domain in {zone} uses a Hetzner cloud entry on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Remove its Hetzner entry and publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} use a Hetzner cloud entry on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Remove their Hetzner entries and publish them through {toLabel}, or remove their routes before finishing.}}"
 
 msgid "{blockedTotal, plural, one {Blocked by # domain in the zone} other {Blocked by # domains in the zone}}"
 msgstr "{blockedTotal, plural, one {Blocked by # domain in the zone} other {Blocked by # domains in the zone}}"
@@ -24839,8 +24866,17 @@ msgstr "{blockedTotal, plural, one {Nameserver switch is held because # domain i
 msgid "{blockedVisibleList} publish through {otherConn}, another connection to {zone}. Publish them through {fromConn} to add them to the move."
 msgstr "{blockedVisibleList} publish through {otherConn}, another connection to {zone}. Publish them through {fromConn} to add them to the move."
 
+msgid "{blockedVisibleList} publishes through {otherConn}, another connection to {zone}, and doesn't resolve after {zone} switched to {toLabel}. Publish it through {toLabel} or remove its route before finishing."
+msgstr "{blockedVisibleList} publishes through {otherConn}, another connection to {zone}, and doesn't resolve after {zone} switched to {toLabel}. Publish it through {toLabel} or remove its route before finishing."
+
 msgid "{blockedVisibleList} publishes through {otherConn}, another connection to {zone}. Publish it through {fromConn} to add it to the move."
 msgstr "{blockedVisibleList} publishes through {otherConn}, another connection to {zone}. Publish it through {fromConn} to add it to the move."
+
+msgid "{blockedVisibleList} uses a Cloudflare tunnel on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Move it off the tunnel and publish it through {toLabel}, or remove its route before finishing."
+msgstr "{blockedVisibleList} uses a Cloudflare tunnel on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Move it off the tunnel and publish it through {toLabel}, or remove its route before finishing."
+
+msgid "{blockedVisibleList} uses a Hetzner cloud entry on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Remove its Hetzner entry and publish it through {toLabel}, or remove its route before finishing."
+msgstr "{blockedVisibleList} uses a Hetzner cloud entry on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Remove its Hetzner entry and publish it through {toLabel}, or remove its route before finishing."
 
 msgid "{days} d"
 msgstr "{days} d"

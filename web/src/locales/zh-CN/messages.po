@@ -1444,6 +1444,9 @@ msgstr "{service} 中还有其他 Dockwell 域名仍在旧提供商上，现在�
 msgid "Other Dockwell domains in {service} don't resolve while they stay on the old provider. Add them to {service}'s move on Domains, or remove their routes."
 msgstr "{service} 中的其他 Dockwell 域名留在旧提供商上时无法解析。请在“域名”页将它们加入 {service} 的迁移，或移除其路由。"
 
+msgid "Other Dockwell domains in {service} don't resolve while they stay on the old provider. Update their routes to publish through {target}, or remove their routes."
+msgstr "{service} 中的其他 Dockwell 域名在留在旧提供商期间无法解析。请更新它们的路由以通过 {target} 发布，或移除它们的路由。"
+
 msgid "Other domains in {subject} are still on the old provider after it switched to {where}"
 msgstr "{subject} 切换到 {where} 后，区域内其他域名仍在旧提供商上"
 
@@ -2164,6 +2167,9 @@ msgstr "{source} 未能完成计划重启，在 {source} 恢复或你在 {target
 
 msgid "{source} doesn't resolve while it stays on the old provider. Add it to {service}'s move on Domains, or remove its route."
 msgstr "{source} 留在旧提供商上时无法解析。请在“域名”页将其加入 {service} 的迁移，或移除其路由。"
+
+msgid "{source} doesn't resolve while it stays on the old provider. Update its route to publish through {target}, or remove its route."
+msgstr "{source} 在留在旧提供商期间无法解析。请更新其路由以通过 {target} 发布，或移除其路由。"
 
 msgid "{source} has been away for 30 s, so writes on {service} wait."
 msgstr "{source} 已失联 30 秒，{service} 上的写入正在等待。"
@@ -24282,6 +24288,9 @@ msgstr "Dockwell 现在无法读取公开 DNS，因此继续通过 {pinned} 续�
 msgid "Dockwell couldn't read DNS receipts for {standaloneZone}, so nameservers are held until every route in the zone can be checked."
 msgstr "Dockwell 无法读取 {standaloneZone} 的 DNS 记录凭据，因此在检查完区域内所有路由前暂缓切换名称服务器。"
 
+msgid "Dockwell couldn't read DNS receipts for {zone} to check every domain in the zone."
+msgstr "Dockwell 无法读取 {zone} 的 DNS 记录回执，无法检查该区域中的每个域名。"
+
 msgid "Finish is available after {finishAt}."
 msgstr "{finishAt} 后可以完成迁移。"
 
@@ -24681,8 +24690,14 @@ msgstr "{previewOtherTotal, plural, other {{zone} 中还有 # 个域名通过同
 msgid "{providerName}, zone {0}"
 msgstr "{providerName}，区域 {0}"
 
+msgid "{siblingTotal, plural, one {# other domain in {standaloneZone} is still on {fromLabel} after {standaloneZone} switched to {toLabel}, so it doesn't resolve. Publish it through {toLabel}, move the whole zone, or remove its route before finishing.} other {# other domains in {standaloneZone} are still on {fromLabel} after {standaloneZone} switched to {toLabel}, so they don't resolve. Publish them through {toLabel}, move the whole zone, or remove their routes before finishing.}}"
+msgstr "{siblingTotal, plural, one {{standaloneZone} 切换到 {toLabel} 后，该区域中还有 # 个域名留在 {fromLabel}，因此无法解析。请在完成前通过 {toLabel} 发布它、迁移整个区域，或移除其路由。} other {{standaloneZone} 切换到 {toLabel} 后，该区域中还有 # 个域名留在 {fromLabel}，因此无法解析。请在完成前通过 {toLabel} 发布它们、迁移整个区域，或移除它们的路由。}}"
+
 msgid "{siblingTotal, plural, one {Switching {standaloneZone}'s nameservers now would take # other domain still on {fromLabel} offline.} other {Switching {standaloneZone}'s nameservers now would take # other domains still on {fromLabel} offline.}}"
 msgstr "{siblingTotal, plural, other {现在切换 {standaloneZone} 的名称服务器会导致仍在 {fromLabel} 上的另外 # 个域名离线。}}"
+
+msgid "{siblingVisibleList} is still on {fromLabel} after {standaloneZone} switched to {toLabel}, so it doesn't resolve. Publish it through {toLabel}, move the whole zone, or remove its route before finishing."
+msgstr "{standaloneZone} 切换到 {toLabel} 后，{siblingVisibleList} 仍留在 {fromLabel}，因此无法解析。请在完成前通过 {toLabel} 发布它、迁移整个区域，或移除其路由。"
 
 msgid "{siblingVisibleList} publish through {siblingOtherConn}, another connection to {standaloneZone}. Publish them through {standaloneFromConn} to move them with the zone."
 msgstr "{siblingVisibleList} 通过 {siblingOtherConn} 发布，这是指向 {standaloneZone} 的另一个连接。请先通过 {standaloneFromConn} 发布它们，才能随该区域一起迁移。"
@@ -24816,8 +24831,20 @@ msgstr "等待其他域名加入"
 msgid "Waiting on cache"
 msgstr "正在等待缓存过期"
 
+msgid "{blockedTotal, plural, one {# domain in {zone} is still on {fromLabel} (via a tunnel, cloud entry, other connection or separate move) and doesn't resolve after {zone} switched to {toLabel}. Update it to publish through {toLabel} or remove its route before finishing.} other {# domains in {zone} are still on {fromLabel} (via tunnels, cloud entries, other connections or separate moves) and don't resolve after {zone} switched to {toLabel}. Update them to publish through {toLabel} or remove their routes before finishing.}}"
+msgstr "{blockedTotal, plural, one {{zone} 切换到 {toLabel} 后，该区域中有 # 个域名仍留在 {fromLabel}（通过隧道、云入口、其他连接或单独迁移），因此无法解析。请在完成前将其更新为通过 {toLabel} 发布，或移除其路由。} other {{zone} 切换到 {toLabel} 后，该区域中有 # 个域名仍留在 {fromLabel}（通过隧道、云入口、其他连接或单独迁移），因此无法解析。请在完成前将它们更新为通过 {toLabel} 发布，或移除它们的路由。}}"
+
+msgid "{blockedTotal, plural, one {# domain in {zone} publishes through another connection to {zone} and doesn't resolve after {zone} switched to {toLabel}. Publish it through {toLabel} or remove its route before finishing.} other {# domains in {zone} publish through another connection to {zone} and don't resolve after {zone} switched to {toLabel}. Publish them through {toLabel} or remove their routes before finishing.}}"
+msgstr "{blockedTotal, plural, one {{zone} 切换到 {toLabel} 后，该区域中有 # 个域名仍通过指向 {zone} 的另一个连接发布，因此无法解析。请在完成前通过 {toLabel} 发布它，或移除其路由。} other {{zone} 切换到 {toLabel} 后，该区域中有 # 个域名仍通过指向 {zone} 的另一个连接发布，因此无法解析。请在完成前通过 {toLabel} 发布它们，或移除它们的路由。}}"
+
 msgid "{blockedTotal, plural, one {# domain in {zone} publishes through another connection to {zone}. Publish it through {fromConn} to add it to the move.} other {# domains in {zone} publish through another connection to {zone}. Publish them through {fromConn} to add them to the move.}}"
 msgstr "{blockedTotal, plural, other {{zone} 中有 # 个域名通过 {zone} 的另一个连接发布。请改通过 {fromConn} 发布以加入此次迁移。}}"
+
+msgid "{blockedTotal, plural, one {# domain in {zone} uses a Cloudflare tunnel on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Move it off the tunnel and publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} use a Cloudflare tunnel on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Move them off the tunnel and publish them through {toLabel}, or remove their routes before finishing.}}"
+msgstr "{blockedTotal, plural, one {{zone} 切换到 {toLabel} 后，该区域中有 # 个域名仍在 {fromLabel} 上使用 Cloudflare 隧道，因此无法解析。请在完成前将其移出隧道并通过 {toLabel} 发布，或移除其路由。} other {{zone} 切换到 {toLabel} 后，该区域中有 # 个域名仍在 {fromLabel} 上使用 Cloudflare 隧道，因此无法解析。请在完成前将它们移出隧道并通过 {toLabel} 发布，或移除它们的路由。}}"
+
+msgid "{blockedTotal, plural, one {# domain in {zone} uses a Hetzner cloud entry on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Remove its Hetzner entry and publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} use a Hetzner cloud entry on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Remove their Hetzner entries and publish them through {toLabel}, or remove their routes before finishing.}}"
+msgstr "{blockedTotal, plural, one {{zone} 切换到 {toLabel} 后，该区域中有 # 个域名仍在 {fromLabel} 上使用 Hetzner 云入口，因此无法解析。请在完成前移除其 Hetzner 入口并通过 {toLabel} 发布，或移除其路由。} other {{zone} 切换到 {toLabel} 后，该区域中有 # 个域名仍在 {fromLabel} 上使用 Hetzner 云入口，因此无法解析。请在完成前移除它们的 Hetzner 入口并通过 {toLabel} 发布，或移除它们的路由。}}"
 
 msgid "{blockedTotal, plural, one {Blocked by # domain in the zone} other {Blocked by # domains in the zone}}"
 msgstr "{blockedTotal, plural, other {受区域内 # 个域名阻塞}}"
@@ -24834,8 +24861,17 @@ msgstr "{blockedTotal, plural, other {名称服务器切换已暂缓，因为 {z
 msgid "{blockedVisibleList} publish through {otherConn}, another connection to {zone}. Publish them through {fromConn} to add them to the move."
 msgstr "{blockedVisibleList} 通过 {otherConn} 发布，这是指向 {zone} 的另一个连接。请先通过 {fromConn} 发布它们，才能加入本次迁移。"
 
+msgid "{blockedVisibleList} publishes through {otherConn}, another connection to {zone}, and doesn't resolve after {zone} switched to {toLabel}. Publish it through {toLabel} or remove its route before finishing."
+msgstr "{zone} 切换到 {toLabel} 后，{blockedVisibleList} 仍通过指向 {zone} 的另一个连接 {otherConn} 发布，因此无法解析。请在完成前通过 {toLabel} 发布它，或移除其路由。"
+
 msgid "{blockedVisibleList} publishes through {otherConn}, another connection to {zone}. Publish it through {fromConn} to add it to the move."
 msgstr "{blockedVisibleList} 通过 {zone} 的另一个连接 {otherConn} 发布。请改通过 {fromConn} 发布以加入此次迁移。"
+
+msgid "{blockedVisibleList} uses a Cloudflare tunnel on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Move it off the tunnel and publish it through {toLabel}, or remove its route before finishing."
+msgstr "{zone} 切换到 {toLabel} 后，{blockedVisibleList} 仍在 {fromLabel} 上使用 Cloudflare 隧道，因此无法解析。请在完成前将其移出隧道并通过 {toLabel} 发布，或移除其路由。"
+
+msgid "{blockedVisibleList} uses a Hetzner cloud entry on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Remove its Hetzner entry and publish it through {toLabel}, or remove its route before finishing."
+msgstr "{zone} 切换到 {toLabel} 后，{blockedVisibleList} 仍在 {fromLabel} 上使用 Hetzner 云入口，因此无法解析。请在完成前移除其 Hetzner 入口并通过 {toLabel} 发布，或移除其路由。"
 
 msgid "{days} d"
 msgstr "{days} 天"

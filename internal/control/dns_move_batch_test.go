@@ -2105,3 +2105,214 @@ func TestZoneBatchCompletenessLinksGrammarApplyTimeJoinAndNoFullScanOnCommit(t *
 		}
 	})
 }
+
+// X2, X3, X4, X5:
+//   - X2: after delegation switches, a batch Release (or releasing the last
+//     remaining active member via Traffic path) is refused with fact, consequence
+//     and fix while another domain sits stranded on the old provider; releasing
+//     one member while another stays active (Z4) still works.
+//   - X3: during split delegation (before verified), Traffic path and critical
+//     coverage alerts already mark the stranded domain down.
+//   - X4: standalone moves get the same post-switch coverage alert, Traffic path
+//     hold (CanFinish=false) and Finish refusal until the stranded sibling moves
+//     or is removed.
+//   - X5: when the stranded domain is on a second connection (cannot join), the
+//     refusal fix says to publish through Hetzner instead of "Add it to the move".
+func TestZoneBatchPostSwitchReleaseRefusedAndStandalonePostSwitchHold(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		t.Parallel()
+		ms := newDNSMoveStandOn(t, backend)
+		const appDom, apiDom, lateDom = "app.example.com", "api.example.com", "late.example.com"
+		first := ms.addrs[ms.server].String()
+
+		ms.publishOnOne(t, "app", appDom, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+		ms.publishOnOne(t, "api", apiDom, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+		ms.answersAt(cftest.DefaultNameservers, appDom, first)
+		ms.answersAt(cftest.DefaultNameservers, apiDom, first)
+		ms.del.SetZoneTTL("example.com", 60)
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+		})
+
+		start, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner", ZoneBatch: true,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ms.applyChange(t, start.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("Start: %s (%s)", got.GetState(), got.GetError())
+		}
+		batchID := ms.evaluate(t, appDom).BatchID
+		ms.evaluate(t, apiDom)
+
+		// Publish late.example.com on cloudflare right before switching nameservers.
+		ms.publishOnOne(t, "late", lateDom, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+		ms.answersAt(cftest.DefaultNameservers, lateDom, first)
+
+		// X3: delegation is split (not yet agreed/verified) -> Traffic path and
+		// critical coverage alert already surface late.example.com as post-switch down.
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State:       dnsproviders.DelegationSplit,
+			Nameservers: append(slices.Clone(cftest.DefaultNameservers), dnsproviders.HetznerDefaultNameservers...),
+			ParentTTL:   60,
+		})
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, appDom, first)
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, apiDom, first)
+		ms.observeMove(t, appDom, "split")
+		ms.observeMove(t, apiDom, "split")
+
+		tpSplit, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: appDom}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b := tpSplit.Msg.GetPath().GetDnsMove().GetBatch(); b.GetDetailCode() != dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH || b.GetCanFinish() {
+			t.Fatalf("X3 split delegation batch view = code=%v canFinish=%v, want BATCH_UNJOINED_AFTER_SWITCH and false", b.GetDetailCode(), b.GetCanFinish())
+		}
+		ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE)
+		ms.probedThroughAll(t, 5*time.Minute, appDom, apiDom)
+		covSplit := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE)
+		if gapAl, ok := covSplit["dns-move-gap:batch:"+batchID+":unjoined"]; !ok || !strings.Contains(gapAl.Title, lateDom) {
+			t.Fatalf("X3 split delegation coverage alert = %+v (all=%+v)", gapAl, covSplit)
+		}
+
+		// X2: batch Release after switch must be refused with fact, consequence and fix.
+		_, relBatchErr := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE, ZoneBatch: true, BatchId: batchID,
+		}))
+		var refused *connect.Error
+		if !errors.As(relBatchErr, &refused) || refused.Meta().Get(authapi.ReasonKey) != "dns_move_refused" ||
+			!strings.Contains(relBatchErr.Error(), "can't release example.com's zone move") ||
+			!strings.Contains(relBatchErr.Error(), "offline") {
+			t.Fatalf("X2 batch Release refusal = %v, want structured refusal with consequence and fix", relBatchErr)
+		}
+		var prob revision.DNSMoveProblem
+		if err := json.Unmarshal([]byte(refused.Meta().Get("Dockwell-Dns-Move")), &prob); err != nil ||
+			prob.Code != dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH ||
+			prob.BatchID != batchID || prob.Domain != "" {
+			t.Fatalf("X2 batch Release refusal problem = %+v (%v)", prob, err)
+		}
+
+		// X2 + Z4: releasing ONE member while api stays active still works,
+		// then releasing the LAST active member (api) is refused so the batch stays open.
+		relApp, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE,
+		}))
+		if err != nil {
+			t.Fatalf("Z4 per-member Release while api stays active: %v", err)
+		}
+		if got := ms.applyChange(t, relApp.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("Z4 per-member Release apply: %s (%s)", got.GetState(), got.GetError())
+		}
+		if _, relLastErr := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: apiDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE,
+		})); relLastErr == nil || !strings.Contains(relLastErr.Error(), "can't release example.com's zone move") {
+			t.Fatalf("X2 releasing last active member should be refused: %v", relLastErr)
+		}
+		if bRow := ms.batchRow(t, batchID); bRow.Phase != store.DNSMoveBatchActive {
+			t.Fatalf("X2 batch phase = %s, want active", bRow.Phase)
+		}
+
+		// Delete late, finish/clean up api, and verify X4 standalone post-switch rule on a fresh move.
+		delRoute := func(name string) {
+			t.Helper()
+			if got := ms.applyChange(t, propose(t, ms.person, "Remove "+name, &dockwellv1.Edit{
+				Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: name},
+				Delete:   true,
+			})); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+				t.Fatalf("delete %s: %s (%s)", name, got.GetState(), got.GetError())
+			}
+		}
+		delRoute("late")
+		// Now releasing api (the last member) succeeds cleanly because no domain is stranded.
+		relAPI, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: apiDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_RELEASE,
+		}))
+		if err != nil {
+			t.Fatalf("Release after removing stranded domain: %v", err)
+		}
+		if got := ms.applyChange(t, relAPI.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("Release api: %s (%s)", got.GetState(), got.GetError())
+		}
+		delRoute("app")
+		delRoute("api")
+
+		// X4 + X5: standalone move on solo.example.com, with a sibling published
+		// through cloudflare-b before the switch -> holds Finish, opens coverage
+		// alert naming the sibling, and refusal fix says to publish through Hetzner (not "Add it to").
+		const soloDom, otherConnDom = "solo.example.com", "stray.example.com"
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+		})
+		ms.publishOnOne(t, "solo", soloDom, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+		ms.answersAt(cftest.DefaultNameservers, soloDom, first)
+		ms.moveAction(t, soloDom, dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, "hetzner")
+		ms.evaluate(t, soloDom)
+
+		// Connect cloudflare-b (same zone ID) and publish stray.example.com before switching delegation.
+		apply(t, ms.person, propose(t, ms.person, "Connect cloudflare-b", dnsEdit("cloudflare-b", &resourcev1.DnsProvider{
+			Provider: "cloudflare", Zones: []string{"example.com"}, ApiToken: dnsToken, Projects: []string{ms.project},
+		})))
+		if got := ms.applyChange(t, propose(t, ms.person, "Publish "+otherConnDom, &dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: "stray"},
+			Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+				Domain: otherConnDom, Service: "web", Port: 8080,
+				Publish: &resourcev1.RoutePublish{Provider: "cloudflare-b", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+			}}},
+			Servers: []string{ms.server},
+		})); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("publish %s: %s (%s)", otherConnDom, got.GetState(), got.GetError())
+		}
+
+		// Switch delegation to Hetzner and verify solo past quiet wait.
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: dnsproviders.HetznerDefaultNameservers, ParentTTL: 60,
+		})
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, soloDom, first)
+		ms.observeMove(t, soloDom, "destination")
+		ms.probedThrough(t, soloDom, 3*time.Minute)
+		ms.evaluate(t, soloDom)
+
+		// X4: Traffic path sets CanFinish=false and BATCH_UNJOINED_AFTER_SWITCH.
+		tpSolo, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: soloDom}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dm := tpSolo.Msg.GetPath().GetDnsMove(); dm.GetCanFinish() ||
+			dm.GetDetailCode() != dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH ||
+			!slices.Equal(dm.GetSiblingZoneDomains(), []string{otherConnDom}) {
+			t.Fatalf("X4 standalone post-switch view = canFinish=%v code=%v siblings=%v", dm.GetCanFinish(), dm.GetDetailCode(), dm.GetSiblingZoneDomains())
+		}
+
+		// X4: critical coverage alert opens for solo naming stray.example.com, with X5 fix.
+		ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE)
+		ms.probedThrough(t, soloDom, 5*time.Minute)
+		covSolo := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE)
+		soloAl, ok := covSolo["dns-move-gap:"+soloDom+":unjoined"]
+		if !ok || !strings.Contains(soloAl.Title, otherConnDom) ||
+			!strings.Contains(soloAl.Detail, "Publish it through Hetzner") ||
+			strings.Contains(soloAl.Detail, "Add it to") {
+			t.Fatalf("X4/X5 standalone coverage alert = %+v (all=%+v)", soloAl, covSolo)
+		}
+
+		// X4 + X5: standalone Finish is refused with BATCH_UNJOINED_AFTER_SWITCH and publish-through-Hetzner fix.
+		_, soloFinErr := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: soloDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH,
+		}))
+		if soloFinErr == nil || !strings.Contains(soloFinErr.Error(), "Publish it through Hetzner") || strings.Contains(soloFinErr.Error(), "Add it to") {
+			t.Fatalf("X4/X5 standalone Finish refusal = %v", soloFinErr)
+		}
+
+		// Removing stray.example.com unblocks standalone Finish.
+		delRoute("stray")
+		finSolo, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: soloDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH,
+		}))
+		if err != nil {
+			t.Fatalf("standalone Finish after removing stray: %v", err)
+		}
+		if got := ms.applyChange(t, finSolo.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("standalone Finish apply: %s (%s)", got.GetState(), got.GetError())
+		}
+	})
+}

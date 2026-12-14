@@ -598,3 +598,213 @@ func TestDNSMoveAlertsSecondConnectionAndPostSwitchUnjoined(t *testing.T) {
 		}
 	})
 }
+
+// X1, X3, X4, X5, X7b:
+// - X1: delegation waits and other-side gaps never tell channels to "Copy nameservers" while the zone is held.
+// - X3: post-switch alert opens as soon as delegation reaches the destination (split/delegated), naming the stranded domain.
+// - X4: standalone moves get the same post-switch coverage and stall alerts.
+// - X5: non-joinable post-switch blockers never say "Add it to ... move".
+// - X7b: an unreadable/corrupt route spec fails closed instead of skipping.
+func TestDNSMoveAlertsHeldDelegationOtherGapEarlySplitStandaloneAndCorruptRoute(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, _ := storetest.Open(t, backend)
+		ctx := t.Context()
+		now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+		dayAgo := now.Add(-25 * time.Hour)
+		checked := now.Add(-30 * time.Second)
+
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			if err := incidentTestChange(ctx, tx, "chg_seed", store.ChangeApplied, dayAgo); err != nil {
+				return err
+			}
+			provSpec, err := proto.Marshal(&resourcev1.DnsProvider{
+				Provider: "cloudflare",
+				Zones:    []string{"del.test", "split.test", "solo.test", "tun.test"},
+			})
+			if err != nil {
+				return err
+			}
+			if _, err := tx.AddRevision(ctx, store.NewRevision{
+				ID: "dns_cf", Kind: string(dnsprovider.Kind), Scope: "org_1", Name: "cloudflare", Change: "chg_seed", At: dayAgo, Spec: provSpec,
+			}); err != nil {
+				return err
+			}
+			addRoute := func(id, name, domain string, way resourcev1.RouteWay) error {
+				pub := &resourcev1.RoutePublish{Provider: "cloudflare", Way: way}
+				if way == resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL {
+					pub.Tunnel = "tun_1"
+				}
+				raw, err := proto.Marshal(&resourcev1.Route{Domain: domain, Path: "/", Service: "web", Publish: pub})
+				if err != nil {
+					return err
+				}
+				_, err = tx.AddRevision(ctx, store.NewRevision{
+					ID: id, Kind: string(route.Kind), Scope: "env_1", Name: name, Change: "chg_seed", At: dayAgo, Spec: raw,
+				})
+				return err
+			}
+			for _, rt := range []struct {
+				id, name, domain string
+				way              resourcev1.RouteWay
+			}{
+				// X1: delegation wait + other-side gap on held zone (late.del.test unjoined).
+				{"rt_d1", "d1", "app.del.test", resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+				{"rt_d2", "d2", "late.del.test", resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+				// X3: split propagation before verified on batch (late.split.test stranded).
+				{"rt_sp1", "sp1", "app.split.test", resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+				{"rt_sp2", "sp2", "late.split.test", resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+				// X4: standalone move post-switch with sibling (stray.solo.test stranded).
+				{"rt_so1", "so1", "app.solo.test", resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+				{"rt_so2", "so2", "stray.solo.test", resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+				// X5: post-switch batch with tunnel domain that cannot join.
+				{"rt_tu1", "tu1", "app.tun.test", resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+				{"rt_tu2", "tu2", "t.tun.test", resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL},
+			} {
+				if err := addRoute(rt.id, rt.name, rt.domain, rt.way); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		otherGap := store.DNSMoveGap{
+			Side: store.DNSMoveOther, Provider: "", Full: true,
+			Code:       dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_AUTH_NO_RECORDS.String(),
+			Nameserver: "ns1.stranger.test", RecordType: "A",
+		}
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			for _, b := range []store.DNSMoveBatch{
+				{ID: "dmb_del", Zone: "del.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: dayAgo, UpdatedAt: checked},
+				{ID: "dmb_split", Zone: "split.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: dayAgo, UpdatedAt: checked},
+				{ID: "dmb_tun", Zone: "tun.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: dayAgo, UpdatedAt: checked},
+			} {
+				if err := tx.PutDNSMoveBatch(ctx, b); err != nil {
+					return err
+				}
+			}
+			for _, m := range []store.DNSProviderMove{
+				// X1: delegation wait pointing at unrelated NS + other-side full gap while late.del.test holds zone.
+				{Domain: "app.del.test", RouteID: "rt_d1", BatchID: "dmb_del", Phase: store.DNSMoveDualPublished, FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "del.test", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingDelegation, WaitingSince: &dayAgo, Gaps: []store.DNSMoveGap{otherGap}},
+				// X3: still DUAL_PUBLISHED with DELEGATION_SPLIT (not VERIFIED yet!).
+				{Domain: "app.split.test", RouteID: "rt_sp1", BatchID: "dmb_split", Phase: store.DNSMoveDualPublished, DelegationState: "split", DetailCode: dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_SPLIT.String(), FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "split.test", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingPropagation, WaitingSince: &dayAgo},
+				// X4: standalone move already delegated with stray.solo.test unjoined.
+				{Domain: "app.solo.test", RouteID: "rt_so1", Phase: store.DNSMoveDelegated, DelegationState: "destination", FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "solo.test", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, DelegatedAt: &dayAgo, CheckedAt: &checked, UpdatedAt: checked},
+				// X5: verified batch with a tunnel route still on cloudflare.
+				{Domain: "app.tun.test", RouteID: "rt_tu1", BatchID: "dmb_tun", Phase: store.DNSMoveVerified, DelegationState: "destination", FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "tun.test", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, DelegatedAt: &dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingFinish, WaitingSince: &dayAgo},
+			} {
+				if err := tx.PutDNSProviderMove(ctx, m); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		e := &Evaluator{DB: db, Now: func() time.Time { return now }}
+		e.init()
+		s := &signals{e: e, now: now}
+
+		stalled, err := s.movesStalled(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stalledByThing := map[string]finding{}
+		for _, f := range stalled {
+			stalledByThing[f.thing] = f
+		}
+		// X1: delegation wait on held zone must route to unjoined, never "Copy nameservers".
+		delF, ok := stalledByThing["dns-move-stalled:batch:dmb_del:unjoined"]
+		if !ok || strings.Contains(delF.detail, "Copy nameservers") {
+			t.Fatalf("X1 held delegation wait alert = %+v (all=%+v)", delF, stalledByThing)
+		}
+		if _, bad := stalledByThing["dns-move-stalled:batch:dmb_del:delegation"]; bad {
+			t.Fatalf("X1 held delegation wait should not emit raw delegation alert: %+v", stalledByThing)
+		}
+		// X3: split propagation batch triggers post-switch stall immediately.
+		splitStalled, ok := stalledByThing["dns-move-stalled:batch:dmb_split:unjoined_after_switch"]
+		if !ok || splitStalled.facts.Server != "late.split.test" || !strings.Contains(splitStalled.title, "late.split.test") {
+			t.Fatalf("X3 split propagation batch stall = %+v", splitStalled)
+		}
+		// X4: standalone delegated move triggers post-switch stall naming stray.solo.test without "Add it to".
+		soloStalled, ok := stalledByThing["dns-move-stalled:app.solo.test:unjoined_after_switch"]
+		if !ok || soloStalled.facts.Variant != "dns_move_blocked_after_switch" || soloStalled.facts.Server != "stray.solo.test" || strings.Contains(soloStalled.detail, "Add it to") {
+			t.Fatalf("X4 standalone post-switch stall = %+v", soloStalled)
+		}
+		// X5: post-switch batch with tunnel domain uses dns_move_blocked_after_switch and tunnel fix (not "Add it to").
+		tunStalled, ok := stalledByThing["dns-move-stalled:batch:dmb_tun:unjoined_after_switch"]
+		if !ok || tunStalled.facts.Variant != "dns_move_blocked_after_switch" || !strings.Contains(tunStalled.detail, "tunnel") || strings.Contains(tunStalled.detail, "Add it to") {
+			t.Fatalf("X5 tunnel post-switch stall = %+v", tunStalled)
+		}
+
+		// Coverage alerts: X1 other-side gap, X3 early split batch, X4 standalone post-switch, X5 tunnel fix.
+		cov, err := s.movesUncovered(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		covByThing := map[string]finding{}
+		for _, f := range cov {
+			covByThing[f.thing] = f
+		}
+		// X1: other-side gap while held must NOT say "Copy nameservers".
+		otherF := covByThing["dns-move-gap:app.del.test:other"]
+		if otherF.verdict != holds || strings.Contains(otherF.detail, "Copy nameservers") || !strings.Contains(otherF.detail, "Nameservers are held") {
+			t.Fatalf("X1 other-side gap on held zone = %+v", otherF)
+		}
+		// X3: split propagation batch raises critical coverage naming late.split.test before VERIFIED.
+		splitCov := covByThing["dns-move-gap:batch:dmb_split:unjoined"]
+		if splitCov.verdict != holds || splitCov.facts.Server != "late.split.test" || !strings.Contains(splitCov.title, "late.split.test") {
+			t.Fatalf("X3 split propagation coverage = %+v", splitCov)
+		}
+		// X4: standalone delegated move raises critical coverage naming stray.solo.test.
+		soloCov := covByThing["dns-move-gap:app.solo.test:unjoined"]
+		if soloCov.verdict != holds || soloCov.facts.Variant != "dns_move_blocked_after_switch" || soloCov.facts.Server != "stray.solo.test" || strings.Contains(soloCov.detail, "Add it to") {
+			t.Fatalf("X4 standalone post-switch coverage = %+v", soloCov)
+		}
+		// X5: tunnel coverage alert gives tunnel fix, never "Add it to".
+		tunCov := covByThing["dns-move-gap:batch:dmb_tun:unjoined"]
+		if tunCov.verdict != holds || tunCov.facts.Variant != "dns_move_blocked_after_switch" || !strings.Contains(tunCov.detail, "tunnel") || strings.Contains(tunCov.detail, "Add it to") {
+			t.Fatalf("X5 tunnel post-switch coverage = %+v", tunCov)
+		}
+
+		// X7b: adding a route with undecodable bytes forces recordsUnreadable (fail closed) on a clean zone.
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			_, err := tx.AddRevision(ctx, store.NewRevision{
+				ID: "rt_corrupt", Kind: string(route.Kind), Scope: "env_1", Name: "corrupt", Change: "chg_seed", At: now, Spec: []byte{0xff, 0xff, 0xff},
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.PutDNSMoveBatch(ctx, store.DNSMoveBatch{
+				ID: "dmb_clean", Zone: "clean.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: dayAgo, UpdatedAt: checked,
+			}); err != nil {
+				return err
+			}
+			return tx.PutDNSProviderMove(ctx, store.DNSProviderMove{
+				Domain: "app.clean.test", RouteID: "rt_clean", BatchID: "dmb_clean", Phase: store.DNSMoveDualPublished,
+				FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "clean.test", ToProvider: "hetzner", ToProviderKind: "hetzner",
+				StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingNameservers, WaitingSince: &dayAgo,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		stalledCorrupt, err := s.movesStalled(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cleanF *finding
+		for i := range stalledCorrupt {
+			if stalledCorrupt[i].subjectID == "dmb_clean" {
+				cleanF = &stalledCorrupt[i]
+				break
+			}
+		}
+		if cleanF == nil || cleanF.facts.Variant != "dns_move_zone_records_unreadable" {
+			t.Fatalf("X7b corrupt route spec must fail closed with dns_move_zone_records_unreadable, got %+v", cleanF)
+		}
+	})
+}

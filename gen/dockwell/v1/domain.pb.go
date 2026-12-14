@@ -7137,6 +7137,7 @@ type DnsZoneBatchPreview struct {
 	BlockedOtherConnectionDomains       []string               `protobuf:"bytes,8,rep,name=blocked_other_connection_domains,json=blockedOtherConnectionDomains,proto3" json:"blocked_other_connection_domains,omitempty"`
 	HiddenBlockedOtherConnectionDomains int32                  `protobuf:"varint,9,opt,name=hidden_blocked_other_connection_domains,json=hiddenBlockedOtherConnectionDomains,proto3" json:"hidden_blocked_other_connection_domains,omitempty"`
 	BlockedOtherConnection              string                 `protobuf:"bytes,10,opt,name=blocked_other_connection,json=blockedOtherConnection,proto3" json:"blocked_other_connection,omitempty"`
+	ZoneRecordsUnreadable               bool                   `protobuf:"varint,11,opt,name=zone_records_unreadable,json=zoneRecordsUnreadable,proto3" json:"zone_records_unreadable,omitempty"`
 	unknownFields                       protoimpl.UnknownFields
 	sizeCache                           protoimpl.SizeCache
 }
@@ -7239,6 +7240,13 @@ func (x *DnsZoneBatchPreview) GetBlockedOtherConnection() string {
 		return x.BlockedOtherConnection
 	}
 	return ""
+}
+
+func (x *DnsZoneBatchPreview) GetZoneRecordsUnreadable() bool {
+	if x != nil {
+		return x.ZoneRecordsUnreadable
+	}
+	return false
 }
 
 // TrafficDnsMoveGap is a provider that public DNS may send visitors to during a
@@ -9315,7 +9323,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x0ffinish_ready_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\rfinishReadyAt\x12B\n" +
 	"\x0fcancel_ready_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\rcancelReadyAt\x12\x1d\n" +
 	"\n" +
-	"project_id\x18\r \x01(\tR\tprojectId\"\xe9\x03\n" +
+	"project_id\x18\r \x01(\tR\tprojectId\"\xa1\x04\n" +
 	"\x13DnsZoneBatchPreview\x12\x12\n" +
 	"\x04zone\x18\x01 \x01(\tR\x04zone\x12\x18\n" +
 	"\adomains\x18\x02 \x03(\tR\adomains\x12%\n" +
@@ -9327,7 +9335,8 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	" blocked_other_connection_domains\x18\b \x03(\tR\x1dblockedOtherConnectionDomains\x12T\n" +
 	"'hidden_blocked_other_connection_domains\x18\t \x01(\x05R#hiddenBlockedOtherConnectionDomains\x128\n" +
 	"\x18blocked_other_connection\x18\n" +
-	" \x01(\tR\x16blockedOtherConnection\"\xc3\x03\n" +
+	" \x01(\tR\x16blockedOtherConnection\x126\n" +
+	"\x17zone_records_unreadable\x18\v \x01(\bR\x15zoneRecordsUnreadable\"\xc3\x03\n" +
 	"\x11TrafficDnsMoveGap\x127\n" +
 	"\x04side\x18\x01 \x01(\x0e2#.dockwell.v1.TrafficDnsMoveGap.SideR\x04side\x12\x1a\n" +
 	"\bprovider\x18\x02 \x01(\tR\bprovider\x12#\n" +
