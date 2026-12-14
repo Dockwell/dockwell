@@ -16858,10 +16858,10 @@ msgid "Lower its feature compatibility version to {to} first."
 msgstr "请先把它的功能兼容版本降到 {to}。"
 
 msgid "Lowers slot retention on {primary} from unlimited to {limit} MiB for every standby"
-msgstr "将 {primary} 上所有备用库的复制槽保留上限从无限制降至 {limit} MiB"
+msgstr "将 {primary} 上所有备库的复制槽保留上限从无限制降至 {limit} MiB"
 
 msgid "Lowers slot retention on {primary} from {current} to {limit} MiB for every standby"
-msgstr "将 {primary} 上所有备用库的复制槽保留上限从 {current} MiB 降至 {limit} MiB"
+msgstr "将 {primary} 上所有备库的复制槽保留上限从 {current} MiB 降至 {limit} MiB"
 
 msgid "Measured at {rate}/s, plus time to verify the data and start the service."
 msgstr "实测速率为 {rate}/秒，另需预留验证数据和启动服务的时间。"
@@ -17177,6 +17177,9 @@ msgstr "旧主库数据可能包含新主库缺少的写入。请先导出或保
 msgid "The copy may contain writes missing from the new primary. Export it off the server first or keep the server."
 msgstr "旧主库数据可能包含新主库缺少的写入。请先将数据导出到别处，或保留服务器。"
 
+msgid "The copy may contain writes missing from the new primary. Keep the server to preserve the data."
+msgstr "旧主库数据可能包含新主库缺少的写入。保留服务器可以保存这些数据。"
+
 msgid "The current update time stays in effect without Dockwell management"
 msgstr "当前更新时间继续生效，Dockwell 将停止管理"
 
@@ -17232,7 +17235,7 @@ msgid "The server's security rests on what that reaches, so it is as good as roo
 msgstr "服务器的安全取决于它能访问的内容，所以这相当于拥有 root。"
 
 msgid "The standby last replayed a write {when}"
-msgstr "备用库最后一次重放写入：{when}"
+msgstr "备库最后一次重放写入：{when}"
 
 msgid "The timer keeps its delay of up to {delay}"
 msgstr "保留定时器最长 {delay} 的延迟"
@@ -20587,7 +20590,7 @@ msgid "Review Docker cleanup"
 msgstr "查看 Docker 清理"
 
 msgid "Seed a fresh standby on {label} in a new volume."
-msgstr "在 {label} 的新卷中初始化备用库。"
+msgstr "在 {label} 的新卷中初始化备库。"
 
 msgid "Turn automatic failover back on in this plan"
 msgstr "在此计划中重新开启自动故障转移"
@@ -20655,7 +20658,7 @@ msgid "Private network is off"
 msgstr "私有网络未启用"
 
 msgid "Promotion becomes available once the standby can apply changes."
-msgstr "备用库能够应用变更后即可提升。"
+msgstr "备库能够应用变更后即可提升。"
 
 msgid "Ready to promote once the write lease expires."
 msgstr "写租约到期后即可自动提升。"
@@ -35875,6 +35878,9 @@ msgstr "删除旧主库数据 {name}"
 
 msgid "Dockwell can't read this volume"
 msgstr "Dockwell 无法读取这个卷"
+
+msgid "Dockwell can’t verify when this volume was created, so export is unavailable."
+msgstr "Dockwell 无法验证此卷的创建时间，因此无法导出旧主库数据。"
 
 msgid "Dockwell will confirm the copy is stopped when {server} reconnects."
 msgstr "{server} 重新连接后，Dockwell 会确认旧主库已停止写入。"

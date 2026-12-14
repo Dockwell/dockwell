@@ -138,6 +138,7 @@ func (h *Handler) retiredDatabaseCopy(ctx context.Context, tx *store.Tx, row sto
 	return &dockwellv1.RetiredDatabaseCopy{
 		ServerId: retired.ServerID, ServerName: cmp.Or(server.Name, retired.ServerName, retired.ServerID),
 		ServerRemoved: removed, Fenced: string(fence) == "fenced",
+		ExportIdentityMissing: !retired.HasExportIdentity(),
 	}, nil
 }
 

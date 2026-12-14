@@ -202,6 +202,27 @@ describe("a volume's page", () => {
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
   });
 
+  it("explains an old copy with no recorded creation time and keeps reviewed deletion available", async () => {
+    const user = userEvent.setup();
+    const proposals: ProposeChangeRequest[] = [];
+    renderAt(
+      "/volumes/vol_1",
+      api(
+        aVolume({
+          mountedBy: [],
+          retiredDatabaseCopy: { serverId: SERVER, serverName: "hz-1", fenced: true, exportIdentityMissing: true },
+        }),
+        proposals,
+      ),
+    );
+    expect(
+      await screen.findByText("Dockwell can’t verify when this volume was created, so export is unavailable."),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Export stopped copy" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(proposals[0]?.summary).toBe("Delete the stopped copy orders"));
+  });
+
   it("says why it can't read what a server holds, and reads the rest", async () => {
     renderAt(
       "/volumes/vol_1",

@@ -87,11 +87,17 @@ type inode struct {
 }
 
 type packer struct {
-	root  string
-	tw    *tar.Writer
-	seen  map[inode]string // the first name of each file with more than one
-	stats Stats
-	tick  ticker
+	root   string
+	tw     *tar.Writer
+	seen   map[inode]string // the first name of each file with more than one
+	filter packFilter
+	stats  Stats
+	tick   ticker
+}
+
+type packFilter struct {
+	skip     func(string) bool
+	contents map[string]string
 }
 
 // Pack writes the volume at dir to w as an archive. A file that can't be read
@@ -99,6 +105,10 @@ type packer struct {
 // changes while it is read is counted, as that's what a copy of a running app
 // comes to.
 func Pack(w io.Writer, dir string, progress Progress) (Stats, error) {
+	return packWithFilter(w, dir, progress, packFilter{})
+}
+
+func packWithFilter(w io.Writer, dir string, progress Progress, filter packFilter) (Stats, error) {
 	if _, err := os.Lstat(filepath.Join(dir, oldDir)); err == nil {
 		return Stats{}, errors.New("an earlier restore of this volume stopped partway, so its files are in two places. " +
 			"Finish that restore from Activity, or restore a backup, before backing it up")
@@ -107,7 +117,7 @@ func Pack(w io.Writer, dir string, progress Progress) (Stats, error) {
 	if err != nil {
 		return Stats{}, err
 	}
-	p := &packer{root: dir, tw: tar.NewWriter(gz), seen: map[inode]string{}, tick: ticker{fn: progress}}
+	p := &packer{root: dir, tw: tar.NewWriter(gz), seen: map[inode]string{}, filter: filter, tick: ticker{fn: progress}}
 	if err := p.add("."); err != nil {
 		return p.stats, err
 	}
@@ -138,6 +148,9 @@ func (p *packer) walk(rel string) error {
 			continue
 		}
 		name := path.Join(rel, e.Name())
+		if p.filter.skip != nil && p.filter.skip(name) {
+			continue
+		}
 		if err := p.add(name); err != nil {
 			return err
 		}
@@ -231,7 +244,13 @@ func (p *packer) add(name string) error {
 		}
 	}
 	p.stats.Files++
-	if fi.Mode().IsRegular() && st.Nlink > 1 {
+	contents, replace := p.filter.contents[name]
+	if replace {
+		if file == nil {
+			return fmt.Errorf("can't safely archive %s", shown(name))
+		}
+		hdr.Size = int64(len(contents))
+	} else if fi.Mode().IsRegular() && st.Nlink > 1 {
 		key := inode{uint64(st.Dev), st.Ino} //nolint:unconvert // Dev's type differs by architecture
 		if first, ok := p.seen[key]; ok {
 			hdr.Typeflag, hdr.Linkname, hdr.Size = tar.TypeLink, first, 0
@@ -243,7 +262,13 @@ func (p *packer) add(name string) error {
 	if err := p.tw.WriteHeader(hdr); err != nil {
 		return fmt.Errorf("can't write %s to the archive: %w", shown(name), err)
 	}
-	if file != nil {
+	if replace {
+		n, err := io.WriteString(p.tw, contents)
+		if err != nil {
+			return fmt.Errorf("can't write %s to the archive: %w", shown(name), err)
+		}
+		p.stats.Bytes += int64(n)
+	} else if file != nil {
 		if err := p.copyFile(name, file, fi); err != nil {
 			return err
 		}
@@ -621,6 +646,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	switch verb, dir := args[0], args[1]; verb {
 	case "pack":
 		stats, err = Pack(stdout, dir, tell)
+	case "pack-postgres-copy":
+		stats, err = packPostgresCopy(stdout, dir, tell)
 	case "unpack":
 		stats, err = Unpack(stdin, dir, tell)
 	case "unpack-postgres-copy":

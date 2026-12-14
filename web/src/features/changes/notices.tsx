@@ -992,7 +992,7 @@ export function useRisks(plan: Plan | undefined, applied = false, options?: Risk
   for (const note of plan.notes) {
     const atHetzner = note.reason === "database_retired_copy_cloud_delete";
     if (!atHetzner && note.reason !== "database_retired_copy_delete") continue;
-    const [database, server] = note.names;
+    const [database, server, exportAdvice] = note.names;
     const volume = note.resource?.name;
     if (!database || !server || !volume) continue;
     out.push({
@@ -1001,7 +1001,9 @@ export function useRisks(plan: Plan | undefined, applied = false, options?: Risk
         ? t`Deleting ${server} at Hetzner destroys ${volume}, the old primary’s copy of ${database}`
         : t`Deletes ${volume}, the old primary’s copy of ${database} on ${server}`,
       detail: atHetzner
-        ? t`The copy may contain writes missing from the new primary. Export it off the server first or keep the server.`
+        ? exportAdvice === "export"
+          ? t`The copy may contain writes missing from the new primary. Export it off the server first or keep the server.`
+          : t`The copy may contain writes missing from the new primary. Keep the server to preserve the data.`
         : t`The copy may contain writes missing from the new primary. Export it first or keep the copy.`,
     });
   }

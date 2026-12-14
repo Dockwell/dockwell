@@ -78,6 +78,8 @@ message RetiredDatabaseCopy {
   bool fenced = 3;
   // The server no longer belongs to the fleet and Dockwell cannot read the data there.
   bool server_removed = 4;
+  // Dockwell lacks the original volume's recorded identity and cannot verify an export.
+  bool export_identity_missing = 5;
 }
 
 // VolumeOnServer is a volume on one server.

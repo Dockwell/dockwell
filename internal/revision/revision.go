@@ -3769,7 +3769,7 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 			fmt.Fprintf(fp, "ufw restore traffic %s|%q\n", ref(note.Ref), note.Names)
 		}
 		if note.Reason == retiredCopyDelete || note.Reason == retiredCopyCloudDelete {
-			fmt.Fprintf(fp, "%s %s|%q\n", note.Reason, ref(note.Ref), note.Names)
+			fmt.Fprintf(fp, "%s %s|%q\n", note.Reason, ref(note.Ref), retiredCopyNoteNames(note))
 		}
 	}
 	if with.loss != nil {
@@ -5663,7 +5663,7 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		for i := range retired {
 			note := &retired[i]
 			if !slices.ContainsFunc(reviewed, func(n Note) bool {
-				return n.Reason == note.Reason && n.Ref == note.Ref && slices.Equal(n.Names, note.Names)
+				return n.Reason == note.Reason && n.Ref == note.Ref && slices.Equal(retiredCopyNoteNames(&n), retiredCopyNoteNames(note))
 			}) {
 				return fault.New(ErrPlanChanged, "%s now holds the old primary's data. Review this change again", note.Ref.Name)
 			}

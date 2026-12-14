@@ -4,6 +4,7 @@ package revision
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -12,7 +13,9 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/docker/dockertest"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/cloud"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/resource/volume"
 	"github.com/dockwell/dockwell/internal/secrets/secretstest"
@@ -132,7 +135,8 @@ func promotedCopyFixture(t *testing.T, backend store.Backend) promotedCopy {
 		Service: primary.Ref.Name, DatabaseId: databaseID, PrimaryServer: "srv_A", Server: "srv_B",
 		Image: primary.Spec.(*spec.Service).GetApp().GetImage(), Major: 17, Port: 5432, FirstUser: "postgres",
 		PrimaryContainer: "old-primary", PrimaryAddress: "10.112.0.2", PrimaryVolume: volume.TargetOf(old).Name,
-		Slot: "dw_rep_1234567890abcdef12345678", Password: strings.Repeat("p", 32),
+		PrimaryVolumeCreated: "2026-12-01T00:00:00Z",
+		Slot:                 "dw_rep_1234567890abcdef12345678", Password: strings.Repeat("p", 32),
 	}
 	e.ManagePostgresReplicas(func(context.Context, string, *spec.PostgresReplica, *spec.PostgresReplica) (string, error) {
 		return "The standby is ready", nil
@@ -158,18 +162,97 @@ func TestBackfillKeepsTheOldPrimaryAfterItsPromotedRowIsDeleted(t *testing.T) {
 		if err := e.BackfillDatabaseRetiredCopies(ctx); err != nil {
 			t.Fatal(err)
 		}
-		apply(t, e, propose(t, e, "Delete the old promotion record", Edit{Ref: f.replicaRef}))
-		if err := e.BackfillDatabaseRetiredCopies(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if err := db.View(ctx, func(tx *store.Tx) error {
-			got, err := tx.DatabaseRetiredCopy(ctx, "vol_old")
-			if err == nil && (got.Slot != f.replica.GetSlot() || got.ServerID != "srv_A" || got.Image != f.replica.GetImage()) {
-				t.Fatalf("backfilled copy = %+v", got)
+		check := func() {
+			t.Helper()
+			if err := db.View(ctx, func(tx *store.Tx) error {
+				got, err := tx.DatabaseRetiredCopy(ctx, "vol_old")
+				if err == nil && (got.Slot != f.replica.GetSlot() || got.ServerID != "srv_A" || got.Image != f.replica.GetImage()) {
+					t.Fatalf("backfilled copy = %+v", got)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
 			}
-			return err
+		}
+		check()
+		apply(t, e, propose(t, e, "Delete the old promotion record", Edit{Ref: f.replicaRef}))
+		check()
+	})
+}
+
+func TestMovingTheOldPrimaryVolumeRequiresFencingAndWarnsOfDataLoss(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f := promotedCopyFixture(t, backend)
+		ctx := t.Context()
+		for _, server := range []string{"srv_A", "srv_C"} {
+			runtime := &volume.Docker{Client: dockertest.New(t).Client(), Kept: &volume.Kept{}}
+			f.fleet[server].agent = resource.Local{Drivers: resource.NewRegistry(&volume.Driver{Runtime: runtime})}
+			f.fleet[server].online.Store(true)
+			if server == "srv_A" {
+				if err := runtime.Create(ctx, volume.TargetOf(f.old), &spec.Volume{Driver: "local"}, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		asked := Proposal{Summary: "Move the old primary volume", Edits: []Edit{
+			{Ref: f.old, Spec: &spec.Volume{Driver: "local"}, Servers: []string{"srv_C"}},
+		}}
+		_, err := f.engine.Propose(ctx, asked)
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "before moving database-data") ||
+			!strings.Contains(err.Error(), "remove the server from the fleet") {
+			t.Fatalf("moving the unfenced copy = %v", err)
+		}
+		if err := f.db.Update(ctx, func(tx *store.Tx) error {
+			return tx.PutSetting(ctx, store.DatabaseReplicaFenceKey(f.replica.GetDatabaseId(), f.replica.GetSlot()), []byte("fenced"))
 		}); err != nil {
 			t.Fatal(err)
+		}
+		plan := propose(t, f.engine, asked.Summary, asked.Edits...)
+		if !plan.Destructive() || !hasNote(plan, retiredCopyDelete, "writes missing from the new primary") {
+			t.Fatalf("moving the fenced copy = %+v", plan.Notes)
+		}
+		apply(t, f.engine, plan)
+		if got := placedOn(t, f.db, f.old); !slices.Equal(got, []string{"srv_C"}) {
+			t.Fatalf("volume placement after moving = %v", got)
+		}
+	})
+}
+
+type retiredCopyExportAgent struct{ resource.Agent }
+
+func (retiredCopyExportAgent) RetiredDatabaseExport() bool { return true }
+
+func TestOldPrimaryCloudDeleteOffersExportOnlyFromItsConnectedServer(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f := promotedCopyFixture(t, backend)
+		ctx := t.Context()
+		server := f.fleet["srv_A"]
+		server.agent = retiredCopyExportAgent{server.agent}
+		asset := store.CloudAsset{ResourceID: "csv_old", Kind: string(cloud.ServerKind), ServerID: "srv_A", Name: "db-1"}
+		if err := f.db.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.PutCloudAsset(ctx, asset); err != nil {
+				return err
+			}
+			return tx.PutSetting(ctx, store.DatabaseReplicaFenceKey(f.replica.GetDatabaseId(), f.replica.GetSlot()), []byte("fenced"))
+		}); err != nil {
+			t.Fatal(err)
+		}
+		items := []item{{id: asset.ResourceID, ref: resource.Ref{Kind: cloud.ServerKind, Name: asset.Name}}}
+		for _, connected := range []bool{false, true} {
+			server.online.Store(connected)
+			if err := f.db.View(ctx, func(tx *store.Tx) error {
+				notes, err := f.engine.retiredCopyDeleteNotes(ctx, tx, items, &Removal{Server: asset.ServerID})
+				if err != nil {
+					return err
+				}
+				if len(notes) != 1 || strings.Contains(notes[0].Message, "Export it off the server") != connected ||
+					(len(notes[0].Names) == 3) != connected {
+					t.Fatalf("connected = %t, notes = %+v", connected, notes)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
 		}
 	})
 }

@@ -460,7 +460,11 @@ func (r *Runner) copyVolume(ctx context.Context, take Take, t volume.Target, use
 		}
 	}
 	return r.write(take.Ref, m, func(w io.Writer) (int64, error) {
-		stats, err := r.tool(ctx, t, "pack", docker.Streams{Stdout: w})
+		verb := "pack"
+		if m.RetiredDatabase && engines.Repository(m.Image) == "postgres" {
+			verb = "pack-postgres-copy"
+		}
+		stats, err := r.tool(ctx, t, verb, docker.Streams{Stdout: w})
 		m.Unpacked = stats.Bytes
 		if err == nil {
 			err = after()

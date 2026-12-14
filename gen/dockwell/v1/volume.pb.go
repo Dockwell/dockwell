@@ -256,8 +256,10 @@ type RetiredDatabaseCopy struct {
 	Fenced bool `protobuf:"varint,3,opt,name=fenced,proto3" json:"fenced,omitempty"`
 	// The server no longer belongs to the fleet and Dockwell cannot read the data there.
 	ServerRemoved bool `protobuf:"varint,4,opt,name=server_removed,json=serverRemoved,proto3" json:"server_removed,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Dockwell lacks the original volume's recorded identity and cannot verify an export.
+	ExportIdentityMissing bool `protobuf:"varint,5,opt,name=export_identity_missing,json=exportIdentityMissing,proto3" json:"export_identity_missing,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *RetiredDatabaseCopy) Reset() {
@@ -314,6 +316,13 @@ func (x *RetiredDatabaseCopy) GetFenced() bool {
 func (x *RetiredDatabaseCopy) GetServerRemoved() bool {
 	if x != nil {
 		return x.ServerRemoved
+	}
+	return false
+}
+
+func (x *RetiredDatabaseCopy) GetExportIdentityMissing() bool {
+	if x != nil {
+		return x.ExportIdentityMissing
 	}
 	return false
 }
@@ -507,13 +516,14 @@ const file_dockwell_v1_volume_proto_rawDesc = "" +
 	"\aservers\x18\b \x03(\v2\x1b.dockwell.v1.VolumeOnServerR\aservers\x127\n" +
 	"\n" +
 	"mounted_by\x18\t \x03(\v2\x18.dockwell.v1.VolumeMountR\tmountedBy\x12U\n" +
-	"\x15retired_database_copy\x18\xb2\x05 \x01(\v2 .dockwell.v1.RetiredDatabaseCopyR\x13retiredDatabaseCopy\"\x92\x01\n" +
+	"\x15retired_database_copy\x18\xb2\x05 \x01(\v2 .dockwell.v1.RetiredDatabaseCopyR\x13retiredDatabaseCopy\"\xca\x01\n" +
 	"\x13RetiredDatabaseCopy\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
 	"\vserver_name\x18\x02 \x01(\tR\n" +
 	"serverName\x12\x16\n" +
 	"\x06fenced\x18\x03 \x01(\bR\x06fenced\x12%\n" +
-	"\x0eserver_removed\x18\x04 \x01(\bR\rserverRemoved\"\xb9\x01\n" +
+	"\x0eserver_removed\x18\x04 \x01(\bR\rserverRemoved\x126\n" +
+	"\x17export_identity_missing\x18\x05 \x01(\bR\x15exportIdentityMissing\"\xb9\x01\n" +
 	"\x0eVolumeOnServer\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x1f\n" +
 	"\vserver_name\x18\x02 \x01(\tR\n" +

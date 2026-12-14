@@ -465,8 +465,8 @@ func (h *Handler) run(s *agentapi.Session, b store.Backup, ref resource.Ref, sto
 		if old.Destroyed {
 			return errors.New("deleting the old primary server at Hetzner destroyed this data. Choose an existing backup")
 		}
-		if old.VolumeCreated == "" || old.Image == "" {
-			return errors.New("this old primary volume has no recorded identity. Verify the data on its server before exporting it")
+		if !old.HasExportIdentity() {
+			return errors.New("this volume has no recorded identity from the old primary, so it can't be exported. Keep the copy or review its deletion")
 		}
 		if !s.RetiredDatabaseExport() {
 			return fmt.Errorf("%s can't verify the old primary volume. Upgrade its agent and try again", s.Name())

@@ -38807,6 +38807,10 @@ components:
                     type: boolean
                     description: The server no longer belongs to the fleet and Dockwell
                         cannot read the data there.
+                exportIdentityMissing:
+                    type: boolean
+                    description: Dockwell lacks the original volume's recorded identity
+                        and cannot verify an export.
             description: RetiredDatabaseCopy identifies a volume the old primary left
                 after promotion.
         RetryCatalogOwnerRequest:

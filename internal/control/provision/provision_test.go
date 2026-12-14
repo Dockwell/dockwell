@@ -554,7 +554,7 @@ func assertOldPrimaryDeletion(t *testing.T, plan *revision.Plan) {
 		!slices.ContainsFunc(plan.Notes, func(n revision.Note) bool {
 			return n.Reason == "database_retired_copy_cloud_delete" && n.Ref.Name == "orders-data" &&
 				strings.Contains(n.Message, "old primary's copy of orders") && strings.Contains(n.Message, "writes missing") &&
-				strings.Contains(n.Message, "keep the server")
+				strings.Contains(n.Message, "Keep the server") && !strings.Contains(n.Message, "Export")
 		}) {
 		t.Fatalf("Hetzner deletion plan notes = %+v", plan.Notes)
 	}
@@ -564,10 +564,20 @@ func assertCopyDestroyed(t *testing.T, m *Manager, destroyed bool) {
 	t.Helper()
 	if err := m.DB.View(t.Context(), func(tx *store.Tx) error {
 		record, err := tx.DatabaseRetiredCopy(t.Context(), "vol_old_primary")
-		if err == nil && record.Destroyed != destroyed {
+		if err != nil {
+			return err
+		}
+		if record.Destroyed != destroyed {
 			t.Errorf("copy destroyed = %t, want %t", record.Destroyed, destroyed)
 		}
-		return err
+		row, err := tx.GetResourceByID(t.Context(), record.VolumeID)
+		if err != nil {
+			return err
+		}
+		if (row.Spec == nil) != destroyed {
+			t.Errorf("volume %s is deleted = %t, want %t", row.Name, row.Spec == nil, destroyed)
+		}
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}

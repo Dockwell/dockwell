@@ -22,6 +22,11 @@ type DatabaseRetiredCopy struct {
 	Destroyed     bool
 }
 
+// HasExportIdentity reports whether an export can verify the original volume.
+func (r DatabaseRetiredCopy) HasExportIdentity() bool {
+	return r.VolumeCreated != "" && r.Image != ""
+}
+
 // KeepDatabaseRetiredCopy records a former primary's volume with its revision.
 func (t *RevisionTx) KeepDatabaseRetiredCopy(ctx context.Context, retired DatabaseRetiredCopy) error {
 	_, err := t.exec(ctx, `INSERT INTO database_retired_copies (volume_id, database_id, server_id, server_name, slot, database_name, image, volume_created)

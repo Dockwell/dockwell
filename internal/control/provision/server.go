@@ -426,7 +426,7 @@ func (m *Manager) complete(ctx context.Context, a store.CloudAsset, c store.Chan
 		})
 	}
 	if remove && a.Kind == string(cloud.ServerKind) && a.ServerID != "" {
-		return m.Engine.RecordCloudServerDeletion(ctx, a.ServerID, record)
+		return m.Engine.RecordCloudServerDeletion(ctx, c.ID, a.ServerID, record)
 	}
 	err := m.DB.Update(ctx, record)
 	if err == nil && !remove && a.ServerID != "" && m.UpdateCloud != nil {

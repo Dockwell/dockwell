@@ -17182,6 +17182,9 @@ msgstr "The copy may contain writes missing from the new primary. Export it firs
 msgid "The copy may contain writes missing from the new primary. Export it off the server first or keep the server."
 msgstr "The copy may contain writes missing from the new primary. Export it off the server first or keep the server."
 
+msgid "The copy may contain writes missing from the new primary. Keep the server to preserve the data."
+msgstr "The copy may contain writes missing from the new primary. Keep the server to preserve the data."
+
 msgid "The current update time stays in effect without Dockwell management"
 msgstr "The current update time stays in effect without Dockwell management"
 
@@ -35880,6 +35883,9 @@ msgstr "Delete the stopped copy {name}"
 
 msgid "Dockwell can't read this volume"
 msgstr "Dockwell can't read this volume"
+
+msgid "Dockwell can’t verify when this volume was created, so export is unavailable."
+msgstr "Dockwell can’t verify when this volume was created, so export is unavailable."
 
 msgid "Dockwell will confirm the copy is stopped when {server} reconnects."
 msgstr "Dockwell will confirm the copy is stopped when {server} reconnects."

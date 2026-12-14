@@ -216,13 +216,49 @@ func (p *Plan) DeletesDatabaseRetiredCopy() bool {
 // RecordCloudServerDeletion commits the provider receipt with the state of the
 // disks it destroyed. A retry after a crash can still use the provider asset
 // to look up the server until this transaction commits.
-func (e *Engine) RecordCloudServerDeletion(ctx context.Context, serverID string, receipt func(*store.Tx) error) error {
+func (e *Engine) RecordCloudServerDeletion(ctx context.Context, changeID, serverID string, receipt func(*store.Tx) error) error {
 	return e.db.Revise(ctx, func(tx *store.RevisionTx) error {
+		volumes, err := tx.DatabaseRetiredCopiesOnServer(ctx, serverID)
+		if err != nil {
+			return err
+		}
+		for _, volumeID := range volumes {
+			row, err := tx.GetResourceByID(ctx, volumeID)
+			if errors.Is(err, store.ErrNotFound) || err == nil && row.Spec == nil {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			servers, err := tx.Placement(ctx, row.ID, row.Revision)
+			if err != nil {
+				return err
+			}
+			// The server removal already took its placement out. If the same
+			// volume name is used on another server, only the old copy is gone.
+			if slices.ContainsFunc(servers, func(server string) bool { return server != serverID }) {
+				continue
+			}
+			if _, err := tx.AddRevision(ctx, store.NewRevision{
+				Kind: row.Kind, Scope: row.Scope, Name: row.Name, ID: row.ID, Number: row.Revision + 1,
+				Change: changeID, At: e.now(),
+			}); err != nil {
+				return err
+			}
+		}
 		if err := tx.DestroyDatabaseRetiredCopies(ctx, serverID); err != nil {
 			return err
 		}
 		return receipt(tx.Tx)
 	})
+}
+
+// retiredCopyNoteNames leaves live export advice out of the destructive approval.
+func retiredCopyNoteNames(note *Note) []string {
+	if note.Reason == retiredCopyCloudDelete {
+		return note.Names[:min(2, len(note.Names))]
+	}
+	return note.Names
 }
 
 func (e *Engine) retiredCopyDeleteNotes(ctx context.Context, tx *store.Tx, items []item, removal *Removal) ([]Note, error) {
@@ -259,10 +295,23 @@ func (e *Engine) retiredCopyDeleteNotes(ctx context.Context, tx *store.Tx, items
 			}
 			server := cmp.Or(retired.ServerName, asset.Name)
 			database := cmp.Or(retired.DatabaseName, retired.DatabaseID)
-			notes = append(notes, Note{
+			note := Note{
 				Reason: retiredCopyCloudDelete, Ref: resource.Ref{Kind: volume.Kind, Scope: row.Scope, Name: row.Name}, Names: []string{database, server},
-				Message: fmt.Sprintf("Deleting %s at Hetzner destroys %s, the old primary's copy of %s. It may contain writes missing from the new primary. Export it off the server first or keep the server.", server, row.Name, database),
-			})
+				Message: fmt.Sprintf("Deleting %s at Hetzner destroys %s, the old primary's copy of %s. It may contain writes missing from the new primary.", server, row.Name, database),
+			}
+			fenced, err := retiredCopyFenced(ctx, tx, retired)
+			if err != nil {
+				return nil, err
+			}
+			agent, online := e.agents.Agent(asset.ServerID)
+			exporter, capable := agent.(interface{ RetiredDatabaseExport() bool })
+			if online && capable && exporter.RetiredDatabaseExport() && fenced && retired.HasExportIdentity() && removal != nil && !removal.Compromised {
+				note.Names = append(note.Names, "export")
+				note.Message += " Export it off the server first or keep the server."
+			} else {
+				note.Message += " Keep the server to preserve the data."
+			}
+			notes = append(notes, note)
 		}
 	}
 	for i := range items {
@@ -291,18 +340,30 @@ func (e *Engine) retiredCopyDeleteNotes(ctx context.Context, tx *store.Tx, items
 			continue
 		}
 		if slices.Contains(it.placed, retired.ServerID) {
-			receipt, err := tx.GetSetting(ctx, store.DatabaseReplicaFenceKey(retired.DatabaseID, retired.Slot))
-			if err != nil && !errors.Is(err, store.ErrNotFound) {
+			fenced, err := retiredCopyFenced(ctx, tx, retired)
+			if err != nil {
 				return nil, err
 			}
-			if string(receipt) != "fenced" {
-				return nil, fault.New(ErrInvalid, "Dockwell hasn't confirmed that the old primary is stopped on %s. Reconnect the server and let Dockwell finish fencing it before deleting %s", server, it.ref.Name)
+			if !fenced {
+				verb := "deleting"
+				if it.spec != nil {
+					verb = "moving"
+				}
+				return nil, fault.New(ErrInvalid, "Dockwell hasn't confirmed that the old primary is stopped on %s. Reconnect it before %s %s, or remove the server from the fleet to keep the data on its disk", server, verb, it.ref.Name)
 			}
 		}
 		note.Message = fmt.Sprintf("Deletes %s, the old primary's copy of %s on %s. It may contain writes missing from the new primary. Export it first or keep the copy.", it.ref.Name, database, server)
 		notes = append(notes, note)
 	}
 	return notes, nil
+}
+
+func retiredCopyFenced(ctx context.Context, tx *store.Tx, retired store.DatabaseRetiredCopy) (bool, error) {
+	receipt, err := tx.GetSetting(ctx, store.DatabaseReplicaFenceKey(retired.DatabaseID, retired.Slot))
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	return string(receipt) == "fenced", err
 }
 
 func (e *Engine) keepDatabaseCopiesOnRemoval(ctx context.Context, tx *store.RevisionTx, items []item, removal *Removal) error {

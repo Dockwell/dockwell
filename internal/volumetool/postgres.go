@@ -6,14 +6,65 @@ import (
 	"archive/tar"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
+var (
+	postgresRecoveryFiles = []string{"standby.signal", "recovery.signal", "recovery.conf", "postmaster.pid", "postmaster.opts"}
+	postgresConfigFiles   = []string{"postgresql.conf", "postgresql.auto.conf", "pg_hba.conf"}
+)
+
+// packPostgresCopy replaces just the replication settings in the archive and
+// skips the files they refer to. It reads the original through a read-only mount.
+func packPostgresCopy(w io.Writer, dir string, progress Progress) (Stats, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return Stats{}, err
+	}
+	defer root.Close()
+	cluster, err := postgresCluster(root)
+	if err != nil {
+		return Stats{}, err
+	}
+	data, err := root.OpenRoot(cluster)
+	if err != nil {
+		return Stats{}, err
+	}
+	defer data.Close()
+	contents := make(map[string]string, len(postgresConfigFiles))
+	for _, name := range postgresConfigFiles {
+		clean, fi, err := cleanPostgresConfig(data, name)
+		if err != nil {
+			return Stats{}, err
+		}
+		if fi != nil {
+			contents[filepath.Join(cluster, name)] = clean
+		}
+	}
+	return packWithFilter(w, dir, progress, packFilter{
+		contents: contents,
+		skip: func(name string) bool {
+			rel := name
+			if cluster != "." {
+				var inCluster bool
+				rel, inCluster = strings.CutPrefix(name, cluster+"/")
+				if !inCluster {
+					return false
+				}
+			}
+			return slices.Contains(postgresRecoveryFiles, rel) || strings.HasPrefix(rel, "pg_replslot/dw_rep_")
+		},
+	})
+}
+
 // preparePostgresCopy edits only the extracted volume, before it replaces the
-// new database's empty volume. The archived old primary stays intact.
+// new database's empty volume. It also handles archives taken before export
+// cleared the replication settings.
 func preparePostgresCopy(target string) func(string, *tar.Header) error {
 	return func(staging string, top *tar.Header) error {
 		root, err := os.OpenRoot(staging)
@@ -68,14 +119,20 @@ func postgresCluster(root *os.Root) (string, error) {
 }
 
 func resetPostgresReplication(data *os.Root) error {
-	for _, name := range []string{"standby.signal", "recovery.signal", "recovery.conf", "postmaster.pid", "postmaster.opts"} {
+	for _, name := range postgresRecoveryFiles {
 		if err := data.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
-	for _, name := range []string{"postgresql.conf", "postgresql.auto.conf", "pg_hba.conf"} {
-		if err := cleanPostgresConfig(data, name); err != nil {
+	for _, name := range postgresConfigFiles {
+		clean, fi, err := cleanPostgresConfig(data, name)
+		if err != nil {
 			return err
+		}
+		if fi != nil {
+			if err := data.WriteFile(name, []byte(clean), fi.Mode().Perm()); err != nil {
+				return err
+			}
 		}
 	}
 	slots, err := fs.ReadDir(data.FS(), "pg_replslot")
@@ -92,20 +149,20 @@ func resetPostgresReplication(data *os.Root) error {
 	return nil
 }
 
-func cleanPostgresConfig(data *os.Root, name string) error {
+func cleanPostgresConfig(data *os.Root, name string) (string, fs.FileInfo, error) {
 	fi, err := data.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return "", nil, nil
 	}
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 	if !fi.Mode().IsRegular() || fi.Size() > 4<<20 {
-		return fmt.Errorf("can't safely read %s in the old primary's data", name)
+		return "", nil, fmt.Errorf("can't safely read %s in the old primary's data", name)
 	}
 	raw, err := data.ReadFile(name)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 	var out strings.Builder
 	for line := range strings.SplitSeq(string(raw), "\n") {
@@ -114,7 +171,7 @@ func cleanPostgresConfig(data *os.Root, name string) error {
 			key, _, _ := strings.Cut(strings.ToLower(fields[0]), "=")
 			switch key {
 			case "include", "include_if_exists", "include_dir":
-				return fmt.Errorf("%s loads another configuration file. Restore the export on an isolated server and review its PostgreSQL configuration", name)
+				return "", nil, fmt.Errorf("%s loads another configuration file. Review the old primary's PostgreSQL configuration on an isolated server", name)
 			case "primary_conninfo", "primary_slot_name", "synchronous_standby_names", "synchronous_commit", "synchronized_standby_slots",
 				"sync_replication_slots", "restore_command", "archive_cleanup_command", "recovery_end_command",
 				"promote_trigger_file", "archive_mode", "archive_command", "archive_library":
@@ -135,7 +192,7 @@ func cleanPostgresConfig(data *os.Root, name string) error {
 		}
 		out.WriteString(line)
 	}
-	return data.WriteFile(name, []byte(out.String()), fi.Mode().Perm())
+	return out.String(), fi, nil
 }
 
 func movePostgresCluster(root, data *os.Root, from, to string, top *tar.Header) error {

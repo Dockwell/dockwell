@@ -251,7 +251,7 @@ function Backups({ volume }: { volume: VolumeInfo }) {
     },
   ];
   const backUp =
-    !copy || (copy.fenced && !copy.serverRemoved && !copyOffline && copyServer?.path) ? (
+    !copy || (copy.fenced && !copy.serverRemoved && !copy.exportIdentityMissing && !copyOffline && copyServer?.path) ? (
       <Button
         size="sm"
         icon="archive"
@@ -270,7 +270,11 @@ function Backups({ volume }: { volume: VolumeInfo }) {
         <span className="volume-spacer" />
         {backups.length > 0 ? backUp : null}
       </div>
-      {copy?.fenced && !copy.serverRemoved && copyOffline ? (
+      {copy?.fenced && !copy.serverRemoved && copy.exportIdentityMissing ? (
+        <p>
+          <Trans>Dockwell can’t verify when this volume was created, so export is unavailable.</Trans>
+        </p>
+      ) : copy?.fenced && !copy.serverRemoved && copyOffline ? (
         <p>
           <Trans>Export when {copyHost.name} reconnects.</Trans>
         </p>

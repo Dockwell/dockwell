@@ -37,7 +37,8 @@ const (
 // tool runs the volume tool on a volume, in a throwaway container made for it
 // from this agent's own binary. The volume is read-only unless the tool writes.
 func (r *Runner) tool(ctx context.Context, t volume.Target, verb string, s docker.Streams, args ...string) (volumetool.Stats, error) {
-	return r.toolMount(ctx, docker.Mount{Type: "volume", Source: t.Name, Target: helperMount, ReadOnly: verb == "pack" || verb == "measure"}, t.Key, verb, s, args...)
+	readOnly := verb == "pack" || verb == "pack-postgres-copy" || verb == "measure"
+	return r.toolMount(ctx, docker.Mount{Type: "volume", Source: t.Name, Target: helperMount, ReadOnly: readOnly}, t.Key, verb, s, args...)
 }
 
 // toolMount runs the volume tool on a single Docker mount (volume or bind folder).

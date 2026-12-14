@@ -17,18 +17,21 @@ import (
 	"testing"
 	"time"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/container"
+	"github.com/dockwell/dockwell/internal/resource/resourcepb"
 	"github.com/dockwell/dockwell/internal/resource/volume"
+	"github.com/dockwell/dockwell/internal/volumetool"
 )
 
 // restored is the new database's environment, beside the original's.
 const restored = "env_01restored"
 
-func TestRestoringAnOldPostgresPrimaryRemovesReplicationSettings(t *testing.T) {
+func TestOldPostgresPrimaryDownloadAndRestoreClearReplicationSettings(t *testing.T) {
 	b := newBench(t)
 	for name, contents := range map[string]string{
 		"dockwell-data/PG_VERSION": "17\n", "dockwell-data/global/pg_control": "fixture",
@@ -58,30 +61,50 @@ func TestRestoringAnOldPostgresPrimaryRemovesReplicationSettings(t *testing.T) {
 	if err != nil || !m.RetiredDatabase || m.Image != s.App.GetImage() {
 		t.Fatalf("export = %+v, %v", m, err)
 	}
+	var downloaded bytes.Buffer
+	got, err := (Calls{Runner: b.runner}).Download(t.Context(), &agentv1.DownloadBackupFile{
+		Id: m.ID, Sha256: m.SHA256, Volume: resourcepb.Ref(ref),
+	}, func(part *agentv1.SendFileRequest) error {
+		_, err := downloaded.Write(part.GetData())
+		return err
+	})
+	if err != nil || got.GetSentBytes() != uint64(m.Size) {
+		t.Fatalf("download = %+v, %v", got, err)
+	}
+	dir := t.TempDir()
+	// The downloaded archive is safe with an ordinary extraction, with no
+	// catalog restore or PostgreSQL-specific unpack step on the receiving side.
+	if _, err := volumetool.Unpack(&downloaded, dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	assertStandalonePostgresCopy(t, filepath.Join(dir, "dockwell-data"))
+
 	if _, err := b.client.CreateVolume(t.Context(), &docker.VolumeCreate{Name: volume.TargetOf(s.to()).Name}); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.runner.SeedNew(t.Context(), s); err != nil {
 		t.Fatal(err)
 	}
-	if got := b.newVolume(s, "base/123"); got != "acknowledged write" {
-		t.Errorf("restored write = %q", got)
-	}
-	for name, want := range map[string]string{
-		"postgresql.conf": "port = 5432\n", "postgresql.auto.conf": "", "pg_hba.conf": "local all dw_rep_old reject # dw_rep_old\n",
-	} {
-		if got := b.newVolume(s, name); got != want {
-			t.Errorf("restored %s = %q, want %q", name, got, want)
-		}
-	}
-	to := b.engine.VolumeDir(volume.TargetOf(s.to()).Name)
-	for _, name := range []string{"standby.signal", "recovery.signal", "pg_replslot/dw_rep_old"} {
-		if _, err := os.Lstat(filepath.Join(to, name)); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("restored replication state %s: %v", name, err)
-		}
-	}
+	assertStandalonePostgresCopy(t, b.engine.VolumeDir(volume.TargetOf(s.to()).Name))
 	if got := b.read("dockwell-data/postgresql.auto.conf"); !strings.Contains(got, "primary_conninfo") {
 		t.Errorf("the original copy's configuration changed: %q", got)
+	}
+}
+
+func assertStandalonePostgresCopy(t *testing.T, dir string) {
+	t.Helper()
+	for name, want := range map[string]string{
+		"base/123":        "acknowledged write",
+		"postgresql.conf": "port = 5432\n", "postgresql.auto.conf": "", "pg_hba.conf": "local all dw_rep_old reject # dw_rep_old\n",
+	} {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != want {
+			t.Errorf("restored %s = %q, %v, want %q", name, got, err, want)
+		}
+	}
+	for _, name := range []string{"standby.signal", "recovery.signal", "pg_replslot/dw_rep_old"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("restored replication state %s: %v", name, err)
+		}
 	}
 }
 
