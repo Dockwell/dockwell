@@ -24339,9 +24339,6 @@ msgstr "正在迁移至 {toLabel} · 委派更新中"
 msgid "Moving to {toLabel} · destination unreadable"
 msgstr "正在迁移至 {toLabel} · 无法访问目标提供商"
 
-msgid "Moving to {toLabel} · other domains in zone"
-msgstr "正在迁移至 {toLabel} · 区域中有其他域名"
-
 msgid "Moving to {toLabel} · syncing records"
 msgstr "正在迁移至 {toLabel} · 正在同步记录"
 
@@ -24350,6 +24347,9 @@ msgstr "正在迁移至 {toLabel} · 等待权威应答"
 
 msgid "Moving to {toLabel} · waiting for delegation"
 msgstr "正在迁移至 {toLabel} · 等待委派生效"
+
+msgid "Moving to {toLabel} · waiting to move whole zone"
+msgstr "正在迁移至 {toLabel} · 等待整区迁移"
 
 msgid "New · {toLabel}, proxied"
 msgstr "新提供商 · {toLabel}，已代理"
@@ -24423,6 +24423,9 @@ msgstr "正在读取流量路径"
 
 msgid "Ready to switch in {span} · {at}"
 msgstr "{span} 后可切换 · {at}"
+
+msgid "Releasing {zone} DNS · {countText}"
+msgstr "正在解除 {zone} 的 DNS 管理 · {countText}"
 
 msgid "Remove Hetzner entry"
 msgstr "移除 Hetzner 入口"
@@ -24522,8 +24525,8 @@ msgstr "正在等待 {domain} 的自动证书签发。签发完成后再开始�
 msgid "Website · {0}"
 msgstr "网站 · {0}"
 
-msgid "Zone move · {zone} · {countText}"
-msgstr "区域迁移 · {zone} · {countText}"
+msgid "Zone move · {zone} to {toLabel} · {countText}"
+msgstr "区域迁移 · {zone} 至 {toLabel} · {countText}"
 
 msgid "added when it connects"
 msgstr "连接后自动加入"
@@ -24648,6 +24651,21 @@ msgstr "请让安装管理员或对 {zone} 中其余项目有权限的人员将�
 msgid "Ask an install admin or someone with access to the remaining projects in {zone} to update blocked domains."
 msgstr "请让安装管理员或对 {zone} 中其余项目有权限的人员处理受阻的域名。"
 
+msgid "Blocked by another domain in the zone"
+msgstr "受区域内其他域名阻塞"
+
+msgid "Can't check DNSSEC"
+msgstr "无法检查 DNSSEC"
+
+msgid "Can't read delegation"
+msgstr "无法读取委派"
+
+msgid "Can't read {toLabel}"
+msgstr "无法读取 {toLabel}"
+
+msgid "Cancelling move"
+msgstr "正在取消迁移"
+
 msgid "Checking answers"
 msgstr "正在检查解析响应"
 
@@ -24660,20 +24678,32 @@ msgstr "{zone} 迁移中的域名"
 msgid "Finishing"
 msgstr "正在完成"
 
+msgid "Finishing move"
+msgstr "正在完成迁移"
+
 msgid "Missing answers"
 msgstr "缺少解析响应"
 
-msgid "Moving to {toLabel} · domains still to add"
-msgstr "正在迁移至 {toLabel} · 尚有域名待加入"
+msgid "More"
+msgstr "更多"
 
-msgid "Moving to {toLabel} · held by another domain"
-msgstr "正在迁移至 {toLabel} · 被其他域名暂缓"
+msgid "More actions for {zone} move"
+msgstr "{zone} 迁移的更多操作"
 
 msgid "Nameserver switch is held because {blockedVisibleList} uses a Cloudflare tunnel on {fromLabel}. Move it off the tunnel or remove its route before switching nameservers."
 msgstr "名称服务器切换已暂缓，因为 {blockedVisibleList} 正在 {fromLabel} 上使用 Cloudflare 隧道。请先将其移出隧道或移除其路由再切换名称服务器。"
 
 msgid "Nameserver switch is held because {blockedVisibleList} uses a Hetzner cloud entry on {fromLabel}. Remove its Hetzner entry before switching nameservers."
 msgstr "名称服务器切换已暂缓，因为 {blockedVisibleList} 正在 {fromLabel} 上使用 Hetzner 云入口。请先移除其 Hetzner 入口再切换名称服务器。"
+
+msgid "Nameservers don't match"
+msgstr "域名服务器不匹配"
+
+msgid "Ready to finish"
+msgstr "可以完成迁移"
+
+msgid "Ready to finish in {span} · {at}"
+msgstr "{span} 后可完成 · {at}"
 
 msgid "Records live"
 msgstr "记录已生效"
@@ -24693,8 +24723,32 @@ msgstr "请在域名注册商处为 {zone} 设置以下域名服务器"
 msgid "Syncing records"
 msgstr "正在同步记录"
 
+msgid "Syncing records to {toLabel}"
+msgstr "正在同步记录至 {toLabel}"
+
+msgid "Waiting for DNSSEC to turn off"
+msgstr "等待关闭 DNSSEC"
+
+msgid "Waiting for answers at {toLabel}"
+msgstr "等待 {toLabel} 返回权威应答"
+
+msgid "Waiting for delegation"
+msgstr "等待委派生效"
+
+msgid "Waiting for delegation to return"
+msgstr "等待委派恢复"
+
+msgid "Waiting for delegation to settle"
+msgstr "等待委派稳定"
+
+msgid "Waiting for other domains to join"
+msgstr "等待其他域名加入"
+
 msgid "Waiting on cache"
 msgstr "正在等待缓存过期"
+
+msgid "{blockedTotal, plural, one {Blocked by # domain in the zone} other {Blocked by # domains in the zone}}"
+msgstr "{blockedTotal, plural, other {受区域内 # 个域名阻塞}}"
 
 msgid "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a Cloudflare tunnel on {fromLabel}. Move it off the tunnel or remove its route before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a Cloudflare tunnel on {fromLabel}. Move them off the tunnel or remove their routes before switching nameservers.}}"
 msgstr "{blockedTotal, plural, other {名称服务器切换已暂缓，因为 {zone} 中有 # 个域名正在 {fromLabel} 上使用 Cloudflare 隧道。请先将其移出隧道或移除其路由再切换名称服务器。}}"
@@ -24725,6 +24779,9 @@ msgstr "{mins} 分钟"
 
 msgid "{unjoinedTotal, plural, one {Add # more domain in {zone} still on {fromLabel} before switching nameservers.} other {Add # more domains in {zone} still on {fromLabel} before switching nameservers.}}"
 msgstr "{unjoinedTotal, plural, other {请先将仍在 {fromLabel} 上的 {zone} 中另外 # 个域名加入迁移，再切换名称服务器。}}"
+
+msgid "{unjoinedTotal, plural, one {Waiting for # domain to join} other {Waiting for # domains to join}}"
+msgstr "{unjoinedTotal, plural, other {等待 # 个域名加入}}"
 
 msgid "Can't tell where it points"
 msgstr "无法判断指向哪里"
@@ -33420,9 +33477,6 @@ msgstr "{label}升序"
 
 msgid "{label} descending"
 msgstr "{label}降序"
-
-msgid "More"
-msgstr "更多"
 
 msgid "Operate"
 msgstr "运维"

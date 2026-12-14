@@ -23,13 +23,13 @@
   border-top: 1px solid var(--line);
 }
 
-/* On Domains, arrange members in a balanced multi-column grid at desktop widths so
-   each domain's status badge sits right beside its name rather than stranded across
-   empty whitespace, collapsing cleanly to one column on narrow screens and phones. */
+/* On Domains, arrange members in a light multi-column list on the card surface so
+   each domain's status sits beside its name without heavy filled boxes, collapsing
+   to a hairline-divided list matching Ingress on narrow screens and phones. */
 .zone-batch-members--domains {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: var(--space-2);
+  gap: var(--space-2) var(--space-6);
 }
 
 .zone-batch-member {
@@ -42,10 +42,7 @@
 }
 
 .zone-batch-member--domains {
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
+  padding: 2px 0;
 }
 
 .zone-batch-member--hidden {
@@ -90,22 +87,21 @@
 }
 
 .zone-batch-hold {
+  padding: var(--space-2) var(--space-3);
+}
+
+.zone-batch-hold-stack {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line);
-  border-left: 3px solid var(--warning);
-  border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
   min-width: 0;
 }
 
 .zone-batch-hold-text {
   margin: 0;
   color: var(--ink);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 13px;
+  line-height: 20px;
   overflow-wrap: anywhere;
 }
 
@@ -146,6 +142,7 @@
 .zone-batch-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-2);
   min-width: 0;
 }
@@ -162,6 +159,19 @@
 @media (max-width: 720px) {
   .zone-batch-members--domains {
     grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .zone-batch-member--domains {
+    padding: 0;
+  }
+
+  .zone-batch-member--domains + .zone-batch-member--domains {
+    border-top: 1px solid var(--line);
+  }
+
+  .zone-batch-member--hidden.zone-batch-member--domains {
+    padding: var(--space-2) 0;
   }
 
   .zone-batch-member-link {

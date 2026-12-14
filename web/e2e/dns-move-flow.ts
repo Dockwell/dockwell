@@ -877,6 +877,7 @@ export const flow: Flow = {
         await batchCard
           .getByRole("heading", { name: "Moving example.com to Hetzner" })
           .waitFor({ timeout: SEEN_WITHIN });
+        await batchCard.getByText("Waiting for 1 domain to join").waitFor({ timeout: SEEN_WITHIN });
         await batchCard.getByRole("button", { name: FLEET_DOMAIN }).waitFor();
         await batchCard.getByRole("button", { name: ONE_DOMAIN }).waitFor();
         // Z1: Copy nameservers MUST be withheld while blog.example.com is unjoined.
@@ -893,15 +894,19 @@ export const flow: Flow = {
 
         // Once blog.example.com joins, all 3 members appear and Copy nameservers is offered once!
         await batchCard.getByRole("button", { name: LATE_DOMAIN }).waitFor({ timeout: SEEN_WITHIN });
+        await batchCard.getByText("Waiting for delegation").waitFor({ timeout: SEEN_WITHIN });
         await batchCard.getByRole("button", { name: "Copy nameservers" }).waitFor({ timeout: SEEN_WITHIN });
         if ((await page.getByRole("button", { name: "Copy nameservers" }).count()) !== 1) {
           fail("Domains page did not show Copy nameservers exactly once after unjoined domain joined");
         }
-        // Z4: Domains card offers zone-wide release worded for the zone.
-        await batchCard.getByRole("button", { name: "Release DNS management for example.com" }).waitFor();
         await plan.waitFor({ state: "detached" }).catch(() => {});
         await page.waitForTimeout(300);
         await shoot(page, "dns-move-zone-batch-domains");
+        // Z4: Domains card offers zone-wide release and Cancel move inside its More menu.
+        await batchCard.getByRole("button", { name: "More actions for example.com move" }).click();
+        await page.getByRole("menuitem", { name: "Cancel move" }).waitFor();
+        await page.getByRole("menuitem", { name: "Release DNS management for example.com" }).waitFor();
+        await page.keyboard.press("Escape");
 
         // Phone check on Domains page with active zone move batch card.
         await atWidth(page, { width: 390, height: 844 });
@@ -918,17 +923,22 @@ export const flow: Flow = {
         await batchCard.getByRole("button", { name: FLEET_DOMAIN }).click();
         const batchSheet = onTop(page.getByRole("dialog", { name: "Traffic path" }));
         const batchDns = batchSheet.getByRole("listitem", { name: "DNS" });
-        await batchDns.getByText("Zone move · example.com · 3 domains").waitFor({ timeout: SEEN_WITHIN });
+        await batchDns.getByText("Zone move · example.com to Hetzner · 3 domains").waitFor({ timeout: SEEN_WITHIN });
+        await batchDns.getByText("Waiting for delegation").waitFor({ timeout: SEEN_WITHIN });
         if ((await batchDns.getByRole("button", { name: "Copy nameservers" }).count()) !== 1) {
           fail("Traffic path did not show Copy nameservers once for the zone move batch");
         }
-        // Z4: Traffic path offers Release for the inspected member only.
-        await batchDns.getByRole("button", { name: `Release DNS management for ${FLEET_DOMAIN}` }).waitFor();
+        // Z4: Traffic path offers Release for the inspected member only inside its More menu.
+        await batchDns.getByRole("button", { name: "More actions for example.com move" }).click();
+        await page.getByRole("menuitem", { name: `Release DNS management for ${FLEET_DOMAIN}` }).waitFor();
+        await page.keyboard.press("Escape");
         await batchDns.getByRole("button", { name: ONE_DOMAIN }).click();
         await batchSheet.getByText(/Served from /).waitFor({ timeout: SEEN_WITHIN });
-        await batchDns.getByRole("button", { name: `Release DNS management for ${ONE_DOMAIN}` }).waitFor();
         await page.waitForTimeout(300);
         await shoot(page, "dns-move-zone-batch-traffic");
+        await batchDns.getByRole("button", { name: "More actions for example.com move" }).click();
+        await page.getByRole("menuitem", { name: `Release DNS management for ${ONE_DOMAIN}` }).waitFor();
+        await page.keyboard.press("Escape");
 
         // Phone check on Traffic path during active zone move batch.
         await atWidth(page, { width: 390, height: 844 });

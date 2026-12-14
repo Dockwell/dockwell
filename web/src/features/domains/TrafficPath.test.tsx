@@ -3066,7 +3066,11 @@ describe("a fleet domain's traffic path", () => {
         />,
         {},
       );
-      expect(screen.getByText("Zone move · example.com · 3 domains")).toBeVisible();
+      expect(screen.getByText("Zone move · example.com to Hetzner · 3 domains")).toBeVisible();
+      expect(screen.getByText("Waiting for delegation")).toBeVisible();
+      for (const badge of screen.getAllByText("Records live")) {
+        expect(badge.closest(".dw-status")).toHaveClass("dw-tone-healthy");
+      }
       expect(screen.getByText("+1 domain in another project")).toBeVisible();
       expect(screen.getByText("Set these nameservers for example.com at your registrar")).toBeVisible();
       expect(screen.getAllByRole("button", { name: "Copy nameservers" })).toHaveLength(1);
@@ -3078,10 +3082,12 @@ describe("a fleet domain's traffic path", () => {
       ).toBeVisible();
       await user.click(screen.getByRole("button", { name: "api.example.com" }));
       expect(onSelectDomain).toHaveBeenCalledWith("api.example.com");
-      // Z4: Traffic path offers Release for the inspected member only.
-      await user.click(screen.getByRole("button", { name: "Release DNS management for app.example.com" }));
+      // Z4: Traffic path offers Release for the inspected member only inside the More menu.
+      await user.click(screen.getByRole("button", { name: "More actions for example.com move" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Release DNS management for app.example.com" }));
       expect(onReleaseDns).toHaveBeenCalledTimes(1);
-      await user.click(screen.getByRole("button", { name: "Cancel move" }));
+      await user.click(screen.getByRole("button", { name: "More actions for example.com move" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Cancel move" }));
       expect(onCancel).toHaveBeenCalledWith(false);
       r1.unmount();
 
@@ -3124,6 +3130,7 @@ describe("a fleet domain's traffic path", () => {
         />,
         {},
       );
+      expect(screen.getByText("Waiting for 2 domains to join")).toBeVisible();
       expect(screen.queryByRole("button", { name: "Copy nameservers" })).not.toBeInTheDocument();
       expect(screen.getByText(/Add 2 more domains in example\.com still on Cloudflare/)).toBeVisible();
       expect(
@@ -3215,6 +3222,7 @@ describe("a fleet domain's traffic path", () => {
         />,
         {},
       );
+      expect(screen.getByText("Blocked by 1 domain in the zone")).toBeVisible();
       expect(screen.queryByRole("button", { name: "Copy nameservers" })).not.toBeInTheDocument();
       expect(
         screen.getByText(
@@ -3390,7 +3398,8 @@ describe("a fleet domain's traffic path", () => {
           },
         },
       );
-      await user.click(await screen.findByRole("button", { name: "Release DNS management for app.example.com" }));
+      await user.click(await screen.findByRole("button", { name: "More actions for example.com move" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Release DNS management for app.example.com" }));
       await waitFor(() => expect(planned).toHaveBeenCalledTimes(1));
       expect(planned).toHaveBeenCalledWith(
         expect.objectContaining({

@@ -24344,9 +24344,6 @@ msgstr "Moving to {toLabel} · delegation updating"
 msgid "Moving to {toLabel} · destination unreadable"
 msgstr "Moving to {toLabel} · destination unreadable"
 
-msgid "Moving to {toLabel} · other domains in zone"
-msgstr "Moving to {toLabel} · other domains in zone"
-
 msgid "Moving to {toLabel} · syncing records"
 msgstr "Moving to {toLabel} · syncing records"
 
@@ -24355,6 +24352,9 @@ msgstr "Moving to {toLabel} · waiting for answers"
 
 msgid "Moving to {toLabel} · waiting for delegation"
 msgstr "Moving to {toLabel} · waiting for delegation"
+
+msgid "Moving to {toLabel} · waiting to move whole zone"
+msgstr "Moving to {toLabel} · waiting to move whole zone"
 
 msgid "New · {toLabel}, proxied"
 msgstr "New · {toLabel}, proxied"
@@ -24428,6 +24428,9 @@ msgstr "Reading the traffic path"
 
 msgid "Ready to switch in {span} · {at}"
 msgstr "Ready to switch in {span} · {at}"
+
+msgid "Releasing {zone} DNS · {countText}"
+msgstr "Releasing {zone} DNS · {countText}"
 
 msgid "Remove Hetzner entry"
 msgstr "Remove Hetzner entry"
@@ -24527,8 +24530,8 @@ msgstr "Waiting for {domain}'s automatic certificate to be issued. Start the mov
 msgid "Website · {0}"
 msgstr "Website · {0}"
 
-msgid "Zone move · {zone} · {countText}"
-msgstr "Zone move · {zone} · {countText}"
+msgid "Zone move · {zone} to {toLabel} · {countText}"
+msgstr "Zone move · {zone} to {toLabel} · {countText}"
 
 msgid "added when it connects"
 msgstr "added when it connects"
@@ -24653,6 +24656,21 @@ msgstr "Ask an install admin or someone with access to the remaining projects in
 msgid "Ask an install admin or someone with access to the remaining projects in {zone} to update blocked domains."
 msgstr "Ask an install admin or someone with access to the remaining projects in {zone} to update blocked domains."
 
+msgid "Blocked by another domain in the zone"
+msgstr "Blocked by another domain in the zone"
+
+msgid "Can't check DNSSEC"
+msgstr "Can't check DNSSEC"
+
+msgid "Can't read delegation"
+msgstr "Can't read delegation"
+
+msgid "Can't read {toLabel}"
+msgstr "Can't read {toLabel}"
+
+msgid "Cancelling move"
+msgstr "Cancelling move"
+
 msgid "Checking answers"
 msgstr "Checking answers"
 
@@ -24665,20 +24683,32 @@ msgstr "Domains in {zone} move"
 msgid "Finishing"
 msgstr "Finishing"
 
+msgid "Finishing move"
+msgstr "Finishing move"
+
 msgid "Missing answers"
 msgstr "Missing answers"
 
-msgid "Moving to {toLabel} · domains still to add"
-msgstr "Moving to {toLabel} · domains still to add"
+msgid "More"
+msgstr "More"
 
-msgid "Moving to {toLabel} · held by another domain"
-msgstr "Moving to {toLabel} · held by another domain"
+msgid "More actions for {zone} move"
+msgstr "More actions for {zone} move"
 
 msgid "Nameserver switch is held because {blockedVisibleList} uses a Cloudflare tunnel on {fromLabel}. Move it off the tunnel or remove its route before switching nameservers."
 msgstr "Nameserver switch is held because {blockedVisibleList} uses a Cloudflare tunnel on {fromLabel}. Move it off the tunnel or remove its route before switching nameservers."
 
 msgid "Nameserver switch is held because {blockedVisibleList} uses a Hetzner cloud entry on {fromLabel}. Remove its Hetzner entry before switching nameservers."
 msgstr "Nameserver switch is held because {blockedVisibleList} uses a Hetzner cloud entry on {fromLabel}. Remove its Hetzner entry before switching nameservers."
+
+msgid "Nameservers don't match"
+msgstr "Nameservers don't match"
+
+msgid "Ready to finish"
+msgstr "Ready to finish"
+
+msgid "Ready to finish in {span} · {at}"
+msgstr "Ready to finish in {span} · {at}"
 
 msgid "Records live"
 msgstr "Records live"
@@ -24698,8 +24728,32 @@ msgstr "Set these nameservers for {zone} at your registrar"
 msgid "Syncing records"
 msgstr "Syncing records"
 
+msgid "Syncing records to {toLabel}"
+msgstr "Syncing records to {toLabel}"
+
+msgid "Waiting for DNSSEC to turn off"
+msgstr "Waiting for DNSSEC to turn off"
+
+msgid "Waiting for answers at {toLabel}"
+msgstr "Waiting for answers at {toLabel}"
+
+msgid "Waiting for delegation"
+msgstr "Waiting for delegation"
+
+msgid "Waiting for delegation to return"
+msgstr "Waiting for delegation to return"
+
+msgid "Waiting for delegation to settle"
+msgstr "Waiting for delegation to settle"
+
+msgid "Waiting for other domains to join"
+msgstr "Waiting for other domains to join"
+
 msgid "Waiting on cache"
 msgstr "Waiting on cache"
+
+msgid "{blockedTotal, plural, one {Blocked by # domain in the zone} other {Blocked by # domains in the zone}}"
+msgstr "{blockedTotal, plural, one {Blocked by # domain in the zone} other {Blocked by # domains in the zone}}"
 
 msgid "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a Cloudflare tunnel on {fromLabel}. Move it off the tunnel or remove its route before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a Cloudflare tunnel on {fromLabel}. Move them off the tunnel or remove their routes before switching nameservers.}}"
 msgstr "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a Cloudflare tunnel on {fromLabel}. Move it off the tunnel or remove its route before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a Cloudflare tunnel on {fromLabel}. Move them off the tunnel or remove their routes before switching nameservers.}}"
@@ -24730,6 +24784,9 @@ msgstr "{mins} min"
 
 msgid "{unjoinedTotal, plural, one {Add # more domain in {zone} still on {fromLabel} before switching nameservers.} other {Add # more domains in {zone} still on {fromLabel} before switching nameservers.}}"
 msgstr "{unjoinedTotal, plural, one {Add # more domain in {zone} still on {fromLabel} before switching nameservers.} other {Add # more domains in {zone} still on {fromLabel} before switching nameservers.}}"
+
+msgid "{unjoinedTotal, plural, one {Waiting for # domain to join} other {Waiting for # domains to join}}"
+msgstr "{unjoinedTotal, plural, one {Waiting for # domain to join} other {Waiting for # domains to join}}"
 
 msgid "Can't tell where it points"
 msgstr "Can't tell where it points"
@@ -33425,9 +33482,6 @@ msgstr "{label} ascending"
 
 msgid "{label} descending"
 msgstr "{label} descending"
-
-msgid "More"
-msgstr "More"
 
 msgid "Operate"
 msgstr "Operate"

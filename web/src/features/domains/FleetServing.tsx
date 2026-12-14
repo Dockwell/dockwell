@@ -968,7 +968,7 @@ function ZoneMoveBatchCard({
       <Panel
         className={cx("domains-move-batch", highlighted && "is-highlighted")}
         title={title}
-        actions={<StatusBadge status={look.status} label={look.label} />}
+        actions={<StatusBadge status={look.status} label={look.label} labelIsState />}
       >
         <ZoneMoveBatchBody
           batch={batch}

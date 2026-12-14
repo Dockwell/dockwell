@@ -844,7 +844,7 @@ function useDnsMoveLook(): (move: TrafficDnsMove, toLabel: string, now: number) 
           return { status: "degraded", label: t`Moving to ${toLabel} · DNSSEC still active` };
         }
         if (move.siblingZoneDomains.length + move.hiddenSiblingZoneDomains > 0) {
-          return { status: "degraded", label: t`Moving to ${toLabel} · other domains in zone` };
+          return { status: "degraded", label: t`Moving to ${toLabel} · waiting to move whole zone` };
         }
         if (isDelegationUnreadable(move.detailCode)) {
           return { status: "degraded", label: t`Moving to ${toLabel} · can't read delegation` };
@@ -1060,12 +1060,18 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
       return (
         <div className="traffic-dns-move">
           <p className="traffic-step-sub">
-            <Trans>
-              Zone move · {zone} · {countText}
-            </Trans>
+            {batch.phase === DnsMovePhase.RELEASING ? (
+              <Trans>
+                Releasing {zone} DNS · {countText}
+              </Trans>
+            ) : (
+              <Trans>
+                Zone move · {zone} to {toLabel} · {countText}
+              </Trans>
+            )}
           </p>
           <div className="traffic-dns-move-status">
-            <StatusBadge status={batchLook.status} label={batchLook.label} />
+            <StatusBadge status={batchLook.status} label={batchLook.label} labelIsState />
           </div>
           {otherGap ? <StatusBadge status="down" label={otherGap} /> : null}
           <ZoneMoveBatchBody
@@ -1160,34 +1166,36 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
         </div>
         {otherGap ? <StatusBadge status="down" label={otherGap} /> : null}
         {siblingTotal > 0 ? (
-          <div className="zone-batch-hold">
-            <p className="zone-batch-hold-text">
-              {move.hiddenSiblingZoneDomains === 0 && move.siblingZoneDomains.length <= 4
-                ? t`Switching ${standaloneZone}'s nameservers now would take ${siblingVisibleList} offline because they are still on ${fromLabel}.`
-                : plural(siblingTotal, {
-                    one: `Switching ${standaloneZone}'s nameservers now would take # other domain still on ${fromLabel} offline.`,
-                    other: `Switching ${standaloneZone}'s nameservers now would take # other domains still on ${fromLabel} offline.`,
-                  })}
-            </p>
-            {move.siblingBlockedByTunnel ? (
-              <p className="zone-batch-meta">
-                <Trans>
-                  Move tunnel domains off the Cloudflare tunnel or remove their routes before moving the zone.
-                </Trans>
+          <Callout tone="warning" className="zone-batch-hold">
+            <div className="zone-batch-hold-stack">
+              <p className="zone-batch-hold-text">
+                {move.hiddenSiblingZoneDomains === 0 && move.siblingZoneDomains.length <= 4
+                  ? t`Switching ${standaloneZone}'s nameservers now would take ${siblingVisibleList} offline because they are still on ${fromLabel}.`
+                  : plural(siblingTotal, {
+                      one: `Switching ${standaloneZone}'s nameservers now would take # other domain still on ${fromLabel} offline.`,
+                      other: `Switching ${standaloneZone}'s nameservers now would take # other domains still on ${fromLabel} offline.`,
+                    })}
               </p>
-            ) : move.siblingBlockedByCloudEntry ? (
-              <p className="zone-batch-meta">
-                <Trans>Remove the Hetzner cloud entry on the other domain before moving the zone.</Trans>
-              </p>
-            ) : !move.canStartZoneBatch ? (
-              <p className="zone-batch-meta">
-                <Trans>
-                  Ask an install admin or someone with access to every project in {standaloneZone} to move the whole
-                  zone.
-                </Trans>
-              </p>
-            ) : null}
-          </div>
+              {move.siblingBlockedByTunnel ? (
+                <p className="zone-batch-meta">
+                  <Trans>
+                    Move tunnel domains off the Cloudflare tunnel or remove their routes before moving the zone.
+                  </Trans>
+                </p>
+              ) : move.siblingBlockedByCloudEntry ? (
+                <p className="zone-batch-meta">
+                  <Trans>Remove the Hetzner cloud entry on the other domain before moving the zone.</Trans>
+                </p>
+              ) : !move.canStartZoneBatch ? (
+                <p className="zone-batch-meta">
+                  <Trans>
+                    Ask an install admin or someone with access to every project in {standaloneZone} to move the whole
+                    zone.
+                  </Trans>
+                </p>
+              ) : null}
+            </div>
+          </Callout>
         ) : null}
         {showNameservers ? (
           <div className="traffic-dns-ns">

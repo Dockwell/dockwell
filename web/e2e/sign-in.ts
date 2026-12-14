@@ -329,6 +329,31 @@ async function shoot(page: Page, name: string, focus?: Locator) {
         }
         await focus?.evaluate((target) => target.scrollIntoView({ block: "end" }));
         await page.waitForTimeout(100);
+        // Wait for any closing sheet ghost to detach and any active sheet/dialog entry
+        // animation (which can restart when crossing the 640 px breakpoint) to finish.
+        await page
+          .waitForFunction(() => document.querySelectorAll(".dw-sheet-layer.is-leaving").length === 0, undefined, {
+            timeout: 2_000,
+          })
+          .catch(() => {});
+        await page.evaluate(async () => {
+          const layers = document.querySelectorAll(".dw-sheet-layer, .dw-cmd-layer");
+          const finite: Animation[] = [];
+          for (const layer of layers) {
+            for (const anim of layer.getAnimations({ subtree: true })) {
+              if (anim.effect?.getTiming().iterations !== Number.POSITIVE_INFINITY) finite.push(anim);
+            }
+          }
+          if (finite.length > 0) await Promise.allSettled(finite.map((a) => a.finished));
+          await new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+        });
+        const hasModal = await page.evaluate(() => {
+          const els = document.querySelectorAll('.dw-cmd-layer, .dw-sheet-layer:not(.is-leaving), [role="dialog"]');
+          return [...els].some((el) => {
+            const st = getComputedStyle(el);
+            return st.display !== "none" && st.visibility !== "hidden" && Number.parseFloat(st.opacity) > 0;
+          });
+        });
         const privateValues = artifact
           ? [
               page.locator(".server-address-tagged, .server-page .page-lead"),
@@ -360,7 +385,8 @@ async function shoot(page: Page, name: string, focus?: Locator) {
         try {
           await page.screenshot({
             path: join(shots, `${name}-${width}-${scheme}.png`),
-            fullPage: !imageAction && name !== "docker-slice4-plan" && name !== "docker-slice4-receipt",
+            fullPage: !hasModal && !imageAction && name !== "docker-slice4-plan" && name !== "docker-slice4-receipt",
+            ...(hasModal ? { animations: "disabled" as const } : {}),
           });
         } finally {
           if (fixtureRoot.length)

@@ -1654,6 +1654,13 @@ describe("Domains fleet serving view (E4)", () => {
 
     const heading = await screen.findByRole("heading", { name: "Moving example.com to Hetzner" });
     expect(heading).toBeVisible();
+    expect(screen.getByText("Waiting for delegation")).toBeVisible();
+    // Each dual-published member's "Records live" badge uses the healthy live circle.
+    const liveBadges = screen.getAllByText("Records live");
+    expect(liveBadges).toHaveLength(2);
+    for (const badge of liveBadges) {
+      expect(badge.closest(".dw-status")).toHaveClass("dw-tone-healthy");
+    }
     // Nameservers copy button appears once for the whole batch.
     expect(screen.getAllByRole("button", { name: "Copy nameservers" })).toHaveLength(1);
     expect(screen.getByText("hydrogen.ns.hetzner.com")).toBeVisible();
@@ -1662,8 +1669,9 @@ describe("Domains fleet serving view (E4)", () => {
     expect(within(appRow).getByText("Moving zone example.com to Hetzner")).toBeVisible();
     const apiRow = await screen.findByRole("row", { name: /api\.example\.com/ });
     expect(within(apiRow).getByText("Moving zone example.com to Hetzner")).toBeVisible();
-    // Clicking Cancel move on the batch card sends zoneBatch: true and batchId.
-    await user.click(screen.getByRole("button", { name: "Cancel move" }));
+    // Clicking Cancel move inside the batch card's More menu sends zoneBatch: true and batchId.
+    await user.click(screen.getByRole("button", { name: "More actions for example.com move" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Cancel move" }));
     await waitFor(() => expect(planned).toHaveBeenCalledTimes(1));
     expect(planned).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1675,8 +1683,9 @@ describe("Domains fleet serving view (E4)", () => {
     );
     await user.keyboard("{Escape}");
 
-    // Z4: Domains batch card offers zone-wide release with its own words.
-    await user.click(screen.getByRole("button", { name: "Release DNS management for example.com" }));
+    // Z4: Domains batch card offers zone-wide release inside the More menu with its own words.
+    await user.click(screen.getByRole("button", { name: "More actions for example.com move" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Release DNS management for example.com" }));
     await waitFor(() => expect(planned).toHaveBeenCalledTimes(2));
     expect(planned).toHaveBeenLastCalledWith(
       expect.objectContaining({
