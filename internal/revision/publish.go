@@ -26,6 +26,7 @@ type DNSMoveProblem struct {
 	Code       dockwellv1.DnsMoveDetailCode `json:"code"`
 	Domain     string                       `json:"domain"`
 	Zone       string                       `json:"zone,omitempty"`
+	BatchID    string                       `json:"batchId,omitempty"`
 	From       string                       `json:"from,omitempty"`
 	To         string                       `json:"to,omitempty"`
 	Nameserver string                       `json:"nameserver,omitempty"`

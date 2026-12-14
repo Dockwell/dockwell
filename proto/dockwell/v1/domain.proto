@@ -1539,6 +1539,16 @@ enum DnsMoveDetailCode {
   // Another domain in the same zone uses a cloud entry on the source provider,
   // so it must be removed before switching nameservers (ADR 0138, part c).
   DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY = 44;
+  // Another domain in the same zone publishes through a different DNS
+  // connection to the same source zone, so switching nameservers would take it
+  // offline (ADR 0138, part c).
+  DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION = 45;
+  // Dockwell could not read DNS receipts for routes in the zone, so
+  // nameservers are held until every route can be verified (ADR 0138, part c).
+  DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE = 46;
+  // Public DNS switched to the destination provider while another domain in the
+  // zone is still on the source provider and not resolving (ADR 0138, part c).
+  DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH = 47;
 }
 
 // TrafficDnsMove describes an in-progress move of a fleet domain from one DNS
@@ -1635,6 +1645,11 @@ message TrafficDnsMove {
   // True when a sibling domain in the zone uses a tunnel or cloud entry.
   bool sibling_blocked_by_tunnel = 38;
   bool sibling_blocked_by_cloud_entry = 39;
+  // True when a sibling domain publishes through another connection to the same
+  // source zone, or when zone receipts could not be read.
+  bool sibling_blocked_by_other_connection = 40;
+  bool sibling_zone_records_unreadable = 41;
+  string sibling_other_connection = 42;
 }
 
 // TrafficDnsMoveBatch summarizes a zone-wide DNS provider move batch across
@@ -1712,6 +1727,13 @@ message TrafficDnsMoveBatch {
   // registrar switch so the operator copies any manual records first (Z5).
   repeated string manual_zone_domains = 35;
   int32 hidden_manual_zone_domains = 36;
+  // True when another domain publishes through a different connection to the
+  // same source zone, or when zone receipts could not be read (Y1).
+  bool blocked_by_other_connection = 37;
+  bool zone_records_unreadable = 38;
+  // Connection name shared by visible blocked-by-other-connection domains,
+  // when all visible ones use the same connection.
+  string blocked_other_connection = 39;
 }
 
 // TrafficDnsMoveBatchMember is one domain's live status within a zone batch.
@@ -1742,6 +1764,9 @@ message DnsZoneBatchPreview {
   string active_batch_id = 5;
   string active_to_provider = 6;
   string active_to_provider_kind = 7;
+  repeated string blocked_other_connection_domains = 8;
+  int32 hidden_blocked_other_connection_domains = 9;
+  string blocked_other_connection = 10;
 }
 
 // TrafficDnsMoveGap is a provider that public DNS may send visitors to during a

@@ -893,6 +893,9 @@ msgstr "告警触发：{title}"
 msgid "An update of {subject} is out: {where}"
 msgstr "{subject} 有可用更新：{where}"
 
+msgid "Another domain in {service} publishes through a different connection to the same zone, so switching nameservers now would take it offline."
+msgstr "{service} 中有另一个域名通过同一区域的其他连接发布，现在切换名称服务器会导致它离线。"
+
 msgid "Another domain in {service} uses a tunnel or cloud entry on the old provider, so switching nameservers now would take it offline."
 msgstr "{service} 中有其他域名仍在使用旧提供商的隧道或云入口，现在切换名称服务器会导致其离线。"
 
@@ -1183,6 +1186,9 @@ msgstr "已断开 {server} 上的 SSH 会话"
 msgid "Dismissed an earlier control plane backup destination"
 msgstr "已隐藏先前的控制平面备份目标"
 
+msgid "Dockwell couldn't read DNS receipts for {service}, so nameservers are held until every route in the zone can be checked."
+msgstr "Dockwell 无法读取 {service} 的 DNS 记录凭据，因此在检查完区域内所有路由前暂缓切换名称服务器。"
+
 msgid "Dockwell still holds its records at both providers, and route edits wait."
 msgstr "Dockwell 仍在两个服务商处持有它的记录，路由编辑需要等待。"
 
@@ -1434,6 +1440,12 @@ msgstr "同一区域中还有其他 Dockwell 域名仍在旧提供商上，现�
 
 msgid "Other Dockwell domains in {service} are still on the old provider, so switching nameservers now would take them offline."
 msgstr "{service} 中还有其他 Dockwell 域名仍在旧提供商上，现在切换名称服务器会导致它们离线。"
+
+msgid "Other Dockwell domains in {service} don't resolve while they stay on the old provider. Add them to {service}'s move on Domains, or remove their routes."
+msgstr "{service} 中的其他 Dockwell 域名留在旧提供商上时无法解析。请在“域名”页将它们加入 {service} 的迁移，或移除其路由。"
+
+msgid "Other domains in {subject} are still on the old provider after it switched to {where}"
+msgstr "{subject} 切换到 {where} 后，区域内其他域名仍在旧提供商上"
 
 msgid "Public DNS can't confirm {subject}'s nameservers for its move to {where}"
 msgstr "公开 DNS 无法确认 {subject} 迁移至 {where} 所用的域名服务器"
@@ -2099,6 +2111,9 @@ msgstr "{server} 已恢复，此前宕机 {span}"
 msgid "{server} is still applying relay logs for {subject}"
 msgstr "{server} 仍在应用 {subject} 的中继日志"
 
+msgid "{server} is still on the old provider after {subject} switched to {where}"
+msgstr "{subject} 切换到 {where} 后，{server} 仍在旧提供商上"
+
 msgid "{server} joined as the control server"
 msgstr "{server} 作为控制服务器加入"
 
@@ -2147,6 +2162,9 @@ msgstr "{source} 无法为 {service} 强制执行故障转移写租约，在更�
 msgid "{source} did not finish its planned reboot, so automatic failover stays paused until {source} recovers or you review Promote replica on {target}."
 msgstr "{source} 未能完成计划重启，在 {source} 恢复或你在 {target} 上审核「提升副本」之前，自动故障转移将保持暂停。"
 
+msgid "{source} doesn't resolve while it stays on the old provider. Add it to {service}'s move on Domains, or remove its route."
+msgstr "{source} 留在旧提供商上时无法解析。请在“域名”页将其加入 {service} 的迁移，或移除其路由。"
+
 msgid "{source} has been away for 30 s, so writes on {service} wait."
 msgstr "{source} 已失联 30 秒，{service} 上的写入正在等待。"
 
@@ -2161,6 +2179,9 @@ msgstr "无法连接 {source}，{service} 少了一个副本。释放容量或�
 
 msgid "{source} lost access to Dockwell. Its old primary may still accept writes. Stop the old primary on {source}."
 msgstr "{source} 已无法访问 Dockwell。旧主库可能仍接受写入。请在 {source} 上停止旧主库。"
+
+msgid "{source} publishes through another connection to {service}, so switching nameservers now would take it offline."
+msgstr "{source} 通过 {service} 的另一个连接发布，现在切换名称服务器会导致它离线。"
 
 msgid "{source} stopped taking writes, and automatic failover to {target} did not confirm for {service}. Open the change or check {target}."
 msgstr "{source} 已停止接受写入，且 {service} 自动故障转移到 {target} 尚未确认。请打开变更或检查 {target}。"
@@ -2219,8 +2240,17 @@ msgstr "{subject} 迁移至 {where} 未完成清理"
 msgid "{subject}'s move to {where} is held by a domain in the zone that can't join"
 msgstr "{subject} 迁移至 {where} 被区域中无法加入的域名暂缓"
 
+msgid "{subject}'s move to {where} is held by a domain on another connection"
+msgstr "{subject} 迁移至 {where} 因另一个连接上的域名而暂缓"
+
+msgid "{subject}'s move to {where} is held by {server} on another connection"
+msgstr "{subject} 迁移至 {where} 因另一个连接上的 {server} 而暂缓"
+
 msgid "{subject}'s move to {where} waits because other domains share its zone"
 msgstr "{subject} 迁移至 {where} 正在等待，因为同一区域中还有其他域名"
+
+msgid "{subject}'s move to {where} waits because zone records couldn't be read"
+msgstr "{subject} 迁移至 {where} 正在等待，因为无法读取区域记录"
 
 msgid "{subject}'s move to {where} waits for other domains in the zone to join"
 msgstr "{subject} 迁移至 {where} 正在等待区域中的其他域名加入"
@@ -21235,6 +21265,12 @@ msgstr "{domain} 在 {toLabel} 的 DNS 记录已更改。请恢复提供服务�
 msgid "A record at {toLabel} is held until its server serves {domain}."
 msgstr "{toLabel} 的一条记录正暂存，待其服务器开始提供 {domain} 后写入。"
 
+msgid "Another domain in {zone} is still on {fromLabel} after {zone} switched to {toLabel}, so it doesn't resolve. Add it to the move or remove its route before finishing."
+msgstr "{zone} 切换到 {toLabel} 后，区域内另一个域名仍在 {fromLabel} 上，因此无法解析。完成前请将其加入迁移或移除其路由。"
+
+msgid "Another domain in {zone} publishes through a different connection to the same zone, so switching nameservers would take it offline. Publish it through the moving connection first."
+msgstr "{zone} 中有另一个域名通过同一区域的其他连接发布，切换名称服务器会导致它离线。请先改为通过当前迁移的连接发布。"
+
 msgid "Another domain in {zone} uses a Cloudflare tunnel, so switching nameservers would take it offline. Move it off the tunnel or remove its route first."
 msgstr "{zone} 中有其他域名正在使用 Cloudflare 隧道，切换名称服务器会导致其离线。请先将其移出隧道或移除其路由。"
 
@@ -21270,6 +21306,9 @@ msgstr "Dockwell 暂时无法验证 {to} 上的 {zone}。完成迁移前，请�
 
 msgid "Dockwell couldn't check DS records for {zone}. Leave the nameservers as they are and check again."
 msgstr "Dockwell 无法检查 {zone} 的 DS 记录。请保留当前域名服务器，然后重新检查。"
+
+msgid "Dockwell couldn't read DNS receipts for {zone}, so nameservers are held until every route in the zone can be checked."
+msgstr "Dockwell 无法读取 {zone} 的 DNS 记录凭据，因此在检查完区域内所有路由前暂缓切换名称服务器。"
 
 msgid "Every domain in {zone}'s zone move cancels together. Cancel the zone move from Traffic path or Domains."
 msgstr "{zone} 区域迁移中的所有域名会一起取消。请在流量路径或域名页面中取消该区域迁移。"
@@ -24240,6 +24279,9 @@ msgstr "移除 Hetzner 入口期间，流量通过 DNS 记录直接到达服务�
 msgid "Dockwell can't read public DNS now, so it keeps renewing through {pinned}."
 msgstr "Dockwell 现在无法读取公开 DNS，因此继续通过 {pinned} 续签。"
 
+msgid "Dockwell couldn't read DNS receipts for {standaloneZone}, so nameservers are held until every route in the zone can be checked."
+msgstr "Dockwell 无法读取 {standaloneZone} 的 DNS 记录凭据，因此在检查完区域内所有路由前暂缓切换名称服务器。"
+
 msgid "Finish is available after {finishAt}."
 msgstr "{finishAt} 后可以完成迁移。"
 
@@ -24323,6 +24365,9 @@ msgstr "正在迁移至 {toLabel} · DNSSEC 仍处于启用状态"
 
 msgid "Moving to {toLabel} · can't check DNSSEC"
 msgstr "正在迁移至 {toLabel} · 无法检查 DNSSEC"
+
+msgid "Moving to {toLabel} · can't check zone records"
+msgstr "正在迁移至 {toLabel} · 无法检查区域记录"
 
 msgid "Moving to {toLabel} · can't read delegation"
 msgstr "正在迁移至 {toLabel} · 无法读取委派"
@@ -24417,6 +24462,9 @@ msgstr "公开 DNS 指向 {toLabel}，但它无法为该项目验证此域名，
 
 msgid "Public DNS points at {toLabel}, which can't prove this domain for its project, so renewal fails. An install admin can fix it under Integrations."
 msgstr "公开 DNS 指向 {toLabel}，但它无法为该项目验证此域名，因此续签会失败。安装管理员可以在“集成”下修复此问题。"
+
+msgid "Publish domains on other connections through {standaloneFromConn} before moving the zone."
+msgstr "请先将其他连接上的域名改通过 {standaloneFromConn} 发布，再迁移该区域。"
 
 msgid "Reading the traffic path"
 msgstr "正在读取流量路径"
@@ -24620,12 +24668,27 @@ msgstr "{pinned} 现在无法为此项目证明该域名，因此续签会失败
 msgid "{pinned} can't prove this domain for its project now, so renewal fails. Renew through whichever of {allMatches} holds the live zone."
 msgstr "{pinned} 现在无法为此项目证明该域名，因此续签会失败。请改为通过 {allMatches} 中持有当前生效区域的那个连接续签。"
 
+msgid "{previewOtherList} publish through {previewOtherConn}, another connection to {zone}. Publish them through {entryConn} to move them with the zone."
+msgstr "{previewOtherList} 通过 {previewOtherConn} 发布，这是指向 {zone} 的另一个连接。请先通过 {entryConn} 发布它们，才能随该区域一起迁移。"
+
+msgid "{previewOtherList} publishes through {previewOtherConn}, another connection to {zone}. Publish it through {entryConn} to move it with the zone."
+msgstr "{previewOtherList} 通过 {zone} 的另一个连接 {previewOtherConn} 发布。请改通过 {entryConn} 发布以随区域一并迁移。"
+
+msgid "{previewOtherTotal, plural, one {# other domain in {zone} publishes through another connection to the same zone. Publish it through {entryConn} to move it with the zone.} other {# other domains in {zone} publish through another connection to the same zone. Publish them through {entryConn} to move them with the zone.}}"
+msgstr "{previewOtherTotal, plural, other {{zone} 中还有 # 个域名通过同一区域的另一个连接发布。请改通过 {entryConn} 发布以随区域一并迁移。}}"
+
 #. placeholder {0}: entry.zone
 msgid "{providerName}, zone {0}"
 msgstr "{providerName}，区域 {0}"
 
 msgid "{siblingTotal, plural, one {Switching {standaloneZone}'s nameservers now would take # other domain still on {fromLabel} offline.} other {Switching {standaloneZone}'s nameservers now would take # other domains still on {fromLabel} offline.}}"
 msgstr "{siblingTotal, plural, other {现在切换 {standaloneZone} 的名称服务器会导致仍在 {fromLabel} 上的另外 # 个域名离线。}}"
+
+msgid "{siblingVisibleList} publish through {siblingOtherConn}, another connection to {standaloneZone}. Publish them through {standaloneFromConn} to move them with the zone."
+msgstr "{siblingVisibleList} 通过 {siblingOtherConn} 发布，这是指向 {standaloneZone} 的另一个连接。请先通过 {standaloneFromConn} 发布它们，才能随该区域一起迁移。"
+
+msgid "{siblingVisibleList} publishes through {siblingOtherConn}, another connection to {standaloneZone}. Publish it through {standaloneFromConn} to move it with the zone."
+msgstr "{siblingVisibleList} 通过 {standaloneZone} 的另一个连接 {siblingOtherConn} 发布。请改通过 {standaloneFromConn} 发布以随区域一并迁移。"
 
 msgid "{totalMembers, plural, one {# domain} other {# domains}}"
 msgstr "{totalMembers, plural, other {# 个域名}}"
@@ -24656,6 +24719,9 @@ msgstr "受区域内其他域名阻塞"
 
 msgid "Can't check DNSSEC"
 msgstr "无法检查 DNSSEC"
+
+msgid "Can't check zone records"
+msgstr "无法检查区域记录"
 
 msgid "Can't read delegation"
 msgstr "无法读取委派"
@@ -24698,6 +24764,9 @@ msgstr "名称服务器切换已暂缓，因为 {blockedVisibleList} 正在 {fro
 
 msgid "Nameservers don't match"
 msgstr "域名服务器不匹配"
+
+msgid "Other domains still on {fromLabel}"
+msgstr "其他域名仍在 {fromLabel} 上"
 
 msgid "Ready to finish"
 msgstr "可以完成迁移"
@@ -24747,6 +24816,9 @@ msgstr "等待其他域名加入"
 msgid "Waiting on cache"
 msgstr "正在等待缓存过期"
 
+msgid "{blockedTotal, plural, one {# domain in {zone} publishes through another connection to {zone}. Publish it through {fromConn} to add it to the move.} other {# domains in {zone} publish through another connection to {zone}. Publish them through {fromConn} to add them to the move.}}"
+msgstr "{blockedTotal, plural, other {{zone} 中有 # 个域名通过 {zone} 的另一个连接发布。请改通过 {fromConn} 发布以加入此次迁移。}}"
+
 msgid "{blockedTotal, plural, one {Blocked by # domain in the zone} other {Blocked by # domains in the zone}}"
 msgstr "{blockedTotal, plural, other {受区域内 # 个域名阻塞}}"
 
@@ -24756,8 +24828,14 @@ msgstr "{blockedTotal, plural, other {名称服务器切换已暂缓，因为 {z
 msgid "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a Hetzner cloud entry on {fromLabel}. Remove its Hetzner entry before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a Hetzner cloud entry on {fromLabel}. Remove their Hetzner entries before switching nameservers.}}"
 msgstr "{blockedTotal, plural, other {名称服务器切换已暂缓，因为 {zone} 中有 # 个域名正在 {fromLabel} 上使用 Hetzner 云入口。请先移除其 Hetzner 入口再切换名称服务器。}}"
 
-msgid "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a tunnel or Hetzner cloud entry on {fromLabel}. Move it off the tunnel or remove the cloud entry before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a tunnel or Hetzner cloud entry on {fromLabel}. Move them off the tunnel or remove the cloud entries before switching nameservers.}}"
-msgstr "{blockedTotal, plural, other {名称服务器切换已暂缓，因为 {zone} 中有 # 个域名正在 {fromLabel} 上使用隧道或 Hetzner 云入口。请先移出隧道或移除云入口再切换名称服务器。}}"
+msgid "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a tunnel, cloud entry, or another connection to {zone}. Update or remove it before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a tunnel, cloud entry, or another connection to {zone}. Update or remove them before switching nameservers.}}"
+msgstr "{blockedTotal, plural, other {名称服务器切换已暂缓，因为 {zone} 中有 # 个域名正在使用隧道、云入口或 {zone} 的另一个连接。请先调整或移除再切换名称服务器。}}"
+
+msgid "{blockedVisibleList} publish through {otherConn}, another connection to {zone}. Publish them through {fromConn} to add them to the move."
+msgstr "{blockedVisibleList} 通过 {otherConn} 发布，这是指向 {zone} 的另一个连接。请先通过 {fromConn} 发布它们，才能加入本次迁移。"
+
+msgid "{blockedVisibleList} publishes through {otherConn}, another connection to {zone}. Publish it through {fromConn} to add it to the move."
+msgstr "{blockedVisibleList} 通过 {zone} 的另一个连接 {otherConn} 发布。请改通过 {fromConn} 发布以加入此次迁移。"
 
 msgid "{days} d"
 msgstr "{days} 天"
@@ -24771,17 +24849,26 @@ msgstr "{hiddenCount, plural, other {另外还有 # 个域名位于其他项目}
 msgid "{hours} h {mins} min"
 msgstr "{hours} 小时 {mins} 分钟"
 
+msgid "{leftTotal, plural, one {# domain still on {fromLabel}} other {# domains still on {fromLabel}}}"
+msgstr "{leftTotal, plural, other {# 个域名仍在 {fromLabel} 上}}"
+
 msgid "{manualTotal, plural, one {Copy the DNS records for # manual domain in {zone} to {toLabel} before switching nameservers.} other {Copy the DNS records for # manual domains in {zone} to {toLabel} before switching nameservers.}}"
 msgstr "{manualTotal, plural, other {请先将 {zone} 中 # 个手动管理域名的 DNS 记录复制到 {toLabel}，再切换名称服务器。}}"
 
 msgid "{mins} min"
 msgstr "{mins} 分钟"
 
+msgid "{unjoinedTotal, plural, one {# domain in {zone} is still on {fromLabel} after {zone} switched to {toLabel}, so it doesn't resolve. Add it to this move or remove its route before finishing.} other {# domains in {zone} are still on {fromLabel} after {zone} switched to {toLabel}, so they don't resolve. Add them to this move or remove their routes before finishing.}}"
+msgstr "{unjoinedTotal, plural, other {{zone} 切换到 {toLabel} 后，区域内还有 # 个域名仍在 {fromLabel} 上，因此无法解析。完成前请将它们加入此次迁移或移除其路由。}}"
+
 msgid "{unjoinedTotal, plural, one {Add # more domain in {zone} still on {fromLabel} before switching nameservers.} other {Add # more domains in {zone} still on {fromLabel} before switching nameservers.}}"
 msgstr "{unjoinedTotal, plural, other {请先将仍在 {fromLabel} 上的 {zone} 中另外 # 个域名加入迁移，再切换名称服务器。}}"
 
 msgid "{unjoinedTotal, plural, one {Waiting for # domain to join} other {Waiting for # domains to join}}"
 msgstr "{unjoinedTotal, plural, other {等待 # 个域名加入}}"
+
+msgid "{unjoinedVisibleList} is still on {fromLabel} after {zone} switched to {toLabel}, so it doesn't resolve. Add it to this move or remove its route before finishing."
+msgstr "{zone} 切换到 {toLabel} 后，{unjoinedVisibleList} 仍在 {fromLabel} 上，因此无法解析。完成前请将其加入此次迁移或移除其路由。"
 
 msgid "Can't tell where it points"
 msgstr "无法判断指向哪里"

@@ -843,6 +843,9 @@ function useDnsMoveLook(): (move: TrafficDnsMove, toLabel: string, now: number) 
         if (move.dnssecActive) {
           return { status: "degraded", label: t`Moving to ${toLabel} · DNSSEC still active` };
         }
+        if (move.siblingZoneRecordsUnreadable || move.detailCode === DnsMoveDetailCode.BATCH_ZONE_RECORDS_UNREADABLE) {
+          return { status: "degraded", label: t`Moving to ${toLabel} · can't check zone records` };
+        }
         if (move.siblingZoneDomains.length + move.hiddenSiblingZoneDomains > 0) {
           return { status: "degraded", label: t`Moving to ${toLabel} · waiting to move whole zone` };
         }
@@ -1137,20 +1140,25 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
     const isSiblingDetailCode =
       move.detailCode === DnsMoveDetailCode.BATCH_UNJOINED_DOMAINS ||
       move.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_TUNNEL ||
-      move.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_CLOUD_ENTRY;
+      move.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_CLOUD_ENTRY ||
+      move.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_OTHER_CONNECTION ||
+      move.detailCode === DnsMoveDetailCode.BATCH_ZONE_RECORDS_UNREADABLE;
+    const showSiblingHold = siblingTotal > 0 || move.siblingZoneRecordsUnreadable;
     const detailText =
-      isSiblingDetailCode && siblingTotal > 0
+      isSiblingDetailCode && showSiblingHold
         ? ""
         : dnsMoveDetail(path.domain, move, fromLabel, toLabel, fromZone, toZone);
     const cancelReason = cancelBlockedNote(move, fromLabel, toLabel, toZone || fromZone || path.domain, now);
-    // D7, D8, D9, A5, N8, Z5: Prompt the registrar switch only once every
+    // D7, D8, D9, A5, N8, Z5, Y1: Prompt the registrar switch only once every
     // destination record is live (DUAL_PUBLISHED), DNSSEC is off, destination
-    // is readable, no sibling Dockwell domains share the zone on from_provider,
-    // and setting these nameservers at the registrar is the fix.
+    // is readable, zone receipts are readable, no sibling Dockwell domains
+    // share the source zone, and setting these nameservers at the registrar is
+    // the fix.
     const showNameservers =
       move.phase === DnsMovePhase.DUAL_PUBLISHED &&
       !move.dnssecActive &&
       !move.toUnreadable &&
+      !move.siblingZoneRecordsUnreadable &&
       siblingTotal === 0 &&
       (move.detailCode === DnsMoveDetailCode.UNSPECIFIED ||
         move.detailCode === DnsMoveDetailCode.DELEGATION_OTHER ||
@@ -1159,23 +1167,41 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
         move.detailCode === DnsMoveDetailCode.DELEGATION_NO_NS ||
         move.detailCode === DnsMoveDetailCode.DELEGATION_NXDOMAIN) &&
       move.expectedNameservers.length > 0;
+    const siblingOtherConn = move.siblingOtherConnection;
+    const standaloneFromConn = move.fromProvider || fromLabel;
     return (
       <div className="traffic-dns-move">
         <div className="traffic-dns-move-status">
           <StatusBadge status={look.status} label={look.label} />
         </div>
         {otherGap ? <StatusBadge status="down" label={otherGap} /> : null}
-        {siblingTotal > 0 ? (
+        {showSiblingHold ? (
           <Callout tone="warning" className="zone-batch-hold">
             <div className="zone-batch-hold-stack">
-              <p className="zone-batch-hold-text">
-                {move.hiddenSiblingZoneDomains === 0 && move.siblingZoneDomains.length <= 4
-                  ? t`Switching ${standaloneZone}'s nameservers now would take ${siblingVisibleList} offline because they are still on ${fromLabel}.`
-                  : plural(siblingTotal, {
-                      one: `Switching ${standaloneZone}'s nameservers now would take # other domain still on ${fromLabel} offline.`,
-                      other: `Switching ${standaloneZone}'s nameservers now would take # other domains still on ${fromLabel} offline.`,
-                    })}
-              </p>
+              {move.siblingZoneRecordsUnreadable ? (
+                <p className="zone-batch-hold-text">
+                  {t`Dockwell couldn't read DNS receipts for ${standaloneZone}, so nameservers are held until every route in the zone can be checked.`}
+                </p>
+              ) : null}
+              {siblingTotal > 0 ? (
+                <p className="zone-batch-hold-text">
+                  {move.siblingBlockedByOtherConnection &&
+                  !move.siblingBlockedByTunnel &&
+                  !move.siblingBlockedByCloudEntry &&
+                  move.hiddenSiblingZoneDomains === 0 &&
+                  move.siblingZoneDomains.length <= 4 &&
+                  siblingOtherConn
+                    ? move.siblingZoneDomains.length === 1
+                      ? t`${siblingVisibleList} publishes through ${siblingOtherConn}, another connection to ${standaloneZone}. Publish it through ${standaloneFromConn} to move it with the zone.`
+                      : t`${siblingVisibleList} publish through ${siblingOtherConn}, another connection to ${standaloneZone}. Publish them through ${standaloneFromConn} to move them with the zone.`
+                    : move.hiddenSiblingZoneDomains === 0 && move.siblingZoneDomains.length <= 4
+                      ? t`Switching ${standaloneZone}'s nameservers now would take ${siblingVisibleList} offline because they are still on ${fromLabel}.`
+                      : plural(siblingTotal, {
+                          one: `Switching ${standaloneZone}'s nameservers now would take # other domain still on ${fromLabel} offline.`,
+                          other: `Switching ${standaloneZone}'s nameservers now would take # other domains still on ${fromLabel} offline.`,
+                        })}
+                </p>
+              ) : null}
               {move.siblingBlockedByTunnel ? (
                 <p className="zone-batch-meta">
                   <Trans>
@@ -1186,7 +1212,13 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
                 <p className="zone-batch-meta">
                   <Trans>Remove the Hetzner cloud entry on the other domain before moving the zone.</Trans>
                 </p>
-              ) : !move.canStartZoneBatch ? (
+              ) : move.siblingBlockedByOtherConnection ? (
+                <p className="zone-batch-meta">
+                  <Trans>
+                    Publish domains on other connections through {standaloneFromConn} before moving the zone.
+                  </Trans>
+                </p>
+              ) : !move.canStartZoneBatch && siblingTotal > 0 ? (
                 <p className="zone-batch-meta">
                   <Trans>
                     Ask an install admin or someone with access to every project in {standaloneZone} to move the whole
@@ -1356,6 +1388,27 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
   const zone = zonePreview?.zone ?? "";
   const zoneTotal = zonePreview ? zonePreview.domains.length + zonePreview.hiddenDomains : 0;
   const previewList = zonePreview ? zonePreview.domains.join(", ") : "";
+  const previewOtherTotal = zonePreview
+    ? zonePreview.blockedOtherConnectionDomains.length + zonePreview.hiddenBlockedOtherConnectionDomains
+    : 0;
+  const previewOtherList = zonePreview ? zonePreview.blockedOtherConnectionDomains.join(", ") : "";
+  const previewOtherConn = zonePreview?.blockedOtherConnection ?? "";
+  const entryConn = entry.provider || providerName;
+  const previewOtherNote =
+    zonePreview && previewOtherTotal > 0 ? (
+      <p className="traffic-meta">
+        {zonePreview.hiddenBlockedOtherConnectionDomains === 0 &&
+        zonePreview.blockedOtherConnectionDomains.length <= 4 &&
+        previewOtherConn
+          ? zonePreview.blockedOtherConnectionDomains.length === 1
+            ? t`${previewOtherList} publishes through ${previewOtherConn}, another connection to ${zone}. Publish it through ${entryConn} to move it with the zone.`
+            : t`${previewOtherList} publish through ${previewOtherConn}, another connection to ${zone}. Publish them through ${entryConn} to move them with the zone.`
+          : plural(previewOtherTotal, {
+              one: `# other domain in ${zone} publishes through another connection to the same zone. Publish it through ${entryConn} to move it with the zone.`,
+              other: `# other domains in ${zone} publish through another connection to the same zone. Publish them through ${entryConn} to move them with the zone.`,
+            })}
+      </p>
+    ) : null;
   const activeBatchToLabel = zonePreview?.activeBatchId
     ? dnsProviderLabel(
         zonePreview.activeToProviderKind,
@@ -1453,18 +1506,22 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
                   ? t`Moves ${zoneTotal} domains in ${zone} together: ${previewList}.`
                   : t`Moves ${zoneTotal} domains in ${zone} together.`}
             </p>
+            {previewOtherNote}
           </div>
         ) : (
-          <div className="traffic-actions">
-            {singleTarget ? (
-              <Button variant="secondary" size="sm" onClick={() => dnsMoveActions.onStart(singleTarget.name)}>
-                <Trans>Move to {singleTargetLabel}</Trans>
-              </Button>
-            ) : (
-              <Button variant="secondary" size="sm" onClick={() => dnsMoveActions.onPickTarget()}>
-                <Trans>Move DNS provider</Trans>
-              </Button>
-            )}
+          <div className="traffic-batch-preview">
+            <div className="traffic-actions">
+              {singleTarget ? (
+                <Button variant="secondary" size="sm" onClick={() => dnsMoveActions.onStart(singleTarget.name)}>
+                  <Trans>Move to {singleTargetLabel}</Trans>
+                </Button>
+              ) : (
+                <Button variant="secondary" size="sm" onClick={() => dnsMoveActions.onPickTarget()}>
+                  <Trans>Move DNS provider</Trans>
+                </Button>
+              )}
+            </div>
+            {previewOtherNote}
           </div>
         )
       ) : null}

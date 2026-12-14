@@ -3411,5 +3411,153 @@ describe("a fleet domain's traffic path", () => {
         expect.anything(),
       );
     });
+
+    it("surfaces other-connection holds, unreadable zone receipts, Start preview notice and post-switch unjoined alert (Y1, Y2)", () => {
+      const baseEntry = {
+        provider: "cloudflare",
+        providerKind: "cloudflare",
+        zone: "example.com",
+        records: [{ type: "A", address: "203.0.113.10", serverId: "srv_1", serverName: "hz-1" }],
+      };
+      const actions = {
+        moveTargets: [],
+        mayMoveDns: true,
+        checkingMove: false,
+        onStart: vi.fn(),
+        onPickTarget: vi.fn(),
+        onCheckMove: vi.fn(),
+        onCancel: vi.fn(),
+        onFinish: vi.fn(),
+        onJoinBatch: vi.fn(),
+        onSelectDomain: vi.fn(),
+      };
+
+      // Y1: batch held by another connection to the same Cloudflare zone ID.
+      const otherConnPath = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        entry: baseEntry,
+        ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true }],
+        dnsMove: {
+          phase: DnsMovePhase.DUAL_PUBLISHED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          canCancel: true,
+          batch: {
+            id: "dmb_y1",
+            zone: "example.com",
+            fromProvider: "cloudflare",
+            fromProviderKind: "cloudflare",
+            toProvider: "hetzner",
+            toProviderKind: "hetzner",
+            phase: DnsMovePhase.DUAL_PUBLISHED,
+            canCancel: true,
+            canAct: true,
+            blockedZoneDomains: ["blog.example.com"],
+            blockedByOtherConnection: true,
+            blockedOtherConnection: "cloudflare-b",
+            detailCode: DnsMoveDetailCode.BATCH_BLOCKED_BY_OTHER_CONNECTION,
+            members: [
+              { domain: "app.example.com", phase: DnsMovePhase.DUAL_PUBLISHED, canCancel: true },
+              { domain: "api.example.com", phase: DnsMovePhase.DUAL_PUBLISHED, oneServer: true, canCancel: true },
+            ],
+          },
+        },
+      });
+      const r1 = renderWithApi(<TrafficPathView path={otherConnPath} dnsMoveActions={actions} />, {});
+      expect(screen.queryByRole("button", { name: "Copy nameservers" })).not.toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "blog.example.com publishes through cloudflare-b, another connection to example.com. Publish it through cloudflare to add it to the move.",
+        ),
+      ).toBeVisible();
+      r1.unmount();
+
+      // Y1: Start preview names other-connection domains before Start.
+      const previewPath = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        entry: baseEntry,
+        ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true }],
+      });
+      const rPrev = renderWithApi(
+        <TrafficPathView
+          path={previewPath}
+          dnsMoveActions={{
+            ...actions,
+            moveTargets: [
+              create(DnsProviderInfoSchema, {
+                id: "dnp_hz",
+                name: "hetzner",
+                provider: "hetzner",
+                zones: ["example.com"],
+              }),
+            ],
+            zoneBatchPreview: create(DnsZoneBatchPreviewSchema, {
+              zone: "example.com",
+              domains: ["api.example.com", "app.example.com"],
+              canAct: true,
+              blockedOtherConnectionDomains: ["blog.example.com"],
+              blockedOtherConnection: "cloudflare-b",
+            }),
+          }}
+        />,
+        {},
+      );
+      expect(
+        screen.getByText(
+          "blog.example.com publishes through cloudflare-b, another connection to example.com. Publish it through cloudflare to move it with the zone.",
+        ),
+      ).toBeVisible();
+      rPrev.unmount();
+
+      // Y2: verified batch with an unjoined domain shows critical post-switch callout and hides Finish.
+      const postSwitchPath = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        entry: baseEntry,
+        ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true }],
+        dnsMove: {
+          phase: DnsMovePhase.VERIFIED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          canFinish: false,
+          batch: {
+            id: "dmb_y2",
+            zone: "example.com",
+            fromProvider: "cloudflare",
+            fromProviderKind: "cloudflare",
+            toProvider: "hetzner",
+            toProviderKind: "hetzner",
+            phase: DnsMovePhase.VERIFIED,
+            canFinish: false,
+            canAct: true,
+            canJoin: true,
+            joinableUnjoined: 1,
+            unjoinedDomains: ["late.example.com"],
+            detailCode: DnsMoveDetailCode.BATCH_UNJOINED_AFTER_SWITCH,
+            members: [
+              { domain: "app.example.com", phase: DnsMovePhase.VERIFIED, canFinish: true },
+              { domain: "api.example.com", phase: DnsMovePhase.VERIFIED, oneServer: true, canFinish: true },
+            ],
+          },
+        },
+      });
+      const r2 = renderWithApi(<TrafficPathView path={postSwitchPath} dnsMoveActions={actions} />, {});
+      expect(screen.getByText("1 domain still on Cloudflare")).toBeVisible();
+      expect(
+        screen.getByText(
+          "late.example.com is still on Cloudflare after example.com switched to Hetzner, so it doesn't resolve. Add it to this move or remove its route before finishing.",
+        ),
+      ).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Finish move" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Add 1 domain to move" })).toBeVisible();
+      r2.unmount();
+    });
   });
 });

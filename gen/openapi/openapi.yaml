@@ -23124,6 +23124,15 @@ components:
                     type: string
                 activeToProviderKind:
                     type: string
+                blockedOtherConnectionDomains:
+                    type: array
+                    items:
+                        type: string
+                hiddenBlockedOtherConnectionDomains:
+                    type: integer
+                    format: int32
+                blockedOtherConnection:
+                    type: string
             description: |-
                 DnsZoneBatchPreview summarizes sibling domains sharing the same provider and
                  zone before a zone batch starts, or an active batch this domain can join
@@ -45487,6 +45496,9 @@ components:
                         - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
                         - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
                         - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
+                        - DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
                     type: string
                     description: Structured status or waiting reason localized by
                         the panel.
@@ -45552,6 +45564,9 @@ components:
                         - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
                         - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
                         - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
+                        - DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
                     type: string
                     description: Structured reason Cancel move is currently disabled,
                         when can_cancel is false.
@@ -45609,6 +45624,15 @@ components:
                         or cloud entry.
                 siblingBlockedByCloudEntry:
                     type: boolean
+                siblingBlockedByOtherConnection:
+                    type: boolean
+                    description: |-
+                        True when a sibling domain publishes through another connection to the same
+                         source zone, or when zone receipts could not be read.
+                siblingZoneRecordsUnreadable:
+                    type: boolean
+                siblingOtherConnection:
+                    type: string
             description: |-
                 TrafficDnsMove describes an in-progress move of a fleet domain from one DNS
                  provider to another (ADR 0138).
@@ -45725,6 +45749,9 @@ components:
                         - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
                         - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
                         - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
+                        - DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
                     type: string
                     description: Structured reason batch Cancel is currently disabled,
                         when can_cancel is false.
@@ -45815,6 +45842,9 @@ components:
                         - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
                         - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
                         - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
+                        - DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
                     type: string
                     description: Structured status or waiting reason for the batch.
                     format: enum
@@ -45867,6 +45897,18 @@ components:
                 hiddenManualZoneDomains:
                     type: integer
                     format: int32
+                blockedByOtherConnection:
+                    type: boolean
+                    description: |-
+                        True when another domain publishes through a different connection to the
+                         same source zone, or when zone receipts could not be read (Y1).
+                zoneRecordsUnreadable:
+                    type: boolean
+                blockedOtherConnection:
+                    type: string
+                    description: |-
+                        Connection name shared by visible blocked-by-other-connection domains,
+                         when all visible ones use the same connection.
             description: |-
                 TrafficDnsMoveBatch summarizes a zone-wide DNS provider move batch across
                  every active member domain in the zone (ADR 0138, section 8, part c).
@@ -45942,6 +45984,9 @@ components:
                         - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
                         - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
                         - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
+                        - DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
                     type: string
                     format: enum
                 detailNameserver:
@@ -46025,6 +46070,9 @@ components:
                         - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
                         - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
                         - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
+                        - DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
                     type: string
                     description: |-
                         What went wrong, as the move's detail codes say it: an authoritative

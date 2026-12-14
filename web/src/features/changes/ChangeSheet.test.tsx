@@ -1849,6 +1849,37 @@ describe("the plan sheet", () => {
     }
   });
 
+  it("links a zone-batch dns_move_refused refusal to the batch view instead of Traffic path for the zone (Y3)", async () => {
+    const root = createRootRoute({
+      component: () => (
+        <ChangeSheetProvider>
+          <Opener opening={proposeWeb} />
+        </ChangeSheetProvider>
+      ),
+    });
+    const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
+    renderWithApi(<RouterProvider router={router} />, {
+      auth: { getAuthState: () => authState({ user: { ...mira, role: Role.ADMIN } }) },
+      changes: {
+        proposeChange: () => {
+          throw new ConnectError("every domain finishes together", Code.FailedPrecondition, {
+            "Dockwell-Error": "dns_move_refused",
+            "Dockwell-Dns-Move": JSON.stringify({
+              code: DnsMoveDetailCode.BATCH_MEMBER_NOT_READY,
+              domain: "",
+              zone: "example.com",
+              batchId: "dmb_y3",
+            }),
+          });
+        },
+        watchChange: feed<WatchChangeResponse>().stream,
+      },
+    });
+    const link = await screen.findByRole("link", { name: "Open zone move" });
+    expect(link).toHaveAttribute("href", "/domains?batch=dmb_y3");
+    expect(screen.queryByRole("link", { name: "Open Traffic path" })).not.toBeInTheDocument();
+  });
+
   it("sets the commands in a refusal apart, as the panel's font joins their dashes", async () => {
     const refusal =
       "project shop still holds volume data and network default in production, so it stays. Delete them first, with dockwell volumes delete data --project shop and dockwell networks delete default --project shop --environment production, or in the same change";

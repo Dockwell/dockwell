@@ -904,6 +904,7 @@ func (h *Handler) ListTrafficPaths(ctx context.Context, req *connect.Request[doc
 	}
 	var plans []*trafficDomainPlan
 	var allRoutes []zoneRoute
+	var batchedDomains map[string]bool
 	hasFleet := false
 	if err := h.db.View(ctx, func(tx *store.Tx) error {
 		tree, err := scope.Load(ctx, tx)
@@ -925,12 +926,34 @@ func (h *Handler) ListTrafficPaths(ctx context.Context, req *connect.Request[doc
 		if err != nil {
 			return err
 		}
-		cloudEntries := activeCloudEntryDomains(ctx, tx)
+		activeMoves := map[string]bool{}
+		batchedDomains = map[string]bool{}
+		moves, err := tx.DNSProviderMovesActive(ctx)
+		if err != nil {
+			return err
+		}
+		for i := range moves {
+			dom := strings.ToLower(moves[i].Domain)
+			activeMoves[dom] = true
+			if moves[i].BatchID != "" {
+				batchedDomains[dom] = true
+			}
+		}
+		hasActiveMove := len(moves) > 0
+		var cloudEntries map[string]bool
+		if hasActiveMove {
+			cloudEntries = activeCloudEntryDomains(ctx, tx)
+		}
 		zoneByDomain := map[string]*zoneRoute{}
 		byDomain := map[string]*groupedDomain{}
 		for i := range stored {
 			r := stored[i]
 			if r.Spec == nil {
+				continue
+			}
+			// Y5: skip decrypting routes outside the requested environment when
+			// no DNS move is active to need cross-environment zone holds.
+			if env != "" && !hasActiveMove && r.Scope != env {
 				continue
 			}
 			plain, err := tx.Open(ctx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
@@ -947,7 +970,9 @@ func (h *Handler) ListTrafficPaths(ctx context.Context, req *connect.Request[doc
 				continue
 			}
 			info := envs[r.Scope]
-			collectZoneRoute(zoneByDomain, r, rt, info.projectID, cloudEntries[domain])
+			if hasActiveMove {
+				collectZoneRoute(zoneByDomain, r, rt, info.projectID, cloudEntries[domain])
+			}
 			if env != "" && r.Scope != env {
 				continue
 			}
@@ -960,14 +985,6 @@ func (h *Handler) ListTrafficPaths(ctx context.Context, req *connect.Request[doc
 			g.routes = append(g.routes, boundRoute{res: r, spec: rt})
 		}
 		allRoutes = sortZoneRoutes(zoneByDomain)
-		activeMoves := map[string]bool{}
-		moves, err := tx.DNSProviderMovesActive(ctx)
-		if err != nil {
-			return err
-		}
-		for i := range moves {
-			activeMoves[strings.ToLower(moves[i].Domain)] = true
-		}
 		var names []string
 		for domain, g := range byDomain {
 			if !g.fleet && !activeMoves[domain] {
@@ -1051,9 +1068,10 @@ func (h *Handler) ListTrafficPaths(ctx context.Context, req *connect.Request[doc
 			if h.logger != nil {
 				h.logger.WarnContext(ctx, "couldn't read active DNS move batches", slog.String("error", berr.Error()))
 			}
-			// Z12: fail closed on batch read error for any moving path.
+			// Z12, Y5: fail closed on batch read error only for paths whose move
+			// belongs to a batch; standalone moves keep their own sibling hold.
 			for _, p := range res.Paths {
-				if p.GetDnsMove() != nil {
+				if p.GetDnsMove() != nil && batchedDomains[strings.ToLower(p.GetDomain())] {
 					p.DnsMove.ExpectedNameservers = nil
 				}
 			}

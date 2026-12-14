@@ -1720,3 +1720,388 @@ func TestZoneBatchAndSingleServerResumeAfterRestartAndQuickRetry(t *testing.T) {
 		}
 	})
 }
+
+// Y1: a domain published through a second DNS connection to the same Cloudflare
+// zone ID (e.g. cloudflare-b on the same account/zone) must hold nameservers in
+// Traffic path, Domains (ListTrafficPaths) and alerts, and be surfaced in Start
+// preview and refused at Start.
+func TestZoneBatchSecondConnectionToSameZoneHoldsNameservers(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		t.Parallel()
+		ms := newDNSMoveStandOn(t, backend)
+		const appDom, apiDom, blogDom = "app.example.com", "api.example.com", "blog.example.com"
+		first := ms.addrs[ms.server].String()
+
+		ms.publishOnOne(t, "app", appDom, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+		ms.publishOnOne(t, "api", apiDom, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+		ms.answersAt(cftest.DefaultNameservers, appDom, first)
+		ms.answersAt(cftest.DefaultNameservers, apiDom, first)
+		ms.del.SetZoneTTL("example.com", 60)
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+		})
+
+		// Start zone batch for app + api from cloudflare to hetzner.
+		start, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner", ZoneBatch: true,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ms.applyChange(t, start.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("Start: %s (%s)", got.GetState(), got.GetError())
+		}
+		batchID := ms.evaluate(t, appDom).BatchID
+		ms.evaluate(t, apiDom)
+
+		// Connect a second Cloudflare connection (cloudflare-b) using the same token & zone.
+		apply(t, ms.person, propose(t, ms.person, "Connect cloudflare-b", dnsEdit("cloudflare-b", &resourcev1.DnsProvider{
+			Provider: "cloudflare", Zones: []string{"example.com"}, ApiToken: dnsToken, Projects: []string{ms.project},
+		})))
+
+		// Publish blog.example.com through cloudflare-b so its A record sits in the same Cloudflare zone ID.
+		blogEdit := &dockwellv1.Edit{
+			Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: "blog"},
+			Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+				Domain: blogDom, Service: "web", Port: 8080,
+				Publish: &resourcev1.RoutePublish{Provider: "cloudflare-b", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+			}}},
+			Servers: []string{ms.server},
+		}
+		if got := ms.applyChange(t, propose(t, ms.person, "Publish "+blogDom, blogEdit)); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("publish %s through cloudflare-b: %s (%s)", blogDom, got.GetState(), got.GetError())
+		}
+
+		// GetTrafficPath(app) must hold ExpectedNameservers on both the batch and the member move.
+		tp, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: appDom}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		mv := tp.Msg.GetPath().GetDnsMove()
+		b := mv.GetBatch()
+		if len(b.GetExpectedNameservers()) != 0 || len(mv.GetExpectedNameservers()) != 0 {
+			t.Fatalf("Y1 GetTrafficPath offered nameservers despite cloudflare-b route: batch=%v member=%v", b.GetExpectedNameservers(), mv.GetExpectedNameservers())
+		}
+		if !b.GetBlockedByOtherConnection() || b.GetBlockedOtherConnection() != "cloudflare-b" ||
+			!slices.Equal(b.GetBlockedZoneDomains(), []string{blogDom}) ||
+			b.GetDetailCode() != dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION {
+			t.Fatalf("Y1 GetTrafficPath batch hold = blockedByOther=%v conn=%q domains=%v code=%v",
+				b.GetBlockedByOtherConnection(), b.GetBlockedOtherConnection(), b.GetBlockedZoneDomains(), b.GetDetailCode())
+		}
+
+		// ListTrafficPaths must apply the exact same hold on MoveBatches and member paths.
+		list, err := ms.dom.ListTrafficPaths(ms.admin, connect.NewRequest(&dockwellv1.ListTrafficPathsRequest{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(list.Msg.GetMoveBatches()) != 1 || len(list.Msg.GetMoveBatches()[0].GetExpectedNameservers()) != 0 ||
+			!list.Msg.GetMoveBatches()[0].GetBlockedByOtherConnection() ||
+			!slices.Equal(list.Msg.GetMoveBatches()[0].GetBlockedZoneDomains(), []string{blogDom}) {
+			t.Fatalf("Y1 ListTrafficPaths MoveBatches = %+v", list.Msg.GetMoveBatches())
+		}
+		for _, p := range list.Msg.GetPaths() {
+			if p.GetDomain() == appDom || p.GetDomain() == apiDom {
+				if len(p.GetDnsMove().GetExpectedNameservers()) != 0 {
+					t.Fatalf("Y1 ListTrafficPaths member %s offered nameservers: %v", p.GetDomain(), p.GetDnsMove().GetExpectedNameservers())
+				}
+			}
+		}
+
+		// Stall alerts must hold under dns_move_zone_other_connection and never prompt nameservers.
+		ms.probedThroughAll(t, 25*time.Hour, appDom, apiDom)
+		stalled := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED)
+		if _, bad := stalled["dns-move-stalled:batch:"+batchID+":nameservers"]; bad {
+			t.Fatalf("Y1 alert prompted nameservers despite cloudflare-b route: %+v", stalled)
+		}
+		al, ok := stalled["dns-move-stalled:batch:"+batchID+":unjoined"]
+		if !ok || !strings.Contains(al.Detail, "cloudflare-b") || !strings.Contains(al.Detail, blogDom) {
+			t.Fatalf("Y1 stall alert = %+v (all=%+v)", al, stalled)
+		}
+
+		// Cancel batch; now Start preview on appDom must surface blog.example.com and Start must refuse it.
+		cancelPlan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_CANCEL, ZoneBatch: true, BatchId: batchID,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ms.applyChange(t, cancelPlan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("Cancel: %s (%s)", got.GetState(), got.GetError())
+		}
+		pre, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: appDom}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pv := pre.Msg.GetZoneBatchPreview()
+		if pv == nil || !slices.Equal(pv.GetBlockedOtherConnectionDomains(), []string{blogDom}) || pv.GetBlockedOtherConnection() != "cloudflare-b" {
+			t.Fatalf("Y1 Start preview = %+v", pv)
+		}
+		if _, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner", ZoneBatch: true,
+		})); err == nil || !strings.Contains(err.Error(), "cloudflare-b") || !strings.Contains(err.Error(), blogDom) {
+			t.Fatalf("Y1 Start with cloudflare-b route = %v, want refusal naming cloudflare-b and %s", err, blogDom)
+		}
+	})
+}
+
+// Y2: a domain added to the source provider between Copy nameservers and the
+// registrar switch raises an immediate critical batch alert, hides Finish in
+// Traffic path, refuses Finish until it joins or is removed, and succeeds once
+// it joins and verifies.
+func TestZoneBatchPostSwitchUnjoinedAlertsAndHoldsFinish(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		t.Parallel()
+		ms := newDNSMoveStandOn(t, backend)
+		const appDom, apiDom, lateDom = "app.example.com", "api.example.com", "late.example.com"
+		first := ms.addrs[ms.server].String()
+
+		ms.publishOnOne(t, "app", appDom, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+		ms.publishOnOne(t, "api", apiDom, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+		ms.answersAt(cftest.DefaultNameservers, appDom, first)
+		ms.answersAt(cftest.DefaultNameservers, apiDom, first)
+		ms.del.SetZoneTTL("example.com", 60)
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+		})
+
+		start, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner", ZoneBatch: true,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ms.applyChange(t, start.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("Start: %s (%s)", got.GetState(), got.GetError())
+		}
+		batchID := ms.evaluate(t, appDom).BatchID
+		ms.evaluate(t, apiDom)
+
+		// Operator copies nameservers; before they switch, late.example.com is published on Cloudflare.
+		ms.publishOnOne(t, "late", lateDom, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+		ms.answersAt(cftest.DefaultNameservers, lateDom, first)
+
+		// Operator switches delegation to Hetzner; app and api verify past quiet wait.
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: dnsproviders.HetznerDefaultNameservers, ParentTTL: 60,
+		})
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, appDom, first)
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, apiDom, first)
+		ms.observeMove(t, appDom, "destination")
+		ms.observeMove(t, apiDom, "destination")
+		ms.probedThroughAll(t, 3*time.Minute, appDom, apiDom)
+		ms.evaluate(t, appDom)
+		ms.evaluate(t, apiDom)
+
+		// Traffic path shows BATCH_UNJOINED_AFTER_SWITCH, hides Finish, and offers JOIN.
+		tp, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: appDom}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := tp.Msg.GetPath().GetDnsMove().GetBatch()
+		if b.GetCanFinish() || !b.GetCanJoin() ||
+			!slices.Equal(b.GetUnjoinedDomains(), []string{lateDom}) ||
+			b.GetDetailCode() != dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH {
+			t.Fatalf("Y2 post-switch batch view = canFinish=%v canJoin=%v unjoined=%v code=%v",
+				b.GetCanFinish(), b.GetCanJoin(), b.GetUnjoinedDomains(), b.GetDetailCode())
+		}
+
+		// Finish is refused with BATCH_UNJOINED_AFTER_SWITCH and batchId link (empty domain, Y3).
+		_, finErr := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH, ZoneBatch: true, BatchId: batchID,
+		}))
+		var refused *connect.Error
+		if !errors.As(finErr, &refused) || refused.Meta().Get(authapi.ReasonKey) != "dns_move_refused" {
+			t.Fatalf("Y2 Finish with post-switch unjoined = %v, want structured refusal", finErr)
+		}
+		var problem revision.DNSMoveProblem
+		if err := json.Unmarshal([]byte(refused.Meta().Get("Dockwell-Dns-Move")), &problem); err != nil ||
+			problem.Code != dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH ||
+			problem.BatchID != batchID || problem.Domain != "" {
+			t.Fatalf("Y2/Y3 Finish refusal problem = %+v (%v)", problem, finErr)
+		}
+
+		// Critical coverage alert opens quickly (within minutes) and stall alert does NOT say ready to finish.
+		ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE)
+		ms.probedThroughAll(t, 5*time.Minute, appDom, apiDom)
+		cov := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE)
+		gapAl, ok := cov["dns-move-gap:batch:"+batchID+":unjoined"]
+		if !ok || gapAl.SubjectID != batchID || !strings.Contains(gapAl.Title, lateDom) {
+			t.Fatalf("Y2 coverage alert = %+v (all=%+v)", gapAl, cov)
+		}
+		ms.probedThroughAll(t, 25*time.Hour, appDom, apiDom)
+		stalled := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED)
+		if _, bad := stalled["dns-move-stalled:batch:"+batchID+":finish"]; bad {
+			t.Fatalf("Y2 stall alert wrongly said ready to finish: %+v", stalled)
+		}
+
+		// Join late.example.com into the batch -> verify -> coverage alert resolves -> Finish succeeds.
+		joinPlan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_JOIN_BATCH, ZoneBatch: true, BatchId: batchID,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ms.applyChange(t, joinPlan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("JOIN: %s (%s)", got.GetState(), got.GetError())
+		}
+		ms.answersAt(dnsproviders.HetznerDefaultNameservers, lateDom, first)
+		ms.observeMove(t, lateDom, "destination")
+		ms.probedThroughAll(t, 3*time.Minute, appDom, apiDom, lateDom)
+		ms.evaluate(t, lateDom)
+
+		// Coverage rule resolves after 5m of fine (standard DNS_MOVE_COVERAGE duration).
+		ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE)
+		ms.probedThroughAll(t, 5*time.Minute, appDom, apiDom, lateDom)
+		covAfter := ms.openAlerts(t, resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE)
+		if _, still := covAfter["dns-move-gap:batch:"+batchID+":unjoined"]; still {
+			t.Fatalf("Y2 coverage alert stayed open after JOIN: %+v", covAfter)
+		}
+
+		finPlan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: appDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_FINISH, ZoneBatch: true, BatchId: batchID,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ms.applyChange(t, finPlan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("Finish after JOIN: %s (%s)", got.GetState(), got.GetError())
+		}
+		if bRow := ms.batchRow(t, batchID); bRow.Phase != store.DNSMoveBatchFinished {
+			t.Fatalf("batch phase after Finish = %s, want finished", bRow.Phase)
+		}
+	})
+}
+
+// Y3, Y4, Y6, Y7: completeness refusals carry BatchID with empty Domain and
+// grammatical singular/plural verbs; a stale planned JOIN_BATCH is refused at
+// apply time after the batch ends without reviving it; and multi-member batch
+// Cancel reconciliation never calls p.Routes (full-install scan).
+func TestZoneBatchCompletenessLinksGrammarApplyTimeJoinAndNoFullScanOnCommit(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		t.Parallel()
+		ms := newDNSMoveStandOn(t, backend)
+		const aDom, bDom, cDom, lateDom = "a.example.com", "b.example.com", "c.example.com", "late.example.com"
+		first := ms.addrs[ms.server].String()
+
+		ms.publishOnOne(t, "a", aDom, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+		ms.publishOnOne(t, "b", bDom, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+		ms.publishOnOne(t, "c", cDom, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+		ms.answersAt(cftest.DefaultNameservers, aDom, first)
+		ms.answersAt(cftest.DefaultNameservers, bDom, first)
+		ms.answersAt(cftest.DefaultNameservers, cDom, first)
+		ms.del.SetZoneTTL("example.com", 60)
+		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
+			State: dnsproviders.DelegationAgreed, Nameservers: cftest.DefaultNameservers, ParentTTL: 60,
+		})
+
+		start, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: aDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START, DnsProvider: "hetzner", ZoneBatch: true,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ms.applyChange(t, start.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("Start: %s (%s)", got.GetState(), got.GetError())
+		}
+		batchID := ms.evaluate(t, aDom).BatchID
+		ms.evaluate(t, bDom)
+		ms.evaluate(t, cDom)
+
+		// Y3 & Y7 (plural: 2 missing): single-domain Cancel must carry BatchID, empty Domain, and "2 other domains in the zone aren't included".
+		_, pluralErr := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: aDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_CANCEL,
+		}))
+		var refused *connect.Error
+		if !errors.As(pluralErr, &refused) || !strings.Contains(pluralErr.Error(), "2 other domains in the zone aren't included") {
+			t.Fatalf("Y7 plural completeness refusal = %v", pluralErr)
+		}
+		var prob revision.DNSMoveProblem
+		if err := json.Unmarshal([]byte(refused.Meta().Get("Dockwell-Dns-Move")), &prob); err != nil ||
+			prob.BatchID != batchID || prob.Domain != "" || prob.Zone != "example.com" {
+			t.Fatalf("Y3 completeness problem = %+v (%v)", prob, err)
+		}
+
+		// Y7 (singular: 1 missing) & detach refusal ("1 other domain in the zone remains active"):
+		// cancel a + b (leaving c missing) via ProposeChange directly, and detach a + b leaving c.
+		clearMove := func(name, dom string) *dockwellv1.Edit {
+			return &dockwellv1.Edit{
+				Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: name},
+				Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+					Domain: dom, Service: "web", Port: 8080,
+					Publish: &resourcev1.RoutePublish{Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+				}}},
+				Servers: []string{ms.server},
+			}
+		}
+		_, singErr := ms.person.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+			Summary: "Partial cancel", Edits: []*dockwellv1.Edit{clearMove("a", aDom), clearMove("b", bDom)},
+		}))
+		if singErr == nil || !strings.Contains(singErr.Error(), "1 other domain in the zone isn't included") {
+			t.Fatalf("Y7 singular completeness refusal = %v", singErr)
+		}
+		detachEdit := func(name, dom string) *dockwellv1.Edit {
+			return &dockwellv1.Edit{
+				Resource: &dockwellv1.ResourceRef{Kind: string(route.Kind), Scope: ms.env, Name: name},
+				Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Route{Route: &resourcev1.Route{
+					Domain: dom, Service: "web", Port: 8080,
+					Publish: &resourcev1.RoutePublish{
+						Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS,
+						Move: &resourcev1.RouteDnsMove{Provider: "hetzner", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+					},
+				}}},
+				Servers: []string{ms.server},
+			}
+		}
+		_, detachErr := ms.person.ProposeChange(t.Context(), connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+			Summary: "Partial detach", Edits: []*dockwellv1.Edit{detachEdit("a", aDom), detachEdit("b", bDom)},
+		}))
+		if detachErr == nil || !strings.Contains(detachErr.Error(), "1 other domain in the zone remains active") {
+			t.Fatalf("Y7 singular detach refusal = %v", detachErr)
+		}
+
+		// Y6: publish late.example.com and plan JOIN_BATCH while the batch is active.
+		ms.publishOnOne(t, "late", lateDom, resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS)
+		staleJoin, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: aDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_JOIN_BATCH, ZoneBatch: true, BatchId: batchID,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Y4: wrap pub.Routes and cancel the whole 3-member batch; neither
+		// checkBatchEndCompleteness nor Committed's reconciliation may call p.Routes.
+		pub := ms.f.server.publisher
+		var routeScans atomic.Int32
+		origRoutes := pub.Routes
+		pub.Routes = func(ctx context.Context, tx *store.Tx) (map[string]*resourcev1.Route, error) {
+			routeScans.Add(1)
+			return origRoutes(ctx, tx)
+		}
+		t.Cleanup(func() { pub.Routes = origRoutes })
+
+		cancelPlan, err := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+			Domain: aDom, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_CANCEL, ZoneBatch: true, BatchId: batchID,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ms.applyChange(t, cancelPlan.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
+			t.Fatalf("whole-batch Cancel: %s (%s)", got.GetState(), got.GetError())
+		}
+		if scans := routeScans.Load(); scans != 0 {
+			t.Fatalf("Y4 batch Cancel ran %d full-install p.Routes scans, want 0 (must read members by RouteID only)", scans)
+		}
+		if bRow := ms.batchRow(t, batchID); bRow.Phase != store.DNSMoveBatchCancelled {
+			t.Fatalf("batch phase after Cancel = %s, want cancelled", bRow.Phase)
+		}
+
+		// Y6: applying the stale planned JOIN_BATCH after the batch ended must fail at apply time and NOT revive the batch.
+		pub.Routes = origRoutes
+		if err := ms.applyWithPasskey(t, staleJoin.Msg.GetChange()); err == nil {
+			t.Fatal("Y6 stale planned JOIN_BATCH succeeded after batch ended, want apply-time refusal")
+		}
+		if bRow := ms.batchRow(t, batchID); bRow.Phase != store.DNSMoveBatchCancelled {
+			t.Fatalf("Y6 ended batch was revived to %s after stale JOIN_BATCH", bRow.Phase)
+		}
+	})
+}

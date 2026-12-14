@@ -78,6 +78,8 @@ export function shouldShowBatchNameservers(batch: TrafficDnsMoveBatch): boolean 
     batch.phase === DnsMovePhase.DUAL_PUBLISHED &&
     !batch.dnssecActive &&
     !batch.toUnreadable &&
+    !batch.zoneRecordsUnreadable &&
+    !batch.blockedByOtherConnection &&
     unjoinedTotal === 0 &&
     blockedTotal === 0 &&
     (batch.detailCode === DnsMoveDetailCode.UNSPECIFIED ||
@@ -113,7 +115,28 @@ export function useBatchMoveLook(): (
       return { status: "deploying", label };
     }
     switch (batch.phase) {
-      case DnsMovePhase.VERIFIED:
+      case DnsMovePhase.VERIFIED: {
+        if (batch.zoneRecordsUnreadable || batch.detailCode === DnsMoveDetailCode.BATCH_ZONE_RECORDS_UNREADABLE) {
+          return { status: "degraded", label: t`Can't check zone records` };
+        }
+        const leftTotal =
+          batch.unjoinedDomains.length +
+          batch.hiddenUnjoined +
+          batch.blockedZoneDomains.length +
+          batch.hiddenBlockedZoneDomains;
+        if (batch.detailCode === DnsMoveDetailCode.BATCH_UNJOINED_AFTER_SWITCH || leftTotal > 0) {
+          const { fromLabel } = batchProviderLabels(batch);
+          return {
+            status: "down",
+            label:
+              leftTotal > 0
+                ? plural(leftTotal, {
+                    one: `# domain still on ${fromLabel}`,
+                    other: `# domains still on ${fromLabel}`,
+                  })
+                : t`Other domains still on ${fromLabel}`,
+          };
+        }
         if (!batch.canFinish && batch.finishReadyAt) {
           const until = timestampDate(batch.finishReadyAt);
           const span = formatWait(until, now);
@@ -121,6 +144,7 @@ export function useBatchMoveLook(): (
           return { status: "deploying", label: t`Ready to finish in ${span} · ${at}` };
         }
         return { status: "healthy", label: t`Ready to finish` };
+      }
       case DnsMovePhase.FINISHING:
         return { status: "deploying", label: t`Finishing move` };
       case DnsMovePhase.CANCELLING:
@@ -130,6 +154,9 @@ export function useBatchMoveLook(): (
       case DnsMovePhase.DELEGATED:
         return { status: "deploying", label: t`Waiting for answers at ${toLabel}` };
       case DnsMovePhase.DUAL_PUBLISHED: {
+        if (batch.zoneRecordsUnreadable || batch.detailCode === DnsMoveDetailCode.BATCH_ZONE_RECORDS_UNREADABLE) {
+          return { status: "degraded", label: t`Can't check zone records` };
+        }
         if (batch.detailCode === DnsMoveDetailCode.DNSSEC_UNCHECKED) {
           return { status: "degraded", label: t`Can't check DNSSEC` };
         }
@@ -140,6 +167,8 @@ export function useBatchMoveLook(): (
         if (
           batch.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_TUNNEL ||
           batch.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_CLOUD_ENTRY ||
+          batch.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_OTHER_CONNECTION ||
+          batch.blockedByOtherConnection ||
           blockedTotal > 0
         ) {
           return {
@@ -320,13 +349,21 @@ export function ZoneMoveBatchBody({
       ? formatDateTime(timestampDate(batch.finishReadyAt), i18n.locale)
       : undefined;
 
-  // Avoid duplicating the generic zone-hold detail when the specific Z1 hold card is shown.
+  // Avoid duplicating the generic zone-hold detail when the specific Z1/Y1/Y2 hold callout is shown.
   const isHoldDetailCode =
     batch.detailCode === DnsMoveDetailCode.BATCH_UNJOINED_DOMAINS ||
     batch.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_TUNNEL ||
-    batch.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_CLOUD_ENTRY;
+    batch.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_CLOUD_ENTRY ||
+    batch.detailCode === DnsMoveDetailCode.BATCH_BLOCKED_BY_OTHER_CONNECTION ||
+    batch.detailCode === DnsMoveDetailCode.BATCH_ZONE_RECORDS_UNREADABLE ||
+    batch.detailCode === DnsMoveDetailCode.BATCH_UNJOINED_AFTER_SWITCH;
+  const showHoldBox = blockedTotal > 0 || unjoinedTotal > 0 || batch.zoneRecordsUnreadable;
+  const postSwitch =
+    batch.phase === DnsMovePhase.VERIFIED ||
+    batch.phase === DnsMovePhase.DELEGATED ||
+    batch.detailCode === DnsMoveDetailCode.BATCH_UNJOINED_AFTER_SWITCH;
   const detailText =
-    isHoldDetailCode && (unjoinedTotal > 0 || blockedTotal > 0)
+    isHoldDetailCode && showHoldBox
       ? ""
       : dnsMoveDetail(
           batch.blockingDomain || zone,
@@ -346,7 +383,8 @@ export function ZoneMoveBatchBody({
   const blockedVisibleList = batch.blockedZoneDomains.join(", ");
   const unjoinedVisibleList = batch.unjoinedDomains.join(", ");
   const manualVisibleList = batch.manualZoneDomains.join(", ");
-  const showHoldBox = blockedTotal > 0 || unjoinedTotal > 0;
+  const otherConn = batch.blockedOtherConnection;
+  const fromConn = batch.fromProvider || fromLabel;
 
   const moreActions: MenuAction[] = [];
   if (batch.canCancel && batch.canAct && (!batch.toUnreadable || isInstallAdmin) && onCancel) {
@@ -460,28 +498,42 @@ export function ZoneMoveBatchBody({
       ) : null}
 
       {showHoldBox ? (
-        <Callout tone="warning" className="zone-batch-hold">
+        <Callout tone={postSwitch && !batch.zoneRecordsUnreadable ? "critical" : "warning"} className="zone-batch-hold">
           <div className="zone-batch-hold-stack">
+            {batch.zoneRecordsUnreadable ? (
+              <p className="zone-batch-hold-text">
+                {t`Dockwell couldn't read DNS receipts for ${zone}, so nameservers are held until every route in the zone can be checked.`}
+              </p>
+            ) : null}
             {blockedTotal > 0 ? (
               <p className="zone-batch-hold-text">
-                {batch.blockedByTunnel && !batch.blockedByCloudEntry
-                  ? batch.hiddenBlockedZoneDomains === 0 && batch.blockedZoneDomains.length <= 4
-                    ? t`Nameserver switch is held because ${blockedVisibleList} uses a Cloudflare tunnel on ${fromLabel}. Move it off the tunnel or remove its route before switching nameservers.`
+                {batch.blockedByOtherConnection && !batch.blockedByTunnel && !batch.blockedByCloudEntry
+                  ? batch.hiddenBlockedZoneDomains === 0 && batch.blockedZoneDomains.length <= 4 && otherConn
+                    ? batch.blockedZoneDomains.length === 1
+                      ? t`${blockedVisibleList} publishes through ${otherConn}, another connection to ${zone}. Publish it through ${fromConn} to add it to the move.`
+                      : t`${blockedVisibleList} publish through ${otherConn}, another connection to ${zone}. Publish them through ${fromConn} to add them to the move.`
                     : plural(blockedTotal, {
-                        one: `Nameserver switch is held because # domain in ${zone} uses a Cloudflare tunnel on ${fromLabel}. Move it off the tunnel or remove its route before switching nameservers.`,
-                        other: `Nameserver switch is held because # domains in ${zone} use a Cloudflare tunnel on ${fromLabel}. Move them off the tunnel or remove their routes before switching nameservers.`,
+                        one: `# domain in ${zone} publishes through another connection to ${zone}. Publish it through ${fromConn} to add it to the move.`,
+                        other: `# domains in ${zone} publish through another connection to ${zone}. Publish them through ${fromConn} to add them to the move.`,
                       })
-                  : batch.blockedByCloudEntry && !batch.blockedByTunnel
+                  : batch.blockedByTunnel && !batch.blockedByCloudEntry && !batch.blockedByOtherConnection
                     ? batch.hiddenBlockedZoneDomains === 0 && batch.blockedZoneDomains.length <= 4
-                      ? t`Nameserver switch is held because ${blockedVisibleList} uses a Hetzner cloud entry on ${fromLabel}. Remove its Hetzner entry before switching nameservers.`
+                      ? t`Nameserver switch is held because ${blockedVisibleList} uses a Cloudflare tunnel on ${fromLabel}. Move it off the tunnel or remove its route before switching nameservers.`
                       : plural(blockedTotal, {
-                          one: `Nameserver switch is held because # domain in ${zone} uses a Hetzner cloud entry on ${fromLabel}. Remove its Hetzner entry before switching nameservers.`,
-                          other: `Nameserver switch is held because # domains in ${zone} use a Hetzner cloud entry on ${fromLabel}. Remove their Hetzner entries before switching nameservers.`,
+                          one: `Nameserver switch is held because # domain in ${zone} uses a Cloudflare tunnel on ${fromLabel}. Move it off the tunnel or remove its route before switching nameservers.`,
+                          other: `Nameserver switch is held because # domains in ${zone} use a Cloudflare tunnel on ${fromLabel}. Move them off the tunnel or remove their routes before switching nameservers.`,
                         })
-                    : plural(blockedTotal, {
-                        one: `Nameserver switch is held because # domain in ${zone} uses a tunnel or Hetzner cloud entry on ${fromLabel}. Move it off the tunnel or remove the cloud entry before switching nameservers.`,
-                        other: `Nameserver switch is held because # domains in ${zone} use a tunnel or Hetzner cloud entry on ${fromLabel}. Move them off the tunnel or remove the cloud entries before switching nameservers.`,
-                      })}
+                    : batch.blockedByCloudEntry && !batch.blockedByTunnel && !batch.blockedByOtherConnection
+                      ? batch.hiddenBlockedZoneDomains === 0 && batch.blockedZoneDomains.length <= 4
+                        ? t`Nameserver switch is held because ${blockedVisibleList} uses a Hetzner cloud entry on ${fromLabel}. Remove its Hetzner entry before switching nameservers.`
+                        : plural(blockedTotal, {
+                            one: `Nameserver switch is held because # domain in ${zone} uses a Hetzner cloud entry on ${fromLabel}. Remove its Hetzner entry before switching nameservers.`,
+                            other: `Nameserver switch is held because # domains in ${zone} use a Hetzner cloud entry on ${fromLabel}. Remove their Hetzner entries before switching nameservers.`,
+                          })
+                      : plural(blockedTotal, {
+                          one: `Nameserver switch is held because # domain in ${zone} uses a tunnel, cloud entry, or another connection to ${zone}. Update or remove it before switching nameservers.`,
+                          other: `Nameserver switch is held because # domains in ${zone} use a tunnel, cloud entry, or another connection to ${zone}. Update or remove them before switching nameservers.`,
+                        })}
               </p>
             ) : null}
             {blockedTotal > 0 && batch.hiddenBlockedZoneDomains > 0 ? (
@@ -494,12 +546,19 @@ export function ZoneMoveBatchBody({
             ) : null}
             {unjoinedTotal > 0 ? (
               <p className="zone-batch-hold-text">
-                {batch.hiddenUnjoined === 0 && batch.unjoinedDomains.length <= 4
-                  ? t`Add ${unjoinedVisibleList} to this move before switching ${zone}'s nameservers.`
-                  : plural(unjoinedTotal, {
-                      one: `Add # more domain in ${zone} still on ${fromLabel} before switching nameservers.`,
-                      other: `Add # more domains in ${zone} still on ${fromLabel} before switching nameservers.`,
-                    })}
+                {postSwitch
+                  ? batch.hiddenUnjoined === 0 && batch.unjoinedDomains.length <= 4
+                    ? t`${unjoinedVisibleList} is still on ${fromLabel} after ${zone} switched to ${toLabel}, so it doesn't resolve. Add it to this move or remove its route before finishing.`
+                    : plural(unjoinedTotal, {
+                        one: `# domain in ${zone} is still on ${fromLabel} after ${zone} switched to ${toLabel}, so it doesn't resolve. Add it to this move or remove its route before finishing.`,
+                        other: `# domains in ${zone} are still on ${fromLabel} after ${zone} switched to ${toLabel}, so they don't resolve. Add them to this move or remove their routes before finishing.`,
+                      })
+                  : batch.hiddenUnjoined === 0 && batch.unjoinedDomains.length <= 4
+                    ? t`Add ${unjoinedVisibleList} to this move before switching ${zone}'s nameservers.`
+                    : plural(unjoinedTotal, {
+                        one: `Add # more domain in ${zone} still on ${fromLabel} before switching nameservers.`,
+                        other: `Add # more domains in ${zone} still on ${fromLabel} before switching nameservers.`,
+                      })}
               </p>
             ) : null}
             {unjoinedTotal > batch.joinableUnjoined ? (

@@ -78,6 +78,72 @@ func (h *Handler) providerZones(ctx context.Context, provider string) []string {
 	return saved.Spec.GetZones()
 }
 
+func (h *Handler) allProviderZonesAndKinds(ctx context.Context) (map[string][]string, map[string]string) {
+	zones := map[string][]string{}
+	kinds := map[string]string{}
+	if h.DNS == nil {
+		return zones, kinds
+	}
+	all, err := h.DNS.All(ctx)
+	if err != nil {
+		return zones, kinds
+	}
+	for i := range all {
+		zones[all[i].Name] = all[i].Spec.GetZones()
+		kinds[all[i].Name] = all[i].Spec.GetProvider()
+	}
+	return zones, kinds
+}
+
+func zoneCandidatesOf(allRoutes []zoneRoute) []publish.ZoneCandidateRoute {
+	out := make([]publish.ZoneCandidateRoute, 0, len(allRoutes))
+	for i := range allRoutes {
+		zr := allRoutes[i]
+		p := zr.br.spec.GetPublish()
+		out = append(out, publish.ZoneCandidateRoute{
+			RouteID:       zr.br.res.ID,
+			Domain:        zr.domain,
+			Provider:      p.GetProvider(),
+			Way:           p.GetWay(),
+			MoveProvider:  p.GetMove().GetProvider(),
+			HasCloudEntry: zr.hasCloudEntry,
+			Manual:        zr.manual,
+			ProjectID:     zr.projectID,
+		})
+	}
+	return out
+}
+
+// classifyZoneHold delegates to the single shared publish.ClassifyZoneRoutes
+// helper inside a read transaction, failing closed (RecordsUnreadable) when the
+// store cannot be read (Z1, Y1).
+func (h *Handler) classifyZoneHold(ctx context.Context, q publish.ZoneHoldQuery, allRoutes []zoneRoute) publish.ZoneHoldResult {
+	if q.ProviderZones == nil || q.ProviderKinds == nil {
+		pz, pk := h.allProviderZonesAndKinds(ctx)
+		if q.ProviderZones == nil {
+			q.ProviderZones = pz
+		}
+		if q.ProviderKinds == nil {
+			q.ProviderKinds = pk
+		}
+	}
+	if len(q.FromZones) == 0 && q.FromProvider != "" {
+		q.FromZones = q.ProviderZones[q.FromProvider]
+	}
+	candidates := zoneCandidatesOf(allRoutes)
+	if h.db == nil {
+		return publish.ClassifyZoneRoutes(ctx, nil, q, candidates)
+	}
+	var res publish.ZoneHoldResult
+	if err := h.db.View(ctx, func(tx *store.Tx) error {
+		res = publish.ClassifyZoneRoutes(ctx, tx, q, candidates)
+		return nil
+	}); err != nil {
+		return publish.ZoneHoldResult{RecordsUnreadable: true}
+	}
+	return res
+}
+
 // activeCloudEntryDomains returns lowercase domains with a non-retired cloud
 // entry in one query, so zone-move checks never do per-domain lookups (Z1, Z11).
 func activeCloudEntryDomains(ctx context.Context, tx *store.Tx) map[string]bool {
@@ -260,37 +326,62 @@ func (h *Handler) zoneBatchPreview(ctx context.Context, domain, selfProjectID st
 		}
 	}
 
+	var selfRouteID string
+	for i := range allRoutes {
+		if allRoutes[i].domain == strings.ToLower(strings.TrimSpace(domain)) {
+			selfRouteID = allRoutes[i].br.res.ID
+			break
+		}
+	}
+	hold := h.classifyZoneHold(ctx, publish.ZoneHoldQuery{
+		Zone:           zone,
+		FromProvider:   fromProvider,
+		FromZones:      fromZones,
+		AnchorRouteIDs: []string{selfRouteID},
+	}, allRoutes)
 	var visible []string
 	var hidden int32
 	canAct := true
 	total := 0
-	for i := range allRoutes {
-		zr := allRoutes[i]
-		p := zr.br.spec.GetPublish()
-		if zr.manual || p.GetProvider() != fromProvider || (!isDirectMoveWay(p.GetWay()) && !isTunnelWay(p.GetWay())) {
-			continue
-		}
-		if !routeInZone(fromZones, zone, zr.domain) {
-			continue
-		}
-		total++
-		if !callerCanActOnProject(ctx, zr.projectID) {
-			canAct = false
-		}
-		if callerCanViewProject(ctx, zr.projectID) {
-			visible = append(visible, zr.domain)
-		} else {
-			hidden++
+	for _, list := range [][]publish.ZoneCandidateRoute{hold.Unjoined, hold.StandaloneMoves, hold.BlockedTunnel, hold.BlockedCloudEntry} {
+		for i := range list {
+			zr := list[i]
+			total++
+			if !callerCanActOnProject(ctx, zr.ProjectID) {
+				canAct = false
+			}
+			if callerCanViewProject(ctx, zr.ProjectID) {
+				visible = append(visible, zr.Domain)
+			} else {
+				hidden++
+			}
 		}
 	}
-	if total < 2 {
+	var visibleOther []publish.ZoneCandidateRoute
+	var otherDomains []string
+	var hiddenOther int32
+	for i := range hold.BlockedOtherConn {
+		zr := hold.BlockedOtherConn[i]
+		if callerCanViewProject(ctx, zr.ProjectID) {
+			visibleOther = append(visibleOther, zr)
+			otherDomains = append(otherDomains, zr.Domain)
+		} else {
+			hiddenOther++
+		}
+	}
+	slices.Sort(visible)
+	slices.Sort(otherDomains)
+	if total < 2 && len(hold.BlockedOtherConn) == 0 {
 		return nil, nil
 	}
 	return &dockwellv1.DnsZoneBatchPreview{
-		Zone:          zone,
-		Domains:       visible,
-		HiddenDomains: hidden,
-		CanAct:        canAct,
+		Zone:                                zone,
+		Domains:                             visible,
+		HiddenDomains:                       hidden,
+		CanAct:                              canAct,
+		BlockedOtherConnectionDomains:       otherDomains,
+		HiddenBlockedOtherConnectionDomains: hiddenOther,
+		BlockedOtherConnection:              publish.SingleOtherConnection(visibleOther),
 	}, nil
 }
 
@@ -353,59 +444,71 @@ func (h *Handler) trafficMoveBatchProto(ctx context.Context, bv *publish.BatchVi
 
 	fromZones := h.providerZones(ctx, bv.Batch.FromProvider)
 	zone := strings.ToLower(bv.Batch.Zone)
+	memberRouteIDs := make([]string, 0, len(bv.Members))
+	for i := range bv.Members {
+		if bv.Members[i].Move.RouteID != "" {
+			memberRouteIDs = append(memberRouteIDs, bv.Members[i].Move.RouteID)
+		}
+	}
+	hold := h.classifyZoneHold(ctx, publish.ZoneHoldQuery{
+		Zone:             zone,
+		FromProvider:     bv.Batch.FromProvider,
+		FromProviderKind: bv.Batch.FromProviderKind,
+		FromZoneID:       bv.Batch.FromZoneID,
+		ToProvider:       bv.Batch.ToProvider,
+		FromZones:        fromZones,
+		Excluded:         inBatch,
+		AnchorRouteIDs:   memberRouteIDs,
+	}, allRoutes)
+
 	var unjoined []string
 	var hiddenUnjoined int32
 	var joinableUnjoined int32
+	for i := range hold.Unjoined {
+		zr := hold.Unjoined[i]
+		if callerCanActOnProject(ctx, zr.ProjectID) {
+			joinableUnjoined++
+		}
+		if callerCanViewProject(ctx, zr.ProjectID) {
+			unjoined = append(unjoined, zr.Domain)
+		} else {
+			hiddenUnjoined++
+		}
+	}
 	var blocked []string
 	var hiddenBlocked int32
-	var blockedByTunnel, blockedByCloudEntry bool
-	var manualDomains []string
-	var hiddenManual int32
-	if zone != "" {
-		for i := range allRoutes {
-			zr := allRoutes[i]
-			if inBatch[zr.domain] || !routeInZone(fromZones, zone, zr.domain) {
-				continue
-			}
-			if zr.manual {
-				if callerCanViewProject(ctx, zr.projectID) {
-					manualDomains = append(manualDomains, zr.domain)
-				} else {
-					hiddenManual++
-				}
-				continue
-			}
-			p := zr.br.spec.GetPublish()
-			if p.GetProvider() != bv.Batch.FromProvider {
-				continue
-			}
-			if isTunnelWay(p.GetWay()) || zr.hasCloudEntry {
-				if isTunnelWay(p.GetWay()) {
-					blockedByTunnel = true
-				}
-				if zr.hasCloudEntry {
-					blockedByCloudEntry = true
-				}
-				if callerCanViewProject(ctx, zr.projectID) {
-					blocked = append(blocked, zr.domain)
-				} else {
-					hiddenBlocked++
-				}
-				continue
-			}
-			if p.GetMove() != nil || !isDirectMoveWay(p.GetWay()) {
-				continue
-			}
-			if callerCanActOnProject(ctx, zr.projectID) {
-				joinableUnjoined++
-			}
-			if callerCanViewProject(ctx, zr.projectID) {
-				unjoined = append(unjoined, zr.domain)
+	blockedByTunnel := len(hold.BlockedTunnel) > 0
+	blockedByCloudEntry := len(hold.BlockedCloudEntry) > 0
+	blockedByOtherConn := len(hold.BlockedOtherConn) > 0
+	var visibleOtherConn []publish.ZoneCandidateRoute
+	for _, list := range [][]publish.ZoneCandidateRoute{hold.BlockedTunnel, hold.BlockedCloudEntry, hold.BlockedOtherConn, hold.StandaloneMoves} {
+		for i := range list {
+			zr := list[i]
+			if callerCanViewProject(ctx, zr.ProjectID) {
+				blocked = append(blocked, zr.Domain)
 			} else {
-				hiddenUnjoined++
+				hiddenBlocked++
 			}
 		}
 	}
+	for i := range hold.BlockedOtherConn {
+		if callerCanViewProject(ctx, hold.BlockedOtherConn[i].ProjectID) {
+			visibleOtherConn = append(visibleOtherConn, hold.BlockedOtherConn[i])
+		}
+	}
+	var manualDomains []string
+	var hiddenManual int32
+	for i := range hold.Manual {
+		zr := hold.Manual[i]
+		if callerCanViewProject(ctx, zr.ProjectID) {
+			manualDomains = append(manualDomains, zr.Domain)
+		} else {
+			hiddenManual++
+		}
+	}
+	slices.Sort(unjoined)
+	slices.Sort(blocked)
+	slices.Sort(manualDomains)
 
 	blockingDomain := bv.BlockingDomain
 	detailNS, detailType, detailAddr := bv.DetailNameserver, bv.DetailRecordType, bv.DetailAddress
@@ -418,21 +521,39 @@ func (h *Handler) trafficMoveBatchProto(ctx context.Context, bv *publish.BatchVi
 	}
 
 	canJoin := joinableUnjoined > 0 && !isTerminatingBatchPhase(bv.Phase)
+	canFinish := bv.CanFinish
 	expectedNS := slices.Clone(bv.ExpectedNameservers)
 	detailCode := bv.DetailCode
 
-	// Z1: hold registrar switch nameservers while any unjoined, tunnel or
-	// cloud-entry Dockwell domain still sits on from_provider in this zone.
+	// Z1, Y1, Y2: hold registrar switch nameservers (and post-switch Finish)
+	// while any unjoined, tunnel, cloud-entry or other-connection Dockwell
+	// domain sits in the source zone, or when zone receipts cannot be read.
 	hasUnjoined := len(unjoined)+int(hiddenUnjoined) > 0
 	hasBlocked := len(blocked)+int(hiddenBlocked) > 0
-	if hasUnjoined || hasBlocked {
+	zoneUnreadable := hold.RecordsUnreadable
+	anyPostSwitch := bv.Phase == store.DNSMoveVerified || bv.Phase == store.DNSMoveDelegated ||
+		slices.ContainsFunc(bv.Members, func(mv *publish.MoveView) bool {
+			return mv.Move.Phase == store.DNSMoveVerified || mv.Move.Phase == store.DNSMoveDelegated
+		})
+	if hasUnjoined || hasBlocked || zoneUnreadable {
 		expectedNS = nil
-		if bv.Phase == store.DNSMoveDualPublished && detailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED {
+		if !isTerminatingBatchPhase(bv.Phase) && anyPostSwitch {
+			canFinish = false
+			if zoneUnreadable {
+				detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
+			} else {
+				detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
+			}
+		} else if bv.Phase == store.DNSMoveDualPublished && (detailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED || zoneUnreadable) {
 			switch {
+			case zoneUnreadable:
+				detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
 			case blockedByTunnel:
 				detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
 			case blockedByCloudEntry:
 				detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
+			case blockedByOtherConn:
+				detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
 			default:
 				detailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
 			}
@@ -449,7 +570,7 @@ func (h *Handler) trafficMoveBatchProto(ctx context.Context, bv *publish.BatchVi
 		Phase:                    dnsMovePhaseProto(bv.Phase),
 		Members:                  members,
 		HiddenMembers:            hiddenMembers,
-		CanFinish:                bv.CanFinish,
+		CanFinish:                canFinish,
 		CanCancel:                bv.CanCancel,
 		CancelBlockedCode:        bv.CancelBlockedCode,
 		CanAct:                   canAct,
@@ -471,6 +592,9 @@ func (h *Handler) trafficMoveBatchProto(ctx context.Context, bv *publish.BatchVi
 		HiddenBlockedZoneDomains: hiddenBlocked,
 		BlockedByTunnel:          blockedByTunnel,
 		BlockedByCloudEntry:      blockedByCloudEntry,
+		BlockedByOtherConnection: blockedByOtherConn,
+		ZoneRecordsUnreadable:    zoneUnreadable,
+		BlockedOtherConnection:   publish.SingleOtherConnection(visibleOtherConn),
 		ManualZoneDomains:        manualDomains,
 		HiddenManualZoneDomains:  hiddenManual,
 	}
@@ -487,8 +611,9 @@ func (h *Handler) trafficMoveBatchProto(ctx context.Context, bv *publish.BatchVi
 }
 
 // applyStandaloneZoneSiblingHold withholds Copy nameservers on a standalone
-// single-domain move when other Dockwell domains in the same zone are still on
-// from_provider, so switching nameservers cannot silently take them dark (Z5).
+// single-domain move when other Dockwell domains in the same zone still sit in
+// the source zone (on from_provider or another connection to the same zone ID),
+// or when zone receipts cannot be read (Z5, Y1).
 func (h *Handler) applyStandaloneZoneSiblingHold(ctx context.Context, path *dockwellv1.TrafficPath, mv *publish.MoveView, allRoutes []zoneRoute) {
 	if path == nil || path.GetDnsMove() == nil || mv == nil || mv.Move.BatchID != "" {
 		return
@@ -501,58 +626,58 @@ func (h *Handler) applyStandaloneZoneSiblingHold(ctx context.Context, path *dock
 		return
 	}
 	selfProject := ""
+	selfRouteID := mv.Move.RouteID
 	for i := range allRoutes {
 		if allRoutes[i].domain == dom {
 			selfProject = allRoutes[i].projectID
+			if selfRouteID == "" {
+				selfRouteID = allRoutes[i].br.res.ID
+			}
 			break
 		}
 	}
-	canStartBatch := callerCanActOnProject(ctx, selfProject)
+	hold := h.classifyZoneHold(ctx, publish.ZoneHoldQuery{
+		Zone:             zone,
+		FromProvider:     fromProvider,
+		FromProviderKind: mv.Move.FromProviderKind,
+		FromZoneID:       mv.Move.FromZoneID,
+		ToProvider:       mv.Move.ToProvider,
+		FromZones:        fromZones,
+		Excluded:         map[string]bool{dom: true},
+		AnchorRouteIDs:   []string{selfRouteID},
+	}, allRoutes)
+	canStartBatch := callerCanActOnProject(ctx, selfProject) && !hold.HasBlocker() && !hold.RecordsUnreadable
 	var siblings []string
 	var hiddenSiblings int32
-	var blockedTunnel, blockedCloud bool
-	for i := range allRoutes {
-		zr := allRoutes[i]
-		if zr.domain == dom || zr.manual || !routeInZone(fromZones, zone, zr.domain) {
-			continue
-		}
-		p := zr.br.spec.GetPublish()
-		if p.GetProvider() != fromProvider {
-			continue
-		}
-		if isTunnelWay(p.GetWay()) || zr.hasCloudEntry {
-			if isTunnelWay(p.GetWay()) {
-				blockedTunnel = true
+	for _, list := range [][]publish.ZoneCandidateRoute{hold.Unjoined, hold.StandaloneMoves, hold.BlockedTunnel, hold.BlockedCloudEntry, hold.BlockedOtherConn} {
+		for i := range list {
+			zr := list[i]
+			if zr.MoveProvider != "" && zr.MoveProvider != mv.Move.ToProvider {
+				canStartBatch = false
 			}
-			if zr.hasCloudEntry {
-				blockedCloud = true
+			if !callerCanActOnProject(ctx, zr.ProjectID) {
+				canStartBatch = false
 			}
-			canStartBatch = false
-			if callerCanViewProject(ctx, zr.projectID) {
-				siblings = append(siblings, zr.domain)
+			if callerCanViewProject(ctx, zr.ProjectID) {
+				siblings = append(siblings, zr.Domain)
 			} else {
 				hiddenSiblings++
 			}
-			continue
-		}
-		if !isDirectMoveWay(p.GetWay()) {
-			continue
-		}
-		if sm := p.GetMove(); sm != nil && sm.GetProvider() != mv.Move.ToProvider {
-			canStartBatch = false
-		}
-		if !callerCanActOnProject(ctx, zr.projectID) {
-			canStartBatch = false
-		}
-		if callerCanViewProject(ctx, zr.projectID) {
-			siblings = append(siblings, zr.domain)
-		} else {
-			hiddenSiblings++
 		}
 	}
-	if len(siblings)+int(hiddenSiblings) == 0 {
+	slices.Sort(siblings)
+	if len(siblings)+int(hiddenSiblings) == 0 && !hold.RecordsUnreadable {
 		return
 	}
+	var visibleOther []publish.ZoneCandidateRoute
+	for i := range hold.BlockedOtherConn {
+		if callerCanViewProject(ctx, hold.BlockedOtherConn[i].ProjectID) {
+			visibleOther = append(visibleOther, hold.BlockedOtherConn[i])
+		}
+	}
+	blockedTunnel := len(hold.BlockedTunnel) > 0
+	blockedCloud := len(hold.BlockedCloudEntry) > 0
+	blockedOther := len(hold.BlockedOtherConn) > 0
 	dm := path.DnsMove
 	dm.ExpectedNameservers = nil
 	dm.SiblingZoneDomains = siblings
@@ -560,12 +685,19 @@ func (h *Handler) applyStandaloneZoneSiblingHold(ctx context.Context, path *dock
 	dm.CanStartZoneBatch = canStartBatch
 	dm.SiblingBlockedByTunnel = blockedTunnel
 	dm.SiblingBlockedByCloudEntry = blockedCloud
-	if dm.Phase == dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_DUAL_PUBLISHED && dm.DetailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED {
+	dm.SiblingBlockedByOtherConnection = blockedOther
+	dm.SiblingZoneRecordsUnreadable = hold.RecordsUnreadable
+	dm.SiblingOtherConnection = publish.SingleOtherConnection(visibleOther)
+	if dm.Phase == dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_DUAL_PUBLISHED && (dm.DetailCode == dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_UNSPECIFIED || hold.RecordsUnreadable) {
 		switch {
+		case hold.RecordsUnreadable:
+			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
 		case blockedTunnel:
 			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
 		case blockedCloud:
 			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
+		case blockedOther:
+			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
 		default:
 			dm.DetailCode = dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
 		}
@@ -665,6 +797,29 @@ func (h *Handler) planDNSMoveBatch(
 			_, toLabel := h.moveProviderLabels(ctx, fromProvider, existing.ToProvider)
 			return nil, connect.NewError(connect.CodeFailedPrecondition,
 				fmt.Errorf("%s already has a zone move in progress to %s. Add domains to that move, or finish or cancel it first", zone, toLabel))
+		}
+
+		// Y1: refuse Start if another domain publishes into the same source zone
+		// through a second DNS connection, or if zone receipts cannot be read.
+		startHold := h.classifyZoneHold(ctx, publish.ZoneHoldQuery{
+			Zone:           zone,
+			FromProvider:   fromProvider,
+			ToProvider:     toProvider,
+			FromZones:      fromZones,
+			AnchorRouteIDs: []string{anchorRoute.res.ID},
+		}, allRoutes)
+		if startHold.RecordsUnreadable {
+			return nil, connect.NewError(connect.CodeUnavailable,
+				fmt.Errorf("couldn't read DNS receipts for %s to verify every route in the zone before starting the move. Try again in a moment", zone))
+		}
+		if len(startHold.BlockedOtherConn) > 0 {
+			zr := startHold.BlockedOtherConn[0]
+			if callerCanViewProject(ctx, zr.ProjectID) {
+				return nil, connect.NewError(connect.CodeFailedPrecondition,
+					fmt.Errorf("%s publishes through %s, another connection to %s, so switching %s's nameservers would take it offline. Publish %s through %s before moving the zone", zr.Domain, zr.Provider, zone, zone, zr.Domain, fromProvider))
+			}
+			return nil, connect.NewError(connect.CodeFailedPrecondition,
+				fmt.Errorf("another domain in %s publishes through a different connection to the same zone, so switching %s's nameservers would take it offline. Ask an install admin to publish it through %s first", zone, zone, fromProvider))
 		}
 
 		// Inspect every route in from_zone on from_provider across all projects.

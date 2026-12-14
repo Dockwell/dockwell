@@ -968,6 +968,16 @@ const (
 	// Another domain in the same zone uses a cloud entry on the source provider,
 	// so it must be removed before switching nameservers (ADR 0138, part c).
 	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY DnsMoveDetailCode = 44
+	// Another domain in the same zone publishes through a different DNS
+	// connection to the same source zone, so switching nameservers would take it
+	// offline (ADR 0138, part c).
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION DnsMoveDetailCode = 45
+	// Dockwell could not read DNS receipts for routes in the zone, so
+	// nameservers are held until every route can be verified (ADR 0138, part c).
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE DnsMoveDetailCode = 46
+	// Public DNS switched to the destination provider while another domain in the
+	// zone is still on the source provider and not resolving (ADR 0138, part c).
+	DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH DnsMoveDetailCode = 47
 )
 
 // Enum value maps for DnsMoveDetailCode.
@@ -1018,53 +1028,59 @@ var (
 		42: "DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS",
 		43: "DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL",
 		44: "DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY",
+		45: "DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION",
+		46: "DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE",
+		47: "DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH",
 	}
 	DnsMoveDetailCode_value = map[string]int32{
-		"DNS_MOVE_DETAIL_CODE_UNSPECIFIED":                      0,
-		"DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER":       1,
-		"DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_MISSING":       2,
-		"DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_HELD":          3,
-		"DNS_MOVE_DETAIL_CODE_DESTINATION_UNREADABLE":           4,
-		"DNS_MOVE_DETAIL_CODE_NO_ASSIGNED_NAMESERVERS":          5,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_NO_REPLY":              6,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_SERVFAIL":              7,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_NXDOMAIN":              8,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_NO_NS":                 9,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_DISABLED":              10,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_SPLIT":                 11,
-		"DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_MISMATCH":       12,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_MIXED":                 13,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER":                 14,
-		"DNS_MOVE_DETAIL_CODE_DNSSEC_ACTIVE":                    15,
-		"DNS_MOVE_DETAIL_CODE_AUTH_UNREACHABLE":                 16,
-		"DNS_MOVE_DETAIL_CODE_AUTH_DNS_ERROR":                   17,
-		"DNS_MOVE_DETAIL_CODE_AUTH_NOT_AUTHORITATIVE":           18,
-		"DNS_MOVE_DETAIL_CODE_AUTH_NO_RECORDS":                  19,
-		"DNS_MOVE_DETAIL_CODE_AUTH_MISSING_ADDRESS":             20,
-		"DNS_MOVE_DETAIL_CODE_PROXIED_RECORD_MISSING":           21,
-		"DNS_MOVE_DETAIL_CODE_QUIET_WAIT":                       22,
-		"DNS_MOVE_DETAIL_CODE_CANCEL_QUIET_WAIT":                23,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_AT_DESTINATION":        24,
-		"DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_UNAVAILABLE":    25,
-		"DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED":                 26,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING":             27,
-		"DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE":                28,
-		"DNS_MOVE_DETAIL_CODE_MOVE_CHANGED":                     29,
-		"DNS_MOVE_DETAIL_CODE_FINISHING":                        30,
-		"DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE":               31,
-		"DNS_MOVE_DETAIL_CODE_CANCELLING":                       32,
-		"DNS_MOVE_DETAIL_CODE_DNSSEC_QUIET_WAIT":                33,
-		"DNS_MOVE_DETAIL_CODE_DNSSEC_DELEGATION_AT_DESTINATION": 34,
-		"DNS_MOVE_DETAIL_CODE_DELEGATION_AT_SOURCE":             35,
-		"DNS_MOVE_DETAIL_CODE_DNSSEC_SWITCH_WAIT":               36,
-		"DNS_MOVE_DETAIL_CODE_RECORD_CHANGED":                   37,
-		"DNS_MOVE_DETAIL_CODE_LAST_RECORD":                      38,
-		"DNS_MOVE_DETAIL_CODE_RELEASING":                        39,
-		"DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4":                     40,
-		"DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY":           41,
-		"DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS":           42,
-		"DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL":          43,
-		"DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY":     44,
+		"DNS_MOVE_DETAIL_CODE_UNSPECIFIED":                       0,
+		"DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER":        1,
+		"DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_MISSING":        2,
+		"DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_HELD":           3,
+		"DNS_MOVE_DETAIL_CODE_DESTINATION_UNREADABLE":            4,
+		"DNS_MOVE_DETAIL_CODE_NO_ASSIGNED_NAMESERVERS":           5,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_NO_REPLY":               6,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_SERVFAIL":               7,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_NXDOMAIN":               8,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_NO_NS":                  9,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_DISABLED":               10,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_SPLIT":                  11,
+		"DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_MISMATCH":        12,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_MIXED":                  13,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER":                  14,
+		"DNS_MOVE_DETAIL_CODE_DNSSEC_ACTIVE":                     15,
+		"DNS_MOVE_DETAIL_CODE_AUTH_UNREACHABLE":                  16,
+		"DNS_MOVE_DETAIL_CODE_AUTH_DNS_ERROR":                    17,
+		"DNS_MOVE_DETAIL_CODE_AUTH_NOT_AUTHORITATIVE":            18,
+		"DNS_MOVE_DETAIL_CODE_AUTH_NO_RECORDS":                   19,
+		"DNS_MOVE_DETAIL_CODE_AUTH_MISSING_ADDRESS":              20,
+		"DNS_MOVE_DETAIL_CODE_PROXIED_RECORD_MISSING":            21,
+		"DNS_MOVE_DETAIL_CODE_QUIET_WAIT":                        22,
+		"DNS_MOVE_DETAIL_CODE_CANCEL_QUIET_WAIT":                 23,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_AT_DESTINATION":         24,
+		"DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_UNAVAILABLE":     25,
+		"DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED":                  26,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING":              27,
+		"DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE":                 28,
+		"DNS_MOVE_DETAIL_CODE_MOVE_CHANGED":                      29,
+		"DNS_MOVE_DETAIL_CODE_FINISHING":                         30,
+		"DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE":                31,
+		"DNS_MOVE_DETAIL_CODE_CANCELLING":                        32,
+		"DNS_MOVE_DETAIL_CODE_DNSSEC_QUIET_WAIT":                 33,
+		"DNS_MOVE_DETAIL_CODE_DNSSEC_DELEGATION_AT_DESTINATION":  34,
+		"DNS_MOVE_DETAIL_CODE_DELEGATION_AT_SOURCE":              35,
+		"DNS_MOVE_DETAIL_CODE_DNSSEC_SWITCH_WAIT":                36,
+		"DNS_MOVE_DETAIL_CODE_RECORD_CHANGED":                    37,
+		"DNS_MOVE_DETAIL_CODE_LAST_RECORD":                       38,
+		"DNS_MOVE_DETAIL_CODE_RELEASING":                         39,
+		"DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4":                      40,
+		"DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY":            41,
+		"DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS":            42,
+		"DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL":           43,
+		"DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY":      44,
+		"DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION": 45,
+		"DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE":     46,
+		"DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH":       47,
 	}
 )
 
@@ -6242,8 +6258,13 @@ type TrafficDnsMove struct {
 	// True when a sibling domain in the zone uses a tunnel or cloud entry.
 	SiblingBlockedByTunnel     bool `protobuf:"varint,38,opt,name=sibling_blocked_by_tunnel,json=siblingBlockedByTunnel,proto3" json:"sibling_blocked_by_tunnel,omitempty"`
 	SiblingBlockedByCloudEntry bool `protobuf:"varint,39,opt,name=sibling_blocked_by_cloud_entry,json=siblingBlockedByCloudEntry,proto3" json:"sibling_blocked_by_cloud_entry,omitempty"`
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
+	// True when a sibling domain publishes through another connection to the same
+	// source zone, or when zone receipts could not be read.
+	SiblingBlockedByOtherConnection bool   `protobuf:"varint,40,opt,name=sibling_blocked_by_other_connection,json=siblingBlockedByOtherConnection,proto3" json:"sibling_blocked_by_other_connection,omitempty"`
+	SiblingZoneRecordsUnreadable    bool   `protobuf:"varint,41,opt,name=sibling_zone_records_unreadable,json=siblingZoneRecordsUnreadable,proto3" json:"sibling_zone_records_unreadable,omitempty"`
+	SiblingOtherConnection          string `protobuf:"bytes,42,opt,name=sibling_other_connection,json=siblingOtherConnection,proto3" json:"sibling_other_connection,omitempty"`
+	unknownFields                   protoimpl.UnknownFields
+	sizeCache                       protoimpl.SizeCache
 }
 
 func (x *TrafficDnsMove) Reset() {
@@ -6549,6 +6570,27 @@ func (x *TrafficDnsMove) GetSiblingBlockedByCloudEntry() bool {
 	return false
 }
 
+func (x *TrafficDnsMove) GetSiblingBlockedByOtherConnection() bool {
+	if x != nil {
+		return x.SiblingBlockedByOtherConnection
+	}
+	return false
+}
+
+func (x *TrafficDnsMove) GetSiblingZoneRecordsUnreadable() bool {
+	if x != nil {
+		return x.SiblingZoneRecordsUnreadable
+	}
+	return false
+}
+
+func (x *TrafficDnsMove) GetSiblingOtherConnection() string {
+	if x != nil {
+		return x.SiblingOtherConnection
+	}
+	return ""
+}
+
 // TrafficDnsMoveBatch summarizes a zone-wide DNS provider move batch across
 // every active member domain in the zone (ADR 0138, section 8, part c).
 type TrafficDnsMoveBatch struct {
@@ -6625,8 +6667,15 @@ type TrafficDnsMoveBatch struct {
 	// registrar switch so the operator copies any manual records first (Z5).
 	ManualZoneDomains       []string `protobuf:"bytes,35,rep,name=manual_zone_domains,json=manualZoneDomains,proto3" json:"manual_zone_domains,omitempty"`
 	HiddenManualZoneDomains int32    `protobuf:"varint,36,opt,name=hidden_manual_zone_domains,json=hiddenManualZoneDomains,proto3" json:"hidden_manual_zone_domains,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// True when another domain publishes through a different connection to the
+	// same source zone, or when zone receipts could not be read (Y1).
+	BlockedByOtherConnection bool `protobuf:"varint,37,opt,name=blocked_by_other_connection,json=blockedByOtherConnection,proto3" json:"blocked_by_other_connection,omitempty"`
+	ZoneRecordsUnreadable    bool `protobuf:"varint,38,opt,name=zone_records_unreadable,json=zoneRecordsUnreadable,proto3" json:"zone_records_unreadable,omitempty"`
+	// Connection name shared by visible blocked-by-other-connection domains,
+	// when all visible ones use the same connection.
+	BlockedOtherConnection string `protobuf:"bytes,39,opt,name=blocked_other_connection,json=blockedOtherConnection,proto3" json:"blocked_other_connection,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *TrafficDnsMoveBatch) Reset() {
@@ -6911,6 +6960,27 @@ func (x *TrafficDnsMoveBatch) GetHiddenManualZoneDomains() int32 {
 	return 0
 }
 
+func (x *TrafficDnsMoveBatch) GetBlockedByOtherConnection() bool {
+	if x != nil {
+		return x.BlockedByOtherConnection
+	}
+	return false
+}
+
+func (x *TrafficDnsMoveBatch) GetZoneRecordsUnreadable() bool {
+	if x != nil {
+		return x.ZoneRecordsUnreadable
+	}
+	return false
+}
+
+func (x *TrafficDnsMoveBatch) GetBlockedOtherConnection() string {
+	if x != nil {
+		return x.BlockedOtherConnection
+	}
+	return ""
+}
+
 // TrafficDnsMoveBatchMember is one domain's live status within a zone batch.
 type TrafficDnsMoveBatchMember struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
@@ -7056,16 +7126,19 @@ func (x *TrafficDnsMoveBatchMember) GetProjectId() string {
 // zone before a zone batch starts, or an active batch this domain can join
 // (ADR 0138, section 8, part c).
 type DnsZoneBatchPreview struct {
-	state                protoimpl.MessageState `protogen:"open.v1"`
-	Zone                 string                 `protobuf:"bytes,1,opt,name=zone,proto3" json:"zone,omitempty"`
-	Domains              []string               `protobuf:"bytes,2,rep,name=domains,proto3" json:"domains,omitempty"`
-	HiddenDomains        int32                  `protobuf:"varint,3,opt,name=hidden_domains,json=hiddenDomains,proto3" json:"hidden_domains,omitempty"`
-	CanAct               bool                   `protobuf:"varint,4,opt,name=can_act,json=canAct,proto3" json:"can_act,omitempty"`
-	ActiveBatchId        string                 `protobuf:"bytes,5,opt,name=active_batch_id,json=activeBatchId,proto3" json:"active_batch_id,omitempty"`
-	ActiveToProvider     string                 `protobuf:"bytes,6,opt,name=active_to_provider,json=activeToProvider,proto3" json:"active_to_provider,omitempty"`
-	ActiveToProviderKind string                 `protobuf:"bytes,7,opt,name=active_to_provider_kind,json=activeToProviderKind,proto3" json:"active_to_provider_kind,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	state                               protoimpl.MessageState `protogen:"open.v1"`
+	Zone                                string                 `protobuf:"bytes,1,opt,name=zone,proto3" json:"zone,omitempty"`
+	Domains                             []string               `protobuf:"bytes,2,rep,name=domains,proto3" json:"domains,omitempty"`
+	HiddenDomains                       int32                  `protobuf:"varint,3,opt,name=hidden_domains,json=hiddenDomains,proto3" json:"hidden_domains,omitempty"`
+	CanAct                              bool                   `protobuf:"varint,4,opt,name=can_act,json=canAct,proto3" json:"can_act,omitempty"`
+	ActiveBatchId                       string                 `protobuf:"bytes,5,opt,name=active_batch_id,json=activeBatchId,proto3" json:"active_batch_id,omitempty"`
+	ActiveToProvider                    string                 `protobuf:"bytes,6,opt,name=active_to_provider,json=activeToProvider,proto3" json:"active_to_provider,omitempty"`
+	ActiveToProviderKind                string                 `protobuf:"bytes,7,opt,name=active_to_provider_kind,json=activeToProviderKind,proto3" json:"active_to_provider_kind,omitempty"`
+	BlockedOtherConnectionDomains       []string               `protobuf:"bytes,8,rep,name=blocked_other_connection_domains,json=blockedOtherConnectionDomains,proto3" json:"blocked_other_connection_domains,omitempty"`
+	HiddenBlockedOtherConnectionDomains int32                  `protobuf:"varint,9,opt,name=hidden_blocked_other_connection_domains,json=hiddenBlockedOtherConnectionDomains,proto3" json:"hidden_blocked_other_connection_domains,omitempty"`
+	BlockedOtherConnection              string                 `protobuf:"bytes,10,opt,name=blocked_other_connection,json=blockedOtherConnection,proto3" json:"blocked_other_connection,omitempty"`
+	unknownFields                       protoimpl.UnknownFields
+	sizeCache                           protoimpl.SizeCache
 }
 
 func (x *DnsZoneBatchPreview) Reset() {
@@ -7143,6 +7216,27 @@ func (x *DnsZoneBatchPreview) GetActiveToProvider() string {
 func (x *DnsZoneBatchPreview) GetActiveToProviderKind() string {
 	if x != nil {
 		return x.ActiveToProviderKind
+	}
+	return ""
+}
+
+func (x *DnsZoneBatchPreview) GetBlockedOtherConnectionDomains() []string {
+	if x != nil {
+		return x.BlockedOtherConnectionDomains
+	}
+	return nil
+}
+
+func (x *DnsZoneBatchPreview) GetHiddenBlockedOtherConnectionDomains() int32 {
+	if x != nil {
+		return x.HiddenBlockedOtherConnectionDomains
+	}
+	return 0
+}
+
+func (x *DnsZoneBatchPreview) GetBlockedOtherConnection() string {
+	if x != nil {
+		return x.BlockedOtherConnection
 	}
 	return ""
 }
@@ -9106,7 +9200,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x11domain_takes_over\x18\n" +
 	" \x03(\v2\x1b.dockwell.v1.DomainTakeOverR\x0fdomainTakesOver\"J\n" +
 	"\x1bPlanDnsProviderMoveResponse\x12+\n" +
-	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xc1\x0f\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\x90\x11\n" +
 	"\x0eTrafficDnsMove\x12/\n" +
 	"\x05phase\x18\x01 \x01(\x0e2\x19.dockwell.v1.DnsMovePhaseR\x05phase\x12#\n" +
 	"\rfrom_provider\x18\x02 \x01(\tR\ffromProvider\x12,\n" +
@@ -9153,7 +9247,10 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x1bhidden_sibling_zone_domains\x18$ \x01(\x05R\x18hiddenSiblingZoneDomains\x12/\n" +
 	"\x14can_start_zone_batch\x18% \x01(\bR\x11canStartZoneBatch\x129\n" +
 	"\x19sibling_blocked_by_tunnel\x18& \x01(\bR\x16siblingBlockedByTunnel\x12B\n" +
-	"\x1esibling_blocked_by_cloud_entry\x18' \x01(\bR\x1asiblingBlockedByCloudEntry\"\xff\f\n" +
+	"\x1esibling_blocked_by_cloud_entry\x18' \x01(\bR\x1asiblingBlockedByCloudEntry\x12L\n" +
+	"#sibling_blocked_by_other_connection\x18( \x01(\bR\x1fsiblingBlockedByOtherConnection\x12E\n" +
+	"\x1fsibling_zone_records_unreadable\x18) \x01(\bR\x1csiblingZoneRecordsUnreadable\x128\n" +
+	"\x18sibling_other_connection\x18* \x01(\tR\x16siblingOtherConnection\"\xb0\x0e\n" +
 	"\x13TrafficDnsMoveBatch\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04zone\x18\x02 \x01(\tR\x04zone\x12#\n" +
@@ -9195,7 +9292,10 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x11blocked_by_tunnel\x18! \x01(\bR\x0fblockedByTunnel\x123\n" +
 	"\x16blocked_by_cloud_entry\x18\" \x01(\bR\x13blockedByCloudEntry\x12.\n" +
 	"\x13manual_zone_domains\x18# \x03(\tR\x11manualZoneDomains\x12;\n" +
-	"\x1ahidden_manual_zone_domains\x18$ \x01(\x05R\x17hiddenManualZoneDomains\"\xc4\x04\n" +
+	"\x1ahidden_manual_zone_domains\x18$ \x01(\x05R\x17hiddenManualZoneDomains\x12=\n" +
+	"\x1bblocked_by_other_connection\x18% \x01(\bR\x18blockedByOtherConnection\x126\n" +
+	"\x17zone_records_unreadable\x18& \x01(\bR\x15zoneRecordsUnreadable\x128\n" +
+	"\x18blocked_other_connection\x18' \x01(\tR\x16blockedOtherConnection\"\xc4\x04\n" +
 	"\x19TrafficDnsMoveBatchMember\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x12/\n" +
 	"\x05phase\x18\x02 \x01(\x0e2\x19.dockwell.v1.DnsMovePhaseR\x05phase\x12\x1d\n" +
@@ -9215,7 +9315,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x0ffinish_ready_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\rfinishReadyAt\x12B\n" +
 	"\x0fcancel_ready_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\rcancelReadyAt\x12\x1d\n" +
 	"\n" +
-	"project_id\x18\r \x01(\tR\tprojectId\"\x90\x02\n" +
+	"project_id\x18\r \x01(\tR\tprojectId\"\xe9\x03\n" +
 	"\x13DnsZoneBatchPreview\x12\x12\n" +
 	"\x04zone\x18\x01 \x01(\tR\x04zone\x12\x18\n" +
 	"\adomains\x18\x02 \x03(\tR\adomains\x12%\n" +
@@ -9223,7 +9323,11 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\acan_act\x18\x04 \x01(\bR\x06canAct\x12&\n" +
 	"\x0factive_batch_id\x18\x05 \x01(\tR\ractiveBatchId\x12,\n" +
 	"\x12active_to_provider\x18\x06 \x01(\tR\x10activeToProvider\x125\n" +
-	"\x17active_to_provider_kind\x18\a \x01(\tR\x14activeToProviderKind\"\xc3\x03\n" +
+	"\x17active_to_provider_kind\x18\a \x01(\tR\x14activeToProviderKind\x12G\n" +
+	" blocked_other_connection_domains\x18\b \x03(\tR\x1dblockedOtherConnectionDomains\x12T\n" +
+	"'hidden_blocked_other_connection_domains\x18\t \x01(\x05R#hiddenBlockedOtherConnectionDomains\x128\n" +
+	"\x18blocked_other_connection\x18\n" +
+	" \x01(\tR\x16blockedOtherConnection\"\xc3\x03\n" +
 	"\x11TrafficDnsMoveGap\x127\n" +
 	"\x04side\x18\x01 \x01(\x0e2#.dockwell.v1.TrafficDnsMoveGap.SideR\x04side\x12\x1a\n" +
 	"\bprovider\x18\x02 \x01(\tR\bprovider\x12#\n" +
@@ -9480,7 +9584,7 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"\x18DNS_MOVE_PHASE_CANCELLED\x10\x06\x12\x1c\n" +
 	"\x18DNS_MOVE_PHASE_FINISHING\x10\a\x12\x1d\n" +
 	"\x19DNS_MOVE_PHASE_CANCELLING\x10\b\x12\x1c\n" +
-	"\x18DNS_MOVE_PHASE_RELEASING\x10\t*\x90\x10\n" +
+	"\x18DNS_MOVE_PHASE_RELEASING\x10\t*\xba\x11\n" +
 	"\x11DnsMoveDetailCode\x12$\n" +
 	" DNS_MOVE_DETAIL_CODE_UNSPECIFIED\x10\x00\x123\n" +
 	"/DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER\x10\x01\x123\n" +
@@ -9527,7 +9631,10 @@ const file_dockwell_v1_domain_proto_rawDesc = "" +
 	"+DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY\x10)\x12/\n" +
 	"+DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS\x10*\x120\n" +
 	",DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL\x10+\x125\n" +
-	"1DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY\x10,*\xc8\x02\n" +
+	"1DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY\x10,\x12:\n" +
+	"6DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION\x10-\x126\n" +
+	"2DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE\x10.\x124\n" +
+	"0DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH\x10/*\xc8\x02\n" +
 	"\x14TrafficAwaitedReason\x12&\n" +
 	"\"TRAFFIC_AWAITED_REASON_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bTRAFFIC_AWAITED_REASON_DOWN\x10\x01\x12(\n" +

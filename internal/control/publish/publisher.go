@@ -64,6 +64,9 @@ type Publisher struct {
 	// Routes are every route as it stands, by resource ID, to tell when a zone's
 	// rule is the last route's.
 	Routes func(ctx context.Context, tx *store.Tx) (map[string]*resourcev1.Route, error)
+	// RouteByID reads a single committed route by resource ID inside tx without
+	// scanning every route in the install (Y4).
+	RouteByID func(ctx context.Context, tx *store.Tx, routeID string) (*resourcev1.Route, error)
 	// HostPorts are the ports a service publishes on its server, by its
 	// environment and name: an app's own ports, which a tunnel's rule made by hand
 	// may point at, for Move it to Dockwell.

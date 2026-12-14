@@ -2177,7 +2177,22 @@ func withSavedMove(rt *resourcev1.Route, move store.DNSProviderMove) *resourcev1
 func (p *Publisher) loadMoveContext(ctx context.Context, domain string) (moveContext, error) {
 	mc := moveContext{loadedAt: p.now()}
 	err := p.DB.View(ctx, func(tx *store.Tx) error {
-		if p.Routes != nil {
+		m, merr := tx.DNSProviderMoveOf(ctx, domain)
+		if merr == nil {
+			mc.existing, mc.hasExisting = m, true
+		} else if !errors.Is(merr, store.ErrNotFound) {
+			return merr
+		}
+		if mc.hasExisting && mc.existing.RouteID != "" && p.RouteByID != nil {
+			rt, err := p.RouteByID(ctx, tx, mc.existing.RouteID)
+			if err != nil {
+				return err
+			}
+			if rt != nil && strings.EqualFold(rt.GetDomain(), domain) && rt.GetPublish() != nil {
+				mc.routeID, mc.route = mc.existing.RouteID, rt
+			}
+		}
+		if mc.route == nil && p.Routes != nil {
 			routes, err := p.Routes(ctx, tx)
 			if err != nil {
 				return err
@@ -2202,12 +2217,6 @@ func (p *Publisher) loadMoveContext(ctx context.Context, domain string) (moveCon
 					mc.routeID, mc.route = id, spec
 				}
 			}
-		}
-		m, merr := tx.DNSProviderMoveOf(ctx, domain)
-		if merr == nil {
-			mc.existing, mc.hasExisting = m, true
-		} else if !errors.Is(merr, store.ErrNotFound) {
-			return merr
 		}
 		if mc.routeID == "" && mc.hasExisting {
 			mc.routeID = mc.existing.RouteID
@@ -2378,6 +2387,7 @@ func (p *Publisher) upsertMoveStart(ctx context.Context, changeID string, rt rev
 // WatchMoves. The watcher can also recover the phase from the saved route and
 // receipts if cleanup was interrupted.
 func (p *Publisher) Committed(ctx context.Context, changeID string, routes []revision.PublishRoute) {
+	reconcileBatches := map[string]string{}
 	for i := range routes {
 		r := routes[i]
 		beforeMove := r.Before.GetPublish().GetMove()
@@ -2400,6 +2410,7 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 				terminal = store.DNSMoveFinished
 			}
 			now := p.now()
+			var batchID, hintPhase string
 			_ = p.DB.Update(ctx, func(tx *store.Tx) error {
 				cur, err := tx.DNSProviderMoveOf(ctx, domain)
 				if errors.Is(err, store.ErrNotFound) {
@@ -2425,8 +2436,17 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 				if err := tx.PutDNSProviderMove(ctx, cur); err != nil {
 					return err
 				}
-				return p.reconcileBatchAfterMember(ctx, tx, cur.BatchID, changeID, terminalBatchPhase(cur.Phase), now)
+				if cur.BatchID != "" {
+					batchID = cur.BatchID
+					hintPhase = terminalBatchPhase(cur.Phase)
+				}
+				return nil
 			})
+			if batchID != "" {
+				if prev, ok := reconcileBatches[batchID]; !ok || prev != store.DNSMoveBatchFinished {
+					reconcileBatches[batchID] = hintPhase
+				}
+			}
 			p.moveFlightMu.Lock()
 			delete(p.moveForceAt, domain)
 			p.moveFlightMu.Unlock()
@@ -2434,6 +2454,15 @@ func (p *Publisher) Committed(ctx context.Context, changeID string, routes []rev
 				p.OnRenewalChange(domain)
 			}
 			p.wakeMoves(false)
+		}
+	}
+	// Y4: reconcile each affected batch once per commit rather than once per member.
+	if len(reconcileBatches) > 0 && p.DB != nil {
+		now := p.now()
+		for bid, hint := range reconcileBatches {
+			_ = p.DB.Update(ctx, func(tx *store.Tx) error {
+				return p.reconcileBatchAfterMember(ctx, tx, bid, changeID, hint, now)
+			})
 		}
 	}
 }

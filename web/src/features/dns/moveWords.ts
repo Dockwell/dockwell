@@ -121,6 +121,12 @@ export function useDnsMoveDetail(): (
         return t`Another domain in ${zone} uses a Cloudflare tunnel, so switching nameservers would take it offline. Move it off the tunnel or remove its route first.`;
       case DnsMoveDetailCode.BATCH_BLOCKED_BY_CLOUD_ENTRY:
         return t`Another domain in ${zone} uses a Hetzner cloud entry, so switching nameservers would take it offline. Remove its Hetzner entry before switching nameservers.`;
+      case DnsMoveDetailCode.BATCH_BLOCKED_BY_OTHER_CONNECTION:
+        return t`Another domain in ${zone} publishes through a different connection to the same zone, so switching nameservers would take it offline. Publish it through the moving connection first.`;
+      case DnsMoveDetailCode.BATCH_ZONE_RECORDS_UNREADABLE:
+        return t`Dockwell couldn't read DNS receipts for ${zone}, so nameservers are held until every route in the zone can be checked.`;
+      case DnsMoveDetailCode.BATCH_UNJOINED_AFTER_SWITCH:
+        return t`Another domain in ${zone} is still on ${fromLabel} after ${zone} switched to ${toLabel}, so it doesn't resolve. Add it to the move or remove its route before finishing.`;
       case DnsMoveDetailCode.DNSSEC_QUIET_WAIT:
       case DnsMoveDetailCode.QUIET_WAIT:
       case DnsMoveDetailCode.CANCEL_QUIET_WAIT:
@@ -135,6 +141,7 @@ export interface DnsMoveProblem {
   code: DnsMoveDetailCode;
   domain: string;
   zone?: string;
+  batchId?: string;
   from?: string;
   to?: string;
   nameserver?: string;
@@ -161,7 +168,8 @@ export function useDnsMoveRefusal() {
   return (raw?: string | null): string | undefined => {
     const problem = readDnsMoveProblem(raw);
     if (!problem) return undefined;
-    const { code, domain, zone = domain, from = "", to = "" } = problem;
+    const { code, domain, from = "", to = "" } = problem;
+    const zone = problem.zone || domain;
     if (problem.readyAt) {
       const at = formatDateTime(new Date(problem.readyAt), i18n.locale);
       if (code === DnsMoveDetailCode.DNSSEC_QUIET_WAIT) {

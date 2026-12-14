@@ -25,46 +25,65 @@ import (
 // nothing: the watcher checks every 30 s, so ten minutes means it stopped.
 const staleMoveCheck = 10 * time.Minute
 
-type zoneHoldKind int
-
-const (
-	holdNone zoneHoldKind = iota
-	holdUnjoined
-	holdBlocked
-)
-
-type alertZoneRoute struct {
-	domain        string
-	provider      string
-	way           resourcev1.RouteWay
-	hasCloudEntry bool
-}
-
 type zoneHoldData struct {
-	batchZones    map[string]string
-	providerZones map[string][]string
-	routes        []alertZoneRoute
+	batches           map[string]store.DNSMoveBatch
+	batchHolds        map[string]publish.ZoneHoldResult
+	standaloneHolds   map[string]publish.ZoneHoldResult
+	recordsUnreadable bool
 }
 
-func (s *signals) loadZoneHoldData(ctx context.Context, needBatches, needRoutes bool) zoneHoldData {
-	out := zoneHoldData{
-		batchZones:    map[string]string{},
-		providerZones: map[string][]string{},
+func (d zoneHoldData) batchHoldFor(batchID string) publish.ZoneHoldResult {
+	if h, ok := d.batchHolds[batchID]; ok {
+		if d.recordsUnreadable {
+			h.RecordsUnreadable = true
+		}
+		return h
 	}
+	return publish.ZoneHoldResult{RecordsUnreadable: d.recordsUnreadable}
+}
+
+func (d zoneHoldData) standaloneHoldFor(domain string) publish.ZoneHoldResult {
+	dom := strings.ToLower(strings.TrimSpace(domain))
+	if h, ok := d.standaloneHolds[dom]; ok {
+		if d.recordsUnreadable {
+			h.RecordsUnreadable = true
+		}
+		return h
+	}
+	return publish.ZoneHoldResult{RecordsUnreadable: d.recordsUnreadable}
+}
+
+func (s *signals) loadZoneHoldData(
+	ctx context.Context,
+	moves []store.DNSProviderMove,
+	byBatch map[string][]store.DNSProviderMove,
+	needRoutes bool,
+) zoneHoldData {
+	out := zoneHoldData{
+		batches:         map[string]store.DNSMoveBatch{},
+		batchHolds:      map[string]publish.ZoneHoldResult{},
+		standaloneHolds: map[string]publish.ZoneHoldResult{},
+	}
+	needBatches := len(byBatch) > 0
 	if s.e.DB == nil || (!needBatches && !needRoutes) {
 		return out
 	}
-	_ = s.e.DB.View(ctx, func(tx *store.Tx) error {
+	if err := s.e.DB.View(ctx, func(tx *store.Tx) error {
 		if needBatches {
-			if batches, err := tx.DNSMoveBatchesActive(ctx); err == nil {
+			batches, err := tx.DNSMoveBatchesActive(ctx)
+			if err != nil {
+				out.recordsUnreadable = true
+			} else {
 				for i := range batches {
-					out.batchZones[batches[i].ID] = batches[i].Zone
+					out.batches[batches[i].ID] = batches[i]
 				}
 			}
 		}
 		if !needRoutes {
 			return nil
 		}
+		providerZones := map[string][]string{}
+		providerKinds := map[string]string{}
 		if providers, err := tx.ListKind(ctx, string(dnsprovider.Kind)); err == nil {
 			for i := range providers {
 				r := &providers[i]
@@ -77,7 +96,8 @@ func (s *signals) loadZoneHoldData(ctx context.Context, needBatches, needRoutes 
 				}
 				spec := &resourcev1.DnsProvider{}
 				if proto.Unmarshal(plain, spec) == nil {
-					out.providerZones[r.Name] = spec.GetZones()
+					providerZones[r.Name] = spec.GetZones()
+					providerKinds[r.Name] = spec.GetProvider()
 				}
 			}
 		}
@@ -89,79 +109,141 @@ func (s *signals) loadZoneHoldData(ctx context.Context, needBatches, needRoutes 
 				}
 			}
 		}
-		if routes, err := tx.ListKind(ctx, string(route.Kind)); err == nil {
-			for i := range routes {
-				r := &routes[i]
-				if len(r.Spec) == 0 {
-					continue
-				}
-				plain, err := tx.Open(ctx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
-				if err != nil {
-					continue
-				}
-				spec := &resourcev1.Route{}
-				if proto.Unmarshal(plain, spec) != nil {
-					continue
-				}
-				dom := strings.ToLower(strings.TrimSpace(spec.GetDomain()))
-				pub := spec.GetPublish()
-				if dom == "" || pub == nil || pub.GetProvider() == "" {
-					continue
-				}
-				way := pub.GetWay()
-				if way == resourcev1.RouteWay_ROUTE_WAY_UNSPECIFIED || way == resourcev1.RouteWay_ROUTE_WAY_FRONT {
-					continue
-				}
-				out.routes = append(out.routes, alertZoneRoute{
-					domain:        dom,
-					provider:      pub.GetProvider(),
-					way:           way,
-					hasCloudEntry: cloudEntries[dom],
-				})
+		routes, err := tx.ListKind(ctx, string(route.Kind))
+		if err != nil {
+			return err
+		}
+		byDomain := map[string]publish.ZoneCandidateRoute{}
+		for i := range routes {
+			r := &routes[i]
+			if len(r.Spec) == 0 {
+				continue
+			}
+			plain, err := tx.Open(ctx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+			if err != nil {
+				continue
+			}
+			spec := &resourcev1.Route{}
+			if proto.Unmarshal(plain, spec) != nil {
+				continue
+			}
+			dom := strings.ToLower(strings.TrimSpace(spec.GetDomain()))
+			if dom == "" {
+				continue
+			}
+			pub := spec.GetPublish()
+			way := pub.GetWay()
+			manual := pub == nil || way == resourcev1.RouteWay_ROUTE_WAY_UNSPECIFIED || way == resourcev1.RouteWay_ROUTE_WAY_FRONT
+			cur, has := byDomain[dom]
+			if has && (!cur.Manual || manual) {
+				continue
+			}
+			byDomain[dom] = publish.ZoneCandidateRoute{
+				RouteID:       r.ID,
+				Domain:        dom,
+				Provider:      pub.GetProvider(),
+				Way:           way,
+				MoveProvider:  pub.GetMove().GetProvider(),
+				HasCloudEntry: cloudEntries[dom],
+				Manual:        manual,
 			}
 		}
+		candidates := make([]publish.ZoneCandidateRoute, 0, len(byDomain))
+		for _, c := range byDomain {
+			candidates = append(candidates, c)
+		}
+		slices.SortFunc(candidates, func(a, b publish.ZoneCandidateRoute) int {
+			return strings.Compare(a.Domain, b.Domain)
+		})
+
+		// Classify each active batch with the shared Y1/Z1 zone-hold function.
+		for batchID, members := range byBatch {
+			if len(members) == 0 {
+				continue
+			}
+			anchor := members[0]
+			batch := out.batches[batchID]
+			zone := cmp.Or(batch.Zone, anchor.FromZone, anchor.ToZone, publish.LongestCoveringZone(providerZones[anchor.FromProvider], anchor.Domain))
+			fromZoneID := batch.FromZoneID
+			excluded := make(map[string]bool, len(members))
+			anchorIDs := make([]string, 0, len(members))
+			for i := range members {
+				excluded[strings.ToLower(members[i].Domain)] = true
+				if members[i].RouteID != "" {
+					anchorIDs = append(anchorIDs, members[i].RouteID)
+				}
+				if fromZoneID == "" && members[i].FromZoneID != "" {
+					fromZoneID = members[i].FromZoneID
+				}
+			}
+			out.batchHolds[batchID] = publish.ClassifyZoneRoutes(ctx, tx, publish.ZoneHoldQuery{
+				Zone:             zone,
+				FromProvider:     cmp.Or(batch.FromProvider, anchor.FromProvider),
+				FromProviderKind: cmp.Or(batch.FromProviderKind, anchor.FromProviderKind),
+				FromZoneID:       fromZoneID,
+				ToProvider:       cmp.Or(batch.ToProvider, anchor.ToProvider),
+				FromZones:        providerZones[cmp.Or(batch.FromProvider, anchor.FromProvider)],
+				Excluded:         excluded,
+				AnchorRouteIDs:   anchorIDs,
+				ProviderZones:    providerZones,
+				ProviderKinds:    providerKinds,
+			}, candidates)
+		}
+
+		// Classify standalone moves waiting on nameservers (Z5, Y1).
+		for i := range moves {
+			m := &moves[i]
+			if m.BatchID != "" || m.WaitingOn != publish.WaitingNameservers {
+				continue
+			}
+			dom := strings.ToLower(strings.TrimSpace(m.Domain))
+			zone := cmp.Or(m.FromZone, publish.LongestCoveringZone(providerZones[m.FromProvider], dom))
+			out.standaloneHolds[dom] = publish.ClassifyZoneRoutes(ctx, tx, publish.ZoneHoldQuery{
+				Zone:             zone,
+				FromProvider:     m.FromProvider,
+				FromProviderKind: m.FromProviderKind,
+				FromZoneID:       m.FromZoneID,
+				ToProvider:       m.ToProvider,
+				FromZones:        providerZones[m.FromProvider],
+				Excluded:         map[string]bool{dom: true},
+				AnchorRouteIDs:   []string{m.RouteID},
+				ProviderZones:    providerZones,
+				ProviderKinds:    providerKinds,
+			}, candidates)
+		}
 		return nil
-	})
+	}); err != nil {
+		out.recordsUnreadable = true
+	}
 	return out
 }
 
-func alertLongestZone(zones []string, domain string) string {
-	best := ""
-	for _, z := range zones {
-		if dnsprovider.Covers(z, domain) && len(z) > len(best) {
-			best = z
+func firstHeldDomain(hold publish.ZoneHoldResult) (domain string, count int) {
+	lists := [][]publish.ZoneCandidateRoute{
+		hold.Unjoined,
+		hold.StandaloneMoves,
+		hold.BlockedTunnel,
+		hold.BlockedCloudEntry,
+		hold.BlockedOtherConn,
+	}
+	for _, list := range lists {
+		count += len(list)
+		if domain == "" && len(list) > 0 {
+			domain = list[0].Domain
 		}
 	}
-	return best
+	return domain, count
 }
 
-func (d zoneHoldData) blockerFor(fromProvider, zone string, excluded map[string]bool) zoneHoldKind {
-	zone = strings.ToLower(strings.TrimSpace(zone))
-	if fromProvider == "" || zone == "" || len(d.routes) == 0 {
-		return holdNone
+func unjoinedAfterSwitchWords(zone, fromLabel, toLabel, firstDomain string, count int) (server, title, detail string) {
+	if count == 1 && firstDomain != "" {
+		return firstDomain,
+			firstDomain + " is still on " + fromLabel + " after " + zone + " switched to " + toLabel,
+			firstDomain + " doesn't resolve while it stays on " + fromLabel + ". Add it to " + zone + "'s move on Domains, or remove its route."
 	}
-	zones := d.providerZones[fromProvider]
-	hold := holdNone
-	for i := range d.routes {
-		r := d.routes[i]
-		if excluded[r.domain] || r.provider != fromProvider {
-			continue
-		}
-		if len(zones) > 0 {
-			if !strings.EqualFold(alertLongestZone(zones, r.domain), zone) {
-				continue
-			}
-		} else if !dnsprovider.Covers(zone, r.domain) {
-			continue
-		}
-		if r.way == resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL || r.way == resourcev1.RouteWay_ROUTE_WAY_OWN_TUNNEL || r.hasCloudEntry {
-			return holdBlocked
-		}
-		if r.way == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS || r.way == resourcev1.RouteWay_ROUTE_WAY_PROXY {
-			hold = holdUnjoined
-		}
-	}
-	return hold
+	return "",
+		"Other domains in " + zone + " are still on " + fromLabel + " after " + zone + " switched to " + toLabel,
+		"Other Dockwell domains in " + zone + " don't resolve while they stay on " + fromLabel + ". Add them to " + zone + "'s move on Domains, or remove their routes."
 }
 
 // movesStalled is each active DNS provider move (or zone batch) that waits on a
@@ -184,7 +266,8 @@ func (s *signals) movesStalled(ctx context.Context) ([]finding, error) {
 	needRoutes := false
 	for i := range moves {
 		m := &moves[i]
-		if m.WaitingOn == publish.WaitingNameservers {
+		if m.WaitingOn == publish.WaitingNameservers || m.WaitingOn == publish.WaitingFinish ||
+			(m.BatchID != "" && (m.Phase == store.DNSMoveVerified || m.Phase == store.DNSMoveDelegated)) {
 			needRoutes = true
 		}
 		if m.BatchID != "" {
@@ -195,7 +278,7 @@ func (s *signals) movesStalled(ctx context.Context) ([]finding, error) {
 		}
 	}
 	slices.Sort(batchOrder)
-	holdData := s.loadZoneHoldData(ctx, len(batchOrder) > 0, needRoutes)
+	holdData := s.loadZoneHoldData(ctx, moves, byBatch, needRoutes)
 
 	var out []finding
 	for i := range moves {
@@ -214,15 +297,23 @@ func (s *signals) movesStalled(ctx context.Context) ([]finding, error) {
 		waitingOn := m.WaitingOn
 		variant := "dns_move_" + waitingOn
 		title, detail := stalledWords(m.Domain, to, waitingOn)
-		// Z5: never prompt Copy nameservers for a standalone move when other
-		// Dockwell domains in the same zone are still on from_provider.
+		// Z5, Y1: never prompt Copy nameservers for a standalone move when other
+		// Dockwell domains in the same zone are still in the source zone (on
+		// from_provider or another connection to the same zone ID), or when
+		// zone receipts cannot be read.
 		if waitingOn == publish.WaitingNameservers {
-			zone := cmp.Or(m.FromZone, alertLongestZone(holdData.providerZones[m.FromProvider], m.Domain))
-			if holdData.blockerFor(m.FromProvider, zone, map[string]bool{strings.ToLower(m.Domain): true}) != holdNone {
+			hold := holdData.standaloneHoldFor(m.Domain)
+			if hold.HasHold() {
 				waitingOn = publish.WaitingUnjoined
-				variant = "dns_move_standalone_siblings"
-				title = m.Domain + "'s move to " + to + " waits because other domains share its zone"
-				detail = "Other Dockwell domains in the same zone are still on the old provider, so switching nameservers now would take them offline. Move the whole zone to " + to + " in Traffic path, or cancel the move."
+				if hold.RecordsUnreadable && !hold.HasBlocker() && len(hold.Unjoined) == 0 && len(hold.StandaloneMoves) == 0 {
+					variant = "dns_move_zone_records_unreadable"
+					title = m.Domain + "'s move to " + to + " waits because zone records couldn't be read"
+					detail = "Dockwell couldn't read DNS receipts for every route in the zone, so nameservers are held. Check again in Traffic path."
+				} else {
+					variant = "dns_move_standalone_siblings"
+					title = m.Domain + "'s move to " + to + " waits because other domains share its zone"
+					detail = "Other Dockwell domains in the same zone are still on the old provider, so switching nameservers now would take them offline. Move the whole zone to " + to + " in Traffic path, or cancel the move."
+				}
 			}
 		}
 		f := finding{
@@ -234,7 +325,7 @@ func (s *signals) movesStalled(ctx context.Context) ([]finding, error) {
 		out = append(out, f)
 	}
 	for _, batchID := range batchOrder {
-		if f, ok := s.batchStalledFinding(batchID, holdData.batchZones[batchID], byBatch[batchID], holdData); ok {
+		if f, ok := s.batchStalledFinding(batchID, holdData.batches[batchID].Zone, byBatch[batchID], holdData); ok {
 			out = append(out, f)
 		}
 	}
@@ -323,6 +414,72 @@ func (s *signals) batchStalledFinding(batchID, batchZone string, members []store
 			waitingOn, since = publish.WaitingFinish, t
 		}
 	}
+	anchor := members[0]
+	zone := cmp.Or(batchZone, anchor.FromZone, anchor.ToZone, anchor.Domain)
+	to := moveLabel(anchor.ToProviderKind, anchor.ToProvider, anchor.FromProviderKind)
+	fromLabel := moveLabel(anchor.FromProviderKind, anchor.FromProvider, anchor.ToProviderKind)
+	hold := holdData.batchHoldFor(batchID)
+
+	anyVerified := false
+	terminating := waitingOn == publish.WaitingFinishCleanup || waitingOn == publish.WaitingCancelCleanup || waitingOn == publish.WaitingRelease
+	var verifiedSince time.Time
+	for i := range members {
+		m := &members[i]
+		if s.staleMove(m) {
+			continue
+		}
+		if m.Phase == store.DNSMoveFinishing || m.Phase == store.DNSMoveCancelling || m.Phase == store.DNSMoveReleasing {
+			terminating = true
+		}
+		if m.Phase == store.DNSMoveVerified {
+			anyVerified = true
+			var t time.Time
+			switch {
+			case m.DelegatedAt != nil:
+				t = *m.DelegatedAt
+			case m.CheckedAt != nil:
+				t = *m.CheckedAt
+			default:
+				t = s.now
+			}
+			if verifiedSince.IsZero() || t.Before(verifiedSince) {
+				verifiedSince = t
+			}
+		}
+	}
+
+	// Y2: once delegation switched (any member verified) and another Dockwell
+	// domain still sits on the source zone, hold Finish and alert about it
+	// instead of saying ready to finish.
+	if !terminating && (anyVerified || waitingOn == publish.WaitingFinish) && hold.HasHold() {
+		firstDom, leftCount := firstHeldDomain(hold)
+		if since.IsZero() {
+			since = verifiedSince
+		}
+		if since.IsZero() {
+			since = s.now
+		}
+		waitingOn = publish.WaitingUnjoinedAfterSwitch
+		f := finding{
+			thing:       "dns-move-stalled:batch:" + batchID + ":" + waitingOn,
+			verdict:     holds,
+			since:       since,
+			subjectID:   batchID,
+			subjectName: zone,
+			path:        batchPathOf(batchID),
+		}
+		if hold.RecordsUnreadable && leftCount == 0 {
+			f.facts = Facts{Variant: "dns_move_zone_records_unreadable", Where: to}
+			f.title = zone + "'s move to " + to + " waits because zone records couldn't be read"
+			f.detail = "Dockwell couldn't read DNS receipts for " + zone + " to verify every route before finishing. Check the zone move on Domains."
+		} else {
+			srv, title, detail := unjoinedAfterSwitchWords(zone, fromLabel, to, firstDom, leftCount)
+			f.facts = Facts{Variant: "dns_move_unjoined_after_switch", Where: to, Server: srv}
+			f.title, f.detail = title, detail
+		}
+		return f, true
+	}
+
 	if waitingOn == "" {
 		if anyStale {
 			return finding{thing: "dns-move-stalled:batch:" + batchID + ":", prefix: true, verdict: unknown}, true
@@ -330,24 +487,15 @@ func (s *signals) batchStalledFinding(batchID, batchZone string, members []store
 		return finding{}, false
 	}
 
-	anchor := members[0]
-	zone := cmp.Or(batchZone, anchor.FromZone, anchor.ToZone, anchor.Domain)
-	to := moveLabel(anchor.ToProviderKind, anchor.ToProvider, anchor.FromProviderKind)
-
-	// Z1: if another Dockwell domain in the zone still sits on from_provider
-	// (unjoined direct route, tunnel or cloud entry), hold the nameserver
-	// switch prompt under WaitingUnjoined so the alert never tells anyone to
-	// copy nameservers while switching would take that domain offline.
-	zoneHold := holdNone
-	if waitingOn == publish.WaitingNameservers {
-		inBatch := make(map[string]bool, len(members))
-		for i := range members {
-			inBatch[strings.ToLower(members[i].Domain)] = true
-		}
-		zoneHold = holdData.blockerFor(anchor.FromProvider, zone, inBatch)
-		if zoneHold != holdNone {
-			waitingOn = publish.WaitingUnjoined
-		}
+	// Z1, Y1: if another Dockwell domain in the zone still sits in the source
+	// zone (unjoined direct route, tunnel, cloud entry, or another connection to
+	// the same source zone ID), or zone receipts cannot be read, hold the
+	// registrar-switch prompt under WaitingUnjoined so the alert never tells
+	// anyone to copy nameservers while switching would take a domain offline.
+	preSwitchHold := publish.ZoneHoldResult{}
+	if waitingOn == publish.WaitingNameservers && hold.HasHold() {
+		preSwitchHold = hold
+		waitingOn = publish.WaitingUnjoined
 	}
 
 	// Z10: link batch stall alerts to the zone's batch view on Domains (not a
@@ -362,7 +510,16 @@ func (s *signals) batchStalledFinding(batchID, batchZone string, members []store
 		facts:       Facts{Variant: "dns_move_" + waitingOn, Where: to},
 	}
 	switch {
-	case waitingOn == publish.WaitingUnjoined && zoneHold == holdBlocked:
+	case waitingOn == publish.WaitingUnjoined && preSwitchHold.RecordsUnreadable && !preSwitchHold.HasBlocker() && len(preSwitchHold.Unjoined) == 0 && len(preSwitchHold.StandaloneMoves) == 0:
+		f.facts = Facts{Variant: "dns_move_zone_records_unreadable", Where: to}
+		f.title = zone + "'s move to " + to + " waits because zone records couldn't be read"
+		f.detail = "Dockwell couldn't read DNS receipts for " + zone + ", so nameservers are held until every route in the zone can be checked."
+	case waitingOn == publish.WaitingUnjoined && len(preSwitchHold.BlockedOtherConn) > 0 && len(preSwitchHold.BlockedTunnel) == 0 && len(preSwitchHold.BlockedCloudEntry) == 0:
+		first := preSwitchHold.BlockedOtherConn[0]
+		f.facts = Facts{Variant: "dns_move_zone_other_connection", Where: to, Server: first.Domain}
+		f.title = zone + "'s move to " + to + " is held by " + first.Domain + " on another connection"
+		f.detail = first.Domain + " publishes through " + first.Provider + ", another connection to " + zone + ", so switching nameservers now would take it offline. Publish it through " + anchor.FromProvider + " to add it to the move."
+	case waitingOn == publish.WaitingUnjoined && preSwitchHold.HasBlocker():
 		f.facts = Facts{Variant: "dns_move_zone_blocked", Where: to}
 		f.title = zone + "'s move to " + to + " is held by a domain in the zone that can't join"
 		f.detail = "Another domain in " + zone + " uses a tunnel or cloud entry on the old provider, so switching nameservers now would take it offline. Move it off the tunnel or remove the cloud entry on Domains before switching nameservers."
@@ -444,6 +601,82 @@ func (s *signals) movesUncovered(ctx context.Context, full bool) ([]finding, err
 				break
 			}
 			out = append(out, f)
+		}
+	}
+	if full {
+		// Y2: once any member of a zone batch is verified (delegation switched),
+		// any unjoined or blocked domain left on the source zone is offline now,
+		// so raise a critical coverage finding immediately with the batch JOIN action.
+		byBatch := map[string][]store.DNSProviderMove{}
+		var batchOrder []string
+		needHold := false
+		for i := range moves {
+			m := &moves[i]
+			if m.BatchID == "" {
+				continue
+			}
+			if _, seen := byBatch[m.BatchID]; !seen {
+				batchOrder = append(batchOrder, m.BatchID)
+			}
+			byBatch[m.BatchID] = append(byBatch[m.BatchID], *m)
+			if m.Phase == store.DNSMoveVerified {
+				needHold = true
+			}
+		}
+		if needHold {
+			slices.Sort(batchOrder)
+			holdData := s.loadZoneHoldData(ctx, moves, byBatch, true)
+			for _, batchID := range batchOrder {
+				members := byBatch[batchID]
+				if len(members) == 0 {
+					continue
+				}
+				allStale := true
+				anyVerified := false
+				terminating := false
+				for i := range members {
+					m := &members[i]
+					if !s.staleMove(m) {
+						allStale = false
+						if m.Phase == store.DNSMoveVerified {
+							anyVerified = true
+						}
+					}
+					if m.Phase == store.DNSMoveFinishing || m.Phase == store.DNSMoveCancelling || m.Phase == store.DNSMoveReleasing {
+						terminating = true
+					}
+				}
+				if terminating || (!anyVerified && !allStale) {
+					continue
+				}
+				anchor := members[0]
+				zone := cmp.Or(holdData.batches[batchID].Zone, anchor.FromZone, anchor.ToZone, anchor.Domain)
+				to := moveLabel(anchor.ToProviderKind, anchor.ToProvider, anchor.FromProviderKind)
+				fromLabel := moveLabel(anchor.FromProviderKind, anchor.FromProvider, anchor.ToProviderKind)
+				f := finding{
+					thing:       "dns-move-gap:batch:" + batchID + ":unjoined",
+					verdict:     fine,
+					subjectID:   batchID,
+					subjectName: zone,
+					path:        batchPathOf(batchID),
+				}
+				if allStale {
+					f.verdict = unknown
+					out = append(out, f)
+					continue
+				}
+				hold := holdData.batchHoldFor(batchID)
+				firstDom, leftCount := firstHeldDomain(hold)
+				if leftCount > 0 {
+					srv, title, detail := unjoinedAfterSwitchWords(zone, fromLabel, to, firstDom, leftCount)
+					f.verdict = holds
+					f.facts = Facts{Variant: "dns_move_unjoined_after_switch", Where: to, Server: srv}
+					f.title, f.detail = title, detail
+				} else if hold.RecordsUnreadable {
+					f.verdict = unknown
+				}
+				out = append(out, f)
+			}
 		}
 	}
 	return out, nil

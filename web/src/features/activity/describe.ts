@@ -1495,6 +1495,16 @@ export function alertTitle(
           return i18n._(msg`${subject} waits for its nameservers to point at ${where}`);
         case "dns_move_unjoined":
           return i18n._(msg`${subject}'s move to ${where} waits for other domains in the zone to join`);
+        case "dns_move_unjoined_after_switch":
+          return server
+            ? i18n._(msg`${server} is still on the old provider after ${subject} switched to ${where}`)
+            : i18n._(msg`Other domains in ${subject} are still on the old provider after it switched to ${where}`);
+        case "dns_move_zone_other_connection":
+          return server
+            ? i18n._(msg`${subject}'s move to ${where} is held by ${server} on another connection`)
+            : i18n._(msg`${subject}'s move to ${where} is held by a domain on another connection`);
+        case "dns_move_zone_records_unreadable":
+          return i18n._(msg`${subject}'s move to ${where} waits because zone records couldn't be read`);
         case "dns_move_zone_blocked":
           return i18n._(msg`${subject}'s move to ${where} is held by a domain in the zone that can't join`);
         case "dns_move_standalone_siblings":
@@ -1528,6 +1538,10 @@ export function alertTitle(
       }
       break;
     case AlertRule_Condition.DNS_MOVE_COVERAGE:
+      if (a.variant === "dns_move_unjoined_after_switch")
+        return server
+          ? i18n._(msg`${server} is still on the old provider after ${subject} switched to ${where}`)
+          : i18n._(msg`Other domains in ${subject} are still on the old provider after it switched to ${where}`);
       if (a.variant === "dns_move_other_gap")
         return i18n._(msg`Public DNS sends ${subject}'s visitors to nameservers that don't answer for it`);
       return i18n._(msg`${where} doesn't answer for ${subject}`);
@@ -1584,6 +1598,26 @@ export function fleetAlertDetail(
     case "dns_move_unjoined":
       return i18n._(
         msg`Other Dockwell domains in ${service} are still on the old provider, so switching nameservers now would take them offline.`,
+      );
+    case "dns_move_unjoined_after_switch":
+      return source
+        ? i18n._(
+            msg`${source} doesn't resolve while it stays on the old provider. Add it to ${service}'s move on Domains, or remove its route.`,
+          )
+        : i18n._(
+            msg`Other Dockwell domains in ${service} don't resolve while they stay on the old provider. Add them to ${service}'s move on Domains, or remove their routes.`,
+          );
+    case "dns_move_zone_other_connection":
+      return source
+        ? i18n._(
+            msg`${source} publishes through another connection to ${service}, so switching nameservers now would take it offline.`,
+          )
+        : i18n._(
+            msg`Another domain in ${service} publishes through a different connection to the same zone, so switching nameservers now would take it offline.`,
+          );
+    case "dns_move_zone_records_unreadable":
+      return i18n._(
+        msg`Dockwell couldn't read DNS receipts for ${service}, so nameservers are held until every route in the zone can be checked.`,
       );
     case "dns_move_zone_blocked":
       return i18n._(
