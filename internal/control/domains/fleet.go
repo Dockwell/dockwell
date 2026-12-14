@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -702,12 +703,17 @@ func (h *Handler) buildTrafficPath(
 		path.DnsMove = trafficDNSMoveProto(moveView, destEntry, servers)
 		// One domain's path, asked for itself, says which provider renews the
 		// moving domain's single-domain DNS-01 certificate (ADR 0138, part d1, D8).
+		// On a store or decode error, log it and leave only that line out so the
+		// admin keeps Traffic path with Finish, Cancel and Check again (K3).
 		if refreshMove {
 			renewal, err := h.moveCertificateRenewal(ctx, plan, moveView)
 			if err != nil {
-				return nil, err
+				if h.logger != nil {
+					h.logger.WarnContext(ctx, "couldn't read the moving domain's certificate renewal line", slog.String("domain", plan.domain), slog.String("error", err.Error()))
+				}
+			} else {
+				path.DnsMove.CertificateRenewal = renewal
 			}
-			path.DnsMove.CertificateRenewal = renewal
 		}
 	} else {
 		path.Entry = h.trafficEntryFromRecords(plan, servers, kinds)

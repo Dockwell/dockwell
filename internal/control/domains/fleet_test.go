@@ -4,6 +4,7 @@ package domains
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/fleetingress"
 	"github.com/dockwell/dockwell/internal/control/place"
+	"github.com/dockwell/dockwell/internal/control/publish"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/resource/route"
@@ -372,6 +374,202 @@ func TestListTrafficPathsBatchesServerStatusAndHandlesDownAndSlowAgents(t *testi
 		wantScoped := []string{"api.example.com", "blog.example.com", "shop.example.com"}
 		if !slices.Equal(scopedDomains, wantScoped) {
 			t.Errorf("scoped domains = %v, want %v", scopedDomains, wantScoped)
+		}
+	})
+}
+
+type moveRenewalErrCloudflare struct {
+	CloudflareChecker
+	view *publish.MoveView
+	err  error
+}
+
+func (f moveRenewalErrCloudflare) MoveStatus(context.Context, string, bool, bool) (*publish.MoveView, error) {
+	return f.view, nil
+}
+
+func (f moveRenewalErrCloudflare) MoveRenewal(context.Context, *publish.MoveView, string, string, string, *resourcev1.Route) (*publish.MoveRenewal, error) {
+	return nil, f.err
+}
+
+type captureLogHandler struct {
+	mu      sync.Mutex
+	records []slog.Record
+}
+
+func (*captureLogHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (c *captureLogHandler) Handle(_ context.Context, r slog.Record) error {
+	c.mu.Lock()
+	c.records = append(c.records, r.Clone())
+	c.mu.Unlock()
+	return nil
+}
+func (c *captureLogHandler) WithAttrs([]slog.Attr) slog.Handler { return c }
+func (c *captureLogHandler) WithGroup(string) slog.Handler      { return c }
+
+type nopPublisher struct{}
+
+func (nopPublisher) Plan(context.Context, string, []revision.PublishRoute, []revision.PublishProvider) (map[resource.Ref][]resource.Step, error) {
+	return nil, nil
+}
+
+func (nopPublisher) Apply(context.Context, string, revision.PublishRoute, resource.ProviderStep) (string, error) {
+	return "", nil
+}
+
+// ADR 0138, section 8, part d1 (K3): a store or decode error reading the moving
+// domain's certificate renewal line logs a warning and leaves only that line out
+// so Traffic path still loads with Finish, Cancel and Check again available.
+func TestGetTrafficPathLogsAndOmitsMoveRenewalError(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		logs := &captureLogHandler{}
+		logger := slog.New(logs)
+		if _, err := revision.Setup(t.Context(), db, logger); err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now()
+		if err := db.Update(t.Context(), func(tx *store.Tx) error {
+			return tx.CreateServer(t.Context(), store.Server{ID: "srv_1", Name: "web-1", CreatedAt: now, CertSerial: "srv_1", CertNotAfter: now})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		kinds := resource.NewRegistry(&dnsprovider.Type{}, &service.Driver{}, &route.Driver{})
+		e := revision.New(db, kinds, agents{}, secretstest.Keeper(db, kinds), logger)
+		e.SetPublisher(nopPublisher{})
+		var tr scope.Tree
+		if err := db.View(t.Context(), func(tx *store.Tx) (err error) {
+			tr, err = scope.Load(t.Context(), tx)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		orgID := tr.Organization.ID
+		projID := tr.Projects[0].ID
+		envID := tr.Projects[0].Environments[0].ID
+
+		p, err := e.Propose(t.Context(), revision.Proposal{
+			Summary: "Create moving fleet domain",
+			Actor:   "usr_test",
+			Edits: []revision.Edit{
+				{
+					Ref: resource.Ref{Kind: dnsprovider.Kind, Scope: orgID, Name: "cf"},
+					Spec: &resourcev1.DnsProvider{
+						Provider: dnsprovider.Cloudflare,
+						ApiToken: "tok_cf_1234567890",
+						Zones:    []string{"example.com"},
+						Projects: []string{projID},
+					},
+				},
+				{
+					Ref: resource.Ref{Kind: dnsprovider.Kind, Scope: orgID, Name: "hz"},
+					Spec: &resourcev1.DnsProvider{
+						Provider: dnsprovider.Hetzner,
+						ApiToken: "tok_hz_1234567890",
+						Zones:    []string{"example.com"},
+						Projects: []string{projID},
+					},
+				},
+				{
+					Ref:     resource.Ref{Kind: service.Kind, Scope: envID, Name: "web"},
+					Spec:    &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "nginx:1.27"}}},
+					Servers: []string{"srv_1"},
+				},
+				{
+					Ref: resource.Ref{Kind: route.Kind, Scope: envID, Name: "r-app"},
+					Spec: &resourcev1.Route{
+						Domain:  "app.example.com",
+						Service: "web",
+						Port:    80,
+						Fleet:   &resourcev1.RouteFleet{},
+						Publish: &resourcev1.RoutePublish{
+							Provider: "cf",
+							Way:      resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS,
+							Move: &resourcev1.RouteDnsMove{
+								Provider: "hz",
+								Way:      resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS,
+							},
+						},
+					},
+					Servers: []string{"srv_1"},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Apply(t.Context(), p.Change); err != nil {
+			t.Fatal(err)
+		}
+
+		h := New(kinds, db, reports{}, nil, logger)
+		h.Fleet = &fleetingress.View{
+			Keeper: &fleetingress.Keeper{Agents: &fakeFleetAgents{calls: map[string]int{}}},
+			Servers: func() []*dockwellv1.Server {
+				return []*dockwellv1.Server{{Id: "srv_1", Name: "web-1", Connection: dockwellv1.Connection_CONNECTION_CONNECTED}}
+			},
+		}
+		h.Cloudflare = moveRenewalErrCloudflare{
+			view: &publish.MoveView{
+				Move: store.DNSProviderMove{
+					Domain:           "app.example.com",
+					FromProvider:     "cf",
+					FromProviderKind: dnsprovider.Cloudflare,
+					FromZone:         "example.com",
+					ToProvider:       "hz",
+					ToProviderKind:   dnsprovider.Hetzner,
+					ToZone:           "example.com",
+					ToWay:            int32(resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS),
+					Phase:            store.DNSMoveVerified,
+				},
+				CanFinish: true,
+				CanCancel: true,
+			},
+			err: errors.New("decode destination spec: corrupt sealed key"),
+		}
+
+		res, err := h.GetTrafficPath(t.Context(), connect.NewRequest(&dockwellv1.GetTrafficPathRequest{
+			Domain:       "app.example.com",
+			CheckDnsMove: true,
+		}))
+		if err != nil {
+			t.Fatalf("GetTrafficPath must still load when MoveRenewal fails, got: %v", err)
+		}
+		dm := res.Msg.GetPath().GetDnsMove()
+		if dm == nil {
+			t.Fatal("DnsMove = nil, want active move view")
+		}
+		if dm.GetPhase() != dockwellv1.DnsMovePhase_DNS_MOVE_PHASE_VERIFIED || !dm.GetCanFinish() || !dm.GetCanCancel() {
+			t.Fatalf("DnsMove actions = phase=%v canFinish=%v canCancel=%v, want VERIFIED with Finish and Cancel intact", dm.GetPhase(), dm.GetCanFinish(), dm.GetCanCancel())
+		}
+		if dm.GetCertificateRenewal() != nil {
+			t.Fatalf("CertificateRenewal = %+v, want nil when MoveRenewal errors", dm.GetCertificateRenewal())
+		}
+
+		logs.mu.Lock()
+		defer logs.mu.Unlock()
+		foundWarn := false
+		for _, rec := range logs.records {
+			if rec.Level != slog.LevelWarn {
+				continue
+			}
+			var gotDomain, gotErr string
+			rec.Attrs(func(a slog.Attr) bool {
+				switch a.Key {
+				case "domain":
+					gotDomain = a.Value.String()
+				case "error":
+					gotErr = a.Value.String()
+				}
+				return true
+			})
+			if gotDomain == "app.example.com" && strings.Contains(gotErr, "corrupt sealed key") {
+				foundWarn = true
+				break
+			}
+		}
+		if !foundWarn {
+			t.Fatalf("expected warning log with domain=app.example.com and error; got %d records", len(logs.records))
 		}
 	})
 }

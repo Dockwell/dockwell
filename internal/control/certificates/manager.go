@@ -78,11 +78,15 @@ type Manager struct {
 
 	// retryDomains are domains whose active DNS move changed its renewal side,
 	// so any holder backing off from an in-flight failure retries right away.
-	// renewHolders queues explicit RenewDomainNow requests so a concurrent tick
-	// writing stateSetting cannot overwrite a renewal requested while it ran.
+	// renewHolders queues explicit RenewDomainNow requests (with monotonic IDs)
+	// so a concurrent tick writing stateSetting cannot overwrite a renewal
+	// requested while it ran, and a tick starting between saving and queuing
+	// cannot apply the same request twice (K4).
 	retryMu      sync.Mutex
 	retryDomains map[string]bool
-	renewHolders map[Holder]bool
+	renewSeq     uint64
+	renewHolders map[Holder]renewRequest
+	lastRenewSeq map[Holder]uint64
 
 	once sync.Once
 	// working holds a place while a tick runs, so ticks never overlap.
@@ -130,21 +134,44 @@ func (m *Manager) takeRetryDomains() map[string]bool {
 	return out
 }
 
-func (m *Manager) queueRenewHolders(holders []Holder) {
-	if len(holders) == 0 {
+type renewRequest struct {
+	id  string
+	seq uint64
+}
+
+func (m *Manager) nextRenewRequest() renewRequest {
+	m.retryMu.Lock()
+	m.renewSeq++
+	seq := m.renewSeq
+	m.retryMu.Unlock()
+	return renewRequest{
+		id:  fmt.Sprintf("%d:%d", m.now().UnixNano(), seq),
+		seq: seq,
+	}
+}
+
+func (m *Manager) queueRenewHolders(holders []Holder, req renewRequest) {
+	if len(holders) == 0 || req.id == "" {
 		return
 	}
 	m.retryMu.Lock()
 	if m.renewHolders == nil {
-		m.renewHolders = map[Holder]bool{}
+		m.renewHolders = map[Holder]renewRequest{}
+	}
+	if m.lastRenewSeq == nil {
+		m.lastRenewSeq = map[Holder]uint64{}
 	}
 	for _, h := range holders {
-		m.renewHolders[h] = true
+		if req.seq <= m.lastRenewSeq[h] {
+			continue
+		}
+		m.lastRenewSeq[h] = req.seq
+		m.renewHolders[h] = req
 	}
 	m.retryMu.Unlock()
 }
 
-func (m *Manager) takeRenewHolders() map[Holder]bool {
+func (m *Manager) takeRenewHolders() map[Holder]renewRequest {
 	m.retryMu.Lock()
 	defer m.retryMu.Unlock()
 	if len(m.renewHolders) == 0 {
@@ -603,31 +630,42 @@ func (m *Manager) tick(ctx context.Context, wanted map[Holder]*want, zones map[s
 			s = &held{}
 			st[h] = s
 		}
-		if renewNow[h] {
+		s.RecentOrders = pruneRecentOrders(s.RecentOrders, now)
+		if req := renewNow[h]; req.id != "" && s.RenewID != req.id {
 			s.Next = time.Time{}
 			s.RenewAt = time.Time{}
 			s.LastOrder = time.Time{}
 			s.Rekey = true
+			s.RenewID = req.id
 		}
 		m.checkWindow(ctx, h, s, now)
 		followed := false
 		if len(retried) > 0 && slices.ContainsFunc(w.Names, func(n string) bool { return retried[strings.ToLower(n)] }) {
 			droppedRetry := slices.ContainsFunc(s.Dropped, func(n string) bool { return retried[strings.ToLower(n)] })
 			waiting := now.Before(s.Next) || (droppedRetry && now.Before(s.LastOrder.Add(orderEvery)))
-			if (s.Failures > 0 || droppedRetry) && waiting && (s.RetryClearedAt.IsZero() || !now.Before(s.RetryClearedAt.Add(retryClearCooldown))) {
+			need := 1
+			if droppedRetry && len(w.Names) > 1 {
+				need = 2
+			}
+			underHourlyLimit := len(s.RecentOrders)+need <= maxTriesPerHour
+			cooldownPassed := s.RetryClearedAt.IsZero() || !now.Before(s.RetryClearedAt.Add(retryClearCooldown))
+			if (s.Failures > 0 || droppedRetry) && waiting && underHourlyLimit && cooldownPassed {
 				m.followDelegation(ctx, w)
 				followed = true
 				switched := slices.ContainsFunc(w.Names, func(n string) bool {
 					if !retried[strings.ToLower(n)] {
 						return false
 					}
-					prev, cur := s.FailedProvider[n], w.Provider[n]
-					return prev != "" && cur != "" && cur != prev
+					failed := s.FailedProviders[n]
+					cur := w.Provider[n]
+					return len(failed) > 0 && cur != "" && !slices.Contains(failed, cur)
 				})
 				if switched {
-					// D1: keep Failures intact so backoff keeps doubling if the
-					// new side fails too; clear only the current wait, at most
-					// once per retryClearCooldown per holder.
+					// D1/K1: keep Failures intact so backoff keeps doubling if the
+					// new side fails too; bypass the current wait only toward a
+					// provider that hasn't failed since the last success, while
+					// honoring backoff's 5-tries-per-hour promise and a 1-hour
+					// per-holder cooldown backstop.
 					s.Next = time.Time{}
 					if droppedRetry {
 						s.LastOrder = time.Time{}
@@ -829,12 +867,13 @@ func dueNow(s *held, names []string, now time.Time) bool {
 
 // orderEvery is how often one holder's certificate is ordered again for names that
 // changed, at most, droppedEvery how often for a name whose proof failed, and
-// retryClearCooldown how often a DNS move side change may bypass a holder's wait
-// so flapping delegation still honors backoff's 5-tries-per-hour promise (D1).
+// retryClearCooldown / maxTriesPerHour bound DNS move side-change bypasses so
+// backoff's 5-tries-per-hour promise holds (D1, K1).
 const (
 	orderEvery         = time.Hour
 	droppedEvery       = 24 * time.Hour
 	retryClearCooldown = time.Hour
+	maxTriesPerHour    = 5
 )
 
 // weeklyCap is how many certificates Dockwell orders for one registered domain in a
@@ -946,6 +985,7 @@ func (m *Manager) issue(ctx context.Context, w *want, s *held, zones map[string]
 	// Wanted stays the names of what's issued until an order for these succeeds, so
 	// a failed one is tried again.
 	s.LastOrder = now
+	s.RecentOrders = append(pruneRecentOrders(s.RecentOrders, now), now)
 	var dropped []string
 	got, err := m.orderFor(ctx, w, names, zones)
 	countOrder(ordered, names, now)
@@ -954,16 +994,20 @@ func (m *Manager) issue(ctx context.Context, w *want, s *held, zones map[string]
 		dropped = failed.Names
 		names = slices.DeleteFunc(names, func(n string) bool { return slices.Contains(dropped, n) })
 		if atCap(ordered, names, now) == "" {
+			s.RecentOrders = append(pruneRecentOrders(s.RecentOrders, now), now)
 			got, err = m.orderFor(ctx, w, names, zones)
 			countOrder(ordered, names, now)
 		}
 	}
 	prevRetryClearedAt := s.RetryClearedAt
+	prevFailed := s.FailedProviders
+	prevRecentOrders := pruneRecentOrders(s.RecentOrders, now)
+	prevRenewID := s.RenewID
 	if err != nil {
 		s.Failures++
 		s.Message = sentence(err.Error())
 		s.Next = now.Add(backoff(s.Failures))
-		s.FailedProvider = failedProvidersOf(w, w.Names)
+		s.FailedProviders = addFailedProviders(s.FailedProviders, w, w.Names)
 		m.logger().Warn("can't get a certificate by DNS; it tries again", "holder", w.Holder, "names", strings.Join(w.Names, ","), "again_in", s.Next.Sub(now).String(), "error", err.Error())
 		return
 	}
@@ -991,20 +1035,20 @@ func (m *Manager) issue(ctx context.Context, w *want, s *held, zones map[string]
 		s.Failures++
 		s.Message = sentence(err.Error())
 		s.Next = now.Add(backoff(s.Failures))
-		s.FailedProvider = failedProvidersOf(w, w.Names)
+		s.FailedProviders = addFailedProviders(s.FailedProviders, w, w.Names)
 		return
 	}
 	at := renewAt(got, start, end, hasWindow)
 	*s = held{
 		Gen: gen, Names: got.Names, Wanted: slices.Clone(w.Names), Serial: got.Serial, NotAfter: got.NotAfter, IssuedAt: got.IssuedAt,
-		RenewAt: at, WindowNext: now.Add(24 * time.Hour), LastOrder: now,
+		RenewAt: at, WindowNext: now.Add(24 * time.Hour), LastOrder: now, RecentOrders: prevRecentOrders, RenewID: prevRenewID,
 	}
 	if len(dropped) > 0 {
 		// What failed is tried again once a day, with the rest, as a new order.
 		s.Dropped = dropped
 		s.Message = fmt.Sprintf("Issued without %s: %s", strings.Join(dropped, ", "), sentence(failed.Err.Error()))
 		s.Next = now.Add(droppedEvery)
-		s.FailedProvider = failedProvidersOf(w, dropped)
+		s.FailedProviders = mergeFailedProviders(prevFailed, w, dropped)
 		s.RetryClearedAt = prevRetryClearedAt
 	}
 	m.logger().Info("got a certificate by DNS", "holder", w.Holder, "names", strings.Join(got.Names, ","), "until", got.NotAfter.Format(time.DateOnly))
@@ -1026,16 +1070,50 @@ func (m *Manager) apiOf(ctx context.Context, name string) (dnsproviders.API, err
 	return m.DNS.APIFor(p.Spec.GetProvider(), tok)
 }
 
-// failedProvidersOf snapshots which provider tried to prove each name in names.
-func failedProvidersOf(w *want, names []string) map[string]string {
-	out := make(map[string]string, len(names))
+// addFailedProviders records the provider that tried each name in names into
+// prev, preserving providers that already failed earlier in this streak (K1).
+func addFailedProviders(prev map[string][]string, w *want, names []string) map[string][]string {
+	out := make(map[string][]string, len(prev)+len(names))
+	for k, v := range prev {
+		out[k] = slices.Clone(v)
+	}
 	for _, n := range names {
-		if p := w.Provider[n]; p != "" {
-			out[n] = p
+		if p := w.Provider[n]; p != "" && !slices.Contains(out[n], p) {
+			out[n] = append(out[n], p)
 		}
 	}
 	if len(out) == 0 {
 		return nil
+	}
+	return out
+}
+
+// mergeFailedProviders carries forward prior failed providers only for names
+// that were dropped again, adding the provider that just failed for each (K1).
+func mergeFailedProviders(prev map[string][]string, w *want, dropped []string) map[string][]string {
+	out := make(map[string][]string, len(dropped))
+	for _, n := range dropped {
+		list := slices.Clone(prev[n])
+		if p := w.Provider[n]; p != "" && !slices.Contains(list, p) {
+			list = append(list, p)
+		}
+		if len(list) > 0 {
+			out[n] = list
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// pruneRecentOrders keeps a holder's order attempts from the last hour.
+func pruneRecentOrders(times []time.Time, now time.Time) []time.Time {
+	var out []time.Time
+	for _, t := range times {
+		if now.Sub(t) < time.Hour {
+			out = append(out, t)
+		}
 	}
 	return out
 }

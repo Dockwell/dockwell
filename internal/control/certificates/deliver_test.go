@@ -593,7 +593,7 @@ func TestRetryDomainClearsBackoffAndLeavesHealthyAlone(t *testing.T) {
 				Gen: 1, Names: []string{failingDomain}, Wanted: []string{failingDomain},
 				NotAfter: now.Add(20 * 24 * time.Hour), RenewAt: now.Add(-time.Hour),
 				Failures: 3, Next: now.Add(8 * time.Minute), Message: "DNS-01 failed",
-				FailedProvider: map[string]string{failingDomain: "cloudflare"},
+				FailedProviders: map[string][]string{failingDomain: {"cloudflare"}},
 			},
 			okHolder: {
 				Gen: 1, Names: []string{healthyDomain}, Wanted: []string{healthyDomain},
@@ -673,120 +673,348 @@ func TestRetryDomainClearsBackoffAndLeavesHealthyAlone(t *testing.T) {
 	if got := st[failHolder].Failures; got != 4 {
 		t.Fatalf("Failures after switched-side failed retry = %d, want 4 (preserved, not reset)", got)
 	}
-	if got := st[failHolder].FailedProvider[failingDomain]; got != "hetzner" {
-		t.Fatalf("FailedProvider after hetzner failure = %q, want hetzner", got)
+	if got := st[failHolder].FailedProviders[failingDomain]; !slices.Equal(got, []string{"cloudflare", "hetzner"}) {
+		t.Fatalf("FailedProviders after hetzner failure = %v, want [cloudflare hetzner]", got)
+	}
+
+	// Even past retryClearCooldown, flipping back to cloudflare (which already
+	// failed since the last success) must NOT bypass backoff (K1).
+	now = now.Add(2 * time.Hour)
+	if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
+		st[failHolder].Next = now.Add(time.Hour)
+		return putJSON(t.Context(), tx, stateSetting, st)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	nextProvider = ""
+	ordered = nil
+	followed = nil
+	m.RetryDomain(failingDomain)
+	if err := m.tick(t.Context(), makeWanted(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(followed, []string{failingDomain}) || len(ordered) != 0 {
+		t.Fatalf("flip back to already-failed side followed=%v ordered=%v, want [%s] and no order", followed, ordered, failingDomain)
 	}
 }
 
-// ADR 0138, section 8, part d1 (D1): flapping delegation calling RetryDomain
-// every minute while orders fail must still honor backoff's 5-tries-per-hour
-// promise and never exhaust the registered domain's weekly cap for other names.
+// ADR 0138, section 8, part d1 (D1, K1): flapping delegation calling RetryDomain
+// and late switches after backoff spent its 5 tries must honor backoff's
+// 5-tries-per-hour promise and backoff's long-run rate without exhausting the
+// registered domain's weekly cap for other names.
 func TestRetryDomainFlapDoesNotBypassBackoffOrWeeklyCap(t *testing.T) {
 	t.Parallel()
 	const moving, other = "moving.example.com", "other.example.com"
 	mh, oh := certificate.FleetHolder(moving), certificate.FleetHolder(other)
 
-	for _, tc := range []struct {
-		name      string
-		alternate bool
-		maxTotal  int
-	}{
-		// Exact repro from D1 review: RetryDomain every minute while FollowProof stays on source.
-		{name: "same_side_repro", alternate: false, maxTotal: 7},
-		// Alternating flap: FollowProof flips cloudflare <-> hetzner every minute while both fail.
-		{name: "alternating_sides_flap", alternate: true, maxTotal: 8},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			m := newManager(t)
-			now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
-			m.Now = func() time.Time { return now }
-			if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
-				return putJSON(t.Context(), tx, stateSetting, map[string]*held{
-					mh: {Gen: 1, Names: []string{moving}, Wanted: []string{moving}, NotAfter: now.Add(20 * 24 * time.Hour), RenewAt: now.Add(-time.Hour)},
-					oh: {Gen: 1, Names: []string{other}, Wanted: []string{other}, NotAfter: now.Add(25 * 24 * time.Hour), RenewAt: now.Add(2 * time.Hour)},
-				})
-			}); err != nil {
-				t.Fatal(err)
+	runSim := func(t *testing.T, minutes int, followFn func(minute int) string, retryFn func(minute int) bool) (orderTimes []time.Time, orderProviders []string, otherMsg string) {
+		t.Helper()
+		m := newManager(t)
+		now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+		m.Now = func() time.Time { return now }
+		otherRenewAt := now.Add(2 * time.Hour)
+		if minutes > 180 {
+			// Have other.example.com become due near the end of the 24 h window:
+			// without K1, moving.example.com alone burns all 20 weekly-cap slots
+			// in ~24 h and blocks other.example.com; with K1, moving uses only 11.
+			otherRenewAt = now.Add(time.Duration(minutes-1) * time.Minute)
+		}
+		if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
+			return putJSON(t.Context(), tx, stateSetting, map[string]*held{
+				mh: {Gen: 1, Names: []string{moving}, Wanted: []string{moving}, NotAfter: now.Add(20 * 24 * time.Hour), RenewAt: now.Add(-time.Hour)},
+				oh: {Gen: 1, Names: []string{other}, Wanted: []string{other}, NotAfter: now.Add(25 * 24 * time.Hour), RenewAt: otherRenewAt},
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var tickIdx int
+		m.FollowProof = func(context.Context, string, string, string, string) (string, string) {
+			return followFn(tickIdx), ""
+		}
+		var lastAttemptedProvider string
+		m.ProviderAPI = func(_ context.Context, provider string) (dnsproviders.API, error) {
+			lastAttemptedProvider = provider
+			return nil, errors.New("write fails")
+		}
+		for tickIdx = range minutes {
+			wanted := map[Holder]*want{
+				mh: {
+					Holder: mh, Name: moving, Names: []string{moving},
+					Provider: map[string]string{moving: "cloudflare"}, ZoneID: map[string]string{},
+					Follow: map[string]follow{moving: {routeID: "rte_1", environment: "env_1", pinned: "cloudflare"}},
+				},
+				oh: {
+					Holder: oh, Name: other, Names: []string{other},
+					Provider: map[string]string{other: "cloudflare"}, ZoneID: map[string]string{},
+				},
 			}
-			var movingOrderTimes []time.Time
-			var tickIdx int
-			m.FollowProof = func(context.Context, string, string, string, string) (string, string) {
-				if tc.alternate && tickIdx%2 == 1 {
-					return "hetzner", ""
+			var beforeCount int
+			_ = m.DB.View(t.Context(), func(tx *store.Tx) error {
+				st, _ := states(t.Context(), tx)
+				if st[mh] != nil {
+					beforeCount = st[mh].Failures
 				}
-				return "", ""
-			}
-			m.ProviderAPI = func(_ context.Context, _ string) (dnsproviders.API, error) {
-				return nil, errors.New("write fails")
-			}
-			for tickIdx = range 180 { // three hours, one tick a minute, RetryDomain every minute
-				wanted := map[Holder]*want{
-					mh: {
-						Holder: mh, Name: moving, Names: []string{moving},
-						Provider: map[string]string{moving: "cloudflare"}, ZoneID: map[string]string{},
-						Follow: map[string]follow{moving: {routeID: "rte_1", environment: "env_1", pinned: "cloudflare"}},
-					},
-					oh: {
-						Holder: oh, Name: other, Names: []string{other},
-						Provider: map[string]string{other: "cloudflare"}, ZoneID: map[string]string{},
-					},
-				}
-				var beforeCount int
-				_ = m.DB.View(t.Context(), func(tx *store.Tx) error {
-					st, _ := states(t.Context(), tx)
-					if st[mh] != nil {
-						beforeCount = st[mh].Failures
-					}
-					return nil
-				})
+				return nil
+			})
+			lastAttemptedProvider = ""
+			if retryFn(tickIdx) {
 				m.RetryDomain(moving)
-				if err := m.tick(t.Context(), wanted, nil); err != nil {
-					t.Fatal(err)
-				}
-				var afterCount int
-				_ = m.DB.View(t.Context(), func(tx *store.Tx) error {
-					st, _ := states(t.Context(), tx)
-					if st[mh] != nil {
-						afterCount = st[mh].Failures
-					}
-					return nil
-				})
-				if afterCount < beforeCount {
-					t.Fatalf("tick %d: Failures dropped from %d to %d", tickIdx, beforeCount, afterCount)
-				}
-				if afterCount > beforeCount {
-					movingOrderTimes = append(movingOrderTimes, now)
-				}
-				now = now.Add(time.Minute)
 			}
-			// Verify backoff's 5-tries-per-hour promise holds in every 60-minute sliding window.
-			for i, start := range movingOrderTimes {
-				inHour := 0
-				for _, ts := range movingOrderTimes[i:] {
-					if ts.Sub(start) < time.Hour {
-						inHour++
-					}
-				}
-				if inHour > 5 {
-					t.Fatalf("moving domain made %d orders within 1 hour starting at %s (times=%v), exceeds 5-per-hour promise", inHour, start.Format(time.TimeOnly), movingOrderTimes)
-				}
-			}
-			if len(movingOrderTimes) > tc.maxTotal {
-				t.Fatalf("moving domain made %d orders in 3 h, want <= %d", len(movingOrderTimes), tc.maxTotal)
-			}
-			var st map[string]*held
-			if err := m.DB.View(t.Context(), func(tx *store.Tx) error {
-				var err error
-				st, err = states(t.Context(), tx)
-				return err
-			}); err != nil {
+			if err := m.tick(t.Context(), wanted, nil); err != nil {
 				t.Fatal(err)
 			}
-			if strings.HasPrefix(st[oh].Message, "Waiting: Dockwell has ordered") {
-				t.Fatalf("unrelated holder %s was blocked by weekly cap: %q", other, st[oh].Message)
+			var afterCount int
+			_ = m.DB.View(t.Context(), func(tx *store.Tx) error {
+				st, _ := states(t.Context(), tx)
+				if st[mh] != nil {
+					afterCount = st[mh].Failures
+				}
+				return nil
+			})
+			if afterCount < beforeCount {
+				t.Fatalf("tick %d: Failures dropped from %d to %d", tickIdx, beforeCount, afterCount)
 			}
+			if afterCount > beforeCount {
+				orderTimes = append(orderTimes, now)
+				orderProviders = append(orderProviders, lastAttemptedProvider)
+			}
+			now = now.Add(time.Minute)
+		}
+		var st map[string]*held
+		if err := m.DB.View(t.Context(), func(tx *store.Tx) error {
+			var err error
+			st, err = states(t.Context(), tx)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return orderTimes, orderProviders, st[oh].Message
+	}
+
+	assertMax5PerHour := func(t *testing.T, times []time.Time) {
+		t.Helper()
+		for i, start := range times {
+			inHour := 0
+			for _, ts := range times[i:] {
+				if ts.Sub(start) < time.Hour {
+					inHour++
+				}
+			}
+			if inHour > 5 {
+				t.Fatalf("moving domain made %d orders within 1 hour starting at %s (times=%v), exceeds 5-per-hour promise", inHour, start.Format(time.TimeOnly), times)
+			}
+		}
+	}
+
+	t.Run("same_side_repro", func(t *testing.T) {
+		t.Parallel()
+		times, _, otherMsg := runSim(t, 180, func(int) string { return "" }, func(int) bool { return true })
+		assertMax5PerHour(t, times)
+		if len(times) > 7 {
+			t.Fatalf("same_side_repro made %d orders in 3 h, want <= 7", len(times))
+		}
+		if strings.HasPrefix(otherMsg, "Waiting: Dockwell has ordered") {
+			t.Fatalf("unrelated holder %s was blocked by weekly cap: %q", other, otherMsg)
+		}
+	})
+
+	t.Run("alternating_sides_flap", func(t *testing.T) {
+		t.Parallel()
+		times, _, otherMsg := runSim(t, 180, func(min int) string {
+			if min%2 == 1 {
+				return "hetzner"
+			}
+			return ""
+		}, func(int) bool { return true })
+		assertMax5PerHour(t, times)
+		if len(times) > 7 {
+			t.Fatalf("alternating_sides_flap made %d orders in 3 h, want <= 7", len(times))
+		}
+		if strings.HasPrefix(otherMsg, "Waiting: Dockwell has ordered") {
+			t.Fatalf("unrelated holder %s was blocked by weekly cap: %q", other, otherMsg)
+		}
+	})
+
+	// K1 case 1: a single genuine switch after backoff already spent its 5 tries
+	// in the first hour (minutes 0, 2, 6, 14, 30) must NOT add a 6th try in that
+	// hour at minute 31; it tries the destination once the wait opens at minute 62.
+	t.Run("late_switch_after_5_failures", func(t *testing.T) {
+		t.Parallel()
+		times, providers, _ := runSim(t, 90, func(min int) string {
+			if min >= 31 {
+				return "hetzner"
+			}
+			return ""
+		}, func(min int) bool { return min == 31 })
+		assertMax5PerHour(t, times)
+		base := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+		if len(times) != 6 {
+			t.Fatalf("late_switch_after_5_failures orders = %v (%v), want 6 total (5 in hour 1, 1 at min 62)", times, providers)
+		}
+		if got := times[5].Sub(base); got != 62*time.Minute {
+			t.Fatalf("6th order landed at +%s, want +62m (no 6th try in the first hour)", got)
+		}
+		if providers[5] != "hetzner" {
+			t.Fatalf("6th order used %q, want hetzner", providers[5])
+		}
+	})
+
+	// Once the sliding hour drops below 5 tries (after failure #6 at minute 62,
+	// only 4 orders fall in (3, 63]), switching to an untried side at minute 63
+	// bypasses the 64-minute wait immediately while still keeping <= 5 per hour.
+	t.Run("late_switch_after_6_failures_recovers_immediately", func(t *testing.T) {
+		t.Parallel()
+		times, providers, _ := runSim(t, 90, func(min int) string {
+			if min >= 63 {
+				return "hetzner"
+			}
+			return ""
+		}, func(min int) bool { return min == 63 })
+		assertMax5PerHour(t, times)
+		base := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+		if len(times) != 7 || times[6].Sub(base) != 63*time.Minute || providers[6] != "hetzner" {
+			t.Fatalf("orders = %v (%v), want immediate hetzner try at +63m", times, providers)
+		}
+	})
+
+	// K1 case 2: sustained hourly conclusive flips for 24 h while both sides fail
+	// must stay at the order count pure backoff allows (11 in 24 h), not double it.
+	t.Run("hourly_flips_24h", func(t *testing.T) {
+		t.Parallel()
+		baselineTimes, _, _ := runSim(t, 24*60, func(int) string { return "" }, func(int) bool { return false })
+		times, _, otherMsg := runSim(t, 24*60, func(min int) string {
+			if (min/61)%2 == 1 {
+				return "hetzner"
+			}
+			return ""
+		}, func(min int) bool { return min > 0 && min%61 == 0 })
+		assertMax5PerHour(t, times)
+		if len(times) > len(baselineTimes) {
+			t.Fatalf("hourly_flips_24h made %d orders in 24 h, exceeds pure backoff's %d (times=%v)", len(times), len(baselineTimes), times)
+		}
+		if strings.HasPrefix(otherMsg, "Waiting: Dockwell has ordered") {
+			t.Fatalf("unrelated holder %s was blocked by weekly cap: %q", other, otherMsg)
+		}
+	})
+}
+
+// ADR 0138, section 8, part d1 (K4): a RenewDomainNow request applies once even
+// when a tick starts between saving it to DB and queuing it in memory, and still
+// recovers if a stale tick overwrote its DB write.
+func TestRenewDomainNowAppliesOnceAcrossTickInterleaving(t *testing.T) {
+	t.Parallel()
+	m := newManager(t)
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	m.Now = func() time.Time { return now }
+	const domain = "app.example.com"
+	h := certificate.FleetHolder(domain)
+
+	if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
+		return putJSON(t.Context(), tx, stateSetting, map[string]*held{
+			h: {
+				Gen: 1, Names: []string{domain}, Wanted: []string{domain},
+				NotAfter: now.Add(60 * 24 * time.Hour), RenewAt: now.Add(30 * 24 * time.Hour),
+				LastOrder: now,
+			},
 		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	orders := 0
+	m.ProviderAPI = func(context.Context, string) (dnsproviders.API, error) {
+		orders++
+		return nil, errors.New("stop after order attempt")
+	}
+	makeWanted := func() map[Holder]*want {
+		return map[Holder]*want{
+			h: {
+				Holder: h, Name: domain, Names: []string{domain},
+				Provider: map[string]string{domain: "cloudflare"}, ZoneID: map[string]string{},
+			},
+		}
+	}
+
+	// Interleaving 1 (K4): RenewDomainNow commits DB (req1), then tick 1 runs
+	// BEFORE queueRenewHolders runs. Tick 1 applies req1 from DB (orders=1).
+	req1 := m.nextRenewRequest()
+	if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
+		st, err := states(t.Context(), tx)
+		if err != nil {
+			return err
+		}
+		st[h].Next = time.Time{}
+		st[h].RenewAt = time.Time{}
+		st[h].LastOrder = time.Time{}
+		st[h].Rekey = true
+		st[h].RenewID = req1.id
+		return putJSON(t.Context(), tx, stateSetting, st)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.tick(t.Context(), makeWanted(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if orders != 1 {
+		t.Fatalf("after tick 1, orders = %d, want 1", orders)
+	}
+
+	// Now RenewDomainNow's queue call runs and tick 2 starts at the same instant.
+	// Tick 2 must see s.RenewID == req1.id and NOT clear Next or order a second time.
+	m.queueRenewHolders([]Holder{h}, req1)
+	if err := m.tick(t.Context(), makeWanted(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if orders != 1 {
+		t.Fatalf("after delayed queue + tick 2, orders = %d, want 1 (must not double-apply)", orders)
+	}
+
+	// Same check if tick 1 succeeded (Rekey cleared, RenewAt far out, RenewID
+	// preserved on the newly issued held record): a delayed queue for the same
+	// request must NOT set Rekey=true and order a second certificate.
+	reqSucc := m.nextRenewRequest()
+	if err := m.DB.Update(t.Context(), func(tx *store.Tx) error {
+		st, err := states(t.Context(), tx)
+		if err != nil {
+			return err
+		}
+		st[h] = &held{
+			Gen: 2, Names: []string{domain}, Wanted: []string{domain},
+			NotAfter: now.Add(90 * 24 * time.Hour), RenewAt: now.Add(60 * 24 * time.Hour),
+			LastOrder: now, RenewID: reqSucc.id,
+		}
+		return putJSON(t.Context(), tx, stateSetting, st)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m.queueRenewHolders([]Holder{h}, reqSucc)
+	if err := m.tick(t.Context(), makeWanted(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if orders != 1 {
+		t.Fatalf("after post-success delayed queue, orders = %d, want 1", orders)
+	}
+
+	// Interleaving 2: a newer RenewDomainNow (req2) whose DB write was clobbered
+	// by a stale tick still applies once from the in-memory queue, even with a
+	// fixed clock where now hasn't moved.
+	req2 := m.nextRenewRequest()
+	m.queueRenewHolders([]Holder{h}, req2)
+	if err := m.tick(t.Context(), makeWanted(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if orders != 2 {
+		t.Fatalf("after req2 recovery tick, orders = %d, want 2", orders)
+	}
+
+	// Interleaving 3: a stale older request queued out of order (req1.seq < req2.seq)
+	// is ignored and does not trigger another order.
+	m.queueRenewHolders([]Holder{h}, req1)
+	if err := m.tick(t.Context(), makeWanted(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if orders != 2 {
+		t.Fatalf("after stale req1 re-queue, orders = %d, want 2", orders)
 	}
 }
 
