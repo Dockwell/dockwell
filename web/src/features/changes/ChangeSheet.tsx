@@ -274,6 +274,7 @@ export interface PlanChoice {
  */
 interface PreparedPlan {
   change?: Change | undefined;
+  nothing?: string;
   choice?: PlanChoice | undefined;
   notes?: readonly string[] | undefined;
 }
@@ -693,7 +694,8 @@ function ChangeSheet({
   }, [opening, change]);
 
   const plan = change?.plan;
-  const phase = phaseOf(opening, change, failure, witnessed);
+  const presented = prepared?.nothing ? { ...opening, kind: "nothing" as const, detail: prepared.nothing } : opening;
+  const phase = phaseOf(presented, change, failure, witnessed);
   const toolbox = plan?.resources.find((resource) => resource.toolbox)?.toolbox;
   const toolboxOp = toolbox?.operation?.operation;
   const toolboxService = toolboxOp?.case === "service" ? toolboxOp.value : undefined;
@@ -1196,7 +1198,7 @@ function ChangeSheet({
         key={phase === "planning" ? phase : "plan"}
         phase={phase}
         phone={phone}
-        opening={opening}
+        opening={presented}
         change={change}
         plan={plan}
         failure={failure}

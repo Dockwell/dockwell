@@ -151,6 +151,19 @@ service DatabaseService {
     };
   }
 
+  // PlanRemainingFailoverSteps reviews the deployments left by a confirmed failover.
+  rpc PlanRemainingFailoverSteps(PlanRemainingFailoverStepsRequest) returns (PlanRemainingFailoverStepsResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {verb: "failover-review-remaining"};
+    option (google.api.http) = {
+      post: "/v1/databases/{id}/failover:reviewRemainingSteps"
+      body: "*"
+    };
+  }
+
   // CreateDatabaseUser plans a database inside a database server, with a user who
   // owns it, and a password for them that the control plane generates and keeps as a
   // secret of the environment, which nobody sees unless they reveal it. The user is a
@@ -1121,6 +1134,21 @@ message RebuildDatabaseReplicaRequest {
 
 // RebuildDatabaseReplicaResponse returns the reviewed rebuild plan.
 message RebuildDatabaseReplicaResponse {
+  Change change = 1;
+}
+
+// PlanRemainingFailoverStepsRequest names the database and the incomplete change.
+message PlanRemainingFailoverStepsRequest {
+  string id = 1;
+  string project = 2;
+  string environment = 3;
+  // Defaults to the database's last recorded failover change.
+  string change_id = 4;
+}
+
+// PlanRemainingFailoverStepsResponse returns a plan while deployments remain.
+// An empty response means Dockwell confirmed that all deployments are settled.
+message PlanRemainingFailoverStepsResponse {
   Change change = 1;
 }
 

@@ -426,13 +426,23 @@ func (c *Client) ContainerOf(ctx context.Context, project, service string, numbe
 // ServiceContainer returns a running canonical container of the service, or a
 // stopped one when none is running. Replacements can advance the replica number.
 func (c *Client) ServiceContainer(ctx context.Context, project, service string) (*Container, error) {
+	container, err := c.LookupServiceContainer(ctx, project, service)
+	if err == nil && container == nil {
+		err = noContainer(InstanceName(project, service, 1))
+	}
+	return container, err
+}
+
+// LookupServiceContainer returns nil, nil only after a successful list found
+// no canonical container. A failure to list or inspect is returned unchanged.
+func (c *Client) LookupServiceContainer(ctx context.Context, project, service string) (*Container, error) {
 	list, err := c.ListContainers(ctx, map[string][]string{"label": {
 		LabelProject + "=" + project, LabelService + "=" + service,
 	}})
 	if err != nil {
 		return nil, err
 	}
-	var stopped string
+	var stopped, active string
 	for i := range list {
 		s := &list[i]
 		if !canonicalContainer(s) {
@@ -441,14 +451,20 @@ func (c *Client) ServiceContainer(ctx context.Context, project, service string) 
 		if s.State == "running" {
 			return c.InspectContainer(ctx, s.ID)
 		}
+		if s.State == "restarting" || s.State == "paused" {
+			active = s.ID
+		}
 		if stopped == "" {
 			stopped = s.ID
 		}
 	}
+	if active != "" {
+		return c.InspectContainer(ctx, active)
+	}
 	if stopped != "" {
 		return c.InspectContainer(ctx, stopped)
 	}
-	return nil, noContainer(InstanceName(project, service, 1))
+	return nil, nil
 }
 
 func canonicalContainer(s *ContainerSummary) bool {

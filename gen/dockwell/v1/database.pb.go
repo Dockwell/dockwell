@@ -4403,6 +4403,122 @@ func (x *RebuildDatabaseReplicaResponse) GetChange() *Change {
 	return nil
 }
 
+// PlanRemainingFailoverStepsRequest names the database and the incomplete change.
+type PlanRemainingFailoverStepsRequest struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Project     string                 `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
+	Environment string                 `protobuf:"bytes,3,opt,name=environment,proto3" json:"environment,omitempty"`
+	// Defaults to the database's last recorded failover change.
+	ChangeId      string `protobuf:"bytes,4,opt,name=change_id,json=changeId,proto3" json:"change_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlanRemainingFailoverStepsRequest) Reset() {
+	*x = PlanRemainingFailoverStepsRequest{}
+	mi := &file_dockwell_v1_database_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlanRemainingFailoverStepsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlanRemainingFailoverStepsRequest) ProtoMessage() {}
+
+func (x *PlanRemainingFailoverStepsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_database_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlanRemainingFailoverStepsRequest.ProtoReflect.Descriptor instead.
+func (*PlanRemainingFailoverStepsRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *PlanRemainingFailoverStepsRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *PlanRemainingFailoverStepsRequest) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *PlanRemainingFailoverStepsRequest) GetEnvironment() string {
+	if x != nil {
+		return x.Environment
+	}
+	return ""
+}
+
+func (x *PlanRemainingFailoverStepsRequest) GetChangeId() string {
+	if x != nil {
+		return x.ChangeId
+	}
+	return ""
+}
+
+// PlanRemainingFailoverStepsResponse returns a plan while deployments remain.
+// An empty response means Dockwell confirmed that all deployments are settled.
+type PlanRemainingFailoverStepsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Change        *Change                `protobuf:"bytes,1,opt,name=change,proto3" json:"change,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlanRemainingFailoverStepsResponse) Reset() {
+	*x = PlanRemainingFailoverStepsResponse{}
+	mi := &file_dockwell_v1_database_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlanRemainingFailoverStepsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlanRemainingFailoverStepsResponse) ProtoMessage() {}
+
+func (x *PlanRemainingFailoverStepsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_database_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlanRemainingFailoverStepsResponse.ProtoReflect.Descriptor instead.
+func (*PlanRemainingFailoverStepsResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{53}
+}
+
+func (x *PlanRemainingFailoverStepsResponse) GetChange() *Change {
+	if x != nil {
+		return x.Change
+	}
+	return nil
+}
+
 // DatabaseFailoverStatus describes a database's automatic failover policy,
 // live lease and witness status, and any prerequisite or pause reason (ADR 0137).
 type DatabaseFailoverStatus struct {
@@ -4452,7 +4568,7 @@ type DatabaseFailoverStatus struct {
 
 func (x *DatabaseFailoverStatus) Reset() {
 	*x = DatabaseFailoverStatus{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[52]
+	mi := &file_dockwell_v1_database_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4464,7 +4580,7 @@ func (x *DatabaseFailoverStatus) String() string {
 func (*DatabaseFailoverStatus) ProtoMessage() {}
 
 func (x *DatabaseFailoverStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[52]
+	mi := &file_dockwell_v1_database_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4477,7 +4593,7 @@ func (x *DatabaseFailoverStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseFailoverStatus.ProtoReflect.Descriptor instead.
 func (*DatabaseFailoverStatus) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{52}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *DatabaseFailoverStatus) GetEnabled() bool {
@@ -4728,7 +4844,7 @@ type DatabaseFailoverLastOutcome struct {
 
 func (x *DatabaseFailoverLastOutcome) Reset() {
 	*x = DatabaseFailoverLastOutcome{}
-	mi := &file_dockwell_v1_database_proto_msgTypes[53]
+	mi := &file_dockwell_v1_database_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4740,7 +4856,7 @@ func (x *DatabaseFailoverLastOutcome) String() string {
 func (*DatabaseFailoverLastOutcome) ProtoMessage() {}
 
 func (x *DatabaseFailoverLastOutcome) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_database_proto_msgTypes[53]
+	mi := &file_dockwell_v1_database_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4753,7 +4869,7 @@ func (x *DatabaseFailoverLastOutcome) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseFailoverLastOutcome.ProtoReflect.Descriptor instead.
 func (*DatabaseFailoverLastOutcome) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{53}
+	return file_dockwell_v1_database_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *DatabaseFailoverLastOutcome) GetAt() *timestamppb.Timestamp {
@@ -5194,6 +5310,13 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\x0fmax_lag_seconds\x18\b \x01(\rR\rmaxLagSeconds\x12\"\n" +
 	"\rmax_lag_bytes\x18\t \x01(\x03R\vmaxLagBytes\"M\n" +
 	"\x1eRebuildDatabaseReplicaResponse\x12+\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\x8c\x01\n" +
+	"!PlanRemainingFailoverStepsRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
+	"\aproject\x18\x02 \x01(\tR\aproject\x12 \n" +
+	"\venvironment\x18\x03 \x01(\tR\venvironment\x12\x1b\n" +
+	"\tchange_id\x18\x04 \x01(\tR\bchangeId\"Q\n" +
+	"\"PlanRemainingFailoverStepsResponse\x12+\n" +
 	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\x80\v\n" +
 	"\x16DatabaseFailoverStatus\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x14\n" +
@@ -5277,7 +5400,7 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\x1cLINK_REACH_PROBLEM_TIMED_OUT\x10\x04\x12$\n" +
 	" LINK_REACH_PROBLEM_ADDRESS_TAKEN\x10\x05\x12%\n" +
 	"!LINK_REACH_PROBLEM_AGENT_OUTDATED\x10\x06\x12!\n" +
-	"\x1dLINK_REACH_PROBLEM_UNREADABLE\x10\a2\x8d \n" +
+	"\x1dLINK_REACH_PROBLEM_UNREADABLE\x10\a2\xf9!\n" +
 	"\x0fDatabaseService\x12\x80\x01\n" +
 	"\rListDatabases\x12!.dockwell.v1.ListDatabasesRequest\x1a\".dockwell.v1.ListDatabasesResponse\"(\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/databases\x90\x02\x01\x12\x7f\n" +
 	"\vGetDatabase\x12\x1f.dockwell.v1.GetDatabaseRequest\x1a .dockwell.v1.GetDatabaseResponse\"-\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x14\x12\x12/v1/databases/{id}\x90\x02\x01\x12\xae\x01\n" +
@@ -5290,7 +5413,8 @@ const file_dockwell_v1_database_proto_rawDesc = "" +
 	"\x19ConfigureDatabaseFailover\x12-.dockwell.v1.ConfigureDatabaseFailoverRequest\x1a..dockwell.v1.ConfigureDatabaseFailoverResponse\"D\xa0\xbb\x18\x02\xaa\xbb\x18\n" +
 	"\x12\bfailover\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02 :\x01*\"\x1b/v1/databases/{id}/failover\x12\xc5\x01\n" +
 	"\x16CancelDatabaseFailover\x12*.dockwell.v1.CancelDatabaseFailoverRequest\x1a+.dockwell.v1.CancelDatabaseFailoverResponse\"R\xa0\xbb\x18\x03\xaa\xbb\x18\x11\x12\x0ffailover-cancel\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02':\x01*\"\"/v1/databases/{id}/failover:cancel\x12\xc6\x01\n" +
-	"\x16RebuildDatabaseReplica\x12*.dockwell.v1.RebuildDatabaseReplicaRequest\x1a+.dockwell.v1.RebuildDatabaseReplicaResponse\"S\xa0\xbb\x18\x02\xaa\xbb\x18\x11\x12\x0freplica-rebuild\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02(:\x01*\"#/v1/databases/{id}/replicas:rebuild\x12\xa8\x01\n" +
+	"\x16RebuildDatabaseReplica\x12*.dockwell.v1.RebuildDatabaseReplicaRequest\x1a+.dockwell.v1.RebuildDatabaseReplicaResponse\"S\xa0\xbb\x18\x02\xaa\xbb\x18\x11\x12\x0freplica-rebuild\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02(:\x01*\"#/v1/databases/{id}/replicas:rebuild\x12\xe9\x01\n" +
+	"\x1aPlanRemainingFailoverSteps\x12..dockwell.v1.PlanRemainingFailoverStepsRequest\x1a/.dockwell.v1.PlanRemainingFailoverStepsResponse\"j\xa0\xbb\x18\x02\xaa\xbb\x18\x1b\x12\x19failover-review-remaining\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x025:\x01*\"0/v1/databases/{id}/failover:reviewRemainingSteps\x12\xa8\x01\n" +
 	"\x12CreateDatabaseUser\x12&.dockwell.v1.CreateDatabaseUserRequest\x1a'.dockwell.v1.CreateDatabaseUserResponse\"A\xa0\xbb\x18\x02\xaa\xbb\x18\n" +
 	"\x12\badd-user\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x04\x82\xd3\xe4\x93\x02\x1d:\x01*\"\x18/v1/databases/{id}/users\x12\xc4\x01\n" +
 	"\x16ChangeDatabasePassword\x12*.dockwell.v1.ChangeDatabasePasswordRequest\x1a+.dockwell.v1.ChangeDatabasePasswordResponse\"Q\xa0\xbb\x18\x02\xaa\xbb\x18\x11\x12\x0fchange-password\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x04\x82\xd3\xe4\x93\x02&:\x01*\"!/v1/databases/{id}:changePassword\x12\xb1\x01\n" +
@@ -5320,168 +5444,173 @@ func file_dockwell_v1_database_proto_rawDescGZIP() []byte {
 }
 
 var file_dockwell_v1_database_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_dockwell_v1_database_proto_msgTypes = make([]protoimpl.MessageInfo, 56)
+var file_dockwell_v1_database_proto_msgTypes = make([]protoimpl.MessageInfo, 58)
 var file_dockwell_v1_database_proto_goTypes = []any{
-	(DatabaseEngine)(0),                       // 0: dockwell.v1.DatabaseEngine
-	(LinkReachProblem)(0),                     // 1: dockwell.v1.LinkReachProblem
-	(*Database)(nil),                          // 2: dockwell.v1.Database
-	(*DatabaseExternalAccess)(nil),            // 3: dockwell.v1.DatabaseExternalAccess
-	(*DatabaseReading)(nil),                   // 4: dockwell.v1.DatabaseReading
-	(*InnerDatabase)(nil),                     // 5: dockwell.v1.InnerDatabase
-	(*DatabaseLinkedApp)(nil),                 // 6: dockwell.v1.DatabaseLinkedApp
-	(*LinkReach)(nil),                         // 7: dockwell.v1.LinkReach
-	(*ListLinkReachRequest)(nil),              // 8: dockwell.v1.ListLinkReachRequest
-	(*ListLinkReachResponse)(nil),             // 9: dockwell.v1.ListLinkReachResponse
-	(*DatabaseAccount)(nil),                   // 10: dockwell.v1.DatabaseAccount
-	(*ListDatabasesRequest)(nil),              // 11: dockwell.v1.ListDatabasesRequest
-	(*ListDatabasesResponse)(nil),             // 12: dockwell.v1.ListDatabasesResponse
-	(*GetDatabaseRequest)(nil),                // 13: dockwell.v1.GetDatabaseRequest
-	(*CheckDatabaseSignInRequest)(nil),        // 14: dockwell.v1.CheckDatabaseSignInRequest
-	(*CheckDatabaseSignInResponse)(nil),       // 15: dockwell.v1.CheckDatabaseSignInResponse
-	(*ConnectDatabaseRequest)(nil),            // 16: dockwell.v1.ConnectDatabaseRequest
-	(*ConnectDatabaseResponse)(nil),           // 17: dockwell.v1.ConnectDatabaseResponse
-	(*CreateDatabaseUserRequest)(nil),         // 18: dockwell.v1.CreateDatabaseUserRequest
-	(*CreateDatabaseUserResponse)(nil),        // 19: dockwell.v1.CreateDatabaseUserResponse
-	(*ChangeDatabasePasswordRequest)(nil),     // 20: dockwell.v1.ChangeDatabasePasswordRequest
-	(*ChangeDatabasePasswordResponse)(nil),    // 21: dockwell.v1.ChangeDatabasePasswordResponse
-	(*BoundClickHouseLogsRequest)(nil),        // 22: dockwell.v1.BoundClickHouseLogsRequest
-	(*BoundClickHouseLogsResponse)(nil),       // 23: dockwell.v1.BoundClickHouseLogsResponse
-	(*SetDatabaseExternalAccessRequest)(nil),  // 24: dockwell.v1.SetDatabaseExternalAccessRequest
-	(*SetDatabaseExternalAccessResponse)(nil), // 25: dockwell.v1.SetDatabaseExternalAccessResponse
-	(*GetDatabaseResponse)(nil),               // 26: dockwell.v1.GetDatabaseResponse
-	(*CreateLogicalDatabaseRequest)(nil),      // 27: dockwell.v1.CreateLogicalDatabaseRequest
-	(*CreateLogicalDatabaseResponse)(nil),     // 28: dockwell.v1.CreateLogicalDatabaseResponse
-	(*DeleteLogicalDatabaseRequest)(nil),      // 29: dockwell.v1.DeleteLogicalDatabaseRequest
-	(*DeleteLogicalDatabaseResponse)(nil),     // 30: dockwell.v1.DeleteLogicalDatabaseResponse
-	(*BeginDatabaseImportRequest)(nil),        // 31: dockwell.v1.BeginDatabaseImportRequest
-	(*BeginDatabaseImportResponse)(nil),       // 32: dockwell.v1.BeginDatabaseImportResponse
-	(*UploadDatabaseImportRequest)(nil),       // 33: dockwell.v1.UploadDatabaseImportRequest
-	(*UploadDatabaseImportResponse)(nil),      // 34: dockwell.v1.UploadDatabaseImportResponse
-	(*PlanDatabaseImportRequest)(nil),         // 35: dockwell.v1.PlanDatabaseImportRequest
-	(*PlanDatabaseImportResponse)(nil),        // 36: dockwell.v1.PlanDatabaseImportResponse
-	(*CancelDatabaseImportRequest)(nil),       // 37: dockwell.v1.CancelDatabaseImportRequest
-	(*CancelDatabaseImportResponse)(nil),      // 38: dockwell.v1.CancelDatabaseImportResponse
-	(*DatabaseReplica)(nil),                   // 39: dockwell.v1.DatabaseReplica
-	(*AddDatabaseReplicaRequest)(nil),         // 40: dockwell.v1.AddDatabaseReplicaRequest
-	(*AddDatabaseReplicaResponse)(nil),        // 41: dockwell.v1.AddDatabaseReplicaResponse
-	(*ListDatabaseReplicasRequest)(nil),       // 42: dockwell.v1.ListDatabaseReplicasRequest
-	(*ListDatabaseReplicasResponse)(nil),      // 43: dockwell.v1.ListDatabaseReplicasResponse
-	(*PromoteDatabaseReplicaRequest)(nil),     // 44: dockwell.v1.PromoteDatabaseReplicaRequest
-	(*PromoteDatabaseReplicaResponse)(nil),    // 45: dockwell.v1.PromoteDatabaseReplicaResponse
-	(*RemoveDatabaseReplicaRequest)(nil),      // 46: dockwell.v1.RemoveDatabaseReplicaRequest
-	(*RemoveDatabaseReplicaResponse)(nil),     // 47: dockwell.v1.RemoveDatabaseReplicaResponse
-	(*ConfigureDatabaseFailoverRequest)(nil),  // 48: dockwell.v1.ConfigureDatabaseFailoverRequest
-	(*ConfigureDatabaseFailoverResponse)(nil), // 49: dockwell.v1.ConfigureDatabaseFailoverResponse
-	(*CancelDatabaseFailoverRequest)(nil),     // 50: dockwell.v1.CancelDatabaseFailoverRequest
-	(*CancelDatabaseFailoverResponse)(nil),    // 51: dockwell.v1.CancelDatabaseFailoverResponse
-	(*RebuildDatabaseReplicaRequest)(nil),     // 52: dockwell.v1.RebuildDatabaseReplicaRequest
-	(*RebuildDatabaseReplicaResponse)(nil),    // 53: dockwell.v1.RebuildDatabaseReplicaResponse
-	(*DatabaseFailoverStatus)(nil),            // 54: dockwell.v1.DatabaseFailoverStatus
-	(*DatabaseFailoverLastOutcome)(nil),       // 55: dockwell.v1.DatabaseFailoverLastOutcome
-	nil,                                       // 56: dockwell.v1.ConnectDatabaseRequest.SetsEntry
-	nil,                                       // 57: dockwell.v1.ConnectDatabaseRequest.TemplatesEntry
-	(*ResourceRef)(nil),                       // 58: dockwell.v1.ResourceRef
-	(*Backup)(nil),                            // 59: dockwell.v1.Backup
-	(*timestamppb.Timestamp)(nil),             // 60: google.protobuf.Timestamp
-	(*Change)(nil),                            // 61: dockwell.v1.Change
-	(*httpbody.HttpBody)(nil),                 // 62: google.api.HttpBody
-	(v1alpha1.DatabaseFailoverMode)(0),        // 63: dockwell.resource.v1alpha1.DatabaseFailoverMode
-	(v1alpha1.LinkPart)(0),                    // 64: dockwell.resource.v1alpha1.LinkPart
+	(DatabaseEngine)(0),                        // 0: dockwell.v1.DatabaseEngine
+	(LinkReachProblem)(0),                      // 1: dockwell.v1.LinkReachProblem
+	(*Database)(nil),                           // 2: dockwell.v1.Database
+	(*DatabaseExternalAccess)(nil),             // 3: dockwell.v1.DatabaseExternalAccess
+	(*DatabaseReading)(nil),                    // 4: dockwell.v1.DatabaseReading
+	(*InnerDatabase)(nil),                      // 5: dockwell.v1.InnerDatabase
+	(*DatabaseLinkedApp)(nil),                  // 6: dockwell.v1.DatabaseLinkedApp
+	(*LinkReach)(nil),                          // 7: dockwell.v1.LinkReach
+	(*ListLinkReachRequest)(nil),               // 8: dockwell.v1.ListLinkReachRequest
+	(*ListLinkReachResponse)(nil),              // 9: dockwell.v1.ListLinkReachResponse
+	(*DatabaseAccount)(nil),                    // 10: dockwell.v1.DatabaseAccount
+	(*ListDatabasesRequest)(nil),               // 11: dockwell.v1.ListDatabasesRequest
+	(*ListDatabasesResponse)(nil),              // 12: dockwell.v1.ListDatabasesResponse
+	(*GetDatabaseRequest)(nil),                 // 13: dockwell.v1.GetDatabaseRequest
+	(*CheckDatabaseSignInRequest)(nil),         // 14: dockwell.v1.CheckDatabaseSignInRequest
+	(*CheckDatabaseSignInResponse)(nil),        // 15: dockwell.v1.CheckDatabaseSignInResponse
+	(*ConnectDatabaseRequest)(nil),             // 16: dockwell.v1.ConnectDatabaseRequest
+	(*ConnectDatabaseResponse)(nil),            // 17: dockwell.v1.ConnectDatabaseResponse
+	(*CreateDatabaseUserRequest)(nil),          // 18: dockwell.v1.CreateDatabaseUserRequest
+	(*CreateDatabaseUserResponse)(nil),         // 19: dockwell.v1.CreateDatabaseUserResponse
+	(*ChangeDatabasePasswordRequest)(nil),      // 20: dockwell.v1.ChangeDatabasePasswordRequest
+	(*ChangeDatabasePasswordResponse)(nil),     // 21: dockwell.v1.ChangeDatabasePasswordResponse
+	(*BoundClickHouseLogsRequest)(nil),         // 22: dockwell.v1.BoundClickHouseLogsRequest
+	(*BoundClickHouseLogsResponse)(nil),        // 23: dockwell.v1.BoundClickHouseLogsResponse
+	(*SetDatabaseExternalAccessRequest)(nil),   // 24: dockwell.v1.SetDatabaseExternalAccessRequest
+	(*SetDatabaseExternalAccessResponse)(nil),  // 25: dockwell.v1.SetDatabaseExternalAccessResponse
+	(*GetDatabaseResponse)(nil),                // 26: dockwell.v1.GetDatabaseResponse
+	(*CreateLogicalDatabaseRequest)(nil),       // 27: dockwell.v1.CreateLogicalDatabaseRequest
+	(*CreateLogicalDatabaseResponse)(nil),      // 28: dockwell.v1.CreateLogicalDatabaseResponse
+	(*DeleteLogicalDatabaseRequest)(nil),       // 29: dockwell.v1.DeleteLogicalDatabaseRequest
+	(*DeleteLogicalDatabaseResponse)(nil),      // 30: dockwell.v1.DeleteLogicalDatabaseResponse
+	(*BeginDatabaseImportRequest)(nil),         // 31: dockwell.v1.BeginDatabaseImportRequest
+	(*BeginDatabaseImportResponse)(nil),        // 32: dockwell.v1.BeginDatabaseImportResponse
+	(*UploadDatabaseImportRequest)(nil),        // 33: dockwell.v1.UploadDatabaseImportRequest
+	(*UploadDatabaseImportResponse)(nil),       // 34: dockwell.v1.UploadDatabaseImportResponse
+	(*PlanDatabaseImportRequest)(nil),          // 35: dockwell.v1.PlanDatabaseImportRequest
+	(*PlanDatabaseImportResponse)(nil),         // 36: dockwell.v1.PlanDatabaseImportResponse
+	(*CancelDatabaseImportRequest)(nil),        // 37: dockwell.v1.CancelDatabaseImportRequest
+	(*CancelDatabaseImportResponse)(nil),       // 38: dockwell.v1.CancelDatabaseImportResponse
+	(*DatabaseReplica)(nil),                    // 39: dockwell.v1.DatabaseReplica
+	(*AddDatabaseReplicaRequest)(nil),          // 40: dockwell.v1.AddDatabaseReplicaRequest
+	(*AddDatabaseReplicaResponse)(nil),         // 41: dockwell.v1.AddDatabaseReplicaResponse
+	(*ListDatabaseReplicasRequest)(nil),        // 42: dockwell.v1.ListDatabaseReplicasRequest
+	(*ListDatabaseReplicasResponse)(nil),       // 43: dockwell.v1.ListDatabaseReplicasResponse
+	(*PromoteDatabaseReplicaRequest)(nil),      // 44: dockwell.v1.PromoteDatabaseReplicaRequest
+	(*PromoteDatabaseReplicaResponse)(nil),     // 45: dockwell.v1.PromoteDatabaseReplicaResponse
+	(*RemoveDatabaseReplicaRequest)(nil),       // 46: dockwell.v1.RemoveDatabaseReplicaRequest
+	(*RemoveDatabaseReplicaResponse)(nil),      // 47: dockwell.v1.RemoveDatabaseReplicaResponse
+	(*ConfigureDatabaseFailoverRequest)(nil),   // 48: dockwell.v1.ConfigureDatabaseFailoverRequest
+	(*ConfigureDatabaseFailoverResponse)(nil),  // 49: dockwell.v1.ConfigureDatabaseFailoverResponse
+	(*CancelDatabaseFailoverRequest)(nil),      // 50: dockwell.v1.CancelDatabaseFailoverRequest
+	(*CancelDatabaseFailoverResponse)(nil),     // 51: dockwell.v1.CancelDatabaseFailoverResponse
+	(*RebuildDatabaseReplicaRequest)(nil),      // 52: dockwell.v1.RebuildDatabaseReplicaRequest
+	(*RebuildDatabaseReplicaResponse)(nil),     // 53: dockwell.v1.RebuildDatabaseReplicaResponse
+	(*PlanRemainingFailoverStepsRequest)(nil),  // 54: dockwell.v1.PlanRemainingFailoverStepsRequest
+	(*PlanRemainingFailoverStepsResponse)(nil), // 55: dockwell.v1.PlanRemainingFailoverStepsResponse
+	(*DatabaseFailoverStatus)(nil),             // 56: dockwell.v1.DatabaseFailoverStatus
+	(*DatabaseFailoverLastOutcome)(nil),        // 57: dockwell.v1.DatabaseFailoverLastOutcome
+	nil,                                        // 58: dockwell.v1.ConnectDatabaseRequest.SetsEntry
+	nil,                                        // 59: dockwell.v1.ConnectDatabaseRequest.TemplatesEntry
+	(*ResourceRef)(nil),                        // 60: dockwell.v1.ResourceRef
+	(*Backup)(nil),                             // 61: dockwell.v1.Backup
+	(*timestamppb.Timestamp)(nil),              // 62: google.protobuf.Timestamp
+	(*Change)(nil),                             // 63: dockwell.v1.Change
+	(*httpbody.HttpBody)(nil),                  // 64: google.api.HttpBody
+	(v1alpha1.DatabaseFailoverMode)(0),         // 65: dockwell.resource.v1alpha1.DatabaseFailoverMode
+	(v1alpha1.LinkPart)(0),                     // 66: dockwell.resource.v1alpha1.LinkPart
 }
 var file_dockwell_v1_database_proto_depIdxs = []int32{
-	58, // 0: dockwell.v1.Database.resource:type_name -> dockwell.v1.ResourceRef
+	60, // 0: dockwell.v1.Database.resource:type_name -> dockwell.v1.ResourceRef
 	0,  // 1: dockwell.v1.Database.engine:type_name -> dockwell.v1.DatabaseEngine
 	4,  // 2: dockwell.v1.Database.readings:type_name -> dockwell.v1.DatabaseReading
-	59, // 3: dockwell.v1.Database.newest_backup:type_name -> dockwell.v1.Backup
-	59, // 4: dockwell.v1.Database.latest_backup:type_name -> dockwell.v1.Backup
+	61, // 3: dockwell.v1.Database.newest_backup:type_name -> dockwell.v1.Backup
+	61, // 4: dockwell.v1.Database.latest_backup:type_name -> dockwell.v1.Backup
 	3,  // 5: dockwell.v1.Database.external_access:type_name -> dockwell.v1.DatabaseExternalAccess
-	60, // 6: dockwell.v1.DatabaseReading.read_time:type_name -> google.protobuf.Timestamp
+	62, // 6: dockwell.v1.DatabaseReading.read_time:type_name -> google.protobuf.Timestamp
 	5,  // 7: dockwell.v1.DatabaseReading.databases:type_name -> dockwell.v1.InnerDatabase
 	10, // 8: dockwell.v1.DatabaseReading.users:type_name -> dockwell.v1.DatabaseAccount
 	6,  // 9: dockwell.v1.InnerDatabase.linked:type_name -> dockwell.v1.DatabaseLinkedApp
 	7,  // 10: dockwell.v1.DatabaseLinkedApp.reach:type_name -> dockwell.v1.LinkReach
 	1,  // 11: dockwell.v1.LinkReach.problem:type_name -> dockwell.v1.LinkReachProblem
-	60, // 12: dockwell.v1.LinkReach.since:type_name -> google.protobuf.Timestamp
+	62, // 12: dockwell.v1.LinkReach.since:type_name -> google.protobuf.Timestamp
 	0,  // 13: dockwell.v1.LinkReach.engine:type_name -> dockwell.v1.DatabaseEngine
 	6,  // 14: dockwell.v1.ListLinkReachResponse.links:type_name -> dockwell.v1.DatabaseLinkedApp
 	2,  // 15: dockwell.v1.ListDatabasesResponse.databases:type_name -> dockwell.v1.Database
-	56, // 16: dockwell.v1.ConnectDatabaseRequest.sets:type_name -> dockwell.v1.ConnectDatabaseRequest.SetsEntry
-	57, // 17: dockwell.v1.ConnectDatabaseRequest.templates:type_name -> dockwell.v1.ConnectDatabaseRequest.TemplatesEntry
-	61, // 18: dockwell.v1.ConnectDatabaseResponse.change:type_name -> dockwell.v1.Change
-	61, // 19: dockwell.v1.CreateDatabaseUserResponse.change:type_name -> dockwell.v1.Change
-	61, // 20: dockwell.v1.ChangeDatabasePasswordResponse.change:type_name -> dockwell.v1.Change
-	61, // 21: dockwell.v1.BoundClickHouseLogsResponse.change:type_name -> dockwell.v1.Change
-	61, // 22: dockwell.v1.SetDatabaseExternalAccessResponse.change:type_name -> dockwell.v1.Change
+	58, // 16: dockwell.v1.ConnectDatabaseRequest.sets:type_name -> dockwell.v1.ConnectDatabaseRequest.SetsEntry
+	59, // 17: dockwell.v1.ConnectDatabaseRequest.templates:type_name -> dockwell.v1.ConnectDatabaseRequest.TemplatesEntry
+	63, // 18: dockwell.v1.ConnectDatabaseResponse.change:type_name -> dockwell.v1.Change
+	63, // 19: dockwell.v1.CreateDatabaseUserResponse.change:type_name -> dockwell.v1.Change
+	63, // 20: dockwell.v1.ChangeDatabasePasswordResponse.change:type_name -> dockwell.v1.Change
+	63, // 21: dockwell.v1.BoundClickHouseLogsResponse.change:type_name -> dockwell.v1.Change
+	63, // 22: dockwell.v1.SetDatabaseExternalAccessResponse.change:type_name -> dockwell.v1.Change
 	2,  // 23: dockwell.v1.GetDatabaseResponse.database:type_name -> dockwell.v1.Database
-	61, // 24: dockwell.v1.CreateLogicalDatabaseResponse.change:type_name -> dockwell.v1.Change
-	61, // 25: dockwell.v1.DeleteLogicalDatabaseResponse.change:type_name -> dockwell.v1.Change
-	62, // 26: dockwell.v1.UploadDatabaseImportRequest.content:type_name -> google.api.HttpBody
-	61, // 27: dockwell.v1.PlanDatabaseImportResponse.change:type_name -> dockwell.v1.Change
-	61, // 28: dockwell.v1.AddDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
+	63, // 24: dockwell.v1.CreateLogicalDatabaseResponse.change:type_name -> dockwell.v1.Change
+	63, // 25: dockwell.v1.DeleteLogicalDatabaseResponse.change:type_name -> dockwell.v1.Change
+	64, // 26: dockwell.v1.UploadDatabaseImportRequest.content:type_name -> google.api.HttpBody
+	63, // 27: dockwell.v1.PlanDatabaseImportResponse.change:type_name -> dockwell.v1.Change
+	63, // 28: dockwell.v1.AddDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
 	39, // 29: dockwell.v1.ListDatabaseReplicasResponse.replicas:type_name -> dockwell.v1.DatabaseReplica
 	39, // 30: dockwell.v1.ListDatabaseReplicasResponse.candidates:type_name -> dockwell.v1.DatabaseReplica
-	54, // 31: dockwell.v1.ListDatabaseReplicasResponse.failover:type_name -> dockwell.v1.DatabaseFailoverStatus
-	61, // 32: dockwell.v1.PromoteDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
-	61, // 33: dockwell.v1.RemoveDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
-	63, // 34: dockwell.v1.ConfigureDatabaseFailoverRequest.mode:type_name -> dockwell.resource.v1alpha1.DatabaseFailoverMode
-	61, // 35: dockwell.v1.ConfigureDatabaseFailoverResponse.change:type_name -> dockwell.v1.Change
-	54, // 36: dockwell.v1.CancelDatabaseFailoverResponse.failover:type_name -> dockwell.v1.DatabaseFailoverStatus
-	63, // 37: dockwell.v1.RebuildDatabaseReplicaRequest.mode:type_name -> dockwell.resource.v1alpha1.DatabaseFailoverMode
-	61, // 38: dockwell.v1.RebuildDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
-	63, // 39: dockwell.v1.DatabaseFailoverStatus.mode:type_name -> dockwell.resource.v1alpha1.DatabaseFailoverMode
-	60, // 40: dockwell.v1.DatabaseFailoverStatus.countdown_deadline:type_name -> google.protobuf.Timestamp
-	55, // 41: dockwell.v1.DatabaseFailoverStatus.last_outcome:type_name -> dockwell.v1.DatabaseFailoverLastOutcome
-	60, // 42: dockwell.v1.DatabaseFailoverLastOutcome.at:type_name -> google.protobuf.Timestamp
-	64, // 43: dockwell.v1.ConnectDatabaseRequest.SetsEntry.value:type_name -> dockwell.resource.v1alpha1.LinkPart
-	11, // 44: dockwell.v1.DatabaseService.ListDatabases:input_type -> dockwell.v1.ListDatabasesRequest
-	13, // 45: dockwell.v1.DatabaseService.GetDatabase:input_type -> dockwell.v1.GetDatabaseRequest
-	40, // 46: dockwell.v1.DatabaseService.AddDatabaseReplica:input_type -> dockwell.v1.AddDatabaseReplicaRequest
-	42, // 47: dockwell.v1.DatabaseService.ListDatabaseReplicas:input_type -> dockwell.v1.ListDatabaseReplicasRequest
-	8,  // 48: dockwell.v1.DatabaseService.ListLinkReach:input_type -> dockwell.v1.ListLinkReachRequest
-	44, // 49: dockwell.v1.DatabaseService.PromoteDatabaseReplica:input_type -> dockwell.v1.PromoteDatabaseReplicaRequest
-	46, // 50: dockwell.v1.DatabaseService.RemoveDatabaseReplica:input_type -> dockwell.v1.RemoveDatabaseReplicaRequest
-	48, // 51: dockwell.v1.DatabaseService.ConfigureDatabaseFailover:input_type -> dockwell.v1.ConfigureDatabaseFailoverRequest
-	50, // 52: dockwell.v1.DatabaseService.CancelDatabaseFailover:input_type -> dockwell.v1.CancelDatabaseFailoverRequest
-	52, // 53: dockwell.v1.DatabaseService.RebuildDatabaseReplica:input_type -> dockwell.v1.RebuildDatabaseReplicaRequest
-	18, // 54: dockwell.v1.DatabaseService.CreateDatabaseUser:input_type -> dockwell.v1.CreateDatabaseUserRequest
-	20, // 55: dockwell.v1.DatabaseService.ChangeDatabasePassword:input_type -> dockwell.v1.ChangeDatabasePasswordRequest
-	22, // 56: dockwell.v1.DatabaseService.BoundClickHouseLogs:input_type -> dockwell.v1.BoundClickHouseLogsRequest
-	24, // 57: dockwell.v1.DatabaseService.SetDatabaseExternalAccess:input_type -> dockwell.v1.SetDatabaseExternalAccessRequest
-	14, // 58: dockwell.v1.DatabaseService.CheckDatabaseSignIn:input_type -> dockwell.v1.CheckDatabaseSignInRequest
-	16, // 59: dockwell.v1.DatabaseService.ConnectDatabase:input_type -> dockwell.v1.ConnectDatabaseRequest
-	27, // 60: dockwell.v1.DatabaseService.CreateLogicalDatabase:input_type -> dockwell.v1.CreateLogicalDatabaseRequest
-	29, // 61: dockwell.v1.DatabaseService.DeleteLogicalDatabase:input_type -> dockwell.v1.DeleteLogicalDatabaseRequest
-	31, // 62: dockwell.v1.DatabaseService.BeginDatabaseImport:input_type -> dockwell.v1.BeginDatabaseImportRequest
-	33, // 63: dockwell.v1.DatabaseService.UploadDatabaseImport:input_type -> dockwell.v1.UploadDatabaseImportRequest
-	35, // 64: dockwell.v1.DatabaseService.PlanDatabaseImport:input_type -> dockwell.v1.PlanDatabaseImportRequest
-	37, // 65: dockwell.v1.DatabaseService.CancelDatabaseImport:input_type -> dockwell.v1.CancelDatabaseImportRequest
-	12, // 66: dockwell.v1.DatabaseService.ListDatabases:output_type -> dockwell.v1.ListDatabasesResponse
-	26, // 67: dockwell.v1.DatabaseService.GetDatabase:output_type -> dockwell.v1.GetDatabaseResponse
-	41, // 68: dockwell.v1.DatabaseService.AddDatabaseReplica:output_type -> dockwell.v1.AddDatabaseReplicaResponse
-	43, // 69: dockwell.v1.DatabaseService.ListDatabaseReplicas:output_type -> dockwell.v1.ListDatabaseReplicasResponse
-	9,  // 70: dockwell.v1.DatabaseService.ListLinkReach:output_type -> dockwell.v1.ListLinkReachResponse
-	45, // 71: dockwell.v1.DatabaseService.PromoteDatabaseReplica:output_type -> dockwell.v1.PromoteDatabaseReplicaResponse
-	47, // 72: dockwell.v1.DatabaseService.RemoveDatabaseReplica:output_type -> dockwell.v1.RemoveDatabaseReplicaResponse
-	49, // 73: dockwell.v1.DatabaseService.ConfigureDatabaseFailover:output_type -> dockwell.v1.ConfigureDatabaseFailoverResponse
-	51, // 74: dockwell.v1.DatabaseService.CancelDatabaseFailover:output_type -> dockwell.v1.CancelDatabaseFailoverResponse
-	53, // 75: dockwell.v1.DatabaseService.RebuildDatabaseReplica:output_type -> dockwell.v1.RebuildDatabaseReplicaResponse
-	19, // 76: dockwell.v1.DatabaseService.CreateDatabaseUser:output_type -> dockwell.v1.CreateDatabaseUserResponse
-	21, // 77: dockwell.v1.DatabaseService.ChangeDatabasePassword:output_type -> dockwell.v1.ChangeDatabasePasswordResponse
-	23, // 78: dockwell.v1.DatabaseService.BoundClickHouseLogs:output_type -> dockwell.v1.BoundClickHouseLogsResponse
-	25, // 79: dockwell.v1.DatabaseService.SetDatabaseExternalAccess:output_type -> dockwell.v1.SetDatabaseExternalAccessResponse
-	15, // 80: dockwell.v1.DatabaseService.CheckDatabaseSignIn:output_type -> dockwell.v1.CheckDatabaseSignInResponse
-	17, // 81: dockwell.v1.DatabaseService.ConnectDatabase:output_type -> dockwell.v1.ConnectDatabaseResponse
-	28, // 82: dockwell.v1.DatabaseService.CreateLogicalDatabase:output_type -> dockwell.v1.CreateLogicalDatabaseResponse
-	30, // 83: dockwell.v1.DatabaseService.DeleteLogicalDatabase:output_type -> dockwell.v1.DeleteLogicalDatabaseResponse
-	32, // 84: dockwell.v1.DatabaseService.BeginDatabaseImport:output_type -> dockwell.v1.BeginDatabaseImportResponse
-	34, // 85: dockwell.v1.DatabaseService.UploadDatabaseImport:output_type -> dockwell.v1.UploadDatabaseImportResponse
-	36, // 86: dockwell.v1.DatabaseService.PlanDatabaseImport:output_type -> dockwell.v1.PlanDatabaseImportResponse
-	38, // 87: dockwell.v1.DatabaseService.CancelDatabaseImport:output_type -> dockwell.v1.CancelDatabaseImportResponse
-	66, // [66:88] is the sub-list for method output_type
-	44, // [44:66] is the sub-list for method input_type
-	44, // [44:44] is the sub-list for extension type_name
-	44, // [44:44] is the sub-list for extension extendee
-	0,  // [0:44] is the sub-list for field type_name
+	56, // 31: dockwell.v1.ListDatabaseReplicasResponse.failover:type_name -> dockwell.v1.DatabaseFailoverStatus
+	63, // 32: dockwell.v1.PromoteDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
+	63, // 33: dockwell.v1.RemoveDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
+	65, // 34: dockwell.v1.ConfigureDatabaseFailoverRequest.mode:type_name -> dockwell.resource.v1alpha1.DatabaseFailoverMode
+	63, // 35: dockwell.v1.ConfigureDatabaseFailoverResponse.change:type_name -> dockwell.v1.Change
+	56, // 36: dockwell.v1.CancelDatabaseFailoverResponse.failover:type_name -> dockwell.v1.DatabaseFailoverStatus
+	65, // 37: dockwell.v1.RebuildDatabaseReplicaRequest.mode:type_name -> dockwell.resource.v1alpha1.DatabaseFailoverMode
+	63, // 38: dockwell.v1.RebuildDatabaseReplicaResponse.change:type_name -> dockwell.v1.Change
+	63, // 39: dockwell.v1.PlanRemainingFailoverStepsResponse.change:type_name -> dockwell.v1.Change
+	65, // 40: dockwell.v1.DatabaseFailoverStatus.mode:type_name -> dockwell.resource.v1alpha1.DatabaseFailoverMode
+	62, // 41: dockwell.v1.DatabaseFailoverStatus.countdown_deadline:type_name -> google.protobuf.Timestamp
+	57, // 42: dockwell.v1.DatabaseFailoverStatus.last_outcome:type_name -> dockwell.v1.DatabaseFailoverLastOutcome
+	62, // 43: dockwell.v1.DatabaseFailoverLastOutcome.at:type_name -> google.protobuf.Timestamp
+	66, // 44: dockwell.v1.ConnectDatabaseRequest.SetsEntry.value:type_name -> dockwell.resource.v1alpha1.LinkPart
+	11, // 45: dockwell.v1.DatabaseService.ListDatabases:input_type -> dockwell.v1.ListDatabasesRequest
+	13, // 46: dockwell.v1.DatabaseService.GetDatabase:input_type -> dockwell.v1.GetDatabaseRequest
+	40, // 47: dockwell.v1.DatabaseService.AddDatabaseReplica:input_type -> dockwell.v1.AddDatabaseReplicaRequest
+	42, // 48: dockwell.v1.DatabaseService.ListDatabaseReplicas:input_type -> dockwell.v1.ListDatabaseReplicasRequest
+	8,  // 49: dockwell.v1.DatabaseService.ListLinkReach:input_type -> dockwell.v1.ListLinkReachRequest
+	44, // 50: dockwell.v1.DatabaseService.PromoteDatabaseReplica:input_type -> dockwell.v1.PromoteDatabaseReplicaRequest
+	46, // 51: dockwell.v1.DatabaseService.RemoveDatabaseReplica:input_type -> dockwell.v1.RemoveDatabaseReplicaRequest
+	48, // 52: dockwell.v1.DatabaseService.ConfigureDatabaseFailover:input_type -> dockwell.v1.ConfigureDatabaseFailoverRequest
+	50, // 53: dockwell.v1.DatabaseService.CancelDatabaseFailover:input_type -> dockwell.v1.CancelDatabaseFailoverRequest
+	52, // 54: dockwell.v1.DatabaseService.RebuildDatabaseReplica:input_type -> dockwell.v1.RebuildDatabaseReplicaRequest
+	54, // 55: dockwell.v1.DatabaseService.PlanRemainingFailoverSteps:input_type -> dockwell.v1.PlanRemainingFailoverStepsRequest
+	18, // 56: dockwell.v1.DatabaseService.CreateDatabaseUser:input_type -> dockwell.v1.CreateDatabaseUserRequest
+	20, // 57: dockwell.v1.DatabaseService.ChangeDatabasePassword:input_type -> dockwell.v1.ChangeDatabasePasswordRequest
+	22, // 58: dockwell.v1.DatabaseService.BoundClickHouseLogs:input_type -> dockwell.v1.BoundClickHouseLogsRequest
+	24, // 59: dockwell.v1.DatabaseService.SetDatabaseExternalAccess:input_type -> dockwell.v1.SetDatabaseExternalAccessRequest
+	14, // 60: dockwell.v1.DatabaseService.CheckDatabaseSignIn:input_type -> dockwell.v1.CheckDatabaseSignInRequest
+	16, // 61: dockwell.v1.DatabaseService.ConnectDatabase:input_type -> dockwell.v1.ConnectDatabaseRequest
+	27, // 62: dockwell.v1.DatabaseService.CreateLogicalDatabase:input_type -> dockwell.v1.CreateLogicalDatabaseRequest
+	29, // 63: dockwell.v1.DatabaseService.DeleteLogicalDatabase:input_type -> dockwell.v1.DeleteLogicalDatabaseRequest
+	31, // 64: dockwell.v1.DatabaseService.BeginDatabaseImport:input_type -> dockwell.v1.BeginDatabaseImportRequest
+	33, // 65: dockwell.v1.DatabaseService.UploadDatabaseImport:input_type -> dockwell.v1.UploadDatabaseImportRequest
+	35, // 66: dockwell.v1.DatabaseService.PlanDatabaseImport:input_type -> dockwell.v1.PlanDatabaseImportRequest
+	37, // 67: dockwell.v1.DatabaseService.CancelDatabaseImport:input_type -> dockwell.v1.CancelDatabaseImportRequest
+	12, // 68: dockwell.v1.DatabaseService.ListDatabases:output_type -> dockwell.v1.ListDatabasesResponse
+	26, // 69: dockwell.v1.DatabaseService.GetDatabase:output_type -> dockwell.v1.GetDatabaseResponse
+	41, // 70: dockwell.v1.DatabaseService.AddDatabaseReplica:output_type -> dockwell.v1.AddDatabaseReplicaResponse
+	43, // 71: dockwell.v1.DatabaseService.ListDatabaseReplicas:output_type -> dockwell.v1.ListDatabaseReplicasResponse
+	9,  // 72: dockwell.v1.DatabaseService.ListLinkReach:output_type -> dockwell.v1.ListLinkReachResponse
+	45, // 73: dockwell.v1.DatabaseService.PromoteDatabaseReplica:output_type -> dockwell.v1.PromoteDatabaseReplicaResponse
+	47, // 74: dockwell.v1.DatabaseService.RemoveDatabaseReplica:output_type -> dockwell.v1.RemoveDatabaseReplicaResponse
+	49, // 75: dockwell.v1.DatabaseService.ConfigureDatabaseFailover:output_type -> dockwell.v1.ConfigureDatabaseFailoverResponse
+	51, // 76: dockwell.v1.DatabaseService.CancelDatabaseFailover:output_type -> dockwell.v1.CancelDatabaseFailoverResponse
+	53, // 77: dockwell.v1.DatabaseService.RebuildDatabaseReplica:output_type -> dockwell.v1.RebuildDatabaseReplicaResponse
+	55, // 78: dockwell.v1.DatabaseService.PlanRemainingFailoverSteps:output_type -> dockwell.v1.PlanRemainingFailoverStepsResponse
+	19, // 79: dockwell.v1.DatabaseService.CreateDatabaseUser:output_type -> dockwell.v1.CreateDatabaseUserResponse
+	21, // 80: dockwell.v1.DatabaseService.ChangeDatabasePassword:output_type -> dockwell.v1.ChangeDatabasePasswordResponse
+	23, // 81: dockwell.v1.DatabaseService.BoundClickHouseLogs:output_type -> dockwell.v1.BoundClickHouseLogsResponse
+	25, // 82: dockwell.v1.DatabaseService.SetDatabaseExternalAccess:output_type -> dockwell.v1.SetDatabaseExternalAccessResponse
+	15, // 83: dockwell.v1.DatabaseService.CheckDatabaseSignIn:output_type -> dockwell.v1.CheckDatabaseSignInResponse
+	17, // 84: dockwell.v1.DatabaseService.ConnectDatabase:output_type -> dockwell.v1.ConnectDatabaseResponse
+	28, // 85: dockwell.v1.DatabaseService.CreateLogicalDatabase:output_type -> dockwell.v1.CreateLogicalDatabaseResponse
+	30, // 86: dockwell.v1.DatabaseService.DeleteLogicalDatabase:output_type -> dockwell.v1.DeleteLogicalDatabaseResponse
+	32, // 87: dockwell.v1.DatabaseService.BeginDatabaseImport:output_type -> dockwell.v1.BeginDatabaseImportResponse
+	34, // 88: dockwell.v1.DatabaseService.UploadDatabaseImport:output_type -> dockwell.v1.UploadDatabaseImportResponse
+	36, // 89: dockwell.v1.DatabaseService.PlanDatabaseImport:output_type -> dockwell.v1.PlanDatabaseImportResponse
+	38, // 90: dockwell.v1.DatabaseService.CancelDatabaseImport:output_type -> dockwell.v1.CancelDatabaseImportResponse
+	68, // [68:91] is the sub-list for method output_type
+	45, // [45:68] is the sub-list for method input_type
+	45, // [45:45] is the sub-list for extension type_name
+	45, // [45:45] is the sub-list for extension extendee
+	0,  // [0:45] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_database_proto_init() }
@@ -5495,14 +5624,14 @@ func file_dockwell_v1_database_proto_init() {
 	file_dockwell_v1_database_proto_msgTypes[2].OneofWrappers = []any{}
 	file_dockwell_v1_database_proto_msgTypes[37].OneofWrappers = []any{}
 	file_dockwell_v1_database_proto_msgTypes[41].OneofWrappers = []any{}
-	file_dockwell_v1_database_proto_msgTypes[53].OneofWrappers = []any{}
+	file_dockwell_v1_database_proto_msgTypes[55].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_database_proto_rawDesc), len(file_dockwell_v1_database_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   56,
+			NumMessages:   58,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

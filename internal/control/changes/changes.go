@@ -508,6 +508,9 @@ func (h *Handler) Planned(ctx context.Context, plan func(who revision.By) (*revi
 	if err != nil {
 		return nil, h.rpcError(ctx, err)
 	}
+	if p == nil {
+		return nil, nil // The planner confirmed there was no work to propose.
+	}
 	return h.change(ctx, p.Change)
 }
 

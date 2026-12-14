@@ -1595,6 +1595,8 @@ enum ChangeSummaryKind {
   CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY = 691;
   // database, server for rebuilding a retired primary as a fresh standby (ADR 0137).
   CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA = 692;
+  // Review and finish a confirmed failover's remaining deployments (ADR 0137).
+  CHANGE_SUMMARY_KIND_FINISH_DATABASE_FAILOVER = 693;
 }
 
 // ChangeFleetAction is how a fleet action went, as a list of them says it.

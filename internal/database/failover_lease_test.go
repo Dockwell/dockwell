@@ -24,6 +24,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/docker"
@@ -1668,8 +1670,11 @@ func TestFailoverDisarmLocalSafety(t *testing.T) {
 	})
 
 	t.Run("disarming one primary keeps another armed primary kernel guard intact", func(t *testing.T) {
-		dir := t.TempDir()
-		mgr, err := NewFailoverLeaseManager(dir, nil)
+		env, client, rt, cid, vol := makeTestPrimaryFixture(t, "no")
+		if err := client.StopContainer(ctx, cid, time.Second); err != nil {
+			t.Fatal(err)
+		}
+		mgr, err := NewFailoverLeaseManager(t.TempDir(), rt)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1677,7 +1682,8 @@ func TestFailoverDisarmLocalSafety(t *testing.T) {
 		mgr.Kernel = kernel
 		mgr.mu.Lock()
 		mgr.records["svc_one"] = &FailoverLeaseRecord{
-			DatabaseID: "svc_one", Service: "one-db", Role: "primary", Armed: true,
+			DatabaseID: "svc_one", Scope: env, Service: "orders-db", Role: "primary", Armed: true,
+			ContainerID: cid, PrimaryVolume: vol,
 			LocallyFenced: true, ContainerAddress: "10.112.1.10", ContainerPort: 5432, HighestGeneration: 1,
 		}
 		mgr.records["svc_two"] = &FailoverLeaseRecord{
@@ -1688,7 +1694,7 @@ func TestFailoverDisarmLocalSafety(t *testing.T) {
 		_ = kernel.Guard(ctx, "10.112.1.10", 5432, 30*time.Second)
 		_ = kernel.Guard(ctx, "10.112.1.11", 5433, 30*time.Second)
 
-		if _, err := mgr.DisarmLocal(ctx, "one-db", false); err != nil {
+		if _, err := mgr.DisarmLocal(ctx, "svc_one", false); err != nil {
 			t.Fatalf("DisarmLocal(one-db) failed: %v", err)
 		}
 		if kernel.isGuarded("10.112.1.10", 5432) {
@@ -2408,17 +2414,14 @@ func TestCheck4ControlDisarmAfterLocalDisarm(t *testing.T) {
 	}); err == nil || ps != nil {
 		t.Fatalf("#1164: OPERATION_PRIMARY_STATUS without ReportPrimaryFenced = (%+v, %v), want error", ps, err)
 	}
-	// S7 Scenario B: a Slice 1 (v0.15.0) control server leaves ReportPrimaryFenced
-	// unset but sends FailoverGeneration > 0 on a failover-managed database, so
-	// Slice 1 F2 recovery (Promote after local disarm) keeps working.
-	pSlice1 := &spec.PostgresReplica{
-		DatabaseId: p.GetDatabaseId(), Service: p.GetService(), Slot: p.GetSlot(),
-		PrimaryVolume: p.GetPrimaryVolume(), Port: p.GetPort(), FailoverGeneration: 2,
-	}
+	// Older controls can send failover fields without understanding the fenced state.
+	pSlice1 := proto.CloneOf(p)
+	pSlice1.FailoverGeneration = 2
+	pSlice1.AutomaticFailover = true
 	if ps, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
 		Scope: env, Replica: pSlice1, Operation: agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS,
-	}); err != nil || ps.GetState() != PrimaryFencedState {
-		t.Fatalf("S7: OPERATION_PRIMARY_STATUS from Slice 1 (gen=2, ReportPrimaryFenced=false) = (%+v, %v), want %q", ps, err, PrimaryFencedState)
+	}); err == nil || ps != nil {
+		t.Fatalf("PRIMARY_STATUS from a control server without opt-in = (%+v, %v), want the stopped-primary error", ps, err)
 	}
 	// A Slice 2+ control server opts in via ReportPrimaryFenced=true and sees
 	// PrimaryFencedState because Layer 3 holds for this stopped container/volume
@@ -2460,7 +2463,11 @@ func TestCheck4ControlDisarmAfterLocalDisarm(t *testing.T) {
 	if err := client.StartContainer(ctx, freshCID); err != nil {
 		t.Fatalf("start fresh container with same service name: %v", err)
 	}
-	if rt.primaryLayer3Fenced(ctx, env, p) {
+	fresh, err := client.InspectContainer(ctx, freshCID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rt.primaryLayer3Fenced(ctx, p, fresh) {
 		t.Fatal("fresh running container on a new volume in the same env must not report Layer 3 fenced")
 	}
 }
@@ -2483,7 +2490,10 @@ func TestPrimaryStatusFailedContainerListNeverReportsFenced(t *testing.T) {
 	}
 
 	var listStatus atomic.Int32
-	listStatus.Store(http.StatusInternalServerError)
+	listStatus.Store(http.StatusOK)
+	var present atomic.Bool
+	present.Store(true)
+	var restarting, reattached atomic.Bool
 	sock := filepath.Join(t.TempDir(), "fail-docker.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
@@ -2503,7 +2513,26 @@ func TestPrimaryStatusFailedContainerListNeverReportsFenced(t *testing.T) {
 					_, _ = w.Write([]byte(`{"message":"docker daemon temporarily unavailable"}`))
 					return
 				}
-				_, _ = w.Write([]byte(`[]`))
+				if reattached.Load() && r.URL.Query().Get("filters") == "" {
+					_ = json.NewEncoder(w).Encode([]docker.ContainerSummary{{
+						ID: "manual-primary", Names: []string{"/manual-primary"}, State: "running",
+						Mounts: []docker.MountPoint{{Type: "volume", Name: vol, RW: true}},
+					}})
+					return
+				}
+				if !present.Load() {
+					_, _ = w.Write([]byte(`[]`))
+					return
+				}
+				_ = json.NewEncoder(w).Encode([]docker.ContainerSummary{{
+					ID: "primary", Names: []string{"/orders-db"}, State: "running",
+					Labels: map[string]string{docker.LabelProject: project, docker.LabelService: "orders-db"},
+				}})
+			case strings.HasSuffix(r.URL.Path, "/containers/primary/json"):
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"Id": "primary", "State": map[string]any{"Running": !restarting.Load(), "Restarting": restarting.Load()},
+					"Mounts": []docker.MountPoint{{Type: "volume", Name: vol, RW: true}},
+				})
 			default:
 				w.WriteHeader(http.StatusNotFound)
 			}
@@ -2520,23 +2549,27 @@ func TestPrimaryStatusFailedContainerListNeverReportsFenced(t *testing.T) {
 		PrimaryVolume: vol, Port: 5432,
 	}
 
-	// Docker 500 on /containers/json must fail closed: never report primary_fenced.
-	if rt.primaryLayer3Fenced(ctx, env, p) {
-		t.Fatal("primaryLayer3Fenced returned true on Docker 500 error")
+	call := &agentv1.PostgresReplicaCall{
+		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, ReportPrimaryFenced: true,
 	}
-	if ps, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
-		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS,
-		ReportPrimaryFenced: true,
-	}); err == nil || ps.GetState() == PrimaryFencedState {
-		t.Fatalf("OPERATION_PRIMARY_STATUS on Docker 500 = (%+v, %v), want error and never %q", ps, err, PrimaryFencedState)
+	for _, code := range []int{http.StatusOK, http.StatusInternalServerError, http.StatusNotFound} {
+		listStatus.Store(int32(code))
+		if ps, err := rt.Call(ctx, call); err == nil || ps.GetState() == PrimaryFencedState {
+			t.Fatalf("PRIMARY_STATUS with a running primary and Docker list status %d = (%+v, %v), want an error", code, ps, err)
+		}
 	}
-
-	// Once Docker genuinely returns empty list (container absent) with fenced volume,
-	// ReportPrimaryFenced=true reports PrimaryFencedState while ReportPrimaryFenced=false returns an error.
 	listStatus.Store(http.StatusOK)
-	if !rt.primaryLayer3Fenced(ctx, env, p) {
-		t.Fatal("expected primaryLayer3Fenced=true when container is genuinely absent and volume is fenced")
+	restarting.Store(true)
+	if ps, err := rt.Call(ctx, call); err == nil || ps.GetState() == PrimaryFencedState {
+		t.Fatalf("PRIMARY_STATUS for a restarting primary = (%+v, %v), want an error", ps, err)
 	}
+	// Positive fence evidence still needs a volume that has no active container.
+	present.Store(false)
+	reattached.Store(true)
+	if ps, err := rt.Call(ctx, call); err == nil || ps.GetState() == PrimaryFencedState {
+		t.Fatalf("PRIMARY_STATUS with an active container on the fenced volume = (%+v, %v), want an error", ps, err)
+	}
+	reattached.Store(false)
 	if ps, err := rt.Call(ctx, &agentv1.PostgresReplicaCall{
 		Scope: env, Replica: p, Operation: agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS,
 		ReportPrimaryFenced: false,
@@ -2564,6 +2597,9 @@ func TestRestartSupervisorChecksLocalDisarmCacheBeforeStart(t *testing.T) {
 	vol := docker.ScopedName(project, "pgdata")
 
 	var startCalls atomic.Int32
+	var inspectionHook atomic.Pointer[func()]
+	var startHook atomic.Pointer[func()]
+	var running atomic.Bool
 	sock := filepath.Join(t.TempDir(), "sup-docker.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
@@ -2588,19 +2624,31 @@ func TestRestartSupervisorChecksLocalDisarmCacheBeforeStart(t *testing.T) {
 					"State": "exited",
 				}})
 			case strings.HasSuffix(r.URL.Path, "/containers/"+cid+"/json"):
+				if hook := inspectionHook.Load(); hook != nil {
+					(*hook)()
+				}
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"Id": cid,
 					"Config": map[string]any{
 						"Image":  replicaFixtureImage,
 						"Labels": map[string]string{docker.LabelProject: project, docker.LabelService: "orders-db", docker.LabelNumber: "1"},
 					},
-					"State":      map[string]any{"Running": false, "Status": "exited"},
+					"State":      map[string]any{"Running": running.Load()},
 					"HostConfig": map[string]any{"RestartPolicy": map[string]any{"Name": "no"}},
 					"Mounts":     []map[string]any{{"Type": "volume", "Name": vol, "Destination": "/var/lib/postgresql/data", "RW": true}},
 				})
 			case strings.HasSuffix(r.URL.Path, "/containers/"+cid+"/start"):
 				startCalls.Add(1)
+				if hook := startHook.Load(); hook != nil {
+					(*hook)()
+				}
+				running.Store(true)
 				w.WriteHeader(http.StatusNoContent)
+			case strings.HasSuffix(r.URL.Path, "/containers/"+cid+"/stop"):
+				running.Store(false)
+				w.WriteHeader(http.StatusNoContent)
+			case strings.HasSuffix(r.URL.Path, "/containers/"+cid+"/update"):
+				_, _ = w.Write([]byte(`{}`))
 			default:
 				w.WriteHeader(http.StatusNotFound)
 			}
@@ -2655,10 +2703,14 @@ func TestRestartSupervisorChecksLocalDisarmCacheBeforeStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cliMgr.writeLocalDisarmMarker("svc_orders", 3, true); err != nil {
+	markerErr := make(chan error, 1)
+	inspect := func() { markerErr <- cliMgr.writeLocalDisarmMarker("svc_orders", 3, true) }
+	inspectionHook.Store(&inspect)
+	mgr2.superviseOnce(ctx)
+	inspectionHook.Store(nil)
+	if err := <-markerErr; err != nil {
 		t.Fatal(err)
 	}
-	mgr2.ensurePrimaryRunning(ctx, "svc_orders")
 	if startCalls.Load() != 0 {
 		t.Fatalf("ensurePrimaryRunning called StartContainer %d times despite on-disk disarm marker", startCalls.Load())
 	}
@@ -2669,6 +2721,62 @@ func TestRestartSupervisorChecksLocalDisarmCacheBeforeStart(t *testing.T) {
 	mgr2.mu.Unlock()
 	if armed || !fenced {
 		t.Fatalf("expected ensurePrimaryRunning to apply disarm marker (armed=false, locallyFenced=true), got armed=%v locallyFenced=%v", armed, fenced)
+	}
+	// A start that already passed its checks is serialized with the CLI's stop.
+	// The CLI preflight sees the primary stopped, so it must inspect it again.
+	mgr3, dir3 := setupArmed()
+	mgr3.Kernel = newFakeLeaseKernel()
+	rec3, _ := mgr3.RecordSnapshot("svc_orders")
+	cliMgr, err = NewFailoverLeaseManager(dir3, rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliMgr.records[rec3.DatabaseID] = &rec3
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	started, releaseStart := make(chan struct{}), make(chan struct{})
+	start := func() {
+		close(started)
+		select {
+		case <-releaseStart:
+		case <-ctx.Done():
+		}
+	}
+	startHook.Store(&start)
+	supervised := make(chan struct{})
+	go func() {
+		defer close(supervised)
+		mgr3.superviseOnce(ctx)
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("supervisor did not start the stopped primary")
+	}
+	disarmed := make(chan error, 1)
+	go func() {
+		_, err := cliMgr.DisarmLocal(ctx, rec3.DatabaseID, true)
+		disarmed <- err
+	}()
+	for {
+		if _, exists := cliMgr.readLocalDisarmMarkerOnDisk(rec3.DatabaseID); exists {
+			break
+		}
+		select {
+		case err := <-disarmed:
+			t.Fatalf("local disarm finished before publishing its marker: %v", err)
+		case <-ctx.Done():
+			t.Fatal("local disarm did not publish its marker during the in-flight start")
+		case <-time.After(time.Millisecond):
+		}
+	}
+	close(releaseStart)
+	<-supervised
+	if err := <-disarmed; err != nil {
+		t.Fatal(err)
+	}
+	if running.Load() {
+		t.Fatal("local disarm left the primary running after an in-flight restart")
 	}
 }
 

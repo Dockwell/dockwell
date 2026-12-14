@@ -995,6 +995,29 @@ func failoverSyncCommitOverrideNote(ref resource.Ref, overrides []string) *revis
 	}
 }
 
+// PlanRemainingFailoverSteps proposes a new change for the work left after promotion.
+func (h *Handler) PlanRemainingFailoverSteps(ctx context.Context, req *connect.Request[v1.PlanRemainingFailoverStepsRequest]) (*connect.Response[v1.PlanRemainingFailoverStepsResponse], error) {
+	m := req.Msg
+	db, err := h.replicaDatabase(ctx, m.GetId(), m.GetProject(), m.GetEnvironment())
+	if err != nil {
+		return nil, err
+	}
+	planner, ok := h.changes.(replicaPlanner)
+	if !ok || h.replicaEngine == nil {
+		return nil, replicaProblem("replicas_unavailable", "This control server cannot plan failover changes. Check its fleet mesh")
+	}
+	summary := changesummary.New(changesummary.FinishDatabaseFailover, map[string]string{"database": db.ref.Name})
+	change, err := planner.Planned(ctx, func(by revision.By) (*revision.Plan, error) {
+		return h.replicaEngine.PlanPromotionRecovery(ctx, db.db.GetId(), m.GetChangeId(), revision.Proposal{
+			Summary: changesummary.English(summary), SummaryMessage: summary, Actor: by.Actor, Via: by.Via,
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&v1.PlanRemainingFailoverStepsResponse{Change: change}), nil
+}
+
 // ConfigureDatabaseFailover plans turning automatic failover on, changing its
 // bounds, or turning it off (ADR 0137).
 func (h *Handler) ConfigureDatabaseFailover(ctx context.Context, req *connect.Request[v1.ConfigureDatabaseFailoverRequest]) (*connect.Response[v1.ConfigureDatabaseFailoverResponse], error) {
@@ -2296,11 +2319,13 @@ func (h *Handler) buildFailoverStatus(ctx context.Context, p *placed, engine spe
 				var chState string
 				_ = h.db.View(ctx, func(tx *store.Tx) error {
 					if ch, err := tx.GetChange(ctx, storedState.LastChangeID); err == nil {
-						chState = ch.State
+						if !revision.PromotionRemainingStepsApplied(ch) {
+							chState = ch.State
+						}
 					}
 					return nil
 				})
-				if chState == store.ChangeFailed || chState == store.ChangeDiscarded {
+				if chState == store.ChangeFailed {
 					fromName := cmp.Or(storedState.LastFromName, out.RebuildServerName, retiredRow.spec.GetPrimaryServer())
 					out.ReasonCode = "failover_change_incomplete"
 					out.ActiveChangeId = storedState.LastChangeID

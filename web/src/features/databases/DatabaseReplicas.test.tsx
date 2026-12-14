@@ -641,11 +641,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
           });
           const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
           const view = renderWithApi(<RouterProvider router={router} />, {});
-          expect(
-            await screen.findByText(
-              "db-1 was stopped and locally disarmed, so promote the replica to restore the database.",
-            ),
-          ).toBeVisible();
+          expect(await screen.findByText("The replica may hold the only usable copy.")).toBeVisible();
           expect(screen.getByText("Paused because db-1 was locally disarmed.")).toBeVisible();
           expect(screen.queryByText(/turn automatic failover off/i)).toBeNull();
           expect(screen.getAllByRole("button", { name: "Promote replica" })).toHaveLength(1);
@@ -1005,7 +1001,10 @@ describe("automatic database failover controls (ADR 0137)", () => {
     expect(screen.getAllByRole("link", { name: "Open db-2" })).toHaveLength(1);
   });
 
-  it("warns plainly when late promotion finished after the automatic failover change failed (F3)", async () => {
+  it.each([false, true])("offers recovery actions for incomplete failover (already settled: %s)", async (settled) => {
+    const user = userEvent.setup();
+    const refresh = vi.fn();
+    const planRemainingFailoverSteps = vi.fn(() => ({ change: settled ? undefined : webPlanned() }));
     const failover = create(DatabaseFailoverStatusSchema, {
       enabled: false,
       state: "failed_over",
@@ -1031,7 +1030,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
     const root = createRootRoute({
       component: () => (
         <ChangeSheetProvider>
-          <DatabaseFailoverBanner db={db} failover={failover} refresh={() => {}} />
+          <DatabaseFailoverBanner db={db} failover={failover} refresh={refresh} />
           <DatabaseReplicas
             db={db}
             replicas={[
@@ -1055,13 +1054,26 @@ describe("automatic database failover controls (ADR 0137)", () => {
       ),
     });
     const router = createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ["/"] }) });
-    renderWithApi(<RouterProvider router={router} />, {});
+    renderWithApi(<RouterProvider router={router} />, {
+      databases: { planRemainingFailoverSteps },
+    });
 
-    expect(await screen.findByText("Failed over to db-2, change incomplete")).toBeVisible();
-    expect(screen.getByText(/Linked apps may still point at db-1\./)).toHaveTextContent("Up to 41 s of recent writes");
-    expect(screen.getByText("Failed over to db-2, but the failover change did not finish.")).toBeVisible();
+    expect(await screen.findByText("Failover to db-2 left deployments unfinished")).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Rebuild db-1 as replica" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Open change" })).toHaveAttribute("href", "/changes/chg_fo_incomplete");
-    expect(await screen.findAllByRole("button", { name: "Rebuild db-1 as replica" })).toHaveLength(1);
+    expect(screen.getByText("Linked apps may still use the old primary.")).toBeVisible();
+    expect(screen.getByText("Up to 41 s of recent writes may have been lost.")).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: "Review remaining steps" }));
+    await waitFor(() =>
+      expect(planRemainingFailoverSteps).toHaveBeenCalledWith(
+        expect.objectContaining({ id: db.id, changeId: "chg_fo_incomplete" }),
+        expect.anything(),
+      ),
+    );
+    if (settled) {
+      expect(await screen.findByText("No deployments remain after failover.")).toBeVisible();
+      expect(refresh).toHaveBeenCalledTimes(1);
+    }
   });
 
   it("keeps one Promote replica action and translated status after turning failover off on a locally disarmed primary (F2)", async () => {
@@ -1092,9 +1104,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
         {},
         [aServer({ id: "srv_1", name: "db-1" }), aServer({ id: "srv_2", name: "db-2" })],
       );
-      expect(
-        await screen.findByText("db-1 is stopped and fenced. Promote the replica to restore the database."),
-      ).toBeVisible();
+      expect(await screen.findByText("The replica may hold the only usable copy.")).toBeVisible();
       expect(screen.getAllByRole("button", { name: "Promote replica" })).toHaveLength(1);
       expect(screen.queryByRole("button", { name: "Remove replica" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Seed replica again" })).toBeNull();
@@ -1160,7 +1170,7 @@ describe("automatic database failover controls (ADR 0137)", () => {
         {},
         [aServer({ id: "srv_1", name: "db-1" }), aServer({ id: "srv_2", name: "db-2" })],
       );
-      expect(await screen.findByText("db-1 已停止并被隔离。请提升副本以恢复数据库。")).toBeVisible();
+      expect(await screen.findByText("备库可能保存着唯一可用的数据。")).toBeVisible();
       expect(screen.getAllByRole("button", { name: "提升副本" })).toHaveLength(1);
     } finally {
       await activateLocale("en");

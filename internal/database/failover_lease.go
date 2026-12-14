@@ -21,6 +21,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/docker"
@@ -422,6 +424,34 @@ func (m *FailoverLeaseManager) recordPath(dbID string) string {
 func (m *FailoverLeaseManager) localDisarmPath(dbID string) string {
 	sum := sha256.Sum256([]byte(dbID))
 	return filepath.Join(m.Dir, failoverLocalDisarmDir, "db-"+hex.EncodeToString(sum[:16])+".json")
+}
+
+// lockPrimaryRestart serializes the supervisor's Docker start with the local
+// CLI's final inspection and stop, even when they run in separate processes.
+func (m *FailoverLeaseManager) lockPrimaryRestart(ctx context.Context, dbID string, wait bool) (func(), error) {
+	if m.Dir == "" {
+		return func() {}, nil
+	}
+	file, err := os.OpenFile(m.recordPath(dbID)+".restart-lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err = unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		if err == nil {
+			return func() { _ = file.Close() }, nil
+		}
+		if !wait || !errors.Is(err, unix.EWOULDBLOCK) {
+			_ = file.Close()
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			_ = file.Close()
+			return nil, ctx.Err()
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
 }
 
 func (m *FailoverLeaseManager) writeLocalDisarmMarker(dbID string, gen uint64, locallyFenced bool) error {
@@ -1505,13 +1535,6 @@ func (m *FailoverLeaseManager) DisarmLocal(ctx context.Context, filter string, s
 		return nil, nil
 	}
 
-	type primaryCheck struct {
-		rec            *FailoverLeaseRecord
-		container      *docker.Container
-		alreadyStopped bool
-	}
-	checks := make(map[string]primaryCheck, len(targets))
-
 	// Preflight every matching primary BEFORE mutating any state so a refusal on
 	// a running primary leaves this server cleanly untouched.
 	for _, rec := range targets {
@@ -1522,14 +1545,6 @@ func (m *FailoverLeaseManager) DisarmLocal(ctx context.Context, filter string, s
 		if svcName == "" {
 			svcName = rec.DatabaseID
 		}
-		if rec.LocallyFenced {
-			var c *docker.Container
-			if m.Runtime != nil && m.Runtime.Client != nil {
-				c, _ = m.inspectPrimaryContainer(ctx, rec)
-			}
-			checks[rec.DatabaseID] = primaryCheck{rec: rec, container: c, alreadyStopped: true}
-			continue
-		}
 		if m.Runtime == nil || m.Runtime.Client == nil {
 			return nil, fmt.Errorf("cannot verify whether failover-armed primary %s is stopped because Docker is unreachable. Turn off automatic failover from the control server (`dockwell databases failover %s --enabled=false`) or start Docker before running `dockwell agent disarm-failover`", svcName, svcName)
 		}
@@ -1537,11 +1552,10 @@ func (m *FailoverLeaseManager) DisarmLocal(ctx context.Context, filter string, s
 		if err != nil && !docker.IsNotFound(err) {
 			return nil, fmt.Errorf("cannot inspect failover-armed primary %s: %w", svcName, err)
 		}
-		running := c != nil && c.State.Running
-		if running && !stopPrimary {
+		running := c != nil && (c.State.Running || c.State.Restarting)
+		if running && !stopPrimary && !rec.LocallyFenced {
 			return nil, fmt.Errorf("%s is still running as a failover-armed primary on this server. Releasing its write lease while it keeps running could allow two writable primaries if the standby is promoted. Turn off automatic failover in the panel or with `dockwell databases failover %s --enabled=false` while the control server is reachable; if the control server cannot be reached, run `dockwell agent disarm-failover --stop-primary` to stop %s safely first (keeping its data volume)", svcName, svcName, svcName)
 		}
-		checks[rec.DatabaseID] = primaryCheck{rec: rec, container: c, alreadyStopped: !running}
 	}
 
 	// Register any OTHER primaries that will remain armed on this server so
@@ -1606,51 +1620,14 @@ func (m *FailoverLeaseManager) DisarmLocal(ctx context.Context, filter string, s
 			continue
 		}
 
-		chk := checks[rec.DatabaseID]
-		action := "released_fenced_primary"
-		// Write the durable local-disarm marker BEFORE stopping the container
-		// or unguarding the kernel so a running agent on the same host cannot
-		// commit an in-flight renewal back to disk or re-install the kernel
-		// guard (ADR 0137 D2).
-		if err := m.writeLocalDisarmMarker(rec.DatabaseID, max(rec.Generation, rec.HighestGeneration), true); err != nil {
+		action, err := m.stopForLocalDisarm(ctx, rec, svcName)
+		if err != nil {
 			return results, err
-		}
-		if !chk.alreadyStopped {
-			// Fence the live primary first: drop active nftables entry, enforce
-			// restart=no, and stop the container (preserving its volume) before
-			// clearing the lease guard so no overlapping writes are possible.
-			if m.Kernel != nil && rec.ContainerAddress != "" && rec.ContainerPort > 0 {
-				_ = m.Kernel.DropActive(ctx, rec.ContainerAddress, rec.ContainerPort)
-			}
-			if chk.container != nil {
-				dctx, dcancel := context.WithTimeout(ctx, 15*time.Second)
-				uerr := m.Runtime.Client.UpdateRestartPolicy(dctx, chk.container.ID, docker.RestartPolicy{Name: "no"})
-				if uerr != nil && !docker.IsNotFound(uerr) {
-					dcancel()
-					return results, fmt.Errorf("keep %s stopped on restart: %w", svcName, uerr)
-				}
-				m.quickEngineWriteStop(dctx, chk.container, rec)
-				serr := m.Runtime.Client.StopContainer(dctx, chk.container.ID, 5*time.Second)
-				dcancel()
-				if serr != nil && !docker.IsNotFound(serr) {
-					return results, fmt.Errorf("stop primary container %s before releasing lease: %w", svcName, serr)
-				}
-			}
-			action = "stopped_and_released_primary"
-		} else if chk.container != nil && m.Runtime != nil && m.Runtime.Client != nil {
-			dctx, dcancel := context.WithTimeout(ctx, failoverDockerTimeout)
-			_ = m.Runtime.Client.UpdateRestartPolicy(dctx, chk.container.ID, docker.RestartPolicy{Name: "no"})
-			dcancel()
-		}
-
-		if m.Runtime != nil {
-			_ = m.Runtime.markLocalLeaseFence(rec)
 		}
 
 		m.mu.Lock()
 		cur := m.records[rec.DatabaseID]
 		var prep *preparedSave
-		var err error
 		if cur != nil {
 			cur.Armed = false
 			cur.Role = ""
@@ -1701,6 +1678,52 @@ func (m *FailoverLeaseManager) DisarmLocal(ctx context.Context, filter string, s
 	}
 	m.signal(m.wakeUDP)
 	return results, nil
+}
+
+// Publish the marker first, then wait out a start that passed its last check
+// before publication. Inspect under the lock because the preflight may have
+// seen a stopped container before that start.
+func (m *FailoverLeaseManager) stopForLocalDisarm(ctx context.Context, rec *FailoverLeaseRecord, service string) (string, error) {
+	if err := m.writeLocalDisarmMarker(rec.DatabaseID, max(rec.Generation, rec.HighestGeneration), true); err != nil {
+		return "", err
+	}
+	release, err := m.lockPrimaryRestart(ctx, rec.DatabaseID, true)
+	if err != nil {
+		return "", fmt.Errorf("wait for the restart check on %s: %w", service, err)
+	}
+	defer release()
+	c, err := m.inspectPrimaryContainer(ctx, rec)
+	if docker.IsNotFound(err) && m.Runtime != nil && m.Runtime.Client != nil {
+		c, err = m.Runtime.Client.LookupServiceContainer(ctx, docker.Project(rec.Scope), rec.Service)
+	}
+	if err != nil {
+		return "", fmt.Errorf("check that primary %s is stopped before releasing its lease: %w", service, err)
+	}
+	action := "released_fenced_primary"
+	if c != nil {
+		dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		running := c.State.Running || c.State.Restarting
+		if running {
+			if m.Kernel != nil && rec.ContainerAddress != "" && rec.ContainerPort > 0 {
+				_ = m.Kernel.DropActive(ctx, rec.ContainerAddress, rec.ContainerPort)
+			}
+		}
+		if err := m.Runtime.Client.UpdateRestartPolicy(dctx, c.ID, docker.RestartPolicy{Name: "no"}); err != nil && !docker.IsNotFound(err) {
+			return "", fmt.Errorf("keep %s stopped on restart: %w", service, err)
+		}
+		if running {
+			m.quickEngineWriteStop(dctx, c, rec)
+			action = "stopped_and_released_primary"
+		}
+		if err := m.Runtime.Client.StopContainer(dctx, c.ID, 5*time.Second); err != nil && !docker.IsNotFound(err) {
+			return "", fmt.Errorf("stop primary container %s before releasing lease: %w", service, err)
+		}
+	}
+	if err := m.Runtime.markLocalLeaseFence(rec); err != nil {
+		return "", err
+	}
+	return action, nil
 }
 
 // VetoLease durably persists vetoed_generation >= call.Generation on the
@@ -3279,10 +3302,13 @@ func (m *FailoverLeaseManager) ensurePrimaryRunning(ctx context.Context, dbID st
 	if c.State.Paused {
 		return
 	}
-	// Re-check the in-memory disarm cache (and merge any newly written marker on
-	// disk for this stopped primary) right before StartContainer so a Docker
-	// die/stop event from `disarm-failover --stop-primary` does not race ahead
-	// of the 250 ms watcher into StartContainer (#1164).
+	// Local disarm either publishes its marker before this check or waits for
+	// the start to finish and stops the primary before releasing the lease.
+	release, err := m.lockPrimaryRestart(ctx, dbID, false)
+	if err != nil {
+		return
+	}
+	defer release()
 	m.mergeLocalDisarmMarkerFromDisk(dbID)
 	m.mu.Lock()
 	if m.applyLocalDisarmMarkerLocked(dbID) {

@@ -200,6 +200,7 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "DatabaseService.listDatabaseReplicas": "read",
   "DatabaseService.listLinkReach": "read",
   "DatabaseService.promoteDatabaseReplica": "may",
+  "DatabaseService.planRemainingFailoverSteps": "may",
   "DatabaseService.rebuildDatabaseReplica": "may",
   "DatabaseService.removeDatabaseReplica": "may",
   "DatabaseService.createDatabaseUser": "may",

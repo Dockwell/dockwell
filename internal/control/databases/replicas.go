@@ -38,6 +38,7 @@ type replicaPlanner interface {
 }
 
 type replicaChangeEngine interface {
+	PlanPromotionRecovery(context.Context, string, string, revision.Proposal) (*revision.Plan, error)
 	Propose(context.Context, revision.Proposal) (*revision.Plan, error)
 	Start(context.Context, string, revision.By) error
 	Discard(context.Context, string, revision.By) error
@@ -565,7 +566,7 @@ func (h *Handler) replicaStatusWithFence(ctx context.Context, scope string, p *s
 	var primaryErr error
 	asked := false
 	online := !h.primaryServerRevoked(ctx, p.GetPrimaryServer()) && h.replicaOnline(p.GetPrimaryServer())
-	locallyFenced := online && p.GetAutomaticFailover() && h.primaryLocallyFenced(p.GetDatabaseId(), p.GetPrimaryServer(), p.GetFailoverGeneration())
+	locallyFenced := online && h.primaryLocallyFenced(p.GetDatabaseId(), p.GetPrimaryServer(), p.GetFailoverGeneration())
 	keyValue := p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_REDIS || p.GetEngine() == spec.ReplicaEngine_REPLICA_ENGINE_VALKEY
 	if online && !locallyFenced && !keyValue {
 		var calls errgroup.Group
@@ -616,7 +617,7 @@ func (h *Handler) replicaStatusWithFence(ctx context.Context, scope string, p *s
 		out.CacheAgentUpdateNeeded = true
 		out.CanPromote = false
 	}
-	return out, layer3Fenced
+	return out, locallyFenced
 }
 
 func (h *Handler) replicaStatuses(ctx context.Context, rows []replicaStoreRow) []*v1.DatabaseReplica {
@@ -710,9 +711,12 @@ func (h *Handler) RemoveDatabaseReplica(ctx context.Context, req *connect.Reques
 		}
 		// A primary whose database doesn't answer or is Layer-3 fenced may have left the replica the only good copy,
 		// and removing the replica deletes its volume, so it waits for a healthy primary (#1049's review, H1; ADR 0137 F2).
+		if h.primaryLocallyFenced(row.spec.GetDatabaseId(), row.spec.GetPrimaryServer(), row.spec.GetFailoverGeneration()) {
+			return nil, replicaProblem("replica_primary_unhealthy", "The primary is stopped and fenced, so the replica may hold the only usable copy. Promote replica")
+		}
 		primary, err := h.replicaCall(ctx, row.spec.GetPrimaryServer(), p.ref.Scope, agentv1.PostgresReplicaCall_OPERATION_PRIMARY_STATUS, row.spec, "")
 		if err == nil && primaryReportedFenced(primary) {
-			return nil, replicaProblem("replica_primary_unhealthy", h.replicaServerName(ctx, row.spec.GetPrimaryServer())+" is stopped and fenced. Promote the replica.")
+			return nil, replicaProblem("replica_primary_unhealthy", h.replicaServerName(ctx, row.spec.GetPrimaryServer())+" is stopped and fenced. Promote replica.")
 		}
 		if err != nil {
 			return nil, replicaProblem("replica_primary_unhealthy", "The primary's database on "+h.replicaServerName(ctx, row.spec.GetPrimaryServer())+
@@ -882,6 +886,10 @@ func (h *Handler) applyReplica(ctx context.Context, scope string, was, next *spe
 		}
 		return "Cleared the retired database placement record", nil
 	case was != nil && next == nil:
+		if h.replicaOnline(was.GetPrimaryServer()) && (h.primaryLocallyFenced(was.GetDatabaseId(), was.GetPrimaryServer(), was.GetFailoverGeneration()) ||
+			h.primaryLayer3Fenced(ctx, scope, was)) {
+			return "", replicaProblem("replica_primary_unhealthy", "The primary is stopped and fenced, so the replica may hold the only usable copy. Promote replica")
+		}
 		if was.GetAutomaticFailover() {
 			if _, err := h.applyFailoverLease(ctx, scope, was, &spec.PostgresReplica{FailoverGeneration: was.GetFailoverGeneration()}); err != nil {
 				return "", err

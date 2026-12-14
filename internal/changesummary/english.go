@@ -35,6 +35,7 @@ var templates = map[v1.ChangeSummaryKind]string{
 	UpgradeCatalogVersion:  "Upgrade {project} from {from} to {version}",
 	UpgradeCatalogRelease:  "Upgrade {project} to release {release} of {app}, the same {version}",
 	AutomaticFailover:      "Fail over {database} from {from} to {to}",
+	FinishDatabaseFailover: "Finish failover for {database}",
 	RebuildDatabaseReplica: "Rebuild {database} replica on {server}",
 }
 
