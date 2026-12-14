@@ -23104,6 +23104,41 @@ components:
                         Reuses the connected cloud project token of the same provider instead of
                          storing a separate DNS API token (ADR 0136): an admin's alone.
             description: DnsProviderInfo is a DNS provider, without its token.
+        DnsZoneBatchPreview:
+            type: object
+            properties:
+                zone:
+                    type: string
+                domains:
+                    type: array
+                    items:
+                        type: string
+                hiddenDomains:
+                    type: integer
+                    format: int32
+                canAct:
+                    type: boolean
+                activeBatchId:
+                    type: string
+                activeToProvider:
+                    type: string
+                activeToProviderKind:
+                    type: string
+                blockedOtherConnectionDomains:
+                    type: array
+                    items:
+                        type: string
+                hiddenBlockedOtherConnectionDomains:
+                    type: integer
+                    format: int32
+                blockedOtherConnection:
+                    type: string
+                zoneRecordsUnreadable:
+                    type: boolean
+            description: |-
+                DnsZoneBatchPreview summarizes sibling domains sharing the same provider and
+                 zone before a zone batch starts, or an active batch this domain can join
+                 (ADR 0138, section 8, part c).
         DnsZoneCheck:
             type: object
             properties:
@@ -25142,6 +25177,19 @@ components:
                          as the server last asked them (ADR 0087).
             description: DomainStatus is where one domain's certificate and DNS stand
                 on a server.
+        DomainTakeOver:
+            type: object
+            properties:
+                domain:
+                    type: string
+                takesOver:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TakeOver'
+            description: |-
+                DomainTakeOver pairs one domain in a zone batch with the hand-made records at
+                 the destination provider to take over when starting the batch (ADR 0138,
+                 section 8, part c).
         DownloadBackupRequest:
             type: object
             properties:
@@ -28419,6 +28467,14 @@ components:
             properties:
                 path:
                     $ref: '#/components/schemas/TrafficPath'
+                zoneBatchPreview:
+                    allOf:
+                        - $ref: '#/components/schemas/DnsZoneBatchPreview'
+                    description: |-
+                        Sibling movable domains sharing the same DNS provider and zone before a
+                         zone batch starts, or an active zone batch this domain can join (ADR 0138,
+                         section 8, part c). Unset when the domain is already moving or alone in
+                         its zone.
             description: GetTrafficPathResponse is the domain's traffic path.
         GetVersionResponse:
             type: object
@@ -32706,6 +32762,13 @@ components:
                         $ref: '#/components/schemas/TrafficPath'
                     description: The fleet domains' traffic paths, sorted by domain
                         name.
+                moveBatches:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TrafficDnsMoveBatch'
+                    description: |-
+                        Active zone-wide DNS provider move batches visible to the caller, sorted
+                         by zone name (ADR 0138, section 8, part c).
             description: ListTrafficPathsResponse lists fleet domains' traffic paths.
         ListVariablesResponse:
             type: object
@@ -35488,8 +35551,11 @@ components:
                         - DNS_PROVIDER_MOVE_ACTION_DISABLE_DNSSEC
                         - DNS_PROVIDER_MOVE_ACTION_RELEASE
                         - DNS_PROVIDER_MOVE_ACTION_MOVE_CERTIFICATE_PROOF
+                        - DNS_PROVIDER_MOVE_ACTION_JOIN_BATCH
                     type: string
-                    description: 'What to do: start, cancel or finish.'
+                    description: |-
+                        What to do: start, cancel, finish, disable DNSSEC, release, move proof or
+                         join an active zone batch.
                     format: enum
                 dnsProvider:
                     type: string
@@ -35524,9 +35590,25 @@ components:
                 summary:
                     type: string
                     description: Optional summary for the timeline.
+                zoneBatch:
+                    type: boolean
+                    description: |-
+                        Move every Dockwell-managed domain in the domain's zone together as one
+                         batch (ADR 0138, section 8, part c).
+                batchId:
+                    type: string
+                    description: Explicit zone move batch ID when acting on an active
+                        batch.
+                domainTakesOver:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/DomainTakeOver'
+                    description: |-
+                        Hand-made destination records to take over per domain during a batch START
+                         (requires admin passkey).
             description: |-
                 PlanDnsProviderMoveRequest plans starting, cancelling or finishing a live
-                 fleet domain's move between DNS providers (ADR 0138).
+                 domain or zone batch move between DNS providers (ADR 0138).
         PlanDnsProviderMoveResponse:
             type: object
             properties:
@@ -39461,9 +39543,14 @@ components:
                     description: |-
                         Hand-made records at the destination provider that an admin with a passkey
                          agreed to replace or take on when starting the move.
+                batchId:
+                    type: string
+                    description: |-
+                        Optional ID of the zone move batch this route moves with (ADR 0138,
+                         section 8, part c). Empty for a standalone single-domain move.
             description: |-
                 RouteDnsMove is the destination of an in-progress DNS provider move for a
-                 fleet domain (ADR 0138).
+                 fleet or single-server domain (ADR 0138).
         RouteFleet:
             type: object
             properties:
@@ -45407,6 +45494,13 @@ components:
                         - DNS_MOVE_DETAIL_CODE_LAST_RECORD
                         - DNS_MOVE_DETAIL_CODE_RELEASING
                         - DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4
+                        - DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
+                        - DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
                     type: string
                     description: Structured status or waiting reason localized by
                         the panel.
@@ -45468,6 +45562,13 @@ components:
                         - DNS_MOVE_DETAIL_CODE_LAST_RECORD
                         - DNS_MOVE_DETAIL_CODE_RELEASING
                         - DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4
+                        - DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
+                        - DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
                     type: string
                     description: Structured reason Cancel move is currently disabled,
                         when can_cancel is false.
@@ -45496,9 +45597,418 @@ components:
                          certificate while the move runs, and why (ADR 0138, section 8, part d1).
                          Unset when HTTPS is off, the domain proves over HTTP, the move is
                          releasing, or a shared certificate covers it.
+                batch:
+                    allOf:
+                        - $ref: '#/components/schemas/TrafficDnsMoveBatch'
+                    description: |-
+                        The zone move batch this domain belongs to, when moving every Dockwell
+                         domain in its zone together (ADR 0138, section 8, part c).
+                siblingZoneDomains:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        For a standalone move: visible Dockwell domains in the same zone still on
+                         from_provider outside this move, whose traffic would go dark on a registrar
+                         switch (ADR 0138, section 8, part c, Z5).
+                hiddenSiblingZoneDomains:
+                    type: integer
+                    description: Count of additional sibling domains in projects the
+                        caller cannot view.
+                    format: int32
+                canStartZoneBatch:
+                    type: boolean
+                    description: True when the caller can convert this standalone
+                        move into a zone batch.
+                siblingBlockedByTunnel:
+                    type: boolean
+                    description: True when a sibling domain in the zone uses a tunnel
+                        or cloud entry.
+                siblingBlockedByCloudEntry:
+                    type: boolean
+                siblingBlockedByOtherConnection:
+                    type: boolean
+                    description: |-
+                        True when a sibling domain publishes through another connection to the same
+                         source zone, or when zone receipts could not be read.
+                siblingZoneRecordsUnreadable:
+                    type: boolean
+                siblingOtherConnection:
+                    type: string
             description: |-
                 TrafficDnsMove describes an in-progress move of a fleet domain from one DNS
                  provider to another (ADR 0138).
+        TrafficDnsMoveBatch:
+            type: object
+            properties:
+                id:
+                    type: string
+                    description: Stable batch ID (e.g. "dmb_...").
+                zone:
+                    type: string
+                    description: The DNS zone moving together (e.g. "example.com").
+                fromProvider:
+                    type: string
+                    description: Current (source) provider name and API kind.
+                fromProviderKind:
+                    type: string
+                toProvider:
+                    type: string
+                    description: Destination provider name and API kind.
+                toProviderKind:
+                    type: string
+                phase:
+                    enum:
+                        - DNS_MOVE_PHASE_UNSPECIFIED
+                        - DNS_MOVE_PHASE_PLANNED
+                        - DNS_MOVE_PHASE_DUAL_PUBLISHED
+                        - DNS_MOVE_PHASE_DELEGATED
+                        - DNS_MOVE_PHASE_VERIFIED
+                        - DNS_MOVE_PHASE_FINISHED
+                        - DNS_MOVE_PHASE_CANCELLED
+                        - DNS_MOVE_PHASE_FINISHING
+                        - DNS_MOVE_PHASE_CANCELLING
+                        - DNS_MOVE_PHASE_RELEASING
+                    type: string
+                    description: Overall batch phase derived from every active member
+                        (slowest/blocking).
+                    format: enum
+                members:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TrafficDnsMoveBatchMember'
+                    description: Active members in projects the caller may view, sorted
+                        by domain name.
+                hiddenMembers:
+                    type: integer
+                    description: Number of additional active members in projects the
+                        caller cannot view.
+                    format: int32
+                canFinish:
+                    type: boolean
+                    description: |-
+                        True when every active member is verified and past its quiet period (or
+                         every remaining active member is finishing cleanup).
+                canCancel:
+                    type: boolean
+                    description: |-
+                        True when delegation agrees on the source and every member is safe to
+                         cancel (or every remaining active member is cancelling cleanup).
+                finishReadyAt:
+                    type: string
+                    description: Latest finish_ready_at across members while waiting
+                        on quiet periods.
+                    format: date-time
+                cancelReadyAt:
+                    type: string
+                    description: Latest cancel_ready_at across members while waiting
+                        on cancel quiet periods.
+                    format: date-time
+                cancelBlockedCode:
+                    enum:
+                        - DNS_MOVE_DETAIL_CODE_UNSPECIFIED
+                        - DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER
+                        - DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_MISSING
+                        - DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_HELD
+                        - DNS_MOVE_DETAIL_CODE_DESTINATION_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_NO_ASSIGNED_NAMESERVERS
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_NO_REPLY
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_SERVFAIL
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_NXDOMAIN
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_NO_NS
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_DISABLED
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_SPLIT
+                        - DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_MISMATCH
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_MIXED
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_ACTIVE
+                        - DNS_MOVE_DETAIL_CODE_AUTH_UNREACHABLE
+                        - DNS_MOVE_DETAIL_CODE_AUTH_DNS_ERROR
+                        - DNS_MOVE_DETAIL_CODE_AUTH_NOT_AUTHORITATIVE
+                        - DNS_MOVE_DETAIL_CODE_AUTH_NO_RECORDS
+                        - DNS_MOVE_DETAIL_CODE_AUTH_MISSING_ADDRESS
+                        - DNS_MOVE_DETAIL_CODE_PROXIED_RECORD_MISSING
+                        - DNS_MOVE_DETAIL_CODE_QUIET_WAIT
+                        - DNS_MOVE_DETAIL_CODE_CANCEL_QUIET_WAIT
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_AT_DESTINATION
+                        - DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_UNAVAILABLE
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING
+                        - DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_MOVE_CHANGED
+                        - DNS_MOVE_DETAIL_CODE_FINISHING
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE
+                        - DNS_MOVE_DETAIL_CODE_CANCELLING
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_QUIET_WAIT
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_DELEGATION_AT_DESTINATION
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_AT_SOURCE
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_SWITCH_WAIT
+                        - DNS_MOVE_DETAIL_CODE_RECORD_CHANGED
+                        - DNS_MOVE_DETAIL_CODE_LAST_RECORD
+                        - DNS_MOVE_DETAIL_CODE_RELEASING
+                        - DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4
+                        - DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
+                        - DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
+                    type: string
+                    description: Structured reason batch Cancel is currently disabled,
+                        when can_cancel is false.
+                    format: enum
+                canAct:
+                    type: boolean
+                    description: |-
+                        True when the caller has permission across every project in the batch
+                         (install admin, or required access to every member's project).
+                unjoinedDomains:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        Movable domains in the same zone still published on from_provider outside
+                         this batch (visible to the caller), sorted by domain name.
+                hiddenUnjoined:
+                    type: integer
+                    description: Number of additional unjoined domains in projects
+                        the caller cannot view.
+                    format: int32
+                expectedNameservers:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        Nameservers assigned to the destination zone, populated only once every
+                         active member has live destination records, DNSSEC is off, and the
+                         destination is readable.
+                fromUnreadable:
+                    type: boolean
+                    description: True when the source or destination provider is unreachable.
+                toUnreadable:
+                    type: boolean
+                dnssecActive:
+                    type: boolean
+                    description: True when DNSSEC is active on the zone, or ready
+                        to turn off.
+                canDisableDnssec:
+                    type: boolean
+                dnssecReadyAt:
+                    type: string
+                    format: date-time
+                detailCode:
+                    enum:
+                        - DNS_MOVE_DETAIL_CODE_UNSPECIFIED
+                        - DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER
+                        - DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_MISSING
+                        - DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_HELD
+                        - DNS_MOVE_DETAIL_CODE_DESTINATION_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_NO_ASSIGNED_NAMESERVERS
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_NO_REPLY
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_SERVFAIL
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_NXDOMAIN
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_NO_NS
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_DISABLED
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_SPLIT
+                        - DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_MISMATCH
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_MIXED
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_ACTIVE
+                        - DNS_MOVE_DETAIL_CODE_AUTH_UNREACHABLE
+                        - DNS_MOVE_DETAIL_CODE_AUTH_DNS_ERROR
+                        - DNS_MOVE_DETAIL_CODE_AUTH_NOT_AUTHORITATIVE
+                        - DNS_MOVE_DETAIL_CODE_AUTH_NO_RECORDS
+                        - DNS_MOVE_DETAIL_CODE_AUTH_MISSING_ADDRESS
+                        - DNS_MOVE_DETAIL_CODE_PROXIED_RECORD_MISSING
+                        - DNS_MOVE_DETAIL_CODE_QUIET_WAIT
+                        - DNS_MOVE_DETAIL_CODE_CANCEL_QUIET_WAIT
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_AT_DESTINATION
+                        - DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_UNAVAILABLE
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING
+                        - DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_MOVE_CHANGED
+                        - DNS_MOVE_DETAIL_CODE_FINISHING
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE
+                        - DNS_MOVE_DETAIL_CODE_CANCELLING
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_QUIET_WAIT
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_DELEGATION_AT_DESTINATION
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_AT_SOURCE
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_SWITCH_WAIT
+                        - DNS_MOVE_DETAIL_CODE_RECORD_CHANGED
+                        - DNS_MOVE_DETAIL_CODE_LAST_RECORD
+                        - DNS_MOVE_DETAIL_CODE_RELEASING
+                        - DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4
+                        - DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
+                        - DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
+                    type: string
+                    description: Structured status or waiting reason for the batch.
+                    format: enum
+                blockingDomain:
+                    type: string
+                    description: |-
+                        Member domain holding back the batch when detail_code is per-member (empty
+                         when the blocking member belongs to a project the caller cannot view).
+                detailNameserver:
+                    type: string
+                    description: Optional diagnostic context from the blocking member
+                        or zone check.
+                detailRecordType:
+                    type: string
+                detailAddress:
+                    type: string
+                canJoin:
+                    type: boolean
+                    description: |-
+                        True when the caller can join at least one unjoined direct-published domain
+                         in the zone into this active batch (Z6).
+                joinableUnjoined:
+                    type: integer
+                    description: Number of unjoined direct-published domains the caller
+                        can act on (Z6).
+                    format: int32
+                blockedZoneDomains:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        Visible domains in the same zone on from_provider that cannot join a batch
+                         (tunnels or cloud entries) and hold the registrar switch (Z1).
+                hiddenBlockedZoneDomains:
+                    type: integer
+                    description: Additional blocking tunnel/cloud-entry domains in
+                        projects the caller cannot view.
+                    format: int32
+                blockedByTunnel:
+                    type: boolean
+                blockedByCloudEntry:
+                    type: boolean
+                manualZoneDomains:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        Visible manual-DNS domains in the same zone, noted when prompting the
+                         registrar switch so the operator copies any manual records first (Z5).
+                hiddenManualZoneDomains:
+                    type: integer
+                    format: int32
+                blockedByOtherConnection:
+                    type: boolean
+                    description: |-
+                        True when another domain publishes through a different connection to the
+                         same source zone, or when zone receipts could not be read (Y1).
+                zoneRecordsUnreadable:
+                    type: boolean
+                blockedOtherConnection:
+                    type: string
+                    description: |-
+                        Connection name shared by visible blocked-by-other-connection domains,
+                         when all visible ones use the same connection.
+            description: |-
+                TrafficDnsMoveBatch summarizes a zone-wide DNS provider move batch across
+                 every active member domain in the zone (ADR 0138, section 8, part c).
+        TrafficDnsMoveBatchMember:
+            type: object
+            properties:
+                domain:
+                    type: string
+                phase:
+                    enum:
+                        - DNS_MOVE_PHASE_UNSPECIFIED
+                        - DNS_MOVE_PHASE_PLANNED
+                        - DNS_MOVE_PHASE_DUAL_PUBLISHED
+                        - DNS_MOVE_PHASE_DELEGATED
+                        - DNS_MOVE_PHASE_VERIFIED
+                        - DNS_MOVE_PHASE_FINISHED
+                        - DNS_MOVE_PHASE_CANCELLED
+                        - DNS_MOVE_PHASE_FINISHING
+                        - DNS_MOVE_PHASE_CANCELLING
+                        - DNS_MOVE_PHASE_RELEASING
+                    type: string
+                    format: enum
+                oneServer:
+                    type: boolean
+                canFinish:
+                    type: boolean
+                canCancel:
+                    type: boolean
+                detailCode:
+                    enum:
+                        - DNS_MOVE_DETAIL_CODE_UNSPECIFIED
+                        - DNS_MOVE_DETAIL_CODE_WAITING_FOR_SERVING_SERVER
+                        - DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_MISSING
+                        - DNS_MOVE_DETAIL_CODE_DESTINATION_RECORD_HELD
+                        - DNS_MOVE_DETAIL_CODE_DESTINATION_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_NO_ASSIGNED_NAMESERVERS
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_NO_REPLY
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_SERVFAIL
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_NXDOMAIN
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_NO_NS
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_DISABLED
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_SPLIT
+                        - DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_MISMATCH
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_MIXED
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_OTHER
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_ACTIVE
+                        - DNS_MOVE_DETAIL_CODE_AUTH_UNREACHABLE
+                        - DNS_MOVE_DETAIL_CODE_AUTH_DNS_ERROR
+                        - DNS_MOVE_DETAIL_CODE_AUTH_NOT_AUTHORITATIVE
+                        - DNS_MOVE_DETAIL_CODE_AUTH_NO_RECORDS
+                        - DNS_MOVE_DETAIL_CODE_AUTH_MISSING_ADDRESS
+                        - DNS_MOVE_DETAIL_CODE_PROXIED_RECORD_MISSING
+                        - DNS_MOVE_DETAIL_CODE_QUIET_WAIT
+                        - DNS_MOVE_DETAIL_CODE_CANCEL_QUIET_WAIT
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_AT_DESTINATION
+                        - DNS_MOVE_DETAIL_CODE_PARENT_DELEGATION_UNAVAILABLE
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_UNCHECKED
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_RETURNING
+                        - DNS_MOVE_DETAIL_CODE_SOURCE_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_MOVE_CHANGED
+                        - DNS_MOVE_DETAIL_CODE_FINISHING
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_CAN_DISABLE
+                        - DNS_MOVE_DETAIL_CODE_CANCELLING
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_QUIET_WAIT
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_DELEGATION_AT_DESTINATION
+                        - DNS_MOVE_DETAIL_CODE_DELEGATION_AT_SOURCE
+                        - DNS_MOVE_DETAIL_CODE_DNSSEC_SWITCH_WAIT
+                        - DNS_MOVE_DETAIL_CODE_RECORD_CHANGED
+                        - DNS_MOVE_DETAIL_CODE_LAST_RECORD
+                        - DNS_MOVE_DETAIL_CODE_RELEASING
+                        - DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4
+                        - DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
+                        - DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
+                    type: string
+                    format: enum
+                detailNameserver:
+                    type: string
+                detailRecordType:
+                    type: string
+                detailAddress:
+                    type: string
+                hasGap:
+                    type: boolean
+                finishReadyAt:
+                    type: string
+                    format: date-time
+                cancelReadyAt:
+                    type: string
+                    format: date-time
+                projectId:
+                    type: string
+            description: TrafficDnsMoveBatchMember is one domain's live status within
+                a zone batch.
         TrafficDnsMoveGap:
             type: object
             properties:
@@ -45558,6 +46068,13 @@ components:
                         - DNS_MOVE_DETAIL_CODE_LAST_RECORD
                         - DNS_MOVE_DETAIL_CODE_RELEASING
                         - DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4
+                        - DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY
+                        - DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION
+                        - DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE
+                        - DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH
                     type: string
                     description: |-
                         What went wrong, as the move's detail codes say it: an authoritative

@@ -1239,6 +1239,11 @@ message GetTrafficPathRequest {
 // GetTrafficPathResponse is the domain's traffic path.
 message GetTrafficPathResponse {
   TrafficPath path = 1;
+  // Sibling movable domains sharing the same DNS provider and zone before a
+  // zone batch starts, or an active zone batch this domain can join (ADR 0138,
+  // section 8, part c). Unset when the domain is already moving or alone in
+  // its zone.
+  DnsZoneBatchPreview zone_batch_preview = 2;
 }
 
 // ListTrafficPathsRequest says which fleet domains' traffic paths to return.
@@ -1255,6 +1260,9 @@ message ListTrafficPathsRequest {
 message ListTrafficPathsResponse {
   // The fleet domains' traffic paths, sorted by domain name.
   repeated TrafficPath paths = 1;
+  // Active zone-wide DNS provider move batches visible to the caller, sorted
+  // by zone name (ADR 0138, section 8, part c).
+  repeated TrafficDnsMoveBatch move_batches = 2;
 }
 
 // TrafficPath is how a request for a fleet domain travels, in four steps: DNS,
@@ -1353,14 +1361,26 @@ enum DnsProviderMoveAction {
   // Renew a released fleet domain's HTTPS certificate through dns_provider, the
   // provider its public DNS points at.
   DNS_PROVIDER_MOVE_ACTION_MOVE_CERTIFICATE_PROOF = 6;
+  // Add unjoined domains in the zone to an already-active zone move batch
+  // (ADR 0138, section 8, part c).
+  DNS_PROVIDER_MOVE_ACTION_JOIN_BATCH = 7;
+}
+
+// DomainTakeOver pairs one domain in a zone batch with the hand-made records at
+// the destination provider to take over when starting the batch (ADR 0138,
+// section 8, part c).
+message DomainTakeOver {
+  string domain = 1;
+  repeated dockwell.resource.v1alpha1.TakeOver takes_over = 2;
 }
 
 // PlanDnsProviderMoveRequest plans starting, cancelling or finishing a live
-// fleet domain's move between DNS providers (ADR 0138).
+// domain or zone batch move between DNS providers (ADR 0138).
 message PlanDnsProviderMoveRequest {
   // The domain, such as "app.example.com".
   string domain = 1;
-  // What to do: start, cancel or finish.
+  // What to do: start, cancel, finish, disable DNSSEC, release, move proof or
+  // join an active zone batch.
   DnsProviderMoveAction action = 2;
   // Destination DNS provider name, required for START.
   string dns_provider = 3;
@@ -1377,6 +1397,14 @@ message PlanDnsProviderMoveRequest {
   bool release_without_delete = 6;
   // Optional summary for the timeline.
   string summary = 7;
+  // Move every Dockwell-managed domain in the domain's zone together as one
+  // batch (ADR 0138, section 8, part c).
+  bool zone_batch = 8;
+  // Explicit zone move batch ID when acting on an active batch.
+  string batch_id = 9;
+  // Hand-made destination records to take over per domain during a batch START
+  // (requires admin passkey).
+  repeated DomainTakeOver domain_takes_over = 10;
 }
 
 // PlanDnsProviderMoveResponse carries the planned change.
@@ -1499,6 +1527,28 @@ enum DnsMoveDetailCode {
   DNS_MOVE_DETAIL_CODE_RELEASING = 39;
   // A move leaving Cloudflare's proxy has no live destination IPv4 record.
   DNS_MOVE_DETAIL_CODE_NO_LIVE_IPV4 = 40;
+  // Another domain in the zone move batch is not ready yet, so the batch waits
+  // before finishing or cancelling (ADR 0138, section 8, part c).
+  DNS_MOVE_DETAIL_CODE_BATCH_MEMBER_NOT_READY = 41;
+  // Other direct-published Dockwell domains in the same zone are still on the
+  // source provider and must join before switching nameservers (ADR 0138, part c).
+  DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_DOMAINS = 42;
+  // Another domain in the same zone uses a tunnel on the source provider, so
+  // switching nameservers would take it offline (ADR 0138, part c).
+  DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_TUNNEL = 43;
+  // Another domain in the same zone uses a cloud entry on the source provider,
+  // so it must be removed before switching nameservers (ADR 0138, part c).
+  DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_CLOUD_ENTRY = 44;
+  // Another domain in the same zone publishes through a different DNS
+  // connection to the same source zone, so switching nameservers would take it
+  // offline (ADR 0138, part c).
+  DNS_MOVE_DETAIL_CODE_BATCH_BLOCKED_BY_OTHER_CONNECTION = 45;
+  // Dockwell could not read DNS receipts for routes in the zone, so
+  // nameservers are held until every route can be verified (ADR 0138, part c).
+  DNS_MOVE_DETAIL_CODE_BATCH_ZONE_RECORDS_UNREADABLE = 46;
+  // Public DNS switched to the destination provider while another domain in the
+  // zone is still on the source provider and not resolving (ADR 0138, part c).
+  DNS_MOVE_DETAIL_CODE_BATCH_UNJOINED_AFTER_SWITCH = 47;
 }
 
 // TrafficDnsMove describes an in-progress move of a fleet domain from one DNS
@@ -1581,6 +1631,143 @@ message TrafficDnsMove {
   // Unset when HTTPS is off, the domain proves over HTTP, the move is
   // releasing, or a shared certificate covers it.
   TrafficDnsMoveRenewal certificate_renewal = 33;
+  // The zone move batch this domain belongs to, when moving every Dockwell
+  // domain in its zone together (ADR 0138, section 8, part c).
+  TrafficDnsMoveBatch batch = 34;
+  // For a standalone move: visible Dockwell domains in the same zone still on
+  // from_provider outside this move, whose traffic would go dark on a registrar
+  // switch (ADR 0138, section 8, part c, Z5).
+  repeated string sibling_zone_domains = 35;
+  // Count of additional sibling domains in projects the caller cannot view.
+  int32 hidden_sibling_zone_domains = 36;
+  // True when the caller can convert this standalone move into a zone batch.
+  bool can_start_zone_batch = 37;
+  // True when a sibling domain in the zone uses a tunnel or cloud entry.
+  bool sibling_blocked_by_tunnel = 38;
+  bool sibling_blocked_by_cloud_entry = 39;
+  // True when a sibling domain publishes through another connection to the same
+  // source zone, or when zone receipts could not be read.
+  bool sibling_blocked_by_other_connection = 40;
+  bool sibling_zone_records_unreadable = 41;
+  string sibling_other_connection = 42;
+}
+
+// TrafficDnsMoveBatch summarizes a zone-wide DNS provider move batch across
+// every active member domain in the zone (ADR 0138, section 8, part c).
+message TrafficDnsMoveBatch {
+  // Stable batch ID (e.g. "dmb_...").
+  string id = 1;
+  // The DNS zone moving together (e.g. "example.com").
+  string zone = 2;
+  // Current (source) provider name and API kind.
+  string from_provider = 3;
+  string from_provider_kind = 4;
+  // Destination provider name and API kind.
+  string to_provider = 5;
+  string to_provider_kind = 6;
+  // Overall batch phase derived from every active member (slowest/blocking).
+  DnsMovePhase phase = 7;
+  // Active members in projects the caller may view, sorted by domain name.
+  repeated TrafficDnsMoveBatchMember members = 8;
+  // Number of additional active members in projects the caller cannot view.
+  int32 hidden_members = 9;
+  // True when every active member is verified and past its quiet period (or
+  // every remaining active member is finishing cleanup).
+  bool can_finish = 10;
+  // True when delegation agrees on the source and every member is safe to
+  // cancel (or every remaining active member is cancelling cleanup).
+  bool can_cancel = 11;
+  // Latest finish_ready_at across members while waiting on quiet periods.
+  google.protobuf.Timestamp finish_ready_at = 12;
+  // Latest cancel_ready_at across members while waiting on cancel quiet periods.
+  google.protobuf.Timestamp cancel_ready_at = 13;
+  // Structured reason batch Cancel is currently disabled, when can_cancel is false.
+  DnsMoveDetailCode cancel_blocked_code = 14;
+  // True when the caller has permission across every project in the batch
+  // (install admin, or required access to every member's project).
+  bool can_act = 15;
+  // Movable domains in the same zone still published on from_provider outside
+  // this batch (visible to the caller), sorted by domain name.
+  repeated string unjoined_domains = 16;
+  // Number of additional unjoined domains in projects the caller cannot view.
+  int32 hidden_unjoined = 17;
+  // Nameservers assigned to the destination zone, populated only once every
+  // active member has live destination records, DNSSEC is off, and the
+  // destination is readable.
+  repeated string expected_nameservers = 18;
+  // True when the source or destination provider is unreachable.
+  bool from_unreadable = 19;
+  bool to_unreadable = 20;
+  // True when DNSSEC is active on the zone, or ready to turn off.
+  bool dnssec_active = 21;
+  bool can_disable_dnssec = 22;
+  google.protobuf.Timestamp dnssec_ready_at = 23;
+  // Structured status or waiting reason for the batch.
+  DnsMoveDetailCode detail_code = 24;
+  // Member domain holding back the batch when detail_code is per-member (empty
+  // when the blocking member belongs to a project the caller cannot view).
+  string blocking_domain = 25;
+  // Optional diagnostic context from the blocking member or zone check.
+  string detail_nameserver = 26;
+  string detail_record_type = 27;
+  string detail_address = 28;
+  // True when the caller can join at least one unjoined direct-published domain
+  // in the zone into this active batch (Z6).
+  bool can_join = 29;
+  // Number of unjoined direct-published domains the caller can act on (Z6).
+  int32 joinable_unjoined = 30;
+  // Visible domains in the same zone on from_provider that cannot join a batch
+  // (tunnels or cloud entries) and hold the registrar switch (Z1).
+  repeated string blocked_zone_domains = 31;
+  // Additional blocking tunnel/cloud-entry domains in projects the caller cannot view.
+  int32 hidden_blocked_zone_domains = 32;
+  bool blocked_by_tunnel = 33;
+  bool blocked_by_cloud_entry = 34;
+  // Visible manual-DNS domains in the same zone, noted when prompting the
+  // registrar switch so the operator copies any manual records first (Z5).
+  repeated string manual_zone_domains = 35;
+  int32 hidden_manual_zone_domains = 36;
+  // True when another domain publishes through a different connection to the
+  // same source zone, or when zone receipts could not be read (Y1).
+  bool blocked_by_other_connection = 37;
+  bool zone_records_unreadable = 38;
+  // Connection name shared by visible blocked-by-other-connection domains,
+  // when all visible ones use the same connection.
+  string blocked_other_connection = 39;
+}
+
+// TrafficDnsMoveBatchMember is one domain's live status within a zone batch.
+message TrafficDnsMoveBatchMember {
+  string domain = 1;
+  DnsMovePhase phase = 2;
+  bool one_server = 3;
+  bool can_finish = 4;
+  bool can_cancel = 5;
+  DnsMoveDetailCode detail_code = 6;
+  string detail_nameserver = 7;
+  string detail_record_type = 8;
+  string detail_address = 9;
+  bool has_gap = 10;
+  google.protobuf.Timestamp finish_ready_at = 11;
+  google.protobuf.Timestamp cancel_ready_at = 12;
+  string project_id = 13;
+}
+
+// DnsZoneBatchPreview summarizes sibling domains sharing the same provider and
+// zone before a zone batch starts, or an active batch this domain can join
+// (ADR 0138, section 8, part c).
+message DnsZoneBatchPreview {
+  string zone = 1;
+  repeated string domains = 2;
+  int32 hidden_domains = 3;
+  bool can_act = 4;
+  string active_batch_id = 5;
+  string active_to_provider = 6;
+  string active_to_provider_kind = 7;
+  repeated string blocked_other_connection_domains = 8;
+  int32 hidden_blocked_other_connection_domains = 9;
+  string blocked_other_connection = 10;
+  bool zone_records_unreadable = 11;
 }
 
 // TrafficDnsMoveGap is a provider that public DNS may send visitors to during a

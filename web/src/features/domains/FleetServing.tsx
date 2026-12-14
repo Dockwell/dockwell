@@ -6,22 +6,25 @@ import {
   ChangeService,
   DnsMovePhase,
   type DnsProviderInfo,
+  DnsProviderMoveAction,
   DomainService,
   ResourceService,
   type RoutePublish,
   RouteWay,
   type TrafficAwaited,
   TrafficAwaitedReason,
+  type TrafficDnsMoveBatch,
   type TrafficIngress,
   type TrafficPath,
   TrafficProblem,
 } from "@dockwell/api";
-import { Button, Callout, Icon, Panel, Sheet, type Status, StatusBadge } from "@dockwell/ui";
+import { Button, Callout, cx, Icon, Panel, Sheet, type Status, StatusBadge } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { type MouseEvent, useId, useMemo, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { sentence } from "../../lib/errors";
+import { useNow } from "../../lib/time";
 import { usePlaces } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
@@ -32,6 +35,7 @@ import { ServerStateFixButton } from "../servers/serverState";
 import { RefLink } from "../shell/RefLink";
 import { useRefetchOnFleetChange } from "./fleetLive";
 import { type AwaitedLook, useAwaitedLook, useIngressLook } from "./TrafficPath";
+import { batchProviderLabels, useBatchMoveLook, ZoneMoveBatchBody } from "./ZoneMoveBatchBody";
 import "./FleetServing.css";
 
 /** How long a Domains page's batched traffic-path read stays fresh before a manual refresh or re-entry. */
@@ -43,6 +47,7 @@ const NAMES_SHOWN = 3;
 /** Live fleet traffic paths across the install, with error and retry state (#1049, E4). */
 export interface FleetPathsState {
   paths: ReadonlyMap<string, TrafficPath>;
+  moveBatches: readonly TrafficDnsMoveBatch[];
   isError: boolean;
   isFetching: boolean;
   refetch: () => void;
@@ -70,10 +75,12 @@ export function useFleetPaths(enabled: boolean): FleetPathsState {
     }
     return map;
   }, [read.data]);
+  const moveBatches = read.data?.moveBatches ?? [];
   const refetch = () => void read.refetch();
   useRefetchOnFleetChange(enabled, refetch);
   return {
     paths,
+    moveBatches,
     isError: enabled && read.isError,
     isFetching: read.isFetching,
     refetch,
@@ -127,6 +134,14 @@ function useEntryWords(): (path: TrafficPath) => string {
         providerDisplayName(path.dnsMove.fromProviderKind) === providerDisplayName(path.dnsMove.toProviderKind);
       const toBase = providerDisplayName(path.dnsMove.toProviderKind);
       const toLabel = sameKind && path.dnsMove.toProvider ? `${toBase} (${path.dnsMove.toProvider})` : toBase;
+      const batch = path.dnsMove.batch;
+      if (batch) {
+        const zone = batch.zone;
+        if (batch.phase === DnsMovePhase.VERIFIED && batch.canFinish) {
+          return t`Ready to switch zone ${zone} to ${toLabel}`;
+        }
+        return t`Moving zone ${zone} to ${toLabel}`;
+      }
       if (path.dnsMove.phase === DnsMovePhase.VERIFIED && path.dnsMove.canFinish) {
         return t`Ready to switch to ${toLabel}`;
       }
@@ -853,5 +868,122 @@ export function FleetIngressPanel({
         ))}
       </ul>
     </Panel>
+  );
+}
+
+/**
+ * Active zone-wide DNS provider move batches shown once on the Domains page
+ * with all visible member domains and one set of copyable nameservers
+ * (ADR 0138, section 8, part c).
+ */
+export function ZoneMoveBatchesPanel({
+  batches,
+  highlightedBatch,
+  onTraffic,
+  onRefresh,
+}: {
+  batches: readonly TrafficDnsMoveBatch[];
+  highlightedBatch?: string | undefined;
+  onTraffic: (domain: string) => void;
+  onRefresh: () => void;
+}) {
+  if (batches.length === 0) return null;
+  return (
+    <div className="domains-move-batches">
+      {batches.map((batch) => (
+        <ZoneMoveBatchCard
+          key={batch.id}
+          batch={batch}
+          highlighted={highlightedBatch === batch.id}
+          onTraffic={onTraffic}
+          onRefresh={onRefresh}
+        />
+      ))}
+    </div>
+  );
+}
+
+function ZoneMoveBatchCard({
+  batch,
+  highlighted,
+  onTraffic,
+  onRefresh,
+}: {
+  batch: TrafficDnsMoveBatch;
+  highlighted: boolean;
+  onTraffic: (domain: string) => void;
+  onRefresh: () => void;
+}) {
+  const { t } = useLingui();
+  const transport = useTransport();
+  const domainClient = useMemo(() => createClient(DomainService, transport), [transport]);
+  const changeSheet = useChangeSheet();
+  const isInstallAdmin = useMay()(ChangeService.method.proposeChange, { install: true }).allowed;
+  const now = useNow(60_000);
+  const batchMoveLook = useBatchMoveLook();
+  const [checking, setChecking] = useState(false);
+  const cardRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (highlighted && typeof cardRef.current?.scrollIntoView === "function") {
+      cardRef.current.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [highlighted]);
+
+  const { toLabel } = batchProviderLabels(batch);
+  const zone = batch.zone;
+  const look = batchMoveLook(batch, toLabel, now);
+  const anchorDomain = batch.members[0]?.domain ?? "";
+
+  const planBatch = (action: DnsProviderMoveAction, releaseWithoutDelete = false) => {
+    if (!anchorDomain) return;
+    changeSheet.open({
+      kind: "plan",
+      make: () =>
+        domainClient.planDnsProviderMove({
+          domain: anchorDomain,
+          action,
+          zoneBatch: true,
+          batchId: batch.id,
+          ...(releaseWithoutDelete ? { releaseWithoutDelete: true } : {}),
+        }),
+      onClose: onRefresh,
+    });
+  };
+  const checkAgain = async () => {
+    if (!anchorDomain) return;
+    setChecking(true);
+    try {
+      await domainClient.getTrafficPath({ domain: anchorDomain, checkDnsMove: true });
+      onRefresh();
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const title = batch.phase === DnsMovePhase.RELEASING ? t`Releasing ${zone} DNS` : t`Moving ${zone} to ${toLabel}`;
+
+  return (
+    <div ref={cardRef} id={`batch-${batch.id}`}>
+      <Panel
+        className={cx("domains-move-batch", highlighted && "is-highlighted")}
+        title={title}
+        actions={<StatusBadge status={look.status} label={look.label} labelIsState />}
+      >
+        <ZoneMoveBatchBody
+          batch={batch}
+          mode="domains"
+          isInstallAdmin={isInstallAdmin}
+          checking={checking}
+          onSelectDomain={onTraffic}
+          onJoinBatch={anchorDomain ? () => planBatch(DnsProviderMoveAction.JOIN_BATCH) : undefined}
+          onCheckAgain={anchorDomain ? () => void checkAgain() : undefined}
+          onDisableDnssec={anchorDomain ? () => planBatch(DnsProviderMoveAction.DISABLE_DNSSEC) : undefined}
+          onFinish={anchorDomain ? (rel) => planBatch(DnsProviderMoveAction.FINISH, rel) : undefined}
+          onCancel={anchorDomain ? (rel) => planBatch(DnsProviderMoveAction.CANCEL, rel) : undefined}
+          onReleaseZone={anchorDomain ? () => planBatch(DnsProviderMoveAction.RELEASE) : undefined}
+        />
+      </Panel>
+    </div>
   );
 }

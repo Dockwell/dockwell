@@ -149,6 +149,21 @@ func publisher(cfg *Config) *publish.Publisher {
 		})
 		return out, err
 	}
+	p.RouteByID = func(ctx context.Context, tx *store.Tx, routeID string) (*resourcev1.Route, error) {
+		r, err := tx.GetResourceByID(ctx, routeID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && r.Spec == nil) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		spec, err := cfg.Secrets.Decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+		if err != nil {
+			return nil, fmt.Errorf("can't read the route %s: %w", r.Name, err)
+		}
+		rt, _ := spec.(*resourcev1.Route)
+		return rt, nil
+	}
 	p.Routes = func(ctx context.Context, tx *store.Tx) (map[string]*resourcev1.Route, error) {
 		out := map[string]*resourcev1.Route{}
 		stored, err := tx.ListKind(ctx, "route")

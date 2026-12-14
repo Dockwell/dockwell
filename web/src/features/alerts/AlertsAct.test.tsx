@@ -581,5 +581,131 @@ describe("what an alert asks you to do (#794)", () => {
         expect.anything(),
       );
     });
+
+    it("finishes a zone move batch from its aggregated stall alert and links to the zone batch view (Z10)", async () => {
+      const user = userEvent.setup();
+      const batch = {
+        id: "dmb_alert",
+        zone: "example.com",
+        fromProvider: "cloudflare",
+        fromProviderKind: "cloudflare",
+        toProvider: "hetzner",
+        toProviderKind: "hetzner",
+        phase: DnsMovePhase.VERIFIED,
+        canFinish: true,
+        canAct: true,
+        members: [
+          { domain: "app.example.com", phase: DnsMovePhase.VERIFIED, canFinish: true },
+          { domain: "api.example.com", phase: DnsMovePhase.VERIFIED, oneServer: true, canFinish: true },
+        ],
+      };
+      const domains = {
+        ...moving({
+          phase: DnsMovePhase.VERIFIED,
+          canFinish: true,
+          batch,
+        }),
+        listTrafficPaths: () => ({ moveBatches: [batch] }),
+      };
+      renderAt(
+        "/alerts",
+        api([working], {
+          domains,
+          alerts: {
+            listAlerts: () => ({
+              firing: 1,
+              alerts: [
+                firing({
+                  ruleName: "dns-move-stalled",
+                  severity: Severity.WARNING,
+                  condition: Condition.DNS_MOVE_STALLED,
+                  variant: "dns_move_finish",
+                  subjectId: "dmb_alert",
+                  subjectName: "example.com",
+                  where: "Hetzner",
+                }),
+              ],
+            }),
+          },
+        }),
+      );
+      const card = within(await screen.findByRole("region", { name: "Open" })).getByRole("article");
+      expect(within(card).getByRole("link", { name: "Open zone move" })).toHaveAttribute(
+        "href",
+        "/domains?batch=dmb_alert",
+      );
+      await user.click(await within(card).findByRole("button", { name: "Finish move" }));
+      await waitFor(() => expect(domains.planDnsProviderMove).toHaveBeenCalledTimes(1));
+      expect(domains.planDnsProviderMove).toHaveBeenCalledWith(
+        expect.objectContaining({
+          domain: "app.example.com",
+          action: DnsProviderMoveAction.FINISH,
+          zoneBatch: true,
+          batchId: "dmb_alert",
+        }),
+        expect.anything(),
+      );
+    });
+
+    it("holds Copy nameservers on a batch alert with unjoined domains and offers Add instead (Z1, Z10)", async () => {
+      const user = userEvent.setup();
+      const batch = {
+        id: "dmb_unjoined",
+        zone: "example.com",
+        fromProvider: "cloudflare",
+        fromProviderKind: "cloudflare",
+        toProvider: "hetzner",
+        toProviderKind: "hetzner",
+        phase: DnsMovePhase.DUAL_PUBLISHED,
+        canAct: true,
+        canJoin: true,
+        joinableUnjoined: 1,
+        unjoinedDomains: ["blog.example.com"],
+        members: [{ domain: "app.example.com", phase: DnsMovePhase.DUAL_PUBLISHED }],
+      };
+      const domains = {
+        ...moving({ phase: DnsMovePhase.DUAL_PUBLISHED, batch }),
+        listTrafficPaths: () => ({ moveBatches: [batch] }),
+      };
+      renderAt(
+        "/alerts",
+        api([working], {
+          domains,
+          alerts: {
+            listAlerts: () => ({
+              firing: 1,
+              alerts: [
+                firing({
+                  ruleName: "dns-move-stalled",
+                  severity: Severity.WARNING,
+                  condition: Condition.DNS_MOVE_STALLED,
+                  variant: "dns_move_unjoined",
+                  subjectId: "dmb_unjoined",
+                  subjectName: "example.com",
+                  where: "Hetzner",
+                }),
+              ],
+            }),
+          },
+        }),
+      );
+      const card = within(await screen.findByRole("region", { name: "Open" })).getByRole("article");
+      expect(within(card).queryByRole("button", { name: "Copy nameservers" })).not.toBeInTheDocument();
+      expect(within(card).getByRole("link", { name: "Open zone move" })).toHaveAttribute(
+        "href",
+        "/domains?batch=dmb_unjoined",
+      );
+      await user.click(await within(card).findByRole("button", { name: "Add 1 domain to move" }));
+      await waitFor(() => expect(domains.planDnsProviderMove).toHaveBeenCalledTimes(1));
+      expect(domains.planDnsProviderMove).toHaveBeenCalledWith(
+        expect.objectContaining({
+          domain: "app.example.com",
+          action: DnsProviderMoveAction.JOIN_BATCH,
+          zoneBatch: true,
+          batchId: "dmb_unjoined",
+        }),
+        expect.anything(),
+      );
+    });
   });
 });

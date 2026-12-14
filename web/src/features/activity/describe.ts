@@ -1493,6 +1493,23 @@ export function alertTitle(
       switch (a.variant) {
         case "dns_move_nameservers":
           return i18n._(msg`${subject} waits for its nameservers to point at ${where}`);
+        case "dns_move_unjoined":
+          return i18n._(msg`${subject}'s move to ${where} waits for other domains in the zone to join`);
+        case "dns_move_unjoined_after_switch":
+        case "dns_move_blocked_after_switch":
+          return server
+            ? i18n._(msg`${server} is still on the old provider after ${subject} switched to ${where}`)
+            : i18n._(msg`Other domains in ${subject} are still on the old provider after it switched to ${where}`);
+        case "dns_move_zone_other_connection":
+          return server
+            ? i18n._(msg`${subject}'s move to ${where} is held by ${server} on another connection`)
+            : i18n._(msg`${subject}'s move to ${where} is held by a domain on another connection`);
+        case "dns_move_zone_records_unreadable":
+          return i18n._(msg`${subject}'s move to ${where} waits because zone records couldn't be read`);
+        case "dns_move_zone_blocked":
+          return i18n._(msg`${subject}'s move to ${where} is held by a domain in the zone that can't join`);
+        case "dns_move_standalone_siblings":
+          return i18n._(msg`${subject}'s move to ${where} waits because other domains share its zone`);
         case "dns_move_dnssec":
           return i18n._(msg`${subject} waits for DNSSEC to be turned off before it moves to ${where}`);
         case "dns_move_delegation":
@@ -1505,8 +1522,12 @@ export function alertTitle(
           return i18n._(msg`Public DNS still serves ${where}'s nameservers as ${subject} returns`);
         case "dns_move_destination":
           return i18n._(msg`${where} doesn't hold every record ${subject} needs to move`);
+        case "dns_move_batch_destination":
+          return i18n._(msg`${where} doesn't hold every record ${server} needs for ${subject}'s move`);
         case "dns_move_serving":
           return i18n._(msg`No server serves ${subject}, so its move to ${where} waits`);
+        case "dns_move_batch_serving":
+          return i18n._(msg`${server} has no serving server, so ${subject}'s move to ${where} waits`);
         case "dns_move_finish":
           return i18n._(msg`${subject} is ready to finish its move to ${where}`);
         case "dns_move_finish_cleanup":
@@ -1518,6 +1539,10 @@ export function alertTitle(
       }
       break;
     case AlertRule_Condition.DNS_MOVE_COVERAGE:
+      if (a.variant === "dns_move_unjoined_after_switch" || a.variant === "dns_move_blocked_after_switch")
+        return server
+          ? i18n._(msg`${server} is still on the old provider after ${subject} switched to ${where}`)
+          : i18n._(msg`Other domains in ${subject} are still on the old provider after it switched to ${where}`);
       if (a.variant === "dns_move_other_gap")
         return i18n._(msg`Public DNS sends ${subject}'s visitors to nameservers that don't answer for it`);
       return i18n._(msg`${where} doesn't answer for ${subject}`);
@@ -1571,6 +1596,46 @@ export function fleetAlertDetail(
     // ADR 0138, section 8: what a DNS move waits on, or a provider that doesn't answer during one.
     case "dns_move_nameservers":
       return i18n._(msg`Every record is ready at ${target}, and the registrar still points at the old provider.`);
+    case "dns_move_unjoined":
+      return i18n._(
+        msg`Other Dockwell domains in ${service} are still on the old provider, so switching nameservers now would take them offline.`,
+      );
+    case "dns_move_unjoined_after_switch":
+      return source
+        ? i18n._(
+            msg`${source} doesn't resolve while it stays on the old provider. Add it to ${service}'s move on Domains, or remove its route.`,
+          )
+        : i18n._(
+            msg`Other Dockwell domains in ${service} don't resolve while they stay on the old provider. Add them to ${service}'s move on Domains, or remove their routes.`,
+          );
+    case "dns_move_blocked_after_switch":
+      return source
+        ? i18n._(
+            msg`${source} doesn't resolve while it stays on the old provider. Update its route to publish through ${target}, or remove its route.`,
+          )
+        : i18n._(
+            msg`Other Dockwell domains in ${service} don't resolve while they stay on the old provider. Update their routes to publish through ${target}, or remove their routes.`,
+          );
+    case "dns_move_zone_other_connection":
+      return source
+        ? i18n._(
+            msg`${source} publishes through another connection to ${service}, so switching nameservers now would take it offline.`,
+          )
+        : i18n._(
+            msg`Another domain in ${service} publishes through a different connection to the same zone, so switching nameservers now would take it offline.`,
+          );
+    case "dns_move_zone_records_unreadable":
+      return i18n._(
+        msg`Dockwell couldn't read DNS receipts for ${service}, so nameservers are held until every route in the zone can be checked.`,
+      );
+    case "dns_move_zone_blocked":
+      return i18n._(
+        msg`Another domain in ${service} uses a tunnel or cloud entry on the old provider, so switching nameservers now would take it offline.`,
+      );
+    case "dns_move_standalone_siblings":
+      return i18n._(
+        msg`Other Dockwell domains in the same zone are still on the old provider, so switching nameservers now would take them offline.`,
+      );
     case "dns_move_dnssec":
       return i18n._(msg`Switching nameservers while DNSSEC is on would make ${service} fail.`);
     case "dns_move_delegation":
@@ -1589,8 +1654,14 @@ export function fleetAlertDetail(
       );
     case "dns_move_destination":
       return i18n._(msg`The move goes on once ${target} holds a live record for each serving server.`);
+    case "dns_move_batch_destination":
+      return i18n._(
+        msg`The zone move goes on once ${target} holds a live record for each serving server of ${source}.`,
+      );
     case "dns_move_serving":
       return i18n._(msg`The move goes on once a healthy server serves ${service}.`);
+    case "dns_move_batch_serving":
+      return i18n._(msg`The move goes on once a healthy server serves ${source}.`);
     case "dns_move_finish":
       return i18n._(msg`Visitors go to ${target}, and old caches have expired.`);
     case "dns_move_finish_cleanup":

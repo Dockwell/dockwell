@@ -102,6 +102,7 @@ import {
   FleetServingRow,
   resolveFleetProviderCandidates,
   useFleetPaths,
+  ZoneMoveBatchesPanel,
 } from "./FleetServing";
 import { domainPlacement } from "./fleetLive";
 import { ManageNameContext, PublishedCell, PublishedNote, ZonesContext } from "./Published";
@@ -115,6 +116,8 @@ export interface DomainsSearch extends ListSearch {
   private?: string;
   /** The fleet domain whose Traffic path sheet is open, by domain name (ADR 0138). */
   traffic?: string;
+  /** The active zone DNS move batch to highlight on Domains, by batch ID (ADR 0138, Z10). */
+  batch?: string;
   /** Add a domain opens with the page, as the top bar's New offers it (#617). */
   add?: boolean;
 }
@@ -243,7 +246,7 @@ export function DomainsPage({
   const traffic = search.traffic ?? trafficHere;
   const setTraffic = (domain: string | undefined) => {
     setTrafficHere(domain);
-    if (domain === undefined && search.traffic) onSearch?.({ ...search, traffic: undefined });
+    if (search.traffic) onSearch?.({ ...search, traffic: domain });
   };
   // When two connected providers hold the same zone on "Serve from every server" (M2).
   const [fleetProviderPick, setFleetProviderPick] = useState<{
@@ -770,11 +773,31 @@ export function DomainsPage({
               ) : null}
               {/* Every domain's, whatever the filters show, so it stays put while someone types. */}
               {phone || count === 0 || read !== "read" ? (
-                body
+                <>
+                  {read === "read" && fleetPaths.moveBatches.length > 0 ? (
+                    <ZoneMoveBatchesPanel
+                      batches={fleetPaths.moveBatches}
+                      highlightedBatch={search.batch}
+                      onTraffic={setTraffic}
+                      onRefresh={fleetPaths.refetch}
+                    />
+                  ) : null}
+                  {body}
+                </>
               ) : (
                 // With the At Cloudflare column the list takes the width, and the panels go under it, side by side.
                 <div className={cx("domains-layout", atCloudflare && "is-wide")}>
-                  <div className="domains-main">{body}</div>
+                  <div className="domains-main">
+                    {fleetPaths.moveBatches.length > 0 ? (
+                      <ZoneMoveBatchesPanel
+                        batches={fleetPaths.moveBatches}
+                        highlightedBatch={search.batch}
+                        onTraffic={setTraffic}
+                        onRefresh={fleetPaths.refetch}
+                      />
+                    ) : null}
+                    {body}
+                  </div>
                   <div className="domains-side">
                     <FleetIngressPanel fleetPaths={fleetPaths} hasFleetDomains={fleet && hasFleetDomains} />
                     <CloudflarePanels providers={providers} />
@@ -808,7 +831,9 @@ export function DomainsPage({
             {managing ? (
               <AddDomainSheet service={managing.service} named={managing.name} onClose={() => setManaging(undefined)} />
             ) : null}
-            {traffic ? <TrafficPathSheet domain={traffic} onClose={() => setTraffic(undefined)} /> : null}
+            {traffic ? (
+              <TrafficPathSheet domain={traffic} onSelectDomain={setTraffic} onClose={() => setTraffic(undefined)} />
+            ) : null}
             {fleetProviderPick ? (
               <FleetProviderPickerSheet
                 domain={fleetProviderPick.domain}

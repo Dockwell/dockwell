@@ -65,6 +65,10 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 		return nil, authapi.Invalid(fmt.Errorf("%s is published through a tunnel, so Dockwell can't move its DNS provider directly", domain))
 	}
 
+	if m.GetZoneBatch() || m.GetBatchId() != "" || m.GetAction() == dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_JOIN_BATCH {
+		return h.planDNSMoveBatch(ctx, m, b, pubRoute)
+	}
+
 	ref := resource.Ref{Kind: route.Kind, Scope: pubRoute.res.Scope, Name: pubRoute.res.Name}
 	summary := strings.TrimSpace(m.GetSummary())
 	next := proto.CloneOf(pubRoute.spec)
@@ -103,10 +107,32 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 			return nil, authapi.Invalid(errors.New("a DNS provider move publishes the destination with the server's own HTTPS or Cloudflare's proxy"))
 		}
 		fromLabel, toLabel := h.moveProviderLabels(ctx, curPub.GetProvider(), toProvider)
+		var joinBatchID string
+		fromZones := h.providerZones(ctx, curPub.GetProvider())
+		if fromZone := longestCoveringZone(fromZones, domain); fromZone != "" {
+			if activeBatch, berr := h.Cloudflare.ActiveBatchForZone(ctx, curPub.GetProvider(), fromZone); berr != nil {
+				return nil, berr
+			} else if activeBatch != nil {
+				if activeBatch.ToProvider != toProvider {
+					_, activeToLabel := h.moveProviderLabels(ctx, curPub.GetProvider(), activeBatch.ToProvider)
+					return nil, connect.NewError(connect.CodeFailedPrecondition,
+						fmt.Errorf("%s already has a zone move in progress to %s, so %s can't move to %s at the same time. Join, finish or cancel %s's move first", fromZone, activeToLabel, domain, toLabel, fromZone))
+				}
+				// Z8: refuse auto-joining a batch that is already cancelling, finishing or releasing.
+				if bv, bverr := h.Cloudflare.BatchViewByID(ctx, activeBatch.ID); bverr != nil {
+					return nil, bverr
+				} else if bv != nil && isTerminatingBatchPhase(bv.Phase) {
+					return nil, connect.NewError(connect.CodeFailedPrecondition,
+						fmt.Errorf("%s's zone move is already %s, so %s can't join it", fromZone, terminatingBatchWords(bv.Phase), domain))
+				}
+				joinBatchID = activeBatch.ID
+			}
+		}
 		next.Publish.Move = &resourcev1.RouteDnsMove{
 			Provider:  toProvider,
 			Way:       toWay,
 			TakesOver: m.GetTakesOver(),
+			BatchId:   joinBatchID,
 		}
 		next.Publish.ReleasePrevious = false
 		next.Publish.ReleaseMove = false

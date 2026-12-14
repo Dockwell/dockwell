@@ -612,6 +612,7 @@ func (h *Handler) buildTrafficPath(
 	mayOpenNetworks bool,
 	refreshMove bool,
 	forceMoveCheck bool,
+	allRoutes []zoneRoute,
 ) (*dockwellv1.TrafficPath, error) {
 	path := &dockwellv1.TrafficPath{
 		Domain:        plan.domain,
@@ -701,6 +702,28 @@ func (h *Handler) buildTrafficPath(
 		path.Entry = h.trafficEntryForProvider(plan, fromRecs, moveView.Move.FromProvider, moveView.Move.FromProviderKind, moveView.Move.FromZone, false, servers, kinds, true)
 		destEntry := h.trafficEntryForProvider(plan, toRecs, moveView.Move.ToProvider, moveView.Move.ToProviderKind, moveView.Move.ToZone, resourcev1.RouteWay(moveView.Move.ToWay) == resourcev1.RouteWay_ROUTE_WAY_PROXY, servers, kinds, true)
 		path.DnsMove = trafficDNSMoveProto(moveView, destEntry, servers)
+		if moveView.Move.BatchID != "" && refreshMove && h.Cloudflare != nil {
+			if bv, berr := h.Cloudflare.BatchViewByID(ctx, moveView.Move.BatchID); berr != nil {
+				if h.logger != nil {
+					h.logger.WarnContext(ctx, "couldn't read DNS move batch state", slog.String("domain", plan.domain), slog.String("batch_id", moveView.Move.BatchID), slog.String("error", berr.Error()))
+				}
+				// Z12: fail closed rather than exposing member nameservers on batch read error.
+				path.DnsMove.ExpectedNameservers = nil
+			} else if bv != nil {
+				batchProto := h.trafficMoveBatchProto(ctx, bv, allRoutes)
+				path.DnsMove.Batch = batchProto
+				// Prompt the registrar switch only once every active member
+				// in the zone batch has live destination records and no
+				// unjoined/tunnel/cloud-entry domain remains in the zone (D7, Z1).
+				path.DnsMove.ExpectedNameservers = slices.Clone(batchProto.GetExpectedNameservers())
+			} else {
+				path.DnsMove.ExpectedNameservers = nil
+			}
+		} else if moveView.Move.BatchID == "" && refreshMove {
+			// Z5: hold Copy nameservers on a standalone move when other
+			// Dockwell domains in the same zone are still on from_provider.
+			h.applyStandaloneZoneSiblingHold(ctx, path, moveView, allRoutes)
+		}
 		// One domain's path, asked for itself, says which provider renews the
 		// moving domain's single-domain DNS-01 certificate (ADR 0138, part d1, D8).
 		// On a store or decode error, log it and leave only that line out so the
@@ -838,11 +861,23 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 		}
 	}
 	raw := h.fetchRawStatuses(ctx, reporters)
-	path, err := h.buildTrafficPath(ctx, plan, servers, h.Fleet.MeshRunning(), raw, callerIsInstallAdmin(ctx), true, req.Msg.GetCheckDnsMove())
+	path, err := h.buildTrafficPath(ctx, plan, servers, h.Fleet.MeshRunning(), raw, callerIsInstallAdmin(ctx), true, req.Msg.GetCheckDnsMove(), b.allRoutes)
 	if err != nil {
 		return nil, err
 	}
-	return connect.NewResponse(&dockwellv1.GetTrafficPathResponse{Path: path}), nil
+	var preview *dockwellv1.DnsZoneBatchPreview
+	if path.GetDnsMove() == nil && path.GetCloudEntry() == nil && path.GetPendingCloudEntry() == nil {
+		var pub *resourcev1.RoutePublish
+		for i := range b.routes {
+			if p := b.routes[i].spec.GetPublish(); p != nil && (pub == nil || b.routes[i].spec.GetFleet() != nil) {
+				pub = p
+			}
+		}
+		if p, perr := h.zoneBatchPreview(ctx, domain, b.projectID, pub, path.GetEntry().GetZone(), b.allRoutes); perr == nil {
+			preview = p
+		}
+	}
+	return connect.NewResponse(&dockwellv1.GetTrafficPathResponse{Path: path, ZoneBatchPreview: preview}), nil
 }
 
 // ListTrafficPaths returns the traffic path of every fleet domain the caller
@@ -868,6 +903,8 @@ func (h *Handler) ListTrafficPaths(ctx context.Context, req *connect.Request[doc
 		fleet       bool
 	}
 	var plans []*trafficDomainPlan
+	var allRoutes []zoneRoute
+	var batchedDomains map[string]bool
 	hasFleet := false
 	if err := h.db.View(ctx, func(tx *store.Tx) error {
 		tree, err := scope.Load(ctx, tx)
@@ -889,10 +926,34 @@ func (h *Handler) ListTrafficPaths(ctx context.Context, req *connect.Request[doc
 		if err != nil {
 			return err
 		}
+		activeMoves := map[string]bool{}
+		batchedDomains = map[string]bool{}
+		moves, err := tx.DNSProviderMovesActive(ctx)
+		if err != nil {
+			return err
+		}
+		for i := range moves {
+			dom := strings.ToLower(moves[i].Domain)
+			activeMoves[dom] = true
+			if moves[i].BatchID != "" {
+				batchedDomains[dom] = true
+			}
+		}
+		hasActiveMove := len(moves) > 0
+		var cloudEntries map[string]bool
+		if hasActiveMove {
+			cloudEntries = activeCloudEntryDomains(ctx, tx)
+		}
+		zoneByDomain := map[string]*zoneRoute{}
 		byDomain := map[string]*groupedDomain{}
 		for i := range stored {
 			r := stored[i]
-			if env != "" && r.Scope != env {
+			if r.Spec == nil {
+				continue
+			}
+			// Y5: skip decrypting routes outside the requested environment when
+			// no DNS move is active to need cross-environment zone holds.
+			if env != "" && !hasActiveMove && r.Scope != env {
 				continue
 			}
 			plain, err := tx.Open(ctx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
@@ -909,6 +970,12 @@ func (h *Handler) ListTrafficPaths(ctx context.Context, req *connect.Request[doc
 				continue
 			}
 			info := envs[r.Scope]
+			if hasActiveMove {
+				collectZoneRoute(zoneByDomain, r, rt, info.projectID, cloudEntries[domain])
+			}
+			if env != "" && r.Scope != env {
+				continue
+			}
 			g := byDomain[domain]
 			if g == nil {
 				g = &groupedDomain{envID: r.Scope, envName: info.envName, projectID: info.projectID, projectName: info.projectName}
@@ -917,14 +984,7 @@ func (h *Handler) ListTrafficPaths(ctx context.Context, req *connect.Request[doc
 			g.fleet = g.fleet || rt.GetFleet() != nil
 			g.routes = append(g.routes, boundRoute{res: r, spec: rt})
 		}
-		activeMoves := map[string]bool{}
-		moves, err := tx.DNSProviderMovesActive(ctx)
-		if err != nil {
-			return err
-		}
-		for i := range moves {
-			activeMoves[strings.ToLower(moves[i].Domain)] = true
-		}
+		allRoutes = sortZoneRoutes(zoneByDomain)
 		var names []string
 		for domain, g := range byDomain {
 			if !g.fleet && !activeMoves[domain] {
@@ -990,11 +1050,70 @@ func (h *Handler) ListTrafficPaths(ctx context.Context, req *connect.Request[doc
 	mayOpenNetworks := callerIsInstallAdmin(ctx)
 	res := &dockwellv1.ListTrafficPathsResponse{Paths: make([]*dockwellv1.TrafficPath, 0, len(plans))}
 	for _, plan := range plans {
-		path, err := h.buildTrafficPath(ctx, plan, servers, mesh, raw, mayOpenNetworks, false, false)
+		path, err := h.buildTrafficPath(ctx, plan, servers, mesh, raw, mayOpenNetworks, false, false, allRoutes)
 		if err != nil {
 			return nil, err
 		}
 		res.Paths = append(res.Paths, path)
+	}
+	if h.Cloudflare != nil {
+		pathByDomain := make(map[string]*dockwellv1.TrafficPath, len(res.Paths))
+		returnedDomains := make(map[string]bool, len(res.Paths))
+		for _, p := range res.Paths {
+			dom := strings.ToLower(p.GetDomain())
+			returnedDomains[dom] = true
+			pathByDomain[dom] = p
+		}
+		if activeBatches, berr := h.Cloudflare.ActiveBatchViews(ctx); berr != nil {
+			if h.logger != nil {
+				h.logger.WarnContext(ctx, "couldn't read active DNS move batches", slog.String("error", berr.Error()))
+			}
+			// Z12, Y5: fail closed on batch read error only for paths whose move
+			// belongs to a batch; standalone moves keep their own sibling hold.
+			for _, p := range res.Paths {
+				if p.GetDnsMove() != nil && batchedDomains[strings.ToLower(p.GetDomain())] {
+					p.DnsMove.ExpectedNameservers = nil
+				}
+			}
+		} else if len(activeBatches) > 0 {
+			for _, bv := range activeBatches {
+				pb := h.trafficMoveBatchProto(ctx, bv, allRoutes)
+				if pb == nil || len(pb.GetMembers()) == 0 {
+					continue
+				}
+				if env != "" && !slices.ContainsFunc(pb.GetMembers(), func(m *dockwellv1.TrafficDnsMoveBatchMember) bool {
+					return returnedDomains[strings.ToLower(m.GetDomain())]
+				}) {
+					continue
+				}
+				res.MoveBatches = append(res.MoveBatches, pb)
+				for _, m := range pb.GetMembers() {
+					if p := pathByDomain[strings.ToLower(m.GetDomain())]; p != nil && p.GetDnsMove() != nil {
+						p.DnsMove.Batch = pb
+						p.DnsMove.ExpectedNameservers = slices.Clone(pb.GetExpectedNameservers())
+					}
+				}
+			}
+		}
+		// Z5, X7c: apply standalone sibling hold on any single-domain move in
+		// ListTrafficPaths, and fail closed (clearing nameservers) if a batched
+		// move's batch was absent from ActiveBatchViews or MoveStatus fails.
+		for _, p := range res.Paths {
+			if p.GetDnsMove() == nil || p.GetDnsMove().GetBatch() != nil {
+				continue
+			}
+			dom := strings.ToLower(p.GetDomain())
+			if batchedDomains[dom] {
+				p.DnsMove.ExpectedNameservers = nil
+				continue
+			}
+			mv, err := h.Cloudflare.MoveStatus(ctx, p.GetDomain(), false, false)
+			if err != nil || mv == nil || mv.Move.BatchID != "" {
+				p.DnsMove.ExpectedNameservers = nil
+				continue
+			}
+			h.applyStandaloneZoneSiblingHold(ctx, p, mv, allRoutes)
+		}
 	}
 	return connect.NewResponse(res), nil
 }

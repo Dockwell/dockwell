@@ -321,3 +321,16 @@
     min-height: var(--touch-target);
   }
 }
+
+/* Active zone-wide DNS provider move batch panel wrapper on Domains (ADR 0138, section 8, part c). */
+.domains-move-batches {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+  min-width: 0;
+}
+
+.domains-move-batch {
+  min-width: 0;
+}

@@ -154,7 +154,15 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     "w",
     ([, branch = ""], i18n) => i18n._(msg`Add Dockwell's own catalog, following ${branch}`),
   ],
-  // Live fleet domain DNS provider moves (ADR 0138).
+  // Live fleet domain and zone batch DNS provider moves (ADR 0138).
+  [
+    /^Release DNS management for (\S+) \((\d+) domains?\)$/,
+    "dw",
+    ([, zone = "", count = ""], i18n) =>
+      count === "1"
+        ? i18n._(msg`Release DNS management for ${zone} (1 domain)`)
+        : i18n._(msg`Release DNS management for ${zone} (${count} domains)`),
+  ],
   [
     /^Release DNS management for (\S+)$/,
     "d",
@@ -171,10 +179,26 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     ([, domain = ""], i18n) => i18n._(msg`Turn off DNSSEC before moving ${domain} DNS`),
   ],
   [
+    /^Finish moving (\S+) \((\d+) domains?\) DNS to (.+?) and release old records$/,
+    "dwt",
+    ([, zone = "", count = "", toProvider = ""], i18n) =>
+      count === "1"
+        ? i18n._(msg`Finish moving ${zone} (1 domain) DNS to ${toProvider} and release old records`)
+        : i18n._(msg`Finish moving ${zone} (${count} domains) DNS to ${toProvider} and release old records`),
+  ],
+  [
     /^Finish moving (\S+) DNS to (.+?) and release old records$/,
     "dt",
     ([, domain = "", toProvider = ""], i18n) =>
       i18n._(msg`Finish moving ${domain} DNS to ${toProvider} and release old records`),
+  ],
+  [
+    /^Cancel moving (\S+) \((\d+) domains?\) DNS to (.+?) and release new records$/,
+    "dwt",
+    ([, zone = "", count = "", toProvider = ""], i18n) =>
+      count === "1"
+        ? i18n._(msg`Cancel moving ${zone} (1 domain) DNS to ${toProvider} and release new records`)
+        : i18n._(msg`Cancel moving ${zone} (${count} domains) DNS to ${toProvider} and release new records`),
   ],
   [
     /^Cancel moving (\S+) DNS to (.+?) and release new records$/,
@@ -183,15 +207,47 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
       i18n._(msg`Cancel moving ${domain} DNS to ${toProvider} and release new records`),
   ],
   [
+    /^Start moving (\S+) \((\d+) domains?\) DNS from (.+?) to (.+?)$/,
+    "dwtt",
+    ([, zone = "", count = "", fromProvider = "", toProvider = ""], i18n) =>
+      count === "1"
+        ? i18n._(msg`Start moving ${zone} (1 domain) DNS from ${fromProvider} to ${toProvider}`)
+        : i18n._(msg`Start moving ${zone} (${count} domains) DNS from ${fromProvider} to ${toProvider}`),
+  ],
+  [
     /^Start moving (\S+) DNS from (.+?) to (.+?)$/,
     "dtt",
     ([, domain = "", fromProvider = "", toProvider = ""], i18n) =>
       i18n._(msg`Start moving ${domain} DNS from ${fromProvider} to ${toProvider}`),
   ],
   [
+    /^Add (\d+) domains? to (\S+) DNS move to (.+?)$/,
+    "wdt",
+    ([, count = "", zone = "", toProvider = ""], i18n) =>
+      count === "1"
+        ? i18n._(msg`Add 1 domain to ${zone} DNS move to ${toProvider}`)
+        : i18n._(msg`Add ${count} domains to ${zone} DNS move to ${toProvider}`),
+  ],
+  [
+    /^Cancel moving (\S+) \((\d+) domains?\) DNS to (.+?)$/,
+    "dwt",
+    ([, zone = "", count = "", toProvider = ""], i18n) =>
+      count === "1"
+        ? i18n._(msg`Cancel moving ${zone} (1 domain) DNS to ${toProvider}`)
+        : i18n._(msg`Cancel moving ${zone} (${count} domains) DNS to ${toProvider}`),
+  ],
+  [
     /^Cancel moving (\S+) DNS to (.+?)$/,
     "dt",
     ([, domain = "", toProvider = ""], i18n) => i18n._(msg`Cancel moving ${domain} DNS to ${toProvider}`),
+  ],
+  [
+    /^Finish moving (\S+) \((\d+) domains?\) DNS to (.+?)$/,
+    "dwt",
+    ([, zone = "", count = "", toProvider = ""], i18n) =>
+      count === "1"
+        ? i18n._(msg`Finish moving ${zone} (1 domain) DNS to ${toProvider}`)
+        : i18n._(msg`Finish moving ${zone} (${count} domains) DNS to ${toProvider}`),
   ],
   [
     /^Finish moving (\S+) DNS to (.+?)$/,

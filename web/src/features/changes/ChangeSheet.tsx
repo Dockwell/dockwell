@@ -1732,41 +1732,51 @@ function PlanBody({
     }
     return t`This domain already has DNS records at another DNS provider. Open Traffic path to move its DNS provider following public delegation.`;
   })();
-  const dnsMoveFix =
-    reason === "dns_move_refused" && readDnsMoveProblem(refusedMove)?.domain ? (
+  const refusedProblem = reason === "dns_move_refused" ? readDnsMoveProblem(refusedMove) : undefined;
+  const dnsMoveFix = refusedProblem?.batchId ? (
+    <RouterButtonLink
+      to="/domains"
+      search={{ batch: refusedProblem.batchId }}
+      onClick={onLeave}
+      variant="secondary"
+      size="sm"
+    >
+      <Trans>Open zone move</Trans>
+    </RouterButtonLink>
+  ) : refusedProblem?.domain ? (
+    <RouterButtonLink
+      to="/domains"
+      search={{ traffic: refusedProblem.domain }}
+      onClick={onLeave}
+      variant="secondary"
+      size="sm"
+    >
+      <Trans>Open Traffic path</Trans>
+    </RouterButtonLink>
+  ) : reason === "dns_provider_move_unsupported" ? (
+    dnsMoveSubreason === "tunnel_way" ? undefined : dnsMoveDomain && dnsMoveSubreason !== "same_nameservers" ? (
       <RouterButtonLink
         to="/domains"
-        search={{ traffic: readDnsMoveProblem(refusedMove)?.domain }}
+        search={{ traffic: dnsMoveDomain }}
         onClick={onLeave}
         variant="secondary"
         size="sm"
       >
         <Trans>Open Traffic path</Trans>
       </RouterButtonLink>
-    ) : reason === "dns_provider_move_unsupported" ? (
-      dnsMoveSubreason === "tunnel_way" ? undefined : dnsMoveDomain && dnsMoveSubreason !== "same_nameservers" ? (
-        <RouterButtonLink
-          to="/domains"
-          search={{ traffic: dnsMoveDomain }}
-          onClick={onLeave}
-          variant="secondary"
-          size="sm"
-        >
-          <Trans>Open Traffic path</Trans>
-        </RouterButtonLink>
-      ) : (
-        <ButtonLink
-          href="https://github.com/Dockwell/dockwell/blob/main/docs/fleet.md#moving-a-live-domain-between-dns-providers"
-          target="_blank"
-          rel="noreferrer"
-          icon="external"
-          variant="secondary"
-          size="sm"
-        >
-          <Trans>Read why</Trans>
-        </ButtonLink>
-      )
-    ) : undefined;
+    ) : (
+      <ButtonLink
+        href="https://github.com/Dockwell/dockwell/blob/main/docs/fleet.md#moving-a-live-domain-between-dns-providers"
+        target="_blank"
+        rel="noreferrer"
+        icon="external"
+        variant="secondary"
+        size="sm"
+      >
+        <Trans>Read why</Trans>
+      </ButtonLink>
+    )
+  ) : undefined;
   const refusalFix = failure ? opening.fixRefusal?.(failure, onLeave) : undefined;
   if (phase === "planning") {
     const planningLabel = opening.kind === "plan" ? opening.planningLabel : undefined;
@@ -2022,6 +2032,19 @@ function PlanBody({
                   }
                   detail={failed?.reason === "dns_move_refused" ? undefined : failed?.detail}
                   fix={opening.fix?.(failed?.reason ?? "")}
+                  actions={
+                    failed?.reason === "dns_move_refused" && readDnsMoveProblem(failed.dnsMoveProblem)?.batchId ? (
+                      <RouterButtonLink
+                        to="/domains"
+                        search={{ batch: readDnsMoveProblem(failed.dnsMoveProblem)?.batchId }}
+                        onClick={onLeave}
+                        variant="secondary"
+                        size="sm"
+                      >
+                        <Trans>Open zone move</Trans>
+                      </RouterButtonLink>
+                    ) : undefined
+                  }
                 />
               )}
               <FailedDeployLogs change={change} />

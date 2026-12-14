@@ -26,6 +26,7 @@ type DNSMoveProblem struct {
 	Code       dockwellv1.DnsMoveDetailCode `json:"code"`
 	Domain     string                       `json:"domain"`
 	Zone       string                       `json:"zone,omitempty"`
+	BatchID    string                       `json:"batchId,omitempty"`
 	From       string                       `json:"from,omitempty"`
 	To         string                       `json:"to,omitempty"`
 	Nameserver string                       `json:"nameserver,omitempty"`
@@ -226,7 +227,7 @@ func publishRouteOf(it *item, server string) PublishRoute {
 // are kept even though the committed route revision strips them.
 func (e *Engine) resumeDNSMove(ctx context.Context, tx *store.Tx, it *item, ci *store.ChangeItem, asked []byte) error {
 	route, ok := it.current.(*resourcev1.Route)
-	if !ok || route.GetFleet() == nil || route.GetPublish() == nil || route.GetPublish().GetMove() != nil ||
+	if !ok || route.GetPublish() == nil || route.GetPublish().GetMove() != nil ||
 		ci.Spec == nil || ci.ResourceID != it.id || ci.BaseRevision == 0 || it.base > ci.BaseRevision+1 {
 		return nil
 	}

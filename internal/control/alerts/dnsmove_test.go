@@ -7,10 +7,15 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/publish"
 	"github.com/dockwell/dockwell/internal/resource/alert"
+	"github.com/dockwell/dockwell/internal/resource/cloud"
+	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
+	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
@@ -143,6 +148,663 @@ func TestDNSMoveAlertsFromTheMoveRows(t *testing.T) {
 		}
 		if _, ok := verdicts["dns-move-gap:done.example.com:source"]; ok {
 			t.Fatal("a finished move's gap still counts")
+		}
+	})
+}
+
+// ADR 0138, section 8, part c: a zone move batch raises ONE stall alert for the
+// whole batch (subject = zone, thing = dns-move-stalled:batch:<id>:<waiting>),
+// suppresses premature nameservers/finish waits while any member is still in an
+// earlier phase, and keeps coverage/partial alerts per domain and side.
+func TestDNSMoveBatchAlertsAggregate(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, _ := storetest.Open(t, backend)
+		ctx := t.Context()
+		now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+		earlier := now.Add(-30 * time.Hour)
+		dayAgo := now.Add(-25 * time.Hour)
+		stale := now.Add(-time.Hour)
+		checked := now.Add(-30 * time.Second)
+
+		mkMove := func(batchID, domain, phase, waiting string, since *time.Time, gaps ...store.DNSMoveGap) store.DNSProviderMove {
+			return store.DNSProviderMove{
+				Domain: domain, RouteID: "rte_" + strings.Split(domain, ".")[0], Phase: phase, BatchID: batchID,
+				FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner",
+				StartedAt: earlier, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: waiting, WaitingSince: since, Gaps: gaps,
+			}
+		}
+		gap := store.DNSMoveGap{
+			Side: store.DNSMoveDestination, Provider: "hetzner", Code: dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_AUTH_MISSING_ADDRESS.String(),
+			Nameserver: "hydrogen.ns.hetzner.com", RecordType: "A", Address: "203.0.113.10", ServerID: "srv_1",
+		}
+		staleA := mkMove("dmb_stale", "s1.stale.test", store.DNSMoveDualPublished, publish.WaitingNameservers, &dayAgo)
+		staleB := mkMove("dmb_stale", "s2.stale.test", store.DNSMoveDualPublished, publish.WaitingNameservers, &dayAgo)
+		staleA.CheckedAt, staleB.CheckedAt = &stale, &stale
+
+		batches := []store.DNSMoveBatch{
+			{ID: "dmb_ns", Zone: "ns.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: earlier, UpdatedAt: checked},
+			{ID: "dmb_mixed", Zone: "mixed.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: earlier, UpdatedAt: checked},
+			{ID: "dmb_hold", Zone: "hold.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: earlier, UpdatedAt: checked},
+			{ID: "dmb_fin", Zone: "fin.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: earlier, UpdatedAt: checked},
+			{ID: "dmb_stale", Zone: "stale.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: earlier, UpdatedAt: checked},
+		}
+		rows := []store.DNSProviderMove{
+			// 1. Both dual_published waiting on nameservers -> ONE batch nameservers alert using latest member clock (dayAgo).
+			mkMove("dmb_ns", "a.ns.test", store.DNSMoveDualPublished, publish.WaitingNameservers, &earlier),
+			mkMove("dmb_ns", "b.ns.test", store.DNSMoveDualPublished, publish.WaitingNameservers, &dayAgo),
+			// 2. One dual_published, one planned waiting on destination -> ONE batch destination alert (NOT nameservers).
+			mkMove("dmb_mixed", "a.mixed.test", store.DNSMoveDualPublished, publish.WaitingNameservers, &earlier),
+			mkMove("dmb_mixed", "b.mixed.test", store.DNSMovePlanned, publish.WaitingDestination, &dayAgo),
+			// 3. One verified (finish), one delegated with gap -> NO premature finish alert; gap alert stays per-domain!
+			mkMove("dmb_hold", "a.hold.test", store.DNSMoveVerified, publish.WaitingFinish, &earlier),
+			mkMove("dmb_hold", "b.hold.test", store.DNSMoveDelegated, "", nil, gap),
+			// 4. Both verified waiting on finish -> ONE batch finish alert using latest clock (dayAgo).
+			mkMove("dmb_fin", "a.fin.test", store.DNSMoveVerified, publish.WaitingFinish, &earlier),
+			mkMove("dmb_fin", "b.fin.test", store.DNSMoveVerified, publish.WaitingFinish, &dayAgo),
+			// 5. All members stale -> ONE unknown batch finding holding open alerts.
+			staleA,
+			staleB,
+		}
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			for i := range batches {
+				if err := tx.PutDNSMoveBatch(ctx, batches[i]); err != nil {
+					return err
+				}
+			}
+			for i := range rows {
+				if err := tx.PutDNSProviderMove(ctx, rows[i]); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		e := &Evaluator{DB: db, Now: func() time.Time { return now.Add(-time.Hour) }}
+		e.init()
+		s := &signals{e: e, now: now}
+
+		stalled, err := s.movesStalled(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byThing := map[string]finding{}
+		for _, f := range stalled {
+			byThing[f.thing] = f
+		}
+		if len(stalled) != 4 {
+			t.Fatalf("expected 4 batch stall findings (ns, mixed->destination, fin, stale->unknown), got %d: %+v", len(stalled), stalled)
+		}
+		nsFinding, ok := byThing["dns-move-stalled:batch:dmb_ns:nameservers"]
+		if !ok || nsFinding.subjectName != "ns.test" || !nsFinding.since.Equal(dayAgo) || nsFinding.subjectID != "dmb_ns" || nsFinding.path != "/domains?batch=dmb_ns" {
+			t.Fatalf("batch nameservers finding = %+v", nsFinding)
+		}
+		mixedFinding, ok := byThing["dns-move-stalled:batch:dmb_mixed:destination"]
+		if !ok || mixedFinding.subjectID != "dmb_mixed" || mixedFinding.path != "/domains?batch=dmb_mixed" ||
+			mixedFinding.facts.Variant != "dns_move_batch_destination" || mixedFinding.facts.Server != "b.mixed.test" ||
+			!strings.Contains(mixedFinding.title, "b.mixed.test") {
+			t.Fatalf("mixed batch should stall on destination naming blocking domain: %+v", mixedFinding)
+		}
+		if _, ok := byThing["dns-move-stalled:batch:dmb_hold:finish"]; ok {
+			t.Fatalf("hold batch opened premature finish stall while one member is delegated: %+v", byThing)
+		}
+		finFinding, ok := byThing["dns-move-stalled:batch:dmb_fin:finish"]
+		if !ok || finFinding.subjectName != "fin.test" || !finFinding.since.Equal(dayAgo) || finFinding.subjectID != "dmb_fin" || finFinding.path != "/domains?batch=dmb_fin" {
+			t.Fatalf("batch finish finding = %+v", finFinding)
+		}
+		staleFinding, ok := byThing["dns-move-stalled:batch:dmb_stale:"]
+		if !ok || staleFinding.verdict != unknown || !staleFinding.prefix {
+			t.Fatalf("stale batch finding = %+v", staleFinding)
+		}
+
+		// Coverage/partial alerts remain per domain and side!
+		partial, err := s.movesUncovered(ctx, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sawBPartial, sawAPartial bool
+		for _, f := range partial {
+			if f.thing == "dns-move-partial:b.hold.test:destination" && f.verdict == holds {
+				sawBPartial = true
+			}
+			if f.thing == "dns-move-partial:a.hold.test:destination" && f.verdict == holds {
+				sawAPartial = true
+			}
+		}
+		if !sawBPartial || sawAPartial {
+			t.Fatalf("per-domain partial gap alerts wrong: sawB=%v sawA=%v (%+v)", sawBPartial, sawAPartial, partial)
+		}
+	})
+}
+
+// Z1 & Z5: neither a batch nor a standalone move prompts Copy nameservers while
+// another Dockwell domain on from_provider sits outside the move in that zone
+// (unjoined direct route, tunnel, or active cloud entry). A manual-DNS route
+// doesn't hold the batch alert.
+func TestDNSMoveAlertsHoldNameserversForUnjoinedAndSiblings(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, _ := storetest.Open(t, backend)
+		ctx := t.Context()
+		now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+		dayAgo := now.Add(-25 * time.Hour)
+		checked := now.Add(-30 * time.Second)
+
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			if err := incidentTestChange(ctx, tx, "chg_seed", store.ChangeApplied, dayAgo); err != nil {
+				return err
+			}
+			provSpec, err := proto.Marshal(&resourcev1.DnsProvider{
+				Provider: "cloudflare",
+				Zones:    []string{"unjoined.test", "tunnel.test", "cloud.test", "sib.test", "manual.test"},
+			})
+			if err != nil {
+				return err
+			}
+			if _, err := tx.AddRevision(ctx, store.NewRevision{
+				ID: "dns_cf", Kind: string(dnsprovider.Kind), Scope: "org_1", Name: "cloudflare", Change: "chg_seed", At: dayAgo, Spec: provSpec,
+			}); err != nil {
+				return err
+			}
+			addRoute := func(id, name, domain string, pub *resourcev1.RoutePublish) error {
+				raw, err := proto.Marshal(&resourcev1.Route{Domain: domain, Path: "/", Service: "web", Publish: pub})
+				if err != nil {
+					return err
+				}
+				_, err = tx.AddRevision(ctx, store.NewRevision{
+					ID: id, Kind: string(route.Kind), Scope: "env_1", Name: name, Change: "chg_seed", At: dayAgo, Spec: raw,
+				})
+				return err
+			}
+			direct := &resourcev1.RoutePublish{Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS}
+			tunnel := &resourcev1.RoutePublish{Provider: "cloudflare", Way: resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL, Tunnel: "tun_1"}
+			front := &resourcev1.RoutePublish{Way: resourcev1.RouteWay_ROUTE_WAY_FRONT}
+			for _, tc := range []struct {
+				id, name, domain string
+				pub              *resourcev1.RoutePublish
+			}{
+				{"rt_u1", "u1", "app.unjoined.test", direct},
+				{"rt_u2", "u2", "blog.unjoined.test", direct},
+				{"rt_t1", "t1", "app.tunnel.test", direct},
+				{"rt_t2", "t2", "tun.tunnel.test", tunnel},
+				{"rt_c1", "c1", "app.cloud.test", direct},
+				{"rt_c2", "c2", "entry.cloud.test", direct},
+				{"rt_s1", "s1", "solo.sib.test", direct},
+				{"rt_s2", "s2", "peer.sib.test", direct},
+				{"rt_m1", "m1", "app.manual.test", direct},
+				{"rt_m2", "m2", "legacy.manual.test", front},
+			} {
+				if err := addRoute(tc.id, tc.name, tc.domain, tc.pub); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.PutCloudAsset(ctx, store.CloudAsset{
+				ResourceID: "cld_entry_1", ChangeID: "chg_seed", Kind: string(cloud.EntryKind), Name: "entry.cloud.test", State: "ready",
+			}); err != nil {
+				return err
+			}
+			for _, b := range []store.DNSMoveBatch{
+				{ID: "dmb_unjoined", Zone: "unjoined.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: dayAgo, UpdatedAt: checked},
+				{ID: "dmb_tunnel", Zone: "tunnel.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: dayAgo, UpdatedAt: checked},
+				{ID: "dmb_cloud", Zone: "cloud.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: dayAgo, UpdatedAt: checked},
+				{ID: "dmb_manual", Zone: "manual.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: dayAgo, UpdatedAt: checked},
+			} {
+				if err := tx.PutDNSMoveBatch(ctx, b); err != nil {
+					return err
+				}
+			}
+			for _, m := range []store.DNSProviderMove{
+				{Domain: "app.unjoined.test", RouteID: "rt_u1", BatchID: "dmb_unjoined", Phase: store.DNSMoveDualPublished, FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "unjoined.test", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingNameservers, WaitingSince: &dayAgo},
+				{Domain: "app.tunnel.test", RouteID: "rt_t1", BatchID: "dmb_tunnel", Phase: store.DNSMoveDualPublished, FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "tunnel.test", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingNameservers, WaitingSince: &dayAgo},
+				{Domain: "app.cloud.test", RouteID: "rt_c1", BatchID: "dmb_cloud", Phase: store.DNSMoveDualPublished, FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "cloud.test", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingNameservers, WaitingSince: &dayAgo},
+				{Domain: "solo.sib.test", RouteID: "rt_s1", Phase: store.DNSMoveDualPublished, FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "sib.test", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingNameservers, WaitingSince: &dayAgo},
+				{Domain: "app.manual.test", RouteID: "rt_m1", BatchID: "dmb_manual", Phase: store.DNSMoveDualPublished, FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "manual.test", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingNameservers, WaitingSince: &dayAgo},
+			} {
+				if err := tx.PutDNSProviderMove(ctx, m); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		e := &Evaluator{DB: db, Now: func() time.Time { return now }}
+		e.init()
+		s := &signals{e: e, now: now}
+		stalled, err := s.movesStalled(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byThing := map[string]finding{}
+		for _, f := range stalled {
+			byThing[f.thing] = f
+		}
+		for _, bad := range []string{
+			"dns-move-stalled:batch:dmb_unjoined:nameservers",
+			"dns-move-stalled:batch:dmb_tunnel:nameservers",
+			"dns-move-stalled:batch:dmb_cloud:nameservers",
+			"dns-move-stalled:solo.sib.test:nameservers",
+		} {
+			if _, exists := byThing[bad]; exists {
+				t.Fatalf("unexpected nameservers alert %s while zone holds blockers: %+v", bad, byThing)
+			}
+		}
+		u := byThing["dns-move-stalled:batch:dmb_unjoined:unjoined"]
+		if u.facts.Variant != "dns_move_unjoined" || u.path != "/domains?batch=dmb_unjoined" || strings.Contains(u.detail, "Copy nameservers") {
+			t.Fatalf("unjoined batch alert = %+v", u)
+		}
+		tun := byThing["dns-move-stalled:batch:dmb_tunnel:unjoined"]
+		if tun.facts.Variant != "dns_move_zone_blocked" || strings.Contains(tun.detail, "Copy nameservers") {
+			t.Fatalf("tunnel-blocked batch alert = %+v", tun)
+		}
+		cld := byThing["dns-move-stalled:batch:dmb_cloud:unjoined"]
+		if cld.facts.Variant != "dns_move_zone_blocked" || strings.Contains(cld.detail, "Copy nameservers") {
+			t.Fatalf("cloud-entry-blocked batch alert = %+v", cld)
+		}
+		sib := byThing["dns-move-stalled:solo.sib.test:unjoined"]
+		if sib.facts.Variant != "dns_move_standalone_siblings" || sib.path != "/domains?traffic=solo.sib.test" || strings.Contains(sib.detail, "Copy nameservers") {
+			t.Fatalf("standalone sibling alert = %+v", sib)
+		}
+		man := byThing["dns-move-stalled:batch:dmb_manual:nameservers"]
+		if man.facts.Variant != "dns_move_nameservers" || man.path != "/domains?batch=dmb_manual" {
+			t.Fatalf("manual-only sibling should not block batch nameservers alert: %+v", man)
+		}
+	})
+}
+
+// Y1 & Y2: a route on a second DNS connection to the same source zone ID holds
+// the batch nameservers alert (while a separate account's copy with a different
+// zone ID does not), and after any member verifies, an unjoined domain left on
+// the source zone suppresses dns_move_finish and opens an immediate critical
+// coverage alert that resolves once the domain joins or is removed.
+func TestDNSMoveAlertsSecondConnectionAndPostSwitchUnjoined(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, _ := storetest.Open(t, backend)
+		ctx := t.Context()
+		now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+		dayAgo := now.Add(-25 * time.Hour)
+		checked := now.Add(-30 * time.Second)
+
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			if err := incidentTestChange(ctx, tx, "chg_seed", store.ChangeApplied, dayAgo); err != nil {
+				return err
+			}
+			addProv := func(id, name string, zones []string) error {
+				raw, err := proto.Marshal(&resourcev1.DnsProvider{Provider: "cloudflare", Zones: zones})
+				if err != nil {
+					return err
+				}
+				_, err = tx.AddRevision(ctx, store.NewRevision{
+					ID: id, Kind: string(dnsprovider.Kind), Scope: "org_1", Name: name, Change: "chg_seed", At: dayAgo, Spec: raw,
+				})
+				return err
+			}
+			for _, p := range []struct {
+				id, name string
+				zones    []string
+			}{
+				{"dns_cf", "cloudflare", []string{"otherconn.test", "diffacc.test", "postswitch.test"}},
+				{"dns_cfb", "cloudflare-b", []string{"otherconn.test"}},
+				{"dns_cfc", "cloudflare-other", []string{"diffacc.test"}},
+			} {
+				if err := addProv(p.id, p.name, p.zones); err != nil {
+					return err
+				}
+			}
+			addRoute := func(id, name, domain, prov string) error {
+				raw, err := proto.Marshal(&resourcev1.Route{
+					Domain: domain, Path: "/", Service: "web",
+					Publish: &resourcev1.RoutePublish{Provider: prov, Way: resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+				})
+				if err != nil {
+					return err
+				}
+				_, err = tx.AddRevision(ctx, store.NewRevision{
+					ID: id, Kind: string(route.Kind), Scope: "env_1", Name: name, Change: "chg_seed", At: dayAgo, Spec: raw,
+				})
+				return err
+			}
+			for _, rt := range []struct{ id, name, domain, prov string }{
+				{"rt_oc1", "oc1", "app.otherconn.test", "cloudflare"},
+				{"rt_oc2", "oc2", "blog.otherconn.test", "cloudflare-b"},
+				{"rt_da1", "da1", "app.diffacc.test", "cloudflare"},
+				{"rt_da2", "da2", "copy.diffacc.test", "cloudflare-other"},
+				{"rt_ps1", "ps1", "app.postswitch.test", "cloudflare"},
+				{"rt_ps2", "ps2", "late.postswitch.test", "cloudflare"},
+			} {
+				if err := addRoute(rt.id, rt.name, rt.domain, rt.prov); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			for _, rec := range []store.CloudflareRecord{
+				{ID: "rec_1", RouteID: "rt_oc1", Provider: "cloudflare", ProviderKind: "cloudflare", Zone: "otherconn.test", ZoneID: "z_oc_live", ServerID: "srv_1", Type: "A", Name: "app.otherconn.test", Content: "203.0.113.10", CreatedAt: dayAgo},
+				{ID: "rec_2", RouteID: "rt_oc2", Provider: "cloudflare-b", ProviderKind: "cloudflare", Zone: "otherconn.test", ZoneID: "z_oc_live", ServerID: "srv_1", Type: "A", Name: "blog.otherconn.test", Content: "203.0.113.10", CreatedAt: dayAgo},
+				{ID: "rec_3", RouteID: "rt_da1", Provider: "cloudflare", ProviderKind: "cloudflare", Zone: "diffacc.test", ZoneID: "z_da_live", ServerID: "srv_1", Type: "A", Name: "app.diffacc.test", Content: "203.0.113.10", CreatedAt: dayAgo},
+				{ID: "rec_4", RouteID: "rt_da2", Provider: "cloudflare-other", ProviderKind: "cloudflare", Zone: "diffacc.test", ZoneID: "z_da_other", ServerID: "srv_1", Type: "A", Name: "copy.diffacc.test", Content: "203.0.113.10", CreatedAt: dayAgo},
+			} {
+				if err := tx.PutCloudflareRecord(ctx, rec); err != nil {
+					return err
+				}
+			}
+			for _, b := range []store.DNSMoveBatch{
+				{ID: "dmb_oc", Zone: "otherconn.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZoneID: "z_oc_live", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: dayAgo, UpdatedAt: checked},
+				{ID: "dmb_da", Zone: "diffacc.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZoneID: "z_da_live", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: dayAgo, UpdatedAt: checked},
+				{ID: "dmb_ps", Zone: "postswitch.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZoneID: "z_ps_live", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: dayAgo, UpdatedAt: checked},
+			} {
+				if err := tx.PutDNSMoveBatch(ctx, b); err != nil {
+					return err
+				}
+			}
+			for _, m := range []store.DNSProviderMove{
+				{Domain: "app.otherconn.test", RouteID: "rt_oc1", BatchID: "dmb_oc", Phase: store.DNSMoveDualPublished, FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "otherconn.test", FromZoneID: "z_oc_live", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingNameservers, WaitingSince: &dayAgo},
+				{Domain: "app.diffacc.test", RouteID: "rt_da1", BatchID: "dmb_da", Phase: store.DNSMoveDualPublished, FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "diffacc.test", FromZoneID: "z_da_live", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingNameservers, WaitingSince: &dayAgo},
+				{Domain: "app.postswitch.test", RouteID: "rt_ps1", BatchID: "dmb_ps", Phase: store.DNSMoveVerified, FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "postswitch.test", FromZoneID: "z_ps_live", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, DelegatedAt: &dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingFinish, WaitingSince: &dayAgo},
+			} {
+				if err := tx.PutDNSProviderMove(ctx, m); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		e := &Evaluator{DB: db, Now: func() time.Time { return now }}
+		e.init()
+		s := &signals{e: e, now: now}
+
+		stalled, err := s.movesStalled(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byThing := map[string]finding{}
+		for _, f := range stalled {
+			byThing[f.thing] = f
+		}
+		// Y1: same zone ID via cloudflare-b holds nameservers under dns_move_zone_other_connection.
+		if _, ok := byThing["dns-move-stalled:batch:dmb_oc:nameservers"]; ok {
+			t.Fatalf("Y1 batch with second connection on same zone ID must not prompt nameservers: %+v", byThing)
+		}
+		oc := byThing["dns-move-stalled:batch:dmb_oc:unjoined"]
+		if oc.facts.Variant != "dns_move_zone_other_connection" || oc.facts.Server != "blog.otherconn.test" || !strings.Contains(oc.detail, "cloudflare-b") {
+			t.Fatalf("Y1 other-connection batch alert = %+v", oc)
+		}
+		// Y1: different zone ID (separate account) does NOT hold nameservers.
+		da := byThing["dns-move-stalled:batch:dmb_da:nameservers"]
+		if da.facts.Variant != "dns_move_nameservers" {
+			t.Fatalf("Y1 separate account with different zone ID should still prompt nameservers: %+v", byThing)
+		}
+		// Y2: post-switch unjoined domain suppresses dns_move_finish and emits dns_move_unjoined_after_switch.
+		if _, ok := byThing["dns-move-stalled:batch:dmb_ps:finish"]; ok {
+			t.Fatalf("Y2 verified batch with unjoined domain must not emit dns_move_finish: %+v", byThing)
+		}
+		ps := byThing["dns-move-stalled:batch:dmb_ps:unjoined_after_switch"]
+		if ps.facts.Variant != "dns_move_unjoined_after_switch" || ps.facts.Server != "late.postswitch.test" || ps.subjectID != "dmb_ps" || ps.path != "/domains?batch=dmb_ps" {
+			t.Fatalf("Y2 post-switch stalled finding = %+v", ps)
+		}
+
+		// Y2: critical DNS_MOVE_COVERAGE fires immediately for the unjoined domain, then resolves once joined.
+		uncovered, err := s.movesUncovered(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var gapFinding *finding
+		for i := range uncovered {
+			if uncovered[i].thing == "dns-move-gap:batch:dmb_ps:unjoined" {
+				gapFinding = &uncovered[i]
+				break
+			}
+		}
+		if gapFinding == nil || gapFinding.verdict != holds || gapFinding.facts.Variant != "dns_move_unjoined_after_switch" || gapFinding.subjectID != "dmb_ps" {
+			t.Fatalf("Y2 post-switch coverage finding = %+v", gapFinding)
+		}
+
+		// Join late.postswitch.test into dmb_ps -> coverage finding resolves to fine.
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			return tx.PutDNSProviderMove(ctx, store.DNSProviderMove{
+				Domain: "late.postswitch.test", RouteID: "rt_ps2", BatchID: "dmb_ps", Phase: store.DNSMovePlanned,
+				FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "postswitch.test", FromZoneID: "z_ps_live",
+				ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: now, CheckedAt: &checked, UpdatedAt: checked,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		uncoveredAfter, err := s.movesUncovered(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var gapAfter *finding
+		for i := range uncoveredAfter {
+			if uncoveredAfter[i].thing == "dns-move-gap:batch:dmb_ps:unjoined" {
+				gapAfter = &uncoveredAfter[i]
+				break
+			}
+		}
+		if gapAfter == nil || gapAfter.verdict != fine {
+			t.Fatalf("Y2 post-switch coverage finding after JOIN should resolve to fine: %+v", gapAfter)
+		}
+	})
+}
+
+// X1, X3, X4, X5, X7b:
+// - X1: delegation waits and other-side gaps never tell channels to "Copy nameservers" while the zone is held.
+// - X3: post-switch alert opens as soon as delegation reaches the destination (split/delegated), naming the stranded domain.
+// - X4: standalone moves get the same post-switch coverage and stall alerts.
+// - X5: non-joinable post-switch blockers never say "Add it to ... move".
+// - X7b: an unreadable/corrupt route spec fails closed instead of skipping.
+func TestDNSMoveAlertsHeldDelegationOtherGapEarlySplitStandaloneAndCorruptRoute(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, _ := storetest.Open(t, backend)
+		ctx := t.Context()
+		now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+		dayAgo := now.Add(-25 * time.Hour)
+		checked := now.Add(-30 * time.Second)
+
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			if err := incidentTestChange(ctx, tx, "chg_seed", store.ChangeApplied, dayAgo); err != nil {
+				return err
+			}
+			provSpec, err := proto.Marshal(&resourcev1.DnsProvider{
+				Provider: "cloudflare",
+				Zones:    []string{"del.test", "split.test", "solo.test", "tun.test"},
+			})
+			if err != nil {
+				return err
+			}
+			if _, err := tx.AddRevision(ctx, store.NewRevision{
+				ID: "dns_cf", Kind: string(dnsprovider.Kind), Scope: "org_1", Name: "cloudflare", Change: "chg_seed", At: dayAgo, Spec: provSpec,
+			}); err != nil {
+				return err
+			}
+			addRoute := func(id, name, domain string, way resourcev1.RouteWay) error {
+				pub := &resourcev1.RoutePublish{Provider: "cloudflare", Way: way}
+				if way == resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL {
+					pub.Tunnel = "tun_1"
+				}
+				raw, err := proto.Marshal(&resourcev1.Route{Domain: domain, Path: "/", Service: "web", Publish: pub})
+				if err != nil {
+					return err
+				}
+				_, err = tx.AddRevision(ctx, store.NewRevision{
+					ID: id, Kind: string(route.Kind), Scope: "env_1", Name: name, Change: "chg_seed", At: dayAgo, Spec: raw,
+				})
+				return err
+			}
+			for _, rt := range []struct {
+				id, name, domain string
+				way              resourcev1.RouteWay
+			}{
+				// X1: delegation wait + other-side gap on held zone (late.del.test unjoined).
+				{"rt_d1", "d1", "app.del.test", resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+				{"rt_d2", "d2", "late.del.test", resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+				// X3: split propagation before verified on batch (late.split.test stranded).
+				{"rt_sp1", "sp1", "app.split.test", resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+				{"rt_sp2", "sp2", "late.split.test", resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+				// X4: standalone move post-switch with sibling (stray.solo.test stranded).
+				{"rt_so1", "so1", "app.solo.test", resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+				{"rt_so2", "so2", "stray.solo.test", resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+				// X5: post-switch batch with tunnel domain that cannot join.
+				{"rt_tu1", "tu1", "app.tun.test", resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS},
+				{"rt_tu2", "tu2", "t.tun.test", resourcev1.RouteWay_ROUTE_WAY_SERVER_TUNNEL},
+			} {
+				if err := addRoute(rt.id, rt.name, rt.domain, rt.way); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		otherGap := store.DNSMoveGap{
+			Side: store.DNSMoveOther, Provider: "", Full: true,
+			Code:       dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_AUTH_NO_RECORDS.String(),
+			Nameserver: "ns1.stranger.test", RecordType: "A",
+		}
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			for _, b := range []store.DNSMoveBatch{
+				{ID: "dmb_del", Zone: "del.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: dayAgo, UpdatedAt: checked},
+				{ID: "dmb_split", Zone: "split.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: dayAgo, UpdatedAt: checked},
+				{ID: "dmb_tun", Zone: "tun.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: dayAgo, UpdatedAt: checked},
+			} {
+				if err := tx.PutDNSMoveBatch(ctx, b); err != nil {
+					return err
+				}
+			}
+			for _, m := range []store.DNSProviderMove{
+				// X1: delegation wait pointing at unrelated NS + other-side full gap while late.del.test holds zone.
+				{Domain: "app.del.test", RouteID: "rt_d1", BatchID: "dmb_del", Phase: store.DNSMoveDualPublished, FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "del.test", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingDelegation, WaitingSince: &dayAgo, Gaps: []store.DNSMoveGap{otherGap}},
+				// X3: still DUAL_PUBLISHED with DELEGATION_SPLIT (not VERIFIED yet!).
+				{Domain: "app.split.test", RouteID: "rt_sp1", BatchID: "dmb_split", Phase: store.DNSMoveDualPublished, DelegationState: "split", DetailCode: dockwellv1.DnsMoveDetailCode_DNS_MOVE_DETAIL_CODE_DELEGATION_SPLIT.String(), FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "split.test", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingPropagation, WaitingSince: &dayAgo},
+				// X4: standalone move already delegated with stray.solo.test unjoined.
+				{Domain: "app.solo.test", RouteID: "rt_so1", Phase: store.DNSMoveDelegated, DelegationState: "destination", FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "solo.test", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, DelegatedAt: &dayAgo, CheckedAt: &checked, UpdatedAt: checked},
+				// X5: verified batch with a tunnel route still on cloudflare.
+				{Domain: "app.tun.test", RouteID: "rt_tu1", BatchID: "dmb_tun", Phase: store.DNSMoveVerified, DelegationState: "destination", FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "tun.test", ToProvider: "hetzner", ToProviderKind: "hetzner", StartedAt: dayAgo, DelegatedAt: &dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingFinish, WaitingSince: &dayAgo},
+			} {
+				if err := tx.PutDNSProviderMove(ctx, m); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		e := &Evaluator{DB: db, Now: func() time.Time { return now }}
+		e.init()
+		s := &signals{e: e, now: now}
+
+		stalled, err := s.movesStalled(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stalledByThing := map[string]finding{}
+		for _, f := range stalled {
+			stalledByThing[f.thing] = f
+		}
+		// X1: delegation wait on held zone must route to unjoined, never "Copy nameservers".
+		delF, ok := stalledByThing["dns-move-stalled:batch:dmb_del:unjoined"]
+		if !ok || strings.Contains(delF.detail, "Copy nameservers") {
+			t.Fatalf("X1 held delegation wait alert = %+v (all=%+v)", delF, stalledByThing)
+		}
+		if _, bad := stalledByThing["dns-move-stalled:batch:dmb_del:delegation"]; bad {
+			t.Fatalf("X1 held delegation wait should not emit raw delegation alert: %+v", stalledByThing)
+		}
+		// X3: split propagation batch triggers post-switch stall immediately.
+		splitStalled, ok := stalledByThing["dns-move-stalled:batch:dmb_split:unjoined_after_switch"]
+		if !ok || splitStalled.facts.Server != "late.split.test" || !strings.Contains(splitStalled.title, "late.split.test") {
+			t.Fatalf("X3 split propagation batch stall = %+v", splitStalled)
+		}
+		// X4: standalone delegated move triggers post-switch stall naming stray.solo.test without "Add it to".
+		soloStalled, ok := stalledByThing["dns-move-stalled:app.solo.test:unjoined_after_switch"]
+		if !ok || soloStalled.facts.Variant != "dns_move_blocked_after_switch" || soloStalled.facts.Server != "stray.solo.test" || strings.Contains(soloStalled.detail, "Add it to") {
+			t.Fatalf("X4 standalone post-switch stall = %+v", soloStalled)
+		}
+		// X5: post-switch batch with tunnel domain uses dns_move_blocked_after_switch and tunnel fix (not "Add it to").
+		tunStalled, ok := stalledByThing["dns-move-stalled:batch:dmb_tun:unjoined_after_switch"]
+		if !ok || tunStalled.facts.Variant != "dns_move_blocked_after_switch" || !strings.Contains(tunStalled.detail, "tunnel") || strings.Contains(tunStalled.detail, "Add it to") {
+			t.Fatalf("X5 tunnel post-switch stall = %+v", tunStalled)
+		}
+
+		// Coverage alerts: X1 other-side gap, X3 early split batch, X4 standalone post-switch, X5 tunnel fix.
+		cov, err := s.movesUncovered(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		covByThing := map[string]finding{}
+		for _, f := range cov {
+			covByThing[f.thing] = f
+		}
+		// X1: other-side gap while held must NOT say "Copy nameservers".
+		otherF := covByThing["dns-move-gap:app.del.test:other"]
+		if otherF.verdict != holds || strings.Contains(otherF.detail, "Copy nameservers") || !strings.Contains(otherF.detail, "Nameservers are held") {
+			t.Fatalf("X1 other-side gap on held zone = %+v", otherF)
+		}
+		// X3: split propagation batch raises critical coverage naming late.split.test before VERIFIED.
+		splitCov := covByThing["dns-move-gap:batch:dmb_split:unjoined"]
+		if splitCov.verdict != holds || splitCov.facts.Server != "late.split.test" || !strings.Contains(splitCov.title, "late.split.test") {
+			t.Fatalf("X3 split propagation coverage = %+v", splitCov)
+		}
+		// X4: standalone delegated move raises critical coverage naming stray.solo.test.
+		soloCov := covByThing["dns-move-gap:app.solo.test:unjoined"]
+		if soloCov.verdict != holds || soloCov.facts.Variant != "dns_move_blocked_after_switch" || soloCov.facts.Server != "stray.solo.test" || strings.Contains(soloCov.detail, "Add it to") {
+			t.Fatalf("X4 standalone post-switch coverage = %+v", soloCov)
+		}
+		// X5: tunnel coverage alert gives tunnel fix, never "Add it to".
+		tunCov := covByThing["dns-move-gap:batch:dmb_tun:unjoined"]
+		if tunCov.verdict != holds || tunCov.facts.Variant != "dns_move_blocked_after_switch" || !strings.Contains(tunCov.detail, "tunnel") || strings.Contains(tunCov.detail, "Add it to") {
+			t.Fatalf("X5 tunnel post-switch coverage = %+v", tunCov)
+		}
+
+		// X7b: adding a route with undecodable bytes forces recordsUnreadable (fail closed) on a clean zone.
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			_, err := tx.AddRevision(ctx, store.NewRevision{
+				ID: "rt_corrupt", Kind: string(route.Kind), Scope: "env_1", Name: "corrupt", Change: "chg_seed", At: now, Spec: []byte{0xff, 0xff, 0xff},
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.PutDNSMoveBatch(ctx, store.DNSMoveBatch{
+				ID: "dmb_clean", Zone: "clean.test", FromProvider: "cloudflare", FromProviderKind: "cloudflare", ToProvider: "hetzner", ToProviderKind: "hetzner", Phase: store.DNSMoveBatchActive, StartedAt: dayAgo, UpdatedAt: checked,
+			}); err != nil {
+				return err
+			}
+			return tx.PutDNSProviderMove(ctx, store.DNSProviderMove{
+				Domain: "app.clean.test", RouteID: "rt_clean", BatchID: "dmb_clean", Phase: store.DNSMoveDualPublished,
+				FromProvider: "cloudflare", FromProviderKind: "cloudflare", FromZone: "clean.test", ToProvider: "hetzner", ToProviderKind: "hetzner",
+				StartedAt: dayAgo, CheckedAt: &checked, UpdatedAt: checked, WaitingOn: publish.WaitingNameservers, WaitingSince: &dayAgo,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		stalledCorrupt, err := s.movesStalled(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cleanF *finding
+		for i := range stalledCorrupt {
+			if stalledCorrupt[i].subjectID == "dmb_clean" {
+				cleanF = &stalledCorrupt[i]
+				break
+			}
+		}
+		if cleanF == nil || cleanF.facts.Variant != "dns_move_zone_records_unreadable" {
+			t.Fatalf("X7b corrupt route spec must fail closed with dns_move_zone_records_unreadable, got %+v", cleanF)
 		}
 	})
 }

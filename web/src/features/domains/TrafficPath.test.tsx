@@ -9,7 +9,9 @@ import {
   Connection,
   DnsMoveDetailCode,
   DnsMovePhase,
+  DnsProviderInfoSchema,
   DnsProviderMoveAction,
+  DnsZoneBatchPreviewSchema,
   DockerObjectKind,
   FleetAddressReason,
   type FleetRangeConflict,
@@ -2876,6 +2878,783 @@ describe("a fleet domain's traffic path", () => {
         ),
       ).toBeVisible();
       expect(screen.queryByRole("link", { name: "Open DNS connections" })).not.toBeInTheDocument();
+    });
+
+    it("previews a multi-domain zone batch, enforces cross-project permissions, and lets an unjoined domain join", async () => {
+      const user = userEvent.setup();
+      const basePath = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        entry: {
+          provider: "cloudflare",
+          providerKind: "cloudflare",
+          zone: "example.com",
+          records: [{ type: "A", address: "203.0.113.10", serverId: "srv_1", serverName: "hz-1" }],
+        },
+        ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true }],
+      });
+      const hz = create(DnsProviderInfoSchema, {
+        id: "dnp_hz",
+        name: "hetzner",
+        provider: "hetzner",
+        zones: ["example.com"],
+      });
+      const onStart = vi.fn();
+      const onJoinBatch = vi.fn();
+      const preview = create(DnsZoneBatchPreviewSchema, {
+        zone: "example.com",
+        domains: ["api.example.com", "app.example.com"],
+        canAct: true,
+      });
+
+      const r1 = renderWithApi(
+        <TrafficPathView
+          path={basePath}
+          dnsMoveActions={{
+            moveTargets: [hz],
+            mayMoveDns: true,
+            checkingMove: false,
+            onStart,
+            onPickTarget: vi.fn(),
+            onCheckMove: vi.fn(),
+            onCancel: vi.fn(),
+            onFinish: vi.fn(),
+            onJoinBatch,
+            zoneBatchPreview: preview,
+          }}
+        />,
+        {},
+      );
+      expect(
+        screen.getByText("Moves 2 domains in example.com together: api.example.com, app.example.com."),
+      ).toBeVisible();
+      // Z5: never offer "Move this domain only" when siblings share the zone.
+      expect(screen.queryByRole("button", { name: "Move this domain only" })).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Move zone example.com to Hetzner DNS" }));
+      expect(onStart).toHaveBeenCalledWith("hetzner", { zoneBatch: true });
+      r1.unmount();
+
+      // Without access to every project in the zone, the zone move button is disabled with a clear note.
+      const restricted = create(DnsZoneBatchPreviewSchema, {
+        zone: "example.com",
+        domains: ["app.example.com"],
+        hiddenDomains: 1,
+        canAct: false,
+      });
+      const r2 = renderWithApi(
+        <TrafficPathView
+          path={basePath}
+          dnsMoveActions={{
+            moveTargets: [hz],
+            mayMoveDns: true,
+            checkingMove: false,
+            onStart,
+            onPickTarget: vi.fn(),
+            onCheckMove: vi.fn(),
+            onCancel: vi.fn(),
+            onFinish: vi.fn(),
+            zoneBatchPreview: restricted,
+          }}
+        />,
+        {},
+      );
+      expect(screen.getByRole("button", { name: "Move zone example.com to Hetzner DNS" })).toBeDisabled();
+      expect(
+        screen.getByText(
+          "Moving all 2 domains in example.com needs an install admin or access to every project in the zone.",
+        ),
+      ).toBeVisible();
+      r2.unmount();
+
+      // An unjoined domain sees an active batch and can join it.
+      const activePreview = create(DnsZoneBatchPreviewSchema, {
+        zone: "example.com",
+        activeBatchId: "dmb_1",
+        activeToProvider: "hetzner",
+        activeToProviderKind: "hetzner",
+        canAct: true,
+      });
+      renderWithApi(
+        <TrafficPathView
+          path={basePath}
+          dnsMoveActions={{
+            moveTargets: [],
+            mayMoveDns: true,
+            checkingMove: false,
+            onStart,
+            onPickTarget: vi.fn(),
+            onCheckMove: vi.fn(),
+            onCancel: vi.fn(),
+            onFinish: vi.fn(),
+            onJoinBatch,
+            zoneBatchPreview: activePreview,
+          }}
+        />,
+        {},
+      );
+      expect(screen.getByText("example.com is moving to Hetzner.")).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Add to example.com move" }));
+      expect(onJoinBatch).toHaveBeenCalledWith("dmb_1");
+    });
+
+    it("shows an active zone batch with clickable members, nameservers once, per-member release, Z1/Z6 holds, and Z5 standalone sibling hold", async () => {
+      const user = userEvent.setup();
+      const onSelectDomain = vi.fn();
+      const onJoinBatch = vi.fn();
+      const onFinish = vi.fn();
+      const onCancel = vi.fn();
+      const onReleaseDns = vi.fn();
+      const onStart = vi.fn();
+      const baseBatch = {
+        id: "dmb_zone1",
+        zone: "example.com",
+        fromProvider: "cloudflare",
+        fromProviderKind: "cloudflare",
+        toProvider: "hetzner",
+        toProviderKind: "hetzner",
+        phase: DnsMovePhase.DUAL_PUBLISHED,
+        canCancel: true,
+        canAct: true,
+        expectedNameservers: ["hydrogen.ns.hetzner.com", "oxygen.ns.hetzner.com"],
+        manualZoneDomains: ["mail.example.com"],
+        hiddenMembers: 1,
+        members: [
+          { domain: "app.example.com", phase: DnsMovePhase.DUAL_PUBLISHED, canCancel: true },
+          { domain: "api.example.com", phase: DnsMovePhase.DUAL_PUBLISHED, oneServer: true, canCancel: true },
+        ],
+      };
+      const baseDnsMove = {
+        phase: DnsMovePhase.DUAL_PUBLISHED,
+        fromProvider: "cloudflare",
+        fromProviderKind: "cloudflare",
+        fromZone: "example.com",
+        toProvider: "hetzner",
+        toProviderKind: "hetzner",
+        toZone: "example.com",
+        expectedNameservers: ["hydrogen.ns.hetzner.com", "oxygen.ns.hetzner.com"],
+        canCancel: true,
+        batch: baseBatch,
+      };
+      const batchPath = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        entry: {
+          provider: "cloudflare",
+          providerKind: "cloudflare",
+          zone: "example.com",
+          records: [{ type: "A", address: "203.0.113.10", serverId: "srv_1", serverName: "hz-1" }],
+        },
+        ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true }],
+        dnsMove: baseDnsMove,
+      });
+
+      const r1 = renderWithApi(
+        <TrafficPathView
+          path={batchPath}
+          dnsMoveActions={{
+            moveTargets: [],
+            mayMoveDns: true,
+            mayForceCheck: true,
+            checkingMove: false,
+            onStart,
+            onPickTarget: vi.fn(),
+            onCheckMove: vi.fn(),
+            onCancel,
+            onFinish,
+            onReleaseDns,
+            onJoinBatch,
+            onSelectDomain,
+          }}
+        />,
+        {},
+      );
+      expect(screen.getByText("Zone move · example.com to Hetzner · 3 domains")).toBeVisible();
+      expect(screen.getByText("Waiting for delegation")).toBeVisible();
+      for (const badge of screen.getAllByText("Records live")) {
+        expect(badge.closest(".dw-status")).toHaveClass("dw-tone-healthy");
+      }
+      expect(screen.getByText("+1 domain in another project")).toBeVisible();
+      expect(screen.getByText("Set these nameservers for example.com at your registrar")).toBeVisible();
+      expect(screen.getAllByRole("button", { name: "Copy nameservers" })).toHaveLength(1);
+      // Z5: manual-DNS domains in the zone are noted on the nameserver step.
+      expect(
+        screen.getByText(
+          "Copy the DNS records for manual domains in example.com (mail.example.com) to Hetzner before switching nameservers.",
+        ),
+      ).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "api.example.com" }));
+      expect(onSelectDomain).toHaveBeenCalledWith("api.example.com");
+      // Z4: Traffic path offers Release for the inspected member only inside the More menu.
+      await user.click(screen.getByRole("button", { name: "More actions for example.com move" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Release DNS management for app.example.com" }));
+      expect(onReleaseDns).toHaveBeenCalledTimes(1);
+      await user.click(screen.getByRole("button", { name: "More actions for example.com move" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Cancel move" }));
+      expect(onCancel).toHaveBeenCalledWith(false);
+      r1.unmount();
+
+      // Z1 + Z6: unjoined domains (one joinable, one hidden in another project) withhold Copy nameservers,
+      // show who-can-act for the rest, and size the Add button to joinableUnjoined.
+      const unjoinedPath = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        entry: batchPath.entry,
+        ingress: batchPath.ingress,
+        dnsMove: {
+          ...baseDnsMove,
+          expectedNameservers: [],
+          batch: {
+            ...baseBatch,
+            expectedNameservers: [],
+            unjoinedDomains: ["blog.example.com"],
+            hiddenUnjoined: 1,
+            canJoin: true,
+            joinableUnjoined: 1,
+            detailCode: DnsMoveDetailCode.BATCH_UNJOINED_DOMAINS,
+          },
+        },
+      });
+      const rUnjoined = renderWithApi(
+        <TrafficPathView
+          path={unjoinedPath}
+          dnsMoveActions={{
+            moveTargets: [],
+            mayMoveDns: true,
+            mayForceCheck: false,
+            checkingMove: false,
+            onStart,
+            onPickTarget: vi.fn(),
+            onCheckMove: vi.fn(),
+            onCancel,
+            onFinish,
+            onJoinBatch,
+            onSelectDomain,
+          }}
+        />,
+        {},
+      );
+      expect(screen.getByText("Waiting for 2 domains to join")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Copy nameservers" })).not.toBeInTheDocument();
+      expect(screen.getByText(/Add 2 more domains in example\.com still on Cloudflare/)).toBeVisible();
+      expect(
+        screen.getByText(
+          "Ask an install admin or someone with access to the remaining projects in example.com to add the rest.",
+        ),
+      ).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Add 1 domain to move" }));
+      expect(onJoinBatch).toHaveBeenCalledWith("dmb_zone1");
+      rUnjoined.unmount();
+
+      // Z6: when no unjoined domain is in a project the caller can act on, hide the Add button.
+      const hiddenUnjoinedPath = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        entry: batchPath.entry,
+        ingress: batchPath.ingress,
+        dnsMove: {
+          ...baseDnsMove,
+          expectedNameservers: [],
+          batch: {
+            ...baseBatch,
+            expectedNameservers: [],
+            unjoinedDomains: [],
+            hiddenUnjoined: 1,
+            canJoin: false,
+            joinableUnjoined: 0,
+            detailCode: DnsMoveDetailCode.BATCH_UNJOINED_DOMAINS,
+          },
+        },
+      });
+      const rHidden = renderWithApi(
+        <TrafficPathView
+          path={hiddenUnjoinedPath}
+          dnsMoveActions={{
+            moveTargets: [],
+            mayMoveDns: true,
+            checkingMove: false,
+            onStart,
+            onPickTarget: vi.fn(),
+            onCheckMove: vi.fn(),
+            onCancel,
+            onFinish,
+            onJoinBatch,
+            onSelectDomain,
+          }}
+        />,
+        {},
+      );
+      expect(screen.queryByRole("button", { name: /Add .* domain/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Copy nameservers" })).not.toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "Ask an install admin or someone with access to the remaining projects in example.com to add them to this move.",
+        ),
+      ).toBeVisible();
+      rHidden.unmount();
+
+      // Z1: a tunnel domain added mid-batch holds Copy nameservers and names the fix.
+      const tunnelBlockedPath = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        entry: batchPath.entry,
+        ingress: batchPath.ingress,
+        dnsMove: {
+          ...baseDnsMove,
+          expectedNameservers: [],
+          batch: {
+            ...baseBatch,
+            expectedNameservers: [],
+            blockedZoneDomains: ["tun.example.com"],
+            blockedByTunnel: true,
+            detailCode: DnsMoveDetailCode.BATCH_BLOCKED_BY_TUNNEL,
+          },
+        },
+      });
+      const rTunnel = renderWithApi(
+        <TrafficPathView
+          path={tunnelBlockedPath}
+          dnsMoveActions={{
+            moveTargets: [],
+            mayMoveDns: true,
+            checkingMove: false,
+            onStart,
+            onPickTarget: vi.fn(),
+            onCheckMove: vi.fn(),
+            onCancel,
+            onFinish,
+            onSelectDomain,
+          }}
+        />,
+        {},
+      );
+      expect(screen.getByText("Blocked by 1 domain in the zone")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Copy nameservers" })).not.toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "Nameserver switch is held because tun.example.com uses a Cloudflare tunnel on Cloudflare. Move it off the tunnel or remove its route before switching nameservers.",
+        ),
+      ).toBeVisible();
+      rTunnel.unmount();
+
+      // Z5: a standalone single-domain move in a zone with siblings withholds Copy nameservers
+      // and offers Move zone instead.
+      const standaloneSiblingPath = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        entry: batchPath.entry,
+        ingress: batchPath.ingress,
+        dnsMove: {
+          phase: DnsMovePhase.DUAL_PUBLISHED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          canCancel: true,
+          siblingZoneDomains: ["api.example.com"],
+          canStartZoneBatch: true,
+          detailCode: DnsMoveDetailCode.BATCH_UNJOINED_DOMAINS,
+        },
+      });
+      const rSolo = renderWithApi(
+        <TrafficPathView
+          path={standaloneSiblingPath}
+          dnsMoveActions={{
+            moveTargets: [],
+            mayMoveDns: true,
+            checkingMove: false,
+            onStart,
+            onPickTarget: vi.fn(),
+            onCheckMove: vi.fn(),
+            onCancel,
+            onFinish,
+            onSelectDomain,
+          }}
+        />,
+        {},
+      );
+      expect(screen.queryByRole("button", { name: "Copy nameservers" })).not.toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "Switching example.com's nameservers now would take api.example.com offline because they are still on Cloudflare.",
+        ),
+      ).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Move zone example.com to Hetzner" }));
+      expect(onStart).toHaveBeenCalledWith("hetzner", { zoneBatch: true });
+      rSolo.unmount();
+
+      // Blocking member holds Finish and explains why; verified batch offers Finish move.
+      const blocked = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        entry: {
+          provider: "cloudflare",
+          providerKind: "cloudflare",
+          zone: "example.com",
+          records: [{ type: "A", address: "203.0.113.10", serverId: "srv_1", serverName: "hz-1" }],
+        },
+        ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true }],
+        dnsMove: {
+          phase: DnsMovePhase.VERIFIED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          canFinish: true,
+          canCancel: false,
+          batch: {
+            id: "dmb_zone1",
+            zone: "example.com",
+            fromProvider: "cloudflare",
+            fromProviderKind: "cloudflare",
+            toProvider: "hetzner",
+            toProviderKind: "hetzner",
+            phase: DnsMovePhase.DELEGATED,
+            canFinish: false,
+            canCancel: false,
+            canAct: true,
+            blockingDomain: "api.example.com",
+            detailCode: DnsMoveDetailCode.AUTH_NO_RECORDS,
+            detailNameserver: "oxygen.ns.hetzner.com",
+            detailRecordType: "A",
+            members: [
+              { domain: "app.example.com", phase: DnsMovePhase.VERIFIED, canFinish: true },
+              { domain: "api.example.com", phase: DnsMovePhase.DELEGATED, oneServer: true, hasGap: true },
+            ],
+          },
+        },
+      });
+      renderWithApi(
+        <TrafficPathView
+          path={blocked}
+          dnsMoveActions={{
+            moveTargets: [],
+            mayMoveDns: true,
+            checkingMove: false,
+            onStart,
+            onPickTarget: vi.fn(),
+            onCheckMove: vi.fn(),
+            onCancel,
+            onFinish,
+            onSelectDomain,
+          }}
+        />,
+        {},
+      );
+      expect(screen.getByText("oxygen.ns.hetzner.com returned no A records for api.example.com yet.")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Finish move" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Copy nameservers" })).not.toBeInTheDocument();
+    });
+
+    it("plans per-member Release without batch args from TrafficPathSheet (Z4)", async () => {
+      const user = userEvent.setup();
+      const planned = vi.fn(() => ({
+        change: create(ChangeSchema, {
+          id: "chg_rel_member",
+          summary: "Release DNS management for app.example.com",
+          state: ChangeState.PLANNED,
+        }),
+      }));
+      const batchPath = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        entry: {
+          provider: "cloudflare",
+          providerKind: "cloudflare",
+          zone: "example.com",
+          records: [{ type: "A", address: "203.0.113.10", serverId: "srv_1", serverName: "hz-1" }],
+        },
+        ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true }],
+        dnsMove: {
+          phase: DnsMovePhase.DUAL_PUBLISHED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          canCancel: true,
+          batch: {
+            id: "dmb_z4",
+            zone: "example.com",
+            fromProvider: "cloudflare",
+            fromProviderKind: "cloudflare",
+            toProvider: "hetzner",
+            toProviderKind: "hetzner",
+            phase: DnsMovePhase.DUAL_PUBLISHED,
+            canCancel: true,
+            canAct: true,
+            members: [
+              { domain: "app.example.com", phase: DnsMovePhase.DUAL_PUBLISHED, canCancel: true },
+              { domain: "api.example.com", phase: DnsMovePhase.DUAL_PUBLISHED, oneServer: true, canCancel: true },
+            ],
+          },
+        },
+      });
+      renderWithApi(
+        <ChangeSheetProvider>
+          <TrafficPathSheet domain="app.example.com" onClose={() => {}} />
+        </ChangeSheetProvider>,
+        {
+          auth: { getAuthState: () => authState({ user: { ...mira, role: Role.ADMIN } }) },
+          domains: {
+            getTrafficPath: () => ({ path: batchPath }),
+            planDnsProviderMove: planned,
+          },
+        },
+      );
+      await user.click(await screen.findByRole("button", { name: "More actions for example.com move" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Release DNS management for app.example.com" }));
+      await waitFor(() => expect(planned).toHaveBeenCalledTimes(1));
+      expect(planned).toHaveBeenCalledWith(
+        expect.objectContaining({
+          domain: "app.example.com",
+          action: DnsProviderMoveAction.RELEASE,
+          zoneBatch: false,
+          batchId: "",
+        }),
+        expect.anything(),
+      );
+    });
+
+    it("surfaces other-connection holds, unreadable zone receipts, Start preview notice and post-switch unjoined alert (Y1, Y2)", () => {
+      const baseEntry = {
+        provider: "cloudflare",
+        providerKind: "cloudflare",
+        zone: "example.com",
+        records: [{ type: "A", address: "203.0.113.10", serverId: "srv_1", serverName: "hz-1" }],
+      };
+      const actions = {
+        moveTargets: [],
+        mayMoveDns: true,
+        checkingMove: false,
+        onStart: vi.fn(),
+        onPickTarget: vi.fn(),
+        onCheckMove: vi.fn(),
+        onCancel: vi.fn(),
+        onFinish: vi.fn(),
+        onJoinBatch: vi.fn(),
+        onSelectDomain: vi.fn(),
+      };
+
+      // Y1: batch held by another connection to the same Cloudflare zone ID.
+      const otherConnPath = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        entry: baseEntry,
+        ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true }],
+        dnsMove: {
+          phase: DnsMovePhase.DUAL_PUBLISHED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          canCancel: true,
+          batch: {
+            id: "dmb_y1",
+            zone: "example.com",
+            fromProvider: "cloudflare",
+            fromProviderKind: "cloudflare",
+            toProvider: "hetzner",
+            toProviderKind: "hetzner",
+            phase: DnsMovePhase.DUAL_PUBLISHED,
+            canCancel: true,
+            canAct: true,
+            blockedZoneDomains: ["blog.example.com"],
+            blockedByOtherConnection: true,
+            blockedOtherConnection: "cloudflare-b",
+            detailCode: DnsMoveDetailCode.BATCH_BLOCKED_BY_OTHER_CONNECTION,
+            members: [
+              { domain: "app.example.com", phase: DnsMovePhase.DUAL_PUBLISHED, canCancel: true },
+              { domain: "api.example.com", phase: DnsMovePhase.DUAL_PUBLISHED, oneServer: true, canCancel: true },
+            ],
+          },
+        },
+      });
+      const r1 = renderWithApi(<TrafficPathView path={otherConnPath} dnsMoveActions={actions} />, {});
+      expect(screen.queryByRole("button", { name: "Copy nameservers" })).not.toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "blog.example.com publishes through cloudflare-b, another connection to example.com. Publish it through cloudflare to add it to the move.",
+        ),
+      ).toBeVisible();
+      r1.unmount();
+
+      // Y1: Start preview names other-connection domains before Start.
+      const previewPath = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        entry: baseEntry,
+        ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true }],
+      });
+      const rPrev = renderWithApi(
+        <TrafficPathView
+          path={previewPath}
+          dnsMoveActions={{
+            ...actions,
+            moveTargets: [
+              create(DnsProviderInfoSchema, {
+                id: "dnp_hz",
+                name: "hetzner",
+                provider: "hetzner",
+                zones: ["example.com"],
+              }),
+            ],
+            zoneBatchPreview: create(DnsZoneBatchPreviewSchema, {
+              zone: "example.com",
+              domains: ["api.example.com", "app.example.com"],
+              canAct: true,
+              blockedOtherConnectionDomains: ["blog.example.com"],
+              blockedOtherConnection: "cloudflare-b",
+            }),
+          }}
+        />,
+        {},
+      );
+      expect(
+        screen.getByText(
+          "blog.example.com publishes through cloudflare-b, another connection to example.com. Publish it through cloudflare to move it with the zone.",
+        ),
+      ).toBeVisible();
+      rPrev.unmount();
+
+      // Y2: verified batch with an unjoined domain shows critical post-switch callout and hides Finish.
+      const postSwitchPath = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        entry: baseEntry,
+        ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true }],
+        dnsMove: {
+          phase: DnsMovePhase.VERIFIED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          canFinish: false,
+          batch: {
+            id: "dmb_y2",
+            zone: "example.com",
+            fromProvider: "cloudflare",
+            fromProviderKind: "cloudflare",
+            toProvider: "hetzner",
+            toProviderKind: "hetzner",
+            phase: DnsMovePhase.VERIFIED,
+            canFinish: false,
+            canAct: true,
+            canJoin: true,
+            joinableUnjoined: 1,
+            unjoinedDomains: ["late.example.com"],
+            detailCode: DnsMoveDetailCode.BATCH_UNJOINED_AFTER_SWITCH,
+            members: [
+              { domain: "app.example.com", phase: DnsMovePhase.VERIFIED, canFinish: true },
+              { domain: "api.example.com", phase: DnsMovePhase.VERIFIED, oneServer: true, canFinish: true },
+            ],
+          },
+        },
+      });
+      const r2 = renderWithApi(<TrafficPathView path={postSwitchPath} dnsMoveActions={actions} />, {});
+      expect(screen.getByText("1 domain still on Cloudflare")).toBeVisible();
+      expect(
+        screen.getByText(
+          "late.example.com is still on Cloudflare after example.com switched to Hetzner, so it doesn't resolve. Add it to this move or remove its route before finishing.",
+        ),
+      ).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Finish move" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Add 1 domain to move" })).toBeVisible();
+      r2.unmount();
+
+      // X8: Start preview surfaces zoneRecordsUnreadable before Start.
+      const rUnreadablePrev = renderWithApi(
+        <TrafficPathView
+          path={previewPath}
+          dnsMoveActions={{
+            ...actions,
+            moveTargets: [
+              create(DnsProviderInfoSchema, {
+                id: "dnp_hz",
+                name: "hetzner",
+                provider: "hetzner",
+                zones: ["example.com"],
+              }),
+            ],
+            zoneBatchPreview: create(DnsZoneBatchPreviewSchema, {
+              zone: "example.com",
+              domains: ["app.example.com"],
+              canAct: true,
+              zoneRecordsUnreadable: true,
+            }),
+          }}
+        />,
+        {},
+      );
+      expect(
+        screen.getByText("Dockwell couldn't read DNS receipts for example.com to check every domain in the zone."),
+      ).toBeVisible();
+      rUnreadablePrev.unmount();
+
+      // X4: standalone post-switch move with sibling hides Finish and shows critical post-switch callout.
+      const standalonePostSwitch = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        entry: baseEntry,
+        ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true }],
+        dnsMove: {
+          phase: DnsMovePhase.VERIFIED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          canFinish: false,
+          siblingZoneDomains: ["late.example.com"],
+          detailCode: DnsMoveDetailCode.BATCH_UNJOINED_AFTER_SWITCH,
+        },
+      });
+      const rSoloPost = renderWithApi(<TrafficPathView path={standalonePostSwitch} dnsMoveActions={actions} />, {});
+      expect(
+        screen.getByText(
+          "late.example.com is still on Cloudflare after example.com switched to Hetzner, so it doesn't resolve. Publish it through Hetzner, move the whole zone, or remove its route before finishing.",
+        ),
+      ).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Finish move" })).not.toBeInTheDocument();
+      rSoloPost.unmount();
+
+      // X5: post-switch batch blocked by another connection gives publish-through-Hetzner fix (never "Add it to").
+      const postSwitchBlocked = create(TrafficPathSchema, {
+        domain: "app.example.com",
+        entry: baseEntry,
+        ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true }],
+        dnsMove: {
+          phase: DnsMovePhase.VERIFIED,
+          fromProvider: "cloudflare",
+          fromProviderKind: "cloudflare",
+          fromZone: "example.com",
+          toProvider: "hetzner",
+          toProviderKind: "hetzner",
+          toZone: "example.com",
+          canFinish: false,
+          batch: {
+            id: "dmb_x5",
+            zone: "example.com",
+            fromProvider: "cloudflare",
+            fromProviderKind: "cloudflare",
+            toProvider: "hetzner",
+            toProviderKind: "hetzner",
+            phase: DnsMovePhase.VERIFIED,
+            canFinish: false,
+            canAct: true,
+            blockedZoneDomains: ["blog.example.com"],
+            blockedByOtherConnection: true,
+            blockedOtherConnection: "cloudflare-b",
+            detailCode: DnsMoveDetailCode.BATCH_UNJOINED_AFTER_SWITCH,
+            members: [{ domain: "app.example.com", phase: DnsMovePhase.VERIFIED, canFinish: true }],
+          },
+        },
+      });
+      const rX5 = renderWithApi(<TrafficPathView path={postSwitchBlocked} dnsMoveActions={actions} />, {});
+      expect(
+        screen.getByText(
+          "blog.example.com publishes through cloudflare-b, another connection to example.com, and doesn't resolve after example.com switched to Hetzner. Publish it through Hetzner or remove its route before finishing.",
+        ),
+      ).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Finish move" })).not.toBeInTheDocument();
+      rX5.unmount();
     });
   });
 });

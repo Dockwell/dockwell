@@ -11,6 +11,7 @@ import {
   Connection,
   DnsMovePhase,
   DnsProviderInfoSchema,
+  DnsProviderMoveAction,
   DomainSchema,
   DomainServerSchema,
   DomainStatusSchema,
@@ -19,6 +20,7 @@ import {
   RouteWay,
   TrafficAwaitedReason,
   TrafficBalancing,
+  TrafficDnsMoveBatchSchema,
   TrafficPathSchema,
   TrafficProblem,
   type WatchServersResponse,
@@ -1554,5 +1556,144 @@ describe("Domains fleet serving view (E4)", () => {
     expect(await screen.findByRole("menuitem", { name: "Traffic path" })).toBeVisible();
     // Single-server domains must not populate the fleet Ingress side panel.
     expect(screen.queryByRole("heading", { name: "Ingress" })).toBeNull();
+  });
+
+  // Part (c): Domains shows an active zone move batch once above the list with
+  // all visible members, copyable nameservers shown once, and batch actions.
+  it("shows one zone move batch panel with members, nameservers once, and batch actions (part c)", async () => {
+    const user = userEvent.setup();
+    const hz1 = aServer({ id: "srv_1", name: "hz-1", connection: Connection.CONNECTED });
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", connection: Connection.CONNECTED });
+    const fleetDom = aFleetDomain("app.example.com", [
+      { id: "srv_1", name: "hz-1" },
+      { id: "srv_2", name: "hz-2" },
+    ]);
+    const singleDom = create(DomainSchema, {
+      name: "api.example.com",
+      environmentId: ENV,
+      fleet: false,
+      routes: [
+        {
+          id: "rte_api",
+          name: "api",
+          service: "web",
+          port: 8080,
+          publish: { way: RouteWay.OWN_HTTPS, provider: "cloudflare" },
+        },
+      ],
+      servers: [create(DomainServerSchema, { serverId: "srv_1", serverName: "hz-1" })],
+    });
+    const batch = create(TrafficDnsMoveBatchSchema, {
+      id: "dmb_example",
+      zone: "example.com",
+      fromProvider: "cloudflare",
+      fromProviderKind: "cloudflare",
+      toProvider: "hetzner",
+      toProviderKind: "hetzner",
+      phase: DnsMovePhase.DUAL_PUBLISHED,
+      canCancel: true,
+      canAct: true,
+      expectedNameservers: ["hydrogen.ns.hetzner.com", "oxygen.ns.hetzner.com"],
+      members: [
+        { domain: "api.example.com", phase: DnsMovePhase.DUAL_PUBLISHED, oneServer: true, canCancel: true },
+        { domain: "app.example.com", phase: DnsMovePhase.DUAL_PUBLISHED, canCancel: true },
+      ],
+    });
+    const appPath = create(TrafficPathSchema, {
+      domain: "app.example.com",
+      environmentId: ENV,
+      mesh: true,
+      ingress: [
+        { serverId: "srv_1", serverName: "hz-1", healthy: true },
+        { serverId: "srv_2", serverName: "hz-2", healthy: true },
+      ],
+      dnsMove: {
+        phase: DnsMovePhase.DUAL_PUBLISHED,
+        fromProvider: "cloudflare",
+        fromProviderKind: "cloudflare",
+        toProvider: "hetzner",
+        toProviderKind: "hetzner",
+        expectedNameservers: batch.expectedNameservers,
+        batch,
+      },
+    });
+    const apiPath = create(TrafficPathSchema, {
+      domain: "api.example.com",
+      environmentId: ENV,
+      oneServer: true,
+      ingress: [{ serverId: "srv_1", serverName: "hz-1", healthy: true }],
+      dnsMove: {
+        phase: DnsMovePhase.DUAL_PUBLISHED,
+        fromProvider: "cloudflare",
+        fromProviderKind: "cloudflare",
+        toProvider: "hetzner",
+        toProviderKind: "hetzner",
+        expectedNameservers: batch.expectedNameservers,
+        batch,
+      },
+    });
+    const planned = vi.fn(() => ({
+      change: create(ChangeSchema, {
+        id: "chg_batch_cancel",
+        summary: "Cancel moving example.com (2 domains) DNS to Hetzner",
+        state: ChangeState.PLANNED,
+      }),
+    }));
+
+    renderDomains(
+      [hz1, hz2],
+      [fleetDom, singleDom],
+      { "app.example.com": appPath, "api.example.com": apiPath },
+      {
+        domains: {
+          listTrafficPaths: () => ({ paths: [appPath, apiPath], moveBatches: [batch] }),
+          planDnsProviderMove: planned,
+        },
+      },
+    );
+
+    const heading = await screen.findByRole("heading", { name: "Moving example.com to Hetzner" });
+    expect(heading).toBeVisible();
+    expect(screen.getByText("Waiting for delegation")).toBeVisible();
+    // Each dual-published member's "Records live" badge uses the healthy live circle.
+    const liveBadges = screen.getAllByText("Records live");
+    expect(liveBadges).toHaveLength(2);
+    for (const badge of liveBadges) {
+      expect(badge.closest(".dw-status")).toHaveClass("dw-tone-healthy");
+    }
+    // Nameservers copy button appears once for the whole batch.
+    expect(screen.getAllByRole("button", { name: "Copy nameservers" })).toHaveLength(1);
+    expect(screen.getByText("hydrogen.ns.hetzner.com")).toBeVisible();
+    // Both rows summarize the zone move without repeating nameservers.
+    const appRow = await screen.findByRole("row", { name: /app\.example\.com/ });
+    expect(within(appRow).getByText("Moving zone example.com to Hetzner")).toBeVisible();
+    const apiRow = await screen.findByRole("row", { name: /api\.example\.com/ });
+    expect(within(apiRow).getByText("Moving zone example.com to Hetzner")).toBeVisible();
+    // Clicking Cancel move inside the batch card's More menu sends zoneBatch: true and batchId.
+    await user.click(screen.getByRole("button", { name: "More actions for example.com move" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Cancel move" }));
+    await waitFor(() => expect(planned).toHaveBeenCalledTimes(1));
+    expect(planned).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: DnsProviderMoveAction.CANCEL,
+        zoneBatch: true,
+        batchId: "dmb_example",
+      }),
+      expect.anything(),
+    );
+    await user.keyboard("{Escape}");
+
+    // Z4: Domains batch card offers zone-wide release inside the More menu with its own words.
+    await user.click(screen.getByRole("button", { name: "More actions for example.com move" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Release DNS management for example.com" }));
+    await waitFor(() => expect(planned).toHaveBeenCalledTimes(2));
+    expect(planned).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        action: DnsProviderMoveAction.RELEASE,
+        zoneBatch: true,
+        batchId: "dmb_example",
+      }),
+      expect.anything(),
+    );
   });
 });

@@ -39,6 +39,7 @@ var noBackupTrigger = map[string]string{
 	"database_failover_evidence": "boot-scoped lease and replication observations omitted from control snapshots (ADR 0137)",
 	"database_failover_state":    "generation high-water mark and outcome; arming and promotion commit revisions that schedule backups, and agents adopt higher generations on connect after a restore (ADR 0137)",
 	"dns_provider_moves":         "live delegation and authoritative probe state refreshed periodically; starting, cancelling and finishing a move commit route revisions that schedule backups (ADR 0138)",
+	"dns_move_batches":           "zone batch metadata whose lifecycle commits route revisions that schedule backups (ADR 0138, section 8, part c)",
 }
 
 func TestEveryTableHasAControlBackupTriggerOrExclusion(t *testing.T) {

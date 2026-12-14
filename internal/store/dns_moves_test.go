@@ -183,3 +183,95 @@ func TestDNSProviderMovesRoundTrip(t *testing.T) {
 		}
 	})
 }
+
+func TestDNSMoveBatchesRoundTrip(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		ctx := t.Context()
+		started := time.Date(2026, 12, 13, 18, 0, 0, 0, time.UTC)
+
+		batch := store.DNSMoveBatch{
+			ID:               "dmb_01TESTBATCH",
+			Zone:             "Example.com",
+			FromProvider:     "cloudflare",
+			FromProviderKind: "cloudflare",
+			FromZoneID:       "cf_zone_1",
+			ToProvider:       "hetzner",
+			ToProviderKind:   "hetzner",
+			ToZoneID:         "hz_zone_1",
+			ToZone:           "Example.com",
+			Phase:            store.DNSMoveBatchActive,
+			StartChangeID:    "chg_start_batch",
+			StartedAt:        started,
+			UpdatedAt:        started,
+		}
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.PutDNSMoveBatch(ctx, batch); err != nil {
+				return err
+			}
+			for _, m := range []store.DNSProviderMove{
+				{Domain: "app.example.com", RouteID: "rte_app", Phase: store.DNSMoveDualPublished, FromProvider: "cloudflare", ToProvider: "hetzner", BatchID: batch.ID, StartedAt: started, UpdatedAt: started},
+				{Domain: "shop.example.com", RouteID: "rte_shop", Phase: store.DNSMovePlanned, FromProvider: "cloudflare", ToProvider: "hetzner", BatchID: batch.ID, StartedAt: started, UpdatedAt: started},
+				{Domain: "old.example.com", RouteID: "rte_old", Phase: store.DNSMoveCancelled, FromProvider: "cloudflare", ToProvider: "hetzner", BatchID: batch.ID, StartedAt: started, UpdatedAt: started},
+				{Domain: "solo.other.com", RouteID: "rte_solo", Phase: store.DNSMovePlanned, FromProvider: "cloudflare", ToProvider: "hetzner", StartedAt: started, UpdatedAt: started},
+			} {
+				if err := tx.PutDNSProviderMove(ctx, m); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			got, err := tx.DNSMoveBatchOf(ctx, batch.ID)
+			if err != nil {
+				return err
+			}
+			if got.Zone != "example.com" || got.ToZone != "example.com" || got.FromProvider != "cloudflare" || got.ToProvider != "hetzner" || got.Phase != store.DNSMoveBatchActive || !got.StartedAt.Equal(started) {
+				t.Fatalf("unexpected batch: %+v", got)
+			}
+			byZone, err := tx.DNSMoveBatchActiveForZone(ctx, "cloudflare", "EXAMPLE.COM")
+			if err != nil || byZone.ID != batch.ID {
+				t.Fatalf("DNSMoveBatchActiveForZone = %+v, %v", byZone, err)
+			}
+			activeBatches, err := tx.DNSMoveBatchesActive(ctx)
+			if err != nil || len(activeBatches) != 1 || activeBatches[0].ID != batch.ID {
+				t.Fatalf("DNSMoveBatchesActive = %+v, %v", activeBatches, err)
+			}
+			allMembers, err := tx.DNSProviderMovesInBatch(ctx, batch.ID)
+			if err != nil || len(allMembers) != 3 {
+				t.Fatalf("DNSProviderMovesInBatch = %+v, %v", allMembers, err)
+			}
+			activeMembers, err := tx.DNSProviderMovesActiveInBatch(ctx, batch.ID)
+			if err != nil || len(activeMembers) != 2 || activeMembers[0].Domain != "app.example.com" || activeMembers[1].Domain != "shop.example.com" {
+				t.Fatalf("DNSProviderMovesActiveInBatch = %+v, %v", activeMembers, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		batch.Phase = store.DNSMoveBatchFinished
+		batch.EndChangeID = "chg_finish_batch"
+		batch.UpdatedAt = started.Add(time.Hour)
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			return tx.PutDNSMoveBatch(ctx, batch)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			activeBatches, err := tx.DNSMoveBatchesActive(ctx)
+			if err != nil || len(activeBatches) != 0 {
+				t.Fatalf("finished batch must not be active: %+v, %v", activeBatches, err)
+			}
+			if _, err := tx.DNSMoveBatchActiveForZone(ctx, "cloudflare", "example.com"); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("expected ErrNotFound for finished zone batch, got %v", err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

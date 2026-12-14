@@ -9499,7 +9499,7 @@ func (x *RoutePublish) GetCertificateDnsZoneId() string {
 }
 
 // RouteDnsMove is the destination of an in-progress DNS provider move for a
-// fleet domain (ADR 0138).
+// fleet or single-server domain (ADR 0138).
 type RouteDnsMove struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The destination DNS provider, by name. Must differ from RoutePublish.provider
@@ -9510,7 +9510,10 @@ type RouteDnsMove struct {
 	Way RouteWay `protobuf:"varint,2,opt,name=way,proto3,enum=dockwell.resource.v1alpha1.RouteWay" json:"way,omitempty"`
 	// Hand-made records at the destination provider that an admin with a passkey
 	// agreed to replace or take on when starting the move.
-	TakesOver     []*TakeOver `protobuf:"bytes,3,rep,name=takes_over,json=takesOver,proto3" json:"takes_over,omitempty"`
+	TakesOver []*TakeOver `protobuf:"bytes,3,rep,name=takes_over,json=takesOver,proto3" json:"takes_over,omitempty"`
+	// Optional ID of the zone move batch this route moves with (ADR 0138,
+	// section 8, part c). Empty for a standalone single-domain move.
+	BatchId       string `protobuf:"bytes,4,opt,name=batch_id,json=batchId,proto3" json:"batch_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9564,6 +9567,13 @@ func (x *RouteDnsMove) GetTakesOver() []*TakeOver {
 		return x.TakesOver
 	}
 	return nil
+}
+
+func (x *RouteDnsMove) GetBatchId() string {
+	if x != nil {
+		return x.BatchId
+	}
+	return ""
 }
 
 // A thing at Cloudflare that Dockwell didn't make, which a person agreed it may
@@ -16991,12 +17001,13 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	" \x01(\bB\x04\xd0\xf3\x18\x01R\rcancelDnsMove\x12.\n" +
 	"\x10release_dns_move\x18\v \x01(\bB\x04\xd0\xf3\x18\x01R\x0ereleaseDnsMove\x128\n" +
 	"\x18certificate_dns_provider\x18\f \x01(\tR\x16certificateDnsProvider\x125\n" +
-	"\x17certificate_dns_zone_id\x18\r \x01(\tR\x14certificateDnsZoneId\"\xa7\x01\n" +
+	"\x17certificate_dns_zone_id\x18\r \x01(\tR\x14certificateDnsZoneId\"\xc2\x01\n" +
 	"\fRouteDnsMove\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x126\n" +
 	"\x03way\x18\x02 \x01(\x0e2$.dockwell.resource.v1alpha1.RouteWayR\x03way\x12C\n" +
 	"\n" +
-	"takes_over\x18\x03 \x03(\v2$.dockwell.resource.v1alpha1.TakeOverR\ttakesOver\"o\n" +
+	"takes_over\x18\x03 \x03(\v2$.dockwell.resource.v1alpha1.TakeOverR\ttakesOver\x12\x19\n" +
+	"\bbatch_id\x18\x04 \x01(\tR\abatchId\"o\n" +
 	"\bTakeOver\x12\x1b\n" +
 	"\trecord_id\x18\x01 \x01(\tR\brecordId\x12\x16\n" +
 	"\x06tunnel\x18\x02 \x01(\tR\x06tunnel\x12\x1a\n" +

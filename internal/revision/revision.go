@@ -7754,7 +7754,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 	plan, err := e.plan(ctx, c.ID, items, false, planWith{fleetMove: move, moveCleanup: cutover, removal: removalIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts, resumed: planned.plan})
 	if err != nil {
 		defer e.letGo(ctx, changeID)
-		if len(items) == 1 && items[0].resumeDNSMove && ctx.Err() == nil {
+		if len(items) > 0 && !slices.ContainsFunc(items, func(it item) bool { return !it.resumeDNSMove }) && ctx.Err() == nil {
 			// A new plan could not be made after restart. Leave the committed
 			// route in place so the operator can retry from Traffic path.
 			e.track(c.ID, before)

@@ -824,8 +824,12 @@ func (p *Publisher) releaseDNSManagement(ctx context.Context, changeID string, r
 				return err
 			}
 		}
-		move.Phase, move.EndChangeID, move.UpdatedAt = store.DNSMoveCancelled, changeID, p.now()
-		return tx.PutDNSProviderMove(ctx, move)
+		now := p.now()
+		move.Phase, move.EndChangeID, move.UpdatedAt = store.DNSMoveCancelled, changeID, now
+		if err := tx.PutDNSProviderMove(ctx, move); err != nil {
+			return err
+		}
+		return reconcileBatchPhase(ctx, tx, move.BatchID, changeID, store.DNSMoveBatchReleased, now)
 	}); err != nil {
 		return "", err
 	}

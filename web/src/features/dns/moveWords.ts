@@ -111,6 +111,22 @@ export function useDnsMoveDetail(): (
         return t`Cached DS records can cause the new provider’s answers to fail DNSSEC validation.`;
       case DnsMoveDetailCode.MOVE_CHANGED:
         return t`The DNS move for ${domain} changed. Open Traffic path to see its current state.`;
+      case DnsMoveDetailCode.BATCH_MEMBER_NOT_READY:
+        return domain && domain !== zone
+          ? t`Waiting for ${domain} before the zone move for ${zone} can continue.`
+          : t`Waiting for every domain in ${zone} before the zone move can continue.`;
+      case DnsMoveDetailCode.BATCH_UNJOINED_DOMAINS:
+        return t`Other domains in ${zone} are still on ${fromLabel}. Add them to the move before switching nameservers.`;
+      case DnsMoveDetailCode.BATCH_BLOCKED_BY_TUNNEL:
+        return t`Another domain in ${zone} uses a Cloudflare tunnel, so switching nameservers would take it offline. Move it off the tunnel or remove its route first.`;
+      case DnsMoveDetailCode.BATCH_BLOCKED_BY_CLOUD_ENTRY:
+        return t`Another domain in ${zone} uses a Hetzner cloud entry, so switching nameservers would take it offline. Remove its Hetzner entry before switching nameservers.`;
+      case DnsMoveDetailCode.BATCH_BLOCKED_BY_OTHER_CONNECTION:
+        return t`Another domain in ${zone} publishes through a different connection to the same zone, so switching nameservers would take it offline. Publish it through the moving connection first.`;
+      case DnsMoveDetailCode.BATCH_ZONE_RECORDS_UNREADABLE:
+        return t`Dockwell couldn't read DNS receipts for ${zone}, so nameservers are held until every route in the zone can be checked.`;
+      case DnsMoveDetailCode.BATCH_UNJOINED_AFTER_SWITCH:
+        return t`Another domain in ${zone} is still on ${fromLabel} after ${zone} switched to ${toLabel}, so it doesn't resolve. Add it to the move or remove its route before finishing.`;
       case DnsMoveDetailCode.DNSSEC_QUIET_WAIT:
       case DnsMoveDetailCode.QUIET_WAIT:
       case DnsMoveDetailCode.CANCEL_QUIET_WAIT:
@@ -125,6 +141,7 @@ export interface DnsMoveProblem {
   code: DnsMoveDetailCode;
   domain: string;
   zone?: string;
+  batchId?: string;
   from?: string;
   to?: string;
   nameserver?: string;
@@ -151,7 +168,8 @@ export function useDnsMoveRefusal() {
   return (raw?: string | null): string | undefined => {
     const problem = readDnsMoveProblem(raw);
     if (!problem) return undefined;
-    const { code, domain, zone = domain, from = "", to = "" } = problem;
+    const { code, domain, from = "", to = "" } = problem;
+    const zone = problem.zone || domain;
     if (problem.readyAt) {
       const at = formatDateTime(new Date(problem.readyAt), i18n.locale);
       if (code === DnsMoveDetailCode.DNSSEC_QUIET_WAIT) {
@@ -165,6 +183,11 @@ export function useDnsMoveRefusal() {
       return mayRelease
         ? t`Public DNS for ${zone} points at ${to}. Restore ${from}'s nameservers at your registrar to cancel, or choose Release DNS management in Traffic path.`
         : t`Public DNS for ${zone} points at ${to}. Restore ${from}'s nameservers at your registrar to cancel, or ask an install admin to release DNS management.`;
+    }
+    if (code === DnsMoveDetailCode.BATCH_MEMBER_NOT_READY) {
+      return problem.cancel
+        ? t`Every domain in ${zone}'s zone move cancels together. Cancel the zone move from Traffic path or Domains.`
+        : t`Every domain in ${zone}'s zone move finishes together. Finish the zone move from Traffic path or Domains once every domain verifies.`;
     }
     return (
       detail(

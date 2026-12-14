@@ -898,6 +898,12 @@ msgstr "Alert opened: {title}"
 msgid "An update of {subject} is out: {where}"
 msgstr "An update of {subject} is out: {where}"
 
+msgid "Another domain in {service} publishes through a different connection to the same zone, so switching nameservers now would take it offline."
+msgstr "Another domain in {service} publishes through a different connection to the same zone, so switching nameservers now would take it offline."
+
+msgid "Another domain in {service} uses a tunnel or cloud entry on the old provider, so switching nameservers now would take it offline."
+msgstr "Another domain in {service} uses a tunnel or cloud entry on the old provider, so switching nameservers now would take it offline."
+
 msgid "Asked GitLab to send a test push"
 msgstr "Asked GitLab to send a test push"
 
@@ -1185,6 +1191,9 @@ msgstr "Disconnected an SSH session on {server}"
 msgid "Dismissed an earlier control plane backup destination"
 msgstr "Dismissed an earlier control plane backup destination"
 
+msgid "Dockwell couldn't read DNS receipts for {service}, so nameservers are held until every route in the zone can be checked."
+msgstr "Dockwell couldn't read DNS receipts for {service}, so nameservers are held until every route in the zone can be checked."
+
 msgid "Dockwell still holds its records at both providers, and route edits wait."
 msgstr "Dockwell still holds its records at both providers, and route edits wait."
 
@@ -1430,6 +1439,21 @@ msgstr "Opened an app through the panel"
 
 msgid "Opened {name} through the panel"
 msgstr "Opened {name} through the panel"
+
+msgid "Other Dockwell domains in the same zone are still on the old provider, so switching nameservers now would take them offline."
+msgstr "Other Dockwell domains in the same zone are still on the old provider, so switching nameservers now would take them offline."
+
+msgid "Other Dockwell domains in {service} are still on the old provider, so switching nameservers now would take them offline."
+msgstr "Other Dockwell domains in {service} are still on the old provider, so switching nameservers now would take them offline."
+
+msgid "Other Dockwell domains in {service} don't resolve while they stay on the old provider. Add them to {service}'s move on Domains, or remove their routes."
+msgstr "Other Dockwell domains in {service} don't resolve while they stay on the old provider. Add them to {service}'s move on Domains, or remove their routes."
+
+msgid "Other Dockwell domains in {service} don't resolve while they stay on the old provider. Update their routes to publish through {target}, or remove their routes."
+msgstr "Other Dockwell domains in {service} don't resolve while they stay on the old provider. Update their routes to publish through {target}, or remove their routes."
+
+msgid "Other domains in {subject} are still on the old provider after it switched to {where}"
+msgstr "Other domains in {subject} are still on the old provider after it switched to {where}"
 
 msgid "Public DNS can't confirm {subject}'s nameservers for its move to {where}"
 msgstr "Public DNS can't confirm {subject}'s nameservers for its move to {where}"
@@ -1817,6 +1841,9 @@ msgstr "The health of {name} changed on {server}"
 msgid "The move goes on once a healthy server serves {service}."
 msgstr "The move goes on once a healthy server serves {service}."
 
+msgid "The move goes on once a healthy server serves {source}."
+msgstr "The move goes on once a healthy server serves {source}."
+
 msgid "The move goes on once {target} holds a live record for each serving server."
 msgstr "The move goes on once {target} holds a live record for each serving server."
 
@@ -1828,6 +1855,9 @@ msgstr "The newest checked backup of {subject} doesn't restore"
 
 msgid "The private network path between {source} and {target} relays through the control server, so a control-server outage could break peer lease renewal for {service}."
 msgstr "The private network path between {source} and {target} relays through the control server, so a control-server outage could break peer lease renewal for {service}."
+
+msgid "The zone move goes on once {target} holds a live record for each serving server of {source}."
+msgstr "The zone move goes on once {target} holds a live record for each serving server of {source}."
 
 msgid "This server can't read public DNS for {subject}'s move to {where}"
 msgstr "This server can't read public DNS for {subject}'s move to {where}"
@@ -2077,6 +2107,9 @@ msgstr "{server} cannot enforce failover write leases for {subject}"
 msgid "{server} couldn't see or put back what it should run"
 msgstr "{server} couldn't see or put back what it should run"
 
+msgid "{server} has no serving server, so {subject}'s move to {where} waits"
+msgstr "{server} has no serving server, so {subject}'s move to {where} waits"
+
 msgid "{server} is back"
 msgstr "{server} is back"
 
@@ -2085,6 +2118,9 @@ msgstr "{server} is back, after {span} down"
 
 msgid "{server} is still applying relay logs for {subject}"
 msgstr "{server} is still applying relay logs for {subject}"
+
+msgid "{server} is still on the old provider after {subject} switched to {where}"
+msgstr "{server} is still on the old provider after {subject} switched to {where}"
 
 msgid "{server} joined as the control server"
 msgstr "{server} joined as the control server"
@@ -2134,6 +2170,12 @@ msgstr "{source} cannot enforce failover write leases for {service}, so automati
 msgid "{source} did not finish its planned reboot, so automatic failover stays paused until {source} recovers or you review Promote replica on {target}."
 msgstr "{source} did not finish its planned reboot, so automatic failover stays paused until {source} recovers or you review Promote replica on {target}."
 
+msgid "{source} doesn't resolve while it stays on the old provider. Add it to {service}'s move on Domains, or remove its route."
+msgstr "{source} doesn't resolve while it stays on the old provider. Add it to {service}'s move on Domains, or remove its route."
+
+msgid "{source} doesn't resolve while it stays on the old provider. Update its route to publish through {target}, or remove its route."
+msgstr "{source} doesn't resolve while it stays on the old provider. Update its route to publish through {target}, or remove its route."
+
 msgid "{source} has been away for 30 s, so writes on {service} wait."
 msgstr "{source} has been away for 30 s, so writes on {service} wait."
 
@@ -2148,6 +2190,9 @@ msgstr "{source} is unreachable and {service} has one fewer replica. Free capaci
 
 msgid "{source} lost access to Dockwell. Its old primary may still accept writes. Stop the old primary on {source}."
 msgstr "{source} lost access to Dockwell. Its old primary may still accept writes. Stop the old primary on {source}."
+
+msgid "{source} publishes through another connection to {service}, so switching nameservers now would take it offline."
+msgstr "{source} publishes through another connection to {service}, so switching nameservers now would take it offline."
 
 msgid "{source} stopped taking writes, and automatic failover to {target} did not confirm for {service}. Open the change or check {target}."
 msgstr "{source} stopped taking writes, and automatic failover to {target} did not confirm for {service}. Open the change or check {target}."
@@ -2203,6 +2248,24 @@ msgstr "{subject}'s certificate has ended"
 msgid "{subject}'s move to {where} didn't finish cleaning up"
 msgstr "{subject}'s move to {where} didn't finish cleaning up"
 
+msgid "{subject}'s move to {where} is held by a domain in the zone that can't join"
+msgstr "{subject}'s move to {where} is held by a domain in the zone that can't join"
+
+msgid "{subject}'s move to {where} is held by a domain on another connection"
+msgstr "{subject}'s move to {where} is held by a domain on another connection"
+
+msgid "{subject}'s move to {where} is held by {server} on another connection"
+msgstr "{subject}'s move to {where} is held by {server} on another connection"
+
+msgid "{subject}'s move to {where} waits because other domains share its zone"
+msgstr "{subject}'s move to {where} waits because other domains share its zone"
+
+msgid "{subject}'s move to {where} waits because zone records couldn't be read"
+msgstr "{subject}'s move to {where} waits because zone records couldn't be read"
+
+msgid "{subject}'s move to {where} waits for other domains in the zone to join"
+msgstr "{subject}'s move to {where} waits for other domains in the zone to join"
+
 msgid "{target} could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion."
 msgstr "{target} could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion."
 
@@ -2226,6 +2289,9 @@ msgstr "{where} doesn't answer for {subject}"
 
 msgid "{where} doesn't answer for {subject} on {server}"
 msgstr "{where} doesn't answer for {subject} on {server}"
+
+msgid "{where} doesn't hold every record {server} needs for {subject}'s move"
+msgstr "{where} doesn't hold every record {server} needs for {subject}'s move"
 
 msgid "{where} doesn't hold every record {subject} needs to move"
 msgstr "{where} doesn't hold every record {subject} needs to move"
@@ -2279,6 +2345,9 @@ msgstr ", "
 msgid "Accept changed SSH host key for deploy key {name}"
 msgstr "Accept changed SSH host key for deploy key {name}"
 
+msgid "Add 1 domain to {zone} DNS move to {toProvider}"
+msgstr "Add 1 domain to {zone} DNS move to {toProvider}"
+
 msgid "Add Dockwell's own catalog, following {branch}"
 msgstr "Add Dockwell's own catalog, following {branch}"
 
@@ -2309,6 +2378,9 @@ msgstr "Add the website {name}"
 msgid "Add the {noun} {name}"
 msgstr "Add the {noun} {name}"
 
+msgid "Add {count} domains to {zone} DNS move to {toProvider}"
+msgstr "Add {count} domains to {zone} DNS move to {toProvider}"
+
 msgid "Add {name}"
 msgstr "Add {name}"
 
@@ -2338,6 +2410,18 @@ msgstr "Cancel moving {domain} DNS to {toProvider}"
 
 msgid "Cancel moving {domain} DNS to {toProvider} and release new records"
 msgstr "Cancel moving {domain} DNS to {toProvider} and release new records"
+
+msgid "Cancel moving {zone} (1 domain) DNS to {toProvider}"
+msgstr "Cancel moving {zone} (1 domain) DNS to {toProvider}"
+
+msgid "Cancel moving {zone} (1 domain) DNS to {toProvider} and release new records"
+msgstr "Cancel moving {zone} (1 domain) DNS to {toProvider} and release new records"
+
+msgid "Cancel moving {zone} ({count} domains) DNS to {toProvider}"
+msgstr "Cancel moving {zone} ({count} domains) DNS to {toProvider}"
+
+msgid "Cancel moving {zone} ({count} domains) DNS to {toProvider} and release new records"
+msgstr "Cancel moving {zone} ({count} domains) DNS to {toProvider} and release new records"
 
 msgid "Change automatic updates on {name}"
 msgstr "Change automatic updates on {name}"
@@ -2507,6 +2591,18 @@ msgstr "Finish moving {domain} DNS to {toProvider}"
 msgid "Finish moving {domain} DNS to {toProvider} and release old records"
 msgstr "Finish moving {domain} DNS to {toProvider} and release old records"
 
+msgid "Finish moving {zone} (1 domain) DNS to {toProvider}"
+msgstr "Finish moving {zone} (1 domain) DNS to {toProvider}"
+
+msgid "Finish moving {zone} (1 domain) DNS to {toProvider} and release old records"
+msgstr "Finish moving {zone} (1 domain) DNS to {toProvider} and release old records"
+
+msgid "Finish moving {zone} ({count} domains) DNS to {toProvider}"
+msgstr "Finish moving {zone} ({count} domains) DNS to {toProvider}"
+
+msgid "Finish moving {zone} ({count} domains) DNS to {toProvider} and release old records"
+msgstr "Finish moving {zone} ({count} domains) DNS to {toProvider} and release old records"
+
 msgid "Forget the GitLab webhook for {name}"
 msgstr "Forget the GitLab webhook for {name}"
 
@@ -2640,6 +2736,12 @@ msgstr "Reboot {on}"
 
 msgid "Release DNS management for {domain}"
 msgstr "Release DNS management for {domain}"
+
+msgid "Release DNS management for {zone} (1 domain)"
+msgstr "Release DNS management for {zone} (1 domain)"
+
+msgid "Release DNS management for {zone} ({count} domains)"
+msgstr "Release DNS management for {zone} ({count} domains)"
 
 msgid "Reload {unit} on {on}"
 msgstr "Reload {unit} on {on}"
@@ -2851,6 +2953,12 @@ msgstr "Show {name} on {app}"
 
 msgid "Start moving {domain} DNS from {fromProvider} to {toProvider}"
 msgstr "Start moving {domain} DNS from {fromProvider} to {toProvider}"
+
+msgid "Start moving {zone} (1 domain) DNS from {fromProvider} to {toProvider}"
+msgstr "Start moving {zone} (1 domain) DNS from {fromProvider} to {toProvider}"
+
+msgid "Start moving {zone} ({count} domains) DNS from {fromProvider} to {toProvider}"
+msgstr "Start moving {zone} ({count} domains) DNS from {fromProvider} to {toProvider}"
 
 msgid "Start {unit} at boot on {on}"
 msgstr "Start {unit} at boot on {on}"
@@ -3217,6 +3325,9 @@ msgstr "Its logs"
 msgid "Its uptime check"
 msgstr "Its uptime check"
 
+msgid "Move zone"
+msgstr "Move zone"
+
 msgid "Nameservers copied"
 msgstr "Nameservers copied"
 
@@ -3250,8 +3361,15 @@ msgstr "Open the server"
 msgid "Open the site"
 msgstr "Open the site"
 
+msgid "Open zone move"
+msgstr "Open zone move"
+
 msgid "Release DNS management"
 msgstr "Release DNS management"
+
+#. placeholder {0}: batch.zone
+msgid "Release DNS management for {0}"
+msgstr "Release DNS management for {0}"
 
 msgid "Remove the replica"
 msgstr "Remove the replica"
@@ -3267,6 +3385,10 @@ msgstr "Retry cleanup"
 
 msgid "Turn off DNSSEC"
 msgstr "Turn off DNSSEC"
+
+#. placeholder {0}: batch.joinableUnjoined
+msgid "{0, plural, one {Add # domain to move} other {Add # domains to move}}"
+msgstr "{0, plural, one {Add # domain to move} other {Add # domains to move}}"
 
 msgid "Acknowledge"
 msgstr "Acknowledge"
@@ -21154,6 +21276,18 @@ msgstr "A DNS record for {domain} changed at {toLabel}. Restore the serving addr
 msgid "A record at {toLabel} is held until its server serves {domain}."
 msgstr "A record at {toLabel} is held until its server serves {domain}."
 
+msgid "Another domain in {zone} is still on {fromLabel} after {zone} switched to {toLabel}, so it doesn't resolve. Add it to the move or remove its route before finishing."
+msgstr "Another domain in {zone} is still on {fromLabel} after {zone} switched to {toLabel}, so it doesn't resolve. Add it to the move or remove its route before finishing."
+
+msgid "Another domain in {zone} publishes through a different connection to the same zone, so switching nameservers would take it offline. Publish it through the moving connection first."
+msgstr "Another domain in {zone} publishes through a different connection to the same zone, so switching nameservers would take it offline. Publish it through the moving connection first."
+
+msgid "Another domain in {zone} uses a Cloudflare tunnel, so switching nameservers would take it offline. Move it off the tunnel or remove its route first."
+msgstr "Another domain in {zone} uses a Cloudflare tunnel, so switching nameservers would take it offline. Move it off the tunnel or remove its route first."
+
+msgid "Another domain in {zone} uses a Hetzner cloud entry, so switching nameservers would take it offline. Remove its Hetzner entry before switching nameservers."
+msgstr "Another domain in {zone} uses a Hetzner cloud entry, so switching nameservers would take it offline. Remove its Hetzner entry before switching nameservers."
+
 msgid "Cached DS records can cause the new provider’s answers to fail DNSSEC validation."
 msgstr "Cached DS records can cause the new provider’s answers to fail DNSSEC validation."
 
@@ -21184,6 +21318,15 @@ msgstr "Dockwell can't verify {zone} at {to} yet. Check the move in Traffic path
 msgid "Dockwell couldn't check DS records for {zone}. Leave the nameservers as they are and check again."
 msgstr "Dockwell couldn't check DS records for {zone}. Leave the nameservers as they are and check again."
 
+msgid "Dockwell couldn't read DNS receipts for {zone}, so nameservers are held until every route in the zone can be checked."
+msgstr "Dockwell couldn't read DNS receipts for {zone}, so nameservers are held until every route in the zone can be checked."
+
+msgid "Every domain in {zone}'s zone move cancels together. Cancel the zone move from Traffic path or Domains."
+msgstr "Every domain in {zone}'s zone move cancels together. Cancel the zone move from Traffic path or Domains."
+
+msgid "Every domain in {zone}'s zone move finishes together. Finish the zone move from Traffic path or Domains once every domain verifies."
+msgstr "Every domain in {zone}'s zone move finishes together. Finish the zone move from Traffic path or Domains once every domain verifies."
+
 msgid "Finish is available after {at}, once cached {from} delegations expire."
 msgstr "Finish is available after {at}, once cached {from} delegations expire."
 
@@ -21201,6 +21344,9 @@ msgstr "Old DNS records remain for {domain}. Finish the move in Traffic path or 
 
 msgid "Old DNS records remain for {domain}. Open Traffic path to finish the move or release DNS management."
 msgstr "Old DNS records remain for {domain}. Open Traffic path to finish the move or release DNS management."
+
+msgid "Other domains in {zone} are still on {fromLabel}. Add them to the move before switching nameservers."
+msgstr "Other domains in {zone} are still on {fromLabel}. Add them to the move before switching nameservers."
 
 msgid "Public DNS delegation checks are turned off on this control plane, so Dockwell can't verify this move."
 msgstr "Public DNS delegation checks are turned off on this control plane, so Dockwell can't verify this move."
@@ -21259,8 +21405,14 @@ msgstr "This change would remove the last live {type} record for {domain} at {to
 msgid "Waiting for an ingress server to serve {domain}."
 msgstr "Waiting for an ingress server to serve {domain}."
 
+msgid "Waiting for every domain in {zone} before the zone move can continue."
+msgstr "Waiting for every domain in {zone} before the zone move can continue."
+
 msgid "Waiting for records at {toLabel}."
 msgstr "Waiting for records at {toLabel}."
+
+msgid "Waiting for {domain} before the zone move for {zone} can continue."
+msgstr "Waiting for {domain} before the zone move for {zone} can continue."
 
 msgid "Waiting for {type} record {addr} at {toLabel}."
 msgstr "Waiting for {type} record {addr} at {toLabel}."
@@ -23902,6 +24054,12 @@ msgstr "More than one DNS provider holds {domain}. Pick which provider should ma
 msgid "Moving to {toLabel}"
 msgstr "Moving to {toLabel}"
 
+msgid "Moving zone {zone} to {toLabel}"
+msgstr "Moving zone {zone} to {toLabel}"
+
+msgid "Moving {zone} to {toLabel}"
+msgstr "Moving {zone} to {toLabel}"
+
 msgid "No ingress server"
 msgstr "No ingress server"
 
@@ -23911,8 +24069,14 @@ msgstr "Private network off"
 msgid "Ready to switch to {toLabel}"
 msgstr "Ready to switch to {toLabel}"
 
+msgid "Ready to switch zone {zone} to {toLabel}"
+msgstr "Ready to switch zone {zone} to {toLabel}"
+
 msgid "Releasing DNS management"
 msgstr "Releasing DNS management"
+
+msgid "Releasing {zone} DNS"
+msgstr "Releasing {zone} DNS"
 
 #. placeholder {0}: path.domain
 msgid "Servers that need attention for {0}"
@@ -24035,6 +24199,15 @@ msgstr "through {tunnel}"
 msgid "AAAA records follow the IPv4 check, as the control server has no IPv6"
 msgstr "AAAA records follow the IPv4 check, as the control server has no IPv6"
 
+msgid "Add to {zone} move"
+msgstr "Add to {zone} move"
+
+msgid "Ask an install admin or someone with access to every project in {standaloneZone} to move the whole zone."
+msgstr "Ask an install admin or someone with access to every project in {standaloneZone} to move the whole zone."
+
+msgid "Ask an install admin or someone with access to every project in {zone} to add this domain to the move."
+msgstr "Ask an install admin or someone with access to every project in {zone} to add this domain to the move."
+
 msgid "Back to the replica that served a visitor, else the fewest connections"
 msgstr "Back to the replica that served a visitor, else the fewest connections"
 
@@ -24117,6 +24290,12 @@ msgstr "Direct DNS carries traffic while the Hetzner entry is removed."
 msgid "Dockwell can't read public DNS now, so it keeps renewing through {pinned}."
 msgstr "Dockwell can't read public DNS now, so it keeps renewing through {pinned}."
 
+msgid "Dockwell couldn't read DNS receipts for {standaloneZone}, so nameservers are held until every route in the zone can be checked."
+msgstr "Dockwell couldn't read DNS receipts for {standaloneZone}, so nameservers are held until every route in the zone can be checked."
+
+msgid "Dockwell couldn't read DNS receipts for {zone} to check every domain in the zone."
+msgstr "Dockwell couldn't read DNS receipts for {zone} to check every domain in the zone."
+
 msgid "Finish is available after {finishAt}."
 msgstr "Finish is available after {finishAt}."
 
@@ -24171,11 +24350,38 @@ msgstr "Move DNS provider"
 msgid "Move to {singleTargetLabel}"
 msgstr "Move to {singleTargetLabel}"
 
+msgid "Move tunnel domains off the Cloudflare tunnel or remove their routes before moving the zone."
+msgstr "Move tunnel domains off the Cloudflare tunnel or remove their routes before moving the zone."
+
+msgid "Move zone DNS provider"
+msgstr "Move zone DNS provider"
+
+msgid "Move zone {standaloneZone} to {toLabel}"
+msgstr "Move zone {standaloneZone} to {toLabel}"
+
+msgid "Move zone {zone}"
+msgstr "Move zone {zone}"
+
+msgid "Move zone {zone} to {singleTargetLabel}"
+msgstr "Move zone {zone} to {singleTargetLabel}"
+
+msgid "Moves {zoneTotal} domains in {zone} together."
+msgstr "Moves {zoneTotal} domains in {zone} together."
+
+msgid "Moves {zoneTotal} domains in {zone} together: {previewList}."
+msgstr "Moves {zoneTotal} domains in {zone} together: {previewList}."
+
+msgid "Moving all {zoneTotal} domains in {zone} needs an install admin or access to every project in the zone."
+msgstr "Moving all {zoneTotal} domains in {zone} needs an install admin or access to every project in the zone."
+
 msgid "Moving to {toLabel} · DNSSEC still active"
 msgstr "Moving to {toLabel} · DNSSEC still active"
 
 msgid "Moving to {toLabel} · can't check DNSSEC"
 msgstr "Moving to {toLabel} · can't check DNSSEC"
+
+msgid "Moving to {toLabel} · can't check zone records"
+msgstr "Moving to {toLabel} · can't check zone records"
 
 msgid "Moving to {toLabel} · can't read delegation"
 msgstr "Moving to {toLabel} · can't read delegation"
@@ -24200,6 +24406,9 @@ msgstr "Moving to {toLabel} · waiting for answers"
 
 msgid "Moving to {toLabel} · waiting for delegation"
 msgstr "Moving to {toLabel} · waiting for delegation"
+
+msgid "Moving to {toLabel} · waiting to move whole zone"
+msgstr "Moving to {toLabel} · waiting to move whole zone"
 
 msgid "New · {toLabel}, proxied"
 msgstr "New · {toLabel}, proxied"
@@ -24268,14 +24477,23 @@ msgstr "Public DNS points at {toLabel}, which can't prove this domain for its pr
 msgid "Public DNS points at {toLabel}, which can't prove this domain for its project, so renewal fails. An install admin can fix it under Integrations."
 msgstr "Public DNS points at {toLabel}, which can't prove this domain for its project, so renewal fails. An install admin can fix it under Integrations."
 
+msgid "Publish domains on other connections through {standaloneFromConn} before moving the zone."
+msgstr "Publish domains on other connections through {standaloneFromConn} before moving the zone."
+
 msgid "Reading the traffic path"
 msgstr "Reading the traffic path"
 
 msgid "Ready to switch in {span} · {at}"
 msgstr "Ready to switch in {span} · {at}"
 
+msgid "Releasing {zone} DNS · {countText}"
+msgstr "Releasing {zone} DNS · {countText}"
+
 msgid "Remove Hetzner entry"
 msgstr "Remove Hetzner entry"
+
+msgid "Remove the Hetzner cloud entry on the other domain before moving the zone."
+msgstr "Remove the Hetzner cloud entry on the other domain before moving the zone."
 
 msgid "Renew through {through}"
 msgstr "Renew through {through}"
@@ -24329,6 +24547,9 @@ msgstr "Served from {server}"
 msgid "Set these nameservers at your registrar"
 msgstr "Set these nameservers at your registrar"
 
+msgid "Switching {standaloneZone}'s nameservers now would take {siblingVisibleList} offline because they are still on {fromLabel}."
+msgstr "Switching {standaloneZone}'s nameservers now would take {siblingVisibleList} offline because they are still on {fromLabel}."
+
 msgid "TTL"
 msgstr "TTL"
 
@@ -24366,6 +24587,9 @@ msgstr "Waiting for {domain}'s automatic certificate to be issued. Start the mov
 msgid "Website · {0}"
 msgstr "Website · {0}"
 
+msgid "Zone move · {zone} to {toLabel} · {countText}"
+msgstr "Zone move · {zone} to {toLabel} · {countText}"
+
 msgid "added when it connects"
 msgstr "added when it connects"
 
@@ -24401,12 +24625,6 @@ msgstr "{allMatches} share the nameservers public DNS uses, so renewal through {
 msgid "{attention, plural, one {# needs attention} other {# need attention}}"
 msgstr "{attention, plural, one {# needs attention} other {# need attention}}"
 
-msgid "{days} d"
-msgstr "{days} d"
-
-msgid "{days} d {hours} h"
-msgstr "{days} d {hours} h"
-
 msgid "{domain}'s automatic certificate failed to issue. Fix the certificate error on Domains before leaving Cloudflare's proxy."
 msgstr "{domain}'s automatic certificate failed to issue. Fix the certificate error on Domains before leaving Cloudflare's proxy."
 
@@ -24415,12 +24633,6 @@ msgstr "{domain}'s certificate at its server isn't trusted by browsers, so visit
 
 msgid "{domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Upload it with its intermediate certificates, remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy."
 msgstr "{domain}'s certificate at its server isn't trusted by browsers, so visitors who reach it there after it leaves Cloudflare's proxy would get a certificate error. Upload it with its intermediate certificates, remove the custom certificate so Dockwell gets one, or move it to another Cloudflare connection and keep the proxy."
-
-msgid "{hours} h {mins} min"
-msgstr "{hours} h {mins} min"
-
-msgid "{mins} min"
-msgstr "{mins} min"
 
 msgid "{ns} answers with an error"
 msgstr "{ns} answers with an error"
@@ -24470,9 +24682,234 @@ msgstr "{pinned} can't prove this domain for its project now, so renewal fails. 
 msgid "{pinned} can't prove this domain for its project now, so renewal fails. Renew through whichever of {allMatches} holds the live zone."
 msgstr "{pinned} can't prove this domain for its project now, so renewal fails. Renew through whichever of {allMatches} holds the live zone."
 
+msgid "{previewOtherList} publish through {previewOtherConn}, another connection to {zone}. Publish them through {entryConn} to move them with the zone."
+msgstr "{previewOtherList} publish through {previewOtherConn}, another connection to {zone}. Publish them through {entryConn} to move them with the zone."
+
+msgid "{previewOtherList} publishes through {previewOtherConn}, another connection to {zone}. Publish it through {entryConn} to move it with the zone."
+msgstr "{previewOtherList} publishes through {previewOtherConn}, another connection to {zone}. Publish it through {entryConn} to move it with the zone."
+
+msgid "{previewOtherTotal, plural, one {# other domain in {zone} publishes through another connection to the same zone. Publish it through {entryConn} to move it with the zone.} other {# other domains in {zone} publish through another connection to the same zone. Publish them through {entryConn} to move them with the zone.}}"
+msgstr "{previewOtherTotal, plural, one {# other domain in {zone} publishes through another connection to the same zone. Publish it through {entryConn} to move it with the zone.} other {# other domains in {zone} publish through another connection to the same zone. Publish them through {entryConn} to move them with the zone.}}"
+
 #. placeholder {0}: entry.zone
 msgid "{providerName}, zone {0}"
 msgstr "{providerName}, zone {0}"
+
+msgid "{siblingTotal, plural, one {# other domain in {standaloneZone} is still on {fromLabel} after {standaloneZone} switched to {toLabel}, so it doesn't resolve. Publish it through {toLabel}, move the whole zone, or remove its route before finishing.} other {# other domains in {standaloneZone} are still on {fromLabel} after {standaloneZone} switched to {toLabel}, so they don't resolve. Publish them through {toLabel}, move the whole zone, or remove their routes before finishing.}}"
+msgstr "{siblingTotal, plural, one {# other domain in {standaloneZone} is still on {fromLabel} after {standaloneZone} switched to {toLabel}, so it doesn't resolve. Publish it through {toLabel}, move the whole zone, or remove its route before finishing.} other {# other domains in {standaloneZone} are still on {fromLabel} after {standaloneZone} switched to {toLabel}, so they don't resolve. Publish them through {toLabel}, move the whole zone, or remove their routes before finishing.}}"
+
+msgid "{siblingTotal, plural, one {Switching {standaloneZone}'s nameservers now would take # other domain still on {fromLabel} offline.} other {Switching {standaloneZone}'s nameservers now would take # other domains still on {fromLabel} offline.}}"
+msgstr "{siblingTotal, plural, one {Switching {standaloneZone}'s nameservers now would take # other domain still on {fromLabel} offline.} other {Switching {standaloneZone}'s nameservers now would take # other domains still on {fromLabel} offline.}}"
+
+msgid "{siblingVisibleList} is still on {fromLabel} after {standaloneZone} switched to {toLabel}, so it doesn't resolve. Publish it through {toLabel}, move the whole zone, or remove its route before finishing."
+msgstr "{siblingVisibleList} is still on {fromLabel} after {standaloneZone} switched to {toLabel}, so it doesn't resolve. Publish it through {toLabel}, move the whole zone, or remove its route before finishing."
+
+msgid "{siblingVisibleList} publish through {siblingOtherConn}, another connection to {standaloneZone}. Publish them through {standaloneFromConn} to move them with the zone."
+msgstr "{siblingVisibleList} publish through {siblingOtherConn}, another connection to {standaloneZone}. Publish them through {standaloneFromConn} to move them with the zone."
+
+msgid "{siblingVisibleList} publishes through {siblingOtherConn}, another connection to {standaloneZone}. Publish it through {standaloneFromConn} to move it with the zone."
+msgstr "{siblingVisibleList} publishes through {siblingOtherConn}, another connection to {standaloneZone}. Publish it through {standaloneFromConn} to move it with the zone."
+
+msgid "{totalMembers, plural, one {# domain} other {# domains}}"
+msgstr "{totalMembers, plural, one {# domain} other {# domains}}"
+
+msgid "{zone} has a DNS move in progress."
+msgstr "{zone} has a DNS move in progress."
+
+msgid "{zone} is moving to {activeBatchToLabel}."
+msgstr "{zone} is moving to {activeBatchToLabel}."
+
+msgid "Add {unjoinedVisibleList} to this move before switching {zone}'s nameservers."
+msgstr "Add {unjoinedVisibleList} to this move before switching {zone}'s nameservers."
+
+msgid "Ask an install admin or someone with access to every project in {zone} to act on this move."
+msgstr "Ask an install admin or someone with access to every project in {zone} to act on this move."
+
+msgid "Ask an install admin or someone with access to the remaining projects in {zone} to add the rest."
+msgstr "Ask an install admin or someone with access to the remaining projects in {zone} to add the rest."
+
+msgid "Ask an install admin or someone with access to the remaining projects in {zone} to add them to this move."
+msgstr "Ask an install admin or someone with access to the remaining projects in {zone} to add them to this move."
+
+msgid "Ask an install admin or someone with access to the remaining projects in {zone} to update blocked domains."
+msgstr "Ask an install admin or someone with access to the remaining projects in {zone} to update blocked domains."
+
+msgid "Blocked by another domain in the zone"
+msgstr "Blocked by another domain in the zone"
+
+msgid "Can't check DNSSEC"
+msgstr "Can't check DNSSEC"
+
+msgid "Can't check zone records"
+msgstr "Can't check zone records"
+
+msgid "Can't read delegation"
+msgstr "Can't read delegation"
+
+msgid "Can't read {toLabel}"
+msgstr "Can't read {toLabel}"
+
+msgid "Cancelling move"
+msgstr "Cancelling move"
+
+msgid "Checking answers"
+msgstr "Checking answers"
+
+msgid "Copy the DNS records for manual domains in {zone} ({manualVisibleList}) to {toLabel} before switching nameservers."
+msgstr "Copy the DNS records for manual domains in {zone} ({manualVisibleList}) to {toLabel} before switching nameservers."
+
+msgid "Domains in {zone} move"
+msgstr "Domains in {zone} move"
+
+msgid "Finishing"
+msgstr "Finishing"
+
+msgid "Finishing move"
+msgstr "Finishing move"
+
+msgid "Missing answers"
+msgstr "Missing answers"
+
+msgid "More"
+msgstr "More"
+
+msgid "More actions for {zone} move"
+msgstr "More actions for {zone} move"
+
+msgid "Nameserver switch is held because {blockedVisibleList} uses a Cloudflare tunnel on {fromLabel}. Move it off the tunnel or remove its route before switching nameservers."
+msgstr "Nameserver switch is held because {blockedVisibleList} uses a Cloudflare tunnel on {fromLabel}. Move it off the tunnel or remove its route before switching nameservers."
+
+msgid "Nameserver switch is held because {blockedVisibleList} uses a Hetzner cloud entry on {fromLabel}. Remove its Hetzner entry before switching nameservers."
+msgstr "Nameserver switch is held because {blockedVisibleList} uses a Hetzner cloud entry on {fromLabel}. Remove its Hetzner entry before switching nameservers."
+
+msgid "Nameservers don't match"
+msgstr "Nameservers don't match"
+
+msgid "Other domains still on {fromLabel}"
+msgstr "Other domains still on {fromLabel}"
+
+msgid "Ready to finish"
+msgstr "Ready to finish"
+
+msgid "Ready to finish in {span} · {at}"
+msgstr "Ready to finish in {span} · {at}"
+
+msgid "Records live"
+msgstr "Records live"
+
+msgid "Release DNS management for {currentDomain}"
+msgstr "Release DNS management for {currentDomain}"
+
+msgid "Release DNS management for {zone}"
+msgstr "Release DNS management for {zone}"
+
+msgid "Releasing"
+msgstr "Releasing"
+
+msgid "Set these nameservers for {zone} at your registrar"
+msgstr "Set these nameservers for {zone} at your registrar"
+
+msgid "Syncing records"
+msgstr "Syncing records"
+
+msgid "Syncing records to {toLabel}"
+msgstr "Syncing records to {toLabel}"
+
+msgid "Waiting for DNSSEC to turn off"
+msgstr "Waiting for DNSSEC to turn off"
+
+msgid "Waiting for answers at {toLabel}"
+msgstr "Waiting for answers at {toLabel}"
+
+msgid "Waiting for delegation"
+msgstr "Waiting for delegation"
+
+msgid "Waiting for delegation to return"
+msgstr "Waiting for delegation to return"
+
+msgid "Waiting for delegation to settle"
+msgstr "Waiting for delegation to settle"
+
+msgid "Waiting for other domains to join"
+msgstr "Waiting for other domains to join"
+
+msgid "Waiting on cache"
+msgstr "Waiting on cache"
+
+msgid "{blockedTotal, plural, one {# domain in {zone} is still on {fromLabel} (via a tunnel, cloud entry, other connection or separate move) and doesn't resolve after {zone} switched to {toLabel}. Update it to publish through {toLabel} or remove its route before finishing.} other {# domains in {zone} are still on {fromLabel} (via tunnels, cloud entries, other connections or separate moves) and don't resolve after {zone} switched to {toLabel}. Update them to publish through {toLabel} or remove their routes before finishing.}}"
+msgstr "{blockedTotal, plural, one {# domain in {zone} is still on {fromLabel} (via a tunnel, cloud entry, other connection or separate move) and doesn't resolve after {zone} switched to {toLabel}. Update it to publish through {toLabel} or remove its route before finishing.} other {# domains in {zone} are still on {fromLabel} (via tunnels, cloud entries, other connections or separate moves) and don't resolve after {zone} switched to {toLabel}. Update them to publish through {toLabel} or remove their routes before finishing.}}"
+
+msgid "{blockedTotal, plural, one {# domain in {zone} publishes through another connection to {zone} and doesn't resolve after {zone} switched to {toLabel}. Publish it through {toLabel} or remove its route before finishing.} other {# domains in {zone} publish through another connection to {zone} and don't resolve after {zone} switched to {toLabel}. Publish them through {toLabel} or remove their routes before finishing.}}"
+msgstr "{blockedTotal, plural, one {# domain in {zone} publishes through another connection to {zone} and doesn't resolve after {zone} switched to {toLabel}. Publish it through {toLabel} or remove its route before finishing.} other {# domains in {zone} publish through another connection to {zone} and don't resolve after {zone} switched to {toLabel}. Publish them through {toLabel} or remove their routes before finishing.}}"
+
+msgid "{blockedTotal, plural, one {# domain in {zone} publishes through another connection to {zone}. Publish it through {fromConn} to add it to the move.} other {# domains in {zone} publish through another connection to {zone}. Publish them through {fromConn} to add them to the move.}}"
+msgstr "{blockedTotal, plural, one {# domain in {zone} publishes through another connection to {zone}. Publish it through {fromConn} to add it to the move.} other {# domains in {zone} publish through another connection to {zone}. Publish them through {fromConn} to add them to the move.}}"
+
+msgid "{blockedTotal, plural, one {# domain in {zone} uses a Cloudflare tunnel on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Move it off the tunnel and publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} use a Cloudflare tunnel on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Move them off the tunnel and publish them through {toLabel}, or remove their routes before finishing.}}"
+msgstr "{blockedTotal, plural, one {# domain in {zone} uses a Cloudflare tunnel on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Move it off the tunnel and publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} use a Cloudflare tunnel on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Move them off the tunnel and publish them through {toLabel}, or remove their routes before finishing.}}"
+
+msgid "{blockedTotal, plural, one {# domain in {zone} uses a Hetzner cloud entry on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Remove its Hetzner entry and publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} use a Hetzner cloud entry on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Remove their Hetzner entries and publish them through {toLabel}, or remove their routes before finishing.}}"
+msgstr "{blockedTotal, plural, one {# domain in {zone} uses a Hetzner cloud entry on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Remove its Hetzner entry and publish it through {toLabel}, or remove its route before finishing.} other {# domains in {zone} use a Hetzner cloud entry on {fromLabel} and don't resolve after {zone} switched to {toLabel}. Remove their Hetzner entries and publish them through {toLabel}, or remove their routes before finishing.}}"
+
+msgid "{blockedTotal, plural, one {Blocked by # domain in the zone} other {Blocked by # domains in the zone}}"
+msgstr "{blockedTotal, plural, one {Blocked by # domain in the zone} other {Blocked by # domains in the zone}}"
+
+msgid "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a Cloudflare tunnel on {fromLabel}. Move it off the tunnel or remove its route before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a Cloudflare tunnel on {fromLabel}. Move them off the tunnel or remove their routes before switching nameservers.}}"
+msgstr "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a Cloudflare tunnel on {fromLabel}. Move it off the tunnel or remove its route before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a Cloudflare tunnel on {fromLabel}. Move them off the tunnel or remove their routes before switching nameservers.}}"
+
+msgid "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a Hetzner cloud entry on {fromLabel}. Remove its Hetzner entry before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a Hetzner cloud entry on {fromLabel}. Remove their Hetzner entries before switching nameservers.}}"
+msgstr "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a Hetzner cloud entry on {fromLabel}. Remove its Hetzner entry before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a Hetzner cloud entry on {fromLabel}. Remove their Hetzner entries before switching nameservers.}}"
+
+msgid "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a tunnel, cloud entry, or another connection to {zone}. Update or remove it before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a tunnel, cloud entry, or another connection to {zone}. Update or remove them before switching nameservers.}}"
+msgstr "{blockedTotal, plural, one {Nameserver switch is held because # domain in {zone} uses a tunnel, cloud entry, or another connection to {zone}. Update or remove it before switching nameservers.} other {Nameserver switch is held because # domains in {zone} use a tunnel, cloud entry, or another connection to {zone}. Update or remove them before switching nameservers.}}"
+
+msgid "{blockedVisibleList} publish through {otherConn}, another connection to {zone}. Publish them through {fromConn} to add them to the move."
+msgstr "{blockedVisibleList} publish through {otherConn}, another connection to {zone}. Publish them through {fromConn} to add them to the move."
+
+msgid "{blockedVisibleList} publishes through {otherConn}, another connection to {zone}, and doesn't resolve after {zone} switched to {toLabel}. Publish it through {toLabel} or remove its route before finishing."
+msgstr "{blockedVisibleList} publishes through {otherConn}, another connection to {zone}, and doesn't resolve after {zone} switched to {toLabel}. Publish it through {toLabel} or remove its route before finishing."
+
+msgid "{blockedVisibleList} publishes through {otherConn}, another connection to {zone}. Publish it through {fromConn} to add it to the move."
+msgstr "{blockedVisibleList} publishes through {otherConn}, another connection to {zone}. Publish it through {fromConn} to add it to the move."
+
+msgid "{blockedVisibleList} uses a Cloudflare tunnel on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Move it off the tunnel and publish it through {toLabel}, or remove its route before finishing."
+msgstr "{blockedVisibleList} uses a Cloudflare tunnel on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Move it off the tunnel and publish it through {toLabel}, or remove its route before finishing."
+
+msgid "{blockedVisibleList} uses a Hetzner cloud entry on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Remove its Hetzner entry and publish it through {toLabel}, or remove its route before finishing."
+msgstr "{blockedVisibleList} uses a Hetzner cloud entry on {fromLabel} and doesn't resolve after {zone} switched to {toLabel}. Remove its Hetzner entry and publish it through {toLabel}, or remove its route before finishing."
+
+msgid "{days} d"
+msgstr "{days} d"
+
+msgid "{days} d {hours} h"
+msgstr "{days} d {hours} h"
+
+msgid "{hiddenCount, plural, one {+# domain in another project} other {+# domains in other projects}}"
+msgstr "{hiddenCount, plural, one {+# domain in another project} other {+# domains in other projects}}"
+
+msgid "{hours} h {mins} min"
+msgstr "{hours} h {mins} min"
+
+msgid "{leftTotal, plural, one {# domain still on {fromLabel}} other {# domains still on {fromLabel}}}"
+msgstr "{leftTotal, plural, one {# domain still on {fromLabel}} other {# domains still on {fromLabel}}}"
+
+msgid "{manualTotal, plural, one {Copy the DNS records for # manual domain in {zone} to {toLabel} before switching nameservers.} other {Copy the DNS records for # manual domains in {zone} to {toLabel} before switching nameservers.}}"
+msgstr "{manualTotal, plural, one {Copy the DNS records for # manual domain in {zone} to {toLabel} before switching nameservers.} other {Copy the DNS records for # manual domains in {zone} to {toLabel} before switching nameservers.}}"
+
+msgid "{mins} min"
+msgstr "{mins} min"
+
+msgid "{unjoinedTotal, plural, one {# domain in {zone} is still on {fromLabel} after {zone} switched to {toLabel}, so it doesn't resolve. Add it to this move or remove its route before finishing.} other {# domains in {zone} are still on {fromLabel} after {zone} switched to {toLabel}, so they don't resolve. Add them to this move or remove their routes before finishing.}}"
+msgstr "{unjoinedTotal, plural, one {# domain in {zone} is still on {fromLabel} after {zone} switched to {toLabel}, so it doesn't resolve. Add it to this move or remove its route before finishing.} other {# domains in {zone} are still on {fromLabel} after {zone} switched to {toLabel}, so they don't resolve. Add them to this move or remove their routes before finishing.}}"
+
+msgid "{unjoinedTotal, plural, one {Add # more domain in {zone} still on {fromLabel} before switching nameservers.} other {Add # more domains in {zone} still on {fromLabel} before switching nameservers.}}"
+msgstr "{unjoinedTotal, plural, one {Add # more domain in {zone} still on {fromLabel} before switching nameservers.} other {Add # more domains in {zone} still on {fromLabel} before switching nameservers.}}"
+
+msgid "{unjoinedTotal, plural, one {Waiting for # domain to join} other {Waiting for # domains to join}}"
+msgstr "{unjoinedTotal, plural, one {Waiting for # domain to join} other {Waiting for # domains to join}}"
+
+msgid "{unjoinedVisibleList} is still on {fromLabel} after {zone} switched to {toLabel}, so it doesn't resolve. Add it to this move or remove its route before finishing."
+msgstr "{unjoinedVisibleList} is still on {fromLabel} after {zone} switched to {toLabel}, so it doesn't resolve. Add it to this move or remove its route before finishing."
 
 msgid "Can't tell where it points"
 msgstr "Can't tell where it points"
@@ -33171,9 +33608,6 @@ msgstr "{label} ascending"
 
 msgid "{label} descending"
 msgstr "{label} descending"
-
-msgid "More"
-msgstr "More"
 
 msgid "Operate"
 msgstr "Operate"
