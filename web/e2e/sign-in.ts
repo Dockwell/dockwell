@@ -44,6 +44,9 @@ import { atWidth, LONG_HOSTNAME, onTop } from "./sheets.ts";
 
 // A real binary asks nothing beyond this machine in a test.
 process.env["DOCKWELL_TEST"] = "1";
+// These browser flows reach ingress on 127.0.0.1. Give HTTPS that address so
+// its port check and Caddy can coexist with the runner's loopback alias (#1150).
+process.env["DOCKWELL_TEST_HTTPS_LISTEN"] ??= "127.0.0.1";
 // The control server has a name as long as a cloud's, for every check that a page fits a phone (#738).
 process.env["DOCKWELL_TEST_HOSTNAME"] ??= LONG_HOSTNAME;
 // Its builds keep secrets and registry logins in a folder of the test's, as /run is root's.
