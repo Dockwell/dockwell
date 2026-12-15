@@ -807,6 +807,10 @@ func (m *Manager) container(ctx context.Context, i Instance) (*docker.Container,
 // running, so adding a route has no downtime.
 func (m *Manager) attach(ctx context.Context, i Instance) error {
 	c, err := m.container(ctx, i)
+	return m.attachContainer(ctx, i, c, err)
+}
+
+func (m *Manager) attachContainer(ctx context.Context, i Instance, c *docker.Container, err error) error {
 	switch {
 	case docker.IsNotFound(err):
 		return nil // the container driver connects it when it makes one
@@ -845,9 +849,46 @@ func endpoint(addr string) docker.EndpointSettings {
 	return docker.EndpointSettings{IPAMConfig: &docker.EndpointIPAM{IPv4Address: addr}}
 }
 
+// instanceContainers records every non-one-off instance and the ID of its
+// canonical container, if any. A rollout's temporary name counts for settle
+// but attachAll leaves that container to the rollout.
+type instanceContainers map[string]string
+
+func (m *Manager) listServiceContainers(ctx context.Context) (instanceContainers, map[Service][]docker.ContainerSummary, error) {
+	if len(m.table.Addresses) == 0 {
+		return nil, nil, nil
+	}
+	containers, err := m.Client.ListContainers(ctx, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	instances := make(instanceContainers)
+	services := map[Service][]docker.ContainerSummary{}
+	for k := range containers {
+		c := &containers[k]
+		s := Service{Project: c.Labels[docker.LabelProject], Name: c.Labels[docker.LabelService]}
+		if s.Project == "" || s.Name == "" || c.Labels[docker.LabelOneoff] == "True" {
+			continue
+		}
+		services[s] = append(services[s], *c)
+		key := s.Project + "/" + s.Name + "/" + c.Labels[docker.LabelNumber]
+		if _, reserved := m.table.Addresses[key]; !reserved {
+			continue
+		}
+		if instances[key] == "" {
+			var id string
+			if c.ManagedServiceInstance() {
+				id = c.ID
+			}
+			instances[key] = id
+		}
+	}
+	return instances, services, nil
+}
+
 // attachAll puts each instance on the table on the network, as something else
 // may have made its container again, such as docker compose up.
-func (m *Manager) attachAll(ctx context.Context) error {
+func (m *Manager) attachAll(ctx context.Context, instances instanceContainers) error {
 	if m.table.Subnet == "" {
 		return nil
 	}
@@ -855,8 +896,9 @@ func (m *Manager) attachAll(ctx context.Context) error {
 		return err
 	}
 	for _, key := range slices.Sorted(maps.Keys(m.table.Addresses)) {
-		if i, ok := parseInstance(key); ok {
-			if err := m.attach(ctx, i); err != nil {
+		if i, ok := parseInstance(key); ok && instances[key] != "" {
+			c, err := m.Client.InspectContainer(ctx, instances[key])
+			if err := m.attachContainer(ctx, i, c, err); err != nil {
 				return err
 			}
 		}
@@ -870,33 +912,27 @@ func (m *Manager) attachAll(ctx context.Context) error {
 // last instance stays on the table however it stands: a route needs an upstream,
 // and that is where the container comes back. It leaves a service a rollout
 // holds alone.
-func (m *Manager) settle(ctx context.Context) error {
-	there := map[Instance]bool{}
+func (m *Manager) settle(ctx context.Context, containers instanceContainers) error {
 	byService := map[Service][]Instance{}
 	for _, key := range slices.Sorted(maps.Keys(m.table.Addresses)) {
 		i, ok := parseInstance(key)
 		if !ok || m.held(i.service()) {
 			continue
 		}
-		// By its labels, as what a rollout is stopping or swapping in has another
-		// name for now, and is there all the same.
-		list, err := m.Client.ListContainers(ctx, map[string][]string{"label": {
-			docker.LabelProject + "=" + i.Project, docker.LabelService + "=" + i.Service, docker.LabelNumber + "=" + strconv.Itoa(i.Number),
-		}})
-		if err != nil {
-			return err
-		}
-		there[i] = slices.ContainsFunc(list, func(c docker.ContainerSummary) bool { return c.Labels[docker.LabelOneoff] != "True" })
 		byService[i.service()] = append(byService[i.service()], i)
+	}
+	present := func(i Instance) bool {
+		_, ok := containers[i.String()]
+		return ok
 	}
 	var failed error
 	for _, s := range slices.SortedFunc(maps.Keys(byService), func(a, b Service) int { return strings.Compare(a.Project+"/"+a.Name, b.Project+"/"+b.Name) }) {
 		instances := byService[s]
-		if !slices.ContainsFunc(instances, func(i Instance) bool { return there[i] }) {
+		if !slices.ContainsFunc(instances, present) {
 			continue
 		}
 		for _, i := range instances {
-			if there[i] {
+			if present(i) {
 				continue
 			}
 			m.logger().InfoContext(ctx, "forgetting an instance whose container is gone, as a rollout that stopped partway leaves one", slog.String("instance", i.String()))
@@ -1456,6 +1492,10 @@ func (m *Manager) servicePaused(ctx context.Context, s Service) (paused, known b
 	if err != nil {
 		return false, false
 	}
+	return allContainersPaused(list), true
+}
+
+func allContainersPaused(list []docker.ContainerSummary) bool {
 	found := false
 	for i := range list {
 		if list[i].Labels[docker.LabelOneoff] == "True" {
@@ -1463,16 +1503,16 @@ func (m *Manager) servicePaused(ctx context.Context, s Service) (paused, known b
 		}
 		found = true
 		if list[i].State != "paused" {
-			return false, true
+			return false
 		}
 	}
-	return found, true
+	return found
 }
 
 // syncPaused brings existing service routes into line with Docker's paused
 // state during Reconcile, so workloads paused before an agent upgrade pick up
 // the 503 page on the next reconcile without touching hand-edited routes.
-func (m *Manager) syncPaused(ctx context.Context) error {
+func (m *Manager) syncPaused(ctx context.Context, containers map[Service][]docker.ContainerSummary) error {
 	seen := map[Service]bool{}
 	var services []Service
 	for key := range m.table.Addresses {
@@ -1486,11 +1526,7 @@ func (m *Manager) syncPaused(ctx context.Context) error {
 	slices.SortFunc(services, func(a, b Service) int { return strings.Compare(a.Project+"/"+a.Name, b.Project+"/"+b.Name) })
 	var failed error
 	for _, s := range services {
-		want, known := m.servicePaused(ctx, s)
-		if !known {
-			// Docker didn't answer: leave the route as it is until it does.
-			continue
-		}
+		want := allContainersPaused(containers[s])
 		failed = errors.Join(failed, m.editUpstreams(ctx, s, func(r *Route, _ uint32) {
 			r.Paused = want
 		}))
