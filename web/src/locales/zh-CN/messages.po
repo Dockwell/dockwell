@@ -33712,6 +33712,9 @@ msgstr "{soon, plural, other {# 个将在两周内过期}}"
 msgid "A passkey may have been copied"
 msgstr "某个通行密钥可能已被复制"
 
+msgid "A preview expired"
+msgstr "一个预览已过期"
+
 msgid "Accepted a changed SSH host key"
 msgstr "接受了变更后的 SSH 主机密钥"
 
@@ -33741,6 +33744,12 @@ msgstr "更改了通行密钥的验证频率"
 
 msgid "Changed their time zone"
 msgstr "更改了自己的时区"
+
+msgid "Closed a preview"
+msgstr "关闭了一个预览"
+
+msgid "Closed preview {name}"
+msgstr "关闭了预览 {name}"
 
 msgid "Confirmed by signing in"
 msgstr "已通过登录确认"
@@ -33796,6 +33805,12 @@ msgstr "Hetzner 服务器已加入"
 msgid "Made {name} the owner"
 msgstr "已将 {name} 设为所有者"
 
+msgid "Opened a preview"
+msgstr "打开了一个预览"
+
+msgid "Opened preview {name}"
+msgstr "打开了预览 {name}"
+
 msgid "Pinned an SSH host key"
 msgstr "固定了 SSH 主机密钥"
 
@@ -33811,6 +33826,9 @@ msgstr "规划了一项变更"
 msgid "Planned {summary}"
 msgstr "已规划 {summary}"
 
+msgid "Preview {name} expired"
+msgstr "预览 {name} 已过期"
+
 msgid "Read a container's logs"
 msgstr "读取了某个容器的日志"
 
@@ -33822,6 +33840,12 @@ msgstr "读取了日志"
 
 msgid "Read the logs of {name}"
 msgstr "读取了 {name} 的日志"
+
+msgid "Redeployed a preview"
+msgstr "重新部署了一个预览"
+
+msgid "Redeployed preview {name}"
+msgstr "重新部署了预览 {name}"
 
 msgid "Refused a call their role doesn't cover"
 msgstr "拒绝了其角色无权发起的调用"
