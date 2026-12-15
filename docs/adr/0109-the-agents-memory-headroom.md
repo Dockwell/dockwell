@@ -149,3 +149,29 @@ Five alternating pairs on Linux 6.8 with Go 1.27.3 ran four 512 MiB uploads then
 Executable reclamation trials also missed the target. Syncing the binary forced writeback before startup faulted pages back in and peaked at 35.5 MB. Dropping mappings before services started peaked at 34.3 MB. Dropping instruction mappings after transfers while keeping the file cache peaked at 34.1 MB. Linux can map cached neighbors back in on a fault. Startup-only trials using a 250 ms random-read hint, dropping instruction mappings with `MADV_DONTNEED`, and skipping early instruction pageout peaked at 35.3, 36.5 and 37.8 MB RSS respectively, against 34.9 MB in the sampled baseline.
 
 On `42d6ae389`, two full transfer runs with the allocation changes peaked at 34.6 and 33.3 MB.
+
+## Executable pages during artifact transfers
+
+On the hosted runner for #1207, each `MADV_PAGEOUT` call succeeded. The agent's file-backed RSS rose from 8.78 to 16.12 MB through artifact upload, Seal, load, export, and download. Go heap in-use stayed close to 12 MB. Those operations fault in executable pages, and the brief gaps between them leave no time for the transfer settle timer to reclaim them. The first reclaim after the artifact phases ran once the final transfers had settled.
+
+The follow-up hosted run with a two-second idle delay peaked at 35.5 MB. Its file-backed RSS still rose from 8.88 to 15.35 MB through the artifact phases. There was no reclaim between those phases, where the earlier runs had crossed 40 MB.
+
+Artifact uploads, downloads, Seal, image load, and export share file transfer admission. When that lane goes idle after artifact work, the agent waits 100 ms before asking Linux to reclaim executable pages. More work restarts the wait. The five-second pageout rate limit still applies, and an artifact request deferred by it retries when it is due. File previews and other ordinary file work use the two-second settle timer. The Go heap also settles on that timer.
+
+With Go 1.27.3 on Linux 6.8, three four-CPU `make transfers-load` runs per delay gave these medians. The wall time, agent CPU time, and faults cover the standalone artifact phases. VmHWM includes the earlier transfer phases.
+
+| Artifact idle delay | VmHWM (MB) | RssFile at artifact cleanup (MB) | Wall time (s) | Agent CPU (s) | Agent major faults |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 100 ms | 33.6 | 10.98 | 29.7 | 20.30 | 3,984 |
+| 2 s | 33.9 | 15.90 | 31.6 | 18.52 | 755 |
+| 10 s | 34.2 | 15.83 | 36.3 | 18.86 | 773 |
+
+The 2 s runs peaked at 33.8 to 34.2 MB against the 40 MB gate. At three seconds after artifact cleanup, one matched round sampled 9.33 MB of RssFile with 2 s and 16.22 MB with 10 s. The 10 s build still held 16.22 MB at six seconds. The 100 ms delay reclaimed more often during artifact work and incurred about five times the major faults of 2 s. `make budgets` measured 24.7 MB idle RSS with 2 s and 24.6 MB with 100 ms after 180 seconds.
+
+In three bursts per build of twenty 64 KiB file previews spaced 300 ms apart, every burst finished before the one reclaim pass of its two executable mappings. The ordinary preview path uses the two-second idle delay in all three builds. There was at most one major fault while requests were arriving in any burst.
+
+The host had no writable cgroup block I/O limit. In separate artifact-only runs with the same 512 MiB payload, a userspace sampler queued 5 ms of agent pause per observed major fault. The 100 ms build received 27.1 s of pauses, and its artifact phases took 53.0 s. The 2 s and 10 s builds received zero pauses in these runs and took 22.8 and 27.2 s. The 10 s run reached 38.0 MB, and the 2 s run reached 35.5 MB. The full transfer runs above include file and SFTP activity before the artifact phases. These pauses model a cost for faults, and results on slow storage remain unmeasured.
+
+Three follow-up transfer runs with the split policy peaked at 34.2 to 37.4 MB. The peaks occurred before the artifact phases. Compared with the two-second build, median RssFile fell from 15.72 to 2.07 MB after artifact downloads, from 15.90 to 5.28 MB after the overlapping upload and Seal, and from 15.90 to 10.87 MB at artifact cleanup. Median artifact wall time was 30.2 s and agent CPU time was 18.36 s, against 31.6 s and 18.52 s with 2 s. Median artifact major faults rose from 755 to 4,062. The earlier reclaim therefore applies to artifact work where it lowers resident memory between stages.
+
+The matched preview check warmed each process with one preview, then counted twenty more previews at 300 ms intervals. In three bursts per build, the two-second and split builds both recorded zero major faults during the measured previews. Each produced one reclaim pass after the burst. Median idle RSS at 180 seconds was 24.4 MB with the split and 24.6 MB with 2 s.

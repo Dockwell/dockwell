@@ -25,6 +25,7 @@ agent=$(realpath "${2:?$usage}")
 mib=${3:-512}
 settle=${LOAD_SETTLE:-30}
 max_mb=${LOAD_MAX_MB:-40}
+go_memory=${LOAD_GO_MEMORY:-1}
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 pids=()
@@ -32,6 +33,9 @@ pids=()
 cleanup() {
   for pid in "${pids[@]}" $(jobs -p); do kill "$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true
+  if [[ $go_memory == 1 && -r "$work/agent.log" ]]; then
+    grep -F '"msg":"transfer load pageout"' "$work/agent.log" || true
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -45,6 +49,31 @@ fail() {
   done
   exit 1
 }
+
+runner_memory() {
+  local thp=absent reclaim=absent memory_max=unavailable group limit
+  local cgroup_root=/sys/fs/cgroup
+  if [[ -d /sys/kernel/mm/transparent_hugepage ]]; then thp=present; fi
+  group=$(sed -n 's/^0:://p' /proc/self/cgroup)
+  if [[ $group == /* ]]; then
+    group="$cgroup_root${group%/}"
+    if [[ -e "$group/memory.reclaim" ]]; then reclaim=present; fi
+    # Any visible ancestor's memory.max can constrain a cgroup with a higher limit.
+    while [[ $group == "$cgroup_root" || $group == "$cgroup_root/"* ]]; do
+      if [[ -r "$group/memory.max" ]] && read -r limit <"$group/memory.max"; then
+        if [[ $memory_max == unavailable || $memory_max == max ]]; then
+          memory_max=$limit
+        elif [[ $limit =~ ^[0-9]+$ ]] && ((limit < memory_max)); then
+          memory_max=$limit
+        fi
+      fi
+      group=${group%/*}
+    done
+  fi
+  printf 'runner kernel %s, transparent_hugepage %s, cgroup memory.reclaim %s, cgroup memory.max (bytes) %s\n' \
+    "$(uname -r)" "$thp" "$reclaim" "$memory_max"
+}
+if [[ $go_memory == 1 ]]; then runner_memory; fi
 
 # MB here is 10^6 bytes, as budgets.sh and the PRD's budgets count it; procfs
 # gives KiB.
@@ -98,7 +127,7 @@ origin=${link%%/claim#*}
 ticket=$("$work/control" token create 2>>"$work/control.log" | awk '$1 == "dockwell" && $2 == "join" { print $3 }')
 [[ -n "$ticket" ]] || fail "dockwell token create printed no ticket"
 "$work/agent" join --data-dir "$work/agent.d" --name load-agent "$ticket" >"$work/join.log" 2>&1 || fail "the agent build didn't join"
-DOCKER_HOST=unix://$work/docker/docker.sock "$work/agent" run --data-dir "$work/agent.d" --log-format json >"$work/agent.log" 2>&1 &
+DOCKWELL_TEST_TRANSFER_MEMORY="$go_memory" DOCKER_HOST=unix://$work/docker/docker.sock "$work/agent" run --data-dir "$work/agent.d" --log-format json >"$work/agent.log" 2>&1 &
 agent_pid=$!
 pids+=("$agent_pid")
 for _ in $(seq 150); do
@@ -343,7 +372,10 @@ most=$(peak "$agent_pid")
 echo "four 1 MiB binary previews at once, in $((SECONDS - went)) s: agent at most $most MB, budget $max_mb MB"
 awk -v v="$most" -v l="$max_mb" 'BEGIN { exit !(v < l) }' || fail "the agent's memory after previews came to $most MB, past its budget of $max_mb"
 rm -f "$preview_file" "$work"/preview-*.json
-DOCKWELL_LOAD_COOKIE="$cookie" python3 "$root/scripts/artifact-load.py" run "$work" "$origin" "$id" "$agent_pid" "$max_mb" ||
+# LOAD_GO_MEMORY=0 also lets the harness measure an older binary.
+memory_log=()
+if [[ $go_memory == 1 ]]; then memory_log+=("$work/agent.log"); fi
+DOCKWELL_LOAD_COOKIE="$cookie" python3 "$root/scripts/artifact-load.py" run "$work" "$origin" "$id" "$agent_pid" "$max_mb" "${memory_log[@]}" ||
   fail "the artifact transfer run failed"
 own_id=$(api GET /v1/servers | jq -r '.servers[] | select(.controlServer) | .id')
 [[ -n $own_id ]] || fail "the control server isn't among the servers"
@@ -352,4 +384,7 @@ DOCKWELL_LOAD_COOKIE="$cookie" python3 "$root/scripts/artifact-load.py" run "$wo
   fail "the embedded-agent artifact transfer run failed"
 sleep 3
 echo "agent after artifact cleanup: $(rss "$agent_pid") MB RSS"
+if [[ $go_memory == 1 ]]; then
+  awk -v hz="$(getconf CLK_TCK)" '{printf "agent total CPU %.2fs, major faults %s\n", ($14 + $15) / hz, $12}' "/proc/$agent_pid/stat"
+fi
 echo "transfers-load: ok"

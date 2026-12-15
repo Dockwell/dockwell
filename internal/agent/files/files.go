@@ -79,6 +79,9 @@ const (
 	// settleAfter is how long after the last transfer the agent hands back the
 	// memory transfers used, as an upload's next part may follow at once.
 	settleAfter = 2 * time.Second
+	// Artifact work can go from upload to validation to export before the heap
+	// settles. Give the next part time to arrive before reclaiming code pages.
+	artifactPageoutAfter = 100 * time.Millisecond
 )
 
 // Server reads a server's files.
@@ -116,6 +119,11 @@ type Server struct {
 	// mu guards it and activeTransfers.
 	settle          *time.Timer
 	activeTransfers int
+	// Artifact work also requests pageout during shorter idle gaps. mu guards
+	// the timer and the pending request across overlapping transfers.
+	artifactPageout      *time.Timer
+	artifactPageoutAt    time.Time
+	artifactsNeedPageout bool
 
 	// mu is never held across anything that touches a disk.
 	mu    sync.Mutex
@@ -297,8 +305,48 @@ func (s *Server) holdTransferMemory() func() {
 		if s.activeTransfers != 0 {
 			return
 		}
+		if s.artifactsNeedPageout {
+			s.scheduleArtifactPageout(artifactPageoutAfter)
+		}
 		s.scheduleSettle()
 	}
+}
+
+// scheduleArtifactPageout is called with mu held.
+func (s *Server) scheduleArtifactPageout(after time.Duration) {
+	s.artifactPageoutAt = time.Now().Add(after)
+	if s.artifactPageout == nil {
+		s.artifactPageout = time.AfterFunc(after, s.pageoutArtifactsIfIdle)
+	} else {
+		s.artifactPageout.Reset(after)
+	}
+}
+
+func (s *Server) pageoutArtifactsIfIdle() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.activeTransfers != 0 || !s.artifactsNeedPageout {
+		return
+	}
+	if remaining := time.Until(s.artifactPageoutAt); remaining > 0 {
+		s.artifactPageout.Reset(remaining)
+		return
+	}
+	s.pageoutTransferPages()
+}
+
+// pageoutTransferPages is called with mu held and no transfers in progress.
+func (s *Server) pageoutTransferPages() {
+	wait := pageout.TryExecutable()
+	if !s.artifactsNeedPageout {
+		return
+	}
+	if wait > 0 {
+		s.scheduleArtifactPageout(wait)
+		return
+	}
+	s.artifactsNeedPageout = false
+	s.artifactPageout.Stop()
 }
 
 func (s *Server) settleSoon() {
@@ -331,7 +379,7 @@ func (s *Server) settleIfIdle() {
 	}
 
 	debug.FreeOSMemory()
-	pageout.Executable()
+	s.pageoutTransferPages()
 }
 
 // CheckPath refuses a path that isn't absolute, or that could read otherwise

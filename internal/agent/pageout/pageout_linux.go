@@ -5,6 +5,7 @@ package pageout
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"os"
 	"strconv"
@@ -32,7 +33,13 @@ func Enable() {
 // Executable asks Linux to reclaim read-only pages mapped from this
 // process's executable. Faults bring those pages back as they are used.
 func Executable() {
-	executable.reclaim(time.Now(), ownMappings, advise)
+	TryExecutable()
+}
+
+// TryExecutable reclaims like Executable and reports how long to wait if the
+// previous pass was too recent. A held transfer schedules its own pass.
+func TryExecutable() time.Duration {
+	return executable.reclaim(time.Now(), ownMappings, advise)
 }
 
 // Hold marks a transfer that runs code an idle agent doesn't, such as a fleet
@@ -75,14 +82,17 @@ func (r *reclaimer) hold(later func(settled func()), pageout func()) func() {
 	}
 }
 
-func (r *reclaimer) reclaim(now time.Time, mappings func() []mapping, advise func(mapping) error) {
+func (r *reclaimer) reclaim(now time.Time, mappings func() []mapping, advise func(mapping) error) time.Duration {
 	if !r.enabled.Load() || r.held.Load() > 0 {
-		return
+		return 0
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.disabled || now.Sub(r.last) < interval {
-		return
+	if r.disabled {
+		return 0
+	}
+	if wait := interval - now.Sub(r.last); wait > 0 {
+		return wait
 	}
 	r.last = now
 	for _, m := range mappings() {
@@ -90,9 +100,10 @@ func (r *reclaimer) reclaim(now time.Time, mappings func() []mapping, advise fun
 		case unix.EINVAL, unix.ENOSYS, unix.EOPNOTSUPP, unix.EPERM: //nolint:errorlint // advise returns the kernel errno directly
 			// Older kernels or a syscall filter may refuse MADV_PAGEOUT.
 			r.disabled = true
-			return
+			return 0
 		}
 	}
+	return 0
 }
 
 type mapping struct {
@@ -206,16 +217,60 @@ func advise(m mapping) error {
 	// with unused neighboring pages. Keep readahead for instructions, where
 	// it lets a transfer fault in nearby code together.
 	if m.executable {
-		return madvise(m, unix.MADV_PAGEOUT)
+		return pageoutMapping(m)
 	}
 	_ = madvise(m, unix.MADV_RANDOM)
-	if err := madvise(m, unix.MADV_PAGEOUT); err != nil {
+	if err := pageoutMapping(m); err != nil {
 		// Nothing was reclaimed, so nothing sparse follows: a kernel or
 		// filter that refuses pageout keeps ordinary readahead.
 		_ = madvise(m, unix.MADV_NORMAL)
 		return err
 	}
 	return nil
+}
+
+func pageoutMapping(m mapping) error {
+	observation := testObserver.Load()
+	if observation == nil {
+		return madvise(m, unix.MADV_PAGEOUT)
+	}
+	before := rssFileKiB()
+	err := madvise(m, unix.MADV_PAGEOUT)
+	after := rssFileKiB()
+	result := "success"
+	if err != nil {
+		observation.failures.Add(1)
+		result = err.Error()
+		var errno unix.Errno
+		if errors.As(err, &errno) {
+			if name := unix.ErrnoName(errno); name != "" {
+				result = name
+			}
+		}
+	}
+	observation.report(Attempt{Bytes: m.end - m.start, Result: result, RssFileBeforeKiB: before, RssFileAfterKiB: after})
+	return err
+}
+
+func rssFileKiB() int64 {
+	f, err := os.Open("/proc/self/status")
+	if err != nil {
+		return -1
+	}
+	defer f.Close()
+	lines := bufio.NewScanner(f)
+	for lines.Scan() {
+		if value, ok := strings.CutPrefix(lines.Text(), "RssFile:"); ok {
+			fields := strings.Fields(value)
+			if len(fields) == 2 && fields[1] == "kB" {
+				if kib, err := strconv.ParseInt(fields[0], 10, 64); err == nil {
+					return kib
+				}
+			}
+			break
+		}
+	}
+	return -1
 }
 
 // madvise is a variable so a test can refuse one piece of advice.
