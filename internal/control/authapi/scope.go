@@ -125,6 +125,7 @@ var idNames = map[string]string{
 	dockwellv1connect.PreviewServicePlanPreviewPolicyProcedure:                 "environment",
 	dockwellv1connect.PreviewServiceApprovePreviewProcedure:                    "environment",
 	dockwellv1connect.PreviewServiceRevokePreviewAuthorizationProcedure:        "environment",
+	dockwellv1connect.PreviewServiceSharePreviewValueProcedure:                 "environment",
 }
 
 // serviceFields are the calls whose service field names a service to read, by
@@ -209,6 +210,8 @@ var requestBound = map[string]bool{
 	// Counts hold nothing to place, so CountEvents places each event itself, as
 	// ListEvents' list is narrowed, and counts what the caller may list (#639).
 	dockwellv1connect.EventServiceCountEventsProcedure: true,
+	// Preview shared values list is already scoped to the project/environment named in the request (ADR 0139).
+	dockwellv1connect.PreviewServiceListPreviewSharedValuesProcedure: true,
 }
 
 // containerLogs are the calls that, given a server, read a container there

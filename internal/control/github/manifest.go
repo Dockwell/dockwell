@@ -23,6 +23,7 @@ type Manifest struct {
 	URL         string            `json:"url"`
 	Hook        ManifestHook      `json:"hook_attributes"`
 	RedirectURL string            `json:"redirect_url"`
+	CallbackURL string            `json:"callback_url,omitempty"`
 	SetupURL    string            `json:"setup_url"`
 	Public      bool              `json:"public"`
 	Permissions map[string]string `json:"default_permissions"`
@@ -54,6 +55,7 @@ func NewManifest(panel *url.URL, id string) Manifest {
 		URL:         base,
 		Hook:        ManifestHook{URL: base + "/hooks/github/" + url.PathEscape(id), Active: true},
 		RedirectURL: base + "/settings/integrations/github/created",
+		CallbackURL: base + "/profile/github/linked",
 		SetupURL:    base + "/settings/integrations/github/" + url.PathEscape(id) + "/installed",
 		Public:      false,
 		Permissions: map[string]string{

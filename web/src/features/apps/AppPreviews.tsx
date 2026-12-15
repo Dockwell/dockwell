@@ -31,6 +31,7 @@ import { useApp } from "./AppContext";
 import { environmentOf } from "./app";
 import { shortCommit } from "./Build";
 import { PreviewApproveSheet } from "./PreviewApproveSheet";
+import { PreviewRulesSheet } from "./PreviewRulesSheet";
 import { usePlaces } from "./useServices";
 import "./AppPreviews.css";
 
@@ -106,6 +107,8 @@ export function AppPreviews() {
 
   const [approving, setApproving] = useState<Preview | null>(null);
   const [openingBranch, setOpeningBranch] = useState(false);
+  const [editingRules, setEditingRules] = useState(false);
+  const [savingCertRules, setSavingCertRules] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const here = { environment: envId };
@@ -114,15 +117,20 @@ export function AppPreviews() {
   const mayClose = may(PreviewService.method.closePreview, here);
   const mayOpen = may(PreviewService.method.openPreview, here);
   const mayRedeploy = may(PreviewService.method.redeployPreview, here);
+  const mayPlanPolicy = may(PreviewService.method.planPreviewPolicy, here);
 
   const previews = query.data?.previews ?? [];
   const policy = query.data?.policy;
   const enabled = Boolean(policy?.enabled);
   const editorWarning = query.data?.editorWarning ?? "";
   const missingPRPerm = Boolean(query.data?.pullRequestsPermissionMissing);
+  const missingPRWrite = Boolean(query.data?.pullRequestsWriteMissing);
+  const wildcardCertUnconfirmed = Boolean(query.data?.wildcardCertUnconfirmed);
+  const sharedValueCount = query.data?.sharedValueCount ?? 0;
   const permissionsUrl = query.data?.permissionsUrl ?? "";
   const activeCount = query.data?.activeCount ?? 0;
   const maxPreviews = policy?.maxPreviews || 5;
+  const sourceEnvName = query.data?.sourceEnvironmentName ?? place?.name ?? "";
 
   const { openPreviews, closedPreviews } = useMemo(() => {
     const open: Preview[] = [];
@@ -207,6 +215,41 @@ export function AppPreviews() {
     }
   };
 
+  const handleSaveRulesForCert = async () => {
+    if (!policy) return;
+    setSavingCertRules(true);
+    try {
+      const client = createClient(PreviewService, transport);
+      const res = await client.planPreviewPolicy({
+        id: envId,
+        project: projectId,
+        enabled: policy.enabled,
+        server: policy.server,
+        zone: policy.zone,
+        dnsProvider: policy.dnsProvider,
+        repository: policy.repositoryName,
+        repositoryId: policy.repositoryId,
+        selection: policy.selection,
+        label: policy.label,
+        includeDrafts: policy.includeDrafts,
+        maxPreviews: policy.maxPreviews,
+        ttlDays: policy.ttlDays,
+      });
+      if (res.change?.id) {
+        changeSheet.open({ kind: "change", id: res.change.id });
+      }
+      void query.refetch();
+    } catch (err) {
+      setFeedback({
+        tone: "critical",
+        title: t`Can't save preview rules`,
+        description: sentence(err),
+      });
+    } finally {
+      setSavingCertRules(false);
+    }
+  };
+
   if (query.isPending || places.isPending) {
     return (
       <Loading label={t`Loading previews`}>
@@ -241,19 +284,41 @@ export function AppPreviews() {
 
   if (!enabled && openPreviews.length === 0 && closedPreviews.length === 0) {
     return (
-      <EmptyState
-        icon="branch"
-        title={<Trans>Previews aren't enabled for this environment</Trans>}
-        action={
-          <RouterButtonLink to="/settings/integrations" size="lg">
-            <Trans>Connect GitHub</Trans>
-          </RouterButtonLink>
-        }
-      >
-        <p>
-          <Trans>Connect GitHub and enable preview rules to open a preview for each pull request.</Trans>
-        </p>
-      </EmptyState>
+      <>
+        <EmptyState
+          icon="branch"
+          title={<Trans>Previews aren't enabled for this environment</Trans>}
+          action={
+            mayPlanPolicy.allowed ? (
+              <Button size="lg" icon="settings" onClick={() => setEditingRules(true)}>
+                <Trans>Set up preview rules</Trans>
+              </Button>
+            ) : (
+              <RouterButtonLink to="/settings/integrations" size="lg">
+                <Trans>Connect GitHub</Trans>
+              </RouterButtonLink>
+            )
+          }
+        >
+          <p>
+            <Trans>Enable preview rules to open a preview for each pull request or branch.</Trans>
+          </p>
+        </EmptyState>
+        {editingRules ? (
+          <PreviewRulesSheet
+            projectId={projectId}
+            environmentId={envId}
+            environmentName={sourceEnvName}
+            policy={policy}
+            onPlanned={(changeId) => {
+              setEditingRules(false);
+              changeSheet.open({ kind: "change", id: changeId });
+              void query.refetch();
+            }}
+            onClose={() => setEditingRules(false)}
+          />
+        ) : null}
+      </>
     );
   }
 
@@ -303,6 +368,46 @@ export function AppPreviews() {
           >
             <Trans>Grant Pull requests permission on GitHub to open pull request previews.</Trans>
           </Callout>
+        ) : wildcardCertUnconfirmed ? (
+          <Callout
+            tone="warning"
+            title={t`Preview wildcard certificate needs confirmation`}
+            actions={
+              mayPlanPolicy.allowed ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={savingCertRules}
+                  onClick={() => void handleSaveRulesForCert()}
+                >
+                  <Trans>Save rules</Trans>
+                </Button>
+              ) : undefined
+            }
+          >
+            <Trans>Save preview rules to pair the wildcard certificate with the preview server.</Trans>
+          </Callout>
+        ) : missingPRWrite ? (
+          <Callout
+            tone="info"
+            title={t`Pull request comments need write permission`}
+            actions={
+              permissionsUrl ? (
+                <ButtonLink
+                  size="sm"
+                  variant="secondary"
+                  icon="external"
+                  href={permissionsUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <Trans>Update permissions on GitHub</Trans>
+                </ButtonLink>
+              ) : undefined
+            }
+          >
+            <Trans>Grant Pull requests (read and write) on GitHub to post preview comments on pull requests.</Trans>
+          </Callout>
         ) : null}
 
         {openPreviews.length === 0 ? (
@@ -342,18 +447,41 @@ export function AppPreviews() {
       </section>
 
       <aside className="app-previews-aside">
-        {policy ? <PreviewRulesPanel policy={policy} activeCount={activeCount} /> : null}
+        {policy ? (
+          <PreviewRulesPanel
+            policy={policy}
+            activeCount={activeCount}
+            canEdit={mayPlanPolicy.allowed}
+            onEdit={() => setEditingRules(true)}
+          />
+        ) : null}
         {closedPreviews.length > 0 ? <RecentlyClosedPanel previews={closedPreviews} /> : null}
       </aside>
 
       {approving ? (
         <PreviewApproveSheet
           preview={approving}
+          sharedValueCount={sharedValueCount}
           onApproved={(msg) => {
             setFeedback({ tone: "healthy", title: msg.title, description: msg.description });
             void query.refetch();
           }}
           onClose={() => setApproving(null)}
+        />
+      ) : null}
+
+      {editingRules ? (
+        <PreviewRulesSheet
+          projectId={projectId}
+          environmentId={envId}
+          environmentName={sourceEnvName}
+          policy={policy}
+          onPlanned={(changeId) => {
+            setEditingRules(false);
+            changeSheet.open({ kind: "change", id: changeId });
+            void query.refetch();
+          }}
+          onClose={() => setEditingRules(false)}
         />
       ) : null}
 
@@ -644,7 +772,17 @@ function PreviewCard({
   );
 }
 
-function PreviewRulesPanel({ policy, activeCount }: { policy: PreviewPolicy; activeCount: number }) {
+function PreviewRulesPanel({
+  policy,
+  activeCount,
+  canEdit,
+  onEdit,
+}: {
+  policy: PreviewPolicy;
+  activeCount: number;
+  canEdit: boolean;
+  onEdit: () => void;
+}) {
   const { t } = useLingui();
   const limit = policy.maxPreviews || 5;
   const ttl = policy.ttlDays || 7;
@@ -659,6 +797,11 @@ function PreviewRulesPanel({ policy, activeCount }: { policy: PreviewPolicy; act
         <h2 id="preview-rules-title" className="dw-panel-title">
           <Trans>Preview rules</Trans>
         </h2>
+        {canEdit ? (
+          <Button size="sm" variant="ghost" onClick={onEdit}>
+            <Trans>Edit</Trans>
+          </Button>
+        ) : null}
       </div>
       <div className="dw-panel-body">
         <dl className="preview-rules-list">

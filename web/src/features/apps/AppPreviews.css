@@ -349,3 +349,21 @@
     gap: var(--space-1);
   }
 }
+
+.preview-rules-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.preview-rules-numbers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 520px) {
+  .preview-rules-numbers {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

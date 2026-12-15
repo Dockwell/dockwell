@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { timestampDate } from "@bufbuild/protobuf/wkt";
+import { createClient } from "@connectrpc/connect";
+import { useQuery, useTransport } from "@connectrpc/connect-query";
 import {
   type Change,
   ChangeService,
@@ -8,6 +10,8 @@ import {
   ConnectionService,
   DatabaseService,
   type EnvironmentVariable,
+  PreviewService,
+  PreviewSharedValueKind,
 } from "@dockwell/api";
 import {
   Button,
@@ -23,6 +27,7 @@ import {
   Switch,
   Table,
   type TableColumn,
+  Tag,
   TextField,
   useMediaQuery,
 } from "@dockwell/ui";
@@ -71,7 +76,7 @@ import {
   envRows,
 } from "./envEdit";
 import { parseEnv, validEnvName } from "./form";
-import { useServices } from "./useServices";
+import { usePlaces, useServices } from "./useServices";
 import { useWorkloadControls } from "./workload";
 
 /**
@@ -91,14 +96,38 @@ export function AppEnvironment({ changeFirst }: { changeFirst?: string | undefin
   const { service, state } = useApp();
   const phone = useMediaQuery(PHONE_QUERY);
   const sheet = useChangeSheet();
+  const transport = useTransport();
+  const places = usePlaces();
   const name = nameOf(service);
   const environment = environmentOf(service);
+  const projectId = places.place(environment)?.scope ?? "";
   const store = useAllVariables(environment);
+  const may = useMay();
+  const mayPlan = may(ChangeService.method.proposeChange, { environment });
+  const mayListSharedValues = may(PreviewService.method.listPreviewSharedValues, { environment });
+  const maySharePreview = may(PreviewService.method.sharePreviewValue, { environment });
+  const sharedValuesQuery = useQuery(
+    PreviewService.method.listPreviewSharedValues,
+    { project: projectId, environment },
+    { enabled: mayListSharedValues.allowed && projectId !== "" && environment !== "" },
+  );
+  const previewSharedSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const v of sharedValuesQuery.data?.values ?? []) {
+      const k =
+        v.kind === PreviewSharedValueKind.SECRET
+          ? "secret"
+          : v.kind === PreviewSharedValueKind.VARIABLE
+            ? "variable"
+            : "";
+      if (k) set.add(`${k}:${v.name}`);
+    }
+    return set;
+  }, [sharedValuesQuery.data]);
   // A secret it uses reveals here as on Variables, with a passkey, for a minute.
   const reveals = useReveals(environment);
   const [pending, setPending] = useDraft(service.id);
-  const may = useMay();
-  const mayPlan = may(ChangeService.method.proposeChange, { environment });
+  const [previewShareError, setPreviewShareError] = useState<string | null>(null);
   const redeploy = mayRestartApp(service, state, may);
   const { restart } = useWorkloadControls();
   // While the plan sheet is open, it has the keyboard: ⌘↵ there applies.
@@ -195,16 +224,60 @@ export function AppEnvironment({ changeFirst }: { changeFirst?: string | undefin
     ...(asRoot(service) ? [name] : []),
     ...others.filter((o) => asRoot(apps?.find((s) => s.id === o.id))).map((o) => o.name),
   ];
+  const togglePreviewShare = useCallback(
+    async (row: EnvRow, nextShared: boolean) => {
+      if (!row.now) return;
+      const isSecret = row.now.kind === "secret";
+      const kind = isSecret ? PreviewSharedValueKind.SECRET : PreviewSharedValueKind.VARIABLE;
+      const targetName = row.now.kind === "secret" || row.now.kind === "variable" ? row.now.from : row.name;
+      setPreviewShareError(null);
+      try {
+        const client = createClient(PreviewService, transport);
+        const res = await client.sharePreviewValue({
+          id: environment,
+          project: projectId,
+          kind,
+          name: targetName,
+          shared: nextShared,
+        });
+        if (res.change?.id) {
+          sheet.open({
+            kind: "change",
+            id: res.change.id,
+            onClose: () => {
+              void sharedValuesQuery.refetch();
+            },
+          });
+        } else {
+          void sharedValuesQuery.refetch();
+        }
+      } catch (err) {
+        setPreviewShareError(sentence(err));
+      }
+    },
+    [environment, projectId, sheet, sharedValuesQuery, transport],
+  );
+
   // Names a link sets read from a connection: they change there, not here.
   const linked = useLinkedNames(environment, service);
-  const columns = useColumns(phone, service.id, store.isPending, store.data?.variables, linked, {
-    change: (row) => setChanging(row.name),
-    remove: (row) => put({ op: "remove", name: row.name }),
-    share: (row) => put({ op: "share", name: row.name, value: row.now?.value ?? "" }),
-    secret: (row) => put({ op: "secret", name: row.name }),
-    show: (row, value) => put({ op: "change", name: row.name, value }),
-    revert,
-  });
+  const columns = useColumns(
+    phone,
+    service.id,
+    store.isPending,
+    store.data?.variables,
+    linked,
+    previewSharedSet,
+    maySharePreview.allowed,
+    {
+      change: (row) => setChanging(row.name),
+      remove: (row) => put({ op: "remove", name: row.name }),
+      share: (row) => put({ op: "share", name: row.name, value: row.now?.value ?? "" }),
+      secret: (row) => put({ op: "secret", name: row.name }),
+      show: (row, value) => put({ op: "change", name: row.name, value }),
+      revert,
+      togglePreviewShare: (row, next) => void togglePreviewShare(row, next),
+    },
+  );
 
   if (!readable) {
     return (
@@ -243,6 +316,11 @@ export function AppEnvironment({ changeFirst }: { changeFirst?: string | undefin
             }
           >
             <Trans>Redeploy {name} so it can reach other apps by their private names.</Trans>
+          </Callout>
+        ) : null}
+        {previewShareError ? (
+          <Callout tone="critical" title={t`Can't update preview sharing`}>
+            {previewShareError}
           </Callout>
         ) : null}
         {/* For someone who may not plan here, it's there to read, with why (ADR 0059). */}
@@ -517,6 +595,16 @@ interface RowActions {
   /** Shows one of the app's own that was hidden, with the value a passkey revealed. */
   show: (row: EnvRow, value: string) => void;
   revert: (name: string) => void;
+  /** Marks or unmarks a saved value as "Shared with previews" (ADR 0139). */
+  togglePreviewShare: (row: EnvRow, nextShared: boolean) => void;
+}
+
+function previewShareKey(row: EnvRow): string | null {
+  if (!row.now || row.pending) return null;
+  if (row.now.kind === "secret") return `secret:${row.now.from}`;
+  if (row.now.kind === "variable") return `variable:${row.now.from}`;
+  if (row.now.kind === "own") return `variable:${row.name}`;
+  return null;
 }
 
 /** The link to a connection a row's name reads through, if any: one of the environment's, not changed here. */
@@ -532,6 +620,8 @@ function useColumns(
   loading: boolean,
   store: readonly EnvironmentVariable[] | undefined,
   linked: ReadonlyMap<string, LinkedName>,
+  previewShared: ReadonlySet<string>,
+  canShareWithPreviews: boolean,
   on: RowActions,
 ): TableColumn<EnvRow & { id: string }>[] {
   const { t } = useLingui();
@@ -561,12 +651,15 @@ function useColumns(
           : op === "remove"
             ? t`removed, not applied`
             : "";
+    const psKey = previewShareKey(row);
+    const isPreviewShared = psKey !== null && previewShared.has(psKey);
     return (
       <span className="app-env-key">
         <span aria-hidden="true" className={cx("app-env-mark", op && `is-${op}`)}>
           {op ? MARK[op] : "·"}
         </span>
         <code className="app-env-name">{row.name}</code>
+        {isPreviewShared ? <Tag>{t`Shared with previews`}</Tag> : null}
         {said ? <span className="dw-sr">, {said}</span> : null}
       </span>
     );
@@ -620,6 +713,23 @@ function useColumns(
             off={secretOff(cantMakeSecret(row, store), name) || undefined}
           />
         ) : null}
+        {canShareWithPreviews && previewShareKey(row) !== null ? (
+          <Button
+            className="app-env-act-preview-share"
+            size="sm"
+            variant="ghost"
+            icon="branch"
+            aria-label={
+              previewShared.has(previewShareKey(row) ?? "")
+                ? t`Stop sharing ${name} with previews`
+                : t`Share ${name} with previews`
+            }
+            title={
+              previewShared.has(previewShareKey(row) ?? "") ? t`Stop sharing with previews` : t`Share with previews`
+            }
+            onClick={() => on.togglePreviewShare(row, !previewShared.has(previewShareKey(row) ?? ""))}
+          />
+        ) : null}
         {row.now?.kind === "runtime" ? null : (
           <Button
             className="app-env-act-remove"
@@ -656,6 +766,15 @@ function useColumns(
         off: secretOff(cantMakeSecret(row, store), name) || undefined,
         onSelect: () => on.secret(row),
       });
+    if (canShareWithPreviews && previewShareKey(row) !== null) {
+      const sharedNow = previewShared.has(previewShareKey(row) ?? "");
+      items.push({
+        id: "preview-share",
+        icon: "branch",
+        label: sharedNow ? t`Stop sharing with previews` : t`Share with previews`,
+        onSelect: () => on.togglePreviewShare(row, !sharedNow),
+      });
+    }
     if (row.now?.kind !== "runtime")
       items.push({ id: "remove", icon: "trash", label: t`Remove`, danger: true, onSelect: () => on.remove(row) });
     return <ActionMenu label={t`Actions for ${name}`} actions={items} />;

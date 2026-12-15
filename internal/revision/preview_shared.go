@@ -1,0 +1,821 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package revision
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"google.golang.org/protobuf/proto"
+
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/changesummary"
+	"github.com/dockwell/dockwell/internal/fault"
+	"github.com/dockwell/dockwell/internal/id"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/alert"
+	"github.com/dockwell/dockwell/internal/resource/backuppolicy"
+	"github.com/dockwell/dockwell/internal/resource/connection"
+	"github.com/dockwell/dockwell/internal/resource/service"
+	"github.com/dockwell/dockwell/internal/resource/variable"
+	"github.com/dockwell/dockwell/internal/scope"
+	"github.com/dockwell/dockwell/internal/seal"
+	"github.com/dockwell/dockwell/internal/store"
+)
+
+// PreviewSharedKind names the three kinds of source values an admin may mark
+// "Shared with previews" (ADR 0139, section 7). Registry logins and deploy keys
+// are never shared.
+const (
+	PreviewSharedVariable   = "variable"
+	PreviewSharedSecret     = "secret"
+	PreviewSharedConnection = "connection"
+)
+
+// PreviewCredentialManager issues and revokes per-preview integration credentials
+// tracked in preview_resources provenance (ADR 0099, ADR 0139).
+type PreviewCredentialManager interface {
+	Issue(ctx context.Context, connectionName, previewEnvID string, generation uint32) (credRef string, ok bool, err error)
+	Revoke(ctx context.Context, connectionName, credentialRef string) error
+}
+
+// purposeSealer is implemented by *secrets.Keeper and *seal.Key adapters to seal
+// preview_shared_values records under the install's key with a bound purpose.
+type purposeSealer interface {
+	SealPurpose(purpose string, plaintext []byte) []byte
+	OpenPurpose(purpose string, sealed []byte) ([]byte, error)
+}
+
+// SetPreviewSealer configures a *seal.Key for sealing preview_shared_values
+// records when Engine was constructed without a *secrets.Keeper.
+func (e *Engine) SetPreviewSealer(k *seal.Key) { e.previewSealer = k }
+
+// SetPreviewCredentials configures per-preview integration credential issuance
+// and teardown revocation (ADR 0099, ADR 0139).
+func (e *Engine) SetPreviewCredentials(m PreviewCredentialManager) { e.previewCreds = m }
+
+// SetOnSourceProtected registers a callback fired after an environment becomes
+// protected so the previews controller can plan and apply removing shared values
+// from active previews of that source environment (ADR 0139, section 7).
+func (e *Engine) SetOnSourceProtected(fn func(ctx context.Context, sourceEnvID string)) {
+	e.onSourceProtected = fn
+}
+
+// PreviewSharedRecord is the JSON payload sealed inside preview_shared_values.sealed_record.
+type PreviewSharedRecord struct {
+	ID                  string `json:"id"`
+	ProjectID           string `json:"project_id"`
+	SourceEnvironmentID string `json:"source_environment_id"`
+	Kind                string `json:"kind"`
+	Name                string `json:"name"`
+	SourceProtected     bool   `json:"source_protected"`
+	CreatedBy           string `json:"created_by"`
+}
+
+// PreviewSharedValueInfo is the decoded metadata of one active sharing mark
+// (never contains secret values).
+type PreviewSharedValueInfo struct {
+	ID                  string
+	ProjectID           string
+	SourceEnvironmentID string
+	Kind                string
+	Name                string
+	SourceProtected     bool
+	CreatedBy           string
+	CreatedAt           int64 // Unix milliseconds
+}
+
+// previewShareOp is persisted on Plan so commitOwned creates or revokes the
+// sealed preview_shared_values row atomically inside e.db.Revise.
+type previewShareOp struct {
+	Create   *store.PreviewSharedValue `json:"create,omitempty"`
+	RevokeID string                    `json:"revoke_id,omitempty"`
+}
+
+// PreviewShareValueRequest asks to plan marking or unmarking one source value as
+// shared with same-repository previews authorized with shared-values.
+type PreviewShareValueRequest struct {
+	ProjectID           string
+	SourceEnvironmentID string
+	Kind                string // "variable", "secret", or "connection"
+	Name                string
+	Shared              bool
+	Summary             string
+	By                  By
+}
+
+// PreviewStripSharedValuesRequest asks to plan removing shared values from one
+// live preview environment after its source environment became protected.
+type PreviewStripSharedValuesRequest struct {
+	PreviewEnvID string
+	SourceName   string
+	By           By
+}
+
+func previewSharedPurpose(markID, sourceEnvID string) string {
+	return "preview.shared_value:" + markID + ":" + sourceEnvID
+}
+
+func (e *Engine) sealPreviewShared(rec PreviewSharedRecord) ([]byte, error) {
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		return nil, err
+	}
+	purpose := previewSharedPurpose(rec.ID, rec.SourceEnvironmentID)
+	if e.previewSealer != nil {
+		return e.previewSealer.Seal(purpose, raw), nil
+	}
+	if ps, ok := e.sealer.(purposeSealer); ok && ps != nil {
+		return ps.SealPurpose(purpose, raw), nil
+	}
+	return nil, errors.New("preview shared value sealer is not configured on this control plane")
+}
+
+func (e *Engine) openPreviewShared(row store.PreviewSharedValue) (PreviewSharedRecord, error) {
+	purpose := previewSharedPurpose(row.ID, row.SourceEnvironmentID)
+	var (
+		plain []byte
+		err   error
+	)
+	switch {
+	case e.previewSealer != nil:
+		plain, err = e.previewSealer.Open(purpose, row.SealedRecord)
+	case e.sealer != nil:
+		if ps, ok := e.sealer.(purposeSealer); ok && ps != nil {
+			plain, err = ps.OpenPurpose(purpose, row.SealedRecord)
+		} else {
+			return PreviewSharedRecord{}, errors.New("preview shared value sealer is not configured on this control plane")
+		}
+	default:
+		return PreviewSharedRecord{}, errors.New("preview shared value sealer is not configured on this control plane")
+	}
+	if err != nil {
+		return PreviewSharedRecord{}, fmt.Errorf("can't open preview shared value %s: %w", row.ID, err)
+	}
+	var rec PreviewSharedRecord
+	if err := json.Unmarshal(plain, &rec); err != nil {
+		return PreviewSharedRecord{}, fmt.Errorf("can't read preview shared value %s: %w", row.ID, err)
+	}
+	if rec.ID != row.ID || rec.SourceEnvironmentID != row.SourceEnvironmentID || rec.ProjectID != row.ProjectID || rec.SourceProtected != row.SourceProtected {
+		return PreviewSharedRecord{}, fmt.Errorf("preview shared value %s failed integrity binding check", row.ID)
+	}
+	return rec, nil
+}
+
+// PlanPreviewShareValue plans creating or revoking a sealed preview_shared_values
+// mark and updating PreviewPolicy.shared_value_ids in one revision (ADR 0139, section 7).
+func (e *Engine) PlanPreviewShareValue(ctx context.Context, req PreviewShareValueRequest) (*Plan, *PreviewSharedValueInfo, error) {
+	kind := strings.TrimSpace(strings.ToLower(req.Kind))
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		return nil, nil, fault.New(ErrInvalid, "name the variable, secret, or connection to share with previews")
+	}
+	switch kind {
+	case PreviewSharedVariable, PreviewSharedSecret, PreviewSharedConnection:
+	case "registry.login", "registry_login", "git.deploy_key", "deploy_key":
+		return nil, nil, fault.New(ErrInvalid, "registry logins and deploy keys are never shared with previews")
+	default:
+		return nil, nil, fault.New(ErrInvalid, "only a variable, secret, or connection can be shared with previews, not %q", req.Kind)
+	}
+
+	var (
+		srcRec       store.Resource
+		srcSpec      resourcev1.Environment
+		srcProtected bool
+		orgID        string
+		connEdit     *Edit
+		existingIDs  []string
+		existingRec  map[string]PreviewSharedRecord
+	)
+	if err := e.db.View(ctx, func(tx *store.Tx) error {
+		var err error
+		org, err := tx.Organization(ctx)
+		if err != nil {
+			return err
+		}
+		orgID = org.ID
+		srcRec, err = tx.GetResourceByID(ctx, req.SourceEnvironmentID)
+		if err != nil || srcRec.Kind != string(scope.EnvironmentKind) || srcRec.Spec == nil {
+			return fault.New(ErrNotFound, "source environment %s was not found", req.SourceEnvironmentID)
+		}
+		if err := proto.Unmarshal(srcRec.Spec, &srcSpec); err != nil {
+			return err
+		}
+		if srcSpec.GetPreview() != nil {
+			return fault.New(ErrInvalid, "environment %s is a preview environment and cannot share values with previews", srcRec.Name)
+		}
+		if req.ProjectID != "" && srcRec.Scope != req.ProjectID {
+			return fault.New(ErrNotFound, "source environment %s was not found in project %s", req.SourceEnvironmentID, req.ProjectID)
+		}
+		req.ProjectID = srcRec.Scope
+		srcProtected = scope.ProtectedSpec(srcRec.Name, srcRec.Spec)
+
+		// Load active marks currently referenced by the policy.
+		existingIDs = slices.Clone(srcSpec.GetPreviews().GetSharedValueIds())
+		existingRec = make(map[string]PreviewSharedRecord, len(existingIDs))
+		for _, mid := range existingIDs {
+			row, merr := tx.GetPreviewSharedValue(ctx, mid)
+			if merr != nil || row.RevokedAt != nil || row.SourceEnvironmentID != srcRec.ID {
+				continue
+			}
+			if opened, oerr := e.openPreviewShared(row); oerr == nil {
+				existingRec[mid] = opened
+			}
+		}
+
+		if !req.Shared {
+			return nil
+		}
+
+		// Verify the named value exists and is eligible to be shared.
+		switch kind {
+		case PreviewSharedSecret:
+			r, serr := tx.GetResource(ctx, string(variable.SecretKind), srcRec.ID, name)
+			if serr != nil || r.Spec == nil {
+				return fault.New(ErrNotFound, "secret %s was not found in environment %s", name, srcRec.Name)
+			}
+		case PreviewSharedVariable:
+			found := false
+			if r, verr := tx.GetResource(ctx, string(variable.VariableKind), srcRec.ID, name); verr == nil && r.Spec != nil {
+				found = true
+			}
+			if !found {
+				// Also allow marking a hidden inline variable on a service in srcRec.ID ("KEY" or "svc/KEY").
+				svcs, serr := tx.ListResources(ctx, srcRec.ID, string(service.Kind))
+				if serr != nil {
+					return serr
+				}
+				wantSvc, wantKey, hasSlash := strings.Cut(name, "/")
+				for i := range svcs {
+					if svcs[i].Spec == nil {
+						continue
+					}
+					if hasSlash && svcs[i].Name != wantSvc {
+						continue
+					}
+					dec, derr := e.decode(ctx, tx, store.InRevision(svcs[i].ID, svcs[i].Kind, svcs[i].Revision), svcs[i].Spec)
+					if derr != nil {
+						continue
+					}
+					svcSpec, ok := dec.(*resourcev1.Service)
+					if !ok || svcSpec.GetApp() == nil {
+						continue
+					}
+					key := name
+					if hasSlash {
+						key = wantKey
+					}
+					if _, exists := svcSpec.GetApp().GetEnv()[key]; exists {
+						found = true
+						break
+					}
+				}
+			}
+			if !found {
+				return fault.New(ErrNotFound, "variable %s was not found in environment %s", name, srcRec.Name)
+			}
+		case PreviewSharedConnection:
+			cr, cerr := tx.GetResource(ctx, string(variable.ConnectionKind), orgID, name)
+			if cerr != nil || cr.Spec == nil {
+				return fault.New(ErrNotFound, "connection %s was not found", name)
+			}
+			dec, derr := e.decode(ctx, tx, store.InRevision(cr.ID, cr.Kind, cr.Revision), cr.Spec)
+			if derr != nil {
+				return derr
+			}
+			cs, ok := dec.(*resourcev1.ConnectionSpec)
+			if !ok {
+				return fault.New(ErrNotFound, "connection %s was not found", name)
+			}
+			if !connection.Reaches(cs, req.ProjectID) {
+				return fault.New(ErrInvalid, "connection %s does not reach project %s, so it cannot be shared with its previews. Update the connection's reach first", name, req.ProjectID)
+			}
+			// Connections used by backups or alerts never serve apps or previews (ADR 0099).
+			if err := e.checkConnectionEligibleForPreviews(ctx, tx, name); err != nil {
+				return err
+			}
+			if !cs.GetSharedWithPreviews() {
+				nextConn := proto.CloneOf(cs)
+				nextConn.SharedWithPreviews = true
+				connEdit = &Edit{
+					Ref:  resource.Ref{Kind: variable.ConnectionKind, Scope: orgID, Name: name},
+					Spec: nextConn,
+					Base: cr.Revision,
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, nil, err
+	}
+
+	nextEnv := proto.CloneOf(&srcSpec)
+	if nextEnv.Previews == nil {
+		nextEnv.Previews = &resourcev1.PreviewPolicy{}
+	}
+	var (
+		op   *previewShareOp
+		info *PreviewSharedValueInfo
+	)
+	now := e.clockNow()
+
+	if req.Shared {
+		for _, mid := range existingIDs {
+			rec, ok := existingRec[mid]
+			if ok && rec.Kind == kind && rec.Name == name && rec.SourceProtected == srcProtected {
+				return nil, nil, fault.New(ErrAlreadyExists, "%s %s is already shared with previews on %s", kind, name, srcRec.Name)
+			}
+		}
+		markID := id.New(id.PreviewSharedValue)
+		rec := PreviewSharedRecord{
+			ID:                  markID,
+			ProjectID:           req.ProjectID,
+			SourceEnvironmentID: srcRec.ID,
+			Kind:                kind,
+			Name:                name,
+			SourceProtected:     srcProtected,
+			CreatedBy:           req.By.Actor,
+		}
+		sealed, err := e.sealPreviewShared(rec)
+		if err != nil {
+			return nil, nil, err
+		}
+		row := store.PreviewSharedValue{
+			ID:                  markID,
+			ProjectID:           req.ProjectID,
+			SourceEnvironmentID: srcRec.ID,
+			SourceProtected:     srcProtected,
+			SealedRecord:        sealed,
+			CreatedBy:           req.By.Actor,
+			CreatedAt:           now,
+		}
+		op = &previewShareOp{Create: &row}
+		nextEnv.Previews.SharedValueIds = append(slices.Clone(existingIDs), markID)
+		info = &PreviewSharedValueInfo{
+			ID:                  markID,
+			ProjectID:           req.ProjectID,
+			SourceEnvironmentID: srcRec.ID,
+			Kind:                kind,
+			Name:                name,
+			SourceProtected:     srcProtected,
+			CreatedBy:           req.By.Actor,
+			CreatedAt:           now.UnixMilli(),
+		}
+	} else {
+		var foundID string
+		var keptIDs []string
+		for _, mid := range existingIDs {
+			rec, ok := existingRec[mid]
+			if ok && rec.Kind == kind && rec.Name == name && foundID == "" {
+				foundID = mid
+				continue
+			}
+			keptIDs = append(keptIDs, mid)
+		}
+		if foundID == "" {
+			return nil, nil, fault.New(ErrNotFound, "%s %s is not currently shared with previews on %s", kind, name, srcRec.Name)
+		}
+		op = &previewShareOp{RevokeID: foundID}
+		nextEnv.Previews.SharedValueIds = keptIDs
+		info = &PreviewSharedValueInfo{
+			ID:                  foundID,
+			ProjectID:           req.ProjectID,
+			SourceEnvironmentID: srcRec.ID,
+			Kind:                kind,
+			Name:                name,
+			SourceProtected:     srcProtected,
+		}
+	}
+
+	edits := []Edit{{
+		Ref:          resource.Ref{Kind: scope.EnvironmentKind, Scope: req.ProjectID, Name: srcRec.Name},
+		Spec:         nextEnv,
+		Base:         srcRec.Revision,
+		previewOwned: true,
+	}}
+	if connEdit != nil {
+		edits = append(edits, *connEdit)
+	}
+	action := "share"
+	if !req.Shared {
+		action = "unshare"
+	}
+	summary := strings.TrimSpace(req.Summary)
+	if summary == "" {
+		if req.Shared {
+			summary = fmt.Sprintf("Share %s %s with previews on %s", kind, name, srcRec.Name)
+		} else {
+			summary = fmt.Sprintf("Stop sharing %s %s with previews on %s", kind, name, srcRec.Name)
+		}
+	}
+	prop := Proposal{
+		Summary: summary,
+		SummaryMessage: changesummary.New(changesummary.SharePreviewValue, map[string]string{
+			"action":      action,
+			"kind":        kind,
+			"name":        name,
+			"environment": srcRec.Name,
+		}),
+		Actor:          req.By.Actor,
+		Via:            req.By.Via,
+		Edits:          edits,
+		previewShareOp: op,
+	}
+	plan, err := e.propose(ctx, prop, "", true)
+	if err != nil {
+		return nil, nil, err
+	}
+	return plan, info, nil
+}
+
+// ListPreviewSharedValues returns the active, valid sharing marks referenced by
+// sourceEnvID's PreviewPolicy whose protection level still matches the source
+// environment's current protection (ADR 0139, section 7).
+func (e *Engine) ListPreviewSharedValues(ctx context.Context, sourceEnvID string) ([]PreviewSharedValueInfo, error) {
+	var out []PreviewSharedValueInfo
+	err := e.db.View(ctx, func(tx *store.Tx) error {
+		srcRec, err := tx.GetResourceByID(ctx, sourceEnvID)
+		if err != nil || srcRec.Kind != string(scope.EnvironmentKind) || srcRec.Spec == nil {
+			return fault.New(ErrNotFound, "source environment %s was not found", sourceEnvID)
+		}
+		var srcSpec resourcev1.Environment
+		if err := proto.Unmarshal(srcRec.Spec, &srcSpec); err != nil {
+			return err
+		}
+		ids := srcSpec.GetPreviews().GetSharedValueIds()
+		if len(ids) == 0 {
+			return nil
+		}
+		curProt := scope.ProtectedSpec(srcRec.Name, srcRec.Spec)
+		for _, mid := range ids {
+			row, err := tx.GetPreviewSharedValue(ctx, mid)
+			if err != nil || row.RevokedAt != nil || row.SourceEnvironmentID != sourceEnvID || row.SourceProtected != curProt {
+				continue
+			}
+			rec, err := e.openPreviewShared(row)
+			if err != nil {
+				continue
+			}
+			out = append(out, PreviewSharedValueInfo{
+				ID:                  row.ID,
+				ProjectID:           row.ProjectID,
+				SourceEnvironmentID: row.SourceEnvironmentID,
+				Kind:                rec.Kind,
+				Name:                rec.Name,
+				SourceProtected:     row.SourceProtected,
+				CreatedBy:           row.CreatedBy,
+				CreatedAt:           row.CreatedAt.UnixMilli(),
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(out, func(a, b PreviewSharedValueInfo) int {
+		if c := cmp.Compare(a.Kind, b.Kind); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Name, b.Name)
+	})
+	return out, nil
+}
+
+// CountActivePreviewSharedValues returns the number of active valid sharing
+// marks on sourceEnvID without exposing their names to callers who may only read
+// environments.
+func (e *Engine) CountActivePreviewSharedValues(ctx context.Context, sourceEnvID string) int {
+	list, err := e.ListPreviewSharedValues(ctx, sourceEnvID)
+	if err != nil {
+		return 0
+	}
+	return len(list)
+}
+
+func (e *Engine) checkConnectionEligibleForPreviews(ctx context.Context, tx *store.Tx, connName string) error {
+	dests, err := tx.ListKind(ctx, string(backuppolicy.DestinationKind))
+	if err != nil {
+		return err
+	}
+	for i := range dests {
+		if dests[i].Spec == nil {
+			continue
+		}
+		dec, derr := e.decode(ctx, tx, store.InRevision(dests[i].ID, dests[i].Kind, dests[i].Revision), dests[i].Spec)
+		if derr != nil {
+			continue
+		}
+		if d, ok := dec.(*resourcev1.BackupDestination); ok && d.GetConnection() == connName {
+			return fault.New(ErrInvalid, "connection %s is used by backup destination %s and cannot be shared with previews", connName, dests[i].Name)
+		}
+	}
+	channels, err := tx.ListKind(ctx, string(alert.ChannelKind))
+	if err != nil {
+		return err
+	}
+	for i := range channels {
+		if channels[i].Spec == nil {
+			continue
+		}
+		dec, derr := e.decode(ctx, tx, store.InRevision(channels[i].ID, channels[i].Kind, channels[i].Revision), channels[i].Spec)
+		if derr != nil {
+			continue
+		}
+		if ch, ok := dec.(*resourcev1.AlertChannel); ok && ch.GetEmail().GetConnection() == connName {
+			return fault.New(ErrInvalid, "connection %s is used by alert channel %s and cannot be shared with previews", connName, channels[i].Name)
+		}
+	}
+	return nil
+}
+
+// loadedSharedValues holds the decoded set of active shared values eligible for
+// a same-repository generation authorized with shared-values.
+type loadedSharedValues struct {
+	variables   map[string]bool
+	secrets     map[string]bool
+	connections map[string]bool
+}
+
+func (e *Engine) loadEligibleSharedValues(ctx context.Context, tx *store.Tx, projectID, sourceEnvID string, sourceProtected bool, pol *resourcev1.PreviewPolicy) (loadedSharedValues, error) {
+	out := loadedSharedValues{
+		variables:   map[string]bool{},
+		secrets:     map[string]bool{},
+		connections: map[string]bool{},
+	}
+	if pol == nil || len(pol.GetSharedValueIds()) == 0 {
+		return out, nil
+	}
+	for _, mid := range pol.GetSharedValueIds() {
+		row, err := tx.GetPreviewSharedValue(ctx, mid)
+		if err != nil || row.RevokedAt != nil || row.ProjectID != projectID || row.SourceEnvironmentID != sourceEnvID || row.SourceProtected != sourceProtected {
+			continue
+		}
+		rec, err := e.openPreviewShared(row)
+		if err != nil {
+			return loadedSharedValues{}, err
+		}
+		switch rec.Kind {
+		case PreviewSharedVariable:
+			out.variables[rec.Name] = true
+		case PreviewSharedSecret:
+			out.secrets[rec.Name] = true
+		case PreviewSharedConnection:
+			out.connections[rec.Name] = true
+		}
+	}
+	return out, nil
+}
+
+// PlanPreviewStripSharedValues plans removing all shared values from a live
+// preview environment after its source environment became protected (ADR 0139, section 7).
+func (e *Engine) PlanPreviewStripSharedValues(ctx context.Context, req PreviewStripSharedValuesRequest) (*Plan, error) {
+	if req.PreviewEnvID == "" {
+		return nil, fault.New(ErrInvalid, "choose the preview to remove shared values from")
+	}
+	var previewEnv, srcEnv store.Resource
+	var previewSpec, srcSpec resourcev1.Environment
+	var serverName string
+	if err := e.db.View(ctx, func(tx *store.Tx) error {
+		var err error
+		previewEnv, err = tx.GetResourceByID(ctx, req.PreviewEnvID)
+		if err != nil || previewEnv.Kind != string(scope.EnvironmentKind) || previewEnv.Spec == nil {
+			return fault.New(ErrNotFound, "preview environment %s was not found", req.PreviewEnvID)
+		}
+		if err := proto.Unmarshal(previewEnv.Spec, &previewSpec); err != nil {
+			return err
+		}
+		if previewSpec.GetPreview() == nil {
+			return fault.New(ErrInvalid, "environment %s is not a preview environment", previewEnv.Name)
+		}
+		srcEnv, err = tx.GetResourceByID(ctx, previewSpec.GetPreview().GetSourceEnvironmentId())
+		if err != nil || srcEnv.Spec == nil {
+			return fault.New(ErrNotFound, "source environment for preview %s was not found", previewEnv.Name)
+		}
+		if err := proto.Unmarshal(srcEnv.Spec, &srcSpec); err != nil {
+			return err
+		}
+		if pol := srcSpec.GetPreviews(); pol != nil && pol.GetServer() != "" {
+			if srv, err := tx.GetServer(ctx, pol.GetServer()); err == nil {
+				serverName = srv.Name
+			} else {
+				serverName = pol.GetServer()
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	policy := srcSpec.GetPreviews()
+	if policy == nil || policy.GetServer() == "" {
+		return nil, fault.New(ErrInvalid, "preview policy on %s has no preview server configured", srcEnv.Name)
+	}
+	if err := e.checkPreviewAgent(policy.GetServer(), serverName); err != nil {
+		return nil, err
+	}
+	ps := previewSpec.GetPreview()
+	// Drop "shared-values" from capabilities so buildPreviewAllowlist strips every
+	// shared secret, shared inline variable, and shared connection link.
+	var strippedCaps []string
+	for _, c := range ps.GetCapabilities() {
+		if c != "shared-values" {
+			strippedCaps = append(strippedCaps, c)
+		}
+	}
+	if len(strippedCaps) == 0 {
+		strippedCaps = []string{"deploy"}
+	}
+	var baseRepoID, headRepoID int64
+	if ps.GetBaseRepositoryId() != "" {
+		baseRepoID, _ = strconv.ParseInt(ps.GetBaseRepositoryId(), 10, 64)
+	}
+	if ps.GetHeadRepositoryId() != "" {
+		headRepoID, _ = strconv.ParseInt(ps.GetHeadRepositoryId(), 10, 64)
+	}
+	edits, notes, res, err := e.buildPreviewAllowlist(ctx, buildPreviewInput{
+		ProjectID:             previewEnv.Scope,
+		SourceEnvID:           srcEnv.ID,
+		SourceEnvName:         srcEnv.Name,
+		SourceProtected:       scope.ProtectedSpec(srcEnv.Name, srcEnv.Spec),
+		Policy:                policy,
+		PreviewEnvID:          previewEnv.ID,
+		PreviewEnvName:        previewEnv.Name,
+		Branch:                ps.GetBranch(),
+		PullRequest:           ps.GetPullRequest(),
+		Generation:            ps.GetGeneration(),
+		BaseRepositoryID:      baseRepoID,
+		HeadRepositoryID:      headRepoID,
+		PinnedCommit:          ps.GetCommit(),
+		Capabilities:          strippedCaps,
+		CreateNewEnv:          false,
+		ExcludeCollisionEnvID: previewEnv.ID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	sourceName := cmp.Or(req.SourceName, srcEnv.Name)
+	summary := fmt.Sprintf("Remove shared values from preview %s after %s became protected", res.EnvironmentName, sourceName)
+	prop := Proposal{
+		Summary: summary,
+		SummaryMessage: changesummary.New(changesummary.RemovePreviewSharedValues, map[string]string{
+			"preview": res.EnvironmentName,
+			"source":  sourceName,
+		}),
+		Actor:             cmp.Or(req.By.Actor, SystemActor),
+		Via:               cmp.Or(req.By.Via, ViaAutomatic),
+		Edits:             edits,
+		Notes:             notes,
+		previewProvenance: &previewProvenanceMeta{EnvironmentID: previewEnv.ID, Generation: ps.GetGeneration()},
+	}
+	return e.propose(ctx, prop, "", true)
+}
+
+// PlanStripSharedValuesForSource plans removing shared values from every live
+// preview environment built from sourceEnvID that currently holds shared-values
+// (ADR 0139, section 7).
+func (e *Engine) PlanStripSharedValuesForSource(ctx context.Context, sourceEnvID string, by By) ([]*Plan, error) {
+	var (
+		sourceName string
+		targets    []string
+	)
+	if err := e.db.View(ctx, func(tx *store.Tx) error {
+		if r, err := tx.GetResourceByID(ctx, sourceEnvID); err == nil {
+			sourceName = r.Name
+		}
+		envs, err := tx.ListKind(ctx, string(scope.EnvironmentKind))
+		if err != nil {
+			return err
+		}
+		for i := range envs {
+			if envs[i].Spec == nil {
+				continue
+			}
+			var es resourcev1.Environment
+			if proto.Unmarshal(envs[i].Spec, &es) != nil {
+				continue
+			}
+			ps := es.GetPreview()
+			if ps == nil || ps.GetSourceEnvironmentId() != sourceEnvID {
+				continue
+			}
+			if slices.Contains(ps.GetCapabilities(), "shared-values") {
+				targets = append(targets, envs[i].ID)
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	var plans []*Plan
+	for _, envID := range targets {
+		p, err := e.PlanPreviewStripSharedValues(ctx, PreviewStripSharedValuesRequest{
+			PreviewEnvID: envID,
+			SourceName:   sourceName,
+			By:           by,
+		})
+		if err != nil {
+			return plans, err
+		}
+		plans = append(plans, p)
+	}
+	return plans, nil
+}
+
+// stripOpenPreviewSharedOnProtection clears open-made shared_value_ids from an
+// Environment spec transitioning from open to protected, and returns a plan Note.
+func stripOpenPreviewSharedOnProtection(ctx context.Context, tx *store.Tx, items []item) []Note {
+	var notes []Note
+	for i := range items {
+		it := &items[i]
+		if it.ref.Kind != scope.EnvironmentKind || it.current == nil || it.spec == nil {
+			continue
+		}
+		before, okB := it.current.(*resourcev1.Environment)
+		after, okA := it.spec.(*resourcev1.Environment)
+		if !okB || !okA {
+			continue
+		}
+		if scope.Protected(it.ref.Name, before) || !scope.Protected(it.ref.Name, after) {
+			continue
+		}
+		pol := after.GetPreviews()
+		if pol == nil || len(pol.GetSharedValueIds()) == 0 {
+			continue
+		}
+		var kept []string
+		dropped := 0
+		for _, mid := range pol.GetSharedValueIds() {
+			row, err := tx.GetPreviewSharedValue(ctx, mid)
+			if err == nil && row.RevokedAt == nil && row.SourceProtected {
+				kept = append(kept, mid)
+			} else {
+				dropped++
+			}
+		}
+		if dropped > 0 {
+			cloned := proto.CloneOf(after)
+			cloned.Previews.SharedValueIds = kept
+			it.spec = cloned
+			notes = append(notes, Note{
+				Reason:  "preview_shared_values_revoked",
+				Ref:     it.ref,
+				Names:   []string{it.ref.Name},
+				Message: fmt.Sprintf("Protecting %s stops %d preview sharing mark(s) made while it was open and plans removing shared values from active previews.", it.ref.Name, dropped),
+			})
+		}
+	}
+	return notes
+}
+
+// newlyProtectedEnvironments returns IDs of environments transitioning from open
+// to protected in items.
+func newlyProtectedEnvironments(items []item) []string {
+	var out []string
+	for i := range items {
+		it := &items[i]
+		if it.ref.Kind != scope.EnvironmentKind || it.current == nil || it.spec == nil || it.id == "" {
+			continue
+		}
+		before, okB := it.current.(*resourcev1.Environment)
+		after, okA := it.spec.(*resourcev1.Environment)
+		if !okB || !okA {
+			continue
+		}
+		if !scope.Protected(it.ref.Name, before) && scope.Protected(it.ref.Name, after) {
+			out = append(out, it.id)
+		}
+	}
+	return out
+}
+
+// previewRevokeCredential is one verified per-preview integration credential
+// recorded on previewTeardownPlan so teardown revokes only credentials listed
+// in engine-written provenance (ADR 0099, ADR 0139).
+type previewRevokeCredential struct {
+	ResourceID     string `json:"resource_id"`
+	ConnectionName string `json:"connection_name"`
+	CredentialRef  string `json:"credential_ref"`
+}
+
+func previewProvenanceRevocations(prov map[string]store.PreviewResource) []previewRevokeCredential {
+	var out []previewRevokeCredential
+	for _, pr := range prov {
+		if pr.CredentialRef == "" {
+			continue
+		}
+		out = append(out, previewRevokeCredential{
+			ResourceID:     pr.ResourceID,
+			ConnectionName: pr.Name,
+			CredentialRef:  pr.CredentialRef,
+		})
+	}
+	slices.SortFunc(out, func(a, b previewRevokeCredential) int {
+		return cmp.Compare(a.ResourceID, b.ResourceID)
+	})
+	return out
+}

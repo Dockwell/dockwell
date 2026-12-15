@@ -1603,6 +1603,10 @@ enum ChangeSummaryKind {
   CHANGE_SUMMARY_KIND_REDEPLOY_PREVIEW = 751;
   // preview, reason for closing or expiring a preview environment (ADR 0139).
   CHANGE_SUMMARY_KIND_CLOSE_PREVIEW = 752;
+  // preview, source for removing shared values from a preview after its source became protected (ADR 0139).
+  CHANGE_SUMMARY_KIND_REMOVE_PREVIEW_SHARED_VALUES = 753;
+  // kind, name, environment, action (share or unshare) for marking a source value shared with previews (ADR 0139).
+  CHANGE_SUMMARY_KIND_SHARE_PREVIEW_VALUE = 754;
 }
 
 // ChangeFleetAction is how a fleet action went, as a list of them says it.

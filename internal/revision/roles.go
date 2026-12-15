@@ -796,6 +796,9 @@ func (e *Engine) spotOf(ctx context.Context, tx *store.Tx, it *item, byID map[st
 	if _, _, changes := sharing(it); changes {
 		return spot{admins: sharingAdmins}, nil
 	}
+	if _, changes := sharingWithPreviews(it); changes {
+		return spot{admins: sharingWithPreviewsAdmins}, nil
+	}
 	return spot{admins: "what belongs to no project is an admin's"}, nil
 }
 

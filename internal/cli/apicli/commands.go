@@ -370,6 +370,7 @@ var proposers = map[string]bool{
 	"dockwell.v1.PreviewService.RedeployPreview":             true,
 	"dockwell.v1.PreviewService.ClosePreview":                true,
 	"dockwell.v1.PreviewService.PlanPreviewPolicy":           true,
+	"dockwell.v1.PreviewService.SharePreviewValue":           true,
 }
 
 // proposes reports a method that proposes a new change, by what it does,

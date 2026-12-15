@@ -106,6 +106,16 @@ func New(db *store.DB, key *seal.Key, kinds *resource.Registry) *Keeper {
 // Sealed reports whether a stored spec is sealed.
 func Sealed(stored []byte) bool { return bytes.HasPrefix(stored, magic) }
 
+// SealPurpose seals plaintext under the install's key bound to purpose.
+func (k *Keeper) SealPurpose(purpose string, plaintext []byte) []byte {
+	return k.key.Seal(purpose, plaintext)
+}
+
+// OpenPurpose opens ciphertext sealed with SealPurpose under the install's key.
+func (k *Keeper) OpenPurpose(purpose string, sealed []byte) ([]byte, error) {
+	return k.key.Open(purpose, sealed)
+}
+
 func newAEAD(key []byte) (cipher.AEAD, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {

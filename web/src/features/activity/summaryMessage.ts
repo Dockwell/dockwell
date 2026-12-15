@@ -17,6 +17,7 @@ export function summaryMessageText(message: ChangeSummary, fallback: string, i18
     database,
     destination,
     domain,
+    environment,
     from,
     image,
     kind,
@@ -30,6 +31,7 @@ export function summaryMessageText(message: ChangeSummary, fallback: string, i18
     revision,
     server,
     service,
+    source,
     target,
     to,
     verb,
@@ -121,6 +123,15 @@ export function summaryMessageText(message: ChangeSummary, fallback: string, i18
     case Kind.CLOSE_PREVIEW:
       if (!preview) return fallback;
       return reason === "expired" ? i18n._(msg`Expire preview ${preview}`) : i18n._(msg`Close preview ${preview}`);
+    case Kind.REMOVE_PREVIEW_SHARED_VALUES:
+      return preview && source
+        ? i18n._(msg`Remove shared values from preview ${preview} after ${source} became protected`)
+        : fallback;
+    case Kind.SHARE_PREVIEW_VALUE:
+      if (!kind || !name || !environment) return fallback;
+      return action === "unshare"
+        ? i18n._(msg`Stop sharing ${kind} ${name} with previews on ${environment}`)
+        : i18n._(msg`Share ${kind} ${name} with previews on ${environment}`);
     case Kind.UNDO:
     case Kind.ROLL_BACK: {
       const inner = message.inner && summaryMessageText(message.inner, "", i18n);

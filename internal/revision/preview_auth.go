@@ -130,7 +130,8 @@ func previewPolicyConfigChanged(a, b *resourcev1.PreviewPolicy) bool {
 		a.GetRepositoryName() != b.GetRepositoryName() ||
 		a.GetSelection() != b.GetSelection() ||
 		a.GetLabel() != b.GetLabel() ||
-		a.GetIncludeDrafts() != b.GetIncludeDrafts()
+		a.GetIncludeDrafts() != b.GetIncludeDrafts() ||
+		!slices.Equal(a.GetSharedValueIds(), b.GetSharedValueIds())
 }
 
 func previewGrantsEqual(a, b []*resourcev1.PreviewGrant) bool {
@@ -205,9 +206,12 @@ func CheckPreviewEditorGrants(ctx context.Context, tx *store.Tx, projectID strin
 	return nil
 }
 
-// CheckPreviewAuthorizerGrants verifies that authorizerUserID still exists and
-// still holds deploy rights in the source environment (ADR 0139, section 7).
-func CheckPreviewAuthorizerGrants(ctx context.Context, tx *store.Tx, projectID string, sourceProtected bool, authorizerUserID string, _ []string) error {
+// CheckPreviewAuthorizerGrants verifies that authorizerUserID still exists,
+// still holds deploy rights in the source environment, and — when capabilities
+// includes "shared-values" — still holds permission to read the source
+// environment's secrets/values (developer in open, admin in protected)
+// (ADR 0139, section 7).
+func CheckPreviewAuthorizerGrants(ctx context.Context, tx *store.Tx, projectID string, sourceProtected bool, authorizerUserID string, capabilities []string) error {
 	if authorizerUserID == "" {
 		return &PreviewBlockError{
 			Code:    PreviewReasonAuthorizerGrantsLost,
@@ -231,6 +235,20 @@ func CheckPreviewAuthorizerGrants(ctx context.Context, tx *store.Tx, projectID s
 		return &PreviewBlockError{
 			Code:    PreviewReasonAuthorizerGrantsLost,
 			Message: "the person who approved this preview commit can no longer deploy to the source environment, so it cannot deploy. Have an authorized member approve this commit again.",
+		}
+	}
+	if slices.Contains(capabilities, "shared-values") {
+		// Reading shared values requires at least RevealSecret rights in the source
+		// environment: developer when open, admin when protected (ADR 0139, section 7).
+		readNeed := store.RoleDeveloper
+		if sourceProtected {
+			readNeed = store.RoleAdmin
+		}
+		if store.RoleRank(held) < store.RoleRank(readNeed) {
+			return &PreviewBlockError{
+				Code:    PreviewReasonAuthorizerGrantsLost,
+				Message: "the person who approved shared values for this preview can no longer read values in the source environment, so it cannot deploy. Have an authorized member approve this commit again.",
+			}
 		}
 	}
 	return nil
@@ -343,6 +361,13 @@ func VerifyPreviewDeployGuard(ctx context.Context, tx *store.Tx, g *PreviewDeplo
 			Message: "fork pull request commits require passkey approval before deploying. Approve this commit with a passkey.",
 		}
 	}
+	// Shared values reach ONLY same-repository generations, never forks (ADR 0139, section 7).
+	if slices.Contains(g.Capabilities, "shared-values") && (g.BaseRepositoryID == 0 || g.HeadRepositoryID != g.BaseRepositoryID) {
+		return &PreviewBlockError{
+			Code:    PreviewReasonPolicyChanged,
+			Message: "fork pull request previews cannot receive shared values, so this deploy stopped. Approve this commit with deploy only.",
+		}
+	}
 	if GithubClosedAfter(prev.GithubClosedAt, authRec.GithubClosedAt, authRec.GithubUpdatedAt) {
 		return &PreviewBlockError{
 			Code:    PreviewReasonPRReopened,
@@ -392,46 +417,124 @@ func exactWildcardCert(shared []certificate.Shared, zone, project string) (certi
 }
 
 // planPreviewZoneKeys records any unconfirmed (server, wildcard cert) pair for
-// an enabled PreviewPolicy onto plan.PreviewKeyPairs and the environment's
-// HostAccess so ApplyChange requires an admin passkey (STEP_UP_ACTION_APPLY_ROOT_CHANGE)
-// and confirms the key pair only through the standard ADR 0088 apply path.
+// an enabled PreviewPolicy — whether from saving the policy itself or from
+// adding/updating a matching exact wildcard DnsCertificate after the policy
+// already exists — onto plan.ExtraKeyPairs and the edited item's HostAccess so
+// ApplyChange requires an admin passkey (STEP_UP_ACTION_APPLY_ROOT_CHANGE) and
+// confirms the key pair only through the standard ADR 0088 apply path.
 func (e *Engine) planPreviewZoneKeys(ctx context.Context, keys **keyContext, items []item, plan *Plan, access map[string][]resource.Access, fp io.Writer) {
-	for i := range items {
-		env, ok := items[i].spec.(*resourcev1.Environment)
-		if !ok || env == nil {
-			continue
+	seenPair := map[string]bool{}
+	recordPair := func(itemID, server, certID, zone string, domains []string) {
+		if server == "" || certID == "" || zone == "" {
+			return
 		}
-		pol := env.GetPreviews()
-		if pol == nil || !pol.GetEnabled() || pol.GetServer() == "" || pol.GetZone() == "" {
-			continue
+		if (*keys).confirmed[server][certID] {
+			return
 		}
-		if *keys == nil {
-			*keys = e.keysWith(ctx, items)
+		pairKey := server + "\x00" + certID
+		if seenPair[pairKey] {
+			return
 		}
-		cert, found := exactWildcardCert((*keys).shared, pol.GetZone(), items[i].ref.Scope)
-		if !found || cert.ID == "" {
-			continue
+		seenPair[pairKey] = true
+		if plan.ExtraKeyPairs == nil {
+			plan.ExtraKeyPairs = map[string][]string{}
 		}
-		server := pol.GetServer()
-		if (*keys).confirmed[server][cert.ID] {
-			continue
+		if !slices.Contains(plan.ExtraKeyPairs[server], certID) {
+			plan.ExtraKeyPairs[server] = append(plan.ExtraKeyPairs[server], certID)
 		}
-		if plan.PreviewKeyPairs == nil {
-			plan.PreviewKeyPairs = map[string][]string{}
-		}
-		if !slices.Contains(plan.PreviewKeyPairs[server], cert.ID) {
-			plan.PreviewKeyPairs[server] = append(plan.PreviewKeyPairs[server], cert.ID)
-		}
-		wildcard := "*." + strings.ToLower(strings.TrimSuffix(strings.TrimSpace(pol.GetZone()), "."))
+		wildcard := "*." + strings.ToLower(strings.TrimSuffix(strings.TrimSpace(zone), "."))
 		a := resource.Access{
 			Kind:    resource.AccessCertificateKey,
 			Path:    wildcard,
-			Address: cert.ID,
-			Detail:  strings.Join(cert.Spec.GetDomains(), ", "),
+			Address: certID,
+			Detail:  strings.Join(domains, ", "),
 		}
-		access[items[i].id] = append(access[items[i].id], resource.NewAccess(access[items[i].id], []resource.Access{a})...)
-		fmt.Fprintf(fp, "preview-key %s|%s|%s\n", server, cert.ID, wildcard)
+		access[itemID] = append(access[itemID], resource.NewAccess(access[itemID], []resource.Access{a})...)
+		fmt.Fprintf(fp, "preview-key %s|%s|%s\n", server, certID, wildcard)
 	}
+
+	var certItems []*item
+	for i := range items {
+		switch spec := items[i].spec.(type) {
+		case *resourcev1.Environment:
+			pol := spec.GetPreviews()
+			if pol == nil || !pol.GetEnabled() || pol.GetServer() == "" || pol.GetZone() == "" {
+				continue
+			}
+			if *keys == nil {
+				*keys = e.keysWith(ctx, items)
+			}
+			cert, found := exactWildcardCert((*keys).shared, pol.GetZone(), items[i].ref.Scope)
+			if !found || cert.ID == "" {
+				continue
+			}
+			recordPair(items[i].id, pol.GetServer(), cert.ID, pol.GetZone(), cert.Spec.GetDomains())
+		case *resourcev1.DnsCertificate:
+			if spec != nil && len(spec.GetDomains()) == 1 && strings.HasPrefix(strings.TrimSpace(spec.GetDomains()[0]), "*.") {
+				certItems = append(certItems, &items[i])
+			}
+		}
+	}
+	if len(certItems) == 0 {
+		return
+	}
+	// Deferred item 2: when a matching exact wildcard certificate is added or
+	// updated after preview rules already exist, pair it with every enabled
+	// preview policy it covers in the same change.
+	var storedEnvs []store.Resource
+	_ = e.db.View(ctx, func(tx *store.Tx) error {
+		var err error
+		storedEnvs, err = tx.ListKind(ctx, string(scope.EnvironmentKind))
+		return err
+	})
+	editedEnv := map[string]bool{}
+	for i := range items {
+		if items[i].ref.Kind == scope.EnvironmentKind {
+			editedEnv[items[i].id] = true
+		}
+	}
+	for _, ci := range certItems {
+		certSpec := ci.spec.(*resourcev1.DnsCertificate)
+		if *keys == nil {
+			*keys = e.keysWith(ctx, items)
+		}
+		for i := range storedEnvs {
+			if editedEnv[storedEnvs[i].ID] || storedEnvs[i].Spec == nil {
+				continue
+			}
+			var env resourcev1.Environment
+			if proto.Unmarshal(storedEnvs[i].Spec, &env) != nil {
+				continue
+			}
+			pol := env.GetPreviews()
+			if pol == nil || !pol.GetEnabled() || pol.GetServer() == "" || pol.GetZone() == "" {
+				continue
+			}
+			if !certificate.Serves(certSpec, storedEnvs[i].Scope) || !isExactWildcardDomains(certSpec.GetDomains(), pol.GetZone()) {
+				continue
+			}
+			recordPair(ci.id, pol.GetServer(), ci.id, pol.GetZone(), certSpec.GetDomains())
+		}
+	}
+}
+
+// PreviewWildcardCertUnconfirmed reports whether an enabled PreviewPolicy has an
+// exact wildcard certificate for *.<zone> covering projectID whose key pair is
+// not yet confirmed on pol.Server (deferred item 2).
+func (e *Engine) PreviewWildcardCertUnconfirmed(ctx context.Context, projectID string, pol *resourcev1.PreviewPolicy) bool {
+	if e == nil || pol == nil || !pol.GetEnabled() || pol.GetServer() == "" || pol.GetZone() == "" {
+		return false
+	}
+	keys := e.keysWith(ctx, nil)
+	cert, found := exactWildcardCert(keys.shared, pol.GetZone(), projectID)
+	if !found {
+		zone := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(pol.GetZone()), "."))
+		cert, found = certificate.Serving(keys.shared, "p."+zone, projectID, pol.GetServer(), e.controlServer, keys.panels)
+	}
+	if !found || cert.ID == "" {
+		return false
+	}
+	return !keys.confirmed[pol.GetServer()][cert.ID]
 }
 
 // forgetPreviewZoneKeys removes (server, wildcard cert) confirmations from

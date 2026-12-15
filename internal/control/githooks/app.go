@@ -106,6 +106,9 @@ type pullRequestEvent struct {
 	} `json:"repository"`
 	PullRequest struct {
 		Number uint32 `json:"number"`
+		Head   struct {
+			SHA string `json:"sha"`
+		} `json:"head"`
 	} `json:"pull_request"`
 	Sender struct {
 		ID    int64  `json:"id"`
@@ -240,6 +243,13 @@ func (h *Handler) ServeGitHubApp(w http.ResponseWriter, r *http.Request) {
 				num = prev.Number
 			}
 			if prev.Repository.ID > 0 && num > 0 && prev.Installation.ID > 0 {
+				var senderID int64
+				var senderLogin, senderCommit string
+				if (prev.Action == "opened" || prev.Action == "synchronize") && prev.PullRequest.Head.SHA != "" {
+					senderID = prev.Sender.ID
+					senderLogin = prev.Sender.Login
+					senderCommit = prev.PullRequest.Head.SHA
+				}
 				prHint = &store.PreviewReconcile{
 					ID:                 id.New(id.PreviewReconcile),
 					AppID:              app.ID,
@@ -248,8 +258,9 @@ func (h *Handler) ServeGitHubApp(w http.ResponseWriter, r *http.Request) {
 					RepositoryFullName: prev.Repository.FullName,
 					PullRequest:        num,
 					Why:                prev.Action,
-					SenderID:           prev.Sender.ID,
-					SenderLogin:        prev.Sender.Login,
+					SenderID:           senderID,
+					SenderLogin:        senderLogin,
+					SenderCommit:       senderCommit,
 					NextAttemptAt:      now,
 					CreatedAt:          now,
 					UpdatedAt:          now,

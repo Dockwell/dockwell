@@ -2813,6 +2813,9 @@ msgstr "移除 Docker 构建缓存"
 msgid "Remove network {network} on {server}"
 msgstr "删除 {server} 上的网络 {network}"
 
+msgid "Remove shared values from preview {preview} after {source} became protected"
+msgstr "在 {source} 变为受保护后，从预览 {preview} 移除共享值"
+
 msgid "Remove the DNS provider {name}"
 msgstr "移除 DNS 服务商 {name}"
 
@@ -2955,6 +2958,9 @@ msgctxt "a kind of resource, in a change's title"
 msgid "SSH settings"
 msgstr "SSH 设置"
 
+msgid "Save the client secret for GitHub App {app}"
+msgstr "保存 GitHub App {app} 的客户端密钥"
+
 msgid "Scale {name} to 1 replica"
 msgstr "将 {name} 缩放到 1 个副本"
 
@@ -3006,6 +3012,12 @@ msgstr "将 {zone} 设为完全（严格）"
 msgid "Settle {project}: its owner exists"
 msgstr "确认 {project}：其所有者已存在"
 
+msgid "Share the connection {label} with previews"
+msgstr "将连接 {label} 与预览共享"
+
+msgid "Share {kind} {name} with previews on {environment}"
+msgstr "在 {environment} 上将 {kind} {name} 与预览共享"
+
 msgid "Show the values installed apps set that aren't secrets"
 msgstr "显示已安装应用设置的非密钥值"
 
@@ -3044,6 +3056,12 @@ msgstr "停止将备份发送到 {name}"
 
 msgid "Stop sending {from} to {to}"
 msgstr "不再把 {from} 发送到 {to}"
+
+msgid "Stop sharing the connection {label} with previews"
+msgstr "停止将连接 {label} 与预览共享"
+
+msgid "Stop sharing {kind} {name} with previews on {environment}"
+msgstr "在 {environment} 上停止将 {kind} {name} 与预览共享"
 
 msgid "Stop waiting for removed servers to serve {domains}"
 msgstr "不再等待已移除的服务器提供 {domains}"
@@ -5311,6 +5329,9 @@ msgstr "把 {key} 添加到 {name}"
 msgid "Can't read the environment's variables and secrets"
 msgstr "无法读取环境中的变量和密钥"
 
+msgid "Can't update preview sharing"
+msgstr "无法更新预览共享设置"
+
 msgid "Change the environment of {name}"
 msgstr "更改 {name} 的环境变量"
 
@@ -5462,14 +5483,29 @@ msgstr "由它的运行时设置"
 msgid "Set on this app"
 msgstr "在此应用上设置"
 
+msgid "Share with previews"
+msgstr "与预览共享"
+
+msgid "Share {name} with previews"
+msgstr "将 {name} 与预览共享"
+
 msgid "Shared values change in <0>Variables</0>, for every app that uses them."
 msgstr "共享的值在<0>变量</0>中更改，对使用它们的每个应用生效。"
 
 msgid "Shared variable"
 msgstr "共享变量"
 
+msgid "Shared with previews"
+msgstr "已与预览共享"
+
 msgid "Source"
 msgstr "来源"
+
+msgid "Stop sharing with previews"
+msgstr "停止与预览共享"
+
+msgid "Stop sharing {name} with previews"
+msgstr "停止将 {name} 与预览共享"
 
 msgid "The environment has a secret {name} already. Rename one to keep this as a secret."
 msgstr "环境中已有密钥 {name}。重命名其中一个后才能将它保存为密钥。"
@@ -6262,6 +6298,9 @@ msgstr "无法重新部署预览"
 msgid "Can't revoke approval"
 msgstr "无法撤销批准"
 
+msgid "Can't save preview rules"
+msgstr "无法保存预览规则"
+
 msgid "Capabilities"
 msgstr "权限能力"
 
@@ -6288,11 +6327,14 @@ msgstr "正在关闭"
 msgid "Connect GitHub"
 msgstr "连接 GitHub"
 
-msgid "Connect GitHub and enable preview rules to open a preview for each pull request."
-msgstr "连接 GitHub 并启用预览规则，即可为每个拉取请求创建预览。"
-
 msgid "Create for"
 msgstr "创建范围"
+
+msgid "Edit"
+msgstr "编辑"
+
+msgid "Enable preview rules to open a preview for each pull request or branch."
+msgstr "启用预览规则，以便为每个拉取请求或分支打开预览。"
 
 msgid "Every open pull request"
 msgstr "每个开启的拉取请求"
@@ -6305,6 +6347,9 @@ msgstr "已过期"
 
 msgid "Fork"
 msgstr "复刻"
+
+msgid "Grant Pull requests (read and write) on GitHub to post preview comments on pull requests."
+msgstr "在 GitHub 上授予 Pull requests（读写）权限，以便在拉取请求上发表预览评论。"
 
 msgid "Grant Pull requests permission on GitHub to open pull request previews."
 msgstr "在 GitHub 上授予 Pull requests 权限即可创建拉取请求预览。"
@@ -6367,8 +6412,14 @@ msgstr "预览规则"
 msgid "Preview rules need a new editor"
 msgstr "预览规则需要新的编辑者"
 
+msgid "Preview wildcard certificate needs confirmation"
+msgstr "预览通配符证书需要确认"
+
 msgid "Previews aren't enabled for this environment"
 msgstr "此环境尚未启用预览"
+
+msgid "Pull request comments need write permission"
+msgstr "拉取请求评论需要写入权限"
 
 msgid "Pull request previews"
 msgstr "拉取请求预览"
@@ -6397,6 +6448,15 @@ msgstr "撤销批准"
 #. placeholder {0}: shortCommit(p.headCommit || p.commit)
 msgid "Revoked approval for {0}"
 msgstr "已撤销对 {0} 的批准"
+
+msgid "Save preview rules to pair the wildcard certificate with the preview server."
+msgstr "保存预览规则，以将通配符证书与预览服务器配对。"
+
+msgid "Save rules"
+msgstr "保存规则"
+
+msgid "Set up preview rules"
+msgstr "设置预览规则"
 
 msgid "Storage deleted"
 msgstr "存储已删除"
@@ -6501,9 +6561,6 @@ msgstr "Docker 默认值"
 
 msgid "Each update backs up its volumes first"
 msgstr "每次更新前先备份它的卷"
-
-msgid "Edit"
-msgstr "编辑"
 
 msgid "Edit Automatic updates"
 msgstr "编辑自动更新"
@@ -8955,11 +9012,89 @@ msgstr "正在部署拉取请求 #{0}。"
 msgid "Every fork commit needs a passkey before it deploys."
 msgstr "每次复刻仓库的提交都需要使用通行密钥批准后才能部署。"
 
+msgid "Include 1 value marked shared with previews from the source environment."
+msgstr "包含来自源环境的 1 个标记为与预览共享的值。"
+
+msgid "Include variables, secrets, and connections marked shared with previews."
+msgstr "包含标记为与预览共享的变量、密钥和连接。"
+
+msgid "Include {sharedValueCount} values marked shared with previews from the source environment."
+msgstr "包含来自源环境的 {sharedValueCount} 个标记为与预览共享的值。"
+
 msgid "Pull request"
 msgstr "拉取请求"
 
 msgid "Pushed by"
 msgstr "推送者"
+
+msgid "Shared values"
+msgstr "共享值"
+
+msgid "Allow pull request and branch previews cloned from this environment."
+msgstr "允许从此环境克隆拉取请求和分支预览。"
+
+msgid "Can't plan preview rules"
+msgstr "无法规划预览规则"
+
+msgid "Choose a DNS provider"
+msgstr "选择 DNS 服务商"
+
+msgid "Choose a server"
+msgstr "选择服务器"
+
+msgid "Choose which server runs previews."
+msgstr "选择运行预览的服务器。"
+
+msgid "Close after (days)"
+msgstr "自动关闭天数"
+
+msgid "Create previews for"
+msgstr "为以下内容创建预览"
+
+msgid "Enable previews"
+msgstr "启用预览"
+
+msgid "Enter a preview domain, such as preview.example.com."
+msgstr "输入预览域名，例如 preview.example.com。"
+
+msgid "Enter the pull request label that opens previews."
+msgstr "输入用于触发预览的拉取请求标签。"
+
+msgid "Every open PR"
+msgstr "所有打开的 PR"
+
+msgid "GitHub repository"
+msgstr "GitHub 仓库"
+
+msgid "Include draft pull requests"
+msgstr "包含草稿拉取请求"
+
+msgid "Labelled PRs"
+msgstr "带标签的 PR"
+
+msgid "Manual branch previews only"
+msgstr "仅手动分支预览"
+
+msgid "Maximum open previews"
+msgstr "同时打开的预览上限"
+
+msgid "No DNS provider connected"
+msgstr "未连接 DNS 服务商"
+
+msgid "Preview domain"
+msgstr "预览域名"
+
+msgid "Preview server"
+msgstr "预览服务器"
+
+msgid "Previews serve under *.your-domain using a shared wildcard certificate."
+msgstr "预览通过共享通配符证书在 *.your-domain 下提供服务。"
+
+msgid "Pull request label"
+msgstr "拉取请求标签"
+
+msgid "Source environment {environmentName}"
+msgstr "源环境 {environmentName}"
 
 msgid "A private route needs its domain's routes on one server, or a path falls to the route above it."
 msgstr "私有路由要求其域名的所有路由在同一台服务器上，否则路径会落到其上层路由。"
@@ -9310,9 +9445,6 @@ msgstr "无法放置 {asking} 个副本"
 
 msgid "Checking disk space and the private network for {name}"
 msgstr "正在检查 {name} 的磁盘空间和私有网络"
-
-msgid "Choose a server"
-msgstr "选择服务器"
 
 msgid "Cordoned"
 msgstr "已隔离"
@@ -10626,6 +10758,63 @@ msgstr "{minutes} 分钟后"
 msgid "{0} disk"
 msgstr "{0} 磁盘"
 
+msgid "Back to profile"
+msgstr "返回个人资料"
+
+msgid "Can't check your GitHub link"
+msgstr "无法检查你的 GitHub 关联状态"
+
+msgid "Confirming your GitHub account with Dockwell…"
+msgstr "正在向 Dockwell 确认你的 GitHub 账号……"
+
+msgid "Connect a GitHub App with user authorization enabled before linking a GitHub account."
+msgstr "关联 GitHub 账号前，请先连接启用了用户授权的 GitHub App。"
+
+msgid "Couldn't link your GitHub account"
+msgstr "无法关联你的 GitHub 账号"
+
+msgid "GitHub account link failed"
+msgstr "GitHub 账号关联失败"
+
+msgid "GitHub did not return an authorization code. Start linking again from your profile."
+msgstr "GitHub 未返回授权码，请从个人资料重新开始关联。"
+
+msgid "GitHub did not return an authorization link. Try again."
+msgstr "GitHub 未返回授权链接，请重试。"
+
+msgid "Go to Integrations"
+msgstr "前往集成设置"
+
+#. placeholder {0}: String(identity.githubUserId)
+msgid "ID {0}"
+msgstr "ID {0}"
+
+msgid "Link GitHub account"
+msgstr "关联 GitHub 账号"
+
+msgid "Link your GitHub account so pull requests you push to the same repository deploy previews without approval."
+msgstr "关联你的 GitHub 账号后，你推送到同一仓库的拉取请求将无需批准即可自动部署预览。"
+
+msgid "Linked"
+msgstr "已关联"
+
+#. placeholder {0}: formatDay(timestampDate(identity.linkedAt), i18n.locale)
+#. placeholder {1}: String(identity.githubUserId)
+msgid "Linked {0} · ID {1}"
+msgstr "已于 {0} 关联 · ID {1}"
+
+msgid "Linking GitHub account"
+msgstr "正在关联 GitHub 账号"
+
+msgid "Open GitHub App settings"
+msgstr "打开 GitHub App 设置"
+
+msgid "Unlink"
+msgstr "取消关联"
+
+msgid "Verifying your GitHub account"
+msgstr "正在验证你的 GitHub 账号"
+
 msgid "Couldn't sign out"
 msgstr "无法退出登录"
 
@@ -10806,9 +10995,6 @@ msgstr "已失效：{provider} 不再用于登录 Dockwell"
 
 msgid "This signs you out here"
 msgstr "这会让你在这里退出登录"
-
-msgid "Unlink"
-msgstr "取消关联"
 
 msgid "Unlink {account}"
 msgstr "取消关联 {account}"
@@ -19169,6 +19355,9 @@ msgstr "地址形式"
 msgid "Alerts use it, so it can't be shared with apps"
 msgstr "告警正在使用它，无法与应用共享"
 
+msgid "Alerts use it, so it can't be shared with previews"
+msgstr "告警正在使用该连接，无法与预览共享"
+
 msgid "An admin or the owner disconnects an install's storage"
 msgstr "由管理员或所有者断开安装的存储"
 
@@ -19177,6 +19366,9 @@ msgstr "备份目的地"
 
 msgid "Backups use it, so it can't be shared with apps"
 msgstr "备份正在使用它，无法与应用共享"
+
+msgid "Backups use it, so it can't be shared with previews"
+msgstr "备份正在使用该连接，无法与预览共享"
 
 msgid "Backups use it. An app's key could delete the backups."
 msgstr "备份正在使用它。应用的密钥可能会删除备份。"
@@ -19270,6 +19462,9 @@ msgstr "更换密钥"
 
 msgid "Replace password"
 msgstr "更换密码"
+
+msgid "Same-repository previews authorized with shared values can read this connection"
+msgstr "已授权共享值的同仓库预览可以读取此连接"
 
 msgid "Sealed, never shown"
 msgstr "已加密，从不显示"
@@ -32525,6 +32720,9 @@ msgstr "你的隧道或代理，它终止 TLS 并将请求转发到这里"
 msgid "1 connection"
 msgstr "1 个连接"
 
+msgid "Add the user-authorization callback and client secret to link GitHub accounts."
+msgstr "添加用户授权回调地址和客户端密钥以关联 GitHub 账号。"
+
 msgid "An organization"
 msgstr "某个组织"
 
@@ -32577,11 +32775,17 @@ msgstr "授予 Checks（读写）权限以上报 CI 部署状态。"
 msgid "Grant Pull requests (read and write) for pull request previews."
 msgstr "授予 Pull requests（读写）权限以支持拉取请求预览。"
 
+msgid "Grant Pull requests (read and write) to post preview comments."
+msgstr "授予 Pull requests（读写）权限以发表预览评论。"
+
 msgid "Install on GitHub"
 msgstr "在 GitHub 上安装"
 
 msgid "Its repositories need an App it owns."
 msgstr "它的仓库需要由它拥有的应用。"
+
+msgid "Linking not configured"
+msgstr "未配置账号关联"
 
 msgid "Loading Git providers"
 msgstr "正在加载 Git 提供商"
@@ -32591,6 +32795,9 @@ msgstr "缺少 Checks 权限"
 
 msgid "Missing Pull requests"
 msgstr "缺少 Pull requests 权限"
+
+msgid "Missing Pull requests write"
+msgstr "缺少 Pull requests 写入权限"
 
 msgid "New webhook secret"
 msgstr "新 Webhook 密钥"
@@ -32628,8 +32835,23 @@ msgstr "{live} 个连接"
 msgid "1 repository"
 msgstr "1 个仓库"
 
+msgid "Add this callback URL in the App's settings on GitHub and save a client secret so users can link their GitHub accounts."
+msgstr "在 GitHub 的 App 设置中添加此回调 URL 并保存客户端密钥，以便用户关联其 GitHub 账号。"
+
 msgid "Apps that build through it can't fetch their private repository until it's connected again."
 msgstr "通过它构建的应用在重新连接之前无法获取其私有仓库。"
+
+msgid "Callback URL"
+msgstr "回调 URL"
+
+msgid "Callback URL copied"
+msgstr "已复制回调 URL"
+
+msgid "Client secret"
+msgstr "客户端密钥"
+
+msgid "Copy callback URL"
+msgstr "复制回调 URL"
 
 msgid "Couldn't check permissions on GitHub"
 msgstr "无法检查 GitHub 权限"
@@ -32647,6 +32869,9 @@ msgstr "在 GitHub 上生成私钥"
 #. placeholder {0}: app.name
 msgid "GitHub App {0}"
 msgstr "GitHub 应用 {0}"
+
+msgid "GitHub account linking"
+msgstr "GitHub 账号关联"
 
 msgid "GitHub has the new webhook secret"
 msgstr "GitHub 已拿到新的 Webhook 密钥"
@@ -32686,6 +32911,9 @@ msgstr "尚无账户。"
 msgid "Only Dockwell and GitHub have it"
 msgstr "只有 Dockwell 和 GitHub 持有"
 
+msgid "Open App settings"
+msgstr "打开 App 设置"
+
 msgid "Open the App's keys"
 msgstr "打开应用的私钥"
 
@@ -32693,14 +32921,27 @@ msgstr "打开应用的私钥"
 msgid "Owned by the organization {0}"
 msgstr "由组织 {0} 拥有"
 
+msgid "Paste client secret from GitHub"
+msgstr "粘贴来自 GitHub 的客户端密钥"
+
 msgid "Private key"
 msgstr "私钥"
 
 msgid "Remove the GitHub App from Dockwell?"
 msgstr "要从 Dockwell 移除 GitHub 应用吗？"
 
+msgid "Replace client secret"
+msgstr "更换客户端密钥"
+
 msgid "Repositories on GitHub"
 msgstr "GitHub 上的仓库"
+
+msgid "Save client secret"
+msgstr "保存客户端密钥"
+
+#. placeholder {0}: app.name
+msgid "Save the client secret for GitHub App {0}"
+msgstr "保存 GitHub App {0} 的客户端密钥"
 
 msgid "Secret and key"
 msgstr "密钥与私钥"
@@ -32726,6 +32967,9 @@ msgstr "只有它们的应用通过 {0} 构建。"
 
 msgid "Then drop the .pem file here."
 msgstr "然后把 .pem 文件拖到这里。"
+
+msgid "Users can link their GitHub accounts from Profile so same-repository pull requests deploy without approval."
+msgstr "用户可在个人资料中关联 GitHub 账号，使同仓库拉取请求无需批准即可部署预览。"
 
 msgid "Webhook secret"
 msgstr "Webhook 密钥"
@@ -34048,6 +34292,9 @@ msgstr "结束了 {app} 更新的推迟"
 msgid "Enrolled a Hetzner server"
 msgstr "Hetzner 服务器已加入"
 
+msgid "Linked a GitHub account"
+msgstr "关联了 GitHub 账号"
+
 msgid "Made {name} the owner"
 msgstr "已将 {name} 设为所有者"
 
@@ -34108,6 +34355,12 @@ msgstr "拒绝续签 {name} 的证书"
 msgid "Removed a Hetzner fleet entry"
 msgstr "已移除 Hetzner 集群入口"
 
+msgid "Removed shared values from a preview"
+msgstr "从一个预览中移除了共享值"
+
+msgid "Removed shared values from preview {name}"
+msgstr "从预览 {name} 中移除了共享值"
+
 msgid "Replaced a lost replica"
 msgstr "已替换失联的副本"
 
@@ -34131,6 +34384,12 @@ msgstr "正在保存 {name} 上的 {path}"
 
 msgid "Set up this install"
 msgstr "创建了此安装"
+
+msgid "Shared a value with previews"
+msgstr "与预览共享了一个值"
+
+msgid "Shared {name} with previews"
+msgstr "将 {name} 与预览共享"
 
 msgid "Showed an update of {app} again"
 msgstr "重新显示了 {app} 的一个更新"
@@ -34168,11 +34427,20 @@ msgstr "开始轮换部署密钥"
 msgid "Started rotating deploy key {name}"
 msgstr "开始轮换部署密钥 {name}"
 
+msgid "Stopped sharing a value with previews"
+msgstr "停止与预览共享一个值"
+
+msgid "Stopped sharing {name} with previews"
+msgstr "停止将 {name} 与预览共享"
+
 msgid "Stopped sign-in with codes after too many wrong ones"
 msgstr "错误次数过多，已停止使用验证码登录"
 
 msgid "The passkey {name} may have been copied"
 msgstr "通行密钥 {name} 可能已被复制"
+
+msgid "Unlinked a GitHub account"
+msgstr "取消关联了 GitHub 账号"
 
 msgid "Used from a new address"
 msgstr "从新地址使用"
@@ -34438,9 +34706,6 @@ msgstr "修改登录提供方 {name}"
 
 msgid "Client ID"
 msgstr "客户端 ID"
-
-msgid "Client secret"
-msgstr "客户端密钥"
 
 msgid "Copy Dockwell's redirect address"
 msgstr "复制 Dockwell 的重定向地址"

@@ -108,6 +108,46 @@ func TestWhatTouchesThePanel(t *testing.T) {
 	}
 }
 
+// Deferred item 1: Serving prefers an exact single-wildcard certificate over a
+// broader multi-domain certificate that sorts earlier in shared.
+func TestServingPrefersExactWildcardOverBroaderCert(t *testing.T) {
+	shared := []Shared{
+		{
+			ID:   "crt_a_broad",
+			Name: "a-broad",
+			Spec: &resourcev1.DnsCertificate{
+				Domains:  []string{"app.example.com", "*.preview.example.com"},
+				Projects: []string{"prj_shop"},
+			},
+		},
+		{
+			ID:   "crt_z_exact",
+			Name: "z-preview-exact",
+			Spec: &resourcev1.DnsCertificate{
+				Domains:  []string{"*.preview.example.com"},
+				Projects: []string{"prj_shop"},
+			},
+		},
+	}
+	c, ok := Serving(shared, "pr42-g1-web-123456.preview.example.com", "prj_shop", "srv_1", "srv_control", nil)
+	if !ok || c.ID != "crt_z_exact" {
+		t.Fatalf("Serving = (%q, %v), want crt_z_exact", c.ID, ok)
+	}
+	// Exact host still beats exact wildcard.
+	shared = append(shared, Shared{
+		ID:   "crt_host",
+		Name: "host",
+		Spec: &resourcev1.DnsCertificate{
+			Domains:  []string{"pr42-g1-web-123456.preview.example.com"},
+			Projects: []string{"prj_shop"},
+		},
+	})
+	c, ok = Serving(shared, "pr42-g1-web-123456.preview.example.com", "prj_shop", "srv_1", "srv_control", nil)
+	if !ok || c.ID != "crt_host" {
+		t.Fatalf("Serving with exact host = (%q, %v), want crt_host", c.ID, ok)
+	}
+}
+
 func TestANameOutsideTheZones(t *testing.T) {
 	zones := []string{"example.com"}
 	if n := Outside([]string{"*.example.com", "example.com"}, zones); n != "" {

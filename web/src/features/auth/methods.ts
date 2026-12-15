@@ -358,13 +358,17 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
 
   "PreviewService.approvePreview": "may",
   "PreviewService.closePreview": "may",
+  "PreviewService.getGitHubAccount": "open",
   "PreviewService.getPreview": "unused",
+  "PreviewService.linkGitHubAccount": "open",
+  "PreviewService.listPreviewSharedValues": "may",
   "PreviewService.listPreviews": "read",
   "PreviewService.openPreview": "may",
-  // The rules editor ships in slice 3 of ADR 0139.
-  "PreviewService.planPreviewPolicy": "unused",
+  "PreviewService.planPreviewPolicy": "may",
   "PreviewService.redeployPreview": "may",
   "PreviewService.revokePreviewAuthorization": "may",
+  "PreviewService.sharePreviewValue": "may",
+  "PreviewService.unlinkGitHubAccount": "open",
 
   "ProcessService.endProcess": { within: "ProcessService.watchProcesses" },
   "ProcessService.getProcess": { within: "ProcessService.watchProcesses" },

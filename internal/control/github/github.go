@@ -186,6 +186,7 @@ type Conversion struct {
 	Slug          string            `json:"slug"`
 	Name          string            `json:"name"`
 	ClientID      string            `json:"client_id"`
+	ClientSecret  string            `json:"client_secret"`
 	WebhookSecret string            `json:"webhook_secret"`
 	PEM           string            `json:"pem"`
 	HTMLURL       string            `json:"html_url"`
@@ -201,8 +202,9 @@ type Owner struct {
 }
 
 // Convert trades a manifest's code for the App GitHub made from it, which GitHub
-// allows once, within the hour. The answer holds the App's private key and webhook
-// secret; its client secret is dropped here, as Dockwell signs nobody in with it.
+// allows once, within the hour. The answer holds the App's private key, webhook
+// secret, and client secret (sealed at rest for GitHub user identity linking,
+// ADR 0139).
 func Convert(ctx context.Context, client Doer, base, code string) (*Conversion, error) {
 	if code == "" || strings.ContainsAny(code, "/?#% ") {
 		return nil, errors.New("GitHub's code for the App isn't one")

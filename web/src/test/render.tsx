@@ -242,6 +242,8 @@ function apiWrapper(api: Api, cache: CacheOptions = {}) {
       });
       service(PreviewService, {
         listPreviews: () => ({}),
+        listPreviewSharedValues: () => ({}),
+        getGitHubAccount: () => ({}),
         ...api.previews,
       });
     },

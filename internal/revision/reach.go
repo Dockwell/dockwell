@@ -1156,7 +1156,7 @@ func (e *Engine) checkDestinationConnection(ctx context.Context, tx *store.Tx, i
 		return fault.New(ErrInvalid, "backup destination %s can't use the connection %s: its endpoint %s. Change %s to HTTPS, or pick another S3 connection",
 			it.ref.Name, name, err.Error(), name)
 	}
-	if c.GetShared() {
+	if c.GetShared() || c.GetSharedWithPreviews() {
 		return fault.New(ErrInvalid, "backup destination %s can't use the shared connection %s, because a connection backups use serves no app. Add a dedicated S3 connection for backups, or unshare %s first",
 			it.ref.Name, name, name)
 	}
@@ -1622,7 +1622,7 @@ func (e *Engine) checkConnectionDestinations(ctx context.Context, tx *store.Tx, 
 			return fault.New(ErrInvalid, "backup destination %s still uses the connection %s, which this change makes another kind of connection. Update or remove %s first, or add a connection of the new kind",
 				d.ref.Name, it.ref.Name, d.ref.Name)
 		}
-		if after.GetShared() {
+		if after.GetShared() || after.GetSharedWithPreviews() {
 			return fault.New(ErrInvalid, "the connection %s can't be marked shared while backup destination %s uses it, because a connection backups use serves no app. Point %s at another connection first, or keep %s unshared",
 				it.ref.Name, d.ref.Name, d.ref.Name, it.ref.Name)
 		}
@@ -1799,7 +1799,7 @@ func (e *Engine) checkAlertChannelConnection(ctx context.Context, tx *store.Tx, 
 		return fault.New(ErrInvalid, "alert channel %s can't use the connection %s: %s. Update %s, or pick another mail connection",
 			it.ref.Name, name, err.Error(), name)
 	}
-	if c.GetShared() {
+	if c.GetShared() || c.GetSharedWithPreviews() {
 		return fault.New(ErrInvalid, "alert channel %s can't use the shared connection %s, because a connection alerts use serves no app. Add a dedicated mail connection for alerts, or unshare %s first",
 			it.ref.Name, name, name)
 	}
@@ -1956,7 +1956,7 @@ func (e *Engine) checkConnectionAlertChannels(ctx context.Context, tx *store.Tx,
 			return fault.New(ErrInvalid, "alert channel %s still uses the connection %s, which this change makes another kind of connection. Update or remove %s first, or add a connection of the new kind",
 				ch.ref.Name, it.ref.Name, ch.ref.Name)
 		}
-		if after.GetShared() {
+		if after.GetShared() || after.GetSharedWithPreviews() {
 			return fault.New(ErrInvalid, "the connection %s can't be marked shared while alert channel %s uses it, because a connection alerts use serves no app. Point %s at another connection first, or keep %s unshared",
 				it.ref.Name, ch.ref.Name, ch.ref.Name, it.ref.Name)
 		}
@@ -2134,7 +2134,7 @@ func (e *Engine) checkOneApp(ctx context.Context, tx *store.Tx, items []item, it
 	if err != nil {
 		return err
 	}
-	if c, ok := spec.(*resourcev1.ConnectionSpec); !ok || c.GetShared() {
+	if c, ok := spec.(*resourcev1.ConnectionSpec); !ok || c.GetShared() || (c.GetSharedWithPreviews() && isPreviewScope(ctx, tx, items, it.ref.Scope, it.previewOwned)) {
 		return nil
 	}
 	mine, err := e.appsOf(ctx, tx, items, &aLink{Link: l, ref: it.ref})

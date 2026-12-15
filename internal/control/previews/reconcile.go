@@ -26,6 +26,7 @@ const (
 	reconcilePollEvery   = 15 * time.Second
 	reconcileBaseBackoff = 5 * time.Second
 	reconcileMaxBackoff  = 5 * time.Minute
+	defaultSlotGrace     = 2 * time.Minute
 )
 
 // WakeReconcile nudges the durable preview reconciliation worker immediately
@@ -85,7 +86,11 @@ func (h *Handler) nextReconcileWait(ctx context.Context) time.Duration {
 // read leaves the row in place with backoff so no close or push is ever lost
 // (ADR 0139, section 1).
 func (h *Handler) ReconcileOnce(ctx context.Context) error {
-	if h.db == nil || h.gh == nil {
+	if h.db == nil {
+		return nil
+	}
+	h.releaseStaleSlots(ctx)
+	if h.gh == nil {
 		return nil
 	}
 	var due []store.PreviewReconcile
@@ -481,7 +486,10 @@ func (h *Handler) reconcileTarget(ctx context.Context, row store.PreviewReconcil
 			return err
 		}
 		if updated && headChanged {
-			h.enqueuePreviewCheckRun(ctx, latest, store.CIStatusQueued, latest.WaitingReason)
+			if !h.tryAuthorAuthorize(ctx, row, latest, pr) {
+				h.enqueuePreviewCheckRun(ctx, latest, store.CIStatusQueued, latest.WaitingReason)
+				h.syncPreviewComment(ctx, latest)
+			}
 		}
 		return nil
 	}
@@ -499,8 +507,14 @@ func (h *Handler) reconcileTarget(ctx context.Context, row store.PreviewReconcil
 		}
 	}
 
-	_, err = h.createWaitingPRGeneration(ctx, tgt.projectID, tgt.sourceEnvID, tgt.policy, resolved, pr, files, pusher, sys)
-	return err
+	created, err := h.createWaitingPRGeneration(ctx, tgt.projectID, tgt.sourceEnvID, tgt.policy, resolved, pr, files, pusher, sys)
+	if err != nil {
+		return err
+	}
+	if !h.tryAuthorAuthorize(ctx, row, created, pr) {
+		h.syncPreviewComment(ctx, created)
+	}
+	return nil
 }
 
 func (h *Handler) wasClosedAndReopened(ctx context.Context, p store.Preview, pr *github.PullRequest) bool {
@@ -553,6 +567,14 @@ func (h *Handler) createWaitingPRGeneration(
 		u := pr.UpdatedAt
 		ghUpdated = &u
 	}
+	var prevCommentID int64
+	var prevCommentURL string
+	_ = h.db.View(ctx, func(tx *store.Tx) error {
+		if prev, err := tx.LatestPreviewForPR(ctx, sourceEnvID, pr.Number); err == nil && prev.CommentID > 0 {
+			prevCommentID, prevCommentURL = prev.CommentID, prev.CommentURL
+		}
+		return nil
+	})
 	rec := store.Preview{
 		ID:                  id.New(id.Preview),
 		ProjectID:           projectID,
@@ -576,6 +598,8 @@ func (h *Handler) createWaitingPRGeneration(
 		WaitingReason:       msg,
 		WaitingReasonCode:   code,
 		ChangedFiles:        files,
+		CommentID:           prevCommentID,
+		CommentURL:          prevCommentURL,
 		CreatedAt:           now,
 		ExpiresAt:           &expires,
 		GithubClosedAt:      pr.ClosedAt,
@@ -666,6 +690,7 @@ func (h *Handler) teardownAutomatic(ctx context.Context, p store.Preview, reason
 			return false
 		}
 		h.enqueuePreviewCheckRun(ctx, p, store.CIStatusDiscarded, fmt.Sprintf("Preview closed (%s).", reason))
+		h.syncPreviewComment(ctx, p)
 		go h.promoteWaitingForSlot(context.WithoutCancel(ctx), p.ProjectID)
 		return true
 	}
@@ -751,8 +776,226 @@ func (h *Handler) teardownAutomatic(ctx context.Context, p store.Preview, reason
 		return h.recordEvent(ctx, tx, ActionClosed, p, reason, sys)
 	})
 	h.enqueuePreviewCheckRun(ctx, p, store.CIStatusDiscarded, fmt.Sprintf("Preview closed (%s).", reason))
+	h.syncPreviewComment(ctx, p)
 	go h.promoteWaitingForSlot(context.WithoutCancel(ctx), p.ProjectID)
 	return true
+}
+
+// tryAuthorAuthorize automatically authorizes and deploys a same-repository
+// pull request commit when ALL three conditions hold (ADR 0139, section 7):
+//  1. A signed webhook delivery (opened or synchronize) named the sender by
+//     numeric GitHub user ID bound to this exact head commit;
+//  2. That numeric GitHub user ID is linked to a Dockwell user who may deploy
+//     in the source environment (and read source values if reusing a live
+//     shared-values generation);
+//  3. The pull request head is in the same repository as its base (never a fork).
+//
+// Polling ("periodic") and forks NEVER auto-authorize and always return false.
+func (h *Handler) tryAuthorAuthorize(ctx context.Context, row store.PreviewReconcile, rec store.Preview, pr *github.PullRequest) bool {
+	if row.Why != "opened" && row.Why != "synchronize" {
+		return false
+	}
+	headSHA := strings.ToLower(strings.TrimSpace(pr.Head.SHA))
+	if row.SenderID <= 0 || row.SenderCommit == "" || headSHA == "" || !strings.EqualFold(row.SenderCommit, headSHA) {
+		return false
+	}
+	if pr.IsFork() || pr.Base.Repo.ID <= 0 || pr.HeadRepositoryID() != pr.Base.Repo.ID {
+		return false
+	}
+
+	var (
+		authorized   bool
+		limitReached bool
+		reservedSlot bool
+		envLive      bool
+		srcRec       store.Resource
+		srcSpec      resourcev1.Environment
+		srcProtected bool
+		authRec      store.PreviewAuthorization
+		authorBy     revision.By
+	)
+	now := h.now()
+	err := h.db.Update(ctx, func(tx *store.Tx) error {
+		ident, err := tx.GetGitHubIdentityByGitHubID(ctx, row.SenderID)
+		if err != nil {
+			return nil //nolint:nilerr // sender is not linked to a Dockwell user; wait for approval
+		}
+		user, err := tx.GetUser(ctx, ident.UserID)
+		if err != nil {
+			return nil //nolint:nilerr // linked user no longer exists; wait for approval
+		}
+		if err := tx.LockPreviewProject(ctx, rec.ProjectID); err != nil {
+			return err
+		}
+		fresh, err := tx.GetPreview(ctx, rec.ID)
+		if err != nil {
+			return err
+		}
+		if store.PreviewIsClosed(fresh.State) || fresh.State == store.PreviewClosing || fresh.State == store.PreviewTeardownBlocked {
+			return nil
+		}
+		if fresh.IsFork() || fresh.BaseRepositoryID <= 0 || fresh.HeadRepositoryID != fresh.BaseRepositoryID {
+			return nil
+		}
+		src, serr := tx.GetResourceByID(ctx, fresh.SourceEnvironmentID)
+		if serr != nil || src.Spec == nil {
+			return nil //nolint:nilerr // source environment gone; wait
+		}
+		if uerr := proto.Unmarshal(src.Spec, &srcSpec); uerr != nil {
+			return nil //nolint:nilerr // unreadable spec; wait
+		}
+		pol := srcSpec.GetPreviews()
+		if pol == nil || !pol.GetEnabled() {
+			return nil
+		}
+		srcProtected = scope.ProtectedSpec(src.Name, src.Spec)
+		if gerr := revision.CheckPreviewEditorGrants(ctx, tx, fresh.ProjectID, srcProtected, pol); gerr != nil {
+			return nil //nolint:nilerr // effective editor lost rights; wait
+		}
+		if envRec, eerr := tx.GetResourceByID(ctx, fresh.EnvironmentID); eerr == nil && envRec.Spec != nil {
+			envLive = true
+		}
+		// New generations start with deploy only (never auto-grant shared-values).
+		// Existing live generations keep their fixed capability set only if the
+		// linked author also holds every grant that set requires.
+		capsList := []string{"deploy"}
+		if envLive {
+			capsList = store.SplitPreviewCapabilities(fresh.Capabilities)
+		}
+		normCaps := store.NormalizePreviewCapabilities(capsList)
+		if gerr := revision.CheckPreviewAuthorizerGrants(ctx, tx, fresh.ProjectID, srcProtected, user.ID, capsList); gerr != nil {
+			return nil //nolint:nilerr // linked author lacks deploy/read rights; wait for approval
+		}
+
+		authorActor := cmp.Or(user.Name, user.Email, ident.GitHubLogin)
+		authorBy = revision.By{Actor: cmp.Or(user.Email, user.ID), Via: revision.ViaAutomatic}
+		authRec = store.PreviewAuthorization{
+			ID:                  id.New(id.PreviewAuth),
+			PreviewID:           fresh.ID,
+			ProjectID:           fresh.ProjectID,
+			SourceEnvironmentID: fresh.SourceEnvironmentID,
+			BaseRepositoryID:    fresh.BaseRepositoryID,
+			HeadRepositoryID:    fresh.HeadRepositoryID,
+			PullRequest:         fresh.PullRequest,
+			Generation:          fresh.Generation,
+			Commit:              headSHA,
+			PolicyRevision:      src.Revision,
+			Capabilities:        normCaps,
+			AuthorizerUserID:    user.ID,
+			AuthorizerActor:     authorActor,
+			ForkPasskeyVerified: false,
+			GithubClosedAt:      fresh.GithubClosedAt,
+			GithubUpdatedAt:     fresh.GithubUpdatedAt,
+			CreatedAt:           now,
+		}
+		if err := tx.CreatePreviewAuthorization(ctx, authRec); err != nil {
+			return err
+		}
+
+		origState, origChangeID := fresh.State, fresh.ChangeID
+		fresh.Capabilities = normCaps
+		fresh.HeadCommit = headSHA
+		alreadyHoldsSlot := envLive || fresh.Commit != "" || fresh.ChangeID != ""
+		maxPreviews := int(pol.GetMaxPreviews())
+		if maxPreviews <= 0 {
+			maxPreviews = revision.DefaultPreviewMaxCount
+		}
+		if !alreadyHoldsSlot {
+			activeCount, cerr := tx.CountActivePreviews(ctx, fresh.ProjectID)
+			if cerr != nil {
+				return cerr
+			}
+			if activeCount >= maxPreviews {
+				limitReached = true
+				fresh.State = store.PreviewWaiting
+				fresh.WaitingReasonCode = revision.PreviewReasonLimitReached
+				fresh.WaitingReason = fmt.Sprintf("Waiting for a preview slot (%d of %d in use). Close an existing preview or raise the limit.", activeCount, maxPreviews)
+			} else {
+				reservedSlot = true
+				fresh.State = store.PreviewDeploying
+				fresh.Commit = headSHA
+				reservedAt := now
+				fresh.SlotReservedAt = &reservedAt
+				fresh.WaitingReason = ""
+				fresh.WaitingReasonCode = ""
+			}
+		}
+		ok, uerr := tx.UpdatePreviewIf(ctx, fresh, origState, origChangeID)
+		if uerr != nil || !ok {
+			return uerr
+		}
+		if err := h.recordEvent(ctx, tx, ActionApproved, fresh, "author_authorized", authorBy); err != nil {
+			return err
+		}
+		rec = fresh
+		srcRec = src
+		authorized = true
+		return nil
+	})
+	if err != nil || !authorized {
+		return false
+	}
+	if limitReached {
+		h.enqueuePreviewCheckRun(ctx, rec, store.CIStatusQueued, rec.WaitingReason)
+		h.syncPreviewComment(ctx, rec)
+		return true
+	}
+	h.cancelPreviewBuilds(ctx, rec)
+	_, _, _ = h.deployAuthorized(ctx, rec, authRec, srcRec, srcSpec.GetPreviews(), srcProtected, envLive, reservedSlot, authorBy)
+	return true
+}
+
+// releaseStaleSlots recovers preview slots left in deploying with an empty
+// change_id past the grace period (for example after a process crash between
+// slot reservation and change creation) (ADR 0139, deferred item 3).
+func (h *Handler) releaseStaleSlots(ctx context.Context) {
+	if h == nil || h.db == nil {
+		return
+	}
+	grace := h.SlotGrace
+	if grace <= 0 {
+		grace = defaultSlotGrace
+	}
+	cutoff := h.now().Add(-grace)
+	var stale []store.Preview
+	if err := h.db.View(ctx, func(tx *store.Tx) error {
+		var err error
+		stale, err = tx.ListStaleReservedPreviews(ctx, cutoff)
+		return err
+	}); err != nil || len(stale) == 0 {
+		return
+	}
+	promoted := map[string]bool{}
+	for i := range stale {
+		cand := stale[i]
+		unlock := h.lockLane(previewLaneKey(cand.SourceEnvironmentID, cand.PullRequest, cand.ID))
+		var released bool
+		_ = h.db.Update(ctx, func(tx *store.Tx) error {
+			fresh, err := tx.GetPreview(ctx, cand.ID)
+			if err != nil {
+				return err
+			}
+			if fresh.State != store.PreviewDeploying || fresh.ChangeID != "" || fresh.SlotReservedAt == nil || fresh.SlotReservedAt.After(cutoff) {
+				return nil
+			}
+			if r, rerr := tx.GetResourceByID(ctx, fresh.EnvironmentID); rerr == nil && r.Spec != nil {
+				return nil
+			}
+			fresh.State = store.PreviewWaiting
+			fresh.Commit = ""
+			fresh.SlotReservedAt = nil
+			fresh.WaitingReasonCode = revision.PreviewReasonNeedsApproval
+			fresh.WaitingReason = "The previous deploy attempt stopped before starting and its preview slot was released. Approve the commit again to deploy."
+			var uerr error
+			released, uerr = tx.UpdatePreviewIf(ctx, fresh, store.PreviewDeploying, "")
+			return uerr
+		})
+		unlock()
+		if released && !promoted[cand.ProjectID] {
+			promoted[cand.ProjectID] = true
+			go h.promoteWaitingForSlot(context.WithoutCancel(ctx), cand.ProjectID)
+		}
+	}
 }
 
 func (h *Handler) nextPRGeneration(ctx context.Context, sourceEnvID string, prNumber uint32) (uint32, error) {

@@ -1,0 +1,597 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package previews
+
+import (
+	"context"
+	"log/slog"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/auth"
+	"github.com/dockwell/dockwell/internal/control/authapi"
+	"github.com/dockwell/dockwell/internal/control/changes"
+	"github.com/dockwell/dockwell/internal/control/github"
+	"github.com/dockwell/dockwell/internal/control/github/ghtest"
+	"github.com/dockwell/dockwell/internal/control/gitproviders"
+	"github.com/dockwell/dockwell/internal/control/place"
+	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/docker/dockertest"
+	"github.com/dockwell/dockwell/internal/id"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/certificate"
+	"github.com/dockwell/dockwell/internal/resource/container"
+	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
+	"github.com/dockwell/dockwell/internal/resource/network"
+	"github.com/dockwell/dockwell/internal/resource/route"
+	"github.com/dockwell/dockwell/internal/resource/route/routehash"
+	"github.com/dockwell/dockwell/internal/resource/service"
+	"github.com/dockwell/dockwell/internal/resource/variable"
+	"github.com/dockwell/dockwell/internal/resource/volume"
+	"github.com/dockwell/dockwell/internal/revision"
+	"github.com/dockwell/dockwell/internal/scope"
+	"github.com/dockwell/dockwell/internal/secrets/secretstest"
+	"github.com/dockwell/dockwell/internal/store"
+	"github.com/dockwell/dockwell/internal/store/storetest"
+)
+
+type fakeGHUserAuth struct {
+	app *gitproviders.GitHubUserAuthApp
+}
+
+func (f *fakeGHUserAuth) ResolveGitHubUserAuth(context.Context) (*gitproviders.GitHubUserAuthApp, error) {
+	return f.app, nil
+}
+
+type slice3Fixture struct {
+	h         *Handler
+	eng       *revision.Engine
+	db        *store.DB
+	gh        *ghtest.Server
+	ghSrv     *httptest.Server
+	ghTarget  *gitproviders.PreviewRepoTarget
+	projID    string
+	stagingID string
+	now       time.Time
+	ownerCtx  context.Context
+	devCtx    context.Context
+	viewerCtx context.Context
+}
+
+func newSlice3Fixture(t *testing.T) *slice3Fixture {
+	t.Helper()
+	ctx := t.Context()
+	db, _ := storetest.Open(t, store.SQLite)
+	if _, err := revision.Setup(ctx, db, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	engDocker := dockertest.New(t)
+	engDocker.Registry["nginx:1.27"] = dockertest.Image{Config: docker.Config{Cmd: []string{"nginx"}}}
+	client := engDocker.Client()
+	kept := &volume.Kept{}
+	containers := container.Driver{Runtime: &container.Docker{Client: client, Settle: time.Millisecond, Poll: time.Millisecond, Soak: -1, Deleted: kept}}
+	if err := db.Update(ctx, func(tx *store.Tx) error {
+		if err := tx.CreateServer(ctx, store.Server{ID: "srv_1", Name: "srv-1", CreatedAt: now, CertSerial: "s1", CertNotAfter: now.Add(time.Hour)}); err != nil {
+			return err
+		}
+		if err := tx.CreateUser(ctx, store.User{ID: "usr_owner", Email: "owner@example.com", Name: "Owner", Role: store.RoleOwner, WebAuthnHandle: []byte("o"), CreatedAt: now}); err != nil {
+			return err
+		}
+		if err := tx.CreateUser(ctx, store.User{ID: "usr_dev", Email: "dev@example.com", Name: "Dev", Role: store.RoleDeveloper, WebAuthnHandle: []byte("d"), CreatedAt: now}); err != nil {
+			return err
+		}
+		return tx.CreateUser(ctx, store.User{ID: "usr_viewer", Email: "viewer@example.com", Name: "Viewer", Role: store.RoleViewer, WebAuthnHandle: []byte("v"), CreatedAt: now})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	kinds := resource.NewRegistry(
+		&container.Driver{}, &service.Driver{}, &volume.Driver{}, &network.Driver{},
+		&route.Driver{Hash: routehash.Hash}, variable.Type{}, variable.SecretType{}, dnsprovider.Type{}, certificate.Type{},
+	)
+	keeper := secretstest.Keeper(db, kinds.With(scope.Types()...))
+	agents := capFakeAgents{
+		"srv_1": resource.Local{
+			Server: "srv_1", Values: keeper,
+			Drivers: resource.NewRegistry(
+				&containers, &service.Driver{Containers: containers},
+				&volume.Driver{Runtime: &volume.Docker{Client: client, Kept: kept}},
+				&network.Driver{Client: client}, &route.Driver{Ingress: &capNoopIngress{}},
+			),
+		},
+	}
+	eng := revision.New(db, kinds, agents, keeper, slog.New(slog.DiscardHandler))
+	eng.SetPreviewStorage(func(string) bool { return true })
+	ch := changes.New(eng, nil, db, slog.New(slog.DiscardHandler))
+	h := New(ch, eng, db, slog.New(slog.DiscardHandler))
+	eng.SetOnSourceProtected(h.HandleSourceProtected)
+	fx := &slice3Fixture{h: h, eng: eng, db: db, now: now}
+	h.Now = func() time.Time { return fx.now }
+	h.SetPanelURL(func() string { return "https://panel.example.com" })
+
+	gh, err := ghtest.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gh.SetRepos([]ghtest.Repository{{FullName: "acme/web", Path: "web.git", Private: true, DefaultBranch: "main"}})
+	ghSrv := httptest.NewServer(gh)
+	t.Cleanup(ghSrv.Close)
+	gh.SeedCode("code-s3", "dockwell-s3")
+	conv, err := github.Convert(ctx, ghSrv.Client(), ghSrv.URL, "code-s3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := github.ParseKey([]byte(conv.PEM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const repoID int64 = 100
+	target := &gitproviders.PreviewRepoTarget{
+		App:            &github.App{ID: conv.ID, Key: key, Base: ghSrv.URL, Client: ghSrv.Client()},
+		AppID:          "gha_1",
+		InstallationID: 7,
+		RepositoryID:   repoID,
+		FullName:       "acme/web",
+		WebURL:         ghSrv.URL + "/acme/web",
+		Permissions:    map[string]string{"contents": "read", "metadata": "read", "checks": "write", "pull_requests": "write"},
+	}
+	h.SetGitHub(&capFakeGH{target: target})
+	h.SetGitHubUserAuth(&fakeGHUserAuth{app: &gitproviders.GitHubUserAuthApp{
+		AppResourceID: "gha_1",
+		Slug:          "dockwell-s3",
+		ClientID:      conv.ClientID,
+		ClientSecret:  conv.ClientSecret,
+		WebBase:       ghSrv.URL,
+		APIBase:       ghSrv.URL,
+		SettingsURL:   ghSrv.URL + "/settings/apps/dockwell-s3",
+		CallbackURL:   "https://panel.example.com/profile/github/linked",
+		Client:        ghSrv.Client(),
+	}})
+	fx.gh, fx.ghSrv, fx.ghTarget = gh, ghSrv, target
+
+	var orgID string
+	_ = db.View(ctx, func(tx *store.Tx) error { o, _ := tx.Organization(ctx); orgID = o.ID; return nil })
+	p1, err := eng.Propose(ctx, revision.Proposal{
+		Summary: "Setup", Actor: "owner",
+		Edits: []revision.Edit{
+			{Ref: resource.Ref{Kind: scope.ProjectKind, Scope: orgID, Name: "shop"}, Spec: &resourcev1.Project{}},
+			{Ref: resource.Ref{Kind: dnsprovider.Kind, Scope: orgID, Name: "cf"}, Spec: &resourcev1.DnsProvider{Provider: "cloudflare", Zones: []string{"example.com"}, ApiToken: "t", EveryProject: true}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.Apply(ctx, p1.Change); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.View(ctx, func(tx *store.Tx) error {
+		tr, _ := scope.Load(ctx, tx)
+		p, _ := tr.Project("shop")
+		fx.projID = p.ID
+		return nil
+	})
+	p2, _ := eng.Propose(ctx, revision.Proposal{
+		Summary: "Add staging", Actor: "owner",
+		Edits: []revision.Edit{{Ref: resource.Ref{Kind: scope.EnvironmentKind, Scope: fx.projID, Name: "staging"}, Spec: &resourcev1.Environment{}}},
+	})
+	_ = eng.Apply(ctx, p2.Change)
+	_ = db.View(ctx, func(tx *store.Tx) error {
+		tr, _ := scope.Load(ctx, tx)
+		_, s, _ := tr.Resolve("shop", "staging")
+		fx.stagingID = s.ID
+		return nil
+	})
+	p3, _ := eng.Propose(ctx, revision.Proposal{
+		Summary: "Add web + secret", Actor: "owner",
+		Edits: []revision.Edit{
+			{Ref: resource.Ref{Kind: variable.SecretKind, Scope: fx.stagingID, Name: "API_KEY"}, Spec: &resourcev1.Secret{Value: "secret-val"}},
+			{Ref: resource.Ref{Kind: service.Kind, Scope: fx.stagingID, Name: "web"}, Spec: &resourcev1.Service{
+				Runs:    &resourcev1.Service_App{App: &resourcev1.Container{Image: "nginx:1.27"}},
+				Secrets: map[string]string{"API_KEY": "API_KEY"},
+			}, Servers: []string{"srv_1"}},
+		},
+	})
+	_ = eng.Apply(ctx, p3.Change)
+
+	makeCtx := func(uid, email, name, role string) context.Context {
+		var grants []store.Grant
+		_ = db.View(ctx, func(tx *store.Tx) error { grants, _ = tx.Grants(ctx, uid); return nil })
+		c := authapi.As(ctx, auth.Client{}, auth.Principal{
+			User:    store.User{ID: uid, Email: email, Name: name, Role: role},
+			Session: store.Session{ID: "ses_" + uid, UserID: uid},
+		})
+		return place.WithCaller(c, place.Caller{UserID: uid, Grants: grants})
+	}
+	fx.ownerCtx = makeCtx("usr_owner", "owner@example.com", "Owner", store.RoleOwner)
+	fx.devCtx = makeCtx("usr_dev", "dev@example.com", "Dev", store.RoleDeveloper)
+	fx.viewerCtx = makeCtx("usr_viewer", "viewer@example.com", "Viewer", store.RoleViewer)
+
+	polRes, err := h.PlanPreviewPolicy(fx.ownerCtx, connect.NewRequest(&dockwellv1.PlanPreviewPolicyRequest{
+		Id: "staging", Project: "shop", Enabled: true, Server: "srv_1", Zone: "preview.example.com",
+		DnsProvider: "cf", MaxPreviews: 5, TtlDays: 7, Repository: "acme/web", Selection: resourcev1.PreviewSelection_PREVIEW_SELECTION_ALL,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	polRec, _ := eng.Change(fx.ownerCtx, polRes.Msg.GetChange().GetId())
+	if err := eng.Apply(fx.ownerCtx, polRes.Msg.GetChange().GetId()); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Update(fx.ownerCtx, func(tx *store.Tx) error {
+		return revision.ConfirmKeys(fx.ownerCtx, tx, polRec.Plan.KeyPairs())
+	})
+	return fx
+}
+
+func TestLinkUnlinkGitHubAccountAndConflicts(t *testing.T) {
+	ctx := t.Context()
+	fx := newSlice3Fixture(t)
+
+	// Token callers cannot link a GitHub account (must be user's browser session).
+	tokCtx := authapi.As(ctx, auth.Client{}, auth.Principal{
+		User:  store.User{ID: "usr_dev", Email: "dev@example.com", Role: store.RoleDeveloper},
+		Token: &store.APIToken{ID: "tok_1", UserID: "usr_dev"},
+	})
+	if _, err := fx.h.LinkGitHubAccount(tokCtx, connect.NewRequest(&dockwellv1.LinkGitHubAccountRequest{})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("token LinkGitHubAccount = %v, want PermissionDenied", err)
+	}
+
+	// Start linking as usr_dev.
+	startRes, err := fx.h.LinkGitHubAccount(fx.devCtx, connect.NewRequest(&dockwellv1.LinkGitHubAccountRequest{}))
+	if err != nil {
+		t.Fatalf("start link: %v", err)
+	}
+	authURL := startRes.Msg.GetAuthorizeUrl()
+	if !strings.Contains(authURL, "/login/oauth/authorize") || !strings.Contains(authURL, "state=") {
+		t.Fatalf("unexpected authorize_url: %s", authURL)
+	}
+	// Extract state and seed OAuth code on ghtest for numeric GitHub ID 7777.
+	_, afterState, _ := strings.Cut(authURL, "state=")
+	state, _, _ := strings.Cut(afterState, "&")
+	fx.gh.SeedOAuthCode("oauth-code-1", ghtest.OAuthUser{ID: 7777, Login: "alice-gh"})
+
+	// Another user's session cannot redeem usr_dev's state!
+	if _, err := fx.h.LinkGitHubAccount(fx.ownerCtx, connect.NewRequest(&dockwellv1.LinkGitHubAccountRequest{
+		Code: "oauth-code-1", State: state,
+	})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("cross-session redeem = %v, want PermissionDenied", err)
+	}
+
+	// usr_dev redeems state and proves numeric ID 7777.
+	finRes, err := fx.h.LinkGitHubAccount(fx.devCtx, connect.NewRequest(&dockwellv1.LinkGitHubAccountRequest{
+		Code: "oauth-code-1", State: state,
+	}))
+	if err != nil {
+		t.Fatalf("finish link: %v", err)
+	}
+	if finRes.Msg.GetIdentity().GetGithubUserId() != 7777 || finRes.Msg.GetIdentity().GetGithubLogin() != "alice-gh" {
+		t.Fatalf("identity = %+v", finRes.Msg.GetIdentity())
+	}
+
+	// Second user trying to link the SAME numeric GitHub user ID 7777 is refused.
+	start2, _ := fx.h.LinkGitHubAccount(fx.ownerCtx, connect.NewRequest(&dockwellv1.LinkGitHubAccountRequest{}))
+	_, s2, _ := strings.Cut(start2.Msg.GetAuthorizeUrl(), "state=")
+	s2, _, _ = strings.Cut(s2, "&")
+	fx.gh.SeedOAuthCode("oauth-code-2", ghtest.OAuthUser{ID: 7777, Login: "alice-gh"})
+	if _, err := fx.h.LinkGitHubAccount(fx.ownerCtx, connect.NewRequest(&dockwellv1.LinkGitHubAccountRequest{
+		Code: "oauth-code-2", State: s2,
+	})); connect.CodeOf(err) != connect.CodeAlreadyExists {
+		t.Fatalf("duplicate github_user_id = %v, want AlreadyExists", err)
+	}
+
+	// Viewer cannot unlink usr_dev; owner (install admin) CAN unlink usr_dev.
+	if _, err := fx.h.UnlinkGitHubAccount(fx.viewerCtx, connect.NewRequest(&dockwellv1.UnlinkGitHubAccountRequest{UserId: "usr_dev"})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("viewer unlinking dev = %v, want PermissionDenied", err)
+	}
+	if _, err := fx.h.UnlinkGitHubAccount(fx.ownerCtx, connect.NewRequest(&dockwellv1.UnlinkGitHubAccountRequest{UserId: "usr_dev"})); err != nil {
+		t.Fatalf("owner unlinking dev: %v", err)
+	}
+	acct, err := fx.h.GetGitHubAccount(fx.devCtx, connect.NewRequest(&dockwellv1.GetGitHubAccountRequest{}))
+	if err != nil || acct.Msg.GetIdentity() != nil {
+		t.Fatalf("expected unlinked account, got %+v, err=%v", acct.Msg, err)
+	}
+}
+
+func TestAuthorAuthorizationSecurityContractAndPRComment(t *testing.T) {
+	ctx := t.Context()
+	fx := newSlice3Fixture(t)
+
+	// Link usr_dev -> numeric GitHub ID 7777, usr_viewer -> numeric GitHub ID 8888.
+	if err := fx.db.Update(ctx, func(tx *store.Tx) error {
+		if err := tx.SetGitHubIdentity(ctx, store.GitHubIdentity{UserID: "usr_dev", GitHubUserID: 7777, GitHubLogin: "dev-gh", LinkedAt: fx.now, UpdatedAt: fx.now}); err != nil {
+			return err
+		}
+		return tx.SetGitHubIdentity(ctx, store.GitHubIdentity{UserID: "usr_viewer", GitHubUserID: 8888, GitHubLogin: "viewer-gh", LinkedAt: fx.now, UpdatedAt: fx.now})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	commitA := strings.Repeat("a", 40)
+	commitB := strings.Repeat("b", 40)
+	commitC := strings.Repeat("c", 40)
+	commitD := strings.Repeat("d", 40)
+
+	// Case 1: Polling ("periodic") for linked dev NEVER auto-authorizes -> waits for approval.
+	fx.gh.SetPullRequest(ghtest.PullRequest{
+		Repo: "acme/web", Number: 10, Title: "Polled PR", State: "open", Branch: "feat/poll",
+		HeadSHA: commitA, BaseRepoID: 100, HeadRepoID: 100, Author: "dev-gh", AuthorID: 7777,
+	})
+	_ = fx.db.Update(ctx, func(tx *store.Tx) error {
+		return tx.UpsertPreviewReconcile(ctx, store.PreviewReconcile{
+			ID: id.New(id.PreviewReconcile), AppID: "gha_1", InstallationID: 7,
+			RepositoryID: 100, RepositoryFullName: "acme/web", PullRequest: 10,
+			Why: "periodic", NextAttemptAt: fx.now, CreatedAt: fx.now, UpdatedAt: fx.now,
+		})
+	})
+	if err := fx.h.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var p10 store.Preview
+	_ = fx.db.View(ctx, func(tx *store.Tx) error { p10, _ = tx.LatestPreviewForPR(ctx, fx.stagingID, 10); return nil })
+	if p10.State != store.PreviewWaiting {
+		t.Fatalf("polled PR state = %q, want waiting", p10.State)
+	}
+
+	// Case 2: Fork PR by linked dev on signed "opened" NEVER auto-authorizes -> waits for passkey.
+	fx.gh.SetPullRequest(ghtest.PullRequest{
+		Repo: "acme/web", Number: 11, Title: "Fork PR", State: "open", Branch: "feat/fork",
+		HeadSHA: commitB, BaseRepoID: 100, HeadRepoID: 999, Author: "dev-gh", AuthorID: 7777,
+	})
+	_ = fx.db.Update(ctx, func(tx *store.Tx) error {
+		return tx.UpsertPreviewReconcile(ctx, store.PreviewReconcile{
+			ID: id.New(id.PreviewReconcile), AppID: "gha_1", InstallationID: 7,
+			RepositoryID: 100, RepositoryFullName: "acme/web", PullRequest: 11,
+			Why: "opened", SenderID: 7777, SenderLogin: "dev-gh", SenderCommit: commitB,
+			NextAttemptAt: fx.now, CreatedAt: fx.now, UpdatedAt: fx.now,
+		})
+	})
+	if err := fx.h.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var p11 store.Preview
+	_ = fx.db.View(ctx, func(tx *store.Tx) error { p11, _ = tx.LatestPreviewForPR(ctx, fx.stagingID, 11); return nil })
+	if p11.State != store.PreviewWaiting || p11.WaitingReasonCode != revision.PreviewReasonForkNeedsPasskey {
+		t.Fatalf("fork PR state = %q (%s), want waiting/fork_needs_passkey", p11.State, p11.WaitingReasonCode)
+	}
+
+	// Case 3: Linked VIEWER (cannot deploy) on same-repo signed "opened" NEVER auto-authorizes.
+	fx.gh.SetPullRequest(ghtest.PullRequest{
+		Repo: "acme/web", Number: 12, Title: "Viewer PR", State: "open", Branch: "feat/viewer",
+		HeadSHA: commitC, BaseRepoID: 100, HeadRepoID: 100, Author: "viewer-gh", AuthorID: 8888,
+	})
+	_ = fx.db.Update(ctx, func(tx *store.Tx) error {
+		return tx.UpsertPreviewReconcile(ctx, store.PreviewReconcile{
+			ID: id.New(id.PreviewReconcile), AppID: "gha_1", InstallationID: 7,
+			RepositoryID: 100, RepositoryFullName: "acme/web", PullRequest: 12,
+			Why: "opened", SenderID: 8888, SenderLogin: "viewer-gh", SenderCommit: commitC,
+			NextAttemptAt: fx.now, CreatedAt: fx.now, UpdatedAt: fx.now,
+		})
+	})
+	if err := fx.h.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var p12 store.Preview
+	_ = fx.db.View(ctx, func(tx *store.Tx) error { p12, _ = tx.LatestPreviewForPR(ctx, fx.stagingID, 12); return nil })
+	if p12.State != store.PreviewWaiting {
+		t.Fatalf("viewer PR state = %q, want waiting", p12.State)
+	}
+
+	// Case 4: Linked DEV (may deploy in staging) on same-repo signed "opened" auto-authorizes AND posts one PR comment!
+	fx.gh.SetPullRequest(ghtest.PullRequest{
+		Repo: "acme/web", Number: 13, Title: "Dev PR", State: "open", Branch: "feat/dev",
+		HeadSHA: commitD, BaseRepoID: 100, HeadRepoID: 100, Author: "dev-gh", AuthorID: 7777,
+	})
+	_ = fx.db.Update(ctx, func(tx *store.Tx) error {
+		return tx.UpsertPreviewReconcile(ctx, store.PreviewReconcile{
+			ID: id.New(id.PreviewReconcile), AppID: "gha_1", InstallationID: 7,
+			RepositoryID: 100, RepositoryFullName: "acme/web", PullRequest: 13,
+			Why: "opened", SenderID: 7777, SenderLogin: "dev-gh", SenderCommit: commitD,
+			NextAttemptAt: fx.now, CreatedAt: fx.now, UpdatedAt: fx.now,
+		})
+	})
+	if err := fx.h.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Wait briefly for Start's background deploy to finish.
+	var p13 store.Preview
+	for range 40 {
+		_ = fx.db.View(ctx, func(tx *store.Tx) error { p13, _ = tx.LatestPreviewForPR(ctx, fx.stagingID, 13); return nil })
+		p13 = fx.h.syncState(ctx, p13)
+		if p13.State == store.PreviewActive {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if p13.State != store.PreviewActive {
+		t.Fatalf("linked dev same-repo PR state = %q (waiting=%q), want active", p13.State, p13.WaitingReason)
+	}
+
+	// Verify exactly ONE PR comment was created for PR #13 and edited in place (not duplicated!).
+	commentsFor13 := func() []ghtest.IssueComment {
+		var out []ghtest.IssueComment
+		for _, c := range fx.gh.Comments() {
+			if c.Number == 13 {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
+	c1 := commentsFor13()
+	if len(c1) != 1 || !strings.Contains(c1[0].Body, "Active") {
+		t.Fatalf("PR #13 comments = %+v, want 1 Active comment", c1)
+	}
+	origCommentID := c1[0].ID
+
+	// Clear stored comment_id on DB to simulate lost comment_id, then re-sync:
+	// Dockwell MUST find it by hidden marker and edit it in place instead of posting a 2nd comment!
+	_ = fx.db.Update(ctx, func(tx *store.Tx) error {
+		return tx.UpdatePreviewComment(ctx, p13.ID, 0, "")
+	})
+	p13.CommentID = 0
+	p13.CommentURL = ""
+	fx.h.syncPreviewComment(ctx, p13)
+	c2 := commentsFor13()
+	if len(c2) != 1 || c2[0].ID != origCommentID {
+		t.Fatalf("after lost comment_id, PR #13 comments = %+v, want single edited comment %d", c2, origCommentID)
+	}
+}
+
+func TestSlotLeakRecoveryReleasesStaleDeployingPreview(t *testing.T) {
+	ctx := t.Context()
+	fx := newSlice3Fixture(t)
+	fx.h.SlotGrace = time.Minute
+
+	reservedAt := fx.now.Add(-5 * time.Minute)
+	leaked := store.Preview{
+		ID:                  id.New(id.Preview),
+		ProjectID:           fx.projID,
+		SourceEnvironmentID: fx.stagingID,
+		EnvironmentID:       id.New(id.Environment),
+		EnvironmentName:     "pr-99",
+		BaseRepositoryID:    100,
+		HeadRepositoryID:    100,
+		PullRequest:         99,
+		Branch:              "feat/leaked",
+		Commit:              strings.Repeat("e", 40),
+		HeadCommit:          strings.Repeat("e", 40),
+		Generation:          1,
+		State:               store.PreviewDeploying,
+		Capabilities:        "deploy",
+		ChangeID:            "", // crashed before ChangeID was written
+		SlotReservedAt:      &reservedAt,
+		CreatedAt:           reservedAt,
+	}
+	if err := fx.db.Update(ctx, func(tx *store.Tx) error {
+		return tx.CreatePreview(ctx, leaked)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := fx.h.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var got store.Preview
+	_ = fx.db.View(ctx, func(tx *store.Tx) error {
+		var err error
+		got, err = tx.GetPreview(ctx, leaked.ID)
+		return err
+	})
+	if got.State != store.PreviewWaiting || got.Commit != "" || got.SlotReservedAt != nil {
+		t.Fatalf("stale leaked slot = state:%q commit:%q reservedAt:%v, want waiting with cleared slot", got.State, got.Commit, got.SlotReservedAt)
+	}
+}
+
+func TestSharePreviewValueAndApproveSharedValues(t *testing.T) {
+	ctx := t.Context()
+	fx := newSlice3Fixture(t)
+
+	shareRes, err := fx.h.SharePreviewValue(fx.ownerCtx, connect.NewRequest(&dockwellv1.SharePreviewValueRequest{
+		Id: "staging", Project: "shop", Kind: dockwellv1.PreviewSharedValueKind_PREVIEW_SHARED_VALUE_KIND_SECRET, Name: "API_KEY", Shared: true,
+	}))
+	if err != nil {
+		t.Fatalf("SharePreviewValue: %v", err)
+	}
+	if err := fx.eng.Apply(fx.ownerCtx, shareRes.Msg.GetChange().GetId()); err != nil {
+		t.Fatal(err)
+	}
+	listRes, err := fx.h.ListPreviewSharedValues(fx.ownerCtx, connect.NewRequest(&dockwellv1.ListPreviewSharedValuesRequest{
+		Project: "shop", Environment: "staging",
+	}))
+	if err != nil || len(listRes.Msg.GetValues()) != 1 || listRes.Msg.GetValues()[0].GetName() != "API_KEY" {
+		t.Fatalf("ListPreviewSharedValues = %+v, err=%v", listRes.Msg, err)
+	}
+
+	commit := strings.Repeat("1", 40)
+	fx.gh.SetPullRequest(ghtest.PullRequest{
+		Repo: "acme/web", Number: 77, Title: "Shared PR", State: "open", Branch: "feat/shared",
+		HeadSHA: commit, BaseRepoID: 100, HeadRepoID: 100, Author: "ext", AuthorID: 555,
+	})
+	_ = fx.db.Update(ctx, func(tx *store.Tx) error {
+		return tx.UpsertPreviewReconcile(ctx, store.PreviewReconcile{
+			ID: id.New(id.PreviewReconcile), AppID: "gha_1", InstallationID: 7,
+			RepositoryID: 100, RepositoryFullName: "acme/web", PullRequest: 77,
+			Why: "opened", NextAttemptAt: fx.now, CreatedAt: fx.now, UpdatedAt: fx.now,
+		})
+	})
+	if err := fx.h.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var pr77 store.Preview
+	_ = fx.db.View(ctx, func(tx *store.Tx) error { pr77, _ = tx.LatestPreviewForPR(ctx, fx.stagingID, 77); return nil })
+
+	// Approve with ["deploy", "shared-values"] via public ApprovePreview RPC.
+	if _, err := fx.h.ApprovePreview(fx.ownerCtx, connect.NewRequest(&dockwellv1.ApprovePreviewRequest{
+		Id: pr77.ID, Commit: commit, Capabilities: []string{"deploy", "shared-values"},
+	})); err != nil {
+		t.Fatalf("ApprovePreview shared-values: %v", err)
+	}
+	for range 40 {
+		_ = fx.db.View(ctx, func(tx *store.Tx) error { pr77, _ = tx.GetPreview(ctx, pr77.ID); return nil })
+		pr77 = fx.h.syncState(ctx, pr77)
+		if pr77.State == store.PreviewActive {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if pr77.State != store.PreviewActive {
+		t.Fatalf("pr77 state = %q, want active", pr77.State)
+	}
+	_ = fx.db.View(ctx, func(tx *store.Tx) error {
+		if _, err := tx.GetResource(ctx, string(variable.SecretKind), pr77.EnvironmentID, "API_KEY"); err != nil {
+			t.Fatalf("approved shared-values preview missing API_KEY: %v", err)
+		}
+		return nil
+	})
+
+	// Commit B approved without shared-values after commit A with shared-values
+	// starts a new generation with fresh storage and NONE of A's shared values.
+	commitB := strings.Repeat("2", 40)
+	fx.gh.SetPullRequest(ghtest.PullRequest{
+		Repo: "acme/web", Number: 77, Title: "Shared PR", State: "open", Branch: "feat/shared",
+		HeadSHA: commitB, BaseRepoID: 100, HeadRepoID: 100, Author: "ext", AuthorID: 555,
+	})
+	_ = fx.db.Update(ctx, func(tx *store.Tx) error {
+		return tx.UpsertPreviewReconcile(ctx, store.PreviewReconcile{
+			ID: id.New(id.PreviewReconcile), AppID: "gha_1", InstallationID: 7,
+			RepositoryID: 100, RepositoryFullName: "acme/web", PullRequest: 77,
+			Why: "synchronize", NextAttemptAt: fx.now, CreatedAt: fx.now, UpdatedAt: fx.now,
+		})
+	})
+	if err := fx.h.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	resB, err := fx.h.ApprovePreview(fx.ownerCtx, connect.NewRequest(&dockwellv1.ApprovePreviewRequest{
+		Id: pr77.ID, Commit: commitB, Capabilities: []string{"deploy"},
+	}))
+	if err != nil {
+		t.Fatalf("ApprovePreview commitB without shared-values: %v", err)
+	}
+	gen2ID := resB.Msg.GetPreview().GetId()
+	if gen2ID == pr77.ID || resB.Msg.GetPreview().GetGeneration() != 2 {
+		t.Fatalf("downgrade returned id=%q gen=%d, want new gen=2", gen2ID, resB.Msg.GetPreview().GetGeneration())
+	}
+	var gen2 store.Preview
+	for range 40 {
+		_ = fx.db.View(ctx, func(tx *store.Tx) error { gen2, _ = tx.GetPreview(ctx, gen2ID); return nil })
+		gen2 = fx.h.syncState(ctx, gen2)
+		if gen2.State == store.PreviewActive {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if gen2.State != store.PreviewActive {
+		t.Fatalf("gen2 state = %q, want active", gen2.State)
+	}
+	_ = fx.db.View(ctx, func(tx *store.Tx) error {
+		if _, err := tx.GetResource(ctx, string(variable.SecretKind), gen2.EnvironmentID, "API_KEY"); err == nil {
+			t.Fatal("gen2 without shared-values unexpectedly inherited API_KEY from gen1")
+		}
+		return nil
+	})
+}

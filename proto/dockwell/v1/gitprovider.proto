@@ -306,6 +306,14 @@ message GitHubAppInfo {
   // True when the App or an active installation lacks Pull requests permission
   // needed for pull request previews (ADR 0139).
   bool pull_requests_permission_missing = 750;
+  // True when the App or an active installation has Pull requests read but lacks
+  // Pull requests write permission needed to post and edit preview comments (ADR 0139).
+  bool pull_requests_write_missing = 751;
+  // True when the App has no client secret / user-authorization callback configured
+  // for linking GitHub accounts on existing installations (ADR 0139).
+  bool user_auth_callback_missing = 752;
+  // Expected user-authorization callback URL on the panel for linking GitHub accounts.
+  string user_auth_callback_url = 753;
 }
 
 // GitHubDelivery is whether GitHub's deliveries reach the panel, and so whether
@@ -360,6 +368,8 @@ message GitHubInstallation {
   bool checks_permission_missing = 11;
   // True when this installation has not yet granted Pull requests permission (ADR 0139).
   bool pull_requests_permission_missing = 750;
+  // True when this installation lacks Pull requests write permission for preview comments (ADR 0139).
+  bool pull_requests_write_missing = 751;
 }
 
 // ListGitRepositoriesRequest names a project.

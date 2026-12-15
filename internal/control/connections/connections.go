@@ -552,7 +552,8 @@ func (s *Service) ListConnections(ctx context.Context, req *connect.Request[dock
 		}
 		info := &dockwellv1.ConnectionInfo{
 			Id: c.ID, Name: c.Name, DisplayName: c.Spec.GetDisplayName(), Kind: c.Spec.GetKind(),
-			Held: held, Shared: c.Spec.GetShared(), Custom: customInfo(c, admin, len(uses[c.Name]) > 0),
+			Held: held, Shared: c.Spec.GetShared(), SharedWithPreviews: c.Spec.GetSharedWithPreviews(),
+			Custom: customInfo(c, admin, len(uses[c.Name]) > 0),
 		}
 		switch {
 		case admin:

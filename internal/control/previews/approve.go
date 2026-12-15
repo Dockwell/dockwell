@@ -42,13 +42,11 @@ func (h *Handler) ApprovePreview(ctx context.Context, req *connect.Request[dockw
 	for _, c := range caps {
 		n := strings.TrimSpace(strings.ToLower(c))
 		switch n {
-		case "deploy":
-		case "shared-values":
-			return nil, authapi.Invalid(errors.New("shared-values is not available yet; only the deploy capability can be granted in this release"))
+		case "deploy", "shared-values":
 		case "seed":
-			return nil, authapi.Invalid(errors.New("database seeding is not available yet; only the deploy capability can be granted in this release"))
+			return nil, authapi.Invalid(errors.New("database seeding is not available yet; only deploy and shared-values can be granted in this release"))
 		default:
-			return nil, authapi.Invalid(fmt.Errorf("unknown preview capability %q; only deploy is supported", c))
+			return nil, authapi.Invalid(fmt.Errorf("unknown preview capability %q; only deploy and shared-values are supported", c))
 		}
 	}
 	return h.approveWithCapabilities(ctx, m.GetId(), m.GetProject(), m.GetEnvironment(), m.GetCommit(), caps, m.GetProof())
@@ -231,6 +229,8 @@ func (h *Handler) approveWithCapabilities(ctx context.Context, rawID, project, e
 			State:               store.PreviewWaiting,
 			Capabilities:        normCaps,
 			ChangedFiles:        rec.ChangedFiles,
+			CommentID:           rec.CommentID,
+			CommentURL:          rec.CommentURL,
 			CreatedAt:           now,
 			ExpiresAt:           &exp,
 			GithubClosedAt:      rec.GithubClosedAt,
@@ -321,6 +321,8 @@ func (h *Handler) approveWithCapabilities(ctx context.Context, rawID, project, e
 				reservedSlot = true
 				rec.State = store.PreviewDeploying
 				rec.Commit = commit
+				reservedAt := now
+				rec.SlotReservedAt = &reservedAt
 				rec.WaitingReason = ""
 				rec.WaitingReasonCode = ""
 			}
@@ -350,6 +352,7 @@ func (h *Handler) approveWithCapabilities(ctx context.Context, rawID, project, e
 	}
 	if limitReached {
 		h.enqueuePreviewCheckRun(ctx, rec, store.CIStatusQueued, rec.WaitingReason)
+		h.syncPreviewComment(ctx, rec)
 		return connect.NewResponse(&dockwellv1.ApprovePreviewResponse{
 			Preview: h.enrichedPreviewProto(ctx, rec, tree),
 		}), nil
@@ -510,6 +513,7 @@ func (h *Handler) deployAuthorized(
 			rec.Commit = ""
 			rec.ChangeID = ""
 		}
+		rec.SlotReservedAt = nil
 		var updated bool
 		_ = h.db.Update(ctx, func(tx *store.Tx) error {
 			var uerr error
@@ -581,12 +585,14 @@ func (h *Handler) deployAuthorized(
 		if errors.Is(err, revision.ErrPreviewCollision) {
 			releaseSlot(origState, origChangeID, revision.PreviewReasonCollision, err.Error())
 			h.enqueuePreviewCheckRun(ctx, rec, store.CIStatusQueued, rec.WaitingReason)
+			h.syncPreviewComment(ctx, rec)
 			return rec, "", nil
 		}
 		var block *revision.PreviewBlockError
 		if errors.As(err, &block) {
 			releaseSlot(origState, origChangeID, block.Code, block.Message)
 			h.enqueuePreviewCheckRun(ctx, rec, store.CIStatusQueued, block.Message)
+			h.syncPreviewComment(ctx, rec)
 			return rec, "", block
 		}
 		releaseSlot(origState, origChangeID, "deploy_failed", err.Error())
@@ -603,6 +609,7 @@ func (h *Handler) deployAuthorized(
 	rec.URLs = res.URLs
 	rec.ChangeID = plan.Change
 	rec.State = store.PreviewDeploying
+	rec.SlotReservedAt = nil
 	rec.WaitingReason = ""
 	rec.WaitingReasonCode = ""
 	rec.ExpiresAt = &expires
@@ -639,6 +646,7 @@ func (h *Handler) deployAuthorized(
 	}
 
 	h.enqueuePreviewCheckRun(ctx, rec, store.CIStatusApplying, fmt.Sprintf("Deploying commit %s.", shortSHA(rec.Commit)))
+	h.syncPreviewComment(ctx, rec)
 	// Watch for the change to finish so preview state and check run transition
 	// promptly without waiting for the next expiry pass or panel poll.
 	go h.watchChangeCompletion(context.WithoutCancel(ctx), rec.ID, plan.Change)
@@ -753,6 +761,8 @@ func (h *Handler) tryPromoteOneWaiting(ctx context.Context, previewID string, sy
 		origState, origChangeID := fresh.State, fresh.ChangeID
 		fresh.State = store.PreviewDeploying
 		fresh.Commit = a.Commit
+		reservedAt := h.now()
+		fresh.SlotReservedAt = &reservedAt
 		fresh.WaitingReason = ""
 		fresh.WaitingReasonCode = ""
 		ok, err := tx.UpdatePreviewIf(ctx, fresh, origState, origChangeID)

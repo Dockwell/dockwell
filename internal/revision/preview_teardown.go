@@ -26,9 +26,10 @@ var ErrPreviewTeardownBlocked = errors.New("preview teardown failed provenance v
 
 // previewTeardownPlan identifies a teardown plan verified against engine-written provenance.
 type previewTeardownPlan struct {
-	EnvironmentID string `json:"environment_id"`
-	Generation    uint32 `json:"generation"`
-	BlockedReason string `json:"blocked_reason,omitempty"`
+	EnvironmentID     string                    `json:"environment_id"`
+	Generation        uint32                    `json:"generation"`
+	BlockedReason     string                    `json:"blocked_reason,omitempty"`
+	RevokeCredentials []previewRevokeCredential `json:"revoke_credentials,omitempty"`
 }
 
 // verifyPreviewTeardown checks an expanded teardown plan against engine-written
@@ -202,6 +203,15 @@ func (e *Engine) verifyPreviewTeardown(ctx context.Context, tx *store.Tx, envID 
 			}
 		}
 	}
+	// Check any integration credential revocations match provenance exactly.
+	if plan != nil && plan.PreviewTeardownInfo != nil {
+		for _, rc := range plan.PreviewTeardownInfo.RevokeCredentials {
+			pr, ok := prov[rc.ResourceID]
+			if !ok || pr.EnvironmentID != envID || pr.Generation != gen || pr.CredentialRef == "" || pr.CredentialRef != rc.CredentialRef {
+				return nil, fault.New(ErrPreviewTeardownBlocked, "the teardown plan revokes credential %s outside preview %s generation %d provenance, so automatic removal stopped. Review the plan before applying", rc.CredentialRef, envRec.Name, gen)
+			}
+		}
+	}
 	return prov, nil
 }
 
@@ -236,6 +246,11 @@ func applyPreviewTeardownSuppression(plan *Plan, items []item, prov map[string]s
 			st.HidesLogs = false
 			st.Kept = nil
 		}
+	}
+	if plan.PreviewTeardownInfo != nil {
+		info := *plan.PreviewTeardownInfo
+		info.RevokeCredentials = previewProvenanceRevocations(prov)
+		plan.PreviewTeardownInfo = &info
 	}
 	plan.PreviewTeardown = true
 }
@@ -298,25 +313,29 @@ func (e *Engine) touchesPreviewEnvironment(ctx context.Context, tx *store.Tx, ed
 	return "", false
 }
 
-// isPreviewEnvID reports whether envID is a live preview environment, returning its name and PreviewSource.
-func isPreviewEnvID(ctx context.Context, tx *store.Tx, envID string) (string, *resourcev1.PreviewSource, bool) {
+// isPreviewEnvID reports whether envID is a live preview environment, returning its name.
+func isPreviewEnvID(ctx context.Context, tx *store.Tx, envID string) (string, bool) {
 	if envID == "" {
-		return "", nil, false
+		return "", false
 	}
 	r, err := tx.GetResourceByID(ctx, envID)
 	if err != nil || r.Kind != string(scope.EnvironmentKind) || r.Spec == nil {
-		return "", nil, false
+		return "", false
 	}
 	var env resourcev1.Environment
 	if proto.Unmarshal(r.Spec, &env) != nil || env.GetPreview() == nil {
-		return "", nil, false
+		return "", false
 	}
-	return r.Name, env.GetPreview(), true
+	return r.Name, true
 }
 
 // previewProvenanceForItems extracts engine-written provenance records for every
 // newly created resource in a preview environment from the planner's output.
-func previewProvenanceForItems(items []item, envID string, gen uint32, changeID string) []store.PreviewResource {
+func previewProvenanceForItems(items []item, meta *previewProvenanceMeta, changeID string) []store.PreviewResource {
+	if meta == nil {
+		return nil
+	}
+	envID, gen := meta.EnvironmentID, meta.Generation
 	var out []store.PreviewResource
 	for i := range items {
 		it := &items[i]
@@ -326,11 +345,16 @@ func previewProvenanceForItems(items []item, envID string, gen uint32, changeID 
 		if it.id != envID && it.ref.Scope != envID {
 			continue
 		}
+		credRef := it.credentialRef
+		if credRef == "" && it.ref.Kind == "link" && meta.Credentials != nil {
+			credRef = meta.Credentials[it.ref.Name]
+		}
 		pr := store.PreviewResource{
 			ResourceID:    it.id,
 			EnvironmentID: envID,
 			Generation:    gen,
 			ChangeID:      changeID,
+			CredentialRef: credRef,
 			Kind:          string(it.ref.Kind),
 			Name:          it.ref.Name,
 		}

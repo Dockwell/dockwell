@@ -30,6 +30,7 @@ import (
 	"github.com/dockwell/dockwell/internal/auth"
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/control/changes"
+	"github.com/dockwell/dockwell/internal/control/github"
 	"github.com/dockwell/dockwell/internal/control/gitproviders"
 	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/id"
@@ -43,19 +44,26 @@ import (
 
 // Actions written to the audit log (EventKind EVENT_KIND_PREVIEW).
 const (
-	ActionOpened        = "preview.opened"
-	ActionRedeployed    = "preview.redeployed"
-	ActionClosed        = "preview.closed"
-	ActionExpired       = "preview.expired"
-	ActionPolicyPlanned = "preview.policy_planned"
-	ActionApproved      = "preview.approved"
-	ActionRevoked       = "preview.authorization_revoked"
+	ActionOpened               = "preview.opened"
+	ActionRedeployed           = "preview.redeployed"
+	ActionClosed               = "preview.closed"
+	ActionExpired              = "preview.expired"
+	ActionPolicyPlanned        = "preview.policy_planned"
+	ActionApproved             = "preview.approved"
+	ActionRevoked              = "preview.authorization_revoked"
+	ActionValueShared          = "preview.value_shared"
+	ActionValueUnshared        = "preview.value_unshared"
+	ActionGitHubLinked         = "preview.github_linked"
+	ActionGitHubUnlinked       = "preview.github_unlinked"
+	ActionSharedValuesStripped = "preview.shared_values_stripped"
 )
 
 // Actions lists every preview audit action for Activity filtering.
 var Actions = []string{
 	ActionOpened, ActionRedeployed, ActionClosed, ActionExpired,
 	ActionPolicyPlanned, ActionApproved, ActionRevoked,
+	ActionValueShared, ActionValueUnshared, ActionGitHubLinked, ActionGitHubUnlinked,
+	ActionSharedValuesStripped,
 }
 
 // Told is the JSON audit detail recorded for preview events.
@@ -93,20 +101,24 @@ type StatusWaker interface {
 // Handler implements dockwell.v1.PreviewService and runs preview expiry and
 // durable pull request reconciliation.
 type Handler struct {
-	changes  *changes.Handler
-	engine   *revision.Engine
-	db       *store.DB
-	auth     *auth.Service
-	gh       GitHubResolver
-	builds   BuildCanceller
-	ciStatus StatusWaker
-	panelURL func() string
-	logger   *slog.Logger
-	Now      func() time.Time
+	changes   *changes.Handler
+	engine    *revision.Engine
+	db        *store.DB
+	auth      *auth.Service
+	gh        GitHubResolver
+	ghAuth    GitHubUserAuthResolver
+	builds    BuildCanceller
+	ciStatus  StatusWaker
+	panelURL  func() string
+	logger    *slog.Logger
+	Now       func() time.Time
+	SlotGrace time.Duration
 
 	wakeReconcile chan struct{}
 	laneMu        sync.Mutex
 	lanes         map[string]*sync.Mutex
+	oauthMu       sync.Mutex
+	oauthStates   map[string]pendingGitHubLink
 }
 
 var _ dockwellv1connect.PreviewServiceHandler = (*Handler)(nil)
@@ -131,6 +143,9 @@ func (h *Handler) SetAuth(a *auth.Service) { h.auth = a }
 
 // SetGitHub configures GitHub App installation lookup for PR previews.
 func (h *Handler) SetGitHub(g GitHubResolver) { h.gh = g }
+
+// SetGitHubUserAuth configures GitHub App user-authorization lookup for linking GitHub accounts.
+func (h *Handler) SetGitHubUserAuth(r GitHubUserAuthResolver) { h.ghAuth = r }
 
 // SetBuilds configures build cancellation when a newer commit replaces an in-flight build.
 func (h *Handler) SetBuilds(b BuildCanceller) { h.builds = b }
@@ -218,6 +233,7 @@ func (h *Handler) ListPreviews(ctx context.Context, req *connect.Request[dockwel
 			policy       *resourcev1.PreviewPolicy
 			editorWarn   string
 			activeCount  int
+			certUnconf   bool
 		)
 		_ = h.db.View(ctx, func(tx *store.Tx) error {
 			activeCount, _ = tx.CountActivePreviews(ctx, filter.ProjectID)
@@ -238,17 +254,34 @@ func (h *Handler) ListPreviews(ctx context.Context, req *connect.Request[dockwel
 			}
 			return nil
 		})
+		if policy != nil && policy.GetEnabled() && h.engine != nil {
+			certUnconf = h.engine.PreviewWildcardCertUnconfirmed(ctx, filter.ProjectID, policy)
+		}
 		resp.SourceEnvironmentId = srcEnvID
 		resp.SourceEnvironmentName = srcEnvName
 		resp.Policy = policy
 		resp.EditorWarning = editorWarn
+		resp.WildcardCertUnconfirmed = certUnconf
+		if srcEnvID != "" && h.engine != nil {
+			if n := h.engine.CountActivePreviewSharedValues(ctx, srcEnvID); n > 0 {
+				resp.SharedValueCount = uint32(n) //nolint:gosec // bounded by policy shared_value_ids length
+			}
+		}
 		if activeCount > 0 {
 			resp.ActiveCount = uint32(activeCount)
 		}
 		if policy != nil && policy.GetEnabled() && policy.GetRepositoryId() > 0 && h.gh != nil {
-			if resolved, hasPRPerm, err := h.gh.ResolvePreviewRepo(ctx, filter.ProjectID, policy.GetRepositoryId(), 0); err == nil && resolved != nil && !hasPRPerm {
-				resp.PullRequestsPermissionMissing = true
-				resp.PermissionsUrl = resolved.PermissionsURL
+			if resolved, hasPRPerm, err := h.gh.ResolvePreviewRepo(ctx, filter.ProjectID, policy.GetRepositoryId(), 0); err == nil && resolved != nil {
+				if !hasPRPerm {
+					resp.PullRequestsPermissionMissing = true
+					resp.PermissionsUrl = resolved.PermissionsURL
+				}
+				if !github.HasPullRequestsWrite(resolved.Permissions) {
+					resp.PullRequestsWriteMissing = true
+					if resp.PermissionsUrl == "" {
+						resp.PermissionsUrl = resolved.PermissionsURL
+					}
+				}
 			}
 		}
 	}
@@ -567,6 +600,7 @@ func (h *Handler) ClosePreview(ctx context.Context, req *connect.Request[dockwel
 				"preview_state_changed")
 		}
 		h.enqueuePreviewCheckRun(ctx, rec, store.CIStatusDiscarded, "Preview closed.")
+		h.syncPreviewComment(ctx, rec)
 		go h.promoteWaitingForSlot(context.WithoutCancel(ctx), rec.ProjectID)
 		return connect.NewResponse(&dockwellv1.ClosePreviewResponse{Preview: h.enrichedPreviewProto(ctx, rec, tree)}), nil
 	}
@@ -1020,6 +1054,9 @@ func (h *Handler) syncState(ctx context.Context, p store.Preview) store.Preview 
 		if updated && checkState != "" && p.PullRequest > 0 {
 			h.enqueuePreviewCheckRun(ctx, p, checkState, checkSummary)
 		}
+		if updated && p.PullRequest > 0 {
+			h.syncPreviewComment(ctx, p)
+		}
 		if updated && isTeardown && store.PreviewIsClosed(p.State) {
 			go h.promoteWaitingForSlot(context.WithoutCancel(ctx), p.ProjectID)
 		}
@@ -1264,6 +1301,8 @@ func previewProto(p store.Preview, tree scope.Tree) *dockwellv1.Preview {
 		CloseReason:         p.CloseReason,
 		ChangeId:            p.ChangeID,
 		CheckRunUrl:         p.CheckRunURL,
+		CommentId:           p.CommentID,
+		CommentUrl:          p.CommentURL,
 		ChangedFiles:        slices.Clone(p.ChangedFiles),
 		CreatedAt:           timestamppb.New(p.CreatedAt),
 	}

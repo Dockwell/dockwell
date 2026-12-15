@@ -441,6 +441,63 @@ type PreviewRepoTarget struct {
 	PermissionsURL string
 }
 
+// GitHubUserAuthApp holds the GitHub App coordinates needed to run GitHub App
+// user authorization for linking a Dockwell user's GitHub identity (ADR 0139, section 6).
+type GitHubUserAuthApp struct {
+	AppResourceID string
+	Slug          string
+	ClientID      string
+	ClientSecret  string
+	WebBase       string
+	APIBase       string
+	SettingsURL   string
+	CallbackURL   string
+	Client        github.Doer
+}
+
+// ResolveGitHubUserAuth returns the connected GitHub App to use for GitHub user
+// identity linking. If an App with a saved client secret exists, it is preferred;
+// otherwise the first connected App is returned with an empty ClientSecret so
+// callers can explain what an admin needs to add.
+func (h *Handler) ResolveGitHubUserAuth(ctx context.Context) (*GitHubUserAuthApp, error) {
+	var chosen *kept
+	if err := h.cfg.DB.View(ctx, func(tx *store.Tx) error {
+		apps, err := h.all(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for i := range apps {
+			a := apps[i]
+			if a.spec.GetClientId() != "" && a.spec.GetClientSecret() != "" {
+				cp := a
+				chosen = &cp
+				return nil
+			}
+			if chosen == nil {
+				cp := a
+				chosen = &cp
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if chosen == nil {
+		return nil, nil
+	}
+	return &GitHubUserAuthApp{
+		AppResourceID: chosen.r.ID,
+		Slug:          chosen.spec.GetSlug(),
+		ClientID:      chosen.spec.GetClientId(),
+		ClientSecret:  chosen.spec.GetClientSecret(),
+		WebBase:       h.cfg.Web,
+		APIBase:       h.cfg.API,
+		SettingsURL:   settingsURL(h.cfg.Web, chosen.spec),
+		CallbackURL:   h.userAuthCallbackURL(ctx),
+		Client:        h.cfg.Client,
+	}, nil
+}
+
 // ResolvePreviewRepo verifies that an active, non-suspended GitHub App
 // installation still lists numeric repoID and still reaches projectID.
 // Returns (target, hasPullRequestsRead, error).
@@ -466,7 +523,7 @@ func (h *Handler) ResolvePreviewRepo(ctx context.Context, projectID string, repo
 			if err != nil {
 				return err
 			}
-			view := h.appProto(a, ins)
+			view := h.appProto(ctx, a, ins)
 			for i := range ins {
 				in := &ins[i]
 				if !in.Usable() || !githubapp.Reaches(a.spec, in.ID, projectID) {

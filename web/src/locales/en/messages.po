@@ -2818,6 +2818,9 @@ msgstr "Remove Docker build cache"
 msgid "Remove network {network} on {server}"
 msgstr "Remove network {network} on {server}"
 
+msgid "Remove shared values from preview {preview} after {source} became protected"
+msgstr "Remove shared values from preview {preview} after {source} became protected"
+
 msgid "Remove the DNS provider {name}"
 msgstr "Remove the DNS provider {name}"
 
@@ -2960,6 +2963,9 @@ msgctxt "a kind of resource, in a change's title"
 msgid "SSH settings"
 msgstr "SSH settings"
 
+msgid "Save the client secret for GitHub App {app}"
+msgstr "Save the client secret for GitHub App {app}"
+
 msgid "Scale {name} to 1 replica"
 msgstr "Scale {name} to 1 replica"
 
@@ -3011,6 +3017,12 @@ msgstr "Set {zone} to Full (strict)"
 msgid "Settle {project}: its owner exists"
 msgstr "Settle {project}: its owner exists"
 
+msgid "Share the connection {label} with previews"
+msgstr "Share the connection {label} with previews"
+
+msgid "Share {kind} {name} with previews on {environment}"
+msgstr "Share {kind} {name} with previews on {environment}"
+
 msgid "Show the values installed apps set that aren't secrets"
 msgstr "Show the values installed apps set that aren't secrets"
 
@@ -3049,6 +3061,12 @@ msgstr "Stop sending backups to {name}"
 
 msgid "Stop sending {from} to {to}"
 msgstr "Stop sending {from} to {to}"
+
+msgid "Stop sharing the connection {label} with previews"
+msgstr "Stop sharing the connection {label} with previews"
+
+msgid "Stop sharing {kind} {name} with previews on {environment}"
+msgstr "Stop sharing {kind} {name} with previews on {environment}"
 
 msgid "Stop waiting for removed servers to serve {domains}"
 msgstr "Stop waiting for removed servers to serve {domains}"
@@ -5316,6 +5334,9 @@ msgstr "Add {key} to {name}"
 msgid "Can't read the environment's variables and secrets"
 msgstr "Can't read the environment's variables and secrets"
 
+msgid "Can't update preview sharing"
+msgstr "Can't update preview sharing"
+
 msgid "Change the environment of {name}"
 msgstr "Change the environment of {name}"
 
@@ -5467,14 +5488,29 @@ msgstr "Set by its runtime"
 msgid "Set on this app"
 msgstr "Set on this app"
 
+msgid "Share with previews"
+msgstr "Share with previews"
+
+msgid "Share {name} with previews"
+msgstr "Share {name} with previews"
+
 msgid "Shared values change in <0>Variables</0>, for every app that uses them."
 msgstr "Shared values change in <0>Variables</0>, for every app that uses them."
 
 msgid "Shared variable"
 msgstr "Shared variable"
 
+msgid "Shared with previews"
+msgstr "Shared with previews"
+
 msgid "Source"
 msgstr "Source"
+
+msgid "Stop sharing with previews"
+msgstr "Stop sharing with previews"
+
+msgid "Stop sharing {name} with previews"
+msgstr "Stop sharing {name} with previews"
 
 msgid "The environment has a secret {name} already. Rename one to keep this as a secret."
 msgstr "The environment has a secret {name} already. Rename one to keep this as a secret."
@@ -6267,6 +6303,9 @@ msgstr "Can't redeploy preview"
 msgid "Can't revoke approval"
 msgstr "Can't revoke approval"
 
+msgid "Can't save preview rules"
+msgstr "Can't save preview rules"
+
 msgid "Capabilities"
 msgstr "Capabilities"
 
@@ -6293,11 +6332,14 @@ msgstr "Closing"
 msgid "Connect GitHub"
 msgstr "Connect GitHub"
 
-msgid "Connect GitHub and enable preview rules to open a preview for each pull request."
-msgstr "Connect GitHub and enable preview rules to open a preview for each pull request."
-
 msgid "Create for"
 msgstr "Create for"
+
+msgid "Edit"
+msgstr "Edit"
+
+msgid "Enable preview rules to open a preview for each pull request or branch."
+msgstr "Enable preview rules to open a preview for each pull request or branch."
 
 msgid "Every open pull request"
 msgstr "Every open pull request"
@@ -6310,6 +6352,9 @@ msgstr "Expired"
 
 msgid "Fork"
 msgstr "Fork"
+
+msgid "Grant Pull requests (read and write) on GitHub to post preview comments on pull requests."
+msgstr "Grant Pull requests (read and write) on GitHub to post preview comments on pull requests."
 
 msgid "Grant Pull requests permission on GitHub to open pull request previews."
 msgstr "Grant Pull requests permission on GitHub to open pull request previews."
@@ -6372,8 +6417,14 @@ msgstr "Preview rules"
 msgid "Preview rules need a new editor"
 msgstr "Preview rules need a new editor"
 
+msgid "Preview wildcard certificate needs confirmation"
+msgstr "Preview wildcard certificate needs confirmation"
+
 msgid "Previews aren't enabled for this environment"
 msgstr "Previews aren't enabled for this environment"
+
+msgid "Pull request comments need write permission"
+msgstr "Pull request comments need write permission"
 
 msgid "Pull request previews"
 msgstr "Pull request previews"
@@ -6402,6 +6453,15 @@ msgstr "Revoke approval"
 #. placeholder {0}: shortCommit(p.headCommit || p.commit)
 msgid "Revoked approval for {0}"
 msgstr "Revoked approval for {0}"
+
+msgid "Save preview rules to pair the wildcard certificate with the preview server."
+msgstr "Save preview rules to pair the wildcard certificate with the preview server."
+
+msgid "Save rules"
+msgstr "Save rules"
+
+msgid "Set up preview rules"
+msgstr "Set up preview rules"
 
 msgid "Storage deleted"
 msgstr "Storage deleted"
@@ -6506,9 +6566,6 @@ msgstr "Docker's default"
 
 msgid "Each update backs up its volumes first"
 msgstr "Each update backs up its volumes first"
-
-msgid "Edit"
-msgstr "Edit"
 
 msgid "Edit Automatic updates"
 msgstr "Edit Automatic updates"
@@ -8960,11 +9017,89 @@ msgstr "Deploying pull request #{0}."
 msgid "Every fork commit needs a passkey before it deploys."
 msgstr "Every fork commit needs a passkey before it deploys."
 
+msgid "Include 1 value marked shared with previews from the source environment."
+msgstr "Include 1 value marked shared with previews from the source environment."
+
+msgid "Include variables, secrets, and connections marked shared with previews."
+msgstr "Include variables, secrets, and connections marked shared with previews."
+
+msgid "Include {sharedValueCount} values marked shared with previews from the source environment."
+msgstr "Include {sharedValueCount} values marked shared with previews from the source environment."
+
 msgid "Pull request"
 msgstr "Pull request"
 
 msgid "Pushed by"
 msgstr "Pushed by"
+
+msgid "Shared values"
+msgstr "Shared values"
+
+msgid "Allow pull request and branch previews cloned from this environment."
+msgstr "Allow pull request and branch previews cloned from this environment."
+
+msgid "Can't plan preview rules"
+msgstr "Can't plan preview rules"
+
+msgid "Choose a DNS provider"
+msgstr "Choose a DNS provider"
+
+msgid "Choose a server"
+msgstr "Choose a server"
+
+msgid "Choose which server runs previews."
+msgstr "Choose which server runs previews."
+
+msgid "Close after (days)"
+msgstr "Close after (days)"
+
+msgid "Create previews for"
+msgstr "Create previews for"
+
+msgid "Enable previews"
+msgstr "Enable previews"
+
+msgid "Enter a preview domain, such as preview.example.com."
+msgstr "Enter a preview domain, such as preview.example.com."
+
+msgid "Enter the pull request label that opens previews."
+msgstr "Enter the pull request label that opens previews."
+
+msgid "Every open PR"
+msgstr "Every open PR"
+
+msgid "GitHub repository"
+msgstr "GitHub repository"
+
+msgid "Include draft pull requests"
+msgstr "Include draft pull requests"
+
+msgid "Labelled PRs"
+msgstr "Labelled PRs"
+
+msgid "Manual branch previews only"
+msgstr "Manual branch previews only"
+
+msgid "Maximum open previews"
+msgstr "Maximum open previews"
+
+msgid "No DNS provider connected"
+msgstr "No DNS provider connected"
+
+msgid "Preview domain"
+msgstr "Preview domain"
+
+msgid "Preview server"
+msgstr "Preview server"
+
+msgid "Previews serve under *.your-domain using a shared wildcard certificate."
+msgstr "Previews serve under *.your-domain using a shared wildcard certificate."
+
+msgid "Pull request label"
+msgstr "Pull request label"
+
+msgid "Source environment {environmentName}"
+msgstr "Source environment {environmentName}"
 
 msgid "A private route needs its domain's routes on one server, or a path falls to the route above it."
 msgstr "A private route needs its domain's routes on one server, or a path falls to the route above it."
@@ -9315,9 +9450,6 @@ msgstr "Can't place {asking} replicas"
 
 msgid "Checking disk space and the private network for {name}"
 msgstr "Checking disk space and the private network for {name}"
-
-msgid "Choose a server"
-msgstr "Choose a server"
 
 msgid "Cordoned"
 msgstr "Cordoned"
@@ -10631,6 +10763,63 @@ msgstr "in {minutes} min"
 msgid "{0} disk"
 msgstr "{0} disk"
 
+msgid "Back to profile"
+msgstr "Back to profile"
+
+msgid "Can't check your GitHub link"
+msgstr "Can't check your GitHub link"
+
+msgid "Confirming your GitHub account with Dockwell…"
+msgstr "Confirming your GitHub account with Dockwell…"
+
+msgid "Connect a GitHub App with user authorization enabled before linking a GitHub account."
+msgstr "Connect a GitHub App with user authorization enabled before linking a GitHub account."
+
+msgid "Couldn't link your GitHub account"
+msgstr "Couldn't link your GitHub account"
+
+msgid "GitHub account link failed"
+msgstr "GitHub account link failed"
+
+msgid "GitHub did not return an authorization code. Start linking again from your profile."
+msgstr "GitHub did not return an authorization code. Start linking again from your profile."
+
+msgid "GitHub did not return an authorization link. Try again."
+msgstr "GitHub did not return an authorization link. Try again."
+
+msgid "Go to Integrations"
+msgstr "Go to Integrations"
+
+#. placeholder {0}: String(identity.githubUserId)
+msgid "ID {0}"
+msgstr "ID {0}"
+
+msgid "Link GitHub account"
+msgstr "Link GitHub account"
+
+msgid "Link your GitHub account so pull requests you push to the same repository deploy previews without approval."
+msgstr "Link your GitHub account so pull requests you push to the same repository deploy previews without approval."
+
+msgid "Linked"
+msgstr "Linked"
+
+#. placeholder {0}: formatDay(timestampDate(identity.linkedAt), i18n.locale)
+#. placeholder {1}: String(identity.githubUserId)
+msgid "Linked {0} · ID {1}"
+msgstr "Linked {0} · ID {1}"
+
+msgid "Linking GitHub account"
+msgstr "Linking GitHub account"
+
+msgid "Open GitHub App settings"
+msgstr "Open GitHub App settings"
+
+msgid "Unlink"
+msgstr "Unlink"
+
+msgid "Verifying your GitHub account"
+msgstr "Verifying your GitHub account"
+
 msgid "Couldn't sign out"
 msgstr "Couldn't sign out"
 
@@ -10811,9 +11000,6 @@ msgstr "Stopped working: {provider} no longer signs people in to Dockwell"
 
 msgid "This signs you out here"
 msgstr "This signs you out here"
-
-msgid "Unlink"
-msgstr "Unlink"
 
 msgid "Unlink {account}"
 msgstr "Unlink {account}"
@@ -19174,6 +19360,9 @@ msgstr "Address style"
 msgid "Alerts use it, so it can't be shared with apps"
 msgstr "Alerts use it, so it can't be shared with apps"
 
+msgid "Alerts use it, so it can't be shared with previews"
+msgstr "Alerts use it, so it can't be shared with previews"
+
 msgid "An admin or the owner disconnects an install's storage"
 msgstr "An admin or the owner disconnects an install's storage"
 
@@ -19182,6 +19371,9 @@ msgstr "Backup destination"
 
 msgid "Backups use it, so it can't be shared with apps"
 msgstr "Backups use it, so it can't be shared with apps"
+
+msgid "Backups use it, so it can't be shared with previews"
+msgstr "Backups use it, so it can't be shared with previews"
 
 msgid "Backups use it. An app's key could delete the backups."
 msgstr "Backups use it. An app's key could delete the backups."
@@ -19275,6 +19467,9 @@ msgstr "Replace keys"
 
 msgid "Replace password"
 msgstr "Replace password"
+
+msgid "Same-repository previews authorized with shared values can read this connection"
+msgstr "Same-repository previews authorized with shared values can read this connection"
 
 msgid "Sealed, never shown"
 msgstr "Sealed, never shown"
@@ -32530,6 +32725,9 @@ msgstr "Your tunnel or proxy, which ends TLS and sends it here"
 msgid "1 connection"
 msgstr "1 connection"
 
+msgid "Add the user-authorization callback and client secret to link GitHub accounts."
+msgstr "Add the user-authorization callback and client secret to link GitHub accounts."
+
 msgid "An organization"
 msgstr "An organization"
 
@@ -32582,11 +32780,17 @@ msgstr "Grant Checks (read and write) to report CI deploy status."
 msgid "Grant Pull requests (read and write) for pull request previews."
 msgstr "Grant Pull requests (read and write) for pull request previews."
 
+msgid "Grant Pull requests (read and write) to post preview comments."
+msgstr "Grant Pull requests (read and write) to post preview comments."
+
 msgid "Install on GitHub"
 msgstr "Install on GitHub"
 
 msgid "Its repositories need an App it owns."
 msgstr "Its repositories need an App it owns."
+
+msgid "Linking not configured"
+msgstr "Linking not configured"
 
 msgid "Loading Git providers"
 msgstr "Loading Git providers"
@@ -32596,6 +32800,9 @@ msgstr "Missing Checks"
 
 msgid "Missing Pull requests"
 msgstr "Missing Pull requests"
+
+msgid "Missing Pull requests write"
+msgstr "Missing Pull requests write"
 
 msgid "New webhook secret"
 msgstr "New webhook secret"
@@ -32633,8 +32840,23 @@ msgstr "{live} connections"
 msgid "1 repository"
 msgstr "1 repository"
 
+msgid "Add this callback URL in the App's settings on GitHub and save a client secret so users can link their GitHub accounts."
+msgstr "Add this callback URL in the App's settings on GitHub and save a client secret so users can link their GitHub accounts."
+
 msgid "Apps that build through it can't fetch their private repository until it's connected again."
 msgstr "Apps that build through it can't fetch their private repository until it's connected again."
+
+msgid "Callback URL"
+msgstr "Callback URL"
+
+msgid "Callback URL copied"
+msgstr "Callback URL copied"
+
+msgid "Client secret"
+msgstr "Client secret"
+
+msgid "Copy callback URL"
+msgstr "Copy callback URL"
 
 msgid "Couldn't check permissions on GitHub"
 msgstr "Couldn't check permissions on GitHub"
@@ -32652,6 +32874,9 @@ msgstr "Generate a key on GitHub"
 #. placeholder {0}: app.name
 msgid "GitHub App {0}"
 msgstr "GitHub App {0}"
+
+msgid "GitHub account linking"
+msgstr "GitHub account linking"
 
 msgid "GitHub has the new webhook secret"
 msgstr "GitHub has the new webhook secret"
@@ -32691,6 +32916,9 @@ msgstr "No account yet."
 msgid "Only Dockwell and GitHub have it"
 msgstr "Only Dockwell and GitHub have it"
 
+msgid "Open App settings"
+msgstr "Open App settings"
+
 msgid "Open the App's keys"
 msgstr "Open the App's keys"
 
@@ -32698,14 +32926,27 @@ msgstr "Open the App's keys"
 msgid "Owned by the organization {0}"
 msgstr "Owned by the organization {0}"
 
+msgid "Paste client secret from GitHub"
+msgstr "Paste client secret from GitHub"
+
 msgid "Private key"
 msgstr "Private key"
 
 msgid "Remove the GitHub App from Dockwell?"
 msgstr "Remove the GitHub App from Dockwell?"
 
+msgid "Replace client secret"
+msgstr "Replace client secret"
+
 msgid "Repositories on GitHub"
 msgstr "Repositories on GitHub"
+
+msgid "Save client secret"
+msgstr "Save client secret"
+
+#. placeholder {0}: app.name
+msgid "Save the client secret for GitHub App {0}"
+msgstr "Save the client secret for GitHub App {0}"
 
 msgid "Secret and key"
 msgstr "Secret and key"
@@ -32731,6 +32972,9 @@ msgstr "Their apps alone build through {0}."
 
 msgid "Then drop the .pem file here."
 msgstr "Then drop the .pem file here."
+
+msgid "Users can link their GitHub accounts from Profile so same-repository pull requests deploy without approval."
+msgstr "Users can link their GitHub accounts from Profile so same-repository pull requests deploy without approval."
 
 msgid "Webhook secret"
 msgstr "Webhook secret"
@@ -34053,6 +34297,9 @@ msgstr "Ended the snooze of the updates of {app}"
 msgid "Enrolled a Hetzner server"
 msgstr "Enrolled a Hetzner server"
 
+msgid "Linked a GitHub account"
+msgstr "Linked a GitHub account"
+
 msgid "Made {name} the owner"
 msgstr "Made {name} the owner"
 
@@ -34113,6 +34360,12 @@ msgstr "Refused to renew the certificate of {name}"
 msgid "Removed a Hetzner fleet entry"
 msgstr "Removed a Hetzner fleet entry"
 
+msgid "Removed shared values from a preview"
+msgstr "Removed shared values from a preview"
+
+msgid "Removed shared values from preview {name}"
+msgstr "Removed shared values from preview {name}"
+
 msgid "Replaced a lost replica"
 msgstr "Replaced a lost replica"
 
@@ -34136,6 +34389,12 @@ msgstr "Saving {path} on {name}"
 
 msgid "Set up this install"
 msgstr "Set up this install"
+
+msgid "Shared a value with previews"
+msgstr "Shared a value with previews"
+
+msgid "Shared {name} with previews"
+msgstr "Shared {name} with previews"
 
 msgid "Showed an update of {app} again"
 msgstr "Showed an update of {app} again"
@@ -34173,11 +34432,20 @@ msgstr "Started rotating a deploy key"
 msgid "Started rotating deploy key {name}"
 msgstr "Started rotating deploy key {name}"
 
+msgid "Stopped sharing a value with previews"
+msgstr "Stopped sharing a value with previews"
+
+msgid "Stopped sharing {name} with previews"
+msgstr "Stopped sharing {name} with previews"
+
 msgid "Stopped sign-in with codes after too many wrong ones"
 msgstr "Stopped sign-in with codes after too many wrong ones"
 
 msgid "The passkey {name} may have been copied"
 msgstr "The passkey {name} may have been copied"
+
+msgid "Unlinked a GitHub account"
+msgstr "Unlinked a GitHub account"
 
 msgid "Used from a new address"
 msgstr "Used from a new address"
@@ -34443,9 +34711,6 @@ msgstr "Change the sign-in provider {name}"
 
 msgid "Client ID"
 msgstr "Client ID"
-
-msgid "Client secret"
-msgstr "Client secret"
 
 msgid "Copy Dockwell's redirect address"
 msgstr "Copy Dockwell's redirect address"

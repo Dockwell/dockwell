@@ -318,7 +318,7 @@ func (h *Handler) FinishGitHubApp(ctx context.Context, req *connect.Request[dock
 	}
 	spec := &resourcev1.GitHubApp{
 		AppId: conv.ID, Slug: conv.Slug, Owner: conv.Owner.Login, OwnerIsOrganization: conv.Owner.Type == "Organization",
-		ClientId: conv.ClientID, PrivateKey: conv.PEM, WebhookSecret: conv.WebhookSecret, KeyFingerprint: fp, HookId: s.hookID,
+		ClientId: conv.ClientID, ClientSecret: conv.ClientSecret, PrivateKey: conv.PEM, WebhookSecret: conv.WebhookSecret, KeyFingerprint: fp, HookId: s.hookID,
 	}
 	changeID, err := h.change(ctx, "Connect the GitHub App "+conv.Slug, conv.Slug, 0, spec)
 	if err != nil {
@@ -555,7 +555,7 @@ func (h *Handler) ListGitProviders(ctx context.Context, _ *connect.Request[dockw
 			if err != nil {
 				return err
 			}
-			out.Apps = append(out.Apps, h.appProto(a, ins))
+			out.Apps = append(out.Apps, h.appProto(ctx, a, ins))
 		}
 		return h.listGitLab(ctx, tx, out)
 	})
@@ -635,11 +635,20 @@ func (h *Handler) view(ctx context.Context, name string) (*dockwellv1.GitHubAppI
 	if err != nil {
 		return nil, h.internal(ctx, "reading the App's installations", err)
 	}
-	return h.appProto(k, ins), nil
+	return h.appProto(ctx, k, ins), nil
+}
+
+func (h *Handler) userAuthCallbackURL(ctx context.Context) string {
+	if h.cfg.Auth != nil {
+		if u, err := h.panel(ctx); err == nil {
+			return strings.TrimSuffix(u.String(), "/") + "/profile/github/linked"
+		}
+	}
+	return "/profile/github/linked"
 }
 
 // appProto is an App as anyone may see it: nothing of its key or secrets.
-func (h *Handler) appProto(k kept, ins []store.GitHubInstallation) *dockwellv1.GitHubAppInfo {
+func (h *Handler) appProto(ctx context.Context, k kept, ins []store.GitHubInstallation) *dockwellv1.GitHubAppInfo {
 	a := k.spec
 	h.mu.Lock()
 	gone := h.gone[k.r.ID]
@@ -649,12 +658,16 @@ func (h *Handler) appProto(k kept, ins []store.GitHubInstallation) *dockwellv1.G
 		Id: k.r.ID, Name: k.r.Name, AppId: a.GetAppId(), Owner: a.GetOwner(), OwnerIsOrganization: a.GetOwnerIsOrganization(),
 		HtmlUrl: strings.TrimSuffix(h.cfg.Web, "/") + "/apps/" + url.PathEscape(a.GetSlug()), SettingsUrl: settingsURL(h.cfg.Web, a),
 		KeyFingerprint: a.GetKeyFingerprint(), Gone: gone, Delivery: h.deliveryProto(k.r.ID), Revision: int64(k.r.Revision),
+		UserAuthCallbackMissing: a.GetClientSecret() == "",
+		UserAuthCallbackUrl:     h.userAuthCallbackURL(ctx),
 	}
 	appMissingChecks := len(appPerms) > 0 && !github.HasChecksWrite(appPerms)
 	appHasChecks := len(appPerms) > 0 && github.HasChecksWrite(appPerms)
 	appMissingPRs := len(appPerms) > 0 && !github.HasPullRequestsRead(appPerms)
 	appHasPRs := len(appPerms) > 0 && github.HasPullRequestsRead(appPerms)
-	var firstMissingChecksInstURL, firstMissingPRsInstURL string
+	appMissingPRWrite := len(appPerms) > 0 && !github.HasPullRequestsWrite(appPerms)
+	appHasPRWrite := len(appPerms) > 0 && github.HasPullRequestsWrite(appPerms)
+	var firstMissingChecksInstURL, firstMissingPRsInstURL, firstMissingPRWriteInstURL string
 	for i := range ins {
 		if ins[i].RemovedAt != nil {
 			continue
@@ -665,6 +678,9 @@ func (h *Handler) appProto(k kept, ins []store.GitHubInstallation) *dockwellv1.G
 		}
 		if inst.PullRequestsPermissionMissing && firstMissingPRsInstURL == "" {
 			firstMissingPRsInstURL = inst.SettingsUrl
+		}
+		if inst.PullRequestsWriteMissing && firstMissingPRWriteInstURL == "" {
+			firstMissingPRWriteInstURL = inst.SettingsUrl
 		}
 		out.Installations = append(out.Installations, inst)
 	}
@@ -681,6 +697,16 @@ func (h *Handler) appProto(k kept, ins []store.GitHubInstallation) *dockwellv1.G
 		if out.PermissionsUrl == "" {
 			if appHasPRs && firstMissingPRsInstURL != "" {
 				out.PermissionsUrl = firstMissingPRsInstURL
+			} else {
+				out.PermissionsUrl = out.SettingsUrl + "/permissions"
+			}
+		}
+	}
+	if appMissingPRWrite || firstMissingPRWriteInstURL != "" {
+		out.PullRequestsWriteMissing = true
+		if out.PermissionsUrl == "" {
+			if appHasPRWrite && firstMissingPRWriteInstURL != "" {
+				out.PermissionsUrl = firstMissingPRWriteInstURL
 			} else {
 				out.PermissionsUrl = out.SettingsUrl + "/permissions"
 			}
@@ -705,6 +731,7 @@ func installationProto(a *resourcev1.GitHubApp, in *store.GitHubInstallation, we
 		Suspended:       in.SuspendedAt != nil, Removed: in.RemovedAt != nil, EveryProject: true,
 		ChecksPermissionMissing:       len(in.Permissions) > 0 && !github.HasChecksWrite(in.Permissions),
 		PullRequestsPermissionMissing: len(in.Permissions) > 0 && !github.HasPullRequestsRead(in.Permissions),
+		PullRequestsWriteMissing:      len(in.Permissions) > 0 && !github.HasPullRequestsWrite(in.Permissions),
 	}
 	base := strings.TrimSuffix(web, "/")
 	if in.Organization {

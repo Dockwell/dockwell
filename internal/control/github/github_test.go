@@ -310,20 +310,17 @@ func TestAnInstallationAndItsRepositories(t *testing.T) {
 	}
 }
 
-// The conversion keeps the App's key and webhook secret, and drops the client
-// secret Dockwell has no use for.
-func TestTheConversionDropsTheClientSecret(t *testing.T) {
+// The conversion keeps the App's key, webhook secret, and client secret (sealed
+// at rest on GitHubApp for GitHub user identity linking, ADR 0139).
+func TestTheConversionKeepsTheClientSecret(t *testing.T) {
 	t.Parallel()
 	_, f, _ := testApp(t)
 	c, err := Convert(t.Context(), f.srv.Client(), f.srv.URL, "code-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.ID != 42 || c.WebhookSecret != "hook-secret" || c.Owner.Type != "Organization" {
+	if c.ID != 42 || c.WebhookSecret != "hook-secret" || c.ClientSecret != "never-kept" || c.Owner.Type != "Organization" {
 		t.Errorf("the conversion = %+v", c)
-	}
-	if b, _ := json.Marshal(c); strings.Contains(string(b), "never-kept") {
-		t.Error("the conversion kept the client secret")
 	}
 	if _, err := Convert(context.Background(), f.srv.Client(), f.srv.URL, "../app"); err == nil {
 		t.Error("a code with a path in it was sent")
@@ -340,6 +337,7 @@ func TestTheManifestAsksForTheLeast(t *testing.T) {
 		t.Errorf("the name is %q", m.Name)
 	}
 	if m.Hook.URL != "https://deploy.a-rather-long-host-name.example.com/hooks/github/gha_1" || !m.Hook.Active || m.Public ||
+		m.CallbackURL != "https://deploy.a-rather-long-host-name.example.com/profile/github/linked" ||
 		m.SetupURL != "https://deploy.a-rather-long-host-name.example.com/settings/integrations/github/gha_1/installed" {
 		t.Errorf("the manifest is %+v", m)
 	}

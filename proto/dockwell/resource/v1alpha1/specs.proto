@@ -1174,6 +1174,12 @@ message PreviewPolicy {
     (google.api.field_behavior) = OUTPUT_ONLY,
     (no_flag) = true
   ];
+  // Engine-written opaque IDs of sealed preview_shared_values records for this source
+  // environment (ADR 0139, section 7). Holds references only, never names or secret material.
+  repeated string shared_value_ids = 14 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (no_flag) = true
+  ];
 }
 
 // Protection is whether a developer's change in an environment waits for an
@@ -2525,6 +2531,9 @@ message ConnectionSpec {
   ConnectionSmtp smtp = 8;
   // Named fields supplied by the person creating the connection.
   ConnectionCustom custom = 9;
+  // An install admin has marked it as usable by previews of a source environment
+  // linked to it (ADR 0099, ADR 0139).
+  bool shared_with_previews = 750;
 }
 
 // ConnectionCustom holds the source values of a Custom connection.
@@ -2758,6 +2767,9 @@ message GitHubApp {
   // The ID in the App's webhook's address, /hooks/github/<hook_id>, made as
   // connecting began, before the App was: what GitHub sends finds the App by it.
   string hook_id = 12;
+  // The App's OAuth client secret used for user authorization when linking a
+  // Dockwell user's GitHub account (ADR 0139, section 8).
+  string client_secret = 750 [(sensitive) = true];
 }
 
 // GitHubInstallationReach is which projects one of a GitHub App's installations

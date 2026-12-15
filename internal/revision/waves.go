@@ -65,6 +65,7 @@ type planWith struct {
 	previewProvenance  *previewProvenanceMeta
 	previewTeardown    *previewTeardownPlan
 	previewDeployGuard *PreviewDeployGuard
+	previewShareOp     *previewShareOp
 }
 
 // wavesOf is how plan runs over the servers that take a step, in the order the

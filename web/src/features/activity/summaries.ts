@@ -89,6 +89,39 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
   ],
   [/^Expire preview (\S+)$/, "k", ([, preview = ""], i18n) => i18n._(msg`Expire preview ${preview}`)],
   [/^Close preview (\S+)$/, "k", ([, preview = ""], i18n) => i18n._(msg`Close preview ${preview}`)],
+  [
+    /^Remove shared values from preview (\S+) after (\S+) became protected$/,
+    "kk",
+    ([, preview = "", source = ""], i18n) =>
+      i18n._(msg`Remove shared values from preview ${preview} after ${source} became protected`),
+  ],
+  [
+    /^Share (\S+) (\S+) with previews on (\S+)$/,
+    "wkk",
+    ([, kind = "", name = "", environment = ""], i18n) =>
+      i18n._(msg`Share ${kind} ${name} with previews on ${environment}`),
+  ],
+  [
+    /^Stop sharing (\S+) (\S+) with previews on (\S+)$/,
+    "wkk",
+    ([, kind = "", name = "", environment = ""], i18n) =>
+      i18n._(msg`Stop sharing ${kind} ${name} with previews on ${environment}`),
+  ],
+  [
+    /^Save the client secret for GitHub App (\S+)$/,
+    "k",
+    ([, app = ""], i18n) => i18n._(msg`Save the client secret for GitHub App ${app}`),
+  ],
+  [
+    /^Share the connection (.+) with previews$/,
+    "k",
+    ([, label = ""], i18n) => i18n._(msg`Share the connection ${label} with previews`),
+  ],
+  [
+    /^Stop sharing the connection (.+) with previews$/,
+    "k",
+    ([, label = ""], i18n) => i18n._(msg`Stop sharing the connection ${label} with previews`),
+  ],
   // A network moved out of a server's fleet range, or removed there (#1060).
   [
     /^Move network (\S+) out of the fleet range on (\S+)$/,

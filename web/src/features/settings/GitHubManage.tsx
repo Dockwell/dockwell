@@ -10,7 +10,7 @@ import {
   type ReplaceGitHubPrivateKeyResponse,
   StepUpAction,
 } from "@dockwell/api";
-import { Button, ButtonLink, Callout, Sheet, Switch } from "@dockwell/ui";
+import { Button, ButtonLink, Callout, CopyButton, Sheet, Switch, TextField } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { type DragEvent, useRef, useState } from "react";
@@ -58,11 +58,14 @@ export function GitHubManageSheet({
   const mayKey = may(GitProviderService.method.replaceGitHubPrivateKey);
   const mayRemove = may(GitProviderService.method.removeGitHubApp);
   const mayRefresh = may(GitProviderService.method.refreshGitHubApp);
+  const mayPlan = may(ChangeService.method.proposeChange, { install: true });
+  const sheet = useChangeSheet();
   const [busy, setBusy] = useState<"secret" | "key" | "remove" | "refresh">();
   const [problem, setProblem] = useState<{ title: string; text: string }>();
   const [rotated, setRotated] = useState(false);
   const [newKey, setNewKey] = useState<ReplaceGitHubPrivateKeyResponse>();
   const [keying, setKeying] = useState(false);
+  const [clientSecret, setClientSecret] = useState("");
   const [removing, setRemoving] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const installed = app.installations.filter((i) => !i.removed);
@@ -125,6 +128,29 @@ export function GitHubManageSheet({
       onRemoved({ deleteUrl: done.deleteUrl, uninstalled: done.uninstalled });
       onClose();
     }
+  };
+
+  const saveClientSecret = () => {
+    const trimmed = clientSecret.trim();
+    if (!trimmed) return;
+    const reaches = installed
+      .filter((i) => !i.everyProject)
+      .map((i) => ({ installationId: i.id, projects: [...i.projects] }));
+    sheet.open({
+      kind: "propose",
+      summary: t`Save the client secret for GitHub App ${app.name}`,
+      edits: [
+        {
+          resource: { kind: "github.app", name: app.name },
+          spec: { kind: { case: "githubApp", value: { clientSecret: trimmed, reaches } } },
+          baseRevision: app.revision,
+        },
+      ],
+      onClose: () => {
+        setClientSecret("");
+        onChanged();
+      },
+    });
   };
 
   const dropped = (event: DragEvent<HTMLDivElement>) => {
@@ -342,6 +368,60 @@ export function GitHubManageSheet({
                 {t`Open the App's keys`}
               </a>
             </Callout>
+          ) : null}
+        </section>
+
+        <section className="github-manage-part" aria-labelledby="github-user-auth">
+          <h3 id="github-user-auth" className="dw-text-body-strong">
+            <Trans>GitHub account linking</Trans>
+          </h3>
+          <p className="settings-meta github-manage-copy">
+            {app.userAuthCallbackMissing
+              ? t`Add this callback URL in the App's settings on GitHub and save a client secret so users can link their GitHub accounts.`
+              : t`Users can link their GitHub accounts from Profile so same-repository pull requests deploy without approval.`}
+          </p>
+          {app.userAuthCallbackUrl ? (
+            <dl className="app-facts github-facts">
+              <dt>{t`Callback URL`}</dt>
+              <dd>
+                <code className="code-sm">{app.userAuthCallbackUrl}</code>
+                <CopyButton
+                  text={app.userAuthCallbackUrl}
+                  label={t`Copy callback URL`}
+                  copiedLabel={t`Callback URL copied`}
+                />
+              </dd>
+            </dl>
+          ) : null}
+          {mayPlan.allowed ? (
+            <div className="github-client-secret-row">
+              <TextField
+                label={t`Client secret`}
+                type="password"
+                placeholder={
+                  app.userAuthCallbackMissing ? t`Paste client secret from GitHub` : t`Replace client secret`
+                }
+                value={clientSecret}
+                onChange={(e) => setClientSecret(e.target.value)}
+              />
+              <div className="github-manage-secret-actions">
+                <Button size="sm" variant="secondary" disabled={!clientSecret.trim()} onClick={saveClientSecret}>
+                  <Trans>Save client secret</Trans>
+                </Button>
+                {app.settingsUrl ? (
+                  <ButtonLink
+                    size="sm"
+                    variant="ghost"
+                    icon="external"
+                    href={app.settingsUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <Trans>Open App settings</Trans>
+                  </ButtonLink>
+                ) : null}
+              </div>
+            </div>
           ) : null}
         </section>
 

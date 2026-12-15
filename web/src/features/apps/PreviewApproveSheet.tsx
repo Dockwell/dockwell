@@ -19,10 +19,12 @@ import { shortCommit } from "./Build";
  */
 export function PreviewApproveSheet({
   preview,
+  sharedValueCount = 0,
   onApproved,
   onClose,
 }: {
   preview: Preview;
+  sharedValueCount?: number;
   onApproved: (msg: { title: string; description: string }) => void;
   onClose: () => void;
 }) {
@@ -30,6 +32,7 @@ export function PreviewApproveSheet({
   const transport = useTransport();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sharedValues, setSharedValues] = useState(false);
 
   const commit = preview.headCommit || preview.commit;
   const pusher = preview.headPushedBy || preview.pullRequestAuthor;
@@ -39,8 +42,9 @@ export function PreviewApproveSheet({
 
   // When a running generation already has a different capability set than what
   // is selected here, approving will start a fresh generation (ADR 0139, section 7).
+  const capabilities = !isFork && sharedValues ? ["deploy", "shared-values"] : ["deploy"];
   const currentCaps = [...(preview.capabilities.length > 0 ? preview.capabilities : ["deploy"])].sort().join(",");
-  const selectedCaps = "deploy";
+  const selectedCaps = [...capabilities].sort().join(",");
   const startsNewGeneration = preview.commit !== "" && currentCaps !== selectedCaps;
 
   const submit = async () => {
@@ -54,7 +58,7 @@ export function PreviewApproveSheet({
           id: preview.id,
           project: preview.projectId,
           commit,
-          capabilities: ["deploy"],
+          capabilities,
           proof,
         }),
       );
@@ -156,6 +160,23 @@ export function PreviewApproveSheet({
             </div>
             <Switch checked disabled aria-label={t`Deploy`} />
           </div>
+          {!isFork ? (
+            <div className="preview-cap-row">
+              <div className="preview-cap-text">
+                <span className="preview-cap-name">
+                  <Trans>Shared values</Trans>
+                </span>
+                <span className="preview-cap-desc">
+                  {sharedValueCount === 1
+                    ? t`Include 1 value marked shared with previews from the source environment.`
+                    : sharedValueCount > 1
+                      ? t`Include ${sharedValueCount} values marked shared with previews from the source environment.`
+                      : t`Include variables, secrets, and connections marked shared with previews.`}
+                </span>
+              </div>
+              <Switch checked={sharedValues} onChange={setSharedValues} disabled={busy} aria-label={t`Shared values`} />
+            </div>
+          ) : null}
         </div>
 
         {startsNewGeneration ? (

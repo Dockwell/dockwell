@@ -298,6 +298,8 @@ message ConnectionInfo {
   ConnectionCustomInfo custom = 21;
   // The revision an administrator can edit.
   int64 revision = 22;
+  // An install admin has marked it as usable by previews (ConnectionSpec.shared_with_previews).
+  bool shared_with_previews = 750;
 }
 
 // ConnectionCustomInfo describes a Custom connection without its secret values.

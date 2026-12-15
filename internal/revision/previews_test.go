@@ -23,7 +23,10 @@ import (
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/binding"
+	"github.com/dockwell/dockwell/internal/resource/certificate"
+	"github.com/dockwell/dockwell/internal/resource/connection"
 	"github.com/dockwell/dockwell/internal/resource/container"
+	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/resource/link"
 	"github.com/dockwell/dockwell/internal/resource/network"
 	"github.com/dockwell/dockwell/internal/resource/route"
@@ -150,6 +153,9 @@ func setupPreviewEngine(t *testing.T, serverIDs ...string) *previewFixture {
 		&route.Driver{Reserved: panelDomain, Hash: routehash.Hash},
 		variable.Type{},
 		variable.SecretType{},
+		connection.Type{},
+		dnsprovider.Type{},
+		certificate.Type{},
 		link.Type{},
 		&database.UserDriver{},
 	)

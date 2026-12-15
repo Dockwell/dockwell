@@ -6545,9 +6545,12 @@ type PreviewPolicy struct {
 	// Engine-written user ID of the person who last saved this policy (ADR 0139, section 7).
 	EditorUserId string `protobuf:"bytes,12,opt,name=editor_user_id,json=editorUserId,proto3" json:"editor_user_id,omitempty"`
 	// Engine-written snapshot of the effective editor's grants when they last saved this policy.
-	EditorGrants  []*PreviewGrant `protobuf:"bytes,13,rep,name=editor_grants,json=editorGrants,proto3" json:"editor_grants,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	EditorGrants []*PreviewGrant `protobuf:"bytes,13,rep,name=editor_grants,json=editorGrants,proto3" json:"editor_grants,omitempty"`
+	// Engine-written opaque IDs of sealed preview_shared_values records for this source
+	// environment (ADR 0139, section 7). Holds references only, never names or secret material.
+	SharedValueIds []string `protobuf:"bytes,14,rep,name=shared_value_ids,json=sharedValueIds,proto3" json:"shared_value_ids,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *PreviewPolicy) Reset() {
@@ -6667,6 +6670,13 @@ func (x *PreviewPolicy) GetEditorUserId() string {
 func (x *PreviewPolicy) GetEditorGrants() []*PreviewGrant {
 	if x != nil {
 		return x.EditorGrants
+	}
+	return nil
+}
+
+func (x *PreviewPolicy) GetSharedValueIds() []string {
+	if x != nil {
+		return x.SharedValueIds
 	}
 	return nil
 }
@@ -11934,9 +11944,12 @@ type ConnectionSpec struct {
 	// A mail server, for LINK_KIND_SMTP.
 	Smtp *ConnectionSmtp `protobuf:"bytes,8,opt,name=smtp,proto3" json:"smtp,omitempty"`
 	// Named fields supplied by the person creating the connection.
-	Custom        *ConnectionCustom `protobuf:"bytes,9,opt,name=custom,proto3" json:"custom,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Custom *ConnectionCustom `protobuf:"bytes,9,opt,name=custom,proto3" json:"custom,omitempty"`
+	// An install admin has marked it as usable by previews of a source environment
+	// linked to it (ADR 0099, ADR 0139).
+	SharedWithPreviews bool `protobuf:"varint,750,opt,name=shared_with_previews,json=sharedWithPreviews,proto3" json:"shared_with_previews,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *ConnectionSpec) Reset() {
@@ -12030,6 +12043,13 @@ func (x *ConnectionSpec) GetCustom() *ConnectionCustom {
 		return x.Custom
 	}
 	return nil
+}
+
+func (x *ConnectionSpec) GetSharedWithPreviews() bool {
+	if x != nil {
+		return x.SharedWithPreviews
+	}
+	return false
 }
 
 // ConnectionCustom holds the source values of a Custom connection.
@@ -12923,7 +12943,10 @@ type GitHubApp struct {
 	Reaches []*GitHubInstallationReach `protobuf:"bytes,11,rep,name=reaches,proto3" json:"reaches,omitempty"`
 	// The ID in the App's webhook's address, /hooks/github/<hook_id>, made as
 	// connecting began, before the App was: what GitHub sends finds the App by it.
-	HookId        string `protobuf:"bytes,12,opt,name=hook_id,json=hookId,proto3" json:"hook_id,omitempty"`
+	HookId string `protobuf:"bytes,12,opt,name=hook_id,json=hookId,proto3" json:"hook_id,omitempty"`
+	// The App's OAuth client secret used for user authorization when linking a
+	// Dockwell user's GitHub account (ADR 0139, section 8).
+	ClientSecret  string `protobuf:"bytes,750,opt,name=client_secret,json=clientSecret,proto3" json:"client_secret,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -13038,6 +13061,13 @@ func (x *GitHubApp) GetReaches() []*GitHubInstallationReach {
 func (x *GitHubApp) GetHookId() string {
 	if x != nil {
 		return x.HookId
+	}
+	return ""
+}
+
+func (x *GitHubApp) GetClientSecret() string {
+	if x != nil {
+		return x.ClientSecret
 	}
 	return ""
 }
@@ -17136,7 +17166,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\fPreviewGrant\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x12\n" +
-	"\x04role\x18\x02 \x01(\tR\x04role\"\x96\x04\n" +
+	"\x04role\x18\x02 \x01(\tR\x04role\"\xca\x04\n" +
 	"\rPreviewPolicy\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x16\n" +
 	"\x06server\x18\x02 \x01(\tR\x06server\x12\x12\n" +
@@ -17151,7 +17181,8 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	" \x01(\tR\x05label\x12%\n" +
 	"\x0einclude_drafts\x18\v \x01(\bR\rincludeDrafts\x12.\n" +
 	"\x0eeditor_user_id\x18\f \x01(\tB\b\xe2A\x01\x03\xd0\xf3\x18\x01R\feditorUserId\x12W\n" +
-	"\reditor_grants\x18\r \x03(\v2(.dockwell.resource.v1alpha1.PreviewGrantB\b\xe2A\x01\x03\xd0\xf3\x18\x01R\feditorGrants\"\xcf\a\n" +
+	"\reditor_grants\x18\r \x03(\v2(.dockwell.resource.v1alpha1.PreviewGrantB\b\xe2A\x01\x03\xd0\xf3\x18\x01R\feditorGrants\x122\n" +
+	"\x10shared_value_ids\x18\x0e \x03(\tB\b\xe2A\x01\x03\xd0\xf3\x18\x01R\x0esharedValueIds\"\xcf\a\n" +
 	"\aService\x129\n" +
 	"\x03app\x18\x01 \x01(\v2%.dockwell.resource.v1alpha1.ContainerH\x00R\x03app\x12P\n" +
 	"\tvariables\x18\x02 \x03(\v22.dockwell.resource.v1alpha1.Service.VariablesEntryR\tvariables\x12J\n" +
@@ -17621,7 +17652,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\bput_back\x18\b \x03(\tR\aputBack\x12#\n" +
 	"\revery_project\x18\t \x01(\bR\feveryProject\x12*\n" +
 	"\x11use_cloud_project\x18\n" +
-	" \x01(\bR\x0fuseCloudProject\"\xd6\x03\n" +
+	" \x01(\bR\x0fuseCloudProject\"\x89\x04\n" +
 	"\x0eConnectionSpec\x12!\n" +
 	"\fdisplay_name\x18\x01 \x01(\tR\vdisplayName\x128\n" +
 	"\x04kind\x18\x02 \x01(\x0e2$.dockwell.resource.v1alpha1.LinkKindR\x04kind\x128\n" +
@@ -17631,7 +17662,8 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x11saved_below_admin\x18\x06 \x01(\bB\x04\xe2A\x01\x03R\x0fsavedBelowAdmin\x12\x16\n" +
 	"\x06shared\x18\a \x01(\bR\x06shared\x12>\n" +
 	"\x04smtp\x18\b \x01(\v2*.dockwell.resource.v1alpha1.ConnectionSmtpR\x04smtp\x12D\n" +
-	"\x06custom\x18\t \x01(\v2,.dockwell.resource.v1alpha1.ConnectionCustomR\x06custom\"\x87\x03\n" +
+	"\x06custom\x18\t \x01(\v2,.dockwell.resource.v1alpha1.ConnectionCustomR\x06custom\x121\n" +
+	"\x14shared_with_previews\x18\xee\x05 \x01(\bR\x12sharedWithPreviews\"\x87\x03\n" +
 	"\x10ConnectionCustom\x12\x18\n" +
 	"\ainitial\x18\x01 \x01(\tR\ainitial\x12I\n" +
 	"\x06fields\x18\x02 \x03(\v21.dockwell.resource.v1alpha1.ConnectionCustomFieldR\x06fields\x12G\n" +
@@ -17707,7 +17739,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\vany_account\x18\a \x01(\bR\n" +
 	"anyAccount\x12\x1a\n" +
 	"\bprojects\x18\b \x03(\tR\bprojects\x12\x14\n" +
-	"\x05panel\x18\t \x01(\bR\x05panel\"\xe7\x03\n" +
+	"\x05panel\x18\t \x01(\bR\x05panel\"\x93\x04\n" +
 	"\tGitHubApp\x12\x15\n" +
 	"\x06app_id\x18\x01 \x01(\x03R\x05appId\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x14\n" +
@@ -17722,7 +17754,8 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x0fkey_fingerprint\x18\n" +
 	" \x01(\tR\x0ekeyFingerprint\x12M\n" +
 	"\areaches\x18\v \x03(\v23.dockwell.resource.v1alpha1.GitHubInstallationReachR\areaches\x12\x17\n" +
-	"\ahook_id\x18\f \x01(\tR\x06hookId\"^\n" +
+	"\ahook_id\x18\f \x01(\tR\x06hookId\x12*\n" +
+	"\rclient_secret\x18\xee\x05 \x01(\tB\x04\xc8\xf3\x18\x01R\fclientSecret\"^\n" +
 	"\x17GitHubInstallationReach\x12'\n" +
 	"\x0finstallation_id\x18\x01 \x01(\x03R\x0einstallationId\x12\x1a\n" +
 	"\bprojects\x18\x02 \x03(\tR\bprojects\"\x8e\x01\n" +

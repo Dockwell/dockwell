@@ -61,7 +61,7 @@ import { ConnectStorageSheet, useConnectableApps } from "./ConnectStorageSheet";
 import { useCustomTypeLabels } from "./CustomConnectionSheet";
 import { mailCheckOf, useLastCheck } from "./LastCheck";
 import { appsOn } from "./storage";
-import { useConnectionSharingPlan } from "./useConnectionSharingPlan";
+import { useConnectionPreviewSharingPlan, useConnectionSharingPlan } from "./useConnectionSharingPlan";
 import {
   AGENT_UPDATE,
   checkServer,
@@ -847,6 +847,7 @@ function Details({
   const apps = appsOn(connection);
   const stuck = connection.shared && apps > 1;
   const share = useShare(connection, onSaved);
+  const shareWithPreviews = usePreviewShare(connection, onSaved);
   const reach =
     connection.reach === ConnectionReach.EVERY
       ? t`Every project`
@@ -919,6 +920,28 @@ function Details({
           </dd>
         </div>
         <div>
+          <dt>
+            <Trans>Previews</Trans>
+          </dt>
+          <dd>
+            <Switch
+              checked={connection.sharedWithPreviews}
+              onChange={shareWithPreviews}
+              disabled={!mayChange.allowed || usedByBackups || usedByAlerts}
+              label={t`Shared with previews`}
+              description={
+                !mayChange.allowed
+                  ? mayChange.reason
+                  : usedByBackups
+                    ? t`Backups use it, so it can't be shared with previews`
+                    : usedByAlerts
+                      ? t`Alerts use it, so it can't be shared with previews`
+                      : t`Same-repository previews authorized with shared values can read this connection`
+              }
+            />
+          </dd>
+        </div>
+        <div>
           <dt>{mail ? <Trans>Sign-in</Trans> : <Trans>Keys</Trans>}</dt>
           <dd className="connection-keys">
             <span className="connections-meta">
@@ -961,6 +984,18 @@ function useShare(connection: ConnectionInfo, onSaved: () => void) {
   return (shared: boolean) =>
     sheet.open({
       ...plan(connection, shared),
+      onClose: (change) => {
+        if (change) onSaved();
+      },
+    });
+}
+
+function usePreviewShare(connection: ConnectionInfo, onSaved: () => void) {
+  const plan = useConnectionPreviewSharingPlan();
+  const sheet = useChangeSheet();
+  return (sharedWithPreviews: boolean) =>
+    sheet.open({
+      ...plan(connection, sharedWithPreviews),
       onClose: (change) => {
         if (change) onSaved();
       },

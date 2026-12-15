@@ -80,6 +80,19 @@ export function useAuditWords(): (event: AuditEvent) => Said {
           return { title: name ? t`Closed preview ${name}` : t`Closed a preview` };
         case "preview.expired":
           return { title: name ? t`Preview ${name} expired` : t`A preview expired` };
+        case "preview.github_linked":
+          return { title: t`Linked a GitHub account` };
+        case "preview.github_unlinked":
+          return { title: t`Unlinked a GitHub account` };
+        case "preview.shared_values_stripped":
+          return {
+            title: name ? t`Removed shared values from preview ${name}` : t`Removed shared values from a preview`,
+            tone: "warning",
+          };
+        case "preview.value_shared":
+          return { title: name ? t`Shared ${name} with previews` : t`Shared a value with previews` };
+        case "preview.value_unshared":
+          return { title: name ? t`Stopped sharing ${name} with previews` : t`Stopped sharing a value with previews` };
         case "git_deploy_key.created":
           return { title: name ? t`Created deploy key ${name}` : t`Created a deploy key` };
         case "git_deploy_key.deleted":

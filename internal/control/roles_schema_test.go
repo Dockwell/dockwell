@@ -79,8 +79,11 @@ func roleProblems(sd protoreflect.ServiceDescriptor, md protoreflect.MethodDescr
 	if (low == dockwellv1.Needs_NEEDS_NOTHING || high == dockwellv1.Needs_NEEDS_NOTHING) && !public && procedure != dockwellv1connect.AuthServiceSignOutProcedure {
 		say("needs nothing, which only a call before sign-in, and signing out, may")
 	}
-	if reach == dockwellv1.Reach_REACH_SELF && sd.FullName() != "dockwell.v1.AuthService" && sd.FullName() != "dockwell.v1.TokenService" {
-		say("acts on the caller's own sign-in, which only AuthService and TokenService do")
+	if reach == dockwellv1.Reach_REACH_SELF && sd.FullName() != "dockwell.v1.AuthService" && sd.FullName() != "dockwell.v1.TokenService" &&
+		procedure != dockwellv1connect.PreviewServiceGetGitHubAccountProcedure &&
+		procedure != dockwellv1connect.PreviewServiceLinkGitHubAccountProcedure &&
+		procedure != dockwellv1connect.PreviewServiceUnlinkGitHubAccountProcedure {
+		say("acts on the caller's own sign-in, which only AuthService, TokenService, and PreviewService GitHub account linking do")
 	}
 	if public || reach == dockwellv1.Reach_REACH_SELF {
 		return out

@@ -294,8 +294,18 @@ func TouchesPanel(names, panels []string) bool {
 
 // Serving is the shared certificate that serves domain, a route's, for project on
 // server: one that covers it and serves the project, and, unless server is the
-// control server, touches none of the panel's domains. False is the server's own.
+// control server, touches none of the panel's domains. When more than one shared
+// certificate covers domain, the narrowest match wins (exact single-host, then
+// exact host in a multi-domain cert, then exact single-wildcard, then multi-domain
+// wildcard with fewer domains), so a broader certificate never shadows an exact
+// preview wildcard certificate. False is the server's own.
 func Serving(shared []Shared, domain, project, server, control string, panels []string) (Shared, bool) {
+	var (
+		best      Shared
+		bestRank  int
+		bestCount int
+		found     bool
+	)
 	for _, c := range shared {
 		if !Serves(c.Spec, project) || !CoversAny(c.Spec.GetDomains(), domain) {
 			continue
@@ -303,9 +313,30 @@ func Serving(shared []Shared, domain, project, server, control string, panels []
 		if server != control && TouchesPanel(c.Spec.GetDomains(), panels) {
 			continue
 		}
-		return c, true
+		rank, count := servingSpecificity(c.Spec.GetDomains(), domain)
+		if !found || rank < bestRank || (rank == bestRank && count < bestCount) {
+			best, bestRank, bestCount, found = c, rank, count, true
+		}
 	}
-	return Shared{}, false
+	return best, found
+}
+
+func servingSpecificity(domains []string, domain string) (rank, count int) {
+	d := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
+	count = len(domains)
+	for _, n := range domains {
+		norm := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(n)), ".")
+		if norm == d {
+			if count == 1 {
+				return 0, count
+			}
+			return 1, count
+		}
+	}
+	if count == 1 {
+		return 2, count
+	}
+	return 3, count
 }
 
 // Outside is the first of names no zone holds, or "" when each is in one.

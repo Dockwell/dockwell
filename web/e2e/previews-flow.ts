@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Pull request previews from GitHub (ADR 0139, slice 2):
-// exercises configuring preview rules, receiving signed pull_request webhooks
-// through ghtest, waiting for approval, inspecting commit/files/capabilities in
-// the approval sheet (same-repo shows disabled Shared values / Database seed;
-// fork hides them and requires a passkey assertion), deploying exact commits,
-// verifying GitHub check runs without a deploy token, synchronize waiting for a
-// new head commit, and automatic teardown to Recently closed on merge/close at
-// desktop (1440x900) and phone (390x844) sizes.
+// Pull request previews from GitHub (ADR 0139, slices 2 & 3):
+// exercises configuring preview rules from the panel rules editor, marking a
+// shared value, linking a GitHub account on Profile, author-authorized same-repo
+// auto-deploy, approving same-repo PR with shared-values (off by default, seed
+// hidden), fork hiding shared-values & requiring passkey step-up, single PR
+// comment edited in place on ghtest, check runs without a deploy token, and
+// automatic teardown on merge/close at 1440x900 and 390x844 (light & dark).
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
@@ -298,44 +297,72 @@ export const flow: Flow = {
       await routeDialog.getByRole("button", { name: "Done" }).waitFor({ timeout: 30_000 });
       await routeDialog.getByRole("button", { name: "Done" }).click();
 
-      // Plan preview rules via CLI, then apply in the panel with the admin's
-      // virtual passkey to confirm the wildcard certificate key (ADR 0088, H1).
-      const rulesPlan = JSON.parse(
-        cli([
-          "previews",
-          "rules",
-          "staging",
-          "--project",
-          project,
-          "--enabled",
-          "--server",
-          server,
-          "--zone",
-          "preview.example.com",
-          "--dns-provider",
-          "cloudflare",
-          "--repository",
-          "acme/web",
-          "--selection",
-          "PREVIEW_SELECTION_ALL",
-          "--max-previews",
-          "5",
-          "--ttl-days",
-          "7",
-          "--plan-only",
-          "--json",
-        ]),
-      ) as { change?: { id?: string } };
-      const rulesChangeId = rulesPlan.change?.id;
-      if (!rulesChangeId) fail("previews rules --plan-only returned no change id");
-      await page.goto(`${origin}/changes/${rulesChangeId}`);
+      // Set up preview rules directly from the panel rules editor, capturing
+      // desktop screenshots (1440 light & dark) before applying the plan.
+      const previewsUrl = `${origin}/apps/${app}/previews`;
+      step("previews: configure preview rules from the panel rules editor");
+      await page.goto(previewsUrl);
+      await page.getByRole("button", { name: "Set up preview rules" }).click();
+      const rulesEditor = page.getByRole("dialog", { name: "Preview rules" });
+      await rulesEditor.waitFor({ timeout: 10_000 });
+      await rulesEditor.getByLabel("Preview server").selectOption(server);
+      await rulesEditor.getByLabel("Preview domain").fill("preview.example.com");
+      await rulesEditor.getByLabel("DNS provider").selectOption("cloudflare");
+      await pollUntil("acme/web option in rules editor", async () => {
+        const opts = await rulesEditor.getByLabel("GitHub repository").locator("option").allTextContents();
+        return opts.includes("acme/web") ? true : undefined;
+      });
+      await rulesEditor.getByLabel("GitHub repository").selectOption("acme/web");
+      await saveShot(page, "previews-rules-editor-1440");
+      await rulesEditor.getByRole("button", { name: "Review plan" }).click();
       const rulesDialog = page.locator(".plan-sheet");
       await rulesDialog.getByRole("button", { name: /Apply plan/ }).waitFor({ timeout: 20_000 });
       await rulesDialog.getByRole("button", { name: /Apply plan/ }).click();
       await rulesDialog.getByRole("button", { name: "Done" }).waitFor({ timeout: 30_000 });
       await rulesDialog.getByRole("button", { name: "Done" }).click();
 
-      const previewsUrl = `${origin}/apps/${app}/previews`;
+      // Add a secret on staging and mark it Shared with previews.
+      const secretPlan = await page.evaluate(
+        async ({ envId }) => {
+          const res = await fetch("/dockwell.v1.ChangeService/ProposeChange", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Connect-Protocol-Version": "1" },
+            body: JSON.stringify({
+              summary: "Add PREVIEW_API_KEY secret on staging",
+              edits: [
+                {
+                  resource: { kind: "secret", scope: envId, name: "PREVIEW_API_KEY" },
+                  spec: { secret: { value: "preview-shared-secret" } },
+                },
+              ],
+            }),
+          });
+          return (await res.json()) as { change?: { id?: string } };
+        },
+        { envId: stagingEnvId },
+      );
+      if (!secretPlan.change?.id) fail("couldn't plan staging secret PREVIEW_API_KEY");
+      await page.goto(`${origin}/changes/${secretPlan.change.id}`);
+      const secDialog = page.locator(".plan-sheet");
+      await secDialog.getByRole("button", { name: /Apply plan/ }).waitFor({ timeout: 20_000 });
+      await secDialog.getByRole("button", { name: /Apply plan/ }).click();
+      await secDialog.getByRole("button", { name: "Done" }).waitFor({ timeout: 30_000 });
+      await secDialog.getByRole("button", { name: "Done" }).click();
+
+      cli([
+        "previews",
+        "share",
+        "staging",
+        "--project",
+        project,
+        "--kind",
+        "PREVIEW_SHARED_VALUE_KIND_SECRET",
+        "--name",
+        "PREVIEW_API_KEY",
+        "--shared=true",
+        "--yes",
+      ]);
+
       const seedPR = async (body: Record<string, unknown>) => {
         const res = await fetch(`${gh}/_pr`, {
           method: "POST",
@@ -378,14 +405,17 @@ export const flow: Flow = {
       await sheet.getByText(shaA).waitFor();
       await sheet.getByText("src/checkout.ts").waitFor();
       await sheet.getByRole("switch", { name: "Deploy" }).waitFor();
-      if ((await sheet.getByText("Shared values").count()) > 0) {
-        fail("slice 2 approval sheet must hide Shared values until slice 3");
+      const sharedSwitch = sheet.getByRole("switch", { name: "Shared values" });
+      await sharedSwitch.waitFor();
+      if ((await sharedSwitch.getAttribute("aria-checked")) === "true") {
+        fail("Shared values must be off by default on the approval sheet");
       }
       if ((await sheet.getByText("Database seed").count()) > 0) {
-        fail("slice 2 approval sheet must hide Database seed until slice 4");
+        fail("slice 3 approval sheet must hide Database seed until slice 4");
       }
       await saveShot(page, "previews-approve-sheet-1440");
 
+      await sharedSwitch.click();
       await sheet.getByRole("button", { name: "Approve" }).click();
       await sheet.waitFor({ state: "hidden", timeout: 20_000 });
 
@@ -414,6 +444,58 @@ export const flow: Flow = {
         const list = ((await res.json()) ?? []) as { head_sha: string; external_id: string }[];
         const match = list.find((r) => r.head_sha === shaA && r.external_id.startsWith("preview:"));
         return match ?? undefined;
+      });
+
+      // Verify exactly ONE PR comment was posted for PR #42 and edited in place with Active status.
+      await pollUntil("single PR #42 comment on ghtest", async () => {
+        const res = await fetch(`${gh}/_comments`);
+        if (!res.ok) return undefined;
+        const list = ((await res.json()) ?? []) as { number: number; body: string }[];
+        const for42 = list.filter((c) => c.number === 42);
+        if (for42.length > 1) fail(`expected 1 comment for PR #42, found ${for42.length}`);
+        return for42.length === 1 && for42[0]?.body.includes("Active") ? for42[0] : undefined;
+      });
+
+      step("previews: link GitHub account on Profile and verify same-repo author push deploys automatically");
+      await fetch(`${gh}/_user`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: 4242, login: "mira-gh" }),
+      });
+      await page.goto(`${origin}/profile`);
+      const linkBtn = page.getByRole("button", { name: "Link GitHub account" });
+      await linkBtn.waitFor({ timeout: 15_000 });
+      await linkBtn.scrollIntoViewIfNeeded();
+      await saveShot(page, "profile-github-unlinked-1440");
+      await linkBtn.click();
+      const linkedHandle = page.getByText("@mira-gh");
+      await linkedHandle.waitFor({ timeout: 20_000 });
+      await linkedHandle.scrollIntoViewIfNeeded();
+      await saveShot(page, "profile-github-linked-1440");
+
+      const shaAuthor = "c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4";
+      await seedPR({
+        repo: "acme/web",
+        number: 105,
+        state: "open",
+        title: "Author auto-deploy PR",
+        author: "mira-gh",
+        author_id: 4242,
+        sender_login: "mira-gh",
+        sender_id: 4242,
+        branch: "feat/linked-author",
+        head_sha: shaAuthor,
+        base_repo_id: 100,
+        head_repo_id: 100,
+        files: ["src/index.ts"],
+        action: "opened",
+      });
+      await page.goto(previewsUrl);
+      const pr105Card = page.locator("article").filter({ hasText: "Author auto-deploy PR" });
+      await pollUntil("PR #105 auto-deploys to Active for linked author", async () => {
+        if ((await pr105Card.getByText("Active", { exact: true }).count()) > 0) return true;
+        await page.reload();
+        return undefined;
       });
 
       step("previews: synchronize PR #42 to new commit and verify it waits for approval again");
@@ -528,26 +610,42 @@ export const flow: Flow = {
       await phoneSheet.waitFor({ timeout: 10_000 });
       await saveShot(page, "previews-approve-sheet-390");
       await phoneSheet.getByRole("button", { name: "Cancel" }).click();
+
+      // Capture rules editor and profile GitHub link at 390px (light & dark).
+      await page.getByRole("button", { name: "Edit" }).click();
+      const phoneRules = page.getByRole("dialog", { name: "Preview rules" });
+      await phoneRules.waitFor({ timeout: 10_000 });
+      await saveShot(page, "previews-rules-editor-390");
+      await phoneRules.getByRole("button", { name: "Cancel" }).click();
+
+      await page.goto(`${origin}/profile`);
+      const phoneHandle = page.getByText("@mira-gh");
+      await phoneHandle.waitFor({ timeout: 15_000 });
+      await phoneHandle.scrollIntoViewIfNeeded();
+      await saveShot(page, "profile-github-linked-390");
     } finally {
       await atWidth(page, { width: 1440, height: 900 }).catch(() => {});
-      // Close fork PR #99 cleanly so teardown cleans up preview resources before stopping stand-in Caddy.
-      await fetch(`${gh}/_pr`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          deliver: true,
-          repo: "acme/web",
-          number: 99,
-          state: "closed",
-          title: "Fix docs typo from fork",
-          author: "outsider",
-          branch: "contrib/docs",
-          head_sha: "e0e1e2e3e4e5e6e7e8e9e0e1e2e3e4e5e6e7e8e9",
-          base_repo_id: 100,
-          head_repo_id: 9999,
-          action: "closed",
-        }),
-      }).catch(() => {});
+      // Close open test PRs cleanly so teardown cleans up preview resources before stopping stand-in Caddy.
+      for (const num of [99, 105]) {
+        await fetch(`${gh}/_pr`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            deliver: true,
+            repo: "acme/web",
+            number: num,
+            state: "closed",
+            title: num === 99 ? "Fix docs typo from fork" : "Author auto-deploy PR",
+            author: num === 99 ? "outsider" : "mira-gh",
+            branch: num === 99 ? "contrib/docs" : "feat/linked-author",
+            head_sha:
+              num === 99 ? "e0e1e2e3e4e5e6e7e8e9e0e1e2e3e4e5e6e7e8e9" : "c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
+            base_repo_id: 100,
+            head_repo_id: num === 99 ? 9999 : 100,
+            action: "closed",
+          }),
+        }).catch(() => {});
+      }
       await page.waitForTimeout(1500).catch(() => {});
       await setPublicAddr("").catch(() => {});
       await stopCaddy().catch(() => {});
