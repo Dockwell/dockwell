@@ -395,12 +395,14 @@ export function OpenAppButton({
   environment,
   port,
   app,
+  size = "sm",
 }: {
   serviceId: string;
   /** The service's environment, by ID, whose role decides who may open it. */
   environment: string;
   port?: number;
   app: string;
+  size?: "sm" | "md" | "lg";
 }) {
   const { t } = useLingui();
   // As much as revealing a secret: a developer's, off with why for anyone else (ADR 0059, ADR 0061).
@@ -451,7 +453,7 @@ export function OpenAppButton({
           {t`Open ${app} in a new tab`}
         </a>
       ) : (
-        <Button size="sm" icon="external" loading={busy} onClick={() => void open()} {...mayOpen.off}>
+        <Button size={size} icon="external" loading={busy} onClick={() => void open()} {...mayOpen.off}>
           {t`Open ${app}`}
         </Button>
       )}

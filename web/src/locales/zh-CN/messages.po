@@ -7100,6 +7100,7 @@ msgid "Reads from"
 msgstr "读取来源"
 
 #. placeholder {0}: r.serverName
+#. placeholder {0}: standby.serverName
 msgid "Replica on {0}"
 msgstr "{0} 上的副本"
 
@@ -20181,12 +20182,11 @@ msgstr "已暂停，直到期望状态与 {blockingName} 一致。"
 msgid "Paused while another change is applying."
 msgstr "其他变更正在应用，已暂停。"
 
-#. placeholder {0}: db.resource?.name ?? db.id
-msgid "Paused while {0} is intentionally stopped."
-msgstr "{0} 已主动停止，已暂停。"
-
 msgid "Paused while {primaryName} is cordoned."
 msgstr "{primaryName} 已隔离，已暂停。"
+
+msgid "Paused while {shownName} is intentionally stopped."
+msgstr "{shownName} 已主动停止，已暂停。"
 
 msgid "Promote {standbyName} automatically if {primaryName} goes offline."
 msgstr "当 {primaryName} 离线时自动将 {standbyName} 提升为主库。"
@@ -20282,10 +20282,6 @@ msgstr "复制延迟期间、采样间隔内和旧主库的 30 秒租约到期�
 msgid "Zero committed writes were lost."
 msgstr "已提交的写入没有丢失。"
 
-#. placeholder {0}: db.resource?.name ?? db.id
-msgid "{0} to {standbyName}"
-msgstr "{0} 至 {standbyName}"
-
 msgid "{blockingName} is stopped and fenced."
 msgstr "{blockingName} 已停止并被隔离。"
 
@@ -20303,6 +20299,9 @@ msgstr "{name} 的代理需要更新后才能开启同步故障转移"
 
 msgid "{primaryName} cannot reach the control server but is still renewing its write lease with {standbyName}."
 msgstr "{primaryName} 无法连接控制服务器，但仍在与 {standbyName} 续期写租约。"
+
+msgid "{shownName} to {standbyName}"
+msgstr "{shownName} 至 {standbyName}"
 
 #. placeholder {0}: String(maxLagSec)
 msgid "{standbyName} could not confirm receiving committed writes within {0} s."
@@ -20540,7 +20539,7 @@ msgstr "自 {started} 起"
 
 msgctxt "how much data"
 msgid "Size"
-msgstr "规格"
+msgstr "大小"
 
 msgid "Stops it and removes its container. Its volume stays, with every database and user in it. You review a plan first."
 msgstr "会停止它并移除它的容器。它的卷会保留，其中的每个数据库和用户也都保留。你会先审查一个计划。"

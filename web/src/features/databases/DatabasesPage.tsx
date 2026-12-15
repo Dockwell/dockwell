@@ -209,11 +209,16 @@ export function DatabasesPage({
             value={place.typed}
             onChange={place.setTyped}
           />
-          {phone ? <ListSortField place={place} columns={{ name: t`Database`, size: t`Size` }} /> : null}
+          {phone ? (
+            <ListSortField
+              place={place}
+              columns={{ name: t`Database`, size: t({ message: "Size", context: "how much data" }) }}
+            />
+          ) : null}
           {engineKinds.length > 1 ? (
             <SelectField
               aria-label={t`Engine`}
-              size="sm"
+              size={phone ? "lg" : "sm"}
               value={search.engine ?? ""}
               options={[
                 { value: "", label: t`Every engine` },
@@ -688,7 +693,7 @@ function DatabasesTable({
   const shownName = useShownName();
   const several = new Set(databases.map((d) => d.resource?.scope)).size > 1;
   const placeFor = (db: Database) =>
-    databaseContext(db, shownName(db, "database").app, several ? places.label(db.resource?.scope ?? "") : "");
+    databaseContext(db, shownName(db, "database"), several ? places.label(db.resource?.scope ?? "") : "");
   const cells: Record<string, (db: Database) => ReactNode> = {
     name: (db) => (
       <div className="dw-cell">
@@ -800,9 +805,11 @@ function DatabasesTable({
   );
 }
 
-/** How a database runs, as its health checks say. */
-function databaseContext(db: Database, app: string | undefined, place: string): string {
-  return app?.toLowerCase() === engineName(db.engine).toLowerCase() ? place : app || place;
+/** How a database runs, as its health checks say, omitting what its title already names. */
+function databaseContext(db: Database, shown: { title: string; app: string }, place: string): string {
+  const fromApp = shown.app && shown.app.toLowerCase() !== engineName(db.engine).toLowerCase() ? shown.app : "";
+  if (fromApp) return fromApp;
+  return place && place.toLowerCase() !== shown.title.toLowerCase() ? place : "";
 }
 
 function DatabaseHealth({ db, health }: { db: Database; health: HealthView }) {
@@ -876,11 +883,8 @@ function PhoneList({
         const runs = health.of({ id: db.id });
         const read = readOf(firstReading(db));
         const tone = `dw-tone-${STATUS[runs.status].tone}`;
-        const place = databaseContext(
-          db,
-          shownName(db, "database").app,
-          several ? places.label(db.resource?.scope ?? "") : "",
-        );
+        const shown = shownName(db, "database");
+        const place = databaseContext(db, shown, several ? places.label(db.resource?.scope ?? "") : "");
         return (
           <div key={db.id} className="databases-phone-item">
             <Link to="/databases/$serviceId" params={{ serviceId: db.id }} className="databases-phone-row">
@@ -888,7 +892,7 @@ function PhoneList({
                 <Glyph shape={STATUS[runs.status].shape} size={10} />
               </span>
               <span className="databases-phone-text">
-                <span className="databases-phone-name">{shownName(db, "database").title}</span>
+                <span className="databases-phone-name databases-name">{shown.title}</span>
                 <span className="databases-phone-sub">
                   <span className={cx("databases-phone-word", tone)}>{words.word(runs)}</span>
                   <span aria-hidden="true">·</span>
@@ -1164,14 +1168,11 @@ function BackupsPanel({ databases }: { databases: readonly Database[] }) {
                 : db.volumeExternal
                   ? t`In a volume Dockwell didn't make`
                   : t`${engine}, ${when}`;
-              const place = databaseContext(
-                db,
-                shownName(db, "database").app,
-                several ? places.label(db.resource?.scope ?? "") : "",
-              );
+              const shown = shownName(db, "database");
+              const place = databaseContext(db, shown, several ? places.label(db.resource?.scope ?? "") : "");
               return (
                 <div key={db.id} className="databases-fact-item">
-                  <code className="databases-fact-name">{shownName(db, "database").title}</code>
+                  <code className="databases-fact-name">{shown.title}</code>
                   {place ? <span className="databases-fact-place databases-muted">{place}</span> : null}
                   <span className="databases-muted" aria-hidden="true">
                     ·

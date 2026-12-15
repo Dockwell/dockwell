@@ -7105,6 +7105,7 @@ msgid "Reads from"
 msgstr "Reads from"
 
 #. placeholder {0}: r.serverName
+#. placeholder {0}: standby.serverName
 msgid "Replica on {0}"
 msgstr "Replica on {0}"
 
@@ -20186,12 +20187,11 @@ msgstr "Paused until desired state matches {blockingName}."
 msgid "Paused while another change is applying."
 msgstr "Paused while another change is applying."
 
-#. placeholder {0}: db.resource?.name ?? db.id
-msgid "Paused while {0} is intentionally stopped."
-msgstr "Paused while {0} is intentionally stopped."
-
 msgid "Paused while {primaryName} is cordoned."
 msgstr "Paused while {primaryName} is cordoned."
+
+msgid "Paused while {shownName} is intentionally stopped."
+msgstr "Paused while {shownName} is intentionally stopped."
 
 msgid "Promote {standbyName} automatically if {primaryName} goes offline."
 msgstr "Promote {standbyName} automatically if {primaryName} goes offline."
@@ -20287,10 +20287,6 @@ msgstr "Writes can be lost during replication lag, between samples, and until th
 msgid "Zero committed writes were lost."
 msgstr "Zero committed writes were lost."
 
-#. placeholder {0}: db.resource?.name ?? db.id
-msgid "{0} to {standbyName}"
-msgstr "{0} to {standbyName}"
-
 msgid "{blockingName} is stopped and fenced."
 msgstr "{blockingName} is stopped and fenced."
 
@@ -20308,6 +20304,9 @@ msgstr "{name}'s agent needs an update before synchronous failover can be turned
 
 msgid "{primaryName} cannot reach the control server but is still renewing its write lease with {standbyName}."
 msgstr "{primaryName} cannot reach the control server but is still renewing its write lease with {standbyName}."
+
+msgid "{shownName} to {standbyName}"
+msgstr "{shownName} to {standbyName}"
 
 #. placeholder {0}: String(maxLagSec)
 msgid "{standbyName} could not confirm receiving committed writes within {0} s."

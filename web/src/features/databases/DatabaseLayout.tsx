@@ -101,7 +101,15 @@ export function DatabaseLayout({ serviceId, children }: { serviceId: string; chi
             </p>
           </EmptyState>
         ) : (
-          <Callout tone="critical" title={t`Can't load this database`}>
+          <Callout
+            tone="critical"
+            title={t`Can't load this database`}
+            actions={
+              <Button size="sm" onClick={() => void query.refetch()}>
+                <Trans>Retry</Trans>
+              </Button>
+            }
+          >
             {sentence(query.error)} <Trans>Nothing changed on the server. The page tries again by itself.</Trans>
           </Callout>
         )}
@@ -237,7 +245,7 @@ function DatabaseFrame({ db, children }: { db: Database; children: ReactNode }) 
       actions={
         <>
           {tool && onLocalhost ? (
-            <OpenAppButton serviceId={tool.id} environment={environmentOf(tool)} app={label(nameOf(tool))} />
+            <OpenAppButton serviceId={tool.id} environment={environmentOf(tool)} app={label(nameOf(tool))} size="md" />
           ) : null}
           {mayConsole.allowed && consoleAt ? (
             <RouterButtonLink
@@ -268,6 +276,9 @@ function DatabaseFrame({ db, children }: { db: Database; children: ReactNode }) 
       {/* A phone has no header row for these, so they lead the page, not trail its Danger zone (#798). */}
       {phone ? (
         <div className="database-actionbar">
+          {tool && onLocalhost ? (
+            <OpenAppButton serviceId={tool.id} environment={environmentOf(tool)} app={label(nameOf(tool))} size="lg" />
+          ) : null}
           {mayConsole.allowed && consoleAt ? (
             <RouterButtonLink
               to="/servers/$serverId/terminal"

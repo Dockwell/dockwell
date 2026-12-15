@@ -330,32 +330,51 @@ export function DatabaseReplicas({
       </div>
     );
   };
-  const lag = (row: DatabaseReplica) => (
-    <div className="database-replica-details">
-      {row.lagBytes === undefined && row.lagSeconds === undefined ? (
-        <span>{phone ? t`Lag unknown` : t`Unknown`}</span>
-      ) : (
-        <code>
-          {row.lagBytes === undefined ? "" : formatBytes(row.lagBytes, i18n.locale)}
-          {row.lagBytes !== undefined && row.lagSeconds !== undefined ? " · " : ""}
-          {row.lagSeconds === undefined ? "" : t`${String(row.lagSeconds)} s`}
-        </code>
-      )}
-      {row.receivedLsn ? (
-        <span>
-          <Trans>Last position received: {row.receivedLsn}</Trans>
+  const replicating = (row: DatabaseReplica) => row.state === "streaming" || row.state === "catching_up";
+  const lag = (row: DatabaseReplica) => {
+    const active = replicating(row);
+    const hasMeta = Boolean(row.receivedLsn) || row.replayUnix > 0n;
+    if (!active && !hasMeta) {
+      return phone ? null : (
+        <span className="databases-muted" aria-hidden="true">
+          —
         </span>
-      ) : null}
-      {row.replayUnix > 0n ? (
-        <When at={new Date(Number(row.replayUnix) * 1000)}>{(when) => t`Last replayed write: ${when}`}</When>
-      ) : null}
-    </div>
-  );
+      );
+    }
+    return (
+      <div className="database-replica-details">
+        {active ? (
+          row.lagBytes === undefined && row.lagSeconds === undefined ? (
+            <span>{phone ? t`Lag unknown` : t`Unknown`}</span>
+          ) : (
+            <code>
+              {row.lagBytes === undefined ? "" : formatBytes(row.lagBytes, i18n.locale)}
+              {row.lagBytes !== undefined && row.lagSeconds !== undefined ? " · " : ""}
+              {row.lagSeconds === undefined ? "" : t`${String(row.lagSeconds)} s`}
+            </code>
+          )
+        ) : null}
+        {row.receivedLsn ? (
+          <span>
+            <Trans>Last position received: {row.receivedLsn}</Trans>
+          </span>
+        ) : null}
+        {row.replayUnix > 0n ? (
+          <When at={new Date(Number(row.replayUnix) * 1000)}>{(when) => t`Last replayed write: ${when}`}</When>
+        ) : null}
+      </div>
+    );
+  };
   const actions = (row: DatabaseReplica) => {
     if (isActiveFailoverStandby(row)) return null;
     if (row.retiredVolumeId) {
       return (
-        <RouterButtonLink size="sm" variant="ghost" to="/volumes/$volumeId" params={{ volumeId: row.retiredVolumeId }}>
+        <RouterButtonLink
+          size="sm"
+          variant="secondary"
+          to="/volumes/$volumeId"
+          params={{ volumeId: row.retiredVolumeId }}
+        >
           {row.state === "retired" ? t`Open stopped copy` : t`Open old volume`}
         </RouterButtonLink>
       );
@@ -369,12 +388,16 @@ export function DatabaseReplicas({
     // line; a replica that still runs keeps it here (the re-check's N1).
     const wrong = primaryWrong(row);
     const ownedByBanner = bannerOwnsPromote(row);
+    const showPromote = promote.allowed && row.canPromote && !ownedByBanner && !(wrong && stoppedState(row));
+    const showRemove = remove.allowed && !wrong && !primaryFenced;
+    if (!showPromote && !showRemove) return null;
+    const rowVariant = phone ? "secondary" : "ghost";
     return (
       <div className="database-replica-actions">
-        {promote.allowed && row.canPromote && !ownedByBanner && !(wrong && stoppedState(row)) ? (
+        {showPromote ? (
           <Button
             size="sm"
-            variant="ghost"
+            variant={rowVariant}
             onClick={() =>
               sheet.open({
                 kind: "plan",
@@ -386,10 +409,10 @@ export function DatabaseReplicas({
             <Trans>Promote replica</Trans>
           </Button>
         ) : null}
-        {remove.allowed && !wrong && !primaryFenced ? (
+        {showRemove ? (
           <Button
             size="sm"
-            variant="ghost"
+            variant={rowVariant}
             onClick={() =>
               sheet.open({
                 kind: "plan",
@@ -412,9 +435,9 @@ export function DatabaseReplicas({
           header: t`Server`,
           render: (row) => (
             <div className="database-replica-details">
-              <strong className="database-replica-name" title={label(row)}>
+              <code className="database-replica-name is-phone" title={label(row)}>
                 {label(row)}
-              </strong>
+              </code>
               {status(row)}
               {lag(row)}
               {actions(row)}
@@ -423,10 +446,19 @@ export function DatabaseReplicas({
         },
       ]
     : [
-        { key: "server", primary: true, header: t`Server`, render: label },
+        {
+          key: "server",
+          primary: true,
+          header: t`Server`,
+          render: (row) => (
+            <code className="database-replica-name" title={label(row)}>
+              {label(row)}
+            </code>
+          ),
+        },
         { key: "state", header: t`State`, render: status },
         { key: "lag", header: t`Replication lag`, render: lag },
-        { key: "actions", header: t`Actions`, render: actions },
+        { key: "actions", header: t`Actions`, align: "right", render: actions },
       ];
   const standbyToPin = replicas.find((row) => row.serverId === failover?.standbyServerId);
   return (
@@ -536,13 +568,15 @@ export function DatabaseReplicas({
               {candidates.length > 1 ? (
                 <SelectField
                   label={t`Replica server`}
+                  mono
+                  names
                   value={target.serverId}
                   options={candidates.map((c) => ({ value: c.serverId, label: label(c) }))}
                   onChange={(event) => select(event.target.value)}
                 />
               ) : null}
               <Button
-                size="sm"
+                size={candidates.length > 1 ? "md" : "sm"}
                 className="database-named-action"
                 title={candidates.length === 1 ? label(target) : undefined}
                 onClick={() => addReplicaPlan(target.serverId)}
@@ -555,6 +589,7 @@ export function DatabaseReplicas({
             db={db}
             failover={failover}
             refresh={refresh}
+            hasAddReplica={Boolean(add.allowed && target)}
             onAddReplica={add.allowed && target ? () => addReplicaPlan(target.serverId) : undefined}
             onPinReplica={
               standbyToPin && add.allowed && remove.allowed && !primaryFenced && !primaryWrong(standbyToPin)

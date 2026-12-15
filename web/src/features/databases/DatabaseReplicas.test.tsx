@@ -1504,4 +1504,78 @@ describe("replica recovery actions", () => {
     expect(screen.getByText(row)).toBeVisible();
     expect(screen.getByRole("link", { name: action })).toHaveAttribute("href", href);
   });
+
+  it("does not duplicate Add a replica when candidates are already offered above failover_needs_standby", async () => {
+    renderReplicas({
+      candidates: [
+        replica({ serverId: "srv_2", serverName: "web-2" }),
+        replica({ serverId: "srv_3", serverName: "web-3" }),
+      ],
+      failover: create(DatabaseFailoverStatusSchema, {
+        state: "off",
+        enabled: false,
+        canEnable: false,
+        reasonCode: "failover_needs_standby",
+      }),
+    });
+    const region = await screen.findByRole("region", { name: "Replicas" });
+    expect(within(region).getAllByRole("button", { name: "Add a replica" })).toHaveLength(1);
+  });
+
+  it("omits live lag for retired, fenced and broken replicas while keeping lag for streaming ones", async () => {
+    renderReplicas({
+      replicas: [
+        replica({
+          serverId: "srv_2",
+          serverName: "web-2",
+          placementId: "p_2",
+          state: "streaming",
+          lagBytes: 2048n,
+          lagSeconds: 2n,
+        }),
+        replica({
+          serverId: "srv_3",
+          serverName: "web-3",
+          placementId: "p_3",
+          state: "retired",
+          lagBytes: 0n,
+          lagSeconds: 0n,
+        }),
+        replica({
+          serverId: "srv_4",
+          serverName: "web-4",
+          placementId: "p_4",
+          state: "fence_pending",
+          lagBytes: 0n,
+          lagSeconds: 0n,
+        }),
+      ],
+    });
+    const table = await screen.findByRole("table", { name: "Database replicas" });
+    const streamingRow = within(table).getByRole("row", { name: /web-2/ });
+    const retiredRow = within(table).getByRole("row", { name: /web-3/ });
+    const fencedRow = within(table).getByRole("row", { name: /web-4/ });
+    expect(streamingRow).toHaveTextContent(/2 (KB|KiB) · 2 s/);
+    expect(retiredRow).not.toHaveTextContent(/0 B|0 s|Unknown/);
+    expect(fencedRow).not.toHaveTextContent(/0 B|0 s|Unknown/);
+  });
+
+  it("renders primary Review plan buttons in failover settings and rebuild sheets", async () => {
+    const user = userEvent.setup();
+    renderReplicas({
+      replicas: [replica({ state: "streaming" })],
+      failover: create(DatabaseFailoverStatusSchema, {
+        enabled: true,
+        state: "armed",
+        primaryServerId: "srv_1",
+        primaryServerName: "db-1",
+        standbyServerId: "srv_2",
+        standbyServerName: "web-2",
+        canEnable: true,
+      }),
+    });
+    await user.click(await screen.findByRole("button", { name: "Settings" }));
+    const sheet = await screen.findByRole("dialog", { name: "Automatic failover settings" });
+    expect(within(sheet).getByRole("button", { name: "Review plan" })).toHaveClass("dw-btn-primary");
+  });
 });

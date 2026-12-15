@@ -45,8 +45,12 @@
   margin: 0;
 }
 
-/* A section's action sits at its end. */
+/* A section's action sits at its end, spaced cleanly when two controls share it. */
 .database-section-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
   margin-left: auto;
 }
 
@@ -221,12 +225,6 @@ a.databases-engine:focus-visible {
   min-width: 0;
 }
 
-.databases-engine-version {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .databases-engine-name {
   overflow-wrap: anywhere;
   font-size: 14px;
@@ -235,6 +233,9 @@ a.databases-engine:focus-visible {
 }
 
 .databases-engine-version {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--ink-muted);
   font-family: var(--font-mono);
   font-size: 12px;
@@ -453,11 +454,30 @@ a.databases-engine:hover .databases-engine-plus {
 }
 
 @media (max-width: 639.98px) {
+  .databases-panel-link,
+  .databases-stranger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+
+  .dw-panel-head .databases-panel-link,
+  .databases-section-head .databases-panel-link,
+  .databases-more .databases-panel-link {
+    margin-block: -12px;
+  }
+
   .databases-inline-act {
     display: inline-flex;
     align-items: center;
     min-width: var(--touch-target);
     min-height: var(--touch-target);
+  }
+
+  .databases-fact-inline .databases-inline-act {
+    margin-block: -11px;
   }
 }
 
@@ -469,7 +489,7 @@ a.databases-engine:hover .databases-engine-plus {
   border-radius: inherit;
 }
 
-.databases-phone .dw-panel-body > * + * {
+.databases-phone .dw-panel-body > :not(.dw-sr) + :not(.dw-sr) {
   border-top: 1px solid var(--line);
 }
 
@@ -669,7 +689,7 @@ a.databases-engine:hover .databases-engine-plus {
   gap: var(--space-2);
 }
 
-@media (max-width: 639px) {
+@media (max-width: 639.98px) {
   .database-panels {
     gap: var(--space-4);
   }
@@ -678,9 +698,31 @@ a.databases-engine:hover .databases-engine-plus {
     gap: var(--space-4);
   }
 
-  .database-actionbar .dw-btn {
+  .database-actionbar .dw-btn,
+  .database-actionbar .catalog-open {
     flex: 1 1 auto;
     max-width: 100%;
+  }
+
+  .database-actionbar .catalog-open {
+    display: flex;
+  }
+
+  .database-actionbar .catalog-open .dw-btn {
+    width: 100%;
+  }
+
+  .database-details summary {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-target);
+    margin-block: -10px;
+  }
+
+  /* Keep the 44 px touch target on inline state actions without opening a gap between wrapped lines of prose. */
+  .database-trust .domain-step-act,
+  .database-tunnel .domain-step-act {
+    margin-block: -12px;
   }
 }
 
@@ -769,13 +811,27 @@ a.databases-engine:hover .databases-engine-plus {
   width: 100%;
 }
 
-.database-replica-connection,
-.database-replica-details {
+/* Target picker inside Connect's header when streaming replicas exist: keeps Backups and Connect level. */
+.database-target-select {
   min-width: 0;
-  overflow-wrap: anywhere;
+  max-width: 240px;
+}
+
+@media (max-width: 639.98px) {
+  .database-connection .dw-panel-actions {
+    flex: 1 1 200px;
+    min-width: 0;
+  }
+
+  .database-target-select {
+    flex: 1 1 auto;
+    max-width: 100%;
+  }
 }
 
 .database-replica-details {
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   justify-items: start;
@@ -784,10 +840,20 @@ a.databases-engine:hover .databases-engine-plus {
 }
 
 .database-replica-name {
+  display: inline-block;
   max-width: 100%;
   overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--ink);
+}
+
+.database-replica-name.is-phone {
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .database-replica-actions,
@@ -797,6 +863,15 @@ a.databases-engine:hover .databases-engine-plus {
   min-width: 0;
   max-width: 100%;
   gap: var(--space-2);
+}
+
+/* Right-align replica row actions on desktop to match the Actions column header and other tables. */
+.database-replicas-table td.is-num .database-replica-actions {
+  justify-content: flex-end;
+}
+
+.database-replicas-table td.is-num .dw-btn-ghost:last-child {
+  margin-right: -10px;
 }
 
 .database-named-action {
@@ -930,6 +1005,6 @@ a.databases-engine:hover .databases-engine-plus {
 
 .database-failover-banner-error {
   margin: var(--space-2) 0 0;
-  color: var(--danger);
+  color: var(--critical);
   font-size: 13px;
 }

@@ -2746,4 +2746,44 @@ describe("how a database is backed up (#793)", () => {
       globalThis.XMLHttpRequest = OrigXHR;
     }
   });
+
+  it("offers Retry when loading a database or its backups fails", async () => {
+    const user = userEvent.setup();
+    let dbCalls = 0;
+    const base = api([aDatabase()]);
+    renderAt("/databases/svc_db", {
+      ...base,
+      databases: {
+        ...base.databases,
+        getDatabase: () => {
+          dbCalls++;
+          if (dbCalls === 1) throw new ConnectError("agent unavailable", Code.Unavailable);
+          return { database: aDatabase() };
+        },
+      },
+    });
+    expect(await screen.findByText("Can't load this database")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("region", { name: "Connect" })).toBeVisible();
+  });
+
+  it("does not repeat a project name that matches the database title", async () => {
+    const shop = aDatabase({ id: "svc_shop", resource: { kind: "service", scope: "env_shop", name: "shop" } });
+    const blog = aDatabase({ id: "svc_blog", resource: { kind: "service", scope: "env_blog", name: "blog" } });
+    renderAt("/databases", api([shop, blog], { resources: projectPlaces("shop", "blog") }));
+    const table = await screen.findByRole("table", { name: "Databases" });
+    const row = within(table).getByRole("row", { name: /shop/ });
+    expect(row).not.toHaveTextContent("PostgreSQL 17.2 · shop");
+    const backups = screen.getByRole("region", { name: "Backups" });
+    expect(backups.querySelectorAll(".databases-fact-place")).toHaveLength(0);
+  });
+
+  it("renders Users preview as stacked phone rows instead of a desktop table on a phone", async () => {
+    onPhone();
+    renderAt("/databases/svc_db", api([aDatabase()]));
+    const usersPanel = await screen.findByRole("region", { name: "Users" });
+    expect(within(usersPanel).queryByRole("table")).toBeNull();
+    expect(within(usersPanel).getAllByText("shop")[0]).toBeVisible();
+    expect(within(usersPanel).getByText("Can do anything")).toBeVisible();
+  });
 });

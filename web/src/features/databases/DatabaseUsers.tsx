@@ -292,7 +292,7 @@ export function UsersSection({
       aside={aside}
       action={
         makes ? (
-          <Button size="sm" icon="plus" onClick={() => setAdding(true)}>
+          <Button variant="primary" size="sm" icon="plus" onClick={() => setAdding(true)}>
             <Trans>Add a user</Trans>
           </Button>
         ) : undefined

@@ -87,7 +87,15 @@ function VolumeBackups({ db }: { db: Database }) {
         </Callout>
       ) : null}
       {query.error ? (
-        <Callout tone="critical" title={t`Dockwell can't read the backups of ${name}`}>
+        <Callout
+          tone="critical"
+          title={t`Dockwell can't read the backups of ${name}`}
+          actions={
+            <Button size="sm" onClick={() => void query.refetch()}>
+              <Trans>Retry</Trans>
+            </Button>
+          }
+        >
           {sentence(query.error)}
         </Callout>
       ) : null}
