@@ -723,6 +723,9 @@ func (m *Manager) editAccess(ctx context.Context, fn func(*state), ssh bool, mov
 	if err == nil && (base.UFW != nil || next.UFW == nil) {
 		err = m.check(next, pins)
 	}
+	if err == nil {
+		err = m.checkChangedProxyExceptions(base, next)
+	}
 	if err == nil && trial != nil && trial.ProofPeer.IsValid() && !sshPeerReachable(tbl, trial) {
 		err = fmt.Errorf("the kept firewall would block SSH from %s on port %d. Choose a client address that will stay allowed", trial.ProofPeer, trial.Port)
 	}
@@ -891,6 +894,9 @@ func (m *Manager) rollBackStepLocked(ctx context.Context, change string, fn func
 		for _, name := range m.confirmed.UFW.Imported {
 			delete(next.Rules, name)
 		}
+	}
+	if err := m.checkChangedProxyExceptions(m.confirmed.state, next); err != nil {
+		return err
 	}
 	next, tbl, _, err := m.prepareLocked(ctx, next, host, true)
 	if err != nil {
@@ -1575,8 +1581,38 @@ func (m *Manager) proxiedPorts() []uint16 {
 	return slices.Compact(ports)
 }
 
+// checkProxyExceptions refuses a new or edited address deny that lacks an
+// exception for a current proxy port. Kept rules can still be updated one at
+// a time after the configuration changes.
+func (m *Manager) checkProxyExceptions(before, next *resourcev1.FirewallRule) error {
+	if !firewall.CanExceptProxy(next) || proto.Equal(before, next) {
+		return nil
+	}
+	for _, port := range m.proxiedPorts() {
+		if !slices.Contains(next.GetExceptedProxyPorts(), uint32(port)) {
+			return fmt.Errorf("the rule would block TCP port %d, which the panel or agents may use. Make a new plan to keep that port open", port)
+		}
+	}
+	return nil
+}
+
+func (m *Manager) checkChangedProxyExceptions(before, next state) error {
+	if m.Proxied == nil {
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(next.Rules)) {
+		if err := m.checkProxyExceptions(before.Rules[name], next.Rules[name]); err != nil {
+			return fmt.Errorf("rule %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
 // CheckRule checks access as each firewall step would leave it.
 func (m *Manager) CheckRule(ctx context.Context, ref resource.Ref, actual, desired *resourcev1.FirewallRule) error {
+	if err := m.checkProxyExceptions(actual, desired); err != nil {
+		return err
+	}
 	return m.checkPlan(ctx, ref, actual, desired)
 }
 

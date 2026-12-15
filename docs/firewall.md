@@ -20,6 +20,8 @@ On the control server, a TCP or all-protocol deny on every port keeps the contro
 
 Ports bound only to loopback are not excepted. Both the reviewed plan and the rule's row in the **Firewall** table name those ports and state that the control plane and every website served on them stay reachable from those addresses. The excepted ports come only from the control server's configuration, are recorded with the reviewed rule, and take effect on a configuration change only through a new plan.
 
+If a panel proxy or advertised agent port changes before you apply the rule, Dockwell refuses any plan that would block the new port. Review a new plan to include it.
+
 When the control server's configured public ports change later (including on rules waiting to apply, or on a rule left on a former control server after moving the control plane), the rule's row shows **Kept-open ports out of date**, lists the current and recorded ports, and offers **Update the rule** to anyone who can plan firewall changes on that server. The update plan states which ports start or stop staying open, warns if updating the rule will close a port to the blocked addresses (noting that you can add an allow rule for any port you want to keep open), and still runs the lockout guard.
 
 ## Multi-step firewall changes
