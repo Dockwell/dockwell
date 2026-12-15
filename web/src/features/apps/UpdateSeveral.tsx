@@ -12,7 +12,7 @@ import {
   UpdateKind,
   UpdateSource,
 } from "@dockwell/api";
-import { Button, cx, Glyph, Icon, Sheet } from "@dockwell/ui";
+import { Button, cx, Glyph, Icon, PHONE_QUERY, Sheet, useMediaQuery } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQueryClient } from "@tanstack/react-query";
@@ -216,6 +216,7 @@ export function UpdateSeveralSheet({
   onClose: (applied: boolean) => void;
 }) {
   const { t } = useLingui();
+  const phone = useMediaQuery(PHONE_QUERY);
   const transport = useTransport();
   const queryClient = useQueryClient();
   const client = useMemo(() => createClient(ChangeService, transport), [transport]);
@@ -345,11 +346,12 @@ export function UpdateSeveralSheet({
       <p className="dw-sheet-note">
         <Trans>Each app updates as its own change, and one that fails rolls back alone.</Trans>
       </p>
-      <Button variant="ghost" onClick={close}>
+      <Button variant="ghost" size={phone ? "lg" : "md"} onClick={close}>
         <Trans>Cancel</Trans>
       </Button>
       <Button
         variant="primary"
+        size={phone ? "lg" : "md"}
         icon="arrow-up"
         disabled={planning || ready.length === 0}
         onClick={() => void applyAll()}
@@ -358,12 +360,18 @@ export function UpdateSeveralSheet({
       </Button>
     </>
   ) : (
-    <Button variant={over ? "primary" : "ghost"} onClick={close}>
+    <Button variant={over ? "primary" : "ghost"} size={phone ? "lg" : "md"} onClick={close}>
       {over ? <Trans>Done</Trans> : <Trans>Close</Trans>}
     </Button>
   );
   return (
-    <Sheet open title={title} onClose={close} footer={footer} className="update-several">
+    <Sheet
+      open
+      title={title}
+      onClose={close}
+      footer={footer}
+      className={cx("app-sheet", "update-several", phone && "is-phone")}
+    >
       <ul className="update-several-rows" aria-label={t`Updates`}>
         {rows.map((row) => (
           <SeveralRow key={row.service.id} row={row} />

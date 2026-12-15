@@ -344,7 +344,7 @@ export function AppDeployments() {
         muted: true,
         render: (rev) => {
           const ms = took(rev);
-          return ms === undefined ? "" : time.bound(ms);
+          return ms === undefined ? <span aria-hidden="true">—</span> : time.bound(ms);
         },
       });
     }

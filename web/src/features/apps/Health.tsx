@@ -277,19 +277,21 @@ export function RunsOnServers({ health, fleet }: { health: AppHealth; fleet: boo
         const showTime = server.kind !== "not-running" && server.kind !== "paused" && server.kind !== "unknown";
         return (
           <li key={server.serverId} className="app-runs-row">
-            {fleet ? (
-              <code className="app-runs-server">
-                <RefLink kind="server" id={server.serverId} look="plain">
-                  {server.serverName}
-                </RefLink>
-              </code>
-            ) : null}
-            <StatusBadge
-              status={server.status}
-              label={words.kind(server.kind)}
-              labelIsState
-              {...(span ? { meta: t`for ${span}` } : {})}
-            />
+            <span className="app-runs-head">
+              {fleet ? (
+                <code className="app-runs-server">
+                  <RefLink kind="server" id={server.serverId} look="plain">
+                    {server.serverName}
+                  </RefLink>
+                </code>
+              ) : null}
+              <StatusBadge
+                status={server.status}
+                label={words.kind(server.kind)}
+                labelIsState
+                {...(span ? { meta: t`for ${span}` } : {})}
+              />
+            </span>
             {/* On the server's line, at its end (#797). A shell is a way to a place only an admin reads, so it's left out for anyone else (ADR 0059). */}
             {server.container && showTime && mayShell ? (
               <RouterButtonLink

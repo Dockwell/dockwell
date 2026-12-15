@@ -926,15 +926,19 @@ function ReachedAt({
       <div className="app-reach-none">
         <Icon name="globe" size={16} />
         <div className="app-reach-none-text">
-          <p>
-            {isPending ? (
+          {isPending ? (
+            <Loading label={t`Reading this app's domains`}>
               <Skeleton width={280} />
-            ) : (app?.networks.length ?? 0) > 0 ? (
-              <Trans>Nothing outside the server reaches it yet. Other apps on its network do.</Trans>
-            ) : (
-              <Trans>Nothing outside the server reaches it yet.</Trans>
-            )}
-          </p>
+            </Loading>
+          ) : (
+            <p>
+              {(app?.networks.length ?? 0) > 0 ? (
+                <Trans>Nothing outside the server reaches it yet. Other apps on its network do.</Trans>
+              ) : (
+                <Trans>Nothing outside the server reaches it yet.</Trans>
+              )}
+            </p>
+          )}
           <div className="app-reach-actions">
             <Button icon="plus" onClick={onAddDomain} {...mayAdd.off}>
               <Trans>Add a domain</Trans>
@@ -947,17 +951,26 @@ function ReachedAt({
       </div>
     );
   }
-  const addresses = service.deployments.map((d) => servers?.find((s) => s.id === d.serverId)?.address ?? d.serverName);
-  const rows = addresses.flatMap((address) =>
-    ports.map((port) => {
+  const manyServers = service.deployments.length > 1;
+  const rows = service.deployments.flatMap((d) => {
+    const address = servers?.find((s) => s.id === d.serverId)?.address ?? d.serverName;
+    return ports.map((port) => {
       const local = port.hostIp === "127.0.0.1" || port.hostIp === "::1";
       const host = port.hostIp && port.hostIp !== "0.0.0.0" && port.hostIp !== "::" ? port.hostIp : address;
       const at = `${host.includes(":") ? `[${host}]` : host}:${port.hostPort}`;
       const udp = port.protocol === Protocol.UDP;
       // The same port over TCP and over UDP are two rows at one address.
-      return { key: `${at}/${udp ? "udp" : "tcp"}`, at, host, local, target: port.containerPort, udp };
-    }),
-  );
+      return {
+        key: `${d.serverId}:${at}/${udp ? "udp" : "tcp"}`,
+        at,
+        host,
+        local,
+        target: port.containerPort,
+        udp,
+        server: manyServers ? d.serverName : undefined,
+      };
+    });
+  });
   const routes = domains.flatMap((domain) =>
     domain.routes.filter((route) => route.service === name).map((route) => ({ domain, route })),
   );
@@ -1036,6 +1049,14 @@ function ReachedAt({
               </span>
               <span className="app-reach-to">
                 {row.udp ? <Trans>port {target}, UDP</Trans> : <Trans>port {target}</Trans>}
+                {row.server ? (
+                  <span>
+                    {" · "}
+                    <Trans>
+                      on <code>{row.server}</code>
+                    </Trans>
+                  </span>
+                ) : null}
                 {row.local ? <span> · {t`only on the server`}</span> : null}
               </span>
               {row.local || row.udp ? null : (

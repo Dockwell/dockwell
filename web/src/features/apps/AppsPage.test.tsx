@@ -1050,6 +1050,55 @@ describe("the apps list", () => {
     expect(container.querySelector(".dw-empty-state")).not.toBeNull();
   });
 
+  it("uses a select for environments and a server count on phones so narrow screens never clip", async () => {
+    onPhone();
+    const user = userEvent.setup();
+    const hz2 = aServer({ id: "srv_2", name: "app-worker-eu-central-frankfurt-02" });
+    const hz3 = aServer({ id: "srv_3", name: "app-worker-us-east-03" });
+    const multi = anApp(
+      "api",
+      "ghcr.io/acme/api:1",
+      {},
+      {
+        deployments: [
+          { serverId: SERVER, serverName: "hz-1", state: DeploymentState.LIVE },
+          { serverId: "srv_2", serverName: "app-worker-eu-central-frankfurt-02", state: DeploymentState.LIVE },
+          { serverId: "srv_3", serverName: "app-worker-us-east-03", state: DeploymentState.LIVE },
+        ],
+      },
+    );
+    const staging = anApp(
+      "web-staging",
+      "nginx",
+      {},
+      { id: "svc_s", resource: { kind: "service", scope: "env_staging", name: "web-staging" } },
+    );
+    const { router } = renderAt("/apps", {
+      ...api([multi, staging], hz1, hz2, hz3),
+      resources: places("staging"),
+    });
+    const select = await screen.findByRole("combobox", { name: "Environment" });
+    expect(screen.queryByRole("radiogroup", { name: "Environment" })).not.toBeInTheDocument();
+    const apiLink = await screen.findByRole("link", { name: /api/ });
+    const where = apiLink.querySelector(".apps-phone-image");
+    expect(where).toHaveTextContent("3 servers");
+    expect(where).toHaveAttribute("title", "hz-1, app-worker-eu-central-frankfurt-02, app-worker-us-east-03");
+    await user.selectOptions(select, "env_staging");
+    await waitFor(() => expect(router.state.location.search).toEqual({ environment: "env_staging" }));
+  });
+
+  it("widens the fleet domain column past 1400 px so short domains don't truncate", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(min-width: 1280px)" || query === "(min-width: 1400px)",
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    renderAt("/apps", api([anApp("web", "ghcr.io/acme/web:1.4")], hz1, aServer({ id: "srv_2", name: "hz-2" })));
+    const domain = await screen.findByRole("columnheader", { name: "Domain" });
+    expect(domain.style.width).toBe("176px");
+  });
+
   it("speaks Chinese", async () => {
     await activateLocale("zh-CN");
     const web = anApp("web", "nginx");

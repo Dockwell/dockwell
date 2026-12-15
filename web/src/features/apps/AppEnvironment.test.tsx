@@ -731,6 +731,20 @@ describe("editing an app's environment, where it could go wrong", () => {
     await ready();
     expect(within(form()).getByRole("button", { name: "Add" })).toBeEnabled();
   });
+
+  it("places the Redeploy button in the Callout actions slot for private names", async () => {
+    renderAt(
+      "/apps/svc_web/environment",
+      api({ ...anEditedApp(), meshName: "web.prod.internal", meshDnsNeedsRedeploy: true }),
+    );
+    await ready();
+    const callout = await screen.findByText("Private names need a redeploy");
+    const box = callout.closest(".dw-callout") as HTMLElement;
+    expect(box).toHaveTextContent("Redeploy web so it can reach other apps by their private names.");
+    const actions = box.querySelector(".dw-callout-actions") as HTMLElement;
+    expect(actions).not.toBeNull();
+    expect(within(actions).getByRole("button", { name: "Redeploy" })).toBeVisible();
+  });
 });
 
 describe("envEdits", () => {

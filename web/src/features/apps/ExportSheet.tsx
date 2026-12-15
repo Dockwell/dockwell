@@ -2,7 +2,18 @@
 
 import { useQuery } from "@connectrpc/connect-query";
 import { ComposeService } from "@dockwell/api";
-import { Button, Callout, CopyButton, cx, PHONE_QUERY, SegmentedControl, Sheet, useMediaQuery } from "@dockwell/ui";
+import {
+  Button,
+  Callout,
+  CopyButton,
+  cx,
+  Loading,
+  PHONE_QUERY,
+  SegmentedControl,
+  Sheet,
+  Skeleton,
+  useMediaQuery,
+} from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useEffect, useRef, useState } from "react";
 
@@ -125,7 +136,15 @@ export function ExportSheet({
           </div>
         ) : null}
         {query.error ? (
-          <Callout tone="critical" title={t`Can't export this yet`}>
+          <Callout
+            tone="critical"
+            title={t`Can't export this yet`}
+            actions={
+              <Button size="sm" icon="refresh" loading={query.isFetching} onClick={() => void query.refetch()}>
+                <Trans>Try again</Trans>
+              </Button>
+            }
+          >
             {sentence(query.error)}
           </Callout>
         ) : null}
@@ -159,7 +178,18 @@ export function ExportSheet({
           // biome-ignore lint/a11y/noNoninteractiveTabindex: what scrolls has to be reachable by keyboard
           tabIndex={0}
         >
-          <pre ref={code}>{file}</pre>
+          {query.isPending ? (
+            <Loading label={t`Exporting Compose file`}>
+              <Skeleton text="code-sm" width="42%" />
+              <Skeleton text="code-sm" width="76%" />
+              <Skeleton text="code-sm" width="64%" />
+              <Skeleton text="code-sm" width="88%" />
+              <Skeleton text="code-sm" width="54%" />
+              <Skeleton text="code-sm" width="70%" />
+            </Loading>
+          ) : (
+            <pre ref={code}>{file}</pre>
+          )}
         </section>
         <span className="dw-sr" aria-live="polite">
           {copied ? t`Copied the Compose file` : ""}

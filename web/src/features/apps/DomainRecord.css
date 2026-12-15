@@ -49,6 +49,16 @@
 
 .domain-record-how p {
   margin: var(--space-2) 0 0;
-  color: var(--ink-2);
+  color: var(--ink-muted);
   font-size: 13px;
+}
+
+@media (max-width: 639.98px) {
+  .domain-record-link,
+  .domain-record-how summary {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-target);
+    margin-block: -10px;
+  }
 }

@@ -145,6 +145,7 @@ const SEGMENTS = 5;
  */
 const DOMAIN_COLUMN_QUERY = "(min-width: 1100px)";
 const FLEET_DOMAIN_COLUMN_QUERY = "(min-width: 1280px)";
+const FLEET_ROOMY_DOMAIN_QUERY = "(min-width: 1400px)";
 
 /** Where the list remembers what is folded, and how many apps there were. Conveniences of this browser alone. */
 const FOLDED_KEY = "dockwell.apps.folded";
@@ -791,7 +792,7 @@ export function AppsPage({
                 columns={{ app: t`App`, deployed: t`Deployed` }}
               />
             ) : null}
-            {choosing && envOptions.length <= SEGMENTS ? (
+            {choosing && !phone && envOptions.length <= SEGMENTS ? (
               <SegmentedControl
                 options={[{ value: "", label: t`All` }, ...envOptions]}
                 value={environment}
@@ -800,10 +801,11 @@ export function AppsPage({
                 onChange={(value) => onSearch?.({ ...search, environment: value || undefined, page: undefined })}
               />
             ) : null}
-            {choosing && envOptions.length > SEGMENTS ? (
+            {choosing && (phone || envOptions.length > SEGMENTS) ? (
               <SelectField
                 aria-label={t`Environment`}
                 size="sm"
+                className="apps-env-filter"
                 value={environment}
                 options={[
                   { value: "", label: t`All environments` },
@@ -1013,7 +1015,7 @@ export function useLaterTrouble(needing: number, trouble: string, settled: boole
  * lands. Nothing a row says moves them either: a revision is short, and what its record
  * says beside it wraps under it rather than widen the column.
  */
-function useColumnHeads(fleet: boolean, wide: boolean) {
+function useColumnHeads(fleet: boolean, wide: boolean, roomyDomain = false) {
   const { t } = useLingui();
   return useMemo(() => {
     const heads: {
@@ -1029,12 +1031,13 @@ function useColumnHeads(fleet: boolean, wide: boolean) {
       { key: "revision", header: t`Revision`, width: fleet ? 140 : REVISION_WIDTH },
     );
     if (fleet) heads.push({ key: "servers", header: t`Runs on`, width: 144 });
-    // A fixed width on a fleet, where Runs on takes room too: a share of the row left a name 27 px at 1280.
-    if (wide) heads.push({ key: "domain", header: t`Domain`, width: fleet ? 120 : "24%", muted: true });
+    // A fixed width on a fleet, where Runs on takes room too: 120 px at 1280 leaves App >= 240 px, widening past 1400.
+    if (wide)
+      heads.push({ key: "domain", header: t`Domain`, width: fleet ? (roomyDomain ? 176 : 120) : "24%", muted: true });
     heads.push({ key: "deployed", header: t`Deployed`, width: fleet ? 100 : 116, align: "right" });
     heads.push({ key: "actions", header: <span className="dw-sr">{t`Actions`}</span>, width: 80, align: "right" });
     return heads;
-  }, [t, fleet, wide]);
+  }, [t, fleet, wide, roomyDomain]);
 }
 
 interface TableProps {
@@ -1129,7 +1132,8 @@ function AppsTable({
   const titleOf = useRowTitle();
   const time = useTimeWords();
   const wide = useMediaQuery(fleet ? FLEET_DOMAIN_COLUMN_QUERY : DOMAIN_COLUMN_QUERY);
-  const heads = useColumnHeads(fleet, wide);
+  const roomyDomain = useMediaQuery(FLEET_ROOMY_DOMAIN_QUERY);
+  const heads = useColumnHeads(fleet, wide, roomyDomain);
   const domainNames = useDomainNames();
   const databases = useDatabaseIds();
   const newest = useMemo(() => {
@@ -1510,7 +1514,10 @@ function PhoneList({
           : built
             ? built.list
             : imageOf(service);
-        const where = service.deployments.map((d) => d.serverName).join(", ");
+        const whereNames = service.deployments.map((d) => d.serverName);
+        const where = whereNames.join(", ");
+        const serverCount = whereNames.length;
+        const phoneWhere = serverCount > 1 ? plural(serverCount, { one: "# server", other: "# servers" }) : where;
         const link = (
           <Link
             key={row.id}
@@ -1540,8 +1547,11 @@ function PhoneList({
                 <code className="apps-phone-rev">{revisionName(service.revision)}</code>
                 {marksItsUpdate(row, service) ? <UpdateMark service={service} now={now} /> : null}
               </span>
-              <span className="apps-phone-image" title={fleet ? where : built ? imageOf(service) || image : image}>
-                {fleet ? where : runtime || built ? image : shortImage(image)}
+              <span
+                className={cx("apps-phone-image", fleet && serverCount > 1 && "is-words")}
+                title={fleet ? where : built ? imageOf(service) || image : image}
+              >
+                {fleet ? phoneWhere : runtime || built ? image : shortImage(image)}
               </span>
             </span>
             <Icon name="chevron-right" size={16} className="apps-phone-chevron" />
@@ -1584,7 +1594,8 @@ function PhoneList({
 function AppsSkeleton({ label, fleet, rows = 3 }: { label: string; fleet: boolean; rows?: number }) {
   const phone = useMediaQuery(PHONE_QUERY);
   const wide = useMediaQuery(fleet ? FLEET_DOMAIN_COLUMN_QUERY : DOMAIN_COLUMN_QUERY);
-  const heads = useColumnHeads(fleet, wide);
+  const roomyDomain = useMediaQuery(FLEET_ROOMY_DOMAIN_QUERY);
+  const heads = useColumnHeads(fleet, wide, roomyDomain);
   const columns = useMemo<TableColumn<{ id: string }>[]>(
     () =>
       heads.map((head) => ({
