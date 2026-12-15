@@ -103,12 +103,12 @@ jobs:
       # before it has verified anything, so it's tried once more.
       - id: cosign
         if: steps.pick.outputs.run == 'true'
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         continue-on-error: true
         with:
           cosign-release: ${{ steps.pin.outputs.cosign }}
       - if: steps.pick.outputs.run == 'true' && steps.cosign.outcome == 'failure'
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: ${{ steps.pin.outputs.cosign }}
       - name: Build and sign the test releases
@@ -261,12 +261,12 @@ jobs:
       # Sigstore's TUF repository sometimes doesn't answer, and the installer then fails
       # before it has verified anything, so it's tried once more.
       - id: cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         continue-on-error: true
         with:
           cosign-release: ${{ needs.snapshot.outputs.cosign }}
       - if: steps.cosign.outcome == 'failure'
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: ${{ needs.snapshot.outputs.cosign }}
       - name: The install script pins the cosign that cosign-installer verified
@@ -306,12 +306,12 @@ jobs:
       # Sigstore's TUF repository sometimes doesn't answer, and the installer then fails
       # before it has verified anything, so it's tried once more.
       - id: cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         continue-on-error: true
         with:
           cosign-release: ${{ needs.snapshot.outputs.cosign }}
       - if: steps.cosign.outcome == 'failure'
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: ${{ needs.snapshot.outputs.cosign }}
       - name: Install, upgrade and uninstall under systemd
