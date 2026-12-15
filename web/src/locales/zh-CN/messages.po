@@ -5350,6 +5350,9 @@ msgstr "把新的保存为密钥"
 msgid "Key"
 msgstr "键"
 
+msgid "Loading value"
+msgstr "正在加载值"
+
 msgid "Make it a secret"
 msgstr "改为密钥"
 
@@ -5410,6 +5413,9 @@ msgstr "重新部署"
 
 msgid "Redeploy {name} for private names"
 msgstr "重新部署 {name} 以使用私有域名"
+
+msgid "Redeploy {name} so it can reach other apps by their private names."
+msgstr "重新部署 {name}，使其能通过私有域名访问其他应用。"
 
 msgid "Remove {key} from {name}"
 msgstr "从 {name} 移除 {key}"
@@ -5649,8 +5655,8 @@ msgstr "{name} 的日志"
 msgid "No app with this ID"
 msgstr "没有此 ID 的应用"
 
-msgid "Nothing changed on the server. Reload the page to try again."
-msgstr "服务器上没有任何变化。请重新加载页面再试。"
+msgid "Nothing changed on the server."
+msgstr "服务器上没有任何变化。"
 
 msgctxt "open an app at its domain"
 msgid "Open"
@@ -5983,6 +5989,9 @@ msgstr "恢复 {name} 也失败了"
 msgid "Read-only"
 msgstr "只读"
 
+msgid "Reading this app's domains"
+msgstr "正在读取此应用的域名"
+
 msgid "Recent deployments"
 msgstr "最近部署"
 
@@ -6107,6 +6116,10 @@ msgstr "控制平面为它存储的内容已被改动，或是用此安装没有
 
 msgid "Who gets in"
 msgstr "谁可以进入"
+
+#. placeholder {0}: row.server
+msgid "on <0>{0}</0>"
+msgstr "在 <0>{0}</0> 上"
 
 #. placeholder {0}: resolved.port
 msgid "on port {0}"
@@ -6792,6 +6805,9 @@ msgstr "{moving} 个正在部署"
 
 msgid "{needing, plural, one {# needs a look} other {# need a look}}"
 msgstr "{needing, plural, other {# 个需要查看}}"
+
+msgid "{serverCount, plural, one {# server} other {# servers}}"
+msgstr "{serverCount, plural, other {# 台服务器}}"
 
 msgid "{updates, plural, one {# update available} other {# updates available}}"
 msgstr "{updates, plural, other {# 个可用更新}}"
@@ -7729,6 +7745,9 @@ msgstr "复制"
 
 msgid "Copy as .env"
 msgstr "复制为 .env"
+
+msgid "Exporting Compose file"
+msgstr "正在导出 Compose 文件"
 
 msgid "Its whole project"
 msgstr "整个项目"
@@ -9039,8 +9058,8 @@ msgstr "选择服务器"
 msgid "Cordoned"
 msgstr "已隔离"
 
-msgid "Couldn't read where it runs. It still runs as it did."
-msgstr "无法读取它运行在哪里。它仍按原样运行。"
+msgid "Couldn't read where it runs"
+msgstr "无法读取运行位置"
 
 msgid "Destination server"
 msgstr "目标服务器"
@@ -9054,6 +9073,9 @@ msgstr "减少副本"
 
 msgid "Gains a replica"
 msgstr "新增副本"
+
+msgid "It still runs as it did."
+msgstr "它仍按原样运行。"
 
 msgid "Loses its replica"
 msgstr "移除副本"
@@ -37010,6 +37032,9 @@ msgstr "正在加载网站"
 
 msgid "No website with this ID"
 msgstr "没有此 ID 的网站"
+
+msgid "Nothing changed on the server. Reload the page to try again."
+msgstr "服务器上没有任何变化。请重新加载页面再试。"
 
 #. placeholder {0}: site.spec?.serves.case === "php" ? site.spec.serves.value.version : ""
 msgid "PHP {0} from {root}"

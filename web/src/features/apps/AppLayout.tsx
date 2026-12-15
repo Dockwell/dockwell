@@ -131,8 +131,16 @@ export function AppLayout({ serviceId, children }: { serviceId: string; children
             </Loading>
           </>
         ) : query.error ? (
-          <Callout tone="critical" title={t`Can't load this app`}>
-            {sentence(query.error)} <Trans>Nothing changed on the server. Reload the page to try again.</Trans>
+          <Callout
+            tone="critical"
+            title={t`Can't load this app`}
+            actions={
+              <Button size="sm" icon="refresh" loading={query.isFetching} onClick={() => void query.refetch()}>
+                <Trans>Try again</Trans>
+              </Button>
+            }
+          >
+            {sentence(query.error)} <Trans>Nothing changed on the server.</Trans>
           </Callout>
         ) : (
           <EmptyState

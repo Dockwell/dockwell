@@ -15,9 +15,11 @@ import {
   CopyButton,
   cx,
   Icon,
+  Loading,
   Panel,
   PHONE_QUERY,
   Sheet,
+  Skeleton,
   Switch,
   Table,
   type TableColumn,
@@ -226,15 +228,21 @@ export function AppEnvironment({ changeFirst }: { changeFirst?: string | undefin
           </div>
         ) : null}
         {service.meshDnsNeedsRedeploy && redeploy.offered ? (
-          <Callout tone="info" title={t`Private names need a redeploy`}>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => restart(service.id, undefined, t`Redeploy ${name} for private names`)}
-              {...redeploy.grant.off}
-            >
-              <Trans>Redeploy</Trans>
-            </Button>
+          <Callout
+            tone="info"
+            title={t`Private names need a redeploy`}
+            actions={
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => restart(service.id, undefined, t`Redeploy ${name} for private names`)}
+                {...redeploy.grant.off}
+              >
+                <Trans>Redeploy</Trans>
+              </Button>
+            }
+          >
+            <Trans>Redeploy {name} so it can reach other apps by their private names.</Trans>
           </Callout>
         ) : null}
         {/* For someone who may not plan here, it's there to read, with why (ADR 0059). */}
@@ -771,7 +779,14 @@ function Value({
     return <code className="app-env-value">{row.stored.value}</code>;
   }
   if (kind === "secret") return <Masked />;
-  return <span className="app-muted">{loading ? "…" : t`Not loaded`}</span>;
+  if (loading) {
+    return (
+      <Loading label={t`Loading value`}>
+        <Skeleton text="code-sm" width={96} inline />
+      </Loading>
+    );
+  }
+  return <span className="app-muted">{t`Not loaded`}</span>;
 }
 
 function Source({ row, from: link }: { row: EnvRow; from?: LinkedName | undefined }) {
@@ -1174,6 +1189,7 @@ interface ImportSheetProps {
  */
 function ImportSheet({ rows, store, onClose, onImport }: ImportSheetProps) {
   const { t, i18n } = useLingui();
+  const phone = useMediaQuery(PHONE_QUERY);
   const [text, setText] = useState("");
   const [secret, setSecret] = useState(false);
   const [error, setError] = useState<string>();
@@ -1211,12 +1227,19 @@ function ImportSheet({ rows, store, onClose, onImport }: ImportSheetProps) {
       open
       title={t`Import .env`}
       onClose={onClose}
+      className={cx("app-sheet", phone && "is-phone")}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" size={phone ? "lg" : "md"} onClick={onClose}>
             <Trans>Cancel</Trans>
           </Button>
-          <Button variant="primary" type="submit" form="app-env-import" disabled={count === 0}>
+          <Button
+            variant="primary"
+            size={phone ? "lg" : "md"}
+            type="submit"
+            form="app-env-import"
+            disabled={count === 0}
+          >
             {plural(count, { one: "Import # value", other: "Import # values" })}
           </Button>
         </>

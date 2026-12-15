@@ -13,7 +13,21 @@ import {
   type GitSource,
   Role,
 } from "@dockwell/api";
-import { Button, ButtonLink, Callout, Glyph, Icon, Panel, SelectField, Sheet, Switch, Tag } from "@dockwell/ui";
+import {
+  Button,
+  ButtonLink,
+  Callout,
+  cx,
+  Glyph,
+  Icon,
+  Panel,
+  PHONE_QUERY,
+  SelectField,
+  Sheet,
+  Switch,
+  Tag,
+  useMediaQuery,
+} from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
@@ -669,6 +683,7 @@ function HookSheet({
   onClose: () => void;
 }) {
   const { t } = useLingui();
+  const phone = useMediaQuery(PHONE_QUERY);
   const { service } = useApp();
   const edit = useGitHookReview();
   const may = useMay();
@@ -701,15 +716,23 @@ function HookSheet({
     <Sheet
       open
       onClose={onClose}
+      className={cx("app-sheet", phone && "is-phone")}
       title={open.rotated ? t`A new secret for ${name}'s hook` : t`Deploy ${name} on push`}
       subtitle={hostName ? t`A webhook on ${hostName}` : t`A webhook on the repository's host`}
       footer={
         <>
-          <Button variant={hooksPage ? "secondary" : "primary"} onClick={onClose}>
+          <Button variant={hooksPage ? "secondary" : "primary"} size={phone ? "lg" : "md"} onClick={onClose}>
             <Trans>Done</Trans>
           </Button>
           {hooksPage ? (
-            <ButtonLink variant="primary" icon="external" href={hooksPage} target="_blank" rel="noreferrer">
+            <ButtonLink
+              variant="primary"
+              size={phone ? "lg" : "md"}
+              icon="external"
+              href={hooksPage}
+              target="_blank"
+              rel="noreferrer"
+            >
               {hostName ? t`Open ${hostName}` : t`Open the repository's webhooks`}
             </ButtonLink>
           ) : null}

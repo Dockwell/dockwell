@@ -32,7 +32,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 });
 
 import { authState } from "../../test/auth";
-import { renderWithApi } from "../../test/render";
+import { onPhone, renderWithApi } from "../../test/render";
 import { CIDeploySheet } from "./CIDeploySheet";
 
 const serviceBase = (gitUrl?: string) =>
@@ -193,5 +193,18 @@ describe("CIDeploySheet N6 and N8 repository picker", () => {
       expect(listProjects).toHaveBeenCalledWith(expect.objectContaining({ query: "svc-105" }), expect.anything()),
     );
     expect(await screen.findByRole("option", { name: "acme/svc-105" })).toBeInTheDocument();
+  });
+
+  it("renders as a full-screen phone sheet with large footer controls on narrow viewports", async () => {
+    onPhone();
+    renderWithApi(<CIDeploySheet service={serviceBase()} onClose={vi.fn()} />, {
+      auth: {
+        getAuthState: () => authState({ grants: [create(RoleGrantSchema, { projectId: "prj_a", role: Role.ADMIN })] }),
+      },
+      resources: { listResources: () => ({ resources: [envResource] }) },
+      gitProviders: { listGitRepositories: () => ({ repositories: [] }) },
+    });
+    const dialog = await screen.findByRole("dialog", { name: "Deploy from CI" });
+    expect(dialog).toHaveClass("app-sheet", "is-phone");
   });
 });

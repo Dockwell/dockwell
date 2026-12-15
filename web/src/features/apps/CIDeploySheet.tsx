@@ -16,12 +16,15 @@ import {
   Button,
   Callout,
   CopyButton,
+  cx,
+  PHONE_QUERY,
   SegmentedControl,
   SelectField,
   type SelectOption,
   Sheet,
   StatusBadge,
   TextField,
+  useMediaQuery,
 } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
@@ -113,6 +116,7 @@ export function CIDeploySheet({ service, onClose }: { service: ServiceInfo; onCl
   const buildRepo = service.spec?.build?.source.case === "git" ? service.spec.build.source.value.url : "";
 
   const version = build?.version ?? "";
+  const phone = useMediaQuery(PHONE_QUERY);
   const bundledTag = !build?.modified && releaseTag.test(version) && !pseudoVersion.test(version) ? version : "";
   const [provider, setProvider] = useState<Provider>("github");
   const [pickedRepo, setPickedRepo] = useState<string>();
@@ -240,18 +244,18 @@ export function CIDeploySheet({ service, onClose }: { service: ServiceInfo; onCl
       open
       title={t`Deploy from CI`}
       onClose={onClose}
-      className="app-sheet"
+      className={cx("app-sheet", phone && "is-phone")}
       footer={
         made ? (
-          <Button variant="primary" onClick={onClose}>
+          <Button variant="primary" size={phone ? "lg" : "md"} onClick={onClose}>
             <Trans>Done</Trans>
           </Button>
         ) : (
           <>
-            <Button variant="ghost" onClick={onClose}>
+            <Button variant="ghost" size={phone ? "lg" : "md"} onClick={onClose}>
               <Trans>Cancel</Trans>
             </Button>
-            <Button variant="primary" loading={busy} onClick={() => void createToken()}>
+            <Button variant="primary" size={phone ? "lg" : "md"} loading={busy} onClick={() => void createToken()}>
               <Trans>Create deploy token</Trans>
             </Button>
           </>

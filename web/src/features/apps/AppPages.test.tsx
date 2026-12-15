@@ -477,18 +477,26 @@ describe("an app's frame", () => {
     await expectAccessible(container);
   });
 
-  it("says what is wrong when it can't load", async () => {
+  it("says what is wrong when it can't load and lets you try again without reloading", async () => {
+    const user = userEvent.setup();
+    let fail = true;
     renderAt("/apps/svc_web", {
       ...api(),
       services: {
         listServices: () => {
-          throw new ConnectError("your role can't read services. Ask an owner", Code.PermissionDenied);
+          if (fail) throw new ConnectError("your role can't read services. Ask an owner", Code.PermissionDenied);
+          return { services: [anApp("web", "nginx:1.27")] };
         },
+        listServiceRevisions: () => ({ revisions: [] }),
       },
     });
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Can't load this app");
     expect(alert).toHaveTextContent("Your role can't read services. Ask an owner.");
+    expect(alert).not.toHaveTextContent("Reload the page");
+    fail = false;
+    await user.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "web" })).toBeVisible();
   });
 
   it("gives every tab a place", async () => {
@@ -4655,6 +4663,49 @@ describe("an app's overview", () => {
     const again = await screen.findByRole("dialog", { name: "Export as Compose" });
     await within(again).findByText(/nginx:2/);
     expect(again).not.toHaveTextContent("nginx:1");
+  });
+
+  it("lets you try again when exporting fails and shows a skeleton while loading", async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    renderAt(
+      "/apps/svc_web",
+      api([web], {
+        compose: {
+          exportCompose: () => {
+            if (fail) throw new ConnectError("server busy", Code.Unavailable);
+            return { compose: "services:\n  web:\n    image: nginx:1\n", omitted: [] };
+          },
+        },
+      }),
+    );
+    await user.click(await screen.findByRole("button", { name: "Export as Compose" }));
+    const sheet = await screen.findByRole("dialog", { name: "Export as Compose" });
+    const alert = await within(sheet).findByRole("alert");
+    expect(alert).toHaveTextContent("Can't export this yet");
+    fail = false;
+    await user.click(within(alert).getByRole("button", { name: "Try again" }));
+    await within(sheet).findByText(/nginx:1/);
+  });
+
+  it("names each server beside its published port on a multi-server app", async () => {
+    const hz2 = aServer({ id: "srv_2", name: "hz-2", inventory: { addresses: ["10.0.0.1"] } });
+    const multi = anApp(
+      "api",
+      "ghcr.io/acme/api:1",
+      { ports: [{ hostPort: 18080, containerPort: 8080, protocol: Protocol.TCP }] },
+      {
+        id: "svc_api",
+        deployments: [
+          { serverId: SERVER, serverName: "hz-1", state: DeploymentState.LIVE },
+          { serverId: "srv_2", serverName: "hz-2", state: DeploymentState.LIVE },
+        ],
+      },
+    );
+    renderAt("/apps/svc_api", api([multi], {}, hz1, hz2));
+    const running = await screen.findByRole("region", { name: "What runs" });
+    expect(await within(running).findByText("hz-1", { selector: ".app-reach-to code" })).toBeVisible();
+    expect(within(running).getByText("hz-2", { selector: ".app-reach-to code" })).toBeVisible();
   });
 });
 

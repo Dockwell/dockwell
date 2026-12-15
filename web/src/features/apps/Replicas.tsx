@@ -35,6 +35,7 @@ import { LossPolicyControls, RebalanceButton } from "../servers/LossPolicyContro
 import { usePlacementReason } from "../servers/placementWords";
 import { useServerState } from "../servers/serverState";
 import { useFleetView } from "../servers/useFleet";
+import { ReadFailed } from "../shell/ReadFailed";
 import { RefLink } from "../shell/RefLink";
 import { useApp } from "./AppContext";
 import { environmentOf } from "./app";
@@ -128,7 +129,14 @@ function Replicas() {
     return (
       <Panel title={t`Replicas`} className="replicas">
         {read.isError ? (
-          <p className="replicas-muted">{t`Couldn't read where it runs. It still runs as it did.`}</p>
+          <ReadFailed
+            error={read.error}
+            title={t`Couldn't read where it runs`}
+            onRetry={() => void read.refetch()}
+            retrying={read.isFetching}
+          >
+            <Trans>It still runs as it did.</Trans>
+          </ReadFailed>
         ) : (
           <Loading label={t`Reading where it runs`}>
             <SkeletonRows rows={2} lead="icon" end="value" dense />
@@ -462,7 +470,14 @@ function Replicas() {
           const awayState = listed ? stateOf(listed) : undefined;
           const away = awayState && awayState.kind !== "live" ? awayState : undefined;
           return (
-            <li key={s.serverId} className={cx("replicas-row", !s.replica && !gains && "is-idle")}>
+            <li
+              key={s.serverId}
+              className={cx(
+                "replicas-row",
+                !s.replica && !gains && "is-idle",
+                !s.eligible && !s.replica && "is-ineligible",
+              )}
+            >
               {want.mode === "servers" && !placement.pinnedBecause ? (
                 // Picking: the whole of the server's name takes the tap, as one label, and Open is its own (#1049, G9).
                 <label className="replicas-pick-label">

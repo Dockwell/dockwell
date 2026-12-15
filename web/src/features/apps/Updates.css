@@ -120,6 +120,15 @@ code.update-step,
   border-radius: var(--radius-xs);
 }
 
+@media (max-width: 639.98px) {
+  .update-more > summary {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch-target);
+    margin-block: -10px;
+  }
+}
+
 .update-more-actions,
 .update-skipped {
   display: flex;

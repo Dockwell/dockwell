@@ -11,7 +11,7 @@ import {
   StepUpAction,
   type TestGitDeployKeyResponse,
 } from "@dockwell/api";
-import { Button, ButtonLink, Callout, Sheet, StatusBadge } from "@dockwell/ui";
+import { Button, ButtonLink, Callout, cx, PHONE_QUERY, Sheet, StatusBadge, useMediaQuery } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useCallback, useMemo, useState } from "react";
 
@@ -355,6 +355,7 @@ export function DeployKeySheet({
   onClose: () => void;
 }) {
   const { t, i18n } = useLingui();
+  const phone = useMediaQuery(PHONE_QUERY);
   const transport = useTransport();
   const explain = useAuthError();
   const may = useMay();
@@ -478,7 +479,12 @@ export function DeployKeySheet({
   const obsFP = lastTest?.observedHostKeyFingerprint || current.observedHostKeyFingerprint;
 
   return (
-    <Sheet open onClose={onClose} title={t`Deploy key ${current.name}`}>
+    <Sheet
+      open
+      onClose={onClose}
+      title={t`Deploy key ${current.name}`}
+      className={cx("app-sheet", phone && "is-phone")}
+    >
       <div className="deploy-key-sheet">
         <dl className="deploy-key-facts">
           <dt>{t`Repository`}</dt>

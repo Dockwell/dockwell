@@ -486,6 +486,38 @@ describe("each server's row (#1049)", () => {
     expect(within(rebalance).getByText(longDest, { selector: "code" })).toBeVisible();
     expect(within(rebalance).getByRole("button", { name: "Rebalance" })).toBeVisible();
   });
+
+  it("offers Try again when reading placement fails and marks only ineligible rows as ineligible", async () => {
+    const user = userEvent.setup();
+    let shouldFail = true;
+    renderAt(
+      "/apps/svc_web",
+      api(
+        {
+          getServicePlacement: (req) => {
+            if (shouldFail) throw new ConnectError("scheduler busy", Code.Unavailable);
+            return coded(req);
+          },
+        },
+        hz1,
+        hz2,
+        hz3,
+      ),
+    );
+    const panel = await screen.findByRole("region", { name: "Replicas" });
+    const alert = await within(panel).findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't read where it runs");
+    expect(alert).toHaveTextContent("It still runs as it did.");
+    shouldFail = false;
+    await user.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(await within(panel).findByText("hz-2")).toBeVisible();
+    const hz2Row = within(panel).getByText("hz-2").closest("li");
+    const hz3Row = within(panel).getByText("hz-3").closest("li");
+    expect(hz2Row).toHaveClass("is-idle");
+    expect(hz2Row).not.toHaveClass("is-ineligible");
+    expect(hz3Row).toHaveClass("is-idle");
+    expect(hz3Row).toHaveClass("is-ineligible");
+  });
 });
 
 function fail(): never {
