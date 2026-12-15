@@ -127,6 +127,9 @@ func TestPreviewSeedVerificationBeforePublication(t *testing.T) {
 				if len(queries) != 3 || !strings.Contains(queries[0], "NOLOGIN PASSWORD NULL") || !strings.Contains(queries[0], s.App.Env["POSTGRES_PASSWORD"]) || !strings.Contains(queries[1], "count(*)") || !strings.Contains(queries[2], "CREATE ROLE") {
 					t.Fatal("login removal, verification and link creation ran out of order")
 				}
+				if !strings.Contains(queries[2], `GRANT CONNECT ON DATABASE "shop" TO "shop"`) {
+					t.Fatal("a linked role needs access even when a different role owns the restored database")
+				}
 			} else if stage == SeedDone || data != "" || len(queries) > 2 {
 				t.Fatalf("unverified seed published: stage=%s, data=%s", stage, data)
 			}
