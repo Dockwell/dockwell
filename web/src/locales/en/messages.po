@@ -33978,6 +33978,12 @@ msgstr "Applied a change"
 msgid "Applied {summary}"
 msgstr "Applied {summary}"
 
+msgid "Approved a preview"
+msgstr "Approved a preview"
+
+msgid "Approved preview {name}"
+msgstr "Approved preview {name}"
+
 msgid "Asked to cancel a build"
 msgstr "Asked to cancel a build"
 
@@ -34115,6 +34121,12 @@ msgstr "Removed a Hetzner fleet entry"
 
 msgid "Replaced a lost replica"
 msgstr "Replaced a lost replica"
+
+msgid "Revoked approval for preview {name}"
+msgstr "Revoked approval for preview {name}"
+
+msgid "Revoked preview approval"
+msgstr "Revoked preview approval"
 
 msgid "Rotated a deploy key"
 msgstr "Rotated a deploy key"

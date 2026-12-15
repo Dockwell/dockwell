@@ -136,7 +136,7 @@ export const flow: Flow = {
       step("CI status: remove GitHub checks:write permission and deploy to surface missing permission + Retry");
       const revoke = await fetch(`${gh}/_permissions`, {
         method: "POST",
-        body: JSON.stringify({ contents: "read", metadata: "read" }),
+        body: JSON.stringify({ contents: "read", metadata: "read", pull_requests: "write" }),
       });
       if (!revoke.ok) fail(`couldn't revoke checks permission on ghtest: ${revoke.status}`);
 
@@ -198,7 +198,7 @@ export const flow: Flow = {
       // Grant checks:write on fake GitHub and click Check again.
       const grant = await fetch(`${gh}/_permissions`, {
         method: "POST",
-        body: JSON.stringify({ contents: "read", metadata: "read", checks: "write" }),
+        body: JSON.stringify({ contents: "read", metadata: "read", checks: "write", pull_requests: "write" }),
       });
       if (!grant.ok) fail(`couldn't grant checks permission on ghtest: ${grant.status}`);
       await atWidth(page, { width: 1440, height: 900 });
@@ -343,7 +343,7 @@ export const flow: Flow = {
       // Restore full GitHub permissions and remove the fixture project.
       await fetch(`${gh}/_permissions`, {
         method: "POST",
-        body: JSON.stringify({ contents: "read", metadata: "read", checks: "write" }),
+        body: JSON.stringify({ contents: "read", metadata: "read", checks: "write", pull_requests: "write" }),
       }).catch(() => {});
       try {
         cli(["projects", "delete", project, "--with-contents", "--yes"]);

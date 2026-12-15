@@ -449,12 +449,12 @@ func (h *Handler) ResolvePreviewRepo(ctx context.Context, projectID string, repo
 		return nil, false, nil
 	}
 	var (
-		chosen         *PreviewRepoTarget
-		chosenApp      kept
-		chosenHasPR    bool
-		fallback       *PreviewRepoTarget
-		fallbackApp    kept
-		fallbackHasPR  bool
+		chosen        *PreviewRepoTarget
+		chosenApp     kept
+		chosenHasPR   bool
+		fallback      *PreviewRepoTarget
+		fallbackApp   kept
+		fallbackHasPR bool
 	)
 	if err := h.cfg.DB.View(ctx, func(tx *store.Tx) error {
 		apps, err := h.all(ctx, tx)

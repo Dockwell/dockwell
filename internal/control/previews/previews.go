@@ -223,7 +223,7 @@ func (h *Handler) ListPreviews(ctx context.Context, req *connect.Request[dockwel
 			activeCount, _ = tx.CountActivePreviews(ctx, filter.ProjectID)
 			_, srcEnv, srcSpec, err := resolveSourceEnv(ctx, tx, tree, filter.ProjectID, filter.SourceEnvironmentID)
 			if err != nil {
-				return nil
+				return err
 			}
 			srcEnvID = srcEnv.ID
 			srcEnvName = srcEnv.Name
@@ -883,7 +883,7 @@ func (h *Handler) findPreview(ctx context.Context, rawID, project, envRef string
 			if hasCaller && place.Holds(caller.Grants, place.Place{Project: p.ProjectID}) == "" {
 				continue
 			}
-			if p.EnvironmentName == rawID || (prErr == nil && prNum > 0 && p.PullRequest == uint32(prNum)) {
+			if p.EnvironmentName == rawID || (prErr == nil && prNum > 0 && uint64(p.PullRequest) == prNum) {
 				rec = *p
 				return nil
 			}

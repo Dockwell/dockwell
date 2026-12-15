@@ -167,7 +167,8 @@ func (h *Handler) SyncOpenPullRequests(ctx context.Context, appID string, instal
 			if pol == nil || !pol.GetEnabled() || pol.GetRepositoryId() != repoID {
 				continue
 			}
-			for _, pr := range openPRs {
+			for j := range openPRs {
+				pr := &openPRs[j]
 				if queuedPR[pr.Number] {
 					continue
 				}
@@ -175,18 +176,18 @@ func (h *Handler) SyncOpenPullRequests(ctx context.Context, appID string, instal
 				needs := false
 				switch {
 				case errors.Is(lerr, store.ErrNotFound):
-					needs = prMatchesPolicy(pol, &pr)
+					needs = prMatchesPolicy(pol, pr)
 				case lerr == nil:
 					if store.PreviewIsClosed(latest.State) {
 						// Only queue if head moved past tombstone or PR was reopened on GitHub.
-						if pr.Head.SHA != "" && pr.Head.SHA != latest.HeadCommit && pr.Head.SHA != latest.Commit && prMatchesPolicy(pol, &pr) {
+						if pr.Head.SHA != "" && pr.Head.SHA != latest.HeadCommit && pr.Head.SHA != latest.Commit && prMatchesPolicy(pol, pr) {
 							needs = true
 						}
 					} else {
 						if pr.Head.SHA != latest.HeadCommit ||
 							pr.Title != latest.PullRequestTitle ||
 							(pr.ClosedAt != nil && pr.ClosedAt.After(latest.CreatedAt)) ||
-							!prMatchesPolicy(pol, &pr) {
+							!prMatchesPolicy(pol, pr) {
 							needs = true
 						}
 					}
@@ -419,11 +420,12 @@ func (h *Handler) reconcileTarget(ctx context.Context, row store.PreviewReconcil
 	sys := revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic}
 
 	if hasLatest && !store.PreviewIsClosed(latest.State) {
-		// Check for an unseen close-and-reopen: GitHub's closed_at is later than
-		// the generation's start or later than its authorization (ADR 0139, section 1 & 7).
-		if h.wasClosedAndReopened(ctx, latest, pr) {
+		// Check for a seen reopen (reopened webhook arriving while old generation is
+		// still active) or an unseen close-and-reopen (GitHub's closed_at is later
+		// than the generation's start or authorization) (ADR 0139, sections 1 & 7).
+		if row.Why == "reopened" || h.wasClosedAndReopened(ctx, latest, pr) {
 			h.teardownAutomatic(ctx, latest, "reopened")
-			_, err := h.createWaitingPRGeneration(ctx, tgt.projectID, tgt.sourceEnvID, tgt.sourceName, tgt.policy, resolved, pr, files, pusher, sys)
+			_, err := h.createWaitingPRGeneration(ctx, tgt.projectID, tgt.sourceEnvID, tgt.policy, resolved, pr, files, pusher, sys)
 			return err
 		}
 		// Same generation still open: check if head commit moved.
@@ -470,7 +472,7 @@ func (h *Handler) reconcileTarget(ctx context.Context, row store.PreviewReconcil
 		}
 	}
 
-	_, err = h.createWaitingPRGeneration(ctx, tgt.projectID, tgt.sourceEnvID, tgt.sourceName, tgt.policy, resolved, pr, files, pusher, sys)
+	_, err = h.createWaitingPRGeneration(ctx, tgt.projectID, tgt.sourceEnvID, tgt.policy, resolved, pr, files, pusher, sys)
 	return err
 }
 
@@ -499,7 +501,7 @@ func (h *Handler) wasClosedAndReopened(ctx context.Context, p store.Preview, pr 
 
 func (h *Handler) createWaitingPRGeneration(
 	ctx context.Context,
-	projectID, sourceEnvID, sourceEnvName string,
+	projectID, sourceEnvID string,
 	pol *resourcev1.PreviewPolicy,
 	resolved *gitproviders.PreviewRepoTarget,
 	pr *github.PullRequest,

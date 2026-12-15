@@ -166,6 +166,8 @@
   "passkey.add_with_recovery_code",
   "passkey.clone_suspected",
   "passkey.remove",
+  "preview.approved",
+  "preview.authorization_revoked",
   "preview.closed",
   "preview.expired",
   "preview.opened",

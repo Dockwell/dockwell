@@ -263,7 +263,8 @@ func previewServiceStorageIdentities(items []item, meta *previewProvenanceMeta) 
 	}
 	for i := range items {
 		it := &items[i]
-		if it.ref.Kind == service.Kind && it.ref.Scope == meta.EnvironmentID && it.id != "" {
+		if it.ref.Scope == meta.EnvironmentID && it.id != "" &&
+			(it.ref.Kind == service.Kind || (it.ref.Kind == "volume" && it.spec == nil)) {
 			it.storageIdentity = docker.PreviewStorageIdentity(meta.EnvironmentID, meta.Generation, it.id)
 		}
 	}

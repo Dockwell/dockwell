@@ -497,16 +497,21 @@ func (w *Worker) deliverEntry(ctx context.Context, entry store.CIStatusEntry) (d
 		}
 		var policyMatches bool
 		if err := w.cfg.DB.View(ctx, func(tx *store.Tx) error {
-			r, err := tx.GetResourceByID(ctx, entry.PreviewSourceEnvID)
-			if err != nil || r.Spec == nil {
+			r, rerr := tx.GetResourceByID(ctx, entry.PreviewSourceEnvID)
+			if errors.Is(rerr, store.ErrNotFound) {
+				return nil
+			}
+			if rerr != nil {
+				return rerr
+			}
+			if r.Spec == nil {
 				return nil
 			}
 			var env resourcev1.Environment
-			if proto.Unmarshal(r.Spec, &env) != nil {
-				return nil
+			if proto.Unmarshal(r.Spec, &env) == nil {
+				pol := env.GetPreviews()
+				policyMatches = pol != nil && pol.GetEnabled() && pol.GetRepositoryId() == entry.PreviewRepositoryID
 			}
-			pol := env.GetPreviews()
-			policyMatches = pol != nil && pol.GetEnabled() && pol.GetRepositoryId() == entry.PreviewRepositoryID
 			return nil
 		}); err != nil {
 			return false, false, err

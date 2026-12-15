@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/control/place"
+	"github.com/dockwell/dockwell/internal/resource/certificate"
 	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -46,6 +48,8 @@ type PreviewBlockError struct {
 }
 
 func (e *PreviewBlockError) Error() string { return e.Message }
+
+// Is reports whether target matches ErrPreviewDeployBlocked.
 func (e *PreviewBlockError) Is(target error) bool {
 	return target == ErrPreviewDeployBlocked
 }
@@ -343,4 +347,48 @@ func VerifyPreviewDeployGuard(ctx context.Context, tx *store.Tx, g *PreviewDeplo
 		}
 	}
 	return CheckPreviewAuthorizerGrants(ctx, tx, g.ProjectID, curProtected, authRec.AuthorizerUserID, g.Capabilities)
+}
+
+// confirmPreviewZoneKeys confirms the preview zone's shared wildcard certificate
+// key on the chosen preview server when an admin commits an enabled PreviewPolicy,
+// so the certificate manager can deliver the wildcard TLS key and scoped developer
+// preview deploys can serve routes in that zone without needing admin rights
+// (ADR 0088, ADR 0139).
+func confirmPreviewZoneKeys(ctx context.Context, tx *store.Tx, items []item) error {
+	var policies []*resourcev1.PreviewPolicy
+	for i := range items {
+		env, ok := items[i].spec.(*resourcev1.Environment)
+		if !ok || env == nil {
+			continue
+		}
+		pol := env.GetPreviews()
+		if pol != nil && pol.GetEnabled() && pol.GetServer() != "" && pol.GetZone() != "" {
+			policies = append(policies, pol)
+		}
+	}
+	if len(policies) == 0 {
+		return nil
+	}
+	certs, err := tx.ListKind(ctx, string(certificate.Kind))
+	if err != nil {
+		return err
+	}
+	pairs := map[string][]string{}
+	for _, pol := range policies {
+		wildcard := "*." + strings.ToLower(strings.TrimSuffix(strings.TrimSpace(pol.GetZone()), "."))
+		for i := range certs {
+			var spec resourcev1.DnsCertificate
+			if proto.Unmarshal(certs[i].Spec, &spec) != nil {
+				continue
+			}
+			for _, d := range spec.GetDomains() {
+				if strings.EqualFold(strings.TrimSuffix(d, "."), wildcard) {
+					if !slices.Contains(pairs[pol.GetServer()], certs[i].ID) {
+						pairs[pol.GetServer()] = append(pairs[pol.GetServer()], certs[i].ID)
+					}
+				}
+			}
+		}
+	}
+	return ConfirmKeys(ctx, tx, pairs)
 }

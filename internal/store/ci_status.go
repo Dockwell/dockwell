@@ -55,32 +55,32 @@ var ErrCIStatusNotRetryable = errors.New("CI deploy status is not in a retryable
 // CIStatusEntry is one durable CI deploy status transition queued for delivery
 // back to GitHub or GitLab.
 type CIStatusEntry struct {
-	ID                string
-	ChangeID          string
-	Transition        int
-	State             string
-	ServiceID         string
-	ServiceName       string
-	EnvironmentName   string
-	Provider          int32
-	Repository        string
-	TokenID           string
-	AllowedRepository string
-	Commit            string
-	Ref               string
-	RunURL            string
-	Digest            string
-	ChangeURL         string
-	Summary           string
-	IdempotencyKey    string
-	DeliveryState     string
-	RemoteID          string
-	RemoteURL         string
-	CredentialRef     string
-	ReasonCode        string
-	Attempts          int
-	NextAttemptAt     time.Time
-	LastError         string
+	ID                    string
+	ChangeID              string
+	Transition            int
+	State                 string
+	ServiceID             string
+	ServiceName           string
+	EnvironmentName       string
+	Provider              int32
+	Repository            string
+	TokenID               string
+	AllowedRepository     string
+	Commit                string
+	Ref                   string
+	RunURL                string
+	Digest                string
+	ChangeURL             string
+	Summary               string
+	IdempotencyKey        string
+	DeliveryState         string
+	RemoteID              string
+	RemoteURL             string
+	CredentialRef         string
+	ReasonCode            string
+	Attempts              int
+	NextAttemptAt         time.Time
+	LastError             string
 	CreatedAt             time.Time
 	RetrySince            time.Time
 	UpdatedAt             time.Time

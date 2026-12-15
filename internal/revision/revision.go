@@ -675,10 +675,10 @@ type Proposal struct {
 	previewProvenance  *previewProvenanceMeta
 	previewTeardown    *previewTeardownPlan
 	previewDeployGuard *PreviewDeployGuard
-	LossMove          *LossMove
-	FleetMove         *FleetMove
-	Summary           string // what it is for, in the actor's words
-	SummaryMessage    *dockwellv1.ChangeSummary
+	LossMove           *LossMove
+	FleetMove          *FleetMove
+	Summary            string // what it is for, in the actor's words
+	SummaryMessage     *dockwellv1.ChangeSummary
 	// ClientSummaryMessage describes an API proposal and is checked against its edits.
 	ClientSummaryMessage *dockwellv1.ChangeSummary
 	// ClientSummaryRefs identifies the edits the client requested before server hooks add their own.
@@ -5899,6 +5899,11 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 				if err := forgetHooks(ctx, tx, rev.ID, c.ID, by, now, spec == nil); err != nil {
 					return err
 				}
+			}
+		}
+		if !rollback {
+			if err := confirmPreviewZoneKeys(ctx, tx.Tx, items); err != nil {
+				return err
 			}
 		}
 		if !rollback && asked != nil && asked.plan != nil && asked.plan.PreviewProvenance != nil {

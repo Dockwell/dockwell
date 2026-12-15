@@ -1,4 +1,9 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
+-- Drop the foreign key constraint on ci_status_outbox.change_id so preview check
+-- run entries keyed by preview:<envID>:<gen>:<commit> can live alongside CI
+-- deploy entries (ADR 0139, section 6).
+
+ALTER TABLE ci_status_outbox DROP CONSTRAINT IF EXISTS ci_status_outbox_change_id_fkey;
 
 CREATE TRIGGER control_backup_preview_reconcile AFTER INSERT OR UPDATE OR DELETE ON preview_reconcile
   FOR EACH ROW EXECUTE FUNCTION control_backup_changed();

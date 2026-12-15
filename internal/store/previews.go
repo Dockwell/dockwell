@@ -410,7 +410,7 @@ func (t *Tx) LatestPreviewGeneration(ctx context.Context, sourceEnvironmentID, b
 
 // CountActivePreviews returns how many non-closed previews exist in projectID.
 // Previews waiting for initial approval before any environment/change is planned
-// (commit_sha == '' and change_id == '') do not occupy a running preview slot.
+// (commit_sha == ” and change_id == ”) do not occupy a running preview slot.
 func (t *Tx) CountActivePreviews(ctx context.Context, projectID string) (int, error) {
 	var n int
 	if err := t.queryRow(ctx, `SELECT COUNT(*) FROM previews WHERE project_id = ? AND state NOT IN ('closed', 'expired') AND (commit_sha != '' OR change_id != '')`, projectID).Scan(&n); err != nil {

@@ -61,7 +61,7 @@ type planWith struct {
 	unholds bool
 	// reverts is the change this one undoes or rolls back, if any, which publishing
 	// reads to put back what that change took on (ADR 0104).
-	reverts           string
+	reverts            string
 	previewProvenance  *previewProvenanceMeta
 	previewTeardown    *previewTeardownPlan
 	previewDeployGuard *PreviewDeployGuard

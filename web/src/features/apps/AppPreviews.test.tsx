@@ -17,7 +17,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { expectAccessible } from "../../test/a11y";
-import { aHealth, anApp, aRevision, ENV, places, running, SERVER } from "../../test/apps";
+import { anApp, aRevision, ENV, places, running, SERVER } from "../../test/apps";
 import { requestOptions, stubPasskeys } from "../../test/auth";
 import { type Api, onPhone, renderAt } from "../../test/render";
 import { aServer } from "../../test/servers";
@@ -33,8 +33,8 @@ function baseApi(extra: Api = {}): Api {
       listServices: () => ({ services: [web] }),
       listServiceRevisions: () => ({ revisions: [aRevision(1n, "ghcr.io/acme/web:1.5")] }),
     },
-    containers: { listContainers: () => ({ containers: [running()] }) },
-    health: { listHealth: () => ({ entries: [aHealth(web.id)] }) },
+    containers: { listContainers: () => ({ containers: [] }) },
+    health: running(web),
     changes: { listChanges: () => ({ changes: [] }) },
     ...extra,
   };
@@ -196,7 +196,12 @@ describe("App · Previews tab (ADR 0139 slice 2)", () => {
                 "Fork approval needs a passkey",
                 Code.PermissionDenied,
                 new Headers({ "Dockwell-Error": "needs_step_up" }),
-                [{ desc: StepUpNeededSchema, value: { action: StepUpAction.APPROVE_FORK_PREVIEW, target: `pvw_fork:${sha}` } }],
+                [
+                  {
+                    desc: StepUpNeededSchema,
+                    value: { action: StepUpAction.APPROVE_FORK_PREVIEW, target: `pvw_fork:${sha}` },
+                  },
+                ],
               );
             }
             receivedProofToken = req.proof;

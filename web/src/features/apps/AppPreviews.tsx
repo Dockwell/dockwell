@@ -3,13 +3,7 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
-import {
-  type Preview,
-  type PreviewPolicy,
-  PreviewSelection,
-  PreviewService,
-  PreviewState,
-} from "@dockwell/api";
+import { type Preview, type PreviewPolicy, PreviewSelection, PreviewService, PreviewState } from "@dockwell/api";
 import {
   Button,
   ButtonLink,
@@ -97,9 +91,7 @@ export function AppPreviews() {
       enabled: envId !== "" && projectId !== "",
       refetchInterval: (q) => {
         const list = q.state.data?.previews ?? [];
-        const activeMoving = list.some(
-          (p) => p.state === PreviewState.DEPLOYING || p.state === PreviewState.CLOSING,
-        );
+        const activeMoving = list.some((p) => p.state === PreviewState.DEPLOYING || p.state === PreviewState.CLOSING);
         return activeMoving ? 2_500 : 15_000;
       },
     },
@@ -144,7 +136,7 @@ export function AppPreviews() {
       const client = createClient(PreviewService, transport);
       const res = await client.closePreview({ id: p.id, project: p.projectId });
       if (res.change?.id) {
-        changeSheet.open({ kind: "review", id: res.change.id });
+        changeSheet.open({ kind: "change", id: res.change.id });
       } else {
         setFeedback({
           tone: "healthy",
@@ -169,7 +161,7 @@ export function AppPreviews() {
       const client = createClient(PreviewService, transport);
       const res = await client.redeployPreview({ id: p.id, project: p.projectId });
       if (res.change?.id) {
-        changeSheet.open({ kind: "review", id: res.change.id });
+        changeSheet.open({ kind: "change", id: res.change.id });
       }
       void query.refetch();
     } catch (err) {
@@ -292,7 +284,14 @@ export function AppPreviews() {
             title={t`Pull request previews need GitHub permission`}
             actions={
               permissionsUrl ? (
-                <ButtonLink size="sm" variant="secondary" icon="external" href={permissionsUrl} target="_blank" rel="noreferrer">
+                <ButtonLink
+                  size="sm"
+                  variant="secondary"
+                  icon="external"
+                  href={permissionsUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                >
                   <Trans>Update permissions on GitHub</Trans>
                 </ButtonLink>
               ) : undefined
@@ -335,7 +334,7 @@ export function AppPreviews() {
               onClose={() => void handleClose(p)}
               onRedeploy={() => void handleRedeploy(p)}
               onRevoke={() => void handleRevoke(p)}
-              onViewChange={(changeId) => changeSheet.open({ kind: "review", id: changeId })}
+              onViewChange={(changeId) => changeSheet.open({ kind: "change", id: changeId })}
             />
           ))
         )}
@@ -363,7 +362,7 @@ export function AppPreviews() {
           environmentId={envId}
           onPlanned={(changeId) => {
             setOpeningBranch(false);
-            changeSheet.open({ kind: "review", id: changeId });
+            changeSheet.open({ kind: "change", id: changeId });
             void query.refetch();
           }}
           onClose={() => setOpeningBranch(false)}
@@ -417,8 +416,7 @@ function PreviewCard({
   const primaryUrl = preview.urls[0];
   const headCommit = preview.headCommit || preview.commit;
   const hasNewerHead = preview.commit !== "" && headCommit !== "" && headCommit !== preview.commit;
-  const canRevoke =
-    preview.pullRequest > 0 && preview.authorizedCommit !== "" && !preview.authorizationRevoked;
+  const canRevoke = preview.pullRequest > 0 && preview.authorizedCommit !== "" && !preview.authorizationRevoked;
 
   const badge = (() => {
     switch (preview.state) {
@@ -429,12 +427,7 @@ function PreviewCard({
       case PreviewState.CLOSING:
         return <StatusBadge status="stopped" label={t`Closing`} />;
       default:
-        return (
-          <StatusBadge
-            status="degraded"
-            label={approveNeeded ? t`Waiting for approval` : t`Waiting`}
-          />
-        );
+        return <StatusBadge status="degraded" label={approveNeeded ? t`Waiting for approval` : t`Waiting`} />;
     }
   })();
 
@@ -612,9 +605,7 @@ function PreviewCard({
           </dt>
           <dd>
             <span>{preview.pullRequest > 0 ? <Trans>On merge</Trans> : expires || <Trans>On expiry</Trans>}</span>
-            {preview.pullRequest > 0 && expires ? (
-              <span className="preview-card-meta">{t`Or ${expires}`}</span>
-            ) : null}
+            {preview.pullRequest > 0 && expires ? <span className="preview-card-meta">{t`Or ${expires}`}</span> : null}
           </dd>
         </div>
       </dl>
@@ -628,7 +619,10 @@ function PreviewRulesPanel({ policy, activeCount }: { policy: PreviewPolicy; act
   const { t } = useLingui();
   const limit = policy.maxPreviews || 5;
   const ttl = policy.ttlDays || 7;
-  const slots = Array.from({ length: Math.min(limit, 20) }, (_, i) => i < activeCount);
+  const slots = Array.from({ length: Math.min(limit, 20) }, (_, i) => ({
+    id: `slot-${i + 1}`,
+    used: i < activeCount,
+  }));
 
   return (
     <section className="dw-panel" aria-labelledby="preview-rules-title">
@@ -651,7 +645,11 @@ function PreviewRulesPanel({ policy, activeCount }: { policy: PreviewPolicy; act
                 </span>
               ) : (
                 <span>
-                  {policy.includeDrafts ? <Trans>Every pull request, including drafts</Trans> : <Trans>Every open pull request</Trans>}
+                  {policy.includeDrafts ? (
+                    <Trans>Every pull request, including drafts</Trans>
+                  ) : (
+                    <Trans>Every open pull request</Trans>
+                  )}
                 </span>
               )
             ) : (
@@ -680,8 +678,8 @@ function PreviewRulesPanel({ policy, activeCount }: { policy: PreviewPolicy; act
               className="preview-slots-bar"
               style={{ gridTemplateColumns: `repeat(${slots.length}, 1fr)` }}
             >
-              {slots.map((used, i) => (
-                <span key={i} className={used ? "preview-slot preview-slot-used" : "preview-slot"} />
+              {slots.map((slot) => (
+                <span key={slot.id} className={slot.used ? "preview-slot preview-slot-used" : "preview-slot"} />
               ))}
             </span>
             <span className="preview-card-meta">
@@ -748,7 +746,9 @@ function RecentlyClosedPanel({ previews }: { previews: readonly Preview[] }) {
           const when = p.closedAt ? formatDay(timestampDate(p.closedAt), i18n.locale) : "";
           return (
             <li key={p.id} className="preview-closed-item">
-              <span className="preview-card-number">{p.pullRequest > 0 ? `#${p.pullRequest}` : `g${p.generation}`}</span>
+              <span className="preview-card-number">
+                {p.pullRequest > 0 ? `#${p.pullRequest}` : `g${p.generation}`}
+              </span>
               <span className="preview-closed-title">{p.pullRequestTitle || p.branch}</span>
               <span className="preview-closed-when">{when ? `${reasonWord(p)} ${when}` : reasonWord(p)}</span>
             </li>
@@ -830,7 +830,7 @@ function OpenBranchSheet({
           placeholder="feature/login"
           value={branch}
           onChange={(e) => setBranch(e.target.value)}
-          help={t`Resolved once to its commit and pinned across retries.`}
+          hint={t`Resolved once to its commit and pinned across retries.`}
         />
       </div>
     </Sheet>

@@ -120,6 +120,7 @@ func isPreviewPullRequestAction(action string) bool {
 	}
 	return false
 }
+
 // appEvent is what an App's delivery says beside a push: its action, and its
 // installation.
 type appEvent struct {

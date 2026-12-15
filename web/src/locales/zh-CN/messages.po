@@ -33973,6 +33973,12 @@ msgstr "应用了一项变更"
 msgid "Applied {summary}"
 msgstr "已应用 {summary}"
 
+msgid "Approved a preview"
+msgstr "已批准一个预览"
+
+msgid "Approved preview {name}"
+msgstr "已批准预览 {name}"
+
 msgid "Asked to cancel a build"
 msgstr "请求取消构建"
 
@@ -34110,6 +34116,12 @@ msgstr "已移除 Hetzner 集群入口"
 
 msgid "Replaced a lost replica"
 msgstr "已替换失联的副本"
+
+msgid "Revoked approval for preview {name}"
+msgstr "已撤销对预览 {name} 的批准"
+
+msgid "Revoked preview approval"
+msgstr "已撤销预览批准"
 
 msgid "Rotated a deploy key"
 msgstr "轮换了部署密钥"

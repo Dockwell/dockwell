@@ -81,7 +81,7 @@
 }
 
 .preview-card-sub {
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 18px;
   color: var(--ink-muted);
   word-break: break-word;
@@ -131,7 +131,7 @@
 
 .preview-card-url {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--link);
   text-decoration: none;
   overflow: hidden;
@@ -145,7 +145,7 @@
 
 .preview-card-url-muted {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--ink-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -153,7 +153,7 @@
 }
 
 .preview-card-meta {
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 18px;
   color: var(--ink-muted);
 }
@@ -161,7 +161,7 @@
 .preview-card-waiting {
   padding: var(--space-2) var(--space-4) var(--space-3);
   border-top: 1px solid var(--line);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 18px;
   color: var(--ink-muted);
 }
@@ -239,7 +239,7 @@
 .preview-closed-when {
   color: var(--ink-muted);
   white-space: nowrap;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 /* Approval sheet */
@@ -339,7 +339,7 @@
 
 .preview-approve-note {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 18px;
   color: var(--ink-muted);
 }

@@ -238,6 +238,10 @@ func (h *Handler) approveWithCapabilities(ctx context.Context, rawID, project, e
 		rec.Capabilities = normCaps
 	}
 
+	authorizerLabel := who.Actor
+	if hasPrincipal {
+		authorizerLabel = cmp.Or(principal.User.Name, principal.User.Email, who.Actor)
+	}
 	authRec := store.PreviewAuthorization{
 		ID:                  id.New(id.PreviewAuth),
 		PreviewID:           rec.ID,
@@ -251,7 +255,7 @@ func (h *Handler) approveWithCapabilities(ctx context.Context, rawID, project, e
 		PolicyRevision:      srcRec.Revision,
 		Capabilities:        normCaps,
 		AuthorizerUserID:    authorizerUserID,
-		AuthorizerActor:     who.Actor,
+		AuthorizerActor:     authorizerLabel,
 		ForkPasskeyVerified: forkVerified,
 		CreatedAt:           now,
 	}
@@ -535,16 +539,16 @@ func (h *Handler) deployAuthorized(
 	h.enqueuePreviewCheckRun(ctx, rec, store.CIStatusApplying, fmt.Sprintf("Deploying commit %s.", shortSHA(rec.Commit)))
 	// Watch for the change to finish so preview state and check run transition
 	// promptly without waiting for the next expiry pass or panel poll.
-	go h.watchChangeCompletion(rec.ID, plan.Change)
+	go h.watchChangeCompletion(context.WithoutCancel(ctx), rec.ID, plan.Change)
 	return rec, plan.Change, nil
 }
 
-func (h *Handler) watchChangeCompletion(previewID, changeID string) {
-	ctx := context.Background()
+func (h *Handler) watchChangeCompletion(parent context.Context, previewID, changeID string) {
+	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
+	defer cancel()
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
-	deadline := time.Now().Add(30 * time.Minute)
-	for time.Now().Before(deadline) {
+	for {
 		var ch store.Change
 		if err := h.db.View(ctx, func(tx *store.Tx) error {
 			var cerr error
@@ -564,7 +568,11 @@ func (h *Handler) watchChangeCompletion(previewID, changeID string) {
 			}
 			return
 		}
-		<-ticker.C
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
 }
 
@@ -627,7 +635,7 @@ func (h *Handler) openPullRequestPreview(ctx context.Context, m *dockwellv1.Open
 			"pr_closed")
 	}
 	files, _, _ := resolved.App.ListPullRequestFiles(ctx, resolved.InstallationID, resolved.RepositoryID, resolved.FullName, pr.Number)
-	rec, err := h.createWaitingPRGeneration(ctx, proj.ID, srcEnv.ID, srcEnv.Name, pol, resolved, pr, files, pr.User.Login, who)
+	rec, err := h.createWaitingPRGeneration(ctx, proj.ID, srcEnv.ID, pol, resolved, pr, files, pr.User.Login, who)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -722,7 +730,7 @@ func (h *Handler) enqueuePreviewCheckRun(ctx context.Context, p store.Preview, s
 		}
 	}
 	var enqueued bool
-	_ = h.db.Update(ctx, func(tx *store.Tx) error {
+	if err := h.db.Update(ctx, func(tx *store.Tx) error {
 		var err error
 		enqueued, err = tx.EnqueuePreviewCIStatus(ctx, store.PreviewCIStatusOrigin{
 			PreviewID:      p.ID,
@@ -742,7 +750,10 @@ func (h *Handler) enqueuePreviewCheckRun(ctx context.Context, p store.Preview, s
 			Summary:        summary,
 		}, int32(dockwellv1.DeployProvider_DEPLOY_PROVIDER_GITHUB_ACTIONS), h.now())
 		return err
-	})
+	}); err != nil {
+		h.logger.WarnContext(ctx, "could not enqueue preview check run",
+			slog.String("preview", p.ID), slog.String("state", state), slog.String("error", err.Error()))
+	}
 	if enqueued && h.ciStatus != nil {
 		h.ciStatus.Wake()
 	}
