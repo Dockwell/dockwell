@@ -48,12 +48,20 @@ jobs:
       - name: Coverage summary
         if: steps.pick.outputs.run == 'true'
         # The shards cover disjoint packages, so keep one mode header and all blocks.
+        # A shard this change doesn't need runs no tests and leaves no profile, so
+        # merge the profiles there are and say so when there are none.
         # internal/control's own tests are in Go control plane's summaries (#998).
         run: |
           set -o pipefail
-          awk 'NR == 1 || FNR > 1' coverage-{1,2,3}.out > coverage.out
+          shopt -s nullglob
+          profiles=(coverage-[0-9]*.out)
+          if [ ${#profiles[@]} -eq 0 ]; then
+            echo "No Go test shard ran for this change, so there is no coverage to sum." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          awk 'NR == 1 || FNR > 1' "${profiles[@]}" > coverage.out
           total=$(go tool cover -func=coverage.out | tail -1)
-          echo "Every package but internal/control: $total" >> "$GITHUB_STEP_SUMMARY"
+          echo "Packages in ${#profiles[@]} of 3 shards, all but internal/control: $total" >> "$GITHUB_STEP_SUMMARY"
 
   go-test:
     name: Go tests (${{ matrix.shard }} of 3)

@@ -1837,17 +1837,21 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 	if err := m.releaseUnused(ctx); err != nil {
 		return err
 	}
-	if err := m.attachAll(ctx); err != nil {
+	instances, containers, err := m.listServiceContainers(ctx)
+	if err != nil {
+		return err
+	}
+	if err := m.attachAll(ctx, instances); err != nil {
 		return err
 	}
 	// Ahead of opening the routes, so none opens on an address a rollout that
 	// stopped partway left behind.
-	if err := m.settle(ctx); err != nil {
+	if err := m.settle(ctx, instances); err != nil {
 		return err
 	}
 	// A paused page that couldn't be brought up to date is no reason to keep
 	// every route closed, so the routes open first and the failure is said after.
-	pausedErr := m.syncPaused(ctx)
+	pausedErr := m.syncPaused(ctx, containers)
 	// Each instance is back at its own address, so a route may dial it again.
 	if err := m.Proxy.SetClosed(ctx, false); err != nil {
 		return errors.Join(err, pausedErr)

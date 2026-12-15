@@ -35,7 +35,8 @@ import {
   type WatchChangeResponse,
   type WatchServersResponse,
 } from "@dockwell/api";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { focusManager } from "@tanstack/react-query";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { activateLocale } from "../../app/i18n";
@@ -217,6 +218,55 @@ describe("the backups page", () => {
     await user.click(all);
     expect(await within(runs).findByText("orders-previous")).toBeVisible();
     expect(listBackups).toHaveBeenCalledTimes(2);
+  });
+
+  it("refreshes all loaded pages after searching while the filter is still on", async () => {
+    const user = userEvent.setup();
+    const newest = aBackup();
+    const older = aBackup({
+      id: "bkp_older",
+      volume: "archive-deleted",
+      startedAt: timestampFromDate(new Date("2026-11-05T03:00:00Z")),
+    });
+    const oldest = aBackup({
+      id: "bkp_oldest",
+      volume: "archive-kept",
+      startedAt: timestampFromDate(new Date("2026-11-04T03:00:00Z")),
+    });
+    let deleted = false;
+    const listBackups = vi.fn(({ pageToken }: { pageToken: string; pageSize: number }) => {
+      if (pageToken === "older") {
+        return { backups: deleted ? [oldest] : [older, oldest], nextPageToken: deleted ? "more" : "" };
+      }
+      if (pageToken === "more") return { backups: [] };
+      return { backups: [newest], nextPageToken: "older" };
+    });
+    renderAt("/backups", api([], { backups: { listBackups } }));
+    const runs = within(await screen.findByRole("region", { name: "Recent runs" }));
+    const search = runs.getByRole("searchbox", { name: "Filter backups" });
+    await user.type(search, "archive");
+    await user.click(await runs.findByRole("button", { name: "Search all backups" }));
+    expect(await runs.findByText("archive-kept")).toBeVisible();
+    expect(runs.getByText("archive-deleted")).toBeVisible();
+
+    listBackups.mockClear();
+    deleted = true;
+    try {
+      act(() => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      await waitFor(() => expect(runs.queryByText("archive-deleted")).toBeNull());
+      expect(search).toHaveValue("archive");
+      expect(runs.getByText("archive-kept")).toBeVisible();
+      expect(runs.getByRole("button", { name: "Search all backups" })).toBeEnabled();
+      expect(listBackups.mock.calls.map(([{ pageToken, pageSize }]) => [pageToken, pageSize])).toEqual([
+        ["", 50],
+        ["older", 200],
+      ]);
+    } finally {
+      focusManager.setFocused(undefined);
+    }
   });
 
   it("polls the first cursor only while a backup is running", async () => {

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -28,6 +29,64 @@ import (
 
 // me is who the tests upload as, as the control plane names a user and a session.
 const me = "usr_1/ses_1"
+
+func TestPreviewUsesOrdinaryTransferSettle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &Server{previews: make(chan struct{}, 1)}
+		endPreview, err := s.TakePreview(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		endPreview()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.settle == nil || s.artifactsNeedPageout || s.artifactPageout != nil {
+			t.Fatal("preview should schedule the ordinary settle timer without requesting artifact pageout")
+		}
+	})
+}
+
+func TestArtifactPageoutWaitsForTransfersToSettle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var s Server
+		pending := func() (requested, scheduled bool) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.artifactsNeedPageout, s.artifactPageout != nil
+		}
+		endArtifact, err := s.WaitArtifactTransfer(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		endFile, err := s.WaitTransfer(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		endArtifact()
+		time.Sleep(artifactPageoutAfter)
+		synctest.Wait()
+		if requested, scheduled := pending(); !requested || scheduled {
+			t.Fatal("artifact pageout did not wait for the file transfer")
+		}
+		endFile()
+		time.Sleep(artifactPageoutAfter / 2)
+		endNext, err := s.WaitArtifactTransfer(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		endNext()
+		time.Sleep(artifactPageoutAfter / 2)
+		synctest.Wait()
+		if requested, _ := pending(); !requested {
+			t.Fatal("artifact pageout ran before the restarted timer expired")
+		}
+		time.Sleep(artifactPageoutAfter)
+		synctest.Wait()
+		if requested, _ := pending(); requested {
+			t.Fatal("artifact pageout did not run when the burst ended")
+		}
+	})
+}
 
 // inParts gives data a part at a time, as ReceiveFile would, then says there's no more.
 func inParts(data []byte, size int) func() ([]byte, error) {

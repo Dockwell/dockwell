@@ -20,8 +20,9 @@ func TestPushReleasesValidationBeforeSending(t *testing.T) {
 	data, configID := makeArchive(t, nil)
 	const owner = "test/session"
 	change := id.New(id.Change)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
+	// Preparing validates the whole archive, which can be slow under -race on a
+	// busy runner; only taking the slot below is what this test bounds.
+	ctx := t.Context()
 	info, reviewed, err := s.PreparePush(ctx, owner, bytes.NewReader(data), func(_ *Archive, config string) bool {
 		return config == configID
 	})
@@ -35,8 +36,11 @@ func TestPushReleasesValidationBeforeSending(t *testing.T) {
 		if source.Digest != reviewed.GetManifestDigest() {
 			t.Fatal("apply saw a different manifest")
 		}
-		// A seal can take the validation slot while this push is uploading.
-		release, err := s.TakeValidation(ctx)
+		// A seal can take the validation slot while this push is uploading. A
+		// push that kept the slot would block here until the deadline.
+		slotCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		release, err := s.TakeValidation(slotCtx)
 		if err == nil {
 			release()
 		}

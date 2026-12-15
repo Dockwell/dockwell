@@ -3,7 +3,9 @@
 package ingress
 
 import (
-	"path/filepath"
+	"errors"
+	"net/http"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -250,8 +252,18 @@ func TestReconcileMarksPreExistingPausedServiceRoute(t *testing.T) {
 		t.Fatalf("before Reconcile, routes = %+v, want Paused=false", routes)
 	}
 
+	before := len(s.engine.Seen())
 	if err := s.Reconcile(t.Context()); err != nil {
 		t.Fatalf("Reconcile: %v", err)
+	}
+	var lists int
+	for _, request := range s.engine.Seen()[before:] {
+		if strings.HasPrefix(request, "GET ") && strings.HasSuffix(request, "/containers/json") {
+			lists++
+		}
+	}
+	if lists != 1 {
+		t.Errorf("Reconcile listed containers %d times, want 1", lists)
 	}
 	routes, _ = s.proxy.Routes(t.Context())
 	if len(routes) != 1 || !routes[0].Paused {
@@ -284,17 +296,14 @@ func TestPauseSyncKeepsThePageWhenDockerDoesNotAnswer(t *testing.T) {
 	if err := s.Reconcile(t.Context()); err != nil {
 		t.Fatalf("Reconcile: %v", err)
 	}
-	broken := &Manager{Client: docker.New(filepath.Join(t.TempDir(), "gone.sock")), Proxy: s.Proxy, Dir: s.Dir, Holders: s.Holders, DNS: s.DNS}
-	if err := broken.mu.lock(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	err := broken.table.load(broken.Dir)
-	if err == nil {
-		err = broken.syncPaused(t.Context())
-	}
-	broken.mu.unlock()
-	if err != nil {
-		t.Fatalf("syncPaused with Docker gone: %v", err)
+	s.engine.Intercept(func(r *http.Request) error {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/json") {
+			return errors.New("can't list containers")
+		}
+		return nil
+	})
+	if err := s.Reconcile(t.Context()); err == nil || !strings.Contains(err.Error(), "can't list containers") {
+		t.Fatalf("Reconcile with Docker unavailable for listing: %v", err)
 	}
 	routes, _ := s.proxy.Routes(t.Context())
 	if len(routes) != 1 || !routes[0].Paused {

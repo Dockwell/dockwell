@@ -692,6 +692,22 @@
   min-width: 0;
 }
 
+.docker-cleanup-sections {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.docker-prune-body .docker-cleanup-sections {
+  gap: var(--space-3);
+}
+
+/* While Refresh re-measures, keep settled rows visible, a little quieter. */
+.docker-cleanup-sections[aria-busy="true"] {
+  opacity: 0.6;
+  transition: opacity var(--motion-fast, 120ms) var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1));
+}
+
 .docker-cleanup-quick-options {
   display: flex;
   flex-wrap: wrap;

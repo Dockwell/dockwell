@@ -172,6 +172,15 @@ export const flow: Flow = {
     await page.keyboard.press("Escape");
 
     step("row verbs: delete two specific images with one reviewed Docker plan");
+    // Warm the 60 s disk-use snapshot before pulling directly on the Engine, so
+    // this flow proves image drift invalidates the cleanup preview even alone (#1160).
+    await page.goto(`${origin}${serverPath}/docker/cleanup`);
+    await page.getByRole("heading", { level: 2, name: "Cleanup", exact: true }).waitFor();
+    await page.locator(".dw-skeleton-rows").waitFor({ state: "hidden", timeout: 15_000 });
+    await page
+      .getByText(/No eligible artifacts|Review plan/)
+      .first()
+      .waitFor({ timeout: 15_000 });
     const images = ["row-verbs-image-a:1", "row-verbs-image-b:1", "row-verbs-image-keep:1"];
     await Promise.all(images.map((name) => dockerPull(socket, name)));
     await dockerTag(socket, images[2] ?? "", "row-verbs-image-keep", "2");

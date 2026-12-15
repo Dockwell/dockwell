@@ -21905,8 +21905,10 @@ type DockerMaintenancePreviewCall struct {
 	ProtectedVolumes  []string                 `protobuf:"bytes,5,rep,name=protected_volumes,json=protectedVolumes,proto3" json:"protected_volumes,omitempty"`
 	BackupVolumes     []string                 `protobuf:"bytes,6,rep,name=backup_volumes,json=backupVolumes,proto3" json:"backup_volumes,omitempty"`
 	RollbackVolumes   []string                 `protobuf:"bytes,7,rep,name=rollback_volumes,json=rollbackVolumes,proto3" json:"rollback_volumes,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Clears any cached disk count and starts one background recount without blocking.
+	Refresh       bool `protobuf:"varint,8,opt,name=refresh,proto3" json:"refresh,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DockerMaintenancePreviewCall) Reset() {
@@ -21986,6 +21988,13 @@ func (x *DockerMaintenancePreviewCall) GetRollbackVolumes() []string {
 		return x.RollbackVolumes
 	}
 	return nil
+}
+
+func (x *DockerMaintenancePreviewCall) GetRefresh() bool {
+	if x != nil {
+		return x.Refresh
+	}
+	return false
 }
 
 // DockerMaintenancePreviewResult contains the bounded Engine projection.
@@ -31341,7 +31350,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x06resync\x18\x04 \x01(\bR\x06resync\x12F\n" +
 	"\x0ehealth_updates\x18\x05 \x03(\v2\x1f.dockwell.v1.DockerHealthUpdateR\rhealthUpdates\x121\n" +
 	"\x12event_stream_ready\x18\x06 \x01(\bH\x00R\x10eventStreamReady\x88\x01\x01B\x15\n" +
-	"\x13_event_stream_ready\"\xca\x02\n" +
+	"\x13_event_stream_ready\"\xe4\x02\n" +
 	"\x1cDockerMaintenancePreviewCall\x12;\n" +
 	"\afilters\x18\x01 \x01(\v2!.dockwell.v1.DockerCleanupFiltersR\afilters\x12)\n" +
 	"\x10protected_images\x18\x02 \x03(\tR\x0fprotectedImages\x12-\n" +
@@ -31349,7 +31358,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x05fresh\x18\x04 \x01(\bR\x05fresh\x12+\n" +
 	"\x11protected_volumes\x18\x05 \x03(\tR\x10protectedVolumes\x12%\n" +
 	"\x0ebackup_volumes\x18\x06 \x03(\tR\rbackupVolumes\x12)\n" +
-	"\x10rollback_volumes\x18\a \x03(\tR\x0frollbackVolumes\"\x93\x01\n" +
+	"\x10rollback_volumes\x18\a \x03(\tR\x0frollbackVolumes\x12\x18\n" +
+	"\arefresh\x18\b \x01(\bR\arefresh\"\x93\x01\n" +
 	"\x1eDockerMaintenancePreviewResult\x12:\n" +
 	"\atargets\x18\x01 \x03(\v2 .dockwell.v1.DockerCleanupTargetR\atargets\x125\n" +
 	"\x05pause\x18\x02 \x01(\v2\x1f.dockwell.v1.DockerCleanupPauseR\x05pause\"\xb9\x01\n" +
