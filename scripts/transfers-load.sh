@@ -73,7 +73,7 @@ runner_memory() {
   printf 'runner kernel %s, transparent_hugepage %s, cgroup memory.reclaim %s, cgroup memory.max (bytes) %s\n' \
     "$(uname -r)" "$thp" "$reclaim" "$memory_max"
 }
-runner_memory
+if [[ $go_memory == 1 ]]; then runner_memory; fi
 
 # MB here is 10^6 bytes, as budgets.sh and the PRD's budgets count it; procfs
 # gives KiB.
@@ -384,4 +384,7 @@ DOCKWELL_LOAD_COOKIE="$cookie" python3 "$root/scripts/artifact-load.py" run "$wo
   fail "the embedded-agent artifact transfer run failed"
 sleep 3
 echo "agent after artifact cleanup: $(rss "$agent_pid") MB RSS"
+if [[ $go_memory == 1 ]]; then
+  awk -v hz="$(getconf CLK_TCK)" '{printf "agent total CPU %.2fs, major faults %s\n", ($14 + $15) / hz, $12}' "/proc/$agent_pid/stat"
+fi
 echo "transfers-load: ok"

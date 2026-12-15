@@ -217,8 +217,13 @@ def exercise(work, origin, server, cookie, pid, max_mb, agent_log):
             if name in ("VmHWM", "VmRSS", "RssAnon", "RssFile"):
                 memory_mb[name] = int(value.split()[0]) * 1024 / MB
         peak = memory_mb["VmHWM"]
-        print(f"{label}, VmHWM {peak:.1f} MB, VmRSS {memory_mb['VmRSS']:.2f} MB "
-              f"(RssAnon {memory_mb['RssAnon']:.2f}, RssFile {memory_mb['RssFile']:.2f})", flush=True)
+        summary = f"{label}, VmHWM {peak:.1f} MB"
+        if agent_log is not None:
+            stat = Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].split()
+            cpu = (int(stat[11]) + int(stat[12])) / os.sysconf("SC_CLK_TCK")
+            summary += (f", VmRSS {memory_mb['VmRSS']:.2f} MB (RssAnon {memory_mb['RssAnon']:.2f}, "
+                        f"RssFile {memory_mb['RssFile']:.2f}), agent CPU {cpu:.2f}s, major faults {stat[9]}")
+        print(summary, flush=True)
         if agent_log is not None:
             print(f"  {go_memory(pid, agent_log)}", flush=True)
         return peak

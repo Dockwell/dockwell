@@ -36,7 +36,7 @@ func TestArtifactPageoutWaitsForTransfersToSettle(t *testing.T) {
 		pending := func() (requested, scheduled bool) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			return s.artifactsNeedPageout, s.artifactPageout != nil
+			return s.artifactsNeedPageout, !s.settleAt.IsZero()
 		}
 		endArtifact, err := s.WaitArtifactTransfer(t.Context())
 		if err != nil {
@@ -47,24 +47,24 @@ func TestArtifactPageoutWaitsForTransfersToSettle(t *testing.T) {
 			t.Fatal(err)
 		}
 		endArtifact()
-		time.Sleep(artifactPageoutAfter)
+		time.Sleep(settleAfter)
 		synctest.Wait()
 		if requested, scheduled := pending(); !requested || scheduled {
 			t.Fatal("artifact pageout did not wait for the file transfer")
 		}
 		endFile()
-		time.Sleep(artifactPageoutAfter / 2)
+		time.Sleep(settleAfter / 2)
 		endNext, err := s.WaitArtifactTransfer(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
 		endNext()
-		time.Sleep(artifactPageoutAfter / 2)
+		time.Sleep(settleAfter / 2)
 		synctest.Wait()
 		if requested, _ := pending(); !requested {
 			t.Fatal("artifact pageout ran before the restarted timer expired")
 		}
-		time.Sleep(artifactPageoutAfter)
+		time.Sleep(settleAfter)
 		synctest.Wait()
 		if requested, _ := pending(); requested {
 			t.Fatal("artifact pageout did not run when the burst ended")

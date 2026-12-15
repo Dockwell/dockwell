@@ -42,8 +42,8 @@ func (s *Server) WaitTransfer(ctx context.Context) (func(), error) {
 	return s.waitTransfer(ctx, false)
 }
 
-// WaitArtifactTransfer uses the shared transfer slots and requests earlier
-// executable pageout when the transfers in that burst have all finished.
+// WaitArtifactTransfer uses the shared transfer slots and keeps executable
+// pageout pending if the idle timer fires before the rate limit allows it.
 func (s *Server) WaitArtifactTransfer(ctx context.Context) (func(), error) {
 	release, err := s.WaitTransfer(ctx)
 	if err == nil && !s.Embedded {
