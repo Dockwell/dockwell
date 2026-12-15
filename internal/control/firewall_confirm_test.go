@@ -879,15 +879,27 @@ func keepFirewallChange(t *testing.T, c dockwellv1connect.ChangeServiceClient, c
 	}
 }
 
+func (f *fullServer) useConfiguredProxyPorts(s *testServer) {
+	m := s.access.(*access.Manager)
+	m.Proxied = func() []uint16 {
+		control, ports := f.engine.FirewallProxyPorts()
+		if control != s.id.ServerID {
+			return nil
+		}
+		out := make([]uint16, len(ports))
+		for i, port := range ports {
+			out[i] = uint16(port)
+		}
+		return out
+	}
+}
+
 func TestPlanAndApplyDenyWithControlProxyExceptions(t *testing.T) {
 	f := startFullConfig(t, store.SQLite, nil, slog.New(slog.DiscardHandler), nil, logapi.Options{}, func(cfg *Config) {
 		cfg.PanelDomain.BehindProxy = tunnelDomain
 	})
 	b := signedIn(t, f)
-	s, _ := f.addFirewallServer(t, "control", time.Minute, func(s *testServer) {
-		m := s.access.(*access.Manager)
-		m.Proxied = func() []uint16 { return []uint16{8443, 443} }
-	})
+	s, _ := f.addFirewallServer(t, "control", time.Minute, f.useConfiguredProxyPorts)
 	f.engine.SetControlServer(s.id.ServerID)
 	f.engine.SetFirewallProxyPorts([]uint16{8443, 443})
 	c := changeClient(b, b.origin)
@@ -911,9 +923,15 @@ func TestPlanAndApplyDenyWithControlProxyExceptions(t *testing.T) {
 		t.Fatalf("the widened deny should warn about every port it now covers: %v", change.GetPlan().GetNotes())
 	}
 
-	// Applying the existing proposal keeps its frozen revision, even after
-	// another port becomes part of the control server's configuration.
 	f.engine.SetFirewallProxyPorts([]uint16{443, 9443})
+	if _, err := applyChange(t, c, &dockwellv1.ApplyChangeRequest{
+		Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint(),
+	}); err == nil || !strings.Contains(err.Error(), "TCP port 9443") {
+		t.Fatalf("applying the reviewed rule should refuse to block the new proxy port: %v", err)
+	}
+
+	// Removing a configured port does not narrow the exceptions in an existing plan.
+	f.engine.SetFirewallProxyPorts([]uint16{443})
 	keepFirewallChange(t, c, change)
 	fw := dockwellv1connect.NewFirewallServiceClient(b, b.origin)
 	read, err := fw.GetServerFirewall(t.Context(), connect.NewRequest(&dockwellv1.GetServerFirewallRequest{ServerId: s.id.ServerID}))
@@ -948,6 +966,7 @@ func TestPlanAndApplyDenyWithControlProxyExceptions(t *testing.T) {
 	if len(afterRules) != 1 || !proto.Equal(rules[0], afterRules[0]) {
 		t.Fatalf("an unauthenticated request changed the installed firewall rule: %v", afterRules)
 	}
+	f.engine.SetFirewallProxyPorts([]uint16{443, 9443})
 	reviewed := propose(t, c, "Update the rule for the newly configured proxy", edit)
 	if got := reviewed.GetPlan().GetServers()[0].GetSteps()[0].GetStays().GetExceptedProxyPorts(); !slices.Equal(got, []uint32{443, 9443}) {
 		t.Fatalf("a new plan lists %v after the configuration changes", got)
@@ -975,10 +994,7 @@ func TestFirewallReportsOutOfDateProxyPorts(t *testing.T) {
 		cfg.PanelDomain.BehindProxy = tunnelDomain
 	})
 	b := signedIn(t, f)
-	controlSrv, _ := f.addFirewallServer(t, "control", time.Minute, func(s *testServer) {
-		m := s.access.(*access.Manager)
-		m.Proxied = func() []uint16 { return []uint16{443, 8443} }
-	})
+	controlSrv, _ := f.addFirewallServer(t, "control", time.Minute, f.useConfiguredProxyPorts)
 	memberSrv, _ := f.addFirewallServer(t, "worker", time.Minute)
 	f.engine.SetControlServer(controlSrv.id.ServerID)
 	f.engine.SetFirewallProxyPorts([]uint16{443, 8443})

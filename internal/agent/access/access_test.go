@@ -1679,6 +1679,53 @@ func TestAddressDenyExceptsProxiedControlPorts(t *testing.T) {
 	}
 }
 
+func TestAddressDenyRefusesMissingCurrentProxyPort(t *testing.T) {
+	tbl := &table{}
+	session := &sessions{}
+	session.set(office)
+	ports := []uint16{443}
+	m := start(t, t.TempDir(), tbl, session, time.Minute, func(m *Manager) {
+		m.Proxied = func() []uint16 { return ports }
+	})
+	ref := resource.Ref{Kind: firewall.Kind, Name: "deny-address"}
+	deny := &resourcev1.FirewallRule{
+		Action: resourcev1.FirewallAction_FIREWALL_ACTION_DENY, Sources: []string{"198.51.100.23/32"},
+		ExceptedProxyPorts: []uint32{443},
+	}
+	agent := resource.Local{Drivers: resource.NewRegistry(&firewall.Driver{Backend: m})}
+	desired := []resource.Desired{{Ref: ref, Spec: deny}}
+	steps, err := agent.Plan(m.Planning(t.Context()), desired)
+	if err != nil || len(steps) != 1 {
+		t.Fatalf("the reviewed exceptions cover the current ports: steps %v, error %v", steps, err)
+	}
+
+	ports = []uint16{443, 8443}
+	checkError := func(err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "TCP port 8443") || !strings.Contains(err.Error(), "Make a new plan") {
+			t.Fatalf("expected a refusal that names the newly configured port and asks for a new plan, got %v", err)
+		}
+	}
+	_, err = agent.Plan(m.Planning(t.Context()), desired)
+	checkError(err)
+	checkError(agent.Apply(step("stale", false), steps[0], deny))
+	checkError(agent.Apply(rollback("restore-stale"), steps[0], deny))
+	if got := tbl.rules(); got != "(no table)" {
+		t.Fatalf("the stale rule must not load: %s", got)
+	}
+
+	deny.ExceptedProxyPorts = []uint32{443, 8443}
+	steps, err = agent.Plan(m.Planning(t.Context()), desired)
+	if err != nil || len(steps) != 1 {
+		t.Fatalf("planning the updated exceptions: steps %v, error %v", steps, err)
+	}
+	if err := keep(t, m, "fresh", func(ctx context.Context) error {
+		return agent.Apply(ctx, steps[0], deny)
+	}); err != nil {
+		t.Fatalf("applying a rule with the current exceptions: %v", err)
+	}
+}
+
 func TestRestoreDropsLegacyExceptionsWithoutAReviewedRule(t *testing.T) {
 	dir := t.TempDir()
 	m := start(t, dir, &table{}, &sessions{}, time.Minute)
