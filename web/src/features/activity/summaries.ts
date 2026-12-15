@@ -68,6 +68,27 @@ export function inReadersZone(written: string, locale: string): string {
 /** Most specific first: the first that matches and fits words it. */
 const TEMPLATES: readonly [RegExp, Slots, Say][] = [
   [/^Resume GitLab webhooks$/, "", (_m, i18n) => i18n._(msg`Resume GitLab webhooks`)],
+  // Previews of a branch (ADR 0139), before the broad Disable, Close and Update templates.
+  [
+    /^Configure preview rules on (\S+) \((\S+)\)$/,
+    "kd",
+    ([, env = "", zone = ""], i18n) => i18n._(msg`Configure preview rules on ${env} (${zone})`),
+  ],
+  [/^Disable previews on (\S+)$/, "k", ([, env = ""], i18n) => i18n._(msg`Disable previews on ${env}`)],
+  [
+    /^Open preview (\S+) for (\S+) at (\S+)$/,
+    "kww",
+    ([, preview = "", branch = "", commit = ""], i18n) =>
+      i18n._(msg`Open preview ${preview} for ${branch} at ${commit}`),
+  ],
+  [
+    /^Redeploy preview (\S+) for (\S+) at (\S+)$/,
+    "kww",
+    ([, preview = "", branch = "", commit = ""], i18n) =>
+      i18n._(msg`Redeploy preview ${preview} for ${branch} at ${commit}`),
+  ],
+  [/^Expire preview (\S+)$/, "k", ([, preview = ""], i18n) => i18n._(msg`Expire preview ${preview}`)],
+  [/^Close preview (\S+)$/, "k", ([, preview = ""], i18n) => i18n._(msg`Close preview ${preview}`)],
   // A network moved out of a server's fleet range, or removed there (#1060).
   [
     /^Move network (\S+) out of the fleet range on (\S+)$/,
