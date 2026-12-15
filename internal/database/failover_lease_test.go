@@ -1149,7 +1149,7 @@ func TestFailoverRenewNeverBlocksOnDockerAndParallelPrimaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	mgr.Clock = func() time.Duration { return time.Duration(clock.Load()) }
-	mgr.RenewTimeout = 250 * time.Millisecond
+	mgr.RenewTimeout = 3 * time.Second
 	mgr.Kernel = newFakeLeaseKernel()
 
 	// Seed 4 armed primary records directly (simulating 4 databases on one server).
@@ -1185,9 +1185,14 @@ func TestFailoverRenewNeverBlocksOnDockerAndParallelPrimaries(t *testing.T) {
 	}
 	mgr.mu.Unlock()
 
-	// Attach a control stream where every renewal sleeps 150 ms; if 4 primaries
-	// ran serially that would take >= 600 ms, in parallel it completes in ~150 ms.
-	var sawWAL atomic.Int32
+	// Attach a control stream that holds every reply until all 4 renewals are
+	// in flight at once. Parallel renewals all arrive before any reply, so the
+	// barrier opens at once; serialized renewals never have more than one in
+	// flight, so the barrier stays shut and each reply waits out barrierWait.
+	// No wall-clock threshold, so a loaded runner can't fail it.
+	const barrierWait = 2 * time.Second
+	var sawWAL, arrived, inFlightAtFirstReply atomic.Int32
+	allInFlight := make(chan struct{})
 	detach := mgr.AttachStream(func(req *agentv1.ConnectRequest) error {
 		renew := req.GetDatabaseLeaseRenew()
 		if renew == nil {
@@ -1196,8 +1201,15 @@ func TestFailoverRenewNeverBlocksOnDockerAndParallelPrimaries(t *testing.T) {
 		if renew.GetPrimaryFlushLsn() == "0/3000200" && renew.GetWalSampleAgeMs() >= 0 && renew.GetContainerRunning() {
 			sawWAL.Add(1)
 		}
+		if arrived.Add(1) == 4 {
+			close(allInFlight)
+		}
 		go func() {
-			time.Sleep(150 * time.Millisecond)
+			select {
+			case <-allInFlight:
+			case <-time.After(barrierWait):
+			}
+			inFlightAtFirstReply.CompareAndSwap(0, arrived.Load())
 			mgr.HandleControlReply(ctx, &agentv1.DatabaseLeaseReply{
 				DatabaseId: renew.GetDatabaseId(), Generation: 1,
 				Nonce: renew.GetNonce(), Granted: true, CurrentGeneration: 1,
@@ -1207,11 +1219,9 @@ func TestFailoverRenewNeverBlocksOnDockerAndParallelPrimaries(t *testing.T) {
 	})
 	defer detach()
 
-	start := time.Now()
 	mgr.stepPrimaries(ctx)
-	elapsed := time.Since(start)
-	if elapsed >= 450*time.Millisecond {
-		t.Fatalf("4 primary renewals took %v (serialized instead of parallel)", elapsed)
+	if n := inFlightAtFirstReply.Load(); n != 4 {
+		t.Fatalf("only %d of 4 primary renewals were in flight before the first reply (serialized instead of parallel)", n)
 	}
 	if sawWAL.Load() != 4 {
 		t.Fatalf("expected WAL telemetry on all 4 renewals, saw %d", sawWAL.Load())
