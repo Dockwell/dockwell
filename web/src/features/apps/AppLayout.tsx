@@ -3,7 +3,7 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
-import { BuildState, ChangeService, DesiredRunState, LogService, Protocol, ServiceService } from "@dockwell/api";
+import { BuildState, ChangeService, DesiredRunState, LogService, PreviewService, PreviewState, Protocol, ServiceService } from "@dockwell/api";
 import {
   Button,
   ButtonLink,
@@ -626,7 +626,14 @@ function AppFrame({ reconnecting, children }: { reconnecting: boolean; children:
       className="app-page"
     >
       {/* An app's logs have all of a phone's screen, and the header goes back out of them. */}
-      {phone && onLogs ? null : <AppTabs serviceId={serviceId} deployments={Number(service.revision)} />}
+      {phone && onLogs ? null : (
+        <AppTabs
+          serviceId={serviceId}
+          deployments={Number(service.revision)}
+          projectId={place?.scope}
+          environmentId={environmentOf(service)}
+        />
+      )}
       <LogsSearchButton value={searchButton}>
         {/* A tab's empty state offers Deploy as the header does, where the reader may, and not while it moves. */}
         <AppDeployAction.Provider value={changeable && !runtime && mayDeploy.allowed ? deploy : undefined}>
@@ -642,8 +649,26 @@ function AppFrame({ reconnecting, children }: { reconnecting: boolean; children:
 }
 
 /** An app's tabs, which draw at once, before the app they open has loaded. */
-function AppTabs({ serviceId, deployments }: { serviceId: string; deployments?: number }) {
+function AppTabs({
+  serviceId,
+  deployments,
+  projectId,
+  environmentId,
+}: {
+  serviceId: string;
+  deployments?: number;
+  projectId?: string;
+  environmentId?: string;
+}) {
   const { t } = useLingui();
+  const previewsQuery = useQuery(
+    PreviewService.method.listPreviews,
+    { project: projectId ?? "", environment: environmentId ?? "", includeClosed: false },
+    { enabled: Boolean(projectId && environmentId), refetchOnWindowFocus: false },
+  );
+  const openPreviews = previewsQuery.data?.previews.filter(
+    (p) => p.state !== PreviewState.CLOSED && p.state !== PreviewState.EXPIRED,
+  ).length;
   return (
     <TabNav label={t`App sections`}>
       <RouterTabLink to="/apps/$serviceId" params={{ serviceId }} activeOptions={{ exact: true }}>
@@ -660,6 +685,13 @@ function AppTabs({ serviceId, deployments }: { serviceId: string; deployments?: 
       </RouterTabLink>
       <RouterTabLink to="/apps/$serviceId/settings" params={{ serviceId }}>
         <Trans>Settings</Trans>
+      </RouterTabLink>
+      <RouterTabLink
+        to="/apps/$serviceId/previews"
+        params={{ serviceId }}
+        {...(openPreviews ? { count: openPreviews } : {})}
+      >
+        <Trans>Previews</Trans>
       </RouterTabLink>
     </TabNav>
   );

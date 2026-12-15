@@ -1389,6 +1389,23 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		*tasksOut = tasks.New(cfg.Changes, cfg.Agents, cfg.Store, cfg.Logger)
 		handle(dockwellv1connect.NewTaskServiceHandler(*tasksOut, opts...))
 		*previewsOut = previews.New(ch, cfg.Changes, cfg.Store, cfg.Logger)
+		if cfg.Auth != nil {
+			(*previewsOut).SetAuth(cfg.Auth)
+		}
+		if *appsOut != nil {
+			(*previewsOut).SetGitHub(*appsOut)
+			(*appsOut).SetPreviewSync(*previewsOut)
+		}
+		if canceller != nil {
+			(*previewsOut).SetBuilds(canceller)
+		}
+		if *ciStatusOut != nil {
+			(*previewsOut).SetCIStatus(*ciStatusOut)
+		}
+		(*previewsOut).SetPanelURL(func() string { return livePanelLinkBase(cfg) })
+		if *hooksOut != nil {
+			(*hooksOut).SetPreviews(*previewsOut)
+		}
 		handle(dockwellv1connect.NewPreviewServiceHandler(*previewsOut, opts...))
 	}
 	authorize := authapi.Authorizer(cfg.Auth, cfg.Logger)
@@ -1708,6 +1725,7 @@ func (s *Server) Run(ctx context.Context, ls Listeners) error {
 	}
 	if s.previews != nil {
 		api.Go(func() { s.previews.RunExpiry(apiCtx) })
+		api.Go(func() { s.previews.RunReconciler(apiCtx) })
 	}
 	if s.alerts != nil && !s.manualAlerts {
 		api.Go(func() { s.alerts.Run(apiCtx) })
@@ -2090,6 +2108,22 @@ type ciStatusTargets struct {
 
 func (t ciStatusTargets) FindGitHubStatusTarget(ctx context.Context, repoURL, serviceID string) (*cistatus.GitHubTarget, string, error) {
 	got, skip, err := t.apps.FindGitHubStatusTarget(ctx, repoURL, serviceID)
+	if err != nil || got == nil {
+		return nil, skip, err
+	}
+	return &cistatus.GitHubTarget{
+		App:            got.App,
+		AppID:          got.AppID,
+		AppName:        got.AppName,
+		InstallationID: got.InstallationID,
+		RepositoryID:   got.RepositoryID,
+		FullName:       got.FullName,
+		CredentialRef:  got.CredentialRef,
+	}, "", nil
+}
+
+func (t ciStatusTargets) FindGitHubPreviewStatusTarget(ctx context.Context, projectID string, repoID, installationID int64) (*cistatus.GitHubTarget, string, error) {
+	got, skip, err := t.apps.FindGitHubPreviewStatusTarget(ctx, projectID, repoID, installationID)
 	if err != nil || got == nil {
 		return nil, skip, err
 	}

@@ -461,6 +461,58 @@ func (WebsitePathRuleKind) EnumDescriptor() ([]byte, []int) {
 	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{7}
 }
 
+// PreviewSelection controls which pull requests are selected for previews (ADR 0139).
+type PreviewSelection int32
+
+const (
+	PreviewSelection_PREVIEW_SELECTION_UNSPECIFIED PreviewSelection = 0
+	// Select every open pull request (skipping drafts unless include_drafts is true).
+	PreviewSelection_PREVIEW_SELECTION_ALL PreviewSelection = 1
+	// Select only pull requests carrying the configured label.
+	PreviewSelection_PREVIEW_SELECTION_LABEL PreviewSelection = 2
+)
+
+// Enum value maps for PreviewSelection.
+var (
+	PreviewSelection_name = map[int32]string{
+		0: "PREVIEW_SELECTION_UNSPECIFIED",
+		1: "PREVIEW_SELECTION_ALL",
+		2: "PREVIEW_SELECTION_LABEL",
+	}
+	PreviewSelection_value = map[string]int32{
+		"PREVIEW_SELECTION_UNSPECIFIED": 0,
+		"PREVIEW_SELECTION_ALL":         1,
+		"PREVIEW_SELECTION_LABEL":       2,
+	}
+)
+
+func (x PreviewSelection) Enum() *PreviewSelection {
+	p := new(PreviewSelection)
+	*p = x
+	return p
+}
+
+func (x PreviewSelection) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PreviewSelection) Descriptor() protoreflect.EnumDescriptor {
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[8].Descriptor()
+}
+
+func (PreviewSelection) Type() protoreflect.EnumType {
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[8]
+}
+
+func (x PreviewSelection) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PreviewSelection.Descriptor instead.
+func (PreviewSelection) EnumDescriptor() ([]byte, []int) {
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{8}
+}
+
 // Protection is whether a developer's change in an environment waits for an
 // admin or the owner.
 type Protection int32
@@ -499,11 +551,11 @@ func (x Protection) String() string {
 }
 
 func (Protection) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[8].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[9].Descriptor()
 }
 
 func (Protection) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[8]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[9]
 }
 
 func (x Protection) Number() protoreflect.EnumNumber {
@@ -512,7 +564,7 @@ func (x Protection) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Protection.Descriptor instead.
 func (Protection) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{8}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{9}
 }
 
 // DatabaseFailoverMode selects how replication balances commit latency and
@@ -553,11 +605,11 @@ func (x DatabaseFailoverMode) String() string {
 }
 
 func (DatabaseFailoverMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[9].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[10].Descriptor()
 }
 
 func (DatabaseFailoverMode) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[9]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[10]
 }
 
 func (x DatabaseFailoverMode) Number() protoreflect.EnumNumber {
@@ -566,7 +618,7 @@ func (x DatabaseFailoverMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DatabaseFailoverMode.Descriptor instead.
 func (DatabaseFailoverMode) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{9}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{10}
 }
 
 // Encoding is how a value is written where it stands in a template.
@@ -611,11 +663,11 @@ func (x Encoding) String() string {
 }
 
 func (Encoding) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[10].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[11].Descriptor()
 }
 
 func (Encoding) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[10]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[11]
 }
 
 func (x Encoding) Number() protoreflect.EnumNumber {
@@ -624,7 +676,7 @@ func (x Encoding) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Encoding.Descriptor instead.
 func (Encoding) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{10}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{11}
 }
 
 // How a domain is reached from the internet (ADR 0104, section 2).
@@ -676,11 +728,11 @@ func (x RouteWay) String() string {
 }
 
 func (RouteWay) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[11].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[12].Descriptor()
 }
 
 func (RouteWay) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[11]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[12]
 }
 
 func (x RouteWay) Number() protoreflect.EnumNumber {
@@ -689,7 +741,7 @@ func (x RouteWay) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RouteWay.Descriptor instead.
 func (RouteWay) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{11}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{12}
 }
 
 // CatalogFormat is how a catalog's folder is laid out (ADR 0078).
@@ -749,11 +801,11 @@ func (x CatalogFormat) String() string {
 }
 
 func (CatalogFormat) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[12].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[13].Descriptor()
 }
 
 func (CatalogFormat) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[12]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[13]
 }
 
 func (x CatalogFormat) Number() protoreflect.EnumNumber {
@@ -762,7 +814,7 @@ func (x CatalogFormat) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CatalogFormat.Descriptor instead.
 func (CatalogFormat) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{12}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{13}
 }
 
 // ComposeTemplateInputKind selects how an input is checked and kept.
@@ -805,11 +857,11 @@ func (x ComposeTemplateInputKind) String() string {
 }
 
 func (ComposeTemplateInputKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[13].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[14].Descriptor()
 }
 
 func (ComposeTemplateInputKind) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[13]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[14]
 }
 
 func (x ComposeTemplateInputKind) Number() protoreflect.EnumNumber {
@@ -818,7 +870,7 @@ func (x ComposeTemplateInputKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ComposeTemplateInputKind.Descriptor instead.
 func (ComposeTemplateInputKind) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{13}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{14}
 }
 
 // ConnectionCustomType is the format or secrecy of a named field.
@@ -867,11 +919,11 @@ func (x ConnectionCustomType) String() string {
 }
 
 func (ConnectionCustomType) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[14].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[15].Descriptor()
 }
 
 func (ConnectionCustomType) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[14]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[15]
 }
 
 func (x ConnectionCustomType) Number() protoreflect.EnumNumber {
@@ -880,7 +932,7 @@ func (x ConnectionCustomType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ConnectionCustomType.Descriptor instead.
 func (ConnectionCustomType) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{14}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{15}
 }
 
 // ConnectionReach says which projects may use a connection, said, never implied.
@@ -920,11 +972,11 @@ func (x ConnectionReach) String() string {
 }
 
 func (ConnectionReach) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[15].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[16].Descriptor()
 }
 
 func (ConnectionReach) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[15]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[16]
 }
 
 func (x ConnectionReach) Number() protoreflect.EnumNumber {
@@ -933,7 +985,7 @@ func (x ConnectionReach) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ConnectionReach.Descriptor instead.
 func (ConnectionReach) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{15}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{16}
 }
 
 // SmtpSecurity is how a connection to a mail server is secured. Its numbers are
@@ -978,11 +1030,11 @@ func (x SmtpSecurity) String() string {
 }
 
 func (SmtpSecurity) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[16].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[17].Descriptor()
 }
 
 func (SmtpSecurity) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[16]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[17]
 }
 
 func (x SmtpSecurity) Number() protoreflect.EnumNumber {
@@ -991,7 +1043,7 @@ func (x SmtpSecurity) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use SmtpSecurity.Descriptor instead.
 func (SmtpSecurity) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{16}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{17}
 }
 
 // LinkKind is what a link reaches beyond a database, numbered as the catalog
@@ -1033,11 +1085,11 @@ func (x LinkKind) String() string {
 }
 
 func (LinkKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[17].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[18].Descriptor()
 }
 
 func (LinkKind) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[17]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[18]
 }
 
 func (x LinkKind) Number() protoreflect.EnumNumber {
@@ -1046,7 +1098,7 @@ func (x LinkKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use LinkKind.Descriptor instead.
 func (LinkKind) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{17}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{18}
 }
 
 // LinkFeature is what an app needs of what a link reaches, numbered as the catalog
@@ -1108,11 +1160,11 @@ func (x LinkFeature) String() string {
 }
 
 func (LinkFeature) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[18].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[19].Descriptor()
 }
 
 func (LinkFeature) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[18]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[19]
 }
 
 func (x LinkFeature) Number() protoreflect.EnumNumber {
@@ -1121,7 +1173,7 @@ func (x LinkFeature) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use LinkFeature.Descriptor instead.
 func (LinkFeature) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{18}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{19}
 }
 
 // LinkEngine is what runs a database, as Dockwell knows it (ADR 0038). Its numbers
@@ -1174,11 +1226,11 @@ func (x LinkEngine) String() string {
 }
 
 func (LinkEngine) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[19].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[20].Descriptor()
 }
 
 func (LinkEngine) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[19]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[20]
 }
 
 func (x LinkEngine) Number() protoreflect.EnumNumber {
@@ -1187,7 +1239,7 @@ func (x LinkEngine) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use LinkEngine.Descriptor instead.
 func (LinkEngine) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{19}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{20}
 }
 
 // LinkPart is what a name a link sets holds. Its numbers are the catalog format's
@@ -1288,11 +1340,11 @@ func (x LinkPart) String() string {
 }
 
 func (LinkPart) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[20].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[21].Descriptor()
 }
 
 func (LinkPart) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[20]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[21]
 }
 
 func (x LinkPart) Number() protoreflect.EnumNumber {
@@ -1301,7 +1353,7 @@ func (x LinkPart) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use LinkPart.Descriptor instead.
 func (LinkPart) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{20}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{21}
 }
 
 // ContainerLoggingMode selects daemon inheritance or explicit rotation limits.
@@ -1338,11 +1390,11 @@ func (x ContainerLoggingMode) String() string {
 }
 
 func (ContainerLoggingMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[21].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[22].Descriptor()
 }
 
 func (ContainerLoggingMode) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[21]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[22]
 }
 
 func (x ContainerLoggingMode) Number() protoreflect.EnumNumber {
@@ -1351,7 +1403,7 @@ func (x ContainerLoggingMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ContainerLoggingMode.Descriptor instead.
 func (ContainerLoggingMode) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{21}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{22}
 }
 
 // ReplicaEngine identifies the database implementation. Zero is PostgreSQL for
@@ -1395,11 +1447,11 @@ func (x ReplicaEngine) String() string {
 }
 
 func (ReplicaEngine) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[22].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[23].Descriptor()
 }
 
 func (ReplicaEngine) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[22]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[23]
 }
 
 func (x ReplicaEngine) Number() protoreflect.EnumNumber {
@@ -1408,7 +1460,7 @@ func (x ReplicaEngine) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ReplicaEngine.Descriptor instead.
 func (ReplicaEngine) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{22}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{23}
 }
 
 // Which updates it takes.
@@ -1452,11 +1504,11 @@ func (x AutoUpdate_Level) String() string {
 }
 
 func (AutoUpdate_Level) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[23].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[24].Descriptor()
 }
 
 func (AutoUpdate_Level) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[23]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[24]
 }
 
 func (x AutoUpdate_Level) Number() protoreflect.EnumNumber {
@@ -1465,7 +1517,7 @@ func (x AutoUpdate_Level) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AutoUpdate_Level.Descriptor instead.
 func (AutoUpdate_Level) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{48, 0}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{49, 0}
 }
 
 // Builder is what turns the source into an image.
@@ -1508,11 +1560,11 @@ func (x ImageBuild_Builder) String() string {
 }
 
 func (ImageBuild_Builder) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[24].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[25].Descriptor()
 }
 
 func (ImageBuild_Builder) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[24]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[25]
 }
 
 func (x ImageBuild_Builder) Number() protoreflect.EnumNumber {
@@ -1521,7 +1573,7 @@ func (x ImageBuild_Builder) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ImageBuild_Builder.Descriptor instead.
 func (ImageBuild_Builder) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{49, 0}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{50, 0}
 }
 
 // How often it runs.
@@ -1564,11 +1616,11 @@ func (x BackupPolicy_Every) String() string {
 }
 
 func (BackupPolicy_Every) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[25].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[26].Descriptor()
 }
 
 func (BackupPolicy_Every) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[25]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[26]
 }
 
 func (x BackupPolicy_Every) Number() protoreflect.EnumNumber {
@@ -1577,7 +1629,7 @@ func (x BackupPolicy_Every) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use BackupPolicy_Every.Descriptor instead.
 func (BackupPolicy_Every) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{63, 0}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{64, 0}
 }
 
 // How often a restore drill checks the newest of its backups that read back
@@ -1622,11 +1674,11 @@ func (x BackupPolicy_Drill) String() string {
 }
 
 func (BackupPolicy_Drill) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[26].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[27].Descriptor()
 }
 
 func (BackupPolicy_Drill) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[26]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[27]
 }
 
 func (x BackupPolicy_Drill) Number() protoreflect.EnumNumber {
@@ -1635,7 +1687,7 @@ func (x BackupPolicy_Drill) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use BackupPolicy_Drill.Descriptor instead.
 func (BackupPolicy_Drill) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{63, 1}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{64, 1}
 }
 
 // What it watches for.
@@ -1769,11 +1821,11 @@ func (x AlertRule_Condition) String() string {
 }
 
 func (AlertRule_Condition) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[27].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[28].Descriptor()
 }
 
 func (AlertRule_Condition) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[27]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[28]
 }
 
 func (x AlertRule_Condition) Number() protoreflect.EnumNumber {
@@ -1782,7 +1834,7 @@ func (x AlertRule_Condition) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AlertRule_Condition.Descriptor instead.
 func (AlertRule_Condition) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{110, 0}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{111, 0}
 }
 
 // How much it matters, which a message says and a channel can choose by.
@@ -1821,11 +1873,11 @@ func (x AlertRule_Severity) String() string {
 }
 
 func (AlertRule_Severity) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[28].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[29].Descriptor()
 }
 
 func (AlertRule_Severity) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[28]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[29]
 }
 
 func (x AlertRule_Severity) Number() protoreflect.EnumNumber {
@@ -1834,7 +1886,7 @@ func (x AlertRule_Severity) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AlertRule_Severity.Descriptor instead.
 func (AlertRule_Severity) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{110, 1}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{111, 1}
 }
 
 // How Dockwell secures its connection to the SMTP server.
@@ -1878,11 +1930,11 @@ func (x AlertEmail_Security) String() string {
 }
 
 func (AlertEmail_Security) Descriptor() protoreflect.EnumDescriptor {
-	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[29].Descriptor()
+	return file_dockwell_resource_v1alpha1_specs_proto_enumTypes[30].Descriptor()
 }
 
 func (AlertEmail_Security) Type() protoreflect.EnumType {
-	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[29]
+	return &file_dockwell_resource_v1alpha1_specs_proto_enumTypes[30]
 }
 
 func (x AlertEmail_Security) Number() protoreflect.EnumNumber {
@@ -1891,7 +1943,7 @@ func (x AlertEmail_Security) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AlertEmail_Security.Descriptor instead.
 func (AlertEmail_Security) EnumDescriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{114, 0}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{115, 0}
 }
 
 // Container is one Docker container: run by hand on a server, or a
@@ -6309,7 +6361,9 @@ type PreviewSource struct {
 	// Branch name for branch previews opened by hand.
 	Branch string `protobuf:"bytes,7,opt,name=branch,proto3" json:"branch,omitempty"`
 	// Pinned Git commit SHA deployed in this generation.
-	Commit        string `protobuf:"bytes,8,opt,name=commit,proto3" json:"commit,omitempty"`
+	Commit string `protobuf:"bytes,8,opt,name=commit,proto3" json:"commit,omitempty"`
+	// Fixed capability set granted to this preview generation (ADR 0139, section 7).
+	Capabilities  []string `protobuf:"bytes,9,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6400,6 +6454,69 @@ func (x *PreviewSource) GetCommit() string {
 	return ""
 }
 
+func (x *PreviewSource) GetCapabilities() []string {
+	if x != nil {
+		return x.Capabilities
+	}
+	return nil
+}
+
+// PreviewGrant records one grant held by the policy's effective editor when the
+// policy was last saved (ADR 0139, section 7).
+type PreviewGrant struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Project ID, or empty for an install-wide grant.
+	ProjectId string `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	// Role held: owner, admin, developer, or viewer.
+	Role          string `protobuf:"bytes,2,opt,name=role,proto3" json:"role,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PreviewGrant) Reset() {
+	*x = PreviewGrant{}
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewGrant) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewGrant) ProtoMessage() {}
+
+func (x *PreviewGrant) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewGrant.ProtoReflect.Descriptor instead.
+func (*PreviewGrant) Descriptor() ([]byte, []int) {
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *PreviewGrant) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *PreviewGrant) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
 // PreviewPolicy configures preview environments built from a source environment (ADR 0139).
 type PreviewPolicy struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -6414,14 +6531,28 @@ type PreviewPolicy struct {
 	// Maximum concurrent previews for this project (1 to 20, default 5).
 	MaxPreviews uint32 `protobuf:"varint,5,opt,name=max_previews,json=maxPreviews,proto3" json:"max_previews,omitempty"`
 	// DNS provider name used to publish preview routes and the zone's wildcard certificate.
-	DnsProvider   string `protobuf:"bytes,6,opt,name=dns_provider,json=dnsProvider,proto3" json:"dns_provider,omitempty"`
+	DnsProvider string `protobuf:"bytes,6,opt,name=dns_provider,json=dnsProvider,proto3" json:"dns_provider,omitempty"`
+	// GitHub numeric repository ID selected for pull request previews (ADR 0139, slice 2).
+	RepositoryId int64 `protobuf:"varint,7,opt,name=repository_id,json=repositoryId,proto3" json:"repository_id,omitempty"`
+	// GitHub repository full name ("owner/repo") for display alongside repository_id.
+	RepositoryName string `protobuf:"bytes,8,opt,name=repository_name,json=repositoryName,proto3" json:"repository_name,omitempty"`
+	// Which pull requests are selected for previews (default PREVIEW_SELECTION_ALL when repository_id is set).
+	Selection PreviewSelection `protobuf:"varint,9,opt,name=selection,proto3,enum=dockwell.resource.v1alpha1.PreviewSelection" json:"selection,omitempty"`
+	// Pull request label required when selection is PREVIEW_SELECTION_LABEL.
+	Label string `protobuf:"bytes,10,opt,name=label,proto3" json:"label,omitempty"`
+	// Whether draft pull requests are selected for previews (false by default).
+	IncludeDrafts bool `protobuf:"varint,11,opt,name=include_drafts,json=includeDrafts,proto3" json:"include_drafts,omitempty"`
+	// Engine-written user ID of the person who last saved this policy (ADR 0139, section 7).
+	EditorUserId string `protobuf:"bytes,12,opt,name=editor_user_id,json=editorUserId,proto3" json:"editor_user_id,omitempty"`
+	// Engine-written snapshot of the effective editor's grants when they last saved this policy.
+	EditorGrants  []*PreviewGrant `protobuf:"bytes,13,rep,name=editor_grants,json=editorGrants,proto3" json:"editor_grants,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PreviewPolicy) Reset() {
 	*x = PreviewPolicy{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[43]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6433,7 +6564,7 @@ func (x *PreviewPolicy) String() string {
 func (*PreviewPolicy) ProtoMessage() {}
 
 func (x *PreviewPolicy) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[43]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6446,7 +6577,7 @@ func (x *PreviewPolicy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewPolicy.ProtoReflect.Descriptor instead.
 func (*PreviewPolicy) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{43}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *PreviewPolicy) GetEnabled() bool {
@@ -6489,6 +6620,55 @@ func (x *PreviewPolicy) GetDnsProvider() string {
 		return x.DnsProvider
 	}
 	return ""
+}
+
+func (x *PreviewPolicy) GetRepositoryId() int64 {
+	if x != nil {
+		return x.RepositoryId
+	}
+	return 0
+}
+
+func (x *PreviewPolicy) GetRepositoryName() string {
+	if x != nil {
+		return x.RepositoryName
+	}
+	return ""
+}
+
+func (x *PreviewPolicy) GetSelection() PreviewSelection {
+	if x != nil {
+		return x.Selection
+	}
+	return PreviewSelection_PREVIEW_SELECTION_UNSPECIFIED
+}
+
+func (x *PreviewPolicy) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *PreviewPolicy) GetIncludeDrafts() bool {
+	if x != nil {
+		return x.IncludeDrafts
+	}
+	return false
+}
+
+func (x *PreviewPolicy) GetEditorUserId() string {
+	if x != nil {
+		return x.EditorUserId
+	}
+	return ""
+}
+
+func (x *PreviewPolicy) GetEditorGrants() []*PreviewGrant {
+	if x != nil {
+		return x.EditorGrants
+	}
+	return nil
 }
 
 // Service is anything that runs in an environment, placed on servers: for
@@ -6585,7 +6765,7 @@ type Service struct {
 
 func (x *Service) Reset() {
 	*x = Service{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[44]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6597,7 +6777,7 @@ func (x *Service) String() string {
 func (*Service) ProtoMessage() {}
 
 func (x *Service) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[44]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6610,7 +6790,7 @@ func (x *Service) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Service.ProtoReflect.Descriptor instead.
 func (*Service) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{44}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *Service) GetRuns() isService_Runs {
@@ -6737,7 +6917,7 @@ type DatabaseFailover struct {
 
 func (x *DatabaseFailover) Reset() {
 	*x = DatabaseFailover{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[45]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6749,7 +6929,7 @@ func (x *DatabaseFailover) String() string {
 func (*DatabaseFailover) ProtoMessage() {}
 
 func (x *DatabaseFailover) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[45]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6762,7 +6942,7 @@ func (x *DatabaseFailover) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseFailover.ProtoReflect.Descriptor instead.
 func (*DatabaseFailover) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{45}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *DatabaseFailover) GetEnabled() bool {
@@ -6818,7 +6998,7 @@ type Placement struct {
 
 func (x *Placement) Reset() {
 	*x = Placement{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[46]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6830,7 +7010,7 @@ func (x *Placement) String() string {
 func (*Placement) ProtoMessage() {}
 
 func (x *Placement) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[46]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6843,7 +7023,7 @@ func (x *Placement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Placement.ProtoReflect.Descriptor instead.
 func (*Placement) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{46}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *Placement) GetReplicas() int32 {
@@ -6885,7 +7065,7 @@ type FleetLossPolicy struct {
 
 func (x *FleetLossPolicy) Reset() {
 	*x = FleetLossPolicy{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[47]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6897,7 +7077,7 @@ func (x *FleetLossPolicy) String() string {
 func (*FleetLossPolicy) ProtoMessage() {}
 
 func (x *FleetLossPolicy) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[47]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6910,7 +7090,7 @@ func (x *FleetLossPolicy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetLossPolicy.ProtoReflect.Descriptor instead.
 func (*FleetLossPolicy) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{47}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *FleetLossPolicy) GetPools() map[string]uint32 {
@@ -6950,7 +7130,7 @@ type AutoUpdate struct {
 
 func (x *AutoUpdate) Reset() {
 	*x = AutoUpdate{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[48]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6962,7 +7142,7 @@ func (x *AutoUpdate) String() string {
 func (*AutoUpdate) ProtoMessage() {}
 
 func (x *AutoUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[48]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6975,7 +7155,7 @@ func (x *AutoUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AutoUpdate.ProtoReflect.Descriptor instead.
 func (*AutoUpdate) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{48}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *AutoUpdate) GetLevel() AutoUpdate_Level {
@@ -7083,7 +7263,7 @@ type ImageBuild struct {
 
 func (x *ImageBuild) Reset() {
 	*x = ImageBuild{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[49]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7095,7 +7275,7 @@ func (x *ImageBuild) String() string {
 func (*ImageBuild) ProtoMessage() {}
 
 func (x *ImageBuild) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[49]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7108,7 +7288,7 @@ func (x *ImageBuild) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageBuild.ProtoReflect.Descriptor instead.
 func (*ImageBuild) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{49}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *ImageBuild) GetBuildServer() *BuildServer {
@@ -7242,7 +7422,7 @@ type GitSource struct {
 
 func (x *GitSource) Reset() {
 	*x = GitSource{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[50]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7254,7 +7434,7 @@ func (x *GitSource) String() string {
 func (*GitSource) ProtoMessage() {}
 
 func (x *GitSource) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[50]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7267,7 +7447,7 @@ func (x *GitSource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitSource.ProtoReflect.Descriptor instead.
 func (*GitSource) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{50}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *GitSource) GetUrl() string {
@@ -7330,7 +7510,7 @@ type Runtime struct {
 
 func (x *Runtime) Reset() {
 	*x = Runtime{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[51]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7342,7 +7522,7 @@ func (x *Runtime) String() string {
 func (*Runtime) ProtoMessage() {}
 
 func (x *Runtime) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[51]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7355,7 +7535,7 @@ func (x *Runtime) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Runtime.ProtoReflect.Descriptor instead.
 func (*Runtime) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{51}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *Runtime) GetLanguage() string {
@@ -7437,7 +7617,7 @@ type Variable struct {
 
 func (x *Variable) Reset() {
 	*x = Variable{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[52]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7449,7 +7629,7 @@ func (x *Variable) String() string {
 func (*Variable) ProtoMessage() {}
 
 func (x *Variable) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[52]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7462,7 +7642,7 @@ func (x *Variable) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Variable.ProtoReflect.Descriptor instead.
 func (*Variable) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{52}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *Variable) GetValue() string {
@@ -7508,7 +7688,7 @@ type Secret struct {
 
 func (x *Secret) Reset() {
 	*x = Secret{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[53]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7520,7 +7700,7 @@ func (x *Secret) String() string {
 func (*Secret) ProtoMessage() {}
 
 func (x *Secret) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[53]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7533,7 +7713,7 @@ func (x *Secret) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Secret.ProtoReflect.Descriptor instead.
 func (*Secret) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{53}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *Secret) GetValue() string {
@@ -7574,7 +7754,7 @@ type ValueFrom struct {
 
 func (x *ValueFrom) Reset() {
 	*x = ValueFrom{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[54]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7586,7 +7766,7 @@ func (x *ValueFrom) String() string {
 func (*ValueFrom) ProtoMessage() {}
 
 func (x *ValueFrom) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[54]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7599,7 +7779,7 @@ func (x *ValueFrom) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValueFrom.ProtoReflect.Descriptor instead.
 func (*ValueFrom) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{54}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *ValueFrom) GetSource() isValueFrom_Source {
@@ -7687,7 +7867,7 @@ type ConnectionRef struct {
 
 func (x *ConnectionRef) Reset() {
 	*x = ConnectionRef{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[55]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7699,7 +7879,7 @@ func (x *ConnectionRef) String() string {
 func (*ConnectionRef) ProtoMessage() {}
 
 func (x *ConnectionRef) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[55]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7712,7 +7892,7 @@ func (x *ConnectionRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionRef.ProtoReflect.Descriptor instead.
 func (*ConnectionRef) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{55}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *ConnectionRef) GetScope() string {
@@ -7780,7 +7960,7 @@ type ValueTemplate struct {
 
 func (x *ValueTemplate) Reset() {
 	*x = ValueTemplate{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[56]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7792,7 +7972,7 @@ func (x *ValueTemplate) String() string {
 func (*ValueTemplate) ProtoMessage() {}
 
 func (x *ValueTemplate) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[56]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7805,7 +7985,7 @@ func (x *ValueTemplate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValueTemplate.ProtoReflect.Descriptor instead.
 func (*ValueTemplate) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{56}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *ValueTemplate) GetText() string {
@@ -7837,7 +8017,7 @@ type TemplateName struct {
 
 func (x *TemplateName) Reset() {
 	*x = TemplateName{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[57]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7849,7 +8029,7 @@ func (x *TemplateName) String() string {
 func (*TemplateName) ProtoMessage() {}
 
 func (x *TemplateName) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[57]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7862,7 +8042,7 @@ func (x *TemplateName) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TemplateName.ProtoReflect.Descriptor instead.
 func (*TemplateName) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{57}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *TemplateName) GetName() string {
@@ -7903,7 +8083,7 @@ type ValueRef struct {
 
 func (x *ValueRef) Reset() {
 	*x = ValueRef{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[58]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7915,7 +8095,7 @@ func (x *ValueRef) String() string {
 func (*ValueRef) ProtoMessage() {}
 
 func (x *ValueRef) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[58]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7928,7 +8108,7 @@ func (x *ValueRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValueRef.ProtoReflect.Descriptor instead.
 func (*ValueRef) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{58}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *ValueRef) GetEnvironment() string {
@@ -7983,7 +8163,7 @@ type Volume struct {
 
 func (x *Volume) Reset() {
 	*x = Volume{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[59]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7995,7 +8175,7 @@ func (x *Volume) String() string {
 func (*Volume) ProtoMessage() {}
 
 func (x *Volume) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[59]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8008,7 +8188,7 @@ func (x *Volume) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Volume.ProtoReflect.Descriptor instead.
 func (*Volume) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{59}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *Volume) GetDriver() string {
@@ -8107,7 +8287,7 @@ type DatabaseUser struct {
 
 func (x *DatabaseUser) Reset() {
 	*x = DatabaseUser{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[60]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8119,7 +8299,7 @@ func (x *DatabaseUser) String() string {
 func (*DatabaseUser) ProtoMessage() {}
 
 func (x *DatabaseUser) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[60]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8132,7 +8312,7 @@ func (x *DatabaseUser) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseUser.ProtoReflect.Descriptor instead.
 func (*DatabaseUser) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{60}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *DatabaseUser) GetService() string {
@@ -8239,7 +8419,7 @@ type DatabaseCopy struct {
 
 func (x *DatabaseCopy) Reset() {
 	*x = DatabaseCopy{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[61]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8251,7 +8431,7 @@ func (x *DatabaseCopy) String() string {
 func (*DatabaseCopy) ProtoMessage() {}
 
 func (x *DatabaseCopy) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[61]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8264,7 +8444,7 @@ func (x *DatabaseCopy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DatabaseCopy.ProtoReflect.Descriptor instead.
 func (*DatabaseCopy) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{61}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *DatabaseCopy) GetEnvironment() string {
@@ -8307,7 +8487,7 @@ type LogicalDatabase struct {
 
 func (x *LogicalDatabase) Reset() {
 	*x = LogicalDatabase{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[62]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8319,7 +8499,7 @@ func (x *LogicalDatabase) String() string {
 func (*LogicalDatabase) ProtoMessage() {}
 
 func (x *LogicalDatabase) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[62]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8332,7 +8512,7 @@ func (x *LogicalDatabase) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogicalDatabase.ProtoReflect.Descriptor instead.
 func (*LogicalDatabase) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{62}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *LogicalDatabase) GetService() string {
@@ -8398,7 +8578,7 @@ type BackupPolicy struct {
 
 func (x *BackupPolicy) Reset() {
 	*x = BackupPolicy{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[63]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8410,7 +8590,7 @@ func (x *BackupPolicy) String() string {
 func (*BackupPolicy) ProtoMessage() {}
 
 func (x *BackupPolicy) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[63]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8423,7 +8603,7 @@ func (x *BackupPolicy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupPolicy.ProtoReflect.Descriptor instead.
 func (*BackupPolicy) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{63}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *BackupPolicy) GetVolume() string {
@@ -8542,7 +8722,7 @@ type BackupDestination struct {
 
 func (x *BackupDestination) Reset() {
 	*x = BackupDestination{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[64]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8554,7 +8734,7 @@ func (x *BackupDestination) String() string {
 func (*BackupDestination) ProtoMessage() {}
 
 func (x *BackupDestination) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[64]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8567,7 +8747,7 @@ func (x *BackupDestination) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupDestination.ProtoReflect.Descriptor instead.
 func (*BackupDestination) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{64}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *BackupDestination) GetEndpoint() string {
@@ -8659,7 +8839,7 @@ type BackupDestinationSftp struct {
 
 func (x *BackupDestinationSftp) Reset() {
 	*x = BackupDestinationSftp{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[65]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8671,7 +8851,7 @@ func (x *BackupDestinationSftp) String() string {
 func (*BackupDestinationSftp) ProtoMessage() {}
 
 func (x *BackupDestinationSftp) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[65]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8684,7 +8864,7 @@ func (x *BackupDestinationSftp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupDestinationSftp.ProtoReflect.Descriptor instead.
 func (*BackupDestinationSftp) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{65}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *BackupDestinationSftp) GetHost() string {
@@ -8791,7 +8971,7 @@ type Network struct {
 
 func (x *Network) Reset() {
 	*x = Network{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[66]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8803,7 +8983,7 @@ func (x *Network) String() string {
 func (*Network) ProtoMessage() {}
 
 func (x *Network) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[66]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8816,7 +8996,7 @@ func (x *Network) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Network.ProtoReflect.Descriptor instead.
 func (*Network) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{66}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *Network) GetDriver() string {
@@ -8879,7 +9059,7 @@ type NetworkIPAM struct {
 
 func (x *NetworkIPAM) Reset() {
 	*x = NetworkIPAM{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[67]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8891,7 +9071,7 @@ func (x *NetworkIPAM) String() string {
 func (*NetworkIPAM) ProtoMessage() {}
 
 func (x *NetworkIPAM) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[67]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8904,7 +9084,7 @@ func (x *NetworkIPAM) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetworkIPAM.ProtoReflect.Descriptor instead.
 func (*NetworkIPAM) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{67}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *NetworkIPAM) GetEnableIpv6() bool {
@@ -8932,7 +9112,7 @@ type NetworkIPAMPool struct {
 
 func (x *NetworkIPAMPool) Reset() {
 	*x = NetworkIPAMPool{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[68]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8944,7 +9124,7 @@ func (x *NetworkIPAMPool) String() string {
 func (*NetworkIPAMPool) ProtoMessage() {}
 
 func (x *NetworkIPAMPool) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[68]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8957,7 +9137,7 @@ func (x *NetworkIPAMPool) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetworkIPAMPool.ProtoReflect.Descriptor instead.
 func (*NetworkIPAMPool) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{68}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *NetworkIPAMPool) GetSubnet() string {
@@ -8989,7 +9169,7 @@ type NetworkMember struct {
 
 func (x *NetworkMember) Reset() {
 	*x = NetworkMember{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[69]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9001,7 +9181,7 @@ func (x *NetworkMember) String() string {
 func (*NetworkMember) ProtoMessage() {}
 
 func (x *NetworkMember) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[69]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9014,7 +9194,7 @@ func (x *NetworkMember) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetworkMember.ProtoReflect.Descriptor instead.
 func (*NetworkMember) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{69}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *NetworkMember) GetEnvironment() string {
@@ -9053,7 +9233,7 @@ type RouteSetup struct {
 
 func (x *RouteSetup) Reset() {
 	*x = RouteSetup{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[70]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9065,7 +9245,7 @@ func (x *RouteSetup) String() string {
 func (*RouteSetup) ProtoMessage() {}
 
 func (x *RouteSetup) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[70]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9078,7 +9258,7 @@ func (x *RouteSetup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteSetup.ProtoReflect.Descriptor instead.
 func (*RouteSetup) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{70}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *RouteSetup) GetKeyHash() string {
@@ -9210,7 +9390,7 @@ type Route struct {
 
 func (x *Route) Reset() {
 	*x = Route{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[71]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9222,7 +9402,7 @@ func (x *Route) String() string {
 func (*Route) ProtoMessage() {}
 
 func (x *Route) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[71]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9235,7 +9415,7 @@ func (x *Route) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Route.ProtoReflect.Descriptor instead.
 func (*Route) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{71}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *Route) GetDomain() string {
@@ -9400,7 +9580,7 @@ type RouteFleet struct {
 
 func (x *RouteFleet) Reset() {
 	*x = RouteFleet{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[72]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9412,7 +9592,7 @@ func (x *RouteFleet) String() string {
 func (*RouteFleet) ProtoMessage() {}
 
 func (x *RouteFleet) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[72]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9425,7 +9605,7 @@ func (x *RouteFleet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteFleet.ProtoReflect.Descriptor instead.
 func (*RouteFleet) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{72}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *RouteFleet) GetSticky() bool {
@@ -9476,7 +9656,7 @@ type RouteRateLimit struct {
 
 func (x *RouteRateLimit) Reset() {
 	*x = RouteRateLimit{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[73]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9488,7 +9668,7 @@ func (x *RouteRateLimit) String() string {
 func (*RouteRateLimit) ProtoMessage() {}
 
 func (x *RouteRateLimit) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[73]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9501,7 +9681,7 @@ func (x *RouteRateLimit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteRateLimit.ProtoReflect.Descriptor instead.
 func (*RouteRateLimit) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{73}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *RouteRateLimit) GetRequestsPerMinute() uint32 {
@@ -9533,7 +9713,7 @@ type RouteCustomCert struct {
 
 func (x *RouteCustomCert) Reset() {
 	*x = RouteCustomCert{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[74]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9545,7 +9725,7 @@ func (x *RouteCustomCert) String() string {
 func (*RouteCustomCert) ProtoMessage() {}
 
 func (x *RouteCustomCert) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[74]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9558,7 +9738,7 @@ func (x *RouteCustomCert) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteCustomCert.ProtoReflect.Descriptor instead.
 func (*RouteCustomCert) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{74}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *RouteCustomCert) GetCertPem() string {
@@ -9631,7 +9811,7 @@ type RoutePublish struct {
 
 func (x *RoutePublish) Reset() {
 	*x = RoutePublish{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[75]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9643,7 +9823,7 @@ func (x *RoutePublish) String() string {
 func (*RoutePublish) ProtoMessage() {}
 
 func (x *RoutePublish) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[75]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9656,7 +9836,7 @@ func (x *RoutePublish) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoutePublish.ProtoReflect.Descriptor instead.
 func (*RoutePublish) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{75}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *RoutePublish) GetWay() RouteWay {
@@ -9772,7 +9952,7 @@ type RouteDnsMove struct {
 
 func (x *RouteDnsMove) Reset() {
 	*x = RouteDnsMove{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[76]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9784,7 +9964,7 @@ func (x *RouteDnsMove) String() string {
 func (*RouteDnsMove) ProtoMessage() {}
 
 func (x *RouteDnsMove) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[76]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9797,7 +9977,7 @@ func (x *RouteDnsMove) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteDnsMove.ProtoReflect.Descriptor instead.
 func (*RouteDnsMove) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{76}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *RouteDnsMove) GetProvider() string {
@@ -9847,7 +10027,7 @@ type TakeOver struct {
 
 func (x *TakeOver) Reset() {
 	*x = TakeOver{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[77]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9859,7 +10039,7 @@ func (x *TakeOver) String() string {
 func (*TakeOver) ProtoMessage() {}
 
 func (x *TakeOver) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[77]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9872,7 +10052,7 @@ func (x *TakeOver) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TakeOver.ProtoReflect.Descriptor instead.
 func (*TakeOver) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{77}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *TakeOver) GetRecordId() string {
@@ -9926,7 +10106,7 @@ type RouteRedirect struct {
 
 func (x *RouteRedirect) Reset() {
 	*x = RouteRedirect{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[78]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9938,7 +10118,7 @@ func (x *RouteRedirect) String() string {
 func (*RouteRedirect) ProtoMessage() {}
 
 func (x *RouteRedirect) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[78]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9951,7 +10131,7 @@ func (x *RouteRedirect) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteRedirect.ProtoReflect.Descriptor instead.
 func (*RouteRedirect) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{78}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *RouteRedirect) GetTo() string {
@@ -10008,7 +10188,7 @@ type RouteAccess struct {
 
 func (x *RouteAccess) Reset() {
 	*x = RouteAccess{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[79]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10020,7 +10200,7 @@ func (x *RouteAccess) String() string {
 func (*RouteAccess) ProtoMessage() {}
 
 func (x *RouteAccess) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[79]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10033,7 +10213,7 @@ func (x *RouteAccess) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteAccess.ProtoReflect.Descriptor instead.
 func (*RouteAccess) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{79}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *RouteAccess) GetAllow() []string {
@@ -10083,7 +10263,7 @@ type RouteSignIn struct {
 
 func (x *RouteSignIn) Reset() {
 	*x = RouteSignIn{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[80]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10095,7 +10275,7 @@ func (x *RouteSignIn) String() string {
 func (*RouteSignIn) ProtoMessage() {}
 
 func (x *RouteSignIn) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[80]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10108,7 +10288,7 @@ func (x *RouteSignIn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteSignIn.ProtoReflect.Descriptor instead.
 func (*RouteSignIn) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{80}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *RouteSignIn) GetProvider() string {
@@ -10183,7 +10363,7 @@ type RouteSignInProvider struct {
 
 func (x *RouteSignInProvider) Reset() {
 	*x = RouteSignInProvider{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[81]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10195,7 +10375,7 @@ func (x *RouteSignInProvider) String() string {
 func (*RouteSignInProvider) ProtoMessage() {}
 
 func (x *RouteSignInProvider) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[81]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10208,7 +10388,7 @@ func (x *RouteSignInProvider) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteSignInProvider.ProtoReflect.Descriptor instead.
 func (*RouteSignInProvider) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{81}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *RouteSignInProvider) GetIssuer() string {
@@ -10277,7 +10457,7 @@ type RouteUser struct {
 
 func (x *RouteUser) Reset() {
 	*x = RouteUser{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[82]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10289,7 +10469,7 @@ func (x *RouteUser) String() string {
 func (*RouteUser) ProtoMessage() {}
 
 func (x *RouteUser) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[82]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10302,7 +10482,7 @@ func (x *RouteUser) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteUser.ProtoReflect.Descriptor instead.
 func (*RouteUser) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{82}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *RouteUser) GetName() string {
@@ -10360,7 +10540,7 @@ type CatalogSource struct {
 
 func (x *CatalogSource) Reset() {
 	*x = CatalogSource{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[83]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10372,7 +10552,7 @@ func (x *CatalogSource) String() string {
 func (*CatalogSource) ProtoMessage() {}
 
 func (x *CatalogSource) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[83]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10385,7 +10565,7 @@ func (x *CatalogSource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CatalogSource.ProtoReflect.Descriptor instead.
 func (*CatalogSource) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{83}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *CatalogSource) GetRepository() string {
@@ -10436,7 +10616,7 @@ type ComposeTemplate struct {
 
 func (x *ComposeTemplate) Reset() {
 	*x = ComposeTemplate{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[84]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10448,7 +10628,7 @@ func (x *ComposeTemplate) String() string {
 func (*ComposeTemplate) ProtoMessage() {}
 
 func (x *ComposeTemplate) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[84]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10461,7 +10641,7 @@ func (x *ComposeTemplate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ComposeTemplate.ProtoReflect.Descriptor instead.
 func (*ComposeTemplate) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{84}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *ComposeTemplate) GetComposeYaml() string {
@@ -10505,7 +10685,7 @@ type ComposeTemplateInput struct {
 
 func (x *ComposeTemplateInput) Reset() {
 	*x = ComposeTemplateInput{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[85]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10517,7 +10697,7 @@ func (x *ComposeTemplateInput) String() string {
 func (*ComposeTemplateInput) ProtoMessage() {}
 
 func (x *ComposeTemplateInput) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[85]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10530,7 +10710,7 @@ func (x *ComposeTemplateInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ComposeTemplateInput.ProtoReflect.Descriptor instead.
 func (*ComposeTemplateInput) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{85}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *ComposeTemplateInput) GetName() string {
@@ -10574,7 +10754,7 @@ type ComposeTemplateGit struct {
 
 func (x *ComposeTemplateGit) Reset() {
 	*x = ComposeTemplateGit{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[86]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10586,7 +10766,7 @@ func (x *ComposeTemplateGit) String() string {
 func (*ComposeTemplateGit) ProtoMessage() {}
 
 func (x *ComposeTemplateGit) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[86]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10599,7 +10779,7 @@ func (x *ComposeTemplateGit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ComposeTemplateGit.ProtoReflect.Descriptor instead.
 func (*ComposeTemplateGit) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{86}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *ComposeTemplateGit) GetRepository() string {
@@ -10683,7 +10863,7 @@ type Spec struct {
 
 func (x *Spec) Reset() {
 	*x = Spec{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[87]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10695,7 +10875,7 @@ func (x *Spec) String() string {
 func (*Spec) ProtoMessage() {}
 
 func (x *Spec) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[87]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10708,7 +10888,7 @@ func (x *Spec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Spec.ProtoReflect.Descriptor instead.
 func (*Spec) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{87}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *Spec) GetKind() isSpec_Kind {
@@ -11349,7 +11529,7 @@ type AutomaticUpdateSchedule struct {
 
 func (x *AutomaticUpdateSchedule) Reset() {
 	*x = AutomaticUpdateSchedule{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[88]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11361,7 +11541,7 @@ func (x *AutomaticUpdateSchedule) String() string {
 func (*AutomaticUpdateSchedule) ProtoMessage() {}
 
 func (x *AutomaticUpdateSchedule) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[88]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11374,7 +11554,7 @@ func (x *AutomaticUpdateSchedule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AutomaticUpdateSchedule.ProtoReflect.Descriptor instead.
 func (*AutomaticUpdateSchedule) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{88}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *AutomaticUpdateSchedule) GetUpdateTime() string {
@@ -11418,7 +11598,7 @@ type SshConfig struct {
 
 func (x *SshConfig) Reset() {
 	*x = SshConfig{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[89]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11430,7 +11610,7 @@ func (x *SshConfig) String() string {
 func (*SshConfig) ProtoMessage() {}
 
 func (x *SshConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[89]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11443,7 +11623,7 @@ func (x *SshConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SshConfig.ProtoReflect.Descriptor instead.
 func (*SshConfig) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{89}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *SshConfig) GetPasswordLogin() bool {
@@ -11518,7 +11698,7 @@ type DnsCertificate struct {
 
 func (x *DnsCertificate) Reset() {
 	*x = DnsCertificate{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[90]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11530,7 +11710,7 @@ func (x *DnsCertificate) String() string {
 func (*DnsCertificate) ProtoMessage() {}
 
 func (x *DnsCertificate) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[90]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11543,7 +11723,7 @@ func (x *DnsCertificate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DnsCertificate.ProtoReflect.Descriptor instead.
 func (*DnsCertificate) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{90}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *DnsCertificate) GetDomains() []string {
@@ -11623,7 +11803,7 @@ type DnsProvider struct {
 
 func (x *DnsProvider) Reset() {
 	*x = DnsProvider{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[91]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11635,7 +11815,7 @@ func (x *DnsProvider) String() string {
 func (*DnsProvider) ProtoMessage() {}
 
 func (x *DnsProvider) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[91]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11648,7 +11828,7 @@ func (x *DnsProvider) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DnsProvider.ProtoReflect.Descriptor instead.
 func (*DnsProvider) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{91}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *DnsProvider) GetProvider() string {
@@ -11761,7 +11941,7 @@ type ConnectionSpec struct {
 
 func (x *ConnectionSpec) Reset() {
 	*x = ConnectionSpec{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[92]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11773,7 +11953,7 @@ func (x *ConnectionSpec) String() string {
 func (*ConnectionSpec) ProtoMessage() {}
 
 func (x *ConnectionSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[92]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11786,7 +11966,7 @@ func (x *ConnectionSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionSpec.ProtoReflect.Descriptor instead.
 func (*ConnectionSpec) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{92}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *ConnectionSpec) GetDisplayName() string {
@@ -11869,7 +12049,7 @@ type ConnectionCustom struct {
 
 func (x *ConnectionCustom) Reset() {
 	*x = ConnectionCustom{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[93]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11881,7 +12061,7 @@ func (x *ConnectionCustom) String() string {
 func (*ConnectionCustom) ProtoMessage() {}
 
 func (x *ConnectionCustom) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[93]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11894,7 +12074,7 @@ func (x *ConnectionCustom) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionCustom.ProtoReflect.Descriptor instead.
 func (*ConnectionCustom) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{93}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *ConnectionCustom) GetInitial() string {
@@ -11951,7 +12131,7 @@ type ConnectionCustomField struct {
 
 func (x *ConnectionCustomField) Reset() {
 	*x = ConnectionCustomField{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[94]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11963,7 +12143,7 @@ func (x *ConnectionCustomField) String() string {
 func (*ConnectionCustomField) ProtoMessage() {}
 
 func (x *ConnectionCustomField) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[94]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11976,7 +12156,7 @@ func (x *ConnectionCustomField) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionCustomField.ProtoReflect.Descriptor instead.
 func (*ConnectionCustomField) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{94}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *ConnectionCustomField) GetName() string {
@@ -12028,7 +12208,7 @@ type ConnectionCustomCheck struct {
 
 func (x *ConnectionCustomCheck) Reset() {
 	*x = ConnectionCustomCheck{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[95]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12040,7 +12220,7 @@ func (x *ConnectionCustomCheck) String() string {
 func (*ConnectionCustomCheck) ProtoMessage() {}
 
 func (x *ConnectionCustomCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[95]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12053,7 +12233,7 @@ func (x *ConnectionCustomCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionCustomCheck.ProtoReflect.Descriptor instead.
 func (*ConnectionCustomCheck) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{95}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *ConnectionCustomCheck) GetTarget() isConnectionCustomCheck_Target {
@@ -12110,7 +12290,7 @@ type ConnectionCustomTCP struct {
 
 func (x *ConnectionCustomTCP) Reset() {
 	*x = ConnectionCustomTCP{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[96]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12122,7 +12302,7 @@ func (x *ConnectionCustomTCP) String() string {
 func (*ConnectionCustomTCP) ProtoMessage() {}
 
 func (x *ConnectionCustomTCP) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[96]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12135,7 +12315,7 @@ func (x *ConnectionCustomTCP) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionCustomTCP.ProtoReflect.Descriptor instead.
 func (*ConnectionCustomTCP) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{96}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *ConnectionCustomTCP) GetHost() string {
@@ -12175,7 +12355,7 @@ type ConnectionS3 struct {
 
 func (x *ConnectionS3) Reset() {
 	*x = ConnectionS3{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[97]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12187,7 +12367,7 @@ func (x *ConnectionS3) String() string {
 func (*ConnectionS3) ProtoMessage() {}
 
 func (x *ConnectionS3) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[97]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12200,7 +12380,7 @@ func (x *ConnectionS3) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionS3.ProtoReflect.Descriptor instead.
 func (*ConnectionS3) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{97}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *ConnectionS3) GetEndpoint() string {
@@ -12263,7 +12443,7 @@ type GivenNames struct {
 
 func (x *GivenNames) Reset() {
 	*x = GivenNames{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[98]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12275,7 +12455,7 @@ func (x *GivenNames) String() string {
 func (*GivenNames) ProtoMessage() {}
 
 func (x *GivenNames) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[98]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12288,7 +12468,7 @@ func (x *GivenNames) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GivenNames.ProtoReflect.Descriptor instead.
 func (*GivenNames) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{98}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *GivenNames) GetNames() []string {
@@ -12324,7 +12504,7 @@ type ConnectionSmtp struct {
 
 func (x *ConnectionSmtp) Reset() {
 	*x = ConnectionSmtp{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[99]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12336,7 +12516,7 @@ func (x *ConnectionSmtp) String() string {
 func (*ConnectionSmtp) ProtoMessage() {}
 
 func (x *ConnectionSmtp) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[99]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12349,7 +12529,7 @@ func (x *ConnectionSmtp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionSmtp.ProtoReflect.Descriptor instead.
 func (*ConnectionSmtp) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{99}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *ConnectionSmtp) GetHost() string {
@@ -12437,7 +12617,7 @@ type RegistryLogin struct {
 
 func (x *RegistryLogin) Reset() {
 	*x = RegistryLogin{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[100]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12449,7 +12629,7 @@ func (x *RegistryLogin) String() string {
 func (*RegistryLogin) ProtoMessage() {}
 
 func (x *RegistryLogin) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[100]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12462,7 +12642,7 @@ func (x *RegistryLogin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegistryLogin.ProtoReflect.Descriptor instead.
 func (*RegistryLogin) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{100}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *RegistryLogin) GetRegistry() string {
@@ -12529,7 +12709,7 @@ type RegistryLoginEcr struct {
 
 func (x *RegistryLoginEcr) Reset() {
 	*x = RegistryLoginEcr{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[101]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12541,7 +12721,7 @@ func (x *RegistryLoginEcr) String() string {
 func (*RegistryLoginEcr) ProtoMessage() {}
 
 func (x *RegistryLoginEcr) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[101]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12554,7 +12734,7 @@ func (x *RegistryLoginEcr) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegistryLoginEcr.ProtoReflect.Descriptor instead.
 func (*RegistryLoginEcr) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{101}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *RegistryLoginEcr) GetAccessKey() string {
@@ -12615,7 +12795,7 @@ type SigninProvider struct {
 
 func (x *SigninProvider) Reset() {
 	*x = SigninProvider{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[102]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12627,7 +12807,7 @@ func (x *SigninProvider) String() string {
 func (*SigninProvider) ProtoMessage() {}
 
 func (x *SigninProvider) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[102]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12640,7 +12820,7 @@ func (x *SigninProvider) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SigninProvider.ProtoReflect.Descriptor instead.
 func (*SigninProvider) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{102}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *SigninProvider) GetDisplayName() string {
@@ -12750,7 +12930,7 @@ type GitHubApp struct {
 
 func (x *GitHubApp) Reset() {
 	*x = GitHubApp{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[103]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12762,7 +12942,7 @@ func (x *GitHubApp) String() string {
 func (*GitHubApp) ProtoMessage() {}
 
 func (x *GitHubApp) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[103]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12775,7 +12955,7 @@ func (x *GitHubApp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitHubApp.ProtoReflect.Descriptor instead.
 func (*GitHubApp) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{103}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *GitHubApp) GetAppId() int64 {
@@ -12876,7 +13056,7 @@ type GitHubInstallationReach struct {
 
 func (x *GitHubInstallationReach) Reset() {
 	*x = GitHubInstallationReach{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[104]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12888,7 +13068,7 @@ func (x *GitHubInstallationReach) String() string {
 func (*GitHubInstallationReach) ProtoMessage() {}
 
 func (x *GitHubInstallationReach) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[104]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12901,7 +13081,7 @@ func (x *GitHubInstallationReach) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitHubInstallationReach.ProtoReflect.Descriptor instead.
 func (*GitHubInstallationReach) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{104}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *GitHubInstallationReach) GetInstallationId() int64 {
@@ -12942,7 +13122,7 @@ type GitLabConnection struct {
 
 func (x *GitLabConnection) Reset() {
 	*x = GitLabConnection{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[105]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12954,7 +13134,7 @@ func (x *GitLabConnection) String() string {
 func (*GitLabConnection) ProtoMessage() {}
 
 func (x *GitLabConnection) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[105]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12967,7 +13147,7 @@ func (x *GitLabConnection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitLabConnection.ProtoReflect.Descriptor instead.
 func (*GitLabConnection) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{105}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *GitLabConnection) GetInstanceUrl() string {
@@ -13039,7 +13219,7 @@ type Task struct {
 
 func (x *Task) Reset() {
 	*x = Task{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[106]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13051,7 +13231,7 @@ func (x *Task) String() string {
 func (*Task) ProtoMessage() {}
 
 func (x *Task) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[106]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13064,7 +13244,7 @@ func (x *Task) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Task.ProtoReflect.Descriptor instead.
 func (*Task) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{106}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *Task) GetRuns() isTask_Runs {
@@ -13190,7 +13370,7 @@ type TaskShell struct {
 
 func (x *TaskShell) Reset() {
 	*x = TaskShell{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[107]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13202,7 +13382,7 @@ func (x *TaskShell) String() string {
 func (*TaskShell) ProtoMessage() {}
 
 func (x *TaskShell) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[107]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13215,7 +13395,7 @@ func (x *TaskShell) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskShell.ProtoReflect.Descriptor instead.
 func (*TaskShell) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{107}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *TaskShell) GetCommand() string {
@@ -13247,7 +13427,7 @@ type TaskApp struct {
 
 func (x *TaskApp) Reset() {
 	*x = TaskApp{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[108]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13259,7 +13439,7 @@ func (x *TaskApp) String() string {
 func (*TaskApp) ProtoMessage() {}
 
 func (x *TaskApp) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[108]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13272,7 +13452,7 @@ func (x *TaskApp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskApp.ProtoReflect.Descriptor instead.
 func (*TaskApp) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{108}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *TaskApp) GetService() string {
@@ -13305,7 +13485,7 @@ type TaskRequest struct {
 
 func (x *TaskRequest) Reset() {
 	*x = TaskRequest{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[109]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13317,7 +13497,7 @@ func (x *TaskRequest) String() string {
 func (*TaskRequest) ProtoMessage() {}
 
 func (x *TaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[109]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13330,7 +13510,7 @@ func (x *TaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskRequest.ProtoReflect.Descriptor instead.
 func (*TaskRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{109}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *TaskRequest) GetUrl() string {
@@ -13385,7 +13565,7 @@ type AlertRule struct {
 
 func (x *AlertRule) Reset() {
 	*x = AlertRule{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[110]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13397,7 +13577,7 @@ func (x *AlertRule) String() string {
 func (*AlertRule) ProtoMessage() {}
 
 func (x *AlertRule) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[110]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13410,7 +13590,7 @@ func (x *AlertRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AlertRule.ProtoReflect.Descriptor instead.
 func (*AlertRule) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{110}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *AlertRule) GetCondition() AlertRule_Condition {
@@ -13506,7 +13686,7 @@ type AlertCheck struct {
 
 func (x *AlertCheck) Reset() {
 	*x = AlertCheck{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[111]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13518,7 +13698,7 @@ func (x *AlertCheck) String() string {
 func (*AlertCheck) ProtoMessage() {}
 
 func (x *AlertCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[111]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13531,7 +13711,7 @@ func (x *AlertCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AlertCheck.ProtoReflect.Descriptor instead.
 func (*AlertCheck) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{111}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *AlertCheck) GetAddress() string {
@@ -13625,7 +13805,7 @@ type AlertChannel struct {
 
 func (x *AlertChannel) Reset() {
 	*x = AlertChannel{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[112]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13637,7 +13817,7 @@ func (x *AlertChannel) String() string {
 func (*AlertChannel) ProtoMessage() {}
 
 func (x *AlertChannel) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[112]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13650,7 +13830,7 @@ func (x *AlertChannel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AlertChannel.ProtoReflect.Descriptor instead.
 func (*AlertChannel) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{112}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *AlertChannel) GetTo() isAlertChannel_To {
@@ -13775,7 +13955,7 @@ type AlertWebhook struct {
 
 func (x *AlertWebhook) Reset() {
 	*x = AlertWebhook{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[113]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13787,7 +13967,7 @@ func (x *AlertWebhook) String() string {
 func (*AlertWebhook) ProtoMessage() {}
 
 func (x *AlertWebhook) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[113]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13800,7 +13980,7 @@ func (x *AlertWebhook) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AlertWebhook.ProtoReflect.Descriptor instead.
 func (*AlertWebhook) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{113}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *AlertWebhook) GetUrl() string {
@@ -13848,7 +14028,7 @@ type AlertEmail struct {
 
 func (x *AlertEmail) Reset() {
 	*x = AlertEmail{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[114]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13860,7 +14040,7 @@ func (x *AlertEmail) String() string {
 func (*AlertEmail) ProtoMessage() {}
 
 func (x *AlertEmail) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[114]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13873,7 +14053,7 @@ func (x *AlertEmail) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AlertEmail.ProtoReflect.Descriptor instead.
 func (*AlertEmail) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{114}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *AlertEmail) GetHost() string {
@@ -13951,7 +14131,7 @@ type AlertNtfy struct {
 
 func (x *AlertNtfy) Reset() {
 	*x = AlertNtfy{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[115]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13963,7 +14143,7 @@ func (x *AlertNtfy) String() string {
 func (*AlertNtfy) ProtoMessage() {}
 
 func (x *AlertNtfy) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[115]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13976,7 +14156,7 @@ func (x *AlertNtfy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AlertNtfy.ProtoReflect.Descriptor instead.
 func (*AlertNtfy) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{115}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *AlertNtfy) GetServer() string {
@@ -14014,7 +14194,7 @@ type AlertSlack struct {
 
 func (x *AlertSlack) Reset() {
 	*x = AlertSlack{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[116]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14026,7 +14206,7 @@ func (x *AlertSlack) String() string {
 func (*AlertSlack) ProtoMessage() {}
 
 func (x *AlertSlack) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[116]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14039,7 +14219,7 @@ func (x *AlertSlack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AlertSlack.ProtoReflect.Descriptor instead.
 func (*AlertSlack) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{116}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{117}
 }
 
 func (x *AlertSlack) GetUrl() string {
@@ -14063,7 +14243,7 @@ type AlertDiscord struct {
 
 func (x *AlertDiscord) Reset() {
 	*x = AlertDiscord{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[117]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14075,7 +14255,7 @@ func (x *AlertDiscord) String() string {
 func (*AlertDiscord) ProtoMessage() {}
 
 func (x *AlertDiscord) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[117]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14088,7 +14268,7 @@ func (x *AlertDiscord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AlertDiscord.ProtoReflect.Descriptor instead.
 func (*AlertDiscord) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{117}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *AlertDiscord) GetUrl() string {
@@ -14113,7 +14293,7 @@ type AlertTelegram struct {
 
 func (x *AlertTelegram) Reset() {
 	*x = AlertTelegram{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[118]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14125,7 +14305,7 @@ func (x *AlertTelegram) String() string {
 func (*AlertTelegram) ProtoMessage() {}
 
 func (x *AlertTelegram) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[118]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14138,7 +14318,7 @@ func (x *AlertTelegram) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AlertTelegram.ProtoReflect.Descriptor instead.
 func (*AlertTelegram) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{118}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *AlertTelegram) GetBotToken() string {
@@ -14180,7 +14360,7 @@ type ServerHost struct {
 
 func (x *ServerHost) Reset() {
 	*x = ServerHost{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[119]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14192,7 +14372,7 @@ func (x *ServerHost) String() string {
 func (*ServerHost) ProtoMessage() {}
 
 func (x *ServerHost) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[119]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14205,7 +14385,7 @@ func (x *ServerHost) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ServerHost.ProtoReflect.Descriptor instead.
 func (*ServerHost) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{119}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *ServerHost) GetLabels() map[string]string {
@@ -14289,7 +14469,7 @@ type Link struct {
 
 func (x *Link) Reset() {
 	*x = Link{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[120]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14301,7 +14481,7 @@ func (x *Link) String() string {
 func (*Link) ProtoMessage() {}
 
 func (x *Link) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[120]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14314,7 +14494,7 @@ func (x *Link) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Link.ProtoReflect.Descriptor instead.
 func (*Link) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{120}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *Link) GetReplicaServer() string {
@@ -14469,7 +14649,7 @@ type LinkAccept struct {
 
 func (x *LinkAccept) Reset() {
 	*x = LinkAccept{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[121]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14481,7 +14661,7 @@ func (x *LinkAccept) String() string {
 func (*LinkAccept) ProtoMessage() {}
 
 func (x *LinkAccept) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[121]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14494,7 +14674,7 @@ func (x *LinkAccept) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LinkAccept.ProtoReflect.Descriptor instead.
 func (*LinkAccept) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{121}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *LinkAccept) GetEngine() LinkEngine {
@@ -14541,7 +14721,7 @@ type LinkSet struct {
 
 func (x *LinkSet) Reset() {
 	*x = LinkSet{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[122]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14553,7 +14733,7 @@ func (x *LinkSet) String() string {
 func (*LinkSet) ProtoMessage() {}
 
 func (x *LinkSet) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[122]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14566,7 +14746,7 @@ func (x *LinkSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LinkSet.ProtoReflect.Descriptor instead.
 func (*LinkSet) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{122}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *LinkSet) GetName() string {
@@ -14667,7 +14847,7 @@ type DockerDaemon struct {
 
 func (x *DockerDaemon) Reset() {
 	*x = DockerDaemon{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[123]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14679,7 +14859,7 @@ func (x *DockerDaemon) String() string {
 func (*DockerDaemon) ProtoMessage() {}
 
 func (x *DockerDaemon) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[123]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14692,7 +14872,7 @@ func (x *DockerDaemon) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerDaemon.ProtoReflect.Descriptor instead.
 func (*DockerDaemon) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{123}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{124}
 }
 
 func (x *DockerDaemon) GetMirrors() *DockerRegistryMirrors {
@@ -14733,7 +14913,7 @@ type DockerRegistryMirrors struct {
 
 func (x *DockerRegistryMirrors) Reset() {
 	*x = DockerRegistryMirrors{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[124]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14745,7 +14925,7 @@ func (x *DockerRegistryMirrors) String() string {
 func (*DockerRegistryMirrors) ProtoMessage() {}
 
 func (x *DockerRegistryMirrors) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[124]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14758,7 +14938,7 @@ func (x *DockerRegistryMirrors) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerRegistryMirrors.ProtoReflect.Descriptor instead.
 func (*DockerRegistryMirrors) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{124}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{125}
 }
 
 func (x *DockerRegistryMirrors) GetUrls() []string {
@@ -14780,7 +14960,7 @@ type DockerDaemonLogging struct {
 
 func (x *DockerDaemonLogging) Reset() {
 	*x = DockerDaemonLogging{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[125]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14792,7 +14972,7 @@ func (x *DockerDaemonLogging) String() string {
 func (*DockerDaemonLogging) ProtoMessage() {}
 
 func (x *DockerDaemonLogging) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[125]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14805,7 +14985,7 @@ func (x *DockerDaemonLogging) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerDaemonLogging.ProtoReflect.Descriptor instead.
 func (*DockerDaemonLogging) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{125}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{126}
 }
 
 func (x *DockerDaemonLogging) GetDriver() string {
@@ -14839,7 +15019,7 @@ type DockerDefaultAddressPools struct {
 
 func (x *DockerDefaultAddressPools) Reset() {
 	*x = DockerDefaultAddressPools{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[126]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14851,7 +15031,7 @@ func (x *DockerDefaultAddressPools) String() string {
 func (*DockerDefaultAddressPools) ProtoMessage() {}
 
 func (x *DockerDefaultAddressPools) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[126]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14864,7 +15044,7 @@ func (x *DockerDefaultAddressPools) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerDefaultAddressPools.ProtoReflect.Descriptor instead.
 func (*DockerDefaultAddressPools) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{126}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{127}
 }
 
 func (x *DockerDefaultAddressPools) GetPools() []*DockerAddressPool {
@@ -14885,7 +15065,7 @@ type DockerAddressPool struct {
 
 func (x *DockerAddressPool) Reset() {
 	*x = DockerAddressPool{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[127]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[128]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14897,7 +15077,7 @@ func (x *DockerAddressPool) String() string {
 func (*DockerAddressPool) ProtoMessage() {}
 
 func (x *DockerAddressPool) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[127]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[128]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14910,7 +15090,7 @@ func (x *DockerAddressPool) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DockerAddressPool.ProtoReflect.Descriptor instead.
 func (*DockerAddressPool) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{127}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{128}
 }
 
 func (x *DockerAddressPool) GetBase() string {
@@ -14938,7 +15118,7 @@ type ContainerLogging struct {
 
 func (x *ContainerLogging) Reset() {
 	*x = ContainerLogging{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[128]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[129]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14950,7 +15130,7 @@ func (x *ContainerLogging) String() string {
 func (*ContainerLogging) ProtoMessage() {}
 
 func (x *ContainerLogging) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[128]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[129]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14963,7 +15143,7 @@ func (x *ContainerLogging) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerLogging.ProtoReflect.Descriptor instead.
 func (*ContainerLogging) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{128}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{129}
 }
 
 func (x *ContainerLogging) GetMode() ContainerLoggingMode {
@@ -15031,7 +15211,7 @@ type GitDeployKey struct {
 
 func (x *GitDeployKey) Reset() {
 	*x = GitDeployKey{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[129]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[130]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15043,7 +15223,7 @@ func (x *GitDeployKey) String() string {
 func (*GitDeployKey) ProtoMessage() {}
 
 func (x *GitDeployKey) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[129]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[130]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15056,7 +15236,7 @@ func (x *GitDeployKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitDeployKey.ProtoReflect.Descriptor instead.
 func (*GitDeployKey) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{129}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{130}
 }
 
 func (x *GitDeployKey) GetRepository() string {
@@ -15220,7 +15400,7 @@ type FleetMesh struct {
 
 func (x *FleetMesh) Reset() {
 	*x = FleetMesh{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[130]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[131]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15232,7 +15412,7 @@ func (x *FleetMesh) String() string {
 func (*FleetMesh) ProtoMessage() {}
 
 func (x *FleetMesh) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[130]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[131]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15245,7 +15425,7 @@ func (x *FleetMesh) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetMesh.ProtoReflect.Descriptor instead.
 func (*FleetMesh) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{130}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{131}
 }
 
 func (x *FleetMesh) GetOverlay() string {
@@ -15337,7 +15517,7 @@ type FleetMeshCandidate struct {
 
 func (x *FleetMeshCandidate) Reset() {
 	*x = FleetMeshCandidate{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[131]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[132]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15349,7 +15529,7 @@ func (x *FleetMeshCandidate) String() string {
 func (*FleetMeshCandidate) ProtoMessage() {}
 
 func (x *FleetMeshCandidate) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[131]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[132]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15362,7 +15542,7 @@ func (x *FleetMeshCandidate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetMeshCandidate.ProtoReflect.Descriptor instead.
 func (*FleetMeshCandidate) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{131}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{132}
 }
 
 func (x *FleetMeshCandidate) GetServerId() string {
@@ -15414,7 +15594,7 @@ type FleetMeshPath struct {
 
 func (x *FleetMeshPath) Reset() {
 	*x = FleetMeshPath{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[132]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[133]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15426,7 +15606,7 @@ func (x *FleetMeshPath) String() string {
 func (*FleetMeshPath) ProtoMessage() {}
 
 func (x *FleetMeshPath) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[132]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[133]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15439,7 +15619,7 @@ func (x *FleetMeshPath) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetMeshPath.ProtoReflect.Descriptor instead.
 func (*FleetMeshPath) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{132}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{133}
 }
 
 func (x *FleetMeshPath) GetFirstServer() string {
@@ -15566,7 +15746,7 @@ type FleetMeshPathRejection struct {
 
 func (x *FleetMeshPathRejection) Reset() {
 	*x = FleetMeshPathRejection{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[133]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[134]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15578,7 +15758,7 @@ func (x *FleetMeshPathRejection) String() string {
 func (*FleetMeshPathRejection) ProtoMessage() {}
 
 func (x *FleetMeshPathRejection) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[133]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[134]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15591,7 +15771,7 @@ func (x *FleetMeshPathRejection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetMeshPathRejection.ProtoReflect.Descriptor instead.
 func (*FleetMeshPathRejection) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{133}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{134}
 }
 
 func (x *FleetMeshPathRejection) GetSelection() *FleetMeshPath {
@@ -15631,7 +15811,7 @@ type FleetMeshMember struct {
 
 func (x *FleetMeshMember) Reset() {
 	*x = FleetMeshMember{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[134]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[135]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15643,7 +15823,7 @@ func (x *FleetMeshMember) String() string {
 func (*FleetMeshMember) ProtoMessage() {}
 
 func (x *FleetMeshMember) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[134]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[135]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15656,7 +15836,7 @@ func (x *FleetMeshMember) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetMeshMember.ProtoReflect.Descriptor instead.
 func (*FleetMeshMember) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{134}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{135}
 }
 
 func (x *FleetMeshMember) GetTransitPublicKey() []byte {
@@ -15723,7 +15903,7 @@ type FleetMeshLink struct {
 
 func (x *FleetMeshLink) Reset() {
 	*x = FleetMeshLink{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[135]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[136]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15735,7 +15915,7 @@ func (x *FleetMeshLink) String() string {
 func (*FleetMeshLink) ProtoMessage() {}
 
 func (x *FleetMeshLink) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[135]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[136]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15748,7 +15928,7 @@ func (x *FleetMeshLink) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetMeshLink.ProtoReflect.Descriptor instead.
 func (*FleetMeshLink) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{135}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{136}
 }
 
 func (x *FleetMeshLink) GetFirstServer() string {
@@ -15807,7 +15987,7 @@ type FleetMeshRetired struct {
 
 func (x *FleetMeshRetired) Reset() {
 	*x = FleetMeshRetired{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[136]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[137]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15819,7 +15999,7 @@ func (x *FleetMeshRetired) String() string {
 func (*FleetMeshRetired) ProtoMessage() {}
 
 func (x *FleetMeshRetired) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[136]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[137]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15832,7 +16012,7 @@ func (x *FleetMeshRetired) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetMeshRetired.ProtoReflect.Descriptor instead.
 func (*FleetMeshRetired) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{136}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{137}
 }
 
 func (x *FleetMeshRetired) GetServerId() string {
@@ -15920,7 +16100,7 @@ type PostgresReplica struct {
 
 func (x *PostgresReplica) Reset() {
 	*x = PostgresReplica{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[137]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[138]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15932,7 +16112,7 @@ func (x *PostgresReplica) String() string {
 func (*PostgresReplica) ProtoMessage() {}
 
 func (x *PostgresReplica) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[137]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[138]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15945,7 +16125,7 @@ func (x *PostgresReplica) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PostgresReplica.ProtoReflect.Descriptor instead.
 func (*PostgresReplica) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{137}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{138}
 }
 
 func (x *PostgresReplica) GetDatabaseId() string {
@@ -16180,7 +16360,7 @@ type PostgresReplicaAccount struct {
 
 func (x *PostgresReplicaAccount) Reset() {
 	*x = PostgresReplicaAccount{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[138]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[139]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16192,7 +16372,7 @@ func (x *PostgresReplicaAccount) String() string {
 func (*PostgresReplicaAccount) ProtoMessage() {}
 
 func (x *PostgresReplicaAccount) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[138]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[139]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16205,7 +16385,7 @@ func (x *PostgresReplicaAccount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PostgresReplicaAccount.ProtoReflect.Descriptor instead.
 func (*PostgresReplicaAccount) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{138}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{139}
 }
 
 func (x *PostgresReplicaAccount) GetName() string {
@@ -16267,7 +16447,7 @@ type CloudProject struct {
 
 func (x *CloudProject) Reset() {
 	*x = CloudProject{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[139]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[140]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16279,7 +16459,7 @@ func (x *CloudProject) String() string {
 func (*CloudProject) ProtoMessage() {}
 
 func (x *CloudProject) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[139]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[140]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16292,7 +16472,7 @@ func (x *CloudProject) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloudProject.ProtoReflect.Descriptor instead.
 func (*CloudProject) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{139}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{140}
 }
 
 func (x *CloudProject) GetProvider() string {
@@ -16327,7 +16507,7 @@ type CloudServerSpec struct {
 
 func (x *CloudServerSpec) Reset() {
 	*x = CloudServerSpec{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[140]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[141]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16339,7 +16519,7 @@ func (x *CloudServerSpec) String() string {
 func (*CloudServerSpec) ProtoMessage() {}
 
 func (x *CloudServerSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[140]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[141]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16352,7 +16532,7 @@ func (x *CloudServerSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloudServerSpec.ProtoReflect.Descriptor instead.
 func (*CloudServerSpec) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{140}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{141}
 }
 
 func (x *CloudServerSpec) GetProvider() string {
@@ -16434,7 +16614,7 @@ type FleetEntry struct {
 
 func (x *FleetEntry) Reset() {
 	*x = FleetEntry{}
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[141]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[142]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16446,7 +16626,7 @@ func (x *FleetEntry) String() string {
 func (*FleetEntry) ProtoMessage() {}
 
 func (x *FleetEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[141]
+	mi := &file_dockwell_resource_v1alpha1_specs_proto_msgTypes[142]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16459,7 +16639,7 @@ func (x *FleetEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FleetEntry.ProtoReflect.Descriptor instead.
 func (*FleetEntry) Descriptor() ([]byte, []int) {
-	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{141}
+	return file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP(), []int{142}
 }
 
 func (x *FleetEntry) GetProvider() string {
@@ -16940,7 +17120,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"protection\x18\x02 \x01(\x0e2&.dockwell.resource.v1alpha1.ProtectionR\n" +
 	"protection\x12N\n" +
 	"\apreview\x18\xee\x05 \x01(\v2).dockwell.resource.v1alpha1.PreviewSourceB\b\xe2A\x01\x03\xd0\xf3\x18\x01R\apreview\x12L\n" +
-	"\bpreviews\x18\xef\x05 \x01(\v2).dockwell.resource.v1alpha1.PreviewPolicyB\x04\xd0\xf3\x18\x01R\bpreviews\"\xb7\x02\n" +
+	"\bpreviews\x18\xef\x05 \x01(\v2).dockwell.resource.v1alpha1.PreviewPolicyB\x04\xd0\xf3\x18\x01R\bpreviews\"\xdb\x02\n" +
 	"\rPreviewSource\x122\n" +
 	"\x15source_environment_id\x18\x01 \x01(\tR\x13sourceEnvironmentId\x12#\n" +
 	"\rrepository_id\x18\x02 \x01(\tR\frepositoryId\x12!\n" +
@@ -16951,14 +17131,27 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x12base_repository_id\x18\x05 \x01(\tR\x10baseRepositoryId\x12,\n" +
 	"\x12head_repository_id\x18\x06 \x01(\tR\x10headRepositoryId\x12\x16\n" +
 	"\x06branch\x18\a \x01(\tR\x06branch\x12\x16\n" +
-	"\x06commit\x18\b \x01(\tR\x06commit\"\xb6\x01\n" +
+	"\x06commit\x18\b \x01(\tR\x06commit\x12\"\n" +
+	"\fcapabilities\x18\t \x03(\tR\fcapabilities\"A\n" +
+	"\fPreviewGrant\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x12\n" +
+	"\x04role\x18\x02 \x01(\tR\x04role\"\x96\x04\n" +
 	"\rPreviewPolicy\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x16\n" +
 	"\x06server\x18\x02 \x01(\tR\x06server\x12\x12\n" +
 	"\x04zone\x18\x03 \x01(\tR\x04zone\x12\x19\n" +
 	"\bttl_days\x18\x04 \x01(\rR\attlDays\x12!\n" +
 	"\fmax_previews\x18\x05 \x01(\rR\vmaxPreviews\x12!\n" +
-	"\fdns_provider\x18\x06 \x01(\tR\vdnsProvider\"\xcf\a\n" +
+	"\fdns_provider\x18\x06 \x01(\tR\vdnsProvider\x12#\n" +
+	"\rrepository_id\x18\a \x01(\x03R\frepositoryId\x12'\n" +
+	"\x0frepository_name\x18\b \x01(\tR\x0erepositoryName\x12J\n" +
+	"\tselection\x18\t \x01(\x0e2,.dockwell.resource.v1alpha1.PreviewSelectionR\tselection\x12\x14\n" +
+	"\x05label\x18\n" +
+	" \x01(\tR\x05label\x12%\n" +
+	"\x0einclude_drafts\x18\v \x01(\bR\rincludeDrafts\x12.\n" +
+	"\x0eeditor_user_id\x18\f \x01(\tB\b\xe2A\x01\x03\xd0\xf3\x18\x01R\feditorUserId\x12W\n" +
+	"\reditor_grants\x18\r \x03(\v2(.dockwell.resource.v1alpha1.PreviewGrantB\b\xe2A\x01\x03\xd0\xf3\x18\x01R\feditorGrants\"\xcf\a\n" +
 	"\aService\x129\n" +
 	"\x03app\x18\x01 \x01(\v2%.dockwell.resource.v1alpha1.ContainerH\x00R\x03app\x12P\n" +
 	"\tvariables\x18\x02 \x03(\v22.dockwell.resource.v1alpha1.Service.VariablesEntryR\tvariables\x12J\n" +
@@ -17925,7 +18118,11 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x13WebsitePathRuleKind\x12&\n" +
 	"\"WEBSITE_PATH_RULE_KIND_UNSPECIFIED\x10\x00\x12#\n" +
 	"\x1fWEBSITE_PATH_RULE_KIND_REDIRECT\x10\x01\x12\"\n" +
-	"\x1eWEBSITE_PATH_RULE_KIND_REWRITE\x10\x02*W\n" +
+	"\x1eWEBSITE_PATH_RULE_KIND_REWRITE\x10\x02*m\n" +
+	"\x10PreviewSelection\x12!\n" +
+	"\x1dPREVIEW_SELECTION_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15PREVIEW_SELECTION_ALL\x10\x01\x12\x1b\n" +
+	"\x17PREVIEW_SELECTION_LABEL\x10\x02*W\n" +
 	"\n" +
 	"Protection\x12\x1a\n" +
 	"\x16PROTECTION_UNSPECIFIED\x10\x00\x12\x18\n" +
@@ -18058,8 +18255,8 @@ func file_dockwell_resource_v1alpha1_specs_proto_rawDescGZIP() []byte {
 	return file_dockwell_resource_v1alpha1_specs_proto_rawDescData
 }
 
-var file_dockwell_resource_v1alpha1_specs_proto_enumTypes = make([]protoimpl.EnumInfo, 30)
-var file_dockwell_resource_v1alpha1_specs_proto_msgTypes = make([]protoimpl.MessageInfo, 170)
+var file_dockwell_resource_v1alpha1_specs_proto_enumTypes = make([]protoimpl.EnumInfo, 31)
+var file_dockwell_resource_v1alpha1_specs_proto_msgTypes = make([]protoimpl.MessageInfo, 171)
 var file_dockwell_resource_v1alpha1_specs_proto_goTypes = []any{
 	(DesiredRunState)(0),              // 0: dockwell.resource.v1alpha1.DesiredRunState
 	(RolloutOrder)(0),                 // 1: dockwell.resource.v1alpha1.RolloutOrder
@@ -18069,425 +18266,429 @@ var file_dockwell_resource_v1alpha1_specs_proto_goTypes = []any{
 	(FirewallAction)(0),               // 5: dockwell.resource.v1alpha1.FirewallAction
 	(WebsitePauseMode)(0),             // 6: dockwell.resource.v1alpha1.WebsitePauseMode
 	(WebsitePathRuleKind)(0),          // 7: dockwell.resource.v1alpha1.WebsitePathRuleKind
-	(Protection)(0),                   // 8: dockwell.resource.v1alpha1.Protection
-	(DatabaseFailoverMode)(0),         // 9: dockwell.resource.v1alpha1.DatabaseFailoverMode
-	(Encoding)(0),                     // 10: dockwell.resource.v1alpha1.Encoding
-	(RouteWay)(0),                     // 11: dockwell.resource.v1alpha1.RouteWay
-	(CatalogFormat)(0),                // 12: dockwell.resource.v1alpha1.CatalogFormat
-	(ComposeTemplateInputKind)(0),     // 13: dockwell.resource.v1alpha1.ComposeTemplateInputKind
-	(ConnectionCustomType)(0),         // 14: dockwell.resource.v1alpha1.ConnectionCustomType
-	(ConnectionReach)(0),              // 15: dockwell.resource.v1alpha1.ConnectionReach
-	(SmtpSecurity)(0),                 // 16: dockwell.resource.v1alpha1.SmtpSecurity
-	(LinkKind)(0),                     // 17: dockwell.resource.v1alpha1.LinkKind
-	(LinkFeature)(0),                  // 18: dockwell.resource.v1alpha1.LinkFeature
-	(LinkEngine)(0),                   // 19: dockwell.resource.v1alpha1.LinkEngine
-	(LinkPart)(0),                     // 20: dockwell.resource.v1alpha1.LinkPart
-	(ContainerLoggingMode)(0),         // 21: dockwell.resource.v1alpha1.ContainerLoggingMode
-	(ReplicaEngine)(0),                // 22: dockwell.resource.v1alpha1.ReplicaEngine
-	(AutoUpdate_Level)(0),             // 23: dockwell.resource.v1alpha1.AutoUpdate.Level
-	(ImageBuild_Builder)(0),           // 24: dockwell.resource.v1alpha1.ImageBuild.Builder
-	(BackupPolicy_Every)(0),           // 25: dockwell.resource.v1alpha1.BackupPolicy.Every
-	(BackupPolicy_Drill)(0),           // 26: dockwell.resource.v1alpha1.BackupPolicy.Drill
-	(AlertRule_Condition)(0),          // 27: dockwell.resource.v1alpha1.AlertRule.Condition
-	(AlertRule_Severity)(0),           // 28: dockwell.resource.v1alpha1.AlertRule.Severity
-	(AlertEmail_Security)(0),          // 29: dockwell.resource.v1alpha1.AlertEmail.Security
-	(*Container)(nil),                 // 30: dockwell.resource.v1alpha1.Container
-	(*Device)(nil),                    // 31: dockwell.resource.v1alpha1.Device
-	(*Gpus)(nil),                      // 32: dockwell.resource.v1alpha1.Gpus
-	(*Ulimit)(nil),                    // 33: dockwell.resource.v1alpha1.Ulimit
-	(*Tmpfs)(nil),                     // 34: dockwell.resource.v1alpha1.Tmpfs
-	(*Resources)(nil),                 // 35: dockwell.resource.v1alpha1.Resources
-	(*Rollout)(nil),                   // 36: dockwell.resource.v1alpha1.Rollout
-	(*Mount)(nil),                     // 37: dockwell.resource.v1alpha1.Mount
-	(*MountFile)(nil),                 // 38: dockwell.resource.v1alpha1.MountFile
-	(*SecretFileMount)(nil),           // 39: dockwell.resource.v1alpha1.SecretFileMount
-	(*Healthcheck)(nil),               // 40: dockwell.resource.v1alpha1.Healthcheck
-	(*HttpCheck)(nil),                 // 41: dockwell.resource.v1alpha1.HttpCheck
-	(*TcpCheck)(nil),                  // 42: dockwell.resource.v1alpha1.TcpCheck
-	(*PortMapping)(nil),               // 43: dockwell.resource.v1alpha1.PortMapping
-	(*FirewallRule)(nil),              // 44: dockwell.resource.v1alpha1.FirewallRule
-	(*FirewallPolicy)(nil),            // 45: dockwell.resource.v1alpha1.FirewallPolicy
-	(*Jail)(nil),                      // 46: dockwell.resource.v1alpha1.Jail
-	(*BuildServer)(nil),               // 47: dockwell.resource.v1alpha1.BuildServer
-	(*BuildRegistry)(nil),             // 48: dockwell.resource.v1alpha1.BuildRegistry
-	(*Project)(nil),                   // 49: dockwell.resource.v1alpha1.Project
-	(*Website)(nil),                   // 50: dockwell.resource.v1alpha1.Website
-	(*WebsiteRules)(nil),              // 51: dockwell.resource.v1alpha1.WebsiteRules
-	(*WebsiteBasicAuth)(nil),          // 52: dockwell.resource.v1alpha1.WebsiteBasicAuth
-	(*WebsiteBasicAuthUser)(nil),      // 53: dockwell.resource.v1alpha1.WebsiteBasicAuthUser
-	(*WebsiteCors)(nil),               // 54: dockwell.resource.v1alpha1.WebsiteCors
-	(*WebsiteRateLimit)(nil),          // 55: dockwell.resource.v1alpha1.WebsiteRateLimit
-	(*WebsitePathRule)(nil),           // 56: dockwell.resource.v1alpha1.WebsitePathRule
-	(*WebsiteSubpathProxy)(nil),       // 57: dockwell.resource.v1alpha1.WebsiteSubpathProxy
-	(*WebsiteHeader)(nil),             // 58: dockwell.resource.v1alpha1.WebsiteHeader
-	(*WebsiteStaticCache)(nil),        // 59: dockwell.resource.v1alpha1.WebsiteStaticCache
-	(*WebsitePhp)(nil),                // 60: dockwell.resource.v1alpha1.WebsitePhp
-	(*WebsiteFolder)(nil),             // 61: dockwell.resource.v1alpha1.WebsiteFolder
-	(*WebsiteProxy)(nil),              // 62: dockwell.resource.v1alpha1.WebsiteProxy
-	(*CatalogPin)(nil),                // 63: dockwell.resource.v1alpha1.CatalogPin
-	(*AppOwner)(nil),                  // 64: dockwell.resource.v1alpha1.AppOwner
-	(*OwnerRun)(nil),                  // 65: dockwell.resource.v1alpha1.OwnerRun
-	(*OwnerStep)(nil),                 // 66: dockwell.resource.v1alpha1.OwnerStep
-	(*OwnerCommand)(nil),              // 67: dockwell.resource.v1alpha1.OwnerCommand
-	(*OwnerRequest)(nil),              // 68: dockwell.resource.v1alpha1.OwnerRequest
-	(*OwnerCheck)(nil),                // 69: dockwell.resource.v1alpha1.OwnerCheck
-	(*PinnedNeed)(nil),                // 70: dockwell.resource.v1alpha1.PinnedNeed
-	(*Environment)(nil),               // 71: dockwell.resource.v1alpha1.Environment
-	(*PreviewSource)(nil),             // 72: dockwell.resource.v1alpha1.PreviewSource
-	(*PreviewPolicy)(nil),             // 73: dockwell.resource.v1alpha1.PreviewPolicy
-	(*Service)(nil),                   // 74: dockwell.resource.v1alpha1.Service
-	(*DatabaseFailover)(nil),          // 75: dockwell.resource.v1alpha1.DatabaseFailover
-	(*Placement)(nil),                 // 76: dockwell.resource.v1alpha1.Placement
-	(*FleetLossPolicy)(nil),           // 77: dockwell.resource.v1alpha1.FleetLossPolicy
-	(*AutoUpdate)(nil),                // 78: dockwell.resource.v1alpha1.AutoUpdate
-	(*ImageBuild)(nil),                // 79: dockwell.resource.v1alpha1.ImageBuild
-	(*GitSource)(nil),                 // 80: dockwell.resource.v1alpha1.GitSource
-	(*Runtime)(nil),                   // 81: dockwell.resource.v1alpha1.Runtime
-	(*Variable)(nil),                  // 82: dockwell.resource.v1alpha1.Variable
-	(*Secret)(nil),                    // 83: dockwell.resource.v1alpha1.Secret
-	(*ValueFrom)(nil),                 // 84: dockwell.resource.v1alpha1.ValueFrom
-	(*ConnectionRef)(nil),             // 85: dockwell.resource.v1alpha1.ConnectionRef
-	(*ValueTemplate)(nil),             // 86: dockwell.resource.v1alpha1.ValueTemplate
-	(*TemplateName)(nil),              // 87: dockwell.resource.v1alpha1.TemplateName
-	(*ValueRef)(nil),                  // 88: dockwell.resource.v1alpha1.ValueRef
-	(*Volume)(nil),                    // 89: dockwell.resource.v1alpha1.Volume
-	(*DatabaseUser)(nil),              // 90: dockwell.resource.v1alpha1.DatabaseUser
-	(*DatabaseCopy)(nil),              // 91: dockwell.resource.v1alpha1.DatabaseCopy
-	(*LogicalDatabase)(nil),           // 92: dockwell.resource.v1alpha1.LogicalDatabase
-	(*BackupPolicy)(nil),              // 93: dockwell.resource.v1alpha1.BackupPolicy
-	(*BackupDestination)(nil),         // 94: dockwell.resource.v1alpha1.BackupDestination
-	(*BackupDestinationSftp)(nil),     // 95: dockwell.resource.v1alpha1.BackupDestinationSftp
-	(*Network)(nil),                   // 96: dockwell.resource.v1alpha1.Network
-	(*NetworkIPAM)(nil),               // 97: dockwell.resource.v1alpha1.NetworkIPAM
-	(*NetworkIPAMPool)(nil),           // 98: dockwell.resource.v1alpha1.NetworkIPAMPool
-	(*NetworkMember)(nil),             // 99: dockwell.resource.v1alpha1.NetworkMember
-	(*RouteSetup)(nil),                // 100: dockwell.resource.v1alpha1.RouteSetup
-	(*Route)(nil),                     // 101: dockwell.resource.v1alpha1.Route
-	(*RouteFleet)(nil),                // 102: dockwell.resource.v1alpha1.RouteFleet
-	(*RouteRateLimit)(nil),            // 103: dockwell.resource.v1alpha1.RouteRateLimit
-	(*RouteCustomCert)(nil),           // 104: dockwell.resource.v1alpha1.RouteCustomCert
-	(*RoutePublish)(nil),              // 105: dockwell.resource.v1alpha1.RoutePublish
-	(*RouteDnsMove)(nil),              // 106: dockwell.resource.v1alpha1.RouteDnsMove
-	(*TakeOver)(nil),                  // 107: dockwell.resource.v1alpha1.TakeOver
-	(*RouteRedirect)(nil),             // 108: dockwell.resource.v1alpha1.RouteRedirect
-	(*RouteAccess)(nil),               // 109: dockwell.resource.v1alpha1.RouteAccess
-	(*RouteSignIn)(nil),               // 110: dockwell.resource.v1alpha1.RouteSignIn
-	(*RouteSignInProvider)(nil),       // 111: dockwell.resource.v1alpha1.RouteSignInProvider
-	(*RouteUser)(nil),                 // 112: dockwell.resource.v1alpha1.RouteUser
-	(*CatalogSource)(nil),             // 113: dockwell.resource.v1alpha1.CatalogSource
-	(*ComposeTemplate)(nil),           // 114: dockwell.resource.v1alpha1.ComposeTemplate
-	(*ComposeTemplateInput)(nil),      // 115: dockwell.resource.v1alpha1.ComposeTemplateInput
-	(*ComposeTemplateGit)(nil),        // 116: dockwell.resource.v1alpha1.ComposeTemplateGit
-	(*Spec)(nil),                      // 117: dockwell.resource.v1alpha1.Spec
-	(*AutomaticUpdateSchedule)(nil),   // 118: dockwell.resource.v1alpha1.AutomaticUpdateSchedule
-	(*SshConfig)(nil),                 // 119: dockwell.resource.v1alpha1.SshConfig
-	(*DnsCertificate)(nil),            // 120: dockwell.resource.v1alpha1.DnsCertificate
-	(*DnsProvider)(nil),               // 121: dockwell.resource.v1alpha1.DnsProvider
-	(*ConnectionSpec)(nil),            // 122: dockwell.resource.v1alpha1.ConnectionSpec
-	(*ConnectionCustom)(nil),          // 123: dockwell.resource.v1alpha1.ConnectionCustom
-	(*ConnectionCustomField)(nil),     // 124: dockwell.resource.v1alpha1.ConnectionCustomField
-	(*ConnectionCustomCheck)(nil),     // 125: dockwell.resource.v1alpha1.ConnectionCustomCheck
-	(*ConnectionCustomTCP)(nil),       // 126: dockwell.resource.v1alpha1.ConnectionCustomTCP
-	(*ConnectionS3)(nil),              // 127: dockwell.resource.v1alpha1.ConnectionS3
-	(*GivenNames)(nil),                // 128: dockwell.resource.v1alpha1.GivenNames
-	(*ConnectionSmtp)(nil),            // 129: dockwell.resource.v1alpha1.ConnectionSmtp
-	(*RegistryLogin)(nil),             // 130: dockwell.resource.v1alpha1.RegistryLogin
-	(*RegistryLoginEcr)(nil),          // 131: dockwell.resource.v1alpha1.RegistryLoginEcr
-	(*SigninProvider)(nil),            // 132: dockwell.resource.v1alpha1.SigninProvider
-	(*GitHubApp)(nil),                 // 133: dockwell.resource.v1alpha1.GitHubApp
-	(*GitHubInstallationReach)(nil),   // 134: dockwell.resource.v1alpha1.GitHubInstallationReach
-	(*GitLabConnection)(nil),          // 135: dockwell.resource.v1alpha1.GitLabConnection
-	(*Task)(nil),                      // 136: dockwell.resource.v1alpha1.Task
-	(*TaskShell)(nil),                 // 137: dockwell.resource.v1alpha1.TaskShell
-	(*TaskApp)(nil),                   // 138: dockwell.resource.v1alpha1.TaskApp
-	(*TaskRequest)(nil),               // 139: dockwell.resource.v1alpha1.TaskRequest
-	(*AlertRule)(nil),                 // 140: dockwell.resource.v1alpha1.AlertRule
-	(*AlertCheck)(nil),                // 141: dockwell.resource.v1alpha1.AlertCheck
-	(*AlertChannel)(nil),              // 142: dockwell.resource.v1alpha1.AlertChannel
-	(*AlertWebhook)(nil),              // 143: dockwell.resource.v1alpha1.AlertWebhook
-	(*AlertEmail)(nil),                // 144: dockwell.resource.v1alpha1.AlertEmail
-	(*AlertNtfy)(nil),                 // 145: dockwell.resource.v1alpha1.AlertNtfy
-	(*AlertSlack)(nil),                // 146: dockwell.resource.v1alpha1.AlertSlack
-	(*AlertDiscord)(nil),              // 147: dockwell.resource.v1alpha1.AlertDiscord
-	(*AlertTelegram)(nil),             // 148: dockwell.resource.v1alpha1.AlertTelegram
-	(*ServerHost)(nil),                // 149: dockwell.resource.v1alpha1.ServerHost
-	(*Link)(nil),                      // 150: dockwell.resource.v1alpha1.Link
-	(*LinkAccept)(nil),                // 151: dockwell.resource.v1alpha1.LinkAccept
-	(*LinkSet)(nil),                   // 152: dockwell.resource.v1alpha1.LinkSet
-	(*DockerDaemon)(nil),              // 153: dockwell.resource.v1alpha1.DockerDaemon
-	(*DockerRegistryMirrors)(nil),     // 154: dockwell.resource.v1alpha1.DockerRegistryMirrors
-	(*DockerDaemonLogging)(nil),       // 155: dockwell.resource.v1alpha1.DockerDaemonLogging
-	(*DockerDefaultAddressPools)(nil), // 156: dockwell.resource.v1alpha1.DockerDefaultAddressPools
-	(*DockerAddressPool)(nil),         // 157: dockwell.resource.v1alpha1.DockerAddressPool
-	(*ContainerLogging)(nil),          // 158: dockwell.resource.v1alpha1.ContainerLogging
-	(*GitDeployKey)(nil),              // 159: dockwell.resource.v1alpha1.GitDeployKey
-	(*FleetMesh)(nil),                 // 160: dockwell.resource.v1alpha1.FleetMesh
-	(*FleetMeshCandidate)(nil),        // 161: dockwell.resource.v1alpha1.FleetMeshCandidate
-	(*FleetMeshPath)(nil),             // 162: dockwell.resource.v1alpha1.FleetMeshPath
-	(*FleetMeshPathRejection)(nil),    // 163: dockwell.resource.v1alpha1.FleetMeshPathRejection
-	(*FleetMeshMember)(nil),           // 164: dockwell.resource.v1alpha1.FleetMeshMember
-	(*FleetMeshLink)(nil),             // 165: dockwell.resource.v1alpha1.FleetMeshLink
-	(*FleetMeshRetired)(nil),          // 166: dockwell.resource.v1alpha1.FleetMeshRetired
-	(*PostgresReplica)(nil),           // 167: dockwell.resource.v1alpha1.PostgresReplica
-	(*PostgresReplicaAccount)(nil),    // 168: dockwell.resource.v1alpha1.PostgresReplicaAccount
-	(*CloudProject)(nil),              // 169: dockwell.resource.v1alpha1.CloudProject
-	(*CloudServerSpec)(nil),           // 170: dockwell.resource.v1alpha1.CloudServerSpec
-	(*FleetEntry)(nil),                // 171: dockwell.resource.v1alpha1.FleetEntry
-	nil,                               // 172: dockwell.resource.v1alpha1.Container.EnvEntry
-	nil,                               // 173: dockwell.resource.v1alpha1.Container.LabelsEntry
-	nil,                               // 174: dockwell.resource.v1alpha1.Container.SysctlsEntry
-	nil,                               // 175: dockwell.resource.v1alpha1.CatalogPin.ValuesEntry
-	nil,                               // 176: dockwell.resource.v1alpha1.CatalogPin.CompanionsEntry
-	nil,                               // 177: dockwell.resource.v1alpha1.CatalogPin.NeedsEntry
-	nil,                               // 178: dockwell.resource.v1alpha1.CatalogPin.WrittenEntry
-	nil,                               // 179: dockwell.resource.v1alpha1.OwnerCommand.CaptureEntry
-	nil,                               // 180: dockwell.resource.v1alpha1.OwnerRequest.HeadersEntry
-	nil,                               // 181: dockwell.resource.v1alpha1.OwnerRequest.CaptureEntry
-	nil,                               // 182: dockwell.resource.v1alpha1.Service.VariablesEntry
-	nil,                               // 183: dockwell.resource.v1alpha1.Service.SecretsEntry
-	nil,                               // 184: dockwell.resource.v1alpha1.Service.RevisionsEntry
-	nil,                               // 185: dockwell.resource.v1alpha1.FleetLossPolicy.PoolsEntry
-	nil,                               // 186: dockwell.resource.v1alpha1.ImageBuild.ArgsEntry
-	nil,                               // 187: dockwell.resource.v1alpha1.ImageBuild.SecretsEntry
-	nil,                               // 188: dockwell.resource.v1alpha1.Runtime.WroteEntry
-	nil,                               // 189: dockwell.resource.v1alpha1.Variable.RevisionsEntry
-	nil,                               // 190: dockwell.resource.v1alpha1.Secret.RevisionsEntry
-	nil,                               // 191: dockwell.resource.v1alpha1.Volume.OptionsEntry
-	nil,                               // 192: dockwell.resource.v1alpha1.Volume.LabelsEntry
-	nil,                               // 193: dockwell.resource.v1alpha1.DatabaseUser.RevisionsEntry
-	nil,                               // 194: dockwell.resource.v1alpha1.Network.OptionsEntry
-	nil,                               // 195: dockwell.resource.v1alpha1.Network.LabelsEntry
-	nil,                               // 196: dockwell.resource.v1alpha1.ConnectionCustom.TemplatesEntry
-	nil,                               // 197: dockwell.resource.v1alpha1.ServerHost.LabelsEntry
-	nil,                               // 198: dockwell.resource.v1alpha1.FleetMesh.EndpointOverridesEntry
-	nil,                               // 199: dockwell.resource.v1alpha1.CloudServerSpec.LabelsEntry
-	(*descriptorpb.FieldOptions)(nil), // 200: google.protobuf.FieldOptions
+	(PreviewSelection)(0),             // 8: dockwell.resource.v1alpha1.PreviewSelection
+	(Protection)(0),                   // 9: dockwell.resource.v1alpha1.Protection
+	(DatabaseFailoverMode)(0),         // 10: dockwell.resource.v1alpha1.DatabaseFailoverMode
+	(Encoding)(0),                     // 11: dockwell.resource.v1alpha1.Encoding
+	(RouteWay)(0),                     // 12: dockwell.resource.v1alpha1.RouteWay
+	(CatalogFormat)(0),                // 13: dockwell.resource.v1alpha1.CatalogFormat
+	(ComposeTemplateInputKind)(0),     // 14: dockwell.resource.v1alpha1.ComposeTemplateInputKind
+	(ConnectionCustomType)(0),         // 15: dockwell.resource.v1alpha1.ConnectionCustomType
+	(ConnectionReach)(0),              // 16: dockwell.resource.v1alpha1.ConnectionReach
+	(SmtpSecurity)(0),                 // 17: dockwell.resource.v1alpha1.SmtpSecurity
+	(LinkKind)(0),                     // 18: dockwell.resource.v1alpha1.LinkKind
+	(LinkFeature)(0),                  // 19: dockwell.resource.v1alpha1.LinkFeature
+	(LinkEngine)(0),                   // 20: dockwell.resource.v1alpha1.LinkEngine
+	(LinkPart)(0),                     // 21: dockwell.resource.v1alpha1.LinkPart
+	(ContainerLoggingMode)(0),         // 22: dockwell.resource.v1alpha1.ContainerLoggingMode
+	(ReplicaEngine)(0),                // 23: dockwell.resource.v1alpha1.ReplicaEngine
+	(AutoUpdate_Level)(0),             // 24: dockwell.resource.v1alpha1.AutoUpdate.Level
+	(ImageBuild_Builder)(0),           // 25: dockwell.resource.v1alpha1.ImageBuild.Builder
+	(BackupPolicy_Every)(0),           // 26: dockwell.resource.v1alpha1.BackupPolicy.Every
+	(BackupPolicy_Drill)(0),           // 27: dockwell.resource.v1alpha1.BackupPolicy.Drill
+	(AlertRule_Condition)(0),          // 28: dockwell.resource.v1alpha1.AlertRule.Condition
+	(AlertRule_Severity)(0),           // 29: dockwell.resource.v1alpha1.AlertRule.Severity
+	(AlertEmail_Security)(0),          // 30: dockwell.resource.v1alpha1.AlertEmail.Security
+	(*Container)(nil),                 // 31: dockwell.resource.v1alpha1.Container
+	(*Device)(nil),                    // 32: dockwell.resource.v1alpha1.Device
+	(*Gpus)(nil),                      // 33: dockwell.resource.v1alpha1.Gpus
+	(*Ulimit)(nil),                    // 34: dockwell.resource.v1alpha1.Ulimit
+	(*Tmpfs)(nil),                     // 35: dockwell.resource.v1alpha1.Tmpfs
+	(*Resources)(nil),                 // 36: dockwell.resource.v1alpha1.Resources
+	(*Rollout)(nil),                   // 37: dockwell.resource.v1alpha1.Rollout
+	(*Mount)(nil),                     // 38: dockwell.resource.v1alpha1.Mount
+	(*MountFile)(nil),                 // 39: dockwell.resource.v1alpha1.MountFile
+	(*SecretFileMount)(nil),           // 40: dockwell.resource.v1alpha1.SecretFileMount
+	(*Healthcheck)(nil),               // 41: dockwell.resource.v1alpha1.Healthcheck
+	(*HttpCheck)(nil),                 // 42: dockwell.resource.v1alpha1.HttpCheck
+	(*TcpCheck)(nil),                  // 43: dockwell.resource.v1alpha1.TcpCheck
+	(*PortMapping)(nil),               // 44: dockwell.resource.v1alpha1.PortMapping
+	(*FirewallRule)(nil),              // 45: dockwell.resource.v1alpha1.FirewallRule
+	(*FirewallPolicy)(nil),            // 46: dockwell.resource.v1alpha1.FirewallPolicy
+	(*Jail)(nil),                      // 47: dockwell.resource.v1alpha1.Jail
+	(*BuildServer)(nil),               // 48: dockwell.resource.v1alpha1.BuildServer
+	(*BuildRegistry)(nil),             // 49: dockwell.resource.v1alpha1.BuildRegistry
+	(*Project)(nil),                   // 50: dockwell.resource.v1alpha1.Project
+	(*Website)(nil),                   // 51: dockwell.resource.v1alpha1.Website
+	(*WebsiteRules)(nil),              // 52: dockwell.resource.v1alpha1.WebsiteRules
+	(*WebsiteBasicAuth)(nil),          // 53: dockwell.resource.v1alpha1.WebsiteBasicAuth
+	(*WebsiteBasicAuthUser)(nil),      // 54: dockwell.resource.v1alpha1.WebsiteBasicAuthUser
+	(*WebsiteCors)(nil),               // 55: dockwell.resource.v1alpha1.WebsiteCors
+	(*WebsiteRateLimit)(nil),          // 56: dockwell.resource.v1alpha1.WebsiteRateLimit
+	(*WebsitePathRule)(nil),           // 57: dockwell.resource.v1alpha1.WebsitePathRule
+	(*WebsiteSubpathProxy)(nil),       // 58: dockwell.resource.v1alpha1.WebsiteSubpathProxy
+	(*WebsiteHeader)(nil),             // 59: dockwell.resource.v1alpha1.WebsiteHeader
+	(*WebsiteStaticCache)(nil),        // 60: dockwell.resource.v1alpha1.WebsiteStaticCache
+	(*WebsitePhp)(nil),                // 61: dockwell.resource.v1alpha1.WebsitePhp
+	(*WebsiteFolder)(nil),             // 62: dockwell.resource.v1alpha1.WebsiteFolder
+	(*WebsiteProxy)(nil),              // 63: dockwell.resource.v1alpha1.WebsiteProxy
+	(*CatalogPin)(nil),                // 64: dockwell.resource.v1alpha1.CatalogPin
+	(*AppOwner)(nil),                  // 65: dockwell.resource.v1alpha1.AppOwner
+	(*OwnerRun)(nil),                  // 66: dockwell.resource.v1alpha1.OwnerRun
+	(*OwnerStep)(nil),                 // 67: dockwell.resource.v1alpha1.OwnerStep
+	(*OwnerCommand)(nil),              // 68: dockwell.resource.v1alpha1.OwnerCommand
+	(*OwnerRequest)(nil),              // 69: dockwell.resource.v1alpha1.OwnerRequest
+	(*OwnerCheck)(nil),                // 70: dockwell.resource.v1alpha1.OwnerCheck
+	(*PinnedNeed)(nil),                // 71: dockwell.resource.v1alpha1.PinnedNeed
+	(*Environment)(nil),               // 72: dockwell.resource.v1alpha1.Environment
+	(*PreviewSource)(nil),             // 73: dockwell.resource.v1alpha1.PreviewSource
+	(*PreviewGrant)(nil),              // 74: dockwell.resource.v1alpha1.PreviewGrant
+	(*PreviewPolicy)(nil),             // 75: dockwell.resource.v1alpha1.PreviewPolicy
+	(*Service)(nil),                   // 76: dockwell.resource.v1alpha1.Service
+	(*DatabaseFailover)(nil),          // 77: dockwell.resource.v1alpha1.DatabaseFailover
+	(*Placement)(nil),                 // 78: dockwell.resource.v1alpha1.Placement
+	(*FleetLossPolicy)(nil),           // 79: dockwell.resource.v1alpha1.FleetLossPolicy
+	(*AutoUpdate)(nil),                // 80: dockwell.resource.v1alpha1.AutoUpdate
+	(*ImageBuild)(nil),                // 81: dockwell.resource.v1alpha1.ImageBuild
+	(*GitSource)(nil),                 // 82: dockwell.resource.v1alpha1.GitSource
+	(*Runtime)(nil),                   // 83: dockwell.resource.v1alpha1.Runtime
+	(*Variable)(nil),                  // 84: dockwell.resource.v1alpha1.Variable
+	(*Secret)(nil),                    // 85: dockwell.resource.v1alpha1.Secret
+	(*ValueFrom)(nil),                 // 86: dockwell.resource.v1alpha1.ValueFrom
+	(*ConnectionRef)(nil),             // 87: dockwell.resource.v1alpha1.ConnectionRef
+	(*ValueTemplate)(nil),             // 88: dockwell.resource.v1alpha1.ValueTemplate
+	(*TemplateName)(nil),              // 89: dockwell.resource.v1alpha1.TemplateName
+	(*ValueRef)(nil),                  // 90: dockwell.resource.v1alpha1.ValueRef
+	(*Volume)(nil),                    // 91: dockwell.resource.v1alpha1.Volume
+	(*DatabaseUser)(nil),              // 92: dockwell.resource.v1alpha1.DatabaseUser
+	(*DatabaseCopy)(nil),              // 93: dockwell.resource.v1alpha1.DatabaseCopy
+	(*LogicalDatabase)(nil),           // 94: dockwell.resource.v1alpha1.LogicalDatabase
+	(*BackupPolicy)(nil),              // 95: dockwell.resource.v1alpha1.BackupPolicy
+	(*BackupDestination)(nil),         // 96: dockwell.resource.v1alpha1.BackupDestination
+	(*BackupDestinationSftp)(nil),     // 97: dockwell.resource.v1alpha1.BackupDestinationSftp
+	(*Network)(nil),                   // 98: dockwell.resource.v1alpha1.Network
+	(*NetworkIPAM)(nil),               // 99: dockwell.resource.v1alpha1.NetworkIPAM
+	(*NetworkIPAMPool)(nil),           // 100: dockwell.resource.v1alpha1.NetworkIPAMPool
+	(*NetworkMember)(nil),             // 101: dockwell.resource.v1alpha1.NetworkMember
+	(*RouteSetup)(nil),                // 102: dockwell.resource.v1alpha1.RouteSetup
+	(*Route)(nil),                     // 103: dockwell.resource.v1alpha1.Route
+	(*RouteFleet)(nil),                // 104: dockwell.resource.v1alpha1.RouteFleet
+	(*RouteRateLimit)(nil),            // 105: dockwell.resource.v1alpha1.RouteRateLimit
+	(*RouteCustomCert)(nil),           // 106: dockwell.resource.v1alpha1.RouteCustomCert
+	(*RoutePublish)(nil),              // 107: dockwell.resource.v1alpha1.RoutePublish
+	(*RouteDnsMove)(nil),              // 108: dockwell.resource.v1alpha1.RouteDnsMove
+	(*TakeOver)(nil),                  // 109: dockwell.resource.v1alpha1.TakeOver
+	(*RouteRedirect)(nil),             // 110: dockwell.resource.v1alpha1.RouteRedirect
+	(*RouteAccess)(nil),               // 111: dockwell.resource.v1alpha1.RouteAccess
+	(*RouteSignIn)(nil),               // 112: dockwell.resource.v1alpha1.RouteSignIn
+	(*RouteSignInProvider)(nil),       // 113: dockwell.resource.v1alpha1.RouteSignInProvider
+	(*RouteUser)(nil),                 // 114: dockwell.resource.v1alpha1.RouteUser
+	(*CatalogSource)(nil),             // 115: dockwell.resource.v1alpha1.CatalogSource
+	(*ComposeTemplate)(nil),           // 116: dockwell.resource.v1alpha1.ComposeTemplate
+	(*ComposeTemplateInput)(nil),      // 117: dockwell.resource.v1alpha1.ComposeTemplateInput
+	(*ComposeTemplateGit)(nil),        // 118: dockwell.resource.v1alpha1.ComposeTemplateGit
+	(*Spec)(nil),                      // 119: dockwell.resource.v1alpha1.Spec
+	(*AutomaticUpdateSchedule)(nil),   // 120: dockwell.resource.v1alpha1.AutomaticUpdateSchedule
+	(*SshConfig)(nil),                 // 121: dockwell.resource.v1alpha1.SshConfig
+	(*DnsCertificate)(nil),            // 122: dockwell.resource.v1alpha1.DnsCertificate
+	(*DnsProvider)(nil),               // 123: dockwell.resource.v1alpha1.DnsProvider
+	(*ConnectionSpec)(nil),            // 124: dockwell.resource.v1alpha1.ConnectionSpec
+	(*ConnectionCustom)(nil),          // 125: dockwell.resource.v1alpha1.ConnectionCustom
+	(*ConnectionCustomField)(nil),     // 126: dockwell.resource.v1alpha1.ConnectionCustomField
+	(*ConnectionCustomCheck)(nil),     // 127: dockwell.resource.v1alpha1.ConnectionCustomCheck
+	(*ConnectionCustomTCP)(nil),       // 128: dockwell.resource.v1alpha1.ConnectionCustomTCP
+	(*ConnectionS3)(nil),              // 129: dockwell.resource.v1alpha1.ConnectionS3
+	(*GivenNames)(nil),                // 130: dockwell.resource.v1alpha1.GivenNames
+	(*ConnectionSmtp)(nil),            // 131: dockwell.resource.v1alpha1.ConnectionSmtp
+	(*RegistryLogin)(nil),             // 132: dockwell.resource.v1alpha1.RegistryLogin
+	(*RegistryLoginEcr)(nil),          // 133: dockwell.resource.v1alpha1.RegistryLoginEcr
+	(*SigninProvider)(nil),            // 134: dockwell.resource.v1alpha1.SigninProvider
+	(*GitHubApp)(nil),                 // 135: dockwell.resource.v1alpha1.GitHubApp
+	(*GitHubInstallationReach)(nil),   // 136: dockwell.resource.v1alpha1.GitHubInstallationReach
+	(*GitLabConnection)(nil),          // 137: dockwell.resource.v1alpha1.GitLabConnection
+	(*Task)(nil),                      // 138: dockwell.resource.v1alpha1.Task
+	(*TaskShell)(nil),                 // 139: dockwell.resource.v1alpha1.TaskShell
+	(*TaskApp)(nil),                   // 140: dockwell.resource.v1alpha1.TaskApp
+	(*TaskRequest)(nil),               // 141: dockwell.resource.v1alpha1.TaskRequest
+	(*AlertRule)(nil),                 // 142: dockwell.resource.v1alpha1.AlertRule
+	(*AlertCheck)(nil),                // 143: dockwell.resource.v1alpha1.AlertCheck
+	(*AlertChannel)(nil),              // 144: dockwell.resource.v1alpha1.AlertChannel
+	(*AlertWebhook)(nil),              // 145: dockwell.resource.v1alpha1.AlertWebhook
+	(*AlertEmail)(nil),                // 146: dockwell.resource.v1alpha1.AlertEmail
+	(*AlertNtfy)(nil),                 // 147: dockwell.resource.v1alpha1.AlertNtfy
+	(*AlertSlack)(nil),                // 148: dockwell.resource.v1alpha1.AlertSlack
+	(*AlertDiscord)(nil),              // 149: dockwell.resource.v1alpha1.AlertDiscord
+	(*AlertTelegram)(nil),             // 150: dockwell.resource.v1alpha1.AlertTelegram
+	(*ServerHost)(nil),                // 151: dockwell.resource.v1alpha1.ServerHost
+	(*Link)(nil),                      // 152: dockwell.resource.v1alpha1.Link
+	(*LinkAccept)(nil),                // 153: dockwell.resource.v1alpha1.LinkAccept
+	(*LinkSet)(nil),                   // 154: dockwell.resource.v1alpha1.LinkSet
+	(*DockerDaemon)(nil),              // 155: dockwell.resource.v1alpha1.DockerDaemon
+	(*DockerRegistryMirrors)(nil),     // 156: dockwell.resource.v1alpha1.DockerRegistryMirrors
+	(*DockerDaemonLogging)(nil),       // 157: dockwell.resource.v1alpha1.DockerDaemonLogging
+	(*DockerDefaultAddressPools)(nil), // 158: dockwell.resource.v1alpha1.DockerDefaultAddressPools
+	(*DockerAddressPool)(nil),         // 159: dockwell.resource.v1alpha1.DockerAddressPool
+	(*ContainerLogging)(nil),          // 160: dockwell.resource.v1alpha1.ContainerLogging
+	(*GitDeployKey)(nil),              // 161: dockwell.resource.v1alpha1.GitDeployKey
+	(*FleetMesh)(nil),                 // 162: dockwell.resource.v1alpha1.FleetMesh
+	(*FleetMeshCandidate)(nil),        // 163: dockwell.resource.v1alpha1.FleetMeshCandidate
+	(*FleetMeshPath)(nil),             // 164: dockwell.resource.v1alpha1.FleetMeshPath
+	(*FleetMeshPathRejection)(nil),    // 165: dockwell.resource.v1alpha1.FleetMeshPathRejection
+	(*FleetMeshMember)(nil),           // 166: dockwell.resource.v1alpha1.FleetMeshMember
+	(*FleetMeshLink)(nil),             // 167: dockwell.resource.v1alpha1.FleetMeshLink
+	(*FleetMeshRetired)(nil),          // 168: dockwell.resource.v1alpha1.FleetMeshRetired
+	(*PostgresReplica)(nil),           // 169: dockwell.resource.v1alpha1.PostgresReplica
+	(*PostgresReplicaAccount)(nil),    // 170: dockwell.resource.v1alpha1.PostgresReplicaAccount
+	(*CloudProject)(nil),              // 171: dockwell.resource.v1alpha1.CloudProject
+	(*CloudServerSpec)(nil),           // 172: dockwell.resource.v1alpha1.CloudServerSpec
+	(*FleetEntry)(nil),                // 173: dockwell.resource.v1alpha1.FleetEntry
+	nil,                               // 174: dockwell.resource.v1alpha1.Container.EnvEntry
+	nil,                               // 175: dockwell.resource.v1alpha1.Container.LabelsEntry
+	nil,                               // 176: dockwell.resource.v1alpha1.Container.SysctlsEntry
+	nil,                               // 177: dockwell.resource.v1alpha1.CatalogPin.ValuesEntry
+	nil,                               // 178: dockwell.resource.v1alpha1.CatalogPin.CompanionsEntry
+	nil,                               // 179: dockwell.resource.v1alpha1.CatalogPin.NeedsEntry
+	nil,                               // 180: dockwell.resource.v1alpha1.CatalogPin.WrittenEntry
+	nil,                               // 181: dockwell.resource.v1alpha1.OwnerCommand.CaptureEntry
+	nil,                               // 182: dockwell.resource.v1alpha1.OwnerRequest.HeadersEntry
+	nil,                               // 183: dockwell.resource.v1alpha1.OwnerRequest.CaptureEntry
+	nil,                               // 184: dockwell.resource.v1alpha1.Service.VariablesEntry
+	nil,                               // 185: dockwell.resource.v1alpha1.Service.SecretsEntry
+	nil,                               // 186: dockwell.resource.v1alpha1.Service.RevisionsEntry
+	nil,                               // 187: dockwell.resource.v1alpha1.FleetLossPolicy.PoolsEntry
+	nil,                               // 188: dockwell.resource.v1alpha1.ImageBuild.ArgsEntry
+	nil,                               // 189: dockwell.resource.v1alpha1.ImageBuild.SecretsEntry
+	nil,                               // 190: dockwell.resource.v1alpha1.Runtime.WroteEntry
+	nil,                               // 191: dockwell.resource.v1alpha1.Variable.RevisionsEntry
+	nil,                               // 192: dockwell.resource.v1alpha1.Secret.RevisionsEntry
+	nil,                               // 193: dockwell.resource.v1alpha1.Volume.OptionsEntry
+	nil,                               // 194: dockwell.resource.v1alpha1.Volume.LabelsEntry
+	nil,                               // 195: dockwell.resource.v1alpha1.DatabaseUser.RevisionsEntry
+	nil,                               // 196: dockwell.resource.v1alpha1.Network.OptionsEntry
+	nil,                               // 197: dockwell.resource.v1alpha1.Network.LabelsEntry
+	nil,                               // 198: dockwell.resource.v1alpha1.ConnectionCustom.TemplatesEntry
+	nil,                               // 199: dockwell.resource.v1alpha1.ServerHost.LabelsEntry
+	nil,                               // 200: dockwell.resource.v1alpha1.FleetMesh.EndpointOverridesEntry
+	nil,                               // 201: dockwell.resource.v1alpha1.CloudServerSpec.LabelsEntry
+	(*descriptorpb.FieldOptions)(nil), // 202: google.protobuf.FieldOptions
 }
 var file_dockwell_resource_v1alpha1_specs_proto_depIdxs = []int32{
-	172, // 0: dockwell.resource.v1alpha1.Container.env:type_name -> dockwell.resource.v1alpha1.Container.EnvEntry
-	43,  // 1: dockwell.resource.v1alpha1.Container.ports:type_name -> dockwell.resource.v1alpha1.PortMapping
+	174, // 0: dockwell.resource.v1alpha1.Container.env:type_name -> dockwell.resource.v1alpha1.Container.EnvEntry
+	44,  // 1: dockwell.resource.v1alpha1.Container.ports:type_name -> dockwell.resource.v1alpha1.PortMapping
 	3,   // 2: dockwell.resource.v1alpha1.Container.restart:type_name -> dockwell.resource.v1alpha1.RestartPolicy
-	173, // 3: dockwell.resource.v1alpha1.Container.labels:type_name -> dockwell.resource.v1alpha1.Container.LabelsEntry
-	37,  // 4: dockwell.resource.v1alpha1.Container.mounts:type_name -> dockwell.resource.v1alpha1.Mount
-	40,  // 5: dockwell.resource.v1alpha1.Container.healthcheck:type_name -> dockwell.resource.v1alpha1.Healthcheck
-	36,  // 6: dockwell.resource.v1alpha1.Container.rollout:type_name -> dockwell.resource.v1alpha1.Rollout
-	35,  // 7: dockwell.resource.v1alpha1.Container.resources:type_name -> dockwell.resource.v1alpha1.Resources
-	34,  // 8: dockwell.resource.v1alpha1.Container.tmpfs:type_name -> dockwell.resource.v1alpha1.Tmpfs
-	33,  // 9: dockwell.resource.v1alpha1.Container.ulimits:type_name -> dockwell.resource.v1alpha1.Ulimit
-	31,  // 10: dockwell.resource.v1alpha1.Container.devices:type_name -> dockwell.resource.v1alpha1.Device
-	32,  // 11: dockwell.resource.v1alpha1.Container.gpus:type_name -> dockwell.resource.v1alpha1.Gpus
-	174, // 12: dockwell.resource.v1alpha1.Container.sysctls:type_name -> dockwell.resource.v1alpha1.Container.SysctlsEntry
+	175, // 3: dockwell.resource.v1alpha1.Container.labels:type_name -> dockwell.resource.v1alpha1.Container.LabelsEntry
+	38,  // 4: dockwell.resource.v1alpha1.Container.mounts:type_name -> dockwell.resource.v1alpha1.Mount
+	41,  // 5: dockwell.resource.v1alpha1.Container.healthcheck:type_name -> dockwell.resource.v1alpha1.Healthcheck
+	37,  // 6: dockwell.resource.v1alpha1.Container.rollout:type_name -> dockwell.resource.v1alpha1.Rollout
+	36,  // 7: dockwell.resource.v1alpha1.Container.resources:type_name -> dockwell.resource.v1alpha1.Resources
+	35,  // 8: dockwell.resource.v1alpha1.Container.tmpfs:type_name -> dockwell.resource.v1alpha1.Tmpfs
+	34,  // 9: dockwell.resource.v1alpha1.Container.ulimits:type_name -> dockwell.resource.v1alpha1.Ulimit
+	32,  // 10: dockwell.resource.v1alpha1.Container.devices:type_name -> dockwell.resource.v1alpha1.Device
+	33,  // 11: dockwell.resource.v1alpha1.Container.gpus:type_name -> dockwell.resource.v1alpha1.Gpus
+	176, // 12: dockwell.resource.v1alpha1.Container.sysctls:type_name -> dockwell.resource.v1alpha1.Container.SysctlsEntry
 	0,   // 13: dockwell.resource.v1alpha1.Container.desired_run_state:type_name -> dockwell.resource.v1alpha1.DesiredRunState
-	158, // 14: dockwell.resource.v1alpha1.Container.logging:type_name -> dockwell.resource.v1alpha1.ContainerLogging
+	160, // 14: dockwell.resource.v1alpha1.Container.logging:type_name -> dockwell.resource.v1alpha1.ContainerLogging
 	1,   // 15: dockwell.resource.v1alpha1.Rollout.order:type_name -> dockwell.resource.v1alpha1.RolloutOrder
-	38,  // 16: dockwell.resource.v1alpha1.Mount.file:type_name -> dockwell.resource.v1alpha1.MountFile
-	39,  // 17: dockwell.resource.v1alpha1.Mount.secret_file:type_name -> dockwell.resource.v1alpha1.SecretFileMount
+	39,  // 16: dockwell.resource.v1alpha1.Mount.file:type_name -> dockwell.resource.v1alpha1.MountFile
+	40,  // 17: dockwell.resource.v1alpha1.Mount.secret_file:type_name -> dockwell.resource.v1alpha1.SecretFileMount
 	2,   // 18: dockwell.resource.v1alpha1.Mount.relabel:type_name -> dockwell.resource.v1alpha1.Relabel
-	41,  // 19: dockwell.resource.v1alpha1.Healthcheck.http:type_name -> dockwell.resource.v1alpha1.HttpCheck
-	42,  // 20: dockwell.resource.v1alpha1.Healthcheck.tcp:type_name -> dockwell.resource.v1alpha1.TcpCheck
+	42,  // 19: dockwell.resource.v1alpha1.Healthcheck.http:type_name -> dockwell.resource.v1alpha1.HttpCheck
+	43,  // 20: dockwell.resource.v1alpha1.Healthcheck.tcp:type_name -> dockwell.resource.v1alpha1.TcpCheck
 	4,   // 21: dockwell.resource.v1alpha1.PortMapping.protocol:type_name -> dockwell.resource.v1alpha1.Protocol
 	5,   // 22: dockwell.resource.v1alpha1.FirewallRule.action:type_name -> dockwell.resource.v1alpha1.FirewallAction
 	4,   // 23: dockwell.resource.v1alpha1.FirewallRule.protocol:type_name -> dockwell.resource.v1alpha1.Protocol
-	47,  // 24: dockwell.resource.v1alpha1.Project.build_server:type_name -> dockwell.resource.v1alpha1.BuildServer
-	48,  // 25: dockwell.resource.v1alpha1.Project.build_registry:type_name -> dockwell.resource.v1alpha1.BuildRegistry
-	63,  // 26: dockwell.resource.v1alpha1.Project.catalog:type_name -> dockwell.resource.v1alpha1.CatalogPin
-	50,  // 27: dockwell.resource.v1alpha1.Project.website:type_name -> dockwell.resource.v1alpha1.Website
-	62,  // 28: dockwell.resource.v1alpha1.Website.proxy:type_name -> dockwell.resource.v1alpha1.WebsiteProxy
-	61,  // 29: dockwell.resource.v1alpha1.Website.folder:type_name -> dockwell.resource.v1alpha1.WebsiteFolder
-	60,  // 30: dockwell.resource.v1alpha1.Website.php:type_name -> dockwell.resource.v1alpha1.WebsitePhp
+	48,  // 24: dockwell.resource.v1alpha1.Project.build_server:type_name -> dockwell.resource.v1alpha1.BuildServer
+	49,  // 25: dockwell.resource.v1alpha1.Project.build_registry:type_name -> dockwell.resource.v1alpha1.BuildRegistry
+	64,  // 26: dockwell.resource.v1alpha1.Project.catalog:type_name -> dockwell.resource.v1alpha1.CatalogPin
+	51,  // 27: dockwell.resource.v1alpha1.Project.website:type_name -> dockwell.resource.v1alpha1.Website
+	63,  // 28: dockwell.resource.v1alpha1.Website.proxy:type_name -> dockwell.resource.v1alpha1.WebsiteProxy
+	62,  // 29: dockwell.resource.v1alpha1.Website.folder:type_name -> dockwell.resource.v1alpha1.WebsiteFolder
+	61,  // 30: dockwell.resource.v1alpha1.Website.php:type_name -> dockwell.resource.v1alpha1.WebsitePhp
 	6,   // 31: dockwell.resource.v1alpha1.Website.pause_mode:type_name -> dockwell.resource.v1alpha1.WebsitePauseMode
-	51,  // 32: dockwell.resource.v1alpha1.Website.rules:type_name -> dockwell.resource.v1alpha1.WebsiteRules
-	52,  // 33: dockwell.resource.v1alpha1.WebsiteRules.basic_auth:type_name -> dockwell.resource.v1alpha1.WebsiteBasicAuth
-	54,  // 34: dockwell.resource.v1alpha1.WebsiteRules.cors:type_name -> dockwell.resource.v1alpha1.WebsiteCors
-	55,  // 35: dockwell.resource.v1alpha1.WebsiteRules.rate_limit:type_name -> dockwell.resource.v1alpha1.WebsiteRateLimit
-	56,  // 36: dockwell.resource.v1alpha1.WebsiteRules.path_rules:type_name -> dockwell.resource.v1alpha1.WebsitePathRule
-	57,  // 37: dockwell.resource.v1alpha1.WebsiteRules.subpath_proxies:type_name -> dockwell.resource.v1alpha1.WebsiteSubpathProxy
-	58,  // 38: dockwell.resource.v1alpha1.WebsiteRules.headers:type_name -> dockwell.resource.v1alpha1.WebsiteHeader
-	59,  // 39: dockwell.resource.v1alpha1.WebsiteRules.static_cache:type_name -> dockwell.resource.v1alpha1.WebsiteStaticCache
-	53,  // 40: dockwell.resource.v1alpha1.WebsiteBasicAuth.users:type_name -> dockwell.resource.v1alpha1.WebsiteBasicAuthUser
+	52,  // 32: dockwell.resource.v1alpha1.Website.rules:type_name -> dockwell.resource.v1alpha1.WebsiteRules
+	53,  // 33: dockwell.resource.v1alpha1.WebsiteRules.basic_auth:type_name -> dockwell.resource.v1alpha1.WebsiteBasicAuth
+	55,  // 34: dockwell.resource.v1alpha1.WebsiteRules.cors:type_name -> dockwell.resource.v1alpha1.WebsiteCors
+	56,  // 35: dockwell.resource.v1alpha1.WebsiteRules.rate_limit:type_name -> dockwell.resource.v1alpha1.WebsiteRateLimit
+	57,  // 36: dockwell.resource.v1alpha1.WebsiteRules.path_rules:type_name -> dockwell.resource.v1alpha1.WebsitePathRule
+	58,  // 37: dockwell.resource.v1alpha1.WebsiteRules.subpath_proxies:type_name -> dockwell.resource.v1alpha1.WebsiteSubpathProxy
+	59,  // 38: dockwell.resource.v1alpha1.WebsiteRules.headers:type_name -> dockwell.resource.v1alpha1.WebsiteHeader
+	60,  // 39: dockwell.resource.v1alpha1.WebsiteRules.static_cache:type_name -> dockwell.resource.v1alpha1.WebsiteStaticCache
+	54,  // 40: dockwell.resource.v1alpha1.WebsiteBasicAuth.users:type_name -> dockwell.resource.v1alpha1.WebsiteBasicAuthUser
 	7,   // 41: dockwell.resource.v1alpha1.WebsitePathRule.kind:type_name -> dockwell.resource.v1alpha1.WebsitePathRuleKind
-	175, // 42: dockwell.resource.v1alpha1.CatalogPin.values:type_name -> dockwell.resource.v1alpha1.CatalogPin.ValuesEntry
-	176, // 43: dockwell.resource.v1alpha1.CatalogPin.companions:type_name -> dockwell.resource.v1alpha1.CatalogPin.CompanionsEntry
-	177, // 44: dockwell.resource.v1alpha1.CatalogPin.needs:type_name -> dockwell.resource.v1alpha1.CatalogPin.NeedsEntry
-	178, // 45: dockwell.resource.v1alpha1.CatalogPin.written:type_name -> dockwell.resource.v1alpha1.CatalogPin.WrittenEntry
-	128, // 46: dockwell.resource.v1alpha1.CatalogPin.given:type_name -> dockwell.resource.v1alpha1.GivenNames
-	66,  // 47: dockwell.resource.v1alpha1.OwnerRun.steps:type_name -> dockwell.resource.v1alpha1.OwnerStep
-	69,  // 48: dockwell.resource.v1alpha1.OwnerRun.done:type_name -> dockwell.resource.v1alpha1.OwnerCheck
-	66,  // 49: dockwell.resource.v1alpha1.OwnerRun.signups_steps:type_name -> dockwell.resource.v1alpha1.OwnerStep
-	69,  // 50: dockwell.resource.v1alpha1.OwnerRun.signups_check:type_name -> dockwell.resource.v1alpha1.OwnerCheck
-	67,  // 51: dockwell.resource.v1alpha1.OwnerStep.command:type_name -> dockwell.resource.v1alpha1.OwnerCommand
-	68,  // 52: dockwell.resource.v1alpha1.OwnerStep.request:type_name -> dockwell.resource.v1alpha1.OwnerRequest
-	69,  // 53: dockwell.resource.v1alpha1.OwnerStep.unless:type_name -> dockwell.resource.v1alpha1.OwnerCheck
-	179, // 54: dockwell.resource.v1alpha1.OwnerCommand.capture:type_name -> dockwell.resource.v1alpha1.OwnerCommand.CaptureEntry
-	180, // 55: dockwell.resource.v1alpha1.OwnerRequest.headers:type_name -> dockwell.resource.v1alpha1.OwnerRequest.HeadersEntry
-	181, // 56: dockwell.resource.v1alpha1.OwnerRequest.capture:type_name -> dockwell.resource.v1alpha1.OwnerRequest.CaptureEntry
-	68,  // 57: dockwell.resource.v1alpha1.OwnerCheck.request:type_name -> dockwell.resource.v1alpha1.OwnerRequest
-	67,  // 58: dockwell.resource.v1alpha1.OwnerCheck.command:type_name -> dockwell.resource.v1alpha1.OwnerCommand
-	68,  // 59: dockwell.resource.v1alpha1.OwnerCheck.before:type_name -> dockwell.resource.v1alpha1.OwnerRequest
-	19,  // 60: dockwell.resource.v1alpha1.PinnedNeed.engine:type_name -> dockwell.resource.v1alpha1.LinkEngine
-	8,   // 61: dockwell.resource.v1alpha1.Environment.protection:type_name -> dockwell.resource.v1alpha1.Protection
-	72,  // 62: dockwell.resource.v1alpha1.Environment.preview:type_name -> dockwell.resource.v1alpha1.PreviewSource
-	73,  // 63: dockwell.resource.v1alpha1.Environment.previews:type_name -> dockwell.resource.v1alpha1.PreviewPolicy
-	30,  // 64: dockwell.resource.v1alpha1.Service.app:type_name -> dockwell.resource.v1alpha1.Container
-	182, // 65: dockwell.resource.v1alpha1.Service.variables:type_name -> dockwell.resource.v1alpha1.Service.VariablesEntry
-	183, // 66: dockwell.resource.v1alpha1.Service.secrets:type_name -> dockwell.resource.v1alpha1.Service.SecretsEntry
-	184, // 67: dockwell.resource.v1alpha1.Service.revisions:type_name -> dockwell.resource.v1alpha1.Service.RevisionsEntry
-	79,  // 68: dockwell.resource.v1alpha1.Service.build:type_name -> dockwell.resource.v1alpha1.ImageBuild
-	81,  // 69: dockwell.resource.v1alpha1.Service.runtime:type_name -> dockwell.resource.v1alpha1.Runtime
-	78,  // 70: dockwell.resource.v1alpha1.Service.auto_update:type_name -> dockwell.resource.v1alpha1.AutoUpdate
-	76,  // 71: dockwell.resource.v1alpha1.Service.placement:type_name -> dockwell.resource.v1alpha1.Placement
-	75,  // 72: dockwell.resource.v1alpha1.Service.database_failover:type_name -> dockwell.resource.v1alpha1.DatabaseFailover
-	9,   // 73: dockwell.resource.v1alpha1.DatabaseFailover.mode:type_name -> dockwell.resource.v1alpha1.DatabaseFailoverMode
-	185, // 74: dockwell.resource.v1alpha1.FleetLossPolicy.pools:type_name -> dockwell.resource.v1alpha1.FleetLossPolicy.PoolsEntry
-	23,  // 75: dockwell.resource.v1alpha1.AutoUpdate.level:type_name -> dockwell.resource.v1alpha1.AutoUpdate.Level
-	47,  // 76: dockwell.resource.v1alpha1.ImageBuild.build_server:type_name -> dockwell.resource.v1alpha1.BuildServer
-	80,  // 77: dockwell.resource.v1alpha1.ImageBuild.git:type_name -> dockwell.resource.v1alpha1.GitSource
-	186, // 78: dockwell.resource.v1alpha1.ImageBuild.args:type_name -> dockwell.resource.v1alpha1.ImageBuild.ArgsEntry
-	187, // 79: dockwell.resource.v1alpha1.ImageBuild.secrets:type_name -> dockwell.resource.v1alpha1.ImageBuild.SecretsEntry
-	24,  // 80: dockwell.resource.v1alpha1.ImageBuild.builder:type_name -> dockwell.resource.v1alpha1.ImageBuild.Builder
-	188, // 81: dockwell.resource.v1alpha1.Runtime.wrote:type_name -> dockwell.resource.v1alpha1.Runtime.WroteEntry
-	84,  // 82: dockwell.resource.v1alpha1.Variable.from:type_name -> dockwell.resource.v1alpha1.ValueFrom
-	189, // 83: dockwell.resource.v1alpha1.Variable.revisions:type_name -> dockwell.resource.v1alpha1.Variable.RevisionsEntry
-	84,  // 84: dockwell.resource.v1alpha1.Secret.from:type_name -> dockwell.resource.v1alpha1.ValueFrom
-	190, // 85: dockwell.resource.v1alpha1.Secret.revisions:type_name -> dockwell.resource.v1alpha1.Secret.RevisionsEntry
-	86,  // 86: dockwell.resource.v1alpha1.ValueFrom.template:type_name -> dockwell.resource.v1alpha1.ValueTemplate
-	88,  // 87: dockwell.resource.v1alpha1.ValueFrom.value:type_name -> dockwell.resource.v1alpha1.ValueRef
-	85,  // 88: dockwell.resource.v1alpha1.ValueFrom.connection:type_name -> dockwell.resource.v1alpha1.ConnectionRef
-	20,  // 89: dockwell.resource.v1alpha1.ConnectionRef.part:type_name -> dockwell.resource.v1alpha1.LinkPart
-	87,  // 90: dockwell.resource.v1alpha1.ValueTemplate.names:type_name -> dockwell.resource.v1alpha1.TemplateName
-	10,  // 91: dockwell.resource.v1alpha1.TemplateName.encoding:type_name -> dockwell.resource.v1alpha1.Encoding
-	191, // 92: dockwell.resource.v1alpha1.Volume.options:type_name -> dockwell.resource.v1alpha1.Volume.OptionsEntry
-	192, // 93: dockwell.resource.v1alpha1.Volume.labels:type_name -> dockwell.resource.v1alpha1.Volume.LabelsEntry
-	193, // 94: dockwell.resource.v1alpha1.DatabaseUser.revisions:type_name -> dockwell.resource.v1alpha1.DatabaseUser.RevisionsEntry
-	91,  // 95: dockwell.resource.v1alpha1.DatabaseUser.copy_from:type_name -> dockwell.resource.v1alpha1.DatabaseCopy
-	25,  // 96: dockwell.resource.v1alpha1.BackupPolicy.every:type_name -> dockwell.resource.v1alpha1.BackupPolicy.Every
-	26,  // 97: dockwell.resource.v1alpha1.BackupPolicy.drill:type_name -> dockwell.resource.v1alpha1.BackupPolicy.Drill
-	95,  // 98: dockwell.resource.v1alpha1.BackupDestination.sftp:type_name -> dockwell.resource.v1alpha1.BackupDestinationSftp
-	194, // 99: dockwell.resource.v1alpha1.Network.options:type_name -> dockwell.resource.v1alpha1.Network.OptionsEntry
-	195, // 100: dockwell.resource.v1alpha1.Network.labels:type_name -> dockwell.resource.v1alpha1.Network.LabelsEntry
-	99,  // 101: dockwell.resource.v1alpha1.Network.members:type_name -> dockwell.resource.v1alpha1.NetworkMember
-	97,  // 102: dockwell.resource.v1alpha1.Network.ipam:type_name -> dockwell.resource.v1alpha1.NetworkIPAM
-	98,  // 103: dockwell.resource.v1alpha1.NetworkIPAM.pools:type_name -> dockwell.resource.v1alpha1.NetworkIPAMPool
-	100, // 104: dockwell.resource.v1alpha1.Route.setup:type_name -> dockwell.resource.v1alpha1.RouteSetup
-	109, // 105: dockwell.resource.v1alpha1.Route.access:type_name -> dockwell.resource.v1alpha1.RouteAccess
-	108, // 106: dockwell.resource.v1alpha1.Route.redirect:type_name -> dockwell.resource.v1alpha1.RouteRedirect
-	105, // 107: dockwell.resource.v1alpha1.Route.publish:type_name -> dockwell.resource.v1alpha1.RoutePublish
-	103, // 108: dockwell.resource.v1alpha1.Route.rate_limit:type_name -> dockwell.resource.v1alpha1.RouteRateLimit
-	104, // 109: dockwell.resource.v1alpha1.Route.custom_cert:type_name -> dockwell.resource.v1alpha1.RouteCustomCert
-	102, // 110: dockwell.resource.v1alpha1.Route.fleet:type_name -> dockwell.resource.v1alpha1.RouteFleet
-	11,  // 111: dockwell.resource.v1alpha1.RoutePublish.way:type_name -> dockwell.resource.v1alpha1.RouteWay
-	107, // 112: dockwell.resource.v1alpha1.RoutePublish.takes_over:type_name -> dockwell.resource.v1alpha1.TakeOver
-	106, // 113: dockwell.resource.v1alpha1.RoutePublish.move:type_name -> dockwell.resource.v1alpha1.RouteDnsMove
-	11,  // 114: dockwell.resource.v1alpha1.RouteDnsMove.way:type_name -> dockwell.resource.v1alpha1.RouteWay
-	107, // 115: dockwell.resource.v1alpha1.RouteDnsMove.takes_over:type_name -> dockwell.resource.v1alpha1.TakeOver
-	112, // 116: dockwell.resource.v1alpha1.RouteAccess.users:type_name -> dockwell.resource.v1alpha1.RouteUser
-	110, // 117: dockwell.resource.v1alpha1.RouteAccess.sign_in:type_name -> dockwell.resource.v1alpha1.RouteSignIn
-	111, // 118: dockwell.resource.v1alpha1.RouteSignIn.filled:type_name -> dockwell.resource.v1alpha1.RouteSignInProvider
-	12,  // 119: dockwell.resource.v1alpha1.CatalogSource.format:type_name -> dockwell.resource.v1alpha1.CatalogFormat
-	115, // 120: dockwell.resource.v1alpha1.ComposeTemplate.inputs:type_name -> dockwell.resource.v1alpha1.ComposeTemplateInput
-	116, // 121: dockwell.resource.v1alpha1.ComposeTemplate.git:type_name -> dockwell.resource.v1alpha1.ComposeTemplateGit
-	13,  // 122: dockwell.resource.v1alpha1.ComposeTemplateInput.kind:type_name -> dockwell.resource.v1alpha1.ComposeTemplateInputKind
-	167, // 123: dockwell.resource.v1alpha1.Spec.postgres_replica:type_name -> dockwell.resource.v1alpha1.PostgresReplica
-	153, // 124: dockwell.resource.v1alpha1.Spec.docker_daemon:type_name -> dockwell.resource.v1alpha1.DockerDaemon
-	114, // 125: dockwell.resource.v1alpha1.Spec.compose_template:type_name -> dockwell.resource.v1alpha1.ComposeTemplate
-	49,  // 126: dockwell.resource.v1alpha1.Spec.project:type_name -> dockwell.resource.v1alpha1.Project
-	71,  // 127: dockwell.resource.v1alpha1.Spec.environment:type_name -> dockwell.resource.v1alpha1.Environment
-	74,  // 128: dockwell.resource.v1alpha1.Spec.service:type_name -> dockwell.resource.v1alpha1.Service
-	30,  // 129: dockwell.resource.v1alpha1.Spec.container:type_name -> dockwell.resource.v1alpha1.Container
-	44,  // 130: dockwell.resource.v1alpha1.Spec.firewall_rule:type_name -> dockwell.resource.v1alpha1.FirewallRule
-	45,  // 131: dockwell.resource.v1alpha1.Spec.firewall_policy:type_name -> dockwell.resource.v1alpha1.FirewallPolicy
-	119, // 132: dockwell.resource.v1alpha1.Spec.ssh_config:type_name -> dockwell.resource.v1alpha1.SshConfig
-	46,  // 133: dockwell.resource.v1alpha1.Spec.fail2ban_jail:type_name -> dockwell.resource.v1alpha1.Jail
-	89,  // 134: dockwell.resource.v1alpha1.Spec.volume:type_name -> dockwell.resource.v1alpha1.Volume
-	96,  // 135: dockwell.resource.v1alpha1.Spec.network:type_name -> dockwell.resource.v1alpha1.Network
-	82,  // 136: dockwell.resource.v1alpha1.Spec.variable:type_name -> dockwell.resource.v1alpha1.Variable
-	83,  // 137: dockwell.resource.v1alpha1.Spec.secret:type_name -> dockwell.resource.v1alpha1.Secret
-	101, // 138: dockwell.resource.v1alpha1.Spec.route:type_name -> dockwell.resource.v1alpha1.Route
-	93,  // 139: dockwell.resource.v1alpha1.Spec.backup_policy:type_name -> dockwell.resource.v1alpha1.BackupPolicy
-	94,  // 140: dockwell.resource.v1alpha1.Spec.backup_destination:type_name -> dockwell.resource.v1alpha1.BackupDestination
-	90,  // 141: dockwell.resource.v1alpha1.Spec.database_user:type_name -> dockwell.resource.v1alpha1.DatabaseUser
-	92,  // 142: dockwell.resource.v1alpha1.Spec.logical_database:type_name -> dockwell.resource.v1alpha1.LogicalDatabase
-	140, // 143: dockwell.resource.v1alpha1.Spec.alert_rule:type_name -> dockwell.resource.v1alpha1.AlertRule
-	142, // 144: dockwell.resource.v1alpha1.Spec.alert_channel:type_name -> dockwell.resource.v1alpha1.AlertChannel
-	141, // 145: dockwell.resource.v1alpha1.Spec.alert_check:type_name -> dockwell.resource.v1alpha1.AlertCheck
-	113, // 146: dockwell.resource.v1alpha1.Spec.catalog_source:type_name -> dockwell.resource.v1alpha1.CatalogSource
-	149, // 147: dockwell.resource.v1alpha1.Spec.server_host:type_name -> dockwell.resource.v1alpha1.ServerHost
-	136, // 148: dockwell.resource.v1alpha1.Spec.task:type_name -> dockwell.resource.v1alpha1.Task
-	64,  // 149: dockwell.resource.v1alpha1.Spec.app_owner:type_name -> dockwell.resource.v1alpha1.AppOwner
-	150, // 150: dockwell.resource.v1alpha1.Spec.link:type_name -> dockwell.resource.v1alpha1.Link
-	130, // 151: dockwell.resource.v1alpha1.Spec.registry_login:type_name -> dockwell.resource.v1alpha1.RegistryLogin
-	122, // 152: dockwell.resource.v1alpha1.Spec.connection:type_name -> dockwell.resource.v1alpha1.ConnectionSpec
-	121, // 153: dockwell.resource.v1alpha1.Spec.dns_provider:type_name -> dockwell.resource.v1alpha1.DnsProvider
-	120, // 154: dockwell.resource.v1alpha1.Spec.certificate:type_name -> dockwell.resource.v1alpha1.DnsCertificate
-	132, // 155: dockwell.resource.v1alpha1.Spec.signin_provider:type_name -> dockwell.resource.v1alpha1.SigninProvider
-	133, // 156: dockwell.resource.v1alpha1.Spec.github_app:type_name -> dockwell.resource.v1alpha1.GitHubApp
-	135, // 157: dockwell.resource.v1alpha1.Spec.gitlab_connection:type_name -> dockwell.resource.v1alpha1.GitLabConnection
-	159, // 158: dockwell.resource.v1alpha1.Spec.git_deploy_key:type_name -> dockwell.resource.v1alpha1.GitDeployKey
-	118, // 159: dockwell.resource.v1alpha1.Spec.automatic_update_schedule:type_name -> dockwell.resource.v1alpha1.AutomaticUpdateSchedule
-	17,  // 160: dockwell.resource.v1alpha1.ConnectionSpec.kind:type_name -> dockwell.resource.v1alpha1.LinkKind
-	127, // 161: dockwell.resource.v1alpha1.ConnectionSpec.s3:type_name -> dockwell.resource.v1alpha1.ConnectionS3
-	15,  // 162: dockwell.resource.v1alpha1.ConnectionSpec.reach:type_name -> dockwell.resource.v1alpha1.ConnectionReach
-	129, // 163: dockwell.resource.v1alpha1.ConnectionSpec.smtp:type_name -> dockwell.resource.v1alpha1.ConnectionSmtp
-	123, // 164: dockwell.resource.v1alpha1.ConnectionSpec.custom:type_name -> dockwell.resource.v1alpha1.ConnectionCustom
-	124, // 165: dockwell.resource.v1alpha1.ConnectionCustom.fields:type_name -> dockwell.resource.v1alpha1.ConnectionCustomField
-	125, // 166: dockwell.resource.v1alpha1.ConnectionCustom.check:type_name -> dockwell.resource.v1alpha1.ConnectionCustomCheck
-	196, // 167: dockwell.resource.v1alpha1.ConnectionCustom.templates:type_name -> dockwell.resource.v1alpha1.ConnectionCustom.TemplatesEntry
-	14,  // 168: dockwell.resource.v1alpha1.ConnectionCustomField.type:type_name -> dockwell.resource.v1alpha1.ConnectionCustomType
-	126, // 169: dockwell.resource.v1alpha1.ConnectionCustomCheck.tcp:type_name -> dockwell.resource.v1alpha1.ConnectionCustomTCP
-	16,  // 170: dockwell.resource.v1alpha1.ConnectionSmtp.security:type_name -> dockwell.resource.v1alpha1.SmtpSecurity
-	131, // 171: dockwell.resource.v1alpha1.RegistryLogin.ecr:type_name -> dockwell.resource.v1alpha1.RegistryLoginEcr
-	134, // 172: dockwell.resource.v1alpha1.GitHubApp.reaches:type_name -> dockwell.resource.v1alpha1.GitHubInstallationReach
-	137, // 173: dockwell.resource.v1alpha1.Task.shell:type_name -> dockwell.resource.v1alpha1.TaskShell
-	138, // 174: dockwell.resource.v1alpha1.Task.app:type_name -> dockwell.resource.v1alpha1.TaskApp
-	139, // 175: dockwell.resource.v1alpha1.Task.request:type_name -> dockwell.resource.v1alpha1.TaskRequest
-	27,  // 176: dockwell.resource.v1alpha1.AlertRule.condition:type_name -> dockwell.resource.v1alpha1.AlertRule.Condition
-	28,  // 177: dockwell.resource.v1alpha1.AlertRule.severity:type_name -> dockwell.resource.v1alpha1.AlertRule.Severity
-	143, // 178: dockwell.resource.v1alpha1.AlertChannel.webhook:type_name -> dockwell.resource.v1alpha1.AlertWebhook
-	144, // 179: dockwell.resource.v1alpha1.AlertChannel.email:type_name -> dockwell.resource.v1alpha1.AlertEmail
-	145, // 180: dockwell.resource.v1alpha1.AlertChannel.ntfy:type_name -> dockwell.resource.v1alpha1.AlertNtfy
-	146, // 181: dockwell.resource.v1alpha1.AlertChannel.slack:type_name -> dockwell.resource.v1alpha1.AlertSlack
-	147, // 182: dockwell.resource.v1alpha1.AlertChannel.discord:type_name -> dockwell.resource.v1alpha1.AlertDiscord
-	148, // 183: dockwell.resource.v1alpha1.AlertChannel.telegram:type_name -> dockwell.resource.v1alpha1.AlertTelegram
-	29,  // 184: dockwell.resource.v1alpha1.AlertEmail.security:type_name -> dockwell.resource.v1alpha1.AlertEmail.Security
-	197, // 185: dockwell.resource.v1alpha1.ServerHost.labels:type_name -> dockwell.resource.v1alpha1.ServerHost.LabelsEntry
-	19,  // 186: dockwell.resource.v1alpha1.Link.engine:type_name -> dockwell.resource.v1alpha1.LinkEngine
-	151, // 187: dockwell.resource.v1alpha1.Link.accepts:type_name -> dockwell.resource.v1alpha1.LinkAccept
-	152, // 188: dockwell.resource.v1alpha1.Link.sets:type_name -> dockwell.resource.v1alpha1.LinkSet
-	17,  // 189: dockwell.resource.v1alpha1.Link.kind:type_name -> dockwell.resource.v1alpha1.LinkKind
-	18,  // 190: dockwell.resource.v1alpha1.Link.features:type_name -> dockwell.resource.v1alpha1.LinkFeature
-	19,  // 191: dockwell.resource.v1alpha1.LinkAccept.engine:type_name -> dockwell.resource.v1alpha1.LinkEngine
-	20,  // 192: dockwell.resource.v1alpha1.LinkSet.part:type_name -> dockwell.resource.v1alpha1.LinkPart
-	154, // 193: dockwell.resource.v1alpha1.DockerDaemon.mirrors:type_name -> dockwell.resource.v1alpha1.DockerRegistryMirrors
-	155, // 194: dockwell.resource.v1alpha1.DockerDaemon.logging:type_name -> dockwell.resource.v1alpha1.DockerDaemonLogging
-	156, // 195: dockwell.resource.v1alpha1.DockerDaemon.address_pools:type_name -> dockwell.resource.v1alpha1.DockerDefaultAddressPools
-	157, // 196: dockwell.resource.v1alpha1.DockerDefaultAddressPools.pools:type_name -> dockwell.resource.v1alpha1.DockerAddressPool
-	21,  // 197: dockwell.resource.v1alpha1.ContainerLogging.mode:type_name -> dockwell.resource.v1alpha1.ContainerLoggingMode
-	155, // 198: dockwell.resource.v1alpha1.ContainerLogging.limits:type_name -> dockwell.resource.v1alpha1.DockerDaemonLogging
-	164, // 199: dockwell.resource.v1alpha1.FleetMesh.members:type_name -> dockwell.resource.v1alpha1.FleetMeshMember
-	165, // 200: dockwell.resource.v1alpha1.FleetMesh.links:type_name -> dockwell.resource.v1alpha1.FleetMeshLink
-	198, // 201: dockwell.resource.v1alpha1.FleetMesh.endpoint_overrides:type_name -> dockwell.resource.v1alpha1.FleetMesh.EndpointOverridesEntry
-	166, // 202: dockwell.resource.v1alpha1.FleetMesh.retired:type_name -> dockwell.resource.v1alpha1.FleetMeshRetired
-	162, // 203: dockwell.resource.v1alpha1.FleetMesh.paths:type_name -> dockwell.resource.v1alpha1.FleetMeshPath
-	161, // 204: dockwell.resource.v1alpha1.FleetMesh.candidates:type_name -> dockwell.resource.v1alpha1.FleetMeshCandidate
-	162, // 205: dockwell.resource.v1alpha1.FleetMeshPath.previous:type_name -> dockwell.resource.v1alpha1.FleetMeshPath
-	162, // 206: dockwell.resource.v1alpha1.FleetMeshPath.last_good:type_name -> dockwell.resource.v1alpha1.FleetMeshPath
-	162, // 207: dockwell.resource.v1alpha1.FleetMeshPath.rejected:type_name -> dockwell.resource.v1alpha1.FleetMeshPath
-	163, // 208: dockwell.resource.v1alpha1.FleetMeshPath.rejected_trials:type_name -> dockwell.resource.v1alpha1.FleetMeshPathRejection
-	162, // 209: dockwell.resource.v1alpha1.FleetMeshPathRejection.selection:type_name -> dockwell.resource.v1alpha1.FleetMeshPath
-	168, // 210: dockwell.resource.v1alpha1.PostgresReplica.accounts:type_name -> dockwell.resource.v1alpha1.PostgresReplicaAccount
-	22,  // 211: dockwell.resource.v1alpha1.PostgresReplica.engine:type_name -> dockwell.resource.v1alpha1.ReplicaEngine
-	90,  // 212: dockwell.resource.v1alpha1.PostgresReplicaAccount.user:type_name -> dockwell.resource.v1alpha1.DatabaseUser
-	92,  // 213: dockwell.resource.v1alpha1.PostgresReplicaAccount.database:type_name -> dockwell.resource.v1alpha1.LogicalDatabase
-	199, // 214: dockwell.resource.v1alpha1.CloudServerSpec.labels:type_name -> dockwell.resource.v1alpha1.CloudServerSpec.LabelsEntry
-	70,  // 215: dockwell.resource.v1alpha1.CatalogPin.NeedsEntry.value:type_name -> dockwell.resource.v1alpha1.PinnedNeed
-	86,  // 216: dockwell.resource.v1alpha1.CatalogPin.WrittenEntry.value:type_name -> dockwell.resource.v1alpha1.ValueTemplate
-	200, // 217: dockwell.resource.v1alpha1.sensitive:extendee -> google.protobuf.FieldOptions
-	200, // 218: dockwell.resource.v1alpha1.no_flag:extendee -> google.protobuf.FieldOptions
-	219, // [219:219] is the sub-list for method output_type
-	219, // [219:219] is the sub-list for method input_type
-	219, // [219:219] is the sub-list for extension type_name
-	217, // [217:219] is the sub-list for extension extendee
-	0,   // [0:217] is the sub-list for field type_name
+	177, // 42: dockwell.resource.v1alpha1.CatalogPin.values:type_name -> dockwell.resource.v1alpha1.CatalogPin.ValuesEntry
+	178, // 43: dockwell.resource.v1alpha1.CatalogPin.companions:type_name -> dockwell.resource.v1alpha1.CatalogPin.CompanionsEntry
+	179, // 44: dockwell.resource.v1alpha1.CatalogPin.needs:type_name -> dockwell.resource.v1alpha1.CatalogPin.NeedsEntry
+	180, // 45: dockwell.resource.v1alpha1.CatalogPin.written:type_name -> dockwell.resource.v1alpha1.CatalogPin.WrittenEntry
+	130, // 46: dockwell.resource.v1alpha1.CatalogPin.given:type_name -> dockwell.resource.v1alpha1.GivenNames
+	67,  // 47: dockwell.resource.v1alpha1.OwnerRun.steps:type_name -> dockwell.resource.v1alpha1.OwnerStep
+	70,  // 48: dockwell.resource.v1alpha1.OwnerRun.done:type_name -> dockwell.resource.v1alpha1.OwnerCheck
+	67,  // 49: dockwell.resource.v1alpha1.OwnerRun.signups_steps:type_name -> dockwell.resource.v1alpha1.OwnerStep
+	70,  // 50: dockwell.resource.v1alpha1.OwnerRun.signups_check:type_name -> dockwell.resource.v1alpha1.OwnerCheck
+	68,  // 51: dockwell.resource.v1alpha1.OwnerStep.command:type_name -> dockwell.resource.v1alpha1.OwnerCommand
+	69,  // 52: dockwell.resource.v1alpha1.OwnerStep.request:type_name -> dockwell.resource.v1alpha1.OwnerRequest
+	70,  // 53: dockwell.resource.v1alpha1.OwnerStep.unless:type_name -> dockwell.resource.v1alpha1.OwnerCheck
+	181, // 54: dockwell.resource.v1alpha1.OwnerCommand.capture:type_name -> dockwell.resource.v1alpha1.OwnerCommand.CaptureEntry
+	182, // 55: dockwell.resource.v1alpha1.OwnerRequest.headers:type_name -> dockwell.resource.v1alpha1.OwnerRequest.HeadersEntry
+	183, // 56: dockwell.resource.v1alpha1.OwnerRequest.capture:type_name -> dockwell.resource.v1alpha1.OwnerRequest.CaptureEntry
+	69,  // 57: dockwell.resource.v1alpha1.OwnerCheck.request:type_name -> dockwell.resource.v1alpha1.OwnerRequest
+	68,  // 58: dockwell.resource.v1alpha1.OwnerCheck.command:type_name -> dockwell.resource.v1alpha1.OwnerCommand
+	69,  // 59: dockwell.resource.v1alpha1.OwnerCheck.before:type_name -> dockwell.resource.v1alpha1.OwnerRequest
+	20,  // 60: dockwell.resource.v1alpha1.PinnedNeed.engine:type_name -> dockwell.resource.v1alpha1.LinkEngine
+	9,   // 61: dockwell.resource.v1alpha1.Environment.protection:type_name -> dockwell.resource.v1alpha1.Protection
+	73,  // 62: dockwell.resource.v1alpha1.Environment.preview:type_name -> dockwell.resource.v1alpha1.PreviewSource
+	75,  // 63: dockwell.resource.v1alpha1.Environment.previews:type_name -> dockwell.resource.v1alpha1.PreviewPolicy
+	8,   // 64: dockwell.resource.v1alpha1.PreviewPolicy.selection:type_name -> dockwell.resource.v1alpha1.PreviewSelection
+	74,  // 65: dockwell.resource.v1alpha1.PreviewPolicy.editor_grants:type_name -> dockwell.resource.v1alpha1.PreviewGrant
+	31,  // 66: dockwell.resource.v1alpha1.Service.app:type_name -> dockwell.resource.v1alpha1.Container
+	184, // 67: dockwell.resource.v1alpha1.Service.variables:type_name -> dockwell.resource.v1alpha1.Service.VariablesEntry
+	185, // 68: dockwell.resource.v1alpha1.Service.secrets:type_name -> dockwell.resource.v1alpha1.Service.SecretsEntry
+	186, // 69: dockwell.resource.v1alpha1.Service.revisions:type_name -> dockwell.resource.v1alpha1.Service.RevisionsEntry
+	81,  // 70: dockwell.resource.v1alpha1.Service.build:type_name -> dockwell.resource.v1alpha1.ImageBuild
+	83,  // 71: dockwell.resource.v1alpha1.Service.runtime:type_name -> dockwell.resource.v1alpha1.Runtime
+	80,  // 72: dockwell.resource.v1alpha1.Service.auto_update:type_name -> dockwell.resource.v1alpha1.AutoUpdate
+	78,  // 73: dockwell.resource.v1alpha1.Service.placement:type_name -> dockwell.resource.v1alpha1.Placement
+	77,  // 74: dockwell.resource.v1alpha1.Service.database_failover:type_name -> dockwell.resource.v1alpha1.DatabaseFailover
+	10,  // 75: dockwell.resource.v1alpha1.DatabaseFailover.mode:type_name -> dockwell.resource.v1alpha1.DatabaseFailoverMode
+	187, // 76: dockwell.resource.v1alpha1.FleetLossPolicy.pools:type_name -> dockwell.resource.v1alpha1.FleetLossPolicy.PoolsEntry
+	24,  // 77: dockwell.resource.v1alpha1.AutoUpdate.level:type_name -> dockwell.resource.v1alpha1.AutoUpdate.Level
+	48,  // 78: dockwell.resource.v1alpha1.ImageBuild.build_server:type_name -> dockwell.resource.v1alpha1.BuildServer
+	82,  // 79: dockwell.resource.v1alpha1.ImageBuild.git:type_name -> dockwell.resource.v1alpha1.GitSource
+	188, // 80: dockwell.resource.v1alpha1.ImageBuild.args:type_name -> dockwell.resource.v1alpha1.ImageBuild.ArgsEntry
+	189, // 81: dockwell.resource.v1alpha1.ImageBuild.secrets:type_name -> dockwell.resource.v1alpha1.ImageBuild.SecretsEntry
+	25,  // 82: dockwell.resource.v1alpha1.ImageBuild.builder:type_name -> dockwell.resource.v1alpha1.ImageBuild.Builder
+	190, // 83: dockwell.resource.v1alpha1.Runtime.wrote:type_name -> dockwell.resource.v1alpha1.Runtime.WroteEntry
+	86,  // 84: dockwell.resource.v1alpha1.Variable.from:type_name -> dockwell.resource.v1alpha1.ValueFrom
+	191, // 85: dockwell.resource.v1alpha1.Variable.revisions:type_name -> dockwell.resource.v1alpha1.Variable.RevisionsEntry
+	86,  // 86: dockwell.resource.v1alpha1.Secret.from:type_name -> dockwell.resource.v1alpha1.ValueFrom
+	192, // 87: dockwell.resource.v1alpha1.Secret.revisions:type_name -> dockwell.resource.v1alpha1.Secret.RevisionsEntry
+	88,  // 88: dockwell.resource.v1alpha1.ValueFrom.template:type_name -> dockwell.resource.v1alpha1.ValueTemplate
+	90,  // 89: dockwell.resource.v1alpha1.ValueFrom.value:type_name -> dockwell.resource.v1alpha1.ValueRef
+	87,  // 90: dockwell.resource.v1alpha1.ValueFrom.connection:type_name -> dockwell.resource.v1alpha1.ConnectionRef
+	21,  // 91: dockwell.resource.v1alpha1.ConnectionRef.part:type_name -> dockwell.resource.v1alpha1.LinkPart
+	89,  // 92: dockwell.resource.v1alpha1.ValueTemplate.names:type_name -> dockwell.resource.v1alpha1.TemplateName
+	11,  // 93: dockwell.resource.v1alpha1.TemplateName.encoding:type_name -> dockwell.resource.v1alpha1.Encoding
+	193, // 94: dockwell.resource.v1alpha1.Volume.options:type_name -> dockwell.resource.v1alpha1.Volume.OptionsEntry
+	194, // 95: dockwell.resource.v1alpha1.Volume.labels:type_name -> dockwell.resource.v1alpha1.Volume.LabelsEntry
+	195, // 96: dockwell.resource.v1alpha1.DatabaseUser.revisions:type_name -> dockwell.resource.v1alpha1.DatabaseUser.RevisionsEntry
+	93,  // 97: dockwell.resource.v1alpha1.DatabaseUser.copy_from:type_name -> dockwell.resource.v1alpha1.DatabaseCopy
+	26,  // 98: dockwell.resource.v1alpha1.BackupPolicy.every:type_name -> dockwell.resource.v1alpha1.BackupPolicy.Every
+	27,  // 99: dockwell.resource.v1alpha1.BackupPolicy.drill:type_name -> dockwell.resource.v1alpha1.BackupPolicy.Drill
+	97,  // 100: dockwell.resource.v1alpha1.BackupDestination.sftp:type_name -> dockwell.resource.v1alpha1.BackupDestinationSftp
+	196, // 101: dockwell.resource.v1alpha1.Network.options:type_name -> dockwell.resource.v1alpha1.Network.OptionsEntry
+	197, // 102: dockwell.resource.v1alpha1.Network.labels:type_name -> dockwell.resource.v1alpha1.Network.LabelsEntry
+	101, // 103: dockwell.resource.v1alpha1.Network.members:type_name -> dockwell.resource.v1alpha1.NetworkMember
+	99,  // 104: dockwell.resource.v1alpha1.Network.ipam:type_name -> dockwell.resource.v1alpha1.NetworkIPAM
+	100, // 105: dockwell.resource.v1alpha1.NetworkIPAM.pools:type_name -> dockwell.resource.v1alpha1.NetworkIPAMPool
+	102, // 106: dockwell.resource.v1alpha1.Route.setup:type_name -> dockwell.resource.v1alpha1.RouteSetup
+	111, // 107: dockwell.resource.v1alpha1.Route.access:type_name -> dockwell.resource.v1alpha1.RouteAccess
+	110, // 108: dockwell.resource.v1alpha1.Route.redirect:type_name -> dockwell.resource.v1alpha1.RouteRedirect
+	107, // 109: dockwell.resource.v1alpha1.Route.publish:type_name -> dockwell.resource.v1alpha1.RoutePublish
+	105, // 110: dockwell.resource.v1alpha1.Route.rate_limit:type_name -> dockwell.resource.v1alpha1.RouteRateLimit
+	106, // 111: dockwell.resource.v1alpha1.Route.custom_cert:type_name -> dockwell.resource.v1alpha1.RouteCustomCert
+	104, // 112: dockwell.resource.v1alpha1.Route.fleet:type_name -> dockwell.resource.v1alpha1.RouteFleet
+	12,  // 113: dockwell.resource.v1alpha1.RoutePublish.way:type_name -> dockwell.resource.v1alpha1.RouteWay
+	109, // 114: dockwell.resource.v1alpha1.RoutePublish.takes_over:type_name -> dockwell.resource.v1alpha1.TakeOver
+	108, // 115: dockwell.resource.v1alpha1.RoutePublish.move:type_name -> dockwell.resource.v1alpha1.RouteDnsMove
+	12,  // 116: dockwell.resource.v1alpha1.RouteDnsMove.way:type_name -> dockwell.resource.v1alpha1.RouteWay
+	109, // 117: dockwell.resource.v1alpha1.RouteDnsMove.takes_over:type_name -> dockwell.resource.v1alpha1.TakeOver
+	114, // 118: dockwell.resource.v1alpha1.RouteAccess.users:type_name -> dockwell.resource.v1alpha1.RouteUser
+	112, // 119: dockwell.resource.v1alpha1.RouteAccess.sign_in:type_name -> dockwell.resource.v1alpha1.RouteSignIn
+	113, // 120: dockwell.resource.v1alpha1.RouteSignIn.filled:type_name -> dockwell.resource.v1alpha1.RouteSignInProvider
+	13,  // 121: dockwell.resource.v1alpha1.CatalogSource.format:type_name -> dockwell.resource.v1alpha1.CatalogFormat
+	117, // 122: dockwell.resource.v1alpha1.ComposeTemplate.inputs:type_name -> dockwell.resource.v1alpha1.ComposeTemplateInput
+	118, // 123: dockwell.resource.v1alpha1.ComposeTemplate.git:type_name -> dockwell.resource.v1alpha1.ComposeTemplateGit
+	14,  // 124: dockwell.resource.v1alpha1.ComposeTemplateInput.kind:type_name -> dockwell.resource.v1alpha1.ComposeTemplateInputKind
+	169, // 125: dockwell.resource.v1alpha1.Spec.postgres_replica:type_name -> dockwell.resource.v1alpha1.PostgresReplica
+	155, // 126: dockwell.resource.v1alpha1.Spec.docker_daemon:type_name -> dockwell.resource.v1alpha1.DockerDaemon
+	116, // 127: dockwell.resource.v1alpha1.Spec.compose_template:type_name -> dockwell.resource.v1alpha1.ComposeTemplate
+	50,  // 128: dockwell.resource.v1alpha1.Spec.project:type_name -> dockwell.resource.v1alpha1.Project
+	72,  // 129: dockwell.resource.v1alpha1.Spec.environment:type_name -> dockwell.resource.v1alpha1.Environment
+	76,  // 130: dockwell.resource.v1alpha1.Spec.service:type_name -> dockwell.resource.v1alpha1.Service
+	31,  // 131: dockwell.resource.v1alpha1.Spec.container:type_name -> dockwell.resource.v1alpha1.Container
+	45,  // 132: dockwell.resource.v1alpha1.Spec.firewall_rule:type_name -> dockwell.resource.v1alpha1.FirewallRule
+	46,  // 133: dockwell.resource.v1alpha1.Spec.firewall_policy:type_name -> dockwell.resource.v1alpha1.FirewallPolicy
+	121, // 134: dockwell.resource.v1alpha1.Spec.ssh_config:type_name -> dockwell.resource.v1alpha1.SshConfig
+	47,  // 135: dockwell.resource.v1alpha1.Spec.fail2ban_jail:type_name -> dockwell.resource.v1alpha1.Jail
+	91,  // 136: dockwell.resource.v1alpha1.Spec.volume:type_name -> dockwell.resource.v1alpha1.Volume
+	98,  // 137: dockwell.resource.v1alpha1.Spec.network:type_name -> dockwell.resource.v1alpha1.Network
+	84,  // 138: dockwell.resource.v1alpha1.Spec.variable:type_name -> dockwell.resource.v1alpha1.Variable
+	85,  // 139: dockwell.resource.v1alpha1.Spec.secret:type_name -> dockwell.resource.v1alpha1.Secret
+	103, // 140: dockwell.resource.v1alpha1.Spec.route:type_name -> dockwell.resource.v1alpha1.Route
+	95,  // 141: dockwell.resource.v1alpha1.Spec.backup_policy:type_name -> dockwell.resource.v1alpha1.BackupPolicy
+	96,  // 142: dockwell.resource.v1alpha1.Spec.backup_destination:type_name -> dockwell.resource.v1alpha1.BackupDestination
+	92,  // 143: dockwell.resource.v1alpha1.Spec.database_user:type_name -> dockwell.resource.v1alpha1.DatabaseUser
+	94,  // 144: dockwell.resource.v1alpha1.Spec.logical_database:type_name -> dockwell.resource.v1alpha1.LogicalDatabase
+	142, // 145: dockwell.resource.v1alpha1.Spec.alert_rule:type_name -> dockwell.resource.v1alpha1.AlertRule
+	144, // 146: dockwell.resource.v1alpha1.Spec.alert_channel:type_name -> dockwell.resource.v1alpha1.AlertChannel
+	143, // 147: dockwell.resource.v1alpha1.Spec.alert_check:type_name -> dockwell.resource.v1alpha1.AlertCheck
+	115, // 148: dockwell.resource.v1alpha1.Spec.catalog_source:type_name -> dockwell.resource.v1alpha1.CatalogSource
+	151, // 149: dockwell.resource.v1alpha1.Spec.server_host:type_name -> dockwell.resource.v1alpha1.ServerHost
+	138, // 150: dockwell.resource.v1alpha1.Spec.task:type_name -> dockwell.resource.v1alpha1.Task
+	65,  // 151: dockwell.resource.v1alpha1.Spec.app_owner:type_name -> dockwell.resource.v1alpha1.AppOwner
+	152, // 152: dockwell.resource.v1alpha1.Spec.link:type_name -> dockwell.resource.v1alpha1.Link
+	132, // 153: dockwell.resource.v1alpha1.Spec.registry_login:type_name -> dockwell.resource.v1alpha1.RegistryLogin
+	124, // 154: dockwell.resource.v1alpha1.Spec.connection:type_name -> dockwell.resource.v1alpha1.ConnectionSpec
+	123, // 155: dockwell.resource.v1alpha1.Spec.dns_provider:type_name -> dockwell.resource.v1alpha1.DnsProvider
+	122, // 156: dockwell.resource.v1alpha1.Spec.certificate:type_name -> dockwell.resource.v1alpha1.DnsCertificate
+	134, // 157: dockwell.resource.v1alpha1.Spec.signin_provider:type_name -> dockwell.resource.v1alpha1.SigninProvider
+	135, // 158: dockwell.resource.v1alpha1.Spec.github_app:type_name -> dockwell.resource.v1alpha1.GitHubApp
+	137, // 159: dockwell.resource.v1alpha1.Spec.gitlab_connection:type_name -> dockwell.resource.v1alpha1.GitLabConnection
+	161, // 160: dockwell.resource.v1alpha1.Spec.git_deploy_key:type_name -> dockwell.resource.v1alpha1.GitDeployKey
+	120, // 161: dockwell.resource.v1alpha1.Spec.automatic_update_schedule:type_name -> dockwell.resource.v1alpha1.AutomaticUpdateSchedule
+	18,  // 162: dockwell.resource.v1alpha1.ConnectionSpec.kind:type_name -> dockwell.resource.v1alpha1.LinkKind
+	129, // 163: dockwell.resource.v1alpha1.ConnectionSpec.s3:type_name -> dockwell.resource.v1alpha1.ConnectionS3
+	16,  // 164: dockwell.resource.v1alpha1.ConnectionSpec.reach:type_name -> dockwell.resource.v1alpha1.ConnectionReach
+	131, // 165: dockwell.resource.v1alpha1.ConnectionSpec.smtp:type_name -> dockwell.resource.v1alpha1.ConnectionSmtp
+	125, // 166: dockwell.resource.v1alpha1.ConnectionSpec.custom:type_name -> dockwell.resource.v1alpha1.ConnectionCustom
+	126, // 167: dockwell.resource.v1alpha1.ConnectionCustom.fields:type_name -> dockwell.resource.v1alpha1.ConnectionCustomField
+	127, // 168: dockwell.resource.v1alpha1.ConnectionCustom.check:type_name -> dockwell.resource.v1alpha1.ConnectionCustomCheck
+	198, // 169: dockwell.resource.v1alpha1.ConnectionCustom.templates:type_name -> dockwell.resource.v1alpha1.ConnectionCustom.TemplatesEntry
+	15,  // 170: dockwell.resource.v1alpha1.ConnectionCustomField.type:type_name -> dockwell.resource.v1alpha1.ConnectionCustomType
+	128, // 171: dockwell.resource.v1alpha1.ConnectionCustomCheck.tcp:type_name -> dockwell.resource.v1alpha1.ConnectionCustomTCP
+	17,  // 172: dockwell.resource.v1alpha1.ConnectionSmtp.security:type_name -> dockwell.resource.v1alpha1.SmtpSecurity
+	133, // 173: dockwell.resource.v1alpha1.RegistryLogin.ecr:type_name -> dockwell.resource.v1alpha1.RegistryLoginEcr
+	136, // 174: dockwell.resource.v1alpha1.GitHubApp.reaches:type_name -> dockwell.resource.v1alpha1.GitHubInstallationReach
+	139, // 175: dockwell.resource.v1alpha1.Task.shell:type_name -> dockwell.resource.v1alpha1.TaskShell
+	140, // 176: dockwell.resource.v1alpha1.Task.app:type_name -> dockwell.resource.v1alpha1.TaskApp
+	141, // 177: dockwell.resource.v1alpha1.Task.request:type_name -> dockwell.resource.v1alpha1.TaskRequest
+	28,  // 178: dockwell.resource.v1alpha1.AlertRule.condition:type_name -> dockwell.resource.v1alpha1.AlertRule.Condition
+	29,  // 179: dockwell.resource.v1alpha1.AlertRule.severity:type_name -> dockwell.resource.v1alpha1.AlertRule.Severity
+	145, // 180: dockwell.resource.v1alpha1.AlertChannel.webhook:type_name -> dockwell.resource.v1alpha1.AlertWebhook
+	146, // 181: dockwell.resource.v1alpha1.AlertChannel.email:type_name -> dockwell.resource.v1alpha1.AlertEmail
+	147, // 182: dockwell.resource.v1alpha1.AlertChannel.ntfy:type_name -> dockwell.resource.v1alpha1.AlertNtfy
+	148, // 183: dockwell.resource.v1alpha1.AlertChannel.slack:type_name -> dockwell.resource.v1alpha1.AlertSlack
+	149, // 184: dockwell.resource.v1alpha1.AlertChannel.discord:type_name -> dockwell.resource.v1alpha1.AlertDiscord
+	150, // 185: dockwell.resource.v1alpha1.AlertChannel.telegram:type_name -> dockwell.resource.v1alpha1.AlertTelegram
+	30,  // 186: dockwell.resource.v1alpha1.AlertEmail.security:type_name -> dockwell.resource.v1alpha1.AlertEmail.Security
+	199, // 187: dockwell.resource.v1alpha1.ServerHost.labels:type_name -> dockwell.resource.v1alpha1.ServerHost.LabelsEntry
+	20,  // 188: dockwell.resource.v1alpha1.Link.engine:type_name -> dockwell.resource.v1alpha1.LinkEngine
+	153, // 189: dockwell.resource.v1alpha1.Link.accepts:type_name -> dockwell.resource.v1alpha1.LinkAccept
+	154, // 190: dockwell.resource.v1alpha1.Link.sets:type_name -> dockwell.resource.v1alpha1.LinkSet
+	18,  // 191: dockwell.resource.v1alpha1.Link.kind:type_name -> dockwell.resource.v1alpha1.LinkKind
+	19,  // 192: dockwell.resource.v1alpha1.Link.features:type_name -> dockwell.resource.v1alpha1.LinkFeature
+	20,  // 193: dockwell.resource.v1alpha1.LinkAccept.engine:type_name -> dockwell.resource.v1alpha1.LinkEngine
+	21,  // 194: dockwell.resource.v1alpha1.LinkSet.part:type_name -> dockwell.resource.v1alpha1.LinkPart
+	156, // 195: dockwell.resource.v1alpha1.DockerDaemon.mirrors:type_name -> dockwell.resource.v1alpha1.DockerRegistryMirrors
+	157, // 196: dockwell.resource.v1alpha1.DockerDaemon.logging:type_name -> dockwell.resource.v1alpha1.DockerDaemonLogging
+	158, // 197: dockwell.resource.v1alpha1.DockerDaemon.address_pools:type_name -> dockwell.resource.v1alpha1.DockerDefaultAddressPools
+	159, // 198: dockwell.resource.v1alpha1.DockerDefaultAddressPools.pools:type_name -> dockwell.resource.v1alpha1.DockerAddressPool
+	22,  // 199: dockwell.resource.v1alpha1.ContainerLogging.mode:type_name -> dockwell.resource.v1alpha1.ContainerLoggingMode
+	157, // 200: dockwell.resource.v1alpha1.ContainerLogging.limits:type_name -> dockwell.resource.v1alpha1.DockerDaemonLogging
+	166, // 201: dockwell.resource.v1alpha1.FleetMesh.members:type_name -> dockwell.resource.v1alpha1.FleetMeshMember
+	167, // 202: dockwell.resource.v1alpha1.FleetMesh.links:type_name -> dockwell.resource.v1alpha1.FleetMeshLink
+	200, // 203: dockwell.resource.v1alpha1.FleetMesh.endpoint_overrides:type_name -> dockwell.resource.v1alpha1.FleetMesh.EndpointOverridesEntry
+	168, // 204: dockwell.resource.v1alpha1.FleetMesh.retired:type_name -> dockwell.resource.v1alpha1.FleetMeshRetired
+	164, // 205: dockwell.resource.v1alpha1.FleetMesh.paths:type_name -> dockwell.resource.v1alpha1.FleetMeshPath
+	163, // 206: dockwell.resource.v1alpha1.FleetMesh.candidates:type_name -> dockwell.resource.v1alpha1.FleetMeshCandidate
+	164, // 207: dockwell.resource.v1alpha1.FleetMeshPath.previous:type_name -> dockwell.resource.v1alpha1.FleetMeshPath
+	164, // 208: dockwell.resource.v1alpha1.FleetMeshPath.last_good:type_name -> dockwell.resource.v1alpha1.FleetMeshPath
+	164, // 209: dockwell.resource.v1alpha1.FleetMeshPath.rejected:type_name -> dockwell.resource.v1alpha1.FleetMeshPath
+	165, // 210: dockwell.resource.v1alpha1.FleetMeshPath.rejected_trials:type_name -> dockwell.resource.v1alpha1.FleetMeshPathRejection
+	164, // 211: dockwell.resource.v1alpha1.FleetMeshPathRejection.selection:type_name -> dockwell.resource.v1alpha1.FleetMeshPath
+	170, // 212: dockwell.resource.v1alpha1.PostgresReplica.accounts:type_name -> dockwell.resource.v1alpha1.PostgresReplicaAccount
+	23,  // 213: dockwell.resource.v1alpha1.PostgresReplica.engine:type_name -> dockwell.resource.v1alpha1.ReplicaEngine
+	92,  // 214: dockwell.resource.v1alpha1.PostgresReplicaAccount.user:type_name -> dockwell.resource.v1alpha1.DatabaseUser
+	94,  // 215: dockwell.resource.v1alpha1.PostgresReplicaAccount.database:type_name -> dockwell.resource.v1alpha1.LogicalDatabase
+	201, // 216: dockwell.resource.v1alpha1.CloudServerSpec.labels:type_name -> dockwell.resource.v1alpha1.CloudServerSpec.LabelsEntry
+	71,  // 217: dockwell.resource.v1alpha1.CatalogPin.NeedsEntry.value:type_name -> dockwell.resource.v1alpha1.PinnedNeed
+	88,  // 218: dockwell.resource.v1alpha1.CatalogPin.WrittenEntry.value:type_name -> dockwell.resource.v1alpha1.ValueTemplate
+	202, // 219: dockwell.resource.v1alpha1.sensitive:extendee -> google.protobuf.FieldOptions
+	202, // 220: dockwell.resource.v1alpha1.no_flag:extendee -> google.protobuf.FieldOptions
+	221, // [221:221] is the sub-list for method output_type
+	221, // [221:221] is the sub-list for method input_type
+	221, // [221:221] is the sub-list for extension type_name
+	219, // [219:221] is the sub-list for extension extendee
+	0,   // [0:219] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_resource_v1alpha1_specs_proto_init() }
@@ -18514,21 +18715,21 @@ func file_dockwell_resource_v1alpha1_specs_proto_init() {
 		(*OwnerStep_Command)(nil),
 		(*OwnerStep_Request)(nil),
 	}
-	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[44].OneofWrappers = []any{
+	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[45].OneofWrappers = []any{
 		(*Service_App)(nil),
 	}
-	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[46].OneofWrappers = []any{}
-	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[49].OneofWrappers = []any{
+	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[47].OneofWrappers = []any{}
+	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[50].OneofWrappers = []any{
 		(*ImageBuild_Git)(nil),
 	}
-	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[54].OneofWrappers = []any{
+	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[55].OneofWrappers = []any{
 		(*ValueFrom_Template)(nil),
 		(*ValueFrom_Value)(nil),
 		(*ValueFrom_Connection)(nil),
 	}
-	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[67].OneofWrappers = []any{}
-	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[85].OneofWrappers = []any{}
-	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[87].OneofWrappers = []any{
+	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[68].OneofWrappers = []any{}
+	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[86].OneofWrappers = []any{}
+	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[88].OneofWrappers = []any{
 		(*Spec_PostgresReplica)(nil),
 		(*Spec_DockerDaemon)(nil),
 		(*Spec_ComposeTemplate)(nil),
@@ -18567,19 +18768,19 @@ func file_dockwell_resource_v1alpha1_specs_proto_init() {
 		(*Spec_GitDeployKey)(nil),
 		(*Spec_AutomaticUpdateSchedule)(nil),
 	}
-	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[89].OneofWrappers = []any{}
-	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[94].OneofWrappers = []any{}
-	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[95].OneofWrappers = []any{
+	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[90].OneofWrappers = []any{}
+	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[95].OneofWrappers = []any{}
+	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[96].OneofWrappers = []any{
 		(*ConnectionCustomCheck_HttpsUrl)(nil),
 		(*ConnectionCustomCheck_Tcp)(nil),
 	}
-	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[100].OneofWrappers = []any{}
-	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[106].OneofWrappers = []any{
+	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[101].OneofWrappers = []any{}
+	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[107].OneofWrappers = []any{
 		(*Task_Shell)(nil),
 		(*Task_App)(nil),
 		(*Task_Request)(nil),
 	}
-	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[112].OneofWrappers = []any{
+	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[113].OneofWrappers = []any{
 		(*AlertChannel_Webhook)(nil),
 		(*AlertChannel_Email)(nil),
 		(*AlertChannel_Ntfy)(nil),
@@ -18587,8 +18788,8 @@ func file_dockwell_resource_v1alpha1_specs_proto_init() {
 		(*AlertChannel_Discord)(nil),
 		(*AlertChannel_Telegram)(nil),
 	}
-	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[137].OneofWrappers = []any{}
-	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[138].OneofWrappers = []any{
+	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[138].OneofWrappers = []any{}
+	file_dockwell_resource_v1alpha1_specs_proto_msgTypes[139].OneofWrappers = []any{
 		(*PostgresReplicaAccount_User)(nil),
 		(*PostgresReplicaAccount_Database)(nil),
 	}
@@ -18597,8 +18798,8 @@ func file_dockwell_resource_v1alpha1_specs_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_resource_v1alpha1_specs_proto_rawDesc), len(file_dockwell_resource_v1alpha1_specs_proto_rawDesc)),
-			NumEnums:      30,
-			NumMessages:   170,
+			NumEnums:      31,
+			NumMessages:   171,
 			NumExtensions: 2,
 			NumServices:   0,
 		},

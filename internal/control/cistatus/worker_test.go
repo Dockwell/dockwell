@@ -49,6 +49,13 @@ func (f *fakeTargets) FindGitHubStatusTarget(_ context.Context, _, _ string) (*c
 	return f.gh, f.ghSkip, nil
 }
 
+func (f *fakeTargets) FindGitHubPreviewStatusTarget(_ context.Context, _ string, _, _ int64) (*cistatus.GitHubTarget, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ghFindCalls++
+	return f.gh, f.ghSkip, nil
+}
+
 func (f *fakeTargets) VerifyChecksPermission(_ context.Context, _ string, _ int64) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()

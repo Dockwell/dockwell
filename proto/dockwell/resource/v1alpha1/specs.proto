@@ -1118,6 +1118,26 @@ message PreviewSource {
   string branch = 7;
   // Pinned Git commit SHA deployed in this generation.
   string commit = 8;
+  // Fixed capability set granted to this preview generation (ADR 0139, section 7).
+  repeated string capabilities = 9;
+}
+
+// PreviewSelection controls which pull requests are selected for previews (ADR 0139).
+enum PreviewSelection {
+  PREVIEW_SELECTION_UNSPECIFIED = 0;
+  // Select every open pull request (skipping drafts unless include_drafts is true).
+  PREVIEW_SELECTION_ALL = 1;
+  // Select only pull requests carrying the configured label.
+  PREVIEW_SELECTION_LABEL = 2;
+}
+
+// PreviewGrant records one grant held by the policy's effective editor when the
+// policy was last saved (ADR 0139, section 7).
+message PreviewGrant {
+  // Project ID, or empty for an install-wide grant.
+  string project_id = 1;
+  // Role held: owner, admin, developer, or viewer.
+  string role = 2;
 }
 
 // PreviewPolicy configures preview environments built from a source environment (ADR 0139).
@@ -1134,6 +1154,26 @@ message PreviewPolicy {
   uint32 max_previews = 5;
   // DNS provider name used to publish preview routes and the zone's wildcard certificate.
   string dns_provider = 6;
+  // GitHub numeric repository ID selected for pull request previews (ADR 0139, slice 2).
+  int64 repository_id = 7;
+  // GitHub repository full name ("owner/repo") for display alongside repository_id.
+  string repository_name = 8;
+  // Which pull requests are selected for previews (default PREVIEW_SELECTION_ALL when repository_id is set).
+  PreviewSelection selection = 9;
+  // Pull request label required when selection is PREVIEW_SELECTION_LABEL.
+  string label = 10;
+  // Whether draft pull requests are selected for previews (false by default).
+  bool include_drafts = 11;
+  // Engine-written user ID of the person who last saved this policy (ADR 0139, section 7).
+  string editor_user_id = 12 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (no_flag) = true
+  ];
+  // Engine-written snapshot of the effective editor's grants when they last saved this policy.
+  repeated PreviewGrant editor_grants = 13 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (no_flag) = true
+  ];
 }
 
 // Protection is whether a developer's change in an environment waits for an

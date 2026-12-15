@@ -137,7 +137,39 @@ type Preview struct {
 	// When the preview expires and tears down automatically.
 	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,20,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
 	// When the preview was closed or expired. Unset while active.
-	ClosedAt      *timestamppb.Timestamp `protobuf:"bytes,21,opt,name=closed_at,json=closedAt,proto3" json:"closed_at,omitempty"`
+	ClosedAt *timestamppb.Timestamp `protobuf:"bytes,21,opt,name=closed_at,json=closedAt,proto3" json:"closed_at,omitempty"`
+	// Pull request title on GitHub (empty for branch previews).
+	PullRequestTitle string `protobuf:"bytes,22,opt,name=pull_request_title,json=pullRequestTitle,proto3" json:"pull_request_title,omitempty"`
+	// Pull request author login on GitHub.
+	PullRequestAuthor string `protobuf:"bytes,23,opt,name=pull_request_author,json=pullRequestAuthor,proto3" json:"pull_request_author,omitempty"`
+	// Pull request HTML URL on GitHub.
+	PullRequestUrl string `protobuf:"bytes,24,opt,name=pull_request_url,json=pullRequestUrl,proto3" json:"pull_request_url,omitempty"`
+	// True when the pull request head comes from a fork repository.
+	Fork bool `protobuf:"varint,25,opt,name=fork,proto3" json:"fork,omitempty"`
+	// Base repository numeric ID on GitHub.
+	BaseRepositoryId int64 `protobuf:"varint,26,opt,name=base_repository_id,json=baseRepositoryId,proto3" json:"base_repository_id,omitempty"`
+	// Head repository numeric ID on GitHub.
+	HeadRepositoryId int64 `protobuf:"varint,27,opt,name=head_repository_id,json=headRepositoryId,proto3" json:"head_repository_id,omitempty"`
+	// Latest head commit SHA observed on GitHub (may be newer than deployed commit).
+	HeadCommit string `protobuf:"bytes,28,opt,name=head_commit,json=headCommit,proto3" json:"head_commit,omitempty"`
+	// Structured waiting reason code when waiting or when a newer head waits for approval.
+	WaitingReasonCode string `protobuf:"bytes,29,opt,name=waiting_reason_code,json=waitingReasonCode,proto3" json:"waiting_reason_code,omitempty"`
+	// Fixed capability set granted to this generation (e.g. ["deploy"]).
+	Capabilities []string `protobuf:"bytes,30,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	// Commit SHA currently authorized for this generation, if any.
+	AuthorizedCommit string `protobuf:"bytes,31,opt,name=authorized_commit,json=authorizedCommit,proto3" json:"authorized_commit,omitempty"`
+	// Actor who authorized the current commit.
+	AuthorizedBy string `protobuf:"bytes,32,opt,name=authorized_by,json=authorizedBy,proto3" json:"authorized_by,omitempty"`
+	// User ID of the authorizer.
+	AuthorizedById string `protobuf:"bytes,33,opt,name=authorized_by_id,json=authorizedById,proto3" json:"authorized_by_id,omitempty"`
+	// True when the latest authorization for the head commit was revoked.
+	AuthorizationRevoked bool `protobuf:"varint,34,opt,name=authorization_revoked,json=authorizationRevoked,proto3" json:"authorization_revoked,omitempty"`
+	// URL of the GitHub Check Run for the current head commit, if posted.
+	CheckRunUrl string `protobuf:"bytes,35,opt,name=check_run_url,json=checkRunUrl,proto3" json:"check_run_url,omitempty"`
+	// GitHub login of who pushed the latest head commit, when known.
+	HeadPushedBy string `protobuf:"bytes,36,opt,name=head_pushed_by,json=headPushedBy,proto3" json:"head_pushed_by,omitempty"`
+	// Changed files in the pull request (for review on the approval sheet).
+	ChangedFiles  []string `protobuf:"bytes,37,rep,name=changed_files,json=changedFiles,proto3" json:"changed_files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -319,6 +351,118 @@ func (x *Preview) GetClosedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Preview) GetPullRequestTitle() string {
+	if x != nil {
+		return x.PullRequestTitle
+	}
+	return ""
+}
+
+func (x *Preview) GetPullRequestAuthor() string {
+	if x != nil {
+		return x.PullRequestAuthor
+	}
+	return ""
+}
+
+func (x *Preview) GetPullRequestUrl() string {
+	if x != nil {
+		return x.PullRequestUrl
+	}
+	return ""
+}
+
+func (x *Preview) GetFork() bool {
+	if x != nil {
+		return x.Fork
+	}
+	return false
+}
+
+func (x *Preview) GetBaseRepositoryId() int64 {
+	if x != nil {
+		return x.BaseRepositoryId
+	}
+	return 0
+}
+
+func (x *Preview) GetHeadRepositoryId() int64 {
+	if x != nil {
+		return x.HeadRepositoryId
+	}
+	return 0
+}
+
+func (x *Preview) GetHeadCommit() string {
+	if x != nil {
+		return x.HeadCommit
+	}
+	return ""
+}
+
+func (x *Preview) GetWaitingReasonCode() string {
+	if x != nil {
+		return x.WaitingReasonCode
+	}
+	return ""
+}
+
+func (x *Preview) GetCapabilities() []string {
+	if x != nil {
+		return x.Capabilities
+	}
+	return nil
+}
+
+func (x *Preview) GetAuthorizedCommit() string {
+	if x != nil {
+		return x.AuthorizedCommit
+	}
+	return ""
+}
+
+func (x *Preview) GetAuthorizedBy() string {
+	if x != nil {
+		return x.AuthorizedBy
+	}
+	return ""
+}
+
+func (x *Preview) GetAuthorizedById() string {
+	if x != nil {
+		return x.AuthorizedById
+	}
+	return ""
+}
+
+func (x *Preview) GetAuthorizationRevoked() bool {
+	if x != nil {
+		return x.AuthorizationRevoked
+	}
+	return false
+}
+
+func (x *Preview) GetCheckRunUrl() string {
+	if x != nil {
+		return x.CheckRunUrl
+	}
+	return ""
+}
+
+func (x *Preview) GetHeadPushedBy() string {
+	if x != nil {
+		return x.HeadPushedBy
+	}
+	return ""
+}
+
+func (x *Preview) GetChangedFiles() []string {
+	if x != nil {
+		return x.ChangedFiles
+	}
+	return nil
+}
+
 // ListPreviewsRequest filters the previews to list.
 type ListPreviewsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -383,10 +527,24 @@ func (x *ListPreviewsRequest) GetIncludeClosed() bool {
 	return false
 }
 
-// ListPreviewsResponse returns matching previews.
+// ListPreviewsResponse returns matching previews and, when scoped to a
+// project or source environment, the active preview policy and status.
 type ListPreviewsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Previews      []*Preview             `protobuf:"bytes,1,rep,name=previews,proto3" json:"previews,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Previews []*Preview             `protobuf:"bytes,1,rep,name=previews,proto3" json:"previews,omitempty"`
+	// Active preview policy for the requested source environment (or project's default preview source).
+	Policy *v1alpha1.PreviewPolicy `protobuf:"bytes,2,opt,name=policy,proto3" json:"policy,omitempty"`
+	// Source environment ID and name that policy belongs to.
+	SourceEnvironmentId   string `protobuf:"bytes,3,opt,name=source_environment_id,json=sourceEnvironmentId,proto3" json:"source_environment_id,omitempty"`
+	SourceEnvironmentName string `protobuf:"bytes,4,opt,name=source_environment_name,json=sourceEnvironmentName,proto3" json:"source_environment_name,omitempty"`
+	// Non-empty when the policy's effective editor lost deploy rights or had grants narrowed.
+	EditorWarning string `protobuf:"bytes,5,opt,name=editor_warning,json=editorWarning,proto3" json:"editor_warning,omitempty"`
+	// True when a GitHub App installation for the policy's repository lacks pull_requests: read.
+	PullRequestsPermissionMissing bool `protobuf:"varint,6,opt,name=pull_requests_permission_missing,json=pullRequestsPermissionMissing,proto3" json:"pull_requests_permission_missing,omitempty"`
+	// URL on GitHub where an owner can grant the missing pull_requests permission.
+	PermissionsUrl string `protobuf:"bytes,7,opt,name=permissions_url,json=permissionsUrl,proto3" json:"permissions_url,omitempty"`
+	// Active preview count occupying slots in this project.
+	ActiveCount   uint32 `protobuf:"varint,8,opt,name=active_count,json=activeCount,proto3" json:"active_count,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -426,6 +584,55 @@ func (x *ListPreviewsResponse) GetPreviews() []*Preview {
 		return x.Previews
 	}
 	return nil
+}
+
+func (x *ListPreviewsResponse) GetPolicy() *v1alpha1.PreviewPolicy {
+	if x != nil {
+		return x.Policy
+	}
+	return nil
+}
+
+func (x *ListPreviewsResponse) GetSourceEnvironmentId() string {
+	if x != nil {
+		return x.SourceEnvironmentId
+	}
+	return ""
+}
+
+func (x *ListPreviewsResponse) GetSourceEnvironmentName() string {
+	if x != nil {
+		return x.SourceEnvironmentName
+	}
+	return ""
+}
+
+func (x *ListPreviewsResponse) GetEditorWarning() string {
+	if x != nil {
+		return x.EditorWarning
+	}
+	return ""
+}
+
+func (x *ListPreviewsResponse) GetPullRequestsPermissionMissing() bool {
+	if x != nil {
+		return x.PullRequestsPermissionMissing
+	}
+	return false
+}
+
+func (x *ListPreviewsResponse) GetPermissionsUrl() string {
+	if x != nil {
+		return x.PermissionsUrl
+	}
+	return ""
+}
+
+func (x *ListPreviewsResponse) GetActiveCount() uint32 {
+	if x != nil {
+		return x.ActiveCount
+	}
+	return 0
 }
 
 // GetPreviewRequest names one preview.
@@ -539,7 +746,9 @@ type OpenPreviewRequest struct {
 	// Git branch to preview, such as "feature/login".
 	Branch string `protobuf:"bytes,3,opt,name=branch,proto3" json:"branch,omitempty"`
 	// Optional summary for the change.
-	Summary       string `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`
+	Summary string `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`
+	// Pull request number to open a new generation for by hand (optional; leave 0 for branch previews).
+	PullRequest   uint32 `protobuf:"varint,5,opt,name=pull_request,json=pullRequest,proto3" json:"pull_request,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -600,6 +809,13 @@ func (x *OpenPreviewRequest) GetSummary() string {
 		return x.Summary
 	}
 	return ""
+}
+
+func (x *OpenPreviewRequest) GetPullRequest() uint32 {
+	if x != nil {
+		return x.PullRequest
+	}
+	return 0
 }
 
 // OpenPreviewResponse returns the preview record and its planned change.
@@ -910,7 +1126,17 @@ type PlanPreviewPolicyRequest struct {
 	// DNS provider name for preview routes and the zone's wildcard certificate.
 	DnsProvider string `protobuf:"bytes,8,opt,name=dns_provider,json=dnsProvider,proto3" json:"dns_provider,omitempty"`
 	// Optional summary for the change.
-	Summary       string `protobuf:"bytes,9,opt,name=summary,proto3" json:"summary,omitempty"`
+	Summary string `protobuf:"bytes,9,opt,name=summary,proto3" json:"summary,omitempty"`
+	// GitHub numeric repository ID for pull request previews (optional when repository is named).
+	RepositoryId int64 `protobuf:"varint,10,opt,name=repository_id,json=repositoryId,proto3" json:"repository_id,omitempty"`
+	// GitHub repository full name ("owner/repo") for pull request previews.
+	Repository string `protobuf:"bytes,11,opt,name=repository,proto3" json:"repository,omitempty"`
+	// Which pull requests are selected (default PREVIEW_SELECTION_ALL when a repository is set).
+	Selection v1alpha1.PreviewSelection `protobuf:"varint,12,opt,name=selection,proto3,enum=dockwell.resource.v1alpha1.PreviewSelection" json:"selection,omitempty"`
+	// Pull request label required when selection is PREVIEW_SELECTION_LABEL.
+	Label string `protobuf:"bytes,13,opt,name=label,proto3" json:"label,omitempty"`
+	// Whether draft pull requests are selected for previews (default false).
+	IncludeDrafts bool `protobuf:"varint,14,opt,name=include_drafts,json=includeDrafts,proto3" json:"include_drafts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1008,6 +1234,41 @@ func (x *PlanPreviewPolicyRequest) GetSummary() string {
 	return ""
 }
 
+func (x *PlanPreviewPolicyRequest) GetRepositoryId() int64 {
+	if x != nil {
+		return x.RepositoryId
+	}
+	return 0
+}
+
+func (x *PlanPreviewPolicyRequest) GetRepository() string {
+	if x != nil {
+		return x.Repository
+	}
+	return ""
+}
+
+func (x *PlanPreviewPolicyRequest) GetSelection() v1alpha1.PreviewSelection {
+	if x != nil {
+		return x.Selection
+	}
+	return v1alpha1.PreviewSelection(0)
+}
+
+func (x *PlanPreviewPolicyRequest) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *PlanPreviewPolicyRequest) GetIncludeDrafts() bool {
+	if x != nil {
+		return x.IncludeDrafts
+	}
+	return false
+}
+
 // PlanPreviewPolicyResponse returns the planned change and resulting policy.
 type PlanPreviewPolicyResponse struct {
 	state         protoimpl.MessageState  `protogen:"open.v1"`
@@ -1061,11 +1322,273 @@ func (x *PlanPreviewPolicyResponse) GetPolicy() *v1alpha1.PreviewPolicy {
 	return nil
 }
 
+// ApprovePreviewRequest authorizes one exact commit and capability set for a preview.
+type ApprovePreviewRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Preview ID, preview environment ID, preview environment name, or pull request number.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Project, by name or ID, when id is a name or pull request number.
+	Project string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
+	// Exact full Git commit SHA being authorized.
+	Commit string `protobuf:"bytes,3,opt,name=commit,proto3" json:"commit,omitempty"`
+	// Capabilities to grant (defaults to ["deploy"]; only "deploy" is available in slice 2).
+	Capabilities []string `protobuf:"bytes,4,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	// Passkey step-up proof, required for every fork pull request commit.
+	Proof string `protobuf:"bytes,5,opt,name=proof,proto3" json:"proof,omitempty"`
+	// Source environment, by name or ID, when addressing by pull request number.
+	Environment   string `protobuf:"bytes,6,opt,name=environment,proto3" json:"environment,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApprovePreviewRequest) Reset() {
+	*x = ApprovePreviewRequest{}
+	mi := &file_dockwell_v1_preview_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApprovePreviewRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApprovePreviewRequest) ProtoMessage() {}
+
+func (x *ApprovePreviewRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_preview_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApprovePreviewRequest.ProtoReflect.Descriptor instead.
+func (*ApprovePreviewRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *ApprovePreviewRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ApprovePreviewRequest) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *ApprovePreviewRequest) GetCommit() string {
+	if x != nil {
+		return x.Commit
+	}
+	return ""
+}
+
+func (x *ApprovePreviewRequest) GetCapabilities() []string {
+	if x != nil {
+		return x.Capabilities
+	}
+	return nil
+}
+
+func (x *ApprovePreviewRequest) GetProof() string {
+	if x != nil {
+		return x.Proof
+	}
+	return ""
+}
+
+func (x *ApprovePreviewRequest) GetEnvironment() string {
+	if x != nil {
+		return x.Environment
+	}
+	return ""
+}
+
+// ApprovePreviewResponse returns the updated preview and the deploy change if started.
+type ApprovePreviewResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Preview       *Preview               `protobuf:"bytes,1,opt,name=preview,proto3" json:"preview,omitempty"`
+	Change        *Change                `protobuf:"bytes,2,opt,name=change,proto3" json:"change,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApprovePreviewResponse) Reset() {
+	*x = ApprovePreviewResponse{}
+	mi := &file_dockwell_v1_preview_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApprovePreviewResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApprovePreviewResponse) ProtoMessage() {}
+
+func (x *ApprovePreviewResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_preview_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApprovePreviewResponse.ProtoReflect.Descriptor instead.
+func (*ApprovePreviewResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ApprovePreviewResponse) GetPreview() *Preview {
+	if x != nil {
+		return x.Preview
+	}
+	return nil
+}
+
+func (x *ApprovePreviewResponse) GetChange() *Change {
+	if x != nil {
+		return x.Change
+	}
+	return nil
+}
+
+// RevokePreviewAuthorizationRequest revokes an active authorization for a preview.
+type RevokePreviewAuthorizationRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Preview ID, preview environment ID, preview environment name, or pull request number.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Project, by name or ID, when id is a name or pull request number.
+	Project string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
+	// Commit SHA to revoke (optional; defaults to the preview's current head commit).
+	Commit string `protobuf:"bytes,3,opt,name=commit,proto3" json:"commit,omitempty"`
+	// Source environment, by name or ID, when addressing by pull request number.
+	Environment   string `protobuf:"bytes,4,opt,name=environment,proto3" json:"environment,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokePreviewAuthorizationRequest) Reset() {
+	*x = RevokePreviewAuthorizationRequest{}
+	mi := &file_dockwell_v1_preview_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokePreviewAuthorizationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokePreviewAuthorizationRequest) ProtoMessage() {}
+
+func (x *RevokePreviewAuthorizationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_preview_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokePreviewAuthorizationRequest.ProtoReflect.Descriptor instead.
+func (*RevokePreviewAuthorizationRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *RevokePreviewAuthorizationRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *RevokePreviewAuthorizationRequest) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *RevokePreviewAuthorizationRequest) GetCommit() string {
+	if x != nil {
+		return x.Commit
+	}
+	return ""
+}
+
+func (x *RevokePreviewAuthorizationRequest) GetEnvironment() string {
+	if x != nil {
+		return x.Environment
+	}
+	return ""
+}
+
+// RevokePreviewAuthorizationResponse returns the updated preview after revocation.
+type RevokePreviewAuthorizationResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Preview       *Preview               `protobuf:"bytes,1,opt,name=preview,proto3" json:"preview,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokePreviewAuthorizationResponse) Reset() {
+	*x = RevokePreviewAuthorizationResponse{}
+	mi := &file_dockwell_v1_preview_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokePreviewAuthorizationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokePreviewAuthorizationResponse) ProtoMessage() {}
+
+func (x *RevokePreviewAuthorizationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_preview_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokePreviewAuthorizationResponse.ProtoReflect.Descriptor instead.
+func (*RevokePreviewAuthorizationResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *RevokePreviewAuthorizationResponse) GetPreview() *Preview {
+	if x != nil {
+		return x.Preview
+	}
+	return nil
+}
+
 var File_dockwell_v1_preview_proto protoreflect.FileDescriptor
 
 const file_dockwell_v1_preview_proto_rawDesc = "" +
 	"\n" +
-	"\x19dockwell/v1/preview.proto\x12\vdockwell.v1\x1a&dockwell/resource/v1alpha1/specs.proto\x1a\x18dockwell/v1/change.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc9\x06\n" +
+	"\x19dockwell/v1/preview.proto\x12\vdockwell.v1\x1a&dockwell/resource/v1alpha1/specs.proto\x1a\x18dockwell/v1/change.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd6\v\n" +
 	"\aPreview\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -1094,23 +1617,48 @@ const file_dockwell_v1_preview_proto_rawDesc = "" +
 	"deployedAt\x129\n" +
 	"\n" +
 	"expires_at\x18\x14 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x127\n" +
-	"\tclosed_at\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\bclosedAt\"x\n" +
+	"\tclosed_at\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\bclosedAt\x12,\n" +
+	"\x12pull_request_title\x18\x16 \x01(\tR\x10pullRequestTitle\x12.\n" +
+	"\x13pull_request_author\x18\x17 \x01(\tR\x11pullRequestAuthor\x12(\n" +
+	"\x10pull_request_url\x18\x18 \x01(\tR\x0epullRequestUrl\x12\x12\n" +
+	"\x04fork\x18\x19 \x01(\bR\x04fork\x12,\n" +
+	"\x12base_repository_id\x18\x1a \x01(\x03R\x10baseRepositoryId\x12,\n" +
+	"\x12head_repository_id\x18\x1b \x01(\x03R\x10headRepositoryId\x12\x1f\n" +
+	"\vhead_commit\x18\x1c \x01(\tR\n" +
+	"headCommit\x12.\n" +
+	"\x13waiting_reason_code\x18\x1d \x01(\tR\x11waitingReasonCode\x12\"\n" +
+	"\fcapabilities\x18\x1e \x03(\tR\fcapabilities\x12+\n" +
+	"\x11authorized_commit\x18\x1f \x01(\tR\x10authorizedCommit\x12#\n" +
+	"\rauthorized_by\x18  \x01(\tR\fauthorizedBy\x12(\n" +
+	"\x10authorized_by_id\x18! \x01(\tR\x0eauthorizedById\x123\n" +
+	"\x15authorization_revoked\x18\" \x01(\bR\x14authorizationRevoked\x12\"\n" +
+	"\rcheck_run_url\x18# \x01(\tR\vcheckRunUrl\x12$\n" +
+	"\x0ehead_pushed_by\x18$ \x01(\tR\fheadPushedBy\x12#\n" +
+	"\rchanged_files\x18% \x03(\tR\fchangedFiles\"x\n" +
 	"\x13ListPreviewsRequest\x12\x18\n" +
 	"\aproject\x18\x01 \x01(\tR\aproject\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\x12%\n" +
-	"\x0einclude_closed\x18\x03 \x01(\bR\rincludeClosed\"H\n" +
+	"\x0einclude_closed\x18\x03 \x01(\bR\rincludeClosed\"\xb3\x03\n" +
 	"\x14ListPreviewsResponse\x120\n" +
-	"\bpreviews\x18\x01 \x03(\v2\x14.dockwell.v1.PreviewR\bpreviews\"=\n" +
+	"\bpreviews\x18\x01 \x03(\v2\x14.dockwell.v1.PreviewR\bpreviews\x12A\n" +
+	"\x06policy\x18\x02 \x01(\v2).dockwell.resource.v1alpha1.PreviewPolicyR\x06policy\x122\n" +
+	"\x15source_environment_id\x18\x03 \x01(\tR\x13sourceEnvironmentId\x126\n" +
+	"\x17source_environment_name\x18\x04 \x01(\tR\x15sourceEnvironmentName\x12%\n" +
+	"\x0eeditor_warning\x18\x05 \x01(\tR\reditorWarning\x12G\n" +
+	" pull_requests_permission_missing\x18\x06 \x01(\bR\x1dpullRequestsPermissionMissing\x12'\n" +
+	"\x0fpermissions_url\x18\a \x01(\tR\x0epermissionsUrl\x12!\n" +
+	"\factive_count\x18\b \x01(\rR\vactiveCount\"=\n" +
 	"\x11GetPreviewRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\"D\n" +
 	"\x12GetPreviewResponse\x12.\n" +
-	"\apreview\x18\x01 \x01(\v2\x14.dockwell.v1.PreviewR\apreview\"\x82\x01\n" +
+	"\apreview\x18\x01 \x01(\v2\x14.dockwell.v1.PreviewR\apreview\"\xa5\x01\n" +
 	"\x12OpenPreviewRequest\x12\x18\n" +
 	"\aproject\x18\x01 \x01(\tR\aproject\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\x12\x16\n" +
 	"\x06branch\x18\x03 \x01(\tR\x06branch\x12\x18\n" +
-	"\asummary\x18\x04 \x01(\tR\asummary\"r\n" +
+	"\asummary\x18\x04 \x01(\tR\asummary\x12!\n" +
+	"\fpull_request\x18\x05 \x01(\rR\vpullRequest\"r\n" +
 	"\x13OpenPreviewResponse\x12.\n" +
 	"\apreview\x18\x01 \x01(\v2\x14.dockwell.v1.PreviewR\apreview\x12+\n" +
 	"\x06change\x18\x02 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\\\n" +
@@ -1127,7 +1675,7 @@ const file_dockwell_v1_preview_proto_rawDesc = "" +
 	"\asummary\x18\x03 \x01(\tR\asummary\"s\n" +
 	"\x14ClosePreviewResponse\x12.\n" +
 	"\apreview\x18\x01 \x01(\v2\x14.dockwell.v1.PreviewR\apreview\x12+\n" +
-	"\x06change\x18\x02 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\x8b\x02\n" +
+	"\x06change\x18\x02 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xd9\x03\n" +
 	"\x18PlanPreviewPolicyRequest\x12\x14\n" +
 	"\x02id\x18\x01 \x01(\tB\x04\xb0\xbb\x18\x01R\x02id\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12\x18\n" +
@@ -1137,10 +1685,35 @@ const file_dockwell_v1_preview_proto_rawDesc = "" +
 	"\bttl_days\x18\x06 \x01(\rR\attlDays\x12!\n" +
 	"\fmax_previews\x18\a \x01(\rR\vmaxPreviews\x12!\n" +
 	"\fdns_provider\x18\b \x01(\tR\vdnsProvider\x12\x18\n" +
-	"\asummary\x18\t \x01(\tR\asummary\"\x8b\x01\n" +
+	"\asummary\x18\t \x01(\tR\asummary\x12#\n" +
+	"\rrepository_id\x18\n" +
+	" \x01(\x03R\frepositoryId\x12\x1e\n" +
+	"\n" +
+	"repository\x18\v \x01(\tR\n" +
+	"repository\x12J\n" +
+	"\tselection\x18\f \x01(\x0e2,.dockwell.resource.v1alpha1.PreviewSelectionR\tselection\x12\x14\n" +
+	"\x05label\x18\r \x01(\tR\x05label\x12%\n" +
+	"\x0einclude_drafts\x18\x0e \x01(\bR\rincludeDrafts\"\x8b\x01\n" +
 	"\x19PlanPreviewPolicyResponse\x12+\n" +
 	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\x12A\n" +
-	"\x06policy\x18\x02 \x01(\v2).dockwell.resource.v1alpha1.PreviewPolicyR\x06policy*\x9d\x02\n" +
+	"\x06policy\x18\x02 \x01(\v2).dockwell.resource.v1alpha1.PreviewPolicyR\x06policy\"\xb5\x01\n" +
+	"\x15ApprovePreviewRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
+	"\aproject\x18\x02 \x01(\tR\aproject\x12\x16\n" +
+	"\x06commit\x18\x03 \x01(\tR\x06commit\x12\"\n" +
+	"\fcapabilities\x18\x04 \x03(\tR\fcapabilities\x12\x14\n" +
+	"\x05proof\x18\x05 \x01(\tR\x05proof\x12 \n" +
+	"\venvironment\x18\x06 \x01(\tR\venvironment\"u\n" +
+	"\x16ApprovePreviewResponse\x12.\n" +
+	"\apreview\x18\x01 \x01(\v2\x14.dockwell.v1.PreviewR\apreview\x12+\n" +
+	"\x06change\x18\x02 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\x87\x01\n" +
+	"!RevokePreviewAuthorizationRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
+	"\aproject\x18\x02 \x01(\tR\aproject\x12\x16\n" +
+	"\x06commit\x18\x03 \x01(\tR\x06commit\x12 \n" +
+	"\venvironment\x18\x04 \x01(\tR\venvironment\"T\n" +
+	"\"RevokePreviewAuthorizationResponse\x12.\n" +
+	"\apreview\x18\x01 \x01(\v2\x14.dockwell.v1.PreviewR\apreview*\x9d\x02\n" +
 	"\fPreviewState\x12\x1d\n" +
 	"\x19PREVIEW_STATE_UNSPECIFIED\x10\x00\x12&\n" +
 	"\x15PREVIEW_STATE_WAITING\x10\x01\x1a\v\xa2\xbb\x18\aWaiting\x12*\n" +
@@ -1150,7 +1723,7 @@ const file_dockwell_v1_preview_proto_rawDesc = "" +
 	"\x15PREVIEW_STATE_CLOSING\x10\x04\x1a\v\xa2\xbb\x18\aClosing\x12$\n" +
 	"\x14PREVIEW_STATE_CLOSED\x10\x05\x1a\n" +
 	"\xa2\xbb\x18\x06Closed\x12&\n" +
-	"\x15PREVIEW_STATE_EXPIRED\x10\x06\x1a\v\xa2\xbb\x18\aExpired2\xee\x06\n" +
+	"\x15PREVIEW_STATE_EXPIRED\x10\x06\x1a\v\xa2\xbb\x18\aExpired2\xce\t\n" +
 	"\x0ePreviewService\x12|\n" +
 	"\fListPreviews\x12 .dockwell.v1.ListPreviewsRequest\x1a!.dockwell.v1.ListPreviewsResponse\"'\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x0e\x12\f/v1/previews\x90\x02\x01\x12{\n" +
 	"\n" +
@@ -1159,7 +1732,9 @@ const file_dockwell_v1_preview_proto_rawDesc = "" +
 	"\x0fRedeployPreview\x12#.dockwell.v1.RedeployPreviewRequest\x1a$.dockwell.v1.RedeployPreviewResponse\"C\xa0\xbb\x18\x02\xaa\xbb\x18\n" +
 	"\x12\bredeploy\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x04\x82\xd3\xe4\x93\x02\x1f:\x01*\"\x1a/v1/previews/{id}:redeploy\x12\x92\x01\n" +
 	"\fClosePreview\x12 .dockwell.v1.ClosePreviewRequest\x1a!.dockwell.v1.ClosePreviewResponse\"=\xa0\xbb\x18\x02\xaa\xbb\x18\a\x12\x05close\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x04\x82\xd3\xe4\x93\x02\x1c:\x01*\"\x17/v1/previews/{id}:close\x12\x9c\x01\n" +
-	"\x11PlanPreviewPolicy\x12%.dockwell.v1.PlanPreviewPolicyRequest\x1a&.dockwell.v1.PlanPreviewPolicyResponse\"8\xa0\xbb\x18\x02\xaa\xbb\x18\a\x12\x05rules\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02\x17:\x01*\"\x12/v1/previews:rulesB\xa5\x01\n" +
+	"\x11PlanPreviewPolicy\x12%.dockwell.v1.PlanPreviewPolicyRequest\x1a&.dockwell.v1.PlanPreviewPolicyResponse\"8\xa0\xbb\x18\x02\xaa\xbb\x18\a\x12\x05rules\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02\x17:\x01*\"\x12/v1/previews:rules\x12\x9c\x01\n" +
+	"\x0eApprovePreview\x12\".dockwell.v1.ApprovePreviewRequest\x1a#.dockwell.v1.ApprovePreviewResponse\"A\xa0\xbb\x18\x03\xaa\xbb\x18\t\x12\aapprove\xc0\xbb\x18\x03Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02\x1e:\x01*\"\x19/v1/previews/{id}:approve\x12\xbe\x01\n" +
+	"\x1aRevokePreviewAuthorization\x12..dockwell.v1.RevokePreviewAuthorizationRequest\x1a/.dockwell.v1.RevokePreviewAuthorizationResponse\"?\xa0\xbb\x18\x03\xaa\xbb\x18\b\x12\x06revoke\xc0\xbb\x18\x03Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02\x1d:\x01*\"\x18/v1/previews/{id}:revokeB\xa5\x01\n" +
 	"\x0fcom.dockwell.v1B\fPreviewProtoP\x01Z7github.com/dockwell/dockwell/gen/dockwell/v1;dockwellv1\xa2\x02\x03DXX\xaa\x02\vDockwell.V1\xca\x02\vDockwell\\V1\xe2\x02\x17Dockwell\\V1\\GPBMetadata\xea\x02\fDockwell::V1b\x06proto3"
 
 var (
@@ -1175,59 +1750,73 @@ func file_dockwell_v1_preview_proto_rawDescGZIP() []byte {
 }
 
 var file_dockwell_v1_preview_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_dockwell_v1_preview_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_dockwell_v1_preview_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_dockwell_v1_preview_proto_goTypes = []any{
-	(PreviewState)(0),                 // 0: dockwell.v1.PreviewState
-	(*Preview)(nil),                   // 1: dockwell.v1.Preview
-	(*ListPreviewsRequest)(nil),       // 2: dockwell.v1.ListPreviewsRequest
-	(*ListPreviewsResponse)(nil),      // 3: dockwell.v1.ListPreviewsResponse
-	(*GetPreviewRequest)(nil),         // 4: dockwell.v1.GetPreviewRequest
-	(*GetPreviewResponse)(nil),        // 5: dockwell.v1.GetPreviewResponse
-	(*OpenPreviewRequest)(nil),        // 6: dockwell.v1.OpenPreviewRequest
-	(*OpenPreviewResponse)(nil),       // 7: dockwell.v1.OpenPreviewResponse
-	(*RedeployPreviewRequest)(nil),    // 8: dockwell.v1.RedeployPreviewRequest
-	(*RedeployPreviewResponse)(nil),   // 9: dockwell.v1.RedeployPreviewResponse
-	(*ClosePreviewRequest)(nil),       // 10: dockwell.v1.ClosePreviewRequest
-	(*ClosePreviewResponse)(nil),      // 11: dockwell.v1.ClosePreviewResponse
-	(*PlanPreviewPolicyRequest)(nil),  // 12: dockwell.v1.PlanPreviewPolicyRequest
-	(*PlanPreviewPolicyResponse)(nil), // 13: dockwell.v1.PlanPreviewPolicyResponse
-	(*timestamppb.Timestamp)(nil),     // 14: google.protobuf.Timestamp
-	(*Change)(nil),                    // 15: dockwell.v1.Change
-	(*v1alpha1.PreviewPolicy)(nil),    // 16: dockwell.resource.v1alpha1.PreviewPolicy
+	(PreviewState)(0),                          // 0: dockwell.v1.PreviewState
+	(*Preview)(nil),                            // 1: dockwell.v1.Preview
+	(*ListPreviewsRequest)(nil),                // 2: dockwell.v1.ListPreviewsRequest
+	(*ListPreviewsResponse)(nil),               // 3: dockwell.v1.ListPreviewsResponse
+	(*GetPreviewRequest)(nil),                  // 4: dockwell.v1.GetPreviewRequest
+	(*GetPreviewResponse)(nil),                 // 5: dockwell.v1.GetPreviewResponse
+	(*OpenPreviewRequest)(nil),                 // 6: dockwell.v1.OpenPreviewRequest
+	(*OpenPreviewResponse)(nil),                // 7: dockwell.v1.OpenPreviewResponse
+	(*RedeployPreviewRequest)(nil),             // 8: dockwell.v1.RedeployPreviewRequest
+	(*RedeployPreviewResponse)(nil),            // 9: dockwell.v1.RedeployPreviewResponse
+	(*ClosePreviewRequest)(nil),                // 10: dockwell.v1.ClosePreviewRequest
+	(*ClosePreviewResponse)(nil),               // 11: dockwell.v1.ClosePreviewResponse
+	(*PlanPreviewPolicyRequest)(nil),           // 12: dockwell.v1.PlanPreviewPolicyRequest
+	(*PlanPreviewPolicyResponse)(nil),          // 13: dockwell.v1.PlanPreviewPolicyResponse
+	(*ApprovePreviewRequest)(nil),              // 14: dockwell.v1.ApprovePreviewRequest
+	(*ApprovePreviewResponse)(nil),             // 15: dockwell.v1.ApprovePreviewResponse
+	(*RevokePreviewAuthorizationRequest)(nil),  // 16: dockwell.v1.RevokePreviewAuthorizationRequest
+	(*RevokePreviewAuthorizationResponse)(nil), // 17: dockwell.v1.RevokePreviewAuthorizationResponse
+	(*timestamppb.Timestamp)(nil),              // 18: google.protobuf.Timestamp
+	(*v1alpha1.PreviewPolicy)(nil),             // 19: dockwell.resource.v1alpha1.PreviewPolicy
+	(*Change)(nil),                             // 20: dockwell.v1.Change
+	(v1alpha1.PreviewSelection)(0),             // 21: dockwell.resource.v1alpha1.PreviewSelection
 }
 var file_dockwell_v1_preview_proto_depIdxs = []int32{
 	0,  // 0: dockwell.v1.Preview.state:type_name -> dockwell.v1.PreviewState
-	14, // 1: dockwell.v1.Preview.created_at:type_name -> google.protobuf.Timestamp
-	14, // 2: dockwell.v1.Preview.deployed_at:type_name -> google.protobuf.Timestamp
-	14, // 3: dockwell.v1.Preview.expires_at:type_name -> google.protobuf.Timestamp
-	14, // 4: dockwell.v1.Preview.closed_at:type_name -> google.protobuf.Timestamp
+	18, // 1: dockwell.v1.Preview.created_at:type_name -> google.protobuf.Timestamp
+	18, // 2: dockwell.v1.Preview.deployed_at:type_name -> google.protobuf.Timestamp
+	18, // 3: dockwell.v1.Preview.expires_at:type_name -> google.protobuf.Timestamp
+	18, // 4: dockwell.v1.Preview.closed_at:type_name -> google.protobuf.Timestamp
 	1,  // 5: dockwell.v1.ListPreviewsResponse.previews:type_name -> dockwell.v1.Preview
-	1,  // 6: dockwell.v1.GetPreviewResponse.preview:type_name -> dockwell.v1.Preview
-	1,  // 7: dockwell.v1.OpenPreviewResponse.preview:type_name -> dockwell.v1.Preview
-	15, // 8: dockwell.v1.OpenPreviewResponse.change:type_name -> dockwell.v1.Change
-	1,  // 9: dockwell.v1.RedeployPreviewResponse.preview:type_name -> dockwell.v1.Preview
-	15, // 10: dockwell.v1.RedeployPreviewResponse.change:type_name -> dockwell.v1.Change
-	1,  // 11: dockwell.v1.ClosePreviewResponse.preview:type_name -> dockwell.v1.Preview
-	15, // 12: dockwell.v1.ClosePreviewResponse.change:type_name -> dockwell.v1.Change
-	15, // 13: dockwell.v1.PlanPreviewPolicyResponse.change:type_name -> dockwell.v1.Change
-	16, // 14: dockwell.v1.PlanPreviewPolicyResponse.policy:type_name -> dockwell.resource.v1alpha1.PreviewPolicy
-	2,  // 15: dockwell.v1.PreviewService.ListPreviews:input_type -> dockwell.v1.ListPreviewsRequest
-	4,  // 16: dockwell.v1.PreviewService.GetPreview:input_type -> dockwell.v1.GetPreviewRequest
-	6,  // 17: dockwell.v1.PreviewService.OpenPreview:input_type -> dockwell.v1.OpenPreviewRequest
-	8,  // 18: dockwell.v1.PreviewService.RedeployPreview:input_type -> dockwell.v1.RedeployPreviewRequest
-	10, // 19: dockwell.v1.PreviewService.ClosePreview:input_type -> dockwell.v1.ClosePreviewRequest
-	12, // 20: dockwell.v1.PreviewService.PlanPreviewPolicy:input_type -> dockwell.v1.PlanPreviewPolicyRequest
-	3,  // 21: dockwell.v1.PreviewService.ListPreviews:output_type -> dockwell.v1.ListPreviewsResponse
-	5,  // 22: dockwell.v1.PreviewService.GetPreview:output_type -> dockwell.v1.GetPreviewResponse
-	7,  // 23: dockwell.v1.PreviewService.OpenPreview:output_type -> dockwell.v1.OpenPreviewResponse
-	9,  // 24: dockwell.v1.PreviewService.RedeployPreview:output_type -> dockwell.v1.RedeployPreviewResponse
-	11, // 25: dockwell.v1.PreviewService.ClosePreview:output_type -> dockwell.v1.ClosePreviewResponse
-	13, // 26: dockwell.v1.PreviewService.PlanPreviewPolicy:output_type -> dockwell.v1.PlanPreviewPolicyResponse
-	21, // [21:27] is the sub-list for method output_type
-	15, // [15:21] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	19, // 6: dockwell.v1.ListPreviewsResponse.policy:type_name -> dockwell.resource.v1alpha1.PreviewPolicy
+	1,  // 7: dockwell.v1.GetPreviewResponse.preview:type_name -> dockwell.v1.Preview
+	1,  // 8: dockwell.v1.OpenPreviewResponse.preview:type_name -> dockwell.v1.Preview
+	20, // 9: dockwell.v1.OpenPreviewResponse.change:type_name -> dockwell.v1.Change
+	1,  // 10: dockwell.v1.RedeployPreviewResponse.preview:type_name -> dockwell.v1.Preview
+	20, // 11: dockwell.v1.RedeployPreviewResponse.change:type_name -> dockwell.v1.Change
+	1,  // 12: dockwell.v1.ClosePreviewResponse.preview:type_name -> dockwell.v1.Preview
+	20, // 13: dockwell.v1.ClosePreviewResponse.change:type_name -> dockwell.v1.Change
+	21, // 14: dockwell.v1.PlanPreviewPolicyRequest.selection:type_name -> dockwell.resource.v1alpha1.PreviewSelection
+	20, // 15: dockwell.v1.PlanPreviewPolicyResponse.change:type_name -> dockwell.v1.Change
+	19, // 16: dockwell.v1.PlanPreviewPolicyResponse.policy:type_name -> dockwell.resource.v1alpha1.PreviewPolicy
+	1,  // 17: dockwell.v1.ApprovePreviewResponse.preview:type_name -> dockwell.v1.Preview
+	20, // 18: dockwell.v1.ApprovePreviewResponse.change:type_name -> dockwell.v1.Change
+	1,  // 19: dockwell.v1.RevokePreviewAuthorizationResponse.preview:type_name -> dockwell.v1.Preview
+	2,  // 20: dockwell.v1.PreviewService.ListPreviews:input_type -> dockwell.v1.ListPreviewsRequest
+	4,  // 21: dockwell.v1.PreviewService.GetPreview:input_type -> dockwell.v1.GetPreviewRequest
+	6,  // 22: dockwell.v1.PreviewService.OpenPreview:input_type -> dockwell.v1.OpenPreviewRequest
+	8,  // 23: dockwell.v1.PreviewService.RedeployPreview:input_type -> dockwell.v1.RedeployPreviewRequest
+	10, // 24: dockwell.v1.PreviewService.ClosePreview:input_type -> dockwell.v1.ClosePreviewRequest
+	12, // 25: dockwell.v1.PreviewService.PlanPreviewPolicy:input_type -> dockwell.v1.PlanPreviewPolicyRequest
+	14, // 26: dockwell.v1.PreviewService.ApprovePreview:input_type -> dockwell.v1.ApprovePreviewRequest
+	16, // 27: dockwell.v1.PreviewService.RevokePreviewAuthorization:input_type -> dockwell.v1.RevokePreviewAuthorizationRequest
+	3,  // 28: dockwell.v1.PreviewService.ListPreviews:output_type -> dockwell.v1.ListPreviewsResponse
+	5,  // 29: dockwell.v1.PreviewService.GetPreview:output_type -> dockwell.v1.GetPreviewResponse
+	7,  // 30: dockwell.v1.PreviewService.OpenPreview:output_type -> dockwell.v1.OpenPreviewResponse
+	9,  // 31: dockwell.v1.PreviewService.RedeployPreview:output_type -> dockwell.v1.RedeployPreviewResponse
+	11, // 32: dockwell.v1.PreviewService.ClosePreview:output_type -> dockwell.v1.ClosePreviewResponse
+	13, // 33: dockwell.v1.PreviewService.PlanPreviewPolicy:output_type -> dockwell.v1.PlanPreviewPolicyResponse
+	15, // 34: dockwell.v1.PreviewService.ApprovePreview:output_type -> dockwell.v1.ApprovePreviewResponse
+	17, // 35: dockwell.v1.PreviewService.RevokePreviewAuthorization:output_type -> dockwell.v1.RevokePreviewAuthorizationResponse
+	28, // [28:36] is the sub-list for method output_type
+	20, // [20:28] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_preview_proto_init() }
@@ -1243,7 +1832,7 @@ func file_dockwell_v1_preview_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_preview_proto_rawDesc), len(file_dockwell_v1_preview_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   13,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { createClient } from "@connectrpc/connect";
+import { useTransport } from "@connectrpc/connect-query";
+import { type Preview, PreviewService, StepUpAction } from "@dockwell/api";
+import { Button, Callout, Sheet, Switch, Tag, useToast } from "@dockwell/ui";
+import { Trans, useLingui } from "@lingui/react/macro";
+import { useState } from "react";
+
+import { sentence } from "../../lib/errors";
+import { withStepUpIfAsked } from "../auth/stepUp";
+import { shortCommit } from "./Build";
+
+/**
+ * Approval sheet for one exact pull request preview commit (ADR 0139, sections 7 & 8).
+ * Shows the commit, changed files, pusher, and capabilities with their defaults
+ * (deploy on; shared values and seed off and unavailable in slice 2, and absent
+ * for fork pull requests). Every fork commit requires a fresh passkey assertion.
+ */
+export function PreviewApproveSheet({
+  preview,
+  onApproved,
+  onClose,
+}: {
+  preview: Preview;
+  onApproved: () => void;
+  onClose: () => void;
+}) {
+  const { t } = useLingui();
+  const transport = useTransport();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const commit = preview.headCommit || preview.commit;
+  const pusher = preview.headPushedBy || preview.pullRequestAuthor;
+  const isFork = preview.fork;
+  const heading =
+    preview.pullRequest > 0 ? t`Approve pull request #${preview.pullRequest}` : t`Approve preview ${preview.branch}`;
+
+  // When a running generation already has a different capability set than what
+  // is selected here, approving will start a fresh generation (ADR 0139, section 7).
+  const currentCaps = [...(preview.capabilities.length > 0 ? preview.capabilities : ["deploy"])].sort().join(",");
+  const selectedCaps = "deploy";
+  const startsNewGeneration = preview.commit !== "" && currentCaps !== selectedCaps;
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const client = createClient(PreviewService, transport);
+      const target = `${preview.id}:${commit}`;
+      await withStepUpIfAsked(transport, StepUpAction.APPROVE_FORK_PREVIEW, target, (proof) =>
+        client.approvePreview({
+          id: preview.id,
+          project: preview.projectId,
+          commit,
+          capabilities: ["deploy"],
+          proof,
+        }),
+      );
+      toast.show({
+        tone: "healthy",
+        title: t`Approved ${shortCommit(commit)}`,
+        detail:
+          preview.pullRequest > 0
+            ? t`Deploying pull request #${preview.pullRequest}.`
+            : t`Deploying preview ${preview.branch}.`,
+      });
+      onApproved();
+      onClose();
+    } catch (err) {
+      setError(sentence(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet
+      open
+      onClose={onClose}
+      title={heading}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
+            <Trans>Cancel</Trans>
+          </Button>
+          <Button variant="primary" icon={isFork ? "key" : "deploy"} loading={busy} onClick={() => void submit()}>
+            {isFork ? <Trans>Approve with passkey</Trans> : <Trans>Approve</Trans>}
+          </Button>
+        </>
+      }
+    >
+      <div className="preview-approve-body">
+        {error ? (
+          <Callout tone="critical" title={t`Can't approve this commit`}>
+            {error}
+          </Callout>
+        ) : null}
+
+        <dl className="preview-approve-facts">
+          {preview.pullRequestTitle ? (
+            <>
+              <dt>
+                <Trans>Pull request</Trans>
+              </dt>
+              <dd>{preview.pullRequestTitle}</dd>
+            </>
+          ) : null}
+          <dt>
+            <Trans>Branch</Trans>
+          </dt>
+          <dd className="preview-rules-inline">
+            <code className="code-sm">{preview.branch}</code>
+            {isFork ? <Tag>{t`Fork`}</Tag> : null}
+          </dd>
+          <dt>
+            <Trans>Commit</Trans>
+          </dt>
+          <dd>
+            <code className="code-sm">{commit}</code>
+          </dd>
+          {pusher ? (
+            <>
+              <dt>
+                <Trans>Pushed by</Trans>
+              </dt>
+              <dd>{pusher}</dd>
+            </>
+          ) : null}
+        </dl>
+
+        {preview.changedFiles.length > 0 ? (
+          <div className="preview-approve-files">
+            <span className="dw-text-label">
+              <Trans>Changed files ({preview.changedFiles.length})</Trans>
+            </span>
+            <ul className="preview-approve-files-list" aria-label={t`Changed files`}>
+              {preview.changedFiles.map((file) => (
+                <li key={file}>{file}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+
+        <div className="preview-approve-caps">
+          <span className="dw-text-label">
+            <Trans>Capabilities</Trans>
+          </span>
+          <div className="preview-cap-row">
+            <div className="preview-cap-text">
+              <span className="preview-cap-name">
+                <Trans>Deploy</Trans>
+              </span>
+              <span className="preview-cap-desc">
+                <Trans>Build and run this exact commit in an isolated preview environment.</Trans>
+              </span>
+            </div>
+            <Switch checked disabled label={t`Deploy`} />
+          </div>
+          {!isFork ? (
+            <>
+              <div className="preview-cap-row preview-cap-row-disabled">
+                <div className="preview-cap-text">
+                  <span className="preview-cap-name">
+                    <Trans>Shared values</Trans>
+                  </span>
+                  <span className="preview-cap-desc">
+                    <Trans>Not yet available.</Trans>
+                  </span>
+                </div>
+                <Switch checked={false} disabled label={t`Shared values`} />
+              </div>
+              <div className="preview-cap-row preview-cap-row-disabled">
+                <div className="preview-cap-text">
+                  <span className="preview-cap-name">
+                    <Trans>Database seed</Trans>
+                  </span>
+                  <span className="preview-cap-desc">
+                    <Trans>Not yet available.</Trans>
+                  </span>
+                </div>
+                <Switch checked={false} disabled label={t`Database seed`} />
+              </div>
+            </>
+          ) : null}
+        </div>
+
+        {startsNewGeneration ? (
+          <p className="preview-approve-note">
+            <Trans>Changing capabilities starts a new generation with fresh storage and tears down the old one.</Trans>
+          </p>
+        ) : null}
+
+        {isFork ? (
+          <p className="preview-approve-note">
+            <Trans>Every fork commit needs a passkey before it deploys.</Trans>
+          </p>
+        ) : null}
+      </div>
+    </Sheet>
+  );
+}

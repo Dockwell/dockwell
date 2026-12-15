@@ -49,6 +49,12 @@ type Canceller interface {
 	CancelBuild(context.Context, *connect.Request[dockwellv1.CancelBuildRequest]) (*connect.Response[dockwellv1.CancelBuildResponse], error)
 }
 
+// PreviewReconciler wakes the durable preview reconciliation worker after a
+// pull_request delivery is recorded (ADR 0139, section 1).
+type PreviewReconciler interface {
+	WakeReconcile()
+}
+
 // Config is what a Handler works with.
 type Config struct {
 	Auth     *auth.Service
@@ -64,6 +70,7 @@ type Config struct {
 	// Apps are the GitHub Apps Dockwell made, whose one webhook carries the pushes
 	// of every app they reach (ADR 0098). Nil has every hook its own.
 	Apps              Apps
+	Previews          PreviewReconciler
 	GitLab            *gitlab.Client
 	GitLabConnections GitLabConnections
 	Logger            *slog.Logger
@@ -88,6 +95,8 @@ type Handler struct {
 	readFor     atomic.Int64
 	inFlight    atomic.Int64
 	perSource   atomic.Int64
+	previewsMu  sync.RWMutex
+	previews    PreviewReconciler
 	reading     atomic.Int64
 	readingMu   sync.Mutex
 	readingFrom map[string]int

@@ -107,6 +107,8 @@ var alwaysAsks = map[StepUpAction]bool{
 	// The email names someone for code sign-in and dockwell recover, so a stolen
 	// session would move those to an address of its own (#801).
 	StepUpChangeEmail: true,
+	// Every fork pull request commit requires a fresh passkey assertion (ADR 0139).
+	StepUpApproveForkPreview: true,
 }
 
 // AlwaysAsks reports an action a passkey confirms each time, whatever anyone chose.

@@ -53,6 +53,12 @@ const (
 	// PreviewServicePlanPreviewPolicyProcedure is the fully-qualified name of the PreviewService's
 	// PlanPreviewPolicy RPC.
 	PreviewServicePlanPreviewPolicyProcedure = "/dockwell.v1.PreviewService/PlanPreviewPolicy"
+	// PreviewServiceApprovePreviewProcedure is the fully-qualified name of the PreviewService's
+	// ApprovePreview RPC.
+	PreviewServiceApprovePreviewProcedure = "/dockwell.v1.PreviewService/ApprovePreview"
+	// PreviewServiceRevokePreviewAuthorizationProcedure is the fully-qualified name of the
+	// PreviewService's RevokePreviewAuthorization RPC.
+	PreviewServiceRevokePreviewAuthorizationProcedure = "/dockwell.v1.PreviewService/RevokePreviewAuthorization"
 )
 
 // PreviewServiceClient is a client for the dockwell.v1.PreviewService service.
@@ -73,6 +79,12 @@ type PreviewServiceClient interface {
 	// PlanPreviewPolicy plans enabling, updating, or disabling preview rules on a
 	// source environment, including the zone's shared wildcard certificate when needed.
 	PlanPreviewPolicy(context.Context, *connect.Request[v1.PlanPreviewPolicyRequest]) (*connect.Response[v1.PlanPreviewPolicyResponse], error)
+	// ApprovePreview authorizes one exact commit and capability set for a pull
+	// request preview and deploys it. Fork commits require a fresh passkey assertion.
+	ApprovePreview(context.Context, *connect.Request[v1.ApprovePreviewRequest]) (*connect.Response[v1.ApprovePreviewResponse], error)
+	// RevokePreviewAuthorization revokes an active commit authorization for a preview.
+	// Further deploys of that commit stop while any running generation keeps serving.
+	RevokePreviewAuthorization(context.Context, *connect.Request[v1.RevokePreviewAuthorizationRequest]) (*connect.Response[v1.RevokePreviewAuthorizationResponse], error)
 }
 
 // NewPreviewServiceClient constructs a client for the dockwell.v1.PreviewService service. By
@@ -124,17 +136,31 @@ func NewPreviewServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(previewServiceMethods.ByName("PlanPreviewPolicy")),
 			connect.WithClientOptions(opts...),
 		),
+		approvePreview: connect.NewClient[v1.ApprovePreviewRequest, v1.ApprovePreviewResponse](
+			httpClient,
+			baseURL+PreviewServiceApprovePreviewProcedure,
+			connect.WithSchema(previewServiceMethods.ByName("ApprovePreview")),
+			connect.WithClientOptions(opts...),
+		),
+		revokePreviewAuthorization: connect.NewClient[v1.RevokePreviewAuthorizationRequest, v1.RevokePreviewAuthorizationResponse](
+			httpClient,
+			baseURL+PreviewServiceRevokePreviewAuthorizationProcedure,
+			connect.WithSchema(previewServiceMethods.ByName("RevokePreviewAuthorization")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // previewServiceClient implements PreviewServiceClient.
 type previewServiceClient struct {
-	listPreviews      *connect.Client[v1.ListPreviewsRequest, v1.ListPreviewsResponse]
-	getPreview        *connect.Client[v1.GetPreviewRequest, v1.GetPreviewResponse]
-	openPreview       *connect.Client[v1.OpenPreviewRequest, v1.OpenPreviewResponse]
-	redeployPreview   *connect.Client[v1.RedeployPreviewRequest, v1.RedeployPreviewResponse]
-	closePreview      *connect.Client[v1.ClosePreviewRequest, v1.ClosePreviewResponse]
-	planPreviewPolicy *connect.Client[v1.PlanPreviewPolicyRequest, v1.PlanPreviewPolicyResponse]
+	listPreviews               *connect.Client[v1.ListPreviewsRequest, v1.ListPreviewsResponse]
+	getPreview                 *connect.Client[v1.GetPreviewRequest, v1.GetPreviewResponse]
+	openPreview                *connect.Client[v1.OpenPreviewRequest, v1.OpenPreviewResponse]
+	redeployPreview            *connect.Client[v1.RedeployPreviewRequest, v1.RedeployPreviewResponse]
+	closePreview               *connect.Client[v1.ClosePreviewRequest, v1.ClosePreviewResponse]
+	planPreviewPolicy          *connect.Client[v1.PlanPreviewPolicyRequest, v1.PlanPreviewPolicyResponse]
+	approvePreview             *connect.Client[v1.ApprovePreviewRequest, v1.ApprovePreviewResponse]
+	revokePreviewAuthorization *connect.Client[v1.RevokePreviewAuthorizationRequest, v1.RevokePreviewAuthorizationResponse]
 }
 
 // ListPreviews calls dockwell.v1.PreviewService.ListPreviews.
@@ -167,6 +193,16 @@ func (c *previewServiceClient) PlanPreviewPolicy(ctx context.Context, req *conne
 	return c.planPreviewPolicy.CallUnary(ctx, req)
 }
 
+// ApprovePreview calls dockwell.v1.PreviewService.ApprovePreview.
+func (c *previewServiceClient) ApprovePreview(ctx context.Context, req *connect.Request[v1.ApprovePreviewRequest]) (*connect.Response[v1.ApprovePreviewResponse], error) {
+	return c.approvePreview.CallUnary(ctx, req)
+}
+
+// RevokePreviewAuthorization calls dockwell.v1.PreviewService.RevokePreviewAuthorization.
+func (c *previewServiceClient) RevokePreviewAuthorization(ctx context.Context, req *connect.Request[v1.RevokePreviewAuthorizationRequest]) (*connect.Response[v1.RevokePreviewAuthorizationResponse], error) {
+	return c.revokePreviewAuthorization.CallUnary(ctx, req)
+}
+
 // PreviewServiceHandler is an implementation of the dockwell.v1.PreviewService service.
 type PreviewServiceHandler interface {
 	// ListPreviews returns previews for a project or source environment, newest first.
@@ -185,6 +221,12 @@ type PreviewServiceHandler interface {
 	// PlanPreviewPolicy plans enabling, updating, or disabling preview rules on a
 	// source environment, including the zone's shared wildcard certificate when needed.
 	PlanPreviewPolicy(context.Context, *connect.Request[v1.PlanPreviewPolicyRequest]) (*connect.Response[v1.PlanPreviewPolicyResponse], error)
+	// ApprovePreview authorizes one exact commit and capability set for a pull
+	// request preview and deploys it. Fork commits require a fresh passkey assertion.
+	ApprovePreview(context.Context, *connect.Request[v1.ApprovePreviewRequest]) (*connect.Response[v1.ApprovePreviewResponse], error)
+	// RevokePreviewAuthorization revokes an active commit authorization for a preview.
+	// Further deploys of that commit stop while any running generation keeps serving.
+	RevokePreviewAuthorization(context.Context, *connect.Request[v1.RevokePreviewAuthorizationRequest]) (*connect.Response[v1.RevokePreviewAuthorizationResponse], error)
 }
 
 // NewPreviewServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -232,6 +274,18 @@ func NewPreviewServiceHandler(svc PreviewServiceHandler, opts ...connect.Handler
 		connect.WithSchema(previewServiceMethods.ByName("PlanPreviewPolicy")),
 		connect.WithHandlerOptions(opts...),
 	)
+	previewServiceApprovePreviewHandler := connect.NewUnaryHandler(
+		PreviewServiceApprovePreviewProcedure,
+		svc.ApprovePreview,
+		connect.WithSchema(previewServiceMethods.ByName("ApprovePreview")),
+		connect.WithHandlerOptions(opts...),
+	)
+	previewServiceRevokePreviewAuthorizationHandler := connect.NewUnaryHandler(
+		PreviewServiceRevokePreviewAuthorizationProcedure,
+		svc.RevokePreviewAuthorization,
+		connect.WithSchema(previewServiceMethods.ByName("RevokePreviewAuthorization")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/dockwell.v1.PreviewService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case PreviewServiceListPreviewsProcedure:
@@ -246,6 +300,10 @@ func NewPreviewServiceHandler(svc PreviewServiceHandler, opts ...connect.Handler
 			previewServiceClosePreviewHandler.ServeHTTP(w, r)
 		case PreviewServicePlanPreviewPolicyProcedure:
 			previewServicePlanPreviewPolicyHandler.ServeHTTP(w, r)
+		case PreviewServiceApprovePreviewProcedure:
+			previewServiceApprovePreviewHandler.ServeHTTP(w, r)
+		case PreviewServiceRevokePreviewAuthorizationProcedure:
+			previewServiceRevokePreviewAuthorizationHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -277,4 +335,12 @@ func (UnimplementedPreviewServiceHandler) ClosePreview(context.Context, *connect
 
 func (UnimplementedPreviewServiceHandler) PlanPreviewPolicy(context.Context, *connect.Request[v1.PlanPreviewPolicyRequest]) (*connect.Response[v1.PlanPreviewPolicyResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.PreviewService.PlanPreviewPolicy is not implemented"))
+}
+
+func (UnimplementedPreviewServiceHandler) ApprovePreview(context.Context, *connect.Request[v1.ApprovePreviewRequest]) (*connect.Response[v1.ApprovePreviewResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.PreviewService.ApprovePreview is not implemented"))
+}
+
+func (UnimplementedPreviewServiceHandler) RevokePreviewAuthorization(context.Context, *connect.Request[v1.RevokePreviewAuthorizationRequest]) (*connect.Response[v1.RevokePreviewAuthorizationResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.PreviewService.RevokePreviewAuthorization is not implemented"))
 }

@@ -1,0 +1,819 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { timestampDate } from "@bufbuild/protobuf/wkt";
+import { createClient } from "@connectrpc/connect";
+import { useQuery, useTransport } from "@connectrpc/connect-query";
+import {
+  type Preview,
+  type PreviewPolicy,
+  PreviewSelection,
+  PreviewService,
+  PreviewState,
+} from "@dockwell/api";
+import {
+  Button,
+  ButtonLink,
+  Callout,
+  Loading,
+  Sheet,
+  SkeletonCard,
+  StatusBadge,
+  Tag,
+  TextField,
+  useToast,
+} from "@dockwell/ui";
+import { Trans, useLingui } from "@lingui/react/macro";
+import { useMemo, useState } from "react";
+
+import { sentence } from "../../lib/errors";
+import { RouterButtonLink } from "../../lib/links";
+import { useTimeWords } from "../../lib/time";
+import { useMay } from "../auth/may";
+import { useChangeSheet } from "../changes/ChangeSheet";
+import { ActionMenu, type MenuAction } from "../shell/ActionMenu";
+import { EmptyState } from "../shell/EmptyState";
+import { useApp } from "./AppContext";
+import { environmentOf } from "./app";
+import { shortCommit } from "./Build";
+import { PreviewApproveSheet } from "./PreviewApproveSheet";
+import { usePlaces } from "./useServices";
+import "./AppPreviews.css";
+
+const APPROVAL_CODES = new Set([
+  "needs_approval",
+  "fork_needs_passkey",
+  "authorization_revoked",
+  "pr_reopened",
+  "policy_changed",
+  "source_protected",
+]);
+
+function isClosed(state: PreviewState): boolean {
+  return state === PreviewState.CLOSED || state === PreviewState.EXPIRED;
+}
+
+function needsApproval(p: Preview): boolean {
+  if (isClosed(p.state) || p.state === PreviewState.CLOSING) return false;
+  if (p.waitingReasonCode && APPROVAL_CODES.has(p.waitingReasonCode)) return true;
+  if (p.pullRequest > 0 && p.headCommit !== "" && p.headCommit !== p.commit && p.authorizedCommit !== p.headCommit) {
+    return true;
+  }
+  return false;
+}
+
+function displayHost(url: string): string {
+  return url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+}
+
+/**
+ * App · Previews tab (ADR 0139, slice 2). Lists open pull request and branch
+ * previews for the app's source environment, lets a member approve one exact
+ * commit (with passkey step-up for forks), revoke an authorization, close or
+ * redeploy a preview, and shows read-only preview rules and recently closed
+ * tombstones.
+ */
+export function AppPreviews() {
+  const { t } = useLingui();
+  const { service } = useApp();
+  const places = usePlaces();
+  const transport = useTransport();
+  const changeSheet = useChangeSheet();
+  const toast = useToast();
+  const may = useMay();
+
+  const envId = environmentOf(service);
+  const place = places.place(envId);
+  const projectId = place?.scope ?? "";
+
+  const query = useQuery(
+    PreviewService.method.listPreviews,
+    { project: projectId, environment: envId, includeClosed: true },
+    {
+      enabled: envId !== "" && projectId !== "",
+      refetchInterval: (q) => {
+        const list = q.state.data?.previews ?? [];
+        const activeMoving = list.some(
+          (p) => p.state === PreviewState.DEPLOYING || p.state === PreviewState.CLOSING,
+        );
+        return activeMoving ? 2_500 : 15_000;
+      },
+    },
+  );
+
+  const [approving, setApproving] = useState<Preview | null>(null);
+  const [openingBranch, setOpeningBranch] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const here = { environment: envId };
+  const mayApprove = may(PreviewService.method.approvePreview, here);
+  const mayRevoke = may(PreviewService.method.revokePreviewAuthorization, here);
+  const mayClose = may(PreviewService.method.closePreview, here);
+  const mayOpen = may(PreviewService.method.openPreview, here);
+  const mayRedeploy = may(PreviewService.method.redeployPreview, here);
+
+  const previews = query.data?.previews ?? [];
+  const policy = query.data?.policy;
+  const enabled = Boolean(policy?.enabled);
+  const editorWarning = query.data?.editorWarning ?? "";
+  const missingPRPerm = Boolean(query.data?.pullRequestsPermissionMissing);
+  const permissionsUrl = query.data?.permissionsUrl ?? "";
+  const activeCount = query.data?.activeCount ?? 0;
+  const maxPreviews = policy?.maxPreviews || 5;
+
+  const { openPreviews, closedPreviews } = useMemo(() => {
+    const open: Preview[] = [];
+    const closed: Preview[] = [];
+    for (const p of previews) {
+      if (isClosed(p.state)) {
+        closed.push(p);
+      } else {
+        open.push(p);
+      }
+    }
+    return { openPreviews: open, closedPreviews: closed };
+  }, [previews]);
+
+  const handleClose = async (p: Preview) => {
+    setBusyId(p.id);
+    try {
+      const client = createClient(PreviewService, transport);
+      const res = await client.closePreview({ id: p.id, project: p.projectId });
+      if (res.change?.id) {
+        changeSheet.open({ kind: "review", id: res.change.id });
+      } else {
+        toast.show({
+          tone: "healthy",
+          title: p.pullRequest > 0 ? t`Closed preview #${p.pullRequest}` : t`Closed preview ${p.branch}`,
+        });
+      }
+      void query.refetch();
+    } catch (err) {
+      toast.show({
+        tone: "critical",
+        title: t`Can't close preview`,
+        detail: sentence(err),
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRedeploy = async (p: Preview) => {
+    setBusyId(p.id);
+    try {
+      const client = createClient(PreviewService, transport);
+      const res = await client.redeployPreview({ id: p.id, project: p.projectId });
+      if (res.change?.id) {
+        changeSheet.open({ kind: "review", id: res.change.id });
+      }
+      void query.refetch();
+    } catch (err) {
+      toast.show({
+        tone: "critical",
+        title: t`Can't redeploy preview`,
+        detail: sentence(err),
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRevoke = async (p: Preview) => {
+    setBusyId(p.id);
+    try {
+      const client = createClient(PreviewService, transport);
+      await client.revokePreviewAuthorization({
+        id: p.id,
+        project: p.projectId,
+        commit: p.headCommit || p.commit,
+      });
+      toast.show({
+        tone: "healthy",
+        title: t`Revoked approval for ${shortCommit(p.headCommit || p.commit)}`,
+      });
+      void query.refetch();
+    } catch (err) {
+      toast.show({
+        tone: "critical",
+        title: t`Can't revoke approval`,
+        detail: sentence(err),
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  if (query.isPending || places.isPending) {
+    return (
+      <Loading label={t`Loading previews`}>
+        <div className="app-previews-layout">
+          <div className="app-previews-main">
+            <SkeletonCard lines={3} />
+            <SkeletonCard lines={3} />
+          </div>
+          <div className="app-previews-aside">
+            <SkeletonCard lines={4} />
+          </div>
+        </div>
+      </Loading>
+    );
+  }
+
+  if (query.error) {
+    return (
+      <Callout
+        tone="critical"
+        title={t`Can't load previews`}
+        actions={
+          <Button size="sm" icon="refresh" loading={query.isFetching} onClick={() => void query.refetch()}>
+            <Trans>Try again</Trans>
+          </Button>
+        }
+      >
+        {sentence(query.error)}
+      </Callout>
+    );
+  }
+
+  if (!enabled && openPreviews.length === 0 && closedPreviews.length === 0) {
+    return (
+      <EmptyState
+        icon="branch"
+        title={<Trans>Previews aren't enabled for this environment</Trans>}
+        action={
+          <RouterButtonLink to="/settings/integrations" size="lg">
+            <Trans>Connect GitHub</Trans>
+          </RouterButtonLink>
+        }
+      >
+        <p>
+          <Trans>
+            Previews need a DNS provider and preview rules on this environment. Connect GitHub as an app for pull
+            request previews, or configure rules with <code>dockwell previews rules</code>.
+          </Trans>
+        </p>
+      </EmptyState>
+    );
+  }
+
+  const freeSlots = Math.max(0, maxPreviews - activeCount);
+
+  return (
+    <div className="app-previews-layout">
+      <section className="app-previews-main" aria-labelledby="previews-heading">
+        <div className="app-previews-head">
+          <div className="app-previews-head-left">
+            <h2 id="previews-heading" className="heading" style={{ margin: 0 }}>
+              <Trans>Pull request previews</Trans>
+            </h2>
+            <span className="app-previews-summary">
+              {t`${openPreviews.length} open · ${freeSlots} of ${maxPreviews} slots free`}
+            </span>
+          </div>
+          {enabled && mayOpen.allowed ? (
+            <Button size="sm" variant="secondary" icon="branch" onClick={() => setOpeningBranch(true)}>
+              <Trans>Preview a branch</Trans>
+            </Button>
+          ) : null}
+        </div>
+
+        {editorWarning ? (
+          <Callout tone="warning" title={t`Preview rules need a new editor`}>
+            {editorWarning}
+          </Callout>
+        ) : missingPRPerm ? (
+          <Callout
+            tone="warning"
+            title={t`Pull request previews need GitHub permission`}
+            actions={
+              permissionsUrl ? (
+                <ButtonLink size="sm" variant="secondary" icon="external" href={permissionsUrl} target="_blank" rel="noreferrer">
+                  <Trans>Update permissions on GitHub</Trans>
+                </ButtonLink>
+              ) : undefined
+            }
+          >
+            <Trans>
+              Grant Pull requests permission on GitHub to discover and update pull request previews. Branch previews
+              still work.
+            </Trans>
+          </Callout>
+        ) : null}
+
+        {openPreviews.length === 0 ? (
+          <EmptyState
+            icon="branch"
+            title={<Trans>No open previews yet</Trans>}
+            action={
+              enabled && mayOpen.allowed ? (
+                <Button size="lg" icon="branch" onClick={() => setOpeningBranch(true)}>
+                  <Trans>Preview a branch</Trans>
+                </Button>
+              ) : undefined
+            }
+          >
+            <p>
+              <Trans>Open a pull request on GitHub or preview a branch by hand.</Trans>
+            </p>
+          </EmptyState>
+        ) : (
+          openPreviews.map((p) => (
+            <PreviewCard
+              key={p.id}
+              preview={p}
+              busy={busyId === p.id}
+              mayApprove={mayApprove}
+              mayRevoke={mayRevoke}
+              mayClose={mayClose}
+              mayRedeploy={mayRedeploy}
+              onApprove={() => setApproving(p)}
+              onClose={() => void handleClose(p)}
+              onRedeploy={() => void handleRedeploy(p)}
+              onRevoke={() => void handleRevoke(p)}
+              onViewChange={(changeId) => changeSheet.open({ kind: "review", id: changeId })}
+            />
+          ))
+        )}
+      </section>
+
+      <aside className="app-previews-aside">
+        {policy ? <PreviewRulesPanel policy={policy} activeCount={activeCount} /> : null}
+        {closedPreviews.length > 0 ? <RecentlyClosedPanel previews={closedPreviews} /> : null}
+      </aside>
+
+      {approving ? (
+        <PreviewApproveSheet
+          preview={approving}
+          onApproved={() => void query.refetch()}
+          onClose={() => setApproving(null)}
+        />
+      ) : null}
+
+      {openingBranch ? (
+        <OpenBranchSheet
+          projectId={projectId}
+          environmentId={envId}
+          onPlanned={(changeId) => {
+            setOpeningBranch(false);
+            changeSheet.open({ kind: "review", id: changeId });
+            void query.refetch();
+          }}
+          onClose={() => setOpeningBranch(false)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function PreviewCard({
+  preview,
+  busy,
+  mayApprove,
+  mayRevoke,
+  mayClose,
+  mayRedeploy,
+  onApprove,
+  onClose,
+  onRedeploy,
+  onRevoke,
+  onViewChange,
+}: {
+  preview: Preview;
+  busy: boolean;
+  mayApprove: { allowed: boolean; off: { disabled?: boolean; title?: string } };
+  mayRevoke: { allowed: boolean; off: { disabled?: boolean; title?: string } };
+  mayClose: { allowed: boolean; off: { disabled?: boolean; title?: string } };
+  mayRedeploy: { allowed: boolean; off: { disabled?: boolean; title?: string } };
+  onApprove: () => void;
+  onClose: () => void;
+  onRedeploy: () => void;
+  onRevoke: () => void;
+  onViewChange: (changeId: string) => void;
+}) {
+  const { t } = useLingui();
+  const time = useTimeWords();
+  const titleId = `preview-${preview.id}`;
+  const approveNeeded = needsApproval(preview);
+  const primaryUrl = preview.urls[0];
+  const headCommit = preview.headCommit || preview.commit;
+  const hasNewerHead = preview.commit !== "" && headCommit !== "" && headCommit !== preview.commit;
+  const canRevoke =
+    preview.pullRequest > 0 && preview.authorizedCommit !== "" && !preview.authorizationRevoked;
+
+  const badge = (() => {
+    switch (preview.state) {
+      case PreviewState.ACTIVE:
+        return <StatusBadge status="healthy" label={t`Active`} />;
+      case PreviewState.DEPLOYING:
+        return <StatusBadge status="deploying" label={t`Building`} />;
+      case PreviewState.CLOSING:
+        return <StatusBadge status="stopped" label={t`Closing`} />;
+      default:
+        return (
+          <StatusBadge
+            status="degraded"
+            label={approveNeeded ? t`Waiting for approval` : t`Waiting`}
+          />
+        );
+    }
+  })();
+
+  const menuActions: MenuAction[] = [];
+  if (approveNeeded) {
+    menuActions.push({
+      id: "approve",
+      icon: preview.fork ? "key" : "deploy",
+      label: preview.fork ? t`Approve with passkey` : t`Approve`,
+      ...mayApprove.off,
+      disabled: busy || mayApprove.off.disabled,
+      onSelect: onApprove,
+    });
+  }
+  if (primaryUrl && preview.state === PreviewState.ACTIVE && approveNeeded) {
+    menuActions.push({
+      id: "open",
+      icon: "external",
+      label: t({ message: "Open", context: "open a preview at its URL" }),
+      href: primaryUrl,
+    });
+  }
+  if (preview.pullRequest === 0) {
+    menuActions.push({
+      id: "redeploy",
+      icon: "deploy",
+      label: t`Redeploy`,
+      ...mayRedeploy.off,
+      disabled: busy || mayRedeploy.off.disabled,
+      onSelect: onRedeploy,
+    });
+  }
+  if (canRevoke) {
+    menuActions.push({
+      id: "revoke",
+      icon: "undo",
+      label: t`Revoke approval`,
+      ...mayRevoke.off,
+      disabled: busy || mayRevoke.off.disabled,
+      onSelect: onRevoke,
+    });
+  }
+  if (preview.changeId) {
+    menuActions.push({
+      id: "change",
+      icon: "terminal",
+      label: t`View deploy`,
+      onSelect: () => onViewChange(preview.changeId),
+    });
+  }
+  menuActions.push({
+    id: "close",
+    icon: "trash",
+    label: t`Close preview`,
+    danger: true,
+    ...mayClose.off,
+    disabled: busy || mayClose.off.disabled,
+    onSelect: onClose,
+  });
+
+  const primaryAction = approveNeeded ? (
+    <Button
+      size="sm"
+      variant="primary"
+      icon={preview.fork ? "key" : "deploy"}
+      disabled={busy || mayApprove.off.disabled}
+      title={mayApprove.off.title}
+      onClick={onApprove}
+    >
+      <Trans>Approve</Trans>
+    </Button>
+  ) : preview.state === PreviewState.ACTIVE && primaryUrl ? (
+    <ButtonLink size="sm" variant="secondary" icon="external" href={primaryUrl} target="_blank" rel="noreferrer">
+      <Trans context="open a preview at its URL">Open</Trans>
+    </ButtonLink>
+  ) : preview.state === PreviewState.DEPLOYING && preview.changeId ? (
+    <Button size="sm" variant="secondary" icon="terminal" onClick={() => onViewChange(preview.changeId)}>
+      <Trans>Build log</Trans>
+    </Button>
+  ) : null;
+
+  const menuLabel =
+    preview.pullRequest > 0
+      ? t`More actions for pull request ${preview.pullRequest}`
+      : t`More actions for preview ${preview.branch}`;
+
+  const created = preview.createdAt ? time.ago(timestampDate(preview.createdAt)) : "";
+  const expires = preview.expiresAt ? time.date(timestampDate(preview.expiresAt)) : "";
+
+  return (
+    <article className="dw-panel" aria-labelledby={titleId}>
+      <div className="preview-card-head">
+        <div className="preview-card-title-wrap">
+          <div className="preview-card-title-row">
+            <h3 id={titleId} className="preview-card-title">
+              {preview.pullRequest > 0 ? (
+                <>
+                  <span className="preview-card-number">#{preview.pullRequest}</span>{" "}
+                  {preview.pullRequestTitle || preview.branch}
+                </>
+              ) : (
+                preview.branch
+              )}
+            </h3>
+            {badge}
+            {preview.fork ? <Tag>{t`Fork`}</Tag> : null}
+          </div>
+          <span className="preview-card-sub">
+            <code className="code-sm">{preview.branch}</code>
+            {preview.pullRequestAuthor ? ` · ${preview.pullRequestAuthor}` : ""}
+            {` · g${preview.generation}`}
+            {created ? ` · ${created}` : ""}
+          </span>
+        </div>
+        <div className="preview-card-actions">
+          {primaryAction}
+          <ActionMenu
+            label={menuLabel}
+            actions={menuActions}
+            trigger={(props) => <Button size="sm" variant="ghost" icon="more" {...props} />}
+          />
+        </div>
+      </div>
+
+      <dl className="preview-card-facts">
+        <div className="preview-card-fact preview-card-fact-url">
+          <dt>
+            <Trans>URL</Trans>
+          </dt>
+          <dd>
+            {primaryUrl && preview.state === PreviewState.ACTIVE ? (
+              <a className="preview-card-url" href={primaryUrl} target="_blank" rel="noreferrer">
+                {displayHost(primaryUrl)}
+              </a>
+            ) : primaryUrl ? (
+              <code className="preview-card-url-muted">{displayHost(primaryUrl)}</code>
+            ) : (
+              <span className="preview-card-meta">
+                <Trans>Assigned when deployed</Trans>
+              </span>
+            )}
+          </dd>
+        </div>
+
+        <div className="preview-card-fact">
+          <dt>
+            <Trans>Commit</Trans>
+          </dt>
+          <dd>
+            <code className="code-sm">{shortCommit(preview.commit || headCommit)}</code>
+            {hasNewerHead ? (
+              <span className="preview-card-meta">
+                <Trans>New commit {shortCommit(headCommit)} waiting</Trans>
+              </span>
+            ) : preview.authorizedBy && !preview.authorizationRevoked ? (
+              <span className="preview-card-meta">
+                <Trans>Approved by {preview.authorizedBy}</Trans>
+              </span>
+            ) : null}
+          </dd>
+        </div>
+
+        <div className="preview-card-fact">
+          <dt>
+            <Trans>Capabilities</Trans>
+          </dt>
+          <dd>
+            <span>{(preview.capabilities.length > 0 ? preview.capabilities : ["deploy"]).join(", ")}</span>
+          </dd>
+        </div>
+
+        <div className="preview-card-fact">
+          <dt>
+            <Trans>Closes</Trans>
+          </dt>
+          <dd>
+            <span>{preview.pullRequest > 0 ? <Trans>On merge</Trans> : expires || <Trans>On expiry</Trans>}</span>
+            {preview.pullRequest > 0 && expires ? (
+              <span className="preview-card-meta">{t`Or ${expires}`}</span>
+            ) : null}
+          </dd>
+        </div>
+      </dl>
+
+      {preview.waitingReason ? <div className="preview-card-waiting">{preview.waitingReason}</div> : null}
+    </article>
+  );
+}
+
+function PreviewRulesPanel({ policy, activeCount }: { policy: PreviewPolicy; activeCount: number }) {
+  const { t } = useLingui();
+  const limit = policy.maxPreviews || 5;
+  const ttl = policy.ttlDays || 7;
+  const slots = Array.from({ length: Math.min(limit, 20) }, (_, i) => i < activeCount);
+
+  return (
+    <section className="dw-panel" aria-labelledby="preview-rules-title">
+      <div className="dw-panel-head">
+        <h2 id="preview-rules-title" className="dw-panel-title">
+          <Trans>Preview rules</Trans>
+        </h2>
+      </div>
+      <div className="dw-panel-body">
+        <dl className="preview-rules-list">
+          <dt>
+            <Trans>Create for</Trans>
+          </dt>
+          <dd>
+            {policy.repositoryId > 0n ? (
+              policy.selection === PreviewSelection.LABEL && policy.label ? (
+                <span className="preview-rules-inline">
+                  <Trans>Pull requests labelled</Trans>
+                  <Tag icon="pin">{policy.label}</Tag>
+                </span>
+              ) : (
+                <span>
+                  {policy.includeDrafts ? <Trans>Every pull request, including drafts</Trans> : <Trans>Every open pull request</Trans>}
+                </span>
+              )
+            ) : (
+              <span>
+                <Trans>Branches opened by hand</Trans>
+              </span>
+            )}
+          </dd>
+          {policy.repositoryName ? (
+            <>
+              <dt>
+                <Trans>Repository</Trans>
+              </dt>
+              <dd>
+                <code className="code-sm">{policy.repositoryName}</code>
+              </dd>
+            </>
+          ) : null}
+          <dt>
+            <Trans>Limit</Trans>
+          </dt>
+          <dd>
+            <span>{t`At most ${limit} at a time`}</span>
+            <span
+              aria-hidden="true"
+              className="preview-slots-bar"
+              style={{ gridTemplateColumns: `repeat(${slots.length}, 1fr)` }}
+            >
+              {slots.map((used, i) => (
+                <span key={i} className={used ? "preview-slot preview-slot-used" : "preview-slot"} />
+              ))}
+            </span>
+            <span className="preview-card-meta">
+              {t`${activeCount} in use. Newer pull requests wait for a free slot.`}
+            </span>
+          </dd>
+          {policy.zone ? (
+            <>
+              <dt>
+                <Trans>Domain</Trans>
+              </dt>
+              <dd>
+                <span>
+                  <code className="code-sm">*.{policy.zone}</code>
+                </span>
+              </dd>
+            </>
+          ) : null}
+          <dt>
+            <Trans>Close</Trans>
+          </dt>
+          <dd>
+            <span>{t`On merge or close, or after ${ttl} days.`}</span>
+          </dd>
+        </dl>
+      </div>
+    </section>
+  );
+}
+
+function RecentlyClosedPanel({ previews }: { previews: readonly Preview[] }) {
+  const { t } = useLingui();
+  const time = useTimeWords();
+  const recent = previews.slice(0, 8);
+
+  const reasonWord = (p: Preview) => {
+    switch (p.closeReason) {
+      case "merged":
+        return t`Merged`;
+      case "expired":
+        return t`Expired`;
+      case "reopened":
+        return t`Reopened`;
+      case "unlabeled":
+        return t`Unlabeled`;
+      case "capabilities_changed":
+        return t`Replaced`;
+      default:
+        return t`Closed`;
+    }
+  };
+
+  return (
+    <section className="dw-panel" aria-labelledby="preview-closed-title">
+      <div className="dw-panel-head">
+        <h2 id="preview-closed-title" className="dw-panel-title">
+          <Trans>Recently closed</Trans>
+        </h2>
+        <span className="preview-card-meta">
+          <Trans>Storage deleted</Trans>
+        </span>
+      </div>
+      <ul className="preview-closed-list">
+        {recent.map((p) => {
+          const when = p.closedAt ? time.date(timestampDate(p.closedAt)) : "";
+          return (
+            <li key={p.id} className="preview-closed-item">
+              <span className="preview-card-number">{p.pullRequest > 0 ? `#${p.pullRequest}` : `g${p.generation}`}</span>
+              <span className="preview-closed-title">{p.pullRequestTitle || p.branch}</span>
+              <span className="preview-closed-when">{when ? `${reasonWord(p)} ${when}` : reasonWord(p)}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+function OpenBranchSheet({
+  projectId,
+  environmentId,
+  onPlanned,
+  onClose,
+}: {
+  projectId: string;
+  environmentId: string;
+  onPlanned: (changeId: string) => void;
+  onClose: () => void;
+}) {
+  const { t } = useLingui();
+  const transport = useTransport();
+  const [branch, setBranch] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async () => {
+    const trimmed = branch.trim();
+    if (!trimmed) {
+      setError(t`Name the Git branch to preview, such as feature/login.`);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const client = createClient(PreviewService, transport);
+      const res = await client.openPreview({
+        project: projectId,
+        environment: environmentId,
+        branch: trimmed,
+      });
+      if (res.change?.id) {
+        onPlanned(res.change.id);
+      } else {
+        onClose();
+      }
+    } catch (err) {
+      setError(sentence(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet
+      open
+      onClose={onClose}
+      title={t`Preview a branch`}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
+            <Trans>Cancel</Trans>
+          </Button>
+          <Button variant="primary" icon="branch" loading={busy} onClick={() => void submit()}>
+            <Trans>Review plan</Trans>
+          </Button>
+        </>
+      }
+    >
+      <div className="preview-approve-body">
+        {error ? (
+          <Callout tone="critical" title={t`Can't open preview`}>
+            {error}
+          </Callout>
+        ) : null}
+        <TextField
+          label={t`Branch`}
+          placeholder="feature/login"
+          value={branch}
+          onChange={(e) => setBranch(e.target.value)}
+          help={t`Resolved once to its commit and pinned across retries.`}
+        />
+      </div>
+    </Sheet>
+  );
+}

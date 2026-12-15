@@ -81,10 +81,45 @@ type CIStatusEntry struct {
 	Attempts          int
 	NextAttemptAt     time.Time
 	LastError         string
-	CreatedAt         time.Time
-	RetrySince        time.Time
-	UpdatedAt         time.Time
-	DeliveredAt       *time.Time
+	CreatedAt             time.Time
+	RetrySince            time.Time
+	UpdatedAt             time.Time
+	DeliveredAt           *time.Time
+	PreviewID             string
+	PreviewEnvironmentID  string
+	PreviewGeneration     uint32
+	PreviewProjectID      string
+	PreviewSourceEnvID    string
+	PreviewRepositoryID   int64
+	PreviewInstallationID int64
+	PreviewURL            string
+}
+
+// PreviewCIStatusExternalID returns the deterministic external_id and outbox
+// grouping key for a preview generation and head commit (ADR 0139, section 6):
+// "preview:<environment ID>:<generation>:<commit>".
+func PreviewCIStatusExternalID(environmentID string, generation uint32, commit string) string {
+	return fmt.Sprintf("preview:%s:%d:%s", environmentID, generation, commit)
+}
+
+// PreviewCIStatusOrigin describes a preview check run transition to enqueue in
+// ci_status_outbox without requiring a CI deploy token (ADR 0139, section 6).
+type PreviewCIStatusOrigin struct {
+	PreviewID      string
+	EnvironmentID  string
+	Environment    string
+	SourceEnvID    string
+	SourceEnvName  string
+	ProjectID      string
+	RepositoryID   int64
+	Repository     string
+	InstallationID int64
+	Generation     uint32
+	Commit         string
+	State          string // CIStatusQueued, CIStatusApplying, CIStatusHealthy, CIStatusFailed, CIStatusDiscarded
+	PreviewURL     string
+	DetailsURL     string
+	Summary        string
 }
 
 // CIStatusEnqueueOpts carries optional metadata recorded when enqueuing a CI
@@ -107,11 +142,11 @@ type CIStatusDue struct {
 	Provider   int32
 }
 
-const ciStatusColumns = `id, change_id, transition, state, service_id, service_name, environment_name, provider, repository, token_id, allowed_repository, commit_sha, ref, run_url, digest, change_url, summary, idempotency_key, delivery_state, remote_id, remote_url, credential_ref, reason_code, attempts, next_attempt_at, last_error, created_at, retry_since, updated_at, delivered_at`
+const ciStatusColumns = `id, change_id, transition, state, service_id, service_name, environment_name, provider, repository, token_id, allowed_repository, commit_sha, ref, run_url, digest, change_url, summary, idempotency_key, delivery_state, remote_id, remote_url, credential_ref, reason_code, attempts, next_attempt_at, last_error, created_at, retry_since, updated_at, delivered_at, preview_id, preview_environment_id, preview_generation, preview_project_id, preview_source_env_id, preview_repository_id, preview_installation_id, preview_url`
 
 func scanCIStatus(row interface{ Scan(...any) error }) (CIStatusEntry, error) {
 	var e CIStatusEntry
-	var nextAt, createdAt, retrySince, updatedAt int64
+	var nextAt, createdAt, retrySince, updatedAt, prevGen int64
 	var deliveredAt sql.NullInt64
 	err := row.Scan(
 		&e.ID, &e.ChangeID, &e.Transition, &e.State, &e.ServiceID, &e.ServiceName, &e.EnvironmentName,
@@ -119,9 +154,14 @@ func scanCIStatus(row interface{ Scan(...any) error }) (CIStatusEntry, error) {
 		&e.ChangeURL, &e.Summary, &e.IdempotencyKey, &e.DeliveryState,
 		&e.RemoteID, &e.RemoteURL, &e.CredentialRef, &e.ReasonCode, &e.Attempts,
 		&nextAt, &e.LastError, &createdAt, &retrySince, &updatedAt, &deliveredAt,
+		&e.PreviewID, &e.PreviewEnvironmentID, &prevGen, &e.PreviewProjectID,
+		&e.PreviewSourceEnvID, &e.PreviewRepositoryID, &e.PreviewInstallationID, &e.PreviewURL,
 	)
 	if err != nil {
 		return CIStatusEntry{}, err
+	}
+	if prevGen > 0 {
+		e.PreviewGeneration = uint32(prevGen)
 	}
 	e.NextAttemptAt = fromMillis(nextAt)
 	e.CreatedAt = fromMillis(createdAt)
@@ -201,14 +241,61 @@ func (t *RevisionTx) EnqueueCIStatusForChange(ctx context.Context, changeID, sta
 	key := fmt.Sprintf("dockwell:%s:%d:%s", changeID, transition, state)
 	ms := millis(now)
 	if _, err := t.exec(ctx, `INSERT INTO ci_status_outbox (`+ciStatusColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id.New(id.CIStatus), changeID, transition, state, o.Service, serviceName, envName,
 		o.Provider, o.Repository, tokenID, allowedRepo, o.Commit, o.Ref, o.RunURL, o.Digest,
 		changeURL, opts.Summary, key, CIStatusDeliveryPending,
 		prevRemoteID, prevRemoteURL, prevCred, "", 0,
 		ms, "", ms, 0, ms, nil,
+		"", "", int64(0), "", "", int64(0), int64(0), "",
 	); err != nil {
 		return false, fmt.Errorf("recording CI status %s for %s: %w", state, changeID, err)
+	}
+	return true, nil
+}
+
+// EnqueuePreviewCIStatus writes a preview check run transition to
+// ci_status_outbox keyed by preview:<environment ID>:<generation>:<commit>
+// (ADR 0139, section 6). Unlike CI deploys, preview check runs do not require
+// a deploy token and can update the same check run across waiting, deploying,
+// active, failed, and closed transitions for one head commit.
+func (t *Tx) EnqueuePreviewCIStatus(ctx context.Context, o PreviewCIStatusOrigin, provider int32, now time.Time) (bool, error) {
+	if o.PreviewID == "" || o.EnvironmentID == "" || o.Generation == 0 || o.Commit == "" || o.RepositoryID == 0 {
+		return false, nil
+	}
+	groupKey := PreviewCIStatusExternalID(o.EnvironmentID, o.Generation, o.Commit)
+	var lastTransition int
+	if err := t.queryRow(ctx, `SELECT COALESCE(MAX(transition), 0) FROM ci_status_outbox WHERE change_id = ?`, groupKey).Scan(&lastTransition); err != nil {
+		return false, fmt.Errorf("reading preview check run transition for %s: %w", groupKey, err)
+	}
+	var prevState, prevSummary, prevPreviewURL, prevRemoteID, prevRemoteURL, prevCred string
+	if lastTransition > 0 {
+		_ = t.queryRow(ctx, `SELECT state, summary, preview_url, remote_id, remote_url, credential_ref
+			FROM ci_status_outbox WHERE change_id = ? ORDER BY transition DESC LIMIT 1`, groupKey).Scan(
+			&prevState, &prevSummary, &prevPreviewURL, &prevRemoteID, &prevRemoteURL, &prevCred,
+		)
+		// Avoid enqueuing an identical duplicate transition.
+		if prevState == o.State && prevSummary == o.Summary && prevPreviewURL == o.PreviewURL {
+			return false, nil
+		}
+	}
+	transition := lastTransition + 1
+	key := fmt.Sprintf("%s:%d:%s", groupKey, transition, o.State)
+	ms := millis(now)
+	envLabel := o.SourceEnvName
+	if envLabel == "" {
+		envLabel = o.Environment
+	}
+	if _, err := t.exec(ctx, `INSERT INTO ci_status_outbox (`+ciStatusColumns+`)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		id.New(id.CIStatus), groupKey, transition, o.State, o.EnvironmentID, "preview", envLabel,
+		provider, o.Repository, "", "", o.Commit, "", "", "",
+		o.DetailsURL, o.Summary, key, CIStatusDeliveryPending,
+		prevRemoteID, prevRemoteURL, prevCred, "", 0,
+		ms, "", ms, 0, ms, nil,
+		o.PreviewID, o.EnvironmentID, int64(o.Generation), o.ProjectID, o.SourceEnvID, o.RepositoryID, o.InstallationID, o.PreviewURL,
+	); err != nil {
+		return false, fmt.Errorf("recording preview check run %s for %s: %w", o.State, groupKey, err)
 	}
 	return true, nil
 }

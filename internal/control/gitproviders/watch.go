@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
@@ -26,12 +27,26 @@ import (
 // minute, at most 30 times a minute for each installation, a third of the least
 // GitHub gives one, and backs off when GitHub asks (ADR 0098).
 const (
-	deliveriesEvery = 10 * time.Minute
-	pollEvery       = time.Minute
-	pollCap         = 30
-	backoffFirst    = time.Minute
-	backoffMost     = 15 * time.Minute
+	deliveriesEvery       = 10 * time.Minute
+	previewReconcileEvery = 10 * time.Minute
+	pollEvery             = time.Minute
+	pollCap               = 30
+	backoffFirst          = time.Minute
+	backoffMost           = 15 * time.Minute
 )
+
+// PreviewSync receives periodic open pull request snapshots for a repository
+// whose GitHub App installation grants pull_requests: read (ADR 0139, section 1).
+type PreviewSync interface {
+	SyncOpenPullRequests(ctx context.Context, appID string, installationID, repoID int64, fullName string, openPRs []github.PullRequest) error
+}
+
+// SetPreviewSync connects periodic pull request reconciliation to previews.
+func (h *Handler) SetPreviewSync(p PreviewSync) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.previewSync = p
+}
 
 // Pusher deploys a push Dockwell found by checking a branch, as a delivery of it
 // would: githooks.
@@ -141,7 +156,7 @@ func (h *Handler) CheckDeliveries(ctx context.Context) {
 			return err
 		}); err == nil {
 			for i := range ins {
-				if ins[i].RemovedAt == nil && (len(ins[i].Permissions) == 0 || !github.HasChecksWrite(ins[i].Permissions)) {
+				if ins[i].RemovedAt == nil && (len(ins[i].Permissions) == 0 || !github.HasChecksWrite(ins[i].Permissions) || !github.HasPullRequestsRead(ins[i].Permissions)) {
 					_, _ = h.Refresh(ctx, k, ins[i].ID)
 				}
 			}
@@ -413,14 +428,240 @@ func (h *Handler) pollTargets(ctx context.Context) ([]polled, error) {
 	return out, err
 }
 
-// KeepWatching checks the Apps' deliveries every 10 minutes, and polls for pushes
-// each minute where they don't reach the panel, until ctx ends.
+// PreviewRepoTarget is a verified GitHub App installation and repository for
+// reading pull requests and checking permissions (ADR 0139, section 1).
+type PreviewRepoTarget struct {
+	App            *github.App
+	AppID          string
+	InstallationID int64
+	RepositoryID   int64
+	FullName       string
+	WebURL         string
+	Permissions    map[string]string
+	PermissionsURL string
+}
+
+// ResolvePreviewRepo verifies that an active, non-suspended GitHub App
+// installation still lists numeric repoID and still reaches projectID.
+// Returns (target, hasPullRequestsRead, error).
+func (h *Handler) ResolvePreviewRepo(ctx context.Context, projectID string, repoID, preferredInstallationID int64) (*PreviewRepoTarget, bool, error) {
+	if projectID == "" || repoID == 0 {
+		return nil, false, nil
+	}
+	var (
+		chosen         *PreviewRepoTarget
+		chosenApp      kept
+		chosenHasPR    bool
+		fallback       *PreviewRepoTarget
+		fallbackApp    kept
+		fallbackHasPR  bool
+	)
+	if err := h.cfg.DB.View(ctx, func(tx *store.Tx) error {
+		apps, err := h.all(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, a := range apps {
+			ins, err := tx.GitHubInstallationsOf(ctx, a.r.ID)
+			if err != nil {
+				return err
+			}
+			view := h.appProto(a, ins)
+			for i := range ins {
+				in := &ins[i]
+				if !in.Usable() || !githubapp.Reaches(a.spec, in.ID, projectID) {
+					continue
+				}
+				var matched *store.GitHubRepository
+				for j := range in.Repositories {
+					if in.Repositories[j].ID == repoID {
+						matched = &in.Repositories[j]
+						break
+					}
+				}
+				if matched == nil {
+					continue
+				}
+				hasPR := github.HasPullRequestsRead(in.Permissions)
+				t := &PreviewRepoTarget{
+					AppID:          a.r.ID,
+					InstallationID: in.ID,
+					RepositoryID:   matched.ID,
+					FullName:       matched.FullName,
+					WebURL:         strings.TrimSuffix(h.cfg.Web, "/") + "/" + matched.FullName,
+					Permissions:    in.Permissions,
+					PermissionsURL: view.GetPermissionsUrl(),
+				}
+				if preferredInstallationID > 0 && in.ID == preferredInstallationID {
+					chosen, chosenApp, chosenHasPR = t, a, hasPR
+					return nil
+				}
+				if chosen == nil && hasPR {
+					chosen, chosenApp, chosenHasPR = t, a, true
+				} else if fallback == nil {
+					fallback, fallbackApp, fallbackHasPR = t, a, hasPR
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, false, err
+	}
+	if chosen == nil {
+		chosen, chosenApp, chosenHasPR = fallback, fallbackApp, fallbackHasPR
+	}
+	if chosen == nil {
+		return nil, false, nil
+	}
+	app, err := h.acting(chosenApp)
+	if err != nil {
+		return nil, false, err
+	}
+	chosen.App = app
+	return chosen, chosenHasPR, nil
+}
+
+// ResolvePreviewRepoByName finds a repository by its "owner/repo" name (or URL)
+// through an installation reaching projectID. Used when saving preview policy rules.
+func (h *Handler) ResolvePreviewRepoByName(ctx context.Context, projectID, raw string) (*PreviewRepoTarget, bool, error) {
+	full := strings.TrimSpace(raw)
+	if strings.Contains(full, "://") {
+		if f := githubFullName(h.cfg.Web, full); f != "" {
+			full = f
+		}
+	}
+	full = strings.TrimSuffix(strings.TrimPrefix(full, "/"), ".git")
+	if full == "" || !strings.Contains(full, "/") {
+		return nil, false, nil
+	}
+	var repoID int64
+	if err := h.cfg.DB.View(ctx, func(tx *store.Tx) error {
+		apps, err := h.all(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, a := range apps {
+			ins, err := tx.GitHubInstallationsOf(ctx, a.r.ID)
+			if err != nil {
+				return err
+			}
+			for i := range ins {
+				in := &ins[i]
+				if !in.Usable() || !githubapp.Reaches(a.spec, in.ID, projectID) {
+					continue
+				}
+				for _, r := range in.Repositories {
+					if strings.EqualFold(r.FullName, full) {
+						repoID = r.ID
+						return nil
+					}
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, false, err
+	}
+	if repoID == 0 {
+		return nil, false, nil
+	}
+	return h.ResolvePreviewRepo(ctx, projectID, repoID, 0)
+}
+
+// ReconcilePreviewsOnce runs one periodic pull request reconciliation pass for
+// every repository with an active PR preview or an enabled PR preview policy,
+// completely independent of push polling and whether webhooks arrive (ADR 0139, section 1).
+// Without pull_requests: read on the installation, discovery is off and nothing runs.
+// A failed or truncated listing changes nothing.
+func (h *Handler) ReconcilePreviewsOnce(ctx context.Context) {
+	h.mu.Lock()
+	syncer := h.previewSync
+	h.mu.Unlock()
+	if syncer == nil {
+		return
+	}
+	type repoScope struct {
+		projectID string
+		repoID    int64
+	}
+	seen := map[repoScope]bool{}
+	var targets []repoScope
+	if err := h.cfg.DB.View(ctx, func(tx *store.Tx) error {
+		// 1. Every repository with an active PR preview.
+		active, err := tx.ListPreviews(ctx, store.PreviewFilter{IncludeClosed: false})
+		if err != nil {
+			return err
+		}
+		for i := range active {
+			if active[i].PullRequest > 0 && active[i].BaseRepositoryID > 0 {
+				k := repoScope{projectID: active[i].ProjectID, repoID: active[i].BaseRepositoryID}
+				if !seen[k] {
+					seen[k] = true
+					targets = append(targets, k)
+				}
+			}
+		}
+		// 2. Every repository with an enabled PR preview policy.
+		envs, err := tx.ListKind(ctx, string(scope.EnvironmentKind))
+		if err != nil {
+			return err
+		}
+		for i := range envs {
+			if envs[i].Spec == nil {
+				continue
+			}
+			var spec resourcev1.Environment
+			if proto.Unmarshal(envs[i].Spec, &spec) != nil {
+				continue
+			}
+			pol := spec.GetPreviews()
+			if pol != nil && pol.GetEnabled() && pol.GetRepositoryId() > 0 {
+				k := repoScope{projectID: envs[i].Scope, repoID: pol.GetRepositoryId()}
+				if !seen[k] {
+					seen[k] = true
+					targets = append(targets, k)
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		h.cfg.Logger.WarnContext(ctx, "can't list repositories for periodic preview reconciliation", slog.String("error", err.Error()))
+		return
+	}
+	for _, t := range targets {
+		if ctx.Err() != nil {
+			return
+		}
+		resolved, hasPRPerm, err := h.ResolvePreviewRepo(ctx, t.projectID, t.repoID, 0)
+		if err != nil || resolved == nil || !hasPRPerm {
+			// No permission, no discovery; missing/removed installation changes nothing.
+			continue
+		}
+		openPRs, _, err := resolved.App.ListOpenPullRequests(ctx, resolved.InstallationID, resolved.RepositoryID, resolved.FullName)
+		if err != nil {
+			// A short page, permission error, or timeout changes nothing (ADR 0139, section 1).
+			h.cfg.Logger.WarnContext(ctx, "periodic pull request listing failed, changing nothing",
+				slog.String("repository", resolved.FullName), slog.String("error", err.Error()))
+			continue
+		}
+		if err := syncer.SyncOpenPullRequests(ctx, resolved.AppID, resolved.InstallationID, resolved.RepositoryID, resolved.FullName, openPRs); err != nil && ctx.Err() == nil {
+			h.cfg.Logger.WarnContext(ctx, "periodic pull request reconciliation failed",
+				slog.String("repository", resolved.FullName), slog.String("error", err.Error()))
+		}
+	}
+}
+
+// KeepWatching checks the Apps' deliveries every 10 minutes, polls for pushes
+// each minute where they don't reach the panel, and runs periodic pull request
+// preview reconciliation every 10 minutes independently of push polling, until ctx ends.
 func (h *Handler) KeepWatching(ctx context.Context) {
 	h.CheckDeliveries(ctx)
 	poll := time.NewTicker(pollEvery)
 	defer poll.Stop()
 	deliveries := time.NewTicker(deliveriesEvery)
 	defer deliveries.Stop()
+	previews := time.NewTicker(previewReconcileEvery)
+	defer previews.Stop()
 	for {
 		select {
 		case <-ctx.Done():
@@ -429,6 +670,8 @@ func (h *Handler) KeepWatching(ctx context.Context) {
 			h.CheckDeliveries(ctx)
 		case <-poll.C:
 			h.Poll(ctx)
+		case <-previews.C:
+			h.ReconcilePreviewsOnce(ctx)
 		}
 	}
 }
