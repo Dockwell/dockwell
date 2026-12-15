@@ -870,6 +870,26 @@ func TestDurableProtectionStrippingFourCases(t *testing.T) {
 		waitStripped(t, fx, prev.ID, prev.EnvironmentID)
 	})
 
+	t.Run("unreadable_preview_fails_closed", func(t *testing.T) {
+		fx, prev := setupActiveShared(t, 108)
+		fx.eng.SetOnSourceProtected(nil)
+		protectStaging(t, fx)
+		if err := fx.h.ReconcileOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		waitStripped(t, fx, prev.ID, prev.EnvironmentID)
+		if live, holds := fx.eng.PreviewHoldsSourceSharedValues(ctx, prev.EnvironmentID, ""); !live || holds {
+			t.Fatalf("after strip: live=%v holds=%v, want live and not holding", live, holds)
+		}
+		// A read that fails must report "holds", so an owed strip is never
+		// cleared on an error.
+		failed, cancel := context.WithCancel(ctx)
+		cancel()
+		if live, holds := fx.eng.PreviewHoldsSourceSharedValues(failed, prev.EnvironmentID, ""); !live || !holds {
+			t.Fatalf("failed read: live=%v holds=%v, want both true", live, holds)
+		}
+	})
+
 	t.Run("busy_deploy_retries_cleanly", func(t *testing.T) {
 		fx, prev := setupActiveShared(t, 102)
 		fx.eng.SetOnSourceProtected(nil)
@@ -952,7 +972,7 @@ func TestDurableProtectionStrippingFourCases(t *testing.T) {
 		}
 		var warned store.Preview
 		_ = fx.db.View(ctx, func(tx *store.Tx) error { warned, _ = tx.GetPreview(ctx, prev.ID); return nil })
-		if !strings.Contains(warned.WaitingReason, teardownBlockedSharedValuesWarning) || !strings.Contains(warned.WaitingReason, "blocked by manual volume") {
+		if !strings.Contains(warned.WaitingReason, teardownBlockedSharedValuesWarning) || !strings.Contains(warned.WaitingReason, "Blocked by manual volume.") {
 			t.Fatalf("teardown_blocked waiting reason before strip = %q, want warning + original reason", warned.WaitingReason)
 		}
 		// Restore agent; strip completes, clears the warning, and restores the original teardown-blocked reason (Low 3).
@@ -964,7 +984,7 @@ func TestDurableProtectionStrippingFourCases(t *testing.T) {
 		if got.State != store.PreviewTeardownBlocked {
 			t.Fatalf("expected preview to stay teardown_blocked, got %q", got.State)
 		}
-		if got.WaitingReason != "blocked by manual volume" {
+		if got.WaitingReason != "Blocked by manual volume." {
 			t.Fatalf("Low 3: expected original teardown-blocked reason restored after strip, got %q", got.WaitingReason)
 		}
 	})
@@ -1543,5 +1563,28 @@ func TestCredentialRevokeFailureRetriesAutomatically(t *testing.T) {
 	}
 	if afterOK.WaitingReasonCode != "" || afterOK.WaitingReason != "" {
 		t.Fatalf("Low 2: expected waiting reason cleared after retry succeeded, got code=%q msg=%q", afterOK.WaitingReasonCode, afterOK.WaitingReason)
+	}
+}
+
+func TestWithTeardownSharedWarning(t *testing.T) {
+	cases := []struct{ reason, warning, want string }{
+		{"", teardownBlockedSharedValuesWarning, teardownBlockedSharedValuesWarning + " " + teardownBlockedDefaultReason},
+		{
+			"volume data in preview p1 has no recorded storage identity, so automatic removal stopped",
+			teardownBlockedSharedValuesWarning,
+			teardownBlockedSharedValuesWarning + " Volume data in preview p1 has no recorded storage identity, so automatic removal stopped.",
+		},
+		// Already warned: unchanged, so passes don't rewrite the row.
+		{teardownBlockedSharedValuesWarning + " Blocked.", teardownBlockedSharedValuesWarning, teardownBlockedSharedValuesWarning + " Blocked."},
+		// Switching warnings keeps one warning and the original reason.
+		{teardownBlockedSharedValuesWarning + " Blocked.", teardownBlockedStripFailedWarning, teardownBlockedStripFailedWarning + " Blocked."},
+	}
+	for _, c := range cases {
+		if got := withTeardownSharedWarning(c.reason, c.warning); got != c.want {
+			t.Errorf("withTeardownSharedWarning(%q) = %q, want %q", c.reason, got, c.want)
+		}
+		if got := stripTeardownSharedWarning(withTeardownSharedWarning(c.reason, c.warning)); strings.HasPrefix(got, "Shared values") {
+			t.Errorf("stripTeardownSharedWarning left the warning in %q", got)
+		}
 	}
 }

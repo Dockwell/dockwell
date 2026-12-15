@@ -3,11 +3,14 @@
 package previews
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -229,9 +232,11 @@ func (h *Handler) reconcileSharedValueStripsForSource(ctx context.Context, onlyS
 }
 
 const (
-	teardownBlockedSharedValuesWarning = "Shared values from the now-protected source are still present because automatic teardown paused. Apply the teardown plan to close this preview."
+	// The warnings state only the fact; the teardown-blocked reason after them
+	// already says what paused and how to finish.
+	teardownBlockedSharedValuesWarning = "Shared values from the protected source are still present."
 	teardownBlockedDefaultReason       = "Automatic teardown paused because the plan needs a person. Review and apply the teardown change."
-	teardownBlockedStripFailedWarning  = "Shared values could not be removed because automatic teardown paused. Apply the teardown plan to close this preview."
+	teardownBlockedStripFailedWarning  = "Shared values from the protected source could not be removed."
 
 	revokeRetryMin = time.Minute
 	revokeRetryMax = time.Hour
@@ -253,11 +258,22 @@ func stripTeardownSharedWarning(reason string) string {
 }
 
 func withTeardownSharedWarning(reason, warning string) string {
-	orig := stripTeardownSharedWarning(reason)
-	if orig == "" {
-		return warning
+	return warning + " " + asSentence(cmp.Or(stripTeardownSharedWarning(reason), teardownBlockedDefaultReason))
+}
+
+// asSentence capitalizes a reason that comes from an error message and ends it
+// with a period, so it reads as a sentence after the warning.
+func asSentence(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return s
 	}
-	return warning + " " + orig
+	r, n := utf8.DecodeRuneInString(s)
+	s = string(unicode.ToUpper(r)) + s[n:]
+	if !strings.HasSuffix(s, ".") {
+		s += "."
+	}
+	return s
 }
 
 func (h *Handler) stripOnePreviewSharedValues(ctx context.Context, previewID string, sys revision.By) {

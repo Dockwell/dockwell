@@ -920,14 +920,15 @@ func (e *Engine) PlanPreviewStripSharedValues(ctx context.Context, req PreviewSt
 }
 
 // PreviewHoldsSourceSharedValues reports whether previewEnvID is live and holds
-// any shared value that PlanPreviewStripSharedValues would actually remove.
+// any shared value that PlanPreviewStripSharedValues would actually remove. It
+// reports both true when the preview can't be read.
 // Derived directly from computePreviewStripEdits so detection and stripping
 // cannot drift.
 func (e *Engine) PreviewHoldsSourceSharedValues(ctx context.Context, previewEnvID, _ string) (envLive, holdsShared bool) {
 	if e == nil || e.db == nil || previewEnvID == "" {
 		return false, false
 	}
-	_ = e.db.View(ctx, func(tx *store.Tx) error {
+	if err := e.db.View(ctx, func(tx *store.Tx) error {
 		_, _, edits, live, err := e.computePreviewStripEdits(ctx, tx, previewEnvID)
 		if err != nil {
 			return err
@@ -935,7 +936,13 @@ func (e *Engine) PreviewHoldsSourceSharedValues(ctx context.Context, previewEnvI
 		envLive = live
 		holdsShared = len(edits) > 0
 		return nil
-	})
+	}); err != nil {
+		// Fail closed: a preview that can't be read is treated as still holding
+		// shared values, so the owed strip stays recorded and is retried.
+		e.logger.WarnContext(ctx, "can't read preview to check for shared values; will retry",
+			"environment", previewEnvID, "error", err)
+		return true, true
+	}
 	return envLive, holdsShared
 }
 
