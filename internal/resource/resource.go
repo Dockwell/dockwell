@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 
 	"github.com/dockwell/dockwell/internal/lazyre"
@@ -833,7 +834,8 @@ const (
 // replaced, which its server keeps for 7 days. Change names the change that
 // restores, which it does once (ADR 0033).
 type RestoreSource struct {
-	Backup string `json:",omitempty"`
+	PreviewSeed *agentv1.PreviewSeedSource `json:",omitempty"`
+	Backup      string                     `json:",omitempty"`
 	// Undoes is a change that restored, for undoing it.
 	Undoes string `json:",omitempty"`
 	Change string `json:",omitempty"`
@@ -874,6 +876,9 @@ func RestoreOf(ctx context.Context) (RestoreSource, bool) {
 
 // RestorePlan is what a step that restores a volume does, for people to read.
 type RestorePlan struct {
+	PreviewSeedBytes   int64  `json:",omitempty"`
+	PreviewFreeBytes   int64  `json:",omitempty"`
+	PreviewEmptyReason string `json:",omitempty"`
 	// Backup is the backup it brings back, and Undoes the change it undoes
 	// when it puts back what that replaced.
 	Backup string `json:",omitempty"`

@@ -6274,6 +6274,18 @@ msgstr "部署时分配"
 msgid "At most {limit} at a time"
 msgstr "同时最多 {limit} 个"
 
+msgid "Backup exceeds the size limit"
+msgstr "备份超过大小限制"
+
+msgid "Backup or database on another server"
+msgstr "备份或数据库位于其他服务器"
+
+msgid "Backup taken while protected"
+msgstr "备份时环境受保护"
+
+msgid "Backup unavailable"
+msgstr "备份不可用"
+
 msgid "Branch"
 msgstr "分支"
 
@@ -6333,8 +6345,26 @@ msgstr "连接 GitHub"
 msgid "Create for"
 msgstr "创建范围"
 
+msgid "Database"
+msgstr "数据库"
+
+msgid "Database in another environment"
+msgstr "数据库位于其他环境"
+
+msgid "Database seed"
+msgstr "数据库初始数据"
+
+msgid "Database shared at backup"
+msgstr "备份时数据库已共享"
+
+msgid "Different database release"
+msgstr "数据库版本不同"
+
 msgid "Edit"
 msgstr "编辑"
+
+msgid "Empty · {reason}"
+msgstr "空数据库 · {reason}"
 
 msgid "Enable preview rules to open a preview for each pull request or branch."
 msgstr "启用预览规则，以便为每个拉取请求或分支打开预览。"
@@ -6351,6 +6381,9 @@ msgstr "已过期"
 msgid "Fork"
 msgstr "复刻"
 
+msgid "Forks start empty"
+msgstr "派生仓库使用空数据库"
+
 msgid "Grant Pull requests (read and write) on GitHub to post preview comments on pull requests."
 msgstr "在 GitHub 上授予 Pull requests（读写）权限，以便在拉取请求上发表预览评论。"
 
@@ -6362,6 +6395,9 @@ msgstr "限速"
 
 msgid "Loading previews"
 msgstr "正在加载预览"
+
+msgid "Login verification failed"
+msgstr "登录验证失败"
 
 msgid "Merged"
 msgstr "已合并"
@@ -6381,11 +6417,30 @@ msgstr "填写要预览的 Git 分支名，例如 feature/login。"
 msgid "New commit {0} waiting"
 msgstr "新提交 {0} 等待中"
 
+#. placeholder {0}: policy.seedLimitGib || 2
+msgid "Newest eligible backup · {0} GiB limit"
+msgstr "最新可用备份 · 上限 {0} GiB"
+
+msgid "No completed backup"
+msgstr "没有已完成的备份"
+
+msgid "No dedicated data volume"
+msgstr "没有专用数据卷"
+
+msgid "No full database dump"
+msgstr "没有完整的数据库转储"
+
 msgid "No open previews yet"
 msgstr "暂无打开的预览"
 
 msgid "No routes"
 msgstr "无路由"
+
+msgid "None"
+msgstr "无"
+
+msgid "Not enough disk space"
+msgstr "磁盘空间不足"
 
 msgid "On expiry"
 msgstr "到期时"
@@ -6421,6 +6476,9 @@ msgstr "预览通配符证书需要确认"
 msgid "Previews aren't enabled for this environment"
 msgstr "此环境尚未启用预览"
 
+msgid "Protected source"
+msgstr "源环境受保护"
+
 msgid "Pull request comments need write permission"
 msgstr "拉取请求评论需要写入权限"
 
@@ -6445,6 +6503,12 @@ msgstr "仓库"
 msgid "Resolved once to its commit and pinned across retries."
 msgstr "解析一次为对应提交，并在重试时固定。"
 
+msgid "Restore failed"
+msgstr "恢复失败"
+
+msgid "Restoring backup"
+msgstr "正在恢复备份"
+
 msgid "Revoke approval"
 msgstr "撤销批准"
 
@@ -6461,8 +6525,17 @@ msgstr "保存规则"
 msgid "Seed"
 msgstr "种子数据"
 
+msgid "Seed access wasn’t granted"
+msgstr "未授权使用初始数据"
+
+msgid "Seeding is off"
+msgstr "未启用初始数据"
+
 msgid "Set up preview rules"
 msgstr "设置预览规则"
+
+msgid "Shared database"
+msgstr "共享数据库"
 
 msgid "Shared values"
 msgstr "共享值"
@@ -6473,8 +6546,17 @@ msgstr "存储已删除"
 msgid "Unlabeled"
 msgstr "已移除标签"
 
+msgid "Unsupported database"
+msgstr "不支持此数据库"
+
+msgid "Unverified backup origin"
+msgstr "备份来源未经验证"
+
 msgid "Update permissions on GitHub"
 msgstr "在 GitHub 更新权限"
+
+msgid "Update the server agent"
+msgstr "更新服务器代理"
 
 msgid "View deploy"
 msgstr "查看部署"
@@ -6484,6 +6566,10 @@ msgstr "等待中"
 
 msgid "Waiting for approval"
 msgstr "等待批准"
+
+#. placeholder {0}: preview.sourceEnvironmentName
+msgid "{0} backup · {age}"
+msgstr "{0} 备份 · {age}"
 
 #. placeholder {0}: openPreviews.length
 msgid "{0} open · {freeSlots} of {maxPreviews} slots free"
@@ -6678,9 +6764,6 @@ msgstr "否"
 
 msgid "No limit"
 msgstr "不限制"
-
-msgid "None"
-msgstr "无"
 
 msgctxt "health check"
 msgid "None"
@@ -6968,9 +7051,6 @@ msgstr "清除筛选"
 
 msgid "Configuration couldn't be read"
 msgstr "无法读取配置"
-
-msgid "Database"
-msgstr "数据库"
 
 msgid "Delete {count}"
 msgstr "删除 {count} 项"
@@ -8982,6 +9062,9 @@ msgstr "{server} 没有响应，因此未检查端口"
 msgid "{server}'s agent is too old to check ports"
 msgstr "{server} 的 agent 版本过旧，无法检查端口"
 
+msgid "Allow this commit to read data from an eligible backup."
+msgstr "允许此提交读取符合条件的备份中的数据。"
+
 #. placeholder {0}: preview.branch
 msgid "Approve preview {0}"
 msgstr "批准预览 {0}"
@@ -9051,6 +9134,9 @@ msgstr "添加通配符证书"
 msgid "Allow pull request and branch previews cloned from this environment."
 msgstr "允许从此环境克隆拉取请求和分支预览。"
 
+msgid "Backup size limit"
+msgstr "备份大小上限"
+
 msgid "Can't plan preview rules"
 msgstr "无法规划预览规则"
 
@@ -9099,6 +9185,9 @@ msgstr "仅手动分支预览"
 msgid "Maximum open previews"
 msgstr "同时打开的预览上限"
 
+msgid "Newest eligible backup"
+msgstr "最新可用备份"
+
 msgid "No DNS provider connected"
 msgstr "未连接 DNS 服务商"
 
@@ -9119,6 +9208,10 @@ msgstr "预览将使用共享证书通过通配符子域名提供访问。"
 
 msgid "Pull request label"
 msgstr "拉取请求标签"
+
+#. placeholder {0}: i + 1
+msgid "{0} GiB"
+msgstr "{0} GiB"
 
 msgid "{n} days"
 msgstr "{n} 天"
@@ -22380,9 +22473,6 @@ msgstr "正在加载服务"
 
 msgid "Loading the stack"
 msgstr "正在加载堆栈"
-
-msgid "No completed backup"
-msgstr "没有已完成的备份"
 
 msgid "No container"
 msgstr "无容器"

@@ -19,6 +19,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/control/place"
+	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/id"
@@ -84,6 +85,7 @@ type PreviewTeardownRequest struct {
 
 // PreviewPlanResult returns the planner's outputs alongside the revision Plan.
 type PreviewPlanResult struct {
+	Seeds              []store.PreviewSeed
 	EnvironmentID      string
 	EnvironmentName    string
 	RepositoryID       string
@@ -99,10 +101,11 @@ type PreviewPlanResult struct {
 // commitOwned issues any scoped integration credentials at apply time (never at
 // plan time) and writes preview_resources provenance atomically inside e.db.Revise.
 type previewProvenanceMeta struct {
-	EnvironmentID      string            `json:"environment_id"`
-	Generation         uint32            `json:"generation"`
-	Credentials        map[string]string `json:"credentials,omitempty"`
-	PendingCredentials map[string]string `json:"pending_credentials,omitempty"`
+	Seeds              []store.PreviewSeed `json:"seeds,omitempty"`
+	EnvironmentID      string              `json:"environment_id"`
+	Generation         uint32              `json:"generation"`
+	Credentials        map[string]string   `json:"credentials,omitempty"`
+	PendingCredentials map[string]string   `json:"pending_credentials,omitempty"`
 }
 
 // isPreviewScope reports whether envID is a preview environment (either already
@@ -148,6 +151,15 @@ func (e *Engine) checkEnginePreviewFields(ctx context.Context, tx *store.Tx, ed 
 			// Effective editor and shared_value_ids fields on Environment.previews are engine-written (ADR 0139, section 7).
 			if pol := s.GetPreviews(); pol != nil {
 				curPol := cur.GetPreviews()
+				if pol.GetSeedLimitGib() > 20 {
+					return fault.New(ErrInvalid, "preview backups cannot exceed 20 GiB")
+				}
+				if cmp.Or(pol.GetSeedLimitGib(), 2) != cmp.Or(curPol.GetSeedLimitGib(), 2) {
+					caller, ok := place.CallerFrom(ctx)
+					if !ok || store.RoleRank(place.Holds(caller.Grants, place.Place{Project: it.ref.Scope})) < store.RoleRank(store.RoleAdmin) {
+						return fault.New(ErrInvalid, "only an admin can change the preview backup size limit")
+					}
+				}
 				if len(pol.GetSharedValueIds()) > 0 {
 					if curPol == nil || !slices.Equal(pol.GetSharedValueIds(), curPol.GetSharedValueIds()) {
 						return fault.New(ErrInvalid, "PreviewPolicy.shared_value_ids is written by Dockwell via SharePreviewValue and cannot be set directly")
@@ -253,6 +265,9 @@ func (e *Engine) PlanPreviewOpen(ctx context.Context, req PreviewOpenRequest) (*
 		req.Generation = 1
 	}
 
+	if err := checkSeedGuard(req.DeployGuard, req.SourceEnvironmentID, req.PullRequest, req.Generation, req.BaseRepositoryID, req.HeadRepositoryID, req.PinnedCommit, req.Capabilities); err != nil {
+		return nil, nil, err
+	}
 	var srcEnv store.Resource
 	var srcSpec resourcev1.Environment
 	var serverName string
@@ -335,7 +350,7 @@ func (e *Engine) PlanPreviewOpen(ctx context.Context, req PreviewOpenRequest) (*
 		Via:                req.By.Via,
 		Edits:              edits,
 		Notes:              notes,
-		previewProvenance:  &previewProvenanceMeta{EnvironmentID: previewEnvID, Generation: req.Generation, PendingCredentials: res.PendingCredentials},
+		previewProvenance:  &previewProvenanceMeta{EnvironmentID: previewEnvID, Generation: req.Generation, PendingCredentials: res.PendingCredentials, Seeds: res.Seeds},
 		previewDeployGuard: req.DeployGuard,
 	}
 	plan, err := e.propose(ctx, prop, "", true)
@@ -412,6 +427,15 @@ func (e *Engine) PlanPreviewRedeploy(ctx context.Context, req PreviewRedeployReq
 	if headRepoID == 0 && ps.GetHeadRepositoryId() != "" {
 		headRepoID, _ = strconv.ParseInt(ps.GetHeadRepositoryId(), 10, 64)
 	}
+	caps = store.SplitPreviewCapabilities(store.NormalizePreviewCapabilities(caps))
+	if slices.Contains(caps, "seed") || slices.Contains(ps.GetCapabilities(), "seed") {
+		if store.NormalizePreviewCapabilities(caps) != store.NormalizePreviewCapabilities(ps.GetCapabilities()) {
+			return nil, nil, fault.New(ErrInvalid, "changing preview capabilities requires a new generation")
+		}
+		if err := checkSeedGuard(req.DeployGuard, srcEnv.ID, ps.GetPullRequest(), ps.GetGeneration(), baseRepoID, headRepoID, req.PinnedCommit, caps); err != nil {
+			return nil, nil, err
+		}
+	}
 	edits, notes, res, err := e.buildPreviewAllowlist(ctx, buildPreviewInput{
 		ProjectID:             previewEnv.Scope,
 		SourceEnvID:           srcEnv.ID,
@@ -448,7 +472,7 @@ func (e *Engine) PlanPreviewRedeploy(ctx context.Context, req PreviewRedeployReq
 		Via:                req.By.Via,
 		Edits:              edits,
 		Notes:              notes,
-		previewProvenance:  &previewProvenanceMeta{EnvironmentID: previewEnv.ID, Generation: ps.GetGeneration(), PendingCredentials: res.PendingCredentials},
+		previewProvenance:  &previewProvenanceMeta{EnvironmentID: previewEnv.ID, Generation: ps.GetGeneration(), PendingCredentials: res.PendingCredentials, Seeds: res.Seeds},
 		previewDeployGuard: req.DeployGuard,
 	}
 	plan, err := e.propose(ctx, prop, "", true)
@@ -582,6 +606,7 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 	} else {
 		caps = store.SplitPreviewCapabilities(store.NormalizePreviewCapabilities(caps))
 	}
+	in.Capabilities = caps
 	wantsShared := slices.Contains(caps, "shared-values")
 	// Shared values reach ONLY a same-repository generation authorized with
 	// shared-values. A fork NEVER gets them (ADR 0139, section 7).
@@ -846,6 +871,7 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 	// reference only included preview services.
 	includedServices := map[string]bool{}
 	neededNetworks := map[string]bool{}
+	passwordSecrets, passwordVars := previewPasswordRefs(&src)
 	neededVars := map[string]bool{}
 	neededSecrets := map[string]bool{}
 	keptLinks := map[string]bool{}
@@ -1040,7 +1066,7 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 		for _, as := range slices.Sorted(maps.Keys(srcSvc.GetSecrets())) {
 			secName := srcSvc.GetSecrets()[as]
 			actual := cmp.Or(secName, as)
-			if allowSharedValues && src.shared.secrets[actual] {
+			if allowSharedValues && src.shared.secrets[actual] && !passwordSecrets[actual] {
 				if _, exists := src.secrets[actual]; exists {
 					if dstSvc.Secrets == nil {
 						dstSvc.Secrets = map[string]string{}
@@ -1064,7 +1090,7 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 		// Plain environment variable references ONLY (never connection-backed vars unless shared).
 		for as, varName := range srcSvc.GetVariables() {
 			actualName := cmp.Or(varName, as)
-			if v, ok := src.variables[actualName]; ok {
+			if v, ok := src.variables[actualName]; ok && !passwordVars[actualName] {
 				if v.spec.GetFrom().GetConnection() != nil {
 					continue // handled by shared connection links below
 				}
@@ -1432,6 +1458,12 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 			previewOwned: true,
 		})
 	}
+	if err := previewDatabaseCredentials(in, &src, serviceEdits, generatedLinkSecrets, &linkEdits); err != nil {
+		return nil, nil, nil, err
+	}
+	if err := e.previewSeeds(ctx, in, &src, serviceEdits, createdVolumes, res); err != nil {
+		return nil, nil, nil, err
+	}
 	// 5. Copy plain variables referenced by included services (skipping any set by a rebuilt link).
 	keptVars := map[string]bool{}
 	for k := range generatedLinkVars {
@@ -1509,7 +1541,7 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 			}
 			for as, secName := range orig.GetSecrets() {
 				actual := cmp.Or(secName, as)
-				if generatedLinkSecrets[actual] {
+				if generatedLinkSecrets[actual] && dstSvc.GetSecrets()[as] == "" && (!passwordSecrets[actual] || database.Recognise(dstSvc.GetApp().GetImage()) == nil) {
 					if dstSvc.Secrets == nil {
 						dstSvc.Secrets = map[string]string{}
 					}

@@ -37019,6 +37019,15 @@ components:
                     type: boolean
                     description: Whether draft pull requests are selected for previews
                         (default false).
+                seed:
+                    type: boolean
+                    description: Seed authorized same-repository previews from the
+                        newest eligible backup.
+                seedLimitGib:
+                    type: integer
+                    description: Stored size limit in GiB (default 2, maximum 20).
+                        Only an admin can change it.
+                    format: uint32
             description: PlanPreviewPolicyRequest asks to plan setting preview rules
                 on a source environment.
         PlanPreviewPolicyResponse:
@@ -38308,6 +38317,11 @@ components:
                     type: string
                     description: HTML URL of the GitHub pull request comment for this
                         preview, if posted.
+                seed:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/PreviewSeed'
+                    description: One result per database in this generation.
             description: Preview describes one preview generation, active or closed
                 as a tombstone.
         PreviewBackupResponse:
@@ -38463,8 +38477,33 @@ components:
                     description: |-
                         Engine-written opaque IDs of sealed preview_shared_values records for this source
                          environment (ADR 0139, section 7). Holds references only, never names or secret material.
+                seed:
+                    type: boolean
+                    description: Seed authorized same-repository previews from the
+                        newest eligible backup.
+                seedLimitGib:
+                    type: integer
+                    description: Stored size limit in GiB (default 2, maximum 20).
+                        Only an admin can change it.
+                    format: uint32
             description: PreviewPolicy configures preview environments built from
                 a source environment (ADR 0139).
+        PreviewSeed:
+            type: object
+            properties:
+                service:
+                    type: string
+                backupId:
+                    type: string
+                takenAt:
+                    type: string
+                    format: date-time
+                emptyReason:
+                    type: string
+                pending:
+                    type: boolean
+            description: PreviewSeed describes a verified seed or explains why the
+                database started empty.
         PreviewServerLossResponse:
             type: object
             properties:
@@ -40021,6 +40060,14 @@ components:
                     type: string
                     description: Normalized dump format (sql, sql.gz, dump, or tar)
                         when importing a dump.
+                previewSeedBytes:
+                    type: string
+                    description: Admission estimate from the local manifest and Docker
+                        volume filesystem.
+                previewFreeBytes:
+                    type: string
+                previewEmptyReason:
+                    type: string
             description: |-
                 RestorePlan is what a step that restores a volume does: it says what comes
                  back, and what stops while it does. What's in the volume is replaced, and the

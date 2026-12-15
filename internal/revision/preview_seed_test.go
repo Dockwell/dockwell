@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package revision
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/control/place"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/scope"
+	"github.com/dockwell/dockwell/internal/store"
+)
+
+func TestPreviewBackupEligibility(t *testing.T) {
+	yes, no := true, false
+	base := store.Backup{ServerID: "A", Method: resource.BackupDump, Database: "PostgreSQL", SizeBytes: 2 << 30, SHA256: strings.Repeat("a", 64), EnvironmentProtected: &no, ExclusiveOwner: &yes}
+	for _, tc := range []struct {
+		reason string
+		change func(*store.Backup)
+	}{
+		{"", func(*store.Backup) {}},
+		{"unknown_origin", func(b *store.Backup) { b.EnvironmentProtected = nil }},
+		{"unknown_origin", func(b *store.Backup) { b.ExclusiveOwner = nil }},
+		{"protected_backup", func(b *store.Backup) { b.EnvironmentProtected = &yes }},
+		{"shared_backup", func(b *store.Backup) { b.ExclusiveOwner = &no }},
+		{"not_cluster_dump", func(b *store.Backup) { b.OneDatabase = "shop" }},
+		{"not_cluster_dump", func(b *store.Backup) { b.Method = "files" }},
+		{"not_cluster_dump", func(b *store.Backup) { b.ForLink = "link" }},
+		{"different_server", func(b *store.Backup) { b.OffServer = true }},
+		{"different_server", func(b *store.Backup) { b.ServerID = "B" }},
+		{"different_release", func(b *store.Backup) { b.Database = "MariaDB" }},
+		{"backup_unavailable", func(b *store.Backup) { b.SHA256 = "" }},
+		{"over_limit", func(b *store.Backup) { b.SizeBytes++ }},
+	} {
+		b := base
+		tc.change(&b)
+		if got := backupRefusal(b, "A", "PostgreSQL", 0); got != tc.reason {
+			t.Errorf("%+v = %q, want %q", b, got, tc.reason)
+		}
+	}
+	base.SizeBytes = 20 << 30
+	if backupRefusal(base, "A", "PostgreSQL", 20) != "" {
+		t.Fatal("admin cap not applied")
+	}
+	base.SizeBytes++
+	if backupRefusal(base, "A", "PostgreSQL", 21) != "over_limit" {
+		t.Fatal("hard cap bypassed")
+	}
+}
+
+func TestPreviewBackupLatestAndCurrentOwnership(t *testing.T) {
+	ctx := t.Context()
+	for _, shared := range []string{"incoming link", "shared database user", "unreadable link"} {
+		t.Run(shared, func(t *testing.T) {
+			f := setupPreviewEngine(t, "srv_A", "srv_B")
+			svc := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "postgres:17", Mounts: []*resourcev1.Mount{{Source: &resourcev1.Mount_Volume{Volume: "data"}, Target: "/var/lib/postgresql/data"}}}}}
+			apply(t, f.e, propose(t, f.e, "staging database", Edit{Ref: resource.Ref{Scope: f.staging, Kind: "volume", Name: "data"}, Spec: &resourcev1.Volume{}, Servers: []string{"srv_A"}}, Edit{Ref: resource.Ref{Scope: f.staging, Kind: "service", Name: "db"}, Spec: svc, Servers: []string{"srv_A"}}))
+			target := proto.CloneOf(svc)
+			now := time.Now().UTC()
+			if err := f.db.Update(ctx, func(tx *store.Tx) error {
+				db, err := tx.GetResource(ctx, "service", f.staging, "db")
+				if err != nil {
+					return err
+				}
+				deps, err := tx.LatestDeployments(ctx, []string{db.ID})
+				if err != nil {
+					return err
+				}
+				target.GetApp().Image = resource.PinnedImage("postgres:17", deps[db.ID][0].Digest)
+				vol, err := tx.GetResource(ctx, "volume", f.staging, "data")
+				if err != nil {
+					return err
+				}
+				for i, name := range []string{"old", "newest", "protected", "unfinished"} {
+					protected, exclusive := name == "protected", true
+					b := store.Backup{ID: name, VolumeID: vol.ID, Volume: "data", EnvironmentID: f.staging, ServerID: "srv_A", Method: resource.BackupDump, Database: "PostgreSQL", StartedAt: now.Add(time.Duration(i) * time.Minute), SizeBytes: 40, SHA256: strings.Repeat("a", 64), State: store.BackupDone, EnvironmentProtected: &protected, ExclusiveOwner: &exclusive}
+					if name == "unfinished" {
+						b.State = "running"
+					}
+					if err := tx.CreateBackup(ctx, b); err != nil {
+						return err
+					}
+					if err := tx.FinishBackup(ctx, b); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			check := func(server, chosen, want, reason string) {
+				t.Helper()
+				if err := f.db.View(ctx, func(tx *store.Tx) error {
+					b, why := f.e.previewBackup(ctx, tx, f.staging, server, "db", target, 0, chosen)
+					if b.ID != want || why != reason {
+						t.Fatalf("selected %q, %q; want %q, %q", b.ID, why, want, reason)
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check("srv_A", "", "newest", "")
+			check("srv_A", "protected", "", "protected_backup")
+			check("srv_B", "newest", "", "different_server")
+			scopeID, kind, reason := "env_other_project", "link", "shared_database"
+			var msg proto.Message = &resourcev1.Link{Service: "db", MeetsEnvironment: f.staging}
+			if shared == "shared database user" {
+				scopeID, kind, msg = f.staging, "database.user", &resourcev1.DatabaseUser{Service: "db", Shared: true}
+			}
+			raw, err := proto.Marshal(msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if shared == "unreadable link" {
+				raw, reason = []byte{0xff}, "unknown_origin"
+			}
+			if err := f.db.Revise(ctx, func(tx *store.RevisionTx) error {
+				if err := tx.CreateChange(ctx, store.Change{ID: "chg_shared", Summary: "Add consumer", Actor: "test", State: store.ChangeApplied, Plan: []byte("{}"), CreatedAt: now}); err != nil {
+					return err
+				}
+				_, err := tx.AddRevision(ctx, store.NewRevision{ID: "consumer", Kind: kind, Scope: scopeID, Name: "shop", Spec: raw, Change: "chg_shared", Position: 1, At: now})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			check("srv_A", "newest", "", reason)
+		})
+	}
+}
+
+func TestPreviewSeedAccess(t *testing.T) {
+	ctx := t.Context()
+	for _, tc := range []struct {
+		head      int64
+		protected bool
+		caps      []string
+		reason    string
+	}{
+		{2, false, []string{"deploy", "seed"}, "fork"},
+		{1, false, []string{"deploy"}, "not_approved"},
+		{1, true, []string{"deploy", "seed"}, "protected"},
+		{1, false, []string{"deploy", "seed"}, "update_agent"},
+	} {
+		eng := &Engine{}
+		edits := []Edit{{Ref: resource.Ref{Kind: "service", Name: "db"}, Spec: &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "postgres:17"}}}}}
+		var result PreviewPlanResult
+		in := buildPreviewInput{PullRequest: 5, CreateNewEnv: true, Policy: &resourcev1.PreviewPolicy{Seed: true}, SourceProtected: tc.protected, BaseRepositoryID: 1, HeadRepositoryID: tc.head, Capabilities: tc.caps}
+		if err := eng.previewSeeds(ctx, in, &loadedSource{}, edits, nil, &result); err != nil || edits[0].Restore != nil || len(result.Seeds) != 1 || result.Seeds[0].Result != tc.reason {
+			t.Fatalf("%s: %+v %v", tc.reason, result.Seeds, err)
+		}
+	}
+	for _, c := range []string{"seed", " SEED "} {
+		if checkSeedGuard(nil, "env", 1, 1, 2, 2, "head", []string{"deploy", c}) == nil {
+			t.Fatal("seed without approval")
+		}
+	}
+}
+
+func TestPreviewSeedLimitRequiresAdmin(t *testing.T) {
+	f := setupPreviewEngine(t)
+	for _, tc := range []struct {
+		role  string
+		limit uint32
+		want  string
+	}{{store.RoleDeveloper, 3, "only an admin"}, {store.RoleAdmin, 21, "20 GiB"}, {store.RoleAdmin, 20, ""}} {
+		ctx := place.WithCaller(t.Context(), place.Caller{UserID: "usr_ed", Grants: []store.Grant{{UserID: "usr_ed", ProjectID: store.Install, Role: tc.role}}})
+		_, err := f.e.Propose(ctx, Proposal{Summary: "Change cap", Actor: "editor", Edits: []Edit{{Ref: resource.Ref{Kind: scope.EnvironmentKind, Scope: f.projID, Name: "staging"}, Spec: &resourcev1.Environment{Previews: &resourcev1.PreviewPolicy{Enabled: true, Server: "srv_A", Zone: "preview.example.com", Seed: true, SeedLimitGib: tc.limit}}}}})
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+	}
+}
+
+func TestPreviewSourceCredentialsStayOut(t *testing.T) {
+	src := &loadedSource{}
+	for _, tc := range []struct{ image, key string }{{"postgres:17", "POSTGRES_PASSWORD"}, {"mysql:8.4", "MYSQL_ROOT_PASSWORD"}, {"mariadb:11.4", "MARIADB_ROOT_PASSWORD"}} {
+		t.Run(tc.image, func(t *testing.T) {
+			svc := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: tc.image, Env: map[string]string{tc.key: "source-password", "POSTGRES_HOST_AUTH_METHOD": "trust", "MYSQL_ALLOW_EMPTY_PASSWORD": "yes"}}}, Secrets: map[string]string{tc.key: "SHARED"}, Variables: map[string]string{tc.key + "_FILE": "PW_FILE"}}
+			src.services = []loadedRes[*resourcev1.Service]{{spec: svc}}
+			secrets, vars := previewPasswordRefs(src)
+			if !secrets["SHARED"] || !vars["PW_FILE"] {
+				t.Fatal("database password could be copied through another alias")
+			}
+			var previous string
+			for _, env := range []string{"env_g1", "env_g2"} {
+				preview := proto.CloneOf(svc)
+				var edits []Edit
+				if err := previewDatabaseCredentials(buildPreviewInput{PreviewEnvID: env}, src, []Edit{{Ref: resource.Ref{Name: "db"}, Spec: preview}}, map[string]bool{}, &edits); err != nil {
+					t.Fatal(err)
+				}
+				if len(edits) != 1 || preview.GetSecrets()[tc.key] != edits[0].Ref.Name || len(preview.GetVariables()) != 0 || len(preview.GetApp().GetEnv()) != 0 {
+					t.Fatal("unsafe source setting copied")
+				}
+				pw := edits[0].Spec.(*resourcev1.Secret).GetValue()
+				if pw == "source-password" || len(pw) < 24 || pw == previous {
+					t.Fatal("bootstrap credential reused")
+				}
+				previous = pw
+			}
+		})
+	}
+}

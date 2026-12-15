@@ -3042,6 +3042,10 @@ message RestorePlan {
   string import_file = 12;
   // Normalized dump format (sql, sql.gz, dump, or tar) when importing a dump.
   string import_format = 13;
+  // Admission estimate from the local manifest and Docker volume filesystem.
+  int64 preview_seed_bytes = 750;
+  int64 preview_free_bytes = 751;
+  string preview_empty_reason = 752;
 }
 
 // RouteRedirects is a route that answers every request with a redirect.

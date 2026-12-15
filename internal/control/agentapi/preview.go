@@ -5,6 +5,7 @@ package agentapi
 import (
 	"google.golang.org/protobuf/proto"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 )
 
@@ -32,4 +33,20 @@ func needsPreviewStorage(storageIdentity string, spec proto.Message) bool {
 		return s.GetPreview()
 	}
 	return false
+}
+
+// PreviewSanitizedSeed is separate from storage isolation: earlier agents
+// restore catalog dumps with their original accounts intact.
+func (a *Agents) PreviewSanitizedSeed(server string) bool {
+	s, ok := a.Session(server)
+	return ok && s.previewSanitizedSeed
+}
+
+func needsPreviewSeed(c *agentv1.Call) bool {
+	for _, d := range c.GetPlan().GetDesired() {
+		if d.GetRestore().GetPreviewSeed() != nil {
+			return true
+		}
+	}
+	return c.GetApply().GetDesired().GetRestore().GetPreviewSeed() != nil
 }

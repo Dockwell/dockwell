@@ -81,3 +81,18 @@ func TestOlderAgentWithoutPreviewStorageIsRefused(t *testing.T) {
 		}
 	})
 }
+
+func TestPreviewStorageAloneNeverDispatchesSeed(t *testing.T) {
+	sent := 0
+	a := NewAgents(resource.NewRegistry(&volume.Driver{}), slog.New(slog.DiscardHandler))
+	s := a.open("srv_1", "hz", &agentv1.Hello{PreviewStorage: true}, func(*agentv1.ConnectResponse) error { sent++; return errors.New("unexpected dispatch") })
+	d := &agentv1.DesiredResource{Restore: &agentv1.RestoreSource{PreviewSeed: &agentv1.PreviewSeedSource{}}}
+	for _, c := range []*agentv1.Call{
+		{Call: &agentv1.Call_Plan{Plan: &agentv1.PlanCall{Desired: []*agentv1.DesiredResource{d}}}},
+		{Call: &agentv1.Call_Apply{Apply: &agentv1.ApplyCall{Desired: d}}},
+	} {
+		if _, err := s.call(t.Context(), c, 1, nil); !errors.Is(err, ErrOlderAgent) || sent != 0 {
+			t.Fatalf("old agent: %d calls, %v", sent, err)
+		}
+	}
+}

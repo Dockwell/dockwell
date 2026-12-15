@@ -267,6 +267,7 @@ type Engine struct {
 	keepsPortPaths            func(server string) bool
 	sameEnvironmentPortChecks func(server string) bool
 	cacheSessionRevocation    func(server string) bool
+	previewSanitizedSeed      func(server string) bool
 	previewStorage            func(server string) bool
 	previewSealer             *seal.Key
 	previewCreds              PreviewCredentialManager
@@ -1927,6 +1928,9 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	var existing string
 	enqueuedCI := false
 	err = e.db.Revise(ctx, func(tx *store.RevisionTx) error {
+		if err := verifyPreviewTarget(ctx, tx.Tx, p.previewDeployGuard, p.previewProvenance); err != nil {
+			return err
+		}
 		if err := p.CatalogOrigin.Check(ctx, tx.Tx); err != nil {
 			return err
 		}
@@ -5865,7 +5869,7 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 				}
 			}
 			if asked != nil && asked.plan != nil && asked.plan.PreviewDeployGuard != nil {
-				if err := VerifyPreviewDeployGuard(ctx, tx.Tx, asked.plan.PreviewDeployGuard); err != nil {
+				if err := verifyPreviewTarget(ctx, tx.Tx, asked.plan.PreviewDeployGuard, asked.plan.PreviewProvenance); err != nil {
 					return err
 				}
 			}
@@ -6106,6 +6110,11 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		}
 		if !rollback && asked != nil && asked.plan != nil && asked.plan.PreviewProvenance != nil {
 			meta := *asked.plan.PreviewProvenance
+			for _, seed := range meta.Seeds {
+				if err := tx.PutPreviewSeed(ctx, meta.EnvironmentID, c.ID, seed); err != nil {
+					return err
+				}
+			}
 			if len(issuedPreviewCreds) > 0 {
 				merged := make(map[string]string, len(meta.Credentials)+len(issuedPreviewCreds))
 				for k, v := range meta.Credentials {
@@ -6887,6 +6896,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		callCtx = resource.WithOutcome(callCtx, func(o resource.Outcome) {
 			// The first note stands: that a pull failed says more than what came of it.
 			told.Digest, told.Note, told.Untouched = cmp.Or(o.Digest, told.Digest), cmp.Or(told.Note, o.Note), told.Untouched || o.Untouched
+			told.PreviewSeedResult = cmp.Or(o.PreviewSeedResult, told.PreviewSeedResult)
 			told.LocalImageID = cmp.Or(o.LocalImageID, told.LocalImageID)
 			told.Did = cmp.Or(o.Did, told.Did)
 			if len(o.DockerReceipts) > 0 {
@@ -7000,7 +7010,20 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			})
 		}
 		if err == nil {
-			err = e.applyStep(callCtx, agent, q.server, step, desired)
+			src, _ := resource.RestoreOf(callCtx)
+			if src.PreviewSeed != nil {
+				svc, _ := desired.(*resourcev1.Service)
+				src, err = e.admitPreviewSeed(callCtx, plan.PreviewDeployGuard, step, svc, src)
+				callCtx = resource.WithRestore(callCtx, src)
+			}
+			if err == nil {
+				err = e.applyStep(callCtx, agent, q.server, step, desired)
+			}
+			if err == nil && src.PreviewSeed != nil {
+				err = e.db.Update(ctx, func(tx *store.Tx) error {
+					return tx.FinishPreviewSeed(ctx, c.ID, step.Ref.Name, cmp.Or(told.PreviewSeedResult, "restore_failed"))
+				})
+			}
 			if err == nil && cacheUserService != "" {
 				err = e.cacheReplicaACL(callCtx, step.Ref.Scope, cacheUserService)
 			}
@@ -8072,7 +8095,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 			items = append(items, it)
 		}
 		if planned != nil && planned.plan != nil && planned.plan.PreviewDeployGuard != nil {
-			if err := VerifyPreviewDeployGuard(ctx, tx, planned.plan.PreviewDeployGuard); err != nil {
+			if err := verifyPreviewTarget(ctx, tx, planned.plan.PreviewDeployGuard, planned.plan.PreviewProvenance); err != nil {
 				return err
 			}
 		}
@@ -8112,6 +8135,11 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 			}
 		}
 		return nil, e.fail(ctx, c, resource.Ref{}, err, err.Error())
+	}
+	if errors.Is(err, ErrPreviewDeployBlocked) {
+		// We own the interrupted change and the guard forbids dispatch.
+		// A later retry must obtain its own reservation.
+		err = errors.Join(err, e.db.Update(ctx, func(tx *store.Tx) error { return tx.ReleasePreviewSeeds(ctx, changeID) }))
 	}
 	if err != nil || c.State != store.ChangeApplying {
 		e.letGo(ctx, changeID)

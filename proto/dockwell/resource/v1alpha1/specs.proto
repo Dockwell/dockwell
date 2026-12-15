@@ -1180,6 +1180,10 @@ message PreviewPolicy {
     (google.api.field_behavior) = OUTPUT_ONLY,
     (no_flag) = true
   ];
+  // Seed authorized same-repository previews from the newest eligible backup.
+  bool seed = 15;
+  // Stored size limit in GiB (default 2, maximum 20). Only an admin can change it.
+  uint32 seed_limit_gib = 16;
 }
 
 // Protection is whether a developer's change in an environment waits for an

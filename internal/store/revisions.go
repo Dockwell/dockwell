@@ -493,6 +493,9 @@ func (t *RevisionTx) SetChangeState(ctx context.Context, changeID, state, errTex
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
+	if state != ChangeApplying {
+		return t.ReleasePreviewSeeds(ctx, changeID)
+	}
 	return nil
 }
 

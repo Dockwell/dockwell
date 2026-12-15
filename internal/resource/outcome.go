@@ -21,6 +21,7 @@ var ErrAlreadySo = errors.New("already as asked")
 
 // Outcome is what a step found out on its server, for the record.
 type Outcome struct {
+	PreviewSeedResult   string
 	DockerReceipts      []*v1.DockerReceipt
 	DockerImageReceipts []*v1.DockerImageReceipt
 	// Digest is the image the step leaves running, as its registry knows it.

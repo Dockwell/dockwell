@@ -435,7 +435,7 @@ func (h *Handler) OpenPreview(ctx context.Context, req *connect.Request[dockwell
 		return nil, err
 	}
 	return connect.NewResponse(&dockwellv1.OpenPreviewResponse{
-		Preview: previewProto(rec, tree),
+		Preview: h.enrichedPreviewProto(ctx, rec, tree),
 		Change:  chProto,
 	}), nil
 }
@@ -519,7 +519,7 @@ func (h *Handler) RedeployPreview(ctx context.Context, req *connect.Request[dock
 		return nil, err
 	}
 	return connect.NewResponse(&dockwellv1.RedeployPreviewResponse{
-		Preview: previewProto(rec, tree),
+		Preview: h.enrichedPreviewProto(ctx, rec, tree),
 		Change:  chProto,
 	}), nil
 }
@@ -860,6 +860,8 @@ func (h *Handler) PlanPreviewPolicy(ctx context.Context, req *connect.Request[do
 		Selection:      selection,
 		Label:          label,
 		IncludeDrafts:  m.GetIncludeDrafts(),
+		Seed:           m.GetSeed(),
+		SeedLimitGib:   m.GetSeedLimitGib(),
 	}
 	nextEnv := proto.CloneOf(srcSpec)
 	nextEnv.Previews = policy
@@ -1300,6 +1302,23 @@ func (h *Handler) enrichedPreviewProto(ctx context.Context, p store.Preview, tre
 	}
 	targetCommit := cmp.Or(p.HeadCommit, p.Commit)
 	_ = h.db.View(ctx, func(tx *store.Tx) error {
+		seeds, err := tx.PreviewSeeds(ctx, p.EnvironmentID)
+		if err != nil {
+			return err
+		}
+		for _, s := range seeds {
+			result := &dockwellv1.PreviewSeed{Service: s.Service}
+			switch s.Result {
+			case "verified":
+				result.BackupId = s.BackupID
+				result.TakenAt = timestamppb.New(s.TakenAt)
+			case "":
+				result.Pending = true
+			default:
+				result.EmptyReason = s.Result
+			}
+			out.Seed = append(out.Seed, result)
+		}
 		a, err := tx.LatestPreviewAuthorization(ctx, p.ID, p.Generation, targetCommit)
 		if err == nil {
 			out.AuthorizedCommit = a.Commit

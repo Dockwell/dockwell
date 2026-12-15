@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	engines "github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/docker"
@@ -39,6 +40,8 @@ import (
 // Seed is a backup to restore into a new service's own volume, as the service's
 // step has it.
 type Seed struct {
+	// Preview requests the isolated, sanitized path. Nil keeps catalog restore semantics.
+	Preview *agentv1.PreviewSeedSource
 	// Service is the new service, whose scope is its environment.
 	Service resource.Ref
 	// Backup is the backup, in From's own backups.
@@ -141,6 +144,9 @@ func (r *Runner) SeedStage(ctx context.Context, s Seed) (string, error) {
 	}
 	b, err := os.ReadFile(r.seedMarker(s))
 	if errors.Is(err, os.ErrNotExist) {
+		if s.Preview != nil {
+			return "", nil
+		}
 		return r.madeBy(ctx, s)
 	}
 	if err != nil {
@@ -256,6 +262,9 @@ func kindOfImage(image string) *databaseKind {
 func (r *Runner) JudgeSeed(ctx context.Context, s Seed) (resource.RestorePlan, error) {
 	if err := s.names(); err != nil {
 		return resource.RestorePlan{}, err
+	}
+	if s.Preview != nil {
+		return r.judgePreviewSeed(ctx, s), nil
 	}
 	m, file, err := r.backupIn(s.From, s.Backup)
 	if err != nil {
@@ -376,6 +385,9 @@ func (r *Runner) SeedNew(ctx context.Context, s Seed) error {
 		return err
 	}
 	defer release()
+	if s.Preview != nil {
+		return r.seedPreview(ctx, s, t)
+	}
 	if done, err := r.seeded(s); err != nil || done {
 		return err
 	}
@@ -441,6 +453,20 @@ func (r *Runner) seedDump(ctx context.Context, s Seed, t volume.Target, m *Manif
 		return fmt.Errorf("can't make %s ready: %w", s.From.Name, err)
 	}
 	app := s.App
+	if s.Preview != nil {
+		// Use only the image's entrypoint and bootstrap settings. In particular,
+		// a source command or link password must never reach the isolated loader.
+		env := map[string]string{}
+		for _, key := range []string{"PGDATA", "POSTGRES_USER", "POSTGRES_PASSWORD", "MYSQL_ROOT_PASSWORD", "MARIADB_ROOT_PASSWORD"} {
+			if v := app.GetEnv()[key]; v != "" {
+				env[key] = v
+			}
+		}
+		if k.name == "PostgreSQL" {
+			env["POSTGRES_INITDB_ARGS"] = "--auth-host=scram-sha-256"
+		}
+		app = &resourcev1.Container{Image: app.GetImage(), Env: env}
+	}
 	env := make([]string, 0, len(app.GetEnv()))
 	for _, name := range slices.Sorted(maps.Keys(app.GetEnv())) {
 		env = append(env, name+"="+app.GetEnv()[name])
@@ -481,6 +507,9 @@ func (r *Runner) seedDump(ctx context.Context, s Seed, t volume.Target, m *Manif
 	}
 	defer f.Close()
 	resource.Progress(ctx, "Loading the dump")
+	if s.Preview != nil {
+		return r.loadPreview(ctx, loader, s, f)
+	}
 	if err := r.loadDump(ctx, loader, f); err != nil {
 		return fmt.Errorf("the dump didn't load: %w", err)
 	}
@@ -501,7 +530,7 @@ func (r *Runner) seeded(s Seed) (bool, error) {
 	if err := json.Unmarshal(b, &note); err != nil {
 		return false, err
 	}
-	return note["stage"] == SeedDone, nil
+	return note["stage"] == SeedDone && note["change"] == s.Change && note["backup"] == s.Backup && note["from"] == s.From.Scope+"/"+s.From.Name, nil
 }
 
 func (r *Runner) noteSeed(s Seed, stage string) error {

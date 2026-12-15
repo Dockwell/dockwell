@@ -6549,8 +6549,12 @@ type PreviewPolicy struct {
 	// Engine-written opaque IDs of sealed preview_shared_values records for this source
 	// environment (ADR 0139, section 7). Holds references only, never names or secret material.
 	SharedValueIds []string `protobuf:"bytes,14,rep,name=shared_value_ids,json=sharedValueIds,proto3" json:"shared_value_ids,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Seed authorized same-repository previews from the newest eligible backup.
+	Seed bool `protobuf:"varint,15,opt,name=seed,proto3" json:"seed,omitempty"`
+	// Stored size limit in GiB (default 2, maximum 20). Only an admin can change it.
+	SeedLimitGib  uint32 `protobuf:"varint,16,opt,name=seed_limit_gib,json=seedLimitGib,proto3" json:"seed_limit_gib,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PreviewPolicy) Reset() {
@@ -6679,6 +6683,20 @@ func (x *PreviewPolicy) GetSharedValueIds() []string {
 		return x.SharedValueIds
 	}
 	return nil
+}
+
+func (x *PreviewPolicy) GetSeed() bool {
+	if x != nil {
+		return x.Seed
+	}
+	return false
+}
+
+func (x *PreviewPolicy) GetSeedLimitGib() uint32 {
+	if x != nil {
+		return x.SeedLimitGib
+	}
+	return 0
 }
 
 // Service is anything that runs in an environment, placed on servers: for
@@ -17176,7 +17194,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\fPreviewGrant\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x12\n" +
-	"\x04role\x18\x02 \x01(\tR\x04role\"\xca\x04\n" +
+	"\x04role\x18\x02 \x01(\tR\x04role\"\x84\x05\n" +
 	"\rPreviewPolicy\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x16\n" +
 	"\x06server\x18\x02 \x01(\tR\x06server\x12\x12\n" +
@@ -17192,7 +17210,9 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x0einclude_drafts\x18\v \x01(\bR\rincludeDrafts\x12.\n" +
 	"\x0eeditor_user_id\x18\f \x01(\tB\b\xe2A\x01\x03\xd0\xf3\x18\x01R\feditorUserId\x12W\n" +
 	"\reditor_grants\x18\r \x03(\v2(.dockwell.resource.v1alpha1.PreviewGrantB\b\xe2A\x01\x03\xd0\xf3\x18\x01R\feditorGrants\x122\n" +
-	"\x10shared_value_ids\x18\x0e \x03(\tB\b\xe2A\x01\x03\xd0\xf3\x18\x01R\x0esharedValueIds\"\xcf\a\n" +
+	"\x10shared_value_ids\x18\x0e \x03(\tB\b\xe2A\x01\x03\xd0\xf3\x18\x01R\x0esharedValueIds\x12\x12\n" +
+	"\x04seed\x18\x0f \x01(\bR\x04seed\x12$\n" +
+	"\x0eseed_limit_gib\x18\x10 \x01(\rR\fseedLimitGib\"\xcf\a\n" +
 	"\aService\x129\n" +
 	"\x03app\x18\x01 \x01(\v2%.dockwell.resource.v1alpha1.ContainerH\x00R\x03app\x12P\n" +
 	"\tvariables\x18\x02 \x03(\v22.dockwell.resource.v1alpha1.Service.VariablesEntryR\tvariables\x12J\n" +

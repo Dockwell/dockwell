@@ -6279,6 +6279,18 @@ msgstr "Assigned when deployed"
 msgid "At most {limit} at a time"
 msgstr "At most {limit} at a time"
 
+msgid "Backup exceeds the size limit"
+msgstr "Backup exceeds the size limit"
+
+msgid "Backup or database on another server"
+msgstr "Backup or database on another server"
+
+msgid "Backup taken while protected"
+msgstr "Backup taken while protected"
+
+msgid "Backup unavailable"
+msgstr "Backup unavailable"
+
 msgid "Branch"
 msgstr "Branch"
 
@@ -6338,8 +6350,26 @@ msgstr "Connect GitHub"
 msgid "Create for"
 msgstr "Create for"
 
+msgid "Database"
+msgstr "Database"
+
+msgid "Database in another environment"
+msgstr "Database in another environment"
+
+msgid "Database seed"
+msgstr "Database seed"
+
+msgid "Database shared at backup"
+msgstr "Database shared at backup"
+
+msgid "Different database release"
+msgstr "Different database release"
+
 msgid "Edit"
 msgstr "Edit"
+
+msgid "Empty · {reason}"
+msgstr "Empty · {reason}"
 
 msgid "Enable preview rules to open a preview for each pull request or branch."
 msgstr "Enable preview rules to open a preview for each pull request or branch."
@@ -6356,6 +6386,9 @@ msgstr "Expired"
 msgid "Fork"
 msgstr "Fork"
 
+msgid "Forks start empty"
+msgstr "Forks start empty"
+
 msgid "Grant Pull requests (read and write) on GitHub to post preview comments on pull requests."
 msgstr "Grant Pull requests (read and write) on GitHub to post preview comments on pull requests."
 
@@ -6367,6 +6400,9 @@ msgstr "Limit"
 
 msgid "Loading previews"
 msgstr "Loading previews"
+
+msgid "Login verification failed"
+msgstr "Login verification failed"
 
 msgid "Merged"
 msgstr "Merged"
@@ -6386,11 +6422,30 @@ msgstr "Name the Git branch to preview, such as feature/login."
 msgid "New commit {0} waiting"
 msgstr "New commit {0} waiting"
 
+#. placeholder {0}: policy.seedLimitGib || 2
+msgid "Newest eligible backup · {0} GiB limit"
+msgstr "Newest eligible backup · {0} GiB limit"
+
+msgid "No completed backup"
+msgstr "No completed backup"
+
+msgid "No dedicated data volume"
+msgstr "No dedicated data volume"
+
+msgid "No full database dump"
+msgstr "No full database dump"
+
 msgid "No open previews yet"
 msgstr "No open previews yet"
 
 msgid "No routes"
 msgstr "No routes"
+
+msgid "None"
+msgstr "None"
+
+msgid "Not enough disk space"
+msgstr "Not enough disk space"
 
 msgid "On expiry"
 msgstr "On expiry"
@@ -6426,6 +6481,9 @@ msgstr "Preview wildcard certificate needs confirmation"
 msgid "Previews aren't enabled for this environment"
 msgstr "Previews aren't enabled for this environment"
 
+msgid "Protected source"
+msgstr "Protected source"
+
 msgid "Pull request comments need write permission"
 msgstr "Pull request comments need write permission"
 
@@ -6450,6 +6508,12 @@ msgstr "Repository"
 msgid "Resolved once to its commit and pinned across retries."
 msgstr "Resolved once to its commit and pinned across retries."
 
+msgid "Restore failed"
+msgstr "Restore failed"
+
+msgid "Restoring backup"
+msgstr "Restoring backup"
+
 msgid "Revoke approval"
 msgstr "Revoke approval"
 
@@ -6466,8 +6530,17 @@ msgstr "Save rules"
 msgid "Seed"
 msgstr "Seed"
 
+msgid "Seed access wasn’t granted"
+msgstr "Seed access wasn’t granted"
+
+msgid "Seeding is off"
+msgstr "Seeding is off"
+
 msgid "Set up preview rules"
 msgstr "Set up preview rules"
+
+msgid "Shared database"
+msgstr "Shared database"
 
 msgid "Shared values"
 msgstr "Shared values"
@@ -6478,8 +6551,17 @@ msgstr "Storage deleted"
 msgid "Unlabeled"
 msgstr "Unlabeled"
 
+msgid "Unsupported database"
+msgstr "Unsupported database"
+
+msgid "Unverified backup origin"
+msgstr "Unverified backup origin"
+
 msgid "Update permissions on GitHub"
 msgstr "Update permissions on GitHub"
+
+msgid "Update the server agent"
+msgstr "Update the server agent"
 
 msgid "View deploy"
 msgstr "View deploy"
@@ -6489,6 +6571,10 @@ msgstr "Waiting"
 
 msgid "Waiting for approval"
 msgstr "Waiting for approval"
+
+#. placeholder {0}: preview.sourceEnvironmentName
+msgid "{0} backup · {age}"
+msgstr "{0} backup · {age}"
 
 #. placeholder {0}: openPreviews.length
 msgid "{0} open · {freeSlots} of {maxPreviews} slots free"
@@ -6683,9 +6769,6 @@ msgstr "No"
 
 msgid "No limit"
 msgstr "No limit"
-
-msgid "None"
-msgstr "None"
 
 msgctxt "health check"
 msgid "None"
@@ -6973,9 +7056,6 @@ msgstr "Clear the filters"
 
 msgid "Configuration couldn't be read"
 msgstr "Configuration couldn't be read"
-
-msgid "Database"
-msgstr "Database"
 
 msgid "Delete {count}"
 msgstr "Delete {count}"
@@ -8987,6 +9067,9 @@ msgstr "{server} isn't answering, so ports aren't checked"
 msgid "{server}'s agent is too old to check ports"
 msgstr "{server}'s agent is too old to check ports"
 
+msgid "Allow this commit to read data from an eligible backup."
+msgstr "Allow this commit to read data from an eligible backup."
+
 #. placeholder {0}: preview.branch
 msgid "Approve preview {0}"
 msgstr "Approve preview {0}"
@@ -9056,6 +9139,9 @@ msgstr "Add wildcard certificate"
 msgid "Allow pull request and branch previews cloned from this environment."
 msgstr "Allow pull request and branch previews cloned from this environment."
 
+msgid "Backup size limit"
+msgstr "Backup size limit"
+
 msgid "Can't plan preview rules"
 msgstr "Can't plan preview rules"
 
@@ -9104,6 +9190,9 @@ msgstr "Manual branch previews only"
 msgid "Maximum open previews"
 msgstr "Maximum open previews"
 
+msgid "Newest eligible backup"
+msgstr "Newest eligible backup"
+
 msgid "No DNS provider connected"
 msgstr "No DNS provider connected"
 
@@ -9124,6 +9213,10 @@ msgstr "Previews serve under a wildcard subdomain using a shared certificate."
 
 msgid "Pull request label"
 msgstr "Pull request label"
+
+#. placeholder {0}: i + 1
+msgid "{0} GiB"
+msgstr "{0} GiB"
 
 msgid "{n} days"
 msgstr "{n} days"
@@ -22385,9 +22478,6 @@ msgstr "Loading services"
 
 msgid "Loading the stack"
 msgstr "Loading the stack"
-
-msgid "No completed backup"
-msgstr "No completed backup"
 
 msgid "No container"
 msgstr "No container"

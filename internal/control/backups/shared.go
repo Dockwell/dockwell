@@ -48,7 +48,13 @@ func (h *Handler) linkedApps(ctx context.Context, tx *store.Tx, ref resource.Ref
 	for _, r := range links {
 		l := &resourcev1.Link{}
 		// A link is never sealed: it names values, and holds none.
-		if r.Spec == nil || r.Scope == ref.Scope || proto.Unmarshal(r.Spec, l) != nil || cmp.Or(l.GetMeetsEnvironment(), r.Scope) != ref.Scope {
+		if r.Spec == nil || r.Scope == ref.Scope {
+			continue
+		}
+		if err := proto.Unmarshal(r.Spec, l); err != nil {
+			return nil, err
+		}
+		if cmp.Or(l.GetMeetsEnvironment(), r.Scope) != ref.Scope {
 			continue
 		}
 		in, seen := mounts[l.GetService()]
@@ -152,8 +158,11 @@ func appsWord(n int) string {
 func (h *Handler) captureOwnership(ctx context.Context, tx *store.Tx, envID, volName, websiteID string) (envProtected, exclusiveOwner *bool) {
 	if envID != "" {
 		if env, err := tx.GetResourceByID(ctx, envID); err == nil && env.Spec != nil {
-			p := scope.ProtectedSpec(env.Name, env.Spec)
-			envProtected = &p
+			var spec resourcev1.Environment
+			if env.Kind == string(scope.EnvironmentKind) && proto.Unmarshal(env.Spec, &spec) == nil {
+				p := scope.Protected(env.Name, &spec)
+				envProtected = &p
+			}
 		}
 	}
 	if websiteID != "" || envID == "" || volName == "" || h.keeper == nil || h.engine == nil {

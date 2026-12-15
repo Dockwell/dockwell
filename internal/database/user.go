@@ -1572,3 +1572,15 @@ func mysqlNative(password string) string {
 func mysqlQuoted(password string) string {
 	return strings.NewReplacer(`\`, `\\`, `'`, `\'`, "\x00", `\0`).Replace(password)
 }
+
+// PreviewUserSQL uses the link driver's checked names and password handling
+// before a seeded database is attached to the preview network.
+func (e *Engine) PreviewUserSQL(user, db, password string) (string, error) {
+	if err := checkNames(user, db); err != nil {
+		return "", err
+	}
+	if password == "" {
+		return "", errors.New("the preview link has no password")
+	}
+	return e.make(user, db, password, true)
+}

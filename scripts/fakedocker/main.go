@@ -149,6 +149,9 @@ func postgres(x dockertest.Exec) int {
 			return 1
 		}
 		switch sql := string(data); {
+		case strings.Contains(sql, "SELECT count(*) FROM pg_catalog.pg_authid"):
+			_, _ = io.WriteString(x.Stdout, "0\n")
+			return 0
 		case strings.HasPrefix(strings.TrimSpace(sql), "SELECT pg_terminate_backend") && !strings.Contains(sql, "DROP DATABASE"):
 			return 0
 		case strings.HasPrefix(strings.TrimSpace(sql), "SELECT 1 FROM pg_database WHERE datname ="):

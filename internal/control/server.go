@@ -522,6 +522,7 @@ func New(cfg Config) (*Server, error) {
 				session, ok := cfg.Agents.Session(server)
 				return !ok || session.CacheSessionRevocation()
 			})
+			cfg.Changes.SetPreviewSanitizedSeed(cfg.Agents.PreviewSanitizedSeed)
 			cfg.Changes.SetPreviewStorage(func(server string) bool {
 				if cfg.Agents == nil {
 					return true

@@ -591,7 +591,7 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 			}
 			if r := d.GetRestore(); r != nil {
 				want.Restore = &resource.RestoreSource{
-					Backup:         r.GetBackupId(),
+					PreviewSeed: r.GetPreviewSeed(), Backup: r.GetBackupId(),
 					Undoes:         r.GetUndoes(),
 					Change:         r.GetChangeId(),
 					ImportID:       r.GetImportId(),
@@ -719,9 +719,9 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 			if r.GetFrom() != nil && step.Restore != nil && step.Restore.IntoNew {
 				step.Restore.From = resourcepb.FromRef(r.GetFrom())
 			}
-			if r.GetImportId() != "" || (step.Restore != nil && r.GetHostPath() != "") {
+			if r.GetPreviewSeed() != nil || r.GetImportId() != "" || (step.Restore != nil && r.GetHostPath() != "") {
 				ctx = resource.WithRestore(ctx, resource.RestoreSource{
-					Backup:         r.GetBackupId(),
+					PreviewSeed: r.GetPreviewSeed(), Backup: r.GetBackupId(),
 					Undoes:         r.GetUndoes(),
 					Change:         r.GetChangeId(),
 					ImportID:       r.GetImportId(),
@@ -747,7 +747,7 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 		ctx = resource.WithActivities(ctx, progress.say)
 		ctx = resource.WithOutcome(ctx, func(o resource.Outcome) {
 			_ = c.send(&agentv1.ConnectRequest{Message: &agentv1.ConnectRequest_Progress{Progress: &agentv1.CallProgress{
-				Id: call.GetId(), Outcome: &agentv1.StepOutcome{DockerReceipt: o.DockerReceipts, LocalImageId: o.LocalImageID, Digest: o.Digest, Previous: o.Previous, Replacing: o.Replacing, Note: o.Note, Untouched: o.Untouched, Did: resourcepb.Did(o.Did), Backup: backupTaken(o.Backup), Waits: accessWait(o.Waits), FirstStartRetry: firstStartRetry(o.FirstStartRetry)},
+				Id: call.GetId(), Outcome: &agentv1.StepOutcome{PreviewSeedResult: o.PreviewSeedResult, DockerReceipt: o.DockerReceipts, LocalImageId: o.LocalImageID, Digest: o.Digest, Previous: o.Previous, Replacing: o.Replacing, Note: o.Note, Untouched: o.Untouched, Did: resourcepb.Did(o.Did), Backup: backupTaken(o.Backup), Waits: accessWait(o.Waits), FirstStartRetry: firstStartRetry(o.FirstStartRetry)},
 			}}})
 		})
 		if d := call.GetApply().GetDeploy(); d != nil {

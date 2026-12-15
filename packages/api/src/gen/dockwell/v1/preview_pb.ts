@@ -20,7 +20,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file dockwell/v1/preview.proto.
  */
 export const file_dockwell_v1_preview: GenFile = /*@__PURE__*/
-  fileDesc("Chlkb2Nrd2VsbC92MS9wcmV2aWV3LnByb3RvEgtkb2Nrd2VsbC52MSKGCAoHUHJldmlldxIKCgJpZBgBIAEoCRISCgpwcm9qZWN0X2lkGAIgASgJEhQKDHByb2plY3RfbmFtZRgDIAEoCRIdChVzb3VyY2VfZW52aXJvbm1lbnRfaWQYBCABKAkSHwoXc291cmNlX2Vudmlyb25tZW50X25hbWUYBSABKAkSFgoOZW52aXJvbm1lbnRfaWQYBiABKAkSGAoQZW52aXJvbm1lbnRfbmFtZRgHIAEoCRIVCg1yZXBvc2l0b3J5X2lkGAggASgJEhQKDHB1bGxfcmVxdWVzdBgJIAEoDRIOCgZicmFuY2gYCiABKAkSDgoGY29tbWl0GAsgASgJEhIKCmdlbmVyYXRpb24YDCABKA0SKAoFc3RhdGUYDSABKA4yGS5kb2Nrd2VsbC52MS5QcmV2aWV3U3RhdGUSDAoEdXJscxgOIAMoCRIWCg53YWl0aW5nX3JlYXNvbhgPIAEoCRIUCgxjbG9zZV9yZWFzb24YECABKAkSEQoJY2hhbmdlX2lkGBEgASgJEi4KCmNyZWF0ZWRfYXQYEiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi8KC2RlcGxveWVkX2F0GBMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpleHBpcmVzX2F0GBQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBItCgljbG9zZWRfYXQYFSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhoKEnB1bGxfcmVxdWVzdF90aXRsZRgWIAEoCRIbChNwdWxsX3JlcXVlc3RfYXV0aG9yGBcgASgJEhgKEHB1bGxfcmVxdWVzdF91cmwYGCABKAkSDAoEZm9yaxgZIAEoCBIaChJiYXNlX3JlcG9zaXRvcnlfaWQYGiABKAMSGgoSaGVhZF9yZXBvc2l0b3J5X2lkGBsgASgDEhMKC2hlYWRfY29tbWl0GBwgASgJEhsKE3dhaXRpbmdfcmVhc29uX2NvZGUYHSABKAkSFAoMY2FwYWJpbGl0aWVzGB4gAygJEhkKEWF1dGhvcml6ZWRfY29tbWl0GB8gASgJEhUKDWF1dGhvcml6ZWRfYnkYICABKAkSGAoQYXV0aG9yaXplZF9ieV9pZBghIAEoCRIdChVhdXRob3JpemF0aW9uX3Jldm9rZWQYIiABKAgSFQoNY2hlY2tfcnVuX3VybBgjIAEoCRIWCg5oZWFkX3B1c2hlZF9ieRgkIAEoCRIVCg1jaGFuZ2VkX2ZpbGVzGCUgAygJEhIKCmNvbW1lbnRfaWQYJiABKAMSEwoLY29tbWVudF91cmwYJyABKAkiUwoTTGlzdFByZXZpZXdzUmVxdWVzdBIPCgdwcm9qZWN0GAEgASgJEhMKC2Vudmlyb25tZW50GAIgASgJEhYKDmluY2x1ZGVfY2xvc2VkGAMgASgIIo4DChRMaXN0UHJldmlld3NSZXNwb25zZRImCghwcmV2aWV3cxgBIAMoCzIULmRvY2t3ZWxsLnYxLlByZXZpZXcSOQoGcG9saWN5GAIgASgLMikuZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuUHJldmlld1BvbGljeRIdChVzb3VyY2VfZW52aXJvbm1lbnRfaWQYAyABKAkSHwoXc291cmNlX2Vudmlyb25tZW50X25hbWUYBCABKAkSFgoOZWRpdG9yX3dhcm5pbmcYBSABKAkSKAogcHVsbF9yZXF1ZXN0c19wZXJtaXNzaW9uX21pc3NpbmcYBiABKAgSFwoPcGVybWlzc2lvbnNfdXJsGAcgASgJEhQKDGFjdGl2ZV9jb3VudBgIIAEoDRIjChtwdWxsX3JlcXVlc3RzX3dyaXRlX21pc3NpbmcYCSABKAgSIQoZd2lsZGNhcmRfY2VydF91bmNvbmZpcm1lZBgKIAEoCBIaChJzaGFyZWRfdmFsdWVfY291bnQYCyABKA0iMAoRR2V0UHJldmlld1JlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCSI7ChJHZXRQcmV2aWV3UmVzcG9uc2USJQoHcHJldmlldxgBIAEoCzIULmRvY2t3ZWxsLnYxLlByZXZpZXcicQoST3BlblByZXZpZXdSZXF1ZXN0Eg8KB3Byb2plY3QYASABKAkSEwoLZW52aXJvbm1lbnQYAiABKAkSDgoGYnJhbmNoGAMgASgJEg8KB3N1bW1hcnkYBCABKAkSFAoMcHVsbF9yZXF1ZXN0GAUgASgNImEKE09wZW5QcmV2aWV3UmVzcG9uc2USJQoHcHJldmlldxgBIAEoCzIULmRvY2t3ZWxsLnYxLlByZXZpZXcSIwoGY2hhbmdlGAIgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlIkYKFlJlZGVwbG95UHJldmlld1JlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRIPCgdzdW1tYXJ5GAMgASgJImUKF1JlZGVwbG95UHJldmlld1Jlc3BvbnNlEiUKB3ByZXZpZXcYASABKAsyFC5kb2Nrd2VsbC52MS5QcmV2aWV3EiMKBmNoYW5nZRgCIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSJDChNDbG9zZVByZXZpZXdSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSDwoHc3VtbWFyeRgDIAEoCSJiChRDbG9zZVByZXZpZXdSZXNwb25zZRIlCgdwcmV2aWV3GAEgASgLMhQuZG9ja3dlbGwudjEuUHJldmlldxIjCgZjaGFuZ2UYAiABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2UizgIKGFBsYW5QcmV2aWV3UG9saWN5UmVxdWVzdBIQCgJpZBgBIAEoCUIEsLsYARIPCgdwcm9qZWN0GAIgASgJEg8KB2VuYWJsZWQYAyABKAgSDgoGc2VydmVyGAQgASgJEgwKBHpvbmUYBSABKAkSEAoIdHRsX2RheXMYBiABKA0SFAoMbWF4X3ByZXZpZXdzGAcgASgNEhQKDGRuc19wcm92aWRlchgIIAEoCRIPCgdzdW1tYXJ5GAkgASgJEhUKDXJlcG9zaXRvcnlfaWQYCiABKAMSEgoKcmVwb3NpdG9yeRgLIAEoCRI/CglzZWxlY3Rpb24YDCABKA4yLC5kb2Nrd2VsbC5yZXNvdXJjZS52MWFscGhhMS5QcmV2aWV3U2VsZWN0aW9uEg0KBWxhYmVsGA0gASgJEhYKDmluY2x1ZGVfZHJhZnRzGA4gASgIInsKGVBsYW5QcmV2aWV3UG9saWN5UmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlEjkKBnBvbGljeRgCIAEoCzIpLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLlByZXZpZXdQb2xpY3kifgoVQXBwcm92ZVByZXZpZXdSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSDgoGY29tbWl0GAMgASgJEhQKDGNhcGFiaWxpdGllcxgEIAMoCRINCgVwcm9vZhgFIAEoCRITCgtlbnZpcm9ubWVudBgGIAEoCSJkChZBcHByb3ZlUHJldmlld1Jlc3BvbnNlEiUKB3ByZXZpZXcYASABKAsyFC5kb2Nrd2VsbC52MS5QcmV2aWV3EiMKBmNoYW5nZRgCIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSJlCiFSZXZva2VQcmV2aWV3QXV0aG9yaXphdGlvblJlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRIOCgZjb21taXQYAyABKAkSEwoLZW52aXJvbm1lbnQYBCABKAkiSwoiUmV2b2tlUHJldmlld0F1dGhvcml6YXRpb25SZXNwb25zZRIlCgdwcmV2aWV3GAEgASgLMhQuZG9ja3dlbGwudjEuUHJldmlldyLyAQoSUHJldmlld1NoYXJlZFZhbHVlEgoKAmlkGAEgASgJEhIKCnByb2plY3RfaWQYAiABKAkSHQoVc291cmNlX2Vudmlyb25tZW50X2lkGAMgASgJEjEKBGtpbmQYBCABKA4yIy5kb2Nrd2VsbC52MS5QcmV2aWV3U2hhcmVkVmFsdWVLaW5kEgwKBG5hbWUYBSABKAkSGAoQc291cmNlX3Byb3RlY3RlZBgGIAEoCBISCgpjcmVhdGVkX2J5GAcgASgJEi4KCmNyZWF0ZWRfYXQYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIp8BChhTaGFyZVByZXZpZXdWYWx1ZVJlcXVlc3QSEAoCaWQYASABKAlCBLC7GAESDwoHcHJvamVjdBgCIAEoCRIxCgRraW5kGAMgASgOMiMuZG9ja3dlbGwudjEuUHJldmlld1NoYXJlZFZhbHVlS2luZBIMCgRuYW1lGAQgASgJEg4KBnNoYXJlZBgFIAEoCBIPCgdzdW1tYXJ5GAYgASgJIncKGVNoYXJlUHJldmlld1ZhbHVlUmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlEjUKDHNoYXJlZF92YWx1ZRgCIAEoCzIfLmRvY2t3ZWxsLnYxLlByZXZpZXdTaGFyZWRWYWx1ZSJGCh5MaXN0UHJldmlld1NoYXJlZFZhbHVlc1JlcXVlc3QSDwoHcHJvamVjdBgBIAEoCRITCgtlbnZpcm9ubWVudBgCIAEoCSJSCh9MaXN0UHJldmlld1NoYXJlZFZhbHVlc1Jlc3BvbnNlEi8KBnZhbHVlcxgBIAMoCzIfLmRvY2t3ZWxsLnYxLlByZXZpZXdTaGFyZWRWYWx1ZSKOAQoOR2l0SHViSWRlbnRpdHkSDwoHdXNlcl9pZBgBIAEoCRIWCg5naXRodWJfdXNlcl9pZBgCIAEoAxIUCgxnaXRodWJfbG9naW4YAyABKAkSDgoGYXBwX2lkGAQgASgJEi0KCWxpbmtlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiGQoXR2V0R2l0SHViQWNjb3VudFJlcXVlc3QimgEKGEdldEdpdEh1YkFjY291bnRSZXNwb25zZRItCghpZGVudGl0eRgBIAEoCzIbLmRvY2t3ZWxsLnYxLkdpdEh1YklkZW50aXR5EhkKEWxpbmtpbmdfYXZhaWxhYmxlGAIgASgIEhoKEnVuYXZhaWxhYmxlX3JlYXNvbhgDIAEoCRIYChBhcHBfc2V0dGluZ3NfdXJsGAQgASgJIjcKGExpbmtHaXRIdWJBY2NvdW50UmVxdWVzdBIMCgRjb2RlGAEgASgJEg0KBXN0YXRlGAIgASgJImEKGUxpbmtHaXRIdWJBY2NvdW50UmVzcG9uc2USFQoNYXV0aG9yaXplX3VybBgBIAEoCRItCghpZGVudGl0eRgCIAEoCzIbLmRvY2t3ZWxsLnYxLkdpdEh1YklkZW50aXR5Ii0KGlVubGlua0dpdEh1YkFjY291bnRSZXF1ZXN0Eg8KB3VzZXJfaWQYASABKAkiHQobVW5saW5rR2l0SHViQWNjb3VudFJlc3BvbnNlKp0CCgxQcmV2aWV3U3RhdGUSHQoZUFJFVklFV19TVEFURV9VTlNQRUNJRklFRBAAEiYKFVBSRVZJRVdfU1RBVEVfV0FJVElORxABGguiuxgHV2FpdGluZxIqChdQUkVWSUVXX1NUQVRFX0RFUExPWUlORxACGg2iuxgJRGVwbG95aW5nEiQKFFBSRVZJRVdfU1RBVEVfQUNUSVZFEAMaCqK7GAZBY3RpdmUSJgoVUFJFVklFV19TVEFURV9DTE9TSU5HEAQaC6K7GAdDbG9zaW5nEiQKFFBSRVZJRVdfU1RBVEVfQ0xPU0VEEAUaCqK7GAZDbG9zZWQSJgoVUFJFVklFV19TVEFURV9FWFBJUkVEEAYaC6K7GAdFeHBpcmVkKuUBChZQcmV2aWV3U2hhcmVkVmFsdWVLaW5kEikKJVBSRVZJRVdfU0hBUkVEX1ZBTFVFX0tJTkRfVU5TUEVDSUZJRUQQABI0CiJQUkVWSUVXX1NIQVJFRF9WQUxVRV9LSU5EX1ZBUklBQkxFEAEaDKK7GAhWYXJpYWJsZRIwCiBQUkVWSUVXX1NIQVJFRF9WQUxVRV9LSU5EX1NFQ1JFVBACGgqiuxgGU2VjcmV0EjgKJFBSRVZJRVdfU0hBUkVEX1ZBTFVFX0tJTkRfQ09OTkVDVElPThADGg6iuxgKQ29ubmVjdGlvbjLQEAoOUHJldmlld1NlcnZpY2USfAoMTGlzdFByZXZpZXdzEiAuZG9ja3dlbGwudjEuTGlzdFByZXZpZXdzUmVxdWVzdBohLmRvY2t3ZWxsLnYxLkxpc3RQcmV2aWV3c1Jlc3BvbnNlIieQAgGguxgBwLsYAsi7GALQuxgEgtPkkwIOEgwvdjEvcHJldmlld3MSewoKR2V0UHJldmlldxIeLmRvY2t3ZWxsLnYxLkdldFByZXZpZXdSZXF1ZXN0Gh8uZG9ja3dlbGwudjEuR2V0UHJldmlld1Jlc3BvbnNlIiyQAgGguxgBwLsYAsi7GALQuxgEgtPkkwITEhEvdjEvcHJldmlld3Mve2lkfRKIAQoLT3BlblByZXZpZXcSHy5kb2Nrd2VsbC52MS5PcGVuUHJldmlld1JlcXVlc3QaIC5kb2Nrd2VsbC52MS5PcGVuUHJldmlld1Jlc3BvbnNlIjaguxgCqrsYBhIEb3BlbsC7GAPIuxgD0LsYBILT5JMCFjoBKiIRL3YxL3ByZXZpZXdzOm9wZW4SoQEKD1JlZGVwbG95UHJldmlldxIjLmRvY2t3ZWxsLnYxLlJlZGVwbG95UHJldmlld1JlcXVlc3QaJC5kb2Nrd2VsbC52MS5SZWRlcGxveVByZXZpZXdSZXNwb25zZSJDoLsYAqq7GAoSCHJlZGVwbG95wLsYA8i7GAPQuxgEgtPkkwIfOgEqIhovdjEvcHJldmlld3Mve2lkfTpyZWRlcGxveRKSAQoMQ2xvc2VQcmV2aWV3EiAuZG9ja3dlbGwudjEuQ2xvc2VQcmV2aWV3UmVxdWVzdBohLmRvY2t3ZWxsLnYxLkNsb3NlUHJldmlld1Jlc3BvbnNlIj2guxgCqrsYBxIFY2xvc2XAuxgDyLsYA9C7GASC0+STAhw6ASoiFy92MS9wcmV2aWV3cy97aWR9OmNsb3NlEpwBChFQbGFuUHJldmlld1BvbGljeRIlLmRvY2t3ZWxsLnYxLlBsYW5QcmV2aWV3UG9saWN5UmVxdWVzdBomLmRvY2t3ZWxsLnYxLlBsYW5QcmV2aWV3UG9saWN5UmVzcG9uc2UiOKC7GAKquxgHEgVydWxlc8C7GATIuxgE0LsYBILT5JMCFzoBKiISL3YxL3ByZXZpZXdzOnJ1bGVzEpwBCg5BcHByb3ZlUHJldmlldxIiLmRvY2t3ZWxsLnYxLkFwcHJvdmVQcmV2aWV3UmVxdWVzdBojLmRvY2t3ZWxsLnYxLkFwcHJvdmVQcmV2aWV3UmVzcG9uc2UiQaC7GAOquxgJEgdhcHByb3ZlwLsYA8i7GATQuxgEgtPkkwIeOgEqIhkvdjEvcHJldmlld3Mve2lkfTphcHByb3ZlEr4BChpSZXZva2VQcmV2aWV3QXV0aG9yaXphdGlvbhIuLmRvY2t3ZWxsLnYxLlJldm9rZVByZXZpZXdBdXRob3JpemF0aW9uUmVxdWVzdBovLmRvY2t3ZWxsLnYxLlJldm9rZVByZXZpZXdBdXRob3JpemF0aW9uUmVzcG9uc2UiP6C7GAOquxgIEgZyZXZva2XAuxgDyLsYBNC7GASC0+STAh06ASoiGC92MS9wcmV2aWV3cy97aWR9OnJldm9rZRKcAQoRU2hhcmVQcmV2aWV3VmFsdWUSJS5kb2Nrd2VsbC52MS5TaGFyZVByZXZpZXdWYWx1ZVJlcXVlc3QaJi5kb2Nrd2VsbC52MS5TaGFyZVByZXZpZXdWYWx1ZVJlc3BvbnNlIjiguxgCqrsYBxIFc2hhcmXAuxgEyLsYBNC7GASC0+STAhc6ASoiEi92MS9wcmV2aWV3czpzaGFyZRK+AQoXTGlzdFByZXZpZXdTaGFyZWRWYWx1ZXMSKy5kb2Nrd2VsbC52MS5MaXN0UHJldmlld1NoYXJlZFZhbHVlc1JlcXVlc3QaLC5kb2Nrd2VsbC52MS5MaXN0UHJldmlld1NoYXJlZFZhbHVlc1Jlc3BvbnNlIkiQAgGguxgBqrsYDxINc2hhcmVkLXZhbHVlc8C7GAPIuxgE0LsYBILT5JMCHBIaL3YxL3ByZXZpZXdzL3NoYXJlZC12YWx1ZXMSqwEKEEdldEdpdEh1YkFjY291bnQSJC5kb2Nrd2VsbC52MS5HZXRHaXRIdWJBY2NvdW50UmVxdWVzdBolLmRvY2t3ZWxsLnYxLkdldEdpdEh1YkFjY291bnRSZXNwb25zZSJKkAIBoLsYAaq7GBASDmdpdGh1Yi1hY2NvdW50wLsYAsi7GALQuxgCgtPkkwIdEhsvdjEvcHJldmlld3MvZ2l0aHViLWFjY291bnQStAEKEUxpbmtHaXRIdWJBY2NvdW50EiUuZG9ja3dlbGwudjEuTGlua0dpdEh1YkFjY291bnRSZXF1ZXN0GiYuZG9ja3dlbGwudjEuTGlua0dpdEh1YkFjY291bnRSZXNwb25zZSJQoLsYA6q7GA0SC2xpbmstZ2l0aHVisLsYAcC7GALIuxgC0LsYAoLT5JMCJToBKiIgL3YxL3ByZXZpZXdzL2dpdGh1Yi1hY2NvdW50OmxpbmsSugEKE1VubGlua0dpdEh1YkFjY291bnQSJy5kb2Nrd2VsbC52MS5VbmxpbmtHaXRIdWJBY2NvdW50UmVxdWVzdBooLmRvY2t3ZWxsLnYxLlVubGlua0dpdEh1YkFjY291bnRSZXNwb25zZSJQoLsYA6q7GA8SDXVubGluay1naXRodWLAuxgCyLsYAtC7GAKC0+STAic6ASoiIi92MS9wcmV2aWV3cy9naXRodWItYWNjb3VudDp1bmxpbmtCpQEKD2NvbS5kb2Nrd2VsbC52MUIMUHJldmlld1Byb3RvUAFaN2dpdGh1Yi5jb20vZG9ja3dlbGwvZG9ja3dlbGwvZ2VuL2RvY2t3ZWxsL3YxO2RvY2t3ZWxsdjGiAgNEWFiqAgtEb2Nrd2VsbC5WMcoCC0RvY2t3ZWxsXFYx4gIXRG9ja3dlbGxcVjFcR1BCTWV0YWRhdGHqAgxEb2Nrd2VsbDo6VjFiBnByb3RvMw", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("Chlkb2Nrd2VsbC92MS9wcmV2aWV3LnByb3RvEgtkb2Nrd2VsbC52MSKuCAoHUHJldmlldxIKCgJpZBgBIAEoCRISCgpwcm9qZWN0X2lkGAIgASgJEhQKDHByb2plY3RfbmFtZRgDIAEoCRIdChVzb3VyY2VfZW52aXJvbm1lbnRfaWQYBCABKAkSHwoXc291cmNlX2Vudmlyb25tZW50X25hbWUYBSABKAkSFgoOZW52aXJvbm1lbnRfaWQYBiABKAkSGAoQZW52aXJvbm1lbnRfbmFtZRgHIAEoCRIVCg1yZXBvc2l0b3J5X2lkGAggASgJEhQKDHB1bGxfcmVxdWVzdBgJIAEoDRIOCgZicmFuY2gYCiABKAkSDgoGY29tbWl0GAsgASgJEhIKCmdlbmVyYXRpb24YDCABKA0SKAoFc3RhdGUYDSABKA4yGS5kb2Nrd2VsbC52MS5QcmV2aWV3U3RhdGUSDAoEdXJscxgOIAMoCRIWCg53YWl0aW5nX3JlYXNvbhgPIAEoCRIUCgxjbG9zZV9yZWFzb24YECABKAkSEQoJY2hhbmdlX2lkGBEgASgJEi4KCmNyZWF0ZWRfYXQYEiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi8KC2RlcGxveWVkX2F0GBMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpleHBpcmVzX2F0GBQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBItCgljbG9zZWRfYXQYFSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhoKEnB1bGxfcmVxdWVzdF90aXRsZRgWIAEoCRIbChNwdWxsX3JlcXVlc3RfYXV0aG9yGBcgASgJEhgKEHB1bGxfcmVxdWVzdF91cmwYGCABKAkSDAoEZm9yaxgZIAEoCBIaChJiYXNlX3JlcG9zaXRvcnlfaWQYGiABKAMSGgoSaGVhZF9yZXBvc2l0b3J5X2lkGBsgASgDEhMKC2hlYWRfY29tbWl0GBwgASgJEhsKE3dhaXRpbmdfcmVhc29uX2NvZGUYHSABKAkSFAoMY2FwYWJpbGl0aWVzGB4gAygJEhkKEWF1dGhvcml6ZWRfY29tbWl0GB8gASgJEhUKDWF1dGhvcml6ZWRfYnkYICABKAkSGAoQYXV0aG9yaXplZF9ieV9pZBghIAEoCRIdChVhdXRob3JpemF0aW9uX3Jldm9rZWQYIiABKAgSFQoNY2hlY2tfcnVuX3VybBgjIAEoCRIWCg5oZWFkX3B1c2hlZF9ieRgkIAEoCRIVCg1jaGFuZ2VkX2ZpbGVzGCUgAygJEhIKCmNvbW1lbnRfaWQYJiABKAMSEwoLY29tbWVudF91cmwYJyABKAkSJgoEc2VlZBgoIAMoCzIYLmRvY2t3ZWxsLnYxLlByZXZpZXdTZWVkIoYBCgtQcmV2aWV3U2VlZBIPCgdzZXJ2aWNlGAEgASgJEhEKCWJhY2t1cF9pZBgCIAEoCRIsCgh0YWtlbl9hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFAoMZW1wdHlfcmVhc29uGAQgASgJEg8KB3BlbmRpbmcYBSABKAgiUwoTTGlzdFByZXZpZXdzUmVxdWVzdBIPCgdwcm9qZWN0GAEgASgJEhMKC2Vudmlyb25tZW50GAIgASgJEhYKDmluY2x1ZGVfY2xvc2VkGAMgASgIIo4DChRMaXN0UHJldmlld3NSZXNwb25zZRImCghwcmV2aWV3cxgBIAMoCzIULmRvY2t3ZWxsLnYxLlByZXZpZXcSOQoGcG9saWN5GAIgASgLMikuZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuUHJldmlld1BvbGljeRIdChVzb3VyY2VfZW52aXJvbm1lbnRfaWQYAyABKAkSHwoXc291cmNlX2Vudmlyb25tZW50X25hbWUYBCABKAkSFgoOZWRpdG9yX3dhcm5pbmcYBSABKAkSKAogcHVsbF9yZXF1ZXN0c19wZXJtaXNzaW9uX21pc3NpbmcYBiABKAgSFwoPcGVybWlzc2lvbnNfdXJsGAcgASgJEhQKDGFjdGl2ZV9jb3VudBgIIAEoDRIjChtwdWxsX3JlcXVlc3RzX3dyaXRlX21pc3NpbmcYCSABKAgSIQoZd2lsZGNhcmRfY2VydF91bmNvbmZpcm1lZBgKIAEoCBIaChJzaGFyZWRfdmFsdWVfY291bnQYCyABKA0iMAoRR2V0UHJldmlld1JlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCSI7ChJHZXRQcmV2aWV3UmVzcG9uc2USJQoHcHJldmlldxgBIAEoCzIULmRvY2t3ZWxsLnYxLlByZXZpZXcicQoST3BlblByZXZpZXdSZXF1ZXN0Eg8KB3Byb2plY3QYASABKAkSEwoLZW52aXJvbm1lbnQYAiABKAkSDgoGYnJhbmNoGAMgASgJEg8KB3N1bW1hcnkYBCABKAkSFAoMcHVsbF9yZXF1ZXN0GAUgASgNImEKE09wZW5QcmV2aWV3UmVzcG9uc2USJQoHcHJldmlldxgBIAEoCzIULmRvY2t3ZWxsLnYxLlByZXZpZXcSIwoGY2hhbmdlGAIgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlIkYKFlJlZGVwbG95UHJldmlld1JlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRIPCgdzdW1tYXJ5GAMgASgJImUKF1JlZGVwbG95UHJldmlld1Jlc3BvbnNlEiUKB3ByZXZpZXcYASABKAsyFC5kb2Nrd2VsbC52MS5QcmV2aWV3EiMKBmNoYW5nZRgCIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSJDChNDbG9zZVByZXZpZXdSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSDwoHc3VtbWFyeRgDIAEoCSJiChRDbG9zZVByZXZpZXdSZXNwb25zZRIlCgdwcmV2aWV3GAEgASgLMhQuZG9ja3dlbGwudjEuUHJldmlldxIjCgZjaGFuZ2UYAiABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2Ui9AIKGFBsYW5QcmV2aWV3UG9saWN5UmVxdWVzdBIQCgJpZBgBIAEoCUIEsLsYARIPCgdwcm9qZWN0GAIgASgJEg8KB2VuYWJsZWQYAyABKAgSDgoGc2VydmVyGAQgASgJEgwKBHpvbmUYBSABKAkSEAoIdHRsX2RheXMYBiABKA0SFAoMbWF4X3ByZXZpZXdzGAcgASgNEhQKDGRuc19wcm92aWRlchgIIAEoCRIPCgdzdW1tYXJ5GAkgASgJEhUKDXJlcG9zaXRvcnlfaWQYCiABKAMSEgoKcmVwb3NpdG9yeRgLIAEoCRI/CglzZWxlY3Rpb24YDCABKA4yLC5kb2Nrd2VsbC5yZXNvdXJjZS52MWFscGhhMS5QcmV2aWV3U2VsZWN0aW9uEg0KBWxhYmVsGA0gASgJEhYKDmluY2x1ZGVfZHJhZnRzGA4gASgIEgwKBHNlZWQYDyABKAgSFgoOc2VlZF9saW1pdF9naWIYECABKA0iewoZUGxhblByZXZpZXdQb2xpY3lSZXNwb25zZRIjCgZjaGFuZ2UYASABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2USOQoGcG9saWN5GAIgASgLMikuZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuUHJldmlld1BvbGljeSJ+ChVBcHByb3ZlUHJldmlld1JlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRIOCgZjb21taXQYAyABKAkSFAoMY2FwYWJpbGl0aWVzGAQgAygJEg0KBXByb29mGAUgASgJEhMKC2Vudmlyb25tZW50GAYgASgJImQKFkFwcHJvdmVQcmV2aWV3UmVzcG9uc2USJQoHcHJldmlldxgBIAEoCzIULmRvY2t3ZWxsLnYxLlByZXZpZXcSIwoGY2hhbmdlGAIgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlImUKIVJldm9rZVByZXZpZXdBdXRob3JpemF0aW9uUmVxdWVzdBIKCgJpZBgBIAEoCRIPCgdwcm9qZWN0GAIgASgJEg4KBmNvbW1pdBgDIAEoCRITCgtlbnZpcm9ubWVudBgEIAEoCSJLCiJSZXZva2VQcmV2aWV3QXV0aG9yaXphdGlvblJlc3BvbnNlEiUKB3ByZXZpZXcYASABKAsyFC5kb2Nrd2VsbC52MS5QcmV2aWV3IvIBChJQcmV2aWV3U2hhcmVkVmFsdWUSCgoCaWQYASABKAkSEgoKcHJvamVjdF9pZBgCIAEoCRIdChVzb3VyY2VfZW52aXJvbm1lbnRfaWQYAyABKAkSMQoEa2luZBgEIAEoDjIjLmRvY2t3ZWxsLnYxLlByZXZpZXdTaGFyZWRWYWx1ZUtpbmQSDAoEbmFtZRgFIAEoCRIYChBzb3VyY2VfcHJvdGVjdGVkGAYgASgIEhIKCmNyZWF0ZWRfYnkYByABKAkSLgoKY3JlYXRlZF9hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAinwEKGFNoYXJlUHJldmlld1ZhbHVlUmVxdWVzdBIQCgJpZBgBIAEoCUIEsLsYARIPCgdwcm9qZWN0GAIgASgJEjEKBGtpbmQYAyABKA4yIy5kb2Nrd2VsbC52MS5QcmV2aWV3U2hhcmVkVmFsdWVLaW5kEgwKBG5hbWUYBCABKAkSDgoGc2hhcmVkGAUgASgIEg8KB3N1bW1hcnkYBiABKAkidwoZU2hhcmVQcmV2aWV3VmFsdWVSZXNwb25zZRIjCgZjaGFuZ2UYASABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2USNQoMc2hhcmVkX3ZhbHVlGAIgASgLMh8uZG9ja3dlbGwudjEuUHJldmlld1NoYXJlZFZhbHVlIkYKHkxpc3RQcmV2aWV3U2hhcmVkVmFsdWVzUmVxdWVzdBIPCgdwcm9qZWN0GAEgASgJEhMKC2Vudmlyb25tZW50GAIgASgJIlIKH0xpc3RQcmV2aWV3U2hhcmVkVmFsdWVzUmVzcG9uc2USLwoGdmFsdWVzGAEgAygLMh8uZG9ja3dlbGwudjEuUHJldmlld1NoYXJlZFZhbHVlIo4BCg5HaXRIdWJJZGVudGl0eRIPCgd1c2VyX2lkGAEgASgJEhYKDmdpdGh1Yl91c2VyX2lkGAIgASgDEhQKDGdpdGh1Yl9sb2dpbhgDIAEoCRIOCgZhcHBfaWQYBCABKAkSLQoJbGlua2VkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIZChdHZXRHaXRIdWJBY2NvdW50UmVxdWVzdCKaAQoYR2V0R2l0SHViQWNjb3VudFJlc3BvbnNlEi0KCGlkZW50aXR5GAEgASgLMhsuZG9ja3dlbGwudjEuR2l0SHViSWRlbnRpdHkSGQoRbGlua2luZ19hdmFpbGFibGUYAiABKAgSGgoSdW5hdmFpbGFibGVfcmVhc29uGAMgASgJEhgKEGFwcF9zZXR0aW5nc191cmwYBCABKAkiNwoYTGlua0dpdEh1YkFjY291bnRSZXF1ZXN0EgwKBGNvZGUYASABKAkSDQoFc3RhdGUYAiABKAkiYQoZTGlua0dpdEh1YkFjY291bnRSZXNwb25zZRIVCg1hdXRob3JpemVfdXJsGAEgASgJEi0KCGlkZW50aXR5GAIgASgLMhsuZG9ja3dlbGwudjEuR2l0SHViSWRlbnRpdHkiLQoaVW5saW5rR2l0SHViQWNjb3VudFJlcXVlc3QSDwoHdXNlcl9pZBgBIAEoCSIdChtVbmxpbmtHaXRIdWJBY2NvdW50UmVzcG9uc2UqnQIKDFByZXZpZXdTdGF0ZRIdChlQUkVWSUVXX1NUQVRFX1VOU1BFQ0lGSUVEEAASJgoVUFJFVklFV19TVEFURV9XQUlUSU5HEAEaC6K7GAdXYWl0aW5nEioKF1BSRVZJRVdfU1RBVEVfREVQTE9ZSU5HEAIaDaK7GAlEZXBsb3lpbmcSJAoUUFJFVklFV19TVEFURV9BQ1RJVkUQAxoKorsYBkFjdGl2ZRImChVQUkVWSUVXX1NUQVRFX0NMT1NJTkcQBBoLorsYB0Nsb3NpbmcSJAoUUFJFVklFV19TVEFURV9DTE9TRUQQBRoKorsYBkNsb3NlZBImChVQUkVWSUVXX1NUQVRFX0VYUElSRUQQBhoLorsYB0V4cGlyZWQq5QEKFlByZXZpZXdTaGFyZWRWYWx1ZUtpbmQSKQolUFJFVklFV19TSEFSRURfVkFMVUVfS0lORF9VTlNQRUNJRklFRBAAEjQKIlBSRVZJRVdfU0hBUkVEX1ZBTFVFX0tJTkRfVkFSSUFCTEUQARoMorsYCFZhcmlhYmxlEjAKIFBSRVZJRVdfU0hBUkVEX1ZBTFVFX0tJTkRfU0VDUkVUEAIaCqK7GAZTZWNyZXQSOAokUFJFVklFV19TSEFSRURfVkFMVUVfS0lORF9DT05ORUNUSU9OEAMaDqK7GApDb25uZWN0aW9uMtAQCg5QcmV2aWV3U2VydmljZRJ8CgxMaXN0UHJldmlld3MSIC5kb2Nrd2VsbC52MS5MaXN0UHJldmlld3NSZXF1ZXN0GiEuZG9ja3dlbGwudjEuTGlzdFByZXZpZXdzUmVzcG9uc2UiJ5ACAaC7GAHAuxgCyLsYAtC7GASC0+STAg4SDC92MS9wcmV2aWV3cxJ7CgpHZXRQcmV2aWV3Eh4uZG9ja3dlbGwudjEuR2V0UHJldmlld1JlcXVlc3QaHy5kb2Nrd2VsbC52MS5HZXRQcmV2aWV3UmVzcG9uc2UiLJACAaC7GAHAuxgCyLsYAtC7GASC0+STAhMSES92MS9wcmV2aWV3cy97aWR9EogBCgtPcGVuUHJldmlldxIfLmRvY2t3ZWxsLnYxLk9wZW5QcmV2aWV3UmVxdWVzdBogLmRvY2t3ZWxsLnYxLk9wZW5QcmV2aWV3UmVzcG9uc2UiNqC7GAKquxgGEgRvcGVuwLsYA8i7GAPQuxgEgtPkkwIWOgEqIhEvdjEvcHJldmlld3M6b3BlbhKhAQoPUmVkZXBsb3lQcmV2aWV3EiMuZG9ja3dlbGwudjEuUmVkZXBsb3lQcmV2aWV3UmVxdWVzdBokLmRvY2t3ZWxsLnYxLlJlZGVwbG95UHJldmlld1Jlc3BvbnNlIkOguxgCqrsYChIIcmVkZXBsb3nAuxgDyLsYA9C7GASC0+STAh86ASoiGi92MS9wcmV2aWV3cy97aWR9OnJlZGVwbG95EpIBCgxDbG9zZVByZXZpZXcSIC5kb2Nrd2VsbC52MS5DbG9zZVByZXZpZXdSZXF1ZXN0GiEuZG9ja3dlbGwudjEuQ2xvc2VQcmV2aWV3UmVzcG9uc2UiPaC7GAKquxgHEgVjbG9zZcC7GAPIuxgD0LsYBILT5JMCHDoBKiIXL3YxL3ByZXZpZXdzL3tpZH06Y2xvc2USnAEKEVBsYW5QcmV2aWV3UG9saWN5EiUuZG9ja3dlbGwudjEuUGxhblByZXZpZXdQb2xpY3lSZXF1ZXN0GiYuZG9ja3dlbGwudjEuUGxhblByZXZpZXdQb2xpY3lSZXNwb25zZSI4oLsYAqq7GAcSBXJ1bGVzwLsYBMi7GATQuxgEgtPkkwIXOgEqIhIvdjEvcHJldmlld3M6cnVsZXMSnAEKDkFwcHJvdmVQcmV2aWV3EiIuZG9ja3dlbGwudjEuQXBwcm92ZVByZXZpZXdSZXF1ZXN0GiMuZG9ja3dlbGwudjEuQXBwcm92ZVByZXZpZXdSZXNwb25zZSJBoLsYA6q7GAkSB2FwcHJvdmXAuxgDyLsYBNC7GASC0+STAh46ASoiGS92MS9wcmV2aWV3cy97aWR9OmFwcHJvdmUSvgEKGlJldm9rZVByZXZpZXdBdXRob3JpemF0aW9uEi4uZG9ja3dlbGwudjEuUmV2b2tlUHJldmlld0F1dGhvcml6YXRpb25SZXF1ZXN0Gi8uZG9ja3dlbGwudjEuUmV2b2tlUHJldmlld0F1dGhvcml6YXRpb25SZXNwb25zZSI/oLsYA6q7GAgSBnJldm9rZcC7GAPIuxgE0LsYBILT5JMCHToBKiIYL3YxL3ByZXZpZXdzL3tpZH06cmV2b2tlEpwBChFTaGFyZVByZXZpZXdWYWx1ZRIlLmRvY2t3ZWxsLnYxLlNoYXJlUHJldmlld1ZhbHVlUmVxdWVzdBomLmRvY2t3ZWxsLnYxLlNoYXJlUHJldmlld1ZhbHVlUmVzcG9uc2UiOKC7GAKquxgHEgVzaGFyZcC7GATIuxgE0LsYBILT5JMCFzoBKiISL3YxL3ByZXZpZXdzOnNoYXJlEr4BChdMaXN0UHJldmlld1NoYXJlZFZhbHVlcxIrLmRvY2t3ZWxsLnYxLkxpc3RQcmV2aWV3U2hhcmVkVmFsdWVzUmVxdWVzdBosLmRvY2t3ZWxsLnYxLkxpc3RQcmV2aWV3U2hhcmVkVmFsdWVzUmVzcG9uc2UiSJACAaC7GAGquxgPEg1zaGFyZWQtdmFsdWVzwLsYA8i7GATQuxgEgtPkkwIcEhovdjEvcHJldmlld3Mvc2hhcmVkLXZhbHVlcxKrAQoQR2V0R2l0SHViQWNjb3VudBIkLmRvY2t3ZWxsLnYxLkdldEdpdEh1YkFjY291bnRSZXF1ZXN0GiUuZG9ja3dlbGwudjEuR2V0R2l0SHViQWNjb3VudFJlc3BvbnNlIkqQAgGguxgBqrsYEBIOZ2l0aHViLWFjY291bnTAuxgCyLsYAtC7GAKC0+STAh0SGy92MS9wcmV2aWV3cy9naXRodWItYWNjb3VudBK0AQoRTGlua0dpdEh1YkFjY291bnQSJS5kb2Nrd2VsbC52MS5MaW5rR2l0SHViQWNjb3VudFJlcXVlc3QaJi5kb2Nrd2VsbC52MS5MaW5rR2l0SHViQWNjb3VudFJlc3BvbnNlIlCguxgDqrsYDRILbGluay1naXRodWKwuxgBwLsYAsi7GALQuxgCgtPkkwIlOgEqIiAvdjEvcHJldmlld3MvZ2l0aHViLWFjY291bnQ6bGluaxK6AQoTVW5saW5rR2l0SHViQWNjb3VudBInLmRvY2t3ZWxsLnYxLlVubGlua0dpdEh1YkFjY291bnRSZXF1ZXN0GiguZG9ja3dlbGwudjEuVW5saW5rR2l0SHViQWNjb3VudFJlc3BvbnNlIlCguxgDqrsYDxINdW5saW5rLWdpdGh1YsC7GALIuxgC0LsYAoLT5JMCJzoBKiIiL3YxL3ByZXZpZXdzL2dpdGh1Yi1hY2NvdW50OnVubGlua0KlAQoPY29tLmRvY2t3ZWxsLnYxQgxQcmV2aWV3UHJvdG9QAVo3Z2l0aHViLmNvbS9kb2Nrd2VsbC9kb2Nrd2VsbC9nZW4vZG9ja3dlbGwvdjE7ZG9ja3dlbGx2MaICA0RYWKoCC0RvY2t3ZWxsLlYxygILRG9ja3dlbGxcVjHiAhdEb2Nrd2VsbFxWMVxHUEJNZXRhZGF0YeoCDERvY2t3ZWxsOjpWMWIGcHJvdG8z", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * Preview describes one preview generation, active or closed as a tombstone.
@@ -294,6 +294,13 @@ export type Preview = Message<"dockwell.v1.Preview"> & {
    * @generated from field: string comment_url = 39;
    */
   commentUrl: string;
+
+  /**
+   * One result per database in this generation.
+   *
+   * @generated from field: repeated dockwell.v1.PreviewSeed seed = 40;
+   */
+  seed: PreviewSeed[];
 };
 
 /**
@@ -302,6 +309,45 @@ export type Preview = Message<"dockwell.v1.Preview"> & {
  */
 export const PreviewSchema: GenMessage<Preview> = /*@__PURE__*/
   messageDesc(file_dockwell_v1_preview, 0);
+
+/**
+ * PreviewSeed describes a verified seed or explains why the database started empty.
+ *
+ * @generated from message dockwell.v1.PreviewSeed
+ */
+export type PreviewSeed = Message<"dockwell.v1.PreviewSeed"> & {
+  /**
+   * @generated from field: string service = 1;
+   */
+  service: string;
+
+  /**
+   * @generated from field: string backup_id = 2;
+   */
+  backupId: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp taken_at = 3;
+   */
+  takenAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: string empty_reason = 4;
+   */
+  emptyReason: string;
+
+  /**
+   * @generated from field: bool pending = 5;
+   */
+  pending: boolean;
+};
+
+/**
+ * Describes the message dockwell.v1.PreviewSeed.
+ * Use `create(PreviewSeedSchema)` to create a new message.
+ */
+export const PreviewSeedSchema: GenMessage<PreviewSeed> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_preview, 1);
 
 /**
  * ListPreviewsRequest filters the previews to list.
@@ -336,7 +382,7 @@ export type ListPreviewsRequest = Message<"dockwell.v1.ListPreviewsRequest"> & {
  * Use `create(ListPreviewsRequestSchema)` to create a new message.
  */
 export const ListPreviewsRequestSchema: GenMessage<ListPreviewsRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 1);
+  messageDesc(file_dockwell_v1_preview, 2);
 
 /**
  * ListPreviewsResponse returns matching previews and, when scoped to a
@@ -424,7 +470,7 @@ export type ListPreviewsResponse = Message<"dockwell.v1.ListPreviewsResponse"> &
  * Use `create(ListPreviewsResponseSchema)` to create a new message.
  */
 export const ListPreviewsResponseSchema: GenMessage<ListPreviewsResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 2);
+  messageDesc(file_dockwell_v1_preview, 3);
 
 /**
  * GetPreviewRequest names one preview.
@@ -452,7 +498,7 @@ export type GetPreviewRequest = Message<"dockwell.v1.GetPreviewRequest"> & {
  * Use `create(GetPreviewRequestSchema)` to create a new message.
  */
 export const GetPreviewRequestSchema: GenMessage<GetPreviewRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 3);
+  messageDesc(file_dockwell_v1_preview, 4);
 
 /**
  * GetPreviewResponse returns the preview.
@@ -471,7 +517,7 @@ export type GetPreviewResponse = Message<"dockwell.v1.GetPreviewResponse"> & {
  * Use `create(GetPreviewResponseSchema)` to create a new message.
  */
 export const GetPreviewResponseSchema: GenMessage<GetPreviewResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 4);
+  messageDesc(file_dockwell_v1_preview, 5);
 
 /**
  * OpenPreviewRequest asks to plan a new branch preview from a source environment.
@@ -521,7 +567,7 @@ export type OpenPreviewRequest = Message<"dockwell.v1.OpenPreviewRequest"> & {
  * Use `create(OpenPreviewRequestSchema)` to create a new message.
  */
 export const OpenPreviewRequestSchema: GenMessage<OpenPreviewRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 5);
+  messageDesc(file_dockwell_v1_preview, 6);
 
 /**
  * OpenPreviewResponse returns the preview record and its planned change.
@@ -545,7 +591,7 @@ export type OpenPreviewResponse = Message<"dockwell.v1.OpenPreviewResponse"> & {
  * Use `create(OpenPreviewResponseSchema)` to create a new message.
  */
 export const OpenPreviewResponseSchema: GenMessage<OpenPreviewResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 6);
+  messageDesc(file_dockwell_v1_preview, 7);
 
 /**
  * RedeployPreviewRequest asks to resolve a preview's branch again and plan deploying
@@ -581,7 +627,7 @@ export type RedeployPreviewRequest = Message<"dockwell.v1.RedeployPreviewRequest
  * Use `create(RedeployPreviewRequestSchema)` to create a new message.
  */
 export const RedeployPreviewRequestSchema: GenMessage<RedeployPreviewRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 7);
+  messageDesc(file_dockwell_v1_preview, 8);
 
 /**
  * RedeployPreviewResponse returns the updated preview and its planned change.
@@ -605,7 +651,7 @@ export type RedeployPreviewResponse = Message<"dockwell.v1.RedeployPreviewRespon
  * Use `create(RedeployPreviewResponseSchema)` to create a new message.
  */
 export const RedeployPreviewResponseSchema: GenMessage<RedeployPreviewResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 8);
+  messageDesc(file_dockwell_v1_preview, 9);
 
 /**
  * ClosePreviewRequest asks to plan tearing down a preview environment.
@@ -640,7 +686,7 @@ export type ClosePreviewRequest = Message<"dockwell.v1.ClosePreviewRequest"> & {
  * Use `create(ClosePreviewRequestSchema)` to create a new message.
  */
 export const ClosePreviewRequestSchema: GenMessage<ClosePreviewRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 9);
+  messageDesc(file_dockwell_v1_preview, 10);
 
 /**
  * ClosePreviewResponse returns the preview and its teardown change.
@@ -664,7 +710,7 @@ export type ClosePreviewResponse = Message<"dockwell.v1.ClosePreviewResponse"> &
  * Use `create(ClosePreviewResponseSchema)` to create a new message.
  */
 export const ClosePreviewResponseSchema: GenMessage<ClosePreviewResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 10);
+  messageDesc(file_dockwell_v1_preview, 11);
 
 /**
  * PlanPreviewPolicyRequest asks to plan setting preview rules on a source environment.
@@ -769,6 +815,20 @@ export type PlanPreviewPolicyRequest = Message<"dockwell.v1.PlanPreviewPolicyReq
    * @generated from field: bool include_drafts = 14;
    */
   includeDrafts: boolean;
+
+  /**
+   * Seed authorized same-repository previews from the newest eligible backup.
+   *
+   * @generated from field: bool seed = 15;
+   */
+  seed: boolean;
+
+  /**
+   * Stored size limit in GiB (default 2, maximum 20). Only an admin can change it.
+   *
+   * @generated from field: uint32 seed_limit_gib = 16;
+   */
+  seedLimitGib: number;
 };
 
 /**
@@ -776,7 +836,7 @@ export type PlanPreviewPolicyRequest = Message<"dockwell.v1.PlanPreviewPolicyReq
  * Use `create(PlanPreviewPolicyRequestSchema)` to create a new message.
  */
 export const PlanPreviewPolicyRequestSchema: GenMessage<PlanPreviewPolicyRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 11);
+  messageDesc(file_dockwell_v1_preview, 12);
 
 /**
  * PlanPreviewPolicyResponse returns the planned change and resulting policy.
@@ -800,7 +860,7 @@ export type PlanPreviewPolicyResponse = Message<"dockwell.v1.PlanPreviewPolicyRe
  * Use `create(PlanPreviewPolicyResponseSchema)` to create a new message.
  */
 export const PlanPreviewPolicyResponseSchema: GenMessage<PlanPreviewPolicyResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 12);
+  messageDesc(file_dockwell_v1_preview, 13);
 
 /**
  * ApprovePreviewRequest authorizes one exact commit and capability set for a preview.
@@ -856,7 +916,7 @@ export type ApprovePreviewRequest = Message<"dockwell.v1.ApprovePreviewRequest">
  * Use `create(ApprovePreviewRequestSchema)` to create a new message.
  */
 export const ApprovePreviewRequestSchema: GenMessage<ApprovePreviewRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 13);
+  messageDesc(file_dockwell_v1_preview, 14);
 
 /**
  * ApprovePreviewResponse returns the updated preview and the deploy change if started.
@@ -880,7 +940,7 @@ export type ApprovePreviewResponse = Message<"dockwell.v1.ApprovePreviewResponse
  * Use `create(ApprovePreviewResponseSchema)` to create a new message.
  */
 export const ApprovePreviewResponseSchema: GenMessage<ApprovePreviewResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 14);
+  messageDesc(file_dockwell_v1_preview, 15);
 
 /**
  * RevokePreviewAuthorizationRequest revokes an active authorization for a preview.
@@ -922,7 +982,7 @@ export type RevokePreviewAuthorizationRequest = Message<"dockwell.v1.RevokePrevi
  * Use `create(RevokePreviewAuthorizationRequestSchema)` to create a new message.
  */
 export const RevokePreviewAuthorizationRequestSchema: GenMessage<RevokePreviewAuthorizationRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 15);
+  messageDesc(file_dockwell_v1_preview, 16);
 
 /**
  * RevokePreviewAuthorizationResponse returns the updated preview after revocation.
@@ -941,7 +1001,7 @@ export type RevokePreviewAuthorizationResponse = Message<"dockwell.v1.RevokePrev
  * Use `create(RevokePreviewAuthorizationResponseSchema)` to create a new message.
  */
 export const RevokePreviewAuthorizationResponseSchema: GenMessage<RevokePreviewAuthorizationResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 16);
+  messageDesc(file_dockwell_v1_preview, 17);
 
 /**
  * PreviewSharedValue describes one active sealed sharing mark on a source environment.
@@ -1001,7 +1061,7 @@ export type PreviewSharedValue = Message<"dockwell.v1.PreviewSharedValue"> & {
  * Use `create(PreviewSharedValueSchema)` to create a new message.
  */
 export const PreviewSharedValueSchema: GenMessage<PreviewSharedValue> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 17);
+  messageDesc(file_dockwell_v1_preview, 18);
 
 /**
  * SharePreviewValueRequest asks to plan marking or unmarking one source value as
@@ -1058,7 +1118,7 @@ export type SharePreviewValueRequest = Message<"dockwell.v1.SharePreviewValueReq
  * Use `create(SharePreviewValueRequestSchema)` to create a new message.
  */
 export const SharePreviewValueRequestSchema: GenMessage<SharePreviewValueRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 18);
+  messageDesc(file_dockwell_v1_preview, 19);
 
 /**
  * SharePreviewValueResponse returns the planned change and mark metadata.
@@ -1082,7 +1142,7 @@ export type SharePreviewValueResponse = Message<"dockwell.v1.SharePreviewValueRe
  * Use `create(SharePreviewValueResponseSchema)` to create a new message.
  */
 export const SharePreviewValueResponseSchema: GenMessage<SharePreviewValueResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 19);
+  messageDesc(file_dockwell_v1_preview, 20);
 
 /**
  * ListPreviewSharedValuesRequest lists active sharing marks for a source environment.
@@ -1106,7 +1166,7 @@ export type ListPreviewSharedValuesRequest = Message<"dockwell.v1.ListPreviewSha
  * Use `create(ListPreviewSharedValuesRequestSchema)` to create a new message.
  */
 export const ListPreviewSharedValuesRequestSchema: GenMessage<ListPreviewSharedValuesRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 20);
+  messageDesc(file_dockwell_v1_preview, 21);
 
 /**
  * ListPreviewSharedValuesResponse returns active sharing marks for the source environment.
@@ -1125,7 +1185,7 @@ export type ListPreviewSharedValuesResponse = Message<"dockwell.v1.ListPreviewSh
  * Use `create(ListPreviewSharedValuesResponseSchema)` to create a new message.
  */
 export const ListPreviewSharedValuesResponseSchema: GenMessage<ListPreviewSharedValuesResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 21);
+  messageDesc(file_dockwell_v1_preview, 22);
 
 /**
  * GitHubIdentity is a Dockwell user's verified GitHub account linked via the GitHub App.
@@ -1170,7 +1230,7 @@ export type GitHubIdentity = Message<"dockwell.v1.GitHubIdentity"> & {
  * Use `create(GitHubIdentitySchema)` to create a new message.
  */
 export const GitHubIdentitySchema: GenMessage<GitHubIdentity> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 22);
+  messageDesc(file_dockwell_v1_preview, 23);
 
 /**
  * GetGitHubAccountRequest asks for the caller's linked GitHub identity.
@@ -1185,7 +1245,7 @@ export type GetGitHubAccountRequest = Message<"dockwell.v1.GetGitHubAccountReque
  * Use `create(GetGitHubAccountRequestSchema)` to create a new message.
  */
 export const GetGitHubAccountRequestSchema: GenMessage<GetGitHubAccountRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 23);
+  messageDesc(file_dockwell_v1_preview, 24);
 
 /**
  * GetGitHubAccountResponse returns the caller's linked GitHub identity and link availability.
@@ -1219,7 +1279,7 @@ export type GetGitHubAccountResponse = Message<"dockwell.v1.GetGitHubAccountResp
  * Use `create(GetGitHubAccountResponseSchema)` to create a new message.
  */
 export const GetGitHubAccountResponseSchema: GenMessage<GetGitHubAccountResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 24);
+  messageDesc(file_dockwell_v1_preview, 25);
 
 /**
  * LinkGitHubAccountRequest starts linking (empty code/state) or finishes linking
@@ -1244,7 +1304,7 @@ export type LinkGitHubAccountRequest = Message<"dockwell.v1.LinkGitHubAccountReq
  * Use `create(LinkGitHubAccountRequestSchema)` to create a new message.
  */
 export const LinkGitHubAccountRequestSchema: GenMessage<LinkGitHubAccountRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 25);
+  messageDesc(file_dockwell_v1_preview, 26);
 
 /**
  * LinkGitHubAccountResponse returns the GitHub authorization URL (start) or the
@@ -1269,7 +1329,7 @@ export type LinkGitHubAccountResponse = Message<"dockwell.v1.LinkGitHubAccountRe
  * Use `create(LinkGitHubAccountResponseSchema)` to create a new message.
  */
 export const LinkGitHubAccountResponseSchema: GenMessage<LinkGitHubAccountResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 26);
+  messageDesc(file_dockwell_v1_preview, 27);
 
 /**
  * UnlinkGitHubAccountRequest removes a linked GitHub identity.
@@ -1291,7 +1351,7 @@ export type UnlinkGitHubAccountRequest = Message<"dockwell.v1.UnlinkGitHubAccoun
  * Use `create(UnlinkGitHubAccountRequestSchema)` to create a new message.
  */
 export const UnlinkGitHubAccountRequestSchema: GenMessage<UnlinkGitHubAccountRequest> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 27);
+  messageDesc(file_dockwell_v1_preview, 28);
 
 /**
  * UnlinkGitHubAccountResponse is empty.
@@ -1306,7 +1366,7 @@ export type UnlinkGitHubAccountResponse = Message<"dockwell.v1.UnlinkGitHubAccou
  * Use `create(UnlinkGitHubAccountResponseSchema)` to create a new message.
  */
 export const UnlinkGitHubAccountResponseSchema: GenMessage<UnlinkGitHubAccountResponse> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_preview, 28);
+  messageDesc(file_dockwell_v1_preview, 29);
 
 /**
  * PreviewState is where a preview generation stands.
