@@ -233,7 +233,9 @@ func (h *Handler) PreviewDockerCleanup(ctx context.Context, req *connect.Request
 	if err != nil {
 		return nil, err
 	}
-	refresh := req.Msg.GetFresh() && req.Msg.GetPageToken() == ""
+	// Preview refresh starts a non-blocking recount on page 1; PlanDockerMaintenance
+	// uses the agent's blocking fresh=true read before freezing a plan.
+	refresh := req.Msg.GetRefresh() && req.Msg.GetPageToken() == ""
 	out, targets, _, err := h.readDockerCleanup(ctx, servers, req.Msg.GetFilters(), false, refresh)
 	if err != nil {
 		return nil, err

@@ -22465,6 +22465,9 @@ msgstr "Docker 正在统计这台服务器的磁盘占用"
 msgid "Last used {lastUsed}"
 msgstr "上次使用于 {lastUsed}"
 
+msgid "Measuring…"
+msgstr "正在测量…"
+
 msgid "No eligible artifacts"
 msgstr "没有可清理的对象"
 

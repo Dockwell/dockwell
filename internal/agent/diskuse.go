@@ -30,6 +30,11 @@ import (
 // people, asks Docker once.
 const diskUseFor = time.Minute
 
+// diskUseDriftMinGap bounds how often external image drift may invalidate a
+// cached disk count and start another /system/df walk on a busy host. Explicit
+// refreshes requested by a person bypass this floor.
+const diskUseDriftMinGap = 10 * time.Second
+
 // diskUseWait bounds one answer. Docker adds up every volume to answer, which
 // takes a while on a big disk. A test shortens it.
 var diskUseWait = 60 * time.Second
@@ -62,6 +67,7 @@ type diskUse struct {
 	last                       *dockwellv1.ServerDiskUse
 	lastDF                     *docker.DiskUsage
 	lastImagesHash             string
+	driftRecountAt             time.Time
 	at                         time.Time
 	running                    *diskMeasurement
 	expiry                     *time.Timer
@@ -89,29 +95,26 @@ func (d *diskUse) invalidateImages() {
 	d.last, d.lastDF, d.err, d.lastImagesHash = nil, nil, nil, ""
 }
 
-// imageInventoryHash summarizes the image IDs and canonical references from
-// Engine's lightweight /images/json endpoint so cached /system/df counts can
-// tell when images were pulled, tagged, untagged or removed outside Dockwell.
+// imageInventoryHash summarizes the image IDs and sorted canonical references
+// from Engine's lightweight /images/json endpoint so cached /system/df counts
+// can tell when images were pulled, tagged, untagged or removed outside
+// Dockwell without depending on Engine's RepoTags ordering.
 func imageInventoryHash(images []docker.InventoryImage) string {
 	type entry struct {
-		id          string
-		tags        []string
-		digests     []string
-		records     []string
-		recordCount int
+		id      string
+		digests []string
+		records []string
 	}
 	entries := make([]entry, 0, len(images))
 	for _, img := range images {
 		if !docker.IsImageID(img.ID) {
 			continue
 		}
-		tags, digests, records, _, recordCount := canonicalImageRefs(img.RepoTags, img.RepoDigests)
+		_, digests, records, _, _ := canonicalImageRefs(img.RepoTags, img.RepoDigests)
 		entries = append(entries, entry{
-			id:          img.ID,
-			tags:        tags,
-			digests:     digests,
-			records:     records,
-			recordCount: recordCount,
+			id:      img.ID,
+			digests: digests,
+			records: records,
 		})
 	}
 	slices.SortFunc(entries, func(a, b entry) int {
@@ -125,22 +128,30 @@ func imageInventoryHash(images []docker.InventoryImage) string {
 	})
 	h := sha256.New()
 	for _, e := range entries {
-		fmt.Fprintf(h, "%q %d %q %q %q\n", e.id, e.recordCount, e.tags, e.digests, e.records)
+		fmt.Fprintf(h, "%q %q %q\n", e.id, e.digests, e.records)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func (d *diskUse) hasCachedImages() bool {
+func (d *diskUse) canCheckImageDrift() bool {
 	if d == nil {
 		return false
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.previewCount && d.last != nil && d.lastDF != nil && d.lastImagesHash != "" && d.now().Sub(d.at) < diskUseFor
+	if !d.previewCount || d.last == nil || d.lastDF == nil || d.lastImagesHash == "" {
+		return false
+	}
+	now := d.now()
+	if now.Sub(d.at) >= diskUseFor {
+		return false
+	}
+	return d.driftRecountAt.IsZero() || now.Sub(d.driftRecountAt) >= diskUseDriftMinGap
 }
 
 // invalidateIfImagesDrifted drops a cached disk count when the live image
-// inventory no longer matches the image set captured right before that count.
+// inventory no longer matches the image set captured right before that count,
+// rate-limited to at most one drift-triggered recount per diskUseDriftMinGap.
 func (d *diskUse) invalidateIfImagesDrifted(live []docker.InventoryImage) {
 	if d == nil {
 		return
@@ -151,20 +162,26 @@ func (d *diskUse) invalidateIfImagesDrifted(live []docker.InventoryImage) {
 	if d.last == nil || d.lastDF == nil || d.lastImagesHash == "" || d.lastImagesHash == hash {
 		return
 	}
+	now := d.now()
+	if !d.driftRecountAt.IsZero() && now.Sub(d.driftRecountAt) < diskUseDriftMinGap {
+		return
+	}
+	d.driftRecountAt = now
 	d.last, d.lastDF, d.err, d.lastImagesHash = nil, nil, nil, ""
 }
 
-// refreshAsync clears any cached measurement and ensures one background preview
-// count is underway without blocking the caller.
+// refreshAsync clears any cached measurement, invalidates any count already
+// underway so pre-change results are not cached, and starts one background
+// preview count when idle without blocking the caller.
 func (d *diskUse) refreshAsync(ctx context.Context) error {
 	if d == nil || d.docker == nil {
 		return errDockerInventory
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.generation++
 	d.last, d.lastDF, d.err, d.lastImagesHash = nil, nil, nil, ""
 	if d.running == nil {
-		d.generation++
 		d.measure(ctx, true)
 	}
 	return errDiskMeasuring
@@ -326,6 +343,9 @@ func (d *diskUse) count(ctx context.Context, preview bool) (*dockwellv1.ServerDi
 		}
 		return nil, nil, "", err
 	}
+	// Read the image inventory before /system/df deliberately: a change between
+	// the two reads causes at most one extra recount later, whereas reading it
+	// after could stamp a stale /system/df with the newer hash and hide drift.
 	var imagesHash string
 	imgCtx, imgCancel := context.WithTimeout(ctx, infoWait)
 	liveImages, imgErr := d.docker.InventoryImages(imgCtx)

@@ -147,7 +147,9 @@ export function DockerPruneSheet({
       ? t`Docker is measuring disk use on these servers`
       : t`Docker is measuring disk use on this server`;
 
-  const initialLoading = preview.query.isPending || ((preview.measuring || preview.loadingMore) && !preview.hasAnyData);
+  const initialLoading =
+    preview.query.isPending ||
+    (!preview.holdingPrevious && (preview.measuring || preview.loadingMore) && !preview.hasAnyData);
   const pendingMore = !initialLoading && (preview.measuring || preview.loadingMore);
 
   const review = () => {
@@ -211,12 +213,14 @@ export function DockerPruneSheet({
     kind === DockerCleanupKind.VOLUME
       ? bounded.unsupportedVolumeServers.map((id) => servers.find((s) => s.id === id)?.name ?? id)
       : [];
-  const isEmptyFinished = !initialLoading && !pendingMore && candidates.length === 0;
+  const showEmpty = !initialLoading && (!pendingMore || preview.holdingPrevious) && candidates.length === 0;
+  const isEmptyFinished = showEmpty;
   const stale = reasonOf(preview.query.error) === "docker_cleanup_changed";
 
   const subtitleParts = [
     estimated ? t`${selected.length} selected · ${estimated} estimated` : t`${selected.length} selected`,
     deferredCount > 0 ? t`${deferredCount} more after this cleanup` : "",
+    preview.holdingPrevious ? t`Measuring…` : "",
   ].filter(Boolean);
 
   return (
@@ -224,7 +228,13 @@ export function DockerPruneSheet({
       open
       className="docker-prune-sheet"
       title={title}
-      subtitle={!initialLoading && candidates.length > 0 ? subtitleParts.join(" · ") : undefined}
+      subtitle={
+        !initialLoading && candidates.length > 0
+          ? subtitleParts.join(" · ")
+          : preview.holdingPrevious
+            ? t`Measuring…`
+            : undefined
+      }
       onClose={onClose}
       footer={
         isEmptyFinished ? (
@@ -312,10 +322,7 @@ export function DockerPruneSheet({
             </SkeletonCard>
           </Loading>
         ) : null}
-        {isEmptyFinished &&
-        !preview.query.error &&
-        readableServers &&
-        unsupportedVolumeNames.length < servers.length ? (
+        {showEmpty && !preview.query.error && readableServers && unsupportedVolumeNames.length < servers.length ? (
           <EmptyState icon={words.icon(kind)} title={emptyTitle} />
         ) : null}
         {!initialLoading && safeCandidates.length > 0 ? (
@@ -385,7 +392,7 @@ export function DockerPruneSheet({
             </ul>
           </Panel>
         ) : null}
-        {pendingMore && !preview.query.error ? (
+        {pendingMore && !preview.holdingPrevious && !preview.query.error ? (
           <Loading label={t`Checking remaining Docker artifacts`} slow={slowLine}>
             <SkeletonCard title={<Skeleton text="heading" width={140} />} flush>
               <SkeletonRows rows={2} lines={1} end="value" dense />

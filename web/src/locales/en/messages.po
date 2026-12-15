@@ -22470,6 +22470,9 @@ msgstr "Docker is measuring disk use on this server"
 msgid "Last used {lastUsed}"
 msgstr "Last used {lastUsed}"
 
+msgid "Measuring…"
+msgstr "Measuring…"
+
 msgid "No eligible artifacts"
 msgstr "No eligible artifacts"
 

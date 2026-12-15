@@ -109,7 +109,8 @@ export function DockerCleanup({
   const estimatedBytes = selected.reduce((sum, target) => sum + (target.estimatedBytes ?? 0n), 0n);
   const estimated = formatBytes(estimatedBytes, i18n.locale);
 
-  const initialLoading = preview.query.isPending || ((measuring || loadingMore) && !hasAnyData);
+  const initialLoading =
+    preview.query.isPending || (!preview.holdingPrevious && (measuring || loadingMore) && !hasAnyData);
   const pendingMore = !initialLoading && (measuring || loadingMore);
 
   const review = () => {
@@ -175,12 +176,17 @@ export function DockerCleanup({
             <Trans>Cleanup</Trans>
           </h2>
           <div className="docker-heading-actions">
+            {preview.holdingPrevious ? (
+              <span className="docker-cleanup-meta" role="status">
+                <Trans>Measuring…</Trans>
+              </span>
+            ) : null}
             <Button
               icon="refresh"
               size="sm"
               variant="ghost"
               onClick={preview.refresh}
-              loading={preview.query.isFetching && !preview.query.isPending}
+              loading={(preview.query.isFetching && !preview.query.isPending) || preview.holdingPrevious}
               aria-label={t`Refresh cleanup`}
               title={t`Refresh cleanup`}
             />
@@ -291,7 +297,7 @@ export function DockerCleanup({
       ) : null}
 
       {!initialLoading &&
-      !pendingMore &&
+      (!pendingMore || preview.holdingPrevious) &&
       !preview.query.error &&
       candidates.length === 0 &&
       unavailable.length + pauses.length < servers.length ? (
@@ -347,7 +353,7 @@ export function DockerCleanup({
           );
         })}
 
-      {pendingMore && !preview.query.error ? (
+      {pendingMore && !preview.holdingPrevious && !preview.query.error ? (
         <Loading label={t`Checking remaining Docker artifacts`} slow={slowLine}>
           <SkeletonCard title={<Skeleton text="heading" width={140} />} flush>
             <SkeletonRows rows={2} lines={1} end="value" dense />

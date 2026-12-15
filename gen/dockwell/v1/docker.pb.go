@@ -2892,9 +2892,9 @@ type PreviewDockerCleanupRequest struct {
 	Filters   *DockerCleanupFilters  `protobuf:"bytes,2,opt,name=filters,proto3" json:"filters,omitempty"`
 	PageSize  uint32                 `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	PageToken string                 `protobuf:"bytes,4,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
-	// Starts a fresh background disk count on page 1 instead of reusing a cached
-	// snapshot. Ignored when page_token is set.
-	Fresh         bool `protobuf:"varint,5,opt,name=fresh,proto3" json:"fresh,omitempty"`
+	// Clears any cached disk count and starts a background recount on page 1
+	// without blocking. Ignored when page_token is set.
+	Refresh       bool `protobuf:"varint,5,opt,name=refresh,proto3" json:"refresh,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2957,9 +2957,9 @@ func (x *PreviewDockerCleanupRequest) GetPageToken() string {
 	return ""
 }
 
-func (x *PreviewDockerCleanupRequest) GetFresh() bool {
+func (x *PreviewDockerCleanupRequest) GetRefresh() bool {
 	if x != nil {
-		return x.Fresh
+		return x.Refresh
 	}
 	return false
 }
@@ -6426,15 +6426,15 @@ const file_dockwell_v1_docker_proto_rawDesc = "" +
 	"\rtagged_images\x18\x01 \x01(\bR\ftaggedImages\x12\x1a\n" +
 	"\bnetworks\x18\x02 \x01(\bR\bnetworks\x12\x18\n" +
 	"\avolumes\x18\x03 \x01(\bR\avolumes\x124\n" +
-	"\x05kinds\x18\x04 \x03(\x0e2\x1e.dockwell.v1.DockerCleanupKindR\x05kinds\"\xcb\x01\n" +
+	"\x05kinds\x18\x04 \x03(\x0e2\x1e.dockwell.v1.DockerCleanupKindR\x05kinds\"\xcf\x01\n" +
 	"\x1bPreviewDockerCleanupRequest\x12\x1d\n" +
 	"\n" +
 	"server_ids\x18\x01 \x03(\tR\tserverIds\x12;\n" +
 	"\afilters\x18\x02 \x01(\v2!.dockwell.v1.DockerCleanupFiltersR\afilters\x12\x1b\n" +
 	"\tpage_size\x18\x03 \x01(\rR\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x04 \x01(\tR\tpageToken\x12\x14\n" +
-	"\x05fresh\x18\x05 \x01(\bR\x05fresh\"\xda\x03\n" +
+	"page_token\x18\x04 \x01(\tR\tpageToken\x12\x18\n" +
+	"\arefresh\x18\x05 \x01(\bR\arefresh\"\xda\x03\n" +
 	"\x1cPreviewDockerCleanupResponse\x12@\n" +
 	"\n" +
 	"candidates\x18\x01 \x03(\v2 .dockwell.v1.DockerCleanupTargetR\n" +

@@ -369,7 +369,7 @@ func (c *calls) dockerCleanupPreview(ctx context.Context, ask *agentv1.DockerMai
 	case ask.GetRefresh():
 		err = c.cfg.disks.refreshAsync(ctx)
 	default:
-		if wantsCleanupKind(filters, cleanupImage) && c.cfg.disks.hasCachedImages() {
+		if wantsCleanupKind(filters, cleanupImage) && c.cfg.disks.canCheckImageDrift() {
 			if live, liveErr := c.cfg.Docker.InventoryImages(ctx); liveErr == nil {
 				c.cfg.disks.invalidateIfImagesDrifted(live)
 			}
