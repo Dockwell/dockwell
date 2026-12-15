@@ -26,6 +26,10 @@ import (
 	"github.com/dockwell/dockwell/internal/store"
 )
 
+// errApprovalRaced rolls back an approval whose preview changed between the
+// read and the write in the same transaction.
+var errApprovalRaced = errors.New("preview changed while approving")
+
 // ApprovePreview authorizes one exact commit and capability set for a pull
 // request preview and deploys it. Every fork commit requires a fresh passkey
 // assertion bound to the preview and exact commit (ADR 0139, section 7).
@@ -327,11 +331,14 @@ func (h *Handler) approveWithCapabilities(ctx context.Context, rawID, project, e
 			return uerr
 		}
 		if !ok {
-			staleClosed = true
-			return nil
+			// Roll back so the authorization recorded above doesn't outlive
+			// an approval the caller is told to retry.
+			return errApprovalRaced
 		}
 		return h.recordEvent(ctx, tx, ActionApproved, rec, "approved", who)
-	}); err != nil {
+	}); errors.Is(err, errApprovalRaced) {
+		staleClosed = true
+	} else if err != nil {
 		giveBack()
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
