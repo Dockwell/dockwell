@@ -169,6 +169,7 @@ func (h *Handler) recordStep(ctx context.Context, step revision.BackupStep) {
 	}
 	told := Told{ID: b.ID, Volume: b.Volume, Method: b.Method, Size: b.SizeBytes}
 	err := h.say(ctx, &b, ActionTaken, told, actor, store.SurfaceAutomatic, func(tx *store.Tx) error {
+		b.EnvironmentProtected, b.ExclusiveOwner = h.captureOwnership(ctx, tx, b.EnvironmentID, b.Volume, b.WebsiteID)
 		if err := tx.CreateBackup(ctx, b); err != nil {
 			return err
 		}
@@ -417,7 +418,10 @@ func (h *Handler) begin(ctx context.Context, t taking) (*dockwellv1.Backup, erro
 		State: store.BackupRunning, Actor: p.Actor(), StartedAt: h.now(), Destination: t.destination, OneDatabase: t.one, ForLink: t.forLink,
 		WebsiteID: websiteID, WebsitePath: websitePath,
 	}
-	if err := h.db.Update(ctx, func(tx *store.Tx) error { return tx.CreateBackup(ctx, b) }); err != nil {
+	if err := h.db.Update(ctx, func(tx *store.Tx) error {
+		b.EnvironmentProtected, b.ExclusiveOwner = h.captureOwnership(ctx, tx, b.EnvironmentID, b.Volume, b.WebsiteID)
+		return tx.CreateBackup(ctx, b)
+	}); err != nil {
 		return nil, h.fail(ctx, err)
 	}
 	h.wg.Go(func() { h.run(s, b, ref, t.stop, client.Surface(p), 0, t.destination != "") })
@@ -1127,7 +1131,7 @@ func (h *Handler) protoIn(ctx context.Context, tx *store.Tx, f *rowFacts, b *sto
 		State: states[b.State], Method: resourcepb.BackupMethod(b.Method), Database: b.Database, DatabaseName: b.OneDatabase, SizeBytes: b.SizeBytes, Sha256: b.SHA256,
 		StartedAt: timestamppb.New(b.StartedAt), Actor: f.look.Actor(b.Actor), Error: b.Error, FilesChanged: b.FilesChanged, PolicyId: b.PolicyID,
 		WebsiteId: b.WebsiteID, WebsiteDomain: f.websiteDomain(ctx, tx, h, b), WebsitePath: b.WebsitePath,
-		OldPrimaryCopy: b.OldPrimaryCopy,
+		OldPrimaryCopy: b.OldPrimaryCopy, EnvironmentProtected: b.EnvironmentProtected, ExclusiveOwner: b.ExclusiveOwner,
 	}
 	if b.State == store.BackupDone {
 		session, connected := h.agents.Session(b.ServerID)

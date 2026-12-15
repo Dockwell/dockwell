@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -141,3 +142,13 @@ func (c *Container) NetworkEndpoint(name, id string) *EndpointSettings {
 
 // LabelStorageCreation marks a create-only step's object for safe retries.
 const LabelStorageCreation = OwnPrefix + "storage-creation"
+
+// LabelPreviewStorageIdentity records a preview volume's generation identity
+// ("<environment_id>:<generation>:<volume_id>") on its Docker volume (ADR 0139).
+const LabelPreviewStorageIdentity = OwnPrefix + "preview-storage-identity"
+
+// PreviewStorageIdentity formats the engine-written storage identity for a
+// preview generation's volume.
+func PreviewStorageIdentity(environmentID string, generation uint32, volumeID string) string {
+	return environmentID + ":" + strconv.FormatUint(uint64(generation), 10) + ":" + volumeID
+}

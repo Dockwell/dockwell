@@ -188,7 +188,10 @@ func (h *Handler) start(ctx context.Context, run due) {
 		State: store.BackupRunning, Actor: revision.SystemActor, StartedAt: h.now(), PolicyID: run.policy.id, Destination: run.policy.spec.GetDestination(),
 		OneDatabase: run.one, ForLink: run.forLink, WebsiteID: run.websiteID, WebsitePath: run.websitePath,
 	}
-	if err := h.db.Update(ctx, func(tx *store.Tx) error { return tx.CreateBackup(ctx, b) }); err != nil {
+	if err := h.db.Update(ctx, func(tx *store.Tx) error {
+		b.EnvironmentProtected, b.ExclusiveOwner = h.captureOwnership(ctx, tx, b.EnvironmentID, b.Volume, b.WebsiteID)
+		return tx.CreateBackup(ctx, b)
+	}); err != nil {
 		h.logger.ErrorContext(ctx, "can't record a backup", slog.String("error", err.Error()))
 		return
 	}

@@ -366,6 +366,10 @@ var proposers = map[string]bool{
 	"dockwell.v1.ConnectionService.CreateCustomConnection":   true,
 	"dockwell.v1.ConnectionService.DisconnectCustom":         true,
 	"dockwell.v1.ConnectionService.DisconnectStorage":        true,
+	"dockwell.v1.PreviewService.OpenPreview":                 true,
+	"dockwell.v1.PreviewService.RedeployPreview":             true,
+	"dockwell.v1.PreviewService.ClosePreview":                true,
+	"dockwell.v1.PreviewService.PlanPreviewPolicy":           true,
 }
 
 // proposes reports a method that proposes a new change, by what it does,

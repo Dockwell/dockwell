@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/checks"
@@ -36,6 +38,8 @@ type signals struct {
 	servers      []*dockwellv1.Server
 	health       []*dockwellv1.ServiceHealth
 	read         bool
+	previewEnvs  map[string]bool
+	previewsRead bool
 	replicas     []ReplicaReading
 	replicasRead bool
 	replicasErr  error
@@ -47,7 +51,7 @@ type signals struct {
 func (s *signals) of(ctx context.Context, r rule) ([]finding, error) {
 	switch r.spec.GetCondition() {
 	case resourcev1.AlertRule_CONDITION_SERVICE_DOWN:
-		return s.servicesDown(ctx)
+		return s.servicesDown(ctx, r)
 	case resourcev1.AlertRule_CONDITION_SERVER_UNREACHABLE:
 		return s.unreachable(), nil
 	case resourcev1.AlertRule_CONDITION_DISK_FULL:
@@ -467,7 +471,7 @@ func (s *signals) fleet() []*dockwellv1.Server {
 	return s.servers
 }
 
-func (s *signals) servicesDown(ctx context.Context) ([]finding, error) {
+func (s *signals) servicesDown(ctx context.Context, r rule) ([]finding, error) {
 	if !s.read {
 		if s.e.Health == nil {
 			return nil, errors.New("nothing tells the control plane how services are")
@@ -478,8 +482,16 @@ func (s *signals) servicesDown(ctx context.Context) ([]finding, error) {
 		}
 		s.health, s.read = h, true
 	}
+	skipPreviews := s.isDefaultRule(r.name)
+	var previews map[string]bool
+	if skipPreviews {
+		previews = s.loadPreviewEnvs(ctx)
+	}
 	var out []finding
 	for _, svc := range s.health {
+		if skipPreviews && previews[svc.GetResource().GetScope()] {
+			continue
+		}
 		name := svc.GetResource().GetName()
 		project := docker.Project(svc.GetResource().GetScope())
 		for _, on := range svc.GetServers() {
@@ -1229,4 +1241,43 @@ func (s *signals) unreached() []finding {
 		out = append(out, f)
 	}
 	return out
+}
+
+func (s *signals) isDefaultRule(name string) bool {
+	for _, d := range alert.Defaults() {
+		if d.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// loadPreviewEnvs returns the IDs of all live preview environments so default
+// alert rules skip them (ADR 0139, section 2).
+func (s *signals) loadPreviewEnvs(ctx context.Context) map[string]bool {
+	if s.previewsRead {
+		return s.previewEnvs
+	}
+	s.previewsRead = true
+	s.previewEnvs = map[string]bool{}
+	if s.e.DB == nil {
+		return s.previewEnvs
+	}
+	_ = s.e.DB.View(ctx, func(tx *store.Tx) error {
+		envs, err := tx.ListKind(ctx, string(scope.EnvironmentKind))
+		if err != nil {
+			return err
+		}
+		for i := range envs {
+			if envs[i].Spec == nil {
+				continue
+			}
+			var env resourcev1.Environment
+			if proto.Unmarshal(envs[i].Spec, &env) == nil && env.GetPreview() != nil {
+				s.previewEnvs[envs[i].ID] = true
+			}
+		}
+		return nil
+	})
+	return s.previewEnvs
 }

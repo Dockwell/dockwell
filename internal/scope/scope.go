@@ -153,10 +153,38 @@ func (EnvironmentType) IDPrefix() string { return id.Environment }
 // New returns an empty Environment.
 func (EnvironmentType) New() proto.Message { return &resourcev1.Environment{} }
 
-// Validate trims the display name.
+// Validate trims the display name and checks preview rules and protection.
 func (EnvironmentType) Validate(spec proto.Message) error {
 	e := spec.(*resourcev1.Environment)
 	e.DisplayName = strings.TrimSpace(e.GetDisplayName())
+	if e.GetPreview() != nil && e.GetProtection() == resourcev1.Protection_PROTECTION_PROTECTED {
+		return errors.New("a preview environment is always open and cannot be protected")
+	}
+	if p := e.GetPreviews(); p != nil {
+		p.Zone = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(p.GetZone())), ".")
+		p.Server = strings.TrimSpace(p.GetServer())
+		p.DnsProvider = strings.TrimSpace(p.GetDnsProvider())
+		if p.GetEnabled() {
+			if p.GetServer() == "" {
+				return errors.New("preview rules need a preview server. Choose a server for previews")
+			}
+			if p.GetZone() == "" {
+				return errors.New("preview rules need a dedicated preview zone, such as preview.example.com")
+			}
+			if p.GetZone() == "sslip.io" || strings.HasSuffix(p.GetZone(), ".sslip.io") {
+				return errors.New("previews cannot use free test addresses under sslip.io because other apps share that domain. Connect a DNS provider and choose a dedicated preview zone")
+			}
+			if strings.Contains(p.GetZone(), "*") || !strings.Contains(p.GetZone(), ".") || len(p.GetZone()) > 200 {
+				return fmt.Errorf("%q is not a valid preview zone. Use a domain such as preview.example.com", p.GetZone())
+			}
+		}
+		if p.GetTtlDays() > 30 {
+			return fmt.Errorf("preview time to live must be between 1 and 30 days, not %d", p.GetTtlDays())
+		}
+		if p.GetMaxPreviews() > 20 {
+			return fmt.Errorf("preview limit must be between 1 and 20 per project, not %d", p.GetMaxPreviews())
+		}
+	}
 	return nil
 }
 
@@ -164,18 +192,28 @@ func (EnvironmentType) Validate(spec proto.Message) error {
 // out: protected for production, open for any other (ADR 0049).
 func (EnvironmentType) DefaultNew(ref resource.Ref, spec proto.Message) {
 	e := spec.(*resourcev1.Environment)
+	if e.GetPreview() != nil {
+		e.Protection = resourcev1.Protection_PROTECTION_OPEN
+		return
+	}
 	if e.GetProtection() == resourcev1.Protection_PROTECTION_UNSPECIFIED {
 		e.Protection = DefaultProtection(ref.Name)
 	}
 }
 
-// Keep keeps an environment's protection when an edit leaves it out, so an edit
-// of its display name alone, or one made before protection was written, doesn't
-// open a protected environment.
+// Keep keeps an environment's protection, engine-written preview provenance, and
+// preview rules when an edit leaves them out, so an edit of its display name
+// alone doesn't clear them.
 func (EnvironmentType) Keep(current, desired proto.Message) (resource.Kept, error) {
-	d := desired.(*resourcev1.Environment)
+	c, d := current.(*resourcev1.Environment), desired.(*resourcev1.Environment)
 	if d.GetProtection() == resourcev1.Protection_PROTECTION_UNSPECIFIED {
-		d.Protection = current.(*resourcev1.Environment).GetProtection()
+		d.Protection = c.GetProtection()
+	}
+	if d.Preview == nil && c.GetPreview() != nil {
+		d.Preview = proto.CloneOf(c.GetPreview())
+	}
+	if d.Previews == nil && c.GetPreviews() != nil {
+		d.Previews = proto.CloneOf(c.GetPreviews())
 	}
 	return resource.Kept{}, nil
 }

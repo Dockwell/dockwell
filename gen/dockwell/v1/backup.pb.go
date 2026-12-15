@@ -813,9 +813,16 @@ type Backup struct {
 	// Whether a sealed copy is recorded at a configured destination.
 	DownloadableOffSite bool `protobuf:"varint,85,opt,name=downloadable_off_site,json=downloadableOffSite,proto3" json:"downloadable_off_site,omitempty"`
 	// The archive's filename, before the .sealed suffix of an off-site copy.
-	DownloadName  string `protobuf:"bytes,86,opt,name=download_name,json=downloadName,proto3" json:"download_name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	DownloadName string `protobuf:"bytes,86,opt,name=download_name,json=downloadName,proto3" json:"download_name,omitempty"`
+	// Whether the backup's environment was protected when captured (ADR 0139).
+	// Unset for backups captured before this record existed.
+	EnvironmentProtected *bool `protobuf:"varint,750,opt,name=environment_protected,json=environmentProtected,proto3,oneof" json:"environment_protected,omitempty"`
+	// Whether the backup's database was owned exclusively by its environment when
+	// captured, with no incoming cross-environment links or shared users (ADR 0139).
+	// Unset for backups captured before this record existed or when unreadable.
+	ExclusiveOwner *bool `protobuf:"varint,751,opt,name=exclusive_owner,json=exclusiveOwner,proto3,oneof" json:"exclusive_owner,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Backup) Reset() {
@@ -1084,6 +1091,20 @@ func (x *Backup) GetDownloadName() string {
 		return x.DownloadName
 	}
 	return ""
+}
+
+func (x *Backup) GetEnvironmentProtected() bool {
+	if x != nil && x.EnvironmentProtected != nil {
+		return *x.EnvironmentProtected
+	}
+	return false
+}
+
+func (x *Backup) GetExclusiveOwner() bool {
+	if x != nil && x.ExclusiveOwner != nil {
+		return *x.ExclusiveOwner
+	}
+	return false
 }
 
 // BackupDestinationInfo is off-site storage, with nothing that signs in to it.
@@ -2921,7 +2942,7 @@ const file_dockwell_v1_backup_proto_rawDesc = "" +
 	"\vfinished_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"finishedAt\x12(\n" +
 	"\x05actor\x18\n" +
-	" \x01(\v2\x12.dockwell.v1.ActorR\x05actor\"\xe8\t\n" +
+	" \x01(\v2\x12.dockwell.v1.ActorR\x05actor\"\x80\v\n" +
 	"\x06Backup\x12)\n" +
 	"\x10old_primary_copy\x18\xb2\x05 \x01(\bR\x0eoldPrimaryCopy\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12%\n" +
@@ -2965,7 +2986,11 @@ const file_dockwell_v1_backup_proto_rawDesc = "" +
 	"\fwebsite_path\x18S \x01(\tR\vwebsitePath\x124\n" +
 	"\x16downloadable_on_server\x18T \x01(\bR\x14downloadableOnServer\x122\n" +
 	"\x15downloadable_off_site\x18U \x01(\bR\x13downloadableOffSite\x12#\n" +
-	"\rdownload_name\x18V \x01(\tR\fdownloadName\"\xc6\x03\n" +
+	"\rdownload_name\x18V \x01(\tR\fdownloadName\x129\n" +
+	"\x15environment_protected\x18\xee\x05 \x01(\bH\x00R\x14environmentProtected\x88\x01\x01\x12-\n" +
+	"\x0fexclusive_owner\x18\xef\x05 \x01(\bH\x01R\x0eexclusiveOwner\x88\x01\x01B\x18\n" +
+	"\x16_environment_protectedB\x12\n" +
+	"\x10_exclusive_owner\"\xc6\x03\n" +
 	"\x15BackupDestinationInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
@@ -3297,6 +3322,7 @@ func file_dockwell_v1_backup_proto_init() {
 	}
 	file_dockwell_v1_change_proto_init()
 	file_dockwell_v1_options_proto_init()
+	file_dockwell_v1_backup_proto_msgTypes[7].OneofWrappers = []any{}
 	file_dockwell_v1_backup_proto_msgTypes[33].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

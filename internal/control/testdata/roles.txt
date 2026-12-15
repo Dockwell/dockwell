@@ -304,6 +304,12 @@ MemberService.RemoveMember                           destructive  admin      adm
 MemberService.RevokeInvite                           apply        admin      admin      install  session
 MemberService.SetMemberRole                          apply        admin      admin      install  session
 MemberService.TransferOwnership                      apply        owner      owner      install  session
+PreviewService.ClosePreview                          plan         developer  developer  project
+PreviewService.GetPreview                            read         viewer     viewer     project
+PreviewService.ListPreviews                          read         viewer     viewer     project
+PreviewService.OpenPreview                           plan         developer  developer  project
+PreviewService.PlanPreviewPolicy                     plan         admin      admin      project
+PreviewService.RedeployPreview                       plan         developer  developer  project
 ProcessService.EndProcess                            destructive  admin      admin      install  session
 ProcessService.GetProcess                            read         admin      admin      install  session
 ProcessService.ListSockets                           read         admin      admin      install  session

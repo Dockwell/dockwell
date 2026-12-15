@@ -79,6 +79,9 @@ type Desired struct {
 	// volume, takes as its step makes it, as moving an app to another project does
 	// (ADR 0084, #572). Its kind is a VolumeMover.
 	MoveVolumeFrom string `json:",omitempty"`
+	// StorageIdentity is the engine-written storage identity for a preview
+	// volume, carried on create and delete (ADR 0139).
+	StorageIdentity string `json:",omitempty"`
 	// Prepare gives what plans this resource, alone, what only it may use, such as
 	// the registry login its image is pulled with (ADR 0086). It's never kept.
 	Prepare func(context.Context) context.Context `json:"-"`
@@ -432,6 +435,9 @@ func (l Local) Plan(ctx context.Context, desired []Desired) ([]Step, error) {
 		}
 		if err != nil {
 			return nil, err
+		}
+		if want.StorageIdentity != "" && step.StorageIdentity == "" {
+			step.StorageIdentity = want.StorageIdentity
 		}
 		if want.Restore != nil && !want.Restore.IntoNew() {
 			r, ok := d.(Restorer)

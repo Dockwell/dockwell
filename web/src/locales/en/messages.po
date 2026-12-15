@@ -2510,12 +2510,18 @@ msgstr "Change what {domain} serves"
 msgid "Clean up Docker artifacts"
 msgstr "Clean up Docker artifacts"
 
+msgid "Close preview {preview}"
+msgstr "Close preview {preview}"
+
 msgid "Close sign-ups to {app}"
 msgstr "Close sign-ups to {app}"
 
 msgctxt "a kind of resource, in a change's title"
 msgid "Compose template"
 msgstr "Compose template"
+
+msgid "Configure preview rules on {env} ({zone})"
+msgstr "Configure preview rules on {env} ({zone})"
 
 msgid "Connect Hetzner Cloud"
 msgstr "Connect Hetzner Cloud"
@@ -2599,6 +2605,9 @@ msgstr "Deploy {commit} to {name}, pushed to {ref}"
 msgid "Deploy {image} to {name}"
 msgstr "Deploy {image} to {name}"
 
+msgid "Disable previews on {env}"
+msgstr "Disable previews on {env}"
+
 msgid "Disable {unit} on {on}"
 msgstr "Disable {unit} on {on}"
 
@@ -2629,6 +2638,9 @@ msgstr "Edit the rule {name} on {serverName}"
 
 msgid "Enable {unit} on {on}"
 msgstr "Enable {unit} on {on}"
+
+msgid "Expire preview {preview}"
+msgstr "Expire preview {preview}"
 
 msgid "Export Docker image"
 msgstr "Export Docker image"
@@ -2731,6 +2743,9 @@ msgstr "Move what's installed from the catalog built into Dockwell to the catalo
 msgid "Move {name} to {to}"
 msgstr "Move {name} to {to}"
 
+msgid "Open preview {preview} for {branch} at {commit}"
+msgstr "Open preview {preview} for {branch} at {commit}"
+
 msgid "Pause {name}"
 msgstr "Pause {name}"
 
@@ -2781,6 +2796,9 @@ msgstr "Rebalance {name}"
 
 msgid "Reboot {on}"
 msgstr "Reboot {on}"
+
+msgid "Redeploy preview {preview} for {branch} at {commit}"
+msgstr "Redeploy preview {preview} for {branch} at {commit}"
 
 msgid "Release DNS management for {domain}"
 msgstr "Release DNS management for {domain}"
@@ -33699,6 +33717,9 @@ msgstr "{soon, plural, one {# expires within two weeks} other {# expire within t
 msgid "A passkey may have been copied"
 msgstr "A passkey may have been copied"
 
+msgid "A preview expired"
+msgstr "A preview expired"
+
 msgid "Accepted a changed SSH host key"
 msgstr "Accepted a changed SSH host key"
 
@@ -33728,6 +33749,12 @@ msgstr "Changed how often their passkey is asked for"
 
 msgid "Changed their time zone"
 msgstr "Changed their time zone"
+
+msgid "Closed a preview"
+msgstr "Closed a preview"
+
+msgid "Closed preview {name}"
+msgstr "Closed preview {name}"
 
 msgid "Confirmed by signing in"
 msgstr "Confirmed by signing in"
@@ -33783,6 +33810,12 @@ msgstr "Enrolled a Hetzner server"
 msgid "Made {name} the owner"
 msgstr "Made {name} the owner"
 
+msgid "Opened a preview"
+msgstr "Opened a preview"
+
+msgid "Opened preview {name}"
+msgstr "Opened preview {name}"
+
 msgid "Pinned an SSH host key"
 msgstr "Pinned an SSH host key"
 
@@ -33798,6 +33831,9 @@ msgstr "Planned a change"
 msgid "Planned {summary}"
 msgstr "Planned {summary}"
 
+msgid "Preview {name} expired"
+msgstr "Preview {name} expired"
+
 msgid "Read a container's logs"
 msgstr "Read a container's logs"
 
@@ -33809,6 +33845,12 @@ msgstr "Read logs"
 
 msgid "Read the logs of {name}"
 msgstr "Read the logs of {name}"
+
+msgid "Redeployed a preview"
+msgstr "Redeployed a preview"
+
+msgid "Redeployed preview {name}"
+msgstr "Redeployed preview {name}"
 
 msgid "Refused a call their role doesn't cover"
 msgstr "Refused a call their role doesn't cover"

@@ -67,6 +67,15 @@ export function useAuditWords(): (event: AuditEvent) => Said {
           return {
             title: name ? t`Retried reporting deploy status for ${name}` : t`Retried reporting deploy status`,
           };
+        // A preview of a branch opened, redeployed, closed or expired (ADR 0139).
+        case "preview.opened":
+          return { title: name ? t`Opened preview ${name}` : t`Opened a preview` };
+        case "preview.redeployed":
+          return { title: name ? t`Redeployed preview ${name}` : t`Redeployed a preview` };
+        case "preview.closed":
+          return { title: name ? t`Closed preview ${name}` : t`Closed a preview` };
+        case "preview.expired":
+          return { title: name ? t`Preview ${name} expired` : t`A preview expired` };
         case "git_deploy_key.created":
           return { title: name ? t`Created deploy key ${name}` : t`Created a deploy key` };
         case "git_deploy_key.deleted":

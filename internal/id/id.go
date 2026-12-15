@@ -56,6 +56,7 @@ const (
 	Invite           = "inv"
 	GitHook          = "ghk"
 	CIStatus         = "cis"
+	Preview          = "prv"
 
 	// Keys that seal what may be secret at rest (ADR 0022).
 	KeyEncryptionKey = "kek"

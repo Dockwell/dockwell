@@ -184,6 +184,9 @@ type Route struct {
 	// RateLimit, when set, asks the agent's signin.sock whether the believed visitor
 	// address is within the route's requests-per-minute limit.
 	RateLimit *RateLimit
+	// Preview is true for a preview environment's route (ADR 0139): strips the
+	// Domain attribute from Set-Cookie response headers and sets X-Robots-Tag: noindex.
+	Preview bool
 }
 
 // Balance is how a fleet route picks among what it dials (ADR 0120): the fewest
@@ -522,7 +525,7 @@ func (m *Manager) ObserveRoutes(ctx context.Context, refs []resource.Ref) ([]*re
 func (m *Manager) observedRoute(ref resource.Ref, r Route) (*resourcev1.Route, error) {
 	id := r.ID
 	m.splitRemote(&r)
-	out := &resourcev1.Route{Domain: r.Domain, Path: r.Path, TrustedProxies: proxyNames(r.TrustedProxies, r.EdgeProxies), PlainForAnyone: r.PlainForAnyone, Held: r.Held, Access: accessSpec(r)}
+	out := &resourcev1.Route{Domain: r.Domain, Path: r.Path, TrustedProxies: proxyNames(r.TrustedProxies, r.EdgeProxies), PlainForAnyone: r.PlainForAnyone, Held: r.Held, Access: accessSpec(r), Preview: r.Preview}
 	if r.Balance != nil {
 		out.Fleet = &resourcev1.RouteFleet{Sticky: r.Balance.Sticky, SignInKeyFingerprint: m.fleetKeyOf(id)}
 	}
@@ -1270,7 +1273,7 @@ func (m *Manager) put(ctx context.Context, ref resource.Ref, spec *resourcev1.Ro
 	r := Route{
 		ID: RouteID(ref), Domain: spec.GetDomain(), Path: spec.GetPath(), Upstreams: dials,
 		Plain: spec.GetTls() == TLSOff, TrustedProxies: named, EdgeProxies: edge, PlainForAnyone: spec.GetPlainForAnyone(), Held: spec.GetHeld(),
-		Allow: allow, Users: users, Redirect: RedirectOf(spec),
+		Allow: allow, Users: users, Redirect: RedirectOf(spec), Preview: spec.GetPreview(),
 	}
 	if f := spec.GetFleet(); f != nil && spec.GetRedirect() == nil && spec.GetHostPort() == 0 {
 		r.Balance, r.Upstreams, r.Remote, r.FleetCandidates = m.fleetRouteFor(r.ID, spec.GetService(), spec.GetPort(), dials, f.GetSticky(), f.GetAddressSlot() != 0)

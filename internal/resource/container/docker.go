@@ -753,6 +753,7 @@ func (d *Docker) createRequest(ctx context.Context, t Target, spec *resourcev1.C
 		req.ExposedPorts[p] = struct{}{}
 	}
 	targets := mountTargets(spec)
+	isPreview := spec.GetLabels()[binding.PreviewLabelKey] == "true"
 	for _, m := range spec.GetMounts() {
 		switch src := m.GetSource().(type) {
 		case *resourcev1.Mount_Volume:
@@ -771,23 +772,25 @@ func (d *Docker) createRequest(ctx context.Context, t Target, spec *resourcev1.C
 			}
 		}
 	}
-	from := imageVolumes(old)
-	// Made again while the control plane is away, it mounts the data its image kept
-	// before, as a replace would (ADR 0054).
-	for p, name := range resource.ImageVolumesFrom(ctx) {
-		if _, ok := from[p]; !ok {
-			from[p] = name
-		}
-	}
 	restored := map[string]string{}
-	for _, p := range slices.Sorted(maps.Keys(kept)) {
-		if _, ok := from[p]; !ok && !targets[p] {
-			from[p], restored[p] = kept[p], kept[p]
+	if !isPreview {
+		from := imageVolumes(old)
+		// Made again while the control plane is away, it mounts the data its image kept
+		// before, as a replace would (ADR 0054).
+		for p, name := range resource.ImageVolumesFrom(ctx) {
+			if _, ok := from[p]; !ok {
+				from[p] = name
+			}
 		}
-	}
-	for _, p := range slices.Sorted(maps.Keys(from)) {
-		if !targets[p] {
-			req.HostConfig.Mounts = append(req.HostConfig.Mounts, docker.Mount{Type: "volume", Source: from[p], Target: p})
+		for _, p := range slices.Sorted(maps.Keys(kept)) {
+			if _, ok := from[p]; !ok && !targets[p] {
+				from[p], restored[p] = kept[p], kept[p]
+			}
+		}
+		for _, p := range slices.Sorted(maps.Keys(from)) {
+			if !targets[p] {
+				req.HostConfig.Mounts = append(req.HostConfig.Mounts, docker.Mount{Type: "volume", Source: from[p], Target: p})
+			}
 		}
 	}
 	if spec.GetHostNetwork() {
@@ -1107,6 +1110,12 @@ func Project(c *docker.Container, img *docker.Config, t Target) *resourcev1.Cont
 	}
 	for k, v := range c.Config.Labels {
 		if docker.IsOwnLabel(k) {
+			if t.Scoped && (k == binding.PreviewLabelKey || k == binding.PreviewImageVolumesLabelKey) {
+				if out.Labels == nil {
+					out.Labels = map[string]string{}
+				}
+				out.Labels[k] = v
+			}
 			continue
 		}
 		if iv, ok := img.Labels[k]; set["label:"+k] || !ok || iv != v {
@@ -2322,6 +2331,9 @@ func (d *Docker) Remove(ctx context.Context, t Target) error {
 	// Persist image-volume retention before stopping any container so a write
 	// failure (such as a full disk or read-only directory) leaves the workload running.
 	for _, i := range all {
+		if i.Config.Labels[binding.PreviewLabelKey] == "true" {
+			continue
+		}
 		if err := d.keep(ctx, t, imageVolumes(i.Container)); err != nil {
 			return err
 		}

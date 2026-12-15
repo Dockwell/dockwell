@@ -44,6 +44,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/owners"
 	"github.com/dockwell/dockwell/internal/control/paging"
 	"github.com/dockwell/dockwell/internal/control/place"
+	"github.com/dockwell/dockwell/internal/control/previews"
 	"github.com/dockwell/dockwell/internal/control/processes"
 	"github.com/dockwell/dockwell/internal/control/publish"
 	"github.com/dockwell/dockwell/internal/control/reconciled"
@@ -142,8 +143,10 @@ var (
 	// An alert is the control plane's record, and a mute no change (ADR 0044).
 	alertActions = alerts.Actions
 	// What a push came to is an event, and the deploy it applied a change (ADR 0046).
-	pushActions   = []string{githooks.Action}
-	accessActions = []string{
+	pushActions = []string{githooks.Action}
+	// Preview lifecycle events (ADR 0139).
+	previewActions = previews.Actions
+	accessActions  = []string{
 		"owner.claim", "auth.sign_in", "session.revoke",
 		"passkey.add", "passkey.add_with_recovery_code", "passkey.add_with_authenticator_code", "passkey.remove",
 		"totp.enable", "totp.disable", "totp.unlock", "totp.setup_discarded", "recovery_codes.regenerate",
@@ -397,6 +400,7 @@ func kindOfAction(action string) dockwellv1.EventKind {
 		{dockwellv1.EventKind_EVENT_KIND_APP_OWNER, ownerActions},
 		{dockwellv1.EventKind_EVENT_KIND_ALERT, alertActions},
 		{dockwellv1.EventKind_EVENT_KIND_PUSH, pushActions},
+		{dockwellv1.EventKind_EVENT_KIND_PREVIEW, previewActions},
 		{dockwellv1.EventKind_EVENT_KIND_CHANGE, changeActions},
 	} {
 		if slices.Contains(k.actions, action) {
@@ -959,6 +963,25 @@ func FromAudit(a *store.Event, look actors.Lookup) *dockwellv1.Event {
 		e.Push = push
 		return e
 	}
+	if slices.Contains(previewActions, a.Action) {
+		e.Kind = dockwellv1.EventKind_EVENT_KIND_PREVIEW
+		var told previews.Told
+		if a.Detail != "" {
+			_ = json.Unmarshal([]byte(a.Detail), &told)
+		}
+		e.Preview = &dockwellv1.EventPreview{
+			PreviewId:           told.PreviewID,
+			EnvironmentId:       told.EnvironmentID,
+			EnvironmentName:     told.EnvironmentName,
+			SourceEnvironmentId: told.SourceEnvironmentID,
+			Branch:              told.Branch,
+			Commit:              told.Commit,
+			Generation:          told.Generation,
+			Reason:              told.Reason,
+			ChangeId:            told.ChangeID,
+		}
+		return e
+	}
 	if slices.Contains(ownerActions, a.Action) {
 		// Only internal/control/owners writes these, and what it writes holds no
 		// value an owner's steps sent, and what the app said scrubbed.
@@ -1214,13 +1237,16 @@ func filter(kinds []dockwellv1.EventKind, serverID, resourceID, actorID string, 
 	if every || want[dockwellv1.EventKind_EVENT_KIND_PUSH] {
 		f.Actions = append(f.Actions, pushActions...)
 	}
+	if every || want[dockwellv1.EventKind_EVENT_KIND_PREVIEW] {
+		f.Actions = append(f.Actions, previewActions...)
+	}
 	if want[dockwellv1.EventKind_EVENT_KIND_FLEET] {
 		// Every kind holds the fleet's events already.
 		f.Fleet = true
 		f.Actions = append(f.Actions, fleetActions...)
 	}
 	f.Actions = slices.Compact(slices.Sorted(slices.Values(f.Actions)))
-	f.ResourceActions = slices.Concat(healthActions, backupActions, alertActions, taskActions, ownerActions, pushActions, changeActions)
+	f.ResourceActions = slices.Concat(healthActions, backupActions, alertActions, taskActions, ownerActions, pushActions, previewActions, changeActions)
 	if actorID != "" {
 		a, ok := actors.Store(actorID)
 		if !ok {

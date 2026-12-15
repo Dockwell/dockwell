@@ -2505,12 +2505,18 @@ msgstr "更改 {domain} 提供的内容"
 msgid "Clean up Docker artifacts"
 msgstr "清理 Docker 产物"
 
+msgid "Close preview {preview}"
+msgstr "关闭预览 {preview}"
+
 msgid "Close sign-ups to {app}"
 msgstr "关闭 {app} 的注册"
 
 msgctxt "a kind of resource, in a change's title"
 msgid "Compose template"
 msgstr "Compose 模板"
+
+msgid "Configure preview rules on {env} ({zone})"
+msgstr "为 {env} 设置预览规则（{zone}）"
 
 msgid "Connect Hetzner Cloud"
 msgstr "连接 Hetzner Cloud"
@@ -2594,6 +2600,9 @@ msgstr "将 {commit} 部署到 {name}，推送至 {ref}"
 msgid "Deploy {image} to {name}"
 msgstr "将 {image} 部署到 {name}"
 
+msgid "Disable previews on {env}"
+msgstr "关闭 {env} 的预览"
+
 msgid "Disable {unit} on {on}"
 msgstr "在 {on} 上禁用 {unit}"
 
@@ -2624,6 +2633,9 @@ msgstr "编辑 {serverName} 上的规则 {name}"
 
 msgid "Enable {unit} on {on}"
 msgstr "在 {on} 上启用 {unit}"
+
+msgid "Expire preview {preview}"
+msgstr "过期清理预览 {preview}"
 
 msgid "Export Docker image"
 msgstr "导出 Docker 镜像"
@@ -2726,6 +2738,9 @@ msgstr "将从 Dockwell 内置应用目录安装的内容转到应用目录 {nam
 msgid "Move {name} to {to}"
 msgstr "将 {name} 迁移到 {to}"
 
+msgid "Open preview {preview} for {branch} at {commit}"
+msgstr "为 {branch}（提交 {commit}）打开预览 {preview}"
+
 msgid "Pause {name}"
 msgstr "暂停 {name}"
 
@@ -2776,6 +2791,9 @@ msgstr "重新平衡 {name}"
 
 msgid "Reboot {on}"
 msgstr "重启 {on}"
+
+msgid "Redeploy preview {preview} for {branch} at {commit}"
+msgstr "为 {branch}（提交 {commit}）重新部署预览 {preview}"
 
 msgid "Release DNS management for {domain}"
 msgstr "解除 {domain} 的 DNS 管理"
@@ -33694,6 +33712,9 @@ msgstr "{soon, plural, other {# 个将在两周内过期}}"
 msgid "A passkey may have been copied"
 msgstr "某个通行密钥可能已被复制"
 
+msgid "A preview expired"
+msgstr "一个预览已过期"
+
 msgid "Accepted a changed SSH host key"
 msgstr "接受了变更后的 SSH 主机密钥"
 
@@ -33723,6 +33744,12 @@ msgstr "更改了通行密钥的验证频率"
 
 msgid "Changed their time zone"
 msgstr "更改了自己的时区"
+
+msgid "Closed a preview"
+msgstr "关闭了一个预览"
+
+msgid "Closed preview {name}"
+msgstr "关闭了预览 {name}"
 
 msgid "Confirmed by signing in"
 msgstr "已通过登录确认"
@@ -33778,6 +33805,12 @@ msgstr "Hetzner 服务器已加入"
 msgid "Made {name} the owner"
 msgstr "已将 {name} 设为所有者"
 
+msgid "Opened a preview"
+msgstr "打开了一个预览"
+
+msgid "Opened preview {name}"
+msgstr "打开了预览 {name}"
+
 msgid "Pinned an SSH host key"
 msgstr "固定了 SSH 主机密钥"
 
@@ -33793,6 +33826,9 @@ msgstr "规划了一项变更"
 msgid "Planned {summary}"
 msgstr "已规划 {summary}"
 
+msgid "Preview {name} expired"
+msgstr "预览 {name} 已过期"
+
 msgid "Read a container's logs"
 msgstr "读取了某个容器的日志"
 
@@ -33804,6 +33840,12 @@ msgstr "读取了日志"
 
 msgid "Read the logs of {name}"
 msgstr "读取了 {name} 的日志"
+
+msgid "Redeployed a preview"
+msgstr "重新部署了一个预览"
+
+msgid "Redeployed preview {name}"
+msgstr "重新部署了预览 {name}"
 
 msgid "Refused a call their role doesn't cover"
 msgstr "拒绝了其角色无权发起的调用"

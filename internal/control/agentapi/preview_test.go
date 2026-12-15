@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package agentapi
+
+import (
+	"errors"
+	"log/slog"
+	"strings"
+	"testing"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/volume"
+)
+
+func TestOlderAgentWithoutPreviewStorageIsRefused(t *testing.T) {
+	volRef := resource.Ref{Kind: volume.Kind, Scope: "env_prv1", Name: "db-data"}
+	id := "env_prv1:1:vol_1"
+	volSpec := &resourcev1.Volume{StorageIdentity: id}
+	errSent := errors.New("test sentinel: request reached wire")
+
+	open := func(previewStorage bool, sent *int) *Session {
+		a := NewAgents(resource.NewRegistry(&volume.Driver{}), slog.New(slog.DiscardHandler))
+		return a.open("srv_1", "hz-1", &agentv1.Hello{
+			Kinds:                []string{string(volume.Kind)},
+			WritesReferences:     true,
+			ReadsTakenReferences: true,
+			PreviewStorage:       previewStorage,
+		}, func(*agentv1.ConnectResponse) error {
+			if sent != nil {
+				*sent++
+			}
+			return errSent
+		})
+	}
+
+	t.Run("old agent refused on plan create", func(t *testing.T) {
+		sent := 0
+		s := open(false, &sent)
+		if s.PreviewStorage() {
+			t.Fatal("PreviewStorage() = true on old agent")
+		}
+		_, err := s.Plan(t.Context(), []resource.Desired{{Ref: volRef, Spec: volSpec, StorageIdentity: id}})
+		if !errors.Is(err, ErrOlderAgent) || !strings.Contains(err.Error(), "preview storage isolation") || !strings.Contains(err.Error(), "Update the agent") || sent != 0 {
+			t.Fatalf("Plan on old agent = %v (sent=%d), want ErrOlderAgent with update fix", err, sent)
+		}
+	})
+
+	t.Run("old agent refused on plan delete with storage identity", func(t *testing.T) {
+		sent := 0
+		s := open(false, &sent)
+		_, err := s.Plan(t.Context(), []resource.Desired{{Ref: volRef, StorageIdentity: id}})
+		if !errors.Is(err, ErrOlderAgent) || sent != 0 {
+			t.Fatalf("Plan delete on old agent = %v (sent=%d), want ErrOlderAgent", err, sent)
+		}
+	})
+
+	t.Run("old agent refused on apply", func(t *testing.T) {
+		sent := 0
+		s := open(false, &sent)
+		err := s.Apply(t.Context(), resource.Step{Ref: volRef, Decision: resource.Decision{Action: resource.ActionDelete, StorageIdentity: id}}, nil)
+		if !errors.Is(err, ErrOlderAgent) || sent != 0 {
+			t.Fatalf("Apply on old agent = %v (sent=%d), want ErrOlderAgent", err, sent)
+		}
+	})
+
+	t.Run("new agent with preview_storage reaches wire", func(t *testing.T) {
+		sent := 0
+		s := open(true, &sent)
+		if !s.PreviewStorage() {
+			t.Fatal("PreviewStorage() = false on capable agent")
+		}
+		_, err := s.Plan(t.Context(), []resource.Desired{{Ref: volRef, Spec: volSpec, StorageIdentity: id}})
+		if errors.Is(err, ErrOlderAgent) || sent != 1 {
+			t.Fatalf("Plan on capable agent = %v (sent=%d), want call sent to wire", err, sent)
+		}
+		err = s.Apply(t.Context(), resource.Step{Ref: volRef, Decision: resource.Decision{Action: resource.ActionDelete, StorageIdentity: id}}, nil)
+		if errors.Is(err, ErrOlderAgent) || sent != 2 {
+			t.Fatalf("Apply on capable agent = %v (sent=%d), want call sent to wire", err, sent)
+		}
+	})
+}

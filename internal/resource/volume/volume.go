@@ -514,8 +514,16 @@ type restorer interface {
 // so, and its fingerprint differs from one that makes the volume empty.
 func (d *Driver) Judge(ctx context.Context, ref resource.Ref, actual, desired proto.Message, changes []resource.Change) (resource.Decision, error) {
 	dec, err := d.Plan(actual, desired, changes)
-	if err != nil || dec.Action != resource.ActionCreate {
+	if err != nil {
 		return dec, err
+	}
+	if v, ok := desired.(*resourcev1.Volume); ok && v.GetStorageIdentity() != "" {
+		dec.StorageIdentity = v.GetStorageIdentity()
+		// Preview volumes are per-generation and never bring back a kept copy (ADR 0139).
+		return dec, nil
+	}
+	if dec.Action != resource.ActionCreate {
+		return dec, nil
 	}
 	if r, ok := d.Runtime.(restorer); ok {
 		if dec.Restores, err = r.Restores(ctx, TargetOf(ref)); err != nil {
@@ -643,6 +651,9 @@ func (d *Driver) Apply(ctx context.Context, step resource.Step, desired proto.Me
 		}
 		return d.Runtime.Create(ctx, t, desired.(*resourcev1.Volume), step.Restores)
 	case resource.ActionDelete:
+		if step.StorageIdentity != "" {
+			ctx = context.WithValue(ctx, previewStorageIdentityKey{}, step.StorageIdentity)
+		}
 		return d.Runtime.Delete(ctx, t)
 	case resource.ActionUpdate, resource.ActionReplace:
 		return fmt.Errorf("docker can't change the volume %s once it is made", t.Name)

@@ -269,6 +269,21 @@ message Event {
   // Structured details for "service.first_start_retried" events. Numbered in
   // the first-start recovery block, 700 to 709.
   EventFirstStartRetry first_start_retry = 700;
+  // Structured details for preview lifecycle events (ADR 0139).
+  EventPreview preview = 750;
+}
+
+// EventPreview records a preview environment lifecycle event (ADR 0139).
+message EventPreview {
+  string preview_id = 1;
+  string environment_id = 2;
+  string environment_name = 3;
+  string source_environment_id = 4;
+  string branch = 5;
+  string commit = 6;
+  uint32 generation = 7;
+  string reason = 8;
+  string change_id = 9;
 }
 
 // EventFirstStartRetry records one automatic retry after a newly created
@@ -677,6 +692,8 @@ enum EventKind {
   // CountEvents' total leaves it out. Numbered in the block the fleet screens
   // hold, 170 to 179.
   EVENT_KIND_FLEET = 170;
+  // A preview environment opened, redeployed, expired or closed (ADR 0139).
+  EVENT_KIND_PREVIEW = 750;
 }
 
 // EventMember is who a member's event is about, with what role, where.

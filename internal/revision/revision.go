@@ -266,6 +266,7 @@ type Engine struct {
 	keepsPortPaths            func(server string) bool
 	sameEnvironmentPortChecks func(server string) bool
 	cacheSessionRevocation    func(server string) bool
+	previewStorage            func(server string) bool
 	// publisher plans and takes steps at Cloudflare (ADR 0104); nil takes none.
 	publisher Publisher
 	cloud     CloudProvider
@@ -464,6 +465,7 @@ type RestartTarget struct {
 // Edit sets one resource's desired spec; a nil Spec deletes it.
 type Edit struct {
 	recoverPromotion    bool
+	previewOwned        bool
 	Toolbox             *dockwellv1.HostToolboxOperation
 	DockerStorageGuard  *dockwellv1.DockerStorageGuard
 	DockerStorageCreate bool
@@ -670,6 +672,8 @@ type Note struct {
 // Proposal is a set of edits someone wants to make.
 type Proposal struct {
 	promotionRecovery *promotionRecovery
+	previewProvenance *previewProvenanceMeta
+	previewTeardown   *previewTeardownPlan
 	LossMove          *LossMove
 	FleetMove         *FleetMove
 	Summary           string // what it is for, in the actor's words
@@ -862,6 +866,11 @@ type Plan struct {
 	// Unholds says it lifts a catalog install's hold, as OpenCatalogInstall's does,
 	// which a person applies with a passkey, never a token alone (ADR 0105).
 	Unholds bool `json:",omitempty"`
+	// PreviewTeardown is true when this plan tears down a preview environment
+	// whose deletions passed engine-written provenance verification (ADR 0139).
+	PreviewTeardown     bool                   `json:",omitempty"`
+	PreviewTeardownInfo *previewTeardownPlan   `json:",omitempty"`
+	PreviewProvenance   *previewProvenanceMeta `json:",omitempty"`
 }
 
 // How a change's fingerprint is made, as its record says (ADR 0022).
@@ -1176,6 +1185,7 @@ type item struct {
 	toolbox            *dockwellv1.HostToolboxPlan
 	dockerStorageGuard *resource.DockerStorageGuard
 	dockerMaintenance  *dockwellv1.DockerMaintenance
+	storageIdentity    string
 	// reverses says this item undoes a change, so it takes what that change made
 	// and no more.
 	reverses bool
@@ -1706,7 +1716,26 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	if err := e.markDistributed(ctx, items, changeID); err != nil {
 		return nil, err
 	}
-	plan, err := e.plan(ctx, changeID, items, false, planWith{loss: p.LossMove, fleetMove: p.FleetMove, removal: p.Removes, rollout: p.Rollout, empties: p.Empties, unholds: slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Unholds }), reverts: reverts, rollsBackTo: p.RollsBackTo})
+	if p.previewProvenance != nil {
+		previewServiceStorageIdentities(items, p.previewProvenance)
+	}
+	if p.previewTeardown != nil {
+		if err := e.db.View(ctx, func(tx *store.Tx) error {
+			rows, err := tx.ListPreviewResources(ctx, p.previewTeardown.EnvironmentID, p.previewTeardown.Generation)
+			if err != nil {
+				return err
+			}
+			prov := make(map[string]store.PreviewResource, len(rows))
+			for _, pr := range rows {
+				prov[pr.ResourceID] = pr
+			}
+			previewTeardownStorageIdentities(items, prov)
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+	plan, err := e.plan(ctx, changeID, items, false, planWith{loss: p.LossMove, fleetMove: p.FleetMove, removal: p.Removes, rollout: p.Rollout, empties: p.Empties, unholds: slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Unholds }), reverts: reverts, rollsBackTo: p.RollsBackTo, previewProvenance: p.previewProvenance, previewTeardown: p.previewTeardown})
 	if err != nil {
 		return nil, err
 	}
@@ -2541,6 +2570,9 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool, remov
 			if err != nil {
 				return err
 			}
+			if err := e.checkEnginePreviewFields(ctx, tx, ed, &it); err != nil {
+				return err
+			}
 			it.pull, it.run, it.adopt, it.adoptName, it.reverses, it.observed = ed.Pull, ed.Run, ed.Adopt, ed.AdoptName, ed.Reverses, ed.Observed
 			it.namesBuilder = ed.NamesBuilder
 			it.public = ed.Public
@@ -2665,6 +2697,9 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool, remov
 				}
 				if it.encoded, err = resource.Encode(it.spec); err != nil {
 					return err
+				}
+				if vol, ok := it.spec.(*resourcev1.Volume); ok && vol.GetStorageIdentity() != "" {
+					it.storageIdentity = vol.GetStorageIdentity()
 				}
 				// An edit that left its sensitive values out, which the update kept, and
 				// changes nothing else a reader reads, restates nothing: it rotates nothing,
@@ -3014,6 +3049,9 @@ func (e *Engine) checkName(ref resource.Ref, stored bool) error {
 // change planned before the world moved can't slip through.
 func (e *Engine) check(ctx context.Context, tx *store.Tx, items []item) error {
 	if err := e.refuseLinkedGoing(ctx, tx, items); err != nil {
+		return err
+	}
+	if err := e.checkPreviewZones(ctx, tx, items); err != nil {
 		return err
 	}
 	byID := make(map[string]*item, len(items))
@@ -3784,7 +3822,7 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 	}
 	ref := func(r resource.Ref) string { return fmt.Sprintf("%s|%s|%s", r.Kind, stable(r.Scope), r.Name) }
 
-	plan := &Plan{LossMove: with.loss, FleetMove: with.fleetMove, Removes: removal, Empties: with.empties, Unholds: with.unholds, Notes: lossNotes}
+	plan := &Plan{LossMove: with.loss, FleetMove: with.fleetMove, Removes: removal, Empties: with.empties, Unholds: with.unholds, Notes: lossNotes, PreviewProvenance: with.previewProvenance, PreviewTeardownInfo: with.previewTeardown}
 	// fp is the fingerprint, and plain the one an earlier version would
 	// have made, which differ only in how they digest a spec.
 	keyed, plain := sha256.New(), sha256.New()
@@ -4543,6 +4581,29 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		fmt.Fprintf(fp, "fleet build %s\n", buildFingerprint(b))
 		plan.Notes = append(plan.Notes, fleetBuildNotes(b)...)
 	}
+	if td := with.previewTeardown; td != nil && !rollback && with.resumed == nil {
+		var prov map[string]store.PreviewResource
+		var verifyErr error
+		if err := e.db.View(ctx, func(tx *store.Tx) error {
+			prov, verifyErr = e.verifyPreviewTeardown(ctx, tx, td.EnvironmentID, td.Generation, items, plan)
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+		if verifyErr == nil {
+			applyPreviewTeardownSuppression(plan, items, prov)
+		} else {
+			plan.PreviewTeardown = false
+			info := *td
+			info.BlockedReason = verifyErr.Error()
+			plan.PreviewTeardownInfo = &info
+			plan.Notes = append(plan.Notes, Note{
+				Reason:  "preview_teardown_blocked",
+				Message: verifyErr.Error(),
+			})
+		}
+		fmt.Fprintf(fp, "preview teardown %t|%s|%d\n", plan.PreviewTeardown, td.EnvironmentID, td.Generation)
+	}
 	plan.Fingerprint = hex.EncodeToString(keyed.Sum(nil)[:16])
 	plan.plain = hex.EncodeToString(plain.Sum(nil)[:16])
 	plan.Notes = append(plan.Notes, keyNotes...)
@@ -4761,7 +4822,7 @@ func (e *Engine) planOn(ctx context.Context, agent resource.Agent, server, name 
 		if it.reverses || it.rollback {
 			undoes = reverts
 		}
-		desired[i] = resource.Desired{Ref: it.ref, Toolbox: it.toolbox, DockerMaintenance: it.dockerMaintenance, Spec: it.desiredOn(server), Pull: it.pull, Run: it.runsOn(server), Restart: it.restart, Rollback: it.rollback, Undoes: undoes, Adopt: it.adopt, Restore: it.restoreOn(server), Backup: it.backupOn(server), Move: it.moveOn(server), Install: it.install, Reboot: it.rebootAsked(), Unit: it.unit, Panel: it.panel, Upgrade: it.upgrade, MoveVolumeFrom: it.moveFromOn(server)}
+		desired[i] = resource.Desired{Ref: it.ref, Toolbox: it.toolbox, DockerMaintenance: it.dockerMaintenance, Spec: it.desiredOn(server), Pull: it.pull, Run: it.runsOn(server), Restart: it.restart, Rollback: it.rollback, Undoes: undoes, Adopt: it.adopt, Restore: it.restoreOn(server), Backup: it.backupOn(server), Move: it.moveOn(server), Install: it.install, Reboot: it.rebootAsked(), Unit: it.unit, Panel: it.panel, Upgrade: it.upgrade, MoveVolumeFrom: it.moveFromOn(server), StorageIdentity: it.storageIdentity}
 		desired[i].NeedsRunControl = resource.RunIntent(it.currentOn(server)) != 0
 		desired[i].NeedsPauseControl = resource.RunIntent(it.currentOn(server)) == resourcev1.DesiredRunState_DESIRED_RUN_STATE_PAUSED
 		desired[i].DockerStorageGuard = guards[it.ref]
@@ -5547,10 +5608,14 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		items[i].rollback = rollback
 	}
 	var rollsBackTo int
+	var previewProv *previewProvenanceMeta
+	var previewTD *previewTeardownPlan
 	if asked != nil && asked.plan != nil {
 		rollsBackTo = asked.plan.RollsBackTo
+		previewProv = asked.plan.PreviewProvenance
+		previewTD = asked.plan.PreviewTeardownInfo
 	}
-	plan, err := e.plan(ctx, c.ID, items, rollback, planWith{rollsBackTo: rollsBackTo, loss: lossMoveIn(asked), fleetMove: fleetMoveIn(asked), removal: removalIn(asked), waves: wavesIn(asked), empties: emptiesIn(asked), unholds: unholdsIn(asked), reverts: c.Reverts})
+	plan, err := e.plan(ctx, c.ID, items, rollback, planWith{rollsBackTo: rollsBackTo, loss: lossMoveIn(asked), fleetMove: fleetMoveIn(asked), removal: removalIn(asked), waves: wavesIn(asked), empties: emptiesIn(asked), unholds: unholdsIn(asked), reverts: c.Reverts, previewProvenance: previewProv, previewTeardown: previewTD})
 	if err != nil {
 		return nil, err
 	}
@@ -5629,6 +5694,20 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		}
 
 		if !rollback {
+			if asked != nil && asked.plan != nil && asked.plan.PreviewProvenance != nil {
+				meta := asked.plan.PreviewProvenance
+				if prev, err := tx.GetPreviewByEnvironment(ctx, meta.EnvironmentID); err == nil && store.PreviewIsClosed(prev.State) {
+					return fault.New(ErrStale, "preview %s is already %s, so this pending change cannot be applied. Discard this change or open a new preview instead", prev.EnvironmentName, prev.State)
+				} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+					return err
+				}
+			}
+			if asked != nil && asked.plan != nil && asked.plan.PreviewTeardown && asked.plan.PreviewTeardownInfo != nil {
+				td := asked.plan.PreviewTeardownInfo
+				if _, err := e.verifyPreviewTeardown(ctx, tx.Tx, td.EnvironmentID, td.Generation, items, plan); err != nil {
+					return err
+				}
+			}
 			if err := e.checkFleetCacheReview(ctx, tx.Tx, plan.FleetMove); err != nil {
 				return err
 			}
@@ -5803,6 +5882,14 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 			// its credential (ADR 0046 and ADR 0113).
 			if spec == nil || gitHookSourceChanged(it.current, it.spec) {
 				if err := forgetHooks(ctx, tx, rev.ID, c.ID, by, now, spec == nil); err != nil {
+					return err
+				}
+			}
+		}
+		if !rollback && asked != nil && asked.plan != nil && asked.plan.PreviewProvenance != nil {
+			meta := asked.plan.PreviewProvenance
+			for _, pr := range previewProvenanceForItems(items, meta.EnvironmentID, meta.Generation, c.ID) {
+				if err := tx.RecordPreviewResource(ctx, pr); err != nil {
 					return err
 				}
 			}
@@ -7697,6 +7784,9 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 			it.panel = panelIn(planned, ref)
 			it.toolbox = toolboxIn(planned, ref)
 			it.dockerMaintenance = dockerMaintenanceIn(planned, ref)
+			if vol, ok := it.spec.(*resourcev1.Volume); ok && vol.GetStorageIdentity() != "" {
+				it.storageIdentity = vol.GetStorageIdentity()
+			}
 			if it.toolbox != nil {
 				it.servers = ci.Servers
 			}
@@ -7707,6 +7797,21 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 				return err
 			}
 			items = append(items, it)
+		}
+		if planned != nil && planned.plan != nil && planned.plan.PreviewProvenance != nil {
+			previewServiceStorageIdentities(items, planned.plan.PreviewProvenance)
+		}
+		if planned != nil && planned.plan != nil && planned.plan.PreviewTeardownInfo != nil {
+			td := planned.plan.PreviewTeardownInfo
+			rows, err := tx.ListPreviewResources(ctx, td.EnvironmentID, td.Generation)
+			if err != nil {
+				return err
+			}
+			prov := make(map[string]store.PreviewResource, len(rows))
+			for _, pr := range rows {
+				prov[pr.ResourceID] = pr
+			}
+			previewTeardownStorageIdentities(items, prov)
 		}
 		if recovery := promotionRecoveryIn(planned); recovery != nil {
 			if len(items) != len(c.Items) {
@@ -7858,7 +7963,13 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 			}
 		}
 	}
-	plan, err := e.plan(ctx, c.ID, items, false, planWith{fleetMove: move, moveCleanup: cutover, removal: removalIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts, resumed: planned.plan})
+	var resumePreviewProv *previewProvenanceMeta
+	var resumePreviewTD *previewTeardownPlan
+	if planned != nil && planned.plan != nil {
+		resumePreviewProv = planned.plan.PreviewProvenance
+		resumePreviewTD = planned.plan.PreviewTeardownInfo
+	}
+	plan, err := e.plan(ctx, c.ID, items, false, planWith{fleetMove: move, moveCleanup: cutover, removal: removalIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts, resumed: planned.plan, previewProvenance: resumePreviewProv, previewTeardown: resumePreviewTD})
 	if err != nil {
 		defer e.letGo(ctx, changeID)
 		if len(items) > 0 && !slices.ContainsFunc(items, func(it item) bool { return !it.resumeDNSMove }) && ctx.Err() == nil {
@@ -8055,7 +8166,23 @@ func (e *Engine) current(ctx context.Context, tx *store.Tx, c store.Change, aske
 		it.toolbox = toolboxIn(asked, ref)
 		it.dockerMaintenance = dockerMaintenanceIn(asked, ref)
 		it.dockerStorageGuard = dockerStorageGuardIn(asked, ref)
+		if vol, ok := it.spec.(*resourcev1.Volume); ok && vol.GetStorageIdentity() != "" {
+			it.storageIdentity = vol.GetStorageIdentity()
+		}
 		items = append(items, it)
+	}
+	if asked != nil && asked.plan != nil && asked.plan.PreviewProvenance != nil {
+		previewServiceStorageIdentities(items, asked.plan.PreviewProvenance)
+	}
+	if asked != nil && asked.plan != nil && asked.plan.PreviewTeardownInfo != nil {
+		td := asked.plan.PreviewTeardownInfo
+		if rows, err := tx.ListPreviewResources(ctx, td.EnvironmentID, td.Generation); err == nil {
+			prov := make(map[string]store.PreviewResource, len(rows))
+			for _, pr := range rows {
+				prov[pr.ResourceID] = pr
+			}
+			previewTeardownStorageIdentities(items, prov)
+		}
 	}
 	if recovery := promotionRecoveryIn(asked); recovery != nil {
 		if err := e.configurePromotionRecovery(ctx, tx, recovery, items); err != nil {
@@ -9458,6 +9585,9 @@ func (e *Engine) Undo(ctx context.Context, changeID string, by By) (*Plan, error
 	if removes := removalIn(took); removes != nil {
 		return nil, fault.New(ErrCantUndo, "a removal can't be undone: %s took %s out of the fleet. Join it again with a new ticket from Add server", changeID, cmp.Or(removes.Name, removes.Server))
 	}
+	if took.plan != nil && (took.plan.PreviewTeardown || took.plan.PreviewTeardownInfo != nil) {
+		return nil, fault.New(ErrCantUndo, "a preview teardown cannot be undone because its volumes were removed immediately. Open a new preview generation instead")
+	}
 	if took.any(func(r *ResourcePlan) bool { return r.Unit != nil }) {
 		return e.undoUnits(ctx, c, took.plan, by)
 	}
@@ -9482,6 +9612,17 @@ func (e *Engine) Undo(ctx context.Context, changeID string, by By) (*Plan, error
 	}
 	if restoresRemovedPostgresReplica(took, edits) {
 		return nil, fault.New(ErrCantUndo, "%s", pgreplica.RemovalNeedsNewPlan)
+	}
+	var previewEnvName string
+	var inPreview bool
+	if err := e.db.View(ctx, func(tx *store.Tx) error {
+		previewEnvName, inPreview = e.touchesPreviewEnvironment(ctx, tx, edits)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if inPreview {
+		return nil, fault.New(ErrCantUndo, "changes in preview environment %s cannot be undone. Redeploy or Close the preview instead", previewEnvName)
 	}
 	plan, err := took.whole()
 	if err != nil {

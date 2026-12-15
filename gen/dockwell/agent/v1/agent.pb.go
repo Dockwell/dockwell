@@ -2458,6 +2458,10 @@ type Hello struct {
 	RetiredDatabaseExport bool `protobuf:"varint,694,opt,name=retired_database_export,json=retiredDatabaseExport,proto3" json:"retired_database_export,omitempty"`
 	// Supports write leases and promotion for MySQL, MariaDB, Redis and Valkey.
 	DatabaseFailoverEngines bool `protobuf:"varint,720,opt,name=database_failover_engines,json=databaseFailoverEngines,proto3" json:"database_failover_engines,omitempty"`
+	// Supports preview storage identity labels, immediate verified removal, exact
+	// planned named mounts without anonymous volumes, and clean container replacement
+	// (ADR 0139).
+	PreviewStorage bool `protobuf:"varint,750,opt,name=preview_storage,json=previewStorage,proto3" json:"preview_storage,omitempty"`
 	// Fleet build distribution uses fields 580 through 589 (ADR 0122).
 	FleetImages            bool `protobuf:"varint,580,opt,name=fleet_images,json=fleetImages,proto3" json:"fleet_images,omitempty"`
 	PostgresReplicas       bool `protobuf:"varint,550,opt,name=postgres_replicas,json=postgresReplicas,proto3" json:"postgres_replicas,omitempty"`
@@ -2846,6 +2850,13 @@ func (x *Hello) GetRetiredDatabaseExport() bool {
 func (x *Hello) GetDatabaseFailoverEngines() bool {
 	if x != nil {
 		return x.DatabaseFailoverEngines
+	}
+	return false
+}
+
+func (x *Hello) GetPreviewStorage() bool {
+	if x != nil {
+		return x.PreviewStorage
 	}
 	return false
 }
@@ -17239,8 +17250,12 @@ type DesiredResource struct {
 	UpgradeAgent *UpgradeAgent `protobuf:"bytes,351,opt,name=upgrade_agent,json=upgradeAgent,proto3" json:"upgrade_agent,omitempty"`
 	// Restarts only this exact Engine instance (ADR 0107).
 	ExactRestartId string `protobuf:"bytes,408,opt,name=exact_restart_id,json=exactRestartId,proto3" json:"exact_restart_id,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Engine-written storage identity for a preview volume, carried on create and
+	// delete so the agent labels it on create and verifies it before immediate
+	// removal (ADR 0139).
+	StorageIdentity string `protobuf:"bytes,750,opt,name=storage_identity,json=storageIdentity,proto3" json:"storage_identity,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *DesiredResource) Reset() {
@@ -17465,6 +17480,13 @@ func (x *DesiredResource) GetUpgradeAgent() *UpgradeAgent {
 func (x *DesiredResource) GetExactRestartId() string {
 	if x != nil {
 		return x.ExactRestartId
+	}
+	return ""
+}
+
+func (x *DesiredResource) GetStorageIdentity() string {
+	if x != nil {
+		return x.StorageIdentity
 	}
 	return ""
 }
@@ -29949,7 +29971,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x05Heard\x12\x12\n" +
 	"\x04last\x18\x01 \x01(\tR\x04last\"\n" +
 	"\n" +
-	"\bDraining\"\xc0\"\n" +
+	"\bDraining\"\xea\"\n" +
 	"\x05Hello\x12\x1e\n" +
 	"\n" +
 	"port_paths\x18\xa8\x05 \x01(\bR\tportPaths\x12@\n" +
@@ -29961,7 +29983,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x18database_failover_states\x18\xb4\x05 \x03(\v2-.dockwell.agent.v1.DatabaseFailoverAgentStateR\x16databaseFailoverStates\x125\n" +
 	"\x16database_failover_sync\x18\xb5\x05 \x01(\bR\x14databaseFailoverSync\x127\n" +
 	"\x17retired_database_export\x18\xb6\x05 \x01(\bR\x15retiredDatabaseExport\x12;\n" +
-	"\x19database_failover_engines\x18\xd0\x05 \x01(\bR\x17databaseFailoverEngines\x12\"\n" +
+	"\x19database_failover_engines\x18\xd0\x05 \x01(\bR\x17databaseFailoverEngines\x12(\n" +
+	"\x0fpreview_storage\x18\xee\x05 \x01(\bR\x0epreviewStorage\x12\"\n" +
 	"\ffleet_images\x18\xc4\x04 \x01(\bR\vfleetImages\x12,\n" +
 	"\x11postgres_replicas\x18\xa6\x04 \x01(\bR\x10postgresReplicas\x129\n" +
 	"\x18database_replica_engines\x18\xce\x04 \x01(\bR\x16databaseReplicaEngines\x12-\n" +
@@ -30999,7 +31022,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x06script\x18\x03 \x01(\fR\x06script\x12#\n" +
 	"\rscript_sha256\x18\x04 \x01(\tR\fscriptSha256\x12\x16\n" +
 	"\x06mirror\x18\x05 \x01(\tR\x06mirror\x12#\n" +
-	"\rcosign_mirror\x18\x06 \x01(\tR\fcosignMirror\"\x8b\n" +
+	"\rcosign_mirror\x18\x06 \x01(\tR\fcosignMirror\"\xb7\n" +
 	"\n" +
 	"\x0fDesiredResource\x12@\n" +
 	"\fhost_toolbox\x18\x80\x04 \x01(\v2\x1c.dockwell.v1.HostToolboxPlanR\vhostToolbox\x12N\n" +
@@ -31032,7 +31055,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x17build_git_bundle_stream\x18\xee\x02 \x01(\x04R\x14buildGitBundleStream\x125\n" +
 	"\x05panel\x18\xcd\x02 \x01(\v2\x1e.dockwell.agent.v1.PanelActionR\x05panel\x12E\n" +
 	"\rupgrade_agent\x18\xdf\x02 \x01(\v2\x1f.dockwell.agent.v1.UpgradeAgentR\fupgradeAgent\x12)\n" +
-	"\x10exact_restart_id\x18\x98\x03 \x01(\tR\x0eexactRestartIdB\a\n" +
+	"\x10exact_restart_id\x18\x98\x03 \x01(\tR\x0eexactRestartId\x12*\n" +
+	"\x10storage_identity\x18\xee\x05 \x01(\tR\x0fstorageIdentityB\a\n" +
 	"\x05_spec\"\x80\x02\n" +
 	"\vPanelAction\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12,\n" +

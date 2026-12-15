@@ -189,7 +189,10 @@ type Decision struct {
 	// PortPaths are the port paths, by key, of links to a database on another
 	// server that the service reads: its runtime makes the environment's bridge and
 	// starts nothing until each is held at both ends (ADR 0134).
-	PortPaths              []string                 `json:",omitempty"`
+	PortPaths []string `json:",omitempty"`
+	// StorageIdentity is the engine-written storage identity for a preview
+	// volume step, verified on create and immediate removal (ADR 0139).
+	StorageIdentity        string                   `json:",omitempty"`
 	UpdateSchedule         *v1.UpdateScheduleReview `json:",omitempty"`
 	UpdateScheduleEvidence string                   `json:",omitempty"`
 	Toolbox                *ToolboxPlan             `json:",omitempty"`

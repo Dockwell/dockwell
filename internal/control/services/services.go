@@ -452,6 +452,9 @@ func (h *Handler) DeployService(ctx context.Context, req *connect.Request[dockwe
 		TokenID: tokenID, AllowedRepository: allowedRepo,
 	}
 	c, err := h.editService(ctx, m.GetId(), m.GetProject(), m.GetEnvironment(), intent, func(ctx context.Context, name string, svc *resourcev1.Service) (editing, error) {
+		if svc.GetPreview() {
+			return editing{}, authapi.ReasonError(connect.CodeFailedPrecondition, fmt.Errorf("%s runs in a preview environment, so direct deploys are refused. Redeploy or Close the preview instead", name), "preview_managed")
+		}
 		if b := svc.GetBuild(); b != nil {
 			if origin != nil {
 				return editing{}, authapi.Invalid(errors.New("this app builds from Git. Use an app that runs a prebuilt image for CI deploys"))

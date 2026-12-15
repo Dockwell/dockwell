@@ -2187,6 +2187,7 @@ func planProto(r *revision.Record) *dockwellv1.Plan {
 	}
 	out.StalePostgresPromotion = p.HasStalePostgresPromotion()
 	out.ArmsDatabaseFailover = p.HasDatabaseFailoverArm()
+	out.PreviewTeardown = p.PreviewTeardown
 	if rm := p.Removes; rm != nil {
 		out.Removes = &dockwellv1.ServerRemoval{ServerId: rm.Server, ServerName: rm.Name, Compromised: rm.Compromised}
 	}
@@ -2354,6 +2355,7 @@ var codes = []struct {
 	{revision.ErrAlreadyExists, connect.CodeInvalidArgument, "already_exists"},
 	{revision.ErrStale, connect.CodeFailedPrecondition, "plan_stale"},
 	{revision.ErrPlanChanged, connect.CodeFailedPrecondition, "plan_changed"},
+	{revision.ErrPreviewTeardownBlocked, connect.CodeFailedPrecondition, "preview_teardown_blocked"},
 	{revision.ErrNotPlanned, connect.CodeFailedPrecondition, "not_planned"},
 	{revision.ErrBusy, connect.CodeFailedPrecondition, "busy"},
 	{revision.ErrCantUndo, connect.CodeFailedPrecondition, "cant_undo"},

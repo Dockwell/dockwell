@@ -5,6 +5,9 @@ package container
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -807,9 +810,12 @@ func (d *Docker) startFirst(ctx context.Context, t Target, spec *resourcev1.Cont
 	if keep != nil && keep.temp && slices.ContainsFunc(others, func(o *instance) bool { return o.number == keep.number }) {
 		others, keep = append(others, keep), nil
 	}
-	for _, old := range others {
-		if err := d.keep(ctx, t, covered(old.Container, spec)); err != nil {
-			return err
+	isPreview := spec.GetLabels()[binding.PreviewLabelKey] == "true"
+	if !isPreview {
+		for _, old := range others {
+			if err := d.keep(ctx, t, covered(old.Container, spec)); err != nil {
+				return err
+			}
 		}
 	}
 	if keep != nil && keep.temp {
@@ -1083,12 +1089,15 @@ func (d *Docker) stopFirst(ctx context.Context, t Target, spec *resourcev1.Conta
 			return owned(Target{Name: final, Project: t.Project, Service: t.Service}, c)
 		}
 	}
-	for _, old := range others {
-		if keep != nil && old.ID == keep.ID {
-			continue
-		}
-		if err := d.keep(ctx, t, covered(old.Container, spec)); err != nil {
-			return err
+	isPreview := spec.GetLabels()[binding.PreviewLabelKey] == "true"
+	if !isPreview {
+		for _, old := range others {
+			if keep != nil && old.ID == keep.ID {
+				continue
+			}
+			if err := d.keep(ctx, t, covered(old.Container, spec)); err != nil {
+				return err
+			}
 		}
 	}
 	name := final
@@ -1114,8 +1123,10 @@ func (d *Docker) stopFirst(ctx context.Context, t Target, spec *resourcev1.Conta
 				return err
 			}
 			if left != nil {
-				if err := d.keep(ctx, t, imageVolumes(left)); err != nil {
-					return err
+				if !isPreview {
+					if err := d.keep(ctx, t, imageVolumes(left)); err != nil {
+						return err
+					}
 				}
 				if err := d.removeMountedContainer(ctx, left); err != nil {
 					return err
@@ -1395,6 +1406,16 @@ func (d *Docker) make(ctx context.Context, t Target, spec *resourcev1.Container,
 			return "", nil, discard(fmt.Errorf("Docker did not create the container with local image %s. Load it before deploying", pin))
 		}
 	}
+	if spec.GetLabels()[binding.PreviewLabelKey] == "true" {
+		if err := d.verifyPreviewMounts(ctx, t, spec, id); err != nil {
+			// Remove the created container together with any anonymous volume Docker made for it.
+			_ = d.Client.RemoveOneOff(ctx, id)
+			d.portChecks.Delete(id)
+			d.firstStarts.Delete(id)
+			undo()
+			return "", nil, resource.FailedAt(err, time.Now())
+		}
+	}
 	if want := spec.GetDesiredRunState(); want != 0 {
 		record := runRecord{State: want, Policy: spec.GetRestart(), Retries: spec.GetRestartRetries()}
 		if err := d.rememberRun(id, record); err != nil {
@@ -1473,3 +1494,158 @@ func rolloutImage(spec *resourcev1.Container, dec *resource.Decision, old *docke
 
 // numberLabel is the container-number label of what is made at t.
 func numberLabel(t Target) string { return strconv.Itoa(max(t.Number, 1)) }
+
+// verifyPreviewMounts checks before starting a preview container that Docker
+// gave it exactly the planned named preview volumes and no anonymous volumes,
+// bind mounts, or extra mounts (ADR 0139).
+func (d *Docker) verifyPreviewMounts(ctx context.Context, t Target, spec *resourcev1.Container, id string) error {
+	expected := make(map[string]string, len(spec.GetMounts()))
+	for _, m := range spec.GetMounts() {
+		vol := m.GetVolume()
+		if vol == "" || m.GetExternal() {
+			return fmt.Errorf("the preview container %s has a non-preview mount at %s, so it did not start. Remove host mounts and external volumes from the preview and redeploy", t.Name, m.GetTarget())
+		}
+		expected[m.GetTarget()] = t.VolumeName(m)
+	}
+	observed, err := d.Client.InspectContainer(ctx, id)
+	if err != nil {
+		return fmt.Errorf("could not inspect the preview container %s before starting it (%w), so it did not start. Retry the preview deploy", t.Name, err)
+	}
+	seen := make(map[string]bool, len(observed.Mounts))
+	for _, m := range observed.Mounts {
+		wantName, ok := expected[m.Destination]
+		if !ok || m.Type != "volume" || anonymous(m.Name) || m.Name != wantName {
+			return fmt.Errorf("the preview container %s has an unexpected mount at %s (%s %s), so it did not start. Inspect the image's VOLUME declarations or update the agent, then redeploy the preview", t.Name, m.Destination, m.Type, m.Name)
+		}
+		seen[m.Destination] = true
+	}
+	for dst := range expected {
+		if !seen[dst] {
+			return fmt.Errorf("the preview container %s is missing its planned volume mount at %s, so it did not start. Retry the preview deploy", t.Name, dst)
+		}
+	}
+	return nil
+}
+
+// EnsurePreviewImageVolumes inspects a built preview service's image right after
+// the build and before creating its container, creating named preview volumes
+// tagged with the generation's storage identity for every image VOLUME not
+// already covered by app.Mounts (ADR 0139, section 2).
+func (d *Docker) EnsurePreviewImageVolumes(ctx context.Context, t Target, app *resourcev1.Container, identityPrefix string) error {
+	if app.GetImage() == "" || identityPrefix == "" {
+		return nil
+	}
+	img, err := d.Client.InspectImage(ctx, app.GetImage())
+	if err != nil {
+		return fmt.Errorf("could not inspect preview image %s for VOLUME declarations (%w), so %s did not start. Rebuild and redeploy the preview", app.GetImage(), err, t.Name)
+	}
+	if img.Config == nil || len(img.Config.Volumes) == 0 {
+		return nil
+	}
+	mounted := mountTargets(app)
+	paths := slices.Sorted(maps.Keys(img.Config.Volumes))
+	var addedTargets []string
+	for _, p := range paths {
+		if mounted[p] {
+			continue
+		}
+		sum := sha256.Sum256([]byte(t.Service + "\x00" + p))
+		volName := "img-build-" + hex.EncodeToString(sum[:4])
+		fullName := t.VolumeName(&resourcev1.Mount{Source: &resourcev1.Mount_Volume{Volume: volName}})
+		storageID := identityPrefix + ":" + volName
+		if d.Deleted != nil {
+			if kept, err := d.Deleted.Has(fullName); err != nil {
+				return fmt.Errorf("could not check deleted volumes before creating %s: %w", fullName, err)
+			} else if kept {
+				return fmt.Errorf("the preview image volume %s is already kept from an earlier deletion, so it cannot be created empty. Remove the kept volume or open a new preview generation", fullName)
+			}
+		}
+		existing, err := d.Client.InspectVolume(ctx, fullName)
+		switch {
+		case err == nil:
+			if existing.Labels[docker.LabelPreviewStorageIdentity] != storageID {
+				return fmt.Errorf("a volume named %s already exists without matching preview storage identity %s, so %s did not start. Remove the conflicting volume or open a new preview generation", fullName, storageID, t.Name)
+			}
+		case docker.IsNotFound(err):
+			labels := map[string]string{
+				docker.LabelPreviewStorageIdentity: storageID,
+			}
+			if t.Project != "" {
+				labels[docker.LabelProject] = t.Project
+				labels[docker.LabelVolume] = volName
+			}
+			if _, err := d.Client.CreateVolume(ctx, &docker.VolumeCreate{
+				Name:   fullName,
+				Driver: "local",
+				Labels: labels,
+			}); err != nil {
+				return fmt.Errorf("could not create preview image volume %s for %s: %w. Free disk space or check Docker, then redeploy the preview", fullName, p, err)
+			}
+		default:
+			return fmt.Errorf("could not inspect preview image volume %s: %w", fullName, err)
+		}
+		app.Mounts = append(app.Mounts, &resourcev1.Mount{
+			Source: &resourcev1.Mount_Volume{Volume: volName},
+			Target: p,
+		})
+		mounted[p] = true
+		addedTargets = append(addedTargets, p)
+	}
+	if len(addedTargets) > 0 {
+		raw, err := json.Marshal(addedTargets)
+		if err != nil {
+			return err
+		}
+		if app.Labels == nil {
+			app.Labels = map[string]string{}
+		}
+		app.Labels[binding.PreviewImageVolumesLabelKey] = string(raw)
+	}
+	return nil
+}
+
+// RemovePreviewImageVolumes removes every named preview volume created for a
+// built preview service's image VOLUMEs under identityPrefix after verifying no
+// container (running or stopped) mounts it (ADR 0139, section 2).
+func (d *Docker) RemovePreviewImageVolumes(ctx context.Context, identityPrefix string) error {
+	if identityPrefix == "" {
+		return nil
+	}
+	vols, err := d.Client.ListVolumes(ctx, docker.LabelPreviewStorageIdentity)
+	if err != nil {
+		return fmt.Errorf("could not list volumes to clean up preview image volumes: %w. Retry teardown", err)
+	}
+	prefix := identityPrefix + ":"
+	var mine []docker.Volume
+	for i := range vols {
+		if strings.HasPrefix(vols[i].Labels[docker.LabelPreviewStorageIdentity], prefix) {
+			mine = append(mine, vols[i])
+		}
+	}
+	if len(mine) == 0 {
+		return nil
+	}
+	for i := range mine {
+		name := mine[i].Name
+		containers, err := d.Client.ListContainers(ctx, map[string][]string{"volume": {name}})
+		if err != nil {
+			return fmt.Errorf("could not list containers before removing preview image volume %s: %w. Retry teardown", name, err)
+		}
+		var users []string
+		for j := range containers {
+			c := &containers[j]
+			if len(c.Names) > 0 {
+				users = append(users, strings.TrimPrefix(c.Names[0], "/"))
+			} else {
+				users = append(users, c.ID)
+			}
+		}
+		if len(users) > 0 {
+			return fmt.Errorf("containers still mount the preview image volume %s (%s), so it cannot be removed. Stop and remove those containers first, then retry teardown", name, strings.Join(users, ", "))
+		}
+		if err := d.Client.RemoveVolume(ctx, name); err != nil && !docker.IsNotFound(err) {
+			return fmt.Errorf("could not remove preview image volume %s: %w. Retry teardown", name, err)
+		}
+	}
+	return nil
+}

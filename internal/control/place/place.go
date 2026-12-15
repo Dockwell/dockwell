@@ -128,6 +128,12 @@ func (pl *Placer) Of(ctx context.Context, objectID string) ([]Place, error) {
 	switch prefix {
 	case id.Server, id.Organization:
 		return []Place{Install}, nil
+	case id.Preview:
+		p, err := tx.GetPreview(ctx, objectID)
+		if err != nil {
+			return nil, err
+		}
+		return []Place{{Project: p.ProjectID, Environment: p.SourceEnvironmentID}}, nil
 	case id.Change:
 		c, err := tx.GetChange(ctx, objectID)
 		if err != nil {
