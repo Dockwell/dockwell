@@ -20,12 +20,13 @@ import {
   StatusBadge,
   Tag,
   TextField,
-  useToast,
+  Toast,
 } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useMemo, useState } from "react";
 
 import { sentence } from "../../lib/errors";
+import { formatDay } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
 import { useTimeWords } from "../../lib/time";
 import { useMay } from "../auth/may";
@@ -78,8 +79,12 @@ export function AppPreviews() {
   const places = usePlaces();
   const transport = useTransport();
   const changeSheet = useChangeSheet();
-  const toast = useToast();
   const may = useMay();
+  const [feedback, setFeedback] = useState<{
+    tone: "healthy" | "warning" | "critical" | "info";
+    title: string;
+    description?: string;
+  } | null>(null);
 
   const envId = environmentOf(service);
   const place = places.place(envId);
@@ -141,17 +146,17 @@ export function AppPreviews() {
       if (res.change?.id) {
         changeSheet.open({ kind: "review", id: res.change.id });
       } else {
-        toast.show({
+        setFeedback({
           tone: "healthy",
           title: p.pullRequest > 0 ? t`Closed preview #${p.pullRequest}` : t`Closed preview ${p.branch}`,
         });
       }
       void query.refetch();
     } catch (err) {
-      toast.show({
+      setFeedback({
         tone: "critical",
         title: t`Can't close preview`,
-        detail: sentence(err),
+        description: sentence(err),
       });
     } finally {
       setBusyId(null);
@@ -168,10 +173,10 @@ export function AppPreviews() {
       }
       void query.refetch();
     } catch (err) {
-      toast.show({
+      setFeedback({
         tone: "critical",
         title: t`Can't redeploy preview`,
-        detail: sentence(err),
+        description: sentence(err),
       });
     } finally {
       setBusyId(null);
@@ -187,16 +192,16 @@ export function AppPreviews() {
         project: p.projectId,
         commit: p.headCommit || p.commit,
       });
-      toast.show({
+      setFeedback({
         tone: "healthy",
         title: t`Revoked approval for ${shortCommit(p.headCommit || p.commit)}`,
       });
       void query.refetch();
     } catch (err) {
-      toast.show({
+      setFeedback({
         tone: "critical",
         title: t`Can't revoke approval`,
-        detail: sentence(err),
+        description: sentence(err),
       });
     } finally {
       setBusyId(null);
@@ -344,7 +349,10 @@ export function AppPreviews() {
       {approving ? (
         <PreviewApproveSheet
           preview={approving}
-          onApproved={() => void query.refetch()}
+          onApproved={(msg) => {
+            setFeedback({ tone: "healthy", title: msg.title, description: msg.description });
+            void query.refetch();
+          }}
           onClose={() => setApproving(null)}
         />
       ) : null}
@@ -360,6 +368,18 @@ export function AppPreviews() {
           }}
           onClose={() => setOpeningBranch(false)}
         />
+      ) : null}
+
+      {feedback ? (
+        <div className="dw-toaster">
+          <Toast
+            tone={feedback.tone}
+            title={feedback.title}
+            description={feedback.description}
+            duration={6000}
+            onClose={() => setFeedback(null)}
+          />
+        </div>
       ) : null}
     </div>
   );
@@ -390,7 +410,7 @@ function PreviewCard({
   onRevoke: () => void;
   onViewChange: (changeId: string) => void;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const time = useTimeWords();
   const titleId = `preview-${preview.id}`;
   const approveNeeded = needsApproval(preview);
@@ -501,8 +521,8 @@ function PreviewCard({
       ? t`More actions for pull request ${preview.pullRequest}`
       : t`More actions for preview ${preview.branch}`;
 
-  const created = preview.createdAt ? time.ago(timestampDate(preview.createdAt)) : "";
-  const expires = preview.expiresAt ? time.date(timestampDate(preview.expiresAt)) : "";
+  const created = preview.createdAt ? time.ago(timestampDate(preview.createdAt), Date.now()) : "";
+  const expires = preview.expiresAt ? formatDay(timestampDate(preview.expiresAt), i18n.locale) : "";
 
   return (
     <article className="dw-panel" aria-labelledby={titleId}>
@@ -693,8 +713,7 @@ function PreviewRulesPanel({ policy, activeCount }: { policy: PreviewPolicy; act
 }
 
 function RecentlyClosedPanel({ previews }: { previews: readonly Preview[] }) {
-  const { t } = useLingui();
-  const time = useTimeWords();
+  const { t, i18n } = useLingui();
   const recent = previews.slice(0, 8);
 
   const reasonWord = (p: Preview) => {
@@ -726,7 +745,7 @@ function RecentlyClosedPanel({ previews }: { previews: readonly Preview[] }) {
       </div>
       <ul className="preview-closed-list">
         {recent.map((p) => {
-          const when = p.closedAt ? time.date(timestampDate(p.closedAt)) : "";
+          const when = p.closedAt ? formatDay(timestampDate(p.closedAt), i18n.locale) : "";
           return (
             <li key={p.id} className="preview-closed-item">
               <span className="preview-card-number">{p.pullRequest > 0 ? `#${p.pullRequest}` : `g${p.generation}`}</span>

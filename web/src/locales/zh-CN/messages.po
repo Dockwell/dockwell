@@ -5692,6 +5692,9 @@ msgstr "会打开计划"
 msgid "Overview"
 msgstr "概览"
 
+msgid "Previews"
+msgstr "预览"
+
 msgid "Putting <0>{image}</0> back failed, {ago}"
 msgstr "恢复 <0>{image}</0> 失败，{ago}"
 
@@ -6212,6 +6215,210 @@ msgstr "{server} 已宕机。它可能仍在运行。"
 
 msgid "{server} is waiting for its agent. It may well be running."
 msgstr "{server} 正在等待代理连接。它可能仍在运行。"
+
+msgid "Active"
+msgstr "运行中"
+
+msgid "Approve"
+msgstr "批准"
+
+msgid "Approve with passkey"
+msgstr "使用通行密钥批准"
+
+#. placeholder {0}: preview.authorizedBy
+msgid "Approved by {0}"
+msgstr "由 {0} 批准"
+
+msgid "Assigned when deployed"
+msgstr "部署时分配"
+
+msgid "At most {limit} at a time"
+msgstr "同时最多 {limit} 个"
+
+msgid "Branch"
+msgstr "分支"
+
+msgid "Branches opened by hand"
+msgstr "手动打开的分支"
+
+msgid "Build log"
+msgstr "构建日志"
+
+msgid "Building"
+msgstr "正在构建"
+
+msgid "Can't close preview"
+msgstr "无法关闭预览"
+
+msgid "Can't load previews"
+msgstr "无法加载预览"
+
+msgid "Can't open preview"
+msgstr "无法打开预览"
+
+msgid "Can't redeploy preview"
+msgstr "无法重新部署预览"
+
+msgid "Can't revoke approval"
+msgstr "无法撤销批准"
+
+msgid "Capabilities"
+msgstr "权限能力"
+
+msgid "Close preview"
+msgstr "关闭预览"
+
+msgid "Closed"
+msgstr "已关闭"
+
+#. placeholder {0}: p.pullRequest
+msgid "Closed preview #{0}"
+msgstr "已关闭预览 #{0}"
+
+#. placeholder {0}: p.branch
+msgid "Closed preview {0}"
+msgstr "已关闭预览 {0}"
+
+msgid "Closes"
+msgstr "关闭条件"
+
+msgid "Closing"
+msgstr "正在关闭"
+
+msgid "Connect GitHub"
+msgstr "连接 GitHub"
+
+msgid "Create for"
+msgstr "创建范围"
+
+msgid "Every open pull request"
+msgstr "每个开启的拉取请求"
+
+msgid "Every pull request, including drafts"
+msgstr "每个拉取请求（包括草稿）"
+
+msgid "Expired"
+msgstr "已过期"
+
+msgid "Fork"
+msgstr "复刻"
+
+msgid "Grant Pull requests permission on GitHub to discover and update pull request previews. Branch previews still work."
+msgstr "在 GitHub 授予 Pull requests 权限以发现和更新拉取请求预览。分支预览仍可正常使用。"
+
+msgid "Limit"
+msgstr "限速"
+
+msgid "Loading previews"
+msgstr "正在加载预览"
+
+msgid "Merged"
+msgstr "已合并"
+
+#. placeholder {0}: preview.branch
+msgid "More actions for preview {0}"
+msgstr "预览 {0} 的更多操作"
+
+#. placeholder {0}: preview.pullRequest
+msgid "More actions for pull request {0}"
+msgstr "拉取请求 #{0} 的更多操作"
+
+msgid "Name the Git branch to preview, such as feature/login."
+msgstr "填写要预览的 Git 分支名，例如 feature/login。"
+
+#. placeholder {0}: shortCommit(headCommit)
+msgid "New commit {0} waiting"
+msgstr "新提交 {0} 等待中"
+
+msgid "No open previews yet"
+msgstr "暂无打开的预览"
+
+msgid "On expiry"
+msgstr "到期时"
+
+msgid "On merge"
+msgstr "合并时"
+
+msgid "On merge or close, or after {ttl} days."
+msgstr "合并或关闭时，或 {ttl} 天后。"
+
+msgctxt "open a preview at its URL"
+msgid "Open"
+msgstr "打开"
+
+msgid "Open a pull request on GitHub or preview a branch by hand."
+msgstr "在 GitHub 上打开拉取请求，或手动预览分支。"
+
+msgid "Or {expires}"
+msgstr "或 {expires}"
+
+msgid "Preview a branch"
+msgstr "预览分支"
+
+msgid "Preview rules"
+msgstr "预览规则"
+
+msgid "Preview rules need a new editor"
+msgstr "预览规则需要新的编辑者"
+
+msgid "Previews aren't enabled for this environment"
+msgstr "此环境尚未启用预览"
+
+msgid "Previews need a DNS provider and preview rules on this environment. Connect GitHub as an app for pull request previews, or configure rules with <0>dockwell previews rules</0>."
+msgstr "预览需要此环境配置 DNS 服务商和预览规则。以应用方式连接 GitHub 可启用拉取请求预览，或使用 <0>dockwell previews rules</0> 配置规则。"
+
+msgid "Pull request previews"
+msgstr "拉取请求预览"
+
+msgid "Pull request previews need GitHub permission"
+msgstr "拉取请求预览需要 GitHub 权限"
+
+msgid "Pull requests labelled"
+msgstr "带有标签的拉取请求"
+
+msgid "Recently closed"
+msgstr "最近关闭"
+
+msgid "Reopened"
+msgstr "已重新打开"
+
+msgid "Repository"
+msgstr "仓库"
+
+msgid "Resolved once to its commit and pinned across retries."
+msgstr "解析一次为对应提交，并在重试时固定。"
+
+msgid "Revoke approval"
+msgstr "撤销批准"
+
+#. placeholder {0}: shortCommit(p.headCommit || p.commit)
+msgid "Revoked approval for {0}"
+msgstr "已撤销对 {0} 的批准"
+
+msgid "Storage deleted"
+msgstr "存储已删除"
+
+msgid "Unlabeled"
+msgstr "已移除标签"
+
+msgid "Update permissions on GitHub"
+msgstr "在 GitHub 更新权限"
+
+msgid "View deploy"
+msgstr "查看部署"
+
+msgid "Waiting"
+msgstr "等待中"
+
+msgid "Waiting for approval"
+msgstr "等待批准"
+
+#. placeholder {0}: openPreviews.length
+msgid "{0} open · {freeSlots} of {maxPreviews} slots free"
+msgstr "{0} 个打开 · 剩余 {freeSlots}/{maxPreviews} 个名额"
+
+msgid "{activeCount} in use. Newer pull requests wait for a free slot."
+msgstr "已用 {activeCount} 个。新的拉取请求会等待空余名额。"
 
 msgid "3 failed checks in a row"
 msgstr "连续 3 次检查失败"
@@ -6835,12 +7042,6 @@ msgstr "{updates, plural, other {# 个可用更新}}"
 msgid "<0>{0}</0> on <1>{1}</1>"
 msgstr "<0>{0}</0> 的 <1>{1}</1> 分支"
 
-msgid "Build log"
-msgstr "构建日志"
-
-msgid "Building"
-msgstr "正在构建"
-
 msgid "Built"
 msgstr "已构建"
 
@@ -7339,9 +7540,6 @@ msgstr "已从 {1} 读取 {0} 个分支。"
 msgid "Ready"
 msgstr "就绪"
 
-msgid "Repository"
-msgstr "仓库"
-
 msgid "Rotate key"
 msgstr "轮换密钥"
 
@@ -7417,9 +7615,6 @@ msgstr "<0>{name}</0> 上的 Caddy 未运行，相关路由无法响应。代理
 
 msgid "Every server"
 msgstr "所有服务器"
-
-msgid "Expired"
-msgstr "已过期"
 
 msgid "HTTPS ends in front"
 msgstr "HTTPS 在前方终止"
@@ -8236,9 +8431,6 @@ msgstr "通过 HTTP 在端口 {port} 上检查。"
 msgid "Auto"
 msgstr "自动"
 
-msgid "Branch"
-msgstr "分支"
-
 msgid "Build arguments"
 msgstr "构建参数"
 
@@ -8720,6 +8912,60 @@ msgstr "{server} 没有响应，因此未检查端口"
 
 msgid "{server}'s agent is too old to check ports"
 msgstr "{server} 的 agent 版本过旧，无法检查端口"
+
+#. placeholder {0}: preview.branch
+msgid "Approve preview {0}"
+msgstr "批准预览 {0}"
+
+#. placeholder {0}: preview.pullRequest
+msgid "Approve pull request #{0}"
+msgstr "批准拉取请求 #{0}"
+
+#. placeholder {0}: shortCommit(commit)
+msgid "Approved {0}"
+msgstr "已批准 {0}"
+
+msgid "Build and run this exact commit in an isolated preview environment."
+msgstr "在隔离的预览环境中构建并运行此确切提交。"
+
+msgid "Can't approve this commit"
+msgstr "无法批准此提交"
+
+msgid "Changed files"
+msgstr "变更文件"
+
+#. placeholder {0}: preview.changedFiles.length
+msgid "Changed files ({0})"
+msgstr "变更文件（{0}）"
+
+msgid "Changing capabilities starts a new generation with fresh storage and tears down the old one."
+msgstr "更改权限能力会以全新存储启动新一代预览，并清理旧一代。"
+
+msgid "Database seed"
+msgstr "数据库种子数据"
+
+#. placeholder {0}: preview.branch
+msgid "Deploying preview {0}."
+msgstr "正在部署预览 {0}。"
+
+#. placeholder {0}: preview.pullRequest
+msgid "Deploying pull request #{0}."
+msgstr "正在部署拉取请求 #{0}。"
+
+msgid "Every fork commit needs a passkey before it deploys."
+msgstr "每次复刻仓库的提交都需要使用通行密钥批准后才能部署。"
+
+msgid "Not yet available."
+msgstr "暂不可用。"
+
+msgid "Pull request"
+msgstr "拉取请求"
+
+msgid "Pushed by"
+msgstr "推送者"
+
+msgid "Shared values"
+msgstr "共享变量"
 
 msgid "A private route needs its domain's routes on one server, or a path falls to the route above it."
 msgstr "私有路由要求其域名的所有路由在同一台服务器上，否则路径会落到其上层路由。"
@@ -14607,9 +14853,6 @@ msgstr "API 令牌"
 msgid "CI run"
 msgstr "CI 运行记录"
 
-msgid "Connect GitHub"
-msgstr "连接 GitHub"
-
 msgid "Connect GitLab"
 msgstr "连接 GitLab"
 
@@ -15343,9 +15586,6 @@ msgstr "将 <0>{server}</0> 上的代理从 {from} 升级到 {to}"
 
 msgid "Verified image ID"
 msgstr "已验证的镜像 ID"
-
-msgid "Waiting"
-msgstr "等待中"
 
 msgid "Wave {wave}"
 msgstr "第 {wave} 批"
@@ -28894,9 +29134,6 @@ msgstr "容器端口"
 msgid "Leave Docker UDP ports open on {name}"
 msgstr "保持 {name} 上的 Docker UDP 端口开放"
 
-msgid "Limit"
-msgstr "限速"
-
 #. placeholder {0}: server.name
 msgid "Nothing filters what comes in to {0}: it has no ufw, firewalld, nftables or iptables rules that could."
 msgstr "没有任何东西过滤进入 {0} 的流量：它没有能起作用的 ufw、firewalld、nftables 或 iptables 规则。"
@@ -32343,6 +32580,9 @@ msgstr "GitLab Webhook 已暂停"
 msgid "Grant Checks (read and write) to report CI deploy status."
 msgstr "授予 Checks（读写）权限以上报 CI 部署状态。"
 
+msgid "Grant Pull requests (read and write) for pull request previews."
+msgstr "授予 Pull requests（读写）权限以支持拉取请求预览。"
+
 msgid "Install on GitHub"
 msgstr "在 GitHub 上安装"
 
@@ -32354,6 +32594,9 @@ msgstr "正在加载 Git 提供商"
 
 msgid "Missing Checks"
 msgstr "缺少 Checks 权限"
+
+msgid "Missing Pull requests"
+msgstr "缺少 Pull requests 权限"
 
 msgid "New webhook secret"
 msgstr "新 Webhook 密钥"
@@ -32378,9 +32621,6 @@ msgstr "GitHub 应用尚未安装到任何账户。"
 
 msgid "The webhook secret didn't change."
 msgstr "Webhook 密钥未更改。"
-
-msgid "Update permissions on GitHub"
-msgstr "在 GitHub 更新权限"
 
 msgid "Webhooks from removed GitLab connections"
 msgstr "已移除的 GitLab 连接的 Webhook"
@@ -32420,6 +32660,9 @@ msgstr "GitHub 已拿到新的 Webhook 密钥"
 msgid "Grant Checks (read and write) on GitHub so Dockwell can report CI deploy status on commits and pull requests."
 msgstr "在 GitHub 授予 Checks（读写）权限，以便 Dockwell 在提交和拉取请求上上报 CI 部署状态。"
 
+msgid "Grant Pull requests (read and write) and subscribe to the pull_request event on GitHub so Dockwell can open pull request previews."
+msgstr "在 GitHub 上授予 Pull requests（读写）权限并订阅 pull_request 事件，以便 Dockwell 打开拉取请求预览。"
+
 msgid "Install on another account"
 msgstr "安装到其他账户"
 
@@ -32436,6 +32679,9 @@ msgstr "仅让部分项目通过 {0} 构建"
 
 msgid "Missing Checks permission"
 msgstr "缺少 Checks 权限"
+
+msgid "Missing Pull requests permission"
+msgstr "缺少 Pull requests 权限"
 
 msgid "New private key"
 msgstr "新私钥"

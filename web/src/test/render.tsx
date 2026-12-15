@@ -30,6 +30,7 @@ import {
   ImportService,
   LogService,
   MemberService,
+  PreviewService,
   ProcessService,
   ResourceService,
   ServerService,
@@ -100,6 +101,7 @@ export type Api = {
   docker?: Partial<ServiceImpl<typeof DockerService>>;
   appUpdates?: Partial<ServiceImpl<typeof ServiceUpdateService>>;
   connections?: Partial<ServiceImpl<typeof ConnectionService>>;
+  previews?: Partial<ServiceImpl<typeof PreviewService>>;
 };
 
 /** A server watch that stays open with nothing to report, so screens around it settle. */
@@ -237,6 +239,10 @@ function apiWrapper(api: Api, cache: CacheOptions = {}) {
         listGitRepositories: () => ({}),
         listGitLabProjects: () => ({}),
         ...api.gitProviders,
+      });
+      service(PreviewService, {
+        listPreviews: () => ({}),
+        ...api.previews,
       });
     },
     { transport: { interceptors: [watchSession(() => recheckAuth(queryClient))] } },

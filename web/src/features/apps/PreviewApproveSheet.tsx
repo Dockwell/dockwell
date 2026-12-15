@@ -3,7 +3,7 @@
 import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import { type Preview, PreviewService, StepUpAction } from "@dockwell/api";
-import { Button, Callout, Sheet, Switch, Tag, useToast } from "@dockwell/ui";
+import { Button, Callout, Sheet, Switch, Tag } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
 
@@ -23,12 +23,11 @@ export function PreviewApproveSheet({
   onClose,
 }: {
   preview: Preview;
-  onApproved: () => void;
+  onApproved: (msg: { title: string; description: string }) => void;
   onClose: () => void;
 }) {
   const { t } = useLingui();
   const transport = useTransport();
-  const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -59,15 +58,13 @@ export function PreviewApproveSheet({
           proof,
         }),
       );
-      toast.show({
-        tone: "healthy",
+      onApproved({
         title: t`Approved ${shortCommit(commit)}`,
-        detail:
+        description:
           preview.pullRequest > 0
             ? t`Deploying pull request #${preview.pullRequest}.`
             : t`Deploying preview ${preview.branch}.`,
       });
-      onApproved();
       onClose();
     } catch (err) {
       setError(sentence(err));
@@ -157,7 +154,7 @@ export function PreviewApproveSheet({
                 <Trans>Build and run this exact commit in an isolated preview environment.</Trans>
               </span>
             </div>
-            <Switch checked disabled label={t`Deploy`} />
+            <Switch checked disabled aria-label={t`Deploy`} />
           </div>
           {!isFork ? (
             <>
@@ -170,7 +167,7 @@ export function PreviewApproveSheet({
                     <Trans>Not yet available.</Trans>
                   </span>
                 </div>
-                <Switch checked={false} disabled label={t`Shared values`} />
+                <Switch checked={false} disabled aria-label={t`Shared values`} />
               </div>
               <div className="preview-cap-row preview-cap-row-disabled">
                 <div className="preview-cap-text">
@@ -181,7 +178,7 @@ export function PreviewApproveSheet({
                     <Trans>Not yet available.</Trans>
                   </span>
                 </div>
-                <Switch checked={false} disabled label={t`Database seed`} />
+                <Switch checked={false} disabled aria-label={t`Database seed`} />
               </div>
             </>
           ) : null}
