@@ -193,6 +193,9 @@ func (d *Driver) Validate(spec proto.Message) error {
 	if _, ok := app.GetLabels()[binding.PreviewLabelKey]; ok {
 		return fmt.Errorf("the label %s is Dockwell's own, which marks preview containers. Use another", binding.PreviewLabelKey)
 	}
+	if _, ok := app.GetLabels()[binding.PreviewImageVolumesLabelKey]; ok {
+		return fmt.Errorf("the label %s is Dockwell's own, which records preview image volumes. Use another", binding.PreviewImageVolumesLabelKey)
+	}
 	if err := checkAutoUpdate(svc); err != nil {
 		return err
 	}
@@ -834,7 +837,17 @@ func inner(changes []resource.Change) []resource.Change {
 func (d *Driver) Apply(ctx context.Context, step resource.Step, desired proto.Message) error {
 	step.Changes = inner(step.Changes)
 	if desired == nil {
-		return d.Containers.ApplyAt(ctx, TargetIn(ctx, step.Ref), step, nil)
+		if err := d.Containers.ApplyAt(ctx, TargetIn(ctx, step.Ref), step, nil); err != nil {
+			return err
+		}
+		if step.StorageIdentity != "" {
+			if rt, ok := d.Containers.Runtime.(*container.Docker); ok {
+				if err := rt.RemovePreviewImageVolumes(ctx, step.StorageIdentity); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	}
 	svc := desired.(*resourcev1.Service)
 	env, err := binding.Environment(ctx, svc)
@@ -846,6 +859,13 @@ func (d *Driver) Apply(ctx context.Context, step resource.Step, desired proto.Me
 	}
 	app := binding.App(svc, env)
 	t := TargetIn(ctx, step.Ref)
+	if svc.GetPreview() && svc.GetBuild() != nil && step.StorageIdentity != "" {
+		if rt, ok := d.Containers.Runtime.(*container.Docker); ok {
+			if err := rt.EnsurePreviewImageVolumes(ctx, t, app, step.StorageIdentity); err != nil {
+				return err
+			}
+		}
+	}
 	var undo func(context.Context) error
 	if d.Passwords != nil && step.Action == resource.ActionReplace {
 		if undo, err = d.Passwords.Change(ctx, t.Project, t.Service, app); err != nil {

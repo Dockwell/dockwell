@@ -53,6 +53,9 @@ func testSummaryDataSurvivesAStoredPlan(t *testing.T, backend store.Backend) {
 		changesummary.DatabaseFailoverPolicy: {"action": "enable", "database": "orders-db"},
 		changesummary.RebuildDatabaseReplica: {"database": "orders-db", "server": "db-1"},
 		changesummary.FinishDatabaseFailover: {"database": "orders-db"},
+		changesummary.OpenPreview:            {"preview": "br-feature-login", "branch": "feature/login", "commit": "1111111"},
+		changesummary.RedeployPreview:        {"preview": "br-feature-login", "branch": "feature/login", "commit": "2222222"},
+		changesummary.ClosePreview:           {"preview": "br-feature-login", "reason": "closed"},
 	}
 	if len(cases)+1 != len(dockwellv1.ChangeSummaryKind_name) {
 		t.Fatal("add a case for each summary kind")

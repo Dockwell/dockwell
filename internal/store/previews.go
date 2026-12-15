@@ -14,12 +14,13 @@ import (
 
 // Preview states as stored.
 const (
-	PreviewWaiting   = "waiting"
-	PreviewDeploying = "deploying"
-	PreviewActive    = "active"
-	PreviewClosing   = "closing"
-	PreviewClosed    = "closed"
-	PreviewExpired   = "expired"
+	PreviewWaiting         = "waiting"
+	PreviewDeploying       = "deploying"
+	PreviewActive          = "active"
+	PreviewClosing         = "closing"
+	PreviewTeardownBlocked = "teardown_blocked"
+	PreviewClosed          = "closed"
+	PreviewExpired         = "expired"
 )
 
 // PreviewIsClosed reports whether state is a terminal tombstone state.
@@ -131,6 +132,25 @@ func (t *Tx) UpdatePreview(ctx context.Context, p Preview) error {
 		return fmt.Errorf("can't update preview %s: %w", p.ID, err)
 	}
 	return nil
+}
+
+// UpdatePreviewIf updates a preview row only when its stored state and change_id
+// still match wantState and wantChangeID, preventing stale read-modify-write
+// overwrites. It reports whether the row matched and was updated.
+func (t *Tx) UpdatePreviewIf(ctx context.Context, p Preview, wantState, wantChangeID string) (bool, error) {
+	res, err := t.exec(ctx, `UPDATE previews SET commit_sha = ?, state = ?, urls = ?, waiting_reason = ?, close_reason = ?, change_id = ?, deployed_at = ?, expires_at = ?, closed_at = ? WHERE id = ? AND state = ? AND change_id = ?`,
+		p.Commit, p.State, encodePreviewURLs(p.URLs), p.WaitingReason, p.CloseReason,
+		p.ChangeID, nullMillis(p.DeployedAt), nullMillis(p.ExpiresAt), nullMillis(p.ClosedAt),
+		p.ID, wantState, wantChangeID,
+	)
+	if err != nil {
+		return false, fmt.Errorf("can't update preview %s: %w", p.ID, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("can't read preview update count for %s: %w", p.ID, err)
+	}
+	return n > 0, nil
 }
 
 // GetPreview returns one preview by ID, or ErrNotFound.

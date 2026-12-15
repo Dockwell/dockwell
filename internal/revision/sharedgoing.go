@@ -116,7 +116,11 @@ func (e *Engine) keepShared(ctx context.Context, edits []Edit) ([]Edit, []Note, 
 			}
 			for k := range moved {
 				m := &moved[k]
-				if ed.previewOwned {
+				// Never propagate previewOwned onto moved destination resources so
+				// they cannot carry preview fields into a normal environment. Keep
+				// previewOwned only on source deletions inside the preview scope
+				// being torn down so the person-reviewed teardown can plan the move.
+				if ed.previewOwned && m.Spec == nil && m.Ref.Scope == s.Scope {
 					m.previewOwned = true
 				}
 				// What the move takes is the move's, not the deletion's; but a move never

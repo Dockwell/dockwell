@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -14,9 +16,13 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/backup"
+	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
+	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/binding"
 	"github.com/dockwell/dockwell/internal/resource/container"
 	"github.com/dockwell/dockwell/internal/resource/link"
 	"github.com/dockwell/dockwell/internal/resource/network"
@@ -34,25 +40,51 @@ import (
 type fakePreviewSources struct {
 	commits map[string]string // branch -> commit
 	logins  []string
+	refs    []string
 }
 
 func (f *fakePreviewSources) Resolve(ctx context.Context, _, ref string) (string, string, error) {
 	f.logins = append(f.logins, GitLoginOf(ctx))
-	c, ok := f.commits[ref]
+	f.refs = append(f.refs, ref)
+	branch := strings.TrimPrefix(ref, "refs/heads/")
+	c, ok := f.commits[branch]
 	if !ok {
 		return "", "", errors.New("branch not found")
 	}
-	return c, "refs/heads/" + ref, nil
+	return c, "refs/heads/" + branch, nil
+}
+
+type fakePreviewBuilder struct {
+	eng     *dockertest.Engine
+	volumes []string
+	commits []string
+	images  []string
+}
+
+func (b *fakePreviewBuilder) Has(_ context.Context, image string) (bool, error) {
+	return false, nil
+}
+
+func (b *fakePreviewBuilder) Build(_ context.Context, req service.BuildRequest) error {
+	b.commits = append(b.commits, req.Commit)
+	b.images = append(b.images, req.Image)
+	b.eng.AddLocalImage(req.Image, dockertest.Image{
+		Config:  docker.Config{Cmd: []string{"app"}},
+		Volumes: slices.Clone(b.volumes),
+	})
+	return nil
 }
 
 type previewFixture struct {
-	e       *Engine
-	db      *store.DB
-	docker  map[string]*dockertest.Engine
-	kept    map[string]*volume.Kept
-	ingress map[string]*memIngress
-	projID  string
-	staging string
+	e        *Engine
+	db       *store.DB
+	agents   onDocker
+	builders map[string]*fakePreviewBuilder
+	docker   map[string]*dockertest.Engine
+	kept     map[string]*volume.Kept
+	ingress  map[string]*memIngress
+	projID   string
+	staging  string
 }
 
 func setupPreviewEngine(t *testing.T, serverIDs ...string) *previewFixture {
@@ -66,6 +98,7 @@ func setupPreviewEngine(t *testing.T, serverIDs ...string) *previewFixture {
 	}
 	now := time.Now().UTC()
 	agents := onDocker{}
+	builders := map[string]*fakePreviewBuilder{}
 	dockers := map[string]*dockertest.Engine{}
 	kepts := map[string]*volume.Kept{}
 	ingresses := map[string]*memIngress{}
@@ -75,24 +108,33 @@ func setupPreviewEngine(t *testing.T, serverIDs ...string) *previewFixture {
 				return err
 			}
 			eng := dockertest.New(t)
+			eng.Mountpoints = true
 			eng.Registry["nginx:1.27"] = dockertest.Image{Config: docker.Config{Cmd: []string{"nginx"}}}
 			eng.Registry["postgres:17"] = dockertest.Image{Config: docker.Config{Cmd: []string{"postgres"}}, Volumes: []string{"/var/lib/postgresql/data"}}
 			eng.Registry["ghcr.io/acme/private:1"] = dockertest.Image{Config: docker.Config{Cmd: []string{"app"}}}
 			client := eng.Client()
 			kept := &volume.Kept{}
-			containers := container.Driver{Runtime: &container.Docker{Client: client, Settle: time.Millisecond, Poll: time.Millisecond, Soak: -1, Deleted: kept}}
+			helper := filepath.Join(t.TempDir(), "dockwell")
+			if err := os.WriteFile(helper, []byte("#!agent\n"), 0o600); err != nil {
+				return err
+			}
+			runner := &backup.Runner{Client: client, Root: t.TempDir(), Binary: helper}
+			builder := &fakePreviewBuilder{eng: eng}
+			containers := container.Driver{Runtime: &container.Docker{Client: client, Settle: time.Millisecond, Poll: time.Millisecond, Soak: -1, Deleted: kept, Files: &container.Files{Client: client, Dir: t.TempDir()}}}
 			ing := &memIngress{routes: map[resource.Ref]*resourcev1.Route{}}
 			dockers[sid] = eng
 			kepts[sid] = kept
 			ingresses[sid] = ing
+			builders[sid] = builder
 			agents[sid] = resource.Local{
 				Server: sid,
 				Drivers: resource.NewRegistry(
 					&containers,
-					&service.Driver{Containers: containers},
-					&volume.Driver{Runtime: &volume.Docker{Client: client, Kept: kept}},
+					&service.Driver{Containers: containers, Builds: builder},
+					&volume.Driver{Runtime: &volume.Docker{Client: client, Kept: kept}, Moves: runner},
 					&network.Driver{Client: client},
 					&route.Driver{Ingress: ing, Reserved: panelDomain},
+					fakeKindDriver{Type: &database.UserDriver{}, state: map[resource.Ref]proto.Message{}},
 				),
 			}
 		}
@@ -109,12 +151,13 @@ func setupPreviewEngine(t *testing.T, serverIDs ...string) *previewFixture {
 		variable.Type{},
 		variable.SecretType{},
 		link.Type{},
+		&database.UserDriver{},
 	)
 	keeper := secretstest.Keeper(db, kinds.With(scope.Types()...))
 	for sid, a := range agents {
 		l := a.(resource.Local)
 		l.Values = keeper
-		agents[sid] = l
+		agents[sid] = movingAgent{Local: l}
 	}
 	e := New(db, kinds, agents, keeper, slog.New(slog.DiscardHandler))
 	e.SetPreviewStorage(func(string) bool { return true })
@@ -137,13 +180,15 @@ func setupPreviewEngine(t *testing.T, serverIDs ...string) *previewFixture {
 		t.Fatal(err)
 	}
 	return &previewFixture{
-		e:       e,
-		db:      db,
-		docker:  dockers,
-		kept:    kepts,
-		ingress: ingresses,
-		projID:  projID,
-		staging: stg.ID,
+		e:        e,
+		db:       db,
+		agents:   agents,
+		builders: builders,
+		docker:   dockers,
+		kept:     kepts,
+		ingress:  ingresses,
+		projID:   projID,
+		staging:  stg.ID,
 	}
 }
 
@@ -590,9 +635,33 @@ func TestPreviewForgedFieldsDirectEditsAndUndoRefused(t *testing.T) {
 		t.Errorf("direct delete of preview env = %v, want ErrInvalid", err)
 	}
 
-	// 7. Undo of a preview change refused.
+	// 7. Undo, rollback (Restores), and drift adoption (Observed) in a preview env are refused (M3).
 	if _, err := f.e.Undo(ctx, openPlan.Change, By{Actor: "alice", Via: "cli"}); !errors.Is(err, ErrCantUndo) {
 		t.Errorf("Undo on preview change = %v, want ErrCantUndo", err)
+	}
+	if _, err := f.e.Propose(ctx, Proposal{
+		Summary: "rollback preview service",
+		Actor:   "alice",
+		Edits: []Edit{{
+			Ref:      resource.Ref{Kind: service.Kind, Scope: res.EnvironmentID, Name: "web"},
+			Spec:     &resourcev1.Service{Preview: true, Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "nginx:1.27"}}},
+			Servers:  []string{"srv_A"},
+			Restores: true,
+		}},
+	}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "Redeploy or Close the preview instead") {
+		t.Errorf("Restores (rollback) in preview env = %v, want ErrInvalid with Redeploy or Close guidance", err)
+	}
+	if _, err := f.e.Propose(ctx, Proposal{
+		Summary: "adopt drift in preview service",
+		Actor:   "alice",
+		Edits: []Edit{{
+			Ref:      resource.Ref{Kind: service.Kind, Scope: res.EnvironmentID, Name: "web"},
+			Spec:     &resourcev1.Service{Preview: true, Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "nginx:1.27"}}},
+			Servers:  []string{"srv_A"},
+			Observed: true,
+		}},
+	}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "Redeploy or Close the preview instead") {
+		t.Errorf("Observed (drift adopt) in preview env = %v, want ErrInvalid with Redeploy or Close guidance", err)
 	}
 
 	// 8. Generic edit of the preview environment's description preserves Environment.preview.
@@ -626,39 +695,39 @@ func TestPreviewForgedFieldsDirectEditsAndUndoRefused(t *testing.T) {
 	}
 }
 
+func openSimplePreview(t *testing.T, f *previewFixture, branch string) *PreviewPlanResult {
+	t.Helper()
+	p, res, err := f.e.PlanPreviewOpen(t.Context(), PreviewOpenRequest{
+		ProjectID:           f.projID,
+		SourceEnvironmentID: f.staging,
+		Branch:              branch,
+		Generation:          1,
+		By:                  By{Actor: "alice", Via: "cli"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(t, f.e, p)
+	return res
+}
+
+func seedStagingWithVolume(t *testing.T, f *previewFixture) {
+	t.Helper()
+	apply(t, f.e, propose(t, f.e, "Seed staging web + volume",
+		Edit{Ref: resource.Ref{Kind: volume.Kind, Scope: f.staging, Name: "data"}, Spec: &resourcev1.Volume{}, Servers: []string{"srv_A"}},
+		Edit{
+			Ref: resource.Ref{Kind: service.Kind, Scope: f.staging, Name: "web"},
+			Spec: &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{
+				Image:  "nginx:1.27",
+				Mounts: []*resourcev1.Mount{{Source: &resourcev1.Mount_Volume{Volume: "data"}, Target: "/data"}},
+			}}},
+			Servers: []string{"srv_A"},
+		},
+	))
+}
+
 func TestPreviewTeardownVerificationAtPlanAndApply(t *testing.T) {
 	ctx := t.Context()
-
-	openSimplePreview := func(t *testing.T, f *previewFixture, branch string) *PreviewPlanResult {
-		t.Helper()
-		p, res, err := f.e.PlanPreviewOpen(ctx, PreviewOpenRequest{
-			ProjectID:           f.projID,
-			SourceEnvironmentID: f.staging,
-			Branch:              branch,
-			Generation:          1,
-			By:                  By{Actor: "alice", Via: "cli"},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		apply(t, f.e, p)
-		return res
-	}
-
-	seedStagingWithVolume := func(t *testing.T, f *previewFixture) {
-		t.Helper()
-		apply(t, f.e, propose(t, f.e, "Seed staging web + volume",
-			Edit{Ref: resource.Ref{Kind: volume.Kind, Scope: f.staging, Name: "data"}, Spec: &resourcev1.Volume{}, Servers: []string{"srv_A"}},
-			Edit{
-				Ref: resource.Ref{Kind: service.Kind, Scope: f.staging, Name: "web"},
-				Spec: &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{
-					Image:  "nginx:1.27",
-					Mounts: []*resourcev1.Mount{{Source: &resourcev1.Mount_Volume{Volume: "data"}, Target: "/data"}},
-				}}},
-				Servers: []string{"srv_A"},
-			},
-		))
-	}
 
 	t.Run("clean teardown clears Destroys and removes preview volume immediately as system", func(t *testing.T) {
 		f := setupPreviewEngine(t, "srv_A")
@@ -752,48 +821,31 @@ func TestPreviewTeardownVerificationAtPlanAndApply(t *testing.T) {
 		}
 	})
 
-	t.Run("moved database on another server waits for a person", func(t *testing.T) {
-		f := setupPreviewEngine(t, "srv_A", "srv_B")
+	t.Run("cross-project link triggers real AppMove, blocks automatic teardown, and strips preview fields on person apply (M7)", func(t *testing.T) {
+		f := setupPreviewEngine(t, "srv_A")
 		seedStagingWithVolume(t, f)
 		res := openSimplePreview(t, f, "feature/moved-db")
 
-		// Move a volume resource's placement to srv_B (a server outside provenance/policy).
-		now := time.Now().UTC()
-		var volID string
-		if err := f.db.View(ctx, func(tx *store.Tx) error {
-			r, err := tx.GetResource(ctx, string(volume.Kind), res.EnvironmentID, "data")
-			if err != nil {
-				return err
-			}
-			volID = r.ID
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if err := f.db.Revise(ctx, func(tx *store.RevisionTx) error {
-			// Replace volume revision on srv_B without provenance for the moved copy.
-			raw, err := proto.Marshal(&resourcev1.Volume{})
-			if err != nil {
-				return err
-			}
-			raw, err = f.e.sealer.Seal(ctx, tx.Tx, store.InRevision("vol_moved", string(volume.Kind), 1), raw)
-			if err != nil {
-				return err
-			}
-			if err := tx.CreateChange(ctx, store.Change{ID: "chg_move", Summary: "move db", Actor: "ops", State: store.ChangeApplied, Plan: []byte("{}"), CreatedAt: now}); err != nil {
-				return err
-			}
-			if _, err := tx.AddRevision(ctx, store.NewRevision{
-				ID: "vol_moved", Kind: string(volume.Kind), Scope: res.EnvironmentID, Name: "moved-db", Spec: raw, Change: "chg_move", Position: 1, At: now,
-			}); err != nil {
-				return err
-			}
-			return tx.PlaceRevision(ctx, "vol_moved", 1, []string{"srv_B"}, now)
-		}); err != nil {
-			t.Fatal(err)
-		}
-		_ = volID
-		f.docker["srv_B"].AddVolume(docker.Volume{Name: strings.ToLower(res.EnvironmentID) + "_moved-db", Driver: "local"})
+		// Create another project `consumer` with a real cross-project link meeting
+		// the preview's stateful service `web` (which mounts preview volume `data`).
+		orgID := tree(t, f.db).Organization.ID
+		consumerProjID := id.New(id.Project)
+		consumerEnvID := id.New(id.Environment)
+		apply(t, f.e, propose(t, f.e, "Add consumer project with cross-project link",
+			Edit{Ref: resource.Ref{Kind: scope.ProjectKind, Scope: orgID, Name: "consumer"}, ID: consumerProjID, Spec: &resourcev1.Project{}},
+			Edit{Ref: resource.Ref{Kind: scope.EnvironmentKind, Scope: consumerProjID, Name: "production"}, ID: consumerEnvID, Spec: &resourcev1.Environment{}},
+			Edit{
+				Ref: resource.Ref{Kind: link.Kind, Scope: consumerEnvID, Name: "shared-preview-db"},
+				Spec: &resourcev1.Link{
+					Label:            "Shared DB",
+					Service:          "web",
+					Engine:           resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL,
+					Accepts:          []*resourcev1.LinkAccept{{Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL}},
+					MeetsEnvironment: res.EnvironmentID,
+					Sets:             []*resourcev1.LinkSet{{Name: "DB_HOST", Part: resourcev1.LinkPart_LINK_PART_HOST}},
+				},
+			},
+		))
 
 		td, err := f.e.PlanPreviewTeardown(ctx, PreviewTeardownRequest{
 			PreviewEnvID: res.EnvironmentID,
@@ -802,10 +854,82 @@ func TestPreviewTeardownVerificationAtPlanAndApply(t *testing.T) {
 			By:           By{Actor: "alice", Via: "cli"},
 		})
 		if err != nil {
+			t.Fatalf("PlanPreviewTeardown with cross-project link failed: %v", err)
+		}
+		if td.PreviewTeardown {
+			t.Fatalf("teardown with cross-project AppMove had PreviewTeardown=true, want false (waiting for a person)")
+		}
+		hasMoveNote := false
+		for _, n := range td.Notes {
+			if n.Reason == "keeps_shared" {
+				hasMoveNote = true
+			}
+		}
+		if !hasMoveNote {
+			t.Fatalf("expected keeps_shared note from real AppMove, got notes: %+v", td.Notes)
+		}
+
+		// A person reviews and applies the teardown plan, moving `web` and `data` into a normal project.
+		apply(t, f.e, td)
+
+		// Find the newly created normal project/env holding the moved `web` service and `data` volume.
+		tr := tree(t, f.db)
+		var movedEnvID string
+		for _, p := range tr.Projects {
+			if p.ID == f.projID || p.ID == consumerProjID {
+				continue
+			}
+			if len(p.Environments) > 0 {
+				movedEnvID = p.Environments[0].ID
+				break
+			}
+		}
+		if movedEnvID == "" {
+			t.Fatalf("expected AppMove to create a destination project for moved service, projects = %+v", tr.Projects)
+		}
+		if err := f.db.View(ctx, func(tx *store.Tx) error {
+			svcRec, err := tx.GetResource(ctx, string(service.Kind), movedEnvID, "web")
+			if err != nil {
+				return err
+			}
+			plainSvc, err := f.e.decode(ctx, tx, store.InRevision(svcRec.ID, svcRec.Kind, svcRec.Revision), svcRec.Spec)
+			if err != nil {
+				return err
+			}
+			movedSvc := plainSvc.(*resourcev1.Service)
+			if movedSvc.GetPreview() {
+				t.Errorf("moved service still carries Service.preview=true in normal environment")
+			}
+
+			volRec, err := tx.GetResource(ctx, string(volume.Kind), movedEnvID, "data")
+			if err != nil {
+				return err
+			}
+			plainVol, err := f.e.decode(ctx, tx, store.InRevision(volRec.ID, volRec.Kind, volRec.Revision), volRec.Spec)
+			if err != nil {
+				return err
+			}
+			movedVol := plainVol.(*resourcev1.Volume)
+			if movedVol.GetStorageIdentity() != "" {
+				t.Errorf("moved volume still carries storage_identity=%q in normal environment", movedVol.GetStorageIdentity())
+			}
+			return nil
+		}); err != nil {
 			t.Fatal(err)
 		}
-		if td.PreviewTeardown || !td.Destructive() {
-			t.Fatalf("moved database teardown: PreviewTeardown=%t Destructive=%t, want false, true", td.PreviewTeardown, td.Destructive())
+		movedDockerVol := f.docker["srv_A"].Volume(strings.ToLower(movedEnvID) + "_data")
+		if movedDockerVol == nil {
+			t.Fatalf("expected moved Docker volume %s_data to exist", strings.ToLower(movedEnvID))
+		}
+		if got := movedDockerVol.Labels[docker.LabelPreviewStorageIdentity]; got != "" {
+			t.Errorf("moved Docker volume carries preview storage identity label %q, want empty", got)
+		}
+		movedCtr := f.docker["srv_A"].Container(strings.ToLower(movedEnvID) + "-web-1")
+		if movedCtr == nil {
+			t.Fatalf("expected moved container %s-web-1 to exist", strings.ToLower(movedEnvID))
+		}
+		if got := movedCtr.Config.Labels[binding.PreviewLabelKey]; got != "" {
+			t.Errorf("moved container carries preview label %s=%q, want empty", binding.PreviewLabelKey, got)
 		}
 	})
 
@@ -1168,5 +1292,677 @@ func TestPreviewZoneRuleEnforcement(t *testing.T) {
 		}},
 	}); !errors.Is(err, ErrInvalid) {
 		t.Errorf("zone holding existing route = %v, want ErrInvalid", err)
+	}
+}
+
+// Test gap: Commit pinning — apply the open plan AFTER the branch moves and
+// verify the build receives the first commit, not the moved branch head.
+func TestPreviewCommitPinningBuildsFirstCommitAfterBranchMoves(t *testing.T) {
+	ctx := t.Context()
+	f := setupPreviewEngine(t, "srv_A")
+	const (
+		commit1 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		commit2 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		repoURL = "https://github.com/acme/pinned.git"
+	)
+	sources := &fakePreviewSources{commits: map[string]string{"feature/pin": commit1}}
+	f.e.SetSources(sources)
+
+	// Seed a build service in staging.
+	now := time.Now().UTC()
+	if err := f.db.Revise(ctx, func(tx *store.RevisionTx) error {
+		raw, err := proto.Marshal(&resourcev1.Service{
+			Runs: &resourcev1.Service_App{App: &resourcev1.Container{}},
+			Build: &resourcev1.ImageBuild{
+				Source: &resourcev1.ImageBuild_Git{Git: &resourcev1.GitSource{Url: repoURL, Ref: "main"}},
+			},
+		})
+		if err != nil {
+			return err
+		}
+		sealed, err := f.e.sealer.Seal(ctx, tx.Tx, store.InRevision("svc_pin", string(service.Kind), 1), raw)
+		if err != nil {
+			return err
+		}
+		if err := tx.CreateChange(ctx, store.Change{ID: "chg_seed_pin", Summary: "seed", Actor: "ops", State: store.ChangeApplied, Plan: []byte("{}"), CreatedAt: now}); err != nil {
+			return err
+		}
+		if _, err := tx.AddRevision(ctx, store.NewRevision{ID: "svc_pin", Kind: string(service.Kind), Scope: f.staging, Name: "app", Spec: sealed, Change: "chg_seed_pin", Position: 1, At: now}); err != nil {
+			return err
+		}
+		return tx.PlaceRevision(ctx, "svc_pin", 1, []string{"srv_A"}, now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, res, err := f.e.PlanPreviewOpen(ctx, PreviewOpenRequest{
+		ProjectID:           f.projID,
+		SourceEnvironmentID: f.staging,
+		Branch:              "feature/pin",
+		Generation:          1,
+		By:                  By{Actor: "alice", Via: "cli"},
+	})
+	if err != nil {
+		t.Fatalf("PlanPreviewOpen failed: %v", err)
+	}
+	if res.Commit != commit1 {
+		t.Fatalf("planned commit = %s, want %s", res.Commit, commit1)
+	}
+
+	// Move the branch head to commit2 BEFORE applying plan!
+	sources.commits["feature/pin"] = commit2
+
+	apply(t, f.e, plan)
+
+	b := f.builders["srv_A"]
+	if len(b.commits) != 1 || b.commits[0] != commit1 {
+		t.Fatalf("builder received commits %v, want [%s] (pinned commit 1, not moved branch commit 2)", b.commits, commit1)
+	}
+}
+
+// M6: Built preview service whose Dockerfile declares VOLUME gets a named
+// preview volume with the generation's storage identity after building and
+// before container start, has zero drift on Observe, and is removed cleanly on
+// teardown. Unknown image volumes on registry images are omitted/refused at
+// plan time with a fact-consequence-fix note.
+func TestPreviewBuiltImageVolumeAndUnknownImageVolumeRefusal(t *testing.T) {
+	ctx := t.Context()
+	f := setupPreviewEngine(t, "srv_A")
+	const (
+		commit1 = "cccccccccccccccccccccccccccccccccccccccc"
+		repoURL = "https://github.com/acme/dockerfile-vol.git"
+	)
+	sources := &fakePreviewSources{commits: map[string]string{"feature/vol": commit1}}
+	f.e.SetSources(sources)
+	f.builders["srv_A"].volumes = []string{"/cache"}
+
+	now := time.Now().UTC()
+	if err := f.db.Revise(ctx, func(tx *store.RevisionTx) error {
+		raw, err := proto.Marshal(&resourcev1.Service{
+			Runs: &resourcev1.Service_App{App: &resourcev1.Container{}},
+			Build: &resourcev1.ImageBuild{
+				Source: &resourcev1.ImageBuild_Git{Git: &resourcev1.GitSource{Url: repoURL, Ref: "main"}},
+			},
+		})
+		if err != nil {
+			return err
+		}
+		sealed, err := f.e.sealer.Seal(ctx, tx.Tx, store.InRevision("svc_bvol", string(service.Kind), 1), raw)
+		if err != nil {
+			return err
+		}
+		if err := tx.CreateChange(ctx, store.Change{ID: "chg_bvol", Summary: "seed build svc", Actor: "ops", State: store.ChangeApplied, Plan: []byte("{}"), CreatedAt: now}); err != nil {
+			return err
+		}
+		if _, err := tx.AddRevision(ctx, store.NewRevision{ID: "svc_bvol", Kind: string(service.Kind), Scope: f.staging, Name: "worker", Spec: sealed, Change: "chg_bvol", Position: 1, At: now}); err != nil {
+			return err
+		}
+		return tx.PlaceRevision(ctx, "svc_bvol", 1, []string{"srv_A"}, now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	openPlan, res, err := f.e.PlanPreviewOpen(ctx, PreviewOpenRequest{
+		ProjectID:           f.projID,
+		SourceEnvironmentID: f.staging,
+		Branch:              "feature/vol",
+		Generation:          1,
+		By:                  By{Actor: "alice", Via: "cli"},
+	})
+	if err != nil {
+		t.Fatalf("PlanPreviewOpen failed: %v", err)
+	}
+	apply(t, f.e, openPlan)
+
+	// Container must be running with a named preview volume at /cache tagged with generation storage identity.
+	ctrName := strings.ToLower(res.EnvironmentID) + "-worker-1"
+	ctr := f.docker["srv_A"].Container(ctrName)
+	if ctr == nil || !ctr.State.Running {
+		t.Fatalf("built preview container %s not running: %+v", ctrName, ctr)
+	}
+	if len(ctr.Mounts) != 1 || ctr.Mounts[0].Destination != "/cache" || ctr.Mounts[0].Type != "volume" {
+		t.Fatalf("built preview container mounts = %+v, want 1 named volume at /cache", ctr.Mounts)
+	}
+	volName := ctr.Mounts[0].Name
+	if !strings.Contains(volName, "img-build-") {
+		t.Fatalf("built preview volume name = %q, want img-build-*", volName)
+	}
+	dv := f.docker["srv_A"].Volume(volName)
+	if dv == nil || !strings.HasPrefix(dv.Labels[docker.LabelPreviewStorageIdentity], res.EnvironmentID+":1:") {
+		t.Fatalf("built preview image volume = %+v, want %s label prefixed with %s:1:", dv, docker.LabelPreviewStorageIdentity, res.EnvironmentID)
+	}
+
+	// Clean teardown removes the built-image volume immediately and does not keep it.
+	td, err := f.e.PlanPreviewTeardown(ctx, PreviewTeardownRequest{
+		PreviewEnvID: res.EnvironmentID,
+		Generation:   1,
+		Reason:       "closed",
+		By:           By{Actor: "alice", Via: "cli"},
+	})
+	if err != nil {
+		t.Fatalf("PlanPreviewTeardown failed: %v", err)
+	}
+	if !td.PreviewTeardown || td.Destructive() {
+		t.Fatalf("built-volume teardown: PreviewTeardown=%t Destructive=%t, want true, false", td.PreviewTeardown, td.Destructive())
+	}
+	apply(t, f.e, td)
+	if f.docker["srv_A"].Volume(volName) != nil {
+		t.Fatalf("built-image preview volume %s still exists after teardown", volName)
+	}
+	if has, err := f.kept["srv_A"].Has(volName); err != nil || has {
+		t.Fatalf("built-image preview volume %s was kept in 7-day ledger: has=%t err=%v", volName, has, err)
+	}
+
+	// Unknown image volumes on a registry image are refused at plan time with a fact-consequence-fix note.
+	f2 := setupPreviewEngine(t, "srv_A")
+	apply(t, f2.e, propose(t, f2.e, "Add nginx + unknown-img",
+		Edit{Ref: resource.Ref{Kind: service.Kind, Scope: f2.staging, Name: "web"}, Spec: &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "nginx:1.27"}}}, Servers: []string{"srv_A"}},
+		Edit{Ref: resource.Ref{Kind: service.Kind, Scope: f2.staging, Name: "mystery"}, Spec: &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "postgres:17"}}}, Servers: []string{"srv_A"}},
+	))
+	f2.e.SetImageVolumes(func(_ context.Context, _ resource.Ref, _ []string, img string) ([]string, bool) {
+		if strings.HasPrefix(img, "postgres:17") {
+			return nil, false // unknown!
+		}
+		return nil, true
+	})
+	plan2, res2, err := f2.e.PlanPreviewOpen(ctx, PreviewOpenRequest{
+		ProjectID:           f2.projID,
+		SourceEnvironmentID: f2.staging,
+		Branch:              "feature/unknown-vol",
+		Generation:          1,
+		By:                  By{Actor: "alice", Via: "cli"},
+	})
+	if err != nil {
+		t.Fatalf("PlanPreviewOpen with one unknown-volume service failed: %v", err)
+	}
+	if !slices.Contains(res2.OmittedServices, "mystery") {
+		t.Fatalf("OmittedServices = %v, want mystery omitted when image volumes unknown", res2.OmittedServices)
+	}
+	foundUnknownNote := false
+	for _, n := range plan2.Notes {
+		if n.Reason == "preview_service_omitted" && slices.Contains(n.Names, "mystery") && strings.Contains(n.Message, "VOLUME") {
+			foundUnknownNote = true
+		}
+	}
+	if !foundUnknownNote {
+		t.Errorf("expected preview_service_omitted note explaining unknown VOLUME declarations, got %+v", plan2.Notes)
+	}
+}
+
+// stallVolumeDeleteAgent wraps an Agent and blocks on the first volume delete
+// until the control plane shuts down (e.Stop), leaving the teardown change in
+// ChangeApplying so a restarted Engine must finish it via Resume (M4).
+type stallVolumeDeleteAgent struct {
+	resource.Agent
+	hit     chan struct{}
+	release chan struct{}
+}
+
+func (a *stallVolumeDeleteAgent) Apply(ctx context.Context, step resource.Step, desired proto.Message) error {
+	if step.Ref.Kind == volume.Kind && step.Action == resource.ActionDelete {
+		close(a.hit)
+		select {
+		case <-a.release:
+		case <-ctx.Done():
+		}
+		return ctx.Err()
+	}
+	return a.Agent.Apply(ctx, step, desired)
+}
+
+// M4: A resumed teardown re-attaches provenance storage identities before
+// planning, so the preview volume is removed immediately on Resume and NOT kept
+// for 7 days.
+func TestPreviewResumedTeardownRemovesVolumeWithoutKeeping(t *testing.T) {
+	ctx := t.Context()
+	f := setupPreviewEngine(t, "srv_A")
+	seedStagingWithVolume(t, f)
+	res := openSimplePreview(t, f, "feature/resume-td")
+
+	volDockerName := strings.ToLower(res.EnvironmentID) + "_data"
+	if f.docker["srv_A"].Volume(volDockerName) == nil {
+		t.Fatalf("expected preview volume %s before teardown", volDockerName)
+	}
+
+	td, err := f.e.PlanPreviewTeardown(ctx, PreviewTeardownRequest{
+		PreviewEnvID: res.EnvironmentID,
+		Generation:   1,
+		Reason:       "closed",
+		By:           By{Actor: "alice", Via: "cli"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Stall the volume delete step and shut down the engine while the teardown
+	// is mid-apply, leaving the change in `applying` with the volume still present.
+	origAgent := f.agents["srv_A"]
+	stall := &stallVolumeDeleteAgent{Agent: origAgent, hit: make(chan struct{}), release: make(chan struct{})}
+	f.agents["srv_A"] = stall
+	applyDone := make(chan error, 1)
+	go func() {
+		applyDone <- f.e.Apply(ctx, td.Change)
+	}()
+	<-stall.hit
+	grace, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if err := f.e.Stop(grace); err != nil {
+		t.Fatalf("Stop = %v", err)
+	}
+	close(stall.release)
+	if err := <-applyDone; err == nil {
+		t.Fatal("expected interrupted Apply to return an error")
+	}
+
+	// Verify the change is still applying and volume was NOT removed yet.
+	if err := f.db.View(ctx, func(tx *store.Tx) error {
+		ch, err := tx.GetChange(ctx, td.Change)
+		if err != nil {
+			return err
+		}
+		if ch.State != store.ChangeApplying {
+			t.Fatalf("change state after stop = %s, want applying", ch.State)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if f.docker["srv_A"].Volume(volDockerName) == nil {
+		t.Fatal("volume disappeared before Resume")
+	}
+
+	// Start a fresh Engine over the same DB with srv_A online and call Resume.
+	f.agents["srv_A"] = origAgent
+	next := New(f.db, f.e.kinds, f.agents, f.e.sealer, slog.New(slog.DiscardHandler))
+	next.SetPreviewStorage(func(string) bool { return true })
+	if err := next.Resume(ctx); err != nil {
+		t.Fatalf("Resume teardown failed: %v", err)
+	}
+	next.Wait()
+
+	// Change must be applied, volume must be gone from Docker AND NOT on the 7-day kept list!
+	if err := f.db.View(ctx, func(tx *store.Tx) error {
+		ch, err := tx.GetChange(ctx, td.Change)
+		if err != nil {
+			return err
+		}
+		if ch.State != store.ChangeApplied {
+			t.Fatalf("change state after Resume = %s (err=%q), want applied", ch.State, ch.Error)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if f.docker["srv_A"].Volume(volDockerName) != nil {
+		t.Fatalf("preview volume %s still exists after resumed teardown", volDockerName)
+	}
+	if has, err := f.kept["srv_A"].Has(volDockerName); err != nil || has {
+		t.Fatalf("resumed teardown kept preview volume %s for 7 days: has=%t err=%v", volDockerName, has, err)
+	}
+}
+
+// Test gap: Clean teardown of a preview with a real database service, volume,
+// rebuilt link, generated secret, and database.user.
+func TestPreviewTeardownWithRealDatabaseLinksAndUsers(t *testing.T) {
+	ctx := t.Context()
+	f := setupPreviewEngine(t, "srv_A")
+	f.e.SetImageVolumes(func(_ context.Context, _ resource.Ref, _ []string, img string) ([]string, bool) {
+		if strings.HasPrefix(img, "postgres:17") {
+			return []string{"/var/lib/postgresql/data"}, true
+		}
+		return nil, true
+	})
+
+	// Seed staging with postgres + volume + link + database.user + secret + web app using the link.
+	apply(t, f.e, propose(t, f.e, "Seed staging database stack",
+		Edit{Ref: resource.Ref{Kind: volume.Kind, Scope: f.staging, Name: "pgdata"}, Spec: &resourcev1.Volume{}, Servers: []string{"srv_A"}},
+		Edit{Ref: resource.Ref{Kind: variable.SecretKind, Scope: f.staging, Name: "DB_PASSWORD"}, Spec: &resourcev1.Secret{Value: "prod-secret-pw"}},
+		Edit{Ref: resource.Ref{Kind: variable.VariableKind, Scope: f.staging, Name: "DB_HOST"}, Spec: &resourcev1.Variable{Value: "db"}},
+		Edit{
+			Ref: resource.Ref{Kind: service.Kind, Scope: f.staging, Name: "db"},
+			Spec: &resourcev1.Service{
+				Runs: &resourcev1.Service_App{App: &resourcev1.Container{
+					Image: "postgres:17",
+					Mounts: []*resourcev1.Mount{{
+						Source: &resourcev1.Mount_Volume{Volume: "pgdata"},
+						Target: "/var/lib/postgresql/data",
+					}},
+				}},
+			},
+			Servers: []string{"srv_A"},
+		},
+		Edit{
+			Ref: resource.Ref{Kind: database.UserKind, Scope: f.staging, Name: "appuser"},
+			Spec: &resourcev1.DatabaseUser{
+				Service:      "db",
+				DatabaseName: "appdb",
+				Password:     "DB_PASSWORD",
+			},
+			Servers: []string{"srv_A"},
+		},
+		Edit{
+			Ref: resource.Ref{Kind: link.Kind, Scope: f.staging, Name: "db"},
+			Spec: &resourcev1.Link{
+				Label:        "App DB",
+				Service:      "db",
+				Engine:       resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL,
+				Accepts:      []*resourcev1.LinkAccept{{Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL}},
+				DatabaseName: "appdb",
+				User:         "appuser",
+				Sets: []*resourcev1.LinkSet{
+					{Name: "DB_HOST", Part: resourcev1.LinkPart_LINK_PART_HOST},
+					{Name: "DB_PASSWORD", Part: resourcev1.LinkPart_LINK_PART_PASSWORD},
+				},
+			},
+		},
+		Edit{
+			Ref: resource.Ref{Kind: service.Kind, Scope: f.staging, Name: "web"},
+			Spec: &resourcev1.Service{
+				Runs:      &resourcev1.Service_App{App: &resourcev1.Container{Image: "nginx:1.27"}},
+				Variables: map[string]string{"DB_HOST": "DB_HOST"},
+				Secrets:   map[string]string{"DB_PASSWORD": "DB_PASSWORD"},
+			},
+			Servers: []string{"srv_A"},
+		},
+	))
+
+	openPlan, res, err := f.e.PlanPreviewOpen(ctx, PreviewOpenRequest{
+		ProjectID:           f.projID,
+		SourceEnvironmentID: f.staging,
+		Branch:              "feature/real-db",
+		Generation:          1,
+		By:                  By{Actor: "alice", Via: "cli"},
+	})
+	if err != nil {
+		t.Fatalf("PlanPreviewOpen failed: %v", err)
+	}
+	apply(t, f.e, openPlan)
+
+	// Verify link and database.user were created inside the preview environment with provenance.
+	if err := f.db.View(ctx, func(tx *store.Tx) error {
+		if _, err := tx.GetResource(ctx, string(link.Kind), res.EnvironmentID, "db"); err != nil {
+			return err
+		}
+		if _, err := tx.GetResource(ctx, string(database.UserKind), res.EnvironmentID, "appuser"); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("preview database link/user missing: %v", err)
+	}
+
+	volDockerName := strings.ToLower(res.EnvironmentID) + "_pgdata"
+	if f.docker["srv_A"].Volume(volDockerName) == nil {
+		t.Fatalf("expected preview pgdata volume %s", volDockerName)
+	}
+
+	// Clean teardown removes database, volume, link, database.user, and secret with no Destructive gate.
+	td, err := f.e.PlanPreviewTeardown(ctx, PreviewTeardownRequest{
+		PreviewEnvID: res.EnvironmentID,
+		Generation:   1,
+		Reason:       "closed",
+		By:           By{Actor: "alice", Via: "cli"},
+	})
+	if err != nil {
+		t.Fatalf("PlanPreviewTeardown failed: %v", err)
+	}
+	if !td.PreviewTeardown || td.Destructive() {
+		t.Fatalf("real-db teardown: PreviewTeardown=%t Destructive=%t, want true, false (notes=%+v)", td.PreviewTeardown, td.Destructive(), td.Notes)
+	}
+	apply(t, f.e, td)
+
+	if f.docker["srv_A"].Volume(volDockerName) != nil {
+		t.Fatalf("preview pgdata volume %s still exists after teardown", volDockerName)
+	}
+	if has, err := f.kept["srv_A"].Has(volDockerName); err != nil || has {
+		t.Fatalf("preview pgdata volume %s was kept after teardown: has=%t err=%v", volDockerName, has, err)
+	}
+}
+
+// L1 (nested zones + route exemption scoped to own policy's zone) and
+// L2 (pre-existing unrelated violation does not block unrelated changes).
+func TestPreviewZoneNestingAndScopedChecks(t *testing.T) {
+	ctx := t.Context()
+	f := setupPreviewEngine(t, "srv_A")
+
+	// L1: Setting a second preview policy whose zone nests under preview.example.com is refused.
+	if _, err := f.e.Propose(ctx, Proposal{
+		Summary: "nested preview zone",
+		Actor:   "admin",
+		Edits: []Edit{{
+			Ref: resource.Ref{Kind: scope.EnvironmentKind, Scope: f.projID, Name: "qa"},
+			Spec: &resourcev1.Environment{Previews: &resourcev1.PreviewPolicy{
+				Enabled: true, Server: "srv_A", Zone: "sub.preview.example.com", TtlDays: 7, MaxPreviews: 5,
+			}},
+		}},
+	}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("nested preview zone sub.preview.example.com = %v, want ErrInvalid", err)
+	}
+
+	// L1: A preview route belonging to policy B (zone-b.example.net) is NOT exempted from zone A (preview.example.com).
+	apply(t, f.e, propose(t, f.e, "Add qa with distinct zone",
+		Edit{
+			Ref: resource.Ref{Kind: scope.EnvironmentKind, Scope: f.projID, Name: "qa"},
+			Spec: &resourcev1.Environment{Previews: &resourcev1.PreviewPolicy{
+				Enabled: true, Server: "srv_A", Zone: "zone-b.example.net", TtlDays: 7, MaxPreviews: 5,
+			}},
+		},
+	))
+	_, qaEnv, err := tree(t, f.db).Resolve("", "qa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(t, f.e, propose(t, f.e, "Add web in qa",
+		Edit{Ref: resource.Ref{Kind: service.Kind, Scope: qaEnv.ID, Name: "web"}, Spec: &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "nginx:1.27"}}}, Servers: []string{"srv_A"}},
+	))
+	qaOpen, qaRes, err := f.e.PlanPreviewOpen(ctx, PreviewOpenRequest{
+		ProjectID:           f.projID,
+		SourceEnvironmentID: qaEnv.ID,
+		Branch:              "feature/qa",
+		Generation:          1,
+		By:                  By{Actor: "alice", Via: "cli"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(t, f.e, qaOpen)
+	// Even with previewOwned=true, a preview route inside qaRes targeting staging's zone preview.example.com must be refused!
+	if _, err := f.e.Propose(ctx, Proposal{
+		Summary: "preview route crossing into another policy's zone",
+		Actor:   "system",
+		Edits: []Edit{{
+			Ref:          resource.Ref{Kind: route.Kind, Scope: qaRes.EnvironmentID, Name: "cross-zone"},
+			Spec:         &resourcev1.Route{Domain: "stolen.preview.example.com", Service: "web", Port: 80, Preview: true},
+			Servers:      []string{"srv_A"},
+			previewOwned: true,
+		}},
+	}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("preview route crossing into another policy's zone = %v, want ErrInvalid", err)
+	}
+
+	// L2: A pre-existing violating route in the DB does NOT block an unrelated variable edit or unrelated route edit.
+	now := time.Now().UTC()
+	if err := f.db.Revise(ctx, func(tx *store.RevisionTx) error {
+		raw, err := proto.Marshal(&resourcev1.Route{Domain: "legacy.preview.example.com", Service: "web", Port: 80})
+		if err != nil {
+			return err
+		}
+		if err := tx.CreateChange(ctx, store.Change{ID: "chg_legacy_viol", Summary: "legacy", Actor: "ops", State: store.ChangeApplied, Plan: []byte("{}"), CreatedAt: now}); err != nil {
+			return err
+		}
+		_, err = tx.AddRevision(ctx, store.NewRevision{
+			ID: "rt_legacy_viol", Kind: string(route.Kind), Scope: f.staging, Name: "legacy-viol", Spec: raw, Change: "chg_legacy_viol", Position: 1, At: now,
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Editing a plain variable succeeds despite the pre-existing violation.
+	if _, err := f.e.Propose(ctx, Proposal{
+		Summary: "unrelated var edit",
+		Actor:   "alice",
+		Edits:   []Edit{{Ref: resource.Ref{Kind: variable.VariableKind, Scope: f.staging, Name: "OK"}, Spec: &resourcev1.Variable{Value: "1"}}},
+	}); err != nil {
+		t.Errorf("unrelated variable edit was blocked by pre-existing route violation: %v", err)
+	}
+	// Adding an unrelated route outside preview.example.com also succeeds.
+	if _, err := f.e.Propose(ctx, Proposal{
+		Summary: "unrelated safe route",
+		Actor:   "alice",
+		Edits: []Edit{{
+			Ref:     resource.Ref{Kind: route.Kind, Scope: qaEnv.ID, Name: "safe"},
+			Spec:    &resourcev1.Route{Domain: "safe.unrelated.org", Service: "web", Port: 80},
+			Servers: []string{"srv_A"},
+		}},
+	}); err != nil {
+		t.Errorf("unrelated safe route was blocked by pre-existing route violation: %v", err)
+	}
+}
+
+// L3 (https:// only), L4 (branch names only), L5 (offline vs outdated),
+// L7 (Route.Path, multiple routes, MakeOwner, file mount/host_port/redirect notes),
+// L9 (case-only branch names).
+func TestPreviewGitURLBranchValidationOfflineRoutesAndCaseNames(t *testing.T) {
+	ctx := t.Context()
+
+	// L3: isAllowedPreviewGitURL allows https:// only, never http:// or ssh.
+	if !isAllowedPreviewGitURL("https://github.com/acme/web.git") {
+		t.Error("https:// URL rejected")
+	}
+	if isAllowedPreviewGitURL("http://github.com/acme/web.git") {
+		t.Error("http:// URL allowed; want refused (L3)")
+	}
+	if isAllowedPreviewGitURL("git@github.com:acme/web.git") {
+		t.Error("SSH URL allowed; want refused")
+	}
+
+	// L9: Branch names differing only in case get distinct PreviewEnvironmentNames.
+	upper := PreviewEnvironmentName("", false, "Feature", 0, 1)
+	lower := PreviewEnvironmentName("", false, "feature", 0, 1)
+	if upper == lower {
+		t.Errorf("case-only branches collided: Feature=%q feature=%q", upper, lower)
+	}
+
+	// L4: Fork PR refs, tags, HEAD, and commit SHAs are refused as branch names.
+	f := setupPreviewEngine(t, "srv_A")
+	seedStagingWithVolume(t, f)
+	for _, badBranch := range []string{
+		"refs/pull/42/head",
+		"refs/tags/v1.0.0",
+		"refs/heads/main",
+		"HEAD",
+		"1111111111111111111111111111111111111111",
+		"../escape",
+		"has space",
+	} {
+		if _, _, err := f.e.PlanPreviewOpen(ctx, PreviewOpenRequest{
+			ProjectID:           f.projID,
+			SourceEnvironmentID: f.staging,
+			Branch:              badBranch,
+			Generation:          1,
+			By:                  By{Actor: "alice", Via: "cli"},
+		}); !errors.Is(err, ErrInvalid) {
+			t.Errorf("PlanPreviewOpen(branch=%q) = %v, want ErrInvalid", badBranch, err)
+		}
+	}
+
+	// L5: Offline preview server returns ErrOffline, NOT ErrPreviewAgentOutdated.
+	fOffline := setupPreviewEngine(t, "srv_A")
+	seedStagingWithVolume(t, fOffline)
+	delete(fOffline.agents, "srv_A")
+	fOffline.e.SetPreviewStorage(func(string) bool { return false }) // would look outdated if offline wasn't checked first
+	_, _, err := fOffline.e.PlanPreviewOpen(ctx, PreviewOpenRequest{
+		ProjectID:           fOffline.projID,
+		SourceEnvironmentID: fOffline.staging,
+		Branch:              "feature/offline",
+		Generation:          1,
+		By:                  By{Actor: "alice", Via: "cli"},
+	})
+	if !errors.Is(err, ErrOffline) {
+		t.Fatalf("offline preview server = %v, want ErrOffline (not ErrPreviewAgentOutdated)", err)
+	}
+
+	// L7: MakeOwner, Route.Path, multiple routes per service (distinct path + distinct port),
+	// and plan notes for Mount_File, HostPort, Redirect, and duplicate routes.
+	f7 := setupPreviewEngine(t, "srv_A")
+	apply(t, f7.e, propose(t, f7.e, "Seed L7 staging",
+		Edit{Ref: resource.Ref{Kind: volume.Kind, Scope: f7.staging, Name: "data"}, Spec: &resourcev1.Volume{}, Servers: []string{"srv_A"}},
+		Edit{
+			Ref: resource.Ref{Kind: service.Kind, Scope: f7.staging, Name: "web"},
+			Spec: &resourcev1.Service{
+				Runs: &resourcev1.Service_App{App: &resourcev1.Container{
+					Image: "nginx:1.27",
+					Mounts: []*resourcev1.Mount{
+						{Source: &resourcev1.Mount_Volume{Volume: "data"}, Target: "/data", MakeOwner: "1000:1000"},
+						{Source: &resourcev1.Mount_File{File: &resourcev1.MountFile{Content: "hello"}}, Target: "/etc/app.conf"},
+					},
+				}},
+			},
+			Servers: []string{"srv_A"},
+		},
+		Edit{Ref: resource.Ref{Kind: route.Kind, Scope: f7.staging, Name: "r1-root"}, Spec: &resourcev1.Route{Domain: "a.example.org", Path: "/", Service: "web", Port: 80}, Servers: []string{"srv_A"}},
+		Edit{Ref: resource.Ref{Kind: route.Kind, Scope: f7.staging, Name: "r2-api"}, Spec: &resourcev1.Route{Domain: "a.example.org", Path: "/api", Service: "web", Port: 8080}, Servers: []string{"srv_A"}},
+		Edit{Ref: resource.Ref{Kind: route.Kind, Scope: f7.staging, Name: "r3-admin"}, Spec: &resourcev1.Route{Domain: "b.example.org", Path: "/", Service: "web", Port: 9090}, Servers: []string{"srv_A"}},
+		Edit{Ref: resource.Ref{Kind: route.Kind, Scope: f7.staging, Name: "r4-redir"}, Spec: &resourcev1.Route{Domain: "old.example.org", Redirect: &resourcev1.RouteRedirect{To: "https://a.example.org"}}, Servers: []string{"srv_A"}},
+	))
+	plan7, res7, err := f7.e.PlanPreviewOpen(ctx, PreviewOpenRequest{
+		ProjectID:           f7.projID,
+		SourceEnvironmentID: f7.staging,
+		Branch:              "feature/routes",
+		Generation:          1,
+		By:                  By{Actor: "alice", Via: "cli"},
+	})
+	if err != nil {
+		t.Fatalf("PlanPreviewOpen(L7) failed: %v", err)
+	}
+	if len(res7.URLs) != 3 {
+		t.Fatalf("L7 URLs = %v, want 3 routes (/, /api, and distinct port 9090)", res7.URLs)
+	}
+	hasAPIPath := false
+	for _, u := range res7.URLs {
+		if strings.HasSuffix(u, "/api") {
+			hasAPIPath = true
+		}
+	}
+	if !hasAPIPath {
+		t.Errorf("Route.Path /api was not preserved in preview URLs: %v", res7.URLs)
+	}
+	// Inspect planned service for MakeOwner and notes for file mount + redirect omission.
+	if err := f7.db.View(ctx, func(tx *store.Tx) error {
+		ch, err := tx.GetChange(ctx, plan7.Change)
+		if err != nil {
+			return err
+		}
+		for i, it := range ch.Items {
+			if it.Kind != string(service.Kind) || it.Name != "web" {
+				continue
+			}
+			decoded, err := f7.e.decode(ctx, tx, store.InChange(it.ResourceID, it.Kind, plan7.Change, i), it.Spec)
+			if err != nil {
+				return err
+			}
+			s := decoded.(*resourcev1.Service)
+			if len(s.GetApp().GetMounts()) != 1 || s.GetApp().GetMounts()[0].GetMakeOwner() != "1000:1000" {
+				t.Errorf("preview mounts = %+v, want MakeOwner=1000:1000 and no Mount_File", s.GetApp().GetMounts())
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var gotFileNote, gotRedirNote bool
+	for _, n := range plan7.Notes {
+		if n.Reason == "preview_stripped" && strings.Contains(n.Message, "/etc/app.conf") {
+			gotFileNote = true
+		}
+		if n.Reason == "preview_route_omitted" && strings.Contains(n.Message, "r4-redir") {
+			gotRedirNote = true
+		}
+	}
+	if !gotFileNote {
+		t.Errorf("missing preview_stripped note for Mount_File: %+v", plan7.Notes)
+	}
+	if !gotRedirNote {
+		t.Errorf("missing preview_route_omitted note for Redirect: %+v", plan7.Notes)
 	}
 }

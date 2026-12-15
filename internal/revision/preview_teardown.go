@@ -11,8 +11,10 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/service"
 	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -46,19 +48,19 @@ func (e *Engine) verifyPreviewTeardown(ctx context.Context, tx *store.Tx, envID 
 		return nil, fault.New(ErrPreviewTeardownBlocked, "the preview environment %s could not be read (%w), so automatic removal stopped. Review the environment before deleting it", envID, err)
 	}
 	if envRec.Kind != string(scope.EnvironmentKind) || envRec.Spec == nil {
-		return nil, fault.New(ErrPreviewTeardownBlocked, "%s is not a live environment, so automatic removal stopped", envID)
+		return nil, fault.New(ErrPreviewTeardownBlocked, "%s is not a live environment, so automatic removal stopped. Refresh the preview list and remove any leftover resources manually", envID)
 	}
 	var envSpec resourcev1.Environment
 	if err := proto.Unmarshal(envRec.Spec, &envSpec); err != nil {
-		return nil, fault.New(ErrPreviewTeardownBlocked, "the preview environment %s spec could not be read, so automatic removal stopped", envRec.Name)
+		return nil, fault.New(ErrPreviewTeardownBlocked, "the preview environment %s spec could not be read, so automatic removal stopped. Inspect the environment and remove it manually", envRec.Name)
 	}
 	if envSpec.GetPreview() == nil || envSpec.GetPreview().GetGeneration() != gen {
-		return nil, fault.New(ErrPreviewTeardownBlocked, "the environment %s is not preview generation %d, so automatic removal stopped", envRec.Name, gen)
+		return nil, fault.New(ErrPreviewTeardownBlocked, "the environment %s is not preview generation %d, so automatic removal stopped. Refresh the preview list and close the active generation instead", envRec.Name, gen)
 	}
 
 	provRows, err := tx.ListPreviewResources(ctx, envID, gen)
 	if err != nil {
-		return nil, fault.New(ErrPreviewTeardownBlocked, "could not read provenance for preview %s (%w), so automatic removal stopped", envRec.Name, err)
+		return nil, fault.New(ErrPreviewTeardownBlocked, "could not read provenance for preview %s (%w), so automatic removal stopped. Retry closing the preview or review and delete it manually", envRec.Name, err)
 	}
 	prov := make(map[string]store.PreviewResource, len(provRows))
 	for _, pr := range provRows {
@@ -71,7 +73,7 @@ func (e *Engine) verifyPreviewTeardown(ctx context.Context, tx *store.Tx, envID 
 	// Check every live resource inside envID has provenance for (envID, gen).
 	liveInEnv, err := tx.ListResources(ctx, envID, "")
 	if err != nil {
-		return nil, fault.New(ErrPreviewTeardownBlocked, "could not list resources in preview %s (%w), so automatic removal stopped", envRec.Name, err)
+		return nil, fault.New(ErrPreviewTeardownBlocked, "could not list resources in preview %s (%w), so automatic removal stopped. Retry closing the preview or review and delete it manually", envRec.Name, err)
 	}
 	for i := range liveInEnv {
 		r := &liveInEnv[i]
@@ -86,7 +88,7 @@ func (e *Engine) verifyPreviewTeardown(ctx context.Context, tx *store.Tx, envID 
 			}
 			plain, err := e.decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
 			if err != nil {
-				return nil, fault.New(ErrPreviewTeardownBlocked, "volume %s in preview %s could not be read (%w), so automatic removal stopped", r.Name, envRec.Name, err)
+				return nil, fault.New(ErrPreviewTeardownBlocked, "volume %s in preview %s could not be read (%w), so automatic removal stopped. Review the volume and teardown plan before applying", r.Name, envRec.Name, err)
 			}
 			if vol, ok := plain.(*resourcev1.Volume); !ok || vol.GetStorageIdentity() != pr.StorageIdentity {
 				return nil, fault.New(ErrPreviewTeardownBlocked, "volume %s in preview %s was modified since creation (storage identity mismatch), so automatic removal stopped. Review the teardown plan before applying", r.Name, envRec.Name)
@@ -96,7 +98,7 @@ func (e *Engine) verifyPreviewTeardown(ctx context.Context, tx *store.Tx, envID 
 
 	// Check every item in the expanded teardown plan is a provenance deletion inside envID.
 	if len(items) == 0 {
-		return nil, fault.New(ErrPreviewTeardownBlocked, "the teardown plan has no resources to delete, so automatic removal stopped")
+		return nil, fault.New(ErrPreviewTeardownBlocked, "the teardown plan has no resources to delete, so automatic removal stopped. Refresh the preview list and discard this change if the environment is already gone")
 	}
 	for i := range items {
 		it := &items[i]
@@ -115,7 +117,7 @@ func (e *Engine) verifyPreviewTeardown(ctx context.Context, tx *store.Tx, envID 
 		}
 		if it.ref.Kind == "volume" {
 			if pr.StorageIdentity == "" {
-				return nil, fault.New(ErrPreviewTeardownBlocked, "volume %s lacks a provenance storage identity, so automatic removal stopped", it.ref.Name)
+				return nil, fault.New(ErrPreviewTeardownBlocked, "volume %s lacks a provenance storage identity, so automatic removal stopped. Review the volume and teardown plan before applying", it.ref.Name)
 			}
 			if vol, ok := it.current.(*resourcev1.Volume); !ok || vol.GetStorageIdentity() != pr.StorageIdentity {
 				return nil, fault.New(ErrPreviewTeardownBlocked, "volume %s no longer matches its provenance storage identity, so automatic removal stopped. Review the plan before applying", it.ref.Name)
@@ -126,7 +128,7 @@ func (e *Engine) verifyPreviewTeardown(ctx context.Context, tx *store.Tx, envID 
 	// Check no external link points into envID.
 	allLinks, err := tx.ListKind(ctx, "link")
 	if err != nil {
-		return nil, fault.New(ErrPreviewTeardownBlocked, "could not verify external links for preview %s (%w), so automatic removal stopped", envRec.Name, err)
+		return nil, fault.New(ErrPreviewTeardownBlocked, "could not verify external links for preview %s (%w), so automatic removal stopped. Retry closing the preview or review the teardown plan manually", envRec.Name, err)
 	}
 	for i := range allLinks {
 		r := &allLinks[i]
@@ -147,7 +149,7 @@ func (e *Engine) verifyPreviewTeardown(ctx context.Context, tx *store.Tx, envID 
 	// Check no external volume move or shared database user exists targeting envID.
 	allDBUsers, err := tx.ListKind(ctx, "database.user")
 	if err != nil {
-		return nil, fault.New(ErrPreviewTeardownBlocked, "could not verify database users for preview %s (%w), so automatic removal stopped", envRec.Name, err)
+		return nil, fault.New(ErrPreviewTeardownBlocked, "could not verify database users for preview %s (%w), so automatic removal stopped. Retry closing the preview or review the teardown plan manually", envRec.Name, err)
 	}
 	for i := range allDBUsers {
 		r := &allDBUsers[i]
@@ -167,7 +169,7 @@ func (e *Engine) verifyPreviewTeardown(ctx context.Context, tx *store.Tx, envID 
 	// DNS record removals for provenance routes are allowed as outside effects.
 	if plan != nil {
 		if plan.Removes != nil || plan.Empties != "" || plan.FleetMove != nil || plan.LossMove != nil {
-			return nil, fault.New(ErrPreviewTeardownBlocked, "the teardown plan has non-preview side effects, so automatic removal stopped. Review the plan before applying")
+			return nil, fault.New(ErrPreviewTeardownBlocked, "the teardown plan has non-preview side effects, so automatic removal stopped. Review the plan and apply or discard it manually")
 		}
 		byRef := make(map[resource.Ref]string, len(items))
 		for i := range items {
@@ -191,11 +193,11 @@ func (e *Engine) verifyPreviewTeardown(ctx context.Context, tx *store.Tx, envID 
 					return nil, fault.New(ErrPreviewTeardownBlocked, "the teardown plan runs %s instead of deleting %s %s, so automatic removal stopped. Review the plan before applying", st.Action, st.Ref.Kind, st.Ref.Name)
 				}
 				if st.Ref.Kind == "volume" && st.Action == resource.ActionDelete && st.StorageIdentity != pr.StorageIdentity {
-					return nil, fault.New(ErrPreviewTeardownBlocked, "volume deletion step for %s does not carry its verified storage identity, so automatic removal stopped", st.Ref.Name)
+					return nil, fault.New(ErrPreviewTeardownBlocked, "volume deletion step for %s does not carry its verified storage identity, so automatic removal stopped. Replan the teardown or review the volume before applying", st.Ref.Name)
 				}
 				// Any warning, host access, or other person-only gate keeps the plan waiting for a person.
 				if len(st.Warnings) > 0 || len(st.HostAccess) > 0 || st.Install != nil || st.Reboot != nil || st.AgentUpgrade != nil || st.Unit != nil || st.Panel != nil {
-					return nil, fault.New(ErrPreviewTeardownBlocked, "the teardown plan has warnings or host actions on %s %s, so it waits for a person to review", st.Ref.Kind, st.Ref.Name)
+					return nil, fault.New(ErrPreviewTeardownBlocked, "the teardown plan has warnings or host actions on %s %s, so it waits for a person. Review the warnings in the plan before applying", st.Ref.Kind, st.Ref.Name)
 				}
 			}
 		}
@@ -238,14 +240,31 @@ func applyPreviewTeardownSuppression(plan *Plan, items []item, prov map[string]s
 	plan.PreviewTeardown = true
 }
 
-// previewTeardownStorageIdentities attaches each volume's provenance
-// storage_identity onto its item so the agent receives it on PlanCall/ApplyCall.
+// previewTeardownStorageIdentities attaches each preview volume's and service's
+// provenance storage_identity onto its item so the agent receives it on
+// PlanCall/ApplyCall for verified immediate removal.
 func previewTeardownStorageIdentities(items []item, prov map[string]store.PreviewResource) {
 	for i := range items {
-		if items[i].ref.Kind == "volume" {
+		if items[i].ref.Kind == "volume" || items[i].ref.Kind == service.Kind {
 			if pr, ok := prov[items[i].id]; ok && pr.StorageIdentity != "" {
 				items[i].storageIdentity = pr.StorageIdentity
 			}
+		}
+	}
+}
+
+// previewServiceStorageIdentities attaches the generation's deterministic
+// storage identity prefix onto every preview service item being created or
+// updated so the agent can create named preview volumes for built-image VOLUME
+// declarations right after building and before creating the container.
+func previewServiceStorageIdentities(items []item, meta *previewProvenanceMeta) {
+	if meta == nil || meta.EnvironmentID == "" || meta.Generation == 0 {
+		return
+	}
+	for i := range items {
+		it := &items[i]
+		if it.ref.Kind == service.Kind && it.spec != nil && it.ref.Scope == meta.EnvironmentID {
+			it.storageIdentity = docker.PreviewStorageIdentity(meta.EnvironmentID, meta.Generation, it.id)
 		}
 	}
 }
@@ -314,8 +333,11 @@ func previewProvenanceForItems(items []item, envID string, gen uint32, changeID 
 			Kind:          string(it.ref.Kind),
 			Name:          it.ref.Name,
 		}
-		if vol, ok := it.spec.(*resourcev1.Volume); ok {
-			pr.StorageIdentity = vol.GetStorageIdentity()
+		switch s := it.spec.(type) {
+		case *resourcev1.Volume:
+			pr.StorageIdentity = s.GetStorageIdentity()
+		case *resourcev1.Service:
+			pr.StorageIdentity = docker.PreviewStorageIdentity(envID, gen, it.id)
 		}
 		out = append(out, pr)
 	}

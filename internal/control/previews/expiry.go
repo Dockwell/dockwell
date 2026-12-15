@@ -62,8 +62,9 @@ func (h *Handler) ExpireOnce(ctx context.Context) error {
 }
 
 func (h *Handler) expireOne(ctx context.Context, p store.Preview) {
-	// If the environment doesn't exist (e.g. preview waited on slot/collision and expired),
-	// write the tombstone directly.
+	origState, origChangeID := p.State, p.ChangeID
+	// If the environment doesn't exist (its open change was never applied),
+	// discard the pending change and write the expired tombstone directly (M1).
 	var envLive bool
 	_ = h.db.View(ctx, func(tx *store.Tx) error {
 		r, err := tx.GetResourceByID(ctx, p.EnvironmentID)
@@ -73,12 +74,19 @@ func (h *Handler) expireOne(ctx context.Context, p store.Preview) {
 	now := h.now()
 	sys := revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic}
 	if !envLive {
+		if p.ChangeID != "" {
+			if derr := h.engine.Discard(ctx, p.ChangeID, sys); derr != nil {
+				h.logger.DebugContext(ctx, "discarding pending preview open change on expiry",
+					slog.String("preview", p.ID), slog.String("change", p.ChangeID), slog.String("error", derr.Error()))
+			}
+		}
 		p.State = store.PreviewExpired
 		p.CloseReason = "expired"
 		p.ClosedAt = &now
 		p.WaitingReason = ""
 		_ = h.db.Update(ctx, func(tx *store.Tx) error {
-			if err := tx.UpdatePreview(ctx, p); err != nil {
+			updated, err := tx.UpdatePreviewIf(ctx, p, origState, origChangeID)
+			if err != nil || !updated {
 				return err
 			}
 			return h.recordEvent(ctx, tx, ActionExpired, p, "expired", sys)
@@ -101,17 +109,23 @@ func (h *Handler) expireOne(ctx context.Context, p store.Preview) {
 	// Only a teardown verified against provenance with no remaining destructive or
 	// person-gated reasons applies automatically as the system (ADR 0139, section 2).
 	if !plan.PreviewTeardown || plan.Destructive() || plan.HostAccess() || h.engine.TouchesAccess(plan) {
-		p.State = store.PreviewWaiting
+		p.State = store.PreviewTeardownBlocked
 		p.ChangeID = plan.Change
 		p.CloseReason = "expired"
 		if plan.PreviewTeardownInfo != nil && plan.PreviewTeardownInfo.BlockedReason != "" {
 			p.WaitingReason = plan.PreviewTeardownInfo.BlockedReason
 		} else {
-			p.WaitingReason = "automatic teardown paused because the plan needs a person to review"
+			p.WaitingReason = "automatic teardown paused because the plan needs a person. Review and apply the teardown change to finish closing this preview"
 		}
+		var updated bool
 		_ = h.db.Update(ctx, func(tx *store.Tx) error {
-			return tx.UpdatePreview(ctx, p)
+			var uerr error
+			updated, uerr = tx.UpdatePreviewIf(ctx, p, origState, origChangeID)
+			return uerr
 		})
+		if !updated {
+			_ = h.engine.Discard(ctx, plan.Change, sys)
+		}
 		return
 	}
 
@@ -119,16 +133,23 @@ func (h *Handler) expireOne(ctx context.Context, p store.Preview) {
 	p.CloseReason = "expired"
 	p.ChangeID = plan.Change
 	p.WaitingReason = ""
-	_ = h.db.Update(ctx, func(tx *store.Tx) error {
-		return tx.UpdatePreview(ctx, p)
-	})
+	var updated bool
+	if err := h.db.Update(ctx, func(tx *store.Tx) error {
+		var uerr error
+		updated, uerr = tx.UpdatePreviewIf(ctx, p, origState, origChangeID)
+		return uerr
+	}); err != nil || !updated {
+		_ = h.engine.Discard(ctx, plan.Change, sys)
+		return
+	}
 
 	if err := h.engine.ApplyBy(ctx, plan.Change, sys); err != nil {
 		if errors.Is(err, revision.ErrPreviewTeardownBlocked) {
-			p.State = store.PreviewWaiting
+			p.State = store.PreviewTeardownBlocked
 			p.WaitingReason = err.Error()
 			_ = h.db.Update(ctx, func(tx *store.Tx) error {
-				return tx.UpdatePreview(ctx, p)
+				_, uerr := tx.UpdatePreviewIf(ctx, p, store.PreviewClosing, plan.Change)
+				return uerr
 			})
 		}
 		h.logger.WarnContext(ctx, "automatic expiry teardown did not finish",
@@ -142,7 +163,8 @@ func (h *Handler) expireOne(ctx context.Context, p store.Preview) {
 	p.ClosedAt = &doneAt
 	p.WaitingReason = ""
 	_ = h.db.Update(ctx, func(tx *store.Tx) error {
-		if err := tx.UpdatePreview(ctx, p); err != nil {
+		ok, err := tx.UpdatePreviewIf(ctx, p, store.PreviewClosing, plan.Change)
+		if err != nil || !ok {
 			return err
 		}
 		return h.recordEvent(ctx, tx, ActionExpired, p, "expired", sys)

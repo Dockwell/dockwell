@@ -91,7 +91,7 @@ type previewProvenanceMeta struct {
 // engine-written preview fields or directly mutate a preview environment's
 // resources (ADR 0139, section 2).
 func (e *Engine) checkEnginePreviewFields(ctx context.Context, tx *store.Tx, ed *Edit, it *item) error {
-	if ed.previewOwned || ed.Observed || ed.Reverses || ed.Restores {
+	if ed.previewOwned || ed.Reverses {
 		return nil
 	}
 	// Check engine-written fields on specs before Keep/Validate alter them.
@@ -151,8 +151,12 @@ func (e *Engine) PlanPreviewOpen(ctx context.Context, req PreviewOpenRequest) (*
 	if req.SourceEnvironmentID == "" || req.ProjectID == "" {
 		return nil, nil, fault.New(ErrInvalid, "preview open requires a project and source environment")
 	}
-	if req.PullRequest == 0 && strings.TrimSpace(req.Branch) == "" {
-		return nil, nil, fault.New(ErrInvalid, "name the Git branch to preview, such as feature/login")
+	if req.PullRequest == 0 {
+		branch, err := checkPreviewBranchName(req.Branch)
+		if err != nil {
+			return nil, nil, err
+		}
+		req.Branch = branch
 	}
 	if req.Generation == 0 {
 		req.Generation = 1
@@ -385,6 +389,12 @@ func (e *Engine) PlanPreviewTeardown(ctx context.Context, req PreviewTeardownReq
 }
 
 func (e *Engine) checkPreviewAgent(serverID, serverName string) error {
+	if e.agents != nil {
+		if _, online := e.agents.Agent(serverID); !online {
+			name := cmp.Or(serverName, serverID)
+			return fault.New(ErrOffline, "the preview server %s is offline, so previews cannot be planned there right now. Bring %s back online and try again", name, name)
+		}
+	}
 	if e.previewStorage == nil {
 		return nil
 	}
@@ -552,16 +562,25 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 	}
 	var pinnedCommit, fullRefStr string
 	if repoURL != "" {
+		branch, err := checkPreviewBranchName(in.Branch)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		in.Branch = branch
 		if e.sources == nil {
 			return nil, nil, nil, fault.New(ErrInvalid, "this control plane cannot resolve Git branches, so it cannot open a preview for %s", in.Branch)
 		}
 		resolveCtx := WithGitScope(WithGitLogin(ctx, gitLogin), in.SourceEnvID)
-		commit, full, err := e.sources.Resolve(resolveCtx, repoURL, in.Branch)
+		wantRef := "refs/heads/" + branch
+		commit, full, err := e.sources.Resolve(resolveCtx, repoURL, wantRef)
 		if err != nil {
 			return nil, nil, nil, fault.New(ErrInvalid, "could not resolve branch %s in %s: %w. Check the branch name and repository access", in.Branch, shownRepository(repoURL), err)
 		}
+		if full != "" && !strings.HasPrefix(full, "refs/heads/") {
+			return nil, nil, nil, fault.New(ErrInvalid, "ref %s resolved to %s instead of a branch under refs/heads/, so the preview was refused. Name a Git branch on the repository instead", in.Branch, full)
+		}
 		pinnedCommit = commit
-		fullRefStr = cmp.Or(full, in.Branch)
+		fullRefStr = cmp.Or(full, wantRef)
 	}
 
 	envName := in.PreviewEnvName
@@ -728,6 +747,36 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 			})
 		}
 
+		// Pre-check image VOLUMEs for registry-image services BEFORE mutating
+		// shared volume/variable/network state so unknown image volumes omit
+		// the service cleanly instead of silently risking anonymous volumes (M6).
+		var precheckedImageVolumes []string
+		var pinnedImage string
+		if srcSvc.GetBuild() == nil {
+			pinnedImage = srcApp.GetImage()
+			if digest := src.digests[entry.rec.ID]; digest != "" {
+				pinnedImage = resource.PinnedImage(pinnedImage, digest)
+			}
+			if pinnedImage != "" && e.imageVolumes != nil {
+				checkServers := src.servers[entry.rec.ID]
+				if len(checkServers) == 0 {
+					checkServers = previewServer
+				}
+				imgPaths, known := e.imageVolumes(ctx, resource.Ref{Kind: service.Kind, Scope: in.SourceEnvID, Name: svcName}, checkServers, pinnedImage)
+				if !known {
+					res.OmittedServices = append(res.OmittedServices, svcName)
+					notes = append(notes, Note{
+						Reason:  "preview_service_omitted",
+						Ref:     resource.Ref{Kind: service.Kind, Scope: in.PreviewEnvID, Name: svcName},
+						Names:   []string{svcName},
+						Message: fmt.Sprintf("Service %s uses image %s whose VOLUME declarations could not be inspected before planning, so it was omitted from this preview to prevent anonymous volumes. Ensure the preview server is online and can inspect %s, or deploy it once before opening a preview.", svcName, pinnedImage, pinnedImage),
+					})
+					continue
+				}
+				precheckedImageVolumes = imgPaths
+			}
+		}
+
 		// Plain inline env vars ONLY (those listed in srcSvc.ShownEnv). Hidden inline values are NEVER copied.
 		shownSet := map[string]bool{}
 		for _, k := range srcSvc.GetShownEnv() {
@@ -791,7 +840,7 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 					Reason:  "preview_stripped",
 					Ref:     resource.Ref{Kind: service.Kind, Scope: in.PreviewEnvID, Name: svcName},
 					Names:   slices.Sorted(maps.Keys(b.GetSecrets())),
-					Message: fmt.Sprintf("BuildKit secrets on %s were not copied to the preview build, so build secrets stay isolated from unreviewed code.", svcName),
+					Message: fmt.Sprintf("BuildKit secrets on %s were not copied to the preview build, so build secrets stay isolated from unreviewed code. Avoid build secrets in preview builds or provide public defaults.", svcName),
 				})
 			}
 			if len(b.GetRegistryLogins()) > 0 {
@@ -799,7 +848,7 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 					Reason:  "preview_stripped",
 					Ref:     resource.Ref{Kind: service.Kind, Scope: in.PreviewEnvID, Name: svcName},
 					Names:   slices.Clone(b.GetRegistryLogins()),
-					Message: fmt.Sprintf("Registry logins for %s's build were not copied to the preview, so private base images are not pulled with stored credentials.", svcName),
+					Message: fmt.Sprintf("Registry logins for %s's build were not copied to the preview, so private base images are not pulled with stored credentials. Use public base images or move private base images into the repository to build them in previews.", svcName),
 				})
 			}
 			buildCommit := pinnedCommit
@@ -834,48 +883,49 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 			}
 			// App.Image stays empty so pinBuilds tags it with the pinned commit SHA.
 		} else {
-			img := srcApp.GetImage()
-			if digest := src.digests[entry.rec.ID]; digest != "" {
-				img = resource.PinnedImage(img, digest)
-			}
-			dstApp.Image = img
+			dstApp.Image = pinnedImage
 		}
 
 		// Named volumes (fresh per preview generation with storage_identity).
 		mountedTargets := map[string]bool{}
 		for _, m := range srcApp.GetMounts() {
-			if volName := m.GetVolume(); volName != "" && !m.GetExternal() {
-				ensureVolume(volName)
-				dstApp.Mounts = append(dstApp.Mounts, &resourcev1.Mount{
-					Source:   &resourcev1.Mount_Volume{Volume: volName},
-					Target:   m.GetTarget(),
-					ReadOnly: m.GetReadOnly(),
+			switch m.GetSource().(type) {
+			case *resourcev1.Mount_Volume:
+				if volName := m.GetVolume(); volName != "" && !m.GetExternal() {
+					ensureVolume(volName)
+					dstApp.Mounts = append(dstApp.Mounts, &resourcev1.Mount{
+						Source:    &resourcev1.Mount_Volume{Volume: volName},
+						Target:    m.GetTarget(),
+						ReadOnly:  m.GetReadOnly(),
+						MakeOwner: m.GetMakeOwner(),
+					})
+					mountedTargets[m.GetTarget()] = true
+				}
+			case *resourcev1.Mount_File:
+				notes = append(notes, Note{
+					Reason:  "preview_stripped",
+					Ref:     resource.Ref{Kind: service.Kind, Scope: in.PreviewEnvID, Name: svcName},
+					Names:   []string{m.GetTarget()},
+					Message: fmt.Sprintf("Inline file mount %s on %s was not copied to the preview, so %s starts without that mounted file. Move non-secret config into the repository or a plain variable to include it in previews.", m.GetTarget(), svcName, svcName),
 				})
-				mountedTargets[m.GetTarget()] = true
 			}
 		}
 
 		// Image VOLUMEs -> named preview volumes with storage identity so preview containers
 		// never get anonymous volumes (ADR 0139, section 2).
-		if dstApp.GetImage() != "" && e.imageVolumes != nil {
-			checkServers := src.servers[entry.rec.ID]
-			if len(checkServers) == 0 {
-				checkServers = previewServer
-			}
-			if imgPaths, known := e.imageVolumes(ctx, resource.Ref{Kind: service.Kind, Scope: in.SourceEnvID, Name: svcName}, checkServers, dstApp.GetImage()); known {
-				slices.Sort(imgPaths)
-				for idx, p := range imgPaths {
-					if mountedTargets[p] {
-						continue
-					}
-					vname := previewImageVolumeName(svcName, idx+1)
-					ensureVolume(vname)
-					dstApp.Mounts = append(dstApp.Mounts, &resourcev1.Mount{
-						Source: &resourcev1.Mount_Volume{Volume: vname},
-						Target: p,
-					})
-					mountedTargets[p] = true
+		if len(precheckedImageVolumes) > 0 {
+			slices.Sort(precheckedImageVolumes)
+			for idx, p := range precheckedImageVolumes {
+				if mountedTargets[p] {
+					continue
 				}
+				vname := previewImageVolumeName(svcName, idx+1)
+				ensureVolume(vname)
+				dstApp.Mounts = append(dstApp.Mounts, &resourcev1.Mount{
+					Source: &resourcev1.Mount_Volume{Volume: vname},
+					Target: p,
+				})
+				mountedTargets[p] = true
 			}
 		}
 
@@ -905,6 +955,11 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 	}
 
 	if len(includedServices) == 0 {
+		for i := range notes {
+			if notes[i].Reason == "preview_service_omitted" && notes[i].Message != "" {
+				return nil, nil, nil, fault.New(ErrInvalid, "no services in %s can run in a preview after applying the allowlist: %s", in.SourceEnvName, notes[i].Message)
+			}
+		}
 		return nil, nil, nil, fault.New(ErrInvalid, "no services in %s can run in a preview after applying the allowlist. Review omitted service reasons and adjust the source environment", in.SourceEnvName)
 	}
 
@@ -939,7 +994,7 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 				Reason:  "preview_link_omitted",
 				Ref:     resource.Ref{Kind: "link", Scope: in.PreviewEnvID, Name: entry.rec.Name},
 				Names:   []string{entry.rec.Name},
-				Message: fmt.Sprintf("Connection link %s was not copied to the preview because connection credentials are not shared by default.", entry.rec.Name),
+				Message: fmt.Sprintf("Connection link %s was not copied to the preview because connection credentials are not shared by default. Configure a preview-safe database service in %s or mock this connection in preview builds.", entry.rec.Name, in.SourceEnvName),
 			})
 			continue
 		}
@@ -948,7 +1003,7 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 				Reason:  "preview_link_omitted",
 				Ref:     resource.Ref{Kind: "link", Scope: in.PreviewEnvID, Name: entry.rec.Name},
 				Names:   []string{entry.rec.Name},
-				Message: fmt.Sprintf("Link %s points to another environment outside %s, so it was not copied to the preview.", entry.rec.Name, in.SourceEnvName),
+				Message: fmt.Sprintf("Link %s points to another environment outside %s, so it was not copied to the preview. Run a dedicated database in %s or provide preview-safe configuration instead.", entry.rec.Name, in.SourceEnvName, in.SourceEnvName),
 			})
 			continue
 		}
@@ -1127,22 +1182,66 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 	}
 
 	// 6. Concrete preview routes under the policy's zone, checking collisions before publishing.
+	slices.SortFunc(src.routes, func(a, b loadedRes[*resourcev1.Route]) int {
+		return cmp.Compare(a.rec.Name, b.rec.Name)
+	})
 	var routeEdits []Edit
-	usedHosts := map[string]bool{}
+	usedTargets := map[string]bool{} // host + "\x00" + path
 	for _, entry := range src.routes {
 		rt := entry.spec
-		// Never copy host_port routes, redirects, or routes for omitted services.
-		if rt.GetHostPort() != 0 || rt.GetRedirect() != nil || !includedServices[rt.GetService()] || rt.GetPort() == 0 {
+		if rt.GetHostPort() != 0 {
+			notes = append(notes, Note{
+				Reason:  "preview_route_omitted",
+				Ref:     resource.Ref{Kind: routeKind, Scope: in.PreviewEnvID, Name: entry.rec.Name},
+				Names:   []string{entry.rec.Name},
+				Message: fmt.Sprintf("Route %s binds host port %d, so it was omitted from this preview because previews never bind server ports. Replace host_port with a domain route to expose it in previews.", entry.rec.Name, rt.GetHostPort()),
+			})
+			continue
+		}
+		if rt.GetRedirect() != nil {
+			notes = append(notes, Note{
+				Reason:  "preview_route_omitted",
+				Ref:     resource.Ref{Kind: routeKind, Scope: in.PreviewEnvID, Name: entry.rec.Name},
+				Names:   []string{entry.rec.Name},
+				Message: fmt.Sprintf("Redirect route %s was omitted from this preview because previews serve concrete service routes only. Reach the target service through its preview URL instead.", entry.rec.Name),
+			})
+			continue
+		}
+		if !includedServices[rt.GetService()] {
+			continue
+		}
+		if rt.GetPort() == 0 {
+			notes = append(notes, Note{
+				Reason:  "preview_route_omitted",
+				Ref:     resource.Ref{Kind: routeKind, Scope: in.PreviewEnvID, Name: entry.rec.Name},
+				Names:   []string{entry.rec.Name},
+				Message: fmt.Sprintf("Route %s has no service port configured, so it was omitted from this preview. Set a service port on %s to expose it in previews.", entry.rec.Name, entry.rec.Name),
+			})
 			continue
 		}
 		host, err := PreviewHostname(in.Policy.GetZone(), in.ProjectID, repoURL, in.Branch, in.PullRequest, in.Generation, rt.GetService())
 		if err != nil {
 			return nil, nil, nil, fault.New(ErrInvalid, "%w", err)
 		}
-		if usedHosts[host] {
-			continue
+		targetKey := host + "\x00" + rt.GetPath()
+		if usedTargets[targetKey] {
+			// A second route on the same service and path targeting a different port
+			// gets its own distinct hostname including the port; an exact duplicate
+			// is omitted with a plan note instead of dropped silently (L7).
+			altHost, altErr := PreviewHostname(in.Policy.GetZone(), in.ProjectID, repoURL, in.Branch, in.PullRequest, in.Generation, fmt.Sprintf("%s-%d", rt.GetService(), rt.GetPort()))
+			if altErr != nil || usedTargets[altHost+"\x00"+rt.GetPath()] {
+				notes = append(notes, Note{
+					Reason:  "preview_route_omitted",
+					Ref:     resource.Ref{Kind: routeKind, Scope: in.PreviewEnvID, Name: entry.rec.Name},
+					Names:   []string{entry.rec.Name},
+					Message: fmt.Sprintf("Route %s duplicates preview target %s%s for service %s, so it was omitted from this preview. Give each route on %s a distinct path or port if both are needed.", entry.rec.Name, host, rt.GetPath(), rt.GetService(), rt.GetService()),
+				})
+				continue
+			}
+			host = altHost
+			targetKey = host + "\x00" + rt.GetPath()
 		}
-		usedHosts[host] = true
+		usedTargets[targetKey] = true
 
 		// Check collision against every route and published name on the install.
 		var conflict string
@@ -1168,6 +1267,7 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 		}
 		dstRoute := &resourcev1.Route{
 			Domain:    host,
+			Path:      rt.GetPath(),
 			Service:   rt.GetService(),
 			Port:      rt.GetPort(),
 			Unwatched: true,
@@ -1190,7 +1290,7 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 			Servers:      previewServer,
 			previewOwned: true,
 		})
-		res.URLs = append(res.URLs, "https://"+host)
+		res.URLs = append(res.URLs, "https://"+host+rt.GetPath())
 	}
 	slices.Sort(res.URLs)
 
@@ -1206,7 +1306,7 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 func previewServiceExclusionReason(name string, svc *resourcev1.Service, volumes map[string]loadedRes[*resourcev1.Volume]) string {
 	app := svc.GetApp()
 	if app == nil {
-		return fmt.Sprintf("Service %s has no container spec, so it was omitted from this preview.", name)
+		return fmt.Sprintf("Service %s has no container spec, so it was omitted from this preview. Configure an image or build for %s in the source environment to include it in previews.", name, name)
 	}
 	if app.GetPrivileged() {
 		return fmt.Sprintf("Service %s runs privileged, so it was omitted from this preview because previews never grant host privileges. Remove privileged mode to include it in previews.", name)
@@ -1236,7 +1336,10 @@ func previewServiceExclusionReason(name string, svc *resourcev1.Service, volumes
 		return fmt.Sprintf("Service %s pulls a private image using registry login %s, so it was omitted from this preview because registry logins are never copied to previews. Use a public image or build from the repository to include it in previews.", name, app.GetRegistryLogin())
 	}
 	if b := svc.GetBuild(); b != nil && b.GetGit().GetUrl() != "" {
-		if !isAllowedPreviewGitURL(b.GetGit().GetUrl()) || service.UsesGitPack(b.GetGitLogin()) {
+		if !isAllowedPreviewGitURL(b.GetGit().GetUrl()) {
+			return fmt.Sprintf("Service %s builds from %s instead of an https:// URL, so it was omitted from this preview because previews allow only HTTPS repositories. Switch the repository URL to https:// to include it in previews.", name, b.GetGit().GetUrl())
+		}
+		if service.UsesGitPack(b.GetGitLogin()) {
 			return fmt.Sprintf("Service %s builds from %s using a deploy key or stored Git credential, so it was omitted from this preview because deploy keys and stored Git credentials are never used by previews. Switch the repository to anonymous HTTPS or connect the GitHub App to include it in previews.", name, b.GetGit().GetUrl())
 		}
 	}
@@ -1263,11 +1366,56 @@ func previewServiceExclusionReason(name string, svc *resourcev1.Service, volumes
 	return ""
 }
 
-// isAllowedPreviewGitURL allows only HTTP/HTTPS URLs (anonymous HTTPS for public
-// repos, or HTTPS with GitHub App token for private repos), never SSH deploy keys.
+// isAllowedPreviewGitURL allows only HTTPS URLs (anonymous HTTPS for public
+// repos, or HTTPS with GitHub App token for private repos), never HTTP or SSH.
 func isAllowedPreviewGitURL(raw string) bool {
 	u := strings.ToLower(strings.TrimSpace(raw))
-	return strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://")
+	return strings.HasPrefix(u, "https://")
+}
+
+// checkPreviewBranchName accepts plain Git branch names only and refuses
+// arbitrary refs (such as refs/pull/* or refs/tags/*), HEAD, full commit SHAs,
+// and malformed ref syntax so fork PR heads cannot deploy without slice 2's
+// passkey approval (ADR 0139).
+func checkPreviewBranchName(raw string) (string, error) {
+	b := strings.TrimSpace(raw)
+	if b == "" {
+		return "", fault.New(ErrInvalid, "name the Git branch to preview, such as feature/login")
+	}
+	if strings.HasPrefix(strings.ToLower(b), "refs/") {
+		return "", fault.New(ErrInvalid, "%s is a full Git ref, not a branch name, so it cannot open a branch preview. Name a repository branch such as feature/login instead", b)
+	}
+	if strings.EqualFold(b, "HEAD") {
+		return "", fault.New(ErrInvalid, "HEAD is not a branch name, so it cannot open a branch preview. Name a repository branch such as main or feature/login instead")
+	}
+	if isPreviewHexSHA(b) {
+		return "", fault.New(ErrInvalid, "%s looks like a commit SHA rather than a branch name, so it cannot open a branch preview. Name a repository branch such as feature/login instead", b)
+	}
+	if strings.HasPrefix(b, "-") || strings.HasPrefix(b, "/") || strings.HasPrefix(b, ".") ||
+		strings.HasSuffix(b, "/") || strings.HasSuffix(b, ".") || strings.HasSuffix(b, ".lock") ||
+		strings.Contains(b, "..") || strings.Contains(b, "@{") || strings.Contains(b, "//") ||
+		strings.ContainsAny(b, " \t\r\n\\~^:?*[") {
+		return "", fault.New(ErrInvalid, "%s is not a valid Git branch name, so it cannot open a preview. Name a repository branch such as feature/login instead", b)
+	}
+	for i := range len(b) {
+		if b[i] < 0x20 || b[i] == 0x7f {
+			return "", fault.New(ErrInvalid, "branch name contains control characters, so it cannot open a preview. Name a repository branch such as feature/login instead")
+		}
+	}
+	return b, nil
+}
+
+func isPreviewHexSHA(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 func repoShortName(rawURL string) string {

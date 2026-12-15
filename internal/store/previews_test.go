@@ -145,6 +145,68 @@ func TestPreviewsAndProvenanceStore(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		// L8: UpdatePreviewIf rejects stale state or change_id updates without overwriting.
+		// M2: PreviewTeardownBlocked is excluded from ListExpiredPreviews.
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			stale := p2
+			stale.State = store.PreviewActive
+			ok, err := tx.UpdatePreviewIf(ctx, stale, store.PreviewActive, p2.ChangeID)
+			if err != nil {
+				return err
+			}
+			if ok {
+				t.Errorf("UpdatePreviewIf succeeded with mismatched state")
+			}
+			ok, err = tx.UpdatePreviewIf(ctx, stale, p2.State, "chg_wrong")
+			if err != nil {
+				return err
+			}
+			if ok {
+				t.Errorf("UpdatePreviewIf succeeded with mismatched change_id")
+			}
+			blocked := p2
+			blocked.State = store.PreviewTeardownBlocked
+			blocked.ChangeID = "chg_td"
+			blocked.CloseReason = "expired"
+			blocked.WaitingReason = "blocked by hand-added volume"
+			ok, err = tx.UpdatePreviewIf(ctx, blocked, p2.State, p2.ChangeID)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				t.Errorf("UpdatePreviewIf failed with matching (state, change_id)")
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			got, err := tx.GetPreview(ctx, "prv_02")
+			if err != nil {
+				return err
+			}
+			if got.State != store.PreviewTeardownBlocked || got.ChangeID != "chg_td" {
+				t.Errorf("GetPreview after UpdatePreviewIf = %+v", got)
+			}
+			expired, err := tx.ListExpiredPreviews(ctx, t0.Add(30*24*time.Hour))
+			if err != nil {
+				return err
+			}
+			if len(expired) != 0 {
+				t.Errorf("ListExpiredPreviews included teardown_blocked preview: %+v", expired)
+			}
+			active, err := tx.CountActivePreviews(ctx, "prj_1")
+			if err != nil {
+				return err
+			}
+			if active != 1 {
+				t.Errorf("CountActivePreviews with teardown_blocked = %d, want 1", active)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
 		// Record provenance through RevisionTx and read back.
 		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
 			if err := tx.RecordPreviewResource(ctx, store.PreviewResource{

@@ -135,3 +135,24 @@ func TestPreviewReplacedContainerKeepsNoOldMounts(t *testing.T) {
 		t.Fatalf("preview container replace persisted old anonymous volume in kept ledger: has=%t err=%v", has, err)
 	}
 }
+
+// L6: PreviewLabelKey and PreviewImageVolumesLabelKey sit under docker.OwnPrefix
+// so standalone container specs cannot spoof them.
+func TestStandaloneContainerCannotSpoofPreviewLabels(t *testing.T) {
+	if !strings.HasPrefix(binding.PreviewLabelKey, docker.OwnPrefix) {
+		t.Fatalf("PreviewLabelKey = %q, want prefix %q", binding.PreviewLabelKey, docker.OwnPrefix)
+	}
+	if !strings.HasPrefix(binding.PreviewImageVolumesLabelKey, docker.OwnPrefix) {
+		t.Fatalf("PreviewImageVolumesLabelKey = %q, want prefix %q", binding.PreviewImageVolumesLabelKey, docker.OwnPrefix)
+	}
+	d := &container.Driver{}
+	for _, key := range []string{binding.PreviewLabelKey, binding.PreviewImageVolumesLabelKey} {
+		err := d.Validate(&resourcev1.Container{
+			Image:  "nginx:1.27",
+			Labels: map[string]string{key: "true"},
+		})
+		if err == nil {
+			t.Errorf("Validate allowed standalone container with spoofed label %s", key)
+		}
+	}
+}

@@ -160,6 +160,7 @@ func (h *Handler) OpenPreview(ctx context.Context, req *connect.Request[dockwell
 	var srcSpec *resourcev1.Environment
 	var nextGen uint32
 	var activeCount int
+	var openInProj []store.Preview
 	if err := h.db.View(ctx, func(tx *store.Tx) error {
 		var err error
 		tree, err = scope.Load(ctx, tx)
@@ -175,15 +176,30 @@ func (h *Handler) OpenPreview(ctx context.Context, req *connect.Request[dockwell
 				fmt.Errorf("previews are not enabled on %s. Configure preview rules on %s first with previews rules", srcEnv.Name, srcEnv.Name),
 				"previews_disabled")
 		}
+		openInProj, err = tx.ListPreviews(ctx, store.PreviewFilter{ProjectID: proj.ID, IncludeClosed: false})
+		if err != nil {
+			return err
+		}
 		latest, err := tx.LatestPreviewGeneration(ctx, srcEnv.ID, branch, 0)
 		if err != nil {
 			return err
 		}
 		nextGen = latest + 1
+		return nil
+	}); err != nil {
+		return nil, mapScopeErr(err)
+	}
+	// Sync any open previews in this project first so a preview whose close
+	// change already applied frees its slot immediately before enforcing limits.
+	for i := range openInProj {
+		_ = h.syncState(ctx, openInProj[i])
+	}
+	if err := h.db.View(ctx, func(tx *store.Tx) error {
+		var err error
 		activeCount, err = tx.CountActivePreviews(ctx, proj.ID)
 		return err
 	}); err != nil {
-		return nil, mapScopeErr(err)
+		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 
 	policy := srcSpec.GetPreviews()
@@ -199,25 +215,9 @@ func (h *Handler) OpenPreview(ctx context.Context, req *connect.Request[dockwell
 
 	// Enforce concurrent preview count limit per project (ADR 0139, section 5).
 	if activeCount >= maxPreviews {
-		waiting := store.Preview{
-			ID:                  id.New(id.Preview),
-			ProjectID:           proj.ID,
-			SourceEnvironmentID: srcEnv.ID,
-			EnvironmentID:       id.New(id.Environment),
-			EnvironmentName:     revision.PreviewEnvironmentName("", false, branch, 0, nextGen),
-			Branch:              branch,
-			Generation:          nextGen,
-			State:               store.PreviewWaiting,
-			Capabilities:        "deploy",
-			WaitingReason:       fmt.Sprintf("project %s already has %d active previews (limit %d). Close an existing preview to free a slot", proj.Name, activeCount, maxPreviews),
-			CreatedAt:           now,
-		}
-		if err := h.db.Update(ctx, func(tx *store.Tx) error {
-			return tx.CreatePreview(ctx, waiting)
-		}); err != nil {
-			return nil, connect.NewError(connect.CodeInternal, err)
-		}
-		return connect.NewResponse(&dockwellv1.OpenPreviewResponse{Preview: previewProto(waiting, tree)}), nil
+		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
+			fmt.Errorf("project %s already has %d active previews (limit %d), so a new preview cannot open. Close an existing preview or raise max_previews to free a slot", proj.Name, activeCount, maxPreviews),
+			"preview_limit_reached")
 	}
 
 	plan, res, err := h.engine.PlanPreviewOpen(ctx, revision.PreviewOpenRequest{
@@ -229,25 +229,6 @@ func (h *Handler) OpenPreview(ctx context.Context, req *connect.Request[dockwell
 		By:                  who,
 	})
 	if err != nil {
-		if errors.Is(err, revision.ErrPreviewCollision) {
-			waiting := store.Preview{
-				ID:                  id.New(id.Preview),
-				ProjectID:           proj.ID,
-				SourceEnvironmentID: srcEnv.ID,
-				EnvironmentID:       id.New(id.Environment),
-				EnvironmentName:     revision.PreviewEnvironmentName("", false, branch, 0, nextGen),
-				Branch:              branch,
-				Generation:          nextGen,
-				State:               store.PreviewWaiting,
-				Capabilities:        "deploy",
-				WaitingReason:       err.Error(),
-				CreatedAt:           now,
-			}
-			_ = h.db.Update(ctx, func(tx *store.Tx) error {
-				return tx.CreatePreview(ctx, waiting)
-			})
-			return connect.NewResponse(&dockwellv1.OpenPreviewResponse{Preview: previewProto(waiting, tree)}), nil
-		}
 		return nil, mapEngineErr(err)
 	}
 
@@ -308,6 +289,7 @@ func (h *Handler) RedeployPreview(ctx context.Context, req *connect.Request[dock
 	if err != nil {
 		return nil, mapEngineErr(err)
 	}
+	origState, origChangeID := rec.State, rec.ChangeID
 	now := h.now()
 	ttlDays := h.policyTTLDays(ctx, rec.SourceEnvironmentID)
 	expires := now.Add(time.Duration(ttlDays) * 24 * time.Hour)
@@ -316,13 +298,22 @@ func (h *Handler) RedeployPreview(ctx context.Context, req *connect.Request[dock
 	rec.ChangeID = plan.Change
 	rec.WaitingReason = ""
 	rec.ExpiresAt = &expires
+	var updated bool
 	if err := h.db.Update(ctx, func(tx *store.Tx) error {
-		if err := tx.UpdatePreview(ctx, rec); err != nil {
-			return err
+		var uerr error
+		updated, uerr = tx.UpdatePreviewIf(ctx, rec, origState, origChangeID)
+		if uerr != nil || !updated {
+			return uerr
 		}
 		return h.recordEvent(ctx, tx, ActionRedeployed, rec, "", who)
 	}); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if !updated {
+		_ = h.engine.Discard(ctx, plan.Change, who)
+		return nil, authapi.ReasonError(connect.CodeAborted,
+			fmt.Errorf("preview %s changed state while planning the redeploy, so the redeploy was discarded. Refresh the preview and try again", rec.EnvironmentName),
+			"preview_state_changed")
 	}
 	chProto, err := h.changeProto(ctx, plan.Change)
 	if err != nil {
@@ -347,8 +338,9 @@ func (h *Handler) ClosePreview(ctx context.Context, req *connect.Request[dockwel
 			fmt.Errorf("preview %s is already %s", rec.EnvironmentName, rec.State),
 			"preview_closed")
 	}
-	// If the preview never created an environment (e.g., waited on slot or collision),
-	// mark it closed immediately as a tombstone without planning a teardown.
+	origState, origChangeID := rec.State, rec.ChangeID
+	// If the preview never created an environment (its open change was never applied),
+	// discard the pending change and mark it closed as a tombstone immediately (M1).
 	var envLive bool
 	_ = h.db.View(ctx, func(tx *store.Tx) error {
 		r, err := tx.GetResourceByID(ctx, rec.EnvironmentID)
@@ -357,17 +349,31 @@ func (h *Handler) ClosePreview(ctx context.Context, req *connect.Request[dockwel
 	})
 	now := h.now()
 	if !envLive {
+		if rec.ChangeID != "" {
+			if derr := h.engine.Discard(ctx, rec.ChangeID, who); derr != nil {
+				h.logger.DebugContext(ctx, "discarding pending preview open change on close",
+					slog.String("preview", rec.ID), slog.String("change", rec.ChangeID), slog.String("error", derr.Error()))
+			}
+		}
 		rec.State = store.PreviewClosed
 		rec.CloseReason = "closed"
 		rec.ClosedAt = &now
 		rec.WaitingReason = ""
+		var updated bool
 		if err := h.db.Update(ctx, func(tx *store.Tx) error {
-			if err := tx.UpdatePreview(ctx, rec); err != nil {
-				return err
+			var uerr error
+			updated, uerr = tx.UpdatePreviewIf(ctx, rec, origState, origChangeID)
+			if uerr != nil || !updated {
+				return uerr
 			}
 			return h.recordEvent(ctx, tx, ActionClosed, rec, "closed", who)
 		}); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		if !updated {
+			return nil, authapi.ReasonError(connect.CodeAborted,
+				fmt.Errorf("preview %s changed state while closing. Refresh the preview and try again", rec.EnvironmentName),
+				"preview_state_changed")
 		}
 		return connect.NewResponse(&dockwellv1.ClosePreviewResponse{Preview: previewProto(rec, tree)}), nil
 	}
@@ -386,17 +392,27 @@ func (h *Handler) ClosePreview(ctx context.Context, req *connect.Request[dockwel
 	rec.CloseReason = "closed"
 	rec.ChangeID = plan.Change
 	if !plan.PreviewTeardown && plan.PreviewTeardownInfo != nil && plan.PreviewTeardownInfo.BlockedReason != "" {
+		rec.State = store.PreviewTeardownBlocked
 		rec.WaitingReason = plan.PreviewTeardownInfo.BlockedReason
 	} else {
 		rec.WaitingReason = ""
 	}
+	var updated bool
 	if err := h.db.Update(ctx, func(tx *store.Tx) error {
-		if err := tx.UpdatePreview(ctx, rec); err != nil {
-			return err
+		var uerr error
+		updated, uerr = tx.UpdatePreviewIf(ctx, rec, origState, origChangeID)
+		if uerr != nil || !updated {
+			return uerr
 		}
 		return h.recordEvent(ctx, tx, ActionClosed, rec, "closed", who)
 	}); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if !updated {
+		_ = h.engine.Discard(ctx, plan.Change, who)
+		return nil, authapi.ReasonError(connect.CodeAborted,
+			fmt.Errorf("preview %s changed state while planning the close, so the close plan was discarded. Refresh the preview and try again", rec.EnvironmentName),
+			"preview_state_changed")
 	}
 	chProto, err := h.changeProto(ctx, plan.Change)
 	if err != nil {
@@ -671,31 +687,10 @@ func (h *Handler) syncState(ctx context.Context, p store.Preview) store.Preview 
 	}); err != nil {
 		return p
 	}
+	origState, origChangeID := p.State, p.ChangeID
 	changed := false
-	switch p.State {
-	case store.PreviewWaiting, store.PreviewDeploying, store.PreviewActive:
-		switch c.State {
-		case store.ChangeApplying:
-			if p.State != store.PreviewDeploying {
-				p.State = store.PreviewDeploying
-				changed = true
-			}
-		case store.ChangeApplied:
-			if p.State != store.PreviewActive || p.DeployedAt == nil {
-				p.State = store.PreviewActive
-				at := c.CreatedAt
-				if !c.AppliedAt.IsZero() {
-					at = c.AppliedAt
-				}
-				p.DeployedAt = &at
-				ttl := h.policyTTLDays(ctx, p.SourceEnvironmentID)
-				exp := at.Add(time.Duration(ttl) * 24 * time.Hour)
-				p.ExpiresAt = &exp
-				p.WaitingReason = ""
-				changed = true
-			}
-		}
-	case store.PreviewClosing:
+	isTeardown := p.State == store.PreviewClosing || p.State == store.PreviewTeardownBlocked || p.CloseReason != ""
+	if isTeardown {
 		if c.State == store.ChangeApplied {
 			if p.CloseReason == "expired" {
 				p.State = store.PreviewExpired
@@ -710,10 +705,46 @@ func (h *Handler) syncState(ctx context.Context, p store.Preview) store.Preview 
 			p.WaitingReason = ""
 			changed = true
 		}
+	} else {
+		switch p.State {
+		case store.PreviewWaiting, store.PreviewDeploying, store.PreviewActive:
+			switch c.State {
+			case store.ChangeApplying:
+				if p.State != store.PreviewDeploying {
+					p.State = store.PreviewDeploying
+					changed = true
+				}
+			case store.ChangeApplied:
+				if p.State != store.PreviewActive || p.DeployedAt == nil {
+					p.State = store.PreviewActive
+					at := c.CreatedAt
+					if !c.AppliedAt.IsZero() {
+						at = c.AppliedAt
+					}
+					p.DeployedAt = &at
+					ttl := h.policyTTLDays(ctx, p.SourceEnvironmentID)
+					exp := at.Add(time.Duration(ttl) * 24 * time.Hour)
+					p.ExpiresAt = &exp
+					p.WaitingReason = ""
+					changed = true
+				}
+			}
+		}
 	}
 	if changed {
+		var updated bool
 		_ = h.db.Update(ctx, func(tx *store.Tx) error {
-			return tx.UpdatePreview(ctx, p)
+			var err error
+			updated, err = tx.UpdatePreviewIf(ctx, p, origState, origChangeID)
+			if err != nil {
+				return err
+			}
+			if !updated {
+				if fresh, ferr := tx.GetPreview(ctx, p.ID); ferr == nil {
+					p = fresh
+				}
+			}
+			return nil
 		})
 	}
 	return p
@@ -883,6 +914,8 @@ func mapEngineErr(err error) error {
 		return err
 	}
 	switch {
+	case errors.Is(err, revision.ErrOffline):
+		return authapi.ReasonError(connect.CodeUnavailable, err, "server_offline")
 	case errors.Is(err, revision.ErrPreviewAgentOutdated):
 		return authapi.ReasonError(connect.CodeFailedPrecondition, err, "agent_outdated")
 	case errors.Is(err, revision.ErrPreviewCollision):
@@ -945,7 +978,7 @@ func previewProto(p store.Preview, tree scope.Tree) *dockwellv1.Preview {
 
 func stateProto(s string) dockwellv1.PreviewState {
 	switch s {
-	case store.PreviewWaiting:
+	case store.PreviewWaiting, store.PreviewTeardownBlocked:
 		return dockwellv1.PreviewState_PREVIEW_STATE_WAITING
 	case store.PreviewDeploying:
 		return dockwellv1.PreviewState_PREVIEW_STATE_DEPLOYING

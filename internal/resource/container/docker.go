@@ -1110,6 +1110,12 @@ func Project(c *docker.Container, img *docker.Config, t Target) *resourcev1.Cont
 	}
 	for k, v := range c.Config.Labels {
 		if docker.IsOwnLabel(k) {
+			if t.Scoped && (k == binding.PreviewLabelKey || k == binding.PreviewImageVolumesLabelKey) {
+				if out.Labels == nil {
+					out.Labels = map[string]string{}
+				}
+				out.Labels[k] = v
+			}
 			continue
 		}
 		if iv, ok := img.Labels[k]; set["label:"+k] || !ok || iv != v {

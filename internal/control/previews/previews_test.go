@@ -4,6 +4,7 @@ package previews_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -16,6 +17,8 @@ import (
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/auth"
+	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/control/changes"
 	"github.com/dockwell/dockwell/internal/control/events"
 	"github.com/dockwell/dockwell/internal/control/previews"
@@ -35,6 +38,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource/volume"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/scope"
+	"github.com/dockwell/dockwell/internal/secrets"
 	"github.com/dockwell/dockwell/internal/secrets/secretstest"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
@@ -95,6 +99,7 @@ type controlPreviewFixture struct {
 	evH       *events.Handler
 	eng       *revision.Engine
 	db        *store.DB
+	keeper    *secrets.Keeper
 	engDocker *dockertest.Engine
 	now       *time.Time
 }
@@ -240,7 +245,7 @@ func setupControlPreviews(t *testing.T) *controlPreviewFixture {
 	if err := eng.Apply(ctx, p3.Change); err != nil {
 		t.Fatal(err)
 	}
-	return &controlPreviewFixture{h: h, ch: ch, svcH: svcH, evH: evH, eng: eng, db: db, engDocker: engDocker, now: now}
+	return &controlPreviewFixture{h: h, ch: ch, svcH: svcH, evH: evH, eng: eng, db: db, keeper: keeper, engDocker: engDocker, now: now}
 }
 
 func TestPreviewServiceEndToEndPolicyOpenLimitCloseReopenAndExpiry(t *testing.T) {
@@ -331,20 +336,20 @@ func TestPreviewServiceEndToEndPolicyOpenLimitCloseReopenAndExpiry(t *testing.T)
 		t.Errorf("DeployService on preview service = %v, want preview refusal", err)
 	}
 
-	// 4. Opening a 2nd preview while max_previews=1 waits with a clear waiting reason.
-	open2, err := h.OpenPreview(ctx, connect.NewRequest(&dockwellv1.OpenPreviewRequest{
+	// 4. M5: Opening a 2nd preview while max_previews=1 is refused with FailedPrecondition
+	// naming the limit and how to free a slot, and saves NO waiting row.
+	if _, err := h.OpenPreview(ctx, connect.NewRequest(&dockwellv1.OpenPreviewRequest{
 		Project:     "shop",
 		Environment: "staging",
 		Branch:      "feature/beta",
-	}))
-	if err != nil {
-		t.Fatalf("OpenPreview 2 (over limit) failed: %v", err)
-	}
-	if open2.Msg.GetPreview().GetState() != dockwellv1.PreviewState_PREVIEW_STATE_WAITING || open2.Msg.GetPreview().GetWaitingReason() == "" || open2.Msg.GetChange() != nil {
-		t.Fatalf("over-limit preview = %+v, want WAITING with reason and no change", open2.Msg)
+	})); err == nil {
+		t.Fatal("OpenPreview 2 (over limit) succeeded; want FailedPrecondition refusal")
+	} else if connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), "limit 1") || !strings.Contains(err.Error(), "Close an existing preview") {
+		t.Fatalf("OpenPreview 2 (over limit) = %v (code %v), want CodeFailedPrecondition naming limit 1 and how to free a slot", err, connect.CodeOf(err))
 	}
 
-	// 5. Close preview 1 -> apply -> tombstone; reopening feature/alpha starts generation 2.
+	// 5. Close preview 1 -> apply -> tombstone; opening another preview succeeds
+	// immediately with no waiting row left behind.
 	close1, err := h.ClosePreview(ctx, connect.NewRequest(&dockwellv1.ClosePreviewRequest{
 		Id: got1.Msg.GetPreview().GetId(),
 	}))
@@ -366,9 +371,26 @@ func TestPreviewServiceEndToEndPolicyOpenLimitCloseReopenAndExpiry(t *testing.T)
 		t.Fatalf("closed preview = %+v, want CLOSED tombstone with closed_at", got1After.Msg.GetPreview())
 	}
 
-	// Delete the waiting preview 2 row (close it) so max_previews=1 allows reopening feature/alpha.
-	if _, err := h.ClosePreview(ctx, connect.NewRequest(&dockwellv1.ClosePreviewRequest{Id: open2.Msg.GetPreview().GetId()})); err != nil {
-		t.Fatal(err)
+	// Open a fresh preview C (succeeds immediately after A closed, proving B did not block the slot).
+	openC, err := h.OpenPreview(ctx, connect.NewRequest(&dockwellv1.OpenPreviewRequest{
+		Project:     "shop",
+		Environment: "staging",
+		Branch:      "feature/gamma",
+	}))
+	if err != nil {
+		t.Fatalf("OpenPreview C after closing A failed: %v", err)
+	}
+	if err := eng.Apply(ctx, openC.Msg.GetChange().GetId()); err != nil {
+		t.Fatalf("Apply OpenPreview C failed: %v", err)
+	}
+	closeC, err := h.ClosePreview(ctx, connect.NewRequest(&dockwellv1.ClosePreviewRequest{
+		Id: openC.Msg.GetPreview().GetId(),
+	}))
+	if err != nil {
+		t.Fatalf("ClosePreview C failed: %v", err)
+	}
+	if err := eng.Apply(ctx, closeC.Msg.GetChange().GetId()); err != nil {
+		t.Fatalf("Apply ClosePreview C failed: %v", err)
 	}
 
 	// Reopen feature/alpha -> generation 2!
@@ -424,7 +446,7 @@ func TestPreviewServiceEndToEndPolicyOpenLimitCloseReopenAndExpiry(t *testing.T)
 		t.Fatal(err)
 	}
 	if len(allList.Msg.GetPreviews()) != 3 {
-		t.Errorf("ListPreviews(include_closed) = %d, want 3 tombstones", len(allList.Msg.GetPreviews()))
+		t.Errorf("ListPreviews(include_closed) = %d, want 3 tombstones (A, C, A-gen2; refused B was not saved)", len(allList.Msg.GetPreviews()))
 	}
 
 	// Verify EVENT_KIND_PREVIEW audit events were recorded and readable via EventService.
@@ -436,5 +458,289 @@ func TestPreviewServiceEndToEndPolicyOpenLimitCloseReopenAndExpiry(t *testing.T)
 	}
 	if len(evRes.Msg.GetEvents()) == 0 {
 		t.Errorf("expected EVENT_KIND_PREVIEW audit events, got 0")
+	}
+}
+
+func enableStagingPreviewPolicy(t *testing.T, fx *controlPreviewFixture, maxPreviews, ttlDays uint32) {
+	t.Helper()
+	ctx := t.Context()
+	polRes, err := fx.h.PlanPreviewPolicy(ctx, connect.NewRequest(&dockwellv1.PlanPreviewPolicyRequest{
+		Project:     "shop",
+		Id:          "staging",
+		Enabled:     true,
+		Server:      "srv-1",
+		Zone:        "preview.example.com",
+		TtlDays:     ttlDays,
+		MaxPreviews: maxPreviews,
+		DnsProvider: "cf",
+	}))
+	if err != nil {
+		t.Fatalf("PlanPreviewPolicy failed: %v", err)
+	}
+	if err := fx.eng.Apply(ctx, polRes.Msg.GetChange().GetId()); err != nil {
+		t.Fatalf("Apply policy plan failed: %v", err)
+	}
+}
+
+// M1: Closing a preview before its open change applies discards the pending
+// change, and even a racing Apply against a closed/expired preview row is
+// refused inside the commit transaction.
+func TestPreviewCloseBeforeApplyDiscardsAndRefusesLateCommit(t *testing.T) {
+	ctx := t.Context()
+	fx := setupControlPreviews(t)
+	enableStagingPreviewPolicy(t, fx, 5, 3)
+
+	// Part 1: Open, close before applying -> open change is discarded and Apply fails.
+	open1, err := fx.h.OpenPreview(ctx, connect.NewRequest(&dockwellv1.OpenPreviewRequest{
+		Project:     "shop",
+		Environment: "staging",
+		Branch:      "feature/close-early",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	openChangeID := open1.Msg.GetChange().GetId()
+	close1, err := fx.h.ClosePreview(ctx, connect.NewRequest(&dockwellv1.ClosePreviewRequest{
+		Id: open1.Msg.GetPreview().GetId(),
+	}))
+	if err != nil {
+		t.Fatalf("ClosePreview before apply failed: %v", err)
+	}
+	if close1.Msg.GetPreview().GetState() != dockwellv1.PreviewState_PREVIEW_STATE_CLOSED {
+		t.Fatalf("state after early close = %v, want CLOSED", close1.Msg.GetPreview().GetState())
+	}
+	if err := fx.eng.Apply(ctx, openChangeID); err == nil {
+		t.Fatal("Apply of discarded open change succeeded; want refusal")
+	}
+
+	// Part 2: Commit-transaction guard — even if a pending open change wasn't
+	// discarded (race), committing it when the preview row is closed/expired fails.
+	open2, err := fx.h.OpenPreview(ctx, connect.NewRequest(&dockwellv1.OpenPreviewRequest{
+		Project:     "shop",
+		Environment: "staging",
+		Branch:      "feature/race-close",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.db.Update(ctx, func(tx *store.Tx) error {
+		rec, err := tx.GetPreview(ctx, open2.Msg.GetPreview().GetId())
+		if err != nil {
+			return err
+		}
+		closedAt := fx.now.UTC()
+		rec.State = store.PreviewClosed
+		rec.CloseReason = "closed"
+		rec.ClosedAt = &closedAt
+		return tx.UpdatePreview(ctx, rec)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.eng.Apply(ctx, open2.Msg.GetChange().GetId()); !errors.Is(err, revision.ErrStale) {
+		t.Fatalf("Apply racing against closed preview = %v, want ErrStale refusal inside commit tx", err)
+	}
+}
+
+// M2: A blocked expiry plans ONE teardown change even if ExpireOnce runs three
+// times, and applying that teardown marks the preview EXPIRED (never ACTIVE).
+func TestPreviewBlockedExpiryPlansOnceAndApplyMarksExpired(t *testing.T) {
+	ctx := t.Context()
+	fx := setupControlPreviews(t)
+	enableStagingPreviewPolicy(t, fx, 5, 3)
+
+	openRes, err := fx.h.OpenPreview(ctx, connect.NewRequest(&dockwellv1.OpenPreviewRequest{
+		Project:     "shop",
+		Environment: "staging",
+		Branch:      "feature/blocked-exp",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.eng.Apply(ctx, openRes.Msg.GetChange().GetId()); err != nil {
+		t.Fatal(err)
+	}
+	// Sync to ACTIVE so DeployedAt/ExpiresAt are set.
+	if err := fx.h.ExpireOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Hand-add a volume inside the preview environment (breaking provenance).
+	envID := openRes.Msg.GetPreview().GetEnvironmentId()
+	if err := fx.db.Revise(ctx, func(tx *store.RevisionTx) error {
+		raw, err := proto.Marshal(&resourcev1.Volume{})
+		if err != nil {
+			return err
+		}
+		sealed, err := fx.keeper.Seal(ctx, tx.Tx, store.InRevision("vol_hand_added", string(volume.Kind), 1), raw)
+		if err != nil {
+			return err
+		}
+		if err := tx.CreateChange(ctx, store.Change{
+			ID: "chg_hand_vol", Summary: "hand volume", Actor: "ops", State: store.ChangeApplied, Plan: []byte("{}"), CreatedAt: *fx.now,
+		}); err != nil {
+			return err
+		}
+		if _, err := tx.AddRevision(ctx, store.NewRevision{
+			ID: "vol_hand_added", Kind: string(volume.Kind), Scope: envID, Name: "hand-added", Spec: sealed, Change: "chg_hand_vol", Position: 1, At: *fx.now,
+		}); err != nil {
+			return err
+		}
+		return tx.PlaceRevision(ctx, "vol_hand_added", 1, []string{"srv_1"}, *fx.now)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fx.engDocker.AddVolume(docker.Volume{Name: strings.ToLower(envID) + "_hand-added", Driver: "local"})
+
+	// Advance clock past TTL and run ExpireOnce THREE times.
+	*fx.now = fx.now.Add(4 * 24 * time.Hour)
+	var firstChangeID string
+	for i := range 3 {
+		if err := fx.h.ExpireOnce(ctx); err != nil {
+			t.Fatalf("ExpireOnce #%d failed: %v", i+1, err)
+		}
+		got, err := fx.h.GetPreview(ctx, connect.NewRequest(&dockwellv1.GetPreviewRequest{Id: openRes.Msg.GetPreview().GetId()}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := got.Msg.GetPreview()
+		if p.GetState() != dockwellv1.PreviewState_PREVIEW_STATE_WAITING {
+			t.Fatalf("run #%d: state = %v, want WAITING (teardown_blocked)", i+1, p.GetState())
+		}
+		if p.GetChangeId() == "" || p.GetChangeId() == openRes.Msg.GetChange().GetId() {
+			t.Fatalf("run #%d: expected teardown change ID, got %q", i+1, p.GetChangeId())
+		}
+		if firstChangeID == "" {
+			firstChangeID = p.GetChangeId()
+		} else if p.GetChangeId() != firstChangeID {
+			t.Fatalf("run #%d planned a second teardown change %s (already had %s)", i+1, p.GetChangeId(), firstChangeID)
+		}
+	}
+
+	// Verify a person applying that blocked teardown transitions the preview to EXPIRED (never ACTIVE).
+	if err := fx.eng.Apply(ctx, firstChangeID); err != nil {
+		t.Fatalf("person apply of blocked teardown failed: %v", err)
+	}
+	after, err := fx.h.GetPreview(ctx, connect.NewRequest(&dockwellv1.GetPreviewRequest{Id: openRes.Msg.GetPreview().GetId()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Msg.GetPreview().GetState() != dockwellv1.PreviewState_PREVIEW_STATE_EXPIRED {
+		t.Fatalf("state after applying blocked expiry teardown = %v, want EXPIRED", after.Msg.GetPreview().GetState())
+	}
+}
+
+// M3: Forged preview fields, direct edits, drift adoption, and service rollback
+// are refused when sent through the public API handlers (ProposeChange,
+// Engine.Adopt, and RollBackService).
+func TestPreviewAPIRefusesForgedFieldsDirectEditsAdoptAndRollback(t *testing.T) {
+	ctx := t.Context()
+	fx := setupControlPreviews(t)
+	enableStagingPreviewPolicy(t, fx, 5, 3)
+
+	openRes, err := fx.h.OpenPreview(ctx, connect.NewRequest(&dockwellv1.OpenPreviewRequest{
+		Project:     "shop",
+		Environment: "staging",
+		Branch:      "feature/api-guards",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.eng.Apply(ctx, openRes.Msg.GetChange().GetId()); err != nil {
+		t.Fatal(err)
+	}
+	// Update staging web's plain env so RedeployPreview creates revision 2 of
+	// preview service `web`, allowing RollBackService to reach the preview guard.
+	var stagingID string
+	if err := fx.db.View(ctx, func(tx *store.Tx) error {
+		tr, err := scope.Load(ctx, tx)
+		if err != nil {
+			return err
+		}
+		_, stg, err := tr.Resolve("shop", "staging")
+		stagingID = stg.ID
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bumpPlan, err := fx.eng.Propose(ctx, revision.Proposal{
+		Summary: "Bump staging command",
+		Actor:   "admin",
+		Edits: []revision.Edit{{
+			Ref: resource.Ref{Kind: service.Kind, Scope: stagingID, Name: "web"},
+			Spec: &resourcev1.Service{
+				Runs: &resourcev1.Service_App{App: &resourcev1.Container{
+					Image:   "nginx:1.27",
+					Command: []string{"nginx", "-g", "daemon off;"},
+					Mounts:  []*resourcev1.Mount{{Source: &resourcev1.Mount_Volume{Volume: "data"}, Target: "/data"}},
+				}},
+			},
+			Servers: []string{"srv_1"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.eng.Apply(ctx, bumpPlan.Change); err != nil {
+		t.Fatal(err)
+	}
+	redeployRes, err := fx.h.RedeployPreview(ctx, connect.NewRequest(&dockwellv1.RedeployPreviewRequest{
+		Id: openRes.Msg.GetPreview().GetId(),
+	}))
+	if err != nil {
+		t.Fatalf("RedeployPreview failed: %v", err)
+	}
+	if err := fx.eng.Apply(ctx, redeployRes.Msg.GetChange().GetId()); err != nil {
+		t.Fatalf("Apply RedeployPreview failed: %v", err)
+	}
+
+	envID := openRes.Msg.GetPreview().GetEnvironmentId()
+	envName := openRes.Msg.GetPreview().GetEnvironmentName()
+	authedCtx := authapi.As(ctx, auth.Client{}, auth.Principal{User: store.User{ID: "usr_alice", Email: "alice@example.com"}})
+
+	// 1. ProposeChange with forged Environment.preview is refused.
+	if _, err := fx.ch.ProposeChange(authedCtx, connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+		Summary: "forged preview env",
+		Edits: []*dockwellv1.Edit{{
+			Resource: &dockwellv1.ResourceRef{Kind: string(scope.EnvironmentKind), Scope: "shop", Name: "forged"},
+			Spec: &resourcev1.Spec{Kind: &resourcev1.Spec_Environment{Environment: &resourcev1.Environment{
+				Preview: &resourcev1.PreviewSource{Branch: "main", Generation: 1},
+			}}},
+		}},
+	})); err == nil || connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Errorf("ProposeChange(forged Environment.preview) = %v, want CodeInvalidArgument", err)
+	}
+
+	// 2. ProposeChange with direct edit inside preview environment is refused.
+	if _, err := fx.ch.ProposeChange(authedCtx, connect.NewRequest(&dockwellv1.ProposeChangeRequest{
+		Summary: "direct edit in preview",
+		Edits: []*dockwellv1.Edit{{
+			Project:  "shop",
+			Resource: &dockwellv1.ResourceRef{Kind: string(variable.VariableKind), Scope: envName, Name: "HACK"},
+			Spec:     &resourcev1.Spec{Kind: &resourcev1.Spec_Variable{Variable: &resourcev1.Variable{Value: "1"}}},
+		}},
+	})); err == nil || !strings.Contains(err.Error(), "Redeploy or Close the preview instead") {
+		t.Errorf("ProposeChange(direct edit in preview) = %v, want refusal with Redeploy or Close guidance", err)
+	}
+
+	// 3. RollBackService on a preview service is refused with Redeploy or Close guidance.
+	if _, err := fx.svcH.RollBackService(authedCtx, connect.NewRequest(&dockwellv1.RollBackServiceRequest{
+		Project:     "shop",
+		Environment: envName,
+		Id:          "web",
+		Revision:    1,
+	})); err == nil || !strings.Contains(err.Error(), "Redeploy or Close the preview instead") {
+		t.Errorf("RollBackService on preview service = %v, want refusal with Redeploy or Close guidance", err)
+	}
+
+	// 4. Drift adoption (Adopt) on a preview service is refused with Redeploy or Close guidance.
+	if _, err := fx.eng.Adopt(ctx, revision.Drift{
+		Server: "srv_1",
+		Ref:    resource.Ref{Kind: service.Kind, Scope: envID, Name: "web"},
+		Observed: &resourcev1.Service{
+			Preview: true,
+			Runs:    &resourcev1.Service_App{App: &resourcev1.Container{Image: "nginx:1.27"}},
+		},
+	}, revision.By{Actor: "alice", Via: revision.ViaAPI}); err == nil || !strings.Contains(err.Error(), "Redeploy or Close the preview instead") {
+		t.Errorf("Adopt on preview service = %v, want refusal with Redeploy or Close guidance", err)
 	}
 }

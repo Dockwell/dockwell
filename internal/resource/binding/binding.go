@@ -31,6 +31,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/variable"
 )
@@ -152,7 +153,12 @@ const BuildLabelKey = "dockwell.build"
 const LabelKey = "dockwell.uses"
 
 // PreviewLabelKey marks a container running a preview service (ADR 0139).
-const PreviewLabelKey = "dockwell.preview"
+// Uses docker.OwnPrefix so container validation refuses it from user specs.
+const PreviewLabelKey = docker.OwnPrefix + "preview"
+
+// PreviewImageVolumesLabelKey records JSON-encoded container mount targets
+// automatically backed by named preview volumes for built image VOLUMEs (ADR 0139).
+const PreviewImageVolumesLabelKey = docker.OwnPrefix + "preview-image-volumes"
 
 // Label is the LabelKey label for a service, or empty when it uses
 // nothing.
@@ -307,6 +313,18 @@ func Restore(c *resourcev1.Container) (*resourcev1.Service, error) {
 			svc.Preview = true
 		}
 		delete(c.Labels, PreviewLabelKey)
+		if len(c.Labels) == 0 {
+			c.Labels = nil
+		}
+	}
+	if raw, ok := c.GetLabels()[PreviewImageVolumesLabelKey]; ok {
+		var autoTargets []string
+		if json.Unmarshal([]byte(raw), &autoTargets) == nil && len(autoTargets) > 0 {
+			c.Mounts = slices.DeleteFunc(c.Mounts, func(m *resourcev1.Mount) bool {
+				return m.GetVolume() != "" && slices.Contains(autoTargets, m.GetTarget())
+			})
+		}
+		delete(c.Labels, PreviewImageVolumesLabelKey)
 		if len(c.Labels) == 0 {
 			c.Labels = nil
 		}

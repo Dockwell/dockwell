@@ -1716,6 +1716,9 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 	if err := e.markDistributed(ctx, items, changeID); err != nil {
 		return nil, err
 	}
+	if p.previewProvenance != nil {
+		previewServiceStorageIdentities(items, p.previewProvenance)
+	}
 	if p.previewTeardown != nil {
 		if err := e.db.View(ctx, func(tx *store.Tx) error {
 			rows, err := tx.ListPreviewResources(ctx, p.previewTeardown.EnvironmentID, p.previewTeardown.Generation)
@@ -4578,7 +4581,7 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		fmt.Fprintf(fp, "fleet build %s\n", buildFingerprint(b))
 		plan.Notes = append(plan.Notes, fleetBuildNotes(b)...)
 	}
-	if td := with.previewTeardown; td != nil && !rollback {
+	if td := with.previewTeardown; td != nil && !rollback && with.resumed == nil {
 		var prov map[string]store.PreviewResource
 		var verifyErr error
 		if err := e.db.View(ctx, func(tx *store.Tx) error {
@@ -5691,6 +5694,14 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		}
 
 		if !rollback {
+			if asked != nil && asked.plan != nil && asked.plan.PreviewProvenance != nil {
+				meta := asked.plan.PreviewProvenance
+				if prev, err := tx.GetPreviewByEnvironment(ctx, meta.EnvironmentID); err == nil && store.PreviewIsClosed(prev.State) {
+					return fault.New(ErrStale, "preview %s is already %s, so this pending change cannot be applied. Discard this change or open a new preview instead", prev.EnvironmentName, prev.State)
+				} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+					return err
+				}
+			}
 			if asked != nil && asked.plan != nil && asked.plan.PreviewTeardown && asked.plan.PreviewTeardownInfo != nil {
 				td := asked.plan.PreviewTeardownInfo
 				if _, err := e.verifyPreviewTeardown(ctx, tx.Tx, td.EnvironmentID, td.Generation, items, plan); err != nil {
@@ -7773,6 +7784,9 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 			it.panel = panelIn(planned, ref)
 			it.toolbox = toolboxIn(planned, ref)
 			it.dockerMaintenance = dockerMaintenanceIn(planned, ref)
+			if vol, ok := it.spec.(*resourcev1.Volume); ok && vol.GetStorageIdentity() != "" {
+				it.storageIdentity = vol.GetStorageIdentity()
+			}
 			if it.toolbox != nil {
 				it.servers = ci.Servers
 			}
@@ -7783,6 +7797,21 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 				return err
 			}
 			items = append(items, it)
+		}
+		if planned != nil && planned.plan != nil && planned.plan.PreviewProvenance != nil {
+			previewServiceStorageIdentities(items, planned.plan.PreviewProvenance)
+		}
+		if planned != nil && planned.plan != nil && planned.plan.PreviewTeardownInfo != nil {
+			td := planned.plan.PreviewTeardownInfo
+			rows, err := tx.ListPreviewResources(ctx, td.EnvironmentID, td.Generation)
+			if err != nil {
+				return err
+			}
+			prov := make(map[string]store.PreviewResource, len(rows))
+			for _, pr := range rows {
+				prov[pr.ResourceID] = pr
+			}
+			previewTeardownStorageIdentities(items, prov)
 		}
 		if recovery := promotionRecoveryIn(planned); recovery != nil {
 			if len(items) != len(c.Items) {
@@ -7934,7 +7963,13 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 			}
 		}
 	}
-	plan, err := e.plan(ctx, c.ID, items, false, planWith{fleetMove: move, moveCleanup: cutover, removal: removalIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts, resumed: planned.plan})
+	var resumePreviewProv *previewProvenanceMeta
+	var resumePreviewTD *previewTeardownPlan
+	if planned != nil && planned.plan != nil {
+		resumePreviewProv = planned.plan.PreviewProvenance
+		resumePreviewTD = planned.plan.PreviewTeardownInfo
+	}
+	plan, err := e.plan(ctx, c.ID, items, false, planWith{fleetMove: move, moveCleanup: cutover, removal: removalIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts, resumed: planned.plan, previewProvenance: resumePreviewProv, previewTeardown: resumePreviewTD})
 	if err != nil {
 		defer e.letGo(ctx, changeID)
 		if len(items) > 0 && !slices.ContainsFunc(items, func(it item) bool { return !it.resumeDNSMove }) && ctx.Err() == nil {
@@ -8135,6 +8170,9 @@ func (e *Engine) current(ctx context.Context, tx *store.Tx, c store.Change, aske
 			it.storageIdentity = vol.GetStorageIdentity()
 		}
 		items = append(items, it)
+	}
+	if asked != nil && asked.plan != nil && asked.plan.PreviewProvenance != nil {
+		previewServiceStorageIdentities(items, asked.plan.PreviewProvenance)
 	}
 	if asked != nil && asked.plan != nil && asked.plan.PreviewTeardownInfo != nil {
 		td := asked.plan.PreviewTeardownInfo
