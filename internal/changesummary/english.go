@@ -37,6 +37,8 @@ var templates = map[v1.ChangeSummaryKind]string{
 	AutomaticFailover:      "Fail over {database} from {from} to {to}",
 	FinishDatabaseFailover: "Finish failover for {database}",
 	RebuildDatabaseReplica: "Rebuild {database} replica on {server}",
+	OpenPreview:            "Open preview {preview} for {branch} at {commit}",
+	RedeployPreview:        "Redeploy preview {preview} for {branch} at {commit}",
 }
 
 var placeholder = regexp.MustCompile(`\{[a-z]+\}`)
@@ -54,6 +56,9 @@ func English(message *v1.ChangeSummary) string {
 	}
 	if kind == DatabaseFailoverPolicy {
 		return databaseFailoverPolicyAction(parts["action"], parts["database"])
+	}
+	if kind == ClosePreview {
+		return closePreviewAction(parts["reason"], parts["preview"])
 	}
 	if kind == Undo || kind == RollBack {
 		if inner := English(message.GetInner()); inner != "" {
@@ -184,4 +189,14 @@ func databaseFailoverPolicyAction(action, database string) string {
 	default:
 		return ""
 	}
+}
+
+func closePreviewAction(reason, preview string) string {
+	if preview == "" {
+		return ""
+	}
+	if reason == "expired" {
+		return "Expire preview " + preview
+	}
+	return "Close preview " + preview
 }

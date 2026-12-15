@@ -12,6 +12,8 @@ export function summaryMessageText(message: ChangeSummary, fallback: string, i18
     action,
     app,
     artifact,
+    branch,
+    commit,
     database,
     destination,
     domain,
@@ -20,7 +22,9 @@ export function summaryMessageText(message: ChangeSummary, fallback: string, i18
     kind,
     name,
     path,
+    preview,
     project,
+    reason,
     release,
     repository,
     revision,
@@ -108,6 +112,15 @@ export function summaryMessageText(message: ChangeSummary, fallback: string, i18
       return database ? i18n._(msg`Finish failover for ${database}`) : fallback;
     case Kind.REBUILD_DATABASE_REPLICA:
       return database && server ? i18n._(msg`Rebuild ${database} replica on ${server}`) : fallback;
+    case Kind.OPEN_PREVIEW:
+      return preview && branch && commit ? i18n._(msg`Open preview ${preview} for ${branch} at ${commit}`) : fallback;
+    case Kind.REDEPLOY_PREVIEW:
+      return preview && branch && commit
+        ? i18n._(msg`Redeploy preview ${preview} for ${branch} at ${commit}`)
+        : fallback;
+    case Kind.CLOSE_PREVIEW:
+      if (!preview) return fallback;
+      return reason === "expired" ? i18n._(msg`Expire preview ${preview}`) : i18n._(msg`Close preview ${preview}`);
     case Kind.UNDO:
     case Kind.ROLL_BACK: {
       const inner = message.inner && summaryMessageText(message.inner, "", i18n);

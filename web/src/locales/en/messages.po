@@ -3301,8 +3301,14 @@ msgstr "Add {app} to {project}"
 msgid "Build {repository} as {name}"
 msgstr "Build {repository} as {name}"
 
+msgid "Close preview {preview}"
+msgstr "Close preview {preview}"
+
 msgid "Deploy {wanted} to {name}"
 msgstr "Deploy {wanted} to {name}"
+
+msgid "Expire preview {preview}"
+msgstr "Expire preview {preview}"
 
 msgid "Fail over {database} from {from} to {to}"
 msgstr "Fail over {database} from {from} to {to}"
@@ -3313,8 +3319,14 @@ msgstr "Finish failover for {database}"
 msgid "Move {name} to {destination}"
 msgstr "Move {name} to {destination}"
 
+msgid "Open preview {preview} for {branch} at {commit}"
+msgstr "Open preview {preview} for {branch} at {commit}"
+
 msgid "Rebuild {database} replica on {server}"
 msgstr "Rebuild {database} replica on {server}"
+
+msgid "Redeploy preview {preview} for {branch} at {commit}"
+msgstr "Redeploy preview {preview} for {branch} at {commit}"
 
 msgid "Redirect {wanted} to {goesTo}"
 msgstr "Redirect {wanted} to {goesTo}"

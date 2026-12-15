@@ -86,6 +86,7 @@ import (
 	meshcontrol "github.com/dockwell/dockwell/internal/control/mesh"
 	"github.com/dockwell/dockwell/internal/control/opener"
 	"github.com/dockwell/dockwell/internal/control/owners"
+	"github.com/dockwell/dockwell/internal/control/previews"
 	"github.com/dockwell/dockwell/internal/control/processes"
 	"github.com/dockwell/dockwell/internal/control/provision"
 	"github.com/dockwell/dockwell/internal/control/publish"
@@ -360,6 +361,7 @@ type Server struct {
 	// alerts evaluates the alert rules, and sends what's due (ADR 0044), unless
 	// manualAlerts leaves that to a test.
 	alerts      *alerts.Evaluator
+	previews    *previews.Handler
 	replicaJobs func(context.Context)
 	// autoupdates applies the updates each service takes on its own, in its window
 	// (ADR 0080).
@@ -520,6 +522,12 @@ func New(cfg Config) (*Server, error) {
 				session, ok := cfg.Agents.Session(server)
 				return !ok || session.CacheSessionRevocation()
 			})
+			cfg.Changes.SetPreviewStorage(func(server string) bool {
+				if cfg.Agents == nil {
+					return true
+				}
+				return cfg.Agents.PreviewStorage(server)
+			})
 			cfg.Changes.SetMeshAddress(func(server, env, service string) string {
 				if o := cfg.mesh.Observed(server, env, service); o.GetServing() {
 					return o.GetAddress()
@@ -669,9 +677,10 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Identity != nil && cfg.Store != nil && cfg.Fleet != nil {
 		histRecorder = &history.Recorder{DB: cfg.Store, Servers: fleetIDs(cfg.Fleet), Logger: cfg.Logger}
 	}
+	var previewHandler *previews.Handler
 	var replicaJobs func(context.Context)
 	cfg.provision = cloudManager
-	api, err := apiRoutes(cfg, ui, ports, histRecorder, &logs, &backupHandler, &controlBackup, &taskHandler, &evaluator, &updateKeeper, &autoupdates, &follower, &hooks, &gitApps, &gitDeployKeys, &ciStatusWorker, &replicaJobs)
+	api, err := apiRoutes(cfg, ui, ports, histRecorder, &logs, &backupHandler, &controlBackup, &taskHandler, &evaluator, &updateKeeper, &autoupdates, &follower, &hooks, &gitApps, &gitDeployKeys, &ciStatusWorker, &previewHandler, &replicaJobs)
 	if err != nil {
 		return nil, err
 	}
@@ -680,7 +689,7 @@ func New(cfg Config) (*Server, error) {
 		// refuses a person's that comes without (ADR 0049).
 		cfg.Changes.RequireRoles()
 	}
-	s := &Server{logger: cfg.Logger, api: api, logs: logs, backups: backupHandler, controlBackup: controlBackup, hooks: hooks, apps: gitApps, deployKeys: gitDeployKeys, ciStatus: ciStatusWorker, manualCIStatus: cfg.ManualCIStatus, tasks: taskHandler, updates: updateKeeper, alerts: evaluator, replicaJobs: replicaJobs, manualAlerts: cfg.ManualAlerts, manualBackups: cfg.ManualBackups, manualOwners: cfg.ManualOwners, public: cfg.Public, changes: cfg.Changes, store: cfg.Store, stepGrace: cfg.StepGrace, streamGrace: cfg.StreamGrace, autoupdates: autoupdates, certificates: cfg.certificates, publisher: cfg.publisher, owners: cfg.appOwners}
+	s := &Server{logger: cfg.Logger, api: api, logs: logs, backups: backupHandler, controlBackup: controlBackup, hooks: hooks, apps: gitApps, deployKeys: gitDeployKeys, ciStatus: ciStatusWorker, manualCIStatus: cfg.ManualCIStatus, tasks: taskHandler, updates: updateKeeper, alerts: evaluator, previews: previewHandler, replicaJobs: replicaJobs, manualAlerts: cfg.ManualAlerts, manualBackups: cfg.ManualBackups, manualOwners: cfg.ManualOwners, public: cfg.Public, changes: cfg.Changes, store: cfg.Store, stepGrace: cfg.StepGrace, streamGrace: cfg.StreamGrace, autoupdates: autoupdates, certificates: cfg.certificates, publisher: cfg.publisher, owners: cfg.appOwners}
 	s.catalogs = follower
 	s.mesh = cfg.mesh
 	s.fleetIngress = cfg.fleetIngress
@@ -771,7 +780,7 @@ func (s *Server) Handler() http.Handler { return s.api }
 // CIStatus returns the CI deploy status delivery worker, if configured.
 func (s *Server) CIStatus() *cistatus.Worker { return s.ciStatus }
 
-func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Recorder, logsOut **logapi.Handler, backupsOut **backups.Handler, controlBackupOut **controlbackup.Manager, tasksOut **tasks.Handler, alertsOut **alerts.Evaluator, updatesOut **serviceupdates.Keeper, autoupdates **autoupdate.Runner, followOut **catalogapi.Follower, hooksOut **githooks.Handler, appsOut **gitproviders.Handler, deployKeysOut **gitkeys.Handler, ciStatusOut **cistatus.Worker, replicaJobs *func(context.Context)) (http.Handler, error) {
+func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Recorder, logsOut **logapi.Handler, backupsOut **backups.Handler, controlBackupOut **controlbackup.Manager, tasksOut **tasks.Handler, alertsOut **alerts.Evaluator, updatesOut **serviceupdates.Keeper, autoupdates **autoupdate.Runner, followOut **catalogapi.Follower, hooksOut **githooks.Handler, appsOut **gitproviders.Handler, deployKeysOut **gitkeys.Handler, ciStatusOut **cistatus.Worker, previewsOut **previews.Handler, replicaJobs *func(context.Context)) (http.Handler, error) {
 	opts := append(serve.HandlerOptions(cfg.Logger), connect.WithInterceptors(authapi.Interceptor(cfg.Auth, cfg.Logger)))
 	mux := http.NewServeMux()
 	var services []string
@@ -1379,6 +1388,8 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		}
 		*tasksOut = tasks.New(cfg.Changes, cfg.Agents, cfg.Store, cfg.Logger)
 		handle(dockwellv1connect.NewTaskServiceHandler(*tasksOut, opts...))
+		*previewsOut = previews.New(ch, cfg.Changes, cfg.Store, cfg.Logger)
+		handle(dockwellv1connect.NewPreviewServiceHandler(*previewsOut, opts...))
 	}
 	authorize := authapi.Authorizer(cfg.Auth, cfg.Logger)
 	restPaths, err := restHandler(rest, authorize)
@@ -1694,6 +1705,9 @@ func (s *Server) Run(ctx context.Context, ls Listeners) error {
 	}
 	if s.replicaJobs != nil {
 		api.Go(func() { s.replicaJobs(apiCtx) })
+	}
+	if s.previews != nil {
+		api.Go(func() { s.previews.RunExpiry(apiCtx) })
 	}
 	if s.alerts != nil && !s.manualAlerts {
 		api.Go(func() { s.alerts.Run(apiCtx) })

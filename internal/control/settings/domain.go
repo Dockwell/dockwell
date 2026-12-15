@@ -191,6 +191,26 @@ func Takeable(ctx context.Context, tx *store.Tx, domain string) (string, error) 
 				r.Name, spec.GetDomain(), domain), nil
 		}
 	}
+	envs, err := tx.ListKind(ctx, "environment")
+	if err != nil {
+		return "", err
+	}
+	for _, r := range envs {
+		if r.Spec == nil {
+			continue
+		}
+		env := &resourcev1.Environment{}
+		if proto.Unmarshal(r.Spec, env) != nil {
+			continue
+		}
+		if p := env.GetPreviews(); p != nil && p.GetEnabled() && p.GetZone() != "" {
+			z := normalDomain(p.GetZone())
+			if route.UnderOrIs(domain, z) || route.UnderOrIs(z, domain) {
+				return fmt.Sprintf("the preview zone %s overlaps %s, so the panel can't take %s: preview code could reach the panel's cookies. Move the preview zone or give the panel another domain",
+					z, domain, domain), nil
+			}
+		}
+	}
 	return "", nil
 }
 

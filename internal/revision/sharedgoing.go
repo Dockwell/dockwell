@@ -116,6 +116,9 @@ func (e *Engine) keepShared(ctx context.Context, edits []Edit) ([]Edit, []Note, 
 			}
 			for k := range moved {
 				m := &moved[k]
+				if ed.previewOwned {
+					m.previewOwned = true
+				}
 				// What the move takes is the move's, not the deletion's; but a move never
 				// undoes a deletion the change asks for.
 				if j := slices.IndexFunc(out, func(o Edit) bool { return o.Ref == m.Ref }); j >= 0 {

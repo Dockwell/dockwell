@@ -119,6 +119,10 @@ var idNames = map[string]string{
 	dockwellv1connect.GitHookServiceRotateGitHookSecretProcedure:               "service",
 	dockwellv1connect.GitHookServiceSetGitHookRoleProcedure:                    "service",
 	dockwellv1connect.GitHookServiceDeleteGitHookProcedure:                     "service",
+	dockwellv1connect.PreviewServiceGetPreviewProcedure:                        "environment",
+	dockwellv1connect.PreviewServiceRedeployPreviewProcedure:                   "environment",
+	dockwellv1connect.PreviewServiceClosePreviewProcedure:                      "environment",
+	dockwellv1connect.PreviewServicePlanPreviewPolicyProcedure:                 "environment",
 }
 
 // serviceFields are the calls whose service field names a service to read, by
@@ -314,6 +318,8 @@ func requested(procedure string, m protoreflect.Message) (refs, requestFields) {
 					out.project = v
 				case name == "id" && idNames[procedure] == "service":
 					out.named = v
+				case name == "id" && idNames[procedure] == "environment":
+					out.env = v
 				}
 			}
 		}

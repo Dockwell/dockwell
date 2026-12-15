@@ -38,6 +38,9 @@ const (
 	DatabaseFailoverPolicy = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY
 	FinishDatabaseFailover = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_FINISH_DATABASE_FAILOVER
 	RebuildDatabaseReplica = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA
+	OpenPreview            = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_OPEN_PREVIEW
+	RedeployPreview        = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_REDEPLOY_PREVIEW
+	ClosePreview           = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_CLOSE_PREVIEW
 )
 
 // New adds message data beside an existing English summary.

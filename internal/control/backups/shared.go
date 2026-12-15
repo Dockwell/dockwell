@@ -143,3 +143,72 @@ func appsWord(n int) string {
 	}
 	return fmt.Sprintf("%d apps", n)
 }
+
+// captureOwnership records, at backup capture time, whether the backup's
+// environment was protected and whether its database volume was owned
+// exclusively by its environment (no incoming cross-environment links and no
+// shared database users), so slice 4 preview seeding can judge eligibility
+// without guessing (ADR 0139, section 3). Returns nil pointers when unreadable.
+func (h *Handler) captureOwnership(ctx context.Context, tx *store.Tx, envID, volName, websiteID string) (envProtected, exclusiveOwner *bool) {
+	if envID != "" {
+		if env, err := tx.GetResourceByID(ctx, envID); err == nil && env.Spec != nil {
+			p := scope.ProtectedSpec(env.Name, env.Spec)
+			envProtected = &p
+		}
+	}
+	if websiteID != "" || envID == "" || volName == "" || h.keeper == nil || h.engine == nil {
+		return envProtected, nil
+	}
+	ref := resource.Ref{Kind: "volume", Scope: envID, Name: volName}
+	apps, err := h.linkedApps(ctx, tx, ref)
+	if err != nil {
+		return envProtected, nil
+	}
+	if len(apps) > 0 {
+		f := false
+		return envProtected, &f
+	}
+	// Check whether any service mounting this volume has a shared database user.
+	svcs, err := tx.ListResources(ctx, envID, "service")
+	if err != nil {
+		return envProtected, nil
+	}
+	mounting := map[string]bool{}
+	for i := range svcs {
+		r := &svcs[i]
+		if r.Spec == nil {
+			continue
+		}
+		spec, err := h.keeper.Decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+		if err != nil {
+			return envProtected, nil
+		}
+		if slices.ContainsFunc(h.engine.Kinds().References("service", spec), func(u resource.Reference) bool {
+			return u.Kind == ref.Kind && u.Name == ref.Name
+		}) {
+			mounting[r.Name] = true
+		}
+	}
+	if len(mounting) > 0 {
+		users, err := tx.ListResources(ctx, envID, "database.user")
+		if err != nil {
+			return envProtected, nil
+		}
+		for i := range users {
+			r := &users[i]
+			if r.Spec == nil {
+				continue
+			}
+			var u resourcev1.DatabaseUser
+			if err := proto.Unmarshal(r.Spec, &u); err != nil {
+				return envProtected, nil
+			}
+			if mounting[u.GetService()] && u.GetShared() {
+				f := false
+				return envProtected, &f
+			}
+		}
+	}
+	t := true
+	return envProtected, &t
+}
