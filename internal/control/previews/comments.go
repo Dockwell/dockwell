@@ -5,9 +5,10 @@ package previews
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 
 	"github.com/dockwell/dockwell/internal/control/github"
@@ -16,9 +17,11 @@ import (
 
 // previewCommentMarker returns the hidden HTML marker embedded in a PR's single
 // Dockwell preview comment so Dockwell finds and edits it in place even if the
-// stored comment_id is lost (ADR 0139, section 6).
+// stored comment_id is lost (ADR 0139, section 6). Uses a truncated hash of the
+// source environment ID so no internal IDs or environment names appear on public PRs.
 func previewCommentMarker(sourceEnvID string, pr uint32) string {
-	return fmt.Sprintf("<!-- dockwell-preview:%s:pr:%d -->", sourceEnvID, pr)
+	sum := sha256.Sum256([]byte(sourceEnvID))
+	return fmt.Sprintf("<!-- dockwell-preview:%s:pr:%d -->", hex.EncodeToString(sum[:6]), pr)
 }
 
 // syncPreviewComment posts or edits the single Dockwell preview comment for p
@@ -82,6 +85,10 @@ func (h *Handler) syncPreviewComment(ctx context.Context, p store.Preview) {
 	}
 }
 
+// formatPreviewComment builds the public pull request comment body (ADR 0139, section 6).
+// Because a pull request may be public, the comment intentionally omits the panel
+// URL, project ID, environment names, and internal waiting reasons, showing only
+// preview route URLs, commit, state, and expiry.
 func (h *Handler) formatPreviewComment(p store.Preview, marker string) string {
 	var b strings.Builder
 	b.WriteString(marker)
@@ -89,8 +96,6 @@ func (h *Handler) formatPreviewComment(p store.Preview, marker string) string {
 
 	commit := shortSHA(cmp.Or(p.Commit, p.HeadCommit))
 	head := shortSHA(cmp.Or(p.HeadCommit, p.Commit))
-	caps := store.SplitPreviewCapabilities(p.Capabilities)
-	hasShared := slices.Contains(caps, "shared-values")
 
 	switch p.State {
 	case store.PreviewActive:
@@ -108,16 +113,10 @@ func (h *Handler) formatPreviewComment(p store.Preview, marker string) string {
 		fmt.Fprintf(&b, "**Status:** Deploying (`%s`)\n", commit)
 	case store.PreviewWaiting:
 		fmt.Fprintf(&b, "**Status:** Waiting for approval (`%s`)\n", head)
-		if p.WaitingReason != "" {
-			fmt.Fprintf(&b, "\n%s\n", p.WaitingReason)
-		}
 	case store.PreviewClosing:
 		b.WriteString("**Status:** Closing\n")
 	case store.PreviewTeardownBlocked:
 		b.WriteString("**Status:** Teardown waiting for review\n")
-		if p.WaitingReason != "" {
-			fmt.Fprintf(&b, "\n%s\n", p.WaitingReason)
-		}
 	case store.PreviewClosed:
 		b.WriteString("**Status:** Closed\n")
 	case store.PreviewExpired:
@@ -126,14 +125,8 @@ func (h *Handler) formatPreviewComment(p store.Preview, marker string) string {
 		fmt.Fprintf(&b, "**Status:** %s\n", p.State)
 	}
 
-	if hasShared && !store.PreviewIsClosed(p.State) {
-		b.WriteString("\nShared values enabled for this generation.\n")
-	}
-
-	if h.panelURL != nil {
-		if base := strings.TrimRight(strings.TrimSpace(h.panelURL()), "/"); base != "" && p.ProjectID != "" {
-			fmt.Fprintf(&b, "\n[View in Dockwell](%s/projects/%s)\n", base, p.ProjectID)
-		}
+	if p.ExpiresAt != nil && !store.PreviewIsClosed(p.State) {
+		fmt.Fprintf(&b, "\nExpires on merge, close, or %s.\n", p.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC"))
 	}
 	return b.String()
 }

@@ -444,22 +444,24 @@ type PreviewRepoTarget struct {
 // GitHubUserAuthApp holds the GitHub App coordinates needed to run GitHub App
 // user authorization for linking a Dockwell user's GitHub identity (ADR 0139, section 6).
 type GitHubUserAuthApp struct {
-	AppResourceID string
-	Slug          string
-	ClientID      string
-	ClientSecret  string
-	WebBase       string
-	APIBase       string
-	SettingsURL   string
-	CallbackURL   string
-	Client        github.Doer
+	AppResourceID   string
+	Slug            string
+	ClientID        string
+	ClientSecret    string
+	WebBase         string
+	APIBase         string
+	SettingsURL     string
+	CallbackURL     string
+	CallbackMissing bool
+	Client          github.Doer
 }
 
 // ResolveGitHubUserAuth returns the connected GitHub App to use for GitHub user
-// identity linking. If an App with a saved client secret exists, it is preferred;
-// otherwise the first connected App is returned with an empty ClientSecret so
-// callers can explain what an admin needs to add.
+// identity linking. If an App with both a saved client secret and matching
+// callback URL exists, it is preferred; otherwise the first connected App is
+// returned with CallbackMissing set so callers can explain what an admin needs to add.
 func (h *Handler) ResolveGitHubUserAuth(ctx context.Context) (*GitHubUserAuthApp, error) {
+	expectedCB := h.userAuthCallbackURL(ctx)
 	var chosen *kept
 	if err := h.cfg.DB.View(ctx, func(tx *store.Tx) error {
 		apps, err := h.all(ctx, tx)
@@ -468,7 +470,8 @@ func (h *Handler) ResolveGitHubUserAuth(ctx context.Context) (*GitHubUserAuthApp
 		}
 		for i := range apps {
 			a := apps[i]
-			if a.spec.GetClientId() != "" && a.spec.GetClientSecret() != "" {
+			cbOK := a.spec.GetCallbackUrl() != "" && (expectedCB == "/profile/github/linked" || a.spec.GetCallbackUrl() == expectedCB)
+			if a.spec.GetClientId() != "" && a.spec.GetClientSecret() != "" && cbOK {
 				cp := a
 				chosen = &cp
 				return nil
@@ -485,16 +488,23 @@ func (h *Handler) ResolveGitHubUserAuth(ctx context.Context) (*GitHubUserAuthApp
 	if chosen == nil {
 		return nil, nil
 	}
+	storedCB := chosen.spec.GetCallbackUrl()
+	cbMissing := storedCB == "" || (expectedCB != "/profile/github/linked" && storedCB != expectedCB)
+	useCB := storedCB
+	if useCB == "" {
+		useCB = expectedCB
+	}
 	return &GitHubUserAuthApp{
-		AppResourceID: chosen.r.ID,
-		Slug:          chosen.spec.GetSlug(),
-		ClientID:      chosen.spec.GetClientId(),
-		ClientSecret:  chosen.spec.GetClientSecret(),
-		WebBase:       h.cfg.Web,
-		APIBase:       h.cfg.API,
-		SettingsURL:   settingsURL(h.cfg.Web, chosen.spec),
-		CallbackURL:   h.userAuthCallbackURL(ctx),
-		Client:        h.cfg.Client,
+		AppResourceID:   chosen.r.ID,
+		Slug:            chosen.spec.GetSlug(),
+		ClientID:        chosen.spec.GetClientId(),
+		ClientSecret:    chosen.spec.GetClientSecret(),
+		WebBase:         h.cfg.Web,
+		APIBase:         h.cfg.API,
+		SettingsURL:     settingsURL(h.cfg.Web, chosen.spec),
+		CallbackURL:     useCB,
+		CallbackMissing: cbMissing,
+		Client:          h.cfg.Client,
 	}, nil
 }
 

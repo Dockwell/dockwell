@@ -2421,6 +2421,9 @@ msgstr "添加网站 {name}"
 msgid "Add the {noun} {name}"
 msgstr "添加{noun} {name}"
 
+msgid "Add wildcard certificate for *.{zone}"
+msgstr "为 *.{zone} 添加通配符证书"
+
 msgid "Add {count} domains to {zone} DNS move to {toProvider}"
 msgstr "将 {count} 个域名加入 {zone} 至 {toProvider} 的 DNS 迁移"
 
@@ -6427,8 +6430,8 @@ msgstr "拉取请求预览"
 msgid "Pull request previews need GitHub permission"
 msgstr "拉取请求预览需要 GitHub 权限"
 
-msgid "Pull requests labelled"
-msgstr "带有标签的拉取请求"
+msgid "Pull requests labeled"
+msgstr "带标签的拉取请求"
 
 msgid "Recently closed"
 msgstr "最近关闭"
@@ -6455,8 +6458,14 @@ msgstr "保存预览规则，以将通配符证书与预览服务器配对。"
 msgid "Save rules"
 msgstr "保存规则"
 
+msgid "Seed"
+msgstr "种子数据"
+
 msgid "Set up preview rules"
 msgstr "设置预览规则"
+
+msgid "Shared values"
+msgstr "共享值"
 
 msgid "Storage deleted"
 msgstr "存储已删除"
@@ -9027,8 +9036,14 @@ msgstr "拉取请求"
 msgid "Pushed by"
 msgstr "推送者"
 
-msgid "Shared values"
-msgstr "共享值"
+msgid "1 day"
+msgstr "1 天"
+
+msgid "1 preview"
+msgstr "1 个预览"
+
+msgid "Add wildcard certificate"
+msgstr "添加通配符证书"
 
 msgid "Allow pull request and branch previews cloned from this environment."
 msgstr "允许从此环境克隆拉取请求和分支预览。"
@@ -9045,8 +9060,8 @@ msgstr "选择服务器"
 msgid "Choose which server runs previews."
 msgstr "选择运行预览的服务器。"
 
-msgid "Close after (days)"
-msgstr "自动关闭天数"
+msgid "Close after"
+msgstr "关闭期限"
 
 msgid "Create previews for"
 msgstr "为以下内容创建预览"
@@ -9060,8 +9075,8 @@ msgstr "输入预览域名，例如 preview.example.com。"
 msgid "Enter the pull request label that opens previews."
 msgstr "输入用于触发预览的拉取请求标签。"
 
-msgid "Every open PR"
-msgstr "所有打开的 PR"
+msgid "From {environmentName}"
+msgstr "来自 {environmentName}"
 
 msgid "GitHub repository"
 msgstr "GitHub 仓库"
@@ -9069,8 +9084,11 @@ msgstr "GitHub 仓库"
 msgid "Include draft pull requests"
 msgstr "包含草稿拉取请求"
 
-msgid "Labelled PRs"
-msgstr "带标签的 PR"
+msgid "Labeled"
+msgstr "带标签"
+
+msgid "Manage certificates"
+msgstr "管理证书"
 
 msgid "Manual branch previews only"
 msgstr "仅手动分支预览"
@@ -9081,20 +9099,29 @@ msgstr "同时打开的预览上限"
 msgid "No DNS provider connected"
 msgstr "未连接 DNS 服务商"
 
+msgid "No wildcard certificate covers *.{trimmedZone} yet."
+msgstr "尚无通配符证书覆盖 *.{trimmedZone}。"
+
 msgid "Preview domain"
 msgstr "预览域名"
 
 msgid "Preview server"
 msgstr "预览服务器"
 
-msgid "Previews serve under *.your-domain using a shared wildcard certificate."
-msgstr "预览通过共享通配符证书在 *.your-domain 下提供服务。"
+msgid "Previews serve under *.{trimmedZone}."
+msgstr "预览将通过 *.{trimmedZone} 提供访问。"
+
+msgid "Previews serve under a wildcard subdomain using a shared certificate."
+msgstr "预览将使用共享证书通过通配符子域名提供访问。"
 
 msgid "Pull request label"
 msgstr "拉取请求标签"
 
-msgid "Source environment {environmentName}"
-msgstr "源环境 {environmentName}"
+msgid "{n} days"
+msgstr "{n} 天"
+
+msgid "{n} previews"
+msgstr "{n} 个预览"
 
 msgid "A private route needs its domain's routes on one server, or a path falls to the route above it."
 msgstr "私有路由要求其域名的所有路由在同一台服务器上，否则路径会落到其上层路由。"
@@ -19355,9 +19382,6 @@ msgstr "地址形式"
 msgid "Alerts use it, so it can't be shared with apps"
 msgstr "告警正在使用它，无法与应用共享"
 
-msgid "Alerts use it, so it can't be shared with previews"
-msgstr "告警正在使用该连接，无法与预览共享"
-
 msgid "An admin or the owner disconnects an install's storage"
 msgstr "由管理员或所有者断开安装的存储"
 
@@ -19366,9 +19390,6 @@ msgstr "备份目的地"
 
 msgid "Backups use it, so it can't be shared with apps"
 msgstr "备份正在使用它，无法与应用共享"
-
-msgid "Backups use it, so it can't be shared with previews"
-msgstr "备份正在使用该连接，无法与预览共享"
 
 msgid "Backups use it. An app's key could delete the backups."
 msgstr "备份正在使用它。应用的密钥可能会删除备份。"
@@ -19448,6 +19469,15 @@ msgstr "尚无项目"
 msgid "Not checked"
 msgstr "未检查"
 
+msgid "Not shared (mark from the source environment's Environment tab)"
+msgstr "未共享（在源环境的“环境”标签页中标记）"
+
+msgid "Not shared (used by alerts)"
+msgstr "未共享（用于告警）"
+
+msgid "Not shared (used by backups)"
+msgstr "未共享（用于备份）"
+
 msgid "Objects under"
 msgstr "对象位于"
 
@@ -19462,9 +19492,6 @@ msgstr "更换密钥"
 
 msgid "Replace password"
 msgstr "更换密码"
-
-msgid "Same-repository previews authorized with shared values can read this connection"
-msgstr "已授权共享值的同仓库预览可以读取此连接"
 
 msgid "Sealed, never shown"
 msgstr "已加密，从不显示"
@@ -19483,6 +19510,9 @@ msgstr "发件人"
 
 msgid "Share it to link another app beside them."
 msgstr "共享后可在它们旁边连接另一个应用。"
+
+msgid "Shared with previews (managed from the source environment's Environment tab)"
+msgstr "已与预览共享（在源环境的“环境”标签页中管理）"
 
 msgid "Sign-in"
 msgstr "登录"
@@ -33468,6 +33498,9 @@ msgstr "转移所有权"
 msgid "Undoing this"
 msgstr "撤销此操作"
 
+msgid "Unlink GitHub"
+msgstr "取消关联 GitHub"
+
 msgid "What removing {name} ends"
 msgstr "移除 {name} 会结束什么"
 
@@ -33574,6 +33607,10 @@ msgstr "{0}后过期"
 
 msgid "Filter members"
 msgstr "筛选成员"
+
+#. placeholder {0}: member.githubLogin
+msgid "GitHub @{0}"
+msgstr "GitHub @{0}"
 
 msgid "Invite"
 msgstr "邀请"

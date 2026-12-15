@@ -429,6 +429,8 @@ describe("App · Previews tab (ADR 0139 slice 2)", () => {
         previews: {
           listPreviews: () => ({
             previews: [waiting],
+            sourceEnvironmentId: ENV,
+            sourceEnvironmentName: "staging",
             policy: enabledPolicy,
             activeCount: 1,
             sharedValueCount: 2,
@@ -460,10 +462,16 @@ describe("App · Previews tab (ADR 0139 slice 2)", () => {
     // Edit preview rules from the Preview rules panel.
     await user.click(screen.getByRole("button", { name: "Edit" }));
     const rulesDialog = await screen.findByRole("dialog", { name: "Preview rules" });
+    // U2, U3, U4, U5, U6 checks on the rules editor.
+    expect(within(rulesDialog).getByText("From staging")).toBeVisible();
+    expect(within(rulesDialog).getByText(/Previews serve under \*\.preview\.example\.com\./)).toBeVisible();
+    expect(within(rulesDialog).getByLabelText("DNS provider")).toHaveDisplayValue("Cloudflare");
+    expect(within(rulesDialog).getByLabelText("Maximum open previews")).toHaveDisplayValue("5 previews");
+    expect(within(rulesDialog).getByLabelText("Close after")).toHaveDisplayValue("7 days");
     await user.click(within(rulesDialog).getByRole("button", { name: "Review plan" }));
     expect(policyCalls).toHaveLength(2);
 
-    // Approve with shared-values toggled on (off by default).
+    // Approve with shared-values toggled on (off by default for a fresh waiting PR).
     await user.click(screen.getByRole("button", { name: "Approve" }));
     const approveDialog = await screen.findByRole("dialog", { name: "Approve pull request #50" });
     const sharedSwitch = within(approveDialog).getByRole("switch", { name: "Shared values" });
@@ -473,6 +481,54 @@ describe("App · Previews tab (ADR 0139 slice 2)", () => {
     await user.click(within(approveDialog).getByRole("button", { name: "Approve" }));
     expect(approveCalls).toHaveLength(1);
     expect(approveCalls[0]?.capabilities).toEqual(["deploy", "shared-values"]);
+
+    await expectAccessible(container);
+  });
+
+  it("defaults Shared values on when approving a newer commit on a live shared-values generation (M2 & U2)", async () => {
+    const user = userEvent.setup();
+    const liveShared = create(PreviewSchema, {
+      id: "pvw_m2",
+      projectId: "prj_1",
+      sourceEnvironmentId: ENV,
+      environmentId: "env_pr51",
+      environmentName: "staging-pr-51-g1",
+      branch: "feat/live-shared",
+      generation: 1,
+      state: PreviewState.ACTIVE,
+      pullRequest: 51,
+      pullRequestTitle: "Live shared PR",
+      pullRequestAuthor: "octocat",
+      commit: "1111111111111111111111111111111111111111",
+      headCommit: "2222222222222222222222222222222222222222",
+      headPushedBy: "octocat",
+      fork: false,
+      waitingReasonCode: "needs_approval",
+      waitingReason: "New commit waits for approval.",
+      capabilities: ["deploy", "shared-values"],
+      urls: ["https://pr51-g1-web.preview.example.com"],
+      createdAt: timestampFromDate(new Date("2026-12-15T10:00:00Z")),
+    });
+
+    const { container } = renderAt(
+      "/apps/svc_web/previews",
+      baseApi({
+        previews: {
+          listPreviews: () => ({
+            previews: [liveShared],
+            policy: enabledPolicy,
+            activeCount: 1,
+            sharedValueCount: 1,
+          }),
+        },
+      }),
+    );
+
+    // U2: card shows human-readable capability names, never raw IDs.
+    expect(await screen.findByText("Deploy, Shared values")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    const approveDialog = await screen.findByRole("dialog", { name: "Approve pull request #51" });
+    expect(within(approveDialog).getByRole("switch", { name: "Shared values" })).toBeChecked();
 
     await expectAccessible(container);
   });

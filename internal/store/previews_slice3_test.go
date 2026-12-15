@@ -342,5 +342,65 @@ func TestStaleReservedPreviewsAndCommentUpdate(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+
+		// L8: a later labeled/edited/periodic reconcile row MUST NOT cancel a pending
+		// signed author authorization (why/sender_id/sender_commit) for the same PR.
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.UpsertPreviewReconcile(ctx, store.PreviewReconcile{
+				ID: id.New(id.PreviewReconcile), AppID: "gha_1", InstallationID: 7,
+				RepositoryID: 100, RepositoryFullName: "acme/web", PullRequest: 55,
+				Why: "synchronize", SenderID: 7777, SenderLogin: "alice", SenderCommit: commit,
+				NextAttemptAt: now, CreatedAt: now, UpdatedAt: now,
+			}); err != nil {
+				return err
+			}
+			return tx.UpsertPreviewReconcile(ctx, store.PreviewReconcile{
+				ID: id.New(id.PreviewReconcile), AppID: "gha_1", InstallationID: 7,
+				RepositoryID: 100, RepositoryFullName: "acme/web", PullRequest: 55,
+				Why:           "labeled",
+				NextAttemptAt: now, CreatedAt: now.Add(time.Second), UpdatedAt: now.Add(time.Second),
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			due, err := tx.ListDuePreviewReconciles(ctx, now.Add(time.Minute), 10)
+			if err != nil {
+				return err
+			}
+			if len(due) != 1 || due[0].Why != "synchronize" || due[0].SenderID != 7777 || due[0].SenderCommit != commit {
+				t.Fatalf("after labeled upsert, reconcile row = %+v, want preserved synchronize/7777/%s", due, commit)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// L7: RemoveUser deletes the removed user's github_identities row so another user can link that GitHub ID.
+		ownerID := id.New(id.User)
+		devID := id.New(id.User)
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.CreateUser(ctx, store.User{ID: ownerID, Email: "owner@example.com", Name: "Owner", Role: store.RoleOwner, WebAuthnHandle: []byte("h1"), CreatedAt: now}); err != nil {
+				return err
+			}
+			if err := tx.CreateUser(ctx, store.User{ID: devID, Email: "dev@example.com", Name: "Dev", Role: store.RoleDeveloper, WebAuthnHandle: []byte("h2"), CreatedAt: now}); err != nil {
+				return err
+			}
+			if err := tx.SetGitHubIdentity(ctx, store.GitHubIdentity{UserID: devID, GitHubUserID: 424242, GitHubLogin: "dev-gh", AppID: "gha_1", LinkedAt: now, UpdatedAt: now}); err != nil {
+				return err
+			}
+			_, err := tx.RemoveUser(ctx, devID, "owner@example.com", now.Add(time.Second))
+			return err
+		}); err != nil {
+			t.Fatalf("RemoveUser with GitHub identity: %v", err)
+		}
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			if _, err := tx.GetGitHubIdentityByGitHubID(ctx, 424242); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("expected removed user's GitHub identity deleted, got err=%v", err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 	})
 }

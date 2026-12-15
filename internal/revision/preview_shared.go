@@ -92,10 +92,14 @@ type PreviewSharedValueInfo struct {
 }
 
 // previewShareOp is persisted on Plan so commitOwned creates or revokes the
-// sealed preview_shared_values row atomically inside e.db.Revise.
+// sealed preview_shared_values row and writes its audit event atomically inside e.db.Revise.
 type previewShareOp struct {
-	Create   *store.PreviewSharedValue `json:"create,omitempty"`
-	RevokeID string                    `json:"revoke_id,omitempty"`
+	Create      *store.PreviewSharedValue `json:"create,omitempty"`
+	RevokeID    string                    `json:"revoke_id,omitempty"`
+	ProjectID   string                    `json:"project_id,omitempty"`
+	SourceEnvID string                    `json:"source_env_id,omitempty"`
+	Kind        string                    `json:"kind,omitempty"`
+	Name        string                    `json:"name,omitempty"`
 }
 
 // PreviewShareValueRequest asks to plan marking or unmarking one source value as
@@ -230,6 +234,52 @@ func (e *Engine) PlanPreviewShareValue(ctx context.Context, req PreviewShareValu
 		}
 
 		if !req.Shared {
+			if kind == PreviewSharedConnection {
+				// L1: when unsharing a connection, clear ConnectionSpec.shared_with_previews
+				// if no other source environment still shares it with previews.
+				cr, cerr := tx.GetResource(ctx, string(variable.ConnectionKind), orgID, name)
+				if cerr == nil && cr.Spec != nil {
+					if dec, derr := e.decode(ctx, tx, store.InRevision(cr.ID, cr.Kind, cr.Revision), cr.Spec); derr == nil {
+						if cs, ok := dec.(*resourcev1.ConnectionSpec); ok && cs.GetSharedWithPreviews() {
+							stillSharedElsewhere := false
+							if allEnvs, lerr := tx.ListKind(ctx, string(scope.EnvironmentKind)); lerr == nil {
+								for i := range allEnvs {
+									if allEnvs[i].ID == srcRec.ID || allEnvs[i].Spec == nil {
+										continue
+									}
+									var otherEnv resourcev1.Environment
+									if proto.Unmarshal(allEnvs[i].Spec, &otherEnv) != nil {
+										continue
+									}
+									otherProt := scope.ProtectedSpec(allEnvs[i].Name, allEnvs[i].Spec)
+									for _, mid := range otherEnv.GetPreviews().GetSharedValueIds() {
+										row, rerr := tx.GetPreviewSharedValue(ctx, mid)
+										if rerr != nil || row.RevokedAt != nil || row.SourceEnvironmentID != allEnvs[i].ID || row.SourceProtected != otherProt {
+											continue
+										}
+										if rec, oerr := e.openPreviewShared(row); oerr == nil && rec.Kind == PreviewSharedConnection && rec.Name == name {
+											stillSharedElsewhere = true
+											break
+										}
+									}
+									if stillSharedElsewhere {
+										break
+									}
+								}
+							}
+							if !stillSharedElsewhere {
+								nextConn := proto.CloneOf(cs)
+								nextConn.SharedWithPreviews = false
+								connEdit = &Edit{
+									Ref:  resource.Ref{Kind: variable.ConnectionKind, Scope: orgID, Name: name},
+									Spec: nextConn,
+									Base: cr.Revision,
+								}
+							}
+						}
+					}
+				}
+			}
 			return nil
 		}
 
@@ -246,17 +296,19 @@ func (e *Engine) PlanPreviewShareValue(ctx context.Context, req PreviewShareValu
 				found = true
 			}
 			if !found {
-				// Also allow marking a hidden inline variable on a service in srcRec.ID ("KEY" or "svc/KEY").
+				// L2: hidden inline variables on a service MUST be keyed as "service/KEY"
+				// so marking one service's value never shares another service's variable of
+				// the same name.
+				wantSvc, wantKey, hasSlash := strings.Cut(name, "/")
+				if !hasSlash || wantSvc == "" || wantKey == "" {
+					return fault.New(ErrNotFound, "variable %s was not found in environment %s; to share a service's hidden inline variable, name it as service/KEY", name, srcRec.Name)
+				}
 				svcs, serr := tx.ListResources(ctx, srcRec.ID, string(service.Kind))
 				if serr != nil {
 					return serr
 				}
-				wantSvc, wantKey, hasSlash := strings.Cut(name, "/")
 				for i := range svcs {
-					if svcs[i].Spec == nil {
-						continue
-					}
-					if hasSlash && svcs[i].Name != wantSvc {
+					if svcs[i].Spec == nil || svcs[i].Name != wantSvc {
 						continue
 					}
 					dec, derr := e.decode(ctx, tx, store.InRevision(svcs[i].ID, svcs[i].Kind, svcs[i].Revision), svcs[i].Spec)
@@ -267,11 +319,7 @@ func (e *Engine) PlanPreviewShareValue(ctx context.Context, req PreviewShareValu
 					if !ok || svcSpec.GetApp() == nil {
 						continue
 					}
-					key := name
-					if hasSlash {
-						key = wantKey
-					}
-					if _, exists := svcSpec.GetApp().GetEnv()[key]; exists {
+					if _, exists := svcSpec.GetApp().GetEnv()[wantKey]; exists {
 						found = true
 						break
 					}
@@ -355,7 +403,13 @@ func (e *Engine) PlanPreviewShareValue(ctx context.Context, req PreviewShareValu
 			CreatedBy:           req.By.Actor,
 			CreatedAt:           now,
 		}
-		op = &previewShareOp{Create: &row}
+		op = &previewShareOp{
+			Create:      &row,
+			ProjectID:   req.ProjectID,
+			SourceEnvID: srcRec.ID,
+			Kind:        kind,
+			Name:        name,
+		}
 		nextEnv.Previews.SharedValueIds = append(slices.Clone(existingIDs), markID)
 		info = &PreviewSharedValueInfo{
 			ID:                  markID,
@@ -381,7 +435,13 @@ func (e *Engine) PlanPreviewShareValue(ctx context.Context, req PreviewShareValu
 		if foundID == "" {
 			return nil, nil, fault.New(ErrNotFound, "%s %s is not currently shared with previews on %s", kind, name, srcRec.Name)
 		}
-		op = &previewShareOp{RevokeID: foundID}
+		op = &previewShareOp{
+			RevokeID:    foundID,
+			ProjectID:   req.ProjectID,
+			SourceEnvID: srcRec.ID,
+			Kind:        kind,
+			Name:        name,
+		}
 		nextEnv.Previews.SharedValueIds = keptIDs
 		info = &PreviewSharedValueInfo{
 			ID:                  foundID,

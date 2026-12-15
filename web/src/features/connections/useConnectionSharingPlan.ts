@@ -24,27 +24,6 @@ export function useConnectionSharingPlan() {
   };
 }
 
-/** Plan toggling whether a connection is shared with previews (ADR 0099, ADR 0139). */
-export function useConnectionPreviewSharingPlan() {
-  const { t } = useLingui();
-  return (connection: ConnectionInfo, sharedWithPreviews: boolean): Extract<Opening, { kind: "propose" }> => {
-    const label = connection.displayName || connection.name;
-    return {
-      kind: "propose",
-      summary: sharedWithPreviews
-        ? t`Share the connection ${label} with previews`
-        : t`Stop sharing the connection ${label} with previews`,
-      edits: [
-        {
-          resource: { kind: "connection", name: connection.name },
-          spec: { kind: { case: "connection", value: { ...specOf(connection), sharedWithPreviews } } },
-          baseRevision: connection.revision,
-        },
-      ],
-    };
-  };
-}
-
 /**
  * A connection's spec as ConnectionInfo shows it to an admin, with no keys, which an
  * update keeps where its address stays (ADR 0099): for a change of one setting, such

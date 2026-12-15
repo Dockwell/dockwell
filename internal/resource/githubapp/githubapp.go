@@ -105,6 +105,8 @@ func (Type) Validate(spec proto.Message) error {
 		return errors.New("the webhook secret has a space or a line break in it")
 	case strings.ContainsAny(a.GetClientSecret(), " \t\r\n"):
 		return errors.New("the client secret has a space or a line break in it")
+	case strings.ContainsAny(a.GetCallbackUrl(), " \t\r\n"):
+		return errors.New("the callback URL has a space or a line break in it")
 	case a.GetPrivateKey() != "" && !strings.Contains(a.GetPrivateKey(), "PRIVATE KEY-----"):
 		return errors.New("the private key isn't one, as GitHub gives it: a .pem file that begins -----BEGIN RSA PRIVATE KEY-----")
 	case a.GetHookId() != "" && !hookIDLike.MatchString(a.GetHookId()):
@@ -185,6 +187,9 @@ func (Type) Keep(current, desired proto.Message) (resource.Kept, error) {
 	}
 	if is.GetClientSecret() == "" {
 		keep(&is.ClientSecret, was.GetClientSecret())
+	}
+	if is.GetCallbackUrl() == "" {
+		keep(&is.CallbackUrl, was.GetCallbackUrl())
 	}
 	if !kept {
 		return resource.Kept{}, nil

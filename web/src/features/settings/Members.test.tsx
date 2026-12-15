@@ -685,5 +685,25 @@ describe("Members", () => {
         expect.anything(),
       );
     });
+
+    it("lets an admin unlink a member's GitHub account from their row menu (L7)", async () => {
+      const user = userEvent.setup();
+      const unlinkGitHubAccount = vi.fn(() => ({}));
+      const linkedAda = { ...ada, githubLogin: "ada-gh", githubUserId: 9001n };
+      renderAt("/settings/members", {
+        auth: { getAuthState: () => authState({ domain: "panel.example.com" }) },
+        members: { listMembers: () => ({ members: [owner, linkedAda] }) },
+        previews: { unlinkGitHubAccount },
+      });
+      expect(await screen.findByText("GitHub @ada-gh")).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "Manage Ada Park" }));
+      await user.click(screen.getByRole("menuitem", { name: "Unlink GitHub" }));
+      await waitFor(() =>
+        expect(unlinkGitHubAccount).toHaveBeenCalledWith(
+          expect.objectContaining({ userId: "usr_2" }),
+          expect.anything(),
+        ),
+      );
+    });
   });
 });

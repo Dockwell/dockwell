@@ -115,10 +115,10 @@ type Handler struct {
 	previewSync PreviewSync
 }
 
-// starting is a connection begun: for whom, and the webhook ID its manifest named.
+// starting is a connection begun: for whom, the webhook ID, and the callback URL its manifest named.
 type starting struct {
-	user, session, org, hookID string
-	at                         time.Time
+	user, session, org, hookID, callbackURL string
+	at                                      time.Time
 }
 
 // actingApp is an App as it acts, for one revision of its resource.
@@ -254,11 +254,16 @@ func (h *Handler) StartGitHubApp(ctx context.Context, req *connect.Request[dockw
 		giveBack()
 		return nil, said(connect.CodeResourceExhausted, "too_many", "%d connections to GitHub are begun and not finished. Finish one, or wait 10 minutes", maxStarting)
 	}
-	h.starting[hashOf(state)] = starting{user: p.User.ID, session: p.Session.ID, org: org, hookID: hookID, at: now}
+	manifest := github.NewManifest(panel, hookID)
+	cbURL := ""
+	if len(manifest.CallbackURLs) > 0 {
+		cbURL = manifest.CallbackURLs[0]
+	}
+	h.starting[hashOf(state)] = starting{user: p.User.ID, session: p.Session.ID, org: org, hookID: hookID, callbackURL: cbURL, at: now}
 	h.mu.Unlock()
 	return connect.NewResponse(&dockwellv1.StartGitHubAppResponse{
 		ActionUrl: action,
-		Manifest:  github.NewManifest(panel, hookID).JSON(),
+		Manifest:  manifest.JSON(),
 	}), nil
 }
 
@@ -318,7 +323,7 @@ func (h *Handler) FinishGitHubApp(ctx context.Context, req *connect.Request[dock
 	}
 	spec := &resourcev1.GitHubApp{
 		AppId: conv.ID, Slug: conv.Slug, Owner: conv.Owner.Login, OwnerIsOrganization: conv.Owner.Type == "Organization",
-		ClientId: conv.ClientID, ClientSecret: conv.ClientSecret, PrivateKey: conv.PEM, WebhookSecret: conv.WebhookSecret, KeyFingerprint: fp, HookId: s.hookID,
+		ClientId: conv.ClientID, ClientSecret: conv.ClientSecret, CallbackUrl: s.callbackURL, PrivateKey: conv.PEM, WebhookSecret: conv.WebhookSecret, KeyFingerprint: fp, HookId: s.hookID,
 	}
 	changeID, err := h.change(ctx, "Connect the GitHub App "+conv.Slug, conv.Slug, 0, spec)
 	if err != nil {
@@ -455,7 +460,7 @@ func (h *Handler) acting(k kept) (*github.App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the GitHub App %s's key can't be read: %w", k.r.Name, err)
 	}
-	app := &github.App{ID: k.spec.GetAppId(), Key: key, Base: h.cfg.API, Client: h.cfg.Client, Now: h.cfg.Now}
+	app := &github.App{ID: k.spec.GetAppId(), Slug: k.spec.GetSlug(), Key: key, Base: h.cfg.API, Client: h.cfg.Client, Now: h.cfg.Now}
 	h.apps[k.r.ID] = &actingApp{revision: k.r.Revision, app: app}
 	return app, nil
 }
@@ -654,12 +659,15 @@ func (h *Handler) appProto(ctx context.Context, k kept, ins []store.GitHubInstal
 	gone := h.gone[k.r.ID]
 	appPerms := h.appPerms[k.r.ID]
 	h.mu.Unlock()
+	expectedCB := h.userAuthCallbackURL(ctx)
+	cbMissing := a.GetClientSecret() == "" || a.GetCallbackUrl() == "" ||
+		(expectedCB != "/profile/github/linked" && a.GetCallbackUrl() != expectedCB)
 	out := &dockwellv1.GitHubAppInfo{
 		Id: k.r.ID, Name: k.r.Name, AppId: a.GetAppId(), Owner: a.GetOwner(), OwnerIsOrganization: a.GetOwnerIsOrganization(),
 		HtmlUrl: strings.TrimSuffix(h.cfg.Web, "/") + "/apps/" + url.PathEscape(a.GetSlug()), SettingsUrl: settingsURL(h.cfg.Web, a),
 		KeyFingerprint: a.GetKeyFingerprint(), Gone: gone, Delivery: h.deliveryProto(k.r.ID), Revision: int64(k.r.Revision),
-		UserAuthCallbackMissing: a.GetClientSecret() == "",
-		UserAuthCallbackUrl:     h.userAuthCallbackURL(ctx),
+		UserAuthCallbackMissing: cbMissing,
+		UserAuthCallbackUrl:     expectedCB,
 	}
 	appMissingChecks := len(appPerms) > 0 && !github.HasChecksWrite(appPerms)
 	appHasChecks := len(appPerms) > 0 && github.HasChecksWrite(appPerms)
@@ -896,7 +904,7 @@ func (h *Handler) ReplaceGitHubPrivateKey(ctx context.Context, req *connect.Requ
 		giveBack()
 		return nil, err
 	}
-	trial := &github.App{ID: k.spec.GetAppId(), Key: key, Base: h.cfg.API, Client: h.cfg.Client, Now: h.cfg.Now}
+	trial := &github.App{ID: k.spec.GetAppId(), Slug: k.spec.GetSlug(), Key: key, Base: h.cfg.API, Client: h.cfg.Client, Now: h.cfg.Now}
 	if _, err := trial.Self(ctx); err != nil {
 		giveBack()
 		var e *github.Error

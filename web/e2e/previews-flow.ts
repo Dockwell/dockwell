@@ -116,12 +116,22 @@ export const flow: Flow = {
     const shotDir = process.env["DOCKWELL_PREVIEWS_SHOTS"];
     if (shotDir) mkdirSync(shotDir, { recursive: true });
     const saveShot = async (p: Page, name: string) => {
+      // U1: wait for any sheet slide/fade animations to settle before capturing so
+      // sheets are never caught translucent mid-animation.
+      const settle = async () => {
+        await p.evaluate(async () => {
+          const anims = document.getAnimations();
+          await Promise.all(anims.map((a) => a.finished.catch(() => {})));
+        });
+        await p.waitForTimeout(120);
+      };
+      await settle();
       await shoot(p, name);
       if (shotDir) {
         const wasDark = await p.evaluate(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
         for (const scheme of ["light", "dark"] as const) {
           await p.emulateMedia({ colorScheme: scheme });
-          await p.waitForTimeout(100);
+          await settle();
           await p.screenshot({ path: join(shotDir, `${name}-${scheme}.png`), fullPage: false });
         }
         await p.emulateMedia({ colorScheme: wasDark ? "dark" : "light" });
@@ -432,6 +442,7 @@ export const flow: Flow = {
         fail(`active preview card URL link missing or wrong: ${href}`);
       }
       await pr42Card.getByRole("link", { name: "Open" }).waitFor({ timeout: 10_000 });
+      await pr42Card.getByText("Deploy, Shared values").waitFor({ timeout: 10_000 });
       if ((await pr42Card.getByText("Assigned when deployed").count()) > 0) {
         fail("active preview card still says 'Assigned when deployed'");
       }

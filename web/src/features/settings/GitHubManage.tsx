@@ -132,7 +132,7 @@ export function GitHubManageSheet({
 
   const saveClientSecret = () => {
     const trimmed = clientSecret.trim();
-    if (!trimmed) return;
+    if (!trimmed && !app.userAuthCallbackMissing) return;
     const reaches = installed
       .filter((i) => !i.everyProject)
       .map((i) => ({ installationId: i.id, projects: [...i.projects] }));
@@ -142,7 +142,16 @@ export function GitHubManageSheet({
       edits: [
         {
           resource: { kind: "github.app", name: app.name },
-          spec: { kind: { case: "githubApp", value: { clientSecret: trimmed, reaches } } },
+          spec: {
+            kind: {
+              case: "githubApp",
+              value: {
+                clientSecret: trimmed,
+                callbackUrl: app.userAuthCallbackUrl,
+                reaches,
+              },
+            },
+          },
           baseRevision: app.revision,
         },
       ],

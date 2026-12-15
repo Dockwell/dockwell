@@ -235,7 +235,7 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
 
   "DomainService.checkDnsProvider": "may",
   "DomainService.downloadCertificate": "may",
-  "DomainService.listCertificates": "unused",
+  "DomainService.listCertificates": "read",
   "DomainService.checkDomain": "may",
   "DomainService.listDnsProviders": "read",
   "DomainService.renewCertificate": "may",

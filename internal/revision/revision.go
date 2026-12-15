@@ -4684,26 +4684,43 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		fmt.Fprintf(fp, "fleet build %s\n", buildFingerprint(b))
 		plan.Notes = append(plan.Notes, fleetBuildNotes(b)...)
 	}
-	if td := with.previewTeardown; td != nil && !rollback && with.resumed == nil {
-		var prov map[string]store.PreviewResource
-		var verifyErr error
-		if err := e.db.View(ctx, func(tx *store.Tx) error {
-			prov, verifyErr = e.verifyPreviewTeardown(ctx, tx, td.EnvironmentID, td.Generation, items, plan)
-			return nil
-		}); err != nil {
-			return nil, err
-		}
-		if verifyErr == nil {
-			applyPreviewTeardownSuppression(plan, items, prov)
-		} else {
-			plan.PreviewTeardown = false
-			info := *td
-			info.BlockedReason = verifyErr.Error()
+	if td := with.previewTeardown; td != nil && !rollback {
+		if with.resumed != nil && with.resumed.PreviewTeardownInfo != nil {
+			// Preserve provenance credential revocations across resume (L3).
+			info := *with.resumed.PreviewTeardownInfo
+			plan.PreviewTeardown = with.resumed.PreviewTeardown
 			plan.PreviewTeardownInfo = &info
-			plan.Notes = append(plan.Notes, Note{
-				Reason:  "preview_teardown_blocked",
-				Message: verifyErr.Error(),
-			})
+		} else {
+			var prov map[string]store.PreviewResource
+			var allProv map[string]store.PreviewResource
+			var verifyErr error
+			if err := e.db.View(ctx, func(tx *store.Tx) error {
+				if rows, lerr := tx.ListPreviewResources(ctx, td.EnvironmentID, td.Generation); lerr == nil {
+					allProv = make(map[string]store.PreviewResource, len(rows))
+					for i := range rows {
+						allProv[rows[i].ResourceID] = rows[i]
+					}
+				}
+				prov, verifyErr = e.verifyPreviewTeardown(ctx, tx, td.EnvironmentID, td.Generation, items, plan)
+				return nil
+			}); err != nil {
+				return nil, err
+			}
+			if verifyErr == nil {
+				applyPreviewTeardownSuppression(plan, items, prov)
+			} else {
+				plan.PreviewTeardown = false
+				info := *td
+				info.BlockedReason = verifyErr.Error()
+				// Always record provenance credentials to revoke even on blocked teardowns
+				// so a human applying the blocked plan still revokes them (L3).
+				info.RevokeCredentials = previewProvenanceRevocations(allProv)
+				plan.PreviewTeardownInfo = &info
+				plan.Notes = append(plan.Notes, Note{
+					Reason:  "preview_teardown_blocked",
+					Message: verifyErr.Error(),
+				})
+			}
 		}
 		fmt.Fprintf(fp, "preview teardown %t|%s|%d\n", plan.PreviewTeardown, td.EnvironmentID, td.Generation)
 		if plan.PreviewTeardownInfo != nil {
@@ -5789,6 +5806,32 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	}
 
 	now := e.now()
+	// L3: issue scoped per-preview integration credentials at apply time, never at
+	// plan time, so discarded or unapplied plans never leak credentials. If the
+	// revision commit fails afterwards, revoke any freshly issued credentials.
+	var issuedPreviewCreds map[string]string
+	var issuedPreviewConns map[string]string
+	if !rollback && asked != nil && asked.plan != nil && asked.plan.PreviewProvenance != nil && len(asked.plan.PreviewProvenance.PendingCredentials) > 0 && e.previewCreds != nil {
+		meta := asked.plan.PreviewProvenance
+		for _, linkName := range slices.Sorted(maps.Keys(meta.PendingCredentials)) {
+			connName := meta.PendingCredentials[linkName]
+			credRef, ok, ierr := e.previewCreds.Issue(ctx, connName, meta.EnvironmentID, meta.Generation)
+			if ierr != nil {
+				for ln, ref := range issuedPreviewCreds {
+					_ = e.previewCreds.Revoke(ctx, issuedPreviewConns[ln], ref)
+				}
+				return nil, ierr
+			}
+			if ok && credRef != "" {
+				if issuedPreviewCreds == nil {
+					issuedPreviewCreds = map[string]string{}
+					issuedPreviewConns = map[string]string{}
+				}
+				issuedPreviewCreds[linkName] = credRef
+				issuedPreviewConns[linkName] = connName
+			}
+		}
+	}
 	enqueuedCI := false
 	e.mu.Lock()
 	err = e.db.Revise(ctx, func(tx *store.RevisionTx) error {
@@ -6014,24 +6057,62 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 				if _, err := tx.RevokeOpenPreviewSharedValues(ctx, envID, by.Actor, now); err != nil {
 					return err
 				}
+				// H1: durably record strip-owed on every non-closed preview with
+				// shared-values in the exact transaction that protects the source.
+				if _, err := tx.MarkPreviewSharedStripOwed(ctx, envID); err != nil {
+					return err
+				}
 			}
 			if asked != nil && asked.plan != nil && asked.plan.PreviewShareOp != nil {
 				op := asked.plan.PreviewShareOp
+				action := "preview.value_shared"
+				reason := "shared"
 				if op.Create != nil {
 					if err := tx.CreatePreviewSharedValue(ctx, *op.Create); err != nil {
 						return err
 					}
 				}
 				if op.RevokeID != "" {
+					action = "preview.value_unshared"
+					reason = "unshared"
 					if _, err := tx.RevokePreviewSharedValue(ctx, op.RevokeID, by.Actor, now); err != nil {
 						return err
 					}
 				}
+				// L4: write share/unshare audit event at apply time, not at plan time.
+				detail, _ := json.Marshal(map[string]any{
+					"project":            op.ProjectID,
+					"source_environment": op.SourceEnvID,
+					"environment":        op.Kind + ":" + op.Name,
+					"change":             c.ID,
+					"reason":             reason,
+				})
+				if err := tx.RecordEvent(ctx, store.Event{
+					ID:      id.New(id.Event),
+					At:      now,
+					Actor:   by.Actor,
+					Action:  action,
+					Subject: op.Kind + ":" + op.Name,
+					Detail:  string(detail),
+					Surface: by.Via,
+				}); err != nil {
+					return err
+				}
 			}
 		}
 		if !rollback && asked != nil && asked.plan != nil && asked.plan.PreviewProvenance != nil {
-			meta := asked.plan.PreviewProvenance
-			for _, pr := range previewProvenanceForItems(items, meta, c.ID) {
+			meta := *asked.plan.PreviewProvenance
+			if len(issuedPreviewCreds) > 0 {
+				merged := make(map[string]string, len(meta.Credentials)+len(issuedPreviewCreds))
+				for k, v := range meta.Credentials {
+					merged[k] = v
+				}
+				for k, v := range issuedPreviewCreds {
+					merged[k] = v
+				}
+				meta.Credentials = merged
+			}
+			for _, pr := range previewProvenanceForItems(items, &meta, c.ID) {
 				if err := tx.RecordPreviewResource(ctx, pr); err != nil {
 					return err
 				}
@@ -6079,6 +6160,11 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	})
 	e.mu.Unlock()
 	if err != nil {
+		if e.previewCreds != nil {
+			for ln, ref := range issuedPreviewCreds {
+				_ = e.previewCreds.Revoke(ctx, issuedPreviewConns[ln], ref)
+			}
+		}
 		if errors.Is(err, store.ErrNotFound) {
 			// Discarded, or applied by someone else, since it was read.
 			return nil, fault.New(ErrNotPlanned, "%s was applied or discarded while it was being committed, so it wasn't applied again. Read it to see which", c.ID)
@@ -7462,14 +7548,30 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		}
 		return nil
 	}
-	if !IsRollback(c) && plan.PreviewTeardown && plan.PreviewTeardownInfo != nil && len(plan.PreviewTeardownInfo.RevokeCredentials) > 0 && e.previewCreds != nil {
+	var revokeErrs []string
+	if !IsRollback(c) && plan.PreviewTeardownInfo != nil && len(plan.PreviewTeardownInfo.RevokeCredentials) > 0 && e.previewCreds != nil {
 		for _, rc := range plan.PreviewTeardownInfo.RevokeCredentials {
 			if rerr := e.previewCreds.Revoke(ctx, rc.ConnectionName, rc.CredentialRef); rerr != nil {
 				e.logger.WarnContext(ctx, "could not revoke preview integration credential", "connection", rc.ConnectionName, "credential", rc.CredentialRef, "error", rerr)
+				revokeErrs = append(revokeErrs, fmt.Sprintf("%s (%s): %s", rc.ConnectionName, rc.CredentialRef, rerr.Error()))
 			}
 		}
 	}
-	if err := e.finishWith(ctx, c, store.ChangeApplied, "", "change.applied", e.progress(c.ID), r.plan.Removes, then); err != nil {
+	thenWithRevoke := func(tx *store.RevisionTx) error {
+		if err := then(tx); err != nil {
+			return err
+		}
+		if len(revokeErrs) > 0 && plan.PreviewTeardownInfo != nil {
+			if prev, gerr := tx.GetPreviewByEnvironment(ctx, plan.PreviewTeardownInfo.EnvironmentID); gerr == nil {
+				msg := "Preview closed, but Dockwell could not revoke its integration credentials (" + strings.Join(revokeErrs, "; ") + "). Revoke them in the integration provider."
+				if serr := tx.SetPreviewWaitingReason(ctx, prev.ID, "credential_revoke_failed", msg); serr != nil {
+					return serr
+				}
+			}
+		}
+		return nil
+	}
+	if err := e.finishWith(ctx, c, store.ChangeApplied, "", "change.applied", e.progress(c.ID), r.plan.Removes, thenWithRevoke); err != nil {
 		return err
 	}
 	if !IsRollback(c) && e.onSourceProtected != nil {

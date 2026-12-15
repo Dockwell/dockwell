@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
@@ -133,7 +134,7 @@ func newSlice3Fixture(t *testing.T) *slice3Fixture {
 	}
 	const repoID int64 = 100
 	target := &gitproviders.PreviewRepoTarget{
-		App:            &github.App{ID: conv.ID, Key: key, Base: ghSrv.URL, Client: ghSrv.Client()},
+		App:            &github.App{ID: conv.ID, Slug: conv.Slug, Key: key, Base: ghSrv.URL, Client: ghSrv.Client()},
 		AppID:          "gha_1",
 		InstallationID: 7,
 		RepositoryID:   repoID,
@@ -426,7 +427,43 @@ func TestAuthorAuthorizationSecurityContractAndPRComment(t *testing.T) {
 	if len(c1) != 1 || !strings.Contains(c1[0].Body, "Active") {
 		t.Fatalf("PR #13 comments = %+v, want 1 Active comment", c1)
 	}
+	// L5: public PR comment omits panel URL, project ID, and environment names, and includes expiry.
+	if strings.Contains(c1[0].Body, "panel.example.com") || strings.Contains(c1[0].Body, fx.projID) || strings.Contains(c1[0].Body, fx.stagingID) || strings.Contains(c1[0].Body, "staging") {
+		t.Fatalf("L5: PR comment leaked internal panel/project/env info: %s", c1[0].Body)
+	}
+	if !strings.Contains(c1[0].Body, "Expires on merge, close, or ") {
+		t.Fatalf("L5: PR comment missing expiry: %s", c1[0].Body)
+	}
 	origCommentID := c1[0].ID
+
+	// M2: a linked author's push to a LIVE deploy-only generation auto-deploys!
+	commitE := strings.Repeat("e", 40)
+	fx.gh.SetPullRequest(ghtest.PullRequest{
+		Repo: "acme/web", Number: 13, Title: "Dev PR", State: "open", Branch: "feat/dev",
+		HeadSHA: commitE, BaseRepoID: 100, HeadRepoID: 100, Author: "dev-gh", AuthorID: 7777,
+	})
+	_ = fx.db.Update(ctx, func(tx *store.Tx) error {
+		return tx.UpsertPreviewReconcile(ctx, store.PreviewReconcile{
+			ID: id.New(id.PreviewReconcile), AppID: "gha_1", InstallationID: 7,
+			RepositoryID: 100, RepositoryFullName: "acme/web", PullRequest: 13,
+			Why: "synchronize", SenderID: 7777, SenderLogin: "dev-gh", SenderCommit: commitE,
+			NextAttemptAt: fx.now, CreatedAt: fx.now, UpdatedAt: fx.now,
+		})
+	})
+	if err := fx.h.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range 40 {
+		_ = fx.db.View(ctx, func(tx *store.Tx) error { p13, _ = tx.LatestPreviewForPR(ctx, fx.stagingID, 13); return nil })
+		p13 = fx.h.syncState(ctx, p13)
+		if p13.State == store.PreviewActive && p13.Commit == commitE {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if p13.State != store.PreviewActive || p13.Commit != commitE {
+		t.Fatalf("M2: linked dev push to deploy-only gen = state:%q commit:%q, want active/%s", p13.State, p13.Commit, commitE)
+	}
 
 	// Clear stored comment_id on DB to simulate lost comment_id, then re-sync:
 	// Dockwell MUST find it by hidden marker and edit it in place instead of posting a 2nd comment!
@@ -593,5 +630,311 @@ func TestSharePreviewValueAndApproveSharedValues(t *testing.T) {
 			t.Fatal("gen2 without shared-values unexpectedly inherited API_KEY from gen1")
 		}
 		return nil
+	})
+
+	// L6: viewer cannot read ListPreviewSharedValues and gets SharedValueCount=0 on ListPreviews.
+	if _, err := fx.h.ListPreviewSharedValues(fx.viewerCtx, connect.NewRequest(&dockwellv1.ListPreviewSharedValuesRequest{
+		Project: "shop",
+	})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("L6: viewer ListPreviewSharedValues = %v, want PermissionDenied", err)
+	}
+	vList, err := fx.h.ListPreviews(fx.viewerCtx, connect.NewRequest(&dockwellv1.ListPreviewsRequest{Project: "shop"}))
+	if err != nil {
+		t.Fatalf("viewer ListPreviews: %v", err)
+	}
+	if vList.Msg.GetSharedValueCount() != 0 {
+		t.Fatalf("L6: viewer ListPreviews.SharedValueCount = %d, want 0", vList.Msg.GetSharedValueCount())
+	}
+	oList, err := fx.h.ListPreviews(fx.ownerCtx, connect.NewRequest(&dockwellv1.ListPreviewsRequest{Project: "shop"}))
+	if err != nil || oList.Msg.GetSharedValueCount() != 1 {
+		t.Fatalf("owner ListPreviews.SharedValueCount = %d (err=%v), want 1", oList.Msg.GetSharedValueCount(), err)
+	}
+}
+
+// M2: a linked author's push to a live shared-values generation MUST wait for
+// approval rather than auto-deploying with shared-values carried forward.
+func TestLinkedAuthorPushToSharedValuesGenerationWaits(t *testing.T) {
+	ctx := t.Context()
+	fx := newSlice3Fixture(t)
+
+	if err := fx.db.Update(ctx, func(tx *store.Tx) error {
+		return tx.SetGitHubIdentity(ctx, store.GitHubIdentity{UserID: "usr_dev", GitHubUserID: 7777, GitHubLogin: "dev-gh", LinkedAt: fx.now, UpdatedAt: fx.now})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	shareRes, err := fx.h.SharePreviewValue(fx.ownerCtx, connect.NewRequest(&dockwellv1.SharePreviewValueRequest{
+		Id: "staging", Project: "shop", Kind: dockwellv1.PreviewSharedValueKind_PREVIEW_SHARED_VALUE_KIND_SECRET, Name: "API_KEY", Shared: true,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.eng.Apply(fx.ownerCtx, shareRes.Msg.GetChange().GetId()); err != nil {
+		t.Fatal(err)
+	}
+
+	commitA := strings.Repeat("3", 40)
+	commitB := strings.Repeat("4", 40)
+	fx.gh.SetPullRequest(ghtest.PullRequest{
+		Repo: "acme/web", Number: 88, Title: "Shared push", State: "open", Branch: "feat/shared-push",
+		HeadSHA: commitA, BaseRepoID: 100, HeadRepoID: 100, Author: "dev-gh", AuthorID: 7777,
+	})
+	_ = fx.db.Update(ctx, func(tx *store.Tx) error {
+		return tx.UpsertPreviewReconcile(ctx, store.PreviewReconcile{
+			ID: id.New(id.PreviewReconcile), AppID: "gha_1", InstallationID: 7,
+			RepositoryID: 100, RepositoryFullName: "acme/web", PullRequest: 88,
+			Why: "periodic", NextAttemptAt: fx.now, CreatedAt: fx.now, UpdatedAt: fx.now,
+		})
+	})
+	if err := fx.h.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var p88 store.Preview
+	_ = fx.db.View(ctx, func(tx *store.Tx) error { p88, _ = tx.LatestPreviewForPR(ctx, fx.stagingID, 88); return nil })
+	if _, err := fx.h.ApprovePreview(fx.ownerCtx, connect.NewRequest(&dockwellv1.ApprovePreviewRequest{
+		Id: p88.ID, Commit: commitA, Capabilities: []string{"deploy", "shared-values"},
+	})); err != nil {
+		t.Fatalf("ApprovePreview shared-values: %v", err)
+	}
+	for range 40 {
+		_ = fx.db.View(ctx, func(tx *store.Tx) error { p88, _ = tx.GetPreview(ctx, p88.ID); return nil })
+		p88 = fx.h.syncState(ctx, p88)
+		if p88.State == store.PreviewActive {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if p88.State != store.PreviewActive {
+		t.Fatalf("p88 state = %q, want active", p88.State)
+	}
+
+	// Linked dev pushes commitB to this live shared-values generation -> MUST wait for approval!
+	fx.gh.SetPullRequest(ghtest.PullRequest{
+		Repo: "acme/web", Number: 88, Title: "Shared push", State: "open", Branch: "feat/shared-push",
+		HeadSHA: commitB, BaseRepoID: 100, HeadRepoID: 100, Author: "dev-gh", AuthorID: 7777,
+	})
+	_ = fx.db.Update(ctx, func(tx *store.Tx) error {
+		return tx.UpsertPreviewReconcile(ctx, store.PreviewReconcile{
+			ID: id.New(id.PreviewReconcile), AppID: "gha_1", InstallationID: 7,
+			RepositoryID: 100, RepositoryFullName: "acme/web", PullRequest: 88,
+			Why: "synchronize", SenderID: 7777, SenderLogin: "dev-gh", SenderCommit: commitB,
+			NextAttemptAt: fx.now, CreatedAt: fx.now, UpdatedAt: fx.now,
+		})
+	})
+	if err := fx.h.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_ = fx.db.View(ctx, func(tx *store.Tx) error { p88, _ = tx.GetPreview(ctx, p88.ID); return nil })
+	if p88.Commit != commitA || p88.HeadCommit != commitB || p88.WaitingReasonCode != revision.PreviewReasonNeedsApproval {
+		t.Fatalf("M2: linked push to shared-values gen = commit:%q head:%q reason:%q, want commitA/commitB/needs_approval", p88.Commit, p88.HeadCommit, p88.WaitingReasonCode)
+	}
+}
+
+// H1: Protecting the source environment durably removes shared values across
+// all four failure modes: (1) process stop / missed callback, (2) busy deploy,
+// (3) plan error, and (4) teardown_blocked.
+func TestDurableProtectionStrippingFourCases(t *testing.T) {
+	ctx := t.Context()
+
+	hasSecret := func(db *store.DB, envID string) bool {
+		var ok bool
+		_ = db.View(ctx, func(tx *store.Tx) error {
+			r, err := tx.GetResource(ctx, string(variable.SecretKind), envID, "API_KEY")
+			ok = err == nil && r.Spec != nil
+			return nil
+		})
+		return ok
+	}
+
+	protectStaging := func(t *testing.T, fx *slice3Fixture) {
+		t.Helper()
+		var spec resourcev1.Environment
+		_ = fx.db.View(ctx, func(tx *store.Tx) error {
+			r, err := tx.GetResourceByID(ctx, fx.stagingID)
+			if err != nil {
+				return err
+			}
+			return proto.Unmarshal(r.Spec, &spec)
+		})
+		next := proto.CloneOf(&spec)
+		next.Protection = resourcev1.Protection_PROTECTION_PROTECTED
+		plan, err := fx.eng.Propose(ctx, revision.Proposal{
+			Summary: "Protect staging", Actor: "owner",
+			Edits: []revision.Edit{{Ref: resource.Ref{Kind: scope.EnvironmentKind, Scope: fx.projID, Name: "staging"}, Spec: next}},
+		})
+		if err != nil {
+			t.Fatalf("propose protect staging: %v", err)
+		}
+		if err := fx.eng.Apply(ctx, plan.Change); err != nil {
+			t.Fatalf("apply protect staging: %v", err)
+		}
+	}
+
+	setupActiveShared := func(t *testing.T, prNum uint32) (*slice3Fixture, store.Preview) {
+		t.Helper()
+		fx := newSlice3Fixture(t)
+		shareRes, err := fx.h.SharePreviewValue(fx.ownerCtx, connect.NewRequest(&dockwellv1.SharePreviewValueRequest{
+			Id: "staging", Project: "shop", Kind: dockwellv1.PreviewSharedValueKind_PREVIEW_SHARED_VALUE_KIND_SECRET, Name: "API_KEY", Shared: true,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := fx.eng.Apply(fx.ownerCtx, shareRes.Msg.GetChange().GetId()); err != nil {
+			t.Fatal(err)
+		}
+		commit := strings.Repeat("5", 40)
+		fx.gh.SetPullRequest(ghtest.PullRequest{
+			Repo: "acme/web", Number: prNum, Title: "H1 PR", State: "open", Branch: "feat/h1",
+			HeadSHA: commit, BaseRepoID: 100, HeadRepoID: 100, Author: "ext", AuthorID: 555,
+		})
+		_ = fx.db.Update(ctx, func(tx *store.Tx) error {
+			return tx.UpsertPreviewReconcile(ctx, store.PreviewReconcile{
+				ID: id.New(id.PreviewReconcile), AppID: "gha_1", InstallationID: 7,
+				RepositoryID: 100, RepositoryFullName: "acme/web", PullRequest: prNum,
+				Why: "periodic", NextAttemptAt: fx.now, CreatedAt: fx.now, UpdatedAt: fx.now,
+			})
+		})
+		if err := fx.h.ReconcileOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var prev store.Preview
+		_ = fx.db.View(ctx, func(tx *store.Tx) error { prev, _ = tx.LatestPreviewForPR(ctx, fx.stagingID, prNum); return nil })
+		if _, err := fx.h.ApprovePreview(fx.ownerCtx, connect.NewRequest(&dockwellv1.ApprovePreviewRequest{
+			Id: prev.ID, Commit: commit, Capabilities: []string{"deploy", "shared-values"},
+		})); err != nil {
+			t.Fatal(err)
+		}
+		for range 40 {
+			_ = fx.db.View(ctx, func(tx *store.Tx) error { prev, _ = tx.GetPreview(ctx, prev.ID); return nil })
+			prev = fx.h.syncState(ctx, prev)
+			if prev.State == store.PreviewActive {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if !hasSecret(fx.db, prev.EnvironmentID) {
+			t.Fatal("expected API_KEY present before protection")
+		}
+		return fx, prev
+	}
+
+	waitStripped := func(t *testing.T, fx *slice3Fixture, prevID, envID string) store.Preview {
+		t.Helper()
+		var got store.Preview
+		for range 60 {
+			_ = fx.db.View(ctx, func(tx *store.Tx) error { got, _ = tx.GetPreview(ctx, prevID); return nil })
+			got = fx.h.syncState(ctx, got)
+			if !hasSecret(fx.db, envID) && !got.SharedStripOwed && !strings.Contains(got.Capabilities, "shared-values") {
+				return got
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		t.Fatalf("shared value still present after pass: state=%q caps=%q stripOwed=%v hasSecret=%v", got.State, got.Capabilities, got.SharedStripOwed, hasSecret(fx.db, envID))
+		return got
+	}
+
+	t.Run("process_stop_missed_callback", func(t *testing.T) {
+		fx, prev := setupActiveShared(t, 101)
+		// Simulate process stopping before onSourceProtected runs.
+		fx.eng.SetOnSourceProtected(nil)
+		protectStaging(t, fx)
+
+		// Durable flag is set on the preview row inside commitOwned.
+		var mid store.Preview
+		_ = fx.db.View(ctx, func(tx *store.Tx) error { mid, _ = tx.GetPreview(ctx, prev.ID); return nil })
+		if !mid.SharedStripOwed {
+			t.Fatal("expected SharedStripOwed=true after protecting staging")
+		}
+		// Next ReconcileOnce / ExpireOnce pass strips API_KEY!
+		if err := fx.h.ReconcileOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		waitStripped(t, fx, prev.ID, prev.EnvironmentID)
+	})
+
+	t.Run("busy_deploy_retries_cleanly", func(t *testing.T) {
+		fx, prev := setupActiveShared(t, 102)
+		fx.eng.SetOnSourceProtected(nil)
+		// Simulate a busy deploying state pointing at an actively applying change.
+		busyChID := id.New("chg")
+		if err := fx.db.Revise(ctx, func(tx *store.RevisionTx) error {
+			if err := tx.CreateChange(ctx, store.Change{ID: busyChID, Summary: "Busy deploy", Actor: "dev", State: store.ChangePlanned, Plan: []byte(`{}`), CreatedAt: fx.now}); err != nil {
+				return err
+			}
+			if err := tx.StartApplying(ctx, busyChID, "dev", "panel", nil, fx.now); err != nil {
+				return err
+			}
+			p, _ := tx.GetPreview(ctx, prev.ID)
+			p.State = store.PreviewDeploying
+			p.ChangeID = busyChID
+			return tx.UpdatePreview(ctx, p)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		protectStaging(t, fx)
+		// Pass while busy MUST NOT overwrite ChangeID with an unstarted strip change.
+		if err := fx.h.ReconcileOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var during store.Preview
+		_ = fx.db.View(ctx, func(tx *store.Tx) error { during, _ = tx.GetPreview(ctx, prev.ID); return nil })
+		if during.ChangeID != busyChID || !during.SharedStripOwed {
+			t.Fatalf("while busy: change=%q (want %q), stripOwed=%v", during.ChangeID, busyChID, during.SharedStripOwed)
+		}
+		// Mark busy change applied; next ExpireOnce pass syncs and strips API_KEY!
+		if err := fx.db.Revise(ctx, func(tx *store.RevisionTx) error {
+			return tx.SetChangeState(ctx, busyChID, store.ChangeApplied, "", fx.now)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := fx.h.ExpireOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		waitStripped(t, fx, prev.ID, prev.EnvironmentID)
+	})
+
+	t.Run("plan_error_retries_next_pass", func(t *testing.T) {
+		fx, prev := setupActiveShared(t, 103)
+		// Force PlanPreviewStripSharedValues to fail by marking preview agent incompatible.
+		fx.eng.SetPreviewStorage(func(string) bool { return false })
+		protectStaging(t, fx)
+		if !hasSecret(fx.db, prev.EnvironmentID) {
+			t.Fatal("expected API_KEY still present while plan fails")
+		}
+		// Restore preview agent; next ExpireOnce pass strips API_KEY!
+		fx.eng.SetPreviewStorage(func(string) bool { return true })
+		if err := fx.h.ExpireOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		waitStripped(t, fx, prev.ID, prev.EnvironmentID)
+	})
+
+	t.Run("teardown_blocked_warns_and_strips", func(t *testing.T) {
+		fx, prev := setupActiveShared(t, 104)
+		fx.eng.SetOnSourceProtected(nil)
+		// Put preview into teardown_blocked with a planned (blocked) teardown change.
+		blockedChID := id.New("chg")
+		if err := fx.db.Revise(ctx, func(tx *store.RevisionTx) error {
+			if err := tx.CreateChange(ctx, store.Change{ID: blockedChID, Summary: "Close preview", Actor: "system", State: store.ChangePlanned, Plan: []byte(`{}`), CreatedAt: fx.now}); err != nil {
+				return err
+			}
+			p, _ := tx.GetPreview(ctx, prev.ID)
+			p.State = store.PreviewTeardownBlocked
+			p.ChangeID = blockedChID
+			p.WaitingReason = "blocked by manual volume"
+			return tx.UpdatePreview(ctx, p)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		protectStaging(t, fx)
+		if err := fx.h.ReconcileOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		got := waitStripped(t, fx, prev.ID, prev.EnvironmentID)
+		if got.State != store.PreviewTeardownBlocked {
+			t.Fatalf("expected preview to stay teardown_blocked, got %q", got.State)
+		}
+		if !strings.Contains(got.WaitingReason, "Shared values from the now-protected source environment") {
+			t.Fatalf("teardown_blocked waiting reason missing shared values warning/action: %q", got.WaitingReason)
+		}
 	})
 }

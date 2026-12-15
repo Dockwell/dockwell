@@ -23,15 +23,20 @@ type PreviewCredentialProvider interface {
 	RevokePreviewCredential(ctx context.Context, credentialRef string) error
 }
 
-// PreviewCredentials manages per-preview integration credentials across
-// registered integration providers and routes teardown revocation calls
-// verified against engine-written provenance (ADR 0099, ADR 0139).
+// PreviewCredentials manages scoped integration credentials across registered
+// integration providers and routes teardown revocation calls verified against
+// engine-written provenance (ADR 0099, ADR 0139). When no provider is registered
+// for a connection, previews reuse the source connection's own credentials
+// (only when explicitly marked shared with previews and authorized with
+// shared-values).
 type PreviewCredentials struct {
 	mu        sync.RWMutex
 	providers map[string]PreviewCredentialProvider
 }
 
-// NewPreviewCredentials returns an empty per-preview credential registry.
+// NewPreviewCredentials returns an empty preview credential registry. Until an
+// integration provider is registered for a connection, Issue returns ok=false
+// and previews reuse the source connection's credentials.
 func NewPreviewCredentials() *PreviewCredentials {
 	return &PreviewCredentials{providers: map[string]PreviewCredentialProvider{}}
 }
@@ -47,8 +52,8 @@ func (m *PreviewCredentials) Register(connectionName string, p PreviewCredential
 }
 
 // Issue mints a scoped per-preview integration credential for connectionName if
-// a provider is registered. Returns ok=false when the connection is pasted and
-// uses its shared credentials directly.
+// a provider is registered. Returns ok=false when no provider is registered so
+// the preview reuses the source connection's credentials instead.
 func (m *PreviewCredentials) Issue(ctx context.Context, connectionName, previewEnvID string, generation uint32) (string, bool, error) {
 	if m == nil {
 		return "", false, nil

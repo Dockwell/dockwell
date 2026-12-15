@@ -337,9 +337,12 @@ func TestTheManifestAsksForTheLeast(t *testing.T) {
 		t.Errorf("the name is %q", m.Name)
 	}
 	if m.Hook.URL != "https://deploy.a-rather-long-host-name.example.com/hooks/github/gha_1" || !m.Hook.Active || m.Public ||
-		m.CallbackURL != "https://deploy.a-rather-long-host-name.example.com/profile/github/linked" ||
+		fmt.Sprint(m.CallbackURLs) != "[https://deploy.a-rather-long-host-name.example.com/profile/github/linked]" ||
 		m.SetupURL != "https://deploy.a-rather-long-host-name.example.com/settings/integrations/github/gha_1/installed" {
 		t.Errorf("the manifest is %+v", m)
+	}
+	if !strings.Contains(m.JSON(), `"callback_urls":["https://deploy.a-rather-long-host-name.example.com/profile/github/linked"]`) {
+		t.Errorf("manifest JSON missing callback_urls array: %s", m.JSON())
 	}
 	if fmt.Sprint(m.Permissions) != "map[checks:write contents:read metadata:read pull_requests:write]" || fmt.Sprint(m.Events) != "[push pull_request]" {
 		t.Errorf("it asks for %v and %v", m.Permissions, m.Events)

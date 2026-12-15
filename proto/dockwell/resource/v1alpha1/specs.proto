@@ -2770,6 +2770,9 @@ message GitHubApp {
   // The App's OAuth client secret used for user authorization when linking a
   // Dockwell user's GitHub account (ADR 0139, section 8).
   string client_secret = 750 [(sensitive) = true];
+  // The user-authorization callback URL configured on the GitHub App
+  // (e.g., https://panel.example.com/profile/github/linked) (ADR 0139, section 6).
+  string callback_url = 751;
 }
 
 // GitHubInstallationReach is which projects one of a GitHub App's installations

@@ -25,9 +25,10 @@ import (
 )
 
 type fakePreviewCredMgr struct {
-	mu      sync.Mutex
-	issued  []string
-	revoked []string
+	mu        sync.Mutex
+	issued    []string
+	revoked   []string
+	revokeErr error
 }
 
 func (f *fakePreviewCredMgr) Issue(_ context.Context, connName, previewEnvID string, gen uint32) (string, bool, error) {
@@ -40,9 +41,12 @@ func (f *fakePreviewCredMgr) Issue(_ context.Context, connName, previewEnvID str
 
 func (f *fakePreviewCredMgr) Revoke(_ context.Context, connName, credRef string) error {
 	f.mu.Lock()
-	f.revoked = append(f.revoked, connName+":"+credRef)
+	err := f.revokeErr
+	if err == nil {
+		f.revoked = append(f.revoked, connName+":"+credRef)
+	}
 	f.mu.Unlock()
-	return nil
+	return err
 }
 
 func TestPreviewSharedValuesLifecycleAndForkRefusal(t *testing.T) {
@@ -126,6 +130,18 @@ func TestPreviewSharedValuesLifecycleAndForkRefusal(t *testing.T) {
 				Secrets:   map[string]string{"API_SECRET": "API_SECRET", "PRIVATE_SECRET": "PRIVATE_SECRET"},
 			},
 		},
+		Edit{
+			Ref:     resource.Ref{Kind: service.Kind, Scope: f.staging, Name: "worker"},
+			Servers: []string{"srv_A"},
+			Spec: &resourcev1.Service{
+				Runs: &resourcev1.Service_App{App: &resourcev1.Container{
+					Image: "nginx:1.27",
+					Env: map[string]string{
+						"INLINE_TOKEN": "worker-only-secret-token",
+					},
+				}},
+			},
+		},
 	))
 
 	// Registry logins and deploy keys are NEVER shared.
@@ -138,10 +154,20 @@ func TestPreviewSharedValuesLifecycleAndForkRefusal(t *testing.T) {
 		}
 	}
 
-	// Mark API_SECRET, INLINE_TOKEN, and assets connection "Shared with previews".
+	// L2: bare inline variable name without service/ prefix is refused so one
+	// service's hidden variable never matches another service's variable.
+	if _, _, err := f.e.PlanPreviewShareValue(ctx, PreviewShareValueRequest{
+		ProjectID: f.projID, SourceEnvironmentID: f.staging, Kind: PreviewSharedVariable, Name: "INLINE_TOKEN", Shared: true,
+		By: By{Actor: "admin", Via: ViaPanel},
+	}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("bare inline var share = %v, want ErrNotFound", err)
+	}
+
+	// Mark API_SECRET, web/INLINE_TOKEN, and assets connection "Shared with previews".
+	// L4: verify the audit event is NOT written at plan time, only once applied!
 	for _, tc := range []struct{ kind, name string }{
 		{PreviewSharedSecret, "API_SECRET"},
-		{PreviewSharedVariable, "INLINE_TOKEN"},
+		{PreviewSharedVariable, "web/INLINE_TOKEN"},
 		{PreviewSharedConnection, "assets"},
 	} {
 		plan, info, err := f.e.PlanPreviewShareValue(ctx, PreviewShareValueRequest{
@@ -154,7 +180,22 @@ func TestPreviewSharedValuesLifecycleAndForkRefusal(t *testing.T) {
 		if info == nil || !strings.HasPrefix(info.ID, "psv_") {
 			t.Fatalf("expected opaque psv_ ID, got %+v", info)
 		}
+		var beforeEvents int
+		_ = f.db.View(ctx, func(tx *store.Tx) error {
+			evs, _ := tx.EventsOfAction(ctx, "preview.value_shared")
+			beforeEvents = len(evs)
+			return nil
+		})
 		apply(t, f.e, plan)
+		var afterEvents int
+		_ = f.db.View(ctx, func(tx *store.Tx) error {
+			evs, _ := tx.EventsOfAction(ctx, "preview.value_shared")
+			afterEvents = len(evs)
+			return nil
+		})
+		if afterEvents != beforeEvents+1 {
+			t.Fatalf("audit events for %s:%s before=%d after=%d, want +1 at apply time", tc.kind, tc.name, beforeEvents, afterEvents)
+		}
 	}
 
 	// Verify Environment.previews holds ONLY opaque psv_ IDs (never value names/secrets).
@@ -216,8 +257,9 @@ func TestPreviewSharedValuesLifecycleAndForkRefusal(t *testing.T) {
 		return nil
 	})
 
-	// 3. Same-repo generation with ["deploy", "shared-values"] gets API_SECRET, INLINE_TOKEN, assets link,
-	//    and NEVER PRIVATE_SECRET; per-preview credential ref is recorded in provenance.
+	// 3. Same-repo generation with ["deploy", "shared-values"] gets API_SECRET, web/INLINE_TOKEN
+	//    (ONLY on web, NOT worker), assets link, and NEVER PRIVATE_SECRET.
+	//    L3: credential MUST NOT be issued at plan time, only at apply!
 	planShared, resShared, err := f.e.PlanPreviewOpen(ctx, PreviewOpenRequest{
 		ProjectID: f.projID, SourceEnvironmentID: f.staging, Branch: "pr-shared", PullRequest: 12, Generation: 1,
 		BaseRepositoryID: 100, HeadRepositoryID: 100,
@@ -226,6 +268,12 @@ func TestPreviewSharedValuesLifecycleAndForkRefusal(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("PlanPreviewOpen shared-values: %v", err)
+	}
+	creds.mu.Lock()
+	issuedAtPlan := len(creds.issued)
+	creds.mu.Unlock()
+	if issuedAtPlan != 0 {
+		t.Fatalf("L3: issued %d credentials at plan time, want 0 (must issue at apply)", issuedAtPlan)
 	}
 	apply(t, f.e, planShared)
 
@@ -250,7 +298,19 @@ func TestPreviewSharedValuesLifecycleAndForkRefusal(t *testing.T) {
 		}
 		svc := dec.(*resourcev1.Service)
 		if svc.GetApp().GetEnv()["INLINE_TOKEN"] != "inline-secret-token" {
-			t.Fatalf("INLINE_TOKEN = %q, want inline-secret-token", svc.GetApp().GetEnv()["INLINE_TOKEN"])
+			t.Fatalf("web INLINE_TOKEN = %q, want inline-secret-token", svc.GetApp().GetEnv()["INLINE_TOKEN"])
+		}
+		// L2: worker's hidden INLINE_TOKEN must NOT be copied when only web/INLINE_TOKEN was marked!
+		workerRec, err := tx.GetResource(ctx, string(service.Kind), resShared.EnvironmentID, "worker")
+		if err != nil {
+			t.Fatalf("shared-values preview missing worker service: %v", err)
+		}
+		wDec, err := f.e.decode(ctx, tx, store.InRevision(workerRec.ID, workerRec.Kind, workerRec.Revision), workerRec.Spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, leaked := wDec.(*resourcev1.Service).GetApp().GetEnv()["INLINE_TOKEN"]; leaked {
+			t.Fatal("L2: worker unexpectedly received INLINE_TOKEN when only web/INLINE_TOKEN was shared")
 		}
 		prov, err := tx.ListPreviewResources(ctx, resShared.EnvironmentID, 1)
 		if err != nil {
@@ -264,10 +324,19 @@ func TestPreviewSharedValuesLifecycleAndForkRefusal(t *testing.T) {
 		return nil
 	})
 	if credRefFound == "" {
-		t.Fatal("expected per-preview credential_ref recorded in preview_resources provenance")
+		t.Fatal("expected per-preview credential_ref recorded in preview_resources provenance at apply time")
 	}
 
 	// 4. Tearing down the shared-values preview revokes its per-preview credential!
+	//    L3: even when teardown is blocked (by an out-of-band resource) and a person applies it,
+	//    RevokeCredentials MUST still be populated and revoked!
+	apply(t, f.e, propose(t, f.e, "Add out-of-band variable to force blocked teardown",
+		Edit{
+			Ref:          resource.Ref{Kind: variable.VariableKind, Scope: resShared.EnvironmentID, Name: "MANUAL_EXTRA"},
+			Spec:         &resourcev1.Variable{Value: "hand-added"},
+			previewOwned: true,
+		},
+	))
 	tdPlan, err := f.e.PlanPreviewTeardown(ctx, PreviewTeardownRequest{
 		PreviewEnvID: resShared.EnvironmentID, Generation: 1, Reason: "closed",
 		By: By{Actor: SystemActor, Via: ViaAutomatic},
@@ -275,16 +344,43 @@ func TestPreviewSharedValuesLifecycleAndForkRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PlanPreviewTeardown: %v", err)
 	}
-	if !tdPlan.PreviewTeardown || tdPlan.PreviewTeardownInfo == nil || len(tdPlan.PreviewTeardownInfo.RevokeCredentials) != 1 {
-		t.Fatalf("expected 1 provenance credential revocation on teardown plan, got %+v", tdPlan.PreviewTeardownInfo)
+	if tdPlan.PreviewTeardown {
+		t.Fatal("expected teardown with out-of-band resource to be blocked (PreviewTeardown=false)")
+	}
+	if tdPlan.PreviewTeardownInfo == nil || len(tdPlan.PreviewTeardownInfo.RevokeCredentials) != 1 {
+		t.Fatalf("L3: blocked teardown plan missing RevokeCredentials, got %+v", tdPlan.PreviewTeardownInfo)
 	}
 	apply(t, f.e, tdPlan)
 	creds.mu.Lock()
 	revoked := slices.Clone(creds.revoked)
 	creds.mu.Unlock()
 	if !slices.Contains(revoked, "assets:"+credRefFound) {
-		t.Fatalf("revoked credentials = %v, want assets:%s", revoked, credRefFound)
+		t.Fatalf("revoked credentials on blocked teardown = %v, want assets:%s", revoked, credRefFound)
 	}
+
+	// L1: unsharing the connection clears ConnectionSpec.shared_with_previews when no other env shares it.
+	unsharePlan, _, err := f.e.PlanPreviewShareValue(ctx, PreviewShareValueRequest{
+		ProjectID: f.projID, SourceEnvironmentID: f.staging, Kind: PreviewSharedConnection, Name: "assets", Shared: false,
+		By: By{Actor: "admin", Via: ViaPanel},
+	})
+	if err != nil {
+		t.Fatalf("PlanPreviewShareValue unshare connection: %v", err)
+	}
+	apply(t, f.e, unsharePlan)
+	_ = f.db.View(ctx, func(tx *store.Tx) error {
+		cr, err := tx.GetResource(ctx, string(variable.ConnectionKind), orgID, "assets")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dec, err := f.e.decode(ctx, tx, store.InRevision(cr.ID, cr.Kind, cr.Revision), cr.Spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if dec.(*resourcev1.ConnectionSpec).GetSharedWithPreviews() {
+			t.Fatal("L1: ConnectionSpec.shared_with_previews stayed true after unsharing from the only environment")
+		}
+		return nil
+	})
 }
 
 func TestPreviewSourceProtectionRevokesOpenMarksAndStripsPreviews(t *testing.T) {
@@ -389,8 +485,11 @@ func TestPreviewWildcardCertAddedAfterRulesAndBroaderCertSpecificity(t *testing.
 		return nil
 	})
 
-	// Add DNS provider and a broader multi-domain cert covering *.preview.example.com.
-	apply(t, f.e, propose(t, f.e, "Add DNS provider and broader cert",
+	// M3: add a broader cert covering preview.example.com and *.preview.example.com.
+	// Because Serving keeps main's order, the broader cert is what Serving picks for
+	// *.preview.example.com even if a narrower wildcard cert is added later; the
+	// preview planner pairs whichever cert Serving actually picks!
+	broadPlan := propose(t, f.e, "Add DNS provider and broader cert",
 		Edit{
 			Ref: resource.Ref{Kind: dnsprovider.Kind, Scope: orgID, Name: "cf"},
 			Spec: &resourcev1.DnsProvider{
@@ -398,59 +497,64 @@ func TestPreviewWildcardCertAddedAfterRulesAndBroaderCertSpecificity(t *testing.
 			},
 		},
 		Edit{
-			Ref: resource.Ref{Kind: certificate.Kind, Scope: orgID, Name: "broad-wildcard"},
+			Ref: resource.Ref{Kind: certificate.Kind, Scope: orgID, Name: "a-broad"},
 			Spec: &resourcev1.DnsCertificate{
-				Domains:     []string{"*.preview.example.com", "extra.example.com"},
+				Domains:     []string{"preview.example.com", "*.preview.example.com"},
 				DnsProvider: "cf",
 				Projects:    []string{f.projID},
 			},
 		},
-	))
+	)
+	broadPairs := broadPlan.KeyPairs()
+	if len(broadPairs["srv_A"]) != 1 {
+		t.Fatalf("Deferred Item 2 & M3: expected post-policy broader cert (what Serving picks) to pair srv_A in ExtraKeyPairs, got %v", broadPairs)
+	}
+	broadCertID := broadPairs["srv_A"][0]
+	apply(t, f.e, broadPlan)
 
-	// Deferred Item 2: before adding the exact wildcard cert, PreviewWildcardCertUnconfirmed is true
-	// if an enabled policy points at a zone whose serving cert is unconfirmed.
+	// Before confirming broadCertID, PreviewWildcardCertUnconfirmed is true.
 	var stagingSpec resourcev1.Environment
 	_ = f.db.View(ctx, func(tx *store.Tx) error {
 		r, _ := tx.GetResourceByID(ctx, f.staging)
 		return proto.Unmarshal(r.Spec, &stagingSpec)
 	})
 	if !f.e.PreviewWildcardCertUnconfirmed(ctx, f.projID, stagingSpec.GetPreviews()) {
-		t.Fatal("expected PreviewWildcardCertUnconfirmed=true before confirming wildcard cert")
+		t.Fatal("expected PreviewWildcardCertUnconfirmed=true before confirming serving cert")
 	}
 
-	// Deferred Item 1 & 2: adding the exact wildcard cert AFTER the rules were enabled
-	// pairs the exact cert automatically in Plan.ExtraKeyPairs (KeyPairs())!
-	certPlan, err := f.e.Propose(ctx, Proposal{
-		Summary: "Add exact wildcard cert", Actor: "admin",
-		Edits: []Edit{{
-			Ref: resource.Ref{Kind: certificate.Kind, Scope: orgID, Name: "exact-preview"},
+	// Confirm ONLY broadCertID (crt_a).
+	if err := f.db.Update(ctx, func(tx *store.Tx) error {
+		return ConfirmKeys(ctx, tx, broadPairs)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Add a narrower unconfirmed cert b-wildcard covering only *.preview.example.com.
+	// M3 reviewer's exact case: with crt_a confirmed and crt_b unconfirmed,
+	// Serving and preview planning MUST still pick crt_a so neither ordinary routes
+	// nor previews lose TLS!
+	apply(t, f.e, propose(t, f.e, "Add narrower wildcard cert",
+		Edit{
+			Ref: resource.Ref{Kind: certificate.Kind, Scope: orgID, Name: "b-wildcard"},
 			Spec: &resourcev1.DnsCertificate{
 				Domains:     []string{"*.preview.example.com"},
 				DnsProvider: "cf",
 				Projects:    []string{f.projID},
 			},
-		}},
-	})
-	if err != nil {
-		t.Fatalf("Propose exact wildcard cert: %v", err)
-	}
-	pairs := certPlan.KeyPairs()
-	if len(pairs["srv_A"]) != 1 {
-		t.Fatalf("expected post-policy wildcard cert to pair srv_A in ExtraKeyPairs, got %v", pairs)
-	}
-	apply(t, f.e, certPlan)
-	if err := f.db.Update(ctx, func(tx *store.Tx) error {
-		return ConfirmKeys(ctx, tx, pairs)
-	}); err != nil {
-		t.Fatal(err)
-	}
+		},
+	))
 
-	// Now PreviewWildcardCertUnconfirmed is false (exact cert is both chosen by Serving and confirmed!).
 	if f.e.PreviewWildcardCertUnconfirmed(ctx, f.projID, stagingSpec.GetPreviews()) {
-		t.Fatal("expected PreviewWildcardCertUnconfirmed=false after confirming exact wildcard cert")
+		t.Fatal("M3: PreviewWildcardCertUnconfirmed became true after adding unconfirmed narrower cert when confirmed crt_a serves")
 	}
 
-	// And opening a preview with a route works without being blocked by the broader unconfirmed cert!
+	// Verify certificate.Serving picks crt_a (same as main) and preview open succeeds!
+	keys := f.e.keysWith(ctx, nil)
+	gotCert, ok := certificate.Serving(keys.shared, "app.preview.example.com", f.projID, "srv_A", f.e.controlServer, keys.panels)
+	if !ok || gotCert.ID != broadCertID {
+		t.Fatalf("M3: Serving = (%q, %v), want confirmed crt_a (%q)", gotCert.ID, ok, broadCertID)
+	}
+
 	apply(t, f.e, propose(t, f.e, "Add web and route",
 		Edit{
 			Ref:     resource.Ref{Kind: service.Kind, Scope: f.staging, Name: "web"},
@@ -468,7 +572,7 @@ func TestPreviewWildcardCertAddedAfterRulesAndBroaderCertSpecificity(t *testing.
 		By: By{Actor: "admin", Via: ViaPanel},
 	})
 	if err != nil {
-		t.Fatalf("PlanPreviewOpen with exact+broader certs: %v", err)
+		t.Fatalf("PlanPreviewOpen with confirmed crt_a + unconfirmed crt_b: %v", err)
 	}
 	apply(t, f.e, openPlan)
 }

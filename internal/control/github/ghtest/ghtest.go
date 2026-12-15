@@ -91,11 +91,15 @@ type PullRequest struct {
 
 // IssueComment is a pull request comment recorded by the stand-in (ADR 0139).
 type IssueComment struct {
-	ID      int64  `json:"id"`
-	Repo    string `json:"repo"`
-	Number  uint32 `json:"number"`
-	Body    string `json:"body"`
-	HTMLURL string `json:"html_url"`
+	ID          int64  `json:"id"`
+	Repo        string `json:"repo"`
+	Number      uint32 `json:"number"`
+	Body        string `json:"body"`
+	HTMLURL     string `json:"html_url"`
+	AuthorLogin string `json:"author_login,omitempty"`
+	AuthorType  string `json:"author_type,omitempty"`
+	AppID       int64  `json:"app_id,omitempty"`
+	AppSlug     string `json:"app_slug,omitempty"`
 }
 
 // OAuthUser is the GitHub user authenticated by the stand-in's user OAuth flow.
@@ -120,6 +124,9 @@ type Server struct {
 	secret string
 	// clientSecret is the App's OAuth client secret returned by convert().
 	clientSecret string
+	// callbackURLs holds registered OAuth user-authorization callback URLs (set
+	// from manifest callback_urls or explicitly via SetCallbackURLs).
+	callbackURLs []string
 	// oauthUser is who /login/oauth/authorize signs in next.
 	oauthUser OAuthUser
 	// oauthCodes maps one-time OAuth codes to the user they authenticate.
@@ -153,11 +160,12 @@ type repoCheckErr struct {
 
 // manifest is what GitHub reads of a manifest posted to it.
 type manifest struct {
-	Name        string            `json:"name"`
-	Redirect    string            `json:"redirect_url"`
-	Setup       string            `json:"setup_url"`
-	Permissions map[string]string `json:"default_permissions"`
-	Hook        struct {
+	Name         string            `json:"name"`
+	Redirect     string            `json:"redirect_url"`
+	CallbackURLs []string          `json:"callback_urls"`
+	Setup        string            `json:"setup_url"`
+	Permissions  map[string]string `json:"default_permissions"`
+	Hook         struct {
 		URL string `json:"url"`
 	} `json:"hook_attributes"`
 	owner string
@@ -247,6 +255,28 @@ func (s *Server) DeleteComment(id int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.comments = slices.DeleteFunc(s.comments, func(c IssueComment) bool { return c.ID == id })
+}
+
+// SeedComment injects a comment directly (for testing comments posted by other users).
+func (s *Server) SeedComment(c IssueComment) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c.ID == 0 {
+		s.nextComment++
+		c.ID = s.nextComment
+	}
+	if c.HTMLURL == "" {
+		c.HTMLURL = fmt.Sprintf("https://github.com/%s/pull/%d#issuecomment-%d", c.Repo, c.Number, c.ID)
+	}
+	s.comments = append(s.comments, c)
+	return c.ID
+}
+
+// SetCallbackURLs sets the stand-in App's registered user-authorization callback URLs.
+func (s *Server) SetCallbackURLs(urls []string) {
+	s.mu.Lock()
+	s.callbackURLs = slices.Clone(urls)
+	s.mu.Unlock()
 }
 
 // SetOAuthUser configures which GitHub user /login/oauth/authorize authenticates.
@@ -427,6 +457,9 @@ func (s *Server) convert(w http.ResponseWriter, code string) {
 	delete(s.codes, code)
 	if ok {
 		s.app = &m
+		if len(m.CallbackURLs) > 0 {
+			s.callbackURLs = slices.Clone(m.CallbackURLs)
+		}
 	}
 	secret := s.secret
 	clientSecret := s.clientSecret
@@ -1016,6 +1049,13 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing redirect_uri", http.StatusBadRequest)
 		return
 	}
+	s.mu.Lock()
+	allowed := slices.Clone(s.callbackURLs)
+	s.mu.Unlock()
+	if !slices.Contains(allowed, redirectURI) {
+		http.Error(w, "redirect_uri is not associated with this application", http.StatusBadRequest)
+		return
+	}
 	code := rand.Text()
 	s.mu.Lock()
 	if s.oauthCodes == nil {
@@ -1118,7 +1158,7 @@ func (s *Server) handleIssueComments(w http.ResponseWriter, r *http.Request) {
 		var out []map[string]any
 		for _, c := range s.comments {
 			if strings.EqualFold(c.Repo, repo) && uint64(c.Number) == num {
-				out = append(out, map[string]any{"id": c.ID, "body": c.Body, "html_url": c.HTMLURL})
+				out = append(out, issueCommentJSON(c))
 			}
 		}
 		s.mu.Unlock()
@@ -1149,17 +1189,21 @@ func (s *Server) handleIssueComments(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.nextComment++
 		c := IssueComment{
-			ID:      s.nextComment,
-			Repo:    repo,
-			Number:  uint32(num),
-			Body:    body.Body,
-			HTMLURL: fmt.Sprintf("https://github.com/%s/pull/%d#issuecomment-%d", repo, num, s.nextComment),
+			ID:          s.nextComment,
+			Repo:        repo,
+			Number:      uint32(num),
+			Body:        body.Body,
+			HTMLURL:     fmt.Sprintf("https://github.com/%s/pull/%d#issuecomment-%d", repo, num, s.nextComment),
+			AuthorLogin: "dockwell-e2e[bot]",
+			AuthorType:  "Bot",
+			AppID:       appID,
+			AppSlug:     "dockwell-e2e",
 		}
 		s.comments = append(s.comments, c)
 		s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(map[string]any{"id": c.ID, "body": c.Body, "html_url": c.HTMLURL})
+		_ = json.NewEncoder(w).Encode(issueCommentJSON(c))
 	case r.Method == http.MethodPatch && len(parts) == 5 && parts[3] == "comments":
 		cid, err := strconv.ParseInt(parts[4], 10, 64)
 		if err != nil {
@@ -1179,7 +1223,7 @@ func (s *Server) handleIssueComments(w http.ResponseWriter, r *http.Request) {
 			if s.comments[i].ID == cid && strings.EqualFold(s.comments[i].Repo, repo) {
 				s.comments[i].Body = body.Body
 				c := s.comments[i]
-				write(w, map[string]any{"id": c.ID, "body": c.Body, "html_url": c.HTMLURL})
+				write(w, issueCommentJSON(c))
 				return
 			}
 		}
@@ -1187,4 +1231,19 @@ func (s *Server) handleIssueComments(w http.ResponseWriter, r *http.Request) {
 	default:
 		refuse(w, http.StatusNotFound, "Not Found")
 	}
+}
+
+func issueCommentJSON(c IssueComment) map[string]any {
+	m := map[string]any{
+		"id":       c.ID,
+		"body":     c.Body,
+		"html_url": c.HTMLURL,
+	}
+	if c.AuthorLogin != "" {
+		m["user"] = map[string]any{"login": c.AuthorLogin, "type": c.AuthorType}
+	}
+	if c.AppID > 0 {
+		m["performed_via_github_app"] = map[string]any{"id": c.AppID, "slug": c.AppSlug}
+	}
+	return m
 }

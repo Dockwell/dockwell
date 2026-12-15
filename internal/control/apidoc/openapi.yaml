@@ -29511,6 +29511,11 @@ components:
                     description: |-
                         The App's OAuth client secret used for user authorization when linking a
                          Dockwell user's GitHub account (ADR 0139, section 8).
+                callbackUrl:
+                    type: string
+                    description: |-
+                        The user-authorization callback URL configured on the GitHub App
+                         (e.g., https://panel.example.com/profile/github/linked) (ADR 0139, section 6).
             description: |-
                 GitHubApp is a GitHub App Dockwell made through GitHub's manifest flow, kind
                  "github.app" (ADR 0098). It lives in the organization: an admin connects it, and
@@ -34014,6 +34019,12 @@ components:
                     type: string
                     format: date-time
                 joinedFrom:
+                    type: string
+                githubLogin:
+                    type: string
+                    description: Linked GitHub handle and numeric user ID, if this
+                        member linked their GitHub account (ADR 0139).
+                githubUserId:
                     type: string
             description: |-
                 Member is a person who can sign in, and how. The details of how are the

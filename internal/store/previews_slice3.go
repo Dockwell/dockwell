@@ -216,3 +216,29 @@ func (t *Tx) DeleteGitHubIdentity(ctx context.Context, userID string) (bool, err
 	}
 	return n > 0, nil
 }
+
+// MarkPreviewSharedStripOwed durably marks every non-closed preview of
+// sourceEnvironmentID that holds shared-values as owing a shared-values strip
+// inside the same transaction that commits source protection (ADR 0139, section 7).
+func (t *Tx) MarkPreviewSharedStripOwed(ctx context.Context, sourceEnvironmentID string) (int64, error) {
+	res, err := t.exec(ctx, `UPDATE previews SET shared_strip_owed = 1
+		WHERE source_environment_id = ?
+		  AND state NOT IN ('closed', 'expired')
+		  AND capabilities LIKE '%shared-values%'`, sourceEnvironmentID)
+	if err != nil {
+		return 0, fmt.Errorf("can't mark shared-values strip owed for %s: %w", sourceEnvironmentID, err)
+	}
+	return res.RowsAffected()
+}
+
+// SetPreviewWaitingReason updates waiting_reason and waiting_reason_code on a
+// preview row without altering its state or change_id (e.g., surfacing a
+// teardown credential revocation error or a protected-source warning on a
+// teardown-blocked preview).
+func (t *Tx) SetPreviewWaitingReason(ctx context.Context, previewID, code, reason string) error {
+	_, err := t.exec(ctx, `UPDATE previews SET waiting_reason_code = ?, waiting_reason = ? WHERE id = ?`, code, reason, previewID)
+	if err != nil {
+		return fmt.Errorf("can't update waiting reason on preview %s: %w", previewID, err)
+	}
+	return nil
+}

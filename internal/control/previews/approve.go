@@ -804,7 +804,16 @@ func (h *Handler) watchChangeCompletion(parent context.Context, previewID, chang
 				p, perr = tx.GetPreview(ctx, previewID)
 				return perr
 			}); err == nil {
-				_ = h.syncState(ctx, p)
+				p = h.syncState(ctx, p)
+				// H1: if source became protected while this deploy was applying,
+				// strip shared values immediately now that the busy deploy ended.
+				if p.SharedStripOwed && !store.PreviewIsClosed(p.State) && p.State != store.PreviewClosing {
+					go func() {
+						unlock := h.lockLane(previewLaneKey(p.SourceEnvironmentID, p.PullRequest, p.ID))
+						defer unlock()
+						h.stripOnePreviewSharedValues(context.WithoutCancel(parent), p.ID, revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic})
+					}()
+				}
 			}
 			return true
 		}
@@ -867,7 +876,7 @@ func (h *Handler) openPullRequestPreview(ctx context.Context, m *dockwellv1.Open
 	}
 	if h.gh == nil {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
-			errors.New("GitHub App integration is not available on this server. Connect a GitHub App under Settings -> Integrations first"),
+			errors.New("GitHub App integration is not available on this server. Connect a GitHub App in Settings, Integrations first"),
 			"no_github_app")
 	}
 	resolved, hasPRPerm, err := h.gh.ResolvePreviewRepo(ctx, proj.ID, pol.GetRepositoryId(), 0)

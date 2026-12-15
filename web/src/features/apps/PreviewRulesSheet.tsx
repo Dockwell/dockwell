@@ -1,14 +1,46 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { create } from "@bufbuild/protobuf";
 import { createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
-import { DomainService, GitProviderService, type PreviewPolicy, PreviewSelection, PreviewService } from "@dockwell/api";
-import { Button, Callout, SegmentedControl, SelectField, Sheet, Switch, TextField } from "@dockwell/ui";
+import {
+  ChangeService,
+  DnsCertificateSchema,
+  DomainService,
+  GitProviderService,
+  type PreviewPolicy,
+  PreviewSelection,
+  PreviewService,
+} from "@dockwell/api";
+import { BrandMark, Button, Callout, SegmentedControl, SelectField, Sheet, Switch, TextField } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { sentence } from "../../lib/errors";
+import { RouterButtonLink } from "../../lib/links";
+import { useMay } from "../auth/may";
+import { useChangeSheet } from "../changes/ChangeSheet";
+import { providerDisplayName } from "../dns/dns";
 import { useFleetView } from "../servers/useFleet";
+
+const MAX_PREVIEW_CHOICES = [1, 3, 5, 10, 20] as const;
+const TTL_DAY_CHOICES = [1, 3, 7, 14, 30] as const;
+
+function certCoversZone(domains: readonly string[], zone: string): boolean {
+  const z = zone.trim().toLowerCase().replace(/\.$/, "");
+  if (!z) return false;
+  const wildcard = `*.${z}`;
+  return domains.some((d) => d.trim().toLowerCase().replace(/\.$/, "") === wildcard);
+}
+
+function certSlugForZone(zone: string): string {
+  const base = zone
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `wildcard-${base || "previews"}`.slice(0, 60);
+}
 
 /**
  * Preview rules editor sheet (ADR 0139, slice 3). Configures or disables preview
@@ -31,9 +63,13 @@ export function PreviewRulesSheet({
 }) {
   const { t } = useLingui();
   const transport = useTransport();
+  const changeSheet = useChangeSheet();
+  const may = useMay();
+  const mayPlanCert = may(ChangeService.method.proposeChange, { install: true }).allowed;
   const fleet = useFleetView();
   const servers = fleet.servers ?? [];
   const dnsQuery = useQuery(DomainService.method.listDnsProviders, { projectId }, { enabled: projectId !== "" });
+  const certsQuery = useQuery(DomainService.method.listCertificates, {}, { enabled: projectId !== "" });
   const reposQuery = useQuery(
     GitProviderService.method.listGitRepositories,
     { project: projectId },
@@ -42,6 +78,7 @@ export function PreviewRulesSheet({
 
   const dnsProviders = dnsQuery.data?.providers ?? [];
   const repos = reposQuery.data?.repositories ?? [];
+  const certs = certsQuery.data?.certificates ?? [];
 
   const [enabled, setEnabled] = useState(policy ? policy.enabled : true);
   const [server, setServer] = useState(policy?.server ?? "");
@@ -71,6 +108,68 @@ export function PreviewRulesSheet({
     }
   }, [dnsProvider, dnsProviders]);
 
+  const dnsKindCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of dnsProviders) {
+      const k = p.provider || "cloudflare";
+      counts.set(k, (counts.get(k) ?? 0) + 1);
+    }
+    return counts;
+  }, [dnsProviders]);
+
+  const selectedDns = dnsProviders.find((p) => p.name === dnsProvider);
+  const trimmedZone = zone.trim().replace(/\.$/, "");
+  const hasWildcardCert = useMemo(() => {
+    if (!trimmedZone) return true;
+    return certs.some((c) => certCoversZone(c.domains, trimmedZone));
+  }, [certs, trimmedZone]);
+
+  const maxOptions = useMemo(() => {
+    const cur = Number.parseInt(maxPreviews, 10);
+    const nums: number[] = [...MAX_PREVIEW_CHOICES];
+    if (cur > 0 && !nums.includes(cur)) {
+      nums.push(cur);
+      nums.sort((a, b) => a - b);
+    }
+    return nums.map((n) => ({ value: String(n), label: n === 1 ? t`1 preview` : t`${n} previews` }));
+  }, [maxPreviews, t]);
+
+  const ttlOptions = useMemo(() => {
+    const cur = Number.parseInt(ttlDays, 10);
+    const nums: number[] = [...TTL_DAY_CHOICES];
+    if (cur > 0 && !nums.includes(cur)) {
+      nums.push(cur);
+      nums.sort((a, b) => a - b);
+    }
+    return nums.map((n) => ({ value: String(n), label: n === 1 ? t`1 day` : t`${n} days` }));
+  }, [ttlDays, t]);
+
+  const addWildcardCert = () => {
+    if (!trimmedZone || !dnsProvider) return;
+    changeSheet.open({
+      kind: "propose",
+      summary: `Add wildcard certificate for *.${trimmedZone}`,
+      edits: [
+        {
+          resource: { kind: "certificate", name: certSlugForZone(trimmedZone) },
+          spec: {
+            kind: {
+              case: "certificate",
+              value: create(DnsCertificateSchema, {
+                domains: [`*.${trimmedZone}`],
+                dnsProvider,
+                projects: [projectId],
+              }),
+            },
+          },
+        },
+      ],
+      onClose: () => {
+        void certsQuery.refetch();
+      },
+    });
+  };
+
   const submit = async () => {
     setError(null);
     if (enabled) {
@@ -78,7 +177,7 @@ export function PreviewRulesSheet({
         setError(t`Choose which server runs previews.`);
         return;
       }
-      if (!zone.trim()) {
+      if (!trimmedZone) {
         setError(t`Enter a preview domain, such as preview.example.com.`);
         return;
       }
@@ -98,7 +197,7 @@ export function PreviewRulesSheet({
         project: projectId,
         enabled,
         server: enabled ? server : "",
-        zone: enabled ? zone.trim() : "",
+        zone: enabled ? trimmedZone : "",
         dnsProvider: enabled ? dnsProvider : "",
         repository: enabled ? repository : "",
         selection:
@@ -129,7 +228,7 @@ export function PreviewRulesSheet({
       open
       onClose={onClose}
       title={t`Preview rules`}
-      subtitle={environmentName ? t`Source environment ${environmentName}` : undefined}
+      subtitle={environmentName ? t`From ${environmentName}` : undefined}
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={busy}>
@@ -172,26 +271,62 @@ export function PreviewRulesSheet({
               onChange={(e) => setServer(e.target.value)}
             />
 
-            <TextField
-              label={t`Preview domain`}
-              placeholder="preview.example.com"
-              value={zone}
-              onChange={(e) => setZone(e.target.value)}
-              hint={t`Previews serve under *.your-domain using a shared wildcard certificate.`}
-            />
+            <div className="preview-rules-field">
+              <TextField
+                label={t`Preview domain`}
+                placeholder="preview.example.com"
+                value={zone}
+                onChange={(e) => setZone(e.target.value)}
+                hint={
+                  trimmedZone
+                    ? t`Previews serve under *.${trimmedZone}.`
+                    : t`Previews serve under a wildcard subdomain using a shared certificate.`
+                }
+              />
+              {trimmedZone && certsQuery.isSuccess && !hasWildcardCert ? (
+                <div className="preview-rules-cert-hint">
+                  <span className="preview-card-meta">
+                    <Trans>No wildcard certificate covers *.{trimmedZone} yet.</Trans>
+                  </span>
+                  {mayPlanCert && dnsProvider ? (
+                    <Button size="sm" variant="ghost" onClick={addWildcardCert}>
+                      <Trans>Add wildcard certificate</Trans>
+                    </Button>
+                  ) : (
+                    <RouterButtonLink to="/domains" size="sm" variant="ghost">
+                      <Trans>Manage certificates</Trans>
+                    </RouterButtonLink>
+                  )}
+                </div>
+              ) : null}
+            </div>
 
-            <SelectField
-              label={t`DNS provider`}
-              value={dnsProvider}
-              options={[
-                {
-                  value: "",
-                  label: dnsProviders.length === 0 ? t`No DNS provider connected` : t`Choose a DNS provider`,
-                },
-                ...dnsProviders.map((p) => ({ value: p.name, label: p.name })),
-              ]}
-              onChange={(e) => setDnsProvider(e.target.value)}
-            />
+            <div className="preview-rules-provider-wrap">
+              <SelectField
+                label={t`DNS provider`}
+                value={dnsProvider}
+                options={[
+                  {
+                    value: "",
+                    label: dnsProviders.length === 0 ? t`No DNS provider connected` : t`Choose a DNS provider`,
+                  },
+                  ...dnsProviders.map((p) => {
+                    const kind = p.provider || "cloudflare";
+                    const base = providerDisplayName(kind);
+                    const multi = (dnsKindCounts.get(kind) ?? 0) > 1;
+                    return { value: p.name, label: multi ? `${base} (${p.name})` : base };
+                  }),
+                ]}
+                onChange={(e) => setDnsProvider(e.target.value)}
+              />
+              {selectedDns ? (
+                <BrandMark
+                  brand={(selectedDns.provider || "cloudflare") === "cloudflare" ? "cloudflare" : undefined}
+                  icon="globe"
+                  size={36}
+                />
+              ) : null}
+            </div>
 
             <SelectField
               label={t`GitHub repository`}
@@ -213,8 +348,8 @@ export function PreviewRulesSheet({
                     value={selection}
                     onChange={(v) => setSelection(v as "all" | "label")}
                     options={[
-                      { value: "all", label: t`Every open PR` },
-                      { value: "label", label: t`Labelled PRs` },
+                      { value: "all", label: t`Every open pull request` },
+                      { value: "label", label: t`Labeled` },
                     ]}
                     aria-label={t`Create previews for`}
                   />
@@ -246,20 +381,16 @@ export function PreviewRulesSheet({
             ) : null}
 
             <div className="preview-rules-numbers">
-              <TextField
+              <SelectField
                 label={t`Maximum open previews`}
-                type="number"
-                min={1}
-                max={20}
                 value={maxPreviews}
+                options={maxOptions}
                 onChange={(e) => setMaxPreviews(e.target.value)}
               />
-              <TextField
-                label={t`Close after (days)`}
-                type="number"
-                min={1}
-                max={90}
+              <SelectField
+                label={t`Close after`}
                 value={ttlDays}
+                options={ttlOptions}
                 onChange={(e) => setTtlDays(e.target.value)}
               />
             </div>

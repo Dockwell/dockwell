@@ -223,6 +223,8 @@ func Convert(ctx context.Context, client Doer, base, code string) (*Conversion, 
 type App struct {
 	// ID is the App's.
 	ID int64
+	// Slug is the App's URL slug (used as bot-login fallback when identifying the App's own PR comments).
+	Slug string
 	// Key is its private key, which signs each JWT.
 	Key *rsa.PrivateKey
 	// Base is GitHub's API: API unless a test's.

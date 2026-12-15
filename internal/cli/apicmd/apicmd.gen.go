@@ -7471,6 +7471,7 @@ func Kinds() []*apicli.Kind {
 				{Path: "reaches", Help: "Which projects each installation reaches. One that isn't here reaches every project, as a registry login does."},
 				{Path: "hook_id", Help: "The ID in the App's webhook's address, /hooks/github/<hook_id>, made as connecting began, before the App was: what GitHub sends finds the App by it."},
 				{Path: "client_secret", Help: "The App's OAuth client secret used for user authorization when linking a Dockwell user's GitHub account (ADR 0139, section 8).", Sensitive: true},
+				{Path: "callback_url", Help: "The user-authorization callback URL configured on the GitHub App (e.g., https://panel.example.com/profile/github/linked) (ADR 0139, section 6)."},
 			},
 		},
 		{

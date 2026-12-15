@@ -69,16 +69,16 @@ func (h *Handler) GetGitHubAccount(ctx context.Context, _ *connect.Request[dockw
 	}
 	if h.ghAuth != nil {
 		if app, err := h.ghAuth.ResolveGitHubUserAuth(ctx); err == nil && app != nil {
-			resp.LinkingAvailable = app.ClientID != "" && app.ClientSecret != ""
+			resp.LinkingAvailable = app.ClientID != "" && app.ClientSecret != "" && !app.CallbackMissing
 			resp.AppSettingsUrl = app.SettingsURL
 			if !resp.LinkingAvailable {
 				resp.UnavailableReason = "The connected GitHub App needs a user-authorization callback and client secret before accounts can link."
 			}
 		} else {
-			resp.UnavailableReason = "Connect a GitHub App in Settings -> Integrations before linking a GitHub account."
+			resp.UnavailableReason = "Connect a GitHub App in Settings, Integrations before linking a GitHub account."
 		}
 	} else {
-		resp.UnavailableReason = "Connect a GitHub App in Settings -> Integrations before linking a GitHub account."
+		resp.UnavailableReason = "Connect a GitHub App in Settings, Integrations before linking a GitHub account."
 	}
 	return connect.NewResponse(resp), nil
 }
@@ -95,7 +95,7 @@ func (h *Handler) LinkGitHubAccount(ctx context.Context, req *connect.Request[do
 	}
 	if h.ghAuth == nil {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
-			errors.New("GitHub App integration is not configured on this server. Connect a GitHub App under Settings -> Integrations first"),
+			errors.New("GitHub App integration is not configured on this server. Connect a GitHub App in Settings, Integrations first"),
 			"no_github_app")
 	}
 	app, err := h.ghAuth.ResolveGitHubUserAuth(ctx)
@@ -104,12 +104,12 @@ func (h *Handler) LinkGitHubAccount(ctx context.Context, req *connect.Request[do
 	}
 	if app == nil {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
-			errors.New("no GitHub App is connected on this install. Connect a GitHub App under Settings -> Integrations first"),
+			errors.New("no GitHub App is connected on this install. Connect a GitHub App in Settings, Integrations first"),
 			"no_github_app")
 	}
-	if app.ClientID == "" || app.ClientSecret == "" {
+	if app.ClientID == "" || app.ClientSecret == "" || app.CallbackMissing {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
-			errors.New("the connected GitHub App is missing its user-authorization callback or client secret. An admin can add the callback URL on GitHub and save the client secret in Settings -> Integrations"),
+			errors.New("the connected GitHub App is missing its user-authorization callback or client secret. An admin can add the callback URL on GitHub and save the client secret in Settings, Integrations"),
 			"github_user_auth_unavailable")
 	}
 

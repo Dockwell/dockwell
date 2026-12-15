@@ -16,6 +16,26 @@ type IssueComment struct {
 	ID      int64  `json:"id"`
 	Body    string `json:"body"`
 	HTMLURL string `json:"html_url"`
+	User    *struct {
+		Login string `json:"login"`
+		Type  string `json:"type"`
+	} `json:"user,omitempty"`
+	PerformedViaGitHubApp *struct {
+		ID   int64  `json:"id"`
+		Slug string `json:"slug"`
+	} `json:"performed_via_github_app,omitempty"`
+}
+
+// isOwnComment reports whether c was authored by this GitHub App, preventing
+// marker-recovery from adopting or editing another user's comment (M1).
+func (a *App) isOwnComment(c IssueComment) bool {
+	if c.PerformedViaGitHubApp != nil && c.PerformedViaGitHubApp.ID > 0 {
+		return a.ID > 0 && c.PerformedViaGitHubApp.ID == a.ID
+	}
+	if a.Slug != "" && c.User != nil && c.User.Login != "" {
+		return strings.EqualFold(c.User.Login, a.Slug+"[bot]")
+	}
+	return false
 }
 
 // ListIssueComments returns comments on pull request number using a token
@@ -96,7 +116,7 @@ func (a *App) UpsertPreviewComment(ctx context.Context, installation, repository
 			return IssueComment{}, rate, err
 		}
 		for i := len(comments) - 1; i >= 0; i-- {
-			if strings.Contains(comments[i].Body, marker) {
+			if a.isOwnComment(comments[i]) && strings.Contains(comments[i].Body, marker) {
 				return a.UpdateIssueComment(ctx, installation, repository, fullName, comments[i].ID, body)
 			}
 		}

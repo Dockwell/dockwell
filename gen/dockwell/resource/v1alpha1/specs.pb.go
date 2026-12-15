@@ -12946,7 +12946,10 @@ type GitHubApp struct {
 	HookId string `protobuf:"bytes,12,opt,name=hook_id,json=hookId,proto3" json:"hook_id,omitempty"`
 	// The App's OAuth client secret used for user authorization when linking a
 	// Dockwell user's GitHub account (ADR 0139, section 8).
-	ClientSecret  string `protobuf:"bytes,750,opt,name=client_secret,json=clientSecret,proto3" json:"client_secret,omitempty"`
+	ClientSecret string `protobuf:"bytes,750,opt,name=client_secret,json=clientSecret,proto3" json:"client_secret,omitempty"`
+	// The user-authorization callback URL configured on the GitHub App
+	// (e.g., https://panel.example.com/profile/github/linked) (ADR 0139, section 6).
+	CallbackUrl   string `protobuf:"bytes,751,opt,name=callback_url,json=callbackUrl,proto3" json:"callback_url,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -13068,6 +13071,13 @@ func (x *GitHubApp) GetHookId() string {
 func (x *GitHubApp) GetClientSecret() string {
 	if x != nil {
 		return x.ClientSecret
+	}
+	return ""
+}
+
+func (x *GitHubApp) GetCallbackUrl() string {
+	if x != nil {
+		return x.CallbackUrl
 	}
 	return ""
 }
@@ -17739,7 +17749,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\vany_account\x18\a \x01(\bR\n" +
 	"anyAccount\x12\x1a\n" +
 	"\bprojects\x18\b \x03(\tR\bprojects\x12\x14\n" +
-	"\x05panel\x18\t \x01(\bR\x05panel\"\x93\x04\n" +
+	"\x05panel\x18\t \x01(\bR\x05panel\"\xb7\x04\n" +
 	"\tGitHubApp\x12\x15\n" +
 	"\x06app_id\x18\x01 \x01(\x03R\x05appId\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x14\n" +
@@ -17755,7 +17765,8 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	" \x01(\tR\x0ekeyFingerprint\x12M\n" +
 	"\areaches\x18\v \x03(\v23.dockwell.resource.v1alpha1.GitHubInstallationReachR\areaches\x12\x17\n" +
 	"\ahook_id\x18\f \x01(\tR\x06hookId\x12*\n" +
-	"\rclient_secret\x18\xee\x05 \x01(\tB\x04\xc8\xf3\x18\x01R\fclientSecret\"^\n" +
+	"\rclient_secret\x18\xee\x05 \x01(\tB\x04\xc8\xf3\x18\x01R\fclientSecret\x12\"\n" +
+	"\fcallback_url\x18\xef\x05 \x01(\tR\vcallbackUrl\"^\n" +
 	"\x17GitHubInstallationReach\x12'\n" +
 	"\x0finstallation_id\x18\x01 \x01(\x03R\x0einstallationId\x12\x1a\n" +
 	"\bprojects\x18\x02 \x03(\tR\bprojects\"\x8e\x01\n" +

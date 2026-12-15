@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -90,6 +91,7 @@ func (h *Handler) ReconcileOnce(ctx context.Context) error {
 		return nil
 	}
 	h.releaseStaleSlots(ctx)
+	h.reconcileSharedValueStrips(ctx)
 	if h.gh == nil {
 		return nil
 	}
@@ -855,16 +857,17 @@ func (h *Handler) tryAuthorAuthorize(ctx context.Context, row store.PreviewRecon
 		if envRec, eerr := tx.GetResourceByID(ctx, fresh.EnvironmentID); eerr == nil && envRec.Spec != nil {
 			envLive = true
 		}
-		// New generations start with deploy only (never auto-grant shared-values).
-		// Existing live generations keep their fixed capability set only if the
-		// linked author also holds every grant that set requires.
-		capsList := []string{"deploy"}
-		if envLive {
-			capsList = store.SplitPreviewCapabilities(fresh.Capabilities)
+		// M2: author authorization grants deploy only (ADR 0139, section 7:
+		// shared-values is chosen on the approval sheet). A push to a live
+		// generation that already holds shared-values waits for approval rather
+		// than silently carrying shared-values forward.
+		if envLive && slices.Contains(store.SplitPreviewCapabilities(fresh.Capabilities), "shared-values") {
+			return nil
 		}
+		capsList := []string{"deploy"}
 		normCaps := store.NormalizePreviewCapabilities(capsList)
 		if gerr := revision.CheckPreviewAuthorizerGrants(ctx, tx, fresh.ProjectID, srcProtected, user.ID, capsList); gerr != nil {
-			return nil //nolint:nilerr // linked author lacks deploy/read rights; wait for approval
+			return nil //nolint:nilerr // linked author lacks deploy rights; wait for approval
 		}
 
 		authorActor := cmp.Or(user.Name, user.Email, ident.GitHubLogin)

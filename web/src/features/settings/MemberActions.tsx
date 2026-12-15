@@ -3,7 +3,15 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createConnectQueryKey, useQuery, useTransport } from "@connectrpc/connect-query";
-import { type Member, MemberService, ResourceService, Role, StepUpAction, TokenRole } from "@dockwell/api";
+import {
+  type Member,
+  MemberService,
+  PreviewService,
+  ResourceService,
+  Role,
+  StepUpAction,
+  TokenRole,
+} from "@dockwell/api";
 import { Button, Callout, Loading, SelectField, Sheet, SkeletonFacts } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
@@ -54,18 +62,32 @@ export function MemberMenu({ member }: { member: Member }) {
 export function useMemberActions() {
   const { t } = useLingui();
   const may = useMay();
+  const transport = useTransport();
+  const readAgain = useReadAgain();
   const [doing, setDoing] = useState<{ member: Member; action: Action }>();
   const mayRole = may(MemberService.method.setMemberRole).allowed;
   const mayRemove = may(MemberService.method.removeMember).allowed;
   const mayTransfer = may(MemberService.method.transferOwnership).allowed;
   const close = () => setDoing(undefined);
   const select = (member: Member, action: Action) => setDoing({ member, action });
+  const unlinkGitHub = async (member: Member) => {
+    const userId = member.user?.id ?? "";
+    if (!userId) return;
+    await createClient(PreviewService, transport).unlinkGitHubAccount({ userId });
+    await readAgain();
+  };
   const menuFor = (member: Member) => {
     const name = member.user?.name ?? "";
     const label = t`Manage ${name}`;
     const actions: MenuAction[] = [];
     if (member.you || installRole(member) === Role.OWNER) return { label, actions };
     if (mayRole) actions.push({ id: "role", label: t`Change role`, onSelect: () => select(member, "role") });
+    if (mayRole && member.githubLogin)
+      actions.push({
+        id: "unlink-github",
+        label: t`Unlink GitHub`,
+        onSelect: () => void unlinkGitHub(member),
+      });
     if (mayTransfer)
       actions.push({ id: "transfer", label: t`Transfer ownership`, onSelect: () => select(member, "transfer") });
     if (mayRemove)

@@ -108,43 +108,31 @@ func TestWhatTouchesThePanel(t *testing.T) {
 	}
 }
 
-// Deferred item 1: Serving prefers an exact single-wildcard certificate over a
-// broader multi-domain certificate that sorts earlier in shared.
-func TestServingPrefersExactWildcardOverBroaderCert(t *testing.T) {
+// M3: Serving keeps main's order so an existing confirmed broader certificate
+// continues to serve ordinary routes even if a narrower wildcard certificate is
+// added later; the preview planner pairs whichever certificate Serving picks.
+func TestServingKeepsOrderWithBroaderAndNarrowerCerts(t *testing.T) {
 	shared := []Shared{
 		{
-			ID:   "crt_a_broad",
+			ID:   "crt_a",
 			Name: "a-broad",
 			Spec: &resourcev1.DnsCertificate{
-				Domains:  []string{"app.example.com", "*.preview.example.com"},
+				Domains:  []string{"example.com", "*.example.com"},
 				Projects: []string{"prj_shop"},
 			},
 		},
 		{
-			ID:   "crt_z_exact",
-			Name: "z-preview-exact",
+			ID:   "crt_b",
+			Name: "b-wildcard",
 			Spec: &resourcev1.DnsCertificate{
-				Domains:  []string{"*.preview.example.com"},
+				Domains:  []string{"*.example.com"},
 				Projects: []string{"prj_shop"},
 			},
 		},
 	}
-	c, ok := Serving(shared, "pr42-g1-web-123456.preview.example.com", "prj_shop", "srv_1", "srv_control", nil)
-	if !ok || c.ID != "crt_z_exact" {
-		t.Fatalf("Serving = (%q, %v), want crt_z_exact", c.ID, ok)
-	}
-	// Exact host still beats exact wildcard.
-	shared = append(shared, Shared{
-		ID:   "crt_host",
-		Name: "host",
-		Spec: &resourcev1.DnsCertificate{
-			Domains:  []string{"pr42-g1-web-123456.preview.example.com"},
-			Projects: []string{"prj_shop"},
-		},
-	})
-	c, ok = Serving(shared, "pr42-g1-web-123456.preview.example.com", "prj_shop", "srv_1", "srv_control", nil)
-	if !ok || c.ID != "crt_host" {
-		t.Fatalf("Serving with exact host = (%q, %v), want crt_host", c.ID, ok)
+	c, ok := Serving(shared, "app.example.com", "prj_shop", "srv_1", "srv_control", nil)
+	if !ok || c.ID != "crt_a" {
+		t.Fatalf("Serving = (%q, %v), want crt_a (main's order)", c.ID, ok)
 	}
 }
 

@@ -84,23 +84,25 @@ type PreviewTeardownRequest struct {
 
 // PreviewPlanResult returns the planner's outputs alongside the revision Plan.
 type PreviewPlanResult struct {
-	EnvironmentID   string
-	EnvironmentName string
-	RepositoryID    string
-	Branch          string
-	FullRef         string
-	Commit          string
-	URLs            []string
-	OmittedServices []string
-	Credentials     map[string]string
+	EnvironmentID      string
+	EnvironmentName    string
+	RepositoryID       string
+	Branch             string
+	FullRef            string
+	Commit             string
+	URLs               []string
+	OmittedServices    []string
+	PendingCredentials map[string]string
 }
 
 // previewProvenanceMeta is persisted on a preview open/redeploy Plan so
-// commitOwned writes preview_resources provenance atomically inside e.db.Revise.
+// commitOwned issues any scoped integration credentials at apply time (never at
+// plan time) and writes preview_resources provenance atomically inside e.db.Revise.
 type previewProvenanceMeta struct {
-	EnvironmentID string            `json:"environment_id"`
-	Generation    uint32            `json:"generation"`
-	Credentials   map[string]string `json:"credentials,omitempty"`
+	EnvironmentID      string            `json:"environment_id"`
+	Generation         uint32            `json:"generation"`
+	Credentials        map[string]string `json:"credentials,omitempty"`
+	PendingCredentials map[string]string `json:"pending_credentials,omitempty"`
 }
 
 // isPreviewScope reports whether envID is a preview environment (either already
@@ -333,7 +335,7 @@ func (e *Engine) PlanPreviewOpen(ctx context.Context, req PreviewOpenRequest) (*
 		Via:                req.By.Via,
 		Edits:              edits,
 		Notes:              notes,
-		previewProvenance:  &previewProvenanceMeta{EnvironmentID: previewEnvID, Generation: req.Generation, Credentials: res.Credentials},
+		previewProvenance:  &previewProvenanceMeta{EnvironmentID: previewEnvID, Generation: req.Generation, PendingCredentials: res.PendingCredentials},
 		previewDeployGuard: req.DeployGuard,
 	}
 	plan, err := e.propose(ctx, prop, "", true)
@@ -446,7 +448,7 @@ func (e *Engine) PlanPreviewRedeploy(ctx context.Context, req PreviewRedeployReq
 		Via:                req.By.Via,
 		Edits:              edits,
 		Notes:              notes,
-		previewProvenance:  &previewProvenanceMeta{EnvironmentID: previewEnv.ID, Generation: ps.GetGeneration(), Credentials: res.Credentials},
+		previewProvenance:  &previewProvenanceMeta{EnvironmentID: previewEnv.ID, Generation: ps.GetGeneration(), PendingCredentials: res.PendingCredentials},
 		previewDeployGuard: req.DeployGuard,
 	}
 	plan, err := e.propose(ctx, prop, "", true)
@@ -1009,8 +1011,8 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 				}
 				dstApp.Env[k] = srcApp.GetEnv()[k]
 				shownCopied = append(shownCopied, k)
-			case allowSharedValues && (src.shared.variables[k] || src.shared.variables[svcName+"/"+k]):
-				// Shared hidden inline var: included on the preview service, kept hidden (NOT in ShownEnv).
+			case allowSharedValues && src.shared.variables[svcName+"/"+k]:
+				// Shared hidden inline var scoped to this service: included on the preview service, kept hidden (NOT in ShownEnv).
 				if dstApp.Env == nil {
 					dstApp.Env = map[string]string{}
 				}
@@ -1247,22 +1249,17 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 				continue
 			}
 			// Include the shared connection link in this same-repo shared-values generation.
+			// Scoped integration credentials (when a provider is registered) are issued at
+			// apply time via previewProvenanceMeta.PendingCredentials; when no provider is
+			// registered, the preview reuses the source connection's own credentials.
 			keptLinks[entry.rec.Name] = true
 			linkRef := resource.Ref{Kind: "link", Scope: in.PreviewEnvID, Name: entry.rec.Name}
-			var credRef string
 			if _, exists := src.existing[linkRef]; !exists {
 				if e.previewCreds != nil {
-					issued, ok, cerr := e.previewCreds.Issue(ctx, connName, in.PreviewEnvID, in.Generation)
-					if cerr != nil {
-						return nil, nil, nil, cerr
+					if res.PendingCredentials == nil {
+						res.PendingCredentials = map[string]string{}
 					}
-					if ok {
-						credRef = issued
-						if res.Credentials == nil {
-							res.Credentials = map[string]string{}
-						}
-						res.Credentials[linkRef.Name] = credRef
-					}
+					res.PendingCredentials[linkRef.Name] = connName
 				}
 				newConnLink := proto.CloneOf(l)
 				if newConnLink.GetKind() == resourcev1.LinkKind_LINK_KIND_S3 && newConnLink.GetPrefix() != "" {
@@ -1271,11 +1268,10 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 					newConnLink.Prefix = strings.TrimRight(newConnLink.GetPrefix(), "/") + "-previews/" + envName + "/"
 				}
 				linkEdits = append(linkEdits, Edit{
-					Ref:           linkRef,
-					Spec:          newConnLink,
-					ID:            id.New(id.Link),
-					previewOwned:  true,
-					credentialRef: credRef,
+					Ref:          linkRef,
+					Spec:         newConnLink,
+					ID:           id.New(id.Link),
+					previewOwned: true,
 				})
 			}
 			// Emit connection-backed variables and secrets reading through this link.

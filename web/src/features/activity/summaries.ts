@@ -122,6 +122,11 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     "k",
     ([, label = ""], i18n) => i18n._(msg`Stop sharing the connection ${label} with previews`),
   ],
+  [
+    /^Add wildcard certificate for \*\.(\S+)$/,
+    "d",
+    ([, zone = ""], i18n) => i18n._(msg`Add wildcard certificate for *.${zone}`),
+  ],
   // A network moved out of a server's fleet range, or removed there (#1060).
   [
     /^Move network (\S+) out of the fleet range on (\S+)$/,

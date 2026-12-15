@@ -31,8 +31,9 @@ func (h *Handler) RunExpiry(ctx context.Context) {
 	}
 }
 
-// ExpireOnce syncs active preview states and tears down any preview whose TTL
-// has elapsed (ADR 0139, section 1 & 2).
+// ExpireOnce syncs active preview states, strips any owed shared values after
+// source protection, and tears down any preview whose TTL has elapsed
+// (ADR 0139, section 1, 2 & 7).
 func (h *Handler) ExpireOnce(ctx context.Context) error {
 	h.releaseStaleSlots(ctx)
 	var all []store.Preview
@@ -46,6 +47,7 @@ func (h *Handler) ExpireOnce(ctx context.Context) error {
 	for i := range all {
 		_ = h.syncState(ctx, all[i])
 	}
+	h.reconcileSharedValueStrips(ctx)
 
 	now := h.now()
 	var expired []store.Preview

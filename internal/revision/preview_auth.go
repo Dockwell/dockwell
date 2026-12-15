@@ -394,34 +394,12 @@ func GithubClosedAfter(closedAt, seenClosedAt, seenUpdatedAt *time.Time) bool {
 	return true
 }
 
-// isExactWildcardDomains reports whether domains is strictly the single
-// wildcard *.<zone> and nothing else, so a preview policy never authorizes
-// sending a broader multi-domain certificate key to a preview server.
-func isExactWildcardDomains(domains []string, zone string) bool {
-	z := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(zone), "."))
-	if z == "" || len(domains) != 1 {
-		return false
-	}
-	return strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(domains[0]), "."), "*."+z)
-}
-
-func exactWildcardCert(shared []certificate.Shared, zone, project string) (certificate.Shared, bool) {
-	for i := range shared {
-		if shared[i].Spec != nil &&
-			certificate.Serves(shared[i].Spec, project) &&
-			isExactWildcardDomains(shared[i].Spec.GetDomains(), zone) {
-			return shared[i], true
-		}
-	}
-	return certificate.Shared{}, false
-}
-
-// planPreviewZoneKeys records any unconfirmed (server, wildcard cert) pair for
-// an enabled PreviewPolicy — whether from saving the policy itself or from
-// adding/updating a matching exact wildcard DnsCertificate after the policy
-// already exists — onto plan.ExtraKeyPairs and the edited item's HostAccess so
-// ApplyChange requires an admin passkey (STEP_UP_ACTION_APPLY_ROOT_CHANGE) and
-// confirms the key pair only through the standard ADR 0088 apply path.
+// planPreviewZoneKeys records any unconfirmed (server, serving cert) pair for
+// an enabled PreviewPolicy (whether from saving the policy itself or from
+// adding/updating a matching DnsCertificate after the policy already exists)
+// onto plan.ExtraKeyPairs and the edited item's HostAccess so ApplyChange
+// requires an admin passkey (STEP_UP_ACTION_APPLY_ROOT_CHANGE) and confirms
+// the key pair only through the standard ADR 0088 apply path.
 func (e *Engine) planPreviewZoneKeys(ctx context.Context, keys **keyContext, items []item, plan *Plan, access map[string][]resource.Access, fp io.Writer) {
 	seenPair := map[string]bool{}
 	recordPair := func(itemID, server, certID, zone string, domains []string) {
@@ -464,13 +442,14 @@ func (e *Engine) planPreviewZoneKeys(ctx context.Context, keys **keyContext, ite
 			if *keys == nil {
 				*keys = e.keysWith(ctx, items)
 			}
-			cert, found := exactWildcardCert((*keys).shared, pol.GetZone(), items[i].ref.Scope)
+			zone := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(pol.GetZone()), "."))
+			cert, found := certificate.Serving((*keys).shared, "p."+zone, items[i].ref.Scope, pol.GetServer(), e.controlServer, (*keys).panels)
 			if !found || cert.ID == "" {
 				continue
 			}
 			recordPair(items[i].id, pol.GetServer(), cert.ID, pol.GetZone(), cert.Spec.GetDomains())
 		case *resourcev1.DnsCertificate:
-			if spec != nil && len(spec.GetDomains()) == 1 && strings.HasPrefix(strings.TrimSpace(spec.GetDomains()[0]), "*.") {
+			if spec != nil && len(spec.GetDomains()) > 0 {
 				certItems = append(certItems, &items[i])
 			}
 		}
@@ -478,9 +457,9 @@ func (e *Engine) planPreviewZoneKeys(ctx context.Context, keys **keyContext, ite
 	if len(certItems) == 0 {
 		return
 	}
-	// Deferred item 2: when a matching exact wildcard certificate is added or
-	// updated after preview rules already exist, pair it with every enabled
-	// preview policy it covers in the same change.
+	// Deferred item 2 & M3: when a matching certificate is added or updated after
+	// preview rules already exist, pair the certificate Serving will actually pick
+	// with every enabled preview policy it covers in the same change.
 	var storedEnvs []store.Resource
 	_ = e.db.View(ctx, func(tx *store.Tx) error {
 		var err error
@@ -510,7 +489,9 @@ func (e *Engine) planPreviewZoneKeys(ctx context.Context, keys **keyContext, ite
 			if pol == nil || !pol.GetEnabled() || pol.GetServer() == "" || pol.GetZone() == "" {
 				continue
 			}
-			if !certificate.Serves(certSpec, storedEnvs[i].Scope) || !isExactWildcardDomains(certSpec.GetDomains(), pol.GetZone()) {
+			zone := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(pol.GetZone()), "."))
+			serving, found := certificate.Serving((*keys).shared, "p."+zone, storedEnvs[i].Scope, pol.GetServer(), e.controlServer, (*keys).panels)
+			if !found || serving.ID != ci.id {
 				continue
 			}
 			recordPair(ci.id, pol.GetServer(), ci.id, pol.GetZone(), certSpec.GetDomains())
@@ -518,19 +499,16 @@ func (e *Engine) planPreviewZoneKeys(ctx context.Context, keys **keyContext, ite
 	}
 }
 
-// PreviewWildcardCertUnconfirmed reports whether an enabled PreviewPolicy has an
-// exact wildcard certificate for *.<zone> covering projectID whose key pair is
-// not yet confirmed on pol.Server (deferred item 2).
+// PreviewWildcardCertUnconfirmed reports whether an enabled PreviewPolicy has a
+// certificate that certificate.Serving would pick for *.<zone> covering projectID
+// whose key pair is not yet confirmed on pol.Server (deferred item 2 & M3).
 func (e *Engine) PreviewWildcardCertUnconfirmed(ctx context.Context, projectID string, pol *resourcev1.PreviewPolicy) bool {
 	if e == nil || pol == nil || !pol.GetEnabled() || pol.GetServer() == "" || pol.GetZone() == "" {
 		return false
 	}
 	keys := e.keysWith(ctx, nil)
-	cert, found := exactWildcardCert(keys.shared, pol.GetZone(), projectID)
-	if !found {
-		zone := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(pol.GetZone()), "."))
-		cert, found = certificate.Serving(keys.shared, "p."+zone, projectID, pol.GetServer(), e.controlServer, keys.panels)
-	}
+	zone := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(pol.GetZone()), "."))
+	cert, found := certificate.Serving(keys.shared, "p."+zone, projectID, pol.GetServer(), e.controlServer, keys.panels)
 	if !found || cert.ID == "" {
 		return false
 	}
@@ -607,7 +585,7 @@ func forgetPreviewZoneKeys(ctx context.Context, tx *store.Tx, items []item) erro
 			if proto.Unmarshal(certs[i].Spec, &spec) != nil {
 				continue
 			}
-			if isExactWildcardDomains(spec.GetDomains(), d.zone) {
+			if certificate.CoversAny(spec.GetDomains(), "p."+d.zone) {
 				if !slices.Contains(pairs[d.server], certs[i].ID) {
 					pairs[d.server] = append(pairs[d.server], certs[i].ID)
 				}

@@ -32,7 +32,11 @@ export function PreviewApproveSheet({
   const transport = useTransport();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [sharedValues, setSharedValues] = useState(false);
+  // M2: default shared-values OFF for new previews, ON when approving a newer commit
+  // on a live same-repository generation that already holds shared-values.
+  const [sharedValues, setSharedValues] = useState(
+    Boolean(!preview.fork && preview.commit !== "" && preview.capabilities.includes("shared-values")),
+  );
 
   const commit = preview.headCommit || preview.commit;
   const pusher = preview.headPushedBy || preview.pullRequestAuthor;

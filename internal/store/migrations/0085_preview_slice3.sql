@@ -6,6 +6,7 @@
 ALTER TABLE previews ADD COLUMN comment_id BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE previews ADD COLUMN comment_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE previews ADD COLUMN slot_reserved_at BIGINT;
+ALTER TABLE previews ADD COLUMN shared_strip_owed INTEGER NOT NULL DEFAULT 0;
 
 ALTER TABLE preview_reconcile ADD COLUMN sender_commit TEXT NOT NULL DEFAULT '';
 

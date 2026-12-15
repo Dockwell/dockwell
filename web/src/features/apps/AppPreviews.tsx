@@ -752,7 +752,22 @@ function PreviewCard({
             <Trans>Capabilities</Trans>
           </dt>
           <dd>
-            <span>{(preview.capabilities.length > 0 ? preview.capabilities : ["deploy"]).join(", ")}</span>
+            <span>
+              {(preview.capabilities.length > 0 ? preview.capabilities : ["deploy"])
+                .map((cap) => {
+                  switch (cap) {
+                    case "deploy":
+                      return t`Deploy`;
+                    case "shared-values":
+                      return t`Shared values`;
+                    case "seed":
+                      return t`Seed`;
+                    default:
+                      return cap;
+                  }
+                })
+                .join(", ")}
+            </span>
           </dd>
         </div>
 
@@ -812,7 +827,7 @@ function PreviewRulesPanel({
             {policy.repositoryId > 0n ? (
               policy.selection === PreviewSelection.LABEL && policy.label ? (
                 <span className="preview-rules-inline">
-                  <Trans>Pull requests labelled</Trans>
+                  <Trans>Pull requests labeled</Trans>
                   <Tag icon="pin">{policy.label}</Tag>
                 </span>
               ) : (

@@ -2426,6 +2426,9 @@ msgstr "Add the website {name}"
 msgid "Add the {noun} {name}"
 msgstr "Add the {noun} {name}"
 
+msgid "Add wildcard certificate for *.{zone}"
+msgstr "Add wildcard certificate for *.{zone}"
+
 msgid "Add {count} domains to {zone} DNS move to {toProvider}"
 msgstr "Add {count} domains to {zone} DNS move to {toProvider}"
 
@@ -6432,8 +6435,8 @@ msgstr "Pull request previews"
 msgid "Pull request previews need GitHub permission"
 msgstr "Pull request previews need GitHub permission"
 
-msgid "Pull requests labelled"
-msgstr "Pull requests labelled"
+msgid "Pull requests labeled"
+msgstr "Pull requests labeled"
 
 msgid "Recently closed"
 msgstr "Recently closed"
@@ -6460,8 +6463,14 @@ msgstr "Save preview rules to pair the wildcard certificate with the preview ser
 msgid "Save rules"
 msgstr "Save rules"
 
+msgid "Seed"
+msgstr "Seed"
+
 msgid "Set up preview rules"
 msgstr "Set up preview rules"
+
+msgid "Shared values"
+msgstr "Shared values"
 
 msgid "Storage deleted"
 msgstr "Storage deleted"
@@ -9032,8 +9041,14 @@ msgstr "Pull request"
 msgid "Pushed by"
 msgstr "Pushed by"
 
-msgid "Shared values"
-msgstr "Shared values"
+msgid "1 day"
+msgstr "1 day"
+
+msgid "1 preview"
+msgstr "1 preview"
+
+msgid "Add wildcard certificate"
+msgstr "Add wildcard certificate"
 
 msgid "Allow pull request and branch previews cloned from this environment."
 msgstr "Allow pull request and branch previews cloned from this environment."
@@ -9050,8 +9065,8 @@ msgstr "Choose a server"
 msgid "Choose which server runs previews."
 msgstr "Choose which server runs previews."
 
-msgid "Close after (days)"
-msgstr "Close after (days)"
+msgid "Close after"
+msgstr "Close after"
 
 msgid "Create previews for"
 msgstr "Create previews for"
@@ -9065,8 +9080,8 @@ msgstr "Enter a preview domain, such as preview.example.com."
 msgid "Enter the pull request label that opens previews."
 msgstr "Enter the pull request label that opens previews."
 
-msgid "Every open PR"
-msgstr "Every open PR"
+msgid "From {environmentName}"
+msgstr "From {environmentName}"
 
 msgid "GitHub repository"
 msgstr "GitHub repository"
@@ -9074,8 +9089,11 @@ msgstr "GitHub repository"
 msgid "Include draft pull requests"
 msgstr "Include draft pull requests"
 
-msgid "Labelled PRs"
-msgstr "Labelled PRs"
+msgid "Labeled"
+msgstr "Labeled"
+
+msgid "Manage certificates"
+msgstr "Manage certificates"
 
 msgid "Manual branch previews only"
 msgstr "Manual branch previews only"
@@ -9086,20 +9104,29 @@ msgstr "Maximum open previews"
 msgid "No DNS provider connected"
 msgstr "No DNS provider connected"
 
+msgid "No wildcard certificate covers *.{trimmedZone} yet."
+msgstr "No wildcard certificate covers *.{trimmedZone} yet."
+
 msgid "Preview domain"
 msgstr "Preview domain"
 
 msgid "Preview server"
 msgstr "Preview server"
 
-msgid "Previews serve under *.your-domain using a shared wildcard certificate."
-msgstr "Previews serve under *.your-domain using a shared wildcard certificate."
+msgid "Previews serve under *.{trimmedZone}."
+msgstr "Previews serve under *.{trimmedZone}."
+
+msgid "Previews serve under a wildcard subdomain using a shared certificate."
+msgstr "Previews serve under a wildcard subdomain using a shared certificate."
 
 msgid "Pull request label"
 msgstr "Pull request label"
 
-msgid "Source environment {environmentName}"
-msgstr "Source environment {environmentName}"
+msgid "{n} days"
+msgstr "{n} days"
+
+msgid "{n} previews"
+msgstr "{n} previews"
 
 msgid "A private route needs its domain's routes on one server, or a path falls to the route above it."
 msgstr "A private route needs its domain's routes on one server, or a path falls to the route above it."
@@ -19360,9 +19387,6 @@ msgstr "Address style"
 msgid "Alerts use it, so it can't be shared with apps"
 msgstr "Alerts use it, so it can't be shared with apps"
 
-msgid "Alerts use it, so it can't be shared with previews"
-msgstr "Alerts use it, so it can't be shared with previews"
-
 msgid "An admin or the owner disconnects an install's storage"
 msgstr "An admin or the owner disconnects an install's storage"
 
@@ -19371,9 +19395,6 @@ msgstr "Backup destination"
 
 msgid "Backups use it, so it can't be shared with apps"
 msgstr "Backups use it, so it can't be shared with apps"
-
-msgid "Backups use it, so it can't be shared with previews"
-msgstr "Backups use it, so it can't be shared with previews"
 
 msgid "Backups use it. An app's key could delete the backups."
 msgstr "Backups use it. An app's key could delete the backups."
@@ -19453,6 +19474,15 @@ msgstr "No project yet"
 msgid "Not checked"
 msgstr "Not checked"
 
+msgid "Not shared (mark from the source environment's Environment tab)"
+msgstr "Not shared (mark from the source environment's Environment tab)"
+
+msgid "Not shared (used by alerts)"
+msgstr "Not shared (used by alerts)"
+
+msgid "Not shared (used by backups)"
+msgstr "Not shared (used by backups)"
+
 msgid "Objects under"
 msgstr "Objects under"
 
@@ -19467,9 +19497,6 @@ msgstr "Replace keys"
 
 msgid "Replace password"
 msgstr "Replace password"
-
-msgid "Same-repository previews authorized with shared values can read this connection"
-msgstr "Same-repository previews authorized with shared values can read this connection"
 
 msgid "Sealed, never shown"
 msgstr "Sealed, never shown"
@@ -19488,6 +19515,9 @@ msgstr "Sends as"
 
 msgid "Share it to link another app beside them."
 msgstr "Share it to link another app beside them."
+
+msgid "Shared with previews (managed from the source environment's Environment tab)"
+msgstr "Shared with previews (managed from the source environment's Environment tab)"
 
 msgid "Sign-in"
 msgstr "Sign-in"
@@ -33473,6 +33503,9 @@ msgstr "Transfer ownership"
 msgid "Undoing this"
 msgstr "Undoing this"
 
+msgid "Unlink GitHub"
+msgstr "Unlink GitHub"
+
 msgid "What removing {name} ends"
 msgstr "What removing {name} ends"
 
@@ -33579,6 +33612,10 @@ msgstr "Expires in {0}"
 
 msgid "Filter members"
 msgstr "Filter members"
+
+#. placeholder {0}: member.githubLogin
+msgid "GitHub @{0}"
+msgstr "GitHub @{0}"
 
 msgid "Invite"
 msgstr "Invite"

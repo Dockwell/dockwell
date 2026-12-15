@@ -262,7 +262,8 @@ func (h *Handler) ListPreviews(ctx context.Context, req *connect.Request[dockwel
 		resp.Policy = policy
 		resp.EditorWarning = editorWarn
 		resp.WildcardCertUnconfirmed = certUnconf
-		if srcEnvID != "" && h.engine != nil {
+		// L6: do not reveal shared_value_count to callers who cannot read source values.
+		if srcEnvID != "" && h.engine != nil && (!hasCaller || callerCanReadSourceValues(caller, filter.ProjectID, srcProtected)) {
 			if n := h.engine.CountActivePreviewSharedValues(ctx, srcEnvID); n > 0 {
 				resp.SharedValueCount = uint32(n) //nolint:gosec // bounded by policy shared_value_ids length
 			}
@@ -991,13 +992,18 @@ func (h *Handler) syncState(ctx context.Context, p store.Preview) store.Preview 
 				at = c.AppliedAt
 			}
 			p.ClosedAt = &at
-			p.WaitingReason = ""
-			p.WaitingReasonCode = ""
+			p.SharedStripOwed = false
+			// Preserve credential_revoke_failed waiting reason written by teardown (L3).
+			if p.WaitingReasonCode != "credential_revoke_failed" {
+				p.WaitingReason = ""
+				p.WaitingReasonCode = ""
+			}
 			changed = true
 			checkState = store.CIStatusDiscarded
 			checkSummary = "Preview closed."
 		}
 	} else {
+		var strippedSharedValues bool
 		switch p.State {
 		case store.PreviewWaiting, store.PreviewDeploying, store.PreviewActive:
 			switch c.State {
@@ -1024,6 +1030,27 @@ func (h *Handler) syncState(ctx context.Context, p store.Preview) store.Preview 
 					changed = true
 					checkState = store.CIStatusHealthy
 				}
+				// H1: if a shared-values strip was owed, check whether the live
+				// preview environment now has shared-values removed. Only clear
+				// SharedStripOwed when the live spec confirms shared-values is gone.
+				if p.SharedStripOwed {
+					var envHasShared bool
+					_ = h.db.View(ctx, func(tx *store.Tx) error {
+						if r, rerr := tx.GetResourceByID(ctx, p.EnvironmentID); rerr == nil && r.Spec != nil {
+							var es resourcev1.Environment
+							if proto.Unmarshal(r.Spec, &es) == nil && es.GetPreview() != nil {
+								envHasShared = slices.Contains(es.GetPreview().GetCapabilities(), "shared-values")
+							}
+						}
+						return nil
+					})
+					if !envHasShared {
+						p.Capabilities = dropSharedValuesCap(p.Capabilities)
+						p.SharedStripOwed = false
+						strippedSharedValues = true
+						changed = true
+					}
+				}
 			case store.ChangeFailed:
 				if p.State == store.PreviewDeploying {
 					p.State = store.PreviewWaiting
@@ -1034,6 +1061,12 @@ func (h *Handler) syncState(ctx context.Context, p store.Preview) store.Preview 
 					checkSummary = "Preview deploy failed."
 				}
 			}
+		}
+		if strippedSharedValues {
+			sys := revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic}
+			_ = h.db.Update(ctx, func(tx *store.Tx) error {
+				return h.recordEvent(ctx, tx, ActionSharedValuesStripped, p, "source_protected", sys)
+			})
 		}
 	}
 	if changed {
