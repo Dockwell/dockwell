@@ -9,11 +9,12 @@ import {
   type DockerCleanupTarget,
   DockerReadState,
   DockerService,
+  type PreviewDockerCleanupResponse,
   type Server,
   ServerService,
 } from "@dockwell/api";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 export type CleanupServer = Pick<Server, "id" | "name">;
 
@@ -237,11 +238,22 @@ export function useCleanupPreview(servers: readonly CleanupServer[], filters: Cl
   const cache = useQueryClient();
   const serverIds = useMemo(() => servers.map((s) => s.id), [servers]);
   const queryKey = useMemo(() => ["docker-cleanup", serverIds, filters] as const, [serverIds, filters]);
+  const scopeKey = useMemo(() => JSON.stringify(queryKey), [queryKey]);
+  const refreshScope = useRef<string | null>(null);
+  const [refreshing, setRefreshing] = useState<{ scopeKey: string; started: boolean }>();
+  const [settled, setSettled] = useState<{ scopeKey: string; pages: readonly PreviewDockerCleanupResponse[] }>();
   const query = useInfiniteQuery({
     queryKey,
     enabled: enabled && serverIds.length > 0,
-    queryFn: ({ pageParam, signal }) =>
-      client.previewDockerCleanup(
+    queryFn: ({ pageParam, signal }) => {
+      const refresh = pageParam === "" && refreshScope.current === scopeKey;
+      if (pageParam === "") {
+        refreshScope.current = null;
+        if (refresh) {
+          setRefreshing((prev) => (prev?.scopeKey === scopeKey ? { scopeKey, started: true } : prev));
+        }
+      }
+      return client.previewDockerCleanup(
         {
           serverIds,
           filters: {
@@ -252,16 +264,18 @@ export function useCleanupPreview(servers: readonly CleanupServer[], filters: Cl
           },
           pageSize: 250,
           pageToken: pageParam,
+          refresh,
         },
         { signal },
-      ),
+      );
+    },
     initialPageParam: "",
     getNextPageParam: (last) => last.nextPageToken || undefined,
     placeholderData: (previous) => previous,
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
     refetchInterval: ({ state }) =>
-      state.data?.pages[0]?.unavailable.some((row) => row.state === DockerReadState.UNSPECIFIED) ? 2_000 : false,
+      state.data?.pages[0]?.unavailable.some((row) => row.state === DockerReadState.UNSPECIFIED) ? 1_000 : false,
     retry: false,
   });
 
@@ -272,17 +286,34 @@ export function useCleanupPreview(servers: readonly CleanupServer[], filters: Cl
     }
   }, [enabled, hasNextPage, isFetching, isError, fetchNextPage]);
 
-  const pages = query.data?.pages ?? [];
+  const rawPages = query.data?.pages ?? [];
+  const rawUnavailable = rawPages[0]?.unavailable ?? [];
+  const measuringServers = rawUnavailable.filter((row) => row.state === DockerReadState.UNSPECIFIED);
+  const measuring = measuringServers.length > 0;
+  const isRefreshing = refreshing?.scopeKey === scopeKey && !(isError && !isFetching);
+  const refreshPending = isRefreshing && (!refreshing.started || measuring || isFetching || hasNextPage);
+  const holdingPrevious = refreshPending && settled?.scopeKey === scopeKey && settled.pages.length > 0;
+
+  useEffect(() => {
+    if (
+      refreshing?.scopeKey === scopeKey &&
+      refreshing.started &&
+      !isFetching &&
+      (isError || (!measuring && !hasNextPage))
+    ) {
+      setRefreshing(undefined);
+    }
+  }, [refreshing, scopeKey, isError, measuring, isFetching, hasNextPage]);
+
+  const pages = holdingPrevious ? settled.pages : rawPages;
   const pauses = pages[0]?.pauses ?? [];
   const unavailable = pages[0]?.unavailable ?? [];
   const serverLimits = pages[0]?.serverLimits ?? [];
   const maxTargetsTotal = pages[0]?.maxTargetsTotal ?? 0;
-  const measuringServers = unavailable.filter((row) => row.state === DockerReadState.UNSPECIFIED);
-  const measuring = measuringServers.length > 0;
   const candidates = useMemo(() => pages.flatMap((page) => page.candidates), [pages]);
   const protectedRows = useMemo(() => pages.flatMap((page) => page.exclusions), [pages]);
-  const snapshot = pages[0]?.snapshot ?? "";
-  const loadingMore = query.isRefetching || query.isFetchingNextPage || query.hasNextPage;
+  const snapshot = holdingPrevious ? "" : (pages[0]?.snapshot ?? "");
+  const loadingMore = query.isRefetching || query.isFetchingNextPage || query.hasNextPage || holdingPrevious;
   const hasAnyData =
     candidates.length > 0 ||
     protectedRows.length > 0 ||
@@ -291,6 +322,20 @@ export function useCleanupPreview(servers: readonly CleanupServer[], filters: Cl
 
   const reviewAgain = () => {
     // Refetch rebuilds the page chain from its first page while keeping the current rows visible.
+    refreshScope.current = null;
+    setRefreshing(undefined);
+    void query.refetch();
+  };
+
+  const refresh = () => {
+    // Ask the agent to start a fresh background disk count on page 1 only while
+    // keeping the last settled rows visible until the recount lands.
+    if (!enabled || serverIds.length === 0) return;
+    if (rawPages.length > 0 && !measuring && !hasNextPage && !isError) {
+      setSettled({ scopeKey, pages: rawPages });
+    }
+    refreshScope.current = scopeKey;
+    setRefreshing({ scopeKey, started: false });
     void query.refetch();
   };
 
@@ -325,8 +370,10 @@ export function useCleanupPreview(servers: readonly CleanupServer[], filters: Cl
     candidates,
     protectedRows,
     loadingMore,
+    holdingPrevious,
     hasAnyData,
     reviewAgain,
+    refresh,
     invalidateAfterCleanup,
   };
 }

@@ -50,7 +50,7 @@ func cleanupFilterWants(filters *v1.DockerCleanupFilters, kind v1.DockerCleanupK
 	return len(kinds) == 0 || slices.Contains(kinds, kind)
 }
 
-func (h *Handler) readDockerCleanup(ctx context.Context, servers []Server, filters *v1.DockerCleanupFilters, fresh bool) (*v1.PreviewDockerCleanupResponse, []*v1.DockerCleanupTarget, map[string]cleanupRead, error) {
+func (h *Handler) readDockerCleanup(ctx context.Context, servers []Server, filters *v1.DockerCleanupFilters, fresh, refresh bool) (*v1.PreviewDockerCleanupResponse, []*v1.DockerCleanupTarget, map[string]cleanupRead, error) {
 	reads := make([]cleanupRead, len(servers))
 	var group sync.WaitGroup
 	slots := make(chan struct{}, 4)
@@ -105,6 +105,7 @@ func (h *Handler) readDockerCleanup(ctx context.Context, servers []Server, filte
 					BackupVolumes:     held.BackupVolumes,
 					RollbackVolumes:   held.RollbackVolumes,
 					Fresh:             fresh,
+					Refresh:           refresh,
 				}
 				if result, err := session.DockerCleanupPreview(ctx, ask); err == nil {
 					targets := result.GetTargets()
@@ -232,7 +233,10 @@ func (h *Handler) PreviewDockerCleanup(ctx context.Context, req *connect.Request
 	if err != nil {
 		return nil, err
 	}
-	out, targets, _, err := h.readDockerCleanup(ctx, servers, req.Msg.GetFilters(), false)
+	// Preview refresh starts a non-blocking recount on page 1; PlanDockerMaintenance
+	// uses the agent's blocking fresh=true read before freezing a plan.
+	refresh := req.Msg.GetRefresh() && req.Msg.GetPageToken() == ""
+	out, targets, _, err := h.readDockerCleanup(ctx, servers, req.Msg.GetFilters(), false, refresh)
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +305,7 @@ func (h *Handler) PlanDockerMaintenance(ctx context.Context, req *connect.Reques
 	if err != nil {
 		return nil, err
 	}
-	preview, all, reads, err := h.readDockerCleanup(ctx, servers, cleanup.GetFilters(), true)
+	preview, all, reads, err := h.readDockerCleanup(ctx, servers, cleanup.GetFilters(), true, false)
 	if err != nil {
 		return nil, err
 	}

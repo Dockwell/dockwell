@@ -7,6 +7,7 @@ import {
   DockerCleanupKind,
   DockerCleanupReason,
   type DockerCleanupTarget,
+  DockerReadState,
   DockerService,
   type PreviewDockerCleanupResponse,
 } from "@dockwell/api";
@@ -38,6 +39,7 @@ export function useSelectedCleanup(kind: DockerCleanupKind, selected: readonly T
   };
   const changed = () => new Error(t`Docker inventory changed. Nothing was deleted. Review again.`);
   const unread = t`Docker couldn't verify that this can be deleted`;
+  const measuring = t`Docker is measuring disk use on this server`;
   const missing =
     kind === DockerCleanupKind.VOLUME
       ? t`This volume is gone or has been replaced`
@@ -89,7 +91,10 @@ export function useSelectedCleanup(kind: DockerCleanupKind, selected: readonly T
     return { ...first, serverIds, candidates, excluded };
   };
   type Preview = Awaited<ReturnType<typeof read>>;
+  const isMeasuring = (preview: Preview, serverId: string) =>
+    preview.unavailable.some((server) => server.serverId === serverId && server.state === DockerReadState.UNSPECIFIED);
   const whyMissing = (preview: Preview, row: Target) => {
+    if (isMeasuring(preview, row.serverId)) return measuring;
     if (preview.unavailable.some((server) => server.serverId === row.serverId)) return unread;
     const limit = preview.serverLimits.find((server) => server.serverId === row.serverId);
     if (limit && !limit.supportedKinds.includes(kind)) return updateAgent;
@@ -140,24 +145,31 @@ export function useSelectedCleanup(kind: DockerCleanupKind, selected: readonly T
     enabled: allowed && rows.length > 0,
     queryFn: ({ signal }) => read(rows, signal),
     retry: false,
-    refetchInterval: (query) =>
-      query.state.data?.unavailable.length ||
-      [...(query.state.data?.excluded.values() ?? [])].some(
-        ({ reason }) => reason === DockerCleanupReason.RECENTLY_CREATED,
-      )
-        ? 5_000
-        : false,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      if (!data) return false;
+      if (data.unavailable.some((server) => server.state === DockerReadState.UNSPECIFIED)) return 1_000;
+      if (
+        data.unavailable.length > 0 ||
+        [...data.excluded.values()].some(({ reason }) => reason === DockerCleanupReason.RECENTLY_CREATED)
+      ) {
+        return 5_000;
+      }
+      return false;
+    },
   });
   const status = (row: Target): { reason: string } | { pending: true } | undefined => {
     const preview = lookup.data;
     if (lookup.isError) return { reason: unread };
-    if (!preview) return { pending: true };
+    if (!preview || isMeasuring(preview, row.serverId)) return { pending: true };
     if (preview.candidates.has(keyOf(row))) return undefined;
     const target = preview.excluded.get(keyOf(row));
     return { reason: target ? exclusion(target) : whyMissing(preview, row) };
   };
   const omitted = lookup.data ? select(lookup.data, selected).omitted : undefined;
-  const batchStatus = (row: Target) => {
+  const batchStatus = (row: Target): { reason: string } | { pending: true } | undefined => {
+    if (lookup.isError) return { reason: unread };
+    if (lookup.data && isMeasuring(lookup.data, row.serverId)) return { pending: true };
     const reason = omitted?.get(keyOf(row));
     return reason ? { reason } : status(row);
   };

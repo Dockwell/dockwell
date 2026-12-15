@@ -259,7 +259,7 @@ it("keeps arrived sections visible while another server is still measuring and h
   expect(screen.getByRole("button", { name: "Review plan" })).toBeDisabled();
 });
 
-it("keeps both cleanup pages visible until Refresh finishes", async () => {
+it("keeps both cleanup pages visible with a quiet busy state until Refresh finishes", async () => {
   const candidate = (id: string) =>
     create(DockerCleanupTargetSchema, {
       serverId: "srv_1",
@@ -273,13 +273,22 @@ it("keeps both cleanup pages visible until Refresh finishes", async () => {
   const waitForSecondPage = new Promise<void>((resolve) => {
     finishRefresh = resolve;
   });
-  let refreshing = false;
-  const previewDockerCleanup = vi.fn(async ({ pageToken }: PreviewDockerCleanupRequest) => {
-    if (pageToken && refreshing) await waitForSecondPage;
+  let phase: "initial" | "measuring" | "refreshed" = "initial";
+  const previewDockerCleanup = vi.fn(async ({ pageToken, refresh }: PreviewDockerCleanupRequest) => {
+    if (refresh) {
+      phase = "measuring";
+      return create(PreviewDockerCleanupResponseSchema, {
+        unavailable: [create(DockerUnavailableSchema, { serverId: "srv_1", state: DockerReadState.UNSPECIFIED })],
+      });
+    }
+    if (phase === "measuring") {
+      phase = "refreshed";
+    }
+    if (pageToken && phase === "refreshed") await waitForSecondPage;
     return create(PreviewDockerCleanupResponseSchema, {
-      snapshot: refreshing ? "new-snapshot" : "old-snapshot",
-      candidates: [candidate(pageToken ? (refreshing ? "c" : "b") : "a")],
-      nextPageToken: pageToken ? "" : refreshing ? "new-page" : "old-page",
+      snapshot: phase === "refreshed" ? "new-snapshot" : "old-snapshot",
+      candidates: [candidate(pageToken ? (phase === "refreshed" ? "c" : "b") : "a")],
+      nextPageToken: pageToken ? "" : phase === "refreshed" ? "new-page" : "old-page",
     });
   });
   renderWithApi(withRouter(<DockerCleanup servers={[{ id: "srv_1", name: "alpha" }]} />), {
@@ -287,41 +296,160 @@ it("keeps both cleanup pages visible until Refresh finishes", async () => {
   });
   expect(await screen.findByText("bbbbbbbbbbbb")).toBeVisible();
   const review = screen.getByRole("button", { name: "Review plan" });
+  const refreshButton = screen.getByRole("button", { name: "Refresh cleanup" });
   await waitFor(() => expect(review).toBeEnabled());
 
-  refreshing = true;
-  fireEvent.click(screen.getByRole("button", { name: "Refresh cleanup" }));
+  fireEvent.click(refreshButton);
   try {
-    await waitFor(() => expect(previewDockerCleanup.mock.calls.at(-1)?.[0].pageToken).toBe("new-page"));
+    await waitFor(() => expect(previewDockerCleanup).toHaveBeenCalledTimes(3));
     expect(screen.getByText("aaaaaaaaaaaa")).toBeVisible();
     expect(screen.getByText("bbbbbbbbbbbb")).toBeVisible();
+    expect(refreshButton).toHaveAttribute("aria-busy", "true");
+    expect(document.querySelector(".docker-cleanup-sections")).toHaveAttribute("aria-busy", "true");
+    await waitFor(() =>
+      expect(document.querySelector(".dw-loading-said")).toHaveTextContent("Checking Docker artifacts"),
+    );
+    expect(document.querySelectorAll(".dw-skeleton-row")).toHaveLength(0);
+    expect(review).toBeDisabled();
+
+    await waitFor(() => expect(previewDockerCleanup.mock.calls.at(-1)?.[0].pageToken).toBe("new-page"), {
+      timeout: 3_000,
+    });
+    expect(screen.getByText("aaaaaaaaaaaa")).toBeVisible();
+    expect(screen.getByText("bbbbbbbbbbbb")).toBeVisible();
+    expect(refreshButton).toHaveAttribute("aria-busy", "true");
+    expect(document.querySelector(".docker-cleanup-sections")).toHaveAttribute("aria-busy", "true");
+    expect(document.querySelectorAll(".dw-skeleton-row")).toHaveLength(0);
     expect(review).toBeDisabled();
   } finally {
     finishRefresh();
   }
   expect(await screen.findByText("cccccccccccc")).toBeVisible();
   expect(screen.queryByText("bbbbbbbbbbbb")).toBeNull();
+  expect(refreshButton).not.toHaveAttribute("aria-busy");
+  expect(document.querySelector(".docker-cleanup-sections")).not.toHaveAttribute("aria-busy");
+  expect(document.querySelector(".dw-loading-said")).toBeNull();
   expect(review).toBeEnabled();
+  // Initial load reads cached pages; Refresh asks page 1 to recount, polls while measuring, then walks the new pages.
+  expect(previewDockerCleanup.mock.calls.map(([req]) => ({ pageToken: req.pageToken, refresh: req.refresh }))).toEqual([
+    { pageToken: "", refresh: false },
+    { pageToken: "old-page", refresh: false },
+    { pageToken: "", refresh: true },
+    { pageToken: "", refresh: false },
+    { pageToken: "new-page", refresh: false },
+  ]);
+});
+
+it("keeps settled rows visible with a quiet busy state while DockerPruneSheet retries", async () => {
+  const arrived = create(DockerCleanupTargetSchema, {
+    serverId: "srv_fast",
+    kind: DockerCleanupKind.IMAGE,
+    engineId: `sha256:${"a".repeat(64)}`,
+    reason: DockerCleanupReason.DANGLING,
+    evidence: "ev-fast",
+    estimatedBytes: 10n * 1024n * 1024n,
+  });
+  const recovered = create(DockerCleanupTargetSchema, {
+    serverId: "srv_slow",
+    kind: DockerCleanupKind.IMAGE,
+    engineId: `sha256:${"b".repeat(64)}`,
+    reason: DockerCleanupReason.DANGLING,
+    evidence: "ev-slow",
+    estimatedBytes: 20n * 1024n * 1024n,
+  });
+  let finishSettle = () => {};
+  const waitForSettle = new Promise<void>((resolve) => {
+    finishSettle = resolve;
+  });
+  let phase: "initial" | "measuring" | "settled" = "initial";
+  const previewDockerCleanup = vi.fn(async ({ refresh }: PreviewDockerCleanupRequest) => {
+    if (refresh) {
+      phase = "measuring";
+      return create(PreviewDockerCleanupResponseSchema, {
+        unavailable: [
+          create(DockerUnavailableSchema, { serverId: "srv_fast", state: DockerReadState.UNSPECIFIED }),
+          create(DockerUnavailableSchema, { serverId: "srv_slow", state: DockerReadState.UNSPECIFIED }),
+        ],
+      });
+    }
+    if (phase === "measuring") {
+      await waitForSettle;
+      phase = "settled";
+    }
+    if (phase === "settled") {
+      return create(PreviewDockerCleanupResponseSchema, {
+        snapshot: "snap-settled",
+        candidates: [arrived, recovered],
+      });
+    }
+    return create(PreviewDockerCleanupResponseSchema, {
+      snapshot: "snap-partial",
+      candidates: [arrived],
+      unavailable: [
+        create(DockerUnavailableSchema, { serverId: "srv_slow", state: DockerReadState.ENGINE_UNAVAILABLE }),
+      ],
+    });
+  });
+  renderWithApi(
+    withRouter(
+      <DockerPruneSheet
+        kind={DockerCleanupKind.IMAGE}
+        servers={[
+          { id: "srv_fast", name: "fast" },
+          { id: "srv_slow", name: "slow" },
+        ]}
+        onClose={() => {}}
+      />,
+    ),
+    { docker: { previewDockerCleanup } },
+  );
+  expect(await screen.findByText("aaaaaaaaaaaa")).toBeVisible();
+  const review = screen.getByRole("button", { name: "Review plan" });
+  const tryAgain = screen.getByRole("button", { name: "Try again" });
+  expect(review).toBeEnabled();
+
+  fireEvent.click(tryAgain);
+  try {
+    await waitFor(() => expect(previewDockerCleanup).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("aaaaaaaaaaaa")).toBeVisible();
+    expect(tryAgain).toHaveAttribute("aria-busy", "true");
+    expect(document.querySelector(".docker-cleanup-sections")).toHaveAttribute("aria-busy", "true");
+    await waitFor(() =>
+      expect(document.querySelector(".dw-loading-said")).toHaveTextContent("Checking Docker artifacts"),
+    );
+    expect(document.querySelectorAll(".dw-skeleton-row")).toHaveLength(0);
+    expect(review).toBeDisabled();
+  } finally {
+    finishSettle();
+  }
+
+  expect(await screen.findByText("bbbbbbbbbbbb", {}, { timeout: 3_000 })).toBeVisible();
+  expect(document.querySelector(".docker-cleanup-sections")).not.toHaveAttribute("aria-busy");
+  expect(document.querySelector(".dw-loading-said")).toBeNull();
+  expect(review).toBeEnabled();
+  expect(previewDockerCleanup.mock.calls.map(([req]) => req.refresh)).toEqual([false, true, false]);
 });
 
 it("states the consequence and offers Refresh when the cleanup snapshot is stale", async () => {
+  const previewDockerCleanup = vi.fn((_req: PreviewDockerCleanupRequest) => {
+    throw new ConnectError("the Docker cleanup candidates changed", Code.Aborted, {
+      "Dockwell-Error": "docker_cleanup_changed",
+    });
+  });
   renderWithApi(
     <ChangeSheetProvider>
       <DockerPruneSheet kind={DockerCleanupKind.IMAGE} servers={[{ id: "srv_1", name: "alpha" }]} onClose={() => {}} />
     </ChangeSheetProvider>,
     {
-      docker: {
-        previewDockerCleanup: () => {
-          throw new ConnectError("the Docker cleanup candidates changed", Code.Aborted, {
-            "Dockwell-Error": "docker_cleanup_changed",
-          });
-        },
-      },
+      docker: { previewDockerCleanup },
     },
   );
   expect(await screen.findByText("Cleanup candidates changed")).toBeVisible();
   expect(screen.getByText("This preview is out of date and can't be reviewed until you refresh.")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Refresh" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(previewDockerCleanup).toHaveBeenCalledTimes(2));
+  expect(previewDockerCleanup.mock.calls[0]?.[0]?.refresh).toBe(false);
+  expect(previewDockerCleanup.mock.calls[1]?.[0]?.refresh).toBe(true);
 });
 
 it("shows pinned image name:tag instead of bare ID and shows changed reasons per row", () => {

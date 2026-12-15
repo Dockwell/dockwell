@@ -2676,3 +2676,275 @@ func TestFamiliarImageNameFollowsDockersRules(t *testing.T) {
 		t.Errorf("pinnedTagName = %q", got)
 	}
 }
+
+func TestDockerCleanupPreviewDetectsExternalImageDriftAndRefresh(t *testing.T) {
+	c, engine := cleanupFixture(t)
+	var nowNano atomic.Int64
+	nowNano.Store(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC).UnixNano())
+	c.cfg.disks.now = func() time.Time { return time.Unix(0, nowNano.Load()).UTC() }
+	advance := func(d time.Duration) { nowNano.Add(int64(d)) }
+
+	var dfCalls atomic.Int32
+	engine.Intercept(func(r *http.Request) error {
+		if strings.HasSuffix(r.URL.Path, "/system/df") {
+			dfCalls.Add(1)
+		}
+		return nil
+	})
+	imageFilters := &v1.DockerCleanupFilters{
+		TaggedImages: true,
+		Kinds:        []v1.DockerCleanupKind{cleanupImage},
+	}
+
+	// Warm the 60 s preview cache via Server Overview disk use.
+	if _, err := c.dockerDiskUse(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.cfg.disks.snapshotMode(t.Context(), false, true); err != nil {
+		t.Fatal(err)
+	}
+	if dfCalls.Load() != 1 {
+		t.Fatalf("warm count = %d, want 1", dfCalls.Load())
+	}
+
+	// Repeated preview with unchanged images reuses the cached /system/df count.
+	if _, err := c.dockerCleanupPreview(t.Context(), &agentv1.DockerMaintenancePreviewCall{Filters: imageFilters}); err != nil {
+		t.Fatalf("cached preview failed: %v", err)
+	}
+	if dfCalls.Load() != 1 {
+		t.Fatalf("unchanged preview re-ran /system/df (%d calls)", dfCalls.Load())
+	}
+
+	// Pull and re-tag images directly on the Engine outside Dockwell's API.
+	engine.AddLocalImage("drift-a:1", dockertest.Image{Size: 10 << 20})
+	engine.AddLocalImage("drift-keep:1", dockertest.Image{Size: 12 << 20})
+	if err := engine.Client().TagImage(t.Context(), "drift-keep:1", "drift-keep:2"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reading the Images page does not trigger a /system/df recount on image churn.
+	listRes, err := c.dockerImageList(t.Context(), &agentv1.DockerInventoryListCall{})
+	if err != nil {
+		t.Fatalf("dockerImageList after drift: %v", err)
+	}
+	if !slices.ContainsFunc(listRes.GetObjects(), func(obj *v1.DockerObject) bool { return obj.GetName() == "drift-a:1" }) {
+		t.Fatalf("dockerImageList missing live image: %v", listRes.GetObjects())
+	}
+	if dfCalls.Load() != 1 {
+		t.Fatalf("dockerImageList triggered /system/df (%d calls, want 1)", dfCalls.Load())
+	}
+
+	// Preview detects image drift, drops the stale snapshot, starts one background
+	// recount without blocking, and reports ReasonDiskMeasuring.
+	if _, err := c.dockerCleanupPreview(t.Context(), &agentv1.DockerMaintenancePreviewCall{Filters: imageFilters}); resource.ReasonOf(err) != resource.ReasonDiskMeasuring {
+		t.Fatalf("drifted preview err = %v, want ReasonDiskMeasuring", err)
+	}
+	if _, _, err := c.cfg.disks.snapshotMode(t.Context(), false, true); err != nil {
+		t.Fatal(err)
+	}
+	answer, err := c.dockerCleanupPreview(t.Context(), &agentv1.DockerMaintenancePreviewCall{Filters: imageFilters})
+	if err != nil {
+		t.Fatalf("preview after recount failed: %v", err)
+	}
+	if dfCalls.Load() != 2 {
+		t.Fatalf("drifted recount /system/df calls = %d, want 2", dfCalls.Load())
+	}
+	var sawCandidate, sawMultiTag bool
+	for _, row := range answer.GetTargets() {
+		if row.GetName() == "drift-a:1" && row.GetEvidence() != "" && row.GetReason() == reasonUnused {
+			sawCandidate = true
+		}
+		if strings.HasPrefix(row.GetName(), "drift-keep:") && row.GetEvidence() == "" &&
+			row.GetReason() == v1.DockerCleanupReason_DOCKER_CLEANUP_REASON_MULTIPLE_TAGS {
+			sawMultiTag = true
+		}
+	}
+	if !sawCandidate || !sawMultiTag {
+		t.Fatalf("missing drifted image classification candidate=%t multiTag=%t targets=%v", sawCandidate, sawMultiTag, answer.GetTargets())
+	}
+
+	// A burst of further image changes within the 10 s drift floor does not
+	// trigger additional /system/df recounts.
+	advance(2 * time.Second)
+	engine.AddLocalImage("burst-1:1", dockertest.Image{Size: 8 << 20})
+	if _, err := c.dockerCleanupPreview(t.Context(), &agentv1.DockerMaintenancePreviewCall{Filters: imageFilters}); err != nil {
+		t.Fatalf("preview during drift floor failed: %v", err)
+	}
+	advance(5 * time.Second)
+	engine.AddLocalImage("burst-2:1", dockertest.Image{Size: 8 << 20})
+	if _, err := c.dockerCleanupPreview(t.Context(), &agentv1.DockerMaintenancePreviewCall{Filters: imageFilters}); err != nil {
+		t.Fatalf("second preview during drift floor failed: %v", err)
+	}
+	if dfCalls.Load() != 2 {
+		t.Fatalf("burst of image changes within %s ran /system/df %d times, want 2", diskUseDriftMinGap, dfCalls.Load())
+	}
+
+	// Explicit Refresh: true bypasses the drift floor immediately.
+	if _, err := c.dockerCleanupPreview(t.Context(), &agentv1.DockerMaintenancePreviewCall{Filters: imageFilters, Refresh: true}); resource.ReasonOf(err) != resource.ReasonDiskMeasuring {
+		t.Fatalf("explicit refresh during drift floor err = %v, want ReasonDiskMeasuring", err)
+	}
+	if _, _, err := c.cfg.disks.snapshotMode(t.Context(), false, true); err != nil {
+		t.Fatal(err)
+	}
+	afterBurstRefresh, err := c.dockerCleanupPreview(t.Context(), &agentv1.DockerMaintenancePreviewCall{Filters: imageFilters})
+	if err != nil {
+		t.Fatalf("preview after explicit refresh failed: %v", err)
+	}
+	if dfCalls.Load() != 3 {
+		t.Fatalf("explicit refresh /system/df calls = %d, want 3", dfCalls.Load())
+	}
+	if !slices.ContainsFunc(afterBurstRefresh.GetTargets(), func(row *v1.DockerCleanupTarget) bool {
+		return row.GetName() == "burst-2:1" && row.GetEvidence() != ""
+	}) {
+		t.Fatalf("explicit refresh missed burst-2:1: %v", afterBurstRefresh.GetTargets())
+	}
+
+	// Once the 10 s drift floor elapses, external image drift triggers one new recount.
+	advance(diskUseDriftMinGap)
+	engine.AddLocalImage("after-window:1", dockertest.Image{Size: 8 << 20})
+	if _, err := c.dockerCleanupPreview(t.Context(), &agentv1.DockerMaintenancePreviewCall{Filters: imageFilters}); resource.ReasonOf(err) != resource.ReasonDiskMeasuring {
+		t.Fatalf("drifted preview after floor err = %v, want ReasonDiskMeasuring", err)
+	}
+	if _, _, err := c.cfg.disks.snapshotMode(t.Context(), false, true); err != nil {
+		t.Fatal(err)
+	}
+	if dfCalls.Load() != 4 {
+		t.Fatalf("recount after drift floor /system/df calls = %d, want 4", dfCalls.Load())
+	}
+
+	// Refresh: true while a /system/df count is already in flight does not start
+	// a concurrent count, and invalidates the in-flight count so pre-change results
+	// are discarded rather than cached for 60 s.
+	releaseDF := make(chan struct{})
+	dfStarted := make(chan struct{})
+	var holdDF atomic.Bool
+	holdDF.Store(true)
+	engine.Intercept(func(r *http.Request) error {
+		if strings.HasSuffix(r.URL.Path, "/system/df") {
+			dfCalls.Add(1)
+			if holdDF.CompareAndSwap(true, false) {
+				close(dfStarted)
+				<-releaseDF
+			}
+		}
+		return nil
+	})
+	if _, err := c.dockerCleanupPreview(t.Context(), &agentv1.DockerMaintenancePreviewCall{Refresh: true}); resource.ReasonOf(err) != resource.ReasonDiskMeasuring {
+		close(releaseDF)
+		t.Fatalf("initial refresh err = %v, want ReasonDiskMeasuring", err)
+	}
+	select {
+	case <-dfStarted:
+	case <-t.Context().Done():
+		close(releaseDF)
+		t.Fatal("background /system/df count did not start before test context ended")
+	}
+	c.cfg.disks.mu.Lock()
+	inFlight := c.cfg.disks.running
+	c.cfg.disks.mu.Unlock()
+	if inFlight == nil {
+		close(releaseDF)
+		t.Fatal("expected an in-flight disk measurement")
+	}
+
+	used := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	cacheRec := docker.DiskUsageCache{ID: strings.Repeat("r", 25), CreatedAt: used, LastUsedAt: &used, Size: 4096}
+	engine.SetBuildCache(cacheRec)
+
+	if _, err := c.dockerCleanupPreview(t.Context(), &agentv1.DockerMaintenancePreviewCall{Refresh: true}); resource.ReasonOf(err) != resource.ReasonDiskMeasuring {
+		close(releaseDF)
+		t.Fatalf("concurrent refresh err = %v, want ReasonDiskMeasuring", err)
+	}
+	if dfCalls.Load() != 5 {
+		close(releaseDF)
+		t.Fatalf("concurrent refresh started a second /system/df (%d calls, want 5)", dfCalls.Load())
+	}
+	close(releaseDF)
+	select {
+	case <-inFlight.done:
+	case <-t.Context().Done():
+		t.Fatal("in-flight /system/df count did not finish before test context ended")
+	}
+	if !inFlight.invalidated {
+		t.Fatal("in-flight count was not invalidated by concurrent Refresh")
+	}
+	// The invalidated pre-change count was discarded, so the next poll kicks off
+	// a fresh count that picks up the build cache added mid-flight.
+	if _, err := c.dockerCleanupPreview(t.Context(), &agentv1.DockerMaintenancePreviewCall{}); resource.ReasonOf(err) != resource.ReasonDiskMeasuring {
+		t.Fatalf("preview after invalidated in-flight count err = %v, want ReasonDiskMeasuring", err)
+	}
+	if _, _, err := c.cfg.disks.snapshotMode(t.Context(), false, true); err != nil {
+		t.Fatal(err)
+	}
+	if dfCalls.Load() != 6 {
+		t.Fatalf("post-invalidation recount /system/df calls = %d, want 6", dfCalls.Load())
+	}
+	refreshed, err := c.dockerCleanupPreview(t.Context(), &agentv1.DockerMaintenancePreviewCall{})
+	if err != nil {
+		t.Fatalf("preview after explicit refresh: %v", err)
+	}
+	if !slices.ContainsFunc(refreshed.GetTargets(), func(row *v1.DockerCleanupTarget) bool {
+		return row.GetKind() == cleanupCache && row.GetEngineId() == cacheRec.ID && row.GetEvidence() != ""
+	}) {
+		t.Fatalf("recount after concurrent refresh did not pick up new build cache: %v", refreshed.GetTargets())
+	}
+}
+
+func TestImageInventoryHashIgnoresTagAndDigestOrder(t *testing.T) {
+	idA := "sha256:" + strings.Repeat("a", 64)
+	idB := "sha256:" + strings.Repeat("b", 64)
+	dig1 := "example/app@sha256:" + strings.Repeat("1", 64)
+	dig2 := "example/app@sha256:" + strings.Repeat("2", 64)
+
+	first := []docker.InventoryImage{
+		{
+			ID:          idA,
+			RepoTags:    []string{"example/app:1", "example/app:2", "example/app:1"},
+			RepoDigests: []string{dig1, dig2},
+		},
+		{
+			ID:          idB,
+			RepoTags:    []string{"<none>:<none>"},
+			RepoDigests: []string{"<none>@<none>"},
+		},
+	}
+	permuted := []docker.InventoryImage{
+		{
+			ID:          idB,
+			RepoTags:    nil,
+			RepoDigests: nil,
+		},
+		{
+			ID:          idA,
+			RepoTags:    []string{"example/app:2", "example/app:1"},
+			RepoDigests: []string{dig2, dig1, dig2},
+		},
+	}
+	if got, want := imageInventoryHash(permuted), imageInventoryHash(first); got != want {
+		t.Fatalf("permuted image inventory changed hash: %s != %s", got, want)
+	}
+
+	changedTag := []docker.InventoryImage{
+		{
+			ID:          idA,
+			RepoTags:    []string{"example/app:1", "example/app:3"},
+			RepoDigests: []string{dig1, dig2},
+		},
+		first[1],
+	}
+	if imageInventoryHash(changedTag) == imageInventoryHash(first) {
+		t.Fatal("adding or renaming a tag did not change imageInventoryHash")
+	}
+
+	changedDigest := []docker.InventoryImage{
+		{
+			ID:          idA,
+			RepoTags:    []string{"example/app:1", "example/app:2"},
+			RepoDigests: []string{dig1},
+		},
+		first[1],
+	}
+	if imageInventoryHash(changedDigest) == imageInventoryHash(first) {
+		t.Fatal("removing a digest did not change imageInventoryHash")
+	}
+}
