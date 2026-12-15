@@ -410,6 +410,13 @@ message Backup {
   bool downloadable_off_site = 85;
   // The archive's filename, before the .sealed suffix of an off-site copy.
   string download_name = 86;
+  // Whether the backup's environment was protected when captured (ADR 0139).
+  // Unset for backups captured before this record existed.
+  optional bool environment_protected = 750;
+  // Whether the backup's database was owned exclusively by its environment when
+  // captured, with no incoming cross-environment links or shared users (ADR 0139).
+  // Unset for backups captured before this record existed or when unreadable.
+  optional bool exclusive_owner = 751;
 }
 
 // BackupCopy says where a backup stands on its destination.

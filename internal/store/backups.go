@@ -63,26 +63,51 @@ type Backup struct {
 	// OldPrimaryCopy restores separately so its writes and replication state
 	// never replace a running database's.
 	OldPrimaryCopy bool
+	// EnvironmentProtected records whether the backup's environment was protected
+	// at capture time (ADR 0139). Nil means unknown (captured before this record).
+	EnvironmentProtected *bool
+	// ExclusiveOwner records whether the backup's database had no external links
+	// or shared users at capture time (ADR 0139). Nil means unknown.
+	ExclusiveOwner *bool
 }
 
-const backupColumns = `id, environment_id, volume, volume_id, server_id, state, method, database_name, size_bytes, sha256, files_changed, actor, error, started_at, finished_at, policy_id, destination, copy_key, copy_bytes, copy_error, off_server, sealed_with, fetch_error, one_database, for_link, website_id, website_path, copy_seal_version, old_primary_copy`
+const backupColumns = `id, environment_id, volume, volume_id, server_id, state, method, database_name, size_bytes, sha256, files_changed, actor, error, started_at, finished_at, policy_id, destination, copy_key, copy_bytes, copy_error, off_server, sealed_with, fetch_error, one_database, for_link, website_id, website_path, copy_seal_version, old_primary_copy, environment_protected, exclusive_owner`
+
+func boolIntPtr(v sql.NullInt64) *bool {
+	if !v.Valid {
+		return nil
+	}
+	b := v.Int64 != 0
+	return &b
+}
+
+func nullBoolInt(b *bool) any {
+	if b == nil {
+		return nil
+	}
+	if *b {
+		return 1
+	}
+	return 0
+}
 
 func scanBackup(row interface{ Scan(...any) error }) (Backup, error) {
 	var b Backup
 	var started int64
-	var finished sql.NullInt64
-	err := row.Scan(&b.ID, &b.EnvironmentID, &b.Volume, &b.VolumeID, &b.ServerID, &b.State, &b.Method, &b.Database, &b.SizeBytes, &b.SHA256, &b.FilesChanged, &b.Actor, &b.Error, &started, &finished, &b.PolicyID, &b.Destination, &b.CopyKey, &b.CopyBytes, &b.CopyError, &b.OffServer, &b.SealedWith, &b.FetchError, &b.OneDatabase, &b.ForLink, &b.WebsiteID, &b.WebsitePath, &b.CopySealVersion, &b.OldPrimaryCopy)
+	var finished, envProtected, exclusiveOwner sql.NullInt64
+	err := row.Scan(&b.ID, &b.EnvironmentID, &b.Volume, &b.VolumeID, &b.ServerID, &b.State, &b.Method, &b.Database, &b.SizeBytes, &b.SHA256, &b.FilesChanged, &b.Actor, &b.Error, &started, &finished, &b.PolicyID, &b.Destination, &b.CopyKey, &b.CopyBytes, &b.CopyError, &b.OffServer, &b.SealedWith, &b.FetchError, &b.OneDatabase, &b.ForLink, &b.WebsiteID, &b.WebsitePath, &b.CopySealVersion, &b.OldPrimaryCopy, &envProtected, &exclusiveOwner)
 	if err != nil {
 		return Backup{}, err
 	}
 	b.StartedAt, b.FinishedAt = fromMillis(started), timePtr(finished)
+	b.EnvironmentProtected, b.ExclusiveOwner = boolIntPtr(envProtected), boolIntPtr(exclusiveOwner)
 	return b, nil
 }
 
 // CreateBackup records a backup that's starting.
 func (t *Tx) CreateBackup(ctx context.Context, b Backup) error {
-	_, err := t.exec(ctx, `INSERT INTO backups (id, environment_id, volume, volume_id, server_id, state, actor, started_at, policy_id, destination, one_database, for_link, website_id, website_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		b.ID, b.EnvironmentID, b.Volume, b.VolumeID, b.ServerID, b.State, b.Actor, millis(b.StartedAt), b.PolicyID, b.Destination, b.OneDatabase, b.ForLink, b.WebsiteID, b.WebsitePath)
+	_, err := t.exec(ctx, `INSERT INTO backups (id, environment_id, volume, volume_id, server_id, state, actor, started_at, policy_id, destination, one_database, for_link, website_id, website_path, environment_protected, exclusive_owner) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		b.ID, b.EnvironmentID, b.Volume, b.VolumeID, b.ServerID, b.State, b.Actor, millis(b.StartedAt), b.PolicyID, b.Destination, b.OneDatabase, b.ForLink, b.WebsiteID, b.WebsitePath, nullBoolInt(b.EnvironmentProtected), nullBoolInt(b.ExclusiveOwner))
 	if err != nil {
 		return fmt.Errorf("can't record backup %s: %w", b.ID, err)
 	}

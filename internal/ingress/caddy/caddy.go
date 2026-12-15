@@ -1097,6 +1097,26 @@ func signInCookiesSet() map[string][]replacement {
 	return map[string][]replacement{"Set-Cookie": {{SearchRegexp: `(?i)^\s*__host-dw_.*$`, Replace: ""}}}
 }
 
+// previewCookieDomainRegexp strips any Domain attribute from a Set-Cookie
+// response header so preview cookies stay host-only (ADR 0139).
+const previewCookieDomainRegexp = `(?i);\s*domain\s*=[^;]*`
+
+// applyPreviewResponseHeaders adds preview browser isolation headers: strips
+// Domain from Set-Cookie and forces X-Robots-Tag: noindex (ADR 0139).
+func applyPreviewResponseHeaders(ops *headerOps) {
+	if ops.Replace == nil {
+		ops.Replace = map[string][]replacement{}
+	}
+	ops.Replace["Set-Cookie"] = append(slices.Clone(ops.Replace["Set-Cookie"]), replacement{
+		SearchRegexp: previewCookieDomainRegexp,
+		Replace:      "",
+	})
+	if ops.Set == nil {
+		ops.Set = map[string][]string{}
+	}
+	ops.Set["X-Robots-Tag"] = []string{"noindex"}
+}
+
 // signInURI is what a route's step asks its agent, which names the route.
 func signInURI(id string) string { return "/route/" + id }
 
@@ -1236,6 +1256,9 @@ func guarded(h *headers, r ingress.Route) *headers {
 	// in as someone it chose (#598's review, New 3). The agent's own answers go back
 	// from the step that asks it, which this doesn't touch.
 	h.Response = &headerOps{Replace: signInCookiesSet()}
+	if r.Preview {
+		applyPreviewResponseHeaders(h.Response)
+	}
 	if keepsOut(r) {
 		h.Response.Add = map[string][]string{"Cache-Control": {"private"}}
 	}
@@ -2149,6 +2172,9 @@ func readRoute(raw json.RawMessage) (ingress.Route, bool) {
 		}
 	}
 	out.PlainForAnyone = out.Plain && r.Match[0].RemoteIP == nil
+	if proxy.Headers != nil && proxy.Headers.Response != nil && slices.Equal(proxy.Headers.Response.Set["X-Robots-Tag"], []string{"noindex"}) {
+		out.Preview = true
+	}
 	headersOurs := headersAreOurs(raw, out)
 	if out.Redirect != nil {
 		// A redirect answers with what readRedirect read alone, and keeps no one out,
@@ -2281,8 +2307,11 @@ func headersAreOurs(raw json.RawMessage, read ingress.Route) bool {
 			with.Response = &headerOps{}
 		}
 		with.Response.Replace = signInCookiesSet()
+		if read.Preview {
+			applyPreviewResponseHeaders(with.Response)
+		}
 		all = append(all, with)
-		if read.SignIn == "" {
+		if read.SignIn == "" && !read.Preview {
 			without := cloneHeaders(h)
 			without.Request.Replace = nil
 			if without.Response != nil {

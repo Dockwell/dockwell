@@ -151,6 +151,9 @@ const BuildLabelKey = "dockwell.build"
 // Never a value.
 const LabelKey = "dockwell.uses"
 
+// PreviewLabelKey marks a container running a preview service (ADR 0139).
+const PreviewLabelKey = "dockwell.preview"
+
 // Label is the LabelKey label for a service, or empty when it uses
 // nothing.
 func Label(svc *resourcev1.Service) string {
@@ -188,6 +191,12 @@ func App(svc *resourcev1.Service, env map[string]string) *resourcev1.Container {
 			app.Labels = map[string]string{}
 		}
 		app.Labels[BuildLabelKey] = buildLabel(b)
+	}
+	if svc.GetPreview() {
+		if app.Labels == nil {
+			app.Labels = map[string]string{}
+		}
+		app.Labels[PreviewLabelKey] = "true"
 	}
 	return app
 }
@@ -293,6 +302,15 @@ func Use(svc *resourcev1.Service, u resource.Use) {
 // the container isn't running with it.
 func Restore(c *resourcev1.Container) (*resourcev1.Service, error) {
 	svc := &resourcev1.Service{Runs: &resourcev1.Service_App{App: c}}
+	if v, ok := c.GetLabels()[PreviewLabelKey]; ok {
+		if v == "true" {
+			svc.Preview = true
+		}
+		delete(c.Labels, PreviewLabelKey)
+		if len(c.Labels) == 0 {
+			c.Labels = nil
+		}
+	}
 	if label, ok := c.GetLabels()[BuildLabelKey]; ok {
 		b, err := readBuildLabel(label)
 		if err != nil {

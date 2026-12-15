@@ -307,6 +307,12 @@ const (
 	ChangeSummaryKind_CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA ChangeSummaryKind = 692
 	// Review and finish a confirmed failover's remaining deployments (ADR 0137).
 	ChangeSummaryKind_CHANGE_SUMMARY_KIND_FINISH_DATABASE_FAILOVER ChangeSummaryKind = 693
+	// preview, branch, commit for opening a preview environment (ADR 0139).
+	ChangeSummaryKind_CHANGE_SUMMARY_KIND_OPEN_PREVIEW ChangeSummaryKind = 750
+	// preview, branch, commit for redeploying a preview environment (ADR 0139).
+	ChangeSummaryKind_CHANGE_SUMMARY_KIND_REDEPLOY_PREVIEW ChangeSummaryKind = 751
+	// preview, reason for closing or expiring a preview environment (ADR 0139).
+	ChangeSummaryKind_CHANGE_SUMMARY_KIND_CLOSE_PREVIEW ChangeSummaryKind = 752
 )
 
 // Enum value maps for ChangeSummaryKind.
@@ -344,6 +350,9 @@ var (
 		691: "CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY",
 		692: "CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA",
 		693: "CHANGE_SUMMARY_KIND_FINISH_DATABASE_FAILOVER",
+		750: "CHANGE_SUMMARY_KIND_OPEN_PREVIEW",
+		751: "CHANGE_SUMMARY_KIND_REDEPLOY_PREVIEW",
+		752: "CHANGE_SUMMARY_KIND_CLOSE_PREVIEW",
 	}
 	ChangeSummaryKind_value = map[string]int32{
 		"CHANGE_SUMMARY_KIND_UNSPECIFIED":              0,
@@ -378,6 +387,9 @@ var (
 		"CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY": 691,
 		"CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA": 692,
 		"CHANGE_SUMMARY_KIND_FINISH_DATABASE_FAILOVER": 693,
+		"CHANGE_SUMMARY_KIND_OPEN_PREVIEW":             750,
+		"CHANGE_SUMMARY_KIND_REDEPLOY_PREVIEW":         751,
+		"CHANGE_SUMMARY_KIND_CLOSE_PREVIEW":            752,
 	}
 )
 
@@ -8208,8 +8220,11 @@ type Plan struct {
 	// True when applying this plan arms or loosens automatic database failover,
 	// requiring a fingerprint-bound passkey (ADR 0137, block 690 to 699).
 	ArmsDatabaseFailover bool `protobuf:"varint,690,opt,name=arms_database_failover,json=armsDatabaseFailover,proto3" json:"arms_database_failover,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// True when this plan tears down a preview environment whose deletions are
+	// verified against engine-written provenance at apply (ADR 0139).
+	PreviewTeardown bool `protobuf:"varint,750,opt,name=preview_teardown,json=previewTeardown,proto3" json:"preview_teardown,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Plan) Reset() {
@@ -8343,6 +8358,13 @@ func (x *Plan) GetRollout() *PlanRollout {
 func (x *Plan) GetArmsDatabaseFailover() bool {
 	if x != nil {
 		return x.ArmsDatabaseFailover
+	}
+	return false
+}
+
+func (x *Plan) GetPreviewTeardown() bool {
+	if x != nil {
+		return x.PreviewTeardown
 	}
 	return false
 }
@@ -9855,9 +9877,12 @@ type PlanStep struct {
 	// The port paths, by key, of links to a database on another server that this
 	// step's service reads there: its agent makes the environment's bridge, and the
 	// service doesn't start until each path is held at both ends (ADR 0134).
-	PortPaths     []string `protobuf:"bytes,680,rep,name=port_paths,json=portPaths,proto3" json:"port_paths,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	PortPaths []string `protobuf:"bytes,680,rep,name=port_paths,json=portPaths,proto3" json:"port_paths,omitempty"`
+	// Engine-written storage identity for a preview volume step, verified by the
+	// agent on create and immediate removal (ADR 0139).
+	StorageIdentity string `protobuf:"bytes,750,opt,name=storage_identity,json=storageIdentity,proto3" json:"storage_identity,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *PlanStep) Reset() {
@@ -10301,6 +10326,13 @@ func (x *PlanStep) GetPortPaths() []string {
 		return x.PortPaths
 	}
 	return nil
+}
+
+func (x *PlanStep) GetStorageIdentity() string {
+	if x != nil {
+		return x.StorageIdentity
+	}
+	return ""
 }
 
 // UpdateScheduleReview records how to read the schedule's field changes.
@@ -18058,7 +18090,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\aaccount\x18\x01 \x01(\tR\aaccount\x12-\n" +
 	"\x05scope\x18\x02 \x01(\x0e2\x17.dockwell.v1.TokenScopeR\x05scope\x12\x12\n" +
 	"\x04host\x18\n" +
-	" \x01(\tR\x04host\"\xfc\x05\n" +
+	" \x01(\tR\x04host\"\xa8\x06\n" +
 	"\x04Plan\x129\n" +
 	"\x18stale_postgres_promotion\x18\xb2\x03 \x01(\bR\x16stalePostgresPromotion\x12 \n" +
 	"\vfingerprint\x18\x01 \x01(\tR\vfingerprint\x122\n" +
@@ -18077,7 +18109,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x06places\x18\t \x03(\v2\x16.dockwell.v1.PlanPlaceR\x06places\x125\n" +
 	"\aremoves\x18\x8c\x01 \x01(\v2\x1a.dockwell.v1.ServerRemovalR\aremoves\x123\n" +
 	"\arollout\x18\x96\x01 \x01(\v2\x18.dockwell.v1.PlanRolloutR\arollout\x125\n" +
-	"\x16arms_database_failover\x18\xb2\x05 \x01(\bR\x14armsDatabaseFailoverB\x15\n" +
+	"\x16arms_database_failover\x18\xb2\x05 \x01(\bR\x14armsDatabaseFailover\x12*\n" +
+	"\x10preview_teardown\x18\xee\x05 \x01(\bR\x0fpreviewTeardownB\x15\n" +
 	"\x13_mesh_needs_passkey\"G\n" +
 	"\tPlanPlace\x12\x18\n" +
 	"\aproject\x18\x01 \x01(\tR\aproject\x12 \n" +
@@ -18202,7 +18235,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\aremoved\x18\x04 \x01(\bR\aremoved\x125\n" +
 	"\bdowntime\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\bdowntime\x12+\n" +
 	"\x05steps\x18\x06 \x03(\v2\x15.dockwell.v1.PlanStepR\x05steps\x12>\n" +
-	"\runtil_healthy\x18\a \x01(\v2\x19.google.protobuf.DurationR\funtilHealthy\"\xd8\x16\n" +
+	"\runtil_healthy\x18\a \x01(\v2\x19.google.protobuf.DurationR\funtilHealthy\"\x84\x17\n" +
 	"\bPlanStep\x127\n" +
 	"\atoolbox\x18\x93\x03 \x01(\v2\x1c.dockwell.v1.HostToolboxPlanR\atoolbox\x12C\n" +
 	"\rdocker_daemon\x18\x91\x03 \x01(\v2\x1d.dockwell.v1.DockerDaemonPlanR\fdockerDaemon\x12R\n" +
@@ -18271,7 +18304,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x18update_schedule_evidence\x18\x9e\x05 \x01(\tR\x16updateScheduleEvidence\x12K\n" +
 	"\x0fupdate_schedule\x18\x9f\x05 \x01(\v2!.dockwell.v1.UpdateScheduleReviewR\x0eupdateSchedule\x12\x1e\n" +
 	"\n" +
-	"port_paths\x18\xa8\x05 \x03(\tR\tportPaths\"\x93\x04\n" +
+	"port_paths\x18\xa8\x05 \x03(\tR\tportPaths\x12*\n" +
+	"\x10storage_identity\x18\xee\x05 \x01(\tR\x0fstorageIdentity\"\x93\x04\n" +
 	"\x14UpdateScheduleReview\x12(\n" +
 	"\x10server_time_zone\x18\x01 \x01(\tR\x0eserverTimeZone\x129\n" +
 	"\x19server_utc_offset_seconds\x18\x02 \x01(\x05R\x16serverUtcOffsetSeconds\x12#\n" +
@@ -18957,8 +18991,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x1cSYSTEM_SERVICE_GUARD_NETWORK\x10\x04\x1a\v\xa2\xbb\x18\aNetwork\x12/\n" +
 	"\x1dSYSTEM_SERVICE_GUARD_FIREWALL\x10\x05\x1a\f\xa2\xbb\x18\bFirewall\x12+\n" +
 	"\x1bSYSTEM_SERVICE_GUARD_SYSTEM\x10\x06\x1a\n" +
-	"\xa2\xbb\x18\x06System*\xcc\n" +
-	"\n" +
+	"\xa2\xbb\x18\x06System*\xc6\v\n" +
 	"\x11ChangeSummaryKind\x12#\n" +
 	"\x1fCHANGE_SUMMARY_KIND_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dCHANGE_SUMMARY_KIND_BUILD_APP\x10\x01\x12!\n" +
@@ -18992,7 +19025,10 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"&CHANGE_SUMMARY_KIND_AUTOMATIC_FAILOVER\x10\xb2\x05\x121\n" +
 	",CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY\x10\xb3\x05\x121\n" +
 	",CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA\x10\xb4\x05\x121\n" +
-	",CHANGE_SUMMARY_KIND_FINISH_DATABASE_FAILOVER\x10\xb5\x05*\x8f\x01\n" +
+	",CHANGE_SUMMARY_KIND_FINISH_DATABASE_FAILOVER\x10\xb5\x05\x12%\n" +
+	" CHANGE_SUMMARY_KIND_OPEN_PREVIEW\x10\xee\x05\x12)\n" +
+	"$CHANGE_SUMMARY_KIND_REDEPLOY_PREVIEW\x10\xef\x05\x12&\n" +
+	"!CHANGE_SUMMARY_KIND_CLOSE_PREVIEW\x10\xf0\x05*\x8f\x01\n" +
 	"\x0eDeployProvider\x12\x1f\n" +
 	"\x1bDEPLOY_PROVIDER_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eDEPLOY_PROVIDER_GITHUB_ACTIONS\x10\x01\x12\x1d\n" +

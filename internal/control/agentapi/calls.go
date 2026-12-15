@@ -575,7 +575,7 @@ func (a *Agents) open(server, name string, hello *agentv1.Hello, send func(*agen
 		retiredDatabaseExport: hello.GetRetiredDatabaseExport(),
 		agents:                a, sftpBackups: hello.GetSftpBackups(), backupSealVersion: hello.GetBackupSealVersion(), testsSFTPDestinations: hello.GetTestsSftpDestinations(), keepsControlBackups: hello.GetKeepsControlBackups(), guardsWaysIn: hello.GetGuardsWaysIn(), readsUpdates: hello.GetUpdates(), managesFiles: hello.GetManagesFiles(), transfersFiles: hello.GetTransfersFiles(), archivesFiles: hello.GetArchivesFiles(), filesRest: hello.GetFilesRest(), downloadsBackups: hello.GetDownloadsBackups(), managesSSH: hello.GetManagesSsh(), managesFirewall: hello.GetManagesFirewall(), takesOverUFW: hello.GetTakesOverUfw(), guardsDockerUDP: hello.GetGuardsDockerUdp(), readsTerminalCwd: hello.GetReadsTerminalCwd(), externalContainerControls: hello.GetExternalContainerControls(), movesFleetRangeNetworks: hello.GetMovesFleetRangeNetworks(), managedContainerPause: hello.GetManagedContainerPause(), pagesListings: hello.GetPagesListings(), firstPasswords: hello.GetFirstPasswords(), clickHouseBackups: hello.GetClickhouseBackups(), forwards: hello.GetForwards(), drills: hello.GetDrills(), readsOnePanel: hello.GetReadsOnepanel(), terminals: hello.GetTerminals(), sharesTerminals: hello.GetSharesTerminals(), containerTerminals: hello.GetContainerTerminals(), databaseConsole: hello.GetDatabaseConsole(), databaseImports: hello.GetDatabaseImports(), postgresReplicas: hello.GetPostgresReplicas(), databaseFailoverLease: hello.GetDatabaseFailoverLease(), databaseFailoverLeaseProblem: hello.GetDatabaseFailoverLeaseProblem(), databaseFailoverStates: slices.Clone(hello.GetDatabaseFailoverStates()), databaseFailoverSync: hello.GetDatabaseFailoverSync(), databaseFailoverEngines: hello.GetDatabaseFailoverEngines(), portPaths: hello.GetPortPaths(), sameEnvironmentPortChecks: hello.GetSameEnvironmentPortChecks(), cacheSessionRevocation: hello.GetCacheSessionRevocation(), fleetCacheCheck: hello.GetFleetCacheCheck(), databaseReplicaEngines: hello.GetDatabaseReplicaEngines(), fleetVolumes: hello.GetFleetVolumeMoves(), openTerminals: slices.Clone(hello.GetOpenTerminals()), opened: time.Now(), server: server, name: newSessionName(name), version: hello.GetBuild().GetVersion(), send: send, deliveryKey: slices.Clone(hello.GetDeliveryKey()), writesReferences: hello.GetWritesReferences(), makesFolders: hello.GetMakesFolders(), keepsRoutesPrivate: hello.GetKeepsRoutesPrivate(),
 		ownSettings: hello.GetOwnSettings(), writesFiles: hello.GetWritesFiles(), mountsSecretFiles: hello.GetMountsSecretFiles(), ownsVolumes: hello.GetOwnsVolumes(), followsPace: hello.GetFollowsPace(), bootID: hello.GetBootId(), actsOnUnits: hello.GetActsOnUnits(), upgradesItself: hello.GetUpgradesItself(), probesConnections: hello.GetProbesConnections(), readsTunnels: hello.GetReadsTunnels(), makesAppOwners: hello.GetMakesAppOwners(), readsAppPorts: hello.GetReadsAppPorts(), readsSockets: hello.GetReadsSockets(), readsLogWindows: hello.GetReadsLogWindows(), dockerCapabilities: hello.GetDockerCapabilities(), signsIn: hello.GetSignsIn(), restoresRouteSignIn: hello.GetRestoresRouteSignIn(), registryLogins: hello.GetRegistryLogins(), handsBuildLogins: hello.GetBuildLogins(), fleetImages: hello.GetFleetImages(), handsGitAuth: hello.GetBuildGitAuth(), handsGitBundle: hello.GetBuildGitBundle(), links: hello.GetLinks(), oneDatabaseBackups: hello.GetOneDatabaseBackups(),
-		followsControlMoves: hello.GetFollowsControlMoves(), loadsCertificates: hello.GetLoadsCertificates(), balancesFleet: hello.GetBalancesFleet(), fleetAddress: hello.GetFleetAddress(), fleetAddressProblem: hello.GetFleetAddressProblem(), fleetAddressReason: hello.GetFleetAddressReason(), websiteHandy: hello.GetWebsiteHandy(), hostToolbox: hello.GetHostToolbox(), hostToolboxRecovery: hello.GetHostToolboxRecoveryError(), readsPanels: hello.GetReadsPanels(), stopsPanels: hello.GetStopsPanels(), remakesSwarmApps: hello.GetRemakesSwarmApps(), runsHostAccess: hello.GetRunsHostAccess(), servesRedirects: hello.GetServesRedirects(), checksPanelDomains: hello.GetChecksPanelDomains(), readsTakenReferences: hello.GetReadsTakenReferences(), volumeMoves: hello.GetVolumeMoves(),
+		followsControlMoves: hello.GetFollowsControlMoves(), loadsCertificates: hello.GetLoadsCertificates(), balancesFleet: hello.GetBalancesFleet(), fleetAddress: hello.GetFleetAddress(), fleetAddressProblem: hello.GetFleetAddressProblem(), fleetAddressReason: hello.GetFleetAddressReason(), websiteHandy: hello.GetWebsiteHandy(), hostToolbox: hello.GetHostToolbox(), hostToolboxRecovery: hello.GetHostToolboxRecoveryError(), readsPanels: hello.GetReadsPanels(), stopsPanels: hello.GetStopsPanels(), remakesSwarmApps: hello.GetRemakesSwarmApps(), runsHostAccess: hello.GetRunsHostAccess(), servesRedirects: hello.GetServesRedirects(), checksPanelDomains: hello.GetChecksPanelDomains(), readsTakenReferences: hello.GetReadsTakenReferences(), volumeMoves: hello.GetVolumeMoves(), previewStorage: hello.GetPreviewStorage(),
 		pending: map[uint64]chan *agentv1.CallResult{}, progress: map[uint64]func(resource.Activity){}, outcomes: map[uint64]func(resource.Outcome){}, done: make(chan struct{}),
 		kicked: make(chan struct{}),
 	}
@@ -786,6 +786,7 @@ type Session struct {
 	// portPaths says the agent keeps the port paths of links across servers
 	// (Hello.port_paths, ADR 0134).
 	portPaths                 bool
+	previewStorage            bool
 	sameEnvironmentPortChecks bool
 	cacheSessionRevocation    bool
 	fleetCacheCheck           bool
@@ -1585,6 +1586,10 @@ func (s *Session) Plan(ctx context.Context, desired []resource.Desired) ([]resou
 			}
 		}
 		dr.MoveVolumeFrom = d.MoveVolumeFrom
+		dr.StorageIdentity = d.StorageIdentity
+		if !s.previewStorage && needsPreviewStorage(d.StorageIdentity, d.Spec) {
+			return nil, fault.New(ErrOlderAgent, "%s's agent does not support preview storage isolation, so this preview cannot run there. Update the agent on %s and try again", s.name, s.name)
+		}
 		if m := d.Move; m != nil {
 			dr.MoveDatabase = &agentv1.MoveDatabase{BackupId: m.Backup, FromVolume: m.From, ToVolume: m.To, ChangeId: m.Change, FinishOnly: m.Finish}
 		}
@@ -1756,6 +1761,9 @@ func (s *Session) Apply(ctx context.Context, step resource.Step, desired proto.M
 	if distributed && !s.fleetImages {
 		return fault.New(ErrOlderAgent, "update the agent before deploying this distributed build")
 	}
+	if !s.previewStorage && needsPreviewStorage(step.StorageIdentity, desired) {
+		return fault.New(ErrOlderAgent, "%s's agent does not support preview storage isolation, so this preview cannot run there. Update the agent on %s and try again", s.name, s.name)
+	}
 	if spec, _ := desired.(*resourcev1.Network); !s.DockerStorage() && (step.DockerStorageGuard != nil || spec.GetIpam() != nil) {
 		return fault.New(ErrOlderAgent, "update the agent to apply this Docker storage plan")
 	}
@@ -1827,6 +1835,7 @@ func (s *Session) Apply(ctx context.Context, step resource.Step, desired proto.M
 		return err
 	}
 	dr.ExactRestartId = step.ExactRestart
+	dr.StorageIdentity = step.StorageIdentity
 	dr.ScopeName = s.scopeName(ctx, step.Ref)
 	// A restore into a new database, from a staged dump upload, or of a website folder
 	// passes its source alongside the step, as the step's plan doesn't carry From, ImportID or HostPath.

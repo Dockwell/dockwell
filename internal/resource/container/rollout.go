@@ -807,9 +807,12 @@ func (d *Docker) startFirst(ctx context.Context, t Target, spec *resourcev1.Cont
 	if keep != nil && keep.temp && slices.ContainsFunc(others, func(o *instance) bool { return o.number == keep.number }) {
 		others, keep = append(others, keep), nil
 	}
-	for _, old := range others {
-		if err := d.keep(ctx, t, covered(old.Container, spec)); err != nil {
-			return err
+	isPreview := spec.GetLabels()[binding.PreviewLabelKey] == "true"
+	if !isPreview {
+		for _, old := range others {
+			if err := d.keep(ctx, t, covered(old.Container, spec)); err != nil {
+				return err
+			}
 		}
 	}
 	if keep != nil && keep.temp {
@@ -1083,12 +1086,15 @@ func (d *Docker) stopFirst(ctx context.Context, t Target, spec *resourcev1.Conta
 			return owned(Target{Name: final, Project: t.Project, Service: t.Service}, c)
 		}
 	}
-	for _, old := range others {
-		if keep != nil && old.ID == keep.ID {
-			continue
-		}
-		if err := d.keep(ctx, t, covered(old.Container, spec)); err != nil {
-			return err
+	isPreview := spec.GetLabels()[binding.PreviewLabelKey] == "true"
+	if !isPreview {
+		for _, old := range others {
+			if keep != nil && old.ID == keep.ID {
+				continue
+			}
+			if err := d.keep(ctx, t, covered(old.Container, spec)); err != nil {
+				return err
+			}
 		}
 	}
 	name := final
@@ -1114,8 +1120,10 @@ func (d *Docker) stopFirst(ctx context.Context, t Target, spec *resourcev1.Conta
 				return err
 			}
 			if left != nil {
-				if err := d.keep(ctx, t, imageVolumes(left)); err != nil {
-					return err
+				if !isPreview {
+					if err := d.keep(ctx, t, imageVolumes(left)); err != nil {
+						return err
+					}
 				}
 				if err := d.removeMountedContainer(ctx, left); err != nil {
 					return err
@@ -1395,6 +1403,16 @@ func (d *Docker) make(ctx context.Context, t Target, spec *resourcev1.Container,
 			return "", nil, discard(fmt.Errorf("Docker did not create the container with local image %s. Load it before deploying", pin))
 		}
 	}
+	if spec.GetLabels()[binding.PreviewLabelKey] == "true" {
+		if err := d.verifyPreviewMounts(ctx, t, spec, id); err != nil {
+			// Remove the created container together with any anonymous volume Docker made for it.
+			_ = d.Client.RemoveOneOff(ctx, id)
+			d.portChecks.Delete(id)
+			d.firstStarts.Delete(id)
+			undo()
+			return "", nil, resource.FailedAt(err, time.Now())
+		}
+	}
 	if want := spec.GetDesiredRunState(); want != 0 {
 		record := runRecord{State: want, Policy: spec.GetRestart(), Retries: spec.GetRestartRetries()}
 		if err := d.rememberRun(id, record); err != nil {
@@ -1473,3 +1491,35 @@ func rolloutImage(spec *resourcev1.Container, dec *resource.Decision, old *docke
 
 // numberLabel is the container-number label of what is made at t.
 func numberLabel(t Target) string { return strconv.Itoa(max(t.Number, 1)) }
+
+// verifyPreviewMounts checks before starting a preview container that Docker
+// gave it exactly the planned named preview volumes and no anonymous volumes,
+// bind mounts, or extra mounts (ADR 0139).
+func (d *Docker) verifyPreviewMounts(ctx context.Context, t Target, spec *resourcev1.Container, id string) error {
+	expected := make(map[string]string, len(spec.GetMounts()))
+	for _, m := range spec.GetMounts() {
+		vol := m.GetVolume()
+		if vol == "" || m.GetExternal() {
+			return fmt.Errorf("the preview container %s has a non-preview mount at %s, so it did not start. Remove host mounts and external volumes from the preview and redeploy", t.Name, m.GetTarget())
+		}
+		expected[m.GetTarget()] = t.VolumeName(m)
+	}
+	observed, err := d.Client.InspectContainer(ctx, id)
+	if err != nil {
+		return fmt.Errorf("could not inspect the preview container %s before starting it (%w), so it did not start. Retry the preview deploy", t.Name, err)
+	}
+	seen := make(map[string]bool, len(observed.Mounts))
+	for _, m := range observed.Mounts {
+		wantName, ok := expected[m.Destination]
+		if !ok || m.Type != "volume" || anonymous(m.Name) || m.Name != wantName {
+			return fmt.Errorf("the preview container %s has an unexpected mount at %s (%s %s), so it did not start. Every image VOLUME must be backed by a named preview volume; redeploy the preview", t.Name, m.Destination, m.Type, m.Name)
+		}
+		seen[m.Destination] = true
+	}
+	for dst := range expected {
+		if !seen[dst] {
+			return fmt.Errorf("the preview container %s is missing its planned volume mount at %s, so it did not start. Retry the preview deploy", t.Name, dst)
+		}
+	}
+	return nil
+}

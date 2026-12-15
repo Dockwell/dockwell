@@ -1597,6 +1597,12 @@ enum ChangeSummaryKind {
   CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA = 692;
   // Review and finish a confirmed failover's remaining deployments (ADR 0137).
   CHANGE_SUMMARY_KIND_FINISH_DATABASE_FAILOVER = 693;
+  // preview, branch, commit for opening a preview environment (ADR 0139).
+  CHANGE_SUMMARY_KIND_OPEN_PREVIEW = 750;
+  // preview, branch, commit for redeploying a preview environment (ADR 0139).
+  CHANGE_SUMMARY_KIND_REDEPLOY_PREVIEW = 751;
+  // preview, reason for closing or expiring a preview environment (ADR 0139).
+  CHANGE_SUMMARY_KIND_CLOSE_PREVIEW = 752;
 }
 
 // ChangeFleetAction is how a fleet action went, as a list of them says it.
@@ -1894,6 +1900,9 @@ message Plan {
   // True when applying this plan arms or loosens automatic database failover,
   // requiring a fingerprint-bound passkey (ADR 0137, block 690 to 699).
   bool arms_database_failover = 690;
+  // True when this plan tears down a preview environment whose deletions are
+  // verified against engine-written provenance at apply (ADR 0139).
+  bool preview_teardown = 750;
 }
 
 // PlanPlace is where a plan's resources land, naming only what offers a choice.
@@ -2605,6 +2614,9 @@ message PlanStep {
   // step's service reads there: its agent makes the environment's bridge, and the
   // service doesn't start until each path is held at both ends (ADR 0134).
   repeated string port_paths = 680;
+  // Engine-written storage identity for a preview volume step, verified by the
+  // agent on create and immediate removal (ADR 0139).
+  string storage_identity = 750;
 }
 
 // UpdateScheduleReview records how to read the schedule's field changes.

@@ -507,6 +507,10 @@ message Hello {
   bool retired_database_export = 694;
   // Supports write leases and promotion for MySQL, MariaDB, Redis and Valkey.
   bool database_failover_engines = 720;
+  // Supports preview storage identity labels, immediate verified removal, exact
+  // planned named mounts without anonymous volumes, and clean container replacement
+  // (ADR 0139).
+  bool preview_storage = 750;
   // Fleet build distribution uses fields 580 through 589 (ADR 0122).
   bool fleet_images = 580;
   bool postgres_replicas = 550;
@@ -3146,6 +3150,10 @@ message DesiredResource {
   UpgradeAgent upgrade_agent = 351;
   // Restarts only this exact Engine instance (ADR 0107).
   string exact_restart_id = 408;
+  // Engine-written storage identity for a preview volume, carried on create and
+  // delete so the agent labels it on create and verifies it before immediate
+  // removal (ADR 0139).
+  string storage_identity = 750;
 }
 
 // PanelAction is stopping or starting the own containers and services of Coolify

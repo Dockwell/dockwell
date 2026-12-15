@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+
+package dockwell.v1;
+
+import "dockwell/resource/v1alpha1/specs.proto";
+import "dockwell/v1/change.proto";
+import "dockwell/v1/options.proto";
+import "google/api/annotations.proto";
+import "google/protobuf/timestamp.proto";
+
+// PreviewService manages temporary preview environments built from a source
+// environment's services on an explicit allowlist (ADR 0139).
+service PreviewService {
+  // ListPreviews returns previews for a project or source environment, newest first.
+  rpc ListPreviews(ListPreviewsRequest) returns (ListPreviewsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_VIEWER;
+    option (dockwell.v1.min_role_protected) = NEEDS_VIEWER;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (google.api.http) = {get: "/v1/previews"};
+  }
+
+  // GetPreview returns one preview by ID or environment name.
+  rpc GetPreview(GetPreviewRequest) returns (GetPreviewResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_VIEWER;
+    option (dockwell.v1.min_role_protected) = NEEDS_VIEWER;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (google.api.http) = {get: "/v1/previews/{id}"};
+  }
+
+  // OpenPreview plans a new preview environment for a branch from a source environment.
+  // The branch is resolved once to a commit SHA, which is pinned across builds and retries.
+  rpc OpenPreview(OpenPreviewRequest) returns (OpenPreviewResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_DEVELOPER;
+    option (dockwell.v1.min_role_protected) = NEEDS_DEVELOPER;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {verb: "open"};
+    option (google.api.http) = {
+      post: "/v1/previews:open"
+      body: "*"
+    };
+  }
+
+  // RedeployPreview resolves a preview's branch to its current commit and plans
+  // updating the preview environment to that pinned commit.
+  rpc RedeployPreview(RedeployPreviewRequest) returns (RedeployPreviewResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_DEVELOPER;
+    option (dockwell.v1.min_role_protected) = NEEDS_DEVELOPER;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {verb: "redeploy"};
+    option (google.api.http) = {
+      post: "/v1/previews/{id}:redeploy"
+      body: "*"
+    };
+  }
+
+  // ClosePreview plans tearing down a preview environment and everything its
+  // provenance created.
+  rpc ClosePreview(ClosePreviewRequest) returns (ClosePreviewResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_DEVELOPER;
+    option (dockwell.v1.min_role_protected) = NEEDS_DEVELOPER;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {verb: "close"};
+    option (google.api.http) = {
+      post: "/v1/previews/{id}:close"
+      body: "*"
+    };
+  }
+
+  // PlanPreviewPolicy plans enabling, updating, or disabling preview rules on a
+  // source environment, including the zone's shared wildcard certificate when needed.
+  rpc PlanPreviewPolicy(PlanPreviewPolicyRequest) returns (PlanPreviewPolicyResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {verb: "rules"};
+    option (google.api.http) = {
+      post: "/v1/previews:rules"
+      body: "*"
+    };
+  }
+}
+
+// PreviewState is where a preview generation stands.
+enum PreviewState {
+  PREVIEW_STATE_UNSPECIFIED = 0;
+  // Waiting for a plan to be applied, a slot to open, or a collision to clear.
+  PREVIEW_STATE_WAITING = 1 [(dockwell.v1.word) = "Waiting"];
+  // Deploying or building its pinned commit.
+  PREVIEW_STATE_DEPLOYING = 2 [(dockwell.v1.word) = "Deploying"];
+  // Active and serving its pinned commit.
+  PREVIEW_STATE_ACTIVE = 3 [(dockwell.v1.word) = "Active"];
+  // Tearing down.
+  PREVIEW_STATE_CLOSING = 4 [(dockwell.v1.word) = "Closing"];
+  // Closed and kept as a tombstone record.
+  PREVIEW_STATE_CLOSED = 5 [(dockwell.v1.word) = "Closed"];
+  // Expired after its time to live and torn down.
+  PREVIEW_STATE_EXPIRED = 6 [(dockwell.v1.word) = "Expired"];
+}
+
+// Preview describes one preview generation, active or closed as a tombstone.
+message Preview {
+  // The preview's ID, such as "prv_01JD6Z3R8M9QF2K7T4XW5BNC0V".
+  string id = 1;
+  // The project's ID and name.
+  string project_id = 2;
+  string project_name = 3;
+  // The source environment's ID and name.
+  string source_environment_id = 4;
+  string source_environment_name = 5;
+  // The preview environment's ID and name.
+  string environment_id = 6;
+  string environment_name = 7;
+  // The Git repository URL or identifier.
+  string repository_id = 8;
+  // Pull request number (0 for branch previews opened by hand).
+  uint32 pull_request = 9;
+  // Branch name being previewed.
+  string branch = 10;
+  // Full Git commit SHA pinned for this preview.
+  string commit = 11;
+  // Generation number for this pull request or branch, starting from 1.
+  uint32 generation = 12;
+  // Current lifecycle state.
+  PreviewState state = 13;
+  // Concrete HTTPS URLs served by this preview's routes.
+  repeated string urls = 14;
+  // Why the preview is waiting, if state is PREVIEW_STATE_WAITING.
+  string waiting_reason = 15;
+  // Why the preview closed, such as "closed", "expired", or "reopened".
+  string close_reason = 16;
+  // Latest change ID associated with opening, redeploying, or closing this preview.
+  string change_id = 17;
+  // When the preview generation was created.
+  google.protobuf.Timestamp created_at = 18;
+  // When the preview was last deployed.
+  google.protobuf.Timestamp deployed_at = 19;
+  // When the preview expires and tears down automatically.
+  google.protobuf.Timestamp expires_at = 20;
+  // When the preview was closed or expired. Unset while active.
+  google.protobuf.Timestamp closed_at = 21;
+}
+
+// ListPreviewsRequest filters the previews to list.
+message ListPreviewsRequest {
+  // Project, by name or ID. Empty lists across every project the caller can read.
+  string project = 1;
+  // Source environment, by name or ID.
+  string environment = 2;
+  // Include closed and expired tombstones.
+  bool include_closed = 3;
+}
+
+// ListPreviewsResponse returns matching previews.
+message ListPreviewsResponse {
+  repeated Preview previews = 1;
+}
+
+// GetPreviewRequest names one preview.
+message GetPreviewRequest {
+  // Preview ID, preview environment ID, or preview environment name.
+  string id = 1;
+  // Project, by name or ID, when id is a name.
+  string project = 2;
+}
+
+// GetPreviewResponse returns the preview.
+message GetPreviewResponse {
+  Preview preview = 1;
+}
+
+// OpenPreviewRequest asks to plan a new branch preview from a source environment.
+message OpenPreviewRequest {
+  // Project, by name or ID. Left out while there is only one.
+  string project = 1;
+  // Source environment, by name or ID. Defaults to the project's environment with
+  // previews enabled (or "staging").
+  string environment = 2;
+  // Git branch to preview, such as "feature/login".
+  string branch = 3;
+  // Optional summary for the change.
+  string summary = 4;
+}
+
+// OpenPreviewResponse returns the preview record and its planned change.
+message OpenPreviewResponse {
+  Preview preview = 1;
+  Change change = 2;
+}
+
+// RedeployPreviewRequest asks to resolve a preview's branch again and plan deploying
+// the new commit.
+message RedeployPreviewRequest {
+  // Preview ID, preview environment ID, or preview environment name.
+  string id = 1;
+  // Project, by name or ID, when id is a name.
+  string project = 2;
+  // Optional summary for the change.
+  string summary = 3;
+}
+
+// RedeployPreviewResponse returns the updated preview and its planned change.
+message RedeployPreviewResponse {
+  Preview preview = 1;
+  Change change = 2;
+}
+
+// ClosePreviewRequest asks to plan tearing down a preview environment.
+message ClosePreviewRequest {
+  // Preview ID, preview environment ID, or preview environment name.
+  string id = 1;
+  // Project, by name or ID, when id is a name.
+  string project = 2;
+  // Optional summary for the change.
+  string summary = 3;
+}
+
+// ClosePreviewResponse returns the preview and its teardown change.
+message ClosePreviewResponse {
+  Preview preview = 1;
+  Change change = 2;
+}
+
+// PlanPreviewPolicyRequest asks to plan setting preview rules on a source environment.
+message PlanPreviewPolicyRequest {
+  // Source environment, by name or ID.
+  string id = 1 [(dockwell.v1.optional_arg) = true];
+  // Project, by name or ID. Left out while there is only one.
+  string project = 2;
+  // Whether previews are enabled on this source environment.
+  bool enabled = 3;
+  // Preview server, by ID or name.
+  string server = 4;
+  // Dedicated preview DNS zone, such as "preview.example.com".
+  string zone = 5;
+  // Days a preview lives after its last deploy (1 to 30, default 7).
+  uint32 ttl_days = 6;
+  // Maximum concurrent previews for this project (1 to 20, default 5).
+  uint32 max_previews = 7;
+  // DNS provider name for preview routes and the zone's wildcard certificate.
+  string dns_provider = 8;
+  // Optional summary for the change.
+  string summary = 9;
+}
+
+// PlanPreviewPolicyResponse returns the planned change and resulting policy.
+message PlanPreviewPolicyResponse {
+  Change change = 1;
+  dockwell.resource.v1alpha1.PreviewPolicy policy = 2;
+}

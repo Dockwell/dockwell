@@ -1089,6 +1089,51 @@ message Environment {
   // by its name (ADR 0049). Making one with other than the default, or
   // changing it, is an admin's.
   Protection protection = 2;
+  // Engine-written preview provenance when this environment is a preview (ADR 0139).
+  // Any request that sets or changes this field is refused; generic edits keep it as is.
+  PreviewSource preview = 750 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (no_flag) = true
+  ];
+  // Preview rules configured on this source environment (ADR 0139).
+  // Holds references only, never secret material.
+  PreviewPolicy previews = 751 [(no_flag) = true];
+}
+
+// PreviewSource records engine-written provenance for a preview environment (ADR 0139).
+message PreviewSource {
+  // The source environment's ID that this preview was built from.
+  string source_environment_id = 1;
+  // The Git repository URL or identifier for the preview.
+  string repository_id = 2;
+  // Pull request number (0 for branch previews opened by hand).
+  uint32 pull_request = 3;
+  // Generation number for this pull request or branch, starting from 1.
+  uint32 generation = 4;
+  // Base repository ID for pull request previews.
+  string base_repository_id = 5;
+  // Head repository ID for pull request previews.
+  string head_repository_id = 6;
+  // Branch name for branch previews opened by hand.
+  string branch = 7;
+  // Pinned Git commit SHA deployed in this generation.
+  string commit = 8;
+}
+
+// PreviewPolicy configures preview environments built from a source environment (ADR 0139).
+message PreviewPolicy {
+  // Whether previews are enabled for this source environment.
+  bool enabled = 1;
+  // Server ID where preview environments run.
+  string server = 2;
+  // DNS zone reserved exclusively for previews, such as "preview.example.com".
+  string zone = 3;
+  // Days a preview lives after its last deploy (1 to 30, default 7).
+  uint32 ttl_days = 4;
+  // Maximum concurrent previews for this project (1 to 20, default 5).
+  uint32 max_previews = 5;
+  // DNS provider name used to publish preview routes and the zone's wildcard certificate.
+  string dns_provider = 6;
 }
 
 // Protection is whether a developer's change in an environment waits for an
@@ -1184,6 +1229,13 @@ message Service {
   // OnServer strips it so changing failover settings never recreates the
   // container.
   DatabaseFailover database_failover = 690;
+  // Engine-written marker for a service running in a preview environment (ADR 0139).
+  // Preview containers get no anonymous volumes, enforce exact planned named mounts
+  // before start, and never carry old mounts across replacement.
+  bool preview = 750 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (no_flag) = true
+  ];
 }
 
 // DatabaseFailoverMode selects how replication balances commit latency and
@@ -1515,6 +1567,13 @@ message Volume {
   map<string, string> options = 2 [(sensitive) = true];
   // Labels on the volume, for tools that read them.
   map<string, string> labels = 3;
+  // Engine-written storage identity for a preview generation's volume:
+  // "<environment_id>:<generation>:<volume_id>" (ADR 0139). Written as a Docker
+  // volume label on create and verified before immediate removal on teardown.
+  string storage_identity = 750 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (no_flag) = true
+  ];
 }
 
 // DatabaseUser is a database inside a database server that a service of its
@@ -1883,6 +1942,12 @@ message Route {
   // plane, once, for every server. See docs/adr/0120-fleet-ingress.md. Numbered in
   // the block fleet ingress holds, 560 to 569.
   RouteFleet fleet = 560;
+  // Engine-written marker for a preview route (ADR 0139). The ingress removes
+  // the Domain attribute from Set-Cookie headers and adds X-Robots-Tag: noindex.
+  bool preview = 750 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (no_flag) = true
+  ];
 }
 
 // RouteFleet is how a fleet route balances (ADR 0120).

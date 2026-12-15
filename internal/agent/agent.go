@@ -950,6 +950,7 @@ func session(ctx context.Context, cfg Config) (err error) {
 	hello.FleetCacheCheck = hello.FleetCacheCheck && hello.PortPaths
 	hello.CacheSessionRevocation = cfg.Docker != nil
 	hello.FleetImages = cfg.Docker != nil && cfg.artifacts != nil && cfg.Builds != nil
+	hello.PreviewStorage = cfg.Docker != nil
 	if cfg.Hello != nil {
 		cfg.Hello(hello)
 	}

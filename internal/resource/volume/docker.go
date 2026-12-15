@@ -250,6 +250,9 @@ func labels(t Target, spec *resourcev1.Volume) map[string]string {
 	}
 	l[docker.LabelProject] = t.Project
 	l[docker.LabelVolume] = t.Key
+	if id := spec.GetStorageIdentity(); id != "" {
+		l[docker.LabelPreviewStorageIdentity] = id
+	}
 	return l
 }
 
@@ -264,6 +267,10 @@ func Project(v *docker.Volume) *resourcev1.Volume {
 		out.Options[k] = val
 	}
 	for k, val := range v.Labels {
+		if k == docker.LabelPreviewStorageIdentity {
+			out.StorageIdentity = val
+			continue
+		}
 		if docker.IsOwnLabel(k) {
 			continue
 		}
@@ -290,7 +297,10 @@ func (d *Docker) Inspect(ctx context.Context, t Target) (*resourcev1.Volume, err
 	return Project(v), nil
 }
 
-type storageCreateKey struct{}
+type (
+	storageCreateKey          struct{}
+	previewStorageIdentityKey struct{}
+)
 
 // Create makes the volume. One deleted and kept comes back with its data,
 // as undoing its deletion asks, if it was made the same way. It holds the
@@ -303,7 +313,29 @@ func (d *Docker) Create(ctx context.Context, t Target, spec *resourcev1.Volume, 
 	}
 	guard, _ := ctx.Value(storageCreateKey{}).(*v1.DockerStorageCreateGuard)
 	marks := labels(t, spec)
-	if guard != nil {
+	if identity := spec.GetStorageIdentity(); identity != "" {
+		// Preview volumes are per-generation: refuse if any kept or live volume
+		// already uses this name (except an idempotent retry with the same identity).
+		if d.Kept != nil {
+			kept, err := d.Kept.Has(t.Name)
+			if err != nil {
+				return err
+			}
+			if kept {
+				return fmt.Errorf("the preview volume %s is already kept from an earlier deletion, so it cannot be created empty. Remove the kept volume or open a new preview generation", t.Name)
+			}
+		}
+		held, err := d.Client.InspectVolume(ctx, t.Name)
+		if err == nil {
+			if held.Labels[docker.LabelPreviewStorageIdentity] == identity {
+				return nil
+			}
+			return fmt.Errorf("a volume named %s already exists on this server with a different identity, so the preview cannot create fresh storage. Remove the conflicting volume or open a new preview generation", t.Name)
+		}
+		if !docker.IsNotFound(err) {
+			return err
+		}
+	} else if guard != nil {
 		if err := d.checkStorageCreate(ctx, t, guard); err != nil {
 			resource.Report(ctx, resource.Outcome{Untouched: true})
 			return err
@@ -453,6 +485,9 @@ func normal(v *resourcev1.Volume) *resourcev1.Volume {
 // after. One a container mounts can't go, as Docker refuses to remove it
 // and the container would go on using it: delete what mounts it first.
 func (d *Docker) Delete(ctx context.Context, t Target) error {
+	if identity, _ := ctx.Value(previewStorageIdentityKey{}).(string); identity != "" {
+		return d.deletePreviewVolume(ctx, t, identity)
+	}
 	if _, err := d.Client.InspectVolume(ctx, t.Name); docker.IsNotFound(err) {
 		return d.Client.ReconcileMissingVolume(ctx, t.Name)
 	} else if err != nil {
@@ -483,6 +518,64 @@ func (d *Docker) Delete(ctx context.Context, t Target) error {
 		m[t.Name] = kept{Deleted: at}
 		return true
 	})
+}
+
+// deletePreviewVolume immediately removes a preview volume without keeping it,
+// only after verifying that its Docker label matches identity and that no
+// container (running or stopped) mounts it (ADR 0139). A missing volume is
+// treated as already removed so interrupted teardowns can run again.
+func (d *Docker) deletePreviewVolume(ctx context.Context, t Target, identity string) error {
+	v, err := d.Client.InspectVolume(ctx, t.Name)
+	if docker.IsNotFound(err) {
+		if d.Kept != nil {
+			d.Kept.mu.Lock()
+			_ = d.Kept.change(func(m map[string]kept) bool {
+				if _, ok := m[t.Name]; !ok {
+					return false
+				}
+				delete(m, t.Name)
+				return true
+			})
+			d.Kept.mu.Unlock()
+		}
+		return d.Client.ReconcileMissingVolume(ctx, t.Name)
+	}
+	if err != nil {
+		return err
+	}
+	if got := v.Labels[docker.LabelPreviewStorageIdentity]; got != identity {
+		return fmt.Errorf("the volume %s on this server does not match the preview storage identity %s (found %q), so automatic removal stopped to protect its data. Inspect the volume on the server and remove it manually if it is safe to delete", t.Name, identity, got)
+	}
+	users, err := d.Client.ListContainers(ctx, map[string][]string{"volume": {t.Name}})
+	if err != nil {
+		return err
+	}
+	if len(users) > 0 {
+		var names []string
+		for i := range users {
+			for _, n := range users[i].Names {
+				names = append(names, strings.TrimPrefix(n, "/"))
+			}
+		}
+		slices.Sort(names)
+		return fmt.Errorf("containers still mount the preview volume %s (%s), so it cannot be removed. Stop and remove those containers first, then retry teardown",
+			t.Name, strings.Join(names, ", "))
+	}
+	if err := d.Client.RemoveVolume(ctx, t.Name); err != nil && !docker.IsNotFound(err) {
+		return fmt.Errorf("docker can't remove the preview volume %s: %w", t.Name, err)
+	}
+	if d.Kept != nil {
+		d.Kept.mu.Lock()
+		_ = d.Kept.change(func(m map[string]kept) bool {
+			if _, ok := m[t.Name]; !ok {
+				return false
+			}
+			delete(m, t.Name)
+			return true
+		})
+		d.Kept.mu.Unlock()
+	}
+	return nil
 }
 
 // removeWait bounds removing one volume, during which the list is held.

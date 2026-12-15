@@ -605,6 +605,7 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 				}
 			}
 			want.MoveVolumeFrom = d.GetMoveVolumeFrom()
+			want.StorageIdentity = d.GetStorageIdentity()
 			if m := d.GetMoveDatabase(); m != nil {
 				want.Move = &resource.MoveAsked{Backup: m.GetBackupId(), From: m.GetFromVolume(), To: m.GetToVolume(), Change: m.GetChangeId(), Finish: m.GetFinishOnly()}
 			}

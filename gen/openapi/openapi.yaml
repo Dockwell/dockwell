@@ -5767,6 +5767,7 @@ paths:
                             - EVENT_KIND_TASK
                             - EVENT_KIND_APP_OWNER
                             - EVENT_KIND_FLEET
+                            - EVENT_KIND_PREVIEW
                         type: string
                         format: enum
                 - name: serverId
@@ -7223,6 +7224,199 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/FinishAddPasskeyResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/previews:
+        get:
+            tags:
+                - PreviewService
+            description: ListPreviews returns previews for a project or source environment,
+                newest first.
+            operationId: PreviewService_ListPreviews
+            parameters:
+                - name: project
+                  in: query
+                  description: Project, by name or ID. Empty lists across every project
+                    the caller can read.
+                  schema:
+                    type: string
+                - name: environment
+                  in: query
+                  description: Source environment, by name or ID.
+                  schema:
+                    type: string
+                - name: includeClosed
+                  in: query
+                  description: Include closed and expired tombstones.
+                  schema:
+                    type: boolean
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListPreviewsResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/previews/{id}:
+        get:
+            tags:
+                - PreviewService
+            description: GetPreview returns one preview by ID or environment name.
+            operationId: PreviewService_GetPreview
+            parameters:
+                - name: id
+                  in: path
+                  description: Preview ID, preview environment ID, or preview environment
+                    name.
+                  required: true
+                  schema:
+                    type: string
+                - name: project
+                  in: query
+                  description: Project, by name or ID, when id is a name.
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/GetPreviewResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/previews/{id}:close:
+        post:
+            tags:
+                - PreviewService
+            description: |-
+                ClosePreview plans tearing down a preview environment and everything its
+                 provenance created.
+            operationId: PreviewService_ClosePreview
+            parameters:
+                - name: id
+                  in: path
+                  description: Preview ID, preview environment ID, or preview environment
+                    name.
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/ClosePreviewRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ClosePreviewResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/previews/{id}:redeploy:
+        post:
+            tags:
+                - PreviewService
+            description: |-
+                RedeployPreview resolves a preview's branch to its current commit and plans
+                 updating the preview environment to that pinned commit.
+            operationId: PreviewService_RedeployPreview
+            parameters:
+                - name: id
+                  in: path
+                  description: Preview ID, preview environment ID, or preview environment
+                    name.
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/RedeployPreviewRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/RedeployPreviewResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/previews:open:
+        post:
+            tags:
+                - PreviewService
+            description: |-
+                OpenPreview plans a new preview environment for a branch from a source environment.
+                 The branch is resolved once to a commit SHA, which is pinned across builds and retries.
+            operationId: PreviewService_OpenPreview
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/OpenPreviewRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/OpenPreviewResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/previews:rules:
+        post:
+            tags:
+                - PreviewService
+            description: |-
+                PlanPreviewPolicy plans enabling, updating, or disabling preview rules on a
+                 source environment, including the zone's shared wildcard certificate when needed.
+            operationId: PreviewService_PlanPreviewPolicy
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlanPreviewPolicyRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanPreviewPolicyResponse'
                 default:
                     description: Default error response
                     content:
@@ -15380,6 +15574,17 @@ components:
                     type: string
                     description: The archive's filename, before the .sealed suffix
                         of an off-site copy.
+                environmentProtected:
+                    type: boolean
+                    description: |-
+                        Whether the backup's environment was protected when captured (ADR 0139).
+                         Unset for backups captured before this record existed.
+                exclusiveOwner:
+                    type: boolean
+                    description: |-
+                        Whether the backup's database was owned exclusively by its environment when
+                         captured, with no incoming cross-environment links or shared users (ADR 0139).
+                         Unset for backups captured before this record existed or when unreadable.
             description: Backup is one backup of one volume.
         BackupDestination:
             type: object
@@ -18183,6 +18388,9 @@ components:
                         - CHANGE_SUMMARY_KIND_DATABASE_FAILOVER_POLICY
                         - CHANGE_SUMMARY_KIND_REBUILD_DATABASE_REPLICA
                         - CHANGE_SUMMARY_KIND_FINISH_DATABASE_FAILOVER
+                        - CHANGE_SUMMARY_KIND_OPEN_PREVIEW
+                        - CHANGE_SUMMARY_KIND_REDEPLOY_PREVIEW
+                        - CHANGE_SUMMARY_KIND_CLOSE_PREVIEW
                     type: string
                     format: enum
                 parts:
@@ -19015,6 +19223,29 @@ components:
                          issuer, so a route needs someone named.
             description: CheckSigninProviderResponse says what an issuer's discovery
                 document holds.
+        ClosePreviewRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                    description: Preview ID, preview environment ID, or preview environment
+                        name.
+                project:
+                    type: string
+                    description: Project, by name or ID, when id is a name.
+                summary:
+                    type: string
+                    description: Optional summary for the change.
+            description: ClosePreviewRequest asks to plan tearing down a preview environment.
+        ClosePreviewResponse:
+            type: object
+            properties:
+                preview:
+                    $ref: '#/components/schemas/Preview'
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: ClosePreviewResponse returns the preview and its teardown
+                change.
         CloseTerminalRequest:
             type: object
             properties:
@@ -25875,6 +26106,19 @@ components:
                          by its name (ADR 0049). Making one with other than the default, or
                          changing it, is an admin's.
                     format: enum
+                preview:
+                    readOnly: true
+                    allOf:
+                        - $ref: '#/components/schemas/PreviewSource'
+                    description: |-
+                        Engine-written preview provenance when this environment is a preview (ADR 0139).
+                         Any request that sets or changes this field is refused; generic edits keep it as is.
+                previews:
+                    allOf:
+                        - $ref: '#/components/schemas/PreviewPolicy'
+                    description: |-
+                        Preview rules configured on this source environment (ADR 0139).
+                         Holds references only, never secret material.
             description: |-
                 Environment is a stage of a project, such as production or staging, with
                  its own config. A project starts with one, named "production", which
@@ -25939,6 +26183,7 @@ components:
                         - EVENT_KIND_TASK
                         - EVENT_KIND_APP_OWNER
                         - EVENT_KIND_FLEET
+                        - EVENT_KIND_PREVIEW
                     type: string
                     description: What sort of event it is.
                     format: enum
@@ -26093,6 +26338,11 @@ components:
                     description: |-
                         Structured details for "service.first_start_retried" events. Numbered in
                          the first-start recovery block, 700 to 709.
+                preview:
+                    allOf:
+                        - $ref: '#/components/schemas/EventPreview'
+                    description: Structured details for preview lifecycle events (ADR
+                        0139).
             description: Event is one thing that happened.
         EventAlert:
             type: object
@@ -26517,6 +26767,7 @@ components:
                         - EVENT_KIND_TASK
                         - EVENT_KIND_APP_OWNER
                         - EVENT_KIND_FLEET
+                        - EVENT_KIND_PREVIEW
                     type: string
                     format: enum
                 count:
@@ -26584,6 +26835,30 @@ components:
                     format: int32
             description: EventMember is who a member's event is about, with what role,
                 where.
+        EventPreview:
+            type: object
+            properties:
+                previewId:
+                    type: string
+                environmentId:
+                    type: string
+                environmentName:
+                    type: string
+                sourceEnvironmentId:
+                    type: string
+                branch:
+                    type: string
+                commit:
+                    type: string
+                generation:
+                    type: integer
+                    format: uint32
+                reason:
+                    type: string
+                changeId:
+                    type: string
+            description: EventPreview records a preview environment lifecycle event
+                (ADR 0139).
         EventProcess:
             type: object
             properties:
@@ -28305,6 +28580,12 @@ components:
                         - $ref: '#/components/schemas/JoinTicket'
                     description: The ticket, without its secret.
             description: GetJoinTicketResponse carries the ticket as it stands.
+        GetPreviewResponse:
+            type: object
+            properties:
+                preview:
+                    $ref: '#/components/schemas/Preview'
+            description: GetPreviewResponse returns the preview.
         GetProcessResponse:
             type: object
             properties:
@@ -32585,6 +32866,14 @@ components:
                         type: string
             description: ListPinnedFoldersResponse lists the caller's pinned paths
                 on the server.
+        ListPreviewsResponse:
+            type: object
+            properties:
+                previews:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/Preview'
+            description: ListPreviewsResponse returns matching previews.
         ListProviderLinksResponse:
             type: object
             properties:
@@ -34416,6 +34705,35 @@ components:
                         - $ref: '#/components/schemas/Change'
                     description: The change, planned, with its plan.
             description: OpenCatalogInstallResponse carries the planned change.
+        OpenPreviewRequest:
+            type: object
+            properties:
+                project:
+                    type: string
+                    description: Project, by name or ID. Left out while there is only
+                        one.
+                environment:
+                    type: string
+                    description: |-
+                        Source environment, by name or ID. Defaults to the project's environment with
+                         previews enabled (or "staging").
+                branch:
+                    type: string
+                    description: Git branch to preview, such as "feature/login".
+                summary:
+                    type: string
+                    description: Optional summary for the change.
+            description: OpenPreviewRequest asks to plan a new branch preview from
+                a source environment.
+        OpenPreviewResponse:
+            type: object
+            properties:
+                preview:
+                    $ref: '#/components/schemas/Preview'
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: OpenPreviewResponse returns the preview record and its planned
+                change.
         OpenServiceRequest:
             type: object
             properties:
@@ -35498,6 +35816,11 @@ components:
                     description: |-
                         True when applying this plan arms or loosens automatic database failover,
                          requiring a fingerprint-bound passkey (ADR 0137, block 690 to 699).
+                previewTeardown:
+                    type: boolean
+                    description: |-
+                        True when this plan tears down a preview environment whose deletions are
+                         verified against engine-written provenance at apply (ADR 0139).
             description: |-
                 Plan is what applying a change would do: what changes, where, and for
                  how long.
@@ -36228,6 +36551,53 @@ components:
                         only one.
             description: PlanPlace is where a plan's resources land, naming only what
                 offers a choice.
+        PlanPreviewPolicyRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                    description: Source environment, by name or ID.
+                project:
+                    type: string
+                    description: Project, by name or ID. Left out while there is only
+                        one.
+                enabled:
+                    type: boolean
+                    description: Whether previews are enabled on this source environment.
+                server:
+                    type: string
+                    description: Preview server, by ID or name.
+                zone:
+                    type: string
+                    description: Dedicated preview DNS zone, such as "preview.example.com".
+                ttlDays:
+                    type: integer
+                    description: Days a preview lives after its last deploy (1 to
+                        30, default 7).
+                    format: uint32
+                maxPreviews:
+                    type: integer
+                    description: Maximum concurrent previews for this project (1 to
+                        20, default 5).
+                    format: uint32
+                dnsProvider:
+                    type: string
+                    description: DNS provider name for preview routes and the zone's
+                        wildcard certificate.
+                summary:
+                    type: string
+                    description: Optional summary for the change.
+            description: PlanPreviewPolicyRequest asks to plan setting preview rules
+                on a source environment.
+        PlanPreviewPolicyResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+                policy:
+                    $ref: '#/components/schemas/PreviewPolicy'
+            description: PlanPreviewPolicyResponse returns the planned change and
+                resulting policy.
         PlanProvisionServerRequest:
             type: object
             properties:
@@ -36872,6 +37242,11 @@ components:
                         The port paths, by key, of links to a database on another server that this
                          step's service reads there: its agent makes the environment's bridge, and the
                          service doesn't start until each path is held at both ends (ADR 0134).
+                storageIdentity:
+                    type: string
+                    description: |-
+                        Engine-written storage identity for a preview volume step, verified by the
+                         agent on create and immediate removal (ADR 0139).
             description: PlanStep is what applying does to one resource on one server.
         PlanStopPanelRequest:
             type: object
@@ -37347,6 +37722,93 @@ components:
                         $ref: '#/components/schemas/ComposeWorkspaceOmission'
             description: PrepareComposeTemplateResponse contains a validated draft
                 or a refusal.
+        Preview:
+            type: object
+            properties:
+                id:
+                    type: string
+                    description: The preview's ID, such as "prv_01JD6Z3R8M9QF2K7T4XW5BNC0V".
+                projectId:
+                    type: string
+                    description: The project's ID and name.
+                projectName:
+                    type: string
+                sourceEnvironmentId:
+                    type: string
+                    description: The source environment's ID and name.
+                sourceEnvironmentName:
+                    type: string
+                environmentId:
+                    type: string
+                    description: The preview environment's ID and name.
+                environmentName:
+                    type: string
+                repositoryId:
+                    type: string
+                    description: The Git repository URL or identifier.
+                pullRequest:
+                    type: integer
+                    description: Pull request number (0 for branch previews opened
+                        by hand).
+                    format: uint32
+                branch:
+                    type: string
+                    description: Branch name being previewed.
+                commit:
+                    type: string
+                    description: Full Git commit SHA pinned for this preview.
+                generation:
+                    type: integer
+                    description: Generation number for this pull request or branch,
+                        starting from 1.
+                    format: uint32
+                state:
+                    enum:
+                        - PREVIEW_STATE_UNSPECIFIED
+                        - PREVIEW_STATE_WAITING
+                        - PREVIEW_STATE_DEPLOYING
+                        - PREVIEW_STATE_ACTIVE
+                        - PREVIEW_STATE_CLOSING
+                        - PREVIEW_STATE_CLOSED
+                        - PREVIEW_STATE_EXPIRED
+                    type: string
+                    description: Current lifecycle state.
+                    format: enum
+                urls:
+                    type: array
+                    items:
+                        type: string
+                    description: Concrete HTTPS URLs served by this preview's routes.
+                waitingReason:
+                    type: string
+                    description: Why the preview is waiting, if state is PREVIEW_STATE_WAITING.
+                closeReason:
+                    type: string
+                    description: Why the preview closed, such as "closed", "expired",
+                        or "reopened".
+                changeId:
+                    type: string
+                    description: Latest change ID associated with opening, redeploying,
+                        or closing this preview.
+                createdAt:
+                    type: string
+                    description: When the preview generation was created.
+                    format: date-time
+                deployedAt:
+                    type: string
+                    description: When the preview was last deployed.
+                    format: date-time
+                expiresAt:
+                    type: string
+                    description: When the preview expires and tears down automatically.
+                    format: date-time
+                closedAt:
+                    type: string
+                    description: When the preview was closed or expired. Unset while
+                        active.
+                    format: date-time
+            description: Preview describes one preview generation, active or closed
+                as a tombstone.
         PreviewBackupResponse:
             type: object
             properties:
@@ -37417,6 +37879,35 @@ components:
                     format: uint32
             description: PreviewDockerCleanupResponse reports eligible and protected
                 artifacts on one page.
+        PreviewPolicy:
+            type: object
+            properties:
+                enabled:
+                    type: boolean
+                    description: Whether previews are enabled for this source environment.
+                server:
+                    type: string
+                    description: Server ID where preview environments run.
+                zone:
+                    type: string
+                    description: DNS zone reserved exclusively for previews, such
+                        as "preview.example.com".
+                ttlDays:
+                    type: integer
+                    description: Days a preview lives after its last deploy (1 to
+                        30, default 7).
+                    format: uint32
+                maxPreviews:
+                    type: integer
+                    description: Maximum concurrent previews for this project (1 to
+                        20, default 5).
+                    format: uint32
+                dnsProvider:
+                    type: string
+                    description: DNS provider name used to publish preview routes
+                        and the zone's wildcard certificate.
+            description: PreviewPolicy configures preview environments built from
+                a source environment (ADR 0139).
         PreviewServerLossResponse:
             type: object
             properties:
@@ -37439,6 +37930,40 @@ components:
                         can move a replica here.
             description: PreviewServerLossResponse lists the effects on services currently
                 placed on the source.
+        PreviewSource:
+            type: object
+            properties:
+                sourceEnvironmentId:
+                    type: string
+                    description: The source environment's ID that this preview was
+                        built from.
+                repositoryId:
+                    type: string
+                    description: The Git repository URL or identifier for the preview.
+                pullRequest:
+                    type: integer
+                    description: Pull request number (0 for branch previews opened
+                        by hand).
+                    format: uint32
+                generation:
+                    type: integer
+                    description: Generation number for this pull request or branch,
+                        starting from 1.
+                    format: uint32
+                baseRepositoryId:
+                    type: string
+                    description: Base repository ID for pull request previews.
+                headRepositoryId:
+                    type: string
+                    description: Head repository ID for pull request previews.
+                branch:
+                    type: string
+                    description: Branch name for branch previews opened by hand.
+                commit:
+                    type: string
+                    description: Pinned Git commit SHA deployed in this generation.
+            description: PreviewSource records engine-written provenance for a preview
+                environment (ADR 0139).
         PreviewTestAddressResponse:
             type: object
             properties:
@@ -38142,6 +38667,31 @@ components:
                     $ref: '#/components/schemas/Change'
             description: RebuildDatabaseReplicaResponse returns the reviewed rebuild
                 plan.
+        RedeployPreviewRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                    description: Preview ID, preview environment ID, or preview environment
+                        name.
+                project:
+                    type: string
+                    description: Project, by name or ID, when id is a name.
+                summary:
+                    type: string
+                    description: Optional summary for the change.
+            description: |-
+                RedeployPreviewRequest asks to resolve a preview's branch again and plan deploying
+                 the new commit.
+        RedeployPreviewResponse:
+            type: object
+            properties:
+                preview:
+                    $ref: '#/components/schemas/Preview'
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: RedeployPreviewResponse returns the updated preview and its
+                planned change.
         RefreshGitHubAppRequest:
             type: object
             properties:
@@ -39586,6 +40136,12 @@ components:
                          runs on one server, beside its service. Its certificate comes from the control
                          plane, once, for every server. See docs/adr/0120-fleet-ingress.md. Numbered in
                          the block fleet ingress holds, 560 to 569.
+                preview:
+                    readOnly: true
+                    type: boolean
+                    description: |-
+                        Engine-written marker for a preview route (ADR 0139). The ingress removes
+                         the Domain attribute from Set-Cookie headers and adds X-Robots-Tag: noindex.
             description: |-
                 Route sends a domain's traffic, or a path under it, to a port of a service
                  in the route's environment, or to a port on the server itself. It comes over
@@ -42122,6 +42678,13 @@ components:
                          streaming standby (ADR 0137, block 690 to 699). Control-plane-only:
                          OnServer strips it so changing failover settings never recreates the
                          container.
+                preview:
+                    readOnly: true
+                    type: boolean
+                    description: |-
+                        Engine-written marker for a service running in a preview environment (ADR 0139).
+                         Preview containers get no anonymous volumes, enforce exact planned named mounts
+                         before start, and never carry old mounts across replacement.
             description: |-
                 Service is anything that runs in an environment, placed on servers: for
                  now an app from an image, run as one container on each server it is
@@ -47367,6 +47930,13 @@ components:
                     additionalProperties:
                         type: string
                     description: Labels on the volume, for tools that read them.
+                storageIdentity:
+                    readOnly: true
+                    type: string
+                    description: |-
+                        Engine-written storage identity for a preview generation's volume:
+                         "<environment_id>:<generation>:<volume_id>" (ADR 0139). Written as a Docker
+                         volume label on create and verified before immediate removal on teardown.
             description: |-
                 Volume is a Docker volume in an environment, which its services mount
                  by name, as a Compose file's volumes. Deleting one destroys its data,
@@ -48455,6 +49025,10 @@ tags:
          an API token. How each person signs in is theirs: everyone sees the kinds of
          sign-in each member has, and only the person asking sees their own passkeys'
          addresses, codes and browsers.
+    - name: PreviewService
+      description: |-
+        PreviewService manages temporary preview environments built from a source
+         environment's services on an explicit allowlist (ADR 0139).
     - name: ProcessService
       description: |-
         ProcessService shows what runs on a server, process by process, and ends one.

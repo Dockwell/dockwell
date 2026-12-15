@@ -190,6 +190,9 @@ func (d *Driver) Validate(spec proto.Message) error {
 	if _, ok := app.GetLabels()[binding.BuildLabelKey]; ok {
 		return fmt.Errorf("the label %s is Dockwell's own, which records how a service's image was built. Use another", binding.BuildLabelKey)
 	}
+	if _, ok := app.GetLabels()[binding.PreviewLabelKey]; ok {
+		return fmt.Errorf("the label %s is Dockwell's own, which marks preview containers. Use another", binding.PreviewLabelKey)
+	}
 	if err := checkAutoUpdate(svc); err != nil {
 		return err
 	}
