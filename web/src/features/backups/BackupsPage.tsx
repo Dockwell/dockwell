@@ -106,6 +106,9 @@ export function BackupsPage({
   const [scheduling, setScheduling] = useState<{ editing?: BackupPolicyInfo }>();
   const place = useListPlace(search, onSearch, SORT_KEYS);
   const { backups, fetchNextPage, hasNextPage, isFetching, isFetchNextPageError } = query;
+  useEffect(() => {
+    if (!hasNextPage) setSearchingAll(false);
+  }, [hasNextPage]);
   const [nextPage, setNextPage] = useState<number>();
   const filtered = !!(place.query || place.sort || search.state);
   const states = hasNextPage ? ["done", "failed", "running"] : [...new Set(backups.map((b) => stateKey(b.state)))];
