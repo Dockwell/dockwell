@@ -83,6 +83,7 @@ type PullRequest struct {
 	Labels      []string   `json:"labels"`
 	Files       []string   `json:"files"`
 	ClosedAt    *time.Time `json:"closed_at,omitempty"`
+	UpdatedAt   *time.Time `json:"updated_at,omitempty"`
 	HTMLURL     string     `json:"html_url,omitempty"`
 	SenderLogin string     `json:"sender_login,omitempty"`
 	SenderID    int64      `json:"sender_id,omitempty"`
@@ -838,6 +839,11 @@ func prJSON(pr *PullRequest) map[string]any {
 	}
 	if pr.ClosedAt != nil {
 		out["closed_at"] = pr.ClosedAt.UTC().Format(time.RFC3339)
+	}
+	if pr.UpdatedAt != nil {
+		out["updated_at"] = pr.UpdatedAt.UTC().Format(time.RFC3339)
+	} else {
+		out["updated_at"] = time.Now().UTC().Format(time.RFC3339)
 	}
 	return out
 }

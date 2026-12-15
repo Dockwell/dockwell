@@ -90,7 +90,7 @@ func (h *Handler) approveWithCapabilities(ctx context.Context, rawID, project, e
 	}
 	if rec.State == store.PreviewClosing || rec.State == store.PreviewTeardownBlocked {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
-			fmt.Errorf("preview %s is closing and cannot be approved", rec.EnvironmentName),
+			fmt.Errorf("preview %s is closing and cannot be approved. Wait for teardown to finish, then open a new preview generation if needed", rec.EnvironmentName),
 			"preview_closing")
 	}
 	expectedCommit := cmp.Or(rec.HeadCommit, rec.Commit)
@@ -188,7 +188,12 @@ func (h *Handler) approveWithCapabilities(ctx context.Context, rawID, project, e
 	// with empty storage and fresh credentials.
 	curCaps := store.NormalizePreviewCapabilities(store.SplitPreviewCapabilities(rec.Capabilities))
 	if envLive && curCaps != normCaps {
-		h.teardownAutomatic(ctx, rec, "capabilities_changed")
+		if !h.teardownAutomatic(ctx, rec, "capabilities_changed") {
+			giveBack()
+			return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
+				fmt.Errorf("could not start teardown of existing preview generation %s before changing capabilities. Close %s first and approve again", rec.EnvironmentName, rec.EnvironmentName),
+				"teardown_failed")
+		}
 		nextGen, gerr := h.nextPRGeneration(ctx, rec.SourceEnvironmentID, rec.PullRequest)
 		if gerr != nil {
 			giveBack()
@@ -225,6 +230,7 @@ func (h *Handler) approveWithCapabilities(ctx context.Context, rawID, project, e
 			CreatedAt:           now,
 			ExpiresAt:           &exp,
 			GithubClosedAt:      rec.GithubClosedAt,
+			GithubUpdatedAt:     rec.GithubUpdatedAt,
 		}
 		if err := h.db.Update(ctx, func(tx *store.Tx) error {
 			return tx.CreatePreview(ctx, rec)
@@ -257,22 +263,89 @@ func (h *Handler) approveWithCapabilities(ctx context.Context, rawID, project, e
 		AuthorizerUserID:    authorizerUserID,
 		AuthorizerActor:     authorizerLabel,
 		ForkPasskeyVerified: forkVerified,
+		GithubClosedAt:      rec.GithubClosedAt,
+		GithubUpdatedAt:     rec.GithubUpdatedAt,
 		CreatedAt:           now,
 	}
 
+	maxPreviews := int(srcSpec.GetPreviews().GetMaxPreviews())
+	if maxPreviews <= 0 {
+		maxPreviews = revision.DefaultPreviewMaxCount
+	}
+	var (
+		limitReached bool
+		reservedSlot bool
+		staleClosed  bool
+	)
 	if err := h.db.Update(ctx, func(tx *store.Tx) error {
+		if err := tx.LockPreviewProject(ctx, rec.ProjectID); err != nil {
+			return err
+		}
+		fresh, gerr := tx.GetPreview(ctx, rec.ID)
+		if gerr != nil {
+			return gerr
+		}
+		if store.PreviewIsClosed(fresh.State) || fresh.State == store.PreviewClosing || fresh.State == store.PreviewTeardownBlocked {
+			staleClosed = true
+			rec = fresh
+			return nil
+		}
+		origState, origChangeID := fresh.State, fresh.ChangeID
+		rec = fresh
+		rec.Capabilities = normCaps
+		rec.HeadCommit = commit
+
 		if err := tx.CreatePreviewAuthorization(ctx, authRec); err != nil {
 			return err
 		}
-		rec.Capabilities = normCaps
-		rec.HeadCommit = commit
-		if err := tx.UpdatePreview(ctx, rec); err != nil {
-			return err
+
+		// Atomically reserve a preview slot in the same write transaction that
+		// records the authorization when this preview doesn't already hold one
+		// (ADR 0139, section 5).
+		alreadyHoldsSlot := envLive || rec.Commit != "" || rec.ChangeID != ""
+		if !alreadyHoldsSlot {
+			activeCount, cerr := tx.CountActivePreviews(ctx, rec.ProjectID)
+			if cerr != nil {
+				return cerr
+			}
+			if activeCount >= maxPreviews {
+				limitReached = true
+				rec.State = store.PreviewWaiting
+				rec.WaitingReasonCode = revision.PreviewReasonLimitReached
+				rec.WaitingReason = fmt.Sprintf("Waiting for a preview slot (%d of %d in use). Close an existing preview or raise the limit.", activeCount, maxPreviews)
+			} else {
+				reservedSlot = true
+				rec.State = store.PreviewDeploying
+				rec.Commit = commit
+				rec.WaitingReason = ""
+				rec.WaitingReasonCode = ""
+			}
+		}
+
+		ok, uerr := tx.UpdatePreviewIf(ctx, rec, origState, origChangeID)
+		if uerr != nil {
+			return uerr
+		}
+		if !ok {
+			staleClosed = true
+			return nil
 		}
 		return h.recordEvent(ctx, tx, ActionApproved, rec, "approved", who)
 	}); err != nil {
 		giveBack()
 		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if staleClosed {
+		giveBack()
+		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
+			fmt.Errorf("preview %s changed state or was closed while approving. Refresh the preview list and try again", rec.EnvironmentName),
+			"preview_closed")
+	}
+	if limitReached {
+		h.enqueuePreviewCheckRun(ctx, rec, store.CIStatusQueued, rec.WaitingReason)
+		return connect.NewResponse(&dockwellv1.ApprovePreviewResponse{
+			Preview: h.enrichedPreviewProto(ctx, rec, tree),
+		}), nil
 	}
 
 	// Cancel any in-flight build of an earlier commit in this preview lane.
@@ -280,17 +353,12 @@ func (h *Handler) approveWithCapabilities(ctx context.Context, rawID, project, e
 
 	// Deploy the exact authorized commit through the policy-scoped principal
 	// with transactional boundary rechecks (ADR 0139, section 7).
-	updatedRec, changeID, err := h.deployAuthorized(ctx, rec, authRec, srcRec, srcSpec.GetPreviews(), srcProtected, envLive, who)
+	updatedRec, changeID, err := h.deployAuthorized(ctx, rec, authRec, srcRec, srcSpec.GetPreviews(), srcProtected, envLive, reservedSlot, who)
 	if err != nil {
 		var block *revision.PreviewBlockError
 		if errors.As(err, &block) {
-			rec.State = store.PreviewWaiting
-			rec.WaitingReason = block.Message
-			rec.WaitingReasonCode = block.Code
-			_ = h.db.Update(ctx, func(tx *store.Tx) error { return tx.UpdatePreview(ctx, rec) })
-			h.enqueuePreviewCheckRun(ctx, rec, store.CIStatusQueued, block.Message)
 			return connect.NewResponse(&dockwellv1.ApprovePreviewResponse{
-				Preview: h.enrichedPreviewProto(ctx, rec, tree),
+				Preview: h.enrichedPreviewProto(ctx, updatedRec, tree),
 			}), nil
 		}
 		return nil, mapEngineErr(err)
@@ -366,6 +434,17 @@ func (h *Handler) RevokePreviewAuthorization(ctx context.Context, req *connect.R
 			"already_revoked")
 	}
 
+	// Re-read inside the lane lock before modifying state.
+	if err := h.db.View(ctx, func(tx *store.Tx) error {
+		fresh, gerr := tx.GetPreview(ctx, rec.ID)
+		if gerr == nil {
+			rec = fresh
+		}
+		return gerr
+	}); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	origState, origChangeID := rec.State, rec.ChangeID
 	// If there is a still-planned (not yet applied) change for this commit, discard it.
 	if rec.ChangeID != "" {
 		var ch store.Change
@@ -383,8 +462,15 @@ func (h *Handler) RevokePreviewAuthorization(ctx context.Context, req *connect.R
 	if rec.State == store.PreviewWaiting {
 		rec.WaitingReasonCode = revision.PreviewReasonAuthorizationRevoked
 		rec.WaitingReason = "Authorization for this commit was revoked. Approve the commit again to deploy."
-		_ = h.db.Update(ctx, func(tx *store.Tx) error { return tx.UpdatePreview(ctx, rec) })
-		h.enqueuePreviewCheckRun(ctx, rec, store.CIStatusQueued, rec.WaitingReason)
+		var updated bool
+		_ = h.db.Update(ctx, func(tx *store.Tx) error {
+			var uerr error
+			updated, uerr = tx.UpdatePreviewIf(ctx, rec, origState, origChangeID)
+			return uerr
+		})
+		if updated {
+			h.enqueuePreviewCheckRun(ctx, rec, store.CIStatusQueued, rec.WaitingReason)
+		}
 	}
 	return connect.NewResponse(&dockwellv1.RevokePreviewAuthorizationResponse{
 		Preview: h.enrichedPreviewProto(ctx, rec, tree),
@@ -393,6 +479,9 @@ func (h *Handler) RevokePreviewAuthorization(ctx context.Context, req *connect.R
 
 // deployAuthorized plans and starts deploying an authorized PR commit using
 // the policy-scoped principal and transactional PreviewDeployGuard recheck.
+// When reservedSlot is true, the caller already atomically reserved a preview
+// slot in the database (State=PreviewDeploying, Commit=authRec.Commit), and
+// deployAuthorized releases that slot if planning or Start fails.
 func (h *Handler) deployAuthorized(
 	ctx context.Context,
 	rec store.Preview,
@@ -401,32 +490,27 @@ func (h *Handler) deployAuthorized(
 	policy *resourcev1.PreviewPolicy,
 	srcProtected bool,
 	envLive bool,
+	reservedSlot bool,
 	who revision.By,
 ) (store.Preview, string, error) {
-	// Enforce concurrent preview count limit when opening a brand-new environment.
-	if !envLive {
-		maxPreviews := int(policy.GetMaxPreviews())
-		if maxPreviews <= 0 {
-			maxPreviews = revision.DefaultPreviewMaxCount
+	origState, origChangeID := rec.State, rec.ChangeID
+
+	releaseSlot := func(wantState, wantChangeID, code, msg string) {
+		rec.State = store.PreviewWaiting
+		rec.WaitingReasonCode = code
+		rec.WaitingReason = msg
+		if reservedSlot && !envLive {
+			rec.Commit = ""
+			rec.ChangeID = ""
 		}
-		var activeCount int
-		if err := h.db.View(ctx, func(tx *store.Tx) error {
-			var cerr error
-			activeCount, cerr = tx.CountActivePreviews(ctx, rec.ProjectID)
-			return cerr
-		}); err != nil {
-			return rec, "", err
-		}
-		// CountActivePreviews excludes previews with commit_sha == '' and change_id == ''.
-		// If this preview wasn't already counted and activeCount >= maxPreviews, wait for a slot.
-		alreadyCounted := rec.Commit != "" || rec.ChangeID != ""
-		if !alreadyCounted && activeCount >= maxPreviews {
-			rec.State = store.PreviewWaiting
-			rec.WaitingReasonCode = revision.PreviewReasonLimitReached
-			rec.WaitingReason = fmt.Sprintf("Waiting for a preview slot (%d of %d in use). Close an existing preview or raise the limit.", activeCount, maxPreviews)
-			_ = h.db.Update(ctx, func(tx *store.Tx) error { return tx.UpdatePreview(ctx, rec) })
-			h.enqueuePreviewCheckRun(ctx, rec, store.CIStatusQueued, rec.WaitingReason)
-			return rec, "", nil
+		var updated bool
+		_ = h.db.Update(ctx, func(tx *store.Tx) error {
+			var uerr error
+			updated, uerr = tx.UpdatePreviewIf(ctx, rec, wantState, wantChangeID)
+			return uerr
+		})
+		if updated && reservedSlot && !envLive {
+			go h.promoteWaitingForSlot(context.WithoutCancel(ctx), rec.ProjectID)
 		}
 	}
 
@@ -488,13 +572,17 @@ func (h *Handler) deployAuthorized(
 	}
 	if err != nil {
 		if errors.Is(err, revision.ErrPreviewCollision) {
-			rec.State = store.PreviewWaiting
-			rec.WaitingReasonCode = revision.PreviewReasonCollision
-			rec.WaitingReason = err.Error()
-			_ = h.db.Update(ctx, func(tx *store.Tx) error { return tx.UpdatePreview(ctx, rec) })
+			releaseSlot(origState, origChangeID, revision.PreviewReasonCollision, err.Error())
 			h.enqueuePreviewCheckRun(ctx, rec, store.CIStatusQueued, rec.WaitingReason)
 			return rec, "", nil
 		}
+		var block *revision.PreviewBlockError
+		if errors.As(err, &block) {
+			releaseSlot(origState, origChangeID, block.Code, block.Message)
+			h.enqueuePreviewCheckRun(ctx, rec, store.CIStatusQueued, block.Message)
+			return rec, "", block
+		}
+		releaseSlot(origState, origChangeID, "deploy_failed", err.Error())
 		return rec, "", err
 	}
 
@@ -511,28 +599,35 @@ func (h *Handler) deployAuthorized(
 	rec.WaitingReason = ""
 	rec.WaitingReasonCode = ""
 	rec.ExpiresAt = &expires
+	var updated bool
 	if err := h.db.Update(ctx, func(tx *store.Tx) error {
-		return tx.UpdatePreview(ctx, rec)
-	}); err != nil {
+		var uerr error
+		updated, uerr = tx.UpdatePreviewIf(ctx, rec, origState, origChangeID)
+		return uerr
+	}); err != nil || !updated {
 		_ = h.engine.Discard(scopedCtx, plan.Change, who)
-		return rec, "", err
+		if reservedSlot && !envLive && updated {
+			go h.promoteWaitingForSlot(context.WithoutCancel(ctx), rec.ProjectID)
+		}
+		if err != nil {
+			return rec, "", err
+		}
+		return rec, "", authapi.ReasonError(connect.CodeAborted,
+			fmt.Errorf("preview %s changed state while planning the deploy. Refresh the preview list and try again", rec.EnvironmentName),
+			"preview_state_changed")
 	}
 
 	// Start runs commitOwned (including transactional VerifyPreviewDeployGuard
 	// inside e.db.Revise) synchronously before dispatching agent steps.
 	if err := h.engine.Start(scopedCtx, plan.Change, who); err != nil {
+		_ = h.engine.Discard(scopedCtx, plan.Change, who)
 		var block *revision.PreviewBlockError
 		if errors.As(err, &block) {
-			rec.State = store.PreviewWaiting
-			rec.WaitingReasonCode = block.Code
-			rec.WaitingReason = block.Message
-			_ = h.db.Update(ctx, func(tx *store.Tx) error { return tx.UpdatePreview(ctx, rec) })
+			releaseSlot(store.PreviewDeploying, plan.Change, block.Code, block.Message)
 			h.enqueuePreviewCheckRun(ctx, rec, store.CIStatusQueued, block.Message)
 			return rec, plan.Change, block
 		}
-		rec.State = store.PreviewWaiting
-		rec.WaitingReason = err.Error()
-		_ = h.db.Update(ctx, func(tx *store.Tx) error { return tx.UpdatePreview(ctx, rec) })
+		releaseSlot(store.PreviewDeploying, plan.Change, "deploy_failed", err.Error())
 		return rec, plan.Change, err
 	}
 
@@ -543,19 +638,147 @@ func (h *Handler) deployAuthorized(
 	return rec, plan.Change, nil
 }
 
+// promoteWaitingForSlot deploys the oldest authorized preview waiting for a
+// slot (limit_reached) in projectID once a slot becomes free (ADR 0139, section 5).
+func (h *Handler) promoteWaitingForSlot(ctx context.Context, projectID string) {
+	if projectID == "" {
+		return
+	}
+	var waiting []store.Preview
+	if err := h.db.View(ctx, func(tx *store.Tx) error {
+		var err error
+		waiting, err = tx.ListWaitingPreviewsByReason(ctx, projectID, revision.PreviewReasonLimitReached)
+		return err
+	}); err != nil || len(waiting) == 0 {
+		return
+	}
+	sys := revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic}
+	for i := range waiting {
+		if ctx.Err() != nil {
+			return
+		}
+		cand := waiting[i]
+		unlock := h.lockLane(previewLaneKey(cand.SourceEnvironmentID, cand.PullRequest, cand.ID))
+		stop := h.tryPromoteOneWaiting(ctx, cand.ID, sys)
+		unlock()
+		if stop {
+			return
+		}
+	}
+}
+
+// tryPromoteOneWaiting attempts to atomically reserve a slot and deploy one
+// oldest waiting limit_reached preview. Returns stop=true when the project's
+// preview limit is full again.
+func (h *Handler) tryPromoteOneWaiting(ctx context.Context, previewID string, sys revision.By) (stop bool) {
+	var (
+		rec          store.Preview
+		authRec      store.PreviewAuthorization
+		srcRec       store.Resource
+		srcSpec      resourcev1.Environment
+		srcProtected bool
+		envLive      bool
+		reserved     bool
+	)
+	err := h.db.Update(ctx, func(tx *store.Tx) error {
+		fresh, err := tx.GetPreview(ctx, previewID)
+		if err != nil {
+			return err
+		}
+		if err := tx.LockPreviewProject(ctx, fresh.ProjectID); err != nil {
+			return err
+		}
+		fresh, err = tx.GetPreview(ctx, previewID)
+		if err != nil {
+			return err
+		}
+		if fresh.State != store.PreviewWaiting || fresh.WaitingReasonCode != revision.PreviewReasonLimitReached {
+			return nil
+		}
+		src, serr := tx.GetResourceByID(ctx, fresh.SourceEnvironmentID)
+		if serr != nil || src.Spec == nil {
+			return nil //nolint:nilerr // source environment gone or unconfigured; skip promotion
+		}
+		if uerr := proto.Unmarshal(src.Spec, &srcSpec); uerr != nil {
+			return nil //nolint:nilerr // unreadable policy spec; skip promotion
+		}
+		pol := srcSpec.GetPreviews()
+		if pol == nil || !pol.GetEnabled() {
+			return nil
+		}
+		srcProtected = scope.ProtectedSpec(src.Name, src.Spec)
+		if gerr := revision.CheckPreviewEditorGrants(ctx, tx, fresh.ProjectID, srcProtected, pol); gerr != nil {
+			return nil //nolint:nilerr // editor grant no longer holds; skip promotion
+		}
+		targetCommit := cmp.Or(fresh.HeadCommit, fresh.Commit)
+		if targetCommit == "" {
+			return nil
+		}
+		a, aerr := tx.LatestPreviewAuthorization(ctx, fresh.ID, fresh.Generation, targetCommit)
+		if aerr != nil || a.RevokedAt != nil || a.PolicyRevision != src.Revision {
+			return nil //nolint:nilerr // no valid authorization for current policy revision; skip promotion
+		}
+		if fresh.IsFork() && !a.ForkPasskeyVerified {
+			return nil
+		}
+		if revision.GithubClosedAfter(fresh.GithubClosedAt, a.GithubClosedAt, a.GithubUpdatedAt) {
+			return nil
+		}
+		caps := store.SplitPreviewCapabilities(a.Capabilities)
+		if gerr := revision.CheckPreviewAuthorizerGrants(ctx, tx, fresh.ProjectID, srcProtected, a.AuthorizerUserID, caps); gerr != nil {
+			return nil //nolint:nilerr // authorizer grant no longer holds; skip promotion
+		}
+		if envRec, eerr := tx.GetResourceByID(ctx, fresh.EnvironmentID); eerr == nil && envRec.Spec != nil {
+			envLive = true
+		}
+		maxPreviews := int(pol.GetMaxPreviews())
+		if maxPreviews <= 0 {
+			maxPreviews = revision.DefaultPreviewMaxCount
+		}
+		activeCount, err := tx.CountActivePreviews(ctx, fresh.ProjectID)
+		if err != nil {
+			return err
+		}
+		if !envLive && fresh.Commit == "" && fresh.ChangeID == "" && activeCount >= maxPreviews {
+			stop = true
+			return nil
+		}
+		origState, origChangeID := fresh.State, fresh.ChangeID
+		fresh.State = store.PreviewDeploying
+		fresh.Commit = a.Commit
+		fresh.WaitingReason = ""
+		fresh.WaitingReasonCode = ""
+		ok, err := tx.UpdatePreviewIf(ctx, fresh, origState, origChangeID)
+		if err != nil || !ok {
+			return err
+		}
+		rec = fresh
+		authRec = a
+		srcRec = src
+		reserved = true
+		return nil
+	})
+	if err != nil || !reserved {
+		return stop
+	}
+	_, _, _ = h.deployAuthorized(ctx, rec, authRec, srcRec, srcSpec.GetPreviews(), srcProtected, envLive, !envLive, sys)
+	return false
+}
+
 func (h *Handler) watchChangeCompletion(parent context.Context, previewID, changeID string) {
 	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
 	defer cancel()
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	for {
+	// Subscribe before reading the store so a completion between Start and
+	// Watch is never missed.
+	updates := h.engine.Watch(ctx, changeID)
+	check := func() bool {
 		var ch store.Change
 		if err := h.db.View(ctx, func(tx *store.Tx) error {
 			var cerr error
 			ch, cerr = tx.GetChange(ctx, changeID)
 			return cerr
 		}); err != nil {
-			return
+			return true
 		}
 		if ch.State != store.ChangeApplying && ch.State != store.ChangePlanned {
 			var p store.Preview
@@ -566,12 +789,33 @@ func (h *Handler) watchChangeCompletion(parent context.Context, previewID, chang
 			}); err == nil {
 				_ = h.syncState(ctx, p)
 			}
-			return
+			return true
 		}
+		return false
+	}
+	if check() {
+		return
+	}
+	safety := time.NewTicker(15 * time.Second)
+	defer safety.Stop()
+	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case _, ok := <-updates:
+			if !ok {
+				if ctx.Err() != nil {
+					return
+				}
+				updates = h.engine.Watch(ctx, changeID)
+			}
+			if check() {
+				return
+			}
+		case <-safety.C:
+			if check() {
+				return
+			}
 		}
 	}
 }
@@ -606,7 +850,7 @@ func (h *Handler) openPullRequestPreview(ctx context.Context, m *dockwellv1.Open
 	}
 	if h.gh == nil {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
-			errors.New("GitHub App integration is not available on this server"),
+			errors.New("GitHub App integration is not available on this server. Connect a GitHub App under Settings -> Integrations first"),
 			"no_github_app")
 	}
 	resolved, hasPRPerm, err := h.gh.ResolvePreviewRepo(ctx, proj.ID, pol.GetRepositoryId(), 0)
@@ -615,7 +859,7 @@ func (h *Handler) openPullRequestPreview(ctx context.Context, m *dockwellv1.Open
 	}
 	if resolved == nil {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
-			errors.New("no connected GitHub App installation reaches this repository"),
+			errors.New("no connected GitHub App installation reaches this repository. Install the GitHub App on the repository and grant it access to this project"),
 			"github_repo_not_reached")
 	}
 	if !hasPRPerm {
@@ -626,15 +870,48 @@ func (h *Handler) openPullRequestPreview(ctx context.Context, m *dockwellv1.Open
 	pr, _, err := resolved.App.GetPullRequest(ctx, resolved.InstallationID, resolved.RepositoryID, resolved.FullName, m.GetPullRequest())
 	if err != nil {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
-			fmt.Errorf("could not read pull request #%d from GitHub: %w", m.GetPullRequest(), err),
+			fmt.Errorf("could not read pull request #%d from GitHub: %w. Check that the pull request exists and the GitHub App can reach GitHub, then try again", m.GetPullRequest(), err),
 			"github_not_reached")
 	}
 	if pr.State != "open" {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
-			fmt.Errorf("pull request #%d is %s on GitHub, so a preview cannot open for it", m.GetPullRequest(), pr.State),
+			fmt.Errorf("pull request #%d is %s on GitHub, so a preview cannot open for it. Reopen the pull request first", m.GetPullRequest(), pr.State),
 			"pr_closed")
 	}
 	files, _, _ := resolved.App.ListPullRequestFiles(ctx, resolved.InstallationID, resolved.RepositoryID, resolved.FullName, pr.Number)
+
+	unlock := h.lockLane(previewLaneKey(srcEnv.ID, m.GetPullRequest(), ""))
+	defer unlock()
+
+	// Refuse starting a new generation while an earlier generation for this PR
+	// is still live, so merge/close never leaves an orphaned generation running.
+	var (
+		existing    store.Preview
+		hasExisting bool
+	)
+	if err := h.db.View(ctx, func(tx *store.Tx) error {
+		var lerr error
+		existing, lerr = tx.LatestPreviewForPR(ctx, srcEnv.ID, m.GetPullRequest())
+		if errors.Is(lerr, store.ErrNotFound) {
+			return nil
+		}
+		if lerr != nil {
+			return lerr
+		}
+		hasExisting = true
+		return nil
+	}); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if hasExisting {
+		existing = h.syncState(ctx, existing)
+		if !store.PreviewIsClosed(existing.State) {
+			return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
+				fmt.Errorf("pull request #%d already has an open preview (%s). Close #%d first before opening a new generation", m.GetPullRequest(), existing.EnvironmentName, m.GetPullRequest()),
+				"preview_already_open")
+		}
+	}
+
 	rec, err := h.createWaitingPRGeneration(ctx, proj.ID, srcEnv.ID, pol, resolved, pr, files, pr.User.Login, who)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)

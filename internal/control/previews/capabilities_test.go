@@ -217,7 +217,16 @@ func TestCapabilityChangeStartsFreshGenerationWithEmptyStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	polRec, err := eng.Change(ownerCtx, polRes.Msg.GetChange().GetId())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := eng.Apply(ownerCtx, polRes.Msg.GetChange().GetId()); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Update(ownerCtx, func(tx *store.Tx) error {
+		return revision.ConfirmKeys(ownerCtx, tx, polRec.Plan.KeyPairs())
+	}); err != nil {
 		t.Fatal(err)
 	}
 

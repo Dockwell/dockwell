@@ -105,6 +105,7 @@ type Preview struct {
 	ExpiresAt           *time.Time
 	ClosedAt            *time.Time
 	GithubClosedAt      *time.Time
+	GithubUpdatedAt     *time.Time
 }
 
 // IsFork reports whether this pull request preview comes from a fork repository.
@@ -158,18 +159,20 @@ type PreviewAuthorization struct {
 	AuthorizerUserID    string
 	AuthorizerActor     string
 	ForkPasskeyVerified bool
+	GithubClosedAt      *time.Time
+	GithubUpdatedAt     *time.Time
 	CreatedAt           time.Time
 	RevokedAt           *time.Time
 	RevokedBy           string
 }
 
-const previewColumns = `id, project_id, source_environment_id, environment_id, environment_name, repository_id, base_repository_id, head_repository_id, pull_request, pull_request_title, pull_request_author, pull_request_url, branch, commit_sha, head_commit, head_pushed_by, generation, state, capabilities, urls, waiting_reason, waiting_reason_code, close_reason, change_id, check_run_id, check_run_url, changed_files, created_at, deployed_at, expires_at, closed_at, github_closed_at`
+const previewColumns = `id, project_id, source_environment_id, environment_id, environment_name, repository_id, base_repository_id, head_repository_id, pull_request, pull_request_title, pull_request_author, pull_request_url, branch, commit_sha, head_commit, head_pushed_by, generation, state, capabilities, urls, waiting_reason, waiting_reason_code, close_reason, change_id, check_run_id, check_run_url, changed_files, created_at, deployed_at, expires_at, closed_at, github_closed_at, github_updated_at`
 
 func scanPreview(row interface{ Scan(...any) error }) (Preview, error) {
 	var p Preview
 	var urlsJSON, filesJSON string
 	var created int64
-	var deployed, expires, closed, ghClosed sql.NullInt64
+	var deployed, expires, closed, ghClosed, ghUpdated sql.NullInt64
 	var pr, gen int64
 	err := row.Scan(
 		&p.ID, &p.ProjectID, &p.SourceEnvironmentID, &p.EnvironmentID, &p.EnvironmentName,
@@ -179,7 +182,7 @@ func scanPreview(row interface{ Scan(...any) error }) (Preview, error) {
 		&gen, &p.State, &p.Capabilities,
 		&urlsJSON, &p.WaitingReason, &p.WaitingReasonCode, &p.CloseReason, &p.ChangeID,
 		&p.CheckRunID, &p.CheckRunURL, &filesJSON,
-		&created, &deployed, &expires, &closed, &ghClosed,
+		&created, &deployed, &expires, &closed, &ghClosed, &ghUpdated,
 	)
 	if err != nil {
 		return Preview{}, err
@@ -201,6 +204,7 @@ func scanPreview(row interface{ Scan(...any) error }) (Preview, error) {
 	p.ExpiresAt = timePtr(expires)
 	p.ClosedAt = timePtr(closed)
 	p.GithubClosedAt = timePtr(ghClosed)
+	p.GithubUpdatedAt = timePtr(ghUpdated)
 	return p, nil
 }
 
@@ -219,7 +223,7 @@ func (t *Tx) CreatePreview(ctx context.Context, p Preview) error {
 	} else {
 		p.Capabilities = NormalizePreviewCapabilities(SplitPreviewCapabilities(p.Capabilities))
 	}
-	_, err := t.exec(ctx, `INSERT INTO previews (`+previewColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := t.exec(ctx, `INSERT INTO previews (`+previewColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.ID, p.ProjectID, p.SourceEnvironmentID, p.EnvironmentID, p.EnvironmentName,
 		p.RepositoryID, p.BaseRepositoryID, p.HeadRepositoryID,
 		int64(p.PullRequest), p.PullRequestTitle, p.PullRequestAuthor, p.PullRequestURL,
@@ -227,10 +231,24 @@ func (t *Tx) CreatePreview(ctx context.Context, p Preview) error {
 		int64(p.Generation), p.State, p.Capabilities, encodeStringSlice(p.URLs),
 		p.WaitingReason, p.WaitingReasonCode, p.CloseReason, p.ChangeID,
 		p.CheckRunID, p.CheckRunURL, encodeStringSlice(p.ChangedFiles),
-		millis(p.CreatedAt), nullMillis(p.DeployedAt), nullMillis(p.ExpiresAt), nullMillis(p.ClosedAt), nullMillis(p.GithubClosedAt),
+		millis(p.CreatedAt), nullMillis(p.DeployedAt), nullMillis(p.ExpiresAt), nullMillis(p.ClosedAt), nullMillis(p.GithubClosedAt), nullMillis(p.GithubUpdatedAt),
 	)
 	if err != nil {
 		return fmt.Errorf("can't record preview %s: %w", p.ID, err)
+	}
+	return nil
+}
+
+// LockPreviewProject serializes preview slot reservation per project across
+// concurrent transactions (no-op on SQLite, which already serializes writers;
+// transaction-scoped advisory lock on Postgres).
+func (t *Tx) LockPreviewProject(ctx context.Context, projectID string) error {
+	if t.dialect.backend != Postgres {
+		return nil
+	}
+	_, err := t.exec(ctx, `SELECT pg_advisory_xact_lock(hashtext(CAST(? AS text)))`, "preview_limit:"+projectID)
+	if err != nil {
+		return fmt.Errorf("can't lock preview slots for project %s: %w", projectID, err)
 	}
 	return nil
 }
@@ -239,6 +257,9 @@ func (t *Tx) CreatePreview(ctx context.Context, p Preview) error {
 // against maxPreviews inside the write transaction before inserting p (ADR 0139).
 // Returns ErrPreviewLimitReached (and inserts nothing) when count >= maxPreviews.
 func (t *Tx) CreatePreviewWithLimit(ctx context.Context, p Preview, maxPreviews int) (int, error) {
+	if err := t.LockPreviewProject(ctx, p.ProjectID); err != nil {
+		return 0, err
+	}
 	active, err := t.CountActivePreviews(ctx, p.ProjectID)
 	if err != nil {
 		return 0, err
@@ -259,13 +280,13 @@ func (t *Tx) UpdatePreview(ctx context.Context, p Preview) error {
 		branch = ?, commit_sha = ?, head_commit = ?, head_pushed_by = ?, state = ?, capabilities = ?, urls = ?,
 		waiting_reason = ?, waiting_reason_code = ?, close_reason = ?, change_id = ?,
 		check_run_id = ?, check_run_url = ?, changed_files = ?,
-		deployed_at = ?, expires_at = ?, closed_at = ?, github_closed_at = ?
+		deployed_at = ?, expires_at = ?, closed_at = ?, github_closed_at = ?, github_updated_at = ?
 		WHERE id = ?`,
 		p.BaseRepositoryID, p.HeadRepositoryID, p.PullRequestTitle, p.PullRequestAuthor, p.PullRequestURL,
 		p.Branch, p.Commit, p.HeadCommit, p.HeadPushedBy, p.State, p.Capabilities, encodeStringSlice(p.URLs),
 		p.WaitingReason, p.WaitingReasonCode, p.CloseReason, p.ChangeID,
 		p.CheckRunID, p.CheckRunURL, encodeStringSlice(p.ChangedFiles),
-		nullMillis(p.DeployedAt), nullMillis(p.ExpiresAt), nullMillis(p.ClosedAt), nullMillis(p.GithubClosedAt),
+		nullMillis(p.DeployedAt), nullMillis(p.ExpiresAt), nullMillis(p.ClosedAt), nullMillis(p.GithubClosedAt), nullMillis(p.GithubUpdatedAt),
 		p.ID,
 	)
 	if err != nil {
@@ -283,13 +304,13 @@ func (t *Tx) UpdatePreviewIf(ctx context.Context, p Preview, wantState, wantChan
 		branch = ?, commit_sha = ?, head_commit = ?, head_pushed_by = ?, state = ?, capabilities = ?, urls = ?,
 		waiting_reason = ?, waiting_reason_code = ?, close_reason = ?, change_id = ?,
 		check_run_id = ?, check_run_url = ?, changed_files = ?,
-		deployed_at = ?, expires_at = ?, closed_at = ?, github_closed_at = ?
+		deployed_at = ?, expires_at = ?, closed_at = ?, github_closed_at = ?, github_updated_at = ?
 		WHERE id = ? AND state = ? AND change_id = ?`,
 		p.BaseRepositoryID, p.HeadRepositoryID, p.PullRequestTitle, p.PullRequestAuthor, p.PullRequestURL,
 		p.Branch, p.Commit, p.HeadCommit, p.HeadPushedBy, p.State, p.Capabilities, encodeStringSlice(p.URLs),
 		p.WaitingReason, p.WaitingReasonCode, p.CloseReason, p.ChangeID,
 		p.CheckRunID, p.CheckRunURL, encodeStringSlice(p.ChangedFiles),
-		nullMillis(p.DeployedAt), nullMillis(p.ExpiresAt), nullMillis(p.ClosedAt), nullMillis(p.GithubClosedAt),
+		nullMillis(p.DeployedAt), nullMillis(p.ExpiresAt), nullMillis(p.ClosedAt), nullMillis(p.GithubClosedAt), nullMillis(p.GithubUpdatedAt),
 		p.ID, wantState, wantChangeID,
 	)
 	if err != nil {
@@ -346,6 +367,44 @@ func (t *Tx) LatestPreviewForPR(ctx context.Context, sourceEnvironmentID string,
 		return Preview{}, fmt.Errorf("can't read latest preview for PR #%d: %w", pullRequest, err)
 	}
 	return p, nil
+}
+
+// ListOpenPreviewsForPR returns every non-closed preview generation for
+// (sourceEnvironmentID, pullRequest), newest generation first.
+func (t *Tx) ListOpenPreviewsForPR(ctx context.Context, sourceEnvironmentID string, pullRequest uint32) ([]Preview, error) {
+	rows, err := t.query(ctx, `SELECT `+previewColumns+` FROM previews WHERE source_environment_id = ? AND pull_request = ? AND state NOT IN ('closed', 'expired') ORDER BY generation DESC, created_at DESC`, sourceEnvironmentID, int64(pullRequest))
+	if err != nil {
+		return nil, fmt.Errorf("can't list open previews for PR #%d: %w", pullRequest, err)
+	}
+	defer rows.Close()
+	var out []Preview
+	for rows.Next() {
+		p, err := scanPreview(rows)
+		if err != nil {
+			return nil, fmt.Errorf("can't read open preview: %w", err)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// ListWaitingPreviewsByReason returns non-closed waiting previews in projectID
+// matching reasonCode, oldest first, for slot promotion (ADR 0139, section 5).
+func (t *Tx) ListWaitingPreviewsByReason(ctx context.Context, projectID, reasonCode string) ([]Preview, error) {
+	rows, err := t.query(ctx, `SELECT `+previewColumns+` FROM previews WHERE project_id = ? AND state = 'waiting' AND waiting_reason_code = ? ORDER BY created_at ASC, id ASC`, projectID, reasonCode)
+	if err != nil {
+		return nil, fmt.Errorf("can't list waiting previews for %s: %w", projectID, err)
+	}
+	defer rows.Close()
+	var out []Preview
+	for rows.Next() {
+		p, err := scanPreview(rows)
+		if err != nil {
+			return nil, fmt.Errorf("can't read waiting preview: %w", err)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
 
 // PreviewFilter narrows ListPreviews.
@@ -598,18 +657,18 @@ func (t *Tx) RetryPreviewReconcile(ctx context.Context, repoID int64, pr uint32,
 
 // --- Commit-bound preview authorizations (preview_authorizations) ---
 
-const previewAuthColumns = `id, preview_id, project_id, source_environment_id, base_repository_id, head_repository_id, pull_request, generation, commit_sha, policy_revision, capabilities, authorizer_user_id, authorizer_actor, fork_passkey_verified, created_at, revoked_at, revoked_by`
+const previewAuthColumns = `id, preview_id, project_id, source_environment_id, base_repository_id, head_repository_id, pull_request, generation, commit_sha, policy_revision, capabilities, authorizer_user_id, authorizer_actor, fork_passkey_verified, github_closed_at, github_updated_at, created_at, revoked_at, revoked_by`
 
 func scanPreviewAuth(row interface{ Scan(...any) error }) (PreviewAuthorization, error) {
 	var a PreviewAuthorization
 	var pr, gen, polRev, forkVerified, createdAt int64
-	var revokedAt sql.NullInt64
+	var ghClosed, ghUpdated, revokedAt sql.NullInt64
 	err := row.Scan(
 		&a.ID, &a.PreviewID, &a.ProjectID, &a.SourceEnvironmentID,
 		&a.BaseRepositoryID, &a.HeadRepositoryID, &pr, &gen,
 		&a.Commit, &polRev, &a.Capabilities,
 		&a.AuthorizerUserID, &a.AuthorizerActor, &forkVerified,
-		&createdAt, &revokedAt, &a.RevokedBy,
+		&ghClosed, &ghUpdated, &createdAt, &revokedAt, &a.RevokedBy,
 	)
 	if err != nil {
 		return PreviewAuthorization{}, err
@@ -622,6 +681,8 @@ func scanPreviewAuth(row interface{ Scan(...any) error }) (PreviewAuthorization,
 	}
 	a.PolicyRevision = int(polRev)
 	a.ForkPasskeyVerified = forkVerified != 0
+	a.GithubClosedAt = timePtr(ghClosed)
+	a.GithubUpdatedAt = timePtr(ghUpdated)
 	a.CreatedAt = fromMillis(createdAt)
 	a.RevokedAt = timePtr(revokedAt)
 	return a, nil
@@ -634,11 +695,12 @@ func (t *Tx) CreatePreviewAuthorization(ctx context.Context, a PreviewAuthorizat
 	if a.ForkPasskeyVerified {
 		forkInt = 1
 	}
-	_, err := t.exec(ctx, `INSERT INTO preview_authorizations (`+previewAuthColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := t.exec(ctx, `INSERT INTO preview_authorizations (`+previewAuthColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.ID, a.PreviewID, a.ProjectID, a.SourceEnvironmentID,
 		a.BaseRepositoryID, a.HeadRepositoryID, int64(a.PullRequest), int64(a.Generation),
 		a.Commit, int64(a.PolicyRevision), a.Capabilities,
 		a.AuthorizerUserID, a.AuthorizerActor, forkInt,
+		nullMillis(a.GithubClosedAt), nullMillis(a.GithubUpdatedAt),
 		millis(a.CreatedAt), nullMillis(a.RevokedAt), a.RevokedBy,
 	)
 	if err != nil {

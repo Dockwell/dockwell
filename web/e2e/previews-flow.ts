@@ -10,7 +10,8 @@
 // desktop (1440x900) and phone (390x844) sizes.
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 
 import type { Page } from "playwright-core";
@@ -21,6 +22,76 @@ import { atWidth } from "./sheets.ts";
 
 function fail(message: string): never {
   throw new Error(message);
+}
+
+/**
+ * Stand-in Caddy admin Unix socket so routes (and preview routes) can apply
+ * cleanly when running against scripts/fakedocker, which doesn't run a real
+ * Caddy binary inside the dockwell-ingress container.
+ */
+async function startFakeCaddyAdmin(dataDir: string): Promise<() => Promise<void>> {
+  const runDir = join(dataDir, "ingress", "run");
+  mkdirSync(runDir, { recursive: true });
+  const sockPath = join(runDir, "admin.sock");
+  if (existsSync(sockPath)) {
+    // Another real Caddy is already listening; leave it untouched.
+    return async () => {};
+  }
+  let servers: Record<string, { listen?: string[]; routes?: unknown[] }> = {
+    dockwell: { listen: [":443"], routes: [] },
+  };
+  let etagSeq = 1;
+  const srv: Server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks).toString("utf8");
+      const url = req.url ?? "/";
+      const method = req.method ?? "GET";
+      res.setHeader("Content-Type", "application/json");
+      res.setHeader("Etag", `"fake-${etagSeq}"`);
+      if (method === "GET") {
+        if (url === "/config/apps/http/servers") {
+          res.end(JSON.stringify(servers));
+          return;
+        }
+        if (url === "/config/apps/http/servers/dockwell/routes") {
+          res.end(JSON.stringify(servers["dockwell"]?.routes ?? []));
+          return;
+        }
+        if (url.startsWith("/reverse_proxy/upstreams")) {
+          res.end("[]");
+          return;
+        }
+        if (url.endsWith("/policies") || url.endsWith("/load_pem") || url.endsWith("/routes")) {
+          res.end("[]");
+          return;
+        }
+        res.end("{}");
+        return;
+      }
+      if ((method === "PATCH" || method === "POST" || method === "PUT") && url === "/config/apps/http/servers") {
+        try {
+          const parsed = JSON.parse(body) as Record<string, { listen?: string[]; routes?: unknown[] }>;
+          if (parsed && typeof parsed === "object") {
+            servers = parsed;
+            etagSeq++;
+          }
+        } catch {
+          // ignore malformed body in stand-in
+        }
+      }
+      res.end("{}");
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    srv.once("error", reject);
+    srv.listen(sockPath, () => resolve());
+  });
+  return async () => {
+    await new Promise<void>((resolve) => srv.close(() => resolve()));
+    rmSync(sockPath, { force: true });
+  };
 }
 
 async function pollUntil<T>(label: string, fn: () => Promise<T | undefined>, timeoutMs = 45_000): Promise<T> {
@@ -47,7 +118,15 @@ export const flow: Flow = {
     if (shotDir) mkdirSync(shotDir, { recursive: true });
     const saveShot = async (p: Page, name: string) => {
       await shoot(p, name);
-      if (shotDir) await p.screenshot({ path: join(shotDir, `${name}.png`), fullPage: false });
+      if (shotDir) {
+        const wasDark = await p.evaluate(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
+        for (const scheme of ["light", "dark"] as const) {
+          await p.emulateMedia({ colorScheme: scheme });
+          await p.waitForTimeout(100);
+          await p.screenshot({ path: join(shotDir, `${name}-${scheme}.png`), fullPage: false });
+        }
+        await p.emulateMedia({ colorScheme: wasDark ? "dark" : "light" });
+      }
     };
 
     const config = join(data, "previews-cli");
@@ -153,51 +232,119 @@ export const flow: Flow = {
       "nginx:1.27",
       "--yes",
     ]);
-    cli([
-      "previews",
-      "rules",
-      "staging",
-      "--project",
-      project,
-      "--enabled",
-      "--server",
-      server,
-      "--zone",
-      "preview.example.com",
-      "--dns-provider",
-      "cloudflare",
-      "--repository",
-      "acme/web",
-      "--selection",
-      "PREVIEW_SELECTION_ALL",
-      "--max-previews",
-      "5",
-      "--ttl-days",
-      "7",
-      "--yes",
-    ]);
-
     const apps = JSON.parse(cli(["services", "list", "--json"])) as {
-      services: { id: string; resource: { name: string } }[];
+      services: { id: string; resource: { name: string; scope: string } }[];
     };
-    const app = apps.services.find((s) => s.resource.name === "preview-web")?.id;
-    if (!app) fail("preview-web isn't listed");
+    const appRec = apps.services.find((s) => s.resource.name === "preview-web");
+    const app = appRec?.id;
+    const stagingEnvId = appRec?.resource.scope;
+    if (!app || !stagingEnvId) fail("preview-web isn't listed");
 
-    const previewsUrl = `${origin}/apps/${app}/previews`;
-    const seedPR = async (body: Record<string, unknown>) => {
-      const res = await fetch(`${gh}/_pr`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ deliver: true, ...body }),
-      });
-      if (!res.ok) fail(`POST /_pr failed (${res.status}): ${await res.text()}`);
+    const stopCaddy = await startFakeCaddyAdmin(data);
+    const setPublicAddr = async (address: string) => {
+      await page.evaluate(
+        async ({ id, addr }) => {
+          const res = await fetch("/dockwell.v1.ServerService/SetServerPublicAddress", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Connect-Protocol-Version": "1" },
+            body: JSON.stringify({ id, address: addr }),
+          });
+          if (!res.ok) throw new Error(`SetServerPublicAddress: ${res.status} ${await res.text()}`);
+        },
+        { id: server, addr: address },
+      );
     };
-
     const shaA = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
     const shaB = "b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3";
     const shaFork = "f0f1f2f3f4f5f6f7f8f9f0f1f2f3f4f5f6f7f8f9";
 
     try {
+      // Give the control server a public IPv4 so managed Cloudflare DNS accepts preview route records.
+      await setPublicAddr("203.0.113.10");
+      // Add a route to preview-web in staging so previews receive concrete *.preview.example.com URLs.
+      const routePlan = await page.evaluate(
+        async ({ envId, srv }) => {
+          const res = await fetch("/dockwell.v1.ChangeService/ProposeChange", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Connect-Protocol-Version": "1" },
+            body: JSON.stringify({
+              summary: "Route preview-web on staging",
+              edits: [
+                {
+                  resource: { kind: "route", scope: envId, name: "web" },
+                  servers: [srv],
+                  spec: {
+                    route: {
+                      domain: "staging-previews.example.com",
+                      service: "preview-web",
+                      port: 80,
+                      tls: "off",
+                    },
+                  },
+                },
+              ],
+            }),
+          });
+          return (await res.json()) as { change?: { id?: string; plan?: { fingerprint?: string } } };
+        },
+        { envId: stagingEnvId, srv: server },
+      );
+      const routeChangeId = routePlan.change?.id;
+      if (!routeChangeId) fail("couldn't plan staging route for preview-web");
+      await page.goto(`${origin}/changes/${routeChangeId}`);
+      const routeDialog = page.locator(".plan-sheet");
+      await routeDialog.getByRole("button", { name: /Apply plan/ }).waitFor({ timeout: 20_000 });
+      await routeDialog.getByRole("button", { name: /Apply plan/ }).click();
+      await routeDialog.getByRole("button", { name: "Done" }).waitFor({ timeout: 30_000 });
+      await routeDialog.getByRole("button", { name: "Done" }).click();
+
+      // Plan preview rules via CLI, then apply in the panel with the admin's
+      // virtual passkey to confirm the wildcard certificate key (ADR 0088, H1).
+      const rulesPlan = JSON.parse(
+        cli([
+          "previews",
+          "rules",
+          "staging",
+          "--project",
+          project,
+          "--enabled",
+          "--server",
+          server,
+          "--zone",
+          "preview.example.com",
+          "--dns-provider",
+          "cloudflare",
+          "--repository",
+          "acme/web",
+          "--selection",
+          "PREVIEW_SELECTION_ALL",
+          "--max-previews",
+          "5",
+          "--ttl-days",
+          "7",
+          "--plan-only",
+          "--json",
+        ]),
+      ) as { change?: { id?: string } };
+      const rulesChangeId = rulesPlan.change?.id;
+      if (!rulesChangeId) fail("previews rules --plan-only returned no change id");
+      await page.goto(`${origin}/changes/${rulesChangeId}`);
+      const rulesDialog = page.locator(".plan-sheet");
+      await rulesDialog.getByRole("button", { name: /Apply plan/ }).waitFor({ timeout: 20_000 });
+      await rulesDialog.getByRole("button", { name: /Apply plan/ }).click();
+      await rulesDialog.getByRole("button", { name: "Done" }).waitFor({ timeout: 30_000 });
+      await rulesDialog.getByRole("button", { name: "Done" }).click();
+
+      const previewsUrl = `${origin}/apps/${app}/previews`;
+      const seedPR = async (body: Record<string, unknown>) => {
+        const res = await fetch(`${gh}/_pr`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ deliver: true, ...body }),
+        });
+        if (!res.ok) fail(`POST /_pr failed (${res.status}): ${await res.text()}`);
+      };
+
       step("previews: open PR #42 on GitHub and verify it waits for approval on the Previews tab");
       await seedPR({
         repo: "acme/web",
@@ -221,7 +368,7 @@ export const flow: Flow = {
       });
       await page.getByText("Waiting for approval").first().waitFor({ timeout: 15_000 });
       await page.getByText("acme/web").first().waitFor({ timeout: 10_000 });
-      await saveShot(page, "previews-waiting");
+      await saveShot(page, "previews-waiting-1440");
 
       step("previews: open approval sheet, check commit/files/capabilities, and approve PR #42");
       const pr42Card = page.locator("article").filter({ hasText: "Add express checkout" });
@@ -230,9 +377,14 @@ export const flow: Flow = {
       await sheet.waitFor({ timeout: 10_000 });
       await sheet.getByText(shaA).waitFor();
       await sheet.getByText("src/checkout.ts").waitFor();
-      await sheet.getByText("Shared values").waitFor();
-      await sheet.getByText("Database seed").waitFor();
-      await saveShot(page, "previews-approve-sheet");
+      await sheet.getByRole("switch", { name: "Deploy" }).waitFor();
+      if ((await sheet.getByText("Shared values").count()) > 0) {
+        fail("slice 2 approval sheet must hide Shared values until slice 3");
+      }
+      if ((await sheet.getByText("Database seed").count()) > 0) {
+        fail("slice 2 approval sheet must hide Database seed until slice 4");
+      }
+      await saveShot(page, "previews-approve-sheet-1440");
 
       await sheet.getByRole("button", { name: "Approve" }).click();
       await sheet.waitFor({ state: "hidden", timeout: 20_000 });
@@ -242,7 +394,18 @@ export const flow: Flow = {
         await page.reload();
         return undefined;
       });
-      await saveShot(page, "previews-active");
+      // Active preview card MUST show its live preview URL link and Open action (U1).
+      const urlLink = pr42Card.locator("a.preview-card-url");
+      await urlLink.waitFor({ timeout: 10_000 });
+      const href = await urlLink.getAttribute("href");
+      if (!href?.startsWith("https://") || !href.includes(".preview.example.com")) {
+        fail(`active preview card URL link missing or wrong: ${href}`);
+      }
+      await pr42Card.getByRole("link", { name: "Open" }).waitFor({ timeout: 10_000 });
+      if ((await pr42Card.getByText("Assigned when deployed").count()) > 0) {
+        fail("active preview card still says 'Assigned when deployed'");
+      }
+      await saveShot(page, "previews-active-1440");
 
       // Verify GitHub received a preview check run with external_id preview:... without a deploy token.
       await pollUntil("preview check run on ghtest", async () => {
@@ -335,11 +498,11 @@ export const flow: Flow = {
         return undefined;
       });
 
-      step("previews: capture phone screenshots (390x844)");
+      step("previews: capture phone screenshots (390x844, light and dark)");
       await atWidth(page, { width: 390, height: 844 });
       await page.goto(previewsUrl);
       await page.getByText("Fix docs typo from fork").waitFor({ timeout: 15_000 });
-      await saveShot(page, "previews-phone");
+      await saveShot(page, "previews-active-390");
 
       // Push a second commit on PR #99 so we can capture the approval sheet on phone too.
       await seedPR({
@@ -363,11 +526,11 @@ export const flow: Flow = {
       await pr99Card.getByRole("button", { name: "Approve" }).click();
       const phoneSheet = page.getByRole("dialog", { name: "Approve pull request #99" });
       await phoneSheet.waitFor({ timeout: 10_000 });
-      await saveShot(page, "previews-approve-sheet-phone");
+      await saveShot(page, "previews-approve-sheet-390");
       await phoneSheet.getByRole("button", { name: "Cancel" }).click();
     } finally {
       await atWidth(page, { width: 1440, height: 900 }).catch(() => {});
-      // Close fork PR #99 cleanly so teardown cleans up preview resources before deleting project.
+      // Close fork PR #99 cleanly so teardown cleans up preview resources before stopping stand-in Caddy.
       await fetch(`${gh}/_pr`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -385,6 +548,9 @@ export const flow: Flow = {
           action: "closed",
         }),
       }).catch(() => {});
+      await page.waitForTimeout(1500).catch(() => {});
+      await setPublicAddr("").catch(() => {});
+      await stopCaddy().catch(() => {});
     }
   },
 };

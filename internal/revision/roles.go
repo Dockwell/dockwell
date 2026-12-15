@@ -817,6 +817,11 @@ func envSpot(it *item) spot {
 	case before != nil && scope.Protected(it.ref.Name, before) != scope.Protected(it.ref.Name, after):
 		s.admins = "making " + it.ref.Name + " " + protectionWords(it.ref.Name, after) + " is an admin's"
 	}
+	// Any change to preview rules (enabling, editing, disabling, or deleting an
+	// environment with preview rules) is an admin's (ADR 0139, section 7).
+	if s.admins == "" && !proto.Equal(before.GetPreviews(), after.GetPreviews()) {
+		s.admins = "changing preview rules on " + it.ref.Name + " is an admin's"
+	}
 	return s
 }
 

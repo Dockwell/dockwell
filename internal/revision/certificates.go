@@ -83,6 +83,43 @@ func ForgetKeys(ctx context.Context, tx *store.Tx, servers ...string) error {
 	return tx.PutSetting(ctx, keysSetting, b)
 }
 
+// ForgetKeyPairs drops specific (server, certificate) confirmations from
+// certificates.confirmed, e.g. when a preview policy is disabled or moved off a
+// server (ADR 0088, ADR 0139).
+func ForgetKeyPairs(ctx context.Context, tx *store.Tx, pairs map[string][]string) error {
+	if len(pairs) == 0 {
+		return nil
+	}
+	had, err := KeysConfirmed(ctx, tx)
+	if err != nil {
+		return err
+	}
+	changed := false
+	for server, holders := range pairs {
+		cur := had[server]
+		if len(cur) == 0 {
+			continue
+		}
+		for _, h := range holders {
+			if cur[h] {
+				delete(cur, h)
+				changed = true
+			}
+		}
+		if len(cur) == 0 {
+			delete(had, server)
+		}
+	}
+	if !changed {
+		return nil
+	}
+	b, err := json.Marshal(had)
+	if err != nil {
+		return err
+	}
+	return tx.PutSetting(ctx, keysSetting, b)
+}
+
 // PanelDomains is what a route kind says of the panel's domains, as it's served and
 // as it's saved.
 type PanelDomains interface {

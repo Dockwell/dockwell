@@ -293,6 +293,7 @@ func (e *Engine) checkPreviewZones(ctx context.Context, tx *store.Tx, items []it
 	}
 	editedEnvs := map[string]*resourcev1.Environment{}
 	editedEnvNames := map[string]string{}
+	editedEnvScopes := map[string]string{}
 	deletedEnvs := map[string]bool{}
 	editedRoutes := map[string]editedRoute{}
 	deletedRoutes := map[string]bool{}
@@ -307,6 +308,7 @@ func (e *Engine) checkPreviewZones(ctx context.Context, tx *store.Tx, items []it
 			} else if env, ok := it.spec.(*resourcev1.Environment); ok {
 				editedEnvs[it.id] = env
 				editedEnvNames[it.id] = it.ref.Name
+				editedEnvScopes[it.id] = it.ref.Scope
 			}
 		case routeKind:
 			if it.spec == nil {
@@ -347,6 +349,7 @@ func (e *Engine) checkPreviewZones(ctx context.Context, tx *store.Tx, items []it
 	}
 	effectiveEnvs := map[string]*resourcev1.Environment{}
 	effectiveEnvNames := map[string]string{}
+	effectiveEnvScopes := map[string]string{}
 	existingZones := map[string]string{} // envID -> pre-change active zone
 	for i := range envs {
 		r := &envs[i]
@@ -366,26 +369,39 @@ func (e *Engine) checkPreviewZones(ctx context.Context, tx *store.Tx, items []it
 		if edited, ok := editedEnvs[r.ID]; ok {
 			effectiveEnvs[r.ID] = edited
 			effectiveEnvNames[r.ID] = r.Name
+			effectiveEnvScopes[r.ID] = r.Scope
 		} else if oldSpec != nil {
 			effectiveEnvs[r.ID] = oldSpec
 			effectiveEnvNames[r.ID] = r.Name
+			effectiveEnvScopes[r.ID] = r.Scope
 		}
 	}
 	for id, env := range editedEnvs {
 		if _, exists := effectiveEnvs[id]; !exists {
 			effectiveEnvs[id] = env
 			effectiveEnvNames[id] = editedEnvNames[id]
+			effectiveEnvScopes[id] = editedEnvScopes[id]
 		}
 	}
 
+	type zoneOwner struct {
+		envID     string
+		envName   string
+		projectID string
+	}
 	zones := map[string]string{}             // active zone -> source env name
+	zoneOwners := map[string][]zoneOwner{}   // active zone -> every source env holding it
 	newOrChangedZones := map[string]string{} // zone newly set/changed in this change -> env name
-	previewEnvZone := map[string]string{}    // preview env ID -> its own source policy's zone
+	newOrChangedOwners := map[string][]zoneOwner{}
+	previewEnvZone := map[string]string{} // preview env ID -> its own source policy's zone
 	for id, spec := range effectiveEnvs {
 		if z := activeZoneOf(spec); z != "" {
+			owner := zoneOwner{envID: id, envName: effectiveEnvNames[id], projectID: effectiveEnvScopes[id]}
 			zones[z] = effectiveEnvNames[id]
+			zoneOwners[z] = append(zoneOwners[z], owner)
 			if _, wasEdited := editedEnvs[id]; wasEdited && existingZones[id] != z {
 				newOrChangedZones[z] = effectiveEnvNames[id]
+				newOrChangedOwners[z] = append(newOrChangedOwners[z], owner)
 			}
 		}
 	}
@@ -403,7 +419,7 @@ func (e *Engine) checkPreviewZones(ctx context.Context, tx *store.Tx, items []it
 	}
 
 	// 1. Validate zones newly set or changed in this change against panel
-	// domains and against nesting with any other active preview zone.
+	// domains, cross-project zone reuse, and nesting with any other active zone.
 	if len(newOrChangedZones) > 0 {
 		var panels []string
 		if t, err := e.kinds.Type(routeKind); err == nil {
@@ -427,6 +443,14 @@ func (e *Engine) checkPreviewZones(ctx context.Context, tx *store.Tx, items []it
 			for _, panel := range panels {
 				if route.UnderOrIs(z, panel) || route.UnderOrIs(panel, z) {
 					return fault.New(ErrInvalid, "the preview zone %s overlaps the panel domain %s, so preview code could reach the panel's cookies. Choose a separate domain for previews", z, panel)
+				}
+			}
+			// Refuse reusing a preview zone that another project's policy already uses.
+			for _, mine := range newOrChangedOwners[z] {
+				for _, existing := range zoneOwners[z] {
+					if existing.envID != mine.envID && existing.projectID != mine.projectID {
+						return fault.New(ErrInvalid, "the preview zone %s is already used by another project's preview policy (on %s), so preview routes and wildcard keys would be shared across projects. Choose a separate preview zone", z, existing.envName)
+					}
 				}
 			}
 			for other, otherEnv := range zones {

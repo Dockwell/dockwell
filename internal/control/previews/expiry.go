@@ -62,6 +62,20 @@ func (h *Handler) ExpireOnce(ctx context.Context) error {
 }
 
 func (h *Handler) expireOne(ctx context.Context, p store.Preview) {
+	unlock := h.lockLane(previewLaneKey(p.SourceEnvironmentID, p.PullRequest, p.ID))
+	defer unlock()
+	if err := h.db.View(ctx, func(tx *store.Tx) error {
+		fresh, gerr := tx.GetPreview(ctx, p.ID)
+		if gerr == nil {
+			p = fresh
+		}
+		return gerr
+	}); err != nil {
+		return
+	}
+	if store.PreviewIsClosed(p.State) || p.State == store.PreviewClosing || p.State == store.PreviewTeardownBlocked {
+		return
+	}
 	origState, origChangeID := p.State, p.ChangeID
 	// If the environment doesn't exist (its open change was never applied),
 	// discard the pending change and write the expired tombstone directly (M1).
@@ -84,13 +98,18 @@ func (h *Handler) expireOne(ctx context.Context, p store.Preview) {
 		p.CloseReason = "expired"
 		p.ClosedAt = &now
 		p.WaitingReason = ""
+		var updated bool
 		_ = h.db.Update(ctx, func(tx *store.Tx) error {
-			updated, err := tx.UpdatePreviewIf(ctx, p, origState, origChangeID)
+			var err error
+			updated, err = tx.UpdatePreviewIf(ctx, p, origState, origChangeID)
 			if err != nil || !updated {
 				return err
 			}
 			return h.recordEvent(ctx, tx, ActionExpired, p, "expired", sys)
 		})
+		if updated {
+			go h.promoteWaitingForSlot(context.WithoutCancel(ctx), p.ProjectID)
+		}
 		return
 	}
 
@@ -162,11 +181,16 @@ func (h *Handler) expireOne(ctx context.Context, p store.Preview) {
 	p.CloseReason = "expired"
 	p.ClosedAt = &doneAt
 	p.WaitingReason = ""
+	var doneUpdated bool
 	_ = h.db.Update(ctx, func(tx *store.Tx) error {
-		ok, err := tx.UpdatePreviewIf(ctx, p, store.PreviewClosing, plan.Change)
-		if err != nil || !ok {
+		var err error
+		doneUpdated, err = tx.UpdatePreviewIf(ctx, p, store.PreviewClosing, plan.Change)
+		if err != nil || !doneUpdated {
 			return err
 		}
 		return h.recordEvent(ctx, tx, ActionExpired, p, "expired", sys)
 	})
+	if doneUpdated {
+		go h.promoteWaitingForSlot(context.WithoutCancel(ctx), p.ProjectID)
+	}
 }

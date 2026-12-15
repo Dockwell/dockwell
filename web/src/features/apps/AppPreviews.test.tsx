@@ -129,11 +129,11 @@ describe("App · Previews tab (ADR 0139 slice 2)", () => {
     expect(within(sheet).getByText(sha)).toBeVisible();
     expect(within(sheet).getByText("src/checkout.ts")).toBeVisible();
     expect(within(sheet).getByText("Dockerfile")).toBeVisible();
-    // Same-repo PR shows Shared values and Database seed as disabled / not yet available.
+    // Only Deploy is shown until slices 3 and 4 enable shared values and seeds.
     expect(within(sheet).getByRole("switch", { name: "Deploy" })).toBeChecked();
-    expect(within(sheet).getByRole("switch", { name: "Shared values" })).toBeDisabled();
-    expect(within(sheet).getByRole("switch", { name: "Database seed" })).toBeDisabled();
-    expect(within(sheet).getAllByText("Not yet available.")).toHaveLength(2);
+    expect(within(sheet).queryByText("Shared values")).not.toBeInTheDocument();
+    expect(within(sheet).queryByText("Database seed")).not.toBeInTheDocument();
+    expect(within(sheet).queryByText("Not yet available.")).not.toBeInTheDocument();
 
     await expectAccessible(container);
 
@@ -300,6 +300,92 @@ describe("App · Previews tab (ADR 0139 slice 2)", () => {
     await user.click(screen.getByRole("menuitem", { name: "Revoke approval" }));
     expect(revokeCalls).toEqual(["pvw_live"]);
 
+    await expectAccessible(container);
+  });
+
+  it("offers Retry on limit_reached and failed previews and avoids ListPreviews on tabs when disabled", async () => {
+    const user = userEvent.setup();
+    let listCalls = 0;
+
+    // 1. On Overview when previewsEnabled is false, AppTabs must not call ListPreviews.
+    renderAt(
+      "/apps/svc_web",
+      baseApi({
+        previews: {
+          listPreviews: () => {
+            listCalls++;
+            return { previews: [] };
+          },
+        },
+      }),
+    );
+    await screen.findByRole("link", { name: "Previews" });
+    expect(listCalls).toBe(0);
+    cleanup();
+
+    // 2. limit_reached and deploy_failed previews each offer a Retry action.
+    const sha = "3333333333333333333333333333333333333333";
+    const overLimit = create(PreviewSchema, {
+      id: "pvw_limit",
+      projectId: "prj_1",
+      sourceEnvironmentId: ENV,
+      environmentId: "env_pr10",
+      environmentName: "staging-pr-10-g1",
+      branch: "feat/limit",
+      headCommit: sha,
+      authorizedCommit: sha,
+      authorizedBy: "mira",
+      generation: 1,
+      state: PreviewState.WAITING,
+      pullRequest: 10,
+      pullRequestTitle: "Waiting for slot",
+      waitingReasonCode: "limit_reached",
+      waitingReason: "Waiting for a preview slot (2 of 2 in use).",
+      capabilities: ["deploy"],
+      createdAt: timestampFromDate(new Date("2026-12-15T10:00:00Z")),
+    });
+    const failed = create(PreviewSchema, {
+      id: "pvw_fail",
+      projectId: "prj_1",
+      sourceEnvironmentId: ENV,
+      environmentId: "env_pr11",
+      environmentName: "staging-pr-11-g1",
+      branch: "feat/fail",
+      commit: sha,
+      headCommit: sha,
+      authorizedCommit: sha,
+      authorizedBy: "mira",
+      generation: 1,
+      state: PreviewState.WAITING,
+      pullRequest: 11,
+      pullRequestTitle: "Failed build",
+      waitingReasonCode: "deploy_failed",
+      waitingReason: "The preview deploy failed.",
+      capabilities: ["deploy"],
+      createdAt: timestampFromDate(new Date("2026-12-15T10:00:00Z")),
+    });
+
+    const { container } = renderAt(
+      "/apps/svc_web/previews",
+      baseApi({
+        previews: {
+          listPreviews: () => ({
+            previews: [overLimit, failed],
+            policy: enabledPolicy,
+            activeCount: 2,
+          }),
+        },
+      }),
+    );
+
+    expect(await screen.findByRole("heading", { name: /#10 Waiting for slot/ })).toBeVisible();
+    expect(screen.getByText("Failed")).toBeVisible();
+    const retryButtons = screen.getAllByRole("button", { name: "Retry" });
+    expect(retryButtons).toHaveLength(2);
+    const firstRetry = retryButtons[0];
+    if (!firstRetry) throw new Error("expected first Retry button");
+    await user.click(firstRetry);
+    expect(await screen.findByRole("dialog", { name: "Approve pull request #10" })).toBeVisible();
     await expectAccessible(container);
   });
 });

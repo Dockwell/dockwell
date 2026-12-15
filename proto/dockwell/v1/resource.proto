@@ -75,4 +75,6 @@ message Resource {
   dockwell.resource.v1alpha1.BuildServer build_server = 430;
   // For a project, the private repository and saved login name used for image delivery.
   dockwell.resource.v1alpha1.BuildRegistry build_registry = 431;
+  // For an environment, true when preview rules are enabled (ADR 0139).
+  bool previews_enabled = 750;
 }

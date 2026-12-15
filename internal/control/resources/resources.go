@@ -99,6 +99,9 @@ func (h *Handler) readDisplayFields(out *dockwellv1.Resource, kind resource.Kind
 	if p, ok := m.(*resourcev1.Project); ok {
 		out.BuildServer, out.BuildRegistry = p.GetBuildServer(), p.GetBuildRegistry()
 	}
+	if e, ok := m.(*resourcev1.Environment); ok {
+		out.PreviewsEnabled = e.GetPreviews().GetEnabled()
+	}
 	r := m.ProtoReflect()
 	fd := r.Descriptor().Fields().ByName("display_name")
 	if fd == nil || fd.Kind() != protoreflect.StringKind || fd.IsList() {

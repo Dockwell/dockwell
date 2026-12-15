@@ -6293,6 +6293,9 @@ msgstr "Closing"
 msgid "Connect GitHub"
 msgstr "Connect GitHub"
 
+msgid "Connect GitHub and enable preview rules to open a preview for each pull request."
+msgstr "Connect GitHub and enable preview rules to open a preview for each pull request."
+
 msgid "Create for"
 msgstr "Create for"
 
@@ -6308,8 +6311,8 @@ msgstr "Expired"
 msgid "Fork"
 msgstr "Fork"
 
-msgid "Grant Pull requests permission on GitHub to discover and update pull request previews. Branch previews still work."
-msgstr "Grant Pull requests permission on GitHub to discover and update pull request previews. Branch previews still work."
+msgid "Grant Pull requests permission on GitHub to open pull request previews."
+msgstr "Grant Pull requests permission on GitHub to open pull request previews."
 
 msgid "Limit"
 msgstr "Limit"
@@ -6337,6 +6340,9 @@ msgstr "New commit {0} waiting"
 
 msgid "No open previews yet"
 msgstr "No open previews yet"
+
+msgid "No routes"
+msgstr "No routes"
 
 msgid "On expiry"
 msgstr "On expiry"
@@ -6368,9 +6374,6 @@ msgstr "Preview rules need a new editor"
 
 msgid "Previews aren't enabled for this environment"
 msgstr "Previews aren't enabled for this environment"
-
-msgid "Previews need a DNS provider and preview rules on this environment. Connect GitHub as an app for pull request previews, or configure rules with <0>dockwell previews rules</0>."
-msgstr "Previews need a DNS provider and preview rules on this environment. Connect GitHub as an app for pull request previews, or configure rules with <0>dockwell previews rules</0>."
 
 msgid "Pull request previews"
 msgstr "Pull request previews"
@@ -8946,9 +8949,6 @@ msgstr "Changed files ({0})"
 msgid "Changing capabilities starts a new generation with fresh storage and tears down the old one."
 msgstr "Changing capabilities starts a new generation with fresh storage and tears down the old one."
 
-msgid "Database seed"
-msgstr "Database seed"
-
 #. placeholder {0}: preview.branch
 msgid "Deploying preview {0}."
 msgstr "Deploying preview {0}."
@@ -8960,17 +8960,11 @@ msgstr "Deploying pull request #{0}."
 msgid "Every fork commit needs a passkey before it deploys."
 msgstr "Every fork commit needs a passkey before it deploys."
 
-msgid "Not yet available."
-msgstr "Not yet available."
-
 msgid "Pull request"
 msgstr "Pull request"
 
 msgid "Pushed by"
 msgstr "Pushed by"
-
-msgid "Shared values"
-msgstr "Shared values"
 
 msgid "A private route needs its domain's routes on one server, or a path falls to the route above it."
 msgstr "A private route needs its domain's routes on one server, or a path falls to the route above it."

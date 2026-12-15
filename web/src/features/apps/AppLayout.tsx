@@ -641,6 +641,7 @@ function AppFrame({ reconnecting, children }: { reconnecting: boolean; children:
           deployments={Number(service.revision)}
           projectId={place?.scope}
           environmentId={environmentOf(service)}
+          previewsEnabled={place?.previewsEnabled}
         />
       )}
       <LogsSearchButton value={searchButton}>
@@ -663,21 +664,26 @@ function AppTabs({
   deployments,
   projectId,
   environmentId,
+  previewsEnabled,
 }: {
   serviceId: string;
   deployments?: number;
   projectId?: string;
   environmentId?: string;
+  previewsEnabled?: boolean;
 }) {
   const { t } = useLingui();
+  // Only fetch preview counts when preview rules are enabled on this environment,
+  // sharing the same query input as AppPreviews so opening the tab reads once.
   const previewsQuery = useQuery(
     PreviewService.method.listPreviews,
-    { project: projectId ?? "", environment: environmentId ?? "", includeClosed: false },
-    { enabled: Boolean(projectId && environmentId), refetchOnWindowFocus: false },
+    { project: projectId ?? "", environment: environmentId ?? "", includeClosed: true },
+    { enabled: Boolean(previewsEnabled && projectId && environmentId), refetchOnWindowFocus: false, staleTime: 30_000 },
   );
-  const openPreviews = previewsQuery.data?.previews.filter(
-    (p) => p.state !== PreviewState.CLOSED && p.state !== PreviewState.EXPIRED,
-  ).length;
+  const openPreviews = previewsEnabled
+    ? previewsQuery.data?.previews.filter((p) => p.state !== PreviewState.CLOSED && p.state !== PreviewState.EXPIRED)
+        .length
+    : undefined;
   return (
     <TabNav label={t`App sections`}>
       <RouterTabLink to="/apps/$serviceId" params={{ serviceId }} activeOptions={{ exact: true }}>

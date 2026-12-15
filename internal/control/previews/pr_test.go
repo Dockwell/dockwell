@@ -31,6 +31,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/gitproviders"
 	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/id"
+	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/seal"
 	"github.com/dockwell/dockwell/internal/store"
@@ -251,8 +252,21 @@ func setupPRPreviews(t *testing.T, selection resourcev1.PreviewSelection, label 
 	if err != nil {
 		t.Fatalf("PlanPreviewPolicy: %v", err)
 	}
-	if err := fx.eng.Apply(ownerCtx, polRes.Msg.GetChange().GetId()); err != nil {
+	polChangeID := polRes.Msg.GetChange().GetId()
+	polRec, err := fx.eng.Change(ownerCtx, polChangeID)
+	if err != nil {
+		t.Fatalf("read policy plan: %v", err)
+	}
+	if !polRec.Plan.SendsKeys() {
+		t.Fatalf("expected policy plan to require wildcard key confirmation (SendsKeys=true), got KeyPairs=%v", polRec.Plan.KeyPairs())
+	}
+	if err := fx.eng.Apply(ownerCtx, polChangeID); err != nil {
 		t.Fatalf("Apply preview policy: %v", err)
+	}
+	if err := fx.db.Update(ownerCtx, func(tx *store.Tx) error {
+		return revision.ConfirmKeys(ownerCtx, tx, polRec.Plan.KeyPairs())
+	}); err != nil {
+		t.Fatalf("ConfirmKeys: %v", err)
 	}
 
 	return &prFixture{

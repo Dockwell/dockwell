@@ -48,6 +48,7 @@ CREATE TABLE ci_status_outbox (
   preview_repository_id BIGINT NOT NULL DEFAULT 0,
   preview_installation_id BIGINT NOT NULL DEFAULT 0,
   preview_url TEXT NOT NULL DEFAULT '',
+  CHECK ((preview_id = '' AND change_id NOT LIKE 'preview:%') OR (preview_id != '' AND change_id LIKE 'preview:%')),
   UNIQUE (change_id, transition)
 );
 

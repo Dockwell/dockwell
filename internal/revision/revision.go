@@ -873,6 +873,9 @@ type Plan struct {
 	PreviewTeardownInfo *previewTeardownPlan   `json:",omitempty"`
 	PreviewProvenance   *previewProvenanceMeta `json:",omitempty"`
 	PreviewDeployGuard  *PreviewDeployGuard    `json:",omitempty"`
+	// PreviewKeyPairs lists (server -> wildcard cert IDs) that enabling or moving
+	// a preview policy sends to its preview server for the first time (ADR 0088, ADR 0139).
+	PreviewKeyPairs map[string][]string `json:",omitempty"`
 }
 
 // How a change's fingerprint is made, as its record says (ADR 0022).
@@ -1150,6 +1153,13 @@ func (p *Plan) KeyPairs() map[string][]string {
 				if a.Kind == resource.AccessCertificateKey && !slices.Contains(out[sp.Server], a.Address) {
 					out[sp.Server] = append(out[sp.Server], a.Address)
 				}
+			}
+		}
+	}
+	for server, holders := range p.PreviewKeyPairs {
+		for _, h := range holders {
+			if !slices.Contains(out[server], h) {
+				out[server] = append(out[server], h)
 			}
 		}
 	}
@@ -4365,6 +4375,44 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 					r.Drain, r.StopGrace, r.HealthyWithin, r.Others, r.CantTell, r.EditedRoutes, r.EarlyNetworks, r.Dropped, r.Soak, r.EarlyNames, r.HostNetwork)
 			}
 		}
+		// A route whose only edit is setting proof to "dns" (control-plane-only)
+		// still needs its certificate key checked and confirmed on its servers.
+		steppedOnServer := map[resource.Ref]bool{}
+		for i := range sp.Steps {
+			steppedOnServer[sp.Steps[i].Ref] = true
+		}
+		for _, it := range its {
+			if steppedOnServer[it.ref] || it.spec == nil {
+				continue
+			}
+			rt, ok := it.spec.(*resourcev1.Route)
+			if !ok || rt.GetTls() != "" || rt.GetProof() != "dns" {
+				continue
+			}
+			if cur, ok := it.current.(*resourcev1.Route); ok && cur.GetProof() == "dns" {
+				continue
+			}
+			if keys == nil {
+				keys = e.keysWith(ctx, items)
+			}
+			a, note, err := e.keyFor(ctx, keys, rt, it.ref, server)
+			if err != nil {
+				return nil, err
+			}
+			if a != nil {
+				access[it.id] = append(access[it.id], resource.NewAccess(access[it.id], []resource.Access{*a})...)
+				if plan.PreviewKeyPairs == nil {
+					plan.PreviewKeyPairs = map[string][]string{}
+				}
+				if !slices.Contains(plan.PreviewKeyPairs[server], a.Address) {
+					plan.PreviewKeyPairs[server] = append(plan.PreviewKeyPairs[server], a.Address)
+				}
+				fmt.Fprintf(fp, "proof %s|%s|dns\n", server, ref(it.ref))
+			}
+			if note != nil {
+				keyNotes = append(keyNotes, *note)
+			}
+		}
 		for _, it := range its {
 			if it.ref.Kind != pgreplica.Kind || sp.Offline && (it.removal == nil || it.replicaRemoval() == nil) {
 				continue
@@ -4459,6 +4507,7 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		return nil, err
 	}
 	keyNotes = append(keyNotes, shared...)
+	e.planPreviewZoneKeys(ctx, &keys, items, plan, access, fp)
 	for i := range items {
 		rp := items[i].resourcePlan(actions[items[i].id])
 		rp.MeshPathsOnly = meshPathsOnly(items[i].current, items[i].spec) && !meshReviewedSwitch(items[i].current, items[i].spec)
@@ -5902,7 +5951,7 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 			}
 		}
 		if !rollback {
-			if err := confirmPreviewZoneKeys(ctx, tx.Tx, items); err != nil {
+			if err := forgetPreviewZoneKeys(ctx, tx.Tx, items); err != nil {
 				return err
 			}
 		}

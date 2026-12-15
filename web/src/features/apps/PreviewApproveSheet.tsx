@@ -156,32 +156,6 @@ export function PreviewApproveSheet({
             </div>
             <Switch checked disabled aria-label={t`Deploy`} />
           </div>
-          {!isFork ? (
-            <>
-              <div className="preview-cap-row preview-cap-row-disabled">
-                <div className="preview-cap-text">
-                  <span className="preview-cap-name">
-                    <Trans>Shared values</Trans>
-                  </span>
-                  <span className="preview-cap-desc">
-                    <Trans>Not yet available.</Trans>
-                  </span>
-                </div>
-                <Switch checked={false} disabled aria-label={t`Shared values`} />
-              </div>
-              <div className="preview-cap-row preview-cap-row-disabled">
-                <div className="preview-cap-text">
-                  <span className="preview-cap-name">
-                    <Trans>Database seed</Trans>
-                  </span>
-                  <span className="preview-cap-desc">
-                    <Trans>Not yet available.</Trans>
-                  </span>
-                </div>
-                <Switch checked={false} disabled aria-label={t`Database seed`} />
-              </div>
-            </>
-          ) : null}
         </div>
 
         {startsNewGeneration ? (

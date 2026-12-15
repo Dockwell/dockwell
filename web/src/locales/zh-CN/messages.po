@@ -6288,6 +6288,9 @@ msgstr "正在关闭"
 msgid "Connect GitHub"
 msgstr "连接 GitHub"
 
+msgid "Connect GitHub and enable preview rules to open a preview for each pull request."
+msgstr "连接 GitHub 并启用预览规则，即可为每个拉取请求创建预览。"
+
 msgid "Create for"
 msgstr "创建范围"
 
@@ -6303,8 +6306,8 @@ msgstr "已过期"
 msgid "Fork"
 msgstr "复刻"
 
-msgid "Grant Pull requests permission on GitHub to discover and update pull request previews. Branch previews still work."
-msgstr "在 GitHub 授予 Pull requests 权限以发现和更新拉取请求预览。分支预览仍可正常使用。"
+msgid "Grant Pull requests permission on GitHub to open pull request previews."
+msgstr "在 GitHub 上授予 Pull requests 权限即可创建拉取请求预览。"
 
 msgid "Limit"
 msgstr "限速"
@@ -6332,6 +6335,9 @@ msgstr "新提交 {0} 等待中"
 
 msgid "No open previews yet"
 msgstr "暂无打开的预览"
+
+msgid "No routes"
+msgstr "无路由"
 
 msgid "On expiry"
 msgstr "到期时"
@@ -6363,9 +6369,6 @@ msgstr "预览规则需要新的编辑者"
 
 msgid "Previews aren't enabled for this environment"
 msgstr "此环境尚未启用预览"
-
-msgid "Previews need a DNS provider and preview rules on this environment. Connect GitHub as an app for pull request previews, or configure rules with <0>dockwell previews rules</0>."
-msgstr "预览需要此环境配置 DNS 服务商和预览规则。以应用方式连接 GitHub 可启用拉取请求预览，或使用 <0>dockwell previews rules</0> 配置规则。"
 
 msgid "Pull request previews"
 msgstr "拉取请求预览"
@@ -8941,9 +8944,6 @@ msgstr "变更文件（{0}）"
 msgid "Changing capabilities starts a new generation with fresh storage and tears down the old one."
 msgstr "更改权限能力会以全新存储启动新一代预览，并清理旧一代。"
 
-msgid "Database seed"
-msgstr "数据库种子数据"
-
 #. placeholder {0}: preview.branch
 msgid "Deploying preview {0}."
 msgstr "正在部署预览 {0}。"
@@ -8955,17 +8955,11 @@ msgstr "正在部署拉取请求 #{0}。"
 msgid "Every fork commit needs a passkey before it deploys."
 msgstr "每次复刻仓库的提交都需要使用通行密钥批准后才能部署。"
 
-msgid "Not yet available."
-msgstr "暂不可用。"
-
 msgid "Pull request"
 msgstr "拉取请求"
 
 msgid "Pushed by"
 msgstr "推送者"
-
-msgid "Shared values"
-msgstr "共享变量"
 
 msgid "A private route needs its domain's routes on one server, or a path falls to the route above it."
 msgstr "私有路由要求其域名的所有路由在同一台服务器上，否则路径会落到其上层路由。"

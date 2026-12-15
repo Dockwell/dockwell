@@ -411,6 +411,17 @@ func (h *Handler) RedeployPreview(ctx context.Context, req *connect.Request[dock
 	if err != nil {
 		return nil, err
 	}
+	unlock := h.lockLane(previewLaneKey(rec.SourceEnvironmentID, rec.PullRequest, rec.ID))
+	defer unlock()
+	if err := h.db.View(ctx, func(tx *store.Tx) error {
+		fresh, gerr := tx.GetPreview(ctx, rec.ID)
+		if gerr == nil {
+			rec = fresh
+		}
+		return gerr
+	}); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
 	rec = h.syncState(ctx, rec)
 	if store.PreviewIsClosed(rec.State) {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
@@ -485,6 +496,17 @@ func (h *Handler) ClosePreview(ctx context.Context, req *connect.Request[dockwel
 	if err != nil {
 		return nil, err
 	}
+	unlock := h.lockLane(previewLaneKey(rec.SourceEnvironmentID, rec.PullRequest, rec.ID))
+	defer unlock()
+	if err := h.db.View(ctx, func(tx *store.Tx) error {
+		fresh, gerr := tx.GetPreview(ctx, rec.ID)
+		if gerr == nil {
+			rec = fresh
+		}
+		return gerr
+	}); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
 	rec = h.syncState(ctx, rec)
 	if store.PreviewIsClosed(rec.State) {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
@@ -545,6 +567,7 @@ func (h *Handler) ClosePreview(ctx context.Context, req *connect.Request[dockwel
 				"preview_state_changed")
 		}
 		h.enqueuePreviewCheckRun(ctx, rec, store.CIStatusDiscarded, "Preview closed.")
+		go h.promoteWaitingForSlot(context.WithoutCancel(ctx), rec.ProjectID)
 		return connect.NewResponse(&dockwellv1.ClosePreviewResponse{Preview: h.enrichedPreviewProto(ctx, rec, tree)}), nil
 	}
 
@@ -592,6 +615,7 @@ func (h *Handler) ClosePreview(ctx context.Context, req *connect.Request[dockwel
 	if err != nil {
 		return nil, err
 	}
+	go h.watchChangeCompletion(context.WithoutCancel(ctx), rec.ID, plan.Change)
 	return connect.NewResponse(&dockwellv1.ClosePreviewResponse{
 		Preview: h.enrichedPreviewProto(ctx, rec, tree),
 		Change:  chProto,
@@ -704,7 +728,9 @@ func (h *Handler) PlanPreviewPolicy(ctx context.Context, req *connect.Request[do
 			if proto.Unmarshal(c.Spec, &cs) != nil {
 				continue
 			}
-			if slices.Contains(cs.GetDomains(), wildcard) && cs.GetDnsProvider() == providerName {
+			domains := cs.GetDomains()
+			exactWildcard := len(domains) == 1 && strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(domains[0]), "."), wildcard)
+			if exactWildcard && cs.GetDnsProvider() == providerName {
 				if slices.Contains(cs.GetProjects(), proj.ID) {
 					covered = true
 					break
@@ -967,6 +993,7 @@ func (h *Handler) syncState(ctx context.Context, p store.Preview) store.Preview 
 			case store.ChangeFailed:
 				if p.State == store.PreviewDeploying {
 					p.State = store.PreviewWaiting
+					p.WaitingReasonCode = "deploy_failed"
 					p.WaitingReason = "The preview deploy failed. Review the change log and try again."
 					changed = true
 					checkState = store.CIStatusFailed
@@ -992,6 +1019,9 @@ func (h *Handler) syncState(ctx context.Context, p store.Preview) store.Preview 
 		})
 		if updated && checkState != "" && p.PullRequest > 0 {
 			h.enqueuePreviewCheckRun(ctx, p, checkState, checkSummary)
+		}
+		if updated && isTeardown && store.PreviewIsClosed(p.State) {
+			go h.promoteWaitingForSlot(context.WithoutCancel(ctx), p.ProjectID)
 		}
 	}
 	return p

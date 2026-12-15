@@ -22,9 +22,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
-	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/github"
 	"github.com/dockwell/dockwell/internal/control/gitlab"
@@ -490,33 +487,28 @@ type deliveryOutcome struct {
 // reached a terminal state and the caller may advance to the next queued transition.
 func (w *Worker) deliverEntry(ctx context.Context, entry store.CIStatusEntry) (done, hostUnreachable bool, err error) {
 	if entry.PreviewID != "" {
-		// Preview check runs bind to the preview policy's repository ID and
-		// installation rather than a CI deploy token (ADR 0139, section 6).
-		if entry.PreviewRepositoryID == 0 || entry.PreviewSourceEnvID == "" {
+		// Preview check runs bind to the preview's repository ID and GitHub
+		// App installation rather than a CI deploy token, and must still post
+		// terminal statuses (such as "Preview closed.") even after preview
+		// rules are disabled on the source environment (ADR 0139, section 6).
+		if entry.PreviewRepositoryID == 0 {
 			return true, false, w.markFinal(ctx, entry, store.CIStatusDeliverySkipped, "", store.CIStatusReasonGitHubNotReached, "", false)
 		}
-		var policyMatches bool
+		var previewMatches bool
 		if err := w.cfg.DB.View(ctx, func(tx *store.Tx) error {
-			r, rerr := tx.GetResourceByID(ctx, entry.PreviewSourceEnvID)
-			if errors.Is(rerr, store.ErrNotFound) {
+			p, perr := tx.GetPreview(ctx, entry.PreviewID)
+			if errors.Is(perr, store.ErrNotFound) {
 				return nil
 			}
-			if rerr != nil {
-				return rerr
+			if perr != nil {
+				return perr
 			}
-			if r.Spec == nil {
-				return nil
-			}
-			var env resourcev1.Environment
-			if proto.Unmarshal(r.Spec, &env) == nil {
-				pol := env.GetPreviews()
-				policyMatches = pol != nil && pol.GetEnabled() && pol.GetRepositoryId() == entry.PreviewRepositoryID
-			}
+			previewMatches = p.BaseRepositoryID == entry.PreviewRepositoryID
 			return nil
 		}); err != nil {
 			return false, false, err
 		}
-		if !policyMatches {
+		if !previewMatches {
 			return true, false, w.markFinal(ctx, entry, store.CIStatusDeliverySkipped, "", store.CIStatusReasonRepositoryMismatch, "", false)
 		}
 	} else {

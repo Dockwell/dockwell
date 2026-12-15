@@ -39464,6 +39464,10 @@ components:
                         - $ref: '#/components/schemas/BuildRegistry'
                     description: For a project, the private repository and saved login
                         name used for image delivery.
+                previewsEnabled:
+                    type: boolean
+                    description: For an environment, true when preview rules are enabled
+                        (ADR 0139).
             description: Resource is one managed resource, as its latest revision
                 has it.
         ResourceRef:

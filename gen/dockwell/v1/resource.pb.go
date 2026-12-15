@@ -181,8 +181,10 @@ type Resource struct {
 	BuildServer *v1alpha1.BuildServer `protobuf:"bytes,430,opt,name=build_server,json=buildServer,proto3" json:"build_server,omitempty"`
 	// For a project, the private repository and saved login name used for image delivery.
 	BuildRegistry *v1alpha1.BuildRegistry `protobuf:"bytes,431,opt,name=build_registry,json=buildRegistry,proto3" json:"build_registry,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// For an environment, true when preview rules are enabled (ADR 0139).
+	PreviewsEnabled bool `protobuf:"varint,750,opt,name=previews_enabled,json=previewsEnabled,proto3" json:"previews_enabled,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Resource) Reset() {
@@ -271,6 +273,13 @@ func (x *Resource) GetBuildRegistry() *v1alpha1.BuildRegistry {
 	return nil
 }
 
+func (x *Resource) GetPreviewsEnabled() bool {
+	if x != nil {
+		return x.PreviewsEnabled
+	}
+	return false
+}
+
 var File_dockwell_v1_resource_proto protoreflect.FileDescriptor
 
 const file_dockwell_v1_resource_proto_rawDesc = "" +
@@ -284,7 +293,7 @@ const file_dockwell_v1_resource_proto_rawDesc = "" +
 	"page_token\x18\x04 \x01(\tR\tpageToken\"t\n" +
 	"\x15ListResourcesResponse\x123\n" +
 	"\tresources\x18\x01 \x03(\v2\x15.dockwell.v1.ResourceR\tresources\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x8a\x03\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xb6\x03\n" +
 	"\bResource\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x124\n" +
 	"\bresource\x18\x02 \x01(\v2\x18.dockwell.v1.ResourceRefR\bresource\x12\x1a\n" +
@@ -294,7 +303,8 @@ const file_dockwell_v1_resource_proto_rawDesc = "" +
 	"\fdisplay_name\x18\x05 \x01(\tR\vdisplayName\x12\x1c\n" +
 	"\tprotected\x18\x06 \x01(\bR\tprotected\x12K\n" +
 	"\fbuild_server\x18\xae\x03 \x01(\v2'.dockwell.resource.v1alpha1.BuildServerR\vbuildServer\x12Q\n" +
-	"\x0ebuild_registry\x18\xaf\x03 \x01(\v2).dockwell.resource.v1alpha1.BuildRegistryR\rbuildRegistry2\x94\x01\n" +
+	"\x0ebuild_registry\x18\xaf\x03 \x01(\v2).dockwell.resource.v1alpha1.BuildRegistryR\rbuildRegistry\x12*\n" +
+	"\x10previews_enabled\x18\xee\x05 \x01(\bR\x0fpreviewsEnabled2\x94\x01\n" +
 	"\x0fResourceService\x12\x80\x01\n" +
 	"\rListResources\x12!.dockwell.v1.ListResourcesRequest\x1a\".dockwell.v1.ListResourcesResponse\"(\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x0f\x12\r/v1/resources\x90\x02\x01B\xa6\x01\n" +
 	"\x0fcom.dockwell.v1B\rResourceProtoP\x01Z7github.com/dockwell/dockwell/gen/dockwell/v1;dockwellv1\xa2\x02\x03DXX\xaa\x02\vDockwell.V1\xca\x02\vDockwell\\V1\xe2\x02\x17Dockwell\\V1\\GPBMetadata\xea\x02\fDockwell::V1b\x06proto3"

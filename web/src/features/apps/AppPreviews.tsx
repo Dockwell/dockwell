@@ -43,17 +43,24 @@ const APPROVAL_CODES = new Set([
   "source_protected",
 ]);
 
+const RETRY_CODES = new Set(["limit_reached", "deploy_failed"]);
+
 function isClosed(state: PreviewState): boolean {
   return state === PreviewState.CLOSED || state === PreviewState.EXPIRED;
 }
 
 function needsApproval(p: Preview): boolean {
-  if (isClosed(p.state) || p.state === PreviewState.CLOSING) return false;
+  if (isClosed(p.state) || p.state === PreviewState.CLOSING || p.state === PreviewState.DEPLOYING) return false;
   if (p.waitingReasonCode && APPROVAL_CODES.has(p.waitingReasonCode)) return true;
   if (p.pullRequest > 0 && p.headCommit !== "" && p.headCommit !== p.commit && p.authorizedCommit !== p.headCommit) {
     return true;
   }
   return false;
+}
+
+function needsRetry(p: Preview): boolean {
+  if (isClosed(p.state) || p.state === PreviewState.CLOSING || p.state === PreviewState.DEPLOYING) return false;
+  return Boolean(p.waitingReasonCode && RETRY_CODES.has(p.waitingReasonCode));
 }
 
 function displayHost(url: string): string {
@@ -244,10 +251,7 @@ export function AppPreviews() {
         }
       >
         <p>
-          <Trans>
-            Previews need a DNS provider and preview rules on this environment. Connect GitHub as an app for pull
-            request previews, or configure rules with <code>dockwell previews rules</code>.
-          </Trans>
+          <Trans>Connect GitHub and enable preview rules to open a preview for each pull request.</Trans>
         </p>
       </EmptyState>
     );
@@ -297,10 +301,7 @@ export function AppPreviews() {
               ) : undefined
             }
           >
-            <Trans>
-              Grant Pull requests permission on GitHub to discover and update pull request previews. Branch previews
-              still work.
-            </Trans>
+            <Trans>Grant Pull requests permission on GitHub to open pull request previews.</Trans>
           </Callout>
         ) : null}
 
@@ -413,6 +414,7 @@ function PreviewCard({
   const time = useTimeWords();
   const titleId = `preview-${preview.id}`;
   const approveNeeded = needsApproval(preview);
+  const retryNeeded = !approveNeeded && needsRetry(preview);
   const primaryUrl = preview.urls[0];
   const headCommit = preview.headCommit || preview.commit;
   const hasNewerHead = preview.commit !== "" && headCommit !== "" && headCommit !== preview.commit;
@@ -427,6 +429,9 @@ function PreviewCard({
       case PreviewState.CLOSING:
         return <StatusBadge status="stopped" label={t`Closing`} />;
       default:
+        if (preview.waitingReasonCode === "deploy_failed") {
+          return <StatusBadge status="down" label={t`Failed`} />;
+        }
         return <StatusBadge status="degraded" label={approveNeeded ? t`Waiting for approval` : t`Waiting`} />;
     }
   })();
@@ -437,6 +442,15 @@ function PreviewCard({
       id: "approve",
       icon: preview.fork ? "key" : "deploy",
       label: preview.fork ? t`Approve with passkey` : t`Approve`,
+      ...mayApprove.off,
+      disabled: busy || mayApprove.off.disabled,
+      onSelect: onApprove,
+    });
+  } else if (retryNeeded && preview.pullRequest > 0) {
+    menuActions.push({
+      id: "retry",
+      icon: preview.fork ? "key" : "refresh",
+      label: t`Retry`,
       ...mayApprove.off,
       disabled: busy || mayApprove.off.disabled,
       onSelect: onApprove,
@@ -498,6 +512,17 @@ function PreviewCard({
       onClick={onApprove}
     >
       <Trans>Approve</Trans>
+    </Button>
+  ) : retryNeeded && preview.pullRequest > 0 ? (
+    <Button
+      size="sm"
+      variant="secondary"
+      icon={preview.fork ? "key" : "refresh"}
+      disabled={busy || mayApprove.off.disabled}
+      title={mayApprove.off.title}
+      onClick={onApprove}
+    >
+      <Trans>Retry</Trans>
     </Button>
   ) : preview.state === PreviewState.ACTIVE && primaryUrl ? (
     <ButtonLink size="sm" variant="secondary" icon="external" href={primaryUrl} target="_blank" rel="noreferrer">
@@ -564,6 +589,10 @@ function PreviewCard({
               </a>
             ) : primaryUrl ? (
               <code className="preview-card-url-muted">{displayHost(primaryUrl)}</code>
+            ) : preview.state === PreviewState.ACTIVE ? (
+              <span className="preview-card-meta">
+                <Trans>No routes</Trans>
+              </span>
             ) : (
               <span className="preview-card-meta">
                 <Trans>Assigned when deployed</Trans>

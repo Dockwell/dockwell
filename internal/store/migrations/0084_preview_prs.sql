@@ -15,6 +15,7 @@ ALTER TABLE previews ADD COLUMN check_run_id BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE previews ADD COLUMN check_run_url TEXT NOT NULL DEFAULT '';
 ALTER TABLE previews ADD COLUMN changed_files TEXT NOT NULL DEFAULT '';
 ALTER TABLE previews ADD COLUMN github_closed_at BIGINT;
+ALTER TABLE previews ADD COLUMN github_updated_at BIGINT;
 
 CREATE TABLE preview_reconcile (
   id TEXT PRIMARY KEY,
@@ -51,6 +52,8 @@ CREATE TABLE preview_authorizations (
   authorizer_user_id TEXT NOT NULL,
   authorizer_actor TEXT NOT NULL DEFAULT '',
   fork_passkey_verified INTEGER NOT NULL DEFAULT 0,
+  github_closed_at BIGINT,
+  github_updated_at BIGINT,
   created_at BIGINT NOT NULL,
   revoked_at BIGINT,
   revoked_by TEXT NOT NULL DEFAULT ''

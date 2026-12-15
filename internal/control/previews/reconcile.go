@@ -336,9 +336,9 @@ func (h *Handler) retryReconcile(ctx context.Context, row store.PreviewReconcile
 }
 
 func (h *Handler) reconcileTarget(ctx context.Context, row store.PreviewReconcile, tgt policyTarget, resolved *gitproviders.PreviewRepoTarget) error {
-	unlock := h.lockLane(previewLaneKey(tgt.sourceEnvID, row.PullRequest, ""))
-	defer unlock()
-
+	// Perform GitHub network reads outside the lane lock so a slow GitHub call
+	// never blocks a person closing a preview; acquire the lane lock before
+	// inspecting or mutating local preview state (ADR 0139, section 1).
 	pr, _, err := resolved.App.GetPullRequest(ctx, resolved.InstallationID, resolved.RepositoryID, resolved.FullName, row.PullRequest)
 	if err != nil {
 		var ge *github.Error
@@ -352,6 +352,8 @@ func (h *Handler) reconcileTarget(ctx context.Context, row store.PreviewReconcil
 			if !readable {
 				return nil // installation lost access: change nothing
 			}
+			unlock := h.lockLane(previewLaneKey(tgt.sourceEnvID, row.PullRequest, ""))
+			defer unlock()
 			h.closeActivePRPreview(ctx, tgt.sourceEnvID, row.PullRequest, "closed", nil)
 			return nil
 		}
@@ -373,6 +375,8 @@ func (h *Handler) reconcileTarget(ctx context.Context, row store.PreviewReconcil
 		if pr.Merged {
 			reason = "merged"
 		}
+		unlock := h.lockLane(previewLaneKey(tgt.sourceEnvID, pr.Number, ""))
+		defer unlock()
 		h.closeActivePRPreview(ctx, tgt.sourceEnvID, pr.Number, reason, pr.ClosedAt)
 		return nil
 	}
@@ -383,6 +387,14 @@ func (h *Handler) reconcileTarget(ctx context.Context, row store.PreviewReconcil
 	}
 
 	selected := prMatchesPolicy(tgt.policy, pr)
+	var files []string
+	if selected {
+		files, _, _ = resolved.App.ListPullRequestFiles(ctx, resolved.InstallationID, resolved.RepositoryID, resolved.FullName, pr.Number)
+	}
+
+	unlock := h.lockLane(previewLaneKey(tgt.sourceEnvID, pr.Number, ""))
+	defer unlock()
+
 	var (
 		latest    store.Preview
 		hasLatest bool
@@ -414,27 +426,39 @@ func (h *Handler) reconcileTarget(ctx context.Context, row store.PreviewReconcil
 		return nil
 	}
 
-	files, _, _ := resolved.App.ListPullRequestFiles(ctx, resolved.InstallationID, resolved.RepositoryID, resolved.FullName, pr.Number)
 	pusher := cmp.Or(row.SenderLogin, pr.User.Login)
 	headSHA := strings.ToLower(strings.TrimSpace(pr.Head.SHA))
 	sys := revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic}
 
 	if hasLatest && !store.PreviewIsClosed(latest.State) {
+		// If a close/teardown is already underway or blocked on a person, never
+		// overwrite it back to waiting or deploying.
+		if latest.State == store.PreviewClosing || latest.State == store.PreviewTeardownBlocked {
+			return nil
+		}
 		// Check for a seen reopen (reopened webhook arriving while old generation is
 		// still active) or an unseen close-and-reopen (GitHub's closed_at is later
-		// than the generation's start or authorization) (ADR 0139, sections 1 & 7).
+		// than the GitHub timestamps recorded at generation start/authorization)
+		// (ADR 0139, sections 1 & 7).
 		if row.Why == "reopened" || h.wasClosedAndReopened(ctx, latest, pr) {
-			h.teardownAutomatic(ctx, latest, "reopened")
+			if !h.teardownAutomatic(ctx, latest, "reopened") {
+				return fmt.Errorf("could not start teardown of preview %s before opening reopened generation", latest.EnvironmentName)
+			}
 			_, err := h.createWaitingPRGeneration(ctx, tgt.projectID, tgt.sourceEnvID, tgt.policy, resolved, pr, files, pusher, sys)
 			return err
 		}
-		// Same generation still open: check if head commit moved.
+		// Same generation still open: update PR metadata and check if head moved.
+		origState, origChangeID := latest.State, latest.ChangeID
 		latest.PullRequestTitle = pr.Title
 		latest.PullRequestAuthor = pr.User.Login
 		latest.PullRequestURL = pr.HTMLURL
 		latest.Branch = pr.Head.Ref
 		latest.BaseRepositoryID = resolved.RepositoryID
 		latest.HeadRepositoryID = pr.HeadRepositoryID()
+		if !pr.UpdatedAt.IsZero() {
+			u := pr.UpdatedAt
+			latest.GithubUpdatedAt = &u
+		}
 		if len(files) > 0 {
 			latest.ChangedFiles = files
 		}
@@ -448,12 +472,15 @@ func (h *Handler) reconcileTarget(ctx context.Context, row store.PreviewReconcil
 			latest.WaitingReasonCode = code
 			latest.WaitingReason = msg
 		}
+		var updated bool
 		if err := h.db.Update(ctx, func(tx *store.Tx) error {
-			return tx.UpdatePreview(ctx, latest)
+			var uerr error
+			updated, uerr = tx.UpdatePreviewIf(ctx, latest, origState, origChangeID)
+			return uerr
 		}); err != nil {
 			return err
 		}
-		if headChanged {
+		if updated && headChanged {
 			h.enqueuePreviewCheckRun(ctx, latest, store.CIStatusQueued, latest.WaitingReason)
 		}
 		return nil
@@ -480,18 +507,16 @@ func (h *Handler) wasClosedAndReopened(ctx context.Context, p store.Preview, pr 
 	if pr.ClosedAt == nil {
 		return false
 	}
-	// If closed_at hasn't advanced beyond what was already recorded when this
-	// generation started, it's from an earlier close before this generation existed.
-	if p.GithubClosedAt != nil && !pr.ClosedAt.After(*p.GithubClosedAt) {
-		return false
-	}
-	if pr.ClosedAt.After(p.CreatedAt) {
+	// Compare GitHub's closed_at strictly against GitHub timestamps recorded
+	// when this generation started or was authorized (never against the control
+	// server's local clock) (ADR 0139, section 7).
+	if revision.GithubClosedAfter(pr.ClosedAt, p.GithubClosedAt, p.GithubUpdatedAt) {
 		return true
 	}
 	var authAfter bool
 	_ = h.db.View(ctx, func(tx *store.Tx) error {
 		a, err := tx.LatestPreviewAuthorization(ctx, p.ID, p.Generation, "")
-		if err == nil && pr.ClosedAt.After(a.CreatedAt) {
+		if err == nil && revision.GithubClosedAfter(pr.ClosedAt, a.GithubClosedAt, a.GithubUpdatedAt) {
 			authAfter = true
 		}
 		return nil
@@ -523,6 +548,11 @@ func (h *Handler) createWaitingPRGeneration(
 	expires := now.Add(time.Duration(ttlDays) * 24 * time.Hour)
 	headSHA := strings.ToLower(strings.TrimSpace(pr.Head.SHA))
 	code, msg := waitingApprovalWords(pr, headSHA)
+	var ghUpdated *time.Time
+	if !pr.UpdatedAt.IsZero() {
+		u := pr.UpdatedAt
+		ghUpdated = &u
+	}
 	rec := store.Preview{
 		ID:                  id.New(id.Preview),
 		ProjectID:           projectID,
@@ -549,6 +579,7 @@ func (h *Handler) createWaitingPRGeneration(
 		CreatedAt:           now,
 		ExpiresAt:           &expires,
 		GithubClosedAt:      pr.ClosedAt,
+		GithubUpdatedAt:     ghUpdated,
 	}
 	if err := h.db.Update(ctx, func(tx *store.Tx) error {
 		if err := tx.CreatePreview(ctx, rec); err != nil {
@@ -563,29 +594,35 @@ func (h *Handler) createWaitingPRGeneration(
 }
 
 func (h *Handler) closeActivePRPreview(ctx context.Context, sourceEnvID string, prNumber uint32, reason string, ghClosedAt *time.Time) {
-	var p store.Preview
+	var open []store.Preview
 	if err := h.db.View(ctx, func(tx *store.Tx) error {
 		var err error
-		p, err = tx.LatestPreviewForPR(ctx, sourceEnvID, prNumber)
+		open, err = tx.ListOpenPreviewsForPR(ctx, sourceEnvID, prNumber)
 		return err
 	}); err != nil {
 		return
 	}
-	p = h.syncState(ctx, p)
-	if store.PreviewIsClosed(p.State) {
-		return
+	for i := range open {
+		p := h.syncState(ctx, open[i])
+		if store.PreviewIsClosed(p.State) {
+			continue
+		}
+		if ghClosedAt != nil {
+			p.GithubClosedAt = ghClosedAt
+		}
+		h.teardownAutomatic(ctx, p, reason)
 	}
-	if ghClosedAt != nil {
-		p.GithubClosedAt = ghClosedAt
-	}
-	h.teardownAutomatic(ctx, p, reason)
 }
 
 // teardownAutomatic tears down a preview generation as the system (after close,
 // merge, reopen, label removal, or capability change), applying automatically
 // only when provenance verification passes with no remaining destructive or
-// person-gated steps (ADR 0139, section 2).
-func (h *Handler) teardownAutomatic(ctx context.Context, p store.Preview, reason string) {
+// person-gated steps (ADR 0139, section 2). Returns true only when the
+// generation is now closing, closed, expired, or teardown_blocked.
+func (h *Handler) teardownAutomatic(ctx context.Context, p store.Preview, reason string) bool {
+	if store.PreviewIsClosed(p.State) || p.State == store.PreviewClosing || p.State == store.PreviewTeardownBlocked {
+		return true
+	}
 	origState, origChangeID := p.State, p.ChangeID
 	h.cancelPreviewBuilds(ctx, p)
 	var envLive bool
@@ -608,15 +645,29 @@ func (h *Handler) teardownAutomatic(ctx context.Context, p store.Preview, reason
 		p.ClosedAt = &now
 		p.WaitingReason = ""
 		p.WaitingReasonCode = ""
+		var updated bool
 		_ = h.db.Update(ctx, func(tx *store.Tx) error {
-			ok, err := tx.UpdatePreviewIf(ctx, p, origState, origChangeID)
-			if err != nil || !ok {
-				return err
+			var uerr error
+			updated, uerr = tx.UpdatePreviewIf(ctx, p, origState, origChangeID)
+			if uerr != nil || !updated {
+				return uerr
 			}
 			return h.recordEvent(ctx, tx, ActionClosed, p, reason, sys)
 		})
+		if !updated {
+			var fresh store.Preview
+			if err := h.db.View(ctx, func(tx *store.Tx) error {
+				var ferr error
+				fresh, ferr = tx.GetPreview(ctx, p.ID)
+				return ferr
+			}); err == nil {
+				return store.PreviewIsClosed(fresh.State) || fresh.State == store.PreviewClosing || fresh.State == store.PreviewTeardownBlocked
+			}
+			return false
+		}
 		h.enqueuePreviewCheckRun(ctx, p, store.CIStatusDiscarded, fmt.Sprintf("Preview closed (%s).", reason))
-		return
+		go h.promoteWaitingForSlot(context.WithoutCancel(ctx), p.ProjectID)
+		return true
 	}
 
 	plan, err := h.engine.PlanPreviewTeardown(ctx, revision.PreviewTeardownRequest{
@@ -628,7 +679,7 @@ func (h *Handler) teardownAutomatic(ctx context.Context, p store.Preview, reason
 	if err != nil {
 		h.logger.WarnContext(ctx, "could not plan automatic teardown for preview",
 			slog.String("preview", p.ID), slog.String("reason", reason), slog.String("error", err.Error()))
-		return
+		return false
 	}
 	if !plan.PreviewTeardown || plan.Destructive() || plan.HostAccess() || h.engine.TouchesAccess(plan) {
 		p.State = store.PreviewTeardownBlocked
@@ -648,8 +699,9 @@ func (h *Handler) teardownAutomatic(ctx context.Context, p store.Preview, reason
 		})
 		if !updated {
 			_ = h.engine.Discard(ctx, plan.Change, sys)
+			return false
 		}
-		return
+		return true
 	}
 
 	p.State = store.PreviewClosing
@@ -664,7 +716,7 @@ func (h *Handler) teardownAutomatic(ctx context.Context, p store.Preview, reason
 		return uerr
 	}); err != nil || !updated {
 		_ = h.engine.Discard(ctx, plan.Change, sys)
-		return
+		return false
 	}
 
 	if err := h.engine.ApplyBy(ctx, plan.Change, sys); err != nil {
@@ -679,7 +731,7 @@ func (h *Handler) teardownAutomatic(ctx context.Context, p store.Preview, reason
 		}
 		h.logger.WarnContext(ctx, "automatic preview teardown did not finish",
 			slog.String("preview", p.ID), slog.String("change", plan.Change), slog.String("error", err.Error()))
-		return
+		return true
 	}
 
 	doneAt := h.now()
@@ -699,6 +751,8 @@ func (h *Handler) teardownAutomatic(ctx context.Context, p store.Preview, reason
 		return h.recordEvent(ctx, tx, ActionClosed, p, reason, sys)
 	})
 	h.enqueuePreviewCheckRun(ctx, p, store.CIStatusDiscarded, fmt.Sprintf("Preview closed (%s).", reason))
+	go h.promoteWaitingForSlot(context.WithoutCancel(ctx), p.ProjectID)
+	return true
 }
 
 func (h *Handler) nextPRGeneration(ctx context.Context, sourceEnvID string, prNumber uint32) (uint32, error) {

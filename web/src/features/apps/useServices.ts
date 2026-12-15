@@ -256,6 +256,8 @@ export interface Place {
   isDefault: boolean;
   /** Protected, where a developer's change waits for an admin or the owner (ADR 0049). */
   protected: boolean;
+  /** True when preview rules are enabled on this environment (ADR 0139). */
+  previewsEnabled: boolean;
 }
 
 /** Where apps can live, and what to call each once there is a choice. */
@@ -317,6 +319,7 @@ export function usePlaces(): Places {
         app,
         isDefault: !several || projectName === DEFAULT_PROJECT,
         protected: env.protected,
+        previewsEnabled: env.previewsEnabled,
       };
     });
     const byId = new Map(list.map((e) => [e.id, e]));

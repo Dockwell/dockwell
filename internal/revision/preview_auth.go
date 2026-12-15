@@ -7,13 +7,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/control/place"
+	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/certificate"
 	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/store"
@@ -340,7 +343,7 @@ func VerifyPreviewDeployGuard(ctx context.Context, tx *store.Tx, g *PreviewDeplo
 			Message: "fork pull request commits require passkey approval before deploying. Approve this commit with a passkey.",
 		}
 	}
-	if prev.GithubClosedAt != nil && prev.GithubClosedAt.After(authRec.CreatedAt) {
+	if GithubClosedAfter(prev.GithubClosedAt, authRec.GithubClosedAt, authRec.GithubUpdatedAt) {
 		return &PreviewBlockError{
 			Code:    PreviewReasonPRReopened,
 			Message: "this pull request was closed and reopened after approval, so the preview waits for fresh approval.",
@@ -349,46 +352,164 @@ func VerifyPreviewDeployGuard(ctx context.Context, tx *store.Tx, g *PreviewDeplo
 	return CheckPreviewAuthorizerGrants(ctx, tx, g.ProjectID, curProtected, authRec.AuthorizerUserID, g.Capabilities)
 }
 
-// confirmPreviewZoneKeys confirms the preview zone's shared wildcard certificate
-// key on the chosen preview server when an admin commits an enabled PreviewPolicy,
-// so the certificate manager can deliver the wildcard TLS key and scoped developer
-// preview deploys can serve routes in that zone without needing admin rights
-// (ADR 0088, ADR 0139).
-func confirmPreviewZoneKeys(ctx context.Context, tx *store.Tx, items []item) error {
-	var policies []*resourcev1.PreviewPolicy
+// GithubClosedAfter reports whether GitHub's closed_at timestamp is strictly
+// later than the GitHub timestamps (closed_at or updated_at) observed when a
+// preview generation started or was authorized. It never compares GitHub's
+// timestamps against the control server's local clock (ADR 0139, section 7).
+func GithubClosedAfter(closedAt, seenClosedAt, seenUpdatedAt *time.Time) bool {
+	if closedAt == nil {
+		return false
+	}
+	if seenClosedAt != nil {
+		return closedAt.After(*seenClosedAt)
+	}
+	if seenUpdatedAt != nil {
+		return closedAt.After(*seenUpdatedAt)
+	}
+	return true
+}
+
+// isExactWildcardDomains reports whether domains is strictly the single
+// wildcard *.<zone> and nothing else, so a preview policy never authorizes
+// sending a broader multi-domain certificate key to a preview server.
+func isExactWildcardDomains(domains []string, zone string) bool {
+	z := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(zone), "."))
+	if z == "" || len(domains) != 1 {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(domains[0]), "."), "*."+z)
+}
+
+func exactWildcardCert(shared []certificate.Shared, zone, project string) (certificate.Shared, bool) {
+	for i := range shared {
+		if shared[i].Spec != nil &&
+			certificate.Serves(shared[i].Spec, project) &&
+			isExactWildcardDomains(shared[i].Spec.GetDomains(), zone) {
+			return shared[i], true
+		}
+	}
+	return certificate.Shared{}, false
+}
+
+// planPreviewZoneKeys records any unconfirmed (server, wildcard cert) pair for
+// an enabled PreviewPolicy onto plan.PreviewKeyPairs and the environment's
+// HostAccess so ApplyChange requires an admin passkey (STEP_UP_ACTION_APPLY_ROOT_CHANGE)
+// and confirms the key pair only through the standard ADR 0088 apply path.
+func (e *Engine) planPreviewZoneKeys(ctx context.Context, keys **keyContext, items []item, plan *Plan, access map[string][]resource.Access, fp io.Writer) {
 	for i := range items {
 		env, ok := items[i].spec.(*resourcev1.Environment)
 		if !ok || env == nil {
 			continue
 		}
 		pol := env.GetPreviews()
-		if pol != nil && pol.GetEnabled() && pol.GetServer() != "" && pol.GetZone() != "" {
-			policies = append(policies, pol)
+		if pol == nil || !pol.GetEnabled() || pol.GetServer() == "" || pol.GetZone() == "" {
+			continue
+		}
+		if *keys == nil {
+			*keys = e.keysWith(ctx, items)
+		}
+		cert, found := exactWildcardCert((*keys).shared, pol.GetZone(), items[i].ref.Scope)
+		if !found || cert.ID == "" {
+			continue
+		}
+		server := pol.GetServer()
+		if (*keys).confirmed[server][cert.ID] {
+			continue
+		}
+		if plan.PreviewKeyPairs == nil {
+			plan.PreviewKeyPairs = map[string][]string{}
+		}
+		if !slices.Contains(plan.PreviewKeyPairs[server], cert.ID) {
+			plan.PreviewKeyPairs[server] = append(plan.PreviewKeyPairs[server], cert.ID)
+		}
+		wildcard := "*." + strings.ToLower(strings.TrimSuffix(strings.TrimSpace(pol.GetZone()), "."))
+		a := resource.Access{
+			Kind:    resource.AccessCertificateKey,
+			Path:    wildcard,
+			Address: cert.ID,
+			Detail:  strings.Join(cert.Spec.GetDomains(), ", "),
+		}
+		access[items[i].id] = append(access[items[i].id], resource.NewAccess(access[items[i].id], []resource.Access{a})...)
+		fmt.Fprintf(fp, "preview-key %s|%s|%s\n", server, cert.ID, wildcard)
+	}
+}
+
+// forgetPreviewZoneKeys removes (server, wildcard cert) confirmations from
+// certificates.confirmed when a preview policy is disabled, deleted, or moved
+// to a different server or zone, provided no other enabled preview policy still
+// uses that exact (server, zone) pair (ADR 0088, ADR 0139).
+func forgetPreviewZoneKeys(ctx context.Context, tx *store.Tx, items []item) error {
+	type pairKey struct {
+		server string
+		zone   string
+	}
+	var drop []pairKey
+	for i := range items {
+		before, _ := items[i].current.(*resourcev1.Environment)
+		after, _ := items[i].spec.(*resourcev1.Environment)
+		oldPol := before.GetPreviews()
+		if oldPol == nil || !oldPol.GetEnabled() || oldPol.GetServer() == "" || oldPol.GetZone() == "" {
+			continue
+		}
+		oldZone := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(oldPol.GetZone()), "."))
+		newPol := after.GetPreviews()
+		stillSame := newPol != nil &&
+			newPol.GetEnabled() &&
+			newPol.GetServer() == oldPol.GetServer() &&
+			strings.ToLower(strings.TrimSuffix(strings.TrimSpace(newPol.GetZone()), ".")) == oldZone
+		if !stillSame {
+			k := pairKey{server: oldPol.GetServer(), zone: oldZone}
+			if !slices.Contains(drop, k) {
+				drop = append(drop, k)
+			}
 		}
 	}
-	if len(policies) == 0 {
+	if len(drop) == 0 {
 		return nil
+	}
+	// Check remaining enabled preview policies after the updated specs were written.
+	envs, err := tx.ListKind(ctx, string(scope.EnvironmentKind))
+	if err != nil {
+		return err
+	}
+	inUse := map[pairKey]bool{}
+	for i := range envs {
+		if envs[i].Spec == nil {
+			continue
+		}
+		var es resourcev1.Environment
+		if proto.Unmarshal(envs[i].Spec, &es) != nil {
+			continue
+		}
+		pol := es.GetPreviews()
+		if pol != nil && pol.GetEnabled() && pol.GetServer() != "" && pol.GetZone() != "" {
+			z := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(pol.GetZone()), "."))
+			inUse[pairKey{server: pol.GetServer(), zone: z}] = true
+		}
 	}
 	certs, err := tx.ListKind(ctx, string(certificate.Kind))
 	if err != nil {
 		return err
 	}
 	pairs := map[string][]string{}
-	for _, pol := range policies {
-		wildcard := "*." + strings.ToLower(strings.TrimSuffix(strings.TrimSpace(pol.GetZone()), "."))
+	for _, d := range drop {
+		if inUse[d] {
+			continue
+		}
 		for i := range certs {
+			if certs[i].Spec == nil {
+				continue
+			}
 			var spec resourcev1.DnsCertificate
 			if proto.Unmarshal(certs[i].Spec, &spec) != nil {
 				continue
 			}
-			for _, d := range spec.GetDomains() {
-				if strings.EqualFold(strings.TrimSuffix(d, "."), wildcard) {
-					if !slices.Contains(pairs[pol.GetServer()], certs[i].ID) {
-						pairs[pol.GetServer()] = append(pairs[pol.GetServer()], certs[i].ID)
-					}
+			if isExactWildcardDomains(spec.GetDomains(), d.zone) {
+				if !slices.Contains(pairs[d.server], certs[i].ID) {
+					pairs[d.server] = append(pairs[d.server], certs[i].ID)
 				}
 			}
 		}
 	}
-	return ConfirmKeys(ctx, tx, pairs)
+	return ForgetKeyPairs(ctx, tx, pairs)
 }

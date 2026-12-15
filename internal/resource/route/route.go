@@ -852,21 +852,22 @@ func (*Driver) StripTransient(spec proto.Message) proto.Message {
 var tunnelID = lazyre.Regexp(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // OnServer is a route as its server sees it: how it's published at Cloudflare
-// (ADR 0104), and whether its domain is watched (#835), are the control plane's
-// alone.
+// (ADR 0104), how its certificate is proven (ADR 0088), and whether its domain
+// is watched (#835), are the control plane's alone.
 func (*Driver) OnServer(spec proto.Message) proto.Message {
 	r := spec.(*resourcev1.Route) //nolint:forcetypeassert // the kind's own message
-	if r.GetPublish() == nil && !r.GetUnwatched() {
+	if r.GetPublish() == nil && !r.GetUnwatched() && r.GetProof() == "" {
 		return spec
 	}
 	out := proto.CloneOf(r)
-	out.Publish, out.Unwatched = nil, false
+	out.Publish, out.Unwatched, out.Proof = nil, false, ""
 	return out
 }
 
-// Readopted keeps how a route is published and whether it's watched, which its
-// server never had, on what the server has read back, and restores the stored
-// custom certificate private key when the observed fingerprint matches.
+// Readopted keeps how a route is published, how its certificate is proven, and
+// whether it's watched, which its server never had, on what the server has read
+// back, and restores the stored custom certificate private key when the observed
+// fingerprint matches.
 func (*Driver) Readopted(current, observed proto.Message) proto.Message {
 	cur, _ := current.(*resourcev1.Route)
 	obs, ok := observed.(*resourcev1.Route)
@@ -877,12 +878,13 @@ func (*Driver) Readopted(current, observed proto.Message) proto.Message {
 		cur.GetCustomCert() != nil && cur.GetCustomCert().GetKeyPem() != "" &&
 		obs.GetCustomCert().GetKeyFingerprint() != "" &&
 		obs.GetCustomCert().GetKeyFingerprint() == cur.GetCustomCert().GetKeyFingerprint()
-	if cur.GetPublish() == nil && !cur.GetUnwatched() && !restoreKey {
+	if cur.GetPublish() == nil && !cur.GetUnwatched() && cur.GetProof() == "" && !restoreKey {
 		return observed
 	}
 	out := proto.CloneOf(obs)
 	out.Publish = proto.CloneOf(cur.GetPublish())
 	out.Unwatched = cur.GetUnwatched()
+	out.Proof = cur.GetProof()
 	if restoreKey {
 		out.CustomCert.KeyPem = cur.GetCustomCert().GetKeyPem()
 	}
