@@ -259,7 +259,7 @@ it("keeps arrived sections visible while another server is still measuring and h
   expect(screen.getByRole("button", { name: "Review plan" })).toBeDisabled();
 });
 
-it("keeps both cleanup pages visible with a quiet Measuring status until Refresh finishes", async () => {
+it("keeps both cleanup pages visible with a quiet busy state until Refresh finishes", async () => {
   const candidate = (id: string) =>
     create(DockerCleanupTargetSchema, {
       serverId: "srv_1",
@@ -296,14 +296,19 @@ it("keeps both cleanup pages visible with a quiet Measuring status until Refresh
   });
   expect(await screen.findByText("bbbbbbbbbbbb")).toBeVisible();
   const review = screen.getByRole("button", { name: "Review plan" });
+  const refreshButton = screen.getByRole("button", { name: "Refresh cleanup" });
   await waitFor(() => expect(review).toBeEnabled());
 
-  fireEvent.click(screen.getByRole("button", { name: "Refresh cleanup" }));
+  fireEvent.click(refreshButton);
   try {
     await waitFor(() => expect(previewDockerCleanup).toHaveBeenCalledTimes(3));
     expect(screen.getByText("aaaaaaaaaaaa")).toBeVisible();
     expect(screen.getByText("bbbbbbbbbbbb")).toBeVisible();
-    expect(screen.getByRole("status")).toHaveTextContent("Measuring…");
+    expect(refreshButton).toHaveAttribute("aria-busy", "true");
+    expect(document.querySelector(".docker-cleanup-sections")).toHaveAttribute("aria-busy", "true");
+    await waitFor(() =>
+      expect(document.querySelector(".dw-loading-said")).toHaveTextContent("Checking Docker artifacts"),
+    );
     expect(document.querySelectorAll(".dw-skeleton-row")).toHaveLength(0);
     expect(review).toBeDisabled();
 
@@ -312,7 +317,8 @@ it("keeps both cleanup pages visible with a quiet Measuring status until Refresh
     });
     expect(screen.getByText("aaaaaaaaaaaa")).toBeVisible();
     expect(screen.getByText("bbbbbbbbbbbb")).toBeVisible();
-    expect(screen.getByRole("status")).toHaveTextContent("Measuring…");
+    expect(refreshButton).toHaveAttribute("aria-busy", "true");
+    expect(document.querySelector(".docker-cleanup-sections")).toHaveAttribute("aria-busy", "true");
     expect(document.querySelectorAll(".dw-skeleton-row")).toHaveLength(0);
     expect(review).toBeDisabled();
   } finally {
@@ -320,7 +326,9 @@ it("keeps both cleanup pages visible with a quiet Measuring status until Refresh
   }
   expect(await screen.findByText("cccccccccccc")).toBeVisible();
   expect(screen.queryByText("bbbbbbbbbbbb")).toBeNull();
-  expect(screen.queryByText("Measuring…")).toBeNull();
+  expect(refreshButton).not.toHaveAttribute("aria-busy");
+  expect(document.querySelector(".docker-cleanup-sections")).not.toHaveAttribute("aria-busy");
+  expect(document.querySelector(".dw-loading-said")).toBeNull();
   expect(review).toBeEnabled();
   // Initial load reads cached pages; Refresh asks page 1 to recount, polls while measuring, then walks the new pages.
   expect(previewDockerCleanup.mock.calls.map(([req]) => ({ pageToken: req.pageToken, refresh: req.refresh }))).toEqual([
@@ -332,7 +340,7 @@ it("keeps both cleanup pages visible with a quiet Measuring status until Refresh
   ]);
 });
 
-it("keeps settled rows visible with Measuring status while DockerPruneSheet retries", async () => {
+it("keeps settled rows visible with a quiet busy state while DockerPruneSheet retries", async () => {
   const arrived = create(DockerCleanupTargetSchema, {
     serverId: "srv_fast",
     kind: DockerCleanupKind.IMAGE,
@@ -349,8 +357,12 @@ it("keeps settled rows visible with Measuring status while DockerPruneSheet retr
     evidence: "ev-slow",
     estimatedBytes: 20n * 1024n * 1024n,
   });
+  let finishSettle = () => {};
+  const waitForSettle = new Promise<void>((resolve) => {
+    finishSettle = resolve;
+  });
   let phase: "initial" | "measuring" | "settled" = "initial";
-  const previewDockerCleanup = vi.fn(({ refresh }: PreviewDockerCleanupRequest) => {
+  const previewDockerCleanup = vi.fn(async ({ refresh }: PreviewDockerCleanupRequest) => {
     if (refresh) {
       phase = "measuring";
       return create(PreviewDockerCleanupResponseSchema, {
@@ -361,6 +373,7 @@ it("keeps settled rows visible with Measuring status while DockerPruneSheet retr
       });
     }
     if (phase === "measuring") {
+      await waitForSettle;
       phase = "settled";
     }
     if (phase === "settled") {
@@ -392,17 +405,27 @@ it("keeps settled rows visible with Measuring status while DockerPruneSheet retr
   );
   expect(await screen.findByText("aaaaaaaaaaaa")).toBeVisible();
   const review = screen.getByRole("button", { name: "Review plan" });
+  const tryAgain = screen.getByRole("button", { name: "Try again" });
   expect(review).toBeEnabled();
 
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await waitFor(() => expect(previewDockerCleanup).toHaveBeenCalledTimes(2));
-  expect(screen.getByText("aaaaaaaaaaaa")).toBeVisible();
-  expect(screen.getByText(/Measuring…/)).toBeVisible();
-  expect(document.querySelectorAll(".dw-skeleton-row")).toHaveLength(0);
-  expect(review).toBeDisabled();
+  fireEvent.click(tryAgain);
+  try {
+    await waitFor(() => expect(previewDockerCleanup).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("aaaaaaaaaaaa")).toBeVisible();
+    expect(tryAgain).toHaveAttribute("aria-busy", "true");
+    expect(document.querySelector(".docker-cleanup-sections")).toHaveAttribute("aria-busy", "true");
+    await waitFor(() =>
+      expect(document.querySelector(".dw-loading-said")).toHaveTextContent("Checking Docker artifacts"),
+    );
+    expect(document.querySelectorAll(".dw-skeleton-row")).toHaveLength(0);
+    expect(review).toBeDisabled();
+  } finally {
+    finishSettle();
+  }
 
   expect(await screen.findByText("bbbbbbbbbbbb", {}, { timeout: 3_000 })).toBeVisible();
-  expect(screen.queryByText(/Measuring…/)).toBeNull();
+  expect(document.querySelector(".docker-cleanup-sections")).not.toHaveAttribute("aria-busy");
+  expect(document.querySelector(".dw-loading-said")).toBeNull();
   expect(review).toBeEnabled();
   expect(previewDockerCleanup.mock.calls.map(([req]) => req.refresh)).toEqual([false, true, false]);
 });

@@ -10,7 +10,20 @@ import {
   DockerReadState,
   DockerService,
 } from "@dockwell/api";
-import { Button, Callout, Icon, Loading, Panel, Sheet, Skeleton, SkeletonCard, SkeletonRows, Tag } from "@dockwell/ui";
+import {
+  Button,
+  Callout,
+  Icon,
+  Loading,
+  LoadingStatus,
+  Panel,
+  Sheet,
+  Skeleton,
+  SkeletonCard,
+  SkeletonRows,
+  SlowLine,
+  Tag,
+} from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
@@ -213,14 +226,24 @@ export function DockerPruneSheet({
     kind === DockerCleanupKind.VOLUME
       ? bounded.unsupportedVolumeServers.map((id) => servers.find((s) => s.id === id)?.name ?? id)
       : [];
+  const refreshingRows = preview.holdingPrevious && !preview.query.error;
   const showEmpty = !initialLoading && (!pendingMore || preview.holdingPrevious) && candidates.length === 0;
   const isEmptyFinished = showEmpty;
   const stale = reasonOf(preview.query.error) === "docker_cleanup_changed";
+  const showEmptyState =
+    showEmpty && !preview.query.error && readableServers && unsupportedVolumeNames.length < servers.length;
+  const showPendingMore = pendingMore && !preview.holdingPrevious && !preview.query.error;
+  const hasSections =
+    !initialLoading &&
+    (showEmptyState ||
+      safeCandidates.length > 0 ||
+      optInCandidates.length > 0 ||
+      showPendingMore ||
+      protectedRows.length > 0);
 
   const subtitleParts = [
     estimated ? t`${selected.length} selected · ${estimated} estimated` : t`${selected.length} selected`,
     deferredCount > 0 ? t`${deferredCount} more after this cleanup` : "",
-    preview.holdingPrevious ? t`Measuring…` : "",
   ].filter(Boolean);
 
   return (
@@ -228,13 +251,7 @@ export function DockerPruneSheet({
       open
       className="docker-prune-sheet"
       title={title}
-      subtitle={
-        !initialLoading && candidates.length > 0
-          ? subtitleParts.join(" · ")
-          : preview.holdingPrevious
-            ? t`Measuring…`
-            : undefined
-      }
+      subtitle={!initialLoading && candidates.length > 0 ? subtitleParts.join(" · ") : undefined}
       onClose={onClose}
       footer={
         isEmptyFinished ? (
@@ -270,6 +287,7 @@ export function DockerPruneSheet({
           values={preview.unavailable.filter((row) => row.state !== DockerReadState.UNSPECIFIED)}
           servers={servers}
           retry={preview.refresh}
+          loading={preview.holdingPrevious}
         />
         {!initialLoading && unsupportedVolumeNames.length > 0 ? (
           <Callout tone="info" title={t`Volume cleanup needs an agent update`}>
@@ -303,7 +321,12 @@ export function DockerPruneSheet({
             tone="warning"
             title={stale ? t`Cleanup candidates changed` : t`Cleanup couldn't be read`}
             actions={
-              <Button size="sm" variant="secondary" onClick={preview.refresh}>
+              <Button
+                size="sm"
+                variant="secondary"
+                loading={preview.query.isFetching || preview.holdingPrevious}
+                onClick={preview.refresh}
+              >
                 {stale ? <Trans>Refresh</Trans> : <Trans>Review again</Trans>}
               </Button>
             }
@@ -322,120 +345,128 @@ export function DockerPruneSheet({
             </SkeletonCard>
           </Loading>
         ) : null}
-        {showEmpty && !preview.query.error && readableServers && unsupportedVolumeNames.length < servers.length ? (
-          <EmptyState icon={words.icon(kind)} title={emptyTitle} />
+        {refreshingRows ? (
+          <>
+            <LoadingStatus label={t`Checking Docker artifacts`} />
+            <SlowLine slow={slowLine} />
+          </>
         ) : null}
-        {!initialLoading && safeCandidates.length > 0 ? (
-          <Panel
-            title={
-              kind === DockerCleanupKind.IMAGE
-                ? t`Dangling images`
-                : kind === DockerCleanupKind.VOLUME
-                  ? t`Anonymous volumes`
-                  : words.kind(kind)
-            }
-            actions={
-              !focusEngineId ? (
-                <Button size="sm" variant="ghost" onClick={() => setGroup(safeCandidates, !allSafeSelected)}>
-                  {allSafeSelected ? t`Deselect all` : t`Select all`}
-                </Button>
-              ) : undefined
-            }
-          >
-            <ul className="docker-cleanup-list">
-              {safeCandidates.map((target) => {
-                const checked = isChecked(target);
-                return (
-                  <PruneCandidateRow
-                    key={cleanupTargetKey(target)}
-                    target={target}
-                    servers={servers}
-                    checked={checked}
-                    disabled={!checked && !canSelectTarget(target)}
-                    onChange={(next) => setOne(target, next)}
-                  />
-                );
-              })}
-            </ul>
-          </Panel>
-        ) : null}
-        {!initialLoading && optInCandidates.length > 0 ? (
-          <Panel
-            title={kind === DockerCleanupKind.VOLUME ? t`Named volumes` : t`Unused tagged images`}
-            actions={
-              !focusEngineId ? (
-                <label className="docker-cleanup-group-toggle">
-                  <input
-                    type="checkbox"
-                    checked={allOptInSelected}
-                    onChange={(event) => setGroup(optInCandidates, event.target.checked)}
-                  />
-                  <span>{t`Include all (${optInCandidates.length})`}</span>
-                </label>
-              ) : undefined
-            }
-          >
-            <ul className="docker-cleanup-list">
-              {optInCandidates.map((target) => {
-                const checked = isChecked(target);
-                return (
-                  <PruneCandidateRow
-                    key={cleanupTargetKey(target)}
-                    target={target}
-                    servers={servers}
-                    checked={checked}
-                    disabled={!checked && !canSelectTarget(target)}
-                    onChange={(next) => setOne(target, next)}
-                  />
-                );
-              })}
-            </ul>
-          </Panel>
-        ) : null}
-        {pendingMore && !preview.holdingPrevious && !preview.query.error ? (
-          <Loading label={t`Checking remaining Docker artifacts`} slow={slowLine}>
-            <SkeletonCard title={<Skeleton text="heading" width={140} />} flush>
-              <SkeletonRows rows={2} lines={1} end="value" dense />
-            </SkeletonCard>
-          </Loading>
-        ) : null}
-        {!initialLoading && protectedRows.length > 0 ? (
-          <details className="docker-cleanup-disclosure" open={candidates.length === 0 || undefined}>
-            <summary>
-              <span className="docker-disclosure-label">
-                <Icon name="lock" size={14} />{" "}
-                {plural(protectedRows.length, {
-                  one: "Protected (# item)",
-                  other: "Protected (# items)",
-                })}
-              </span>
-            </summary>
-            <Panel title={words.kind(kind)}>
-              <ul className="docker-cleanup-list">
-                {protectedRows.map((target) => (
-                  <li className="docker-cleanup-item" key={cleanupTargetKey(target)}>
-                    <div className="docker-cleanup-row-main">
-                      <PruneTargetLabel target={target} servers={servers} />
-                    </div>
-                    <div className="docker-cleanup-item-end">
-                      {target.reason === DockerCleanupReason.COMPOSE && target.composeId ? (
-                        <Link
-                          className="dw-link docker-row-link"
-                          to="/servers/$serverId/docker/composes/$composeId"
-                          params={{ serverId: target.serverId, composeId: target.composeId }}
-                          onClick={onClose}
-                        >
-                          <Trans>Open Compose project</Trans>
-                        </Link>
-                      ) : target.estimatedBytes !== undefined ? (
-                        <code>{formatBytes(target.estimatedBytes, i18n.locale)}</code>
-                      ) : null}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </Panel>
-          </details>
+        {hasSections ? (
+          <div className="docker-cleanup-sections" aria-busy={refreshingRows || undefined}>
+            {showEmptyState ? <EmptyState icon={words.icon(kind)} title={emptyTitle} /> : null}
+            {safeCandidates.length > 0 ? (
+              <Panel
+                title={
+                  kind === DockerCleanupKind.IMAGE
+                    ? t`Dangling images`
+                    : kind === DockerCleanupKind.VOLUME
+                      ? t`Anonymous volumes`
+                      : words.kind(kind)
+                }
+                actions={
+                  !focusEngineId ? (
+                    <Button size="sm" variant="ghost" onClick={() => setGroup(safeCandidates, !allSafeSelected)}>
+                      {allSafeSelected ? t`Deselect all` : t`Select all`}
+                    </Button>
+                  ) : undefined
+                }
+              >
+                <ul className="docker-cleanup-list">
+                  {safeCandidates.map((target) => {
+                    const checked = isChecked(target);
+                    return (
+                      <PruneCandidateRow
+                        key={cleanupTargetKey(target)}
+                        target={target}
+                        servers={servers}
+                        checked={checked}
+                        disabled={!checked && !canSelectTarget(target)}
+                        onChange={(next) => setOne(target, next)}
+                      />
+                    );
+                  })}
+                </ul>
+              </Panel>
+            ) : null}
+            {optInCandidates.length > 0 ? (
+              <Panel
+                title={kind === DockerCleanupKind.VOLUME ? t`Named volumes` : t`Unused tagged images`}
+                actions={
+                  !focusEngineId ? (
+                    <label className="docker-cleanup-group-toggle">
+                      <input
+                        type="checkbox"
+                        checked={allOptInSelected}
+                        onChange={(event) => setGroup(optInCandidates, event.target.checked)}
+                      />
+                      <span>{t`Include all (${optInCandidates.length})`}</span>
+                    </label>
+                  ) : undefined
+                }
+              >
+                <ul className="docker-cleanup-list">
+                  {optInCandidates.map((target) => {
+                    const checked = isChecked(target);
+                    return (
+                      <PruneCandidateRow
+                        key={cleanupTargetKey(target)}
+                        target={target}
+                        servers={servers}
+                        checked={checked}
+                        disabled={!checked && !canSelectTarget(target)}
+                        onChange={(next) => setOne(target, next)}
+                      />
+                    );
+                  })}
+                </ul>
+              </Panel>
+            ) : null}
+            {showPendingMore ? (
+              <Loading label={t`Checking remaining Docker artifacts`} slow={slowLine}>
+                <SkeletonCard title={<Skeleton text="heading" width={140} />} flush>
+                  <SkeletonRows rows={2} lines={1} end="value" dense />
+                </SkeletonCard>
+              </Loading>
+            ) : null}
+            {protectedRows.length > 0 ? (
+              <details className="docker-cleanup-disclosure" open={candidates.length === 0 || undefined}>
+                <summary>
+                  <span className="docker-disclosure-label">
+                    <Icon name="lock" size={14} />{" "}
+                    {plural(protectedRows.length, {
+                      one: "Protected (# item)",
+                      other: "Protected (# items)",
+                    })}
+                  </span>
+                </summary>
+                <Panel title={words.kind(kind)}>
+                  <ul className="docker-cleanup-list">
+                    {protectedRows.map((target) => (
+                      <li className="docker-cleanup-item" key={cleanupTargetKey(target)}>
+                        <div className="docker-cleanup-row-main">
+                          <PruneTargetLabel target={target} servers={servers} />
+                        </div>
+                        <div className="docker-cleanup-item-end">
+                          {target.reason === DockerCleanupReason.COMPOSE && target.composeId ? (
+                            <Link
+                              className="dw-link docker-row-link"
+                              to="/servers/$serverId/docker/composes/$composeId"
+                              params={{ serverId: target.serverId, composeId: target.composeId }}
+                              onClick={onClose}
+                            >
+                              <Trans>Open Compose project</Trans>
+                            </Link>
+                          ) : target.estimatedBytes !== undefined ? (
+                            <code>{formatBytes(target.estimatedBytes, i18n.locale)}</code>
+                          ) : null}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </Panel>
+              </details>
+            ) : null}
+          </div>
         ) : null}
       </div>
     </Sheet>

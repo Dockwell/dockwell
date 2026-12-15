@@ -29,10 +29,12 @@ export function Unread({
   values,
   servers,
   retry,
+  loading = false,
 }: {
   values: readonly DockerUnavailable[];
   servers: readonly Pick<Server, "id" | "name">[];
   retry: () => void;
+  loading?: boolean;
 }) {
   const { t } = useLingui();
   if (values.length === 0) return null;
@@ -51,7 +53,7 @@ export function Unread({
       tone="warning"
       title={values.length === 1 ? why(values[0]?.state ?? DockerReadState.UNSPECIFIED) : t`Some servers didn't answer`}
       actions={
-        <Button size="sm" variant="secondary" onClick={retry}>
+        <Button size="sm" variant="secondary" loading={loading} onClick={retry}>
           <Trans>Try again</Trans>
         </Button>
       }
