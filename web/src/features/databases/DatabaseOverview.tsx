@@ -306,16 +306,21 @@ function DatabaseLinkAction({
 /** The first five people and services that can sign in, with the full list one step away. */
 function WhoIsIn({ db, read }: { db: Database; read: DatabaseReading }) {
   const { t } = useLingui();
+  const phone = useMediaQuery(PHONE_QUERY);
   const users = read.users.filter((u) => !u.system);
+  const shown = users.slice(0, 5);
   const own = read.databases.filter((d) => !d.system).length;
   const counts = [
     plural(users.length, { one: "# user", other: "# users" }),
     plural(own, { one: "# database of your own", other: "# databases of your own" }),
   ].join(" · ");
+  const accessOf = (user: (typeof users)[number]) =>
+    user.superuser ? t`Can do anything` : user.canSignIn ? t`Signs in` : t`Can't sign in`;
   return (
     <Panel
       title={t`Users`}
       flush={users.length > 0}
+      className={cx(phone && users.length > 0 && "databases-phone")}
       actions={
         <RouterButtonLink to="/databases/$serviceId/users" params={{ serviceId: db.id }} size="sm" variant="ghost">
           <Trans>Open users</Trans>
@@ -323,29 +328,54 @@ function WhoIsIn({ db, read }: { db: Database; read: DatabaseReading }) {
       }
     >
       {users.length > 0 ? (
-        <Table
-          caption={counts}
-          className="database-users-table"
-          density="compact"
-          rows={users.slice(0, 5).map((user) => ({
-            ...user,
-            id: JSON.stringify([user.name, user.host, user.authDatabase]),
-          }))}
-          rowKey="id"
-          columns={[
-            { key: "name", primary: true, header: t`User`, render: (user) => <code>{user.name}</code> },
-            {
-              key: "role",
-              header: t`Access`,
-              render: (user) => (user.superuser ? t`Can do anything` : user.canSignIn ? t`Signs in` : t`Can't sign in`),
-            },
-            {
-              key: "databases",
-              header: t`Databases`,
-              render: (user) => (user.databases.length > 0 ? <code>{user.databases.join(", ")}</code> : "—"),
-            },
-          ]}
-        />
+        phone ? (
+          <>
+            <span className="dw-sr">{counts}</span>
+            {shown.map((user) => {
+              const id = JSON.stringify([user.name, user.host, user.authDatabase]);
+              return (
+                <div key={id} className="databases-phone-row is-static">
+                  <span className="databases-phone-text">
+                    <span className="databases-phone-name databases-name">{user.name}</span>
+                    <span className="databases-phone-sub">
+                      <span>{accessOf(user)}</span>
+                      {user.databases.length > 0 ? (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <code>{user.databases.join(", ")}</code>
+                        </>
+                      ) : null}
+                    </span>
+                  </span>
+                </div>
+              );
+            })}
+          </>
+        ) : (
+          <Table
+            caption={counts}
+            className="database-users-table"
+            density="compact"
+            rows={shown.map((user) => ({
+              ...user,
+              id: JSON.stringify([user.name, user.host, user.authDatabase]),
+            }))}
+            rowKey="id"
+            columns={[
+              { key: "name", primary: true, header: t`User`, render: (user) => <code>{user.name}</code> },
+              {
+                key: "role",
+                header: t`Access`,
+                render: accessOf,
+              },
+              {
+                key: "databases",
+                header: t`Databases`,
+                render: (user) => (user.databases.length > 0 ? <code>{user.databases.join(", ")}</code> : "—"),
+              },
+            ]}
+          />
+        )
       ) : (
         <p className="database-line">{t`No users yet`}</p>
       )}
@@ -860,6 +890,7 @@ function ConnectionPanel({
   replicas: DatabaseReplica[];
 }) {
   const { t } = useLingui();
+  const phone = useMediaQuery(PHONE_QUERY);
   const ready = replicas.filter((r) => r.state === "streaming" && r.host);
   const [readFrom, setReadFrom] = useState("");
   const standby = ready.find((r) => r.serverId === readFrom);
@@ -918,9 +949,25 @@ function ConnectionPanel({
         ]
       : []),
   ];
-  const card = (
+  const targetPicker =
+    ready.length > 0 ? (
+      <SelectField
+        aria-label={t`Connection target`}
+        title={standby ? t`Replica on ${standby.serverName}` : t`Primary`}
+        className="database-target-select"
+        size={phone ? "lg" : "sm"}
+        value={standby?.serverId ?? ""}
+        options={[
+          { value: "", label: t`Primary` },
+          ...ready.map((r) => ({ value: r.serverId, label: t`Replica on ${r.serverName}` })),
+        ]}
+        onChange={(event) => setReadFrom(event.target.value)}
+      />
+    ) : undefined;
+  return (
     <ConnectionCard
       className="database-connection"
+      actions={targetPicker}
       items={items}
       secret={
         secret && !read?.checksNoOne
@@ -972,20 +1019,5 @@ function ConnectionPanel({
         },
       }}
     />
-  );
-  if (!ready.length) return card;
-  return (
-    <div className="database-replica-connection">
-      <SelectField
-        label={t`Connection target`}
-        value={standby?.serverId ?? ""}
-        options={[
-          { value: "", label: t`Primary` },
-          ...ready.map((r) => ({ value: r.serverId, label: t`Replica on ${r.serverName}` })),
-        ]}
-        onChange={(event) => setReadFrom(event.target.value)}
-      />
-      {card}
-    </div>
   );
 }

@@ -15,6 +15,7 @@ import { useState } from "react";
 
 import { reasonOf } from "../../lib/errors";
 import { RouterButtonLink } from "../../lib/links";
+import { useShownName } from "../apps/names";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpgradeAgentLink } from "../servers/AgentUpdate";
@@ -30,18 +31,22 @@ export function DatabaseFailoverRow({
   db,
   failover,
   refresh,
+  hasAddReplica = false,
   onAddReplica,
   onPinReplica,
 }: {
   db: Database;
   failover: DatabaseFailoverStatus | undefined;
   refresh: () => void;
+  /** True when the Replicas panel already shows an Add a replica control right above this row. */
+  hasAddReplica?: boolean;
   onAddReplica?: () => void;
   onPinReplica?: () => void;
 }) {
   const { t, i18n } = useLingui();
   const sheet = useChangeSheet();
   const transport = useTransport();
+  const shownName = useShownName()(db, "database").title;
   const may = useMay();
   const where = { environment: db.resource?.scope ?? "" };
   const configure = may(DatabaseService.method.configureDatabaseFailover, where);
@@ -246,7 +251,7 @@ export function DatabaseFailoverRow({
         case "failover_failed":
           return t`Automatic failover could not start.`;
         case "failover_desired_stopped":
-          return t`Paused while ${db.resource?.name ?? db.id} is intentionally stopped.`;
+          return t`Paused while ${shownName} is intentionally stopped.`;
         default:
           return failover.reason || t`Automatic failover is paused.`;
       }
@@ -488,6 +493,7 @@ export function DatabaseFailoverRow({
         );
       }
       if (failover.reasonCode === "failover_needs_standby") {
+        if (hasAddReplica) return null;
         if (onAddReplica) {
           return (
             <Button size="sm" variant="secondary" onClick={onAddReplica}>
@@ -519,6 +525,8 @@ export function DatabaseFailoverRow({
       ? t`Wait ${waitInput.trim() || String(waitSec)} s · Max lag ${lagInput.trim() || String(maxLagMiB)} MiB`
       : t`Wait ${waitInput.trim() || String(waitSec)} s · Max lag ${lagInput.trim() || String(maxLagSec)} s`;
 
+  const rowActions = renderActions();
+
   return (
     <>
       <div className="database-failover-row" data-failover-state={failover.state}>
@@ -539,21 +547,21 @@ export function DatabaseFailoverRow({
             </p>
           )}
         </div>
-        <div className="database-failover-actions">{renderActions()}</div>
+        {rowActions ? <div className="database-failover-actions">{rowActions}</div> : null}
       </div>
 
       <Sheet
         open={configOpen}
         compact
         title={failover.enabled ? t`Automatic failover settings` : t`Turn on automatic failover`}
-        subtitle={standbyName ? t`${db.resource?.name ?? db.id} to ${standbyName}` : undefined}
+        subtitle={standbyName ? t`${shownName} to ${standbyName}` : undefined}
         onClose={() => setConfigOpen(false)}
         footer={
           <>
             <Button variant="ghost" onClick={() => setConfigOpen(false)}>
               <Trans>Cancel</Trans>
             </Button>
-            <Button onClick={submitConfig}>
+            <Button variant="primary" onClick={submitConfig}>
               <Trans>Review plan</Trans>
             </Button>
           </>

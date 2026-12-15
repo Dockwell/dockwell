@@ -264,12 +264,7 @@ export function DatabaseFailoverBanner({
                 </RouterButtonLink>
               ) : null}
               {changeId ? (
-                <RouterButtonLink
-                  to="/changes/$changeId"
-                  params={{ changeId }}
-                  size="sm"
-                  variant={incomplete ? "secondary" : "ghost"}
-                >
+                <RouterButtonLink to="/changes/$changeId" params={{ changeId }} size="sm" variant="secondary">
                   <Trans>Open change</Trans>
                 </RouterButtonLink>
               ) : null}

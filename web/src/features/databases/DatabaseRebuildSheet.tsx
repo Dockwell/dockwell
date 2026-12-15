@@ -16,6 +16,7 @@ import { useEffect, useState } from "react";
 import { reasonOf } from "../../lib/errors";
 import { formatBytes } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
+import { useShownName } from "../apps/names";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpgradeAgentLink } from "../servers/AgentUpdate";
 import { cacheFailover, MiB } from "./failoverLag";
@@ -45,6 +46,7 @@ export function DatabaseRebuildSheet({
   const { t, i18n } = useLingui();
   const sheet = useChangeSheet();
   const transport = useTransport();
+  const shownName = useShownName()(db, "database").title;
   const client = createClient(DatabaseService, transport);
 
   const supportsSync = db.engine === DatabaseEngine.POSTGRESQL || db.engine === DatabaseEngine.UNSPECIFIED;
@@ -180,14 +182,14 @@ export function DatabaseRebuildSheet({
       open={open}
       compact
       title={t`Rebuild ${label} as replica`}
-      subtitle={db.resource?.name ?? db.id}
+      subtitle={shownName}
       onClose={onClose}
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
             <Trans>Cancel</Trans>
           </Button>
-          <Button onClick={submit}>
+          <Button variant="primary" onClick={submit}>
             <Trans>Review plan</Trans>
           </Button>
         </>
