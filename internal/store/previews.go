@@ -445,6 +445,25 @@ func (t *Tx) ListWaitingPreviewsByReason(ctx context.Context, projectID, reasonC
 	return out, rows.Err()
 }
 
+// ListPreviewsByWaitingReasonCode returns every preview (including closed)
+// whose waiting_reason_code matches reasonCode, oldest first.
+func (t *Tx) ListPreviewsByWaitingReasonCode(ctx context.Context, reasonCode string) ([]Preview, error) {
+	rows, err := t.query(ctx, `SELECT `+previewColumns+` FROM previews WHERE waiting_reason_code = ? ORDER BY created_at ASC, id ASC`, reasonCode)
+	if err != nil {
+		return nil, fmt.Errorf("can't list previews with waiting reason %q: %w", reasonCode, err)
+	}
+	defer rows.Close()
+	var out []Preview
+	for rows.Next() {
+		p, err := scanPreview(rows)
+		if err != nil {
+			return nil, fmt.Errorf("can't read preview: %w", err)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 // PreviewFilter narrows ListPreviews.
 type PreviewFilter struct {
 	ProjectID           string

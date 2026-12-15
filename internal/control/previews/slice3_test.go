@@ -62,10 +62,23 @@ type slice3Fixture struct {
 	ghTarget  *gitproviders.PreviewRepoTarget
 	projID    string
 	stagingID string
+	nowMu     sync.Mutex
 	now       time.Time
 	ownerCtx  context.Context
 	devCtx    context.Context
 	viewerCtx context.Context
+}
+
+func (f *slice3Fixture) currentTime() time.Time {
+	f.nowMu.Lock()
+	defer f.nowMu.Unlock()
+	return f.now
+}
+
+func (f *slice3Fixture) advance(d time.Duration) {
+	f.nowMu.Lock()
+	f.now = f.now.Add(d)
+	f.nowMu.Unlock()
 }
 
 func newSlice3Fixture(t *testing.T) *slice3Fixture {
@@ -101,13 +114,16 @@ func newSlice3Fixture(t *testing.T) *slice3Fixture {
 	)
 	keeper := secretstest.Keeper(db, kinds.With(scope.Types()...))
 	agents := capFakeAgents{
-		"srv_1": resource.Local{
-			Server: "srv_1", Values: keeper,
-			Drivers: resource.NewRegistry(
-				&containers, &service.Driver{Containers: containers},
-				&volume.Driver{Runtime: &volume.Docker{Client: client, Kept: kept}},
-				&network.Driver{Client: client}, &route.Driver{Ingress: &capNoopIngress{}},
-			),
+		"srv_1": onServerAgent{
+			Agent: resource.Local{
+				Server: "srv_1", Values: keeper,
+				Drivers: resource.NewRegistry(
+					&containers, &service.Driver{Containers: containers},
+					&volume.Driver{Runtime: &volume.Docker{Client: client, Kept: kept}},
+					&network.Driver{Client: client}, &route.Driver{Ingress: &capNoopIngress{}},
+				),
+			},
+			kinds: kinds,
 		},
 	}
 	eng := revision.New(db, kinds, agents, keeper, slog.New(slog.DiscardHandler))
@@ -116,7 +132,7 @@ func newSlice3Fixture(t *testing.T) *slice3Fixture {
 	h := New(ch, eng, db, slog.New(slog.DiscardHandler))
 	eng.SetOnSourceProtected(h.HandleSourceProtected)
 	fx := &slice3Fixture{h: h, eng: eng, db: db, agents: agents, now: now}
-	h.Now = func() time.Time { return fx.now }
+	h.Now = fx.currentTime
 	h.SetPanelURL(func() string { return "https://panel.example.com" })
 
 	gh, err := ghtest.New()
@@ -936,10 +952,10 @@ func TestDurableProtectionStrippingFourCases(t *testing.T) {
 		}
 		var warned store.Preview
 		_ = fx.db.View(ctx, func(tx *store.Tx) error { warned, _ = tx.GetPreview(ctx, prev.ID); return nil })
-		if warned.WaitingReason != teardownBlockedSharedValuesWarning {
-			t.Fatalf("teardown_blocked waiting reason before strip = %q, want %q", warned.WaitingReason, teardownBlockedSharedValuesWarning)
+		if !strings.Contains(warned.WaitingReason, teardownBlockedSharedValuesWarning) || !strings.Contains(warned.WaitingReason, "blocked by manual volume") {
+			t.Fatalf("teardown_blocked waiting reason before strip = %q, want warning + original reason", warned.WaitingReason)
 		}
-		// Restore agent; strip completes and clears the shared-values-still-present warning (Low 1).
+		// Restore agent; strip completes, clears the warning, and restores the original teardown-blocked reason (Low 3).
 		fx.eng.SetPreviewStorage(func(string) bool { return true })
 		if err := fx.h.ReconcileOnce(ctx); err != nil {
 			t.Fatal(err)
@@ -948,8 +964,8 @@ func TestDurableProtectionStrippingFourCases(t *testing.T) {
 		if got.State != store.PreviewTeardownBlocked {
 			t.Fatalf("expected preview to stay teardown_blocked, got %q", got.State)
 		}
-		if strings.Contains(got.WaitingReason, "still present") {
-			t.Fatalf("Low 1: teardown_blocked kept stale shared-values warning after strip applied: %q", got.WaitingReason)
+		if got.WaitingReason != "blocked by manual volume" {
+			t.Fatalf("Low 3: expected original teardown-blocked reason restored after strip, got %q", got.WaitingReason)
 		}
 	})
 
@@ -1053,6 +1069,294 @@ func TestDurableProtectionStrippingFourCases(t *testing.T) {
 		}
 		waitStripped(t, fx, prev.ID, prev.EnvironmentID)
 	})
+
+	t.Run("plain_variable_and_shown_env_do_not_loop_strips_or_extend_expiry", func(t *testing.T) {
+		fx := newSlice3Fixture(t)
+		fx.eng.SetOnSourceProtected(nil)
+
+		// Add plain variable LOG_LEVEL and shown inline env PUBLIC_FLAG on staging web,
+		// and mark LOG_LEVEL, web/PUBLIC_FLAG, and API_KEY as shared with previews.
+		webNext := &resourcev1.Service{
+			Runs: &resourcev1.Service_App{App: &resourcev1.Container{
+				Image: "nginx:1.27",
+				Env:   map[string]string{"PUBLIC_FLAG": "1"},
+			}},
+			ShownEnv:  []string{"PUBLIC_FLAG"},
+			Secrets:   map[string]string{"API_KEY": "API_KEY"},
+			Variables: map[string]string{"LOG_LEVEL": "LOG_LEVEL"},
+		}
+		addPlan, err := fx.eng.Propose(ctx, revision.Proposal{
+			Summary: "Add plain LOG_LEVEL and shown PUBLIC_FLAG", Actor: "owner",
+			Edits: []revision.Edit{
+				{Ref: resource.Ref{Kind: variable.VariableKind, Scope: fx.stagingID, Name: "LOG_LEVEL"}, Spec: &resourcev1.Variable{Value: "debug"}},
+				{Ref: resource.Ref{Kind: service.Kind, Scope: fx.stagingID, Name: "web"}, Spec: webNext, Servers: []string{"srv_1"}, Run: true},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := fx.eng.Apply(ctx, addPlan.Change); err != nil {
+			t.Fatal(err)
+		}
+		for _, mark := range []struct {
+			kind dockwellv1.PreviewSharedValueKind
+			name string
+		}{
+			{dockwellv1.PreviewSharedValueKind_PREVIEW_SHARED_VALUE_KIND_SECRET, "API_KEY"},
+			{dockwellv1.PreviewSharedValueKind_PREVIEW_SHARED_VALUE_KIND_VARIABLE, "LOG_LEVEL"},
+			{dockwellv1.PreviewSharedValueKind_PREVIEW_SHARED_VALUE_KIND_VARIABLE, "web/PUBLIC_FLAG"},
+		} {
+			res, serr := fx.h.SharePreviewValue(fx.ownerCtx, connect.NewRequest(&dockwellv1.SharePreviewValueRequest{
+				Id: "staging", Project: "shop", Kind: mark.kind, Name: mark.name, Shared: true,
+			}))
+			if serr != nil {
+				t.Fatalf("SharePreviewValue(%s): %v", mark.name, serr)
+			}
+			if aerr := fx.eng.Apply(fx.ownerCtx, res.Msg.GetChange().GetId()); aerr != nil {
+				t.Fatalf("apply share(%s): %v", mark.name, aerr)
+			}
+		}
+
+		commit := strings.Repeat("6", 40)
+		fx.gh.SetPullRequest(ghtest.PullRequest{
+			Repo: "acme/web", Number: 107, Title: "Plain var repro", State: "open", Branch: "feat/repro",
+			HeadSHA: commit, BaseRepoID: 100, HeadRepoID: 100, Author: "ext", AuthorID: 555,
+		})
+		_ = fx.db.Update(ctx, func(tx *store.Tx) error {
+			return tx.UpsertPreviewReconcile(ctx, store.PreviewReconcile{
+				ID: id.New(id.PreviewReconcile), AppID: "gha_1", InstallationID: 7,
+				RepositoryID: 100, RepositoryFullName: "acme/web", PullRequest: 107,
+				Why: "periodic", NextAttemptAt: fx.now, CreatedAt: fx.now, UpdatedAt: fx.now,
+			})
+		})
+		if err := fx.h.ReconcileOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var prev store.Preview
+		_ = fx.db.View(ctx, func(tx *store.Tx) error { prev, _ = tx.LatestPreviewForPR(ctx, fx.stagingID, 107); return nil })
+		if _, err := fx.h.ApprovePreview(fx.ownerCtx, connect.NewRequest(&dockwellv1.ApprovePreviewRequest{
+			Id: prev.ID, Commit: commit, Capabilities: []string{"deploy", "shared-values"},
+		})); err != nil {
+			t.Fatal(err)
+		}
+		for range 40 {
+			_ = fx.db.View(ctx, func(tx *store.Tx) error { prev, _ = tx.GetPreview(ctx, prev.ID); return nil })
+			prev = fx.h.syncState(ctx, prev)
+			if prev.State == store.PreviewActive {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if prev.ExpiresAt == nil || prev.DeployedAt == nil {
+			t.Fatalf("expected active preview with DeployedAt and ExpiresAt, got %+v", prev)
+		}
+		origDeployed := *prev.DeployedAt
+		origExpires := *prev.ExpiresAt
+
+		// Advance clock before protecting staging so any unintended bump of DeployedAt/ExpiresAt stands out.
+		fx.advance(2 * time.Hour)
+		protectStaging(t, fx)
+
+		for pass := range 8 {
+			fx.advance(15 * time.Second)
+			if err := fx.h.ReconcileOnce(ctx); err != nil {
+				t.Fatalf("pass %d ReconcileOnce: %v", pass, err)
+			}
+			for range 40 {
+				_ = fx.db.View(ctx, func(tx *store.Tx) error { prev, _ = tx.GetPreview(ctx, prev.ID); return nil })
+				prev = fx.h.syncState(ctx, prev)
+				if prev.State == store.PreviewActive && !prev.SharedStripOwed && prev.StripChangeID == "" {
+					break
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+		}
+
+		// Count applied "Remove shared values" changes: MUST be at most 1 across 8 passes.
+		var stripApplied int
+		var hasPlainLogLevel bool
+		_ = fx.db.View(ctx, func(tx *store.Tx) error {
+			changes, cerr := tx.ListChanges(ctx, store.ChangePage{}, 100)
+			if cerr != nil {
+				return cerr
+			}
+			for _, ch := range changes {
+				if strings.HasPrefix(ch.Summary, "Remove shared values") && ch.State == store.ChangeApplied {
+					stripApplied++
+				}
+			}
+			r, rerr := tx.GetResource(ctx, string(variable.VariableKind), prev.EnvironmentID, "LOG_LEVEL")
+			hasPlainLogLevel = rerr == nil && r.Spec != nil
+			return nil
+		})
+		if stripApplied != 1 {
+			t.Fatalf("High repro: expected exactly 1 applied strip across 8 passes, got %d", stripApplied)
+		}
+		if envLive, holds := fx.eng.PreviewHoldsSourceSharedValues(ctx, prev.EnvironmentID, prev.SourceEnvironmentID); !envLive || holds {
+			t.Fatalf("High repro: PreviewHoldsSourceSharedValues = (live=%v, holds=%v), want (true, false)", envLive, holds)
+		}
+		if hasSecret(fx.db, prev.EnvironmentID) {
+			t.Fatal("High repro: API_KEY still present after strip")
+		}
+		if !hasPlainLogLevel {
+			t.Fatal("High repro: plain LOG_LEVEL variable was unexpectedly removed")
+		}
+		if prev.State != store.PreviewActive {
+			t.Fatalf("High repro: preview state = %q, want active", prev.State)
+		}
+		if prev.ExpiresAt == nil || !prev.ExpiresAt.Equal(origExpires) {
+			t.Fatalf("High repro: ExpiresAt moved from %v to %v", origExpires, prev.ExpiresAt)
+		}
+		if prev.DeployedAt == nil || !prev.DeployedAt.Equal(origDeployed) {
+			t.Fatalf("High repro: DeployedAt moved from %v to %v", origDeployed, prev.DeployedAt)
+		}
+	})
+
+	t.Run("preview_link_secret_same_name_as_shared_not_stripped", func(t *testing.T) {
+		fx, prev := setupActiveShared(t, 108)
+		fx.eng.SetOnSourceProtected(nil)
+		origExpires := *prev.ExpiresAt
+
+		// Record an intra-environment preview link whose Sets generated password secret API_KEY
+		// (matching the name of the source's shared secret API_KEY).
+		linkBytes, err := proto.Marshal(&resourcev1.Link{
+			Service: "web",
+			Engine:  resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL,
+			Sets: []*resourcev1.LinkSet{
+				{Part: resourcev1.LinkPart_LINK_PART_PASSWORD, Name: "API_KEY"},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := fx.db.Revise(ctx, func(tx *store.RevisionTx) error {
+			linkChID := id.New("chg")
+			if err := tx.CreateChange(ctx, store.Change{
+				ID: linkChID, Summary: "Seed preview DB link", Actor: "system", State: store.ChangeApplied, Plan: []byte(`{}`), CreatedAt: fx.now, AppliedAt: fx.now,
+			}); err != nil {
+				return err
+			}
+			_, err := tx.AddRevision(ctx, store.NewRevision{
+				ID:     id.New("lnk"),
+				Kind:   "link",
+				Scope:  prev.EnvironmentID,
+				Name:   "db-link",
+				Spec:   linkBytes,
+				Change: linkChID,
+				At:     fx.now,
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		fx.advance(time.Hour)
+		protectStaging(t, fx)
+
+		for pass := range 8 {
+			fx.advance(15 * time.Second)
+			if err := fx.h.ReconcileOnce(ctx); err != nil {
+				t.Fatalf("pass %d ReconcileOnce: %v", pass, err)
+			}
+			for range 40 {
+				_ = fx.db.View(ctx, func(tx *store.Tx) error { prev, _ = tx.GetPreview(ctx, prev.ID); return nil })
+				prev = fx.h.syncState(ctx, prev)
+				if prev.State == store.PreviewActive && !prev.SharedStripOwed && prev.StripChangeID == "" {
+					break
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+		}
+
+		var stripApplied int
+		_ = fx.db.View(ctx, func(tx *store.Tx) error {
+			changes, _ := tx.ListChanges(ctx, store.ChangePage{}, 100)
+			for _, ch := range changes {
+				if strings.HasPrefix(ch.Summary, "Remove shared values") && ch.State == store.ChangeApplied {
+					stripApplied++
+				}
+			}
+			return nil
+		})
+		if stripApplied != 1 {
+			t.Fatalf("High link-secret case: expected 1 strip (capability only) across 8 passes, got %d", stripApplied)
+		}
+		if envLive, holds := fx.eng.PreviewHoldsSourceSharedValues(ctx, prev.EnvironmentID, prev.SourceEnvironmentID); !envLive || holds {
+			t.Fatalf("High link-secret case: PreviewHoldsSourceSharedValues = (live=%v, holds=%v), want (true, false)", envLive, holds)
+		}
+		if !hasSecret(fx.db, prev.EnvironmentID) {
+			t.Fatal("High link-secret case: preview's own link-generated API_KEY secret was stripped")
+		}
+		if prev.State != store.PreviewActive || prev.ExpiresAt == nil || !prev.ExpiresAt.Equal(origExpires) {
+			t.Fatalf("High link-secret case: unexpected state=%q expires=%v (want active, %v)", prev.State, prev.ExpiresAt, origExpires)
+		}
+	})
+
+	t.Run("orphaned_planned_strip_is_discarded_and_replanned", func(t *testing.T) {
+		fx, prev := setupActiveShared(t, 109)
+		fx.eng.SetOnSourceProtected(nil)
+		protectStaging(t, fx)
+
+		// Plan a strip change, record StripChangeID on the row, and NEVER call Start
+		// (simulating crash or cancelled ctx between recording StripChangeID and Start).
+		sys := revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic}
+		scopedCtx := place.WithCaller(ctx, revision.ScopedPreviewCaller(prev.ProjectID, ""))
+		orphanPlan, err := fx.eng.PlanPreviewStripSharedValues(scopedCtx, revision.PreviewStripSharedValuesRequest{
+			PreviewEnvID: prev.EnvironmentID,
+			By:           sys,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := fx.db.Update(ctx, func(tx *store.Tx) error {
+			p, err := tx.GetPreview(ctx, prev.ID)
+			if err != nil {
+				return err
+			}
+			p.StripChangeID = orphanPlan.Change
+			p.SharedStripOwed = true
+			return tx.UpdatePreview(ctx, p)
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Next pass must discard the orphaned planned strip, re-plan, start, and finish stripping.
+		if err := fx.h.ReconcileOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		got := waitStripped(t, fx, prev.ID, prev.EnvironmentID)
+		if got.StripChangeID != "" || got.SharedStripOwed {
+			t.Fatalf("Medium: expected strip flags cleared, got strip=%q owed=%v", got.StripChangeID, got.SharedStripOwed)
+		}
+		var orphanCh store.Change
+		_ = fx.db.View(ctx, func(tx *store.Tx) error { orphanCh, _ = tx.GetChange(ctx, orphanPlan.Change); return nil })
+		if orphanCh.State != store.ChangeDiscarded {
+			t.Fatalf("Medium: orphaned planned strip state = %q, want discarded", orphanCh.State)
+		}
+	})
+}
+
+type onServerAgent struct {
+	resource.Agent
+	kinds *resource.Registry
+}
+
+func (a onServerAgent) Plan(ctx context.Context, desired []resource.Desired) ([]resource.Step, error) {
+	out := make([]resource.Desired, len(desired))
+	for i := range desired {
+		out[i] = desired[i]
+		if out[i].Spec != nil {
+			out[i].Spec = a.kinds.OnServer(out[i].Ref.Kind, out[i].Spec)
+		}
+	}
+	return a.Agent.Plan(ctx, out)
+}
+
+func (a onServerAgent) Apply(ctx context.Context, step resource.Step, desired proto.Message) error {
+	if desired != nil {
+		desired = a.kinds.OnServer(step.Ref.Kind, desired)
+	}
+	return a.Agent.Apply(ctx, step, desired)
 }
 
 type hookAgent struct {
@@ -1095,9 +1399,33 @@ func (f *flakeyCredIssuer) Revoke(context.Context, string, string) error {
 	return nil
 }
 
+type warnCountHandler struct {
+	mu    sync.Mutex
+	warns int
+}
+
+func (w *warnCountHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (w *warnCountHandler) Handle(_ context.Context, r slog.Record) error {
+	if r.Level >= slog.LevelWarn {
+		w.mu.Lock()
+		w.warns++
+		w.mu.Unlock()
+	}
+	return nil
+}
+func (w *warnCountHandler) WithAttrs([]slog.Attr) slog.Handler { return w }
+func (w *warnCountHandler) WithGroup(string) slog.Handler      { return w }
+func (w *warnCountHandler) count() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.warns
+}
+
 func TestCredentialRevokeFailureRetriesAutomatically(t *testing.T) {
 	ctx := t.Context()
 	fx := newSlice3Fixture(t)
+	warns := &warnCountHandler{}
+	fx.h.logger = slog.New(warns)
 	creds := &flakeyCredIssuer{failRevoke: true}
 	fx.eng.SetPreviewCredentials(creds)
 
@@ -1136,7 +1464,7 @@ func TestCredentialRevokeFailureRetriesAutomatically(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// First pass still fails: waiting reason stays clean (no credential ref, no manual instruction).
+	// First pass fails: records 1m backoff and logs warning once.
 	if err := fx.h.ReconcileOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -1148,11 +1476,53 @@ func TestCredentialRevokeFailureRetriesAutomatically(t *testing.T) {
 	if strings.Contains(afterFail.WaitingReason, "cred_secret_ref_999") || strings.Contains(strings.ToLower(afterFail.WaitingReason), "revoke them") {
 		t.Fatalf("Low 2: waiting reason leaked credential ref or manual revoke instruction: %q", afterFail.WaitingReason)
 	}
+	if warns.count() != 1 {
+		t.Fatalf("Low 1: expected 1 warning on initial failure, got %d", warns.count())
+	}
 
-	// Next pass succeeds: credential_ref cleared and waiting reason cleared.
+	// Immediate second pass within 1m backoff MUST skip without calling Revoke again.
+	if err := fx.h.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	creds.mu.Lock()
+	callsAfterImmediate := creds.revokeCalls
+	creds.mu.Unlock()
+	if callsAfterImmediate != 1 {
+		t.Fatalf("Low 1: expected backoff to skip immediate retry, got %d calls", callsAfterImmediate)
+	}
+
+	// Advance 1m while still failing: retries once (doubling backoff to 2m) and does NOT log a second warning.
+	fx.advance(time.Minute)
+	if err := fx.h.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	creds.mu.Lock()
+	callsAfterFirstBackoff := creds.revokeCalls
+	creds.mu.Unlock()
+	if callsAfterFirstBackoff != 2 {
+		t.Fatalf("Low 1: expected retry after 1m backoff, got %d calls", callsAfterFirstBackoff)
+	}
+	if warns.count() != 1 {
+		t.Fatalf("Low 1: expected warning only on state change (still 1), got %d", warns.count())
+	}
+
+	// Advance 1m (still inside 2m backoff): skipped.
+	fx.advance(time.Minute)
+	if err := fx.h.ExpireOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	creds.mu.Lock()
+	callsMidSecondBackoff := creds.revokeCalls
+	creds.mu.Unlock()
+	if callsMidSecondBackoff != 2 {
+		t.Fatalf("Low 1: expected 2m doubled backoff to skip at +1m, got %d calls", callsMidSecondBackoff)
+	}
+
+	// Next pass after remaining 1m (2m total) succeeds: credential_ref cleared and waiting reason cleared.
 	creds.mu.Lock()
 	creds.failRevoke = false
 	creds.mu.Unlock()
+	fx.advance(time.Minute)
 	if err := fx.h.ExpireOnce(ctx); err != nil {
 		t.Fatal(err)
 	}

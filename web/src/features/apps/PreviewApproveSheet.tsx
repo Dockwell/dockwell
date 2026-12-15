@@ -186,7 +186,9 @@ export function PreviewApproveSheet({
           <p className="preview-approve-note">
             <Trans>Approving without shared values starts the new commit without shared values.</Trans>
           </p>
-        ) : startsNewGeneration ? (
+        ) : null}
+
+        {startsNewGeneration ? (
           <p className="preview-approve-note">
             <Trans>Changing capabilities starts a new generation with fresh storage and tears down the old one.</Trans>
           </p>

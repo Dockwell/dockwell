@@ -119,6 +119,8 @@ type Handler struct {
 	lanes         map[string]*sync.Mutex
 	oauthMu       sync.Mutex
 	oauthStates   map[string]pendingGitHubLink
+	revokeMu      sync.Mutex
+	revokeBackoff map[string]revokeRetryState
 }
 
 var _ dockwellv1connect.PreviewServiceHandler = (*Handler)(nil)
@@ -135,6 +137,7 @@ func New(ch *changes.Handler, engine *revision.Engine, db *store.DB, logger *slo
 		logger:        logger,
 		wakeReconcile: make(chan struct{}, 1),
 		lanes:         map[string]*sync.Mutex{},
+		revokeBackoff: map[string]revokeRetryState{},
 	}
 }
 
@@ -1014,27 +1017,30 @@ func (h *Handler) syncState(ctx context.Context, p store.Preview) store.Preview 
 					changed = true
 				}
 			case store.ChangeApplied:
-				if p.State != store.PreviewActive || p.DeployedAt == nil {
+				isStrip := p.StripChangeID != "" && c.ID == p.StripChangeID
+				if p.State != store.PreviewActive || (!isStrip && p.DeployedAt == nil) {
 					p.State = store.PreviewActive
-					at := c.CreatedAt
-					if !c.AppliedAt.IsZero() {
-						at = c.AppliedAt
+					if !isStrip {
+						at := c.CreatedAt
+						if !c.AppliedAt.IsZero() {
+							at = c.AppliedAt
+						}
+						p.DeployedAt = &at
+						ttl := h.policyTTLDays(ctx, p.SourceEnvironmentID)
+						exp := at.Add(time.Duration(ttl) * 24 * time.Hour)
+						p.ExpiresAt = &exp
+						checkState = store.CIStatusHealthy
 					}
-					p.DeployedAt = &at
-					ttl := h.policyTTLDays(ctx, p.SourceEnvironmentID)
-					exp := at.Add(time.Duration(ttl) * 24 * time.Hour)
-					p.ExpiresAt = &exp
 					if p.HeadCommit == "" || p.HeadCommit == p.Commit {
 						p.WaitingReason = ""
 						p.WaitingReasonCode = ""
 					}
 					changed = true
-					checkState = store.CIStatusHealthy
 				}
 				// H1 (decision 2): clear SharedStripOwed ONLY when the recorded
 				// StripChangeID itself is observed applied, never when another
 				// change applies or while a strip is still applying.
-				if p.StripChangeID != "" && c.ID == p.StripChangeID {
+				if isStrip {
 					p.Capabilities = dropSharedValuesCap(p.Capabilities)
 					p.SharedStripOwed = false
 					p.StripChangeID = ""

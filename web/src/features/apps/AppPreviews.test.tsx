@@ -534,10 +534,20 @@ describe("App · Previews tab (ADR 0139 slice 2)", () => {
     expect(
       within(approveDialog).getByText("Approving without shared values starts the new commit without shared values."),
     ).toBeVisible();
+    expect(
+      within(approveDialog).getByText(
+        "Changing capabilities starts a new generation with fresh storage and tears down the old one.",
+      ),
+    ).toBeVisible();
     await user.click(sharedSwitch);
     expect(sharedSwitch).toBeChecked();
     expect(
       within(approveDialog).queryByText("Approving without shared values starts the new commit without shared values."),
+    ).not.toBeInTheDocument();
+    expect(
+      within(approveDialog).queryByText(
+        "Changing capabilities starts a new generation with fresh storage and tears down the old one.",
+      ),
     ).not.toBeInTheDocument();
 
     await expectAccessible(container);
