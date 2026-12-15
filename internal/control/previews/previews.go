@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Package previews serves dockwell.v1.PreviewService: branch previews opened
-// by hand, preview rules, concurrency limits, collision checks, tombstones,
-// and automatic TTL expiry (ADR 0139, slice 1).
+// by hand, pull request previews from GitHub, durable and periodic
+// reconciliation, commit-bound approvals with fork passkey step-up, capability
+// generations, preview rules, concurrency limits, collision checks, tombstones,
+// and automatic TTL expiry (ADR 0139, slices 1 & 2).
 package previews
 
 import (
@@ -13,7 +15,9 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -23,8 +27,10 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
+	"github.com/dockwell/dockwell/internal/auth"
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/control/changes"
+	"github.com/dockwell/dockwell/internal/control/gitproviders"
 	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -42,10 +48,15 @@ const (
 	ActionClosed        = "preview.closed"
 	ActionExpired       = "preview.expired"
 	ActionPolicyPlanned = "preview.policy_planned"
+	ActionApproved      = "preview.approved"
+	ActionRevoked       = "preview.authorization_revoked"
 )
 
 // Actions lists every preview audit action for Activity filtering.
-var Actions = []string{ActionOpened, ActionRedeployed, ActionClosed, ActionExpired, ActionPolicyPlanned}
+var Actions = []string{
+	ActionOpened, ActionRedeployed, ActionClosed, ActionExpired,
+	ActionPolicyPlanned, ActionApproved, ActionRevoked,
+}
 
 // Told is the JSON audit detail recorded for preview events.
 type Told struct {
@@ -53,20 +64,49 @@ type Told struct {
 	EnvironmentID       string `json:"environment_id,omitempty"`
 	EnvironmentName     string `json:"environment_name,omitempty"`
 	SourceEnvironmentID string `json:"source_environment_id,omitempty"`
+	PullRequest         uint32 `json:"pull_request,omitempty"`
 	Branch              string `json:"branch,omitempty"`
 	Commit              string `json:"commit,omitempty"`
 	Generation          uint32 `json:"generation,omitempty"`
+	Capabilities        string `json:"capabilities,omitempty"`
 	Reason              string `json:"reason,omitempty"`
 	ChangeID            string `json:"change_id,omitempty"`
 }
 
-// Handler implements dockwell.v1.PreviewService.
+// GitHubResolver resolves verified GitHub App installations for pull request
+// previews (implemented by gitproviders.Handler).
+type GitHubResolver interface {
+	ResolvePreviewRepo(ctx context.Context, projectID string, repoID, preferredInstallationID int64) (*gitproviders.PreviewRepoTarget, bool, error)
+	ResolvePreviewRepoByName(ctx context.Context, projectID, raw string) (*gitproviders.PreviewRepoTarget, bool, error)
+}
+
+// BuildCanceller cancels in-flight builds for a replaced or closed preview commit.
+type BuildCanceller interface {
+	CancelBuild(context.Context, *connect.Request[dockwellv1.CancelBuildRequest]) (*connect.Response[dockwellv1.CancelBuildResponse], error)
+}
+
+// StatusWaker nudges the ci_status_outbox worker after enqueuing a preview check run.
+type StatusWaker interface {
+	Wake()
+}
+
+// Handler implements dockwell.v1.PreviewService and runs preview expiry and
+// durable pull request reconciliation.
 type Handler struct {
-	changes *changes.Handler
-	engine  *revision.Engine
-	db      *store.DB
-	logger  *slog.Logger
-	Now     func() time.Time
+	changes  *changes.Handler
+	engine   *revision.Engine
+	db       *store.DB
+	auth     *auth.Service
+	gh       GitHubResolver
+	builds   BuildCanceller
+	ciStatus StatusWaker
+	panelURL func() string
+	logger   *slog.Logger
+	Now      func() time.Time
+
+	wakeReconcile chan struct{}
+	laneMu        sync.Mutex
+	lanes         map[string]*sync.Mutex
 }
 
 var _ dockwellv1connect.PreviewServiceHandler = (*Handler)(nil)
@@ -76,14 +116,48 @@ func New(ch *changes.Handler, engine *revision.Engine, db *store.DB, logger *slo
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Handler{changes: ch, engine: engine, db: db, logger: logger}
+	return &Handler{
+		changes:       ch,
+		engine:        engine,
+		db:            db,
+		logger:        logger,
+		wakeReconcile: make(chan struct{}, 1),
+		lanes:         map[string]*sync.Mutex{},
+	}
 }
+
+// SetAuth configures passkey step-up verification for fork PR approvals.
+func (h *Handler) SetAuth(a *auth.Service) { h.auth = a }
+
+// SetGitHub configures GitHub App installation lookup for PR previews.
+func (h *Handler) SetGitHub(g GitHubResolver) { h.gh = g }
+
+// SetBuilds configures build cancellation when a newer commit replaces an in-flight build.
+func (h *Handler) SetBuilds(b BuildCanceller) { h.builds = b }
+
+// SetCIStatus configures the outbox waker for preview check runs.
+func (h *Handler) SetCIStatus(w StatusWaker) { h.ciStatus = w }
+
+// SetPanelURL configures the panel base URL for check run details links.
+func (h *Handler) SetPanelURL(fn func() string) { h.panelURL = fn }
 
 func (h *Handler) now() time.Time {
 	if h.Now != nil {
 		return h.Now()
 	}
 	return time.Now()
+}
+
+func (h *Handler) lockLane(key string) func() {
+	h.laneMu.Lock()
+	m, ok := h.lanes[key]
+	if !ok {
+		m = &sync.Mutex{}
+		h.lanes[key] = m
+	}
+	h.laneMu.Unlock()
+	m.Lock()
+	return m.Unlock
 }
 
 // ListPreviews returns previews for a project or source environment, newest first.
@@ -131,24 +205,73 @@ func (h *Handler) ListPreviews(ctx context.Context, req *connect.Request[dockwel
 			continue
 		}
 		p = h.syncState(ctx, p)
-		out = append(out, previewProto(p, tree))
+		out = append(out, h.enrichedPreviewProto(ctx, p, tree))
 	}
-	return connect.NewResponse(&dockwellv1.ListPreviewsResponse{Previews: out}), nil
+	resp := &dockwellv1.ListPreviewsResponse{Previews: out}
+	// Populate the active policy, slot count, editor health, and GitHub App
+	// permission status when scoped to a project or environment (ADR 0139).
+	if filter.ProjectID != "" {
+		var (
+			srcEnvID     string
+			srcEnvName   string
+			srcProtected bool
+			policy       *resourcev1.PreviewPolicy
+			editorWarn   string
+			activeCount  int
+		)
+		_ = h.db.View(ctx, func(tx *store.Tx) error {
+			activeCount, _ = tx.CountActivePreviews(ctx, filter.ProjectID)
+			_, srcEnv, srcSpec, err := resolveSourceEnv(ctx, tx, tree, filter.ProjectID, filter.SourceEnvironmentID)
+			if err != nil {
+				return err
+			}
+			srcEnvID = srcEnv.ID
+			srcEnvName = srcEnv.Name
+			srcProtected = srcEnv.Protected
+			if pol := srcSpec.GetPreviews(); pol != nil {
+				policy = proto.CloneOf(pol)
+				if pol.GetEnabled() {
+					if gerr := revision.CheckPreviewEditorGrants(ctx, tx, filter.ProjectID, srcProtected, pol); gerr != nil {
+						editorWarn = gerr.Error()
+					}
+				}
+			}
+			return nil
+		})
+		resp.SourceEnvironmentId = srcEnvID
+		resp.SourceEnvironmentName = srcEnvName
+		resp.Policy = policy
+		resp.EditorWarning = editorWarn
+		if activeCount > 0 {
+			resp.ActiveCount = uint32(activeCount)
+		}
+		if policy != nil && policy.GetEnabled() && policy.GetRepositoryId() > 0 && h.gh != nil {
+			if resolved, hasPRPerm, err := h.gh.ResolvePreviewRepo(ctx, filter.ProjectID, policy.GetRepositoryId(), 0); err == nil && resolved != nil && !hasPRPerm {
+				resp.PullRequestsPermissionMissing = true
+				resp.PermissionsUrl = resolved.PermissionsURL
+			}
+		}
+	}
+	return connect.NewResponse(resp), nil
 }
 
 // GetPreview returns one preview by ID, environment ID, or environment name.
 func (h *Handler) GetPreview(ctx context.Context, req *connect.Request[dockwellv1.GetPreviewRequest]) (*connect.Response[dockwellv1.GetPreviewResponse], error) {
-	p, tree, err := h.findPreview(ctx, req.Msg.GetId(), req.Msg.GetProject())
+	p, tree, err := h.findPreview(ctx, req.Msg.GetId(), req.Msg.GetProject(), "")
 	if err != nil {
 		return nil, err
 	}
 	p = h.syncState(ctx, p)
-	return connect.NewResponse(&dockwellv1.GetPreviewResponse{Preview: previewProto(p, tree)}), nil
+	return connect.NewResponse(&dockwellv1.GetPreviewResponse{Preview: h.enrichedPreviewProto(ctx, p, tree)}), nil
 }
 
-// OpenPreview plans a new branch preview from a source environment.
+// OpenPreview plans a new branch preview from a source environment, or opens a
+// fresh generation for a pull request by hand (ADR 0139).
 func (h *Handler) OpenPreview(ctx context.Context, req *connect.Request[dockwellv1.OpenPreviewRequest]) (*connect.Response[dockwellv1.OpenPreviewResponse], error) {
 	m := req.Msg
+	if m.GetPullRequest() > 0 {
+		return h.openPullRequestPreview(ctx, m)
+	}
 	branch := strings.TrimSpace(m.GetBranch())
 	if branch == "" {
 		return nil, authapi.Invalid(errors.New("name the Git branch to preview, such as feature/login"))
@@ -213,7 +336,8 @@ func (h *Handler) OpenPreview(ctx context.Context, req *connect.Request[dockwell
 	}
 	now := h.now()
 
-	// Enforce concurrent preview count limit per project (ADR 0139, section 5).
+	// Fast pre-check before Git resolution; re-checked atomically inside the
+	// write transaction below so concurrent opens cannot bypass the limit.
 	if activeCount >= maxPreviews {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
 			fmt.Errorf("project %s already has %d active previews (limit %d), so a new preview cannot open. Close an existing preview or raise max_previews to free a slot", proj.Name, activeCount, maxPreviews),
@@ -242,6 +366,7 @@ func (h *Handler) OpenPreview(ctx context.Context, req *connect.Request[dockwell
 		RepositoryID:        res.RepositoryID,
 		Branch:              res.Branch,
 		Commit:              res.Commit,
+		HeadCommit:          res.Commit,
 		Generation:          nextGen,
 		State:               store.PreviewWaiting,
 		Capabilities:        "deploy",
@@ -250,12 +375,22 @@ func (h *Handler) OpenPreview(ctx context.Context, req *connect.Request[dockwell
 		CreatedAt:           now,
 		ExpiresAt:           &expires,
 	}
+	var countAtInsert int
 	if err := h.db.Update(ctx, func(tx *store.Tx) error {
-		if err := tx.CreatePreview(ctx, rec); err != nil {
-			return err
+		var cerr error
+		countAtInsert, cerr = tx.CreatePreviewWithLimit(ctx, rec, maxPreviews)
+		if cerr != nil {
+			return cerr
 		}
 		return h.recordEvent(ctx, tx, ActionOpened, rec, "", who)
 	}); err != nil {
+		// Discard the planned open change so a failed insert never leaves an orphan.
+		_ = h.engine.Discard(ctx, plan.Change, who)
+		if errors.Is(err, store.ErrPreviewLimitReached) {
+			return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
+				fmt.Errorf("project %s already has %d active previews (limit %d), so a new preview cannot open. Close an existing preview or raise max_previews to free a slot", proj.Name, countAtInsert, maxPreviews),
+				"preview_limit_reached")
+		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	chProto, err := h.changeProto(ctx, plan.Change)
@@ -272,10 +407,22 @@ func (h *Handler) OpenPreview(ctx context.Context, req *connect.Request[dockwell
 // the newly pinned commit.
 func (h *Handler) RedeployPreview(ctx context.Context, req *connect.Request[dockwellv1.RedeployPreviewRequest]) (*connect.Response[dockwellv1.RedeployPreviewResponse], error) {
 	who := actorFrom(ctx)
-	rec, tree, err := h.findPreview(ctx, req.Msg.GetId(), req.Msg.GetProject())
+	rec, tree, err := h.findPreview(ctx, req.Msg.GetId(), req.Msg.GetProject(), "")
 	if err != nil {
 		return nil, err
 	}
+	unlock := h.lockLane(previewLaneKey(rec.SourceEnvironmentID, rec.PullRequest, rec.ID))
+	defer unlock()
+	if err := h.db.View(ctx, func(tx *store.Tx) error {
+		fresh, gerr := tx.GetPreview(ctx, rec.ID)
+		if gerr == nil {
+			rec = fresh
+		}
+		return gerr
+	}); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	rec = h.syncState(ctx, rec)
 	if store.PreviewIsClosed(rec.State) {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
 			fmt.Errorf("preview %s is %s and cannot be redeployed. Open a new preview generation instead", rec.EnvironmentName, rec.State),
@@ -285,6 +432,13 @@ func (h *Handler) RedeployPreview(ctx context.Context, req *connect.Request[dock
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
 			fmt.Errorf("preview %s is being torn down, so it can't be redeployed: a redeploy would replace its teardown and leave it running. Apply or discard the teardown first, then open the branch again", rec.EnvironmentName),
 			"preview_closing")
+	}
+	// Pull request previews always deploy through ApprovePreview bound to one
+	// exact commit and capability set (ADR 0139, section 7).
+	if rec.PullRequest > 0 {
+		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
+			fmt.Errorf("pull request preview %s deploys only commits authorized with previews approve. Approve the commit to deploy it", rec.EnvironmentName),
+			revision.PreviewReasonNeedsApproval)
 	}
 	plan, res, err := h.engine.PlanPreviewRedeploy(ctx, revision.PreviewRedeployRequest{
 		PreviewEnvID: rec.EnvironmentID,
@@ -299,9 +453,11 @@ func (h *Handler) RedeployPreview(ctx context.Context, req *connect.Request[dock
 	ttlDays := h.policyTTLDays(ctx, rec.SourceEnvironmentID)
 	expires := now.Add(time.Duration(ttlDays) * 24 * time.Hour)
 	rec.Commit = res.Commit
+	rec.HeadCommit = res.Commit
 	rec.URLs = res.URLs
 	rec.ChangeID = plan.Change
 	rec.WaitingReason = ""
+	rec.WaitingReasonCode = ""
 	rec.ExpiresAt = &expires
 	var updated bool
 	if err := h.db.Update(ctx, func(tx *store.Tx) error {
@@ -312,6 +468,7 @@ func (h *Handler) RedeployPreview(ctx context.Context, req *connect.Request[dock
 		}
 		return h.recordEvent(ctx, tx, ActionRedeployed, rec, "", who)
 	}); err != nil {
+		_ = h.engine.Discard(ctx, plan.Change, who)
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	if !updated {
@@ -331,21 +488,48 @@ func (h *Handler) RedeployPreview(ctx context.Context, req *connect.Request[dock
 }
 
 // ClosePreview plans tearing down a preview environment and everything its
-// provenance created.
+// provenance created. Closing a preview that is already closing returns its
+// existing teardown plan instead of planning a duplicate.
 func (h *Handler) ClosePreview(ctx context.Context, req *connect.Request[dockwellv1.ClosePreviewRequest]) (*connect.Response[dockwellv1.ClosePreviewResponse], error) {
 	who := actorFrom(ctx)
-	rec, tree, err := h.findPreview(ctx, req.Msg.GetId(), req.Msg.GetProject())
+	rec, tree, err := h.findPreview(ctx, req.Msg.GetId(), req.Msg.GetProject(), "")
 	if err != nil {
 		return nil, err
 	}
+	unlock := h.lockLane(previewLaneKey(rec.SourceEnvironmentID, rec.PullRequest, rec.ID))
+	defer unlock()
+	if err := h.db.View(ctx, func(tx *store.Tx) error {
+		fresh, gerr := tx.GetPreview(ctx, rec.ID)
+		if gerr == nil {
+			rec = fresh
+		}
+		return gerr
+	}); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	rec = h.syncState(ctx, rec)
 	if store.PreviewIsClosed(rec.State) {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
 			fmt.Errorf("preview %s is already %s", rec.EnvironmentName, rec.State),
 			"preview_closed")
 	}
+	// Idempotent double-close: return the existing teardown change instead of
+	// planning another teardown and leaving the first pending.
+	if (rec.State == store.PreviewClosing || rec.State == store.PreviewTeardownBlocked) && rec.ChangeID != "" {
+		chProto, err := h.changeProto(ctx, rec.ChangeID)
+		if err != nil {
+			return nil, err
+		}
+		return connect.NewResponse(&dockwellv1.ClosePreviewResponse{
+			Preview: h.enrichedPreviewProto(ctx, rec, tree),
+			Change:  chProto,
+		}), nil
+	}
+
 	origState, origChangeID := rec.State, rec.ChangeID
-	// If the preview never created an environment (its open change was never applied),
-	// discard the pending change and mark it closed as a tombstone immediately (M1).
+	// If the preview never created an environment (its open change was never applied
+	// or it was waiting for initial approval), discard any pending change and write
+	// the closed tombstone immediately.
 	var envLive bool
 	_ = h.db.View(ctx, func(tx *store.Tx) error {
 		r, err := tx.GetResourceByID(ctx, rec.EnvironmentID)
@@ -354,6 +538,7 @@ func (h *Handler) ClosePreview(ctx context.Context, req *connect.Request[dockwel
 	})
 	now := h.now()
 	if !envLive {
+		h.cancelPreviewBuilds(ctx, rec)
 		if rec.ChangeID != "" {
 			if derr := h.engine.Discard(ctx, rec.ChangeID, who); derr != nil {
 				h.logger.DebugContext(ctx, "discarding pending preview open change on close",
@@ -364,6 +549,7 @@ func (h *Handler) ClosePreview(ctx context.Context, req *connect.Request[dockwel
 		rec.CloseReason = "closed"
 		rec.ClosedAt = &now
 		rec.WaitingReason = ""
+		rec.WaitingReasonCode = ""
 		var updated bool
 		if err := h.db.Update(ctx, func(tx *store.Tx) error {
 			var uerr error
@@ -380,9 +566,12 @@ func (h *Handler) ClosePreview(ctx context.Context, req *connect.Request[dockwel
 				fmt.Errorf("preview %s changed state while closing. Refresh the preview and try again", rec.EnvironmentName),
 				"preview_state_changed")
 		}
-		return connect.NewResponse(&dockwellv1.ClosePreviewResponse{Preview: previewProto(rec, tree)}), nil
+		h.enqueuePreviewCheckRun(ctx, rec, store.CIStatusDiscarded, "Preview closed.")
+		go h.promoteWaitingForSlot(context.WithoutCancel(ctx), rec.ProjectID)
+		return connect.NewResponse(&dockwellv1.ClosePreviewResponse{Preview: h.enrichedPreviewProto(ctx, rec, tree)}), nil
 	}
 
+	h.cancelPreviewBuilds(ctx, rec)
 	plan, err := h.engine.PlanPreviewTeardown(ctx, revision.PreviewTeardownRequest{
 		PreviewEnvID: rec.EnvironmentID,
 		Generation:   rec.Generation,
@@ -399,8 +588,10 @@ func (h *Handler) ClosePreview(ctx context.Context, req *connect.Request[dockwel
 	if !plan.PreviewTeardown && plan.PreviewTeardownInfo != nil && plan.PreviewTeardownInfo.BlockedReason != "" {
 		rec.State = store.PreviewTeardownBlocked
 		rec.WaitingReason = plan.PreviewTeardownInfo.BlockedReason
+		rec.WaitingReasonCode = revision.PreviewReasonTeardownBlocked
 	} else {
 		rec.WaitingReason = ""
+		rec.WaitingReasonCode = ""
 	}
 	var updated bool
 	if err := h.db.Update(ctx, func(tx *store.Tx) error {
@@ -411,6 +602,7 @@ func (h *Handler) ClosePreview(ctx context.Context, req *connect.Request[dockwel
 		}
 		return h.recordEvent(ctx, tx, ActionClosed, rec, "closed", who)
 	}); err != nil {
+		_ = h.engine.Discard(ctx, plan.Change, who)
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	if !updated {
@@ -423,8 +615,9 @@ func (h *Handler) ClosePreview(ctx context.Context, req *connect.Request[dockwel
 	if err != nil {
 		return nil, err
 	}
+	go h.watchChangeCompletion(context.WithoutCancel(ctx), rec.ID, plan.Change)
 	return connect.NewResponse(&dockwellv1.ClosePreviewResponse{
-		Preview: previewProto(rec, tree),
+		Preview: h.enrichedPreviewProto(ctx, rec, tree),
 		Change:  chProto,
 	}), nil
 }
@@ -535,7 +728,9 @@ func (h *Handler) PlanPreviewPolicy(ctx context.Context, req *connect.Request[do
 			if proto.Unmarshal(c.Spec, &cs) != nil {
 				continue
 			}
-			if slices.Contains(cs.GetDomains(), wildcard) && cs.GetDnsProvider() == providerName {
+			domains := cs.GetDomains()
+			exactWildcard := len(domains) == 1 && strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(domains[0]), "."), wildcard)
+			if exactWildcard && cs.GetDnsProvider() == providerName {
 				if slices.Contains(cs.GetProjects(), proj.ID) {
 					covered = true
 					break
@@ -567,6 +762,44 @@ func (h *Handler) PlanPreviewPolicy(ctx context.Context, req *connect.Request[do
 		return nil, mapScopeErr(err)
 	}
 
+	// Resolve GitHub repository ID / name when configuring PR previews.
+	repoID := m.GetRepositoryId()
+	repoName := strings.TrimSpace(m.GetRepository())
+	if m.GetEnabled() && (repoID > 0 || repoName != "") && h.gh != nil {
+		var (
+			resolved *gitproviders.PreviewRepoTarget
+			err      error
+		)
+		if repoID > 0 {
+			resolved, _, err = h.gh.ResolvePreviewRepo(ctx, proj.ID, repoID, 0)
+		} else {
+			resolved, _, err = h.gh.ResolvePreviewRepoByName(ctx, proj.ID, repoName)
+		}
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		if resolved == nil {
+			return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
+				errors.New("no connected GitHub App installation reaching this project lists that repository. Install the GitHub App on the repository first"),
+				"github_repo_not_reached")
+		}
+		repoID = resolved.RepositoryID
+		repoName = resolved.FullName
+	}
+
+	selection := m.GetSelection()
+	label := strings.TrimSpace(m.GetLabel())
+	if selection == resourcev1.PreviewSelection_PREVIEW_SELECTION_UNSPECIFIED && repoID > 0 {
+		if label != "" {
+			selection = resourcev1.PreviewSelection_PREVIEW_SELECTION_LABEL
+		} else {
+			selection = resourcev1.PreviewSelection_PREVIEW_SELECTION_ALL
+		}
+	}
+	if selection == resourcev1.PreviewSelection_PREVIEW_SELECTION_LABEL && label == "" {
+		return nil, authapi.Invalid(errors.New("name the label required to open pull request previews"))
+	}
+
 	ttlDays := m.GetTtlDays()
 	if ttlDays == 0 {
 		ttlDays = revision.DefaultPreviewTTLDays
@@ -575,13 +808,20 @@ func (h *Handler) PlanPreviewPolicy(ctx context.Context, req *connect.Request[do
 	if maxPreviews == 0 {
 		maxPreviews = revision.DefaultPreviewMaxCount
 	}
+	// EditorUserId and EditorGrants are left empty here so internal/revision
+	// stamps the authenticated caller as the effective editor with their grants.
 	policy := &resourcev1.PreviewPolicy{
-		Enabled:     m.GetEnabled(),
-		Server:      serverID,
-		Zone:        strings.TrimSuffix(strings.ToLower(strings.TrimSpace(m.GetZone())), "."),
-		TtlDays:     ttlDays,
-		MaxPreviews: maxPreviews,
-		DnsProvider: providerName,
+		Enabled:        m.GetEnabled(),
+		Server:         serverID,
+		Zone:           strings.TrimSuffix(strings.ToLower(strings.TrimSpace(m.GetZone())), "."),
+		TtlDays:        ttlDays,
+		MaxPreviews:    maxPreviews,
+		DnsProvider:    providerName,
+		RepositoryId:   repoID,
+		RepositoryName: repoName,
+		Selection:      selection,
+		Label:          label,
+		IncludeDrafts:  m.GetIncludeDrafts(),
 	}
 	nextEnv := proto.CloneOf(srcSpec)
 	nextEnv.Previews = policy
@@ -621,9 +861,10 @@ func (h *Handler) PlanPreviewPolicy(ctx context.Context, req *connect.Request[do
 	}), nil
 }
 
-func (h *Handler) findPreview(ctx context.Context, rawID, project string) (store.Preview, scope.Tree, error) {
-	if strings.TrimSpace(rawID) == "" {
-		return store.Preview{}, scope.Tree{}, authapi.Invalid(errors.New("name the preview by ID or environment name"))
+func (h *Handler) findPreview(ctx context.Context, rawID, project, envRef string) (store.Preview, scope.Tree, error) {
+	rawID = strings.TrimSpace(rawID)
+	if rawID == "" {
+		return store.Preview{}, scope.Tree{}, authapi.Invalid(errors.New("name the preview by ID, environment name, or pull request number"))
 	}
 	var rec store.Preview
 	var tree scope.Tree
@@ -641,29 +882,37 @@ func (h *Handler) findPreview(ctx context.Context, rawID, project string) (store
 			rec, err = tx.GetPreviewByEnvironment(ctx, rawID)
 			return err
 		}
-		var projID string
-		if project != "" {
+		var projID, srcEnvID string
+		if envRef != "" {
+			p, e, err := tree.Resolve(project, envRef)
+			if err != nil {
+				return err
+			}
+			projID, srcEnvID = p.ID, e.ID
+		} else if project != "" {
 			p, err := tree.Project(project)
 			if err != nil {
 				return err
 			}
 			projID = p.ID
 		}
-		list, err := tx.ListPreviews(ctx, store.PreviewFilter{ProjectID: projID, IncludeClosed: true})
+		// Allow addressing a PR preview by its pull request number ("482" or "#482").
+		prNumStr := strings.TrimPrefix(rawID, "#")
+		prNum, prErr := strconv.ParseUint(prNumStr, 10, 32)
+		list, err := tx.ListPreviews(ctx, store.PreviewFilter{ProjectID: projID, SourceEnvironmentID: srcEnvID, IncludeClosed: true})
 		if err != nil {
 			return err
 		}
 		caller, hasCaller := place.CallerFrom(ctx)
 		for i := range list {
 			p := &list[i]
-			if p.EnvironmentName != rawID {
-				continue
-			}
 			if hasCaller && place.Holds(caller.Grants, place.Place{Project: p.ProjectID}) == "" {
 				continue
 			}
-			rec = *p
-			return nil
+			if p.EnvironmentName == rawID || (prErr == nil && prNum > 0 && uint64(p.PullRequest) == prNum) {
+				rec = *p
+				return nil
+			}
 		}
 		return store.ErrNotFound
 	})
@@ -695,6 +944,7 @@ func (h *Handler) syncState(ctx context.Context, p store.Preview) store.Preview 
 	origState, origChangeID := p.State, p.ChangeID
 	changed := false
 	isTeardown := p.State == store.PreviewClosing || p.State == store.PreviewTeardownBlocked || p.CloseReason != ""
+	var checkState, checkSummary string
 	if isTeardown {
 		if c.State == store.ChangeApplied {
 			if p.CloseReason == "expired" {
@@ -708,7 +958,10 @@ func (h *Handler) syncState(ctx context.Context, p store.Preview) store.Preview 
 			}
 			p.ClosedAt = &at
 			p.WaitingReason = ""
+			p.WaitingReasonCode = ""
 			changed = true
+			checkState = store.CIStatusDiscarded
+			checkSummary = "Preview closed."
 		}
 	} else {
 		switch p.State {
@@ -730,8 +983,21 @@ func (h *Handler) syncState(ctx context.Context, p store.Preview) store.Preview 
 					ttl := h.policyTTLDays(ctx, p.SourceEnvironmentID)
 					exp := at.Add(time.Duration(ttl) * 24 * time.Hour)
 					p.ExpiresAt = &exp
-					p.WaitingReason = ""
+					if p.HeadCommit == "" || p.HeadCommit == p.Commit {
+						p.WaitingReason = ""
+						p.WaitingReasonCode = ""
+					}
 					changed = true
+					checkState = store.CIStatusHealthy
+				}
+			case store.ChangeFailed:
+				if p.State == store.PreviewDeploying {
+					p.State = store.PreviewWaiting
+					p.WaitingReasonCode = "deploy_failed"
+					p.WaitingReason = "The preview deploy failed. Review the change log and try again."
+					changed = true
+					checkState = store.CIStatusFailed
+					checkSummary = "Preview deploy failed."
 				}
 			}
 		}
@@ -751,6 +1017,12 @@ func (h *Handler) syncState(ctx context.Context, p store.Preview) store.Preview 
 			}
 			return nil
 		})
+		if updated && checkState != "" && p.PullRequest > 0 {
+			h.enqueuePreviewCheckRun(ctx, p, checkState, checkSummary)
+		}
+		if updated && isTeardown && store.PreviewIsClosed(p.State) {
+			go h.promoteWaitingForSlot(context.WithoutCancel(ctx), p.ProjectID)
+		}
 	}
 	return p
 }
@@ -776,9 +1048,11 @@ func (h *Handler) recordEvent(ctx context.Context, tx *store.Tx, action string, 
 		EnvironmentID:       p.EnvironmentID,
 		EnvironmentName:     p.EnvironmentName,
 		SourceEnvironmentID: p.SourceEnvironmentID,
+		PullRequest:         p.PullRequest,
 		Branch:              p.Branch,
 		Commit:              p.Commit,
 		Generation:          p.Generation,
+		Capabilities:        p.Capabilities,
 		Reason:              reason,
 		ChangeID:            p.ChangeID,
 	})
@@ -918,6 +1192,10 @@ func mapEngineErr(err error) error {
 	if errors.As(err, &ce) {
 		return err
 	}
+	var block *revision.PreviewBlockError
+	if errors.As(err, &block) {
+		return authapi.ReasonError(connect.CodeFailedPrecondition, block, block.Code)
+	}
 	switch {
 	case errors.Is(err, revision.ErrOffline):
 		return authapi.ReasonError(connect.CodeUnavailable, err, "server_offline")
@@ -939,6 +1217,25 @@ func mapEngineErr(err error) error {
 	return connect.NewError(connect.CodeInternal, err)
 }
 
+func (h *Handler) enrichedPreviewProto(ctx context.Context, p store.Preview, tree scope.Tree) *dockwellv1.Preview {
+	out := previewProto(p, tree)
+	if h.db == nil || p.ID == "" {
+		return out
+	}
+	targetCommit := cmp.Or(p.HeadCommit, p.Commit)
+	_ = h.db.View(ctx, func(tx *store.Tx) error {
+		a, err := tx.LatestPreviewAuthorization(ctx, p.ID, p.Generation, targetCommit)
+		if err == nil {
+			out.AuthorizedCommit = a.Commit
+			out.AuthorizedBy = a.AuthorizerActor
+			out.AuthorizedById = a.AuthorizerUserID
+			out.AuthorizationRevoked = a.RevokedAt != nil
+		}
+		return nil
+	})
+	return out
+}
+
 func previewProto(p store.Preview, tree scope.Tree) *dockwellv1.Preview {
 	out := &dockwellv1.Preview{
 		Id:                  p.ID,
@@ -948,14 +1245,26 @@ func previewProto(p store.Preview, tree scope.Tree) *dockwellv1.Preview {
 		EnvironmentName:     p.EnvironmentName,
 		RepositoryId:        p.RepositoryID,
 		PullRequest:         p.PullRequest,
+		PullRequestTitle:    p.PullRequestTitle,
+		PullRequestAuthor:   p.PullRequestAuthor,
+		PullRequestUrl:      p.PullRequestURL,
+		Fork:                p.IsFork(),
+		BaseRepositoryId:    p.BaseRepositoryID,
+		HeadRepositoryId:    p.HeadRepositoryID,
 		Branch:              p.Branch,
 		Commit:              p.Commit,
+		HeadCommit:          cmp.Or(p.HeadCommit, p.Commit),
+		HeadPushedBy:        p.HeadPushedBy,
 		Generation:          p.Generation,
 		State:               stateProto(p.State),
+		Capabilities:        store.SplitPreviewCapabilities(p.Capabilities),
 		Urls:                slices.Clone(p.URLs),
 		WaitingReason:       p.WaitingReason,
+		WaitingReasonCode:   p.WaitingReasonCode,
 		CloseReason:         p.CloseReason,
 		ChangeId:            p.ChangeID,
+		CheckRunUrl:         p.CheckRunURL,
+		ChangedFiles:        slices.Clone(p.ChangedFiles),
 		CreatedAt:           timestamppb.New(p.CreatedAt),
 	}
 	if p.DeployedAt != nil {

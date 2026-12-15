@@ -254,16 +254,17 @@ func previewTeardownStorageIdentities(items []item, prov map[string]store.Previe
 }
 
 // previewServiceStorageIdentities attaches the generation's deterministic
-// storage identity prefix onto every preview service item being created or
-// updated so the agent can create named preview volumes for built-image VOLUME
-// declarations right after building and before creating the container.
+// storage identity prefix onto every preview service item in meta.EnvironmentID
+// (created, updated, dropped on redeploy, or deleted on rollback) so the agent
+// creates or removes built-image preview volumes cleanly.
 func previewServiceStorageIdentities(items []item, meta *previewProvenanceMeta) {
 	if meta == nil || meta.EnvironmentID == "" || meta.Generation == 0 {
 		return
 	}
 	for i := range items {
 		it := &items[i]
-		if it.ref.Kind == service.Kind && it.spec != nil && it.ref.Scope == meta.EnvironmentID {
+		if it.ref.Scope == meta.EnvironmentID && it.id != "" &&
+			(it.ref.Kind == service.Kind || (it.ref.Kind == "volume" && it.spec == nil)) {
 			it.storageIdentity = docker.PreviewStorageIdentity(meta.EnvironmentID, meta.Generation, it.id)
 		}
 	}

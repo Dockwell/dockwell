@@ -356,13 +356,16 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "MemberService.setMemberRole": "may",
   "MemberService.transferOwnership": "may",
 
-  // Previews (ADR 0139): the CLI and API only until the Previews tab lands in slice 2.
-  "PreviewService.closePreview": "unused",
+  "PreviewService.approvePreview": "may",
+  "PreviewService.closePreview": "may",
   "PreviewService.getPreview": "unused",
-  "PreviewService.listPreviews": "unused",
-  "PreviewService.openPreview": "unused",
+  "PreviewService.listPreviews": "read",
+  "PreviewService.openPreview": "may",
+  // The rules editor ships in slice 3 of ADR 0139.
   "PreviewService.planPreviewPolicy": "unused",
-  "PreviewService.redeployPreview": "unused",
+  "PreviewService.redeployPreview": "may",
+  "PreviewService.revokePreviewAuthorization": "may",
+
   "ProcessService.endProcess": { within: "ProcessService.watchProcesses" },
   "ProcessService.getProcess": { within: "ProcessService.watchProcesses" },
   "ProcessService.listSockets": { within: "ProcessService.watchProcesses" },

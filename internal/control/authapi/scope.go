@@ -123,6 +123,8 @@ var idNames = map[string]string{
 	dockwellv1connect.PreviewServiceRedeployPreviewProcedure:                   "environment",
 	dockwellv1connect.PreviewServiceClosePreviewProcedure:                      "environment",
 	dockwellv1connect.PreviewServicePlanPreviewPolicyProcedure:                 "environment",
+	dockwellv1connect.PreviewServiceApprovePreviewProcedure:                    "environment",
+	dockwellv1connect.PreviewServiceRevokePreviewAuthorizationProcedure:        "environment",
 }
 
 // serviceFields are the calls whose service field names a service to read, by

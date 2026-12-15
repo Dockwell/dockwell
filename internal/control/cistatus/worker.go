@@ -73,6 +73,7 @@ type GitLabTarget struct {
 // this package to gitproviders directly.
 type Targets interface {
 	FindGitHubStatusTarget(ctx context.Context, repoURL, serviceID string) (*GitHubTarget, string, error)
+	FindGitHubPreviewStatusTarget(ctx context.Context, projectID string, repoID, installationID int64) (*GitHubTarget, string, error)
 	VerifyChecksPermission(ctx context.Context, appID string, installationID int64) bool
 	FindGitLabStatusTarget(ctx context.Context, repoURL, serviceID string) (*GitLabTarget, string, error)
 	NoteGitLabStatus(connID string, rev int, state dockwellv1.GitLabConnectionState, detail string)
@@ -485,13 +486,40 @@ type deliveryOutcome struct {
 // revision lock) and persists the outcome. Returns done=true if the entry
 // reached a terminal state and the caller may advance to the next queued transition.
 func (w *Worker) deliverEntry(ctx context.Context, entry store.CIStatusEntry) (done, hostUnreachable bool, err error) {
-	// Enforce the deploy token's Dockwell-owned repository binding BEFORE
-	// touching any provider or checking installation reach.
-	if entry.AllowedRepository == "" {
-		return true, false, w.markFinal(ctx, entry, store.CIStatusDeliverySkipped, "", store.CIStatusReasonNoTokenRepository, "", false)
-	}
-	if !store.SameDeployRepository(entry.Repository, entry.AllowedRepository) {
-		return true, false, w.markFinal(ctx, entry, store.CIStatusDeliverySkipped, "", store.CIStatusReasonRepositoryMismatch, "", false)
+	if entry.PreviewID != "" {
+		// Preview check runs bind to the preview's repository ID and GitHub
+		// App installation rather than a CI deploy token, and must still post
+		// terminal statuses (such as "Preview closed.") even after preview
+		// rules are disabled on the source environment (ADR 0139, section 6).
+		if entry.PreviewRepositoryID == 0 {
+			return true, false, w.markFinal(ctx, entry, store.CIStatusDeliverySkipped, "", store.CIStatusReasonGitHubNotReached, "", false)
+		}
+		var previewMatches bool
+		if err := w.cfg.DB.View(ctx, func(tx *store.Tx) error {
+			p, perr := tx.GetPreview(ctx, entry.PreviewID)
+			if errors.Is(perr, store.ErrNotFound) {
+				return nil
+			}
+			if perr != nil {
+				return perr
+			}
+			previewMatches = p.BaseRepositoryID == entry.PreviewRepositoryID
+			return nil
+		}); err != nil {
+			return false, false, err
+		}
+		if !previewMatches {
+			return true, false, w.markFinal(ctx, entry, store.CIStatusDeliverySkipped, "", store.CIStatusReasonRepositoryMismatch, "", false)
+		}
+	} else {
+		// Enforce the deploy token's Dockwell-owned repository binding BEFORE
+		// touching any provider or checking installation reach.
+		if entry.AllowedRepository == "" {
+			return true, false, w.markFinal(ctx, entry, store.CIStatusDeliverySkipped, "", store.CIStatusReasonNoTokenRepository, "", false)
+		}
+		if !store.SameDeployRepository(entry.Repository, entry.AllowedRepository) {
+			return true, false, w.markFinal(ctx, entry, store.CIStatusDeliverySkipped, "", store.CIStatusReasonRepositoryMismatch, "", false)
+		}
 	}
 
 	if w.cfg.Targets == nil {
@@ -537,7 +565,15 @@ func (w *Worker) deliverEntry(ctx context.Context, entry store.CIStatusEntry) (d
 	switch {
 	case out.delivered:
 		err := w.cfg.DB.Update(ctx, func(tx *store.Tx) error {
-			return tx.CIStatusMarkDelivered(ctx, entry.ID, entry.ChangeID, entry.Transition, out.remoteID, out.remoteURL, out.credentialRef, now)
+			if err := tx.CIStatusMarkDelivered(ctx, entry.ID, entry.ChangeID, entry.Transition, out.remoteID, out.remoteURL, out.credentialRef, now); err != nil {
+				return err
+			}
+			if entry.PreviewID != "" && out.remoteID != "" {
+				if idNum, perr := strconv.ParseInt(out.remoteID, 10, 64); perr == nil && idNum > 0 {
+					_ = tx.UpdatePreviewCheckRun(ctx, entry.PreviewID, idNum, out.remoteURL)
+				}
+			}
+			return nil
 		})
 		return true, false, err
 	case out.skipped:
@@ -603,7 +639,16 @@ func (w *Worker) markFinal(ctx context.Context, entry store.CIStatusEntry, deliv
 }
 
 func (w *Worker) deliverGitHub(ctx context.Context, entry store.CIStatusEntry) deliveryOutcome {
-	target, reasonCode, err := w.cfg.Targets.FindGitHubStatusTarget(ctx, entry.Repository, entry.ServiceID)
+	var (
+		target     *GitHubTarget
+		reasonCode string
+		err        error
+	)
+	if entry.PreviewID != "" {
+		target, reasonCode, err = w.cfg.Targets.FindGitHubPreviewStatusTarget(ctx, entry.PreviewProjectID, entry.PreviewRepositoryID, entry.PreviewInstallationID)
+	} else {
+		target, reasonCode, err = w.cfg.Targets.FindGitHubStatusTarget(ctx, entry.Repository, entry.ServiceID)
+	}
 	if err != nil {
 		return deliveryOutcome{reasonCode: store.CIStatusReasonGitHubNotReached, reason: err.Error()}
 	}
@@ -612,6 +657,7 @@ func (w *Worker) deliverGitHub(ctx context.Context, entry store.CIStatusEntry) d
 	}
 
 	req := buildGitHubCheckRun(entry, w.now())
+	externalID := req.ExternalID
 	var checkRunID int64
 	if entry.RemoteID != "" {
 		checkRunID, _ = strconv.ParseInt(entry.RemoteID, 10, 64)
@@ -620,7 +666,7 @@ func (w *Worker) deliverGitHub(ctx context.Context, entry store.CIStatusEntry) d
 	// so even a process restart or lost response on attempt 0 updates in place
 	// instead of creating a duplicate check run.
 	if checkRunID == 0 {
-		if existing, _, ferr := target.App.FindCheckRun(ctx, target.InstallationID, target.RepositoryID, target.FullName, entry.Commit, req.Name, entry.ChangeID); ferr == nil && existing != nil {
+		if existing, _, ferr := target.App.FindCheckRun(ctx, target.InstallationID, target.RepositoryID, target.FullName, entry.Commit, req.Name, externalID); ferr == nil && existing != nil {
 			checkRunID = existing.ID
 		}
 	}
@@ -755,6 +801,9 @@ func checkRunName(envName, serviceName string) string {
 }
 
 func buildGitHubCheckRun(entry store.CIStatusEntry, now time.Time) github.CheckRunRequest {
+	if entry.PreviewID != "" {
+		return buildPreviewCheckRun(entry, now)
+	}
 	name := checkRunName(entry.EnvironmentName, entry.ServiceName)
 	svc := entry.ServiceName
 	if svc == "" {
@@ -817,6 +866,94 @@ func buildGitHubCheckRun(entry store.CIStatusEntry, now time.Time) github.CheckR
 			summary = entry.Summary
 		}
 		req.Output = &github.CheckRunOutput{Title: "Deploy discarded", Summary: summary}
+	}
+	return req
+}
+
+func buildPreviewCheckRun(entry store.CIStatusEntry, now time.Time) github.CheckRunRequest {
+	name := "Dockwell / preview"
+	if entry.EnvironmentName != "" {
+		name = "Dockwell / " + entry.EnvironmentName + " preview"
+	}
+	details := entry.ChangeURL
+	if entry.State == store.CIStatusHealthy && entry.PreviewURL != "" {
+		details = entry.PreviewURL
+	}
+	req := github.CheckRunRequest{
+		Name:       name,
+		HeadSHA:    entry.Commit,
+		DetailsURL: details,
+		ExternalID: store.PreviewCIStatusExternalID(entry.PreviewEnvironmentID, entry.PreviewGeneration, entry.Commit),
+	}
+	ts := now.UTC()
+	switch entry.State {
+	case store.CIStatusQueued:
+		req.Status = "queued"
+		summary := entry.Summary
+		if summary == "" {
+			summary = "Preview is waiting for approval in Dockwell."
+		}
+		req.Output = &github.CheckRunOutput{
+			Title:   "Waiting for approval",
+			Summary: summary,
+		}
+	case store.CIStatusApplying:
+		req.Status = "in_progress"
+		req.StartedAt = &ts
+		summary := entry.Summary
+		if summary == "" {
+			summary = "Building and deploying preview."
+		}
+		req.Output = &github.CheckRunOutput{
+			Title:   "Deploying preview",
+			Summary: summary,
+		}
+	case store.CIStatusHealthy:
+		req.Status = "completed"
+		req.Conclusion = "success"
+		req.CompletedAt = &ts
+		summary := entry.Summary
+		if summary == "" {
+			if entry.PreviewURL != "" {
+				summary = "Preview is ready at " + entry.PreviewURL
+			} else {
+				summary = "Preview is active."
+			}
+		}
+		req.Output = &github.CheckRunOutput{
+			Title:   "Preview ready",
+			Summary: summary,
+		}
+	case store.CIStatusFailed:
+		req.Status = "completed"
+		req.Conclusion = "failure"
+		req.CompletedAt = &ts
+		summary := entry.Summary
+		if summary == "" {
+			summary = "Preview deploy failed."
+		}
+		req.Output = &github.CheckRunOutput{
+			Title:   "Preview failed",
+			Summary: summary,
+		}
+	case store.CIStatusDiscarded, store.CIStatusRolledBack:
+		req.Status = "completed"
+		req.Conclusion = "neutral"
+		req.CompletedAt = &ts
+		summary := entry.Summary
+		if summary == "" {
+			summary = "Preview closed."
+		}
+		req.Output = &github.CheckRunOutput{
+			Title:   "Preview closed",
+			Summary: summary,
+		}
+	default:
+		req.Status = "queued"
+		req.Output = &github.CheckRunOutput{
+			Title:   "Preview waiting",
+			Summary: entry.Summary,
+		}
 	}
 	return req
 }

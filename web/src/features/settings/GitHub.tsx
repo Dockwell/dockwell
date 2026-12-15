@@ -287,6 +287,8 @@ function GitHubCard({
           <StatusBadge status="down" label={t`Deleted on GitHub`} />
         ) : app.checksPermissionMissing ? (
           <StatusBadge status="degraded" label={t`Missing Checks`} />
+        ) : app.pullRequestsPermissionMissing ? (
+          <StatusBadge status="degraded" label={t`Missing Pull requests`} />
         ) : (
           <StatusBadge status="healthy" label={t`Connected`} />
         )}
@@ -314,6 +316,15 @@ function GitHubCard({
           {!app.gone && app.checksPermissionMissing ? (
             <span className="integrations-sub github-unreached">
               {t`Grant Checks (read and write) to report CI deploy status.`}{" "}
+              {app.permissionsUrl ? (
+                <a href={app.permissionsUrl} target="_blank" rel="noreferrer" className="cp-link">
+                  {t`Update permissions on GitHub`}
+                </a>
+              ) : null}
+            </span>
+          ) : !app.gone && app.pullRequestsPermissionMissing ? (
+            <span className="integrations-sub github-unreached">
+              {t`Grant Pull requests (read and write) for pull request previews.`}{" "}
               {app.permissionsUrl ? (
                 <a href={app.permissionsUrl} target="_blank" rel="noreferrer" className="cp-link">
                   {t`Update permissions on GitHub`}
@@ -349,7 +360,7 @@ function GitHubCard({
             <Button size="sm" variant="secondary" icon="settings" onClick={onManage} {...mayManage.off}>
               <Trans>Manage</Trans>
             </Button>
-            {app.checksPermissionMissing && mayRefresh.allowed ? (
+            {(app.checksPermissionMissing || app.pullRequestsPermissionMissing) && mayRefresh.allowed ? (
               <Button size="sm" variant="ghost" icon="refresh" loading={refreshing} onClick={() => void refresh()}>
                 <Trans>Check again</Trans>
               </Button>

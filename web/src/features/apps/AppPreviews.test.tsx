@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { create } from "@bufbuild/protobuf";
+import { timestampFromDate } from "@bufbuild/protobuf/wkt";
+import { Code, ConnectError } from "@connectrpc/connect";
+import {
+  type ApprovePreviewRequest,
+  PreviewPolicySchema,
+  PreviewSchema,
+  PreviewSelection,
+  PreviewState,
+  StepUpAction,
+  StepUpNeededSchema,
+} from "@dockwell/api";
+import { cleanup, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { expectAccessible } from "../../test/a11y";
+import { anApp, aRevision, ENV, places, running, SERVER } from "../../test/apps";
+import { requestOptions, stubPasskeys } from "../../test/auth";
+import { type Api, onPhone, renderAt } from "../../test/render";
+import { aServer } from "../../test/servers";
+
+const hz1 = aServer({ id: SERVER, name: "hz-1", inventory: { addresses: ["49.12.33.7"] } });
+const web = anApp("web", "ghcr.io/acme/web:1.5");
+
+function baseApi(extra: Api = {}): Api {
+  return {
+    servers: { listServers: () => ({ servers: [hz1] }) },
+    resources: places(),
+    services: {
+      listServices: () => ({ services: [web] }),
+      listServiceRevisions: () => ({ revisions: [aRevision(1n, "ghcr.io/acme/web:1.5")] }),
+    },
+    containers: { listContainers: () => ({ containers: [] }) },
+    health: running(web),
+    changes: { listChanges: () => ({ changes: [] }) },
+    ...extra,
+  };
+}
+
+const enabledPolicy = create(PreviewPolicySchema, {
+  enabled: true,
+  zone: "preview.example.com",
+  maxPreviews: 5,
+  ttlDays: 7,
+  repositoryId: 42n,
+  repositoryName: "acme/web",
+  selection: PreviewSelection.LABEL,
+  label: "preview",
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("App · Previews tab (ADR 0139 slice 2)", () => {
+  it("explains how to enable previews when no policy or previews exist", async () => {
+    const { container } = renderAt(
+      "/apps/svc_web/previews",
+      baseApi({
+        previews: {
+          listPreviews: () => ({ previews: [] }),
+        },
+      }),
+    );
+
+    expect(await screen.findByText("Previews aren't enabled for this environment")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Connect GitHub" })).toBeVisible();
+    await expectAccessible(container);
+  });
+
+  it("shows waiting same-repo PR, approves one exact commit from the sheet with slice-2 disabled capabilities", async () => {
+    const user = userEvent.setup();
+    const approveCalls: ApprovePreviewRequest[] = [];
+    const sha = "1234567890abcdef1234567890abcdef12345678";
+
+    const waiting = create(PreviewSchema, {
+      id: "pvw_same_repo",
+      projectId: "prj_1",
+      sourceEnvironmentId: ENV,
+      environmentId: "env_pr42",
+      environmentName: "staging-pr-42-g1",
+      branch: "feat/checkout",
+      generation: 1,
+      state: PreviewState.WAITING,
+      pullRequest: 42,
+      pullRequestTitle: "Add express checkout",
+      pullRequestAuthor: "octocat",
+      headCommit: sha,
+      headPushedBy: "octocat",
+      fork: false,
+      changedFiles: ["src/checkout.ts", "Dockerfile"],
+      waitingReasonCode: "needs_approval",
+      waitingReason: "Waiting for approval of commit 1234567.",
+      capabilities: ["deploy"],
+      createdAt: timestampFromDate(new Date("2026-12-15T10:00:00Z")),
+    });
+
+    const { container } = renderAt(
+      "/apps/svc_web/previews",
+      baseApi({
+        previews: {
+          listPreviews: () => ({
+            previews: [waiting],
+            policy: enabledPolicy,
+            activeCount: 1,
+          }),
+          approvePreview: (req) => {
+            approveCalls.push(req);
+            return { preview: create(PreviewSchema, { ...waiting, state: PreviewState.DEPLOYING }) };
+          },
+        },
+      }),
+    );
+
+    expect(await screen.findByRole("heading", { name: /#42 Add express checkout/ })).toBeVisible();
+    expect(screen.getByText("Waiting for approval")).toBeVisible();
+    expect(screen.getByText("1 open · 4 of 5 slots free")).toBeVisible();
+    expect(screen.getByText("Preview rules")).toBeVisible();
+    expect(screen.getByText("acme/web")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+
+    const sheet = await screen.findByRole("dialog", { name: "Approve pull request #42" });
+    expect(within(sheet).getByText(sha)).toBeVisible();
+    expect(within(sheet).getByText("src/checkout.ts")).toBeVisible();
+    expect(within(sheet).getByText("Dockerfile")).toBeVisible();
+    // Only Deploy is shown until slices 3 and 4 enable shared values and seeds.
+    expect(within(sheet).getByRole("switch", { name: "Deploy" })).toBeChecked();
+    expect(within(sheet).queryByText("Shared values")).not.toBeInTheDocument();
+    expect(within(sheet).queryByText("Database seed")).not.toBeInTheDocument();
+    expect(within(sheet).queryByText("Not yet available.")).not.toBeInTheDocument();
+
+    await expectAccessible(container);
+
+    await user.click(within(sheet).getByRole("button", { name: "Approve" }));
+    expect(approveCalls).toHaveLength(1);
+    expect(approveCalls[0]?.id).toBe("pvw_same_repo");
+    expect(approveCalls[0]?.commit).toBe(sha);
+    expect(approveCalls[0]?.capabilities).toEqual(["deploy"]);
+  });
+
+  it("hides shared-values and seed for fork PRs and completes passkey step-up before approving", async () => {
+    const user = userEvent.setup();
+    const passkeys = stubPasskeys();
+    const sha = "abcdef1234567890abcdef1234567890abcdef12";
+    let attempts = 0;
+    let receivedProofToken = "";
+
+    const forkPR = create(PreviewSchema, {
+      id: "pvw_fork",
+      projectId: "prj_1",
+      sourceEnvironmentId: ENV,
+      environmentId: "env_pr99",
+      environmentName: "staging-pr-99-g1",
+      branch: "contrib/fix-docs",
+      generation: 1,
+      state: PreviewState.WAITING,
+      pullRequest: 99,
+      pullRequestTitle: "Fix typo from fork",
+      pullRequestAuthor: "outsider",
+      headCommit: sha,
+      headPushedBy: "outsider",
+      fork: true,
+      changedFiles: ["README.md"],
+      waitingReasonCode: "fork_needs_passkey",
+      waitingReason: "Fork pull request: passkey approval is required for commit abcdef1.",
+      capabilities: ["deploy"],
+      createdAt: timestampFromDate(new Date("2026-12-15T10:00:00Z")),
+    });
+
+    renderAt(
+      "/apps/svc_web/previews",
+      baseApi({
+        auth: {
+          beginStepUp: () => ({
+            ceremonyId: "chl_fork",
+            optionsJson: requestOptions,
+          }),
+          finishStepUp: () => ({ proof: "proof_fork_token" }),
+        },
+        previews: {
+          listPreviews: () => ({
+            previews: [forkPR],
+            policy: enabledPolicy,
+            activeCount: 1,
+          }),
+          approvePreview: (req) => {
+            attempts++;
+            if (!req.proof) {
+              throw new ConnectError(
+                "Fork approval needs a passkey",
+                Code.PermissionDenied,
+                new Headers({ "Dockwell-Error": "needs_step_up" }),
+                [
+                  {
+                    desc: StepUpNeededSchema,
+                    value: { action: StepUpAction.APPROVE_FORK_PREVIEW, target: `pvw_fork:${sha}` },
+                  },
+                ],
+              );
+            }
+            receivedProofToken = req.proof;
+            return { preview: create(PreviewSchema, { ...forkPR, state: PreviewState.DEPLOYING }) };
+          },
+        },
+      }),
+    );
+
+    expect(await screen.findByRole("heading", { name: /#99 Fix typo from fork/ })).toBeVisible();
+    expect(screen.getByText("Fork")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    const sheet = await screen.findByRole("dialog", { name: "Approve pull request #99" });
+
+    // Fork approval sheet must omit Shared values and Database seed.
+    expect(within(sheet).queryByText("Shared values")).not.toBeInTheDocument();
+    expect(within(sheet).queryByText("Database seed")).not.toBeInTheDocument();
+    expect(within(sheet).getByText("Every fork commit needs a passkey before it deploys.")).toBeVisible();
+
+    await user.click(within(sheet).getByRole("button", { name: "Approve with passkey" }));
+
+    expect(passkeys.get).toHaveBeenCalledTimes(1);
+    expect(attempts).toBe(2);
+    expect(receivedProofToken).toBe("proof_fork_token");
+  });
+
+  it("shows active preview, revoke/close actions, editor warning, missing GitHub permission, and recently closed tombstones on phone too", async () => {
+    onPhone();
+    const user = userEvent.setup();
+    const revokeCalls: string[] = [];
+    const active = create(PreviewSchema, {
+      id: "pvw_live",
+      projectId: "prj_1",
+      sourceEnvironmentId: ENV,
+      environmentId: "env_pr7",
+      environmentName: "staging-pr-7-g1",
+      branch: "feat/live",
+      commit: "1111111111111111111111111111111111111111",
+      headCommit: "1111111111111111111111111111111111111111",
+      authorizedCommit: "1111111111111111111111111111111111111111",
+      authorizedBy: "mira",
+      generation: 1,
+      state: PreviewState.ACTIVE,
+      pullRequest: 7,
+      pullRequestTitle: "Live preview",
+      pullRequestAuthor: "mira",
+      urls: ["https://web.staging-pr-7-g1.preview.example.com"],
+      capabilities: ["deploy"],
+      createdAt: timestampFromDate(new Date("2026-12-15T10:00:00Z")),
+    });
+    const closed = create(PreviewSchema, {
+      id: "pvw_old",
+      projectId: "prj_1",
+      sourceEnvironmentId: ENV,
+      environmentId: "env_pr5",
+      environmentName: "staging-pr-5-g1",
+      branch: "fix/old",
+      generation: 1,
+      state: PreviewState.CLOSED,
+      pullRequest: 5,
+      pullRequestTitle: "Old merged PR",
+      closeReason: "merged",
+      closedAt: timestampFromDate(new Date("2026-12-14T12:00:00Z")),
+    });
+
+    const { container } = renderAt(
+      "/apps/svc_web/previews",
+      baseApi({
+        previews: {
+          listPreviews: () => ({
+            previews: [active, closed],
+            policy: enabledPolicy,
+            activeCount: 1,
+            pullRequestsPermissionMissing: true,
+            permissionsUrl: "https://github.com/organizations/acme/settings/installations/1",
+          }),
+          revokePreviewAuthorization: (req) => {
+            revokeCalls.push(req.id);
+            return {};
+          },
+        },
+      }),
+    );
+
+    expect(await screen.findByText("Pull request previews need GitHub permission")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Update permissions on GitHub" })).toHaveAttribute(
+      "href",
+      "https://github.com/organizations/acme/settings/installations/1",
+    );
+    expect(screen.getByRole("link", { name: "web.staging-pr-7-g1.preview.example.com" })).toBeVisible();
+    expect(screen.getByText("Recently closed")).toBeVisible();
+    expect(screen.getByText("Old merged PR")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "More actions for pull request 7" }));
+    await user.click(screen.getByRole("menuitem", { name: "Revoke approval" }));
+    expect(revokeCalls).toEqual(["pvw_live"]);
+
+    await expectAccessible(container);
+  });
+
+  it("offers Retry on limit_reached and failed previews and avoids ListPreviews on tabs when disabled", async () => {
+    const user = userEvent.setup();
+    let listCalls = 0;
+
+    // 1. On Overview when previewsEnabled is false, AppTabs must not call ListPreviews.
+    renderAt(
+      "/apps/svc_web",
+      baseApi({
+        previews: {
+          listPreviews: () => {
+            listCalls++;
+            return { previews: [] };
+          },
+        },
+      }),
+    );
+    await screen.findByRole("link", { name: "Previews" });
+    expect(listCalls).toBe(0);
+    cleanup();
+
+    // 2. limit_reached and deploy_failed previews each offer a Retry action.
+    const sha = "3333333333333333333333333333333333333333";
+    const overLimit = create(PreviewSchema, {
+      id: "pvw_limit",
+      projectId: "prj_1",
+      sourceEnvironmentId: ENV,
+      environmentId: "env_pr10",
+      environmentName: "staging-pr-10-g1",
+      branch: "feat/limit",
+      headCommit: sha,
+      authorizedCommit: sha,
+      authorizedBy: "mira",
+      generation: 1,
+      state: PreviewState.WAITING,
+      pullRequest: 10,
+      pullRequestTitle: "Waiting for slot",
+      waitingReasonCode: "limit_reached",
+      waitingReason: "Waiting for a preview slot (2 of 2 in use).",
+      capabilities: ["deploy"],
+      createdAt: timestampFromDate(new Date("2026-12-15T10:00:00Z")),
+    });
+    const failed = create(PreviewSchema, {
+      id: "pvw_fail",
+      projectId: "prj_1",
+      sourceEnvironmentId: ENV,
+      environmentId: "env_pr11",
+      environmentName: "staging-pr-11-g1",
+      branch: "feat/fail",
+      commit: sha,
+      headCommit: sha,
+      authorizedCommit: sha,
+      authorizedBy: "mira",
+      generation: 1,
+      state: PreviewState.WAITING,
+      pullRequest: 11,
+      pullRequestTitle: "Failed build",
+      waitingReasonCode: "deploy_failed",
+      waitingReason: "The preview deploy failed.",
+      capabilities: ["deploy"],
+      createdAt: timestampFromDate(new Date("2026-12-15T10:00:00Z")),
+    });
+
+    const { container } = renderAt(
+      "/apps/svc_web/previews",
+      baseApi({
+        previews: {
+          listPreviews: () => ({
+            previews: [overLimit, failed],
+            policy: enabledPolicy,
+            activeCount: 2,
+          }),
+        },
+      }),
+    );
+
+    expect(await screen.findByRole("heading", { name: /#10 Waiting for slot/ })).toBeVisible();
+    expect(screen.getByText("Failed")).toBeVisible();
+    const retryButtons = screen.getAllByRole("button", { name: "Retry" });
+    expect(retryButtons).toHaveLength(2);
+    const firstRetry = retryButtons[0];
+    if (!firstRetry) throw new Error("expected first Retry button");
+    await user.click(firstRetry);
+    expect(await screen.findByRole("dialog", { name: "Approve pull request #10" })).toBeVisible();
+    await expectAccessible(container);
+  });
+});

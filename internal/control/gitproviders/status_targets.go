@@ -146,6 +146,92 @@ func (h *Handler) FindGitHubStatusTarget(ctx context.Context, repoURL, serviceID
 	}
 }
 
+// FindGitHubPreviewStatusTarget resolves a GitHub App installation for a
+// preview check run by numeric repository ID and project reach without
+// requiring a deploy token (ADR 0139, section 6).
+func (h *Handler) FindGitHubPreviewStatusTarget(ctx context.Context, projectID string, repoID, preferredInstallationID int64) (*GitHubStatusTarget, string, error) {
+	if projectID == "" || repoID == 0 {
+		return nil, store.CIStatusReasonGitHubNotReached, nil
+	}
+	var (
+		chosen        *GitHubStatusTarget
+		chosenApp     kept
+		sawApp        bool
+		sawMissingChk bool
+	)
+	err := h.cfg.DB.View(ctx, func(tx *store.Tx) error {
+		apps, err := h.all(ctx, tx)
+		if err != nil {
+			return err
+		}
+		sawApp = len(apps) > 0
+		for _, a := range apps {
+			ins, err := tx.GitHubInstallationsOf(ctx, a.r.ID)
+			if err != nil {
+				return err
+			}
+			for i := range ins {
+				in := &ins[i]
+				if in.RemovedAt != nil || in.SuspendedAt != nil {
+					continue
+				}
+				if !githubapp.Reaches(a.spec, in.ID, projectID) {
+					continue
+				}
+				var matchedFull string
+				for _, r := range in.Repositories {
+					if r.ID == repoID {
+						matchedFull = r.FullName
+						break
+					}
+				}
+				if matchedFull == "" {
+					continue
+				}
+				if len(in.Permissions) > 0 && !github.HasChecksWrite(in.Permissions) {
+					sawMissingChk = true
+					continue
+				}
+				cand := &GitHubStatusTarget{
+					AppID:          a.r.ID,
+					AppName:        a.r.Name,
+					InstallationID: in.ID,
+					RepositoryID:   repoID,
+					FullName:       matchedFull,
+					CredentialRef:  "github_app:" + a.r.ID + "/" + strconv.FormatInt(in.ID, 10),
+				}
+				if preferredInstallationID > 0 && in.ID == preferredInstallationID {
+					chosen, chosenApp = cand, a
+					return nil
+				}
+				if chosen == nil {
+					chosen, chosenApp = cand, a
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	if chosen != nil {
+		app, err := h.acting(chosenApp)
+		if err != nil {
+			return nil, "", err
+		}
+		chosen.App = app
+		return chosen, "", nil
+	}
+	switch {
+	case sawMissingChk:
+		return nil, store.CIStatusReasonMissingChecksPermission, nil
+	case !sawApp:
+		return nil, store.CIStatusReasonNoGitHubApp, nil
+	default:
+		return nil, store.CIStatusReasonGitHubNotReached, nil
+	}
+}
+
 // VerifyChecksPermission re-reads the installation's live permissions from
 // GitHub before concluding that checks: write is missing, so a repo-local 403
 // (such as an archived repository) never disables reporting for the whole

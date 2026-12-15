@@ -18,6 +18,7 @@ import (
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/changesummary"
+	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/id"
@@ -43,20 +44,32 @@ func (e *Engine) SetPreviewStorage(fn func(server string) bool) { e.previewStora
 type PreviewOpenRequest struct {
 	ProjectID           string
 	SourceEnvironmentID string
+	PreviewEnvID        string // optional pre-allocated environment ID (used for PR previews)
 	PreviewEnvName      string
 	Branch              string
 	PullRequest         uint32
 	Generation          uint32
+	BaseRepositoryID    int64
+	HeadRepositoryID    int64
+	PinnedCommit        string   // exact authorized commit SHA (skips branch resolution when set)
+	Capabilities        []string // fixed capability set for this generation
+	DeployGuard         *PreviewDeployGuard
 	Summary             string
 	By                  By
 }
 
 // PreviewRedeployRequest describes updating an existing preview generation to a
-// newly resolved pinned commit on its branch.
+// newly resolved pinned commit on its branch, or to an exact authorized PR commit.
 type PreviewRedeployRequest struct {
-	PreviewEnvID string
-	Summary      string
-	By           By
+	PreviewEnvID     string
+	Branch           string // updated head branch for PR redeploy (optional)
+	BaseRepositoryID int64
+	HeadRepositoryID int64
+	PinnedCommit     string // exact authorized commit SHA (skips branch resolution when set)
+	Capabilities     []string
+	DeployGuard      *PreviewDeployGuard
+	Summary          string
+	By               By
 }
 
 // PreviewTeardownRequest describes tearing down a preview generation.
@@ -107,6 +120,33 @@ func (e *Engine) checkEnginePreviewFields(ctx context.Context, tx *store.Tx, ed 
 			if cur != nil && cur.GetPreview() != nil && s.GetProtection() == resourcev1.Protection_PROTECTION_PROTECTED {
 				return fault.New(ErrInvalid, "a preview environment is always open and cannot be protected")
 			}
+			// Effective editor fields on Environment.previews are engine-written (ADR 0139, section 7).
+			if pol := s.GetPreviews(); pol != nil {
+				curPol := cur.GetPreviews()
+				if pol.GetEditorUserId() != "" || len(pol.GetEditorGrants()) > 0 {
+					if curPol == nil || pol.GetEditorUserId() != curPol.GetEditorUserId() || !previewGrantsEqual(pol.GetEditorGrants(), curPol.GetEditorGrants()) {
+						return fault.New(ErrInvalid, "PreviewPolicy.editor_user_id and editor_grants are written by Dockwell when saving preview rules and cannot be set directly")
+					}
+				}
+				if pol.GetSelection() == resourcev1.PreviewSelection_PREVIEW_SELECTION_LABEL && strings.TrimSpace(pol.GetLabel()) == "" {
+					return fault.New(ErrInvalid, "preview selection by label requires a non-empty label name")
+				}
+				configChanged := curPol == nil || previewPolicyConfigChanged(curPol, pol)
+				explicitSave := pol.GetEditorUserId() == "" && len(pol.GetEditorGrants()) == 0
+				if configChanged || explicitSave {
+					if caller, ok := place.CallerFrom(ctx); ok && caller.UserID != "" {
+						cloned := proto.CloneOf(s)
+						cloned.Previews.EditorUserId = caller.UserID
+						cloned.Previews.EditorGrants = SnapshotPreviewGrants(caller.Grants)
+						ed.Spec = cloned
+					} else if !configChanged && curPol != nil {
+						cloned := proto.CloneOf(s)
+						cloned.Previews.EditorUserId = curPol.GetEditorUserId()
+						cloned.Previews.EditorGrants = curPol.GetEditorGrants()
+						ed.Spec = cloned
+					}
+				}
+			}
 		case *resourcev1.Volume:
 			cur, _ := it.current.(*resourcev1.Volume)
 			if s.GetStorageIdentity() != "" {
@@ -151,7 +191,7 @@ func (e *Engine) PlanPreviewOpen(ctx context.Context, req PreviewOpenRequest) (*
 	if req.SourceEnvironmentID == "" || req.ProjectID == "" {
 		return nil, nil, fault.New(ErrInvalid, "preview open requires a project and source environment")
 	}
-	if req.PullRequest == 0 {
+	if req.PullRequest == 0 && req.PinnedCommit == "" {
 		branch, err := checkPreviewBranchName(req.Branch)
 		if err != nil {
 			return nil, nil, err
@@ -166,6 +206,11 @@ func (e *Engine) PlanPreviewOpen(ctx context.Context, req PreviewOpenRequest) (*
 	var srcSpec resourcev1.Environment
 	var serverName string
 	if err := e.db.View(ctx, func(tx *store.Tx) error {
+		if req.DeployGuard != nil {
+			if err := VerifyPreviewDeployGuard(ctx, tx, req.DeployGuard); err != nil {
+				return err
+			}
+		}
 		var err error
 		srcEnv, err = tx.GetResourceByID(ctx, req.SourceEnvironmentID)
 		if err != nil {
@@ -198,7 +243,10 @@ func (e *Engine) PlanPreviewOpen(ctx context.Context, req PreviewOpenRequest) (*
 		return nil, nil, err
 	}
 
-	previewEnvID := id.New(id.Environment)
+	previewEnvID := req.PreviewEnvID
+	if previewEnvID == "" {
+		previewEnvID = id.New(id.Environment)
+	}
 	edits, notes, res, err := e.buildPreviewAllowlist(ctx, buildPreviewInput{
 		ProjectID:             req.ProjectID,
 		SourceEnvID:           req.SourceEnvironmentID,
@@ -209,6 +257,10 @@ func (e *Engine) PlanPreviewOpen(ctx context.Context, req PreviewOpenRequest) (*
 		Branch:                strings.TrimSpace(req.Branch),
 		PullRequest:           req.PullRequest,
 		Generation:            req.Generation,
+		BaseRepositoryID:      req.BaseRepositoryID,
+		HeadRepositoryID:      req.HeadRepositoryID,
+		PinnedCommit:          strings.TrimSpace(req.PinnedCommit),
+		Capabilities:          req.Capabilities,
 		CreateNewEnv:          true,
 		ExcludeCollisionEnvID: "",
 	})
@@ -227,11 +279,12 @@ func (e *Engine) PlanPreviewOpen(ctx context.Context, req PreviewOpenRequest) (*
 			"branch":  res.Branch,
 			"commit":  shortCommit(res.Commit),
 		}),
-		Actor:             req.By.Actor,
-		Via:               req.By.Via,
-		Edits:             edits,
-		Notes:             notes,
-		previewProvenance: &previewProvenanceMeta{EnvironmentID: previewEnvID, Generation: req.Generation},
+		Actor:              req.By.Actor,
+		Via:                req.By.Via,
+		Edits:              edits,
+		Notes:              notes,
+		previewProvenance:  &previewProvenanceMeta{EnvironmentID: previewEnvID, Generation: req.Generation},
+		previewDeployGuard: req.DeployGuard,
 	}
 	plan, err := e.propose(ctx, prop, "", true)
 	if err != nil {
@@ -250,6 +303,11 @@ func (e *Engine) PlanPreviewRedeploy(ctx context.Context, req PreviewRedeployReq
 	var previewSpec, srcSpec resourcev1.Environment
 	var serverName string
 	if err := e.db.View(ctx, func(tx *store.Tx) error {
+		if req.DeployGuard != nil {
+			if err := VerifyPreviewDeployGuard(ctx, tx, req.DeployGuard); err != nil {
+				return err
+			}
+		}
 		var err error
 		previewEnv, err = tx.GetResourceByID(ctx, req.PreviewEnvID)
 		if err != nil {
@@ -289,6 +347,19 @@ func (e *Engine) PlanPreviewRedeploy(ctx context.Context, req PreviewRedeployReq
 		return nil, nil, err
 	}
 	ps := previewSpec.GetPreview()
+	branch := cmp.Or(strings.TrimSpace(req.Branch), ps.GetBranch())
+	caps := req.Capabilities
+	if len(caps) == 0 {
+		caps = ps.GetCapabilities()
+	}
+	baseRepoID := req.BaseRepositoryID
+	if baseRepoID == 0 && ps.GetBaseRepositoryId() != "" {
+		baseRepoID, _ = strconv.ParseInt(ps.GetBaseRepositoryId(), 10, 64)
+	}
+	headRepoID := req.HeadRepositoryID
+	if headRepoID == 0 && ps.GetHeadRepositoryId() != "" {
+		headRepoID, _ = strconv.ParseInt(ps.GetHeadRepositoryId(), 10, 64)
+	}
 	edits, notes, res, err := e.buildPreviewAllowlist(ctx, buildPreviewInput{
 		ProjectID:             previewEnv.Scope,
 		SourceEnvID:           srcEnv.ID,
@@ -296,9 +367,13 @@ func (e *Engine) PlanPreviewRedeploy(ctx context.Context, req PreviewRedeployReq
 		Policy:                policy,
 		PreviewEnvID:          previewEnv.ID,
 		PreviewEnvName:        previewEnv.Name,
-		Branch:                ps.GetBranch(),
+		Branch:                branch,
 		PullRequest:           ps.GetPullRequest(),
 		Generation:            ps.GetGeneration(),
+		BaseRepositoryID:      baseRepoID,
+		HeadRepositoryID:      headRepoID,
+		PinnedCommit:          strings.TrimSpace(req.PinnedCommit),
+		Capabilities:          caps,
 		CreateNewEnv:          false,
 		ExcludeCollisionEnvID: previewEnv.ID,
 	})
@@ -316,11 +391,12 @@ func (e *Engine) PlanPreviewRedeploy(ctx context.Context, req PreviewRedeployReq
 			"branch":  res.Branch,
 			"commit":  shortCommit(res.Commit),
 		}),
-		Actor:             req.By.Actor,
-		Via:               req.By.Via,
-		Edits:             edits,
-		Notes:             notes,
-		previewProvenance: &previewProvenanceMeta{EnvironmentID: previewEnv.ID, Generation: ps.GetGeneration()},
+		Actor:              req.By.Actor,
+		Via:                req.By.Via,
+		Edits:              edits,
+		Notes:              notes,
+		previewProvenance:  &previewProvenanceMeta{EnvironmentID: previewEnv.ID, Generation: ps.GetGeneration()},
+		previewDeployGuard: req.DeployGuard,
 	}
 	plan, err := e.propose(ctx, prop, "", true)
 	if err != nil {
@@ -415,6 +491,10 @@ type buildPreviewInput struct {
 	Branch                string
 	PullRequest           uint32
 	Generation            uint32
+	BaseRepositoryID      int64
+	HeadRepositoryID      int64
+	PinnedCommit          string
+	Capabilities          []string
 	CreateNewEnv          bool
 	ExcludeCollisionEnvID string
 }
@@ -561,7 +641,15 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 		}
 	}
 	var pinnedCommit, fullRefStr string
-	if repoURL != "" {
+	if in.PinnedCommit != "" {
+		if !isPreviewHexSHA(in.PinnedCommit) {
+			return nil, nil, nil, fault.New(ErrInvalid, "commit %s is not a full Git commit SHA", in.PinnedCommit)
+		}
+		// PR previews pin the exact authorized commit SHA directly; every fetch
+		// names that commit, never a branch (ADR 0139, sections 2 & 7).
+		pinnedCommit = strings.ToLower(in.PinnedCommit)
+		fullRefStr = pinnedCommit
+	} else if repoURL != "" {
 		branch, err := checkPreviewBranchName(in.Branch)
 		if err != nil {
 			return nil, nil, nil, err
@@ -586,6 +674,9 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 	envName := in.PreviewEnvName
 	if envName == "" {
 		repoName := repoShortName(repoURL)
+		if repoName == "" && in.Policy.GetRepositoryName() != "" {
+			repoName = repoShortName(in.Policy.GetRepositoryName())
+		}
 		envName = PreviewEnvironmentName(repoName, multiRepo, in.Branch, in.PullRequest, in.Generation)
 	}
 
@@ -602,6 +693,19 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 	}
 
 	// 1. Environment edit (engine-written PreviewSource).
+	caps := in.Capabilities
+	if len(caps) == 0 {
+		caps = []string{"deploy"}
+	} else {
+		caps = store.SplitPreviewCapabilities(store.NormalizePreviewCapabilities(caps))
+	}
+	var baseRepoStr, headRepoStr string
+	if in.BaseRepositoryID > 0 {
+		baseRepoStr = strconv.FormatInt(in.BaseRepositoryID, 10)
+	}
+	if in.HeadRepositoryID > 0 {
+		headRepoStr = strconv.FormatInt(in.HeadRepositoryID, 10)
+	}
 	envSpec := &resourcev1.Environment{
 		DisplayName: previewDisplayName(in.Branch, in.PullRequest),
 		Protection:  resourcev1.Protection_PROTECTION_OPEN,
@@ -610,8 +714,11 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 			RepositoryId:        repoURL,
 			PullRequest:         in.PullRequest,
 			Generation:          in.Generation,
+			BaseRepositoryId:    baseRepoStr,
+			HeadRepositoryId:    headRepoStr,
 			Branch:              in.Branch,
 			Commit:              pinnedCommit,
+			Capabilities:        caps,
 		},
 	}
 	envEdit := Edit{
@@ -1186,6 +1293,7 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 		return cmp.Compare(a.rec.Name, b.rec.Name)
 	})
 	var routeEdits []Edit
+	keptRoutes := map[string]bool{}
 	usedTargets := map[string]bool{} // host + "\x00" + path
 	for _, entry := range src.routes {
 		rt := entry.spec
@@ -1290,14 +1398,56 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 			Servers:      previewServer,
 			previewOwned: true,
 		})
+		keptRoutes[entry.rec.Name] = true
 		res.URLs = append(res.URLs, "https://"+host+rt.GetPath())
 	}
 	slices.Sort(res.URLs)
+
+	// On redeploy, remove any preview routes or services that the source
+	// environment dropped or that the allowlist now omits. Service deletion
+	// carries the generation's storage identity so built-image volumes are removed.
+	var dropEdits []Edit
+	if !in.CreateNewEnv {
+		for ref, ex := range src.existing {
+			if ex.Spec == nil {
+				continue
+			}
+			switch ref.Kind {
+			case routeKind:
+				if !keptRoutes[ref.Name] {
+					dropEdits = append(dropEdits, Edit{
+						Ref:          ref,
+						Spec:         nil,
+						ID:           ex.ID,
+						Base:         ex.Revision,
+						previewOwned: true,
+					})
+				}
+			case service.Kind:
+				if !includedServices[ref.Name] {
+					dropEdits = append(dropEdits, Edit{
+						Ref:          ref,
+						Spec:         nil,
+						ID:           ex.ID,
+						Base:         ex.Revision,
+						previewOwned: true,
+					})
+				}
+			}
+		}
+		slices.SortFunc(dropEdits, func(a, b Edit) int {
+			if c := cmp.Compare(a.Ref.Kind, b.Ref.Kind); c != 0 {
+				return c
+			}
+			return cmp.Compare(a.Ref.Name, b.Ref.Name)
+		})
+	}
 
 	edits = append(edits, volumeEdits...)
 	edits = append(edits, linkEdits...)
 	edits = append(edits, serviceEdits...)
 	edits = append(edits, routeEdits...)
+	edits = append(edits, dropEdits...)
 	return edits, notes, res, nil
 }
 

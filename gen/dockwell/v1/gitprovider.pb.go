@@ -667,8 +667,11 @@ type GitHubAppInfo struct {
 	// Where on GitHub the owner grants or accepts the missing permission.
 	// An admin's alone.
 	PermissionsUrl string `protobuf:"bytes,14,opt,name=permissions_url,json=permissionsUrl,proto3" json:"permissions_url,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// True when the App or an active installation lacks Pull requests permission
+	// needed for pull request previews (ADR 0139).
+	PullRequestsPermissionMissing bool `protobuf:"varint,750,opt,name=pull_requests_permission_missing,json=pullRequestsPermissionMissing,proto3" json:"pull_requests_permission_missing,omitempty"`
+	unknownFields                 protoimpl.UnknownFields
+	sizeCache                     protoimpl.SizeCache
 }
 
 func (x *GitHubAppInfo) Reset() {
@@ -799,6 +802,13 @@ func (x *GitHubAppInfo) GetPermissionsUrl() string {
 	return ""
 }
 
+func (x *GitHubAppInfo) GetPullRequestsPermissionMissing() bool {
+	if x != nil {
+		return x.PullRequestsPermissionMissing
+	}
+	return false
+}
+
 // GitHubDelivery is whether GitHub's deliveries reach the panel, and so whether
 // Dockwell checks for pushes itself.
 type GitHubDelivery struct {
@@ -905,8 +915,10 @@ type GitHubInstallation struct {
 	SettingsUrl string `protobuf:"bytes,10,opt,name=settings_url,json=settingsUrl,proto3" json:"settings_url,omitempty"`
 	// True when this installation has not yet granted Checks write permission.
 	ChecksPermissionMissing bool `protobuf:"varint,11,opt,name=checks_permission_missing,json=checksPermissionMissing,proto3" json:"checks_permission_missing,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// True when this installation has not yet granted Pull requests permission (ADR 0139).
+	PullRequestsPermissionMissing bool `protobuf:"varint,750,opt,name=pull_requests_permission_missing,json=pullRequestsPermissionMissing,proto3" json:"pull_requests_permission_missing,omitempty"`
+	unknownFields                 protoimpl.UnknownFields
+	sizeCache                     protoimpl.SizeCache
 }
 
 func (x *GitHubInstallation) Reset() {
@@ -1012,6 +1024,13 @@ func (x *GitHubInstallation) GetSettingsUrl() string {
 func (x *GitHubInstallation) GetChecksPermissionMissing() bool {
 	if x != nil {
 		return x.ChecksPermissionMissing
+	}
+	return false
+}
+
+func (x *GitHubInstallation) GetPullRequestsPermissionMissing() bool {
+	if x != nil {
+		return x.PullRequestsPermissionMissing
 	}
 	return false
 }
@@ -2355,7 +2374,7 @@ const file_dockwell_v1_gitprovider_proto_rawDesc = "" +
 	"\x18ListGitProvidersResponse\x12.\n" +
 	"\x04apps\x18\x01 \x03(\v2\x1a.dockwell.v1.GitHubAppInfoR\x04apps\x12P\n" +
 	"\x12gitlab_connections\x18\x02 \x03(\v2!.dockwell.v1.GitLabConnectionInfoR\x11gitlabConnections\x12U\n" +
-	"\x17disconnected_push_hooks\x18\x03 \x03(\v2\x1d.dockwell.v1.GitLabHookStatusR\x15disconnectedPushHooks\"\x90\x04\n" +
+	"\x17disconnected_push_hooks\x18\x03 \x03(\v2\x1d.dockwell.v1.GitLabHookStatusR\x15disconnectedPushHooks\"\xda\x04\n" +
 	"\rGitHubAppInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x15\n" +
@@ -2371,7 +2390,8 @@ const file_dockwell_v1_gitprovider_proto_rawDesc = "" +
 	"\x04gone\x18\v \x01(\bR\x04gone\x12\x1a\n" +
 	"\brevision\x18\f \x01(\x03R\brevision\x12:\n" +
 	"\x19checks_permission_missing\x18\r \x01(\bR\x17checksPermissionMissing\x12'\n" +
-	"\x0fpermissions_url\x18\x0e \x01(\tR\x0epermissionsUrl\"\x90\x03\n" +
+	"\x0fpermissions_url\x18\x0e \x01(\tR\x0epermissionsUrl\x12H\n" +
+	" pull_requests_permission_missing\x18\xee\x05 \x01(\bR\x1dpullRequestsPermissionMissing\"\x90\x03\n" +
 	"\x0eGitHubDelivery\x127\n" +
 	"\x05state\x18\x01 \x01(\x0e2!.dockwell.v1.GitHubDelivery.StateR\x05state\x12=\n" +
 	"\fchecked_time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\vcheckedTime\x12.\n" +
@@ -2383,7 +2403,7 @@ const file_dockwell_v1_gitprovider_proto_rawDesc = "" +
 	"\rSTATE_UNKNOWN\x10\x01\x12\x11\n" +
 	"\rSTATE_REACHED\x10\x02\x12\x11\n" +
 	"\rSTATE_POLLING\x10\x03\x12\x15\n" +
-	"\x11STATE_BACKING_OFF\x10\x04\"\x90\x03\n" +
+	"\x11STATE_BACKING_OFF\x10\x04\"\xda\x03\n" +
 	"\x12GitHubInstallation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x18\n" +
 	"\aaccount\x18\x02 \x01(\tR\aaccount\x12\"\n" +
@@ -2396,7 +2416,8 @@ const file_dockwell_v1_gitprovider_proto_rawDesc = "" +
 	"\revery_project\x18\t \x01(\bR\feveryProject\x12!\n" +
 	"\fsettings_url\x18\n" +
 	" \x01(\tR\vsettingsUrl\x12:\n" +
-	"\x19checks_permission_missing\x18\v \x01(\bR\x17checksPermissionMissing\"6\n" +
+	"\x19checks_permission_missing\x18\v \x01(\bR\x17checksPermissionMissing\x12H\n" +
+	" pull_requests_permission_missing\x18\xee\x05 \x01(\bR\x1dpullRequestsPermissionMissing\"6\n" +
 	"\x1aListGitRepositoriesRequest\x12\x18\n" +
 	"\aproject\x18\x01 \x01(\tR\aproject\"]\n" +
 	"\x1bListGitRepositoriesResponse\x12>\n" +

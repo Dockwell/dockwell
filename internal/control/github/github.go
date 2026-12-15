@@ -324,7 +324,20 @@ const (
 	Metadata Permission = "metadata"
 	// Checks writes CI deploy check runs on commits and pull requests (ADR 0111).
 	Checks Permission = "checks"
+	// PullRequests reads pull requests for previews and posts preview comments (ADR 0139).
+	PullRequests Permission = "pull_requests"
 )
+
+// HasPullRequestsRead reports whether perms grants at least pull_requests: read.
+func HasPullRequestsRead(perms map[string]string) bool {
+	v := perms[string(PullRequests)]
+	return v == "read" || v == "write"
+}
+
+// HasPullRequestsWrite reports whether perms grants pull_requests: write.
+func HasPullRequestsWrite(perms map[string]string) bool {
+	return perms[string(PullRequests)] == "write"
+}
 
 // Token is a token for installation, narrowed to repositories by ID and to reading
 // what perms names. It's kept in memory until 10 minutes before it ends, for the

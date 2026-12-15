@@ -68,6 +68,10 @@ export function useAuditWords(): (event: AuditEvent) => Said {
             title: name ? t`Retried reporting deploy status for ${name}` : t`Retried reporting deploy status`,
           };
         // A preview of a branch opened, redeployed, closed or expired (ADR 0139).
+        case "preview.approved":
+          return { title: name ? t`Approved preview ${name}` : t`Approved a preview` };
+        case "preview.authorization_revoked":
+          return { title: name ? t`Revoked approval for preview ${name}` : t`Revoked preview approval` };
         case "preview.opened":
           return { title: name ? t`Opened preview ${name}` : t`Opened a preview` };
         case "preview.redeployed":

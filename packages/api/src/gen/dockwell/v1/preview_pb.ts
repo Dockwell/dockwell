@@ -6,7 +6,7 @@
 
 import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
-import type { PreviewPolicy } from "../resource/v1alpha1/specs_pb";
+import type { PreviewPolicy, PreviewSelection } from "../resource/v1alpha1/specs_pb";
 import { file_dockwell_resource_v1alpha1_specs } from "../resource/v1alpha1/specs_pb";
 import type { Change } from "./change_pb";
 import { file_dockwell_v1_change } from "./change_pb";
@@ -20,7 +20,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file dockwell/v1/preview.proto.
  */
 export const file_dockwell_v1_preview: GenFile = /*@__PURE__*/
-  fileDesc("Chlkb2Nrd2VsbC92MS9wcmV2aWV3LnByb3RvEgtkb2Nrd2VsbC52MSLLBAoHUHJldmlldxIKCgJpZBgBIAEoCRISCgpwcm9qZWN0X2lkGAIgASgJEhQKDHByb2plY3RfbmFtZRgDIAEoCRIdChVzb3VyY2VfZW52aXJvbm1lbnRfaWQYBCABKAkSHwoXc291cmNlX2Vudmlyb25tZW50X25hbWUYBSABKAkSFgoOZW52aXJvbm1lbnRfaWQYBiABKAkSGAoQZW52aXJvbm1lbnRfbmFtZRgHIAEoCRIVCg1yZXBvc2l0b3J5X2lkGAggASgJEhQKDHB1bGxfcmVxdWVzdBgJIAEoDRIOCgZicmFuY2gYCiABKAkSDgoGY29tbWl0GAsgASgJEhIKCmdlbmVyYXRpb24YDCABKA0SKAoFc3RhdGUYDSABKA4yGS5kb2Nrd2VsbC52MS5QcmV2aWV3U3RhdGUSDAoEdXJscxgOIAMoCRIWCg53YWl0aW5nX3JlYXNvbhgPIAEoCRIUCgxjbG9zZV9yZWFzb24YECABKAkSEQoJY2hhbmdlX2lkGBEgASgJEi4KCmNyZWF0ZWRfYXQYEiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi8KC2RlcGxveWVkX2F0GBMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpleHBpcmVzX2F0GBQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBItCgljbG9zZWRfYXQYFSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIlMKE0xpc3RQcmV2aWV3c1JlcXVlc3QSDwoHcHJvamVjdBgBIAEoCRITCgtlbnZpcm9ubWVudBgCIAEoCRIWCg5pbmNsdWRlX2Nsb3NlZBgDIAEoCCI+ChRMaXN0UHJldmlld3NSZXNwb25zZRImCghwcmV2aWV3cxgBIAMoCzIULmRvY2t3ZWxsLnYxLlByZXZpZXciMAoRR2V0UHJldmlld1JlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCSI7ChJHZXRQcmV2aWV3UmVzcG9uc2USJQoHcHJldmlldxgBIAEoCzIULmRvY2t3ZWxsLnYxLlByZXZpZXciWwoST3BlblByZXZpZXdSZXF1ZXN0Eg8KB3Byb2plY3QYASABKAkSEwoLZW52aXJvbm1lbnQYAiABKAkSDgoGYnJhbmNoGAMgASgJEg8KB3N1bW1hcnkYBCABKAkiYQoTT3BlblByZXZpZXdSZXNwb25zZRIlCgdwcmV2aWV3GAEgASgLMhQuZG9ja3dlbGwudjEuUHJldmlldxIjCgZjaGFuZ2UYAiABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2UiRgoWUmVkZXBsb3lQcmV2aWV3UmVxdWVzdBIKCgJpZBgBIAEoCRIPCgdwcm9qZWN0GAIgASgJEg8KB3N1bW1hcnkYAyABKAkiZQoXUmVkZXBsb3lQcmV2aWV3UmVzcG9uc2USJQoHcHJldmlldxgBIAEoCzIULmRvY2t3ZWxsLnYxLlByZXZpZXcSIwoGY2hhbmdlGAIgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlIkMKE0Nsb3NlUHJldmlld1JlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRIPCgdzdW1tYXJ5GAMgASgJImIKFENsb3NlUHJldmlld1Jlc3BvbnNlEiUKB3ByZXZpZXcYASABKAsyFC5kb2Nrd2VsbC52MS5QcmV2aWV3EiMKBmNoYW5nZRgCIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSK7AQoYUGxhblByZXZpZXdQb2xpY3lSZXF1ZXN0EhAKAmlkGAEgASgJQgSwuxgBEg8KB3Byb2plY3QYAiABKAkSDwoHZW5hYmxlZBgDIAEoCBIOCgZzZXJ2ZXIYBCABKAkSDAoEem9uZRgFIAEoCRIQCgh0dGxfZGF5cxgGIAEoDRIUCgxtYXhfcHJldmlld3MYByABKA0SFAoMZG5zX3Byb3ZpZGVyGAggASgJEg8KB3N1bW1hcnkYCSABKAkiewoZUGxhblByZXZpZXdQb2xpY3lSZXNwb25zZRIjCgZjaGFuZ2UYASABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2USOQoGcG9saWN5GAIgASgLMikuZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuUHJldmlld1BvbGljeSqdAgoMUHJldmlld1N0YXRlEh0KGVBSRVZJRVdfU1RBVEVfVU5TUEVDSUZJRUQQABImChVQUkVWSUVXX1NUQVRFX1dBSVRJTkcQARoLorsYB1dhaXRpbmcSKgoXUFJFVklFV19TVEFURV9ERVBMT1lJTkcQAhoNorsYCURlcGxveWluZxIkChRQUkVWSUVXX1NUQVRFX0FDVElWRRADGgqiuxgGQWN0aXZlEiYKFVBSRVZJRVdfU1RBVEVfQ0xPU0lORxAEGguiuxgHQ2xvc2luZxIkChRQUkVWSUVXX1NUQVRFX0NMT1NFRBAFGgqiuxgGQ2xvc2VkEiYKFVBSRVZJRVdfU1RBVEVfRVhQSVJFRBAGGguiuxgHRXhwaXJlZDLuBgoOUHJldmlld1NlcnZpY2USfAoMTGlzdFByZXZpZXdzEiAuZG9ja3dlbGwudjEuTGlzdFByZXZpZXdzUmVxdWVzdBohLmRvY2t3ZWxsLnYxLkxpc3RQcmV2aWV3c1Jlc3BvbnNlIieQAgGguxgBwLsYAsi7GALQuxgEgtPkkwIOEgwvdjEvcHJldmlld3MSewoKR2V0UHJldmlldxIeLmRvY2t3ZWxsLnYxLkdldFByZXZpZXdSZXF1ZXN0Gh8uZG9ja3dlbGwudjEuR2V0UHJldmlld1Jlc3BvbnNlIiyQAgGguxgBwLsYAsi7GALQuxgEgtPkkwITEhEvdjEvcHJldmlld3Mve2lkfRKIAQoLT3BlblByZXZpZXcSHy5kb2Nrd2VsbC52MS5PcGVuUHJldmlld1JlcXVlc3QaIC5kb2Nrd2VsbC52MS5PcGVuUHJldmlld1Jlc3BvbnNlIjaguxgCqrsYBhIEb3BlbsC7GAPIuxgD0LsYBILT5JMCFjoBKiIRL3YxL3ByZXZpZXdzOm9wZW4SoQEKD1JlZGVwbG95UHJldmlldxIjLmRvY2t3ZWxsLnYxLlJlZGVwbG95UHJldmlld1JlcXVlc3QaJC5kb2Nrd2VsbC52MS5SZWRlcGxveVByZXZpZXdSZXNwb25zZSJDoLsYAqq7GAoSCHJlZGVwbG95wLsYA8i7GAPQuxgEgtPkkwIfOgEqIhovdjEvcHJldmlld3Mve2lkfTpyZWRlcGxveRKSAQoMQ2xvc2VQcmV2aWV3EiAuZG9ja3dlbGwudjEuQ2xvc2VQcmV2aWV3UmVxdWVzdBohLmRvY2t3ZWxsLnYxLkNsb3NlUHJldmlld1Jlc3BvbnNlIj2guxgCqrsYBxIFY2xvc2XAuxgDyLsYA9C7GASC0+STAhw6ASoiFy92MS9wcmV2aWV3cy97aWR9OmNsb3NlEpwBChFQbGFuUHJldmlld1BvbGljeRIlLmRvY2t3ZWxsLnYxLlBsYW5QcmV2aWV3UG9saWN5UmVxdWVzdBomLmRvY2t3ZWxsLnYxLlBsYW5QcmV2aWV3UG9saWN5UmVzcG9uc2UiOKC7GAKquxgHEgVydWxlc8C7GATIuxgE0LsYBILT5JMCFzoBKiISL3YxL3ByZXZpZXdzOnJ1bGVzQqUBCg9jb20uZG9ja3dlbGwudjFCDFByZXZpZXdQcm90b1ABWjdnaXRodWIuY29tL2RvY2t3ZWxsL2RvY2t3ZWxsL2dlbi9kb2Nrd2VsbC92MTtkb2Nrd2VsbHYxogIDRFhYqgILRG9ja3dlbGwuVjHKAgtEb2Nrd2VsbFxWMeICF0RvY2t3ZWxsXFYxXEdQQk1ldGFkYXRh6gIMRG9ja3dlbGw6OlYxYgZwcm90bzM", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("Chlkb2Nrd2VsbC92MS9wcmV2aWV3LnByb3RvEgtkb2Nrd2VsbC52MSLdBwoHUHJldmlldxIKCgJpZBgBIAEoCRISCgpwcm9qZWN0X2lkGAIgASgJEhQKDHByb2plY3RfbmFtZRgDIAEoCRIdChVzb3VyY2VfZW52aXJvbm1lbnRfaWQYBCABKAkSHwoXc291cmNlX2Vudmlyb25tZW50X25hbWUYBSABKAkSFgoOZW52aXJvbm1lbnRfaWQYBiABKAkSGAoQZW52aXJvbm1lbnRfbmFtZRgHIAEoCRIVCg1yZXBvc2l0b3J5X2lkGAggASgJEhQKDHB1bGxfcmVxdWVzdBgJIAEoDRIOCgZicmFuY2gYCiABKAkSDgoGY29tbWl0GAsgASgJEhIKCmdlbmVyYXRpb24YDCABKA0SKAoFc3RhdGUYDSABKA4yGS5kb2Nrd2VsbC52MS5QcmV2aWV3U3RhdGUSDAoEdXJscxgOIAMoCRIWCg53YWl0aW5nX3JlYXNvbhgPIAEoCRIUCgxjbG9zZV9yZWFzb24YECABKAkSEQoJY2hhbmdlX2lkGBEgASgJEi4KCmNyZWF0ZWRfYXQYEiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi8KC2RlcGxveWVkX2F0GBMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpleHBpcmVzX2F0GBQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBItCgljbG9zZWRfYXQYFSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhoKEnB1bGxfcmVxdWVzdF90aXRsZRgWIAEoCRIbChNwdWxsX3JlcXVlc3RfYXV0aG9yGBcgASgJEhgKEHB1bGxfcmVxdWVzdF91cmwYGCABKAkSDAoEZm9yaxgZIAEoCBIaChJiYXNlX3JlcG9zaXRvcnlfaWQYGiABKAMSGgoSaGVhZF9yZXBvc2l0b3J5X2lkGBsgASgDEhMKC2hlYWRfY29tbWl0GBwgASgJEhsKE3dhaXRpbmdfcmVhc29uX2NvZGUYHSABKAkSFAoMY2FwYWJpbGl0aWVzGB4gAygJEhkKEWF1dGhvcml6ZWRfY29tbWl0GB8gASgJEhUKDWF1dGhvcml6ZWRfYnkYICABKAkSGAoQYXV0aG9yaXplZF9ieV9pZBghIAEoCRIdChVhdXRob3JpemF0aW9uX3Jldm9rZWQYIiABKAgSFQoNY2hlY2tfcnVuX3VybBgjIAEoCRIWCg5oZWFkX3B1c2hlZF9ieRgkIAEoCRIVCg1jaGFuZ2VkX2ZpbGVzGCUgAygJIlMKE0xpc3RQcmV2aWV3c1JlcXVlc3QSDwoHcHJvamVjdBgBIAEoCRITCgtlbnZpcm9ubWVudBgCIAEoCRIWCg5pbmNsdWRlX2Nsb3NlZBgDIAEoCCKqAgoUTGlzdFByZXZpZXdzUmVzcG9uc2USJgoIcHJldmlld3MYASADKAsyFC5kb2Nrd2VsbC52MS5QcmV2aWV3EjkKBnBvbGljeRgCIAEoCzIpLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLlByZXZpZXdQb2xpY3kSHQoVc291cmNlX2Vudmlyb25tZW50X2lkGAMgASgJEh8KF3NvdXJjZV9lbnZpcm9ubWVudF9uYW1lGAQgASgJEhYKDmVkaXRvcl93YXJuaW5nGAUgASgJEigKIHB1bGxfcmVxdWVzdHNfcGVybWlzc2lvbl9taXNzaW5nGAYgASgIEhcKD3Blcm1pc3Npb25zX3VybBgHIAEoCRIUCgxhY3RpdmVfY291bnQYCCABKA0iMAoRR2V0UHJldmlld1JlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCSI7ChJHZXRQcmV2aWV3UmVzcG9uc2USJQoHcHJldmlldxgBIAEoCzIULmRvY2t3ZWxsLnYxLlByZXZpZXcicQoST3BlblByZXZpZXdSZXF1ZXN0Eg8KB3Byb2plY3QYASABKAkSEwoLZW52aXJvbm1lbnQYAiABKAkSDgoGYnJhbmNoGAMgASgJEg8KB3N1bW1hcnkYBCABKAkSFAoMcHVsbF9yZXF1ZXN0GAUgASgNImEKE09wZW5QcmV2aWV3UmVzcG9uc2USJQoHcHJldmlldxgBIAEoCzIULmRvY2t3ZWxsLnYxLlByZXZpZXcSIwoGY2hhbmdlGAIgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlIkYKFlJlZGVwbG95UHJldmlld1JlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRIPCgdzdW1tYXJ5GAMgASgJImUKF1JlZGVwbG95UHJldmlld1Jlc3BvbnNlEiUKB3ByZXZpZXcYASABKAsyFC5kb2Nrd2VsbC52MS5QcmV2aWV3EiMKBmNoYW5nZRgCIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSJDChNDbG9zZVByZXZpZXdSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSDwoHc3VtbWFyeRgDIAEoCSJiChRDbG9zZVByZXZpZXdSZXNwb25zZRIlCgdwcmV2aWV3GAEgASgLMhQuZG9ja3dlbGwudjEuUHJldmlldxIjCgZjaGFuZ2UYAiABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2UizgIKGFBsYW5QcmV2aWV3UG9saWN5UmVxdWVzdBIQCgJpZBgBIAEoCUIEsLsYARIPCgdwcm9qZWN0GAIgASgJEg8KB2VuYWJsZWQYAyABKAgSDgoGc2VydmVyGAQgASgJEgwKBHpvbmUYBSABKAkSEAoIdHRsX2RheXMYBiABKA0SFAoMbWF4X3ByZXZpZXdzGAcgASgNEhQKDGRuc19wcm92aWRlchgIIAEoCRIPCgdzdW1tYXJ5GAkgASgJEhUKDXJlcG9zaXRvcnlfaWQYCiABKAMSEgoKcmVwb3NpdG9yeRgLIAEoCRI/CglzZWxlY3Rpb24YDCABKA4yLC5kb2Nrd2VsbC5yZXNvdXJjZS52MWFscGhhMS5QcmV2aWV3U2VsZWN0aW9uEg0KBWxhYmVsGA0gASgJEhYKDmluY2x1ZGVfZHJhZnRzGA4gASgIInsKGVBsYW5QcmV2aWV3UG9saWN5UmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlEjkKBnBvbGljeRgCIAEoCzIpLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLlByZXZpZXdQb2xpY3kifgoVQXBwcm92ZVByZXZpZXdSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSDgoGY29tbWl0GAMgASgJEhQKDGNhcGFiaWxpdGllcxgEIAMoCRINCgVwcm9vZhgFIAEoCRITCgtlbnZpcm9ubWVudBgGIAEoCSJkChZBcHByb3ZlUHJldmlld1Jlc3BvbnNlEiUKB3ByZXZpZXcYASABKAsyFC5kb2Nrd2VsbC52MS5QcmV2aWV3EiMKBmNoYW5nZRgCIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSJlCiFSZXZva2VQcmV2aWV3QXV0aG9yaXphdGlvblJlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRIOCgZjb21taXQYAyABKAkSEwoLZW52aXJvbm1lbnQYBCABKAkiSwoiUmV2b2tlUHJldmlld0F1dGhvcml6YXRpb25SZXNwb25zZRIlCgdwcmV2aWV3GAEgASgLMhQuZG9ja3dlbGwudjEuUHJldmlldyqdAgoMUHJldmlld1N0YXRlEh0KGVBSRVZJRVdfU1RBVEVfVU5TUEVDSUZJRUQQABImChVQUkVWSUVXX1NUQVRFX1dBSVRJTkcQARoLorsYB1dhaXRpbmcSKgoXUFJFVklFV19TVEFURV9ERVBMT1lJTkcQAhoNorsYCURlcGxveWluZxIkChRQUkVWSUVXX1NUQVRFX0FDVElWRRADGgqiuxgGQWN0aXZlEiYKFVBSRVZJRVdfU1RBVEVfQ0xPU0lORxAEGguiuxgHQ2xvc2luZxIkChRQUkVWSUVXX1NUQVRFX0NMT1NFRBAFGgqiuxgGQ2xvc2VkEiYKFVBSRVZJRVdfU1RBVEVfRVhQSVJFRBAGGguiuxgHRXhwaXJlZDLOCQoOUHJldmlld1NlcnZpY2USfAoMTGlzdFByZXZpZXdzEiAuZG9ja3dlbGwudjEuTGlzdFByZXZpZXdzUmVxdWVzdBohLmRvY2t3ZWxsLnYxLkxpc3RQcmV2aWV3c1Jlc3BvbnNlIieQAgGguxgBwLsYAsi7GALQuxgEgtPkkwIOEgwvdjEvcHJldmlld3MSewoKR2V0UHJldmlldxIeLmRvY2t3ZWxsLnYxLkdldFByZXZpZXdSZXF1ZXN0Gh8uZG9ja3dlbGwudjEuR2V0UHJldmlld1Jlc3BvbnNlIiyQAgGguxgBwLsYAsi7GALQuxgEgtPkkwITEhEvdjEvcHJldmlld3Mve2lkfRKIAQoLT3BlblByZXZpZXcSHy5kb2Nrd2VsbC52MS5PcGVuUHJldmlld1JlcXVlc3QaIC5kb2Nrd2VsbC52MS5PcGVuUHJldmlld1Jlc3BvbnNlIjaguxgCqrsYBhIEb3BlbsC7GAPIuxgD0LsYBILT5JMCFjoBKiIRL3YxL3ByZXZpZXdzOm9wZW4SoQEKD1JlZGVwbG95UHJldmlldxIjLmRvY2t3ZWxsLnYxLlJlZGVwbG95UHJldmlld1JlcXVlc3QaJC5kb2Nrd2VsbC52MS5SZWRlcGxveVByZXZpZXdSZXNwb25zZSJDoLsYAqq7GAoSCHJlZGVwbG95wLsYA8i7GAPQuxgEgtPkkwIfOgEqIhovdjEvcHJldmlld3Mve2lkfTpyZWRlcGxveRKSAQoMQ2xvc2VQcmV2aWV3EiAuZG9ja3dlbGwudjEuQ2xvc2VQcmV2aWV3UmVxdWVzdBohLmRvY2t3ZWxsLnYxLkNsb3NlUHJldmlld1Jlc3BvbnNlIj2guxgCqrsYBxIFY2xvc2XAuxgDyLsYA9C7GASC0+STAhw6ASoiFy92MS9wcmV2aWV3cy97aWR9OmNsb3NlEpwBChFQbGFuUHJldmlld1BvbGljeRIlLmRvY2t3ZWxsLnYxLlBsYW5QcmV2aWV3UG9saWN5UmVxdWVzdBomLmRvY2t3ZWxsLnYxLlBsYW5QcmV2aWV3UG9saWN5UmVzcG9uc2UiOKC7GAKquxgHEgVydWxlc8C7GATIuxgE0LsYBILT5JMCFzoBKiISL3YxL3ByZXZpZXdzOnJ1bGVzEpwBCg5BcHByb3ZlUHJldmlldxIiLmRvY2t3ZWxsLnYxLkFwcHJvdmVQcmV2aWV3UmVxdWVzdBojLmRvY2t3ZWxsLnYxLkFwcHJvdmVQcmV2aWV3UmVzcG9uc2UiQaC7GAOquxgJEgdhcHByb3ZlwLsYA8i7GATQuxgEgtPkkwIeOgEqIhkvdjEvcHJldmlld3Mve2lkfTphcHByb3ZlEr4BChpSZXZva2VQcmV2aWV3QXV0aG9yaXphdGlvbhIuLmRvY2t3ZWxsLnYxLlJldm9rZVByZXZpZXdBdXRob3JpemF0aW9uUmVxdWVzdBovLmRvY2t3ZWxsLnYxLlJldm9rZVByZXZpZXdBdXRob3JpemF0aW9uUmVzcG9uc2UiP6C7GAOquxgIEgZyZXZva2XAuxgDyLsYBNC7GASC0+STAh06ASoiGC92MS9wcmV2aWV3cy97aWR9OnJldm9rZUKlAQoPY29tLmRvY2t3ZWxsLnYxQgxQcmV2aWV3UHJvdG9QAVo3Z2l0aHViLmNvbS9kb2Nrd2VsbC9kb2Nrd2VsbC9nZW4vZG9ja3dlbGwvdjE7ZG9ja3dlbGx2MaICA0RYWKoCC0RvY2t3ZWxsLlYxygILRG9ja3dlbGxcVjHiAhdEb2Nrd2VsbFxWMVxHUEJNZXRhZGF0YeoCDERvY2t3ZWxsOjpWMWIGcHJvdG8z", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * Preview describes one preview generation, active or closed as a tombstone.
@@ -168,6 +168,118 @@ export type Preview = Message<"dockwell.v1.Preview"> & {
    * @generated from field: google.protobuf.Timestamp closed_at = 21;
    */
   closedAt?: Timestamp | undefined;
+
+  /**
+   * Pull request title on GitHub (empty for branch previews).
+   *
+   * @generated from field: string pull_request_title = 22;
+   */
+  pullRequestTitle: string;
+
+  /**
+   * Pull request author login on GitHub.
+   *
+   * @generated from field: string pull_request_author = 23;
+   */
+  pullRequestAuthor: string;
+
+  /**
+   * Pull request HTML URL on GitHub.
+   *
+   * @generated from field: string pull_request_url = 24;
+   */
+  pullRequestUrl: string;
+
+  /**
+   * True when the pull request head comes from a fork repository.
+   *
+   * @generated from field: bool fork = 25;
+   */
+  fork: boolean;
+
+  /**
+   * Base repository numeric ID on GitHub.
+   *
+   * @generated from field: int64 base_repository_id = 26;
+   */
+  baseRepositoryId: bigint;
+
+  /**
+   * Head repository numeric ID on GitHub.
+   *
+   * @generated from field: int64 head_repository_id = 27;
+   */
+  headRepositoryId: bigint;
+
+  /**
+   * Latest head commit SHA observed on GitHub (may be newer than deployed commit).
+   *
+   * @generated from field: string head_commit = 28;
+   */
+  headCommit: string;
+
+  /**
+   * Structured waiting reason code when waiting or when a newer head waits for approval.
+   *
+   * @generated from field: string waiting_reason_code = 29;
+   */
+  waitingReasonCode: string;
+
+  /**
+   * Fixed capability set granted to this generation (e.g. ["deploy"]).
+   *
+   * @generated from field: repeated string capabilities = 30;
+   */
+  capabilities: string[];
+
+  /**
+   * Commit SHA currently authorized for this generation, if any.
+   *
+   * @generated from field: string authorized_commit = 31;
+   */
+  authorizedCommit: string;
+
+  /**
+   * Actor who authorized the current commit.
+   *
+   * @generated from field: string authorized_by = 32;
+   */
+  authorizedBy: string;
+
+  /**
+   * User ID of the authorizer.
+   *
+   * @generated from field: string authorized_by_id = 33;
+   */
+  authorizedById: string;
+
+  /**
+   * True when the latest authorization for the head commit was revoked.
+   *
+   * @generated from field: bool authorization_revoked = 34;
+   */
+  authorizationRevoked: boolean;
+
+  /**
+   * URL of the GitHub Check Run for the current head commit, if posted.
+   *
+   * @generated from field: string check_run_url = 35;
+   */
+  checkRunUrl: string;
+
+  /**
+   * GitHub login of who pushed the latest head commit, when known.
+   *
+   * @generated from field: string head_pushed_by = 36;
+   */
+  headPushedBy: string;
+
+  /**
+   * Changed files in the pull request (for review on the approval sheet).
+   *
+   * @generated from field: repeated string changed_files = 37;
+   */
+  changedFiles: string[];
 };
 
 /**
@@ -213,7 +325,8 @@ export const ListPreviewsRequestSchema: GenMessage<ListPreviewsRequest> = /*@__P
   messageDesc(file_dockwell_v1_preview, 1);
 
 /**
- * ListPreviewsResponse returns matching previews.
+ * ListPreviewsResponse returns matching previews and, when scoped to a
+ * project or source environment, the active preview policy and status.
  *
  * @generated from message dockwell.v1.ListPreviewsResponse
  */
@@ -222,6 +335,53 @@ export type ListPreviewsResponse = Message<"dockwell.v1.ListPreviewsResponse"> &
    * @generated from field: repeated dockwell.v1.Preview previews = 1;
    */
   previews: Preview[];
+
+  /**
+   * Active preview policy for the requested source environment (or project's default preview source).
+   *
+   * @generated from field: dockwell.resource.v1alpha1.PreviewPolicy policy = 2;
+   */
+  policy?: PreviewPolicy | undefined;
+
+  /**
+   * Source environment ID and name that policy belongs to.
+   *
+   * @generated from field: string source_environment_id = 3;
+   */
+  sourceEnvironmentId: string;
+
+  /**
+   * @generated from field: string source_environment_name = 4;
+   */
+  sourceEnvironmentName: string;
+
+  /**
+   * Non-empty when the policy's effective editor lost deploy rights or had grants narrowed.
+   *
+   * @generated from field: string editor_warning = 5;
+   */
+  editorWarning: string;
+
+  /**
+   * True when a GitHub App installation for the policy's repository lacks pull_requests: read.
+   *
+   * @generated from field: bool pull_requests_permission_missing = 6;
+   */
+  pullRequestsPermissionMissing: boolean;
+
+  /**
+   * URL on GitHub where an owner can grant the missing pull_requests permission.
+   *
+   * @generated from field: string permissions_url = 7;
+   */
+  permissionsUrl: string;
+
+  /**
+   * Active preview count occupying slots in this project.
+   *
+   * @generated from field: uint32 active_count = 8;
+   */
+  activeCount: number;
 };
 
 /**
@@ -312,6 +472,13 @@ export type OpenPreviewRequest = Message<"dockwell.v1.OpenPreviewRequest"> & {
    * @generated from field: string summary = 4;
    */
   summary: string;
+
+  /**
+   * Pull request number to open a new generation for by hand (optional; leave 0 for branch previews).
+   *
+   * @generated from field: uint32 pull_request = 5;
+   */
+  pullRequest: number;
 };
 
 /**
@@ -532,6 +699,41 @@ export type PlanPreviewPolicyRequest = Message<"dockwell.v1.PlanPreviewPolicyReq
    * @generated from field: string summary = 9;
    */
   summary: string;
+
+  /**
+   * GitHub numeric repository ID for pull request previews (optional when repository is named).
+   *
+   * @generated from field: int64 repository_id = 10;
+   */
+  repositoryId: bigint;
+
+  /**
+   * GitHub repository full name ("owner/repo") for pull request previews.
+   *
+   * @generated from field: string repository = 11;
+   */
+  repository: string;
+
+  /**
+   * Which pull requests are selected (default PREVIEW_SELECTION_ALL when a repository is set).
+   *
+   * @generated from field: dockwell.resource.v1alpha1.PreviewSelection selection = 12;
+   */
+  selection: PreviewSelection;
+
+  /**
+   * Pull request label required when selection is PREVIEW_SELECTION_LABEL.
+   *
+   * @generated from field: string label = 13;
+   */
+  label: string;
+
+  /**
+   * Whether draft pull requests are selected for previews (default false).
+   *
+   * @generated from field: bool include_drafts = 14;
+   */
+  includeDrafts: boolean;
 };
 
 /**
@@ -564,6 +766,147 @@ export type PlanPreviewPolicyResponse = Message<"dockwell.v1.PlanPreviewPolicyRe
  */
 export const PlanPreviewPolicyResponseSchema: GenMessage<PlanPreviewPolicyResponse> = /*@__PURE__*/
   messageDesc(file_dockwell_v1_preview, 12);
+
+/**
+ * ApprovePreviewRequest authorizes one exact commit and capability set for a preview.
+ *
+ * @generated from message dockwell.v1.ApprovePreviewRequest
+ */
+export type ApprovePreviewRequest = Message<"dockwell.v1.ApprovePreviewRequest"> & {
+  /**
+   * Preview ID, preview environment ID, preview environment name, or pull request number.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * Project, by name or ID, when id is a name or pull request number.
+   *
+   * @generated from field: string project = 2;
+   */
+  project: string;
+
+  /**
+   * Exact full Git commit SHA being authorized.
+   *
+   * @generated from field: string commit = 3;
+   */
+  commit: string;
+
+  /**
+   * Capabilities to grant (defaults to ["deploy"]; only "deploy" is available in slice 2).
+   *
+   * @generated from field: repeated string capabilities = 4;
+   */
+  capabilities: string[];
+
+  /**
+   * Passkey step-up proof, required for every fork pull request commit.
+   *
+   * @generated from field: string proof = 5;
+   */
+  proof: string;
+
+  /**
+   * Source environment, by name or ID, when addressing by pull request number.
+   *
+   * @generated from field: string environment = 6;
+   */
+  environment: string;
+};
+
+/**
+ * Describes the message dockwell.v1.ApprovePreviewRequest.
+ * Use `create(ApprovePreviewRequestSchema)` to create a new message.
+ */
+export const ApprovePreviewRequestSchema: GenMessage<ApprovePreviewRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_preview, 13);
+
+/**
+ * ApprovePreviewResponse returns the updated preview and the deploy change if started.
+ *
+ * @generated from message dockwell.v1.ApprovePreviewResponse
+ */
+export type ApprovePreviewResponse = Message<"dockwell.v1.ApprovePreviewResponse"> & {
+  /**
+   * @generated from field: dockwell.v1.Preview preview = 1;
+   */
+  preview?: Preview | undefined;
+
+  /**
+   * @generated from field: dockwell.v1.Change change = 2;
+   */
+  change?: Change | undefined;
+};
+
+/**
+ * Describes the message dockwell.v1.ApprovePreviewResponse.
+ * Use `create(ApprovePreviewResponseSchema)` to create a new message.
+ */
+export const ApprovePreviewResponseSchema: GenMessage<ApprovePreviewResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_preview, 14);
+
+/**
+ * RevokePreviewAuthorizationRequest revokes an active authorization for a preview.
+ *
+ * @generated from message dockwell.v1.RevokePreviewAuthorizationRequest
+ */
+export type RevokePreviewAuthorizationRequest = Message<"dockwell.v1.RevokePreviewAuthorizationRequest"> & {
+  /**
+   * Preview ID, preview environment ID, preview environment name, or pull request number.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * Project, by name or ID, when id is a name or pull request number.
+   *
+   * @generated from field: string project = 2;
+   */
+  project: string;
+
+  /**
+   * Commit SHA to revoke (optional; defaults to the preview's current head commit).
+   *
+   * @generated from field: string commit = 3;
+   */
+  commit: string;
+
+  /**
+   * Source environment, by name or ID, when addressing by pull request number.
+   *
+   * @generated from field: string environment = 4;
+   */
+  environment: string;
+};
+
+/**
+ * Describes the message dockwell.v1.RevokePreviewAuthorizationRequest.
+ * Use `create(RevokePreviewAuthorizationRequestSchema)` to create a new message.
+ */
+export const RevokePreviewAuthorizationRequestSchema: GenMessage<RevokePreviewAuthorizationRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_preview, 15);
+
+/**
+ * RevokePreviewAuthorizationResponse returns the updated preview after revocation.
+ *
+ * @generated from message dockwell.v1.RevokePreviewAuthorizationResponse
+ */
+export type RevokePreviewAuthorizationResponse = Message<"dockwell.v1.RevokePreviewAuthorizationResponse"> & {
+  /**
+   * @generated from field: dockwell.v1.Preview preview = 1;
+   */
+  preview?: Preview | undefined;
+};
+
+/**
+ * Describes the message dockwell.v1.RevokePreviewAuthorizationResponse.
+ * Use `create(RevokePreviewAuthorizationResponseSchema)` to create a new message.
+ */
+export const RevokePreviewAuthorizationResponseSchema: GenMessage<RevokePreviewAuthorizationResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_preview, 16);
 
 /**
  * PreviewState is where a preview generation stands.
@@ -695,6 +1038,28 @@ export const PreviewService: GenService<{
     methodKind: "unary";
     input: typeof PlanPreviewPolicyRequestSchema;
     output: typeof PlanPreviewPolicyResponseSchema;
+  },
+  /**
+   * ApprovePreview authorizes one exact commit and capability set for a pull
+   * request preview and deploys it. Fork commits require a fresh passkey assertion.
+   *
+   * @generated from rpc dockwell.v1.PreviewService.ApprovePreview
+   */
+  approvePreview: {
+    methodKind: "unary";
+    input: typeof ApprovePreviewRequestSchema;
+    output: typeof ApprovePreviewResponseSchema;
+  },
+  /**
+   * RevokePreviewAuthorization revokes an active commit authorization for a preview.
+   * Further deploys of that commit stop while any running generation keeps serving.
+   *
+   * @generated from rpc dockwell.v1.PreviewService.RevokePreviewAuthorization
+   */
+  revokePreviewAuthorization: {
+    methodKind: "unary";
+    input: typeof RevokePreviewAuthorizationRequestSchema;
+    output: typeof RevokePreviewAuthorizationResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_dockwell_v1_preview, 0);

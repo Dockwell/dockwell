@@ -106,11 +106,13 @@ type Handler struct {
 	// glGate bounds concurrent outbound GitLab probe and project-listing calls (N7).
 	glGate chan struct{}
 	// watch is whether each App's deliveries reach the panel, by resource ID;
-	// branches what the last check of each hook's branch said, by hook ID; and
-	// pusher what deploys a push polling finds.
-	watch    map[string]*watching
-	branches map[string]branch
-	pusher   Pusher
+	// branches what the last check of each hook's branch said, by hook ID;
+	// pusher what deploys a push polling finds; and previewSync handles periodic
+	// pull request preview reconciliation (ADR 0139).
+	watch       map[string]*watching
+	branches    map[string]branch
+	pusher      Pusher
+	previewSync PreviewSync
 }
 
 // starting is a connection begun: for whom, and the webhook ID its manifest named.
@@ -648,25 +650,40 @@ func (h *Handler) appProto(k kept, ins []store.GitHubInstallation) *dockwellv1.G
 		HtmlUrl: strings.TrimSuffix(h.cfg.Web, "/") + "/apps/" + url.PathEscape(a.GetSlug()), SettingsUrl: settingsURL(h.cfg.Web, a),
 		KeyFingerprint: a.GetKeyFingerprint(), Gone: gone, Delivery: h.deliveryProto(k.r.ID), Revision: int64(k.r.Revision),
 	}
-	appMissing := len(appPerms) > 0 && !github.HasChecksWrite(appPerms)
-	appHas := len(appPerms) > 0 && github.HasChecksWrite(appPerms)
-	var firstMissingInstURL string
+	appMissingChecks := len(appPerms) > 0 && !github.HasChecksWrite(appPerms)
+	appHasChecks := len(appPerms) > 0 && github.HasChecksWrite(appPerms)
+	appMissingPRs := len(appPerms) > 0 && !github.HasPullRequestsRead(appPerms)
+	appHasPRs := len(appPerms) > 0 && github.HasPullRequestsRead(appPerms)
+	var firstMissingChecksInstURL, firstMissingPRsInstURL string
 	for i := range ins {
 		if ins[i].RemovedAt != nil {
 			continue
 		}
 		inst := installationProto(a, &ins[i], h.cfg.Web)
-		if inst.ChecksPermissionMissing && firstMissingInstURL == "" {
-			firstMissingInstURL = inst.SettingsUrl
+		if inst.ChecksPermissionMissing && firstMissingChecksInstURL == "" {
+			firstMissingChecksInstURL = inst.SettingsUrl
+		}
+		if inst.PullRequestsPermissionMissing && firstMissingPRsInstURL == "" {
+			firstMissingPRsInstURL = inst.SettingsUrl
 		}
 		out.Installations = append(out.Installations, inst)
 	}
-	if appMissing || firstMissingInstURL != "" {
+	if appMissingChecks || firstMissingChecksInstURL != "" {
 		out.ChecksPermissionMissing = true
-		if appHas && firstMissingInstURL != "" {
-			out.PermissionsUrl = firstMissingInstURL
+		if appHasChecks && firstMissingChecksInstURL != "" {
+			out.PermissionsUrl = firstMissingChecksInstURL
 		} else {
 			out.PermissionsUrl = out.SettingsUrl + "/permissions"
+		}
+	}
+	if appMissingPRs || firstMissingPRsInstURL != "" {
+		out.PullRequestsPermissionMissing = true
+		if out.PermissionsUrl == "" {
+			if appHasPRs && firstMissingPRsInstURL != "" {
+				out.PermissionsUrl = firstMissingPRsInstURL
+			} else {
+				out.PermissionsUrl = out.SettingsUrl + "/permissions"
+			}
 		}
 	}
 	return out
@@ -686,7 +703,8 @@ func installationProto(a *resourcev1.GitHubApp, in *store.GitHubInstallation, we
 		Id: in.ID, Account: in.Account, Organization: in.Organization, AllRepositories: in.Selection == "all",
 		RepositoryCount: int32(min(len(in.Repositories), 1<<30)),
 		Suspended:       in.SuspendedAt != nil, Removed: in.RemovedAt != nil, EveryProject: true,
-		ChecksPermissionMissing: len(in.Permissions) > 0 && !github.HasChecksWrite(in.Permissions),
+		ChecksPermissionMissing:       len(in.Permissions) > 0 && !github.HasChecksWrite(in.Permissions),
+		PullRequestsPermissionMissing: len(in.Permissions) > 0 && !github.HasPullRequestsRead(in.Permissions),
 	}
 	base := strings.TrimSuffix(web, "/")
 	if in.Organization {

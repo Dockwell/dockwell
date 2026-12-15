@@ -22,6 +22,7 @@ import (
 
 	"github.com/dockwell/dockwell/internal/auth"
 	"github.com/dockwell/dockwell/internal/control/authapi"
+	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -90,6 +91,36 @@ func signed(secrets [][]byte, body, sig []byte) bool {
 	return ok
 }
 
+// pullRequestEvent is the minimal envelope read from a GitHub App
+// pull_request delivery so a durable preview_reconcile hint is written in the
+// same transaction as the delivery (ADR 0139, section 1).
+type pullRequestEvent struct {
+	Action       string `json:"action"`
+	Number       uint32 `json:"number"`
+	Installation struct {
+		ID int64 `json:"id"`
+	} `json:"installation"`
+	Repository struct {
+		ID       int64  `json:"id"`
+		FullName string `json:"full_name"`
+	} `json:"repository"`
+	PullRequest struct {
+		Number uint32 `json:"number"`
+	} `json:"pull_request"`
+	Sender struct {
+		ID    int64  `json:"id"`
+		Login string `json:"login"`
+	} `json:"sender"`
+}
+
+func isPreviewPullRequestAction(action string) bool {
+	switch action {
+	case "opened", "reopened", "ready_for_review", "synchronize", "closed", "labeled", "unlabeled", "converted_to_draft", "edited":
+		return true
+	}
+	return false
+}
+
 // appEvent is what an App's delivery says beside a push: its action, and its
 // installation.
 type appEvent struct {
@@ -97,6 +128,26 @@ type appEvent struct {
 	Installation struct {
 		ID int64 `json:"id"`
 	} `json:"installation"`
+}
+
+// SetPreviews connects the durable preview reconciliation worker to be woken
+// whenever a pull_request delivery is recorded (ADR 0139, section 1).
+func (h *Handler) SetPreviews(p PreviewReconciler) {
+	h.previewsMu.Lock()
+	h.previews = p
+	h.previewsMu.Unlock()
+}
+
+func (h *Handler) wakePreviews() {
+	h.previewsMu.RLock()
+	p := h.previews
+	h.previewsMu.RUnlock()
+	if p == nil {
+		p = h.cfg.Previews
+	}
+	if p != nil {
+		p.WakeReconcile()
+	}
 }
 
 // ServeGitHubApp receives a GitHub App's deliveries: held to what a hook's are,
@@ -178,8 +229,46 @@ func (h *Handler) ServeGitHubApp(w http.ResponseWriter, r *http.Request) {
 	h.cfg.Auth.ReturnHookDelivery(client)
 	ctx := r.Context()
 	event := r.Header.Get("X-GitHub-Event")
-	d := store.GitHookDelivery{HookID: app.ID, DeliveryID: delivery, At: h.now(), Provider: "github-app", Outcome: store.HookIgnored}
-	if err := h.cfg.DB.Update(ctx, func(tx *store.Tx) error { return tx.RecordGitHookDelivery(ctx, d) }); errors.Is(err, store.ErrConflict) {
+	now := h.now()
+	d := store.GitHookDelivery{HookID: app.ID, DeliveryID: delivery, At: now, Provider: "github-app", Outcome: store.HookIgnored}
+	var prHint *store.PreviewReconcile
+	if event == "pull_request" {
+		var prev pullRequestEvent
+		if json.Unmarshal(body, &prev) == nil && isPreviewPullRequestAction(prev.Action) {
+			num := prev.PullRequest.Number
+			if num == 0 {
+				num = prev.Number
+			}
+			if prev.Repository.ID > 0 && num > 0 && prev.Installation.ID > 0 {
+				prHint = &store.PreviewReconcile{
+					ID:                 id.New(id.PreviewReconcile),
+					AppID:              app.ID,
+					InstallationID:     prev.Installation.ID,
+					RepositoryID:       prev.Repository.ID,
+					RepositoryFullName: prev.Repository.FullName,
+					PullRequest:        num,
+					Why:                prev.Action,
+					SenderID:           prev.Sender.ID,
+					SenderLogin:        prev.Sender.Login,
+					NextAttemptAt:      now,
+					CreatedAt:          now,
+					UpdatedAt:          now,
+				}
+			}
+		}
+	}
+	// Record the delivery and, for pull_request events, the durable
+	// preview_reconcile hint in the same transaction so replays drop both and
+	// no close or push is ever lost (ADR 0139, section 1).
+	if err := h.cfg.DB.Update(ctx, func(tx *store.Tx) error {
+		if err := tx.RecordGitHookDelivery(ctx, d); err != nil {
+			return err
+		}
+		if prHint != nil {
+			return tx.UpsertPreviewReconcile(ctx, *prHint)
+		}
+		return nil
+	}); errors.Is(err, store.ErrConflict) {
 		answer(w, http.StatusAccepted, "Dockwell has had this delivery already, so it does nothing.")
 		return
 	} else if err != nil {
@@ -202,6 +291,15 @@ func (h *Handler) ServeGitHubApp(w http.ResponseWriter, r *http.Request) {
 			h.installed(app.ID, ev.Installation.ID, event == "installation" && ev.Action == "deleted")
 		}
 		answer(w, http.StatusAccepted, "Taken. Dockwell reads the installation again.")
+	case "pull_request":
+		if prHint == nil {
+			h.noteApp(ctx, d, "Pull request "+clip(strings.ReplaceAll(ev.Action, "_", " "), maxEvent)+" ignored")
+			answer(w, http.StatusAccepted, "Taken. This pull request action does not change previews, so it does nothing.")
+			return
+		}
+		h.wakePreviews()
+		h.noteApp(ctx, d, fmt.Sprintf("Queued preview reconciliation for PR #%d (%s)", prHint.PullRequest, clip(strings.ReplaceAll(prHint.Why, "_", " "), maxEvent)))
+		answer(w, http.StatusAccepted, fmt.Sprintf("Taken. Dockwell queued preview reconciliation for pull request #%d.", prHint.PullRequest))
 	case "push":
 		in, err := readGitHub(body)
 		if err != nil || len(in.refs)+len(in.gone) == 0 || !in.fits() || ev.Installation.ID <= 0 {

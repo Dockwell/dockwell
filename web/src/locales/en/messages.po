@@ -5697,6 +5697,9 @@ msgstr "Opens a plan"
 msgid "Overview"
 msgstr "Overview"
 
+msgid "Previews"
+msgstr "Previews"
+
 msgid "Putting <0>{image}</0> back failed, {ago}"
 msgstr "Putting <0>{image}</0> back failed, {ago}"
 
@@ -6217,6 +6220,213 @@ msgstr "{server} is down. It may well be running."
 
 msgid "{server} is waiting for its agent. It may well be running."
 msgstr "{server} is waiting for its agent. It may well be running."
+
+msgid "Active"
+msgstr "Active"
+
+msgid "Approve"
+msgstr "Approve"
+
+msgid "Approve with passkey"
+msgstr "Approve with passkey"
+
+#. placeholder {0}: preview.authorizedBy
+msgid "Approved by {0}"
+msgstr "Approved by {0}"
+
+msgid "Assigned when deployed"
+msgstr "Assigned when deployed"
+
+msgid "At most {limit} at a time"
+msgstr "At most {limit} at a time"
+
+msgid "Branch"
+msgstr "Branch"
+
+msgid "Branches opened by hand"
+msgstr "Branches opened by hand"
+
+msgid "Build log"
+msgstr "Build log"
+
+msgid "Building"
+msgstr "Building"
+
+msgid "Can't close preview"
+msgstr "Can't close preview"
+
+msgid "Can't load previews"
+msgstr "Can't load previews"
+
+msgid "Can't open preview"
+msgstr "Can't open preview"
+
+msgid "Can't redeploy preview"
+msgstr "Can't redeploy preview"
+
+msgid "Can't revoke approval"
+msgstr "Can't revoke approval"
+
+msgid "Capabilities"
+msgstr "Capabilities"
+
+msgid "Close preview"
+msgstr "Close preview"
+
+msgid "Closed"
+msgstr "Closed"
+
+#. placeholder {0}: p.pullRequest
+msgid "Closed preview #{0}"
+msgstr "Closed preview #{0}"
+
+#. placeholder {0}: p.branch
+msgid "Closed preview {0}"
+msgstr "Closed preview {0}"
+
+msgid "Closes"
+msgstr "Closes"
+
+msgid "Closing"
+msgstr "Closing"
+
+msgid "Connect GitHub"
+msgstr "Connect GitHub"
+
+msgid "Connect GitHub and enable preview rules to open a preview for each pull request."
+msgstr "Connect GitHub and enable preview rules to open a preview for each pull request."
+
+msgid "Create for"
+msgstr "Create for"
+
+msgid "Every open pull request"
+msgstr "Every open pull request"
+
+msgid "Every pull request, including drafts"
+msgstr "Every pull request, including drafts"
+
+msgid "Expired"
+msgstr "Expired"
+
+msgid "Fork"
+msgstr "Fork"
+
+msgid "Grant Pull requests permission on GitHub to open pull request previews."
+msgstr "Grant Pull requests permission on GitHub to open pull request previews."
+
+msgid "Limit"
+msgstr "Limit"
+
+msgid "Loading previews"
+msgstr "Loading previews"
+
+msgid "Merged"
+msgstr "Merged"
+
+#. placeholder {0}: preview.branch
+msgid "More actions for preview {0}"
+msgstr "More actions for preview {0}"
+
+#. placeholder {0}: preview.pullRequest
+msgid "More actions for pull request {0}"
+msgstr "More actions for pull request {0}"
+
+msgid "Name the Git branch to preview, such as feature/login."
+msgstr "Name the Git branch to preview, such as feature/login."
+
+#. placeholder {0}: shortCommit(headCommit)
+msgid "New commit {0} waiting"
+msgstr "New commit {0} waiting"
+
+msgid "No open previews yet"
+msgstr "No open previews yet"
+
+msgid "No routes"
+msgstr "No routes"
+
+msgid "On expiry"
+msgstr "On expiry"
+
+msgid "On merge"
+msgstr "On merge"
+
+msgid "On merge or close, or after {ttl} days."
+msgstr "On merge or close, or after {ttl} days."
+
+msgctxt "open a preview at its URL"
+msgid "Open"
+msgstr "Open"
+
+msgid "Open a pull request on GitHub or preview a branch by hand."
+msgstr "Open a pull request on GitHub or preview a branch by hand."
+
+msgid "Or {expires}"
+msgstr "Or {expires}"
+
+msgid "Preview a branch"
+msgstr "Preview a branch"
+
+msgid "Preview rules"
+msgstr "Preview rules"
+
+msgid "Preview rules need a new editor"
+msgstr "Preview rules need a new editor"
+
+msgid "Previews aren't enabled for this environment"
+msgstr "Previews aren't enabled for this environment"
+
+msgid "Pull request previews"
+msgstr "Pull request previews"
+
+msgid "Pull request previews need GitHub permission"
+msgstr "Pull request previews need GitHub permission"
+
+msgid "Pull requests labelled"
+msgstr "Pull requests labelled"
+
+msgid "Recently closed"
+msgstr "Recently closed"
+
+msgid "Reopened"
+msgstr "Reopened"
+
+msgid "Repository"
+msgstr "Repository"
+
+msgid "Resolved once to its commit and pinned across retries."
+msgstr "Resolved once to its commit and pinned across retries."
+
+msgid "Revoke approval"
+msgstr "Revoke approval"
+
+#. placeholder {0}: shortCommit(p.headCommit || p.commit)
+msgid "Revoked approval for {0}"
+msgstr "Revoked approval for {0}"
+
+msgid "Storage deleted"
+msgstr "Storage deleted"
+
+msgid "Unlabeled"
+msgstr "Unlabeled"
+
+msgid "Update permissions on GitHub"
+msgstr "Update permissions on GitHub"
+
+msgid "View deploy"
+msgstr "View deploy"
+
+msgid "Waiting"
+msgstr "Waiting"
+
+msgid "Waiting for approval"
+msgstr "Waiting for approval"
+
+#. placeholder {0}: openPreviews.length
+msgid "{0} open · {freeSlots} of {maxPreviews} slots free"
+msgstr "{0} open · {freeSlots} of {maxPreviews} slots free"
+
+msgid "{activeCount} in use. Newer pull requests wait for a free slot."
+msgstr "{activeCount} in use. Newer pull requests wait for a free slot."
 
 msgid "3 failed checks in a row"
 msgstr "3 failed checks in a row"
@@ -6840,12 +7050,6 @@ msgstr "{updates, plural, one {# update available} other {# updates available}}"
 msgid "<0>{0}</0> on <1>{1}</1>"
 msgstr "<0>{0}</0> on <1>{1}</1>"
 
-msgid "Build log"
-msgstr "Build log"
-
-msgid "Building"
-msgstr "Building"
-
 msgid "Built"
 msgstr "Built"
 
@@ -7344,9 +7548,6 @@ msgstr "Read {0} branches from {1}."
 msgid "Ready"
 msgstr "Ready"
 
-msgid "Repository"
-msgstr "Repository"
-
 msgid "Rotate key"
 msgstr "Rotate key"
 
@@ -7422,9 +7623,6 @@ msgstr "Caddy isn't running on <0>{name}</0>, so its routes don't answer. The ag
 
 msgid "Every server"
 msgstr "Every server"
-
-msgid "Expired"
-msgstr "Expired"
 
 msgid "HTTPS ends in front"
 msgstr "HTTPS ends in front"
@@ -8241,9 +8439,6 @@ msgstr "Asked over HTTP on port {port}."
 msgid "Auto"
 msgstr "Auto"
 
-msgid "Branch"
-msgstr "Branch"
-
 msgid "Build arguments"
 msgstr "Build arguments"
 
@@ -8725,6 +8920,51 @@ msgstr "{server} isn't answering, so ports aren't checked"
 
 msgid "{server}'s agent is too old to check ports"
 msgstr "{server}'s agent is too old to check ports"
+
+#. placeholder {0}: preview.branch
+msgid "Approve preview {0}"
+msgstr "Approve preview {0}"
+
+#. placeholder {0}: preview.pullRequest
+msgid "Approve pull request #{0}"
+msgstr "Approve pull request #{0}"
+
+#. placeholder {0}: shortCommit(commit)
+msgid "Approved {0}"
+msgstr "Approved {0}"
+
+msgid "Build and run this exact commit in an isolated preview environment."
+msgstr "Build and run this exact commit in an isolated preview environment."
+
+msgid "Can't approve this commit"
+msgstr "Can't approve this commit"
+
+msgid "Changed files"
+msgstr "Changed files"
+
+#. placeholder {0}: preview.changedFiles.length
+msgid "Changed files ({0})"
+msgstr "Changed files ({0})"
+
+msgid "Changing capabilities starts a new generation with fresh storage and tears down the old one."
+msgstr "Changing capabilities starts a new generation with fresh storage and tears down the old one."
+
+#. placeholder {0}: preview.branch
+msgid "Deploying preview {0}."
+msgstr "Deploying preview {0}."
+
+#. placeholder {0}: preview.pullRequest
+msgid "Deploying pull request #{0}."
+msgstr "Deploying pull request #{0}."
+
+msgid "Every fork commit needs a passkey before it deploys."
+msgstr "Every fork commit needs a passkey before it deploys."
+
+msgid "Pull request"
+msgstr "Pull request"
+
+msgid "Pushed by"
+msgstr "Pushed by"
 
 msgid "A private route needs its domain's routes on one server, or a path falls to the route above it."
 msgstr "A private route needs its domain's routes on one server, or a path falls to the route above it."
@@ -14612,9 +14852,6 @@ msgstr "API tokens"
 msgid "CI run"
 msgstr "CI run"
 
-msgid "Connect GitHub"
-msgstr "Connect GitHub"
-
 msgid "Connect GitLab"
 msgstr "Connect GitLab"
 
@@ -15348,9 +15585,6 @@ msgstr "Upgrade the agent on <0>{server}</0> from {from} to {to}"
 
 msgid "Verified image ID"
 msgstr "Verified image ID"
-
-msgid "Waiting"
-msgstr "Waiting"
 
 msgid "Wave {wave}"
 msgstr "Wave {wave}"
@@ -28899,9 +29133,6 @@ msgstr "Its port"
 msgid "Leave Docker UDP ports open on {name}"
 msgstr "Leave Docker UDP ports open on {name}"
 
-msgid "Limit"
-msgstr "Limit"
-
 #. placeholder {0}: server.name
 msgid "Nothing filters what comes in to {0}: it has no ufw, firewalld, nftables or iptables rules that could."
 msgstr "Nothing filters what comes in to {0}: it has no ufw, firewalld, nftables or iptables rules that could."
@@ -32348,6 +32579,9 @@ msgstr "GitLab webhooks are on hold"
 msgid "Grant Checks (read and write) to report CI deploy status."
 msgstr "Grant Checks (read and write) to report CI deploy status."
 
+msgid "Grant Pull requests (read and write) for pull request previews."
+msgstr "Grant Pull requests (read and write) for pull request previews."
+
 msgid "Install on GitHub"
 msgstr "Install on GitHub"
 
@@ -32359,6 +32593,9 @@ msgstr "Loading Git providers"
 
 msgid "Missing Checks"
 msgstr "Missing Checks"
+
+msgid "Missing Pull requests"
+msgstr "Missing Pull requests"
 
 msgid "New webhook secret"
 msgstr "New webhook secret"
@@ -32383,9 +32620,6 @@ msgstr "The GitHub App isn't installed on an account yet."
 
 msgid "The webhook secret didn't change."
 msgstr "The webhook secret didn't change."
-
-msgid "Update permissions on GitHub"
-msgstr "Update permissions on GitHub"
 
 msgid "Webhooks from removed GitLab connections"
 msgstr "Webhooks from removed GitLab connections"
@@ -32425,6 +32659,9 @@ msgstr "GitHub has the new webhook secret"
 msgid "Grant Checks (read and write) on GitHub so Dockwell can report CI deploy status on commits and pull requests."
 msgstr "Grant Checks (read and write) on GitHub so Dockwell can report CI deploy status on commits and pull requests."
 
+msgid "Grant Pull requests (read and write) and subscribe to the pull_request event on GitHub so Dockwell can open pull request previews."
+msgstr "Grant Pull requests (read and write) and subscribe to the pull_request event on GitHub so Dockwell can open pull request previews."
+
 msgid "Install on another account"
 msgstr "Install on another account"
 
@@ -32441,6 +32678,9 @@ msgstr "Let only some projects build through {0}"
 
 msgid "Missing Checks permission"
 msgstr "Missing Checks permission"
+
+msgid "Missing Pull requests permission"
+msgstr "Missing Pull requests permission"
 
 msgid "New private key"
 msgstr "New private key"
@@ -33732,6 +33972,12 @@ msgstr "Applied a change"
 msgid "Applied {summary}"
 msgstr "Applied {summary}"
 
+msgid "Approved a preview"
+msgstr "Approved a preview"
+
+msgid "Approved preview {name}"
+msgstr "Approved preview {name}"
+
 msgid "Asked to cancel a build"
 msgstr "Asked to cancel a build"
 
@@ -33869,6 +34115,12 @@ msgstr "Removed a Hetzner fleet entry"
 
 msgid "Replaced a lost replica"
 msgstr "Replaced a lost replica"
+
+msgid "Revoked approval for preview {name}"
+msgstr "Revoked approval for preview {name}"
+
+msgid "Revoked preview approval"
+msgstr "Revoked preview approval"
 
 msgid "Rotated a deploy key"
 msgstr "Rotated a deploy key"

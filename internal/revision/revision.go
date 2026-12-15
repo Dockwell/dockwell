@@ -671,13 +671,14 @@ type Note struct {
 
 // Proposal is a set of edits someone wants to make.
 type Proposal struct {
-	promotionRecovery *promotionRecovery
-	previewProvenance *previewProvenanceMeta
-	previewTeardown   *previewTeardownPlan
-	LossMove          *LossMove
-	FleetMove         *FleetMove
-	Summary           string // what it is for, in the actor's words
-	SummaryMessage    *dockwellv1.ChangeSummary
+	promotionRecovery  *promotionRecovery
+	previewProvenance  *previewProvenanceMeta
+	previewTeardown    *previewTeardownPlan
+	previewDeployGuard *PreviewDeployGuard
+	LossMove           *LossMove
+	FleetMove          *FleetMove
+	Summary            string // what it is for, in the actor's words
+	SummaryMessage     *dockwellv1.ChangeSummary
 	// ClientSummaryMessage describes an API proposal and is checked against its edits.
 	ClientSummaryMessage *dockwellv1.ChangeSummary
 	// ClientSummaryRefs identifies the edits the client requested before server hooks add their own.
@@ -871,6 +872,10 @@ type Plan struct {
 	PreviewTeardown     bool                   `json:",omitempty"`
 	PreviewTeardownInfo *previewTeardownPlan   `json:",omitempty"`
 	PreviewProvenance   *previewProvenanceMeta `json:",omitempty"`
+	PreviewDeployGuard  *PreviewDeployGuard    `json:",omitempty"`
+	// PreviewKeyPairs lists (server -> wildcard cert IDs) that enabling or moving
+	// a preview policy sends to its preview server for the first time (ADR 0088, ADR 0139).
+	PreviewKeyPairs map[string][]string `json:",omitempty"`
 }
 
 // How a change's fingerprint is made, as its record says (ADR 0022).
@@ -1148,6 +1153,13 @@ func (p *Plan) KeyPairs() map[string][]string {
 				if a.Kind == resource.AccessCertificateKey && !slices.Contains(out[sp.Server], a.Address) {
 					out[sp.Server] = append(out[sp.Server], a.Address)
 				}
+			}
+		}
+	}
+	for server, holders := range p.PreviewKeyPairs {
+		for _, h := range holders {
+			if !slices.Contains(out[server], h) {
+				out[server] = append(out[server], h)
 			}
 		}
 	}
@@ -1735,7 +1747,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 			return nil, err
 		}
 	}
-	plan, err := e.plan(ctx, changeID, items, false, planWith{loss: p.LossMove, fleetMove: p.FleetMove, removal: p.Removes, rollout: p.Rollout, empties: p.Empties, unholds: slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Unholds }), reverts: reverts, rollsBackTo: p.RollsBackTo, previewProvenance: p.previewProvenance, previewTeardown: p.previewTeardown})
+	plan, err := e.plan(ctx, changeID, items, false, planWith{loss: p.LossMove, fleetMove: p.FleetMove, removal: p.Removes, rollout: p.Rollout, empties: p.Empties, unholds: slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Unholds }), reverts: reverts, rollsBackTo: p.RollsBackTo, previewProvenance: p.previewProvenance, previewTeardown: p.previewTeardown, previewDeployGuard: p.previewDeployGuard})
 	if err != nil {
 		return nil, err
 	}
@@ -2714,6 +2726,9 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool, remov
 			case it.current != nil:
 				if err := e.deletesEverywhere(ctx, tx, &it); err != nil {
 					return err
+				}
+				if vol, ok := it.current.(*resourcev1.Volume); ok && vol.GetStorageIdentity() != "" {
+					it.storageIdentity = vol.GetStorageIdentity()
 				}
 			}
 			it.keepUnplaced = ed.keepUnplaced
@@ -3822,7 +3837,7 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 	}
 	ref := func(r resource.Ref) string { return fmt.Sprintf("%s|%s|%s", r.Kind, stable(r.Scope), r.Name) }
 
-	plan := &Plan{LossMove: with.loss, FleetMove: with.fleetMove, Removes: removal, Empties: with.empties, Unholds: with.unholds, Notes: lossNotes, PreviewProvenance: with.previewProvenance, PreviewTeardownInfo: with.previewTeardown}
+	plan := &Plan{LossMove: with.loss, FleetMove: with.fleetMove, Removes: removal, Empties: with.empties, Unholds: with.unholds, Notes: lossNotes, PreviewProvenance: with.previewProvenance, PreviewTeardownInfo: with.previewTeardown, PreviewDeployGuard: with.previewDeployGuard}
 	// fp is the fingerprint, and plain the one an earlier version would
 	// have made, which differ only in how they digest a spec.
 	keyed, plain := sha256.New(), sha256.New()
@@ -4360,6 +4375,44 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 					r.Drain, r.StopGrace, r.HealthyWithin, r.Others, r.CantTell, r.EditedRoutes, r.EarlyNetworks, r.Dropped, r.Soak, r.EarlyNames, r.HostNetwork)
 			}
 		}
+		// A route whose only edit is setting proof to "dns" (control-plane-only)
+		// still needs its certificate key checked and confirmed on its servers.
+		steppedOnServer := map[resource.Ref]bool{}
+		for i := range sp.Steps {
+			steppedOnServer[sp.Steps[i].Ref] = true
+		}
+		for _, it := range its {
+			if steppedOnServer[it.ref] || it.spec == nil {
+				continue
+			}
+			rt, ok := it.spec.(*resourcev1.Route)
+			if !ok || rt.GetTls() != "" || rt.GetProof() != "dns" {
+				continue
+			}
+			if cur, ok := it.current.(*resourcev1.Route); ok && cur.GetProof() == "dns" {
+				continue
+			}
+			if keys == nil {
+				keys = e.keysWith(ctx, items)
+			}
+			a, note, err := e.keyFor(ctx, keys, rt, it.ref, server)
+			if err != nil {
+				return nil, err
+			}
+			if a != nil {
+				access[it.id] = append(access[it.id], resource.NewAccess(access[it.id], []resource.Access{*a})...)
+				if plan.PreviewKeyPairs == nil {
+					plan.PreviewKeyPairs = map[string][]string{}
+				}
+				if !slices.Contains(plan.PreviewKeyPairs[server], a.Address) {
+					plan.PreviewKeyPairs[server] = append(plan.PreviewKeyPairs[server], a.Address)
+				}
+				fmt.Fprintf(fp, "proof %s|%s|dns\n", server, ref(it.ref))
+			}
+			if note != nil {
+				keyNotes = append(keyNotes, *note)
+			}
+		}
 		for _, it := range its {
 			if it.ref.Kind != pgreplica.Kind || sp.Offline && (it.removal == nil || it.replicaRemoval() == nil) {
 				continue
@@ -4454,6 +4507,7 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		return nil, err
 	}
 	keyNotes = append(keyNotes, shared...)
+	e.planPreviewZoneKeys(ctx, &keys, items, plan, access, fp)
 	for i := range items {
 		rp := items[i].resourcePlan(actions[items[i].id])
 		rp.MeshPathsOnly = meshPathsOnly(items[i].current, items[i].spec) && !meshReviewedSwitch(items[i].current, items[i].spec)
@@ -5508,6 +5562,9 @@ func (e *Engine) rollBack(ctx context.Context, failed store.Change, edits []Edit
 	// What a move of the failed change stopped, and its dump, the rollback's step of
 	// the database finishes, as nothing else starts what a move stopped.
 	took := readPlan(failed)
+	if took.plan != nil && took.plan.PreviewProvenance != nil {
+		previewServiceStorageIdentities(items, took.plan.PreviewProvenance)
+	}
 	for i := range items {
 		if _, _, move, _ := restoreIn(took, items[i].ref); move != nil {
 			finish := *move
@@ -5610,12 +5667,14 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	var rollsBackTo int
 	var previewProv *previewProvenanceMeta
 	var previewTD *previewTeardownPlan
+	var previewGuard *PreviewDeployGuard
 	if asked != nil && asked.plan != nil {
 		rollsBackTo = asked.plan.RollsBackTo
 		previewProv = asked.plan.PreviewProvenance
 		previewTD = asked.plan.PreviewTeardownInfo
+		previewGuard = asked.plan.PreviewDeployGuard
 	}
-	plan, err := e.plan(ctx, c.ID, items, rollback, planWith{rollsBackTo: rollsBackTo, loss: lossMoveIn(asked), fleetMove: fleetMoveIn(asked), removal: removalIn(asked), waves: wavesIn(asked), empties: emptiesIn(asked), unholds: unholdsIn(asked), reverts: c.Reverts, previewProvenance: previewProv, previewTeardown: previewTD})
+	plan, err := e.plan(ctx, c.ID, items, rollback, planWith{rollsBackTo: rollsBackTo, loss: lossMoveIn(asked), fleetMove: fleetMoveIn(asked), removal: removalIn(asked), waves: wavesIn(asked), empties: emptiesIn(asked), unholds: unholdsIn(asked), reverts: c.Reverts, previewProvenance: previewProv, previewTeardown: previewTD, previewDeployGuard: previewGuard})
 	if err != nil {
 		return nil, err
 	}
@@ -5699,6 +5758,11 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 				if prev, err := tx.GetPreviewByEnvironment(ctx, meta.EnvironmentID); err == nil && store.PreviewIsClosed(prev.State) {
 					return fault.New(ErrStale, "preview %s is already %s, so this pending change cannot be applied. Discard this change or open a new preview instead", prev.EnvironmentName, prev.State)
 				} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+					return err
+				}
+			}
+			if asked != nil && asked.plan != nil && asked.plan.PreviewDeployGuard != nil {
+				if err := VerifyPreviewDeployGuard(ctx, tx.Tx, asked.plan.PreviewDeployGuard); err != nil {
 					return err
 				}
 			}
@@ -5884,6 +5948,11 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 				if err := forgetHooks(ctx, tx, rev.ID, c.ID, by, now, spec == nil); err != nil {
 					return err
 				}
+			}
+		}
+		if !rollback {
+			if err := forgetPreviewZoneKeys(ctx, tx.Tx, items); err != nil {
+				return err
 			}
 		}
 		if !rollback && asked != nil && asked.plan != nil && asked.plan.PreviewProvenance != nil {
@@ -7786,6 +7855,10 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 			it.dockerMaintenance = dockerMaintenanceIn(planned, ref)
 			if vol, ok := it.spec.(*resourcev1.Volume); ok && vol.GetStorageIdentity() != "" {
 				it.storageIdentity = vol.GetStorageIdentity()
+			} else if it.spec == nil {
+				if vol, ok := it.current.(*resourcev1.Volume); ok && vol.GetStorageIdentity() != "" {
+					it.storageIdentity = vol.GetStorageIdentity()
+				}
 			}
 			if it.toolbox != nil {
 				it.servers = ci.Servers
@@ -7797,6 +7870,11 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 				return err
 			}
 			items = append(items, it)
+		}
+		if planned != nil && planned.plan != nil && planned.plan.PreviewDeployGuard != nil {
+			if err := VerifyPreviewDeployGuard(ctx, tx, planned.plan.PreviewDeployGuard); err != nil {
+				return err
+			}
 		}
 		if planned != nil && planned.plan != nil && planned.plan.PreviewProvenance != nil {
 			previewServiceStorageIdentities(items, planned.plan.PreviewProvenance)
@@ -7965,11 +8043,13 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 	}
 	var resumePreviewProv *previewProvenanceMeta
 	var resumePreviewTD *previewTeardownPlan
+	var resumePreviewGuard *PreviewDeployGuard
 	if planned != nil && planned.plan != nil {
 		resumePreviewProv = planned.plan.PreviewProvenance
 		resumePreviewTD = planned.plan.PreviewTeardownInfo
+		resumePreviewGuard = planned.plan.PreviewDeployGuard
 	}
-	plan, err := e.plan(ctx, c.ID, items, false, planWith{fleetMove: move, moveCleanup: cutover, removal: removalIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts, resumed: planned.plan, previewProvenance: resumePreviewProv, previewTeardown: resumePreviewTD})
+	plan, err := e.plan(ctx, c.ID, items, false, planWith{fleetMove: move, moveCleanup: cutover, removal: removalIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts, resumed: planned.plan, previewProvenance: resumePreviewProv, previewTeardown: resumePreviewTD, previewDeployGuard: resumePreviewGuard})
 	if err != nil {
 		defer e.letGo(ctx, changeID)
 		if len(items) > 0 && !slices.ContainsFunc(items, func(it item) bool { return !it.resumeDNSMove }) && ctx.Err() == nil {
@@ -8168,6 +8248,10 @@ func (e *Engine) current(ctx context.Context, tx *store.Tx, c store.Change, aske
 		it.dockerStorageGuard = dockerStorageGuardIn(asked, ref)
 		if vol, ok := it.spec.(*resourcev1.Volume); ok && vol.GetStorageIdentity() != "" {
 			it.storageIdentity = vol.GetStorageIdentity()
+		} else if it.spec == nil {
+			if vol, ok := it.current.(*resourcev1.Volume); ok && vol.GetStorageIdentity() != "" {
+				it.storageIdentity = vol.GetStorageIdentity()
+			}
 		}
 		items = append(items, it)
 	}

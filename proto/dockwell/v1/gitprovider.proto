@@ -303,6 +303,9 @@ message GitHubAppInfo {
   // Where on GitHub the owner grants or accepts the missing permission.
   // An admin's alone.
   string permissions_url = 14;
+  // True when the App or an active installation lacks Pull requests permission
+  // needed for pull request previews (ADR 0139).
+  bool pull_requests_permission_missing = 750;
 }
 
 // GitHubDelivery is whether GitHub's deliveries reach the panel, and so whether
@@ -355,6 +358,8 @@ message GitHubInstallation {
   string settings_url = 10;
   // True when this installation has not yet granted Checks write permission.
   bool checks_permission_missing = 11;
+  // True when this installation has not yet granted Pull requests permission (ADR 0139).
+  bool pull_requests_permission_missing = 750;
 }
 
 // ListGitRepositoriesRequest names a project.

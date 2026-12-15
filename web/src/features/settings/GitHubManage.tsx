@@ -200,6 +200,39 @@ export function GitHubManageSheet({
           >
             {t`Grant Checks (read and write) on GitHub so Dockwell can report CI deploy status on commits and pull requests.`}
           </Callout>
+        ) : app.pullRequestsPermissionMissing ? (
+          <Callout
+            tone="warning"
+            title={t`Missing Pull requests permission`}
+            actions={
+              <>
+                {app.permissionsUrl ? (
+                  <ButtonLink
+                    size="sm"
+                    variant="secondary"
+                    icon="external"
+                    href={app.permissionsUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {t`Update permissions on GitHub`}
+                  </ButtonLink>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon="refresh"
+                  loading={busy === "refresh"}
+                  onClick={() => void refresh()}
+                  {...mayRefresh.off}
+                >
+                  <Trans>Check again</Trans>
+                </Button>
+              </>
+            }
+          >
+            {t`Grant Pull requests (read and write) and subscribe to the pull_request event on GitHub so Dockwell can open pull request previews.`}
+          </Callout>
         ) : null}
 
         <section className="github-manage-part" aria-labelledby="github-installed">

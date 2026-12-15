@@ -7299,6 +7299,41 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/previews/{id}:approve:
+        post:
+            tags:
+                - PreviewService
+            description: |-
+                ApprovePreview authorizes one exact commit and capability set for a pull
+                 request preview and deploys it. Fork commits require a fresh passkey assertion.
+            operationId: PreviewService_ApprovePreview
+            parameters:
+                - name: id
+                  in: path
+                  description: Preview ID, preview environment ID, preview environment
+                    name, or pull request number.
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/ApprovePreviewRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ApprovePreviewResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/previews/{id}:close:
         post:
             tags:
@@ -7363,6 +7398,41 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/RedeployPreviewResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/previews/{id}:revoke:
+        post:
+            tags:
+                - PreviewService
+            description: |-
+                RevokePreviewAuthorization revokes an active commit authorization for a preview.
+                 Further deploys of that commit stop while any running generation keeps serving.
+            operationId: PreviewService_RevokePreviewAuthorization
+            parameters:
+                - name: id
+                  in: path
+                  description: Preview ID, preview environment ID, preview environment
+                    name, or pull request number.
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/RevokePreviewAuthorizationRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/RevokePreviewAuthorizationResponse'
                 default:
                     description: Default error response
                     content:
@@ -15005,6 +15075,45 @@ components:
                         The change: applying, with its steps queued; or applied, when it had
                          no steps to run.
             description: ApplyChangeResponse carries the change as it starts applying.
+        ApprovePreviewRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                    description: Preview ID, preview environment ID, preview environment
+                        name, or pull request number.
+                project:
+                    type: string
+                    description: Project, by name or ID, when id is a name or pull
+                        request number.
+                commit:
+                    type: string
+                    description: Exact full Git commit SHA being authorized.
+                capabilities:
+                    type: array
+                    items:
+                        type: string
+                    description: Capabilities to grant (defaults to ["deploy"]; only
+                        "deploy" is available in slice 2).
+                proof:
+                    type: string
+                    description: Passkey step-up proof, required for every fork pull
+                        request commit.
+                environment:
+                    type: string
+                    description: Source environment, by name or ID, when addressing
+                        by pull request number.
+            description: ApprovePreviewRequest authorizes one exact commit and capability
+                set for a preview.
+        ApprovePreviewResponse:
+            type: object
+            properties:
+                preview:
+                    $ref: '#/components/schemas/Preview'
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: ApprovePreviewResponse returns the updated preview and the
+                deploy change if started.
         ArchiveJob:
             type: object
             properties:
@@ -16319,6 +16428,7 @@ components:
                         - STEP_UP_ACTION_INVITE_TERMINAL_JOIN
                         - STEP_UP_ACTION_ACCEPT_TERMINAL_JOIN
                         - STEP_UP_ACTION_DOWNLOAD_BACKUP
+                        - STEP_UP_ACTION_APPROVE_FORK_PREVIEW
                     type: string
                     description: The action.
                     format: enum
@@ -29303,6 +29413,11 @@ components:
                     description: |-
                         Where on GitHub the owner grants or accepts the missing permission.
                          An admin's alone.
+                pullRequestsPermissionMissing:
+                    type: boolean
+                    description: |-
+                        True when the App or an active installation lacks Pull requests permission
+                         needed for pull request previews (ADR 0139).
             description: |-
                 GitHubAppInfo is a connected GitHub App, as anyone may see it: its key and webhook
                  secret are never in an answer.
@@ -29376,6 +29491,10 @@ components:
                     type: boolean
                     description: True when this installation has not yet granted Checks
                         write permission.
+                pullRequestsPermissionMissing:
+                    type: boolean
+                    description: True when this installation has not yet granted Pull
+                        requests permission (ADR 0139).
             description: GitHubInstallation is where a GitHub App is installed.
         GitHubInstallationReach:
             type: object
@@ -32873,7 +32992,36 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/Preview'
-            description: ListPreviewsResponse returns matching previews.
+                policy:
+                    allOf:
+                        - $ref: '#/components/schemas/PreviewPolicy'
+                    description: Active preview policy for the requested source environment
+                        (or project's default preview source).
+                sourceEnvironmentId:
+                    type: string
+                    description: Source environment ID and name that policy belongs
+                        to.
+                sourceEnvironmentName:
+                    type: string
+                editorWarning:
+                    type: string
+                    description: Non-empty when the policy's effective editor lost
+                        deploy rights or had grants narrowed.
+                pullRequestsPermissionMissing:
+                    type: boolean
+                    description: 'True when a GitHub App installation for the policy''s
+                        repository lacks pull_requests: read.'
+                permissionsUrl:
+                    type: string
+                    description: URL on GitHub where an owner can grant the missing
+                        pull_requests permission.
+                activeCount:
+                    type: integer
+                    description: Active preview count occupying slots in this project.
+                    format: uint32
+            description: |-
+                ListPreviewsResponse returns matching previews and, when scoped to a
+                 project or source environment, the active preview policy and status.
         ListProviderLinksResponse:
             type: object
             properties:
@@ -34723,6 +34871,11 @@ components:
                 summary:
                     type: string
                     description: Optional summary for the change.
+                pullRequest:
+                    type: integer
+                    description: Pull request number to open a new generation for
+                        by hand (optional; leave 0 for branch previews).
+                    format: uint32
             description: OpenPreviewRequest asks to plan a new branch preview from
                 a source environment.
         OpenPreviewResponse:
@@ -36587,6 +36740,30 @@ components:
                 summary:
                     type: string
                     description: Optional summary for the change.
+                repositoryId:
+                    type: string
+                    description: GitHub numeric repository ID for pull request previews
+                        (optional when repository is named).
+                repository:
+                    type: string
+                    description: GitHub repository full name ("owner/repo") for pull
+                        request previews.
+                selection:
+                    enum:
+                        - PREVIEW_SELECTION_UNSPECIFIED
+                        - PREVIEW_SELECTION_ALL
+                        - PREVIEW_SELECTION_LABEL
+                    type: string
+                    description: Which pull requests are selected (default PREVIEW_SELECTION_ALL
+                        when a repository is set).
+                    format: enum
+                label:
+                    type: string
+                    description: Pull request label required when selection is PREVIEW_SELECTION_LABEL.
+                includeDrafts:
+                    type: boolean
+                    description: Whether draft pull requests are selected for previews
+                        (default false).
             description: PlanPreviewPolicyRequest asks to plan setting preview rules
                 on a source environment.
         PlanPreviewPolicyResponse:
@@ -37807,6 +37984,67 @@ components:
                     description: When the preview was closed or expired. Unset while
                         active.
                     format: date-time
+                pullRequestTitle:
+                    type: string
+                    description: Pull request title on GitHub (empty for branch previews).
+                pullRequestAuthor:
+                    type: string
+                    description: Pull request author login on GitHub.
+                pullRequestUrl:
+                    type: string
+                    description: Pull request HTML URL on GitHub.
+                fork:
+                    type: boolean
+                    description: True when the pull request head comes from a fork
+                        repository.
+                baseRepositoryId:
+                    type: string
+                    description: Base repository numeric ID on GitHub.
+                headRepositoryId:
+                    type: string
+                    description: Head repository numeric ID on GitHub.
+                headCommit:
+                    type: string
+                    description: Latest head commit SHA observed on GitHub (may be
+                        newer than deployed commit).
+                waitingReasonCode:
+                    type: string
+                    description: Structured waiting reason code when waiting or when
+                        a newer head waits for approval.
+                capabilities:
+                    type: array
+                    items:
+                        type: string
+                    description: Fixed capability set granted to this generation (e.g.
+                        ["deploy"]).
+                authorizedCommit:
+                    type: string
+                    description: Commit SHA currently authorized for this generation,
+                        if any.
+                authorizedBy:
+                    type: string
+                    description: Actor who authorized the current commit.
+                authorizedById:
+                    type: string
+                    description: User ID of the authorizer.
+                authorizationRevoked:
+                    type: boolean
+                    description: True when the latest authorization for the head commit
+                        was revoked.
+                checkRunUrl:
+                    type: string
+                    description: URL of the GitHub Check Run for the current head
+                        commit, if posted.
+                headPushedBy:
+                    type: string
+                    description: GitHub login of who pushed the latest head commit,
+                        when known.
+                changedFiles:
+                    type: array
+                    items:
+                        type: string
+                    description: Changed files in the pull request (for review on
+                        the approval sheet).
             description: Preview describes one preview generation, active or closed
                 as a tombstone.
         PreviewBackupResponse:
@@ -37879,6 +38117,18 @@ components:
                     format: uint32
             description: PreviewDockerCleanupResponse reports eligible and protected
                 artifacts on one page.
+        PreviewGrant:
+            type: object
+            properties:
+                projectId:
+                    type: string
+                    description: Project ID, or empty for an install-wide grant.
+                role:
+                    type: string
+                    description: 'Role held: owner, admin, developer, or viewer.'
+            description: |-
+                PreviewGrant records one grant held by the policy's effective editor when the
+                 policy was last saved (ADR 0139, section 7).
         PreviewPolicy:
             type: object
             properties:
@@ -37906,6 +38156,42 @@ components:
                     type: string
                     description: DNS provider name used to publish preview routes
                         and the zone's wildcard certificate.
+                repositoryId:
+                    type: string
+                    description: GitHub numeric repository ID selected for pull request
+                        previews (ADR 0139, slice 2).
+                repositoryName:
+                    type: string
+                    description: GitHub repository full name ("owner/repo") for display
+                        alongside repository_id.
+                selection:
+                    enum:
+                        - PREVIEW_SELECTION_UNSPECIFIED
+                        - PREVIEW_SELECTION_ALL
+                        - PREVIEW_SELECTION_LABEL
+                    type: string
+                    description: Which pull requests are selected for previews (default
+                        PREVIEW_SELECTION_ALL when repository_id is set).
+                    format: enum
+                label:
+                    type: string
+                    description: Pull request label required when selection is PREVIEW_SELECTION_LABEL.
+                includeDrafts:
+                    type: boolean
+                    description: Whether draft pull requests are selected for previews
+                        (false by default).
+                editorUserId:
+                    readOnly: true
+                    type: string
+                    description: Engine-written user ID of the person who last saved
+                        this policy (ADR 0139, section 7).
+                editorGrants:
+                    readOnly: true
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/PreviewGrant'
+                    description: Engine-written snapshot of the effective editor's
+                        grants when they last saved this policy.
             description: PreviewPolicy configures preview environments built from
                 a source environment (ADR 0139).
         PreviewServerLossResponse:
@@ -37962,6 +38248,12 @@ components:
                 commit:
                     type: string
                     description: Pinned Git commit SHA deployed in this generation.
+                capabilities:
+                    type: array
+                    items:
+                        type: string
+                    description: Fixed capability set granted to this preview generation
+                        (ADR 0139, section 7).
             description: PreviewSource records engine-written provenance for a preview
                 environment (ADR 0139).
         PreviewTestAddressResponse:
@@ -39172,6 +39464,10 @@ components:
                         - $ref: '#/components/schemas/BuildRegistry'
                     description: For a project, the private repository and saved login
                         name used for image delivery.
+                previewsEnabled:
+                    type: boolean
+                    description: For an environment, true when preview rules are enabled
+                        (ADR 0139).
             description: Resource is one managed resource, as its latest revision
                 has it.
         ResourceRef:
@@ -39630,6 +39926,34 @@ components:
                     description: How many sessions were revoked.
                     format: int32
             description: RevokeOtherSessionsResponse says how many sessions ended.
+        RevokePreviewAuthorizationRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                    description: Preview ID, preview environment ID, preview environment
+                        name, or pull request number.
+                project:
+                    type: string
+                    description: Project, by name or ID, when id is a name or pull
+                        request number.
+                commit:
+                    type: string
+                    description: Commit SHA to revoke (optional; defaults to the preview's
+                        current head commit).
+                environment:
+                    type: string
+                    description: Source environment, by name or ID, when addressing
+                        by pull request number.
+            description: RevokePreviewAuthorizationRequest revokes an active authorization
+                for a preview.
+        RevokePreviewAuthorizationResponse:
+            type: object
+            properties:
+                preview:
+                    $ref: '#/components/schemas/Preview'
+            description: RevokePreviewAuthorizationResponse returns the updated preview
+                after revocation.
         RevokeSessionRequest:
             type: object
             properties:

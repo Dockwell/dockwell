@@ -66,6 +66,29 @@ type CheckRun struct {
 	HTMLURL    string `json:"html_url"`
 }
 
+// PullRequest is a pull request held by the stand-in for preview tests and e2e (ADR 0139).
+type PullRequest struct {
+	Repo        string     `json:"repo"`
+	Number      uint32     `json:"number"`
+	State       string     `json:"state"` // "open" or "closed"
+	Title       string     `json:"title"`
+	Draft       bool       `json:"draft"`
+	Merged      bool       `json:"merged"`
+	Author      string     `json:"author"`
+	AuthorID    int64      `json:"author_id"`
+	Branch      string     `json:"branch"`
+	HeadSHA     string     `json:"head_sha"`
+	BaseRepoID  int64      `json:"base_repo_id"`
+	HeadRepoID  int64      `json:"head_repo_id"`
+	Labels      []string   `json:"labels"`
+	Files       []string   `json:"files"`
+	ClosedAt    *time.Time `json:"closed_at,omitempty"`
+	UpdatedAt   *time.Time `json:"updated_at,omitempty"`
+	HTMLURL     string     `json:"html_url,omitempty"`
+	SenderLogin string     `json:"sender_login,omitempty"`
+	SenderID    int64      `json:"sender_id,omitempty"`
+}
+
 // Server is the stand-in.
 type Server struct {
 	key *rsa.PrivateKey
@@ -91,6 +114,10 @@ type Server struct {
 	// repoCheckErrors simulates repo-specific check-run errors (e.g. archived 403)
 	// while the installation still holds checks: write.
 	repoCheckErrors map[string]repoCheckErr
+	// prs holds pull requests keyed by lowercase repo full name -> PR number.
+	prs map[string]map[uint32]*PullRequest
+	// failNextPRRead causes the next GET /pulls or GET /pulls/:n to fail with 503.
+	failNextPRRead bool
 }
 
 type repoCheckErr struct {
@@ -120,8 +147,9 @@ func New() (*Server, error) {
 		key:         k,
 		codes:       map[string]manifest{},
 		secret:      "e2e-webhook-secret",
-		permissions: map[string]string{"contents": "read", "metadata": "read", "checks": "write"},
+		permissions: map[string]string{"contents": "read", "metadata": "read", "checks": "write", "pull_requests": "write"},
 		nextCheck:   500,
+		prs:         map[string]map[uint32]*PullRequest{},
 	}, nil
 }
 
@@ -184,6 +212,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.setRepos(w, r)
 	case r.Method == http.MethodPost && p == "/_push":
 		s.push(w, r)
+	case r.Method == http.MethodPost && p == "/_pr":
+		s.handleSeedPR(w, r)
 	case r.Method == http.MethodPost && p == "/_permissions":
 		s.setPermissions(w, r)
 	case r.Method == http.MethodGet && p == "/_check-runs":
@@ -209,6 +239,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleCheckRuns(w, r)
+	case strings.HasPrefix(p, "/repos/") && strings.Contains(p, "/pulls"):
+		if !s.byToken(r) {
+			refuse(w, http.StatusUnauthorized, "Bad credentials")
+			return
+		}
+		s.handlePulls(w, r)
+	case strings.HasPrefix(p, "/repos/") && r.Method == http.MethodGet && strings.Count(strings.TrimPrefix(p, "/repos/"), "/") == 1:
+		if !s.byToken(r) {
+			refuse(w, http.StatusUnauthorized, "Bad credentials")
+			return
+		}
+		s.handleGetRepo(w, r)
 	case strings.HasPrefix(p, "/app"):
 		if !s.asApp(r) {
 			refuse(w, http.StatusUnauthorized, "A JSON web token could not be decoded")
@@ -615,4 +657,258 @@ func (s *Server) handleCheckRuns(w http.ResponseWriter, r *http.Request) {
 	default:
 		refuse(w, http.StatusNotFound, "Not Found")
 	}
+}
+
+// SetPullRequest stores or updates a pull request in the stand-in for Go tests.
+func (s *Server) SetPullRequest(pr PullRequest) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.prs == nil {
+		s.prs = map[string]map[uint32]*PullRequest{}
+	}
+	key := strings.ToLower(pr.Repo)
+	if s.prs[key] == nil {
+		s.prs[key] = map[uint32]*PullRequest{}
+	}
+	if pr.State == "" {
+		pr.State = "open"
+	}
+	if pr.BaseRepoID == 0 {
+		pr.BaseRepoID = s.repoIDLocked(pr.Repo)
+	}
+	if pr.HeadRepoID == 0 {
+		pr.HeadRepoID = pr.BaseRepoID
+	}
+	if pr.Author == "" {
+		pr.Author = "octocat"
+	}
+	if pr.HTMLURL == "" {
+		pr.HTMLURL = fmt.Sprintf("https://github.com/%s/pull/%d", pr.Repo, pr.Number)
+	}
+	cp := pr
+	s.prs[key][pr.Number] = &cp
+}
+
+// DeletePullRequest removes a pull request so GET returns 404.
+func (s *Server) DeletePullRequest(repo string, number uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if m := s.prs[strings.ToLower(repo)]; m != nil {
+		delete(m, number)
+	}
+}
+
+// FailNextPRRead causes the next pull request API read to return 503.
+func (s *Server) FailNextPRRead() {
+	s.mu.Lock()
+	s.failNextPRRead = true
+	s.mu.Unlock()
+}
+
+func (s *Server) repoIDLocked(fullName string) int64 {
+	for i, r := range s.repos {
+		if strings.EqualFold(r.FullName, fullName) {
+			return int64(100 + i)
+		}
+	}
+	return 100
+}
+
+func (s *Server) handleGetRepo(w http.ResponseWriter, r *http.Request) {
+	repo := strings.TrimPrefix(r.URL.Path, "/repos/")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, rp := range s.repos {
+		if strings.EqualFold(rp.FullName, repo) {
+			write(w, map[string]any{
+				"id": 100 + i, "full_name": rp.FullName, "private": rp.Private, "default_branch": rp.DefaultBranch,
+			})
+			return
+		}
+	}
+	refuse(w, http.StatusNotFound, "Not Found")
+}
+
+func (s *Server) handlePulls(w http.ResponseWriter, r *http.Request) {
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/repos/"), "/")
+	if len(parts) < 3 || parts[2] != "pulls" {
+		refuse(w, http.StatusNotFound, "Not Found")
+		return
+	}
+	repo := parts[0] + "/" + parts[1]
+	s.mu.Lock()
+	perm := s.permissions["pull_requests"]
+	hasPR := perm == "read" || perm == "write"
+	failNow := s.failNextPRRead
+	s.failNextPRRead = false
+	s.mu.Unlock()
+	if !hasPR {
+		refuse(w, http.StatusForbidden, "Resource not accessible by integration")
+		return
+	}
+	if failNow {
+		refuse(w, http.StatusServiceUnavailable, "Service Unavailable")
+		return
+	}
+	switch {
+	case r.Method == http.MethodGet && len(parts) == 3:
+		state := r.URL.Query().Get("state")
+		if state == "" {
+			state = "open"
+		}
+		s.mu.Lock()
+		var list []map[string]any
+		for _, pr := range s.prs[strings.ToLower(repo)] {
+			if state == "all" || pr.State == state {
+				list = append(list, prJSON(pr))
+			}
+		}
+		s.mu.Unlock()
+		if list == nil {
+			list = []map[string]any{}
+		}
+		write(w, list)
+	case r.Method == http.MethodGet && len(parts) == 4:
+		num, err := strconv.ParseUint(parts[3], 10, 32)
+		if err != nil {
+			refuse(w, http.StatusNotFound, "Not Found")
+			return
+		}
+		s.mu.Lock()
+		pr := s.prs[strings.ToLower(repo)][uint32(num)]
+		s.mu.Unlock()
+		if pr == nil {
+			refuse(w, http.StatusNotFound, "Not Found")
+			return
+		}
+		write(w, prJSON(pr))
+	case r.Method == http.MethodGet && len(parts) == 5 && parts[4] == "files":
+		num, err := strconv.ParseUint(parts[3], 10, 32)
+		if err != nil {
+			refuse(w, http.StatusNotFound, "Not Found")
+			return
+		}
+		s.mu.Lock()
+		pr := s.prs[strings.ToLower(repo)][uint32(num)]
+		var files []string
+		if pr != nil {
+			files = slices.Clone(pr.Files)
+		}
+		s.mu.Unlock()
+		if pr == nil {
+			refuse(w, http.StatusNotFound, "Not Found")
+			return
+		}
+		out := make([]map[string]any, 0, len(files))
+		for _, f := range files {
+			out = append(out, map[string]any{"filename": f})
+		}
+		write(w, out)
+	default:
+		refuse(w, http.StatusNotFound, "Not Found")
+	}
+}
+
+func prJSON(pr *PullRequest) map[string]any {
+	labels := make([]map[string]string, 0, len(pr.Labels))
+	for _, l := range pr.Labels {
+		labels = append(labels, map[string]string{"name": l})
+	}
+	var headRepo any
+	if pr.HeadRepoID != 0 {
+		headRepo = map[string]any{"id": pr.HeadRepoID, "full_name": pr.Repo}
+	}
+	out := map[string]any{
+		"number":   pr.Number,
+		"state":    pr.State,
+		"title":    pr.Title,
+		"draft":    pr.Draft,
+		"merged":   pr.Merged,
+		"html_url": pr.HTMLURL,
+		"user":     map[string]any{"id": pr.AuthorID, "login": pr.Author},
+		"labels":   labels,
+		"base": map[string]any{
+			"ref":  "main",
+			"repo": map[string]any{"id": pr.BaseRepoID, "full_name": pr.Repo},
+		},
+		"head": map[string]any{
+			"ref":  pr.Branch,
+			"sha":  pr.HeadSHA,
+			"repo": headRepo,
+		},
+	}
+	if pr.ClosedAt != nil {
+		out["closed_at"] = pr.ClosedAt.UTC().Format(time.RFC3339)
+	}
+	if pr.UpdatedAt != nil {
+		out["updated_at"] = pr.UpdatedAt.UTC().Format(time.RFC3339)
+	} else {
+		out["updated_at"] = time.Now().UTC().Format(time.RFC3339)
+	}
+	return out
+}
+
+// handleSeedPR stores/updates a PR in the stand-in and, if action is non-empty,
+// delivers a signed pull_request webhook event to the App's webhook URL.
+func (s *Server) handleSeedPR(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		PullRequest
+		Action  string `json:"action"`
+		Deliver bool   `json:"deliver"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	s.SetPullRequest(body.PullRequest)
+	if !body.Deliver && body.Action == "" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	action := body.Action
+	if action == "" {
+		action = "opened"
+	}
+	s.mu.Lock()
+	app, secret := s.app, s.secret
+	stored := s.prs[strings.ToLower(body.Repo)][body.Number]
+	s.mu.Unlock()
+	if app == nil {
+		http.Error(w, "no App was made", http.StatusNotFound)
+		return
+	}
+	senderLogin := body.SenderLogin
+	if senderLogin == "" {
+		senderLogin = stored.Author
+	}
+	senderID := body.SenderID
+	if senderID == 0 {
+		senderID = stored.AuthorID
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"action":       action,
+		"number":       stored.Number,
+		"pull_request": prJSON(stored),
+		"repository":   map[string]any{"id": stored.BaseRepoID, "full_name": stored.Repo},
+		"installation": map[string]any{"id": installation},
+		"sender":       map[string]any{"id": senderID, "login": senderLogin},
+	})
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(payload)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, app.Hook.URL, bytes.NewReader(payload))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-GitHub-Event", "pull_request")
+	req.Header.Set("X-GitHub-Delivery", rand.Text())
+	req.Header.Set("X-Hub-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer res.Body.Close()
+	w.WriteHeader(res.StatusCode)
 }

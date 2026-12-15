@@ -134,6 +134,9 @@ const (
 	// "chg_…:fingerprint".
 	StepUpApproveChange    StepUpAction = "change.approve"
 	StepUpApplyHostToolbox StepUpAction = "change.host-toolbox"
+	// StepUpApproveForkPreview approves one exact commit of a fork pull request
+	// preview (ADR 0139, section 7). Its target is "prv_…:<commit>". Always asks.
+	StepUpApproveForkPreview StepUpAction = "preview.approve_fork"
 	// StepUpMakeWayBackIn makes a file or a folder that's a way back onto a server.
 	// Its target is the server's ID and the path, as for a save.
 	StepUpMakeWayBackIn StepUpAction = "file.make_way_back_in"
@@ -290,6 +293,7 @@ var stepUpActions = map[StepUpAction]struct {
 	StepUpChangeEmail:            {"changing your email to", true},
 	StepUpDownloadCertificateKey: {"downloading the private key of", true},
 	StepUpDownloadBackup:         {"downloading backup", true},
+	StepUpApproveForkPreview:     {"approving fork pull request preview", true},
 }
 
 // doing says what a step-up confirms, such as "revealing sec_…".

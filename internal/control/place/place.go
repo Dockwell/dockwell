@@ -133,6 +133,9 @@ func (pl *Placer) Of(ctx context.Context, objectID string) ([]Place, error) {
 		if err != nil {
 			return nil, err
 		}
+		if src, serr := pl.scoped(ctx, p.SourceEnvironmentID); serr == nil {
+			return []Place{src}, nil
+		}
 		return []Place{{Project: p.ProjectID, Environment: p.SourceEnvironmentID}}, nil
 	case id.Change:
 		c, err := tx.GetChange(ctx, objectID)
