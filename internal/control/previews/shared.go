@@ -6,15 +6,12 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
 	"connectrpc.com/connect"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/control/place"
@@ -143,8 +140,9 @@ func (h *Handler) HandleSourceProtected(ctx context.Context, sourceEnvID string)
 }
 
 // reconcileSharedValueStrips scans every non-closed preview whose shared values
-// must be stripped (either durably marked shared_strip_owed or holding
-// shared-values while its source environment is protected without applicable
+// must be stripped (either durably marked shared_strip_owed, tracking an
+// in-flight/failed strip_change_id, or still holding shared values in its live
+// environment while its source environment is protected without applicable
 // protected-made marks) and drives each one to completion (H1).
 func (h *Handler) reconcileSharedValueStrips(ctx context.Context) {
 	h.reconcileSharedValueStripsForSource(ctx, "")
@@ -155,7 +153,10 @@ func (h *Handler) reconcileSharedValueStripsForSource(ctx context.Context, onlyS
 		return
 	}
 	sys := revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic}
-	var candidates []store.Preview
+	var (
+		candidates      []store.Preview
+		protectedChecks []store.Preview
+	)
 	if err := h.db.View(ctx, func(tx *store.Tx) error {
 		filter := store.PreviewFilter{
 			SourceEnvironmentID: onlySourceEnvID,
@@ -172,12 +173,8 @@ func (h *Handler) reconcileSharedValueStripsForSource(ctx context.Context, onlyS
 			if store.PreviewIsClosed(p.State) || p.State == store.PreviewClosing {
 				continue
 			}
-			hasShared := slices.Contains(store.SplitPreviewCapabilities(p.Capabilities), "shared-values")
-			if p.SharedStripOwed {
+			if p.SharedStripOwed || p.StripChangeID != "" {
 				candidates = append(candidates, p)
-				continue
-			}
-			if !hasShared {
 				continue
 			}
 			prot, seen := protectedCache[p.SourceEnvironmentID]
@@ -203,7 +200,9 @@ func (h *Handler) reconcileSharedValueStripsForSource(ctx context.Context, onlyS
 				hasProtectedMarksCache[p.SourceEnvironmentID] = hasProtMark
 			}
 			if !hasProtMark {
-				candidates = append(candidates, p)
+				// H1: check live environment state (not only p.Capabilities) so a
+				// preview whose row lost the flag or capability is still found.
+				protectedChecks = append(protectedChecks, p)
 			}
 		}
 		return nil
@@ -211,6 +210,12 @@ func (h *Handler) reconcileSharedValueStripsForSource(ctx context.Context, onlyS
 		h.logger.WarnContext(ctx, "could not list previews needing shared values removed",
 			slog.String("source", onlySourceEnvID), slog.String("error", err.Error()))
 		return
+	}
+	for i := range protectedChecks {
+		p := protectedChecks[i]
+		if envLive, holdsShared := h.engine.PreviewHoldsSourceSharedValues(ctx, p.EnvironmentID, p.SourceEnvironmentID); envLive && holdsShared {
+			candidates = append(candidates, p)
+		}
 	}
 	for i := range candidates {
 		if ctx.Err() != nil {
@@ -223,71 +228,113 @@ func (h *Handler) reconcileSharedValueStripsForSource(ctx context.Context, onlyS
 	}
 }
 
-const teardownBlockedSharedValuesWarning = "Shared values from the now-protected source environment are still present in this preview because automatic teardown paused. Review and apply the teardown change (or remove outside changes and close the preview) to remove them."
+const (
+	teardownBlockedSharedValuesWarning = "Shared values from the now-protected source are still present because automatic teardown paused. Apply the teardown plan to close this preview."
+	teardownBlockedDefaultReason       = "Automatic teardown paused because the plan needs a person. Review and apply the teardown change."
+	teardownBlockedStripFailedWarning  = "Shared values could not be removed because automatic teardown paused. Apply the teardown plan to close this preview."
+)
 
 func (h *Handler) stripOnePreviewSharedValues(ctx context.Context, previewID string, sys revision.By) {
-	var (
-		p            store.Preview
-		envLive      bool
-		envHasShared bool
-		changeState  string
-	)
-	if err := h.db.View(ctx, func(tx *store.Tx) error {
-		var err error
-		p, err = tx.GetPreview(ctx, previewID)
-		if err != nil {
-			return err
-		}
-		if r, rerr := tx.GetResourceByID(ctx, p.EnvironmentID); rerr == nil && r.Spec != nil {
-			envLive = true
-			var es resourcev1.Environment
-			if proto.Unmarshal(r.Spec, &es) == nil && es.GetPreview() != nil {
-				envHasShared = slices.Contains(es.GetPreview().GetCapabilities(), "shared-values")
+	readRow := func() (p store.Preview, changeState, stripState string, ok bool) {
+		err := h.db.View(ctx, func(tx *store.Tx) error {
+			var gerr error
+			p, gerr = tx.GetPreview(ctx, previewID)
+			if gerr != nil {
+				return gerr
 			}
-		}
-		if p.ChangeID != "" {
-			if ch, cerr := tx.GetChange(ctx, p.ChangeID); cerr == nil {
-				changeState = ch.State
-			}
-		}
-		return nil
-	}); err != nil {
-		return
-	}
-	if store.PreviewIsClosed(p.State) || p.State == store.PreviewClosing {
-		return
-	}
-	// First sync any completed change so a finished deploy transitions to active
-	// before we decide whether the preview is busy or already stripped.
-	if p.ChangeID != "" && changeState != store.ChangeApplying && changeState != store.ChangePlanned {
-		p = h.syncState(ctx, p)
-		// Re-read envLive/envHasShared after syncState.
-		_ = h.db.View(ctx, func(tx *store.Tx) error {
-			if fresh, gerr := tx.GetPreview(ctx, previewID); gerr == nil {
-				p = fresh
-			}
-			envLive, envHasShared = false, false
-			if r, rerr := tx.GetResourceByID(ctx, p.EnvironmentID); rerr == nil && r.Spec != nil {
-				envLive = true
-				var es resourcev1.Environment
-				if proto.Unmarshal(r.Spec, &es) == nil && es.GetPreview() != nil {
-					envHasShared = slices.Contains(es.GetPreview().GetCapabilities(), "shared-values")
-				}
-			}
-			changeState = ""
 			if p.ChangeID != "" {
 				if ch, cerr := tx.GetChange(ctx, p.ChangeID); cerr == nil {
 					changeState = ch.State
 				}
 			}
+			if p.StripChangeID != "" {
+				if ch, cerr := tx.GetChange(ctx, p.StripChangeID); cerr == nil {
+					stripState = ch.State
+				}
+			}
 			return nil
 		})
+		return p, changeState, stripState, err == nil
 	}
-	if store.PreviewIsClosed(p.State) || p.State == store.PreviewClosing {
+
+	p, changeState, stripState, ok := readRow()
+	if !ok || store.PreviewIsClosed(p.State) || p.State == store.PreviewClosing {
 		return
 	}
 
-	// Ensure shared_strip_owed is durably set on the row before attempting to strip.
+	// H1 (decision 2): check any recorded strip change BEFORE any branch that
+	// clears SharedStripOwed. Never clear the flag while a strip is planned or
+	// applying, because commitOwned writes the stripped spec before agent steps run.
+	if p.StripChangeID != "" {
+		switch stripState {
+		case store.ChangeApplying, store.ChangePlanned:
+			return
+		case store.ChangeApplied:
+			if p.State != store.PreviewTeardownBlocked && p.ChangeID == p.StripChangeID {
+				_ = h.syncState(ctx, p)
+				return
+			}
+			h.finishPreviewStripApplied(ctx, p, sys)
+			return
+		case store.ChangeFailed:
+			if p.State == store.PreviewTeardownBlocked {
+				origState, origChangeID := p.State, p.ChangeID
+				p.StripChangeID = ""
+				_, holds := h.engine.PreviewHoldsSourceSharedValues(ctx, p.EnvironmentID, p.SourceEnvironmentID)
+				p.SharedStripOwed = holds
+				p.WaitingReasonCode = revision.PreviewReasonTeardownBlocked
+				p.WaitingReason = teardownBlockedStripFailedWarning
+				_ = h.db.Update(ctx, func(tx *store.Tx) error {
+					_, err := tx.UpdatePreviewIf(ctx, p, origState, origChangeID)
+					return err
+				})
+				return
+			}
+			// H1 (decision 1): a strip never rolls back into shared values; if it
+			// fails, tear the preview down cleanly.
+			h.teardownForFailedStrip(ctx, p, sys)
+			return
+		default:
+			// Discarded or missing strip change: clear StripChangeID and re-plan below.
+			origState, origChangeID := p.State, p.ChangeID
+			p.StripChangeID = ""
+			_ = h.db.Update(ctx, func(tx *store.Tx) error {
+				_, err := tx.UpdatePreviewIf(ctx, p, origState, origChangeID)
+				return err
+			})
+		}
+	}
+
+	// H1 (decision 2): busy check on any in-flight deploy sits BEFORE any branch
+	// that clears SharedStripOwed.
+	if p.ChangeID != "" && changeState == store.ChangeApplying {
+		if !p.SharedStripOwed {
+			origState, origChangeID := p.State, p.ChangeID
+			p.SharedStripOwed = true
+			_ = h.db.Update(ctx, func(tx *store.Tx) error {
+				_, err := tx.UpdatePreviewIf(ctx, p, origState, origChangeID)
+				return err
+			})
+		}
+		return
+	}
+
+	// Sync any completed non-strip change before deciding whether shared values remain.
+	if p.ChangeID != "" && changeState != store.ChangeApplying && changeState != store.ChangePlanned {
+		p = h.syncState(ctx, p)
+		p, changeState, stripState, ok = readRow()
+		if !ok || store.PreviewIsClosed(p.State) || p.State == store.PreviewClosing {
+			return
+		}
+		if p.StripChangeID != "" && (stripState == store.ChangeApplying || stripState == store.ChangePlanned) {
+			return
+		}
+		if p.ChangeID != "" && changeState == store.ChangeApplying {
+			return
+		}
+	}
+
+	// Ensure shared_strip_owed is durably set on the row before checking/planning.
 	if !p.SharedStripOwed {
 		origState, origChangeID := p.State, p.ChangeID
 		p.SharedStripOwed = true
@@ -297,36 +344,17 @@ func (h *Handler) stripOnePreviewSharedValues(ctx context.Context, previewID str
 		})
 	}
 
-	// If the environment is not live or its live spec already dropped shared-values,
-	// clear shared-values and shared_strip_owed directly.
-	if !envLive || !envHasShared {
-		origState, origChangeID := p.State, p.ChangeID
-		p.Capabilities = dropSharedValuesCap(p.Capabilities)
-		p.SharedStripOwed = false
-		_ = h.db.Update(ctx, func(tx *store.Tx) error {
-			ok, err := tx.UpdatePreviewIf(ctx, p, origState, origChangeID)
-			if err != nil || !ok {
-				return err
-			}
-			return h.recordEvent(ctx, tx, ActionSharedValuesStripped, p, "source_protected", sys)
-		})
+	// Now that no strip or deploy is applying, check the live environment state.
+	envLive, holdsShared := h.engine.PreviewHoldsSourceSharedValues(ctx, p.EnvironmentID, p.SourceEnvironmentID)
+	if !envLive || !holdsShared {
+		h.finishPreviewStripApplied(ctx, p, sys)
 		return
 	}
 
-	// If another deploy change is actively applying on this preview, do not
-	// overwrite ChangeID or leave an unstarted plan behind; keep SharedStripOwed
-	// true so watchChangeCompletion and the next reconcile/expiry pass retry.
-	if p.State == store.PreviewDeploying && changeState == store.ChangeApplying {
-		return
-	}
-
-	// For teardown_blocked previews with shared values still present:
-	// 1) Immediately surface the warning and operator action on the card;
-	// 2) Also attempt to strip shared values from the live preview environment
-	//    while keeping the preview in teardown_blocked so secrets are removed as
-	//    soon as the preview server can apply the strip.
+	// For teardown_blocked previews with shared values still present, surface the
+	// concise warning on the card while we also attempt to strip them.
 	isTeardownBlocked := p.State == store.PreviewTeardownBlocked
-	if isTeardownBlocked && !strings.Contains(p.WaitingReason, "Shared values from the now-protected source environment") {
+	if isTeardownBlocked && p.WaitingReason != teardownBlockedSharedValuesWarning {
 		p.WaitingReasonCode = revision.PreviewReasonTeardownBlocked
 		p.WaitingReason = teardownBlockedSharedValuesWarning
 		_ = h.db.Update(ctx, func(tx *store.Tx) error {
@@ -345,11 +373,31 @@ func (h *Handler) stripOnePreviewSharedValues(ctx context.Context, previewID str
 		return
 	}
 
-	// Start the strip change BEFORE mutating the preview row's state/change_id so
-	// a busy-server or Start refusal never leaves the preview stuck pointing at
-	// an unstarted change (H1).
+	// Record StripChangeID BEFORE calling Start (while leaving State and ChangeID
+	// untouched) so any concurrent reconcile/expiry pass sees the strip as planned
+	// or applying and never clears SharedStripOwed mid-apply (H1 decision 2).
+	preState, preChangeID := p.State, p.ChangeID
+	p.StripChangeID = plan.Change
+	p.SharedStripOwed = true
+	var recorded bool
+	if err := h.db.Update(ctx, func(tx *store.Tx) error {
+		var uerr error
+		recorded, uerr = tx.UpdatePreviewIf(ctx, p, preState, preChangeID)
+		return uerr
+	}); err != nil || !recorded {
+		_ = h.engine.Discard(scopedCtx, plan.Change, sys)
+		return
+	}
+
+	// Start the strip change BEFORE mutating State/ChangeID so a busy-server
+	// refusal never leaves the preview stuck pointing at an unstarted change.
 	if err := h.engine.Start(scopedCtx, plan.Change, sys); err != nil {
 		_ = h.engine.Discard(scopedCtx, plan.Change, sys)
+		p.StripChangeID = ""
+		_ = h.db.Update(ctx, func(tx *store.Tx) error {
+			_, uerr := tx.UpdatePreviewIf(ctx, p, preState, preChangeID)
+			return uerr
+		})
 		h.logger.WarnContext(ctx, "removing shared values from preview deferred because apply could not start; will retry",
 			slog.String("preview", p.ID), slog.String("change", plan.Change), slog.String("error", err.Error()))
 		return
@@ -357,26 +405,230 @@ func (h *Handler) stripOnePreviewSharedValues(ctx context.Context, previewID str
 
 	if isTeardownBlocked {
 		// Keep p.State = teardown_blocked and p.ChangeID pointing at the blocked
-		// teardown change; watch the strip change to clear shared-values &
-		// SharedStripOwed once it applies.
+		// teardown change; watch the recorded StripChangeID to clear shared-values,
+		// SharedStripOwed, and the temporary warning once it applies.
 		go h.watchStripCompletion(context.WithoutCancel(ctx), p.ID, plan.Change, sys)
 		return
 	}
 
-	origState, origChangeID := p.State, p.ChangeID
 	p.ChangeID = plan.Change
 	p.State = store.PreviewDeploying
-	// Keep SharedStripOwed=true until syncState observes ChangeApplied and
-	// confirms the live Environment.preview.capabilities no longer has shared-values.
+	var updated bool
+	if err := h.db.Update(ctx, func(tx *store.Tx) error {
+		var uerr error
+		updated, uerr = tx.UpdatePreviewIf(ctx, p, preState, preChangeID)
+		return uerr
+	}); err != nil || !updated {
+		return
+	}
+	go h.watchChangeCompletion(context.WithoutCancel(ctx), p.ID, plan.Change)
+}
+
+func (h *Handler) finishPreviewStripApplied(ctx context.Context, p store.Preview, sys revision.By) {
+	origState, origChangeID := p.State, p.ChangeID
+	p.Capabilities = dropSharedValuesCap(p.Capabilities)
+	p.SharedStripOwed = false
+	p.StripChangeID = ""
+	// Low 1: once shared values are removed on a teardown_blocked preview, clear
+	// the "Shared values ... are still present" warning back to the standard
+	// teardown-blocked message.
+	if p.State == store.PreviewTeardownBlocked && p.WaitingReason == teardownBlockedSharedValuesWarning {
+		p.WaitingReason = teardownBlockedDefaultReason
+	}
+	_ = h.db.Update(ctx, func(tx *store.Tx) error {
+		ok, err := tx.UpdatePreviewIf(ctx, p, origState, origChangeID)
+		if err != nil || !ok {
+			return err
+		}
+		return h.recordEvent(ctx, tx, ActionSharedValuesStripped, p, "source_protected", sys)
+	})
+}
+
+// teardownForFailedStrip tears down a preview whose shared-values strip failed
+// instead of rolling secrets back into the preview (H1 decision 1).
+func (h *Handler) teardownForFailedStrip(ctx context.Context, p store.Preview, sys revision.By) {
+	const (
+		reason      = "shared_values_withdrawn"
+		closedNote  = "Preview removed because its shared values had to be withdrawn."
+		blockedNote = "Preview teardown paused after shared values had to be withdrawn. Review and apply the teardown change."
+	)
+	origState, origChangeID, origStripChangeID := p.State, p.ChangeID, p.StripChangeID
+	h.cancelPreviewBuilds(ctx, p)
+
+	var envLive bool
+	_ = h.db.View(ctx, func(tx *store.Tx) error {
+		r, err := tx.GetResourceByID(ctx, p.EnvironmentID)
+		envLive = err == nil && r.Spec != nil
+		return nil
+	})
+	if !envLive {
+		now := h.now()
+		p.State = store.PreviewClosed
+		p.CloseReason = reason
+		p.ClosedAt = &now
+		p.Capabilities = dropSharedValuesCap(p.Capabilities)
+		p.SharedStripOwed = false
+		p.StripChangeID = ""
+		p.WaitingReasonCode = reason
+		p.WaitingReason = closedNote
+		_ = h.db.Update(ctx, func(tx *store.Tx) error {
+			ok, err := tx.UpdatePreviewIf(ctx, p, origState, origChangeID)
+			if err != nil || !ok {
+				return err
+			}
+			return h.recordEvent(ctx, tx, ActionClosed, p, reason, sys)
+		})
+		h.enqueuePreviewCheckRun(ctx, p, store.CIStatusDiscarded, closedNote)
+		h.syncPreviewComment(ctx, p)
+		go h.promoteWaitingForSlot(context.WithoutCancel(ctx), p.ProjectID)
+		return
+	}
+
+	scopedCtx := place.WithCaller(ctx, revision.ScopedPreviewCaller(p.ProjectID, ""))
+	plan, err := h.engine.PlanPreviewTeardown(scopedCtx, revision.PreviewTeardownRequest{
+		PreviewEnvID: p.EnvironmentID,
+		Generation:   p.Generation,
+		Reason:       reason,
+		By:           sys,
+	})
+	if err != nil {
+		h.logger.WarnContext(ctx, "could not plan teardown after failed shared-values strip; will retry",
+			slog.String("preview", p.ID), slog.String("error", err.Error()))
+		return
+	}
+	if !plan.PreviewTeardown || plan.Destructive() || plan.HostAccess() || h.engine.TouchesAccess(plan) {
+		p.State = store.PreviewTeardownBlocked
+		p.ChangeID = plan.Change
+		p.CloseReason = reason
+		p.StripChangeID = ""
+		_, holds := h.engine.PreviewHoldsSourceSharedValues(ctx, p.EnvironmentID, p.SourceEnvironmentID)
+		p.SharedStripOwed = holds
+		p.WaitingReasonCode = revision.PreviewReasonTeardownBlocked
+		p.WaitingReason = blockedNote
+		var updated bool
+		_ = h.db.Update(ctx, func(tx *store.Tx) error {
+			var uerr error
+			updated, uerr = tx.UpdatePreviewIf(ctx, p, origState, origChangeID)
+			return uerr
+		})
+		if !updated {
+			_ = h.engine.Discard(scopedCtx, plan.Change, sys)
+		}
+		return
+	}
+
+	p.State = store.PreviewClosing
+	p.CloseReason = reason
+	p.ChangeID = plan.Change
+	p.StripChangeID = ""
+	p.SharedStripOwed = false
+	p.WaitingReasonCode = reason
+	p.WaitingReason = closedNote
 	var updated bool
 	if err := h.db.Update(ctx, func(tx *store.Tx) error {
 		var uerr error
 		updated, uerr = tx.UpdatePreviewIf(ctx, p, origState, origChangeID)
 		return uerr
 	}); err != nil || !updated {
+		_ = h.engine.Discard(scopedCtx, plan.Change, sys)
 		return
 	}
-	go h.watchChangeCompletion(context.WithoutCancel(ctx), p.ID, plan.Change)
+
+	if err := h.engine.ApplyBy(scopedCtx, plan.Change, sys); err != nil {
+		if errors.Is(err, revision.ErrPreviewTeardownBlocked) {
+			p.State = store.PreviewTeardownBlocked
+			p.WaitingReasonCode = revision.PreviewReasonTeardownBlocked
+			p.WaitingReason = blockedNote
+			_ = h.db.Update(ctx, func(tx *store.Tx) error {
+				_, uerr := tx.UpdatePreviewIf(ctx, p, store.PreviewClosing, plan.Change)
+				return uerr
+			})
+			return
+		}
+		// Keep SharedStripOwed=true and restore failed StripChangeID on transient
+		// teardown failure so the next pass retries teardown cleanly.
+		p.State = origState
+		p.ChangeID = origChangeID
+		p.StripChangeID = origStripChangeID
+		p.SharedStripOwed = true
+		_ = h.db.Update(ctx, func(tx *store.Tx) error {
+			_, uerr := tx.UpdatePreviewIf(ctx, p, store.PreviewClosing, plan.Change)
+			return uerr
+		})
+		h.logger.WarnContext(ctx, "automatic teardown after failed shared-values strip did not finish; will retry",
+			slog.String("preview", p.ID), slog.String("change", plan.Change), slog.String("error", err.Error()))
+		return
+	}
+
+	doneAt := h.now()
+	p.State = store.PreviewClosed
+	p.CloseReason = reason
+	p.ClosedAt = &doneAt
+	p.Capabilities = dropSharedValuesCap(p.Capabilities)
+	p.SharedStripOwed = false
+	p.StripChangeID = ""
+	// Preserve credential_revoke_failed written by teardown if revoke failed.
+	var currentReasonCode, currentReason string
+	_ = h.db.View(ctx, func(tx *store.Tx) error {
+		if fresh, ferr := tx.GetPreview(ctx, p.ID); ferr == nil {
+			currentReasonCode = fresh.WaitingReasonCode
+			currentReason = fresh.WaitingReason
+		}
+		return nil
+	})
+	if currentReasonCode == "credential_revoke_failed" {
+		p.WaitingReasonCode = currentReasonCode
+		p.WaitingReason = currentReason
+	} else {
+		p.WaitingReasonCode = reason
+		p.WaitingReason = closedNote
+	}
+	_ = h.db.Update(ctx, func(tx *store.Tx) error {
+		ok, err := tx.UpdatePreviewIf(ctx, p, store.PreviewClosing, plan.Change)
+		if err != nil || !ok {
+			return err
+		}
+		return h.recordEvent(ctx, tx, ActionClosed, p, reason, sys)
+	})
+	h.enqueuePreviewCheckRun(ctx, p, store.CIStatusDiscarded, closedNote)
+	h.syncPreviewComment(ctx, p)
+	go h.promoteWaitingForSlot(context.WithoutCancel(ctx), p.ProjectID)
+}
+
+// retryPendingCredentialRevocations retries revoking any per-preview
+// integration credentials whose initial teardown revocation failed (Low 2).
+func (h *Handler) retryPendingCredentialRevocations(ctx context.Context) {
+	if h == nil || h.engine == nil || h.db == nil {
+		return
+	}
+	var pending []store.Preview
+	if err := h.db.View(ctx, func(tx *store.Tx) error {
+		all, err := tx.ListPreviews(ctx, store.PreviewFilter{IncludeClosed: true})
+		if err != nil {
+			return err
+		}
+		for i := range all {
+			if all[i].WaitingReasonCode == "credential_revoke_failed" {
+				pending = append(pending, all[i])
+			}
+		}
+		return nil
+	}); err != nil {
+		return
+	}
+	for i := range pending {
+		if ctx.Err() != nil {
+			return
+		}
+		p := pending[i]
+		remaining, err := h.engine.RetryPreviewCredentialRevocations(ctx, p.EnvironmentID, p.Generation)
+		if err != nil || remaining > 0 {
+			continue
+		}
+		_ = h.db.Update(ctx, func(tx *store.Tx) error {
+			return tx.SetPreviewWaitingReason(ctx, p.ID, "", "")
+		})
+	}
 }
 
 func (h *Handler) watchStripCompletion(parent context.Context, previewID, stripChangeID string, sys revision.By) {
@@ -395,21 +647,15 @@ func (h *Handler) watchStripCompletion(parent context.Context, previewID, stripC
 		if ch.State == store.ChangeApplying || ch.State == store.ChangePlanned {
 			return false
 		}
-		if ch.State == store.ChangeApplied {
-			_ = h.db.Update(ctx, func(tx *store.Tx) error {
-				p, err := tx.GetPreview(ctx, previewID)
-				if err != nil {
-					return err
-				}
-				origState, origChangeID := p.State, p.ChangeID
-				p.Capabilities = dropSharedValuesCap(p.Capabilities)
-				p.SharedStripOwed = false
-				ok, err := tx.UpdatePreviewIf(ctx, p, origState, origChangeID)
-				if err != nil || !ok {
-					return err
-				}
-				return h.recordEvent(ctx, tx, ActionSharedValuesStripped, p, "source_protected", sys)
-			})
+		var p store.Preview
+		if err := h.db.View(ctx, func(tx *store.Tx) error {
+			var perr error
+			p, perr = tx.GetPreview(ctx, previewID)
+			return perr
+		}); err == nil {
+			unlock := h.lockLane(previewLaneKey(p.SourceEnvironmentID, p.PullRequest, p.ID))
+			h.stripOnePreviewSharedValues(ctx, previewID, sys)
+			unlock()
 		}
 		return true
 	}

@@ -726,13 +726,163 @@ func (e *Engine) PlanPreviewStripSharedValues(ctx context.Context, req PreviewSt
 			"preview": res.EnvironmentName,
 			"source":  sourceName,
 		}),
-		Actor:             cmp.Or(req.By.Actor, SystemActor),
-		Via:               cmp.Or(req.By.Via, ViaAutomatic),
-		Edits:             edits,
-		Notes:             notes,
-		previewProvenance: &previewProvenanceMeta{EnvironmentID: previewEnv.ID, Generation: ps.GetGeneration()},
+		Actor:                    cmp.Or(req.By.Actor, SystemActor),
+		Via:                      cmp.Or(req.By.Via, ViaAutomatic),
+		Edits:                    edits,
+		Notes:                    notes,
+		previewProvenance:        &previewProvenanceMeta{EnvironmentID: previewEnv.ID, Generation: ps.GetGeneration()},
+		previewStripSharedValues: true,
 	}
 	return e.propose(ctx, prop, "", true)
+}
+
+// PreviewHoldsSourceSharedValues reports whether previewEnvID still holds
+// shared-values capability or any shared secret, hidden variable, inline
+// service/KEY variable, or connection link from sourceEnvID in its live store
+// state (H1). Used so the protection-strip scan finds affected previews even if
+// the preview row lost its shared-values capability or strip-owed flag.
+func (e *Engine) PreviewHoldsSourceSharedValues(ctx context.Context, previewEnvID, sourceEnvID string) (envLive, holdsShared bool) {
+	if e == nil || e.db == nil || previewEnvID == "" {
+		return false, false
+	}
+	_ = e.db.View(ctx, func(tx *store.Tx) error {
+		envRec, err := tx.GetResourceByID(ctx, previewEnvID)
+		if err != nil {
+			return err
+		}
+		if envRec.Spec == nil {
+			return nil
+		}
+		envLive = true
+		var es resourcev1.Environment
+		if proto.Unmarshal(envRec.Spec, &es) == nil && es.GetPreview() != nil {
+			if slices.Contains(es.GetPreview().GetCapabilities(), "shared-values") {
+				holdsShared = true
+				return nil
+			}
+		}
+		// Inspect live links for any shared connection link.
+		if links, lerr := tx.ListResources(ctx, previewEnvID, "link"); lerr == nil {
+			for i := range links {
+				if links[i].Spec == nil {
+					continue
+				}
+				var l resourcev1.Link
+				if proto.Unmarshal(links[i].Spec, &l) == nil && l.GetConnection() != "" {
+					holdsShared = true
+					return nil
+				}
+			}
+		}
+		if sourceEnvID == "" {
+			return nil
+		}
+		// Check every sharing mark ever created on sourceEnvID (including revoked)
+		// against the live resources in previewEnvID.
+		marks, merr := tx.ListPreviewSharedValues(ctx, sourceEnvID, true)
+		if merr != nil {
+			return merr
+		}
+		for i := range marks {
+			rec, oerr := e.openPreviewShared(marks[i])
+			if oerr != nil {
+				continue
+			}
+			switch rec.Kind {
+			case PreviewSharedSecret:
+				if r, rerr := tx.GetResource(ctx, string(variable.SecretKind), previewEnvID, rec.Name); rerr == nil && r.Spec != nil {
+					holdsShared = true
+					return nil
+				}
+			case PreviewSharedVariable:
+				if wantSvc, wantKey, hasSlash := strings.Cut(rec.Name, "/"); hasSlash && wantSvc != "" && wantKey != "" {
+					if sr, serr := tx.GetResource(ctx, string(service.Kind), previewEnvID, wantSvc); serr == nil && sr.Spec != nil {
+						if dec, derr := e.decode(ctx, tx, store.InRevision(sr.ID, sr.Kind, sr.Revision), sr.Spec); derr == nil {
+							if svcSpec, ok := dec.(*resourcev1.Service); ok && svcSpec.GetApp() != nil {
+								if _, exists := svcSpec.GetApp().GetEnv()[wantKey]; exists {
+									holdsShared = true
+									return nil
+								}
+							}
+						}
+					}
+				} else if r, rerr := tx.GetResource(ctx, string(variable.VariableKind), previewEnvID, rec.Name); rerr == nil && r.Spec != nil {
+					holdsShared = true
+					return nil
+				}
+			case PreviewSharedConnection:
+				if links, lerr := tx.ListResources(ctx, previewEnvID, "link"); lerr == nil {
+					for j := range links {
+						if links[j].Spec == nil {
+							continue
+						}
+						var l resourcev1.Link
+						if proto.Unmarshal(links[j].Spec, &l) == nil && l.GetConnection() == rec.Name {
+							holdsShared = true
+							return nil
+						}
+					}
+				}
+			}
+		}
+		return nil
+	})
+	return envLive, holdsShared
+}
+
+// RetryPreviewCredentialRevocations retries revoking any unrevoked per-preview
+// integration credentials recorded in engine-written provenance for envID/gen
+// (Low 2). Returns how many credentials still remain unrevoked.
+func (e *Engine) RetryPreviewCredentialRevocations(ctx context.Context, envID string, gen uint32) (int, error) {
+	if e == nil || e.db == nil || envID == "" {
+		return 0, nil
+	}
+	var pending []store.PreviewResource
+	if err := e.db.View(ctx, func(tx *store.Tx) error {
+		rows, err := tx.ListPreviewResources(ctx, envID, gen)
+		if err != nil {
+			return err
+		}
+		for i := range rows {
+			if rows[i].CredentialRef != "" {
+				pending = append(pending, rows[i])
+			}
+		}
+		return nil
+	}); err != nil {
+		return 0, err
+	}
+	if len(pending) == 0 {
+		return 0, nil
+	}
+	if e.previewCreds == nil {
+		return len(pending), nil
+	}
+	var revokedIDs []string
+	remaining := 0
+	for i := range pending {
+		pr := pending[i]
+		if err := e.previewCreds.Revoke(ctx, pr.Name, pr.CredentialRef); err != nil {
+			e.logger.WarnContext(ctx, "retry revoking preview integration credential failed; will retry automatically",
+				"connection", pr.Name, "credential", pr.CredentialRef, "error", err)
+			remaining++
+			continue
+		}
+		revokedIDs = append(revokedIDs, pr.ResourceID)
+	}
+	if len(revokedIDs) > 0 {
+		if err := e.db.Update(ctx, func(tx *store.Tx) error {
+			for _, resID := range revokedIDs {
+				if err := tx.ClearPreviewResourceCredential(ctx, resID); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			return len(pending), err
+		}
+	}
+	return remaining, nil
 }
 
 // PlanStripSharedValuesForSource plans removing shared values from every live

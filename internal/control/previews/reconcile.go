@@ -92,6 +92,7 @@ func (h *Handler) ReconcileOnce(ctx context.Context) error {
 	}
 	h.releaseStaleSlots(ctx)
 	h.reconcileSharedValueStrips(ctx)
+	h.retryPendingCredentialRevocations(ctx)
 	if h.gh == nil {
 		return nil
 	}

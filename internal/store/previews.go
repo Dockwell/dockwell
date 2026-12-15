@@ -110,6 +110,7 @@ type Preview struct {
 	GithubUpdatedAt     *time.Time
 	SlotReservedAt      *time.Time
 	SharedStripOwed     bool
+	StripChangeID       string
 }
 
 // IsFork reports whether this pull request preview comes from a fork repository.
@@ -172,7 +173,7 @@ type PreviewAuthorization struct {
 	RevokedBy           string
 }
 
-const previewColumns = `id, project_id, source_environment_id, environment_id, environment_name, repository_id, base_repository_id, head_repository_id, pull_request, pull_request_title, pull_request_author, pull_request_url, branch, commit_sha, head_commit, head_pushed_by, generation, state, capabilities, urls, waiting_reason, waiting_reason_code, close_reason, change_id, check_run_id, check_run_url, comment_id, comment_url, changed_files, created_at, deployed_at, expires_at, closed_at, github_closed_at, github_updated_at, slot_reserved_at, shared_strip_owed`
+const previewColumns = `id, project_id, source_environment_id, environment_id, environment_name, repository_id, base_repository_id, head_repository_id, pull_request, pull_request_title, pull_request_author, pull_request_url, branch, commit_sha, head_commit, head_pushed_by, generation, state, capabilities, urls, waiting_reason, waiting_reason_code, close_reason, change_id, check_run_id, check_run_url, comment_id, comment_url, changed_files, created_at, deployed_at, expires_at, closed_at, github_closed_at, github_updated_at, slot_reserved_at, shared_strip_owed, strip_change_id`
 
 func scanPreview(row interface{ Scan(...any) error }) (Preview, error) {
 	var p Preview
@@ -188,7 +189,7 @@ func scanPreview(row interface{ Scan(...any) error }) (Preview, error) {
 		&gen, &p.State, &p.Capabilities,
 		&urlsJSON, &p.WaitingReason, &p.WaitingReasonCode, &p.CloseReason, &p.ChangeID,
 		&p.CheckRunID, &p.CheckRunURL, &p.CommentID, &p.CommentURL, &filesJSON,
-		&created, &deployed, &expires, &closed, &ghClosed, &ghUpdated, &slotReserved, &stripOwed,
+		&created, &deployed, &expires, &closed, &ghClosed, &ghUpdated, &slotReserved, &stripOwed, &p.StripChangeID,
 	)
 	if err != nil {
 		return Preview{}, err
@@ -231,7 +232,7 @@ func (t *Tx) CreatePreview(ctx context.Context, p Preview) error {
 	} else {
 		p.Capabilities = NormalizePreviewCapabilities(SplitPreviewCapabilities(p.Capabilities))
 	}
-	_, err := t.exec(ctx, `INSERT INTO previews (`+previewColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := t.exec(ctx, `INSERT INTO previews (`+previewColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.ID, p.ProjectID, p.SourceEnvironmentID, p.EnvironmentID, p.EnvironmentName,
 		p.RepositoryID, p.BaseRepositoryID, p.HeadRepositoryID,
 		int64(p.PullRequest), p.PullRequestTitle, p.PullRequestAuthor, p.PullRequestURL,
@@ -239,7 +240,7 @@ func (t *Tx) CreatePreview(ctx context.Context, p Preview) error {
 		int64(p.Generation), p.State, p.Capabilities, encodeStringSlice(p.URLs),
 		p.WaitingReason, p.WaitingReasonCode, p.CloseReason, p.ChangeID,
 		p.CheckRunID, p.CheckRunURL, p.CommentID, p.CommentURL, encodeStringSlice(p.ChangedFiles),
-		millis(p.CreatedAt), nullMillis(p.DeployedAt), nullMillis(p.ExpiresAt), nullMillis(p.ClosedAt), nullMillis(p.GithubClosedAt), nullMillis(p.GithubUpdatedAt), nullMillis(p.SlotReservedAt), boolInt(p.SharedStripOwed),
+		millis(p.CreatedAt), nullMillis(p.DeployedAt), nullMillis(p.ExpiresAt), nullMillis(p.ClosedAt), nullMillis(p.GithubClosedAt), nullMillis(p.GithubUpdatedAt), nullMillis(p.SlotReservedAt), boolInt(p.SharedStripOwed), p.StripChangeID,
 	)
 	if err != nil {
 		return fmt.Errorf("can't record preview %s: %w", p.ID, err)
@@ -288,13 +289,13 @@ func (t *Tx) UpdatePreview(ctx context.Context, p Preview) error {
 		branch = ?, commit_sha = ?, head_commit = ?, head_pushed_by = ?, state = ?, capabilities = ?, urls = ?,
 		waiting_reason = ?, waiting_reason_code = ?, close_reason = ?, change_id = ?,
 		check_run_id = ?, check_run_url = ?, comment_id = ?, comment_url = ?, changed_files = ?,
-		deployed_at = ?, expires_at = ?, closed_at = ?, github_closed_at = ?, github_updated_at = ?, slot_reserved_at = ?, shared_strip_owed = ?
+		deployed_at = ?, expires_at = ?, closed_at = ?, github_closed_at = ?, github_updated_at = ?, slot_reserved_at = ?, shared_strip_owed = ?, strip_change_id = ?
 		WHERE id = ?`,
 		p.BaseRepositoryID, p.HeadRepositoryID, p.PullRequestTitle, p.PullRequestAuthor, p.PullRequestURL,
 		p.Branch, p.Commit, p.HeadCommit, p.HeadPushedBy, p.State, p.Capabilities, encodeStringSlice(p.URLs),
 		p.WaitingReason, p.WaitingReasonCode, p.CloseReason, p.ChangeID,
 		p.CheckRunID, p.CheckRunURL, p.CommentID, p.CommentURL, encodeStringSlice(p.ChangedFiles),
-		nullMillis(p.DeployedAt), nullMillis(p.ExpiresAt), nullMillis(p.ClosedAt), nullMillis(p.GithubClosedAt), nullMillis(p.GithubUpdatedAt), nullMillis(p.SlotReservedAt), boolInt(p.SharedStripOwed),
+		nullMillis(p.DeployedAt), nullMillis(p.ExpiresAt), nullMillis(p.ClosedAt), nullMillis(p.GithubClosedAt), nullMillis(p.GithubUpdatedAt), nullMillis(p.SlotReservedAt), boolInt(p.SharedStripOwed), p.StripChangeID,
 		p.ID,
 	)
 	if err != nil {
@@ -312,13 +313,13 @@ func (t *Tx) UpdatePreviewIf(ctx context.Context, p Preview, wantState, wantChan
 		branch = ?, commit_sha = ?, head_commit = ?, head_pushed_by = ?, state = ?, capabilities = ?, urls = ?,
 		waiting_reason = ?, waiting_reason_code = ?, close_reason = ?, change_id = ?,
 		check_run_id = ?, check_run_url = ?, comment_id = ?, comment_url = ?, changed_files = ?,
-		deployed_at = ?, expires_at = ?, closed_at = ?, github_closed_at = ?, github_updated_at = ?, slot_reserved_at = ?, shared_strip_owed = ?
+		deployed_at = ?, expires_at = ?, closed_at = ?, github_closed_at = ?, github_updated_at = ?, slot_reserved_at = ?, shared_strip_owed = ?, strip_change_id = ?
 		WHERE id = ? AND state = ? AND change_id = ?`,
 		p.BaseRepositoryID, p.HeadRepositoryID, p.PullRequestTitle, p.PullRequestAuthor, p.PullRequestURL,
 		p.Branch, p.Commit, p.HeadCommit, p.HeadPushedBy, p.State, p.Capabilities, encodeStringSlice(p.URLs),
 		p.WaitingReason, p.WaitingReasonCode, p.CloseReason, p.ChangeID,
 		p.CheckRunID, p.CheckRunURL, p.CommentID, p.CommentURL, encodeStringSlice(p.ChangedFiles),
-		nullMillis(p.DeployedAt), nullMillis(p.ExpiresAt), nullMillis(p.ClosedAt), nullMillis(p.GithubClosedAt), nullMillis(p.GithubUpdatedAt), nullMillis(p.SlotReservedAt), boolInt(p.SharedStripOwed),
+		nullMillis(p.DeployedAt), nullMillis(p.ExpiresAt), nullMillis(p.ClosedAt), nullMillis(p.GithubClosedAt), nullMillis(p.GithubUpdatedAt), nullMillis(p.SlotReservedAt), boolInt(p.SharedStripOwed), p.StripChangeID,
 		p.ID, wantState, wantChangeID,
 	)
 	if err != nil {

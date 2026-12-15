@@ -676,15 +676,16 @@ type Note struct {
 
 // Proposal is a set of edits someone wants to make.
 type Proposal struct {
-	promotionRecovery  *promotionRecovery
-	previewProvenance  *previewProvenanceMeta
-	previewTeardown    *previewTeardownPlan
-	previewDeployGuard *PreviewDeployGuard
-	previewShareOp     *previewShareOp
-	LossMove           *LossMove
-	FleetMove          *FleetMove
-	Summary            string // what it is for, in the actor's words
-	SummaryMessage     *dockwellv1.ChangeSummary
+	promotionRecovery        *promotionRecovery
+	previewProvenance        *previewProvenanceMeta
+	previewTeardown          *previewTeardownPlan
+	previewDeployGuard       *PreviewDeployGuard
+	previewShareOp           *previewShareOp
+	previewStripSharedValues bool
+	LossMove                 *LossMove
+	FleetMove                *FleetMove
+	Summary                  string // what it is for, in the actor's words
+	SummaryMessage           *dockwellv1.ChangeSummary
 	// ClientSummaryMessage describes an API proposal and is checked against its edits.
 	ClientSummaryMessage *dockwellv1.ChangeSummary
 	// ClientSummaryRefs identifies the edits the client requested before server hooks add their own.
@@ -875,11 +876,12 @@ type Plan struct {
 	Unholds bool `json:",omitempty"`
 	// PreviewTeardown is true when this plan tears down a preview environment
 	// whose deletions passed engine-written provenance verification (ADR 0139).
-	PreviewTeardown     bool                   `json:",omitempty"`
-	PreviewTeardownInfo *previewTeardownPlan   `json:",omitempty"`
-	PreviewProvenance   *previewProvenanceMeta `json:",omitempty"`
-	PreviewDeployGuard  *PreviewDeployGuard    `json:",omitempty"`
-	PreviewShareOp      *previewShareOp        `json:",omitempty"`
+	PreviewTeardown          bool                   `json:",omitempty"`
+	PreviewTeardownInfo      *previewTeardownPlan   `json:",omitempty"`
+	PreviewProvenance        *previewProvenanceMeta `json:",omitempty"`
+	PreviewDeployGuard       *PreviewDeployGuard    `json:",omitempty"`
+	PreviewShareOp           *previewShareOp        `json:",omitempty"`
+	PreviewStripSharedValues bool                   `json:",omitempty"`
 	// ExtraKeyPairs lists (server -> cert IDs) confirmed by control-plane-only
 	// edits that carry no server step of their own (such as preview policies,
 	// post-policy wildcard certificates, and route proof-only edits) (ADR 0088, ADR 0139).
@@ -1757,7 +1759,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 			return nil, err
 		}
 	}
-	plan, err := e.plan(ctx, changeID, items, false, planWith{loss: p.LossMove, fleetMove: p.FleetMove, removal: p.Removes, rollout: p.Rollout, empties: p.Empties, unholds: slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Unholds }), reverts: reverts, rollsBackTo: p.RollsBackTo, previewProvenance: p.previewProvenance, previewTeardown: p.previewTeardown, previewDeployGuard: p.previewDeployGuard, previewShareOp: p.previewShareOp})
+	plan, err := e.plan(ctx, changeID, items, false, planWith{loss: p.LossMove, fleetMove: p.FleetMove, removal: p.Removes, rollout: p.Rollout, empties: p.Empties, unholds: slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Unholds }), reverts: reverts, rollsBackTo: p.RollsBackTo, previewProvenance: p.previewProvenance, previewTeardown: p.previewTeardown, previewDeployGuard: p.previewDeployGuard, previewShareOp: p.previewShareOp, previewStripSharedValues: p.previewStripSharedValues})
 	if err != nil {
 		return nil, err
 	}
@@ -3857,7 +3859,7 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 	}
 	ref := func(r resource.Ref) string { return fmt.Sprintf("%s|%s|%s", r.Kind, stable(r.Scope), r.Name) }
 
-	plan := &Plan{LossMove: with.loss, FleetMove: with.fleetMove, Removes: removal, Empties: with.empties, Unholds: with.unholds, Notes: lossNotes, PreviewProvenance: with.previewProvenance, PreviewTeardownInfo: with.previewTeardown, PreviewDeployGuard: with.previewDeployGuard, PreviewShareOp: with.previewShareOp}
+	plan := &Plan{LossMove: with.loss, FleetMove: with.fleetMove, Removes: removal, Empties: with.empties, Unholds: with.unholds, Notes: lossNotes, PreviewProvenance: with.previewProvenance, PreviewTeardownInfo: with.previewTeardown, PreviewDeployGuard: with.previewDeployGuard, PreviewShareOp: with.previewShareOp, PreviewStripSharedValues: with.previewStripSharedValues}
 	if !rollback {
 		for i := range items {
 			it := &items[i]
@@ -5740,14 +5742,16 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	var previewTD *previewTeardownPlan
 	var previewGuard *PreviewDeployGuard
 	var previewShare *previewShareOp
+	var previewStrip bool
 	if asked != nil && asked.plan != nil {
 		rollsBackTo = asked.plan.RollsBackTo
 		previewProv = asked.plan.PreviewProvenance
 		previewTD = asked.plan.PreviewTeardownInfo
 		previewGuard = asked.plan.PreviewDeployGuard
 		previewShare = asked.plan.PreviewShareOp
+		previewStrip = asked.plan.PreviewStripSharedValues
 	}
-	plan, err := e.plan(ctx, c.ID, items, rollback, planWith{rollsBackTo: rollsBackTo, loss: lossMoveIn(asked), fleetMove: fleetMoveIn(asked), removal: removalIn(asked), waves: wavesIn(asked), empties: emptiesIn(asked), unholds: unholdsIn(asked), reverts: c.Reverts, previewProvenance: previewProv, previewTeardown: previewTD, previewDeployGuard: previewGuard, previewShareOp: previewShare})
+	plan, err := e.plan(ctx, c.ID, items, rollback, planWith{rollsBackTo: rollsBackTo, loss: lossMoveIn(asked), fleetMove: fleetMoveIn(asked), removal: removalIn(asked), waves: wavesIn(asked), empties: emptiesIn(asked), unholds: unholdsIn(asked), reverts: c.Reverts, previewProvenance: previewProv, previewTeardown: previewTD, previewDeployGuard: previewGuard, previewShareOp: previewShare, previewStripSharedValues: previewStrip})
 	if err != nil {
 		return nil, err
 	}
@@ -6050,7 +6054,7 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 			}
 		}
 		if !rollback {
-			if err := forgetPreviewZoneKeys(ctx, tx.Tx, items); err != nil {
+			if err := e.forgetPreviewZoneKeys(ctx, tx.Tx, items); err != nil {
 				return err
 			}
 			for _, envID := range newlyProtectedEnvironments(items) {
@@ -7548,12 +7552,15 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		}
 		return nil
 	}
-	var revokeErrs []string
+	var revokedCredResources []string
+	var revokeFailed bool
 	if !IsRollback(c) && plan.PreviewTeardownInfo != nil && len(plan.PreviewTeardownInfo.RevokeCredentials) > 0 && e.previewCreds != nil {
 		for _, rc := range plan.PreviewTeardownInfo.RevokeCredentials {
 			if rerr := e.previewCreds.Revoke(ctx, rc.ConnectionName, rc.CredentialRef); rerr != nil {
-				e.logger.WarnContext(ctx, "could not revoke preview integration credential", "connection", rc.ConnectionName, "credential", rc.CredentialRef, "error", rerr)
-				revokeErrs = append(revokeErrs, fmt.Sprintf("%s (%s): %s", rc.ConnectionName, rc.CredentialRef, rerr.Error()))
+				e.logger.WarnContext(ctx, "could not revoke preview integration credential; will retry automatically", "connection", rc.ConnectionName, "credential", rc.CredentialRef, "error", rerr)
+				revokeFailed = true
+			} else {
+				revokedCredResources = append(revokedCredResources, rc.ResourceID)
 			}
 		}
 	}
@@ -7561,9 +7568,14 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		if err := then(tx); err != nil {
 			return err
 		}
-		if len(revokeErrs) > 0 && plan.PreviewTeardownInfo != nil {
+		for _, resID := range revokedCredResources {
+			if cerr := tx.ClearPreviewResourceCredential(ctx, resID); cerr != nil {
+				return cerr
+			}
+		}
+		if revokeFailed && plan.PreviewTeardownInfo != nil {
 			if prev, gerr := tx.GetPreviewByEnvironment(ctx, plan.PreviewTeardownInfo.EnvironmentID); gerr == nil {
-				msg := "Preview closed, but Dockwell could not revoke its integration credentials (" + strings.Join(revokeErrs, "; ") + "). Revoke them in the integration provider."
+				const msg = "Preview closed, but Dockwell could not revoke its preview credentials yet. Dockwell retries automatically."
 				if serr := tx.SetPreviewWaitingReason(ctx, prev.ID, "credential_revoke_failed", msg); serr != nil {
 					return serr
 				}
@@ -8233,13 +8245,15 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 	var resumePreviewTD *previewTeardownPlan
 	var resumePreviewGuard *PreviewDeployGuard
 	var resumePreviewShare *previewShareOp
+	var resumePreviewStrip bool
 	if planned != nil && planned.plan != nil {
 		resumePreviewProv = planned.plan.PreviewProvenance
 		resumePreviewTD = planned.plan.PreviewTeardownInfo
 		resumePreviewGuard = planned.plan.PreviewDeployGuard
 		resumePreviewShare = planned.plan.PreviewShareOp
+		resumePreviewStrip = planned.plan.PreviewStripSharedValues
 	}
-	plan, err := e.plan(ctx, c.ID, items, false, planWith{fleetMove: move, moveCleanup: cutover, removal: removalIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts, resumed: planned.plan, previewProvenance: resumePreviewProv, previewTeardown: resumePreviewTD, previewDeployGuard: resumePreviewGuard, previewShareOp: resumePreviewShare})
+	plan, err := e.plan(ctx, c.ID, items, false, planWith{fleetMove: move, moveCleanup: cutover, removal: removalIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts, resumed: planned.plan, previewProvenance: resumePreviewProv, previewTeardown: resumePreviewTD, previewDeployGuard: resumePreviewGuard, previewShareOp: resumePreviewShare, previewStripSharedValues: resumePreviewStrip})
 	if err != nil {
 		defer e.letGo(ctx, changeID)
 		if len(items) > 0 && !slices.ContainsFunc(items, func(it item) bool { return !it.resumeDNSMove }) && ctx.Err() == nil {
@@ -8553,7 +8567,10 @@ func (e *Engine) fail(ctx context.Context, c store.Change, at resource.Ref, caus
 	}
 	// The daemon worker restores the reviewed file and activation itself. A
 	// fresh automatic revision would activate Docker without review or passkey.
+	// A shared-values strip also never rolls back into shared values (H1): the
+	// preview controller tears down the preview instead.
 	if IsRollback(c) || at.Kind == "docker.daemon" || repairingSignIn || promotionRecoveryIn(asked) != nil || errors.Is(cause, ErrCloudCleanup) ||
+		(asked != nil && asked.plan != nil && asked.plan.PreviewStripSharedValues) ||
 		asked.any(func(p *ResourcePlan) bool { return p.PromotesPostgres }) && !errors.Is(cause, resource.ErrPostgresDrainAborted) {
 		e.published(c.ID, store.ChangeFailed)
 		return ferr

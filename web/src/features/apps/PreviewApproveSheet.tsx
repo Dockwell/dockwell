@@ -32,11 +32,8 @@ export function PreviewApproveSheet({
   const transport = useTransport();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // M2: default shared-values OFF for new previews, ON when approving a newer commit
-  // on a live same-repository generation that already holds shared-values.
-  const [sharedValues, setSharedValues] = useState(
-    Boolean(!preview.fork && preview.commit !== "" && preview.capabilities.includes("shared-values")),
-  );
+  // ADR 0139: shared-values is always off by default on the approval sheet.
+  const [sharedValues, setSharedValues] = useState(false);
 
   const commit = preview.headCommit || preview.commit;
   const pusher = preview.headPushedBy || preview.pullRequestAuthor;
@@ -49,6 +46,8 @@ export function PreviewApproveSheet({
   const capabilities = !isFork && sharedValues ? ["deploy", "shared-values"] : ["deploy"];
   const currentCaps = [...(preview.capabilities.length > 0 ? preview.capabilities : ["deploy"])].sort().join(",");
   const selectedCaps = [...capabilities].sort().join(",");
+  const liveSharedWithoutToggle =
+    !isFork && preview.commit !== "" && preview.capabilities.includes("shared-values") && !sharedValues;
   const startsNewGeneration = preview.commit !== "" && currentCaps !== selectedCaps;
 
   const submit = async () => {
@@ -183,7 +182,11 @@ export function PreviewApproveSheet({
           ) : null}
         </div>
 
-        {startsNewGeneration ? (
+        {liveSharedWithoutToggle ? (
+          <p className="preview-approve-note">
+            <Trans>Approving without shared values starts the new commit without shared values.</Trans>
+          </p>
+        ) : startsNewGeneration ? (
           <p className="preview-approve-note">
             <Trans>Changing capabilities starts a new generation with fresh storage and tears down the old one.</Trans>
           </p>

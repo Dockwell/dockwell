@@ -517,9 +517,10 @@ func (e *Engine) PreviewWildcardCertUnconfirmed(ctx context.Context, projectID s
 
 // forgetPreviewZoneKeys removes (server, wildcard cert) confirmations from
 // certificates.confirmed when a preview policy is disabled, deleted, or moved
-// to a different server or zone, provided no other enabled preview policy still
-// uses that exact (server, zone) pair (ADR 0088, ADR 0139).
-func forgetPreviewZoneKeys(ctx context.Context, tx *store.Tx, items []item) error {
+// to a different server or zone, while keeping any (server, cert) pair still
+// selected by certificate.Serving for a non-preview route on that server or
+// another enabled preview policy (ADR 0088, ADR 0139).
+func (e *Engine) forgetPreviewZoneKeys(ctx context.Context, tx *store.Tx, items []item) error {
 	type pairKey struct {
 		server string
 		zone   string
@@ -548,47 +549,126 @@ func forgetPreviewZoneKeys(ctx context.Context, tx *store.Tx, items []item) erro
 	if len(drop) == 0 {
 		return nil
 	}
-	// Check remaining enabled preview policies after the updated specs were written.
-	envs, err := tx.ListKind(ctx, string(scope.EnvironmentKind))
-	if err != nil {
-		return err
-	}
-	inUse := map[pairKey]bool{}
-	for i := range envs {
-		if envs[i].Spec == nil {
-			continue
-		}
-		var es resourcev1.Environment
-		if proto.Unmarshal(envs[i].Spec, &es) != nil {
-			continue
-		}
-		pol := es.GetPreviews()
-		if pol != nil && pol.GetEnabled() && pol.GetServer() != "" && pol.GetZone() != "" {
-			z := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(pol.GetZone()), "."))
-			inUse[pairKey{server: pol.GetServer(), zone: z}] = true
+
+	var panels []string
+	if e != nil && e.kinds != nil {
+		if t, err := e.kinds.Type("route"); err == nil {
+			if p, ok := t.(PanelDomains); ok {
+				panels = p.PanelDomains()
+			}
 		}
 	}
+	controlServer := ""
+	if e != nil {
+		controlServer = e.controlServer
+	}
+
 	certs, err := tx.ListKind(ctx, string(certificate.Kind))
 	if err != nil {
 		return err
 	}
-	pairs := map[string][]string{}
-	for _, d := range drop {
-		if inUse[d] {
+	shared := make([]certificate.Shared, 0, len(certs))
+	for i := range certs {
+		if certs[i].Spec == nil {
 			continue
 		}
-		for i := range certs {
-			if certs[i].Spec == nil {
+		var spec resourcev1.DnsCertificate
+		if proto.Unmarshal(certs[i].Spec, &spec) != nil {
+			continue
+		}
+		shared = append(shared, certificate.Shared{ID: certs[i].ID, Name: certs[i].Name, Spec: &spec})
+	}
+	slices.SortFunc(shared, func(a, b certificate.Shared) int { return strings.Compare(a.Name, b.Name) })
+
+	// Check remaining enabled preview policies and live non-preview routes after
+	// the updated specs were written. Keep any (server, cert) pair still selected
+	// by certificate.Serving for a non-preview route or enabled preview policy.
+	envs, err := tx.ListKind(ctx, string(scope.EnvironmentKind))
+	if err != nil {
+		return err
+	}
+	envProject := make(map[string]string, len(envs))
+	envIsPreview := make(map[string]bool, len(envs))
+	keep := map[string]map[string]bool{}
+	markKeep := func(server, certID string) {
+		if server == "" || certID == "" {
+			return
+		}
+		if keep[server] == nil {
+			keep[server] = map[string]bool{}
+		}
+		keep[server][certID] = true
+	}
+	for i := range envs {
+		if envs[i].Spec == nil {
+			continue
+		}
+		envProject[envs[i].ID] = envs[i].Scope
+		var es resourcev1.Environment
+		if proto.Unmarshal(envs[i].Spec, &es) != nil {
+			continue
+		}
+		if es.GetPreview() != nil {
+			envIsPreview[envs[i].ID] = true
+		}
+		pol := es.GetPreviews()
+		if pol != nil && pol.GetEnabled() && pol.GetServer() != "" && pol.GetZone() != "" {
+			z := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(pol.GetZone()), "."))
+			if cert, ok := certificate.Serving(shared, "p."+z, envs[i].Scope, pol.GetServer(), controlServer, panels); ok {
+				markKeep(pol.GetServer(), cert.ID)
+			}
+		}
+	}
+
+	routes, err := tx.ListKind(ctx, string(routeKind))
+	if err != nil {
+		return err
+	}
+	for i := range routes {
+		r := &routes[i]
+		if r.Spec == nil || envIsPreview[r.Scope] {
+			continue
+		}
+		var rt *resourcev1.Route
+		if e != nil {
+			dec, derr := e.decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+			if derr != nil {
 				continue
 			}
-			var spec resourcev1.DnsCertificate
-			if proto.Unmarshal(certs[i].Spec, &spec) != nil {
+			rt, _ = dec.(*resourcev1.Route)
+		} else {
+			var parsed resourcev1.Route
+			if proto.Unmarshal(r.Spec, &parsed) == nil {
+				rt = &parsed
+			}
+		}
+		if rt == nil || rt.GetDomain() == "" || rt.GetTls() != "" {
+			continue
+		}
+		project := envProject[r.Scope]
+		placed, perr := tx.Placement(ctx, r.ID, r.Revision)
+		if perr != nil {
+			return perr
+		}
+		for _, srv := range placed {
+			if cert, ok := certificate.Serving(shared, rt.GetDomain(), project, srv, controlServer, panels); ok {
+				markKeep(srv, cert.ID)
+			}
+		}
+	}
+
+	pairs := map[string][]string{}
+	for _, d := range drop {
+		for i := range shared {
+			c := shared[i]
+			if !certificate.CoversAny(c.Spec.GetDomains(), "p."+d.zone) {
 				continue
 			}
-			if certificate.CoversAny(spec.GetDomains(), "p."+d.zone) {
-				if !slices.Contains(pairs[d.server], certs[i].ID) {
-					pairs[d.server] = append(pairs[d.server], certs[i].ID)
-				}
+			if keep[d.server][c.ID] {
+				continue
+			}
+			if !slices.Contains(pairs[d.server], c.ID) {
+				pairs[d.server] = append(pairs[d.server], c.ID)
 			}
 		}
 	}

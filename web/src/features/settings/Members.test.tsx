@@ -686,9 +686,12 @@ describe("Members", () => {
       );
     });
 
-    it("lets an admin unlink a member's GitHub account from their row menu (L7)", async () => {
+    it("confirms before unlinking a member's GitHub account and shows an error toast on failure (L7 & Low 4)", async () => {
       const user = userEvent.setup();
-      const unlinkGitHubAccount = vi.fn(() => ({}));
+      const unlinkGitHubAccount = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("control plane unavailable"))
+        .mockResolvedValueOnce({});
       const linkedAda = { ...ada, githubLogin: "ada-gh", githubUserId: 9001n };
       renderAt("/settings/members", {
         auth: { getAuthState: () => authState({ domain: "panel.example.com" }) },
@@ -698,12 +701,22 @@ describe("Members", () => {
       expect(await screen.findByText("GitHub @ada-gh")).toBeVisible();
       await user.click(screen.getByRole("button", { name: "Manage Ada Park" }));
       await user.click(screen.getByRole("menuitem", { name: "Unlink GitHub" }));
+      // Confirmation sheet opens without unlinking immediately.
+      expect(unlinkGitHubAccount).not.toHaveBeenCalled();
+      const sheet = await screen.findByRole("dialog", { name: "Unlink GitHub for Ada Park" });
+      expect(within(sheet).getByText("@ada-gh")).toBeVisible();
+      // First attempt fails -> error toast is shown.
+      await user.click(within(sheet).getByRole("button", { name: "Unlink GitHub" }));
+      expect(await screen.findByText("Couldn't unlink GitHub")).toBeVisible();
+      // Retry succeeds and closes sheet.
+      await user.click(within(sheet).getByRole("button", { name: "Unlink GitHub" }));
       await waitFor(() =>
         expect(unlinkGitHubAccount).toHaveBeenCalledWith(
           expect.objectContaining({ userId: "usr_2" }),
           expect.anything(),
         ),
       );
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Unlink GitHub for Ada Park" })).toBeNull());
     });
   });
 });

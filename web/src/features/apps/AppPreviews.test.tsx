@@ -485,7 +485,7 @@ describe("App · Previews tab (ADR 0139 slice 2)", () => {
     await expectAccessible(container);
   });
 
-  it("defaults Shared values on when approving a newer commit on a live shared-values generation (M2 & U2)", async () => {
+  it("keeps Shared values off by default on a live shared-values generation and notes the effect (Low 3 & U2)", async () => {
     const user = userEvent.setup();
     const liveShared = create(PreviewSchema, {
       id: "pvw_m2",
@@ -516,6 +516,7 @@ describe("App · Previews tab (ADR 0139 slice 2)", () => {
         previews: {
           listPreviews: () => ({
             previews: [liveShared],
+            sourceEnvironmentName: "staging",
             policy: enabledPolicy,
             activeCount: 1,
             sharedValueCount: 1,
@@ -528,7 +529,16 @@ describe("App · Previews tab (ADR 0139 slice 2)", () => {
     expect(await screen.findByText("Deploy, Shared values")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Approve" }));
     const approveDialog = await screen.findByRole("dialog", { name: "Approve pull request #51" });
-    expect(within(approveDialog).getByRole("switch", { name: "Shared values" })).toBeChecked();
+    const sharedSwitch = within(approveDialog).getByRole("switch", { name: "Shared values" });
+    expect(sharedSwitch).not.toBeChecked();
+    expect(
+      within(approveDialog).getByText("Approving without shared values starts the new commit without shared values."),
+    ).toBeVisible();
+    await user.click(sharedSwitch);
+    expect(sharedSwitch).toBeChecked();
+    expect(
+      within(approveDialog).queryByText("Approving without shared values starts the new commit without shared values."),
+    ).not.toBeInTheDocument();
 
     await expectAccessible(container);
   });

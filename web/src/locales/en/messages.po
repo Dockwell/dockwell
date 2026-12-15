@@ -8999,6 +8999,9 @@ msgstr "Approve pull request #{0}"
 msgid "Approved {0}"
 msgstr "Approved {0}"
 
+msgid "Approving without shared values starts the new commit without shared values."
+msgstr "Approving without shared values starts the new commit without shared values."
+
 msgid "Build and run this exact commit in an isolated preview environment."
 msgstr "Build and run this exact commit in an isolated preview environment."
 
@@ -33409,11 +33412,17 @@ msgstr "Change role"
 msgid "Change what {name} holds"
 msgstr "Change what {name} holds"
 
+msgid "Couldn't unlink GitHub"
+msgstr "Couldn't unlink GitHub"
+
 msgid "Deploy on push turned off"
 msgstr "Deploy on push turned off"
 
 msgid "Dockwell can't say what removing {name} would end"
 msgstr "Dockwell can't say what removing {name} would end"
+
+msgid "GitHub account"
+msgstr "GitHub account"
 
 msgid "Invites revoked"
 msgstr "Invites revoked"
@@ -33461,6 +33470,9 @@ msgstr "Planned changes discarded"
 msgid "Provider accounts unlinked"
 msgstr "Provider accounts unlinked"
 
+msgid "Pushes by {name} will wait for approval"
+msgstr "Pushes by {name} will wait for approval"
+
 msgid "Reading what this would end"
 msgstr "Reading what this would end"
 
@@ -33505,6 +33517,9 @@ msgstr "Undoing this"
 
 msgid "Unlink GitHub"
 msgstr "Unlink GitHub"
+
+msgid "Unlink GitHub for {name}"
+msgstr "Unlink GitHub for {name}"
 
 msgid "What removing {name} ends"
 msgstr "What removing {name} ends"

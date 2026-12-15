@@ -242,3 +242,13 @@ func (t *Tx) SetPreviewWaitingReason(ctx context.Context, previewID, code, reaso
 	}
 	return nil
 }
+
+// ClearPreviewResourceCredential clears credential_ref on one provenance row
+// once its per-preview integration credential has been revoked.
+func (t *Tx) ClearPreviewResourceCredential(ctx context.Context, resourceID string) error {
+	_, err := t.exec(ctx, `UPDATE preview_resources SET credential_ref = '' WHERE resource_id = ?`, resourceID)
+	if err != nil {
+		return fmt.Errorf("can't clear revoked credential on preview resource %s: %w", resourceID, err)
+	}
+	return nil
+}

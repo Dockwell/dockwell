@@ -805,9 +805,9 @@ func (h *Handler) watchChangeCompletion(parent context.Context, previewID, chang
 				return perr
 			}); err == nil {
 				p = h.syncState(ctx, p)
-				// H1: if source became protected while this deploy was applying,
-				// strip shared values immediately now that the busy deploy ended.
-				if p.SharedStripOwed && !store.PreviewIsClosed(p.State) && p.State != store.PreviewClosing {
+				// H1: if source became protected while this deploy was applying, or if a
+				// recorded strip change just failed, drive strip/teardown immediately.
+				if (p.SharedStripOwed || p.StripChangeID != "") && !store.PreviewIsClosed(p.State) && p.State != store.PreviewClosing {
 					go func() {
 						unlock := h.lockLane(previewLaneKey(p.SourceEnvironmentID, p.PullRequest, p.ID))
 						defer unlock()

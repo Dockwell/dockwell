@@ -993,6 +993,7 @@ func (h *Handler) syncState(ctx context.Context, p store.Preview) store.Preview 
 			}
 			p.ClosedAt = &at
 			p.SharedStripOwed = false
+			p.StripChangeID = ""
 			// Preserve credential_revoke_failed waiting reason written by teardown (L3).
 			if p.WaitingReasonCode != "credential_revoke_failed" {
 				p.WaitingReason = ""
@@ -1030,35 +1031,34 @@ func (h *Handler) syncState(ctx context.Context, p store.Preview) store.Preview 
 					changed = true
 					checkState = store.CIStatusHealthy
 				}
-				// H1: if a shared-values strip was owed, check whether the live
-				// preview environment now has shared-values removed. Only clear
-				// SharedStripOwed when the live spec confirms shared-values is gone.
-				if p.SharedStripOwed {
-					var envHasShared bool
-					_ = h.db.View(ctx, func(tx *store.Tx) error {
-						if r, rerr := tx.GetResourceByID(ctx, p.EnvironmentID); rerr == nil && r.Spec != nil {
-							var es resourcev1.Environment
-							if proto.Unmarshal(r.Spec, &es) == nil && es.GetPreview() != nil {
-								envHasShared = slices.Contains(es.GetPreview().GetCapabilities(), "shared-values")
-							}
-						}
-						return nil
-					})
-					if !envHasShared {
-						p.Capabilities = dropSharedValuesCap(p.Capabilities)
-						p.SharedStripOwed = false
-						strippedSharedValues = true
-						changed = true
-					}
+				// H1 (decision 2): clear SharedStripOwed ONLY when the recorded
+				// StripChangeID itself is observed applied, never when another
+				// change applies or while a strip is still applying.
+				if p.StripChangeID != "" && c.ID == p.StripChangeID {
+					p.Capabilities = dropSharedValuesCap(p.Capabilities)
+					p.SharedStripOwed = false
+					p.StripChangeID = ""
+					strippedSharedValues = true
+					changed = true
 				}
 			case store.ChangeFailed:
 				if p.State == store.PreviewDeploying {
-					p.State = store.PreviewWaiting
-					p.WaitingReasonCode = "deploy_failed"
-					p.WaitingReason = "The preview deploy failed. Review the change log and try again."
-					changed = true
-					checkState = store.CIStatusFailed
-					checkSummary = "Preview deploy failed."
+					if p.StripChangeID != "" && c.ID == p.StripChangeID {
+						// H1: leave StripChangeID and SharedStripOwed set so
+						// stripOnePreviewSharedValues tears down the preview instead
+						// of restoring shared values.
+						p.State = store.PreviewWaiting
+						p.WaitingReasonCode = "shared_values_strip_failed"
+						p.WaitingReason = "Shared values could not be removed from this preview. Dockwell is closing the preview."
+						changed = true
+					} else {
+						p.State = store.PreviewWaiting
+						p.WaitingReasonCode = "deploy_failed"
+						p.WaitingReason = "The preview deploy failed. Review the change log and try again."
+						changed = true
+						checkState = store.CIStatusFailed
+						checkSummary = "Preview deploy failed."
+					}
 				}
 			}
 		}

@@ -48,6 +48,7 @@ func (h *Handler) ExpireOnce(ctx context.Context) error {
 		_ = h.syncState(ctx, all[i])
 	}
 	h.reconcileSharedValueStrips(ctx)
+	h.retryPendingCredentialRevocations(ctx)
 
 	now := h.now()
 	var expired []store.Preview

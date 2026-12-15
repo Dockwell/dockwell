@@ -8994,6 +8994,9 @@ msgstr "批准拉取请求 #{0}"
 msgid "Approved {0}"
 msgstr "已批准 {0}"
 
+msgid "Approving without shared values starts the new commit without shared values."
+msgstr "不包含共享值批准将不带共享值启动新提交。"
+
 msgid "Build and run this exact commit in an isolated preview environment."
 msgstr "在隔离的预览环境中构建并运行此确切提交。"
 
@@ -33404,11 +33407,17 @@ msgstr "更改角色"
 msgid "Change what {name} holds"
 msgstr "更改 {name} 持有的角色"
 
+msgid "Couldn't unlink GitHub"
+msgstr "无法取消关联 GitHub"
+
 msgid "Deploy on push turned off"
 msgstr "关闭的推送时部署"
 
 msgid "Dockwell can't say what removing {name} would end"
 msgstr "Dockwell 无法说明移除 {name} 会终止什么"
+
+msgid "GitHub account"
+msgstr "GitHub 账户"
 
 msgid "Invites revoked"
 msgstr "撤销的邀请"
@@ -33456,6 +33465,9 @@ msgstr "丢弃的计划变更"
 msgid "Provider accounts unlinked"
 msgstr "取消关联的登录提供方账户"
 
+msgid "Pushes by {name} will wait for approval"
+msgstr "{name} 的推送将等待批准"
+
 msgid "Reading what this would end"
 msgstr "正在读取这会终止什么"
 
@@ -33500,6 +33512,9 @@ msgstr "撤销此操作"
 
 msgid "Unlink GitHub"
 msgstr "取消关联 GitHub"
+
+msgid "Unlink GitHub for {name}"
+msgstr "为 {name} 取消关联 GitHub"
 
 msgid "What removing {name} ends"
 msgstr "移除 {name} 会结束什么"

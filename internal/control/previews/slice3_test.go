@@ -4,9 +4,11 @@ package previews
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -54,6 +56,7 @@ type slice3Fixture struct {
 	h         *Handler
 	eng       *revision.Engine
 	db        *store.DB
+	agents    capFakeAgents
 	gh        *ghtest.Server
 	ghSrv     *httptest.Server
 	ghTarget  *gitproviders.PreviewRepoTarget
@@ -112,7 +115,7 @@ func newSlice3Fixture(t *testing.T) *slice3Fixture {
 	ch := changes.New(eng, nil, db, slog.New(slog.DiscardHandler))
 	h := New(ch, eng, db, slog.New(slog.DiscardHandler))
 	eng.SetOnSourceProtected(h.HandleSourceProtected)
-	fx := &slice3Fixture{h: h, eng: eng, db: db, now: now}
+	fx := &slice3Fixture{h: h, eng: eng, db: db, agents: agents, now: now}
 	h.Now = func() time.Time { return fx.now }
 	h.SetPanelURL(func() string { return "https://panel.example.com" })
 
@@ -925,7 +928,19 @@ func TestDurableProtectionStrippingFourCases(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		// While strip cannot start yet (agent paused), warning is surfaced on the card.
+		fx.eng.SetPreviewStorage(func(string) bool { return false })
 		protectStaging(t, fx)
+		if err := fx.h.ReconcileOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var warned store.Preview
+		_ = fx.db.View(ctx, func(tx *store.Tx) error { warned, _ = tx.GetPreview(ctx, prev.ID); return nil })
+		if warned.WaitingReason != teardownBlockedSharedValuesWarning {
+			t.Fatalf("teardown_blocked waiting reason before strip = %q, want %q", warned.WaitingReason, teardownBlockedSharedValuesWarning)
+		}
+		// Restore agent; strip completes and clears the shared-values-still-present warning (Low 1).
+		fx.eng.SetPreviewStorage(func(string) bool { return true })
 		if err := fx.h.ReconcileOnce(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -933,8 +948,230 @@ func TestDurableProtectionStrippingFourCases(t *testing.T) {
 		if got.State != store.PreviewTeardownBlocked {
 			t.Fatalf("expected preview to stay teardown_blocked, got %q", got.State)
 		}
-		if !strings.Contains(got.WaitingReason, "Shared values from the now-protected source environment") {
-			t.Fatalf("teardown_blocked waiting reason missing shared values warning/action: %q", got.WaitingReason)
+		if strings.Contains(got.WaitingReason, "still present") {
+			t.Fatalf("Low 1: teardown_blocked kept stale shared-values warning after strip applied: %q", got.WaitingReason)
 		}
 	})
+
+	t.Run("failed_strip_with_concurrent_pass_tears_down_without_rollback", func(t *testing.T) {
+		fx, prev := setupActiveShared(t, 105)
+		fx.eng.SetOnSourceProtected(nil)
+
+		// Swap srv_1's agent so applying the stripped service blocks mid-apply while
+		// a concurrent reconcile/expiry pass runs, then fails (simulating a container
+		// exiting during the 5 s soak when API_KEY is withdrawn), while delete steps
+		// for teardown succeed cleanly.
+		origAgent := fx.agents["srv_1"]
+		inStrip := make(chan struct{})
+		releaseStrip := make(chan struct{})
+		var signalOnce sync.Once
+		fx.agents["srv_1"] = &hookAgent{
+			inner: origAgent,
+			onApply: func(ctx context.Context, st resource.Step, desired proto.Message) error {
+				if st.Ref.Kind == service.Kind && st.Ref.Scope == prev.EnvironmentID && st.Action != resource.ActionDelete {
+					signalOnce.Do(func() { close(inStrip) })
+					<-releaseStrip
+					return errors.New("container exited during soak: missing API_KEY")
+				}
+				return origAgent.Apply(ctx, st, desired)
+			},
+		}
+
+		protectStaging(t, fx)
+
+		// Start pass 1 (triggers strip change, which blocks inside hookAgent mid-apply).
+		if err := fx.h.ReconcileOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-inStrip:
+		case <-time.After(5 * time.Second):
+			t.Fatal("strip change did not reach agent Apply")
+		}
+
+		// Concurrent pass 2 while strip is applying MUST NOT clear SharedStripOwed or StripChangeID.
+		if err := fx.h.ReconcileOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := fx.h.ExpireOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var mid store.Preview
+		_ = fx.db.View(ctx, func(tx *store.Tx) error { mid, _ = tx.GetPreview(ctx, prev.ID); return nil })
+		if !mid.SharedStripOwed || mid.StripChangeID == "" {
+			t.Fatalf("H1: concurrent pass mid-apply cleared owed/stripChange: owed=%v stripChange=%q caps=%q", mid.SharedStripOwed, mid.StripChangeID, mid.Capabilities)
+		}
+
+		// Let the strip fail (soak failure). It must NOT roll back API_KEY, and the
+		// watcher / subsequent passes must tear down the preview cleanly.
+		close(releaseStrip)
+		var final store.Preview
+		for range 80 {
+			_ = fx.h.ReconcileOnce(ctx)
+			_ = fx.db.View(ctx, func(tx *store.Tx) error { final, _ = tx.GetPreview(ctx, prev.ID); return nil })
+			if store.PreviewIsClosed(final.State) {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if final.State != store.PreviewClosed {
+			t.Fatalf("H1: expected failed strip to tear preview down to closed, got state=%q waiting=%q close=%q hasSecret=%v",
+				final.State, final.WaitingReason, final.CloseReason, hasSecret(fx.db, prev.EnvironmentID))
+		}
+		if hasSecret(fx.db, prev.EnvironmentID) {
+			t.Fatal("H1: API_KEY was restored or remained in the store after failed strip")
+		}
+		if final.CloseReason != "shared_values_withdrawn" || !strings.Contains(final.WaitingReason, "withdrawn") {
+			t.Fatalf("H1: expected close/waiting reason explaining shared values withdrawn, got close=%q waiting=%q", final.CloseReason, final.WaitingReason)
+		}
+	})
+
+	t.Run("scan_finds_secret_even_without_row_flag_or_capability", func(t *testing.T) {
+		fx, prev := setupActiveShared(t, 106)
+		fx.eng.SetOnSourceProtected(nil)
+		protectStaging(t, fx)
+
+		// Corrupt the preview row to lose both SharedStripOwed and shared-values capability
+		// while API_KEY is still in the live preview environment.
+		if err := fx.db.Update(ctx, func(tx *store.Tx) error {
+			p, err := tx.GetPreview(ctx, prev.ID)
+			if err != nil {
+				return err
+			}
+			p.SharedStripOwed = false
+			p.StripChangeID = ""
+			p.Capabilities = "deploy"
+			return tx.UpdatePreview(ctx, p)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !hasSecret(fx.db, prev.EnvironmentID) {
+			t.Fatal("expected API_KEY still in store before scan")
+		}
+		if err := fx.h.ReconcileOnce(ctx); err != nil {
+			t.Fatal(err)
+		}
+		waitStripped(t, fx, prev.ID, prev.EnvironmentID)
+	})
+}
+
+type hookAgent struct {
+	inner   resource.Agent
+	onApply func(ctx context.Context, st resource.Step, desired proto.Message) error
+}
+
+func (a *hookAgent) Plan(ctx context.Context, desired []resource.Desired) ([]resource.Step, error) {
+	return a.inner.Plan(ctx, desired)
+}
+
+func (a *hookAgent) Observe(ctx context.Context, refs []resource.Ref) ([]proto.Message, error) {
+	return a.inner.Observe(ctx, refs)
+}
+
+func (a *hookAgent) Apply(ctx context.Context, st resource.Step, desired proto.Message) error {
+	if a.onApply != nil {
+		return a.onApply(ctx, st, desired)
+	}
+	return a.inner.Apply(ctx, st, desired)
+}
+
+type flakeyCredIssuer struct {
+	mu          sync.Mutex
+	failRevoke  bool
+	revokeCalls int
+}
+
+func (f *flakeyCredIssuer) Issue(context.Context, string, string, uint32) (string, bool, error) {
+	return "cred_secret_ref_999", true, nil
+}
+
+func (f *flakeyCredIssuer) Revoke(context.Context, string, string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.revokeCalls++
+	if f.failRevoke {
+		return errors.New("provider 503 unavailable")
+	}
+	return nil
+}
+
+func TestCredentialRevokeFailureRetriesAutomatically(t *testing.T) {
+	ctx := t.Context()
+	fx := newSlice3Fixture(t)
+	creds := &flakeyCredIssuer{failRevoke: true}
+	fx.eng.SetPreviewCredentials(creds)
+
+	// Seed a closed preview whose teardown failed to revoke a provenance credential.
+	envID := id.New(id.Environment)
+	p := store.Preview{
+		ID:                  id.New(id.Preview),
+		ProjectID:           fx.projID,
+		SourceEnvironmentID: fx.stagingID,
+		EnvironmentID:       envID,
+		EnvironmentName:     "staging-pr-77-g1",
+		Branch:              "feat/creds",
+		Generation:          1,
+		State:               store.PreviewClosed,
+		CloseReason:         "closed",
+		WaitingReasonCode:   "credential_revoke_failed",
+		WaitingReason:       "Preview closed, but Dockwell could not revoke its preview credentials yet. Dockwell retries automatically.",
+		CreatedAt:           fx.now,
+	}
+	if err := fx.db.Update(ctx, func(tx *store.Tx) error {
+		return tx.CreatePreview(ctx, p)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.db.Revise(ctx, func(tx *store.RevisionTx) error {
+		return tx.RecordPreviewResource(ctx, store.PreviewResource{
+			ResourceID:    id.New("lnk"),
+			EnvironmentID: envID,
+			Generation:    1,
+			ChangeID:      id.New("chg"),
+			CredentialRef: "cred_secret_ref_999",
+			Kind:          "link",
+			Name:          "r2-assets",
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// First pass still fails: waiting reason stays clean (no credential ref, no manual instruction).
+	if err := fx.h.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var afterFail store.Preview
+	_ = fx.db.View(ctx, func(tx *store.Tx) error { afterFail, _ = tx.GetPreview(ctx, p.ID); return nil })
+	if afterFail.WaitingReasonCode != "credential_revoke_failed" {
+		t.Fatalf("expected credential_revoke_failed to persist while revoke fails, got %q", afterFail.WaitingReasonCode)
+	}
+	if strings.Contains(afterFail.WaitingReason, "cred_secret_ref_999") || strings.Contains(strings.ToLower(afterFail.WaitingReason), "revoke them") {
+		t.Fatalf("Low 2: waiting reason leaked credential ref or manual revoke instruction: %q", afterFail.WaitingReason)
+	}
+
+	// Next pass succeeds: credential_ref cleared and waiting reason cleared.
+	creds.mu.Lock()
+	creds.failRevoke = false
+	creds.mu.Unlock()
+	if err := fx.h.ExpireOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var afterOK store.Preview
+	var remainingRef string
+	_ = fx.db.View(ctx, func(tx *store.Tx) error {
+		afterOK, _ = tx.GetPreview(ctx, p.ID)
+		rows, _ := tx.ListPreviewResources(ctx, envID, 1)
+		for _, r := range rows {
+			if r.CredentialRef != "" {
+				remainingRef = r.CredentialRef
+			}
+		}
+		return nil
+	})
+	if remainingRef != "" {
+		t.Fatalf("Low 2: expected credential_ref cleared after retry succeeded, got %q", remainingRef)
+	}
+	if afterOK.WaitingReasonCode != "" || afterOK.WaitingReason != "" {
+		t.Fatalf("Low 2: expected waiting reason cleared after retry succeeded, got code=%q msg=%q", afterOK.WaitingReasonCode, afterOK.WaitingReason)
+	}
 }

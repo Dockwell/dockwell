@@ -576,3 +576,114 @@ func TestPreviewWildcardCertAddedAfterRulesAndBroaderCertSpecificity(t *testing.
 	}
 	apply(t, f.e, openPlan)
 }
+
+// TestDisablePreviewPolicyKeepsCertConfirmedForOrdinaryRoute verifies the round-2
+// Medium fix: when a certificate covers both *.example.org and *.preview.example.org
+// and is confirmed on the preview server for an ordinary route (app.example.org),
+// disabling the preview policy MUST keep (server, cert) in KeysConfirmed, while a
+// preview-only certificate covering only *.preview.example.org IS forgotten.
+func TestDisablePreviewPolicyKeepsCertConfirmedForOrdinaryRoute(t *testing.T) {
+	ctx := t.Context()
+	f := setupPreviewEngine(t)
+	var orgID string
+	_ = f.db.View(ctx, func(tx *store.Tx) error { org, _ := tx.Organization(ctx); orgID = org.ID; return nil })
+
+	// Create a DNS provider for example.org (distinct from panel.example.com),
+	// a shared certificate covering both *.example.org and *.preview.example.org,
+	// and a preview-only certificate covering only *.preview.example.org.
+	apply(t, f.e, propose(t, f.e, "Add DNS provider and wildcard certs",
+		Edit{
+			Ref: resource.Ref{Kind: dnsprovider.Kind, Scope: orgID, Name: "cf"},
+			Spec: &resourcev1.DnsProvider{
+				Provider: "cloudflare", Zones: []string{"example.org"}, ApiToken: "tok", EveryProject: true,
+			},
+		},
+		Edit{
+			Ref: resource.Ref{Kind: certificate.Kind, Scope: orgID, Name: "a-multi"},
+			Spec: &resourcev1.DnsCertificate{
+				Domains:     []string{"*.example.org", "*.preview.example.org"},
+				DnsProvider: "cf",
+				Projects:    []string{f.projID},
+			},
+		},
+		Edit{
+			Ref: resource.Ref{Kind: certificate.Kind, Scope: orgID, Name: "b-preview-only"},
+			Spec: &resourcev1.DnsCertificate{
+				Domains:     []string{"*.preview.example.org"},
+				DnsProvider: "cf",
+				Projects:    []string{f.projID},
+			},
+		},
+	))
+	var multiCertID, previewOnlyCertID string
+	_ = f.db.View(ctx, func(tx *store.Tx) error {
+		r1, _ := tx.GetResource(ctx, string(certificate.Kind), orgID, "a-multi")
+		multiCertID = r1.ID
+		r2, _ := tx.GetResource(ctx, string(certificate.Kind), orgID, "b-preview-only")
+		previewOnlyCertID = r2.ID
+		return nil
+	})
+
+	// Deploy an ordinary route app.example.org on srv_A and confirm both certs on srv_A.
+	apply(t, f.e, propose(t, f.e, "Add ordinary app and route on srv_A",
+		Edit{
+			Ref:     resource.Ref{Kind: service.Kind, Scope: f.staging, Name: "web"},
+			Servers: []string{"srv_A"},
+			Spec:    &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "nginx:1.27"}}},
+		},
+		Edit{
+			Ref:     resource.Ref{Kind: route.Kind, Scope: f.staging, Name: "web"},
+			Servers: []string{"srv_A"},
+			Spec:    &resourcev1.Route{Domain: "app.example.org", Service: "web", Port: 80},
+		},
+	))
+	if err := f.db.Update(ctx, func(tx *store.Tx) error {
+		return ConfirmKeys(ctx, tx, map[string][]string{"srv_A": {multiCertID, previewOnlyCertID}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Enable preview policy on staging using preview.example.org on srv_A.
+	polPlan := propose(t, f.e, "Enable previews on preview.example.org",
+		Edit{
+			Ref: resource.Ref{Kind: scope.EnvironmentKind, Scope: f.projID, Name: "staging"},
+			Spec: &resourcev1.Environment{
+				Previews: &resourcev1.PreviewPolicy{
+					Enabled: true, Server: "srv_A", Zone: "preview.example.org",
+					DnsProvider: "cf", MaxPreviews: 5, TtlDays: 7,
+				},
+			},
+		},
+	)
+	apply(t, f.e, polPlan)
+
+	// Disable the preview policy on staging.
+	disablePlan := propose(t, f.e, "Disable previews on staging",
+		Edit{
+			Ref: resource.Ref{Kind: scope.EnvironmentKind, Scope: f.projID, Name: "staging"},
+			Spec: &resourcev1.Environment{
+				Previews: &resourcev1.PreviewPolicy{Enabled: false},
+			},
+		},
+	)
+	apply(t, f.e, disablePlan)
+
+	// Assert (srv_A, multiCertID) is STILL confirmed because ordinary route app.example.org
+	// on srv_A still gets multiCertID from certificate.Serving, while previewOnlyCertID is forgotten.
+	var confirmed map[string]map[string]bool
+	if err := f.db.View(ctx, func(tx *store.Tx) error {
+		var err error
+		confirmed, err = KeysConfirmed(ctx, tx)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !confirmed["srv_A"][multiCertID] {
+		t.Fatalf("Medium: disabling preview policy dropped (%q, %q) still used by ordinary route app.example.org; confirmed=%v",
+			"srv_A", multiCertID, confirmed)
+	}
+	if confirmed["srv_A"][previewOnlyCertID] {
+		t.Fatalf("Medium: disabling preview policy left preview-only cert (%q, %q) confirmed; confirmed=%v",
+			"srv_A", previewOnlyCertID, confirmed)
+	}
+}
