@@ -744,3 +744,64 @@ func TestPreviewAPIRefusesForgedFieldsDirectEditsAdoptAndRollback(t *testing.T) 
 		t.Errorf("Adopt on preview service = %v, want refusal with Redeploy or Close guidance", err)
 	}
 }
+
+// A redeploy of a preview that is being torn down is refused, so it can't
+// replace the teardown change and leave the preview running with no way to
+// close it.
+func TestPreviewRedeployRefusedWhileClosing(t *testing.T) {
+	ctx := t.Context()
+	fx := setupControlPreviews(t)
+	enableStagingPreviewPolicy(t, fx, 2, 7)
+
+	open1, err := fx.h.OpenPreview(ctx, connect.NewRequest(&dockwellv1.OpenPreviewRequest{
+		Project:     "shop",
+		Environment: "staging",
+		Branch:      "feature/redeploy-closing",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.eng.Apply(ctx, open1.Msg.GetChange().GetId()); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.h.ExpireOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	id := open1.Msg.GetPreview().GetId()
+	closeRes, err := fx.h.ClosePreview(ctx, connect.NewRequest(&dockwellv1.ClosePreviewRequest{Id: id}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if closeRes.Msg.GetPreview().GetState() != dockwellv1.PreviewState_PREVIEW_STATE_CLOSING {
+		t.Fatalf("state after close = %v, want CLOSING", closeRes.Msg.GetPreview().GetState())
+	}
+	teardownID := closeRes.Msg.GetChange().GetId()
+
+	for _, state := range []string{store.PreviewClosing, store.PreviewTeardownBlocked} {
+		if err := fx.db.Update(ctx, func(tx *store.Tx) error {
+			rec, err := tx.GetPreview(ctx, id)
+			if err != nil {
+				return err
+			}
+			rec.State = state
+			return tx.UpdatePreview(ctx, rec)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := fx.h.RedeployPreview(ctx, connect.NewRequest(&dockwellv1.RedeployPreviewRequest{Id: id}))
+		if connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), "being torn down") {
+			t.Fatalf("RedeployPreview while %s = %v, want FailedPrecondition saying it is being torn down", state, err)
+		}
+		var rec store.Preview
+		if err := fx.db.View(ctx, func(tx *store.Tx) error {
+			var gerr error
+			rec, gerr = tx.GetPreview(ctx, id)
+			return gerr
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if rec.ChangeID != teardownID {
+			t.Fatalf("change after refused redeploy while %s = %q, want the teardown %q kept", state, rec.ChangeID, teardownID)
+		}
+	}
+}

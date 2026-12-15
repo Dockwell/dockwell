@@ -281,6 +281,11 @@ func (h *Handler) RedeployPreview(ctx context.Context, req *connect.Request[dock
 			fmt.Errorf("preview %s is %s and cannot be redeployed. Open a new preview generation instead", rec.EnvironmentName, rec.State),
 			"preview_closed")
 	}
+	if rec.State == store.PreviewClosing || rec.State == store.PreviewTeardownBlocked {
+		return nil, authapi.ReasonError(connect.CodeFailedPrecondition,
+			fmt.Errorf("preview %s is being torn down, so it can't be redeployed: a redeploy would replace its teardown and leave it running. Apply or discard the teardown first, then open the branch again", rec.EnvironmentName),
+			"preview_closing")
+	}
 	plan, res, err := h.engine.PlanPreviewRedeploy(ctx, revision.PreviewRedeployRequest{
 		PreviewEnvID: rec.EnvironmentID,
 		Summary:      req.Msg.GetSummary(),
