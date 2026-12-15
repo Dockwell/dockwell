@@ -29,8 +29,8 @@ require (
 	github.com/mattn/go-shellwords v1.0.12
 	github.com/mdlayher/netlink v1.11.2
 	github.com/moby/patternmatcher v0.6.1
-	github.com/pjbgf/sha1cd v0.7.0
-	github.com/pkg/sftp v1.13.12
+	github.com/pjbgf/sha1cd v0.8.0
+	github.com/pkg/sftp v1.13.13
 	github.com/quic-go/quic-go v0.66.0
 	github.com/sirupsen/logrus v1.10.2
 	github.com/spf13/cobra v1.10.2
@@ -48,7 +48,7 @@ require (
 	golang.zx2c4.com/wireguard/wgctrl v0.0.0-20241231184526-a9ab2273dd10
 	google.golang.org/genproto/googleapis/api v0.0.0-20260526163538-3dc84a4a5aaa
 	google.golang.org/protobuf v1.36.12
-	modernc.org/sqlite v1.63.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
