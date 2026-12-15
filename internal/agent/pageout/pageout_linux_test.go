@@ -225,8 +225,12 @@ func TestRateLimitsPageout(t *testing.T) {
 	mappings := func() []mapping { return []mapping{{start: 0x400000, end: 0x401000}} }
 	advise := func(mapping) error { advised++; return nil }
 	r.reclaim(at, mappings, advise)
-	r.reclaim(at.Add(time.Second), mappings, advise)
-	r.reclaim(at.Add(interval), mappings, advise)
+	if wait := r.reclaim(at.Add(time.Second), mappings, advise); wait != interval-time.Second {
+		t.Errorf("rate-limited pageout reported a wait of %s", wait)
+	}
+	if wait := r.reclaim(at.Add(interval), mappings, advise); wait != 0 {
+		t.Errorf("pageout reported a wait of %s after the interval", wait)
+	}
 	if advised != 2 {
 		t.Errorf("advice called %d times, want 2", advised)
 	}

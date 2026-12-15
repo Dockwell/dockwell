@@ -42,6 +42,18 @@ func (s *Server) WaitTransfer(ctx context.Context) (func(), error) {
 	return s.waitTransfer(ctx, false)
 }
 
+// WaitArtifactTransfer uses the shared transfer slots and requests earlier
+// executable pageout when the transfers in that burst have all finished.
+func (s *Server) WaitArtifactTransfer(ctx context.Context) (func(), error) {
+	release, err := s.WaitTransfer(ctx)
+	if err == nil && !s.Embedded {
+		s.mu.Lock()
+		s.artifactsNeedPageout = true
+		s.mu.Unlock()
+	}
+	return release, err
+}
+
 func (s *Server) waitTransfer(ctx context.Context, reportFetch bool) (func(), error) {
 	a := &s.transfers
 	for {

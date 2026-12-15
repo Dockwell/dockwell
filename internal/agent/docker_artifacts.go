@@ -121,7 +121,7 @@ func (cfg Config) takeArtifactTransfer(ctx context.Context) (func(), error) {
 	if cfg.Files == nil {
 		return func() {}, nil
 	}
-	return cfg.Files.WaitTransfer(ctx)
+	return cfg.Files.WaitArtifactTransfer(ctx)
 }
 
 // checkArtifactPins reconciles this spool with the durable change records.
