@@ -4940,8 +4940,10 @@ message PreviewSleepState {
   bool asleep = 2;
   google.protobuf.Timestamp last_request = 3;
   google.protobuf.Timestamp sleeps_at = 4;
-  // manual_stop, health_failed, interrupted, recovery_pending or over_budget.
+  // manual_stop, crashed, health_failed, interrupted, recovery_pending or over_budget.
   string sleep_reason = 5;
   uint64 sleep_required_bytes = 6;
   uint32 sleep_allocation_gib = 7;
+  // Exit code of a crashed container when sleep_reason is crashed.
+  int32 sleep_exit_code = 8;
 }

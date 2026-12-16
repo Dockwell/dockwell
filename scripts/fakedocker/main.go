@@ -581,6 +581,11 @@ func main() {
 			img.Shell = "/bin/sh"
 		}
 		switch {
+		case ref == "example/preview:exit-on-restart":
+			// The first restart fails in the container's own command. Match
+			// the command's exit with a die event and no external kill.
+			img.Config.Cmd = []string{"sh", "-c", "if [ -f /tmp/started ] && [ ! -f /tmp/failed ]; then touch /tmp/failed; exit 1; fi; touch /tmp/started; exec nginx -g 'daemon off;'"}
+			img.ExitCodes = []int{0, 1}
 		case strings.HasSuffix(ref, ":nosuchtag"):
 			img.PullError = "manifest for " + ref + " not found: manifest unknown: manifest unknown"
 		case strings.HasSuffix(ref, ":slow"):

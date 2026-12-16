@@ -252,6 +252,49 @@ func TestPreviewsAndProvenanceStore(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+
+		// A failed strip on a live preview retries without replacing its
+		// existing waiting reason. A successful revoke retires only that row.
+		if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+			if err := tx.RecordPreviewResource(ctx, store.PreviewResource{
+				ResourceID: "lnk_1", EnvironmentID: p2.EnvironmentID, Generation: 1, Kind: "link", Name: "alias",
+				ConnectionName: "assets", CredentialRef: "cred", ChangeID: "chg_2",
+			}); err != nil {
+				return err
+			}
+			return tx.MarkPreviewCredentialPending(ctx, "lnk_1")
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			pending, err := tx.ListPreviewsPendingRevocation(ctx)
+			if err != nil {
+				return err
+			}
+			if len(pending) != 1 || pending[0].ID != p2.ID {
+				t.Fatalf("pending revocations: %v", pending)
+			}
+			row, err := tx.GetPreviewResource(ctx, "lnk_1")
+			if err != nil {
+				return err
+			}
+			if !row.RevokePending || row.ConnectionName != "assets" {
+				t.Fatalf("credential provenance: %+v", row)
+			}
+			if err := tx.ClearPreviewResourceCredential(ctx, row.ResourceID); err != nil {
+				return err
+			}
+			pending, err = tx.ListPreviewsPendingRevocation(ctx)
+			if err != nil {
+				return err
+			}
+			if len(pending) != 0 {
+				t.Fatal("revoked credential still pending")
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
 	})
 }
 

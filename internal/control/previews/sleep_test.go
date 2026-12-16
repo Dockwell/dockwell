@@ -82,6 +82,16 @@ func TestPreviewSleepReportScopeActivityAndReconnect(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		crashed := &agentv1.PreviewSleepState{EnvironmentId: p.EnvironmentID, Asleep: true, SleepReason: "crashed", SleepExitCode: 17}
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			return h.saveReport(ctx, tx, "srv_a", rows, &agentv1.PreviewSleep{Previews: []*agentv1.PreviewSleepState{crashed}}, "", revision.By{})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		card := h.enrichedPreviewProto(ctx, p, scope.Tree{})
+		if !card.GetAsleep() || card.GetSleepReason() != "crashed" || card.GetSleepExitCode() != 17 {
+			t.Fatalf("crash report did not reach the card: %v", card)
+		}
 	})
 }
 

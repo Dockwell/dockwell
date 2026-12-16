@@ -185,6 +185,41 @@ describe("App · Previews tab (ADR 0139)", () => {
     expect(await screen.findByRole("dialog", { name: "Preview rules" })).toBeVisible();
   });
 
+  it.each([0, 42])("offers redeploy after a crash, keeping PR approval for #%i", async (pullRequest) => {
+    const user = userEvent.setup();
+    const redeploy = vi.fn(() => ({}));
+    const preview = create(PreviewSchema, {
+      id: "pvw_crash",
+      branch: "fix",
+      projectId: "prj_1",
+      sourceEnvironmentId: ENV,
+      state: PreviewState.ACTIVE,
+      asleep: true,
+      sleepReason: "crashed",
+      sleepExitCode: 17,
+      pullRequest,
+      commit: "1234567890abcdef1234567890abcdef12345678",
+    });
+    renderAt(
+      "/apps/svc_web/previews",
+      baseApi({
+        previews: {
+          listPreviews: () => ({ previews: [preview], policy: enabledPolicy, activeCount: 1 }),
+          redeployPreview: redeploy,
+        },
+      }),
+    );
+    expect(await screen.findByText("Crashed")).toBeVisible();
+    expect(screen.getByText("Exit code 17")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Redeploy" }));
+    if (pullRequest) {
+      expect(await screen.findByRole("dialog")).toBeVisible();
+      expect(redeploy).not.toHaveBeenCalled();
+    } else {
+      expect(redeploy).toHaveBeenCalledOnce();
+    }
+  });
+
   it("requires confirmation before starting person-stopped containers on a waiting preview", async () => {
     const user = userEvent.setup();
     const calls: boolean[] = [];

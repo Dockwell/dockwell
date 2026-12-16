@@ -38411,13 +38411,18 @@ components:
                     format: date-time
                 sleepReason:
                     type: string
-                    description: manual_stop, health_failed, interrupted, recovery_pending
-                        or over_budget.
+                    description: manual_stop, crashed, health_failed, interrupted,
+                        recovery_pending or over_budget.
                 sleepRequiredBytes:
                     type: string
                 sleepAllocationGib:
                     type: integer
                     format: uint32
+                sleepExitCode:
+                    type: integer
+                    description: Exit code of a crashed container when sleep_reason
+                        is crashed.
+                    format: int32
             description: Preview describes one preview generation, active or closed
                 as a tombstone.
         PreviewBackupResponse:

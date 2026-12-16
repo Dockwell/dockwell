@@ -63,10 +63,7 @@ func (e *Engine) verifyPreviewTeardown(ctx context.Context, tx *store.Tx, envID 
 	if err != nil {
 		return nil, fault.New(ErrPreviewTeardownBlocked, "could not read provenance for preview %s (%w), so automatic removal stopped. Retry closing the preview or review and delete it manually", envRec.Name, err)
 	}
-	prov := make(map[string]store.PreviewResource, len(provRows))
-	for _, pr := range provRows {
-		prov[pr.ResourceID] = pr
-	}
+	prov := previewProvenanceByID(provRows)
 	if _, ok := prov[envID]; !ok {
 		return nil, fault.New(ErrPreviewTeardownBlocked, "the preview environment %s lacks engine provenance for generation %d, so automatic removal stopped. Review and delete it manually", envRec.Name, gen)
 	}
@@ -329,6 +326,14 @@ func isPreviewEnvID(ctx context.Context, tx *store.Tx, envID string) (string, bo
 	return r.Name, true
 }
 
+func previewProvenanceByID(rows []store.PreviewResource) map[string]store.PreviewResource {
+	prov := make(map[string]store.PreviewResource, len(rows))
+	for i := range rows {
+		prov[rows[i].ResourceID] = rows[i]
+	}
+	return prov
+}
+
 // previewProvenanceForItems extracts engine-written provenance records for every
 // newly created resource in a preview environment from the planner's output.
 func previewProvenanceForItems(items []item, meta *previewProvenanceMeta, changeID string) []store.PreviewResource {
@@ -359,6 +364,10 @@ func previewProvenanceForItems(items []item, meta *previewProvenanceMeta, change
 			Name:          it.ref.Name,
 		}
 		switch s := it.spec.(type) {
+		case *resourcev1.Secret:
+			pr.GeneratedPassword = it.current == nil && slices.Contains(meta.GeneratedPasswords, it.id)
+		case *resourcev1.Link:
+			pr.ConnectionName = s.GetConnection()
 		case *resourcev1.Volume:
 			pr.StorageIdentity = s.GetStorageIdentity()
 		case *resourcev1.Service:

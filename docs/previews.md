@@ -56,6 +56,7 @@ The card shows where the data came from and its age, such as "staging backup, 21
 A preview with no requests for its **Sleep after** time sleeps: its containers stop and keep their data. The next request shows a short page that reloads while the preview starts, and the preview is back once its health checks pass. The server decides this on its own, so previews wake even while the control server is unreachable.
 
 - Each server admits awake previews within the project's **Memory per server**. When a wake needs room, the preview used least recently goes to sleep first. A preview too big for the allocation on its own never sleeps, and its card says so.
+- When a container with restart policy `no` or `on-failure` crashes, the card shows **Crashed** and its exit code. Choose **Redeploy** to deploy a fix. Docker restarts others itself.
 - Containers a person stopped stay stopped. **Wake** on the card offers to start them after you confirm.
 - **Sleep** and **Wake** are also in each card's menu and in the CLI. Sleeping and waking change nothing you'd review, and Activity lists them.
 

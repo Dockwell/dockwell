@@ -95,12 +95,14 @@ type PreviewPlanResult struct {
 	URLs               []string
 	OmittedServices    []string
 	PendingCredentials map[string]string
+	generatedPasswords []string
 }
 
 // previewProvenanceMeta is persisted on a preview open/redeploy Plan so
 // commitOwned issues any scoped integration credentials at apply time (never at
 // plan time) and writes preview_resources provenance atomically inside e.db.Revise.
 type previewProvenanceMeta struct {
+	GeneratedPasswords []string            `json:"generated_passwords,omitempty"`
 	Seeds              []store.PreviewSeed `json:"seeds,omitempty"`
 	EnvironmentID      string              `json:"environment_id"`
 	Generation         uint32              `json:"generation"`
@@ -353,7 +355,7 @@ func (e *Engine) PlanPreviewOpen(ctx context.Context, req PreviewOpenRequest) (*
 		Via:                req.By.Via,
 		Edits:              edits,
 		Notes:              notes,
-		previewProvenance:  &previewProvenanceMeta{EnvironmentID: previewEnvID, Generation: req.Generation, PendingCredentials: res.PendingCredentials, Seeds: res.Seeds},
+		previewProvenance:  &previewProvenanceMeta{EnvironmentID: previewEnvID, Generation: req.Generation, PendingCredentials: res.PendingCredentials, Seeds: res.Seeds, GeneratedPasswords: res.generatedPasswords},
 		previewDeployGuard: req.DeployGuard,
 	}
 	plan, err := e.propose(ctx, prop, "", true)
@@ -368,6 +370,9 @@ func (e *Engine) PlanPreviewOpen(ctx context.Context, req PreviewOpenRequest) (*
 func (e *Engine) PlanPreviewRedeploy(ctx context.Context, req PreviewRedeployRequest) (*Plan, *PreviewPlanResult, error) {
 	if req.PreviewEnvID == "" {
 		return nil, nil, fault.New(ErrInvalid, "choose the preview to redeploy")
+	}
+	if err := e.backfillPreviewCredentials(ctx, req.PreviewEnvID); err != nil {
+		return nil, nil, err
 	}
 	var previewEnv, srcEnv store.Resource
 	var previewSpec, srcSpec resourcev1.Environment
@@ -475,7 +480,7 @@ func (e *Engine) PlanPreviewRedeploy(ctx context.Context, req PreviewRedeployReq
 		Via:                req.By.Via,
 		Edits:              edits,
 		Notes:              notes,
-		previewProvenance:  &previewProvenanceMeta{EnvironmentID: previewEnv.ID, Generation: ps.GetGeneration(), PendingCredentials: res.PendingCredentials, Seeds: res.Seeds},
+		previewProvenance:  &previewProvenanceMeta{EnvironmentID: previewEnv.ID, Generation: ps.GetGeneration(), PendingCredentials: res.PendingCredentials, Seeds: res.Seeds, GeneratedPasswords: res.generatedPasswords},
 		previewDeployGuard: req.DeployGuard,
 	}
 	plan, err := e.propose(ctx, prop, "", true)
@@ -490,6 +495,9 @@ func (e *Engine) PlanPreviewRedeploy(ctx context.Context, req PreviewRedeployReq
 func (e *Engine) PlanPreviewTeardown(ctx context.Context, req PreviewTeardownRequest) (*Plan, error) {
 	if req.PreviewEnvID == "" {
 		return nil, fault.New(ErrInvalid, "choose the preview to close")
+	}
+	if err := e.backfillPreviewCredentials(ctx, req.PreviewEnvID); err != nil {
+		return nil, err
 	}
 	var envRec store.Resource
 	var envSpec resourcev1.Environment
@@ -594,6 +602,7 @@ type loadedSource struct {
 	servers       map[string][]string
 	priorServices map[string]*resourcev1.Service
 	priorSeeds    []store.PreviewSeed
+	passwords     map[string]string               // secret ID to generating change
 	existing      map[resource.Ref]store.Resource // existing resources in PreviewEnvID on redeploy
 	shared        loadedSharedValues
 	orgID         string
@@ -757,6 +766,10 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 				if err != nil {
 					return err
 				}
+			}
+			src.passwords, err = previewGeneratedPasswords(ctx, tx, in.PreviewEnvID, in.Generation)
+			if err != nil {
+				return err
 			}
 			src.priorServices = make(map[string]*resourcev1.Service)
 			for _, r := range inPrev {
@@ -1372,7 +1385,10 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 				}
 				switch s.GetPart() {
 				case resourcev1.LinkPart_LINK_PART_PASSWORD:
-					generatedLinkSecrets[s.GetName()] = true
+					secret := src.existing[resource.Ref{Kind: variable.SecretKind, Scope: in.PreviewEnvID, Name: s.GetName()}]
+					if change, generated := src.passwords[secret.ID]; generated && change == secret.ChangeID {
+						generatedLinkSecrets[s.GetName()] = true
+					}
 				case resourcev1.LinkPart_LINK_PART_HOST, resourcev1.LinkPart_LINK_PART_DATABASE, resourcev1.LinkPart_LINK_PART_USER:
 					generatedLinkVars[s.GetName()] = true
 				default:
@@ -1406,7 +1422,11 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 			case resourcev1.LinkPart_LINK_PART_PASSWORD:
 				pwSecretName = s.GetName()
 				secRef := resource.Ref{Kind: variable.SecretKind, Scope: in.PreviewEnvID, Name: s.GetName()}
-				if _, exists := src.existing[secRef]; !exists && !generatedLinkSecrets[s.GetName()] {
+				if secret, exists := src.existing[secRef]; exists {
+					if change, generated := src.passwords[secret.ID]; generated && change == secret.ChangeID {
+						generatedLinkSecrets[s.GetName()] = true
+					}
+				} else if !generatedLinkSecrets[s.GetName()] {
 					generatedLinkSecrets[s.GetName()] = true
 					linkEdits = append(linkEdits, Edit{
 						Ref:          secRef,
@@ -1484,6 +1504,14 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 	wirePreviewLinks(&src, serviceEdits, generatedLinkSecrets, generatedLinkVars, passwordSecrets)
 	if err := previewDatabaseCredentials(in, &src, serviceEdits, generatedLinkSecrets, &linkEdits); err != nil {
 		return nil, nil, nil, err
+	}
+	// Only literal passwords created here (including seed bootstrap
+	// passwords) are local. Connection references and shared copies are not.
+	for i := range linkEdits {
+		edit := &linkEdits[i]
+		if secret, ok := edit.Spec.(*resourcev1.Secret); ok && secret.GetFrom() == nil && secret.GetValue() != "" {
+			res.generatedPasswords = append(res.generatedPasswords, edit.ID)
+		}
 	}
 	// 5. Copy plain variables referenced by included services (skipping any set by a rebuilt link).
 	keptVars := map[string]bool{}

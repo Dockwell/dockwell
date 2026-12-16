@@ -79,6 +79,7 @@ func (b *fakePreviewBuilder) Build(_ context.Context, req service.BuildRequest) 
 }
 
 type previewFixture struct {
+	dbFile   string
 	e        *Engine
 	db       *store.DB
 	agents   onDocker
@@ -95,7 +96,7 @@ func setupPreviewEngine(t *testing.T, serverIDs ...string) *previewFixture {
 	if len(serverIDs) == 0 {
 		serverIDs = []string{"srv_A"}
 	}
-	db, _ := storetest.Open(t, store.SQLite)
+	db, dbFile := storetest.Open(t, store.SQLite)
 	if _, err := Setup(t.Context(), db, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatal(err)
 	}
@@ -186,6 +187,7 @@ func setupPreviewEngine(t *testing.T, serverIDs ...string) *previewFixture {
 		t.Fatal(err)
 	}
 	return &previewFixture{
+		dbFile:   dbFile,
 		e:        e,
 		db:       db,
 		agents:   agents,
@@ -497,6 +499,16 @@ func TestPreviewAllowlistAndCommitPinning(t *testing.T) {
 				ID: it.ResourceID, Kind: it.Kind, Scope: it.Scope, Name: it.Name, Spec: raw, Change: plan1.Change, Position: pos + 1, At: now,
 			}); err != nil {
 				return err
+			}
+			// This fixture bypasses commitOwned. Persist the same ownership
+			// proof as the open plan for passwords the planner generated.
+			if slices.Contains(plan1.PreviewProvenance.GeneratedPasswords, it.ResourceID) {
+				if err := tx.RecordPreviewResource(ctx, store.PreviewResource{
+					ResourceID: it.ResourceID, EnvironmentID: res1.EnvironmentID, Generation: 1,
+					ChangeID: plan1.Change, Kind: it.Kind, Name: it.Name, GeneratedPassword: true,
+				}); err != nil {
+					return err
+				}
 			}
 			if len(it.Servers) > 0 {
 				if err := tx.PlaceRevision(ctx, it.ResourceID, 1, it.Servers, now); err != nil {
@@ -1612,8 +1624,8 @@ func TestPreviewResumedTeardownRemovesVolumeWithoutKeeping(t *testing.T) {
 
 // Test gap: Clean teardown of a preview with a real database service, volume,
 // rebuilt link, generated secret, and database.user.
-func TestPreviewTeardownWithRealDatabaseLinksAndUsers(t *testing.T) {
-	ctx := t.Context()
+func previewWithDatabase(t *testing.T) *previewFixture {
+	t.Helper()
 	f := setupPreviewEngine(t, "srv_A")
 	f.e.SetImageVolumes(func(_ context.Context, _ resource.Ref, _ []string, img string) ([]string, bool) {
 		if strings.HasPrefix(img, "postgres:17") {
@@ -1674,6 +1686,12 @@ func TestPreviewTeardownWithRealDatabaseLinksAndUsers(t *testing.T) {
 			Servers: []string{"srv_A"},
 		},
 	))
+	return f
+}
+
+func TestPreviewTeardownWithRealDatabaseLinksAndUsers(t *testing.T) {
+	ctx := t.Context()
+	f := previewWithDatabase(t)
 
 	openPlan, res, err := f.e.PlanPreviewOpen(ctx, PreviewOpenRequest{
 		ProjectID:           f.projID,
@@ -1698,6 +1716,11 @@ func TestPreviewTeardownWithRealDatabaseLinksAndUsers(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatalf("preview database link/user missing: %v", err)
+	}
+
+	// A generated link password and its bindings survive a protection strip.
+	if live, shared := f.e.PreviewHoldsSourceSharedValues(ctx, res.EnvironmentID, f.staging); !live || shared {
+		t.Fatal("preview-generated password was classified as shared")
 	}
 
 	volDockerName := strings.ToLower(res.EnvironmentID) + "_pgdata"

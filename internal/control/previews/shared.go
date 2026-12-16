@@ -238,6 +238,9 @@ const (
 	teardownBlockedDefaultReason       = "Automatic teardown paused because the plan needs a person. Review and apply the teardown change."
 	teardownBlockedStripFailedWarning  = "Shared values from the protected source could not be removed."
 
+	stripPlanFailed  = "shared_values_strip_plan_failed"
+	stripPlanWarning = "Shared values from the protected source are still in this preview. Dockwell will retry removing them."
+
 	revokeRetryMin = time.Minute
 	revokeRetryMax = time.Hour
 )
@@ -246,6 +249,7 @@ type revokeRetryState struct {
 	nextAttempt time.Time
 	delay       time.Duration
 	failing     bool
+	inFlight    bool
 }
 
 func stripTeardownSharedWarning(reason string) string {
@@ -430,6 +434,22 @@ func (h *Handler) stripOnePreviewSharedValues(ctx context.Context, previewID str
 		By:           sys,
 	})
 	if err != nil {
+		if !isTeardownBlocked {
+			// Keep an existing approval or deployment reason and its action.
+			if p.WaitingReasonCode == "" {
+				p.WaitingReasonCode = stripPlanFailed
+			}
+			if !strings.HasPrefix(p.WaitingReason, stripPlanWarning) {
+				p.WaitingReason = strings.TrimSpace(stripPlanWarning + " " + p.WaitingReason)
+			}
+			p.SharedStripOwed = true
+			if saveErr := h.db.Update(ctx, func(tx *store.Tx) error {
+				_, err := tx.UpdatePreviewIf(ctx, p, p.State, p.ChangeID)
+				return err
+			}); saveErr != nil {
+				h.logger.WarnContext(ctx, "could not record pending removal of shared values", "preview", p.ID, "error", saveErr)
+			}
+		}
 		h.logger.WarnContext(ctx, "could not plan removing shared values from preview after source became protected",
 			slog.String("preview", p.ID), slog.String("error", err.Error()))
 		return
@@ -502,8 +522,16 @@ func (h *Handler) stripOnePreviewSharedValues(ctx context.Context, previewID str
 	go h.watchChangeCompletion(context.WithoutCancel(ctx), p.ID, plan.Change)
 }
 
+func clearStripPlanWarning(p *store.Preview) {
+	p.WaitingReason = strings.TrimSpace(strings.TrimPrefix(p.WaitingReason, stripPlanWarning))
+	if p.WaitingReasonCode == stripPlanFailed {
+		p.WaitingReasonCode = ""
+	}
+}
+
 func (h *Handler) finishPreviewStripApplied(ctx context.Context, p store.Preview, sys revision.By, recordEvent bool) {
 	origState, origChangeID := p.State, p.ChangeID
+	clearStripPlanWarning(&p)
 	p.Capabilities = dropSharedValuesCap(p.Capabilities)
 	p.SharedStripOwed = false
 	p.StripChangeID = ""
@@ -683,8 +711,7 @@ func (h *Handler) teardownForFailedStrip(ctx context.Context, p store.Preview, s
 }
 
 // retryPendingCredentialRevocations retries revoking any per-preview
-// integration credentials whose initial teardown revocation failed, querying
-// only credential_revoke_failed rows, backing off exponentially per preview
+// integration credentials left by a strip or teardown, backing off per preview
 // (1m to 1h), and warning only on state changes.
 func (h *Handler) retryPendingCredentialRevocations(ctx context.Context) {
 	if h == nil || h.engine == nil || h.db == nil {
@@ -693,15 +720,9 @@ func (h *Handler) retryPendingCredentialRevocations(ctx context.Context) {
 	var pending []store.Preview
 	if err := h.db.View(ctx, func(tx *store.Tx) error {
 		var err error
-		pending, err = tx.ListPreviewsByWaitingReasonCode(ctx, "credential_revoke_failed")
+		pending, err = tx.ListPreviewsPendingRevocation(ctx)
 		return err
 	}); err != nil {
-		return
-	}
-	if len(pending) == 0 {
-		h.revokeMu.Lock()
-		clear(h.revokeBackoff)
-		h.revokeMu.Unlock()
 		return
 	}
 	now := h.now()
@@ -715,12 +736,23 @@ func (h *Handler) retryPendingCredentialRevocations(ctx context.Context) {
 
 		h.revokeMu.Lock()
 		st := h.revokeBackoff[p.ID]
-		h.revokeMu.Unlock()
-		if !st.nextAttempt.IsZero() && now.Before(st.nextAttempt) {
+		if st.inFlight || now.Before(st.nextAttempt) {
+			h.revokeMu.Unlock()
 			continue
 		}
+		if h.revokeBackoff == nil {
+			h.revokeBackoff = map[string]revokeRetryState{}
+		}
+		st.inFlight = true
+		h.revokeBackoff[p.ID] = st
+		h.revokeMu.Unlock()
 
 		remaining, err := h.engine.RetryPreviewCredentialRevocations(ctx, p.EnvironmentID, p.Generation)
+		if err == nil && remaining == 0 && p.WaitingReasonCode == "credential_revoke_failed" {
+			err = h.db.Update(ctx, func(tx *store.Tx) error {
+				return tx.ClearPreviewRevokeWarning(ctx, p.ID)
+			})
+		}
 		if err != nil || remaining > 0 {
 			nextDelay := revokeRetryMin
 			if st.delay > 0 {
@@ -731,9 +763,6 @@ func (h *Handler) retryPendingCredentialRevocations(ctx context.Context) {
 					slog.String("preview", p.ID), slog.Int("remaining", remaining), slog.Duration("next_retry_in", nextDelay))
 			}
 			h.revokeMu.Lock()
-			if h.revokeBackoff == nil {
-				h.revokeBackoff = map[string]revokeRetryState{}
-			}
 			h.revokeBackoff[p.ID] = revokeRetryState{
 				nextAttempt: now.Add(nextDelay),
 				delay:       nextDelay,
@@ -743,9 +772,6 @@ func (h *Handler) retryPendingCredentialRevocations(ctx context.Context) {
 			continue
 		}
 
-		_ = h.db.Update(ctx, func(tx *store.Tx) error {
-			return tx.SetPreviewWaitingReason(ctx, p.ID, "", "")
-		})
 		h.revokeMu.Lock()
 		wasFailing := h.revokeBackoff[p.ID].failing
 		delete(h.revokeBackoff, p.ID)
@@ -756,8 +782,8 @@ func (h *Handler) retryPendingCredentialRevocations(ctx context.Context) {
 		}
 	}
 	h.revokeMu.Lock()
-	for id := range h.revokeBackoff {
-		if !activeIDs[id] {
+	for id, st := range h.revokeBackoff {
+		if !st.inFlight && !activeIDs[id] {
 			delete(h.revokeBackoff, id)
 		}
 	}

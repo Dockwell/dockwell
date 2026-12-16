@@ -29,6 +29,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/singleflight"
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
@@ -271,6 +272,7 @@ type Engine struct {
 	previewStorage            func(server string) bool
 	previewSealer             *seal.Key
 	previewCreds              PreviewCredentialManager
+	previewRevocations        singleflight.Group
 	onSourceProtected         func(ctx context.Context, sourceEnvID string)
 	// publisher plans and takes steps at Cloudflare (ADR 0104); nil takes none.
 	publisher Publisher
@@ -877,12 +879,13 @@ type Plan struct {
 	Unholds bool `json:",omitempty"`
 	// PreviewTeardown is true when this plan tears down a preview environment
 	// whose deletions passed engine-written provenance verification (ADR 0139).
-	PreviewTeardown          bool                   `json:",omitempty"`
-	PreviewTeardownInfo      *previewTeardownPlan   `json:",omitempty"`
-	PreviewProvenance        *previewProvenanceMeta `json:",omitempty"`
-	PreviewDeployGuard       *PreviewDeployGuard    `json:",omitempty"`
-	PreviewShareOp           *previewShareOp        `json:",omitempty"`
-	PreviewStripSharedValues bool                   `json:",omitempty"`
+	PreviewTeardown          bool                      `json:",omitempty"`
+	PreviewTeardownInfo      *previewTeardownPlan      `json:",omitempty"`
+	PreviewProvenance        *previewProvenanceMeta    `json:",omitempty"`
+	PreviewDeployGuard       *PreviewDeployGuard       `json:",omitempty"`
+	PreviewShareOp           *previewShareOp           `json:",omitempty"`
+	PreviewStripCredentials  []previewRevokeCredential `json:",omitempty"`
+	PreviewStripSharedValues bool                      `json:",omitempty"`
 	// ExtraKeyPairs lists (server -> cert IDs) confirmed by control-plane-only
 	// edits that carry no server step of their own (such as preview policies,
 	// post-policy wildcard certificates, and route proof-only edits) (ADR 0088, ADR 0139).
@@ -1750,11 +1753,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 			if err != nil {
 				return err
 			}
-			prov := make(map[string]store.PreviewResource, len(rows))
-			for _, pr := range rows {
-				prov[pr.ResourceID] = pr
-			}
-			previewTeardownStorageIdentities(items, prov)
+			previewTeardownStorageIdentities(items, previewProvenanceByID(rows))
 			return nil
 		}); err != nil {
 			return nil, err
@@ -4696,6 +4695,22 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		fmt.Fprintf(fp, "fleet build %s\n", buildFingerprint(b))
 		plan.Notes = append(plan.Notes, fleetBuildNotes(b)...)
 	}
+	if with.previewStripSharedValues && with.previewProvenance != nil && !rollback {
+		var creds []previewRevokeCredential
+		if with.resumed != nil {
+			creds = with.resumed.PreviewStripCredentials
+		} else {
+			var err error
+			creds, err = e.previewStripCredentials(ctx, with.previewProvenance, items)
+			if err != nil {
+				return nil, err
+			}
+		}
+		plan.PreviewStripCredentials = creds
+		for _, rc := range creds {
+			fmt.Fprintf(fp, "preview revoke %s|%s|%s\n", rc.ResourceID, rc.ConnectionName, rc.CredentialRef)
+		}
+	}
 	if td := with.previewTeardown; td != nil && !rollback {
 		if with.resumed != nil && with.resumed.PreviewTeardownInfo != nil {
 			// Preserve provenance credential revocations across resume (L3).
@@ -4708,10 +4723,7 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 			var verifyErr error
 			if err := e.db.View(ctx, func(tx *store.Tx) error {
 				if rows, lerr := tx.ListPreviewResources(ctx, td.EnvironmentID, td.Generation); lerr == nil {
-					allProv = make(map[string]store.PreviewResource, len(rows))
-					for i := range rows {
-						allProv[rows[i].ResourceID] = rows[i]
-					}
+					allProv = previewProvenanceByID(rows)
 				}
 				prov, verifyErr = e.verifyPreviewTeardown(ctx, tx, td.EnvironmentID, td.Generation, items, plan)
 				return nil
@@ -6131,8 +6143,9 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 				}
 				meta.Credentials = merged
 			}
-			for _, pr := range previewProvenanceForItems(items, &meta, c.ID) {
-				if err := tx.RecordPreviewResource(ctx, pr); err != nil {
+			rows := previewProvenanceForItems(items, &meta, c.ID)
+			for i := range rows {
+				if err := tx.RecordPreviewResource(ctx, rows[i]); err != nil {
 					return err
 				}
 			}
@@ -7582,15 +7595,16 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		}
 		return nil
 	}
-	var revokedCredResources []string
-	var revokeFailed bool
-	if !IsRollback(c) && plan.PreviewTeardownInfo != nil && len(plan.PreviewTeardownInfo.RevokeCredentials) > 0 && e.previewCreds != nil {
-		for _, rc := range plan.PreviewTeardownInfo.RevokeCredentials {
-			if rerr := e.previewCreds.Revoke(ctx, rc.ConnectionName, rc.CredentialRef); rerr != nil {
-				e.logger.WarnContext(ctx, "could not revoke preview integration credential; will retry automatically", "connection", rc.ConnectionName, "credential", rc.CredentialRef, "error", rerr)
-				revokeFailed = true
-			} else {
-				revokedCredResources = append(revokedCredResources, rc.ResourceID)
+	var pendingCredResources []string
+	if !IsRollback(c) {
+		credentials := plan.PreviewStripCredentials
+		if plan.PreviewTeardownInfo != nil {
+			credentials = plan.PreviewTeardownInfo.RevokeCredentials
+		}
+		for _, rc := range credentials {
+			if rerr := e.revokePreviewCredential(ctx, rc); rerr != nil {
+				e.logger.WarnContext(ctx, "could not revoke preview integration credential; will retry automatically", "connection", rc.ConnectionName, "error", rerr)
+				pendingCredResources = append(pendingCredResources, rc.ResourceID)
 			}
 		}
 	}
@@ -7598,12 +7612,12 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		if err := then(tx); err != nil {
 			return err
 		}
-		for _, resID := range revokedCredResources {
-			if cerr := tx.ClearPreviewResourceCredential(ctx, resID); cerr != nil {
-				return cerr
+		for _, resID := range pendingCredResources {
+			if err := tx.MarkPreviewCredentialPending(ctx, resID); err != nil {
+				return err
 			}
 		}
-		if revokeFailed && plan.PreviewTeardownInfo != nil {
+		if len(pendingCredResources) > 0 && plan.PreviewTeardownInfo != nil {
 			if prev, gerr := tx.GetPreviewByEnvironment(ctx, plan.PreviewTeardownInfo.EnvironmentID); gerr == nil {
 				const msg = "Preview closed, but Dockwell could not revoke its preview credentials yet. Dockwell retries automatically."
 				if serr := tx.SetPreviewWaitingReason(ctx, prev.ID, "credential_revoke_failed", msg); serr != nil {
@@ -8115,11 +8129,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 			if err != nil {
 				return err
 			}
-			prov := make(map[string]store.PreviewResource, len(rows))
-			for _, pr := range rows {
-				prov[pr.ResourceID] = pr
-			}
-			previewTeardownStorageIdentities(items, prov)
+			previewTeardownStorageIdentities(items, previewProvenanceByID(rows))
 		}
 		if recovery := promotionRecoveryIn(planned); recovery != nil {
 			if len(items) != len(c.Items) {
@@ -8500,11 +8510,7 @@ func (e *Engine) current(ctx context.Context, tx *store.Tx, c store.Change, aske
 	if asked != nil && asked.plan != nil && asked.plan.PreviewTeardownInfo != nil {
 		td := asked.plan.PreviewTeardownInfo
 		if rows, err := tx.ListPreviewResources(ctx, td.EnvironmentID, td.Generation); err == nil {
-			prov := make(map[string]store.PreviewResource, len(rows))
-			for _, pr := range rows {
-				prov[pr.ResourceID] = pr
-			}
-			previewTeardownStorageIdentities(items, prov)
+			previewTeardownStorageIdentities(items, previewProvenanceByID(rows))
 		}
 	}
 	if recovery := promotionRecoveryIn(asked); recovery != nil {

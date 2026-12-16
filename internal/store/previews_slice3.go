@@ -246,9 +246,52 @@ func (t *Tx) SetPreviewWaitingReason(ctx context.Context, previewID, code, reaso
 // ClearPreviewResourceCredential clears credential_ref on one provenance row
 // once its per-preview integration credential has been revoked.
 func (t *Tx) ClearPreviewResourceCredential(ctx context.Context, resourceID string) error {
-	_, err := t.exec(ctx, `UPDATE preview_resources SET credential_ref = '' WHERE resource_id = ?`, resourceID)
+	_, err := t.exec(ctx, `UPDATE preview_resources SET credential_ref = '', revoke_pending = 0 WHERE resource_id = ?`, resourceID)
 	if err != nil {
 		return fmt.Errorf("can't clear revoked credential on preview resource %s: %w", resourceID, err)
 	}
 	return nil
+}
+
+// MarkPreviewCredentialPending keeps a failed revocation on the credential
+// itself so it cannot be lost or displace a teardown or approval warning.
+func (t *RevisionTx) MarkPreviewCredentialPending(ctx context.Context, resourceID string) error {
+	_, err := t.exec(ctx, `UPDATE preview_resources SET revoke_pending = 1 WHERE resource_id = ? AND credential_ref <> ''`, resourceID)
+	if err != nil {
+		return fmt.Errorf("can't schedule retry for preview resource %s: %w", resourceID, err)
+	}
+	return nil
+}
+
+// ClearPreviewRevokeWarning leaves any newer waiting reason untouched.
+func (t *Tx) ClearPreviewRevokeWarning(ctx context.Context, previewID string) error {
+	_, err := t.exec(ctx, `UPDATE previews SET waiting_reason_code = '', waiting_reason = '' WHERE id = ? AND waiting_reason_code = 'credential_revoke_failed'`, previewID)
+	if err != nil {
+		return fmt.Errorf("can't clear credential warning on preview %s: %w", previewID, err)
+	}
+	return nil
+}
+
+// UncheckedPreviewCredentials returns the generation whose provenance still
+// needs checking, or zero if it has already been checked.
+func (t *Tx) UncheckedPreviewCredentials(ctx context.Context, env string) (uint32, error) {
+	var gen uint32
+	err := t.queryRow(ctx, `SELECT generation FROM preview_resources
+		WHERE resource_id = ? AND environment_id = ? AND credentials_checked = 0`, env, env).Scan(&gen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return gen, err
+}
+
+// BackfillPreviewCredential records the result proven from the creating change.
+func (t *RevisionTx) BackfillPreviewCredential(ctx context.Context, id, connection string, generated bool) error {
+	_, err := t.exec(ctx, `UPDATE preview_resources SET connection_name = ?, generated_password = ? WHERE resource_id = ?`, connection, boolInt(generated), id)
+	return err
+}
+
+// MarkPreviewCredentialsChecked finishes the one-time check on the environment row.
+func (t *RevisionTx) MarkPreviewCredentialsChecked(ctx context.Context, env string) error {
+	_, err := t.exec(ctx, `UPDATE preview_resources SET credentials_checked = 1 WHERE resource_id = ? AND environment_id = ?`, env, env)
+	return err
 }

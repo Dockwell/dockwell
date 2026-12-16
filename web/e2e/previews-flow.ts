@@ -16,6 +16,7 @@ import { join } from "node:path";
 import type { Page } from "playwright-core";
 
 import { flow as connectCloudflare } from "./dns-providers-flow.ts";
+import { dockerAct } from "./docker-probe.ts";
 import type { Flow } from "./flows.ts";
 import { atWidth } from "./sheets.ts";
 
@@ -238,7 +239,9 @@ export const flow: Flow = {
       "--on",
       server,
       "--app-image",
-      "nginx:1.27",
+      "example/preview:exit-on-restart",
+      "--app-restart",
+      "no",
       "--yes",
     ]);
     const apps = JSON.parse(cli(["services", "list", "--json"])) as {
@@ -499,8 +502,28 @@ export const flow: Flow = {
       await saveShot(page, "previews-seeded-390");
       await atWidth(page, { width: 1440, height: 900 });
 
-      step("previews: put PR #42 to sleep, then wake it from the phone menu");
       const actions = pr42Card.getByRole("button", { name: "More actions for pull request 42" });
+      step("previews: show the crash exit code and keep redeploy bound to PR #42");
+      // The new run exits 1 on its own after Docker restarts the container.
+      const previewWeb = (await run.docker()).find(
+        (c) => c.service === "preview-web" && c.project !== stagingEnvId.toLowerCase() && c.running,
+      );
+      if (!previewWeb) fail("preview-web is not running in the preview");
+      await dockerAct(run.socket, previewWeb.id, "restart");
+      await actions.press("Enter");
+      await page.getByRole("menuitem", { name: "Sleep", exact: true }).press("Enter");
+      await pr42Card.getByText("Crashed", { exact: true }).waitFor({ timeout: 20_000 });
+      await pr42Card.getByText("Exit code 1").waitFor();
+      await saveShot(page, "previews-crashed");
+      await pr42Card.getByRole("button", { name: "Redeploy" }).press("Enter");
+      await sheet.getByText(shaA).waitFor();
+      await page.keyboard.press("Escape");
+      await sheet.waitFor({ state: "hidden" });
+      await actions.press("Enter");
+      await page.getByRole("menuitem", { name: "Wake", exact: true }).press("Enter");
+      await pr42Card.getByText(/Awake, sleeps at/).waitFor({ timeout: 30_000 });
+
+      step("previews: put PR #42 to sleep, then wake it from the phone menu");
       await actions.press("Enter");
       await page.getByRole("menuitem", { name: "Sleep", exact: true }).press("Enter");
       await pr42Card.getByText("Asleep, wakes on request").waitFor({ timeout: 20_000 });
