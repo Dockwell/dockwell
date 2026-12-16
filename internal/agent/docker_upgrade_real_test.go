@@ -4,11 +4,12 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -70,23 +71,75 @@ CMD ["/bin/sh","-ec","test -w /sys/fs/cgroup/cgroup.controllers || mount -o remo
 		t.Run(mode, func(t *testing.T) {
 			id := outer(t, "run", "-d", "--privileged", "--cgroupns=private", "--network=none", "--tmpfs", "/run", "--tmpfs", "/run/lock", "-v", repo+":/repo:ro", "-v", image+":/busybox.tar:ro", name)
 			defer outer(t, "rm", "-fv", id)
-			outer(t, "exec", id, "sh", "-ec", `
-    test -w /sys/fs/cgroup/cgroup.controllers
-    for i in $(seq 60); do systemctl is-active --quiet systemd-journald && break; sleep 1; done
-    systemctl is-active systemd-journald
-    systemd-run --unit=fixture --service-type=exec python3 -m http.server 8123 --bind 127.0.0.1 --directory /repo
-    echo "deb [trusted=yes] http://127.0.0.1:8123 bookworm stable" >/etc/apt/sources.list
-    apt-get -o Acquire::Retries=5 update
-    mkdir -p /etc/docker
-    echo '{"storage-driver":"vfs","live-restore":'`+strconv.FormatBool(mode == "restore")+`}' >/etc/docker/daemon.json
-    v=5:27.5.0-1~debian.12~bookworm
-    DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y docker-ce="$v" docker-ce-cli="$v" containerd.io
-    systemctl start docker
-    docker load -i /busybox.tar
-   `)
+			outer(t, "exec", id, "sh", "-ec", dockerUpgradeFixtureScript(mode))
 			out := outer(t, "exec", "-e", inside+"="+mode, id, "/upgrade.test", "-test.run", "^TestDockerUpgradeOnRealDocker$", "-test.v", "-test.timeout=8m")
 			if !strings.Contains(out, "--- PASS: TestDockerUpgradeOnRealDocker ") {
 				t.Fatal(out)
+			}
+		})
+	}
+}
+
+func dockerUpgradeFixtureScript(mode string) string {
+	return fmt.Sprintf(`
+test -w /sys/fs/cgroup/cgroup.controllers
+wait_for() {
+    description=$1
+    shift
+    for i in $(seq 60); do
+        if "$@" 2>/dev/null; then return 0; fi
+        sleep 1
+    done
+    echo "Timed out waiting for $description" >&2
+    exit 1
+}
+systemd_ready() {
+    test -S /run/systemd/private || return 1
+    case "$(systemctl is-system-running || true)" in
+        running|degraded) systemctl is-active --quiet systemd-journald ;;
+        *) return 1 ;;
+    esac
+}
+wait_for "systemd and journald" systemd_ready
+systemd-run --unit=fixture --service-type=exec python3 -m http.server 8123 --bind 127.0.0.1 --directory /repo
+index=http://127.0.0.1:8123/dists/bookworm/stable/binary-amd64/Packages
+wait_for "apt fixture at $index" python3 -c 'import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=1).read()' "$index"
+echo "deb [trusted=yes] http://127.0.0.1:8123 bookworm stable" >/etc/apt/sources.list
+apt-get -o Acquire::Retries=5 -o APT::Update::Error-Mode=any update
+mkdir -p /etc/docker
+cat >/etc/docker/daemon.json <<'JSON'
+{"storage-driver":"vfs","live-restore":%t}
+JSON
+v=5:27.5.0-1~debian.12~bookworm
+DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y docker-ce="$v" docker-ce-cli="$v" containerd.io
+systemctl start docker
+docker load -i /busybox.tar
+`, mode == "restore")
+}
+
+func TestDockerUpgradeFixtureScript(t *testing.T) {
+	for _, mode := range []string{"restore", "restart", "failed"} {
+		t.Run(mode, func(t *testing.T) {
+			script := dockerUpgradeFixtureScript(mode)
+			cmd := exec.CommandContext(t.Context(), "sh", "-n")
+			cmd.Stdin = strings.NewReader(script)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("fixture syntax: %v\n%s", err, out)
+			}
+			_, body, ok := strings.Cut(script, "<<'JSON'\n")
+			config, _, closed := strings.Cut(body, "\nJSON\n")
+			if !ok || !closed {
+				t.Fatal("missing daemon.json heredoc")
+			}
+			var daemon struct {
+				Driver  string `json:"storage-driver"`
+				Restore *bool  `json:"live-restore"`
+			}
+			if err := json.Unmarshal([]byte(config), &daemon); err != nil {
+				t.Fatal(err)
+			}
+			if daemon.Driver != "vfs" || daemon.Restore == nil || *daemon.Restore != (mode == "restore") {
+				t.Fatalf("unexpected daemon.json: %s", config)
 			}
 		})
 	}
