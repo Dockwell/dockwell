@@ -335,6 +335,9 @@ func TestPreviewServiceEndToEndPolicyOpenLimitCloseReopenAndExpiry(t *testing.T)
 	if _, err := h.SleepPreview(viewer, connect.NewRequest(&dockwellv1.SleepPreviewRequest{Id: preview.GetId()})); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatalf("viewer sleep: %v", err)
 	}
+	if _, err := h.WakePreview(viewer, connect.NewRequest(&dockwellv1.WakePreviewRequest{Id: preview.GetId(), StartStopped: true})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("viewer tried to override a person's stop: %v", err)
+	}
 	wake := connect.NewRequest(&dockwellv1.WakePreviewRequest{Id: preview.GetId()})
 	if _, err := h.WakePreview(viewer, wake); connect.CodeOf(err) != connect.CodeUnavailable {
 		t.Fatalf("viewer wake: %v", err)

@@ -38411,8 +38411,8 @@ components:
                     format: date-time
                 sleepReason:
                     type: string
-                    description: manual_stop, health_failed or over_budget. Empty
-                        during normal operation.
+                    description: manual_stop, health_failed, interrupted, recovery_pending
+                        or over_budget.
                 sleepRequiredBytes:
                     type: string
                 sleepAllocationGib:
@@ -48940,7 +48940,12 @@ components:
                 project:
                     type: string
                     description: Project name or ID.
-            description: WakePreviewRequest selects an active preview.
+                startStopped:
+                    type: boolean
+                    description: A source editor confirmed starting containers stopped
+                        by a person.
+            description: WakePreviewRequest selects an active preview or a sleeping
+                one awaiting a fix.
         WakePreviewResponse:
             type: object
             properties:

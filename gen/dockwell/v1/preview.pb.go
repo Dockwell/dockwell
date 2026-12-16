@@ -235,7 +235,7 @@ type Preview struct {
 	LastRequest *timestamppb.Timestamp `protobuf:"bytes,42,opt,name=last_request,json=lastRequest,proto3" json:"last_request,omitempty"`
 	// Next idle sleep deadline. Absent when asleep or idle sleep is off.
 	SleepsAt *timestamppb.Timestamp `protobuf:"bytes,43,opt,name=sleeps_at,json=sleepsAt,proto3" json:"sleeps_at,omitempty"`
-	// manual_stop, health_failed or over_budget. Empty during normal operation.
+	// manual_stop, health_failed, interrupted, recovery_pending or over_budget.
 	SleepReason        string `protobuf:"bytes,44,opt,name=sleep_reason,json=sleepReason,proto3" json:"sleep_reason,omitempty"`
 	SleepRequiredBytes uint64 `protobuf:"varint,45,opt,name=sleep_required_bytes,json=sleepRequiredBytes,proto3" json:"sleep_required_bytes,omitempty"`
 	SleepAllocationGib uint32 `protobuf:"varint,46,opt,name=sleep_allocation_gib,json=sleepAllocationGib,proto3" json:"sleep_allocation_gib,omitempty"`
@@ -1442,13 +1442,15 @@ func (x *SleepPreviewResponse) GetPreview() *Preview {
 	return nil
 }
 
-// WakePreviewRequest selects an active preview.
+// WakePreviewRequest selects an active preview or a sleeping one awaiting a fix.
 type WakePreviewRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Preview ID, environment name or pull request number.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Project name or ID.
-	Project       string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
+	Project string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
+	// A source editor confirmed starting containers stopped by a person.
+	StartStopped  bool `protobuf:"varint,3,opt,name=start_stopped,json=startStopped,proto3" json:"start_stopped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1495,6 +1497,13 @@ func (x *WakePreviewRequest) GetProject() string {
 		return x.Project
 	}
 	return ""
+}
+
+func (x *WakePreviewRequest) GetStartStopped() bool {
+	if x != nil {
+		return x.StartStopped
+	}
+	return false
 }
 
 // WakePreviewResponse gives the state reported by the server.
@@ -2898,10 +2907,11 @@ const file_dockwell_v1_preview_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\"F\n" +
 	"\x14SleepPreviewResponse\x12.\n" +
-	"\apreview\x18\x01 \x01(\v2\x14.dockwell.v1.PreviewR\apreview\">\n" +
+	"\apreview\x18\x01 \x01(\v2\x14.dockwell.v1.PreviewR\apreview\"c\n" +
 	"\x12WakePreviewRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
-	"\aproject\x18\x02 \x01(\tR\aproject\"E\n" +
+	"\aproject\x18\x02 \x01(\tR\aproject\x12#\n" +
+	"\rstart_stopped\x18\x03 \x01(\bR\fstartStopped\"E\n" +
 	"\x13WakePreviewResponse\x12.\n" +
 	"\apreview\x18\x01 \x01(\v2\x14.dockwell.v1.PreviewR\apreview\"\xd3\x04\n" +
 	"\x18PlanPreviewPolicyRequest\x12\x14\n" +

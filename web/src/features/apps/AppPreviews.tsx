@@ -106,6 +106,7 @@ export function AppPreviews() {
     },
   );
 
+  const [confirmWake, setConfirmWake] = useState<Preview | null>(null);
   const [approving, setApproving] = useState<Preview | null>(null);
   const [openingBranch, setOpeningBranch] = useState(false);
   const [editingRules, setEditingRules] = useState(false);
@@ -148,13 +149,19 @@ export function AppPreviews() {
     return { openPreviews: open, closedPreviews: closed };
   }, [previews]);
 
-  const handlePower = async (p: Preview) => {
+  const handlePower = async (p: Preview, startStopped = false) => {
+    if (p.asleep && p.sleepReason === "manual_stop" && !startStopped) {
+      setConfirmWake(p);
+      return;
+    }
     setBusyId(p.id);
     try {
       const client = createClient(PreviewService, transport);
       const request = { id: p.id, project: p.projectId };
-      if (p.asleep) await client.wakePreview(request);
-      else await client.sleepPreview(request);
+      if (p.asleep) {
+        const { preview } = await client.wakePreview({ ...request, startStopped });
+        if (!startStopped && maySleep.allowed && preview?.sleepReason === "manual_stop") setConfirmWake(preview);
+      } else await client.sleepPreview(request);
       await query.refetch();
     } catch (err) {
       setFeedback({
@@ -464,7 +471,7 @@ export function AppPreviews() {
               mayRevoke={mayRevoke}
               mayClose={mayClose}
               mayRedeploy={mayRedeploy}
-              mayPower={p.asleep ? mayWake : maySleep}
+              mayPower={p.asleep && p.sleepReason !== "manual_stop" ? mayWake : maySleep}
               onPower={() => void handlePower(p)}
               onEditRules={mayPlanPolicy.allowed ? () => setEditingRules(true) : undefined}
               onApprove={() => setApproving(p)}
@@ -489,6 +496,33 @@ export function AppPreviews() {
         {closedPreviews.length > 0 ? <RecentlyClosedPanel previews={closedPreviews} /> : null}
       </aside>
 
+      {confirmWake ? (
+        <Sheet
+          open
+          onClose={() => setConfirmWake(null)}
+          title={t`Start containers a person stopped?`}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setConfirmWake(null)}>
+                <Trans>Cancel</Trans>
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setConfirmWake(null);
+                  void handlePower(confirmWake, true);
+                }}
+              >
+                <Trans>Start containers</Trans>
+              </Button>
+            </>
+          }
+        >
+          <p>
+            <Trans>Waking this preview will start the containers a person stopped on {confirmWake.branch}.</Trans>
+          </p>
+        </Sheet>
+      ) : null}
       {approving ? (
         <PreviewApproveSheet
           preview={approving}
@@ -672,7 +706,7 @@ function PreviewCard({
       onSelect: onRedeploy,
     });
   }
-  if (preview.state === PreviewState.ACTIVE) {
+  if (preview.state === PreviewState.ACTIVE || (preview.state === PreviewState.WAITING && preview.asleep)) {
     menuActions.push({
       id: preview.asleep ? "wake" : "sleep",
       icon: preview.asleep ? "sun" : "moon",
@@ -757,7 +791,11 @@ function PreviewCard({
   const activity = () => {
     switch (preview.sleepReason) {
       case "manual_stop":
-        return t`Stopped by a person. Start it to wake`;
+        return t`Stopped by a person. Choose Wake to start the containers`;
+      case "interrupted":
+        return t`Wake interrupted. The next request will try again`;
+      case "recovery_pending":
+        return t`Asleep. The agent is restoring preview state`;
       case "health_failed":
         return t`Asleep. Health checks failed during wake`;
       case "over_budget":

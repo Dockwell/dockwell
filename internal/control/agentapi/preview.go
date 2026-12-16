@@ -119,8 +119,8 @@ func (s *Session) AllocatePreviews(ctx context.Context, a *agentv1.PreviewAlloca
 }
 
 // PreviewPower requests a manual sleep or wake and returns the resulting snapshot.
-func (s *Session) PreviewPower(ctx context.Context, env string, asleep bool) (*agentv1.PreviewSleep, error) {
-	cmd := &agentv1.PreviewPowerCall{EnvironmentId: env, Asleep: asleep}
+func (s *Session) PreviewPower(ctx context.Context, env string, asleep, startStopped bool) (*agentv1.PreviewSleep, error) {
+	cmd := &agentv1.PreviewPowerCall{EnvironmentId: env, Asleep: asleep, StartStopped: startStopped}
 	r, err := s.call(ctx, &agentv1.Call{Call: &agentv1.Call_PreviewPower{PreviewPower: cmd}}, 2*time.Minute, nil)
 	return r.GetPreviewSleep(), err
 }

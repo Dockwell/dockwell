@@ -334,11 +334,11 @@ func (c *calls) begin(ctx context.Context, call *agentv1.Call) (*step, *agentv1.
 				return nil, callFailed(ctx.Err())
 			}
 			if p := m.state[ref.Scope]; p != nil && (p.Asleep || p.Stopping) {
-				if err := m.power(ctx, ref.Scope, false, false); err != nil {
+				if err := m.power(ctx, ref.Scope, false, wakeOptions{apply: apply.GetDesired()}); err != nil {
 					return nil, callFailed(err)
 				}
 				if p.Asleep {
-					return nil, callFailed(errors.New("the preview was stopped by a person. Start it to wake it before deploying"))
+					return nil, callFailed(errors.New("the preview was stopped by a person. Choose Wake in the preview menu and confirm starting the containers before deploying"))
 				}
 			}
 		}

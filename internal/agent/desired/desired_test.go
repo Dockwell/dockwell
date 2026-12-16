@@ -634,7 +634,7 @@ func TestPreviewReceiptsAreSealedForOneServer(t *testing.T) {
 	if err := s.KeepPreviews(data); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.KeptPreviews(); err != nil || !bytes.Equal(got, data) {
+	if got, damaged, err := s.KeptPreviews(); damaged || err != nil || !bytes.Equal(got, data) {
 		t.Fatalf("read state: %q, %v", got, err)
 	}
 	if len(s.Refs()) != 0 {
@@ -648,7 +648,7 @@ func TestPreviewReceiptsAreSealedForOneServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := other.KeptPreviews(); err != nil || got != nil {
+	if got, damaged, err := other.KeptPreviews(); !damaged || err != nil || got != nil {
 		t.Fatalf("could reuse another server's receipt: %q, %v", got, err)
 	}
 }

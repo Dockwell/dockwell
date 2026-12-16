@@ -35,6 +35,15 @@ func (*previewDomains) PreviewRequests(context.Context) (ingress.PreviewTraffic,
 	return ingress.PreviewTraffic{}, nil
 }
 
+func (d *previewDomains) SyncPreviewWakers(ctx context.Context, want map[string]string) (map[string]string, error) {
+	for env, dial := range want {
+		if err := d.PreviewWaker(ctx, env, dial); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]string{}, nil
+}
+
 func (d *previewDomains) PreviewWaker(_ context.Context, _, dial string) error {
 	// Like the real ingress, only publish changes. The agent repairs
 	// routes on every sample, including the initial awake sample.
@@ -139,7 +148,7 @@ func TestPreviewSleepReportedOnStreamAndReconnect(t *testing.T) {
 	if _, err := first.AllocatePreviews(t.Context(), &agentv1.PreviewAllocations{Projects: []*agentv1.PreviewAllocation{{ProjectId: "project", SleepAfter: map[string]string{env: "30m"}}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := first.PreviewPower(t.Context(), env, true); err != nil {
+	if _, err := first.PreviewPower(t.Context(), env, true, false); err != nil {
 		t.Fatal(err)
 	}
 	await(first, false)

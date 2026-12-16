@@ -4571,6 +4571,7 @@ func Methods() []*apicli.Method {
 			Fields: []apicli.Field{
 				{Path: "id", Help: "Preview ID, environment name or pull request number.", Arg: true},
 				{Path: "project", Help: "Project name or ID."},
+				{Path: "start_stopped", Help: "A source editor confirmed starting containers stopped by a person."},
 			},
 			Call: apicli.Unary[v1.WakePreviewRequest, v1.WakePreviewResponse](dockwellv1connect.PreviewServiceWakePreviewProcedure),
 		},

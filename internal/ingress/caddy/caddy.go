@@ -151,6 +151,10 @@ type Caddy struct {
 	FleetHealthPort         int
 	fleetPort               atomic.Int32
 
+	previewMu     sync.Mutex
+	previewLast   ingress.PreviewTraffic
+	previewActive map[string]bool
+
 	// AdminWait bounds one call of the admin API. Zero means adminWait.
 	AdminWait time.Duration
 
@@ -301,6 +305,11 @@ var errDown = errors.New("caddy isn't answering")
 
 // call makes a request of Caddy's admin API, and returns its body and ETag.
 func (c *Caddy) call(ctx context.Context, method, path string, body []byte, header http.Header) ([]byte, string, error) {
+	// Capture the outgoing generation while the manager still holds
+	// its mutation lock. All Caddy configuration writes pass here.
+	if method != http.MethodGet && (strings.HasPrefix(path, "/config/") || path == "/load") {
+		c.beforePreviewReload(ctx)
+	}
 	wait := c.AdminWait
 	if wait == 0 {
 		wait = adminWait

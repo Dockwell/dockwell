@@ -4923,6 +4923,8 @@ message PreviewAllocations {
 message PreviewPowerCall {
   string environment_id = 1;
   bool asleep = 2;
+  // Explicitly confirmed by an editor. Never set on a request-driven wake.
+  bool start_stopped = 3;
 }
 
 // PreviewSleep reports the runtime state of previews on this server.
@@ -4938,7 +4940,7 @@ message PreviewSleepState {
   bool asleep = 2;
   google.protobuf.Timestamp last_request = 3;
   google.protobuf.Timestamp sleeps_at = 4;
-  // manual_stop, health_failed or over_budget. Empty during normal operation.
+  // manual_stop, health_failed, interrupted, recovery_pending or over_budget.
   string sleep_reason = 5;
   uint64 sleep_required_bytes = 6;
   uint32 sleep_allocation_gib = 7;

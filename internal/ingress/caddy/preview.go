@@ -58,6 +58,43 @@ func (c *Caddy) PreviewRequests(ctx context.Context) (ingress.PreviewTraffic, er
 	if err := c.previewMetrics(ctx); err != nil {
 		return ingress.PreviewTraffic{}, err
 	}
+	c.previewMu.Lock()
+	defer c.previewMu.Unlock()
+	sample, err := c.previewTraffic(ctx)
+	if err != nil {
+		return ingress.PreviewTraffic{}, err
+	}
+	c.previewLast = sample
+	sample.BeforeReload = c.previewActive
+	c.previewActive = nil
+	return sample, nil
+}
+
+// A request can arrive and its counter disappear entirely between samples.
+// Retain activity, not every intermediate counter set. A failed scrape must
+// never prevent an unrelated route or certificate update.
+func (c *Caddy) beforePreviewReload(ctx context.Context) {
+	c.previewMu.Lock()
+	defer c.previewMu.Unlock()
+	if c.previewLast.Counts == nil {
+		return
+	}
+	sample, err := c.previewTraffic(ctx)
+	if err != nil {
+		return
+	}
+	for host := range sample.Counts {
+		if sample.Active(host, c.previewLast.Generation, c.previewLast.Counts[host]) {
+			if c.previewActive == nil {
+				c.previewActive = map[string]bool{}
+			}
+			c.previewActive[host] = true
+		}
+	}
+	c.previewLast = sample
+}
+
+func (c *Caddy) previewTraffic(ctx context.Context) (ingress.PreviewTraffic, error) {
 	body, _, err := c.call(ctx, http.MethodGet, "/metrics", nil, nil)
 	if err != nil {
 		return ingress.PreviewTraffic{}, err

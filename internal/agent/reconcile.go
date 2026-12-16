@@ -623,7 +623,7 @@ func (r *reconciler) noted(ctx context.Context, at time.Time, list []docker.Cont
 			r.sight[ref] = c.ID + "!"
 			continue
 		}
-		if full.State.Status != "exited" {
+		if full.State.Status != "exited" || ref.Kind == "service" && r.cfg.previews != nil && r.cfg.previews.sleepingRun(ref, full) {
 			cancel()
 			delete(r.sight, ref)
 			continue

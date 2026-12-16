@@ -30112,6 +30112,8 @@ type PreviewPowerCall struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
 	Asleep        bool                   `protobuf:"varint,2,opt,name=asleep,proto3" json:"asleep,omitempty"`
+	// Explicitly confirmed by an editor. Never set on a request-driven wake.
+	StartStopped  bool `protobuf:"varint,3,opt,name=start_stopped,json=startStopped,proto3" json:"start_stopped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -30156,6 +30158,13 @@ func (x *PreviewPowerCall) GetEnvironmentId() string {
 func (x *PreviewPowerCall) GetAsleep() bool {
 	if x != nil {
 		return x.Asleep
+	}
+	return false
+}
+
+func (x *PreviewPowerCall) GetStartStopped() bool {
+	if x != nil {
+		return x.StartStopped
 	}
 	return false
 }
@@ -30221,7 +30230,7 @@ type PreviewSleepState struct {
 	Asleep        bool                   `protobuf:"varint,2,opt,name=asleep,proto3" json:"asleep,omitempty"`
 	LastRequest   *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=last_request,json=lastRequest,proto3" json:"last_request,omitempty"`
 	SleepsAt      *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=sleeps_at,json=sleepsAt,proto3" json:"sleeps_at,omitempty"`
-	// manual_stop, health_failed or over_budget. Empty during normal operation.
+	// manual_stop, health_failed, interrupted, recovery_pending or over_budget.
 	SleepReason        string `protobuf:"bytes,5,opt,name=sleep_reason,json=sleepReason,proto3" json:"sleep_reason,omitempty"`
 	SleepRequiredBytes uint64 `protobuf:"varint,6,opt,name=sleep_required_bytes,json=sleepRequiredBytes,proto3" json:"sleep_required_bytes,omitempty"`
 	SleepAllocationGib uint32 `protobuf:"varint,7,opt,name=sleep_allocation_gib,json=sleepAllocationGib,proto3" json:"sleep_allocation_gib,omitempty"`
@@ -32731,10 +32740,11 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"V\n" +
 	"\x12PreviewAllocations\x12@\n" +
-	"\bprojects\x18\x01 \x03(\v2$.dockwell.agent.v1.PreviewAllocationR\bprojects\"Q\n" +
+	"\bprojects\x18\x01 \x03(\v2$.dockwell.agent.v1.PreviewAllocationR\bprojects\"v\n" +
 	"\x10PreviewPowerCall\x12%\n" +
 	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x16\n" +
-	"\x06asleep\x18\x02 \x01(\bR\x06asleep\"l\n" +
+	"\x06asleep\x18\x02 \x01(\bR\x06asleep\x12#\n" +
+	"\rstart_stopped\x18\x03 \x01(\bR\fstartStopped\"l\n" +
 	"\fPreviewSleep\x12@\n" +
 	"\bpreviews\x18\x01 \x03(\v2$.dockwell.agent.v1.PreviewSleepStateR\bpreviews\x12\x1a\n" +
 	"\bsequence\x18\x02 \x01(\x04R\bsequence\"\xd1\x02\n" +

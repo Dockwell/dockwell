@@ -6291,6 +6291,9 @@ msgstr "Asleep, wakes on request"
 msgid "Asleep. Health checks failed during wake"
 msgstr "Asleep. Health checks failed during wake"
 
+msgid "Asleep. The agent is restoring preview state"
+msgstr "Asleep. The agent is restoring preview state"
+
 msgid "Assigned when deployed"
 msgstr "Assigned when deployed"
 
@@ -6611,8 +6614,14 @@ msgstr "Sleep"
 msgid "Sleep after"
 msgstr "Sleep after"
 
-msgid "Stopped by a person. Start it to wake"
-msgstr "Stopped by a person. Start it to wake"
+msgid "Start containers"
+msgstr "Start containers"
+
+msgid "Start containers a person stopped?"
+msgstr "Start containers a person stopped?"
+
+msgid "Stopped by a person. Choose Wake to start the containers"
+msgstr "Stopped by a person. Choose Wake to start the containers"
 
 msgid "Storage deleted"
 msgstr "Storage deleted"
@@ -6640,6 +6649,13 @@ msgstr "Waiting for approval"
 
 msgid "Wake"
 msgstr "Wake"
+
+msgid "Wake interrupted. The next request will try again"
+msgstr "Wake interrupted. The next request will try again"
+
+#. placeholder {0}: confirmWake.branch
+msgid "Waking this preview will start the containers a person stopped on {0}."
+msgstr "Waking this preview will start the containers a person stopped on {0}."
 
 msgid "Won't sleep: needs {required} GiB, allocation is {allocation} GiB"
 msgstr "Won't sleep: needs {required} GiB, allocation is {allocation} GiB"

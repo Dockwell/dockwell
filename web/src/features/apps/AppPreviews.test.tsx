@@ -148,18 +148,19 @@ describe("App · Previews tab (ADR 0139)", () => {
 
   it("shows why a preview cannot sleep or wake and opens rules for an editor", async () => {
     const user = userEvent.setup();
-    const previews = ["over_budget", "manual_stop", "health_failed"].map((sleepReason, i) =>
-      create(PreviewSchema, {
-        id: `pvw_${i}`,
-        branch: `branch-${i}`,
-        projectId: "prj_1",
-        sourceEnvironmentId: ENV,
-        state: i === 1 ? PreviewState.WAITING : PreviewState.ACTIVE,
-        asleep: i > 0,
-        sleepReason,
-        sleepRequiredBytes: 1610612736n,
-        sleepAllocationGib: 1,
-      }),
+    const previews = ["over_budget", "manual_stop", "health_failed", "interrupted", "recovery_pending"].map(
+      (sleepReason, i) =>
+        create(PreviewSchema, {
+          id: `pvw_${i}`,
+          branch: `branch-${i}`,
+          projectId: "prj_1",
+          sourceEnvironmentId: ENV,
+          state: i === 1 ? PreviewState.WAITING : PreviewState.ACTIVE,
+          asleep: i > 0,
+          sleepReason,
+          sleepRequiredBytes: 1610612736n,
+          sleepAllocationGib: 1,
+        }),
     );
     renderAt(
       "/apps/svc_web/previews",
@@ -176,10 +177,51 @@ describe("App · Previews tab (ADR 0139)", () => {
       }),
     );
     expect(await screen.findByText("Won't sleep: needs 1.5 GiB, allocation is 1 GiB")).toBeVisible();
-    expect(screen.getByText("Stopped by a person. Start it to wake")).toBeVisible();
+    expect(screen.getByText("Stopped by a person. Choose Wake to start the containers")).toBeVisible();
     expect(screen.getByText("Asleep. Health checks failed during wake")).toBeVisible();
+    expect(screen.getByText("Wake interrupted. The next request will try again")).toBeVisible();
+    expect(screen.getByText("Asleep. The agent is restoring preview state")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Edit rules" }));
     expect(await screen.findByRole("dialog", { name: "Preview rules" })).toBeVisible();
+  });
+
+  it("requires confirmation before starting person-stopped containers on a waiting preview", async () => {
+    const user = userEvent.setup();
+    const calls: boolean[] = [];
+    const preview = create(PreviewSchema, {
+      id: "pvw_42",
+      projectId: "prj_1",
+      sourceEnvironmentId: ENV,
+      branch: "checkout",
+      pullRequest: 42,
+      state: PreviewState.WAITING,
+      waitingReasonCode: "deploy_failed",
+      asleep: true,
+      sleepReason: "manual_stop",
+    });
+    renderAt(
+      "/apps/svc_web/previews",
+      baseApi({
+        previews: {
+          listPreviews: () => ({ previews: [preview], policy: enabledPolicy }),
+          wakePreview: (req) => {
+            calls.push(req.startStopped);
+            preview.asleep = false;
+            preview.sleepReason = "";
+            return { preview };
+          },
+        },
+      }),
+    );
+    const open = async () => {
+      await user.click(await screen.findByRole("button", { name: "More actions for pull request 42" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Wake" }));
+      return screen.findByRole("dialog", { name: "Start containers a person stopped?" });
+    };
+    await user.click(within(await open()).getByRole("button", { name: "Cancel" }));
+    expect(calls).toEqual([]);
+    await user.click(within(await open()).getByRole("button", { name: "Start containers" }));
+    expect(calls).toEqual([true]);
   });
 
   it("sleeps and wakes from the menu, keeping the preview slot and URL", async () => {
@@ -210,6 +252,7 @@ describe("App · Previews tab (ADR 0139)", () => {
             return { preview };
           },
           wakePreview: (req) => {
+            expect(req.startStopped).toBe(false);
             calls.push(`wake ${req.id}`);
             preview.asleep = false;
             return { preview };

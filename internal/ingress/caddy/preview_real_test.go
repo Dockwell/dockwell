@@ -163,3 +163,32 @@ func TestPreviewActivityAcrossUnrelatedReloadOnRealCaddy(t *testing.T) {
 		t.Fatalf("lost activity across reload: %+v -> %+v", before, after)
 	}
 }
+
+func TestPreviewActivityBeforeReloadWithoutLaterRequestOnRealCaddy(t *testing.T) {
+	c := startCaddy(t)
+	const host = "before.preview.example.com"
+	r := ingress.Route{ID: "dockwell.env_before.web", Domain: host, Preview: true, Upstreams: []string{seenApp(t)}}
+	put(t, c, r)
+	m := &ingress.Manager{Proxy: c.Caddy}
+	sample := func() ingress.PreviewTraffic {
+		t.Helper()
+		traffic, err := m.PreviewRequests(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return traffic
+	}
+	before := sample()
+	res := c.waitServing(t, host, "/")
+	_ = res.Body.Close()
+	for _, name := range []string{"one", "two"} {
+		put(t, c, ingress.Route{ID: "dockwell.env_" + name + ".web", Domain: name + ".preview.example.com", Preview: true, Upstreams: r.Upstreams})
+	}
+	after := sample()
+	if after.Counts[host] != 0 || !after.Active(host, before.Generation, before.Counts[host]) {
+		t.Fatalf("lost pre-reload request: %+v", after)
+	}
+	if sample().Active(host, after.Generation, 0) {
+		t.Fatal("counted the request twice")
+	}
+}

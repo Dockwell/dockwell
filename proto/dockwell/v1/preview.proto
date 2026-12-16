@@ -315,7 +315,7 @@ message Preview {
   google.protobuf.Timestamp last_request = 42;
   // Next idle sleep deadline. Absent when asleep or idle sleep is off.
   google.protobuf.Timestamp sleeps_at = 43;
-  // manual_stop, health_failed or over_budget. Empty during normal operation.
+  // manual_stop, health_failed, interrupted, recovery_pending or over_budget.
   string sleep_reason = 44;
   uint64 sleep_required_bytes = 45;
   uint32 sleep_allocation_gib = 46;
@@ -445,12 +445,14 @@ message SleepPreviewResponse {
   Preview preview = 1;
 }
 
-// WakePreviewRequest selects an active preview.
+// WakePreviewRequest selects an active preview or a sleeping one awaiting a fix.
 message WakePreviewRequest {
   // Preview ID, environment name or pull request number.
   string id = 1;
   // Project name or ID.
   string project = 2;
+  // A source editor confirmed starting containers stopped by a person.
+  bool start_stopped = 3;
 }
 
 // WakePreviewResponse gives the state reported by the server.

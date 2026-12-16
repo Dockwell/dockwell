@@ -25,18 +25,26 @@ func (s *Store) KeepPreviews(data []byte) error {
 	return writeDurably(filepath.Join(s.dir, "previews.sealed"), b)
 }
 
-// KeptPreviews reads the last authenticated preview state for this server.
-func (s *Store) KeptPreviews() ([]byte, error) {
+// KeptPreviews distinguishes a damaged record from a server that never
+// had previews. Only the former needs to reconstruct sleeping routes.
+func (s *Store) KeptPreviews() (data []byte, damaged bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	path := filepath.Join(s.dir, "previews.sealed")
 	r, _, err := s.read(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, false, nil
 	}
-	if errors.Is(err, errDamaged) || err == nil && r.Ref != previewsRef {
+	if errors.Is(err, errDamaged) || err == nil && (r.Ref != previewsRef || len(r.Spec) == 0) {
 		s.putAside(path, errDamaged)
-		return nil, nil
+		return nil, true, nil
 	}
-	return r.Spec, err
+	return r.Spec, false, err
+}
+
+// DiscardPreviews quarantines authenticated state that cannot be decoded.
+func (s *Store) DiscardPreviews(why error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.putAside(filepath.Join(s.dir, "previews.sealed"), why)
 }

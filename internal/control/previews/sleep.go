@@ -292,7 +292,7 @@ func (h *Handler) saveReport(ctx context.Context, tx *store.Tx, server string, p
 
 // SleepPreview asks the hosting agent to stop the preview in place.
 func (h *Handler) SleepPreview(ctx context.Context, req *connect.Request[dockwellv1.SleepPreviewRequest]) (*connect.Response[dockwellv1.SleepPreviewResponse], error) {
-	p, err := h.power(ctx, req.Msg.GetId(), req.Msg.GetProject(), true)
+	p, err := h.power(ctx, req.Msg.GetId(), req.Msg.GetProject(), true, false)
 	if err != nil {
 		return nil, err
 	}
@@ -301,19 +301,19 @@ func (h *Handler) SleepPreview(ctx context.Context, req *connect.Request[dockwel
 
 // WakePreview asks the hosting agent to admit and start a sleeping preview.
 func (h *Handler) WakePreview(ctx context.Context, req *connect.Request[dockwellv1.WakePreviewRequest]) (*connect.Response[dockwellv1.WakePreviewResponse], error) {
-	p, err := h.power(ctx, req.Msg.GetId(), req.Msg.GetProject(), false)
+	p, err := h.power(ctx, req.Msg.GetId(), req.Msg.GetProject(), false, req.Msg.GetStartStopped())
 	if err != nil {
 		return nil, err
 	}
 	return connect.NewResponse(&dockwellv1.WakePreviewResponse{Preview: p}), nil
 }
 
-func (h *Handler) power(ctx context.Context, id, project string, asleep bool) (*dockwellv1.Preview, error) {
+func (h *Handler) power(ctx context.Context, id, project string, asleep, startStopped bool) (*dockwellv1.Preview, error) {
 	p, tree, err := h.findPreview(ctx, id, project, "")
 	if err != nil {
 		return nil, err
 	}
-	if asleep {
+	if asleep || startStopped {
 		_, src, err := tree.Resolve(p.ProjectID, p.SourceEnvironmentID)
 		if err != nil {
 			return nil, mapScopeErr(err)
@@ -323,13 +323,17 @@ func (h *Handler) power(ctx context.Context, id, project string, asleep bool) (*
 			need = store.RoleAdmin
 		}
 		if caller, ok := place.CallerFrom(ctx); ok && store.RoleRank(place.Holds(caller.Grants, place.Place{Project: p.ProjectID})) < store.RoleRank(need) {
-			return nil, authapi.ReasonError(connect.CodePermissionDenied, fmt.Errorf("only an editor of %s can put this preview to sleep", src.Name), authapi.ReasonNeedsRole)
+			action := "put this preview to sleep"
+			if startStopped {
+				action = "start containers stopped by a person"
+			}
+			return nil, authapi.ReasonError(connect.CodePermissionDenied, fmt.Errorf("only an editor of %s can %s", src.Name, action), authapi.ReasonNeedsRole)
 		}
 	}
 	unlock := h.lockLane(previewLaneKey(p.SourceEnvironmentID, p.PullRequest, p.ID))
 	defer unlock()
 	p = h.syncState(ctx, p)
-	if p.State != store.PreviewActive {
+	if p.State != store.PreviewActive && (asleep || p.State != store.PreviewWaiting || !h.enrichedPreviewProto(ctx, p, tree).GetAsleep()) {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("only an active preview can sleep or wake"))
 	}
 	all, err := h.allocations(ctx)
@@ -359,7 +363,7 @@ func (h *Handler) power(ctx context.Context, id, project string, asleep bool) (*
 	// the actor from the call before accepting the duplicate stream report.
 	release := h.lockLane("sleep:" + session.PreviewServer())
 	defer release()
-	state, err := session.PreviewPower(ctx, p.EnvironmentID, asleep)
+	state, err := session.PreviewPower(ctx, p.EnvironmentID, asleep, startStopped)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err)
 	}

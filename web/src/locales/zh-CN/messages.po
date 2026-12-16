@@ -6286,6 +6286,9 @@ msgstr "已休眠，收到请求时唤醒"
 msgid "Asleep. Health checks failed during wake"
 msgstr "已休眠。唤醒时健康检查未通过"
 
+msgid "Asleep. The agent is restoring preview state"
+msgstr "已休眠。代理正在恢复预览状态"
+
 msgid "Assigned when deployed"
 msgstr "部署时分配"
 
@@ -6606,8 +6609,14 @@ msgstr "休眠"
 msgid "Sleep after"
 msgstr "闲置多久后休眠"
 
-msgid "Stopped by a person. Start it to wake"
-msgstr "已手动停止。启动服务即可唤醒"
+msgid "Start containers"
+msgstr "启动容器"
+
+msgid "Start containers a person stopped?"
+msgstr "启动被手动停止的容器？"
+
+msgid "Stopped by a person. Choose Wake to start the containers"
+msgstr "已手动停止。选择“唤醒”即可启动容器"
 
 msgid "Storage deleted"
 msgstr "存储已删除"
@@ -6635,6 +6644,13 @@ msgstr "等待批准"
 
 msgid "Wake"
 msgstr "唤醒"
+
+msgid "Wake interrupted. The next request will try again"
+msgstr "唤醒中断。收到下一个请求时将重试"
+
+#. placeholder {0}: confirmWake.branch
+msgid "Waking this preview will start the containers a person stopped on {0}."
+msgstr "唤醒此预览将启动 {0} 上被手动停止的容器。"
 
 msgid "Won't sleep: needs {required} GiB, allocation is {allocation} GiB"
 msgstr "不会休眠：需要 {required} GiB，已分配 {allocation} GiB"

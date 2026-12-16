@@ -64,6 +64,14 @@ func TestPreviewSleepReportScopeActivityAndReconnect(t *testing.T) {
 			if err != nil || len(events) != 2 || (events[0].Surface != store.SurfaceAutomatic && events[1].Surface != store.SurfaceAutomatic) {
 				t.Fatalf("automatic sleep attribution: %+v, %v", events, err)
 			}
+			sleeping.Asleep = false
+			if err := h.saveReport(ctx, tx, "srv_a", rows, report, p.EnvironmentID, revision.By{Actor: "mira"}); err != nil {
+				return err
+			}
+			wakes, err := tx.EventsOfAction(ctx, ActionWoke)
+			if err != nil || len(wakes) != 2 || (wakes[0].Actor != "mira" && wakes[1].Actor != "mira") {
+				t.Fatalf("manual wake attribution: %+v, %v", wakes, err)
+			}
 			if err := h.saveReport(ctx, tx, "srv_a", rows, &agentv1.PreviewSleep{}, "", revision.By{}); err != nil {
 				return err
 			}
