@@ -238,6 +238,9 @@ const (
 	teardownBlockedDefaultReason       = "Automatic teardown paused because the plan needs a person. Review and apply the teardown change."
 	teardownBlockedStripFailedWarning  = "Shared values from the protected source could not be removed."
 
+	stripPlanFailed  = "shared_values_strip_plan_failed"
+	stripPlanWarning = "Shared values from the protected source are still in this preview. Dockwell will retry removing them."
+
 	revokeRetryMin = time.Minute
 	revokeRetryMax = time.Hour
 )
@@ -431,6 +434,22 @@ func (h *Handler) stripOnePreviewSharedValues(ctx context.Context, previewID str
 		By:           sys,
 	})
 	if err != nil {
+		if !isTeardownBlocked {
+			// Keep an existing approval or deployment reason and its action.
+			if p.WaitingReasonCode == "" {
+				p.WaitingReasonCode = stripPlanFailed
+			}
+			if !strings.HasPrefix(p.WaitingReason, stripPlanWarning) {
+				p.WaitingReason = strings.TrimSpace(stripPlanWarning + " " + p.WaitingReason)
+			}
+			p.SharedStripOwed = true
+			if saveErr := h.db.Update(ctx, func(tx *store.Tx) error {
+				_, err := tx.UpdatePreviewIf(ctx, p, p.State, p.ChangeID)
+				return err
+			}); saveErr != nil {
+				h.logger.WarnContext(ctx, "could not record pending removal of shared values", "preview", p.ID, "error", saveErr)
+			}
+		}
 		h.logger.WarnContext(ctx, "could not plan removing shared values from preview after source became protected",
 			slog.String("preview", p.ID), slog.String("error", err.Error()))
 		return
@@ -503,8 +522,16 @@ func (h *Handler) stripOnePreviewSharedValues(ctx context.Context, previewID str
 	go h.watchChangeCompletion(context.WithoutCancel(ctx), p.ID, plan.Change)
 }
 
+func clearStripPlanWarning(p *store.Preview) {
+	p.WaitingReason = strings.TrimSpace(strings.TrimPrefix(p.WaitingReason, stripPlanWarning))
+	if p.WaitingReasonCode == stripPlanFailed {
+		p.WaitingReasonCode = ""
+	}
+}
+
 func (h *Handler) finishPreviewStripApplied(ctx context.Context, p store.Preview, sys revision.By, recordEvent bool) {
 	origState, origChangeID := p.State, p.ChangeID
+	clearStripPlanWarning(&p)
 	p.Capabilities = dropSharedValuesCap(p.Capabilities)
 	p.SharedStripOwed = false
 	p.StripChangeID = ""

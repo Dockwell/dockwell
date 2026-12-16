@@ -271,3 +271,27 @@ func (t *Tx) ClearPreviewRevokeWarning(ctx context.Context, previewID string) er
 	}
 	return nil
 }
+
+// UncheckedPreviewCredentials returns the generation whose provenance still
+// needs checking, or zero if it has already been checked.
+func (t *Tx) UncheckedPreviewCredentials(ctx context.Context, env string) (uint32, error) {
+	var gen uint32
+	err := t.queryRow(ctx, `SELECT generation FROM preview_resources
+		WHERE resource_id = ? AND environment_id = ? AND credentials_checked = 0`, env, env).Scan(&gen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return gen, err
+}
+
+// BackfillPreviewCredential records the result proven from the creating change.
+func (t *RevisionTx) BackfillPreviewCredential(ctx context.Context, id, connection string, generated bool) error {
+	_, err := t.exec(ctx, `UPDATE preview_resources SET connection_name = ?, generated_password = ? WHERE resource_id = ?`, connection, boolInt(generated), id)
+	return err
+}
+
+// MarkPreviewCredentialsChecked finishes the one-time check on the environment row.
+func (t *RevisionTx) MarkPreviewCredentialsChecked(ctx context.Context, env string) error {
+	_, err := t.exec(ctx, `UPDATE preview_resources SET credentials_checked = 1 WHERE resource_id = ? AND environment_id = ?`, env, env)
+	return err
+}

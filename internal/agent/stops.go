@@ -44,6 +44,33 @@ const (
 	stopClockChanged   = "The server's clock changed, so Dockwell can't tell whether someone stopped the app."
 )
 
+// containerEnding records what Docker still holds since the last start.
+type containerEnding struct {
+	started, stopped, died bool
+	exitCode               string
+}
+
+func containerEndings(events []docker.Event, ids []string) []containerEnding {
+	of := make([]containerEnding, len(ids))
+	for i := range events {
+		e := &events[i]
+		k := slices.Index(ids, e.ID)
+		if e.Type != "container" || k < 0 {
+			continue
+		}
+		switch e.Action {
+		case "start":
+			of[k] = containerEnding{started: true}
+		case "kill", "stop":
+			of[k].stopped = true
+		case "die":
+			of[k].died = true
+			of[k].exitCode = e.ExitCode
+		}
+	}
+	return of
+}
+
 // whyDown says why a service whose containers are ids, none of which runs, isn't
 // running, from what Docker says happened. ids[0] is the one that stands for it;
 // the rest are what else answers to it and isn't leaving, as what a rollout that
@@ -63,28 +90,7 @@ func (r *reconciler) whyDown(ctx context.Context, ids []string, ran docker.State
 	if err != nil {
 		return desired.Standing{}, err
 	}
-	// What happened to each since it last started, or in all Docker holds.
-	type seen struct {
-		started, stopped, died bool
-		exitCode               string
-	}
-	of := make([]seen, len(ids))
-	for i := range events {
-		e := &events[i]
-		k := slices.Index(ids, e.ID)
-		if e.Type != "container" || k < 0 {
-			continue
-		}
-		switch e.Action {
-		case "start":
-			of[k] = seen{started: true}
-		case "kill", "stop":
-			of[k].stopped = true
-		case "die":
-			of[k].died = true
-			of[k].exitCode = e.ExitCode
-		}
-	}
+	of := containerEndings(events, ids)
 	for _, s := range of {
 		if s.stopped && s.started {
 			return desired.Standing{Stopped: true}, nil

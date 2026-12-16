@@ -29,6 +29,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/singleflight"
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
@@ -271,6 +272,7 @@ type Engine struct {
 	previewStorage            func(server string) bool
 	previewSealer             *seal.Key
 	previewCreds              PreviewCredentialManager
+	previewRevocations        singleflight.Group
 	onSourceProtected         func(ctx context.Context, sourceEnvID string)
 	// publisher plans and takes steps at Cloudflare (ADR 0104); nil takes none.
 	publisher Publisher
@@ -4694,9 +4696,15 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		plan.Notes = append(plan.Notes, fleetBuildNotes(b)...)
 	}
 	if with.previewStripSharedValues && with.previewProvenance != nil && !rollback {
-		creds, err := e.previewStripCredentials(ctx, with.previewProvenance, items)
-		if err != nil {
-			return nil, err
+		var creds []previewRevokeCredential
+		if with.resumed != nil {
+			creds = with.resumed.PreviewStripCredentials
+		} else {
+			var err error
+			creds, err = e.previewStripCredentials(ctx, with.previewProvenance, items)
+			if err != nil {
+				return nil, err
+			}
 		}
 		plan.PreviewStripCredentials = creds
 		for _, rc := range creds {
@@ -7587,33 +7595,22 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		}
 		return nil
 	}
-	var revokedCredResources, pendingCredResources []string
+	var pendingCredResources []string
 	if !IsRollback(c) {
 		credentials := plan.PreviewStripCredentials
 		if plan.PreviewTeardownInfo != nil {
 			credentials = plan.PreviewTeardownInfo.RevokeCredentials
 		}
 		for _, rc := range credentials {
-			if e.previewCreds == nil {
-				pendingCredResources = append(pendingCredResources, rc.ResourceID)
-				continue
-			}
-			if rerr := e.previewCreds.Revoke(ctx, rc.ConnectionName, rc.CredentialRef); rerr != nil {
+			if rerr := e.revokePreviewCredential(ctx, rc); rerr != nil {
 				e.logger.WarnContext(ctx, "could not revoke preview integration credential; will retry automatically", "connection", rc.ConnectionName, "error", rerr)
 				pendingCredResources = append(pendingCredResources, rc.ResourceID)
-			} else {
-				revokedCredResources = append(revokedCredResources, rc.ResourceID)
 			}
 		}
 	}
 	thenWithRevoke := func(tx *store.RevisionTx) error {
 		if err := then(tx); err != nil {
 			return err
-		}
-		for _, resID := range revokedCredResources {
-			if cerr := tx.ClearPreviewResourceCredential(ctx, resID); cerr != nil {
-				return cerr
-			}
 		}
 		for _, resID := range pendingCredResources {
 			if err := tx.MarkPreviewCredentialPending(ctx, resID); err != nil {

@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -88,10 +89,11 @@ type sleepState struct {
 }
 
 type previewStop struct {
-	ID                               string
-	Started, Finished, StopRequested time.Time
-	RestartCount                     int
-	Manual, StartedByWake            bool
+	ID                    string
+	Started, Finished     time.Time
+	StopAccepted          bool
+	RestartCount          int
+	Manual, StartedByWake bool
 }
 
 func openPreviews(store *desired.Store, runtime *container.Docker, routes previewIngress, held *unfinished, logger *slog.Logger) (*previewManager, error) {
@@ -862,29 +864,25 @@ func (m *previewManager) sleepHeld(ctx context.Context, env string, w *previewWo
 		}
 		stop := manualStop(c)
 		if !saved && !c.State.Running && c.State.Status == "exited" {
-			// A wake can claim only its own run, including Docker's automatic
-			// retries. A clean exit or SIGTERM during the health check can be
-			// a docker stop, even though the health check also failed.
+			// A successful stop names the exact run Docker stopped. The server
+			// clock may have changed between our request and FinishedAt.
 			switch {
-			case previous.ID == c.ID && previous.Started.Equal(c.State.StartedAt) &&
-				!previous.StopRequested.IsZero() && !c.State.FinishedAt.Before(previous.StopRequested):
+			case previous.StopAccepted && previous.ID == c.ID && previous.Started.Equal(c.State.StartedAt):
 				stop.Manual = false
-			case c.State.ExitCode != 0 && (!p.Waking || c.State.ExitCode != 143 && previous.wakeRun(c)):
+			case (!p.Waking || previous.wakeRun(c)) && m.previewCrashed(ctx, c):
 				stop.Manual = false
 				p.Reason = "crashed"
 				p.ExitCode = int32(c.State.ExitCode) //nolint:gosec // process exit code
 			}
 		}
 		if c.State.Running && !c.State.Paused && !saved {
-			requested := time.Now()
 			stopped, err := m.runtime.Client.StopRunningContainer(ctx, c.ID, 10*time.Second)
 			if err != nil {
 				return err
 			}
 			if stopped {
-				// Only a successful Docker stop gives us a receipt. Keep the
-				// request time in case inspection or cleanup is interrupted.
-				stop.StopRequested = requested
+				// Persist the acknowledgement before inspecting the stopped run.
+				stop.StopAccepted = true
 				p.Stops[ref.Name] = stop
 				if err := m.save(); err != nil {
 					return err
@@ -923,6 +921,26 @@ func (m *previewManager) markManual(ref resource.Ref) error {
 		return m.store.Seen(ref, desired.Standing{Stopped: true, Volumes: st.Volumes}, m.now())
 	}
 	return nil
+}
+
+// An exit code alone cannot distinguish a crash from a person's stop.
+// Only claim a run with a complete event history and a policy that can
+// leave a failed process down. Docker sets OOMKilled for a kernel kill.
+func (m *previewManager) previewCrashed(ctx context.Context, c *docker.Container) bool {
+	switch c.HostConfig.RestartPolicy.Name {
+	case "", "no", "on-failure":
+	default:
+		return false
+	}
+	if !c.State.OOMKilled && (c.State.ExitCode == 0 || c.State.ExitCode == 137 || c.State.ExitCode == 143) {
+		return false
+	}
+	events, err := m.runtime.Client.PastEvents(ctx, m.now())
+	if err != nil {
+		return false
+	}
+	end := containerEndings(events, []string{c.ID})[0]
+	return end.started && end.died && !end.stopped && (end.exitCode == "" || end.exitCode == strconv.Itoa(c.State.ExitCode))
 }
 
 func manualStop(c *docker.Container) previewStop {

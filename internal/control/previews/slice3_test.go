@@ -945,12 +945,23 @@ func TestDurableProtectionStrippingFourCases(t *testing.T) {
 		if !hasSecret(fx.db, prev.EnvironmentID) {
 			t.Fatal("expected API_KEY still present while plan fails")
 		}
+		if err := fx.db.View(ctx, func(tx *store.Tx) error {
+			got, err := tx.GetPreview(ctx, prev.ID)
+			if err == nil && (!got.SharedStripOwed || got.WaitingReasonCode != stripPlanFailed || got.WaitingReason != stripPlanWarning) {
+				t.Errorf("plan failure was not visible or scheduled for retry: %q %q owed=%v", got.WaitingReasonCode, got.WaitingReason, got.SharedStripOwed)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
 		// Restore preview agent; next ExpireOnce pass strips API_KEY!
 		fx.eng.SetPreviewStorage(func(string) bool { return true })
 		if err := fx.h.ExpireOnce(ctx); err != nil {
 			t.Fatal(err)
 		}
-		waitStripped(t, fx, prev.ID, prev.EnvironmentID)
+		if got := waitStripped(t, fx, prev.ID, prev.EnvironmentID); got.WaitingReasonCode == stripPlanFailed || strings.Contains(got.WaitingReason, stripPlanWarning) {
+			t.Fatal("strip warning survived successful retry")
+		}
 	})
 
 	t.Run("teardown_blocked_warns_and_strips", func(t *testing.T) {

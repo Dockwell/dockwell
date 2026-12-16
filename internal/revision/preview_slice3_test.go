@@ -5,6 +5,7 @@ package revision
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -25,10 +26,11 @@ import (
 )
 
 type fakePreviewCredMgr struct {
-	mu        sync.Mutex
-	issued    []string
-	revoked   []string
-	revokeErr error
+	mu           sync.Mutex
+	issued       []string
+	revoked      []string
+	revokeErr    error
+	beforeRevoke func()
 }
 
 func (f *fakePreviewCredMgr) Issue(_ context.Context, connName, previewEnvID string, gen uint32) (string, bool, error) {
@@ -40,6 +42,13 @@ func (f *fakePreviewCredMgr) Issue(_ context.Context, connName, previewEnvID str
 }
 
 func (f *fakePreviewCredMgr) Revoke(_ context.Context, connName, credRef string) error {
+	f.mu.Lock()
+	before := f.beforeRevoke
+	f.beforeRevoke = nil
+	f.mu.Unlock()
+	if before != nil {
+		before()
+	}
 	f.mu.Lock()
 	err := f.revokeErr
 	if err == nil {
@@ -346,6 +355,7 @@ func TestPreviewSharedValuesLifecycleAndForkRefusal(t *testing.T) {
 				t.Fatal(err)
 			}
 			apply(t, f.e, open)
+			legacyPreviewCredentials(t, f, result.EnvironmentID)
 			before := len(creds.revoked)
 			strip, err := f.e.PlanPreviewStripSharedValues(ctx, PreviewStripSharedValuesRequest{PreviewEnvID: result.EnvironmentID})
 			if err != nil {
@@ -532,6 +542,7 @@ func TestPreviewSourceProtectionRevokesOpenMarksAndStripsPreviews(t *testing.T) 
 		t.Fatal(err)
 	}
 	apply(t, f.e, fresh)
+	legacyPreviewCredentials(t, f, res.EnvironmentID)
 
 	// Transition staging from open -> protected.
 	var stagingSpec resourcev1.Environment
@@ -807,5 +818,70 @@ func TestDisablePreviewPolicyKeepsCertConfirmedForOrdinaryRoute(t *testing.T) {
 	if confirmed["srv_A"][previewOnlyCertID] {
 		t.Fatalf("Medium: disabling preview policy left preview-only cert (%q, %q) confirmed; confirmed=%v",
 			"srv_A", previewOnlyCertID, confirmed)
+	}
+}
+
+func TestPreviewRevokeOverlapAndResume(t *testing.T) {
+	ctx := t.Context()
+	f := setupPreviewEngine(t)
+	creds := &fakePreviewCredMgr{}
+	f.e.SetPreviewCredentials(creds)
+	row := store.PreviewResource{
+		ResourceID: "lnk_1", EnvironmentID: "env_1", Generation: 1, Kind: "link",
+		Name: "asset-link", ConnectionName: "assets", CredentialRef: "cred_1", RevokePending: true,
+	}
+	if err := f.db.Revise(ctx, func(tx *store.RevisionTx) error {
+		if err := tx.RecordPreviewResource(ctx, row); err != nil {
+			return err
+		}
+		other := row
+		other.ResourceID, other.EnvironmentID, other.CredentialRef = "lnk_2", "env_2", "cred_2"
+		return tx.RecordPreviewResource(ctx, other)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rc := previewRevokeCredential{ResourceID: row.ResourceID, ConnectionName: row.ConnectionName, CredentialRef: row.CredentialRef}
+	// A teardown lists the same credential while the retry is inside the provider.
+	entered, release := make(chan struct{}), make(chan struct{})
+	creds.beforeRevoke = func() { close(entered); <-release }
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.e.RetryPreviewCredentialRevocations(ctx, row.EnvironmentID, 1)
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("retry never called provider: %v", err)
+	}
+	teardown := make(chan error, 1)
+	go func() { teardown <- f.e.revokePreviewCredential(ctx, rc) }()
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-teardown; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.e.revokePreviewCredential(ctx, rc); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(creds.revoked, []string{"assets:cred_1"}) {
+		t.Fatalf("overlap or resume repeated revocation: %v", creds.revoked)
+	}
+
+	// The process can also stop after provider success but before the database write.
+	creds.revokeErr = fmt.Errorf("provider: %w", ErrPreviewCredentialAlreadyRevoked)
+	if left, err := f.e.RetryPreviewCredentialRevocations(ctx, "env_2", 1); err != nil || left != 0 {
+		t.Fatalf("provider already revoked: left=%d err=%v", left, err)
+	}
+	if err := f.db.View(ctx, func(tx *store.Tx) error {
+		got, err := tx.GetPreviewResource(ctx, "lnk_2")
+		if got.RevokePending || got.CredentialRef != "" {
+			t.Error("already-revoked credential left pending")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

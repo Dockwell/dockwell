@@ -1060,6 +1060,7 @@ func (h *Handler) syncState(ctx context.Context, p store.Preview) store.Preview 
 				// StripChangeID itself is observed applied, never when another
 				// change applies or while a strip is still applying.
 				if isStrip {
+					clearStripPlanWarning(&p)
 					p.Capabilities = dropSharedValuesCap(p.Capabilities)
 					p.SharedStripOwed = false
 					p.StripChangeID = ""

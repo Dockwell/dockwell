@@ -574,7 +574,7 @@ func TestPreviewTeardownAfterAllocationGap(t *testing.T) {
 }
 
 func TestPreviewRepairPush(t *testing.T) {
-	for _, scenario := range []string{"awake crash", "wake retries exhausted", "crashing image", "immediately after a failed request wake", "second push", "smaller replacement"} {
+	for _, scenario := range []string{"awake crash", "out of memory", "wake retries exhausted", "crashing image", "immediately after a failed request wake", "second push", "smaller replacement"} {
 		t.Run(scenario, func(t *testing.T) {
 			s := newStand(t)
 			web := resource.Ref{Kind: service.Kind, Scope: standEnv, Name: "web"}
@@ -583,6 +583,11 @@ func TestPreviewRepairPush(t *testing.T) {
 			s.e.Registry["nginx:fixed"] = dockertest.Image{}
 			s.e.Registry["nginx:broken"] = dockertest.Image{Exits: true}
 			spec := sleepSpec(old)
+			spec.GetApp().Restart = resourcev1.RestartPolicy_RESTART_POLICY_NO
+			if scenario == "wake retries exhausted" {
+				spec.GetApp().Restart = resourcev1.RestartPolicy_RESTART_POLICY_ON_FAILURE
+				spec.GetApp().RestartRetries = 1
+			}
 			if scenario == "smaller replacement" {
 				spec.GetApp().Resources.Memory = "2G"
 			}
@@ -593,11 +598,18 @@ func TestPreviewRepairPush(t *testing.T) {
 			setPreviewBudget(t, m, map[string]string{standEnv: "10m"})
 			name := service.ContainerName(web)
 			switch scenario {
-			case "awake crash":
-				s.e.Exit(name, 17)
+			case "awake crash", "out of memory":
+				code := 1
+				if scenario == "out of memory" {
+					code = 137
+				}
+				s.e.Exit(name, code)
+				if scenario == "out of memory" {
+					s.e.Edit(name, func(c *docker.Container) { c.State.OOMKilled = true })
+				}
 				m.now = func() time.Time { return time.Now().Add(11 * time.Minute) }
 				m.sample(t.Context())
-				if state := m.report(standEnv); !state.GetAsleep() || state.GetSleepReason() != "crashed" || state.GetSleepExitCode() != 17 {
+				if state := m.report(standEnv); !state.GetAsleep() || state.GetSleepReason() != "crashed" || int(state.GetSleepExitCode()) != code {
 					t.Errorf("idle after crash: %v", state)
 				}
 			case "wake retries exhausted":
@@ -624,6 +636,7 @@ func TestPreviewRepairPush(t *testing.T) {
 			push := func(image string, rev int64) *agentv1.CallResult {
 				t.Helper()
 				next := sleepSpec(image)
+				next.GetApp().Restart = resourcev1.RestartPolicy_RESTART_POLICY_NO
 				steps, err := s.local.Plan(t.Context(), []resource.Desired{{Ref: web, Spec: next}})
 				if err != nil || len(steps) == 0 {
 					t.Fatalf("plan: %v, %v", steps, err)
@@ -699,20 +712,36 @@ func TestPreviewSampleDespiteFailedRepair(t *testing.T) {
 
 func TestPreviewManualExits(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		code  int
-		saved bool
-		awake bool
+		name             string
+		code             int
+		saved            bool
+		awake            bool
+		kill, stop, lost bool
+		policy           resourcev1.RestartPolicy
 	}{
 		{name: "clean exit during wake"},
-		{name: "docker stop during wake", code: 143},
+		{name: "docker kill during wake", kill: true},
+		{name: "docker kill while awake", kill: true, awake: true},
+		{name: "docker stop during wake", code: 143, stop: true},
+		{name: "docker stop while awake", code: 143, stop: true, awake: true},
+		{name: "docker stop timeout during wake", code: 137, stop: true},
+		{name: "docker stop timeout while awake", code: 137, stop: true, awake: true},
+		{name: "stop with exit 1", code: 1, stop: true, awake: true},
+		{name: "missing start", code: 1, lost: true, awake: true},
+		{name: "unless stopped", code: 1, policy: resourcev1.RestartPolicy_RESTART_POLICY_UNLESS_STOPPED, awake: true},
+		{name: "always", code: 1, policy: resourcev1.RestartPolicy_RESTART_POLICY_ALWAYS, awake: true},
 		{name: "saved stop during wake", code: 1, saved: true},
 		{name: "saved stop while awake", code: 1, saved: true, awake: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newStand(t)
 			ref := resource.Ref{Kind: service.Kind, Scope: standEnv, Name: "web"}
-			s.run(t, ref, sleepSpec("nginx:1.27"), nil)
+			spec := sleepSpec("nginx:1.27")
+			spec.GetApp().Restart = resourcev1.RestartPolicy_RESTART_POLICY_NO
+			if tc.policy != 0 {
+				spec.GetApp().Restart = tc.policy
+			}
+			s.run(t, ref, spec, nil)
 			name := service.ContainerName(ref)
 			m := testPreviewManager(t, s.store, s.e.Client(), &sleepRoutes{dial: map[string]string{}})
 			setPreviewBudget(t, m, map[string]string{standEnv: "10m"})
@@ -734,11 +763,24 @@ func TestPreviewManualExits(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			s.e.Exit(name, tc.code)
+			if tc.lost {
+				for range docker.EventsHeld {
+					s.e.EmitContainerEvents(name, "exec_create")
+				}
+			}
+			if tc.kill {
+				s.e.Kill(name)
+			} else {
+				if tc.stop {
+					s.e.EmitContainerEvents(name, "kill", "stop")
+				}
+				s.e.Exit(name, tc.code)
+			}
 			m.sample(t.Context())
 			if !p.Stops["web"].Manual || m.report(standEnv).GetSleepReason() != "manual_stop" {
 				t.Fatal("sleep cleanup claimed a person's stop")
 			}
+			m.now = func() time.Time { return time.Now().Add(time.Hour) }
 			if err := m.power(t.Context(), standEnv, false, wakeOptions{request: true}); err != nil || s.e.Container(name).State.Running {
 				t.Fatalf("request restarted a person-stopped container: %v", err)
 			}
@@ -900,5 +942,28 @@ func TestPreviewDamagedSleepState(t *testing.T) {
 				t.Fatalf("recovery: %+v, %v", restarted.state[standEnv], err)
 			}
 		})
+	}
+}
+
+func TestPreviewAcceptedStopAcrossClockChange(t *testing.T) {
+	s := newStand(t)
+	ref := resource.Ref{Kind: service.Kind, Scope: standEnv, Name: "web"}
+	s.run(t, ref, sleepSpec("nginx:1.27"), nil)
+	name := service.ContainerName(ref)
+	m := testPreviewManager(t, s.store, s.e.Client(), &sleepRoutes{dial: map[string]string{}})
+	setPreviewBudget(t, m, map[string]string{standEnv: "10m"})
+	c := s.e.Container(name)
+	s.e.SetClockAhead(-time.Hour)
+	stopped, err := s.e.Client().StopRunningContainer(t.Context(), c.ID, time.Second)
+	if err != nil || !stopped {
+		t.Fatalf("stop: %v, %v", stopped, err)
+	}
+	// Cleanup resumes after Docker acknowledged the stop but before inspect.
+	p := m.state[standEnv]
+	p.Stopping = true
+	p.Stops = map[string]previewStop{"web": {ID: c.ID, Started: c.State.StartedAt, Manual: true, StopAccepted: true}}
+	m.sample(t.Context())
+	if !p.Asleep || p.Stops["web"].Manual || !p.Stops["web"].Finished.Before(c.State.StartedAt) {
+		t.Fatalf("lost the acknowledged stop across clock rollback: %+v", p.Stops["web"])
 	}
 }

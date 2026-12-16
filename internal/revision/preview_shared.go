@@ -37,6 +37,10 @@ const (
 	PreviewSharedConnection = "connection"
 )
 
+// ErrPreviewCredentialAlreadyRevoked lets a provider confirm success after a
+// previous call completed but its acknowledgement was lost.
+var ErrPreviewCredentialAlreadyRevoked = errors.New("preview credential already revoked")
+
 // PreviewCredentialManager issues and revokes per-preview integration credentials
 // tracked in preview_resources provenance (ADR 0099, ADR 0139).
 type PreviewCredentialManager interface {
@@ -862,6 +866,9 @@ func (e *Engine) PlanPreviewStripSharedValues(ctx context.Context, req PreviewSt
 	if req.PreviewEnvID == "" {
 		return nil, fault.New(ErrInvalid, "choose the preview to remove shared values from")
 	}
+	if err := e.backfillPreviewCredentials(ctx, req.PreviewEnvID); err != nil {
+		return nil, err
+	}
 	var (
 		previewEnv  store.Resource
 		previewSpec *resourcev1.Environment
@@ -938,6 +945,9 @@ func (e *Engine) PreviewHoldsSourceSharedValues(ctx context.Context, previewEnvI
 	if e == nil || e.db == nil || previewEnvID == "" {
 		return false, false
 	}
+	if err := e.backfillPreviewCredentials(ctx, previewEnvID); err != nil {
+		return true, true
+	}
 	if err := e.db.View(ctx, func(tx *store.Tx) error {
 		_, _, edits, live, err := e.computePreviewStripEdits(ctx, tx, previewEnvID)
 		if err != nil {
@@ -956,11 +966,43 @@ func (e *Engine) PreviewHoldsSourceSharedValues(ctx context.Context, previewEnvI
 	return envLive, holdsShared
 }
 
+// Strip, teardown and retries share the same slot until the acknowledgement
+// is durable. Recheck after claiming it: an older plan may still list a
+// credential another caller already revoked.
+func (e *Engine) revokePreviewCredential(ctx context.Context, rc previewRevokeCredential) error {
+	_, err, _ := e.previewRevocations.Do(rc.ResourceID, func() (any, error) {
+		var row store.PreviewResource
+		if err := e.db.View(ctx, func(tx *store.Tx) error {
+			var err error
+			row, err = tx.GetPreviewResource(ctx, rc.ResourceID)
+			return err
+		}); err != nil || row.CredentialRef == "" {
+			return nil, err
+		}
+		if row.CredentialRef != rc.CredentialRef {
+			return nil, errors.New("the preview credential has changed")
+		}
+		if e.previewCreds == nil {
+			return nil, errors.New("the preview credential provider is unavailable")
+		}
+		if err := e.previewCreds.Revoke(ctx, cmp.Or(row.ConnectionName, rc.ConnectionName), row.CredentialRef); err != nil && !errors.Is(err, ErrPreviewCredentialAlreadyRevoked) {
+			return nil, err
+		}
+		return nil, e.db.Update(ctx, func(tx *store.Tx) error {
+			return tx.ClearPreviewResourceCredential(ctx, rc.ResourceID)
+		})
+	})
+	return err
+}
+
 // RetryPreviewCredentialRevocations retries failed strip and teardown
 // revocations and returns how many still need a retry.
 func (e *Engine) RetryPreviewCredentialRevocations(ctx context.Context, envID string, gen uint32) (int, error) {
 	if e == nil || e.db == nil || envID == "" {
 		return 0, nil
+	}
+	if err := e.backfillPreviewCredentials(ctx, envID); err != nil {
+		return 0, err
 	}
 	var pending []store.PreviewResource
 	if err := e.db.View(ctx, func(tx *store.Tx) error {
@@ -990,28 +1032,14 @@ func (e *Engine) RetryPreviewCredentialRevocations(ctx context.Context, envID st
 	if e.previewCreds == nil {
 		return len(pending), nil
 	}
-	var revokedIDs []string
 	remaining := 0
 	for i := range pending {
-		pr := pending[i]
-		if err := e.previewCreds.Revoke(ctx, cmp.Or(pr.ConnectionName, pr.Name), pr.CredentialRef); err != nil {
+		pr := &pending[i]
+		rc := previewRevokeCredential{ResourceID: pr.ResourceID, ConnectionName: cmp.Or(pr.ConnectionName, pr.Name), CredentialRef: pr.CredentialRef}
+		if err := e.revokePreviewCredential(ctx, rc); err != nil {
 			e.logger.DebugContext(ctx, "retry revoking preview integration credential failed; will retry automatically",
-				"connection", cmp.Or(pr.ConnectionName, pr.Name), "error", err)
+				"connection", rc.ConnectionName, "error", err)
 			remaining++
-			continue
-		}
-		revokedIDs = append(revokedIDs, pr.ResourceID)
-	}
-	if len(revokedIDs) > 0 {
-		if err := e.db.Update(ctx, func(tx *store.Tx) error {
-			for _, resID := range revokedIDs {
-				if err := tx.ClearPreviewResourceCredential(ctx, resID); err != nil {
-					return err
-				}
-			}
-			return nil
-		}); err != nil {
-			return len(pending), err
 		}
 	}
 	return remaining, nil

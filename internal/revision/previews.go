@@ -371,6 +371,9 @@ func (e *Engine) PlanPreviewRedeploy(ctx context.Context, req PreviewRedeployReq
 	if req.PreviewEnvID == "" {
 		return nil, nil, fault.New(ErrInvalid, "choose the preview to redeploy")
 	}
+	if err := e.backfillPreviewCredentials(ctx, req.PreviewEnvID); err != nil {
+		return nil, nil, err
+	}
 	var previewEnv, srcEnv store.Resource
 	var previewSpec, srcSpec resourcev1.Environment
 	var serverName string
@@ -492,6 +495,9 @@ func (e *Engine) PlanPreviewRedeploy(ctx context.Context, req PreviewRedeployReq
 func (e *Engine) PlanPreviewTeardown(ctx context.Context, req PreviewTeardownRequest) (*Plan, error) {
 	if req.PreviewEnvID == "" {
 		return nil, fault.New(ErrInvalid, "choose the preview to close")
+	}
+	if err := e.backfillPreviewCredentials(ctx, req.PreviewEnvID); err != nil {
+		return nil, err
 	}
 	var envRec store.Resource
 	var envSpec resourcev1.Environment
