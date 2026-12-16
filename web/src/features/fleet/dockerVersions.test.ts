@@ -41,6 +41,8 @@ it("translates Docker downtime, wave delays and availability checks by reason", 
     expect(text("docker_replica_gate")).toBe("web 没有其他健康的副本");
     expect(text("docker_ingress_gate")).toBe("web 没有其他通过验证的入口");
     expect(text("docker_skip_tunnel")).toContain("隧道");
+    expect(text("docker_skip_http")).toContain("HTTPS");
+    expect(text("docker_skip_http")).not.toContain("隧道");
     expect(text("new_reason")).toBe("fallback");
   } finally {
     await activateLocale("en");

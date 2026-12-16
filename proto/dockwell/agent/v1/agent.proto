@@ -4962,4 +4962,6 @@ message UpgradeDocker {
   bool control = 4;
   dockwell.v1.HostDockerUpgrade reviewed = 5;
   string operation = 6;
+  // Persist the health verdict with release in case its reply is lost.
+  string health_problem = 7;
 }

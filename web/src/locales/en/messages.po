@@ -15649,6 +15649,9 @@ msgstr "{name} pauses writes during the restart"
 msgid "{name} stops during the restart"
 msgstr "{name} stops during the restart"
 
+msgid "{name} uses HTTP. Routes without HTTPS aren't checked"
+msgstr "{name} uses HTTP. Routes without HTTPS aren't checked"
+
 msgid "{name} waits for its standby before writing"
 msgstr "{name} waits for its standby before writing"
 
@@ -16133,9 +16136,6 @@ msgstr "Wave {wave}"
 
 msgid "a step that fails doesn't stop the rest, and the change fails at the end"
 msgstr "a step that fails doesn't stop the rest, and the change fails at the end"
-
-msgid "an engine, app or route failure stops the rollout"
-msgstr "an engine, app or route failure stops the rollout"
 
 msgid "one server per wave"
 msgstr "one server per wave"
@@ -27372,9 +27372,6 @@ msgstr "Each server's replicas move to servers this doesn't reboot, each new one
 msgid "Each wave's servers reboot together, and the next wave goes once they're back"
 msgstr "Each wave's servers reboot together, and the next wave goes once they're back"
 
-msgid "Engine, app and route failures always stop the rollout"
-msgstr "Engine, app and route failures always stop the rollout"
-
 msgid "Every server, or a label such as {example}"
 msgstr "Every server, or a label such as {example}"
 
@@ -27413,9 +27410,6 @@ msgstr "No server takes a step, so there are no waves"
 
 msgid "OS updates"
 msgstr "OS updates"
-
-msgid "On engine, app or route failure"
-msgstr "On engine, app or route failure"
 
 msgid "On the first step that fails"
 msgstr "On the first step that fails"

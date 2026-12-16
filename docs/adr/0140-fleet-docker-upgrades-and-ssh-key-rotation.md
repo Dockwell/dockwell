@@ -140,10 +140,10 @@ The agent never uses SSH. The SSH keys here belong to the people and tools that 
   4. every container in the record is in its recorded state, by ID, and each running Dockwell service is healthy by `HealthService`;
   5. each route the server's ingress serves passes fleet ingress's serving check, and each replica taken out of the ingress lists is back in them.
 
-  **Amendment for slice 1.** The plan names failing or uncheckable services and routes. Immediately before draining, the control plane records which checks pass. Only those must pass again within 5 minutes of engine readiness. Tunnel-only routes are checked through their tunnel or skipped. A new app, upstream or route failure appears on the step and stops later waves even with `keep_going`. The server remains available for a fixing deploy.
+  **Amendment for slice 1.** The plan names failing or uncheckable services and routes. Immediately before draining, the control plane records which checks pass. Only those must pass again within 5 minutes of engine readiness. After a slow recovery or a control plane restart, allow at least 2 minutes from the start of the checks, within the step's 15-minute limit. Skip plain HTTP routes. Tunnel-only routes are checked through their tunnel or skipped. A new app, upstream or route failure appears on the step and stops later waves even with `keep_going`. The server remains available for a fixing deploy.
 - **The hold outlasts the clock.** The step's limit is 15 minutes, as `RebootLimit`. But the server stays held while its package transaction is still active, past 15 minutes if it must, as the agent's receipt says.
 - **A timeout stops the change, whatever `keep_going` says.** A step past its limit, or one whose transaction is still active, fails the change. No other server's step starts and no later wave runs.
-- **A failure stops the change** with `keep_going` off, as in ADR 0094. With it on, only failures outside the stop conditions above can continue past the gate in section 5. The change ends failed, naming each server that failed.
+- **Every failure stops a Docker upgrade.** Steps already dispatched finish reporting their results. No further step starts, even if a client supplied `keep_going`. The change names each server that failed.
 - **No automatic downgrade.** Docker doesn't promise that an engine can go back over the data a newer one has touched.
   - **When the engine doesn't come back,** the step fails, and the server stays held. The step says what happened, with the engine's last log lines, and the exact command the agent would run to go back:
 
@@ -154,7 +154,7 @@ The agent never uses SSH. The SSH keys here belong to the people and tools that 
 
 ### 5. Waves and availability
 
-- **Canary, batch size, pause and stop on failure are as in ADR 0094.** The wave builder then keeps apart what must not go down together, as a deterministic greedy partition:
+- **Canary, batch size and pause are as in ADR 0094.** The wave builder then keeps apart what must not go down together, as a deterministic greedy partition:
   1. Servers are taken in the rollout's order: the canary, then by name.
   2. Each server joins the earliest wave after the canary that has room under the batch size and holds nothing it conflicts with. A server that fits nowhere starts a new wave.
   3. Every wave has at least one server, so there are never more waves than servers.

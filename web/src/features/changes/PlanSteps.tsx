@@ -141,11 +141,9 @@ function RolloutLine({ rollout, docker }: { rollout: PlanRollout; docker: boolea
   const parts = [
     pauseMs > 0 ? t`${waves}, ${pause} apart` : t`${waves}, one after another`,
     docker && count > 1 && rollout.waves.every((w) => w.serverIds.length === 1) ? t`one server per wave` : "",
-    docker && rollout.keepGoing
-      ? t`an engine, app or route failure stops the rollout`
-      : rollout.keepGoing
-        ? t`a step that fails doesn't stop the rest, and the change fails at the end`
-        : t`the first step that fails stops the change, and no server after it is touched`,
+    !docker && rollout.keepGoing
+      ? t`a step that fails doesn't stop the rest, and the change fails at the end`
+      : t`the first step that fails stops the change, and no server after it is touched`,
   ];
   return <p className="plan-rollout">{parts.filter(Boolean).join(" · ")}</p>;
 }
@@ -224,6 +222,7 @@ function ServerSteps({
     const known = fleetServers?.find((s) => s.id === id);
     return known && known.connection === Connection.PENDING ? stateOf(known).word : t`Down`;
   };
+  const failure = progress.find((s) => s.serverId === server.serverId && s.state === StepState.FAILED);
   const down = longestDowntime([server]);
   const span = time.span(down);
   const healthy = longestUntilHealthy([server]);
@@ -254,9 +253,7 @@ function ServerSteps({
           </span>
         </div>
       ) : null}
-      {plan?.waveRules && progress.some((s) => s.serverId === server.serverId && s.state === StepState.FAILED) ? (
-        <DockerFailureLinks plan={plan} serverId={server.serverId} />
-      ) : null}
+      {plan?.waveRules && failure ? <DockerFailureLinks plan={plan} failure={failure} /> : null}
       {server.steps.length > 0 ? (
         <ol className="plan-steps">
           {server.steps.map((step) => (

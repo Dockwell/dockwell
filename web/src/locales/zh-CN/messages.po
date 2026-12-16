@@ -15644,6 +15644,9 @@ msgstr "重启期间 {name} 将暂停写入"
 msgid "{name} stops during the restart"
 msgstr "重启期间 {name} 将停止"
 
+msgid "{name} uses HTTP. Routes without HTTPS aren't checked"
+msgstr "{name} 使用 HTTP。不会检查未启用 HTTPS 的路由"
+
 msgid "{name} waits for its standby before writing"
 msgstr "{name} 将等待备用数据库就绪后再写入"
 
@@ -16128,9 +16131,6 @@ msgstr "第 {wave} 批"
 
 msgid "a step that fails doesn't stop the rest, and the change fails at the end"
 msgstr "某一步失败不会中止其余步骤，变更会在最后标记为失败"
-
-msgid "an engine, app or route failure stops the rollout"
-msgstr "引擎、应用或路由故障会停止升级"
 
 msgid "one server per wave"
 msgstr "每批一台服务器"
@@ -27367,9 +27367,6 @@ msgstr "每台服务器的副本先移到本次不重启的服务器上，每个
 msgid "Each wave's servers reboot together, and the next wave goes once they're back"
 msgstr "每一批的服务器一起重启，它们恢复后才开始下一批"
 
-msgid "Engine, app and route failures always stop the rollout"
-msgstr "引擎、应用或路由故障始终会停止升级"
-
 msgid "Every server, or a label such as {example}"
 msgstr "所有服务器，或某个标签，例如 {example}"
 
@@ -27408,9 +27405,6 @@ msgstr "没有服务器需要执行步骤，因此不分批"
 
 msgid "OS updates"
 msgstr "系统更新"
-
-msgid "On engine, app or route failure"
-msgstr "引擎、应用或路由出现故障时"
 
 msgid "On the first step that fails"
 msgstr "第一个步骤失败时"

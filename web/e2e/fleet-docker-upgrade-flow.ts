@@ -231,7 +231,7 @@ export const flow: Flow = {
         (await page.getByLabel("Servers in each wave").inputValue()) !== "2" ||
         (await page.getByLabel("Minutes between waves").inputValue()) !== "0.5" ||
         (await page.getByRole("switch", { name: "One server first, on its own" }).isChecked()) ||
-        (await page.getByRole("switch", { name: "A step fails" }).isChecked())
+        (await page.getByRole("switch", { name: "A step fails" }).count())
       )
         throw new Error("the CLI settings changed in the panel");
       await page.goto(`${origin}/fleet-actions?servers=${target}`);

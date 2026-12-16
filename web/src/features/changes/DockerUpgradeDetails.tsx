@@ -45,6 +45,8 @@ export function dockerNoteText(note: PlanNote, i18n: I18n) {
       return i18n._(msg`${name} is missing from an ingress. Its upstreams will not be checked after the upgrade`);
     case "docker_skip_route":
       return i18n._(msg`${name} did not pass its HTTPS check. It will not be checked after the upgrade`);
+    case "docker_skip_http":
+      return i18n._(msg`${name} uses HTTP. Routes without HTTPS aren't checked`);
     case "docker_skip_tunnel":
       return i18n._(msg`${name} has no direct HTTPS check. Tunnel-only routes are skipped`);
     case "docker_replica_gate":
@@ -75,15 +77,21 @@ function DockerGateLink({ gate }: { gate: PlanNote }) {
 
 /** The checked services and routes on a failed host, using the same
  * resource scope and service name as the availability check. */
-export function DockerFailureLinks({ plan, serverId }: { plan: Plan; serverId: string }) {
+export function DockerFailureLinks({ plan, failure }: { plan: Plan; failure: StepProgress }) {
+  const { serverId } = failure;
+  const failed = failure.dockerUpgrade?.failedService;
   const services = useServices().data;
   const { t } = useLingui();
   const rules = plan.waveConstraints.filter((r) => r.servers.includes(serverId));
   const apps = services?.filter((s) =>
-    rules.some(
-      (r) =>
-        (r.kind === "service" || r.kind === "primary") && r.scope === s.resource?.scope && r.name === s.resource?.name,
-    ),
+    failed
+      ? failed.scope === s.resource?.scope && failed.name === s.resource?.name
+      : rules.some(
+          (r) =>
+            (r.kind === "service" || r.kind === "primary") &&
+            r.scope === s.resource?.scope &&
+            r.name === s.resource?.name,
+        ),
   );
   const domains = new Set(rules.filter((r) => r.kind === "route" || r.kind === "fleet").map((r) => r.name));
   return (

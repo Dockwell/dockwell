@@ -5,6 +5,7 @@ package revision
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"slices"
@@ -29,10 +30,10 @@ func TestDockerPartition(t *testing.T) {
 		{Kind: "pair", Name: "db", Servers: []string{"b", "d"}},
 		{Kind: "fleet", Name: "example.test", Servers: []string{"c", "e"}},
 	}
-	r := &Rollout{Servers: []string{"a", "b", "c", "d", "e", "cp"}, Canary: true, Batch: 3}
+	r := &Rollout{Servers: []string{"a", "b", "c", "d", "e", "cp"}, Canary: true, Batch: 3, KeepGoing: true}
 	w := dockerPartition(r, "cp", rules, nil)
 	want := [][]string{{"a"}, {"b", "e"}, {"c", "d"}, {"cp"}}
-	if !reflect.DeepEqual(w.Order, want) || len(w.Held) != 2 {
+	if w.KeepGoing || !reflect.DeepEqual(w.Order, want) || len(w.Held) != 2 {
 		t.Fatalf("partition: %+v", w)
 	}
 	for size := 0; size <= len(r.Servers); size++ {
@@ -275,6 +276,10 @@ func TestDockerFinalCheckStopsKeepGoing(t *testing.T) {
 	if err := e.ManageDockerUpgrade(ctx, p.Change, "srv_A", "release"); err != nil {
 		t.Fatalf("app blocked release: %v", err)
 	}
+	released, err := decodeProgress(stored(t, db, p.Change).Progress)
+	if err != nil || !strings.Contains(released.Steps[0].Message, "version, storage and container IDs") {
+		t.Fatal(released, err)
+	}
 	if err := db.View(ctx, func(tx *store.Tx) error { return checkEngineHolds(ctx, tx, "other", p) }); err != nil {
 		t.Fatal(err)
 	}
@@ -291,10 +296,11 @@ func TestDockerAppFailureAllowsFixingDeploy(t *testing.T) {
 	t.Cleanup(e.Wait)
 	env := production(t, db)
 	apply(t, e, propose(t, e, "Deploy web", app(env, "nginx:1.27", "srv_A")))
-	tunnel := plainRouteIn(env, "front", "tunnel.example.com", "/")
-	tunnel.Servers = []string{"srv_A"}
-	apply(t, e, propose(t, e, "Add a tunnel-only route", tunnel))
-	e.SetDockerChecks(func(context.Context, string, string, []string) bool { t.Error("bypassed the tunnel"); return false }, nil)
+	plain := plainRouteIn(env, "front", "plain.example.com", "/")
+	plain.Servers = []string{"srv_A"}
+	apply(t, e, propose(t, e, "Add an HTTP route", plain))
+	e.dockerHealthWait = 20 * time.Millisecond
+	e.SetDockerChecks(func(context.Context, string, string, []string) bool { t.Error("probed HTTP route"); return false }, nil)
 	var started, released atomic.Bool
 	e.SetReplicaHealth(func(ref resource.Ref, _ string) (ReplicaState, time.Time) {
 		if ref.Name == "web" && !started.Load() {
@@ -309,6 +315,9 @@ func TestDockerAppFailureAllowsFixingDeploy(t *testing.T) {
 		case "status":
 			return &v1.HostDockerUpgrade{Progress: &v1.DockerUpgradeProgress{Held: true, Phase: "ready", EngineReady: time.Now().Add(-6 * time.Minute).Unix()}}, nil
 		case "release":
+			if !strings.Contains(q.HealthProblem, "web") {
+				t.Error("missing failure on release", q)
+			}
 			released.Store(true)
 		}
 		return nil, nil
@@ -325,7 +334,7 @@ func TestDockerAppFailureAllowsFixingDeploy(t *testing.T) {
 	if !slices.ContainsFunc(preview.DowntimeNotes, func(note *v1.PlanNote) bool {
 		return note.Reason == "docker_skip_app" && note.Names[0] == "already-down"
 	}) || !slices.ContainsFunc(preview.DowntimeNotes, func(note *v1.PlanNote) bool {
-		return note.Reason == "docker_skip_tunnel" && note.Names[0] == "tunnel.example.com/"
+		return note.Reason == "docker_skip_http" && note.Names[0] == "plain.example.com/"
 	}) {
 		t.Fatalf("missing preflight exclusion: %v", preview.DowntimeNotes)
 	}
@@ -362,7 +371,8 @@ func TestDockerRouteSnapshotAndFailure(t *testing.T) {
 		}
 		return serving && name == "public.example"
 	}, nil)
-	snapshot := e.dockerSnapshot(t.Context(), rules, "srv_A", upgradeEdit("srv_A").DockerUpgrade)
+	served := e.dockerRouteChecks(t.Context(), rules, []string{"srv_A"})
+	snapshot := e.dockerSnapshot(t.Context(), rules, "srv_A", upgradeEdit("srv_A").DockerUpgrade, served)
 	if len(snapshot.Checks) != 1 || len(snapshot.SkippedChecks) != 2 || snapshot.SkippedChecks[0].Reason != "docker_skip_tunnel" {
 		t.Fatal(snapshot)
 	}
@@ -371,13 +381,21 @@ func TestDockerRouteSnapshotAndFailure(t *testing.T) {
 	f["srv_A"].agent = upgradeAgent{Agent: f["srv_A"].agent, run: func(_ context.Context, q *agentv1.UpgradeDocker) (*v1.HostDockerUpgrade, error) {
 		return &v1.HostDockerUpgrade{Progress: &v1.DockerUpgradeProgress{Held: true, Phase: "ready", EngineReady: time.Now().Add(-6 * time.Minute).Unix()}}, nil
 	}}
-	d, err := e.finishEngine(t.Context(), "chg_route", StepProgress{Server: "srv_A", DockerUpgrade: snapshot}, nil)
+	e.dockerHealthWait = 20 * time.Millisecond
+	ready := &v1.DockerUpgradeProgress{Held: true, Phase: "ready", EngineReady: time.Now().Unix()}
+	d, err := e.finishEngine(t.Context(), "chg_route", StepProgress{Server: "srv_A", DockerUpgrade: snapshot}, ready, nil)
 	if err == nil || d.Held || !d.Fatal || !strings.Contains(err.Error(), "public.example/app") || strings.Contains(err.Error(), "no-cert") {
 		t.Fatal(d, err)
 	}
 }
 
-func TestDockerResumeReestablishesDrain(t *testing.T) {
+func TestDockerResumeDrain(t *testing.T) {
+	for _, phase := range []string{"ready", "released"} {
+		t.Run(phase, func(t *testing.T) { testDockerResumeDrain(t, phase) })
+	}
+}
+
+func testDockerResumeDrain(t *testing.T, phase string) {
 	ctx := t.Context()
 	_, f, db := setup(t, store.SQLite, "srv_A", "srv_B")
 	kinds := testKinds().With(&host.Driver{})
@@ -393,19 +411,111 @@ func TestDockerResumeReestablishesDrain(t *testing.T) {
 	if err := e.saveEngineStep(ctx, p.Change, 0, StepRunning, "Installing Docker", &v1.DockerUpgradeProgress{Held: true, Active: true, Phase: "dispatch"}); err != nil {
 		t.Fatal(err)
 	}
-	var drains atomic.Int32
+	var drains, releases atomic.Int32
 	e.SetReplicaDrain(func(_ context.Context, _ resource.Ref, _ string, _, _ bool) (func(bool), error) {
 		drains.Add(1)
-		return func(bool) { drains.Add(-1) }, nil
+		return func(bool) { releases.Add(1) }, nil
 	})
 	f["srv_A"].agent = upgradeAgent{Agent: f["srv_A"].agent, run: func(_ context.Context, q *agentv1.UpgradeDocker) (*v1.HostDockerUpgrade, error) {
-		if q.Operation == "start" || q.Operation == "status" && drains.Load() != 1 {
-			t.Errorf("resumed with %d drains on %s", drains.Load(), q.Operation)
+		if q.Operation == "release" && phase == "ready" {
+			if drains.Load() != 1 || releases.Load() != 1 {
+				t.Error("drain was not restored and released")
+			}
+			return nil, nil
 		}
-		return &v1.HostDockerUpgrade{Progress: &v1.DockerUpgradeProgress{Held: true, Phase: "ready", EngineReady: time.Now().Unix()}}, nil
+		if q.Operation != "status" {
+			t.Error(q.Operation)
+		}
+		d := &v1.DockerUpgradeProgress{Held: phase != "released", Phase: phase, EngineReady: time.Now().Unix()}
+		if phase == "released" {
+			d.Fatal, d.Problem = true, "web failed its check"
+		}
+		return &v1.HostDockerUpgrade{Progress: d}, nil
 	}}
-	if err := e.run(ctx, r); err != nil || drains.Load() != 0 {
-		t.Fatalf("drains %d: %v", drains.Load(), err)
+	err = e.run(ctx, r)
+	if phase == "released" {
+		if err == nil || !strings.Contains(stored(t, db, p.Change).Error, "web failed its check") || drains.Load() != 0 {
+			t.Fatalf("lost released verdict or drained again: %d drains, %v", drains.Load(), err)
+		}
+	} else if err != nil || drains.Load() != 1 || releases.Load() != 1 {
+		t.Fatalf("drains %d, releases %d: %v", drains.Load(), releases.Load(), err)
+	}
+}
+
+func TestDockerSlowRecoveryHasHealthWindow(t *testing.T) {
+	e, _, _, _ := onHosts(t, &hostsDo{}, "srv_A")
+	f := e.agents.(fleet)
+	f["srv_A"].agent = upgradeAgent{Agent: f["srv_A"].agent, run: func(_ context.Context, q *agentv1.UpgradeDocker) (*v1.HostDockerUpgrade, error) {
+		if q.Operation != "release" {
+			t.Error(q.Operation)
+		}
+		return nil, nil
+	}}
+	var probes int
+	e.SetDockerChecks(func(ctx context.Context, _, _ string, _ []string) bool {
+		probes++
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) < 119*time.Second {
+			t.Errorf("no fresh window: %v", deadline)
+		}
+		return true
+	}, nil)
+	s := StepProgress{Server: "srv_A", DockerUpgrade: &v1.DockerUpgradeProgress{Checks: []*v1.WaveConstraint{{Kind: "route", Name: "app.example"}}}}
+	d := &v1.DockerUpgradeProgress{Phase: "ready", Held: true, EngineReady: time.Now().Add(-6 * time.Minute).Unix()}
+	got, err := e.finishEngine(t.Context(), "chg_slow", s, d, nil)
+	if err != nil || got.Held || probes != 1 {
+		t.Fatal(got, err, probes)
+	}
+	if _, err := e.finishEngine(t.Context(), "chg_slow", s, got, func() { t.Error("drained again") }); err != nil || probes != 1 {
+		t.Fatal(err, probes)
+	}
+}
+
+func TestDockerRouteProbesShareBudget(t *testing.T) {
+	e := &Engine{}
+	var rules []*v1.WaveConstraint
+	for i := range 12 {
+		rules = append(rules, &v1.WaveConstraint{Kind: "route", Name: fmt.Sprintf("route-%d", i), Servers: []string{"a", "b"}})
+	}
+	var active atomic.Int32
+	eight := make(chan struct{}, 1)
+	e.SetDockerChecks(func(ctx context.Context, _, name string, _ []string) bool {
+		count := active.Add(1)
+		defer active.Add(-1)
+		if count > 8 {
+			t.Errorf("too many concurrent probes: %d", count)
+		}
+		if count == 8 {
+			select {
+			case eight <- struct{}{}:
+			default:
+			}
+		}
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 10*time.Second {
+			t.Error("no shared timeout")
+		}
+		<-ctx.Done()
+		return false
+	}, nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan map[dockerRoute]bool, 1)
+	go func() { done <- e.dockerRouteChecks(ctx, rules, []string{"a", "b"}) }()
+	select {
+	case <-eight:
+	case <-time.After(3 * time.Second):
+		t.Error("route checks did not run concurrently")
+	}
+	cancel()
+	served := <-done
+	snapshot := e.dockerSnapshot(t.Context(), rules, "a", &v1.HostDockerUpgrade{}, served)
+	if len(snapshot.SkippedChecks) != len(rules) || active.Load() != 0 {
+		t.Fatal(snapshot, active.Load())
+	}
+	for i, note := range snapshot.SkippedChecks {
+		if note.Names[0] != rules[i].Name {
+			t.Fatal("unstable probe order", note)
+		}
 	}
 }
 

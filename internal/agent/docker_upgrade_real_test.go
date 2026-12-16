@@ -210,7 +210,7 @@ func exerciseUpgrade(t *testing.T, mode string) {
 			if mode != "failed" || !p.Held || !strings.Contains(p.Recovery, "docker-ce=5:27.5.0-1~debian.12~bookworm") {
 				t.Fatal(p)
 			}
-			if _, err := cfg.verifyEngine(ctx, plan.ChangeId, true, true); err == nil {
+			if _, err := cfg.verifyEngine(ctx, manualEngineRelease(plan.ChangeId)); err == nil {
 				t.Fatal("released failed engine")
 			}
 			return

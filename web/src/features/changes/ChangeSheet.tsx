@@ -1907,7 +1907,7 @@ function PlanBody({
     (plan?.resources.some((r) => r.dockerDaemon !== undefined) ?? false) ||
     (phase === "applying" && !phased) ||
     ((fleet || installs || switchesUfw) && (ran || phase === "review")) ||
-    (phase === "failed" && (steps.length > 1 || fleet) && !phased);
+    (phase === "failed" && (steps.length > 1 || fleet || !!plan?.waveRules) && !phased);
   const failed = failedStep(change);
   // Discarded, it did nothing. Failed, it may have done some of this, for a while.
   const setOut = phase === "failed" ? t`What it set out to do` : t`What it would have done`;

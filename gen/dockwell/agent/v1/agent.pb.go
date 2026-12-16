@@ -30369,13 +30369,15 @@ func (x *PreviewSleepState) GetSleepExitCode() int32 {
 
 // UpgradeDocker asks the agent to plan, run or verify one server's Docker upgrade.
 type UpgradeDocker struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Change        string                 `protobuf:"bytes,1,opt,name=change,proto3" json:"change,omitempty"`
-	Version       string                 `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
-	Major         uint32                 `protobuf:"varint,3,opt,name=major,proto3" json:"major,omitempty"`
-	Control       bool                   `protobuf:"varint,4,opt,name=control,proto3" json:"control,omitempty"`
-	Reviewed      *v1.HostDockerUpgrade  `protobuf:"bytes,5,opt,name=reviewed,proto3" json:"reviewed,omitempty"`
-	Operation     string                 `protobuf:"bytes,6,opt,name=operation,proto3" json:"operation,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Change    string                 `protobuf:"bytes,1,opt,name=change,proto3" json:"change,omitempty"`
+	Version   string                 `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
+	Major     uint32                 `protobuf:"varint,3,opt,name=major,proto3" json:"major,omitempty"`
+	Control   bool                   `protobuf:"varint,4,opt,name=control,proto3" json:"control,omitempty"`
+	Reviewed  *v1.HostDockerUpgrade  `protobuf:"bytes,5,opt,name=reviewed,proto3" json:"reviewed,omitempty"`
+	Operation string                 `protobuf:"bytes,6,opt,name=operation,proto3" json:"operation,omitempty"`
+	// Persist the health verdict with release in case its reply is lost.
+	HealthProblem string `protobuf:"bytes,7,opt,name=health_problem,json=healthProblem,proto3" json:"health_problem,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -30448,6 +30450,13 @@ func (x *UpgradeDocker) GetReviewed() *v1.HostDockerUpgrade {
 func (x *UpgradeDocker) GetOperation() string {
 	if x != nil {
 		return x.Operation
+	}
+	return ""
+}
+
+func (x *UpgradeDocker) GetHealthProblem() string {
+	if x != nil {
+		return x.HealthProblem
 	}
 	return ""
 }
@@ -32895,14 +32904,15 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\fsleep_reason\x18\x05 \x01(\tR\vsleepReason\x120\n" +
 	"\x14sleep_required_bytes\x18\x06 \x01(\x04R\x12sleepRequiredBytes\x120\n" +
 	"\x14sleep_allocation_gib\x18\a \x01(\rR\x12sleepAllocationGib\x12&\n" +
-	"\x0fsleep_exit_code\x18\b \x01(\x05R\rsleepExitCode\"\xcb\x01\n" +
+	"\x0fsleep_exit_code\x18\b \x01(\x05R\rsleepExitCode\"\xf2\x01\n" +
 	"\rUpgradeDocker\x12\x16\n" +
 	"\x06change\x18\x01 \x01(\tR\x06change\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x14\n" +
 	"\x05major\x18\x03 \x01(\rR\x05major\x12\x18\n" +
 	"\acontrol\x18\x04 \x01(\bR\acontrol\x12:\n" +
 	"\breviewed\x18\x05 \x01(\v2\x1e.dockwell.v1.HostDockerUpgradeR\breviewed\x12\x1c\n" +
-	"\toperation\x18\x06 \x01(\tR\toperation*\x8f\x01\n" +
+	"\toperation\x18\x06 \x01(\tR\toperation\x12%\n" +
+	"\x0ehealth_problem\x18\a \x01(\tR\rhealthProblem*\x8f\x01\n" +
 	"\vLocalAction\x12\x1c\n" +
 	"\x18LOCAL_ACTION_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11LOCAL_ACTION_MADE\x10\x01\x12\x18\n" +

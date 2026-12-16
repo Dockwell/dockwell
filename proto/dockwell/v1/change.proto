@@ -4304,6 +4304,7 @@ message DockerUpgradeProgress {
   // The checks passing just before dispatch, kept across a control plane restart.
   repeated WaveConstraint checks = 11;
   repeated PlanNote skipped_checks = 12;
+  ResourceRef failed_service = 13;
 }
 
 // WaveConstraint freezes all members including peers outside the selected set.
@@ -4316,4 +4317,5 @@ message WaveConstraint {
   string path = 6;
   string database_id = 7;
   bool tunnel = 8;
+  bool http_only = 9;
 }

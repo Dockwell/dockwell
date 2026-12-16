@@ -112,7 +112,8 @@ export function FleetActionPage({
   const [canary, setCanary] = useState(!search.noCanary);
   const [batch, setBatch] = useState(search.batch ?? "");
   const [pause, setPause] = useState(search.pause ?? "");
-  const [stopFirst, setStopFirst] = useState(!search.keepGoing);
+  const [stopOnFailure, setStopFirst] = useState(!search.keepGoing);
+  const stopFirst = action === "docker" || stopOnFailure;
   const release = agentRelease(all);
   const [version, setVersion] = useState(search.version ?? "");
   const docker = useDockerVersions(action === "docker" ? targets.filter(connected) : [], version);
@@ -755,21 +756,21 @@ function Rollout({
           suffix={t`min between waves`}
         />
       </div>
-      <div className="fleet-rollout-row is-switch">
-        <span className="fleet-rollout-label">{t`Stop if`}</span>
-        <Switch
-          checked={stopFirst}
-          onChange={onStopFirst}
-          label={t`A step fails`}
-          description={
-            stopFirst
-              ? t`No server after it is touched`
-              : docker
-                ? t`Engine, app and route failures always stop the rollout`
+      {!docker ? (
+        <div className="fleet-rollout-row is-switch">
+          <span className="fleet-rollout-label">{t`Stop if`}</span>
+          <Switch
+            checked={stopFirst}
+            onChange={onStopFirst}
+            label={t`A step fails`}
+            description={
+              stopFirst
+                ? t`No server after it is touched`
                 : t`Each server has its turn, and the change fails at the end`
-          }
-        />
-      </div>
+            }
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -1001,13 +1002,7 @@ function Summary({
           <dt>{t`Pause`}</dt>
           <dd>{pauseMinutes > 0 ? t`${pauseMinutes} min between waves` : t`None`}</dd>
           <dt>{t`Stops`}</dt>
-          <dd>
-            {stopFirst
-              ? t`On the first step that fails`
-              : action === "docker"
-                ? t`On engine, app or route failure`
-                : t`Never; fails at the end if any step did`}
-          </dd>
+          <dd>{stopFirst ? t`On the first step that fails` : t`Never; fails at the end if any step did`}</dd>
         </dl>
         {review}
         <p className="fleet-summary-note">{t`The plan says what each server would do, before anything runs.`}</p>

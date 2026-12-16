@@ -99,6 +99,10 @@ func TestDockerUpgradeReconcile(t *testing.T) {
 	}
 }
 
+func manualEngineRelease(change string) *agentv1.UpgradeDocker {
+	return &agentv1.UpgradeDocker{Operation: "release", Change: change, Reviewed: &v1.HostDockerUpgrade{}}
+}
+
 func TestDockerUpgradeAgentResumesAndHolds(t *testing.T) {
 	root := t.TempDir()
 	e := dockertest.New(t)
@@ -118,7 +122,7 @@ func TestDockerUpgradeAgentResumesAndHolds(t *testing.T) {
 	if err := writeDockerCleanupFile(w.active(), []byte(change)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cfg.verifyEngine(t.Context(), change, true, true); err == nil {
+	if _, err := cfg.verifyEngine(t.Context(), manualEngineRelease(change)); err == nil {
 		t.Fatal("released during apt")
 	}
 	if err := os.WriteFile(filepath.Join(w.folder(change), "exit"), []byte("0\n"), 0o600); err != nil {
@@ -143,15 +147,20 @@ func TestDockerUpgradeAgentResumesAndHolds(t *testing.T) {
 		}
 	}
 	e.RawInfo = `{"Driver":"overlayfs","DriverStatus":[["driver-type","io.containerd.snapshotter.v1"]]}`
-	if _, err := cfg.verifyEngine(t.Context(), change, true, true); err == nil {
+	if _, err := cfg.verifyEngine(t.Context(), manualEngineRelease(change)); err == nil {
 		t.Fatal("released changed storage")
 	}
 	if _, err := os.Stat(w.active()); err != nil {
 		t.Fatal(err)
 	}
 	e.RawInfo = ""
-	if _, err := cfg.verifyEngine(t.Context(), change, true, true); err != nil {
+	release := &agentv1.UpgradeDocker{Operation: "release", Change: change, HealthProblem: "web failed its check"}
+	if _, err := cfg.verifyEngine(t.Context(), release); err != nil {
 		t.Fatal(err)
+	}
+	saved, err := w.read(change)
+	if err != nil || saved.Progress.Phase != "released" || saved.Progress.Problem != release.HealthProblem || !saved.Progress.Fatal {
+		t.Fatal(saved, err)
 	}
 	if err := cfg.startEngine(t.Context(), r.Plan); err != nil {
 		t.Fatalf("replayed start: %v", err)
@@ -245,7 +254,7 @@ func TestDockerUpgradeLateDispatch(t *testing.T) {
 	if err := cfg.startEngine(t.Context(), u); err != nil {
 		t.Fatal(err)
 	}
-	r, err := cfg.verifyEngine(t.Context(), change, true, true)
+	r, err := cfg.verifyEngine(t.Context(), manualEngineRelease(change))
 	if err != nil || r.GetProgress().GetPhase() != "refused" {
 		t.Fatal(r, err)
 	}
@@ -319,7 +328,7 @@ func TestDockerUpgradeInterruptedBeforeMarker(t *testing.T) {
 					t.Fatal(d)
 				}
 			}
-			if _, err := cfg.verifyEngine(t.Context(), change, true, true); err != nil {
+			if _, err := cfg.verifyEngine(t.Context(), manualEngineRelease(change)); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -350,7 +359,7 @@ func TestDockerReleaseIgnoresAppStateButChecksEngineAndIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.EngineVersion = "26.0.0"
-	if _, err := cfg.verifyEngine(t.Context(), change, true, true); err == nil {
+	if _, err := cfg.verifyEngine(t.Context(), manualEngineRelease(change)); err == nil {
 		t.Fatal("released the wrong engine")
 	}
 	e.EngineVersion = "27.3.1"
@@ -358,14 +367,14 @@ func TestDockerReleaseIgnoresAppStateButChecksEngineAndIDs(t *testing.T) {
 	if err := w.save(r); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cfg.verifyEngine(t.Context(), change, true, true); err == nil {
+	if _, err := cfg.verifyEngine(t.Context(), manualEngineRelease(change)); err == nil {
 		t.Fatal("released a missing container")
 	}
 	r.Plan.Containers[0].Id = c.ID
 	if err := w.save(r); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cfg.verifyEngine(t.Context(), change, true, true); err != nil {
+	if _, err := cfg.verifyEngine(t.Context(), manualEngineRelease(change)); err != nil {
 		t.Fatal(err)
 	}
 	if _, refused := cfg.unfinished.begin(t.Context(), &agentv1.Call{Call: &agentv1.Call_Apply{Apply: &agentv1.ApplyCall{Desired: &agentv1.DesiredResource{Resource: &v1.ResourceRef{Kind: "service", Name: "app"}}}}}); refused != nil {
@@ -380,5 +389,54 @@ func TestDockerOverviewVersionsOnDemand(t *testing.T) {
 		if summary := got.GetDockerInventoryList().GetOverview(); summary == nil || (summary.Install != nil) != requested {
 			t.Fatalf("versions requested=%v: %v", requested, got)
 		}
+	}
+}
+
+func TestDockerUpgradeTransientRecovery(t *testing.T) {
+	ctx := t.Context()
+	e := dockertest.New(t)
+	root := t.TempDir()
+	cfg := &Config{Docker: e.Client(), Desired: upgradeRefs{names: []string{"web", "worker"}}, Dir: root, Updates: updates.New(updates.Options{Root: root}), unfinished: newUnfinished(), Logger: slog.Default()}
+	if err := cfg.resumeEngine(ctx); err != nil {
+		t.Fatal(err)
+	}
+	add := func(name string) string {
+		return e.AddContainer(docker.Container{Name: "/" + name + "-1", Config: docker.Config{Image: "nginx", Labels: map[string]string{docker.LabelProject: "env_demo", docker.LabelService: name}}}).ID
+	}
+	web, worker, other := add("web"), add("worker"), add("external")
+	rows, err := cfg.inventoryForUpgrade(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := &v1.HostDockerUpgrade{ChangeId: "chg_wait", Driver: "overlay2", To: "27.3.1", Containers: rows, Transaction: &v1.PackageInstall{}}
+	loop := func(c *docker.Container) {
+		c.State = docker.State{Status: "restarting", Restarting: true, Running: true}
+	}
+	e.Edit(other, loop)
+	e.Stop(web)
+	if _, err := cfg.restoreEngine(ctx, plan, true); err != nil || !e.Container(web).State.Running || !e.Container(other).State.Restarting {
+		t.Fatalf("external restart blocked restoring web with restart=no: %v", err)
+	}
+	for _, state := range []string{"removing", "restarting"} {
+		e.Stop(web)
+		e.Edit(worker, func(c *docker.Container) {
+			c.State = docker.State{Status: state, Restarting: state == "restarting", Running: state == "restarting"}
+		})
+		if _, err := cfg.restoreEngine(ctx, plan, true); !errors.Is(err, errEngineWaiting) || !e.Container(web).State.Running {
+			t.Fatalf("worker %s: %v", state, err)
+		}
+	}
+	w := cfg.engineWorker
+	if err := os.MkdirAll(w.folder(plan.ChangeId), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg.followEngine(&engineReceipt{Plan: plan, Progress: &v1.DockerUpgradeProgress{Held: true, Phase: "recovering", EngineReady: time.Now().Add(-6 * time.Minute).Unix()}})
+	r, err := w.read(plan.ChangeId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := r.Progress
+	if p.Phase != "ready" || !p.Fatal || !strings.Contains(p.Problem, "worker-1") || strings.Contains(p.Problem, "plan again") || p.FailedService.GetName() != "worker" || p.FailedService.GetScope() != "env_demo" {
+		t.Fatal(p)
 	}
 }

@@ -157,7 +157,8 @@ func (e *Engine) dockerTopologyIn(ctx context.Context, tx *store.Tx, servers []s
 				way := x.GetPublish().GetWay()
 				// A route whose TLS terminates at a tunnel or proxy cannot be
 				// checked directly against the server's public HTTPS address.
-				rule.Tunnel = x.GetTls() == "off" || way == spec.RouteWay_ROUTE_WAY_SERVER_TUNNEL || way == spec.RouteWay_ROUTE_WAY_OWN_TUNNEL
+				rule.Tunnel = way == spec.RouteWay_ROUTE_WAY_SERVER_TUNNEL || way == spec.RouteWay_ROUTE_WAY_OWN_TUNNEL
+				rule.HttpOnly = !rule.Tunnel && x.GetTls() == "off"
 				if x.GetFleet() != nil {
 					rule.Kind = "fleet"
 				}
@@ -188,7 +189,7 @@ func dockerNote(key, format string, names ...string) *v1.PlanNote {
 }
 
 func dockerPartition(r *Rollout, control string, rules []*v1.WaveConstraint, names map[string]string) *Waves {
-	w := &Waves{Pause: r.Pause, KeepGoing: r.KeepGoing, Held: map[string]string{}, HeldNotes: map[string]*v1.PlanNote{}}
+	w := &Waves{Pause: r.Pause, Held: map[string]string{}, HeldNotes: map[string]*v1.PlanNote{}}
 	batch := cmp.Or(r.Batch, (len(r.Servers)+3)/4)
 	first := 0
 	for _, id := range r.Servers {
@@ -263,6 +264,10 @@ func (e *Engine) freezeDocker(ctx context.Context, p *Plan, with planWith) error
 	if p.Waves == nil {
 		p.Waves = dockerPartition(&Rollout{Servers: servers}, e.ControlServer(), rules, names)
 	}
+	var served map[dockerRoute]bool
+	if with.waves == nil {
+		served = e.dockerRouteChecks(ctx, rules, servers)
+	}
 	for i := range p.Resources {
 		r := &p.Resources[i]
 		u := r.DockerUpgrade
@@ -319,7 +324,7 @@ func (e *Engine) freezeDocker(ctx context.Context, p *Plan, with planWith) error
 				u.DowntimeNotes = append(u.DowntimeNotes, line)
 			}
 		}
-		snapshot := e.dockerSnapshot(ctx, rules, server, u)
+		snapshot := e.dockerSnapshot(ctx, rules, server, u, served)
 		u.DowntimeNotes = append(u.DowntimeNotes, snapshot.SkippedChecks...)
 		for _, note := range u.DowntimeNotes {
 			u.Downtime = append(u.Downtime, note.Message)

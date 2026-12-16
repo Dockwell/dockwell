@@ -25486,6 +25486,8 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/PlanNote'
+                failedService:
+                    $ref: '#/components/schemas/ResourceRef'
             description: DockerUpgradeProgress reports the agent's progress, hold
                 status and recovery instructions.
         DockerVolume:
@@ -49248,6 +49250,8 @@ components:
                 databaseId:
                     type: string
                 tunnel:
+                    type: boolean
+                httpOnly:
                     type: boolean
             description: WaveConstraint freezes all members including peers outside
                 the selected set.

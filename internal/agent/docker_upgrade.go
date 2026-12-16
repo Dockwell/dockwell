@@ -160,8 +160,8 @@ func (cfg *Config) inventoryForUpgrade(ctx context.Context) ([]*v1.DockerUpgrade
 		if err != nil {
 			return err
 		}
-		if c.ID != s.ID || c.State.Restarting || c.State.Status == "removing" || c.State.Status == "dead" {
-			return fmt.Errorf("%s is changing state. Wait for it to settle and plan again", s.ID)
+		if c.ID != s.ID {
+			return fmt.Errorf("the Docker engine returned a different container for %s. Check its identity", s.ID)
 		}
 		l := c.Config.Labels
 		project, service := l[docker.LabelProject], l[docker.LabelService]
@@ -194,11 +194,20 @@ func (cfg *Config) inventoryForUpgrade(ctx context.Context) ([]*v1.DockerUpgrade
 		if c.State.Paused {
 			row.State = "paused"
 		}
+		if c.State.Restarting {
+			row.State = "restarting"
+		} else if changingEngineState(c.State.Status) {
+			row.State = c.State.Status
+		}
 		out = append(out, row)
 		return nil
 	})
 	slices.SortFunc(out, func(a, b *v1.DockerUpgradeContainer) int { return strings.Compare(a.Id, b.Id) })
 	return out, err
+}
+
+func changingEngineState(state string) bool {
+	return state == "restarting" || state == "removing" || state == "dead"
 }
 
 func (cfg *Config) planEngine(ctx context.Context, ask *agentv1.UpgradeDocker) (*v1.HostDockerUpgrade, error) {
@@ -223,6 +232,11 @@ func (cfg *Config) planEngine(ctx context.Context, ask *agentv1.UpgradeDocker) (
 	u.Containers, err = cfg.inventoryForUpgrade(ctx)
 	if err != nil {
 		return nil, err
+	}
+	for _, c := range u.Containers {
+		if changingEngineState(c.State) {
+			return nil, fmt.Errorf("%s is changing state. Wait for it to settle and plan again", c.Name)
+		}
 	}
 	if err := cfg.upgradeVolumes(ctx, u); err != nil {
 		return nil, err
@@ -417,6 +431,10 @@ func (cfg *Config) followEngine(r *engineReceipt) {
 			return
 		}
 		if !errors.Is(err, errEngineWaiting) || time.Since(time.Unix(p.EngineReady, 0)) >= 5*time.Minute {
+			var waiting *engineWait
+			if errors.As(err, &waiting) && waiting.was.Environment != "" {
+				p.FailedService = &v1.ResourceRef{Kind: "service", Scope: waiting.was.Environment, Name: waiting.was.Service}
+			}
 			// A service that cannot start may need a deploy. Report its failure
 			// separately if Docker and every recorded identity still check out.
 			if p.Problem != "" || cfg.checkEngine(ctx, u, false) != nil || cfg.checkEngineIDs(ctx, u) != nil {
@@ -457,6 +475,21 @@ func (cfg *Config) checkEngine(ctx context.Context, u *v1.HostDockerUpgrade, rel
 
 var errEngineWaiting = errors.New("waiting for Docker recovery")
 
+type engineWait struct {
+	was   *v1.DockerUpgradeContainer
+	state string
+}
+
+func (w *engineWait) Unwrap() error { return errEngineWaiting }
+
+func (w *engineWait) Error() string {
+	advice := "Check the container logs"
+	if w.was.ProtectedPrimary {
+		advice = "Check its supervisor and database lease"
+	}
+	return fmt.Sprintf("%s is %s and should be %s. %s", w.was.Name, w.state, w.was.State, advice)
+}
+
 func (cfg *Config) restoreEngine(ctx context.Context, u *v1.HostDockerUpgrade, act bool) ([]string, error) {
 	rows, err := cfg.inventoryForUpgrade(ctx)
 	if err != nil {
@@ -477,6 +510,14 @@ func (cfg *Config) restoreEngine(ctx context.Context, u *v1.HostDockerUpgrade, a
 		if row == nil {
 			return notes, fmt.Errorf("%s (%s) disappeared. Check the container before releasing the hold", was.Name, was.Id)
 		}
+		// Restore every stable managed container on the first pass. Docker
+		// owns external restarts, and only the verification pass needs to wait.
+		if changingEngineState(row.State) {
+			if was.Managed && !act {
+				return notes, &engineWait{was, row.State}
+			}
+			continue
+		}
 		if u.Transaction.KeepsRunning && was.State != "stopped" && row.StartedAt != was.StartedAt {
 			return notes, fmt.Errorf("%s restarted despite live-restore. Check Docker's logs", was.Name)
 		}
@@ -492,7 +533,7 @@ func (cfg *Config) restoreEngine(ctx context.Context, u *v1.HostDockerUpgrade, a
 			continue
 		}
 		if !act {
-			return notes, fmt.Errorf("%w: %s must be %s. Check its supervisor and database lease", errEngineWaiting, was.Name, was.State)
+			return notes, &engineWait{was, row.State}
 		}
 		if row.State == "paused" {
 			if err := cfg.Docker.UnpauseContainer(ctx, was.Id); err != nil {
@@ -584,7 +625,9 @@ func (cfg *Config) checkEngineIDs(ctx context.Context, u *v1.HostDockerUpgrade) 
 	return nil
 }
 
-func (cfg *Config) verifyEngine(ctx context.Context, change string, release, manual bool) (*v1.HostDockerUpgrade, error) {
+func (cfg *Config) verifyEngine(ctx context.Context, ask *agentv1.UpgradeDocker) (*v1.HostDockerUpgrade, error) {
+	change := ask.Change
+	manual := ask.Operation == "verify" || ask.Reviewed != nil
 	w := cfg.engineWorker
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -601,13 +644,17 @@ func (cfg *Config) verifyEngine(ctx context.Context, change string, release, man
 	if err := cfg.checkEngineIDs(ctx, r.Plan); err != nil {
 		return nil, err
 	}
-	if release && r.Progress.Held {
+	if ask.Operation == "release" && r.Progress.Held {
 		b, err := os.ReadFile(w.active())
 		if err != nil || string(b) != change {
 			return nil, errors.New("another Docker receipt holds this server. Check its change")
 		}
 		r.Progress.Held = false
 		r.Progress.Phase = "released"
+		if ask.HealthProblem != "" {
+			r.Progress.Fatal = true
+			r.Progress.Problem = ask.HealthProblem
+		}
 		if err := w.save(r); err != nil {
 			return nil, err
 		}
@@ -647,9 +694,9 @@ func (c *calls) engineCall(ctx context.Context, d *agentv1.DesiredResource, appl
 	case apply && ask.Operation == "seal":
 		err = cfg.closeUndispatched(ctx, ask)
 	case !apply && ask.Operation == "verify":
-		u, err = cfg.verifyEngine(ctx, ask.Change, false, true)
+		u, err = cfg.verifyEngine(ctx, ask)
 	case apply && ask.Operation == "release":
-		_, err = cfg.verifyEngine(ctx, ask.Change, true, ask.Reviewed != nil)
+		_, err = cfg.verifyEngine(ctx, ask)
 	case apply && ask.Operation == "start" && ask.Change != "" && ask.Reviewed.GetChangeId() == ask.Change:
 		err = cfg.startEngine(ctx, ask.Reviewed)
 	default:

@@ -134,7 +134,10 @@ describe("New fleet action", () => {
     });
     const action = await screen.findByRole("radio", { name: /Upgrade Docker/ });
     expect(reads).toEqual([]);
+    await user.click(screen.getByRole("switch", { name: /A step fails/ }));
     await user.click(action);
+    expect(screen.queryByRole("switch", { name: /A step fails/ })).not.toBeInTheDocument();
+    expect(screen.getByText("On the first step that fails")).toBeInTheDocument();
     expect(await screen.findByText(/1 can't: static or unsupported install/)).toBeInTheDocument();
     expect(reads).toEqual([true]);
   });

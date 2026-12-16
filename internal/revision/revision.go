@@ -296,6 +296,8 @@ type Engine struct {
 	// gateWait is how long the gate waits to hear a replica healthy (DefaultGateWait
 	// when zero); tests set it shorter.
 	gateWait time.Duration
+	// Tests shorten the post-upgrade health window. Zero uses the full window.
+	dockerHealthWait time.Duration
 	// panelURL returns the panel's base URL (e.g. https://panel.example.com) for
 	// linking CI deploy statuses back to /changes/<id> (ADR 0111).
 	panelURL func() string
