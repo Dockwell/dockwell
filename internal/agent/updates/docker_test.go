@@ -24,6 +24,7 @@ containerd.io:
   Installed: 1.7.22-1
   Candidate: 1.7.22-1
 `
+
 const ceMadison = `
  docker-ce | 5:30.0.0-1~debian.12~bookworm | https://download.docker.com/linux/debian bookworm/stable amd64 Packages
  docker-ce | 5:28.0.0-1~debian.12~bookworm | https://download.docker.com/linux/debian bookworm/stable amd64 Packages
@@ -32,6 +33,7 @@ const ceMadison = `
 docker-ce-cli | 5:27.3.2-1~debian.12~bookworm | https://download.docker.com/linux/debian bookworm/stable amd64 Packages
 containerd.io | 1.7.22-1 | https://download.docker.com/linux/debian bookworm/stable amd64 Packages
 `
+
 const ceSimulation = `Inst docker-ce-cli [5:27.3.1-1~debian.12~bookworm] (5:27.3.2-1~debian.12~bookworm Docker CE:bookworm [amd64])
 Inst docker-ce [5:27.3.1-1~debian.12~bookworm] (5:27.3.2-1~debian.12~bookworm Docker CE:bookworm [amd64])
 `
@@ -115,5 +117,36 @@ Inst docker-cli (27.5.1-0ubuntu3~24.04.2 Ubuntu:24.04/noble-updates [amd64])`
 		if err == nil && (len(p.Transaction.Packages) != 2 || p.Transaction.KeepsRunning || p.Transaction.Packages[0].Installed != "") {
 			t.Fatal(p)
 		}
+	}
+}
+
+func TestDockerDistributionCandidate(t *testing.T) {
+	const policy = ` 500 http://deb.debian.org/debian bookworm/main amd64 Packages
+     release v=12,o=Debian,a=oldstable,n=bookworm,l=Debian,c=main,b=amd64
+ 100 http://deb.debian.org/debian bookworm-backports/main amd64 Packages
+     release o=Debian Backports,a=bookworm-backports,n=bookworm-backports,l=Debian Backports,c=main,b=amd64
+docker.io:
+  Installed: 20.10.23+dfsg1-1
+  Candidate: 20.10.24+dfsg1-1+deb12u1
+`
+	const madison = `docker.io | 26.1.5+dfsg1-1~bpo12+1 | http://deb.debian.org/debian bookworm-backports/main amd64 Packages
+docker.io | 20.10.24+dfsg1-1+deb12u1 | http://deb.debian.org/debian bookworm/main amd64 Packages`
+	const inst = "Inst docker.io [20.10.23+dfsg1-1] (20.10.24+dfsg1-1+deb12u1 Debian:12/oldstable [amd64])"
+	r := dockerStand(t, "ID=debian\nVERSION_CODENAME=bookworm", "docker.io", policy, madison, inst)
+	p, err := r.PlanDockerUpgrade(t.Context(), "20.10.23+dfsg1", "", 0, &docker.Info{Driver: "overlay2"})
+	if err != nil || p.GetTo() != "20.10.24" {
+		t.Fatal(p, err)
+	}
+	if _, err := r.PlanDockerUpgrade(t.Context(), "20.10.23", "26.1.5", 0, &docker.Info{Driver: "overlay2"}); err == nil {
+		t.Fatal("accepted a version override for docker.io")
+	}
+}
+
+func TestDockerCEUbuntuMirror(t *testing.T) {
+	ubuntu := strings.NewReplacer("debian.12", "ubuntu.24.04", "bookworm", "noble", "download.docker.com/linux/debian", "mirror.example.com/linux/ubuntu")
+	r := dockerStand(t, "ID=ubuntu\nVERSION_CODENAME=noble", "docker-ce", ubuntu.Replace(cePolicy), ubuntu.Replace(ceMadison), ubuntu.Replace(ceSimulation))
+	p, err := r.PlanDockerUpgrade(t.Context(), "27.3.1", "27.3.2", 0, &docker.Info{Driver: "overlay2", LiveRestoreEnabled: true})
+	if err != nil || p.GetInstall().GetRepository() != "mirror.example.com" || !p.Transaction.KeepsRunning {
+		t.Fatal(p, err)
 	}
 }

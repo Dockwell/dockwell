@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"google.golang.org/protobuf/types/known/durationpb"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
@@ -211,6 +211,8 @@ func methodCommand(env *Env, m *Method, o *options) (*cobra.Command, error) {
 		return nil, err
 	}
 	switch {
+	case m.Procedure == dockwellv1connect.ChangeServicePlanDockerUpgradeProcedure:
+		long += "\n\nIt prints a link to review these settings in the panel. A signed-in install admin or owner must plan the upgrade and approve it with a passkey."
 	case plans:
 		long += "\n\nIt shows the plan and asks before applying it. --yes applies it without asking, and --plan-only leaves it planned, to apply later or in the panel."
 	case m.Effect == dockwellv1.Effect_EFFECT_APPLY:
@@ -284,13 +286,12 @@ func methodCommand(env *Env, m *Method, o *options) (*cobra.Command, error) {
 			return err
 		}
 		if ask, ok := req.(*dockwellv1.PlanDockerUpgradeRequest); ok {
-
 			if ask.Version != "" && ask.Major != 0 {
-				return usage(errors.New("choose either --version or --major"))
+				return usage(errors.New("--version and --major select different targets. Pass just one"))
 			}
 			if cmd.Flags().Changed("batch") || cmd.Flags().Changed("pause") || cmd.Flags().Changed("no-canary") || cmd.Flags().Changed("keep-going") {
 				if ask.Rollout != nil {
-					return usage(errors.New("choose --rollout or individual wave flags"))
+					return usage(errors.New("--rollout already specifies the waves. Pass it alone or use individual wave flags"))
 				}
 				ask.Rollout = &dockwellv1.FleetRollout{BatchSize: batch, Pause: durationpb.New(pause), NoCanary: noCanary, KeepGoing: keepGoing}
 			}

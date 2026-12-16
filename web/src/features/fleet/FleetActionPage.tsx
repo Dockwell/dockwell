@@ -109,12 +109,12 @@ export function FleetActionPage({
   const [drainFirst, setDrainFirst] = useState(false);
   const [unitName, setUnitName] = useState("");
   const [unitVerb, setUnitVerb] = useState<UnitVerb>("restart");
-  const [canary, setCanary] = useState(true);
-  const [batch, setBatch] = useState("");
-  const [pause, setPause] = useState("");
-  const [stopFirst, setStopFirst] = useState(true);
+  const [canary, setCanary] = useState(!search.noCanary);
+  const [batch, setBatch] = useState(search.batch ?? "");
+  const [pause, setPause] = useState(search.pause ?? "");
+  const [stopFirst, setStopFirst] = useState(!search.keepGoing);
   const release = agentRelease(all);
-  const [version, setVersion] = useState("");
+  const [version, setVersion] = useState(search.version ?? "");
   const docker = useDockerVersions(targets.filter(connected), version);
   const phone = useMediaQuery(PHONE_QUERY);
   const shared = useSharedServices(action === "unit" ? targets : []);
@@ -147,7 +147,11 @@ export function FleetActionPage({
   const unitOk = action !== "unit" || SERVICE_NAME.test(unitName.trim());
   // Each wave's servers, in the order the plan takes them, so every wave can name its own (#1049, F1).
   const waveServers = splitWaves(acting, waves);
-  const ready = acting.length > 0 && unitOk && (action !== "upgrade" || release !== undefined);
+  const ready =
+    acting.length > 0 &&
+    unitOk &&
+    (action !== "docker" || version === docker.selected) &&
+    (action !== "upgrade" || release !== undefined);
   const plan: PlanInput = {
     servers: picked ?? (search.selector ? undefined : all.map((s) => s.id)),
     selector: picked ? "" : selectorText(selector.terms, selector.bad),
@@ -202,7 +206,7 @@ export function FleetActionPage({
                   <SelectField
                     size="sm"
                     label={t`Docker version`}
-                    value={docker.selected}
+                    value={version}
                     options={docker.options}
                     onChange={(e) => setVersion(e.target.value)}
                   />

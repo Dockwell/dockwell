@@ -50,6 +50,15 @@ export function useAuditWords(): (event: AuditEvent) => Said {
           };
         case "database_replica.plan":
           return { title: t`Planned a PostgreSQL replica change` };
+        case "docker_upgrade.manage":
+          return {
+            title:
+              e.detail === "check"
+                ? t`Rechecked Docker upgrade availability`
+                : e.detail === "stop"
+                  ? t`Stopped a Docker upgrade`
+                  : t`Released a Docker upgrade hold`,
+          };
         case "change.planned":
           return { title: summary ? t`Planned ${summary}` : t`Planned a change` };
         case "change.applied":

@@ -7,12 +7,14 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect"
 
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/control/authapi"
+	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/host"
 	"github.com/dockwell/dockwell/internal/revision"
@@ -27,7 +29,7 @@ func (h *Handler) PlanDockerUpgrade(ctx context.Context, req *connect.Request[v1
 	}
 	m := req.Msg
 	if m.Version != "" && m.Major != 0 {
-		return nil, authapi.Invalid(errors.New("Choose either an exact Docker version or a major release"))
+		return nil, authapi.Invalid(errors.New("choose either an exact Docker version or a major release"))
 	}
 	var set targets
 	err = h.db.View(ctx, func(tx *store.Tx) error {
@@ -84,11 +86,17 @@ func (h *Handler) PlanDockerUpgrade(ctx context.Context, req *connect.Request[v1
 
 // ManageDockerUpgrade rechecks a gate, stops a rollout or verifies a held server.
 func (h *Handler) ManageDockerUpgrade(ctx context.Context, req *connect.Request[v1.ManageDockerUpgradeRequest]) (*connect.Response[v1.ManageDockerUpgradeResponse], error) {
-	if _, _, err := by(ctx); err != nil {
+	who, _, err := by(ctx)
+	if err != nil {
 		return nil, err
 	}
 	m := req.Msg
 	if err := h.engine.ManageDockerUpgrade(ctx, m.Id, m.ServerId, m.Action); err != nil {
+		return nil, h.rpcError(ctx, err)
+	}
+	if err := h.db.Update(ctx, func(tx *store.Tx) error {
+		return tx.RecordEvent(ctx, store.Event{ID: id.New(id.Event), At: time.Now(), Actor: who.Actor, Surface: who.Via, Action: "docker_upgrade.manage", Subject: m.Id, Target: m.ServerId, Detail: m.Action})
+	}); err != nil {
 		return nil, h.rpcError(ctx, err)
 	}
 	c, err := h.change(ctx, m.Id)

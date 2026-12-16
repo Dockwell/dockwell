@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { type ChildProcess, execFile, execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -20,7 +20,7 @@ function packages(dir: string) {
   mkdirSync(join(dir, "run/systemd/system"), { recursive: true });
   writeFileSync(join(dir, "etc/os-release"), "ID=debian\nVERSION_CODENAME=bookworm\n");
   function tool(cmd: string, script: string) {
-    writeFileSync(join(dir, "usr/bin", cmd), "#!/bin/sh\nset -eu\n" + script + "\n", { mode: 0o755 });
+    writeFileSync(join(dir, "usr/bin", cmd), `#!/bin/sh\nset -eu\n${script}\n`, { mode: 0o755 });
   }
   tool("dpkg-query", "echo 'docker-ce: /usr/bin/dockerd'");
   tool("dpkg", 'test "$1" = --compare-versions');
@@ -186,12 +186,55 @@ export const flow: Flow = {
           ] as const) {
             await atWidth(page, { width, height });
             await page.waitForTimeout(200);
+            const focus =
+              stage === "gate"
+                ? page.getByRole("button", { name: "Check again" })
+                : stage === "stopped"
+                  ? page.getByText(/containers changed/).last()
+                  : stage === "plan"
+                    ? page.locator(".plan-engine details[open]").first()
+                    : undefined;
+            await focus?.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
             await page.screenshot({ path: join(shots, `${stage}-${width}-${colorScheme}.png`) });
           }
         }
       };
       await atWidth(page, { width: 1440, height: 900 });
-      await page.goto(`${origin}/fleet-actions?servers=${servers.map((s) => ids.get(s)).join(",")}`);
+      const target = servers.map((s) => ids.get(s)).join(",");
+      const handoff = spawnSync(
+        bin,
+        [
+          "servers",
+          "upgrade-docker",
+          "--url",
+          origin,
+          "--selector",
+          "pool:upgrades",
+          "--version",
+          "27.5.1",
+          "--batch",
+          "2",
+          "--pause",
+          "30s",
+          "--no-canary",
+          "--keep-going",
+        ],
+        { encoding: "utf8", env: common },
+      );
+      const link = handoff.stderr.match(/https?:\/\/\S+\/fleet-actions\?\S+/)?.[0];
+      if (handoff.status !== 4 || !link) throw new Error("the CLI did not hand off to the fleet form");
+      await page.goto(link);
+      const picker = page.getByRole("combobox", { name: "Docker version" });
+      await page.getByRole("button", { name: "Review plan" }).waitFor();
+      if (
+        (await picker.inputValue()) !== "27.5.1" ||
+        (await page.getByLabel("Servers in each wave").inputValue()) !== "2" ||
+        (await page.getByLabel("Minutes between waves").inputValue()) !== "0.5" ||
+        (await page.getByRole("switch", { name: "One server first, on its own" }).isChecked()) ||
+        (await page.getByRole("switch", { name: "A step fails" }).isChecked())
+      )
+        throw new Error("the CLI settings changed in the panel");
+      await page.goto(`${origin}/fleet-actions?servers=${target}`);
       await page.getByRole("radio", { name: /Upgrade Docker/ }).check();
       await page.getByRole("combobox", { name: "Docker version" }).selectOption("27.5.1", { timeout: 15000 });
       await capture("choose");

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -51,7 +52,7 @@ func checkEngineHolds(ctx context.Context, tx *store.Tx, id string, p *Plan) err
 func (e *Engine) saveEngineStep(ctx context.Context, id string, i int, state StepState, message string, d *v1.DockerUpgradeProgress) error {
 	_, u := e.step(id, i, state, message)
 	if u == nil {
-		return errors.New("The Docker step has no progress record")
+		return errors.New("the Docker step has no progress record")
 	}
 	e.pmu.Lock()
 	e.live[id].Steps[i].DockerUpgrade = d
@@ -97,12 +98,12 @@ func (e *Engine) dockerDrain(ctx context.Context, rules []*v1.WaveConstraint, se
 		}
 		if e.replicaDrain == nil {
 			release()
-			return nil, fmt.Errorf("Cannot verify the drain for %s. Check fleet ingress", rule.Name)
+			return nil, fmt.Errorf("cannot verify the drain for %s. Check fleet ingress", rule.Name)
 		}
 		f, err := e.replicaDrain(ctx, resource.Ref{Kind: serviceKind, Scope: rule.Scope, Name: rule.Name}, server, false, true)
 		if err != nil {
 			release()
-			return nil, fmt.Errorf("Cannot drain %s: %w", rule.Name, err)
+			return nil, fmt.Errorf("cannot drain %s: %w", rule.Name, err)
 		}
 		releases = append(releases, f)
 	}
@@ -110,11 +111,12 @@ func (e *Engine) dockerDrain(ctx context.Context, rules []*v1.WaveConstraint, se
 }
 
 func (e *Engine) dockerHealth(ctx context.Context, p *Plan, s *StepProgress, u *v1.HostDockerUpgrade, since time.Time, restored bool) error {
+	var problems []string
 	for _, c := range u.Containers {
 		if c.Managed && c.State == "running" && c.Environment != "" {
 			ref := resource.Ref{Kind: serviceKind, Scope: c.Environment, Name: c.Service}
 			if !e.dockerHealthy(ref, s.Server, since) {
-				return fmt.Errorf("%s has no fresh healthy report. Check the service logs", ref.Name)
+				problems = append(problems, ref.Name+" has no fresh healthy report. Check the service logs")
 			}
 		}
 	}
@@ -124,12 +126,15 @@ func (e *Engine) dockerHealth(ctx context.Context, p *Plan, s *StepProgress, u *
 		}
 		if restored && r.Kind == "service" && len(r.Servers) > 1 {
 			if e.dockerRestored == nil || !e.dockerRestored(ctx, resource.Ref{Kind: serviceKind, Scope: r.Scope, Name: r.Name}, s.Server) {
-				return fmt.Errorf("%s is missing from an ingress. Check its upstreams", r.Name)
+				problems = append(problems, r.Name+" is missing from an ingress. Check its upstreams")
 			}
 		}
 		if restored && (r.Kind == "route" || r.Kind == "fleet") && (e.dockerProbe == nil || !e.dockerProbe(ctx, s.Server, r.Name, []string{r.Path})) {
-			return fmt.Errorf("%s%s failed its HTTPS serving check. Check the route and certificate", r.Name, r.Path)
+			problems = append(problems, fmt.Sprintf("%s%s failed its HTTPS serving check. Check the route and certificate", r.Name, r.Path))
 		}
+	}
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, ". "))
 	}
 	return nil
 }
@@ -140,7 +145,7 @@ func (e *Engine) engineReady(ctx context.Context, id, server string) (*v1.Docker
 		if err == nil {
 			d := got.GetProgress()
 			if d == nil {
-				return nil, errors.New("The agent sent no upgrade receipt. Check the server")
+				return nil, errors.New("the agent sent no upgrade receipt. Check the server")
 			}
 			if !d.Active && d.Phase != "recovering" {
 				switch d.Phase {
@@ -183,13 +188,16 @@ func (e *Engine) finishEngine(ctx context.Context, id string, p *Plan, s StepPro
 			continue
 		}
 		if err == nil {
-			_, err = e.dockerCall(health, s.Server, &agentv1.UpgradeDocker{Operation: "release", Change: id})
-			if err == nil {
-				d = proto.CloneOf(d)
-				d.Held = false
-				d.Phase = "released"
-				return d, nil
+			// Only service and route health failures may continue under KeepGoing.
+			// An agent refusing release may have lost its engine or changed storage.
+			d = proto.CloneOf(d)
+			if _, err = e.dockerCall(health, s.Server, &agentv1.UpgradeDocker{Operation: "release", Change: id}); err != nil {
+				d.Fatal = true
+				return d, fmt.Errorf("the Docker final check failed: %w", err)
 			}
+			d.Held = false
+			d.Phase = "released"
+			return d, nil
 		}
 		select {
 		case <-health.Done():
@@ -286,6 +294,7 @@ func (e *Engine) runDocker(ctx context.Context, c store.Change, p *Plan) error {
 				results := make(chan result, len(batch))
 				var pending, drainErr error
 				var waitIndex int
+				var stopDispatch atomic.Bool
 				launched := 0
 				for _, i := range batch {
 					s := progress().Steps[i]
@@ -310,7 +319,7 @@ func (e *Engine) runDocker(ctx context.Context, c store.Change, p *Plan) error {
 							break
 						}
 					}
-					if e.isStopping() {
+					if e.isStopping() || (s.Started.IsZero() && stopDispatch.Load()) {
 						if release != nil {
 							release()
 						}
@@ -356,9 +365,12 @@ func (e *Engine) runDocker(ctx context.Context, c store.Change, p *Plan) error {
 							receipt = &v1.DockerUpgradeProgress{Held: true, Active: true, Fatal: true, Phase: "unknown"}
 						}
 						receipt = proto.CloneOf(receipt)
-						if errors.Is(err, context.DeadlineExceeded) {
+						if errors.Is(limit.Err(), context.DeadlineExceeded) {
 							receipt.Fatal = true
-							err = errors.New("Docker exceeded 15 minutes. Check the package transaction before releasing the hold")
+							err = errors.New("upgrading Docker exceeded 15 minutes. Check the package transaction before releasing the hold")
+						}
+						if err != nil && (receipt.Fatal || receipt.Active || !p.Waves.KeepGoing) {
+							stopDispatch.Store(true)
 						}
 						results <- result{i, receipt, err}
 					}()
@@ -453,7 +465,13 @@ func (e *Engine) ManageDockerUpgrade(ctx context.Context, id, server, action str
 	s := before.Steps[i]
 	e.track(id, before)
 	if action == "release" && c.State == store.ChangeFailed && s.DockerUpgrade.GetHeld() {
-		u, err := e.dockerCall(ctx, server, &agentv1.UpgradeDocker{Operation: "verify", Change: id})
+		var u *v1.HostDockerUpgrade
+		if s.DockerUpgrade.GetPhase() == "unknown" {
+			_, err = e.dockerCall(ctx, server, &agentv1.UpgradeDocker{Operation: "seal", Change: id, Reviewed: p.step(server, s.Ref).DockerUpgrade})
+		}
+		if err == nil {
+			u, err = e.dockerCall(ctx, server, &agentv1.UpgradeDocker{Operation: "verify", Change: id})
+		}
 		if err == nil {
 			err = e.dockerHealth(ctx, p, &s, u, e.now().Add(-30*time.Second), true)
 		}

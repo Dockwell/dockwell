@@ -1411,7 +1411,7 @@ func (it item) restoreOn(server string) *resource.RestoreSource {
 // changes reports whether the item makes a new revision: its spec, or
 // where it runs, differs from the latest revision.
 func (it item) changes() bool {
-	if it.toolbox != nil || it.dockerMaintenance != nil || reviewsDaemonFile(it.spec) {
+	if it.toolbox != nil || it.dockerMaintenance != nil || it.dockerUpgrade != nil || reviewsDaemonFile(it.spec) {
 		return false
 	}
 	if it.rotates || it.ciDeploy {
@@ -6201,6 +6201,17 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 				return err
 			}
 		}
+		// Close the gap between planning and admission. A placement committed in
+		// that gap must invalidate the review before the change starts.
+		if plan.HasDockerUpgrade() {
+			current, err := e.dockerTopologyIn(ctx, tx.Tx, serversOf(plan))
+			if err != nil {
+				return err
+			}
+			if !sameTopology(current, plan.WaveConstraints) {
+				return fault.New(ErrPlanChanged, "The fleet placement changed. Review a new Docker plan")
+			}
+		}
 		if err := checkEngineHolds(ctx, tx.Tx, c.ID, plan); err != nil {
 			return err
 		}
@@ -8055,7 +8066,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 				}
 				it.encoded, it.id = asked, cmp.Or(it.id, ci.ResourceID)
 			}
-			if !it.resumeDNSMove && toolboxIn(planned, ref) == nil && dockerMaintenanceIn(planned, ref) == nil && !reviewsDaemonFile(it.spec) && (!bytes.Equal(it.encoded, asked) || it.base == 0) {
+			if !it.resumeDNSMove && toolboxIn(planned, ref) == nil && dockerMaintenanceIn(planned, ref) == nil && dockerUpgradeIn(planned, ref) == nil && !reviewsDaemonFile(it.spec) && (!bytes.Equal(it.encoded, asked) || it.base == 0) {
 				// A later change moved it on. What a drain was still to take off a
 				// server it drained goes all the same, whatever version runs there, as
 				// the latest placement doesn't have that server either (ADR 0118).
@@ -8145,10 +8156,10 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 					it.storageIdentity = vol.GetStorageIdentity()
 				}
 			}
-			if it.toolbox != nil {
+			if it.toolbox != nil || it.dockerUpgrade != nil {
 				it.servers = ci.Servers
 			}
-			if (it.toolbox != nil || it.dockerMaintenance != nil) && it.id == "" {
+			if (it.toolbox != nil || it.dockerMaintenance != nil || it.dockerUpgrade != nil) && it.id == "" {
 				it.id = ci.ResourceID
 			}
 			if err := markGone(ctx, tx, &it); err != nil {

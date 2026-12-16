@@ -37,7 +37,7 @@ func (e *Engine) dockerCall(ctx context.Context, server string, ask *agentv1.Upg
 	}
 	d, ok := a.(dockerAgent)
 	if !ok {
-		return nil, errors.New("This agent cannot upgrade Docker. Upgrade the agent first")
+		return nil, errors.New("this agent cannot upgrade Docker. Upgrade the agent first")
 	}
 	ask.Control = server == e.ControlServer()
 	return d.DockerUpgrade(ctx, resource.Ref{Kind: host.Kind, Scope: server, Name: host.Name}, ask)
@@ -50,7 +50,7 @@ func (e *Engine) PreviewDockerUpgrade(ctx context.Context, server, version strin
 		return nil, err
 	}
 	if u.GetTo() == "" || len(u.GetTransaction().GetPackages()) == 0 || u.Control != (server == e.ControlServer()) {
-		return nil, errors.New("The agent could not verify the Docker upgrade. Check the agent and plan again")
+		return nil, errors.New("the agent could not verify the Docker upgrade. Check the agent and plan again")
 	}
 	// Restart estimates are historical facts, frozen with this review.
 	err = e.db.View(ctx, func(tx *store.Tx) error {
@@ -83,6 +83,7 @@ func (e *Engine) PreviewDockerUpgrade(ctx context.Context, server, version strin
 func (p *Plan) HasDockerUpgrade() bool {
 	return p != nil && slices.ContainsFunc(p.Resources, func(r ResourcePlan) bool { return r.DockerUpgrade != nil })
 }
+
 func dockerUpgradeIn(p *planRead, ref resource.Ref) *v1.HostDockerUpgrade {
 	if r := p.first(ref, func(r *ResourcePlan) bool { return r.DockerUpgrade != nil }); r != nil {
 		return proto.CloneOf(r.DockerUpgrade)
@@ -95,62 +96,73 @@ func dockerUpgradeIn(p *planRead, ref resource.Ref) *v1.HostDockerUpgrade {
 func (e *Engine) dockerTopology(ctx context.Context, servers []string) ([]*v1.WaveConstraint, error) {
 	var constraints []*v1.WaveConstraint
 	err := e.db.View(ctx, func(tx *store.Tx) error {
-		for _, kind := range []resource.Kind{serviceKind, pgreplica.Kind, "route"} {
-			rows, err := tx.ListKind(ctx, string(kind))
-			if err != nil {
-				return err
-			}
-			for _, row := range rows {
-				if row.Spec == nil {
-					continue
-				}
-				placed, err := tx.Placement(ctx, row.ID, row.Revision)
-				if err != nil {
-					return err
-				}
-				plain, err := e.open(ctx, tx, store.InRevision(row.ID, row.Kind, row.Revision), row.Spec)
-				if err != nil {
-					return err
-				}
-				m, err := e.kinds.Decode(kind, plain)
-				if err != nil {
-					return err
-				}
-				rule := &v1.WaveConstraint{Kind: string(kind), Scope: row.Scope, Name: row.Name, Servers: placed}
-				switch x := m.(type) {
-				case *spec.Service:
-					if _, ok := database.FromSpec(x); ok {
-						rule.Kind = "primary"
-					}
-				case *spec.PostgresReplica:
-					if x.GetPromoted() {
-						continue
-					}
-					rule.Kind = "pair"
-					rule.Name = x.GetService()
-					rule.Primary = x.GetPrimaryServer()
-					rule.DatabaseId = x.GetDatabaseId()
-					rule.Servers = []string{x.GetPrimaryServer(), x.GetServer()}
-				case *spec.Route:
-					rule.Name = x.GetDomain()
-					rule.Path = cmp.Or(x.GetPath(), "/")
-					if x.GetFleet() != nil {
-						rule.Kind = "fleet"
-					}
-				default:
-					return fmt.Errorf("Cannot identify %s. Check its placement and plan again", row.Name)
-				}
-				if !slices.ContainsFunc(rule.Servers, func(s string) bool { return slices.Contains(servers, s) }) {
-					continue
-				}
-				slices.Sort(rule.Servers)
-				constraints = append(constraints, rule)
-			}
-		}
-		return nil
+		var err error
+		constraints, err = e.dockerTopologyIn(ctx, tx, servers)
+		return err
 	})
-	slices.SortFunc(constraints, func(a, b *v1.WaveConstraint) int { return strings.Compare(a.String(), b.String()) })
 	return constraints, err
+}
+
+func (e *Engine) dockerTopologyIn(ctx context.Context, tx *store.Tx, servers []string) ([]*v1.WaveConstraint, error) {
+	var constraints []*v1.WaveConstraint
+	for _, kind := range []resource.Kind{serviceKind, pgreplica.Kind, "route"} {
+		rows, err := tx.ListKind(ctx, string(kind))
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if row.Spec == nil {
+				continue
+			}
+			placed, err := tx.Placement(ctx, row.ID, row.Revision)
+			if err != nil {
+				return nil, err
+			}
+			plain, err := e.open(ctx, tx, store.InRevision(row.ID, row.Kind, row.Revision), row.Spec)
+			if err != nil {
+				return nil, err
+			}
+			m, err := e.kinds.Decode(kind, plain)
+			if err != nil {
+				return nil, err
+			}
+			rule := &v1.WaveConstraint{Kind: string(kind), Scope: row.Scope, Name: row.Name, Servers: placed}
+			switch x := m.(type) {
+			case *spec.Service:
+				if _, ok := database.FromSpec(x); ok {
+					rule.Kind = "primary"
+				}
+			case *spec.PostgresReplica:
+				if x.GetPromoted() {
+					continue
+				}
+				rule.Kind = "pair"
+				rule.Name = x.GetService()
+				rule.Primary = x.GetPrimaryServer()
+				rule.DatabaseId = x.GetDatabaseId()
+				rule.Servers = []string{x.GetPrimaryServer(), x.GetServer()}
+			case *spec.Route:
+				rule.Name = x.GetDomain()
+				rule.Path = cmp.Or(x.GetPath(), "/")
+				if x.GetFleet() != nil {
+					rule.Kind = "fleet"
+				}
+			default:
+				return nil, fmt.Errorf("cannot identify %s. Check its placement and plan again", row.Name)
+			}
+			if !slices.ContainsFunc(rule.Servers, func(s string) bool { return slices.Contains(servers, s) }) {
+				continue
+			}
+			slices.Sort(rule.Servers)
+			constraints = append(constraints, rule)
+		}
+	}
+	slices.SortFunc(constraints, func(a, b *v1.WaveConstraint) int { return strings.Compare(a.String(), b.String()) })
+	return constraints, nil
+}
+
+func sameTopology(a, b []*v1.WaveConstraint) bool {
+	return slices.EqualFunc(a, b, func(a, b *v1.WaveConstraint) bool { return proto.Equal(a, b) })
 }
 
 func dockerPartition(r *Rollout, control string, rules []*v1.WaveConstraint, names map[string]string) *Waves {
@@ -303,8 +315,8 @@ func (e *Engine) dockerGate(ctx context.Context, p *Plan, server string) error {
 	if err != nil {
 		return err
 	}
-	if !slices.EqualFunc(now, p.WaveConstraints, func(a, b *v1.WaveConstraint) bool { return proto.Equal(a, b) }) {
-		return errors.New("Service, database or ingress placement changed. Restore the reviewed placement or stop and plan again")
+	if !sameTopology(now, p.WaveConstraints) {
+		return errors.New("service, database or ingress placement changed. Restore the reviewed placement or stop and plan again")
 	}
 	return e.availableForDocker(ctx, p.WaveConstraints, server)
 }

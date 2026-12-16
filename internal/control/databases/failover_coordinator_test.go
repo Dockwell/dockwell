@@ -3470,12 +3470,20 @@ func TestS2ReviewNoStallAlertWhenOnlyStandbyControlLinkIsDown(t *testing.T) {
 // the stall alert holds during an applying planned reboot on the standby's server
 // plus a 60 s grace window after it finishes, then fires if writes still wait.
 func TestS2ReviewNoStallAlertDuringPlannedStandbyReboot(t *testing.T) {
+	testStandbyMaintenance(t, store.FleetReboot)
+}
+
+func TestDockerUpgradePausesStandbyAlerts(t *testing.T) {
+	testStandbyMaintenance(t, store.FleetDockerUpgrade)
+}
+
+func testStandbyMaintenance(t *testing.T, kind string) {
 	ctx := t.Context()
 	f, now, _ := s2SyncArmedFixture(t)
 	if err := f.store.Revise(ctx, func(tx *store.RevisionTx) error {
 		return tx.CreateChange(ctx, store.Change{
-			ID: "chg_reboot_standby", Summary: "Reboot db-2", Actor: "usr_1", State: store.ChangeApplying,
-			Fleet: store.FleetReboot, Fingerprint: "fp", Plan: []byte("{}"), CreatedAt: *now,
+			ID: "chg_reboot_standby", Summary: "Maintain db-2", Actor: "usr_1", State: store.ChangeApplying,
+			Fleet: kind, Fingerprint: "fp", Plan: []byte("{}"), CreatedAt: *now,
 			Servers: []string{"srv_standby"},
 		})
 	}); err != nil {

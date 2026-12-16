@@ -15542,6 +15542,9 @@ msgstr "Docker 会重启它"
 msgid "Hold released"
 msgstr "已解除锁定"
 
+msgid "Inventory · 1 container"
+msgstr "清单 · 1 个容器"
+
 msgid "Inventory · {count} containers"
 msgstr "清单 · {count} 个容器"
 
@@ -15565,6 +15568,9 @@ msgstr "提升副本"
 
 msgid "Release hold"
 msgstr "解除锁定"
+
+msgid "Restarts only after an error"
+msgstr "仅在出错后重启"
 
 msgid "Starts again by ID"
 msgstr "按 ID 重新启动"
@@ -16057,6 +16063,12 @@ msgstr "第 {wave} 批"
 
 msgid "a step that fails doesn't stop the rest, and the change fails at the end"
 msgstr "某一步失败不会中止其余步骤，变更会在最后标记为失败"
+
+msgid "one server per wave"
+msgstr "每批一台服务器"
+
+msgid "only an app health failure allows the next wave"
+msgstr "仅在应用健康检查失败时允许继续下一批"
 
 msgid "the first step that fails stops the change, and no server after it is touched"
 msgstr "第一个失败的步骤会中止变更，之后的服务器都不会被改动"
@@ -27575,6 +27587,9 @@ msgstr "最新的 {n}.x"
 msgid "Restart Docker in waves and verify each server"
 msgstr "分批重启 Docker 并验证每台服务器"
 
+msgid "{choice} · unavailable for this set"
+msgstr "{choice} · 不适用于所选服务器"
+
 msgid "{count} to {version}, {current} already there, {refused} unavailable"
 msgstr "{count} 台升级到 {version}，{current} 台已是该版本，{refused} 台不可用"
 
@@ -34659,6 +34674,9 @@ msgstr "读取了日志"
 msgid "Read the logs of {name}"
 msgstr "读取了 {name} 的日志"
 
+msgid "Rechecked Docker upgrade availability"
+msgstr "重新检查了 Docker 升级可用性"
+
 msgid "Redeployed a preview"
 msgstr "重新部署了一个预览"
 
@@ -34676,6 +34694,9 @@ msgstr "拒绝续签某台服务器的证书"
 
 msgid "Refused to renew the certificate of {name}"
 msgstr "拒绝续签 {name} 的证书"
+
+msgid "Released a Docker upgrade hold"
+msgstr "解除了 Docker 升级锁定"
 
 msgid "Removed a Hetzner fleet entry"
 msgstr "已移除 Hetzner 集群入口"
@@ -34751,6 +34772,9 @@ msgstr "开始轮换部署密钥"
 
 msgid "Started rotating deploy key {name}"
 msgstr "开始轮换部署密钥 {name}"
+
+msgid "Stopped a Docker upgrade"
+msgstr "停止了 Docker 升级"
 
 msgid "Stopped sharing a value with previews"
 msgstr "停止与预览共享一个值"

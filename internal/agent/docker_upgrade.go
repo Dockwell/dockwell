@@ -41,8 +41,10 @@ type engineReceipt struct {
 	Ended    time.Time
 }
 
-func engineKey(change string) string                { return fmt.Sprintf("engine-%x", sha256.Sum256([]byte(change))) }
+func engineKey(change string) string { return fmt.Sprintf("engine-%x", sha256.Sum256([]byte(change))) }
+
 func (w *engineWorker) folder(change string) string { return filepath.Join(w.dir, engineKey(change)) }
+
 func (w *engineWorker) read(change string) (*engineReceipt, error) {
 	b, err := os.ReadFile(filepath.Join(w.folder(change), "receipt"))
 	if err != nil {
@@ -54,6 +56,7 @@ func (w *engineWorker) read(change string) (*engineReceipt, error) {
 	}
 	return r, nil
 }
+
 func (w *engineWorker) save(r *engineReceipt) error {
 	b, err := json.Marshal(r)
 	if err != nil {
@@ -106,7 +109,7 @@ func (cfg *Config) inventoryForUpgrade(ctx context.Context) ([]*v1.DockerUpgrade
 	var out []*v1.DockerUpgradeContainer
 	err := cfg.Docker.EachContainer(ctx, nil, func(s *docker.ContainerSummary) error {
 		if !docker.IsFullID(s.ID) {
-			return errors.New("Docker returned an incomplete container ID. Refresh the inventory")
+			return errors.New("the Docker engine returned an incomplete container ID. Refresh the inventory")
 		}
 		c, err := cfg.Docker.InspectContainer(ctx, s.ID)
 		if err != nil {
@@ -176,18 +179,25 @@ func (cfg *Config) planEngine(ctx context.Context, ask *agentv1.UpgradeDocker) (
 	if err != nil {
 		return nil, err
 	}
+	if err := cfg.upgradeVolumes(ctx, u); err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+func (cfg *Config) upgradeVolumes(ctx context.Context, u *v1.HostDockerUpgrade) error {
 	volumes, err := cfg.Docker.VolumeInventory(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, volume := range volumes {
 		u.Volumes = append(u.Volumes, volume.Name)
 		if volume.Driver != "local" {
-			return nil, fmt.Errorf("Volume %s uses %s and might not mount after the restart. Verify and migrate it before upgrading Docker", volume.Name, volume.Driver)
+			return fmt.Errorf("volume %s uses %s and might not mount after the restart. Verify and migrate it before upgrading Docker", volume.Name, volume.Driver)
 		}
 	}
 	slices.Sort(u.Volumes)
-	return u, nil
+	return nil
 }
 
 func (cfg *Config) startEngine(ctx context.Context, u *v1.HostDockerUpgrade) (retErr error) {
@@ -196,7 +206,7 @@ func (cfg *Config) startEngine(ctx context.Context, u *v1.HostDockerUpgrade) (re
 	defer w.mu.Unlock()
 	if r, err := w.read(u.ChangeId); err == nil {
 		if !proto.Equal(r.Plan, u) {
-			return errors.New("Docker's receipt differs from this step. Review the change")
+			return errors.New("the Docker receipt differs from this step. Review the change")
 		}
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -233,7 +243,7 @@ func (cfg *Config) startEngine(ctx context.Context, u *v1.HostDockerUpgrade) (re
 	}
 	now.Downtime, now.ControlAccess, now.RestartSeconds = u.Downtime, u.ControlAccess, u.RestartSeconds
 	if !proto.Equal(u, now) {
-		return errors.New("Docker's packages, storage or containers changed. Nothing was installed. Plan again")
+		return errors.New("the Docker packages, storage or containers changed. Nothing was installed. Plan again")
 	}
 
 	r := &engineReceipt{Plan: now, Started: time.Now(), Progress: &v1.DockerUpgradeProgress{Phase: "installing", Held: true, Active: true}}
@@ -294,7 +304,7 @@ func (cfg *Config) followEngine(r *engineReceipt) {
 		result, err := os.ReadFile(filepath.Join(w.folder(u.ChangeId), "exit"))
 		p.Active = false
 		if err != nil {
-			fail(fmt.Errorf("The Docker install ended without a receipt. Check apt and the engine before releasing the hold. %s", p.Problem))
+			fail(fmt.Errorf("the Docker install ended without a receipt. Check apt and the engine before releasing the hold. %s", p.Problem))
 			return
 		}
 		if strings.TrimSpace(string(result)) != "0" {
@@ -354,17 +364,17 @@ func (cfg *Config) followEngine(r *engineReceipt) {
 
 func (cfg *Config) checkEngine(ctx context.Context, u *v1.HostDockerUpgrade, release bool) error {
 	if err := cfg.Docker.EngineResponds(ctx); err != nil {
-		return fmt.Errorf("Docker does not answer: %w", err)
+		return fmt.Errorf("the Docker engine does not answer: %w", err)
 	}
 	info, version, err := cfg.Docker.UpgradeInfo(ctx)
 	if err != nil {
 		return err
 	}
 	if !release && version != u.To && !strings.HasPrefix(version, u.To+"-") && !strings.HasPrefix(version, u.To+"+") {
-		return fmt.Errorf("Docker runs %s instead of %s. Check the installation", version, u.To)
+		return fmt.Errorf("the Docker engine runs %s instead of %s. Check the installation", version, u.To)
 	}
 	if info.Driver != u.Driver || info.Snapshotter() != u.Snapshotter {
-		return fmt.Errorf("Docker storage changed from %s/%s to %s/%s. Restore the original store before releasing the hold", u.Driver, u.Snapshotter, info.Driver, info.Snapshotter())
+		return fmt.Errorf("the Docker storage changed from %s/%s to %s/%s. Restore the original store before releasing the hold", u.Driver, u.Snapshotter, info.Driver, info.Snapshotter())
 	}
 	return nil
 }
@@ -438,6 +448,39 @@ func (cfg *Config) restoreEngine(ctx context.Context, u *v1.HostDockerUpgrade, a
 	return notes, nil
 }
 
+// closeUndispatched closes the window between the control plane recording a
+// dispatch and the agent receiving it. With no local receipt, no marker and
+// no unit, record a durable refusal under the same lock as startEngine. A late
+// start can then only read that refusal. Never reconstruct a damaged receipt.
+func (cfg *Config) closeUndispatched(ctx context.Context, ask *agentv1.UpgradeDocker) error {
+	w := cfg.engineWorker
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, err := w.read(ask.Change); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if ask.Change == "" || ask.Reviewed.GetChangeId() != ask.Change || ask.Reviewed.GetTransaction() == nil {
+		return errors.New("the Docker engine has no receipt for this change. Check the server")
+	}
+	if _, err := os.Stat(w.active()); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("the Docker engine has an outstanding upgrade. Check the agent's receipts")
+	}
+	units := updates.Systemd{Reader: cfg.Updates}
+	if active, err := units.Active(ctx, engineKey(ask.Change)); !units.Has() || err != nil || active {
+		return errors.New("the Docker upgrade unit may still be active. Check systemd before releasing the hold")
+	}
+	if err := os.MkdirAll(w.dir, 0o700); err != nil {
+		return err
+	}
+	if err := os.Mkdir(w.folder(ask.Change), 0o700); err != nil {
+		return err
+	}
+	if err := w.save(&engineReceipt{Plan: ask.Reviewed, Progress: &v1.DockerUpgradeProgress{Phase: "refused", Fatal: true, Problem: "The upgrade never reached this agent"}}); err != nil {
+		return err
+	}
+	return syncCleanupDir(w.dir)
+}
+
 func (cfg *Config) verifyEngine(ctx context.Context, change string, release, manual bool) (*v1.HostDockerUpgrade, error) {
 	w := cfg.engineWorker
 	w.mu.Lock()
@@ -447,18 +490,25 @@ func (cfg *Config) verifyEngine(ctx context.Context, change string, release, man
 		return nil, err
 	}
 	if r.Progress.Active || r.Progress.Phase == "recovering" {
-		return nil, errors.New("The Docker transaction is still active. Wait for recovery before checking again")
+		return nil, errors.New("the Docker transaction is still active. Wait for recovery before checking again")
 	}
 	if err := cfg.checkEngine(ctx, r.Plan, manual); err != nil {
 		return nil, err
 	}
-	if _, err := cfg.restoreEngine(ctx, r.Plan, false); err != nil {
+	check := r.Plan
+	if manual {
+		// A live-restore violation is permanent history, not an ongoing
+		// outage. Recheck current state and IDs without rewriting that history.
+		check = proto.CloneOf(check)
+		check.Transaction.KeepsRunning = false
+	}
+	if _, err := cfg.restoreEngine(ctx, check, false); err != nil {
 		return nil, err
 	}
 	if release && r.Progress.Held {
 		b, err := os.ReadFile(w.active())
 		if err != nil || string(b) != change {
-			return nil, errors.New("Another Docker receipt holds this server. Check its change")
+			return nil, errors.New("another Docker receipt holds this server. Check its change")
 		}
 		r.Progress.Held = false
 		r.Progress.Phase = "released"
@@ -482,7 +532,7 @@ func (c *calls) engineCall(ctx context.Context, d *agentv1.DesiredResource, appl
 	ref := resourcepb.FromRef(d.GetResource())
 	cfg := &c.cfg
 	if cfg.engineWorker == nil || ref.Kind != "server.host" || ref.Scope != c.server {
-		return callFailed(errors.New("This agent cannot upgrade Docker on that host. Check the server and upgrade the agent"))
+		return callFailed(errors.New("this agent cannot upgrade Docker on that host. Check the server and upgrade the agent"))
 	}
 	var u *v1.HostDockerUpgrade
 	var err error
@@ -498,6 +548,8 @@ func (c *calls) engineCall(ctx context.Context, d *agentv1.DesiredResource, appl
 			u = r.Plan
 			u.Progress = r.Progress
 		}
+	case apply && ask.Operation == "seal":
+		err = cfg.closeUndispatched(ctx, ask)
 	case !apply && ask.Operation == "verify":
 		u, err = cfg.verifyEngine(ctx, ask.Change, false, true)
 	case apply && ask.Operation == "release":
@@ -505,7 +557,7 @@ func (c *calls) engineCall(ctx context.Context, d *agentv1.DesiredResource, appl
 	case apply && ask.Operation == "start" && ask.Change != "" && ask.Reviewed.GetChangeId() == ask.Change:
 		err = cfg.startEngine(ctx, ask.Reviewed)
 	default:
-		err = errors.New("Unknown Docker upgrade step. Plan again")
+		err = errors.New("unknown Docker upgrade step. Plan again")
 	}
 	if err != nil {
 		return callFailed(err)

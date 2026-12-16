@@ -88,10 +88,10 @@ Select servers on **Servers**, choose **Run fleet action**, then **Upgrade Docke
 
 On Debian and Ubuntu, Dockwell reads the configured apt repositories. For Docker CE, the default stays within each server's current major. Choose a newer major or an exact release to change that. For `docker.io`, the distribution chooses the update. This action keeps the package source, storage driver, image store and live-restore setting as they are. A server that cannot take the upgrade is listed with the reason.
 
-To request a plan for a pool from the CLI, use a signed-in session.
+The CLI prints a link that fills in the fleet action and exits with status 4 (needs a person). Open the link in a signed-in panel session to review the target and request the plan. The CLI never sends a token for this action.
 
 ```sh
-dockwell servers upgrade-docker --selector pool:web --version 27.5.1 --batch 2 --pause 30s --plan-only
+dockwell servers upgrade-docker --selector pool:web --version 27.5.1 --batch 2 --pause 30s
 ```
 
 Use `--major 28` in place of `--version` to choose the newest available 28.x. The canary goes first unless you choose `--no-canary`. The control server always goes last, on its own, after every other server passes. If Dockwell cannot verify that its store will stay up, move the store off that server's Docker or upgrade the host by hand during maintenance.

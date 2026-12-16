@@ -54,6 +54,9 @@ export function useDockerVersions(servers: Server[], choice: string) {
     ...versions.map((v) => option(v, v, major(v))),
   ];
   const selected = options.find((o) => o.value === choice && !o.disabled)?.value ?? "";
+  if (choice && !options.some((o) => o.value === choice)) {
+    options.push({ value: choice, disabled: true, label: t`${choice} · unavailable for this set` });
+  }
   const upgrades = installs.flatMap((i) => {
     const v = i.versions.find(
       (v) =>

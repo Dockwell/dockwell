@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/agent/updates"
 	"github.com/dockwell/dockwell/internal/docker"
@@ -167,5 +168,52 @@ func TestDockerUpgradeStore(t *testing.T) {
 		if err := cfg.checkControlStore(t.Context()); (err == nil) != slices.Contains([]string{"sqlite", "postgres://192.0.2.1/db"}, dsn) {
 			t.Errorf("%s: %v", dsn, err)
 		}
+	}
+}
+
+func TestUpgradeVolumeInventoryRefusesPlugin(t *testing.T) {
+	e := dockertest.New(t)
+	e.AddVolume(docker.Volume{Name: "ledger", Driver: "remote"})
+	cfg := &Config{Docker: e.Client()}
+	if err := cfg.upgradeVolumes(t.Context(), &v1.HostDockerUpgrade{}); err == nil || !strings.Contains(err.Error(), "ledger") {
+		t.Fatalf("plugin volume: %v", err)
+	}
+}
+
+func TestUpgradeStorePublishedPort(t *testing.T) {
+	e := dockertest.New(t)
+	e.AddContainer(docker.Container{Name: "/pg", HostConfig: docker.HostConfig{PortBindings: map[string][]docker.PortBinding{"5432/tcp": {{HostPort: "15432"}}}}})
+	cfg := &Config{Docker: e.Client(), ControlStore: "postgres://127.0.0.1:15432/db"}
+	if err := cfg.checkControlStore(t.Context()); !errors.Is(err, errDependentStore) {
+		t.Fatal(err)
+	}
+}
+
+func TestDockerUpgradeLateDispatch(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"run/systemd/system", "usr/bin"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "usr", "bin", "systemctl"), []byte("#!/bin/sh\necho inactive\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{Dir: root, Docker: dockertest.New(t).Client(), Updates: updates.New(updates.Options{Root: root}), unfinished: newUnfinished()}
+	if err := cfg.resumeEngine(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	const change = "chg_late"
+	u := &v1.HostDockerUpgrade{ChangeId: change, Driver: "overlay2", To: "27.5.1", Transaction: &v1.PackageInstall{}}
+	ask := &agentv1.UpgradeDocker{Operation: "seal", Change: change, Reviewed: u}
+	if err := cfg.closeUndispatched(t.Context(), ask); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.startEngine(t.Context(), u); err != nil {
+		t.Fatal(err)
+	}
+	r, err := cfg.verifyEngine(t.Context(), change, true, true)
+	if err != nil || r.GetProgress().GetPhase() != "refused" {
+		t.Fatal(r, err)
 	}
 }

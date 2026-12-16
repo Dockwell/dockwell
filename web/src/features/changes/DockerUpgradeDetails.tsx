@@ -12,8 +12,43 @@ import {
 } from "@dockwell/api";
 import { Button } from "@dockwell/ui";
 import { useLingui } from "@lingui/react/macro";
+import { Link } from "@tanstack/react-router";
 import { useState } from "react";
+import { useServices } from "../apps/useServices";
+import { useMay } from "../auth/may";
 import { useChangeSheet } from "./ChangeSheet";
+
+/** The checked services and routes on a failed host, using the same
+ * resource scope and service name as the availability check. */
+export function DockerFailureLinks({ plan, serverId }: { plan: Plan; serverId: string }) {
+  const services = useServices().data;
+  const server = plan.servers.find((s) => s.serverId === serverId);
+  const rules = plan.waveConstraints.filter((r) => r.servers.includes(serverId));
+  const apps = services?.filter((s) =>
+    rules.some(
+      (r) =>
+        (r.kind === "service" || r.kind === "primary") && r.scope === s.resource?.scope && r.name === s.resource?.name,
+    ),
+  );
+  const domains = new Set(rules.filter((r) => r.kind === "route" || r.kind === "fleet").map((r) => r.name));
+  return (
+    <div className="plan-lead plan-links">
+      <Link to="/servers/$serverId" params={{ serverId }}>
+        {server?.serverName || serverId}
+      </Link>
+      {apps?.map((s) => (
+        <Link key={s.id} to="/apps/$serviceId" params={{ serviceId: s.id }}>
+          {s.resource?.name}
+        </Link>
+      ))}
+      {[...domains].map((q) => (
+        <Link key={q} to="/domains" search={{ q }}>
+          {q}
+        </Link>
+      ))}
+    </div>
+  );
+}
 
 export function DockerPromotions({ plan }: { plan: Plan }) {
   const { t } = useLingui();
@@ -59,6 +94,7 @@ export function DockerUpgradeDetails({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [released, setReleased] = useState(false);
+  const canManage = useMay()(ChangeService.method.manageDockerUpgrade, { install: true });
   const d = live?.dockerUpgrade;
   const manage = async (action: string) => {
     setBusy(true);
@@ -79,6 +115,33 @@ export function DockerUpgradeDetails({
   const external = u.containers.filter((c) => !c.managed && c.state !== "stopped").length;
   return (
     <div className="plan-install plan-engine">
+      {live?.state === StepState.FAILED && d?.problem && !released ? (
+        <span className="plan-step-warn">{d.problem}</span>
+      ) : null}
+      {d?.notes.map((n) => (
+        <span key={n}>{n}</span>
+      ))}
+      {canManage && d?.phase === "gate" ? (
+        <div>
+          <Button size="sm" loading={busy} onClick={() => manage("check")}>{t`Check again`}</Button>{" "}
+          <Button size="sm" disabled={busy} onClick={() => manage("stop")}>{t`Stop`}</Button>
+        </div>
+      ) : null}
+      {live?.state === StepState.FAILED && d?.held && !released ? (
+        <>
+          {d.recovery ? (
+            <>
+              <span>{t`Manual recovery only. Downgrading may damage Docker data.`}</span>
+              <code>{d.recovery}</code>
+            </>
+          ) : null}
+          {canManage ? (
+            <Button size="sm" loading={busy} onClick={() => manage("release")}>{t`Release hold`}</Button>
+          ) : null}
+        </>
+      ) : null}
+      {released ? <span>{t`Hold released`}</span> : null}
+      {error ? <span role="alert">{error}</span> : null}
       <span>
         {u.install?.kind} · {u.install?.repository}
       </span>
@@ -103,36 +166,41 @@ export function DockerUpgradeDetails({
         </>
       ) : null}
       <details>
-        <summary>{t`Inventory · ${count} containers`}</summary>
+        <summary>{count === 1 ? t`Inventory · 1 container` : t`Inventory · ${count} containers`}</summary>
         <ul className="plan-install-packages">
-          {u.containers.map((c) => {
-            const fate =
-              c.state === "stopped"
-                ? t`Stays stopped`
-                : keeps
-                  ? t`Keeps running`
-                  : c.protectedPrimary
-                    ? t`Waits for its database lease`
-                    : c.managed
-                      ? c.state === "paused"
-                        ? t`Starts and pauses again`
-                        : t`Starts again by ID`
-                      : c.restarts
-                        ? t`Docker restarts it`
-                        : t`Stays down`;
-            return (
-              <li key={c.id}>
-                <strong>{c.managed ? c.service || c.name : c.name}</strong>
-                <code title={c.id}>{c.id.slice(0, 12)}</code>
-                <span>
-                  {c.project || "Docker"} · {c.state} · {c.effective}
-                  {c.configured !== c.effective ? ` (${c.configured})` : ""}
-                </span>
-                <span>{fate}</span>
-              </li>
-            );
-          })}
+          {u.containers
+            .toSorted((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name))
+            .map((c) => {
+              const fate =
+                c.state === "stopped"
+                  ? t`Stays stopped`
+                  : keeps
+                    ? t`Keeps running`
+                    : c.protectedPrimary
+                      ? t`Waits for its database lease`
+                      : c.managed
+                        ? c.state === "paused"
+                          ? t`Starts and pauses again`
+                          : t`Starts again by ID`
+                        : c.effective === "on-failure"
+                          ? t`Restarts only after an error`
+                          : c.restarts
+                            ? t`Docker restarts it`
+                            : t`Stays down`;
+              return (
+                <li key={c.id}>
+                  <strong>{c.managed ? c.service || c.name : c.name}</strong>
+                  <code title={c.id}>{c.id.slice(0, 12)}</code>
+                  <span>
+                    {c.project || "Docker"} · {c.state} · {c.effective}
+                    {c.configured !== c.effective ? ` (${c.configured})` : ""}
+                  </span>
+                  <span>{fate}</span>
+                </li>
+              );
+            })}
         </ul>
+        {u.volumes.length ? <p>{u.volumes.join(", ")}</p> : null}
         <span>{t`Volumes use local storage. The build cache stays and builds wait.`}</span>
       </details>
       <details>
@@ -148,30 +216,6 @@ export function DockerUpgradeDetails({
           ))}
         </ul>
       </details>
-      {d?.notes.map((n) => (
-        <span key={n}>{n}</span>
-      ))}
-      {d?.phase === "gate" ? (
-        <div>
-          <p>{live?.message}</p>
-          <Button size="sm" loading={busy} onClick={() => manage("check")}>{t`Check again`}</Button>{" "}
-          <Button size="sm" disabled={busy} onClick={() => manage("stop")}>{t`Stop`}</Button>
-        </div>
-      ) : null}
-      {live?.state === StepState.FAILED && d?.held && !released ? (
-        <>
-          <span>{d.problem}</span>
-          {d.recovery ? (
-            <>
-              <span>{t`Manual recovery only. Downgrading may damage Docker data.`}</span>
-              <code>{d.recovery}</code>
-            </>
-          ) : null}
-          <Button size="sm" loading={busy} onClick={() => manage("release")}>{t`Release hold`}</Button>
-        </>
-      ) : null}
-      {released ? <span>{t`Hold released`}</span> : null}
-      {error ? <span role="alert">{error}</span> : null}
     </div>
   );
 }

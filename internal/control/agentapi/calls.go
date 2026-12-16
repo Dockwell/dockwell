@@ -3095,7 +3095,7 @@ func (s *Session) workloadControlsError() error {
 func (s *Session) DockerUpgrade(ctx context.Context, ref resource.Ref, ask *agentv1.UpgradeDocker) (*dockwellv1.HostDockerUpgrade, error) {
 	d := &agentv1.DesiredResource{Resource: resourcepb.Ref(ref), UpgradeDocker: ask}
 	call := &agentv1.Call{Call: &agentv1.Call_Plan{Plan: &agentv1.PlanCall{Desired: []*agentv1.DesiredResource{d}}}}
-	write := ask.Operation == "start" || ask.Operation == "release"
+	write := ask.Operation == "start" || ask.Operation == "release" || ask.Operation == "seal"
 	if write {
 		call.Call = &agentv1.Call_Apply{Apply: &agentv1.ApplyCall{Desired: d, Step: &dockwellv1.PlanStep{Action: dockwellv1.PlanAction_PLAN_ACTION_UPDATE, DockerUpgrade: ask.Reviewed}}}
 	}
@@ -3104,7 +3104,7 @@ func (s *Session) DockerUpgrade(ctx context.Context, ref resource.Ref, ask *agen
 			return fault.New(ErrOlderAgent, "Upgrade the agent on %s before upgrading Docker", on.name)
 		}
 		if ask.Control && !on.controlStoreIndependent && (ask.Operation == "plan" || ask.Operation == "start") {
-			return fmt.Errorf("The control store may stop with Docker. Upgrade by hand or move the store. %s", on.controlStoreProblem)
+			return fmt.Errorf("the control store may stop with Docker. Upgrade by hand or move the store. %s", on.controlStoreProblem)
 		}
 		return nil
 	})
@@ -3117,5 +3117,5 @@ func (s *Session) DockerUpgrade(ctx context.Context, ref resource.Ref, ask *agen
 	if steps := reply.GetPlan().GetSteps(); !write && len(steps) == 1 && steps[0].GetDockerUpgrade() != nil {
 		return steps[0].GetDockerUpgrade(), nil
 	}
-	return nil, errors.New("The agent returned no Docker receipt. Check its version and connection")
+	return nil, errors.New("the agent returned no Docker receipt. Check its version and connection")
 }

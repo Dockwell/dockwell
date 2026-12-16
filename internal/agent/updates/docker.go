@@ -118,8 +118,10 @@ func (r *Reader) dockerTool(ctx context.Context, cmd string, args ...string) (st
 	return string(res.out), nil
 }
 
-var ceNames = []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin", "docker-ce-rootless-extras"}
-var distroNames = []string{"docker.io", "docker-cli", "containerd", "runc", "docker-buildx", "docker-compose-v2", "tini"}
+var (
+	ceNames     = []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-buildx-plugin", "docker-compose-plugin", "docker-ce-rootless-extras"}
+	distroNames = []string{"docker.io", "docker-cli", "containerd", "runc", "docker-buildx", "docker-compose-v2", "tini"}
+)
 
 type dockerCatalog struct {
 	install           *v1.DockerInstall
@@ -143,30 +145,30 @@ func (r *Reader) packagesFor(ctx context.Context, names []string) (map[string]*a
 
 func (r *Reader) dockerCatalog(ctx context.Context, current string) (*dockerCatalog, error) {
 	if r == nil || r.unavailable != "" {
-		return nil, errors.New("The server cannot read apt. Upgrade Docker by hand")
+		return nil, errors.New("the server cannot read apt. Upgrade Docker by hand")
 	}
 	osInfo := r.osRelease()
 	if osInfo["ID"] != "debian" && osInfo["ID"] != "ubuntu" {
-		return nil, errors.New("Only Debian and Ubuntu with apt support this change. Upgrade Docker with the server's package manager")
+		return nil, errors.New("only Debian and Ubuntu with apt support this change. Upgrade Docker with the server's package manager")
 	}
 	path := "/usr/bin/dockerd"
 	if r.root == "/" {
 		pid, err := os.ReadFile("/run/docker.pid")
 		if err != nil {
-			return nil, errors.New("Dockwell cannot identify the running Docker daemon. Check /run/docker.pid and plan again")
+			return nil, errors.New("this build of Dockwell cannot identify the running Docker daemon. Check /run/docker.pid and plan again")
 		}
-		path, err = os.Readlink(filepath.Join("/", "proc", strings.TrimSpace(string(pid)), "exe"))
+		path, err = os.Readlink(filepath.Join(r.path("/proc"), strings.TrimSpace(string(pid)), "exe"))
 		if err != nil {
-			return nil, errors.New("Dockwell cannot locate the running Docker daemon. Check its process and plan again")
+			return nil, errors.New("this build of Dockwell cannot locate the running Docker daemon. Check its process and plan again")
 		}
 	}
 	if strings.HasPrefix(path, "/snap/") || r.exists("snap/docker/current/bin/dockerd") {
-		return nil, errors.New("Snap manages this Docker installation. Use snap refresh docker instead")
+		return nil, errors.New("snapd manages this Docker installation. Use snap refresh docker instead")
 	}
 	owner, err := r.dockerTool(ctx, dpkgQuery, "-S", path)
 	kind, _, _ := strings.Cut(owner, ":")
 	if err != nil || (kind != "docker-ce" && kind != "docker.io") {
-		return nil, errors.New("Docker is static or not owned by a supported package. Install Docker from an apt repository and plan again")
+		return nil, errors.New("the Docker engine is static or not owned by a supported package. Install Docker from an apt repository and plan again")
 	}
 	c := &dockerCatalog{names: ceNames, suite: osInfo["VERSION_CODENAME"], install: &v1.DockerInstall{Kind: kind, Version: release(current), NewestTested: docker.NewestTested}}
 	if kind == "docker.io" {
@@ -183,7 +185,7 @@ func (r *Reader) dockerCatalog(ctx context.Context, current string) (*dockerCata
 	}
 	p := c.packages[kind]
 	if p == nil || release(p.installed) != c.install.Version || c.install.Version == "" {
-		return nil, errors.New("The running engine differs from its package. Restart Docker and plan again")
+		return nil, errors.New("the running engine differs from its package. Restart Docker and plan again")
 	}
 	for _, v := range p.versions {
 		if kind == "docker.io" && v.version != p.candidate {
@@ -201,7 +203,7 @@ func (r *Reader) dockerCatalog(ctx context.Context, current string) (*dockerCata
 		}
 	}
 	if len(c.install.Versions) == 0 || kind == "docker-ce" && len(c.install.Versions) < 2 {
-		return nil, errors.New("The repository lacks Docker releases. Refresh apt or check the configured repository and plan again")
+		return nil, errors.New("the repository lacks Docker releases. Refresh apt or check the configured repository and plan again")
 	}
 	return c, nil
 }
@@ -232,14 +234,14 @@ func (c *dockerCatalog) choose(exact string, major uint32) (string, error) {
 			continue
 		}
 		if docker.Major(v) > docker.NewestTested {
-			return "", fmt.Errorf("Dockwell has not tested Docker %d yet. Choose an earlier major", docker.Major(v))
+			return "", fmt.Errorf("this build of Dockwell has not tested Docker %d yet. Choose an earlier major", docker.Major(v))
 		}
 		if compareVersions(v, current) <= 0 {
-			return "", fmt.Errorf("Docker %s is already installed or newer. Choose a newer version", current)
+			return "", fmt.Errorf("version %s of Docker is already installed or newer. Choose a newer version", current)
 		}
 		return v, nil
 	}
-	return "", errors.New("This repository lacks the requested Docker release. Choose an available version")
+	return "", errors.New("this repository lacks the requested Docker release. Choose an available version")
 }
 
 func dockerArgs(pins []string) []string {
@@ -311,7 +313,7 @@ func (r *Reader) PlanDockerUpgrade(ctx context.Context, current, exact string, m
 		return nil, err
 	}
 	if !slices.EqualFunc(ps, again, func(a, b *v1.PackageUpdate) bool { return proto.Equal(a, b) }) {
-		return nil, errors.New("Pinning the dependencies changed apt's plan. Check the package lists and plan again")
+		return nil, errors.New("pinning the dependencies changed apt's plan. Check the package lists and plan again")
 	}
 	return u, nil
 }
@@ -338,7 +340,7 @@ func (r *Reader) simulateDocker(ctx context.Context, pins []string) ([]*v1.Packa
 		}
 	}
 	if count != len(ps) || count == 0 {
-		return nil, errors.New("The apt transaction is empty or unreadable. Refresh apt and plan again")
+		return nil, errors.New("the apt transaction is empty or unreadable. Refresh apt and plan again")
 	}
 	slices.SortFunc(ps, func(a, b *v1.PackageUpdate) int { return strings.Compare(a.GetName(), b.GetName()) })
 	return ps, nil

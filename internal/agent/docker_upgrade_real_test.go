@@ -4,11 +4,11 @@ package agent
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -37,7 +37,7 @@ func TestDockerUpgradeOnRealDocker(t *testing.T) {
 	dockertest.Real(t)
 	dir := t.TempDir()
 	name := "dockwell-upgrade-" + strings.ToLower(dockertest.Scope(t))
-	outer := func(args ...string) string {
+	outer := func(t *testing.T, args ...string) string {
 		t.Helper()
 		if socket := os.Getenv(dockertest.EnvReal); socket != "1" {
 			args = append([]string{"--host", "unix://" + socket}, args...)
@@ -57,34 +57,34 @@ func TestDockerUpgradeOnRealDocker(t *testing.T) {
 ENV container=docker
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus iptables python3 libseccomp2 procps && rm -f /usr/sbin/policy-rc.d /etc/apt/sources.list.d/debian.sources && rm -rf /var/lib/apt/lists/*
 COPY upgrade.test /upgrade.test
-CMD ["/usr/lib/systemd/systemd","--unit=multi-user.target"]
+CMD ["/bin/sh","-ec","test -w /sys/fs/cgroup/cgroup.controllers || mount -o remount,rw /sys/fs/cgroup; exec /usr/lib/systemd/systemd --unit=multi-user.target"]
 `
 	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(file), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	outer("build", "-t", name, dir)
-	defer outer("image", "rm", name)
+	outer(t, "build", "-t", name, dir)
+	defer outer(t, "image", "rm", name)
 	image := filepath.Join(dir, "busybox.tar")
-	outer("save", "-o", image, "busybox:1.37")
+	outer(t, "save", "-o", image, "busybox:1.37")
 	for _, mode := range []string{"restore", "restart", "failed"} {
 		t.Run(mode, func(t *testing.T) {
-			id := outer("run", "-d", "--privileged", "--cgroupns=private", "--network=none", "--tmpfs", "/run", "--tmpfs", "/run/lock", "-v", repo+":/repo:ro", "-v", image+":/busybox.tar:ro", name)
-			defer outer("rm", "-fv", id)
-			outer("exec", id, "sh", "-ec", `
-    test -w /sys/fs/cgroup/cgroup.controllers || mount -o remount,rw /sys/fs/cgroup
+			id := outer(t, "run", "-d", "--privileged", "--cgroupns=private", "--network=none", "--tmpfs", "/run", "--tmpfs", "/run/lock", "-v", repo+":/repo:ro", "-v", image+":/busybox.tar:ro", name)
+			defer outer(t, "rm", "-fv", id)
+			outer(t, "exec", id, "sh", "-ec", `
+    test -w /sys/fs/cgroup/cgroup.controllers
     for i in $(seq 60); do systemctl is-active --quiet systemd-journald && break; sleep 1; done
     systemctl is-active systemd-journald
     systemd-run --unit=fixture --service-type=exec python3 -m http.server 8123 --bind 127.0.0.1 --directory /repo
     echo "deb [trusted=yes] http://127.0.0.1:8123 bookworm stable" >/etc/apt/sources.list
     apt-get -o Acquire::Retries=5 update
     mkdir -p /etc/docker
-    echo '{"storage-driver":"vfs","live-restore":'`+fmt.Sprint(mode == "restore")+`}' >/etc/docker/daemon.json
+    echo '{"storage-driver":"vfs","live-restore":'`+strconv.FormatBool(mode == "restore")+`}' >/etc/docker/daemon.json
     v=5:27.5.0-1~debian.12~bookworm
     DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y docker-ce="$v" docker-ce-cli="$v" containerd.io
     systemctl start docker
     docker load -i /busybox.tar
    `)
-			out := outer("exec", "-e", inside+"="+mode, id, "/upgrade.test", "-test.run", "^TestDockerUpgradeOnRealDocker$", "-test.v", "-test.timeout=8m")
+			out := outer(t, "exec", "-e", inside+"="+mode, id, "/upgrade.test", "-test.run", "^TestDockerUpgradeOnRealDocker$", "-test.v", "-test.timeout=8m")
 			if !strings.Contains(out, "--- PASS: TestDockerUpgradeOnRealDocker ") {
 				t.Fatal(out)
 			}
@@ -107,7 +107,8 @@ func exerciseUpgrade(t *testing.T, mode string) {
 		t.Fatal("not the isolated upgrade host")
 	}
 	d := docker.New("/var/run/docker.sock")
-	cfg := &Config{Dir: t.TempDir(), Docker: d, Updates: updates.New(updates.Options{}), Logger: slog.Default(), unfinished: newUnfinished(),
+	cfg := &Config{
+		Dir: t.TempDir(), Docker: d, Updates: updates.New(updates.Options{}), Logger: slog.Default(), unfinished: newUnfinished(),
 		Desired: upgradeRefs{names: []string{"active", "paused", "stopped", "primary"}},
 		RunControl: &container.Docker{Client: d, FailoverRestartPolicy: func(_, name string) (spec.RestartPolicy, uint32, bool) {
 			return spec.RestartPolicy_RESTART_POLICY_NO, 0, name == "primary"

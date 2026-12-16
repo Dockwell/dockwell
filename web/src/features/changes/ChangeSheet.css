@@ -1,5 +1,23 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 
+.plan-engine {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.plan-engine summary {
+  cursor: pointer;
+  color: var(--ink-muted);
+}
+
+.plan-engine :where(details[open]) summary {
+  margin-bottom: var(--space-2);
+}
+
+.plan-engine code {
+  white-space: normal;
+}
+
 /* Each phase of a plan comes in softly, as an action answered: reduced motion makes it instant. */
 .plan-body {
   display: flex;
@@ -1197,22 +1215,4 @@ code.plan-server-chip .middle-name-head {
   padding: 0;
   list-style: none;
   overflow-wrap: anywhere;
-}
-
-.plan-engine {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.plan-engine summary {
-  cursor: pointer;
-  color: var(--ink-muted);
-}
-
-.plan-engine details[open] summary {
-  margin-bottom: var(--space-2);
-}
-
-.plan-engine code {
-  white-space: normal;
 }

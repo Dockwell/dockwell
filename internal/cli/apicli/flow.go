@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -232,6 +234,9 @@ func (r *runner) method(ctx context.Context, m *Method, req proto.Message) error
 	if m.Call == nil {
 		return fmt.Errorf("the CLI can't call %s yet, as it streams requests. Use the panel", m.Name)
 	}
+	if ask, ok := req.(*dockwellv1.PlanDockerUpgradeRequest); ok {
+		return r.dockerUpgradeLink(ctx, ask)
+	}
 	if m.Effect == dockwellv1.Effect_EFFECT_DESTRUCTIVE {
 		// No API token may make a destructive call (ADR 0016), and the CLI
 		// signs in only with one, so it refuses before it has one: local
@@ -304,6 +309,50 @@ func (r *runner) refuseInlineSecret(ctx context.Context, m *Method) error {
 		}
 	}
 	return nil
+}
+
+// No CLI credential may even plan an Engine upgrade. Hand the fleet form
+// the choices without issuing a local token or putting credentials in its URL.
+func (r *runner) dockerUpgradeLink(ctx context.Context, ask *dockwellv1.PlanDockerUpgradeRequest) error {
+	q := url.Values{"action": {"docker"}}
+	if (len(ask.ServerIds) == 0) == (strings.TrimSpace(ask.Selector) == "") {
+		return usage(errors.New("the upgrade needs one target. Pass --selector or --server-ids"))
+	}
+	if len(ask.ServerIds) > 0 {
+		q.Set("servers", strings.Join(ask.ServerIds, ","))
+	} else {
+		q.Set("selector", ask.Selector)
+	}
+	if ask.Version != "" {
+		if ok, _ := regexp.MatchString(`^[0-9]+[.][0-9]+[.][0-9]+$`, ask.Version); !ok {
+			return usage(errors.New("the Docker version needs three numbers. Pass a release such as 27.5.1"))
+		}
+		q.Set("version", ask.Version)
+	} else if ask.Major > 0 {
+		q.Set("version", strconv.FormatUint(uint64(ask.Major), 10))
+	}
+	w := ask.Rollout
+	if w.GetBatchSize() > 0 {
+		q.Set("batch", strconv.FormatUint(uint64(w.GetBatchSize()), 10))
+	}
+	if p := w.GetPause().AsDuration(); p < 0 {
+		return usage(errors.New("the pause cannot be negative. Pass a duration such as 30s"))
+	} else if p > 0 {
+		q.Set("pause", strconv.FormatFloat(p.Minutes(), 'f', -1, 64))
+	}
+	if w.GetKeepGoing() {
+		q.Set("keepGoing", "true")
+	}
+	if w.GetNoCanary() {
+		q.Set("noCanary", "true")
+	}
+	located := r.opts.settings
+	located.Locate = true
+	c, err := r.env.Connect(ctx, located)
+	if err != nil {
+		return err
+	}
+	return ExitError{ExitNeedsPerson, fmt.Errorf("upgrading Docker needs a signed-in install admin or owner and a passkey. Review the fleet action at %s", c.PanelURL("/fleet-actions?"+q.Encode()))}
 }
 
 // needsPanel refuses a destructive method, and says where the panel is when

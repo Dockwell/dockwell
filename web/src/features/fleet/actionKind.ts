@@ -21,4 +21,10 @@ export interface FleetActionSearch {
   selector?: string;
   /** The action to start with, as Upgrade agent opens it with upgrade picked (#1049, B2). */
   action?: ActionKind;
+  /** Choices from the CLI. The panel always asks for review before applying. */
+  version?: string;
+  batch?: string;
+  pause?: string;
+  noCanary?: boolean;
+  keepGoing?: boolean;
 }

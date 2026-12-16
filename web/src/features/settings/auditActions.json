@@ -83,6 +83,7 @@
   "database_replica.plan",
   "dns_provider.check",
   "dns_provider.check_typed",
+  "docker_upgrade.manage",
   "file.access",
   "file.access_failed",
   "file.access_unconfirmed",

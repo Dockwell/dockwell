@@ -43,11 +43,11 @@ func (i *Info) Snapshotter() string {
 func (i *Info) CheckStorage(from, to string) error {
 	for _, m := range StorageMoves {
 		if Major(from) < m.Major && Major(to) >= m.Major && m.Driver == i.Driver {
-			return errors.New("Docker would change the " + i.Driver + " storage driver. Migrate the data before upgrading")
+			return errors.New("the Docker engine would change the " + i.Driver + " storage driver. Migrate the data before upgrading")
 		}
 	}
 	if i.Driver == "" {
-		return errors.New("Docker did not report its storage driver. Check docker info and plan again")
+		return errors.New("the Docker engine did not report its storage driver. Check docker info and plan again")
 	}
 	return nil
 }
@@ -67,7 +67,7 @@ func (c *Client) UpgradeInfo(ctx context.Context) (*Info, string, error) {
 	}
 	for _, component := range v.Components {
 		if strings.Contains(strings.ToLower(component.Name), "podman") {
-			return nil, "", errors.New("Podman answers on Docker's socket. Use Podman's package manager instead")
+			return nil, "", errors.New("the engine named Podman answers on Docker's socket. Use Podman's package manager instead")
 		}
 	}
 	i, err := c.Info(ctx)
@@ -76,11 +76,11 @@ func (c *Client) UpgradeInfo(ctx context.Context) (*Info, string, error) {
 	}
 	switch {
 	case i.Rootless():
-		return nil, "", errors.New("Docker runs rootless. Upgrade it from its own account")
+		return nil, "", errors.New("the Docker engine runs rootless. Upgrade it from its own account")
 	case strings.Contains(i.OperatingSystem+v.Platform.Name, "Docker Desktop"):
-		return nil, "", errors.New("Docker Desktop manages this engine. Upgrade it in Docker Desktop")
+		return nil, "", errors.New("this installation of Docker Desktop manages this engine. Upgrade it in Docker Desktop")
 	case i.Swarm.Nodes > 0 || (i.Swarm.LocalNodeState != "" && i.Swarm.LocalNodeState != "inactive"):
-		return nil, "", errors.New("Docker is part of a Swarm. Drain the node and upgrade it by hand")
+		return nil, "", errors.New("the Docker engine is part of a Swarm. Drain the node and upgrade it by hand")
 	}
 	return i, v.Version, nil
 }
