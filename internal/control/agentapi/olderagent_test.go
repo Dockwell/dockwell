@@ -13,6 +13,7 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/host"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/resource/service"
 )
@@ -514,5 +515,24 @@ func TestEngineLeaseOperationsWithOlderAgents(t *testing.T) {
 				t.Fatalf("unsafe lease operation reached the older agent: %v", err)
 			}
 		})
+	}
+}
+
+func TestInstallExemptionRequiresCapableSession(t *testing.T) {
+	a := NewAgents(resource.NewRegistry(&host.Driver{}), slog.New(slog.DiscardHandler))
+	sent := false
+	s := a.open("srv_1", "hz-1", &agentv1.Hello{Kinds: []string{string(host.Kind)}, Updates: true, WritesReferences: true, ReadsTakenReferences: true}, func(*agentv1.ConnectResponse) error {
+		sent = true
+		return errors.New("stop at dispatch")
+	})
+	step := resource.Step{Ref: resource.Ref{Kind: host.Kind, Scope: "srv_1", Name: host.Name}}
+	step.Install = &resource.Install{DockerRestarts: true, KeepsRunning: true}
+	err := s.Apply(t.Context(), step, &resourcev1.ServerHost{})
+	if sent || !errors.Is(err, ErrOlderAgent) || !strings.Contains(err.Error(), "Upgrade the agent on hz-1 to apply this") {
+		t.Fatalf("exempt install on older agent: sent %v, %v", sent, err)
+	}
+	step.Install.KeepsRunning = false
+	if err := s.Apply(t.Context(), step, &resourcev1.ServerHost{}); !sent || errors.Is(err, ErrOlderAgent) {
+		t.Fatalf("gated install on older agent: sent %v, %v", sent, err)
 	}
 }

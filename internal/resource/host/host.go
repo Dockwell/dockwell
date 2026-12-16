@@ -235,7 +235,15 @@ func (d *Driver) JudgeInstall(ctx context.Context, _ resource.Ref, ask resource.
 		dec.Install.Reboot = dec.Install.Reboot || p.Reboot
 		dec.Install.DockerRestarts = dec.Install.DockerRestarts || p.Docker
 	}
+	if dec.Install.DockerRestarts && !running {
+		dec.Install.KeepsRunning = d.liveRestore(ctx)
+	}
 	return dec, true, nil
+}
+
+func (d *Driver) liveRestore(ctx context.Context) bool {
+	live, ok := d.Backend.(interface{ LiveRestore(context.Context) bool })
+	return ok && live.LiveRestore(ctx)
 }
 
 // ApplyInstall installs the step's packages, for the change applying it.
@@ -246,6 +254,11 @@ func (d *Driver) ApplyInstall(ctx context.Context, step resource.Step) error {
 	change := resource.DeployOf(ctx).Change
 	if change == "" {
 		return errors.New("an install needs its change, which names its unit")
+	}
+	// The exemption was checked at admission, possibly several waves ago.
+	if step.Install.DockerRestarts && step.Install.KeepsRunning && !d.liveRestore(ctx) {
+		return resource.Plainly("Docker live-restore is off or could not be verified. Containers may stop. Plan again",
+			errors.New("could not confirm Docker live-restore before starting the install"))
 	}
 	return d.Backend.Install(ctx, change, step.Install.Packages, func(line string) { resource.Progress(ctx, line) })
 }

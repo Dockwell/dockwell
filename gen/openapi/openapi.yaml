@@ -28513,6 +28513,17 @@ components:
                     description: |-
                         Goes on to the next server after a step fails, in place of stopping the
                          change there. The change still fails, naming each server that did.
+                perPool:
+                    type: integer
+                    description: Maximum servers from one pool per wave when containers
+                        stop. Defaults to one.
+                    format: uint32
+                acceptDowntime:
+                    type: array
+                    items:
+                        type: string
+                    description: Accept downtime only for these fleet domains with
+                        just one ingress.
             description: |-
                 FleetRollout says how a change runs over several servers (ADR 0094). Left unset,
                  one server goes first on its own, then the rest in waves of a quarter of the
@@ -36856,6 +36867,14 @@ components:
                 major:
                     type: integer
                     format: uint32
+                drain:
+                    type: boolean
+                    description: Move scheduled replicas outside this change before
+                        the first wave.
+                checkDrain:
+                    type: boolean
+                    description: Check whether the scheduler can move replicas without
+                        creating a change.
             description: PlanDockerUpgradeRequest defaults to the newest tested release
                 in the current major.
         PlanDockerUpgradeResponse:
@@ -36863,6 +36882,10 @@ components:
             properties:
                 change:
                     $ref: '#/components/schemas/Change'
+                canDrain:
+                    type: boolean
+                    description: Present on a check only. A real plan checks placement
+                        again.
             description: PlanDockerUpgradeResponse carries the proposed change for
                 review.
         PlanDrainServerRequest:
@@ -37652,6 +37675,12 @@ components:
         PlanStep:
             type: object
             properties:
+                availability:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/PlanNote'
+                    description: Availability during a reboot or a Docker restart
+                        on this server.
                 toolbox:
                     $ref: '#/components/schemas/HostToolboxPlan'
                 dockerDaemon:
@@ -49253,6 +49282,10 @@ components:
                     type: boolean
                 httpOnly:
                     type: boolean
+                acceptedDowntime:
+                    type: boolean
+                    description: The reviewed plan allows this single-ingress domain
+                        to go down.
             description: WaveConstraint freezes all members including peers outside
                 the selected set.
         WayOption:

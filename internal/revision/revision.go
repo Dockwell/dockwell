@@ -47,6 +47,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/resource/firewall"
 	"github.com/dockwell/dockwell/internal/resource/fleetmesh"
+	"github.com/dockwell/dockwell/internal/resource/host"
 	"github.com/dockwell/dockwell/internal/resource/network"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/scheduler"
@@ -1031,21 +1032,22 @@ type ResourcePlan struct {
 
 // ServerPlan is the part of a plan on one server.
 type ServerPlan struct {
-	Server string
-	Name   string // the server's name, for people
+	Availability []*dockwellv1.PlanNote `json:",omitempty"`
+	Server       string
+	Name         string // the server's name, for people
 	// Offline means the server isn't connected, so the plan is based on
 	// its last known desired state.
 	Offline          bool
 	WaitForReconnect bool `json:",omitempty"`
+	// Removed means the server was removed from the fleet. Nothing runs
+	// there any more, so the plan has no steps on it: what the change
+	// takes off it is only recorded.
+	Removed bool
 	// Unplanned, in a rollback's plan, is why the server's agent couldn't
 	// plan its part, though the server is connected. That part is planned
 	// from its last known desired state too, and waits for Resume to plan
 	// it against the server.
 	Unplanned string `json:",omitempty"`
-	// Removed means the server was removed from the fleet. Nothing runs
-	// there any more, so the plan has no steps on it: what the change
-	// takes off it is only recorded.
-	Removed bool
 	// Downtime adds up the steps' downtime, as they run one at a time.
 	Downtime time.Duration
 	// UntilHealthy adds up how long until each step's resource is healthy
@@ -1772,7 +1774,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 			return nil, err
 		}
 	}
-	plan, err := e.plan(ctx, changeID, items, false, planWith{loss: p.LossMove, fleetMove: p.FleetMove, removal: p.Removes, rollout: p.Rollout, empties: p.Empties, unholds: slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Unholds }), reverts: reverts, rollsBackTo: p.RollsBackTo, previewProvenance: p.previewProvenance, previewTeardown: p.previewTeardown, previewDeployGuard: p.previewDeployGuard, previewShareOp: p.previewShareOp, previewStripSharedValues: p.previewStripSharedValues})
+	plan, err := e.plan(ctx, changeID, items, false, planWith{drains: p.Drains, loss: p.LossMove, fleetMove: p.FleetMove, removal: p.Removes, rollout: p.Rollout, empties: p.Empties, unholds: slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Unholds }), reverts: reverts, rollsBackTo: p.RollsBackTo, previewProvenance: p.previewProvenance, previewTeardown: p.previewTeardown, previewDeployGuard: p.previewDeployGuard, previewShareOp: p.previewShareOp, previewStripSharedValues: p.previewStripSharedValues})
 	if err != nil {
 		return nil, err
 	}
@@ -2545,6 +2547,32 @@ func (e *Engine) decode(ctx context.Context, tx *store.Tx, at store.SpecAt, stor
 	return e.kinds.Decode(resource.Kind(at.Kind), plain)
 }
 
+func acceptedDomains(rules []*dockwellv1.WaveConstraint) []string {
+	var names []string
+	for _, rule := range rules {
+		if rule.GetKind() == "fleet" && rule.AcceptedDowntime {
+			names = append(names, rule.Name)
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// Keep the operator's summary intact. Record their decision from the frozen
+// plan, even when applying fails or the plan is later discarded.
+func changeAuditDetail(c store.Change) string {
+	if !bytes.Contains(c.Plan, []byte(`"accepted_downtime"`)) {
+		return c.Summary
+	}
+	var plan struct{ WaveConstraints []*dockwellv1.WaveConstraint }
+	if json.Unmarshal(c.Plan, &plan) == nil {
+		if names := acceptedDomains(plan.WaveConstraints); len(names) > 0 {
+			return c.Summary + " · Downtime accepted for " + strings.Join(names, ", ")
+		}
+	}
+	return c.Summary
+}
+
 // recordPlanned puts a planned change on record, with its items, and
 // audits it.
 func (e *Engine) recordPlanned(ctx context.Context, tx *store.RevisionTx, c store.Change, items []item) error {
@@ -2557,7 +2585,7 @@ func (e *Engine) recordPlanned(ctx context.Context, tx *store.RevisionTx, c stor
 		return err
 	}
 	return tx.RecordEvent(ctx, store.Event{
-		ID: id.New(id.Event), At: c.CreatedAt, Actor: c.Actor, Action: "change.planned", Subject: c.ID, Detail: c.Summary, Surface: c.ProposedVia,
+		ID: id.New(id.Event), At: c.CreatedAt, Actor: c.Actor, Action: "change.planned", Subject: c.ID, Detail: changeAuditDetail(c), Surface: c.ProposedVia,
 	})
 }
 
@@ -4235,13 +4263,23 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 			// The fingerprint covers what an install installs, so a person never
 			// applies a list they didn't see.
 			if in := s.Install; in != nil {
+				// The pins are fixed, but live-restore can change between
+				// review and apply. Never silently lose a reviewed exemption.
+				if prior := cmp.Or(with.reviewed, with.resumed); prior != nil {
+					if was := prior.step(server, s.Ref); was != nil && was.Install != nil {
+						if with.reviewed != nil && was.Install.DockerRestarts && was.Install.KeepsRunning && !in.KeepsRunning {
+							if a, ok := agent.(interface{ ChecksInstallLiveRestore() bool }); ok && !a.ChecksInstallLiveRestore() {
+								return nil, fault.New(ErrPlanChanged, "Upgrade the agent on %s to apply this", sp.Name)
+							}
+							return nil, fault.New(ErrPlanChanged, "Docker live-restore is off or could not be verified on %s. Containers may stop. Plan again", sp.Name)
+						}
+						in.KeepsRunning = was.Install.KeepsRunning
+					}
+				}
 				installs[ids[s.Ref]] = in
 				for _, p := range in.Packages {
 					fmt.Fprintf(fp, "install %s|%s|%s|%s|%s\n", server, ref(s.Ref), p.Name, p.From, p.To)
 				}
-				// What it needs after is its packages', so an apply's plan reads the
-				// same; whether containers keep running is the engine's setting,
-				// which the plan only says.
 				fmt.Fprintf(fp, "install-after %s|%t|%t\n", server, in.Reboot, in.DockerRestarts)
 			}
 			// What the agent plans of a reboot is that it reboots; the control plane says
@@ -4690,14 +4728,19 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 	// that takes no step is in none, and the plan says so, once some server does.
 	var idle []string
 	plan.Waves, idle = with.wavesOf(plan, e.ControlServer())
-	if plan.HasDockerUpgrade() {
+	if with.resumed != nil {
+		plan.WaveRules, plan.WaveConstraints = with.resumed.WaveRules, with.resumed.WaveConstraints
+	} else if (with.reviewed == nil || with.reviewed.WaveRules != 0) && len(plan.disruptiveServers()) > 0 {
 		if err := e.freezeDocker(ctx, plan, with); err != nil {
 			return nil, err
 		}
-		if err := json.NewEncoder(fp).Encode([]any{plan.WaveRules, plan.WaveConstraints, plan.Waves}); err != nil {
+		if err := json.NewEncoder(fp).Encode([]any{plan.WaveRules, plan.disruptiveServers(), plan.WaveConstraints, plan.Waves}); err != nil {
 			return nil, err
 		}
 		for i := range plan.Resources {
+			if plan.Resources[i].DockerUpgrade == nil {
+				continue
+			}
 			if err := json.NewEncoder(fp).Encode(plan.Resources[i].DockerUpgrade); err != nil {
 				return nil, err
 			}
@@ -4981,10 +5024,22 @@ func (e *Engine) digest(changeID string, it *item) []byte {
 
 // planOn asks a server's agent what the items would take there.
 func (e *Engine) planOn(ctx context.Context, agent resource.Agent, server, name string, its []*item, reverts string) ([]resource.Step, error) {
-	if len(its) == 1 {
-		if u := its[0].dockerUpgrade; u != nil {
-			return []resource.Step{{Ref: its[0].ref, Decision: resource.Decision{Action: resource.ActionUpdate, DockerUpgrade: u}}}, nil
+	// Docker has its own planning RPC. A drain can also have ordinary
+	// resource steps on this host, which still need the agent's plan.
+	for i, it := range its {
+		if u := it.dockerUpgrade; u != nil {
+			var steps []resource.Step
+			if len(its) > 1 {
+				var err error
+				steps, err = e.planOn(ctx, agent, server, name, slices.Delete(slices.Clone(its), i, i+1), reverts)
+				if err != nil {
+					return nil, err
+				}
+			}
+			return append(steps, resource.Step{Ref: it.ref, Decision: resource.Decision{Action: resource.ActionUpdate, DockerUpgrade: u}}), nil
 		}
+	}
+	if len(its) == 1 {
 		if approved := its[0].unfinished[server]; approved != nil && (approved.DockerDaemon != nil || approved.Toolbox != nil) {
 			// The daemon can be down during recovery. Resume the frozen step;
 			// its worker checks the transaction without repeating the write.
@@ -5798,10 +5853,13 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	var previewGuard *PreviewDeployGuard
 	var previewShare *previewShareOp
 	var previewStrip bool
+	var reviewed *Plan
+	var drains []string
 	if asked != nil && asked.plan != nil {
-		if asked.plan.HasDockerUpgrade() && asked.plan.WaveRules != dockerWaveRules {
+		if (asked.plan.HasDockerUpgrade() || asked.plan.WaveRules != 0) && asked.plan.WaveRules != dockerWaveRules {
 			return nil, fault.New(ErrPlanChanged, "The Docker rollout rules changed. Plan again")
 		}
+		reviewed, drains = asked.plan, asked.plan.Drains
 		rollsBackTo = asked.plan.RollsBackTo
 		previewProv = asked.plan.PreviewProvenance
 		previewTD = asked.plan.PreviewTeardownInfo
@@ -5809,7 +5867,7 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		previewShare = asked.plan.PreviewShareOp
 		previewStrip = asked.plan.PreviewStripSharedValues
 	}
-	plan, err := e.plan(ctx, c.ID, items, rollback, planWith{rollsBackTo: rollsBackTo, loss: lossMoveIn(asked), fleetMove: fleetMoveIn(asked), removal: removalIn(asked), waves: wavesIn(asked), empties: emptiesIn(asked), unholds: unholdsIn(asked), reverts: c.Reverts, previewProvenance: previewProv, previewTeardown: previewTD, previewDeployGuard: previewGuard, previewShareOp: previewShare, previewStripSharedValues: previewStrip})
+	plan, err := e.plan(ctx, c.ID, items, rollback, planWith{reviewed: reviewed, drains: drains, rollsBackTo: rollsBackTo, loss: lossMoveIn(asked), fleetMove: fleetMoveIn(asked), removal: removalIn(asked), waves: wavesIn(asked), empties: emptiesIn(asked), unholds: unholdsIn(asked), reverts: c.Reverts, previewProvenance: previewProv, previewTeardown: previewTD, previewDeployGuard: previewGuard, previewShareOp: previewShare, previewStripSharedValues: previewStrip})
 	if err != nil {
 		return nil, err
 	}
@@ -6205,13 +6263,13 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		}
 		// Close the gap between planning and admission. A placement committed in
 		// that gap must invalidate the review before the change starts.
-		if plan.HasDockerUpgrade() {
-			current, err := e.dockerTopologyIn(ctx, tx.Tx, serversOf(plan))
+		if plan.WaveRules != 0 {
+			current, err := e.dockerTopologyIn(ctx, tx.Tx, plan, false)
 			if err != nil {
 				return err
 			}
 			if !sameTopology(current, plan.WaveConstraints) {
-				return fault.New(ErrPlanChanged, "The fleet placement changed. Review a new Docker plan")
+				return fault.New(ErrPlanChanged, "The fleet placement changed. Review a new rollout plan")
 			}
 		}
 		if err := checkEngineHolds(ctx, tx.Tx, c.ID, plan); err != nil {
@@ -6334,9 +6392,14 @@ func (e *Engine) newID(kind resource.Kind) string {
 func (e *Engine) run(ctx context.Context, r *committed) error {
 	defer e.letGo(ctx, r.c.ID)
 	c, items, plan := r.c, r.items, r.plan
-	if plan.HasDockerUpgrade() {
+	if plan.HasDockerUpgrade() && !drainPending(e.progress(c.ID)) {
 		return e.runDocker(ctx, c, plan)
 	}
+	reviewed := plan
+	if r.resumed && r.asked != nil {
+		reviewed = r.asked.plan
+	}
+	disruptive := reviewed.disruptiveServers()
 	type at struct {
 		server string
 		ref    resource.Ref
@@ -6526,6 +6589,23 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	slices.SortStableFunc(queue, func(a, b queued) int {
 		return cmp.Compare(cloudStepOrder(a.step, plan.Removes != nil), cloudStepOrder(b.step, plan.Removes != nil))
 	})
+	// All scheduler work (including route and network cleanup) precedes
+	// every host step. A disconnected source also holds the first wave.
+	if len(plan.Drains) > 0 && plan.WaveRules != 0 {
+		for i := range queue {
+			queue[i].early = !onHostAlone(queue[i].step)
+		}
+		slices.SortStableFunc(queue, func(a, b queued) int {
+			switch {
+			case a.early && !b.early:
+				return -1
+			case !a.early && b.early:
+				return 1
+			default:
+				return cmp.Compare(waveOf(a), waveOf(b))
+			}
+		})
+	}
 	images := map[at]resource.Image{}
 	// over is how many servers the change was planned over. A resumed run's plan has
 	// only those with steps left, and a change's error names its server once there's
@@ -6733,6 +6813,20 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		}
 		return result{}
 	}
+	// A gate never delays collecting an already dispatched reboot or
+	// install. Both checks use the original review, even on a partial resume.
+	checkAvailability := func(q queued) error {
+		if reviewed.WaveRules == 0 || !onHostAlone(q.step) || !slices.Contains(disruptive, q.server) || q.step.Finishing ||
+			q.index >= 0 && q.index < len(progress.Steps) && !progress.Steps[q.index].Started.IsZero() {
+			return nil
+		}
+		gateCtx, cancel := e.calling(ctx)
+		defer cancel()
+		if err := e.dockerGate(gateCtx, reviewed, q.server); err != nil {
+			return e.waitForAvailability(ctx, c.ID, q.index, err)
+		}
+		return nil
+	}
 	// runOne carries out one step, with mu held.
 	runOne := func(qi int, q queued) result {
 		if q.step.Provider != nil {
@@ -6919,6 +7013,9 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		replicaStopped := false
 		if releaseReplica != nil {
 			defer func() { releaseReplica(replicaStopped) }()
+		}
+		if gateErr := checkAvailability(q); gateErr != nil {
+			return result{outcome: interrupted, err: gateErr}
 		}
 		// A reboot's step finishing on the server's new boot keeps when it started,
 		// so its time is the reboot's, from the call until the server was back. So does
@@ -7423,6 +7520,31 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		return nil
 	}
 
+	drainRecorded := false
+	recordUnchanged := func(hosts bool) {
+		// Where a revision needed no step, the server already has it. So does one a
+		// pull found nothing newer on, where another server's pull made a revision
+		// after that step had gone on record under the one before.
+		for i := range items {
+			it := &items[i]
+			if it.dockerUpgrade != nil || (it.ref.Kind == host.Kind) != hosts {
+				continue
+			}
+			for _, s := range it.servers {
+				if it.recoveryTargets != nil && !slices.Contains(it.recoveryTargets, s) {
+					continue
+				}
+				_, waits := pending[s]
+				if waits || deferred[s] || slices.Contains(it.gone, s) {
+					continue
+				}
+				if !done[at{s, it.ref}] || it.pull && it.rev != it.base {
+					e.deployedImage(ctx, c.ID, it, s, nil, nil, images[at{s, it.ref}])
+				}
+			}
+		}
+	}
+
 	for qi := 0; qi < len(queue); {
 		q := queue[qi]
 		if cloudStepOrder(q.step, false) > 0 && len(pending) != 0 {
@@ -7430,6 +7552,21 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		}
 		if e.isStopping() {
 			return interrupt(qi)
+		}
+		if onHostAlone(q.step) && len(plan.Drains) > 0 && len(pending) > 0 {
+			for _, rest := range queue[qi:] {
+				deferred[rest.server] = true
+			}
+			break
+		}
+		// A host gate can suspend this run before the post-loop bookkeeping.
+		// The drain is complete here, including replicas that needed no step.
+		if !drainRecorded && plan.WaveRules != 0 && len(plan.Drains) > 0 && onHostAlone(q.step) {
+			recordUnchanged(false)
+			drainRecorded = true
+		}
+		if q.step.DockerUpgrade != nil {
+			break
 		}
 		if w := waveOf(q); w > wave {
 			// The next wave starts once each server of the waves before is done:
@@ -7459,6 +7596,11 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 				}
 			}
 			wave = w
+			for i := qi; i < len(queue) && waveOf(queue[i]) == wave; i++ {
+				if err := checkAvailability(queue[i]); err != nil {
+					return err
+				}
+			}
 		}
 		// A wave's servers go side by side when every step of it is on a host alone;
 		// any other step goes on its own, in the queue's order, as something on one
@@ -7519,24 +7661,10 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	if err := finishCacheCutover(len(queue)); err != nil {
 		return err
 	}
-	// Where a revision needed no step, the server already has it. So does one a
-	// pull found nothing newer on, where another server's pull made a revision
-	// after that step had gone on record under the one before.
-	for i := range items {
-		it := &items[i]
-		for _, s := range it.servers {
-			if it.recoveryTargets != nil && !slices.Contains(it.recoveryTargets, s) {
-				continue
-			}
-			_, waits := pending[s]
-			if waits || deferred[s] || slices.Contains(it.gone, s) {
-				continue
-			}
-			if !done[at{s, it.ref}] || it.pull && it.rev != it.base {
-				e.deployedImage(ctx, c.ID, it, s, nil, nil, images[at{s, it.ref}])
-			}
-		}
+	if !drainRecorded {
+		recordUnchanged(false)
 	}
+	recordUnchanged(true)
 	if len(pending) == 0 {
 		for i := range items {
 			it := &items[i]
@@ -7589,6 +7717,9 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			e.resumeAfter(c.ID)
 		}
 		return reconnects(names)
+	}
+	if reviewed.HasDockerUpgrade() {
+		return e.runDocker(ctx, c, reviewed)
 	}
 	// Each server had its turn: a change that went on past a failure fails, naming
 	// each server that did, in this run or one before it, as a resume runs only what's
@@ -7758,7 +7889,7 @@ func waveGroup(n, i, wave int, waveAt func(int) int) int {
 // unit's action or an agent's upgrade, which is all a fleet action plans. Only such
 // steps go side by side (ADR 0094).
 func onHostAlone(s *resource.Step) bool {
-	return s.Install != nil || s.Reboot != nil || s.Unit != nil || s.AgentUpgrade != nil
+	return s.Install != nil || s.Reboot != nil || s.Unit != nil || s.AgentUpgrade != nil || s.DockerUpgrade != nil
 }
 
 // refile files backups as r says, once a step has moved what they're of.
@@ -8225,11 +8356,11 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 		e.letGo(ctx, changeID)
 		return nil, err
 	}
-	if planned.plan.HasDockerUpgrade() {
-		if slices.ContainsFunc(before.Steps, func(s StepProgress) bool { return s.DockerUpgrade.GetPhase() == "gate" }) {
-			e.letGo(ctx, changeID)
-			return nil, ErrPending
-		}
+	if slices.ContainsFunc(before.Steps, func(s StepProgress) bool { return s.DockerUpgrade.GetPhase() == "gate" }) {
+		e.letGo(ctx, changeID)
+		return nil, ErrPending
+	}
+	if planned.plan.HasDockerUpgrade() && !drainPending(&before) {
 		if err := e.holdServers(changeID, planned.plan, false, true); err != nil {
 			e.letGo(ctx, changeID)
 			return nil, err
@@ -8780,7 +8911,7 @@ func (e *Engine) finishWith(ctx context.Context, c store.Change, state, errText,
 				return err
 			}
 		}
-		return tx.RecordEvent(ctx, store.Event{ID: id.New(id.Event), At: now, Actor: actor, Action: event, Subject: c.ID, Detail: c.Summary, Surface: via})
+		return tx.RecordEvent(ctx, store.Event{ID: id.New(id.Event), At: now, Actor: actor, Action: event, Subject: c.ID, Detail: changeAuditDetail(c), Surface: via})
 	})
 	if err == nil && enqueuedCI {
 		e.notifyCIStatus()
@@ -9650,7 +9781,7 @@ func (e *Engine) Discard(ctx context.Context, changeID string, by By) error {
 		}
 		enqueuedCI = enqueued
 		return tx.RecordEvent(ctx, store.Event{
-			ID: id.New(id.Event), At: now, Actor: by.Actor, Action: "change.discarded", Subject: changeID, Detail: c.Summary, Surface: by.Via,
+			ID: id.New(id.Event), At: now, Actor: by.Actor, Action: "change.discarded", Subject: changeID, Detail: changeAuditDetail(c), Surface: by.Via,
 		})
 	})
 	if err != nil {

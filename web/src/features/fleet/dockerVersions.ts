@@ -66,7 +66,7 @@ export function useDockerVersions(servers: Server[], choice: string) {
         major(v) <= i.newestTested &&
         (selected.includes(".")
           ? v === selected
-          : i.kind === "docker.io" || major(v) === (Number(selected) || major(i.version))),
+          : i.kind !== "docker-ce" || major(v) === (Number(selected) || major(i.version))),
     );
     return v && newer(v, i.version) ? [v] : [];
   });

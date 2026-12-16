@@ -40,13 +40,19 @@ func (h *Handler) PlanDockerUpgrade(ctx context.Context, req *connect.Request[v1
 		return nil, h.rpcError(ctx, err)
 	}
 	var edits []revision.Edit
-	var refused []string
+	var refused, ids []string
 	var to string
 	if set.rollout != nil {
 		set.rollout.Servers = nil
 	}
 	for i := range set.servers {
 		s := &set.servers[i]
+		// Checking for a possible move only needs placement. The actual
+		// proposal repeats it with the servers whose packages can upgrade.
+		if m.CheckDrain {
+			ids = append(ids, s.ID)
+			continue
+		}
 		u, err := h.engine.PreviewDockerUpgrade(ctx, s.ID, m.Version, m.Major)
 		if err != nil {
 			message := s.Name + ": " + err.Error()
@@ -59,15 +65,51 @@ func (h *Handler) PlanDockerUpgrade(ctx context.Context, req *connect.Request[v1
 		} else if to != u.To {
 			to = "the selected releases"
 		}
+		ids = append(ids, s.ID)
 		edits = append(edits, revision.Edit{Ref: resource.Ref{Kind: host.Kind, Scope: s.ID, Name: host.Name}, DockerUpgrade: u})
 		if set.rollout != nil {
 			set.rollout.Servers = append(set.rollout.Servers, s.ID)
 		}
 	}
+	var drains []string
+	if m.Drain || m.CheckDrain {
+		h.engine.WarmDrain(ctx, ids)
+		var moves []revision.Edit
+		var notes []revision.Note
+		if len(ids) > 0 {
+			err = h.db.View(ctx, func(tx *store.Tx) error {
+				var err error
+				moves, notes, err = h.engine.DrainEdits(ctx, tx, ids, true)
+				return err
+			})
+			if err != nil {
+				return nil, h.rpcError(ctx, err)
+			}
+		}
+		for i := range notes {
+			note := &notes[i]
+			if note.Reason == "drain_pinned" {
+				note.Message = "Pinned services stay on their servers during the Docker upgrade. Give them a placement to move them first: " + strings.Join(note.Names, ", ")
+			}
+		}
+		if m.CheckDrain {
+			return connect.NewResponse(&v1.PlanDockerUpgradeResponse{CanDrain: len(moves) > 0}), nil
+		}
+		if len(ids) > 0 && len(moves) == 0 {
+			why := []string{"No scheduled replica can move to a server outside this upgrade. Select fewer servers or plan without moving replicas"}
+			for i := range notes {
+				why = append(why, notes[i].Message)
+			}
+			return nil, authapi.ReasonError(connect.CodeFailedPrecondition, errors.New(strings.Join(why, ". ")), "docker_drain_unavailable")
+		}
+		drains = ids
+		edits = append(edits, moves...)
+		set.notes = append(set.notes, notes...)
+	}
 	if len(edits) == 0 {
 		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, errors.New(strings.Join(refused, ". ")), "docker_unavailable")
 	}
-	proposal := revision.Proposal{Summary: strings.TrimSpace(m.Summary), Actor: who.Actor, Via: who.Via, Edits: edits, Notes: set.notes, Rollout: set.rollout}
+	proposal := revision.Proposal{Drains: drains, Summary: strings.TrimSpace(m.Summary), Actor: who.Actor, Via: who.Via, Edits: edits, Notes: set.notes, Rollout: set.rollout}
 	if proposal.Summary == "" {
 		proposal.SummaryMessage = changesummary.New(changesummary.UpgradeDocker, map[string]string{"servers": set.on(""), "version": to})
 		proposal.Summary = changesummary.English(proposal.SummaryMessage)
@@ -93,6 +135,8 @@ func (h *Handler) ManageDockerUpgrade(ctx context.Context, req *connect.Request[
 	if err := h.engine.ManageDockerUpgrade(ctx, m.Id, m.ServerId, m.Action); err != nil {
 		return nil, h.rpcError(ctx, err)
 	}
+	// Once the decision has taken effect, record it even if the caller left.
+	ctx = context.WithoutCancel(ctx)
 	if err := h.db.Update(ctx, func(tx *store.Tx) error {
 		return tx.RecordEvent(ctx, store.Event{ID: id.New(id.Event), At: time.Now(), Actor: who.Actor, Surface: who.Via, Action: "docker_upgrade.manage", Subject: m.Id, Target: m.ServerId, Detail: m.Action})
 	}); err != nil {

@@ -331,7 +331,16 @@ func (r *runner) dockerUpgradeLink(ctx context.Context, ask *dockwellv1.PlanDock
 	} else if ask.Major > 0 {
 		q.Set("version", strconv.FormatUint(uint64(ask.Major), 10))
 	}
+	if ask.Drain {
+		q.Set("drain", "true")
+	}
 	w := ask.Rollout
+	if w != nil && w.PerPool != nil {
+		if w.GetPerPool() == 0 {
+			return usage(errors.New("--per-pool needs a positive number. Pass 1 to restart one server from each pool at a time"))
+		}
+		q.Set("perPool", strconv.FormatUint(uint64(w.GetPerPool()), 10))
+	}
 	if w.GetBatchSize() > 0 {
 		q.Set("batch", strconv.FormatUint(uint64(w.GetBatchSize()), 10))
 	}

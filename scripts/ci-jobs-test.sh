@@ -86,6 +86,7 @@ picks "$go" cmd/dockwell/main.go
 picks "$go" proto/dockwell/v1/servers.proto gen/openapi/openapi.yaml
 picks "$go" scripts/docker-e2e.sh
 picks "$go_jobs docker-go" scripts/docker-upgrade-fixture.sh
+picks "$go_jobs docker-go" scripts/docker-upgrade-dnf-fixture.sh
 # What reaches a Swarm runs Swarm import on Docker too; other Go code doesn't.
 picks "$go swarm-docker" scripts/swarm-e2e.sh
 picks "$go swarm-docker" internal/control/importapi/panels.go

@@ -26,9 +26,12 @@ export function RebootButton({ server, variant = "primary" }: { server: Server; 
     setPlanning(true);
     sheet.open({
       kind: "plan",
-      make: async () => {
+      make: async (acceptDowntime) => {
         try {
-          return await client.planReboot({ serverIds: [server.id] });
+          return await client.planReboot({
+            ...(acceptDowntime ? { rollout: { acceptDowntime } } : {}),
+            serverIds: [server.id],
+          });
         } finally {
           setPlanning(false);
         }

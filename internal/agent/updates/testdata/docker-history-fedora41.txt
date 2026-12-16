@@ -1,0 +1,4 @@
+Transaction ID : 1
+Releasever     : 41
+Command Line   : -y --comment=engine-fixture upgrade docker-ce
+Comment        : engine-fixture

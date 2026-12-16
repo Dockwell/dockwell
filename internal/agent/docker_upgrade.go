@@ -227,6 +227,16 @@ func (cfg *Config) planEngine(ctx context.Context, ask *agentv1.UpgradeDocker) (
 	if err != nil {
 		return nil, err
 	}
+	// Download only at apply, before the final container inventory and
+	// before writing a receipt that says the installer could have run.
+	if ask.Operation == "start" && cfg.Updates.UsesDockerDNF() {
+		if !sameEngineTransaction(u.Transaction, ask.Reviewed.GetTransaction()) {
+			return nil, errors.New("the Docker RPMs changed. Nothing was installed. Plan again")
+		}
+		if err := cfg.Updates.StageDockerRPMs(ctx, u.Transaction.Packages); err != nil {
+			return nil, err
+		}
+	}
 	u.Control = ask.Control
 	u.ChangeId = ask.Change
 	u.Containers, err = cfg.inventoryForUpgrade(ctx)
@@ -263,14 +273,18 @@ func (cfg *Config) upgradeVolumes(ctx context.Context, u *v1.HostDockerUpgrade) 
 // and timestamps are observations. Live-restore compares against the fresh
 // StartedAt from immediately before dispatch, never the time in the preview.
 func sameEnginePlan(a, b *v1.HostDockerUpgrade) bool {
-	return a.From == b.From && a.To == b.To && a.Driver == b.Driver && a.Snapshotter == b.Snapshotter &&
-		a.Transaction.GetKeepsRunning() == b.Transaction.GetKeepsRunning() &&
-		slices.Equal(a.Volumes, b.Volumes) &&
-		slices.EqualFunc(a.Transaction.GetPackages(), b.Transaction.GetPackages(), func(x, y *v1.PackageUpdate) bool {
-			return x.Name == y.Name && x.Architecture == y.Architecture && x.Installed == y.Installed && x.Available == y.Available
-		}) && slices.EqualFunc(a.Containers, b.Containers, func(x, y *v1.DockerUpgradeContainer) bool {
-		return x.Id == y.Id && x.State == y.State && x.Effective == y.Effective && x.Configured == y.Configured && x.ProtectedPrimary == y.ProtectedPrimary
-	})
+	return a.Install.GetKind() == b.Install.GetKind() && a.Install.GetRepository() == b.Install.GetRepository() && slices.Equal(a.PermittedPackages, b.PermittedPackages) && a.From == b.From && a.To == b.To && a.Driver == b.Driver && a.Snapshotter == b.Snapshotter &&
+		sameEngineTransaction(a.Transaction, b.Transaction) && slices.Equal(a.Volumes, b.Volumes) &&
+		slices.EqualFunc(a.Containers, b.Containers, func(x, y *v1.DockerUpgradeContainer) bool {
+			return x.Id == y.Id && x.State == y.State && x.Effective == y.Effective && x.Configured == y.Configured && x.ProtectedPrimary == y.ProtectedPrimary
+		})
+}
+
+func sameEngineTransaction(a, b *v1.PackageInstall) bool {
+	return a.GetKeepsRunning() == b.GetKeepsRunning() &&
+		slices.EqualFunc(a.GetPackages(), b.GetPackages(), func(x, y *v1.PackageUpdate) bool {
+			return x.Name == y.Name && x.Origin == y.Origin && x.Architecture == y.Architecture && x.Installed == y.Installed && x.Available == y.Available
+		})
 }
 
 func (cfg *Config) startEngine(ctx context.Context, u *v1.HostDockerUpgrade) (retErr error) {
@@ -307,10 +321,10 @@ func (cfg *Config) startEngine(ctx context.Context, u *v1.HostDockerUpgrade) (re
 		}
 	}()
 	exact := u.To
-	if u.Install.GetKind() == "docker.io" {
+	if u.Install.GetKind() == "docker.io" || u.Install.GetKind() == "moby-engine" {
 		exact = ""
 	}
-	now, err := cfg.planEngine(ctx, &agentv1.UpgradeDocker{Change: u.ChangeId, Version: exact, Control: u.Control})
+	now, err := cfg.planEngine(ctx, &agentv1.UpgradeDocker{Operation: "start", Reviewed: u, Change: u.ChangeId, Version: exact, Control: u.Control})
 	if err != nil {
 		return err
 	}
@@ -348,7 +362,7 @@ func recoveryCommand(u *v1.HostDockerUpgrade) string {
 }
 
 // followEngine belongs to the agent lifetime, never a call or stream. A missing
-// exit file requires independent confirmation of every pin from dpkg.
+// exit file requires independent confirmation of every pin from the package database.
 func (cfg *Config) followEngine(r *engineReceipt) {
 	w := cfg.engineWorker
 	ctx := w.life
@@ -360,7 +374,11 @@ func (cfg *Config) followEngine(r *engineReceipt) {
 		p.Phase = "failed"
 		p.Fatal = true
 		p.Problem = err.Error()
-		p.Recovery = recoveryCommand(u)
+		if cfg.Updates.UsesDockerDNF() {
+			p.Recovery = cfg.Updates.DockerRecovery(ctx, engineKey(u.ChangeId))
+		} else {
+			p.Recovery = recoveryCommand(u)
+		}
 		if err := w.save(r); err != nil {
 			cfg.Logger.Error("cannot save Docker's upgrade failure", "error", err)
 		}
@@ -378,7 +396,7 @@ func (cfg *Config) followEngine(r *engineReceipt) {
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 			if checkErr := cfg.Updates.CheckDockerPins(ctx, u.Transaction.GetPackages()); checkErr != nil {
-				fail(fmt.Errorf("the Docker install ended without a receipt. Check apt and the engine before releasing the hold. %w", checkErr))
+				fail(fmt.Errorf("the Docker install ended without a receipt. Check the packages and the engine before releasing the hold. %w", checkErr))
 				return
 			}
 			p.Problem = ""
@@ -386,7 +404,13 @@ func (cfg *Config) followEngine(r *engineReceipt) {
 			fail(err)
 			return
 		case strings.TrimSpace(string(result)) != "0":
-			p.Problem = "apt failed. Check the package log before releasing the hold"
+			p.Problem = "The install failed. Check the package log before releasing the hold"
+		case cfg.Updates.UsesDockerDNF():
+			// A successful dnf exit can also mean nothing needed updating.
+			// Verify all reviewed RPMs, including the CLI and plugins.
+			if checkErr := cfg.Updates.CheckDockerPins(ctx, u.Transaction.GetPackages()); checkErr != nil {
+				p.Problem = checkErr.Error()
+			}
 		}
 		r.Ended = time.Now()
 		p.Phase = "recovering"

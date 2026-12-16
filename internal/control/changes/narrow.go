@@ -169,6 +169,9 @@ func Narrow(ctx context.Context, tx *store.Tx, c *dockwellv1.Change) error {
 		c.Error = "It failed on something in a project you can't see."
 	}
 	if !anEdit {
+		if c.Plan != nil {
+			c.Plan.WaveConstraints = nil
+		}
 		c.Summary, c.SummaryMessage, c.ProposedBy, c.AppliedBy, c.Because = elsewhereWords, nil, nil, nil, ""
 		c.DeployOrigin, c.DeployStatus = nil, nil
 		if c.RollbackStatus != nil {

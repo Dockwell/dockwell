@@ -263,6 +263,8 @@ func TestDockerUpgradeLateDispatch(t *testing.T) {
 func TestDockerUpgradeReviewFacts(t *testing.T) {
 	u := &v1.HostDockerUpgrade{Driver: "overlay2", Install: &v1.DockerInstall{Versions: []string{"27.5.1"}}, Transaction: &v1.PackageInstall{Packages: []*v1.PackageUpdate{{Name: "docker-ce", Available: "27.5.1"}}}, Containers: []*v1.DockerUpgradeContainer{{Id: "original", State: "running", Effective: "always", StartedAt: "earlier"}}}
 	now := proto.CloneOf(u)
+	pkg := now.Transaction.Packages[0]
+	pkg.Summary, pkg.Advisory, pkg.Severity = "Docker Engine", "ALSA-2026:100", "Important"
 	now.Containers[0].StartedAt = "restored at the gate"
 	now.Install.Versions = []string{"27.5.2", "27.5.1"}
 	if !sameEnginePlan(u, now) {

@@ -100,6 +100,31 @@ describe("waves", () => {
     expect(stepGroups(create(PlanSchema, { servers: plan.servers })).map((g) => g.key)).toEqual(["all"]);
   });
 
+  it("shows both sides of a replica move before the first restart and counts only host steps in the wave", () => {
+    const groups = stepGroups(
+      create(PlanSchema, {
+        waveRules: 2,
+        servers: [
+          { serverId: "a", steps: [{ resourceId: "web" }, { resourceId: "host", dockerUpgrade: {} }] },
+          { serverId: "b", steps: [{ resourceId: "web" }] },
+        ],
+        rollout: { waves: [{ serverIds: ["a"] }] },
+      }),
+    );
+    expect(groups.map((g) => [g.key, g.servers.flatMap((s) => s.steps.map((x) => x.resourceId))])).toEqual([
+      ["drain", ["web", "web"]],
+      ["wave-1", ["host"]],
+    ]);
+    const wave = groups[1];
+    if (!wave) throw new Error("missing wave");
+    expect(
+      waveProgress(wave, [
+        { ...step("a", StepState.DONE), resourceId: "web" },
+        { ...step("a", StepState.QUEUED), resourceId: "host" },
+      ]),
+    ).toEqual({ state: "waiting", done: 0, total: 1 });
+  });
+
   it("says how a wave stands from its steps: waiting through a pause, running while one waits for its server", () => {
     const [first, second] = stepGroups(plan);
     if (!first || !second) throw new Error("no waves");

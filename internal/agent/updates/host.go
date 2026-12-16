@@ -25,6 +25,12 @@ func (h Host) Plan(ctx context.Context, all bool, names []string) (*resource.Ins
 	return &resource.Install{Packages: packagesOf(p.Packages), Reboot: p.Reboot, DockerRestarts: p.DockerRestarts, KeepsRunning: p.KeepsRunning, Asked: p.Asked}, nil
 }
 
+// LiveRestore checks Docker again when revalidating a pinned install.
+func (h Host) LiveRestore(ctx context.Context) bool {
+	read := h.Installer.Reader.liveRestore
+	return read != nil && read(ctx)
+}
+
 // Left are the planned packages not at their version yet, and whether the
 // change's install still runs.
 func (h Host) Left(ctx context.Context, change string, planned []resource.InstallPackage) ([]resource.InstallPackage, bool, error) {

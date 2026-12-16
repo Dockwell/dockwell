@@ -630,10 +630,24 @@ export interface StepGroup {
 }
 
 export function stepGroups(plan: Plan | undefined): StepGroup[] {
-  const servers = plan?.servers ?? [];
+  let servers = plan?.servers ?? [];
   if (servers.length === 0) return [];
   const waves = plan?.rollout?.waves ?? [];
-  if (waves.length === 0) return [{ key: "all", servers }];
+  const before: StepGroup[] = [];
+  if (plan && plan.waveRules >= 2 && servers.some((s) => s.steps.some((step) => step.dockerUpgrade || step.reboot))) {
+    // A server can both shed a replica and restart. Show the move
+    // separately so it never counts toward the progress of its wave.
+    const split = (host: boolean) =>
+      servers
+        .map((s) => ({ ...s, steps: s.steps.filter((step) => !!(step.dockerUpgrade || step.reboot) === host) }))
+        .filter((s) => s.steps.length > 0);
+    const moves = split(false);
+    if (moves.length) {
+      before.push({ key: "drain", servers: moves });
+      servers = split(true);
+    }
+  }
+  if (waves.length === 0) return [...before, { key: "all", servers }];
   const byId = new Map(servers.map((s) => [s.serverId, s]));
   const placed = new Set<string>();
   const groups: StepGroup[] = waves.map((w, i) => {
@@ -643,7 +657,11 @@ export function stepGroups(plan: Plan | undefined): StepGroup[] {
   });
   // A server in no wave, as one a removal takes out, comes after them all.
   const rest = servers.filter((s) => !placed.has(s.serverId));
-  return [...groups.filter((g) => g.servers.length > 0), ...(rest.length > 0 ? [{ key: "rest", servers: rest }] : [])];
+  return [
+    ...before,
+    ...groups.filter((g) => g.servers.length > 0),
+    ...(rest.length > 0 ? [{ key: "rest", servers: rest }] : []),
+  ];
 }
 
 /** How a wave stands as its change applies, from its servers' steps. */
@@ -654,8 +672,10 @@ export function waveProgress(
   group: StepGroup,
   progress: readonly StepProgress[],
 ): { state: WaveState; done: number; total: number } {
-  const ids = new Set(group.servers.map((s) => s.serverId));
-  const steps = progress.filter((p) => ids.has(p.serverId));
+  const ids = new Map(group.servers.map((s) => [s.serverId, new Set(s.steps.map((step) => step.resourceId))]));
+  const steps = progress.filter(
+    (p) => ids.has(p.serverId) && (!p.resourceId || ids.get(p.serverId)?.has(p.resourceId)),
+  );
   const total = steps.length || group.servers.reduce((n, s) => n + s.steps.length, 0);
   const done = steps.filter((p) => p.state === StepState.DONE).length;
   // A step that waits once it started, as a reboot's for its server, is running; one that

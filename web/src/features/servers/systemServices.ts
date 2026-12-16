@@ -258,9 +258,14 @@ export function useUnitActions(serverId: string) {
       setAct({ name, action, phase: "planning" });
       sheet.open({
         kind: "plan",
-        make: async () => {
+        make: async (acceptDowntime) => {
           try {
-            const res = await client.planSystemServiceAction({ serverIds: [serverId], name, action });
+            const res = await client.planSystemServiceAction({
+              ...(acceptDowntime ? { rollout: { acceptDowntime } } : {}),
+              serverIds: [serverId],
+              name,
+              action,
+            });
             if (res.change) setAct({ name, action, phase: "reviewing", changeId: res.change.id });
             return res;
           } catch (err) {

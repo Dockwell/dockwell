@@ -258,20 +258,26 @@ func methodCommand(env *Env, m *Method, o *options) (*cobra.Command, error) {
 		cmd.Flags().DurationVar(&o.deployTimeout, "timeout", defaultDeployTimeout, "time to wait for the deploy, including approval and rollout")
 		cmd.MarkFlagsMutuallyExclusive("wait", "plan-only")
 	}
-	var batch uint32
+	var batch, perPool uint32
 	var pause time.Duration
 	var noCanary, keepGoing bool
 	if m.Procedure == dockwellv1connect.ChangeServicePlanDockerUpgradeProcedure {
 		flags := cmd.Flags()
+		flags.Uint32Var(&perPool, "per-pool", 1, "maximum servers from each pool per wave")
 		flags.Uint32Var(&batch, "batch", 0, "maximum servers per wave after the canary")
 		flags.DurationVar(&pause, "pause", 0, "time between waves, such as 30s")
 		flags.BoolVar(&noCanary, "no-canary", false, "start with a full wave")
-		flags.BoolVar(&keepGoing, "keep-going", false, "continue after an application health failure")
+		flags.BoolVar(&keepGoing, "keep-going", false, "accepted for compatibility, Docker upgrades always stop on failure")
 	}
 	var b *binding
 	if m.Call != nil {
 		if b, err = bind(cmd.Flags(), env, m.Call.NewRequest().ProtoReflect().Descriptor(), m.Fields); err != nil {
 			return nil, fmt.Errorf("%s: %w", m.Name, err)
+		}
+	}
+	if m.Procedure == dockwellv1connect.ChangeServicePlanDockerUpgradeProcedure {
+		if err := cmd.Flags().MarkHidden("check-drain"); err != nil {
+			return nil, err
 		}
 	}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
@@ -289,11 +295,14 @@ func methodCommand(env *Env, m *Method, o *options) (*cobra.Command, error) {
 			if ask.Version != "" && ask.Major != 0 {
 				return usage(errors.New("--version and --major select different targets. Pass just one"))
 			}
-			if cmd.Flags().Changed("batch") || cmd.Flags().Changed("pause") || cmd.Flags().Changed("no-canary") || cmd.Flags().Changed("keep-going") {
+			if cmd.Flags().Changed("per-pool") || cmd.Flags().Changed("batch") || cmd.Flags().Changed("pause") || cmd.Flags().Changed("no-canary") || cmd.Flags().Changed("keep-going") {
 				if ask.Rollout != nil {
 					return usage(errors.New("--rollout already specifies the waves. Pass it alone or use individual wave flags"))
 				}
 				ask.Rollout = &dockwellv1.FleetRollout{BatchSize: batch, Pause: durationpb.New(pause), NoCanary: noCanary, KeepGoing: keepGoing}
+				if cmd.Flags().Changed("per-pool") {
+					ask.Rollout.PerPool = &perPool
+				}
 			}
 		}
 		r := &runner{env: env, opts: o, command: cmd.CommandPath(), inline: b.inline()}

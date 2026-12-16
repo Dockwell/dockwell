@@ -25,6 +25,8 @@ import { useChangeSheet } from "./ChangeSheet";
 export function dockerNoteText(note: PlanNote, i18n: I18n) {
   const [name = "", peer = "", service = ""] = note.names;
   switch (note.reason) {
+    case "docker_pool_wait":
+      return i18n._(msg`${name} waits because pool:${peer} has reached its limit of ${service} per wave`);
     case "docker_wait":
       return i18n._(msg`${name} waits for ${peer} because both serve ${service}`);
     case "docker_stop":
@@ -36,7 +38,13 @@ export function dockerNoteText(note: PlanNote, i18n: I18n) {
     case "docker_standby":
       return i18n._(msg`${name} waits for its standby before writing`);
     case "docker_ingress_wait":
-      return i18n._(msg`${name} has no other ingress. This step will wait`);
+      return i18n._(msg`Accept downtime for ${name} or add an ingress, then plan again`);
+    case "docker_ingress_accepted":
+      return i18n._(msg`${name} goes down during the restart. Downtime accepted`);
+    case "docker_ingress_unhealthy":
+      return i18n._(msg`${name} has no other verified ingress. This step will wait`);
+    case "docker_replica_wait":
+      return i18n._(msg`${name} has no other healthy replica. This step will wait`);
     case "docker_down":
       return i18n._(msg`${name} goes down during the restart`);
     case "docker_skip_app":
@@ -54,7 +62,7 @@ export function dockerNoteText(note: PlanNote, i18n: I18n) {
     case "docker_ingress_gate":
       return i18n._(msg`${name} has no other verified ingress`);
     case "docker_placement":
-      return i18n._(msg`Service, database or ingress placement changed. Stop and review a new plan`);
+      return i18n._(msg`Pool membership or service, database or ingress placement changed. Stop and review a new plan`);
     default:
       return note.message;
   }
@@ -153,24 +161,7 @@ export function DockerUpgradeDetails({
   changeId: string;
 }) {
   const { t, i18n } = useLingui();
-  const transport = useTransport();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [released, setReleased] = useState(false);
-  const canManage = useMay()(ChangeService.method.manageDockerUpgrade, { install: true });
   const d = live?.dockerUpgrade;
-  const manage = async (action: string) => {
-    setBusy(true);
-    setError("");
-    try {
-      await createClient(ChangeService, transport).manageDockerUpgrade({ id: changeId, serverId, action });
-      setReleased(action === "release");
-    } catch (err) {
-      setError(ConnectError.from(err).rawMessage);
-    } finally {
-      setBusy(false);
-    }
-  };
   const keeps = u.transaction?.keepsRunning;
   const duration = u.restartSeconds;
   const count = u.containers.length;
@@ -186,36 +177,7 @@ export function DockerUpgradeDetails({
   const lines = u.downtimeNotes.length || notes.length ? notes.map((n) => dockerNoteText(n, i18n)) : u.downtime;
   return (
     <div className="plan-install plan-engine">
-      {live?.state === StepState.FAILED && d?.problem && !released ? (
-        <span className="plan-step-warn">{d.problem}</span>
-      ) : null}
-      {d?.notes.map((n) => (
-        <span key={n}>{n}</span>
-      ))}
-      {canManage && d?.phase === "gate" ? (
-        <div className="plan-links plan-engine-gate">
-          {d.gate ? <DockerGateLink gate={d.gate} /> : null}{" "}
-          <span>
-            <Button size="sm" loading={busy} onClick={() => manage("check")}>{t`Check again`}</Button>{" "}
-            <Button size="sm" disabled={busy} onClick={() => manage("stop")}>{t`Stop`}</Button>
-          </span>
-        </div>
-      ) : null}
-      {live?.state === StepState.FAILED && d?.held && !released ? (
-        <>
-          {d.recovery ? (
-            <>
-              <span>{t`Manual recovery only. Downgrading may damage Docker data.`}</span>
-              <code>{d.recovery}</code>
-            </>
-          ) : null}
-          {canManage ? (
-            <Button size="sm" loading={busy} onClick={() => manage("release")}>{t`Release hold`}</Button>
-          ) : null}
-        </>
-      ) : null}
-      {released ? <span>{t`Hold released`}</span> : null}
-      {error ? <span role="alert">{error}</span> : null}
+      <AvailabilityActions live={live} serverId={serverId} changeId={changeId} />
       <span>
         {u.install?.kind} · {u.install?.repository}
       </span>
@@ -292,5 +254,69 @@ export function DockerUpgradeDetails({
         </ul>
       </details>
     </div>
+  );
+}
+
+export function AvailabilityActions({
+  live,
+  serverId,
+  changeId,
+}: {
+  live: StepProgress | undefined;
+  serverId: string;
+  changeId: string;
+}) {
+  const { t } = useLingui();
+  const transport = useTransport();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [released, setReleased] = useState(false);
+  const canManage = useMay()(ChangeService.method.manageDockerUpgrade, { install: true }).allowed;
+  const d = live?.dockerUpgrade;
+  const manage = async (action: string) => {
+    setBusy(true);
+    setError("");
+    try {
+      await createClient(ChangeService, transport).manageDockerUpgrade({ id: changeId, serverId, action });
+      setReleased(action === "release");
+    } catch (err) {
+      setError(ConnectError.from(err).rawMessage);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      {live?.state === StepState.FAILED && d?.problem && !released ? (
+        <span className="plan-step-warn">{d.problem}</span>
+      ) : null}
+      {d?.notes.map((n) => (
+        <span key={n}>{n}</span>
+      ))}
+      {canManage && live?.state === StepState.WAITING && d?.phase === "gate" ? (
+        <div className="plan-links plan-engine-gate">
+          {d.gate ? <DockerGateLink gate={d.gate} /> : null}{" "}
+          <span>
+            <Button size="sm" loading={busy} onClick={() => manage("check")}>{t`Check again`}</Button>{" "}
+            <Button size="sm" disabled={busy} onClick={() => manage("stop")}>{t`Stop`}</Button>
+          </span>
+        </div>
+      ) : null}
+      {live?.state === StepState.FAILED && d?.held && !released ? (
+        <>
+          {d.recovery ? (
+            <>
+              <span>{t`Manual recovery only. Downgrading may damage Docker data.`}</span>
+              <code>{d.recovery}</code>
+            </>
+          ) : null}
+          {canManage ? (
+            <Button size="sm" loading={busy} onClick={() => manage("release")}>{t`Release hold`}</Button>
+          ) : null}
+        </>
+      ) : null}
+      {released ? <span>{t`Hold released`}</span> : null}
+      {error ? <span role="alert">{error}</span> : null}
+    </>
   );
 }

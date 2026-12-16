@@ -11,6 +11,7 @@ import {
   GetServerUpdatesResponseSchema,
   PackageManager,
   PlanAction,
+  PlanNoteSchema,
   type PlanRebootRequest,
   RestartPolicy,
   ServerUpdatesSchema,
@@ -19,6 +20,7 @@ import {
   Surface,
   type WatchChangeResponse,
   type WatchServersResponse,
+  WaveConstraintSchema,
 } from "@dockwell/api";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -61,7 +63,20 @@ function rebootChange(
         {
           serverId: "srv_1",
           serverName: "web-1",
-          steps: [{ resourceId: "res_host", resource: host, action: PlanAction.UPDATE, reboot }],
+          steps: [
+            {
+              resourceId: "res_host",
+              resource: host,
+              action: PlanAction.UPDATE,
+              reboot,
+              availability: step
+                ? [
+                    { reason: "docker_ingress_accepted", names: ["shop.example.com"] },
+                    { reason: "docker_serving", names: ["web", "web-2"] },
+                  ]
+                : [],
+            },
+          ],
         },
       ],
     },
@@ -194,6 +209,42 @@ describe("rebooting a server", () => {
     expect(within(sheet).getByText(/everything there is offline until it's back/)).toBeVisible();
   });
 
+  it("reviews a new single-server reboot before accepting downtime for its only ingress", async () => {
+    const user = userEvent.setup();
+    const name = "shop.example.com";
+    const planReboot = vi.fn((req: PlanRebootRequest) => {
+      const accepted = req.rollout?.acceptDowntime.includes(name) ?? false;
+      const change = rebootChange(ChangeState.PLANNED);
+      const plan = change.plan;
+      const step = plan?.servers[0]?.steps[0];
+      if (!plan || !step) throw new Error("missing reboot step");
+      plan.waveRules = 2;
+      change.id = accepted ? "chg_accepted" : "chg_initial";
+      plan.waveConstraints = [
+        create(WaveConstraintSchema, { kind: "fleet", servers: ["srv_1"], name, acceptedDowntime: accepted }),
+      ];
+      step.availability = [
+        create(PlanNoteSchema, { reason: accepted ? "docker_ingress_accepted" : "docker_ingress_wait", names: [name] }),
+        create(PlanNoteSchema, { reason: "docker_replica_wait", names: ["api"] }),
+        create(PlanNoteSchema, { reason: "docker_serving", names: ["web", "web-2"] }),
+      ];
+      return { change };
+    });
+    renderAt("/servers/srv_1/updates", api(planReboot));
+    const lead = (await screen.findByText("web-1 needs a reboot")).closest(".dw-callout") as HTMLElement;
+    await user.click(within(lead).getByRole("button", { name: "Reboot" }));
+    expect(
+      await screen.findByText("Accept downtime for shop.example.com or add an ingress, then plan again"),
+    ).toBeVisible();
+    expect(screen.getByText("api has no other healthy replica. This step will wait")).toBeVisible();
+    expect(screen.getByText("web keeps serving from web-2")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Apply plan/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Review reboot with downtime" }));
+    expect(await screen.findByText(/shop.example.com goes down during the restart. Downtime accepted/)).toBeVisible();
+    expect(planReboot.mock.calls[1]?.[0]).toMatchObject({ serverIds: ["srv_1"], rollout: { acceptDowntime: [name] } });
+    expect(screen.getByRole("textbox", { name: /to apply it/ })).toBeVisible();
+  });
+
   it("counts while the server is away, and says how long it took once it's back", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true, now: NOW });
     const watch = watched();
@@ -215,6 +266,8 @@ describe("rebooting a server", () => {
     );
     const sheet = await screen.findByRole("dialog", { name: "Rebooting web-1" });
     expect(await within(sheet).findByText("web-1 is restarting; this passes once it's back")).toBeVisible();
+    expect(sheet).toHaveTextContent("shop.example.com goes down during the restart. Downtime accepted");
+    expect(sheet).not.toHaveTextContent("web keeps serving from web-2");
     await waitFor(() => expect(sheet.querySelector(".plan-step-time")).toHaveTextContent(/4[0-3] s/));
     watch.push(
       rebootChange(ChangeState.APPLIED, {
@@ -225,6 +278,7 @@ describe("rebooting a server", () => {
       }),
     );
     const back = await screen.findByRole("dialog", { name: "web-1 is back after its reboot" });
+    expect(back).toHaveTextContent("shop.example.com goes down during the restart. Downtime accepted");
     await waitFor(() => expect(back.querySelector(".plan-step-time")?.textContent).toBe("1 min 42 s"));
   });
 

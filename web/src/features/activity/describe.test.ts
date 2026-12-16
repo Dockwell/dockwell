@@ -40,6 +40,24 @@ describe("a change's title in the reader's language (#1049, H1)", () => {
   const known = new Set(["shop-data", "web-3", "blog.example.com"]);
   const knows = { has: (name: string) => known.has(name) };
 
+  it("keeps accepted downtime in the change summary once per domain", () => {
+    const { result } = renderHookWithApi(useDescribe, {});
+    const event = create(EventSchema, {
+      kind: EventKind.CHANGE,
+      change: {
+        summary: "Reboot web-1",
+        plan: {
+          waveConstraints: [
+            { kind: "fleet", name: "shop.example.com", acceptedDowntime: true },
+            { kind: "fleet", name: "shop.example.com", path: "/api", acceptedDowntime: true },
+            { kind: "fleet", name: "safe.example.com" },
+          ],
+        },
+      },
+    });
+    expect(result.current(event, new Map()).title).toBe("Reboot web-1 · Downtime accepted for shop.example.com");
+  });
+
   it("words rollbacks the same way with and without a summary message", () => {
     const { result } = renderHookWithApi(useDescribe, {});
     const original = "Run nginx:1.27 as web";

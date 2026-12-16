@@ -107,6 +107,8 @@ export function FleetActionPage({
   const [everyUpdate, setEveryUpdate] = useState(false);
   // A reboot may move each server's replicas to servers it doesn't reboot first (ADR 0118).
   const [drainFirst, setDrainFirst] = useState(false);
+  const [moveDocker, setMoveDocker] = useState(search.drain ?? false);
+  const [perPool, setPerPool] = useState(search.perPool ?? "1");
   const [unitName, setUnitName] = useState("");
   const [unitVerb, setUnitVerb] = useState<UnitVerb>("restart");
   const [canary, setCanary] = useState(!search.noCanary);
@@ -117,6 +119,30 @@ export function FleetActionPage({
   const release = agentRelease(all);
   const [version, setVersion] = useState(search.version ?? "");
   const docker = useDockerVersions(action === "docker" ? targets.filter(connected) : [], version);
+  const transport = useTransport();
+  const eligible = targets.filter(connected).map((s) => s.id);
+  const mayCheck = useMay()(ChangeService.method.planDockerUpgrade, { install: true }).allowed;
+  const placement = useAnyQuery({
+    queryKey: ["dockerDrain", eligible],
+    enabled:
+      action === "docker" &&
+      mayCheck &&
+      eligible.length > 0 &&
+      docker.read.isSuccess &&
+      docker.read.data.some((s) => s.install && !s.install.refusal),
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) =>
+      (
+        await createClient(ChangeService, transport).planDockerUpgrade(
+          {
+            serverIds: eligible,
+            checkDrain: true,
+          },
+          { signal },
+        )
+      ).canDrain,
+  });
   const phone = useMediaQuery(PHONE_QUERY);
   const shared = useSharedServices(action === "unit" ? targets : []);
   const services = shared.names;
@@ -137,6 +163,14 @@ export function FleetActionPage({
   const current = action === "upgrade" && release ? targets.filter((s) => !s.controlServer && runs(s, release)) : [];
   const out = new Set([...offline, ...control, ...current].map((s) => s.id));
   const acting = targets.filter((s) => !out.has(s.id));
+  const limitPools =
+    acting.length > 1 &&
+    (action === "docker" ||
+      action === "reboot" ||
+      action === "updates" ||
+      (action === "unit" &&
+        (unitVerb === "restart" || unitVerb === "stop") &&
+        ["docker", "docker.service", "docker.socket"].includes(unitName.trim())));
   const batchSize = Number.parseInt(batch, 10) > 0 ? Number.parseInt(batch, 10) : 0;
   const pauseMinutes = Number.parseFloat(pause) > 0 ? Number.parseFloat(pause) : 0;
   const waves = waveSizes(
@@ -147,11 +181,14 @@ export function FleetActionPage({
   );
   const unitOk = action !== "unit" || SERVICE_NAME.test(unitName.trim());
   // Each wave's servers, in the order the plan takes them, so every wave can name its own (#1049, F1).
-  const waveServers = splitWaves(acting, waves);
+  const waveServers = limitPools
+    ? poolWaves(acting, canary, batchSize, Number(perPool) || 1)
+    : splitWaves(acting, waves);
   const ready =
     acting.length > 0 &&
     unitOk &&
-    (action !== "docker" || version === docker.selected) &&
+    (!limitPools || validPoolLimit(perPool)) &&
+    (action !== "docker" || (version === docker.selected && (!moveDocker || placement.data === true))) &&
     (action !== "upgrade" || release !== undefined);
   const plan: PlanInput = {
     servers: picked ?? (search.selector ? undefined : all.map((s) => s.id)),
@@ -159,13 +196,14 @@ export function FleetActionPage({
     rollout: create(FleetRolloutSchema, {
       noCanary: !canary,
       batchSize,
+      ...(limitPools ? { perPool: Number(perPool) } : {}),
       keepGoing: !stopFirst,
       ...(pauseMinutes > 0 ? { pause: durationFromMs(Math.round(pauseMinutes * 60_000)) } : {}),
     }),
     action,
     version: docker.selected,
     everyUpdate,
-    drainFirst: drainFirst && all.length > 1,
+    drainFirst: action === "docker" ? moveDocker : drainFirst && all.length > 1,
     unitName: unitName.trim(),
     unitAction: UNIT_ACTIONS[unitVerb],
   };
@@ -203,17 +241,36 @@ export function FleetActionPage({
               value={action}
               dockerSummary={docker.summary}
               dockerChoice={
-                docker.options.length > 1 ? (
-                  <SelectField
-                    size="sm"
-                    label={t`Docker version`}
-                    value={version}
-                    options={docker.options}
-                    onChange={(e) => setVersion(e.target.value)}
-                  />
-                ) : docker.read.isError ? (
-                  <Button size="sm" onClick={() => docker.read.refetch()}>{t`Retry`}</Button>
-                ) : null
+                <>
+                  {docker.options.length > 1 ? (
+                    <SelectField
+                      size="sm"
+                      label={t`Docker version`}
+                      value={version}
+                      options={docker.options}
+                      onChange={(e) => setVersion(e.target.value)}
+                    />
+                  ) : docker.read.isError ? (
+                    <Button size="sm" onClick={() => docker.read.refetch()}>{t`Retry`}</Button>
+                  ) : null}
+                  {placement.data ? (
+                    <Switch
+                      checked={moveDocker}
+                      onChange={setMoveDocker}
+                      label={t`Move replicas off first`}
+                      description={t`Replicas move to other servers before the first wave and don't move back`}
+                    />
+                  ) : moveDocker && !docker.read.isPending && !placement.isFetching ? (
+                    <>
+                      <span className="fleet-rollout-one">
+                        {placement.isError || !placement.isSuccess
+                          ? t`Dockwell couldn't check which replicas can move`
+                          : t`No scheduled replica can move to a server outside this upgrade`}
+                      </span>
+                      <Button size="sm" onClick={() => setMoveDocker(false)}>{t`Plan without moving replicas`}</Button>
+                    </>
+                  ) : null}
+                </>
               }
               onChange={setAction}
               release={release}
@@ -238,7 +295,7 @@ export function FleetActionPage({
                     checked={drainFirst}
                     onChange={setDrainFirst}
                     label={t`Move replicas off first`}
-                    description={t`Each server's replicas move to servers this doesn't reboot, each new one healthy first`}
+                    description={t`Replicas move to other servers before the first wave and don't move back`}
                   />
                 ) : null
               }
@@ -298,6 +355,8 @@ export function FleetActionPage({
           <Step number={3} title={t`Rollout`} sub={t`How fast, and when to stop`}>
             <Rollout
               docker={action === "docker"}
+              perPool={limitPools ? perPool : undefined}
+              onPerPool={setPerPool}
               waves={waveServers}
               servers={acting.length}
               canary={canary}
@@ -667,9 +726,15 @@ function Actions({
   );
 }
 
+function validPoolLimit(value: string) {
+  return Number(value) > 0 && Number(value) <= 4294967295;
+}
+
 /** The rollout: its waves drawn as they'd run, the canary, the batch, the pause, and when it stops. */
 function Rollout({
   docker,
+  perPool,
+  onPerPool,
   waves,
   servers,
   canary,
@@ -683,6 +748,8 @@ function Rollout({
   onStopFirst,
 }: {
   docker: boolean;
+  perPool: string | undefined;
+  onPerPool: (v: string) => void;
   /** Each wave's servers, in the order the plan takes them. */
   waves: readonly (readonly Server[])[];
   /** How many servers take a step, as the preview has it. */
@@ -743,6 +810,27 @@ function Rollout({
           suffix={t`servers a wave`}
         />
       </div>
+      {perPool !== undefined ? (
+        <div className="fleet-rollout-row is-field">
+          <span className="fleet-rollout-label">{t`At most`}</span>
+          <TextField
+            aria-label={t`Servers per pool per wave`}
+            className="fleet-rollout-number"
+            inputMode="numeric"
+            size="sm"
+            value={perPool}
+            onChange={(e) => onPerPool(e.target.value.replace(/\D/g, ""))}
+            suffix={t`per pool in a wave`}
+            error={
+              validPoolLimit(perPool)
+                ? undefined
+                : Number(perPool) > 4294967295
+                  ? t`Enter a smaller limit to review the plan`
+                  : t`Enter at least 1 server per pool to review the plan`
+            }
+          />
+        </div>
+      ) : null}
       <div className="fleet-rollout-row is-field">
         <span className="fleet-rollout-label">{t`Pause`}</span>
         <TextField
@@ -804,6 +892,31 @@ function useWaveWords(): (wave: readonly Server[]) => string {
 /** How many servers a wave names before it counts the rest. */
 const WAVE_NAMES = 3;
 
+function dockerTarget(version: string) {
+  return version.includes(".") ? { version } : { major: Number(version) };
+}
+
+// Preview the same greedy assignment as the engine. The plan also
+// checks actual downtime, replicas, database pairs and domains.
+export function poolWaves(servers: Server[], canary: boolean, batch: number, limit: number) {
+  const result: Server[][] = [];
+  const size = batch || Math.ceil(servers.length / 4);
+  for (const server of servers) {
+    const pool = server.labels["pool"];
+    const wave = server.controlServer
+      ? undefined
+      : result.find(
+          (w, i) =>
+            (!canary || i > 0) &&
+            w.length < size &&
+            (pool === undefined || w.filter((s) => s.labels["pool"] === pool).length < limit),
+        );
+    if (wave) wave.push(server);
+    else result.push([server]);
+  }
+  return result;
+}
+
 /** The servers that take a step split into the waves the rollout has, in the order the plan takes them. */
 export function splitWaves(acting: readonly Server[], sizes: readonly number[]): Server[][] {
   if (sizes.length === 0) return acting.length > 0 ? [[...acting]] : [];
@@ -862,10 +975,14 @@ function ReviewPlan({ plan, ready }: { plan: PlanInput; ready: boolean }) {
   }[plan.action];
   const review = () => {
     setPlanning(true);
-    const set = { serverIds: plan.servers ?? [], selector: plan.servers ? "" : plan.selector, rollout: plan.rollout };
     sheet.open({
       kind: "plan",
-      make: async () => {
+      make: async (acceptDowntime = []) => {
+        const set = {
+          serverIds: plan.servers ?? [],
+          selector: plan.servers ? "" : plan.selector,
+          rollout: { ...plan.rollout, acceptDowntime },
+        };
         try {
           switch (plan.action) {
             case "updates":
@@ -875,7 +992,8 @@ function ReviewPlan({ plan, ready }: { plan: PlanInput; ready: boolean }) {
             case "docker":
               return await client.planDockerUpgrade({
                 ...set,
-                ...(plan.version.includes(".") ? { version: plan.version } : { major: Number(plan.version) }),
+                ...dockerTarget(plan.version),
+                drain: plan.drainFirst,
               });
             case "upgrade":
               return await client.planAgentUpgrade(set);

@@ -9,6 +9,7 @@ import {
   Connection,
   PlanAction,
   type PlanAgentUpgradeRequest,
+  type PlanDockerUpgradeRequest,
   type PlanSystemServiceActionRequest,
   type Server,
   StepEffect,
@@ -25,7 +26,7 @@ import { expectAccessible } from "../../test/a11y";
 import { places } from "../../test/apps";
 import { type Api, feed, onPhone, renderAt } from "../../test/render";
 import { aServer, changed, snapshotComplete } from "../../test/servers";
-import { fleetPlanError, splitWaves } from "./FleetActionPage";
+import { fleetPlanError, poolWaves, splitWaves } from "./FleetActionPage";
 import { agentRelease, waveSizes } from "./rollout";
 
 const build = (version: string) => create(BuildInfoSchema, { version });
@@ -111,7 +112,90 @@ describe("rollout", () => {
 });
 
 describe("New fleet action", () => {
-  it("reads apt only for Upgrade Docker and explains unavailable servers", async () => {
+  it("counts each pool separately, preserving the canary and the control server", () => {
+    const group = [alpha, bravo, charlie, delta, control];
+    expect(poolWaves(group, false, 3, 1)).toEqual([[alpha, delta], [bravo], [charlie], [control]]);
+    expect(poolWaves(group, true, 3, 2)).toEqual([[alpha], [bravo, charlie, delta], [control]]);
+  });
+
+  it.each([true, false])("offers moves only with spare placement capacity (%s)", async (canDrain) => {
+    const user = userEvent.setup();
+    const calls: PlanDockerUpgradeRequest[] = [];
+    renderFleetAction([alpha, bravo, delta], "/fleet-actions?servers=srv_a,srv_b&action=docker", {
+      docker: {
+        getDockerOverview: () => ({
+          serverSummaries: [alpha, bravo].map((s) => ({
+            serverId: s.id,
+            install: { kind: "docker-ce", version: "27.5.0", versions: ["27.5.1"], newestTested: 28 },
+          })),
+        }),
+      },
+      changes: {
+        planDockerUpgrade(req) {
+          calls.push(req);
+          return req.checkDrain ? { canDrain } : { change: planned("Upgrade Docker") };
+        },
+      },
+    });
+    await waitFor(() => expect(calls[0]?.checkDrain).toBe(true));
+    const move = { name: /Move replicas off first/ };
+    if (canDrain) {
+      const toggle = await screen.findByRole("switch", move);
+      expect(toggle).not.toBeChecked();
+      await user.click(toggle);
+    } else {
+      expect(screen.queryByRole("switch", move)).toBeNull();
+    }
+    const limit = screen.getByLabelText("Servers per pool per wave");
+    expect(limit).toHaveValue("1");
+    await user.clear(limit);
+    expect(screen.getByRole("button", { name: "Review plan" })).toBeDisabled();
+    expect(screen.getByText(/Enter at least 1 server per pool to review the plan/)).toBeVisible();
+    await user.type(limit, "2");
+    await user.click(screen.getByRole("button", { name: "Review plan" }));
+    await waitFor(() =>
+      expect(calls.at(-1)).toMatchObject({ checkDrain: false, drain: canDrain, rollout: { perPool: 2 } }),
+    );
+  });
+
+  it("explains why a requested move is unavailable and allows a plan without it", async () => {
+    const user = userEvent.setup();
+    renderFleetAction([alpha], "/fleet-actions?servers=srv_a&action=docker&drain=true", {
+      docker: {
+        getDockerOverview: () => ({
+          serverSummaries: [
+            {
+              serverId: alpha.id,
+              install: { kind: "docker-ce", version: "27.5.0", versions: ["27.5.1"], newestTested: 28 },
+            },
+          ],
+        }),
+      },
+      changes: { planDockerUpgrade: () => ({ canDrain: false }) },
+    });
+    expect(await screen.findByText("No scheduled replica can move to a server outside this upgrade")).toBeVisible();
+    const review = screen.getByRole("button", { name: "Review plan" });
+    expect(review).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Plan without moving replicas" }));
+    expect(review).toBeEnabled();
+  });
+
+  it("previews the pool limit for updates and Docker service restarts", async () => {
+    const user = userEvent.setup();
+    renderFleetAction([alpha, bravo, charlie], "/fleet-actions?selector=pool%3Aweb");
+    await user.type(await screen.findByLabelText("Servers in each wave"), "2");
+    const waves = screen.getByRole("list", { name: "Waves" });
+    expect(within(waves).getAllByRole("listitem")).toHaveLength(3);
+    await user.clear(screen.getByLabelText("Servers per pool per wave"));
+    await user.type(screen.getByLabelText("Servers per pool per wave"), "2");
+    expect(within(waves).getAllByRole("listitem")).toHaveLength(2);
+    await user.click(screen.getByRole("radio", { name: /Act on a system service/ }));
+    expect(screen.queryByLabelText("Servers per pool per wave")).toBeNull();
+    await user.type(screen.getByRole("textbox", { name: "System service" }), "docker.service");
+    expect(screen.getByLabelText("Servers per pool per wave")).toHaveValue("2");
+  });
+
+  it("reads package versions only for Upgrade Docker and explains unavailable servers", async () => {
     const user = userEvent.setup();
     const reads: boolean[] = [];
     renderFleetAction([control, alpha], "/fleet-actions?servers=srv_a", {

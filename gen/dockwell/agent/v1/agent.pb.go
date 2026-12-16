@@ -2783,8 +2783,10 @@ type Hello struct {
 	DockerUpgrades          bool   `protobuf:"varint,760,opt,name=docker_upgrades,json=dockerUpgrades,proto3" json:"docker_upgrades,omitempty"`
 	ControlStoreIndependent bool   `protobuf:"varint,767,opt,name=control_store_independent,json=controlStoreIndependent,proto3" json:"control_store_independent,omitempty"`
 	ControlStoreProblem     string `protobuf:"bytes,768,opt,name=control_store_problem,json=controlStoreProblem,proto3" json:"control_store_problem,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// Rechecks live-restore for pinned packages at apply and at each install.
+	ChecksInstallLiveRestore bool `protobuf:"varint,769,opt,name=checks_install_live_restore,json=checksInstallLiveRestore,proto3" json:"checks_install_live_restore,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *Hello) Reset() {
@@ -3529,6 +3531,13 @@ func (x *Hello) GetControlStoreProblem() string {
 		return x.ControlStoreProblem
 	}
 	return ""
+}
+
+func (x *Hello) GetChecksInstallLiveRestore() bool {
+	if x != nil {
+		return x.ChecksInstallLiveRestore
+	}
+	return false
 }
 
 // DesiredHeld is what an agent keeps of what its server should run.
@@ -30684,7 +30693,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x05Heard\x12\x12\n" +
 	"\x04last\x18\x01 \x01(\tR\x04last\"\n" +
 	"\n" +
-	"\bDraining\"\x84%\n" +
+	"\bDraining\"\xc4%\n" +
 	"\x05Hello\x12\x1e\n" +
 	"\n" +
 	"port_paths\x18\xa8\x05 \x01(\bR\tportPaths\x12@\n" +
@@ -30790,7 +30799,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x16preview_sanitized_seed\x18\xef\x05 \x01(\bR\x14previewSanitizedSeed\x12(\n" +
 	"\x0fdocker_upgrades\x18\xf8\x05 \x01(\bR\x0edockerUpgrades\x12;\n" +
 	"\x19control_store_independent\x18\xff\x05 \x01(\bR\x17controlStoreIndependent\x123\n" +
-	"\x15control_store_problem\x18\x80\x06 \x01(\tR\x13controlStoreProblem\"r\n" +
+	"\x15control_store_problem\x18\x80\x06 \x01(\tR\x13controlStoreProblem\x12>\n" +
+	"\x1bchecks_install_live_restore\x18\x81\x06 \x01(\bR\x18checksInstallLiveRestore\"r\n" +
 	"\vDesiredHeld\x123\n" +
 	"\x04held\x18\x01 \x03(\v2\x1f.dockwell.agent.v1.HeldResourceR\x04held\x12\x18\n" +
 	"\adamaged\x18\x02 \x01(\rR\adamaged\x12\x14\n" +

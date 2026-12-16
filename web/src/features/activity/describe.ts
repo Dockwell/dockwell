@@ -2000,6 +2000,14 @@ function describeChange(
  * panel's own words where it has them, else its author's.
  */
 export function shownSummary(change: Change, i18n: I18n, known: KnownNames = NO_NAMES): string {
+  const summary = changeTitle(change, i18n, known);
+  const accepted = change.plan?.waveConstraints.filter((r) => r.kind === "fleet" && r.acceptedDowntime);
+  if (!accepted?.length || change.elsewhere?.editsElsewhere) return summary;
+  const domains = new Intl.ListFormat(i18n.locale).format([...new Set(accepted.map((r) => r.name))].sort());
+  return i18n._(msg`${summary} · Downtime accepted for ${domains}`);
+}
+
+function changeTitle(change: Change, i18n: I18n, known: KnownNames): string {
   if (change.summaryMessage) return summaryMessageText(change.summaryMessage, change.summary, i18n);
   // What the change's own plan names is known too: its resources, its servers and what its notes name.
   const own = new Set<string>();

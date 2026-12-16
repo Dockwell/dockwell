@@ -2315,6 +2315,9 @@ msgstr "{subject} 迁移至 {where} 正在等待，因为无法读取区域记�
 msgid "{subject}'s move to {where} waits for other domains in the zone to join"
 msgstr "{subject} 迁移至 {where} 正在等待区域中的其他域名加入"
 
+msgid "{summary} · Downtime accepted for {domains}"
+msgstr "{summary} · 已接受 {domains} 停机"
+
 msgid "{target} could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion."
 msgstr "{target} 无法应用中继日志，当前无法写入。请打开变更查看并修复 SQL 错误，然后继续提升。"
 
@@ -14801,6 +14804,12 @@ msgstr "结果未知"
 msgid "Review new plan"
 msgstr "查看新计划"
 
+msgid "Review plan with downtime"
+msgstr "查看允许停机的计划"
+
+msgid "Review reboot with downtime"
+msgstr "查看允许停机的重启计划"
+
 msgid "Rolling back failed"
 msgstr "回滚失败"
 
@@ -14842,6 +14851,10 @@ msgstr "正在 {server} 上停止 {name}"
 
 msgid "That didn't apply"
 msgstr "未能应用"
+
+#. placeholder {0}: domains.join(", ")
+msgid "The availability check cannot pass without another ingress for {0}."
+msgstr "{0} 没有其他入口，无法通过可用性检查。"
 
 msgid "The change failed"
 msgstr "变更失败"
@@ -15536,6 +15549,9 @@ msgstr "{unsure, plural, other {# 个可能保持停止}}"
 msgid " for about {duration} s"
 msgstr "，预计约 {duration} 秒"
 
+msgid "Accept downtime for {name} or add an ingress, then plan again"
+msgstr "请接受 {name} 停机或添加一个入口，然后重新规划"
+
 msgid "Connections through this ingress drop, including WebSockets and uploads."
 msgstr "通过此入口的连接将断开，包括 WebSocket 和上传连接。"
 
@@ -15575,6 +15591,9 @@ msgstr "打开 {domain}"
 msgid "Package versions"
 msgstr "软件包版本"
 
+msgid "Pool membership or service, database or ingress placement changed. Stop and review a new plan"
+msgstr "服务器池成员或服务、数据库、入口的部署位置已更改。请停止并审核新计划"
+
 msgid "Promote replica"
 msgstr "提升副本"
 
@@ -15583,9 +15602,6 @@ msgstr "解除锁定"
 
 msgid "Restarts only after an error"
 msgstr "仅在出错后重启"
-
-msgid "Service, database or ingress placement changed. Stop and review a new plan"
-msgstr "服务、数据库或入口的部署位置已更改。请停止升级并查看新计划"
 
 msgid "Starts again by ID"
 msgstr "按 ID 重新启动"
@@ -15617,17 +15633,23 @@ msgstr "{name} 未通过 HTTPS 检查。升级后将跳过此检查"
 msgid "{name} goes down during the restart"
 msgstr "重启期间 {name} 将不可用"
 
+msgid "{name} goes down during the restart. Downtime accepted"
+msgstr "重启期间 {name} 将无法访问。已接受停机"
+
 msgid "{name} has no direct HTTPS check. Tunnel-only routes are skipped"
 msgstr "{name} 无法直接进行 HTTPS 检查。仅通过隧道访问的路由将跳过检查"
 
 msgid "{name} has no other healthy replica"
 msgstr "{name} 没有其他健康的副本"
 
-msgid "{name} has no other ingress. This step will wait"
-msgstr "{name} 没有其他入口。此步骤将等待"
+msgid "{name} has no other healthy replica. This step will wait"
+msgstr "{name} 没有其他健康副本。此步骤将等待"
 
 msgid "{name} has no other verified ingress"
 msgstr "{name} 没有其他通过验证的入口"
+
+msgid "{name} has no other verified ingress. This step will wait"
+msgstr "{name} 没有其他已验证的入口。此步骤将等待"
 
 msgid "{name} has no recent healthy report. Its health will not be checked after the upgrade"
 msgstr "{name} 最近没有健康报告。升级后将跳过其健康检查"
@@ -15646,6 +15668,9 @@ msgstr "重启期间 {name} 将停止"
 
 msgid "{name} uses HTTP. Routes without HTTPS aren't checked"
 msgstr "{name} 使用 HTTP。不会检查未启用 HTTPS 的路由"
+
+msgid "{name} waits because pool:{peer} has reached its limit of {service} per wave"
+msgstr "{name} 需要等待，因为 pool:{peer} 已达到每波 {service} 台的上限"
 
 msgid "{name} waits for its standby before writing"
 msgstr "{name} 将等待备用数据库就绪后再写入"
@@ -15998,6 +16023,9 @@ msgstr "可能切断对 {server} 的访问"
 msgid "Move network <0>{name}</0> on <1>{server}</1> out of the fleet range"
 msgstr "将 <1>{server}</1> 上的网络 <0>{name}</0> 移出集群地址段"
 
+msgid "Move replicas off first"
+msgstr "先移走副本"
+
 msgid "New image ID"
 msgstr "新镜像 ID"
 
@@ -16092,6 +16120,9 @@ msgstr "发送 <0>{0}</0>"
 #. placeholder {0}: action.timeoutSeconds || 10
 msgid "Send SIGTERM, then SIGKILL after {0} s"
 msgstr "发送 SIGTERM，等待 {0} 秒后发送 SIGKILL"
+
+msgid "Server reboots"
+msgstr "服务器将重启"
 
 msgid "Services these packages run may restart as they're installed. It can't be undone: what it installs stays installed"
 msgstr "这些软件包运行的服务可能会在安装时重启。此操作无法撤销：已安装的内容会保留"
@@ -27340,6 +27371,9 @@ msgstr "安装系统更新"
 msgid "Apply every OS update"
 msgstr "应用所有系统更新"
 
+msgid "At most"
+msgstr "最多"
+
 msgid "Auto: {auto}"
 msgstr "自动：{auto}"
 
@@ -27355,17 +27389,23 @@ msgstr "金丝雀"
 msgid "Docker version"
 msgstr "Docker 版本"
 
+msgid "Dockwell couldn't check which replicas can move"
+msgstr "Dockwell 无法检查哪些副本可以迁移"
+
 msgid "Draft"
 msgstr "草稿"
 
 msgid "Each server has its turn, and the change fails at the end"
 msgstr "每台服务器都会轮到，变更会在最后标记为失败"
 
-msgid "Each server's replicas move to servers this doesn't reboot, each new one healthy first"
-msgstr "每台服务器的副本先移到本次不重启的服务器上，每个新副本健康后才继续"
-
 msgid "Each wave's servers reboot together, and the next wave goes once they're back"
 msgstr "每一批的服务器一起重启，它们恢复后才开始下一批"
+
+msgid "Enter a smaller limit to review the plan"
+msgstr "请输入更小的上限以查看计划"
+
+msgid "Enter at least 1 server per pool to review the plan"
+msgstr "每个池至少填入 1 台服务器才能查看计划"
 
 msgid "Every server, or a label such as {example}"
 msgstr "所有服务器，或某个标签，例如 {example}"
@@ -27379,9 +27419,6 @@ msgstr "推进速度，以及何时停止"
 msgid "Minutes between waves"
 msgstr "每批之间的分钟数"
 
-msgid "Move replicas off first"
-msgstr "先移走副本"
-
 msgid "Never; fails at the end if any step did"
 msgstr "从不停止；若有步骤失败，最后标记为失败"
 
@@ -27390,6 +27427,9 @@ msgstr "新建集群操作"
 
 msgid "No region"
 msgstr "无区域"
+
+msgid "No scheduled replica can move to a server outside this upgrade"
+msgstr "没有可迁移到本次升级范围外服务器的调度副本"
 
 msgid "No server after it is touched"
 msgstr "之后的服务器都不会被改动"
@@ -27424,6 +27464,9 @@ msgstr "改为按标签选择"
 msgid "Pick servers, an action and a rollout. Nothing runs until you apply the plan."
 msgstr "选择服务器、操作和发布方式。在应用计划之前不会执行任何操作。"
 
+msgid "Plan without moving replicas"
+msgstr "不迁移副本，继续制定计划"
+
 msgid "Reboot"
 msgstr "重启"
 
@@ -27439,6 +27482,9 @@ msgstr "重新加载"
 msgid "Reload {service}"
 msgstr "重新加载 {service}"
 
+msgid "Replicas move to other servers before the first wave and don't move back"
+msgstr "副本会在第一批开始前迁移到其他服务器，之后不会迁回"
+
 msgid "Restart {service}"
 msgstr "重启 {service}"
 
@@ -27450,6 +27496,9 @@ msgstr "安全更新"
 
 msgid "Servers in each wave"
 msgstr "每批的服务器数"
+
+msgid "Servers per pool per wave"
+msgstr "每波每个池的服务器数"
 
 msgid "Servers targeted"
 msgstr "目标服务器"
@@ -27528,6 +27577,9 @@ msgstr "label:value"
 
 msgid "min between waves"
 msgstr "分钟（每批之间）"
+
+msgid "per pool in a wave"
+msgstr "台服务器（每批每池）"
 
 msgid "running"
 msgstr "运行中"

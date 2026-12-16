@@ -225,9 +225,10 @@ export function useInstall(server: Server, updates: ServerUpdates | undefined, r
       setFailure(undefined);
       sheet.open({
         kind: "plan",
-        make: async () => {
+        make: async (acceptDowntime) => {
           try {
             const res = await client.planInstallUpdates({
+              ...(acceptDowntime ? { rollout: { acceptDowntime } } : {}),
               serverIds: [server.id],
               ...("names" in ask ? { packages: [...ask.names].sort() } : { all: ask.all }),
             });

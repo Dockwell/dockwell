@@ -24,6 +24,8 @@ export interface FleetActionSearch {
   /** Choices from the CLI. The panel always asks for review before applying. */
   version?: string;
   batch?: string;
+  perPool?: string;
+  drain?: boolean;
   pause?: string;
   noCanary?: boolean;
   keepGoing?: boolean;

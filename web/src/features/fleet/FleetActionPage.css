@@ -136,6 +136,9 @@
 
 /* The card's own choice, such as which updates, under its words. */
 .fleet-action-card-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
   padding-inline-start: 29px;
 }
 

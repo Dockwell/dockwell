@@ -945,6 +945,10 @@ message FleetRollout {
   // Goes on to the next server after a step fails, in place of stopping the
   // change there. The change still fails, naming each server that did.
   bool keep_going = 4;
+  // Maximum servers from one pool per wave when containers stop. Defaults to one.
+  optional uint32 per_pool = 763;
+  // Accept downtime only for these fleet domains with just one ingress.
+  repeated string accept_downtime = 764;
 }
 
 // PlanRollout is how a planned change runs over its servers (ADR 0094).
@@ -2465,6 +2469,8 @@ message ServerPlan {
 
 // PlanStep is what applying does to one resource on one server.
 message PlanStep {
+  // Availability during a reboot or a Docker restart on this server.
+  repeated PlanNote availability = 769;
   HostToolboxPlan toolbox = 403;
   DockerDaemonPlan docker_daemon = 401;
   DockerStorageGuard docker_storage_guard = 402;
@@ -4222,11 +4228,17 @@ message PlanDockerUpgradeRequest {
   string summary = 4;
   string version = 5;
   uint32 major = 6;
+  // Move scheduled replicas outside this change before the first wave.
+  bool drain = 7;
+  // Check whether the scheduler can move replicas without creating a change.
+  bool check_drain = 8;
 }
 
 // PlanDockerUpgradeResponse carries the proposed change for review.
 message PlanDockerUpgradeResponse {
   Change change = 1;
+  // Present on a check only. A real plan checks placement again.
+  bool can_drain = 2;
 }
 
 // ManageDockerUpgradeRequest selects a held server and the recovery action to take.
@@ -4318,4 +4330,6 @@ message WaveConstraint {
   string database_id = 7;
   bool tunnel = 8;
   bool http_only = 9;
+  // The reviewed plan allows this single-ingress domain to go down.
+  bool accepted_downtime = 10;
 }
