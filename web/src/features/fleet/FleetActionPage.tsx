@@ -115,7 +115,7 @@ export function FleetActionPage({
   const [stopFirst, setStopFirst] = useState(!search.keepGoing);
   const release = agentRelease(all);
   const [version, setVersion] = useState(search.version ?? "");
-  const docker = useDockerVersions(targets.filter(connected), version);
+  const docker = useDockerVersions(action === "docker" ? targets.filter(connected) : [], version);
   const phone = useMediaQuery(PHONE_QUERY);
   const shared = useSharedServices(action === "unit" ? targets : []);
   const services = shared.names;
@@ -296,6 +296,7 @@ export function FleetActionPage({
           </Step>
           <Step number={3} title={t`Rollout`} sub={t`How fast, and when to stop`}>
             <Rollout
+              docker={action === "docker"}
               waves={waveServers}
               servers={acting.length}
               canary={canary}
@@ -667,6 +668,7 @@ function Actions({
 
 /** The rollout: its waves drawn as they'd run, the canary, the batch, the pause, and when it stops. */
 function Rollout({
+  docker,
   waves,
   servers,
   canary,
@@ -679,6 +681,7 @@ function Rollout({
   stopFirst,
   onStopFirst,
 }: {
+  docker: boolean;
   /** Each wave's servers, in the order the plan takes them. */
   waves: readonly (readonly Server[])[];
   /** How many servers take a step, as the preview has it. */
@@ -759,7 +762,11 @@ function Rollout({
           onChange={onStopFirst}
           label={t`A step fails`}
           description={
-            stopFirst ? t`No server after it is touched` : t`Each server has its turn, and the change fails at the end`
+            stopFirst
+              ? t`No server after it is touched`
+              : docker
+                ? t`Engine, app and route failures always stop the rollout`
+                : t`Each server has its turn, and the change fails at the end`
           }
         />
       </div>
@@ -994,7 +1001,13 @@ function Summary({
           <dt>{t`Pause`}</dt>
           <dd>{pauseMinutes > 0 ? t`${pauseMinutes} min between waves` : t`None`}</dd>
           <dt>{t`Stops`}</dt>
-          <dd>{stopFirst ? t`On the first step that fails` : t`Never; fails at the end if any step did`}</dd>
+          <dd>
+            {stopFirst
+              ? t`On the first step that fails`
+              : action === "docker"
+                ? t`On engine, app or route failure`
+                : t`Never; fails at the end if any step did`}
+          </dd>
         </dl>
         {review}
         <p className="fleet-summary-note">{t`The plan says what each server would do, before anything runs.`}</p>

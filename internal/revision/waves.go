@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/store"
@@ -20,7 +21,8 @@ import (
 // over, and a step that fails stops the change there unless KeepGoing. Within a
 // wave, servers go side by side, each server's own steps in their order.
 type Waves struct {
-	Held map[string]string `json:",omitempty"`
+	Held      map[string]string       `json:",omitempty"`
+	HeldNotes map[string]*v1.PlanNote `json:",omitempty"`
 	// Order is each wave's servers, by ID, in the order they go.
 	Order [][]string `json:",omitempty"`
 	// Pause is how long to wait between one wave's end and the next's start.

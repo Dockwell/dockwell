@@ -36,7 +36,10 @@ export function useDockerVersions(servers: Server[], choice: string) {
       const client = createClient(DockerService, transport);
       const rows = [];
       for (let i = 0; i < ids.length; i += 32) {
-        const result = await client.getDockerOverview({ serverIds: ids.slice(i, i + 32) }, { signal });
+        const result = await client.getDockerOverview(
+          { serverIds: ids.slice(i, i + 32), upgradeVersions: true },
+          { signal },
+        );
         rows.push(...result.serverSummaries);
       }
       return rows;
@@ -71,10 +74,28 @@ export function useDockerVersions(servers: Server[], choice: string) {
   const current = installs.length - count;
   const refused = servers.length - installs.length;
   const version = upgrades[0] ?? "";
+  const reasons = [
+    ...new Set(
+      (read.data ?? []).flatMap((s) => {
+        if (!s.install) return [t`upgrade the agent`];
+        const why = s.install.refusal;
+        if (!why) return [];
+        if (why.includes("static or not owned")) return [t`static or unsupported install`];
+        if (why.startsWith("snapd ")) return [t`Snap install`];
+        return [why.split(". ")[0] || why];
+      }),
+    ),
+  ];
+  if (read.data && read.data.length < servers.length) reasons.push(t`Docker did not answer`);
+  const why = reasons.join(", ");
+  const line =
+    version && upgrades.every((v) => v === version)
+      ? t`${count} to ${version}, ${current} already there`
+      : t`${count} upgrades, ${current} up to date`;
   const summary = read.data
-    ? version && upgrades.every((v) => v === version)
-      ? t`${count} to ${version}, ${current} already there, ${refused} unavailable`
-      : t`${count} upgrades, ${current} up to date, ${refused} unavailable`
+    ? refused
+      ? t`${line}, ${refused} can't: ${why}`
+      : line
     : t`Restart Docker in waves and verify each server`;
   return { options, selected, summary, read };
 }

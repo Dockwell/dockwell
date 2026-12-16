@@ -935,7 +935,7 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 			out, err = c.dockerImageList(ctx, ask)
 		default:
 			out, err = dockerInventoryList(ctx, c.cfg.Docker, ask)
-			if summary := out.GetOverview(); summary != nil && c.cfg.engineWorker != nil {
+			if summary := out.GetOverview(); summary != nil && ask.UpgradeVersions && c.cfg.engineWorker != nil {
 				_, version, inspectErr := c.cfg.Docker.UpgradeInfo(ctx)
 				if inspectErr != nil {
 					summary.Install = &dockwellv1.DockerInstall{Refusal: inspectErr.Error()}

@@ -21,6 +21,10 @@ var errDependentStore = errors.New("the control store may run in this server's D
 
 // Never send a DSN to another agent or put it in a plan or error.
 func (cfg *Config) checkControlStore(ctx context.Context) error {
+	return cfg.checkControlStoreAt(ctx, "/proc")
+}
+
+func (cfg *Config) checkControlStoreAt(ctx context.Context, proc string) error {
 	if cfg.ControlStore == "sqlite" {
 		return nil
 	}
@@ -47,7 +51,7 @@ func (cfg *Config) checkControlStore(ctx context.Context) error {
 		return errDependentStore
 	}
 	if strings.HasPrefix(host, "/") {
-		if hostPostgres("/proc", filepath.Join(host, ".s.PGSQL."+port), netip.Addr{}, 0) {
+		if hostPostgres(proc, filepath.Join(host, ".s.PGSQL."+port), netip.Addr{}, 0) {
 			return nil
 		}
 		return errDependentStore
@@ -93,7 +97,7 @@ func (cfg *Config) checkControlStore(ctx context.Context) error {
 			}
 		}
 	}
-	if !hostPostgres("/proc", "", ip, uint32(n)) {
+	if !hostPostgres(proc, "", ip, uint32(n)) {
 		return errDependentStore
 	}
 	return nil
@@ -111,14 +115,14 @@ func outsideDocker(ip netip.Addr, nets []docker.Network) bool {
 	return true
 }
 
-// A local proxy cannot establish independence. Require a unique listening
-// socket and a PostgreSQL executable in the host mount namespace and cgroup.
+// A local proxy cannot establish independence. All matching listeners (including both
+// wildcards) must belong to the same PostgreSQL process on the host.
 func hostPostgres(proc, socket string, ip netip.Addr, port uint32) bool {
 	files := []string{"tcp", "tcp6"}
 	if socket != "" {
 		files = []string{"unix"}
 	}
-	inode := ""
+	sockets := map[string]bool{}
 	for _, file := range files {
 		b, err := os.ReadFile(filepath.Join(proc, "net", file)) //nolint:gosec // Only the fixed kernel socket tables above.
 		if err != nil {
@@ -142,14 +146,14 @@ func hostPostgres(proc, socket string, ip netip.Addr, port uint32) bool {
 				}
 			}
 			if found != "" {
-				if inode != "" {
+				if found == "0" {
 					return false
 				}
-				inode = found
+				sockets["socket:["+found+"]"] = true
 			}
 		}
 	}
-	if inode == "" || inode == "0" {
+	if len(sockets) == 0 {
 		return false
 	}
 	namespace, err := os.Readlink(filepath.Join(proc, "1", "ns", "mnt"))
@@ -169,24 +173,32 @@ func hostPostgres(proc, socket string, ip netip.Addr, port uint32) bool {
 		if err != nil {
 			continue
 		}
+		owned := map[string]bool{}
 		for _, fd := range fds {
 			link, _ := os.Readlink(filepath.Join(dir, "fd", fd.Name()))
-			if link != "socket:["+inode+"]" {
+			if !sockets[link] {
 				continue
 			}
-			exe, _ := os.Readlink(filepath.Join(dir, "exe"))
-			ns, _ := os.Readlink(filepath.Join(dir, "ns", "mnt"))
-			group, err := os.ReadFile(filepath.Join(dir, "cgroup")) //nolint:gosec // Numeric pid under proc.
-			if err != nil || ns != namespace || filepath.Base(exe) != "postgres" || len(group) == 0 {
+			owned[link] = true
+		}
+		if len(owned) == 0 {
+			continue
+		}
+		if len(owned) != len(sockets) {
+			return false
+		}
+		exe, _ := os.Readlink(filepath.Join(dir, "exe"))
+		ns, _ := os.Readlink(filepath.Join(dir, "ns", "mnt"))
+		group, err := os.ReadFile(filepath.Join(dir, "cgroup")) //nolint:gosec // Numeric pid under proc.
+		if err != nil || ns != namespace || filepath.Base(exe) != "postgres" || len(group) == 0 {
+			return false
+		}
+		for _, part := range []string{"docker", "kubepods", "libpod", "containerd", "lxc"} {
+			if strings.Contains(string(group), part) {
 				return false
 			}
-			for _, part := range []string{"docker", "kubepods", "libpod", "containerd", "lxc"} {
-				if strings.Contains(string(group), part) {
-					return false
-				}
-			}
-			return true
 		}
+		return true
 	}
 	return false
 }

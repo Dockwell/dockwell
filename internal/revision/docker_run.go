@@ -110,27 +110,66 @@ func (e *Engine) dockerDrain(ctx context.Context, rules []*v1.WaveConstraint, se
 	return release, nil
 }
 
-func (e *Engine) dockerHealth(ctx context.Context, p *Plan, s *StepProgress, u *v1.HostDockerUpgrade, since time.Time, restored bool) error {
-	var problems []string
+// Take this before draining. An already failing check cannot tell us whether
+// the upgrade broke the app. Keep its exclusion visible on the plan and step.
+func (e *Engine) dockerSnapshot(ctx context.Context, rules []*v1.WaveConstraint, server string, u *v1.HostDockerUpgrade) *v1.DockerUpgradeProgress {
+	d := &v1.DockerUpgradeProgress{}
 	for _, c := range u.Containers {
-		if c.Managed && c.State == "running" && c.Environment != "" {
-			ref := resource.Ref{Kind: serviceKind, Scope: c.Environment, Name: c.Service}
-			if !e.dockerHealthy(ref, s.Server, since) {
-				problems = append(problems, ref.Name+" has no fresh healthy report. Check the service logs")
+		if !c.Managed || c.State != "running" || c.Environment == "" {
+			continue
+		}
+		ref := resource.Ref{Kind: serviceKind, Scope: c.Environment, Name: c.Service}
+		if e.dockerHealthy(ref, server, e.now().Add(-dockerFresh)) {
+			d.Checks = append(d.Checks, &v1.WaveConstraint{Kind: "service", Scope: c.Environment, Name: c.Service})
+		} else {
+			d.SkippedChecks = append(d.SkippedChecks, dockerNote("docker_skip_app", "%s has no recent healthy report. Its health will not be checked after the upgrade", c.Service))
+		}
+	}
+	for _, r := range rules {
+		if !slices.Contains(r.Servers, server) {
+			continue
+		}
+		switch r.Kind {
+		case "service":
+			if len(r.Servers) < 2 || u.Transaction.GetKeepsRunning() {
+				continue
+			}
+			if e.dockerRestored != nil && e.dockerRestored(ctx, resource.Ref{Kind: serviceKind, Scope: r.Scope, Name: r.Name}, server) {
+				d.Checks = append(d.Checks, &v1.WaveConstraint{Kind: "upstream", Scope: r.Scope, Name: r.Name})
+			} else {
+				d.SkippedChecks = append(d.SkippedChecks, dockerNote("docker_skip_upstream", "%s is missing from an ingress. Its upstreams will not be checked after the upgrade", r.Name))
+			}
+		case "route", "fleet":
+			switch {
+			case r.Tunnel:
+				d.SkippedChecks = append(d.SkippedChecks, dockerNote("docker_skip_tunnel", "%s has no direct HTTPS check. Tunnel-only routes are skipped", r.Name+r.Path))
+			case e.dockerProbe != nil && e.dockerProbe(ctx, server, r.Name, []string{r.Path}):
+				d.Checks = append(d.Checks, r)
+			default:
+				d.SkippedChecks = append(d.SkippedChecks, dockerNote("docker_skip_route", "%s did not pass its HTTPS check. It will not be checked after the upgrade", r.Name+r.Path))
 			}
 		}
 	}
-	for _, r := range p.WaveConstraints {
-		if !slices.Contains(r.Servers, s.Server) {
-			continue
-		}
-		if restored && r.Kind == "service" && len(r.Servers) > 1 {
-			if e.dockerRestored == nil || !e.dockerRestored(ctx, resource.Ref{Kind: serviceKind, Scope: r.Scope, Name: r.Name}, s.Server) {
+	return d
+}
+
+func (e *Engine) dockerHealth(ctx context.Context, s *StepProgress, since time.Time, restored bool) error {
+	var problems []string
+	for _, r := range s.DockerUpgrade.GetChecks() {
+		ref := resource.Ref{Kind: serviceKind, Scope: r.Scope, Name: r.Name}
+		switch r.Kind {
+		case "service":
+			if !e.dockerHealthy(ref, s.Server, since) {
+				problems = append(problems, r.Name+" has no fresh healthy report. Check the service logs")
+			}
+		case "upstream":
+			if restored && (e.dockerRestored == nil || !e.dockerRestored(ctx, ref, s.Server)) {
 				problems = append(problems, r.Name+" is missing from an ingress. Check its upstreams")
 			}
-		}
-		if restored && (r.Kind == "route" || r.Kind == "fleet") && (e.dockerProbe == nil || !e.dockerProbe(ctx, s.Server, r.Name, []string{r.Path})) {
-			problems = append(problems, fmt.Sprintf("%s%s failed its HTTPS serving check. Check the route and certificate", r.Name, r.Path))
+		case "route", "fleet":
+			if restored && (e.dockerProbe == nil || !e.dockerProbe(ctx, s.Server, r.Name, []string{r.Path})) {
+				problems = append(problems, fmt.Sprintf("%s%s failed its HTTPS serving check. Check the route and certificate", r.Name, r.Path))
+			}
 		}
 	}
 	if len(problems) > 0 {
@@ -166,20 +205,18 @@ func (e *Engine) engineReady(ctx context.Context, id, server string) (*v1.Docker
 	}
 }
 
-func (e *Engine) finishEngine(ctx context.Context, id string, p *Plan, s StepProgress, u *v1.HostDockerUpgrade, release func()) (*v1.DockerUpgradeProgress, error) {
+func (e *Engine) finishEngine(ctx context.Context, id string, s StepProgress, release func()) (*v1.DockerUpgradeProgress, error) {
 	d, err := e.engineReady(ctx, id, s.Server)
 	if err != nil {
 		return d, err
 	}
-	if d.Phase == "released" {
-		return d, nil
-	}
-	deadline := time.Unix(d.EngineReady, 0).Add(5 * time.Minute)
-	health, cancel := context.WithDeadline(ctx, deadline)
+	d = proto.CloneOf(d)
+	ready := time.Unix(d.EngineReady, 0)
+	health, cancel := context.WithDeadline(ctx, ready.Add(5*time.Minute))
 	defer cancel()
 	restored := false
 	for {
-		err = e.dockerHealth(health, p, &s, u, time.Unix(d.EngineReady, 0), restored)
+		err = e.dockerHealth(health, &s, ready, restored)
 		if err == nil && !restored {
 			if release != nil {
 				release()
@@ -187,24 +224,31 @@ func (e *Engine) finishEngine(ctx context.Context, id string, p *Plan, s StepPro
 			restored = true
 			continue
 		}
-		if err == nil {
-			// Only service and route health failures may continue under KeepGoing.
-			// An agent refusing release may have lost its engine or changed storage.
-			d = proto.CloneOf(d)
-			if _, err = e.dockerCall(health, s.Server, &agentv1.UpgradeDocker{Operation: "release", Change: id}); err != nil {
-				d.Fatal = true
-				return d, fmt.Errorf("the Docker final check failed: %w", err)
-			}
-			d.Held = false
-			d.Phase = "released"
-			return d, nil
+		if err == nil || health.Err() != nil {
+			break
 		}
 		select {
 		case <-health.Done():
-			return d, err
 		case <-time.After(time.Second):
 		}
 	}
+	// App failures stop the rollout but a fixing deploy must still be able to
+	// reach this server. Verify the engine with the step's own remaining time.
+	if d.Phase != "released" {
+		if _, checkErr := e.dockerCall(ctx, s.Server, &agentv1.UpgradeDocker{Operation: "release", Change: id}); checkErr != nil {
+			d.Fatal = true
+			return d, fmt.Errorf("the Docker final check failed: %w", checkErr)
+		}
+		d.Held = false
+		d.Phase = "released"
+	}
+	if d.Problem != "" {
+		err = errors.Join(errors.New(d.Problem), err)
+	}
+	if err != nil {
+		d.Fatal = true
+	}
+	return d, err
 }
 
 func (e *Engine) runDocker(ctx context.Context, c store.Change, p *Plan) error {
@@ -235,7 +279,12 @@ func (e *Engine) runDocker(ctx context.Context, c store.Change, p *Plan) error {
 		if e.isStopping() {
 			return ErrInterrupted
 		}
-		if saveErr := e.saveEngineStep(ctx, c.ID, i, StepWaiting, err.Error(), &v1.DockerUpgradeProgress{Phase: "gate"}); saveErr != nil {
+		d := &v1.DockerUpgradeProgress{Phase: "gate"}
+		var reason *dockerGateError
+		if errors.As(err, &reason) {
+			d.Gate = reason.note
+		}
+		if saveErr := e.saveEngineStep(ctx, c.ID, i, StepWaiting, err.Error(), d); saveErr != nil {
 			return saveErr
 		}
 		return ErrPending
@@ -305,18 +354,33 @@ func (e *Engine) runDocker(ctx context.Context, c store.Change, p *Plan) error {
 							break
 						}
 					}
+					dispatch := s.Started.IsZero()
+					var snapshot *v1.DockerUpgradeProgress
+					if dispatch {
+						snapshot = e.dockerSnapshot(life, p.WaveConstraints, s.Server, u)
+						snapshot.Phase, snapshot.Active, snapshot.Held = "dispatch", true, true
+					}
 					var release func()
-					if !u.Transaction.KeepsRunning && s.Started.IsZero() {
+					var resumeDrainErr error
+					if !u.Transaction.KeepsRunning {
 						f, err := e.dockerDrain(life, p.WaveConstraints, s.Server)
 						if err != nil {
-							drainErr, waitIndex = err, i
-							break
+							if dispatch {
+								drainErr, waitIndex = err, i
+								break
+							}
+							// The install may already be running. Collect its receipt even if
+							// the new control plane cannot reestablish the drain.
+							resumeDrainErr = err
+						} else {
+							release = sync.OnceFunc(f)
 						}
-						release = sync.OnceFunc(f)
-						if err := e.dockerGate(life, p, s.Server); err != nil {
-							release()
-							pending, waitIndex = err, i
-							break
+						if dispatch {
+							if err := e.dockerGate(life, p, s.Server); err != nil {
+								release()
+								pending, waitIndex = err, i
+								break
+							}
 						}
 					}
 					if e.isStopping() || (s.Started.IsZero() && stopDispatch.Load()) {
@@ -326,9 +390,9 @@ func (e *Engine) runDocker(ctx context.Context, c store.Change, p *Plan) error {
 						pending = ErrInterrupted
 						break
 					}
-					dispatch := s.Started.IsZero()
+
 					if dispatch {
-						if err := e.saveEngineStep(ctx, c.ID, i, StepRunning, "Installing Docker "+u.To, &v1.DockerUpgradeProgress{Phase: "dispatch", Held: true, Active: true}); err != nil {
+						if err := e.saveEngineStep(ctx, c.ID, i, StepRunning, "Installing Docker "+u.To, snapshot); err != nil {
 							if release != nil {
 								release()
 							}
@@ -353,7 +417,7 @@ func (e *Engine) runDocker(ctx context.Context, c store.Change, p *Plan) error {
 								_, err = e.dockerCall(limit, s.Server, &agentv1.UpgradeDocker{Operation: "start", Change: c.ID, Reviewed: u})
 							}
 							startErr := err
-							receipt, err = e.finishEngine(limit, c.ID, p, s, u, release)
+							receipt, err = e.finishEngine(limit, c.ID, s, release)
 							if receipt == nil && startErr != nil {
 								err = startErr
 							}
@@ -365,6 +429,12 @@ func (e *Engine) runDocker(ctx context.Context, c store.Change, p *Plan) error {
 							receipt = &v1.DockerUpgradeProgress{Held: true, Active: true, Fatal: true, Phase: "unknown"}
 						}
 						receipt = proto.CloneOf(receipt)
+						receipt.Checks = s.DockerUpgrade.GetChecks()
+						receipt.SkippedChecks = s.DockerUpgrade.GetSkippedChecks()
+						if resumeDrainErr != nil {
+							receipt.Fatal = true
+							err = errors.Join(err, resumeDrainErr)
+						}
 						if errors.Is(limit.Err(), context.DeadlineExceeded) {
 							receipt.Fatal = true
 							err = errors.New("upgrading Docker exceeded 15 minutes. Check the package transaction before releasing the hold")
@@ -471,9 +541,6 @@ func (e *Engine) ManageDockerUpgrade(ctx context.Context, id, server, action str
 		}
 		if err == nil {
 			u, err = e.dockerCall(ctx, server, &agentv1.UpgradeDocker{Operation: "verify", Change: id})
-		}
-		if err == nil {
-			err = e.dockerHealth(ctx, p, &s, u, e.now().Add(-30*time.Second), true)
 		}
 		if err == nil {
 			_, err = e.dockerCall(ctx, server, &agentv1.UpgradeDocker{Operation: "release", Change: id, Reviewed: u})

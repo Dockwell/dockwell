@@ -111,6 +111,34 @@ describe("rollout", () => {
 });
 
 describe("New fleet action", () => {
+  it("reads apt only for Upgrade Docker and explains unavailable servers", async () => {
+    const user = userEvent.setup();
+    const reads: boolean[] = [];
+    renderFleetAction([control, alpha], "/fleet-actions?servers=srv_a", {
+      docker: {
+        getDockerOverview(req) {
+          reads.push(req.upgradeVersions);
+          return {
+            serverSummaries: [
+              {
+                serverId: "srv_a",
+                install: {
+                  refusal:
+                    "the Docker engine is static or not owned by a supported package. Install Docker from an apt repository and plan again",
+                },
+              },
+            ],
+          };
+        },
+      },
+    });
+    const action = await screen.findByRole("radio", { name: /Upgrade Docker/ });
+    expect(reads).toEqual([]);
+    await user.click(action);
+    expect(await screen.findByText(/1 can't: static or unsupported install/)).toBeInTheDocument();
+    expect(reads).toEqual([true]);
+  });
+
   it("targets servers by a selector, draws the waves, and plans the action with the rollout", async () => {
     const user = userEvent.setup();
     const asked: PlanSystemServiceActionRequest[] = [];

@@ -102,13 +102,15 @@ Open each server's inventory and package versions. Check single-instance apps, d
 
 A patch can keep containers running when live-restore is already on and neither containerd nor runc changes. Otherwise, Dockwell restores managed containers by their original IDs. A paused container returns paused, a stopped one stays stopped, and a protected primary waits for its supervisor to verify its lease. Docker handles external containers according to their restart policies. Dockwell lists those left down.
 
-Type the plan's confirmation code and confirm with your passkey. The waves separate replicas, database pairs and ingresses for the same fleet domain. Before each restart, another replica must be healthy and another ingress must serve each fleet domain. If the change waits, restore availability and choose **Check again**, or **Stop** and make a new plan. An incomplete drain stops the upgrade before apt runs.
+Type the plan's confirmation code and confirm with your passkey. The waves separate replicas, database pairs and ingresses for the same fleet domain. Before each restart, another replica must be healthy and another ingress must serve each fleet domain. Dockwell waits up to two minutes for a peer to pass. If the change still waits, open the linked replicas or domain and choose **Check again** once another server can serve, or **Stop** and make a new plan. An incomplete drain stops the upgrade before apt runs.
 
 ### If a server fails
 
+The plan lists checks that are already failing or unavailable, including tunnel-only routes that Dockwell cannot probe through the tunnel. Dockwell records which checks pass just before the upgrade. If a previously healthy app or route fails afterward, the rollout stops even with `--keep-going`. You can deploy a fix on that server.
+
 Open the change in **Activity**. Check the named containers, service health and routes. Builds and other changes wait while the server is held. Even with `--keep-going`, a timeout or an unaccounted package transaction stops the rollout. A package install may still be running after 15 minutes. Check the unit and apt log before intervening.
 
-Dockwell never rolls Docker back automatically. A newer engine may have changed the data on disk. If the engine failed, review the journal and the manual recovery command on the step. Check backups and storage compatibility before considering a downgrade. After repair, choose **Release hold**. Dockwell checks the running engine, storage, inventory, services and ingress again. A failed check keeps the hold.
+Dockwell never rolls Docker back automatically. A newer engine may have changed the data on disk. If the engine failed, review the journal and the manual recovery command on the step. Check backups and storage compatibility before considering a downgrade. After repair, choose **Release hold**. Dockwell verifies the receipt, confirms the transaction ended, and checks the engine version, storage and recorded container IDs. A failed check keeps the hold. The engine must run either the requested version or the original version after manual recovery.
 
 ## Run an app on several servers
 

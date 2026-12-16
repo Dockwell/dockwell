@@ -474,6 +474,8 @@ message DockerServerSummary {
 message GetDockerOverviewRequest {
   // IDs or names, at most 32. Unset selects a lone server.
   repeated string server_ids = 1;
+  // Read apt package versions only for the Docker upgrade picker.
+  bool upgrade_versions = 760;
 }
 
 // GetDockerOverviewResponse lists the servers that answered and those that could not.

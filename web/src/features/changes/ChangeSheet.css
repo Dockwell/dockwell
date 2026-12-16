@@ -5,6 +5,11 @@
   overflow-wrap: anywhere;
 }
 
+.plan-engine-gate {
+  display: flex;
+  align-items: center;
+}
+
 .plan-engine summary {
   cursor: pointer;
   color: var(--ink-muted);

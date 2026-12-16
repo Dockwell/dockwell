@@ -246,6 +246,13 @@ export const flow: Flow = {
         .waitFor({ timeout: 15000 });
       await plan.getByText(/files.example.com goes down/).waitFor({ timeout: 5000 });
       await plan.locator(".plan-engine summary").first().click();
+      await plan
+        .getByText(/1 Dockwell service and 0 other containers stop/)
+        .first()
+        .waitFor();
+      const inventory = await plan.locator(".plan-engine details[open]").first().innerText();
+      if (!inventory.includes("production") || inventory.includes("env_"))
+        throw new Error("inventory must use the environment name");
       await capture("plan");
       step("Docker upgrade: the only other replica stops, so the canary must wait");
       const other = sockets.get("engine-2") ?? "";
@@ -258,24 +265,37 @@ export const flow: Flow = {
         .fill(await plan.locator("#plan-confirm-why code").innerText());
       await plan.getByRole("button", { name: /^Apply plan/ }).click();
       const again = plan.getByRole("button", { name: "Check again" });
-      await again.waitFor({ timeout: 20000 });
+      await again.waitFor({ timeout: 155000 });
+      await plan.getByRole("link", { name: "Open replicas for upgrade-demo" }).waitFor({ timeout: 10000 });
       if (servers.some((s) => existsSync(join(data, s, "version"))))
         throw new Error("an install ran before the gate opened");
+      const gate = plan.locator(".plan-group").first();
+      if ((await gate.getByText("Waiting", { exact: true }).count()) !== 1)
+        throw new Error("the gate must show Waiting once");
+      const href = await gate.getByRole("link", { name: "Open replicas for upgrade-demo" }).getAttribute("href");
+      if (!href?.endsWith("#replicas")) throw new Error("the gate must link to Replicas");
       await capture("gate");
-      step("Docker upgrade: restore the replica and check again. Its new start time must stop the next wave");
+      step(
+        "Docker upgrade: restore the replica. Its new start time must allow the next wave, but a changed state on the third server must stop it",
+      );
+      const third = sockets.get("engine-3") ?? "";
+      const local = (await dockerProbe(third)()).find((c) => c.service === "upgrade-local");
+      if (!local) throw new Error("third server's app is missing");
+      await dockerAct(third, local.id, "stop");
       await dockerAct(other, replica.id, "start");
       await page.waitForTimeout(6000);
       await again.click();
       await plan
         .getByText(/containers changed/)
         .first()
-        .waitFor({ timeout: 45000 });
+        .waitFor({ timeout: 120000 });
       await capture("stopped");
       if (
         !existsSync(join(data, "engine-1", "version")) ||
-        ["engine-2", "engine-3"].some((s) => existsSync(join(data, s, "version")))
+        !existsSync(join(data, "engine-2", "version")) ||
+        existsSync(join(data, "engine-3", "version"))
       )
-        throw new Error("the rollout failed to stop after the inventory changed");
+        throw new Error("the restored replica should pass and the changed state on engine-3 should stop the rollout");
     } catch (err) {
       console.error((await page.locator("body").innerText()).slice(-2500));
       throw err;

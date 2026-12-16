@@ -485,6 +485,11 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
   ],
   [/^Remove unused Docker images$/, "", (_, i18n) => i18n._(msg`Remove unused Docker images`)],
   [
+    /^Upgrade Docker on (.+?) to the selected releases$/,
+    "l",
+    ([, servers = ""], i18n) => i18n._(msg`Upgrade Docker on ${servers} to the selected releases`),
+  ],
+  [
     /^Upgrade Docker on (.+?) to (\S+)$/,
     "lw",
     ([, servers = "", version = ""], i18n) => i18n._(msg`Upgrade Docker on ${servers} to ${version}`),

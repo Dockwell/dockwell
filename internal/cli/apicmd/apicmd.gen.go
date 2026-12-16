@@ -2489,6 +2489,7 @@ func Methods() []*apicli.Method {
 			Effect:    v1.Effect_EFFECT_READ,
 			Fields: []apicli.Field{
 				{Path: "server_ids", Help: "IDs or names, at most 32. Unset selects a lone server."},
+				{Path: "upgrade_versions", Help: "Read apt package versions only for the Docker upgrade picker."},
 			},
 			Call: apicli.Unary[v1.GetDockerOverviewRequest, v1.GetDockerOverviewResponse](dockwellv1connect.DockerServiceGetDockerOverviewProcedure),
 		},

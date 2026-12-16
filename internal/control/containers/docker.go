@@ -103,7 +103,7 @@ func (h *Handler) GetDockerOverview(ctx context.Context, req *connect.Request[v1
 			defer func() { <-slots }()
 			session, state := h.dockerAgent(s)
 			if session != nil {
-				res, err := session.DockerList(ctx, &agentv1.DockerInventoryListCall{Overview: true})
+				res, err := session.DockerList(ctx, &agentv1.DockerInventoryListCall{Overview: true, UpgradeVersions: req.Msg.UpgradeVersions})
 				if summary := res.GetOverview(); err == nil && summary != nil {
 					summary.ServerId, summary.ExactTerminal = s.ID, session.ExactTerminal()
 					if session.DockerImageOperations() {

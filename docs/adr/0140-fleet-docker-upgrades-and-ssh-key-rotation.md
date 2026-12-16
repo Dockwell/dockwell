@@ -140,15 +140,15 @@ The agent never uses SSH. The SSH keys here belong to the people and tools that 
   4. every container in the record is in its recorded state, by ID, and each running Dockwell service is healthy by `HealthService`;
   5. each route the server's ingress serves passes fleet ingress's serving check, and each replica taken out of the ingress lists is back in them.
 
-  Services and routes have 5 minutes after the engine is up. What fails is named on the step, with a link to each.
+  **Amendment for slice 1.** The plan names failing or uncheckable services and routes. Immediately before draining, the control plane records which checks pass. Only those must pass again within 5 minutes of engine readiness. Tunnel-only routes are checked through their tunnel or skipped. A new app, upstream or route failure appears on the step and stops later waves even with `keep_going`. The server remains available for a fixing deploy.
 - **The hold outlasts the clock.** The step's limit is 15 minutes, as `RebootLimit`. But the server stays held while its package transaction is still active, past 15 minutes if it must, as the agent's receipt says.
-- **A timeout stops the change, whatever `keep_going` says.** A step past its limit, or one whose transaction is still active, fails the change. No other server's step starts and no later wave runs. `keep_going` covers failed health on a server whose engine came back, never a transaction nobody can account for.
-- **A failure stops the change** with `keep_going` off, as in ADR 0094. With it on, the change goes on (after the gate in section 5) and ends failed, naming each server that failed.
+- **A timeout stops the change, whatever `keep_going` says.** A step past its limit, or one whose transaction is still active, fails the change. No other server's step starts and no later wave runs.
+- **A failure stops the change** with `keep_going` off, as in ADR 0094. With it on, only failures outside the stop conditions above can continue past the gate in section 5. The change ends failed, naming each server that failed.
 - **No automatic downgrade.** Docker doesn't promise that an engine can go back over the data a newer one has touched.
   - **When the engine doesn't come back,** the step fails, and the server stays held. The step says what happened, with the engine's last log lines, and the exact command the agent would run to go back:
 
     `apt-get install --allow-downgrades docker-ce=5:27.3.1-1~debian.12~bookworm docker-ce-cli=5:27.3.1-1~debian.12~bookworm containerd.io=1.7.22-1`
-  - **Releasing the hold takes a fresh check.** **Release hold** runs the health checks above again. It lifts the hold only if they pass now, with whatever engine version the server runs and the storage unchanged. If they fail, the hold stays and the step says what still fails.
+  - **Releasing the hold takes a fresh check.** Only an active transaction, unreadable receipt, unresponsive or wrong engine, changed storage driver or snapshotter, or missing or replaced container ID keeps a server held. **Release hold** verifies those facts again, accepting the requested version or the recorded original after manual recovery.
   - **When only the apps' health fails,** the newer engine stays. A downgrade would restart everything again, for what is often the app's own fault.
   - **A manual Go back may come in a later slice,** only for version pairs the project has tested as compatible. It would also need the storage driver and snapshotter verified unchanged, every package for the earlier version cached, and a recent backup of the affected volumes. Anything else says it can't go back.
 

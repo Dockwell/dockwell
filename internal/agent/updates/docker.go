@@ -405,3 +405,19 @@ func (r *Reader) EngineLog(ctx context.Context) string {
 	text, _ := r.dockerTool(ctx, "/usr/bin/journalctl", "-u", "docker", "-n", "10", "--no-pager")
 	return lastLines(text)
 }
+
+// CheckDockerPins verifies an interrupted unit against dpkg's installed and
+// configured state. Never retry the transaction when its exit file is lost.
+func (r *Reader) CheckDockerPins(ctx context.Context, pins []*v1.PackageUpdate) error {
+	if len(pins) == 0 {
+		return errors.New("the Docker receipt has no package pins")
+	}
+	left, err := (&Installer{Reader: r}).left(ctx, pins)
+	if err != nil {
+		return err
+	}
+	if len(left) > 0 {
+		return fmt.Errorf("dpkg has not configured %s at %s", left[0].Name, left[0].Available)
+	}
+	return nil
+}

@@ -3153,6 +3153,9 @@ msgstr "在 {serverName} 上更新 {withRule} 并允许这些地址"
 msgid "Update {withRule} and allow {n}/{portProtocol} on {serverName}"
 msgstr "在 {serverName} 上更新 {withRule} 并允许 {n}/{portProtocol}"
 
+msgid "Upgrade Docker on {servers} to the selected releases"
+msgstr "将 {servers} 上的 Docker 升级到所选版本"
+
 msgid "Upgrade Docker on {servers} to {version}"
 msgstr "将 {servers} 上的 Docker 升级到 {version}"
 
@@ -15539,6 +15542,9 @@ msgstr "通过此入口的连接将断开，包括 WebSocket 和上传连接。"
 msgid "Docker restarts it"
 msgstr "Docker 会重启它"
 
+msgid "Dockwell"
+msgstr "Dockwell"
+
 msgid "Hold released"
 msgstr "已解除锁定"
 
@@ -15560,6 +15566,12 @@ msgstr "仅可手动恢复。降级可能损坏 Docker 数据。"
 msgid "New"
 msgstr "新建"
 
+msgid "Open replicas for {name}"
+msgstr "打开 {name} 的副本面板"
+
+msgid "Open {domain}"
+msgstr "打开 {domain}"
+
 msgid "Package versions"
 msgstr "软件包版本"
 
@@ -15571,6 +15583,9 @@ msgstr "解除锁定"
 
 msgid "Restarts only after an error"
 msgstr "仅在出错后重启"
+
+msgid "Service, database or ingress placement changed. Stop and review a new plan"
+msgstr "服务、数据库或入口的部署位置已更改。请停止升级并查看新计划"
 
 msgid "Starts again by ID"
 msgstr "按 ID 重新启动"
@@ -15590,8 +15605,53 @@ msgstr "卷使用本地存储。构建缓存会保留，构建将等待。"
 msgid "Waits for its database lease"
 msgstr "等待数据库租约"
 
-msgid "{managed} managed and {external} other containers stop"
-msgstr "{managed} 个托管容器和 {external} 个其他容器将停止"
+msgid "{external, plural, one {# other container} other {# other containers}}"
+msgstr "{external, plural, other {# 个其他容器}}"
+
+msgid "{managed, plural, one {# Dockwell service} other {# Dockwell services}}"
+msgstr "{managed, plural, other {# 个 Dockwell 服务}}"
+
+msgid "{name} did not pass its HTTPS check. It will not be checked after the upgrade"
+msgstr "{name} 未通过 HTTPS 检查。升级后将跳过此检查"
+
+msgid "{name} goes down during the restart"
+msgstr "重启期间 {name} 将不可用"
+
+msgid "{name} has no direct HTTPS check. Tunnel-only routes are skipped"
+msgstr "{name} 无法直接进行 HTTPS 检查。仅通过隧道访问的路由将跳过检查"
+
+msgid "{name} has no other healthy replica"
+msgstr "{name} 没有其他健康的副本"
+
+msgid "{name} has no other ingress. This step will wait"
+msgstr "{name} 没有其他入口。此步骤将等待"
+
+msgid "{name} has no other verified ingress"
+msgstr "{name} 没有其他通过验证的入口"
+
+msgid "{name} has no recent healthy report. Its health will not be checked after the upgrade"
+msgstr "{name} 最近没有健康报告。升级后将跳过其健康检查"
+
+msgid "{name} is missing from an ingress. Its upstreams will not be checked after the upgrade"
+msgstr "部分入口缺少 {name}。升级后将跳过其上游检查"
+
+msgid "{name} keeps serving from {peer}"
+msgstr "{peer} 将继续为 {name} 提供服务"
+
+msgid "{name} pauses writes during the restart"
+msgstr "重启期间 {name} 将暂停写入"
+
+msgid "{name} stops during the restart"
+msgstr "重启期间 {name} 将停止"
+
+msgid "{name} waits for its standby before writing"
+msgstr "{name} 将等待备用数据库就绪后再写入"
+
+msgid "{name} waits for {peer} because both serve {service}"
+msgstr "{name} 与 {peer} 都为 {service} 提供服务，因此 {name} 将等待 {peer}"
+
+msgid "{services} and {others} stop"
+msgstr "{services}和{others}将停止"
 
 msgid "Details"
 msgstr "详细信息"
@@ -15850,6 +15910,11 @@ msgstr "Docker 将停止 {0} 个正在运行的容器。其中 {1} 个可能不�
 
 #. placeholder {0}: step.dockerUpgrade.from
 #. placeholder {1}: step.dockerUpgrade.to
+msgid "Docker {0} → {1}"
+msgstr "Docker {0} → {1}"
+
+#. placeholder {0}: step.dockerUpgrade.from
+#. placeholder {1}: step.dockerUpgrade.to
 msgid "Docker {0} → {1} on {server}"
 msgstr "{server} 上的 Docker {0} → {1}"
 
@@ -16064,11 +16129,11 @@ msgstr "第 {wave} 批"
 msgid "a step that fails doesn't stop the rest, and the change fails at the end"
 msgstr "某一步失败不会中止其余步骤，变更会在最后标记为失败"
 
+msgid "an engine, app or route failure stops the rollout"
+msgstr "引擎、应用或路由故障会停止升级"
+
 msgid "one server per wave"
 msgstr "每批一台服务器"
-
-msgid "only an app health failure allows the next wave"
-msgstr "仅在应用健康检查失败时允许继续下一批"
 
 msgid "the first step that fails stops the change, and no server after it is touched"
 msgstr "第一个失败的步骤会中止变更，之后的服务器都不会被改动"
@@ -27302,6 +27367,9 @@ msgstr "每台服务器的副本先移到本次不重启的服务器上，每个
 msgid "Each wave's servers reboot together, and the next wave goes once they're back"
 msgstr "每一批的服务器一起重启，它们恢复后才开始下一批"
 
+msgid "Engine, app and route failures always stop the rollout"
+msgstr "引擎、应用或路由故障始终会停止升级"
+
 msgid "Every server, or a label such as {example}"
 msgstr "所有服务器，或某个标签，例如 {example}"
 
@@ -27340,6 +27408,9 @@ msgstr "没有服务器需要执行步骤，因此不分批"
 
 msgid "OS updates"
 msgstr "系统更新"
+
+msgid "On engine, app or route failure"
+msgstr "引擎、应用或路由出现故障时"
 
 msgid "On the first step that fails"
 msgstr "第一个步骤失败时"
@@ -27578,6 +27649,9 @@ msgstr "{more, plural, other {{named} 等另外 # 台}}"
 msgid "{who} · {ago}"
 msgstr "{who} · {ago}"
 
+msgid "Docker did not answer"
+msgstr "Docker 未响应"
+
 msgid "Newest in each server's major"
 msgstr "各服务器当前主版本中的最新版"
 
@@ -27587,17 +27661,29 @@ msgstr "最新的 {n}.x"
 msgid "Restart Docker in waves and verify each server"
 msgstr "分批重启 Docker 并验证每台服务器"
 
+msgid "Snap install"
+msgstr "通过 Snap 安装"
+
+msgid "static or unsupported install"
+msgstr "静态安装或安装方式不受支持"
+
+msgid "upgrade the agent"
+msgstr "请升级代理"
+
 msgid "{choice} · unavailable for this set"
 msgstr "{choice} · 不适用于所选服务器"
 
-msgid "{count} to {version}, {current} already there, {refused} unavailable"
-msgstr "{count} 台升级到 {version}，{current} 台已是该版本，{refused} 台不可用"
+msgid "{count} to {version}, {current} already there"
+msgstr "{count} 台升级到 {version}，{current} 台已是该版本"
 
-msgid "{count} upgrades, {current} up to date, {refused} unavailable"
-msgstr "{count} 台升级，{current} 台已是最新版，{refused} 台不可用"
+msgid "{count} upgrades, {current} up to date"
+msgstr "{count} 台升级，{current} 台已是最新版"
 
 msgid "{label} · Dockwell hasn't tested Docker {n} yet"
 msgstr "{label} · Dockwell 尚未测试 Docker {n}"
+
+msgid "{line}, {refused} can't: {why}"
+msgstr "{line}，{refused} 台无法升级，原因是{why}"
 
 msgid "Asked from {askedFrom}: an address limit that lets in this server or private networks can't be seen."
 msgstr "从 {askedFrom} 发出请求：放行本服务器或私有网络的地址限制无法从这里看出。"
@@ -30608,9 +30694,6 @@ msgstr "应用 {0}"
 #. placeholder {0}: server.name
 msgid "Containers on {0}"
 msgstr "{0} 上的容器"
-
-msgid "Dockwell"
-msgstr "Dockwell"
 
 msgid "Filter by name, PID or user"
 msgstr "按名称、PID 或用户筛选"
@@ -34135,9 +34218,6 @@ msgstr "只要 DNS 指向这里，并且端口 80 和 443 能到达这台服务�
 
 msgid "Only the owner sets it."
 msgstr "只有所有者可以设置。"
-
-msgid "Open {domain}"
-msgstr "打开 {domain}"
 
 msgid "Passkeys belong to the address they were made on: open it, and add one there."
 msgstr "通行密钥属于创建它的地址：请打开该地址，并在那里添加一个。"

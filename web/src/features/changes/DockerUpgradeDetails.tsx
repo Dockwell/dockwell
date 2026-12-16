@@ -7,10 +7,13 @@ import {
   DatabaseService,
   type HostDockerUpgrade,
   type Plan,
+  type PlanNote,
   type StepProgress,
   StepState,
 } from "@dockwell/api";
 import { Button } from "@dockwell/ui";
+import type { I18n } from "@lingui/core";
+import { msg, plural } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
@@ -18,11 +21,63 @@ import { useServices } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "./ChangeSheet";
 
+/** Keep the server's text for a newer reason this panel does not know yet. */
+export function dockerNoteText(note: PlanNote, i18n: I18n) {
+  const [name = "", peer = "", service = ""] = note.names;
+  switch (note.reason) {
+    case "docker_wait":
+      return i18n._(msg`${name} waits for ${peer} because both serve ${service}`);
+    case "docker_stop":
+      return i18n._(msg`${name} stops during the restart`);
+    case "docker_serving":
+      return i18n._(msg`${name} keeps serving from ${peer}`);
+    case "docker_writes":
+      return i18n._(msg`${name} pauses writes during the restart`);
+    case "docker_standby":
+      return i18n._(msg`${name} waits for its standby before writing`);
+    case "docker_ingress_wait":
+      return i18n._(msg`${name} has no other ingress. This step will wait`);
+    case "docker_down":
+      return i18n._(msg`${name} goes down during the restart`);
+    case "docker_skip_app":
+      return i18n._(msg`${name} has no recent healthy report. Its health will not be checked after the upgrade`);
+    case "docker_skip_upstream":
+      return i18n._(msg`${name} is missing from an ingress. Its upstreams will not be checked after the upgrade`);
+    case "docker_skip_route":
+      return i18n._(msg`${name} did not pass its HTTPS check. It will not be checked after the upgrade`);
+    case "docker_skip_tunnel":
+      return i18n._(msg`${name} has no direct HTTPS check. Tunnel-only routes are skipped`);
+    case "docker_replica_gate":
+      return i18n._(msg`${name} has no other healthy replica`);
+    case "docker_ingress_gate":
+      return i18n._(msg`${name} has no other verified ingress`);
+    case "docker_placement":
+      return i18n._(msg`Service, database or ingress placement changed. Stop and review a new plan`);
+    default:
+      return note.message;
+  }
+}
+
+function DockerGateLink({ gate }: { gate: PlanNote }) {
+  const { t } = useLingui();
+  const services = useServices().data;
+  const domain = gate.names[0];
+  if (gate.reason === "docker_ingress_gate" && domain)
+    return <Link to="/domains" search={{ q: domain }}>{t`Open ${domain}`}</Link>;
+  const ref = gate.resource;
+  const service = ref && services?.find((s) => s.resource?.scope === ref.scope && s.resource?.name === ref.name);
+  if (!service || !ref) return null;
+  const name = ref.name;
+  return (
+    <Link to="/apps/$serviceId" params={{ serviceId: service.id }} hash="replicas">{t`Open replicas for ${name}`}</Link>
+  );
+}
+
 /** The checked services and routes on a failed host, using the same
  * resource scope and service name as the availability check. */
 export function DockerFailureLinks({ plan, serverId }: { plan: Plan; serverId: string }) {
   const services = useServices().data;
-  const server = plan.servers.find((s) => s.serverId === serverId);
+  const { t } = useLingui();
   const rules = plan.waveConstraints.filter((r) => r.servers.includes(serverId));
   const apps = services?.filter((s) =>
     rules.some(
@@ -34,7 +89,7 @@ export function DockerFailureLinks({ plan, serverId }: { plan: Plan; serverId: s
   return (
     <div className="plan-lead plan-links">
       <Link to="/servers/$serverId" params={{ serverId }}>
-        {server?.serverName || serverId}
+        {t`Open server`}
       </Link>
       {apps?.map((s) => (
         <Link key={s.id} to="/apps/$serviceId" params={{ serviceId: s.id }}>
@@ -89,7 +144,7 @@ export function DockerUpgradeDetails({
   serverId: string;
   changeId: string;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const transport = useTransport();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -111,8 +166,16 @@ export function DockerUpgradeDetails({
   const keeps = u.transaction?.keepsRunning;
   const duration = u.restartSeconds;
   const count = u.containers.length;
-  const managed = u.containers.filter((c) => c.managed && c.state !== "stopped").length;
-  const external = u.containers.filter((c) => !c.managed && c.state !== "stopped").length;
+  const active = u.containers.filter((c) => c.state !== "stopped");
+  const managed = active.filter((c) => c.managed && c.environment).length;
+  const external = active.length - managed;
+  const services = plural(managed, { one: "# Dockwell service", other: "# Dockwell services" });
+  const others = plural(external, { one: "# other container", other: "# other containers" });
+  const dispatched = live?.startTime !== undefined && d !== undefined;
+  const notes = dispatched
+    ? [...u.downtimeNotes.filter((n) => !n.reason.startsWith("docker_skip_")), ...d.skippedChecks]
+    : u.downtimeNotes;
+  const lines = u.downtimeNotes.length || notes.length ? notes.map((n) => dockerNoteText(n, i18n)) : u.downtime;
   return (
     <div className="plan-install plan-engine">
       {live?.state === StepState.FAILED && d?.problem && !released ? (
@@ -122,9 +185,12 @@ export function DockerUpgradeDetails({
         <span key={n}>{n}</span>
       ))}
       {canManage && d?.phase === "gate" ? (
-        <div>
-          <Button size="sm" loading={busy} onClick={() => manage("check")}>{t`Check again`}</Button>{" "}
-          <Button size="sm" disabled={busy} onClick={() => manage("stop")}>{t`Stop`}</Button>
+        <div className="plan-links plan-engine-gate">
+          {d.gate ? <DockerGateLink gate={d.gate} /> : null}{" "}
+          <span>
+            <Button size="sm" loading={busy} onClick={() => manage("check")}>{t`Check again`}</Button>{" "}
+            <Button size="sm" disabled={busy} onClick={() => manage("stop")}>{t`Stop`}</Button>
+          </span>
         </div>
       ) : null}
       {live?.state === StepState.FAILED && d?.held && !released ? (
@@ -150,13 +216,13 @@ export function DockerUpgradeDetails({
       ) : (
         <>
           <strong>
-            {t`${managed} managed and ${external} other containers stop`}
+            {t`${services} and ${others} stop`}
             {duration ? t` for about ${duration} s` : null}
           </strong>
           <span>{t`Connections through this ingress drop, including WebSockets and uploads.`}</span>
         </>
       )}
-      {u.downtime.map((line) => (
+      {lines.map((line) => (
         <span key={line}>{line}</span>
       ))}
       {u.controlAccess ? (
@@ -192,7 +258,8 @@ export function DockerUpgradeDetails({
                   <strong>{c.managed ? c.service || c.name : c.name}</strong>
                   <code title={c.id}>{c.id.slice(0, 12)}</code>
                   <span>
-                    {c.project || "Docker"} · {c.state} · {c.effective}
+                    {c.environmentName || (c.environment ? t`Dockwell` : c.project || "Docker")} · {c.state} ·{" "}
+                    {c.effective}
                     {c.configured !== c.effective ? ` (${c.configured})` : ""}
                   </span>
                   <span>{fate}</span>

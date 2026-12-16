@@ -1730,9 +1730,11 @@ func (x *DockerServerSummary) GetInstall() *DockerInstall {
 type GetDockerOverviewRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// IDs or names, at most 32. Unset selects a lone server.
-	ServerIds     []string `protobuf:"bytes,1,rep,name=server_ids,json=serverIds,proto3" json:"server_ids,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ServerIds []string `protobuf:"bytes,1,rep,name=server_ids,json=serverIds,proto3" json:"server_ids,omitempty"`
+	// Read apt package versions only for the Docker upgrade picker.
+	UpgradeVersions bool `protobuf:"varint,760,opt,name=upgrade_versions,json=upgradeVersions,proto3" json:"upgrade_versions,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *GetDockerOverviewRequest) Reset() {
@@ -1770,6 +1772,13 @@ func (x *GetDockerOverviewRequest) GetServerIds() []string {
 		return x.ServerIds
 	}
 	return nil
+}
+
+func (x *GetDockerOverviewRequest) GetUpgradeVersions() bool {
+	if x != nil {
+		return x.UpgradeVersions
+	}
+	return false
 }
 
 // GetDockerOverviewResponse lists the servers that answered and those that could not.
@@ -6334,10 +6343,11 @@ const file_dockwell_v1_docker_proto_rawDesc = "" +
 	"\tattention\x18\x10 \x03(\v2\x19.dockwell.v1.DockerObjectR\tattention\x12J\n" +
 	"\x10image_operations\x18\x11 \x01(\v2\x1f.dockwell.v1.DockerImageSupportR\x0fimageOperations\x125\n" +
 	"\ainstall\x18\xf8\x05 \x01(\v2\x1a.dockwell.v1.DockerInstallR\ainstallB\x0f\n" +
-	"\r_live_restore\"9\n" +
+	"\r_live_restore\"e\n" +
 	"\x18GetDockerOverviewRequest\x12\x1d\n" +
 	"\n" +
-	"server_ids\x18\x01 \x03(\tR\tserverIds\"\xaa\x01\n" +
+	"server_ids\x18\x01 \x03(\tR\tserverIds\x12*\n" +
+	"\x10upgrade_versions\x18\xf8\x05 \x01(\bR\x0fupgradeVersions\"\xaa\x01\n" +
 	"\x19GetDockerOverviewResponse\x12K\n" +
 	"\x10server_summaries\x18\x01 \x03(\v2 .dockwell.v1.DockerServerSummaryR\x0fserverSummaries\x12@\n" +
 	"\vunavailable\x18\x02 \x03(\v2\x1e.dockwell.v1.DockerUnavailableR\vunavailable\"\xa7\x03\n" +

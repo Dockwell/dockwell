@@ -54,6 +54,16 @@ func (e *Engine) PreviewDockerUpgrade(ctx context.Context, server, version strin
 	}
 	// Restart estimates are historical facts, frozen with this review.
 	err = e.db.View(ctx, func(tx *store.Tx) error {
+		for _, c := range u.Containers {
+			if c.Environment == "" {
+				continue
+			}
+			env, err := tx.GetResourceByID(ctx, c.Environment)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+			c.EnvironmentName = env.Name
+		}
 		changes, err := tx.ListApplyingAndRecentFleetChanges(ctx, []string{server}, []string{store.FleetDockerUpgrade}, time.Time{})
 		if err != nil {
 			return err
@@ -144,6 +154,10 @@ func (e *Engine) dockerTopologyIn(ctx context.Context, tx *store.Tx, servers []s
 			case *spec.Route:
 				rule.Name = x.GetDomain()
 				rule.Path = cmp.Or(x.GetPath(), "/")
+				way := x.GetPublish().GetWay()
+				// A route whose TLS terminates at a tunnel or proxy cannot be
+				// checked directly against the server's public HTTPS address.
+				rule.Tunnel = x.GetTls() == "off" || way == spec.RouteWay_ROUTE_WAY_SERVER_TUNNEL || way == spec.RouteWay_ROUTE_WAY_OWN_TUNNEL
 				if x.GetFleet() != nil {
 					rule.Kind = "fleet"
 				}
@@ -165,8 +179,16 @@ func sameTopology(a, b []*v1.WaveConstraint) bool {
 	return slices.EqualFunc(a, b, func(a, b *v1.WaveConstraint) bool { return proto.Equal(a, b) })
 }
 
+func dockerNote(key, format string, names ...string) *v1.PlanNote {
+	args := make([]any, len(names))
+	for i := range names {
+		args[i] = names[i]
+	}
+	return &v1.PlanNote{Reason: key, Names: names, Named: true, Message: fmt.Sprintf(format, args...)}
+}
+
 func dockerPartition(r *Rollout, control string, rules []*v1.WaveConstraint, names map[string]string) *Waves {
-	w := &Waves{Pause: r.Pause, KeepGoing: r.KeepGoing, Held: map[string]string{}}
+	w := &Waves{Pause: r.Pause, KeepGoing: r.KeepGoing, Held: map[string]string{}, HeldNotes: map[string]*v1.PlanNote{}}
 	batch := cmp.Or(r.Batch, (len(r.Servers)+3)/4)
 	first := 0
 	for _, id := range r.Servers {
@@ -184,25 +206,26 @@ func dockerPartition(r *Rollout, control string, rules []*v1.WaveConstraint, nam
 			if len(wave) >= batch {
 				continue
 			}
-			reason := ""
+			var reason *v1.PlanNote
 			for _, rule := range rules {
 				if !slices.Contains(rule.Servers, id) {
 					continue
 				}
 				for _, peer := range wave {
 					if slices.Contains(rule.Servers, peer) {
-						reason = fmt.Sprintf("%s waits for %s because both serve %s", names[id], names[peer], rule.Name)
+						reason = dockerNote("docker_wait", "%s waits for %s because both serve %s", names[id], names[peer], rule.Name)
 						break
 					}
 				}
-				if reason != "" {
+				if reason != nil {
 					break
 				}
 			}
-			if reason == "" {
+			if reason == nil {
 				break
 			}
-			w.Held[id] = reason
+			w.Held[id] = reason.Message
+			w.HeldNotes[id] = reason
 		}
 		if i == len(w.Order) {
 			w.Order = append(w.Order, nil)
@@ -250,7 +273,13 @@ func (e *Engine) freezeDocker(ctx context.Context, p *Plan, with planWith) error
 		if u.Control != (server == e.ControlServer()) || p.Waves.waveOf(server) == 0 {
 			return fault.New(ErrPlanChanged, "The control server or rollout changed. Plan again")
 		}
+		// Observations in the reviewed plan stay frozen when apply checks the
+		// fingerprint. Dispatch takes a separate, durable snapshot.
+		if with.waves != nil {
+			continue
+		}
 		u.Downtime = nil
+		u.DowntimeNotes = nil
 		if u.Control {
 			u.ControlAccess = "ssh -L 7600:127.0.0.1:7600 you@" + names[server]
 		}
@@ -265,30 +294,35 @@ func (e *Engine) freezeDocker(ctx context.Context, p *Plan, with planWith) error
 						others = append(others, names[id])
 					}
 				}
-				line := rule.Name + " stops during the restart"
+				line := dockerNote("docker_stop", "%s stops during the restart", rule.Name)
 				switch rule.Kind {
 				case "service":
 					if len(others) > 0 {
-						line = rule.Name + " keeps serving from " + strings.Join(others, ", ")
+						line = dockerNote("docker_serving", "%s keeps serving from %s", rule.Name, strings.Join(others, ", "))
 					}
 				case "primary":
-					line = rule.Name + " pauses writes during the restart"
+					line = dockerNote("docker_writes", "%s pauses writes during the restart", rule.Name)
 				case "pair":
 					if rule.Primary == server {
 						continue
 					}
-					line = rule.Name + " waits for its standby before writing"
+					line = dockerNote("docker_standby", "%s waits for its standby before writing", rule.Name)
 				case "fleet":
 					if len(others) == 0 {
-						line = rule.Name + " has no other ingress. This step will wait"
+						line = dockerNote("docker_ingress_wait", "%s has no other ingress. This step will wait", rule.Name)
 					} else {
-						line = rule.Name + " keeps serving from " + strings.Join(others, ", ")
+						line = dockerNote("docker_serving", "%s keeps serving from %s", rule.Name, strings.Join(others, ", "))
 					}
 				case "route":
-					line = rule.Name + " goes down during the restart"
+					line = dockerNote("docker_down", "%s goes down during the restart", rule.Name)
 				}
-				u.Downtime = append(u.Downtime, line)
+				u.DowntimeNotes = append(u.DowntimeNotes, line)
 			}
+		}
+		snapshot := e.dockerSnapshot(ctx, rules, server, u)
+		u.DowntimeNotes = append(u.DowntimeNotes, snapshot.SkippedChecks...)
+		for _, note := range u.DowntimeNotes {
+			u.Downtime = append(u.Downtime, note.Message)
 		}
 		if step := p.step(server, r.Ref); step != nil {
 			step.DockerUpgrade = u
@@ -310,15 +344,48 @@ func (e *Engine) dockerHealthy(ref resource.Ref, server string, since time.Time)
 	return state == ReplicaHealthy && !heard.Before(since)
 }
 
+type dockerGateError struct{ note *v1.PlanNote }
+
+func (g *dockerGateError) Error() string { return g.note.Message }
+
+const dockerFresh = 2 * DefaultGateWait
+
 func (e *Engine) dockerGate(ctx context.Context, p *Plan, server string) error {
-	now, err := e.dockerTopology(ctx, serversOf(p))
-	if err != nil {
+	checkPlacement := func() error {
+		now, err := e.dockerTopology(ctx, serversOf(p))
+		if err != nil {
+			return err
+		}
+		if !sameTopology(now, p.WaveConstraints) {
+			return &dockerGateError{dockerNote("docker_placement", "Service, database or ingress placement changed. Stop and review a new plan")}
+		}
+		return nil
+	}
+	if err := checkPlacement(); err != nil {
 		return err
 	}
-	if !sameTopology(now, p.WaveConstraints) {
-		return errors.New("service, database or ingress placement changed. Restore the reviewed placement or stop and plan again")
+	wait := e.gateWait
+	if wait <= 0 {
+		wait = 2 * time.Minute
 	}
-	return e.availableForDocker(ctx, p.WaveConstraints, server)
+	gate, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	for waited := false; ; waited = true {
+		err := e.availableForDocker(gate, p.WaveConstraints, server)
+		if err == nil {
+			// A peer may have moved during the wait. Recheck placement once
+			// on success instead of reading every service on every tick.
+			if waited {
+				return checkPlacement()
+			}
+			return nil
+		}
+		select {
+		case <-gate.Done():
+			return err
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 func (e *Engine) availableForDocker(ctx context.Context, rules []*v1.WaveConstraint, server string) error {
@@ -330,15 +397,17 @@ func (e *Engine) availableForDocker(ctx context.Context, rules []*v1.WaveConstra
 		switch rule.Kind {
 		case "service":
 			if len(rule.Servers) > 1 && !slices.ContainsFunc(rule.Servers, func(peer string) bool {
-				return peer != server && e.dockerHealthy(ref, peer, e.now().Add(-30*time.Second))
+				return peer != server && e.dockerHealthy(ref, peer, e.now().Add(-dockerFresh))
 			}) {
-				return fmt.Errorf("%s has no other healthy replica. Restore another replica and check again", rule.Name)
+				note := dockerNote("docker_replica_gate", "%s has no other healthy replica", rule.Name)
+				note.Resource = &v1.ResourceRef{Kind: "service", Scope: rule.Scope, Name: rule.Name}
+				return &dockerGateError{note}
 			}
 		case "fleet":
 			if !slices.ContainsFunc(rule.Servers, func(peer string) bool {
 				return peer != server && e.dockerProbe != nil && e.dockerProbe(ctx, peer, rule.Name, []string{rule.Path})
 			}) {
-				return fmt.Errorf("%s has no other verified ingress. Restore another ingress and check again", rule.Name)
+				return &dockerGateError{dockerNote("docker_ingress_gate", "%s has no other verified ingress", rule.Name)}
 			}
 		}
 	}

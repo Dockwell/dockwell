@@ -2162,6 +2162,9 @@ func rolloutProto(p *revision.Plan) *dockwellv1.PlanRollout {
 	for _, wave := range w.Order {
 		pw := &dockwellv1.RolloutWave{ServerIds: wave}
 		for _, id := range wave {
+			if reason := w.HeldNotes[id]; reason != nil {
+				pw.HeldNotes = append(pw.HeldNotes, reason)
+			}
 			if reason := w.Held[id]; reason != "" {
 				pw.Held = append(pw.Held, reason)
 			}

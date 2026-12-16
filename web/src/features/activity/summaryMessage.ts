@@ -98,6 +98,8 @@ export function summaryMessageText(message: ChangeSummary, fallback: string, i18
     case Kind.REMOVE_CATALOG_COMPANION:
       return app && project ? i18n._(msg`Remove ${app} from ${project}`) : fallback;
     case Kind.UPGRADE_DOCKER:
+      if (servers && version === "the selected releases")
+        return i18n._(msg`Upgrade Docker on ${servers} to the selected releases`);
       return servers && version ? i18n._(msg`Upgrade Docker on ${servers} to ${version}`) : fallback;
     case Kind.UPGRADE_CATALOG_VERSION:
       return project && from && version ? i18n._(msg`Upgrade ${project} from ${from} to ${version}`) : fallback;

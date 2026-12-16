@@ -19,6 +19,12 @@ import { renderHookWithApi } from "../../test/render";
 import { shownSummary, useDescribe } from "./describe";
 
 const cases: [Kind, Record<string, string>, string][] = [
+  [
+    Kind.UPGRADE_DOCKER,
+    { servers: "alpha and bravo", version: "27.5.1" },
+    "将 alpha and bravo 上的 Docker 升级到 27.5.1",
+  ],
+  [Kind.UPGRADE_DOCKER, { servers: "alpha", version: "the selected releases" }, "将 alpha 上的 Docker 升级到所选版本"],
   [Kind.BUILD_APP, { repository: "git.example.com/web", name: "order-api" }, "将 git.example.com/web 构建为 order-api"],
   [Kind.RUN_IMAGE, { image: "nginx:1.27", name: "web" }, "以 web 运行 nginx:1.27"],
   [Kind.RUN_FOLDER, { name: "web", path: "/srv/web" }, "从 /srv/web 运行 web"],

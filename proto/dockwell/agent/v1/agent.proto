@@ -3755,6 +3755,8 @@ message DockerInventoryListCall {
   dockwell.v1.DockerObjectKind kind = 6;
   // Return lightweight Compose membership without inspecting each container.
   bool compose_members = 7;
+  // Read apt package versions only for the Docker upgrade picker.
+  bool upgrade_versions = 760;
 }
 
 // DockerInventoryListResult carries a page, a server summary or a request to resync.

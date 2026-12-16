@@ -21719,8 +21719,10 @@ type DockerInventoryListCall struct {
 	Kind     v1.DockerObjectKind    `protobuf:"varint,6,opt,name=kind,proto3,enum=dockwell.v1.DockerObjectKind" json:"kind,omitempty"`
 	// Return lightweight Compose membership without inspecting each container.
 	ComposeMembers bool `protobuf:"varint,7,opt,name=compose_members,json=composeMembers,proto3" json:"compose_members,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Read apt package versions only for the Docker upgrade picker.
+	UpgradeVersions bool `protobuf:"varint,760,opt,name=upgrade_versions,json=upgradeVersions,proto3" json:"upgrade_versions,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *DockerInventoryListCall) Reset() {
@@ -21798,6 +21800,13 @@ func (x *DockerInventoryListCall) GetKind() v1.DockerObjectKind {
 func (x *DockerInventoryListCall) GetComposeMembers() bool {
 	if x != nil {
 		return x.ComposeMembers
+	}
+	return false
+}
+
+func (x *DockerInventoryListCall) GetUpgradeVersions() bool {
+	if x != nil {
+		return x.UpgradeVersions
 	}
 	return false
 }
@@ -32049,7 +32058,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x0fdaemon_settings\x18\v \x01(\bR\x0edaemonSettings\x12+\n" +
 	"\x11container_logging\x18\f \x01(\bR\x10containerLogging\x12%\n" +
 	"\x0evolume_cleanup\x18\r \x01(\bR\rvolumeCleanup\x12)\n" +
-	"\x10extended_cleanup\x18\x0e \x01(\bR\x0fextendedCleanup\"\x9e\x02\n" +
+	"\x10extended_cleanup\x18\x0e \x01(\bR\x0fextendedCleanup\"\xca\x02\n" +
 	"\x17DockerInventoryListCall\x127\n" +
 	"\x06filter\x18\x01 \x01(\v2\x1f.dockwell.v1.DockerObjectFilterR\x06filter\x12\x1b\n" +
 	"\tpage_size\x18\x02 \x01(\rR\bpageSize\x12\x19\n" +
@@ -32057,7 +32066,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\bsnapshot\x18\x04 \x01(\tR\bsnapshot\x12\x1a\n" +
 	"\boverview\x18\x05 \x01(\bR\boverview\x121\n" +
 	"\x04kind\x18\x06 \x01(\x0e2\x1d.dockwell.v1.DockerObjectKindR\x04kind\x12'\n" +
-	"\x0fcompose_members\x18\a \x01(\bR\x0ecomposeMembers\"\xdb\x01\n" +
+	"\x0fcompose_members\x18\a \x01(\bR\x0ecomposeMembers\x12*\n" +
+	"\x10upgrade_versions\x18\xf8\x05 \x01(\bR\x0fupgradeVersions\"\xdb\x01\n" +
 	"\x19DockerInventoryListResult\x123\n" +
 	"\aobjects\x18\x01 \x03(\v2\x19.dockwell.v1.DockerObjectR\aobjects\x12\x17\n" +
 	"\anext_id\x18\x02 \x01(\tR\x06nextId\x12\x1a\n" +

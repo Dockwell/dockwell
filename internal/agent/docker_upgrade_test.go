@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/agent/updates"
@@ -181,12 +183,43 @@ func TestUpgradeVolumeInventoryRefusesPlugin(t *testing.T) {
 }
 
 func TestUpgradeStorePublishedPort(t *testing.T) {
+	proc := t.TempDir()
+	for _, path := range []string{"net", "1/ns", "2/ns", "2/fd", "3/fd"} {
+		if err := os.MkdirAll(filepath.Join(proc, path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, content := range map[string]string{
+		"net/tcp":  "0: 00000000:3C48 0 0A 0 0 0 0 0 101\n",
+		"net/tcp6": "0: 00000000000000000000000000000000:3C48 0 0A 0 0 0 0 0 102\n",
+		"2/cgroup": "0::/system.slice/postgresql.service\n",
+	} {
+		if err := os.WriteFile(filepath.Join(proc, path), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, dest := range map[string]string{"1/ns/mnt": "mnt:[1]", "2/ns/mnt": "mnt:[1]", "2/exe": "/usr/bin/postgres", "2/fd/5": "socket:[101]", "2/fd/6": "socket:[102]"} {
+		if err := os.Symlink(dest, filepath.Join(proc, path)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	e := dockertest.New(t)
-	e.AddContainer(docker.Container{Name: "/pg", HostConfig: docker.HostConfig{PortBindings: map[string][]docker.PortBinding{"5432/tcp": {{HostPort: "15432"}}}}})
 	cfg := &Config{Docker: e.Client(), ControlStore: "postgres://127.0.0.1:15432/db"}
-	if err := cfg.checkControlStore(t.Context()); !errors.Is(err, errDependentStore) {
+	check := func(allowed bool) {
+		t.Helper()
+		if err := cfg.checkControlStoreAt(t.Context(), proc); (err == nil) != allowed {
+			t.Fatalf("allowed %v: %v", allowed, err)
+		}
+	}
+	check(true)
+	pg := e.AddContainer(docker.Container{Name: "/pg", State: docker.State{Running: true, Status: "running"}, HostConfig: docker.HostConfig{PortBindings: map[string][]docker.PortBinding{"5432/tcp": {{HostPort: "15432"}}}}})
+	check(false)
+	e.Remove(pg.ID)
+	check(true)
+	if err := os.Rename(filepath.Join(proc, "2", "fd", "6"), filepath.Join(proc, "3", "fd", "6")); err != nil {
 		t.Fatal(err)
 	}
+	check(false)
 }
 
 func TestDockerUpgradeLateDispatch(t *testing.T) {
@@ -204,7 +237,7 @@ func TestDockerUpgradeLateDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	const change = "chg_late"
-	u := &v1.HostDockerUpgrade{ChangeId: change, Driver: "overlay2", To: "27.5.1", Transaction: &v1.PackageInstall{}}
+	u := &v1.HostDockerUpgrade{ChangeId: change, Driver: "overlay2", From: "27.3.1", To: "27.5.1", Transaction: &v1.PackageInstall{}}
 	ask := &agentv1.UpgradeDocker{Operation: "seal", Change: change, Reviewed: u}
 	if err := cfg.closeUndispatched(t.Context(), ask); err != nil {
 		t.Fatal(err)
@@ -215,5 +248,137 @@ func TestDockerUpgradeLateDispatch(t *testing.T) {
 	r, err := cfg.verifyEngine(t.Context(), change, true, true)
 	if err != nil || r.GetProgress().GetPhase() != "refused" {
 		t.Fatal(r, err)
+	}
+}
+
+func TestDockerUpgradeReviewFacts(t *testing.T) {
+	u := &v1.HostDockerUpgrade{Driver: "overlay2", Install: &v1.DockerInstall{Versions: []string{"27.5.1"}}, Transaction: &v1.PackageInstall{Packages: []*v1.PackageUpdate{{Name: "docker-ce", Available: "27.5.1"}}}, Containers: []*v1.DockerUpgradeContainer{{Id: "original", State: "running", Effective: "always", StartedAt: "earlier"}}}
+	now := proto.CloneOf(u)
+	now.Containers[0].StartedAt = "restored at the gate"
+	now.Install.Versions = []string{"27.5.2", "27.5.1"}
+	if !sameEnginePlan(u, now) {
+		t.Fatal("a newer listing or restart invalidated unchanged pins and identity")
+	}
+	for name, change := range map[string]func(*v1.HostDockerUpgrade){
+		"pin":         func(v *v1.HostDockerUpgrade) { v.Transaction.Packages[0].Available = "27.5.2" },
+		"driver":      func(v *v1.HostDockerUpgrade) { v.Driver = "overlayfs" },
+		"snapshotter": func(v *v1.HostDockerUpgrade) { v.Snapshotter = "new" },
+		"id":          func(v *v1.HostDockerUpgrade) { v.Containers[0].Id = "new" },
+		"state":       func(v *v1.HostDockerUpgrade) { v.Containers[0].State = "stopped" },
+		"policy":      func(v *v1.HostDockerUpgrade) { v.Containers[0].Effective = "no" },
+	} {
+		changed := proto.CloneOf(now)
+		change(changed)
+		if sameEnginePlan(u, changed) {
+			t.Errorf("%s change accepted", name)
+		}
+	}
+}
+
+func TestDockerUpgradeInterruptedBeforeMarker(t *testing.T) {
+	for _, installed := range []bool{true, false} {
+		t.Run(map[bool]string{true: "configured", false: "incomplete"}[installed], func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(root, "usr", "bin"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			state := "iU"
+			if installed {
+				state = "ii"
+			}
+			if err := os.WriteFile(filepath.Join(root, "usr", "bin", "dpkg-query"), []byte("#!/bin/sh\nprintf 'docker-ce\tamd64\t27.3.1\t"+state+" \n'\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			e := dockertest.New(t)
+			cfg := &Config{Dir: root, Docker: e.Client(), Updates: updates.New(updates.Options{Root: root}), unfinished: newUnfinished(), Logger: slog.Default()}
+			const change = "chg_crash"
+			w := &engineWorker{dir: filepath.Join(root, "engine-upgrades")}
+			if err := os.MkdirAll(w.folder(change), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			r := &engineReceipt{Started: time.Now(), Plan: &v1.HostDockerUpgrade{ChangeId: change, To: "27.3.1", Driver: "overlay2", Transaction: &v1.PackageInstall{Packages: []*v1.PackageUpdate{{Name: "docker-ce", Available: "27.3.1"}}}}, Progress: &v1.DockerUpgradeProgress{Phase: "installing", Active: true, Held: true}}
+			if err := w.save(r); err != nil {
+				t.Fatal(err)
+			}
+			if err := cfg.resumeEngine(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+				got, err := w.read(change)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d := got.Progress
+				if d.Phase == "ready" || d.Phase == "failed" {
+					if d.Active || !d.Held || (d.Phase == "ready") != installed || !installed && !strings.Contains(d.Problem, "dpkg") {
+						t.Fatal(d)
+					}
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal(d)
+				}
+			}
+			if _, err := cfg.verifyEngine(t.Context(), change, true, true); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestDockerReleaseIgnoresAppStateButChecksEngineAndIDs(t *testing.T) {
+	root := t.TempDir()
+	e := dockertest.New(t)
+	c := e.AddContainer(docker.Container{Name: "/app", State: docker.State{Status: "exited"}})
+	cfg := &Config{Dir: root, Docker: e.Client(), Updates: updates.New(updates.Options{Root: root}), unfinished: newUnfinished()}
+	if err := cfg.resumeEngine(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	const change = "chg_app"
+	w := cfg.engineWorker
+	if err := os.MkdirAll(w.folder(change), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := &engineReceipt{Plan: &v1.HostDockerUpgrade{ChangeId: change, Driver: "overlay2", From: "27.2.1", To: "27.3.1", Transaction: &v1.PackageInstall{}, Containers: []*v1.DockerUpgradeContainer{{Id: c.ID, Managed: true, State: "running"}}}, Progress: &v1.DockerUpgradeProgress{Phase: "failed", Held: true}}
+	if err := w.save(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDockerCleanupFile(w.active(), []byte(change)); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.resumeEngine(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e.EngineVersion = "26.0.0"
+	if _, err := cfg.verifyEngine(t.Context(), change, true, true); err == nil {
+		t.Fatal("released the wrong engine")
+	}
+	e.EngineVersion = "27.3.1"
+	r.Plan.Containers[0].Id = "missing"
+	if err := w.save(r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.verifyEngine(t.Context(), change, true, true); err == nil {
+		t.Fatal("released a missing container")
+	}
+	r.Plan.Containers[0].Id = c.ID
+	if err := w.save(r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfg.verifyEngine(t.Context(), change, true, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, refused := cfg.unfinished.begin(t.Context(), &agentv1.Call{Call: &agentv1.Call_Apply{Apply: &agentv1.ApplyCall{Desired: &agentv1.DesiredResource{Resource: &v1.ResourceRef{Kind: "service", Name: "app"}}}}}); refused != nil {
+		t.Fatalf("fixing deploy refused: %v", refused)
+	}
+}
+
+func TestDockerOverviewVersionsOnDemand(t *testing.T) {
+	c := &calls{inventoryReads: make(chan struct{}, 1), cfg: Config{Docker: dockertest.New(t).Client(), Updates: updates.New(updates.Options{Root: t.TempDir()}), engineWorker: &engineWorker{}}}
+	for _, requested := range []bool{false, true} {
+		got := c.run(t.Context(), &agentv1.Call{Call: &agentv1.Call_DockerInventoryList{DockerInventoryList: &agentv1.DockerInventoryListCall{Overview: true, UpgradeVersions: requested}}})
+		if summary := got.GetDockerInventoryList().GetOverview(); summary == nil || (summary.Install != nil) != requested {
+			t.Fatalf("versions requested=%v: %v", requested, got)
+		}
 	}
 }

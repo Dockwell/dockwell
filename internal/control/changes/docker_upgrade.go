@@ -3,7 +3,6 @@
 package changes
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"strings"
@@ -70,7 +69,7 @@ func (h *Handler) PlanDockerUpgrade(ctx context.Context, req *connect.Request[v1
 	}
 	proposal := revision.Proposal{Summary: strings.TrimSpace(m.Summary), Actor: who.Actor, Via: who.Via, Edits: edits, Notes: set.notes, Rollout: set.rollout}
 	if proposal.Summary == "" {
-		proposal.SummaryMessage = changesummary.New(changesummary.UpgradeDocker, map[string]string{"servers": cmp.Or(m.Selector, set.on("")), "version": to})
+		proposal.SummaryMessage = changesummary.New(changesummary.UpgradeDocker, map[string]string{"servers": set.on(""), "version": to})
 		proposal.Summary = changesummary.English(proposal.SummaryMessage)
 	}
 	plan, err := h.engine.Propose(ctx, proposal)

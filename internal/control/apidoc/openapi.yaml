@@ -5219,6 +5219,12 @@ paths:
                     type: array
                     items:
                         type: string
+                - name: upgradeVersions
+                  in: query
+                  description: Read apt package versions only for the Docker upgrade
+                    picker.
+                  schema:
+                    type: boolean
             responses:
                 "200":
                     description: OK
@@ -25440,6 +25446,8 @@ components:
                     type: string
                 managed:
                     type: boolean
+                environmentName:
+                    type: string
             description: DockerUpgradeContainer records the container identity, state
                 and expected restart behavior before an upgrade.
         DockerUpgradeProgress:
@@ -25466,6 +25474,18 @@ components:
                     type: boolean
                 engineReady:
                     type: string
+                gate:
+                    $ref: '#/components/schemas/PlanNote'
+                checks:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/WaveConstraint'
+                    description: The checks passing just before dispatch, kept across
+                        a control plane restart.
+                skippedChecks:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/PlanNote'
             description: DockerUpgradeProgress reports the agent's progress, hold
                 status and recovery instructions.
         DockerVolume:
@@ -30542,6 +30562,10 @@ components:
                     type: boolean
                 progress:
                     $ref: '#/components/schemas/DockerUpgradeProgress'
+                downtimeNotes:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/PlanNote'
             description: HostDockerUpgrade captures the package transaction, inventory
                 and expected downtime for one server.
         HostListener:
@@ -40958,6 +40982,10 @@ components:
                     type: array
                     items:
                         type: string
+                heldNotes:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/PlanNote'
             description: RolloutWave is one wave of a rollout.
         RotateGitHookSecretRequest:
             type: object
@@ -49219,6 +49247,8 @@ components:
                     type: string
                 databaseId:
                     type: string
+                tunnel:
+                    type: boolean
             description: WaveConstraint freezes all members including peers outside
                 the selected set.
         WayOption:

@@ -16,8 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/agent/updates"
@@ -46,12 +44,21 @@ func engineKey(change string) string { return fmt.Sprintf("engine-%x", sha256.Su
 func (w *engineWorker) folder(change string) string { return filepath.Join(w.dir, engineKey(change)) }
 
 func (w *engineWorker) read(change string) (*engineReceipt, error) {
-	b, err := os.ReadFile(filepath.Join(w.folder(change), "receipt"))
+	return w.readFolder(engineKey(change))
+}
+
+func (w *engineWorker) readFolder(folder string) (*engineReceipt, error) {
+	root, err := os.OpenRoot(w.dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	b, err := root.ReadFile(filepath.Join(folder, "receipt"))
 	if err != nil {
 		return nil, err
 	}
 	r := new(engineReceipt)
-	if json.Unmarshal(b, r) != nil || r.Plan.GetChangeId() != change || r.Progress == nil {
+	if json.Unmarshal(b, r) != nil || r.Plan.GetChangeId() == "" || engineKey(r.Plan.ChangeId) != folder || r.Plan.GetTransaction() == nil || r.Progress == nil {
 		return nil, errors.New("docker upgrade receipt is unreadable. Check the agent data folder")
 	}
 	return r, nil
@@ -66,6 +73,37 @@ func (w *engineWorker) save(r *engineReceipt) error {
 }
 func (w *engineWorker) active() string { return filepath.Join(w.dir, "active") }
 
+func (w *engineWorker) interrupted() (string, error) {
+	entries, err := os.ReadDir(w.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var change string
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "engine-") {
+			continue
+		}
+		r, err := w.readFolder(entry.Name())
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if !r.Progress.Held {
+			continue
+		}
+		if change != "" {
+			return "", errors.New("several Docker upgrade receipts hold this server. Check the agent data folder")
+		}
+		change = r.Plan.ChangeId
+	}
+	return change, nil
+}
+
 func (cfg *Config) resumeEngine(ctx context.Context) error {
 	if cfg.Dir == "" || cfg.Updates == nil || cfg.Docker == nil {
 		return nil
@@ -74,7 +112,14 @@ func (cfg *Config) resumeEngine(ctx context.Context) error {
 	cfg.engineWorker = w
 	b, err := os.ReadFile(w.active())
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		// A crash after saving "installing" but before the marker must not
+		// strand the receipt. Recover the marker before admitting any applies.
+		change, findErr := w.interrupted()
+		if findErr != nil || change == "" {
+			return findErr
+		}
+		b = []byte(change)
+		err = writeDockerCleanupFile(w.active(), b)
 	}
 	if err != nil {
 		return err
@@ -200,12 +245,26 @@ func (cfg *Config) upgradeVolumes(ctx context.Context, u *v1.HostDockerUpgrade) 
 	return nil
 }
 
+// Compare the sorted package pins and container identities. Repository listings
+// and timestamps are observations. Live-restore compares against the fresh
+// StartedAt from immediately before dispatch, never the time in the preview.
+func sameEnginePlan(a, b *v1.HostDockerUpgrade) bool {
+	return a.From == b.From && a.To == b.To && a.Driver == b.Driver && a.Snapshotter == b.Snapshotter &&
+		a.Transaction.GetKeepsRunning() == b.Transaction.GetKeepsRunning() &&
+		slices.Equal(a.Volumes, b.Volumes) &&
+		slices.EqualFunc(a.Transaction.GetPackages(), b.Transaction.GetPackages(), func(x, y *v1.PackageUpdate) bool {
+			return x.Name == y.Name && x.Architecture == y.Architecture && x.Installed == y.Installed && x.Available == y.Available
+		}) && slices.EqualFunc(a.Containers, b.Containers, func(x, y *v1.DockerUpgradeContainer) bool {
+		return x.Id == y.Id && x.State == y.State && x.Effective == y.Effective && x.Configured == y.Configured && x.ProtectedPrimary == y.ProtectedPrimary
+	})
+}
+
 func (cfg *Config) startEngine(ctx context.Context, u *v1.HostDockerUpgrade) (retErr error) {
 	w := cfg.engineWorker
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if r, err := w.read(u.ChangeId); err == nil {
-		if !proto.Equal(r.Plan, u) {
+		if !sameEnginePlan(r.Plan, u) {
 			return errors.New("the Docker receipt differs from this step. Review the change")
 		}
 		return nil
@@ -241,9 +300,8 @@ func (cfg *Config) startEngine(ctx context.Context, u *v1.HostDockerUpgrade) (re
 	if err != nil {
 		return err
 	}
-	now.Downtime, now.ControlAccess, now.RestartSeconds = u.Downtime, u.ControlAccess, u.RestartSeconds
-	if !proto.Equal(u, now) {
-		return errors.New("the Docker packages, storage or containers changed. Nothing was installed. Plan again")
+	if !sameEnginePlan(u, now) {
+		return errors.New("The Docker packages, storage or containers changed. Nothing was installed. Plan again") //nolint:staticcheck // User-facing sentence case.
 	}
 
 	r := &engineReceipt{Plan: now, Started: time.Now(), Progress: &v1.DockerUpgradeProgress{Phase: "installing", Held: true, Active: true}}
@@ -276,7 +334,7 @@ func recoveryCommand(u *v1.HostDockerUpgrade) string {
 }
 
 // followEngine belongs to the agent lifetime, never a call or stream. A missing
-// result with an inactive unit is ambiguous and can only be inspected by hand.
+// exit file requires independent confirmation of every pin from dpkg.
 func (cfg *Config) followEngine(r *engineReceipt) {
 	w := cfg.engineWorker
 	ctx := w.life
@@ -303,11 +361,17 @@ func (cfg *Config) followEngine(r *engineReceipt) {
 		}
 		result, err := os.ReadFile(filepath.Join(w.folder(u.ChangeId), "exit"))
 		p.Active = false
-		if err != nil {
-			fail(fmt.Errorf("the Docker install ended without a receipt. Check apt and the engine before releasing the hold. %s", p.Problem))
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			if checkErr := cfg.Updates.CheckDockerPins(ctx, u.Transaction.GetPackages()); checkErr != nil {
+				fail(fmt.Errorf("the Docker install ended without a receipt. Check apt and the engine before releasing the hold. %w", checkErr))
+				return
+			}
+			p.Problem = ""
+		case err != nil:
+			fail(err)
 			return
-		}
-		if strings.TrimSpace(string(result)) != "0" {
+		case strings.TrimSpace(string(result)) != "0":
 			p.Problem = "apt failed. Check the package log before releasing the hold"
 		}
 		r.Ended = time.Now()
@@ -353,7 +417,16 @@ func (cfg *Config) followEngine(r *engineReceipt) {
 			return
 		}
 		if !errors.Is(err, errEngineWaiting) || time.Since(time.Unix(p.EngineReady, 0)) >= 5*time.Minute {
-			fail(err)
+			// A service that cannot start may need a deploy. Report its failure
+			// separately if Docker and every recorded identity still check out.
+			if p.Problem != "" || cfg.checkEngine(ctx, u, false) != nil || cfg.checkEngineIDs(ctx, u) != nil {
+				fail(err)
+				return
+			}
+			p.Phase, p.Problem, p.Fatal = "ready", err.Error(), true
+			if saveErr := w.save(r); saveErr != nil {
+				fail(saveErr)
+			}
 			return
 		}
 		if !sleep(ctx, time.Second) {
@@ -370,7 +443,10 @@ func (cfg *Config) checkEngine(ctx context.Context, u *v1.HostDockerUpgrade, rel
 	if err != nil {
 		return err
 	}
-	if !release && version != u.To && !strings.HasPrefix(version, u.To+"-") && !strings.HasPrefix(version, u.To+"+") {
+	matches := func(want string) bool {
+		return want != "" && (version == want || strings.HasPrefix(version, want+"-") || strings.HasPrefix(version, want+"+"))
+	}
+	if !matches(u.To) && (!release || !matches(u.From)) {
 		return fmt.Errorf("the Docker engine runs %s instead of %s. Check the installation", version, u.To)
 	}
 	if info.Driver != u.Driver || info.Snapshotter() != u.Snapshotter {
@@ -481,6 +557,33 @@ func (cfg *Config) closeUndispatched(ctx context.Context, ask *agentv1.UpgradeDo
 	return syncCleanupDir(w.dir)
 }
 
+// Check identity independently of application state. A crash-looping service
+// must be deployable once the engine and its original containers are present.
+func (cfg *Config) checkEngineIDs(ctx context.Context, u *v1.HostDockerUpgrade) error {
+	seen := make(map[string]bool, len(u.Containers))
+	for _, row := range u.Containers {
+		seen[row.Id] = false
+	}
+	if err := cfg.Docker.EachContainer(ctx, nil, func(row *docker.ContainerSummary) error {
+		if _, ok := seen[row.ID]; ok {
+			seen[row.ID] = true
+		} else if row.ManagedServiceInstance() && slices.ContainsFunc(u.Containers, func(was *v1.DockerUpgradeContainer) bool {
+			return was.Managed && was.Project == row.Labels[docker.LabelProject] && was.Service == row.Labels[docker.LabelService]
+		}) {
+			return fmt.Errorf("unexpected replacement %s. Check its identity before releasing the hold", row.ID)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, row := range u.Containers {
+		if !seen[row.Id] {
+			return fmt.Errorf("%s (%s) disappeared or was replaced. Check the container before releasing the hold", row.Name, row.Id)
+		}
+	}
+	return nil
+}
+
 func (cfg *Config) verifyEngine(ctx context.Context, change string, release, manual bool) (*v1.HostDockerUpgrade, error) {
 	w := cfg.engineWorker
 	w.mu.Lock()
@@ -495,14 +598,7 @@ func (cfg *Config) verifyEngine(ctx context.Context, change string, release, man
 	if err := cfg.checkEngine(ctx, r.Plan, manual); err != nil {
 		return nil, err
 	}
-	check := r.Plan
-	if manual {
-		// A live-restore violation is permanent history, not an ongoing
-		// outage. Recheck current state and IDs without rewriting that history.
-		check = proto.CloneOf(check)
-		check.Transaction.KeepsRunning = false
-	}
-	if _, err := cfg.restoreEngine(ctx, check, false); err != nil {
+	if err := cfg.checkEngineIDs(ctx, r.Plan); err != nil {
 		return nil, err
 	}
 	if release && r.Progress.Held {
