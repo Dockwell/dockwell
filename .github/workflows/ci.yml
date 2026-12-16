@@ -75,7 +75,9 @@ jobs:
     # The store's tests run on SQLite and on this Postgres (ADR 0014).
     services:
       postgres:
-        image: postgres:18.4-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
+        # Through mirror.gcr.io: a service is pulled before any step, and Docker Hub
+        # locks out the runners' own login at times (too many failed login attempts).
+        image: mirror.gcr.io/library/postgres:18.4-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
         env:
           POSTGRES_PASSWORD: dockwell-ci
         ports:
@@ -130,7 +132,9 @@ jobs:
     # The tagged agent build tests also exercise Postgres.
     services:
       postgres:
-        image: postgres:18.4-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
+        # Through mirror.gcr.io: a service is pulled before any step, and Docker Hub
+        # locks out the runners' own login at times (too many failed login attempts).
+        image: mirror.gcr.io/library/postgres:18.4-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
         env:
           POSTGRES_PASSWORD: dockwell-ci
         ports:
@@ -229,7 +233,9 @@ jobs:
         shard: [1, 2]
     services:
       postgres:
-        image: postgres:18.4-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
+        # Through mirror.gcr.io: a service is pulled before any step, and Docker Hub
+        # locks out the runners' own login at times (too many failed login attempts).
+        image: mirror.gcr.io/library/postgres:18.4-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
         env:
           POSTGRES_PASSWORD: dockwell-ci
         ports:

@@ -21,7 +21,9 @@ const nativeScheduleFixture = "DOCKWELL_TEST_NATIVE_UPDATE_SCHEDULE"
 
 func TestAptAutomaticUpdateScheduleOnRealDocker(t *testing.T) {
 	realScheduleContainer(t, aptScheduleTimer, "ubuntu:24.04",
-		"apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus unattended-upgrades tzdata")
+		// Ubuntu's mirrors can list a security update before they serve it, so a
+		// 404 tries again with fresh lists.
+		"for try in 1 2 3; do apt-get -o Acquire::Retries=3 update && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends systemd systemd-sysv dbus unattended-upgrades tzdata && exit 0; sleep 20; done; exit 1")
 }
 
 func TestDNFAutomaticUpdateScheduleOnRealDocker(t *testing.T) {

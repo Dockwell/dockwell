@@ -105,6 +105,18 @@ fi
 logins=$(jq -r '[(.auths // {} | keys[]), (.credHelpers // {} | keys[])] | unique | join(", ")' \
   "${DOCKER_CONFIG:-$HOME/.docker}/config.json" 2>/dev/null || true)
 if [[ "$logins" == *docker.io* ]]; then
-  echo "The runner's docker CLI has a login for Docker Hub, so its own pulls, as docker run and compose make, go to Docker Hub under it."
+  if $pulled && [[ -z "$fell" ]]; then
+    # The daemon hands the CLI's Docker Hub login to the mirror too, which refuses
+    # it, so a pull under that login goes to Docker Hub, and Docker Hub locks the
+    # runners' login out at times ("too many failed login attempts"). With the
+    # mirror serving, pull without it. Other registries' logins stay.
+    if docker logout >/dev/null 2>&1; then
+      echo "Logged the runner's docker CLI out of Docker Hub, so its pulls go through $mirror too."
+    else
+      warn "The runner's docker CLI couldn't log out of Docker Hub, so its pulls still go to Docker Hub under its login."
+    fi
+  else
+    echo "The runner's docker CLI has a login for Docker Hub, so its own pulls, as docker run and compose make, go to Docker Hub under it."
+  fi
 fi
 echo "Registry mirrors: $(docker info --format '{{json .RegistryConfig.Mirrors}}' 2>/dev/null)"
