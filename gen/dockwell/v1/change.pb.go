@@ -11830,9 +11830,13 @@ type RestorePlan struct {
 	// Original filename when importing an uploaded dump file into database_name.
 	ImportFile string `protobuf:"bytes,12,opt,name=import_file,json=importFile,proto3" json:"import_file,omitempty"`
 	// Normalized dump format (sql, sql.gz, dump, or tar) when importing a dump.
-	ImportFormat  string `protobuf:"bytes,13,opt,name=import_format,json=importFormat,proto3" json:"import_format,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ImportFormat string `protobuf:"bytes,13,opt,name=import_format,json=importFormat,proto3" json:"import_format,omitempty"`
+	// Admission estimate from the local manifest and Docker volume filesystem.
+	PreviewSeedBytes   int64  `protobuf:"varint,750,opt,name=preview_seed_bytes,json=previewSeedBytes,proto3" json:"preview_seed_bytes,omitempty"`
+	PreviewFreeBytes   int64  `protobuf:"varint,751,opt,name=preview_free_bytes,json=previewFreeBytes,proto3" json:"preview_free_bytes,omitempty"`
+	PreviewEmptyReason string `protobuf:"bytes,752,opt,name=preview_empty_reason,json=previewEmptyReason,proto3" json:"preview_empty_reason,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *RestorePlan) Reset() {
@@ -11959,6 +11963,27 @@ func (x *RestorePlan) GetImportFile() string {
 func (x *RestorePlan) GetImportFormat() string {
 	if x != nil {
 		return x.ImportFormat
+	}
+	return ""
+}
+
+func (x *RestorePlan) GetPreviewSeedBytes() int64 {
+	if x != nil {
+		return x.PreviewSeedBytes
+	}
+	return 0
+}
+
+func (x *RestorePlan) GetPreviewFreeBytes() int64 {
+	if x != nil {
+		return x.PreviewFreeBytes
+	}
+	return 0
+}
+
+func (x *RestorePlan) GetPreviewEmptyReason() string {
+	if x != nil {
+		return x.PreviewEmptyReason
 	}
 	return ""
 }
@@ -18446,7 +18471,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\amanager\x18\x01 \x01(\tR\amanager\x12\x1c\n" +
 	"\tcontainer\x18\x02 \x01(\tR\tcontainer\x12\x18\n" +
 	"\aproject\x18\x03 \x01(\tR\aproject\x12\x16\n" +
-	"\x06folder\x18\x04 \x01(\tR\x06folder\"\xd5\x03\n" +
+	"\x06folder\x18\x04 \x01(\tR\x06folder\"\xe6\x04\n" +
 	"\vRestorePlan\x12\x1b\n" +
 	"\tbackup_id\x18\x01 \x01(\tR\bbackupId\x12\x16\n" +
 	"\x06undoes\x18\x02 \x01(\tR\x06undoes\x121\n" +
@@ -18465,7 +18490,10 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\binto_new\x18\v \x01(\bR\aintoNew\x12\x1f\n" +
 	"\vimport_file\x18\f \x01(\tR\n" +
 	"importFile\x12#\n" +
-	"\rimport_format\x18\r \x01(\tR\fimportFormat\"\xff\x01\n" +
+	"\rimport_format\x18\r \x01(\tR\fimportFormat\x12-\n" +
+	"\x12preview_seed_bytes\x18\xee\x05 \x01(\x03R\x10previewSeedBytes\x12-\n" +
+	"\x12preview_free_bytes\x18\xef\x05 \x01(\x03R\x10previewFreeBytes\x121\n" +
+	"\x14preview_empty_reason\x18\xf0\x05 \x01(\tR\x12previewEmptyReason\"\xff\x01\n" +
 	"\x0eRouteRedirects\x12\x14\n" +
 	"\x05where\x18\x01 \x01(\tR\x05where\x12\x0e\n" +
 	"\x02to\x18\x02 \x01(\tR\x02to\x12\x1c\n" +

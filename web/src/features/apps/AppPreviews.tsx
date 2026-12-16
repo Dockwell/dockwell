@@ -17,6 +17,7 @@ import {
   Toast,
 } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
+import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 
 import { sentence } from "../../lib/errors";
@@ -232,6 +233,8 @@ export function AppPreviews() {
         selection: policy.selection,
         label: policy.label,
         includeDrafts: policy.includeDrafts,
+        seed: policy.seed,
+        seedLimitGib: policy.seedLimitGib,
         maxPreviews: policy.maxPreviews,
         ttlDays: policy.ttlDays,
       });
@@ -431,6 +434,7 @@ export function AppPreviews() {
             <PreviewCard
               key={p.id}
               preview={p}
+              server={policy?.server}
               busy={busyId === p.id}
               mayApprove={mayApprove}
               mayRevoke={mayRevoke}
@@ -461,6 +465,7 @@ export function AppPreviews() {
       {approving ? (
         <PreviewApproveSheet
           preview={approving}
+          seedEnabled={policy?.seed === true}
           sharedValueCount={sharedValueCount}
           onApproved={(msg) => {
             setFeedback({ tone: "healthy", title: msg.title, description: msg.description });
@@ -515,6 +520,7 @@ export function AppPreviews() {
 
 function PreviewCard({
   preview,
+  server,
   busy,
   mayApprove,
   mayRevoke,
@@ -527,6 +533,7 @@ function PreviewCard({
   onViewChange,
 }: {
   preview: Preview;
+  server: string | undefined;
   busy: boolean;
   mayApprove: { allowed: boolean; off: { disabled?: boolean; title?: string } };
   mayRevoke: { allowed: boolean; off: { disabled?: boolean; title?: string } };
@@ -540,6 +547,32 @@ function PreviewCard({
 }) {
   const { t, i18n } = useLingui();
   const time = useTimeWords();
+  const seedReasons: Record<string, string> = {
+    disabled: t`Seeding is off`,
+    not_approved: t`Seed access wasn’t granted`,
+    fork: t`Forks start empty`,
+    protected: t`Protected source`,
+    protected_backup: t`Backup taken while protected`,
+    shared_backup: t`Database shared at backup`,
+    shared_database: t`Shared database`,
+    unknown_origin: t`Unverified backup origin`,
+    unsupported_engine: t`Unsupported database`,
+    different_release: t`Different database release`,
+    different_server: t`Backup or database on another server`,
+    external_database: t`Database in another environment`,
+    update_agent: t`Agent update needed`,
+    change_blocked: t`Deployment blocked`,
+    change_discarded: t`Deployment discarded`,
+    change_failed: t`Deployment failed`,
+    no_data_volume: t`No dedicated data volume`,
+    not_cluster_dump: t`No full database dump`,
+    no_backup: t`No completed backup`,
+    over_limit: t`Backup exceeds the size limit`,
+    insufficient_space: t`Not enough disk space`,
+    backup_unavailable: t`Backup unavailable`,
+    login_verification_failed: t`Login verification failed`,
+    restore_failed: t`Restore failed`,
+  };
   const titleId = `preview-${preview.id}`;
   const approveNeeded = needsApproval(preview);
   const retryNeeded = !approveNeeded && needsRetry(preview);
@@ -771,6 +804,37 @@ function PreviewCard({
           </dd>
         </div>
 
+        {preview.seed.map((s) => {
+          const age = s.takenAt ? time.ago(timestampDate(s.takenAt), Date.now()) : "";
+          const setting = s.emptyReason.startsWith("unsafe_setting:")
+            ? s.emptyReason.slice("unsafe_setting:".length)
+            : "";
+          const reason = setting
+            ? t`Incompatible setting ${setting}`
+            : (seedReasons[s.emptyReason] ?? t`Backup unavailable`);
+          return (
+            <div
+              className="preview-card-fact"
+              key={s.emptyReason === "external_database" ? `link/${s.service}` : s.service}
+            >
+              <dt>
+                <Trans>Database</Trans> · <code className="code-sm">{s.service}</code>
+              </dt>
+              <dd title={s.backupId || undefined}>
+                {s.pending
+                  ? t`Restoring backup`
+                  : s.backupId && s.takenAt
+                    ? t`${preview.sourceEnvironmentName} backup · ${age}`
+                    : t`Empty · ${reason}`}
+                {s.emptyReason === "update_agent" && server ? (
+                  <Link to="/servers/$serverId/updates" params={{ serverId: server }}>
+                    <Trans>Server updates</Trans>
+                  </Link>
+                ) : null}
+              </dd>
+            </div>
+          );
+        })}
         <div className="preview-card-fact">
           <dt>
             <Trans>Closes</Trans>
@@ -855,6 +919,10 @@ function PreviewRulesPanel({
               </dd>
             </>
           ) : null}
+          <dt>
+            <Trans>Database seed</Trans>
+          </dt>
+          <dd>{policy.seed ? t`Newest eligible backup · ${policy.seedLimitGib || 2} GiB limit` : t`None`}</dd>
           <dt>
             <Trans>Limit</Trans>
           </dt>

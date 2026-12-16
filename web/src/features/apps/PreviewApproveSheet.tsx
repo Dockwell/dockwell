@@ -14,16 +14,18 @@ import { shortCommit } from "./Build";
 /**
  * Approval sheet for one exact pull request preview commit (ADR 0139, sections 7 & 8).
  * Shows the commit, changed files, pusher, and capabilities with their defaults
- * (deploy on; shared values and seed off and unavailable in slice 2, and absent
+ * (deploy on; shared values and seed off by default, and absent
  * for fork pull requests). Every fork commit requires a fresh passkey assertion.
  */
 export function PreviewApproveSheet({
   preview,
+  seedEnabled,
   sharedValueCount = 0,
   onApproved,
   onClose,
 }: {
   preview: Preview;
+  seedEnabled: boolean;
   sharedValueCount?: number;
   onApproved: (msg: { title: string; description: string }) => void;
   onClose: () => void;
@@ -34,6 +36,7 @@ export function PreviewApproveSheet({
   const [error, setError] = useState<string | null>(null);
   // ADR 0139: shared-values is always off by default on the approval sheet.
   const [sharedValues, setSharedValues] = useState(false);
+  const [seed, setSeed] = useState(false);
 
   const commit = preview.headCommit || preview.commit;
   const pusher = preview.headPushedBy || preview.pullRequestAuthor;
@@ -44,6 +47,7 @@ export function PreviewApproveSheet({
   // When a running generation already has a different capability set than what
   // is selected here, approving will start a fresh generation (ADR 0139, section 7).
   const capabilities = !isFork && sharedValues ? ["deploy", "shared-values"] : ["deploy"];
+  if (!isFork && seedEnabled && seed) capabilities.push("seed");
   const currentCaps = [...(preview.capabilities.length > 0 ? preview.capabilities : ["deploy"])].sort().join(",");
   const selectedCaps = [...capabilities].sort().join(",");
   const liveSharedWithoutToggle =
@@ -178,6 +182,19 @@ export function PreviewApproveSheet({
                 </span>
               </div>
               <Switch checked={sharedValues} onChange={setSharedValues} disabled={busy} aria-label={t`Shared values`} />
+            </div>
+          ) : null}
+          {!isFork && seedEnabled ? (
+            <div className="preview-cap-row">
+              <div className="preview-cap-text">
+                <span className="preview-cap-name">
+                  <Trans>Database seed</Trans>
+                </span>
+                <span className="preview-cap-desc">
+                  <Trans>Allow this commit to read data from an eligible backup.</Trans>
+                </span>
+              </div>
+              <Switch checked={seed} onChange={setSeed} disabled={busy} aria-label={t`Database seed`} />
             </div>
           ) : null}
         </div>

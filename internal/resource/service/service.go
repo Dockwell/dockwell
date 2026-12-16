@@ -878,6 +878,10 @@ func (d *Driver) Apply(ctx context.Context, step resource.Step, desired proto.Me
 	case step.Move != nil:
 		err = d.move(ctx, step, app, t)
 	case step.Restore != nil && step.Restore.IntoNew:
+		source, _ := resource.RestoreOf(ctx)
+		if svc.GetPreview() != (source.PreviewSeed != nil) {
+			return errors.New("a preview restore requires isolated login verification")
+		}
 		err = d.seed(ctx, step, app, t)
 	default:
 		err = d.Containers.ApplyAt(ctx, t, step, app)
@@ -939,7 +943,7 @@ func (d *Driver) JudgeSeed(ctx context.Context, ref resource.Ref, step resource.
 		return step.Decision, errors.New("this agent can't restore a backup into a new database")
 	}
 	app, _ := planned(desired).(*resourcev1.Container)
-	seed := backup.Seed{Service: ref, Backup: source.Backup, From: source.From, Change: source.Change, App: app}
+	seed := backup.Seed{Preview: source.PreviewSeed, Service: ref, Backup: source.Backup, From: source.From, Change: source.Change, App: app}
 	if step.Action != resource.ActionCreate {
 		// The service is here: only this change's own resume finds it so, once its
 		// step made the new database. Where its restore finished, the step goes on;
@@ -948,7 +952,11 @@ func (d *Driver) JudgeSeed(ctx context.Context, ref resource.Ref, step resource.
 		if err != nil {
 			return step.Decision, err
 		}
-		if stage != backup.SeedDone && stage != backup.SeedFilling {
+		if source.PreviewSeed != nil && (stage == backup.SeedDone || strings.HasPrefix(stage, backup.SeedEmpty)) {
+			if step.Action == resource.ActionNone {
+				step.Action = resource.ActionUpdate
+			}
+		} else if stage != backup.SeedDone && stage != backup.SeedFilling {
 			return step.Decision, fmt.Errorf("%s is here already, so a backup isn't restored into it as a new database. Restore it into the database it was taken of instead", ref.Name)
 		}
 		dec := step.Decision
@@ -976,7 +984,8 @@ func (d *Driver) seed(ctx context.Context, step resource.Step, app *resourcev1.C
 	if step.Restore.From == (resource.Ref{}) {
 		return errors.New("the step doesn't say which volume's backup to restore. Plan the restore again")
 	}
-	s := backup.Seed{Service: step.Ref, Backup: step.Restore.Backup, From: step.Restore.From, Change: resource.DeployOf(ctx).Change, App: app}
+	source, _ := resource.RestoreOf(ctx)
+	s := backup.Seed{Preview: source.PreviewSeed, Service: step.Ref, Backup: step.Restore.Backup, From: step.Restore.From, Change: resource.DeployOf(ctx).Change, App: app}
 	if step.Action != resource.ActionCreate {
 		// A resume: the database is made, on what this change's restore loaded, or
 		// on part of it, which the rollback takes away.
@@ -984,7 +993,12 @@ func (d *Driver) seed(ctx context.Context, step resource.Step, app *resourcev1.C
 		if err != nil {
 			return err
 		}
-		if stage != backup.SeedDone {
+		switch {
+		case s.Preview != nil && strings.HasPrefix(stage, backup.SeedEmpty):
+			resource.Report(ctx, resource.Outcome{PreviewSeedResult: strings.TrimPrefix(stage, backup.SeedEmpty)})
+		case s.Preview != nil && stage == backup.SeedDone:
+			resource.Report(ctx, resource.Outcome{PreviewSeedResult: "verified"})
+		case stage != backup.SeedDone:
 			return resource.Plainly(fmt.Sprintf("The backup didn't finish loading into %s before Dockwell stopped, so this change rolls back. Restore it again", step.Ref.Name),
 				fmt.Errorf("the restore into %s is at %q", step.Ref, stage))
 		}
@@ -993,6 +1007,12 @@ func (d *Driver) seed(ctx context.Context, step resource.Step, app *resourcev1.C
 	}
 	if err := d.Containers.ApplyAt(ctx, t, step, app); err != nil {
 		return err
+	}
+	// The control plane may lose the reply after container creation. Retain
+	// the preview's actual result for resume instead of inferring success
+	// from a container that could equally have started empty.
+	if s.Preview != nil {
+		return nil
 	}
 	// Made on what the backup holds: its note has done its work, and goes.
 	if err := d.Movers.ForgetSeed(s); err != nil {

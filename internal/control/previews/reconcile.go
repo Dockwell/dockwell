@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -89,6 +88,9 @@ func (h *Handler) nextReconcileWait(ctx context.Context) time.Duration {
 func (h *Handler) ReconcileOnce(ctx context.Context) error {
 	if h.db == nil {
 		return nil
+	}
+	if err := h.db.Update(ctx, func(tx *store.Tx) error { return tx.ReleaseStalePreviewSeeds(ctx) }); err != nil {
+		return err
 	}
 	h.releaseStaleSlots(ctx)
 	h.reconcileSharedValueStrips(ctx)
@@ -860,9 +862,9 @@ func (h *Handler) tryAuthorAuthorize(ctx context.Context, row store.PreviewRecon
 		}
 		// M2: author authorization grants deploy only (ADR 0139, section 7:
 		// shared-values is chosen on the approval sheet). A push to a live
-		// generation that already holds shared-values waits for approval rather
-		// than silently carrying shared-values forward.
-		if envLive && slices.Contains(store.SplitPreviewCapabilities(fresh.Capabilities), "shared-values") {
+		// generation holding shared values or seeded data waits for approval
+		// so an automatic deploy cannot silently carry either grant forward.
+		if envLive && store.NormalizePreviewCapabilities(store.SplitPreviewCapabilities(fresh.Capabilities)) != "deploy" {
 			return nil
 		}
 		capsList := []string{"deploy"}

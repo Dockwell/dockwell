@@ -281,6 +281,17 @@ message Preview {
   int64 comment_id = 38;
   // HTML URL of the GitHub pull request comment for this preview, if posted.
   string comment_url = 39;
+  // One result per database in this generation.
+  repeated PreviewSeed seed = 40;
+}
+
+// PreviewSeed describes a verified seed or explains why the database started empty.
+message PreviewSeed {
+  string service = 1;
+  string backup_id = 2;
+  google.protobuf.Timestamp taken_at = 3;
+  string empty_reason = 4;
+  bool pending = 5;
 }
 
 // ListPreviewsRequest filters the previews to list.
@@ -415,6 +426,10 @@ message PlanPreviewPolicyRequest {
   string label = 13;
   // Whether draft pull requests are selected for previews (default false).
   bool include_drafts = 14;
+  // Seed authorized same-repository previews from the newest eligible backup.
+  bool seed = 15;
+  // Stored size limit in GiB (default 2, maximum 20). Only an admin can change it.
+  uint32 seed_limit_gib = 16;
 }
 
 // PlanPreviewPolicyResponse returns the planned change and resulting policy.

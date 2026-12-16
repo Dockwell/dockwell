@@ -4489,6 +4489,8 @@ func Methods() []*apicli.Method {
 				{Path: "selection", Help: "Which pull requests are selected (default PREVIEW_SELECTION_ALL when a repository is set)."},
 				{Path: "label", Help: "Pull request label required when selection is PREVIEW_SELECTION_LABEL."},
 				{Path: "include_drafts", Help: "Whether draft pull requests are selected for previews (default false)."},
+				{Path: "seed", Help: "Seed authorized same-repository previews from the newest eligible backup."},
+				{Path: "seed_limit_gib", Help: "Stored size limit in GiB (default 2, maximum 20). Only an admin can change it."},
 			},
 			Call: apicli.Unary[v1.PlanPreviewPolicyRequest, v1.PlanPreviewPolicyResponse](dockwellv1connect.PreviewServicePlanPreviewPolicyProcedure),
 		},

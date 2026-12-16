@@ -11,6 +11,7 @@ import {
   type PreviewPolicy,
   PreviewSelection,
   PreviewService,
+  Role,
 } from "@dockwell/api";
 import { BrandMark, Button, Callout, SegmentedControl, SelectField, Sheet, Switch, TextField } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
@@ -18,7 +19,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { sentence } from "../../lib/errors";
 import { RouterButtonLink } from "../../lib/links";
-import { useMay } from "../auth/may";
+import { useHolding, useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { providerDisplayName } from "../dns/dns";
 import { useFleetView } from "../servers/useFleet";
@@ -43,7 +44,7 @@ function certSlugForZone(zone: string): string {
 }
 
 /**
- * Preview rules editor sheet (ADR 0139, slice 3). Configures or disables preview
+ * Preview rules editor sheet (ADR 0139). Configures or disables preview
  * rules on a source environment and opens the resulting plan in ChangeSheet.
  */
 export function PreviewRulesSheet({
@@ -65,6 +66,9 @@ export function PreviewRulesSheet({
   const transport = useTransport();
   const changeSheet = useChangeSheet();
   const may = useMay();
+  const maySetSeedLimit = useHolding().grants.some(
+    (g) => (g.projectId === "" || g.projectId === projectId) && (g.role === Role.ADMIN || g.role === Role.OWNER),
+  );
   const mayPlanCert = may(ChangeService.method.proposeChange, { install: true }).allowed;
   const fleet = useFleetView();
   const servers = fleet.servers ?? [];
@@ -90,6 +94,8 @@ export function PreviewRulesSheet({
   );
   const [label, setLabel] = useState(policy?.label ?? "");
   const [includeDrafts, setIncludeDrafts] = useState(policy?.includeDrafts ?? false);
+  const [seed, setSeed] = useState(policy?.seed ?? false);
+  const [seedLimit, setSeedLimit] = useState(String(policy?.seedLimitGib || 2));
   const [maxPreviews, setMaxPreviews] = useState(String(policy?.maxPreviews || 5));
   const [ttlDays, setTtlDays] = useState(String(policy?.ttlDays || 7));
   const [busy, setBusy] = useState(false);
@@ -208,6 +214,8 @@ export function PreviewRulesSheet({
             : PreviewSelection.UNSPECIFIED,
         label: enabled && repository && selection === "label" ? label.trim() : "",
         includeDrafts: enabled && repository ? includeDrafts : false,
+        seed,
+        seedLimitGib: Number(seedLimit),
         maxPreviews: maxNum,
         ttlDays: ttlNum,
       });
@@ -380,6 +388,26 @@ export function PreviewRulesSheet({
               </>
             ) : null}
 
+            <div className="preview-rules-numbers">
+              <SelectField
+                label={t`Database seed`}
+                value={seed ? "latest" : "none"}
+                options={[
+                  { value: "none", label: t`None` },
+                  { value: "latest", label: t`Newest eligible backup` },
+                ]}
+                onChange={(e) => setSeed(e.target.value === "latest")}
+              />
+              {seed ? (
+                <SelectField
+                  label={t`Backup size limit`}
+                  value={seedLimit}
+                  disabled={!maySetSeedLimit}
+                  options={Array.from({ length: 20 }, (_, i) => ({ value: String(i + 1), label: t`${i + 1} GiB` }))}
+                  onChange={(e) => setSeedLimit(e.target.value)}
+                />
+              ) : null}
+            </div>
             <div className="preview-rules-numbers">
               <SelectField
                 label={t`Maximum open previews`}

@@ -15,6 +15,7 @@ import (
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/changesummary"
+	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -685,6 +686,26 @@ func (e *Engine) computePreviewStripEdits(ctx context.Context, tx *store.Tx, pre
 	}
 
 	ownLinkSecrets := map[string]bool{}
+	services, err := tx.ListResources(ctx, previewEnvID, string(service.Kind))
+	if err != nil {
+		return envRec, previewSpec, nil, true, err
+	}
+	for _, r := range services {
+		if r.Spec == nil {
+			continue
+		}
+		decoded, err := e.decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+		if err != nil {
+			return envRec, previewSpec, nil, true, err
+		}
+		svc := decoded.(*resourcev1.Service)
+		if db, ok := database.FromSpec(svc); ok && previewSQLDatabase(db.Engine.Name) {
+			name := previewRootSecret(previewEnvID, r.Name)
+			if svc.GetSecrets()[db.Engine.Password[0]] == name {
+				ownLinkSecrets[name] = true
+			}
+		}
+	}
 	var dropEdits []Edit
 
 	links, err := tx.ListResources(ctx, previewEnvID, "link")
@@ -772,10 +793,6 @@ func (e *Engine) computePreviewStripEdits(ctx context.Context, tx *store.Tx, pre
 	}
 
 	var serviceEdits []Edit
-	services, err := tx.ListResources(ctx, previewEnvID, string(service.Kind))
-	if err != nil {
-		return envRec, previewSpec, nil, true, err
-	}
 	for i := range services {
 		r := services[i]
 		if r.Spec == nil {

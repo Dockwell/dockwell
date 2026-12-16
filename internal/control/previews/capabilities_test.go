@@ -4,11 +4,17 @@ package previews
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/dockwell/dockwell/internal/backup"
 
 	"connectrpc.com/connect"
 
@@ -88,11 +94,15 @@ func (f *capFakeGH) ResolvePreviewRepoByName(context.Context, string, string) (*
 	return &cp, true, nil
 }
 
-// ADR 0139 Slice 2:
-//   - Public ApprovePreview only grants "deploy" in slice 2 and refuses other capabilities.
-//   - Changing the capability set ("deploy" -> "deploy,shared-values" -> "deploy")
-//     tears down the old generation and starts a fresh generation with empty storage.
 func TestCapabilityChangeStartsFreshGenerationWithEmptyStorage(t *testing.T) {
+	testCapabilityGeneration(t, false)
+}
+
+func TestPreviewSeedGrantStartsFreshGenerations(t *testing.T) {
+	testCapabilityGeneration(t, true)
+}
+
+func testCapabilityGeneration(t *testing.T, seed bool) {
 	ctx := t.Context()
 	db, _ := storetest.Open(t, store.SQLite)
 	if _, err := revision.Setup(ctx, db, slog.New(slog.DiscardHandler)); err != nil {
@@ -102,6 +112,39 @@ func TestCapabilityChangeStartsFreshGenerationWithEmptyStorage(t *testing.T) {
 	engDocker := dockertest.New(t)
 	engDocker.Registry["nginx:1.27"] = dockertest.Image{Config: docker.Config{Cmd: []string{"nginx"}}}
 	client := engDocker.Client()
+	engDocker.Mountpoints = true
+	helper := filepath.Join(t.TempDir(), "dockwell")
+	if err := os.WriteFile(helper, []byte("#!agent\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runner := &backup.Runner{Client: client, Root: t.TempDir(), Binary: helper}
+	const path = "/var/lib/postgresql/data"
+	image, target := "nginx:1.27", "/data"
+	var command []string
+	first, second := []string{"deploy"}, []string{"deploy", "shared-values"}
+	if seed {
+		image, target = "postgres:17", path
+		command = []string{"postgres", "-p", "5433", "-c", "shared_preload_libraries=pg_stat_statements"}
+		first, second = []string{"deploy", "seed"}, []string{"deploy"}
+		engDocker.Registry[image] = dockertest.Image{Config: docker.Config{Cmd: []string{"postgres"}}, Exec: func(x dockertest.Exec) int {
+			cmd := strings.Join(x.Cmd, " ")
+			switch {
+			case strings.Contains(cmd, "pg_dumpall"):
+				_, _ = io.WriteString(x.Stdout, "CREATE TABLE notes;\n-- PostgreSQL database cluster dump complete\n")
+			case strings.Contains(cmd, "psql"):
+				b, err := io.ReadAll(x.Stdin)
+				if err != nil {
+					return 1
+				}
+				if strings.Contains(string(b), "pg_authid") {
+					_, _ = io.WriteString(x.Stdout, "0\n")
+				} else if os.WriteFile(filepath.Join(x.Volumes[path], "data.sql"), b, 0o600) != nil {
+					return 1
+				}
+			}
+			return 0
+		}}
+	}
 	kept := &volume.Kept{}
 	containers := container.Driver{Runtime: &container.Docker{Client: client, Settle: time.Millisecond, Poll: time.Millisecond, Soak: -1, Deleted: kept}}
 	if err := db.Update(ctx, func(tx *store.Tx) error {
@@ -121,13 +164,14 @@ func TestCapabilityChangeStartsFreshGenerationWithEmptyStorage(t *testing.T) {
 		"srv_1": resource.Local{
 			Server: "srv_1", Values: keeper,
 			Drivers: resource.NewRegistry(
-				&containers, &service.Driver{Containers: containers},
-				&volume.Driver{Runtime: &volume.Docker{Client: client, Kept: kept}},
+				&containers, &service.Driver{Containers: containers, Movers: runner},
+				&volume.Driver{Runtime: &volume.Docker{Client: client, Kept: kept}, Restores: runner},
 				&network.Driver{Client: client}, &route.Driver{Ingress: &capNoopIngress{}},
 			),
 		},
 	}
 	eng := revision.New(db, kinds, agents, keeper, slog.New(slog.DiscardHandler))
+	eng.SetPreviewSanitizedSeed(func(string) bool { return true })
 	eng.SetPreviewStorage(func(string) bool { return true })
 	ch := changes.New(eng, nil, db, slog.New(slog.DiscardHandler))
 	h := New(ch, eng, db, slog.New(slog.DiscardHandler))
@@ -196,11 +240,34 @@ func TestCapabilityChangeStartsFreshGenerationWithEmptyStorage(t *testing.T) {
 		Edits: []revision.Edit{
 			{Ref: resource.Ref{Kind: volume.Kind, Scope: stagingID, Name: "data"}, Spec: &resourcev1.Volume{}, Servers: []string{"srv_1"}},
 			{Ref: resource.Ref{Kind: service.Kind, Scope: stagingID, Name: "web"}, Spec: &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{
-				Image: "nginx:1.27", Mounts: []*resourcev1.Mount{{Source: &resourcev1.Mount_Volume{Volume: "data"}, Target: "/data"}},
+				Image: image, Command: command, Mounts: []*resourcev1.Mount{{Source: &resourcev1.Mount_Volume{Volume: "data"}, Target: target}},
 			}}}, Servers: []string{"srv_1"}},
 		},
 	})
-	_ = eng.Apply(ctx, p3.Change)
+	if err := eng.Apply(ctx, p3.Change); err != nil {
+		t.Fatal(err)
+	}
+	if seed {
+		ref := resource.Ref{Kind: volume.Kind, Scope: stagingID, Name: "data"}
+		m, err := runner.Take(ctx, backup.Take{ID: id.New(id.Backup), Ref: ref})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			v, err := tx.GetResource(ctx, "volume", stagingID, "data")
+			if err != nil {
+				return err
+			}
+			open, exclusive := false, true
+			b := store.Backup{ID: m.ID, VolumeID: v.ID, Volume: "data", EnvironmentID: stagingID, ServerID: "srv_1", State: store.BackupDone, StartedAt: now, FinishedAt: &now, Method: m.Method, Database: m.Database, SizeBytes: m.Size, SHA256: m.SHA256, EnvironmentProtected: &open, ExclusiveOwner: &exclusive}
+			if err := tx.CreateBackup(ctx, b); err != nil {
+				return err
+			}
+			return tx.FinishBackup(ctx, b)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	var grants []store.Grant
 	_ = db.View(ctx, func(tx *store.Tx) error { grants, _ = tx.Grants(ctx, "usr_owner"); return nil })
@@ -211,7 +278,7 @@ func TestCapabilityChangeStartsFreshGenerationWithEmptyStorage(t *testing.T) {
 	ownerCtx = place.WithCaller(ownerCtx, place.Caller{UserID: "usr_owner", Grants: grants})
 
 	polRes, err := h.PlanPreviewPolicy(ownerCtx, connect.NewRequest(&dockwellv1.PlanPreviewPolicyRequest{
-		Id: "staging", Project: "shop", Enabled: true, Server: "srv_1", Zone: "preview.example.com",
+		Id: "staging", Project: "shop", Enabled: true, Seed: seed, Server: "srv_1", Zone: "preview.example.com",
 		DnsProvider: "cf", MaxPreviews: 5, TtlDays: 7, Repository: "acme/web", Selection: resourcev1.PreviewSelection_PREVIEW_SELECTION_ALL,
 	}))
 	if err != nil {
@@ -248,15 +315,45 @@ func TestCapabilityChangeStartsFreshGenerationWithEmptyStorage(t *testing.T) {
 	var g1 store.Preview
 	_ = db.View(ctx, func(tx *store.Tx) error { g1, _ = tx.LatestPreviewForPR(ctx, stagingID, 55); return nil })
 
-	// 1. Public ApprovePreview still rejects seed (slice 4), while allowing deploy and shared-values.
+	// Unknown capabilities never reach the generation.
 	if _, err := h.ApprovePreview(ownerCtx, connect.NewRequest(&dockwellv1.ApprovePreviewRequest{
-		Id: g1.ID, Commit: commitA, Capabilities: []string{"deploy", "seed"},
+		Id: g1.ID, Commit: commitA, Capabilities: []string{"deploy", "unknown"},
 	})); connect.CodeOf(err) != connect.CodeInvalidArgument {
-		t.Fatalf("public ApprovePreview with seed = %v, want InvalidArgument", err)
+		t.Fatalf("public ApprovePreview with an unknown capability = %v, want InvalidArgument", err)
 	}
 
-	// 2. Approve g1 with ["deploy"] -> ACTIVE with generation 1 storage volume.
-	if _, err := h.approveWithCapabilities(ownerCtx, g1.ID, "", "", commitA, []string{"deploy"}, ""); err != nil {
+	checkSeed := func(p store.Preview, want string) {
+		t.Helper()
+		if !seed {
+			return
+		}
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			rows, err := tx.PreviewSeeds(ctx, p.EnvironmentID)
+			if err != nil {
+				return err
+			}
+			if len(rows) != 1 || rows[0].Result != want {
+				t.Fatalf("generation %d result: %+v, want %s", p.Generation, rows, want)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		c, err := client.ServiceContainer(ctx, docker.Project(p.EnvironmentID), "web")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(c.Config.Cmd, command) {
+			t.Fatalf("generation %d lost its custom port or command: %v", p.Generation, c.Config.Cmd)
+		}
+		file := filepath.Join(engDocker.VolumeDir(strings.ToLower(p.EnvironmentID)+"_data"), "data.sql")
+		b, err := os.ReadFile(file)
+		if want == "verified" && (err != nil || !strings.Contains(string(b), "CREATE TABLE notes")) || want != "verified" && !os.IsNotExist(err) {
+			t.Fatalf("generation %d data: %q, %v", p.Generation, b, err)
+		}
+	}
+	// Approve commit A with the initial capabilities.
+	if _, err := h.approveWithCapabilities(ownerCtx, g1.ID, "", "", commitA, first, ""); err != nil {
 		t.Fatalf("approve g1: %v", err)
 	}
 	waitState := func(previewID, want string) store.Preview {
@@ -279,8 +376,32 @@ func TestCapabilityChangeStartsFreshGenerationWithEmptyStorage(t *testing.T) {
 		t.Fatalf("expected g1 volume %s to exist", g1Vol)
 	}
 
-	// 3. Changing capabilities to ["deploy", "shared-values"] tears down g1 (deleting g1's volume) and starts fresh g2!
-	res2, err := h.approveWithCapabilities(ownerCtx, g1.ID, "", "", commitA, []string{"deploy", "shared-values"}, "")
+	checkSeed(g1, "verified")
+	checkMarkers := func(want int) {
+		t.Helper()
+		if !seed {
+			return
+		}
+		markers, err := filepath.Glob(filepath.Join(runner.Root, g1.EnvironmentID, "data", "restore-into-*.json"))
+		if err != nil || len(markers) != want {
+			t.Fatalf("generation 1 seed markers: %v %v, want %d", markers, err, want)
+		}
+	}
+	checkMarkers(1)
+	commitB := strings.Repeat("b", 40)
+	gh.SetPullRequest(ghtest.PullRequest{Repo: "acme/web", Number: 55, Title: "Cap test", State: "open", Branch: "feat/caps", HeadSHA: commitB, HeadRepoID: repoID, BaseRepoID: repoID, Author: "dev"})
+	if err := db.Update(ctx, func(tx *store.Tx) error {
+		p, err := tx.GetPreview(ctx, g1.ID)
+		if err != nil {
+			return err
+		}
+		p.HeadCommit = commitB
+		return tx.UpdatePreview(ctx, p)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Authorizing commit B with a different set must replace the volume.
+	res2, err := h.approveWithCapabilities(ownerCtx, g1.ID, "", "", commitB, second, "")
 	if err != nil {
 		t.Fatalf("approve capability upgrade: %v", err)
 	}
@@ -293,25 +414,46 @@ func TestCapabilityChangeStartsFreshGenerationWithEmptyStorage(t *testing.T) {
 	if engDocker.Volume(g1Vol) != nil {
 		t.Fatalf("g1 volume %s was not removed when capability change started g2", g1Vol)
 	}
+	checkMarkers(0)
 	g2Vol := strings.ToLower(g2.EnvironmentID) + "_data"
 	if engDocker.Volume(g2Vol) == nil {
 		t.Fatalf("expected fresh g2 volume %s to exist", g2Vol)
 	}
-	if g2.Capabilities != "deploy,shared-values" {
-		t.Fatalf("g2 capabilities = %q, want deploy,shared-values", g2.Capabilities)
+	checkSeed(g2, "not_approved")
+	if g2.Capabilities != store.NormalizePreviewCapabilities(second) {
+		t.Fatalf("g2 capabilities = %q, want %v", g2.Capabilities, second)
 	}
 
-	// 4. Downgrading capabilities back to ["deploy"] tears down g2 and starts fresh g3!
-	res3, err := h.approveWithCapabilities(ownerCtx, g2ID, "", "", commitA, []string{"deploy"}, "")
+	// Restoring the original grant starts yet another fresh generation.
+	res3, err := h.approveWithCapabilities(ownerCtx, g2ID, "", "", commitB, first, "")
 	if err != nil {
 		t.Fatalf("approve capability downgrade: %v", err)
 	}
 	if res3.Msg.GetPreview().GetGeneration() != 3 {
 		t.Fatalf("capability downgrade generation = %d, want 3", res3.Msg.GetPreview().GetGeneration())
 	}
-	waitState(res3.Msg.GetPreview().GetId(), store.PreviewActive)
+	g3 := waitState(res3.Msg.GetPreview().GetId(), store.PreviewActive)
+	checkSeed(g3, "verified")
 	waitState(g2ID, store.PreviewClosed)
 	if engDocker.Volume(g2Vol) != nil {
 		t.Fatalf("g2 volume %s was not removed when capability downgrade started g3", g2Vol)
+	}
+}
+
+func TestPreviewExternalDatabaseUsesPublicName(t *testing.T) {
+	db, _ := storetest.Open(t, store.SQLite)
+	ctx := t.Context()
+	p := store.Preview{ID: "preview", EnvironmentID: "env_preview"}
+	if err := db.Update(ctx, func(tx *store.Tx) error {
+		if err := tx.PutPreviewSeed(ctx, p.EnvironmentID, "deploy", store.PreviewSeed{Service: "db", Result: "no_backup"}); err != nil {
+			return err
+		}
+		return tx.PutPreviewSeed(ctx, p.EnvironmentID, "deploy", store.PreviewSeed{Service: "link/db", Result: "external_database"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seeds := (&Handler{db: db}).enrichedPreviewProto(ctx, p, scope.Tree{}).GetSeed()
+	if len(seeds) != 2 || seeds[0].GetService() != "db" || seeds[1].GetService() != "db" || seeds[1].GetEmptyReason() != "external_database" {
+		t.Fatalf("public seeds: %v", seeds)
 	}
 }

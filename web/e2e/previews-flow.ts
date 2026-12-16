@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Pull request previews from GitHub (ADR 0139, slices 2 & 3):
+// Pull request previews from GitHub (ADR 0139, slices 2 to 4):
 // exercises configuring preview rules from the panel rules editor, marking a
 // shared value, linking a GitHub account on Profile, author-authorized same-repo
-// auto-deploy, approving same-repo PR with shared-values (off by default, seed
-// hidden), fork hiding shared-values & requiring passkey step-up, single PR
+// auto-deploy, approving same-repo PR with shared-values and a database
+// seed (both off by default), fork hiding shared-values & requiring passkey step-up, single PR
 // comment edited in place on ghtest, check runs without a deploy token, and
 // automatic teardown on merge/close at 1440x900 and 390x844 (light & dark).
 
@@ -280,6 +280,23 @@ export const flow: Flow = {
               summary: "Route preview-web on staging",
               edits: [
                 {
+                  resource: { kind: "volume", scope: envId, name: "preview-data" },
+                  servers: [srv],
+                  spec: { volume: {} },
+                },
+                {
+                  resource: { kind: "service", scope: envId, name: "preview-db" },
+                  servers: [srv],
+                  spec: {
+                    service: {
+                      app: {
+                        image: "postgres:17",
+                        mounts: [{ volume: "preview-data", target: "/var/lib/postgresql/data" }],
+                      },
+                    },
+                  },
+                },
+                {
                   resource: { kind: "route", scope: envId, name: "web" },
                   servers: [srv],
                   spec: {
@@ -307,6 +324,21 @@ export const flow: Flow = {
       await routeDialog.getByRole("button", { name: "Done" }).waitFor({ timeout: 30_000 });
       await routeDialog.getByRole("button", { name: "Done" }).click();
 
+      const volumes = await read<{ resources: { id: string; resource: { name: string } }[] }>(
+        "/v1/resources?kind=volume",
+      );
+      const volume = volumes.resources.find((v) => v.resource.name === "preview-data");
+      if (!volume) fail("missing preview data volume");
+      const { backup } = JSON.parse(cli(["backups", "create", "--volume-id", volume.id, "--yes", "--json"])) as {
+        backup: { id: string };
+      };
+      await pollUntil("completed preview source backup", async () => {
+        const { backup: status } = await read<{ backup: { state: string; error?: string } }>(
+          `/v1/backups/${backup.id}`,
+        );
+        if (status.state.includes("FAILED")) fail(status.error ?? "preview backup failed");
+        return status.state.includes("DONE") ? true : undefined;
+      });
       // Set up preview rules directly from the panel rules editor, capturing
       // desktop screenshots (1440 light & dark) before applying the plan.
       const previewsUrl = `${origin}/apps/${app}/previews`;
@@ -323,6 +355,9 @@ export const flow: Flow = {
         return opts.includes("acme/web") ? true : undefined;
       });
       await rulesEditor.getByLabel("GitHub repository").selectOption("acme/web");
+      await rulesEditor.getByLabel("Database seed").selectOption("latest");
+      if ((await rulesEditor.getByLabel("Backup size limit").inputValue()) !== "2") fail("expected a 2 GiB seed limit");
+      await rulesEditor.getByLabel("Backup size limit").selectOption("4");
       await saveShot(page, "previews-rules-editor-1440");
       await rulesEditor.getByRole("button", { name: "Review plan" }).click();
       const rulesDialog = page.locator(".plan-sheet");
@@ -420,12 +455,16 @@ export const flow: Flow = {
       if ((await sharedSwitch.getAttribute("aria-checked")) === "true") {
         fail("Shared values must be off by default on the approval sheet");
       }
-      if ((await sheet.getByText("Database seed").count()) > 0) {
-        fail("slice 3 approval sheet must hide Database seed until slice 4");
-      }
+      const seedSwitch = sheet.getByRole("switch", { name: "Database seed" });
+      if ((await seedSwitch.getAttribute("aria-checked")) !== "false") fail("Database seed must be off by default");
       await saveShot(page, "previews-approve-sheet-1440");
 
       await sharedSwitch.click();
+      await seedSwitch.click();
+      await atWidth(page, { width: 390, height: 844 });
+      await seedSwitch.scrollIntoViewIfNeeded();
+      await saveShot(page, "previews-seed-approval-390");
+      await atWidth(page, { width: 1440, height: 900 });
       await sheet.getByRole("button", { name: "Approve" }).click();
       await sheet.waitFor({ state: "hidden", timeout: 20_000 });
 
@@ -442,11 +481,16 @@ export const flow: Flow = {
         fail(`active preview card URL link missing or wrong: ${href}`);
       }
       await pr42Card.getByRole("link", { name: "Open" }).waitFor({ timeout: 10_000 });
-      await pr42Card.getByText("Deploy, Shared values").waitFor({ timeout: 10_000 });
+      await pr42Card.getByText("Deploy, Seed, Shared values").waitFor({ timeout: 10_000 });
       if ((await pr42Card.getByText("Assigned when deployed").count()) > 0) {
         fail("active preview card still says 'Assigned when deployed'");
       }
+      await pr42Card.getByText(/staging backup ·/).waitFor({ timeout: 10000 });
       await saveShot(page, "previews-active-1440");
+      await atWidth(page, { width: 390, height: 844 });
+      await pr42Card.getByText(/staging backup ·/).scrollIntoViewIfNeeded();
+      await saveShot(page, "previews-seeded-390");
+      await atWidth(page, { width: 1440, height: 900 });
 
       // Verify GitHub received a preview check run with external_id preview:... without a deploy token.
       await pollUntil("preview check run on ghtest", async () => {
@@ -509,6 +553,12 @@ export const flow: Flow = {
         return undefined;
       });
 
+      await pr105Card.getByText(/Empty · Seed access/).waitFor({ timeout: 10000 });
+      await saveShot(page, "previews-empty-1440");
+      await atWidth(page, { width: 390, height: 844 });
+      await pr105Card.getByText(/Empty · Seed access/).scrollIntoViewIfNeeded();
+      await saveShot(page, "previews-empty-390");
+      await atWidth(page, { width: 1440, height: 900 });
       step("previews: synchronize PR #42 to new commit and verify it waits for approval again");
       await seedPR({
         repo: "acme/web",
@@ -626,6 +676,7 @@ export const flow: Flow = {
       await page.getByRole("button", { name: "Edit" }).click();
       const phoneRules = page.getByRole("dialog", { name: "Preview rules" });
       await phoneRules.waitFor({ timeout: 10_000 });
+      await phoneRules.getByLabel("Backup size limit").scrollIntoViewIfNeeded();
       await saveShot(page, "previews-rules-editor-390");
       await phoneRules.getByRole("button", { name: "Cancel" }).click();
 

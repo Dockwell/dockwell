@@ -532,6 +532,12 @@ func TestPreviewPinnedCommitAndTransactionalGuardRechecks(t *testing.T) {
 // M4: Editor removed, authorizer removed, and staging protected are each
 // refused at plan, commit (commitOwned), and resume (Resume) boundaries.
 func TestPreviewBoundaryRemovedGrantsAndProtectionAtPlanCommitAndResume(t *testing.T) {
+	for _, caps := range []string{"deploy", "deploy,seed"} {
+		t.Run(caps, func(t *testing.T) { testPreviewBoundaries(t, caps) })
+	}
+}
+
+func testPreviewBoundaries(t *testing.T, caps string) {
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 
@@ -544,11 +550,12 @@ func TestPreviewBoundaryRemovedGrantsAndProtectionAtPlanCommitAndResume(t *testi
 		edGrant := store.Grant{UserID: "usr_ed", ProjectID: store.Install, Role: store.RoleAdmin, CreatedAt: now}
 		authGrant := store.Grant{UserID: "usr_auth", ProjectID: f.projID, Role: store.RoleDeveloper, CreatedAt: now}
 		if err := f.db.Update(ctx, func(tx *store.Tx) error {
-			for _, u := range []store.User{
+			users := []store.User{
 				{ID: "usr_ed", Email: "ed@example.com", Name: "Ed", Role: store.RoleAdmin, WebAuthnHandle: []byte("ed"), CreatedAt: now},
 				{ID: "usr_auth", Email: "auth@example.com", Name: "Auth", Role: store.RoleDeveloper, WebAuthnHandle: []byte("auth"), CreatedAt: now},
-			} {
-				if err := tx.CreateUser(ctx, u); err != nil {
+			}
+			for i := range users {
+				if err := tx.CreateUser(ctx, users[i]); err != nil {
 					return err
 				}
 			}
@@ -573,6 +580,7 @@ func TestPreviewBoundaryRemovedGrantsAndProtectionAtPlanCommitAndResume(t *testi
 							Zone:         "preview.example.com",
 							DnsProvider:  "cf",
 							RepositoryId: 77,
+							Seed:         true,
 						},
 					},
 				},
@@ -616,7 +624,7 @@ func TestPreviewBoundaryRemovedGrantsAndProtectionAtPlanCommitAndResume(t *testi
 				HeadCommit:          pinnedCommit,
 				Generation:          1,
 				State:               store.PreviewWaiting,
-				Capabilities:        "deploy",
+				Capabilities:        caps,
 				CreatedAt:           now,
 			}); err != nil {
 				return err
@@ -632,7 +640,7 @@ func TestPreviewBoundaryRemovedGrantsAndProtectionAtPlanCommitAndResume(t *testi
 				Generation:          1,
 				Commit:              pinnedCommit,
 				PolicyRevision:      srcRev,
-				Capabilities:        "deploy",
+				Capabilities:        caps,
 				AuthorizerUserID:    "usr_auth",
 				AuthorizerActor:     "Auth",
 				CreatedAt:           now,
@@ -652,7 +660,7 @@ func TestPreviewBoundaryRemovedGrantsAndProtectionAtPlanCommitAndResume(t *testi
 			BaseRepositoryID:    77,
 			HeadRepositoryID:    77,
 			Commit:              pinnedCommit,
-			Capabilities:        []string{"deploy"},
+			Capabilities:        store.SplitPreviewCapabilities(caps),
 			AuthorizationID:     "pva_b",
 			AuthorizerUserID:    "usr_auth",
 			EditorUserID:        "usr_ed",
@@ -672,7 +680,7 @@ func TestPreviewBoundaryRemovedGrantsAndProtectionAtPlanCommitAndResume(t *testi
 			Generation:          1,
 			BaseRepositoryID:    77,
 			HeadRepositoryID:    77,
-			Capabilities:        []string{"deploy"},
+			Capabilities:        store.SplitPreviewCapabilities(caps),
 			DeployGuard:         guard,
 			By:                  By{Actor: "preview-deploy", Via: "automatic"},
 		})
@@ -690,7 +698,7 @@ func TestPreviewBoundaryRemovedGrantsAndProtectionAtPlanCommitAndResume(t *testi
 				Spec: &resourcev1.Environment{
 					Protection: resourcev1.Protection_PROTECTION_PROTECTED,
 					Previews: &resourcev1.PreviewPolicy{
-						Enabled: true, Server: "srv_A", Zone: "preview.example.com", DnsProvider: "cf", RepositoryId: 77,
+						Enabled: true, Server: "srv_A", Zone: "preview.example.com", DnsProvider: "cf", RepositoryId: 77, Seed: true,
 					},
 				},
 			}},
@@ -786,7 +794,7 @@ func TestPreviewBoundaryRemovedGrantsAndProtectionAtPlanCommitAndResume(t *testi
 						Spec: &resourcev1.Environment{
 							Protection: resourcev1.Protection_PROTECTION_PROTECTED,
 							Previews: &resourcev1.PreviewPolicy{
-								Enabled: true, Server: "srv_A", Zone: "preview.example.com", DnsProvider: "cf", RepositoryId: 77,
+								Enabled: true, Server: "srv_A", Zone: "preview.example.com", DnsProvider: "cf", RepositoryId: 77, Seed: true,
 							},
 						},
 					}},

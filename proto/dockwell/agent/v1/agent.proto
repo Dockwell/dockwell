@@ -387,6 +387,8 @@ message StepOutcome {
   // exit (such as MongoDB's setup leaving port 27017 busy with exit code 48).
   // Numbered in the first-start recovery block, 700 to 709.
   FirstStartRetry first_start_retry = 700;
+  // "verified" or a stable reason the isolated preview seed fell back to empty.
+  string preview_seed_result = 750;
 }
 
 // FirstStartRetry describes one automatic retry after a newly created
@@ -799,6 +801,8 @@ message Hello {
   // The agent moves a network its private network addressed out of the fleet
   // range, as DockerMaintenance's network_move asks (#1060).
   bool moves_fleet_range_networks = 660;
+  // Restores preview dumps in isolation and verifies login removal (ADR 0139).
+  bool preview_sanitized_seed = 751;
 }
 
 // DesiredHeld is what an agent keeps of what its server should run.
@@ -2333,6 +2337,27 @@ message RestoreSource {
   string import_format = 475;
   // Host folder path when restoring a website's folder instead of a Docker volume.
   string host_path = 504;
+  // Preview-specific restrictions. Never sent to an agent without preview_sanitized_seed.
+  PreviewSeedSource preview_seed = 750;
+}
+
+// PreviewSeedSource binds an isolated restore to the reviewed backup and fresh volume.
+message PreviewSeedSource {
+  string sha256 = 1;
+  int64 stored_bytes = 2;
+  string storage_identity = 3;
+  // Ordered as the generated password bindings on the service.
+  repeated PreviewSeedUser users = 4;
+  string empty_reason = 5;
+  int64 reserved_bytes = 6;
+  // Concurrent restores on this server, excluding this service and change.
+  int64 other_reserved_bytes = 7;
+}
+
+// PreviewSeedUser names a rebuilt link, never a password.
+message PreviewSeedUser {
+  string name = 1;
+  string database = 2;
 }
 
 // DatabaseCall asks what databases say of themselves, each read in its own

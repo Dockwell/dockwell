@@ -42,20 +42,16 @@ func (h *Handler) ApprovePreview(ctx context.Context, req *connect.Request[dockw
 	for _, c := range caps {
 		n := strings.TrimSpace(strings.ToLower(c))
 		switch n {
-		case "deploy", "shared-values":
-		case "seed":
-			return nil, authapi.Invalid(errors.New("database seeding is not available yet; only deploy and shared-values can be granted in this release"))
+		case "deploy", "shared-values", "seed":
 		default:
-			return nil, authapi.Invalid(fmt.Errorf("unknown preview capability %q; only deploy and shared-values are supported", c))
+			return nil, authapi.Invalid(fmt.Errorf("unknown preview capability %q; only deploy, shared-values and seed are supported", c))
 		}
 	}
 	return h.approveWithCapabilities(ctx, m.GetId(), m.GetProject(), m.GetEnvironment(), m.GetCommit(), caps, m.GetProof())
 }
 
 // approveWithCapabilities implements commit-bound approval and capability-set
-// generation transitions. Separated from the slice-2 RPC restriction so engine
-// tests can exercise capability changes ("deploy" <-> "deploy,shared-values",
-// "deploy,seed") starting fresh generations with empty storage (ADR 0139).
+// generation transitions. A change of grants starts with new storage (ADR 0139).
 func (h *Handler) approveWithCapabilities(ctx context.Context, rawID, project, envRef, rawCommit string, rawCaps []string, proof string) (*connect.Response[dockwellv1.ApprovePreviewResponse], error) {
 	commit := strings.ToLower(strings.TrimSpace(rawCommit))
 	if !isHexCommit(commit) {

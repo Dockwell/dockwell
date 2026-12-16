@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	engines "github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/docker"
@@ -39,6 +40,8 @@ import (
 // Seed is a backup to restore into a new service's own volume, as the service's
 // step has it.
 type Seed struct {
+	// Preview requests the isolated, sanitized path. Nil keeps catalog restore semantics.
+	Preview *agentv1.PreviewSeedSource
 	// Service is the new service, whose scope is its environment.
 	Service resource.Ref
 	// Backup is the backup, in From's own backups.
@@ -141,6 +144,9 @@ func (r *Runner) SeedStage(ctx context.Context, s Seed) (string, error) {
 	}
 	b, err := os.ReadFile(r.seedMarker(s))
 	if errors.Is(err, os.ErrNotExist) {
+		if s.Preview != nil {
+			return "", nil
+		}
 		return r.madeBy(ctx, s)
 	}
 	if err != nil {
@@ -256,6 +262,9 @@ func kindOfImage(image string) *databaseKind {
 func (r *Runner) JudgeSeed(ctx context.Context, s Seed) (resource.RestorePlan, error) {
 	if err := s.names(); err != nil {
 		return resource.RestorePlan{}, err
+	}
+	if s.Preview != nil {
+		return r.judgePreviewSeed(ctx, s), nil
 	}
 	m, file, err := r.backupIn(s.From, s.Backup)
 	if err != nil {
@@ -376,6 +385,9 @@ func (r *Runner) SeedNew(ctx context.Context, s Seed) error {
 		return err
 	}
 	defer release()
+	if s.Preview != nil {
+		return r.seedPreview(ctx, s, t)
+	}
 	if done, err := r.seeded(s); err != nil || done {
 		return err
 	}
@@ -441,9 +453,27 @@ func (r *Runner) seedDump(ctx context.Context, s Seed, t volume.Target, m *Manif
 		return fmt.Errorf("can't make %s ready: %w", s.From.Name, err)
 	}
 	app := s.App
-	env := make([]string, 0, len(app.GetEnv()))
-	for _, name := range slices.Sorted(maps.Keys(app.GetEnv())) {
-		env = append(env, name+"="+app.GetEnv()[name])
+	settings := app.GetEnv()
+	if s.Preview != nil {
+		// Pass the image's initialization settings, never unrelated app
+		// secrets, client connection overrides or the link passwords.
+		settings = map[string]string{}
+		for _, key := range []string{"PGDATA", "PGPORT", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "MYSQL_ROOT_PASSWORD", "MYSQL_DATABASE", "MARIADB_ROOT_PASSWORD", "MARIADB_DATABASE", "LANG", "LC_ALL", "TZ"} {
+			if v, ok := app.GetEnv()[key]; ok {
+				settings[key] = v
+			}
+		}
+		if k.name == "PostgreSQL" {
+			// initdb otherwise trusts loopback even with a password. The
+			// verified volume retains this rule when the service starts.
+			settings["POSTGRES_INITDB_ARGS"] = strings.TrimSpace(app.GetEnv()["POSTGRES_INITDB_ARGS"] + " --auth-host=scram-sha-256")
+		} else if p := engines.FlagValue(app.GetCommand(), "--port"); p != "" {
+			settings["MYSQL_TCP_PORT"] = p
+		}
+	}
+	env := make([]string, 0, len(settings))
+	for _, name := range slices.Sorted(maps.Keys(settings)) {
+		env = append(env, name+"="+settings[name])
 	}
 	req := &docker.CreateRequest{
 		Config: docker.Config{
@@ -454,6 +484,9 @@ func (r *Runner) seedDump(ctx context.Context, s Seed, t volume.Target, m *Manif
 			NetworkMode: "none",
 			Mounts:      []docker.Mount{{Type: "volume", Source: t.Name, Target: s.target()}},
 		},
+	}
+	if s.Preview != nil && app.GetNoEntrypoint() {
+		req.Entrypoint = []string{}
 	}
 	port := ""
 	if k.portFlags {
@@ -481,6 +514,9 @@ func (r *Runner) seedDump(ctx context.Context, s Seed, t volume.Target, m *Manif
 	}
 	defer f.Close()
 	resource.Progress(ctx, "Loading the dump")
+	if s.Preview != nil {
+		return r.loadPreview(ctx, loader, s, f)
+	}
 	if err := r.loadDump(ctx, loader, f); err != nil {
 		return fmt.Errorf("the dump didn't load: %w", err)
 	}
@@ -501,7 +537,7 @@ func (r *Runner) seeded(s Seed) (bool, error) {
 	if err := json.Unmarshal(b, &note); err != nil {
 		return false, err
 	}
-	return note["stage"] == SeedDone, nil
+	return note["stage"] == SeedDone && note["change"] == s.Change && note["backup"] == s.Backup && note["from"] == s.From.Scope+"/"+s.From.Name, nil
 }
 
 func (r *Runner) noteSeed(s Seed, stage string) error {

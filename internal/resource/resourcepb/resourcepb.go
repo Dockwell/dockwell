@@ -188,7 +188,7 @@ func Step(s resource.Step, resourceID string) *dockwellv1.PlanStep {
 		p.Restore = &dockwellv1.RestorePlan{
 			BackupId: r.Backup, Undoes: r.Undoes, Method: BackupMethod(r.Method), Database: r.Database,
 			TakenAt: timestamppb.New(r.Taken), SizeBytes: r.Size, Stops: r.Stops, WrittenBy: r.WrittenBy, RunsOn: r.RunsOn,
-			Reached: r.Reached, DatabaseName: r.OneDatabase, IntoNew: r.IntoNew,
+			Reached: r.Reached, DatabaseName: r.OneDatabase, IntoNew: r.IntoNew, PreviewSeedBytes: r.PreviewSeedBytes, PreviewFreeBytes: r.PreviewFreeBytes, PreviewEmptyReason: r.PreviewEmptyReason,
 			ImportFile: r.ImportFile, ImportFormat: r.ImportFormat,
 		}
 	}
@@ -591,7 +591,7 @@ func FromStep(p *dockwellv1.PlanStep) (resource.Step, error) {
 		s.Restore = &resource.RestorePlan{
 			Backup: r.GetBackupId(), Undoes: r.GetUndoes(), Method: BackupMethodFrom(r.GetMethod()), Database: r.GetDatabase(),
 			Taken: r.GetTakenAt().AsTime(), Size: r.GetSizeBytes(), Stops: r.GetStops(), WrittenBy: r.GetWrittenBy(), RunsOn: r.GetRunsOn(),
-			Reached: r.GetReached(), OneDatabase: r.GetDatabaseName(), IntoNew: r.GetIntoNew(),
+			Reached: r.GetReached(), OneDatabase: r.GetDatabaseName(), IntoNew: r.GetIntoNew(), PreviewSeedBytes: r.GetPreviewSeedBytes(), PreviewFreeBytes: r.GetPreviewFreeBytes(), PreviewEmptyReason: r.GetPreviewEmptyReason(),
 			ImportFile: r.GetImportFile(), ImportFormat: r.GetImportFormat(),
 		}
 	}

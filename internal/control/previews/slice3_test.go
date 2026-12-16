@@ -442,7 +442,13 @@ func TestAuthorAuthorizationSecurityContractAndPRComment(t *testing.T) {
 		}
 		return out
 	}
+	// The deploy publishes Active to the store before the GitHub request
+	// completes. Observe both effects, still rejecting duplicate comments.
 	c1 := commentsFor13()
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end) && (len(c1) == 0 || len(c1) == 1 && !strings.Contains(c1[0].Body, "Active")); {
+		time.Sleep(25 * time.Millisecond)
+		c1 = commentsFor13()
+	}
 	if len(c1) != 1 || !strings.Contains(c1[0].Body, "Active") {
 		t.Fatalf("PR #13 comments = %+v, want 1 Active comment", c1)
 	}

@@ -131,6 +131,8 @@ func previewPolicyConfigChanged(a, b *resourcev1.PreviewPolicy) bool {
 		a.GetSelection() != b.GetSelection() ||
 		a.GetLabel() != b.GetLabel() ||
 		a.GetIncludeDrafts() != b.GetIncludeDrafts() ||
+		a.GetSeed() != b.GetSeed() ||
+		a.GetSeedLimitGib() != b.GetSeedLimitGib() ||
 		!slices.Equal(a.GetSharedValueIds(), b.GetSharedValueIds())
 }
 
@@ -322,6 +324,13 @@ func VerifyPreviewDeployGuard(ctx context.Context, tx *store.Tx, g *PreviewDeplo
 		}
 	}
 	wantCaps := store.NormalizePreviewCapabilities(g.Capabilities)
+	if slices.Contains(store.SplitPreviewCapabilities(wantCaps), "seed") &&
+		(srcRec.Scope != g.ProjectID || prev.ProjectID != g.ProjectID || prev.SourceEnvironmentID != g.SourceEnvironmentID ||
+			prev.PullRequest != g.PullRequest || g.PullRequest == 0 || pol.GetRepositoryId() != g.BaseRepositoryID ||
+			g.BaseRepositoryID <= 0 || g.BaseRepositoryID != g.HeadRepositoryID || prev.BaseRepositoryID != g.BaseRepositoryID ||
+			prev.HeadRepositoryID != g.HeadRepositoryID || prev.HeadCommit != g.Commit || g.Commit == "") {
+		return &PreviewBlockError{Code: PreviewReasonNeedsApproval, Message: "The pull request changed, so the preview needs approval for its current commit."}
+	}
 	if store.NormalizePreviewCapabilities(store.SplitPreviewCapabilities(prev.Capabilities)) != wantCaps {
 		return &PreviewBlockError{
 			Code:    PreviewReasonPolicyChanged,
@@ -343,6 +352,7 @@ func VerifyPreviewDeployGuard(ctx context.Context, tx *store.Tx, g *PreviewDeplo
 		}
 	}
 	if authRec.PreviewID != g.PreviewID ||
+		(slices.Contains(g.Capabilities, "seed") && (authRec.ProjectID != g.ProjectID || authRec.SourceEnvironmentID != g.SourceEnvironmentID)) ||
 		authRec.BaseRepositoryID != g.BaseRepositoryID ||
 		authRec.HeadRepositoryID != g.HeadRepositoryID ||
 		authRec.PullRequest != g.PullRequest ||
@@ -362,10 +372,10 @@ func VerifyPreviewDeployGuard(ctx context.Context, tx *store.Tx, g *PreviewDeplo
 		}
 	}
 	// Shared values reach ONLY same-repository generations, never forks (ADR 0139, section 7).
-	if slices.Contains(g.Capabilities, "shared-values") && (g.BaseRepositoryID == 0 || g.HeadRepositoryID != g.BaseRepositoryID) {
+	if (slices.Contains(g.Capabilities, "shared-values") || slices.Contains(g.Capabilities, "seed")) && (g.BaseRepositoryID <= 0 || g.HeadRepositoryID != g.BaseRepositoryID) {
 		return &PreviewBlockError{
 			Code:    PreviewReasonPolicyChanged,
-			Message: "fork pull request previews cannot receive shared values, so this deploy stopped. Approve this commit with deploy only.",
+			Message: "fork pull request previews cannot receive shared values or database seeds, so this deploy stopped. Approve this commit with deploy only.",
 		}
 	}
 	if GithubClosedAfter(prev.GithubClosedAt, authRec.GithubClosedAt, authRec.GithubUpdatedAt) {

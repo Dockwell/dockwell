@@ -42,6 +42,7 @@ function baseApi(extra: Api = {}): Api {
 
 const enabledPolicy = create(PreviewPolicySchema, {
   enabled: true,
+  seed: true,
   server: SERVER,
   zone: "preview.example.com",
   maxPreviews: 5,
@@ -58,7 +59,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("App · Previews tab (ADR 0139 slice 2)", () => {
+describe("App · Previews tab (ADR 0139)", () => {
   it("explains how to enable previews when no policy or previews exist", async () => {
     const { container } = renderAt(
       "/apps/svc_web/previews",
@@ -74,7 +75,7 @@ describe("App · Previews tab (ADR 0139 slice 2)", () => {
     await expectAccessible(container);
   });
 
-  it("shows waiting same-repo PR, approves one exact commit from the sheet with slice-2 disabled capabilities", async () => {
+  it("shows waiting same-repo PR, approves one exact commit from the sheet with seed and shared values off by default", async () => {
     const user = userEvent.setup();
     const approveCalls: ApprovePreviewRequest[] = [];
     const sha = "1234567890abcdef1234567890abcdef12345678";
@@ -130,10 +131,10 @@ describe("App · Previews tab (ADR 0139 slice 2)", () => {
     expect(within(sheet).getByText(sha)).toBeVisible();
     expect(within(sheet).getByText("src/checkout.ts")).toBeVisible();
     expect(within(sheet).getByText("Dockerfile")).toBeVisible();
-    // Deploy is on; Shared values is available (off by default) for same-repo PRs; Database seed stays hidden (slice 4).
+    // Deploy is on; Shared values is available (off by default) for same-repo PRs and so is Database seed.
     expect(within(sheet).getByRole("switch", { name: "Deploy" })).toBeChecked();
     expect(within(sheet).getByRole("switch", { name: "Shared values" })).not.toBeChecked();
-    expect(within(sheet).queryByText("Database seed")).not.toBeInTheDocument();
+    expect(within(sheet).getByRole("switch", { name: "Database seed" })).not.toBeChecked();
     expect(within(sheet).queryByText("Not yet available.")).not.toBeInTheDocument();
 
     await expectAccessible(container);
@@ -239,6 +240,15 @@ describe("App · Previews tab (ADR 0139 slice 2)", () => {
       projectId: "prj_1",
       sourceEnvironmentId: ENV,
       environmentId: "env_pr7",
+      sourceEnvironmentName: "staging",
+      seed: [
+        { service: "orders", backupId: "bkp_verified", takenAt: timestampFromDate(new Date(Date.now() - 60000)) },
+        { service: "catalog", emptyReason: "update_agent" },
+        { service: "users", emptyReason: "login_verification_failed" },
+        { service: "users", emptyReason: "external_database" },
+        { service: "warehouse", pending: true },
+        { service: "mysql", emptyReason: "unsafe_setting:--skip-grant-tables" },
+      ],
       environmentName: "staging-pr-7-g1",
       branch: "feat/live",
       commit: "1111111111111111111111111111111111111111",
@@ -296,6 +306,14 @@ describe("App · Previews tab (ADR 0139 slice 2)", () => {
     expect(screen.getByRole("link", { name: "web.staging-pr-7-g1.preview.example.com" })).toBeVisible();
     expect(screen.getByText("Recently closed")).toBeVisible();
     expect(screen.getByText("Old merged PR")).toBeVisible();
+    expect(screen.getByTitle("bkp_verified")).toHaveTextContent(/staging backup ·/);
+    expect(screen.getAllByText("users")).toHaveLength(2);
+    expect(screen.getByText("Empty · Database in another environment")).toBeVisible();
+    expect(screen.getByText("Empty · Agent update needed")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Server updates" })).toHaveAttribute("href", `/servers/${SERVER}/updates`);
+    expect(screen.getByText("Empty · Incompatible setting --skip-grant-tables")).toBeVisible();
+    expect(screen.getByText("Empty · Login verification failed")).toBeVisible();
+    expect(screen.getByText("Restoring backup")).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "More actions for pull request 7" }));
     await user.click(screen.getByRole("menuitem", { name: "Revoke approval" }));
@@ -478,9 +496,10 @@ describe("App · Previews tab (ADR 0139 slice 2)", () => {
     expect(sharedSwitch).not.toBeChecked();
     await user.click(sharedSwitch);
     expect(sharedSwitch).toBeChecked();
+    await user.click(within(approveDialog).getByRole("switch", { name: "Database seed" }));
     await user.click(within(approveDialog).getByRole("button", { name: "Approve" }));
     expect(approveCalls).toHaveLength(1);
-    expect(approveCalls[0]?.capabilities).toEqual(["deploy", "shared-values"]);
+    expect(approveCalls[0]?.capabilities).toEqual(["deploy", "shared-values", "seed"]);
 
     await expectAccessible(container);
   });
@@ -517,7 +536,7 @@ describe("App · Previews tab (ADR 0139 slice 2)", () => {
           listPreviews: () => ({
             previews: [liveShared],
             sourceEnvironmentName: "staging",
-            policy: enabledPolicy,
+            policy: create(PreviewPolicySchema, { ...enabledPolicy, seed: false }),
             activeCount: 1,
             sharedValueCount: 1,
           }),
@@ -529,6 +548,7 @@ describe("App · Previews tab (ADR 0139 slice 2)", () => {
     expect(await screen.findByText("Deploy, Shared values")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Approve" }));
     const approveDialog = await screen.findByRole("dialog", { name: "Approve pull request #51" });
+    expect(within(approveDialog).queryByRole("switch", { name: "Database seed" })).not.toBeInTheDocument();
     const sharedSwitch = within(approveDialog).getByRole("switch", { name: "Shared values" });
     expect(sharedSwitch).not.toBeChecked();
     expect(

@@ -13,6 +13,8 @@ import (
 
 // Excluded tables are still snapshotted unless the snapshot itself omits them.
 var noBackupTrigger = map[string]string{
+	"preview_seeds":              "preview deployment outcomes recorded beside the change",
+	"preview_seed_reservations":  "transient restore admission, reconciled against applying changes",
 	"schema_migrations":          "schema bookkeeping",
 	"control_backup":             "the schedule explicitly records managed configuration edits",
 	"control_backup_places":      "delivery status would schedule another backup after every delivery",

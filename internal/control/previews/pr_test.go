@@ -181,7 +181,7 @@ func setupPRPreviews(t *testing.T, selection resourcev1.PreviewSelection, label 
 	if err != nil {
 		t.Fatal(err)
 	}
-	authSvc, err := auth.New(auth.Config{DB: fx.db, Key: authKey, Logger: slog.New(slog.DiscardHandler), Now: func() time.Time { return *fx.now }})
+	authSvc, err := auth.New(auth.Config{DB: fx.db, Key: authKey, Logger: slog.New(slog.DiscardHandler), Now: func() time.Time { return fx.now.Get() }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,9 +299,9 @@ func (pf *prFixture) enqueueAndReconcile(t *testing.T, prNum uint32, why string)
 			RepositoryFullName: "acme/web",
 			PullRequest:        prNum,
 			Why:                why,
-			NextAttemptAt:      *pf.now,
-			CreatedAt:          *pf.now,
-			UpdatedAt:          *pf.now,
+			NextAttemptAt:      pf.now.Get(),
+			CreatedAt:          pf.now.Get(),
+			UpdatedAt:          pf.now.Get(),
 		})
 	}); err != nil {
 		t.Fatal(err)
@@ -495,7 +495,7 @@ func TestPRCloseAndReopenAtSameCommitStartsNewGeneration(t *testing.T) {
 	pf.waitPreviewState(t, g1.GetId(), store.PreviewActive)
 
 	// 1. Seen reopen event at the same commit -> closes g1 and opens g2 waiting for fresh approval.
-	*pf.now = pf.now.Add(2 * time.Minute)
+	pf.now.Set(pf.now.Add(2 * time.Minute))
 	pf.enqueueAndReconcile(t, 7, "reopened")
 
 	list2, _ := pf.h.ListPreviews(pf.ownerCtx, connect.NewRequest(&dockwellv1.ListPreviewsRequest{Project: "shop", Environment: "staging", IncludeClosed: true}))
@@ -513,8 +513,8 @@ func TestPRCloseAndReopenAtSameCommitStartsNewGeneration(t *testing.T) {
 	}
 
 	// 2. Unseen close+reopen (closed_at after g2 created) -> reconciler closes g2 and starts g3!
-	*pf.now = pf.now.Add(5 * time.Minute)
-	unseenClosedAt := *pf.now
+	pf.now.Set(pf.now.Add(5 * time.Minute))
+	unseenClosedAt := pf.now.Get()
 	pf.gh.SetPullRequest(ghtest.PullRequest{
 		Repo:       "acme/web",
 		Number:     7,
@@ -783,10 +783,10 @@ func TestPRPeriodicReconciliation404TombstoneAndRetryBackoff(t *testing.T) {
 		pending, _ = tx.ListDuePreviewReconciles(ctx, pf.now.Add(10*time.Minute), 10)
 		return nil
 	})
-	if len(pending) != 1 || pending[0].PullRequest != 23 || pending[0].Attempts != 1 || !pending[0].NextAttemptAt.After(*pf.now) {
+	if len(pending) != 1 || pending[0].PullRequest != 23 || pending[0].Attempts != 1 || !pending[0].NextAttemptAt.After(pf.now.Get()) {
 		t.Fatalf("expected backed-off retry row for PR #23, got %+v", pending)
 	}
-	*pf.now = pending[0].NextAttemptAt.Add(time.Second)
+	pf.now.Set(pending[0].NextAttemptAt.Add(time.Second))
 	if err := pf.h.ReconcileOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -874,7 +874,7 @@ func TestPRWebhookDurableDeliveryAndCheckRunExternalIDRecovery(t *testing.T) {
 		Repo: "acme/web", Number: 30, Title: "Check run PR", State: "open",
 		Branch: "feat/checkrun", HeadSHA: commitA, HeadRepoID: pf.repoID, BaseRepoID: pf.repoID, Author: "dev",
 	})
-	*pf.now = time.Now().UTC().Add(5 * time.Second)
+	pf.now.Set(time.Now().UTC().Add(5 * time.Second))
 	if err := pf.h.ReconcileOnce(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -888,10 +888,10 @@ func TestPRWebhookDurableDeliveryAndCheckRunExternalIDRecovery(t *testing.T) {
 		App: pf.app, AppID: "gha_1", AppName: "dockwell-pr", InstallationID: 7,
 		RepositoryID: pf.repoID, FullName: "acme/web", CredentialRef: "github_app:gha_1/7",
 	}}
-	worker := cistatus.New(cistatus.Config{DB: pf.db, Targets: targets, Now: func() time.Time { return *pf.now }})
+	worker := cistatus.New(cistatus.Config{DB: pf.db, Targets: targets, Now: func() time.Time { return pf.now.Get() }})
 
 	// Advance past CI status debounce, then simulate dropped response on the first POST /check-runs.
-	*pf.now = pf.now.Add(5 * time.Second)
+	pf.now.Set(pf.now.Add(5 * time.Second))
 	pf.gh.DropNextCheckRunResponse()
 	if err := worker.DeliverOnce(ctx); err != nil {
 		t.Fatalf("DeliverOnce: %v", err)
@@ -907,7 +907,7 @@ func TestPRWebhookDurableDeliveryAndCheckRunExternalIDRecovery(t *testing.T) {
 
 	// Advance clock past retry backoff and deliver again: worker MUST find the existing check run by external_id
 	// and update it in place without creating a second check run!
-	*pf.now = pf.now.Add(2 * time.Minute)
+	pf.now.Set(pf.now.Add(2 * time.Minute))
 	if err := worker.DeliverOnce(ctx); err != nil {
 		t.Fatalf("DeliverOnce recovery: %v", err)
 	}
