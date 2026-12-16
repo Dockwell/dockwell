@@ -954,9 +954,11 @@ type ConnectionInfo struct {
 	Checks []*CheckConnectionResponse `protobuf:"bytes,20,rep,name=checks,proto3" json:"checks,omitempty"`
 	Custom *ConnectionCustomInfo      `protobuf:"bytes,21,opt,name=custom,proto3" json:"custom,omitempty"`
 	// The revision an administrator can edit.
-	Revision      int64 `protobuf:"varint,22,opt,name=revision,proto3" json:"revision,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Revision int64 `protobuf:"varint,22,opt,name=revision,proto3" json:"revision,omitempty"`
+	// An install admin has marked it as usable by previews (ConnectionSpec.shared_with_previews).
+	SharedWithPreviews bool `protobuf:"varint,750,opt,name=shared_with_previews,json=sharedWithPreviews,proto3" json:"shared_with_previews,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *ConnectionInfo) Reset() {
@@ -1141,6 +1143,13 @@ func (x *ConnectionInfo) GetRevision() int64 {
 		return x.Revision
 	}
 	return 0
+}
+
+func (x *ConnectionInfo) GetSharedWithPreviews() bool {
+	if x != nil {
+		return x.SharedWithPreviews
+	}
+	return false
 }
 
 // ConnectionCustomInfo describes a Custom connection without its secret values.
@@ -1768,7 +1777,7 @@ const file_dockwell_v1_connection_proto_rawDesc = "" +
 	"\aproject\x18\x01 \x01(\tR\aproject\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\"X\n" +
 	"\x17ListConnectionsResponse\x12=\n" +
-	"\vconnections\x18\x01 \x03(\v2\x1b.dockwell.v1.ConnectionInfoR\vconnections\"\x92\x06\n" +
+	"\vconnections\x18\x01 \x03(\v2\x1b.dockwell.v1.ConnectionInfoR\vconnections\"\xc5\x06\n" +
 	"\x0eConnectionInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12!\n" +
@@ -1795,7 +1804,8 @@ const file_dockwell_v1_connection_proto_rawDesc = "" +
 	"senderName\x12<\n" +
 	"\x06checks\x18\x14 \x03(\v2$.dockwell.v1.CheckConnectionResponseR\x06checks\x129\n" +
 	"\x06custom\x18\x15 \x01(\v2!.dockwell.v1.ConnectionCustomInfoR\x06custom\x12\x1a\n" +
-	"\brevision\x18\x16 \x01(\x03R\brevision\"\xa9\x03\n" +
+	"\brevision\x18\x16 \x01(\x03R\brevision\x121\n" +
+	"\x14shared_with_previews\x18\xee\x05 \x01(\bR\x12sharedWithPreviews\"\xa9\x03\n" +
 	"\x14ConnectionCustomInfo\x12\x18\n" +
 	"\ainitial\x18\x01 \x01(\tR\ainitial\x12>\n" +
 	"\x06fields\x18\x02 \x03(\v2&.dockwell.v1.ConnectionCustomFieldInfoR\x06fields\x12G\n" +

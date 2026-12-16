@@ -42,6 +42,7 @@ function baseApi(extra: Api = {}): Api {
 
 const enabledPolicy = create(PreviewPolicySchema, {
   enabled: true,
+  server: SERVER,
   zone: "preview.example.com",
   maxPreviews: 5,
   ttlDays: 7,
@@ -69,7 +70,7 @@ describe("App · Previews tab (ADR 0139 slice 2)", () => {
     );
 
     expect(await screen.findByText("Previews aren't enabled for this environment")).toBeVisible();
-    expect(screen.getByRole("link", { name: "Connect GitHub" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Set up preview rules" })).toBeVisible();
     await expectAccessible(container);
   });
 
@@ -129,9 +130,9 @@ describe("App · Previews tab (ADR 0139 slice 2)", () => {
     expect(within(sheet).getByText(sha)).toBeVisible();
     expect(within(sheet).getByText("src/checkout.ts")).toBeVisible();
     expect(within(sheet).getByText("Dockerfile")).toBeVisible();
-    // Only Deploy is shown until slices 3 and 4 enable shared values and seeds.
+    // Deploy is on; Shared values is available (off by default) for same-repo PRs; Database seed stays hidden (slice 4).
     expect(within(sheet).getByRole("switch", { name: "Deploy" })).toBeChecked();
-    expect(within(sheet).queryByText("Shared values")).not.toBeInTheDocument();
+    expect(within(sheet).getByRole("switch", { name: "Shared values" })).not.toBeChecked();
     expect(within(sheet).queryByText("Database seed")).not.toBeInTheDocument();
     expect(within(sheet).queryByText("Not yet available.")).not.toBeInTheDocument();
 
@@ -386,6 +387,169 @@ describe("App · Previews tab (ADR 0139 slice 2)", () => {
     if (!firstRetry) throw new Error("expected first Retry button");
     await user.click(firstRetry);
     expect(await screen.findByRole("dialog", { name: "Approve pull request #10" })).toBeVisible();
+    await expectAccessible(container);
+  });
+
+  it("lets a member approve a same-repo PR with shared-values, edit preview rules, and save rules for an unconfirmed wildcard cert", async () => {
+    const user = userEvent.setup();
+    const approveCalls: ApprovePreviewRequest[] = [];
+    const policyCalls: { zone: string; maxPreviews: number; ttlDays: number; repository: string }[] = [];
+    const sha = "2222222222222222222222222222222222222222";
+
+    const waiting = create(PreviewSchema, {
+      id: "pvw_s3",
+      projectId: "prj_1",
+      sourceEnvironmentId: ENV,
+      environmentId: "env_pr50",
+      environmentName: "staging-pr-50-g1",
+      branch: "feat/shared",
+      generation: 1,
+      state: PreviewState.WAITING,
+      pullRequest: 50,
+      pullRequestTitle: "Needs shared values",
+      pullRequestAuthor: "octocat",
+      headCommit: sha,
+      headPushedBy: "octocat",
+      fork: false,
+      waitingReasonCode: "needs_approval",
+      waitingReason: "Waiting for approval.",
+      capabilities: ["deploy"],
+      createdAt: timestampFromDate(new Date("2026-12-15T10:00:00Z")),
+    });
+
+    const { container } = renderAt(
+      "/apps/svc_web/previews",
+      baseApi({
+        domains: {
+          listDnsProviders: () => ({ providers: [{ id: "dnp_1", name: "cf", zones: ["example.com"] }] }),
+        },
+        gitProviders: {
+          listGitRepositories: () => ({ repositories: [{ fullName: "acme/web", private: true }] }),
+        },
+        previews: {
+          listPreviews: () => ({
+            previews: [waiting],
+            sourceEnvironmentId: ENV,
+            sourceEnvironmentName: "staging",
+            policy: enabledPolicy,
+            activeCount: 1,
+            sharedValueCount: 2,
+            wildcardCertUnconfirmed: true,
+          }),
+          approvePreview: (req) => {
+            approveCalls.push(req);
+            return { preview: create(PreviewSchema, { ...waiting, state: PreviewState.DEPLOYING }) };
+          },
+          planPreviewPolicy: (req) => {
+            policyCalls.push({
+              zone: req.zone,
+              maxPreviews: req.maxPreviews,
+              ttlDays: req.ttlDays,
+              repository: req.repository,
+            });
+            return { policy: enabledPolicy };
+          },
+        },
+      }),
+    );
+
+    // Deferred item 2: wildcard cert unconfirmed banner offers Save rules.
+    expect(await screen.findByText("Preview wildcard certificate needs confirmation")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Save rules" }));
+    expect(policyCalls).toHaveLength(1);
+    expect(policyCalls[0]?.zone).toBe("preview.example.com");
+
+    // Edit preview rules from the Preview rules panel.
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const rulesDialog = await screen.findByRole("dialog", { name: "Preview rules" });
+    // U2, U3, U4, U5, U6 checks on the rules editor.
+    expect(within(rulesDialog).getByText("From staging")).toBeVisible();
+    expect(within(rulesDialog).getByText(/Previews serve under \*\.preview\.example\.com\./)).toBeVisible();
+    expect(within(rulesDialog).getByLabelText("DNS provider")).toHaveDisplayValue("Cloudflare");
+    expect(within(rulesDialog).getByLabelText("Maximum open previews")).toHaveDisplayValue("5 previews");
+    expect(within(rulesDialog).getByLabelText("Close after")).toHaveDisplayValue("7 days");
+    await user.click(within(rulesDialog).getByRole("button", { name: "Review plan" }));
+    expect(policyCalls).toHaveLength(2);
+
+    // Approve with shared-values toggled on (off by default for a fresh waiting PR).
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    const approveDialog = await screen.findByRole("dialog", { name: "Approve pull request #50" });
+    const sharedSwitch = within(approveDialog).getByRole("switch", { name: "Shared values" });
+    expect(sharedSwitch).not.toBeChecked();
+    await user.click(sharedSwitch);
+    expect(sharedSwitch).toBeChecked();
+    await user.click(within(approveDialog).getByRole("button", { name: "Approve" }));
+    expect(approveCalls).toHaveLength(1);
+    expect(approveCalls[0]?.capabilities).toEqual(["deploy", "shared-values"]);
+
+    await expectAccessible(container);
+  });
+
+  it("keeps Shared values off by default on a live shared-values generation and notes the effect (Low 3 & U2)", async () => {
+    const user = userEvent.setup();
+    const liveShared = create(PreviewSchema, {
+      id: "pvw_m2",
+      projectId: "prj_1",
+      sourceEnvironmentId: ENV,
+      environmentId: "env_pr51",
+      environmentName: "staging-pr-51-g1",
+      branch: "feat/live-shared",
+      generation: 1,
+      state: PreviewState.ACTIVE,
+      pullRequest: 51,
+      pullRequestTitle: "Live shared PR",
+      pullRequestAuthor: "octocat",
+      commit: "1111111111111111111111111111111111111111",
+      headCommit: "2222222222222222222222222222222222222222",
+      headPushedBy: "octocat",
+      fork: false,
+      waitingReasonCode: "needs_approval",
+      waitingReason: "New commit waits for approval.",
+      capabilities: ["deploy", "shared-values"],
+      urls: ["https://pr51-g1-web.preview.example.com"],
+      createdAt: timestampFromDate(new Date("2026-12-15T10:00:00Z")),
+    });
+
+    const { container } = renderAt(
+      "/apps/svc_web/previews",
+      baseApi({
+        previews: {
+          listPreviews: () => ({
+            previews: [liveShared],
+            sourceEnvironmentName: "staging",
+            policy: enabledPolicy,
+            activeCount: 1,
+            sharedValueCount: 1,
+          }),
+        },
+      }),
+    );
+
+    // U2: card shows human-readable capability names, never raw IDs.
+    expect(await screen.findByText("Deploy, Shared values")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    const approveDialog = await screen.findByRole("dialog", { name: "Approve pull request #51" });
+    const sharedSwitch = within(approveDialog).getByRole("switch", { name: "Shared values" });
+    expect(sharedSwitch).not.toBeChecked();
+    expect(
+      within(approveDialog).getByText("Approving without shared values starts the new commit without shared values."),
+    ).toBeVisible();
+    expect(
+      within(approveDialog).getByText(
+        "Changing capabilities starts a new generation with fresh storage and tears down the old one.",
+      ),
+    ).toBeVisible();
+    await user.click(sharedSwitch);
+    expect(sharedSwitch).toBeChecked();
+    expect(
+      within(approveDialog).queryByText("Approving without shared values starts the new commit without shared values."),
+    ).not.toBeInTheDocument();
+    expect(
+      within(approveDialog).queryByText(
+        "Changing capabilities starts a new generation with fresh storage and tears down the old one.",
+      ),
+    ).not.toBeInTheDocument();
+
     await expectAccessible(container);
   });
 });

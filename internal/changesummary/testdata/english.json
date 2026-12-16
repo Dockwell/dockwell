@@ -64,5 +64,8 @@
   {"message": {"kind": 750, "parts": {"preview": "br-login", "branch": "feature/login", "commit": "1234567"}}, "english": "Open preview br-login for feature/login at 1234567"},
   {"message": {"kind": 751, "parts": {"preview": "br-login", "branch": "feature/login", "commit": "abcdef0"}}, "english": "Redeploy preview br-login for feature/login at abcdef0"},
   {"message": {"kind": 752, "parts": {"preview": "br-login", "reason": "closed"}}, "english": "Close preview br-login"},
-  {"message": {"kind": 752, "parts": {"preview": "br-login", "reason": "expired"}}, "english": "Expire preview br-login"}
+  {"message": {"kind": 752, "parts": {"preview": "br-login", "reason": "expired"}}, "english": "Expire preview br-login"},
+  {"message": {"kind": 753, "parts": {"preview": "pr-42", "source": "staging"}}, "english": "Remove shared values from preview pr-42 after staging became protected"},
+  {"message": {"kind": 754, "parts": {"action": "share", "kind": "secret", "name": "API_KEY", "environment": "staging"}}, "english": "Share secret API_KEY with previews on staging"},
+  {"message": {"kind": 754, "parts": {"action": "unshare", "kind": "secret", "name": "API_KEY", "environment": "staging"}}, "english": "Stop sharing secret API_KEY with previews on staging"}
 ]

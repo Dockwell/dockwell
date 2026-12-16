@@ -39,10 +39,27 @@ func sharing(it *item) (was, is, changes bool) {
 	return before.GetShared(), after.GetShared(), before.GetShared() != after.GetShared()
 }
 
+// sharingWithPreviews reports whether a connection's change marks it shared
+// with previews or unmarks it (ADR 0099, ADR 0139).
+func sharingWithPreviews(it *item) (is, changes bool) {
+	if it.ref.Kind != variable.ConnectionKind {
+		return false, false
+	}
+	before, _ := it.current.(*resourcev1.ConnectionSpec)
+	after, _ := it.spec.(*resourcev1.ConnectionSpec)
+	if after == nil {
+		return false, false
+	}
+	return after.GetSharedWithPreviews(), before.GetSharedWithPreviews() != after.GetSharedWithPreviews()
+}
+
 // sharingAdmins is why marking a connection shared, or unmarking it, is an install
 // admin's, said in the refusal of anyone else: it lets apps of every project it
 // reaches keep their files beside each other's.
 const sharingAdmins = "sharing a connection between apps is an admin's"
+
+// sharingWithPreviewsAdmins is why marking a connection shared with previews is an install admin's.
+const sharingWithPreviewsAdmins = "sharing a connection with previews is an admin's"
 
 // checkUnsharing refuses unmarking a connection that serves more than one app once
 // the change applies: the apps would go on keeping their files side by side in a
@@ -81,8 +98,10 @@ func (e *Engine) checkUnsharing(ctx context.Context, tx *store.Tx, items []item,
 // ConnectionSharedNote is a plan note's reason where a change marks a connection
 // shared, and ConnectionUnsharedNote where it unmarks one (ADR 0099).
 const (
-	ConnectionSharedNote   = "connection_shared"
-	ConnectionUnsharedNote = "connection_unshared"
+	ConnectionSharedNote               = "connection_shared"
+	ConnectionUnsharedNote             = "connection_unshared"
+	ConnectionSharedWithPreviewsNote   = "connection_shared_with_previews"
+	ConnectionUnsharedWithPreviewsNote = "connection_unshared_with_previews"
 )
 
 // sharingNotes say what marking each connection shared allows, or unmarking it
@@ -91,15 +110,40 @@ const (
 // which names its links' projects already.
 func (e *Engine) sharingNotes(ctx context.Context, items []item) ([]Note, error) {
 	var on []*item
+	var previewOn []*item
 	for i := range items {
 		if _, _, changes := sharing(&items[i]); changes {
 			on = append(on, &items[i])
 		}
+		if _, changes := sharingWithPreviews(&items[i]); changes {
+			previewOn = append(previewOn, &items[i])
+		}
 	}
-	if len(on) == 0 {
+	if len(on) == 0 && len(previewOn) == 0 {
 		return nil, nil
 	}
 	var out []Note
+	for _, it := range previewOn {
+		is, _ := sharingWithPreviews(it)
+		spec, _ := it.spec.(*resourcev1.ConnectionSpec)
+		label := cmp.Or(spec.GetDisplayName(), it.ref.Name)
+		if is {
+			out = append(out, Note{
+				Reason:  ConnectionSharedWithPreviewsNote,
+				Ref:     it.ref,
+				Message: "Previews and new environments may use " + label,
+			})
+		} else {
+			out = append(out, Note{
+				Reason:  ConnectionUnsharedWithPreviewsNote,
+				Ref:     it.ref,
+				Message: "Previews can no longer use " + label,
+			})
+		}
+	}
+	if len(on) == 0 {
+		return out, nil
+	}
 	err := e.db.View(ctx, func(tx *store.Tx) error {
 		links, err := e.allLinks(ctx, tx, items)
 		if err != nil {

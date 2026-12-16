@@ -919,6 +919,22 @@ function Details({
           </dd>
         </div>
         <div>
+          <dt>
+            <Trans>Previews</Trans>
+          </dt>
+          <dd>
+            {connection.sharedWithPreviews ? (
+              <Trans>Shared with previews (managed from the source environment's Environment tab)</Trans>
+            ) : usedByBackups ? (
+              <Trans>Not shared (used by backups)</Trans>
+            ) : usedByAlerts ? (
+              <Trans>Not shared (used by alerts)</Trans>
+            ) : (
+              <Trans>Not shared (mark from the source environment's Environment tab)</Trans>
+            )}
+          </dd>
+        </div>
+        <div>
           <dt>{mail ? <Trans>Sign-in</Trans> : <Trans>Keys</Trans>}</dt>
           <dd className="connection-keys">
             <span className="connections-meta">

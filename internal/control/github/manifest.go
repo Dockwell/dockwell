@@ -19,13 +19,14 @@ var orgName = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9]|-[A-Za-z0-9]){0,38}
 
 // Manifest is the App Dockwell asks GitHub to make, in GitHub's manifest format.
 type Manifest struct {
-	Name        string            `json:"name"`
-	URL         string            `json:"url"`
-	Hook        ManifestHook      `json:"hook_attributes"`
-	RedirectURL string            `json:"redirect_url"`
-	SetupURL    string            `json:"setup_url"`
-	Public      bool              `json:"public"`
-	Permissions map[string]string `json:"default_permissions"`
+	Name         string            `json:"name"`
+	URL          string            `json:"url"`
+	Hook         ManifestHook      `json:"hook_attributes"`
+	RedirectURL  string            `json:"redirect_url"`
+	CallbackURLs []string          `json:"callback_urls,omitempty"`
+	SetupURL     string            `json:"setup_url"`
+	Public       bool              `json:"public"`
+	Permissions  map[string]string `json:"default_permissions"`
 	// Events are what the App subscribes to. GitHub sends every App its
 	// installation and installation_repositories events without one.
 	Events []string `json:"default_events"`
@@ -50,12 +51,13 @@ func NewManifest(panel *url.URL, id string) Manifest {
 		name = name[:len(name)-size]
 	}
 	return Manifest{
-		Name:        strings.TrimRight(name, " .-"),
-		URL:         base,
-		Hook:        ManifestHook{URL: base + "/hooks/github/" + url.PathEscape(id), Active: true},
-		RedirectURL: base + "/settings/integrations/github/created",
-		SetupURL:    base + "/settings/integrations/github/" + url.PathEscape(id) + "/installed",
-		Public:      false,
+		Name:         strings.TrimRight(name, " .-"),
+		URL:          base,
+		Hook:         ManifestHook{URL: base + "/hooks/github/" + url.PathEscape(id), Active: true},
+		RedirectURL:  base + "/settings/integrations/github/created",
+		CallbackURLs: []string{base + "/profile/github/linked"},
+		SetupURL:     base + "/settings/integrations/github/" + url.PathEscape(id) + "/installed",
+		Public:       false,
 		Permissions: map[string]string{
 			string(Contents):     "read",
 			string(Metadata):     "read",

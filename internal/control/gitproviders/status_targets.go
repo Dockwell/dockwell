@@ -291,7 +291,7 @@ func (h *Handler) GitHubPermissionsURL(ctx context.Context, serviceID, repoURL s
 			if err != nil {
 				continue
 			}
-			view := h.appProto(a, ins)
+			view := h.appProto(ctx, a, ins)
 			if !view.GetChecksPermissionMissing() || view.GetPermissionsUrl() == "" {
 				continue
 			}

@@ -441,6 +441,73 @@ type PreviewRepoTarget struct {
 	PermissionsURL string
 }
 
+// GitHubUserAuthApp holds the GitHub App coordinates needed to run GitHub App
+// user authorization for linking a Dockwell user's GitHub identity (ADR 0139, section 6).
+type GitHubUserAuthApp struct {
+	AppResourceID   string
+	Slug            string
+	ClientID        string
+	ClientSecret    string
+	WebBase         string
+	APIBase         string
+	SettingsURL     string
+	CallbackURL     string
+	CallbackMissing bool
+	Client          github.Doer
+}
+
+// ResolveGitHubUserAuth returns the connected GitHub App to use for GitHub user
+// identity linking. If an App with both a saved client secret and matching
+// callback URL exists, it is preferred; otherwise the first connected App is
+// returned with CallbackMissing set so callers can explain what an admin needs to add.
+func (h *Handler) ResolveGitHubUserAuth(ctx context.Context) (*GitHubUserAuthApp, error) {
+	expectedCB := h.userAuthCallbackURL(ctx)
+	var chosen *kept
+	if err := h.cfg.DB.View(ctx, func(tx *store.Tx) error {
+		apps, err := h.all(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for i := range apps {
+			a := apps[i]
+			cbOK := a.spec.GetCallbackUrl() != "" && (expectedCB == "/profile/github/linked" || a.spec.GetCallbackUrl() == expectedCB)
+			if a.spec.GetClientId() != "" && a.spec.GetClientSecret() != "" && cbOK {
+				cp := a
+				chosen = &cp
+				return nil
+			}
+			if chosen == nil {
+				cp := a
+				chosen = &cp
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if chosen == nil {
+		return nil, nil
+	}
+	storedCB := chosen.spec.GetCallbackUrl()
+	cbMissing := storedCB == "" || (expectedCB != "/profile/github/linked" && storedCB != expectedCB)
+	useCB := storedCB
+	if useCB == "" {
+		useCB = expectedCB
+	}
+	return &GitHubUserAuthApp{
+		AppResourceID:   chosen.r.ID,
+		Slug:            chosen.spec.GetSlug(),
+		ClientID:        chosen.spec.GetClientId(),
+		ClientSecret:    chosen.spec.GetClientSecret(),
+		WebBase:         h.cfg.Web,
+		APIBase:         h.cfg.API,
+		SettingsURL:     settingsURL(h.cfg.Web, chosen.spec),
+		CallbackURL:     useCB,
+		CallbackMissing: cbMissing,
+		Client:          h.cfg.Client,
+	}, nil
+}
+
 // ResolvePreviewRepo verifies that an active, non-suspended GitHub App
 // installation still lists numeric repoID and still reaches projectID.
 // Returns (target, hasPullRequestsRead, error).
@@ -466,7 +533,7 @@ func (h *Handler) ResolvePreviewRepo(ctx context.Context, projectID string, repo
 			if err != nil {
 				return err
 			}
-			view := h.appProto(a, ins)
+			view := h.appProto(ctx, a, ins)
 			for i := range ins {
 				in := &ins[i]
 				if !in.Usable() || !githubapp.Reaches(a.spec, in.ID, projectID) {

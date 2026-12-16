@@ -50,6 +50,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/scheduler"
 	"github.com/dockwell/dockwell/internal/scope"
+	"github.com/dockwell/dockwell/internal/seal"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -267,6 +268,9 @@ type Engine struct {
 	sameEnvironmentPortChecks func(server string) bool
 	cacheSessionRevocation    func(server string) bool
 	previewStorage            func(server string) bool
+	previewSealer             *seal.Key
+	previewCreds              PreviewCredentialManager
+	onSourceProtected         func(ctx context.Context, sourceEnvID string)
 	// publisher plans and takes steps at Cloudflare (ADR 0104); nil takes none.
 	publisher Publisher
 	cloud     CloudProvider
@@ -466,6 +470,7 @@ type RestartTarget struct {
 type Edit struct {
 	recoverPromotion    bool
 	previewOwned        bool
+	credentialRef       string
 	Toolbox             *dockwellv1.HostToolboxOperation
 	DockerStorageGuard  *dockwellv1.DockerStorageGuard
 	DockerStorageCreate bool
@@ -671,14 +676,16 @@ type Note struct {
 
 // Proposal is a set of edits someone wants to make.
 type Proposal struct {
-	promotionRecovery  *promotionRecovery
-	previewProvenance  *previewProvenanceMeta
-	previewTeardown    *previewTeardownPlan
-	previewDeployGuard *PreviewDeployGuard
-	LossMove           *LossMove
-	FleetMove          *FleetMove
-	Summary            string // what it is for, in the actor's words
-	SummaryMessage     *dockwellv1.ChangeSummary
+	promotionRecovery        *promotionRecovery
+	previewProvenance        *previewProvenanceMeta
+	previewTeardown          *previewTeardownPlan
+	previewDeployGuard       *PreviewDeployGuard
+	previewShareOp           *previewShareOp
+	previewStripSharedValues bool
+	LossMove                 *LossMove
+	FleetMove                *FleetMove
+	Summary                  string // what it is for, in the actor's words
+	SummaryMessage           *dockwellv1.ChangeSummary
 	// ClientSummaryMessage describes an API proposal and is checked against its edits.
 	ClientSummaryMessage *dockwellv1.ChangeSummary
 	// ClientSummaryRefs identifies the edits the client requested before server hooks add their own.
@@ -869,13 +876,16 @@ type Plan struct {
 	Unholds bool `json:",omitempty"`
 	// PreviewTeardown is true when this plan tears down a preview environment
 	// whose deletions passed engine-written provenance verification (ADR 0139).
-	PreviewTeardown     bool                   `json:",omitempty"`
-	PreviewTeardownInfo *previewTeardownPlan   `json:",omitempty"`
-	PreviewProvenance   *previewProvenanceMeta `json:",omitempty"`
-	PreviewDeployGuard  *PreviewDeployGuard    `json:",omitempty"`
-	// PreviewKeyPairs lists (server -> wildcard cert IDs) that enabling or moving
-	// a preview policy sends to its preview server for the first time (ADR 0088, ADR 0139).
-	PreviewKeyPairs map[string][]string `json:",omitempty"`
+	PreviewTeardown          bool                   `json:",omitempty"`
+	PreviewTeardownInfo      *previewTeardownPlan   `json:",omitempty"`
+	PreviewProvenance        *previewProvenanceMeta `json:",omitempty"`
+	PreviewDeployGuard       *PreviewDeployGuard    `json:",omitempty"`
+	PreviewShareOp           *previewShareOp        `json:",omitempty"`
+	PreviewStripSharedValues bool                   `json:",omitempty"`
+	// ExtraKeyPairs lists (server -> cert IDs) confirmed by control-plane-only
+	// edits that carry no server step of their own (such as preview policies,
+	// post-policy wildcard certificates, and route proof-only edits) (ADR 0088, ADR 0139).
+	ExtraKeyPairs map[string][]string `json:",omitempty"`
 }
 
 // How a change's fingerprint is made, as its record says (ADR 0022).
@@ -1156,7 +1166,7 @@ func (p *Plan) KeyPairs() map[string][]string {
 			}
 		}
 	}
-	for server, holders := range p.PreviewKeyPairs {
+	for server, holders := range p.ExtraKeyPairs {
 		for _, h := range holders {
 			if !slices.Contains(out[server], h) {
 				out[server] = append(out[server], h)
@@ -1338,7 +1348,9 @@ type item struct {
 	networksOn map[string][]string
 	// deferred are servers a deletion takes the service off beyond its latest
 	// placement, as a drain that waits on them left it running there (ADR 0118).
-	deferred []string
+	deferred      []string
+	previewOwned  bool
+	credentialRef string
 }
 
 func reviewsDaemonFile(spec proto.Message) bool {
@@ -1747,7 +1759,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 			return nil, err
 		}
 	}
-	plan, err := e.plan(ctx, changeID, items, false, planWith{loss: p.LossMove, fleetMove: p.FleetMove, removal: p.Removes, rollout: p.Rollout, empties: p.Empties, unholds: slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Unholds }), reverts: reverts, rollsBackTo: p.RollsBackTo, previewProvenance: p.previewProvenance, previewTeardown: p.previewTeardown, previewDeployGuard: p.previewDeployGuard})
+	plan, err := e.plan(ctx, changeID, items, false, planWith{loss: p.LossMove, fleetMove: p.FleetMove, removal: p.Removes, rollout: p.Rollout, empties: p.Empties, unholds: slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Unholds }), reverts: reverts, rollsBackTo: p.RollsBackTo, previewProvenance: p.previewProvenance, previewTeardown: p.previewTeardown, previewDeployGuard: p.previewDeployGuard, previewShareOp: p.previewShareOp, previewStripSharedValues: p.previewStripSharedValues})
 	if err != nil {
 		return nil, err
 	}
@@ -2586,6 +2598,7 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool, remov
 				return err
 			}
 			it.pull, it.run, it.adopt, it.adoptName, it.reverses, it.observed = ed.Pull, ed.Run, ed.Adopt, ed.AdoptName, ed.Reverses, ed.Observed
+			it.previewOwned, it.credentialRef = ed.previewOwned, ed.credentialRef
 			it.namesBuilder = ed.NamesBuilder
 			it.public = ed.Public
 			it.madeForRoute = ed.MadeForRoute
@@ -2796,6 +2809,15 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool, remov
 		if removes != nil {
 			for i := range items {
 				items[i].removal = removes
+			}
+		}
+		if len(stripOpenPreviewSharedOnProtection(ctx, tx, items)) > 0 {
+			for i := range items {
+				if items[i].ref.Kind == scope.EnvironmentKind && items[i].spec != nil {
+					if items[i].encoded, err = resource.Encode(items[i].spec); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		return e.check(ctx, tx, items)
@@ -3837,11 +3859,40 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 	}
 	ref := func(r resource.Ref) string { return fmt.Sprintf("%s|%s|%s", r.Kind, stable(r.Scope), r.Name) }
 
-	plan := &Plan{LossMove: with.loss, FleetMove: with.fleetMove, Removes: removal, Empties: with.empties, Unholds: with.unholds, Notes: lossNotes, PreviewProvenance: with.previewProvenance, PreviewTeardownInfo: with.previewTeardown, PreviewDeployGuard: with.previewDeployGuard}
+	plan := &Plan{LossMove: with.loss, FleetMove: with.fleetMove, Removes: removal, Empties: with.empties, Unholds: with.unholds, Notes: lossNotes, PreviewProvenance: with.previewProvenance, PreviewTeardownInfo: with.previewTeardown, PreviewDeployGuard: with.previewDeployGuard, PreviewShareOp: with.previewShareOp, PreviewStripSharedValues: with.previewStripSharedValues}
+	if !rollback {
+		for i := range items {
+			it := &items[i]
+			if it.ref.Kind != scope.EnvironmentKind || it.current == nil || it.spec == nil {
+				continue
+			}
+			before, okB := it.current.(*resourcev1.Environment)
+			after, okA := it.spec.(*resourcev1.Environment)
+			if !okB || !okA || scope.Protected(it.ref.Name, before) || !scope.Protected(it.ref.Name, after) {
+				continue
+			}
+			dropped := len(before.GetPreviews().GetSharedValueIds()) - len(after.GetPreviews().GetSharedValueIds())
+			if dropped > 0 {
+				plan.Notes = append(plan.Notes, Note{
+					Reason:  "preview_shared_values_revoked",
+					Ref:     it.ref,
+					Names:   []string{it.ref.Name},
+					Message: fmt.Sprintf("Protecting %s stops %d preview sharing mark(s) made while it was open and plans removing shared values from active previews.", it.ref.Name, dropped),
+				})
+			}
+		}
+	}
 	// fp is the fingerprint, and plain the one an earlier version would
 	// have made, which differ only in how they digest a spec.
 	keyed, plain := sha256.New(), sha256.New()
 	fp := io.MultiWriter(keyed, plain)
+	if with.previewShareOp != nil {
+		var createID string
+		if with.previewShareOp.Create != nil {
+			createID = with.previewShareOp.Create.ID
+		}
+		fmt.Fprintf(fp, "preview share %s|%s\n", createID, with.previewShareOp.RevokeID)
+	}
 	for i := range lossNotes {
 		note := &lossNotes[i]
 		if note.Reason == "ufw_restore_traffic" {
@@ -4401,11 +4452,11 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 			}
 			if a != nil {
 				access[it.id] = append(access[it.id], resource.NewAccess(access[it.id], []resource.Access{*a})...)
-				if plan.PreviewKeyPairs == nil {
-					plan.PreviewKeyPairs = map[string][]string{}
+				if plan.ExtraKeyPairs == nil {
+					plan.ExtraKeyPairs = map[string][]string{}
 				}
-				if !slices.Contains(plan.PreviewKeyPairs[server], a.Address) {
-					plan.PreviewKeyPairs[server] = append(plan.PreviewKeyPairs[server], a.Address)
+				if !slices.Contains(plan.ExtraKeyPairs[server], a.Address) {
+					plan.ExtraKeyPairs[server] = append(plan.ExtraKeyPairs[server], a.Address)
 				}
 				fmt.Fprintf(fp, "proof %s|%s|dns\n", server, ref(it.ref))
 			}
@@ -4635,28 +4686,50 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		fmt.Fprintf(fp, "fleet build %s\n", buildFingerprint(b))
 		plan.Notes = append(plan.Notes, fleetBuildNotes(b)...)
 	}
-	if td := with.previewTeardown; td != nil && !rollback && with.resumed == nil {
-		var prov map[string]store.PreviewResource
-		var verifyErr error
-		if err := e.db.View(ctx, func(tx *store.Tx) error {
-			prov, verifyErr = e.verifyPreviewTeardown(ctx, tx, td.EnvironmentID, td.Generation, items, plan)
-			return nil
-		}); err != nil {
-			return nil, err
-		}
-		if verifyErr == nil {
-			applyPreviewTeardownSuppression(plan, items, prov)
-		} else {
-			plan.PreviewTeardown = false
-			info := *td
-			info.BlockedReason = verifyErr.Error()
+	if td := with.previewTeardown; td != nil && !rollback {
+		if with.resumed != nil && with.resumed.PreviewTeardownInfo != nil {
+			// Preserve provenance credential revocations across resume (L3).
+			info := *with.resumed.PreviewTeardownInfo
+			plan.PreviewTeardown = with.resumed.PreviewTeardown
 			plan.PreviewTeardownInfo = &info
-			plan.Notes = append(plan.Notes, Note{
-				Reason:  "preview_teardown_blocked",
-				Message: verifyErr.Error(),
-			})
+		} else {
+			var prov map[string]store.PreviewResource
+			var allProv map[string]store.PreviewResource
+			var verifyErr error
+			if err := e.db.View(ctx, func(tx *store.Tx) error {
+				if rows, lerr := tx.ListPreviewResources(ctx, td.EnvironmentID, td.Generation); lerr == nil {
+					allProv = make(map[string]store.PreviewResource, len(rows))
+					for i := range rows {
+						allProv[rows[i].ResourceID] = rows[i]
+					}
+				}
+				prov, verifyErr = e.verifyPreviewTeardown(ctx, tx, td.EnvironmentID, td.Generation, items, plan)
+				return nil
+			}); err != nil {
+				return nil, err
+			}
+			if verifyErr == nil {
+				applyPreviewTeardownSuppression(plan, items, prov)
+			} else {
+				plan.PreviewTeardown = false
+				info := *td
+				info.BlockedReason = verifyErr.Error()
+				// Always record provenance credentials to revoke even on blocked teardowns
+				// so a human applying the blocked plan still revokes them (L3).
+				info.RevokeCredentials = previewProvenanceRevocations(allProv)
+				plan.PreviewTeardownInfo = &info
+				plan.Notes = append(plan.Notes, Note{
+					Reason:  "preview_teardown_blocked",
+					Message: verifyErr.Error(),
+				})
+			}
 		}
 		fmt.Fprintf(fp, "preview teardown %t|%s|%d\n", plan.PreviewTeardown, td.EnvironmentID, td.Generation)
+		if plan.PreviewTeardownInfo != nil {
+			for _, rc := range plan.PreviewTeardownInfo.RevokeCredentials {
+				fmt.Fprintf(fp, "preview revoke %s|%s|%s\n", rc.ResourceID, rc.ConnectionName, rc.CredentialRef)
+			}
+		}
 	}
 	plan.Fingerprint = hex.EncodeToString(keyed.Sum(nil)[:16])
 	plan.plain = hex.EncodeToString(plain.Sum(nil)[:16])
@@ -5668,13 +5741,17 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	var previewProv *previewProvenanceMeta
 	var previewTD *previewTeardownPlan
 	var previewGuard *PreviewDeployGuard
+	var previewShare *previewShareOp
+	var previewStrip bool
 	if asked != nil && asked.plan != nil {
 		rollsBackTo = asked.plan.RollsBackTo
 		previewProv = asked.plan.PreviewProvenance
 		previewTD = asked.plan.PreviewTeardownInfo
 		previewGuard = asked.plan.PreviewDeployGuard
+		previewShare = asked.plan.PreviewShareOp
+		previewStrip = asked.plan.PreviewStripSharedValues
 	}
-	plan, err := e.plan(ctx, c.ID, items, rollback, planWith{rollsBackTo: rollsBackTo, loss: lossMoveIn(asked), fleetMove: fleetMoveIn(asked), removal: removalIn(asked), waves: wavesIn(asked), empties: emptiesIn(asked), unholds: unholdsIn(asked), reverts: c.Reverts, previewProvenance: previewProv, previewTeardown: previewTD, previewDeployGuard: previewGuard})
+	plan, err := e.plan(ctx, c.ID, items, rollback, planWith{rollsBackTo: rollsBackTo, loss: lossMoveIn(asked), fleetMove: fleetMoveIn(asked), removal: removalIn(asked), waves: wavesIn(asked), empties: emptiesIn(asked), unholds: unholdsIn(asked), reverts: c.Reverts, previewProvenance: previewProv, previewTeardown: previewTD, previewDeployGuard: previewGuard, previewShareOp: previewShare, previewStripSharedValues: previewStrip})
 	if err != nil {
 		return nil, err
 	}
@@ -5733,6 +5810,32 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	}
 
 	now := e.now()
+	// L3: issue scoped per-preview integration credentials at apply time, never at
+	// plan time, so discarded or unapplied plans never leak credentials. If the
+	// revision commit fails afterwards, revoke any freshly issued credentials.
+	var issuedPreviewCreds map[string]string
+	var issuedPreviewConns map[string]string
+	if !rollback && asked != nil && asked.plan != nil && asked.plan.PreviewProvenance != nil && len(asked.plan.PreviewProvenance.PendingCredentials) > 0 && e.previewCreds != nil {
+		meta := asked.plan.PreviewProvenance
+		for _, linkName := range slices.Sorted(maps.Keys(meta.PendingCredentials)) {
+			connName := meta.PendingCredentials[linkName]
+			credRef, ok, ierr := e.previewCreds.Issue(ctx, connName, meta.EnvironmentID, meta.Generation)
+			if ierr != nil {
+				for ln, ref := range issuedPreviewCreds {
+					_ = e.previewCreds.Revoke(ctx, issuedPreviewConns[ln], ref)
+				}
+				return nil, ierr
+			}
+			if ok && credRef != "" {
+				if issuedPreviewCreds == nil {
+					issuedPreviewCreds = map[string]string{}
+					issuedPreviewConns = map[string]string{}
+				}
+				issuedPreviewCreds[linkName] = credRef
+				issuedPreviewConns[linkName] = connName
+			}
+		}
+	}
 	enqueuedCI := false
 	e.mu.Lock()
 	err = e.db.Revise(ctx, func(tx *store.RevisionTx) error {
@@ -5951,13 +6054,69 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 			}
 		}
 		if !rollback {
-			if err := forgetPreviewZoneKeys(ctx, tx.Tx, items); err != nil {
+			if err := e.forgetPreviewZoneKeys(ctx, tx.Tx, items); err != nil {
 				return err
+			}
+			for _, envID := range newlyProtectedEnvironments(items) {
+				if _, err := tx.RevokeOpenPreviewSharedValues(ctx, envID, by.Actor, now); err != nil {
+					return err
+				}
+				// H1: durably record strip-owed on every non-closed preview with
+				// shared-values in the exact transaction that protects the source.
+				if _, err := tx.MarkPreviewSharedStripOwed(ctx, envID); err != nil {
+					return err
+				}
+			}
+			if asked != nil && asked.plan != nil && asked.plan.PreviewShareOp != nil {
+				op := asked.plan.PreviewShareOp
+				action := "preview.value_shared"
+				reason := "shared"
+				if op.Create != nil {
+					if err := tx.CreatePreviewSharedValue(ctx, *op.Create); err != nil {
+						return err
+					}
+				}
+				if op.RevokeID != "" {
+					action = "preview.value_unshared"
+					reason = "unshared"
+					if _, err := tx.RevokePreviewSharedValue(ctx, op.RevokeID, by.Actor, now); err != nil {
+						return err
+					}
+				}
+				// L4: write share/unshare audit event at apply time, not at plan time.
+				detail, _ := json.Marshal(map[string]any{
+					"project":            op.ProjectID,
+					"source_environment": op.SourceEnvID,
+					"environment":        op.Kind + ":" + op.Name,
+					"change":             c.ID,
+					"reason":             reason,
+				})
+				if err := tx.RecordEvent(ctx, store.Event{
+					ID:      id.New(id.Event),
+					At:      now,
+					Actor:   by.Actor,
+					Action:  action,
+					Subject: op.Kind + ":" + op.Name,
+					Detail:  string(detail),
+					Surface: by.Via,
+				}); err != nil {
+					return err
+				}
 			}
 		}
 		if !rollback && asked != nil && asked.plan != nil && asked.plan.PreviewProvenance != nil {
-			meta := asked.plan.PreviewProvenance
-			for _, pr := range previewProvenanceForItems(items, meta.EnvironmentID, meta.Generation, c.ID) {
+			meta := *asked.plan.PreviewProvenance
+			if len(issuedPreviewCreds) > 0 {
+				merged := make(map[string]string, len(meta.Credentials)+len(issuedPreviewCreds))
+				for k, v := range meta.Credentials {
+					merged[k] = v
+				}
+				for k, v := range issuedPreviewCreds {
+					merged[k] = v
+				}
+				meta.Credentials = merged
+			}
+			for _, pr := range previewProvenanceForItems(items, &meta, c.ID) {
 				if err := tx.RecordPreviewResource(ctx, pr); err != nil {
 					return err
 				}
@@ -6005,6 +6164,11 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	})
 	e.mu.Unlock()
 	if err != nil {
+		if e.previewCreds != nil {
+			for ln, ref := range issuedPreviewCreds {
+				_ = e.previewCreds.Revoke(ctx, issuedPreviewConns[ln], ref)
+			}
+		}
 		if errors.Is(err, store.ErrNotFound) {
 			// Discarded, or applied by someone else, since it was read.
 			return nil, fault.New(ErrNotPlanned, "%s was applied or discarded while it was being committed, so it wasn't applied again. Read it to see which", c.ID)
@@ -7388,8 +7552,44 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		}
 		return nil
 	}
-	if err := e.finishWith(ctx, c, store.ChangeApplied, "", "change.applied", e.progress(c.ID), r.plan.Removes, then); err != nil {
+	var revokedCredResources []string
+	var revokeFailed bool
+	if !IsRollback(c) && plan.PreviewTeardownInfo != nil && len(plan.PreviewTeardownInfo.RevokeCredentials) > 0 && e.previewCreds != nil {
+		for _, rc := range plan.PreviewTeardownInfo.RevokeCredentials {
+			if rerr := e.previewCreds.Revoke(ctx, rc.ConnectionName, rc.CredentialRef); rerr != nil {
+				e.logger.WarnContext(ctx, "could not revoke preview integration credential; will retry automatically", "connection", rc.ConnectionName, "credential", rc.CredentialRef, "error", rerr)
+				revokeFailed = true
+			} else {
+				revokedCredResources = append(revokedCredResources, rc.ResourceID)
+			}
+		}
+	}
+	thenWithRevoke := func(tx *store.RevisionTx) error {
+		if err := then(tx); err != nil {
+			return err
+		}
+		for _, resID := range revokedCredResources {
+			if cerr := tx.ClearPreviewResourceCredential(ctx, resID); cerr != nil {
+				return cerr
+			}
+		}
+		if revokeFailed && plan.PreviewTeardownInfo != nil {
+			if prev, gerr := tx.GetPreviewByEnvironment(ctx, plan.PreviewTeardownInfo.EnvironmentID); gerr == nil {
+				const msg = "Preview closed, but Dockwell could not revoke its preview credentials yet. Dockwell retries automatically."
+				if serr := tx.SetPreviewWaitingReason(ctx, prev.ID, "credential_revoke_failed", msg); serr != nil {
+					return serr
+				}
+			}
+		}
+		return nil
+	}
+	if err := e.finishWith(ctx, c, store.ChangeApplied, "", "change.applied", e.progress(c.ID), r.plan.Removes, thenWithRevoke); err != nil {
 		return err
+	}
+	if !IsRollback(c) && e.onSourceProtected != nil {
+		for _, envID := range newlyProtectedEnvironments(items) {
+			e.onSourceProtected(ctx, envID)
+		}
 	}
 	if rm := r.plan.Removes; rm != nil && !rm.Compromised {
 		e.removed(rm.Server)
@@ -8044,12 +8244,16 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 	var resumePreviewProv *previewProvenanceMeta
 	var resumePreviewTD *previewTeardownPlan
 	var resumePreviewGuard *PreviewDeployGuard
+	var resumePreviewShare *previewShareOp
+	var resumePreviewStrip bool
 	if planned != nil && planned.plan != nil {
 		resumePreviewProv = planned.plan.PreviewProvenance
 		resumePreviewTD = planned.plan.PreviewTeardownInfo
 		resumePreviewGuard = planned.plan.PreviewDeployGuard
+		resumePreviewShare = planned.plan.PreviewShareOp
+		resumePreviewStrip = planned.plan.PreviewStripSharedValues
 	}
-	plan, err := e.plan(ctx, c.ID, items, false, planWith{fleetMove: move, moveCleanup: cutover, removal: removalIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts, resumed: planned.plan, previewProvenance: resumePreviewProv, previewTeardown: resumePreviewTD, previewDeployGuard: resumePreviewGuard})
+	plan, err := e.plan(ctx, c.ID, items, false, planWith{fleetMove: move, moveCleanup: cutover, removal: removalIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts, resumed: planned.plan, previewProvenance: resumePreviewProv, previewTeardown: resumePreviewTD, previewDeployGuard: resumePreviewGuard, previewShareOp: resumePreviewShare, previewStripSharedValues: resumePreviewStrip})
 	if err != nil {
 		defer e.letGo(ctx, changeID)
 		if len(items) > 0 && !slices.ContainsFunc(items, func(it item) bool { return !it.resumeDNSMove }) && ctx.Err() == nil {
@@ -8363,7 +8567,10 @@ func (e *Engine) fail(ctx context.Context, c store.Change, at resource.Ref, caus
 	}
 	// The daemon worker restores the reviewed file and activation itself. A
 	// fresh automatic revision would activate Docker without review or passkey.
+	// A shared-values strip also never rolls back into shared values (H1): the
+	// preview controller tears down the preview instead.
 	if IsRollback(c) || at.Kind == "docker.daemon" || repairingSignIn || promotionRecoveryIn(asked) != nil || errors.Is(cause, ErrCloudCleanup) ||
+		(asked != nil && asked.plan != nil && asked.plan.PreviewStripSharedValues) ||
 		asked.any(func(p *ResourcePlan) bool { return p.PromotesPostgres }) && !errors.Is(cause, resource.ErrPostgresDrainAborted) {
 		e.published(c.ID, store.ChangeFailed)
 		return ferr

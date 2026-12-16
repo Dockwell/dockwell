@@ -306,12 +306,17 @@ MemberService.SetMemberRole                          apply        admin      adm
 MemberService.TransferOwnership                      apply        owner      owner      install  session
 PreviewService.ApprovePreview                        apply        developer  admin      project
 PreviewService.ClosePreview                          plan         developer  developer  project
+PreviewService.GetGitHubAccount                      read         viewer     viewer     self
 PreviewService.GetPreview                            read         viewer     viewer     project
+PreviewService.LinkGitHubAccount                     apply        viewer     viewer     self     session
+PreviewService.ListPreviewSharedValues               read         developer  admin      project
 PreviewService.ListPreviews                          read         viewer     viewer     project
 PreviewService.OpenPreview                           plan         developer  developer  project
 PreviewService.PlanPreviewPolicy                     plan         admin      admin      project
 PreviewService.RedeployPreview                       plan         developer  developer  project
 PreviewService.RevokePreviewAuthorization            apply        developer  admin      project
+PreviewService.SharePreviewValue                     plan         admin      admin      project
+PreviewService.UnlinkGitHubAccount                   apply        viewer     viewer     self
 ProcessService.EndProcess                            destructive  admin      admin      install  session
 ProcessService.GetProcess                            read         admin      admin      install  session
 ProcessService.ListSockets                           read         admin      admin      install  session

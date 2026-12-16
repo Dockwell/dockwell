@@ -403,7 +403,7 @@ describe("editing an app's environment", () => {
       within(menu)
         .getAllByRole("menuitem")
         .map((item) => item.textContent),
-    ).toEqual(["Change", "Make it a secret", "Remove"]);
+    ).toEqual(["Change", "Make it a secret", "Share with previews", "Remove"]);
     await expectAccessible(container);
     await user.click(within(menu).getByRole("menuitem", { name: "Change" }));
     expect(screen.getByRole("form", { name: "Change OWN" })).toBeVisible();

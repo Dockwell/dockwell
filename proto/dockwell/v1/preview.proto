@@ -116,6 +116,75 @@ service PreviewService {
       body: "*"
     };
   }
+
+  // SharePreviewValue plans marking or unmarking a source environment's variable,
+  // secret, or connection as shared with same-repository previews authorized with
+  // shared-values (ADR 0139, sections 7 & 8).
+  rpc SharePreviewValue(SharePreviewValueRequest) returns (SharePreviewValueResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {verb: "share"};
+    option (google.api.http) = {
+      post: "/v1/previews:share"
+      body: "*"
+    };
+  }
+
+  // ListPreviewSharedValues returns the active sealed sharing marks for a source
+  // environment. Requires the same role as reading the source environment's secrets.
+  rpc ListPreviewSharedValues(ListPreviewSharedValuesRequest) returns (ListPreviewSharedValuesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_DEVELOPER;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {verb: "shared-values"};
+    option (google.api.http) = {get: "/v1/previews/shared-values"};
+  }
+
+  // GetGitHubAccount returns the caller's linked GitHub identity and whether
+  // GitHub user authorization is configured on the connected GitHub App.
+  rpc GetGitHubAccount(GetGitHubAccountRequest) returns (GetGitHubAccountResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_VIEWER;
+    option (dockwell.v1.min_role_protected) = NEEDS_VIEWER;
+    option (dockwell.v1.reach) = REACH_SELF;
+    option (dockwell.v1.command) = {verb: "github-account"};
+    option (google.api.http) = {get: "/v1/previews/github-account"};
+  }
+
+  // LinkGitHubAccount starts or completes linking the caller's GitHub account
+  // through the GitHub App's user authorization flow, proving the numeric GitHub
+  // user ID (ADR 0139, section 8).
+  rpc LinkGitHubAccount(LinkGitHubAccountRequest) returns (LinkGitHubAccountResponse) {
+    option (dockwell.v1.effect) = EFFECT_APPLY;
+    option (dockwell.v1.min_role) = NEEDS_VIEWER;
+    option (dockwell.v1.min_role_protected) = NEEDS_VIEWER;
+    option (dockwell.v1.reach) = REACH_SELF;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.command) = {verb: "link-github"};
+    option (google.api.http) = {
+      post: "/v1/previews/github-account:link"
+      body: "*"
+    };
+  }
+
+  // UnlinkGitHubAccount removes a linked GitHub identity. Callers may unlink their
+  // own account; an install admin may unlink any user's account.
+  rpc UnlinkGitHubAccount(UnlinkGitHubAccountRequest) returns (UnlinkGitHubAccountResponse) {
+    option (dockwell.v1.effect) = EFFECT_APPLY;
+    option (dockwell.v1.min_role) = NEEDS_VIEWER;
+    option (dockwell.v1.min_role_protected) = NEEDS_VIEWER;
+    option (dockwell.v1.reach) = REACH_SELF;
+    option (dockwell.v1.command) = {verb: "unlink-github"};
+    option (google.api.http) = {
+      post: "/v1/previews/github-account:unlink"
+      body: "*"
+    };
+  }
 }
 
 // PreviewState is where a preview generation stands.
@@ -208,6 +277,10 @@ message Preview {
   string head_pushed_by = 36;
   // Changed files in the pull request (for review on the approval sheet).
   repeated string changed_files = 37;
+  // GitHub comment ID edited in place for this pull request's preview.
+  int64 comment_id = 38;
+  // HTML URL of the GitHub pull request comment for this preview, if posted.
+  string comment_url = 39;
 }
 
 // ListPreviewsRequest filters the previews to list.
@@ -237,6 +310,12 @@ message ListPreviewsResponse {
   string permissions_url = 7;
   // Active preview count occupying slots in this project.
   uint32 active_count = 8;
+  // True when a GitHub App installation has pull_requests: read but lacks write for comments.
+  bool pull_requests_write_missing = 9;
+  // True when an enabled policy's wildcard certificate is not yet confirmed on the preview server.
+  bool wildcard_cert_unconfirmed = 10;
+  // Number of active sealed values marked shared with previews on the source environment.
+  uint32 shared_value_count = 11;
 }
 
 // GetPreviewRequest names one preview.
@@ -382,3 +461,107 @@ message RevokePreviewAuthorizationRequest {
 message RevokePreviewAuthorizationResponse {
   Preview preview = 1;
 }
+
+// PreviewSharedValueKind names which kind of source resource a sharing mark covers.
+enum PreviewSharedValueKind {
+  PREVIEW_SHARED_VALUE_KIND_UNSPECIFIED = 0;
+  PREVIEW_SHARED_VALUE_KIND_VARIABLE = 1 [(dockwell.v1.word) = "Variable"];
+  PREVIEW_SHARED_VALUE_KIND_SECRET = 2 [(dockwell.v1.word) = "Secret"];
+  PREVIEW_SHARED_VALUE_KIND_CONNECTION = 3 [(dockwell.v1.word) = "Connection"];
+}
+
+// PreviewSharedValue describes one active sealed sharing mark on a source environment.
+message PreviewSharedValue {
+  // Opaque mark ID stored in PreviewPolicy.shared_value_ids, such as "psv_...".
+  string id = 1;
+  string project_id = 2;
+  string source_environment_id = 3;
+  PreviewSharedValueKind kind = 4;
+  // Name of the variable, secret, or connection marked shared with previews.
+  string name = 5;
+  // Whether the source environment was protected when this mark was created.
+  bool source_protected = 6;
+  string created_by = 7;
+  google.protobuf.Timestamp created_at = 8;
+}
+
+// SharePreviewValueRequest asks to plan marking or unmarking one source value as
+// shared with same-repository previews authorized with shared-values.
+message SharePreviewValueRequest {
+  // Source environment, by name or ID.
+  string id = 1 [(dockwell.v1.optional_arg) = true];
+  // Project, by name or ID. Left out while there is only one.
+  string project = 2;
+  // Kind of source value: variable, secret, or connection.
+  PreviewSharedValueKind kind = 3;
+  // Name of the variable, secret, or connection in the source environment.
+  string name = 4;
+  // True to mark shared with previews; false to remove the sharing mark.
+  bool shared = 5;
+  // Optional summary for the change.
+  string summary = 6;
+}
+
+// SharePreviewValueResponse returns the planned change and mark metadata.
+message SharePreviewValueResponse {
+  Change change = 1;
+  PreviewSharedValue shared_value = 2;
+}
+
+// ListPreviewSharedValuesRequest lists active sharing marks for a source environment.
+message ListPreviewSharedValuesRequest {
+  string project = 1;
+  string environment = 2;
+}
+
+// ListPreviewSharedValuesResponse returns active sharing marks for the source environment.
+message ListPreviewSharedValuesResponse {
+  repeated PreviewSharedValue values = 1;
+}
+
+// GitHubIdentity is a Dockwell user's verified GitHub account linked via the GitHub App.
+message GitHubIdentity {
+  string user_id = 1;
+  // Verified numeric GitHub user ID (never a login name).
+  int64 github_user_id = 2;
+  // Display login from GitHub at link time (informational only).
+  string github_login = 3;
+  // Connected GitHub App resource ID used to verify the account.
+  string app_id = 4;
+  google.protobuf.Timestamp linked_at = 5;
+}
+
+// GetGitHubAccountRequest asks for the caller's linked GitHub identity.
+message GetGitHubAccountRequest {}
+
+// GetGitHubAccountResponse returns the caller's linked GitHub identity and link availability.
+message GetGitHubAccountResponse {
+  GitHubIdentity identity = 1;
+  bool linking_available = 2;
+  string unavailable_reason = 3;
+  string app_settings_url = 4;
+}
+
+// LinkGitHubAccountRequest starts linking (empty code/state) or finishes linking
+// after GitHub redirects back with code and state.
+message LinkGitHubAccountRequest {
+  string code = 1;
+  string state = 2;
+}
+
+// LinkGitHubAccountResponse returns the GitHub authorization URL (start) or the
+// verified linked identity (finish).
+message LinkGitHubAccountResponse {
+  string authorize_url = 1;
+  GitHubIdentity identity = 2;
+}
+
+// UnlinkGitHubAccountRequest removes a linked GitHub identity.
+message UnlinkGitHubAccountRequest {
+  // User ID to unlink. Empty unlinks the caller's own account; another user's ID
+  // requires install admin rights.
+  string user_id = 1;
+}
+
+// UnlinkGitHubAccountResponse is empty.
+message UnlinkGitHubAccountResponse {}

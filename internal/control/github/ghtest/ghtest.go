@@ -89,6 +89,25 @@ type PullRequest struct {
 	SenderID    int64      `json:"sender_id,omitempty"`
 }
 
+// IssueComment is a pull request comment recorded by the stand-in (ADR 0139).
+type IssueComment struct {
+	ID          int64  `json:"id"`
+	Repo        string `json:"repo"`
+	Number      uint32 `json:"number"`
+	Body        string `json:"body"`
+	HTMLURL     string `json:"html_url"`
+	AuthorLogin string `json:"author_login,omitempty"`
+	AuthorType  string `json:"author_type,omitempty"`
+	AppID       int64  `json:"app_id,omitempty"`
+	AppSlug     string `json:"app_slug,omitempty"`
+}
+
+// OAuthUser is the GitHub user authenticated by the stand-in's user OAuth flow.
+type OAuthUser struct {
+	ID    int64  `json:"id"`
+	Login string `json:"login"`
+}
+
 // Server is the stand-in.
 type Server struct {
 	key *rsa.PrivateKey
@@ -103,11 +122,25 @@ type Server struct {
 	app *manifest
 	// secret is the App's webhook secret.
 	secret string
+	// clientSecret is the App's OAuth client secret returned by convert().
+	clientSecret string
+	// callbackURLs holds registered OAuth user-authorization callback URLs (set
+	// from manifest callback_urls or explicitly via SetCallbackURLs).
+	callbackURLs []string
+	// oauthUser is who /login/oauth/authorize signs in next.
+	oauthUser OAuthUser
+	// oauthCodes maps one-time OAuth codes to the user they authenticate.
+	oauthCodes map[string]OAuthUser
+	// oauthTokens maps short-lived user access tokens to the user they authenticate.
+	oauthTokens map[string]OAuthUser
 	// permissions granted to the App and installation.
 	permissions map[string]string
 	// checkRuns recorded via POST/PATCH /repos/:owner/:repo/check-runs.
 	checkRuns []CheckRun
 	nextCheck int64
+	// comments recorded via POST/PATCH /repos/:owner/:repo/issues/:pr/comments.
+	comments    []IssueComment
+	nextComment int64
 	// dropNextCheckResponse creates the check run on POST and then answers 503
 	// so tests can verify duplicate-free recovery after a lost response.
 	dropNextCheckResponse bool
@@ -127,11 +160,12 @@ type repoCheckErr struct {
 
 // manifest is what GitHub reads of a manifest posted to it.
 type manifest struct {
-	Name        string            `json:"name"`
-	Redirect    string            `json:"redirect_url"`
-	Setup       string            `json:"setup_url"`
-	Permissions map[string]string `json:"default_permissions"`
-	Hook        struct {
+	Name         string            `json:"name"`
+	Redirect     string            `json:"redirect_url"`
+	CallbackURLs []string          `json:"callback_urls"`
+	Setup        string            `json:"setup_url"`
+	Permissions  map[string]string `json:"default_permissions"`
+	Hook         struct {
 		URL string `json:"url"`
 	} `json:"hook_attributes"`
 	owner string
@@ -144,12 +178,17 @@ func New() (*Server, error) {
 		return nil, err
 	}
 	return &Server{ //nolint:gosec // a test's made-up secret
-		key:         k,
-		codes:       map[string]manifest{},
-		secret:      "e2e-webhook-secret",
-		permissions: map[string]string{"contents": "read", "metadata": "read", "checks": "write", "pull_requests": "write"},
-		nextCheck:   500,
-		prs:         map[string]map[uint32]*PullRequest{},
+		key:          k,
+		codes:        map[string]manifest{},
+		secret:       "e2e-webhook-secret",
+		clientSecret: "e2e-client-secret",
+		oauthUser:    OAuthUser{ID: 1001, Login: "octocat"},
+		oauthCodes:   map[string]OAuthUser{},
+		oauthTokens:  map[string]OAuthUser{},
+		permissions:  map[string]string{"contents": "read", "metadata": "read", "checks": "write", "pull_requests": "write"},
+		nextCheck:    500,
+		nextComment:  900,
+		prs:          map[string]map[uint32]*PullRequest{},
 	}, nil
 }
 
@@ -204,6 +243,66 @@ func (s *Server) CheckRuns() []CheckRun {
 	return slices.Clone(s.checkRuns)
 }
 
+// Comments returns a snapshot of all recorded PR comments.
+func (s *Server) Comments() []IssueComment {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.comments)
+}
+
+// DeleteComment removes a recorded PR comment by ID (for lost-comment tests).
+func (s *Server) DeleteComment(id int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.comments = slices.DeleteFunc(s.comments, func(c IssueComment) bool { return c.ID == id })
+}
+
+// SeedComment injects a comment directly (for testing comments posted by other users).
+func (s *Server) SeedComment(c IssueComment) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c.ID == 0 {
+		s.nextComment++
+		c.ID = s.nextComment
+	}
+	if c.HTMLURL == "" {
+		c.HTMLURL = fmt.Sprintf("https://github.com/%s/pull/%d#issuecomment-%d", c.Repo, c.Number, c.ID)
+	}
+	s.comments = append(s.comments, c)
+	return c.ID
+}
+
+// SetCallbackURLs sets the stand-in App's registered user-authorization callback URLs.
+func (s *Server) SetCallbackURLs(urls []string) {
+	s.mu.Lock()
+	s.callbackURLs = slices.Clone(urls)
+	s.mu.Unlock()
+}
+
+// SetOAuthUser configures which GitHub user /login/oauth/authorize authenticates.
+func (s *Server) SetOAuthUser(id int64, login string) {
+	s.mu.Lock()
+	s.oauthUser = OAuthUser{ID: id, Login: login}
+	s.mu.Unlock()
+}
+
+// ClientSecret returns the stand-in App's OAuth client secret.
+func (s *Server) ClientSecret() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.clientSecret
+}
+
+// SeedOAuthCode registers an OAuth authorization code for Go tests.
+func (s *Server) SeedOAuthCode(code string, u OAuthUser) {
+	s.mu.Lock()
+	if s.oauthCodes == nil {
+		s.oauthCodes = map[string]OAuthUser{}
+	}
+	s.oauthCodes[code] = u
+	s.mu.Unlock()
+}
+
 // ServeHTTP answers as GitHub's pages and API would.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
@@ -221,6 +320,25 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		runs := slices.Clone(s.checkRuns)
 		s.mu.Unlock()
 		write(w, runs)
+	case r.Method == http.MethodGet && p == "/_comments":
+		s.mu.Lock()
+		comments := slices.Clone(s.comments)
+		s.mu.Unlock()
+		write(w, comments)
+	case r.Method == http.MethodPost && p == "/_user":
+		var u OAuthUser
+		if err := json.NewDecoder(r.Body).Decode(&u); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		s.SetOAuthUser(u.ID, u.Login)
+		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodGet && p == "/login/oauth/authorize":
+		s.handleOAuthAuthorize(w, r)
+	case r.Method == http.MethodPost && p == "/login/oauth/access_token":
+		s.handleOAuthToken(w, r)
+	case r.Method == http.MethodGet && p == "/user":
+		s.handleGetUser(w, r)
 	case r.Method == http.MethodPost && (p == "/settings/apps/new" || strings.HasPrefix(p, "/organizations/") && strings.HasSuffix(p, "/settings/apps/new")):
 		s.made(w, r)
 	case r.Method == http.MethodGet && strings.HasPrefix(p, "/apps/") && strings.HasSuffix(p, "/installations/new"):
@@ -239,6 +357,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleCheckRuns(w, r)
+	case strings.HasPrefix(p, "/repos/") && strings.Contains(p, "/issues/"):
+		if !s.byToken(r) {
+			refuse(w, http.StatusUnauthorized, "Bad credentials")
+			return
+		}
+		s.handleIssueComments(w, r)
 	case strings.HasPrefix(p, "/repos/") && strings.Contains(p, "/pulls"):
 		if !s.byToken(r) {
 			refuse(w, http.StatusUnauthorized, "Bad credentials")
@@ -333,8 +457,12 @@ func (s *Server) convert(w http.ResponseWriter, code string) {
 	delete(s.codes, code)
 	if ok {
 		s.app = &m
+		if len(m.CallbackURLs) > 0 {
+			s.callbackURLs = slices.Clone(m.CallbackURLs)
+		}
 	}
 	secret := s.secret
+	clientSecret := s.clientSecret
 	s.mu.Unlock()
 	if !ok {
 		refuse(w, http.StatusNotFound, "Not Found")
@@ -342,7 +470,7 @@ func (s *Server) convert(w http.ResponseWriter, code string) {
 	}
 	key := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(s.key)})
 	write(w, map[string]any{
-		"id": appID, "slug": "dockwell-e2e", "client_id": "Iv1.e2e", "client_secret": "never-kept",
+		"id": appID, "slug": "dockwell-e2e", "client_id": "Iv1.e2e", "client_secret": clientSecret,
 		"webhook_secret": secret, "pem": string(key), "owner": map[string]string{"login": m.owner, "type": "Organization"},
 	})
 }
@@ -911,4 +1039,211 @@ func (s *Server) handleSeedPR(w http.ResponseWriter, r *http.Request) {
 	}
 	defer res.Body.Close()
 	w.WriteHeader(res.StatusCode)
+}
+
+func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	redirectURI := q.Get("redirect_uri")
+	state := q.Get("state")
+	if redirectURI == "" {
+		http.Error(w, "missing redirect_uri", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	allowed := slices.Clone(s.callbackURLs)
+	s.mu.Unlock()
+	if !slices.Contains(allowed, redirectURI) {
+		http.Error(w, "redirect_uri is not associated with this application", http.StatusBadRequest)
+		return
+	}
+	code := rand.Text()
+	s.mu.Lock()
+	if s.oauthCodes == nil {
+		s.oauthCodes = map[string]OAuthUser{}
+	}
+	s.oauthCodes[code] = s.oauthUser
+	s.mu.Unlock()
+	parsedRedirect, err := url.Parse(redirectURI)
+	if err != nil || (parsedRedirect.Scheme != "http" && parsedRedirect.Scheme != "https") {
+		http.Error(w, "invalid redirect_uri", http.StatusBadRequest)
+		return
+	}
+	rq := parsedRedirect.Query()
+	rq.Set("code", code)
+	rq.Set("state", state)
+	parsedRedirect.RawQuery = rq.Encode()
+	http.Redirect(w, r, parsedRedirect.String(), http.StatusFound) //nolint:gosec // stand-in test OAuth server redirects back to the test panel callback
+}
+
+func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ClientID     string `json:"client_id"`
+		ClientSecret string `json:"client_secret"`
+		Code         string `json:"code"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		refuse(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.mu.Lock()
+	expectedSecret := s.clientSecret
+	u, ok := s.oauthCodes[body.Code]
+	if ok {
+		delete(s.oauthCodes, body.Code)
+	}
+	s.mu.Unlock()
+	if body.ClientSecret != expectedSecret {
+		write(w, map[string]string{"error": "incorrect_client_credentials", "error_description": "The client_id and/or client_secret passed are incorrect."})
+		return
+	}
+	if !ok {
+		write(w, map[string]string{"error": "bad_verification_code", "error_description": "The code passed is incorrect or expired."})
+		return
+	}
+	tok := "ghu_" + rand.Text()
+	s.mu.Lock()
+	if s.oauthTokens == nil {
+		s.oauthTokens = map[string]OAuthUser{}
+	}
+	s.oauthTokens[tok] = u
+	s.mu.Unlock()
+	write(w, map[string]string{"access_token": tok, "token_type": "bearer"})
+}
+
+func (s *Server) handleGetUser(w http.ResponseWriter, r *http.Request) {
+	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || tok == "" {
+		refuse(w, http.StatusUnauthorized, "Bad credentials")
+		return
+	}
+	s.mu.Lock()
+	u, found := s.oauthTokens[tok]
+	s.mu.Unlock()
+	if !found {
+		refuse(w, http.StatusUnauthorized, "Bad credentials")
+		return
+	}
+	write(w, map[string]any{"id": u.ID, "login": u.Login})
+}
+
+func (s *Server) handleIssueComments(w http.ResponseWriter, r *http.Request) {
+	// Paths:
+	//   GET  /repos/{owner}/{repo}/issues/{pr}/comments
+	//   POST /repos/{owner}/{repo}/issues/{pr}/comments
+	//   PATCH /repos/{owner}/{repo}/issues/comments/{id}
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/repos/"), "/")
+	if len(parts) < 5 || parts[2] != "issues" {
+		refuse(w, http.StatusNotFound, "Not Found")
+		return
+	}
+	repo := parts[0] + "/" + parts[1]
+	s.mu.Lock()
+	perm := s.permissions["pull_requests"]
+	s.mu.Unlock()
+	if r.Method == http.MethodGet {
+		if perm != "read" && perm != "write" {
+			refuse(w, http.StatusForbidden, "Resource not accessible by integration")
+			return
+		}
+		if len(parts) != 5 || parts[4] != "comments" {
+			refuse(w, http.StatusNotFound, "Not Found")
+			return
+		}
+		num, err := strconv.ParseUint(parts[3], 10, 32)
+		if err != nil {
+			refuse(w, http.StatusNotFound, "Not Found")
+			return
+		}
+		s.mu.Lock()
+		var out []map[string]any
+		for _, c := range s.comments {
+			if strings.EqualFold(c.Repo, repo) && uint64(c.Number) == num {
+				out = append(out, issueCommentJSON(c))
+			}
+		}
+		s.mu.Unlock()
+		if out == nil {
+			out = []map[string]any{}
+		}
+		write(w, out)
+		return
+	}
+	if perm != "write" {
+		refuse(w, http.StatusForbidden, "Resource not accessible by integration")
+		return
+	}
+	switch {
+	case r.Method == http.MethodPost && len(parts) == 5 && parts[4] == "comments":
+		num, err := strconv.ParseUint(parts[3], 10, 32)
+		if err != nil {
+			refuse(w, http.StatusNotFound, "Not Found")
+			return
+		}
+		var body struct {
+			Body string `json:"body"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			refuse(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		s.mu.Lock()
+		s.nextComment++
+		c := IssueComment{
+			ID:          s.nextComment,
+			Repo:        repo,
+			Number:      uint32(num),
+			Body:        body.Body,
+			HTMLURL:     fmt.Sprintf("https://github.com/%s/pull/%d#issuecomment-%d", repo, num, s.nextComment),
+			AuthorLogin: "dockwell-e2e[bot]",
+			AuthorType:  "Bot",
+			AppID:       appID,
+			AppSlug:     "dockwell-e2e",
+		}
+		s.comments = append(s.comments, c)
+		s.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(issueCommentJSON(c))
+	case r.Method == http.MethodPatch && len(parts) == 5 && parts[3] == "comments":
+		cid, err := strconv.ParseInt(parts[4], 10, 64)
+		if err != nil {
+			refuse(w, http.StatusNotFound, "Not Found")
+			return
+		}
+		var body struct {
+			Body string `json:"body"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			refuse(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for i := range s.comments {
+			if s.comments[i].ID == cid && strings.EqualFold(s.comments[i].Repo, repo) {
+				s.comments[i].Body = body.Body
+				c := s.comments[i]
+				write(w, issueCommentJSON(c))
+				return
+			}
+		}
+		refuse(w, http.StatusNotFound, "Not Found")
+	default:
+		refuse(w, http.StatusNotFound, "Not Found")
+	}
+}
+
+func issueCommentJSON(c IssueComment) map[string]any {
+	m := map[string]any{
+		"id":       c.ID,
+		"body":     c.Body,
+		"html_url": c.HTMLURL,
+	}
+	if c.AuthorLogin != "" {
+		m["user"] = map[string]any{"login": c.AuthorLogin, "type": c.AuthorType}
+	}
+	if c.AppID > 0 {
+		m["performed_via_github_app"] = map[string]any{"id": c.AppID, "slug": c.AppSlug}
+	}
+	return m
 }

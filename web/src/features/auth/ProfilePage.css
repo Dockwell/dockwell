@@ -530,3 +530,34 @@
   height: 60px;
   padding: 0 var(--space-4);
 }
+
+.profile-github-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.profile-github-linked {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.profile-github-who {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.profile-github-unavail {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.profile-github-copy {
+  margin: 0;
+}

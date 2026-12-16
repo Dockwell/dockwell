@@ -59,5 +59,6 @@ function specOf(c: ConnectionInfo) {
     reach: c.reach,
     projects: [...c.projects],
     shared: c.shared,
+    sharedWithPreviews: c.sharedWithPreviews,
   };
 }

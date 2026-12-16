@@ -609,9 +609,12 @@ type Member struct {
 	Grants []*MemberGrant `protobuf:"bytes,11,rep,name=grants,proto3" json:"grants,omitempty"`
 	// For someone who joined with an invite: who invited them, by name, when
 	// they joined, and the address they joined from.
-	InvitedBy     string                 `protobuf:"bytes,12,opt,name=invited_by,json=invitedBy,proto3" json:"invited_by,omitempty"`
-	JoinTime      *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=join_time,json=joinTime,proto3" json:"join_time,omitempty"`
-	JoinedFrom    string                 `protobuf:"bytes,14,opt,name=joined_from,json=joinedFrom,proto3" json:"joined_from,omitempty"`
+	InvitedBy  string                 `protobuf:"bytes,12,opt,name=invited_by,json=invitedBy,proto3" json:"invited_by,omitempty"`
+	JoinTime   *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=join_time,json=joinTime,proto3" json:"join_time,omitempty"`
+	JoinedFrom string                 `protobuf:"bytes,14,opt,name=joined_from,json=joinedFrom,proto3" json:"joined_from,omitempty"`
+	// Linked GitHub handle and numeric user ID, if this member linked their GitHub account (ADR 0139).
+	GithubLogin   string `protobuf:"bytes,750,opt,name=github_login,json=githubLogin,proto3" json:"github_login,omitempty"`
+	GithubUserId  int64  `protobuf:"varint,751,opt,name=github_user_id,json=githubUserId,proto3" json:"github_user_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -742,6 +745,20 @@ func (x *Member) GetJoinedFrom() string {
 		return x.JoinedFrom
 	}
 	return ""
+}
+
+func (x *Member) GetGithubLogin() string {
+	if x != nil {
+		return x.GithubLogin
+	}
+	return ""
+}
+
+func (x *Member) GetGithubUserId() int64 {
+	if x != nil {
+		return x.GithubUserId
+	}
+	return 0
 }
 
 // SetMemberRoleRequest says whose role to set, to what, and where.
@@ -1684,7 +1701,7 @@ const file_dockwell_v1_member_proto_rawDesc = "" +
 	"\amembers\x18\x01 \x03(\v2\x13.dockwell.v1.MemberR\amembers\x12T\n" +
 	"\x18protections_confirm_time\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x16protectionsConfirmTime\x128\n" +
 	"\x18protections_confirmed_by\x18\x04 \x01(\tR\x16protectionsConfirmedBy\x12-\n" +
-	"\ainvites\x18\x02 \x03(\v2\x13.dockwell.v1.InviteR\ainvites\"\xc2\x04\n" +
+	"\ainvites\x18\x02 \x03(\v2\x13.dockwell.v1.InviteR\ainvites\"\x8d\x05\n" +
 	"\x06Member\x12%\n" +
 	"\x04user\x18\x01 \x01(\v2\x11.dockwell.v1.UserR\x04user\x12\x10\n" +
 	"\x03you\x18\x02 \x01(\bR\x03you\x12\x1a\n" +
@@ -1702,7 +1719,9 @@ const file_dockwell_v1_member_proto_rawDesc = "" +
 	"invited_by\x18\f \x01(\tR\tinvitedBy\x127\n" +
 	"\tjoin_time\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\bjoinTime\x12\x1f\n" +
 	"\vjoined_from\x18\x0e \x01(\tR\n" +
-	"joinedFrom\"\x86\x01\n" +
+	"joinedFrom\x12\"\n" +
+	"\fgithub_login\x18\xee\x05 \x01(\tR\vgithubLogin\x12%\n" +
+	"\x0egithub_user_id\x18\xef\x05 \x01(\x03R\fgithubUserId\"\x86\x01\n" +
 	"\x14SetMemberRoleRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12%\n" +
 	"\x04role\x18\x02 \x01(\x0e2\x11.dockwell.v1.RoleR\x04role\x12\x18\n" +

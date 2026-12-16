@@ -86,6 +86,7 @@ func (t *Tx) RemoveUser(ctx context.Context, userID, by string, at time.Time) (E
 		// A one-time sign-in link made for them before would sign them in after.
 		`DELETE FROM link_tokens WHERE user_id = ?`,
 		`DELETE FROM grants WHERE user_id = ?`,
+		`DELETE FROM github_identities WHERE user_id = ?`,
 	} {
 		if _, err := t.exec(ctx, q, userID); err != nil {
 			return Ended{}, fmt.Errorf("can't remove what %s signed in with and held: %w", userID, err)

@@ -31,9 +31,11 @@ func (h *Handler) RunExpiry(ctx context.Context) {
 	}
 }
 
-// ExpireOnce syncs active preview states and tears down any preview whose TTL
-// has elapsed (ADR 0139, section 1 & 2).
+// ExpireOnce syncs active preview states, strips any owed shared values after
+// source protection, and tears down any preview whose TTL has elapsed
+// (ADR 0139, section 1, 2 & 7).
 func (h *Handler) ExpireOnce(ctx context.Context) error {
+	h.releaseStaleSlots(ctx)
 	var all []store.Preview
 	if err := h.db.View(ctx, func(tx *store.Tx) error {
 		var err error
@@ -45,6 +47,8 @@ func (h *Handler) ExpireOnce(ctx context.Context) error {
 	for i := range all {
 		_ = h.syncState(ctx, all[i])
 	}
+	h.reconcileSharedValueStrips(ctx)
+	h.retryPendingCredentialRevocations(ctx)
 
 	now := h.now()
 	var expired []store.Preview
@@ -108,6 +112,9 @@ func (h *Handler) expireOne(ctx context.Context, p store.Preview) {
 			return h.recordEvent(ctx, tx, ActionExpired, p, "expired", sys)
 		})
 		if updated {
+			if p.PullRequest > 0 {
+				h.syncPreviewComment(ctx, p)
+			}
 			go h.promoteWaitingForSlot(context.WithoutCancel(ctx), p.ProjectID)
 		}
 		return
@@ -191,6 +198,9 @@ func (h *Handler) expireOne(ctx context.Context, p store.Preview) {
 		return h.recordEvent(ctx, tx, ActionExpired, p, "expired", sys)
 	})
 	if doneUpdated {
+		if p.PullRequest > 0 {
+			h.syncPreviewComment(ctx, p)
+		}
 		go h.promoteWaitingForSlot(context.WithoutCancel(ctx), p.ProjectID)
 	}
 }

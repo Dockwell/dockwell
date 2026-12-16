@@ -81,6 +81,8 @@ func (Type) ActsElsewhere(current, desired proto.Message) string {
 		return "the GitHub App's old key may be deleted on GitHub already, so an undo can't put it back. Give it a new key from Settings, Integrations"
 	case cur.GetWebhookSecret() != des.GetWebhookSecret():
 		return "GitHub has the App's new webhook secret, which an undo can't take back. Give it a new one from Settings, Integrations"
+	case cur.GetClientSecret() != des.GetClientSecret():
+		return "GitHub has the App's client secret, which an undo can't take back. Update it from Settings, Integrations"
 	}
 	return ""
 }
@@ -101,6 +103,10 @@ func (Type) Validate(spec proto.Message) error {
 		return fmt.Errorf("%q isn't a GitHub App's slug, as its page's address names it", a.GetSlug())
 	case strings.ContainsAny(a.GetWebhookSecret()+a.GetPreviousWebhookSecret(), " \t\r\n"):
 		return errors.New("the webhook secret has a space or a line break in it")
+	case strings.ContainsAny(a.GetClientSecret(), " \t\r\n"):
+		return errors.New("the client secret has a space or a line break in it")
+	case strings.ContainsAny(a.GetCallbackUrl(), " \t\r\n"):
+		return errors.New("the callback URL has a space or a line break in it")
 	case a.GetPrivateKey() != "" && !strings.Contains(a.GetPrivateKey(), "PRIVATE KEY-----"):
 		return errors.New("the private key isn't one, as GitHub gives it: a .pem file that begins -----BEGIN RSA PRIVATE KEY-----")
 	case a.GetHookId() != "" && !hookIDLike.MatchString(a.GetHookId()):
@@ -178,6 +184,12 @@ func (Type) Keep(current, desired proto.Message) (resource.Kept, error) {
 	if is.GetWebhookSecret() == "" {
 		keep(&is.WebhookSecret, was.GetWebhookSecret())
 		is.PreviousWebhookSecret, is.PreviousUntil = was.GetPreviousWebhookSecret(), was.GetPreviousUntil()
+	}
+	if is.GetClientSecret() == "" {
+		keep(&is.ClientSecret, was.GetClientSecret())
+	}
+	if is.GetCallbackUrl() == "" {
+		keep(&is.CallbackUrl, was.GetCallbackUrl())
 	}
 	if !kept {
 		return resource.Kept{}, nil

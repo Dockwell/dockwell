@@ -289,6 +289,10 @@ function GitHubCard({
           <StatusBadge status="degraded" label={t`Missing Checks`} />
         ) : app.pullRequestsPermissionMissing ? (
           <StatusBadge status="degraded" label={t`Missing Pull requests`} />
+        ) : app.pullRequestsWriteMissing ? (
+          <StatusBadge status="degraded" label={t`Missing Pull requests write`} />
+        ) : app.userAuthCallbackMissing ? (
+          <StatusBadge status="degraded" label={t`Linking not configured`} />
         ) : (
           <StatusBadge status="healthy" label={t`Connected`} />
         )}
@@ -331,6 +335,25 @@ function GitHubCard({
                 </a>
               ) : null}
             </span>
+          ) : !app.gone && app.pullRequestsWriteMissing ? (
+            <span className="integrations-sub github-unreached">
+              {t`Grant Pull requests (read and write) to post preview comments.`}{" "}
+              {app.permissionsUrl ? (
+                <a href={app.permissionsUrl} target="_blank" rel="noreferrer" className="cp-link">
+                  {t`Update permissions on GitHub`}
+                </a>
+              ) : null}
+            </span>
+          ) : null}
+          {!app.gone && app.userAuthCallbackMissing ? (
+            <span className="integrations-sub github-unreached">
+              {t`Add the user-authorization callback and client secret to link GitHub accounts.`}{" "}
+              {app.settingsUrl ? (
+                <a href={app.settingsUrl} target="_blank" rel="noreferrer" className="cp-link">
+                  {t`Open GitHub App settings`}
+                </a>
+              ) : null}
+            </span>
           ) : null}
           {!app.gone && delivery.unreached ? (
             <span className="integrations-sub github-unreached">
@@ -360,7 +383,8 @@ function GitHubCard({
             <Button size="sm" variant="secondary" icon="settings" onClick={onManage} {...mayManage.off}>
               <Trans>Manage</Trans>
             </Button>
-            {(app.checksPermissionMissing || app.pullRequestsPermissionMissing) && mayRefresh.allowed ? (
+            {(app.checksPermissionMissing || app.pullRequestsPermissionMissing || app.pullRequestsWriteMissing) &&
+            mayRefresh.allowed ? (
               <Button size="sm" variant="ghost" icon="refresh" loading={refreshing} onClick={() => void refresh()}>
                 <Trans>Check again</Trans>
               </Button>

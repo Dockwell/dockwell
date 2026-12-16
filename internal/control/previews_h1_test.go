@@ -20,14 +20,14 @@ import (
 // H1 end-to-end:
 //  1. A developer cannot Propose or Apply a PreviewPolicy edit (envSpot refuses
 //     and confirms nothing in certificates.confirmed).
-//  2. On the admin path, PlanPreviewPolicy matches only an exact *.<zone>
-//     wildcard certificate (ignoring broader multi-domain certs), carries
-//     (server, wildcard cert) in Plan.KeyPairs (SendsKeys=true), requires the
-//     APPLY_ROOT_CHANGE passkey step-up on ApplyChange, and confirms it once
-//     applied with a passkey.
+//  2. On the admin path, PlanPreviewPolicy pairs the certificate that
+//     certificate.Serving picks for the preview zone, carries (server, cert) in
+//     Plan.KeyPairs (SendsKeys=true), requires the APPLY_ROOT_CHANGE passkey
+//     step-up on ApplyChange, and confirms it once applied with a passkey.
 //  3. Another project's policy naming the same zone is refused.
 //  4. Disabling the policy or moving it to another server forgets the old
-//     (server, wildcard cert) confirmation from certificates.confirmed.
+//     (server, cert) confirmation from certificates.confirmed when no ordinary
+//     route on that server still uses it.
 func TestPreviewPolicyWildcardKeyRequiresAdminPasskeyAndForgetsOnMoveOrDisable(t *testing.T) {
 	t.Parallel()
 	s := newDNSStand(t)
@@ -54,9 +54,9 @@ func TestPreviewPolicyWildcardKeyRequiresAdminPasskeyAndForgetsOnMoveOrDisable(t
 	}
 
 	// Create a Cloudflare DNS provider covering example.com for every project,
-	// a second project + open environment, and a broader multi-domain cert that
-	// includes *.preview.example.com alongside apex example.com (must NOT be
-	// matched by PreviewPolicy).
+	// a second project + open environment, and a multi-domain cert that covers
+	// *.preview.example.com alongside apex example.com (which certificate.Serving
+	// picks for p.preview.example.com).
 	apply(t, s.person, propose(t, s.person, "Cloudflare",
 		dnsEdit("cloudflare", &resourcev1.DnsProvider{
 			Provider:     "cloudflare",
@@ -132,20 +132,24 @@ func TestPreviewPolicyWildcardKeyRequiresAdminPasskeyAndForgetsOnMoveOrDisable(t
 	}
 	pairs := rec.Plan.KeyPairs()
 	if len(pairs[s.server]) != 1 {
-		t.Fatalf("expected 1 exact wildcard cert key pair for %s, got %v", s.server, pairs)
+		t.Fatalf("expected 1 wildcard cert key pair for %s, got %v", s.server, pairs)
 	}
-	exactCertID := pairs[s.server][0]
+	servingCertID := pairs[s.server][0]
 
-	// Verify it did NOT pick the broader multi-domain cert.
+	// Verify it paired the certificate certificate.Serving picks for p.preview.example.com (broad-wild).
 	if err := s.f.store.View(ctx, func(tx *store.Tx) error {
 		certs, err := tx.ListKind(ctx, "certificate")
 		if err != nil {
 			return err
 		}
+		var broadID string
 		for _, c := range certs {
-			if c.Name == "broad-wild" && c.ID == exactCertID {
-				t.Fatalf("policy matched multi-domain certificate %s instead of exact *.preview.example.com", c.ID)
+			if c.Name == "broad-wild" {
+				broadID = c.ID
 			}
+		}
+		if broadID == "" || servingCertID != broadID {
+			t.Fatalf("policy paired %q, want broad-wild %q (picked by certificate.Serving)", servingCertID, broadID)
 		}
 		return nil
 	}); err != nil {
@@ -164,7 +168,7 @@ func TestPreviewPolicyWildcardKeyRequiresAdminPasskeyAndForgetsOnMoveOrDisable(t
 		t.Fatalf("unconfirmed policy apply wrote certificates.confirmed: %v", c)
 	}
 
-	// Applying with admin passkey (APPLY_ROOT_CHANGE) succeeds and confirms (s.server, exactCertID).
+	// Applying with admin passkey (APPLY_ROOT_CHANGE) succeeds and confirms (s.server, servingCertID).
 	w := watch(t, s.person, polCh.GetId())
 	if err := s.applyWithPasskey(t, polCh); err != nil {
 		t.Fatalf("applyWithPasskey: %v", err)
@@ -172,8 +176,8 @@ func TestPreviewPolicyWildcardKeyRequiresAdminPasskeyAndForgetsOnMoveOrDisable(t
 	if got := waitWatch(t, w).last(); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 		t.Fatalf("policy change state = %v", got)
 	}
-	if c := s.confirmed(t); !c[s.server][exactCertID] {
-		t.Fatalf("expected (%s, %s) confirmed after admin passkey apply, got %v", s.server, exactCertID, c)
+	if c := s.confirmed(t); !c[s.server][servingCertID] {
+		t.Fatalf("expected (%s, %s) confirmed after admin passkey apply, got %v", s.server, servingCertID, c)
 	}
 
 	// 2. Another project naming the exact same zone MUST be refused.
@@ -188,7 +192,8 @@ func TestPreviewPolicyWildcardKeyRequiresAdminPasskeyAndForgetsOnMoveOrDisable(t
 		t.Fatalf("cross-project duplicate zone = %v, want InvalidArgument", err)
 	}
 
-	// 3. Moving the policy to srvB forgets (s.server, exactCertID) and requires passkey for (srvB, exactCertID).
+	// 3. Moving the policy to srvB forgets (s.server, servingCertID) when no ordinary route uses it
+	// and requires passkey for (srvB, servingCertID).
 	moveRes, err := previewsClient.PlanPreviewPolicy(ctx, connect.NewRequest(&dockwellv1.PlanPreviewPolicyRequest{
 		Id:          "staging",
 		Project:     s.project,
@@ -205,8 +210,8 @@ func TestPreviewPolicyWildcardKeyRequiresAdminPasskeyAndForgetsOnMoveOrDisable(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !moveRec.Plan.SendsKeys() || len(moveRec.Plan.KeyPairs()[srvB]) != 1 || moveRec.Plan.KeyPairs()[srvB][0] != exactCertID {
-		t.Fatalf("move plan KeyPairs = %v, want {%s: [%s]}", moveRec.Plan.KeyPairs(), srvB, exactCertID)
+	if !moveRec.Plan.SendsKeys() || len(moveRec.Plan.KeyPairs()[srvB]) != 1 || moveRec.Plan.KeyPairs()[srvB][0] != servingCertID {
+		t.Fatalf("move plan KeyPairs = %v, want {%s: [%s]}", moveRec.Plan.KeyPairs(), srvB, servingCertID)
 	}
 	wMove := watch(t, s.person, moveCh.GetId())
 	if err := s.applyWithPasskey(t, moveCh); err != nil {
@@ -215,11 +220,11 @@ func TestPreviewPolicyWildcardKeyRequiresAdminPasskeyAndForgetsOnMoveOrDisable(t
 	if got := waitWatch(t, wMove).last(); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 		t.Fatalf("move change state = %v", got)
 	}
-	if c := s.confirmed(t); c[s.server][exactCertID] || !c[srvB][exactCertID] {
+	if c := s.confirmed(t); c[s.server][servingCertID] || !c[srvB][servingCertID] {
 		t.Fatalf("after server move confirmed = %v, want %s forgotten and %s confirmed", c, s.server, srvB)
 	}
 
-	// 4. Disabling the policy forgets (srvB, exactCertID) too.
+	// 4. Disabling the policy forgets (srvB, servingCertID) too when no ordinary route uses it.
 	disRes, err := previewsClient.PlanPreviewPolicy(ctx, connect.NewRequest(&dockwellv1.PlanPreviewPolicyRequest{
 		Id:      "staging",
 		Project: s.project,
@@ -231,8 +236,8 @@ func TestPreviewPolicyWildcardKeyRequiresAdminPasskeyAndForgetsOnMoveOrDisable(t
 	if got := apply(t, s.person, disRes.Msg.GetChange()); got.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 		t.Fatalf("disable change state = %v", got)
 	}
-	if c := s.confirmed(t); c[srvB][exactCertID] {
-		t.Fatalf("after disable confirmed still has (%s, %s): %v", srvB, exactCertID, c)
+	if c := s.confirmed(t); c[srvB][servingCertID] {
+		t.Fatalf("after disable confirmed still has (%s, %s): %v", srvB, servingCertID, c)
 	}
 
 	// 5. Downgrade the caller to a project developer and verify ProposeChange

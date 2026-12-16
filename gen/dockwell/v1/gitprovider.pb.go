@@ -670,8 +670,16 @@ type GitHubAppInfo struct {
 	// True when the App or an active installation lacks Pull requests permission
 	// needed for pull request previews (ADR 0139).
 	PullRequestsPermissionMissing bool `protobuf:"varint,750,opt,name=pull_requests_permission_missing,json=pullRequestsPermissionMissing,proto3" json:"pull_requests_permission_missing,omitempty"`
-	unknownFields                 protoimpl.UnknownFields
-	sizeCache                     protoimpl.SizeCache
+	// True when the App or an active installation has Pull requests read but lacks
+	// Pull requests write permission needed to post and edit preview comments (ADR 0139).
+	PullRequestsWriteMissing bool `protobuf:"varint,751,opt,name=pull_requests_write_missing,json=pullRequestsWriteMissing,proto3" json:"pull_requests_write_missing,omitempty"`
+	// True when the App has no client secret / user-authorization callback configured
+	// for linking GitHub accounts on existing installations (ADR 0139).
+	UserAuthCallbackMissing bool `protobuf:"varint,752,opt,name=user_auth_callback_missing,json=userAuthCallbackMissing,proto3" json:"user_auth_callback_missing,omitempty"`
+	// Expected user-authorization callback URL on the panel for linking GitHub accounts.
+	UserAuthCallbackUrl string `protobuf:"bytes,753,opt,name=user_auth_callback_url,json=userAuthCallbackUrl,proto3" json:"user_auth_callback_url,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *GitHubAppInfo) Reset() {
@@ -809,6 +817,27 @@ func (x *GitHubAppInfo) GetPullRequestsPermissionMissing() bool {
 	return false
 }
 
+func (x *GitHubAppInfo) GetPullRequestsWriteMissing() bool {
+	if x != nil {
+		return x.PullRequestsWriteMissing
+	}
+	return false
+}
+
+func (x *GitHubAppInfo) GetUserAuthCallbackMissing() bool {
+	if x != nil {
+		return x.UserAuthCallbackMissing
+	}
+	return false
+}
+
+func (x *GitHubAppInfo) GetUserAuthCallbackUrl() string {
+	if x != nil {
+		return x.UserAuthCallbackUrl
+	}
+	return ""
+}
+
 // GitHubDelivery is whether GitHub's deliveries reach the panel, and so whether
 // Dockwell checks for pushes itself.
 type GitHubDelivery struct {
@@ -917,8 +946,10 @@ type GitHubInstallation struct {
 	ChecksPermissionMissing bool `protobuf:"varint,11,opt,name=checks_permission_missing,json=checksPermissionMissing,proto3" json:"checks_permission_missing,omitempty"`
 	// True when this installation has not yet granted Pull requests permission (ADR 0139).
 	PullRequestsPermissionMissing bool `protobuf:"varint,750,opt,name=pull_requests_permission_missing,json=pullRequestsPermissionMissing,proto3" json:"pull_requests_permission_missing,omitempty"`
-	unknownFields                 protoimpl.UnknownFields
-	sizeCache                     protoimpl.SizeCache
+	// True when this installation lacks Pull requests write permission for preview comments (ADR 0139).
+	PullRequestsWriteMissing bool `protobuf:"varint,751,opt,name=pull_requests_write_missing,json=pullRequestsWriteMissing,proto3" json:"pull_requests_write_missing,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *GitHubInstallation) Reset() {
@@ -1031,6 +1062,13 @@ func (x *GitHubInstallation) GetChecksPermissionMissing() bool {
 func (x *GitHubInstallation) GetPullRequestsPermissionMissing() bool {
 	if x != nil {
 		return x.PullRequestsPermissionMissing
+	}
+	return false
+}
+
+func (x *GitHubInstallation) GetPullRequestsWriteMissing() bool {
+	if x != nil {
+		return x.PullRequestsWriteMissing
 	}
 	return false
 }
@@ -2374,7 +2412,7 @@ const file_dockwell_v1_gitprovider_proto_rawDesc = "" +
 	"\x18ListGitProvidersResponse\x12.\n" +
 	"\x04apps\x18\x01 \x03(\v2\x1a.dockwell.v1.GitHubAppInfoR\x04apps\x12P\n" +
 	"\x12gitlab_connections\x18\x02 \x03(\v2!.dockwell.v1.GitLabConnectionInfoR\x11gitlabConnections\x12U\n" +
-	"\x17disconnected_push_hooks\x18\x03 \x03(\v2\x1d.dockwell.v1.GitLabHookStatusR\x15disconnectedPushHooks\"\xda\x04\n" +
+	"\x17disconnected_push_hooks\x18\x03 \x03(\v2\x1d.dockwell.v1.GitLabHookStatusR\x15disconnectedPushHooks\"\x8e\x06\n" +
 	"\rGitHubAppInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x15\n" +
@@ -2391,7 +2429,10 @@ const file_dockwell_v1_gitprovider_proto_rawDesc = "" +
 	"\brevision\x18\f \x01(\x03R\brevision\x12:\n" +
 	"\x19checks_permission_missing\x18\r \x01(\bR\x17checksPermissionMissing\x12'\n" +
 	"\x0fpermissions_url\x18\x0e \x01(\tR\x0epermissionsUrl\x12H\n" +
-	" pull_requests_permission_missing\x18\xee\x05 \x01(\bR\x1dpullRequestsPermissionMissing\"\x90\x03\n" +
+	" pull_requests_permission_missing\x18\xee\x05 \x01(\bR\x1dpullRequestsPermissionMissing\x12>\n" +
+	"\x1bpull_requests_write_missing\x18\xef\x05 \x01(\bR\x18pullRequestsWriteMissing\x12<\n" +
+	"\x1auser_auth_callback_missing\x18\xf0\x05 \x01(\bR\x17userAuthCallbackMissing\x124\n" +
+	"\x16user_auth_callback_url\x18\xf1\x05 \x01(\tR\x13userAuthCallbackUrl\"\x90\x03\n" +
 	"\x0eGitHubDelivery\x127\n" +
 	"\x05state\x18\x01 \x01(\x0e2!.dockwell.v1.GitHubDelivery.StateR\x05state\x12=\n" +
 	"\fchecked_time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\vcheckedTime\x12.\n" +
@@ -2403,7 +2444,7 @@ const file_dockwell_v1_gitprovider_proto_rawDesc = "" +
 	"\rSTATE_UNKNOWN\x10\x01\x12\x11\n" +
 	"\rSTATE_REACHED\x10\x02\x12\x11\n" +
 	"\rSTATE_POLLING\x10\x03\x12\x15\n" +
-	"\x11STATE_BACKING_OFF\x10\x04\"\xda\x03\n" +
+	"\x11STATE_BACKING_OFF\x10\x04\"\x9a\x04\n" +
 	"\x12GitHubInstallation\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x18\n" +
 	"\aaccount\x18\x02 \x01(\tR\aaccount\x12\"\n" +
@@ -2417,7 +2458,8 @@ const file_dockwell_v1_gitprovider_proto_rawDesc = "" +
 	"\fsettings_url\x18\n" +
 	" \x01(\tR\vsettingsUrl\x12:\n" +
 	"\x19checks_permission_missing\x18\v \x01(\bR\x17checksPermissionMissing\x12H\n" +
-	" pull_requests_permission_missing\x18\xee\x05 \x01(\bR\x1dpullRequestsPermissionMissing\"6\n" +
+	" pull_requests_permission_missing\x18\xee\x05 \x01(\bR\x1dpullRequestsPermissionMissing\x12>\n" +
+	"\x1bpull_requests_write_missing\x18\xef\x05 \x01(\bR\x18pullRequestsWriteMissing\"6\n" +
 	"\x1aListGitRepositoriesRequest\x12\x18\n" +
 	"\aproject\x18\x01 \x01(\tR\aproject\"]\n" +
 	"\x1bListGitRepositoriesResponse\x12>\n" +

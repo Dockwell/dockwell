@@ -3,14 +3,23 @@
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { createConnectQueryKey, useQuery, useTransport } from "@connectrpc/connect-query";
-import { type Member, MemberService, ResourceService, Role, StepUpAction, TokenRole } from "@dockwell/api";
-import { Button, Callout, Loading, SelectField, Sheet, SkeletonFacts } from "@dockwell/ui";
+import {
+  type Member,
+  MemberService,
+  PreviewService,
+  ResourceService,
+  Role,
+  StepUpAction,
+  TokenRole,
+} from "@dockwell/api";
+import { Button, Callout, Loading, SelectField, Sheet, SkeletonFacts, Toast } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { authStateKey } from "../../app/api";
+import { sentence } from "../../lib/errors";
 import { useTimeWords } from "../../lib/time";
 import { PasskeyError } from "../../lib/webauthn";
 import { useMay } from "../auth/may";
@@ -31,7 +40,7 @@ const ROLE_WORD: Partial<Record<Role, string>> = {
 /** What someone holds on the whole install, as a role, or none for someone who holds projects alone. */
 const installRole = (member: Member): Role => member.user?.role ?? Role.UNSPECIFIED;
 
-type Action = "role" | "remove" | "transfer";
+type Action = "role" | "remove" | "transfer" | "unlink-github";
 
 /**
  * What an admin or the owner may do about someone else, behind a menu on their
@@ -55,6 +64,7 @@ export function useMemberActions() {
   const { t } = useLingui();
   const may = useMay();
   const [doing, setDoing] = useState<{ member: Member; action: Action }>();
+  const [toast, setToast] = useState<{ title: string; description: string } | null>(null);
   const mayRole = may(MemberService.method.setMemberRole).allowed;
   const mayRemove = may(MemberService.method.removeMember).allowed;
   const mayTransfer = may(MemberService.method.transferOwnership).allowed;
@@ -66,20 +76,46 @@ export function useMemberActions() {
     const actions: MenuAction[] = [];
     if (member.you || installRole(member) === Role.OWNER) return { label, actions };
     if (mayRole) actions.push({ id: "role", label: t`Change role`, onSelect: () => select(member, "role") });
+    if (mayRole && member.githubLogin)
+      actions.push({
+        id: "unlink-github",
+        label: t`Unlink GitHub`,
+        onSelect: () => select(member, "unlink-github"),
+      });
     if (mayTransfer)
       actions.push({ id: "transfer", label: t`Transfer ownership`, onSelect: () => select(member, "transfer") });
     if (mayRemove)
       actions.push({ id: "remove", label: t`Remove`, danger: true, onSelect: () => select(member, "remove") });
     return { label, actions };
   };
-  const sheet =
-    doing?.action === "role" ? (
-      <RoleSheet member={doing.member} onClose={close} onRemove={() => select(doing.member, "remove")} />
-    ) : doing?.action === "remove" ? (
-      <RemoveSheet member={doing.member} onClose={close} />
-    ) : doing?.action === "transfer" ? (
-      <TransferSheet member={doing.member} onClose={close} />
-    ) : null;
+  const sheet = (
+    <>
+      {doing?.action === "role" ? (
+        <RoleSheet member={doing.member} onClose={close} onRemove={() => select(doing.member, "remove")} />
+      ) : doing?.action === "remove" ? (
+        <RemoveSheet member={doing.member} onClose={close} />
+      ) : doing?.action === "transfer" ? (
+        <TransferSheet member={doing.member} onClose={close} />
+      ) : doing?.action === "unlink-github" ? (
+        <UnlinkGitHubSheet
+          member={doing.member}
+          onClose={close}
+          onError={(description) => setToast({ title: t`Couldn't unlink GitHub`, description })}
+        />
+      ) : null}
+      {toast ? (
+        <div className="dw-toaster">
+          <Toast
+            tone="critical"
+            title={toast.title}
+            description={toast.description}
+            duration={6000}
+            onClose={() => setToast(null)}
+          />
+        </div>
+      ) : null}
+    </>
+  );
   return { menuFor, sheet };
 }
 
@@ -538,6 +574,65 @@ function TransferSheet({ member, onClose }: { member: Member; onClose: () => voi
           [t`You`, t`Become an admin, and stay signed in`],
           [t`Your CLI access on the control server`, t`Revoked`],
           [t`Undoing this`, t`Only ${name} can`],
+        ]}
+      />
+    </Sheet>
+  );
+}
+
+/** Confirms unlinking another member's GitHub identity before revoking author-authorized deploys. */
+function UnlinkGitHubSheet({
+  member,
+  onClose,
+  onError,
+}: {
+  member: Member;
+  onClose: () => void;
+  onError: (description: string) => void;
+}) {
+  const { t } = useLingui();
+  const transport = useTransport();
+  const readAgain = useReadAgain();
+  const name = member.user?.name ?? "";
+  const userId = member.user?.id ?? "";
+  const login = member.githubLogin;
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    if (busy || !userId) return;
+    setBusy(true);
+    try {
+      await createClient(PreviewService, transport).unlinkGitHubAccount({ userId });
+      await readAgain();
+      onClose();
+    } catch (err) {
+      onError(sentence(err));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet
+      open
+      title={t`Unlink GitHub for ${name}`}
+      subtitle={member.user?.email ?? ""}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>
+            <Trans>Cancel</Trans>
+          </Button>
+          <Button variant="danger" loading={busy} onClick={() => void submit()}>
+            <Trans>Unlink GitHub</Trans>
+          </Button>
+        </>
+      }
+    >
+      <Effects
+        label={t`What this changes`}
+        rows={[
+          [t`GitHub account`, `@${login}`],
+          [t`Pull request previews`, t`Pushes by ${name} will wait for approval`],
         ]}
       />
     </Sheet>

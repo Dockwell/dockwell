@@ -627,6 +627,7 @@ function Person({ member, folded }: { member: Member; folded?: ReactNode }) {
           {member.you ? <span className="members-you">{t`You`}</span> : null}
         </span>
         <span className="dw-cell-sub">{member.user?.email}</span>
+        {member.githubLogin ? <span className="dw-cell-sub">{t`GitHub @${member.githubLogin}`}</span> : null}
         {/* For someone who joined with an invite: on whose word, and from where (ADR 0049). */}
         {member.invitedBy ? (
           <span className="dw-cell-sub members-joined">

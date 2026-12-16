@@ -248,11 +248,11 @@ func TestCapabilityChangeStartsFreshGenerationWithEmptyStorage(t *testing.T) {
 	var g1 store.Preview
 	_ = db.View(ctx, func(tx *store.Tx) error { g1, _ = tx.LatestPreviewForPR(ctx, stagingID, 55); return nil })
 
-	// 1. Public ApprovePreview rejects non-deploy capabilities in slice 2.
+	// 1. Public ApprovePreview still rejects seed (slice 4), while allowing deploy and shared-values.
 	if _, err := h.ApprovePreview(ownerCtx, connect.NewRequest(&dockwellv1.ApprovePreviewRequest{
-		Id: g1.ID, Commit: commitA, Capabilities: []string{"deploy", "shared-values"},
+		Id: g1.ID, Commit: commitA, Capabilities: []string{"deploy", "seed"},
 	})); connect.CodeOf(err) != connect.CodeInvalidArgument {
-		t.Fatalf("public ApprovePreview with shared-values = %v, want InvalidArgument in slice 2", err)
+		t.Fatalf("public ApprovePreview with seed = %v, want InvalidArgument", err)
 	}
 
 	// 2. Approve g1 with ["deploy"] -> ACTIVE with generation 1 storage volume.

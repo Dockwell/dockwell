@@ -1765,3 +1765,13 @@ table.audit-table,
 .cp-move-started {
   min-width: 0;
 }
+
+.github-manage-copy {
+  margin: 0;
+}
+
+.github-manage-secret-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}

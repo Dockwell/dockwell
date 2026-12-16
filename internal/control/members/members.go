@@ -65,6 +65,10 @@ func (h *Handler) ListMembers(ctx context.Context, _ *connect.Request[dockwellv1
 			if m.Grants, err = projectGrants(ctx, tx, u.ID); err != nil {
 				return err
 			}
+			if gh, ghErr := tx.GetGitHubIdentityByUser(ctx, u.ID); ghErr == nil {
+				m.GithubLogin = gh.GitHubLogin
+				m.GithubUserId = gh.GitHubUserID
+			}
 			h.joined(ctx, tx, m)
 			out.Members = append(out.Members, m)
 		}

@@ -7267,6 +7267,112 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/previews/github-account:
+        get:
+            tags:
+                - PreviewService
+            description: |-
+                GetGitHubAccount returns the caller's linked GitHub identity and whether
+                 GitHub user authorization is configured on the connected GitHub App.
+            operationId: PreviewService_GetGitHubAccount
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/GetGitHubAccountResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/previews/github-account:link:
+        post:
+            tags:
+                - PreviewService
+            description: |-
+                LinkGitHubAccount starts or completes linking the caller's GitHub account
+                 through the GitHub App's user authorization flow, proving the numeric GitHub
+                 user ID (ADR 0139, section 8).
+            operationId: PreviewService_LinkGitHubAccount
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/LinkGitHubAccountRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/LinkGitHubAccountResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/previews/github-account:unlink:
+        post:
+            tags:
+                - PreviewService
+            description: |-
+                UnlinkGitHubAccount removes a linked GitHub identity. Callers may unlink their
+                 own account; an install admin may unlink any user's account.
+            operationId: PreviewService_UnlinkGitHubAccount
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/UnlinkGitHubAccountRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/UnlinkGitHubAccountResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/previews/shared-values:
+        get:
+            tags:
+                - PreviewService
+            description: |-
+                ListPreviewSharedValues returns the active sealed sharing marks for a source
+                 environment. Requires the same role as reading the source environment's secrets.
+            operationId: PreviewService_ListPreviewSharedValues
+            parameters:
+                - name: project
+                  in: query
+                  schema:
+                    type: string
+                - name: environment
+                  in: query
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListPreviewSharedValuesResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/previews/{id}:
         get:
             tags:
@@ -7487,6 +7593,34 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/PlanPreviewPolicyResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/previews:share:
+        post:
+            tags:
+                - PreviewService
+            description: |-
+                SharePreviewValue plans marking or unmarking a source environment's variable,
+                 secret, or connection as shared with same-repository previews authorized with
+                 shared-values (ADR 0139, sections 7 & 8).
+            operationId: PreviewService_SharePreviewValue
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/SharePreviewValueRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SharePreviewValueResponse'
                 default:
                     description: Default error response
                     content:
@@ -18501,6 +18635,8 @@ components:
                         - CHANGE_SUMMARY_KIND_OPEN_PREVIEW
                         - CHANGE_SUMMARY_KIND_REDEPLOY_PREVIEW
                         - CHANGE_SUMMARY_KIND_CLOSE_PREVIEW
+                        - CHANGE_SUMMARY_KIND_REMOVE_PREVIEW_SHARED_VALUES
+                        - CHANGE_SUMMARY_KIND_SHARE_PREVIEW_VALUE
                     type: string
                     format: enum
                 parts:
@@ -20478,6 +20614,10 @@ components:
                 revision:
                     type: string
                     description: The revision an administrator can edit.
+                sharedWithPreviews:
+                    type: boolean
+                    description: An install admin has marked it as usable by previews
+                        (ConnectionSpec.shared_with_previews).
             description: |-
                 ConnectionInfo is a connection as a caller may see it: never its keys. Below an
                  admin, its name, kind and what it reaches alone.
@@ -20712,6 +20852,11 @@ components:
                         - $ref: '#/components/schemas/ConnectionCustom'
                     description: Named fields supplied by the person creating the
                         connection.
+                sharedWithPreviews:
+                    type: boolean
+                    description: |-
+                        An install admin has marked it as usable by previews of a source environment
+                         linked to it (ADR 0099, ADR 0139).
             description: |-
                 ConnectionSpec is one set of values of one kind that something uses, kind
                  "connection": an app through a link, or Dockwell itself (ADR 0099). It lives in the
@@ -28630,6 +28775,19 @@ components:
                 removing:
                     $ref: '#/components/schemas/GitLabHookStatus'
             description: GetGitHookResponse is the service's hook, or none.
+        GetGitHubAccountResponse:
+            type: object
+            properties:
+                identity:
+                    $ref: '#/components/schemas/GitHubIdentity'
+                linkingAvailable:
+                    type: boolean
+                unavailableReason:
+                    type: string
+                appSettingsUrl:
+                    type: string
+            description: GetGitHubAccountResponse returns the caller's linked GitHub
+                identity and link availability.
         GetHostToolboxResponse:
             type: object
             properties:
@@ -29348,6 +29506,16 @@ components:
                     description: |-
                         The ID in the App's webhook's address, /hooks/github/<hook_id>, made as
                          connecting began, before the App was: what GitHub sends finds the App by it.
+                clientSecret:
+                    type: string
+                    description: |-
+                        The App's OAuth client secret used for user authorization when linking a
+                         Dockwell user's GitHub account (ADR 0139, section 8).
+                callbackUrl:
+                    type: string
+                    description: |-
+                        The user-authorization callback URL configured on the GitHub App
+                         (e.g., https://panel.example.com/profile/github/linked) (ADR 0139, section 6).
             description: |-
                 GitHubApp is a GitHub App Dockwell made through GitHub's manifest flow, kind
                  "github.app" (ADR 0098). It lives in the organization: an admin connects it, and
@@ -29418,6 +29586,20 @@ components:
                     description: |-
                         True when the App or an active installation lacks Pull requests permission
                          needed for pull request previews (ADR 0139).
+                pullRequestsWriteMissing:
+                    type: boolean
+                    description: |-
+                        True when the App or an active installation has Pull requests read but lacks
+                         Pull requests write permission needed to post and edit preview comments (ADR 0139).
+                userAuthCallbackMissing:
+                    type: boolean
+                    description: |-
+                        True when the App has no client secret / user-authorization callback configured
+                         for linking GitHub accounts on existing installations (ADR 0139).
+                userAuthCallbackUrl:
+                    type: string
+                    description: Expected user-authorization callback URL on the panel
+                        for linking GitHub accounts.
             description: |-
                 GitHubAppInfo is a connected GitHub App, as anyone may see it: its key and webhook
                  secret are never in an answer.
@@ -29454,6 +29636,27 @@ components:
             description: |-
                 GitHubDelivery is whether GitHub's deliveries reach the panel, and so whether
                  Dockwell checks for pushes itself.
+        GitHubIdentity:
+            type: object
+            properties:
+                userId:
+                    type: string
+                githubUserId:
+                    type: string
+                    description: Verified numeric GitHub user ID (never a login name).
+                githubLogin:
+                    type: string
+                    description: Display login from GitHub at link time (informational
+                        only).
+                appId:
+                    type: string
+                    description: Connected GitHub App resource ID used to verify the
+                        account.
+                linkedAt:
+                    type: string
+                    format: date-time
+            description: GitHubIdentity is a Dockwell user's verified GitHub account
+                linked via the GitHub App.
         GitHubInstallation:
             type: object
             properties:
@@ -29495,6 +29698,10 @@ components:
                     type: boolean
                     description: True when this installation has not yet granted Pull
                         requests permission (ADR 0139).
+                pullRequestsWriteMissing:
+                    type: boolean
+                    description: True when this installation lacks Pull requests write
+                        permission for preview comments (ADR 0139).
             description: GitHubInstallation is where a GitHub App is installed.
         GitHubInstallationReach:
             type: object
@@ -32141,6 +32348,26 @@ components:
                         Empty takes any.
             description: LinkAccept is an engine a link's app takes, at the versions
                 it takes.
+        LinkGitHubAccountRequest:
+            type: object
+            properties:
+                code:
+                    type: string
+                state:
+                    type: string
+            description: |-
+                LinkGitHubAccountRequest starts linking (empty code/state) or finishes linking
+                 after GitHub redirects back with code and state.
+        LinkGitHubAccountResponse:
+            type: object
+            properties:
+                authorizeUrl:
+                    type: string
+                identity:
+                    $ref: '#/components/schemas/GitHubIdentity'
+            description: |-
+                LinkGitHubAccountResponse returns the GitHub authorization URL (start) or the
+                 verified linked identity (finish).
         LinkReach:
             type: object
             properties:
@@ -32985,6 +33212,15 @@ components:
                         type: string
             description: ListPinnedFoldersResponse lists the caller's pinned paths
                 on the server.
+        ListPreviewSharedValuesResponse:
+            type: object
+            properties:
+                values:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/PreviewSharedValue'
+            description: ListPreviewSharedValuesResponse returns active sharing marks
+                for the source environment.
         ListPreviewsResponse:
             type: object
             properties:
@@ -33018,6 +33254,19 @@ components:
                 activeCount:
                     type: integer
                     description: Active preview count occupying slots in this project.
+                    format: uint32
+                pullRequestsWriteMissing:
+                    type: boolean
+                    description: 'True when a GitHub App installation has pull_requests:
+                        read but lacks write for comments.'
+                wildcardCertUnconfirmed:
+                    type: boolean
+                    description: True when an enabled policy's wildcard certificate
+                        is not yet confirmed on the preview server.
+                sharedValueCount:
+                    type: integer
+                    description: Number of active sealed values marked shared with
+                        previews on the source environment.
                     format: uint32
             description: |-
                 ListPreviewsResponse returns matching previews and, when scoped to a
@@ -33770,6 +34019,12 @@ components:
                     type: string
                     format: date-time
                 joinedFrom:
+                    type: string
+                githubLogin:
+                    type: string
+                    description: Linked GitHub handle and numeric user ID, if this
+                        member linked their GitHub account (ADR 0139).
+                githubUserId:
                     type: string
             description: |-
                 Member is a person who can sign in, and how. The details of how are the
@@ -38045,6 +38300,14 @@ components:
                         type: string
                     description: Changed files in the pull request (for review on
                         the approval sheet).
+                commentId:
+                    type: string
+                    description: GitHub comment ID edited in place for this pull request's
+                        preview.
+                commentUrl:
+                    type: string
+                    description: HTML URL of the GitHub pull request comment for this
+                        preview, if posted.
             description: Preview describes one preview generation, active or closed
                 as a tombstone.
         PreviewBackupResponse:
@@ -38192,6 +38455,14 @@ components:
                         $ref: '#/components/schemas/PreviewGrant'
                     description: Engine-written snapshot of the effective editor's
                         grants when they last saved this policy.
+                sharedValueIds:
+                    readOnly: true
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        Engine-written opaque IDs of sealed preview_shared_values records for this source
+                         environment (ADR 0139, section 7). Holds references only, never names or secret material.
             description: PreviewPolicy configures preview environments built from
                 a source environment (ADR 0139).
         PreviewServerLossResponse:
@@ -38216,6 +38487,40 @@ components:
                         can move a replica here.
             description: PreviewServerLossResponse lists the effects on services currently
                 placed on the source.
+        PreviewSharedValue:
+            type: object
+            properties:
+                id:
+                    type: string
+                    description: Opaque mark ID stored in PreviewPolicy.shared_value_ids,
+                        such as "psv_...".
+                projectId:
+                    type: string
+                sourceEnvironmentId:
+                    type: string
+                kind:
+                    enum:
+                        - PREVIEW_SHARED_VALUE_KIND_UNSPECIFIED
+                        - PREVIEW_SHARED_VALUE_KIND_VARIABLE
+                        - PREVIEW_SHARED_VALUE_KIND_SECRET
+                        - PREVIEW_SHARED_VALUE_KIND_CONNECTION
+                    type: string
+                    format: enum
+                name:
+                    type: string
+                    description: Name of the variable, secret, or connection marked
+                        shared with previews.
+                sourceProtected:
+                    type: boolean
+                    description: Whether the source environment was protected when
+                        this mark was created.
+                createdBy:
+                    type: string
+                createdAt:
+                    type: string
+                    format: date-time
+            description: PreviewSharedValue describes one active sealed sharing mark
+                on a source environment.
         PreviewSource:
             type: object
             properties:
@@ -44142,6 +44447,48 @@ components:
                 change:
                     $ref: '#/components/schemas/Change'
             description: SettleCatalogOwnerResponse is the planned change.
+        SharePreviewValueRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                    description: Source environment, by name or ID.
+                project:
+                    type: string
+                    description: Project, by name or ID. Left out while there is only
+                        one.
+                kind:
+                    enum:
+                        - PREVIEW_SHARED_VALUE_KIND_UNSPECIFIED
+                        - PREVIEW_SHARED_VALUE_KIND_VARIABLE
+                        - PREVIEW_SHARED_VALUE_KIND_SECRET
+                        - PREVIEW_SHARED_VALUE_KIND_CONNECTION
+                    type: string
+                    description: 'Kind of source value: variable, secret, or connection.'
+                    format: enum
+                name:
+                    type: string
+                    description: Name of the variable, secret, or connection in the
+                        source environment.
+                shared:
+                    type: boolean
+                    description: True to mark shared with previews; false to remove
+                        the sharing mark.
+                summary:
+                    type: string
+                    description: Optional summary for the change.
+            description: |-
+                SharePreviewValueRequest asks to plan marking or unmarking one source value as
+                 shared with same-repository previews authorized with shared-values.
+        SharePreviewValueResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+                sharedValue:
+                    $ref: '#/components/schemas/PreviewSharedValue'
+            description: SharePreviewValueResponse returns the planned change and
+                mark metadata.
         SharedName:
             type: object
             properties:
@@ -47745,6 +48092,19 @@ components:
                     description: A new change, planned, that puts back what the undone
                         one did.
             description: UndoChangeResponse carries the planned undo.
+        UnlinkGitHubAccountRequest:
+            type: object
+            properties:
+                userId:
+                    type: string
+                    description: |-
+                        User ID to unlink. Empty unlinks the caller's own account; another user's ID
+                         requires install admin rights.
+            description: UnlinkGitHubAccountRequest removes a linked GitHub identity.
+        UnlinkGitHubAccountResponse:
+            type: object
+            properties: {}
+            description: UnlinkGitHubAccountResponse is empty.
         UnlockCodeSignInRequest:
             type: object
             properties: {}

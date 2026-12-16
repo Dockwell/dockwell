@@ -90,6 +90,7 @@ import { Route as ShellWebsitesWebsiteIdCertificateRouteImport } from './routes/
 import { Route as ShellWebsitesWebsiteIdConfigurationRouteImport } from './routes/_shell/websites.$websiteId.configuration'
 import { Route as ShellWebsitesWebsiteIdFilesRouteImport } from './routes/_shell/websites.$websiteId.files'
 import { Route as ShellWebsitesWebsiteIdLogsRouteImport } from './routes/_shell/websites.$websiteId.logs'
+import { Route as ShellSettingsProfileGithubLinkedRouteImport } from './routes/_shell/_settings/profile_.github.linked'
 import { Route as ShellSettingsSettingsIntegrationsIndexRouteImport } from './routes/_shell/_settings/settings.integrations.index'
 import { Route as ShellServersServerIdContainersNameRouteImport } from './routes/_shell/servers.$serverId.containers.$name'
 import { Route as ShellServersServerIdDockerIndexRouteImport } from './routes/_shell/servers.$serverId.docker.index'
@@ -540,6 +541,12 @@ const ShellWebsitesWebsiteIdLogsRoute =
     path: '/logs',
     getParentRoute: () => ShellWebsitesWebsiteIdRoute,
   } as any)
+const ShellSettingsProfileGithubLinkedRoute =
+  ShellSettingsProfileGithubLinkedRouteImport.update({
+    id: '/profile_/github/linked',
+    path: '/profile/github/linked',
+    getParentRoute: () => ShellSettingsRoute,
+  } as any)
 const ShellSettingsSettingsIntegrationsIndexRoute =
   ShellSettingsSettingsIntegrationsIndexRouteImport.update({
     id: '/settings/integrations/',
@@ -749,6 +756,7 @@ export interface FileRoutesByFullPath {
   '/databases/$serviceId/': typeof ShellDatabasesServiceIdIndexRoute
   '/servers/$serverId/': typeof ShellServersServerIdIndexRoute
   '/websites/$websiteId/': typeof ShellWebsitesWebsiteIdIndexRoute
+  '/profile/github/linked': typeof ShellSettingsProfileGithubLinkedRoute
   '/servers/$serverId/containers/$name': typeof ShellServersServerIdContainersNameRoute
   '/servers/$serverId/docker/cleanup': typeof ShellServersServerIdDockerCleanupRoute
   '/servers/$serverId/docker/settings': typeof ShellServersServerIdDockerSettingsRoute
@@ -842,6 +850,7 @@ export interface FileRoutesByTo {
   '/databases/$serviceId': typeof ShellDatabasesServiceIdIndexRoute
   '/servers/$serverId': typeof ShellServersServerIdIndexRoute
   '/websites/$websiteId': typeof ShellWebsitesWebsiteIdIndexRoute
+  '/profile/github/linked': typeof ShellSettingsProfileGithubLinkedRoute
   '/servers/$serverId/containers/$name': typeof ShellServersServerIdContainersNameRoute
   '/servers/$serverId/docker/cleanup': typeof ShellServersServerIdDockerCleanupRoute
   '/servers/$serverId/docker/settings': typeof ShellServersServerIdDockerSettingsRoute
@@ -941,6 +950,7 @@ export interface FileRoutesById {
   '/_shell/databases/$serviceId/': typeof ShellDatabasesServiceIdIndexRoute
   '/_shell/servers/$serverId/': typeof ShellServersServerIdIndexRoute
   '/_shell/websites/$websiteId/': typeof ShellWebsitesWebsiteIdIndexRoute
+  '/_shell/_settings/profile_/github/linked': typeof ShellSettingsProfileGithubLinkedRoute
   '/_shell/servers/$serverId/containers/$name': typeof ShellServersServerIdContainersNameRoute
   '/_shell/servers/$serverId/docker/cleanup': typeof ShellServersServerIdDockerCleanupRoute
   '/_shell/servers/$serverId/docker/settings': typeof ShellServersServerIdDockerSettingsRoute
@@ -1039,6 +1049,7 @@ export interface FileRouteTypes {
     | '/databases/$serviceId/'
     | '/servers/$serverId/'
     | '/websites/$websiteId/'
+    | '/profile/github/linked'
     | '/servers/$serverId/containers/$name'
     | '/servers/$serverId/docker/cleanup'
     | '/servers/$serverId/docker/settings'
@@ -1132,6 +1143,7 @@ export interface FileRouteTypes {
     | '/databases/$serviceId'
     | '/servers/$serverId'
     | '/websites/$websiteId'
+    | '/profile/github/linked'
     | '/servers/$serverId/containers/$name'
     | '/servers/$serverId/docker/cleanup'
     | '/servers/$serverId/docker/settings'
@@ -1230,6 +1242,7 @@ export interface FileRouteTypes {
     | '/_shell/databases/$serviceId/'
     | '/_shell/servers/$serverId/'
     | '/_shell/websites/$websiteId/'
+    | '/_shell/_settings/profile_/github/linked'
     | '/_shell/servers/$serverId/containers/$name'
     | '/_shell/servers/$serverId/docker/cleanup'
     | '/_shell/servers/$serverId/docker/settings'
@@ -1813,6 +1826,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ShellWebsitesWebsiteIdLogsRouteImport
       parentRoute: typeof ShellWebsitesWebsiteIdRoute
     }
+    '/_shell/_settings/profile_/github/linked': {
+      id: '/_shell/_settings/profile_/github/linked'
+      path: '/profile/github/linked'
+      fullPath: '/profile/github/linked'
+      preLoaderRoute: typeof ShellSettingsProfileGithubLinkedRouteImport
+      parentRoute: typeof ShellSettingsRoute
+    }
     '/_shell/_settings/settings/integrations/': {
       id: '/_shell/_settings/settings/integrations/'
       path: '/settings/integrations'
@@ -1945,6 +1965,7 @@ interface ShellSettingsRouteChildren {
   ShellSettingsSettingsMembersRoute: typeof ShellSettingsSettingsMembersRoute
   ShellSettingsSettingsSecurityRoute: typeof ShellSettingsSettingsSecurityRoute
   ShellSettingsSettingsIndexRoute: typeof ShellSettingsSettingsIndexRoute
+  ShellSettingsProfileGithubLinkedRoute: typeof ShellSettingsProfileGithubLinkedRoute
   ShellSettingsSettingsIntegrationsIndexRoute: typeof ShellSettingsSettingsIntegrationsIndexRoute
   ShellSettingsSettingsIntegrationsGithubCreatedRoute: typeof ShellSettingsSettingsIntegrationsGithubCreatedRoute
   ShellSettingsSettingsIntegrationsGithubAppIdInstalledRoute: typeof ShellSettingsSettingsIntegrationsGithubAppIdInstalledRoute
@@ -1961,6 +1982,7 @@ const ShellSettingsRouteChildren: ShellSettingsRouteChildren = {
   ShellSettingsSettingsMembersRoute: ShellSettingsSettingsMembersRoute,
   ShellSettingsSettingsSecurityRoute: ShellSettingsSettingsSecurityRoute,
   ShellSettingsSettingsIndexRoute: ShellSettingsSettingsIndexRoute,
+  ShellSettingsProfileGithubLinkedRoute: ShellSettingsProfileGithubLinkedRoute,
   ShellSettingsSettingsIntegrationsIndexRoute:
     ShellSettingsSettingsIntegrationsIndexRoute,
   ShellSettingsSettingsIntegrationsGithubCreatedRoute:

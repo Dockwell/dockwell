@@ -1394,6 +1394,7 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		}
 		if *appsOut != nil {
 			(*previewsOut).SetGitHub(*appsOut)
+			(*previewsOut).SetGitHubUserAuth(*appsOut)
 			(*appsOut).SetPreviewSync(*previewsOut)
 		}
 		if canceller != nil {
@@ -1403,6 +1404,8 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			(*previewsOut).SetCIStatus(*ciStatusOut)
 		}
 		(*previewsOut).SetPanelURL(func() string { return livePanelLinkBase(cfg) })
+		cfg.Changes.SetOnSourceProtected((*previewsOut).HandleSourceProtected)
+		cfg.Changes.SetPreviewCredentials(connections.NewPreviewCredentials())
 		if *hooksOut != nil {
 			(*hooksOut).SetPreviews(*previewsOut)
 		}

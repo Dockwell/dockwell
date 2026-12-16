@@ -292,6 +292,9 @@ message Member {
   string invited_by = 12;
   google.protobuf.Timestamp join_time = 13;
   string joined_from = 14;
+  // Linked GitHub handle and numeric user ID, if this member linked their GitHub account (ADR 0139).
+  string github_login = 750;
+  int64 github_user_id = 751;
 }
 
 // SignInKind is a kind of sign-in a member has.

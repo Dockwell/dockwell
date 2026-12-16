@@ -11,34 +11,35 @@ import (
 )
 
 var templates = map[v1.ChangeSummaryKind]string{
-	BuildApp:               "Build {repository} as {name}",
-	RunImage:               "Run {image} as {name}",
-	RunFolder:              "Run {name} from {path}",
-	InstallApp:             "Install {app} {version} as {project}",
-	RouteDomain:            "Send {domain} to {service}",
-	RouteFollowedDomain:    "Send {domain} to {service}, and point {app} at it",
-	RedirectDomain:         "Redirect {domain} to {target}",
-	AddDNSProvider:         "Add the DNS provider {name}",
-	RunCompose:             "Run {name} from a Compose file",
-	RunComposeFile:         "Run a Compose file",
-	DeployApp:              "Deploy {artifact} to {name}",
-	RunScheduledTask:       "Run {name} on a schedule",
-	SetupDefaults:          "Set up the default project and environment",
-	ChangeAutoUpdates:      "Change automatic updates on {name}",
-	RevertToRevision:       "Revert {name} to revision {revision}",
-	KeepOutsideChanges:     "Keep the changes made to {name} outside Dockwell",
-	MoveApp:                "Move {name} to {destination}",
-	AddCatalogCompanion:    "Add {app} to {project}",
-	SetupAlertRules:        "Set up the default alert rules",
-	UpdateCompose:          "Update {name} from a Compose file",
-	RemoveCatalogCompanion: "Remove {app} from {project}",
-	UpgradeCatalogVersion:  "Upgrade {project} from {from} to {version}",
-	UpgradeCatalogRelease:  "Upgrade {project} to release {release} of {app}, the same {version}",
-	AutomaticFailover:      "Fail over {database} from {from} to {to}",
-	FinishDatabaseFailover: "Finish failover for {database}",
-	RebuildDatabaseReplica: "Rebuild {database} replica on {server}",
-	OpenPreview:            "Open preview {preview} for {branch} at {commit}",
-	RedeployPreview:        "Redeploy preview {preview} for {branch} at {commit}",
+	BuildApp:                  "Build {repository} as {name}",
+	RunImage:                  "Run {image} as {name}",
+	RunFolder:                 "Run {name} from {path}",
+	InstallApp:                "Install {app} {version} as {project}",
+	RouteDomain:               "Send {domain} to {service}",
+	RouteFollowedDomain:       "Send {domain} to {service}, and point {app} at it",
+	RedirectDomain:            "Redirect {domain} to {target}",
+	AddDNSProvider:            "Add the DNS provider {name}",
+	RunCompose:                "Run {name} from a Compose file",
+	RunComposeFile:            "Run a Compose file",
+	DeployApp:                 "Deploy {artifact} to {name}",
+	RunScheduledTask:          "Run {name} on a schedule",
+	SetupDefaults:             "Set up the default project and environment",
+	ChangeAutoUpdates:         "Change automatic updates on {name}",
+	RevertToRevision:          "Revert {name} to revision {revision}",
+	KeepOutsideChanges:        "Keep the changes made to {name} outside Dockwell",
+	MoveApp:                   "Move {name} to {destination}",
+	AddCatalogCompanion:       "Add {app} to {project}",
+	SetupAlertRules:           "Set up the default alert rules",
+	UpdateCompose:             "Update {name} from a Compose file",
+	RemoveCatalogCompanion:    "Remove {app} from {project}",
+	UpgradeCatalogVersion:     "Upgrade {project} from {from} to {version}",
+	UpgradeCatalogRelease:     "Upgrade {project} to release {release} of {app}, the same {version}",
+	AutomaticFailover:         "Fail over {database} from {from} to {to}",
+	FinishDatabaseFailover:    "Finish failover for {database}",
+	RebuildDatabaseReplica:    "Rebuild {database} replica on {server}",
+	OpenPreview:               "Open preview {preview} for {branch} at {commit}",
+	RedeployPreview:           "Redeploy preview {preview} for {branch} at {commit}",
+	RemovePreviewSharedValues: "Remove shared values from preview {preview} after {source} became protected",
 }
 
 var placeholder = regexp.MustCompile(`\{[a-z]+\}`)
@@ -59,6 +60,9 @@ func English(message *v1.ChangeSummary) string {
 	}
 	if kind == ClosePreview {
 		return closePreviewAction(parts["reason"], parts["preview"])
+	}
+	if kind == SharePreviewValue {
+		return sharePreviewValueAction(parts["action"], parts["kind"], parts["name"], parts["environment"])
 	}
 	if kind == Undo || kind == RollBack {
 		if inner := English(message.GetInner()); inner != "" {
@@ -199,4 +203,14 @@ func closePreviewAction(reason, preview string) string {
 		return "Expire preview " + preview
 	}
 	return "Close preview " + preview
+}
+
+func sharePreviewValueAction(action, kind, name, env string) string {
+	if kind == "" || name == "" || env == "" {
+		return ""
+	}
+	if action == "unshare" {
+		return "Stop sharing " + kind + " " + name + " with previews on " + env
+	}
+	return "Share " + kind + " " + name + " with previews on " + env
 }

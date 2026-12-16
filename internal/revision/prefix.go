@@ -243,7 +243,7 @@ func (e *Engine) checkJoins(ctx context.Context, tx *store.Tx, items []item, it 
 	if err != nil {
 		return err
 	}
-	if c, ok := spec.(*resourcev1.ConnectionSpec); !ok || c.GetShared() {
+	if c, ok := spec.(*resourcev1.ConnectionSpec); !ok || c.GetShared() || (c.GetSharedWithPreviews() && isPreviewScope(ctx, tx, items, it.ref.Scope, it.previewOwned)) {
 		return nil
 	}
 	links, err := e.allLinks(ctx, tx, items)

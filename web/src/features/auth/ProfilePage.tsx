@@ -15,6 +15,7 @@ import { TokensPointer } from "../settings/TokensPointer";
 import { Page } from "../shell/Page";
 import { AccountPanel } from "./AccountPanel";
 import { AddPasskeyHere } from "./AddPasskeyHere";
+import { GitHubAccountPanel } from "./GitHubAccountPanel";
 import { useAuthError } from "./messages";
 import { PasskeysPanel, useAddPasskey } from "./PasskeysPanel";
 import { PreferencesPanel } from "./PreferencesPanel";
@@ -71,6 +72,7 @@ export function ProfilePage({ via }: { via?: ProfileVia }) {
           {/* One Add passkey on the page: the callout's, where it offers one (#801). */}
           <PasskeysPanel rpId={auth?.rpId ?? ""} addElsewhere={calloutAdds} />
           <ProviderLinksPanel providers={auth?.providers ?? []} />
+          <GitHubAccountPanel />
           <StepUpPanel />
         </div>
         <div className="profile-stack">

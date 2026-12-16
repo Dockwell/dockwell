@@ -108,6 +108,34 @@ func TestWhatTouchesThePanel(t *testing.T) {
 	}
 }
 
+// M3: Serving keeps main's order so an existing confirmed broader certificate
+// continues to serve ordinary routes even if a narrower wildcard certificate is
+// added later; the preview planner pairs whichever certificate Serving picks.
+func TestServingKeepsOrderWithBroaderAndNarrowerCerts(t *testing.T) {
+	shared := []Shared{
+		{
+			ID:   "crt_a",
+			Name: "a-broad",
+			Spec: &resourcev1.DnsCertificate{
+				Domains:  []string{"example.com", "*.example.com"},
+				Projects: []string{"prj_shop"},
+			},
+		},
+		{
+			ID:   "crt_b",
+			Name: "b-wildcard",
+			Spec: &resourcev1.DnsCertificate{
+				Domains:  []string{"*.example.com"},
+				Projects: []string{"prj_shop"},
+			},
+		},
+	}
+	c, ok := Serving(shared, "app.example.com", "prj_shop", "srv_1", "srv_control", nil)
+	if !ok || c.ID != "crt_a" {
+		t.Fatalf("Serving = (%q, %v), want crt_a (main's order)", c.ID, ok)
+	}
+}
+
 func TestANameOutsideTheZones(t *testing.T) {
 	zones := []string{"example.com"}
 	if n := Outside([]string{"*.example.com", "example.com"}, zones); n != "" {

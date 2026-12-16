@@ -59,6 +59,21 @@ const (
 	// PreviewServiceRevokePreviewAuthorizationProcedure is the fully-qualified name of the
 	// PreviewService's RevokePreviewAuthorization RPC.
 	PreviewServiceRevokePreviewAuthorizationProcedure = "/dockwell.v1.PreviewService/RevokePreviewAuthorization"
+	// PreviewServiceSharePreviewValueProcedure is the fully-qualified name of the PreviewService's
+	// SharePreviewValue RPC.
+	PreviewServiceSharePreviewValueProcedure = "/dockwell.v1.PreviewService/SharePreviewValue"
+	// PreviewServiceListPreviewSharedValuesProcedure is the fully-qualified name of the
+	// PreviewService's ListPreviewSharedValues RPC.
+	PreviewServiceListPreviewSharedValuesProcedure = "/dockwell.v1.PreviewService/ListPreviewSharedValues"
+	// PreviewServiceGetGitHubAccountProcedure is the fully-qualified name of the PreviewService's
+	// GetGitHubAccount RPC.
+	PreviewServiceGetGitHubAccountProcedure = "/dockwell.v1.PreviewService/GetGitHubAccount"
+	// PreviewServiceLinkGitHubAccountProcedure is the fully-qualified name of the PreviewService's
+	// LinkGitHubAccount RPC.
+	PreviewServiceLinkGitHubAccountProcedure = "/dockwell.v1.PreviewService/LinkGitHubAccount"
+	// PreviewServiceUnlinkGitHubAccountProcedure is the fully-qualified name of the PreviewService's
+	// UnlinkGitHubAccount RPC.
+	PreviewServiceUnlinkGitHubAccountProcedure = "/dockwell.v1.PreviewService/UnlinkGitHubAccount"
 )
 
 // PreviewServiceClient is a client for the dockwell.v1.PreviewService service.
@@ -85,6 +100,23 @@ type PreviewServiceClient interface {
 	// RevokePreviewAuthorization revokes an active commit authorization for a preview.
 	// Further deploys of that commit stop while any running generation keeps serving.
 	RevokePreviewAuthorization(context.Context, *connect.Request[v1.RevokePreviewAuthorizationRequest]) (*connect.Response[v1.RevokePreviewAuthorizationResponse], error)
+	// SharePreviewValue plans marking or unmarking a source environment's variable,
+	// secret, or connection as shared with same-repository previews authorized with
+	// shared-values (ADR 0139, sections 7 & 8).
+	SharePreviewValue(context.Context, *connect.Request[v1.SharePreviewValueRequest]) (*connect.Response[v1.SharePreviewValueResponse], error)
+	// ListPreviewSharedValues returns the active sealed sharing marks for a source
+	// environment. Requires the same role as reading the source environment's secrets.
+	ListPreviewSharedValues(context.Context, *connect.Request[v1.ListPreviewSharedValuesRequest]) (*connect.Response[v1.ListPreviewSharedValuesResponse], error)
+	// GetGitHubAccount returns the caller's linked GitHub identity and whether
+	// GitHub user authorization is configured on the connected GitHub App.
+	GetGitHubAccount(context.Context, *connect.Request[v1.GetGitHubAccountRequest]) (*connect.Response[v1.GetGitHubAccountResponse], error)
+	// LinkGitHubAccount starts or completes linking the caller's GitHub account
+	// through the GitHub App's user authorization flow, proving the numeric GitHub
+	// user ID (ADR 0139, section 8).
+	LinkGitHubAccount(context.Context, *connect.Request[v1.LinkGitHubAccountRequest]) (*connect.Response[v1.LinkGitHubAccountResponse], error)
+	// UnlinkGitHubAccount removes a linked GitHub identity. Callers may unlink their
+	// own account; an install admin may unlink any user's account.
+	UnlinkGitHubAccount(context.Context, *connect.Request[v1.UnlinkGitHubAccountRequest]) (*connect.Response[v1.UnlinkGitHubAccountResponse], error)
 }
 
 // NewPreviewServiceClient constructs a client for the dockwell.v1.PreviewService service. By
@@ -148,6 +180,38 @@ func NewPreviewServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(previewServiceMethods.ByName("RevokePreviewAuthorization")),
 			connect.WithClientOptions(opts...),
 		),
+		sharePreviewValue: connect.NewClient[v1.SharePreviewValueRequest, v1.SharePreviewValueResponse](
+			httpClient,
+			baseURL+PreviewServiceSharePreviewValueProcedure,
+			connect.WithSchema(previewServiceMethods.ByName("SharePreviewValue")),
+			connect.WithClientOptions(opts...),
+		),
+		listPreviewSharedValues: connect.NewClient[v1.ListPreviewSharedValuesRequest, v1.ListPreviewSharedValuesResponse](
+			httpClient,
+			baseURL+PreviewServiceListPreviewSharedValuesProcedure,
+			connect.WithSchema(previewServiceMethods.ByName("ListPreviewSharedValues")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		getGitHubAccount: connect.NewClient[v1.GetGitHubAccountRequest, v1.GetGitHubAccountResponse](
+			httpClient,
+			baseURL+PreviewServiceGetGitHubAccountProcedure,
+			connect.WithSchema(previewServiceMethods.ByName("GetGitHubAccount")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		linkGitHubAccount: connect.NewClient[v1.LinkGitHubAccountRequest, v1.LinkGitHubAccountResponse](
+			httpClient,
+			baseURL+PreviewServiceLinkGitHubAccountProcedure,
+			connect.WithSchema(previewServiceMethods.ByName("LinkGitHubAccount")),
+			connect.WithClientOptions(opts...),
+		),
+		unlinkGitHubAccount: connect.NewClient[v1.UnlinkGitHubAccountRequest, v1.UnlinkGitHubAccountResponse](
+			httpClient,
+			baseURL+PreviewServiceUnlinkGitHubAccountProcedure,
+			connect.WithSchema(previewServiceMethods.ByName("UnlinkGitHubAccount")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -161,6 +225,11 @@ type previewServiceClient struct {
 	planPreviewPolicy          *connect.Client[v1.PlanPreviewPolicyRequest, v1.PlanPreviewPolicyResponse]
 	approvePreview             *connect.Client[v1.ApprovePreviewRequest, v1.ApprovePreviewResponse]
 	revokePreviewAuthorization *connect.Client[v1.RevokePreviewAuthorizationRequest, v1.RevokePreviewAuthorizationResponse]
+	sharePreviewValue          *connect.Client[v1.SharePreviewValueRequest, v1.SharePreviewValueResponse]
+	listPreviewSharedValues    *connect.Client[v1.ListPreviewSharedValuesRequest, v1.ListPreviewSharedValuesResponse]
+	getGitHubAccount           *connect.Client[v1.GetGitHubAccountRequest, v1.GetGitHubAccountResponse]
+	linkGitHubAccount          *connect.Client[v1.LinkGitHubAccountRequest, v1.LinkGitHubAccountResponse]
+	unlinkGitHubAccount        *connect.Client[v1.UnlinkGitHubAccountRequest, v1.UnlinkGitHubAccountResponse]
 }
 
 // ListPreviews calls dockwell.v1.PreviewService.ListPreviews.
@@ -203,6 +272,31 @@ func (c *previewServiceClient) RevokePreviewAuthorization(ctx context.Context, r
 	return c.revokePreviewAuthorization.CallUnary(ctx, req)
 }
 
+// SharePreviewValue calls dockwell.v1.PreviewService.SharePreviewValue.
+func (c *previewServiceClient) SharePreviewValue(ctx context.Context, req *connect.Request[v1.SharePreviewValueRequest]) (*connect.Response[v1.SharePreviewValueResponse], error) {
+	return c.sharePreviewValue.CallUnary(ctx, req)
+}
+
+// ListPreviewSharedValues calls dockwell.v1.PreviewService.ListPreviewSharedValues.
+func (c *previewServiceClient) ListPreviewSharedValues(ctx context.Context, req *connect.Request[v1.ListPreviewSharedValuesRequest]) (*connect.Response[v1.ListPreviewSharedValuesResponse], error) {
+	return c.listPreviewSharedValues.CallUnary(ctx, req)
+}
+
+// GetGitHubAccount calls dockwell.v1.PreviewService.GetGitHubAccount.
+func (c *previewServiceClient) GetGitHubAccount(ctx context.Context, req *connect.Request[v1.GetGitHubAccountRequest]) (*connect.Response[v1.GetGitHubAccountResponse], error) {
+	return c.getGitHubAccount.CallUnary(ctx, req)
+}
+
+// LinkGitHubAccount calls dockwell.v1.PreviewService.LinkGitHubAccount.
+func (c *previewServiceClient) LinkGitHubAccount(ctx context.Context, req *connect.Request[v1.LinkGitHubAccountRequest]) (*connect.Response[v1.LinkGitHubAccountResponse], error) {
+	return c.linkGitHubAccount.CallUnary(ctx, req)
+}
+
+// UnlinkGitHubAccount calls dockwell.v1.PreviewService.UnlinkGitHubAccount.
+func (c *previewServiceClient) UnlinkGitHubAccount(ctx context.Context, req *connect.Request[v1.UnlinkGitHubAccountRequest]) (*connect.Response[v1.UnlinkGitHubAccountResponse], error) {
+	return c.unlinkGitHubAccount.CallUnary(ctx, req)
+}
+
 // PreviewServiceHandler is an implementation of the dockwell.v1.PreviewService service.
 type PreviewServiceHandler interface {
 	// ListPreviews returns previews for a project or source environment, newest first.
@@ -227,6 +321,23 @@ type PreviewServiceHandler interface {
 	// RevokePreviewAuthorization revokes an active commit authorization for a preview.
 	// Further deploys of that commit stop while any running generation keeps serving.
 	RevokePreviewAuthorization(context.Context, *connect.Request[v1.RevokePreviewAuthorizationRequest]) (*connect.Response[v1.RevokePreviewAuthorizationResponse], error)
+	// SharePreviewValue plans marking or unmarking a source environment's variable,
+	// secret, or connection as shared with same-repository previews authorized with
+	// shared-values (ADR 0139, sections 7 & 8).
+	SharePreviewValue(context.Context, *connect.Request[v1.SharePreviewValueRequest]) (*connect.Response[v1.SharePreviewValueResponse], error)
+	// ListPreviewSharedValues returns the active sealed sharing marks for a source
+	// environment. Requires the same role as reading the source environment's secrets.
+	ListPreviewSharedValues(context.Context, *connect.Request[v1.ListPreviewSharedValuesRequest]) (*connect.Response[v1.ListPreviewSharedValuesResponse], error)
+	// GetGitHubAccount returns the caller's linked GitHub identity and whether
+	// GitHub user authorization is configured on the connected GitHub App.
+	GetGitHubAccount(context.Context, *connect.Request[v1.GetGitHubAccountRequest]) (*connect.Response[v1.GetGitHubAccountResponse], error)
+	// LinkGitHubAccount starts or completes linking the caller's GitHub account
+	// through the GitHub App's user authorization flow, proving the numeric GitHub
+	// user ID (ADR 0139, section 8).
+	LinkGitHubAccount(context.Context, *connect.Request[v1.LinkGitHubAccountRequest]) (*connect.Response[v1.LinkGitHubAccountResponse], error)
+	// UnlinkGitHubAccount removes a linked GitHub identity. Callers may unlink their
+	// own account; an install admin may unlink any user's account.
+	UnlinkGitHubAccount(context.Context, *connect.Request[v1.UnlinkGitHubAccountRequest]) (*connect.Response[v1.UnlinkGitHubAccountResponse], error)
 }
 
 // NewPreviewServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -286,6 +397,38 @@ func NewPreviewServiceHandler(svc PreviewServiceHandler, opts ...connect.Handler
 		connect.WithSchema(previewServiceMethods.ByName("RevokePreviewAuthorization")),
 		connect.WithHandlerOptions(opts...),
 	)
+	previewServiceSharePreviewValueHandler := connect.NewUnaryHandler(
+		PreviewServiceSharePreviewValueProcedure,
+		svc.SharePreviewValue,
+		connect.WithSchema(previewServiceMethods.ByName("SharePreviewValue")),
+		connect.WithHandlerOptions(opts...),
+	)
+	previewServiceListPreviewSharedValuesHandler := connect.NewUnaryHandler(
+		PreviewServiceListPreviewSharedValuesProcedure,
+		svc.ListPreviewSharedValues,
+		connect.WithSchema(previewServiceMethods.ByName("ListPreviewSharedValues")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	previewServiceGetGitHubAccountHandler := connect.NewUnaryHandler(
+		PreviewServiceGetGitHubAccountProcedure,
+		svc.GetGitHubAccount,
+		connect.WithSchema(previewServiceMethods.ByName("GetGitHubAccount")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	previewServiceLinkGitHubAccountHandler := connect.NewUnaryHandler(
+		PreviewServiceLinkGitHubAccountProcedure,
+		svc.LinkGitHubAccount,
+		connect.WithSchema(previewServiceMethods.ByName("LinkGitHubAccount")),
+		connect.WithHandlerOptions(opts...),
+	)
+	previewServiceUnlinkGitHubAccountHandler := connect.NewUnaryHandler(
+		PreviewServiceUnlinkGitHubAccountProcedure,
+		svc.UnlinkGitHubAccount,
+		connect.WithSchema(previewServiceMethods.ByName("UnlinkGitHubAccount")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/dockwell.v1.PreviewService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case PreviewServiceListPreviewsProcedure:
@@ -304,6 +447,16 @@ func NewPreviewServiceHandler(svc PreviewServiceHandler, opts ...connect.Handler
 			previewServiceApprovePreviewHandler.ServeHTTP(w, r)
 		case PreviewServiceRevokePreviewAuthorizationProcedure:
 			previewServiceRevokePreviewAuthorizationHandler.ServeHTTP(w, r)
+		case PreviewServiceSharePreviewValueProcedure:
+			previewServiceSharePreviewValueHandler.ServeHTTP(w, r)
+		case PreviewServiceListPreviewSharedValuesProcedure:
+			previewServiceListPreviewSharedValuesHandler.ServeHTTP(w, r)
+		case PreviewServiceGetGitHubAccountProcedure:
+			previewServiceGetGitHubAccountHandler.ServeHTTP(w, r)
+		case PreviewServiceLinkGitHubAccountProcedure:
+			previewServiceLinkGitHubAccountHandler.ServeHTTP(w, r)
+		case PreviewServiceUnlinkGitHubAccountProcedure:
+			previewServiceUnlinkGitHubAccountHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -343,4 +496,24 @@ func (UnimplementedPreviewServiceHandler) ApprovePreview(context.Context, *conne
 
 func (UnimplementedPreviewServiceHandler) RevokePreviewAuthorization(context.Context, *connect.Request[v1.RevokePreviewAuthorizationRequest]) (*connect.Response[v1.RevokePreviewAuthorizationResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.PreviewService.RevokePreviewAuthorization is not implemented"))
+}
+
+func (UnimplementedPreviewServiceHandler) SharePreviewValue(context.Context, *connect.Request[v1.SharePreviewValueRequest]) (*connect.Response[v1.SharePreviewValueResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.PreviewService.SharePreviewValue is not implemented"))
+}
+
+func (UnimplementedPreviewServiceHandler) ListPreviewSharedValues(context.Context, *connect.Request[v1.ListPreviewSharedValuesRequest]) (*connect.Response[v1.ListPreviewSharedValuesResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.PreviewService.ListPreviewSharedValues is not implemented"))
+}
+
+func (UnimplementedPreviewServiceHandler) GetGitHubAccount(context.Context, *connect.Request[v1.GetGitHubAccountRequest]) (*connect.Response[v1.GetGitHubAccountResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.PreviewService.GetGitHubAccount is not implemented"))
+}
+
+func (UnimplementedPreviewServiceHandler) LinkGitHubAccount(context.Context, *connect.Request[v1.LinkGitHubAccountRequest]) (*connect.Response[v1.LinkGitHubAccountResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.PreviewService.LinkGitHubAccount is not implemented"))
+}
+
+func (UnimplementedPreviewServiceHandler) UnlinkGitHubAccount(context.Context, *connect.Request[v1.UnlinkGitHubAccountRequest]) (*connect.Response[v1.UnlinkGitHubAccountResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.PreviewService.UnlinkGitHubAccount is not implemented"))
 }

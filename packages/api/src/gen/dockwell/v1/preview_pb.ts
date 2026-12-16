@@ -20,7 +20,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file dockwell/v1/preview.proto.
  */
 export const file_dockwell_v1_preview: GenFile = /*@__PURE__*/
-  fileDesc("Chlkb2Nrd2VsbC92MS9wcmV2aWV3LnByb3RvEgtkb2Nrd2VsbC52MSLdBwoHUHJldmlldxIKCgJpZBgBIAEoCRISCgpwcm9qZWN0X2lkGAIgASgJEhQKDHByb2plY3RfbmFtZRgDIAEoCRIdChVzb3VyY2VfZW52aXJvbm1lbnRfaWQYBCABKAkSHwoXc291cmNlX2Vudmlyb25tZW50X25hbWUYBSABKAkSFgoOZW52aXJvbm1lbnRfaWQYBiABKAkSGAoQZW52aXJvbm1lbnRfbmFtZRgHIAEoCRIVCg1yZXBvc2l0b3J5X2lkGAggASgJEhQKDHB1bGxfcmVxdWVzdBgJIAEoDRIOCgZicmFuY2gYCiABKAkSDgoGY29tbWl0GAsgASgJEhIKCmdlbmVyYXRpb24YDCABKA0SKAoFc3RhdGUYDSABKA4yGS5kb2Nrd2VsbC52MS5QcmV2aWV3U3RhdGUSDAoEdXJscxgOIAMoCRIWCg53YWl0aW5nX3JlYXNvbhgPIAEoCRIUCgxjbG9zZV9yZWFzb24YECABKAkSEQoJY2hhbmdlX2lkGBEgASgJEi4KCmNyZWF0ZWRfYXQYEiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi8KC2RlcGxveWVkX2F0GBMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpleHBpcmVzX2F0GBQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBItCgljbG9zZWRfYXQYFSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhoKEnB1bGxfcmVxdWVzdF90aXRsZRgWIAEoCRIbChNwdWxsX3JlcXVlc3RfYXV0aG9yGBcgASgJEhgKEHB1bGxfcmVxdWVzdF91cmwYGCABKAkSDAoEZm9yaxgZIAEoCBIaChJiYXNlX3JlcG9zaXRvcnlfaWQYGiABKAMSGgoSaGVhZF9yZXBvc2l0b3J5X2lkGBsgASgDEhMKC2hlYWRfY29tbWl0GBwgASgJEhsKE3dhaXRpbmdfcmVhc29uX2NvZGUYHSABKAkSFAoMY2FwYWJpbGl0aWVzGB4gAygJEhkKEWF1dGhvcml6ZWRfY29tbWl0GB8gASgJEhUKDWF1dGhvcml6ZWRfYnkYICABKAkSGAoQYXV0aG9yaXplZF9ieV9pZBghIAEoCRIdChVhdXRob3JpemF0aW9uX3Jldm9rZWQYIiABKAgSFQoNY2hlY2tfcnVuX3VybBgjIAEoCRIWCg5oZWFkX3B1c2hlZF9ieRgkIAEoCRIVCg1jaGFuZ2VkX2ZpbGVzGCUgAygJIlMKE0xpc3RQcmV2aWV3c1JlcXVlc3QSDwoHcHJvamVjdBgBIAEoCRITCgtlbnZpcm9ubWVudBgCIAEoCRIWCg5pbmNsdWRlX2Nsb3NlZBgDIAEoCCKqAgoUTGlzdFByZXZpZXdzUmVzcG9uc2USJgoIcHJldmlld3MYASADKAsyFC5kb2Nrd2VsbC52MS5QcmV2aWV3EjkKBnBvbGljeRgCIAEoCzIpLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLlByZXZpZXdQb2xpY3kSHQoVc291cmNlX2Vudmlyb25tZW50X2lkGAMgASgJEh8KF3NvdXJjZV9lbnZpcm9ubWVudF9uYW1lGAQgASgJEhYKDmVkaXRvcl93YXJuaW5nGAUgASgJEigKIHB1bGxfcmVxdWVzdHNfcGVybWlzc2lvbl9taXNzaW5nGAYgASgIEhcKD3Blcm1pc3Npb25zX3VybBgHIAEoCRIUCgxhY3RpdmVfY291bnQYCCABKA0iMAoRR2V0UHJldmlld1JlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCSI7ChJHZXRQcmV2aWV3UmVzcG9uc2USJQoHcHJldmlldxgBIAEoCzIULmRvY2t3ZWxsLnYxLlByZXZpZXcicQoST3BlblByZXZpZXdSZXF1ZXN0Eg8KB3Byb2plY3QYASABKAkSEwoLZW52aXJvbm1lbnQYAiABKAkSDgoGYnJhbmNoGAMgASgJEg8KB3N1bW1hcnkYBCABKAkSFAoMcHVsbF9yZXF1ZXN0GAUgASgNImEKE09wZW5QcmV2aWV3UmVzcG9uc2USJQoHcHJldmlldxgBIAEoCzIULmRvY2t3ZWxsLnYxLlByZXZpZXcSIwoGY2hhbmdlGAIgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlIkYKFlJlZGVwbG95UHJldmlld1JlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRIPCgdzdW1tYXJ5GAMgASgJImUKF1JlZGVwbG95UHJldmlld1Jlc3BvbnNlEiUKB3ByZXZpZXcYASABKAsyFC5kb2Nrd2VsbC52MS5QcmV2aWV3EiMKBmNoYW5nZRgCIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSJDChNDbG9zZVByZXZpZXdSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSDwoHc3VtbWFyeRgDIAEoCSJiChRDbG9zZVByZXZpZXdSZXNwb25zZRIlCgdwcmV2aWV3GAEgASgLMhQuZG9ja3dlbGwudjEuUHJldmlldxIjCgZjaGFuZ2UYAiABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2UizgIKGFBsYW5QcmV2aWV3UG9saWN5UmVxdWVzdBIQCgJpZBgBIAEoCUIEsLsYARIPCgdwcm9qZWN0GAIgASgJEg8KB2VuYWJsZWQYAyABKAgSDgoGc2VydmVyGAQgASgJEgwKBHpvbmUYBSABKAkSEAoIdHRsX2RheXMYBiABKA0SFAoMbWF4X3ByZXZpZXdzGAcgASgNEhQKDGRuc19wcm92aWRlchgIIAEoCRIPCgdzdW1tYXJ5GAkgASgJEhUKDXJlcG9zaXRvcnlfaWQYCiABKAMSEgoKcmVwb3NpdG9yeRgLIAEoCRI/CglzZWxlY3Rpb24YDCABKA4yLC5kb2Nrd2VsbC5yZXNvdXJjZS52MWFscGhhMS5QcmV2aWV3U2VsZWN0aW9uEg0KBWxhYmVsGA0gASgJEhYKDmluY2x1ZGVfZHJhZnRzGA4gASgIInsKGVBsYW5QcmV2aWV3UG9saWN5UmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlEjkKBnBvbGljeRgCIAEoCzIpLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLlByZXZpZXdQb2xpY3kifgoVQXBwcm92ZVByZXZpZXdSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSDgoGY29tbWl0GAMgASgJEhQKDGNhcGFiaWxpdGllcxgEIAMoCRINCgVwcm9vZhgFIAEoCRITCgtlbnZpcm9ubWVudBgGIAEoCSJkChZBcHByb3ZlUHJldmlld1Jlc3BvbnNlEiUKB3ByZXZpZXcYASABKAsyFC5kb2Nrd2VsbC52MS5QcmV2aWV3EiMKBmNoYW5nZRgCIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSJlCiFSZXZva2VQcmV2aWV3QXV0aG9yaXphdGlvblJlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRIOCgZjb21taXQYAyABKAkSEwoLZW52aXJvbm1lbnQYBCABKAkiSwoiUmV2b2tlUHJldmlld0F1dGhvcml6YXRpb25SZXNwb25zZRIlCgdwcmV2aWV3GAEgASgLMhQuZG9ja3dlbGwudjEuUHJldmlldyqdAgoMUHJldmlld1N0YXRlEh0KGVBSRVZJRVdfU1RBVEVfVU5TUEVDSUZJRUQQABImChVQUkVWSUVXX1NUQVRFX1dBSVRJTkcQARoLorsYB1dhaXRpbmcSKgoXUFJFVklFV19TVEFURV9ERVBMT1lJTkcQAhoNorsYCURlcGxveWluZxIkChRQUkVWSUVXX1NUQVRFX0FDVElWRRADGgqiuxgGQWN0aXZlEiYKFVBSRVZJRVdfU1RBVEVfQ0xPU0lORxAEGguiuxgHQ2xvc2luZxIkChRQUkVWSUVXX1NUQVRFX0NMT1NFRBAFGgqiuxgGQ2xvc2VkEiYKFVBSRVZJRVdfU1RBVEVfRVhQSVJFRBAGGguiuxgHRXhwaXJlZDLOCQoOUHJldmlld1NlcnZpY2USfAoMTGlzdFByZXZpZXdzEiAuZG9ja3dlbGwudjEuTGlzdFByZXZpZXdzUmVxdWVzdBohLmRvY2t3ZWxsLnYxLkxpc3RQcmV2aWV3c1Jlc3BvbnNlIieQAgGguxgBwLsYAsi7GALQuxgEgtPkkwIOEgwvdjEvcHJldmlld3MSewoKR2V0UHJldmlldxIeLmRvY2t3ZWxsLnYxLkdldFByZXZpZXdSZXF1ZXN0Gh8uZG9ja3dlbGwudjEuR2V0UHJldmlld1Jlc3BvbnNlIiyQAgGguxgBwLsYAsi7GALQuxgEgtPkkwITEhEvdjEvcHJldmlld3Mve2lkfRKIAQoLT3BlblByZXZpZXcSHy5kb2Nrd2VsbC52MS5PcGVuUHJldmlld1JlcXVlc3QaIC5kb2Nrd2VsbC52MS5PcGVuUHJldmlld1Jlc3BvbnNlIjaguxgCqrsYBhIEb3BlbsC7GAPIuxgD0LsYBILT5JMCFjoBKiIRL3YxL3ByZXZpZXdzOm9wZW4SoQEKD1JlZGVwbG95UHJldmlldxIjLmRvY2t3ZWxsLnYxLlJlZGVwbG95UHJldmlld1JlcXVlc3QaJC5kb2Nrd2VsbC52MS5SZWRlcGxveVByZXZpZXdSZXNwb25zZSJDoLsYAqq7GAoSCHJlZGVwbG95wLsYA8i7GAPQuxgEgtPkkwIfOgEqIhovdjEvcHJldmlld3Mve2lkfTpyZWRlcGxveRKSAQoMQ2xvc2VQcmV2aWV3EiAuZG9ja3dlbGwudjEuQ2xvc2VQcmV2aWV3UmVxdWVzdBohLmRvY2t3ZWxsLnYxLkNsb3NlUHJldmlld1Jlc3BvbnNlIj2guxgCqrsYBxIFY2xvc2XAuxgDyLsYA9C7GASC0+STAhw6ASoiFy92MS9wcmV2aWV3cy97aWR9OmNsb3NlEpwBChFQbGFuUHJldmlld1BvbGljeRIlLmRvY2t3ZWxsLnYxLlBsYW5QcmV2aWV3UG9saWN5UmVxdWVzdBomLmRvY2t3ZWxsLnYxLlBsYW5QcmV2aWV3UG9saWN5UmVzcG9uc2UiOKC7GAKquxgHEgVydWxlc8C7GATIuxgE0LsYBILT5JMCFzoBKiISL3YxL3ByZXZpZXdzOnJ1bGVzEpwBCg5BcHByb3ZlUHJldmlldxIiLmRvY2t3ZWxsLnYxLkFwcHJvdmVQcmV2aWV3UmVxdWVzdBojLmRvY2t3ZWxsLnYxLkFwcHJvdmVQcmV2aWV3UmVzcG9uc2UiQaC7GAOquxgJEgdhcHByb3ZlwLsYA8i7GATQuxgEgtPkkwIeOgEqIhkvdjEvcHJldmlld3Mve2lkfTphcHByb3ZlEr4BChpSZXZva2VQcmV2aWV3QXV0aG9yaXphdGlvbhIuLmRvY2t3ZWxsLnYxLlJldm9rZVByZXZpZXdBdXRob3JpemF0aW9uUmVxdWVzdBovLmRvY2t3ZWxsLnYxLlJldm9rZVByZXZpZXdBdXRob3JpemF0aW9uUmVzcG9uc2UiP6C7GAOquxgIEgZyZXZva2XAuxgDyLsYBNC7GASC0+STAh06ASoiGC92MS9wcmV2aWV3cy97aWR9OnJldm9rZUKlAQoPY29tLmRvY2t3ZWxsLnYxQgxQcmV2aWV3UHJvdG9QAVo3Z2l0aHViLmNvbS9kb2Nrd2VsbC9kb2Nrd2VsbC9nZW4vZG9ja3dlbGwvdjE7ZG9ja3dlbGx2MaICA0RYWKoCC0RvY2t3ZWxsLlYxygILRG9ja3dlbGxcVjHiAhdEb2Nrd2VsbFxWMVxHUEJNZXRhZGF0YeoCDERvY2t3ZWxsOjpWMWIGcHJvdG8z", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
+  fileDesc("Chlkb2Nrd2VsbC92MS9wcmV2aWV3LnByb3RvEgtkb2Nrd2VsbC52MSKGCAoHUHJldmlldxIKCgJpZBgBIAEoCRISCgpwcm9qZWN0X2lkGAIgASgJEhQKDHByb2plY3RfbmFtZRgDIAEoCRIdChVzb3VyY2VfZW52aXJvbm1lbnRfaWQYBCABKAkSHwoXc291cmNlX2Vudmlyb25tZW50X25hbWUYBSABKAkSFgoOZW52aXJvbm1lbnRfaWQYBiABKAkSGAoQZW52aXJvbm1lbnRfbmFtZRgHIAEoCRIVCg1yZXBvc2l0b3J5X2lkGAggASgJEhQKDHB1bGxfcmVxdWVzdBgJIAEoDRIOCgZicmFuY2gYCiABKAkSDgoGY29tbWl0GAsgASgJEhIKCmdlbmVyYXRpb24YDCABKA0SKAoFc3RhdGUYDSABKA4yGS5kb2Nrd2VsbC52MS5QcmV2aWV3U3RhdGUSDAoEdXJscxgOIAMoCRIWCg53YWl0aW5nX3JlYXNvbhgPIAEoCRIUCgxjbG9zZV9yZWFzb24YECABKAkSEQoJY2hhbmdlX2lkGBEgASgJEi4KCmNyZWF0ZWRfYXQYEiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi8KC2RlcGxveWVkX2F0GBMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgpleHBpcmVzX2F0GBQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBItCgljbG9zZWRfYXQYFSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhoKEnB1bGxfcmVxdWVzdF90aXRsZRgWIAEoCRIbChNwdWxsX3JlcXVlc3RfYXV0aG9yGBcgASgJEhgKEHB1bGxfcmVxdWVzdF91cmwYGCABKAkSDAoEZm9yaxgZIAEoCBIaChJiYXNlX3JlcG9zaXRvcnlfaWQYGiABKAMSGgoSaGVhZF9yZXBvc2l0b3J5X2lkGBsgASgDEhMKC2hlYWRfY29tbWl0GBwgASgJEhsKE3dhaXRpbmdfcmVhc29uX2NvZGUYHSABKAkSFAoMY2FwYWJpbGl0aWVzGB4gAygJEhkKEWF1dGhvcml6ZWRfY29tbWl0GB8gASgJEhUKDWF1dGhvcml6ZWRfYnkYICABKAkSGAoQYXV0aG9yaXplZF9ieV9pZBghIAEoCRIdChVhdXRob3JpemF0aW9uX3Jldm9rZWQYIiABKAgSFQoNY2hlY2tfcnVuX3VybBgjIAEoCRIWCg5oZWFkX3B1c2hlZF9ieRgkIAEoCRIVCg1jaGFuZ2VkX2ZpbGVzGCUgAygJEhIKCmNvbW1lbnRfaWQYJiABKAMSEwoLY29tbWVudF91cmwYJyABKAkiUwoTTGlzdFByZXZpZXdzUmVxdWVzdBIPCgdwcm9qZWN0GAEgASgJEhMKC2Vudmlyb25tZW50GAIgASgJEhYKDmluY2x1ZGVfY2xvc2VkGAMgASgIIo4DChRMaXN0UHJldmlld3NSZXNwb25zZRImCghwcmV2aWV3cxgBIAMoCzIULmRvY2t3ZWxsLnYxLlByZXZpZXcSOQoGcG9saWN5GAIgASgLMikuZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuUHJldmlld1BvbGljeRIdChVzb3VyY2VfZW52aXJvbm1lbnRfaWQYAyABKAkSHwoXc291cmNlX2Vudmlyb25tZW50X25hbWUYBCABKAkSFgoOZWRpdG9yX3dhcm5pbmcYBSABKAkSKAogcHVsbF9yZXF1ZXN0c19wZXJtaXNzaW9uX21pc3NpbmcYBiABKAgSFwoPcGVybWlzc2lvbnNfdXJsGAcgASgJEhQKDGFjdGl2ZV9jb3VudBgIIAEoDRIjChtwdWxsX3JlcXVlc3RzX3dyaXRlX21pc3NpbmcYCSABKAgSIQoZd2lsZGNhcmRfY2VydF91bmNvbmZpcm1lZBgKIAEoCBIaChJzaGFyZWRfdmFsdWVfY291bnQYCyABKA0iMAoRR2V0UHJldmlld1JlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCSI7ChJHZXRQcmV2aWV3UmVzcG9uc2USJQoHcHJldmlldxgBIAEoCzIULmRvY2t3ZWxsLnYxLlByZXZpZXcicQoST3BlblByZXZpZXdSZXF1ZXN0Eg8KB3Byb2plY3QYASABKAkSEwoLZW52aXJvbm1lbnQYAiABKAkSDgoGYnJhbmNoGAMgASgJEg8KB3N1bW1hcnkYBCABKAkSFAoMcHVsbF9yZXF1ZXN0GAUgASgNImEKE09wZW5QcmV2aWV3UmVzcG9uc2USJQoHcHJldmlldxgBIAEoCzIULmRvY2t3ZWxsLnYxLlByZXZpZXcSIwoGY2hhbmdlGAIgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlIkYKFlJlZGVwbG95UHJldmlld1JlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRIPCgdzdW1tYXJ5GAMgASgJImUKF1JlZGVwbG95UHJldmlld1Jlc3BvbnNlEiUKB3ByZXZpZXcYASABKAsyFC5kb2Nrd2VsbC52MS5QcmV2aWV3EiMKBmNoYW5nZRgCIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSJDChNDbG9zZVByZXZpZXdSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSDwoHc3VtbWFyeRgDIAEoCSJiChRDbG9zZVByZXZpZXdSZXNwb25zZRIlCgdwcmV2aWV3GAEgASgLMhQuZG9ja3dlbGwudjEuUHJldmlldxIjCgZjaGFuZ2UYAiABKAsyEy5kb2Nrd2VsbC52MS5DaGFuZ2UizgIKGFBsYW5QcmV2aWV3UG9saWN5UmVxdWVzdBIQCgJpZBgBIAEoCUIEsLsYARIPCgdwcm9qZWN0GAIgASgJEg8KB2VuYWJsZWQYAyABKAgSDgoGc2VydmVyGAQgASgJEgwKBHpvbmUYBSABKAkSEAoIdHRsX2RheXMYBiABKA0SFAoMbWF4X3ByZXZpZXdzGAcgASgNEhQKDGRuc19wcm92aWRlchgIIAEoCRIPCgdzdW1tYXJ5GAkgASgJEhUKDXJlcG9zaXRvcnlfaWQYCiABKAMSEgoKcmVwb3NpdG9yeRgLIAEoCRI/CglzZWxlY3Rpb24YDCABKA4yLC5kb2Nrd2VsbC5yZXNvdXJjZS52MWFscGhhMS5QcmV2aWV3U2VsZWN0aW9uEg0KBWxhYmVsGA0gASgJEhYKDmluY2x1ZGVfZHJhZnRzGA4gASgIInsKGVBsYW5QcmV2aWV3UG9saWN5UmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlEjkKBnBvbGljeRgCIAEoCzIpLmRvY2t3ZWxsLnJlc291cmNlLnYxYWxwaGExLlByZXZpZXdQb2xpY3kifgoVQXBwcm92ZVByZXZpZXdSZXF1ZXN0EgoKAmlkGAEgASgJEg8KB3Byb2plY3QYAiABKAkSDgoGY29tbWl0GAMgASgJEhQKDGNhcGFiaWxpdGllcxgEIAMoCRINCgVwcm9vZhgFIAEoCRITCgtlbnZpcm9ubWVudBgGIAEoCSJkChZBcHByb3ZlUHJldmlld1Jlc3BvbnNlEiUKB3ByZXZpZXcYASABKAsyFC5kb2Nrd2VsbC52MS5QcmV2aWV3EiMKBmNoYW5nZRgCIAEoCzITLmRvY2t3ZWxsLnYxLkNoYW5nZSJlCiFSZXZva2VQcmV2aWV3QXV0aG9yaXphdGlvblJlcXVlc3QSCgoCaWQYASABKAkSDwoHcHJvamVjdBgCIAEoCRIOCgZjb21taXQYAyABKAkSEwoLZW52aXJvbm1lbnQYBCABKAkiSwoiUmV2b2tlUHJldmlld0F1dGhvcml6YXRpb25SZXNwb25zZRIlCgdwcmV2aWV3GAEgASgLMhQuZG9ja3dlbGwudjEuUHJldmlldyLyAQoSUHJldmlld1NoYXJlZFZhbHVlEgoKAmlkGAEgASgJEhIKCnByb2plY3RfaWQYAiABKAkSHQoVc291cmNlX2Vudmlyb25tZW50X2lkGAMgASgJEjEKBGtpbmQYBCABKA4yIy5kb2Nrd2VsbC52MS5QcmV2aWV3U2hhcmVkVmFsdWVLaW5kEgwKBG5hbWUYBSABKAkSGAoQc291cmNlX3Byb3RlY3RlZBgGIAEoCBISCgpjcmVhdGVkX2J5GAcgASgJEi4KCmNyZWF0ZWRfYXQYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIp8BChhTaGFyZVByZXZpZXdWYWx1ZVJlcXVlc3QSEAoCaWQYASABKAlCBLC7GAESDwoHcHJvamVjdBgCIAEoCRIxCgRraW5kGAMgASgOMiMuZG9ja3dlbGwudjEuUHJldmlld1NoYXJlZFZhbHVlS2luZBIMCgRuYW1lGAQgASgJEg4KBnNoYXJlZBgFIAEoCBIPCgdzdW1tYXJ5GAYgASgJIncKGVNoYXJlUHJldmlld1ZhbHVlUmVzcG9uc2USIwoGY2hhbmdlGAEgASgLMhMuZG9ja3dlbGwudjEuQ2hhbmdlEjUKDHNoYXJlZF92YWx1ZRgCIAEoCzIfLmRvY2t3ZWxsLnYxLlByZXZpZXdTaGFyZWRWYWx1ZSJGCh5MaXN0UHJldmlld1NoYXJlZFZhbHVlc1JlcXVlc3QSDwoHcHJvamVjdBgBIAEoCRITCgtlbnZpcm9ubWVudBgCIAEoCSJSCh9MaXN0UHJldmlld1NoYXJlZFZhbHVlc1Jlc3BvbnNlEi8KBnZhbHVlcxgBIAMoCzIfLmRvY2t3ZWxsLnYxLlByZXZpZXdTaGFyZWRWYWx1ZSKOAQoOR2l0SHViSWRlbnRpdHkSDwoHdXNlcl9pZBgBIAEoCRIWCg5naXRodWJfdXNlcl9pZBgCIAEoAxIUCgxnaXRodWJfbG9naW4YAyABKAkSDgoGYXBwX2lkGAQgASgJEi0KCWxpbmtlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiGQoXR2V0R2l0SHViQWNjb3VudFJlcXVlc3QimgEKGEdldEdpdEh1YkFjY291bnRSZXNwb25zZRItCghpZGVudGl0eRgBIAEoCzIbLmRvY2t3ZWxsLnYxLkdpdEh1YklkZW50aXR5EhkKEWxpbmtpbmdfYXZhaWxhYmxlGAIgASgIEhoKEnVuYXZhaWxhYmxlX3JlYXNvbhgDIAEoCRIYChBhcHBfc2V0dGluZ3NfdXJsGAQgASgJIjcKGExpbmtHaXRIdWJBY2NvdW50UmVxdWVzdBIMCgRjb2RlGAEgASgJEg0KBXN0YXRlGAIgASgJImEKGUxpbmtHaXRIdWJBY2NvdW50UmVzcG9uc2USFQoNYXV0aG9yaXplX3VybBgBIAEoCRItCghpZGVudGl0eRgCIAEoCzIbLmRvY2t3ZWxsLnYxLkdpdEh1YklkZW50aXR5Ii0KGlVubGlua0dpdEh1YkFjY291bnRSZXF1ZXN0Eg8KB3VzZXJfaWQYASABKAkiHQobVW5saW5rR2l0SHViQWNjb3VudFJlc3BvbnNlKp0CCgxQcmV2aWV3U3RhdGUSHQoZUFJFVklFV19TVEFURV9VTlNQRUNJRklFRBAAEiYKFVBSRVZJRVdfU1RBVEVfV0FJVElORxABGguiuxgHV2FpdGluZxIqChdQUkVWSUVXX1NUQVRFX0RFUExPWUlORxACGg2iuxgJRGVwbG95aW5nEiQKFFBSRVZJRVdfU1RBVEVfQUNUSVZFEAMaCqK7GAZBY3RpdmUSJgoVUFJFVklFV19TVEFURV9DTE9TSU5HEAQaC6K7GAdDbG9zaW5nEiQKFFBSRVZJRVdfU1RBVEVfQ0xPU0VEEAUaCqK7GAZDbG9zZWQSJgoVUFJFVklFV19TVEFURV9FWFBJUkVEEAYaC6K7GAdFeHBpcmVkKuUBChZQcmV2aWV3U2hhcmVkVmFsdWVLaW5kEikKJVBSRVZJRVdfU0hBUkVEX1ZBTFVFX0tJTkRfVU5TUEVDSUZJRUQQABI0CiJQUkVWSUVXX1NIQVJFRF9WQUxVRV9LSU5EX1ZBUklBQkxFEAEaDKK7GAhWYXJpYWJsZRIwCiBQUkVWSUVXX1NIQVJFRF9WQUxVRV9LSU5EX1NFQ1JFVBACGgqiuxgGU2VjcmV0EjgKJFBSRVZJRVdfU0hBUkVEX1ZBTFVFX0tJTkRfQ09OTkVDVElPThADGg6iuxgKQ29ubmVjdGlvbjLQEAoOUHJldmlld1NlcnZpY2USfAoMTGlzdFByZXZpZXdzEiAuZG9ja3dlbGwudjEuTGlzdFByZXZpZXdzUmVxdWVzdBohLmRvY2t3ZWxsLnYxLkxpc3RQcmV2aWV3c1Jlc3BvbnNlIieQAgGguxgBwLsYAsi7GALQuxgEgtPkkwIOEgwvdjEvcHJldmlld3MSewoKR2V0UHJldmlldxIeLmRvY2t3ZWxsLnYxLkdldFByZXZpZXdSZXF1ZXN0Gh8uZG9ja3dlbGwudjEuR2V0UHJldmlld1Jlc3BvbnNlIiyQAgGguxgBwLsYAsi7GALQuxgEgtPkkwITEhEvdjEvcHJldmlld3Mve2lkfRKIAQoLT3BlblByZXZpZXcSHy5kb2Nrd2VsbC52MS5PcGVuUHJldmlld1JlcXVlc3QaIC5kb2Nrd2VsbC52MS5PcGVuUHJldmlld1Jlc3BvbnNlIjaguxgCqrsYBhIEb3BlbsC7GAPIuxgD0LsYBILT5JMCFjoBKiIRL3YxL3ByZXZpZXdzOm9wZW4SoQEKD1JlZGVwbG95UHJldmlldxIjLmRvY2t3ZWxsLnYxLlJlZGVwbG95UHJldmlld1JlcXVlc3QaJC5kb2Nrd2VsbC52MS5SZWRlcGxveVByZXZpZXdSZXNwb25zZSJDoLsYAqq7GAoSCHJlZGVwbG95wLsYA8i7GAPQuxgEgtPkkwIfOgEqIhovdjEvcHJldmlld3Mve2lkfTpyZWRlcGxveRKSAQoMQ2xvc2VQcmV2aWV3EiAuZG9ja3dlbGwudjEuQ2xvc2VQcmV2aWV3UmVxdWVzdBohLmRvY2t3ZWxsLnYxLkNsb3NlUHJldmlld1Jlc3BvbnNlIj2guxgCqrsYBxIFY2xvc2XAuxgDyLsYA9C7GASC0+STAhw6ASoiFy92MS9wcmV2aWV3cy97aWR9OmNsb3NlEpwBChFQbGFuUHJldmlld1BvbGljeRIlLmRvY2t3ZWxsLnYxLlBsYW5QcmV2aWV3UG9saWN5UmVxdWVzdBomLmRvY2t3ZWxsLnYxLlBsYW5QcmV2aWV3UG9saWN5UmVzcG9uc2UiOKC7GAKquxgHEgVydWxlc8C7GATIuxgE0LsYBILT5JMCFzoBKiISL3YxL3ByZXZpZXdzOnJ1bGVzEpwBCg5BcHByb3ZlUHJldmlldxIiLmRvY2t3ZWxsLnYxLkFwcHJvdmVQcmV2aWV3UmVxdWVzdBojLmRvY2t3ZWxsLnYxLkFwcHJvdmVQcmV2aWV3UmVzcG9uc2UiQaC7GAOquxgJEgdhcHByb3ZlwLsYA8i7GATQuxgEgtPkkwIeOgEqIhkvdjEvcHJldmlld3Mve2lkfTphcHByb3ZlEr4BChpSZXZva2VQcmV2aWV3QXV0aG9yaXphdGlvbhIuLmRvY2t3ZWxsLnYxLlJldm9rZVByZXZpZXdBdXRob3JpemF0aW9uUmVxdWVzdBovLmRvY2t3ZWxsLnYxLlJldm9rZVByZXZpZXdBdXRob3JpemF0aW9uUmVzcG9uc2UiP6C7GAOquxgIEgZyZXZva2XAuxgDyLsYBNC7GASC0+STAh06ASoiGC92MS9wcmV2aWV3cy97aWR9OnJldm9rZRKcAQoRU2hhcmVQcmV2aWV3VmFsdWUSJS5kb2Nrd2VsbC52MS5TaGFyZVByZXZpZXdWYWx1ZVJlcXVlc3QaJi5kb2Nrd2VsbC52MS5TaGFyZVByZXZpZXdWYWx1ZVJlc3BvbnNlIjiguxgCqrsYBxIFc2hhcmXAuxgEyLsYBNC7GASC0+STAhc6ASoiEi92MS9wcmV2aWV3czpzaGFyZRK+AQoXTGlzdFByZXZpZXdTaGFyZWRWYWx1ZXMSKy5kb2Nrd2VsbC52MS5MaXN0UHJldmlld1NoYXJlZFZhbHVlc1JlcXVlc3QaLC5kb2Nrd2VsbC52MS5MaXN0UHJldmlld1NoYXJlZFZhbHVlc1Jlc3BvbnNlIkiQAgGguxgBqrsYDxINc2hhcmVkLXZhbHVlc8C7GAPIuxgE0LsYBILT5JMCHBIaL3YxL3ByZXZpZXdzL3NoYXJlZC12YWx1ZXMSqwEKEEdldEdpdEh1YkFjY291bnQSJC5kb2Nrd2VsbC52MS5HZXRHaXRIdWJBY2NvdW50UmVxdWVzdBolLmRvY2t3ZWxsLnYxLkdldEdpdEh1YkFjY291bnRSZXNwb25zZSJKkAIBoLsYAaq7GBASDmdpdGh1Yi1hY2NvdW50wLsYAsi7GALQuxgCgtPkkwIdEhsvdjEvcHJldmlld3MvZ2l0aHViLWFjY291bnQStAEKEUxpbmtHaXRIdWJBY2NvdW50EiUuZG9ja3dlbGwudjEuTGlua0dpdEh1YkFjY291bnRSZXF1ZXN0GiYuZG9ja3dlbGwudjEuTGlua0dpdEh1YkFjY291bnRSZXNwb25zZSJQoLsYA6q7GA0SC2xpbmstZ2l0aHVisLsYAcC7GALIuxgC0LsYAoLT5JMCJToBKiIgL3YxL3ByZXZpZXdzL2dpdGh1Yi1hY2NvdW50OmxpbmsSugEKE1VubGlua0dpdEh1YkFjY291bnQSJy5kb2Nrd2VsbC52MS5VbmxpbmtHaXRIdWJBY2NvdW50UmVxdWVzdBooLmRvY2t3ZWxsLnYxLlVubGlua0dpdEh1YkFjY291bnRSZXNwb25zZSJQoLsYA6q7GA8SDXVubGluay1naXRodWLAuxgCyLsYAtC7GAKC0+STAic6ASoiIi92MS9wcmV2aWV3cy9naXRodWItYWNjb3VudDp1bmxpbmtCpQEKD2NvbS5kb2Nrd2VsbC52MUIMUHJldmlld1Byb3RvUAFaN2dpdGh1Yi5jb20vZG9ja3dlbGwvZG9ja3dlbGwvZ2VuL2RvY2t3ZWxsL3YxO2RvY2t3ZWxsdjGiAgNEWFiqAgtEb2Nrd2VsbC5WMcoCC0RvY2t3ZWxsXFYx4gIXRG9ja3dlbGxcVjFcR1BCTWV0YWRhdGHqAgxEb2Nrd2VsbDo6VjFiBnByb3RvMw", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_change, file_dockwell_v1_options, file_google_api_annotations, file_google_protobuf_timestamp]);
 
 /**
  * Preview describes one preview generation, active or closed as a tombstone.
@@ -280,6 +280,20 @@ export type Preview = Message<"dockwell.v1.Preview"> & {
    * @generated from field: repeated string changed_files = 37;
    */
   changedFiles: string[];
+
+  /**
+   * GitHub comment ID edited in place for this pull request's preview.
+   *
+   * @generated from field: int64 comment_id = 38;
+   */
+  commentId: bigint;
+
+  /**
+   * HTML URL of the GitHub pull request comment for this preview, if posted.
+   *
+   * @generated from field: string comment_url = 39;
+   */
+  commentUrl: string;
 };
 
 /**
@@ -382,6 +396,27 @@ export type ListPreviewsResponse = Message<"dockwell.v1.ListPreviewsResponse"> &
    * @generated from field: uint32 active_count = 8;
    */
   activeCount: number;
+
+  /**
+   * True when a GitHub App installation has pull_requests: read but lacks write for comments.
+   *
+   * @generated from field: bool pull_requests_write_missing = 9;
+   */
+  pullRequestsWriteMissing: boolean;
+
+  /**
+   * True when an enabled policy's wildcard certificate is not yet confirmed on the preview server.
+   *
+   * @generated from field: bool wildcard_cert_unconfirmed = 10;
+   */
+  wildcardCertUnconfirmed: boolean;
+
+  /**
+   * Number of active sealed values marked shared with previews on the source environment.
+   *
+   * @generated from field: uint32 shared_value_count = 11;
+   */
+  sharedValueCount: number;
 };
 
 /**
@@ -909,6 +944,371 @@ export const RevokePreviewAuthorizationResponseSchema: GenMessage<RevokePreviewA
   messageDesc(file_dockwell_v1_preview, 16);
 
 /**
+ * PreviewSharedValue describes one active sealed sharing mark on a source environment.
+ *
+ * @generated from message dockwell.v1.PreviewSharedValue
+ */
+export type PreviewSharedValue = Message<"dockwell.v1.PreviewSharedValue"> & {
+  /**
+   * Opaque mark ID stored in PreviewPolicy.shared_value_ids, such as "psv_...".
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string project_id = 2;
+   */
+  projectId: string;
+
+  /**
+   * @generated from field: string source_environment_id = 3;
+   */
+  sourceEnvironmentId: string;
+
+  /**
+   * @generated from field: dockwell.v1.PreviewSharedValueKind kind = 4;
+   */
+  kind: PreviewSharedValueKind;
+
+  /**
+   * Name of the variable, secret, or connection marked shared with previews.
+   *
+   * @generated from field: string name = 5;
+   */
+  name: string;
+
+  /**
+   * Whether the source environment was protected when this mark was created.
+   *
+   * @generated from field: bool source_protected = 6;
+   */
+  sourceProtected: boolean;
+
+  /**
+   * @generated from field: string created_by = 7;
+   */
+  createdBy: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 8;
+   */
+  createdAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message dockwell.v1.PreviewSharedValue.
+ * Use `create(PreviewSharedValueSchema)` to create a new message.
+ */
+export const PreviewSharedValueSchema: GenMessage<PreviewSharedValue> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_preview, 17);
+
+/**
+ * SharePreviewValueRequest asks to plan marking or unmarking one source value as
+ * shared with same-repository previews authorized with shared-values.
+ *
+ * @generated from message dockwell.v1.SharePreviewValueRequest
+ */
+export type SharePreviewValueRequest = Message<"dockwell.v1.SharePreviewValueRequest"> & {
+  /**
+   * Source environment, by name or ID.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * Project, by name or ID. Left out while there is only one.
+   *
+   * @generated from field: string project = 2;
+   */
+  project: string;
+
+  /**
+   * Kind of source value: variable, secret, or connection.
+   *
+   * @generated from field: dockwell.v1.PreviewSharedValueKind kind = 3;
+   */
+  kind: PreviewSharedValueKind;
+
+  /**
+   * Name of the variable, secret, or connection in the source environment.
+   *
+   * @generated from field: string name = 4;
+   */
+  name: string;
+
+  /**
+   * True to mark shared with previews; false to remove the sharing mark.
+   *
+   * @generated from field: bool shared = 5;
+   */
+  shared: boolean;
+
+  /**
+   * Optional summary for the change.
+   *
+   * @generated from field: string summary = 6;
+   */
+  summary: string;
+};
+
+/**
+ * Describes the message dockwell.v1.SharePreviewValueRequest.
+ * Use `create(SharePreviewValueRequestSchema)` to create a new message.
+ */
+export const SharePreviewValueRequestSchema: GenMessage<SharePreviewValueRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_preview, 18);
+
+/**
+ * SharePreviewValueResponse returns the planned change and mark metadata.
+ *
+ * @generated from message dockwell.v1.SharePreviewValueResponse
+ */
+export type SharePreviewValueResponse = Message<"dockwell.v1.SharePreviewValueResponse"> & {
+  /**
+   * @generated from field: dockwell.v1.Change change = 1;
+   */
+  change?: Change | undefined;
+
+  /**
+   * @generated from field: dockwell.v1.PreviewSharedValue shared_value = 2;
+   */
+  sharedValue?: PreviewSharedValue | undefined;
+};
+
+/**
+ * Describes the message dockwell.v1.SharePreviewValueResponse.
+ * Use `create(SharePreviewValueResponseSchema)` to create a new message.
+ */
+export const SharePreviewValueResponseSchema: GenMessage<SharePreviewValueResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_preview, 19);
+
+/**
+ * ListPreviewSharedValuesRequest lists active sharing marks for a source environment.
+ *
+ * @generated from message dockwell.v1.ListPreviewSharedValuesRequest
+ */
+export type ListPreviewSharedValuesRequest = Message<"dockwell.v1.ListPreviewSharedValuesRequest"> & {
+  /**
+   * @generated from field: string project = 1;
+   */
+  project: string;
+
+  /**
+   * @generated from field: string environment = 2;
+   */
+  environment: string;
+};
+
+/**
+ * Describes the message dockwell.v1.ListPreviewSharedValuesRequest.
+ * Use `create(ListPreviewSharedValuesRequestSchema)` to create a new message.
+ */
+export const ListPreviewSharedValuesRequestSchema: GenMessage<ListPreviewSharedValuesRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_preview, 20);
+
+/**
+ * ListPreviewSharedValuesResponse returns active sharing marks for the source environment.
+ *
+ * @generated from message dockwell.v1.ListPreviewSharedValuesResponse
+ */
+export type ListPreviewSharedValuesResponse = Message<"dockwell.v1.ListPreviewSharedValuesResponse"> & {
+  /**
+   * @generated from field: repeated dockwell.v1.PreviewSharedValue values = 1;
+   */
+  values: PreviewSharedValue[];
+};
+
+/**
+ * Describes the message dockwell.v1.ListPreviewSharedValuesResponse.
+ * Use `create(ListPreviewSharedValuesResponseSchema)` to create a new message.
+ */
+export const ListPreviewSharedValuesResponseSchema: GenMessage<ListPreviewSharedValuesResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_preview, 21);
+
+/**
+ * GitHubIdentity is a Dockwell user's verified GitHub account linked via the GitHub App.
+ *
+ * @generated from message dockwell.v1.GitHubIdentity
+ */
+export type GitHubIdentity = Message<"dockwell.v1.GitHubIdentity"> & {
+  /**
+   * @generated from field: string user_id = 1;
+   */
+  userId: string;
+
+  /**
+   * Verified numeric GitHub user ID (never a login name).
+   *
+   * @generated from field: int64 github_user_id = 2;
+   */
+  githubUserId: bigint;
+
+  /**
+   * Display login from GitHub at link time (informational only).
+   *
+   * @generated from field: string github_login = 3;
+   */
+  githubLogin: string;
+
+  /**
+   * Connected GitHub App resource ID used to verify the account.
+   *
+   * @generated from field: string app_id = 4;
+   */
+  appId: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp linked_at = 5;
+   */
+  linkedAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message dockwell.v1.GitHubIdentity.
+ * Use `create(GitHubIdentitySchema)` to create a new message.
+ */
+export const GitHubIdentitySchema: GenMessage<GitHubIdentity> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_preview, 22);
+
+/**
+ * GetGitHubAccountRequest asks for the caller's linked GitHub identity.
+ *
+ * @generated from message dockwell.v1.GetGitHubAccountRequest
+ */
+export type GetGitHubAccountRequest = Message<"dockwell.v1.GetGitHubAccountRequest"> & {
+};
+
+/**
+ * Describes the message dockwell.v1.GetGitHubAccountRequest.
+ * Use `create(GetGitHubAccountRequestSchema)` to create a new message.
+ */
+export const GetGitHubAccountRequestSchema: GenMessage<GetGitHubAccountRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_preview, 23);
+
+/**
+ * GetGitHubAccountResponse returns the caller's linked GitHub identity and link availability.
+ *
+ * @generated from message dockwell.v1.GetGitHubAccountResponse
+ */
+export type GetGitHubAccountResponse = Message<"dockwell.v1.GetGitHubAccountResponse"> & {
+  /**
+   * @generated from field: dockwell.v1.GitHubIdentity identity = 1;
+   */
+  identity?: GitHubIdentity | undefined;
+
+  /**
+   * @generated from field: bool linking_available = 2;
+   */
+  linkingAvailable: boolean;
+
+  /**
+   * @generated from field: string unavailable_reason = 3;
+   */
+  unavailableReason: string;
+
+  /**
+   * @generated from field: string app_settings_url = 4;
+   */
+  appSettingsUrl: string;
+};
+
+/**
+ * Describes the message dockwell.v1.GetGitHubAccountResponse.
+ * Use `create(GetGitHubAccountResponseSchema)` to create a new message.
+ */
+export const GetGitHubAccountResponseSchema: GenMessage<GetGitHubAccountResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_preview, 24);
+
+/**
+ * LinkGitHubAccountRequest starts linking (empty code/state) or finishes linking
+ * after GitHub redirects back with code and state.
+ *
+ * @generated from message dockwell.v1.LinkGitHubAccountRequest
+ */
+export type LinkGitHubAccountRequest = Message<"dockwell.v1.LinkGitHubAccountRequest"> & {
+  /**
+   * @generated from field: string code = 1;
+   */
+  code: string;
+
+  /**
+   * @generated from field: string state = 2;
+   */
+  state: string;
+};
+
+/**
+ * Describes the message dockwell.v1.LinkGitHubAccountRequest.
+ * Use `create(LinkGitHubAccountRequestSchema)` to create a new message.
+ */
+export const LinkGitHubAccountRequestSchema: GenMessage<LinkGitHubAccountRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_preview, 25);
+
+/**
+ * LinkGitHubAccountResponse returns the GitHub authorization URL (start) or the
+ * verified linked identity (finish).
+ *
+ * @generated from message dockwell.v1.LinkGitHubAccountResponse
+ */
+export type LinkGitHubAccountResponse = Message<"dockwell.v1.LinkGitHubAccountResponse"> & {
+  /**
+   * @generated from field: string authorize_url = 1;
+   */
+  authorizeUrl: string;
+
+  /**
+   * @generated from field: dockwell.v1.GitHubIdentity identity = 2;
+   */
+  identity?: GitHubIdentity | undefined;
+};
+
+/**
+ * Describes the message dockwell.v1.LinkGitHubAccountResponse.
+ * Use `create(LinkGitHubAccountResponseSchema)` to create a new message.
+ */
+export const LinkGitHubAccountResponseSchema: GenMessage<LinkGitHubAccountResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_preview, 26);
+
+/**
+ * UnlinkGitHubAccountRequest removes a linked GitHub identity.
+ *
+ * @generated from message dockwell.v1.UnlinkGitHubAccountRequest
+ */
+export type UnlinkGitHubAccountRequest = Message<"dockwell.v1.UnlinkGitHubAccountRequest"> & {
+  /**
+   * User ID to unlink. Empty unlinks the caller's own account; another user's ID
+   * requires install admin rights.
+   *
+   * @generated from field: string user_id = 1;
+   */
+  userId: string;
+};
+
+/**
+ * Describes the message dockwell.v1.UnlinkGitHubAccountRequest.
+ * Use `create(UnlinkGitHubAccountRequestSchema)` to create a new message.
+ */
+export const UnlinkGitHubAccountRequestSchema: GenMessage<UnlinkGitHubAccountRequest> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_preview, 27);
+
+/**
+ * UnlinkGitHubAccountResponse is empty.
+ *
+ * @generated from message dockwell.v1.UnlinkGitHubAccountResponse
+ */
+export type UnlinkGitHubAccountResponse = Message<"dockwell.v1.UnlinkGitHubAccountResponse"> & {
+};
+
+/**
+ * Describes the message dockwell.v1.UnlinkGitHubAccountResponse.
+ * Use `create(UnlinkGitHubAccountResponseSchema)` to create a new message.
+ */
+export const UnlinkGitHubAccountResponseSchema: GenMessage<UnlinkGitHubAccountResponse> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_preview, 28);
+
+/**
  * PreviewState is where a preview generation stands.
  *
  * @generated from enum dockwell.v1.PreviewState
@@ -967,6 +1367,39 @@ export enum PreviewState {
  */
 export const PreviewStateSchema: GenEnum<PreviewState> = /*@__PURE__*/
   enumDesc(file_dockwell_v1_preview, 0);
+
+/**
+ * PreviewSharedValueKind names which kind of source resource a sharing mark covers.
+ *
+ * @generated from enum dockwell.v1.PreviewSharedValueKind
+ */
+export enum PreviewSharedValueKind {
+  /**
+   * @generated from enum value: PREVIEW_SHARED_VALUE_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: PREVIEW_SHARED_VALUE_KIND_VARIABLE = 1;
+   */
+  VARIABLE = 1,
+
+  /**
+   * @generated from enum value: PREVIEW_SHARED_VALUE_KIND_SECRET = 2;
+   */
+  SECRET = 2,
+
+  /**
+   * @generated from enum value: PREVIEW_SHARED_VALUE_KIND_CONNECTION = 3;
+   */
+  CONNECTION = 3,
+}
+
+/**
+ * Describes the enum dockwell.v1.PreviewSharedValueKind.
+ */
+export const PreviewSharedValueKindSchema: GenEnum<PreviewSharedValueKind> = /*@__PURE__*/
+  enumDesc(file_dockwell_v1_preview, 1);
 
 /**
  * PreviewService manages temporary preview environments built from a source
@@ -1060,6 +1493,63 @@ export const PreviewService: GenService<{
     methodKind: "unary";
     input: typeof RevokePreviewAuthorizationRequestSchema;
     output: typeof RevokePreviewAuthorizationResponseSchema;
+  },
+  /**
+   * SharePreviewValue plans marking or unmarking a source environment's variable,
+   * secret, or connection as shared with same-repository previews authorized with
+   * shared-values (ADR 0139, sections 7 & 8).
+   *
+   * @generated from rpc dockwell.v1.PreviewService.SharePreviewValue
+   */
+  sharePreviewValue: {
+    methodKind: "unary";
+    input: typeof SharePreviewValueRequestSchema;
+    output: typeof SharePreviewValueResponseSchema;
+  },
+  /**
+   * ListPreviewSharedValues returns the active sealed sharing marks for a source
+   * environment. Requires the same role as reading the source environment's secrets.
+   *
+   * @generated from rpc dockwell.v1.PreviewService.ListPreviewSharedValues
+   */
+  listPreviewSharedValues: {
+    methodKind: "unary";
+    input: typeof ListPreviewSharedValuesRequestSchema;
+    output: typeof ListPreviewSharedValuesResponseSchema;
+  },
+  /**
+   * GetGitHubAccount returns the caller's linked GitHub identity and whether
+   * GitHub user authorization is configured on the connected GitHub App.
+   *
+   * @generated from rpc dockwell.v1.PreviewService.GetGitHubAccount
+   */
+  getGitHubAccount: {
+    methodKind: "unary";
+    input: typeof GetGitHubAccountRequestSchema;
+    output: typeof GetGitHubAccountResponseSchema;
+  },
+  /**
+   * LinkGitHubAccount starts or completes linking the caller's GitHub account
+   * through the GitHub App's user authorization flow, proving the numeric GitHub
+   * user ID (ADR 0139, section 8).
+   *
+   * @generated from rpc dockwell.v1.PreviewService.LinkGitHubAccount
+   */
+  linkGitHubAccount: {
+    methodKind: "unary";
+    input: typeof LinkGitHubAccountRequestSchema;
+    output: typeof LinkGitHubAccountResponseSchema;
+  },
+  /**
+   * UnlinkGitHubAccount removes a linked GitHub identity. Callers may unlink their
+   * own account; an install admin may unlink any user's account.
+   *
+   * @generated from rpc dockwell.v1.PreviewService.UnlinkGitHubAccount
+   */
+  unlinkGitHubAccount: {
+    methodKind: "unary";
+    input: typeof UnlinkGitHubAccountRequestSchema;
+    output: typeof UnlinkGitHubAccountResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_dockwell_v1_preview, 0);
