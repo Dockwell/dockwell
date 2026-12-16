@@ -840,7 +840,8 @@ jobs:
     name: Go on Caddy
     runs-on: ubuntu-24.04
     # 7 to 9 minutes on 2026-11-11, and a slow runner took internal/ingress/caddy past go test's default 10 (#507).
-    timeout-minutes: 20
+    # By 2026-12-16 the job took 12 to 17 minutes, and internal/ingress/caddy hit go test's 15 twice on main.
+    timeout-minutes: 30
     # The ingress against real Caddy and Pebble, on high ports, with no root and no
     # Docker (ADR 0024).
     steps:
@@ -868,7 +869,7 @@ jobs:
           echo "DOCKWELL_TEST_PEBBLE=$RUNNER_TEMP/ingress-tools" >> "$GITHUB_ENV"
       - name: Tests against Caddy
         if: steps.pick.outputs.run == 'true'
-        run: go test -timeout 15m -race -run 'OnRealCaddy' -v ./internal/ingress/... ./internal/website/...
+        run: go test -timeout 25m -race -run 'OnRealCaddy' -v ./internal/ingress/... ./internal/website/...
 
   docker-e2e:
     name: Service end to end on Docker
