@@ -550,11 +550,12 @@ func testPreviewBoundaries(t *testing.T, caps string) {
 		edGrant := store.Grant{UserID: "usr_ed", ProjectID: store.Install, Role: store.RoleAdmin, CreatedAt: now}
 		authGrant := store.Grant{UserID: "usr_auth", ProjectID: f.projID, Role: store.RoleDeveloper, CreatedAt: now}
 		if err := f.db.Update(ctx, func(tx *store.Tx) error {
-			for _, u := range []store.User{
+			users := []store.User{
 				{ID: "usr_ed", Email: "ed@example.com", Name: "Ed", Role: store.RoleAdmin, WebAuthnHandle: []byte("ed"), CreatedAt: now},
 				{ID: "usr_auth", Email: "auth@example.com", Name: "Auth", Role: store.RoleDeveloper, WebAuthnHandle: []byte("auth"), CreatedAt: now},
-			} {
-				if err := tx.CreateUser(ctx, u); err != nil {
+			}
+			for i := range users {
+				if err := tx.CreateUser(ctx, users[i]); err != nil {
 					return err
 				}
 			}
@@ -578,7 +579,8 @@ func testPreviewBoundaries(t *testing.T, caps string) {
 							Server:       "srv_A",
 							Zone:         "preview.example.com",
 							DnsProvider:  "cf",
-							RepositoryId: 77, Seed: true,
+							RepositoryId: 77,
+							Seed:         true,
 						},
 					},
 				},
