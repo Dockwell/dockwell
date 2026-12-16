@@ -42,6 +42,7 @@ function baseApi(extra: Api = {}): Api {
 
 const enabledPolicy = create(PreviewPolicySchema, {
   enabled: true,
+  seed: true,
   server: SERVER,
   zone: "preview.example.com",
   maxPreviews: 5,
@@ -245,6 +246,7 @@ describe("App · Previews tab (ADR 0139)", () => {
         { service: "catalog", emptyReason: "update_agent" },
         { service: "users", emptyReason: "login_verification_failed" },
         { service: "warehouse", pending: true },
+        { service: "mysql", emptyReason: "unsafe_setting:--skip-grant-tables" },
       ],
       environmentName: "staging-pr-7-g1",
       branch: "feat/live",
@@ -304,7 +306,9 @@ describe("App · Previews tab (ADR 0139)", () => {
     expect(screen.getByText("Recently closed")).toBeVisible();
     expect(screen.getByText("Old merged PR")).toBeVisible();
     expect(screen.getByTitle("bkp_verified")).toHaveTextContent(/staging backup ·/);
-    expect(screen.getByText("Empty · Update the server agent")).toBeVisible();
+    expect(screen.getByText("Empty · Agent update needed")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Server updates" })).toHaveAttribute("href", `/servers/${SERVER}/updates`);
+    expect(screen.getByText("Empty · Incompatible setting --skip-grant-tables")).toBeVisible();
     expect(screen.getByText("Empty · Login verification failed")).toBeVisible();
     expect(screen.getByText("Restoring backup")).toBeVisible();
 
@@ -529,7 +533,7 @@ describe("App · Previews tab (ADR 0139)", () => {
           listPreviews: () => ({
             previews: [liveShared],
             sourceEnvironmentName: "staging",
-            policy: enabledPolicy,
+            policy: create(PreviewPolicySchema, { ...enabledPolicy, seed: false }),
             activeCount: 1,
             sharedValueCount: 1,
           }),
@@ -541,6 +545,7 @@ describe("App · Previews tab (ADR 0139)", () => {
     expect(await screen.findByText("Deploy, Shared values")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Approve" }));
     const approveDialog = await screen.findByRole("dialog", { name: "Approve pull request #51" });
+    expect(within(approveDialog).queryByRole("switch", { name: "Database seed" })).not.toBeInTheDocument();
     const sharedSwitch = within(approveDialog).getByRole("switch", { name: "Shared values" });
     expect(sharedSwitch).not.toBeChecked();
     expect(

@@ -834,8 +834,11 @@ const (
 // replaced, which its server keeps for 7 days. Change names the change that
 // restores, which it does once (ADR 0033).
 type RestoreSource struct {
-	PreviewSeed *agentv1.PreviewSeedSource `json:",omitempty"`
-	Backup      string                     `json:",omitempty"`
+	// On resume the target may contain an interrupted load. Only a capable
+	// agent can verify or empty it. This flag stays on the control plane.
+	PreviewSeedRetry bool                       `json:"-"`
+	PreviewSeed      *agentv1.PreviewSeedSource `json:",omitempty"`
+	Backup           string                     `json:",omitempty"`
 	// Undoes is a change that restored, for undoing it.
 	Undoes string `json:",omitempty"`
 	Change string `json:",omitempty"`

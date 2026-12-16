@@ -1309,7 +1309,7 @@ func (s *Session) call(ctx context.Context, c *agentv1.Call, fallback time.Durat
 	timeout := time.Until(deadline)
 	for {
 		// Check the actual destination on every attempt, including a session move.
-		if !s.previewSanitizedSeed && needsPreviewSeed(c) {
+		if !s.previewSanitizedSeed && needsPreviewSeed(c) && !s.planOrStartEmpty(ctx, c) {
 			return nil, fault.New(ErrOlderAgent, "update the agent before restoring a preview database")
 		}
 		if prepare != nil {
@@ -1716,6 +1716,11 @@ func (s *Session) Plan(ctx context.Context, desired []resource.Desired) ([]resou
 			return nil, err
 		}
 		steps[i].Ref, steps[i].Alongside, steps[i].Via = want, alongside, via
+		if src := desired[i].Restore; src != nil && src.PreviewSeed != nil && call.Desired[i].Restore == nil {
+			// Keep the approved source on the control plane, even though the
+			// older agent was only asked to plan an ordinary service create.
+			steps[i].Restore = &resource.RestorePlan{Backup: src.Backup, From: src.From, IntoNew: true, PreviewEmptyReason: "update_agent"}
+		}
 		steps[i].RegistryLogin, steps[i].RegistryLoginVersion = logins[i].Name, logins[i].Version
 		// A step that builds names the logins its base images may pull with; the
 		// reading takes them off one Railpack builds (revision.detectBuilds).

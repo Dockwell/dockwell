@@ -19,7 +19,6 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/control/place"
-	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/id"
@@ -578,20 +577,21 @@ type buildPreviewInput struct {
 }
 
 type loadedSource struct {
-	services    []loadedRes[*resourcev1.Service]
-	volumes     map[string]loadedRes[*resourcev1.Volume]
-	variables   map[string]loadedRes[*resourcev1.Variable]
-	secrets     map[string]loadedRes[*resourcev1.Secret]
-	connections map[string]loadedRes[*resourcev1.ConnectionSpec]
-	networks    map[string]loadedRes[*resourcev1.Network]
-	links       []loadedRes[*resourcev1.Link]
-	dbUsers     []loadedRes[*resourcev1.DatabaseUser]
-	routes      []loadedRes[*resourcev1.Route]
-	digests     map[string]string // service ID -> live image digest
-	servers     map[string][]string
-	existing    map[resource.Ref]store.Resource // existing resources in PreviewEnvID on redeploy
-	shared      loadedSharedValues
-	orgID       string
+	services      []loadedRes[*resourcev1.Service]
+	volumes       map[string]loadedRes[*resourcev1.Volume]
+	variables     map[string]loadedRes[*resourcev1.Variable]
+	secrets       map[string]loadedRes[*resourcev1.Secret]
+	connections   map[string]loadedRes[*resourcev1.ConnectionSpec]
+	networks      map[string]loadedRes[*resourcev1.Network]
+	links         []loadedRes[*resourcev1.Link]
+	dbUsers       []loadedRes[*resourcev1.DatabaseUser]
+	routes        []loadedRes[*resourcev1.Route]
+	digests       map[string]string // service ID -> live image digest
+	servers       map[string][]string
+	priorServices map[string]*resourcev1.Service
+	existing      map[resource.Ref]store.Resource // existing resources in PreviewEnvID on redeploy
+	shared        loadedSharedValues
+	orgID         string
 }
 
 type loadedRes[T proto.Message] struct {
@@ -747,7 +747,15 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 			if err != nil {
 				return err
 			}
+			src.priorServices = make(map[string]*resourcev1.Service)
 			for _, r := range inPrev {
+				if r.Kind == string(service.Kind) && r.Spec != nil && slices.Contains(caps, "seed") {
+					spec, err := e.decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+					if err != nil {
+						return err
+					}
+					src.priorServices[r.Name] = spec.(*resourcev1.Service)
+				}
 				src.existing[resource.Ref{Kind: resource.Kind(r.Kind), Scope: r.Scope, Name: r.Name}] = r
 			}
 		}
@@ -1458,10 +1466,10 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 			previewOwned: true,
 		})
 	}
-	if err := previewDatabaseCredentials(in, &src, serviceEdits, generatedLinkSecrets, &linkEdits); err != nil {
+	if err := e.previewSeeds(ctx, in, &src, serviceEdits, createdVolumes, res); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := e.previewSeeds(ctx, in, &src, serviceEdits, createdVolumes, res); err != nil {
+	if err := previewDatabaseCredentials(in, &src, serviceEdits, generatedLinkSecrets, &linkEdits); err != nil {
 		return nil, nil, nil, err
 	}
 	// 5. Copy plain variables referenced by included services (skipping any set by a rebuilt link).
@@ -1541,7 +1549,7 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 			}
 			for as, secName := range orig.GetSecrets() {
 				actual := cmp.Or(secName, as)
-				if generatedLinkSecrets[actual] && dstSvc.GetSecrets()[as] == "" && (!passwordSecrets[actual] || database.Recognise(dstSvc.GetApp().GetImage()) == nil) {
+				if generatedLinkSecrets[actual] && dstSvc.GetSecrets()[as] == "" && (serviceEdits[i].Restore == nil || !passwordSecrets[actual]) {
 					if dstSvc.Secrets == nil {
 						dstSvc.Secrets = map[string]string{}
 					}

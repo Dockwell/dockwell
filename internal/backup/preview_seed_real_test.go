@@ -250,6 +250,12 @@ volumes:
 				if svc.Name == "maria" {
 					audit = "SELECT COUNT(*) FROM mysql.user WHERE User NOT IN ('root','shop','mariadb.sys','PUBLIC')"
 				}
+				if svc.Name == "mysql" {
+					locked := "SELECT COUNT(*) FROM mysql.user WHERE Host='localhost' AND User IN ('mysql.sys','mysql.infoschema','mysql.session') AND account_locked='Y'"
+					if got, ok := query(preview, root, fresh, locked); !ok || got != "3" {
+						t.Fatalf("locked MySQL system accounts: %q", got)
+					}
+				}
 				if got, ok := query(preview, root, fresh, audit); !ok || got != "0" {
 					t.Fatalf("remaining imported accounts: %q", got)
 				}

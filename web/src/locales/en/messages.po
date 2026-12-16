@@ -6263,6 +6263,9 @@ msgstr "{server} is waiting for its agent. It may well be running."
 msgid "Active"
 msgstr "Active"
 
+msgid "Agent update needed"
+msgstr "Agent update needed"
+
 msgid "Approve"
 msgstr "Approve"
 
@@ -6362,6 +6365,15 @@ msgstr "Database seed"
 msgid "Database shared at backup"
 msgstr "Database shared at backup"
 
+msgid "Deployment blocked"
+msgstr "Deployment blocked"
+
+msgid "Deployment discarded"
+msgstr "Deployment discarded"
+
+msgid "Deployment failed"
+msgstr "Deployment failed"
+
 msgid "Different database release"
 msgstr "Different database release"
 
@@ -6394,6 +6406,9 @@ msgstr "Grant Pull requests (read and write) on GitHub to post preview comments 
 
 msgid "Grant Pull requests permission on GitHub to open pull request previews."
 msgstr "Grant Pull requests permission on GitHub to open pull request previews."
+
+msgid "Incompatible setting {setting}"
+msgstr "Incompatible setting {setting}"
 
 msgid "Limit"
 msgstr "Limit"
@@ -6536,6 +6551,9 @@ msgstr "Seed access wasn’t granted"
 msgid "Seeding is off"
 msgstr "Seeding is off"
 
+msgid "Server updates"
+msgstr "Server updates"
+
 msgid "Set up preview rules"
 msgstr "Set up preview rules"
 
@@ -6559,9 +6577,6 @@ msgstr "Unverified backup origin"
 
 msgid "Update permissions on GitHub"
 msgstr "Update permissions on GitHub"
-
-msgid "Update the server agent"
-msgstr "Update the server agent"
 
 msgid "View deploy"
 msgstr "View deploy"
@@ -13270,9 +13285,6 @@ msgstr "Runs on {archList} alone."
 
 msgid "Runs without access control, so every app on it reaches every other's data"
 msgstr "Runs without access control, so every app on it reaches every other's data"
-
-msgid "Server updates"
-msgstr "Server updates"
 
 msgid "Set a host, address or URL with a managed host before connecting across servers"
 msgstr "Set a host, address or URL with a managed host before connecting across servers"
@@ -24621,9 +24633,6 @@ msgstr "Writable layers"
 
 msgid "Agent disconnected"
 msgstr "Agent disconnected"
-
-msgid "Agent update needed"
-msgstr "Agent update needed"
 
 msgid "Docker isn't answering"
 msgstr "Docker isn't answering"

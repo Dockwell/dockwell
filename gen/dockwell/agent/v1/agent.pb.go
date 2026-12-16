@@ -13273,8 +13273,10 @@ type PreviewSeedSource struct {
 	Users         []*PreviewSeedUser `protobuf:"bytes,4,rep,name=users,proto3" json:"users,omitempty"`
 	EmptyReason   string             `protobuf:"bytes,5,opt,name=empty_reason,json=emptyReason,proto3" json:"empty_reason,omitempty"`
 	ReservedBytes int64              `protobuf:"varint,6,opt,name=reserved_bytes,json=reservedBytes,proto3" json:"reserved_bytes,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Concurrent restores on this server, excluding this service and change.
+	OtherReservedBytes int64 `protobuf:"varint,7,opt,name=other_reserved_bytes,json=otherReservedBytes,proto3" json:"other_reserved_bytes,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *PreviewSeedSource) Reset() {
@@ -13345,6 +13347,13 @@ func (x *PreviewSeedSource) GetEmptyReason() string {
 func (x *PreviewSeedSource) GetReservedBytes() int64 {
 	if x != nil {
 		return x.ReservedBytes
+	}
+	return 0
+}
+
+func (x *PreviewSeedSource) GetOtherReservedBytes() int64 {
+	if x != nil {
+		return x.OtherReservedBytes
 	}
 	return 0
 }
@@ -30905,14 +30914,15 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x0fimport_filename\x18\xda\x03 \x01(\tR\x0eimportFilename\x12$\n" +
 	"\rimport_format\x18\xdb\x03 \x01(\tR\fimportFormat\x12\x1c\n" +
 	"\thost_path\x18\xf8\x03 \x01(\tR\bhostPath\x12H\n" +
-	"\fpreview_seed\x18\xee\x05 \x01(\v2$.dockwell.agent.v1.PreviewSeedSourceR\vpreviewSeed\"\xfd\x01\n" +
+	"\fpreview_seed\x18\xee\x05 \x01(\v2$.dockwell.agent.v1.PreviewSeedSourceR\vpreviewSeed\"\xaf\x02\n" +
 	"\x11PreviewSeedSource\x12\x16\n" +
 	"\x06sha256\x18\x01 \x01(\tR\x06sha256\x12!\n" +
 	"\fstored_bytes\x18\x02 \x01(\x03R\vstoredBytes\x12)\n" +
 	"\x10storage_identity\x18\x03 \x01(\tR\x0fstorageIdentity\x128\n" +
 	"\x05users\x18\x04 \x03(\v2\".dockwell.agent.v1.PreviewSeedUserR\x05users\x12!\n" +
 	"\fempty_reason\x18\x05 \x01(\tR\vemptyReason\x12%\n" +
-	"\x0ereserved_bytes\x18\x06 \x01(\x03R\rreservedBytes\"A\n" +
+	"\x0ereserved_bytes\x18\x06 \x01(\x03R\rreservedBytes\x120\n" +
+	"\x14other_reserved_bytes\x18\a \x01(\x03R\x12otherReservedBytes\"A\n" +
 	"\x0fPreviewSeedUser\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
 	"\bdatabase\x18\x02 \x01(\tR\bdatabase\"N\n" +

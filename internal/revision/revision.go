@@ -4400,7 +4400,13 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 				fmt.Fprintf(fp, "  %s|%d|%s|%s|%t\n", c.Path, c.Op, c.From, c.To, c.Sensitive)
 			}
 			if r := s.Restore; r != nil {
-				fmt.Fprintf(fp, "  restore %s|%s|%s|%s|%d|%d|%v|%s|%s\n", r.Backup, r.Undoes, r.Method, r.Database, r.Taken.UnixNano(), r.Size, r.Stops, r.WrittenBy, r.RunsOn)
+				// The selected backup is fixed. A preview can fall back to empty
+				// on a newer plan if its agent or available space changed.
+				if r.IntoNew && with.previewProvenance != nil {
+					fmt.Fprintf(fp, "  preview seed %s\n", r.Backup)
+				} else {
+					fmt.Fprintf(fp, "  restore %s|%s|%s|%s|%d|%d|%v|%s|%s\n", r.Backup, r.Undoes, r.Method, r.Database, r.Taken.UnixNano(), r.Size, r.Stops, r.WrittenBy, r.RunsOn)
+				}
 				name, err := e.stoppedRestoreDatabase(ctx, server, s)
 				if err != nil {
 					return nil, err
@@ -7013,6 +7019,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			src, _ := resource.RestoreOf(callCtx)
 			if src.PreviewSeed != nil {
 				svc, _ := desired.(*resourcev1.Service)
+				src.PreviewSeedRetry = it.unfinished[q.server] != nil
 				src, err = e.admitPreviewSeed(callCtx, plan.PreviewDeployGuard, step, svc, src)
 				callCtx = resource.WithRestore(callCtx, src)
 			}
@@ -8139,7 +8146,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 	if errors.Is(err, ErrPreviewDeployBlocked) {
 		// We own the interrupted change and the guard forbids dispatch.
 		// A later retry must obtain its own reservation.
-		err = errors.Join(err, e.db.Update(ctx, func(tx *store.Tx) error { return tx.ReleasePreviewSeeds(ctx, changeID) }))
+		err = errors.Join(err, e.db.Update(ctx, func(tx *store.Tx) error { return tx.ReleasePreviewSeeds(ctx, changeID, "change_blocked") }))
 	}
 	if err != nil || c.State != store.ChangeApplying {
 		e.letGo(ctx, changeID)

@@ -2350,6 +2350,8 @@ message PreviewSeedSource {
   repeated PreviewSeedUser users = 4;
   string empty_reason = 5;
   int64 reserved_bytes = 6;
+  // Concurrent restores on this server, excluding this service and change.
+  int64 other_reserved_bytes = 7;
 }
 
 // PreviewSeedUser names a rebuilt link, never a password.

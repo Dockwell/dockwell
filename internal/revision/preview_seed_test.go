@@ -3,6 +3,7 @@
 package revision
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -181,7 +182,7 @@ func TestPreviewSourceCredentialsStayOut(t *testing.T) {
 	src := &loadedSource{}
 	for _, tc := range []struct{ image, key string }{{"postgres:17", "POSTGRES_PASSWORD"}, {"mysql:8.4", "MYSQL_ROOT_PASSWORD"}, {"mariadb:11.4", "MARIADB_ROOT_PASSWORD"}} {
 		t.Run(tc.image, func(t *testing.T) {
-			svc := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: tc.image, Env: map[string]string{tc.key: "source-password", "POSTGRES_HOST_AUTH_METHOD": "trust", "MYSQL_ALLOW_EMPTY_PASSWORD": "yes"}}}, Secrets: map[string]string{tc.key: "SHARED"}, Variables: map[string]string{tc.key + "_FILE": "PW_FILE"}}
+			svc := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: tc.image, Env: map[string]string{tc.key: "source-password", "MYSQL_ALLOW_EMPTY_PASSWORD": "yes"}}}, Secrets: map[string]string{tc.key: "SHARED"}, Variables: map[string]string{tc.key + "_FILE": "PW_FILE"}}
 			src.services = []loadedRes[*resourcev1.Service]{{spec: svc}}
 			secrets, vars := previewPasswordRefs(src)
 			if !secrets["SHARED"] || !vars["PW_FILE"] {
@@ -191,7 +192,7 @@ func TestPreviewSourceCredentialsStayOut(t *testing.T) {
 			for _, env := range []string{"env_g1", "env_g2"} {
 				preview := proto.CloneOf(svc)
 				var edits []Edit
-				if err := previewDatabaseCredentials(buildPreviewInput{PreviewEnvID: env}, src, []Edit{{Ref: resource.Ref{Name: "db"}, Spec: preview}}, map[string]bool{}, &edits); err != nil {
+				if err := previewDatabaseCredentials(buildPreviewInput{PreviewEnvID: env}, src, []Edit{{Ref: resource.Ref{Name: "db"}, Spec: preview, Restore: &resource.RestoreSource{}}}, map[string]bool{}, &edits); err != nil {
 					t.Fatal(err)
 				}
 				if len(edits) != 1 || preview.GetSecrets()[tc.key] != edits[0].Ref.Name || len(preview.GetVariables()) != 0 || len(preview.GetApp().GetEnv()) != 0 {
@@ -204,5 +205,82 @@ func TestPreviewSourceCredentialsStayOut(t *testing.T) {
 				previous = pw
 			}
 		})
+	}
+}
+
+func TestPreviewSQLSettings(t *testing.T) {
+	for _, seed := range []bool{false, true} {
+		svc := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{
+			Image: "postgres:17", Command: []string{"postgres", "-p", "5433", "-c", "shared_preload_libraries=pg_stat_statements"},
+			Entrypoint: []string{"/usr/local/bin/docker-entrypoint.sh"}, User: "postgres", Env: map[string]string{"POSTGRES_INITDB_ARGS": "--locale=C"},
+		}}}
+		expected := proto.CloneOf(svc)
+		ed := Edit{Ref: resource.Ref{Name: "db"}, Spec: svc}
+		if seed {
+			ed.Restore = &resource.RestoreSource{}
+		}
+		var edits []Edit
+		if err := previewDatabaseCredentials(buildPreviewInput{CreateNewEnv: true, PreviewEnvID: "preview"}, &loadedSource{}, []Edit{ed}, map[string]bool{}, &edits); err != nil {
+			t.Fatal(err)
+		}
+		if !proto.Equal(expected.GetApp(), svc.GetApp()) || !seed && (!proto.Equal(expected, svc) || len(edits) != 0) || seed && len(edits) != 1 {
+			t.Errorf("seed=%v, changed SQL configuration: %v", seed, svc)
+		}
+	}
+}
+
+func TestPreviewRefusesAuthenticationOverrides(t *testing.T) {
+	for _, tc := range []struct {
+		image   string
+		cmd     []string
+		setting string
+	}{
+		{"mysql:8.4", []string{"mysqld", "--skip-grant-tables"}, "--skip-grant-tables"},
+		{"mariadb:11.4", []string{"--skip_networking=0"}, "--skip-networking"},
+		{"postgres:17", []string{"postgres", "-c", "hba_file=/tmp/auth"}, "hba_file"},
+		{"postgres:17", []string{"-cpassword_encryption=md5"}, "password_encryption"},
+		{"mysql:8.4", []string{"--authentication-policy=x"}, "--authentication-policy"},
+		{"mysql:8.4", []string{"--default-authentication-plugin=x"}, "--default-authentication-plugin"},
+	} {
+		app := &resourcev1.Container{Image: tc.image, Command: tc.cmd}
+		svc := &resourcev1.Service{Runs: &resourcev1.Service_App{App: app}}
+		edits := []Edit{{Ref: resource.Ref{Name: "db"}, Spec: svc}}
+		src := &loadedSource{links: []loadedRes[*resourcev1.Link]{{rec: store.Resource{Name: "db"}, spec: &resourcev1.Link{MeetsEnvironment: "env_external"}}}}
+		in := buildPreviewInput{PullRequest: 5, CreateNewEnv: true, Policy: &resourcev1.PreviewPolicy{Seed: true}, BaseRepositoryID: 1, HeadRepositoryID: 1, Capabilities: []string{"deploy", "seed"}}
+		var result PreviewPlanResult
+		if err := (&Engine{}).previewSeeds(t.Context(), in, src, edits, nil, &result); err != nil || len(result.Seeds) != 2 || result.Seeds[0].Service == result.Seeds[1].Service || result.Seeds[1].Result != "unsafe_setting:"+tc.setting || edits[0].Restore != nil || !slices.Equal(app.GetCommand(), tc.cmd) {
+			t.Errorf("%s: %+v, %v", tc.setting, result.Seeds, err)
+		}
+	}
+}
+
+func TestPreviewSeedVariableSettingsAndRedeploy(t *testing.T) {
+	src := &loadedSource{variables: map[string]loadedRes[*resourcev1.Variable]{"db_user": {spec: &resourcev1.Variable{Value: "shop"}}, "args": {spec: &resourcev1.Variable{Value: "--locale=C --auth-host=trust"}}}}
+	for image, key := range map[string]string{"postgres:17": "POSTGRES_USER", "mysql:8.4": "MYSQL_USER", "mariadb:11.4": "MARIADB_USER"} {
+		svc := &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: image}}, Variables: map[string]string{key: "db_user"}}
+		if previewConfiguredUser(src, svc) != "shop" {
+			t.Fatalf("%s: variable not resolved", image)
+		}
+		if key != "POSTGRES_USER" {
+			if previewBootstrap(src, svc) != "root" {
+				t.Fatal("MySQL app user treated as root")
+			}
+			continue
+		}
+		if previewBootstrap(src, svc) != "shop" {
+			t.Fatal("custom bootstrap user missed")
+		}
+		svc.Variables["POSTGRES_INITDB_ARGS"] = "args"
+		if previewUnsafeSetting(src, svc) != "--auth-host" {
+			t.Fatal("missed variable auth override")
+		}
+		delete(svc.Variables, "POSTGRES_INITDB_ARGS")
+		prior := proto.CloneOf(svc)
+		prior.Secrets = map[string]string{"POSTGRES_PASSWORD": previewRootSecret("preview", "db"), "DOCKWELL_PREVIEW_PASSWORD_0": "linkSecret"}
+		src.priorServices = map[string]*resourcev1.Service{"db": prior}
+		var links []Edit
+		if err := previewDatabaseCredentials(buildPreviewInput{PreviewEnvID: "preview"}, src, []Edit{{Ref: resource.Ref{Name: "db"}, Spec: svc}}, map[string]bool{"linkSecret": true}, &links); err != nil || len(links) != 0 || !proto.Equal(prior, svc) {
+			t.Fatalf("redeploy changed service: %v %v", svc, err)
+		}
 	}
 }

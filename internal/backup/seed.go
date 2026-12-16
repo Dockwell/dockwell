@@ -453,23 +453,27 @@ func (r *Runner) seedDump(ctx context.Context, s Seed, t volume.Target, m *Manif
 		return fmt.Errorf("can't make %s ready: %w", s.From.Name, err)
 	}
 	app := s.App
+	settings := app.GetEnv()
 	if s.Preview != nil {
-		// Use only the image's entrypoint and bootstrap settings. In particular,
-		// a source command or link password must never reach the isolated loader.
-		env := map[string]string{}
-		for _, key := range []string{"PGDATA", "POSTGRES_USER", "POSTGRES_PASSWORD", "MYSQL_ROOT_PASSWORD", "MARIADB_ROOT_PASSWORD"} {
-			if v := app.GetEnv()[key]; v != "" {
-				env[key] = v
+		// Pass the image's initialization settings, never unrelated app
+		// secrets, client connection overrides or the link passwords.
+		settings = map[string]string{}
+		for _, key := range []string{"PGDATA", "PGPORT", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "POSTGRES_INITDB_WALDIR", "MYSQL_ROOT_PASSWORD", "MYSQL_DATABASE", "MARIADB_ROOT_PASSWORD", "MARIADB_DATABASE", "LANG", "LC_ALL", "TZ"} {
+			if v, ok := app.GetEnv()[key]; ok {
+				settings[key] = v
 			}
 		}
 		if k.name == "PostgreSQL" {
-			env["POSTGRES_INITDB_ARGS"] = "--auth-host=scram-sha-256"
+			// initdb otherwise trusts loopback even with a password. The
+			// verified volume retains this rule when the service starts.
+			settings["POSTGRES_INITDB_ARGS"] = strings.TrimSpace(app.GetEnv()["POSTGRES_INITDB_ARGS"] + " --auth-host=scram-sha-256")
+		} else if p := engines.FlagValue(app.GetCommand(), "--port"); p != "" {
+			settings["MYSQL_TCP_PORT"] = p
 		}
-		app = &resourcev1.Container{Image: app.GetImage(), Env: env}
 	}
-	env := make([]string, 0, len(app.GetEnv()))
-	for _, name := range slices.Sorted(maps.Keys(app.GetEnv())) {
-		env = append(env, name+"="+app.GetEnv()[name])
+	env := make([]string, 0, len(settings))
+	for _, name := range slices.Sorted(maps.Keys(settings)) {
+		env = append(env, name+"="+settings[name])
 	}
 	req := &docker.CreateRequest{
 		Config: docker.Config{
@@ -480,6 +484,9 @@ func (r *Runner) seedDump(ctx context.Context, s Seed, t volume.Target, m *Manif
 			NetworkMode: "none",
 			Mounts:      []docker.Mount{{Type: "volume", Source: t.Name, Target: s.target()}},
 		},
+	}
+	if s.Preview != nil && app.GetNoEntrypoint() {
+		req.Entrypoint = []string{}
 	}
 	port := ""
 	if k.portFlags {

@@ -27,7 +27,7 @@ func TestPreviewSeedReservations(t *testing.T) {
 				var ok bool
 				err := db.Update(ctx, func(tx *store.Tx) error {
 					var err error
-					ok, err = tx.ReservePreviewSeed(ctx, change, change, "db", "s", 60, 100)
+					_, ok, err = tx.ReservePreviewSeed(ctx, change, change, "db", "s", 60, 100)
 					return err
 				})
 				done <- attempt{change, ok, err}
@@ -44,7 +44,7 @@ func TestPreviewSeedReservations(t *testing.T) {
 		seed := store.PreviewSeed{Service: "db", BackupID: "bak", TakenAt: time.Now().UTC().Truncate(time.Millisecond)}
 		if err := db.Update(ctx, func(tx *store.Tx) error {
 			reserve := func(change, service, server string, want bool) {
-				ok, err := tx.ReservePreviewSeed(ctx, change, change, service, server, 60, 100)
+				_, ok, err := tx.ReservePreviewSeed(ctx, change, change, service, server, 60, 100)
 				if err != nil || ok != want {
 					t.Fatalf("reserve %s %s on %s = %v, %v", change, service, server, ok, err)
 				}
@@ -91,7 +91,7 @@ func TestPreviewReservationTeardownRecovery(t *testing.T) {
 				return err
 			}
 			reserve := func(change string, want bool) {
-				ok, err := tx.ReservePreviewSeed(ctx, change, p.EnvironmentID, "db", "srv", 60, 100)
+				_, ok, err := tx.ReservePreviewSeed(ctx, change, p.EnvironmentID, "db", "srv", 60, 100)
 				if err != nil || ok != want {
 					t.Fatalf("%s: %v %v", change, ok, err)
 				}
@@ -110,7 +110,7 @@ func TestPreviewReservationTeardownRecovery(t *testing.T) {
 					return err
 				}
 				reserve("other", true)
-				if err := tx.ReleasePreviewSeeds(ctx, "other"); err != nil {
+				if err := tx.ReleasePreviewSeeds(ctx, "other", "change_blocked"); err != nil {
 					return err
 				}
 				reserve("chg_restore", true)
@@ -118,6 +118,66 @@ func TestPreviewReservationTeardownRecovery(t *testing.T) {
 			return nil
 		}); err != nil {
 			t.Fatal(err)
+		}
+	})
+}
+
+func TestPreviewSeedDispatchCountsOnlyOtherLiveReservations(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		ctx := t.Context()
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			// B planned with 200 free. C finished and used 100. A now owns
+			// 60, so B must deduct 60 even though its stale plan admits it.
+			reserve := func(change string, need, free, wantOthers int64) {
+				others, ok, err := tx.ReservePreviewSeed(ctx, change, change, "db", "server", need, free)
+				if err != nil || !ok || others != wantOthers {
+					t.Fatalf("%s: others=%d, admitted=%v, err=%v", change, others, ok, err)
+				}
+			}
+			reserve("C", 100, 200, 0)
+			if err := tx.FinishPreviewSeed(ctx, "C", "db", "verified"); err != nil {
+				return err
+			}
+			reserve("A", 60, 100, 0)
+			reserve("B", 60, 200, 60)
+			reserve("B", 60, 200, 60)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestPreviewSeedStoppedChange(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		ctx := t.Context()
+		for state, want := range map[string]string{store.ChangeFailed: "change_failed", store.ChangeDiscarded: "change_discarded", "blocked": "change_blocked"} {
+			if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+				if err := tx.CreateChange(ctx, store.Change{ID: state, Actor: "test", Summary: "Restore", State: store.ChangeApplying, CreatedAt: time.Now(), Plan: []byte("{}")}); err != nil {
+					return err
+				}
+				for _, seed := range []store.PreviewSeed{{Service: "a"}, {Service: "b", Result: "verified"}} {
+					if err := tx.PutPreviewSeed(ctx, state, state, seed); err != nil {
+						return err
+					}
+				}
+				if state == "blocked" {
+					if err := tx.ReleasePreviewSeeds(ctx, state, "change_blocked"); err != nil {
+						return err
+					}
+				} else if err := tx.SetChangeState(ctx, state, state, "", time.Time{}); err != nil {
+					return err
+				}
+				rows, err := tx.PreviewSeeds(ctx, state)
+				if err != nil || len(rows) != 2 || rows[0].Result != want || rows[1].Result != "verified" {
+					t.Fatalf("%s: %+v, %v", state, rows, err)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
 		}
 	})
 }

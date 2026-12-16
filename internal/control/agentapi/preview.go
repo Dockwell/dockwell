@@ -3,10 +3,14 @@
 package agentapi
 
 import (
+	"context"
+
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/resource"
 )
 
 // PreviewStorage reports whether the agent supports preview storage identity,
@@ -49,4 +53,33 @@ func needsPreviewSeed(c *agentv1.Call) bool {
 		}
 	}
 	return c.GetApply().GetDesired().GetRestore().GetPreviewSeed() != nil
+}
+
+// planOrStartEmpty handles an agent downgrade after approval, including a
+// session move. Remove both halves of the restore before the call can go on
+// the wire. A possibly interrupted load needs the sanitizer, even on retry.
+func (s *Session) planOrStartEmpty(ctx context.Context, call *agentv1.Call) bool {
+	if !s.previewStorage {
+		return false
+	}
+	if plan := call.GetPlan(); plan != nil {
+		for _, d := range plan.GetDesired() {
+			if d.GetRestore().GetPreviewSeed() != nil {
+				if d.GetResource().GetKind() != "service" {
+					return false
+				}
+				d.Restore = nil
+			}
+		}
+		return true
+	}
+	a := call.GetApply()
+	src, _ := resource.RestoreOf(ctx)
+	if src.PreviewSeedRetry || a.GetDesired().GetResource().GetKind() != "service" || a.GetStep().GetAction() != dockwellv1.PlanAction_PLAN_ACTION_CREATE || !a.GetStep().GetRestore().GetIntoNew() {
+		return false
+	}
+	a.Desired.Restore = nil
+	a.Step.Restore = nil
+	resource.Report(ctx, resource.Outcome{PreviewSeedResult: "update_agent"})
+	return true
 }

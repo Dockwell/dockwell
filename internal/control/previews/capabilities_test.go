@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -119,9 +120,11 @@ func testCapabilityGeneration(t *testing.T, seed bool) {
 	runner := &backup.Runner{Client: client, Root: t.TempDir(), Binary: helper}
 	const path = "/var/lib/postgresql/data"
 	image, target := "nginx:1.27", "/data"
+	var command []string
 	first, second := []string{"deploy"}, []string{"deploy", "shared-values"}
 	if seed {
 		image, target = "postgres:17", path
+		command = []string{"postgres", "-p", "5433", "-c", "shared_preload_libraries=pg_stat_statements"}
 		first, second = []string{"deploy", "seed"}, []string{"deploy"}
 		engDocker.Registry[image] = dockertest.Image{Config: docker.Config{Cmd: []string{"postgres"}}, Exec: func(x dockertest.Exec) int {
 			cmd := strings.Join(x.Cmd, " ")
@@ -162,7 +165,7 @@ func testCapabilityGeneration(t *testing.T, seed bool) {
 			Server: "srv_1", Values: keeper,
 			Drivers: resource.NewRegistry(
 				&containers, &service.Driver{Containers: containers, Movers: runner},
-				&volume.Driver{Runtime: &volume.Docker{Client: client, Kept: kept}},
+				&volume.Driver{Runtime: &volume.Docker{Client: client, Kept: kept}, Restores: runner},
 				&network.Driver{Client: client}, &route.Driver{Ingress: &capNoopIngress{}},
 			),
 		},
@@ -237,7 +240,7 @@ func testCapabilityGeneration(t *testing.T, seed bool) {
 		Edits: []revision.Edit{
 			{Ref: resource.Ref{Kind: volume.Kind, Scope: stagingID, Name: "data"}, Spec: &resourcev1.Volume{}, Servers: []string{"srv_1"}},
 			{Ref: resource.Ref{Kind: service.Kind, Scope: stagingID, Name: "web"}, Spec: &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{
-				Image: image, Mounts: []*resourcev1.Mount{{Source: &resourcev1.Mount_Volume{Volume: "data"}, Target: target}},
+				Image: image, Command: command, Mounts: []*resourcev1.Mount{{Source: &resourcev1.Mount_Volume{Volume: "data"}, Target: target}},
 			}}}, Servers: []string{"srv_1"}},
 		},
 	})
@@ -336,6 +339,13 @@ func testCapabilityGeneration(t *testing.T, seed bool) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		c, err := client.ServiceContainer(ctx, docker.Project(p.EnvironmentID), "web")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(c.Config.Cmd, command) {
+			t.Fatalf("generation %d lost its custom port or command: %v", p.Generation, c.Config.Cmd)
+		}
 		file := filepath.Join(engDocker.VolumeDir(strings.ToLower(p.EnvironmentID)+"_data"), "data.sql")
 		b, err := os.ReadFile(file)
 		if want == "verified" && (err != nil || !strings.Contains(string(b), "CREATE TABLE notes")) || want != "verified" && !os.IsNotExist(err) {
@@ -367,6 +377,17 @@ func testCapabilityGeneration(t *testing.T, seed bool) {
 	}
 
 	checkSeed(g1, "verified")
+	checkMarkers := func(want int) {
+		t.Helper()
+		if !seed {
+			return
+		}
+		markers, err := filepath.Glob(filepath.Join(runner.Root, g1.EnvironmentID, "data", "restore-into-*.json"))
+		if err != nil || len(markers) != want {
+			t.Fatalf("generation 1 seed markers: %v %v, want %d", markers, err, want)
+		}
+	}
+	checkMarkers(1)
 	commitB := strings.Repeat("b", 40)
 	gh.SetPullRequest(ghtest.PullRequest{Repo: "acme/web", Number: 55, Title: "Cap test", State: "open", Branch: "feat/caps", HeadSHA: commitB, HeadRepoID: repoID, BaseRepoID: repoID, Author: "dev"})
 	if err := db.Update(ctx, func(tx *store.Tx) error {
@@ -393,6 +414,7 @@ func testCapabilityGeneration(t *testing.T, seed bool) {
 	if engDocker.Volume(g1Vol) != nil {
 		t.Fatalf("g1 volume %s was not removed when capability change started g2", g1Vol)
 	}
+	checkMarkers(0)
 	g2Vol := strings.ToLower(g2.EnvironmentID) + "_data"
 	if engDocker.Volume(g2Vol) == nil {
 		t.Fatalf("expected fresh g2 volume %s to exist", g2Vol)

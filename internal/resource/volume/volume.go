@@ -654,7 +654,15 @@ func (d *Driver) Apply(ctx context.Context, step resource.Step, desired proto.Me
 		if step.StorageIdentity != "" {
 			ctx = context.WithValue(ctx, previewStorageIdentityKey{}, step.StorageIdentity)
 		}
-		return d.Runtime.Delete(ctx, t)
+		if err := d.Runtime.Delete(ctx, t); err != nil {
+			return err
+		}
+		if step.StorageIdentity != "" {
+			if cleaner, ok := d.Restores.(interface{ ForgetPreviewSeeds(resource.Ref) error }); ok {
+				return cleaner.ForgetPreviewSeeds(step.Ref)
+			}
+		}
+		return nil
 	case resource.ActionUpdate, resource.ActionReplace:
 		return fmt.Errorf("docker can't change the volume %s once it is made", t.Name)
 	case resource.ActionNone:

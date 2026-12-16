@@ -6258,6 +6258,9 @@ msgstr "{server} 正在等待代理连接。它可能仍在运行。"
 msgid "Active"
 msgstr "运行中"
 
+msgid "Agent update needed"
+msgstr "需要更新代理"
+
 msgid "Approve"
 msgstr "批准"
 
@@ -6357,6 +6360,15 @@ msgstr "数据库初始数据"
 msgid "Database shared at backup"
 msgstr "备份时数据库已共享"
 
+msgid "Deployment blocked"
+msgstr "部署受阻"
+
+msgid "Deployment discarded"
+msgstr "部署已放弃"
+
+msgid "Deployment failed"
+msgstr "部署失败"
+
 msgid "Different database release"
 msgstr "数据库版本不同"
 
@@ -6389,6 +6401,9 @@ msgstr "在 GitHub 上授予 Pull requests（读写）权限，以便在拉取�
 
 msgid "Grant Pull requests permission on GitHub to open pull request previews."
 msgstr "在 GitHub 上授予 Pull requests 权限即可创建拉取请求预览。"
+
+msgid "Incompatible setting {setting}"
+msgstr "设置 {setting} 不兼容"
 
 msgid "Limit"
 msgstr "限速"
@@ -6531,6 +6546,9 @@ msgstr "未授权使用初始数据"
 msgid "Seeding is off"
 msgstr "未启用初始数据"
 
+msgid "Server updates"
+msgstr "服务器更新"
+
 msgid "Set up preview rules"
 msgstr "设置预览规则"
 
@@ -6554,9 +6572,6 @@ msgstr "备份来源未经验证"
 
 msgid "Update permissions on GitHub"
 msgstr "在 GitHub 更新权限"
-
-msgid "Update the server agent"
-msgstr "更新服务器代理"
 
 msgid "View deploy"
 msgstr "查看部署"
@@ -13265,9 +13280,6 @@ msgstr "只能在 {archList} 上运行。"
 
 msgid "Runs without access control, so every app on it reaches every other's data"
 msgstr "此数据库没有访问控制，应用可访问彼此的数据"
-
-msgid "Server updates"
-msgstr "服务器更新"
 
 msgid "Set a host, address or URL with a managed host before connecting across servers"
 msgstr "跨服务器连接前，请设置主机、地址或使用受管理主机名的 URL"
@@ -24616,9 +24628,6 @@ msgstr "可写层"
 
 msgid "Agent disconnected"
 msgstr "代理已断开连接"
-
-msgid "Agent update needed"
-msgstr "需要更新代理"
 
 msgid "Docker isn't answering"
 msgstr "Docker 无响应"

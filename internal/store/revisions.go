@@ -494,7 +494,11 @@ func (t *RevisionTx) SetChangeState(ctx context.Context, changeID, state, errTex
 		return ErrNotFound
 	}
 	if state != ChangeApplying {
-		return t.ReleasePreviewSeeds(ctx, changeID)
+		reason := "change_failed"
+		if state == ChangeDiscarded {
+			reason = "change_discarded"
+		}
+		return t.ReleasePreviewSeeds(ctx, changeID, reason)
 	}
 	return nil
 }

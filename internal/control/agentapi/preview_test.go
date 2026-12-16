@@ -7,9 +7,11 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/volume"
 )
@@ -94,5 +96,39 @@ func TestPreviewStorageAloneNeverDispatchesSeed(t *testing.T) {
 		if _, err := s.call(t.Context(), c, 1, nil); !errors.Is(err, ErrOlderAgent) || sent != 0 {
 			t.Fatalf("old agent: %d calls, %v", sent, err)
 		}
+	}
+}
+
+func TestPreviewSeedDowngradeStartsEmpty(t *testing.T) {
+	a := NewAgents(resource.NewRegistry(&volume.Driver{}), slog.New(slog.DiscardHandler))
+	var s *Session
+	sent := 0
+	s = a.open("srv_1", "hz", &agentv1.Hello{PreviewStorage: true}, func(msg *agentv1.ConnectResponse) error {
+		c := msg.GetCall()
+		sent++
+		if needsPreviewSeed(c) || c.GetApply().GetStep().GetRestore() != nil || c.GetApply().GetDesired().GetRestore() != nil {
+			t.Error("restore sent to downgraded agent")
+		}
+		s.deliver(&agentv1.CallResult{Id: c.GetId()})
+		return nil
+	})
+	newDesired := func() *agentv1.DesiredResource {
+		return &agentv1.DesiredResource{Resource: &dockwellv1.ResourceRef{Kind: "service"}, Restore: &agentv1.RestoreSource{PreviewSeed: &agentv1.PreviewSeedSource{}}}
+	}
+	newApply := func() *agentv1.Call {
+		return &agentv1.Call{Call: &agentv1.Call_Apply{Apply: &agentv1.ApplyCall{Desired: newDesired(), Step: &dockwellv1.PlanStep{Action: dockwellv1.PlanAction_PLAN_ACTION_CREATE, Restore: &dockwellv1.RestorePlan{IntoNew: true}}}}}
+	}
+	result := ""
+	ctx := resource.WithOutcome(t.Context(), func(o resource.Outcome) { result = o.PreviewSeedResult })
+	plan := &agentv1.Call{Call: &agentv1.Call_Plan{Plan: &agentv1.PlanCall{Desired: []*agentv1.DesiredResource{newDesired()}}}}
+	if _, err := s.call(ctx, plan, time.Second, nil); err != nil || plan.GetPlan().GetDesired()[0].GetRestore() != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if _, err := s.call(ctx, newApply(), time.Second, nil); err != nil || sent != 2 || result != "update_agent" {
+		t.Fatalf("apply: sent %d, %q, %v", sent, result, err)
+	}
+	ctx = resource.WithRestore(ctx, resource.RestoreSource{PreviewSeedRetry: true})
+	if _, err := s.call(ctx, newApply(), time.Second, nil); !errors.Is(err, ErrOlderAgent) || sent != 2 {
+		t.Fatalf("previously interrupted loader bypassed: %v", err)
 	}
 }

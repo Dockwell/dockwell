@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,7 +33,7 @@ func TestPreviewRestoreAdmission(t *testing.T) {
 
 func TestPreviewSeedVerificationBeforePublication(t *testing.T) {
 	for _, tc := range []struct{ scenario, want string }{
-		{"clean", "verified"}, {"interrupted", "verified"}, {"unverified", "login_verification_failed"}, {"no_answer", "login_verification_failed"}, {"disk_shrank", "insufficient_space"}, {"load_failed", "restore_failed"}, {"became_shared", "shared_database"}, {"wrong_release", "different_release"}, {"another_generation", "refused"},
+		{"clean", "verified"}, {"custom_port", "verified"}, {"verified_before_crash", "verified"}, {"other_restore", "insufficient_space"}, {"auth_override", "unsafe_setting:--auth-host"}, {"interrupted", "verified"}, {"unverified", "login_verification_failed"}, {"no_answer", "login_verification_failed"}, {"disk_shrank", "insufficient_space"}, {"load_failed", "restore_failed"}, {"became_shared", "shared_database"}, {"wrong_release", "different_release"}, {"another_generation", "refused"},
 	} {
 		t.Run(tc.scenario, func(t *testing.T) {
 			b, s, source := seedBench(t, false)
@@ -54,8 +55,21 @@ func TestPreviewSeedVerificationBeforePublication(t *testing.T) {
 				s.App.Image = "postgres:16"
 			}
 			s.App.Image += "@sha256:" + strings.Repeat("3", 64)
+			if tc.scenario == "custom_port" {
+				s.App.Command = []string{"postgres", "-p", "5433", "-c", "shared_preload_libraries=pg_stat_statements"}
+				s.App.Entrypoint = []string{"docker-entrypoint.sh"}
+				s.App.User = "postgres"
+				s.App.Env["POSTGRES_INITDB_ARGS"] = "--locale=C"
+			}
+			if tc.scenario == "auth_override" {
+				s.App.Env["POSTGRES_INITDB_ARGS"] = "--auth-host=trust"
+			}
 			var queries []string
 			b.engine.AddLocalImage("postgres@sha256:"+strings.Repeat("3", 64), dockertest.Image{Config: docker.Config{Cmd: []string{"postgres"}}, Exec: func(x dockertest.Exec) int {
+				if tc.scenario == "custom_port" && (!slices.Contains(x.Cmd, "PGPORT=5433") || !slices.Contains(x.Env, "POSTGRES_INITDB_ARGS=--locale=C --auth-host=scram-sha-256")) {
+					t.Errorf("custom loader settings missing: %v", x.Cmd)
+					return 1
+				}
 				if !strings.Contains(strings.Join(x.Cmd, " "), "ON_ERROR_STOP") {
 					return b.postgres(x)
 				}
@@ -84,6 +98,21 @@ func TestPreviewSeedVerificationBeforePublication(t *testing.T) {
 					result = o.PreviewSeedResult
 				}
 			})
+			if tc.scenario == "custom_port" {
+				ctx = resource.WithProgress(ctx, func(message string) {
+					if message != "Verifying preview database logins" {
+						return
+					}
+					containers, err := b.client.ListContainers(ctx, map[string][]string{"volume": {volume.TargetOf(s.to()).Name}})
+					if err != nil || len(containers) != 1 {
+						t.Fatalf("isolated loader: %v %v", containers, err)
+					}
+					c, err := b.client.InspectContainer(ctx, containers[0].ID)
+					if err != nil || !slices.Equal(c.Config.Cmd, s.App.Command) || !slices.Equal(c.Config.Entrypoint, s.App.Entrypoint) || c.Config.User != "postgres" || c.HostConfig.NetworkMode != "none" {
+						t.Fatalf("loader command, user or network: %v, %v", c, err)
+					}
+				})
+			}
 			p, err := b.runner.JudgeSeed(ctx, s)
 			if err != nil {
 				t.Fatal(err)
@@ -91,6 +120,11 @@ func TestPreviewSeedVerificationBeforePublication(t *testing.T) {
 			s.Preview.EmptyReason = p.PreviewEmptyReason
 			s.Preview.ReservedBytes = p.PreviewSeedBytes
 			switch tc.scenario {
+			case "other_restore":
+				// B was planned before C consumed the available space. It
+				// still fits in isolation, but A holds the remaining margin.
+				s.Preview.OtherReservedBytes = p.PreviewSeedBytes
+				b.runner.DrillDisk = func() drillDisk { return drillDisk{size: 100 << 30, free: 2*p.PreviewSeedBytes - 1} }
 			case "disk_shrank":
 				b.runner.DrillDisk = func() drillDisk { return drillDisk{size: 100 << 30, free: p.PreviewSeedBytes - 1} }
 			case "load_failed":
@@ -114,6 +148,17 @@ func TestPreviewSeedVerificationBeforePublication(t *testing.T) {
 			}
 			if err != nil || result != tc.want {
 				t.Fatalf("seed result = %q, %v, want %s", result, err, tc.want)
+			}
+			if tc.scenario == "verified_before_crash" {
+				b.runner.DrillDisk = func() drillDisk { t.Fatal("remeasured verified volume"); return drillDisk{} }
+				if _, err := b.runner.JudgeSeed(ctx, s); err != nil {
+					t.Fatal(err)
+				}
+				s.Preview.EmptyReason = "insufficient_space"
+				result = ""
+				if err := b.runner.SeedNew(ctx, s); err != nil || result != "verified" {
+					t.Fatalf("lost verified seed: %s %v", result, err)
+				}
 			}
 			stage, err := b.runner.SeedStage(ctx, s)
 			if err != nil {
@@ -180,6 +225,13 @@ func TestPreviewMySQLAndMariaDBLogins(t *testing.T) {
 				s := Seed{App: &resourcev1.Container{Image: image, Env: map[string]string{key: pw, PreviewPasswordBinding(0): strings.Repeat("b", 24)}, Mounts: []*resourcev1.Mount{{Source: &resourcev1.Mount_Volume{Volume: "data"}, Target: "/var/lib/mysql"}}}, Preview: &agentv1.PreviewSeedSource{Users: []*agentv1.PreviewSeedUser{{Name: "shop", Database: "shop"}}}}
 				err := b.runner.loadPreview(t.Context(), db, s, &dump)
 				if verify == "0" {
+					if engine == "MySQL" && len(queries) >= 5 {
+						for _, name := range []string{"mysql.sys", "mysql.infoschema", "mysql.session"} {
+							if !strings.Contains(queries[4], "CREATE USER '"+name+"'@'localhost' ACCOUNT LOCK") {
+								t.Errorf("missing locked %s", name)
+							}
+						}
+					}
 					if err != nil || len(queries) != 6 || !strings.Contains(queries[4], "ACCOUNT LOCK") || !strings.Contains(queries[5], "CREATE USER") {
 						t.Fatalf("recreate link: %v (%d queries)", err, len(queries))
 					}

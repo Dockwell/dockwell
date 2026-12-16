@@ -12,8 +12,10 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"strings"
 
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/volume"
@@ -51,6 +53,9 @@ func previewManifest(s Seed, m *Manifest) string {
 
 func (r *Runner) judgePreviewSeed(ctx context.Context, s Seed) resource.RestorePlan {
 	p := resource.RestorePlan{Backup: s.Backup, From: s.From, IntoNew: true, Method: resource.BackupDump, Size: s.Preview.GetStoredBytes()}
+	if done, err := r.seeded(s); err == nil && done {
+		return p
+	}
 	m, _, err := r.backupIn(s.From, s.Backup)
 	if err != nil {
 		p.PreviewEmptyReason = "backup_unavailable"
@@ -98,7 +103,9 @@ func (r *Runner) seedPreview(ctx context.Context, s Seed, t volume.Target) error
 		return err
 	}
 	why := s.Preview.GetEmptyReason()
-	if done && why == "" {
+	// A retry after verification writes nothing. A later admission failure
+	// must not wipe the verified volume. Ownership refusals still apply.
+	if done && (why == "" || why == "insufficient_space") {
 		resource.Report(ctx, resource.Outcome{PreviewSeedResult: "verified"})
 		return nil
 	}
@@ -136,6 +143,9 @@ func (r *Runner) seedPreview(ctx context.Context, s Seed, t volume.Target) error
 const SeedEmpty = "empty:"
 
 func (r *Runner) tryPreviewSeed(ctx context.Context, s Seed, t volume.Target) string {
+	if setting := PreviewAuthSetting(s.App); setting != "" {
+		return "unsafe_setting:" + setting
+	}
 	m, file, err := r.backupIn(s.From, s.Backup)
 	if err != nil {
 		return "backup_unavailable"
@@ -148,7 +158,8 @@ func (r *Runner) tryPreviewSeed(ctx context.Context, s Seed, t volume.Target) st
 	}
 	d, err := r.drillDiskOf(ctx, t)
 	need := previewRoom(m.Unpacked, d)
-	if err != nil || need == 0 || need > s.Preview.GetReservedBytes() || d.free < need {
+	others := s.Preview.GetOtherReservedBytes()
+	if err != nil || need == 0 || need > s.Preview.GetReservedBytes() || others < 0 || d.free < others || d.free-others < need {
 		return "insufficient_space"
 	}
 	if err := r.seedDump(ctx, s, t, m, file); err != nil {
@@ -221,10 +232,14 @@ func (r *Runner) loadPreview(ctx context.Context, db *database, s Seed, dump io.
 		return errPreviewLogins
 	}
 	// Dropping imported accounts removes the definers of system views too.
-	// Recreate those locally with no login and only their view privileges.
+	// Recreate the system accounts locally, locked and without passwords.
 	if !postgres {
 		definers := `CREATE USER 'mysql.infoschema'@'localhost' ACCOUNT LOCK;
 GRANT SELECT ON *.* TO 'mysql.infoschema'@'localhost';
+CREATE USER 'mysql.session'@'localhost' ACCOUNT LOCK;
+GRANT SUPER ON *.* TO 'mysql.session'@'localhost';
+GRANT SELECT ON mysql.user TO 'mysql.session'@'localhost';
+GRANT SELECT ON performance_schema.* TO 'mysql.session'@'localhost';
 CREATE USER 'mysql.sys'@'localhost' ACCOUNT LOCK;
 GRANT TRIGGER ON sys.* TO 'mysql.sys'@'localhost';
 GRANT SELECT ON sys.sys_config TO 'mysql.sys'@'localhost';`
@@ -306,4 +321,62 @@ func (r *Runner) dropPreviewAccounts(ctx context.Context, db *database) error {
 	}
 	_, err = r.previewSQL(ctx, db, drops.String())
 	return err
+}
+
+// PreviewAuthSetting returns only a recognized setting name, never an
+// argument's value. The planner checks source settings and the loader repeats
+// the check on the resolved container, including variable-backed init args.
+func PreviewAuthSetting(app *resourcev1.Container) string {
+	for _, key := range []string{"POSTGRES_HOST_AUTH_METHOD", "POSTGRES_INITDB_ARGS_FILE"} {
+		if _, ok := app.GetEnv()[key]; ok {
+			return key
+		}
+	}
+	for _, args := range [][]string{app.GetCommand(), app.GetEntrypoint(), {app.GetEnv()["POSTGRES_INITDB_ARGS"]}} {
+		for _, arg := range args {
+			for _, word := range strings.Fields(arg) {
+				name, _, _ := strings.Cut(strings.Trim(word, "'\""), "=")
+				if strings.HasPrefix(name, "-A") {
+					return "-A"
+				}
+				name = strings.TrimPrefix(name, "-c")
+				name = strings.ToLower(strings.ReplaceAll(name, "_", "-"))
+				name = strings.TrimPrefix(name, "--loose-")
+				switch strings.TrimLeft(name, "-") {
+				case "hba-file":
+					return "hba_file"
+				case "password-encryption":
+					return "password_encryption"
+				case "skip-grant-tables", "skip-networking", "default-authentication-plugin", "authentication-policy", "auth", "auth-host", "auth-local":
+					return "--" + strings.TrimLeft(name, "-")
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// ForgetPreviewSeeds runs after the generation's volume has been removed.
+// Other files in this directory can belong to retained backups.
+func (r *Runner) ForgetPreviewSeeds(ref resource.Ref) error {
+	if ref.Kind != volume.Kind || !folderName(ref.Scope) || !folderName(ref.Name) {
+		return errOutside
+	}
+	dir := r.dir(ref)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() && strings.HasPrefix(name, "restore-into-") && strings.HasSuffix(name, ".json") {
+			if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return nil
 }

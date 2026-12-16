@@ -19,11 +19,13 @@ import { shortCommit } from "./Build";
  */
 export function PreviewApproveSheet({
   preview,
+  seedEnabled,
   sharedValueCount = 0,
   onApproved,
   onClose,
 }: {
   preview: Preview;
+  seedEnabled: boolean;
   sharedValueCount?: number;
   onApproved: (msg: { title: string; description: string }) => void;
   onClose: () => void;
@@ -45,7 +47,7 @@ export function PreviewApproveSheet({
   // When a running generation already has a different capability set than what
   // is selected here, approving will start a fresh generation (ADR 0139, section 7).
   const capabilities = !isFork && sharedValues ? ["deploy", "shared-values"] : ["deploy"];
-  if (!isFork && seed) capabilities.push("seed");
+  if (!isFork && seedEnabled && seed) capabilities.push("seed");
   const currentCaps = [...(preview.capabilities.length > 0 ? preview.capabilities : ["deploy"])].sort().join(",");
   const selectedCaps = [...capabilities].sort().join(",");
   const liveSharedWithoutToggle =
@@ -182,7 +184,7 @@ export function PreviewApproveSheet({
               <Switch checked={sharedValues} onChange={setSharedValues} disabled={busy} aria-label={t`Shared values`} />
             </div>
           ) : null}
-          {!isFork ? (
+          {!isFork && seedEnabled ? (
             <div className="preview-cap-row">
               <div className="preview-cap-text">
                 <span className="preview-cap-name">

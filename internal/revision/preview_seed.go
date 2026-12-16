@@ -69,7 +69,7 @@ func previewPasswordRefs(src *loadedSource) (map[string]bool, map[string]bool) {
 // password on the corresponding preview link.
 type previewLogin struct{ user, db, secret string }
 
-func previewLogins(src *loadedSource, env, serviceName string) []previewLogin {
+func previewLogins(src *loadedSource, svc *resourcev1.Service, env, serviceName string) []previewLogin {
 	var out []previewLogin
 	for _, l := range src.links {
 		link := l.spec
@@ -87,6 +87,9 @@ func previewLogins(src *loadedSource, env, serviceName string) []previewLogin {
 					break
 				}
 			}
+			if login.user == "" {
+				login.user = previewConfiguredUser(src, svc)
+			}
 			if login.user != "" && !slices.Contains(out, login) {
 				out = append(out, login)
 			}
@@ -95,15 +98,51 @@ func previewLogins(src *loadedSource, env, serviceName string) []previewLogin {
 	return out
 }
 
-func previewBootstrap(svc *resourcev1.Service) string {
+func previewSetting(src *loadedSource, svc *resourcev1.Service, key string) string {
+	if ref, ok := svc.GetVariables()[key]; ok {
+		return src.variables[cmp.Or(ref, key)].spec.GetValue()
+	}
+	return svc.GetApp().GetEnv()[key]
+}
+
+// The MySQL images create a second, non-root user from their USER setting.
+func previewConfiguredUser(src *loadedSource, svc *resourcev1.Service) string {
+	switch database.Repository(svc.GetApp().GetImage()) {
+	case "postgres":
+		return cmp.Or(previewSetting(src, svc, "POSTGRES_USER"), "postgres")
+	case "mariadb":
+		return cmp.Or(previewSetting(src, svc, "MARIADB_USER"), previewSetting(src, svc, "MYSQL_USER"))
+	default:
+		return previewSetting(src, svc, "MYSQL_USER")
+	}
+}
+
+func previewBootstrap(src *loadedSource, svc *resourcev1.Service) string {
 	if database.Repository(svc.GetApp().GetImage()) == "postgres" {
-		return cmp.Or(svc.GetApp().GetEnv()["POSTGRES_USER"], "postgres")
+		return previewConfiguredUser(src, svc)
 	}
 	return "root"
 }
 
-// Give even an empty SQL service a fresh bootstrap credential. Never let
-// shared-values override it, or copy an authentication override from Compose.
+func previewUnsafeSetting(src *loadedSource, svc *resourcev1.Service) string {
+	for _, key := range []string{"POSTGRES_HOST_AUTH_METHOD", "POSTGRES_INITDB_ARGS", "POSTGRES_INITDB_ARGS_FILE"} {
+		if _, ok := svc.GetSecrets()[key]; ok {
+			return key
+		}
+		if _, ok := svc.GetVariables()[key]; ok {
+			if key != "POSTGRES_INITDB_ARGS" {
+				return key
+			}
+			if flag := backup.PreviewAuthSetting(&resourcev1.Container{Env: map[string]string{key: previewSetting(src, svc, key)}}); flag != "" {
+				return flag
+			}
+		}
+	}
+	return backup.PreviewAuthSetting(svc.GetApp())
+}
+
+// Only a restore needs bootstrap credentials beyond the ordinary allowlist.
+// Keep the original bindings on redeploy, without scheduling a second seed.
 func previewDatabaseCredentials(in buildPreviewInput, src *loadedSource, services []Edit, generated map[string]bool, links *[]Edit) error {
 	for i := range services {
 		ed := &services[i]
@@ -112,11 +151,30 @@ func previewDatabaseCredentials(in buildPreviewInput, src *loadedSource, service
 		if !ok || !previewSQLDatabase(found.Engine.Name) {
 			continue
 		}
+		if ed.Restore == nil {
+			prior := src.priorServices[ed.Ref.Name]
+			for key, secret := range prior.GetSecrets() {
+				if key != found.Engine.Password[0] && !strings.HasPrefix(key, "DOCKWELL_PREVIEW_PASSWORD_") {
+					continue
+				}
+				if secret == previewRootSecret(in.PreviewEnvID, ed.Ref.Name) {
+					generated[secret] = true
+				}
+				if !generated[secret] {
+					continue
+				}
+				if svc.Secrets == nil {
+					svc.Secrets = map[string]string{}
+				}
+				svc.Secrets[key] = secret
+			}
+			continue
+		}
 		app := svc.GetApp()
-		// Only the official entrypoint may choose authentication settings.
-		app.Command, app.Entrypoint, app.NoEntrypoint, app.User = nil, nil, false, ""
+		bootstrap := previewBootstrap(src, svc)
+		logins := previewLogins(src, svc, in.SourceEnvID, ed.Ref.Name)
 		for _, k := range []string{
-			"POSTGRES_PASSWORD", "POSTGRES_HOST_AUTH_METHOD", "POSTGRES_INITDB_ARGS",
+			"POSTGRES_PASSWORD",
 			"MYSQL_ROOT_PASSWORD", "MYSQL_ROOT_HOST", "MYSQL_USER", "MYSQL_PASSWORD",
 			"MYSQL_ONETIME_PASSWORD", "MYSQL_ALLOW_EMPTY_PASSWORD", "MYSQL_RANDOM_ROOT_PASSWORD",
 			"MARIADB_ROOT_PASSWORD", "MARIADB_ROOT_HOST", "MARIADB_USER", "MARIADB_PASSWORD",
@@ -134,8 +192,8 @@ func previewDatabaseCredentials(in buildPreviewInput, src *loadedSource, service
 			svc.Secrets = map[string]string{}
 		}
 		name := previewRootSecret(in.PreviewEnvID, ed.Ref.Name)
-		for _, login := range previewLogins(src, in.SourceEnvID, ed.Ref.Name) {
-			if login.user == previewBootstrap(svc) && generated[login.secret] {
+		for _, login := range logins {
+			if login.user == bootstrap && generated[login.secret] {
 				name = login.secret
 				break
 			}
@@ -166,7 +224,7 @@ func (e *Engine) previewSeeds(ctx context.Context, in buildPreviewInput, src *lo
 	}
 	for _, link := range src.links {
 		if other := link.spec.GetMeetsEnvironment(); other != "" && other != in.SourceEnvID {
-			res.Seeds = append(res.Seeds, store.PreviewSeed{Service: link.rec.Name, Result: "external_database"})
+			res.Seeds = append(res.Seeds, store.PreviewSeed{Service: "link/" + link.rec.Name, Result: "external_database"})
 		}
 	}
 	for i := range services {
@@ -178,6 +236,13 @@ func (e *Engine) previewSeeds(ctx context.Context, in buildPreviewInput, src *lo
 		}
 		seed := store.PreviewSeed{Service: ed.Ref.Name}
 		server := in.Policy.GetServer()
+		setting := previewUnsafeSetting(src, svc)
+		for _, original := range src.services {
+			if original.rec.Name == ed.Ref.Name {
+				setting = cmp.Or(setting, previewUnsafeSetting(src, original.spec))
+				break
+			}
+		}
 		switch {
 		case in.BaseRepositoryID != in.HeadRepositoryID:
 			seed.Result = "fork"
@@ -189,6 +254,8 @@ func (e *Engine) previewSeeds(ctx context.Context, in buildPreviewInput, src *lo
 			seed.Result = "protected"
 		case !previewSQLDatabase(db.Engine.Name):
 			seed.Result = "unsupported_engine"
+		case setting != "":
+			seed.Result = "unsafe_setting:" + setting
 		case e.previewSanitizedSeed == nil || !e.previewSanitizedSeed(server):
 			seed.Result = "update_agent"
 		case db.Volume == "" || src.volumes[db.Volume].rec.ID == "":
@@ -205,9 +272,12 @@ func (e *Engine) previewSeeds(ctx context.Context, in buildPreviewInput, src *lo
 			if seed.Result == "" {
 				seed.BackupID, seed.TakenAt = b.ID, b.StartedAt
 				source := &agentv1.PreviewSeedSource{Sha256: b.SHA256, StoredBytes: b.SizeBytes, StorageIdentity: docker.PreviewStorageIdentity(in.PreviewEnvID, in.Generation, vols[db.Volume])}
-				for _, login := range previewLogins(src, in.SourceEnvID, ed.Ref.Name) {
-					if login.user == previewBootstrap(svc) {
+				for _, login := range previewLogins(src, svc, in.SourceEnvID, ed.Ref.Name) {
+					if login.user == previewBootstrap(src, svc) {
 						continue
+					}
+					if svc.Secrets == nil {
+						svc.Secrets = map[string]string{}
 					}
 					svc.Secrets[backup.PreviewPasswordBinding(len(source.Users))] = login.secret
 					source.Users = append(source.Users, &agentv1.PreviewSeedUser{Name: login.user, Database: cmp.Or(login.db, login.user)})
@@ -418,7 +488,7 @@ func (e *Engine) admitPreviewSeed(ctx context.Context, g *PreviewDeployGuard, st
 		if p.EmptyReason != "" {
 			return nil
 		}
-		ok, err := tx.ReservePreviewSeed(ctx, source.Change, step.Ref.Scope, step.Ref.Name, source.Server, step.Restore.PreviewSeedBytes, step.Restore.PreviewFreeBytes)
+		others, ok, err := tx.ReservePreviewSeed(ctx, source.Change, step.Ref.Scope, step.Ref.Name, source.Server, step.Restore.PreviewSeedBytes, step.Restore.PreviewFreeBytes)
 		if err != nil {
 			return err
 		}
@@ -426,6 +496,7 @@ func (e *Engine) admitPreviewSeed(ctx context.Context, g *PreviewDeployGuard, st
 			p.EmptyReason = "insufficient_space"
 		} else {
 			p.ReservedBytes = step.Restore.PreviewSeedBytes
+			p.OtherReservedBytes = others
 		}
 		return nil
 	})
