@@ -8808,6 +8808,8 @@ export const PlanDockerUpgradeRequestSchema: GenMessage<PlanDockerUpgradeRequest
   messageDesc(file_dockwell_v1_change, 168);
 
 /**
+ * PlanDockerUpgradeResponse carries the proposed change for review.
+ *
  * @generated from message dockwell.v1.PlanDockerUpgradeResponse
  */
 export type PlanDockerUpgradeResponse = Message<"dockwell.v1.PlanDockerUpgradeResponse"> & {
@@ -8825,6 +8827,8 @@ export const PlanDockerUpgradeResponseSchema: GenMessage<PlanDockerUpgradeRespon
   messageDesc(file_dockwell_v1_change, 169);
 
 /**
+ * ManageDockerUpgradeRequest selects a held server and the recovery action to take.
+ *
  * @generated from message dockwell.v1.ManageDockerUpgradeRequest
  */
 export type ManageDockerUpgradeRequest = Message<"dockwell.v1.ManageDockerUpgradeRequest"> & {
@@ -8854,6 +8858,8 @@ export const ManageDockerUpgradeRequestSchema: GenMessage<ManageDockerUpgradeReq
   messageDesc(file_dockwell_v1_change, 170);
 
 /**
+ * ManageDockerUpgradeResponse returns the change after the recovery action.
+ *
  * @generated from message dockwell.v1.ManageDockerUpgradeResponse
  */
 export type ManageDockerUpgradeResponse = Message<"dockwell.v1.ManageDockerUpgradeResponse"> & {
@@ -8871,6 +8877,8 @@ export const ManageDockerUpgradeResponseSchema: GenMessage<ManageDockerUpgradeRe
   messageDesc(file_dockwell_v1_change, 171);
 
 /**
+ * DockerInstall describes the installed engine, available versions and any reason to refuse an upgrade.
+ *
  * @generated from message dockwell.v1.DockerInstall
  */
 export type DockerInstall = Message<"dockwell.v1.DockerInstall"> & {
@@ -8913,6 +8921,8 @@ export const DockerInstallSchema: GenMessage<DockerInstall> = /*@__PURE__*/
   messageDesc(file_dockwell_v1_change, 172);
 
 /**
+ * DockerUpgradeContainer records the container identity, state and expected restart behavior before an upgrade.
+ *
  * @generated from message dockwell.v1.DockerUpgradeContainer
  */
 export type DockerUpgradeContainer = Message<"dockwell.v1.DockerUpgradeContainer"> & {
@@ -8985,6 +8995,8 @@ export const DockerUpgradeContainerSchema: GenMessage<DockerUpgradeContainer> = 
   messageDesc(file_dockwell_v1_change, 173);
 
 /**
+ * HostDockerUpgrade captures the package transaction, inventory and expected downtime for one server.
+ *
  * @generated from message dockwell.v1.HostDockerUpgrade
  */
 export type HostDockerUpgrade = Message<"dockwell.v1.HostDockerUpgrade"> & {
@@ -9072,6 +9084,8 @@ export const HostDockerUpgradeSchema: GenMessage<HostDockerUpgrade> = /*@__PURE_
   messageDesc(file_dockwell_v1_change, 174);
 
 /**
+ * DockerUpgradeProgress reports the agent's progress, hold status and recovery instructions.
+ *
  * @generated from message dockwell.v1.DockerUpgradeProgress
  */
 export type DockerUpgradeProgress = Message<"dockwell.v1.DockerUpgradeProgress"> & {

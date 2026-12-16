@@ -24845,6 +24845,8 @@ components:
                     format: uint32
                 refusal:
                     type: string
+            description: DockerInstall describes the installed engine, available versions
+                and any reason to refuse an upgrade.
         DockerLifecycleSelection:
             type: object
             properties:
@@ -25438,6 +25440,8 @@ components:
                     type: string
                 managed:
                     type: boolean
+            description: DockerUpgradeContainer records the container identity, state
+                and expected restart behavior before an upgrade.
         DockerUpgradeProgress:
             type: object
             properties:
@@ -25462,6 +25466,8 @@ components:
                     type: boolean
                 engineReady:
                     type: string
+            description: DockerUpgradeProgress reports the agent's progress, hold
+                status and recovery instructions.
         DockerVolume:
             type: object
             properties:
@@ -30536,6 +30542,8 @@ components:
                     type: boolean
                 progress:
                     $ref: '#/components/schemas/DockerUpgradeProgress'
+            description: HostDockerUpgrade captures the package transaction, inventory
+                and expected downtime for one server.
         HostListener:
             type: object
             properties:
@@ -34168,11 +34176,15 @@ components:
                 action:
                     type: string
                     description: check, stop or release.
+            description: ManageDockerUpgradeRequest selects a held server and the
+                recovery action to take.
         ManageDockerUpgradeResponse:
             type: object
             properties:
                 change:
                     $ref: '#/components/schemas/Change'
+            description: ManageDockerUpgradeResponse returns the change after the
+                recovery action.
         ManagedElsewhere:
             type: object
             properties:
@@ -36825,6 +36837,8 @@ components:
             properties:
                 change:
                     $ref: '#/components/schemas/Change'
+            description: PlanDockerUpgradeResponse carries the proposed change for
+                review.
         PlanDrainServerRequest:
             type: object
             properties:

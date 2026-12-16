@@ -30358,6 +30358,7 @@ func (x *PreviewSleepState) GetSleepExitCode() int32 {
 	return 0
 }
 
+// UpgradeDocker asks the agent to plan, run or verify one server's Docker upgrade.
 type UpgradeDocker struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Change        string                 `protobuf:"bytes,1,opt,name=change,proto3" json:"change,omitempty"`

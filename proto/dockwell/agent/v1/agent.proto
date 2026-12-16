@@ -4952,6 +4952,7 @@ message PreviewSleepState {
   int32 sleep_exit_code = 8;
 }
 
+// UpgradeDocker asks the agent to plan, run or verify one server's Docker upgrade.
 message UpgradeDocker {
   string change = 1;
   string version = 2;

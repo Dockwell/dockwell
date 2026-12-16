@@ -17874,6 +17874,7 @@ func (x *PlanDockerUpgradeRequest) GetMajor() uint32 {
 	return 0
 }
 
+// PlanDockerUpgradeResponse carries the proposed change for review.
 type PlanDockerUpgradeResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Change        *Change                `protobuf:"bytes,1,opt,name=change,proto3" json:"change,omitempty"`
@@ -17918,6 +17919,7 @@ func (x *PlanDockerUpgradeResponse) GetChange() *Change {
 	return nil
 }
 
+// ManageDockerUpgradeRequest selects a held server and the recovery action to take.
 type ManageDockerUpgradeRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Id       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -17979,6 +17981,7 @@ func (x *ManageDockerUpgradeRequest) GetAction() string {
 	return ""
 }
 
+// ManageDockerUpgradeResponse returns the change after the recovery action.
 type ManageDockerUpgradeResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Change        *Change                `protobuf:"bytes,1,opt,name=change,proto3" json:"change,omitempty"`
@@ -18023,6 +18026,7 @@ func (x *ManageDockerUpgradeResponse) GetChange() *Change {
 	return nil
 }
 
+// DockerInstall describes the installed engine, available versions and any reason to refuse an upgrade.
 type DockerInstall struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
@@ -18107,6 +18111,7 @@ func (x *DockerInstall) GetRefusal() string {
 	return ""
 }
 
+// DockerUpgradeContainer records the container identity, state and expected restart behavior before an upgrade.
 type DockerUpgradeContainer struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	Id               string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -18239,6 +18244,7 @@ func (x *DockerUpgradeContainer) GetManaged() bool {
 	return false
 }
 
+// HostDockerUpgrade captures the package transaction, inventory and expected downtime for one server.
 type HostDockerUpgrade struct {
 	state             protoimpl.MessageState    `protogen:"open.v1"`
 	Install           *DockerInstall            `protobuf:"bytes,1,opt,name=install,proto3" json:"install,omitempty"`
@@ -18395,6 +18401,7 @@ func (x *HostDockerUpgrade) GetProgress() *DockerUpgradeProgress {
 	return nil
 }
 
+// DockerUpgradeProgress reports the agent's progress, hold status and recovery instructions.
 type DockerUpgradeProgress struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Phase          string                 `protobuf:"bytes,1,opt,name=phase,proto3" json:"phase,omitempty"`

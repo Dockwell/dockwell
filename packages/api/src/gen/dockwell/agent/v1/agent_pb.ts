@@ -16543,6 +16543,8 @@ export const PreviewSleepStateSchema: GenMessage<PreviewSleepState> = /*@__PURE_
   messageDesc(file_dockwell_agent_v1_agent, 330);
 
 /**
+ * UpgradeDocker asks the agent to plan, run or verify one server's Docker upgrade.
+ *
  * @generated from message dockwell.agent.v1.UpgradeDocker
  */
 export type UpgradeDocker = Message<"dockwell.agent.v1.UpgradeDocker"> & {
