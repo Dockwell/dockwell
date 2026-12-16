@@ -380,22 +380,31 @@ func (e *Engine) holdServers(changeID string, plan *Plan, rollback, resuming boo
 			}
 		}
 	}
-	if !rollback && !resuming {
+	// A versioned rollout may be resuming at a gate, before its first
+	// disruptive step. Reacquire the same exclusion it had at admission.
+	guard := !resuming || plan.WaveRules != 0
+	if !rollback && guard {
 		for _, s := range servers {
 			if other, ok := e.dockerFor[s]; ok && other != changeID {
+				if resuming {
+					e.waiters[other] = true
+				}
 				return busyChange(other, "%s installs updates on %s now and restarts Docker there, so this change can't run there yet. Apply it again once that one ends", other, name(s))
 			}
 		}
 		for _, s := range docker {
 			for other, theirs := range e.on {
 				if other != changeID && slices.Contains(theirs, s) {
+					if resuming {
+						e.waiters[other] = true
+					}
 					return busyChange(other, "%s is applying on %s now, and this install restarts Docker there, which would stop it. Apply it again once that one ends", other, name(s))
 				}
 			}
 		}
 	}
 	e.on[changeID] = servers
-	if !resuming {
+	if guard {
 		for _, s := range docker {
 			e.dockerFor[s] = changeID
 		}

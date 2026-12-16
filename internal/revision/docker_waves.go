@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,7 +25,7 @@ import (
 	"github.com/dockwell/dockwell/internal/store"
 )
 
-const dockerWaveRules = 1
+const dockerWaveRules = 2
 
 type dockerAgent interface {
 	DockerUpgrade(context.Context, resource.Ref, *agentv1.UpgradeDocker) (*v1.HostDockerUpgrade, error)
@@ -103,18 +104,53 @@ func dockerUpgradeIn(p *planRead, ref resource.Ref) *v1.HostDockerUpgrade {
 
 // Freeze every peer, even a server left out of this change. Health and
 // reachability are observations, so they are deliberately not fingerprinted.
-func (e *Engine) dockerTopology(ctx context.Context, servers []string) ([]*v1.WaveConstraint, error) {
+func (e *Engine) dockerTopology(ctx context.Context, p *Plan, project bool) ([]*v1.WaveConstraint, error) {
 	var constraints []*v1.WaveConstraint
 	err := e.db.View(ctx, func(tx *store.Tx) error {
 		var err error
-		constraints, err = e.dockerTopologyIn(ctx, tx, servers)
+		constraints, err = e.dockerTopologyIn(ctx, tx, p, project)
 		return err
 	})
 	return constraints, err
 }
 
-func (e *Engine) dockerTopologyIn(ctx context.Context, tx *store.Tx, servers []string) ([]*v1.WaveConstraint, error) {
+func (e *Engine) dockerTopologyIn(ctx context.Context, tx *store.Tx, p *Plan, project bool) ([]*v1.WaveConstraint, error) {
 	var constraints []*v1.WaveConstraint
+	servers := p.disruptiveServers()
+	if p.WaveRules >= 2 {
+		rows, err := tx.ListKind(ctx, string(host.Kind))
+		if err != nil {
+			return nil, err
+		}
+		pools := map[string][]string{}
+		for _, row := range rows {
+			if row.Spec == nil || !slices.Contains(servers, row.Scope) {
+				continue
+			}
+			var h spec.ServerHost
+			if err := proto.Unmarshal(row.Spec, &h); err != nil {
+				return nil, err
+			}
+			if pool, ok := h.Labels["pool"]; ok {
+				pools[pool] = append(pools[pool], row.Scope)
+			}
+		}
+		for pool, members := range pools {
+			slices.Sort(members)
+			constraints = append(constraints, &v1.WaveConstraint{Kind: "pool", Name: pool, Servers: members})
+		}
+	}
+	// The revision transaction places the drain's services and routes before
+	// admission. Review precisely that topology, then read it back at commit.
+	projected := map[string][]string{}
+	if project {
+		for i := range p.Resources {
+			r := &p.Resources[i]
+			if r.Ref.Kind == serviceKind || r.Ref.Kind == routeKind {
+				projected[r.ID] = r.Servers
+			}
+		}
+	}
 	for _, kind := range []resource.Kind{serviceKind, pgreplica.Kind, "route"} {
 		rows, err := tx.ListKind(ctx, string(kind))
 		if err != nil {
@@ -127,6 +163,9 @@ func (e *Engine) dockerTopologyIn(ctx context.Context, tx *store.Tx, servers []s
 			placed, err := tx.Placement(ctx, row.ID, row.Revision)
 			if err != nil {
 				return nil, err
+			}
+			if after, ok := projected[row.ID]; ok {
+				placed = slices.Clone(after)
 			}
 			plain, err := e.open(ctx, tx, store.InRevision(row.ID, row.Kind, row.Revision), row.Spec)
 			if err != nil {
@@ -189,7 +228,7 @@ func dockerNote(key, format string, names ...string) *v1.PlanNote {
 }
 
 func dockerPartition(r *Rollout, control string, rules []*v1.WaveConstraint, names map[string]string) *Waves {
-	w := &Waves{Pause: r.Pause, Held: map[string]string{}, HeldNotes: map[string]*v1.PlanNote{}}
+	w := &Waves{PerPool: cmp.Or(r.PerPool, 1), Pause: r.Pause, Held: map[string]string{}, HeldNotes: map[string]*v1.PlanNote{}}
 	batch := cmp.Or(r.Batch, (len(r.Servers)+3)/4)
 	first := 0
 	for _, id := range r.Servers {
@@ -210,6 +249,19 @@ func dockerPartition(r *Rollout, control string, rules []*v1.WaveConstraint, nam
 			var reason *v1.PlanNote
 			for _, rule := range rules {
 				if !slices.Contains(rule.Servers, id) {
+					continue
+				}
+				if rule.Kind == "pool" {
+					var count uint32
+					for _, peer := range wave {
+						if slices.Contains(rule.Servers, peer) {
+							count++
+						}
+					}
+					if count >= w.PerPool {
+						reason = dockerNote("docker_pool_wait", "%s waits because pool:%s has reached its limit of %s per wave", names[id], rule.Name, strconv.FormatUint(uint64(w.PerPool), 10))
+						break
+					}
 					continue
 				}
 				for _, peer := range wave {
@@ -239,13 +291,27 @@ func dockerPartition(r *Rollout, control string, rules []*v1.WaveConstraint, nam
 	return w
 }
 
+// Only hosts whose containers stop count against a shared availability
+// budget. A mixed update can also have harmless steps in the same rollout.
+func (p *Plan) disruptiveServers() []string {
+	var ids []string
+	for i := range p.Resources {
+		r := &p.Resources[i]
+		if r.DockerUpgrade != nil || r.Reboot != nil || r.Install != nil && r.Install.DockerRestarts && !r.Install.KeepsRunning {
+			ids = append(ids, r.Ref.Scope)
+		}
+	}
+	return ids
+}
+
 func (e *Engine) freezeDocker(ctx context.Context, p *Plan, with planWith) error {
-	servers := serversOf(p)
-	rules, err := e.dockerTopology(ctx, servers)
+	servers := p.disruptiveServers()
+	p.WaveRules = dockerWaveRules
+	rules, err := e.dockerTopology(ctx, p, len(with.drains) > 0)
 	if err != nil {
 		return err
 	}
-	p.WaveRules, p.WaveConstraints = dockerWaveRules, rules
+	p.WaveConstraints = rules
 	all := slices.Clone(servers)
 	for _, rule := range rules {
 		for _, s := range rule.Servers {
@@ -258,19 +324,48 @@ func (e *Engine) freezeDocker(ctx context.Context, p *Plan, with planWith) error
 	if err != nil {
 		return err
 	}
-	if with.rollout != nil {
-		p.Waves = dockerPartition(with.rollout, e.ControlServer(), rules, names)
+	upgrade := p.HasDockerUpgrade()
+	if with.reviewed == nil {
+		rollout := Rollout{Servers: servers}
+		if with.rollout != nil {
+			rollout = *with.rollout
+			rollout.Servers = nil
+			for _, id := range with.rollout.Servers {
+				if slices.ContainsFunc(p.Resources, func(r ResourcePlan) bool {
+					return r.Ref.Scope == id && (r.DockerUpgrade != nil || r.Reboot != nil || r.Install != nil)
+				}) {
+					rollout.Servers = append(rollout.Servers, id)
+				}
+			}
+		}
+		if upgrade || len(rollout.Servers) > 1 {
+			// Keep all healthy peers in the gate, but only separate
+			// hosts whose workloads can stop from each other.
+			conflicts := rules
+			if len(rollout.Servers) != len(servers) {
+				conflicts = make([]*v1.WaveConstraint, len(rules))
+				for i, rule := range rules {
+					conflicts[i] = proto.CloneOf(rule)
+					conflicts[i].Servers = slices.DeleteFunc(conflicts[i].Servers, func(id string) bool { return !slices.Contains(servers, id) })
+				}
+			}
+			p.Waves = dockerPartition(&rollout, e.ControlServer(), conflicts, names)
+			p.Waves.KeepGoing = !upgrade && rollout.KeepGoing
+		}
 	}
-	if p.Waves == nil {
-		p.Waves = dockerPartition(&Rollout{Servers: servers}, e.ControlServer(), rules, names)
+	if !upgrade {
+		return nil
 	}
 	var served map[dockerRoute]bool
-	if with.waves == nil {
+	if with.reviewed == nil {
 		served = e.dockerRouteChecks(ctx, rules, servers)
 	}
 	for i := range p.Resources {
 		r := &p.Resources[i]
 		u := r.DockerUpgrade
+		if u == nil && len(with.drains) > 0 && r.Ref.Kind != host.Kind {
+			continue
+		}
 		if u == nil {
 			return fault.New(ErrInvalid, "Plan Docker upgrades separately from other changes")
 		}
@@ -280,8 +375,17 @@ func (e *Engine) freezeDocker(ctx context.Context, p *Plan, with planWith) error
 		}
 		// Observations in the reviewed plan stay frozen when apply checks the
 		// fingerprint. Dispatch takes a separate, durable snapshot.
-		if with.waves != nil {
+		if with.reviewed != nil {
 			continue
+		}
+		// These exact managed replicas will have gone through the scheduler's
+		// delete steps. Every other ID must still match when the agent starts.
+		if len(with.drains) > 0 {
+			u.Containers = slices.DeleteFunc(u.Containers, func(c *v1.DockerUpgradeContainer) bool {
+				return c.Managed && c.Environment != "" && slices.ContainsFunc(p.Resources, func(move ResourcePlan) bool {
+					return move.Ref == (resource.Ref{Kind: serviceKind, Scope: c.Environment, Name: c.Service}) && slices.Contains(move.Previous, server) && !slices.Contains(move.Servers, server)
+				})
+			})
 		}
 		u.Downtime = nil
 		u.DowntimeNotes = nil
@@ -301,6 +405,8 @@ func (e *Engine) freezeDocker(ctx context.Context, p *Plan, with planWith) error
 				}
 				line := dockerNote("docker_stop", "%s stops during the restart", rule.Name)
 				switch rule.Kind {
+				case "pool":
+					continue
 				case "service":
 					if len(others) > 0 {
 						line = dockerNote("docker_serving", "%s keeps serving from %s", rule.Name, strings.Join(others, ", "))
@@ -357,12 +463,12 @@ const dockerFresh = 2 * DefaultGateWait
 
 func (e *Engine) dockerGate(ctx context.Context, p *Plan, server string) error {
 	checkPlacement := func() error {
-		now, err := e.dockerTopology(ctx, serversOf(p))
+		now, err := e.dockerTopology(ctx, p, false)
 		if err != nil {
 			return err
 		}
 		if !sameTopology(now, p.WaveConstraints) {
-			return &dockerGateError{dockerNote("docker_placement", "Service, database or ingress placement changed. Stop and review a new plan")}
+			return &dockerGateError{dockerNote("docker_placement", "Pool membership or service, database or ingress placement changed. Stop and review a new plan")}
 		}
 		return nil
 	}

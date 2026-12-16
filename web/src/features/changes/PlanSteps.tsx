@@ -36,7 +36,13 @@ import { DockerArchiveStep } from "./DockerArchiveStep";
 import { DockerBuildStep } from "./DockerBuildStep";
 import { DockerPushStep } from "./DockerPushStep";
 import { DockerStops } from "./DockerStops";
-import { DockerFailureLinks, DockerPromotions, DockerUpgradeDetails, dockerNoteText } from "./DockerUpgradeDetails";
+import {
+  AvailabilityActions,
+  DockerFailureLinks,
+  DockerPromotions,
+  DockerUpgradeDetails,
+  dockerNoteText,
+} from "./DockerUpgradeDetails";
 import { MachineWords } from "./FailureNotice";
 import { PanelLine, PanelPlan } from "./PanelPlan";
 import { ProviderMeta, useProviderLine, writesAt } from "./ProviderSteps";
@@ -108,6 +114,11 @@ export function PlanSteps({
       {plan?.waveRules && progress.length === 0 ? <DockerPromotions plan={plan} /> : null}
       {groups.map((group) => (
         <div key={group.key} className="plan-group">
+          {group.key === "drain" ? (
+            <h4 className="dw-text-label plan-heading">
+              <Trans>Move replicas first</Trans>
+            </h4>
+          ) : null}
           {group.wave !== undefined ? <WaveHead group={group} progress={progress} /> : null}
           {group.servers.map((server) => (
             <ServerSteps
@@ -141,7 +152,7 @@ function RolloutLine({ rollout, docker }: { rollout: PlanRollout; docker: boolea
   const parts = [
     pauseMs > 0 ? t`${waves}, ${pause} apart` : t`${waves}, one after another`,
     docker && count > 1 && rollout.waves.every((w) => w.serverIds.length === 1) ? t`one server per wave` : "",
-    !docker && rollout.keepGoing
+    rollout.keepGoing
       ? t`a step that fails doesn't stop the rest, and the change fails at the end`
       : t`the first step that fails stops the change, and no server after it is touched`,
   ];
@@ -222,7 +233,12 @@ function ServerSteps({
     const known = fleetServers?.find((s) => s.id === id);
     return known && known.connection === Connection.PENDING ? stateOf(known).word : t`Down`;
   };
-  const failure = progress.find((s) => s.serverId === server.serverId && s.state === StepState.FAILED);
+  const failure = progress.find(
+    (s) =>
+      s.serverId === server.serverId &&
+      s.state === StepState.FAILED &&
+      server.steps.some((step) => step.resourceId === s.resourceId),
+  );
   const down = longestDowntime([server]);
   const span = time.span(down);
   const healthy = longestUntilHealthy([server]);
@@ -657,6 +673,8 @@ function StepRow({
       {planning && step.provider ? <ProviderMeta step={step.provider} /> : null}
       {step.dockerUpgrade ? (
         <DockerUpgradeDetails upgrade={step.dockerUpgrade} live={live} serverId={serverId} changeId={changeId} />
+      ) : live?.dockerUpgrade?.phase === "gate" ? (
+        <AvailabilityActions live={live} serverId={serverId} changeId={changeId} />
       ) : null}
       {planning && step.install ? <InstallList install={step.install} server={server} serverId={serverId} /> : null}
       {planning && step.reboot ? <RebootPlan reboot={step.reboot} server={server} serverId={serverId} /> : null}

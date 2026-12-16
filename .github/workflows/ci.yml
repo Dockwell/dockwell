@@ -556,7 +556,12 @@ jobs:
           export DOCKWELL_TEST_MYSQLBINLOG="$RUNNER_TEMP/mysql-server-core/usr/bin/mysqlbinlog"
           export DOCKWELL_TEST_DOCKER_REPO="$RUNNER_TEMP/docker-upgrade-repo"
           scripts/docker-upgrade-fixture.sh "$DOCKWELL_TEST_DOCKER_REPO"
+          command -v createrepo_c || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends createrepo-c; }
+          export DOCKWELL_TEST_DOCKER_DNF_REPO="$RUNNER_TEMP/docker-upgrade-dnf-repo"
+          scripts/docker-upgrade-dnf-fixture.sh "$DOCKWELL_TEST_DOCKER_DNF_REPO"
           go test -timeout 25m -race -run 'OnRealDocker' -v ./internal/... | tee "$RUNNER_TEMP/docker.out"
+          grep -q '^--- PASS: TestDNFDockerUpgradeOnRealDocker ' "$RUNNER_TEMP/docker.out"
+          grep -q '^[[:space:]]*--- PASS: TestDNFDockerUpgradeOnRealDocker/dnf ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestDockerUpgradeOnRealDocker ' "$RUNNER_TEMP/docker.out"
           for mode in restore restart failed; do
             grep -q "^[[:space:]]*--- PASS: TestDockerUpgradeOnRealDocker/$mode " "$RUNNER_TEMP/docker.out"

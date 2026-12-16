@@ -148,7 +148,7 @@ func (h *Handler) targetsOf(ctx context.Context, tx *store.Tx, ids []string, sel
 		})
 	}
 	t.rollout = &revision.Rollout{
-		Canary: !rollout.GetNoCanary(), Batch: int(rollout.GetBatchSize()),
+		PerPool: rollout.GetPerPool(), Canary: !rollout.GetNoCanary(), Batch: int(rollout.GetBatchSize()),
 		Pause: rollout.GetPause().AsDuration(), KeepGoing: rollout.GetKeepGoing(),
 	}
 	for i := range t.servers {
@@ -161,6 +161,9 @@ func (h *Handler) targetsOf(ctx context.Context, tx *store.Tx, ids []string, sel
 func checkRollout(r *dockwellv1.FleetRollout) error {
 	if r == nil {
 		return nil
+	}
+	if r.PerPool != nil && r.GetPerPool() == 0 {
+		return authapi.Invalid(errors.New("choose at least one server per pool per wave"))
 	}
 	if p := r.GetPause().AsDuration(); p < 0 || p > maxPause {
 		return authapi.Invalid(fmt.Errorf("a pause between waves can be up to %s, not %s", maxPause, p))

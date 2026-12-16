@@ -227,7 +227,7 @@ func waitingReboots(c store.Change) []string {
 	}
 	var out []string
 	for i := range progress.Steps {
-		if s := &progress.Steps[i]; rebooting[s.Ref] && s.State == StepWaiting {
+		if s := &progress.Steps[i]; rebooting[s.Ref] && s.State == StepWaiting && s.DockerUpgrade.GetPhase() != "gate" {
 			out = append(out, s.Server)
 		}
 	}

@@ -21,6 +21,7 @@ import (
 // over, and a step that fails stops the change there unless KeepGoing. Within a
 // wave, servers go side by side, each server's own steps in their order.
 type Waves struct {
+	PerPool   uint32                  `json:",omitempty"`
 	Held      map[string]string       `json:",omitempty"`
 	HeldNotes map[string]*v1.PlanNote `json:",omitempty"`
 	// Order is each wave's servers, by ID, in the order they go.
@@ -37,6 +38,7 @@ type Waves struct {
 // a quarter of them rounded up when Batch is 0. The plan makes its Waves of those
 // servers that take a step, so a canary is one that acts.
 type Rollout struct {
+	PerPool   uint32
 	Servers   []string
 	Canary    bool
 	Batch     int
@@ -48,6 +50,8 @@ type Rollout struct {
 // takes out of the fleet (ADR 0090), and the rollout a change was proposed with
 // or the waves it was planned in (ADR 0094).
 type planWith struct {
+	reviewed    *Plan
+	drains      []string
 	resumed     *Plan
 	loss        *LossMove
 	fleetMove   *FleetMove

@@ -106,7 +106,7 @@ func dockerPackages(policy, madison string) map[string]*aptPackage {
 
 func (r *Reader) dockerTool(ctx context.Context, cmd string, args ...string) (string, error) {
 	if r == nil || r.unavailable != "" {
-		return "", errors.New("apt is unavailable. Check the package manager and plan again")
+		return "", errors.New("the package manager is unavailable. Check the package manager and plan again")
 	}
 	res, err := r.run(ctx, "Checking Docker packages", cmd, ReadTimeout, args...)
 	if err != nil {
@@ -127,6 +127,7 @@ type dockerCatalog struct {
 	install           *v1.DockerInstall
 	names             []string
 	packages          map[string]*aptPackage
+	rpms              map[string]*rpmPackage
 	suite, repository string
 	indexes           map[string]bool
 }
@@ -145,11 +146,11 @@ func (r *Reader) packagesFor(ctx context.Context, names []string) (map[string]*a
 
 func (r *Reader) dockerCatalog(ctx context.Context, current string) (*dockerCatalog, error) {
 	if r == nil || r.unavailable != "" {
-		return nil, errors.New("the server cannot read apt. Upgrade Docker by hand")
+		return nil, errors.New("the server cannot read package metadata. Upgrade Docker by hand")
 	}
 	osInfo := r.osRelease()
-	if osInfo["ID"] != "debian" && osInfo["ID"] != "ubuntu" {
-		return nil, errors.New("only Debian and Ubuntu with apt support this change. Upgrade Docker with the server's package manager")
+	if osInfo["ID"] != "debian" && osInfo["ID"] != "ubuntu" && !dockerDNF(osInfo) {
+		return nil, errors.New("this change needs Debian or Ubuntu with apt, or AlmaLinux 9, Rocky 9, RHEL 9 or Fedora with dnf. Upgrade Docker with the server's package manager")
 	}
 	path := "/usr/bin/dockerd"
 	if r.root == "/" {
@@ -164,6 +165,9 @@ func (r *Reader) dockerCatalog(ctx context.Context, current string) (*dockerCata
 	}
 	if strings.HasPrefix(path, "/snap/") || r.exists("snap/docker/current/bin/dockerd") {
 		return nil, errors.New("snapd manages this Docker installation. Use snap refresh docker instead")
+	}
+	if dockerDNF(osInfo) {
+		return r.dnfCatalog(ctx, path, current, osInfo["ID"])
 	}
 	owner, err := r.dockerTool(ctx, dpkgQuery, "-S", path)
 	kind, _, _ := strings.Cut(owner, ":")
@@ -226,8 +230,8 @@ func (r *Reader) DockerInstall(ctx context.Context, current string) *v1.DockerIn
 
 func (c *dockerCatalog) choose(exact string, major uint32) (string, error) {
 	current := c.install.Version
-	if c.install.Kind == "docker.io" && (exact != "" || major != 0) {
-		return "", errors.New("docker.io follows the distribution. Choose the default version to upgrade this server")
+	if c.install.Kind != "docker-ce" && (exact != "" || major != 0) {
+		return "", fmt.Errorf("%s follows the distribution. Choose the default version to upgrade this server", c.install.Kind)
 	}
 	for _, v := range c.install.Versions {
 		if exact != "" && v != exact || exact == "" && c.install.Kind == "docker-ce" && docker.Major(v) != cmp.Or(int(major), docker.Major(current)) {
@@ -266,6 +270,9 @@ func (r *Reader) PlanDockerUpgrade(ctx context.Context, current, exact string, m
 		return nil, err
 	}
 	u := &v1.HostDockerUpgrade{Install: c.install, From: c.install.Version, To: to, Driver: info.Driver, Snapshotter: info.Snapshotter(), Transaction: &v1.PackageInstall{DockerRestarts: true, KeepsRunning: info.LiveRestoreEnabled && samePatchLine(current, to)}}
+	if c.rpms != nil {
+		return r.planDockerRPM(ctx, c, u)
+	}
 	var pins []string
 	for i, n := range c.names {
 		p := c.packages[n]
@@ -388,15 +395,20 @@ func (r *Reader) checkDockerSet(ctx context.Context, c *dockerCatalog, u *v1.Hos
 	return nil
 }
 
-// StartDockerUnit runs apt independently of the agent and stream. The shell
+// StartDockerUnit runs the package manager independently of the agent and stream. The shell
 // writes the exit status before systemd collects the transient unit. Pins are
 // separate argv entries, never interpolated in the script.
 func (r *Reader) StartDockerUnit(ctx context.Context, name, dir string, ps []*v1.PackageUpdate) error {
 	if !(Systemd{Reader: r}).Has() {
 		return ErrNoUnits
 	}
-	args := []string{"--unit=" + name, "--collect", "--service-type=exec", "--quiet", "--property=StandardOutput=append:" + filepath.Join(dir, "apt.log"), "--property=StandardError=inherit", "--setenv=DEBIAN_FRONTEND=noninteractive", "--setenv=NEEDRESTART_MODE=l", "--", "/bin/sh", "-c", `file=$1; shift; "$@"; result=$?; printf '%s\n' "$result" > "$file.tmp" && mv "$file.tmp" "$file"; exit "$result"`, "dockwell", filepath.Join(dir, "exit"), r.path(aptGet)}
-	_, err := r.dockerTool(ctx, systemdRun, append(args, dockerArgs(pinned(ps))...)...)
+	tool, log, install := aptGet, "apt.log", dockerArgs(pinned(ps))
+	if dockerDNF(r.osRelease()) {
+		tool, log = dnfPath, "dnf.log"
+		install = append([]string{"-y", "--comment=" + name}, dnfDockerArgs(ps)...)
+	}
+	args := []string{"--unit=" + name, "--collect", "--service-type=exec", "--quiet", "--property=StandardOutput=append:" + filepath.Join(dir, log), "--property=StandardError=inherit", "--setenv=DEBIAN_FRONTEND=noninteractive", "--setenv=NEEDRESTART_MODE=l", "--", "/bin/sh", "-c", `file=$1; shift; "$@"; result=$?; printf '%s\n' "$result" > "$file.tmp" && mv "$file.tmp" "$file"; exit "$result"`, "dockwell", filepath.Join(dir, "exit"), r.path(tool)}
+	_, err := r.dockerTool(ctx, systemdRun, append(args, install...)...)
 	return err
 }
 
@@ -406,11 +418,26 @@ func (r *Reader) EngineLog(ctx context.Context) string {
 	return lastLines(text)
 }
 
-// CheckDockerPins verifies an interrupted unit against dpkg's installed and
+// CheckDockerPins verifies an interrupted unit against the installed and
 // configured state. Never retry the transaction when its exit file is lost.
 func (r *Reader) CheckDockerPins(ctx context.Context, pins []*v1.PackageUpdate) error {
 	if len(pins) == 0 {
 		return errors.New("the Docker receipt has no package pins")
+	}
+	if dockerDNF(r.osRelease()) {
+		actual := make([]*v1.PackageUpdate, len(pins))
+		for i, p := range pins {
+			actual[i] = &v1.PackageUpdate{Name: p.Name, Architecture: p.Architecture}
+		}
+		if err := rpmInstalled(ctx, r, actual); err != nil {
+			return err
+		}
+		for i, p := range pins {
+			if strings.TrimPrefix(actual[i].Installed, "0:") != p.Available {
+				return fmt.Errorf("rpm has not installed %s at %s", p.Name, p.Available)
+			}
+		}
+		return nil
 	}
 	left, err := (&Installer{Reader: r}).left(ctx, pins)
 	if err != nil {

@@ -4575,7 +4575,9 @@ type FleetRollout struct {
 	Pause *durationpb.Duration `protobuf:"bytes,3,opt,name=pause,proto3" json:"pause,omitempty"`
 	// Goes on to the next server after a step fails, in place of stopping the
 	// change there. The change still fails, naming each server that did.
-	KeepGoing     bool `protobuf:"varint,4,opt,name=keep_going,json=keepGoing,proto3" json:"keep_going,omitempty"`
+	KeepGoing bool `protobuf:"varint,4,opt,name=keep_going,json=keepGoing,proto3" json:"keep_going,omitempty"`
+	// Maximum servers from one pool per wave when containers stop. Defaults to one.
+	PerPool       *uint32 `protobuf:"varint,763,opt,name=per_pool,json=perPool,proto3,oneof" json:"per_pool,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4636,6 +4638,13 @@ func (x *FleetRollout) GetKeepGoing() bool {
 		return x.KeepGoing
 	}
 	return false
+}
+
+func (x *FleetRollout) GetPerPool() uint32 {
+	if x != nil && x.PerPool != nil {
+		return *x.PerPool
+	}
+	return 0
 }
 
 // PlanRollout is how a planned change runs over its servers (ADR 0094).
@@ -17799,13 +17808,17 @@ func (x *PlanFleetPlacementResponse) GetChange() *Change {
 
 // PlanDockerUpgradeRequest defaults to the newest tested release in the current major.
 type PlanDockerUpgradeRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ServerIds     []string               `protobuf:"bytes,1,rep,name=server_ids,json=serverIds,proto3" json:"server_ids,omitempty"`
-	Selector      string                 `protobuf:"bytes,2,opt,name=selector,proto3" json:"selector,omitempty"`
-	Rollout       *FleetRollout          `protobuf:"bytes,3,opt,name=rollout,proto3" json:"rollout,omitempty"`
-	Summary       string                 `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`
-	Version       string                 `protobuf:"bytes,5,opt,name=version,proto3" json:"version,omitempty"`
-	Major         uint32                 `protobuf:"varint,6,opt,name=major,proto3" json:"major,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ServerIds []string               `protobuf:"bytes,1,rep,name=server_ids,json=serverIds,proto3" json:"server_ids,omitempty"`
+	Selector  string                 `protobuf:"bytes,2,opt,name=selector,proto3" json:"selector,omitempty"`
+	Rollout   *FleetRollout          `protobuf:"bytes,3,opt,name=rollout,proto3" json:"rollout,omitempty"`
+	Summary   string                 `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`
+	Version   string                 `protobuf:"bytes,5,opt,name=version,proto3" json:"version,omitempty"`
+	Major     uint32                 `protobuf:"varint,6,opt,name=major,proto3" json:"major,omitempty"`
+	// Move scheduled replicas outside this change before the first wave.
+	Drain bool `protobuf:"varint,7,opt,name=drain,proto3" json:"drain,omitempty"`
+	// Check whether the scheduler can move replicas without creating a change.
+	CheckDrain    bool `protobuf:"varint,8,opt,name=check_drain,json=checkDrain,proto3" json:"check_drain,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -17882,10 +17895,26 @@ func (x *PlanDockerUpgradeRequest) GetMajor() uint32 {
 	return 0
 }
 
+func (x *PlanDockerUpgradeRequest) GetDrain() bool {
+	if x != nil {
+		return x.Drain
+	}
+	return false
+}
+
+func (x *PlanDockerUpgradeRequest) GetCheckDrain() bool {
+	if x != nil {
+		return x.CheckDrain
+	}
+	return false
+}
+
 // PlanDockerUpgradeResponse carries the proposed change for review.
 type PlanDockerUpgradeResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Change        *Change                `protobuf:"bytes,1,opt,name=change,proto3" json:"change,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Change *Change                `protobuf:"bytes,1,opt,name=change,proto3" json:"change,omitempty"`
+	// Present on a check only. A real plan checks placement again.
+	CanDrain      bool `protobuf:"varint,2,opt,name=can_drain,json=canDrain,proto3" json:"can_drain,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -17925,6 +17954,13 @@ func (x *PlanDockerUpgradeResponse) GetChange() *Change {
 		return x.Change
 	}
 	return nil
+}
+
+func (x *PlanDockerUpgradeResponse) GetCanDrain() bool {
+	if x != nil {
+		return x.CanDrain
+	}
+	return false
 }
 
 // ManageDockerUpgradeRequest selects a held server and the recovery action to take.
@@ -18773,14 +18809,16 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\tserver_id\x18\x90\x03 \x01(\tR\bserverId\x12\"\n" +
 	"\fcontainer_id\x18\x91\x03 \x01(\tR\vcontainerId\"E\n" +
 	"\x16RestartServiceResponse\x12+\n" +
-	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\x9a\x01\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xc8\x01\n" +
 	"\fFleetRollout\x12\x1b\n" +
 	"\tno_canary\x18\x01 \x01(\bR\bnoCanary\x12\x1d\n" +
 	"\n" +
 	"batch_size\x18\x02 \x01(\rR\tbatchSize\x12/\n" +
 	"\x05pause\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x05pause\x12\x1d\n" +
 	"\n" +
-	"keep_going\x18\x04 \x01(\bR\tkeepGoing\"\x8d\x01\n" +
+	"keep_going\x18\x04 \x01(\bR\tkeepGoing\x12\x1f\n" +
+	"\bper_pool\x18\xfb\x05 \x01(\rH\x00R\aperPool\x88\x01\x01B\v\n" +
+	"\t_per_pool\"\x8d\x01\n" +
 	"\vPlanRollout\x12.\n" +
 	"\x05waves\x18\x01 \x03(\v2\x18.dockwell.v1.RolloutWaveR\x05waves\x12/\n" +
 	"\x05pause\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\x05pause\x12\x1d\n" +
@@ -19945,7 +19983,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\n" +
 	"\b_enabled\"I\n" +
 	"\x1aPlanFleetPlacementResponse\x12+\n" +
-	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xd4\x01\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\x8b\x02\n" +
 	"\x18PlanDockerUpgradeRequest\x12\x1d\n" +
 	"\n" +
 	"server_ids\x18\x01 \x03(\tR\tserverIds\x12\x1a\n" +
@@ -19953,9 +19991,13 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\arollout\x18\x03 \x01(\v2\x19.dockwell.v1.FleetRolloutR\arollout\x12\x18\n" +
 	"\asummary\x18\x04 \x01(\tR\asummary\x12\x18\n" +
 	"\aversion\x18\x05 \x01(\tR\aversion\x12\x14\n" +
-	"\x05major\x18\x06 \x01(\rR\x05major\"H\n" +
+	"\x05major\x18\x06 \x01(\rR\x05major\x12\x14\n" +
+	"\x05drain\x18\a \x01(\bR\x05drain\x12\x1f\n" +
+	"\vcheck_drain\x18\b \x01(\bR\n" +
+	"checkDrain\"e\n" +
 	"\x19PlanDockerUpgradeResponse\x12+\n" +
-	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"a\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\x12\x1b\n" +
+	"\tcan_drain\x18\x02 \x01(\bR\bcanDrain\"a\n" +
 	"\x1aManageDockerUpgradeRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tserver_id\x18\x02 \x01(\tR\bserverId\x12\x16\n" +
@@ -21090,6 +21132,7 @@ func file_dockwell_v1_change_proto_init() {
 		(*WatchChangeResponse_Change)(nil),
 		(*WatchChangeResponse_Step)(nil),
 	}
+	file_dockwell_v1_change_proto_msgTypes[25].OneofWrappers = []any{}
 	file_dockwell_v1_change_proto_msgTypes[72].OneofWrappers = []any{}
 	file_dockwell_v1_change_proto_msgTypes[115].OneofWrappers = []any{}
 	file_dockwell_v1_change_proto_msgTypes[119].OneofWrappers = []any{}

@@ -139,6 +139,8 @@ export const flow: Flow = {
         "--yes",
       );
       const last = ids.get("engine-3") ?? "";
+      // Add the third member after placement to keep the two replicas deterministic.
+      cli("servers", "label", "--server-ids", last, "--set", "pool:upgrades", "--yes");
       cli(
         "services",
         "create",
@@ -191,9 +193,11 @@ export const flow: Flow = {
                 ? page.getByRole("button", { name: "Check again" })
                 : stage === "stopped"
                   ? page.getByText(/containers changed/).last()
-                  : stage === "plan"
-                    ? page.locator(".plan-engine details[open]").first()
-                    : undefined;
+                  : stage === "waves"
+                    ? page.getByText(/pool:upgrades has reached/).first()
+                    : stage === "plan"
+                      ? page.locator(".plan-engine details[open]").first()
+                      : undefined;
             await focus?.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
             await page.screenshot({ path: join(shots, `${stage}-${width}-${colorScheme}.png`) });
           }
@@ -214,6 +218,8 @@ export const flow: Flow = {
           "27.5.1",
           "--batch",
           "2",
+          "--per-pool",
+          "2",
           "--pause",
           "30s",
           "--no-canary",
@@ -227,6 +233,7 @@ export const flow: Flow = {
       const picker = page.getByRole("combobox", { name: "Docker version" });
       await page.getByRole("button", { name: "Review plan" }).waitFor();
       if (
+        (await page.getByLabel("Servers per pool per wave").inputValue()) !== "2" ||
         (await picker.inputValue()) !== "27.5.1" ||
         (await page.getByLabel("Servers in each wave").inputValue()) !== "2" ||
         (await page.getByLabel("Minutes between waves").inputValue()) !== "0.5" ||
@@ -237,6 +244,7 @@ export const flow: Flow = {
       await page.goto(`${origin}/fleet-actions?servers=${target}`);
       await page.getByRole("radio", { name: /Upgrade Docker/ }).check();
       await page.getByRole("combobox", { name: "Docker version" }).selectOption("27.5.1", { timeout: 15000 });
+      await page.getByLabel("Servers in each wave").fill("3");
       await capture("choose");
       await page.getByRole("button", { name: "Review plan" }).click();
       const plan = page.getByRole("dialog").last();
@@ -245,6 +253,9 @@ export const flow: Flow = {
         .first()
         .waitFor({ timeout: 15000 });
       await plan.getByText(/files.example.com goes down/).waitFor({ timeout: 5000 });
+      await plan.getByText(/3 waves.*one server per wave/).waitFor();
+      await plan.getByText(/engine-3 waits because pool:upgrades has reached its limit of 1 per wave/).waitFor();
+      await capture("waves");
       await plan.locator(".plan-engine summary").first().click();
       await plan
         .getByText(/1 Dockwell service and 0 other containers stop/)

@@ -24,6 +24,9 @@ function readSearch(search: Record<string, unknown>): FleetActionsSearch {
     const version = String(search["version"] ?? "");
     if (/^\d+(?:\.\d+\.\d+)?$/.test(version)) picked.version = version;
     const batch = Number(search["batch"]);
+    const perPool = Number(search["perPool"]);
+    if (Number.isSafeInteger(perPool) && perPool > 0) picked.perPool = String(perPool);
+    picked.drain = search["drain"] === true;
     const pause = Number(search["pause"]);
     if (Number.isSafeInteger(batch) && batch > 0) picked.batch = String(batch);
     if (Number.isFinite(pause) && pause > 0) picked.pause = String(pause);

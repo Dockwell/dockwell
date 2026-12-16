@@ -15575,6 +15575,9 @@ msgstr "打开 {domain}"
 msgid "Package versions"
 msgstr "软件包版本"
 
+msgid "Pool membership or service, database or ingress placement changed. Stop and review a new plan"
+msgstr "服务器池成员或服务、数据库、入口的部署位置已更改。请停止并审核新计划"
+
 msgid "Promote replica"
 msgstr "提升副本"
 
@@ -15583,9 +15586,6 @@ msgstr "解除锁定"
 
 msgid "Restarts only after an error"
 msgstr "仅在出错后重启"
-
-msgid "Service, database or ingress placement changed. Stop and review a new plan"
-msgstr "服务、数据库或入口的部署位置已更改。请停止升级并查看新计划"
 
 msgid "Starts again by ID"
 msgstr "按 ID 重新启动"
@@ -15646,6 +15646,9 @@ msgstr "重启期间 {name} 将停止"
 
 msgid "{name} uses HTTP. Routes without HTTPS aren't checked"
 msgstr "{name} 使用 HTTP。不会检查未启用 HTTPS 的路由"
+
+msgid "{name} waits because pool:{peer} has reached its limit of {service} per wave"
+msgstr "{name} 需要等待，因为 pool:{peer} 已达到每波 {service} 台的上限"
 
 msgid "{name} waits for its standby before writing"
 msgstr "{name} 将等待备用数据库就绪后再写入"
@@ -15997,6 +16000,9 @@ msgstr "可能切断对 {server} 的访问"
 
 msgid "Move network <0>{name}</0> on <1>{server}</1> out of the fleet range"
 msgstr "将 <1>{server}</1> 上的网络 <0>{name}</0> 移出集群地址段"
+
+msgid "Move replicas first"
+msgstr "先迁移副本"
 
 msgid "New image ID"
 msgstr "新镜像 ID"
@@ -27415,6 +27421,9 @@ msgstr "先单独处理一台服务器"
 msgid "One server is a set of one: no waves"
 msgstr "只有一台服务器，不分批"
 
+msgid "Per pool"
+msgstr "每个池"
+
 msgid "Pick a service these servers run, or type another"
 msgstr "选择这些服务器运行的服务，或输入其他服务"
 
@@ -27423,6 +27432,9 @@ msgstr "改为按标签选择"
 
 msgid "Pick servers, an action and a rollout. Nothing runs until you apply the plan."
 msgstr "选择服务器、操作和发布方式。在应用计划之前不会执行任何操作。"
+
+msgid "Plan without moving replicas"
+msgstr "不迁移副本，继续制定计划"
 
 msgid "Reboot"
 msgstr "重启"
@@ -27445,11 +27457,17 @@ msgstr "重启 {service}"
 msgid "Restart, reload, start or stop one service on each server"
 msgstr "在每台服务器上重启、重新加载、启动或停止一个服务"
 
+msgid "Scheduled replicas move to other servers before the first wave."
+msgstr "第一波开始前，调度器分配的副本会迁移到其他服务器。"
+
 msgid "Security updates"
 msgstr "安全更新"
 
 msgid "Servers in each wave"
 msgstr "每批的服务器数"
+
+msgid "Servers per pool per wave"
+msgstr "每波每个池的服务器数"
 
 msgid "Servers targeted"
 msgstr "目标服务器"
@@ -27537,6 +27555,9 @@ msgstr "已运行 {release}"
 
 msgid "servers a wave"
 msgstr "台服务器（每批）"
+
+msgid "servers per pool per wave"
+msgstr "台服务器（每波每个池）"
 
 msgid "the Docker upgrade"
 msgstr "Docker 升级"

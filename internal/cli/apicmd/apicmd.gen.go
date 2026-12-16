@@ -5231,6 +5231,8 @@ func Methods() []*apicli.Method {
 				{Path: "summary"},
 				{Path: "version"},
 				{Path: "major"},
+				{Path: "drain", Help: "Move scheduled replicas outside this change before the first wave."},
+				{Path: "check_drain", Help: "Check whether the scheduler can move replicas without creating a change."},
 			},
 			Call: apicli.Unary[v1.PlanDockerUpgradeRequest, v1.PlanDockerUpgradeResponse](dockwellv1connect.ChangeServicePlanDockerUpgradeProcedure),
 		},

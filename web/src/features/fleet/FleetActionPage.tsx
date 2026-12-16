@@ -107,6 +107,9 @@ export function FleetActionPage({
   const [everyUpdate, setEveryUpdate] = useState(false);
   // A reboot may move each server's replicas to servers it doesn't reboot first (ADR 0118).
   const [drainFirst, setDrainFirst] = useState(false);
+  const [moveDocker, setMoveDocker] = useState(search.drain ?? false);
+  const [perPool, setPerPool] = useState(search.perPool ?? "1");
+  const limitPools = action === "docker" || action === "reboot" || action === "updates";
   const [unitName, setUnitName] = useState("");
   const [unitVerb, setUnitVerb] = useState<UnitVerb>("restart");
   const [canary, setCanary] = useState(!search.noCanary);
@@ -117,6 +120,31 @@ export function FleetActionPage({
   const release = agentRelease(all);
   const [version, setVersion] = useState(search.version ?? "");
   const docker = useDockerVersions(action === "docker" ? targets.filter(connected) : [], version);
+  const transport = useTransport();
+  const eligible = targets.filter(connected).map((s) => s.id);
+  const mayCheck = useMay()(ChangeService.method.planDockerUpgrade, { install: true }).allowed;
+  const placement = useAnyQuery({
+    queryKey: ["dockerDrain", eligible, docker.selected],
+    enabled:
+      action === "docker" &&
+      mayCheck &&
+      eligible.length > 0 &&
+      docker.read.isSuccess &&
+      docker.read.data.some((s) => s.install && !s.install.refusal),
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: async ({ signal }) =>
+      (
+        await createClient(ChangeService, transport).planDockerUpgrade(
+          {
+            serverIds: eligible,
+            checkDrain: true,
+            ...dockerTarget(docker.selected),
+          },
+          { signal },
+        )
+      ).canDrain,
+  });
   const phone = useMediaQuery(PHONE_QUERY);
   const shared = useSharedServices(action === "unit" ? targets : []);
   const services = shared.names;
@@ -147,10 +175,14 @@ export function FleetActionPage({
   );
   const unitOk = action !== "unit" || SERVICE_NAME.test(unitName.trim());
   // Each wave's servers, in the order the plan takes them, so every wave can name its own (#1049, F1).
-  const waveServers = splitWaves(acting, waves);
+  const waveServers =
+    (action === "docker" || action === "reboot") && acting.length > 1
+      ? poolWaves(acting, canary, batchSize, Number(perPool) || 1)
+      : splitWaves(acting, waves);
   const ready =
     acting.length > 0 &&
     unitOk &&
+    (!limitPools || (Number(perPool) > 0 && Number(perPool) <= 4294967295)) &&
     (action !== "docker" || version === docker.selected) &&
     (action !== "upgrade" || release !== undefined);
   const plan: PlanInput = {
@@ -159,13 +191,14 @@ export function FleetActionPage({
     rollout: create(FleetRolloutSchema, {
       noCanary: !canary,
       batchSize,
+      ...(limitPools ? { perPool: Number(perPool) } : {}),
       keepGoing: !stopFirst,
       ...(pauseMinutes > 0 ? { pause: durationFromMs(Math.round(pauseMinutes * 60_000)) } : {}),
     }),
     action,
     version: docker.selected,
     everyUpdate,
-    drainFirst: drainFirst && all.length > 1,
+    drainFirst: action === "docker" ? moveDocker : drainFirst && all.length > 1,
     unitName: unitName.trim(),
     unitAction: UNIT_ACTIONS[unitVerb],
   };
@@ -203,17 +236,29 @@ export function FleetActionPage({
               value={action}
               dockerSummary={docker.summary}
               dockerChoice={
-                docker.options.length > 1 ? (
-                  <SelectField
-                    size="sm"
-                    label={t`Docker version`}
-                    value={version}
-                    options={docker.options}
-                    onChange={(e) => setVersion(e.target.value)}
-                  />
-                ) : docker.read.isError ? (
-                  <Button size="sm" onClick={() => docker.read.refetch()}>{t`Retry`}</Button>
-                ) : null
+                <>
+                  {docker.options.length > 1 ? (
+                    <SelectField
+                      size="sm"
+                      label={t`Docker version`}
+                      value={version}
+                      options={docker.options}
+                      onChange={(e) => setVersion(e.target.value)}
+                    />
+                  ) : docker.read.isError ? (
+                    <Button size="sm" onClick={() => docker.read.refetch()}>{t`Retry`}</Button>
+                  ) : null}
+                  {placement.data ? (
+                    <Switch
+                      checked={moveDocker}
+                      onChange={setMoveDocker}
+                      label={t`Move replicas first`}
+                      description={t`Scheduled replicas move to other servers before the first wave.`}
+                    />
+                  ) : moveDocker && !placement.isPending ? (
+                    <Button size="sm" onClick={() => setMoveDocker(false)}>{t`Plan without moving replicas`}</Button>
+                  ) : null}
+                </>
               }
               onChange={setAction}
               release={release}
@@ -298,6 +343,8 @@ export function FleetActionPage({
           <Step number={3} title={t`Rollout`} sub={t`How fast, and when to stop`}>
             <Rollout
               docker={action === "docker"}
+              perPool={limitPools ? perPool : undefined}
+              onPerPool={setPerPool}
               waves={waveServers}
               servers={acting.length}
               canary={canary}
@@ -670,6 +717,8 @@ function Actions({
 /** The rollout: its waves drawn as they'd run, the canary, the batch, the pause, and when it stops. */
 function Rollout({
   docker,
+  perPool,
+  onPerPool,
   waves,
   servers,
   canary,
@@ -683,6 +732,8 @@ function Rollout({
   onStopFirst,
 }: {
   docker: boolean;
+  perPool: string | undefined;
+  onPerPool: (v: string) => void;
   /** Each wave's servers, in the order the plan takes them. */
   waves: readonly (readonly Server[])[];
   /** How many servers take a step, as the preview has it. */
@@ -743,6 +794,20 @@ function Rollout({
           suffix={t`servers a wave`}
         />
       </div>
+      {perPool !== undefined ? (
+        <div className="fleet-rollout-row is-field">
+          <span className="fleet-rollout-label">{t`Per pool`}</span>
+          <TextField
+            aria-label={t`Servers per pool per wave`}
+            className="fleet-rollout-number"
+            inputMode="numeric"
+            size="sm"
+            value={perPool}
+            onChange={(e) => onPerPool(e.target.value.replace(/\D/g, ""))}
+            suffix={t`servers per pool per wave`}
+          />
+        </div>
+      ) : null}
       <div className="fleet-rollout-row is-field">
         <span className="fleet-rollout-label">{t`Pause`}</span>
         <TextField
@@ -803,6 +868,31 @@ function useWaveWords(): (wave: readonly Server[]) => string {
 
 /** How many servers a wave names before it counts the rest. */
 const WAVE_NAMES = 3;
+
+function dockerTarget(version: string) {
+  return version.includes(".") ? { version } : { major: Number(version) };
+}
+
+// Preview the same greedy assignment as the engine. The plan also
+// checks actual downtime, replicas, database pairs and domains.
+export function poolWaves(servers: Server[], canary: boolean, batch: number, limit: number) {
+  const result: Server[][] = [];
+  const size = batch || Math.ceil(servers.length / 4);
+  for (const server of servers) {
+    const pool = server.labels["pool"];
+    const wave = server.controlServer
+      ? undefined
+      : result.find(
+          (w, i) =>
+            (!canary || i > 0) &&
+            w.length < size &&
+            (pool === undefined || w.filter((s) => s.labels["pool"] === pool).length < limit),
+        );
+    if (wave) wave.push(server);
+    else result.push([server]);
+  }
+  return result;
+}
 
 /** The servers that take a step split into the waves the rollout has, in the order the plan takes them. */
 export function splitWaves(acting: readonly Server[], sizes: readonly number[]): Server[][] {
@@ -875,7 +965,8 @@ function ReviewPlan({ plan, ready }: { plan: PlanInput; ready: boolean }) {
             case "docker":
               return await client.planDockerUpgrade({
                 ...set,
-                ...(plan.version.includes(".") ? { version: plan.version } : { major: Number(plan.version) }),
+                ...dockerTarget(plan.version),
+                drain: plan.drainFirst,
               });
             case "upgrade":
               return await client.planAgentUpgrade(set);

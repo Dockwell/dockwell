@@ -18,6 +18,7 @@ import (
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/host"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -312,6 +313,25 @@ func (e *Engine) finishEngine(ctx context.Context, id string, s StepProgress, d 
 	return d, err
 }
 
+func (e *Engine) waitForAvailability(ctx context.Context, id string, i int, err error) error {
+	if e.isStopping() {
+		return ErrInterrupted
+	}
+	d := &v1.DockerUpgradeProgress{Phase: "gate"}
+	var reason *dockerGateError
+	if errors.As(err, &reason) {
+		d.Gate = reason.note
+	}
+	if saveErr := e.saveEngineStep(ctx, id, i, StepWaiting, err.Error(), d); saveErr != nil {
+		return saveErr
+	}
+	return ErrPending
+}
+
+func drainPending(p *Progress) bool {
+	return slices.ContainsFunc(p.Steps, func(s StepProgress) bool { return s.Ref.Kind != host.Kind && !s.State.Final() })
+}
+
 func (e *Engine) runDocker(ctx context.Context, c store.Change, p *Plan) error {
 	life, cancel := e.calling(ctx)
 	defer cancel()
@@ -329,21 +349,7 @@ func (e *Engine) runDocker(ctx context.Context, c store.Change, p *Plan) error {
 		return e.failGoneOn(ctx, c, nil)
 	}
 	index := func(server string) int {
-		return slices.IndexFunc(progress().Steps, func(s StepProgress) bool { return s.Server == server })
-	}
-	gate := func(i int, err error) error {
-		if e.isStopping() {
-			return ErrInterrupted
-		}
-		d := &v1.DockerUpgradeProgress{Phase: "gate"}
-		var reason *dockerGateError
-		if errors.As(err, &reason) {
-			d.Gate = reason.note
-		}
-		if saveErr := e.saveEngineStep(ctx, c.ID, i, StepWaiting, err.Error(), d); saveErr != nil {
-			return saveErr
-		}
-		return ErrPending
+		return slices.IndexFunc(progress().Steps, func(s StepProgress) bool { return s.Server == server && s.Ref.Kind == host.Kind })
 	}
 	type result struct {
 		index   int
@@ -390,7 +396,7 @@ func (e *Engine) runDocker(ctx context.Context, c store.Change, p *Plan) error {
 					return stop()
 				}
 				if err := e.dockerGate(life, p, s.Server); err != nil {
-					return gate(i, err)
+					return e.waitForAvailability(ctx, c.ID, i, err)
 				}
 			}
 			for len(todo) > 0 {
@@ -545,7 +551,7 @@ func (e *Engine) runDocker(ctx context.Context, c store.Change, p *Plan) error {
 					return stop()
 				}
 				if pending != nil {
-					return gate(waitIndex, pending)
+					return e.waitForAvailability(ctx, c.ID, waitIndex, pending)
 				}
 			}
 			running = nil
@@ -586,20 +592,20 @@ func (e *Engine) ManageDockerUpgrade(ctx context.Context, id, server, action str
 	if err != nil {
 		return err
 	}
-	if !p.HasDockerUpgrade() {
-		return fault.New(ErrInvalid, "This change does not upgrade Docker")
+	if p.WaveRules == 0 {
+		return fault.New(ErrInvalid, "This change has no availability check")
 	}
 	before, err := decodeProgress(c.Progress)
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(before.Steps, func(s StepProgress) bool { return s.Server == server })
+	i := slices.IndexFunc(before.Steps, func(s StepProgress) bool { return s.Server == server && s.Ref.Kind == host.Kind })
 	if i < 0 {
 		return fault.New(ErrInvalid, "This change has no step on that server")
 	}
 	s := before.Steps[i]
 	e.track(id, before)
-	if action == "release" && c.State == store.ChangeFailed && s.DockerUpgrade.GetHeld() {
+	if p.HasDockerUpgrade() && action == "release" && c.State == store.ChangeFailed && s.DockerUpgrade.GetHeld() {
 		var u *v1.HostDockerUpgrade
 		if s.DockerUpgrade.GetPhase() == "unknown" {
 			_, err = e.dockerCall(ctx, server, &agentv1.UpgradeDocker{Operation: "seal", Change: id, Reviewed: p.step(server, s.Ref).DockerUpgrade})
@@ -625,7 +631,7 @@ func (e *Engine) ManageDockerUpgrade(ctx context.Context, id, server, action str
 	case "stop":
 		for j := range before.Steps {
 			if !before.Steps[j].State.Final() {
-				e.step(id, j, StepSkipped, "Stopped before Docker was upgraded")
+				e.step(id, j, StepSkipped, "Stopped at the availability check")
 			}
 		}
 		if err := e.finishWith(ctx, c, store.ChangeFailed, "Stopped at the availability check", "change.failed", e.progress(id), nil, nil); err != nil {
@@ -639,6 +645,12 @@ func (e *Engine) ManageDockerUpgrade(ctx context.Context, id, server, action str
 		}
 		if err := e.saveEngineStep(ctx, id, i, StepQueued, "Checking availability", &v1.DockerUpgradeProgress{Phase: "checking"}); err != nil {
 			return err
+		}
+		if !p.HasDockerUpgrade() {
+			// Resume through the normal host runner. It reconstructs the
+			// approved items and observes any outstanding reboot receipts.
+			e.resumeAfter(id)
+			return nil
 		}
 		async = true
 		go func() {

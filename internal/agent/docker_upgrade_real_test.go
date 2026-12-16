@@ -23,17 +23,25 @@ import (
 	"github.com/dockwell/dockwell/internal/resource/container"
 )
 
-// Only the nested Debian host has an apt source and a socket the test may
-// modify. The outer engine supplies an image and three disposable machines.
 func TestDockerUpgradeOnRealDocker(t *testing.T) {
+	realUpgrade(t, "DOCKWELL_TEST_DOCKER_REPO", []string{"restore", "restart", "failed"})
+}
+
+func TestDNFDockerUpgradeOnRealDocker(t *testing.T) {
+	realUpgrade(t, "DOCKWELL_TEST_DOCKER_DNF_REPO", []string{"dnf"})
+}
+
+// Only the nested, network-isolated host has a repository and a socket
+// the test may modify.
+func realUpgrade(t *testing.T, fixture string, modes []string) {
 	const inside = "DOCKWELL_IN_UPGRADE_FIXTURE"
 	if mode := os.Getenv(inside); mode != "" {
 		exerciseUpgrade(t, mode)
 		return
 	}
-	repo := os.Getenv("DOCKWELL_TEST_DOCKER_REPO")
+	repo := os.Getenv(fixture)
 	if repo == "" {
-		t.Skip("run scripts/docker-upgrade-fixture.sh and set DOCKWELL_TEST_DOCKER_REPO")
+		t.Skip("set " + fixture + " to the local Docker repository")
 	}
 	dockertest.Real(t)
 	dir := t.TempDir()
@@ -54,10 +62,17 @@ func TestDockerUpgradeOnRealDocker(t *testing.T) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("compile fixture: %v\n%s", err, out)
 	}
-	const file = `FROM debian:12
+	base := `FROM debian:12
 ENV container=docker
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus iptables python3 libseccomp2 procps && rm -f /usr/sbin/policy-rc.d /etc/apt/sources.list.d/debian.sources && rm -rf /var/lib/apt/lists/*
-COPY upgrade.test /upgrade.test
+`
+	if modes[0] == "dnf" {
+		base = `FROM almalinux:9
+ENV container=docker
+RUN dnf install -y --setopt=install_weak_deps=False systemd dbus-broker iptables-nft container-selinux libseccomp shadow-utils tar xz procps-ng && dnf clean all && rm -f /etc/yum.repos.d/*.repo
+`
+	}
+	file := base + `COPY upgrade.test /upgrade.test
 CMD ["/bin/sh","-ec","test -w /sys/fs/cgroup/cgroup.controllers || mount -o remount,rw /sys/fs/cgroup; exec /usr/lib/systemd/systemd --unit=multi-user.target"]
 `
 	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(file), 0o600); err != nil {
@@ -67,13 +82,13 @@ CMD ["/bin/sh","-ec","test -w /sys/fs/cgroup/cgroup.controllers || mount -o remo
 	defer outer(t, "image", "rm", name)
 	image := filepath.Join(dir, "busybox.tar")
 	outer(t, "save", "-o", image, "busybox:1.37")
-	for _, mode := range []string{"restore", "restart", "failed"} {
+	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
 			id := outer(t, "run", "-d", "--privileged", "--cgroupns=private", "--network=none", "--tmpfs", "/run", "--tmpfs", "/run/lock", "-v", repo+":/repo:ro", "-v", image+":/busybox.tar:ro", name)
 			defer outer(t, "rm", "-fv", id)
 			outer(t, "exec", id, "sh", "-ec", dockerUpgradeFixtureScript(mode))
-			out := outer(t, "exec", "-e", inside+"="+mode, id, "/upgrade.test", "-test.run", "^TestDockerUpgradeOnRealDocker$", "-test.v", "-test.timeout=8m")
-			if !strings.Contains(out, "--- PASS: TestDockerUpgradeOnRealDocker ") {
+			out := outer(t, "exec", "-e", inside+"="+mode, id, "/upgrade.test", "-test.run", "^"+strings.Split(t.Name(), "/")[0]+"$", "-test.v", "-test.timeout=8m")
+			if !strings.Contains(out, "--- PASS: "+strings.Split(t.Name(), "/")[0]+" ") {
 				t.Fatal(out)
 			}
 		})
@@ -81,6 +96,23 @@ CMD ["/bin/sh","-ec","test -w /sys/fs/cgroup/cgroup.controllers || mount -o remo
 }
 
 func dockerUpgradeFixtureScript(mode string) string {
+	source := `systemd-run --unit=fixture --service-type=exec python3 -m http.server 8123 --bind 127.0.0.1 --directory /repo
+index=http://127.0.0.1:8123/dists/bookworm/stable/binary-amd64/Packages
+wait_for "apt fixture at $index" python3 -c 'import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=1).read()' "$index"
+echo "deb [trusted=yes] http://127.0.0.1:8123 bookworm stable" >/etc/apt/sources.list
+apt-get -o Acquire::Retries=5 -o APT::Update::Error-Mode=any update`
+	install := `v=5:27.5.0-1~debian.12~bookworm
+DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y docker-ce="$v" docker-ce-cli="$v" containerd.io`
+	if mode == "dnf" {
+		source = `cat >/etc/yum.repos.d/fixture.repo <<'REPO'
+[docker-ce-stable]
+name=Docker CE fixture
+baseurl=file:///repo
+enabled=1
+gpgcheck=0
+REPO`
+		install = `dnf -y --setopt=install_weak_deps=False install docker-ce-3:27.5.0-1.el9.x86_64 docker-ce-cli-1:27.5.0-1.el9.x86_64 containerd.io`
+	}
 	return fmt.Sprintf(`
 test -w /sys/fs/cgroup/cgroup.controllers
 wait_for() {
@@ -101,24 +133,19 @@ systemd_ready() {
     esac
 }
 wait_for "systemd and journald" systemd_ready
-systemd-run --unit=fixture --service-type=exec python3 -m http.server 8123 --bind 127.0.0.1 --directory /repo
-index=http://127.0.0.1:8123/dists/bookworm/stable/binary-amd64/Packages
-wait_for "apt fixture at $index" python3 -c 'import sys, urllib.request; urllib.request.urlopen(sys.argv[1], timeout=1).read()' "$index"
-echo "deb [trusted=yes] http://127.0.0.1:8123 bookworm stable" >/etc/apt/sources.list
-apt-get -o Acquire::Retries=5 -o APT::Update::Error-Mode=any update
+%s
 mkdir -p /etc/docker
 cat >/etc/docker/daemon.json <<'JSON'
 {"storage-driver":"vfs","live-restore":%t}
 JSON
-v=5:27.5.0-1~debian.12~bookworm
-DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y docker-ce="$v" docker-ce-cli="$v" containerd.io
+%s
 systemctl start docker
 docker load -i /busybox.tar
-`, mode == "restore")
+`, source, mode == "restore", install)
 }
 
 func TestDockerUpgradeFixtureScript(t *testing.T) {
-	for _, mode := range []string{"restore", "restart", "failed"} {
+	for _, mode := range []string{"restore", "restart", "failed", "dnf"} {
 		t.Run(mode, func(t *testing.T) {
 			script := dockerUpgradeFixtureScript(mode)
 			cmd := exec.CommandContext(t.Context(), "sh", "-n")
@@ -156,7 +183,7 @@ func exerciseUpgrade(t *testing.T, mode string) {
 		return strings.TrimSpace(string(out))
 	}
 	// A nested test must never touch the runner's daemon or package manager.
-	if run("cat /proc/1/comm") != "systemd" || run("cat /etc/apt/sources.list") != "deb [trusted=yes] http://127.0.0.1:8123 bookworm stable" {
+	if run("cat /proc/1/comm") != "systemd" || mode == "dnf" && run("grep ^baseurl= /etc/yum.repos.d/fixture.repo") != "baseurl=file:///repo" || mode != "dnf" && run("cat /etc/apt/sources.list") != "deb [trusted=yes] http://127.0.0.1:8123 bookworm stable" {
 		t.Fatal("not the isolated upgrade host")
 	}
 	d := docker.New("/var/run/docker.sock")
@@ -215,7 +242,7 @@ func exerciseUpgrade(t *testing.T, mode string) {
 			}
 			return
 		}
-		if mode == "restart" && p.EngineReady != 0 && guard.Load() == 0 {
+		if !live && mode != "failed" && p.EngineReady != 0 && guard.Load() == 0 {
 			// Only the supervisor may ask GuardStart. Wait until another managed
 			// container is restored before exercising the supervisor's start path.
 			if run("docker inspect -f '{{.State.Running}}' active") == "true" {
@@ -232,6 +259,14 @@ func exerciseUpgrade(t *testing.T, mode string) {
 		}
 		if mode == "failed" {
 			t.Fatal("broken engine passed")
+		}
+		if mode == "dnf" {
+			if err := cfg.Updates.CheckDockerPins(ctx, plan.Transaction.Packages); err != nil {
+				t.Fatal(err)
+			}
+			if cmd := cfg.Updates.DockerRecovery(ctx, engineKey(plan.ChangeId)); !strings.HasPrefix(cmd, "dnf history undo ") {
+				t.Fatal(cmd)
+			}
 		}
 		if !live && (guard.Load() != 1 || !strings.Contains(strings.Join(p.Notes, " "), "external")) {
 			t.Fatal(p)

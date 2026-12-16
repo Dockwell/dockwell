@@ -15580,6 +15580,9 @@ msgstr "Open {domain}"
 msgid "Package versions"
 msgstr "Package versions"
 
+msgid "Pool membership or service, database or ingress placement changed. Stop and review a new plan"
+msgstr "Pool membership or service, database or ingress placement changed. Stop and review a new plan"
+
 msgid "Promote replica"
 msgstr "Promote replica"
 
@@ -15588,9 +15591,6 @@ msgstr "Release hold"
 
 msgid "Restarts only after an error"
 msgstr "Restarts only after an error"
-
-msgid "Service, database or ingress placement changed. Stop and review a new plan"
-msgstr "Service, database or ingress placement changed. Stop and review a new plan"
 
 msgid "Starts again by ID"
 msgstr "Starts again by ID"
@@ -15651,6 +15651,9 @@ msgstr "{name} stops during the restart"
 
 msgid "{name} uses HTTP. Routes without HTTPS aren't checked"
 msgstr "{name} uses HTTP. Routes without HTTPS aren't checked"
+
+msgid "{name} waits because pool:{peer} has reached its limit of {service} per wave"
+msgstr "{name} waits because pool:{peer} has reached its limit of {service} per wave"
 
 msgid "{name} waits for its standby before writing"
 msgstr "{name} waits for its standby before writing"
@@ -16002,6 +16005,9 @@ msgstr "May cut off access to {server}"
 
 msgid "Move network <0>{name}</0> on <1>{server}</1> out of the fleet range"
 msgstr "Move network <0>{name}</0> on <1>{server}</1> out of the fleet range"
+
+msgid "Move replicas first"
+msgstr "Move replicas first"
 
 msgid "New image ID"
 msgstr "New image ID"
@@ -27420,6 +27426,9 @@ msgstr "One server first, on its own"
 msgid "One server is a set of one: no waves"
 msgstr "One server is a set of one: no waves"
 
+msgid "Per pool"
+msgstr "Per pool"
+
 msgid "Pick a service these servers run, or type another"
 msgstr "Pick a service these servers run, or type another"
 
@@ -27428,6 +27437,9 @@ msgstr "Pick by labels instead"
 
 msgid "Pick servers, an action and a rollout. Nothing runs until you apply the plan."
 msgstr "Pick servers, an action and a rollout. Nothing runs until you apply the plan."
+
+msgid "Plan without moving replicas"
+msgstr "Plan without moving replicas"
 
 msgid "Reboot"
 msgstr "Reboot"
@@ -27450,11 +27462,17 @@ msgstr "Restart {service}"
 msgid "Restart, reload, start or stop one service on each server"
 msgstr "Restart, reload, start or stop one service on each server"
 
+msgid "Scheduled replicas move to other servers before the first wave."
+msgstr "Scheduled replicas move to other servers before the first wave."
+
 msgid "Security updates"
 msgstr "Security updates"
 
 msgid "Servers in each wave"
 msgstr "Servers in each wave"
+
+msgid "Servers per pool per wave"
+msgstr "Servers per pool per wave"
 
 msgid "Servers targeted"
 msgstr "Servers targeted"
@@ -27542,6 +27560,9 @@ msgstr "runs {release} already"
 
 msgid "servers a wave"
 msgstr "servers a wave"
+
+msgid "servers per pool per wave"
+msgstr "servers per pool per wave"
 
 msgid "the Docker upgrade"
 msgstr "the Docker upgrade"

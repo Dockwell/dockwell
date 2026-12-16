@@ -113,7 +113,7 @@ jobs_for() {
     ;;
   ci/*) echo "go" ;;
   scripts/chaos/* | scripts/chaos.sh) echo "go chaos" ;;
-  scripts/docker-upgrade-fixture.sh) echo "go docker-go" ;;
+  scripts/docker-upgrade-fixture.sh | scripts/docker-upgrade-dnf-fixture.sh) echo "go docker-go" ;;
   scripts/docker-stops-evidence.sh) echo "chaos" ;;
   scripts/chaos-failover.sh) echo "chaos-failover" ;;
   internal/control/databases/failover_chaos*_test.go) echo "$gotest chaos-failover" ;;
