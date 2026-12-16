@@ -145,30 +145,16 @@ func previewUnsafeSetting(src *loadedSource, svc *resourcev1.Service) string {
 	return backup.PreviewAuthSetting(app)
 }
 
-// The restore exists only on creation. On subsequent commits the generated
-// bootstrap password (possibly a link password) or link bindings identify
-// the database whose credentials must still be isolated.
-func previewSeeded(ed *Edit, prior *resourcev1.Service, generated map[string]bool) bool {
+// The generation records a backup ID only when a restore was scheduled.
+// Keep its credentials even if the agent later had to start empty. Ordinary
+// previews can also bind generated link passwords, including for root.
+func (src *loadedSource) previewSeeded(ed *Edit) bool {
 	if ed.Restore != nil {
 		return true
 	}
-	if prior == nil {
-		return false
-	}
-	db, ok := database.FromSpec(prior)
-	if !ok || !previewSQLDatabase(db.Engine.Name) {
-		return false
-	}
-	root := prior.GetSecrets()[db.Engine.Password[0]]
-	if root == previewRootSecret(ed.Ref.Scope, ed.Ref.Name) || generated[root] {
-		return true
-	}
-	for key := range prior.GetSecrets() {
-		if strings.HasPrefix(key, "DOCKWELL_PREVIEW_PASSWORD_") {
-			return true
-		}
-	}
-	return false
+	return src.priorServices[ed.Ref.Name] != nil && slices.ContainsFunc(src.priorSeeds, func(seed store.PreviewSeed) bool {
+		return seed.Service == ed.Ref.Name && seed.BackupID != ""
+	})
 }
 
 // Only a restore needs bootstrap credentials beyond the ordinary allowlist.
@@ -181,8 +167,7 @@ func previewDatabaseCredentials(in buildPreviewInput, src *loadedSource, service
 		if !ok || !previewSQLDatabase(found.Engine.Name) {
 			continue
 		}
-		prior := src.priorServices[ed.Ref.Name]
-		if !previewSeeded(ed, prior, generated) {
+		if !src.previewSeeded(ed) {
 			continue
 		}
 		app := svc.GetApp()
@@ -207,7 +192,7 @@ func previewDatabaseCredentials(in buildPreviewInput, src *loadedSource, service
 			svc.Secrets = map[string]string{}
 		}
 		if ed.Restore == nil {
-			for key, secret := range prior.GetSecrets() {
+			for key, secret := range src.priorServices[ed.Ref.Name].GetSecrets() {
 				if key != found.Engine.Password[0] && !strings.HasPrefix(key, "DOCKWELL_PREVIEW_PASSWORD_") {
 					continue
 				}

@@ -368,18 +368,64 @@ func PreviewAuthSetting(app *resourcev1.Container) string {
 
 var previewQuotes = strings.NewReplacer("'", "", "\"", "", "\\", "")
 
-func previewCommandSetting(args []string) string {
-	words := strings.Fields(previewQuotes.Replace(strings.Join(args, " ")))
-	var shell string
-	for _, word := range words {
-		switch base := path.Base(word); base {
-		case "sh", "bash", "ash", "dash", "zsh":
-			shell = base
+// Look for code execution before interpreting -c as a PostgreSQL option.
+// A wrapper, its flags and the program can span the entrypoint and command.
+func previewWrapper(words []string) string {
+	var program string
+	for i, word := range words {
+		if !strings.HasPrefix(word, "-") && !strings.Contains(word, "=") {
+			base := path.Base(word)
+			if strings.TrimRight(base, "0123456789.") == "python" {
+				base = "python"
+			}
+			switch base {
+			case "env", "su", "runuser", "sh", "bash", "ash", "dash", "zsh", "ksh", "fish", "perl", "python", "ruby", "awk", "gawk", "mawk":
+				program = base
+				if strings.HasSuffix(base, "awk") && strings.Contains(strings.Join(words[i+1:], ""), "system(") {
+					return base + " system"
+				}
+				continue
+			}
 		}
+		if program == "" || !strings.HasPrefix(word, "-") {
+			continue
+		}
+		flag, _, _ := strings.Cut(word, "=")
+		short := !strings.HasPrefix(flag, "--")
 		// Options such as bash -o pipefail can precede -c.
-		if shell != "" && strings.HasPrefix(word, "-") && strings.Contains(word, "c") {
-			return shell + " -c"
+		if program != "env" && short && strings.Contains(flag, "c") {
+			return program + " -c"
 		}
+		if program == "env" && (flag == "--split-string" || short && strings.Contains(flag, "S")) {
+			return "env -S"
+		}
+		if program != "env" && (flag == "--command" || flag == "--session-command") {
+			return program + " -c"
+		}
+		switch program {
+		case "perl", "python", "ruby", "awk", "gawk", "mawk", "ksh", "fish":
+			if short && strings.ContainsAny(flag, "eE") {
+				return program + " -e"
+			}
+		}
+	}
+	return ""
+}
+
+func previewCommandSetting(args []string) string {
+	var words []string
+	for _, arg := range args {
+		arg = previewQuotes.Replace(arg)
+		// Keep a PostgreSQL setting value in its original argument. A log
+		// prefix, for example, can contain spaces and further '=' signs.
+		if len(words) > 0 && words[len(words)-1] == "-c" && strings.Contains(arg, "=") {
+			words = append(words, arg)
+		} else {
+			words = append(words, strings.Fields(arg)...)
+		}
+	}
+	if setting := previewWrapper(words); setting != "" {
+		return setting
 	}
 	for i, word := range words {
 		if strings.Contains(word, "$") {
@@ -391,7 +437,7 @@ func previewCommandSetting(args []string) string {
 		// A PostgreSQL -c name=value pair is a server setting, not an
 		// environment assignment. Its setting name was checked above.
 		if name, _, ok := strings.Cut(word, "="); ok && variable.CheckName("variable", name) == nil {
-			if i > 0 && words[i-1] == "-c" && name == strings.ToLower(name) {
+			if i > 0 && words[i-1] == "-c" {
 				continue
 			}
 			return name
@@ -407,6 +453,7 @@ func previewOption(value string) string {
 	for _, word := range strings.FieldsFunc(value, func(r rune) bool {
 		return r != '-' && r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9')
 	}) {
+		isFlag := strings.HasPrefix(word, "-")
 		if at := strings.Index(word, "--"); at > 0 {
 			word = word[at:]
 		}
@@ -414,14 +461,21 @@ func previewOption(value string) string {
 			return "-A"
 		}
 		name := strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(word, "-c"), "_", "-"))
-		name = strings.TrimPrefix(name, "--loose-")
 		name = strings.TrimLeft(name, "-")
+		if strings.HasPrefix(word, "--") {
+			name = strings.TrimPrefix(name, "loose-")
+			name = strings.TrimPrefix(name, "enable-")
+		}
 		switch name {
 		case "postgres-host-auth-method", "postgres-initdb-args":
 			return strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
 		case "hba-file", "password-encryption", "config-file":
 			return strings.ReplaceAll(name, "-", "_")
-		case "skip-networking", "default-authentication-plugin", "authentication-policy", "auth", "auth-host", "auth-local",
+		case "auth", "auth-host", "auth-local":
+			if isFlag {
+				return "--" + name
+			}
+		case "skip-networking", "default-authentication-plugin", "authentication-policy",
 			"init-file", "plugin-load", "plugin-load-add", "defaults-file", "defaults-extra-file":
 			return "--" + name
 		}

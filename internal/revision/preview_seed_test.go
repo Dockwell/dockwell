@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/backup"
 	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/service"
@@ -279,6 +280,7 @@ func TestPreviewSeedVariableSettingsAndRedeploy(t *testing.T) {
 		prior := proto.CloneOf(svc)
 		prior.Secrets = map[string]string{"POSTGRES_PASSWORD": previewRootSecret("preview", "db"), "DOCKWELL_PREVIEW_PASSWORD_0": "linkSecret"}
 		src.priorServices = map[string]*resourcev1.Service{"db": prior}
+		src.priorSeeds = []store.PreviewSeed{{Service: "db", BackupID: "backup", Result: "verified"}}
 		var links []Edit
 		if err := previewDatabaseCredentials(buildPreviewInput{PreviewEnvID: "preview"}, src, []Edit{{Ref: resource.Ref{Scope: "preview", Name: "db"}, Spec: svc}}, map[string]bool{"linkSecret": true}, &links); err != nil || len(links) != 0 || !proto.Equal(prior, svc) {
 			t.Fatalf("redeploy changed service: %v %v", svc, err)
@@ -322,6 +324,7 @@ func TestPreviewSeededRedeployKeepsValidatedCredentials(t *testing.T) {
 			}
 			first := prepare(true)
 			src.priorServices = map[string]*resourcev1.Service{"db": first}
+			src.priorSeeds = []store.PreviewSeed{{Service: "db", BackupID: "backup", Result: "restore_failed"}}
 			if again := prepare(false); !proto.Equal(first, again) {
 				t.Fatalf("redeploy changed database: %v -> %v", first, again)
 			}
@@ -357,4 +360,115 @@ func TestPreviewPlannerRefusesIndirectStartupSettings(t *testing.T) {
 	check(&resourcev1.Container{Image: "mysql:8.4", Env: map[string]string{"OPTS": "--skip_grant_tables"}}, nil, "--skip-grant-tables")
 	check(&resourcev1.Container{Image: "mysql:8.4"}, map[string]string{"OPTS": "options"}, "--skip-grant-tables")
 	check(&resourcev1.Container{Image: "postgres:17", Env: map[string]string{"POSTGRES_INITDB_WALDIR": "/var/wal"}, Mounts: []*resourcev1.Mount{{Source: &resourcev1.Mount_Volume{Volume: "data"}, Target: "/var/lib/postgresql/data"}}}, nil, "POSTGRES_INITDB_WALDIR")
+}
+
+func TestPreviewDeployOnlyRedeployKeepsLinkPasswords(t *testing.T) {
+	for _, tc := range []struct{ image, root string }{
+		{"postgres:17", "POSTGRES_PASSWORD"},
+		{"mysql:8.4", "MYSQL_ROOT_PASSWORD"},
+		{"mariadb:11.4", "MARIADB_ROOT_PASSWORD"},
+	} {
+		t.Run(tc.image, func(t *testing.T) {
+			source := &resourcev1.Service{
+				Runs:     &resourcev1.Service_App{App: &resourcev1.Container{Image: tc.image, Env: map[string]string{"MYSQL_USER": "shop"}}},
+				Secrets:  map[string]string{tc.root: "ROOT_PW", "MYSQL_PASSWORD": "SHOP_PASSWORD"},
+				ShownEnv: []string{"MYSQL_USER"}, Preview: true,
+			}
+			if tc.image == "postgres:17" {
+				delete(source.Secrets, "MYSQL_PASSWORD")
+				source.GetApp().Env = map[string]string{"POSTGRES_USER": "shop"}
+				source.ShownEnv = []string{"POSTGRES_USER"}
+			}
+			if err := (&service.Driver{}).Validate(source); err != nil {
+				t.Fatal(err)
+			}
+			src := &loadedSource{services: []loadedRes[*resourcev1.Service]{{rec: store.Resource{Name: "db"}, spec: source}}}
+			passwords, _ := previewPasswordRefs(src)
+			for _, first := range []bool{true, false} {
+				svc := proto.CloneOf(source)
+				svc.Secrets = nil
+				edits := []Edit{{Ref: resource.Ref{Kind: "service", Scope: "preview", Name: "db"}, Spec: svc}}
+				generated := map[string]bool{"ROOT_PW": true, "SHOP_PASSWORD": true}
+				wirePreviewLinks(src, edits, generated, nil, passwords)
+				var links []Edit
+				if err := previewDatabaseCredentials(buildPreviewInput{PreviewEnvID: "preview", CreateNewEnv: first}, src, edits, generated, &links); err != nil {
+					t.Fatal(err)
+				}
+				if err := (&service.Driver{}).Validate(svc); err != nil {
+					t.Fatal(err)
+				}
+				if !proto.Equal(source, svc) || len(links) != 0 {
+					t.Fatalf("first=%v: unexpected credentials: %v", first, svc)
+				}
+				src.priorServices = map[string]*resourcev1.Service{"db": svc}
+				src.priorSeeds = []store.PreviewSeed{{Service: "db", Result: "not_approved"}, {Service: "other", BackupID: "backup"}}
+			}
+		})
+	}
+}
+
+func TestPreviewStartupSettingsPlannerAndAgent(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cmd    []string
+		env    map[string]string
+		refuse bool
+	}{
+		{"env split", []string{"/usr/bin/env", "-S", "postgres"}, nil, true},
+		{"env split attached", []string{"env", "-Spostgres"}, nil, true},
+		{"env split path", []string{"env", "-S/bin/sh"}, nil, true},
+		{"env split long", []string{"env", "--split-string", "postgres"}, nil, true},
+		{"env split value", []string{"env", "--split-string=postgres"}, nil, true},
+		{"su", []string{"/bin/su", "postgres", "-c", "postgres"}, nil, true},
+		{"runuser", []string{"runuser", "postgres", "-c", "postgres"}, nil, true},
+		{"su command", []string{"su", "--command=postgres", "postgres"}, nil, true},
+		{"perl", []string{"perl", "-e", "exec 'postgres'"}, nil, true},
+		{"python", []string{"python", "-c", "run()"}, nil, true},
+		{"python3", []string{"/usr/bin/python3", "-c", "run()"}, nil, true},
+		{"ruby", []string{"ruby", "-e", "exec 'postgres'"}, nil, true},
+		{"awk", []string{"awk", "BEGIN {system(\"postgres\")}"}, nil, true},
+		{"ksh", []string{"ksh", "-c", "postgres"}, nil, true},
+		{"fish", []string{"/usr/bin/fish", "-c", "postgres"}, nil, true},
+		{"fish eval", []string{"fish", "-e", "postgres"}, nil, true},
+		{"enable", []string{"mysqld", "--enable-skip-grant-tables"}, nil, true},
+		{"loose enable", []string{"mariadbd", "--loose-enable-skip-grant-tables"}, nil, true},
+		{"auth flag", nil, map[string]string{"POSTGRES_INITDB_ARGS": "--auth=trust"}, true},
+		{"host flag", nil, map[string]string{"POSTGRES_INITDB_ARGS": "--auth-host=trust"}, true},
+		{"local flag", nil, map[string]string{"POSTGRES_INITDB_ARGS": "--auth-local=trust"}, true},
+		{"postgres db", nil, map[string]string{"POSTGRES_DB": "auth"}, false},
+		{"mysql user", nil, map[string]string{"MYSQL_USER": "auth"}, false},
+		{"bare auth host", nil, map[string]string{"POSTGRES_DB": "auth-host"}, false},
+		{"bare auth local", nil, map[string]string{"POSTGRES_DB": "auth-local"}, false},
+		{"embedded auth", nil, map[string]string{"POSTGRES_DB": "app--auth"}, false},
+		{"search path", []string{"postgres", "-c", "search_path=auth,public"}, nil, false},
+		{"time zone", []string{"postgres", "-c", "TimeZone=UTC"}, nil, false},
+		{"date style", []string{"postgres", "-c", "DateStyle=ISO, MDY"}, nil, false},
+		{"log prefix", []string{"postgres", "-c", "log_line_prefix=%m user=%u "}, nil, false},
+		{"shell path setting", []string{"postgres", "-c", "archive_command=/bin/sh", "-c", "x=1"}, nil, false},
+		{"unsafe server setting", []string{"postgres", "-c", "HBA_FILE=/x"}, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := &resourcev1.Container{Image: "postgres:17", Command: tc.cmd, Env: tc.env}
+			if tc.env["MYSQL_USER"] != "" || slices.Contains(tc.cmd, "mysqld") {
+				app.Image = "mysql:8.4"
+			} else if slices.Contains(tc.cmd, "mariadbd") {
+				app.Image = "mariadb:11.4"
+			}
+			svc := &resourcev1.Service{Runs: &resourcev1.Service_App{App: app}}
+			agent := backup.PreviewAuthSetting(app)
+			if (agent != "") != tc.refuse {
+				t.Errorf("agent=%q, want refused=%v", agent, tc.refuse)
+			}
+			edits := []Edit{{Ref: resource.Ref{Name: "db"}, Spec: svc}}
+			in := buildPreviewInput{PullRequest: 5, CreateNewEnv: true, Policy: &resourcev1.PreviewPolicy{Seed: true}, BaseRepositoryID: 1, HeadRepositoryID: 1, Capabilities: []string{"deploy", "seed"}}
+			var result PreviewPlanResult
+			want := "update_agent" // Safe settings proceed to the agent capability check.
+			if tc.refuse {
+				want = "unsafe_setting:" + agent
+			}
+			if err := (&Engine{}).previewSeeds(t.Context(), in, &loadedSource{}, edits, nil, &result); err != nil || len(result.Seeds) != 1 || result.Seeds[0].Result != want {
+				t.Errorf("planner=%+v, %v, want %q", result.Seeds, err, want)
+			}
+		})
+	}
 }

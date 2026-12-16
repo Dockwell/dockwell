@@ -589,6 +589,7 @@ type loadedSource struct {
 	digests       map[string]string // service ID -> live image digest
 	servers       map[string][]string
 	priorServices map[string]*resourcev1.Service
+	priorSeeds    []store.PreviewSeed
 	existing      map[resource.Ref]store.Resource // existing resources in PreviewEnvID on redeploy
 	shared        loadedSharedValues
 	orgID         string
@@ -746,6 +747,12 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 			inPrev, err := tx.ListResources(ctx, in.PreviewEnvID, "")
 			if err != nil {
 				return err
+			}
+			if slices.Contains(caps, "seed") {
+				src.priorSeeds, err = tx.PreviewSeeds(ctx, in.PreviewEnvID)
+				if err != nil {
+					return err
+				}
 			}
 			src.priorServices = make(map[string]*resourcev1.Service)
 			for _, r := range inPrev {
@@ -1743,7 +1750,7 @@ func wirePreviewLinks(src *loadedSource, serviceEdits []Edit, generatedLinkSecre
 		if orig == nil {
 			continue
 		}
-		seeded := previewSeeded(&serviceEdits[i], src.priorServices[serviceEdits[i].Ref.Name], generatedLinkSecrets)
+		seeded := src.previewSeeded(&serviceEdits[i])
 		for as, secName := range orig.GetSecrets() {
 			actual := cmp.Or(secName, as)
 			if generatedLinkSecrets[actual] && dstSvc.GetSecrets()[as] == "" && (!seeded || !passwordSecrets[actual]) {
