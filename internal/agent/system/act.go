@@ -258,7 +258,7 @@ func (r *Reader) planSystemd(ctx context.Context, name string, action resource.U
 		}
 		plan.Guard = resource.Stricter(plan.Guard, g)
 	}
-	plan.DockerRestarts = action == resource.UnitRestart && (id == "docker.service" || id == "docker.socket" || slices.Contains(plan.With, "docker.service"))
+	plan.DockerRestarts = plan.StopsDocker()
 	return plan, true, nil
 }
 
@@ -323,6 +323,7 @@ func (r *Reader) planOpenRC(ctx context.Context, name string, action resource.Un
 		// rc-status lists only what's in a runlevel or started; one in neither is stopped.
 		found = &resource.Unit{Name: name, Action: action, WasState: "stopped", Guard: guard, OpenRC: true}
 	}
+	found.DockerRestarts = found.StopsDocker()
 	switch action {
 	case resource.UnitStart:
 		return found, !found.WasRunning, nil
@@ -334,7 +335,6 @@ func (r *Reader) planOpenRC(ctx context.Context, name string, action resource.Un
 		return found, found.WasAtBoot != "", nil
 	case resource.UnitRestart, resource.UnitReload, resource.UnitMask, resource.UnitUnmask:
 	}
-	found.DockerRestarts = action == resource.UnitRestart && name == "docker"
 	return found, true, nil
 }
 

@@ -950,6 +950,7 @@ func session(ctx context.Context, cfg Config) (err error) {
 	}
 	hello.FleetVolumeMoves = cfg.FleetVolumes != nil
 	hello.DockerUpgrades = cfg.engineWorker != nil
+	hello.ChecksInstallLiveRestore = true
 	if cfg.ControlStore != "" {
 		if err := cfg.checkControlStore(ctx); err != nil {
 			hello.ControlStoreProblem = err.Error()

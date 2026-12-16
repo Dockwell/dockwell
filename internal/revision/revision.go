@@ -2547,6 +2547,32 @@ func (e *Engine) decode(ctx context.Context, tx *store.Tx, at store.SpecAt, stor
 	return e.kinds.Decode(resource.Kind(at.Kind), plain)
 }
 
+func acceptedDomains(rules []*dockwellv1.WaveConstraint) []string {
+	var names []string
+	for _, rule := range rules {
+		if rule.GetKind() == "fleet" && rule.AcceptedDowntime {
+			names = append(names, rule.Name)
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// Keep the operator's summary intact. Record their decision from the frozen
+// plan, even when applying fails or the plan is later discarded.
+func changeAuditDetail(c store.Change) string {
+	if !bytes.Contains(c.Plan, []byte(`"accepted_downtime"`)) {
+		return c.Summary
+	}
+	var plan struct{ WaveConstraints []*dockwellv1.WaveConstraint }
+	if json.Unmarshal(c.Plan, &plan) == nil {
+		if names := acceptedDomains(plan.WaveConstraints); len(names) > 0 {
+			return c.Summary + " · Downtime accepted for " + strings.Join(names, ", ")
+		}
+	}
+	return c.Summary
+}
+
 // recordPlanned puts a planned change on record, with its items, and
 // audits it.
 func (e *Engine) recordPlanned(ctx context.Context, tx *store.RevisionTx, c store.Change, items []item) error {
@@ -2559,7 +2585,7 @@ func (e *Engine) recordPlanned(ctx context.Context, tx *store.RevisionTx, c stor
 		return err
 	}
 	return tx.RecordEvent(ctx, store.Event{
-		ID: id.New(id.Event), At: c.CreatedAt, Actor: c.Actor, Action: "change.planned", Subject: c.ID, Detail: c.Summary, Surface: c.ProposedVia,
+		ID: id.New(id.Event), At: c.CreatedAt, Actor: c.Actor, Action: "change.planned", Subject: c.ID, Detail: changeAuditDetail(c), Surface: c.ProposedVia,
 	})
 }
 
@@ -4242,6 +4268,9 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 				if prior := cmp.Or(with.reviewed, with.resumed); prior != nil {
 					if was := prior.step(server, s.Ref); was != nil && was.Install != nil {
 						if with.reviewed != nil && was.Install.DockerRestarts && was.Install.KeepsRunning && !in.KeepsRunning {
+							if a, ok := agent.(interface{ ChecksInstallLiveRestore() bool }); ok && !a.ChecksInstallLiveRestore() {
+								return nil, fault.New(ErrPlanChanged, "Upgrade the agent on %s to apply this", sp.Name)
+							}
 							return nil, fault.New(ErrPlanChanged, "Docker live-restore is off or could not be verified on %s. Containers may stop. Plan again", sp.Name)
 						}
 						in.KeepsRunning = was.Install.KeepsRunning
@@ -8882,7 +8911,7 @@ func (e *Engine) finishWith(ctx context.Context, c store.Change, state, errText,
 				return err
 			}
 		}
-		return tx.RecordEvent(ctx, store.Event{ID: id.New(id.Event), At: now, Actor: actor, Action: event, Subject: c.ID, Detail: c.Summary, Surface: via})
+		return tx.RecordEvent(ctx, store.Event{ID: id.New(id.Event), At: now, Actor: actor, Action: event, Subject: c.ID, Detail: changeAuditDetail(c), Surface: via})
 	})
 	if err == nil && enqueuedCI {
 		e.notifyCIStatus()
@@ -9752,7 +9781,7 @@ func (e *Engine) Discard(ctx context.Context, changeID string, by By) error {
 		}
 		enqueuedCI = enqueued
 		return tx.RecordEvent(ctx, store.Event{
-			ID: id.New(id.Event), At: now, Actor: by.Actor, Action: "change.discarded", Subject: changeID, Detail: c.Summary, Surface: by.Via,
+			ID: id.New(id.Event), At: now, Actor: by.Actor, Action: "change.discarded", Subject: changeID, Detail: changeAuditDetail(c), Surface: by.Via,
 		})
 	})
 	if err != nil {

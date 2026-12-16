@@ -67,6 +67,8 @@ func rolloutBackend(s *server, keepsRunning bool) *rolloutHost {
 func rolloutAction(server, action string) Edit {
 	ed := upgradeEdit(server)
 	switch action {
+	case "stop":
+		return Edit{Ref: ed.Ref, Unit: &resource.UnitAsked{Name: "docker.socket", Action: resource.UnitStop}}
 	case "unit":
 		return Edit{Ref: ed.Ref, Unit: &resource.UnitAsked{Name: "docker.service", Action: resource.UnitRestart}}
 	case "reboot":
@@ -79,7 +81,7 @@ func rolloutAction(server, action string) Edit {
 }
 
 func TestDisruptiveRolloutsSharePoolRules(t *testing.T) {
-	for _, action := range []string{"upgrade", "install", "reboot", "unit"} {
+	for _, action := range []string{"upgrade", "install", "reboot", "unit", "stop"} {
 		t.Run(action, func(t *testing.T) {
 			ctx := t.Context()
 			ids := []string{"srv_A", "srv_B", "srv_C"}
@@ -102,7 +104,7 @@ func TestDisruptiveRolloutsSharePoolRules(t *testing.T) {
 			if !reflect.DeepEqual(two.Waves.Order, [][]string{{"srv_A", "srv_B"}, {"srv_C"}}) || two.Waves.KeepGoing != (action != "upgrade") {
 				t.Fatalf("override: %+v", two.Waves)
 			}
-			if action != "upgrade" && action != "unit" {
+			if action == "install" || action == "reboot" {
 				assertLegacyRollout(t, e, db, stored(t, db, p.Change), edits, ids)
 			}
 			apply(t, e, propose(t, e, "Relabel", labelled("srv_C", map[string]string{"pool": "blue"})))
@@ -157,7 +159,7 @@ func assertLegacyRollout(t *testing.T, e *Engine, db *store.DB, c store.Change, 
 }
 
 func TestHostAvailabilityGate(t *testing.T) {
-	for _, action := range []string{"install", "reboot", "unit"} {
+	for _, action := range []string{"install", "reboot", "unit", "stop"} {
 		t.Run(action, func(t *testing.T) {
 			ctx := t.Context()
 			e, f, db := setupFleet(t, store.SQLite, map[string]float64{"srv_A": .9, "srv_B": .8})
@@ -321,6 +323,12 @@ func testDockerDrain(t *testing.T, b store.Backend, offline bool) {
 }
 
 func TestStopDrainedRebootRollsBack(t *testing.T) {
+	for _, mode := range []string{"connected", "canceled", "offline"} {
+		t.Run(mode, func(t *testing.T) { stopDrainedReboot(t, mode) })
+	}
+}
+
+func stopDrainedReboot(t *testing.T, mode string) {
 	ctx := t.Context()
 	e, f, db := setupFleet(t, store.SQLite, map[string]float64{"srv_A": .9, "srv_B": .8, "srv_C": .7})
 	env := production(t, db)
@@ -361,9 +369,9 @@ func TestStopDrainedRebootRollsBack(t *testing.T) {
 			if beforeStop && !slices.ContainsFunc(deps, func(d store.Deployment) bool { return d.Server == "srv_B" && d.State == store.DeploymentLive }) {
 				t.Errorf("unchanged replica while waiting: %v", deps)
 			}
-			for _, d := range deps {
-				if d.State == store.DeploymentPending {
-					t.Errorf("web rev 2 on %s: pending", d.Server)
+			for i := range deps {
+				if deps[i].State == store.DeploymentPending {
+					t.Errorf("web rev 2 on %s: pending", deps[i].Server)
 				}
 			}
 			return err
@@ -372,8 +380,39 @@ func TestStopDrainedRebootRollsBack(t *testing.T) {
 		}
 	}
 	checkDeployments(true)
-	if err := e.ManageDockerUpgrade(ctx, p.Change, "srv_A", "stop"); err != nil {
+	request, cancel := context.WithCancel(ctx)
+	defer cancel()
+	a := f["srv_A"]
+	switch mode {
+	case "canceled":
+		a.agent = hooked{Agent: a.agent, before: func(step resource.Step) {
+			if step.Ref == web.Ref {
+				cancel()
+			}
+		}}
+	case "offline":
+		a.online.Store(false)
+	}
+	if err := e.ManageDockerUpgrade(request, p.Change, "srv_A", "stop"); err != nil {
 		t.Fatal(err)
+	}
+	if mode == "canceled" && request.Err() == nil {
+		t.Fatal("rollback never reached the agent")
+	}
+	if mode == "offline" {
+		stopped, err := e.Change(ctx, p.Change)
+		if err != nil || stopped.State != store.ChangeFailed || stopped.Rollback == nil || stopped.Rollback.State != RollbackWaiting || len(stopped.Rollback.WaitingFor) != 1 {
+			t.Fatalf("expected a stopped change waiting to roll back: %+v, %v", stopped, err)
+		}
+		a.online.Store(true)
+		if err := e.Resume(ctx); err != nil {
+			t.Fatal(err)
+		}
+		e.Wait()
+	}
+	stopped, err := e.Change(ctx, p.Change)
+	if err != nil || stopped.Rollback == nil || stopped.Rollback.State != RollbackApplied {
+		t.Fatalf("expected completed rollback: %+v, %v", stopped, err)
 	}
 	checkDeployments(false)
 	if got := placedOn(t, db, web.Ref); !slices.Equal(got, []string{"srv_A", "srv_B"}) || backend.starts.Load() != 0 || stored(t, db, p.Change).State != store.ChangeFailed {
@@ -389,6 +428,34 @@ func TestInstallRequiresReviewedLiveRestore(t *testing.T) {
 	err := e.Apply(t.Context(), p.Change)
 	if !errors.Is(err, ErrPlanChanged) || !strings.Contains(err.Error(), "live-restore") || b.starts.Load() != 0 || stored(t, db, p.Change).State != store.ChangePlanned {
 		t.Fatalf("lost live-restore: %v, starts %d", err, b.starts.Load())
+	}
+}
+
+type oldInstallAgent struct{ resource.Agent }
+
+func (oldInstallAgent) ChecksInstallLiveRestore() bool { return false }
+
+func TestInstallRequiresNewAgent(t *testing.T) {
+	e, f, _ := setupFleet(t, store.SQLite, map[string]float64{"srv_A": .9})
+	b := rolloutBackend(f["srv_A"], true)
+	p := propose(t, e, "Install", rolloutAction("srv_A", "install"))
+	b.keepsRunning = false
+	f["srv_A"].agent = oldInstallAgent{f["srv_A"].agent}
+	err := e.Apply(t.Context(), p.Change)
+	if !errors.Is(err, ErrPlanChanged) || !strings.Contains(err.Error(), "Upgrade the agent on "+p.Servers[0].Name+" to apply this") || b.starts.Load() != 0 {
+		t.Fatalf("older agent: %v, starts %d", err, b.starts.Load())
+	}
+}
+
+func TestInstallRechecksLiveRestoreAtStep(t *testing.T) {
+	e, f, db := setupFleet(t, store.SQLite, map[string]float64{"srv_A": .9, "srv_B": .8})
+	a, b := rolloutBackend(f["srv_A"], true), rolloutBackend(f["srv_B"], true)
+	p := rollOut(t, e, 1, []string{"srv_A", "srv_B"}, rolloutAction("srv_A", "install"), rolloutAction("srv_B", "install"))
+	f["srv_A"].agent = hooked{Agent: f["srv_A"].agent, before: func(resource.Step) { b.keepsRunning = false }}
+	err := e.Apply(t.Context(), p.Change)
+	c := stored(t, db, p.Change)
+	if err == nil || !strings.Contains(err.Error(), "live-restore") || a.starts.Load() != 1 || b.starts.Load() != 0 || c.State != store.ChangeFailed {
+		t.Fatalf("second wave: %v, starts %d and %d, %s", err, a.starts.Load(), b.starts.Load(), c.State)
 	}
 }
 
@@ -443,6 +510,24 @@ func TestSingleIngressDowntimeNeedsNewPlan(t *testing.T) {
 		}
 		if action == "install" {
 			apply(t, e, accepted)
+			c := stored(t, db, accepted.Change)
+			b, err := brief(c.Plan)
+			if err != nil || !slices.Equal(b.AcceptedDowntime, []string{domain}) {
+				t.Fatalf("Activity domains: %v, %v", b.AcceptedDowntime, err)
+			}
+			if err := db.View(ctx, func(tx *store.Tx) error {
+				events, err := tx.ListEvents(ctx, 50)
+				for _, event := range []string{"change.planned", "change.applied"} {
+					if !slices.ContainsFunc(events, func(ev store.Event) bool {
+						return ev.Subject == c.ID && ev.Action == event && ev.Detail == c.Summary+" · Downtime accepted for "+domain
+					}) {
+						t.Errorf("missing acceptance in %s: %v", event, events)
+					}
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	if backend.starts.Load() != 1 {

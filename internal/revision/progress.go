@@ -339,7 +339,7 @@ func (e *Engine) holdServers(changeID string, plan *Plan, rollback, resuming boo
 		// A reboot takes down everything on its server, as Docker restarting does.
 		// So does restarting Docker as a system service (ADR 0082).
 		if in := plan.Resources[i].Install; in != nil && in.DockerRestarts || plan.Resources[i].Reboot != nil ||
-			plan.Resources[i].Unit != nil && (plan.Resources[i].Unit.DockerRestarts || plan.Resources[i].Unit.ReplacesRules()) {
+			plan.Resources[i].Unit != nil && (plan.Resources[i].Unit.StopsDocker() || plan.Resources[i].Unit.ReplacesRules()) {
 			docker = append(docker, plan.Resources[i].Ref.Scope)
 		}
 	}
@@ -1141,15 +1141,16 @@ func (e *Engine) rollbackOf(c *store.Change) (*Rollback, error) {
 // destructive or gives host access, why Dockwell made it, if it did, and
 // whether it is a restart.
 type Brief struct {
-	SummaryMessage *dockwellv1.ChangeSummary
-	Fingerprint    string
-	Counts         Counts
-	Destructive    bool
-	HostAccess     bool
-	Intent         *Intent // what it is for, when the method that proposed it knows
-	Because        string
-	Restart        bool
-	Restore        bool // it puts a volume back from a backup
+	AcceptedDowntime []string // domain names only, without the rest of the topology
+	SummaryMessage   *dockwellv1.ChangeSummary
+	Fingerprint      string
+	Counts           Counts
+	Destructive      bool
+	HostAccess       bool
+	Intent           *Intent // what it is for, when the method that proposed it knows
+	Because          string
+	Restart          bool
+	Restore          bool // it puts a volume back from a backup
 	// Touched is what the plan changes, by reference, in its order: each
 	// resource whose action isn't none. A list says a change by it, as the
 	// audit log does, without reading the plan in full.
@@ -1162,7 +1163,8 @@ type Brief struct {
 // Brief sums up the plan.
 func (p *Plan) Brief() Brief {
 	return Brief{
-		SummaryMessage: p.SummaryMessage, Fingerprint: p.Fingerprint, Counts: p.Counts(), Destructive: p.Destructive(), HostAccess: p.HostAccess(), Intent: p.Intent, Because: p.Because,
+		AcceptedDowntime: acceptedDomains(p.WaveConstraints),
+		SummaryMessage:   p.SummaryMessage, Fingerprint: p.Fingerprint, Counts: p.Counts(), Destructive: p.Destructive(), HostAccess: p.HostAccess(), Intent: p.Intent, Because: p.Because,
 		Restart: slices.ContainsFunc(p.Resources, func(r ResourcePlan) bool { return r.Restart }),
 		Restore: slices.ContainsFunc(p.Resources, func(r ResourcePlan) bool { return r.Restore != nil }),
 		Touched: touchedRefs(p.Resources), NoUndo: firstNoUndo(p.Resources),
@@ -1232,11 +1234,12 @@ func FleetBrief(b []byte) (*Plan, error) {
 // changes, which are most of it.
 func brief(b []byte) (Brief, error) {
 	var stored struct {
-		Fingerprint    string
-		SummaryMessage *dockwellv1.ChangeSummary
-		Intent         *Intent
-		Because        string
-		Resources      []struct {
+		Fingerprint     string
+		WaveConstraints []*dockwellv1.WaveConstraint
+		SummaryMessage  *dockwellv1.ChangeSummary
+		Intent          *Intent
+		Because         string
+		Resources       []struct {
 			Ref        resource.Ref
 			Action     resource.Action
 			HostAccess []resource.Access
@@ -1255,7 +1258,7 @@ func brief(b []byte) (Brief, error) {
 	if err := json.Unmarshal(b, &stored); err != nil {
 		return Brief{}, fmt.Errorf("can't read a stored plan: %w", err)
 	}
-	p := Plan{Fingerprint: stored.Fingerprint, SummaryMessage: stored.SummaryMessage, Intent: stored.Intent, Because: stored.Because, Resources: make([]ResourcePlan, len(stored.Resources)), Servers: make([]ServerPlan, len(stored.Servers))}
+	p := Plan{WaveConstraints: stored.WaveConstraints, Fingerprint: stored.Fingerprint, SummaryMessage: stored.SummaryMessage, Intent: stored.Intent, Because: stored.Because, Resources: make([]ResourcePlan, len(stored.Resources)), Servers: make([]ServerPlan, len(stored.Servers))}
 	for i := range stored.Resources {
 		p.Resources[i].Action, p.Resources[i].HostAccess, p.Resources[i].Restart = stored.Resources[i].Action, stored.Resources[i].HostAccess, stored.Resources[i].Restart
 		p.Resources[i].Restore, p.Resources[i].Ref, p.Resources[i].NoUndo = stored.Resources[i].Restore, stored.Resources[i].Ref, stored.Resources[i].NoUndo

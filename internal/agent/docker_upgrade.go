@@ -16,8 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/agent/updates"
@@ -232,7 +230,7 @@ func (cfg *Config) planEngine(ctx context.Context, ask *agentv1.UpgradeDocker) (
 	// Download only at apply, before the final container inventory and
 	// before writing a receipt that says the installer could have run.
 	if ask.Operation == "start" && cfg.Updates.UsesDockerDNF() {
-		if !proto.Equal(u.Transaction, ask.Reviewed.GetTransaction()) {
+		if !sameEngineTransaction(u.Transaction, ask.Reviewed.GetTransaction()) {
 			return nil, errors.New("the Docker RPMs changed. Nothing was installed. Plan again")
 		}
 		if err := cfg.Updates.StageDockerRPMs(ctx, u.Transaction.Packages); err != nil {
@@ -276,13 +274,17 @@ func (cfg *Config) upgradeVolumes(ctx context.Context, u *v1.HostDockerUpgrade) 
 // StartedAt from immediately before dispatch, never the time in the preview.
 func sameEnginePlan(a, b *v1.HostDockerUpgrade) bool {
 	return a.Install.GetKind() == b.Install.GetKind() && a.Install.GetRepository() == b.Install.GetRepository() && slices.Equal(a.PermittedPackages, b.PermittedPackages) && a.From == b.From && a.To == b.To && a.Driver == b.Driver && a.Snapshotter == b.Snapshotter &&
-		a.Transaction.GetKeepsRunning() == b.Transaction.GetKeepsRunning() &&
-		slices.Equal(a.Volumes, b.Volumes) &&
-		slices.EqualFunc(a.Transaction.GetPackages(), b.Transaction.GetPackages(), func(x, y *v1.PackageUpdate) bool {
+		sameEngineTransaction(a.Transaction, b.Transaction) && slices.Equal(a.Volumes, b.Volumes) &&
+		slices.EqualFunc(a.Containers, b.Containers, func(x, y *v1.DockerUpgradeContainer) bool {
+			return x.Id == y.Id && x.State == y.State && x.Effective == y.Effective && x.Configured == y.Configured && x.ProtectedPrimary == y.ProtectedPrimary
+		})
+}
+
+func sameEngineTransaction(a, b *v1.PackageInstall) bool {
+	return a.GetKeepsRunning() == b.GetKeepsRunning() &&
+		slices.EqualFunc(a.GetPackages(), b.GetPackages(), func(x, y *v1.PackageUpdate) bool {
 			return x.Name == y.Name && x.Origin == y.Origin && x.Architecture == y.Architecture && x.Installed == y.Installed && x.Available == y.Available
-		}) && slices.EqualFunc(a.Containers, b.Containers, func(x, y *v1.DockerUpgradeContainer) bool {
-		return x.Id == y.Id && x.State == y.State && x.Effective == y.Effective && x.Configured == y.Configured && x.ProtectedPrimary == y.ProtectedPrimary
-	})
+		})
 }
 
 func (cfg *Config) startEngine(ctx context.Context, u *v1.HostDockerUpgrade) (retErr error) {

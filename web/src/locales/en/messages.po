@@ -2320,6 +2320,9 @@ msgstr "{subject}'s move to {where} waits because zone records couldn't be read"
 msgid "{subject}'s move to {where} waits for other domains in the zone to join"
 msgstr "{subject}'s move to {where} waits for other domains in the zone to join"
 
+msgid "{summary} · Downtime accepted for {domains}"
+msgstr "{summary} · Downtime accepted for {domains}"
+
 msgid "{target} could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion."
 msgstr "{target} could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion."
 
@@ -15551,6 +15554,9 @@ msgstr "{unsure, plural, one {# may stay stopped} other {# may stay stopped}}"
 msgid " for about {duration} s"
 msgstr " for about {duration} s"
 
+msgid "Accept downtime for {name} or add an ingress, then plan again"
+msgstr "Accept downtime for {name} or add an ingress, then plan again"
+
 msgid "Connections through this ingress drop, including WebSockets and uploads."
 msgstr "Connections through this ingress drop, including WebSockets and uploads."
 
@@ -15643,9 +15649,6 @@ msgstr "{name} has no other healthy replica"
 
 msgid "{name} has no other healthy replica. This step will wait"
 msgstr "{name} has no other healthy replica. This step will wait"
-
-msgid "{name} has no other ingress. This step will wait until you add an ingress or accept downtime in a new plan"
-msgstr "{name} has no other ingress. This step will wait until you add an ingress or accept downtime in a new plan"
 
 msgid "{name} has no other verified ingress"
 msgstr "{name} has no other verified ingress"

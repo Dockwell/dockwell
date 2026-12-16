@@ -169,7 +169,7 @@ export function FleetActionPage({
       action === "reboot" ||
       action === "updates" ||
       (action === "unit" &&
-        unitVerb === "restart" &&
+        (unitVerb === "restart" || unitVerb === "stop") &&
         ["docker", "docker.service", "docker.socket"].includes(unitName.trim())));
   const batchSize = Number.parseInt(batch, 10) > 0 ? Number.parseInt(batch, 10) : 0;
   const pauseMinutes = Number.parseFloat(pause) > 0 ? Number.parseFloat(pause) : 0;

@@ -135,6 +135,8 @@ func (h *Handler) ManageDockerUpgrade(ctx context.Context, req *connect.Request[
 	if err := h.engine.ManageDockerUpgrade(ctx, m.Id, m.ServerId, m.Action); err != nil {
 		return nil, h.rpcError(ctx, err)
 	}
+	// Once the decision has taken effect, record it even if the caller left.
+	ctx = context.WithoutCancel(ctx)
 	if err := h.db.Update(ctx, func(tx *store.Tx) error {
 		return tx.RecordEvent(ctx, store.Event{ID: id.New(id.Event), At: time.Now(), Actor: who.Actor, Surface: who.Via, Action: "docker_upgrade.manage", Subject: m.Id, Target: m.ServerId, Detail: m.Action})
 	}); err != nil {

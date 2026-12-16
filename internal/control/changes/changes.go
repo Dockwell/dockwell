@@ -2191,6 +2191,9 @@ func planProto(r *revision.Record) *dockwellv1.Plan {
 	}
 	p := r.Plan
 	if p == nil {
+		for _, name := range b.AcceptedDowntime {
+			out.WaveConstraints = append(out.WaveConstraints, &dockwellv1.WaveConstraint{Kind: "fleet", Name: name, AcceptedDowntime: true})
+		}
 		return out
 	}
 	out.WaveRules, out.WaveConstraints = p.WaveRules, p.WaveConstraints

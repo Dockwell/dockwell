@@ -642,8 +642,12 @@ func (e *Engine) ManageDockerUpgrade(ctx context.Context, id, server, action str
 		}
 		// Stop is an intentional failure. Return errors recording it or
 		// rolling it back, but not the stop itself.
-		err := e.fail(ctx, c, s.Ref, errors.New("stopped at the availability check"), stopped)
+		err := e.fail(context.WithoutCancel(ctx), c, s.Ref, errors.New("stopped at the availability check"), stopped)
 		if failed, ok := err.(*FailedError); ok { //nolint:errorlint // A joined error also reports a failed database write.
+			// A queued rollback can wait for a server independently of Stop.
+			if errors.Is(failed.RollbackErr, ErrPending) {
+				return nil
+			}
 			return failed.RollbackErr
 		}
 		return err

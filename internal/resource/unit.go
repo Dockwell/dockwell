@@ -5,6 +5,7 @@ package resource
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -250,10 +251,22 @@ type Unit struct {
 	Triggers []string `json:",omitempty"`
 	// Guard is how Dockwell guards it.
 	Guard UnitGuard `json:",omitempty"`
-	// DockerRestarts says it restarts Docker, with every container on the server.
+	// DockerRestarts says it stops or restarts Docker, with every container on the server.
 	DockerRestarts bool `json:",omitempty"`
 	// OpenRC says the server's init is OpenRC.
 	OpenRC bool `json:",omitempty"`
+}
+
+// StopsDocker includes units stopped indirectly, even for plans from agents
+// that only marked explicit restarts.
+func (u *Unit) StopsDocker() bool {
+	if u == nil || u.Action != UnitStop && u.Action != UnitRestart {
+		return false
+	}
+	docker := func(name string) bool {
+		return name == "docker.service" || name == "docker.socket" || name == "docker"
+	}
+	return u.DockerRestarts || docker(u.Name) || slices.ContainsFunc(u.With, docker)
 }
 
 // Undone is the action that puts back what a takes away, from how the unit stood

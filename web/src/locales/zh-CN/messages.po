@@ -2315,6 +2315,9 @@ msgstr "{subject} 迁移至 {where} 正在等待，因为无法读取区域记�
 msgid "{subject}'s move to {where} waits for other domains in the zone to join"
 msgstr "{subject} 迁移至 {where} 正在等待区域中的其他域名加入"
 
+msgid "{summary} · Downtime accepted for {domains}"
+msgstr "{summary} · 已接受 {domains} 停机"
+
 msgid "{target} could not apply its relay logs. Writes are unavailable. Open the change to see the SQL error, fix it, and resume promotion."
 msgstr "{target} 无法应用中继日志，当前无法写入。请打开变更查看并修复 SQL 错误，然后继续提升。"
 
@@ -15546,6 +15549,9 @@ msgstr "{unsure, plural, other {# 个可能保持停止}}"
 msgid " for about {duration} s"
 msgstr "，预计约 {duration} 秒"
 
+msgid "Accept downtime for {name} or add an ingress, then plan again"
+msgstr "请接受 {name} 停机或添加一个入口，然后重新规划"
+
 msgid "Connections through this ingress drop, including WebSockets and uploads."
 msgstr "通过此入口的连接将断开，包括 WebSocket 和上传连接。"
 
@@ -15638,9 +15644,6 @@ msgstr "{name} 没有其他健康的副本"
 
 msgid "{name} has no other healthy replica. This step will wait"
 msgstr "{name} 没有其他健康副本。此步骤将等待"
-
-msgid "{name} has no other ingress. This step will wait until you add an ingress or accept downtime in a new plan"
-msgstr "{name} 没有其他入口。此步骤将等待，直到你添加入口或在新计划中接受停机"
 
 msgid "{name} has no other verified ingress"
 msgstr "{name} 没有其他通过验证的入口"

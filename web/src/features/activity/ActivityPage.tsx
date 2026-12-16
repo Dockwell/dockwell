@@ -1251,8 +1251,9 @@ function Detail({
             <Trans>What changed</Trans>
           </h3>
           {full.data?.change ? (
-            cleansDocker(full.data.change.plan) ? (
-              <PlanSteps plan={full.data.change.plan} progress={full.data.change.steps} />
+            cleansDocker(full.data.change.plan) ||
+            full.data.change.plan?.waveConstraints.some((rule) => rule.acceptedDowntime) ? (
+              <PlanSteps plan={full.data.change.plan} progress={full.data.change.steps} changeId={change.id} />
             ) : (
               <RecordedPlan plan={full.data.change.plan} applied={change.state === ChangeState.APPLIED} rows={rows} />
             )

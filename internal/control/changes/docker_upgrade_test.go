@@ -4,8 +4,11 @@ package changes
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
@@ -13,6 +16,7 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/host"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -82,5 +86,45 @@ func TestRebootAvailabilityOnOneServer(t *testing.T) {
 	steps := p.Servers[0].Steps
 	if len(steps[0].Availability) != 0 || len(steps[1].Availability) != 1 || !proto.Equal(steps[1].Availability[0], note) {
 		t.Fatal(steps)
+	}
+}
+
+func TestStopAuditsDecision(t *testing.T) {
+	h, _, _, db := engineWith(t, store.SQLite, 1)
+	ctx := AsDockwell(t.Context())
+	const id = "chg_gated"
+	plan, err := json.Marshal(revision.Plan{WaveRules: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	progress, err := json.Marshal(revision.Progress{Steps: []revision.StepProgress{{
+		Server: "srv_1", Ref: resource.Ref{Kind: host.Kind, Scope: "srv_1", Name: host.Name},
+		State: revision.StepWaiting, DockerUpgrade: &v1.DockerUpgradeProgress{Phase: "gate"},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+		if err := tx.CreateChange(ctx, store.Change{ID: id, Plan: plan, State: store.ChangeApplying, CreatedAt: time.Now(), Summary: "Reboot", Actor: revision.SystemActor}); err != nil {
+			return err
+		}
+		return tx.SetChangeProgress(ctx, id, progress)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := h.ManageDockerUpgrade(ctx, connect.NewRequest(&v1.ManageDockerUpgradeRequest{Id: id, ServerId: "srv_1", Action: "stop"}))
+	if err != nil || r.Msg.Change.State != v1.ChangeState_CHANGE_STATE_FAILED {
+		t.Fatalf("stop: %v %v", r, err)
+	}
+	if err := db.View(ctx, func(tx *store.Tx) error {
+		events, err := tx.ListEvents(ctx, 10)
+		if !slices.ContainsFunc(events, func(e store.Event) bool {
+			return e.Subject == id && e.Action == "docker_upgrade.manage" && e.Target == "srv_1" && e.Detail == "stop"
+		}) {
+			t.Errorf("missing stop event: %v", events)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

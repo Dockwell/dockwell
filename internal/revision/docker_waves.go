@@ -304,7 +304,7 @@ func (p *Plan) disruptiveServers() []string {
 	var ids []string
 	for i := range p.Resources {
 		r := &p.Resources[i]
-		if r.DockerUpgrade != nil || r.Reboot != nil || r.Unit != nil && r.Unit.DockerRestarts || r.Install != nil && r.Install.DockerRestarts && !r.Install.KeepsRunning {
+		if r.DockerUpgrade != nil || r.Reboot != nil || r.Unit.StopsDocker() || r.Install != nil && r.Install.DockerRestarts && !r.Install.KeepsRunning {
 			ids = append(ids, r.Ref.Scope)
 		}
 	}
@@ -326,7 +326,7 @@ func (e *Engine) freezeDocker(ctx context.Context, p *Plan, with planWith) error
 			continue
 		}
 		if with.reviewed != nil && !rule.AcceptedDowntime {
-			return fault.New(ErrPlanChanged, "%s has no other ingress. Add an ingress or plan again and accept downtime for this domain", rule.Name)
+			return fault.New(ErrPlanChanged, "Accept downtime for %s or add an ingress, then plan again", rule.Name)
 		}
 		if with.rollout != nil {
 			rule.AcceptedDowntime = slices.Contains(with.rollout.AcceptDowntime, rule.Name)
@@ -466,7 +466,7 @@ func (e *Engine) availabilityNotes(rules []*v1.WaveConstraint, server string, na
 			case rule.Kind == "fleet" && rule.AcceptedDowntime:
 				line = dockerNote("docker_ingress_accepted", "%s goes down during the restart. Downtime accepted", rule.Name)
 			case rule.Kind == "fleet" && len(rule.Servers) == 1:
-				line = dockerNote("docker_ingress_wait", "%s has no other ingress. This step will wait until you add an ingress or accept downtime in a new plan", rule.Name)
+				line = dockerNote("docker_ingress_wait", "Accept downtime for %s or add an ingress, then plan again", rule.Name)
 			case rule.Kind == "fleet":
 				line = dockerNote("docker_ingress_unhealthy", "%s has no other verified ingress. This step will wait", rule.Name)
 			case len(rule.Servers) > 1:

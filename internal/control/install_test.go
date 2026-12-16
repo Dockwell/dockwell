@@ -28,9 +28,10 @@ import (
 // packages is a server's packages, which a fake host installs as the agent does:
 // in a unit of its own that outlives whoever started it, followed until it ends.
 type packages struct {
-	mu        sync.Mutex
-	waiting   *resource.Install
-	installed map[string]string
+	mu          sync.Mutex
+	waiting     *resource.Install
+	liveRestore bool
+	installed   map[string]string
 	// installs counts the installs started, follows each call that started or
 	// followed one.
 	installs, follows int
@@ -117,6 +118,8 @@ func (p *packages) Plan(_ context.Context, _ bool, names []string) (*resource.In
 	in.Asked = names
 	return &in, nil
 }
+
+func (p *packages) LiveRestore(context.Context) bool { return p.liveRestore }
 
 func (p *packages) Left(_ context.Context, _ string, planned []resource.InstallPackage) ([]resource.InstallPackage, bool, error) {
 	p.mu.Lock()
@@ -341,6 +344,9 @@ func TestAnInstallThatRebootsOrRestartsDockerApplies(t *testing.T) {
 			{Name: "linux-image-6.8.0-52-generic", To: "6.8.0-52.53", Security: true, Reboot: true},
 			{Name: "openssl", From: "3.0.13-0ubuntu3.4", To: "3.0.13-0ubuntu3.5", Security: true},
 		}}},
+		{"Docker restarting and containers stopping", &resource.Install{DockerRestarts: true, Packages: []resource.InstallPackage{
+			{Name: "docker-ce", From: "5:27.4.0-1~ubuntu.24.04~noble", To: "5:27.5.1-1~ubuntu.24.04~noble", Security: true, Docker: true},
+		}}},
 		{"Docker restarting", &resource.Install{DockerRestarts: true, KeepsRunning: true, Packages: []resource.InstallPackage{
 			{Name: "docker-ce", From: "5:27.4.0-1~ubuntu.24.04~noble", To: "5:27.4.1-1~ubuntu.24.04~noble", Security: true, Docker: true},
 		}}},
@@ -348,7 +354,7 @@ func TestAnInstallThatRebootsOrRestartsDockerApplies(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := startFull(t, store.SQLite, nil)
 			b := signedIn(t, f)
-			p := &packages{installed: map[string]string{}, waiting: tc.waiting}
+			p := &packages{installed: map[string]string{}, waiting: tc.waiting, liveRestore: tc.waiting.KeepsRunning}
 			s := f.addHostServer(t, p)
 			c := changeClient(b, b.origin)
 			res, err := c.PlanInstallUpdates(t.Context(), connect.NewRequest(&dockwellv1.PlanInstallUpdatesRequest{ServerIds: []string{s.id.ServerID}}))
@@ -356,6 +362,9 @@ func TestAnInstallThatRebootsOrRestartsDockerApplies(t *testing.T) {
 				t.Fatal(err)
 			}
 			change := res.Msg.GetChange()
+			if gated := change.GetPlan().GetWaveRules() != 0; gated != (tc.waiting.DockerRestarts && !tc.waiting.KeepsRunning) {
+				t.Fatalf("unexpected availability gate for %s: %v", tc.name, gated)
+			}
 			proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
 			if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint(), Proof: proof})); err != nil {
 				t.Fatalf("applying a plan with %s: %v", tc.name, err)

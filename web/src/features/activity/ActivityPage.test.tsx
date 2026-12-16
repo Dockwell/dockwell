@@ -8,6 +8,7 @@ import {
   ActorSchema,
   AlertRule_Condition,
   AlertRule_Severity,
+  ChangeSchema,
   ChangeState,
   Connection,
   type CountEventsRequest,
@@ -246,6 +247,41 @@ describe("Activity", () => {
     await waitFor(() => expect(asked[0]?.serverId).toBe("srv_1"));
     // The view chosen narrows the list, not the counts: each view still says its own.
     expect(screen.getByRole("radio", { name: /^Servers/ })).toHaveTextContent("Servers, 1");
+  });
+
+  it("shows accepted downtime in the timeline and the finished reboot step", async () => {
+    const name = "shop.example.com";
+    const resource = { kind: "server.host", scope: "srv_1", name: "host" };
+    const step = { resourceId: "res_host", resource, action: PlanAction.UPDATE };
+    const done = create(ChangeSchema, {
+      id: "chg_reboot",
+      summary: "Reboot web-1",
+      state: ChangeState.APPLIED,
+      plan: {
+        waveRules: 2,
+        waveConstraints: [{ kind: "fleet", name, acceptedDowntime: true, servers: ["srv_1"] }],
+        servers: [
+          {
+            serverId: "srv_1",
+            serverName: "web-1",
+            steps: [{ ...step, reboot: {}, availability: [{ reason: "docker_ingress_accepted", names: [name] }] }],
+          },
+        ],
+      },
+      steps: [{ ...step, serverId: "srv_1", state: StepState.DONE }],
+    });
+    const brief = create(ChangeSchema, {
+      id: done.id,
+      summary: done.summary,
+      state: done.state,
+      plan: { waveConstraints: [{ kind: "fleet", name, acceptedDowntime: true }] },
+    });
+    renderAt(`/activity?event=${done.id}`, {
+      events: { watchEvents: feedOf(snapshot([changeEvent(brief)])) },
+      changes: { getChange: () => ({ change: done }) },
+    });
+    expect(await screen.findByRole("row", { name: /Downtime accepted for shop.example.com/ })).toBeVisible();
+    expect(await screen.findByText("shop.example.com goes down during the restart. Downtime accepted")).toBeVisible();
   });
 
   it("opens a change beside the list, with its plan, and undoes it with a plan of its own", async () => {

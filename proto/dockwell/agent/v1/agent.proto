@@ -810,6 +810,8 @@ message Hello {
   bool docker_upgrades = 760;
   bool control_store_independent = 767;
   string control_store_problem = 768;
+  // Rechecks live-restore for pinned packages at apply and at each install.
+  bool checks_install_live_restore = 769;
 }
 
 // DesiredHeld is what an agent keeps of what its server should run.

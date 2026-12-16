@@ -518,6 +518,7 @@ function StepRow({
     step.resource?.kind === "firewall.policy" ? step.changes.find((field) => field.path === "ufw_evidence") : undefined;
   const look = live ? words.step(live.state) : undefined;
   const planning = !live;
+  const availability = step.availability.filter((note) => planning || note.reason === "docker_ingress_accepted");
   const stepDown = step.downtime ? Number(step.downtime.seconds) * 1000 + step.downtime.nanos / 1e6 : 0;
   const stepSpan = time.span(stepDown);
   const stepHealthy = step.untilHealthy ? Number(step.untilHealthy.seconds) * 1000 + step.untilHealthy.nanos / 1e6 : 0;
@@ -677,9 +678,9 @@ function StepRow({
         </span>
       ) : null}
       {said ? <span className="plan-step-meta">{said}</span> : null}
-      {planning && step.availability.length > 0 ? (
+      {availability.length > 0 ? (
         <div className="plan-install plan-engine">
-          {step.availability
+          {availability
             .map((note) => dockerNoteText(note, i18n))
             .map((line) => (
               <span key={line}>{line}</span>
