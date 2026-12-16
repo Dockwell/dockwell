@@ -86,6 +86,7 @@ func TestHelp(t *testing.T) {
 	for verb, want := range map[string]string{
 		"returns": "return", "carries": "carry", "watches": "watch", "does": "do", "is": "be", "says": "say",
 		"passes": "pass", "plans": "plan", "lists": "list", "streams": "stream", "replaces": "replace",
+		"authorizes": "authorize", "finalizes": "finalize", "fixes": "fix",
 	} {
 		if got := Imperative(verb); got != want {
 			t.Errorf("Imperative(%s) = %s, want %s", verb, got, want)
