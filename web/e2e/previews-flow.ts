@@ -358,6 +358,13 @@ export const flow: Flow = {
       await rulesEditor.getByLabel("Database seed").selectOption("latest");
       if ((await rulesEditor.getByLabel("Backup size limit").inputValue()) !== "2") fail("expected a 2 GiB seed limit");
       await rulesEditor.getByLabel("Backup size limit").selectOption("4");
+      if (
+        (await rulesEditor.getByLabel("Sleep after").inputValue()) !== "30m" ||
+        (await rulesEditor.getByLabel("Memory per server").inputValue()) !== "4"
+      )
+        fail("unexpected sleep defaults");
+      await rulesEditor.getByLabel("Sleep after").selectOption("10m");
+      await rulesEditor.getByLabel("Memory per server").selectOption("2");
       await saveShot(page, "previews-rules-editor-1440");
       await rulesEditor.getByRole("button", { name: "Review plan" }).click();
       const rulesDialog = page.locator(".plan-sheet");
@@ -492,6 +499,21 @@ export const flow: Flow = {
       await saveShot(page, "previews-seeded-390");
       await atWidth(page, { width: 1440, height: 900 });
 
+      step("previews: put PR #42 to sleep, then wake it from the phone menu");
+      const actions = pr42Card.getByRole("button", { name: "More actions for pull request 42" });
+      await actions.press("Enter");
+      await page.getByRole("menuitem", { name: "Sleep", exact: true }).press("Enter");
+      await pr42Card.getByText("Asleep, wakes on request").waitFor({ timeout: 20_000 });
+      await saveShot(page, "previews-asleep-1440");
+      await atWidth(page, { width: 390, height: 844 });
+      await saveShot(page, "previews-asleep-390");
+      await actions.click();
+      await page.getByRole("menuitem", { name: "Wake", exact: true }).click();
+      await pr42Card.getByText(/Awake, sleeps at/).waitFor({ timeout: 30_000 });
+      await saveShot(page, "previews-awake-390");
+      await atWidth(page, { width: 1440, height: 900 });
+      await saveShot(page, "previews-awake-1440");
+
       // Verify GitHub received a preview check run with external_id preview:... without a deploy token.
       await pollUntil("preview check run on ghtest", async () => {
         const res = await fetch(`${gh}/_check-runs`);
@@ -508,7 +530,11 @@ export const flow: Flow = {
         const list = ((await res.json()) ?? []) as { number: number; body: string }[];
         const for42 = list.filter((c) => c.number === 42);
         if (for42.length > 1) fail(`expected 1 comment for PR #42, found ${for42.length}`);
-        return for42.length === 1 && for42[0]?.body.includes("Active") ? for42[0] : undefined;
+        return for42.length === 1 &&
+          for42[0]?.body.includes("Active") &&
+          for42[0].body.includes("Sleeps after 10 minutes")
+          ? for42[0]
+          : undefined;
       });
 
       step("previews: link GitHub account on Profile and verify same-repo author push deploys automatically");

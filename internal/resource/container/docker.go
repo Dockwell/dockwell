@@ -2422,6 +2422,13 @@ func (d *Docker) healthWait(c *docker.Container) time.Duration {
 	return wait
 }
 
+// HealthyAfterWake checks the exact run the agent resumed. No rollout is
+// taking place, so this needs the container's health check, without a soak
+// or a rollout probe of the routes that are still serving the waker.
+func (d *Docker) HealthyAfterWake(ctx context.Context, t Target, c *docker.Container) error {
+	return d.checkHealth(ctx, t, &instance{Container: c}, 0, false)
+}
+
 // waitHealthy waits for one container to pass its check, for what its routes send
 // to to take a connection, and for that to last for soak. A check runs inside the
 // container, or on a port of its own, so its passing says nothing of a route's
@@ -2430,6 +2437,10 @@ func (d *Docker) healthWait(c *docker.Container) time.Duration {
 // (health.Clean), as it is what a person needs first, and what it prints is rarely
 // what a log is.
 func (d *Docker) waitHealthy(ctx context.Context, t Target, i *instance, soak time.Duration) error {
+	return d.checkHealth(ctx, t, i, soak, true)
+}
+
+func (d *Docker) checkHealth(ctx context.Context, t Target, i *instance, soak time.Duration, checkPorts bool) error {
 	wait := d.healthWait(i.Container) + soak
 	outer := ctx
 	ctx, cancel := context.WithTimeoutCause(ctx, wait, errWaited)
@@ -2579,7 +2590,7 @@ func (d *Docker) waitHealthy(ctx context.Context, t Target, i *instance, soak ti
 		}
 		if !passedAt.IsZero() && time.Now().After(nextReach) {
 			reach := error(nil)
-			if d.Ingress != nil && t.Scoped {
+			if checkPorts && d.Ingress != nil && t.Scoped {
 				reach = d.Ingress.Reachable(ctx, t.instance(i.number))
 				nextReach = time.Now().Add(min(probeEvery, or(d.ListenWait, ListenWait)/4))
 			}

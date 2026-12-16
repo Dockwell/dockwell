@@ -118,6 +118,9 @@ func CanonicalMemory(s string) (string, error) {
 	return FormatMemory(n), nil
 }
 
+// ParseMemory returns the size in bytes of a service's memory limit.
+func ParseMemory(s string) (int64, error) { return parseMemory(s) }
+
 func parseMemory(s string) (int64, error) {
 	bad := func() (int64, error) {
 		return 0, fmt.Errorf("%q isn't an amount of memory: give one such as 512M or 2G", s)

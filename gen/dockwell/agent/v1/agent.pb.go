@@ -575,6 +575,7 @@ type ConnectRequest struct {
 	// Types that are valid to be assigned to Message:
 	//
 	//	*ConnectRequest_Hello
+	//	*ConnectRequest_PreviewSleep
 	//	*ConnectRequest_Stats
 	//	*ConnectRequest_Result
 	//	*ConnectRequest_Draining
@@ -640,6 +641,15 @@ func (x *ConnectRequest) GetHello() *Hello {
 	if x != nil {
 		if x, ok := x.Message.(*ConnectRequest_Hello); ok {
 			return x.Hello
+		}
+	}
+	return nil
+}
+
+func (x *ConnectRequest) GetPreviewSleep() *PreviewSleep {
+	if x != nil {
+		if x, ok := x.Message.(*ConnectRequest_PreviewSleep); ok {
+			return x.PreviewSleep
 		}
 	}
 	return nil
@@ -825,6 +835,11 @@ type ConnectRequest_Hello struct {
 	Hello *Hello `protobuf:"bytes,1,opt,name=hello,proto3,oneof"`
 }
 
+type ConnectRequest_PreviewSleep struct {
+	// Preview state changes since the hello (ADR 0139).
+	PreviewSleep *PreviewSleep `protobuf:"bytes,753,opt,name=preview_sleep,json=previewSleep,proto3,oneof"`
+}
+
 type ConnectRequest_Stats struct {
 	// A sample of the server's resource use.
 	Stats *v1.ServerStats `protobuf:"bytes,2,opt,name=stats,proto3,oneof"`
@@ -936,6 +951,8 @@ type ConnectRequest_DatabaseWitnessReport struct {
 }
 
 func (*ConnectRequest_Hello) isConnectRequest_Message() {}
+
+func (*ConnectRequest_PreviewSleep) isConnectRequest_Message() {}
 
 func (*ConnectRequest_Stats) isConnectRequest_Message() {}
 
@@ -2471,6 +2488,8 @@ type Hello struct {
 	// planned named mounts without anonymous volumes, and clean container replacement
 	// (ADR 0139).
 	PreviewStorage bool `protobuf:"varint,750,opt,name=preview_storage,json=previewStorage,proto3" json:"preview_storage,omitempty"`
+	// Full snapshot on each connection. Presence advertises local wake support.
+	PreviewSleep *PreviewSleep `protobuf:"bytes,752,opt,name=preview_sleep,json=previewSleep,proto3" json:"preview_sleep,omitempty"`
 	// Fleet build distribution uses fields 580 through 589 (ADR 0122).
 	FleetImages            bool `protobuf:"varint,580,opt,name=fleet_images,json=fleetImages,proto3" json:"fleet_images,omitempty"`
 	PostgresReplicas       bool `protobuf:"varint,550,opt,name=postgres_replicas,json=postgresReplicas,proto3" json:"postgres_replicas,omitempty"`
@@ -2870,6 +2889,13 @@ func (x *Hello) GetPreviewStorage() bool {
 		return x.PreviewStorage
 	}
 	return false
+}
+
+func (x *Hello) GetPreviewSleep() *PreviewSleep {
+	if x != nil {
+		return x.PreviewSleep
+	}
+	return nil
 }
 
 func (x *Hello) GetFleetImages() bool {
@@ -5226,6 +5252,8 @@ type Call struct {
 	// Types that are valid to be assigned to Call:
 	//
 	//	*Call_Plan
+	//	*Call_PreviewAllocations
+	//	*Call_PreviewPower
 	//	*Call_Apply
 	//	*Call_Observe
 	//	*Call_LogSources
@@ -5391,6 +5419,24 @@ func (x *Call) GetPlan() *PlanCall {
 	if x != nil {
 		if x, ok := x.Call.(*Call_Plan); ok {
 			return x.Plan
+		}
+	}
+	return nil
+}
+
+func (x *Call) GetPreviewAllocations() *PreviewAllocations {
+	if x != nil {
+		if x, ok := x.Call.(*Call_PreviewAllocations); ok {
+			return x.PreviewAllocations
+		}
+	}
+	return nil
+}
+
+func (x *Call) GetPreviewPower() *PreviewPowerCall {
+	if x != nil {
+		if x, ok := x.Call.(*Call_PreviewPower); ok {
+			return x.PreviewPower
 		}
 	}
 	return nil
@@ -6350,6 +6396,16 @@ type Call_Plan struct {
 	Plan *PlanCall `protobuf:"bytes,3,opt,name=plan,proto3,oneof"`
 }
 
+type Call_PreviewAllocations struct {
+	// Replace the server's desired preview allocations (ADR 0139).
+	PreviewAllocations *PreviewAllocations `protobuf:"bytes,751,opt,name=preview_allocations,json=previewAllocations,proto3,oneof"`
+}
+
+type Call_PreviewPower struct {
+	// Change one preview's runtime state, without a revision.
+	PreviewPower *PreviewPowerCall `protobuf:"bytes,754,opt,name=preview_power,json=previewPower,proto3,oneof"`
+}
+
 type Call_Apply struct {
 	// Carry out a step and verify the result.
 	Apply *ApplyCall `protobuf:"bytes,4,opt,name=apply,proto3,oneof"`
@@ -6862,6 +6918,10 @@ type Call_EndControlWayBack struct {
 }
 
 func (*Call_Plan) isCall_Call() {}
+
+func (*Call_PreviewAllocations) isCall_Call() {}
+
+func (*Call_PreviewPower) isCall_Call() {}
 
 func (*Call_Apply) isCall_Call() {}
 
@@ -18352,6 +18412,7 @@ type CallResult struct {
 	//
 	//	*CallResult_Error
 	//	*CallResult_Plan
+	//	*CallResult_PreviewSleep
 	//	*CallResult_Apply
 	//	*CallResult_Observe
 	//	*CallResult_LogSources
@@ -18518,6 +18579,15 @@ func (x *CallResult) GetPlan() *PlanResult {
 	if x != nil {
 		if x, ok := x.Result.(*CallResult_Plan); ok {
 			return x.Plan
+		}
+	}
+	return nil
+}
+
+func (x *CallResult) GetPreviewSleep() *PreviewSleep {
+	if x != nil {
+		if x, ok := x.Result.(*CallResult_PreviewSleep); ok {
+			return x.PreviewSleep
 		}
 	}
 	return nil
@@ -19473,6 +19543,10 @@ type CallResult_Plan struct {
 	Plan *PlanResult `protobuf:"bytes,3,opt,name=plan,proto3,oneof"`
 }
 
+type CallResult_PreviewSleep struct {
+	PreviewSleep *PreviewSleep `protobuf:"bytes,755,opt,name=preview_sleep,json=previewSleep,proto3,oneof"`
+}
+
 type CallResult_Apply struct {
 	// The step was carried out and verified.
 	Apply *ApplyResult `protobuf:"bytes,4,opt,name=apply,proto3,oneof"`
@@ -19951,6 +20025,8 @@ type CallResult_FleetStatus struct {
 func (*CallResult_Error) isCallResult_Result() {}
 
 func (*CallResult_Plan) isCallResult_Result() {}
+
+func (*CallResult_PreviewSleep) isCallResult_Result() {}
 
 func (*CallResult_Apply) isCallResult_Result() {}
 
@@ -29924,6 +30000,323 @@ func (*CheckFleetCacheResult) Descriptor() ([]byte, []int) {
 	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{325}
 }
 
+// PreviewAllocation budgets one project's previews on this server.
+type PreviewAllocation struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	ProjectId string                 `protobuf:"bytes,1,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"`
+	MemoryGib uint32                 `protobuf:"varint,2,opt,name=memory_gib,json=memoryGib,proto3" json:"memory_gib,omitempty"`
+	// Each preview environment and its current idle policy.
+	SleepAfter    map[string]string `protobuf:"bytes,3,rep,name=sleep_after,json=sleepAfter,proto3" json:"sleep_after,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PreviewAllocation) Reset() {
+	*x = PreviewAllocation{}
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[326]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewAllocation) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewAllocation) ProtoMessage() {}
+
+func (x *PreviewAllocation) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[326]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewAllocation.ProtoReflect.Descriptor instead.
+func (*PreviewAllocation) Descriptor() ([]byte, []int) {
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{326}
+}
+
+func (x *PreviewAllocation) GetProjectId() string {
+	if x != nil {
+		return x.ProjectId
+	}
+	return ""
+}
+
+func (x *PreviewAllocation) GetMemoryGib() uint32 {
+	if x != nil {
+		return x.MemoryGib
+	}
+	return 0
+}
+
+func (x *PreviewAllocation) GetSleepAfter() map[string]string {
+	if x != nil {
+		return x.SleepAfter
+	}
+	return nil
+}
+
+// PreviewAllocations replaces the last set kept by this agent.
+type PreviewAllocations struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Projects      []*PreviewAllocation   `protobuf:"bytes,1,rep,name=projects,proto3" json:"projects,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PreviewAllocations) Reset() {
+	*x = PreviewAllocations{}
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[327]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewAllocations) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewAllocations) ProtoMessage() {}
+
+func (x *PreviewAllocations) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[327]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewAllocations.ProtoReflect.Descriptor instead.
+func (*PreviewAllocations) Descriptor() ([]byte, []int) {
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{327}
+}
+
+func (x *PreviewAllocations) GetProjects() []*PreviewAllocation {
+	if x != nil {
+		return x.Projects
+	}
+	return nil
+}
+
+// PreviewPowerCall asks for sleep, or wake when asleep is false.
+type PreviewPowerCall struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	Asleep        bool                   `protobuf:"varint,2,opt,name=asleep,proto3" json:"asleep,omitempty"`
+	// Explicitly confirmed by an editor. Never set on a request-driven wake.
+	StartStopped  bool `protobuf:"varint,3,opt,name=start_stopped,json=startStopped,proto3" json:"start_stopped,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PreviewPowerCall) Reset() {
+	*x = PreviewPowerCall{}
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[328]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewPowerCall) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewPowerCall) ProtoMessage() {}
+
+func (x *PreviewPowerCall) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[328]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewPowerCall.ProtoReflect.Descriptor instead.
+func (*PreviewPowerCall) Descriptor() ([]byte, []int) {
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{328}
+}
+
+func (x *PreviewPowerCall) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *PreviewPowerCall) GetAsleep() bool {
+	if x != nil {
+		return x.Asleep
+	}
+	return false
+}
+
+func (x *PreviewPowerCall) GetStartStopped() bool {
+	if x != nil {
+		return x.StartStopped
+	}
+	return false
+}
+
+// PreviewSleep reports the runtime state of previews on this server.
+type PreviewSleep struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Previews []*PreviewSleepState   `protobuf:"bytes,1,rep,name=previews,proto3" json:"previews,omitempty"`
+	// Monotone within one agent process, so late call results cannot undo a newer report.
+	Sequence      uint64 `protobuf:"varint,2,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PreviewSleep) Reset() {
+	*x = PreviewSleep{}
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[329]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewSleep) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewSleep) ProtoMessage() {}
+
+func (x *PreviewSleep) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[329]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewSleep.ProtoReflect.Descriptor instead.
+func (*PreviewSleep) Descriptor() ([]byte, []int) {
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{329}
+}
+
+func (x *PreviewSleep) GetPreviews() []*PreviewSleepState {
+	if x != nil {
+		return x.Previews
+	}
+	return nil
+}
+
+func (x *PreviewSleep) GetSequence() uint64 {
+	if x != nil {
+		return x.Sequence
+	}
+	return 0
+}
+
+// PreviewSleepState is authoritative for one preview generation.
+type PreviewSleepState struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnvironmentId string                 `protobuf:"bytes,1,opt,name=environment_id,json=environmentId,proto3" json:"environment_id,omitempty"`
+	Asleep        bool                   `protobuf:"varint,2,opt,name=asleep,proto3" json:"asleep,omitempty"`
+	LastRequest   *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=last_request,json=lastRequest,proto3" json:"last_request,omitempty"`
+	SleepsAt      *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=sleeps_at,json=sleepsAt,proto3" json:"sleeps_at,omitempty"`
+	// manual_stop, health_failed, interrupted, recovery_pending or over_budget.
+	SleepReason        string `protobuf:"bytes,5,opt,name=sleep_reason,json=sleepReason,proto3" json:"sleep_reason,omitempty"`
+	SleepRequiredBytes uint64 `protobuf:"varint,6,opt,name=sleep_required_bytes,json=sleepRequiredBytes,proto3" json:"sleep_required_bytes,omitempty"`
+	SleepAllocationGib uint32 `protobuf:"varint,7,opt,name=sleep_allocation_gib,json=sleepAllocationGib,proto3" json:"sleep_allocation_gib,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *PreviewSleepState) Reset() {
+	*x = PreviewSleepState{}
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[330]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PreviewSleepState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PreviewSleepState) ProtoMessage() {}
+
+func (x *PreviewSleepState) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[330]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PreviewSleepState.ProtoReflect.Descriptor instead.
+func (*PreviewSleepState) Descriptor() ([]byte, []int) {
+	return file_dockwell_agent_v1_agent_proto_rawDescGZIP(), []int{330}
+}
+
+func (x *PreviewSleepState) GetEnvironmentId() string {
+	if x != nil {
+		return x.EnvironmentId
+	}
+	return ""
+}
+
+func (x *PreviewSleepState) GetAsleep() bool {
+	if x != nil {
+		return x.Asleep
+	}
+	return false
+}
+
+func (x *PreviewSleepState) GetLastRequest() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastRequest
+	}
+	return nil
+}
+
+func (x *PreviewSleepState) GetSleepsAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.SleepsAt
+	}
+	return nil
+}
+
+func (x *PreviewSleepState) GetSleepReason() string {
+	if x != nil {
+		return x.SleepReason
+	}
+	return ""
+}
+
+func (x *PreviewSleepState) GetSleepRequiredBytes() uint64 {
+	if x != nil {
+		return x.SleepRequiredBytes
+	}
+	return 0
+}
+
+func (x *PreviewSleepState) GetSleepAllocationGib() uint32 {
+	if x != nil {
+		return x.SleepAllocationGib
+	}
+	return 0
+}
+
 // User describes the committed credential and permissions for one cache login.
 type ReplicaCacheACL_User struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -29938,7 +30331,7 @@ type ReplicaCacheACL_User struct {
 
 func (x *ReplicaCacheACL_User) Reset() {
 	*x = ReplicaCacheACL_User{}
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[328]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[333]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29950,7 +30343,7 @@ func (x *ReplicaCacheACL_User) String() string {
 func (*ReplicaCacheACL_User) ProtoMessage() {}
 
 func (x *ReplicaCacheACL_User) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[328]
+	mi := &file_dockwell_agent_v1_agent_proto_msgTypes[333]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -30005,10 +30398,10 @@ var File_dockwell_agent_v1_agent_proto protoreflect.FileDescriptor
 
 const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\n" +
-	"\x1ddockwell/agent/v1/agent.proto\x12\x11dockwell.agent.v1\x1a&dockwell/resource/v1alpha1/specs.proto\x1a\x18dockwell/v1/backup.proto\x1a\x17dockwell/v1/build.proto\x1a\x18dockwell/v1/change.proto\x1a\x1bdockwell/v1/container.proto\x1a\x1adockwell/v1/database.proto\x1a\x18dockwell/v1/docker.proto\x1a\x18dockwell/v1/domain.proto\x1a\x16dockwell/v1/file.proto\x1a\x1adockwell/v1/firewall.proto\x1a\x18dockwell/v1/health.proto\x1a\x17dockwell/v1/image.proto\x1a\x18dockwell/v1/import.proto\x1a\x15dockwell/v1/log.proto\x1a\x19dockwell/v1/options.proto\x1a\x19dockwell/v1/process.proto\x1a\x18dockwell/v1/server.proto\x1a\x19dockwell/v1/service.proto\x1a dockwell/v1/service_update.proto\x1a\x18dockwell/v1/system.proto\x1a\x16dockwell/v1/task.proto\x1a\x1adockwell/v1/terminal.proto\x1a\x18dockwell/v1/update.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd2\n" +
-	"\n" +
+	"\x1ddockwell/agent/v1/agent.proto\x12\x11dockwell.agent.v1\x1a&dockwell/resource/v1alpha1/specs.proto\x1a\x18dockwell/v1/backup.proto\x1a\x17dockwell/v1/build.proto\x1a\x18dockwell/v1/change.proto\x1a\x1bdockwell/v1/container.proto\x1a\x1adockwell/v1/database.proto\x1a\x18dockwell/v1/docker.proto\x1a\x18dockwell/v1/domain.proto\x1a\x16dockwell/v1/file.proto\x1a\x1adockwell/v1/firewall.proto\x1a\x18dockwell/v1/health.proto\x1a\x17dockwell/v1/image.proto\x1a\x18dockwell/v1/import.proto\x1a\x15dockwell/v1/log.proto\x1a\x19dockwell/v1/options.proto\x1a\x19dockwell/v1/process.proto\x1a\x18dockwell/v1/server.proto\x1a\x19dockwell/v1/service.proto\x1a dockwell/v1/service_update.proto\x1a\x18dockwell/v1/system.proto\x1a\x16dockwell/v1/task.proto\x1a\x1adockwell/v1/terminal.proto\x1a\x18dockwell/v1/update.proto\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x9b\v\n" +
 	"\x0eConnectRequest\x120\n" +
-	"\x05hello\x18\x01 \x01(\v2\x18.dockwell.agent.v1.HelloH\x00R\x05hello\x120\n" +
+	"\x05hello\x18\x01 \x01(\v2\x18.dockwell.agent.v1.HelloH\x00R\x05hello\x12G\n" +
+	"\rpreview_sleep\x18\xf1\x05 \x01(\v2\x1f.dockwell.agent.v1.PreviewSleepH\x00R\fpreviewSleep\x120\n" +
 	"\x05stats\x18\x02 \x01(\v2\x18.dockwell.v1.ServerStatsH\x00R\x05stats\x127\n" +
 	"\x06result\x18\x03 \x01(\v2\x1d.dockwell.agent.v1.CallResultH\x00R\x06result\x129\n" +
 	"\bdraining\x18\x04 \x01(\v2\x1b.dockwell.agent.v1.DrainingH\x00R\bdraining\x12=\n" +
@@ -30147,7 +30540,7 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x05Heard\x12\x12\n" +
 	"\x04last\x18\x01 \x01(\tR\x04last\"\n" +
 	"\n" +
-	"\bDraining\"\xa1#\n" +
+	"\bDraining\"\xe8#\n" +
 	"\x05Hello\x12\x1e\n" +
 	"\n" +
 	"port_paths\x18\xa8\x05 \x01(\bR\tportPaths\x12@\n" +
@@ -30160,7 +30553,8 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x16database_failover_sync\x18\xb5\x05 \x01(\bR\x14databaseFailoverSync\x127\n" +
 	"\x17retired_database_export\x18\xb6\x05 \x01(\bR\x15retiredDatabaseExport\x12;\n" +
 	"\x19database_failover_engines\x18\xd0\x05 \x01(\bR\x17databaseFailoverEngines\x12(\n" +
-	"\x0fpreview_storage\x18\xee\x05 \x01(\bR\x0epreviewStorage\x12\"\n" +
+	"\x0fpreview_storage\x18\xee\x05 \x01(\bR\x0epreviewStorage\x12E\n" +
+	"\rpreview_sleep\x18\xf0\x05 \x01(\v2\x1f.dockwell.agent.v1.PreviewSleepR\fpreviewSleep\x12\"\n" +
 	"\ffleet_images\x18\xc4\x04 \x01(\bR\vfleetImages\x12,\n" +
 	"\x11postgres_replicas\x18\xa6\x04 \x01(\bR\x10postgresReplicas\x129\n" +
 	"\x18database_replica_engines\x18\xce\x04 \x01(\bR\x16databaseReplicaEngines\x12-\n" +
@@ -30374,11 +30768,13 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x17RenewCertificateRequest\x12\x10\n" +
 	"\x03csr\x18\x01 \x01(\fR\x03csr\"<\n" +
 	"\x18RenewCertificateResponse\x12 \n" +
-	"\vcertificate\x18\x01 \x01(\fR\vcertificate\"\x92A\n" +
+	"\vcertificate\x18\x01 \x01(\fR\vcertificate\"\xbaB\n" +
 	"\x04Call\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x123\n" +
 	"\atimeout\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\atimeout\x121\n" +
-	"\x04plan\x18\x03 \x01(\v2\x1b.dockwell.agent.v1.PlanCallH\x00R\x04plan\x124\n" +
+	"\x04plan\x18\x03 \x01(\v2\x1b.dockwell.agent.v1.PlanCallH\x00R\x04plan\x12Y\n" +
+	"\x13preview_allocations\x18\xef\x05 \x01(\v2%.dockwell.agent.v1.PreviewAllocationsH\x00R\x12previewAllocations\x12K\n" +
+	"\rpreview_power\x18\xf2\x05 \x01(\v2#.dockwell.agent.v1.PreviewPowerCallH\x00R\fpreviewPower\x124\n" +
 	"\x05apply\x18\x04 \x01(\v2\x1c.dockwell.agent.v1.ApplyCallH\x00R\x05apply\x12:\n" +
 	"\aobserve\x18\x05 \x01(\v2\x1e.dockwell.agent.v1.ObserveCallH\x00R\aobserve\x12D\n" +
 	"\vlog_sources\x18\x06 \x01(\v2!.dockwell.agent.v1.LogSourcesCallH\x00R\n" +
@@ -31293,12 +31689,13 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\bstopping\x18\x01 \x01(\bR\bstopping\"\x1c\n" +
 	"\n" +
 	"CancelCall\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\x04R\x02id\"\xdcA\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\"\xa5B\n" +
 	"\n" +
 	"CallResult\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x124\n" +
 	"\x05error\x18\x02 \x01(\v2\x1c.dockwell.agent.v1.CallErrorH\x00R\x05error\x123\n" +
-	"\x04plan\x18\x03 \x01(\v2\x1d.dockwell.agent.v1.PlanResultH\x00R\x04plan\x126\n" +
+	"\x04plan\x18\x03 \x01(\v2\x1d.dockwell.agent.v1.PlanResultH\x00R\x04plan\x12G\n" +
+	"\rpreview_sleep\x18\xf3\x05 \x01(\v2\x1f.dockwell.agent.v1.PreviewSleepH\x00R\fpreviewSleep\x126\n" +
 	"\x05apply\x18\x04 \x01(\v2\x1e.dockwell.agent.v1.ApplyResultH\x00R\x05apply\x12<\n" +
 	"\aobserve\x18\x05 \x01(\v2 .dockwell.agent.v1.ObserveResultH\x00R\aobserve\x12F\n" +
 	"\vlog_sources\x18\x06 \x01(\v2#.dockwell.agent.v1.LogSourcesResultH\x00R\n" +
@@ -32331,7 +32728,34 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x04user\x18\a \x01(\tR\x04user\x12\x16\n" +
 	"\x06sealed\x18\b \x01(\fR\x06sealed\x12!\n" +
 	"\flink_network\x18\t \x01(\tR\vlinkNetwork\"\x17\n" +
-	"\x15CheckFleetCacheResult*\x8f\x01\n" +
+	"\x15CheckFleetCacheResult\"\xe7\x01\n" +
+	"\x11PreviewAllocation\x12\x1d\n" +
+	"\n" +
+	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x1d\n" +
+	"\n" +
+	"memory_gib\x18\x02 \x01(\rR\tmemoryGib\x12U\n" +
+	"\vsleep_after\x18\x03 \x03(\v24.dockwell.agent.v1.PreviewAllocation.SleepAfterEntryR\n" +
+	"sleepAfter\x1a=\n" +
+	"\x0fSleepAfterEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"V\n" +
+	"\x12PreviewAllocations\x12@\n" +
+	"\bprojects\x18\x01 \x03(\v2$.dockwell.agent.v1.PreviewAllocationR\bprojects\"v\n" +
+	"\x10PreviewPowerCall\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x16\n" +
+	"\x06asleep\x18\x02 \x01(\bR\x06asleep\x12#\n" +
+	"\rstart_stopped\x18\x03 \x01(\bR\fstartStopped\"l\n" +
+	"\fPreviewSleep\x12@\n" +
+	"\bpreviews\x18\x01 \x03(\v2$.dockwell.agent.v1.PreviewSleepStateR\bpreviews\x12\x1a\n" +
+	"\bsequence\x18\x02 \x01(\x04R\bsequence\"\xd1\x02\n" +
+	"\x11PreviewSleepState\x12%\n" +
+	"\x0eenvironment_id\x18\x01 \x01(\tR\renvironmentId\x12\x16\n" +
+	"\x06asleep\x18\x02 \x01(\bR\x06asleep\x12=\n" +
+	"\flast_request\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\vlastRequest\x127\n" +
+	"\tsleeps_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\bsleepsAt\x12!\n" +
+	"\fsleep_reason\x18\x05 \x01(\tR\vsleepReason\x120\n" +
+	"\x14sleep_required_bytes\x18\x06 \x01(\x04R\x12sleepRequiredBytes\x120\n" +
+	"\x14sleep_allocation_gib\x18\a \x01(\rR\x12sleepAllocationGib*\x8f\x01\n" +
 	"\vLocalAction\x12\x1c\n" +
 	"\x18LOCAL_ACTION_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11LOCAL_ACTION_MADE\x10\x01\x12\x18\n" +
@@ -32384,7 +32808,7 @@ func file_dockwell_agent_v1_agent_proto_rawDescGZIP() []byte {
 }
 
 var file_dockwell_agent_v1_agent_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
-var file_dockwell_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 330)
+var file_dockwell_agent_v1_agent_proto_msgTypes = make([]protoimpl.MessageInfo, 336)
 var file_dockwell_agent_v1_agent_proto_goTypes = []any{
 	(LocalAction)(0),                              // 0: dockwell.agent.v1.LocalAction
 	(AccessVerdict)(0),                            // 1: dockwell.agent.v1.AccessVerdict
@@ -32719,741 +33143,757 @@ var file_dockwell_agent_v1_agent_proto_goTypes = []any{
 	(*CommitControlUndoResponse)(nil),             // 330: dockwell.agent.v1.CommitControlUndoResponse
 	(*CheckFleetCacheCall)(nil),                   // 331: dockwell.agent.v1.CheckFleetCacheCall
 	(*CheckFleetCacheResult)(nil),                 // 332: dockwell.agent.v1.CheckFleetCacheResult
-	nil,                                           // 333: dockwell.agent.v1.ApplyCall.PlannedLeadsEntry
-	nil,                                           // 334: dockwell.agent.v1.Values.ValuesEntry
-	(*ReplicaCacheACL_User)(nil),                  // 335: dockwell.agent.v1.ReplicaCacheACL.User
-	nil,                                           // 336: dockwell.agent.v1.FleetImagePrepare.PeersEntry
-	(*v1.ServerStats)(nil),                        // 337: dockwell.v1.ServerStats
-	(*v1.ArchiveJob)(nil),                         // 338: dockwell.v1.ArchiveJob
-	(*v1.ResourceRef)(nil),                        // 339: dockwell.v1.ResourceRef
-	(v1.BuildState)(0),                            // 340: dockwell.v1.BuildState
-	(*v1.BuildLine)(nil),                          // 341: dockwell.v1.BuildLine
-	(*timestamppb.Timestamp)(nil),                 // 342: google.protobuf.Timestamp
-	(*v1.BuildDetection)(nil),                     // 343: dockwell.v1.BuildDetection
-	(*v1.TerminalEnd)(nil),                        // 344: dockwell.v1.TerminalEnd
-	(v1.CloudProvider)(0),                         // 345: dockwell.v1.CloudProvider
-	(*v1.InstanceHealth)(nil),                     // 346: dockwell.v1.InstanceHealth
-	(*v1.DomainStatus)(nil),                       // 347: dockwell.v1.DomainStatus
-	(*v1.IngressStatus)(nil),                      // 348: dockwell.v1.IngressStatus
-	(v1.StepPhase)(0),                             // 349: dockwell.v1.StepPhase
-	(*v1.DockerReceipt)(nil),                      // 350: dockwell.v1.DockerReceipt
-	(*v1.DockerImageReceipt)(nil),                 // 351: dockwell.v1.DockerImageReceipt
-	(v1.PlanAction)(0),                            // 352: dockwell.v1.PlanAction
-	(*durationpb.Duration)(nil),                   // 353: google.protobuf.Duration
-	(*v1.BuildInfo)(nil),                          // 354: dockwell.v1.BuildInfo
-	(*v1.ServerInventory)(nil),                    // 355: dockwell.v1.ServerInventory
-	(v1.FleetAddressReason)(0),                    // 356: dockwell.v1.FleetAddressReason
-	(*v1.ListServerSshKeysRequest)(nil),           // 357: dockwell.v1.ListServerSshKeysRequest
-	(*v1.EditServerSshKeyRequest)(nil),            // 358: dockwell.v1.EditServerSshKeyRequest
-	(*v1.ListServerSshSessionsRequest)(nil),       // 359: dockwell.v1.ListServerSshSessionsRequest
-	(*v1.DisconnectServerSshSessionRequest)(nil),  // 360: dockwell.v1.DisconnectServerSshSessionRequest
-	(*v1.ListServerSshLoginsRequest)(nil),         // 361: dockwell.v1.ListServerSshLoginsRequest
-	(*v1.BanServerSshAddressRequest)(nil),         // 362: dockwell.v1.BanServerSshAddressRequest
-	(*v1.SetFail2BanAddressBanRequest)(nil),       // 363: dockwell.v1.SetFail2banAddressBanRequest
-	(*v1.CloudflaredTunnel)(nil),                  // 364: dockwell.v1.CloudflaredTunnel
-	(*v1alpha1.OwnerRun)(nil),                     // 365: dockwell.resource.v1alpha1.OwnerRun
-	(*v1.ServicePortCheck)(nil),                   // 366: dockwell.v1.ServicePortCheck
-	(*v1.ProcessList)(nil),                        // 367: dockwell.v1.ProcessList
-	(*v1.FleetRangeConflict)(nil),                 // 368: dockwell.v1.FleetRangeConflict
-	(*v1.FleetReplicaNetwork)(nil),                // 369: dockwell.v1.FleetReplicaNetwork
-	(v1.RegistryLoginState)(0),                    // 370: dockwell.v1.RegistryLoginState
-	(*v1.SystemServiceList)(nil),                  // 371: dockwell.v1.SystemServiceList
-	(v1.LogLevel)(0),                              // 372: dockwell.v1.LogLevel
-	(*v1.SystemLogLine)(nil),                      // 373: dockwell.v1.SystemLogLine
-	(v1.SystemLogSource)(0),                       // 374: dockwell.v1.SystemLogSource
-	(*v1.Process)(nil),                            // 375: dockwell.v1.Process
-	(*v1.TaskRun)(nil),                            // 376: dockwell.v1.TaskRun
-	(v1.TerminalEndReason)(0),                     // 377: dockwell.v1.TerminalEndReason
-	(*v1.ServerUpdates)(nil),                      // 378: dockwell.v1.ServerUpdates
-	(*v1.ServerPortAsk)(nil),                      // 379: dockwell.v1.ServerPortAsk
-	(*v1.ServerPortHeld)(nil),                     // 380: dockwell.v1.ServerPortHeld
-	(*v1.SearchImagesRequest)(nil),                // 381: dockwell.v1.SearchImagesRequest
-	(*v1.ListImageTagsRequest)(nil),               // 382: dockwell.v1.ListImageTagsRequest
-	(*v1.GetImageRequest)(nil),                    // 383: dockwell.v1.GetImageRequest
-	(*v1.ListRegistryRepositoriesRequest)(nil),    // 384: dockwell.v1.ListRegistryRepositoriesRequest
-	(v1.ImageAnswer)(0),                           // 385: dockwell.v1.ImageAnswer
-	(*v1.SearchImagesResponse)(nil),               // 386: dockwell.v1.SearchImagesResponse
-	(*v1.ListImageTagsResponse)(nil),              // 387: dockwell.v1.ListImageTagsResponse
-	(*v1.GetImageResponse)(nil),                   // 388: dockwell.v1.GetImageResponse
-	(*v1.ListRegistryRepositoriesResponse)(nil),   // 389: dockwell.v1.ListRegistryRepositoriesResponse
-	(v1.UpdateKind)(0),                            // 390: dockwell.v1.UpdateKind
-	(*v1.OnePanel)(nil),                           // 391: dockwell.v1.OnePanel
-	(v1.PanelKind)(0),                             // 392: dockwell.v1.PanelKind
-	(*v1.Panel)(nil),                              // 393: dockwell.v1.Panel
-	(v1.DatabaseEngine)(0),                        // 394: dockwell.v1.DatabaseEngine
-	(v1.FileType)(0),                              // 395: dockwell.v1.FileType
-	(*v1.MakeFileResponse)(nil),                   // 396: dockwell.v1.MakeFileResponse
-	(*v1.MoveFileResponse)(nil),                   // 397: dockwell.v1.MoveFileResponse
-	(*v1.DeleteFileResponse)(nil),                 // 398: dockwell.v1.DeleteFileResponse
-	(*v1.ListDeletedFilesResponse)(nil),           // 399: dockwell.v1.ListDeletedFilesResponse
-	(*v1.RestoreFileResponse)(nil),                // 400: dockwell.v1.RestoreFileResponse
-	(*v1.DeletedFile)(nil),                        // 401: dockwell.v1.DeletedFile
-	(v1.Unpack)(0),                                // 402: dockwell.v1.Unpack
-	(*v1.Upload)(nil),                             // 403: dockwell.v1.Upload
-	(*v1.FinishUploadResponse)(nil),               // 404: dockwell.v1.FinishUploadResponse
-	(*v1.ListFilesResponse)(nil),                  // 405: dockwell.v1.ListFilesResponse
-	(*v1.ReadFileResponse)(nil),                   // 406: dockwell.v1.ReadFileResponse
-	(*v1.SaveFileResponse)(nil),                   // 407: dockwell.v1.SaveFileResponse
-	(*v1.LogSource)(nil),                          // 408: dockwell.v1.LogSource
-	(*v1.LogChunk)(nil),                           // 409: dockwell.v1.LogChunk
-	(*v1.PlanStep)(nil),                           // 410: dockwell.v1.PlanStep
-	(*v1.HostToolboxPlan)(nil),                    // 411: dockwell.v1.HostToolboxPlan
-	(*v1.DockerMaintenance)(nil),                  // 412: dockwell.v1.DockerMaintenance
-	(*v1.HostPanelPart)(nil),                      // 413: dockwell.v1.HostPanelPart
-	(v1.SystemServiceAction)(0),                   // 414: dockwell.v1.SystemServiceAction
-	(*v1.PackageUpdate)(nil),                      // 415: dockwell.v1.PackageUpdate
-	(*v1alpha1.ImageBuild)(nil),                   // 416: dockwell.resource.v1alpha1.ImageBuild
-	(*v1.ServerFirewall)(nil),                     // 417: dockwell.v1.ServerFirewall
-	(*v1.ServerSsh)(nil),                          // 418: dockwell.v1.ServerSsh
-	(*v1.ServerFail2Ban)(nil),                     // 419: dockwell.v1.ServerFail2ban
-	(*v1.ServerDiskUse)(nil),                      // 420: dockwell.v1.ServerDiskUse
-	(*v1.TestBackupDestinationResponse)(nil),      // 421: dockwell.v1.TestBackupDestinationResponse
-	(*v1.ListServerSshKeysResponse)(nil),          // 422: dockwell.v1.ListServerSshKeysResponse
-	(*v1.EditServerSshKeyResponse)(nil),           // 423: dockwell.v1.EditServerSshKeyResponse
-	(*v1.HostToolboxStatus)(nil),                  // 424: dockwell.v1.HostToolboxStatus
-	(*v1.ListServerSshSessionsResponse)(nil),      // 425: dockwell.v1.ListServerSshSessionsResponse
-	(*v1.DisconnectServerSshSessionResponse)(nil), // 426: dockwell.v1.DisconnectServerSshSessionResponse
-	(*v1.ListServerSshLoginsResponse)(nil),        // 427: dockwell.v1.ListServerSshLoginsResponse
-	(*v1.BanServerSshAddressResponse)(nil),        // 428: dockwell.v1.BanServerSshAddressResponse
-	(*v1.SetFail2BanAddressBanResponse)(nil),      // 429: dockwell.v1.SetFail2banAddressBanResponse
-	(v1.BackupMethod)(0),                          // 430: dockwell.v1.BackupMethod
-	(v1.DrillResult)(0),                           // 431: dockwell.v1.DrillResult
-	(*v1.DatabaseReading)(nil),                    // 432: dockwell.v1.DatabaseReading
-	(*v1.ServerContainer)(nil),                    // 433: dockwell.v1.ServerContainer
-	(*v1.DockerObjectFilter)(nil),                 // 434: dockwell.v1.DockerObjectFilter
-	(v1.DockerObjectKind)(0),                      // 435: dockwell.v1.DockerObjectKind
-	(*v1.DockerObject)(nil),                       // 436: dockwell.v1.DockerObject
-	(*v1.DockerServerSummary)(nil),                // 437: dockwell.v1.DockerServerSummary
-	(*v1.DockerObjectKey)(nil),                    // 438: dockwell.v1.DockerObjectKey
-	(*v1.DockerSample)(nil),                       // 439: dockwell.v1.DockerSample
-	(*v1.DockerHealthUpdate)(nil),                 // 440: dockwell.v1.DockerHealthUpdate
-	(*v1.DockerCleanupFilters)(nil),               // 441: dockwell.v1.DockerCleanupFilters
-	(*v1.DockerCleanupTarget)(nil),                // 442: dockwell.v1.DockerCleanupTarget
-	(*v1.DockerCleanupPause)(nil),                 // 443: dockwell.v1.DockerCleanupPause
-	(*v1alpha1.Network)(nil),                      // 444: dockwell.resource.v1alpha1.Network
-	(*v1.DockerNetworkFinding)(nil),               // 445: dockwell.v1.DockerNetworkFinding
-	(*v1.DockerImageExport)(nil),                  // 446: dockwell.v1.DockerImageExport
-	(v1.DockerArtifactKind)(0),                    // 447: dockwell.v1.DockerArtifactKind
-	(*v1.DockerArtifactInfo)(nil),                 // 448: dockwell.v1.DockerArtifactInfo
-	(*v1.DockerRegistryDescriptor)(nil),           // 449: dockwell.v1.DockerRegistryDescriptor
-	(v1.DockerImageReason)(0),                     // 450: dockwell.v1.DockerImageReason
-	(*v1.DockerArtifactSpace)(nil),                // 451: dockwell.v1.DockerArtifactSpace
-	(*v1alpha1.DockerDaemon)(nil),                 // 452: dockwell.resource.v1alpha1.DockerDaemon
-	(*v1.DockerSettings)(nil),                     // 453: dockwell.v1.DockerSettings
-	(*v1.CheckDockerSettingsResponse)(nil),        // 454: dockwell.v1.CheckDockerSettingsResponse
-	(*v1.SocketConnection)(nil),                   // 455: dockwell.v1.SocketConnection
-	(*v1.ProcessDetail)(nil),                      // 456: dockwell.v1.ProcessDetail
-	(v1.DockerContainerAction)(0),                 // 457: dockwell.v1.DockerContainerAction
-	(*v1.DockerContainerTarget)(nil),              // 458: dockwell.v1.DockerContainerTarget
-	(*v1.ListFileAccountsResponse)(nil),           // 459: dockwell.v1.ListFileAccountsResponse
-	(*v1.FileAccessChange)(nil),                   // 460: dockwell.v1.FileAccessChange
-	(*v1.ChangeFileAccessResponse)(nil),           // 461: dockwell.v1.ChangeFileAccessResponse
-	(*v1.CalculateFolderSizeResponse)(nil),        // 462: dockwell.v1.CalculateFolderSizeResponse
-	(*v1.SearchFilesResponse)(nil),                // 463: dockwell.v1.SearchFilesResponse
-	(*v1alpha1.PostgresReplica)(nil),              // 464: dockwell.resource.v1alpha1.PostgresReplica
+	(*PreviewAllocation)(nil),                     // 333: dockwell.agent.v1.PreviewAllocation
+	(*PreviewAllocations)(nil),                    // 334: dockwell.agent.v1.PreviewAllocations
+	(*PreviewPowerCall)(nil),                      // 335: dockwell.agent.v1.PreviewPowerCall
+	(*PreviewSleep)(nil),                          // 336: dockwell.agent.v1.PreviewSleep
+	(*PreviewSleepState)(nil),                     // 337: dockwell.agent.v1.PreviewSleepState
+	nil,                                           // 338: dockwell.agent.v1.ApplyCall.PlannedLeadsEntry
+	nil,                                           // 339: dockwell.agent.v1.Values.ValuesEntry
+	(*ReplicaCacheACL_User)(nil),                  // 340: dockwell.agent.v1.ReplicaCacheACL.User
+	nil,                                           // 341: dockwell.agent.v1.FleetImagePrepare.PeersEntry
+	nil,                                           // 342: dockwell.agent.v1.PreviewAllocation.SleepAfterEntry
+	(*v1.ServerStats)(nil),                        // 343: dockwell.v1.ServerStats
+	(*v1.ArchiveJob)(nil),                         // 344: dockwell.v1.ArchiveJob
+	(*v1.ResourceRef)(nil),                        // 345: dockwell.v1.ResourceRef
+	(v1.BuildState)(0),                            // 346: dockwell.v1.BuildState
+	(*v1.BuildLine)(nil),                          // 347: dockwell.v1.BuildLine
+	(*timestamppb.Timestamp)(nil),                 // 348: google.protobuf.Timestamp
+	(*v1.BuildDetection)(nil),                     // 349: dockwell.v1.BuildDetection
+	(*v1.TerminalEnd)(nil),                        // 350: dockwell.v1.TerminalEnd
+	(v1.CloudProvider)(0),                         // 351: dockwell.v1.CloudProvider
+	(*v1.InstanceHealth)(nil),                     // 352: dockwell.v1.InstanceHealth
+	(*v1.DomainStatus)(nil),                       // 353: dockwell.v1.DomainStatus
+	(*v1.IngressStatus)(nil),                      // 354: dockwell.v1.IngressStatus
+	(v1.StepPhase)(0),                             // 355: dockwell.v1.StepPhase
+	(*v1.DockerReceipt)(nil),                      // 356: dockwell.v1.DockerReceipt
+	(*v1.DockerImageReceipt)(nil),                 // 357: dockwell.v1.DockerImageReceipt
+	(v1.PlanAction)(0),                            // 358: dockwell.v1.PlanAction
+	(*durationpb.Duration)(nil),                   // 359: google.protobuf.Duration
+	(*v1.BuildInfo)(nil),                          // 360: dockwell.v1.BuildInfo
+	(*v1.ServerInventory)(nil),                    // 361: dockwell.v1.ServerInventory
+	(v1.FleetAddressReason)(0),                    // 362: dockwell.v1.FleetAddressReason
+	(*v1.ListServerSshKeysRequest)(nil),           // 363: dockwell.v1.ListServerSshKeysRequest
+	(*v1.EditServerSshKeyRequest)(nil),            // 364: dockwell.v1.EditServerSshKeyRequest
+	(*v1.ListServerSshSessionsRequest)(nil),       // 365: dockwell.v1.ListServerSshSessionsRequest
+	(*v1.DisconnectServerSshSessionRequest)(nil),  // 366: dockwell.v1.DisconnectServerSshSessionRequest
+	(*v1.ListServerSshLoginsRequest)(nil),         // 367: dockwell.v1.ListServerSshLoginsRequest
+	(*v1.BanServerSshAddressRequest)(nil),         // 368: dockwell.v1.BanServerSshAddressRequest
+	(*v1.SetFail2BanAddressBanRequest)(nil),       // 369: dockwell.v1.SetFail2banAddressBanRequest
+	(*v1.CloudflaredTunnel)(nil),                  // 370: dockwell.v1.CloudflaredTunnel
+	(*v1alpha1.OwnerRun)(nil),                     // 371: dockwell.resource.v1alpha1.OwnerRun
+	(*v1.ServicePortCheck)(nil),                   // 372: dockwell.v1.ServicePortCheck
+	(*v1.ProcessList)(nil),                        // 373: dockwell.v1.ProcessList
+	(*v1.FleetRangeConflict)(nil),                 // 374: dockwell.v1.FleetRangeConflict
+	(*v1.FleetReplicaNetwork)(nil),                // 375: dockwell.v1.FleetReplicaNetwork
+	(v1.RegistryLoginState)(0),                    // 376: dockwell.v1.RegistryLoginState
+	(*v1.SystemServiceList)(nil),                  // 377: dockwell.v1.SystemServiceList
+	(v1.LogLevel)(0),                              // 378: dockwell.v1.LogLevel
+	(*v1.SystemLogLine)(nil),                      // 379: dockwell.v1.SystemLogLine
+	(v1.SystemLogSource)(0),                       // 380: dockwell.v1.SystemLogSource
+	(*v1.Process)(nil),                            // 381: dockwell.v1.Process
+	(*v1.TaskRun)(nil),                            // 382: dockwell.v1.TaskRun
+	(v1.TerminalEndReason)(0),                     // 383: dockwell.v1.TerminalEndReason
+	(*v1.ServerUpdates)(nil),                      // 384: dockwell.v1.ServerUpdates
+	(*v1.ServerPortAsk)(nil),                      // 385: dockwell.v1.ServerPortAsk
+	(*v1.ServerPortHeld)(nil),                     // 386: dockwell.v1.ServerPortHeld
+	(*v1.SearchImagesRequest)(nil),                // 387: dockwell.v1.SearchImagesRequest
+	(*v1.ListImageTagsRequest)(nil),               // 388: dockwell.v1.ListImageTagsRequest
+	(*v1.GetImageRequest)(nil),                    // 389: dockwell.v1.GetImageRequest
+	(*v1.ListRegistryRepositoriesRequest)(nil),    // 390: dockwell.v1.ListRegistryRepositoriesRequest
+	(v1.ImageAnswer)(0),                           // 391: dockwell.v1.ImageAnswer
+	(*v1.SearchImagesResponse)(nil),               // 392: dockwell.v1.SearchImagesResponse
+	(*v1.ListImageTagsResponse)(nil),              // 393: dockwell.v1.ListImageTagsResponse
+	(*v1.GetImageResponse)(nil),                   // 394: dockwell.v1.GetImageResponse
+	(*v1.ListRegistryRepositoriesResponse)(nil),   // 395: dockwell.v1.ListRegistryRepositoriesResponse
+	(v1.UpdateKind)(0),                            // 396: dockwell.v1.UpdateKind
+	(*v1.OnePanel)(nil),                           // 397: dockwell.v1.OnePanel
+	(v1.PanelKind)(0),                             // 398: dockwell.v1.PanelKind
+	(*v1.Panel)(nil),                              // 399: dockwell.v1.Panel
+	(v1.DatabaseEngine)(0),                        // 400: dockwell.v1.DatabaseEngine
+	(v1.FileType)(0),                              // 401: dockwell.v1.FileType
+	(*v1.MakeFileResponse)(nil),                   // 402: dockwell.v1.MakeFileResponse
+	(*v1.MoveFileResponse)(nil),                   // 403: dockwell.v1.MoveFileResponse
+	(*v1.DeleteFileResponse)(nil),                 // 404: dockwell.v1.DeleteFileResponse
+	(*v1.ListDeletedFilesResponse)(nil),           // 405: dockwell.v1.ListDeletedFilesResponse
+	(*v1.RestoreFileResponse)(nil),                // 406: dockwell.v1.RestoreFileResponse
+	(*v1.DeletedFile)(nil),                        // 407: dockwell.v1.DeletedFile
+	(v1.Unpack)(0),                                // 408: dockwell.v1.Unpack
+	(*v1.Upload)(nil),                             // 409: dockwell.v1.Upload
+	(*v1.FinishUploadResponse)(nil),               // 410: dockwell.v1.FinishUploadResponse
+	(*v1.ListFilesResponse)(nil),                  // 411: dockwell.v1.ListFilesResponse
+	(*v1.ReadFileResponse)(nil),                   // 412: dockwell.v1.ReadFileResponse
+	(*v1.SaveFileResponse)(nil),                   // 413: dockwell.v1.SaveFileResponse
+	(*v1.LogSource)(nil),                          // 414: dockwell.v1.LogSource
+	(*v1.LogChunk)(nil),                           // 415: dockwell.v1.LogChunk
+	(*v1.PlanStep)(nil),                           // 416: dockwell.v1.PlanStep
+	(*v1.HostToolboxPlan)(nil),                    // 417: dockwell.v1.HostToolboxPlan
+	(*v1.DockerMaintenance)(nil),                  // 418: dockwell.v1.DockerMaintenance
+	(*v1.HostPanelPart)(nil),                      // 419: dockwell.v1.HostPanelPart
+	(v1.SystemServiceAction)(0),                   // 420: dockwell.v1.SystemServiceAction
+	(*v1.PackageUpdate)(nil),                      // 421: dockwell.v1.PackageUpdate
+	(*v1alpha1.ImageBuild)(nil),                   // 422: dockwell.resource.v1alpha1.ImageBuild
+	(*v1.ServerFirewall)(nil),                     // 423: dockwell.v1.ServerFirewall
+	(*v1.ServerSsh)(nil),                          // 424: dockwell.v1.ServerSsh
+	(*v1.ServerFail2Ban)(nil),                     // 425: dockwell.v1.ServerFail2ban
+	(*v1.ServerDiskUse)(nil),                      // 426: dockwell.v1.ServerDiskUse
+	(*v1.TestBackupDestinationResponse)(nil),      // 427: dockwell.v1.TestBackupDestinationResponse
+	(*v1.ListServerSshKeysResponse)(nil),          // 428: dockwell.v1.ListServerSshKeysResponse
+	(*v1.EditServerSshKeyResponse)(nil),           // 429: dockwell.v1.EditServerSshKeyResponse
+	(*v1.HostToolboxStatus)(nil),                  // 430: dockwell.v1.HostToolboxStatus
+	(*v1.ListServerSshSessionsResponse)(nil),      // 431: dockwell.v1.ListServerSshSessionsResponse
+	(*v1.DisconnectServerSshSessionResponse)(nil), // 432: dockwell.v1.DisconnectServerSshSessionResponse
+	(*v1.ListServerSshLoginsResponse)(nil),        // 433: dockwell.v1.ListServerSshLoginsResponse
+	(*v1.BanServerSshAddressResponse)(nil),        // 434: dockwell.v1.BanServerSshAddressResponse
+	(*v1.SetFail2BanAddressBanResponse)(nil),      // 435: dockwell.v1.SetFail2banAddressBanResponse
+	(v1.BackupMethod)(0),                          // 436: dockwell.v1.BackupMethod
+	(v1.DrillResult)(0),                           // 437: dockwell.v1.DrillResult
+	(*v1.DatabaseReading)(nil),                    // 438: dockwell.v1.DatabaseReading
+	(*v1.ServerContainer)(nil),                    // 439: dockwell.v1.ServerContainer
+	(*v1.DockerObjectFilter)(nil),                 // 440: dockwell.v1.DockerObjectFilter
+	(v1.DockerObjectKind)(0),                      // 441: dockwell.v1.DockerObjectKind
+	(*v1.DockerObject)(nil),                       // 442: dockwell.v1.DockerObject
+	(*v1.DockerServerSummary)(nil),                // 443: dockwell.v1.DockerServerSummary
+	(*v1.DockerObjectKey)(nil),                    // 444: dockwell.v1.DockerObjectKey
+	(*v1.DockerSample)(nil),                       // 445: dockwell.v1.DockerSample
+	(*v1.DockerHealthUpdate)(nil),                 // 446: dockwell.v1.DockerHealthUpdate
+	(*v1.DockerCleanupFilters)(nil),               // 447: dockwell.v1.DockerCleanupFilters
+	(*v1.DockerCleanupTarget)(nil),                // 448: dockwell.v1.DockerCleanupTarget
+	(*v1.DockerCleanupPause)(nil),                 // 449: dockwell.v1.DockerCleanupPause
+	(*v1alpha1.Network)(nil),                      // 450: dockwell.resource.v1alpha1.Network
+	(*v1.DockerNetworkFinding)(nil),               // 451: dockwell.v1.DockerNetworkFinding
+	(*v1.DockerImageExport)(nil),                  // 452: dockwell.v1.DockerImageExport
+	(v1.DockerArtifactKind)(0),                    // 453: dockwell.v1.DockerArtifactKind
+	(*v1.DockerArtifactInfo)(nil),                 // 454: dockwell.v1.DockerArtifactInfo
+	(*v1.DockerRegistryDescriptor)(nil),           // 455: dockwell.v1.DockerRegistryDescriptor
+	(v1.DockerImageReason)(0),                     // 456: dockwell.v1.DockerImageReason
+	(*v1.DockerArtifactSpace)(nil),                // 457: dockwell.v1.DockerArtifactSpace
+	(*v1alpha1.DockerDaemon)(nil),                 // 458: dockwell.resource.v1alpha1.DockerDaemon
+	(*v1.DockerSettings)(nil),                     // 459: dockwell.v1.DockerSettings
+	(*v1.CheckDockerSettingsResponse)(nil),        // 460: dockwell.v1.CheckDockerSettingsResponse
+	(*v1.SocketConnection)(nil),                   // 461: dockwell.v1.SocketConnection
+	(*v1.ProcessDetail)(nil),                      // 462: dockwell.v1.ProcessDetail
+	(v1.DockerContainerAction)(0),                 // 463: dockwell.v1.DockerContainerAction
+	(*v1.DockerContainerTarget)(nil),              // 464: dockwell.v1.DockerContainerTarget
+	(*v1.ListFileAccountsResponse)(nil),           // 465: dockwell.v1.ListFileAccountsResponse
+	(*v1.FileAccessChange)(nil),                   // 466: dockwell.v1.FileAccessChange
+	(*v1.ChangeFileAccessResponse)(nil),           // 467: dockwell.v1.ChangeFileAccessResponse
+	(*v1.CalculateFolderSizeResponse)(nil),        // 468: dockwell.v1.CalculateFolderSizeResponse
+	(*v1.SearchFilesResponse)(nil),                // 469: dockwell.v1.SearchFilesResponse
+	(*v1alpha1.PostgresReplica)(nil),              // 470: dockwell.resource.v1alpha1.PostgresReplica
 }
 var file_dockwell_agent_v1_agent_proto_depIdxs = []int32{
 	27,  // 0: dockwell.agent.v1.ConnectRequest.hello:type_name -> dockwell.agent.v1.Hello
-	337, // 1: dockwell.agent.v1.ConnectRequest.stats:type_name -> dockwell.v1.ServerStats
-	214, // 2: dockwell.agent.v1.ConnectRequest.result:type_name -> dockwell.agent.v1.CallResult
-	26,  // 3: dockwell.agent.v1.ConnectRequest.draining:type_name -> dockwell.agent.v1.Draining
-	17,  // 4: dockwell.agent.v1.ConnectRequest.progress:type_name -> dockwell.agent.v1.CallProgress
-	21,  // 5: dockwell.agent.v1.ConnectRequest.kinds:type_name -> dockwell.agent.v1.Kinds
-	16,  // 6: dockwell.agent.v1.ConnectRequest.domains:type_name -> dockwell.agent.v1.Domains
-	15,  // 7: dockwell.agent.v1.ConnectRequest.health:type_name -> dockwell.agent.v1.Health
-	12,  // 8: dockwell.agent.v1.ConnectRequest.unstuck:type_name -> dockwell.agent.v1.Unstuck
-	13,  // 9: dockwell.agent.v1.ConnectRequest.save_ended:type_name -> dockwell.agent.v1.SaveEnded
-	14,  // 10: dockwell.agent.v1.ConnectRequest.network:type_name -> dockwell.agent.v1.Network
-	9,   // 11: dockwell.agent.v1.ConnectRequest.build:type_name -> dockwell.agent.v1.BuildUpdate
-	11,  // 12: dockwell.agent.v1.ConnectRequest.terminal_ended:type_name -> dockwell.agent.v1.TerminalEnded
-	10,  // 13: dockwell.agent.v1.ConnectRequest.task_runs_ready:type_name -> dockwell.agent.v1.TaskRunsReady
-	23,  // 14: dockwell.agent.v1.ConnectRequest.reconciled:type_name -> dockwell.agent.v1.Reconciled
-	241, // 15: dockwell.agent.v1.ConnectRequest.docker_inventory_changed:type_name -> dockwell.agent.v1.DockerInventoryChanged
-	8,   // 16: dockwell.agent.v1.ConnectRequest.archive_job_ended:type_name -> dockwell.agent.v1.ArchiveJobEnded
-	305, // 17: dockwell.agent.v1.ConnectRequest.mesh_report:type_name -> dockwell.agent.v1.MeshReport
-	318, // 18: dockwell.agent.v1.ConnectRequest.database_lease_renew:type_name -> dockwell.agent.v1.DatabaseLeaseRenew
-	320, // 19: dockwell.agent.v1.ConnectRequest.database_witness_report:type_name -> dockwell.agent.v1.DatabaseWitnessReport
-	338, // 20: dockwell.agent.v1.ArchiveJobEnded.job:type_name -> dockwell.v1.ArchiveJob
-	339, // 21: dockwell.agent.v1.BuildUpdate.resource:type_name -> dockwell.v1.ResourceRef
-	340, // 22: dockwell.agent.v1.BuildUpdate.state:type_name -> dockwell.v1.BuildState
-	341, // 23: dockwell.agent.v1.BuildUpdate.lines:type_name -> dockwell.v1.BuildLine
-	342, // 24: dockwell.agent.v1.BuildUpdate.start_time:type_name -> google.protobuf.Timestamp
-	342, // 25: dockwell.agent.v1.BuildUpdate.end_time:type_name -> google.protobuf.Timestamp
-	343, // 26: dockwell.agent.v1.BuildUpdate.detection:type_name -> dockwell.v1.BuildDetection
-	344, // 27: dockwell.agent.v1.TerminalEnded.end:type_name -> dockwell.v1.TerminalEnd
-	342, // 28: dockwell.agent.v1.TerminalEnded.opened:type_name -> google.protobuf.Timestamp
-	345, // 29: dockwell.agent.v1.Network.provider:type_name -> dockwell.v1.CloudProvider
-	342, // 30: dockwell.agent.v1.Network.looked_up_time:type_name -> google.protobuf.Timestamp
-	345, // 31: dockwell.agent.v1.Network.machine_provider:type_name -> dockwell.v1.CloudProvider
-	346, // 32: dockwell.agent.v1.Health.instances:type_name -> dockwell.v1.InstanceHealth
-	342, // 33: dockwell.agent.v1.Health.scanned_at:type_name -> google.protobuf.Timestamp
-	342, // 34: dockwell.agent.v1.Health.reported_at:type_name -> google.protobuf.Timestamp
-	342, // 35: dockwell.agent.v1.Health.docker_unreadable_since:type_name -> google.protobuf.Timestamp
-	347, // 36: dockwell.agent.v1.Domains.domains:type_name -> dockwell.v1.DomainStatus
-	348, // 37: dockwell.agent.v1.Domains.ingress:type_name -> dockwell.v1.IngressStatus
-	18,  // 38: dockwell.agent.v1.CallProgress.outcome:type_name -> dockwell.agent.v1.StepOutcome
-	349, // 39: dockwell.agent.v1.CallProgress.phase:type_name -> dockwell.v1.StepPhase
-	350, // 40: dockwell.agent.v1.StepOutcome.docker_receipt:type_name -> dockwell.v1.DockerReceipt
-	351, // 41: dockwell.agent.v1.StepOutcome.docker_image_receipt:type_name -> dockwell.v1.DockerImageReceipt
-	352, // 42: dockwell.agent.v1.StepOutcome.did:type_name -> dockwell.v1.PlanAction
-	219, // 43: dockwell.agent.v1.StepOutcome.backup:type_name -> dockwell.agent.v1.BackupResult
-	20,  // 44: dockwell.agent.v1.StepOutcome.waits:type_name -> dockwell.agent.v1.AccessWait
-	19,  // 45: dockwell.agent.v1.StepOutcome.first_start_retry:type_name -> dockwell.agent.v1.FirstStartRetry
-	342, // 46: dockwell.agent.v1.AccessWait.deadline:type_name -> google.protobuf.Timestamp
-	353, // 47: dockwell.agent.v1.AccessWait.left:type_name -> google.protobuf.Duration
-	22,  // 48: dockwell.agent.v1.Kinds.unavailable:type_name -> dockwell.agent.v1.UnavailableKind
-	24,  // 49: dockwell.agent.v1.Reconciled.entries:type_name -> dockwell.agent.v1.LocalEntry
-	339, // 50: dockwell.agent.v1.LocalEntry.resource:type_name -> dockwell.v1.ResourceRef
-	0,   // 51: dockwell.agent.v1.LocalEntry.action:type_name -> dockwell.agent.v1.LocalAction
-	342, // 52: dockwell.agent.v1.LocalEntry.time:type_name -> google.protobuf.Timestamp
-	317, // 53: dockwell.agent.v1.Hello.database_failover_states:type_name -> dockwell.agent.v1.DatabaseFailoverAgentState
-	36,  // 54: dockwell.agent.v1.Hello.seen_generation:type_name -> dockwell.agent.v1.Generation
-	354, // 55: dockwell.agent.v1.Hello.build:type_name -> dockwell.v1.BuildInfo
-	355, // 56: dockwell.agent.v1.Hello.inventory:type_name -> dockwell.v1.ServerInventory
-	22,  // 57: dockwell.agent.v1.Hello.unavailable:type_name -> dockwell.agent.v1.UnavailableKind
-	28,  // 58: dockwell.agent.v1.Hello.desired:type_name -> dockwell.agent.v1.DesiredHeld
-	234, // 59: dockwell.agent.v1.Hello.docker_capabilities:type_name -> dockwell.agent.v1.DockerCapabilities
-	356, // 60: dockwell.agent.v1.Hello.fleet_address_reason:type_name -> dockwell.v1.FleetAddressReason
-	29,  // 61: dockwell.agent.v1.DesiredHeld.held:type_name -> dockwell.agent.v1.HeldResource
-	339, // 62: dockwell.agent.v1.HeldResource.resource:type_name -> dockwell.v1.ResourceRef
-	35,  // 63: dockwell.agent.v1.ConnectResponse.welcome:type_name -> dockwell.agent.v1.Welcome
-	51,  // 64: dockwell.agent.v1.ConnectResponse.call:type_name -> dockwell.agent.v1.Call
-	213, // 65: dockwell.agent.v1.ConnectResponse.cancel:type_name -> dockwell.agent.v1.CancelCall
-	34,  // 66: dockwell.agent.v1.ConnectResponse.drained:type_name -> dockwell.agent.v1.Drained
-	32,  // 67: dockwell.agent.v1.ConnectResponse.public_address:type_name -> dockwell.agent.v1.PublicAddress
-	31,  // 68: dockwell.agent.v1.ConnectResponse.pace:type_name -> dockwell.agent.v1.Pace
-	25,  // 69: dockwell.agent.v1.ConnectResponse.heard:type_name -> dockwell.agent.v1.Heard
-	293, // 70: dockwell.agent.v1.ConnectResponse.mesh_desired:type_name -> dockwell.agent.v1.MeshDesired
-	37,  // 71: dockwell.agent.v1.ConnectResponse.control_moved:type_name -> dockwell.agent.v1.ControlMoved
-	319, // 72: dockwell.agent.v1.ConnectResponse.database_lease_reply:type_name -> dockwell.agent.v1.DatabaseLeaseReply
-	353, // 73: dockwell.agent.v1.Pace.stats_interval:type_name -> google.protobuf.Duration
-	33,  // 74: dockwell.agent.v1.PublicAddress.addresses:type_name -> dockwell.agent.v1.KnownAddress
-	345, // 75: dockwell.agent.v1.PublicAddress.provider:type_name -> dockwell.v1.CloudProvider
-	353, // 76: dockwell.agent.v1.Welcome.stats_interval:type_name -> google.protobuf.Duration
-	36,  // 77: dockwell.agent.v1.Welcome.generation:type_name -> dockwell.agent.v1.Generation
-	36,  // 78: dockwell.agent.v1.ControlMoved.generation:type_name -> dockwell.agent.v1.Generation
-	354, // 79: dockwell.agent.v1.ReceiveControlRequest.build:type_name -> dockwell.v1.BuildInfo
-	41,  // 80: dockwell.agent.v1.ReceiveControlResponse.header:type_name -> dockwell.agent.v1.ControlMoveHeader
-	36,  // 81: dockwell.agent.v1.ControlMoveHeader.generation:type_name -> dockwell.agent.v1.Generation
-	36,  // 82: dockwell.agent.v1.FinishControlMoveResponse.generation:type_name -> dockwell.agent.v1.Generation
-	36,  // 83: dockwell.agent.v1.UndoControlMoveRequest.generation:type_name -> dockwell.agent.v1.Generation
-	354, // 84: dockwell.agent.v1.JoinRequest.build:type_name -> dockwell.v1.BuildInfo
-	353, // 85: dockwell.agent.v1.Call.timeout:type_name -> google.protobuf.Duration
-	197, // 86: dockwell.agent.v1.Call.plan:type_name -> dockwell.agent.v1.PlanCall
-	198, // 87: dockwell.agent.v1.Call.apply:type_name -> dockwell.agent.v1.ApplyCall
-	201, // 88: dockwell.agent.v1.Call.observe:type_name -> dockwell.agent.v1.ObserveCall
-	187, // 89: dockwell.agent.v1.Call.log_sources:type_name -> dockwell.agent.v1.LogSourcesCall
-	191, // 90: dockwell.agent.v1.Call.logs:type_name -> dockwell.agent.v1.LogsCall
-	188, // 91: dockwell.agent.v1.Call.forgotten:type_name -> dockwell.agent.v1.ForgottenCall
-	146, // 92: dockwell.agent.v1.Call.containers:type_name -> dockwell.agent.v1.ContainersCall
-	147, // 93: dockwell.agent.v1.Call.list_files:type_name -> dockwell.agent.v1.ListFilesCall
-	148, // 94: dockwell.agent.v1.Call.read_file:type_name -> dockwell.agent.v1.ReadFileCall
-	149, // 95: dockwell.agent.v1.Call.save_file:type_name -> dockwell.agent.v1.SaveFileCall
-	116, // 96: dockwell.agent.v1.Call.adoption:type_name -> dockwell.agent.v1.AdoptionCall
-	117, // 97: dockwell.agent.v1.Call.backup_preview:type_name -> dockwell.agent.v1.BackupPreviewCall
-	118, // 98: dockwell.agent.v1.Call.backup:type_name -> dockwell.agent.v1.BackupCall
-	140, // 99: dockwell.agent.v1.Call.delete_backup:type_name -> dockwell.agent.v1.DeleteBackupCall
-	139, // 100: dockwell.agent.v1.Call.fetch_backup:type_name -> dockwell.agent.v1.FetchBackupCall
-	138, // 101: dockwell.agent.v1.Call.send_backup:type_name -> dockwell.agent.v1.SendBackupCall
-	291, // 102: dockwell.agent.v1.Call.keep_control_backup:type_name -> dockwell.agent.v1.KeepControlBackupCall
-	136, // 103: dockwell.agent.v1.Call.drill_backup:type_name -> dockwell.agent.v1.DrillBackupCall
-	120, // 104: dockwell.agent.v1.Call.list_updates:type_name -> dockwell.agent.v1.ListUpdatesCall
-	144, // 105: dockwell.agent.v1.Call.database:type_name -> dockwell.agent.v1.DatabaseCall
-	65,  // 106: dockwell.agent.v1.Call.firewall:type_name -> dockwell.agent.v1.FirewallCall
-	68,  // 107: dockwell.agent.v1.Call.confirm_access:type_name -> dockwell.agent.v1.ConfirmAccessCall
-	66,  // 108: dockwell.agent.v1.Call.ssh:type_name -> dockwell.agent.v1.SshCall
-	67,  // 109: dockwell.agent.v1.Call.fail2ban:type_name -> dockwell.agent.v1.Fail2banCall
-	64,  // 110: dockwell.agent.v1.Call.probe:type_name -> dockwell.agent.v1.ProbeCall
-	209, // 111: dockwell.agent.v1.Call.cancel_build:type_name -> dockwell.agent.v1.CancelBuildCall
-	210, // 112: dockwell.agent.v1.Call.detect_build:type_name -> dockwell.agent.v1.DetectBuildCall
-	94,  // 113: dockwell.agent.v1.Call.disk_use:type_name -> dockwell.agent.v1.DiskUseCall
-	70,  // 114: dockwell.agent.v1.Call.processes:type_name -> dockwell.agent.v1.ProcessesCall
-	92,  // 115: dockwell.agent.v1.Call.end_process:type_name -> dockwell.agent.v1.EndProcessCall
-	100, // 116: dockwell.agent.v1.Call.open_terminal:type_name -> dockwell.agent.v1.OpenTerminalCall
-	102, // 117: dockwell.agent.v1.Call.attach_terminal:type_name -> dockwell.agent.v1.AttachTerminalCall
-	106, // 118: dockwell.agent.v1.Call.close_terminal:type_name -> dockwell.agent.v1.CloseTerminalCall
-	104, // 119: dockwell.agent.v1.Call.set_terminal_writer:type_name -> dockwell.agent.v1.SetTerminalWriterCall
-	95,  // 120: dockwell.agent.v1.Call.task_runs:type_name -> dockwell.agent.v1.TaskRunsCall
-	98,  // 121: dockwell.agent.v1.Call.run_task:type_name -> dockwell.agent.v1.RunTaskCall
-	132, // 122: dockwell.agent.v1.Call.read_onepanel:type_name -> dockwell.agent.v1.ReadOnePanelCall
-	124, // 123: dockwell.agent.v1.Call.image:type_name -> dockwell.agent.v1.ImageCall
-	122, // 124: dockwell.agent.v1.Call.ports:type_name -> dockwell.agent.v1.PortsCall
-	108, // 125: dockwell.agent.v1.Call.forward:type_name -> dockwell.agent.v1.ForwardCall
-	151, // 126: dockwell.agent.v1.Call.make_file:type_name -> dockwell.agent.v1.MakeFileCall
-	154, // 127: dockwell.agent.v1.Call.move_file:type_name -> dockwell.agent.v1.MoveFileCall
-	156, // 128: dockwell.agent.v1.Call.delete_file:type_name -> dockwell.agent.v1.DeleteFileCall
-	158, // 129: dockwell.agent.v1.Call.list_deleted:type_name -> dockwell.agent.v1.ListDeletedCall
-	160, // 130: dockwell.agent.v1.Call.restore_file:type_name -> dockwell.agent.v1.RestoreFileCall
-	162, // 131: dockwell.agent.v1.Call.purge_deleted:type_name -> dockwell.agent.v1.PurgeDeletedCall
-	164, // 132: dockwell.agent.v1.Call.begin_upload:type_name -> dockwell.agent.v1.BeginUploadCall
-	166, // 133: dockwell.agent.v1.Call.write_upload:type_name -> dockwell.agent.v1.WriteUploadCall
-	167, // 134: dockwell.agent.v1.Call.finish_upload:type_name -> dockwell.agent.v1.FinishUploadCall
-	169, // 135: dockwell.agent.v1.Call.download_file:type_name -> dockwell.agent.v1.DownloadFileCall
-	114, // 136: dockwell.agent.v1.Call.remember:type_name -> dockwell.agent.v1.RememberCall
-	88,  // 137: dockwell.agent.v1.Call.system_services:type_name -> dockwell.agent.v1.SystemServicesCall
-	90,  // 138: dockwell.agent.v1.Call.system_log:type_name -> dockwell.agent.v1.SystemLogCall
-	86,  // 139: dockwell.agent.v1.Call.check_registry_login:type_name -> dockwell.agent.v1.CheckRegistryLoginCall
-	84,  // 140: dockwell.agent.v1.Call.check_database_sign_in:type_name -> dockwell.agent.v1.CheckDatabaseSignInCall
-	72,  // 141: dockwell.agent.v1.Call.put_certificates:type_name -> dockwell.agent.v1.PutCertificatesCall
-	134, // 142: dockwell.agent.v1.Call.read_panel:type_name -> dockwell.agent.v1.ReadPanelCall
-	129, // 143: dockwell.agent.v1.Call.image_updates:type_name -> dockwell.agent.v1.ImageUpdatesCall
-	62,  // 144: dockwell.agent.v1.Call.probe_connection:type_name -> dockwell.agent.v1.ProbeConnectionCall
-	137, // 145: dockwell.agent.v1.Call.test_sftp_destination:type_name -> dockwell.agent.v1.TestSftpDestinationCall
-	54,  // 146: dockwell.agent.v1.Call.read_tunnels:type_name -> dockwell.agent.v1.ReadTunnelsCall
-	56,  // 147: dockwell.agent.v1.Call.make_app_owner:type_name -> dockwell.agent.v1.MakeAppOwnerCall
-	58,  // 148: dockwell.agent.v1.Call.read_app_owner:type_name -> dockwell.agent.v1.ReadAppOwnerCall
-	60,  // 149: dockwell.agent.v1.Call.app_ports:type_name -> dockwell.agent.v1.AppPortsCall
-	256, // 150: dockwell.agent.v1.Call.docker_settings:type_name -> dockwell.agent.v1.DockerSettingsCall
-	235, // 151: dockwell.agent.v1.Call.docker_inventory_list:type_name -> dockwell.agent.v1.DockerInventoryListCall
-	264, // 152: dockwell.agent.v1.Call.docker_lifecycle_preview:type_name -> dockwell.agent.v1.DockerLifecyclePreviewCall
-	237, // 153: dockwell.agent.v1.Call.docker_inventory_detail:type_name -> dockwell.agent.v1.DockerInventoryDetailCall
-	239, // 154: dockwell.agent.v1.Call.docker_inventory_watch:type_name -> dockwell.agent.v1.DockerInventoryWatchCall
-	242, // 155: dockwell.agent.v1.Call.docker_maintenance_preview:type_name -> dockwell.agent.v1.DockerMaintenancePreviewCall
-	245, // 156: dockwell.agent.v1.Call.check_docker_network:type_name -> dockwell.agent.v1.CheckDockerNetworkCall
-	247, // 157: dockwell.agent.v1.Call.docker_artifact_control:type_name -> dockwell.agent.v1.DockerArtifactControlCall
-	171, // 158: dockwell.agent.v1.Call.compress_files:type_name -> dockwell.agent.v1.CompressFilesCall
-	173, // 159: dockwell.agent.v1.Call.extract_archive:type_name -> dockwell.agent.v1.ExtractArchiveCall
-	175, // 160: dockwell.agent.v1.Call.get_archive_job:type_name -> dockwell.agent.v1.GetArchiveJobCall
-	357, // 161: dockwell.agent.v1.Call.list_ssh_keys:type_name -> dockwell.v1.ListServerSshKeysRequest
-	358, // 162: dockwell.agent.v1.Call.edit_ssh_key:type_name -> dockwell.v1.EditServerSshKeyRequest
-	266, // 163: dockwell.agent.v1.Call.database_import:type_name -> dockwell.agent.v1.DatabaseImportControlCall
-	314, // 164: dockwell.agent.v1.Call.postgres_replica:type_name -> dockwell.agent.v1.PostgresReplicaCall
-	323, // 165: dockwell.agent.v1.Call.fleet_image:type_name -> dockwell.agent.v1.FleetImageCall
-	327, // 166: dockwell.agent.v1.Call.fleet_volume:type_name -> dockwell.agent.v1.FleetVolumeCall
-	331, // 167: dockwell.agent.v1.Call.check_fleet_cache:type_name -> dockwell.agent.v1.CheckFleetCacheCall
-	290, // 168: dockwell.agent.v1.Call.host_toolbox_read:type_name -> dockwell.agent.v1.HostToolboxReadCall
-	359, // 169: dockwell.agent.v1.Call.list_ssh_sessions:type_name -> dockwell.v1.ListServerSshSessionsRequest
-	360, // 170: dockwell.agent.v1.Call.disconnect_ssh_session:type_name -> dockwell.v1.DisconnectServerSshSessionRequest
-	361, // 171: dockwell.agent.v1.Call.list_ssh_logins:type_name -> dockwell.v1.ListServerSshLoginsRequest
-	362, // 172: dockwell.agent.v1.Call.ban_ssh_address:type_name -> dockwell.v1.BanServerSshAddressRequest
-	363, // 173: dockwell.agent.v1.Call.set_fail2ban_address_ban:type_name -> dockwell.v1.SetFail2banAddressBanRequest
-	177, // 174: dockwell.agent.v1.Call.list_archive_jobs:type_name -> dockwell.agent.v1.ListArchiveJobsCall
-	272, // 175: dockwell.agent.v1.Call.list_file_accounts:type_name -> dockwell.agent.v1.ListFileAccountsCall
-	274, // 176: dockwell.agent.v1.Call.change_file_access:type_name -> dockwell.agent.v1.ChangeFileAccessCall
-	276, // 177: dockwell.agent.v1.Call.calculate_folder_size:type_name -> dockwell.agent.v1.CalculateFolderSizeCall
-	278, // 178: dockwell.agent.v1.Call.search_files:type_name -> dockwell.agent.v1.SearchFilesCall
-	280, // 179: dockwell.agent.v1.Call.download_file_from_url:type_name -> dockwell.agent.v1.DownloadFileFromURLCall
-	282, // 180: dockwell.agent.v1.Call.cancel_file_download:type_name -> dockwell.agent.v1.CancelFileDownloadCall
-	152, // 181: dockwell.agent.v1.Call.make_owned_folder:type_name -> dockwell.agent.v1.MakeOwnedFolderCall
-	258, // 182: dockwell.agent.v1.Call.list_sockets:type_name -> dockwell.agent.v1.ListSocketsCall
-	260, // 183: dockwell.agent.v1.Call.process_detail:type_name -> dockwell.agent.v1.ProcessDetailCall
-	262, // 184: dockwell.agent.v1.Call.terminal_cwd:type_name -> dockwell.agent.v1.TerminalCwdCall
-	284, // 185: dockwell.agent.v1.Call.validate_caddyfile:type_name -> dockwell.agent.v1.ValidateCaddyfileCall
-	286, // 186: dockwell.agent.v1.Call.renew_certificate:type_name -> dockwell.agent.v1.RenewCertificateCall
-	288, // 187: dockwell.agent.v1.Call.read_certificate:type_name -> dockwell.agent.v1.ReadCertificateCall
-	74,  // 188: dockwell.agent.v1.Call.put_fleet:type_name -> dockwell.agent.v1.PutFleetCall
-	325, // 189: dockwell.agent.v1.Call.configure_cloud_entry:type_name -> dockwell.agent.v1.ConfigureCloudEntryCall
-	79,  // 190: dockwell.agent.v1.Call.fleet_status:type_name -> dockwell.agent.v1.FleetStatusCall
-	52,  // 191: dockwell.agent.v1.Call.end_control_way_back:type_name -> dockwell.agent.v1.EndControlWayBackCall
-	364, // 192: dockwell.agent.v1.ReadTunnelsResult.tunnels:type_name -> dockwell.v1.CloudflaredTunnel
-	365, // 193: dockwell.agent.v1.MakeAppOwnerCall.owner:type_name -> dockwell.resource.v1alpha1.OwnerRun
-	365, // 194: dockwell.agent.v1.ReadAppOwnerCall.owner:type_name -> dockwell.resource.v1alpha1.OwnerRun
-	366, // 195: dockwell.agent.v1.AppPortsResult.ports:type_name -> dockwell.v1.ServicePortCheck
-	1,   // 196: dockwell.agent.v1.ConfirmAccessResult.verdict:type_name -> dockwell.agent.v1.AccessVerdict
-	367, // 197: dockwell.agent.v1.ProcessesResult.list:type_name -> dockwell.v1.ProcessList
-	73,  // 198: dockwell.agent.v1.PutCertificatesCall.certificates:type_name -> dockwell.agent.v1.PutCertificate
-	76,  // 199: dockwell.agent.v1.PutFleetCall.routes:type_name -> dockwell.agent.v1.FleetRoute
-	75,  // 200: dockwell.agent.v1.PutFleetCall.targets:type_name -> dockwell.agent.v1.FleetTarget
-	77,  // 201: dockwell.agent.v1.FleetRoute.upstreams:type_name -> dockwell.agent.v1.FleetUpstream
-	82,  // 202: dockwell.agent.v1.FleetStatusResult.upstreams:type_name -> dockwell.agent.v1.FleetUpstreamStatus
-	81,  // 203: dockwell.agent.v1.FleetStatusResult.targets:type_name -> dockwell.agent.v1.FleetTargetStatus
-	356, // 204: dockwell.agent.v1.FleetTargetStatus.reason:type_name -> dockwell.v1.FleetAddressReason
-	368, // 205: dockwell.agent.v1.FleetTargetStatus.range_conflict:type_name -> dockwell.v1.FleetRangeConflict
-	369, // 206: dockwell.agent.v1.FleetTargetStatus.networks:type_name -> dockwell.v1.FleetReplicaNetwork
-	370, // 207: dockwell.agent.v1.CheckRegistryLoginResult.state:type_name -> dockwell.v1.RegistryLoginState
-	371, // 208: dockwell.agent.v1.SystemServicesResult.list:type_name -> dockwell.v1.SystemServiceList
-	372, // 209: dockwell.agent.v1.SystemLogCall.level:type_name -> dockwell.v1.LogLevel
-	342, // 210: dockwell.agent.v1.SystemLogCall.since:type_name -> google.protobuf.Timestamp
-	342, // 211: dockwell.agent.v1.SystemLogCall.until:type_name -> google.protobuf.Timestamp
-	373, // 212: dockwell.agent.v1.SystemLogResult.lines:type_name -> dockwell.v1.SystemLogLine
-	374, // 213: dockwell.agent.v1.SystemLogResult.source:type_name -> dockwell.v1.SystemLogSource
-	342, // 214: dockwell.agent.v1.SystemLogResult.searched_to:type_name -> google.protobuf.Timestamp
-	375, // 215: dockwell.agent.v1.EndProcessResult.process:type_name -> dockwell.v1.Process
-	244, // 216: dockwell.agent.v1.DiskUseCall.docker_cleanup_protection:type_name -> dockwell.agent.v1.DockerCleanupProtection
-	97,  // 217: dockwell.agent.v1.TaskRunsResult.runs:type_name -> dockwell.agent.v1.AgentTaskRun
-	339, // 218: dockwell.agent.v1.AgentTaskRun.task:type_name -> dockwell.v1.ResourceRef
-	376, // 219: dockwell.agent.v1.AgentTaskRun.run:type_name -> dockwell.v1.TaskRun
-	339, // 220: dockwell.agent.v1.RunTaskCall.task:type_name -> dockwell.v1.ResourceRef
-	376, // 221: dockwell.agent.v1.RunTaskResult.run:type_name -> dockwell.v1.TaskRun
-	342, // 222: dockwell.agent.v1.OpenTerminalResult.opened:type_name -> google.protobuf.Timestamp
-	344, // 223: dockwell.agent.v1.AttachTerminalResult.end:type_name -> dockwell.v1.TerminalEnd
-	377, // 224: dockwell.agent.v1.CloseTerminalCall.reason:type_name -> dockwell.v1.TerminalEndReason
-	344, // 225: dockwell.agent.v1.CloseTerminalResult.end:type_name -> dockwell.v1.TerminalEnd
-	344, // 226: dockwell.agent.v1.TerminalRequest.end:type_name -> dockwell.v1.TerminalEnd
-	203, // 227: dockwell.agent.v1.RememberCall.desired:type_name -> dockwell.agent.v1.DesiredResource
-	199, // 228: dockwell.agent.v1.RememberCall.deploy:type_name -> dockwell.agent.v1.Deploy
-	339, // 229: dockwell.agent.v1.AdoptionCall.resource:type_name -> dockwell.v1.ResourceRef
-	339, // 230: dockwell.agent.v1.BackupPreviewCall.volume:type_name -> dockwell.v1.ResourceRef
-	339, // 231: dockwell.agent.v1.BackupCall.volume:type_name -> dockwell.v1.ResourceRef
-	119, // 232: dockwell.agent.v1.BackupCall.retired_database:type_name -> dockwell.agent.v1.RetiredDatabaseBackup
-	378, // 233: dockwell.agent.v1.ListUpdatesResult.updates:type_name -> dockwell.v1.ServerUpdates
-	379, // 234: dockwell.agent.v1.PortsCall.ports:type_name -> dockwell.v1.ServerPortAsk
-	380, // 235: dockwell.agent.v1.PortsResult.ports:type_name -> dockwell.v1.ServerPortHeld
-	381, // 236: dockwell.agent.v1.ImageCall.search:type_name -> dockwell.v1.SearchImagesRequest
-	382, // 237: dockwell.agent.v1.ImageCall.tags:type_name -> dockwell.v1.ListImageTagsRequest
-	383, // 238: dockwell.agent.v1.ImageCall.image:type_name -> dockwell.v1.GetImageRequest
-	384, // 239: dockwell.agent.v1.ImageCall.repositories:type_name -> dockwell.v1.ListRegistryRepositoriesRequest
-	125, // 240: dockwell.agent.v1.ImageCall.digests:type_name -> dockwell.agent.v1.ImageDigestsCall
-	127, // 241: dockwell.agent.v1.ImageDigests.digests:type_name -> dockwell.agent.v1.ImageDigest
-	385, // 242: dockwell.agent.v1.ImageDigest.answer:type_name -> dockwell.v1.ImageAnswer
-	386, // 243: dockwell.agent.v1.ImageResult.search:type_name -> dockwell.v1.SearchImagesResponse
-	387, // 244: dockwell.agent.v1.ImageResult.tags:type_name -> dockwell.v1.ListImageTagsResponse
-	388, // 245: dockwell.agent.v1.ImageResult.image:type_name -> dockwell.v1.GetImageResponse
-	389, // 246: dockwell.agent.v1.ImageResult.repositories:type_name -> dockwell.v1.ListRegistryRepositoriesResponse
-	126, // 247: dockwell.agent.v1.ImageResult.digests:type_name -> dockwell.agent.v1.ImageDigests
-	385, // 248: dockwell.agent.v1.ImageUpdatesResult.answer:type_name -> dockwell.v1.ImageAnswer
-	342, // 249: dockwell.agent.v1.ImageUpdatesResult.push_time:type_name -> google.protobuf.Timestamp
-	131, // 250: dockwell.agent.v1.ImageUpdatesResult.newer:type_name -> dockwell.agent.v1.NewerTag
-	385, // 251: dockwell.agent.v1.ImageUpdatesResult.tags_answer:type_name -> dockwell.v1.ImageAnswer
-	342, // 252: dockwell.agent.v1.ImageUpdatesResult.running_build_time:type_name -> google.protobuf.Timestamp
-	342, // 253: dockwell.agent.v1.ImageUpdatesResult.build_time:type_name -> google.protobuf.Timestamp
-	390, // 254: dockwell.agent.v1.NewerTag.kind:type_name -> dockwell.v1.UpdateKind
-	342, // 255: dockwell.agent.v1.NewerTag.push_time:type_name -> google.protobuf.Timestamp
-	391, // 256: dockwell.agent.v1.ReadOnePanelResult.found:type_name -> dockwell.v1.OnePanel
-	392, // 257: dockwell.agent.v1.ReadPanelCall.panel:type_name -> dockwell.v1.PanelKind
-	393, // 258: dockwell.agent.v1.ReadPanelResult.found:type_name -> dockwell.v1.Panel
-	339, // 259: dockwell.agent.v1.DrillBackupCall.volume:type_name -> dockwell.v1.ResourceRef
-	339, // 260: dockwell.agent.v1.SendBackupCall.volume:type_name -> dockwell.v1.ResourceRef
-	339, // 261: dockwell.agent.v1.FetchBackupCall.volume:type_name -> dockwell.v1.ResourceRef
-	339, // 262: dockwell.agent.v1.DeleteBackupCall.volume:type_name -> dockwell.v1.ResourceRef
-	339, // 263: dockwell.agent.v1.RestoreSource.from:type_name -> dockwell.v1.ResourceRef
-	142, // 264: dockwell.agent.v1.RestoreSource.preview_seed:type_name -> dockwell.agent.v1.PreviewSeedSource
-	143, // 265: dockwell.agent.v1.PreviewSeedSource.users:type_name -> dockwell.agent.v1.PreviewSeedUser
-	145, // 266: dockwell.agent.v1.DatabaseCall.databases:type_name -> dockwell.agent.v1.DatabaseAsked
-	339, // 267: dockwell.agent.v1.DatabaseAsked.service:type_name -> dockwell.v1.ResourceRef
-	394, // 268: dockwell.agent.v1.DatabaseAsked.engine:type_name -> dockwell.v1.DatabaseEngine
-	3,   // 269: dockwell.agent.v1.FileRefusal.kind:type_name -> dockwell.agent.v1.FileRefusal.Kind
-	395, // 270: dockwell.agent.v1.MakeFileCall.type:type_name -> dockwell.v1.FileType
-	396, // 271: dockwell.agent.v1.MakeFileResult.made:type_name -> dockwell.v1.MakeFileResponse
-	150, // 272: dockwell.agent.v1.MakeFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	397, // 273: dockwell.agent.v1.MoveFileResult.moved:type_name -> dockwell.v1.MoveFileResponse
-	150, // 274: dockwell.agent.v1.MoveFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	398, // 275: dockwell.agent.v1.DeleteFileResult.deleted:type_name -> dockwell.v1.DeleteFileResponse
-	150, // 276: dockwell.agent.v1.DeleteFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	399, // 277: dockwell.agent.v1.ListDeletedResult.listing:type_name -> dockwell.v1.ListDeletedFilesResponse
-	400, // 278: dockwell.agent.v1.RestoreFileResult.restored:type_name -> dockwell.v1.RestoreFileResponse
-	150, // 279: dockwell.agent.v1.RestoreFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	401, // 280: dockwell.agent.v1.PurgeDeletedResult.purged:type_name -> dockwell.v1.DeletedFile
-	150, // 281: dockwell.agent.v1.PurgeDeletedResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	402, // 282: dockwell.agent.v1.BeginUploadCall.unpack:type_name -> dockwell.v1.Unpack
-	403, // 283: dockwell.agent.v1.UploadResult.upload:type_name -> dockwell.v1.Upload
-	150, // 284: dockwell.agent.v1.UploadResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	404, // 285: dockwell.agent.v1.FinishUploadResult.finished:type_name -> dockwell.v1.FinishUploadResponse
-	150, // 286: dockwell.agent.v1.FinishUploadResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	170, // 287: dockwell.agent.v1.DownloadFileCall.backup:type_name -> dockwell.agent.v1.DownloadBackupFile
-	339, // 288: dockwell.agent.v1.DownloadBackupFile.volume:type_name -> dockwell.v1.ResourceRef
-	338, // 289: dockwell.agent.v1.CompressFilesResult.job:type_name -> dockwell.v1.ArchiveJob
-	150, // 290: dockwell.agent.v1.CompressFilesResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	338, // 291: dockwell.agent.v1.ExtractArchiveResult.job:type_name -> dockwell.v1.ArchiveJob
-	150, // 292: dockwell.agent.v1.ExtractArchiveResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	338, // 293: dockwell.agent.v1.GetArchiveJobResult.job:type_name -> dockwell.v1.ArchiveJob
-	150, // 294: dockwell.agent.v1.GetArchiveJobResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	338, // 295: dockwell.agent.v1.ListArchiveJobsResult.jobs:type_name -> dockwell.v1.ArchiveJob
-	150, // 296: dockwell.agent.v1.DownloadFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	405, // 297: dockwell.agent.v1.ListFilesResult.listing:type_name -> dockwell.v1.ListFilesResponse
-	150, // 298: dockwell.agent.v1.ListFilesResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	406, // 299: dockwell.agent.v1.ReadFileResult.file:type_name -> dockwell.v1.ReadFileResponse
-	150, // 300: dockwell.agent.v1.ReadFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	407, // 301: dockwell.agent.v1.SaveFileResult.saved:type_name -> dockwell.v1.SaveFileResponse
-	150, // 302: dockwell.agent.v1.SaveFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	339, // 303: dockwell.agent.v1.LogSourcesCall.resource:type_name -> dockwell.v1.ResourceRef
-	189, // 304: dockwell.agent.v1.ForgottenCall.services:type_name -> dockwell.agent.v1.ForgottenService
-	339, // 305: dockwell.agent.v1.ForgottenService.resource:type_name -> dockwell.v1.ResourceRef
-	339, // 306: dockwell.agent.v1.LogsCall.resource:type_name -> dockwell.v1.ResourceRef
-	342, // 307: dockwell.agent.v1.LogsCall.since:type_name -> google.protobuf.Timestamp
-	342, // 308: dockwell.agent.v1.LogsCall.until:type_name -> google.protobuf.Timestamp
-	372, // 309: dockwell.agent.v1.LogsCall.levels:type_name -> dockwell.v1.LogLevel
-	193, // 310: dockwell.agent.v1.LogsCall.after:type_name -> dockwell.agent.v1.LogCursor
-	193, // 311: dockwell.agent.v1.LogsCall.before:type_name -> dockwell.agent.v1.LogCursor
-	342, // 312: dockwell.agent.v1.LogsCall.resume_from:type_name -> google.protobuf.Timestamp
-	353, // 313: dockwell.agent.v1.LogsCall.last:type_name -> google.protobuf.Duration
-	4,   // 314: dockwell.agent.v1.LogsCall.window_order:type_name -> dockwell.agent.v1.LogsCall.WindowOrder
-	192, // 315: dockwell.agent.v1.LogsCall.system:type_name -> dockwell.agent.v1.SystemLogFollow
-	372, // 316: dockwell.agent.v1.SystemLogFollow.level:type_name -> dockwell.v1.LogLevel
-	342, // 317: dockwell.agent.v1.LogCursor.time:type_name -> google.protobuf.Timestamp
-	342, // 318: dockwell.agent.v1.LogScan.oldest_time:type_name -> google.protobuf.Timestamp
-	408, // 319: dockwell.agent.v1.SendLogsRequest.sources:type_name -> dockwell.v1.LogSource
-	409, // 320: dockwell.agent.v1.SendLogsRequest.chunks:type_name -> dockwell.v1.LogChunk
-	194, // 321: dockwell.agent.v1.SendLogsRequest.scans:type_name -> dockwell.agent.v1.LogScan
-	342, // 322: dockwell.agent.v1.SendLogsRequest.started:type_name -> google.protobuf.Timestamp
-	373, // 323: dockwell.agent.v1.SendLogsRequest.system_lines:type_name -> dockwell.v1.SystemLogLine
-	203, // 324: dockwell.agent.v1.PlanCall.desired:type_name -> dockwell.agent.v1.DesiredResource
-	322, // 325: dockwell.agent.v1.ApplyCall.fleet_image:type_name -> dockwell.agent.v1.FleetImagePrepare
-	244, // 326: dockwell.agent.v1.ApplyCall.docker_cleanup_protection:type_name -> dockwell.agent.v1.DockerCleanupProtection
-	410, // 327: dockwell.agent.v1.ApplyCall.step:type_name -> dockwell.v1.PlanStep
-	203, // 328: dockwell.agent.v1.ApplyCall.desired:type_name -> dockwell.agent.v1.DesiredResource
-	199, // 329: dockwell.agent.v1.ApplyCall.deploy:type_name -> dockwell.agent.v1.Deploy
-	333, // 330: dockwell.agent.v1.ApplyCall.planned_leads:type_name -> dockwell.agent.v1.ApplyCall.PlannedLeadsEntry
-	334, // 331: dockwell.agent.v1.Values.values:type_name -> dockwell.agent.v1.Values.ValuesEntry
-	339, // 332: dockwell.agent.v1.ObserveCall.resources:type_name -> dockwell.v1.ResourceRef
-	411, // 333: dockwell.agent.v1.DesiredResource.host_toolbox:type_name -> dockwell.v1.HostToolboxPlan
-	412, // 334: dockwell.agent.v1.DesiredResource.docker_maintenance:type_name -> dockwell.v1.DockerMaintenance
-	339, // 335: dockwell.agent.v1.DesiredResource.resource:type_name -> dockwell.v1.ResourceRef
-	141, // 336: dockwell.agent.v1.DesiredResource.restore:type_name -> dockwell.agent.v1.RestoreSource
-	205, // 337: dockwell.agent.v1.DesiredResource.backup_also:type_name -> dockwell.agent.v1.DatabaseDump
-	208, // 338: dockwell.agent.v1.DesiredResource.install_updates:type_name -> dockwell.agent.v1.InstallUpdates
-	207, // 339: dockwell.agent.v1.DesiredResource.move_database:type_name -> dockwell.agent.v1.MoveDatabase
-	206, // 340: dockwell.agent.v1.DesiredResource.unit:type_name -> dockwell.agent.v1.UnitAction
-	204, // 341: dockwell.agent.v1.DesiredResource.panel:type_name -> dockwell.agent.v1.PanelAction
-	202, // 342: dockwell.agent.v1.DesiredResource.upgrade_agent:type_name -> dockwell.agent.v1.UpgradeAgent
-	392, // 343: dockwell.agent.v1.PanelAction.panel:type_name -> dockwell.v1.PanelKind
-	413, // 344: dockwell.agent.v1.PanelAction.parts:type_name -> dockwell.v1.HostPanelPart
-	414, // 345: dockwell.agent.v1.UnitAction.action:type_name -> dockwell.v1.SystemServiceAction
-	415, // 346: dockwell.agent.v1.InstallUpdates.packages:type_name -> dockwell.v1.PackageUpdate
-	339, // 347: dockwell.agent.v1.CancelBuildCall.resource:type_name -> dockwell.v1.ResourceRef
-	416, // 348: dockwell.agent.v1.DetectBuildCall.build:type_name -> dockwell.resource.v1alpha1.ImageBuild
-	343, // 349: dockwell.agent.v1.DetectBuildResult.detection:type_name -> dockwell.v1.BuildDetection
-	227, // 350: dockwell.agent.v1.CallResult.error:type_name -> dockwell.agent.v1.CallError
-	228, // 351: dockwell.agent.v1.CallResult.plan:type_name -> dockwell.agent.v1.PlanResult
-	231, // 352: dockwell.agent.v1.CallResult.apply:type_name -> dockwell.agent.v1.ApplyResult
-	232, // 353: dockwell.agent.v1.CallResult.observe:type_name -> dockwell.agent.v1.ObserveResult
-	225, // 354: dockwell.agent.v1.CallResult.log_sources:type_name -> dockwell.agent.v1.LogSourcesResult
-	226, // 355: dockwell.agent.v1.CallResult.logs:type_name -> dockwell.agent.v1.LogsResult
-	190, // 356: dockwell.agent.v1.CallResult.forgotten:type_name -> dockwell.agent.v1.ForgottenResult
-	224, // 357: dockwell.agent.v1.CallResult.containers:type_name -> dockwell.agent.v1.ContainersResult
-	184, // 358: dockwell.agent.v1.CallResult.list_files:type_name -> dockwell.agent.v1.ListFilesResult
-	185, // 359: dockwell.agent.v1.CallResult.read_file:type_name -> dockwell.agent.v1.ReadFileResult
-	186, // 360: dockwell.agent.v1.CallResult.save_file:type_name -> dockwell.agent.v1.SaveFileResult
-	216, // 361: dockwell.agent.v1.CallResult.adoption:type_name -> dockwell.agent.v1.AdoptionResult
-	218, // 362: dockwell.agent.v1.CallResult.backup_preview:type_name -> dockwell.agent.v1.BackupPreviewResult
-	219, // 363: dockwell.agent.v1.CallResult.backup:type_name -> dockwell.agent.v1.BackupResult
-	222, // 364: dockwell.agent.v1.CallResult.delete_backup:type_name -> dockwell.agent.v1.DeleteBackupResult
-	219, // 365: dockwell.agent.v1.CallResult.fetch_backup:type_name -> dockwell.agent.v1.BackupResult
-	221, // 366: dockwell.agent.v1.CallResult.send_backup:type_name -> dockwell.agent.v1.SendBackupResult
-	292, // 367: dockwell.agent.v1.CallResult.keep_control_backup:type_name -> dockwell.agent.v1.KeepControlBackupResult
-	220, // 368: dockwell.agent.v1.CallResult.drill_backup:type_name -> dockwell.agent.v1.DrillBackupResult
-	121, // 369: dockwell.agent.v1.CallResult.list_updates:type_name -> dockwell.agent.v1.ListUpdatesResult
-	223, // 370: dockwell.agent.v1.CallResult.database:type_name -> dockwell.agent.v1.DatabaseResult
-	417, // 371: dockwell.agent.v1.CallResult.firewall:type_name -> dockwell.v1.ServerFirewall
-	69,  // 372: dockwell.agent.v1.CallResult.confirm_access:type_name -> dockwell.agent.v1.ConfirmAccessResult
-	418, // 373: dockwell.agent.v1.CallResult.ssh:type_name -> dockwell.v1.ServerSsh
-	419, // 374: dockwell.agent.v1.CallResult.fail2ban:type_name -> dockwell.v1.ServerFail2ban
-	215, // 375: dockwell.agent.v1.CallResult.probe:type_name -> dockwell.agent.v1.ProbeResult
-	212, // 376: dockwell.agent.v1.CallResult.cancel_build:type_name -> dockwell.agent.v1.CancelBuildResult
-	211, // 377: dockwell.agent.v1.CallResult.detect_build:type_name -> dockwell.agent.v1.DetectBuildResult
-	420, // 378: dockwell.agent.v1.CallResult.disk_use:type_name -> dockwell.v1.ServerDiskUse
-	71,  // 379: dockwell.agent.v1.CallResult.processes:type_name -> dockwell.agent.v1.ProcessesResult
-	93,  // 380: dockwell.agent.v1.CallResult.end_process:type_name -> dockwell.agent.v1.EndProcessResult
-	101, // 381: dockwell.agent.v1.CallResult.open_terminal:type_name -> dockwell.agent.v1.OpenTerminalResult
-	103, // 382: dockwell.agent.v1.CallResult.attach_terminal:type_name -> dockwell.agent.v1.AttachTerminalResult
-	107, // 383: dockwell.agent.v1.CallResult.close_terminal:type_name -> dockwell.agent.v1.CloseTerminalResult
-	105, // 384: dockwell.agent.v1.CallResult.set_terminal_writer:type_name -> dockwell.agent.v1.SetTerminalWriterResult
-	96,  // 385: dockwell.agent.v1.CallResult.task_runs:type_name -> dockwell.agent.v1.TaskRunsResult
-	99,  // 386: dockwell.agent.v1.CallResult.run_task:type_name -> dockwell.agent.v1.RunTaskResult
-	133, // 387: dockwell.agent.v1.CallResult.read_onepanel:type_name -> dockwell.agent.v1.ReadOnePanelResult
-	128, // 388: dockwell.agent.v1.CallResult.image:type_name -> dockwell.agent.v1.ImageResult
-	123, // 389: dockwell.agent.v1.CallResult.ports:type_name -> dockwell.agent.v1.PortsResult
-	109, // 390: dockwell.agent.v1.CallResult.forward:type_name -> dockwell.agent.v1.ForwardResult
-	153, // 391: dockwell.agent.v1.CallResult.make_file:type_name -> dockwell.agent.v1.MakeFileResult
-	155, // 392: dockwell.agent.v1.CallResult.move_file:type_name -> dockwell.agent.v1.MoveFileResult
-	157, // 393: dockwell.agent.v1.CallResult.delete_file:type_name -> dockwell.agent.v1.DeleteFileResult
-	159, // 394: dockwell.agent.v1.CallResult.list_deleted:type_name -> dockwell.agent.v1.ListDeletedResult
-	161, // 395: dockwell.agent.v1.CallResult.restore_file:type_name -> dockwell.agent.v1.RestoreFileResult
-	163, // 396: dockwell.agent.v1.CallResult.purge_deleted:type_name -> dockwell.agent.v1.PurgeDeletedResult
-	165, // 397: dockwell.agent.v1.CallResult.begin_upload:type_name -> dockwell.agent.v1.UploadResult
-	165, // 398: dockwell.agent.v1.CallResult.write_upload:type_name -> dockwell.agent.v1.UploadResult
-	168, // 399: dockwell.agent.v1.CallResult.finish_upload:type_name -> dockwell.agent.v1.FinishUploadResult
-	179, // 400: dockwell.agent.v1.CallResult.download_file:type_name -> dockwell.agent.v1.DownloadFileResult
-	115, // 401: dockwell.agent.v1.CallResult.remember:type_name -> dockwell.agent.v1.RememberResult
-	89,  // 402: dockwell.agent.v1.CallResult.system_services:type_name -> dockwell.agent.v1.SystemServicesResult
-	91,  // 403: dockwell.agent.v1.CallResult.system_log:type_name -> dockwell.agent.v1.SystemLogResult
-	87,  // 404: dockwell.agent.v1.CallResult.check_registry_login:type_name -> dockwell.agent.v1.CheckRegistryLoginResult
-	85,  // 405: dockwell.agent.v1.CallResult.check_database_sign_in:type_name -> dockwell.agent.v1.CheckDatabaseSignInResult
-	83,  // 406: dockwell.agent.v1.CallResult.put_certificates:type_name -> dockwell.agent.v1.PutCertificatesResult
-	135, // 407: dockwell.agent.v1.CallResult.read_panel:type_name -> dockwell.agent.v1.ReadPanelResult
-	130, // 408: dockwell.agent.v1.CallResult.image_updates:type_name -> dockwell.agent.v1.ImageUpdatesResult
-	63,  // 409: dockwell.agent.v1.CallResult.probe_connection:type_name -> dockwell.agent.v1.ProbeConnectionResult
-	421, // 410: dockwell.agent.v1.CallResult.test_sftp_destination:type_name -> dockwell.v1.TestBackupDestinationResponse
-	55,  // 411: dockwell.agent.v1.CallResult.read_tunnels:type_name -> dockwell.agent.v1.ReadTunnelsResult
-	57,  // 412: dockwell.agent.v1.CallResult.make_app_owner:type_name -> dockwell.agent.v1.MakeAppOwnerResult
-	59,  // 413: dockwell.agent.v1.CallResult.read_app_owner:type_name -> dockwell.agent.v1.ReadAppOwnerResult
-	61,  // 414: dockwell.agent.v1.CallResult.app_ports:type_name -> dockwell.agent.v1.AppPortsResult
-	257, // 415: dockwell.agent.v1.CallResult.docker_settings:type_name -> dockwell.agent.v1.DockerSettingsResult
-	236, // 416: dockwell.agent.v1.CallResult.docker_inventory_list:type_name -> dockwell.agent.v1.DockerInventoryListResult
-	265, // 417: dockwell.agent.v1.CallResult.docker_lifecycle_preview:type_name -> dockwell.agent.v1.DockerLifecyclePreviewResult
-	238, // 418: dockwell.agent.v1.CallResult.docker_inventory_detail:type_name -> dockwell.agent.v1.DockerInventoryDetailResult
-	240, // 419: dockwell.agent.v1.CallResult.docker_inventory_watch:type_name -> dockwell.agent.v1.DockerInventoryWatchResult
-	243, // 420: dockwell.agent.v1.CallResult.docker_maintenance_preview:type_name -> dockwell.agent.v1.DockerMaintenancePreviewResult
-	246, // 421: dockwell.agent.v1.CallResult.check_docker_network:type_name -> dockwell.agent.v1.CheckDockerNetworkResult
-	252, // 422: dockwell.agent.v1.CallResult.docker_artifact_control:type_name -> dockwell.agent.v1.DockerArtifactControlResult
-	172, // 423: dockwell.agent.v1.CallResult.compress_files:type_name -> dockwell.agent.v1.CompressFilesResult
-	174, // 424: dockwell.agent.v1.CallResult.extract_archive:type_name -> dockwell.agent.v1.ExtractArchiveResult
-	176, // 425: dockwell.agent.v1.CallResult.get_archive_job:type_name -> dockwell.agent.v1.GetArchiveJobResult
-	422, // 426: dockwell.agent.v1.CallResult.list_ssh_keys:type_name -> dockwell.v1.ListServerSshKeysResponse
-	423, // 427: dockwell.agent.v1.CallResult.edit_ssh_key:type_name -> dockwell.v1.EditServerSshKeyResponse
-	271, // 428: dockwell.agent.v1.CallResult.database_import:type_name -> dockwell.agent.v1.DatabaseImportControlResult
-	316, // 429: dockwell.agent.v1.CallResult.postgres_replica:type_name -> dockwell.agent.v1.PostgresReplicaResult
-	324, // 430: dockwell.agent.v1.CallResult.fleet_image:type_name -> dockwell.agent.v1.FleetImageResult
-	328, // 431: dockwell.agent.v1.CallResult.fleet_volume:type_name -> dockwell.agent.v1.FleetVolumeResult
-	332, // 432: dockwell.agent.v1.CallResult.check_fleet_cache:type_name -> dockwell.agent.v1.CheckFleetCacheResult
-	424, // 433: dockwell.agent.v1.CallResult.host_toolbox_read:type_name -> dockwell.v1.HostToolboxStatus
-	425, // 434: dockwell.agent.v1.CallResult.list_ssh_sessions:type_name -> dockwell.v1.ListServerSshSessionsResponse
-	426, // 435: dockwell.agent.v1.CallResult.disconnect_ssh_session:type_name -> dockwell.v1.DisconnectServerSshSessionResponse
-	427, // 436: dockwell.agent.v1.CallResult.list_ssh_logins:type_name -> dockwell.v1.ListServerSshLoginsResponse
-	428, // 437: dockwell.agent.v1.CallResult.ban_ssh_address:type_name -> dockwell.v1.BanServerSshAddressResponse
-	429, // 438: dockwell.agent.v1.CallResult.set_fail2ban_address_ban:type_name -> dockwell.v1.SetFail2banAddressBanResponse
-	178, // 439: dockwell.agent.v1.CallResult.list_archive_jobs:type_name -> dockwell.agent.v1.ListArchiveJobsResult
-	273, // 440: dockwell.agent.v1.CallResult.list_file_accounts:type_name -> dockwell.agent.v1.ListFileAccountsResult
-	275, // 441: dockwell.agent.v1.CallResult.change_file_access:type_name -> dockwell.agent.v1.ChangeFileAccessResult
-	277, // 442: dockwell.agent.v1.CallResult.calculate_folder_size:type_name -> dockwell.agent.v1.CalculateFolderSizeResult
-	279, // 443: dockwell.agent.v1.CallResult.search_files:type_name -> dockwell.agent.v1.SearchFilesResult
-	281, // 444: dockwell.agent.v1.CallResult.download_file_from_url:type_name -> dockwell.agent.v1.DownloadFileFromURLResult
-	283, // 445: dockwell.agent.v1.CallResult.cancel_file_download:type_name -> dockwell.agent.v1.CancelFileDownloadResult
-	259, // 446: dockwell.agent.v1.CallResult.list_sockets:type_name -> dockwell.agent.v1.ListSocketsResult
-	261, // 447: dockwell.agent.v1.CallResult.process_detail:type_name -> dockwell.agent.v1.ProcessDetailResult
-	263, // 448: dockwell.agent.v1.CallResult.terminal_cwd:type_name -> dockwell.agent.v1.TerminalCwdResult
-	285, // 449: dockwell.agent.v1.CallResult.validate_caddyfile:type_name -> dockwell.agent.v1.ValidateCaddyfileResult
-	287, // 450: dockwell.agent.v1.CallResult.renew_certificate:type_name -> dockwell.agent.v1.RenewCertificateResult
-	289, // 451: dockwell.agent.v1.CallResult.read_certificate:type_name -> dockwell.agent.v1.ReadCertificateResult
-	78,  // 452: dockwell.agent.v1.CallResult.put_fleet:type_name -> dockwell.agent.v1.PutFleetResult
-	326, // 453: dockwell.agent.v1.CallResult.configure_cloud_entry:type_name -> dockwell.agent.v1.ConfigureCloudEntryResult
-	53,  // 454: dockwell.agent.v1.CallResult.end_control_way_back:type_name -> dockwell.agent.v1.EndControlWayBackResult
-	80,  // 455: dockwell.agent.v1.CallResult.fleet_status:type_name -> dockwell.agent.v1.FleetStatusResult
-	217, // 456: dockwell.agent.v1.AdoptionResult.link_aliases:type_name -> dockwell.agent.v1.LinkAlias
-	430, // 457: dockwell.agent.v1.BackupPreviewResult.method:type_name -> dockwell.v1.BackupMethod
-	430, // 458: dockwell.agent.v1.BackupResult.method:type_name -> dockwell.v1.BackupMethod
-	431, // 459: dockwell.agent.v1.DrillBackupResult.result:type_name -> dockwell.v1.DrillResult
-	432, // 460: dockwell.agent.v1.DatabaseResult.readings:type_name -> dockwell.v1.DatabaseReading
-	433, // 461: dockwell.agent.v1.ContainersResult.containers:type_name -> dockwell.v1.ServerContainer
-	408, // 462: dockwell.agent.v1.LogSourcesResult.sources:type_name -> dockwell.v1.LogSource
-	410, // 463: dockwell.agent.v1.PlanResult.steps:type_name -> dockwell.v1.PlanStep
-	230, // 464: dockwell.agent.v1.PlanResult.unmanaged:type_name -> dockwell.agent.v1.UnmanagedMounts
-	229, // 465: dockwell.agent.v1.PlanResult.via:type_name -> dockwell.agent.v1.PathVia
-	324, // 466: dockwell.agent.v1.ApplyResult.fleet_image:type_name -> dockwell.agent.v1.FleetImageResult
-	233, // 467: dockwell.agent.v1.ObserveResult.resources:type_name -> dockwell.agent.v1.ObservedResource
-	434, // 468: dockwell.agent.v1.DockerInventoryListCall.filter:type_name -> dockwell.v1.DockerObjectFilter
-	435, // 469: dockwell.agent.v1.DockerInventoryListCall.kind:type_name -> dockwell.v1.DockerObjectKind
-	436, // 470: dockwell.agent.v1.DockerInventoryListResult.objects:type_name -> dockwell.v1.DockerObject
-	437, // 471: dockwell.agent.v1.DockerInventoryListResult.overview:type_name -> dockwell.v1.DockerServerSummary
-	436, // 472: dockwell.agent.v1.DockerInventoryDetailResult.object:type_name -> dockwell.v1.DockerObject
-	438, // 473: dockwell.agent.v1.DockerInventoryDetailResult.replacement_key:type_name -> dockwell.v1.DockerObjectKey
-	435, // 474: dockwell.agent.v1.DockerInventoryWatchCall.kind:type_name -> dockwell.v1.DockerObjectKind
-	438, // 475: dockwell.agent.v1.DockerInventoryChanged.changed_keys:type_name -> dockwell.v1.DockerObjectKey
-	439, // 476: dockwell.agent.v1.DockerInventoryChanged.samples:type_name -> dockwell.v1.DockerSample
-	440, // 477: dockwell.agent.v1.DockerInventoryChanged.health_updates:type_name -> dockwell.v1.DockerHealthUpdate
-	441, // 478: dockwell.agent.v1.DockerMaintenancePreviewCall.filters:type_name -> dockwell.v1.DockerCleanupFilters
-	442, // 479: dockwell.agent.v1.DockerMaintenancePreviewResult.targets:type_name -> dockwell.v1.DockerCleanupTarget
-	443, // 480: dockwell.agent.v1.DockerMaintenancePreviewResult.pause:type_name -> dockwell.v1.DockerCleanupPause
-	444, // 481: dockwell.agent.v1.CheckDockerNetworkCall.spec:type_name -> dockwell.resource.v1alpha1.Network
-	445, // 482: dockwell.agent.v1.CheckDockerNetworkResult.findings:type_name -> dockwell.v1.DockerNetworkFinding
-	249, // 483: dockwell.agent.v1.DockerArtifactControlCall.begin_upload:type_name -> dockwell.agent.v1.BeginDockerArtifactCall
-	248, // 484: dockwell.agent.v1.DockerArtifactControlCall.status:type_name -> dockwell.agent.v1.DockwellDockerArtifactEmpty
-	251, // 485: dockwell.agent.v1.DockerArtifactControlCall.receive:type_name -> dockwell.agent.v1.DockerArtifactStream
-	248, // 486: dockwell.agent.v1.DockerArtifactControlCall.seal:type_name -> dockwell.agent.v1.DockwellDockerArtifactEmpty
-	251, // 487: dockwell.agent.v1.DockerArtifactControlCall.send:type_name -> dockwell.agent.v1.DockerArtifactStream
-	248, // 488: dockwell.agent.v1.DockerArtifactControlCall.abort:type_name -> dockwell.agent.v1.DockwellDockerArtifactEmpty
-	250, // 489: dockwell.agent.v1.DockerArtifactControlCall.snapshot_folder:type_name -> dockwell.agent.v1.DockerArtifactFolder
-	446, // 490: dockwell.agent.v1.DockerArtifactControlCall.prepare_push:type_name -> dockwell.v1.DockerImageExport
-	248, // 491: dockwell.agent.v1.DockerArtifactControlCall.list:type_name -> dockwell.agent.v1.DockwellDockerArtifactEmpty
-	248, // 492: dockwell.agent.v1.DockerArtifactControlCall.discard_export:type_name -> dockwell.agent.v1.DockwellDockerArtifactEmpty
-	253, // 493: dockwell.agent.v1.DockerArtifactControlCall.pin:type_name -> dockwell.agent.v1.DockerArtifactPin
-	253, // 494: dockwell.agent.v1.DockerArtifactControlCall.release_pin:type_name -> dockwell.agent.v1.DockerArtifactPin
-	447, // 495: dockwell.agent.v1.BeginDockerArtifactCall.kind:type_name -> dockwell.v1.DockerArtifactKind
-	448, // 496: dockwell.agent.v1.DockerArtifactControlResult.artifact:type_name -> dockwell.v1.DockerArtifactInfo
-	449, // 497: dockwell.agent.v1.DockerArtifactControlResult.descriptor:type_name -> dockwell.v1.DockerRegistryDescriptor
-	450, // 498: dockwell.agent.v1.DockerArtifactControlResult.reason:type_name -> dockwell.v1.DockerImageReason
-	448, // 499: dockwell.agent.v1.DockerArtifactControlResult.artifacts:type_name -> dockwell.v1.DockerArtifactInfo
-	451, // 500: dockwell.agent.v1.DockerArtifactControlResult.space:type_name -> dockwell.v1.DockerArtifactSpace
-	253, // 501: dockwell.agent.v1.CheckDockerArtifactPinsRequest.pins:type_name -> dockwell.agent.v1.DockerArtifactPin
-	253, // 502: dockwell.agent.v1.CheckDockerArtifactPinsResponse.ended:type_name -> dockwell.agent.v1.DockerArtifactPin
-	253, // 503: dockwell.agent.v1.CheckDockerArtifactPinsResponse.absent:type_name -> dockwell.agent.v1.DockerArtifactPin
-	452, // 504: dockwell.agent.v1.DockerSettingsCall.check:type_name -> dockwell.resource.v1alpha1.DockerDaemon
-	453, // 505: dockwell.agent.v1.DockerSettingsResult.settings:type_name -> dockwell.v1.DockerSettings
-	454, // 506: dockwell.agent.v1.DockerSettingsResult.checked:type_name -> dockwell.v1.CheckDockerSettingsResponse
-	342, // 507: dockwell.agent.v1.ListSocketsResult.time:type_name -> google.protobuf.Timestamp
-	455, // 508: dockwell.agent.v1.ListSocketsResult.connections:type_name -> dockwell.v1.SocketConnection
-	456, // 509: dockwell.agent.v1.ProcessDetailResult.detail:type_name -> dockwell.v1.ProcessDetail
-	438, // 510: dockwell.agent.v1.DockerLifecyclePreviewCall.keys:type_name -> dockwell.v1.DockerObjectKey
-	457, // 511: dockwell.agent.v1.DockerLifecyclePreviewCall.action:type_name -> dockwell.v1.DockerContainerAction
-	458, // 512: dockwell.agent.v1.DockerLifecyclePreviewResult.targets:type_name -> dockwell.v1.DockerContainerTarget
-	267, // 513: dockwell.agent.v1.DatabaseImportControlCall.begin:type_name -> dockwell.agent.v1.DatabaseImportBegin
-	268, // 514: dockwell.agent.v1.DatabaseImportControlCall.receive:type_name -> dockwell.agent.v1.DatabaseImportReceive
-	269, // 515: dockwell.agent.v1.DatabaseImportControlCall.inspect:type_name -> dockwell.agent.v1.DatabaseImportInspect
-	270, // 516: dockwell.agent.v1.DatabaseImportControlCall.cancel:type_name -> dockwell.agent.v1.DatabaseImportCancel
-	459, // 517: dockwell.agent.v1.ListFileAccountsResult.response:type_name -> dockwell.v1.ListFileAccountsResponse
-	150, // 518: dockwell.agent.v1.ListFileAccountsResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	460, // 519: dockwell.agent.v1.ChangeFileAccessCall.change:type_name -> dockwell.v1.FileAccessChange
-	461, // 520: dockwell.agent.v1.ChangeFileAccessResult.response:type_name -> dockwell.v1.ChangeFileAccessResponse
-	150, // 521: dockwell.agent.v1.ChangeFileAccessResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	462, // 522: dockwell.agent.v1.CalculateFolderSizeResult.response:type_name -> dockwell.v1.CalculateFolderSizeResponse
-	150, // 523: dockwell.agent.v1.CalculateFolderSizeResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	463, // 524: dockwell.agent.v1.SearchFilesResult.response:type_name -> dockwell.v1.SearchFilesResponse
-	150, // 525: dockwell.agent.v1.SearchFilesResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	338, // 526: dockwell.agent.v1.DownloadFileFromURLResult.job:type_name -> dockwell.v1.ArchiveJob
-	150, // 527: dockwell.agent.v1.DownloadFileFromURLResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	338, // 528: dockwell.agent.v1.CancelFileDownloadResult.job:type_name -> dockwell.v1.ArchiveJob
-	150, // 529: dockwell.agent.v1.CancelFileDownloadResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
-	342, // 530: dockwell.agent.v1.RenewCertificateResult.previous_expire_time:type_name -> google.protobuf.Timestamp
-	342, // 531: dockwell.agent.v1.ReadCertificateResult.not_before:type_name -> google.protobuf.Timestamp
-	342, // 532: dockwell.agent.v1.ReadCertificateResult.not_after:type_name -> google.protobuf.Timestamp
-	303, // 533: dockwell.agent.v1.MeshDesired.peers:type_name -> dockwell.agent.v1.MeshPeer
-	304, // 534: dockwell.agent.v1.MeshDesired.release_allocations:type_name -> dockwell.agent.v1.MeshNetwork
-	302, // 535: dockwell.agent.v1.MeshDesired.ingress:type_name -> dockwell.agent.v1.MeshIngress
-	306, // 536: dockwell.agent.v1.MeshDesired.path_probes:type_name -> dockwell.agent.v1.MeshPathProbeConfig
-	299, // 537: dockwell.agent.v1.MeshDesired.dns_records:type_name -> dockwell.agent.v1.MeshDNSRecord
-	300, // 538: dockwell.agent.v1.MeshDesired.transit:type_name -> dockwell.agent.v1.MeshTransit
-	296, // 539: dockwell.agent.v1.MeshDesired.path_lease:type_name -> dockwell.agent.v1.MeshPathLease
-	294, // 540: dockwell.agent.v1.MeshDesired.port_paths:type_name -> dockwell.agent.v1.MeshPortPath
-	321, // 541: dockwell.agent.v1.MeshDesired.database_leases:type_name -> dockwell.agent.v1.DatabaseLeaseDesired
-	2,   // 542: dockwell.agent.v1.MeshPortPathState.problem:type_name -> dockwell.agent.v1.MeshPortPathProblem
-	293, // 543: dockwell.agent.v1.MeshPathLease.settled:type_name -> dockwell.agent.v1.MeshDesired
-	298, // 544: dockwell.agent.v1.MeshPathLease.trial_peers:type_name -> dockwell.agent.v1.MeshPathTrialPeer
-	297, // 545: dockwell.agent.v1.MeshPathLease.shadow_legs:type_name -> dockwell.agent.v1.MeshShadowLeg
-	298, // 546: dockwell.agent.v1.MeshPathLease.restore_peers:type_name -> dockwell.agent.v1.MeshPathTrialPeer
-	303, // 547: dockwell.agent.v1.MeshTransit.peers:type_name -> dockwell.agent.v1.MeshPeer
-	301, // 548: dockwell.agent.v1.MeshTransit.pairs:type_name -> dockwell.agent.v1.MeshTransitPair
-	303, // 549: dockwell.agent.v1.MeshTransit.restricted_peers:type_name -> dockwell.agent.v1.MeshPeer
-	304, // 550: dockwell.agent.v1.MeshPeer.networks:type_name -> dockwell.agent.v1.MeshNetwork
-	313, // 551: dockwell.agent.v1.MeshPeer.links:type_name -> dockwell.agent.v1.MeshLink
-	312, // 552: dockwell.agent.v1.MeshReport.peers:type_name -> dockwell.agent.v1.MeshHandshake
-	304, // 553: dockwell.agent.v1.MeshReport.networks:type_name -> dockwell.agent.v1.MeshNetwork
-	304, // 554: dockwell.agent.v1.MeshReport.allocations:type_name -> dockwell.agent.v1.MeshNetwork
-	309, // 555: dockwell.agent.v1.MeshReport.path_results:type_name -> dockwell.agent.v1.MeshPathProbeResult
-	311, // 556: dockwell.agent.v1.MeshReport.dns_observations:type_name -> dockwell.agent.v1.MeshDNSObservation
-	310, // 557: dockwell.agent.v1.MeshReport.path_receipts:type_name -> dockwell.agent.v1.MeshPathReceipt
-	295, // 558: dockwell.agent.v1.MeshReport.port_paths:type_name -> dockwell.agent.v1.MeshPortPathState
-	307, // 559: dockwell.agent.v1.MeshPathProbeConfig.peers:type_name -> dockwell.agent.v1.MeshPathProbePeer
-	308, // 560: dockwell.agent.v1.MeshPathProbePeer.endpoints:type_name -> dockwell.agent.v1.MeshPathProbeEndpoint
-	308, // 561: dockwell.agent.v1.MeshPathProbeResult.endpoint:type_name -> dockwell.agent.v1.MeshPathProbeEndpoint
-	5,   // 562: dockwell.agent.v1.PostgresReplicaCall.operation:type_name -> dockwell.agent.v1.PostgresReplicaCall.Operation
-	464, // 563: dockwell.agent.v1.PostgresReplicaCall.replica:type_name -> dockwell.resource.v1alpha1.PostgresReplica
-	315, // 564: dockwell.agent.v1.PostgresReplicaCall.cache_acl:type_name -> dockwell.agent.v1.ReplicaCacheACL
-	335, // 565: dockwell.agent.v1.ReplicaCacheACL.users:type_name -> dockwell.agent.v1.ReplicaCacheACL.User
-	336, // 566: dockwell.agent.v1.FleetImagePrepare.peers:type_name -> dockwell.agent.v1.FleetImagePrepare.PeersEntry
-	339, // 567: dockwell.agent.v1.FleetImageCall.resource:type_name -> dockwell.v1.ResourceRef
-	6,   // 568: dockwell.agent.v1.FleetVolumeCall.operation:type_name -> dockwell.agent.v1.FleetVolumeCall.Operation
-	36,  // 569: dockwell.agent.v1.CommitControlUndoRequest.generation:type_name -> dockwell.agent.v1.Generation
-	47,  // 570: dockwell.agent.v1.AgentService.Join:input_type -> dockwell.agent.v1.JoinRequest
-	49,  // 571: dockwell.agent.v1.AgentService.RenewCertificate:input_type -> dockwell.agent.v1.RenewCertificateRequest
-	7,   // 572: dockwell.agent.v1.AgentService.Connect:input_type -> dockwell.agent.v1.ConnectRequest
-	195, // 573: dockwell.agent.v1.AgentService.SendLogs:input_type -> dockwell.agent.v1.SendLogsRequest
-	112, // 574: dockwell.agent.v1.AgentService.Terminal:input_type -> dockwell.agent.v1.TerminalRequest
-	180, // 575: dockwell.agent.v1.AgentService.ReceiveFile:input_type -> dockwell.agent.v1.ReceiveFileRequest
-	182, // 576: dockwell.agent.v1.AgentService.SendFile:input_type -> dockwell.agent.v1.SendFileRequest
-	110, // 577: dockwell.agent.v1.AgentService.Forward:input_type -> dockwell.agent.v1.ForwardRequest
-	254, // 578: dockwell.agent.v1.AgentService.CheckDockerArtifactPins:input_type -> dockwell.agent.v1.CheckDockerArtifactPinsRequest
-	39,  // 579: dockwell.agent.v1.AgentService.ReceiveControl:input_type -> dockwell.agent.v1.ReceiveControlRequest
-	42,  // 580: dockwell.agent.v1.AgentService.FinishControlMove:input_type -> dockwell.agent.v1.FinishControlMoveRequest
-	44,  // 581: dockwell.agent.v1.AgentService.UndoControlMove:input_type -> dockwell.agent.v1.UndoControlMoveRequest
-	329, // 582: dockwell.agent.v1.AgentService.CommitControlUndo:input_type -> dockwell.agent.v1.CommitControlUndoRequest
-	48,  // 583: dockwell.agent.v1.AgentService.Join:output_type -> dockwell.agent.v1.JoinResponse
-	50,  // 584: dockwell.agent.v1.AgentService.RenewCertificate:output_type -> dockwell.agent.v1.RenewCertificateResponse
-	30,  // 585: dockwell.agent.v1.AgentService.Connect:output_type -> dockwell.agent.v1.ConnectResponse
-	196, // 586: dockwell.agent.v1.AgentService.SendLogs:output_type -> dockwell.agent.v1.SendLogsResponse
-	113, // 587: dockwell.agent.v1.AgentService.Terminal:output_type -> dockwell.agent.v1.TerminalResponse
-	181, // 588: dockwell.agent.v1.AgentService.ReceiveFile:output_type -> dockwell.agent.v1.ReceiveFileResponse
-	183, // 589: dockwell.agent.v1.AgentService.SendFile:output_type -> dockwell.agent.v1.SendFileResponse
-	111, // 590: dockwell.agent.v1.AgentService.Forward:output_type -> dockwell.agent.v1.ForwardResponse
-	255, // 591: dockwell.agent.v1.AgentService.CheckDockerArtifactPins:output_type -> dockwell.agent.v1.CheckDockerArtifactPinsResponse
-	40,  // 592: dockwell.agent.v1.AgentService.ReceiveControl:output_type -> dockwell.agent.v1.ReceiveControlResponse
-	43,  // 593: dockwell.agent.v1.AgentService.FinishControlMove:output_type -> dockwell.agent.v1.FinishControlMoveResponse
-	45,  // 594: dockwell.agent.v1.AgentService.UndoControlMove:output_type -> dockwell.agent.v1.UndoControlMoveResponse
-	330, // 595: dockwell.agent.v1.AgentService.CommitControlUndo:output_type -> dockwell.agent.v1.CommitControlUndoResponse
-	583, // [583:596] is the sub-list for method output_type
-	570, // [570:583] is the sub-list for method input_type
-	570, // [570:570] is the sub-list for extension type_name
-	570, // [570:570] is the sub-list for extension extendee
-	0,   // [0:570] is the sub-list for field type_name
+	336, // 1: dockwell.agent.v1.ConnectRequest.preview_sleep:type_name -> dockwell.agent.v1.PreviewSleep
+	343, // 2: dockwell.agent.v1.ConnectRequest.stats:type_name -> dockwell.v1.ServerStats
+	214, // 3: dockwell.agent.v1.ConnectRequest.result:type_name -> dockwell.agent.v1.CallResult
+	26,  // 4: dockwell.agent.v1.ConnectRequest.draining:type_name -> dockwell.agent.v1.Draining
+	17,  // 5: dockwell.agent.v1.ConnectRequest.progress:type_name -> dockwell.agent.v1.CallProgress
+	21,  // 6: dockwell.agent.v1.ConnectRequest.kinds:type_name -> dockwell.agent.v1.Kinds
+	16,  // 7: dockwell.agent.v1.ConnectRequest.domains:type_name -> dockwell.agent.v1.Domains
+	15,  // 8: dockwell.agent.v1.ConnectRequest.health:type_name -> dockwell.agent.v1.Health
+	12,  // 9: dockwell.agent.v1.ConnectRequest.unstuck:type_name -> dockwell.agent.v1.Unstuck
+	13,  // 10: dockwell.agent.v1.ConnectRequest.save_ended:type_name -> dockwell.agent.v1.SaveEnded
+	14,  // 11: dockwell.agent.v1.ConnectRequest.network:type_name -> dockwell.agent.v1.Network
+	9,   // 12: dockwell.agent.v1.ConnectRequest.build:type_name -> dockwell.agent.v1.BuildUpdate
+	11,  // 13: dockwell.agent.v1.ConnectRequest.terminal_ended:type_name -> dockwell.agent.v1.TerminalEnded
+	10,  // 14: dockwell.agent.v1.ConnectRequest.task_runs_ready:type_name -> dockwell.agent.v1.TaskRunsReady
+	23,  // 15: dockwell.agent.v1.ConnectRequest.reconciled:type_name -> dockwell.agent.v1.Reconciled
+	241, // 16: dockwell.agent.v1.ConnectRequest.docker_inventory_changed:type_name -> dockwell.agent.v1.DockerInventoryChanged
+	8,   // 17: dockwell.agent.v1.ConnectRequest.archive_job_ended:type_name -> dockwell.agent.v1.ArchiveJobEnded
+	305, // 18: dockwell.agent.v1.ConnectRequest.mesh_report:type_name -> dockwell.agent.v1.MeshReport
+	318, // 19: dockwell.agent.v1.ConnectRequest.database_lease_renew:type_name -> dockwell.agent.v1.DatabaseLeaseRenew
+	320, // 20: dockwell.agent.v1.ConnectRequest.database_witness_report:type_name -> dockwell.agent.v1.DatabaseWitnessReport
+	344, // 21: dockwell.agent.v1.ArchiveJobEnded.job:type_name -> dockwell.v1.ArchiveJob
+	345, // 22: dockwell.agent.v1.BuildUpdate.resource:type_name -> dockwell.v1.ResourceRef
+	346, // 23: dockwell.agent.v1.BuildUpdate.state:type_name -> dockwell.v1.BuildState
+	347, // 24: dockwell.agent.v1.BuildUpdate.lines:type_name -> dockwell.v1.BuildLine
+	348, // 25: dockwell.agent.v1.BuildUpdate.start_time:type_name -> google.protobuf.Timestamp
+	348, // 26: dockwell.agent.v1.BuildUpdate.end_time:type_name -> google.protobuf.Timestamp
+	349, // 27: dockwell.agent.v1.BuildUpdate.detection:type_name -> dockwell.v1.BuildDetection
+	350, // 28: dockwell.agent.v1.TerminalEnded.end:type_name -> dockwell.v1.TerminalEnd
+	348, // 29: dockwell.agent.v1.TerminalEnded.opened:type_name -> google.protobuf.Timestamp
+	351, // 30: dockwell.agent.v1.Network.provider:type_name -> dockwell.v1.CloudProvider
+	348, // 31: dockwell.agent.v1.Network.looked_up_time:type_name -> google.protobuf.Timestamp
+	351, // 32: dockwell.agent.v1.Network.machine_provider:type_name -> dockwell.v1.CloudProvider
+	352, // 33: dockwell.agent.v1.Health.instances:type_name -> dockwell.v1.InstanceHealth
+	348, // 34: dockwell.agent.v1.Health.scanned_at:type_name -> google.protobuf.Timestamp
+	348, // 35: dockwell.agent.v1.Health.reported_at:type_name -> google.protobuf.Timestamp
+	348, // 36: dockwell.agent.v1.Health.docker_unreadable_since:type_name -> google.protobuf.Timestamp
+	353, // 37: dockwell.agent.v1.Domains.domains:type_name -> dockwell.v1.DomainStatus
+	354, // 38: dockwell.agent.v1.Domains.ingress:type_name -> dockwell.v1.IngressStatus
+	18,  // 39: dockwell.agent.v1.CallProgress.outcome:type_name -> dockwell.agent.v1.StepOutcome
+	355, // 40: dockwell.agent.v1.CallProgress.phase:type_name -> dockwell.v1.StepPhase
+	356, // 41: dockwell.agent.v1.StepOutcome.docker_receipt:type_name -> dockwell.v1.DockerReceipt
+	357, // 42: dockwell.agent.v1.StepOutcome.docker_image_receipt:type_name -> dockwell.v1.DockerImageReceipt
+	358, // 43: dockwell.agent.v1.StepOutcome.did:type_name -> dockwell.v1.PlanAction
+	219, // 44: dockwell.agent.v1.StepOutcome.backup:type_name -> dockwell.agent.v1.BackupResult
+	20,  // 45: dockwell.agent.v1.StepOutcome.waits:type_name -> dockwell.agent.v1.AccessWait
+	19,  // 46: dockwell.agent.v1.StepOutcome.first_start_retry:type_name -> dockwell.agent.v1.FirstStartRetry
+	348, // 47: dockwell.agent.v1.AccessWait.deadline:type_name -> google.protobuf.Timestamp
+	359, // 48: dockwell.agent.v1.AccessWait.left:type_name -> google.protobuf.Duration
+	22,  // 49: dockwell.agent.v1.Kinds.unavailable:type_name -> dockwell.agent.v1.UnavailableKind
+	24,  // 50: dockwell.agent.v1.Reconciled.entries:type_name -> dockwell.agent.v1.LocalEntry
+	345, // 51: dockwell.agent.v1.LocalEntry.resource:type_name -> dockwell.v1.ResourceRef
+	0,   // 52: dockwell.agent.v1.LocalEntry.action:type_name -> dockwell.agent.v1.LocalAction
+	348, // 53: dockwell.agent.v1.LocalEntry.time:type_name -> google.protobuf.Timestamp
+	317, // 54: dockwell.agent.v1.Hello.database_failover_states:type_name -> dockwell.agent.v1.DatabaseFailoverAgentState
+	336, // 55: dockwell.agent.v1.Hello.preview_sleep:type_name -> dockwell.agent.v1.PreviewSleep
+	36,  // 56: dockwell.agent.v1.Hello.seen_generation:type_name -> dockwell.agent.v1.Generation
+	360, // 57: dockwell.agent.v1.Hello.build:type_name -> dockwell.v1.BuildInfo
+	361, // 58: dockwell.agent.v1.Hello.inventory:type_name -> dockwell.v1.ServerInventory
+	22,  // 59: dockwell.agent.v1.Hello.unavailable:type_name -> dockwell.agent.v1.UnavailableKind
+	28,  // 60: dockwell.agent.v1.Hello.desired:type_name -> dockwell.agent.v1.DesiredHeld
+	234, // 61: dockwell.agent.v1.Hello.docker_capabilities:type_name -> dockwell.agent.v1.DockerCapabilities
+	362, // 62: dockwell.agent.v1.Hello.fleet_address_reason:type_name -> dockwell.v1.FleetAddressReason
+	29,  // 63: dockwell.agent.v1.DesiredHeld.held:type_name -> dockwell.agent.v1.HeldResource
+	345, // 64: dockwell.agent.v1.HeldResource.resource:type_name -> dockwell.v1.ResourceRef
+	35,  // 65: dockwell.agent.v1.ConnectResponse.welcome:type_name -> dockwell.agent.v1.Welcome
+	51,  // 66: dockwell.agent.v1.ConnectResponse.call:type_name -> dockwell.agent.v1.Call
+	213, // 67: dockwell.agent.v1.ConnectResponse.cancel:type_name -> dockwell.agent.v1.CancelCall
+	34,  // 68: dockwell.agent.v1.ConnectResponse.drained:type_name -> dockwell.agent.v1.Drained
+	32,  // 69: dockwell.agent.v1.ConnectResponse.public_address:type_name -> dockwell.agent.v1.PublicAddress
+	31,  // 70: dockwell.agent.v1.ConnectResponse.pace:type_name -> dockwell.agent.v1.Pace
+	25,  // 71: dockwell.agent.v1.ConnectResponse.heard:type_name -> dockwell.agent.v1.Heard
+	293, // 72: dockwell.agent.v1.ConnectResponse.mesh_desired:type_name -> dockwell.agent.v1.MeshDesired
+	37,  // 73: dockwell.agent.v1.ConnectResponse.control_moved:type_name -> dockwell.agent.v1.ControlMoved
+	319, // 74: dockwell.agent.v1.ConnectResponse.database_lease_reply:type_name -> dockwell.agent.v1.DatabaseLeaseReply
+	359, // 75: dockwell.agent.v1.Pace.stats_interval:type_name -> google.protobuf.Duration
+	33,  // 76: dockwell.agent.v1.PublicAddress.addresses:type_name -> dockwell.agent.v1.KnownAddress
+	351, // 77: dockwell.agent.v1.PublicAddress.provider:type_name -> dockwell.v1.CloudProvider
+	359, // 78: dockwell.agent.v1.Welcome.stats_interval:type_name -> google.protobuf.Duration
+	36,  // 79: dockwell.agent.v1.Welcome.generation:type_name -> dockwell.agent.v1.Generation
+	36,  // 80: dockwell.agent.v1.ControlMoved.generation:type_name -> dockwell.agent.v1.Generation
+	360, // 81: dockwell.agent.v1.ReceiveControlRequest.build:type_name -> dockwell.v1.BuildInfo
+	41,  // 82: dockwell.agent.v1.ReceiveControlResponse.header:type_name -> dockwell.agent.v1.ControlMoveHeader
+	36,  // 83: dockwell.agent.v1.ControlMoveHeader.generation:type_name -> dockwell.agent.v1.Generation
+	36,  // 84: dockwell.agent.v1.FinishControlMoveResponse.generation:type_name -> dockwell.agent.v1.Generation
+	36,  // 85: dockwell.agent.v1.UndoControlMoveRequest.generation:type_name -> dockwell.agent.v1.Generation
+	360, // 86: dockwell.agent.v1.JoinRequest.build:type_name -> dockwell.v1.BuildInfo
+	359, // 87: dockwell.agent.v1.Call.timeout:type_name -> google.protobuf.Duration
+	197, // 88: dockwell.agent.v1.Call.plan:type_name -> dockwell.agent.v1.PlanCall
+	334, // 89: dockwell.agent.v1.Call.preview_allocations:type_name -> dockwell.agent.v1.PreviewAllocations
+	335, // 90: dockwell.agent.v1.Call.preview_power:type_name -> dockwell.agent.v1.PreviewPowerCall
+	198, // 91: dockwell.agent.v1.Call.apply:type_name -> dockwell.agent.v1.ApplyCall
+	201, // 92: dockwell.agent.v1.Call.observe:type_name -> dockwell.agent.v1.ObserveCall
+	187, // 93: dockwell.agent.v1.Call.log_sources:type_name -> dockwell.agent.v1.LogSourcesCall
+	191, // 94: dockwell.agent.v1.Call.logs:type_name -> dockwell.agent.v1.LogsCall
+	188, // 95: dockwell.agent.v1.Call.forgotten:type_name -> dockwell.agent.v1.ForgottenCall
+	146, // 96: dockwell.agent.v1.Call.containers:type_name -> dockwell.agent.v1.ContainersCall
+	147, // 97: dockwell.agent.v1.Call.list_files:type_name -> dockwell.agent.v1.ListFilesCall
+	148, // 98: dockwell.agent.v1.Call.read_file:type_name -> dockwell.agent.v1.ReadFileCall
+	149, // 99: dockwell.agent.v1.Call.save_file:type_name -> dockwell.agent.v1.SaveFileCall
+	116, // 100: dockwell.agent.v1.Call.adoption:type_name -> dockwell.agent.v1.AdoptionCall
+	117, // 101: dockwell.agent.v1.Call.backup_preview:type_name -> dockwell.agent.v1.BackupPreviewCall
+	118, // 102: dockwell.agent.v1.Call.backup:type_name -> dockwell.agent.v1.BackupCall
+	140, // 103: dockwell.agent.v1.Call.delete_backup:type_name -> dockwell.agent.v1.DeleteBackupCall
+	139, // 104: dockwell.agent.v1.Call.fetch_backup:type_name -> dockwell.agent.v1.FetchBackupCall
+	138, // 105: dockwell.agent.v1.Call.send_backup:type_name -> dockwell.agent.v1.SendBackupCall
+	291, // 106: dockwell.agent.v1.Call.keep_control_backup:type_name -> dockwell.agent.v1.KeepControlBackupCall
+	136, // 107: dockwell.agent.v1.Call.drill_backup:type_name -> dockwell.agent.v1.DrillBackupCall
+	120, // 108: dockwell.agent.v1.Call.list_updates:type_name -> dockwell.agent.v1.ListUpdatesCall
+	144, // 109: dockwell.agent.v1.Call.database:type_name -> dockwell.agent.v1.DatabaseCall
+	65,  // 110: dockwell.agent.v1.Call.firewall:type_name -> dockwell.agent.v1.FirewallCall
+	68,  // 111: dockwell.agent.v1.Call.confirm_access:type_name -> dockwell.agent.v1.ConfirmAccessCall
+	66,  // 112: dockwell.agent.v1.Call.ssh:type_name -> dockwell.agent.v1.SshCall
+	67,  // 113: dockwell.agent.v1.Call.fail2ban:type_name -> dockwell.agent.v1.Fail2banCall
+	64,  // 114: dockwell.agent.v1.Call.probe:type_name -> dockwell.agent.v1.ProbeCall
+	209, // 115: dockwell.agent.v1.Call.cancel_build:type_name -> dockwell.agent.v1.CancelBuildCall
+	210, // 116: dockwell.agent.v1.Call.detect_build:type_name -> dockwell.agent.v1.DetectBuildCall
+	94,  // 117: dockwell.agent.v1.Call.disk_use:type_name -> dockwell.agent.v1.DiskUseCall
+	70,  // 118: dockwell.agent.v1.Call.processes:type_name -> dockwell.agent.v1.ProcessesCall
+	92,  // 119: dockwell.agent.v1.Call.end_process:type_name -> dockwell.agent.v1.EndProcessCall
+	100, // 120: dockwell.agent.v1.Call.open_terminal:type_name -> dockwell.agent.v1.OpenTerminalCall
+	102, // 121: dockwell.agent.v1.Call.attach_terminal:type_name -> dockwell.agent.v1.AttachTerminalCall
+	106, // 122: dockwell.agent.v1.Call.close_terminal:type_name -> dockwell.agent.v1.CloseTerminalCall
+	104, // 123: dockwell.agent.v1.Call.set_terminal_writer:type_name -> dockwell.agent.v1.SetTerminalWriterCall
+	95,  // 124: dockwell.agent.v1.Call.task_runs:type_name -> dockwell.agent.v1.TaskRunsCall
+	98,  // 125: dockwell.agent.v1.Call.run_task:type_name -> dockwell.agent.v1.RunTaskCall
+	132, // 126: dockwell.agent.v1.Call.read_onepanel:type_name -> dockwell.agent.v1.ReadOnePanelCall
+	124, // 127: dockwell.agent.v1.Call.image:type_name -> dockwell.agent.v1.ImageCall
+	122, // 128: dockwell.agent.v1.Call.ports:type_name -> dockwell.agent.v1.PortsCall
+	108, // 129: dockwell.agent.v1.Call.forward:type_name -> dockwell.agent.v1.ForwardCall
+	151, // 130: dockwell.agent.v1.Call.make_file:type_name -> dockwell.agent.v1.MakeFileCall
+	154, // 131: dockwell.agent.v1.Call.move_file:type_name -> dockwell.agent.v1.MoveFileCall
+	156, // 132: dockwell.agent.v1.Call.delete_file:type_name -> dockwell.agent.v1.DeleteFileCall
+	158, // 133: dockwell.agent.v1.Call.list_deleted:type_name -> dockwell.agent.v1.ListDeletedCall
+	160, // 134: dockwell.agent.v1.Call.restore_file:type_name -> dockwell.agent.v1.RestoreFileCall
+	162, // 135: dockwell.agent.v1.Call.purge_deleted:type_name -> dockwell.agent.v1.PurgeDeletedCall
+	164, // 136: dockwell.agent.v1.Call.begin_upload:type_name -> dockwell.agent.v1.BeginUploadCall
+	166, // 137: dockwell.agent.v1.Call.write_upload:type_name -> dockwell.agent.v1.WriteUploadCall
+	167, // 138: dockwell.agent.v1.Call.finish_upload:type_name -> dockwell.agent.v1.FinishUploadCall
+	169, // 139: dockwell.agent.v1.Call.download_file:type_name -> dockwell.agent.v1.DownloadFileCall
+	114, // 140: dockwell.agent.v1.Call.remember:type_name -> dockwell.agent.v1.RememberCall
+	88,  // 141: dockwell.agent.v1.Call.system_services:type_name -> dockwell.agent.v1.SystemServicesCall
+	90,  // 142: dockwell.agent.v1.Call.system_log:type_name -> dockwell.agent.v1.SystemLogCall
+	86,  // 143: dockwell.agent.v1.Call.check_registry_login:type_name -> dockwell.agent.v1.CheckRegistryLoginCall
+	84,  // 144: dockwell.agent.v1.Call.check_database_sign_in:type_name -> dockwell.agent.v1.CheckDatabaseSignInCall
+	72,  // 145: dockwell.agent.v1.Call.put_certificates:type_name -> dockwell.agent.v1.PutCertificatesCall
+	134, // 146: dockwell.agent.v1.Call.read_panel:type_name -> dockwell.agent.v1.ReadPanelCall
+	129, // 147: dockwell.agent.v1.Call.image_updates:type_name -> dockwell.agent.v1.ImageUpdatesCall
+	62,  // 148: dockwell.agent.v1.Call.probe_connection:type_name -> dockwell.agent.v1.ProbeConnectionCall
+	137, // 149: dockwell.agent.v1.Call.test_sftp_destination:type_name -> dockwell.agent.v1.TestSftpDestinationCall
+	54,  // 150: dockwell.agent.v1.Call.read_tunnels:type_name -> dockwell.agent.v1.ReadTunnelsCall
+	56,  // 151: dockwell.agent.v1.Call.make_app_owner:type_name -> dockwell.agent.v1.MakeAppOwnerCall
+	58,  // 152: dockwell.agent.v1.Call.read_app_owner:type_name -> dockwell.agent.v1.ReadAppOwnerCall
+	60,  // 153: dockwell.agent.v1.Call.app_ports:type_name -> dockwell.agent.v1.AppPortsCall
+	256, // 154: dockwell.agent.v1.Call.docker_settings:type_name -> dockwell.agent.v1.DockerSettingsCall
+	235, // 155: dockwell.agent.v1.Call.docker_inventory_list:type_name -> dockwell.agent.v1.DockerInventoryListCall
+	264, // 156: dockwell.agent.v1.Call.docker_lifecycle_preview:type_name -> dockwell.agent.v1.DockerLifecyclePreviewCall
+	237, // 157: dockwell.agent.v1.Call.docker_inventory_detail:type_name -> dockwell.agent.v1.DockerInventoryDetailCall
+	239, // 158: dockwell.agent.v1.Call.docker_inventory_watch:type_name -> dockwell.agent.v1.DockerInventoryWatchCall
+	242, // 159: dockwell.agent.v1.Call.docker_maintenance_preview:type_name -> dockwell.agent.v1.DockerMaintenancePreviewCall
+	245, // 160: dockwell.agent.v1.Call.check_docker_network:type_name -> dockwell.agent.v1.CheckDockerNetworkCall
+	247, // 161: dockwell.agent.v1.Call.docker_artifact_control:type_name -> dockwell.agent.v1.DockerArtifactControlCall
+	171, // 162: dockwell.agent.v1.Call.compress_files:type_name -> dockwell.agent.v1.CompressFilesCall
+	173, // 163: dockwell.agent.v1.Call.extract_archive:type_name -> dockwell.agent.v1.ExtractArchiveCall
+	175, // 164: dockwell.agent.v1.Call.get_archive_job:type_name -> dockwell.agent.v1.GetArchiveJobCall
+	363, // 165: dockwell.agent.v1.Call.list_ssh_keys:type_name -> dockwell.v1.ListServerSshKeysRequest
+	364, // 166: dockwell.agent.v1.Call.edit_ssh_key:type_name -> dockwell.v1.EditServerSshKeyRequest
+	266, // 167: dockwell.agent.v1.Call.database_import:type_name -> dockwell.agent.v1.DatabaseImportControlCall
+	314, // 168: dockwell.agent.v1.Call.postgres_replica:type_name -> dockwell.agent.v1.PostgresReplicaCall
+	323, // 169: dockwell.agent.v1.Call.fleet_image:type_name -> dockwell.agent.v1.FleetImageCall
+	327, // 170: dockwell.agent.v1.Call.fleet_volume:type_name -> dockwell.agent.v1.FleetVolumeCall
+	331, // 171: dockwell.agent.v1.Call.check_fleet_cache:type_name -> dockwell.agent.v1.CheckFleetCacheCall
+	290, // 172: dockwell.agent.v1.Call.host_toolbox_read:type_name -> dockwell.agent.v1.HostToolboxReadCall
+	365, // 173: dockwell.agent.v1.Call.list_ssh_sessions:type_name -> dockwell.v1.ListServerSshSessionsRequest
+	366, // 174: dockwell.agent.v1.Call.disconnect_ssh_session:type_name -> dockwell.v1.DisconnectServerSshSessionRequest
+	367, // 175: dockwell.agent.v1.Call.list_ssh_logins:type_name -> dockwell.v1.ListServerSshLoginsRequest
+	368, // 176: dockwell.agent.v1.Call.ban_ssh_address:type_name -> dockwell.v1.BanServerSshAddressRequest
+	369, // 177: dockwell.agent.v1.Call.set_fail2ban_address_ban:type_name -> dockwell.v1.SetFail2banAddressBanRequest
+	177, // 178: dockwell.agent.v1.Call.list_archive_jobs:type_name -> dockwell.agent.v1.ListArchiveJobsCall
+	272, // 179: dockwell.agent.v1.Call.list_file_accounts:type_name -> dockwell.agent.v1.ListFileAccountsCall
+	274, // 180: dockwell.agent.v1.Call.change_file_access:type_name -> dockwell.agent.v1.ChangeFileAccessCall
+	276, // 181: dockwell.agent.v1.Call.calculate_folder_size:type_name -> dockwell.agent.v1.CalculateFolderSizeCall
+	278, // 182: dockwell.agent.v1.Call.search_files:type_name -> dockwell.agent.v1.SearchFilesCall
+	280, // 183: dockwell.agent.v1.Call.download_file_from_url:type_name -> dockwell.agent.v1.DownloadFileFromURLCall
+	282, // 184: dockwell.agent.v1.Call.cancel_file_download:type_name -> dockwell.agent.v1.CancelFileDownloadCall
+	152, // 185: dockwell.agent.v1.Call.make_owned_folder:type_name -> dockwell.agent.v1.MakeOwnedFolderCall
+	258, // 186: dockwell.agent.v1.Call.list_sockets:type_name -> dockwell.agent.v1.ListSocketsCall
+	260, // 187: dockwell.agent.v1.Call.process_detail:type_name -> dockwell.agent.v1.ProcessDetailCall
+	262, // 188: dockwell.agent.v1.Call.terminal_cwd:type_name -> dockwell.agent.v1.TerminalCwdCall
+	284, // 189: dockwell.agent.v1.Call.validate_caddyfile:type_name -> dockwell.agent.v1.ValidateCaddyfileCall
+	286, // 190: dockwell.agent.v1.Call.renew_certificate:type_name -> dockwell.agent.v1.RenewCertificateCall
+	288, // 191: dockwell.agent.v1.Call.read_certificate:type_name -> dockwell.agent.v1.ReadCertificateCall
+	74,  // 192: dockwell.agent.v1.Call.put_fleet:type_name -> dockwell.agent.v1.PutFleetCall
+	325, // 193: dockwell.agent.v1.Call.configure_cloud_entry:type_name -> dockwell.agent.v1.ConfigureCloudEntryCall
+	79,  // 194: dockwell.agent.v1.Call.fleet_status:type_name -> dockwell.agent.v1.FleetStatusCall
+	52,  // 195: dockwell.agent.v1.Call.end_control_way_back:type_name -> dockwell.agent.v1.EndControlWayBackCall
+	370, // 196: dockwell.agent.v1.ReadTunnelsResult.tunnels:type_name -> dockwell.v1.CloudflaredTunnel
+	371, // 197: dockwell.agent.v1.MakeAppOwnerCall.owner:type_name -> dockwell.resource.v1alpha1.OwnerRun
+	371, // 198: dockwell.agent.v1.ReadAppOwnerCall.owner:type_name -> dockwell.resource.v1alpha1.OwnerRun
+	372, // 199: dockwell.agent.v1.AppPortsResult.ports:type_name -> dockwell.v1.ServicePortCheck
+	1,   // 200: dockwell.agent.v1.ConfirmAccessResult.verdict:type_name -> dockwell.agent.v1.AccessVerdict
+	373, // 201: dockwell.agent.v1.ProcessesResult.list:type_name -> dockwell.v1.ProcessList
+	73,  // 202: dockwell.agent.v1.PutCertificatesCall.certificates:type_name -> dockwell.agent.v1.PutCertificate
+	76,  // 203: dockwell.agent.v1.PutFleetCall.routes:type_name -> dockwell.agent.v1.FleetRoute
+	75,  // 204: dockwell.agent.v1.PutFleetCall.targets:type_name -> dockwell.agent.v1.FleetTarget
+	77,  // 205: dockwell.agent.v1.FleetRoute.upstreams:type_name -> dockwell.agent.v1.FleetUpstream
+	82,  // 206: dockwell.agent.v1.FleetStatusResult.upstreams:type_name -> dockwell.agent.v1.FleetUpstreamStatus
+	81,  // 207: dockwell.agent.v1.FleetStatusResult.targets:type_name -> dockwell.agent.v1.FleetTargetStatus
+	362, // 208: dockwell.agent.v1.FleetTargetStatus.reason:type_name -> dockwell.v1.FleetAddressReason
+	374, // 209: dockwell.agent.v1.FleetTargetStatus.range_conflict:type_name -> dockwell.v1.FleetRangeConflict
+	375, // 210: dockwell.agent.v1.FleetTargetStatus.networks:type_name -> dockwell.v1.FleetReplicaNetwork
+	376, // 211: dockwell.agent.v1.CheckRegistryLoginResult.state:type_name -> dockwell.v1.RegistryLoginState
+	377, // 212: dockwell.agent.v1.SystemServicesResult.list:type_name -> dockwell.v1.SystemServiceList
+	378, // 213: dockwell.agent.v1.SystemLogCall.level:type_name -> dockwell.v1.LogLevel
+	348, // 214: dockwell.agent.v1.SystemLogCall.since:type_name -> google.protobuf.Timestamp
+	348, // 215: dockwell.agent.v1.SystemLogCall.until:type_name -> google.protobuf.Timestamp
+	379, // 216: dockwell.agent.v1.SystemLogResult.lines:type_name -> dockwell.v1.SystemLogLine
+	380, // 217: dockwell.agent.v1.SystemLogResult.source:type_name -> dockwell.v1.SystemLogSource
+	348, // 218: dockwell.agent.v1.SystemLogResult.searched_to:type_name -> google.protobuf.Timestamp
+	381, // 219: dockwell.agent.v1.EndProcessResult.process:type_name -> dockwell.v1.Process
+	244, // 220: dockwell.agent.v1.DiskUseCall.docker_cleanup_protection:type_name -> dockwell.agent.v1.DockerCleanupProtection
+	97,  // 221: dockwell.agent.v1.TaskRunsResult.runs:type_name -> dockwell.agent.v1.AgentTaskRun
+	345, // 222: dockwell.agent.v1.AgentTaskRun.task:type_name -> dockwell.v1.ResourceRef
+	382, // 223: dockwell.agent.v1.AgentTaskRun.run:type_name -> dockwell.v1.TaskRun
+	345, // 224: dockwell.agent.v1.RunTaskCall.task:type_name -> dockwell.v1.ResourceRef
+	382, // 225: dockwell.agent.v1.RunTaskResult.run:type_name -> dockwell.v1.TaskRun
+	348, // 226: dockwell.agent.v1.OpenTerminalResult.opened:type_name -> google.protobuf.Timestamp
+	350, // 227: dockwell.agent.v1.AttachTerminalResult.end:type_name -> dockwell.v1.TerminalEnd
+	383, // 228: dockwell.agent.v1.CloseTerminalCall.reason:type_name -> dockwell.v1.TerminalEndReason
+	350, // 229: dockwell.agent.v1.CloseTerminalResult.end:type_name -> dockwell.v1.TerminalEnd
+	350, // 230: dockwell.agent.v1.TerminalRequest.end:type_name -> dockwell.v1.TerminalEnd
+	203, // 231: dockwell.agent.v1.RememberCall.desired:type_name -> dockwell.agent.v1.DesiredResource
+	199, // 232: dockwell.agent.v1.RememberCall.deploy:type_name -> dockwell.agent.v1.Deploy
+	345, // 233: dockwell.agent.v1.AdoptionCall.resource:type_name -> dockwell.v1.ResourceRef
+	345, // 234: dockwell.agent.v1.BackupPreviewCall.volume:type_name -> dockwell.v1.ResourceRef
+	345, // 235: dockwell.agent.v1.BackupCall.volume:type_name -> dockwell.v1.ResourceRef
+	119, // 236: dockwell.agent.v1.BackupCall.retired_database:type_name -> dockwell.agent.v1.RetiredDatabaseBackup
+	384, // 237: dockwell.agent.v1.ListUpdatesResult.updates:type_name -> dockwell.v1.ServerUpdates
+	385, // 238: dockwell.agent.v1.PortsCall.ports:type_name -> dockwell.v1.ServerPortAsk
+	386, // 239: dockwell.agent.v1.PortsResult.ports:type_name -> dockwell.v1.ServerPortHeld
+	387, // 240: dockwell.agent.v1.ImageCall.search:type_name -> dockwell.v1.SearchImagesRequest
+	388, // 241: dockwell.agent.v1.ImageCall.tags:type_name -> dockwell.v1.ListImageTagsRequest
+	389, // 242: dockwell.agent.v1.ImageCall.image:type_name -> dockwell.v1.GetImageRequest
+	390, // 243: dockwell.agent.v1.ImageCall.repositories:type_name -> dockwell.v1.ListRegistryRepositoriesRequest
+	125, // 244: dockwell.agent.v1.ImageCall.digests:type_name -> dockwell.agent.v1.ImageDigestsCall
+	127, // 245: dockwell.agent.v1.ImageDigests.digests:type_name -> dockwell.agent.v1.ImageDigest
+	391, // 246: dockwell.agent.v1.ImageDigest.answer:type_name -> dockwell.v1.ImageAnswer
+	392, // 247: dockwell.agent.v1.ImageResult.search:type_name -> dockwell.v1.SearchImagesResponse
+	393, // 248: dockwell.agent.v1.ImageResult.tags:type_name -> dockwell.v1.ListImageTagsResponse
+	394, // 249: dockwell.agent.v1.ImageResult.image:type_name -> dockwell.v1.GetImageResponse
+	395, // 250: dockwell.agent.v1.ImageResult.repositories:type_name -> dockwell.v1.ListRegistryRepositoriesResponse
+	126, // 251: dockwell.agent.v1.ImageResult.digests:type_name -> dockwell.agent.v1.ImageDigests
+	391, // 252: dockwell.agent.v1.ImageUpdatesResult.answer:type_name -> dockwell.v1.ImageAnswer
+	348, // 253: dockwell.agent.v1.ImageUpdatesResult.push_time:type_name -> google.protobuf.Timestamp
+	131, // 254: dockwell.agent.v1.ImageUpdatesResult.newer:type_name -> dockwell.agent.v1.NewerTag
+	391, // 255: dockwell.agent.v1.ImageUpdatesResult.tags_answer:type_name -> dockwell.v1.ImageAnswer
+	348, // 256: dockwell.agent.v1.ImageUpdatesResult.running_build_time:type_name -> google.protobuf.Timestamp
+	348, // 257: dockwell.agent.v1.ImageUpdatesResult.build_time:type_name -> google.protobuf.Timestamp
+	396, // 258: dockwell.agent.v1.NewerTag.kind:type_name -> dockwell.v1.UpdateKind
+	348, // 259: dockwell.agent.v1.NewerTag.push_time:type_name -> google.protobuf.Timestamp
+	397, // 260: dockwell.agent.v1.ReadOnePanelResult.found:type_name -> dockwell.v1.OnePanel
+	398, // 261: dockwell.agent.v1.ReadPanelCall.panel:type_name -> dockwell.v1.PanelKind
+	399, // 262: dockwell.agent.v1.ReadPanelResult.found:type_name -> dockwell.v1.Panel
+	345, // 263: dockwell.agent.v1.DrillBackupCall.volume:type_name -> dockwell.v1.ResourceRef
+	345, // 264: dockwell.agent.v1.SendBackupCall.volume:type_name -> dockwell.v1.ResourceRef
+	345, // 265: dockwell.agent.v1.FetchBackupCall.volume:type_name -> dockwell.v1.ResourceRef
+	345, // 266: dockwell.agent.v1.DeleteBackupCall.volume:type_name -> dockwell.v1.ResourceRef
+	345, // 267: dockwell.agent.v1.RestoreSource.from:type_name -> dockwell.v1.ResourceRef
+	142, // 268: dockwell.agent.v1.RestoreSource.preview_seed:type_name -> dockwell.agent.v1.PreviewSeedSource
+	143, // 269: dockwell.agent.v1.PreviewSeedSource.users:type_name -> dockwell.agent.v1.PreviewSeedUser
+	145, // 270: dockwell.agent.v1.DatabaseCall.databases:type_name -> dockwell.agent.v1.DatabaseAsked
+	345, // 271: dockwell.agent.v1.DatabaseAsked.service:type_name -> dockwell.v1.ResourceRef
+	400, // 272: dockwell.agent.v1.DatabaseAsked.engine:type_name -> dockwell.v1.DatabaseEngine
+	3,   // 273: dockwell.agent.v1.FileRefusal.kind:type_name -> dockwell.agent.v1.FileRefusal.Kind
+	401, // 274: dockwell.agent.v1.MakeFileCall.type:type_name -> dockwell.v1.FileType
+	402, // 275: dockwell.agent.v1.MakeFileResult.made:type_name -> dockwell.v1.MakeFileResponse
+	150, // 276: dockwell.agent.v1.MakeFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	403, // 277: dockwell.agent.v1.MoveFileResult.moved:type_name -> dockwell.v1.MoveFileResponse
+	150, // 278: dockwell.agent.v1.MoveFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	404, // 279: dockwell.agent.v1.DeleteFileResult.deleted:type_name -> dockwell.v1.DeleteFileResponse
+	150, // 280: dockwell.agent.v1.DeleteFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	405, // 281: dockwell.agent.v1.ListDeletedResult.listing:type_name -> dockwell.v1.ListDeletedFilesResponse
+	406, // 282: dockwell.agent.v1.RestoreFileResult.restored:type_name -> dockwell.v1.RestoreFileResponse
+	150, // 283: dockwell.agent.v1.RestoreFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	407, // 284: dockwell.agent.v1.PurgeDeletedResult.purged:type_name -> dockwell.v1.DeletedFile
+	150, // 285: dockwell.agent.v1.PurgeDeletedResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	408, // 286: dockwell.agent.v1.BeginUploadCall.unpack:type_name -> dockwell.v1.Unpack
+	409, // 287: dockwell.agent.v1.UploadResult.upload:type_name -> dockwell.v1.Upload
+	150, // 288: dockwell.agent.v1.UploadResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	410, // 289: dockwell.agent.v1.FinishUploadResult.finished:type_name -> dockwell.v1.FinishUploadResponse
+	150, // 290: dockwell.agent.v1.FinishUploadResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	170, // 291: dockwell.agent.v1.DownloadFileCall.backup:type_name -> dockwell.agent.v1.DownloadBackupFile
+	345, // 292: dockwell.agent.v1.DownloadBackupFile.volume:type_name -> dockwell.v1.ResourceRef
+	344, // 293: dockwell.agent.v1.CompressFilesResult.job:type_name -> dockwell.v1.ArchiveJob
+	150, // 294: dockwell.agent.v1.CompressFilesResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	344, // 295: dockwell.agent.v1.ExtractArchiveResult.job:type_name -> dockwell.v1.ArchiveJob
+	150, // 296: dockwell.agent.v1.ExtractArchiveResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	344, // 297: dockwell.agent.v1.GetArchiveJobResult.job:type_name -> dockwell.v1.ArchiveJob
+	150, // 298: dockwell.agent.v1.GetArchiveJobResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	344, // 299: dockwell.agent.v1.ListArchiveJobsResult.jobs:type_name -> dockwell.v1.ArchiveJob
+	150, // 300: dockwell.agent.v1.DownloadFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	411, // 301: dockwell.agent.v1.ListFilesResult.listing:type_name -> dockwell.v1.ListFilesResponse
+	150, // 302: dockwell.agent.v1.ListFilesResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	412, // 303: dockwell.agent.v1.ReadFileResult.file:type_name -> dockwell.v1.ReadFileResponse
+	150, // 304: dockwell.agent.v1.ReadFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	413, // 305: dockwell.agent.v1.SaveFileResult.saved:type_name -> dockwell.v1.SaveFileResponse
+	150, // 306: dockwell.agent.v1.SaveFileResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	345, // 307: dockwell.agent.v1.LogSourcesCall.resource:type_name -> dockwell.v1.ResourceRef
+	189, // 308: dockwell.agent.v1.ForgottenCall.services:type_name -> dockwell.agent.v1.ForgottenService
+	345, // 309: dockwell.agent.v1.ForgottenService.resource:type_name -> dockwell.v1.ResourceRef
+	345, // 310: dockwell.agent.v1.LogsCall.resource:type_name -> dockwell.v1.ResourceRef
+	348, // 311: dockwell.agent.v1.LogsCall.since:type_name -> google.protobuf.Timestamp
+	348, // 312: dockwell.agent.v1.LogsCall.until:type_name -> google.protobuf.Timestamp
+	378, // 313: dockwell.agent.v1.LogsCall.levels:type_name -> dockwell.v1.LogLevel
+	193, // 314: dockwell.agent.v1.LogsCall.after:type_name -> dockwell.agent.v1.LogCursor
+	193, // 315: dockwell.agent.v1.LogsCall.before:type_name -> dockwell.agent.v1.LogCursor
+	348, // 316: dockwell.agent.v1.LogsCall.resume_from:type_name -> google.protobuf.Timestamp
+	359, // 317: dockwell.agent.v1.LogsCall.last:type_name -> google.protobuf.Duration
+	4,   // 318: dockwell.agent.v1.LogsCall.window_order:type_name -> dockwell.agent.v1.LogsCall.WindowOrder
+	192, // 319: dockwell.agent.v1.LogsCall.system:type_name -> dockwell.agent.v1.SystemLogFollow
+	378, // 320: dockwell.agent.v1.SystemLogFollow.level:type_name -> dockwell.v1.LogLevel
+	348, // 321: dockwell.agent.v1.LogCursor.time:type_name -> google.protobuf.Timestamp
+	348, // 322: dockwell.agent.v1.LogScan.oldest_time:type_name -> google.protobuf.Timestamp
+	414, // 323: dockwell.agent.v1.SendLogsRequest.sources:type_name -> dockwell.v1.LogSource
+	415, // 324: dockwell.agent.v1.SendLogsRequest.chunks:type_name -> dockwell.v1.LogChunk
+	194, // 325: dockwell.agent.v1.SendLogsRequest.scans:type_name -> dockwell.agent.v1.LogScan
+	348, // 326: dockwell.agent.v1.SendLogsRequest.started:type_name -> google.protobuf.Timestamp
+	379, // 327: dockwell.agent.v1.SendLogsRequest.system_lines:type_name -> dockwell.v1.SystemLogLine
+	203, // 328: dockwell.agent.v1.PlanCall.desired:type_name -> dockwell.agent.v1.DesiredResource
+	322, // 329: dockwell.agent.v1.ApplyCall.fleet_image:type_name -> dockwell.agent.v1.FleetImagePrepare
+	244, // 330: dockwell.agent.v1.ApplyCall.docker_cleanup_protection:type_name -> dockwell.agent.v1.DockerCleanupProtection
+	416, // 331: dockwell.agent.v1.ApplyCall.step:type_name -> dockwell.v1.PlanStep
+	203, // 332: dockwell.agent.v1.ApplyCall.desired:type_name -> dockwell.agent.v1.DesiredResource
+	199, // 333: dockwell.agent.v1.ApplyCall.deploy:type_name -> dockwell.agent.v1.Deploy
+	338, // 334: dockwell.agent.v1.ApplyCall.planned_leads:type_name -> dockwell.agent.v1.ApplyCall.PlannedLeadsEntry
+	339, // 335: dockwell.agent.v1.Values.values:type_name -> dockwell.agent.v1.Values.ValuesEntry
+	345, // 336: dockwell.agent.v1.ObserveCall.resources:type_name -> dockwell.v1.ResourceRef
+	417, // 337: dockwell.agent.v1.DesiredResource.host_toolbox:type_name -> dockwell.v1.HostToolboxPlan
+	418, // 338: dockwell.agent.v1.DesiredResource.docker_maintenance:type_name -> dockwell.v1.DockerMaintenance
+	345, // 339: dockwell.agent.v1.DesiredResource.resource:type_name -> dockwell.v1.ResourceRef
+	141, // 340: dockwell.agent.v1.DesiredResource.restore:type_name -> dockwell.agent.v1.RestoreSource
+	205, // 341: dockwell.agent.v1.DesiredResource.backup_also:type_name -> dockwell.agent.v1.DatabaseDump
+	208, // 342: dockwell.agent.v1.DesiredResource.install_updates:type_name -> dockwell.agent.v1.InstallUpdates
+	207, // 343: dockwell.agent.v1.DesiredResource.move_database:type_name -> dockwell.agent.v1.MoveDatabase
+	206, // 344: dockwell.agent.v1.DesiredResource.unit:type_name -> dockwell.agent.v1.UnitAction
+	204, // 345: dockwell.agent.v1.DesiredResource.panel:type_name -> dockwell.agent.v1.PanelAction
+	202, // 346: dockwell.agent.v1.DesiredResource.upgrade_agent:type_name -> dockwell.agent.v1.UpgradeAgent
+	398, // 347: dockwell.agent.v1.PanelAction.panel:type_name -> dockwell.v1.PanelKind
+	419, // 348: dockwell.agent.v1.PanelAction.parts:type_name -> dockwell.v1.HostPanelPart
+	420, // 349: dockwell.agent.v1.UnitAction.action:type_name -> dockwell.v1.SystemServiceAction
+	421, // 350: dockwell.agent.v1.InstallUpdates.packages:type_name -> dockwell.v1.PackageUpdate
+	345, // 351: dockwell.agent.v1.CancelBuildCall.resource:type_name -> dockwell.v1.ResourceRef
+	422, // 352: dockwell.agent.v1.DetectBuildCall.build:type_name -> dockwell.resource.v1alpha1.ImageBuild
+	349, // 353: dockwell.agent.v1.DetectBuildResult.detection:type_name -> dockwell.v1.BuildDetection
+	227, // 354: dockwell.agent.v1.CallResult.error:type_name -> dockwell.agent.v1.CallError
+	228, // 355: dockwell.agent.v1.CallResult.plan:type_name -> dockwell.agent.v1.PlanResult
+	336, // 356: dockwell.agent.v1.CallResult.preview_sleep:type_name -> dockwell.agent.v1.PreviewSleep
+	231, // 357: dockwell.agent.v1.CallResult.apply:type_name -> dockwell.agent.v1.ApplyResult
+	232, // 358: dockwell.agent.v1.CallResult.observe:type_name -> dockwell.agent.v1.ObserveResult
+	225, // 359: dockwell.agent.v1.CallResult.log_sources:type_name -> dockwell.agent.v1.LogSourcesResult
+	226, // 360: dockwell.agent.v1.CallResult.logs:type_name -> dockwell.agent.v1.LogsResult
+	190, // 361: dockwell.agent.v1.CallResult.forgotten:type_name -> dockwell.agent.v1.ForgottenResult
+	224, // 362: dockwell.agent.v1.CallResult.containers:type_name -> dockwell.agent.v1.ContainersResult
+	184, // 363: dockwell.agent.v1.CallResult.list_files:type_name -> dockwell.agent.v1.ListFilesResult
+	185, // 364: dockwell.agent.v1.CallResult.read_file:type_name -> dockwell.agent.v1.ReadFileResult
+	186, // 365: dockwell.agent.v1.CallResult.save_file:type_name -> dockwell.agent.v1.SaveFileResult
+	216, // 366: dockwell.agent.v1.CallResult.adoption:type_name -> dockwell.agent.v1.AdoptionResult
+	218, // 367: dockwell.agent.v1.CallResult.backup_preview:type_name -> dockwell.agent.v1.BackupPreviewResult
+	219, // 368: dockwell.agent.v1.CallResult.backup:type_name -> dockwell.agent.v1.BackupResult
+	222, // 369: dockwell.agent.v1.CallResult.delete_backup:type_name -> dockwell.agent.v1.DeleteBackupResult
+	219, // 370: dockwell.agent.v1.CallResult.fetch_backup:type_name -> dockwell.agent.v1.BackupResult
+	221, // 371: dockwell.agent.v1.CallResult.send_backup:type_name -> dockwell.agent.v1.SendBackupResult
+	292, // 372: dockwell.agent.v1.CallResult.keep_control_backup:type_name -> dockwell.agent.v1.KeepControlBackupResult
+	220, // 373: dockwell.agent.v1.CallResult.drill_backup:type_name -> dockwell.agent.v1.DrillBackupResult
+	121, // 374: dockwell.agent.v1.CallResult.list_updates:type_name -> dockwell.agent.v1.ListUpdatesResult
+	223, // 375: dockwell.agent.v1.CallResult.database:type_name -> dockwell.agent.v1.DatabaseResult
+	423, // 376: dockwell.agent.v1.CallResult.firewall:type_name -> dockwell.v1.ServerFirewall
+	69,  // 377: dockwell.agent.v1.CallResult.confirm_access:type_name -> dockwell.agent.v1.ConfirmAccessResult
+	424, // 378: dockwell.agent.v1.CallResult.ssh:type_name -> dockwell.v1.ServerSsh
+	425, // 379: dockwell.agent.v1.CallResult.fail2ban:type_name -> dockwell.v1.ServerFail2ban
+	215, // 380: dockwell.agent.v1.CallResult.probe:type_name -> dockwell.agent.v1.ProbeResult
+	212, // 381: dockwell.agent.v1.CallResult.cancel_build:type_name -> dockwell.agent.v1.CancelBuildResult
+	211, // 382: dockwell.agent.v1.CallResult.detect_build:type_name -> dockwell.agent.v1.DetectBuildResult
+	426, // 383: dockwell.agent.v1.CallResult.disk_use:type_name -> dockwell.v1.ServerDiskUse
+	71,  // 384: dockwell.agent.v1.CallResult.processes:type_name -> dockwell.agent.v1.ProcessesResult
+	93,  // 385: dockwell.agent.v1.CallResult.end_process:type_name -> dockwell.agent.v1.EndProcessResult
+	101, // 386: dockwell.agent.v1.CallResult.open_terminal:type_name -> dockwell.agent.v1.OpenTerminalResult
+	103, // 387: dockwell.agent.v1.CallResult.attach_terminal:type_name -> dockwell.agent.v1.AttachTerminalResult
+	107, // 388: dockwell.agent.v1.CallResult.close_terminal:type_name -> dockwell.agent.v1.CloseTerminalResult
+	105, // 389: dockwell.agent.v1.CallResult.set_terminal_writer:type_name -> dockwell.agent.v1.SetTerminalWriterResult
+	96,  // 390: dockwell.agent.v1.CallResult.task_runs:type_name -> dockwell.agent.v1.TaskRunsResult
+	99,  // 391: dockwell.agent.v1.CallResult.run_task:type_name -> dockwell.agent.v1.RunTaskResult
+	133, // 392: dockwell.agent.v1.CallResult.read_onepanel:type_name -> dockwell.agent.v1.ReadOnePanelResult
+	128, // 393: dockwell.agent.v1.CallResult.image:type_name -> dockwell.agent.v1.ImageResult
+	123, // 394: dockwell.agent.v1.CallResult.ports:type_name -> dockwell.agent.v1.PortsResult
+	109, // 395: dockwell.agent.v1.CallResult.forward:type_name -> dockwell.agent.v1.ForwardResult
+	153, // 396: dockwell.agent.v1.CallResult.make_file:type_name -> dockwell.agent.v1.MakeFileResult
+	155, // 397: dockwell.agent.v1.CallResult.move_file:type_name -> dockwell.agent.v1.MoveFileResult
+	157, // 398: dockwell.agent.v1.CallResult.delete_file:type_name -> dockwell.agent.v1.DeleteFileResult
+	159, // 399: dockwell.agent.v1.CallResult.list_deleted:type_name -> dockwell.agent.v1.ListDeletedResult
+	161, // 400: dockwell.agent.v1.CallResult.restore_file:type_name -> dockwell.agent.v1.RestoreFileResult
+	163, // 401: dockwell.agent.v1.CallResult.purge_deleted:type_name -> dockwell.agent.v1.PurgeDeletedResult
+	165, // 402: dockwell.agent.v1.CallResult.begin_upload:type_name -> dockwell.agent.v1.UploadResult
+	165, // 403: dockwell.agent.v1.CallResult.write_upload:type_name -> dockwell.agent.v1.UploadResult
+	168, // 404: dockwell.agent.v1.CallResult.finish_upload:type_name -> dockwell.agent.v1.FinishUploadResult
+	179, // 405: dockwell.agent.v1.CallResult.download_file:type_name -> dockwell.agent.v1.DownloadFileResult
+	115, // 406: dockwell.agent.v1.CallResult.remember:type_name -> dockwell.agent.v1.RememberResult
+	89,  // 407: dockwell.agent.v1.CallResult.system_services:type_name -> dockwell.agent.v1.SystemServicesResult
+	91,  // 408: dockwell.agent.v1.CallResult.system_log:type_name -> dockwell.agent.v1.SystemLogResult
+	87,  // 409: dockwell.agent.v1.CallResult.check_registry_login:type_name -> dockwell.agent.v1.CheckRegistryLoginResult
+	85,  // 410: dockwell.agent.v1.CallResult.check_database_sign_in:type_name -> dockwell.agent.v1.CheckDatabaseSignInResult
+	83,  // 411: dockwell.agent.v1.CallResult.put_certificates:type_name -> dockwell.agent.v1.PutCertificatesResult
+	135, // 412: dockwell.agent.v1.CallResult.read_panel:type_name -> dockwell.agent.v1.ReadPanelResult
+	130, // 413: dockwell.agent.v1.CallResult.image_updates:type_name -> dockwell.agent.v1.ImageUpdatesResult
+	63,  // 414: dockwell.agent.v1.CallResult.probe_connection:type_name -> dockwell.agent.v1.ProbeConnectionResult
+	427, // 415: dockwell.agent.v1.CallResult.test_sftp_destination:type_name -> dockwell.v1.TestBackupDestinationResponse
+	55,  // 416: dockwell.agent.v1.CallResult.read_tunnels:type_name -> dockwell.agent.v1.ReadTunnelsResult
+	57,  // 417: dockwell.agent.v1.CallResult.make_app_owner:type_name -> dockwell.agent.v1.MakeAppOwnerResult
+	59,  // 418: dockwell.agent.v1.CallResult.read_app_owner:type_name -> dockwell.agent.v1.ReadAppOwnerResult
+	61,  // 419: dockwell.agent.v1.CallResult.app_ports:type_name -> dockwell.agent.v1.AppPortsResult
+	257, // 420: dockwell.agent.v1.CallResult.docker_settings:type_name -> dockwell.agent.v1.DockerSettingsResult
+	236, // 421: dockwell.agent.v1.CallResult.docker_inventory_list:type_name -> dockwell.agent.v1.DockerInventoryListResult
+	265, // 422: dockwell.agent.v1.CallResult.docker_lifecycle_preview:type_name -> dockwell.agent.v1.DockerLifecyclePreviewResult
+	238, // 423: dockwell.agent.v1.CallResult.docker_inventory_detail:type_name -> dockwell.agent.v1.DockerInventoryDetailResult
+	240, // 424: dockwell.agent.v1.CallResult.docker_inventory_watch:type_name -> dockwell.agent.v1.DockerInventoryWatchResult
+	243, // 425: dockwell.agent.v1.CallResult.docker_maintenance_preview:type_name -> dockwell.agent.v1.DockerMaintenancePreviewResult
+	246, // 426: dockwell.agent.v1.CallResult.check_docker_network:type_name -> dockwell.agent.v1.CheckDockerNetworkResult
+	252, // 427: dockwell.agent.v1.CallResult.docker_artifact_control:type_name -> dockwell.agent.v1.DockerArtifactControlResult
+	172, // 428: dockwell.agent.v1.CallResult.compress_files:type_name -> dockwell.agent.v1.CompressFilesResult
+	174, // 429: dockwell.agent.v1.CallResult.extract_archive:type_name -> dockwell.agent.v1.ExtractArchiveResult
+	176, // 430: dockwell.agent.v1.CallResult.get_archive_job:type_name -> dockwell.agent.v1.GetArchiveJobResult
+	428, // 431: dockwell.agent.v1.CallResult.list_ssh_keys:type_name -> dockwell.v1.ListServerSshKeysResponse
+	429, // 432: dockwell.agent.v1.CallResult.edit_ssh_key:type_name -> dockwell.v1.EditServerSshKeyResponse
+	271, // 433: dockwell.agent.v1.CallResult.database_import:type_name -> dockwell.agent.v1.DatabaseImportControlResult
+	316, // 434: dockwell.agent.v1.CallResult.postgres_replica:type_name -> dockwell.agent.v1.PostgresReplicaResult
+	324, // 435: dockwell.agent.v1.CallResult.fleet_image:type_name -> dockwell.agent.v1.FleetImageResult
+	328, // 436: dockwell.agent.v1.CallResult.fleet_volume:type_name -> dockwell.agent.v1.FleetVolumeResult
+	332, // 437: dockwell.agent.v1.CallResult.check_fleet_cache:type_name -> dockwell.agent.v1.CheckFleetCacheResult
+	430, // 438: dockwell.agent.v1.CallResult.host_toolbox_read:type_name -> dockwell.v1.HostToolboxStatus
+	431, // 439: dockwell.agent.v1.CallResult.list_ssh_sessions:type_name -> dockwell.v1.ListServerSshSessionsResponse
+	432, // 440: dockwell.agent.v1.CallResult.disconnect_ssh_session:type_name -> dockwell.v1.DisconnectServerSshSessionResponse
+	433, // 441: dockwell.agent.v1.CallResult.list_ssh_logins:type_name -> dockwell.v1.ListServerSshLoginsResponse
+	434, // 442: dockwell.agent.v1.CallResult.ban_ssh_address:type_name -> dockwell.v1.BanServerSshAddressResponse
+	435, // 443: dockwell.agent.v1.CallResult.set_fail2ban_address_ban:type_name -> dockwell.v1.SetFail2banAddressBanResponse
+	178, // 444: dockwell.agent.v1.CallResult.list_archive_jobs:type_name -> dockwell.agent.v1.ListArchiveJobsResult
+	273, // 445: dockwell.agent.v1.CallResult.list_file_accounts:type_name -> dockwell.agent.v1.ListFileAccountsResult
+	275, // 446: dockwell.agent.v1.CallResult.change_file_access:type_name -> dockwell.agent.v1.ChangeFileAccessResult
+	277, // 447: dockwell.agent.v1.CallResult.calculate_folder_size:type_name -> dockwell.agent.v1.CalculateFolderSizeResult
+	279, // 448: dockwell.agent.v1.CallResult.search_files:type_name -> dockwell.agent.v1.SearchFilesResult
+	281, // 449: dockwell.agent.v1.CallResult.download_file_from_url:type_name -> dockwell.agent.v1.DownloadFileFromURLResult
+	283, // 450: dockwell.agent.v1.CallResult.cancel_file_download:type_name -> dockwell.agent.v1.CancelFileDownloadResult
+	259, // 451: dockwell.agent.v1.CallResult.list_sockets:type_name -> dockwell.agent.v1.ListSocketsResult
+	261, // 452: dockwell.agent.v1.CallResult.process_detail:type_name -> dockwell.agent.v1.ProcessDetailResult
+	263, // 453: dockwell.agent.v1.CallResult.terminal_cwd:type_name -> dockwell.agent.v1.TerminalCwdResult
+	285, // 454: dockwell.agent.v1.CallResult.validate_caddyfile:type_name -> dockwell.agent.v1.ValidateCaddyfileResult
+	287, // 455: dockwell.agent.v1.CallResult.renew_certificate:type_name -> dockwell.agent.v1.RenewCertificateResult
+	289, // 456: dockwell.agent.v1.CallResult.read_certificate:type_name -> dockwell.agent.v1.ReadCertificateResult
+	78,  // 457: dockwell.agent.v1.CallResult.put_fleet:type_name -> dockwell.agent.v1.PutFleetResult
+	326, // 458: dockwell.agent.v1.CallResult.configure_cloud_entry:type_name -> dockwell.agent.v1.ConfigureCloudEntryResult
+	53,  // 459: dockwell.agent.v1.CallResult.end_control_way_back:type_name -> dockwell.agent.v1.EndControlWayBackResult
+	80,  // 460: dockwell.agent.v1.CallResult.fleet_status:type_name -> dockwell.agent.v1.FleetStatusResult
+	217, // 461: dockwell.agent.v1.AdoptionResult.link_aliases:type_name -> dockwell.agent.v1.LinkAlias
+	436, // 462: dockwell.agent.v1.BackupPreviewResult.method:type_name -> dockwell.v1.BackupMethod
+	436, // 463: dockwell.agent.v1.BackupResult.method:type_name -> dockwell.v1.BackupMethod
+	437, // 464: dockwell.agent.v1.DrillBackupResult.result:type_name -> dockwell.v1.DrillResult
+	438, // 465: dockwell.agent.v1.DatabaseResult.readings:type_name -> dockwell.v1.DatabaseReading
+	439, // 466: dockwell.agent.v1.ContainersResult.containers:type_name -> dockwell.v1.ServerContainer
+	414, // 467: dockwell.agent.v1.LogSourcesResult.sources:type_name -> dockwell.v1.LogSource
+	416, // 468: dockwell.agent.v1.PlanResult.steps:type_name -> dockwell.v1.PlanStep
+	230, // 469: dockwell.agent.v1.PlanResult.unmanaged:type_name -> dockwell.agent.v1.UnmanagedMounts
+	229, // 470: dockwell.agent.v1.PlanResult.via:type_name -> dockwell.agent.v1.PathVia
+	324, // 471: dockwell.agent.v1.ApplyResult.fleet_image:type_name -> dockwell.agent.v1.FleetImageResult
+	233, // 472: dockwell.agent.v1.ObserveResult.resources:type_name -> dockwell.agent.v1.ObservedResource
+	440, // 473: dockwell.agent.v1.DockerInventoryListCall.filter:type_name -> dockwell.v1.DockerObjectFilter
+	441, // 474: dockwell.agent.v1.DockerInventoryListCall.kind:type_name -> dockwell.v1.DockerObjectKind
+	442, // 475: dockwell.agent.v1.DockerInventoryListResult.objects:type_name -> dockwell.v1.DockerObject
+	443, // 476: dockwell.agent.v1.DockerInventoryListResult.overview:type_name -> dockwell.v1.DockerServerSummary
+	442, // 477: dockwell.agent.v1.DockerInventoryDetailResult.object:type_name -> dockwell.v1.DockerObject
+	444, // 478: dockwell.agent.v1.DockerInventoryDetailResult.replacement_key:type_name -> dockwell.v1.DockerObjectKey
+	441, // 479: dockwell.agent.v1.DockerInventoryWatchCall.kind:type_name -> dockwell.v1.DockerObjectKind
+	444, // 480: dockwell.agent.v1.DockerInventoryChanged.changed_keys:type_name -> dockwell.v1.DockerObjectKey
+	445, // 481: dockwell.agent.v1.DockerInventoryChanged.samples:type_name -> dockwell.v1.DockerSample
+	446, // 482: dockwell.agent.v1.DockerInventoryChanged.health_updates:type_name -> dockwell.v1.DockerHealthUpdate
+	447, // 483: dockwell.agent.v1.DockerMaintenancePreviewCall.filters:type_name -> dockwell.v1.DockerCleanupFilters
+	448, // 484: dockwell.agent.v1.DockerMaintenancePreviewResult.targets:type_name -> dockwell.v1.DockerCleanupTarget
+	449, // 485: dockwell.agent.v1.DockerMaintenancePreviewResult.pause:type_name -> dockwell.v1.DockerCleanupPause
+	450, // 486: dockwell.agent.v1.CheckDockerNetworkCall.spec:type_name -> dockwell.resource.v1alpha1.Network
+	451, // 487: dockwell.agent.v1.CheckDockerNetworkResult.findings:type_name -> dockwell.v1.DockerNetworkFinding
+	249, // 488: dockwell.agent.v1.DockerArtifactControlCall.begin_upload:type_name -> dockwell.agent.v1.BeginDockerArtifactCall
+	248, // 489: dockwell.agent.v1.DockerArtifactControlCall.status:type_name -> dockwell.agent.v1.DockwellDockerArtifactEmpty
+	251, // 490: dockwell.agent.v1.DockerArtifactControlCall.receive:type_name -> dockwell.agent.v1.DockerArtifactStream
+	248, // 491: dockwell.agent.v1.DockerArtifactControlCall.seal:type_name -> dockwell.agent.v1.DockwellDockerArtifactEmpty
+	251, // 492: dockwell.agent.v1.DockerArtifactControlCall.send:type_name -> dockwell.agent.v1.DockerArtifactStream
+	248, // 493: dockwell.agent.v1.DockerArtifactControlCall.abort:type_name -> dockwell.agent.v1.DockwellDockerArtifactEmpty
+	250, // 494: dockwell.agent.v1.DockerArtifactControlCall.snapshot_folder:type_name -> dockwell.agent.v1.DockerArtifactFolder
+	452, // 495: dockwell.agent.v1.DockerArtifactControlCall.prepare_push:type_name -> dockwell.v1.DockerImageExport
+	248, // 496: dockwell.agent.v1.DockerArtifactControlCall.list:type_name -> dockwell.agent.v1.DockwellDockerArtifactEmpty
+	248, // 497: dockwell.agent.v1.DockerArtifactControlCall.discard_export:type_name -> dockwell.agent.v1.DockwellDockerArtifactEmpty
+	253, // 498: dockwell.agent.v1.DockerArtifactControlCall.pin:type_name -> dockwell.agent.v1.DockerArtifactPin
+	253, // 499: dockwell.agent.v1.DockerArtifactControlCall.release_pin:type_name -> dockwell.agent.v1.DockerArtifactPin
+	453, // 500: dockwell.agent.v1.BeginDockerArtifactCall.kind:type_name -> dockwell.v1.DockerArtifactKind
+	454, // 501: dockwell.agent.v1.DockerArtifactControlResult.artifact:type_name -> dockwell.v1.DockerArtifactInfo
+	455, // 502: dockwell.agent.v1.DockerArtifactControlResult.descriptor:type_name -> dockwell.v1.DockerRegistryDescriptor
+	456, // 503: dockwell.agent.v1.DockerArtifactControlResult.reason:type_name -> dockwell.v1.DockerImageReason
+	454, // 504: dockwell.agent.v1.DockerArtifactControlResult.artifacts:type_name -> dockwell.v1.DockerArtifactInfo
+	457, // 505: dockwell.agent.v1.DockerArtifactControlResult.space:type_name -> dockwell.v1.DockerArtifactSpace
+	253, // 506: dockwell.agent.v1.CheckDockerArtifactPinsRequest.pins:type_name -> dockwell.agent.v1.DockerArtifactPin
+	253, // 507: dockwell.agent.v1.CheckDockerArtifactPinsResponse.ended:type_name -> dockwell.agent.v1.DockerArtifactPin
+	253, // 508: dockwell.agent.v1.CheckDockerArtifactPinsResponse.absent:type_name -> dockwell.agent.v1.DockerArtifactPin
+	458, // 509: dockwell.agent.v1.DockerSettingsCall.check:type_name -> dockwell.resource.v1alpha1.DockerDaemon
+	459, // 510: dockwell.agent.v1.DockerSettingsResult.settings:type_name -> dockwell.v1.DockerSettings
+	460, // 511: dockwell.agent.v1.DockerSettingsResult.checked:type_name -> dockwell.v1.CheckDockerSettingsResponse
+	348, // 512: dockwell.agent.v1.ListSocketsResult.time:type_name -> google.protobuf.Timestamp
+	461, // 513: dockwell.agent.v1.ListSocketsResult.connections:type_name -> dockwell.v1.SocketConnection
+	462, // 514: dockwell.agent.v1.ProcessDetailResult.detail:type_name -> dockwell.v1.ProcessDetail
+	444, // 515: dockwell.agent.v1.DockerLifecyclePreviewCall.keys:type_name -> dockwell.v1.DockerObjectKey
+	463, // 516: dockwell.agent.v1.DockerLifecyclePreviewCall.action:type_name -> dockwell.v1.DockerContainerAction
+	464, // 517: dockwell.agent.v1.DockerLifecyclePreviewResult.targets:type_name -> dockwell.v1.DockerContainerTarget
+	267, // 518: dockwell.agent.v1.DatabaseImportControlCall.begin:type_name -> dockwell.agent.v1.DatabaseImportBegin
+	268, // 519: dockwell.agent.v1.DatabaseImportControlCall.receive:type_name -> dockwell.agent.v1.DatabaseImportReceive
+	269, // 520: dockwell.agent.v1.DatabaseImportControlCall.inspect:type_name -> dockwell.agent.v1.DatabaseImportInspect
+	270, // 521: dockwell.agent.v1.DatabaseImportControlCall.cancel:type_name -> dockwell.agent.v1.DatabaseImportCancel
+	465, // 522: dockwell.agent.v1.ListFileAccountsResult.response:type_name -> dockwell.v1.ListFileAccountsResponse
+	150, // 523: dockwell.agent.v1.ListFileAccountsResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	466, // 524: dockwell.agent.v1.ChangeFileAccessCall.change:type_name -> dockwell.v1.FileAccessChange
+	467, // 525: dockwell.agent.v1.ChangeFileAccessResult.response:type_name -> dockwell.v1.ChangeFileAccessResponse
+	150, // 526: dockwell.agent.v1.ChangeFileAccessResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	468, // 527: dockwell.agent.v1.CalculateFolderSizeResult.response:type_name -> dockwell.v1.CalculateFolderSizeResponse
+	150, // 528: dockwell.agent.v1.CalculateFolderSizeResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	469, // 529: dockwell.agent.v1.SearchFilesResult.response:type_name -> dockwell.v1.SearchFilesResponse
+	150, // 530: dockwell.agent.v1.SearchFilesResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	344, // 531: dockwell.agent.v1.DownloadFileFromURLResult.job:type_name -> dockwell.v1.ArchiveJob
+	150, // 532: dockwell.agent.v1.DownloadFileFromURLResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	344, // 533: dockwell.agent.v1.CancelFileDownloadResult.job:type_name -> dockwell.v1.ArchiveJob
+	150, // 534: dockwell.agent.v1.CancelFileDownloadResult.refusal:type_name -> dockwell.agent.v1.FileRefusal
+	348, // 535: dockwell.agent.v1.RenewCertificateResult.previous_expire_time:type_name -> google.protobuf.Timestamp
+	348, // 536: dockwell.agent.v1.ReadCertificateResult.not_before:type_name -> google.protobuf.Timestamp
+	348, // 537: dockwell.agent.v1.ReadCertificateResult.not_after:type_name -> google.protobuf.Timestamp
+	303, // 538: dockwell.agent.v1.MeshDesired.peers:type_name -> dockwell.agent.v1.MeshPeer
+	304, // 539: dockwell.agent.v1.MeshDesired.release_allocations:type_name -> dockwell.agent.v1.MeshNetwork
+	302, // 540: dockwell.agent.v1.MeshDesired.ingress:type_name -> dockwell.agent.v1.MeshIngress
+	306, // 541: dockwell.agent.v1.MeshDesired.path_probes:type_name -> dockwell.agent.v1.MeshPathProbeConfig
+	299, // 542: dockwell.agent.v1.MeshDesired.dns_records:type_name -> dockwell.agent.v1.MeshDNSRecord
+	300, // 543: dockwell.agent.v1.MeshDesired.transit:type_name -> dockwell.agent.v1.MeshTransit
+	296, // 544: dockwell.agent.v1.MeshDesired.path_lease:type_name -> dockwell.agent.v1.MeshPathLease
+	294, // 545: dockwell.agent.v1.MeshDesired.port_paths:type_name -> dockwell.agent.v1.MeshPortPath
+	321, // 546: dockwell.agent.v1.MeshDesired.database_leases:type_name -> dockwell.agent.v1.DatabaseLeaseDesired
+	2,   // 547: dockwell.agent.v1.MeshPortPathState.problem:type_name -> dockwell.agent.v1.MeshPortPathProblem
+	293, // 548: dockwell.agent.v1.MeshPathLease.settled:type_name -> dockwell.agent.v1.MeshDesired
+	298, // 549: dockwell.agent.v1.MeshPathLease.trial_peers:type_name -> dockwell.agent.v1.MeshPathTrialPeer
+	297, // 550: dockwell.agent.v1.MeshPathLease.shadow_legs:type_name -> dockwell.agent.v1.MeshShadowLeg
+	298, // 551: dockwell.agent.v1.MeshPathLease.restore_peers:type_name -> dockwell.agent.v1.MeshPathTrialPeer
+	303, // 552: dockwell.agent.v1.MeshTransit.peers:type_name -> dockwell.agent.v1.MeshPeer
+	301, // 553: dockwell.agent.v1.MeshTransit.pairs:type_name -> dockwell.agent.v1.MeshTransitPair
+	303, // 554: dockwell.agent.v1.MeshTransit.restricted_peers:type_name -> dockwell.agent.v1.MeshPeer
+	304, // 555: dockwell.agent.v1.MeshPeer.networks:type_name -> dockwell.agent.v1.MeshNetwork
+	313, // 556: dockwell.agent.v1.MeshPeer.links:type_name -> dockwell.agent.v1.MeshLink
+	312, // 557: dockwell.agent.v1.MeshReport.peers:type_name -> dockwell.agent.v1.MeshHandshake
+	304, // 558: dockwell.agent.v1.MeshReport.networks:type_name -> dockwell.agent.v1.MeshNetwork
+	304, // 559: dockwell.agent.v1.MeshReport.allocations:type_name -> dockwell.agent.v1.MeshNetwork
+	309, // 560: dockwell.agent.v1.MeshReport.path_results:type_name -> dockwell.agent.v1.MeshPathProbeResult
+	311, // 561: dockwell.agent.v1.MeshReport.dns_observations:type_name -> dockwell.agent.v1.MeshDNSObservation
+	310, // 562: dockwell.agent.v1.MeshReport.path_receipts:type_name -> dockwell.agent.v1.MeshPathReceipt
+	295, // 563: dockwell.agent.v1.MeshReport.port_paths:type_name -> dockwell.agent.v1.MeshPortPathState
+	307, // 564: dockwell.agent.v1.MeshPathProbeConfig.peers:type_name -> dockwell.agent.v1.MeshPathProbePeer
+	308, // 565: dockwell.agent.v1.MeshPathProbePeer.endpoints:type_name -> dockwell.agent.v1.MeshPathProbeEndpoint
+	308, // 566: dockwell.agent.v1.MeshPathProbeResult.endpoint:type_name -> dockwell.agent.v1.MeshPathProbeEndpoint
+	5,   // 567: dockwell.agent.v1.PostgresReplicaCall.operation:type_name -> dockwell.agent.v1.PostgresReplicaCall.Operation
+	470, // 568: dockwell.agent.v1.PostgresReplicaCall.replica:type_name -> dockwell.resource.v1alpha1.PostgresReplica
+	315, // 569: dockwell.agent.v1.PostgresReplicaCall.cache_acl:type_name -> dockwell.agent.v1.ReplicaCacheACL
+	340, // 570: dockwell.agent.v1.ReplicaCacheACL.users:type_name -> dockwell.agent.v1.ReplicaCacheACL.User
+	341, // 571: dockwell.agent.v1.FleetImagePrepare.peers:type_name -> dockwell.agent.v1.FleetImagePrepare.PeersEntry
+	345, // 572: dockwell.agent.v1.FleetImageCall.resource:type_name -> dockwell.v1.ResourceRef
+	6,   // 573: dockwell.agent.v1.FleetVolumeCall.operation:type_name -> dockwell.agent.v1.FleetVolumeCall.Operation
+	36,  // 574: dockwell.agent.v1.CommitControlUndoRequest.generation:type_name -> dockwell.agent.v1.Generation
+	342, // 575: dockwell.agent.v1.PreviewAllocation.sleep_after:type_name -> dockwell.agent.v1.PreviewAllocation.SleepAfterEntry
+	333, // 576: dockwell.agent.v1.PreviewAllocations.projects:type_name -> dockwell.agent.v1.PreviewAllocation
+	337, // 577: dockwell.agent.v1.PreviewSleep.previews:type_name -> dockwell.agent.v1.PreviewSleepState
+	348, // 578: dockwell.agent.v1.PreviewSleepState.last_request:type_name -> google.protobuf.Timestamp
+	348, // 579: dockwell.agent.v1.PreviewSleepState.sleeps_at:type_name -> google.protobuf.Timestamp
+	47,  // 580: dockwell.agent.v1.AgentService.Join:input_type -> dockwell.agent.v1.JoinRequest
+	49,  // 581: dockwell.agent.v1.AgentService.RenewCertificate:input_type -> dockwell.agent.v1.RenewCertificateRequest
+	7,   // 582: dockwell.agent.v1.AgentService.Connect:input_type -> dockwell.agent.v1.ConnectRequest
+	195, // 583: dockwell.agent.v1.AgentService.SendLogs:input_type -> dockwell.agent.v1.SendLogsRequest
+	112, // 584: dockwell.agent.v1.AgentService.Terminal:input_type -> dockwell.agent.v1.TerminalRequest
+	180, // 585: dockwell.agent.v1.AgentService.ReceiveFile:input_type -> dockwell.agent.v1.ReceiveFileRequest
+	182, // 586: dockwell.agent.v1.AgentService.SendFile:input_type -> dockwell.agent.v1.SendFileRequest
+	110, // 587: dockwell.agent.v1.AgentService.Forward:input_type -> dockwell.agent.v1.ForwardRequest
+	254, // 588: dockwell.agent.v1.AgentService.CheckDockerArtifactPins:input_type -> dockwell.agent.v1.CheckDockerArtifactPinsRequest
+	39,  // 589: dockwell.agent.v1.AgentService.ReceiveControl:input_type -> dockwell.agent.v1.ReceiveControlRequest
+	42,  // 590: dockwell.agent.v1.AgentService.FinishControlMove:input_type -> dockwell.agent.v1.FinishControlMoveRequest
+	44,  // 591: dockwell.agent.v1.AgentService.UndoControlMove:input_type -> dockwell.agent.v1.UndoControlMoveRequest
+	329, // 592: dockwell.agent.v1.AgentService.CommitControlUndo:input_type -> dockwell.agent.v1.CommitControlUndoRequest
+	48,  // 593: dockwell.agent.v1.AgentService.Join:output_type -> dockwell.agent.v1.JoinResponse
+	50,  // 594: dockwell.agent.v1.AgentService.RenewCertificate:output_type -> dockwell.agent.v1.RenewCertificateResponse
+	30,  // 595: dockwell.agent.v1.AgentService.Connect:output_type -> dockwell.agent.v1.ConnectResponse
+	196, // 596: dockwell.agent.v1.AgentService.SendLogs:output_type -> dockwell.agent.v1.SendLogsResponse
+	113, // 597: dockwell.agent.v1.AgentService.Terminal:output_type -> dockwell.agent.v1.TerminalResponse
+	181, // 598: dockwell.agent.v1.AgentService.ReceiveFile:output_type -> dockwell.agent.v1.ReceiveFileResponse
+	183, // 599: dockwell.agent.v1.AgentService.SendFile:output_type -> dockwell.agent.v1.SendFileResponse
+	111, // 600: dockwell.agent.v1.AgentService.Forward:output_type -> dockwell.agent.v1.ForwardResponse
+	255, // 601: dockwell.agent.v1.AgentService.CheckDockerArtifactPins:output_type -> dockwell.agent.v1.CheckDockerArtifactPinsResponse
+	40,  // 602: dockwell.agent.v1.AgentService.ReceiveControl:output_type -> dockwell.agent.v1.ReceiveControlResponse
+	43,  // 603: dockwell.agent.v1.AgentService.FinishControlMove:output_type -> dockwell.agent.v1.FinishControlMoveResponse
+	45,  // 604: dockwell.agent.v1.AgentService.UndoControlMove:output_type -> dockwell.agent.v1.UndoControlMoveResponse
+	330, // 605: dockwell.agent.v1.AgentService.CommitControlUndo:output_type -> dockwell.agent.v1.CommitControlUndoResponse
+	593, // [593:606] is the sub-list for method output_type
+	580, // [580:593] is the sub-list for method input_type
+	580, // [580:580] is the sub-list for extension type_name
+	580, // [580:580] is the sub-list for extension extendee
+	0,   // [0:580] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_agent_v1_agent_proto_init() }
@@ -33463,6 +33903,7 @@ func file_dockwell_agent_v1_agent_proto_init() {
 	}
 	file_dockwell_agent_v1_agent_proto_msgTypes[0].OneofWrappers = []any{
 		(*ConnectRequest_Hello)(nil),
+		(*ConnectRequest_PreviewSleep)(nil),
 		(*ConnectRequest_Stats)(nil),
 		(*ConnectRequest_Result)(nil),
 		(*ConnectRequest_Draining)(nil),
@@ -33504,6 +33945,8 @@ func file_dockwell_agent_v1_agent_proto_init() {
 	}
 	file_dockwell_agent_v1_agent_proto_msgTypes[44].OneofWrappers = []any{
 		(*Call_Plan)(nil),
+		(*Call_PreviewAllocations)(nil),
+		(*Call_PreviewPower)(nil),
 		(*Call_Apply)(nil),
 		(*Call_Observe)(nil),
 		(*Call_LogSources)(nil),
@@ -33632,6 +34075,7 @@ func file_dockwell_agent_v1_agent_proto_init() {
 	file_dockwell_agent_v1_agent_proto_msgTypes[207].OneofWrappers = []any{
 		(*CallResult_Error)(nil),
 		(*CallResult_Plan)(nil),
+		(*CallResult_PreviewSleep)(nil),
 		(*CallResult_Apply)(nil),
 		(*CallResult_Observe)(nil),
 		(*CallResult_LogSources)(nil),
@@ -33777,7 +34221,7 @@ func file_dockwell_agent_v1_agent_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_agent_v1_agent_proto_rawDesc), len(file_dockwell_agent_v1_agent_proto_rawDesc)),
 			NumEnums:      7,
-			NumMessages:   330,
+			NumMessages:   336,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

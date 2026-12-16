@@ -6544,6 +6544,10 @@ type PreviewPolicy struct {
 	IncludeDrafts bool `protobuf:"varint,11,opt,name=include_drafts,json=includeDrafts,proto3" json:"include_drafts,omitempty"`
 	// Engine-written user ID of the person who last saved this policy (ADR 0139, section 7).
 	EditorUserId string `protobuf:"bytes,12,opt,name=editor_user_id,json=editorUserId,proto3" json:"editor_user_id,omitempty"`
+	// Idle time before a preview sleeps, such as "30m" (default), "1h", or "off".
+	SleepAfter string `protobuf:"bytes,17,opt,name=sleep_after,json=sleepAfter,proto3" json:"sleep_after,omitempty"`
+	// Memory for this project's awake previews on the server in GiB (default 4).
+	MemoryGib uint32 `protobuf:"varint,18,opt,name=memory_gib,json=memoryGib,proto3" json:"memory_gib,omitempty"`
 	// Engine-written snapshot of the effective editor's grants when they last saved this policy.
 	EditorGrants []*PreviewGrant `protobuf:"bytes,13,rep,name=editor_grants,json=editorGrants,proto3" json:"editor_grants,omitempty"`
 	// Engine-written opaque IDs of sealed preview_shared_values records for this source
@@ -6671,6 +6675,20 @@ func (x *PreviewPolicy) GetEditorUserId() string {
 	return ""
 }
 
+func (x *PreviewPolicy) GetSleepAfter() string {
+	if x != nil {
+		return x.SleepAfter
+	}
+	return ""
+}
+
+func (x *PreviewPolicy) GetMemoryGib() uint32 {
+	if x != nil {
+		return x.MemoryGib
+	}
+	return 0
+}
+
 func (x *PreviewPolicy) GetEditorGrants() []*PreviewGrant {
 	if x != nil {
 		return x.EditorGrants
@@ -6783,6 +6801,8 @@ type Service struct {
 	// OnServer strips it so changing failover settings never recreates the
 	// container.
 	DatabaseFailover *DatabaseFailover `protobuf:"bytes,690,opt,name=database_failover,json=databaseFailover,proto3" json:"database_failover,omitempty"`
+	// Idle time for this preview, from its source policy. Never set on ordinary services.
+	SleepAfter string `protobuf:"bytes,752,opt,name=sleep_after,json=sleepAfter,proto3" json:"sleep_after,omitempty"`
 	// Engine-written marker for a service running in a preview environment (ADR 0139).
 	// Preview containers get no anonymous volumes, enforce exact planned named mounts
 	// before start, and never carry old mounts across replacement.
@@ -6905,6 +6925,13 @@ func (x *Service) GetDatabaseFailover() *DatabaseFailover {
 		return x.DatabaseFailover
 	}
 	return nil
+}
+
+func (x *Service) GetSleepAfter() string {
+	if x != nil {
+		return x.SleepAfter
+	}
+	return ""
 }
 
 func (x *Service) GetPreview() bool {
@@ -17194,7 +17221,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\fPreviewGrant\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x01 \x01(\tR\tprojectId\x12\x12\n" +
-	"\x04role\x18\x02 \x01(\tR\x04role\"\x84\x05\n" +
+	"\x04role\x18\x02 \x01(\tR\x04role\"\xc4\x05\n" +
 	"\rPreviewPolicy\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x16\n" +
 	"\x06server\x18\x02 \x01(\tR\x06server\x12\x12\n" +
@@ -17208,11 +17235,15 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x05label\x18\n" +
 	" \x01(\tR\x05label\x12%\n" +
 	"\x0einclude_drafts\x18\v \x01(\bR\rincludeDrafts\x12.\n" +
-	"\x0eeditor_user_id\x18\f \x01(\tB\b\xe2A\x01\x03\xd0\xf3\x18\x01R\feditorUserId\x12W\n" +
+	"\x0eeditor_user_id\x18\f \x01(\tB\b\xe2A\x01\x03\xd0\xf3\x18\x01R\feditorUserId\x12\x1f\n" +
+	"\vsleep_after\x18\x11 \x01(\tR\n" +
+	"sleepAfter\x12\x1d\n" +
+	"\n" +
+	"memory_gib\x18\x12 \x01(\rR\tmemoryGib\x12W\n" +
 	"\reditor_grants\x18\r \x03(\v2(.dockwell.resource.v1alpha1.PreviewGrantB\b\xe2A\x01\x03\xd0\xf3\x18\x01R\feditorGrants\x122\n" +
 	"\x10shared_value_ids\x18\x0e \x03(\tB\b\xe2A\x01\x03\xd0\xf3\x18\x01R\x0esharedValueIds\x12\x12\n" +
 	"\x04seed\x18\x0f \x01(\bR\x04seed\x12$\n" +
-	"\x0eseed_limit_gib\x18\x10 \x01(\rR\fseedLimitGib\"\xcf\a\n" +
+	"\x0eseed_limit_gib\x18\x10 \x01(\rR\fseedLimitGib\"\xfb\a\n" +
 	"\aService\x129\n" +
 	"\x03app\x18\x01 \x01(\v2%.dockwell.resource.v1alpha1.ContainerH\x00R\x03app\x12P\n" +
 	"\tvariables\x18\x02 \x03(\v22.dockwell.resource.v1alpha1.Service.VariablesEntryR\tvariables\x12J\n" +
@@ -17225,7 +17256,9 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\tshown_env\x18\xb4\x01 \x03(\tR\bshownEnv\x12%\n" +
 	"\rarchitectures\x18\xbe\x01 \x03(\tR\rarchitectures\x12D\n" +
 	"\tplacement\x18\xa4\x03 \x01(\v2%.dockwell.resource.v1alpha1.PlacementR\tplacement\x12Z\n" +
-	"\x11database_failover\x18\xb2\x05 \x01(\v2,.dockwell.resource.v1alpha1.DatabaseFailoverR\x10databaseFailover\x12#\n" +
+	"\x11database_failover\x18\xb2\x05 \x01(\v2,.dockwell.resource.v1alpha1.DatabaseFailoverR\x10databaseFailover\x12*\n" +
+	"\vsleep_after\x18\xf0\x05 \x01(\tB\b\xe2A\x01\x03\xd0\xf3\x18\x01R\n" +
+	"sleepAfter\x12#\n" +
 	"\apreview\x18\xee\x05 \x01(\bB\b\xe2A\x01\x03\xd0\xf3\x18\x01R\apreview\x1a<\n" +
 	"\x0eVariablesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +

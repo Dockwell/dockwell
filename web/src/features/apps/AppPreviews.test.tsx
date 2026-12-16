@@ -121,7 +121,7 @@ describe("App · Previews tab (ADR 0139)", () => {
 
     expect(await screen.findByRole("heading", { name: /#42 Add express checkout/ })).toBeVisible();
     expect(screen.getByText("Waiting for approval")).toBeVisible();
-    expect(screen.getByText("1 open · 4 of 5 slots free")).toBeVisible();
+    expect(screen.getByText("1 open · 0 awake · 4 of 5 slots free")).toBeVisible();
     expect(screen.getByText("Preview rules")).toBeVisible();
     expect(screen.getByText("acme/web")).toBeVisible();
 
@@ -144,6 +144,135 @@ describe("App · Previews tab (ADR 0139)", () => {
     expect(approveCalls[0]?.id).toBe("pvw_same_repo");
     expect(approveCalls[0]?.commit).toBe(sha);
     expect(approveCalls[0]?.capabilities).toEqual(["deploy"]);
+  });
+
+  it("shows why a preview cannot sleep or wake and opens rules for an editor", async () => {
+    const user = userEvent.setup();
+    const previews = ["over_budget", "manual_stop", "health_failed", "interrupted", "recovery_pending"].map(
+      (sleepReason, i) =>
+        create(PreviewSchema, {
+          id: `pvw_${i}`,
+          branch: `branch-${i}`,
+          projectId: "prj_1",
+          sourceEnvironmentId: ENV,
+          state: i === 1 ? PreviewState.WAITING : PreviewState.ACTIVE,
+          asleep: i > 0,
+          sleepReason,
+          sleepRequiredBytes: 1610612736n,
+          sleepAllocationGib: 1,
+        }),
+    );
+    renderAt(
+      "/apps/svc_web/previews",
+      baseApi({
+        previews: {
+          listPreviews: () => ({
+            previews,
+            sourceEnvironmentId: ENV,
+            sourceEnvironmentName: "staging",
+            policy: enabledPolicy,
+            activeCount: 3,
+          }),
+        },
+      }),
+    );
+    expect(await screen.findByText("Won't sleep: needs 1.5 GiB, allocation is 1 GiB")).toBeVisible();
+    expect(screen.getByText("Stopped by a person. Choose Wake to start the containers")).toBeVisible();
+    expect(screen.getByText("Asleep. Health checks failed during wake")).toBeVisible();
+    expect(screen.getByText("Wake interrupted. The next request will try again")).toBeVisible();
+    expect(screen.getByText("Asleep. The agent is restoring preview state")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Edit rules" }));
+    expect(await screen.findByRole("dialog", { name: "Preview rules" })).toBeVisible();
+  });
+
+  it("requires confirmation before starting person-stopped containers on a waiting preview", async () => {
+    const user = userEvent.setup();
+    const calls: boolean[] = [];
+    const preview = create(PreviewSchema, {
+      id: "pvw_42",
+      projectId: "prj_1",
+      sourceEnvironmentId: ENV,
+      branch: "checkout",
+      pullRequest: 42,
+      state: PreviewState.WAITING,
+      waitingReasonCode: "deploy_failed",
+      asleep: true,
+      sleepReason: "manual_stop",
+    });
+    renderAt(
+      "/apps/svc_web/previews",
+      baseApi({
+        previews: {
+          listPreviews: () => ({ previews: [preview], policy: enabledPolicy }),
+          wakePreview: (req) => {
+            calls.push(req.startStopped);
+            preview.asleep = false;
+            preview.sleepReason = "";
+            return { preview };
+          },
+        },
+      }),
+    );
+    const open = async () => {
+      await user.click(await screen.findByRole("button", { name: "More actions for pull request 42" }));
+      await user.click(await screen.findByRole("menuitem", { name: "Wake" }));
+      return screen.findByRole("dialog", { name: "Start containers a person stopped?" });
+    };
+    await user.click(within(await open()).getByRole("button", { name: "Cancel" }));
+    expect(calls).toEqual([]);
+    await user.click(within(await open()).getByRole("button", { name: "Start containers" }));
+    expect(calls).toEqual([true]);
+  });
+
+  it("sleeps and wakes from the menu, keeping the preview slot and URL", async () => {
+    const user = userEvent.setup();
+    const calls: string[] = [];
+    const preview = create(PreviewSchema, {
+      id: "pvw_42",
+      projectId: "prj_1",
+      sourceEnvironmentId: ENV,
+      environmentId: "env_pr42",
+      environmentName: "pr42",
+      branch: "checkout",
+      generation: 1,
+      state: PreviewState.ACTIVE,
+      pullRequest: 42,
+      pullRequestTitle: "Checkout",
+      urls: ["https://checkout.preview.example.com"],
+      sleepsAt: timestampFromDate(new Date("2026-12-15T10:00:00Z")),
+    });
+    const { container } = renderAt(
+      "/apps/svc_web/previews",
+      baseApi({
+        previews: {
+          listPreviews: () => ({ previews: [preview], policy: enabledPolicy, activeCount: 1 }),
+          sleepPreview: (req) => {
+            calls.push(`sleep ${req.id}`);
+            preview.asleep = true;
+            return { preview };
+          },
+          wakePreview: (req) => {
+            expect(req.startStopped).toBe(false);
+            calls.push(`wake ${req.id}`);
+            preview.asleep = false;
+            return { preview };
+          },
+        },
+      }),
+    );
+    expect(await screen.findByText(/Awake, sleeps at/)).toBeVisible();
+    expect(screen.getByText("1 open · 1 awake · 4 of 5 slots free")).toBeVisible();
+    const actions = screen.getByRole("button", { name: "More actions for pull request 42" });
+    await user.click(actions);
+    await user.click(await screen.findByRole("menuitem", { name: "Sleep" }));
+    expect(await screen.findByText("Asleep, wakes on request")).toBeVisible();
+    expect(screen.getByText("1 open · 0 awake · 4 of 5 slots free")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open" })).toHaveAttribute("href", preview.urls[0]);
+    await expectAccessible(container);
+    await user.click(actions);
+    await user.click(await screen.findByRole("menuitem", { name: "Wake" }));
+    expect(await screen.findByText(/Awake, sleeps at/)).toBeVisible();
+    expect(calls).toEqual(["sleep pvw_42", "wake pvw_42"]);
   });
 
   it("hides shared-values and seed for fork PRs and completes passkey step-up before approving", async () => {

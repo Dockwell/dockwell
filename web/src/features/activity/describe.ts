@@ -65,6 +65,11 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
       if (event.kind === EventKind.HEALTH && !event.cloudflare) return describeHealth(event, i18n);
       if (event.kind === EventKind.PUSH) return describePush(event, i18n);
       if (event.kind === EventKind.ALERT) return describeAlert(event, i18n);
+      if (event.preview) {
+        const name = event.preview.environmentName;
+        if (event.action === "preview.slept") return { title: t`Preview ${name} went to sleep`, icon: "moon" };
+        if (event.action === "preview.woke") return { title: t`Preview ${name} woke up`, icon: "sun" };
+      }
       const copyPlace = event.controlBackup?.place;
       switch (event.action) {
         case "fleet.address_only_retired": {

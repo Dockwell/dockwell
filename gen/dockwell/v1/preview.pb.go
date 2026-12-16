@@ -228,9 +228,19 @@ type Preview struct {
 	// HTML URL of the GitHub pull request comment for this preview, if posted.
 	CommentUrl string `protobuf:"bytes,39,opt,name=comment_url,json=commentUrl,proto3" json:"comment_url,omitempty"`
 	// One result per database in this generation.
-	Seed          []*PreviewSeed `protobuf:"bytes,40,rep,name=seed,proto3" json:"seed,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Seed []*PreviewSeed `protobuf:"bytes,40,rep,name=seed,proto3" json:"seed,omitempty"`
+	// True while the agent holds the routes for wake on request.
+	Asleep bool `protobuf:"varint,41,opt,name=asleep,proto3" json:"asleep,omitempty"`
+	// Last request observed on any of the preview's routes.
+	LastRequest *timestamppb.Timestamp `protobuf:"bytes,42,opt,name=last_request,json=lastRequest,proto3" json:"last_request,omitempty"`
+	// Next idle sleep deadline. Absent when asleep or idle sleep is off.
+	SleepsAt *timestamppb.Timestamp `protobuf:"bytes,43,opt,name=sleeps_at,json=sleepsAt,proto3" json:"sleeps_at,omitempty"`
+	// manual_stop, health_failed, interrupted, recovery_pending or over_budget.
+	SleepReason        string `protobuf:"bytes,44,opt,name=sleep_reason,json=sleepReason,proto3" json:"sleep_reason,omitempty"`
+	SleepRequiredBytes uint64 `protobuf:"varint,45,opt,name=sleep_required_bytes,json=sleepRequiredBytes,proto3" json:"sleep_required_bytes,omitempty"`
+	SleepAllocationGib uint32 `protobuf:"varint,46,opt,name=sleep_allocation_gib,json=sleepAllocationGib,proto3" json:"sleep_allocation_gib,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *Preview) Reset() {
@@ -541,6 +551,48 @@ func (x *Preview) GetSeed() []*PreviewSeed {
 		return x.Seed
 	}
 	return nil
+}
+
+func (x *Preview) GetAsleep() bool {
+	if x != nil {
+		return x.Asleep
+	}
+	return false
+}
+
+func (x *Preview) GetLastRequest() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastRequest
+	}
+	return nil
+}
+
+func (x *Preview) GetSleepsAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.SleepsAt
+	}
+	return nil
+}
+
+func (x *Preview) GetSleepReason() string {
+	if x != nil {
+		return x.SleepReason
+	}
+	return ""
+}
+
+func (x *Preview) GetSleepRequiredBytes() uint64 {
+	if x != nil {
+		return x.SleepRequiredBytes
+	}
+	return 0
+}
+
+func (x *Preview) GetSleepAllocationGib() uint32 {
+	if x != nil {
+		return x.SleepAllocationGib
+	}
+	return 0
 }
 
 // PreviewSeed describes a verified seed or explains why the database started empty.
@@ -1290,6 +1342,215 @@ func (x *ClosePreviewResponse) GetChange() *Change {
 	return nil
 }
 
+// SleepPreviewRequest selects an active preview.
+type SleepPreviewRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Preview ID, environment name or pull request number.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Project name or ID.
+	Project       string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SleepPreviewRequest) Reset() {
+	*x = SleepPreviewRequest{}
+	mi := &file_dockwell_v1_preview_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SleepPreviewRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SleepPreviewRequest) ProtoMessage() {}
+
+func (x *SleepPreviewRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_preview_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SleepPreviewRequest.ProtoReflect.Descriptor instead.
+func (*SleepPreviewRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *SleepPreviewRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *SleepPreviewRequest) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+// SleepPreviewResponse gives the state reported by the server.
+type SleepPreviewResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Preview       *Preview               `protobuf:"bytes,1,opt,name=preview,proto3" json:"preview,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SleepPreviewResponse) Reset() {
+	*x = SleepPreviewResponse{}
+	mi := &file_dockwell_v1_preview_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SleepPreviewResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SleepPreviewResponse) ProtoMessage() {}
+
+func (x *SleepPreviewResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_preview_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SleepPreviewResponse.ProtoReflect.Descriptor instead.
+func (*SleepPreviewResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *SleepPreviewResponse) GetPreview() *Preview {
+	if x != nil {
+		return x.Preview
+	}
+	return nil
+}
+
+// WakePreviewRequest selects an active preview or a sleeping one awaiting a fix.
+type WakePreviewRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Preview ID, environment name or pull request number.
+	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Project name or ID.
+	Project string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
+	// A source editor confirmed starting containers stopped by a person.
+	StartStopped  bool `protobuf:"varint,3,opt,name=start_stopped,json=startStopped,proto3" json:"start_stopped,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WakePreviewRequest) Reset() {
+	*x = WakePreviewRequest{}
+	mi := &file_dockwell_v1_preview_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WakePreviewRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WakePreviewRequest) ProtoMessage() {}
+
+func (x *WakePreviewRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_preview_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WakePreviewRequest.ProtoReflect.Descriptor instead.
+func (*WakePreviewRequest) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *WakePreviewRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *WakePreviewRequest) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *WakePreviewRequest) GetStartStopped() bool {
+	if x != nil {
+		return x.StartStopped
+	}
+	return false
+}
+
+// WakePreviewResponse gives the state reported by the server.
+type WakePreviewResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Preview       *Preview               `protobuf:"bytes,1,opt,name=preview,proto3" json:"preview,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WakePreviewResponse) Reset() {
+	*x = WakePreviewResponse{}
+	mi := &file_dockwell_v1_preview_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WakePreviewResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WakePreviewResponse) ProtoMessage() {}
+
+func (x *WakePreviewResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_preview_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WakePreviewResponse.ProtoReflect.Descriptor instead.
+func (*WakePreviewResponse) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *WakePreviewResponse) GetPreview() *Preview {
+	if x != nil {
+		return x.Preview
+	}
+	return nil
+}
+
 // PlanPreviewPolicyRequest asks to plan setting preview rules on a source environment.
 type PlanPreviewPolicyRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1305,6 +1566,10 @@ type PlanPreviewPolicyRequest struct {
 	Zone string `protobuf:"bytes,5,opt,name=zone,proto3" json:"zone,omitempty"`
 	// Days a preview lives after its last deploy (1 to 30, default 7).
 	TtlDays uint32 `protobuf:"varint,6,opt,name=ttl_days,json=ttlDays,proto3" json:"ttl_days,omitempty"`
+	// Idle time before a preview sleeps, such as "30m" (default), "1h", or "off".
+	SleepAfter string `protobuf:"bytes,17,opt,name=sleep_after,json=sleepAfter,proto3" json:"sleep_after,omitempty"`
+	// Memory for this project's awake previews on the server in GiB (default 4).
+	MemoryGib uint32 `protobuf:"varint,18,opt,name=memory_gib,json=memoryGib,proto3" json:"memory_gib,omitempty"`
 	// Maximum concurrent previews for this project (1 to 20, default 5).
 	MaxPreviews uint32 `protobuf:"varint,7,opt,name=max_previews,json=maxPreviews,proto3" json:"max_previews,omitempty"`
 	// DNS provider name for preview routes and the zone's wildcard certificate.
@@ -1331,7 +1596,7 @@ type PlanPreviewPolicyRequest struct {
 
 func (x *PlanPreviewPolicyRequest) Reset() {
 	*x = PlanPreviewPolicyRequest{}
-	mi := &file_dockwell_v1_preview_proto_msgTypes[12]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1343,7 +1608,7 @@ func (x *PlanPreviewPolicyRequest) String() string {
 func (*PlanPreviewPolicyRequest) ProtoMessage() {}
 
 func (x *PlanPreviewPolicyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_preview_proto_msgTypes[12]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1356,7 +1621,7 @@ func (x *PlanPreviewPolicyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanPreviewPolicyRequest.ProtoReflect.Descriptor instead.
 func (*PlanPreviewPolicyRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{12}
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *PlanPreviewPolicyRequest) GetId() string {
@@ -1397,6 +1662,20 @@ func (x *PlanPreviewPolicyRequest) GetZone() string {
 func (x *PlanPreviewPolicyRequest) GetTtlDays() uint32 {
 	if x != nil {
 		return x.TtlDays
+	}
+	return 0
+}
+
+func (x *PlanPreviewPolicyRequest) GetSleepAfter() string {
+	if x != nil {
+		return x.SleepAfter
+	}
+	return ""
+}
+
+func (x *PlanPreviewPolicyRequest) GetMemoryGib() uint32 {
+	if x != nil {
+		return x.MemoryGib
 	}
 	return 0
 }
@@ -1482,7 +1761,7 @@ type PlanPreviewPolicyResponse struct {
 
 func (x *PlanPreviewPolicyResponse) Reset() {
 	*x = PlanPreviewPolicyResponse{}
-	mi := &file_dockwell_v1_preview_proto_msgTypes[13]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1494,7 +1773,7 @@ func (x *PlanPreviewPolicyResponse) String() string {
 func (*PlanPreviewPolicyResponse) ProtoMessage() {}
 
 func (x *PlanPreviewPolicyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_preview_proto_msgTypes[13]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1507,7 +1786,7 @@ func (x *PlanPreviewPolicyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanPreviewPolicyResponse.ProtoReflect.Descriptor instead.
 func (*PlanPreviewPolicyResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{13}
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *PlanPreviewPolicyResponse) GetChange() *Change {
@@ -1545,7 +1824,7 @@ type ApprovePreviewRequest struct {
 
 func (x *ApprovePreviewRequest) Reset() {
 	*x = ApprovePreviewRequest{}
-	mi := &file_dockwell_v1_preview_proto_msgTypes[14]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1557,7 +1836,7 @@ func (x *ApprovePreviewRequest) String() string {
 func (*ApprovePreviewRequest) ProtoMessage() {}
 
 func (x *ApprovePreviewRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_preview_proto_msgTypes[14]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1570,7 +1849,7 @@ func (x *ApprovePreviewRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApprovePreviewRequest.ProtoReflect.Descriptor instead.
 func (*ApprovePreviewRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{14}
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ApprovePreviewRequest) GetId() string {
@@ -1626,7 +1905,7 @@ type ApprovePreviewResponse struct {
 
 func (x *ApprovePreviewResponse) Reset() {
 	*x = ApprovePreviewResponse{}
-	mi := &file_dockwell_v1_preview_proto_msgTypes[15]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1638,7 +1917,7 @@ func (x *ApprovePreviewResponse) String() string {
 func (*ApprovePreviewResponse) ProtoMessage() {}
 
 func (x *ApprovePreviewResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_preview_proto_msgTypes[15]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1651,7 +1930,7 @@ func (x *ApprovePreviewResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApprovePreviewResponse.ProtoReflect.Descriptor instead.
 func (*ApprovePreviewResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{15}
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ApprovePreviewResponse) GetPreview() *Preview {
@@ -1685,7 +1964,7 @@ type RevokePreviewAuthorizationRequest struct {
 
 func (x *RevokePreviewAuthorizationRequest) Reset() {
 	*x = RevokePreviewAuthorizationRequest{}
-	mi := &file_dockwell_v1_preview_proto_msgTypes[16]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1697,7 +1976,7 @@ func (x *RevokePreviewAuthorizationRequest) String() string {
 func (*RevokePreviewAuthorizationRequest) ProtoMessage() {}
 
 func (x *RevokePreviewAuthorizationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_preview_proto_msgTypes[16]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1710,7 +1989,7 @@ func (x *RevokePreviewAuthorizationRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use RevokePreviewAuthorizationRequest.ProtoReflect.Descriptor instead.
 func (*RevokePreviewAuthorizationRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{16}
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *RevokePreviewAuthorizationRequest) GetId() string {
@@ -1751,7 +2030,7 @@ type RevokePreviewAuthorizationResponse struct {
 
 func (x *RevokePreviewAuthorizationResponse) Reset() {
 	*x = RevokePreviewAuthorizationResponse{}
-	mi := &file_dockwell_v1_preview_proto_msgTypes[17]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1763,7 +2042,7 @@ func (x *RevokePreviewAuthorizationResponse) String() string {
 func (*RevokePreviewAuthorizationResponse) ProtoMessage() {}
 
 func (x *RevokePreviewAuthorizationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_preview_proto_msgTypes[17]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1776,7 +2055,7 @@ func (x *RevokePreviewAuthorizationResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use RevokePreviewAuthorizationResponse.ProtoReflect.Descriptor instead.
 func (*RevokePreviewAuthorizationResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{17}
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *RevokePreviewAuthorizationResponse) GetPreview() *Preview {
@@ -1806,7 +2085,7 @@ type PreviewSharedValue struct {
 
 func (x *PreviewSharedValue) Reset() {
 	*x = PreviewSharedValue{}
-	mi := &file_dockwell_v1_preview_proto_msgTypes[18]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1818,7 +2097,7 @@ func (x *PreviewSharedValue) String() string {
 func (*PreviewSharedValue) ProtoMessage() {}
 
 func (x *PreviewSharedValue) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_preview_proto_msgTypes[18]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1831,7 +2110,7 @@ func (x *PreviewSharedValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewSharedValue.ProtoReflect.Descriptor instead.
 func (*PreviewSharedValue) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{18}
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *PreviewSharedValue) GetId() string {
@@ -1912,7 +2191,7 @@ type SharePreviewValueRequest struct {
 
 func (x *SharePreviewValueRequest) Reset() {
 	*x = SharePreviewValueRequest{}
-	mi := &file_dockwell_v1_preview_proto_msgTypes[19]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1924,7 +2203,7 @@ func (x *SharePreviewValueRequest) String() string {
 func (*SharePreviewValueRequest) ProtoMessage() {}
 
 func (x *SharePreviewValueRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_preview_proto_msgTypes[19]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1937,7 +2216,7 @@ func (x *SharePreviewValueRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SharePreviewValueRequest.ProtoReflect.Descriptor instead.
 func (*SharePreviewValueRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{19}
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *SharePreviewValueRequest) GetId() string {
@@ -1993,7 +2272,7 @@ type SharePreviewValueResponse struct {
 
 func (x *SharePreviewValueResponse) Reset() {
 	*x = SharePreviewValueResponse{}
-	mi := &file_dockwell_v1_preview_proto_msgTypes[20]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2005,7 +2284,7 @@ func (x *SharePreviewValueResponse) String() string {
 func (*SharePreviewValueResponse) ProtoMessage() {}
 
 func (x *SharePreviewValueResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_preview_proto_msgTypes[20]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2018,7 +2297,7 @@ func (x *SharePreviewValueResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SharePreviewValueResponse.ProtoReflect.Descriptor instead.
 func (*SharePreviewValueResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{20}
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *SharePreviewValueResponse) GetChange() *Change {
@@ -2046,7 +2325,7 @@ type ListPreviewSharedValuesRequest struct {
 
 func (x *ListPreviewSharedValuesRequest) Reset() {
 	*x = ListPreviewSharedValuesRequest{}
-	mi := &file_dockwell_v1_preview_proto_msgTypes[21]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2058,7 +2337,7 @@ func (x *ListPreviewSharedValuesRequest) String() string {
 func (*ListPreviewSharedValuesRequest) ProtoMessage() {}
 
 func (x *ListPreviewSharedValuesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_preview_proto_msgTypes[21]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2071,7 +2350,7 @@ func (x *ListPreviewSharedValuesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPreviewSharedValuesRequest.ProtoReflect.Descriptor instead.
 func (*ListPreviewSharedValuesRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{21}
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ListPreviewSharedValuesRequest) GetProject() string {
@@ -2098,7 +2377,7 @@ type ListPreviewSharedValuesResponse struct {
 
 func (x *ListPreviewSharedValuesResponse) Reset() {
 	*x = ListPreviewSharedValuesResponse{}
-	mi := &file_dockwell_v1_preview_proto_msgTypes[22]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2110,7 +2389,7 @@ func (x *ListPreviewSharedValuesResponse) String() string {
 func (*ListPreviewSharedValuesResponse) ProtoMessage() {}
 
 func (x *ListPreviewSharedValuesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_preview_proto_msgTypes[22]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2123,7 +2402,7 @@ func (x *ListPreviewSharedValuesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPreviewSharedValuesResponse.ProtoReflect.Descriptor instead.
 func (*ListPreviewSharedValuesResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{22}
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ListPreviewSharedValuesResponse) GetValues() []*PreviewSharedValue {
@@ -2150,7 +2429,7 @@ type GitHubIdentity struct {
 
 func (x *GitHubIdentity) Reset() {
 	*x = GitHubIdentity{}
-	mi := &file_dockwell_v1_preview_proto_msgTypes[23]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2162,7 +2441,7 @@ func (x *GitHubIdentity) String() string {
 func (*GitHubIdentity) ProtoMessage() {}
 
 func (x *GitHubIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_preview_proto_msgTypes[23]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2175,7 +2454,7 @@ func (x *GitHubIdentity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitHubIdentity.ProtoReflect.Descriptor instead.
 func (*GitHubIdentity) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{23}
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *GitHubIdentity) GetUserId() string {
@@ -2222,7 +2501,7 @@ type GetGitHubAccountRequest struct {
 
 func (x *GetGitHubAccountRequest) Reset() {
 	*x = GetGitHubAccountRequest{}
-	mi := &file_dockwell_v1_preview_proto_msgTypes[24]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2234,7 +2513,7 @@ func (x *GetGitHubAccountRequest) String() string {
 func (*GetGitHubAccountRequest) ProtoMessage() {}
 
 func (x *GetGitHubAccountRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_preview_proto_msgTypes[24]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2247,7 +2526,7 @@ func (x *GetGitHubAccountRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetGitHubAccountRequest.ProtoReflect.Descriptor instead.
 func (*GetGitHubAccountRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{24}
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{28}
 }
 
 // GetGitHubAccountResponse returns the caller's linked GitHub identity and link availability.
@@ -2263,7 +2542,7 @@ type GetGitHubAccountResponse struct {
 
 func (x *GetGitHubAccountResponse) Reset() {
 	*x = GetGitHubAccountResponse{}
-	mi := &file_dockwell_v1_preview_proto_msgTypes[25]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2275,7 +2554,7 @@ func (x *GetGitHubAccountResponse) String() string {
 func (*GetGitHubAccountResponse) ProtoMessage() {}
 
 func (x *GetGitHubAccountResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_preview_proto_msgTypes[25]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2288,7 +2567,7 @@ func (x *GetGitHubAccountResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetGitHubAccountResponse.ProtoReflect.Descriptor instead.
 func (*GetGitHubAccountResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{25}
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *GetGitHubAccountResponse) GetIdentity() *GitHubIdentity {
@@ -2331,7 +2610,7 @@ type LinkGitHubAccountRequest struct {
 
 func (x *LinkGitHubAccountRequest) Reset() {
 	*x = LinkGitHubAccountRequest{}
-	mi := &file_dockwell_v1_preview_proto_msgTypes[26]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2343,7 +2622,7 @@ func (x *LinkGitHubAccountRequest) String() string {
 func (*LinkGitHubAccountRequest) ProtoMessage() {}
 
 func (x *LinkGitHubAccountRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_preview_proto_msgTypes[26]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2356,7 +2635,7 @@ func (x *LinkGitHubAccountRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LinkGitHubAccountRequest.ProtoReflect.Descriptor instead.
 func (*LinkGitHubAccountRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{26}
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *LinkGitHubAccountRequest) GetCode() string {
@@ -2385,7 +2664,7 @@ type LinkGitHubAccountResponse struct {
 
 func (x *LinkGitHubAccountResponse) Reset() {
 	*x = LinkGitHubAccountResponse{}
-	mi := &file_dockwell_v1_preview_proto_msgTypes[27]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2397,7 +2676,7 @@ func (x *LinkGitHubAccountResponse) String() string {
 func (*LinkGitHubAccountResponse) ProtoMessage() {}
 
 func (x *LinkGitHubAccountResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_preview_proto_msgTypes[27]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2410,7 +2689,7 @@ func (x *LinkGitHubAccountResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LinkGitHubAccountResponse.ProtoReflect.Descriptor instead.
 func (*LinkGitHubAccountResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{27}
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *LinkGitHubAccountResponse) GetAuthorizeUrl() string {
@@ -2439,7 +2718,7 @@ type UnlinkGitHubAccountRequest struct {
 
 func (x *UnlinkGitHubAccountRequest) Reset() {
 	*x = UnlinkGitHubAccountRequest{}
-	mi := &file_dockwell_v1_preview_proto_msgTypes[28]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2451,7 +2730,7 @@ func (x *UnlinkGitHubAccountRequest) String() string {
 func (*UnlinkGitHubAccountRequest) ProtoMessage() {}
 
 func (x *UnlinkGitHubAccountRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_preview_proto_msgTypes[28]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2464,7 +2743,7 @@ func (x *UnlinkGitHubAccountRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnlinkGitHubAccountRequest.ProtoReflect.Descriptor instead.
 func (*UnlinkGitHubAccountRequest) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{28}
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *UnlinkGitHubAccountRequest) GetUserId() string {
@@ -2483,7 +2762,7 @@ type UnlinkGitHubAccountResponse struct {
 
 func (x *UnlinkGitHubAccountResponse) Reset() {
 	*x = UnlinkGitHubAccountResponse{}
-	mi := &file_dockwell_v1_preview_proto_msgTypes[29]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2495,7 +2774,7 @@ func (x *UnlinkGitHubAccountResponse) String() string {
 func (*UnlinkGitHubAccountResponse) ProtoMessage() {}
 
 func (x *UnlinkGitHubAccountResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_preview_proto_msgTypes[29]
+	mi := &file_dockwell_v1_preview_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2508,14 +2787,14 @@ func (x *UnlinkGitHubAccountResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnlinkGitHubAccountResponse.ProtoReflect.Descriptor instead.
 func (*UnlinkGitHubAccountResponse) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{29}
+	return file_dockwell_v1_preview_proto_rawDescGZIP(), []int{33}
 }
 
 var File_dockwell_v1_preview_proto protoreflect.FileDescriptor
 
 const file_dockwell_v1_preview_proto_rawDesc = "" +
 	"\n" +
-	"\x19dockwell/v1/preview.proto\x12\vdockwell.v1\x1a&dockwell/resource/v1alpha1/specs.proto\x1a\x18dockwell/v1/change.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc4\f\n" +
+	"\x19dockwell/v1/preview.proto\x12\vdockwell.v1\x1a&dockwell/resource/v1alpha1/specs.proto\x1a\x18dockwell/v1/change.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xdb\x0e\n" +
 	"\aPreview\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -2566,7 +2845,13 @@ const file_dockwell_v1_preview_proto_rawDesc = "" +
 	"comment_id\x18& \x01(\x03R\tcommentId\x12\x1f\n" +
 	"\vcomment_url\x18' \x01(\tR\n" +
 	"commentUrl\x12,\n" +
-	"\x04seed\x18( \x03(\v2\x18.dockwell.v1.PreviewSeedR\x04seed\"\xb8\x01\n" +
+	"\x04seed\x18( \x03(\v2\x18.dockwell.v1.PreviewSeedR\x04seed\x12\x16\n" +
+	"\x06asleep\x18) \x01(\bR\x06asleep\x12=\n" +
+	"\flast_request\x18* \x01(\v2\x1a.google.protobuf.TimestampR\vlastRequest\x127\n" +
+	"\tsleeps_at\x18+ \x01(\v2\x1a.google.protobuf.TimestampR\bsleepsAt\x12!\n" +
+	"\fsleep_reason\x18, \x01(\tR\vsleepReason\x120\n" +
+	"\x14sleep_required_bytes\x18- \x01(\x04R\x12sleepRequiredBytes\x120\n" +
+	"\x14sleep_allocation_gib\x18. \x01(\rR\x12sleepAllocationGib\"\xb8\x01\n" +
 	"\vPreviewSeed\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12\x1b\n" +
 	"\tbackup_id\x18\x02 \x01(\tR\bbackupId\x125\n" +
@@ -2617,14 +2902,29 @@ const file_dockwell_v1_preview_proto_rawDesc = "" +
 	"\asummary\x18\x03 \x01(\tR\asummary\"s\n" +
 	"\x14ClosePreviewResponse\x12.\n" +
 	"\apreview\x18\x01 \x01(\v2\x14.dockwell.v1.PreviewR\apreview\x12+\n" +
-	"\x06change\x18\x02 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\x93\x04\n" +
+	"\x06change\x18\x02 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"?\n" +
+	"\x13SleepPreviewRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
+	"\aproject\x18\x02 \x01(\tR\aproject\"F\n" +
+	"\x14SleepPreviewResponse\x12.\n" +
+	"\apreview\x18\x01 \x01(\v2\x14.dockwell.v1.PreviewR\apreview\"c\n" +
+	"\x12WakePreviewRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
+	"\aproject\x18\x02 \x01(\tR\aproject\x12#\n" +
+	"\rstart_stopped\x18\x03 \x01(\bR\fstartStopped\"E\n" +
+	"\x13WakePreviewResponse\x12.\n" +
+	"\apreview\x18\x01 \x01(\v2\x14.dockwell.v1.PreviewR\apreview\"\xd3\x04\n" +
 	"\x18PlanPreviewPolicyRequest\x12\x14\n" +
 	"\x02id\x18\x01 \x01(\tB\x04\xb0\xbb\x18\x01R\x02id\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12\x18\n" +
 	"\aenabled\x18\x03 \x01(\bR\aenabled\x12\x16\n" +
 	"\x06server\x18\x04 \x01(\tR\x06server\x12\x12\n" +
 	"\x04zone\x18\x05 \x01(\tR\x04zone\x12\x19\n" +
-	"\bttl_days\x18\x06 \x01(\rR\attlDays\x12!\n" +
+	"\bttl_days\x18\x06 \x01(\rR\attlDays\x12\x1f\n" +
+	"\vsleep_after\x18\x11 \x01(\tR\n" +
+	"sleepAfter\x12\x1d\n" +
+	"\n" +
+	"memory_gib\x18\x12 \x01(\rR\tmemoryGib\x12!\n" +
 	"\fmax_previews\x18\a \x01(\rR\vmaxPreviews\x12!\n" +
 	"\fdns_provider\x18\b \x01(\tR\vdnsProvider\x12\x18\n" +
 	"\asummary\x18\t \x01(\tR\asummary\x12#\n" +
@@ -2722,7 +3022,7 @@ const file_dockwell_v1_preview_proto_rawDesc = "" +
 	" PREVIEW_SHARED_VALUE_KIND_SECRET\x10\x02\x1a\n" +
 	"\xa2\xbb\x18\x06Secret\x128\n" +
 	"$PREVIEW_SHARED_VALUE_KIND_CONNECTION\x10\x03\x1a\x0e\xa2\xbb\x18\n" +
-	"Connection2\xd0\x10\n" +
+	"Connection2\xf5\x12\n" +
 	"\x0ePreviewService\x12|\n" +
 	"\fListPreviews\x12 .dockwell.v1.ListPreviewsRequest\x1a!.dockwell.v1.ListPreviewsResponse\"'\xa0\xbb\x18\x01\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x0e\x12\f/v1/previews\x90\x02\x01\x12{\n" +
 	"\n" +
@@ -2730,7 +3030,9 @@ const file_dockwell_v1_preview_proto_rawDesc = "" +
 	"\vOpenPreview\x12\x1f.dockwell.v1.OpenPreviewRequest\x1a .dockwell.v1.OpenPreviewResponse\"6\xa0\xbb\x18\x02\xaa\xbb\x18\x06\x12\x04open\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x04\x82\xd3\xe4\x93\x02\x16:\x01*\"\x11/v1/previews:open\x12\xa1\x01\n" +
 	"\x0fRedeployPreview\x12#.dockwell.v1.RedeployPreviewRequest\x1a$.dockwell.v1.RedeployPreviewResponse\"C\xa0\xbb\x18\x02\xaa\xbb\x18\n" +
 	"\x12\bredeploy\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x04\x82\xd3\xe4\x93\x02\x1f:\x01*\"\x1a/v1/previews/{id}:redeploy\x12\x92\x01\n" +
-	"\fClosePreview\x12 .dockwell.v1.ClosePreviewRequest\x1a!.dockwell.v1.ClosePreviewResponse\"=\xa0\xbb\x18\x02\xaa\xbb\x18\a\x12\x05close\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x04\x82\xd3\xe4\x93\x02\x1c:\x01*\"\x17/v1/previews/{id}:close\x12\x9c\x01\n" +
+	"\fClosePreview\x12 .dockwell.v1.ClosePreviewRequest\x1a!.dockwell.v1.ClosePreviewResponse\"=\xa0\xbb\x18\x02\xaa\xbb\x18\a\x12\x05close\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x04\x82\xd3\xe4\x93\x02\x1c:\x01*\"\x17/v1/previews/{id}:close\x12\x92\x01\n" +
+	"\fSleepPreview\x12 .dockwell.v1.SleepPreviewRequest\x1a!.dockwell.v1.SleepPreviewResponse\"=\xa0\xbb\x18\x03\xaa\xbb\x18\a\x12\x05sleep\xc0\xbb\x18\x03Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02\x1c:\x01*\"\x17/v1/previews/{id}:sleep\x12\x8d\x01\n" +
+	"\vWakePreview\x12\x1f.dockwell.v1.WakePreviewRequest\x1a .dockwell.v1.WakePreviewResponse\";\xa0\xbb\x18\x03\xaa\xbb\x18\x06\x12\x04wake\xc0\xbb\x18\x02Ȼ\x18\x02л\x18\x04\x82\xd3\xe4\x93\x02\x1b:\x01*\"\x16/v1/previews/{id}:wake\x12\x9c\x01\n" +
 	"\x11PlanPreviewPolicy\x12%.dockwell.v1.PlanPreviewPolicyRequest\x1a&.dockwell.v1.PlanPreviewPolicyResponse\"8\xa0\xbb\x18\x02\xaa\xbb\x18\a\x12\x05rules\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02\x17:\x01*\"\x12/v1/previews:rules\x12\x9c\x01\n" +
 	"\x0eApprovePreview\x12\".dockwell.v1.ApprovePreviewRequest\x1a#.dockwell.v1.ApprovePreviewResponse\"A\xa0\xbb\x18\x03\xaa\xbb\x18\t\x12\aapprove\xc0\xbb\x18\x03Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02\x1e:\x01*\"\x19/v1/previews/{id}:approve\x12\xbe\x01\n" +
 	"\x1aRevokePreviewAuthorization\x12..dockwell.v1.RevokePreviewAuthorizationRequest\x1a/.dockwell.v1.RevokePreviewAuthorizationResponse\"?\xa0\xbb\x18\x03\xaa\xbb\x18\b\x12\x06revoke\xc0\xbb\x18\x03Ȼ\x18\x04л\x18\x04\x82\xd3\xe4\x93\x02\x1d:\x01*\"\x18/v1/previews/{id}:revoke\x12\x9c\x01\n" +
@@ -2754,7 +3056,7 @@ func file_dockwell_v1_preview_proto_rawDescGZIP() []byte {
 }
 
 var file_dockwell_v1_preview_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_dockwell_v1_preview_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
+var file_dockwell_v1_preview_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
 var file_dockwell_v1_preview_proto_goTypes = []any{
 	(PreviewState)(0),                          // 0: dockwell.v1.PreviewState
 	(PreviewSharedValueKind)(0),                // 1: dockwell.v1.PreviewSharedValueKind
@@ -2770,92 +3072,104 @@ var file_dockwell_v1_preview_proto_goTypes = []any{
 	(*RedeployPreviewResponse)(nil),            // 11: dockwell.v1.RedeployPreviewResponse
 	(*ClosePreviewRequest)(nil),                // 12: dockwell.v1.ClosePreviewRequest
 	(*ClosePreviewResponse)(nil),               // 13: dockwell.v1.ClosePreviewResponse
-	(*PlanPreviewPolicyRequest)(nil),           // 14: dockwell.v1.PlanPreviewPolicyRequest
-	(*PlanPreviewPolicyResponse)(nil),          // 15: dockwell.v1.PlanPreviewPolicyResponse
-	(*ApprovePreviewRequest)(nil),              // 16: dockwell.v1.ApprovePreviewRequest
-	(*ApprovePreviewResponse)(nil),             // 17: dockwell.v1.ApprovePreviewResponse
-	(*RevokePreviewAuthorizationRequest)(nil),  // 18: dockwell.v1.RevokePreviewAuthorizationRequest
-	(*RevokePreviewAuthorizationResponse)(nil), // 19: dockwell.v1.RevokePreviewAuthorizationResponse
-	(*PreviewSharedValue)(nil),                 // 20: dockwell.v1.PreviewSharedValue
-	(*SharePreviewValueRequest)(nil),           // 21: dockwell.v1.SharePreviewValueRequest
-	(*SharePreviewValueResponse)(nil),          // 22: dockwell.v1.SharePreviewValueResponse
-	(*ListPreviewSharedValuesRequest)(nil),     // 23: dockwell.v1.ListPreviewSharedValuesRequest
-	(*ListPreviewSharedValuesResponse)(nil),    // 24: dockwell.v1.ListPreviewSharedValuesResponse
-	(*GitHubIdentity)(nil),                     // 25: dockwell.v1.GitHubIdentity
-	(*GetGitHubAccountRequest)(nil),            // 26: dockwell.v1.GetGitHubAccountRequest
-	(*GetGitHubAccountResponse)(nil),           // 27: dockwell.v1.GetGitHubAccountResponse
-	(*LinkGitHubAccountRequest)(nil),           // 28: dockwell.v1.LinkGitHubAccountRequest
-	(*LinkGitHubAccountResponse)(nil),          // 29: dockwell.v1.LinkGitHubAccountResponse
-	(*UnlinkGitHubAccountRequest)(nil),         // 30: dockwell.v1.UnlinkGitHubAccountRequest
-	(*UnlinkGitHubAccountResponse)(nil),        // 31: dockwell.v1.UnlinkGitHubAccountResponse
-	(*timestamppb.Timestamp)(nil),              // 32: google.protobuf.Timestamp
-	(*v1alpha1.PreviewPolicy)(nil),             // 33: dockwell.resource.v1alpha1.PreviewPolicy
-	(*Change)(nil),                             // 34: dockwell.v1.Change
-	(v1alpha1.PreviewSelection)(0),             // 35: dockwell.resource.v1alpha1.PreviewSelection
+	(*SleepPreviewRequest)(nil),                // 14: dockwell.v1.SleepPreviewRequest
+	(*SleepPreviewResponse)(nil),               // 15: dockwell.v1.SleepPreviewResponse
+	(*WakePreviewRequest)(nil),                 // 16: dockwell.v1.WakePreviewRequest
+	(*WakePreviewResponse)(nil),                // 17: dockwell.v1.WakePreviewResponse
+	(*PlanPreviewPolicyRequest)(nil),           // 18: dockwell.v1.PlanPreviewPolicyRequest
+	(*PlanPreviewPolicyResponse)(nil),          // 19: dockwell.v1.PlanPreviewPolicyResponse
+	(*ApprovePreviewRequest)(nil),              // 20: dockwell.v1.ApprovePreviewRequest
+	(*ApprovePreviewResponse)(nil),             // 21: dockwell.v1.ApprovePreviewResponse
+	(*RevokePreviewAuthorizationRequest)(nil),  // 22: dockwell.v1.RevokePreviewAuthorizationRequest
+	(*RevokePreviewAuthorizationResponse)(nil), // 23: dockwell.v1.RevokePreviewAuthorizationResponse
+	(*PreviewSharedValue)(nil),                 // 24: dockwell.v1.PreviewSharedValue
+	(*SharePreviewValueRequest)(nil),           // 25: dockwell.v1.SharePreviewValueRequest
+	(*SharePreviewValueResponse)(nil),          // 26: dockwell.v1.SharePreviewValueResponse
+	(*ListPreviewSharedValuesRequest)(nil),     // 27: dockwell.v1.ListPreviewSharedValuesRequest
+	(*ListPreviewSharedValuesResponse)(nil),    // 28: dockwell.v1.ListPreviewSharedValuesResponse
+	(*GitHubIdentity)(nil),                     // 29: dockwell.v1.GitHubIdentity
+	(*GetGitHubAccountRequest)(nil),            // 30: dockwell.v1.GetGitHubAccountRequest
+	(*GetGitHubAccountResponse)(nil),           // 31: dockwell.v1.GetGitHubAccountResponse
+	(*LinkGitHubAccountRequest)(nil),           // 32: dockwell.v1.LinkGitHubAccountRequest
+	(*LinkGitHubAccountResponse)(nil),          // 33: dockwell.v1.LinkGitHubAccountResponse
+	(*UnlinkGitHubAccountRequest)(nil),         // 34: dockwell.v1.UnlinkGitHubAccountRequest
+	(*UnlinkGitHubAccountResponse)(nil),        // 35: dockwell.v1.UnlinkGitHubAccountResponse
+	(*timestamppb.Timestamp)(nil),              // 36: google.protobuf.Timestamp
+	(*v1alpha1.PreviewPolicy)(nil),             // 37: dockwell.resource.v1alpha1.PreviewPolicy
+	(*Change)(nil),                             // 38: dockwell.v1.Change
+	(v1alpha1.PreviewSelection)(0),             // 39: dockwell.resource.v1alpha1.PreviewSelection
 }
 var file_dockwell_v1_preview_proto_depIdxs = []int32{
 	0,  // 0: dockwell.v1.Preview.state:type_name -> dockwell.v1.PreviewState
-	32, // 1: dockwell.v1.Preview.created_at:type_name -> google.protobuf.Timestamp
-	32, // 2: dockwell.v1.Preview.deployed_at:type_name -> google.protobuf.Timestamp
-	32, // 3: dockwell.v1.Preview.expires_at:type_name -> google.protobuf.Timestamp
-	32, // 4: dockwell.v1.Preview.closed_at:type_name -> google.protobuf.Timestamp
+	36, // 1: dockwell.v1.Preview.created_at:type_name -> google.protobuf.Timestamp
+	36, // 2: dockwell.v1.Preview.deployed_at:type_name -> google.protobuf.Timestamp
+	36, // 3: dockwell.v1.Preview.expires_at:type_name -> google.protobuf.Timestamp
+	36, // 4: dockwell.v1.Preview.closed_at:type_name -> google.protobuf.Timestamp
 	3,  // 5: dockwell.v1.Preview.seed:type_name -> dockwell.v1.PreviewSeed
-	32, // 6: dockwell.v1.PreviewSeed.taken_at:type_name -> google.protobuf.Timestamp
-	2,  // 7: dockwell.v1.ListPreviewsResponse.previews:type_name -> dockwell.v1.Preview
-	33, // 8: dockwell.v1.ListPreviewsResponse.policy:type_name -> dockwell.resource.v1alpha1.PreviewPolicy
-	2,  // 9: dockwell.v1.GetPreviewResponse.preview:type_name -> dockwell.v1.Preview
-	2,  // 10: dockwell.v1.OpenPreviewResponse.preview:type_name -> dockwell.v1.Preview
-	34, // 11: dockwell.v1.OpenPreviewResponse.change:type_name -> dockwell.v1.Change
-	2,  // 12: dockwell.v1.RedeployPreviewResponse.preview:type_name -> dockwell.v1.Preview
-	34, // 13: dockwell.v1.RedeployPreviewResponse.change:type_name -> dockwell.v1.Change
-	2,  // 14: dockwell.v1.ClosePreviewResponse.preview:type_name -> dockwell.v1.Preview
-	34, // 15: dockwell.v1.ClosePreviewResponse.change:type_name -> dockwell.v1.Change
-	35, // 16: dockwell.v1.PlanPreviewPolicyRequest.selection:type_name -> dockwell.resource.v1alpha1.PreviewSelection
-	34, // 17: dockwell.v1.PlanPreviewPolicyResponse.change:type_name -> dockwell.v1.Change
-	33, // 18: dockwell.v1.PlanPreviewPolicyResponse.policy:type_name -> dockwell.resource.v1alpha1.PreviewPolicy
-	2,  // 19: dockwell.v1.ApprovePreviewResponse.preview:type_name -> dockwell.v1.Preview
-	34, // 20: dockwell.v1.ApprovePreviewResponse.change:type_name -> dockwell.v1.Change
-	2,  // 21: dockwell.v1.RevokePreviewAuthorizationResponse.preview:type_name -> dockwell.v1.Preview
-	1,  // 22: dockwell.v1.PreviewSharedValue.kind:type_name -> dockwell.v1.PreviewSharedValueKind
-	32, // 23: dockwell.v1.PreviewSharedValue.created_at:type_name -> google.protobuf.Timestamp
-	1,  // 24: dockwell.v1.SharePreviewValueRequest.kind:type_name -> dockwell.v1.PreviewSharedValueKind
-	34, // 25: dockwell.v1.SharePreviewValueResponse.change:type_name -> dockwell.v1.Change
-	20, // 26: dockwell.v1.SharePreviewValueResponse.shared_value:type_name -> dockwell.v1.PreviewSharedValue
-	20, // 27: dockwell.v1.ListPreviewSharedValuesResponse.values:type_name -> dockwell.v1.PreviewSharedValue
-	32, // 28: dockwell.v1.GitHubIdentity.linked_at:type_name -> google.protobuf.Timestamp
-	25, // 29: dockwell.v1.GetGitHubAccountResponse.identity:type_name -> dockwell.v1.GitHubIdentity
-	25, // 30: dockwell.v1.LinkGitHubAccountResponse.identity:type_name -> dockwell.v1.GitHubIdentity
-	4,  // 31: dockwell.v1.PreviewService.ListPreviews:input_type -> dockwell.v1.ListPreviewsRequest
-	6,  // 32: dockwell.v1.PreviewService.GetPreview:input_type -> dockwell.v1.GetPreviewRequest
-	8,  // 33: dockwell.v1.PreviewService.OpenPreview:input_type -> dockwell.v1.OpenPreviewRequest
-	10, // 34: dockwell.v1.PreviewService.RedeployPreview:input_type -> dockwell.v1.RedeployPreviewRequest
-	12, // 35: dockwell.v1.PreviewService.ClosePreview:input_type -> dockwell.v1.ClosePreviewRequest
-	14, // 36: dockwell.v1.PreviewService.PlanPreviewPolicy:input_type -> dockwell.v1.PlanPreviewPolicyRequest
-	16, // 37: dockwell.v1.PreviewService.ApprovePreview:input_type -> dockwell.v1.ApprovePreviewRequest
-	18, // 38: dockwell.v1.PreviewService.RevokePreviewAuthorization:input_type -> dockwell.v1.RevokePreviewAuthorizationRequest
-	21, // 39: dockwell.v1.PreviewService.SharePreviewValue:input_type -> dockwell.v1.SharePreviewValueRequest
-	23, // 40: dockwell.v1.PreviewService.ListPreviewSharedValues:input_type -> dockwell.v1.ListPreviewSharedValuesRequest
-	26, // 41: dockwell.v1.PreviewService.GetGitHubAccount:input_type -> dockwell.v1.GetGitHubAccountRequest
-	28, // 42: dockwell.v1.PreviewService.LinkGitHubAccount:input_type -> dockwell.v1.LinkGitHubAccountRequest
-	30, // 43: dockwell.v1.PreviewService.UnlinkGitHubAccount:input_type -> dockwell.v1.UnlinkGitHubAccountRequest
-	5,  // 44: dockwell.v1.PreviewService.ListPreviews:output_type -> dockwell.v1.ListPreviewsResponse
-	7,  // 45: dockwell.v1.PreviewService.GetPreview:output_type -> dockwell.v1.GetPreviewResponse
-	9,  // 46: dockwell.v1.PreviewService.OpenPreview:output_type -> dockwell.v1.OpenPreviewResponse
-	11, // 47: dockwell.v1.PreviewService.RedeployPreview:output_type -> dockwell.v1.RedeployPreviewResponse
-	13, // 48: dockwell.v1.PreviewService.ClosePreview:output_type -> dockwell.v1.ClosePreviewResponse
-	15, // 49: dockwell.v1.PreviewService.PlanPreviewPolicy:output_type -> dockwell.v1.PlanPreviewPolicyResponse
-	17, // 50: dockwell.v1.PreviewService.ApprovePreview:output_type -> dockwell.v1.ApprovePreviewResponse
-	19, // 51: dockwell.v1.PreviewService.RevokePreviewAuthorization:output_type -> dockwell.v1.RevokePreviewAuthorizationResponse
-	22, // 52: dockwell.v1.PreviewService.SharePreviewValue:output_type -> dockwell.v1.SharePreviewValueResponse
-	24, // 53: dockwell.v1.PreviewService.ListPreviewSharedValues:output_type -> dockwell.v1.ListPreviewSharedValuesResponse
-	27, // 54: dockwell.v1.PreviewService.GetGitHubAccount:output_type -> dockwell.v1.GetGitHubAccountResponse
-	29, // 55: dockwell.v1.PreviewService.LinkGitHubAccount:output_type -> dockwell.v1.LinkGitHubAccountResponse
-	31, // 56: dockwell.v1.PreviewService.UnlinkGitHubAccount:output_type -> dockwell.v1.UnlinkGitHubAccountResponse
-	44, // [44:57] is the sub-list for method output_type
-	31, // [31:44] is the sub-list for method input_type
-	31, // [31:31] is the sub-list for extension type_name
-	31, // [31:31] is the sub-list for extension extendee
-	0,  // [0:31] is the sub-list for field type_name
+	36, // 6: dockwell.v1.Preview.last_request:type_name -> google.protobuf.Timestamp
+	36, // 7: dockwell.v1.Preview.sleeps_at:type_name -> google.protobuf.Timestamp
+	36, // 8: dockwell.v1.PreviewSeed.taken_at:type_name -> google.protobuf.Timestamp
+	2,  // 9: dockwell.v1.ListPreviewsResponse.previews:type_name -> dockwell.v1.Preview
+	37, // 10: dockwell.v1.ListPreviewsResponse.policy:type_name -> dockwell.resource.v1alpha1.PreviewPolicy
+	2,  // 11: dockwell.v1.GetPreviewResponse.preview:type_name -> dockwell.v1.Preview
+	2,  // 12: dockwell.v1.OpenPreviewResponse.preview:type_name -> dockwell.v1.Preview
+	38, // 13: dockwell.v1.OpenPreviewResponse.change:type_name -> dockwell.v1.Change
+	2,  // 14: dockwell.v1.RedeployPreviewResponse.preview:type_name -> dockwell.v1.Preview
+	38, // 15: dockwell.v1.RedeployPreviewResponse.change:type_name -> dockwell.v1.Change
+	2,  // 16: dockwell.v1.ClosePreviewResponse.preview:type_name -> dockwell.v1.Preview
+	38, // 17: dockwell.v1.ClosePreviewResponse.change:type_name -> dockwell.v1.Change
+	2,  // 18: dockwell.v1.SleepPreviewResponse.preview:type_name -> dockwell.v1.Preview
+	2,  // 19: dockwell.v1.WakePreviewResponse.preview:type_name -> dockwell.v1.Preview
+	39, // 20: dockwell.v1.PlanPreviewPolicyRequest.selection:type_name -> dockwell.resource.v1alpha1.PreviewSelection
+	38, // 21: dockwell.v1.PlanPreviewPolicyResponse.change:type_name -> dockwell.v1.Change
+	37, // 22: dockwell.v1.PlanPreviewPolicyResponse.policy:type_name -> dockwell.resource.v1alpha1.PreviewPolicy
+	2,  // 23: dockwell.v1.ApprovePreviewResponse.preview:type_name -> dockwell.v1.Preview
+	38, // 24: dockwell.v1.ApprovePreviewResponse.change:type_name -> dockwell.v1.Change
+	2,  // 25: dockwell.v1.RevokePreviewAuthorizationResponse.preview:type_name -> dockwell.v1.Preview
+	1,  // 26: dockwell.v1.PreviewSharedValue.kind:type_name -> dockwell.v1.PreviewSharedValueKind
+	36, // 27: dockwell.v1.PreviewSharedValue.created_at:type_name -> google.protobuf.Timestamp
+	1,  // 28: dockwell.v1.SharePreviewValueRequest.kind:type_name -> dockwell.v1.PreviewSharedValueKind
+	38, // 29: dockwell.v1.SharePreviewValueResponse.change:type_name -> dockwell.v1.Change
+	24, // 30: dockwell.v1.SharePreviewValueResponse.shared_value:type_name -> dockwell.v1.PreviewSharedValue
+	24, // 31: dockwell.v1.ListPreviewSharedValuesResponse.values:type_name -> dockwell.v1.PreviewSharedValue
+	36, // 32: dockwell.v1.GitHubIdentity.linked_at:type_name -> google.protobuf.Timestamp
+	29, // 33: dockwell.v1.GetGitHubAccountResponse.identity:type_name -> dockwell.v1.GitHubIdentity
+	29, // 34: dockwell.v1.LinkGitHubAccountResponse.identity:type_name -> dockwell.v1.GitHubIdentity
+	4,  // 35: dockwell.v1.PreviewService.ListPreviews:input_type -> dockwell.v1.ListPreviewsRequest
+	6,  // 36: dockwell.v1.PreviewService.GetPreview:input_type -> dockwell.v1.GetPreviewRequest
+	8,  // 37: dockwell.v1.PreviewService.OpenPreview:input_type -> dockwell.v1.OpenPreviewRequest
+	10, // 38: dockwell.v1.PreviewService.RedeployPreview:input_type -> dockwell.v1.RedeployPreviewRequest
+	12, // 39: dockwell.v1.PreviewService.ClosePreview:input_type -> dockwell.v1.ClosePreviewRequest
+	14, // 40: dockwell.v1.PreviewService.SleepPreview:input_type -> dockwell.v1.SleepPreviewRequest
+	16, // 41: dockwell.v1.PreviewService.WakePreview:input_type -> dockwell.v1.WakePreviewRequest
+	18, // 42: dockwell.v1.PreviewService.PlanPreviewPolicy:input_type -> dockwell.v1.PlanPreviewPolicyRequest
+	20, // 43: dockwell.v1.PreviewService.ApprovePreview:input_type -> dockwell.v1.ApprovePreviewRequest
+	22, // 44: dockwell.v1.PreviewService.RevokePreviewAuthorization:input_type -> dockwell.v1.RevokePreviewAuthorizationRequest
+	25, // 45: dockwell.v1.PreviewService.SharePreviewValue:input_type -> dockwell.v1.SharePreviewValueRequest
+	27, // 46: dockwell.v1.PreviewService.ListPreviewSharedValues:input_type -> dockwell.v1.ListPreviewSharedValuesRequest
+	30, // 47: dockwell.v1.PreviewService.GetGitHubAccount:input_type -> dockwell.v1.GetGitHubAccountRequest
+	32, // 48: dockwell.v1.PreviewService.LinkGitHubAccount:input_type -> dockwell.v1.LinkGitHubAccountRequest
+	34, // 49: dockwell.v1.PreviewService.UnlinkGitHubAccount:input_type -> dockwell.v1.UnlinkGitHubAccountRequest
+	5,  // 50: dockwell.v1.PreviewService.ListPreviews:output_type -> dockwell.v1.ListPreviewsResponse
+	7,  // 51: dockwell.v1.PreviewService.GetPreview:output_type -> dockwell.v1.GetPreviewResponse
+	9,  // 52: dockwell.v1.PreviewService.OpenPreview:output_type -> dockwell.v1.OpenPreviewResponse
+	11, // 53: dockwell.v1.PreviewService.RedeployPreview:output_type -> dockwell.v1.RedeployPreviewResponse
+	13, // 54: dockwell.v1.PreviewService.ClosePreview:output_type -> dockwell.v1.ClosePreviewResponse
+	15, // 55: dockwell.v1.PreviewService.SleepPreview:output_type -> dockwell.v1.SleepPreviewResponse
+	17, // 56: dockwell.v1.PreviewService.WakePreview:output_type -> dockwell.v1.WakePreviewResponse
+	19, // 57: dockwell.v1.PreviewService.PlanPreviewPolicy:output_type -> dockwell.v1.PlanPreviewPolicyResponse
+	21, // 58: dockwell.v1.PreviewService.ApprovePreview:output_type -> dockwell.v1.ApprovePreviewResponse
+	23, // 59: dockwell.v1.PreviewService.RevokePreviewAuthorization:output_type -> dockwell.v1.RevokePreviewAuthorizationResponse
+	26, // 60: dockwell.v1.PreviewService.SharePreviewValue:output_type -> dockwell.v1.SharePreviewValueResponse
+	28, // 61: dockwell.v1.PreviewService.ListPreviewSharedValues:output_type -> dockwell.v1.ListPreviewSharedValuesResponse
+	31, // 62: dockwell.v1.PreviewService.GetGitHubAccount:output_type -> dockwell.v1.GetGitHubAccountResponse
+	33, // 63: dockwell.v1.PreviewService.LinkGitHubAccount:output_type -> dockwell.v1.LinkGitHubAccountResponse
+	35, // 64: dockwell.v1.PreviewService.UnlinkGitHubAccount:output_type -> dockwell.v1.UnlinkGitHubAccountResponse
+	50, // [50:65] is the sub-list for method output_type
+	35, // [35:50] is the sub-list for method input_type
+	35, // [35:35] is the sub-list for extension type_name
+	35, // [35:35] is the sub-list for extension extendee
+	0,  // [0:35] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_preview_proto_init() }
@@ -2871,7 +3185,7 @@ func file_dockwell_v1_preview_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_preview_proto_rawDesc), len(file_dockwell_v1_preview_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   30,
+			NumMessages:   34,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -1486,6 +1486,12 @@ msgstr "{service} 中的其他 Dockwell 域名在留在旧提供商期间无法�
 msgid "Other domains in {subject} are still on the old provider after it switched to {where}"
 msgstr "{subject} 切换到 {where} 后，区域内其他域名仍在旧提供商上"
 
+msgid "Preview {name} went to sleep"
+msgstr "预览 {name} 已休眠"
+
+msgid "Preview {name} woke up"
+msgstr "预览 {name} 已唤醒"
+
 msgid "Public DNS can't confirm {subject}'s nameservers for its move to {where}"
 msgstr "公开 DNS 无法确认 {subject} 迁移至 {where} 所用的域名服务器"
 
@@ -6271,11 +6277,29 @@ msgstr "使用通行密钥批准"
 msgid "Approved by {0}"
 msgstr "由 {0} 批准"
 
+msgid "Asleep"
+msgstr "已休眠"
+
+msgid "Asleep, wakes on request"
+msgstr "已休眠，收到请求时唤醒"
+
+msgid "Asleep. Health checks failed during wake"
+msgstr "已休眠。唤醒时健康检查未通过"
+
+msgid "Asleep. The agent is restoring preview state"
+msgstr "已休眠。代理正在恢复预览状态"
+
 msgid "Assigned when deployed"
 msgstr "部署时分配"
 
 msgid "At most {limit} at a time"
 msgstr "同时最多 {limit} 个"
+
+msgid "Awake"
+msgstr "运行中"
+
+msgid "Awake, sleeps at {sleepsAt}"
+msgstr "运行中，将于 {sleepsAt} 休眠"
 
 msgid "Backup exceeds the size limit"
 msgstr "备份超过大小限制"
@@ -6310,6 +6334,9 @@ msgstr "无法加载预览"
 msgid "Can't open preview"
 msgstr "无法打开预览"
 
+msgid "Can't put preview to sleep"
+msgstr "无法让预览休眠"
+
 msgid "Can't redeploy preview"
 msgstr "无法重新部署预览"
 
@@ -6318,6 +6345,12 @@ msgstr "无法撤销批准"
 
 msgid "Can't save preview rules"
 msgstr "无法保存预览规则"
+
+msgid "Can't wake preview"
+msgstr "无法唤醒预览"
+
+msgid "Can't wake: needs {required} GiB, allocation is {allocation} GiB"
+msgstr "无法唤醒：需要 {required} GiB，已分配 {allocation} GiB"
 
 msgid "Capabilities"
 msgstr "权限能力"
@@ -6375,6 +6408,9 @@ msgstr "数据库版本不同"
 msgid "Edit"
 msgstr "编辑"
 
+msgid "Edit rules"
+msgstr "编辑规则"
+
 msgid "Empty · {reason}"
 msgstr "空数据库 · {reason}"
 
@@ -6405,6 +6441,9 @@ msgstr "在 GitHub 上授予 Pull requests 权限即可创建拉取请求预览�
 msgid "Incompatible setting {setting}"
 msgstr "设置 {setting} 不兼容"
 
+msgid "Last activity"
+msgstr "上次活动"
+
 msgid "Limit"
 msgstr "限速"
 
@@ -6413,6 +6452,9 @@ msgstr "正在加载预览"
 
 msgid "Login verification failed"
 msgstr "登录验证失败"
+
+msgid "Memory per server"
+msgstr "每台服务器的内存"
 
 msgid "Merged"
 msgstr "已合并"
@@ -6447,6 +6489,9 @@ msgstr "没有完整的数据库转储"
 
 msgid "No open previews yet"
 msgstr "暂无打开的预览"
+
+msgid "No requests yet"
+msgstr "尚无请求"
 
 msgid "No routes"
 msgstr "无路由"
@@ -6558,6 +6603,21 @@ msgstr "共享数据库"
 msgid "Shared values"
 msgstr "共享值"
 
+msgid "Sleep"
+msgstr "休眠"
+
+msgid "Sleep after"
+msgstr "闲置多久后休眠"
+
+msgid "Start containers"
+msgstr "启动容器"
+
+msgid "Start containers a person stopped?"
+msgstr "启动被手动停止的容器？"
+
+msgid "Stopped by a person. Choose Wake to start the containers"
+msgstr "已手动停止。选择“唤醒”即可启动容器"
+
 msgid "Storage deleted"
 msgstr "存储已删除"
 
@@ -6582,13 +6642,26 @@ msgstr "等待中"
 msgid "Waiting for approval"
 msgstr "等待批准"
 
+msgid "Wake"
+msgstr "唤醒"
+
+msgid "Wake interrupted. The next request will try again"
+msgstr "唤醒中断。收到下一个请求时将重试"
+
+#. placeholder {0}: confirmWake.branch
+msgid "Waking this preview will start the containers a person stopped on {0}."
+msgstr "唤醒此预览将启动 {0} 上被手动停止的容器。"
+
+msgid "Won't sleep: needs {required} GiB, allocation is {allocation} GiB"
+msgstr "不会休眠：需要 {required} GiB，已分配 {allocation} GiB"
+
 #. placeholder {0}: preview.sourceEnvironmentName
 msgid "{0} backup · {age}"
 msgstr "{0} 备份 · {age}"
 
 #. placeholder {0}: openPreviews.length
-msgid "{0} open · {freeSlots} of {maxPreviews} slots free"
-msgstr "{0} 个打开 · 剩余 {freeSlots}/{maxPreviews} 个名额"
+msgid "{0} open · {awake} awake · {freeSlots} of {maxPreviews} slots free"
+msgstr "已开启 {0} 个 · 运行中 {awake} 个 · 共 {maxPreviews} 个名额，剩余 {freeSlots} 个"
 
 msgid "{activeCount} in use. Newer pull requests wait for a free slot."
 msgstr "已用 {activeCount} 个。新的拉取请求会等待空余名额。"
@@ -9227,6 +9300,9 @@ msgstr "拉取请求标签"
 #. placeholder {0}: i + 1
 msgid "{0} GiB"
 msgstr "{0} GiB"
+
+msgid "{minutes} min"
+msgstr "{minutes} 分钟"
 
 msgid "{n} days"
 msgstr "{n} 天"
@@ -28728,9 +28804,6 @@ msgstr "{joinedName} 已加入"
 msgid "{joinedName} joined, starting its agent"
 msgstr "{joinedName} 已加入，正在启动代理"
 
-msgid "{minutes} min"
-msgstr "{minutes} 分钟"
-
 #. placeholder {0}: server.name
 msgid "{0}'s agent is outdated"
 msgstr "{0} 的代理已过时"
@@ -34349,6 +34422,12 @@ msgstr "某个通行密钥可能已被复制"
 
 msgid "A preview expired"
 msgstr "一个预览已过期"
+
+msgid "A preview went to sleep"
+msgstr "一个预览已休眠"
+
+msgid "A preview woke up"
+msgstr "一个预览已唤醒"
 
 msgid "Accepted a changed SSH host key"
 msgstr "接受了变更后的 SSH 主机密钥"

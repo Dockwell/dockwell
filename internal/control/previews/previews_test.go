@@ -21,6 +21,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/control/changes"
 	"github.com/dockwell/dockwell/internal/control/events"
+	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/control/previews"
 	"github.com/dockwell/dockwell/internal/control/services"
 	"github.com/dockwell/dockwell/internal/control/settings"
@@ -325,6 +326,24 @@ func TestPreviewServiceEndToEndPolicyOpenLimitCloseReopenAndExpiry(t *testing.T)
 	}
 	if got1.Msg.GetPreview().GetState() != dockwellv1.PreviewState_PREVIEW_STATE_ACTIVE {
 		t.Fatalf("preview 1 state = %v, want ACTIVE", got1.Msg.GetPreview().GetState())
+	}
+
+	// A viewer can wake a visible preview, but only a source editor can
+	// put it to sleep. This fixture has no live agent stream.
+	preview := got1.Msg.GetPreview()
+	viewer := place.WithCaller(ctx, place.Caller{Grants: []store.Grant{{ProjectID: preview.GetProjectId(), Role: store.RoleViewer}}})
+	if _, err := h.SleepPreview(viewer, connect.NewRequest(&dockwellv1.SleepPreviewRequest{Id: preview.GetId()})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("viewer sleep: %v", err)
+	}
+	if _, err := h.WakePreview(viewer, connect.NewRequest(&dockwellv1.WakePreviewRequest{Id: preview.GetId(), StartStopped: true})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("viewer tried to override a person's stop: %v", err)
+	}
+	wake := connect.NewRequest(&dockwellv1.WakePreviewRequest{Id: preview.GetId()})
+	if _, err := h.WakePreview(viewer, wake); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("viewer wake: %v", err)
+	}
+	if _, err := h.WakePreview(place.WithCaller(ctx, place.Caller{}), wake); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("wake outside project: %v", err)
 	}
 
 	// 3. DeployService directly on the preview service is refused.
@@ -804,4 +823,44 @@ func TestPreviewRedeployRefusedWhileClosing(t *testing.T) {
 			t.Fatalf("change after refused redeploy while %s = %q, want the teardown %q kept", state, rec.ChangeID, teardownID)
 		}
 	}
+}
+
+func TestPreviewPolicyWarnsAboutAllocation(t *testing.T) {
+	ctx := t.Context()
+	fx := setupControlPreviews(t)
+	var env scope.Environment
+	if err := fx.db.View(ctx, func(tx *store.Tx) error {
+		tree, err := scope.Load(ctx, tx)
+		if err != nil {
+			return err
+		}
+		_, env, err = tree.Resolve("shop", "staging")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := fx.eng.Propose(ctx, revision.Proposal{Summary: "Add another service", Actor: "admin", Edits: []revision.Edit{{
+		Ref:     resource.Ref{Kind: service.Kind, Scope: env.ID, Name: "worker"},
+		Spec:    &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "nginx:1.27", Resources: &resourcev1.Resources{Memory: "1G"}}}},
+		Servers: []string{"srv_1"},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.eng.Apply(ctx, p.Change); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := fx.h.PlanPreviewPolicy(ctx, connect.NewRequest(&dockwellv1.PlanPreviewPolicyRequest{
+		Project: "shop", Id: "staging", Enabled: true, Server: "srv-1", Zone: "preview.example.com", DnsProvider: "cf", MemoryGib: 1,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := resp.Msg.GetChange().GetPlan().GetNotes()
+	for _, n := range notes {
+		if n.GetReason() == "preview_over_budget" && strings.Contains(n.GetMessage(), "1.5 GiB") {
+			return
+		}
+	}
+	t.Fatalf("missing warning about allocation: %v", notes)
 }

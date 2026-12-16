@@ -88,10 +88,17 @@ func roleProblems(sd protoreflect.ServiceDescriptor, md protoreflect.MethodDescr
 	if public || reach == dockwellv1.Reach_REACH_SELF {
 		return out
 	}
-	if low == dockwellv1.Needs_NEEDS_VIEWER && effect != dockwellv1.Effect_EFFECT_READ {
+	// A viewer can already wake a preview by opening its URL. ADR 0139
+	// permits exactly that same action through the project API.
+	wake := procedure == dockwellv1connect.PreviewServiceWakePreviewProcedure
+	if wake && (effect != dockwellv1.Effect_EFFECT_APPLY || reach != dockwellv1.Reach_REACH_PROJECT ||
+		low != dockwellv1.Needs_NEEDS_VIEWER || high != dockwellv1.Needs_NEEDS_VIEWER) {
+		say("waking a preview must be a project action open to its viewers")
+	}
+	if !wake && low == dockwellv1.Needs_NEEDS_VIEWER && effect != dockwellv1.Effect_EFFECT_READ {
 		say("a viewer only reads, and this is %v", effect)
 	}
-	if write && rank[low] < rank[dockwellv1.Needs_NEEDS_DEVELOPER] {
+	if !wake && write && rank[low] < rank[dockwellv1.Needs_NEEDS_DEVELOPER] {
 		say("writes, which takes a developer or more")
 	}
 	if reach == dockwellv1.Reach_REACH_INSTALL && rank[low] < rank[dockwellv1.Needs_NEEDS_ADMIN] {

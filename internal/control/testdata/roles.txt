@@ -316,7 +316,9 @@ PreviewService.PlanPreviewPolicy                     plan         admin      adm
 PreviewService.RedeployPreview                       plan         developer  developer  project
 PreviewService.RevokePreviewAuthorization            apply        developer  admin      project
 PreviewService.SharePreviewValue                     plan         admin      admin      project
+PreviewService.SleepPreview                          apply        developer  admin      project
 PreviewService.UnlinkGitHubAccount                   apply        viewer     viewer     self
+PreviewService.WakePreview                           apply        viewer     viewer     project
 ProcessService.EndProcess                            destructive  admin      admin      install  session
 ProcessService.GetProcess                            read         admin      admin      install  session
 ProcessService.ListSockets                           read         admin      admin      install  session

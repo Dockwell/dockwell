@@ -316,3 +316,69 @@ func sameBoolPtr(a, b *bool) bool {
 	}
 	return *a == *b
 }
+
+func TestPreviewPlacementsAcrossDeployAndFailure(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		ctx := t.Context()
+		servers(t, db, "srv_A", "srv_B")
+		now := time.Now().UTC()
+		p := store.Preview{ID: "prv_1", ProjectID: "prj_1", EnvironmentID: "env_1", SourceEnvironmentID: "env_src", EnvironmentName: "branch", Generation: 1, Branch: "branch", State: store.PreviewActive, CreatedAt: now}
+		if err := db.Update(ctx, func(tx *store.Tx) error { return tx.CreatePreview(ctx, p) }); err != nil {
+			t.Fatal(err)
+		}
+		revise(t, db, func(tx *store.RevisionTx) error {
+			if err := tx.CreateChange(ctx, store.Change{ID: "chg_1", Summary: "open", Actor: "dockwell", State: store.ChangeApplying, Fingerprint: "f", Plan: []byte("{}"), CreatedAt: now, Items: []store.ChangeItem{{Kind: "service", Scope: p.EnvironmentID, Name: "web", Spec: []byte{1}, Servers: []string{"srv_A", "srv_B"}}}}); err != nil {
+				return err
+			}
+			if _, err := tx.AddRevision(ctx, store.NewRevision{Kind: "service", Scope: p.EnvironmentID, Name: "web", ID: "svc_1", Spec: []byte{1}, Change: "chg_1", At: now}); err != nil {
+				return err
+			}
+			if err := tx.PlaceRevision(ctx, "svc_1", 1, []string{"srv_A", "srv_B"}, now); err != nil {
+				return err
+			}
+			return tx.SetDeploymentState(ctx, store.Deployment{ResourceID: "svc_1", Revision: 1, Server: "srv_B", State: store.DeploymentLive, UpdatedAt: now})
+		})
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			for _, state := range []string{store.PreviewActive, store.PreviewDeploying, store.PreviewWaiting} {
+				p.State = state
+				if err := tx.UpdatePreview(ctx, p); err != nil {
+					return err
+				}
+				rows, err := tx.PreviewPlacements(ctx)
+				if err != nil || len(rows) != 2 || rows[0].Server != "srv_A" || rows[1] != (store.PreviewPlacement{Server: "srv_B", Environment: p.EnvironmentID, Source: p.SourceEnvironmentID, Project: p.ProjectID}) {
+					t.Fatalf("%s placements: %+v, %v", state, rows, err)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		revise(t, db, func(tx *store.RevisionTx) error {
+			if _, err := tx.AddRevision(ctx, store.NewRevision{Kind: "service", Scope: p.EnvironmentID, Name: "web", ID: "svc_1", Spec: []byte{2}, Change: "chg_1", At: now}); err != nil {
+				return err
+			}
+			if err := tx.PlaceRevision(ctx, "svc_1", 2, []string{"srv_A"}, now); err != nil {
+				return err
+			}
+			return tx.SetDeploymentState(ctx, store.Deployment{ResourceID: "svc_1", Revision: 2, Server: "srv_A", State: store.DeploymentFailed, UpdatedAt: now})
+		})
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			rows, err := tx.PreviewPlacements(ctx)
+			if err != nil || len(rows) != 2 || rows[1].Server != "srv_B" {
+				t.Fatalf("lost earlier live placement after failure: %+v, %v", rows, err)
+			}
+			p.State = store.PreviewClosed
+			if err := tx.UpdatePreview(ctx, p); err != nil {
+				return err
+			}
+			rows, err = tx.PreviewPlacements(ctx)
+			if len(rows) != 0 {
+				t.Fatal("closed preview still allocated")
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

@@ -673,6 +673,7 @@ func (e *Engine) moveEdits(from, to *moveFrom, ask AppMove, moving, copies map[r
 		case *resourcev1.Service:
 			// Moved services enter a normal environment without engine-written preview flags (ADR 0139).
 			s.Preview = false
+			s.SleepAfter = ""
 			if app := s.GetApp(); app != nil {
 				// A pinned address is on the old environment's bridge, whose lease the
 				// new environment doesn't have: the service takes an address there,

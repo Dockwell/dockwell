@@ -302,6 +302,9 @@ func (r *reconciler) pass(ctx context.Context, act bool) {
 
 // one looks at a resource, and puts it back if act and it may.
 func (r *reconciler) one(ctx context.Context, ref resource.Ref, act bool) {
+	if r.cfg.previews != nil && ref.Kind == "service" && r.cfg.previews.asleep(ref.Scope) {
+		return
+	}
 	rec, ok, err := r.cfg.Desired.Read(ref)
 	if err != nil {
 		r.wait(ref, act, fmt.Sprintf("Its record can't be read (%v), so the agent can't put it back. Check the agent's data folder", err))
@@ -620,7 +623,7 @@ func (r *reconciler) noted(ctx context.Context, at time.Time, list []docker.Cont
 			r.sight[ref] = c.ID + "!"
 			continue
 		}
-		if full.State.Status != "exited" {
+		if full.State.Status != "exited" || ref.Kind == "service" && r.cfg.previews != nil && r.cfg.previews.sleepingRun(ref, full) {
 			cancel()
 			delete(r.sight, ref)
 			continue

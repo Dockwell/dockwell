@@ -101,7 +101,8 @@ type Config struct {
 	Drivers *resource.Registry
 	// Desired hears of each step the agent applies. Nil keeps nothing, and puts
 	// nothing back while the control plane is away.
-	Desired Desired
+	Desired  Desired
+	previews *previewManager
 	// Journal is where the agent writes down what it did on its own while the
 	// control plane was away, which it sends as a stream opens. Nil writes
 	// nothing down.
@@ -673,6 +674,19 @@ func Run(ctx context.Context, cfg Config) error {
 	cfg.Logger.Info("agent running", slog.String("name", id.ServerName), slog.String("control_plane", id.URL()),
 		slog.Time("certificate_expires", id.Cert().NotAfter))
 
+	if store, ok := cfg.Desired.(*desired.Store); ok && cfg.RunControl != nil && cfg.Docker != nil {
+		if routes, ok := cfg.Domains.(previewIngress); ok {
+			previews, err := openPreviews(store, cfg.RunControl, routes, cfg.unfinished, cfg.Logger)
+			if err != nil {
+				cfg.Logger.Error("cannot read preview sleep state", "error", err)
+			} else {
+				cfg.previews = previews
+				previews.parent = ctx
+				previews.manageLoop()
+				defer previews.shutdown()
+			}
+		}
+	}
 	if cfg.Files != nil {
 		cfg.Files.Embedded = cfg.Build.Edition != buildinfo.Agent
 		wg.Go(func() { cfg.Files.KeepDeleted(ctx) })
@@ -952,6 +966,11 @@ func session(ctx context.Context, cfg Config) (err error) {
 	hello.FleetImages = cfg.Docker != nil && cfg.artifacts != nil && cfg.Builds != nil
 	hello.PreviewStorage = cfg.Docker != nil
 	hello.PreviewSanitizedSeed = cfg.Docker != nil
+	var previewChanged <-chan struct{}
+	if cfg.previews != nil {
+		previewChanged = cfg.previews.changed
+		hello.PreviewSleep = cfg.previews.snapshot.Load()
+	}
 	if cfg.Hello != nil {
 		cfg.Hello(hello)
 	}
@@ -1249,6 +1268,10 @@ func session(ctx context.Context, cfg Config) (err error) {
 			}
 		case <-runsReady:
 			if err := send(&agentv1.ConnectRequest{Message: &agentv1.ConnectRequest_TaskRunsReady{TaskRunsReady: &agentv1.TaskRunsReady{}}}); err != nil {
+				return err
+			}
+		case <-previewChanged:
+			if err := send(&agentv1.ConnectRequest{Message: &agentv1.ConnectRequest_PreviewSleep{PreviewSleep: cfg.previews.snapshot.Load()}}); err != nil {
 				return err
 			}
 		case <-domainsChanged:

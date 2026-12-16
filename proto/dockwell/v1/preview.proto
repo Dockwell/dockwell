@@ -75,6 +75,32 @@ service PreviewService {
     };
   }
 
+  // SleepPreview stops the preview until its next request without a revision.
+  rpc SleepPreview(SleepPreviewRequest) returns (SleepPreviewResponse) {
+    option (dockwell.v1.effect) = EFFECT_APPLY;
+    option (dockwell.v1.min_role) = NEEDS_DEVELOPER;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {verb: "sleep"};
+    option (google.api.http) = {
+      post: "/v1/previews/{id}:sleep"
+      body: "*"
+    };
+  }
+
+  // WakePreview starts a sleeping preview without a revision.
+  rpc WakePreview(WakePreviewRequest) returns (WakePreviewResponse) {
+    option (dockwell.v1.effect) = EFFECT_APPLY;
+    option (dockwell.v1.min_role) = NEEDS_VIEWER;
+    option (dockwell.v1.min_role_protected) = NEEDS_VIEWER;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {verb: "wake"};
+    option (google.api.http) = {
+      post: "/v1/previews/{id}:wake"
+      body: "*"
+    };
+  }
+
   // PlanPreviewPolicy plans enabling, updating, or disabling preview rules on a
   // source environment, including the zone's shared wildcard certificate when needed.
   rpc PlanPreviewPolicy(PlanPreviewPolicyRequest) returns (PlanPreviewPolicyResponse) {
@@ -283,6 +309,16 @@ message Preview {
   string comment_url = 39;
   // One result per database in this generation.
   repeated PreviewSeed seed = 40;
+  // True while the agent holds the routes for wake on request.
+  bool asleep = 41;
+  // Last request observed on any of the preview's routes.
+  google.protobuf.Timestamp last_request = 42;
+  // Next idle sleep deadline. Absent when asleep or idle sleep is off.
+  google.protobuf.Timestamp sleeps_at = 43;
+  // manual_stop, health_failed, interrupted, recovery_pending or over_budget.
+  string sleep_reason = 44;
+  uint64 sleep_required_bytes = 45;
+  uint32 sleep_allocation_gib = 46;
 }
 
 // PreviewSeed describes a verified seed or explains why the database started empty.
@@ -396,6 +432,34 @@ message ClosePreviewResponse {
   Change change = 2;
 }
 
+// SleepPreviewRequest selects an active preview.
+message SleepPreviewRequest {
+  // Preview ID, environment name or pull request number.
+  string id = 1;
+  // Project name or ID.
+  string project = 2;
+}
+
+// SleepPreviewResponse gives the state reported by the server.
+message SleepPreviewResponse {
+  Preview preview = 1;
+}
+
+// WakePreviewRequest selects an active preview or a sleeping one awaiting a fix.
+message WakePreviewRequest {
+  // Preview ID, environment name or pull request number.
+  string id = 1;
+  // Project name or ID.
+  string project = 2;
+  // A source editor confirmed starting containers stopped by a person.
+  bool start_stopped = 3;
+}
+
+// WakePreviewResponse gives the state reported by the server.
+message WakePreviewResponse {
+  Preview preview = 1;
+}
+
 // PlanPreviewPolicyRequest asks to plan setting preview rules on a source environment.
 message PlanPreviewPolicyRequest {
   // Source environment, by name or ID.
@@ -410,6 +474,10 @@ message PlanPreviewPolicyRequest {
   string zone = 5;
   // Days a preview lives after its last deploy (1 to 30, default 7).
   uint32 ttl_days = 6;
+  // Idle time before a preview sleeps, such as "30m" (default), "1h", or "off".
+  string sleep_after = 17;
+  // Memory for this project's awake previews on the server in GiB (default 4).
+  uint32 memory_gib = 18;
   // Maximum concurrent previews for this project (1 to 20, default 5).
   uint32 max_previews = 7;
   // DNS provider name for preview routes and the zone's wildcard certificate.

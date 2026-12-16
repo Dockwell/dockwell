@@ -1390,6 +1390,7 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		*tasksOut = tasks.New(cfg.Changes, cfg.Agents, cfg.Store, cfg.Logger)
 		handle(dockwellv1connect.NewTaskServiceHandler(*tasksOut, opts...))
 		*previewsOut = previews.New(ch, cfg.Changes, cfg.Store, cfg.Logger)
+		(*previewsOut).SetAgents(cfg.Agents)
 		if cfg.Auth != nil {
 			(*previewsOut).SetAuth(cfg.Auth)
 		}
@@ -1729,6 +1730,7 @@ func (s *Server) Run(ctx context.Context, ls Listeners) error {
 	}
 	if s.previews != nil {
 		api.Go(func() { s.previews.RunExpiry(apiCtx) })
+		api.Go(func() { s.previews.RunSleep(apiCtx) })
 		api.Go(func() { s.previews.RunReconciler(apiCtx) })
 	}
 	if s.alerts != nil && !s.manualAlerts {

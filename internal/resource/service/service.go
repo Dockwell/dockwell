@@ -473,11 +473,14 @@ func (d *Driver) Observe(ctx context.Context, ref resource.Ref) (proto.Message, 
 // and doesn't need to write into a running container.
 func (*Driver) AsObserved(spec proto.Message) proto.Message {
 	svc := spec.(*resourcev1.Service)
-	if !svc.GetBuild().GetDistributed() {
+	if !svc.GetBuild().GetDistributed() && svc.GetSleepAfter() == "" {
 		return spec
 	}
 	out := proto.CloneOf(svc)
-	out.Build.Distributed = false
+	out.SleepAfter = ""
+	if out.Build != nil {
+		out.Build.Distributed = false
+	}
 	return out
 }
 

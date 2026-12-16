@@ -2734,3 +2734,17 @@ func TestReconcileSkipsActivePortScansAndPublishesStructuredProblems(t *testing.
 		t.Errorf("HasLog = %v when Caddy container exists, want true", st.GetHasLog())
 	}
 }
+
+func TestPreviewRepairReadsRoutesOnce(t *testing.T) {
+	p := &fakeProxy{status: Status{Running: true}, routes: []Route{
+		{ID: "dockwell.env_a.web", Domain: "a.example.com", Preview: true, Waker: "old"},
+		{ID: "dockwell.env_b.web", Domain: "b.example.com", Preview: true, Waker: "old"},
+		{ID: "dockwell.env_c.api", Domain: "api.c.example.com", Preview: true, Waker: "old"},
+		{ID: "dockwell.env_c.web", Domain: "c.example.com", Preview: true, Waker: "old", Edited: true},
+	}}
+	m := &Manager{Proxy: p}
+	found, err := m.SyncPreviewWakers(t.Context(), map[string]string{"env_a": "", "env_b": "new", "env_c": ""})
+	if err == nil || len(found) != 3 || p.routesRead != 1 || p.reloads != 1 || p.routes[0].Waker != "" || p.routes[1].Waker != "new" || p.routes[2].Waker != "old" || p.routes[3].Waker != "old" {
+		t.Fatalf("repair: %+v, %v, reads=%d, reloads=%d, routes=%+v", found, err, p.routesRead, p.reloads, p.routes)
+	}
+}

@@ -1169,6 +1169,10 @@ message PreviewPolicy {
     (google.api.field_behavior) = OUTPUT_ONLY,
     (no_flag) = true
   ];
+  // Idle time before a preview sleeps, such as "30m" (default), "1h", or "off".
+  string sleep_after = 17;
+  // Memory for this project's awake previews on the server in GiB (default 4).
+  uint32 memory_gib = 18;
   // Engine-written snapshot of the effective editor's grants when they last saved this policy.
   repeated PreviewGrant editor_grants = 13 [
     (google.api.field_behavior) = OUTPUT_ONLY,
@@ -1279,6 +1283,11 @@ message Service {
   // OnServer strips it so changing failover settings never recreates the
   // container.
   DatabaseFailover database_failover = 690;
+  // Idle time for this preview, from its source policy. Never set on ordinary services.
+  string sleep_after = 752 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (no_flag) = true
+  ];
   // Engine-written marker for a service running in a preview environment (ADR 0139).
   // Preview containers get no anonymous volumes, enforce exact planned named mounts
   // before start, and never carry old mounts across replacement.

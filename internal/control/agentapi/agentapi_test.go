@@ -46,12 +46,13 @@ import (
 )
 
 type stack struct {
-	db      *store.DB
-	auth    *identity.Authority
-	hub     *fleet.Hub
-	agents  *agentapi.Agents
-	history *samples
-	url     string
+	stopListener context.CancelFunc
+	db           *store.DB
+	auth         *identity.Authority
+	hub          *fleet.Hub
+	agents       *agentapi.Agents
+	history      *samples
+	url          string
 	// addHost has the listener's certificate name one more host.
 	addHost func(string)
 }
@@ -118,7 +119,7 @@ func startStackWith(t *testing.T, silence time.Duration, logger *slog.Logger, wi
 			t.Errorf("agent listener: %v", err)
 		}
 	})
-	return &stack{db: db, auth: auth, hub: hub, agents: agents, history: kept, url: "https://" + ln.Addr().String(), addHost: addHost}
+	return &stack{stopListener: cancel, db: db, auth: auth, hub: hub, agents: agents, history: kept, url: "https://" + ln.Addr().String(), addHost: addHost}
 }
 
 // samples is what a server's history is handed, by server.
