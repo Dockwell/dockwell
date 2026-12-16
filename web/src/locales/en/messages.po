@@ -6383,6 +6383,9 @@ msgstr "Closing"
 msgid "Connect GitHub"
 msgstr "Connect GitHub"
 
+msgid "Crashed"
+msgstr "Crashed"
+
 msgid "Create for"
 msgstr "Create for"
 
@@ -6427,6 +6430,9 @@ msgstr "Every open pull request"
 
 msgid "Every pull request, including drafts"
 msgstr "Every pull request, including drafts"
+
+msgid "Exit code {code}"
+msgstr "Exit code {code}"
 
 msgid "Expired"
 msgstr "Expired"

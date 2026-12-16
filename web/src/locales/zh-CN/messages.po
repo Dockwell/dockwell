@@ -6378,6 +6378,9 @@ msgstr "正在关闭"
 msgid "Connect GitHub"
 msgstr "连接 GitHub"
 
+msgid "Crashed"
+msgstr "已崩溃"
+
 msgid "Create for"
 msgstr "创建范围"
 
@@ -6422,6 +6425,9 @@ msgstr "每个开启的拉取请求"
 
 msgid "Every pull request, including drafts"
 msgstr "每个拉取请求（包括草稿）"
+
+msgid "Exit code {code}"
+msgstr "退出代码 {code}"
 
 msgid "Expired"
 msgstr "已过期"

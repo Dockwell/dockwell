@@ -121,14 +121,17 @@ func (p Preview) IsFork() bool {
 // PreviewResource is one engine-written provenance row for a resource created by the preview planner.
 // Written once in the commit transaction and never mutated from requests.
 type PreviewResource struct {
-	ResourceID      string
-	EnvironmentID   string
-	Generation      uint32
-	ChangeID        string
-	StorageIdentity string
-	CredentialRef   string
-	Kind            string
-	Name            string
+	ResourceID        string
+	EnvironmentID     string
+	Generation        uint32
+	ChangeID          string
+	StorageIdentity   string
+	CredentialRef     string
+	ConnectionName    string
+	GeneratedPassword bool
+	RevokePending     bool
+	Kind              string
+	Name              string
 }
 
 // PreviewReconcile is one durable pending pull-request reconciliation item (ADR 0139, section 1).
@@ -445,12 +448,16 @@ func (t *Tx) ListWaitingPreviewsByReason(ctx context.Context, projectID, reasonC
 	return out, rows.Err()
 }
 
-// ListPreviewsByWaitingReasonCode returns every preview (including closed)
-// whose waiting_reason_code matches reasonCode, oldest first.
-func (t *Tx) ListPreviewsByWaitingReasonCode(ctx context.Context, reasonCode string) ([]Preview, error) {
-	rows, err := t.query(ctx, `SELECT `+previewColumns+` FROM previews WHERE waiting_reason_code = ? ORDER BY created_at ASC, id ASC`, reasonCode)
+// ListPreviewsPendingRevocation includes legacy teardown failures and
+// individual credentials left over after a strip, even on a live preview.
+func (t *Tx) ListPreviewsPendingRevocation(ctx context.Context) ([]Preview, error) {
+	rows, err := t.query(ctx, `SELECT `+previewColumns+` FROM previews
+		WHERE waiting_reason_code = 'credential_revoke_failed' OR EXISTS (
+			SELECT 1 FROM preview_resources r WHERE r.environment_id = previews.environment_id
+			AND r.generation = previews.generation AND r.revoke_pending = 1
+		) ORDER BY created_at ASC, id ASC`)
 	if err != nil {
-		return nil, fmt.Errorf("can't list previews with waiting reason %q: %w", reasonCode, err)
+		return nil, fmt.Errorf("can't list previews awaiting credential revocation: %w", err)
 	}
 	defer rows.Close()
 	var out []Preview
@@ -556,8 +563,8 @@ func (t *Tx) ListExpiredPreviews(ctx context.Context, now time.Time) ([]Preview,
 // RecordPreviewResource writes an engine-owned provenance row inside a revision transaction.
 // Uses INSERT OR IGNORE / ON CONFLICT DO NOTHING so an existing row is never overwritten.
 func (t *RevisionTx) RecordPreviewResource(ctx context.Context, r PreviewResource) error {
-	q := `INSERT INTO preview_resources (resource_id, environment_id, generation, change_id, storage_identity, credential_ref, kind, name) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (resource_id) DO NOTHING`
-	if _, err := t.exec(ctx, q, r.ResourceID, r.EnvironmentID, int64(r.Generation), r.ChangeID, r.StorageIdentity, r.CredentialRef, r.Kind, r.Name); err != nil {
+	q := `INSERT INTO preview_resources (resource_id, environment_id, generation, change_id, storage_identity, credential_ref, kind, name, connection_name, generated_password, revoke_pending) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (resource_id) DO NOTHING`
+	if _, err := t.exec(ctx, q, r.ResourceID, r.EnvironmentID, int64(r.Generation), r.ChangeID, r.StorageIdentity, r.CredentialRef, r.Kind, r.Name, r.ConnectionName, boolInt(r.GeneratedPassword), boolInt(r.RevokePending)); err != nil {
 		return fmt.Errorf("can't record preview resource provenance for %s: %w", r.ResourceID, err)
 	}
 	return nil
@@ -565,7 +572,7 @@ func (t *RevisionTx) RecordPreviewResource(ctx context.Context, r PreviewResourc
 
 // ListPreviewResources returns every engine-written provenance row for an environment and generation.
 func (t *Tx) ListPreviewResources(ctx context.Context, environmentID string, generation uint32) ([]PreviewResource, error) {
-	rows, err := t.query(ctx, `SELECT resource_id, environment_id, generation, change_id, storage_identity, credential_ref, kind, name FROM preview_resources WHERE environment_id = ? AND generation = ? ORDER BY resource_id`, environmentID, int64(generation))
+	rows, err := t.query(ctx, `SELECT resource_id, environment_id, generation, change_id, storage_identity, credential_ref, kind, name, connection_name, generated_password, revoke_pending FROM preview_resources WHERE environment_id = ? AND generation = ? ORDER BY resource_id`, environmentID, int64(generation))
 	if err != nil {
 		return nil, fmt.Errorf("can't list preview resources for %s generation %d: %w", environmentID, generation, err)
 	}
@@ -574,7 +581,7 @@ func (t *Tx) ListPreviewResources(ctx context.Context, environmentID string, gen
 	for rows.Next() {
 		var r PreviewResource
 		var gen int64
-		if err := rows.Scan(&r.ResourceID, &r.EnvironmentID, &gen, &r.ChangeID, &r.StorageIdentity, &r.CredentialRef, &r.Kind, &r.Name); err != nil {
+		if err := rows.Scan(&r.ResourceID, &r.EnvironmentID, &gen, &r.ChangeID, &r.StorageIdentity, &r.CredentialRef, &r.Kind, &r.Name, &r.ConnectionName, &r.GeneratedPassword, &r.RevokePending); err != nil {
 			return nil, fmt.Errorf("can't read preview resource provenance: %w", err)
 		}
 		if gen > 0 {
@@ -589,8 +596,8 @@ func (t *Tx) ListPreviewResources(ctx context.Context, environmentID string, gen
 func (t *Tx) GetPreviewResource(ctx context.Context, resourceID string) (PreviewResource, error) {
 	var r PreviewResource
 	var gen int64
-	err := t.queryRow(ctx, `SELECT resource_id, environment_id, generation, change_id, storage_identity, credential_ref, kind, name FROM preview_resources WHERE resource_id = ?`, resourceID).
-		Scan(&r.ResourceID, &r.EnvironmentID, &gen, &r.ChangeID, &r.StorageIdentity, &r.CredentialRef, &r.Kind, &r.Name)
+	err := t.queryRow(ctx, `SELECT resource_id, environment_id, generation, change_id, storage_identity, credential_ref, kind, name, connection_name, generated_password, revoke_pending FROM preview_resources WHERE resource_id = ?`, resourceID).
+		Scan(&r.ResourceID, &r.EnvironmentID, &gen, &r.ChangeID, &r.StorageIdentity, &r.CredentialRef, &r.Kind, &r.Name, &r.ConnectionName, &r.GeneratedPassword, &r.RevokePending)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PreviewResource{}, fmt.Errorf("preview resource %s: %w", resourceID, ErrNotFound)
 	}

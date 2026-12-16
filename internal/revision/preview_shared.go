@@ -15,7 +15,6 @@ import (
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/changesummary"
-	"github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -632,6 +631,23 @@ func (e *Engine) loadEligibleSharedValues(ctx context.Context, tx *store.Tx, pro
 	return out, nil
 }
 
+// A password belongs to this generation only while its current value is
+// still the one the planner created. A name can be reused by a shared secret.
+func previewGeneratedPasswords(ctx context.Context, tx *store.Tx, env string, generation uint32) (map[string]string, error) {
+	rows, err := tx.ListPreviewResources(ctx, env, generation)
+	if err != nil {
+		return nil, err
+	}
+	passwords := map[string]string{}
+	for i := range rows {
+		row := &rows[i]
+		if row.GeneratedPassword && row.Kind == string(variable.SecretKind) {
+			passwords[row.ResourceID] = row.ChangeID
+		}
+	}
+	return passwords, nil
+}
+
 // computePreviewStripEdits derives the exact edits needed to remove all shared
 // values from previewEnvID's live store state:
 //   - "shared-values" from Environment.preview.capabilities;
@@ -685,26 +701,13 @@ func (e *Engine) computePreviewStripEdits(ctx context.Context, tx *store.Tx, pre
 		})
 	}
 
-	ownLinkSecrets := map[string]bool{}
-	services, err := tx.ListResources(ctx, previewEnvID, string(service.Kind))
+	passwords, err := previewGeneratedPasswords(ctx, tx, previewEnvID, ps.GetGeneration())
 	if err != nil {
 		return envRec, previewSpec, nil, true, err
 	}
-	for _, r := range services {
-		if r.Spec == nil {
-			continue
-		}
-		decoded, err := e.decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
-		if err != nil {
-			return envRec, previewSpec, nil, true, err
-		}
-		svc := decoded.(*resourcev1.Service)
-		if db, ok := database.FromSpec(svc); ok && previewSQLDatabase(db.Engine.Name) {
-			name := previewRootSecret(previewEnvID, r.Name)
-			if svc.GetSecrets()[db.Engine.Password[0]] == name {
-				ownLinkSecrets[name] = true
-			}
-		}
+	services, err := tx.ListResources(ctx, previewEnvID, string(service.Kind))
+	if err != nil {
+		return envRec, previewSpec, nil, true, err
 	}
 	var dropEdits []Edit
 
@@ -729,16 +732,10 @@ func (e *Engine) computePreviewStripEdits(ctx context.Context, tx *store.Tx, pre
 				Base:         r.Revision,
 				previewOwned: true,
 			})
-			continue
-		}
-		for _, s := range l.GetSets() {
-			if s.GetName() != "" && s.GetPart() == resourcev1.LinkPart_LINK_PART_PASSWORD {
-				ownLinkSecrets[s.GetName()] = true
-			}
 		}
 	}
 
-	droppedSecrets := map[string]bool{}
+	ownLinkSecrets := map[string]bool{}
 	secrets, err := tx.ListResources(ctx, previewEnvID, string(variable.SecretKind))
 	if err != nil {
 		return envRec, previewSpec, nil, true, err
@@ -748,13 +745,9 @@ func (e *Engine) computePreviewStripEdits(ctx context.Context, tx *store.Tx, pre
 		if r.Spec == nil {
 			continue
 		}
-		dec, derr := e.decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
-		if derr != nil {
-			return envRec, previewSpec, nil, true, derr
-		}
-		sec, _ := dec.(*resourcev1.Secret)
-		if (sec != nil && sec.GetFrom().GetConnection() != nil) || !ownLinkSecrets[r.Name] {
-			droppedSecrets[r.Name] = true
+		if change, generated := passwords[r.ID]; generated && change == r.ChangeID {
+			ownLinkSecrets[r.Name] = true
+		} else {
 			dropEdits = append(dropEdits, Edit{
 				Ref:          resource.Ref{Kind: variable.SecretKind, Scope: previewEnvID, Name: r.Name},
 				Spec:         nil,
@@ -822,7 +815,7 @@ func (e *Engine) computePreviewStripEdits(ctx context.Context, tx *store.Tx, pre
 		}
 		for as, secName := range dst.GetSecrets() {
 			actual := cmp.Or(secName, as)
-			if droppedSecrets[actual] || !ownLinkSecrets[actual] {
+			if !ownLinkSecrets[actual] {
 				delete(dst.Secrets, as)
 				svcChanged = true
 			}
@@ -963,9 +956,8 @@ func (e *Engine) PreviewHoldsSourceSharedValues(ctx context.Context, previewEnvI
 	return envLive, holdsShared
 }
 
-// RetryPreviewCredentialRevocations retries revoking any unrevoked per-preview
-// integration credentials recorded in engine-written provenance for envID/gen
-// (Low 2). Returns how many credentials still remain unrevoked.
+// RetryPreviewCredentialRevocations retries failed strip and teardown
+// revocations and returns how many still need a retry.
 func (e *Engine) RetryPreviewCredentialRevocations(ctx context.Context, envID string, gen uint32) (int, error) {
 	if e == nil || e.db == nil || envID == "" {
 		return 0, nil
@@ -976,8 +968,15 @@ func (e *Engine) RetryPreviewCredentialRevocations(ctx context.Context, envID st
 		if err != nil {
 			return err
 		}
+		// Older teardowns recorded only a preview-wide warning. A live
+		// generation can still have unrelated credentials in use.
+		p, err := tx.GetPreviewByEnvironment(ctx, envID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		teardown := p.Generation == gen && p.WaitingReasonCode == "credential_revoke_failed"
 		for i := range rows {
-			if rows[i].CredentialRef != "" {
+			if rows[i].CredentialRef != "" && (rows[i].RevokePending || teardown) {
 				pending = append(pending, rows[i])
 			}
 		}
@@ -995,9 +994,9 @@ func (e *Engine) RetryPreviewCredentialRevocations(ctx context.Context, envID st
 	remaining := 0
 	for i := range pending {
 		pr := pending[i]
-		if err := e.previewCreds.Revoke(ctx, pr.Name, pr.CredentialRef); err != nil {
+		if err := e.previewCreds.Revoke(ctx, cmp.Or(pr.ConnectionName, pr.Name), pr.CredentialRef); err != nil {
 			e.logger.DebugContext(ctx, "retry revoking preview integration credential failed; will retry automatically",
-				"connection", pr.Name, "credential", pr.CredentialRef, "error", err)
+				"connection", cmp.Or(pr.ConnectionName, pr.Name), "error", err)
 			remaining++
 			continue
 		}
@@ -1139,9 +1138,37 @@ func newlyProtectedEnvironments(items []item) []string {
 	return out
 }
 
+// A strip only revokes credentials for links it actually deletes. As with
+// teardown, take the provider and credential from this generation's provenance.
+func (e *Engine) previewStripCredentials(ctx context.Context, meta *previewProvenanceMeta, items []item) ([]previewRevokeCredential, error) {
+	prov := map[string]store.PreviewResource{}
+	err := e.db.View(ctx, func(tx *store.Tx) error {
+		for i := range items {
+			it := &items[i]
+			if it.ref.Kind != linkKind || it.ref.Scope != meta.EnvironmentID || it.spec != nil {
+				continue
+			}
+			row, err := tx.GetPreviewResource(ctx, it.id)
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if row.EnvironmentID == meta.EnvironmentID && row.Generation == meta.Generation && row.Kind == string(linkKind) {
+				prov[row.ResourceID] = row
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return previewProvenanceRevocations(prov), nil
+}
+
 // previewRevokeCredential is one verified per-preview integration credential
-// recorded on previewTeardownPlan so teardown revokes only credentials listed
-// in engine-written provenance (ADR 0099, ADR 0139).
+// to revoke on a strip or teardown, from engine-written provenance (ADR 0139).
 type previewRevokeCredential struct {
 	ResourceID     string `json:"resource_id"`
 	ConnectionName string `json:"connection_name"`
@@ -1150,13 +1177,14 @@ type previewRevokeCredential struct {
 
 func previewProvenanceRevocations(prov map[string]store.PreviewResource) []previewRevokeCredential {
 	var out []previewRevokeCredential
-	for _, pr := range prov {
+	for id := range prov {
+		pr := prov[id]
 		if pr.CredentialRef == "" {
 			continue
 		}
 		out = append(out, previewRevokeCredential{
 			ResourceID:     pr.ResourceID,
-			ConnectionName: pr.Name,
+			ConnectionName: cmp.Or(pr.ConnectionName, pr.Name),
 			CredentialRef:  pr.CredentialRef,
 		})
 	}

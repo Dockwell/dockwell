@@ -78,6 +78,7 @@ type sleepState struct {
 	Dial                            string
 	Required                        int64
 	Reason                          string
+	ExitCode                        int32
 	Asleep, Stopping, Waking        bool
 	HadServices                     bool
 	Recovering                      bool
@@ -87,9 +88,10 @@ type sleepState struct {
 }
 
 type previewStop struct {
-	ID                    string
-	Started, Finished     time.Time
-	Manual, StartedByWake bool
+	ID                               string
+	Started, Finished, StopRequested time.Time
+	RestartCount                     int
+	Manual, StartedByWake            bool
 }
 
 func openPreviews(store *desired.Store, runtime *container.Docker, routes previewIngress, held *unfinished, logger *slog.Logger) (*previewManager, error) {
@@ -160,9 +162,12 @@ func (m *previewManager) publish() {
 	for _, env := range slices.Sorted(maps.Keys(m.state)) {
 		p := m.state[env]
 		s := &agentv1.PreviewSleepState{EnvironmentId: env, Asleep: p.Asleep, SleepReason: p.Reason}
+		if p.Reason == "crashed" {
+			s.SleepExitCode = p.ExitCode
+		}
 		required, allocation := p.Required, p.Limit>>30
 		if required > p.Limit && required > 0 && allocation > 0 && allocation <= 32 {
-			s.SleepReason = "over_budget"
+			s.SleepReason, s.SleepExitCode = "over_budget", 0
 			s.SleepRequiredBytes = uint64(required)
 			s.SleepAllocationGib = uint32(allocation)
 		}
@@ -851,31 +856,50 @@ func (m *previewManager) sleepHeld(ctx context.Context, env string, w *previewWo
 	for _, ref := range w.refs {
 		c := containers[ref.Name]
 		previous := p.Stops[ref.Name]
-		if !c.State.Running && previous.canStart(c, false) {
-			continue
-		}
-		// An exit during this wake belongs to the exact run we started.
-		// Do not mistake its new finish time for a later manual stop.
-		if !c.State.Running && p.Waking && previous.StartedByWake && previous.ID == c.ID && previous.Started.Equal(c.State.StartedAt) && !m.runtime.HasSavedStopOrPause(c.ID) {
-			p.Stops[ref.Name] = previewStop{ID: c.ID, Started: c.State.StartedAt, Finished: c.State.FinishedAt}
+		saved := m.runtime.HasSavedStopOrPause(c.ID)
+		if !c.State.Running && !saved && previous.canStart(c, false) {
 			continue
 		}
 		stop := manualStop(c)
-		if c.State.Running && !c.State.Paused && !m.runtime.HasSavedStopOrPause(c.ID) {
+		if !saved && !c.State.Running && c.State.Status == "exited" {
+			// A wake can claim only its own run, including Docker's automatic
+			// retries. A clean exit or SIGTERM during the health check can be
+			// a docker stop, even though the health check also failed.
+			switch {
+			case previous.ID == c.ID && previous.Started.Equal(c.State.StartedAt) &&
+				!previous.StopRequested.IsZero() && !c.State.FinishedAt.Before(previous.StopRequested):
+				stop.Manual = false
+			case c.State.ExitCode != 0 && (!p.Waking || c.State.ExitCode != 143 && previous.wakeRun(c)):
+				stop.Manual = false
+				p.Reason = "crashed"
+				p.ExitCode = int32(c.State.ExitCode) //nolint:gosec // process exit code
+			}
+		}
+		if c.State.Running && !c.State.Paused && !saved {
+			requested := time.Now()
 			stopped, err := m.runtime.Client.StopRunningContainer(ctx, c.ID, 10*time.Second)
 			if err != nil {
 				return err
 			}
 			if stopped {
-				after, err := m.runtime.Client.InspectContainer(ctx, c.ID)
-				if err != nil {
+				// Only a successful Docker stop gives us a receipt. Keep the
+				// request time in case inspection or cleanup is interrupted.
+				stop.StopRequested = requested
+				p.Stops[ref.Name] = stop
+				if err := m.save(); err != nil {
 					return err
 				}
-				if after.State.Running || !after.State.StartedAt.Equal(c.State.StartedAt) {
-					return errors.New("the preview changed while stopping")
-				}
-				stop = previewStop{ID: c.ID, Started: c.State.StartedAt, Finished: after.State.FinishedAt}
 			}
+			after, err := m.runtime.Client.InspectContainer(ctx, c.ID)
+			if err != nil {
+				return err
+			}
+			if after.State.Running || !after.State.StartedAt.Equal(c.State.StartedAt) {
+				return errors.New("the preview changed while stopping")
+			}
+			stop = manualStop(after)
+			stop.Manual = !stopped || m.runtime.HasSavedStopOrPause(c.ID)
+			c = after
 		}
 		p.Stops[ref.Name] = stop
 		if stop.Manual && !c.State.Running {
@@ -886,6 +910,9 @@ func (m *previewManager) sleepHeld(ctx context.Context, env string, w *previewWo
 		if err := m.save(); err != nil {
 			return err
 		}
+	}
+	if len(w.refs) > 0 && !slices.ContainsFunc(w.refs, func(ref resource.Ref) bool { return !p.Stops[ref.Name].Manual }) {
+		p.Reason = "manual_stop"
 	}
 	p.Asleep, p.Stopping, p.Waking = true, false, false
 	return m.save()
@@ -899,7 +926,12 @@ func (m *previewManager) markManual(ref resource.Ref) error {
 }
 
 func manualStop(c *docker.Container) previewStop {
-	return previewStop{ID: c.ID, Started: c.State.StartedAt, Finished: c.State.FinishedAt, Manual: true}
+	return previewStop{ID: c.ID, Started: c.State.StartedAt, Finished: c.State.FinishedAt, RestartCount: c.RestartCount, Manual: true}
+}
+
+func (s previewStop) wakeRun(c *docker.Container) bool {
+	return s.StartedByWake && s.ID == c.ID && (s.Started.Equal(c.State.StartedAt) ||
+		c.State.StartedAt.After(s.Started) && c.RestartCount > s.RestartCount)
 }
 
 func (s previewStop) canStart(c *docker.Container, confirmed bool) bool {
@@ -999,7 +1031,7 @@ func (m *previewManager) startAndCheck(ctx context.Context, env string, w *previ
 			if err != nil {
 				return err
 			}
-			p.Stops[ref.Name] = previewStop{ID: c.ID, Started: started.State.StartedAt, StartedByWake: true}
+			p.Stops[ref.Name] = previewStop{ID: c.ID, Started: started.State.StartedAt, RestartCount: started.RestartCount, StartedByWake: true}
 			check[target] = started
 			if stop.Manual {
 				if st, ok := m.store.Stands(ref); ok {

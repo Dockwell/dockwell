@@ -1351,6 +1351,7 @@ func (h *Handler) enrichedPreviewProto(ctx context.Context, p store.Preview, tre
 				out.LastRequest = state.GetLastRequest()
 				out.SleepsAt = state.GetSleepsAt()
 				out.SleepReason = state.GetSleepReason()
+				out.SleepExitCode = state.GetSleepExitCode()
 				out.SleepRequiredBytes = state.GetSleepRequiredBytes()
 				out.SleepAllocationGib = state.GetSleepAllocationGib()
 			}

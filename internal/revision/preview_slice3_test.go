@@ -96,7 +96,7 @@ func TestPreviewSharedValuesLifecycleAndForkRefusal(t *testing.T) {
 			},
 		},
 		Edit{
-			Ref: resource.Ref{Kind: link.Kind, Scope: f.staging, Name: "assets"},
+			Ref: resource.Ref{Kind: link.Kind, Scope: f.staging, Name: "asset-link"},
 			Spec: &resourcev1.Link{
 				Label:      "Assets",
 				Kind:       resourcev1.LinkKind_LINK_KIND_S3,
@@ -110,11 +110,11 @@ func TestPreviewSharedValuesLifecycleAndForkRefusal(t *testing.T) {
 		},
 		Edit{
 			Ref:  resource.Ref{Kind: variable.VariableKind, Scope: f.staging, Name: "ASSETS_BUCKET"},
-			Spec: &resourcev1.Variable{From: &resourcev1.ValueFrom{Source: &resourcev1.ValueFrom_Connection{Connection: &resourcev1.ConnectionRef{Scope: orgID, Name: "assets", Part: resourcev1.LinkPart_LINK_PART_BUCKET, Link: "assets"}}}},
+			Spec: &resourcev1.Variable{From: &resourcev1.ValueFrom{Source: &resourcev1.ValueFrom_Connection{Connection: &resourcev1.ConnectionRef{Scope: orgID, Name: "assets", Part: resourcev1.LinkPart_LINK_PART_BUCKET, Link: "asset-link"}}}},
 		},
 		Edit{
 			Ref:  resource.Ref{Kind: variable.VariableKind, Scope: f.staging, Name: "ASSETS_PREFIX"},
-			Spec: &resourcev1.Variable{From: &resourcev1.ValueFrom{Source: &resourcev1.ValueFrom_Connection{Connection: &resourcev1.ConnectionRef{Scope: orgID, Name: "assets", Part: resourcev1.LinkPart_LINK_PART_KEY_PREFIX, Link: "assets"}}}},
+			Spec: &resourcev1.Variable{From: &resourcev1.ValueFrom{Source: &resourcev1.ValueFrom_Connection{Connection: &resourcev1.ConnectionRef{Scope: orgID, Name: "assets", Part: resourcev1.LinkPart_LINK_PART_KEY_PREFIX, Link: "asset-link"}}}},
 		},
 		Edit{
 			Ref:     resource.Ref{Kind: service.Kind, Scope: f.staging, Name: "web"},
@@ -251,7 +251,7 @@ func TestPreviewSharedValuesLifecycleAndForkRefusal(t *testing.T) {
 		if _, err := tx.GetResource(ctx, string(variable.SecretKind), resNoShared.EnvironmentID, "API_SECRET"); err == nil {
 			t.Fatal("deploy-only preview received shared secret API_SECRET")
 		}
-		if _, err := tx.GetResource(ctx, string(link.Kind), resNoShared.EnvironmentID, "assets"); err == nil {
+		if _, err := tx.GetResource(ctx, string(link.Kind), resNoShared.EnvironmentID, "asset-link"); err == nil {
 			t.Fatal("deploy-only preview received shared connection link assets")
 		}
 		return nil
@@ -285,7 +285,7 @@ func TestPreviewSharedValuesLifecycleAndForkRefusal(t *testing.T) {
 		if _, err := tx.GetResource(ctx, string(variable.SecretKind), resShared.EnvironmentID, "PRIVATE_SECRET"); err == nil {
 			t.Fatal("shared-values preview leaked unshared PRIVATE_SECRET")
 		}
-		if _, err := tx.GetResource(ctx, string(link.Kind), resShared.EnvironmentID, "assets"); err != nil {
+		if _, err := tx.GetResource(ctx, string(link.Kind), resShared.EnvironmentID, "asset-link"); err != nil {
 			t.Fatalf("shared-values preview missing assets link: %v", err)
 		}
 		svcRec, err := tx.GetResource(ctx, string(service.Kind), resShared.EnvironmentID, "web")
@@ -316,7 +316,8 @@ func TestPreviewSharedValuesLifecycleAndForkRefusal(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, pr := range prov {
+		for i := range prov {
+			pr := &prov[i]
 			if pr.CredentialRef != "" {
 				credRefFound = pr.CredentialRef
 			}
@@ -325,6 +326,70 @@ func TestPreviewSharedValuesLifecycleAndForkRefusal(t *testing.T) {
 	})
 	if credRefFound == "" {
 		t.Fatal("expected per-preview credential_ref recorded in preview_resources provenance at apply time")
+	}
+
+	for _, tc := range []struct {
+		name string
+		pr   uint32
+		fail bool
+	}{
+		{"strip revokes before teardown", 13, false},
+		{"failed strip revocation retries", 14, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			open, result, err := f.e.PlanPreviewOpen(ctx, PreviewOpenRequest{
+				ProjectID: f.projID, SourceEnvironmentID: f.staging, Branch: "strip", PullRequest: tc.pr, Generation: 1,
+				BaseRepositoryID: 100, HeadRepositoryID: 100, Capabilities: []string{"deploy", "shared-values"},
+				By: By{Actor: "admin", Via: ViaPanel},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			apply(t, f.e, open)
+			before := len(creds.revoked)
+			strip, err := f.e.PlanPreviewStripSharedValues(ctx, PreviewStripSharedValuesRequest{PreviewEnvID: result.EnvironmentID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(creds.revoked) != before {
+				t.Fatal("revoked at plan time")
+			}
+			if tc.fail {
+				creds.revokeErr = errors.New("provider unavailable")
+			}
+			apply(t, f.e, strip)
+			if tc.fail {
+				creds.revokeErr = nil
+				if len(creds.revoked) != before {
+					t.Fatal("failed revocation cleared too early")
+				}
+				if err := f.db.View(ctx, func(tx *store.Tx) error {
+					rows, err := tx.ListPreviewResources(ctx, result.EnvironmentID, 1)
+					if err != nil {
+						return err
+					}
+					if !slices.ContainsFunc(rows, func(r store.PreviewResource) bool { return r.RevokePending && r.CredentialRef != "" }) {
+						t.Fatal("strip lost the provider retry")
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if left, err := f.e.RetryPreviewCredentialRevocations(ctx, result.EnvironmentID, 1); err != nil || left != 0 {
+					t.Fatalf("retry left %d: %v", left, err)
+				}
+			}
+			if !slices.Equal(creds.revoked[before:], []string{"assets:cred_assets_" + result.EnvironmentID}) {
+				t.Fatalf("revocations after strip: %v", creds.revoked)
+			}
+			td, err := f.e.PlanPreviewTeardown(ctx, PreviewTeardownRequest{PreviewEnvID: result.EnvironmentID, Generation: 1, Reason: "closed"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(td.PreviewTeardownInfo.RevokeCredentials) != 0 {
+				t.Fatal("teardown would revoke twice")
+			}
+		})
 	}
 
 	// 4. Tearing down the shared-values preview revokes its per-preview credential!
@@ -427,6 +492,47 @@ func TestPreviewSourceProtectionRevokesOpenMarksAndStripsPreviews(t *testing.T) 
 	}
 	apply(t, f.e, openPlan)
 
+	f.e.SetImageVolumes(func(_ context.Context, _ resource.Ref, _ []string, img string) ([]string, bool) {
+		if strings.HasPrefix(img, "postgres:17") {
+			return []string{"/var/lib/postgresql/data"}, true
+		}
+		return nil, true
+	})
+	// A new link reuses an already shared name on a later deploy. Its
+	// presence alone must never turn the shared value into a local password.
+	apply(t, f.e, propose(t, f.e, "Add a database link using STRIPE_TEST",
+		Edit{
+			Ref: resource.Ref{Kind: service.Kind, Scope: f.staging, Name: "db"}, Servers: []string{"srv_A"},
+			Spec: &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "postgres:17"}}},
+		},
+		Edit{
+			Ref: resource.Ref{Kind: link.Kind, Scope: f.staging, Name: "db"},
+			Spec: &resourcev1.Link{
+				Label: "Database", Service: "db", Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL,
+				Accepts: []*resourcev1.LinkAccept{{Engine: resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL}},
+				Sets:    []*resourcev1.LinkSet{{Name: "STRIPE_TEST", Part: resourcev1.LinkPart_LINK_PART_PASSWORD}},
+			},
+		},
+	))
+	redeploy, _, err := f.e.PlanPreviewRedeploy(ctx, PreviewRedeployRequest{PreviewEnvID: res.EnvironmentID, By: By{Actor: "admin", Via: ViaPanel}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(t, f.e, redeploy)
+
+	// When the link is there at creation the planner really does generate
+	// this password, despite the identical sharing mark on the source.
+	fresh, local, err := f.e.PlanPreviewOpen(ctx, PreviewOpenRequest{
+		ProjectID: f.projID, SourceEnvironmentID: f.staging, Branch: "local-password", PullRequest: 21, Generation: 1,
+		BaseRepositoryID: 100, HeadRepositoryID: 100,
+		Capabilities: []string{"deploy", "shared-values"},
+		By:           By{Actor: "admin", Via: ViaPanel},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(t, f.e, fresh)
+
 	// Transition staging from open -> protected.
 	var stagingSpec resourcev1.Environment
 	_ = f.db.View(ctx, func(tx *store.Tx) error {
@@ -456,19 +562,35 @@ func TestPreviewSourceProtectionRevokesOpenMarksAndStripsPreviews(t *testing.T) 
 		t.Fatalf("active marks after protection = %+v, err=%v; want 0", activeMarks, err)
 	}
 
-	// PlanStripSharedValuesForSource removes STRIPE_TEST from the live preview.
 	stripPlans, err := f.e.PlanStripSharedValuesForSource(ctx, f.staging, By{Actor: SystemActor, Via: ViaAutomatic})
-	if err != nil || len(stripPlans) != 1 {
-		t.Fatalf("PlanStripSharedValuesForSource = %d plans, err=%v; want 1", len(stripPlans), err)
+	if err != nil || len(stripPlans) != 2 {
+		t.Fatalf("PlanStripSharedValuesForSource = %d plans, err=%v; want 2", len(stripPlans), err)
 	}
-	apply(t, f.e, stripPlans[0])
-
-	_ = f.db.View(ctx, func(tx *store.Tx) error {
+	for _, plan := range stripPlans {
+		apply(t, f.e, plan)
+	}
+	if err := f.db.View(ctx, func(tx *store.Tx) error {
 		if r, err := tx.GetResource(ctx, string(variable.SecretKind), res.EnvironmentID, "STRIPE_TEST"); err == nil && r.Spec != nil {
 			t.Fatal("STRIPE_TEST still exists in preview after source became protected")
 		}
+		r, err := tx.GetResource(ctx, string(variable.SecretKind), local.EnvironmentID, "STRIPE_TEST")
+		if err != nil {
+			return err
+		}
+		if r.Spec == nil {
+			t.Fatal("generated link password was stripped")
+		}
+		secret, err := f.e.decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+		if err != nil {
+			return err
+		}
+		if value := secret.(*resourcev1.Secret).GetValue(); value == "" || value == "sk_test_123" {
+			t.Fatal("expected a fresh, local link password")
+		}
 		return nil
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestPreviewWildcardCertAddedAfterRulesAndBroaderCertSpecificity(t *testing.T) {

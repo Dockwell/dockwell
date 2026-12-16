@@ -648,9 +648,12 @@ function PreviewCard({
   const hasNewerHead = preview.commit !== "" && headCommit !== "" && headCommit !== preview.commit;
   const canRevoke = preview.pullRequest > 0 && preview.authorizedCommit !== "" && !preview.authorizationRevoked;
 
+  const crashed = preview.asleep && preview.sleepReason === "crashed";
+  const redeploy = preview.pullRequest > 0 ? mayApprove : mayRedeploy;
   const badge = (() => {
     switch (preview.state) {
       case PreviewState.ACTIVE:
+        if (crashed) return <StatusBadge status="down" label={t`Crashed`} />;
         return preview.asleep ? (
           <StatusBadge status="stopped" label={t`Asleep`} />
         ) : (
@@ -766,6 +769,17 @@ function PreviewCard({
     >
       <Trans>Retry</Trans>
     </Button>
+  ) : crashed && preview.state === PreviewState.ACTIVE ? (
+    <Button
+      size="sm"
+      variant="primary"
+      icon="deploy"
+      disabled={busy || redeploy.off.disabled}
+      title={redeploy.off.title}
+      onClick={preview.pullRequest > 0 ? onApprove : onRedeploy}
+    >
+      <Trans>Redeploy</Trans>
+    </Button>
   ) : preview.state === PreviewState.ACTIVE && primaryUrl ? (
     <ButtonLink size="sm" variant="secondary" icon="external" href={primaryUrl} target="_blank" rel="noreferrer">
       <Trans context="open a preview at its URL">Open</Trans>
@@ -790,6 +804,10 @@ function PreviewCard({
   const allocation = preview.sleepAllocationGib;
   const activity = () => {
     switch (preview.sleepReason) {
+      case "crashed": {
+        const code = preview.sleepExitCode;
+        return t`Exit code ${code}`;
+      }
       case "manual_stop":
         return t`Stopped by a person. Choose Wake to start the containers`;
       case "interrupted":

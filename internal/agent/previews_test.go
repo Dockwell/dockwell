@@ -5,6 +5,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -573,7 +574,7 @@ func TestPreviewTeardownAfterAllocationGap(t *testing.T) {
 }
 
 func TestPreviewRepairPush(t *testing.T) {
-	for _, scenario := range []string{"crashing image", "immediately after a failed request wake", "second push", "smaller replacement"} {
+	for _, scenario := range []string{"awake crash", "wake retries exhausted", "crashing image", "immediately after a failed request wake", "second push", "smaller replacement"} {
 		t.Run(scenario, func(t *testing.T) {
 			s := newStand(t)
 			web := resource.Ref{Kind: service.Kind, Scope: standEnv, Name: "web"}
@@ -590,8 +591,31 @@ func TestPreviewRepairPush(t *testing.T) {
 			routes := &sleepRoutes{counts: map[string]uint64{}, dial: map[string]string{}}
 			m := testPreviewManager(t, s.store, s.e.Client(), routes)
 			setPreviewBudget(t, m, map[string]string{standEnv: "10m"})
-			if err := m.power(t.Context(), standEnv, true, wakeOptions{}); err != nil {
-				t.Fatal(err)
+			name := service.ContainerName(web)
+			switch scenario {
+			case "awake crash":
+				s.e.Exit(name, 17)
+				m.now = func() time.Time { return time.Now().Add(11 * time.Minute) }
+				m.sample(t.Context())
+				if state := m.report(standEnv); !state.GetAsleep() || state.GetSleepReason() != "crashed" || state.GetSleepExitCode() != 17 {
+					t.Errorf("idle after crash: %v", state)
+				}
+			case "wake retries exhausted":
+				p := m.state[standEnv]
+				c := s.e.Container(name)
+				p.Asleep, p.Waking = true, true
+				p.Stops = map[string]previewStop{"web": {ID: c.ID, Started: c.State.StartedAt, StartedByWake: true}}
+				s.e.SetRestarting(name, 1)
+				s.e.ResumeRestart(name)
+				s.e.Exit(name, 1)
+				m.sample(t.Context())
+			default:
+				if err := m.power(t.Context(), standEnv, true, wakeOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if m.state[standEnv].Stops["web"].Manual {
+				t.Error("crash recorded as a person's stop")
 			}
 			cfg := s.r.cfg
 			cfg.previews, cfg.unfinished = m, m.held
@@ -670,6 +694,72 @@ func TestPreviewSampleDespiteFailedRepair(t *testing.T) {
 	m.sample(t.Context())
 	if !m.asleep(standEnv) || routes.dial[standEnv] == "" || routes.repairs != 2 || strings.Count(log.String(), "cannot repair preview routes") != 1 {
 		t.Fatalf("repair failure blocked idle sleep or logged repeatedly: %s", log.String())
+	}
+}
+
+func TestPreviewManualExits(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		code  int
+		saved bool
+		awake bool
+	}{
+		{name: "clean exit during wake"},
+		{name: "docker stop during wake", code: 143},
+		{name: "saved stop during wake", code: 1, saved: true},
+		{name: "saved stop while awake", code: 1, saved: true, awake: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newStand(t)
+			ref := resource.Ref{Kind: service.Kind, Scope: standEnv, Name: "web"}
+			s.run(t, ref, sleepSpec("nginx:1.27"), nil)
+			name := service.ContainerName(ref)
+			m := testPreviewManager(t, s.store, s.e.Client(), &sleepRoutes{dial: map[string]string{}})
+			setPreviewBudget(t, m, map[string]string{standEnv: "10m"})
+			p := m.state[standEnv]
+			c := s.e.Container(name)
+			if tc.awake {
+				p.Since = m.now().Add(-11 * time.Minute)
+			} else {
+				p.Asleep, p.Waking, p.Reason = true, true, "health_failed"
+				p.Stops = map[string]previewStop{"web": {ID: c.ID, Started: c.State.StartedAt, StartedByWake: true}}
+			}
+			if tc.saved {
+				m.runtime.RunStateDir = t.TempDir()
+				record, err := json.Marshal(struct{ State resourcev1.DesiredRunState }{resourcev1.DesiredRunState_DESIRED_RUN_STATE_STOPPED})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(m.runtime.RunStateDir, c.ID+".json"), record, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.e.Exit(name, tc.code)
+			m.sample(t.Context())
+			if !p.Stops["web"].Manual || m.report(standEnv).GetSleepReason() != "manual_stop" {
+				t.Fatal("sleep cleanup claimed a person's stop")
+			}
+			if err := m.power(t.Context(), standEnv, false, wakeOptions{request: true}); err != nil || s.e.Container(name).State.Running {
+				t.Fatalf("request restarted a person-stopped container: %v", err)
+			}
+		})
+	}
+}
+
+func TestPreviewWakeReceiptRequiresDockerRetry(t *testing.T) {
+	now := time.Now()
+	receipt := previewStop{ID: "original", StartedByWake: true, Started: now, RestartCount: 2}
+	c := &docker.Container{ID: receipt.ID, RestartCount: 2, State: docker.State{StartedAt: now.Add(time.Second)}}
+	if receipt.wakeRun(c) {
+		t.Fatal("a later run with no Docker retry matched")
+	}
+	c.RestartCount++
+	if !receipt.wakeRun(c) {
+		t.Fatal("a Docker retry did not match")
+	}
+	c.ID = "replacement"
+	if receipt.wakeRun(c) {
+		t.Fatal("a replacement inherited the wake receipt")
 	}
 }
 

@@ -1238,13 +1238,13 @@ func TestDurableProtectionStrippingFourCases(t *testing.T) {
 		}
 	})
 
-	t.Run("preview_link_secret_same_name_as_shared_not_stripped", func(t *testing.T) {
+	t.Run("link_added_after_shared_secret_does_not_claim_it", func(t *testing.T) {
 		fx, prev := setupActiveShared(t, 108)
 		fx.eng.SetOnSourceProtected(nil)
 		origExpires := *prev.ExpiresAt
 
-		// Record an intra-environment preview link whose Sets generated password secret API_KEY
-		// (matching the name of the source's shared secret API_KEY).
+		// The preview already copied API_KEY. Adding a link that names it
+		// did not generate the password and cannot change its provenance.
 		linkBytes, err := proto.Marshal(&resourcev1.Link{
 			Service: "web",
 			Engine:  resourcev1.LinkEngine_LINK_ENGINE_POSTGRESQL,
@@ -1305,13 +1305,13 @@ func TestDurableProtectionStrippingFourCases(t *testing.T) {
 			return nil
 		})
 		if stripApplied != 1 {
-			t.Fatalf("High link-secret case: expected 1 strip (capability only) across 8 passes, got %d", stripApplied)
+			t.Fatalf("High link-secret case: expected 1 strip across 8 passes, got %d", stripApplied)
 		}
 		if envLive, holds := fx.eng.PreviewHoldsSourceSharedValues(ctx, prev.EnvironmentID, prev.SourceEnvironmentID); !envLive || holds {
 			t.Fatalf("High link-secret case: PreviewHoldsSourceSharedValues = (live=%v, holds=%v), want (true, false)", envLive, holds)
 		}
-		if !hasSecret(fx.db, prev.EnvironmentID) {
-			t.Fatal("High link-secret case: preview's own link-generated API_KEY secret was stripped")
+		if hasSecret(fx.db, prev.EnvironmentID) {
+			t.Fatal("a later link kept the shared API_KEY secret after protection")
 		}
 		if prev.State != store.PreviewActive || prev.ExpiresAt == nil || !prev.ExpiresAt.Equal(origExpires) {
 			t.Fatalf("High link-secret case: unexpected state=%q expires=%v (want active, %v)", prev.State, prev.ExpiresAt, origExpires)
@@ -1409,6 +1409,7 @@ type flakeyCredIssuer struct {
 	mu          sync.Mutex
 	failRevoke  bool
 	revokeCalls int
+	firstCall   func()
 }
 
 func (f *flakeyCredIssuer) Issue(context.Context, string, string, uint32) (string, bool, error) {
@@ -1417,9 +1418,13 @@ func (f *flakeyCredIssuer) Issue(context.Context, string, string, uint32) (strin
 
 func (f *flakeyCredIssuer) Revoke(context.Context, string, string) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.revokeCalls++
-	if f.failRevoke {
+	first, fail := f.revokeCalls == 1, f.failRevoke
+	f.mu.Unlock()
+	if first && f.firstCall != nil {
+		f.firstCall()
+	}
+	if fail {
 		return errors.New("provider 503 unavailable")
 	}
 	return nil
@@ -1490,8 +1495,23 @@ func TestCredentialRevokeFailureRetriesAutomatically(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// First pass fails: records 1m backoff and logs warning once.
-	if err := fx.h.ReconcileOnce(ctx); err != nil {
+	// Expiry overlaps reconciliation while the provider is still handling
+	// the first revoke. Only one caller should take the retry slot.
+	entered, release := make(chan struct{}), make(chan struct{})
+	creds.firstCall = func() { close(entered); <-release }
+	done := make(chan error, 1)
+	go func() { done <- fx.h.ReconcileOnce(ctx) }()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("no retry: %v", err)
+	}
+	err := fx.h.ExpireOnce(ctx)
+	close(release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
 	var afterFail store.Preview
@@ -1557,7 +1577,8 @@ func TestCredentialRevokeFailureRetriesAutomatically(t *testing.T) {
 	_ = fx.db.View(ctx, func(tx *store.Tx) error {
 		afterOK, _ = tx.GetPreview(ctx, p.ID)
 		rows, _ := tx.ListPreviewResources(ctx, envID, 1)
-		for _, r := range rows {
+		for i := range rows {
+			r := &rows[i]
 			if r.CredentialRef != "" {
 				remainingRef = r.CredentialRef
 			}
