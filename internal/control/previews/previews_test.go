@@ -21,6 +21,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/control/changes"
 	"github.com/dockwell/dockwell/internal/control/events"
+	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/control/previews"
 	"github.com/dockwell/dockwell/internal/control/services"
 	"github.com/dockwell/dockwell/internal/control/settings"
@@ -325,6 +326,21 @@ func TestPreviewServiceEndToEndPolicyOpenLimitCloseReopenAndExpiry(t *testing.T)
 	}
 	if got1.Msg.GetPreview().GetState() != dockwellv1.PreviewState_PREVIEW_STATE_ACTIVE {
 		t.Fatalf("preview 1 state = %v, want ACTIVE", got1.Msg.GetPreview().GetState())
+	}
+
+	// A viewer can wake a visible preview, but only a source editor can
+	// put it to sleep. This fixture has no live agent stream.
+	preview := got1.Msg.GetPreview()
+	viewer := place.WithCaller(ctx, place.Caller{Grants: []store.Grant{{ProjectID: preview.GetProjectId(), Role: store.RoleViewer}}})
+	if _, err := h.SleepPreview(viewer, connect.NewRequest(&dockwellv1.SleepPreviewRequest{Id: preview.GetId()})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("viewer sleep: %v", err)
+	}
+	wake := connect.NewRequest(&dockwellv1.WakePreviewRequest{Id: preview.GetId()})
+	if _, err := h.WakePreview(viewer, wake); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatalf("viewer wake: %v", err)
+	}
+	if _, err := h.WakePreview(place.WithCaller(ctx, place.Caller{}), wake); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("wake outside project: %v", err)
 	}
 
 	// 3. DeployService directly on the preview service is refused.

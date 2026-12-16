@@ -81,3 +81,61 @@ func TestPreviewCookieIsolationAndNoindexOnRealCaddy(t *testing.T) {
 		t.Fatalf("Caddy did not return route %s", r.ID)
 	}
 }
+
+func TestPreviewWakerOnRealCaddy(t *testing.T) {
+	c := startCaddy(t)
+	const host = "sleep.preview.example.com"
+	r := ingress.Route{ID: "dockwell.env_sleep.web", Domain: host, Preview: true, Upstreams: []string{seenApp(t)}}
+	put(t, c, r)
+	res := c.waitServing(t, host, "/")
+	_ = res.Body.Close()
+	counts, err := c.PreviewRequests(t.Context())
+	if err != nil || counts[host] == 0 {
+		b, _, _ := c.call(t.Context(), "GET", "/metrics", nil, nil)
+		for _, l := range strings.Split(string(b), "\n") {
+			if strings.Contains(l, "requests_total{") {
+				t.Log(l)
+			}
+		}
+		t.Fatalf("counts %v: %v", counts, err)
+	}
+	wake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Host != host || req.URL.RawQuery != "" || req.Method != http.MethodGet || req.URL.Path != "/wake" || req.Header.Get("Authorization") != "" || req.Header.Get("Cookie") != "" {
+			t.Errorf("unexpected wake request %v", req)
+		}
+		w.Header().Set("Retry-After", "5")
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer wake.Close()
+	m := &ingress.Manager{Proxy: c.Caddy}
+	r.Waker = strings.TrimPrefix(wake.URL, "http://")
+	if err := m.PreviewWaker(t.Context(), "env_sleep", r.Waker); err != nil {
+		t.Fatal(err)
+	}
+	routes, err := c.Routes(t.Context())
+	if err != nil || len(routes) != 1 || routes[0].Edited || routes[0].Waker != r.Waker {
+		t.Fatalf("sleeping routes %+v: %v", routes, err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://"+host+"/account?private", strings.NewReader("private"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer private")
+	req.Header.Set("Cookie", "session=private")
+	res, err = c.client(host).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusServiceUnavailable || res.Header.Get("Retry-After") != "5" {
+		t.Fatalf("waker: %v", res)
+	}
+	if err := m.PreviewWaker(t.Context(), "env_sleep", ""); err != nil {
+		t.Fatal(err)
+	}
+	res = c.waitServing(t, host, "/")
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("restored: %v", res)
+	}
+}

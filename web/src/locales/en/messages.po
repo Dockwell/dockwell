@@ -1491,6 +1491,12 @@ msgstr "Other Dockwell domains in {service} don't resolve while they stay on the
 msgid "Other domains in {subject} are still on the old provider after it switched to {where}"
 msgstr "Other domains in {subject} are still on the old provider after it switched to {where}"
 
+msgid "Preview {name} went to sleep"
+msgstr "Preview {name} went to sleep"
+
+msgid "Preview {name} woke up"
+msgstr "Preview {name} woke up"
+
 msgid "Public DNS can't confirm {subject}'s nameservers for its move to {where}"
 msgstr "Public DNS can't confirm {subject}'s nameservers for its move to {where}"
 
@@ -6276,11 +6282,23 @@ msgstr "Approve with passkey"
 msgid "Approved by {0}"
 msgstr "Approved by {0}"
 
+msgid "Asleep"
+msgstr "Asleep"
+
+msgid "Asleep, wakes on request"
+msgstr "Asleep, wakes on request"
+
 msgid "Assigned when deployed"
 msgstr "Assigned when deployed"
 
 msgid "At most {limit} at a time"
 msgstr "At most {limit} at a time"
+
+msgid "Awake"
+msgstr "Awake"
+
+msgid "Awake, sleeps at {sleepsAt}"
+msgstr "Awake, sleeps at {sleepsAt}"
 
 msgid "Backup exceeds the size limit"
 msgstr "Backup exceeds the size limit"
@@ -6315,6 +6333,9 @@ msgstr "Can't load previews"
 msgid "Can't open preview"
 msgstr "Can't open preview"
 
+msgid "Can't put preview to sleep"
+msgstr "Can't put preview to sleep"
+
 msgid "Can't redeploy preview"
 msgstr "Can't redeploy preview"
 
@@ -6323,6 +6344,9 @@ msgstr "Can't revoke approval"
 
 msgid "Can't save preview rules"
 msgstr "Can't save preview rules"
+
+msgid "Can't wake preview"
+msgstr "Can't wake preview"
 
 msgid "Capabilities"
 msgstr "Capabilities"
@@ -6410,6 +6434,9 @@ msgstr "Grant Pull requests permission on GitHub to open pull request previews."
 msgid "Incompatible setting {setting}"
 msgstr "Incompatible setting {setting}"
 
+msgid "Last activity"
+msgstr "Last activity"
+
 msgid "Limit"
 msgstr "Limit"
 
@@ -6418,6 +6445,9 @@ msgstr "Loading previews"
 
 msgid "Login verification failed"
 msgstr "Login verification failed"
+
+msgid "Memory per server"
+msgstr "Memory per server"
 
 msgid "Merged"
 msgstr "Merged"
@@ -6452,6 +6482,9 @@ msgstr "No full database dump"
 
 msgid "No open previews yet"
 msgstr "No open previews yet"
+
+msgid "No requests yet"
+msgstr "No requests yet"
 
 msgid "No routes"
 msgstr "No routes"
@@ -6563,6 +6596,12 @@ msgstr "Shared database"
 msgid "Shared values"
 msgstr "Shared values"
 
+msgid "Sleep"
+msgstr "Sleep"
+
+msgid "Sleep after"
+msgstr "Sleep after"
+
 msgid "Storage deleted"
 msgstr "Storage deleted"
 
@@ -6587,13 +6626,16 @@ msgstr "Waiting"
 msgid "Waiting for approval"
 msgstr "Waiting for approval"
 
+msgid "Wake"
+msgstr "Wake"
+
 #. placeholder {0}: preview.sourceEnvironmentName
 msgid "{0} backup · {age}"
 msgstr "{0} backup · {age}"
 
 #. placeholder {0}: openPreviews.length
-msgid "{0} open · {freeSlots} of {maxPreviews} slots free"
-msgstr "{0} open · {freeSlots} of {maxPreviews} slots free"
+msgid "{0} open · {awake} awake · {freeSlots} of {maxPreviews} slots free"
+msgstr "{0} open · {awake} awake · {freeSlots} of {maxPreviews} slots free"
 
 msgid "{activeCount} in use. Newer pull requests wait for a free slot."
 msgstr "{activeCount} in use. Newer pull requests wait for a free slot."
@@ -9232,6 +9274,9 @@ msgstr "Pull request label"
 #. placeholder {0}: i + 1
 msgid "{0} GiB"
 msgstr "{0} GiB"
+
+msgid "{minutes} min"
+msgstr "{minutes} min"
 
 msgid "{n} days"
 msgstr "{n} days"
@@ -28733,9 +28778,6 @@ msgstr "{joinedName} joined"
 msgid "{joinedName} joined, starting its agent"
 msgstr "{joinedName} joined, starting its agent"
 
-msgid "{minutes} min"
-msgstr "{minutes} min"
-
 #. placeholder {0}: server.name
 msgid "{0}'s agent is outdated"
 msgstr "{0}'s agent is outdated"
@@ -34354,6 +34396,12 @@ msgstr "A passkey may have been copied"
 
 msgid "A preview expired"
 msgstr "A preview expired"
+
+msgid "A preview went to sleep"
+msgstr "A preview went to sleep"
+
+msgid "A preview woke up"
+msgstr "A preview woke up"
 
 msgid "Accepted a changed SSH host key"
 msgstr "Accepted a changed SSH host key"

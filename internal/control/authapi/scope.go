@@ -121,6 +121,8 @@ var idNames = map[string]string{
 	dockwellv1connect.GitHookServiceDeleteGitHookProcedure:                     "service",
 	dockwellv1connect.PreviewServiceGetPreviewProcedure:                        "environment",
 	dockwellv1connect.PreviewServiceRedeployPreviewProcedure:                   "environment",
+	dockwellv1connect.PreviewServiceSleepPreviewProcedure:                      "environment",
+	dockwellv1connect.PreviewServiceWakePreviewProcedure:                       "environment",
 	dockwellv1connect.PreviewServiceClosePreviewProcedure:                      "environment",
 	dockwellv1connect.PreviewServicePlanPreviewPolicyProcedure:                 "environment",
 	dockwellv1connect.PreviewServiceApprovePreviewProcedure:                    "environment",

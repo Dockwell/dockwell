@@ -50,6 +50,12 @@ const (
 	// PreviewServiceClosePreviewProcedure is the fully-qualified name of the PreviewService's
 	// ClosePreview RPC.
 	PreviewServiceClosePreviewProcedure = "/dockwell.v1.PreviewService/ClosePreview"
+	// PreviewServiceSleepPreviewProcedure is the fully-qualified name of the PreviewService's
+	// SleepPreview RPC.
+	PreviewServiceSleepPreviewProcedure = "/dockwell.v1.PreviewService/SleepPreview"
+	// PreviewServiceWakePreviewProcedure is the fully-qualified name of the PreviewService's
+	// WakePreview RPC.
+	PreviewServiceWakePreviewProcedure = "/dockwell.v1.PreviewService/WakePreview"
 	// PreviewServicePlanPreviewPolicyProcedure is the fully-qualified name of the PreviewService's
 	// PlanPreviewPolicy RPC.
 	PreviewServicePlanPreviewPolicyProcedure = "/dockwell.v1.PreviewService/PlanPreviewPolicy"
@@ -91,6 +97,10 @@ type PreviewServiceClient interface {
 	// ClosePreview plans tearing down a preview environment and everything its
 	// provenance created.
 	ClosePreview(context.Context, *connect.Request[v1.ClosePreviewRequest]) (*connect.Response[v1.ClosePreviewResponse], error)
+	// SleepPreview stops the preview until its next request without a revision.
+	SleepPreview(context.Context, *connect.Request[v1.SleepPreviewRequest]) (*connect.Response[v1.SleepPreviewResponse], error)
+	// WakePreview starts a sleeping preview without a revision.
+	WakePreview(context.Context, *connect.Request[v1.WakePreviewRequest]) (*connect.Response[v1.WakePreviewResponse], error)
 	// PlanPreviewPolicy plans enabling, updating, or disabling preview rules on a
 	// source environment, including the zone's shared wildcard certificate when needed.
 	PlanPreviewPolicy(context.Context, *connect.Request[v1.PlanPreviewPolicyRequest]) (*connect.Response[v1.PlanPreviewPolicyResponse], error)
@@ -162,6 +172,18 @@ func NewPreviewServiceClient(httpClient connect.HTTPClient, baseURL string, opts
 			connect.WithSchema(previewServiceMethods.ByName("ClosePreview")),
 			connect.WithClientOptions(opts...),
 		),
+		sleepPreview: connect.NewClient[v1.SleepPreviewRequest, v1.SleepPreviewResponse](
+			httpClient,
+			baseURL+PreviewServiceSleepPreviewProcedure,
+			connect.WithSchema(previewServiceMethods.ByName("SleepPreview")),
+			connect.WithClientOptions(opts...),
+		),
+		wakePreview: connect.NewClient[v1.WakePreviewRequest, v1.WakePreviewResponse](
+			httpClient,
+			baseURL+PreviewServiceWakePreviewProcedure,
+			connect.WithSchema(previewServiceMethods.ByName("WakePreview")),
+			connect.WithClientOptions(opts...),
+		),
 		planPreviewPolicy: connect.NewClient[v1.PlanPreviewPolicyRequest, v1.PlanPreviewPolicyResponse](
 			httpClient,
 			baseURL+PreviewServicePlanPreviewPolicyProcedure,
@@ -222,6 +244,8 @@ type previewServiceClient struct {
 	openPreview                *connect.Client[v1.OpenPreviewRequest, v1.OpenPreviewResponse]
 	redeployPreview            *connect.Client[v1.RedeployPreviewRequest, v1.RedeployPreviewResponse]
 	closePreview               *connect.Client[v1.ClosePreviewRequest, v1.ClosePreviewResponse]
+	sleepPreview               *connect.Client[v1.SleepPreviewRequest, v1.SleepPreviewResponse]
+	wakePreview                *connect.Client[v1.WakePreviewRequest, v1.WakePreviewResponse]
 	planPreviewPolicy          *connect.Client[v1.PlanPreviewPolicyRequest, v1.PlanPreviewPolicyResponse]
 	approvePreview             *connect.Client[v1.ApprovePreviewRequest, v1.ApprovePreviewResponse]
 	revokePreviewAuthorization *connect.Client[v1.RevokePreviewAuthorizationRequest, v1.RevokePreviewAuthorizationResponse]
@@ -255,6 +279,16 @@ func (c *previewServiceClient) RedeployPreview(ctx context.Context, req *connect
 // ClosePreview calls dockwell.v1.PreviewService.ClosePreview.
 func (c *previewServiceClient) ClosePreview(ctx context.Context, req *connect.Request[v1.ClosePreviewRequest]) (*connect.Response[v1.ClosePreviewResponse], error) {
 	return c.closePreview.CallUnary(ctx, req)
+}
+
+// SleepPreview calls dockwell.v1.PreviewService.SleepPreview.
+func (c *previewServiceClient) SleepPreview(ctx context.Context, req *connect.Request[v1.SleepPreviewRequest]) (*connect.Response[v1.SleepPreviewResponse], error) {
+	return c.sleepPreview.CallUnary(ctx, req)
+}
+
+// WakePreview calls dockwell.v1.PreviewService.WakePreview.
+func (c *previewServiceClient) WakePreview(ctx context.Context, req *connect.Request[v1.WakePreviewRequest]) (*connect.Response[v1.WakePreviewResponse], error) {
+	return c.wakePreview.CallUnary(ctx, req)
 }
 
 // PlanPreviewPolicy calls dockwell.v1.PreviewService.PlanPreviewPolicy.
@@ -312,6 +346,10 @@ type PreviewServiceHandler interface {
 	// ClosePreview plans tearing down a preview environment and everything its
 	// provenance created.
 	ClosePreview(context.Context, *connect.Request[v1.ClosePreviewRequest]) (*connect.Response[v1.ClosePreviewResponse], error)
+	// SleepPreview stops the preview until its next request without a revision.
+	SleepPreview(context.Context, *connect.Request[v1.SleepPreviewRequest]) (*connect.Response[v1.SleepPreviewResponse], error)
+	// WakePreview starts a sleeping preview without a revision.
+	WakePreview(context.Context, *connect.Request[v1.WakePreviewRequest]) (*connect.Response[v1.WakePreviewResponse], error)
 	// PlanPreviewPolicy plans enabling, updating, or disabling preview rules on a
 	// source environment, including the zone's shared wildcard certificate when needed.
 	PlanPreviewPolicy(context.Context, *connect.Request[v1.PlanPreviewPolicyRequest]) (*connect.Response[v1.PlanPreviewPolicyResponse], error)
@@ -379,6 +417,18 @@ func NewPreviewServiceHandler(svc PreviewServiceHandler, opts ...connect.Handler
 		connect.WithSchema(previewServiceMethods.ByName("ClosePreview")),
 		connect.WithHandlerOptions(opts...),
 	)
+	previewServiceSleepPreviewHandler := connect.NewUnaryHandler(
+		PreviewServiceSleepPreviewProcedure,
+		svc.SleepPreview,
+		connect.WithSchema(previewServiceMethods.ByName("SleepPreview")),
+		connect.WithHandlerOptions(opts...),
+	)
+	previewServiceWakePreviewHandler := connect.NewUnaryHandler(
+		PreviewServiceWakePreviewProcedure,
+		svc.WakePreview,
+		connect.WithSchema(previewServiceMethods.ByName("WakePreview")),
+		connect.WithHandlerOptions(opts...),
+	)
 	previewServicePlanPreviewPolicyHandler := connect.NewUnaryHandler(
 		PreviewServicePlanPreviewPolicyProcedure,
 		svc.PlanPreviewPolicy,
@@ -441,6 +491,10 @@ func NewPreviewServiceHandler(svc PreviewServiceHandler, opts ...connect.Handler
 			previewServiceRedeployPreviewHandler.ServeHTTP(w, r)
 		case PreviewServiceClosePreviewProcedure:
 			previewServiceClosePreviewHandler.ServeHTTP(w, r)
+		case PreviewServiceSleepPreviewProcedure:
+			previewServiceSleepPreviewHandler.ServeHTTP(w, r)
+		case PreviewServiceWakePreviewProcedure:
+			previewServiceWakePreviewHandler.ServeHTTP(w, r)
 		case PreviewServicePlanPreviewPolicyProcedure:
 			previewServicePlanPreviewPolicyHandler.ServeHTTP(w, r)
 		case PreviewServiceApprovePreviewProcedure:
@@ -484,6 +538,14 @@ func (UnimplementedPreviewServiceHandler) RedeployPreview(context.Context, *conn
 
 func (UnimplementedPreviewServiceHandler) ClosePreview(context.Context, *connect.Request[v1.ClosePreviewRequest]) (*connect.Response[v1.ClosePreviewResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.PreviewService.ClosePreview is not implemented"))
+}
+
+func (UnimplementedPreviewServiceHandler) SleepPreview(context.Context, *connect.Request[v1.SleepPreviewRequest]) (*connect.Response[v1.SleepPreviewResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.PreviewService.SleepPreview is not implemented"))
+}
+
+func (UnimplementedPreviewServiceHandler) WakePreview(context.Context, *connect.Request[v1.WakePreviewRequest]) (*connect.Response[v1.WakePreviewResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.PreviewService.WakePreview is not implemented"))
 }
 
 func (UnimplementedPreviewServiceHandler) PlanPreviewPolicy(context.Context, *connect.Request[v1.PlanPreviewPolicyRequest]) (*connect.Response[v1.PlanPreviewPolicyResponse], error) {

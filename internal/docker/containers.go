@@ -762,6 +762,22 @@ func (c *Client) RestartContainer(ctx context.Context, id string, timeout time.D
 	return c.do(ctx, http.MethodPost, "/containers/"+esc(id)+"/restart", q, nil, nil)
 }
 
+// StopRunningContainer distinguishes our stop from a concurrent stop by
+// someone else. A 304 never gives the preview waker permission to start it.
+func (c *Client) StopRunningContainer(ctx context.Context, id string, timeout time.Duration) (bool, error) {
+	path, err := c.versioned(ctx, "/containers/"+esc(id)+"/stop")
+	if err != nil {
+		return false, err
+	}
+	res, err := c.send(ctx, http.MethodPost, path, url.Values{"t": {strconv.Itoa(int(timeout / time.Second))}}, nil)
+	if err != nil {
+		return false, err
+	}
+	defer res.Body.Close()
+	discard(res.Body)
+	return res.StatusCode == http.StatusNoContent, nil
+}
+
 // StopContainer stops a container, killing it after timeout; one already
 // stopped is left be.
 func (c *Client) StopContainer(ctx context.Context, id string, timeout time.Duration) error {

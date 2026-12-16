@@ -76,6 +76,10 @@ export function useAuditWords(): (event: AuditEvent) => Said {
           return { title: name ? t`Opened preview ${name}` : t`Opened a preview` };
         case "preview.redeployed":
           return { title: name ? t`Redeployed preview ${name}` : t`Redeployed a preview` };
+        case "preview.slept":
+          return { title: name ? t`Preview ${name} went to sleep` : t`A preview went to sleep` };
+        case "preview.woke":
+          return { title: name ? t`Preview ${name} woke up` : t`A preview woke up` };
         case "preview.closed":
           return { title: name ? t`Closed preview ${name}` : t`Closed a preview` };
         case "preview.expired":

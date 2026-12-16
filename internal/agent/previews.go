@@ -1,0 +1,653 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package agent
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"net"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/agent/desired"
+	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/binding"
+	"github.com/dockwell/dockwell/internal/resource/container"
+	"github.com/dockwell/dockwell/internal/resource/service"
+)
+
+const previewInterval = 30 * time.Second
+
+type previewIngress interface {
+	PreviewRequests(context.Context) (map[string]uint64, error)
+	PreviewWaker(context.Context, string, string) error
+}
+
+// All decisions, including admission and eviction, are serialized locally.
+// Neither serving a request nor sending a hello waits for a Docker health check.
+type previewManager struct {
+	mu       sync.Mutex
+	store    *desired.Store
+	runtime  *container.Docker
+	ingress  previewIngress
+	held     *unfinished
+	logger   *slog.Logger
+	now      func() time.Time
+	state    map[string]*sleepState
+	saved    []byte
+	snapshot atomic.Pointer[agentv1.PreviewSleep]
+	changed  chan struct{}
+	dial     string
+	server   *http.Server
+	requests chan string
+	hosts    atomic.Pointer[map[string]string]
+	pending  sync.Map
+}
+
+type sleepState struct {
+	Project                         string
+	Limit                           int64
+	Idle                            time.Duration
+	FromService                     bool
+	Since, LastRequest, LastAttempt time.Time
+	Counts                          map[string]uint64
+	Asleep, Stopping, Waking        bool
+	// A stop receipt names an exact run, not just a service name. A person
+	// starting and stopping even the same ID invalidates that receipt.
+	Stops map[string]previewStop
+}
+
+type previewStop struct {
+	ID                string
+	Started, Finished time.Time
+	Manual            bool
+}
+
+func openPreviews(store *desired.Store, runtime *container.Docker, ingress previewIngress, held *unfinished, logger *slog.Logger) (*previewManager, error) {
+	data, err := store.KeptPreviews()
+	if err != nil {
+		return nil, err
+	}
+	m := &previewManager{
+		store: store, runtime: runtime, ingress: ingress, held: held, logger: logger, now: time.Now,
+		state: map[string]*sleepState{}, saved: data, changed: make(chan struct{}, 1), requests: make(chan string, 64),
+	}
+	if len(data) > 0 {
+		if err := json.Unmarshal(data, &m.state); err != nil {
+			return nil, err
+		}
+	}
+	m.publish()
+	return m, nil
+}
+
+func (p *sleepState) deadline() time.Time {
+	if p.Asleep || p.Idle == 0 {
+		return time.Time{}
+	}
+	return p.Since.Add(p.Idle)
+}
+
+func (m *previewManager) publish() {
+	out := &agentv1.PreviewSleep{}
+	for _, env := range slices.Sorted(maps.Keys(m.state)) {
+		p := m.state[env]
+		s := &agentv1.PreviewSleepState{EnvironmentId: env, Asleep: p.Asleep}
+		if !p.LastRequest.IsZero() {
+			s.LastRequest = timestamppb.New(p.LastRequest)
+		}
+		if at := p.deadline(); !at.IsZero() {
+			s.SleepsAt = timestamppb.New(at)
+		}
+		out.Previews = append(out.Previews, s)
+	}
+	out.Sequence = m.snapshot.Load().GetSequence()
+	if proto.Equal(m.snapshot.Load(), out) {
+		return
+	}
+	out.Sequence++
+	m.snapshot.Store(out)
+	select {
+	case m.changed <- struct{}{}:
+	default:
+	}
+}
+
+func (m *previewManager) asleep(env string) bool {
+	for _, s := range m.snapshot.Load().GetPreviews() {
+		if s.GetEnvironmentId() == env {
+			return s.GetAsleep()
+		}
+	}
+	return false
+}
+
+func (m *previewManager) save() error {
+	data, err := json.Marshal(m.state)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(data, m.saved) {
+		if err := m.store.KeepPreviews(data); err != nil {
+			return err
+		}
+		m.saved = data
+	}
+	m.publish()
+	return nil
+}
+
+func previewIdle(raw string) (time.Duration, error) {
+	if raw == "off" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(cmp.Or(raw, "30m"))
+	if err != nil || d < 10*time.Minute || d > 24*time.Hour {
+		return 0, errors.New("invalid preview idle time")
+	}
+	return d, nil
+}
+
+// Replace the server's complete allocation set. An environment ID is unique
+// to one generation. Independent policies in a project share a single budget.
+func (m *previewManager) allocate(ctx context.Context, want *agentv1.PreviewAllocations) error {
+	next := map[string]*sleepState{}
+	for _, a := range want.GetProjects() {
+		for env, idle := range a.GetSleepAfter() {
+			p := &sleepState{Since: m.now(), Counts: map[string]uint64{}}
+			if old := m.state[env]; old != nil {
+				*p = *old
+			}
+			p.Project = a.GetProjectId()
+			p.Limit = int64(cmp.Or(a.GetMemoryGib(), 4)) << 30
+			// A live policy overrides the value kept with the service. If
+			// no override came down, use its spec when reading the work.
+			p.FromService = idle == ""
+			if !p.FromService || m.state[env] == nil {
+				d, err := previewIdle(idle)
+				if err != nil {
+					return err
+				}
+				p.Idle = d
+			}
+			next[env] = p
+		}
+	}
+	for env, p := range m.state {
+		if next[env] == nil && (p.Asleep || p.Stopping) {
+			if err := m.ingress.PreviewWaker(ctx, env, ""); err != nil {
+				// A retired generation must leave admission even if a
+				// route cannot be reached during teardown.
+				m.logger.Warn("cannot release preview routes", "error", err)
+			}
+		}
+	}
+	m.state = next
+	return m.save()
+}
+
+func (m *previewManager) call(ctx context.Context, c *agentv1.Call) (*agentv1.PreviewSleep, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if a := c.GetPreviewAllocations(); a != nil {
+		if err := m.allocate(ctx, a); err != nil {
+			return nil, err
+		}
+	} else {
+		req := c.GetPreviewPower()
+		if err := m.power(ctx, req.GetEnvironmentId(), req.GetAsleep(), false); err != nil {
+			return nil, err
+		}
+	}
+	return m.snapshot.Load(), nil
+}
+
+func (m *previewManager) run(ctx context.Context) {
+	defer func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.server != nil {
+			_ = m.server.Close()
+		}
+	}()
+	tick := time.NewTicker(previewInterval)
+	defer tick.Stop()
+	m.sample(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			m.sample(ctx)
+		case env := <-m.requests:
+			m.mu.Lock()
+			op, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			err := m.power(op, env, false, true)
+			cancel()
+			m.mu.Unlock()
+			m.pending.Delete(env)
+			if err != nil {
+				m.logger.Warn("cannot wake preview", "error", err)
+			}
+		}
+	}
+}
+
+func (m *previewManager) listen(ctx context.Context) error {
+	if m.server != nil {
+		return nil
+	}
+	l, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	m.dial = l.Addr().String()
+	m.server = &http.Server{Handler: m, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16 << 10}
+	go func() {
+		if err := m.server.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+			m.logger.Error("preview listener stopped", "error", err)
+		}
+	}()
+	return nil
+}
+
+func (m *previewManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if hosts := m.hosts.Load(); hosts != nil {
+		if env := (*hosts)[strings.ToLower(host)]; env != "" {
+			if _, pending := m.pending.LoadOrStore(env, true); !pending {
+				select {
+				case m.requests <- env:
+				default:
+					m.pending.Delete(env)
+				}
+			}
+		}
+	}
+	w.Header().Set("Retry-After", "5")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("X-Robots-Tag", "noindex")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write([]byte(`<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="5"><title>Waking preview</title><h1>Waking preview</h1><p>This page will reload in 5 seconds.</p></html>`))
+}
+
+// Only verified preview services and routes in the sealed desired cache
+// participate. Docker labels alone can never enroll a workload.
+type previewWork struct {
+	refs  []resource.Ref
+	hosts []string
+	bytes int64
+}
+
+func (m *previewManager) work() (map[string]*previewWork, error) {
+	all := map[string]*previewWork{}
+	for env := range m.state {
+		all[env] = &previewWork{}
+	}
+	for _, ref := range m.store.Refs() {
+		w := all[ref.Scope]
+		if w == nil || ref.Kind != "route" && ref.Kind != service.Kind {
+			continue
+		}
+		rec, ok, err := m.store.Read(ref)
+		if err != nil {
+			return nil, err
+		}
+		if !ok || rec.Spec == nil {
+			continue
+		}
+		if ref.Kind == "route" {
+			var r resourcev1.Route
+			if err := proto.Unmarshal(rec.Spec, &r); err != nil {
+				return nil, err
+			}
+			if r.GetPreview() {
+				w.hosts = append(w.hosts, r.GetDomain())
+			}
+			continue
+		}
+		var s resourcev1.Service
+		if err := proto.Unmarshal(rec.Spec, &s); err != nil {
+			return nil, err
+		}
+		if !s.GetPreview() {
+			continue
+		}
+		if p := m.state[ref.Scope]; p.FromService {
+			d, err := previewIdle(s.GetSleepAfter())
+			if err != nil {
+				return nil, err
+			}
+			p.Idle = d
+		}
+		size, err := container.ParseMemory(cmp.Or(s.GetApp().GetResources().GetMemory(), "512M"))
+		if err != nil || size <= 0 || w.bytes > 1<<62-size {
+			return nil, fmt.Errorf("invalid memory limit for preview service %s", ref.Name)
+		}
+		w.bytes += size
+		w.refs = append(w.refs, ref)
+	}
+	return all, nil
+}
+
+func (m *previewManager) sample(ctx context.Context) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.state) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	all, err := m.work()
+	if err != nil {
+		m.logger.Warn("cannot read preview services", "error", err)
+		return
+	}
+	var counts map[string]uint64
+	if m.routeHosts(all) {
+		counts, err = m.ingress.PreviewRequests(ctx)
+	}
+	now := m.now()
+	for env, w := range all {
+		p := m.state[env]
+		if p.Stopping {
+			if e := m.sleep(ctx, env, w); e != nil {
+				m.logger.Warn("cannot finish putting preview to sleep", "error", e)
+			}
+			continue
+		}
+		if p.Asleep {
+			if e := m.holdRoutes(ctx, env, w); e != nil {
+				m.logger.Warn("cannot restore preview routes", "error", e)
+			}
+			continue
+		}
+		if err != nil && len(w.hosts) > 0 || len(w.refs) == 0 {
+			continue
+		}
+		for _, host := range w.hosts {
+			n := counts[host]
+			if n != 0 && n != p.Counts[host] {
+				p.LastRequest, p.Since = now, now
+			}
+			p.Counts[host] = n
+		}
+		if at := p.deadline(); !at.IsZero() && !now.Before(at) {
+			if e := m.sleep(ctx, env, w); e != nil {
+				m.logger.Warn("cannot sleep preview", "error", e)
+			}
+		}
+	}
+	if err := m.save(); err != nil {
+		m.logger.Error("cannot save preview activity", "error", err)
+	}
+}
+
+func (m *previewManager) routeHosts(all map[string]*previewWork) bool {
+	hosts := map[string]string{}
+	for env, w := range all {
+		for _, host := range w.hosts {
+			hosts[host] = env
+		}
+	}
+	m.hosts.Store(&hosts)
+	return len(hosts) > 0
+}
+
+func (m *previewManager) power(ctx context.Context, env string, asleep, request bool) error {
+	p := m.state[env]
+	if p == nil {
+		return errors.New("the preview is not on this server")
+	}
+	if p.Stopping && !asleep {
+		return errors.New("the preview is still going to sleep. Try again in a moment")
+	}
+	if p.Asleep == asleep && !p.Stopping && !p.Waking {
+		return nil
+	}
+	now := m.now()
+	if !asleep && now.Sub(p.LastAttempt) < previewInterval {
+		if request {
+			return nil
+		}
+		return errors.New("the preview just tried to wake. Try again in 30 seconds")
+	}
+	all, err := m.work()
+	if err != nil {
+		return err
+	}
+	m.routeHosts(all)
+	w := all[env]
+	if len(w.refs) == 0 {
+		return errors.New("the preview has no services on this server")
+	}
+	if asleep {
+		return m.sleep(ctx, env, w)
+	}
+	if request {
+		p.LastRequest = now
+	}
+	p.LastAttempt = now
+	if err := m.save(); err != nil {
+		return err
+	}
+	return m.wake(ctx, env, all)
+}
+
+func (m *previewManager) admit(ctx context.Context, env string, all map[string]*previewWork) error {
+	p := m.state[env]
+	left := p.Limit - all[env].bytes
+	if left < 0 {
+		return errors.New("this preview needs more memory than its project's allocation. Raise the allocation in preview rules")
+	}
+	var candidates []string
+	for id, other := range m.state {
+		if id == env || other.Project != p.Project || other.Asleep && !other.Waking {
+			continue
+		}
+		left -= all[id].bytes
+		candidates = append(candidates, id)
+	}
+	slices.SortFunc(candidates, func(a, b string) int { return cmp.Or(m.state[a].Since.Compare(m.state[b].Since), cmp.Compare(a, b)) })
+	for _, id := range candidates {
+		if left >= 0 {
+			break
+		}
+		if err := m.sleep(ctx, id, all[id]); err != nil {
+			return err
+		}
+		left += all[id].bytes
+	}
+	return nil
+}
+
+func (m *previewManager) claim(w *previewWork) (func(), error) {
+	var steps []*step
+	release := func() {
+		for _, s := range steps {
+			m.held.end(s)
+		}
+	}
+	for _, ref := range w.refs {
+		s, ok := m.held.claim(ref)
+		if !ok {
+			release()
+			return nil, errors.New("the preview is changing. Try again when the deployment finishes")
+		}
+		steps = append(steps, s)
+	}
+	return release, nil
+}
+
+// Check the entire generation before redirecting any route or stopping a
+// service. Never use a service name as authority to start a replacement.
+func (m *previewManager) containers(ctx context.Context, w *previewWork) (map[string]*docker.Container, error) {
+	byName := make(map[string]*docker.Container, len(w.refs))
+	for _, ref := range w.refs {
+		target := service.Target(ref)
+		c, err := m.runtime.Client.ServiceContainer(ctx, target.Project, target.Service)
+		if err != nil {
+			return nil, err
+		}
+		if c.Config.Labels[binding.PreviewLabelKey] != "true" {
+			return nil, errors.New("the container is not marked as a preview")
+		}
+		byName[ref.Name] = c
+	}
+	return byName, nil
+}
+
+func (m *previewManager) holdRoutes(ctx context.Context, env string, w *previewWork) error {
+	if len(w.hosts) == 0 {
+		return nil
+	}
+	if err := m.listen(ctx); err != nil {
+		return err
+	}
+	return m.ingress.PreviewWaker(ctx, env, m.dial)
+}
+
+func (m *previewManager) sleep(ctx context.Context, env string, w *previewWork) error {
+	release, err := m.claim(w)
+	if err != nil {
+		return err
+	}
+	defer release()
+	containers, err := m.containers(ctx, w)
+	if err != nil {
+		return err
+	}
+	p := m.state[env]
+	if err := m.holdRoutes(ctx, env, w); err != nil {
+		return err
+	}
+	// A partial stop counts against the budget until every stop is
+	// confirmed. Resume it on the next tick, including after a restart.
+	p.Stopping = true
+	if p.Stops == nil {
+		p.Stops = map[string]previewStop{}
+	}
+	if err := m.save(); err != nil {
+		return err
+	}
+	for _, ref := range w.refs {
+		c := containers[ref.Name]
+		if !c.State.Running && p.Stops[ref.Name].matches(c) {
+			continue
+		}
+		stop := previewStop{ID: c.ID, Manual: true}
+		if c.State.Running && !c.State.Paused && !m.runtime.HasSavedStopOrPause(c.ID) {
+			stopped, err := m.runtime.Client.StopRunningContainer(ctx, c.ID, 10*time.Second)
+			if err != nil {
+				return err
+			}
+			if stopped {
+				after, err := m.runtime.Client.InspectContainer(ctx, c.ID)
+				if err != nil {
+					return err
+				}
+				if after.State.Running || !after.State.StartedAt.Equal(c.State.StartedAt) {
+					return errors.New("the preview changed while stopping")
+				}
+				stop = previewStop{ID: c.ID, Started: c.State.StartedAt, Finished: after.State.FinishedAt}
+			}
+		}
+		p.Stops[ref.Name] = stop
+		if err := m.save(); err != nil {
+			return err
+		}
+	}
+	p.Asleep, p.Stopping, p.Waking = true, false, false
+	return m.save()
+}
+
+func (s previewStop) matches(c *docker.Container) bool {
+	return !s.Manual && s.ID == c.ID && s.Started.Equal(c.State.StartedAt) && s.Finished.Equal(c.State.FinishedAt)
+}
+
+func (m *previewManager) wake(ctx context.Context, env string, all map[string]*previewWork) error {
+	w := all[env]
+	release, err := m.claim(w)
+	if err != nil {
+		return err
+	}
+	defer release()
+	containers, err := m.containers(ctx, w)
+	if err != nil {
+		return err
+	}
+	// Only evict another preview once this generation has passed
+	// preflight and remains held against a concurrent deployment.
+	if err := m.admit(ctx, env, all); err != nil {
+		return err
+	}
+	p := m.state[env]
+	p.Waking = true
+	if err := m.save(); err != nil {
+		return err
+	}
+	check := map[container.Target]*docker.Container{}
+	for _, ref := range w.refs {
+		target := service.Target(ref)
+		c := containers[ref.Name]
+		stop := p.Stops[ref.Name]
+		if c.State.Running && !c.State.Paused {
+			check[target] = c
+			continue
+		}
+		err = m.runtime.WithDesiredRunState(c.ID, func(intent resourcev1.DesiredRunState) error {
+			current, err := m.runtime.Client.InspectContainer(ctx, c.ID)
+			if err != nil {
+				return err
+			}
+			if !stop.matches(current) || current.State.Paused || current.State.Running || intent == resourcev1.DesiredRunState_DESIRED_RUN_STATE_STOPPED || intent == resourcev1.DesiredRunState_DESIRED_RUN_STATE_PAUSED {
+				p.Stops[ref.Name] = previewStop{ID: c.ID, Manual: true}
+				return m.save()
+			}
+			if err := m.runtime.StartMountedContainer(ctx, current); err != nil {
+				return err
+			}
+			check[target] = c
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	for target, c := range check {
+		if err := m.runtime.HealthyAfterWake(ctx, target, c); err != nil {
+			return err
+		}
+	}
+	if len(w.hosts) > 0 {
+		if err := m.ingress.PreviewWaker(ctx, env, ""); err != nil {
+			return err
+		}
+	}
+	p.Asleep, p.Waking = false, false
+	p.Since = m.now()
+	return m.save()
+}

@@ -436,6 +436,7 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 		at, _ := netip.ParseAddrPort(stream.Peer().Addr)
 		session = h.agents.open(peer.ServerID, srv.Name, hello, stream.Send, sessionPeer{serial: peer.Serial, addr: at.Addr().WithZone("").Unmap()})
 		defer session.close()
+		h.agents.reportPreviews(session, hello.GetPreviewSleep())
 		if recv := h.failoverReceiver(); recv != nil {
 			recv.AdoptAgentHello(ctx, peer.ServerID, hello.GetDatabaseFailoverStates())
 		}
@@ -514,6 +515,8 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 				meshReport(msg.GetMeshReport())
 			case msg.GetNetwork() != nil:
 				h.fleet.RecordNetwork(peer.ServerID, msg.GetNetwork())
+			case msg.GetPreviewSleep() != nil && session != nil:
+				h.agents.reportPreviews(session, msg.GetPreviewSleep())
 			case msg.GetResult() != nil && session != nil:
 				session.deliver(msg.GetResult())
 			case msg.GetDockerInventoryChanged() != nil && session != nil:

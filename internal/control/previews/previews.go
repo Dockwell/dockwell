@@ -44,6 +44,8 @@ import (
 
 // Actions written to the audit log (EventKind EVENT_KIND_PREVIEW).
 const (
+	ActionSlept                = "preview.slept"
+	ActionWoke                 = "preview.woke"
 	ActionOpened               = "preview.opened"
 	ActionRedeployed           = "preview.redeployed"
 	ActionClosed               = "preview.closed"
@@ -60,7 +62,7 @@ const (
 
 // Actions lists every preview audit action for Activity filtering.
 var Actions = []string{
-	ActionOpened, ActionRedeployed, ActionClosed, ActionExpired,
+	ActionSlept, ActionWoke, ActionOpened, ActionRedeployed, ActionClosed, ActionExpired,
 	ActionPolicyPlanned, ActionApproved, ActionRevoked,
 	ActionValueShared, ActionValueUnshared, ActionGitHubLinked, ActionGitHubUnlinked,
 	ActionSharedValuesStripped,
@@ -101,6 +103,7 @@ type StatusWaker interface {
 // Handler implements dockwell.v1.PreviewService and runs preview expiry and
 // durable pull request reconciliation.
 type Handler struct {
+	sleep     previewSync
 	changes   *changes.Handler
 	engine    *revision.Engine
 	db        *store.DB
@@ -136,6 +139,7 @@ func New(ch *changes.Handler, engine *revision.Engine, db *store.DB, logger *slo
 		db:            db,
 		logger:        logger,
 		wakeReconcile: make(chan struct{}, 1),
+		sleep:         newPreviewSync(),
 		lanes:         map[string]*sync.Mutex{},
 		revokeBackoff: map[string]revokeRetryState{},
 	}
@@ -854,6 +858,8 @@ func (h *Handler) PlanPreviewPolicy(ctx context.Context, req *connect.Request[do
 		Zone:           strings.TrimSuffix(strings.ToLower(strings.TrimSpace(m.GetZone())), "."),
 		TtlDays:        ttlDays,
 		MaxPreviews:    maxPreviews,
+		SleepAfter:     cmp.Or(m.GetSleepAfter(), "30m"),
+		MemoryGib:      cmp.Or(m.GetMemoryGib(), 4),
 		DnsProvider:    providerName,
 		RepositoryId:   repoID,
 		RepositoryName: repoName,
@@ -1085,6 +1091,9 @@ func (h *Handler) syncState(ctx context.Context, p store.Preview) store.Preview 
 			if err != nil {
 				return err
 			}
+			if updated && store.PreviewIsClosed(p.State) {
+				return tx.DeleteSetting(ctx, sleepKey(p.EnvironmentID))
+			}
 			if !updated {
 				if fresh, ferr := tx.GetPreview(ctx, p.ID); ferr == nil {
 					p = fresh
@@ -1092,6 +1101,9 @@ func (h *Handler) syncState(ctx context.Context, p store.Preview) store.Preview 
 			}
 			return nil
 		})
+		if updated {
+			h.sleep.refresh()
+		}
 		if updated && checkState != "" && p.PullRequest > 0 {
 			h.enqueuePreviewCheckRun(ctx, p, checkState, checkSummary)
 		}
@@ -1321,6 +1333,13 @@ func (h *Handler) enrichedPreviewProto(ctx context.Context, p store.Preview, tre
 				result.EmptyReason = s.Result
 			}
 			out.Seed = append(out.Seed, result)
+		}
+		if p.State == store.PreviewActive {
+			if state, err := readSleep(ctx, tx, p.EnvironmentID); err == nil {
+				out.Asleep = state.GetAsleep()
+				out.LastRequest = state.GetLastRequest()
+				out.SleepsAt = state.GetSleepsAt()
+			}
 		}
 		a, err := tx.LatestPreviewAuthorization(ctx, p.ID, p.Generation, targetCommit)
 		if err == nil {

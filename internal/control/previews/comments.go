@@ -10,7 +10,11 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
+	"google.golang.org/protobuf/proto"
+
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/control/github"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -62,7 +66,21 @@ func (h *Handler) syncPreviewComment(ctx context.Context, p store.Preview) {
 	}
 
 	marker := previewCommentMarker(p.SourceEnvironmentID, p.PullRequest)
-	body := h.formatPreviewComment(p, marker)
+	idle := "30m"
+	if h.db != nil {
+		_ = h.db.View(ctx, func(tx *store.Tx) error {
+			r, err := tx.GetResourceByID(ctx, p.SourceEnvironmentID)
+			if err != nil {
+				return err
+			}
+			var env resourcev1.Environment
+			if proto.Unmarshal(r.Spec, &env) == nil {
+				idle = cmp.Or(env.GetPreviews().GetSleepAfter(), idle)
+			}
+			return nil
+		})
+	}
+	body := h.formatPreviewComment(p, marker, idle)
 	got, _, err := resolved.App.UpsertPreviewComment(
 		ctx,
 		resolved.InstallationID,
@@ -89,7 +107,7 @@ func (h *Handler) syncPreviewComment(ctx context.Context, p store.Preview) {
 // Because a pull request may be public, the comment intentionally omits the panel
 // URL, project ID, environment names, and internal waiting reasons, showing only
 // preview route URLs, commit, state, and expiry.
-func (h *Handler) formatPreviewComment(p store.Preview, marker string) string {
+func (h *Handler) formatPreviewComment(p store.Preview, marker, idle string) string {
 	var b strings.Builder
 	b.WriteString(marker)
 	b.WriteString("\n### Dockwell preview\n\n")
@@ -105,6 +123,11 @@ func (h *Handler) formatPreviewComment(p store.Preview, marker string) string {
 			for _, u := range p.URLs {
 				fmt.Fprintf(&b, "- %s\n", u)
 			}
+		}
+		if d, err := time.ParseDuration(idle); err == nil {
+			fmt.Fprintf(&b, "\nSleeps after %g minutes without a request. Open a link to wake it.\n", d.Minutes())
+		} else if idle == "off" {
+			b.WriteString("\nIdle sleep is off.\n")
 		}
 		if head != "" && commit != "" && head != commit {
 			fmt.Fprintf(&b, "\nA newer commit (`%s`) is waiting for approval.\n", head)

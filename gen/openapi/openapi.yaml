@@ -7545,6 +7545,71 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/previews/{id}:sleep:
+        post:
+            tags:
+                - PreviewService
+            description: SleepPreview stops the preview until its next request without
+                a revision.
+            operationId: PreviewService_SleepPreview
+            parameters:
+                - name: id
+                  in: path
+                  description: Preview ID, environment name or pull request number.
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/SleepPreviewRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SleepPreviewResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/previews/{id}:wake:
+        post:
+            tags:
+                - PreviewService
+            description: WakePreview starts a sleeping preview without a revision.
+            operationId: PreviewService_WakePreview
+            parameters:
+                - name: id
+                  in: path
+                  description: Preview ID, environment name or pull request number.
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/WakePreviewRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/WakePreviewResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/previews:open:
         post:
             tags:
@@ -36983,6 +37048,15 @@ components:
                     description: Days a preview lives after its last deploy (1 to
                         30, default 7).
                     format: uint32
+                sleepAfter:
+                    type: string
+                    description: Idle time before a preview sleeps, such as "30m"
+                        (default), "1h", or "off".
+                memoryGib:
+                    type: integer
+                    description: Memory for this project's awake previews on the server
+                        in GiB (default 4).
+                    format: uint32
                 maxPreviews:
                     type: integer
                     description: Maximum concurrent previews for this project (1 to
@@ -38322,6 +38396,19 @@ components:
                     items:
                         $ref: '#/components/schemas/PreviewSeed'
                     description: One result per database in this generation.
+                asleep:
+                    type: boolean
+                    description: True while the agent holds the routes for wake on
+                        request.
+                lastRequest:
+                    type: string
+                    description: Last request observed on any of the preview's routes.
+                    format: date-time
+                sleepsAt:
+                    type: string
+                    description: Next idle sleep deadline. Absent when asleep or idle
+                        sleep is off.
+                    format: date-time
             description: Preview describes one preview generation, active or closed
                 as a tombstone.
         PreviewBackupResponse:
@@ -38462,6 +38549,15 @@ components:
                     type: string
                     description: Engine-written user ID of the person who last saved
                         this policy (ADR 0139, section 7).
+                sleepAfter:
+                    type: string
+                    description: Idle time before a preview sleeps, such as "30m"
+                        (default), "1h", or "off".
+                memoryGib:
+                    type: integer
+                    description: Memory for this project's awake previews on the server
+                        in GiB (default 4).
+                    format: uint32
                 editorGrants:
                     readOnly: true
                     type: array
@@ -43354,6 +43450,11 @@ components:
                          streaming standby (ADR 0137, block 690 to 699). Control-plane-only:
                          OnServer strips it so changing failover settings never recreates the
                          container.
+                sleepAfter:
+                    readOnly: true
+                    type: string
+                    description: Idle time for this preview, from its source policy.
+                        Never set on ordinary services.
                 preview:
                     readOnly: true
                     type: boolean
@@ -44815,6 +44916,22 @@ components:
                     $ref: '#/components/schemas/ServiceUpdate'
             description: SkipServiceUpdateResponse is the service's updates as they
                 now stand.
+        SleepPreviewRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                    description: Preview ID, environment name or pull request number.
+                project:
+                    type: string
+                    description: Project name or ID.
+            description: SleepPreviewRequest selects an active preview.
+        SleepPreviewResponse:
+            type: object
+            properties:
+                preview:
+                    $ref: '#/components/schemas/Preview'
+            description: SleepPreviewResponse gives the state reported by the server.
         SnoozeServiceUpdatesRequest:
             type: object
             properties:
@@ -48805,6 +48922,22 @@ components:
                         Why what it holds there can't be said now, such as its server not being
                          connected, or its driver keeping it elsewhere. Empty when it was read.
             description: VolumeOnServer is a volume on one server.
+        WakePreviewRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                    description: Preview ID, environment name or pull request number.
+                project:
+                    type: string
+                    description: Project name or ID.
+            description: WakePreviewRequest selects an active preview.
+        WakePreviewResponse:
+            type: object
+            properties:
+                preview:
+                    $ref: '#/components/schemas/Preview'
+            description: WakePreviewResponse gives the state reported by the server.
         WayOption:
             type: object
             properties:

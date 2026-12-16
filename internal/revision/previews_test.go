@@ -419,6 +419,9 @@ func TestPreviewAllowlistAndCommitPinning(t *testing.T) {
 		if webSpec == nil {
 			t.Fatal("web service missing from preview plan")
 		}
+		if webSpec.GetSleepAfter() != "30m" {
+			t.Errorf("sleep after = %q", webSpec.GetSleepAfter())
+		}
 		if !webSpec.GetPreview() {
 			t.Error("web service missing Preview=true")
 		}
@@ -903,7 +906,7 @@ func TestPreviewTeardownVerificationAtPlanAndApply(t *testing.T) {
 				return err
 			}
 			movedSvc := plainSvc.(*resourcev1.Service)
-			if movedSvc.GetPreview() {
+			if movedSvc.GetPreview() || movedSvc.GetSleepAfter() != "" {
 				t.Errorf("moved service still carries Service.preview=true in normal environment")
 			}
 

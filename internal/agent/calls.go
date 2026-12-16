@@ -1147,6 +1147,15 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 			return fail(err)
 		}
 		return &agentv1.CallResult{Result: &agentv1.CallResult_Fail2Ban{Fail2Ban: read}}
+	case call.GetPreviewAllocations() != nil || call.GetPreviewPower() != nil:
+		if c.cfg.previews == nil {
+			return fail(errors.New("the agent cannot keep preview sleep state"))
+		}
+		report, err := c.cfg.previews.call(ctx, call)
+		if err != nil {
+			return fail(err)
+		}
+		return &agentv1.CallResult{Result: &agentv1.CallResult_PreviewSleep{PreviewSleep: report}}
 	case call.GetRemember() != nil:
 		kept, err := c.remember(ctx, call.GetRemember())
 		if err != nil {

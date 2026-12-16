@@ -21,7 +21,7 @@ import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 
 import { sentence } from "../../lib/errors";
-import { formatDay } from "../../lib/format";
+import { formatClock, formatDay } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
 import { useTimeWords } from "../../lib/time";
 import { useMay } from "../auth/may";
@@ -32,7 +32,7 @@ import { useApp } from "./AppContext";
 import { environmentOf } from "./app";
 import { shortCommit } from "./Build";
 import { PreviewApproveSheet } from "./PreviewApproveSheet";
-import { PreviewRulesSheet } from "./PreviewRulesSheet";
+import { PreviewRulesSheet, useSleepAfterLabel } from "./PreviewRulesSheet";
 import { usePlaces } from "./useServices";
 import "./AppPreviews.css";
 
@@ -118,6 +118,8 @@ export function AppPreviews() {
   const mayClose = may(PreviewService.method.closePreview, here);
   const mayOpen = may(PreviewService.method.openPreview, here);
   const mayRedeploy = may(PreviewService.method.redeployPreview, here);
+  const maySleep = may(PreviewService.method.sleepPreview, here);
+  const mayWake = may(PreviewService.method.wakePreview, here);
   const mayPlanPolicy = may(PreviewService.method.planPreviewPolicy, here);
 
   const previews = query.data?.previews ?? [];
@@ -145,6 +147,25 @@ export function AppPreviews() {
     }
     return { openPreviews: open, closedPreviews: closed };
   }, [previews]);
+
+  const handlePower = async (p: Preview) => {
+    setBusyId(p.id);
+    try {
+      const client = createClient(PreviewService, transport);
+      const request = { id: p.id, project: p.projectId };
+      if (p.asleep) await client.wakePreview(request);
+      else await client.sleepPreview(request);
+      await query.refetch();
+    } catch (err) {
+      setFeedback({
+        tone: "critical",
+        title: p.asleep ? t`Can't wake preview` : t`Can't put preview to sleep`,
+        description: sentence(err),
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   const handleClose = async (p: Preview) => {
     setBusyId(p.id);
@@ -237,6 +258,8 @@ export function AppPreviews() {
         seedLimitGib: policy.seedLimitGib,
         maxPreviews: policy.maxPreviews,
         ttlDays: policy.ttlDays,
+        sleepAfter: policy.sleepAfter,
+        memoryGib: policy.memoryGib,
       });
       if (res.change?.id) {
         changeSheet.open({ kind: "change", id: res.change.id });
@@ -325,6 +348,7 @@ export function AppPreviews() {
     );
   }
 
+  const awake = openPreviews.filter((p) => p.state === PreviewState.ACTIVE && !p.asleep).length;
   const freeSlots = Math.max(0, maxPreviews - activeCount);
 
   return (
@@ -336,7 +360,7 @@ export function AppPreviews() {
               <Trans>Pull request previews</Trans>
             </h2>
             <span className="app-previews-summary">
-              {t`${openPreviews.length} open · ${freeSlots} of ${maxPreviews} slots free`}
+              {t`${openPreviews.length} open · ${awake} awake · ${freeSlots} of ${maxPreviews} slots free`}
             </span>
           </div>
           {enabled && mayOpen.allowed ? (
@@ -440,6 +464,8 @@ export function AppPreviews() {
               mayRevoke={mayRevoke}
               mayClose={mayClose}
               mayRedeploy={mayRedeploy}
+              mayPower={p.asleep ? mayWake : maySleep}
+              onPower={() => void handlePower(p)}
               onApprove={() => setApproving(p)}
               onClose={() => void handleClose(p)}
               onRedeploy={() => void handleRedeploy(p)}
@@ -526,6 +552,8 @@ function PreviewCard({
   mayRevoke,
   mayClose,
   mayRedeploy,
+  mayPower,
+  onPower,
   onApprove,
   onClose,
   onRedeploy,
@@ -538,6 +566,8 @@ function PreviewCard({
   mayApprove: { allowed: boolean; off: { disabled?: boolean; title?: string } };
   mayRevoke: { allowed: boolean; off: { disabled?: boolean; title?: string } };
   mayClose: { allowed: boolean; off: { disabled?: boolean; title?: string } };
+  mayPower: { off: { disabled?: boolean; title?: string } };
+  onPower: () => void;
   mayRedeploy: { allowed: boolean; off: { disabled?: boolean; title?: string } };
   onApprove: () => void;
   onClose: () => void;
@@ -584,7 +614,11 @@ function PreviewCard({
   const badge = (() => {
     switch (preview.state) {
       case PreviewState.ACTIVE:
-        return <StatusBadge status="healthy" label={t`Active`} />;
+        return preview.asleep ? (
+          <StatusBadge status="stopped" label={t`Asleep`} />
+        ) : (
+          <StatusBadge status="healthy" label={t`Active`} />
+        );
       case PreviewState.DEPLOYING:
         return <StatusBadge status="deploying" label={t`Building`} />;
       case PreviewState.CLOSING:
@@ -633,6 +667,16 @@ function PreviewCard({
       ...mayRedeploy.off,
       disabled: busy || mayRedeploy.off.disabled,
       onSelect: onRedeploy,
+    });
+  }
+  if (preview.state === PreviewState.ACTIVE) {
+    menuActions.push({
+      id: preview.asleep ? "wake" : "sleep",
+      icon: preview.asleep ? "sun" : "moon",
+      label: preview.asleep ? t`Wake` : t`Sleep`,
+      ...mayPower.off,
+      disabled: busy || mayPower.off.disabled,
+      onSelect: onPower,
     });
   }
   if (canRevoke) {
@@ -700,6 +744,7 @@ function PreviewCard({
       ? t`More actions for pull request ${preview.pullRequest}`
       : t`More actions for preview ${preview.branch}`;
 
+  const sleepsAt = preview.sleepsAt ? formatClock(timestampDate(preview.sleepsAt), i18n.locale) : "";
   const created = preview.createdAt ? time.ago(timestampDate(preview.createdAt), Date.now()) : "";
   const expires = preview.expiresAt ? formatDay(timestampDate(preview.expiresAt), i18n.locale) : "";
 
@@ -835,6 +880,23 @@ function PreviewCard({
             </div>
           );
         })}
+
+        {preview.state === PreviewState.ACTIVE ? (
+          <div className="preview-card-fact">
+            <dt>
+              <Trans>Last activity</Trans>
+            </dt>
+            <dd>
+              <span>
+                {preview.lastRequest ? time.ago(timestampDate(preview.lastRequest), Date.now()) : t`No requests yet`}
+              </span>
+              <span className="preview-card-meta">
+                {preview.asleep ? t`Asleep, wakes on request` : sleepsAt ? t`Awake, sleeps at ${sleepsAt}` : t`Awake`}
+              </span>
+            </dd>
+          </div>
+        ) : null}
+
         <div className="preview-card-fact">
           <dt>
             <Trans>Closes</Trans>
@@ -862,6 +924,7 @@ function PreviewRulesPanel({
   canEdit: boolean;
   onEdit: () => void;
 }) {
+  const sleepLabel = useSleepAfterLabel();
   const { t } = useLingui();
   const limit = policy.maxPreviews || 5;
   const ttl = policy.ttlDays || 7;
@@ -941,6 +1004,14 @@ function PreviewRulesPanel({
               {t`${activeCount} in use. Newer pull requests wait for a free slot.`}
             </span>
           </dd>
+          <dt>
+            <Trans>Sleep after</Trans>
+          </dt>
+          <dd>{sleepLabel(policy.sleepAfter)}</dd>
+          <dt>
+            <Trans>Memory per server</Trans>
+          </dt>
+          <dd>{policy.memoryGib || 4} GiB</dd>
           {policy.zone ? (
             <>
               <dt>

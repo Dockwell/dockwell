@@ -887,6 +887,9 @@ func routeWithAgentRetries(r ingress.Route, retry bool) route {
 		match = append(match, variant)
 	}
 	handle = append(handle, h)
+	if r.Preview && r.Waker != "" {
+		handle = append([]handler{wakeHandler(r.Waker, r.Domain)}, handle...)
+	}
 	if r.Paused {
 		// Its answer comes ahead of the upstream so requests don't hang on a frozen
 		// container; the steps after it stay so reading the route back still knows
@@ -2092,6 +2095,7 @@ func readRoute(raw json.RawMessage) (ingress.Route, bool) {
 	out := ingress.Route{ID: id}
 	raw, out.Held, out.Setup = unheld(raw)
 	raw, out.Paused = unpaused(raw)
+	raw, out.Waker = withoutWaker(raw)
 	var r route
 	if err := json.Unmarshal(raw, &r); err != nil || len(r.Match) == 0 || len(r.Match) > 2 || len(r.Match[0].Host) != 1 || len(r.Handle) == 0 || len(r.Handle) > 6 {
 		out.Edited = true
@@ -2221,6 +2225,7 @@ func readBalance(h handler) (*ingress.Balance, bool) {
 func beliefAndReachAreOurs(raw json.RawMessage, r route, read ingress.Route) bool {
 	// What's read is the route without a held or paused route's answer, which are compared apart.
 	read.Held, read.Paused = false, false
+	read.Waker = ""
 	want := routeJSON(read)
 	wantMatch, err1 := json.Marshal(want.Match[0].RemoteIP)
 	haveMatch, err2 := json.Marshal(r.Match[0].RemoteIP)
@@ -3043,6 +3048,11 @@ func replacedBy(raw json.RawMessage, r ingress.Route) bool {
 // PutRoute adds a route, or changes the one with its ID, in one reload, and
 // takes out any left from before that it can't stand beside.
 func (c *Caddy) PutRoute(ctx context.Context, r ingress.Route) error {
+	if r.Preview {
+		if err := c.previewMetrics(ctx); err != nil {
+			return err
+		}
+	}
 	r, err := c.throughFile(ctx, r)
 	if err != nil {
 		return err

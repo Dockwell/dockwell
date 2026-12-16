@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package caddy
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/netip"
+	"strconv"
+	"strings"
+)
+
+// Only the public host reaches the loopback server. In particular neither the
+// request body nor a path, query, cookie or authorization header is needed.
+func wakeHandler(dial, host string) handler {
+	return handler{
+		Handler: "reverse_proxy", Upstreams: []upstream{{Dial: dial}},
+		Rewrite: &rewrite{Method: http.MethodGet, URI: "/wake?"},
+		Headers: &headers{Request: &headerOps{Delete: []string{"*"}, Set: map[string][]string{"Host": {host}}}},
+	}
+}
+
+// Strip only the exact runtime handler we write. Leave unfamiliar content
+// alone for the usual hand-edit checks.
+func withoutWaker(raw json.RawMessage) (json.RawMessage, string) {
+	if !bytes.Contains(raw, []byte("/wake?")) {
+		return raw, ""
+	}
+	var top map[string]json.RawMessage
+	var h []json.RawMessage
+	var first handler
+	var match []matcher
+	if json.Unmarshal(raw, &top) != nil || json.Unmarshal(top["handle"], &h) != nil || len(h) < 2 || json.Unmarshal(h[0], &first) != nil || len(first.Upstreams) != 1 || json.Unmarshal(top["match"], &match) != nil || len(match) == 0 || len(match[0].Host) != 1 {
+		return raw, ""
+	}
+	dial := first.Upstreams[0].Dial
+	addr, err := netip.ParseAddrPort(dial)
+	if err != nil || !addr.Addr().IsLoopback() {
+		return raw, ""
+	}
+	want, _ := json.Marshal(wakeHandler(dial, match[0].Host[0]))
+	if !sameJSON(want, h[0]) {
+		return raw, ""
+	}
+	top["handle"], _ = json.Marshal(h[1:])
+	body, _ := json.Marshal(top)
+	return body, dial
+}
+
+// PreviewRequests uses Caddy's per-host Prometheus counters on its private
+// admin socket. Sum only the terminal proxy's series, once per request.
+func (c *Caddy) PreviewRequests(ctx context.Context) (map[string]uint64, error) {
+	if err := c.previewMetrics(ctx); err != nil {
+		return nil, err
+	}
+	body, _, err := c.call(ctx, http.MethodGet, "/metrics", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(body) >= maxConfigFile {
+		return nil, errors.New("the request counts from Caddy were truncated")
+	}
+	counts := map[string]uint64{}
+	for raw := range bytes.Lines(body) {
+		if !bytes.HasPrefix(raw, []byte("caddy_http_requests_total{")) {
+			continue
+		}
+		labels, value, ok := strings.Cut(strings.TrimSpace(string(raw)), "} ")
+		if !ok || !strings.Contains(labels, `handler="reverse_proxy"`) {
+			continue
+		}
+		_, host, ok := strings.Cut(labels, `host="`)
+		if !ok {
+			continue
+		}
+		host, _, _ = strings.Cut(host, `"`)
+		n, err := strconv.ParseFloat(value, 64)
+		if err != nil {
+			return nil, err
+		}
+		counts[strings.ToLower(host)] += uint64(n)
+	}
+	return counts, nil
+}
+
+// Existing installations keep their last Caddy config across upgrades. Enable
+// metrics only on servers running previews, at the app level where Caddy sees
+// the configured hosts. The deprecated server setting groups them as _other.
+func (c *Caddy) previewMetrics(ctx context.Context) error {
+	const path = "/config/apps/http/metrics"
+	raw, _, err := c.call(ctx, http.MethodGet, path, nil, nil)
+	if err != nil {
+		return err
+	}
+	var metrics struct {
+		PerHost bool `json:"per_host"`
+	}
+	if err := json.Unmarshal(raw, &metrics); err != nil {
+		return err
+	}
+	if metrics.PerHost {
+		return nil
+	}
+	_, _, err = c.call(ctx, http.MethodPost, path, []byte(`{"per_host":true}`), nil)
+	if err == nil {
+		c.keepRunning(ctx)
+	}
+	return err
+}

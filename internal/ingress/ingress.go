@@ -187,6 +187,8 @@ type Route struct {
 	// Preview is true for a preview environment's route (ADR 0139): strips the
 	// Domain attribute from Set-Cookie response headers and sets X-Robots-Tag: noindex.
 	Preview bool
+	// Waker is a sleeping preview’s loopback upstream, empty while awake.
+	Waker string
 }
 
 // Balance is how a fleet route picks among what it dials (ADR 0120): the fewest

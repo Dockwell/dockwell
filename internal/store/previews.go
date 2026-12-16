@@ -835,3 +835,30 @@ func (t *Tx) RevokePreviewAuthorizations(ctx context.Context, previewID string, 
 	}
 	return res.RowsAffected()
 }
+
+// PreviewPlacement ties a generation to the server actually running it. A
+// policy can move to another server before its old previews close.
+type PreviewPlacement struct {
+	Server, Project, Environment, Source string
+}
+
+// PreviewPlacements lists only preview services at their current deployment.
+func (t *Tx) PreviewPlacements(ctx context.Context) ([]PreviewPlacement, error) {
+	rows, err := t.query(ctx, `SELECT DISTINCT d.server_id,p.project_id,p.environment_id,p.source_environment_id
+ FROM previews p JOIN resources r ON r.scope=p.environment_id AND r.kind='service'
+ JOIN deployments d ON d.resource_id=r.id AND d.revision=r.revision
+ WHERE p.state IN ('active','deploying') AND d.state=? ORDER BY d.server_id,p.project_id,p.environment_id`, DeploymentLive)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PreviewPlacement
+	for rows.Next() {
+		var p PreviewPlacement
+		if err := rows.Scan(&p.Server, &p.Project, &p.Environment, &p.Source); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}

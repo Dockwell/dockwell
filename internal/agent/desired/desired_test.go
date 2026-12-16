@@ -623,3 +623,32 @@ func TestCertificatesAreKeptBesideTheRecords(t *testing.T) {
 		t.Errorf("another server opened them: %q, %v", got, err)
 	}
 }
+
+func TestPreviewReceiptsAreSealedForOneServer(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir, "srv_a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := []byte("authority to start one exact container")
+	if err := s.KeepPreviews(data); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.KeptPreviews(); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("read state: %q, %v", got, err)
+	}
+	if len(s.Refs()) != 0 {
+		t.Fatal("preview observations appeared as resources")
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, Folder, "previews.sealed"))
+	if err != nil || bytes.Contains(raw, data) {
+		t.Fatalf("unsealed preview state: %v", err)
+	}
+	other, err := Open(dir, "srv_b", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := other.KeptPreviews(); err != nil || got != nil {
+		t.Fatalf("could reuse another server's receipt: %q, %v", got, err)
+	}
+}

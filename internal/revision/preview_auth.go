@@ -125,6 +125,7 @@ func previewPolicyConfigChanged(a, b *resourcev1.PreviewPolicy) bool {
 		a.GetZone() != b.GetZone() ||
 		a.GetTtlDays() != b.GetTtlDays() ||
 		a.GetMaxPreviews() != b.GetMaxPreviews() ||
+		a.GetSleepAfter() != b.GetSleepAfter() || a.GetMemoryGib() != b.GetMemoryGib() ||
 		a.GetDnsProvider() != b.GetDnsProvider() ||
 		a.GetRepositoryId() != b.GetRepositoryId() ||
 		a.GetRepositoryName() != b.GetRepositoryName() ||

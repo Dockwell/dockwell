@@ -139,6 +139,8 @@ message ConnectRequest {
   oneof message {
     // The first message on every stream.
     Hello hello = 1;
+    // Preview state changes since the hello (ADR 0139).
+    PreviewSleep preview_sleep = 753;
     // A sample of the server's resource use.
     dockwell.v1.ServerStats stats = 2;
     // The answer to a call from the control plane.
@@ -513,6 +515,8 @@ message Hello {
   // planned named mounts without anonymous volumes, and clean container replacement
   // (ADR 0139).
   bool preview_storage = 750;
+  // Full snapshot on each connection. Presence advertises local wake support.
+  PreviewSleep preview_sleep = 752;
   // Fleet build distribution uses fields 580 through 589 (ADR 0122).
   bool fleet_images = 580;
   bool postgres_replicas = 550;
@@ -1105,6 +1109,10 @@ message Call {
   oneof call {
     // Compare resources with what the server has, and judge each step.
     PlanCall plan = 3;
+    // Replace the server's desired preview allocations (ADR 0139).
+    PreviewAllocations preview_allocations = 751;
+    // Change one preview's runtime state, without a revision.
+    PreviewPowerCall preview_power = 754;
     // Carry out a step and verify the result.
     ApplyCall apply = 4;
     // Read resources as the server has them.
@@ -3312,6 +3320,7 @@ message CallResult {
     CallError error = 2;
     // The steps a plan call judged, in the order it was given resources.
     PlanResult plan = 3;
+    PreviewSleep preview_sleep = 755;
     // The step was carried out and verified.
     ApplyResult apply = 4;
     // The resources an observe call read.
@@ -4896,3 +4905,37 @@ message CheckFleetCacheCall {
 
 // CheckFleetCacheResult confirms the reader signed in on the destination.
 message CheckFleetCacheResult {}
+
+// PreviewAllocation budgets one project's previews on this server.
+message PreviewAllocation {
+  string project_id = 1;
+  uint32 memory_gib = 2;
+  // Each preview environment and its current idle policy.
+  map<string, string> sleep_after = 3;
+}
+
+// PreviewAllocations replaces the last set kept by this agent.
+message PreviewAllocations {
+  repeated PreviewAllocation projects = 1;
+}
+
+// PreviewPowerCall asks for sleep, or wake when asleep is false.
+message PreviewPowerCall {
+  string environment_id = 1;
+  bool asleep = 2;
+}
+
+// PreviewSleep reports the runtime state of previews on this server.
+message PreviewSleep {
+  repeated PreviewSleepState previews = 1;
+  // Monotone within one agent process, so late call results cannot undo a newer report.
+  uint64 sequence = 2;
+}
+
+// PreviewSleepState is authoritative for one preview generation.
+message PreviewSleepState {
+  string environment_id = 1;
+  bool asleep = 2;
+  google.protobuf.Timestamp last_request = 3;
+  google.protobuf.Timestamp sleeps_at = 4;
+}

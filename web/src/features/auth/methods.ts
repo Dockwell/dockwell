@@ -368,7 +368,9 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "PreviewService.redeployPreview": "may",
   "PreviewService.revokePreviewAuthorization": "may",
   "PreviewService.sharePreviewValue": "may",
+  "PreviewService.sleepPreview": "may",
   "PreviewService.unlinkGitHubAccount": "open",
+  "PreviewService.wakePreview": "may",
 
   "ProcessService.endProcess": { within: "ProcessService.watchProcesses" },
   "ProcessService.getProcess": { within: "ProcessService.watchProcesses" },

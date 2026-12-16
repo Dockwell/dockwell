@@ -6,6 +6,8 @@ import (
 	"errors"
 	"slices"
 	"testing"
+
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 )
 
 func defaults() Tree {
@@ -95,5 +97,14 @@ func TestAnEnvironmentsOwnerIsItsProject(t *testing.T) {
 	}
 	if got := Owned("", "data"); got != "data" {
 		t.Errorf("with no owner, Owned = %q", got)
+	}
+}
+
+func TestPreviewSleepAfterBounds(t *testing.T) {
+	for idle, allowed := range map[string]bool{"": true, "off": true, "10m": true, "1h30m": true, "24h": true, "9m59s": false, "24h1s": false, "never": false} {
+		env := &resourcev1.Environment{Previews: &resourcev1.PreviewPolicy{SleepAfter: idle}}
+		if err := (EnvironmentType{}).Validate(env); (err == nil) != allowed {
+			t.Errorf("idle %q: %v", idle, err)
+		}
 	}
 }

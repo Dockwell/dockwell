@@ -27,6 +27,19 @@ import { useFleetView } from "../servers/useFleet";
 const MAX_PREVIEW_CHOICES = [1, 3, 5, 10, 20] as const;
 const TTL_DAY_CHOICES = [1, 3, 7, 14, 30] as const;
 
+// The API also accepts compound Go durations. Preserve each component
+// when a policy entered from the CLI isn't one of the picker presets.
+export function useSleepAfterLabel() {
+  const { t } = useLingui();
+  return (value: string) => {
+    if (value === "off") return t`Off`;
+    return (value || "30m")
+      .replace(/(\d)h(?=\d)/g, "$1h ")
+      .replace(/([\d.]+)h/g, (_, hours) => t`${hours} h`)
+      .replace(/([\d.]+)m(?!s)/g, (_, minutes) => t`${minutes} min`);
+  };
+}
+
 function certCoversZone(domains: readonly string[], zone: string): boolean {
   const z = zone.trim().toLowerCase().replace(/\.$/, "");
   if (!z) return false;
@@ -63,6 +76,7 @@ export function PreviewRulesSheet({
   onClose: () => void;
 }) {
   const { t } = useLingui();
+  const sleepLabel = useSleepAfterLabel();
   const transport = useTransport();
   const changeSheet = useChangeSheet();
   const may = useMay();
@@ -97,6 +111,8 @@ export function PreviewRulesSheet({
   const [seed, setSeed] = useState(policy?.seed ?? false);
   const [seedLimit, setSeedLimit] = useState(String(policy?.seedLimitGib || 2));
   const [maxPreviews, setMaxPreviews] = useState(String(policy?.maxPreviews || 5));
+  const [sleepAfter, setSleepAfter] = useState(policy?.sleepAfter || "30m");
+  const [memoryGib, setMemoryGib] = useState(String(policy?.memoryGib || 4));
   const [ttlDays, setTtlDays] = useState(String(policy?.ttlDays || 7));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -218,6 +234,8 @@ export function PreviewRulesSheet({
         seedLimitGib: Number(seedLimit),
         maxPreviews: maxNum,
         ttlDays: ttlNum,
+        sleepAfter,
+        memoryGib: Number(memoryGib),
       });
       if (res.change?.id) {
         onPlanned(res.change.id);
@@ -407,6 +425,23 @@ export function PreviewRulesSheet({
                   onChange={(e) => setSeedLimit(e.target.value)}
                 />
               ) : null}
+              <SelectField
+                label={t`Sleep after`}
+                value={sleepAfter}
+                options={Array.from(new Set(["off", "10m", "30m", "1h", "4h", "24h", sleepAfter])).map((value) => ({
+                  value,
+                  label: sleepLabel(value),
+                }))}
+                onChange={(e) => setSleepAfter(e.target.value)}
+              />
+              <SelectField
+                label={t`Memory per server`}
+                value={memoryGib}
+                options={Array.from(new Set([1, 2, 4, 8, 16, 32, Number(memoryGib)]))
+                  .sort((a, b) => a - b)
+                  .map((n) => ({ value: String(n), label: `${n} GiB` }))}
+                onChange={(e) => setMemoryGib(e.target.value)}
+              />
             </div>
             <div className="preview-rules-numbers">
               <SelectField

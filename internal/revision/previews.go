@@ -218,6 +218,9 @@ func (e *Engine) checkEnginePreviewFields(ctx context.Context, tx *store.Tx, ed 
 			}
 		case *resourcev1.Service:
 			cur, _ := it.current.(*resourcev1.Service)
+			if s.GetSleepAfter() != "" && s.GetSleepAfter() != cur.GetSleepAfter() {
+				return fault.New(ErrInvalid, "Service.sleep_after is written by Dockwell for preview services and cannot be changed directly")
+			}
 			if s.GetPreview() {
 				if cur == nil || !cur.GetPreview() {
 					return fault.New(ErrInvalid, "Service.preview is written by Dockwell for preview services and cannot be set directly")
@@ -1063,8 +1066,9 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 			}
 		}
 		dstSvc := &resourcev1.Service{
-			Runs:    &resourcev1.Service_App{App: dstApp},
-			Preview: true,
+			Runs:       &resourcev1.Service_App{App: dstApp},
+			SleepAfter: cmp.Or(in.Policy.GetSleepAfter(), "30m"),
+			Preview:    true,
 		}
 		if len(shownCopied) > 0 {
 			dstSvc.ShownEnv = shownCopied

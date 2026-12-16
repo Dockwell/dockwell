@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -180,6 +181,12 @@ func (EnvironmentType) Validate(spec proto.Message) error {
 		}
 		if p.GetTtlDays() > 30 {
 			return fmt.Errorf("preview time to live must be between 1 and 30 days, not %d", p.GetTtlDays())
+		}
+		if idle := p.GetSleepAfter(); idle != "" && idle != "off" {
+			d, err := time.ParseDuration(idle)
+			if err != nil || d < 10*time.Minute || d > 24*time.Hour {
+				return errors.New("choose an idle time between 10 minutes and 24 hours, or off")
+			}
 		}
 		if p.GetMaxPreviews() > 20 {
 			return fmt.Errorf("preview limit must be between 1 and 20 per project, not %d", p.GetMaxPreviews())
