@@ -151,3 +151,54 @@ func TestLegacyPreviewRootPassword(t *testing.T) {
 		}
 	})
 }
+
+// A legacy link revision that can't be read proves nothing: the backfill leaves
+// its passwords unowned and finishes, rather than failing every teardown,
+// redeploy, strip and revocation of the preview for good.
+func TestLegacyPreviewUndecodableLinkDoesNotBlockBackfill(t *testing.T) {
+	ctx := t.Context()
+	f := previewWithDatabase(t)
+	by := By{Actor: "alice", Via: ViaPanel}
+	open, res, err := f.e.PlanPreviewOpen(ctx, PreviewOpenRequest{
+		ProjectID: f.projID, SourceEnvironmentID: f.staging, Branch: "feature/corrupt-link", Generation: 1,
+		BaseRepositoryID: 100, HeadRepositoryID: 100, Capabilities: []string{"deploy"}, By: by,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply(t, f.e, open)
+	env := res.EnvironmentID
+	legacyPreviewCredentials(t, f, env)
+	raw, err := sql.Open("sqlite", "file:"+f.dbFile+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	// Revisions never change in use; damage on disk or a lost sealing key is how
+	// one stops decoding. Lift the guard in this test database only.
+	if _, err := raw.ExecContext(ctx, `DROP TRIGGER revisions_never_change`); err != nil {
+		t.Fatal(err)
+	}
+	got, err := raw.ExecContext(ctx, `UPDATE revisions SET spec = X'00FF00FF' WHERE number = 1 AND resource_id IN (SELECT id FROM resources WHERE kind = 'link' AND scope = ?)`, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := got.RowsAffected(); n == 0 {
+		t.Fatal("the preview has no link to corrupt")
+	}
+	if err := f.e.backfillPreviewCredentials(ctx, env); err != nil {
+		t.Fatalf("an undecodable legacy link failed the backfill: %v", err)
+	}
+	if err := f.db.View(ctx, func(tx *store.Tx) error {
+		gen, err := tx.UncheckedPreviewCredentials(ctx, env)
+		if err != nil {
+			return err
+		}
+		if gen != 0 {
+			t.Fatalf("backfill still pending for generation %d", gen)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

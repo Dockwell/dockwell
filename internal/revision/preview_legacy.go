@@ -54,9 +54,14 @@ func (e *Engine) backfillPreviewCredentials(ctx context.Context, env string) err
 				}
 				spec, err := e.decode(ctx, tx.Tx, store.InRevision(rev.ID, rev.Kind, rev.Revision), rev.Spec)
 				if err != nil {
-					return err
+					// An undecodable link proves nothing. Leave its passwords
+					// unowned rather than block teardown and redeploys for good.
+					continue
 				}
-				link := spec.(*resourcev1.Link)
+				link, ok := spec.(*resourcev1.Link)
+				if !ok {
+					continue
+				}
 				if name := link.GetConnection(); name != "" {
 					if row.ConnectionName == "" {
 						if err := tx.BackfillPreviewCredential(ctx, row.ResourceID, name, false); err != nil {

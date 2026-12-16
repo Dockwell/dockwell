@@ -574,7 +574,7 @@ func TestPreviewTeardownAfterAllocationGap(t *testing.T) {
 }
 
 func TestPreviewRepairPush(t *testing.T) {
-	for _, scenario := range []string{"awake crash", "out of memory", "wake retries exhausted", "crashing image", "immediately after a failed request wake", "second push", "smaller replacement"} {
+	for _, scenario := range []string{"awake crash", "out of memory", "events read fails once", "wake retries exhausted", "crashing image", "immediately after a failed request wake", "second push", "smaller replacement"} {
 		t.Run(scenario, func(t *testing.T) {
 			s := newStand(t)
 			web := resource.Ref{Kind: service.Kind, Scope: standEnv, Name: "web"}
@@ -611,6 +611,20 @@ func TestPreviewRepairPush(t *testing.T) {
 				m.sample(t.Context())
 				if state := m.report(standEnv); !state.GetAsleep() || state.GetSleepReason() != "crashed" || int(state.GetSleepExitCode()) != code {
 					t.Errorf("idle after crash: %v", state)
+				}
+			case "events read fails once":
+				// A failed read must not settle a real crash as a person's stop.
+				s.e.Exit(name, 1)
+				m.now = func() time.Time { return time.Now().Add(11 * time.Minute) }
+				s.e.EventsFail = true
+				m.sample(t.Context())
+				if stop := m.state[standEnv].Stops["web"]; stop.Manual {
+					t.Fatalf("failed events read recorded a person's stop: %+v", stop)
+				}
+				s.e.EventsFail = false
+				m.sample(t.Context())
+				if state := m.report(standEnv); !state.GetAsleep() || state.GetSleepReason() != "crashed" || state.GetSleepExitCode() != 1 {
+					t.Errorf("after the events read recovered: %v", state)
 				}
 			case "wake retries exhausted":
 				p := m.state[standEnv]

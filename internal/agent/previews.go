@@ -869,10 +869,18 @@ func (m *previewManager) sleepHeld(ctx context.Context, env string, w *previewWo
 			switch {
 			case previous.StopAccepted && previous.ID == c.ID && previous.Started.Equal(c.State.StartedAt):
 				stop.Manual = false
-			case (!p.Waking || previous.wakeRun(c)) && m.previewCrashed(ctx, c):
-				stop.Manual = false
-				p.Reason = "crashed"
-				p.ExitCode = int32(c.State.ExitCode) //nolint:gosec // process exit code
+			case !p.Waking || previous.wakeRun(c):
+				// A failed events read settles nothing: the stop resumes on the
+				// next tick rather than recording a crash as a person's stop.
+				crashed, err := m.previewCrashed(ctx, c)
+				if err != nil {
+					return err
+				}
+				if crashed {
+					stop.Manual = false
+					p.Reason = "crashed"
+					p.ExitCode = int32(c.State.ExitCode) //nolint:gosec // process exit code
+				}
 			}
 		}
 		if c.State.Running && !c.State.Paused && !saved {
@@ -926,21 +934,21 @@ func (m *previewManager) markManual(ref resource.Ref) error {
 // An exit code alone cannot distinguish a crash from a person's stop.
 // Only claim a run with a complete event history and a policy that can
 // leave a failed process down. Docker sets OOMKilled for a kernel kill.
-func (m *previewManager) previewCrashed(ctx context.Context, c *docker.Container) bool {
+func (m *previewManager) previewCrashed(ctx context.Context, c *docker.Container) (bool, error) {
 	switch c.HostConfig.RestartPolicy.Name {
 	case "", "no", "on-failure":
 	default:
-		return false
+		return false, nil
 	}
 	if !c.State.OOMKilled && (c.State.ExitCode == 0 || c.State.ExitCode == 137 || c.State.ExitCode == 143) {
-		return false
+		return false, nil
 	}
 	events, err := m.runtime.Client.PastEvents(ctx, m.now())
 	if err != nil {
-		return false
+		return false, fmt.Errorf("read Docker's events for %s: %w", c.ID, err)
 	}
 	end := containerEndings(events, []string{c.ID})[0]
-	return end.started && end.died && !end.stopped && (end.exitCode == "" || end.exitCode == strconv.Itoa(c.State.ExitCode))
+	return end.started && end.died && !end.stopped && (end.exitCode == "" || end.exitCode == strconv.Itoa(c.State.ExitCode)), nil
 }
 
 func manualStop(c *docker.Container) previewStop {
