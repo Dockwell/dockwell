@@ -116,7 +116,7 @@ export function PlanSteps({
         <div key={group.key} className="plan-group">
           {group.key === "drain" ? (
             <h4 className="dw-text-label plan-heading">
-              <Trans>Move replicas first</Trans>
+              <Trans>Move replicas off first</Trans>
             </h4>
           ) : null}
           {group.wave !== undefined ? <WaveHead group={group} progress={progress} /> : null}
@@ -255,8 +255,15 @@ function ServerSteps({
           <span className="plan-server-meta">
             {server.removed ? (
               <Trans>No steps: it left the fleet</Trans>
-            ) : server.steps.some((s) => s.dockerUpgrade?.transaction?.keepsRunning === false) ? (
+            ) : server.steps.some(
+                (s) =>
+                  s.dockerUpgrade?.transaction?.keepsRunning === false ||
+                  s.unit?.dockerRestarts ||
+                  (s.install?.dockerRestarts && !s.install.keepsRunning),
+              ) ? (
               <Trans>Docker restarts</Trans>
+            ) : server.steps.some((s) => s.reboot) ? (
+              <Trans>Server reboots</Trans>
             ) : down > 0 && healthy > down ? (
               <Trans>
                 About {span} down, and up to {bound} until healthy
@@ -670,6 +677,15 @@ function StepRow({
         </span>
       ) : null}
       {said ? <span className="plan-step-meta">{said}</span> : null}
+      {planning && step.availability.length > 0 ? (
+        <div className="plan-install plan-engine">
+          {step.availability
+            .map((note) => dockerNoteText(note, i18n))
+            .map((line) => (
+              <span key={line}>{line}</span>
+            ))}
+        </div>
+      ) : null}
       {planning && step.provider ? <ProviderMeta step={step.provider} /> : null}
       {step.dockerUpgrade ? (
         <DockerUpgradeDetails upgrade={step.dockerUpgrade} live={live} serverId={serverId} changeId={changeId} />

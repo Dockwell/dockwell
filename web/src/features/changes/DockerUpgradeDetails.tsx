@@ -38,7 +38,15 @@ export function dockerNoteText(note: PlanNote, i18n: I18n) {
     case "docker_standby":
       return i18n._(msg`${name} waits for its standby before writing`);
     case "docker_ingress_wait":
-      return i18n._(msg`${name} has no other ingress. This step will wait`);
+      return i18n._(
+        msg`${name} has no other ingress. This step will wait until you add an ingress or accept downtime in a new plan`,
+      );
+    case "docker_ingress_accepted":
+      return i18n._(msg`${name} goes down during the restart. Downtime accepted`);
+    case "docker_ingress_unhealthy":
+      return i18n._(msg`${name} has no other verified ingress. This step will wait`);
+    case "docker_replica_wait":
+      return i18n._(msg`${name} has no other healthy replica. This step will wait`);
     case "docker_down":
       return i18n._(msg`${name} goes down during the restart`);
     case "docker_skip_app":

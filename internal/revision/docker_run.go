@@ -629,16 +629,24 @@ func (e *Engine) ManageDockerUpgrade(ctx context.Context, id, server, action str
 	}
 	switch action {
 	case "stop":
+		const stopped = "Stopped at the availability check"
 		for j := range before.Steps {
-			if !before.Steps[j].State.Final() {
-				e.step(id, j, StepSkipped, "Stopped at the availability check")
+			step := &before.Steps[j]
+			switch {
+			case step.State.Final():
+			case step.Started.IsZero():
+				e.step(id, j, StepSkipped, stopped)
+			default:
+				e.step(id, j, StepFailed, "This step started before the change stopped. Check the server and plan again for any remaining work")
 			}
 		}
-		if err := e.finishWith(ctx, c, store.ChangeFailed, "Stopped at the availability check", "change.failed", e.progress(id), nil, nil); err != nil {
-			return err
+		// Stop is an intentional failure. Return errors recording it or
+		// rolling it back, but not the stop itself.
+		err := e.fail(ctx, c, s.Ref, errors.New("stopped at the availability check"), stopped)
+		if failed, ok := err.(*FailedError); ok { //nolint:errorlint // A joined error also reports a failed database write.
+			return failed.RollbackErr
 		}
-		e.published(id, store.ChangeFailed)
-		return nil
+		return err
 	case "check":
 		if err := e.holdServers(id, p, false, true); err != nil {
 			return err

@@ -47,6 +47,12 @@ func (h *Handler) PlanDockerUpgrade(ctx context.Context, req *connect.Request[v1
 	}
 	for i := range set.servers {
 		s := &set.servers[i]
+		// Checking for a possible move only needs placement. The actual
+		// proposal repeats it with the servers whose packages can upgrade.
+		if m.CheckDrain {
+			ids = append(ids, s.ID)
+			continue
+		}
 		u, err := h.engine.PreviewDockerUpgrade(ctx, s.ID, m.Version, m.Major)
 		if err != nil {
 			message := s.Name + ": " + err.Error()
@@ -90,7 +96,7 @@ func (h *Handler) PlanDockerUpgrade(ctx context.Context, req *connect.Request[v1
 			return connect.NewResponse(&v1.PlanDockerUpgradeResponse{CanDrain: len(moves) > 0}), nil
 		}
 		if len(ids) > 0 && len(moves) == 0 {
-			why := []string{"No scheduled replica can move to a server outside this upgrade. Select fewer servers or turn off Move replicas first"}
+			why := []string{"No scheduled replica can move to a server outside this upgrade. Select fewer servers or plan without moving replicas"}
 			for i := range notes {
 				why = append(why, notes[i].Message)
 			}

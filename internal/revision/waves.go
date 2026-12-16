@@ -38,12 +38,13 @@ type Waves struct {
 // a quarter of them rounded up when Batch is 0. The plan makes its Waves of those
 // servers that take a step, so a canary is one that acts.
 type Rollout struct {
-	PerPool   uint32
-	Servers   []string
-	Canary    bool
-	Batch     int
-	Pause     time.Duration
-	KeepGoing bool
+	AcceptDowntime []string
+	PerPool        uint32
+	Servers        []string
+	Canary         bool
+	Batch          int
+	Pause          time.Duration
+	KeepGoing      bool
 }
 
 // planWith is what a plan is made with beyond its items: the server a removal

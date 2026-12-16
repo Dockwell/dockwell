@@ -14806,6 +14806,12 @@ msgstr "Result unknown"
 msgid "Review new plan"
 msgstr "Review new plan"
 
+msgid "Review plan with downtime"
+msgstr "Review plan with downtime"
+
+msgid "Review reboot with downtime"
+msgstr "Review reboot with downtime"
+
 msgid "Rolling back failed"
 msgstr "Rolling back failed"
 
@@ -14847,6 +14853,10 @@ msgstr "Stopping {name} on {server}"
 
 msgid "That didn't apply"
 msgstr "That didn't apply"
+
+#. placeholder {0}: domains.join(", ")
+msgid "The availability check cannot pass without another ingress for {0}."
+msgstr "The availability check cannot pass without another ingress for {0}."
 
 msgid "The change failed"
 msgstr "The change failed"
@@ -15622,17 +15632,26 @@ msgstr "{name} did not pass its HTTPS check. It will not be checked after the up
 msgid "{name} goes down during the restart"
 msgstr "{name} goes down during the restart"
 
+msgid "{name} goes down during the restart. Downtime accepted"
+msgstr "{name} goes down during the restart. Downtime accepted"
+
 msgid "{name} has no direct HTTPS check. Tunnel-only routes are skipped"
 msgstr "{name} has no direct HTTPS check. Tunnel-only routes are skipped"
 
 msgid "{name} has no other healthy replica"
 msgstr "{name} has no other healthy replica"
 
-msgid "{name} has no other ingress. This step will wait"
-msgstr "{name} has no other ingress. This step will wait"
+msgid "{name} has no other healthy replica. This step will wait"
+msgstr "{name} has no other healthy replica. This step will wait"
+
+msgid "{name} has no other ingress. This step will wait until you add an ingress or accept downtime in a new plan"
+msgstr "{name} has no other ingress. This step will wait until you add an ingress or accept downtime in a new plan"
 
 msgid "{name} has no other verified ingress"
 msgstr "{name} has no other verified ingress"
+
+msgid "{name} has no other verified ingress. This step will wait"
+msgstr "{name} has no other verified ingress. This step will wait"
 
 msgid "{name} has no recent healthy report. Its health will not be checked after the upgrade"
 msgstr "{name} has no recent healthy report. Its health will not be checked after the upgrade"
@@ -16006,8 +16025,8 @@ msgstr "May cut off access to {server}"
 msgid "Move network <0>{name}</0> on <1>{server}</1> out of the fleet range"
 msgstr "Move network <0>{name}</0> on <1>{server}</1> out of the fleet range"
 
-msgid "Move replicas first"
-msgstr "Move replicas first"
+msgid "Move replicas off first"
+msgstr "Move replicas off first"
 
 msgid "New image ID"
 msgstr "New image ID"
@@ -16103,6 +16122,9 @@ msgstr "Send <0>{0}</0>"
 #. placeholder {0}: action.timeoutSeconds || 10
 msgid "Send SIGTERM, then SIGKILL after {0} s"
 msgstr "Send SIGTERM, then SIGKILL after {0} s"
+
+msgid "Server reboots"
+msgstr "Server reboots"
 
 msgid "Services these packages run may restart as they're installed. It can't be undone: what it installs stays installed"
 msgstr "Services these packages run may restart as they're installed. It can't be undone: what it installs stays installed"
@@ -27351,6 +27373,9 @@ msgstr "Apply OS updates"
 msgid "Apply every OS update"
 msgstr "Apply every OS update"
 
+msgid "At most"
+msgstr "At most"
+
 msgid "Auto: {auto}"
 msgstr "Auto: {auto}"
 
@@ -27366,17 +27391,23 @@ msgstr "Canary"
 msgid "Docker version"
 msgstr "Docker version"
 
+msgid "Dockwell couldn't check which replicas can move"
+msgstr "Dockwell couldn't check which replicas can move"
+
 msgid "Draft"
 msgstr "Draft"
 
 msgid "Each server has its turn, and the change fails at the end"
 msgstr "Each server has its turn, and the change fails at the end"
 
-msgid "Each server's replicas move to servers this doesn't reboot, each new one healthy first"
-msgstr "Each server's replicas move to servers this doesn't reboot, each new one healthy first"
-
 msgid "Each wave's servers reboot together, and the next wave goes once they're back"
 msgstr "Each wave's servers reboot together, and the next wave goes once they're back"
+
+msgid "Enter a smaller limit to review the plan"
+msgstr "Enter a smaller limit to review the plan"
+
+msgid "Enter at least 1 server per pool to review the plan"
+msgstr "Enter at least 1 server per pool to review the plan"
 
 msgid "Every server, or a label such as {example}"
 msgstr "Every server, or a label such as {example}"
@@ -27390,9 +27421,6 @@ msgstr "How fast, and when to stop"
 msgid "Minutes between waves"
 msgstr "Minutes between waves"
 
-msgid "Move replicas off first"
-msgstr "Move replicas off first"
-
 msgid "Never; fails at the end if any step did"
 msgstr "Never; fails at the end if any step did"
 
@@ -27401,6 +27429,9 @@ msgstr "New fleet action"
 
 msgid "No region"
 msgstr "No region"
+
+msgid "No scheduled replica can move to a server outside this upgrade"
+msgstr "No scheduled replica can move to a server outside this upgrade"
 
 msgid "No server after it is touched"
 msgstr "No server after it is touched"
@@ -27425,9 +27456,6 @@ msgstr "One server first, on its own"
 
 msgid "One server is a set of one: no waves"
 msgstr "One server is a set of one: no waves"
-
-msgid "Per pool"
-msgstr "Per pool"
 
 msgid "Pick a service these servers run, or type another"
 msgstr "Pick a service these servers run, or type another"
@@ -27456,14 +27484,14 @@ msgstr "Reload"
 msgid "Reload {service}"
 msgstr "Reload {service}"
 
+msgid "Replicas move to other servers before the first wave and don't move back"
+msgstr "Replicas move to other servers before the first wave and don't move back"
+
 msgid "Restart {service}"
 msgstr "Restart {service}"
 
 msgid "Restart, reload, start or stop one service on each server"
 msgstr "Restart, reload, start or stop one service on each server"
-
-msgid "Scheduled replicas move to other servers before the first wave."
-msgstr "Scheduled replicas move to other servers before the first wave."
 
 msgid "Security updates"
 msgstr "Security updates"
@@ -27552,6 +27580,9 @@ msgstr "label:value"
 msgid "min between waves"
 msgstr "min between waves"
 
+msgid "per pool in a wave"
+msgstr "per pool in a wave"
+
 msgid "running"
 msgstr "running"
 
@@ -27560,9 +27591,6 @@ msgstr "runs {release} already"
 
 msgid "servers a wave"
 msgstr "servers a wave"
-
-msgid "servers per pool per wave"
-msgstr "servers per pool per wave"
 
 msgid "the Docker upgrade"
 msgstr "the Docker upgrade"

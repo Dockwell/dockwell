@@ -3,6 +3,7 @@
 package updates
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -46,6 +47,8 @@ func TestDockerRPMs(t *testing.T) {
 			s.tool(dnfPath, `case "$*" in
  "-q list --showduplicates "*) cat "$FIX/docker-list-`+fixture+`.txt";;
  "history info last") cat "$FIX/docker-history-`+fixture+`.txt";;
+ "-y --downloadonly --setopt=install_weak_deps=False --repo=docker-ce-stable upgrade docker-ce-3:27.5.1-1.el9.x86_64 docker-ce-cli-1:27.5.1-1.el9.x86_64") touch "$ROOT/staged";;
+ "--assumeno --cacheonly "*) test -f "$ROOT/staged" || exit 9; echo '`+rpmSimulation+`'; exit 1;;
  "--assumeno --setopt=install_weak_deps=False --repo=docker-ce-stable upgrade docker-ce-3:27.5.1-1.el9.x86_64 docker-ce-cli-1:27.5.1-1.el9.x86_64") echo '`+rpmSimulation+`'; exit 1;;
  *) exit 9;;
  esac`)
@@ -73,11 +76,17 @@ func TestDockerRPMs(t *testing.T) {
 			if !u.Transaction.KeepsRunning || !slices.Equal(u.PermittedPackages, ceNames[:3]) || len(u.Transaction.Packages) != 2 {
 				t.Fatal(u)
 			}
+			if r.exists("staged") {
+				t.Fatal("downloaded RPMs during review")
+			}
+			if err := r.StageDockerRPMs(ctx, u.Transaction.Packages); err != nil {
+				t.Fatal(err)
+			}
 			if err := r.CheckDockerPins(ctx, u.Transaction.Packages); err != nil {
 				t.Fatal(err)
 			}
 			s.tool(systemdRun, `case "$*" in
- *"/usr/bin/dnf -y --comment=engine-fixture --setopt=install_weak_deps=False --repo=docker-ce-stable upgrade docker-ce-3:27.5.1-1.el9.x86_64 docker-ce-cli-1:27.5.1-1.el9.x86_64") exit 0;;
+ *"/usr/bin/dnf -y --cacheonly --comment=engine-fixture --setopt=install_weak_deps=False --repo=docker-ce-stable upgrade docker-ce-3:27.5.1-1.el9.x86_64 docker-ce-cli-1:27.5.1-1.el9.x86_64") exit 0;;
  *) exit 8;;
  esac`)
 			if err := r.StartDockerUnit(ctx, "engine-fixture", s.root, u.Transaction.Packages); err != nil {
@@ -93,6 +102,15 @@ func TestDockerRPMs(t *testing.T) {
 
 func TestDockerDNFRejectsUnreviewedTransactions(t *testing.T) {
 	pins := []*v1.PackageUpdate{{Name: "docker-ce", Architecture: "x86_64", Available: "3:27.5.1-1.el9", Origin: "docker-ce-stable"}, {Name: "docker-ce-cli", Architecture: "x86_64", Available: "1:27.5.1-1.el9", Origin: "docker-ce-stable"}}
+	s := newStand(t, "ID=almalinux\nVERSION_ID=9")
+	s.tool(dnfPath, `case "$*" in
+ "-y --downloadonly "*) exit 0;;
+ "--assumeno --cacheonly "*) echo '`+strings.Replace(rpmSimulation, "docker-ce-cli", "curl", 1)+`'; exit 1;;
+ *) exit 9;;
+ esac`)
+	if err := New(Options{Root: s.root}).StageDockerRPMs(t.Context(), pins); err == nil || !strings.Contains(err.Error(), "unreviewed package") {
+		t.Fatalf("changed cache after download: %v", err)
+	}
 	for _, change := range [][2]string{
 		{"docker-ce-cli", "curl"},
 		{"1:27.5.1", "2:27.5.1"},
@@ -159,6 +177,32 @@ Operation aborted by the user.`
 		root := newStand(t, "ID="+id+"\nVERSION_ID=8").root
 		if New(Options{Root: root}).DockerInstall(ctx, "27.5.0").Refusal == "" {
 			t.Fatal(id)
+		}
+	}
+}
+
+func TestDockerDNFFiltering(t *testing.T) {
+	s := newStand(t, "ID=almalinux\nVERSION_ID=9")
+	write(t, s.root, "run/systemd/system/marker", "", 0o600)
+	s.tool(rpmPath, "echo docker-ce")
+	r := New(Options{Root: s.root})
+	s.tool(dnfPath, `case "$*" in
+ "-q list --showduplicates "*) sed '/27.5.1/d' "$FIX/docker-list-alma9.txt";;
+ "-q --cacheonly --disableexcludes=all --disableplugin=versionlock list --showduplicates docker-ce") cat "$FIX/docker-list-alma9.txt";;
+ *) exit 9;;
+ esac`)
+	if got := r.DockerInstall(t.Context(), "27.5.0").Refusal; got != errDNFFiltered.Error() {
+		t.Fatal(got)
+	}
+	for _, reason := range []string{"filtered out by exclude filtering", "filtered by versionlock"} {
+		s.tool(dnfPath, `case "$*" in
+ "-q list --showduplicates "*) cat "$FIX/docker-list-alma9.txt";;
+ "--assumeno "*) echo '`+reason+`' >&2; exit 1;;
+ *) exit 9;;
+ esac`)
+		_, err := r.PlanDockerUpgrade(t.Context(), "27.5.0", "", 0, &docker.Info{Driver: "overlay2"})
+		if !errors.Is(err, errDNFFiltered) {
+			t.Fatalf("%s: %v", reason, err)
 		}
 	}
 }

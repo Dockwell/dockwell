@@ -160,10 +160,25 @@ func (r *Reader) dnfCatalog(ctx context.Context, path, current, osID string) (*d
 		}
 	}
 	if len(c.install.Versions) == 0 || kind == "docker-ce" && len(c.install.Versions) < 2 {
-		return nil, errors.New("dnf lacks Docker releases in the installed repository. Check the repository and refresh its metadata")
+		// Diagnose filtering against the same metadata. Never simulate or
+		// install with version locks or exclusions disabled.
+		all, err := r.dockerTool(ctx, dnfPath, "-q", "--cacheonly", "--disableexcludes=all", "--disableplugin=versionlock", "list", "--showduplicates", kind)
+		if err == nil {
+			unfiltered, err := dockerRPMs(all, []string{kind})
+			if err == nil && unfiltered[kind] != nil {
+				for _, v := range unfiltered[kind].versions {
+					if v.Architecture == engine.arch && rpmOrigin(osID, kind, engine.from, v.Origin) && !slices.Contains(c.install.Versions, release(v.Available)) {
+						return nil, errDNFFiltered
+					}
+				}
+			}
+		}
+		return nil, errors.New("dnf cannot see enough Docker releases. Check versionlock, package excludes and the installed repository's metadata")
 	}
 	return c, nil
 }
+
+var errDNFFiltered = errors.New("dnf filtered Docker packages. Check versionlock and package excludes, then plan again")
 
 func rpmEpoch(evr string) string {
 	if strings.Contains(evr, ":") {
@@ -221,22 +236,48 @@ func (r *Reader) planDockerRPM(ctx context.Context, c *dockerCatalog, u *v1.Host
 	if len(pins) == 0 || pins[0].Name != c.install.Kind {
 		return nil, errors.New("dnf has no engine upgrade. Refresh the package lists")
 	}
-	args := append([]string{"--assumeno"}, dnfDockerArgs(pins)...)
+	if err := r.simulateDockerRPMs(ctx, pins, "--assumeno"); err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+// StageDockerRPMs fills the cache without installing anything. dnf --cacheonly
+// needs the RPMs too, not just metadata. Recheck that exact cached transaction
+// so a refresh during the download cannot introduce a new dependency.
+func (r *Reader) StageDockerRPMs(ctx context.Context, pins []*v1.PackageUpdate) error {
+	if len(pins) == 0 {
+		return errors.New("no Docker RPMs were pinned. Plan again")
+	}
+	args := append([]string{"-y", "--downloadonly"}, dnfDockerArgs(pins)...)
+	res, err := r.run(ctx, "Downloading Docker RPMs", dnfPath, DownloadTimeout, args...)
+	if err != nil {
+		return err
+	}
+	if res.code != 0 {
+		return fail("Downloading Docker RPMs", res)
+	}
+	return r.simulateDockerRPMs(ctx, pins, "--assumeno", "--cacheonly")
+}
+
+func (r *Reader) simulateDockerRPMs(ctx context.Context, pins []*v1.PackageUpdate, args ...string) error {
+	args = append(args, dnfDockerArgs(pins)...)
 	res, err := r.runWithEnv(ctx, "Checking Docker RPMs", dnfPath, ReadTimeout, []string{"COLUMNS=4096"}, args...)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	// Declining the transaction is exit 1. A resolver error can also be
 	// exit 1, so require the complete table and the explicit cancellation.
 	output := string(res.out) + res.errs
 	declined := strings.Contains(output, "Operation aborted.") || strings.Contains(output, "Operation aborted by the user.")
 	if res.code != 1 || !declined {
-		return nil, fail("Checking Docker RPMs", res)
+		reason := strings.ToLower(output)
+		if strings.Contains(reason, "versionlock") || strings.Contains(reason, "exclude filtering") || strings.Contains(reason, "excludepkgs") {
+			return errDNFFiltered
+		}
+		return fail("Checking Docker RPMs", res)
 	}
-	if err := checkDNFTransaction(string(res.out), pins); err != nil {
-		return nil, err
-	}
-	return u, nil
+	return checkDNFTransaction(string(res.out), pins)
 }
 
 // Only an upgrade of every pin is allowed. In dnf 5 each upgrade also

@@ -405,7 +405,7 @@ func (r *Reader) StartDockerUnit(ctx context.Context, name, dir string, ps []*v1
 	tool, log, install := aptGet, "apt.log", dockerArgs(pinned(ps))
 	if dockerDNF(r.osRelease()) {
 		tool, log = dnfPath, "dnf.log"
-		install = append([]string{"-y", "--comment=" + name}, dnfDockerArgs(ps)...)
+		install = append([]string{"-y", "--cacheonly", "--comment=" + name}, dnfDockerArgs(ps)...)
 	}
 	args := []string{"--unit=" + name, "--collect", "--service-type=exec", "--quiet", "--property=StandardOutput=append:" + filepath.Join(dir, log), "--property=StandardError=inherit", "--setenv=DEBIAN_FRONTEND=noninteractive", "--setenv=NEEDRESTART_MODE=l", "--", "/bin/sh", "-c", `file=$1; shift; "$@"; result=$?; printf '%s\n' "$result" > "$file.tmp" && mv "$file.tmp" "$file"; exit "$result"`, "dockwell", filepath.Join(dir, "exit"), r.path(tool)}
 	_, err := r.dockerTool(ctx, systemdRun, append(args, install...)...)

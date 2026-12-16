@@ -2240,6 +2240,9 @@ func planProto(r *revision.Record) *dockwellv1.Plan {
 		}
 		for j := range s.Steps {
 			step := resourcepb.Step(s.Steps[j], ids[s.Steps[j].Ref])
+			if step.Reboot != nil || step.Install != nil || step.Unit != nil {
+				step.Availability = s.Availability
+			}
 			if d := step.GetDockerDaemon(); d != nil {
 				step.DockerDaemon = &dockwellv1.DockerDaemonPlan{Impact: d.GetImpact(), FileChanges: d.GetFileChanges()}
 			}

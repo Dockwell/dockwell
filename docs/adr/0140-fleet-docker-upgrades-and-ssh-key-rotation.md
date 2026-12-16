@@ -52,10 +52,9 @@ The agent never uses SSH. The SSH keys here belong to the people and tools that 
 
 ### 2. Docker: what is upgraded, and from where
 
-- **apt first.** The first slices upgrade Docker on Debian and Ubuntu with apt only.
-  - dnf (AlmaLinux, Rocky, Fedora, RHEL) comes in a later slice. It brings its own simulation, version pinning, transaction handling, recovery and tests.
+- **apt first.** Slice 1 upgrades Docker on Debian and Ubuntu with apt.
+  - Slice 2 adds dnf on AlmaLinux 9, Rocky 9, RHEL 9 and Fedora. It upgrades installed RPMs only and refuses every new package, including new dependencies. At apply, dnf downloads the exact pins with `--downloadonly`, then simulates and installs with `--cacheonly` against the same repository metadata.
   - apk (Alpine) is refused, as Alpine ships one Docker per release.
-  - Until its slice lands, a dnf server is left out with a note.
 - **The agent reports how Docker was installed** (`DockerInstall`, on `DockerServerSummary` and in the plan):
   - **Docker's repository:** `dockerd` belongs to `docker-ce`, from an apt repository that carries more than one `docker-ce` version. The plan names that repository's host, `download.docker.com` or a mirror.
   - **The distribution's package:** `docker.io` follows the distribution's own release. The action offers only the newest version that the distribution's configured origins have (the release, `-updates` and `-security`), with no choice of version. A backport is used only where apt already pins the server to it.
@@ -120,7 +119,7 @@ The agent never uses SSH. The SSH keys here belong to the people and tools that 
     - Beside each primary with a replica, the plan offers **Promote replica**, which opens that database's own switchover plan. The upgrade never promotes by itself, because a failback costs a full seed.
     - A primary and its standby are never in the same wave (section 5). On the standby's turn, the plan says that the primary's writes wait.
   - **Caddy on the server stops with Docker,** and every connection established through this server's ingress drops, WebSockets and uploads included. The plan says so. Domains fall into two kinds:
-    - **A fleet domain** is never left with no server serving it. Where another ingress serves it, it keeps serving, behind the gate in section 5. Where this server is its only ingress, the gate holds the step for a person. The plan says so in advance: "shop.example.com has no other ingress, so web-1's step will wait".
+    - **A fleet domain** keeps serving through another verified ingress. With only one ingress, the plan names the domain and says the step cannot pass the gate. The operator can add an ingress or review a new plan explicitly accepting downtime for that domain. The fingerprint covers that choice and the placement. A failed check on another ingress never offers this exception.
     - **A domain served only from this server, not a fleet domain,** goes down for the restart. The plan names it with its downtime, which the person applying accepts.
 - **The server is held** while its step runs, as an install that restarts Docker is held: no other change runs steps on it, and builds wait (ADR 0122).
 
@@ -179,10 +178,10 @@ The agent never uses SSH. The SSH keys here belong to the people and tools that 
   - So does a server in the coming wave whose prerequisites don't hold.
 - **An availability gate also runs before each server's step,** whatever `keep_going` says:
   - every service with a replica on this server has a healthy replica on another server right now;
-  - every fleet domain this server serves has another ingress server that passes fleet ingress's serving check (ADR 0120), an HTTPS request from the control plane as a visitor's would be.
+  - each fleet domain this server serves has another ingress that passes the serving check (ADR 0120), an HTTPS request from the control plane as a visitor's would be. The only exception is a domain with one ingress whose downtime the reviewed plan explicitly accepts.
 
   When either fails, the step doesn't start. The change waits for a person, and the step says what failed, with **Check again** and **Stop**. Nothing is restarted on a guess.
-- **The same rules and the gate apply to every fleet step that stops a server's containers:** a Docker upgrade, an install whose plan restarts Docker without keeping containers running, and a reboot. A rule is about what stops, not which action stops it. This holds only for plans made after the slice lands. A plan made before keeps the waves it was reviewed with.
+- **The same rules and the gate apply to every fleet step that stops a server's containers:** a Docker upgrade, an install whose plan restarts Docker without keeping containers running, a system service action that restarts Docker, and a reboot. A rule is about what stops, not which action stops it. This holds only for plans made after the slice lands. A plan made before keeps the waves it was reviewed with.
 - **A set whose rules leave one server per wave** says so on the rollout row, with how many waves that makes.
 
 ### 6. The control server
@@ -306,7 +305,7 @@ The agent never uses SSH. The SSH keys here belong to the people and tools that 
     - The card's line says what it would do to this set: "12 to 27.5.1, 3 already there, 1 can't".
     - A version picker defaults to "Newest in each server's major", and lists the majors and exact versions every server has, with untested ones greyed and why.
     - The plan's inventory folds per server: Dockwell services, other containers, Compose projects, volumes, and the domains that wait or go down.
-    - **Move replicas first** is off by default and shown only when it can do something.
+    - **Move replicas off first** is off by default and shown only when it can do something.
     - Servers per pool per wave defaults to 1.
   - **Rotate an SSH key:**
     - The card's line is "Replace, add or remove a key for one account".

@@ -86,7 +86,12 @@ func TestDockerAvailabilityAndDrain(t *testing.T) {
 	gate("shop.example")
 	serving = true
 	gate("")
+	rules[1].AcceptedDowntime = true
+	serving = false
+	gate("shop.example") // A second ingress must still be verified.
 	rules[1].Servers = []string{"a"}
+	gate("")
+	rules[1].AcceptedDowntime = false
 	gate("shop.example")
 	rules[1].Kind = "route"
 	gate("")

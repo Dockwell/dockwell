@@ -189,15 +189,19 @@ export const flow: Flow = {
             await atWidth(page, { width, height });
             await page.waitForTimeout(200);
             const focus =
-              stage === "gate"
-                ? page.getByRole("button", { name: "Check again" })
-                : stage === "stopped"
-                  ? page.getByText(/containers changed/).last()
-                  : stage === "waves"
-                    ? page.getByText(/pool:upgrades has reached/).first()
-                    : stage === "plan"
-                      ? page.locator(".plan-engine details[open]").first()
-                      : undefined;
+              stage === "pool"
+                ? page.getByLabel("Servers per pool per wave")
+                : stage === "drain"
+                  ? page.getByRole("switch", { name: /Move replicas off first/ })
+                  : stage === "gate"
+                    ? page.getByRole("button", { name: "Check again" })
+                    : stage === "stopped"
+                      ? page.getByText(/containers changed/).last()
+                      : stage === "waves"
+                        ? page.getByText(/pool:upgrades has reached/).first()
+                        : stage === "plan"
+                          ? page.locator(".plan-engine details[open]").first()
+                          : undefined;
             await focus?.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
             await page.screenshot({ path: join(shots, `${stage}-${width}-${colorScheme}.png`) });
           }
@@ -241,11 +245,15 @@ export const flow: Flow = {
         (await page.getByRole("switch", { name: "A step fails" }).count())
       )
         throw new Error("the CLI settings changed in the panel");
+      await page.goto(`${origin}/fleet-actions?servers=${ids.get("engine-1")}&action=docker`);
+      await page.getByRole("switch", { name: /Move replicas off first/ }).click({ timeout: 15000 });
+      await capture("drain");
       await page.goto(`${origin}/fleet-actions?servers=${target}`);
       await page.getByRole("radio", { name: /Upgrade Docker/ }).check();
       await page.getByRole("combobox", { name: "Docker version" }).selectOption("27.5.1", { timeout: 15000 });
       await page.getByLabel("Servers in each wave").fill("3");
       await capture("choose");
+      await capture("pool");
       await page.getByRole("button", { name: "Review plan" }).click();
       const plan = page.getByRole("dialog").last();
       await plan

@@ -200,6 +200,13 @@ func (e *Engine) dockerTopologyIn(ctx context.Context, tx *store.Tx, p *Plan, pr
 				rule.HttpOnly = !rule.Tunnel && x.GetTls() == "off"
 				if x.GetFleet() != nil {
 					rule.Kind = "fleet"
+					// Only carry the reviewed choice over to this same sole
+					// ingress. All peers and paths remain fingerprinted.
+					if len(placed) == 1 {
+						rule.AcceptedDowntime = slices.ContainsFunc(p.WaveConstraints, func(w *v1.WaveConstraint) bool {
+							return w.AcceptedDowntime && w.Kind == "fleet" && w.Name == rule.Name && w.Path == rule.Path && w.Scope == rule.Scope && slices.Equal(w.Servers, placed)
+						})
+					}
 				}
 			default:
 				return nil, fmt.Errorf("cannot identify %s. Check its placement and plan again", row.Name)
@@ -297,7 +304,7 @@ func (p *Plan) disruptiveServers() []string {
 	var ids []string
 	for i := range p.Resources {
 		r := &p.Resources[i]
-		if r.DockerUpgrade != nil || r.Reboot != nil || r.Install != nil && r.Install.DockerRestarts && !r.Install.KeepsRunning {
+		if r.DockerUpgrade != nil || r.Reboot != nil || r.Unit != nil && r.Unit.DockerRestarts || r.Install != nil && r.Install.DockerRestarts && !r.Install.KeepsRunning {
 			ids = append(ids, r.Ref.Scope)
 		}
 	}
@@ -307,9 +314,23 @@ func (p *Plan) disruptiveServers() []string {
 func (e *Engine) freezeDocker(ctx context.Context, p *Plan, with planWith) error {
 	servers := p.disruptiveServers()
 	p.WaveRules = dockerWaveRules
+	if with.reviewed != nil {
+		p.WaveConstraints = with.reviewed.WaveConstraints
+	}
 	rules, err := e.dockerTopology(ctx, p, len(with.drains) > 0)
 	if err != nil {
 		return err
+	}
+	for _, rule := range rules {
+		if rule.Kind != "fleet" || len(rule.Servers) != 1 {
+			continue
+		}
+		if with.reviewed != nil && !rule.AcceptedDowntime {
+			return fault.New(ErrPlanChanged, "%s has no other ingress. Add an ingress or plan again and accept downtime for this domain", rule.Name)
+		}
+		if with.rollout != nil {
+			rule.AcceptedDowntime = slices.Contains(with.rollout.AcceptDowntime, rule.Name)
+		}
 	}
 	p.WaveConstraints = rules
 	all := slices.Clone(servers)
@@ -332,7 +353,7 @@ func (e *Engine) freezeDocker(ctx context.Context, p *Plan, with planWith) error
 			rollout.Servers = nil
 			for _, id := range with.rollout.Servers {
 				if slices.ContainsFunc(p.Resources, func(r ResourcePlan) bool {
-					return r.Ref.Scope == id && (r.DockerUpgrade != nil || r.Reboot != nil || r.Install != nil)
+					return r.Ref.Scope == id && (r.DockerUpgrade != nil || r.Reboot != nil || r.Install != nil || r.Unit != nil)
 				}) {
 					rollout.Servers = append(rollout.Servers, id)
 				}
@@ -353,12 +374,24 @@ func (e *Engine) freezeDocker(ctx context.Context, p *Plan, with planWith) error
 			p.Waves.KeepGoing = !upgrade && rollout.KeepGoing
 		}
 	}
-	if !upgrade {
-		return nil
-	}
 	var served map[dockerRoute]bool
 	if with.reviewed == nil {
-		served = e.dockerRouteChecks(ctx, rules, servers)
+		// A peer outside the rollout can be the one keeping a domain up.
+		probes := slices.DeleteFunc(slices.Clone(rules), func(r *v1.WaveConstraint) bool {
+			return !upgrade && r.Kind != "fleet"
+		})
+		served = e.dockerRouteChecks(ctx, probes, all)
+		if !upgrade {
+			for i := range p.Servers {
+				sp := &p.Servers[i]
+				if slices.Contains(servers, sp.Server) {
+					sp.Availability = e.availabilityNotes(rules, sp.Server, names, served, false)
+				}
+			}
+		}
+	}
+	if !upgrade {
+		return nil
 	}
 	for i := range p.Resources {
 		r := &p.Resources[i]
@@ -392,44 +425,7 @@ func (e *Engine) freezeDocker(ctx context.Context, p *Plan, with planWith) error
 		if u.Control {
 			u.ControlAccess = "ssh -L 7600:127.0.0.1:7600 you@" + names[server]
 		}
-		if !u.Transaction.GetKeepsRunning() {
-			for _, rule := range rules {
-				if !slices.Contains(rule.Servers, server) {
-					continue
-				}
-				others := []string{}
-				for _, id := range rule.Servers {
-					if id != server {
-						others = append(others, names[id])
-					}
-				}
-				line := dockerNote("docker_stop", "%s stops during the restart", rule.Name)
-				switch rule.Kind {
-				case "pool":
-					continue
-				case "service":
-					if len(others) > 0 {
-						line = dockerNote("docker_serving", "%s keeps serving from %s", rule.Name, strings.Join(others, ", "))
-					}
-				case "primary":
-					line = dockerNote("docker_writes", "%s pauses writes during the restart", rule.Name)
-				case "pair":
-					if rule.Primary == server {
-						continue
-					}
-					line = dockerNote("docker_standby", "%s waits for its standby before writing", rule.Name)
-				case "fleet":
-					if len(others) == 0 {
-						line = dockerNote("docker_ingress_wait", "%s has no other ingress. This step will wait", rule.Name)
-					} else {
-						line = dockerNote("docker_serving", "%s keeps serving from %s", rule.Name, strings.Join(others, ", "))
-					}
-				case "route":
-					line = dockerNote("docker_down", "%s goes down during the restart", rule.Name)
-				}
-				u.DowntimeNotes = append(u.DowntimeNotes, line)
-			}
-		}
+		u.DowntimeNotes = e.availabilityNotes(rules, server, names, served, u.Transaction.GetKeepsRunning())
 		snapshot := e.dockerSnapshot(ctx, rules, server, u, served)
 		u.DowntimeNotes = append(u.DowntimeNotes, snapshot.SkippedChecks...)
 		for _, note := range u.DowntimeNotes {
@@ -440,6 +436,55 @@ func (e *Engine) freezeDocker(ctx context.Context, p *Plan, with planWith) error
 		}
 	}
 	return nil
+}
+
+// availabilityNotes describes the same peers the gate will check again at dispatch.
+func (e *Engine) availabilityNotes(rules []*v1.WaveConstraint, server string, names map[string]string, served map[dockerRoute]bool, keepsRunning bool) []*v1.PlanNote {
+	var notes []*v1.PlanNote
+	for _, rule := range rules {
+		if !slices.Contains(rule.Servers, server) || keepsRunning && rule.Kind != "fleet" {
+			continue
+		}
+		line := dockerNote("docker_stop", "%s stops during the restart", rule.Name)
+		switch rule.Kind {
+		case "pool":
+			continue
+		case "service", "fleet":
+			ref := resource.Ref{Kind: serviceKind, Scope: rule.Scope, Name: rule.Name}
+			var others []string
+			for _, id := range rule.Servers {
+				if id == server {
+					continue
+				}
+				if rule.Kind == "fleet" && served[dockerRoute{id, rule}] || rule.Kind == "service" && e.dockerHealthy(ref, id, e.now().Add(-dockerFresh)) {
+					others = append(others, names[id])
+				}
+			}
+			switch {
+			case len(others) > 0:
+				line = dockerNote("docker_serving", "%s keeps serving from %s", rule.Name, strings.Join(others, ", "))
+			case rule.Kind == "fleet" && rule.AcceptedDowntime:
+				line = dockerNote("docker_ingress_accepted", "%s goes down during the restart. Downtime accepted", rule.Name)
+			case rule.Kind == "fleet" && len(rule.Servers) == 1:
+				line = dockerNote("docker_ingress_wait", "%s has no other ingress. This step will wait until you add an ingress or accept downtime in a new plan", rule.Name)
+			case rule.Kind == "fleet":
+				line = dockerNote("docker_ingress_unhealthy", "%s has no other verified ingress. This step will wait", rule.Name)
+			case len(rule.Servers) > 1:
+				line = dockerNote("docker_replica_wait", "%s has no other healthy replica. This step will wait", rule.Name)
+			}
+		case "primary":
+			line = dockerNote("docker_writes", "%s pauses writes during the restart", rule.Name)
+		case "pair":
+			if rule.Primary == server {
+				continue
+			}
+			line = dockerNote("docker_standby", "%s waits for its standby before writing", rule.Name)
+		case "route":
+			line = dockerNote("docker_down", "%s goes down during the restart", rule.Name)
+		}
+		notes = append(notes, line)
+	}
+	return notes
 }
 
 // SetDockerChecks connects route probes and post-drain upstream checks.
@@ -515,6 +560,9 @@ func (e *Engine) availableForDocker(ctx context.Context, rules []*v1.WaveConstra
 				return &dockerGateError{note}
 			}
 		case "fleet":
+			if len(rule.Servers) == 1 && rule.AcceptedDowntime {
+				continue
+			}
 			if !slices.ContainsFunc(rule.Servers, func(peer string) bool {
 				return peer != server && e.dockerProbe != nil && e.dockerProbe(ctx, peer, rule.Name, []string{rule.Path})
 			}) {

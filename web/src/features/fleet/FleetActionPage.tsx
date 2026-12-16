@@ -109,7 +109,6 @@ export function FleetActionPage({
   const [drainFirst, setDrainFirst] = useState(false);
   const [moveDocker, setMoveDocker] = useState(search.drain ?? false);
   const [perPool, setPerPool] = useState(search.perPool ?? "1");
-  const limitPools = action === "docker" || action === "reboot" || action === "updates";
   const [unitName, setUnitName] = useState("");
   const [unitVerb, setUnitVerb] = useState<UnitVerb>("restart");
   const [canary, setCanary] = useState(!search.noCanary);
@@ -124,7 +123,7 @@ export function FleetActionPage({
   const eligible = targets.filter(connected).map((s) => s.id);
   const mayCheck = useMay()(ChangeService.method.planDockerUpgrade, { install: true }).allowed;
   const placement = useAnyQuery({
-    queryKey: ["dockerDrain", eligible, docker.selected],
+    queryKey: ["dockerDrain", eligible],
     enabled:
       action === "docker" &&
       mayCheck &&
@@ -139,7 +138,6 @@ export function FleetActionPage({
           {
             serverIds: eligible,
             checkDrain: true,
-            ...dockerTarget(docker.selected),
           },
           { signal },
         )
@@ -165,6 +163,14 @@ export function FleetActionPage({
   const current = action === "upgrade" && release ? targets.filter((s) => !s.controlServer && runs(s, release)) : [];
   const out = new Set([...offline, ...control, ...current].map((s) => s.id));
   const acting = targets.filter((s) => !out.has(s.id));
+  const limitPools =
+    acting.length > 1 &&
+    (action === "docker" ||
+      action === "reboot" ||
+      action === "updates" ||
+      (action === "unit" &&
+        unitVerb === "restart" &&
+        ["docker", "docker.service", "docker.socket"].includes(unitName.trim())));
   const batchSize = Number.parseInt(batch, 10) > 0 ? Number.parseInt(batch, 10) : 0;
   const pauseMinutes = Number.parseFloat(pause) > 0 ? Number.parseFloat(pause) : 0;
   const waves = waveSizes(
@@ -175,15 +181,14 @@ export function FleetActionPage({
   );
   const unitOk = action !== "unit" || SERVICE_NAME.test(unitName.trim());
   // Each wave's servers, in the order the plan takes them, so every wave can name its own (#1049, F1).
-  const waveServers =
-    (action === "docker" || action === "reboot") && acting.length > 1
-      ? poolWaves(acting, canary, batchSize, Number(perPool) || 1)
-      : splitWaves(acting, waves);
+  const waveServers = limitPools
+    ? poolWaves(acting, canary, batchSize, Number(perPool) || 1)
+    : splitWaves(acting, waves);
   const ready =
     acting.length > 0 &&
     unitOk &&
-    (!limitPools || (Number(perPool) > 0 && Number(perPool) <= 4294967295)) &&
-    (action !== "docker" || version === docker.selected) &&
+    (!limitPools || validPoolLimit(perPool)) &&
+    (action !== "docker" || (version === docker.selected && (!moveDocker || placement.data === true))) &&
     (action !== "upgrade" || release !== undefined);
   const plan: PlanInput = {
     servers: picked ?? (search.selector ? undefined : all.map((s) => s.id)),
@@ -252,11 +257,18 @@ export function FleetActionPage({
                     <Switch
                       checked={moveDocker}
                       onChange={setMoveDocker}
-                      label={t`Move replicas first`}
-                      description={t`Scheduled replicas move to other servers before the first wave.`}
+                      label={t`Move replicas off first`}
+                      description={t`Replicas move to other servers before the first wave and don't move back`}
                     />
-                  ) : moveDocker && !placement.isPending ? (
-                    <Button size="sm" onClick={() => setMoveDocker(false)}>{t`Plan without moving replicas`}</Button>
+                  ) : moveDocker && !docker.read.isPending && !placement.isFetching ? (
+                    <>
+                      <span className="fleet-rollout-one">
+                        {placement.isError || !placement.isSuccess
+                          ? t`Dockwell couldn't check which replicas can move`
+                          : t`No scheduled replica can move to a server outside this upgrade`}
+                      </span>
+                      <Button size="sm" onClick={() => setMoveDocker(false)}>{t`Plan without moving replicas`}</Button>
+                    </>
                   ) : null}
                 </>
               }
@@ -283,7 +295,7 @@ export function FleetActionPage({
                     checked={drainFirst}
                     onChange={setDrainFirst}
                     label={t`Move replicas off first`}
-                    description={t`Each server's replicas move to servers this doesn't reboot, each new one healthy first`}
+                    description={t`Replicas move to other servers before the first wave and don't move back`}
                   />
                 ) : null
               }
@@ -714,6 +726,10 @@ function Actions({
   );
 }
 
+function validPoolLimit(value: string) {
+  return Number(value) > 0 && Number(value) <= 4294967295;
+}
+
 /** The rollout: its waves drawn as they'd run, the canary, the batch, the pause, and when it stops. */
 function Rollout({
   docker,
@@ -796,7 +812,7 @@ function Rollout({
       </div>
       {perPool !== undefined ? (
         <div className="fleet-rollout-row is-field">
-          <span className="fleet-rollout-label">{t`Per pool`}</span>
+          <span className="fleet-rollout-label">{t`At most`}</span>
           <TextField
             aria-label={t`Servers per pool per wave`}
             className="fleet-rollout-number"
@@ -804,7 +820,14 @@ function Rollout({
             size="sm"
             value={perPool}
             onChange={(e) => onPerPool(e.target.value.replace(/\D/g, ""))}
-            suffix={t`servers per pool per wave`}
+            suffix={t`per pool in a wave`}
+            error={
+              validPoolLimit(perPool)
+                ? undefined
+                : Number(perPool) > 4294967295
+                  ? t`Enter a smaller limit to review the plan`
+                  : t`Enter at least 1 server per pool to review the plan`
+            }
           />
         </div>
       ) : null}
@@ -952,10 +975,14 @@ function ReviewPlan({ plan, ready }: { plan: PlanInput; ready: boolean }) {
   }[plan.action];
   const review = () => {
     setPlanning(true);
-    const set = { serverIds: plan.servers ?? [], selector: plan.servers ? "" : plan.selector, rollout: plan.rollout };
     sheet.open({
       kind: "plan",
-      make: async () => {
+      make: async (acceptDowntime = []) => {
+        const set = {
+          serverIds: plan.servers ?? [],
+          selector: plan.servers ? "" : plan.selector,
+          rollout: { ...plan.rollout, acceptDowntime },
+        };
         try {
           switch (plan.action) {
             case "updates":

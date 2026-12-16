@@ -13,25 +13,34 @@ import (
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
-type dockerPlanner struct{ resource.Agent }
+type dockerPlanner struct {
+	resource.Agent
+	calls *int
+}
 
-func (dockerPlanner) DockerUpgrade(_ context.Context, _ resource.Ref, q *agentv1.UpgradeDocker) (*v1.HostDockerUpgrade, error) {
+func (p dockerPlanner) DockerUpgrade(_ context.Context, _ resource.Ref, q *agentv1.UpgradeDocker) (*v1.HostDockerUpgrade, error) {
+	*p.calls++
 	return &v1.HostDockerUpgrade{Control: q.Control, To: "27.5.1", Transaction: &v1.PackageInstall{Packages: []*v1.PackageUpdate{{Name: "docker-ce", Available: "27.5.1"}}}}, nil
 }
 
 func TestDockerDrainUnavailable(t *testing.T) {
 	h, _, f, _ := engineWith(t, store.SQLite, 2)
+	var calls int
 	for _, s := range f {
-		s.agent = dockerPlanner{s.agent}
+		s.agent = dockerPlanner{s.agent, &calls}
 	}
 	ctx := AsDockwell(t.Context())
 	req := connect.NewRequest(&v1.PlanDockerUpgradeRequest{ServerIds: []string{"srv_1", "srv_2"}, CheckDrain: true})
 	r, err := h.PlanDockerUpgrade(ctx, req)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if calls != 0 {
+		t.Fatalf("check_drain simulated %d package transactions", calls)
 	}
 	if r.Msg.CanDrain || r.Msg.Change != nil {
 		t.Fatalf("unexpected preview: %v", r.Msg)
@@ -44,5 +53,34 @@ func TestDockerDrainUnavailable(t *testing.T) {
 	req.Msg.Rollout = &v1.FleetRollout{PerPool: proto.Uint32(0)}
 	if _, err := h.PlanDockerUpgrade(ctx, req); connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), "per pool") {
 		t.Fatalf("zero limit: %v", err)
+	}
+}
+
+func TestRebootAvailabilityOnOneServer(t *testing.T) {
+	h, _, _, db := engineWith(t, store.SQLite, 1)
+	ctx := t.Context()
+	const domain = "shop.example.com"
+	if err := db.View(ctx, func(tx *store.Tx) error {
+		set, err := h.targetsOf(ctx, tx, []string{"srv_1"}, "", &v1.FleetRollout{AcceptDowntime: []string{domain}}, "reboot")
+		if err != nil {
+			return err
+		}
+		if set.rollout == nil || len(set.rollout.AcceptDowntime) != 1 || set.rollout.AcceptDowntime[0] != domain {
+			t.Fatalf("lost downtime choice: %+v", set.rollout)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	note := &v1.PlanNote{Reason: "docker_ingress_accepted", Names: []string{domain}}
+	p := planProto(&revision.Record{Plan: &revision.Plan{Servers: []revision.ServerPlan{{
+		Server: "srv_1", Availability: []*v1.PlanNote{note}, Steps: []resource.Step{
+			{Ref: resource.Ref{Kind: "service", Name: "web"}},
+			{Ref: resource.Ref{Kind: "server.host", Name: "host"}, Decision: resource.Decision{Reboot: &resource.Reboot{}}},
+		},
+	}}}})
+	steps := p.Servers[0].Steps
+	if len(steps[0].Availability) != 0 || len(steps[1].Availability) != 1 || !proto.Equal(steps[1].Availability[0], note) {
+		t.Fatal(steps)
 	}
 }

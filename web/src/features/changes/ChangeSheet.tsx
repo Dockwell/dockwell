@@ -289,7 +289,12 @@ export type Opening = Then &
         witnessed?: boolean;
       }
     | { kind: "undo"; id: string }
-    | { kind: "plan"; make: () => Promise<PreparedPlan>; planningLabel?: string }
+    | {
+        kind: "plan";
+        make: (acceptDowntime?: string[]) => Promise<PreparedPlan>;
+        acceptDowntime?: string[];
+        planningLabel?: string;
+      }
     | { kind: "nothing"; summary?: string; detail?: ReactNode }
   );
 
@@ -442,7 +447,7 @@ function hold(
         ? client.proposeChange({ summary: opening.summary, edits: opening.edits })
         : opening.kind === "undo"
           ? client.undoChange({ id: opening.id })
-          : opening.make();
+          : opening.make(opening.acceptDowntime);
     proposal = { result: made, holders: 0, keep: false };
     proposals.set(showing, proposal);
   }
@@ -728,7 +733,15 @@ function ChangeSheet({
     })
     .map((s) => s.serverName);
   const staleMesh = phase === "review" && change?.staleMeshDraft === true;
-  const canApply = !staleMesh && confirmed && offline.length === 0 && (!needsChangedFirst(plan) || changedFirst);
+  // An ingress that has no peer cannot recover by retrying the gate.
+  // Re-plan with just the named domains and review the new fingerprint.
+  const soleIngress =
+    phase === "review"
+      ? (plan?.waveConstraints ?? []).filter((rule) => rule.kind === "fleet" && rule.servers.length === 1)
+      : [];
+  const needsDowntime = soleIngress.some((rule) => !rule.acceptedDowntime);
+  const canApply =
+    !needsDowntime && !staleMesh && confirmed && offline.length === 0 && (!needsChangedFirst(plan) || changedFirst);
   // A plan the reader's role doesn't cover waits for an admin or the owner, and
   // someone else's in a protected environment, an admin approves with a
   // passkey, however it was planned: the API says which (ADR 0049).
@@ -950,6 +963,19 @@ function ChangeSheet({
             onClick={() => open({ kind: "plan", make: () => client.planServerMesh({}), onDone: opening.onDone })}
           >
             <Trans>Review new plan</Trans>
+          </Button>
+        ) : null}
+      </>
+    );
+  } else if (needsDowntime) {
+    const domains = [...new Set(soleIngress.map((rule) => rule.name))];
+    footer = (
+      <>
+        <span className="dw-sheet-note">{t`The availability check cannot pass without another ingress for ${domains.join(", ")}.`}</span>
+        <Button variant="ghost" size={size} onClick={close}>{t`Cancel`}</Button>
+        {opening.kind === "plan" ? (
+          <Button variant="danger" size={size} onClick={() => open({ ...opening, acceptDowntime: domains })}>
+            {reboots(plan) ? t`Review reboot with downtime` : t`Review plan with downtime`}
           </Button>
         ) : null}
       </>

@@ -235,6 +235,9 @@ func (d *Driver) JudgeInstall(ctx context.Context, _ resource.Ref, ask resource.
 		dec.Install.Reboot = dec.Install.Reboot || p.Reboot
 		dec.Install.DockerRestarts = dec.Install.DockerRestarts || p.Docker
 	}
+	if live, ok := d.Backend.(interface{ LiveRestore(context.Context) bool }); ok && dec.Install.DockerRestarts && !running {
+		dec.Install.KeepsRunning = live.LiveRestore(ctx)
+	}
 	return dec, true, nil
 }
 

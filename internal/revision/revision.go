@@ -47,6 +47,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/resource/firewall"
 	"github.com/dockwell/dockwell/internal/resource/fleetmesh"
+	"github.com/dockwell/dockwell/internal/resource/host"
 	"github.com/dockwell/dockwell/internal/resource/network"
 	"github.com/dockwell/dockwell/internal/resource/pgreplica"
 	"github.com/dockwell/dockwell/internal/scheduler"
@@ -1031,21 +1032,22 @@ type ResourcePlan struct {
 
 // ServerPlan is the part of a plan on one server.
 type ServerPlan struct {
-	Server string
-	Name   string // the server's name, for people
+	Availability []*dockwellv1.PlanNote `json:",omitempty"`
+	Server       string
+	Name         string // the server's name, for people
 	// Offline means the server isn't connected, so the plan is based on
 	// its last known desired state.
 	Offline          bool
 	WaitForReconnect bool `json:",omitempty"`
+	// Removed means the server was removed from the fleet. Nothing runs
+	// there any more, so the plan has no steps on it: what the change
+	// takes off it is only recorded.
+	Removed bool
 	// Unplanned, in a rollback's plan, is why the server's agent couldn't
 	// plan its part, though the server is connected. That part is planned
 	// from its last known desired state too, and waits for Resume to plan
 	// it against the server.
 	Unplanned string `json:",omitempty"`
-	// Removed means the server was removed from the fleet. Nothing runs
-	// there any more, so the plan has no steps on it: what the change
-	// takes off it is only recorded.
-	Removed bool
 	// Downtime adds up the steps' downtime, as they run one at a time.
 	Downtime time.Duration
 	// UntilHealthy adds up how long until each step's resource is healthy
@@ -4235,10 +4237,13 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 			// The fingerprint covers what an install installs, so a person never
 			// applies a list they didn't see.
 			if in := s.Install; in != nil {
-				// Rechecking exact packages reports what is left to install.
-				// Keep the live-restore assessment the operator reviewed.
+				// The pins are fixed, but live-restore can change between
+				// review and apply. Never silently lose a reviewed exemption.
 				if prior := cmp.Or(with.reviewed, with.resumed); prior != nil {
 					if was := prior.step(server, s.Ref); was != nil && was.Install != nil {
+						if with.reviewed != nil && was.Install.DockerRestarts && was.Install.KeepsRunning && !in.KeepsRunning {
+							return nil, fault.New(ErrPlanChanged, "Docker live-restore is off or could not be verified on %s. Containers may stop. Plan again", sp.Name)
+						}
 						in.KeepsRunning = was.Install.KeepsRunning
 					}
 				}
@@ -4246,9 +4251,6 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 				for _, p := range in.Packages {
 					fmt.Fprintf(fp, "install %s|%s|%s|%s|%s\n", server, ref(s.Ref), p.Name, p.From, p.To)
 				}
-				// What it needs after is its packages', so an apply's plan reads the
-				// same; whether containers keep running is the engine's setting,
-				// which the plan only says.
 				fmt.Fprintf(fp, "install-after %s|%t|%t\n", server, in.Reboot, in.DockerRestarts)
 			}
 			// What the agent plans of a reboot is that it reboots; the control plane says
@@ -7489,6 +7491,31 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		return nil
 	}
 
+	drainRecorded := false
+	recordUnchanged := func(hosts bool) {
+		// Where a revision needed no step, the server already has it. So does one a
+		// pull found nothing newer on, where another server's pull made a revision
+		// after that step had gone on record under the one before.
+		for i := range items {
+			it := &items[i]
+			if it.dockerUpgrade != nil || (it.ref.Kind == host.Kind) != hosts {
+				continue
+			}
+			for _, s := range it.servers {
+				if it.recoveryTargets != nil && !slices.Contains(it.recoveryTargets, s) {
+					continue
+				}
+				_, waits := pending[s]
+				if waits || deferred[s] || slices.Contains(it.gone, s) {
+					continue
+				}
+				if !done[at{s, it.ref}] || it.pull && it.rev != it.base {
+					e.deployedImage(ctx, c.ID, it, s, nil, nil, images[at{s, it.ref}])
+				}
+			}
+		}
+	}
+
 	for qi := 0; qi < len(queue); {
 		q := queue[qi]
 		if cloudStepOrder(q.step, false) > 0 && len(pending) != 0 {
@@ -7503,9 +7530,13 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			}
 			break
 		}
+		// A host gate can suspend this run before the post-loop bookkeeping.
+		// The drain is complete here, including replicas that needed no step.
+		if !drainRecorded && plan.WaveRules != 0 && len(plan.Drains) > 0 && onHostAlone(q.step) {
+			recordUnchanged(false)
+			drainRecorded = true
+		}
 		if q.step.DockerUpgrade != nil {
-			// Record the drain's unchanged deployments as well before
-			// handing the host steps to the Docker receipt runner.
 			break
 		}
 		if w := waveOf(q); w > wave {
@@ -7601,27 +7632,10 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	if err := finishCacheCutover(len(queue)); err != nil {
 		return err
 	}
-	// Where a revision needed no step, the server already has it. So does one a
-	// pull found nothing newer on, where another server's pull made a revision
-	// after that step had gone on record under the one before.
-	for i := range items {
-		it := &items[i]
-		if it.dockerUpgrade != nil {
-			continue
-		}
-		for _, s := range it.servers {
-			if it.recoveryTargets != nil && !slices.Contains(it.recoveryTargets, s) {
-				continue
-			}
-			_, waits := pending[s]
-			if waits || deferred[s] || slices.Contains(it.gone, s) {
-				continue
-			}
-			if !done[at{s, it.ref}] || it.pull && it.rev != it.base {
-				e.deployedImage(ctx, c.ID, it, s, nil, nil, images[at{s, it.ref}])
-			}
-		}
+	if !drainRecorded {
+		recordUnchanged(false)
 	}
+	recordUnchanged(true)
 	if len(pending) == 0 {
 		for i := range items {
 			it := &items[i]

@@ -415,7 +415,12 @@ function useRebootAction(server: Server): MenuAction | undefined {
     id: "reboot",
     icon: "refresh",
     label: t`Reboot`,
-    onSelect: () => sheet.open({ kind: "plan", make: () => client.planReboot({ serverIds: [server.id] }) }),
+    onSelect: () =>
+      sheet.open({
+        kind: "plan",
+        make: (acceptDowntime) =>
+          client.planReboot({ ...(acceptDowntime ? { rollout: { acceptDowntime } } : {}), serverIds: [server.id] }),
+      }),
   };
 }
 

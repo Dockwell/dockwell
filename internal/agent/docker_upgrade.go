@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/agent/updates"
@@ -227,6 +229,16 @@ func (cfg *Config) planEngine(ctx context.Context, ask *agentv1.UpgradeDocker) (
 	if err != nil {
 		return nil, err
 	}
+	// Download only at apply, before the final container inventory and
+	// before writing a receipt that says the installer could have run.
+	if ask.Operation == "start" && cfg.Updates.UsesDockerDNF() {
+		if !proto.Equal(u.Transaction, ask.Reviewed.GetTransaction()) {
+			return nil, errors.New("the Docker RPMs changed. Nothing was installed. Plan again")
+		}
+		if err := cfg.Updates.StageDockerRPMs(ctx, u.Transaction.Packages); err != nil {
+			return nil, err
+		}
+	}
 	u.Control = ask.Control
 	u.ChangeId = ask.Change
 	u.Containers, err = cfg.inventoryForUpgrade(ctx)
@@ -310,7 +322,7 @@ func (cfg *Config) startEngine(ctx context.Context, u *v1.HostDockerUpgrade) (re
 	if u.Install.GetKind() == "docker.io" || u.Install.GetKind() == "moby-engine" {
 		exact = ""
 	}
-	now, err := cfg.planEngine(ctx, &agentv1.UpgradeDocker{Change: u.ChangeId, Version: exact, Control: u.Control})
+	now, err := cfg.planEngine(ctx, &agentv1.UpgradeDocker{Operation: "start", Reviewed: u, Change: u.ChangeId, Version: exact, Control: u.Control})
 	if err != nil {
 		return err
 	}
