@@ -101,7 +101,7 @@ type controlPreviewFixture struct {
 	db        *store.DB
 	keeper    *secrets.Keeper
 	engDocker *dockertest.Engine
-	now       *time.Time
+	now       *testClock
 }
 
 func setupControlPreviews(t *testing.T) *controlPreviewFixture {
@@ -112,7 +112,7 @@ func setupControlPreviews(t *testing.T) *controlPreviewFixture {
 		t.Fatal(err)
 	}
 	cur := time.Now().UTC()
-	now := &cur
+	now := &testClock{t: cur}
 	engDocker := dockertest.New(t)
 	engDocker.Registry["nginx:1.27"] = dockertest.Image{Config: docker.Config{Cmd: []string{"nginx"}}}
 	client := engDocker.Client()
@@ -153,7 +153,7 @@ func setupControlPreviews(t *testing.T) *controlPreviewFixture {
 	eng.SetPreviewStorage(func(string) bool { return true })
 	ch := changes.New(eng, nil, db, slog.New(slog.DiscardHandler))
 	h := previews.New(ch, eng, db, slog.New(slog.DiscardHandler))
-	h.Now = func() time.Time { return *now }
+	h.Now = func() time.Time { return now.Get() }
 	svcH := services.New(ch, eng, db, keeper, slog.New(slog.DiscardHandler))
 	evH := events.New(eng, db, slog.New(slog.DiscardHandler), time.Second)
 
@@ -418,7 +418,7 @@ func TestPreviewServiceEndToEndPolicyOpenLimitCloseReopenAndExpiry(t *testing.T)
 		t.Fatalf("expected preview gen 2 volume %s to exist before expiry", volName)
 	}
 
-	*now = now.Add(4 * 24 * time.Hour)
+	now.Set(now.Add(4 * 24 * time.Hour))
 	if err := h.ExpireOnce(ctx); err != nil {
 		t.Fatalf("ExpireOnce failed: %v", err)
 	}
@@ -576,23 +576,23 @@ func TestPreviewBlockedExpiryPlansOnceAndApplyMarksExpired(t *testing.T) {
 			return err
 		}
 		if err := tx.CreateChange(ctx, store.Change{
-			ID: "chg_hand_vol", Summary: "hand volume", Actor: "ops", State: store.ChangeApplied, Plan: []byte("{}"), CreatedAt: *fx.now,
+			ID: "chg_hand_vol", Summary: "hand volume", Actor: "ops", State: store.ChangeApplied, Plan: []byte("{}"), CreatedAt: fx.now.Get(),
 		}); err != nil {
 			return err
 		}
 		if _, err := tx.AddRevision(ctx, store.NewRevision{
-			ID: "vol_hand_added", Kind: string(volume.Kind), Scope: envID, Name: "hand-added", Spec: sealed, Change: "chg_hand_vol", Position: 1, At: *fx.now,
+			ID: "vol_hand_added", Kind: string(volume.Kind), Scope: envID, Name: "hand-added", Spec: sealed, Change: "chg_hand_vol", Position: 1, At: fx.now.Get(),
 		}); err != nil {
 			return err
 		}
-		return tx.PlaceRevision(ctx, "vol_hand_added", 1, []string{"srv_1"}, *fx.now)
+		return tx.PlaceRevision(ctx, "vol_hand_added", 1, []string{"srv_1"}, fx.now.Get())
 	}); err != nil {
 		t.Fatal(err)
 	}
 	fx.engDocker.AddVolume(docker.Volume{Name: strings.ToLower(envID) + "_hand-added", Driver: "local"})
 
 	// Advance clock past TTL and run ExpireOnce THREE times.
-	*fx.now = fx.now.Add(4 * 24 * time.Hour)
+	fx.now.Set(fx.now.Add(4 * 24 * time.Hour))
 	var firstChangeID string
 	for i := range 3 {
 		if err := fx.h.ExpireOnce(ctx); err != nil {

@@ -449,8 +449,8 @@ func TestL3PreviewCheckRunPostsClosedAfterPolicyDisabled(t *testing.T) {
 			CredentialRef:  "github_app:gha_1/7",
 		},
 	}
-	worker := cistatus.New(cistatus.Config{DB: fx.db, Targets: targets, Now: func() time.Time { return *fx.now }})
-	*fx.now = fx.now.Add(5 * time.Second)
+	worker := cistatus.New(cistatus.Config{DB: fx.db, Targets: targets, Now: func() time.Time { return fx.now.Get() }})
+	fx.now.Set(fx.now.Add(5 * time.Second))
 	if err := worker.DeliverOnce(ctx); err != nil {
 		t.Fatalf("cistatus DeliverOnce: %v", err)
 	}
