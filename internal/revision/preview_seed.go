@@ -125,20 +125,50 @@ func previewBootstrap(src *loadedSource, svc *resourcev1.Service) string {
 }
 
 func previewUnsafeSetting(src *loadedSource, svc *resourcev1.Service) string {
-	for _, key := range []string{"POSTGRES_HOST_AUTH_METHOD", "POSTGRES_INITDB_ARGS", "POSTGRES_INITDB_ARGS_FILE"} {
-		if _, ok := svc.GetSecrets()[key]; ok {
+	app := proto.CloneOf(svc.GetApp())
+	if app == nil {
+		return ""
+	}
+	if app.Env == nil {
+		app.Env = map[string]string{}
+	}
+	for key := range svc.GetVariables() {
+		app.Env[key] = previewSetting(src, svc, key)
+	}
+	for key, ref := range svc.GetSecrets() {
+		switch key {
+		case "POSTGRES_HOST_AUTH_METHOD", "POSTGRES_INITDB_ARGS", "POSTGRES_INITDB_ARGS_FILE", "POSTGRES_INITDB_WALDIR", "POSTGRES_INITDB_WALDIR_FILE":
 			return key
 		}
-		if _, ok := svc.GetVariables()[key]; ok {
-			if key != "POSTGRES_INITDB_ARGS" {
-				return key
-			}
-			if flag := backup.PreviewAuthSetting(&resourcev1.Container{Env: map[string]string{key: previewSetting(src, svc, key)}}); flag != "" {
-				return flag
-			}
+		app.Env[key] = src.secrets[cmp.Or(ref, key)].spec.GetValue()
+	}
+	return backup.PreviewAuthSetting(app)
+}
+
+// The restore exists only on creation. On subsequent commits the generated
+// bootstrap password (possibly a link password) or link bindings identify
+// the database whose credentials must still be isolated.
+func previewSeeded(ed *Edit, prior *resourcev1.Service, generated map[string]bool) bool {
+	if ed.Restore != nil {
+		return true
+	}
+	if prior == nil {
+		return false
+	}
+	db, ok := database.FromSpec(prior)
+	if !ok || !previewSQLDatabase(db.Engine.Name) {
+		return false
+	}
+	root := prior.GetSecrets()[db.Engine.Password[0]]
+	if root == previewRootSecret(ed.Ref.Scope, ed.Ref.Name) || generated[root] {
+		return true
+	}
+	for key := range prior.GetSecrets() {
+		if strings.HasPrefix(key, "DOCKWELL_PREVIEW_PASSWORD_") {
+			return true
 		}
 	}
-	return backup.PreviewAuthSetting(svc.GetApp())
+	return false
 }
 
 // Only a restore needs bootstrap credentials beyond the ordinary allowlist.
@@ -151,23 +181,8 @@ func previewDatabaseCredentials(in buildPreviewInput, src *loadedSource, service
 		if !ok || !previewSQLDatabase(found.Engine.Name) {
 			continue
 		}
-		if ed.Restore == nil {
-			prior := src.priorServices[ed.Ref.Name]
-			for key, secret := range prior.GetSecrets() {
-				if key != found.Engine.Password[0] && !strings.HasPrefix(key, "DOCKWELL_PREVIEW_PASSWORD_") {
-					continue
-				}
-				if secret == previewRootSecret(in.PreviewEnvID, ed.Ref.Name) {
-					generated[secret] = true
-				}
-				if !generated[secret] {
-					continue
-				}
-				if svc.Secrets == nil {
-					svc.Secrets = map[string]string{}
-				}
-				svc.Secrets[key] = secret
-			}
+		prior := src.priorServices[ed.Ref.Name]
+		if !previewSeeded(ed, prior, generated) {
 			continue
 		}
 		app := svc.GetApp()
@@ -190,6 +205,21 @@ func previewDatabaseCredentials(in buildPreviewInput, src *loadedSource, service
 		}
 		if svc.Secrets == nil {
 			svc.Secrets = map[string]string{}
+		}
+		if ed.Restore == nil {
+			for key, secret := range prior.GetSecrets() {
+				if key != found.Engine.Password[0] && !strings.HasPrefix(key, "DOCKWELL_PREVIEW_PASSWORD_") {
+					continue
+				}
+				if secret == previewRootSecret(in.PreviewEnvID, ed.Ref.Name) {
+					generated[secret] = true
+				}
+				if !generated[secret] {
+					continue
+				}
+				svc.Secrets[key] = secret
+			}
+			continue
 		}
 		name := previewRootSecret(in.PreviewEnvID, ed.Ref.Name)
 		for _, login := range logins {
@@ -230,10 +260,11 @@ func (e *Engine) previewSeeds(ctx context.Context, in buildPreviewInput, src *lo
 	for i := range services {
 		ed := &services[i]
 		svc := ed.Spec.(*resourcev1.Service)
-		db, ok := database.FromSpec(svc)
-		if !ok {
+		engine := database.Recognise(svc.GetApp().GetImage())
+		if engine == nil {
 			continue
 		}
+		db, ok := database.FromSpec(svc)
 		seed := store.PreviewSeed{Service: ed.Ref.Name}
 		server := in.Policy.GetServer()
 		setting := previewUnsafeSetting(src, svc)
@@ -242,6 +273,11 @@ func (e *Engine) previewSeeds(ctx context.Context, in buildPreviewInput, src *lo
 				setting = cmp.Or(setting, previewUnsafeSetting(src, original.spec))
 				break
 			}
+		}
+		// A wrapper can hide a database from normal discovery. Still
+		// explain the refused seed without scheduling a restore for it.
+		if !ok && setting == "" {
+			continue
 		}
 		switch {
 		case in.BaseRepositoryID != in.HeadRepositoryID:
@@ -252,7 +288,7 @@ func (e *Engine) previewSeeds(ctx context.Context, in buildPreviewInput, src *lo
 			seed.Result = "not_approved"
 		case in.SourceProtected:
 			seed.Result = "protected"
-		case !previewSQLDatabase(db.Engine.Name):
+		case !previewSQLDatabase(engine.Name):
 			seed.Result = "unsupported_engine"
 		case setting != "":
 			seed.Result = "unsafe_setting:" + setting

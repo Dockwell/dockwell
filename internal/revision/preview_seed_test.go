@@ -13,6 +13,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/service"
 	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -279,8 +280,81 @@ func TestPreviewSeedVariableSettingsAndRedeploy(t *testing.T) {
 		prior.Secrets = map[string]string{"POSTGRES_PASSWORD": previewRootSecret("preview", "db"), "DOCKWELL_PREVIEW_PASSWORD_0": "linkSecret"}
 		src.priorServices = map[string]*resourcev1.Service{"db": prior}
 		var links []Edit
-		if err := previewDatabaseCredentials(buildPreviewInput{PreviewEnvID: "preview"}, src, []Edit{{Ref: resource.Ref{Name: "db"}, Spec: svc}}, map[string]bool{"linkSecret": true}, &links); err != nil || len(links) != 0 || !proto.Equal(prior, svc) {
+		if err := previewDatabaseCredentials(buildPreviewInput{PreviewEnvID: "preview"}, src, []Edit{{Ref: resource.Ref{Scope: "preview", Name: "db"}, Spec: svc}}, map[string]bool{"linkSecret": true}, &links); err != nil || len(links) != 0 || !proto.Equal(prior, svc) {
 			t.Fatalf("redeploy changed service: %v %v", svc, err)
 		}
 	}
+}
+
+func TestPreviewSeededRedeployKeepsValidatedCredentials(t *testing.T) {
+	for _, image := range []string{"postgres:17", "mysql:8.4", "mariadb:11.4"} {
+		t.Run(image, func(t *testing.T) {
+			root := map[string]string{"postgres:17": "POSTGRES_PASSWORD", "mysql:8.4": "MYSQL_ROOT_PASSWORD", "mariadb:11.4": "MARIADB_ROOT_PASSWORD"}[image]
+			app := &resourcev1.Container{Image: image, Env: map[string]string{root: "source"}}
+			source := &resourcev1.Service{Runs: &resourcev1.Service_App{App: app}, ShownEnv: []string{root}, Preview: true}
+			if image != "postgres:17" {
+				app.Env["MYSQL_USER"] = "shop"
+				source.ShownEnv = append(source.ShownEnv, "MYSQL_USER")
+				source.Secrets = map[string]string{"MYSQL_PASSWORD": "SHOP_PASSWORD"}
+			}
+			src := &loadedSource{services: []loadedRes[*resourcev1.Service]{{rec: store.Resource{Name: "db"}, spec: source}}}
+			prepare := func(first bool) *resourcev1.Service {
+				svc := proto.CloneOf(source)
+				ed := Edit{Ref: resource.Ref{Kind: "service", Scope: "preview", Name: "db"}, Spec: svc}
+				svc.Secrets = nil
+				if first {
+					ed.Restore = &resource.RestoreSource{}
+					if image != "postgres:17" {
+						svc.Secrets = map[string]string{"DOCKWELL_PREVIEW_PASSWORD_0": "SHOP_PASSWORD"}
+					}
+				}
+				var edits []Edit
+				generated := map[string]bool{"SHOP_PASSWORD": true}
+				passwords, _ := previewPasswordRefs(src)
+				wirePreviewLinks(src, []Edit{ed}, generated, nil, passwords)
+				if err := previewDatabaseCredentials(buildPreviewInput{PreviewEnvID: "preview", CreateNewEnv: first}, src, []Edit{ed}, generated, &edits); err != nil {
+					t.Fatal(err)
+				}
+				if err := (&service.Driver{}).Validate(svc); err != nil {
+					t.Fatalf("first=%v: %v", first, err)
+				}
+				return svc
+			}
+			first := prepare(true)
+			src.priorServices = map[string]*resourcev1.Service{"db": first}
+			if again := prepare(false); !proto.Equal(first, again) {
+				t.Fatalf("redeploy changed database: %v -> %v", first, again)
+			}
+		})
+	}
+}
+
+func TestPreviewPlannerRefusesIndirectStartupSettings(t *testing.T) {
+	check := func(app *resourcev1.Container, vars map[string]string, want string) {
+		t.Helper()
+		svc := &resourcev1.Service{Runs: &resourcev1.Service_App{App: app}, Variables: vars}
+		src := &loadedSource{variables: map[string]loadedRes[*resourcev1.Variable]{"options": {spec: &resourcev1.Variable{Value: "--skip_grant_tables"}}}}
+		edits := []Edit{{Ref: resource.Ref{Name: "db"}, Spec: svc}}
+		in := buildPreviewInput{PullRequest: 5, CreateNewEnv: true, Policy: &resourcev1.PreviewPolicy{Seed: true}, BaseRepositoryID: 1, HeadRepositoryID: 1, Capabilities: []string{"deploy", "seed"}}
+		var result PreviewPlanResult
+		if err := (&Engine{}).previewSeeds(t.Context(), in, src, edits, nil, &result); err != nil || len(result.Seeds) != 1 || result.Seeds[0].Result != "unsafe_setting:"+want || edits[0].Restore != nil {
+			t.Errorf("%s: %+v, %v", want, result.Seeds, err)
+		}
+	}
+	for _, shell := range []string{"sh", "bash", "ash", "dash", "zsh"} {
+		check(&resourcev1.Container{Image: "postgres:17", Command: []string{shell, "-c", "POSTGRES_HOST_AUTH_METHOD=trust exec docker-entrypoint.sh postgres"}}, nil, shell+" -c")
+		check(&resourcev1.Container{Image: "postgres:17", Entrypoint: []string{"/usr/bin/env", "/bin/" + shell}, Command: []string{"-ec", "POSTGRES_INITDB_ARGS=--auth=trust postgres"}}, nil, shell+" -c")
+	}
+	check(&resourcev1.Container{Image: "postgres:17", Command: []string{"bash", "-o", "pipefail", "-c", "postgres"}}, nil, "bash -c")
+	for _, flag := range []string{"--init-file", "--plugin-load", "--plugin-load-add", "--defaults-file", "--defaults-extra-file", "--skip-gr", "--skip-grant", "--skip-grant-tables"} {
+		check(&resourcev1.Container{Image: "mariadb:11.4", Command: []string{"mariadbd", flag + "=/x"}}, nil, flag)
+	}
+	for _, flag := range []string{"config_file", "hba_file"} {
+		check(&resourcev1.Container{Image: "postgres:17", Command: []string{"postgres", "-c'" + flag + "=/x'"}}, nil, flag)
+	}
+	check(&resourcev1.Container{Image: "mysql:8.4", Entrypoint: []string{"docker-entrypoint.sh", "$OPTS"}, Env: map[string]string{"OPTS": "--skip-grant-tables"}}, nil, "$")
+	check(&resourcev1.Container{Image: "mysql:8.4", Command: []string{"env", "OPTS=abc", "mysqld"}}, nil, "OPTS")
+	check(&resourcev1.Container{Image: "mysql:8.4", Env: map[string]string{"OPTS": "--skip_grant_tables"}}, nil, "--skip-grant-tables")
+	check(&resourcev1.Container{Image: "mysql:8.4"}, map[string]string{"OPTS": "options"}, "--skip-grant-tables")
+	check(&resourcev1.Container{Image: "postgres:17", Env: map[string]string{"POSTGRES_INITDB_WALDIR": "/var/wal"}, Mounts: []*resourcev1.Mount{{Source: &resourcev1.Mount_Volume{Volume: "data"}, Target: "/var/lib/postgresql/data"}}}, nil, "POSTGRES_INITDB_WALDIR")
 }

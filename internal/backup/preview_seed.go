@@ -10,26 +10,34 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	engines "github.com/dockwell/dockwell/internal/database"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/variable"
 	"github.com/dockwell/dockwell/internal/resource/volume"
 )
 
 // The source is on this server. During planning the target doesn't exist
 // yet, so measure the source's Docker filesystem and recheck the actual
 // target immediately before writing. Unknown sizes and overflow fail closed.
-func previewRoom(unpacked int64, d drillDisk) int64 {
+func previewRoom(unpacked int64, d drillDisk) (need, available int64) {
+	// Subtract the filesystem reserve once from the server's capacity.
+	// We have no per-loader progress counter, so other active restores
+	// still count at their full estimated data size.
 	reserve := max(d.size/10, 2<<30)
 	if d.size <= 0 || unpacked <= 0 || unpacked > (math.MaxInt64-reserve)/3 {
-		return 0
+		return 0, 0
 	}
-	return 3*unpacked + reserve
+	return 3 * unpacked, max(d.free, reserve) - reserve
 }
 
 func previewManifest(s Seed, m *Manifest) string {
@@ -53,6 +61,10 @@ func previewManifest(s Seed, m *Manifest) string {
 
 func (r *Runner) judgePreviewSeed(ctx context.Context, s Seed) resource.RestorePlan {
 	p := resource.RestorePlan{Backup: s.Backup, From: s.From, IntoNew: true, Method: resource.BackupDump, Size: s.Preview.GetStoredBytes()}
+	if setting := PreviewAuthSetting(s.App); setting != "" {
+		p.PreviewEmptyReason = "unsafe_setting:" + setting
+		return p
+	}
 	if done, err := r.seeded(s); err == nil && done {
 		return p
 	}
@@ -72,8 +84,8 @@ func (r *Runner) judgePreviewSeed(ctx context.Context, s Seed) resource.RestoreP
 		return p
 	}
 	d, err := r.drillDiskOf(ctx, t)
-	p.PreviewSeedBytes, p.PreviewFreeBytes = previewRoom(m.Unpacked, d), d.free
-	if err != nil || p.PreviewSeedBytes == 0 || d.free < p.PreviewSeedBytes {
+	p.PreviewSeedBytes, p.PreviewFreeBytes = previewRoom(m.Unpacked, d)
+	if err != nil || p.PreviewSeedBytes == 0 || p.PreviewFreeBytes < p.PreviewSeedBytes {
 		p.PreviewEmptyReason = "insufficient_space"
 	}
 	return p
@@ -157,9 +169,9 @@ func (r *Runner) tryPreviewSeed(ctx context.Context, s Seed, t volume.Target) st
 		return "backup_unavailable"
 	}
 	d, err := r.drillDiskOf(ctx, t)
-	need := previewRoom(m.Unpacked, d)
+	need, available := previewRoom(m.Unpacked, d)
 	others := s.Preview.GetOtherReservedBytes()
-	if err != nil || need == 0 || need > s.Preview.GetReservedBytes() || others < 0 || d.free < others || d.free-others < need {
+	if err != nil || need == 0 || need > s.Preview.GetReservedBytes() || others < 0 || available < others || available-others < need {
 		return "insufficient_space"
 	}
 	if err := r.seedDump(ctx, s, t, m, file); err != nil {
@@ -226,7 +238,10 @@ func (r *Runner) loadPreview(ctx context.Context, db *database, s Seed, dump io.
  AND COALESCE(JSON_LENGTH(Priv,'$.auth_or'),0)<=1)=1,0,1) FROM mysql.global_priv WHERE ` + mariaAccount + `;`
 	}
 	if postgres {
-		verify = `SELECT count(*) FROM pg_catalog.pg_authid WHERE rolname<>current_user AND (rolcanlogin OR rolpassword IS NOT NULL);`
+		verify = `SELECT (SELECT count(*) FROM pg_catalog.pg_authid
+ WHERE rolname<>current_user AND (rolcanlogin OR rolpassword IS NOT NULL))
+ + (SELECT count(*) FROM pg_catalog.pg_hba_file_rules
+ WHERE error IS NOT NULL OR (type <> 'local' AND auth_method IN ('trust','password','ident','peer')));`
 	}
 	if out, err := r.previewQuery(ctx, db, verify, postgres); err != nil || out != "0" {
 		return errPreviewLogins
@@ -323,34 +338,97 @@ func (r *Runner) dropPreviewAccounts(ctx context.Context, db *database) error {
 	return err
 }
 
-// PreviewAuthSetting returns only a recognized setting name, never an
-// argument's value. The planner checks source settings and the loader repeats
-// the check on the resolved container, including variable-backed init args.
+// PreviewAuthSetting returns the incompatible setting, never its value.
+// Check arguments before the environment so an expansion can't depend on
+// a value that differs between the loader and the running preview.
 func PreviewAuthSetting(app *resourcev1.Container) string {
-	for _, key := range []string{"POSTGRES_HOST_AUTH_METHOD", "POSTGRES_INITDB_ARGS_FILE"} {
-		if _, ok := app.GetEnv()[key]; ok {
-			return key
-		}
+	// Docker appends Cmd to Entrypoint. A shell and its -c may be split.
+	if why := previewCommandSetting(slices.Concat(app.GetEntrypoint(), app.GetCommand())); why != "" {
+		return why
 	}
-	for _, args := range [][]string{app.GetCommand(), app.GetEntrypoint(), {app.GetEnv()["POSTGRES_INITDB_ARGS"]}} {
-		for _, arg := range args {
-			for _, word := range strings.Fields(arg) {
-				name, _, _ := strings.Cut(strings.Trim(word, "'\""), "=")
-				if strings.HasPrefix(name, "-A") {
-					return "-A"
-				}
-				name = strings.TrimPrefix(name, "-c")
-				name = strings.ToLower(strings.ReplaceAll(name, "_", "-"))
-				name = strings.TrimPrefix(name, "--loose-")
-				switch strings.TrimLeft(name, "-") {
-				case "hba-file":
-					return "hba_file"
-				case "password-encryption":
-					return "password_encryption"
-				case "skip-grant-tables", "skip-networking", "default-authentication-plugin", "authentication-policy", "auth", "auth-host", "auth-local":
-					return "--" + strings.TrimLeft(name, "-")
+	for _, key := range slices.Sorted(maps.Keys(app.GetEnv())) {
+		value := app.GetEnv()[key]
+		switch key {
+		case "POSTGRES_HOST_AUTH_METHOD", "POSTGRES_INITDB_ARGS_FILE", "POSTGRES_INITDB_WALDIR_FILE":
+			return key
+		case "POSTGRES_INITDB_WALDIR":
+			if value != "" {
+				db, ok := engines.FromSpec(&resourcev1.Service{Runs: &resourcev1.Service_App{App: app}})
+				if !ok || db.Target == "" || !path.IsAbs(value) || !engines.Holds(db.Target, path.Clean(value)) {
+					return key
 				}
 			}
+		}
+		if why := previewOption(value); why != "" {
+			return why
+		}
+	}
+	return ""
+}
+
+var previewQuotes = strings.NewReplacer("'", "", "\"", "", "\\", "")
+
+func previewCommandSetting(args []string) string {
+	words := strings.Fields(previewQuotes.Replace(strings.Join(args, " ")))
+	var shell string
+	for _, word := range words {
+		switch base := path.Base(word); base {
+		case "sh", "bash", "ash", "dash", "zsh":
+			shell = base
+		}
+		// Options such as bash -o pipefail can precede -c.
+		if shell != "" && strings.HasPrefix(word, "-") && strings.Contains(word, "c") {
+			return shell + " -c"
+		}
+	}
+	for i, word := range words {
+		if strings.Contains(word, "$") {
+			return "$"
+		}
+		if setting := previewOption(word); setting != "" {
+			return setting
+		}
+		// A PostgreSQL -c name=value pair is a server setting, not an
+		// environment assignment. Its setting name was checked above.
+		if name, _, ok := strings.Cut(word, "="); ok && variable.CheckName("variable", name) == nil {
+			if i > 0 && words[i-1] == "-c" && name == strings.ToLower(name) {
+				continue
+			}
+			return name
+		}
+	}
+	return ""
+}
+
+// Normalize MySQL's underscore and loose-option spellings. Inspect nested
+// values too (for example a quoted option inside an init argument).
+func previewOption(value string) string {
+	value = previewQuotes.Replace(value)
+	for _, word := range strings.FieldsFunc(value, func(r rune) bool {
+		return r != '-' && r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9')
+	}) {
+		if at := strings.Index(word, "--"); at > 0 {
+			word = word[at:]
+		}
+		if strings.HasPrefix(word, "-A") {
+			return "-A"
+		}
+		name := strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(word, "-c"), "_", "-"))
+		name = strings.TrimPrefix(name, "--loose-")
+		name = strings.TrimLeft(name, "-")
+		switch name {
+		case "postgres-host-auth-method", "postgres-initdb-args":
+			return strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
+		case "hba-file", "password-encryption", "config-file":
+			return strings.ReplaceAll(name, "-", "_")
+		case "skip-networking", "default-authentication-plugin", "authentication-policy", "auth", "auth-host", "auth-local",
+			"init-file", "plugin-load", "plugin-load-add", "defaults-file", "defaults-extra-file":
+			return "--" + name
+		}
+		// MariaDB accepts unambiguous abbreviations from --skip-gr onward.
+		const skipGrants = "skip-grant-tables"
+		if len(name) >= len("skip-gr") && len(name) <= len(skipGrants) && name == skipGrants[:len(name)] {
+			return "--" + name
 		}
 	}
 	return ""

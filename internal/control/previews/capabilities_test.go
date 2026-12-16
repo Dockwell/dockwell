@@ -439,3 +439,21 @@ func testCapabilityGeneration(t *testing.T, seed bool) {
 		t.Fatalf("g2 volume %s was not removed when capability downgrade started g3", g2Vol)
 	}
 }
+
+func TestPreviewExternalDatabaseUsesPublicName(t *testing.T) {
+	db, _ := storetest.Open(t, store.SQLite)
+	ctx := t.Context()
+	p := store.Preview{ID: "preview", EnvironmentID: "env_preview"}
+	if err := db.Update(ctx, func(tx *store.Tx) error {
+		if err := tx.PutPreviewSeed(ctx, p.EnvironmentID, "deploy", store.PreviewSeed{Service: "db", Result: "no_backup"}); err != nil {
+			return err
+		}
+		return tx.PutPreviewSeed(ctx, p.EnvironmentID, "deploy", store.PreviewSeed{Service: "link/db", Result: "external_database"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seeds := (&Handler{db: db}).enrichedPreviewProto(ctx, p, scope.Tree{}).GetSeed()
+	if len(seeds) != 2 || seeds[0].GetService() != "db" || seeds[1].GetService() != "db" || seeds[1].GetEmptyReason() != "external_database" {
+		t.Fatalf("public seeds: %v", seeds)
+	}
+}

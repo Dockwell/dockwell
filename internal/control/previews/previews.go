@@ -1308,6 +1308,9 @@ func (h *Handler) enrichedPreviewProto(ctx context.Context, p store.Preview, tre
 		}
 		for _, s := range seeds {
 			result := &dockwellv1.PreviewSeed{Service: s.Service}
+			if s.Result == "external_database" {
+				result.Service = strings.TrimPrefix(s.Service, "link/")
+			}
 			switch s.Result {
 			case "verified":
 				result.BackupId = s.BackupID

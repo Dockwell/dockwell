@@ -22,18 +22,18 @@ import (
 )
 
 func TestPreviewRestoreAdmission(t *testing.T) {
-	for _, tt := range []struct{ size, unpacked, want int64 }{
-		{10 << 30, 10, (2 << 30) + 30}, {100 << 30, 9, (10 << 30) + 27}, {0, 2, 0}, {100, 0, 0}, {100, math.MaxInt64, 0},
+	for _, tt := range []struct{ size, unpacked, want, available int64 }{
+		{10 << 30, 10, 30, 8 << 30}, {100 << 30, 9, 27, 90 << 30}, {0, 2, 0, 0}, {100, 0, 0, 0}, {100, math.MaxInt64, 0, 0},
 	} {
-		if got := previewRoom(tt.unpacked, drillDisk{size: tt.size}); got != tt.want {
-			t.Errorf("room for %d on %d = %d", tt.unpacked, tt.size, got)
+		if need, free := previewRoom(tt.unpacked, drillDisk{size: tt.size, free: tt.size}); need != tt.want || free != tt.available {
+			t.Errorf("room for %d on %d = %d, %d", tt.unpacked, tt.size, need, free)
 		}
 	}
 }
 
 func TestPreviewSeedVerificationBeforePublication(t *testing.T) {
 	for _, tc := range []struct{ scenario, want string }{
-		{"clean", "verified"}, {"custom_port", "verified"}, {"verified_before_crash", "verified"}, {"other_restore", "insufficient_space"}, {"auth_override", "unsafe_setting:--auth-host"}, {"interrupted", "verified"}, {"unverified", "login_verification_failed"}, {"no_answer", "login_verification_failed"}, {"disk_shrank", "insufficient_space"}, {"load_failed", "restore_failed"}, {"became_shared", "shared_database"}, {"wrong_release", "different_release"}, {"another_generation", "refused"},
+		{"clean", "verified"}, {"custom_port", "verified"}, {"verified_before_crash", "verified"}, {"other_restore", "insufficient_space"}, {"shared_reserve", "verified"}, {"unsafe_hba", "login_verification_failed"}, {"auth_override", "unsafe_setting:--auth-host"}, {"interrupted", "verified"}, {"unverified", "login_verification_failed"}, {"no_answer", "login_verification_failed"}, {"disk_shrank", "insufficient_space"}, {"load_failed", "restore_failed"}, {"became_shared", "shared_database"}, {"wrong_release", "different_release"}, {"another_generation", "refused"},
 	} {
 		t.Run(tc.scenario, func(t *testing.T) {
 			b, s, source := seedBench(t, false)
@@ -60,13 +60,14 @@ func TestPreviewSeedVerificationBeforePublication(t *testing.T) {
 				s.App.Entrypoint = []string{"docker-entrypoint.sh"}
 				s.App.User = "postgres"
 				s.App.Env["POSTGRES_INITDB_ARGS"] = "--locale=C"
+				s.App.Env["POSTGRES_INITDB_WALDIR"] = "/var/lib/postgresql/data/inside"
 			}
 			if tc.scenario == "auth_override" {
 				s.App.Env["POSTGRES_INITDB_ARGS"] = "--auth-host=trust"
 			}
 			var queries []string
 			b.engine.AddLocalImage("postgres@sha256:"+strings.Repeat("3", 64), dockertest.Image{Config: docker.Config{Cmd: []string{"postgres"}}, Exec: func(x dockertest.Exec) int {
-				if tc.scenario == "custom_port" && (!slices.Contains(x.Cmd, "PGPORT=5433") || !slices.Contains(x.Env, "POSTGRES_INITDB_ARGS=--locale=C --auth-host=scram-sha-256")) {
+				if tc.scenario == "custom_port" && (slices.Contains(x.Env, "POSTGRES_INITDB_WALDIR=/var/lib/postgresql/data/inside") || !slices.Contains(x.Cmd, "PGPORT=5433") || !slices.Contains(x.Env, "POSTGRES_INITDB_ARGS=--locale=C --auth-host=scram-sha-256")) {
 					t.Errorf("custom loader settings missing: %v", x.Cmd)
 					return 1
 				}
@@ -83,7 +84,7 @@ func TestPreviewSeedVerificationBeforePublication(t *testing.T) {
 					if tc.scenario == "no_answer" {
 						return 0
 					}
-					if tc.scenario == "unverified" {
+					if tc.scenario == "unverified" || tc.scenario == "unsafe_hba" && strings.Contains(sql, "pg_catalog.pg_hba_file_rules") && strings.Contains(sql, "type <> 'local'") && strings.Contains(sql, "'trust','password','ident','peer'") {
 						_, _ = io.WriteString(x.Stdout, "1\n")
 					} else {
 						_, _ = io.WriteString(x.Stdout, "0\n")
@@ -120,13 +121,17 @@ func TestPreviewSeedVerificationBeforePublication(t *testing.T) {
 			s.Preview.EmptyReason = p.PreviewEmptyReason
 			s.Preview.ReservedBytes = p.PreviewSeedBytes
 			switch tc.scenario {
-			case "other_restore":
+			case "other_restore", "shared_reserve":
 				// B was planned before C consumed the available space. It
 				// still fits in isolation, but A holds the remaining margin.
 				s.Preview.OtherReservedBytes = p.PreviewSeedBytes
-				b.runner.DrillDisk = func() drillDisk { return drillDisk{size: 100 << 30, free: 2*p.PreviewSeedBytes - 1} }
+				free := (10 << 30) + 2*p.PreviewSeedBytes
+				if tc.scenario == "other_restore" {
+					free--
+				}
+				b.runner.DrillDisk = func() drillDisk { return drillDisk{size: 100 << 30, free: free} }
 			case "disk_shrank":
-				b.runner.DrillDisk = func() drillDisk { return drillDisk{size: 100 << 30, free: p.PreviewSeedBytes - 1} }
+				b.runner.DrillDisk = func() drillDisk { return drillDisk{size: 100 << 30, free: (10 << 30) + p.PreviewSeedBytes - 1} }
 			case "load_failed":
 				b.loadFails = true
 			case "became_shared":
@@ -242,6 +247,44 @@ func TestPreviewMySQLAndMariaDBLogins(t *testing.T) {
 					t.Fatal("root reset, enumeration, account drops and verification must precede link creation")
 				}
 			})
+		}
+	}
+}
+
+func TestPreviewUnsafeStartup(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		cmd, entry []string
+		env        map[string]string
+		want       string
+	}{
+		{"shell", []string{"sh", "-c", "POSTGRES_HOST_AUTH_METHOD=trust exec docker-entrypoint.sh postgres"}, nil, nil, "sh -c"},
+		{"env bash", nil, []string{"/usr/bin/env", "/bin/bash", "-ec", "POSTGRES_INITDB_ARGS=--auth=trust postgres"}, nil, "bash -c"},
+		{"split", []string{"-c", "postgres"}, []string{"/bin/sh"}, nil, "sh -c"},
+		{"shell options", []string{"bash", "-o", "pipefail", "-c", "postgres"}, nil, nil, "bash -c"},
+		{"ash", []string{"/bin/ash", "-c", "exec postgres"}, nil, nil, "ash -c"},
+		{"dash", []string{"dash", "-c", "postgres"}, nil, nil, "dash -c"},
+		{"zsh", nil, []string{"zsh", "-c", "postgres"}, nil, "zsh -c"},
+		{"assignment", []string{"env", "OPTS=abc", "postgres"}, nil, nil, "OPTS"},
+		{"variable", nil, []string{"docker-entrypoint.sh", "$OPTS"}, map[string]string{"OPTS": "--skip-grant-tables"}, "$"},
+		{"quoted", []string{"postgres", "-c'hba_file=/x'"}, nil, nil, "hba_file"},
+		{"env value", nil, nil, map[string]string{"OPTS": "--skip-grant-tables"}, "--skip-grant-tables"},
+		{"wrapped option", nil, nil, map[string]string{"OPTS": "--option='--plugin-load-add=something'"}, "--plugin-load-add"},
+		{"config", []string{"postgres", "-c", "config_file=/tmp/file"}, nil, nil, "config_file"},
+		{"underscore", []string{"mysqld", "--skip_grant_tables"}, nil, nil, "--skip-grant-tables"},
+		{"outside WAL", nil, nil, map[string]string{"POSTGRES_INITDB_WALDIR": "/var/lib/postgresql/data/../wal"}, "POSTGRES_INITDB_WALDIR"},
+		{"inside WAL", nil, nil, map[string]string{"POSTGRES_INITDB_WALDIR": "/var/lib/postgresql/data/wal"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			app := &resourcev1.Container{Image: "postgres:17", Command: tc.cmd, Entrypoint: tc.entry, Env: tc.env, Mounts: []*resourcev1.Mount{{Source: &resourcev1.Mount_Volume{Volume: "data"}, Target: "/var/lib/postgresql/data"}}}
+			if got := PreviewAuthSetting(app); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+	for _, flag := range []string{"--init-file", "--plugin-load", "--plugin-load-add", "--defaults-file", "--defaults-extra-file", "--skip-gr", "--skip-grant", "--skip-grant-tabl"} {
+		if got := PreviewAuthSetting(&resourcev1.Container{Command: []string{"mysqld", flag + "=ignored"}}); got != flag {
+			t.Errorf("%s: got %q", flag, got)
 		}
 	}
 }

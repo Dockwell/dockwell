@@ -458,7 +458,7 @@ func (r *Runner) seedDump(ctx context.Context, s Seed, t volume.Target, m *Manif
 		// Pass the image's initialization settings, never unrelated app
 		// secrets, client connection overrides or the link passwords.
 		settings = map[string]string{}
-		for _, key := range []string{"PGDATA", "PGPORT", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "POSTGRES_INITDB_WALDIR", "MYSQL_ROOT_PASSWORD", "MYSQL_DATABASE", "MARIADB_ROOT_PASSWORD", "MARIADB_DATABASE", "LANG", "LC_ALL", "TZ"} {
+		for _, key := range []string{"PGDATA", "PGPORT", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB", "MYSQL_ROOT_PASSWORD", "MYSQL_DATABASE", "MARIADB_ROOT_PASSWORD", "MARIADB_DATABASE", "LANG", "LC_ALL", "TZ"} {
 			if v, ok := app.GetEnv()[key]; ok {
 				settings[key] = v
 			}

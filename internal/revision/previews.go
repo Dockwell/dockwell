@@ -1469,6 +1469,7 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 	if err := e.previewSeeds(ctx, in, &src, serviceEdits, createdVolumes, res); err != nil {
 		return nil, nil, nil, err
 	}
+	wirePreviewLinks(&src, serviceEdits, generatedLinkSecrets, generatedLinkVars, passwordSecrets)
 	if err := previewDatabaseCredentials(in, &src, serviceEdits, generatedLinkSecrets, &linkEdits); err != nil {
 		return nil, nil, nil, err
 	}
@@ -1534,40 +1535,6 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 			})
 		}
 	}
-	// Wire rebuilt preview link secrets/variables back onto included preview services
-	// that referenced those names in the source environment.
-	if len(generatedLinkSecrets) > 0 || len(generatedLinkVars) > 0 {
-		srcByName := make(map[string]*resourcev1.Service, len(src.services))
-		for _, entry := range src.services {
-			srcByName[entry.rec.Name] = entry.spec
-		}
-		for i := range serviceEdits {
-			dstSvc := serviceEdits[i].Spec.(*resourcev1.Service)
-			orig := srcByName[serviceEdits[i].Ref.Name]
-			if orig == nil {
-				continue
-			}
-			for as, secName := range orig.GetSecrets() {
-				actual := cmp.Or(secName, as)
-				if generatedLinkSecrets[actual] && dstSvc.GetSecrets()[as] == "" && (serviceEdits[i].Restore == nil || !passwordSecrets[actual]) {
-					if dstSvc.Secrets == nil {
-						dstSvc.Secrets = map[string]string{}
-					}
-					dstSvc.Secrets[as] = secName
-				}
-			}
-			for as, varName := range orig.GetVariables() {
-				actual := cmp.Or(varName, as)
-				if generatedLinkVars[actual] {
-					if dstSvc.Variables == nil {
-						dstSvc.Variables = map[string]string{}
-					}
-					dstSvc.Variables[as] = varName
-				}
-			}
-		}
-	}
-
 	// 6. Concrete preview routes under the policy's zone, checking collisions before publishing.
 	slices.SortFunc(src.routes, func(a, b loadedRes[*resourcev1.Route]) int {
 		return cmp.Compare(a.rec.Name, b.rec.Name)
@@ -1758,6 +1725,44 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 	edits = append(edits, routeEdits...)
 	edits = append(edits, dropEdits...)
 	return edits, notes, res, nil
+}
+
+// wirePreviewLinks restores link bindings on included preview services
+// that referenced those names in the source environment.
+func wirePreviewLinks(src *loadedSource, serviceEdits []Edit, generatedLinkSecrets, generatedLinkVars, passwordSecrets map[string]bool) {
+	if len(generatedLinkSecrets) == 0 && len(generatedLinkVars) == 0 {
+		return
+	}
+	srcByName := make(map[string]*resourcev1.Service, len(src.services))
+	for _, entry := range src.services {
+		srcByName[entry.rec.Name] = entry.spec
+	}
+	for i := range serviceEdits {
+		dstSvc := serviceEdits[i].Spec.(*resourcev1.Service)
+		orig := srcByName[serviceEdits[i].Ref.Name]
+		if orig == nil {
+			continue
+		}
+		seeded := previewSeeded(&serviceEdits[i], src.priorServices[serviceEdits[i].Ref.Name], generatedLinkSecrets)
+		for as, secName := range orig.GetSecrets() {
+			actual := cmp.Or(secName, as)
+			if generatedLinkSecrets[actual] && dstSvc.GetSecrets()[as] == "" && (!seeded || !passwordSecrets[actual]) {
+				if dstSvc.Secrets == nil {
+					dstSvc.Secrets = map[string]string{}
+				}
+				dstSvc.Secrets[as] = secName
+			}
+		}
+		for as, varName := range orig.GetVariables() {
+			actual := cmp.Or(varName, as)
+			if generatedLinkVars[actual] {
+				if dstSvc.Variables == nil {
+					dstSvc.Variables = map[string]string{}
+				}
+				dstSvc.Variables[as] = varName
+			}
+		}
+	}
 }
 
 // previewServiceExclusionReason returns a fact-consequence-fix note explaining

@@ -245,6 +245,7 @@ describe("App · Previews tab (ADR 0139)", () => {
         { service: "orders", backupId: "bkp_verified", takenAt: timestampFromDate(new Date(Date.now() - 60000)) },
         { service: "catalog", emptyReason: "update_agent" },
         { service: "users", emptyReason: "login_verification_failed" },
+        { service: "users", emptyReason: "external_database" },
         { service: "warehouse", pending: true },
         { service: "mysql", emptyReason: "unsafe_setting:--skip-grant-tables" },
       ],
@@ -306,6 +307,8 @@ describe("App · Previews tab (ADR 0139)", () => {
     expect(screen.getByText("Recently closed")).toBeVisible();
     expect(screen.getByText("Old merged PR")).toBeVisible();
     expect(screen.getByTitle("bkp_verified")).toHaveTextContent(/staging backup ·/);
+    expect(screen.getAllByText("users")).toHaveLength(2);
+    expect(screen.getByText("Empty · Database in another environment")).toBeVisible();
     expect(screen.getByText("Empty · Agent update needed")).toBeVisible();
     expect(screen.getByRole("link", { name: "Server updates" })).toHaveAttribute("href", `/servers/${SERVER}/updates`);
     expect(screen.getByText("Empty · Incompatible setting --skip-grant-tables")).toBeVisible();

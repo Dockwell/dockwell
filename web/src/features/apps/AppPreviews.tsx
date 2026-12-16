@@ -813,7 +813,10 @@ function PreviewCard({
             ? t`Incompatible setting ${setting}`
             : (seedReasons[s.emptyReason] ?? t`Backup unavailable`);
           return (
-            <div className="preview-card-fact" key={s.service}>
+            <div
+              className="preview-card-fact"
+              key={s.emptyReason === "external_database" ? `link/${s.service}` : s.service}
+            >
               <dt>
                 <Trans>Database</Trans> · <code className="code-sm">{s.service}</code>
               </dt>
