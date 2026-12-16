@@ -4938,4 +4938,8 @@ message PreviewSleepState {
   bool asleep = 2;
   google.protobuf.Timestamp last_request = 3;
   google.protobuf.Timestamp sleeps_at = 4;
+  // manual_stop, health_failed or over_budget. Empty during normal operation.
+  string sleep_reason = 5;
+  uint64 sleep_required_bytes = 6;
+  uint32 sleep_allocation_gib = 7;
 }

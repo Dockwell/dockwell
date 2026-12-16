@@ -11,14 +11,27 @@ import (
 	"github.com/dockwell/dockwell/internal/docker"
 )
 
+// PreviewTraffic pairs per-host counters with the Caddy configuration that
+// owns them. Reloads replace every counter, even for an unchanged route.
+type PreviewTraffic struct {
+	Counts     map[string]uint64
+	Generation string
+}
+
+// Active reports whether a host received requests since the preceding scrape.
+func (t PreviewTraffic) Active(host, generation string, previous uint64) bool {
+	n := t.Counts[host]
+	return n != 0 && (t.Generation != generation || n != previous)
+}
+
 // PreviewRequests reads cumulative request counts. A failed scrape must not
 // be taken as evidence that every preview has been idle.
-func (m *Manager) PreviewRequests(ctx context.Context) (map[string]uint64, error) {
+func (m *Manager) PreviewRequests(ctx context.Context) (PreviewTraffic, error) {
 	p, ok := m.Proxy.(interface {
-		PreviewRequests(context.Context) (map[string]uint64, error)
+		PreviewRequests(context.Context) (PreviewTraffic, error)
 	})
 	if !ok {
-		return nil, errors.New("the ingress doesn't report request counts")
+		return PreviewTraffic{}, errors.New("the ingress doesn't report request counts")
 	}
 	return p.PreviewRequests(ctx)
 }

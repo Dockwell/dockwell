@@ -315,6 +315,10 @@ message Preview {
   google.protobuf.Timestamp last_request = 42;
   // Next idle sleep deadline. Absent when asleep or idle sleep is off.
   google.protobuf.Timestamp sleeps_at = 43;
+  // manual_stop, health_failed or over_budget. Empty during normal operation.
+  string sleep_reason = 44;
+  uint64 sleep_required_bytes = 45;
+  uint32 sleep_allocation_gib = 46;
 }
 
 // PreviewSeed describes a verified seed or explains why the database started empty.

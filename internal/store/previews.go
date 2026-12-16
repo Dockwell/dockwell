@@ -842,12 +842,15 @@ type PreviewPlacement struct {
 	Server, Project, Environment, Source string
 }
 
-// PreviewPlacements lists only preview services at their current deployment.
+// PreviewPlacements includes every open generation with placed services.
+// Keep the preceding live revision while its replacement is pending or failed.
 func (t *Tx) PreviewPlacements(ctx context.Context) ([]PreviewPlacement, error) {
 	rows, err := t.query(ctx, `SELECT DISTINCT d.server_id,p.project_id,p.environment_id,p.source_environment_id
  FROM previews p JOIN resources r ON r.scope=p.environment_id AND r.kind='service'
- JOIN deployments d ON d.resource_id=r.id AND d.revision=r.revision
- WHERE p.state IN ('active','deploying') AND d.state=? ORDER BY d.server_id,p.project_id,p.environment_id`, DeploymentLive)
+ JOIN deployments d ON d.resource_id=r.id
+ JOIN revisions v ON v.resource_id=r.id AND v.number=d.revision AND v.spec IS NOT NULL
+ WHERE p.state NOT IN (?,?) AND (d.state IN (?,?) OR (d.state=? AND d.revision=r.revision))
+ ORDER BY d.server_id,p.project_id,p.environment_id`, PreviewClosed, PreviewExpired, DeploymentLive, DeploymentPending, DeploymentFailed)
 	if err != nil {
 		return nil, err
 	}

@@ -38409,6 +38409,15 @@ components:
                     description: Next idle sleep deadline. Absent when asleep or idle
                         sleep is off.
                     format: date-time
+                sleepReason:
+                    type: string
+                    description: manual_stop, health_failed or over_budget. Empty
+                        during normal operation.
+                sleepRequiredBytes:
+                    type: string
+                sleepAllocationGib:
+                    type: integer
+                    format: uint32
             description: Preview describes one preview generation, active or closed
                 as a tombstone.
         PreviewBackupResponse:

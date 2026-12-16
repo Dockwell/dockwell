@@ -466,6 +466,7 @@ export function AppPreviews() {
               mayRedeploy={mayRedeploy}
               mayPower={p.asleep ? mayWake : maySleep}
               onPower={() => void handlePower(p)}
+              onEditRules={mayPlanPolicy.allowed ? () => setEditingRules(true) : undefined}
               onApprove={() => setApproving(p)}
               onClose={() => void handleClose(p)}
               onRedeploy={() => void handleRedeploy(p)}
@@ -554,6 +555,7 @@ function PreviewCard({
   mayRedeploy,
   mayPower,
   onPower,
+  onEditRules,
   onApprove,
   onClose,
   onRedeploy,
@@ -568,6 +570,7 @@ function PreviewCard({
   mayClose: { allowed: boolean; off: { disabled?: boolean; title?: string } };
   mayPower: { off: { disabled?: boolean; title?: string } };
   onPower: () => void;
+  onEditRules: (() => void) | undefined;
   mayRedeploy: { allowed: boolean; off: { disabled?: boolean; title?: string } };
   onApprove: () => void;
   onClose: () => void;
@@ -745,6 +748,26 @@ function PreviewCard({
       : t`More actions for preview ${preview.branch}`;
 
   const sleepsAt = preview.sleepsAt ? formatClock(timestampDate(preview.sleepsAt), i18n.locale) : "";
+  const overBudget = preview.sleepReason === "over_budget";
+  const required = i18n.number(Number(preview.sleepRequiredBytes) / 2 ** 30, {
+    maximumFractionDigits: 2,
+    roundingMode: "ceil",
+  });
+  const allocation = preview.sleepAllocationGib;
+  const activity = () => {
+    switch (preview.sleepReason) {
+      case "manual_stop":
+        return t`Stopped by a person. Start it to wake`;
+      case "health_failed":
+        return t`Asleep. Health checks failed during wake`;
+      case "over_budget":
+        return preview.asleep
+          ? t`Can't wake: needs ${required} GiB, allocation is ${allocation} GiB`
+          : t`Won't sleep: needs ${required} GiB, allocation is ${allocation} GiB`;
+      default:
+        return preview.asleep ? t`Asleep, wakes on request` : sleepsAt ? t`Awake, sleeps at ${sleepsAt}` : t`Awake`;
+    }
+  };
   const created = preview.createdAt ? time.ago(timestampDate(preview.createdAt), Date.now()) : "";
   const expires = preview.expiresAt ? formatDay(timestampDate(preview.expiresAt), i18n.locale) : "";
 
@@ -881,7 +904,11 @@ function PreviewCard({
           );
         })}
 
-        {preview.state === PreviewState.ACTIVE ? (
+        {preview.state === PreviewState.ACTIVE ||
+        preview.asleep ||
+        preview.sleepReason ||
+        preview.lastRequest ||
+        sleepsAt ? (
           <div className="preview-card-fact">
             <dt>
               <Trans>Last activity</Trans>
@@ -890,9 +917,12 @@ function PreviewCard({
               <span>
                 {preview.lastRequest ? time.ago(timestampDate(preview.lastRequest), Date.now()) : t`No requests yet`}
               </span>
-              <span className="preview-card-meta">
-                {preview.asleep ? t`Asleep, wakes on request` : sleepsAt ? t`Awake, sleeps at ${sleepsAt}` : t`Awake`}
-              </span>
+              <span className="preview-card-meta">{activity()}</span>
+              {overBudget && onEditRules ? (
+                <Button size="sm" variant="secondary" onClick={onEditRules}>
+                  <Trans>Edit rules</Trans>
+                </Button>
+              ) : null}
             </dd>
           </div>
         ) : null}

@@ -17,20 +17,31 @@ import (
 	"github.com/dockwell/dockwell/internal/buildinfo"
 	"github.com/dockwell/dockwell/internal/control/agentapi"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
+	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/container"
 	"github.com/dockwell/dockwell/internal/resource/service"
 )
 
-type previewDomains struct{ routes chan string }
+type previewDomains struct {
+	routes chan string
+	dial   string
+}
 
-func (previewDomains) Domains() []*dockwellv1.DomainStatus                        { return nil }
-func (previewDomains) Ingress() *dockwellv1.IngressStatus                         { return nil }
-func (previewDomains) DomainsChanged() <-chan struct{}                            { return nil }
-func (previewDomains) PreviewRequests(context.Context) (map[string]uint64, error) { return nil, nil }
+func (*previewDomains) Domains() []*dockwellv1.DomainStatus { return nil }
+func (*previewDomains) Ingress() *dockwellv1.IngressStatus  { return nil }
+func (*previewDomains) DomainsChanged() <-chan struct{}     { return nil }
+func (*previewDomains) PreviewRequests(context.Context) (ingress.PreviewTraffic, error) {
+	return ingress.PreviewTraffic{}, nil
+}
 
-func (d previewDomains) PreviewWaker(_ context.Context, _, dial string) error {
-	d.routes <- dial
+func (d *previewDomains) PreviewWaker(_ context.Context, _, dial string) error {
+	// Like the real ingress, only publish changes. The agent repairs
+	// routes on every sample, including the initial awake sample.
+	if d.dial != dial {
+		d.dial = dial
+		d.routes <- dial
+	}
 	return nil
 }
 
@@ -72,11 +83,11 @@ func TestPreviewSleepReportedOnStreamAndReconnect(t *testing.T) {
 	if err := kept.Keep(desired.Record{Ref: resource.Ref{Kind: "route", Scope: env, Name: "web"}, Revision: 1, Spec: route}); err != nil {
 		t.Fatal(err)
 	}
-	domains := previewDomains{routes: make(chan string, 10)}
+	routes := make(chan string, 10)
 	nextRoute := func() string {
 		t.Helper()
 		select {
-		case dial := <-domains.routes:
+		case dial := <-routes:
 			return dial
 		case <-time.After(10 * time.Second):
 			t.Fatal("route did not change")
@@ -98,7 +109,7 @@ func TestPreviewSleepReportedOnStreamAndReconnect(t *testing.T) {
 		}
 		go func() {
 			defer close(done)
-			_ = agent.Run(ctx, agent.Config{Logger: slog.New(slog.DiscardHandler), Dir: dir, Identity: id, Build: buildinfo.Read(), Collector: fakeCollector(), Drivers: drivers, Desired: store, RunControl: rt, Docker: rt.Client, Domains: domains})
+			_ = agent.Run(ctx, agent.Config{Logger: slog.New(slog.DiscardHandler), Dir: dir, Identity: id, Build: buildinfo.Read(), Collector: fakeCollector(), Drivers: drivers, Desired: store, RunControl: rt, Docker: rt.Client, Domains: &previewDomains{routes: routes}})
 		}()
 		stop := func() { cancel(); <-done }
 		t.Cleanup(stop)
@@ -132,7 +143,8 @@ func TestPreviewSleepReportedOnStreamAndReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	await(first, false)
-	if nextRoute() == "" {
+	firstDial := nextRoute()
+	if firstDial == "" {
 		t.Fatal("sleep did not install the waker")
 	}
 	stop()
@@ -140,6 +152,9 @@ func TestPreviewSleepReportedOnStreamAndReconnect(t *testing.T) {
 	second, _ := run()
 	await(second, true)
 	dial := nextRoute()
+	if dial != firstDial {
+		t.Fatalf("restart changed the waker from %s to %s", firstDial, dial)
+	}
 	// Remove the control listener, including the current mTLS connection.
 	// Only the agent and its data directory remain available for the wake.
 	s.stopListener()

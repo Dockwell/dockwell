@@ -234,9 +234,13 @@ type Preview struct {
 	// Last request observed on any of the preview's routes.
 	LastRequest *timestamppb.Timestamp `protobuf:"bytes,42,opt,name=last_request,json=lastRequest,proto3" json:"last_request,omitempty"`
 	// Next idle sleep deadline. Absent when asleep or idle sleep is off.
-	SleepsAt      *timestamppb.Timestamp `protobuf:"bytes,43,opt,name=sleeps_at,json=sleepsAt,proto3" json:"sleeps_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SleepsAt *timestamppb.Timestamp `protobuf:"bytes,43,opt,name=sleeps_at,json=sleepsAt,proto3" json:"sleeps_at,omitempty"`
+	// manual_stop, health_failed or over_budget. Empty during normal operation.
+	SleepReason        string `protobuf:"bytes,44,opt,name=sleep_reason,json=sleepReason,proto3" json:"sleep_reason,omitempty"`
+	SleepRequiredBytes uint64 `protobuf:"varint,45,opt,name=sleep_required_bytes,json=sleepRequiredBytes,proto3" json:"sleep_required_bytes,omitempty"`
+	SleepAllocationGib uint32 `protobuf:"varint,46,opt,name=sleep_allocation_gib,json=sleepAllocationGib,proto3" json:"sleep_allocation_gib,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *Preview) Reset() {
@@ -568,6 +572,27 @@ func (x *Preview) GetSleepsAt() *timestamppb.Timestamp {
 		return x.SleepsAt
 	}
 	return nil
+}
+
+func (x *Preview) GetSleepReason() string {
+	if x != nil {
+		return x.SleepReason
+	}
+	return ""
+}
+
+func (x *Preview) GetSleepRequiredBytes() uint64 {
+	if x != nil {
+		return x.SleepRequiredBytes
+	}
+	return 0
+}
+
+func (x *Preview) GetSleepAllocationGib() uint32 {
+	if x != nil {
+		return x.SleepAllocationGib
+	}
+	return 0
 }
 
 // PreviewSeed describes a verified seed or explains why the database started empty.
@@ -2760,7 +2785,7 @@ var File_dockwell_v1_preview_proto protoreflect.FileDescriptor
 
 const file_dockwell_v1_preview_proto_rawDesc = "" +
 	"\n" +
-	"\x19dockwell/v1/preview.proto\x12\vdockwell.v1\x1a&dockwell/resource/v1alpha1/specs.proto\x1a\x18dockwell/v1/change.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd4\r\n" +
+	"\x19dockwell/v1/preview.proto\x12\vdockwell.v1\x1a&dockwell/resource/v1alpha1/specs.proto\x1a\x18dockwell/v1/change.proto\x1a\x19dockwell/v1/options.proto\x1a\x1cgoogle/api/annotations.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xdb\x0e\n" +
 	"\aPreview\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -2814,7 +2839,10 @@ const file_dockwell_v1_preview_proto_rawDesc = "" +
 	"\x04seed\x18( \x03(\v2\x18.dockwell.v1.PreviewSeedR\x04seed\x12\x16\n" +
 	"\x06asleep\x18) \x01(\bR\x06asleep\x12=\n" +
 	"\flast_request\x18* \x01(\v2\x1a.google.protobuf.TimestampR\vlastRequest\x127\n" +
-	"\tsleeps_at\x18+ \x01(\v2\x1a.google.protobuf.TimestampR\bsleepsAt\"\xb8\x01\n" +
+	"\tsleeps_at\x18+ \x01(\v2\x1a.google.protobuf.TimestampR\bsleepsAt\x12!\n" +
+	"\fsleep_reason\x18, \x01(\tR\vsleepReason\x120\n" +
+	"\x14sleep_required_bytes\x18- \x01(\x04R\x12sleepRequiredBytes\x120\n" +
+	"\x14sleep_allocation_gib\x18. \x01(\rR\x12sleepAllocationGib\"\xb8\x01\n" +
 	"\vPreviewSeed\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12\x1b\n" +
 	"\tbackup_id\x18\x02 \x01(\tR\bbackupId\x125\n" +

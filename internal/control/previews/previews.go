@@ -888,10 +888,21 @@ func (h *Handler) PlanPreviewPolicy(ctx context.Context, req *connect.Request[do
 			summary = "Disable previews on " + srcEnv.Name
 		}
 	}
+	var notes []revision.Note
+	if policy.GetEnabled() {
+		if err := h.db.View(ctx, func(tx *store.Tx) error {
+			var err error
+			notes, err = h.engine.PreviewPolicyNotes(ctx, tx, edits[0].Ref, srcEnv.ID, policy)
+			return err
+		}); err != nil {
+			return nil, mapEngineErr(err)
+		}
+	}
 	plan, err := h.engine.Propose(ctx, revision.Proposal{
 		Summary: summary,
 		Actor:   who.Actor,
 		Via:     who.Via,
+		Notes:   notes,
 		Edits:   edits,
 	})
 	if err != nil {
@@ -1334,11 +1345,14 @@ func (h *Handler) enrichedPreviewProto(ctx context.Context, p store.Preview, tre
 			}
 			out.Seed = append(out.Seed, result)
 		}
-		if p.State == store.PreviewActive {
+		if !store.PreviewIsClosed(p.State) {
 			if state, err := readSleep(ctx, tx, p.EnvironmentID); err == nil {
 				out.Asleep = state.GetAsleep()
 				out.LastRequest = state.GetLastRequest()
 				out.SleepsAt = state.GetSleepsAt()
+				out.SleepReason = state.GetSleepReason()
+				out.SleepRequiredBytes = state.GetSleepRequiredBytes()
+				out.SleepAllocationGib = state.GetSleepAllocationGib()
 			}
 		}
 		a, err := tx.LatestPreviewAuthorization(ctx, p.ID, p.Generation, targetCommit)

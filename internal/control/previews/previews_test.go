@@ -821,3 +821,43 @@ func TestPreviewRedeployRefusedWhileClosing(t *testing.T) {
 		}
 	}
 }
+
+func TestPreviewPolicyWarnsAboutAllocation(t *testing.T) {
+	ctx := t.Context()
+	fx := setupControlPreviews(t)
+	var env scope.Environment
+	if err := fx.db.View(ctx, func(tx *store.Tx) error {
+		tree, err := scope.Load(ctx, tx)
+		if err != nil {
+			return err
+		}
+		_, env, err = tree.Resolve("shop", "staging")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := fx.eng.Propose(ctx, revision.Proposal{Summary: "Add another service", Actor: "admin", Edits: []revision.Edit{{
+		Ref:     resource.Ref{Kind: service.Kind, Scope: env.ID, Name: "worker"},
+		Spec:    &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{Image: "nginx:1.27", Resources: &resourcev1.Resources{Memory: "1G"}}}},
+		Servers: []string{"srv_1"},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.eng.Apply(ctx, p.Change); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := fx.h.PlanPreviewPolicy(ctx, connect.NewRequest(&dockwellv1.PlanPreviewPolicyRequest{
+		Project: "shop", Id: "staging", Enabled: true, Server: "srv-1", Zone: "preview.example.com", DnsProvider: "cf", MemoryGib: 1,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := resp.Msg.GetChange().GetPlan().GetNotes()
+	for _, n := range notes {
+		if n.GetReason() == "preview_over_budget" && strings.Contains(n.GetMessage(), "1.5 GiB") {
+			return
+		}
+	}
+	t.Fatalf("missing warning about allocation: %v", notes)
+}

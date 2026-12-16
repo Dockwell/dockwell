@@ -681,7 +681,9 @@ func Run(ctx context.Context, cfg Config) error {
 				cfg.Logger.Error("cannot read preview sleep state", "error", err)
 			} else {
 				cfg.previews = previews
-				wg.Go(func() { previews.run(ctx) })
+				previews.parent = ctx
+				previews.manageLoop()
+				defer previews.shutdown()
 			}
 		}
 	}

@@ -11,6 +11,8 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+
+	"github.com/dockwell/dockwell/internal/ingress"
 )
 
 // Only the public host reaches the loopback server. In particular neither the
@@ -52,19 +54,23 @@ func withoutWaker(raw json.RawMessage) (json.RawMessage, string) {
 
 // PreviewRequests uses Caddy's per-host Prometheus counters on its private
 // admin socket. Sum only the terminal proxy's series, once per request.
-func (c *Caddy) PreviewRequests(ctx context.Context) (map[string]uint64, error) {
+func (c *Caddy) PreviewRequests(ctx context.Context) (ingress.PreviewTraffic, error) {
 	if err := c.previewMetrics(ctx); err != nil {
-		return nil, err
+		return ingress.PreviewTraffic{}, err
 	}
 	body, _, err := c.call(ctx, http.MethodGet, "/metrics", nil, nil)
 	if err != nil {
-		return nil, err
+		return ingress.PreviewTraffic{}, err
 	}
 	if len(body) >= maxConfigFile {
-		return nil, errors.New("the request counts from Caddy were truncated")
+		return ingress.PreviewTraffic{}, errors.New("the request counts from Caddy were truncated")
 	}
-	counts := map[string]uint64{}
+	traffic := ingress.PreviewTraffic{Counts: map[string]uint64{}}
 	for raw := range bytes.Lines(body) {
+		if value, ok := bytes.CutPrefix(raw, []byte("caddy_config_last_reload_success_timestamp_seconds ")); ok {
+			traffic.Generation = strings.TrimSpace(string(value))
+			continue
+		}
 		if !bytes.HasPrefix(raw, []byte("caddy_http_requests_total{")) {
 			continue
 		}
@@ -79,11 +85,11 @@ func (c *Caddy) PreviewRequests(ctx context.Context) (map[string]uint64, error) 
 		host, _, _ = strings.Cut(host, `"`)
 		n, err := strconv.ParseFloat(value, 64)
 		if err != nil {
-			return nil, err
+			return ingress.PreviewTraffic{}, err
 		}
-		counts[strings.ToLower(host)] += uint64(n)
+		traffic.Counts[strings.ToLower(host)] += uint64(n)
 	}
-	return counts, nil
+	return traffic, nil
 }
 
 // Existing installations keep their last Caddy config across upgrades. Enable

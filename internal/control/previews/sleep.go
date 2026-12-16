@@ -21,6 +21,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/revision"
+	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -84,6 +85,13 @@ func (h *Handler) RunSleep(ctx context.Context) {
 			}
 			continue
 		case <-tick.C:
+			enabled, err := h.hasPreviewPolicy(ctx)
+			if err != nil {
+				h.logger.Warn("cannot read preview policies", "error", err)
+			}
+			if !enabled {
+				continue
+			}
 		case <-h.sleep.refreshNeeded:
 		}
 		desired, err := h.allocations(ctx)
@@ -112,6 +120,30 @@ func (h *Handler) RunSleep(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// Explicit refreshes still deliver teardown and reconnect updates even
+// after the last policy is disabled.
+func (h *Handler) hasPreviewPolicy(ctx context.Context) (bool, error) {
+	enabled := false
+	err := h.db.View(ctx, func(tx *store.Tx) error {
+		envs, err := tx.ListKind(ctx, string(scope.EnvironmentKind))
+		if err != nil {
+			return err
+		}
+		for _, r := range envs {
+			var env resourcev1.Environment
+			if err := proto.Unmarshal(r.Spec, &env); err != nil {
+				return err
+			}
+			if env.GetPreviews().GetEnabled() {
+				enabled = true
+				break
+			}
+		}
+		return nil
+	})
+	return enabled, err
 }
 
 func (h *Handler) allocations(ctx context.Context) (map[string]*agentv1.PreviewAllocations, error) {
@@ -247,7 +279,7 @@ func (h *Handler) saveReport(ctx context.Context, tx *store.Tx, server string, p
 		if state.GetAsleep() {
 			action = ActionSlept
 		}
-		actor := revision.By{}
+		actor := revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic}
 		if row.Environment == manual {
 			actor = who
 		}

@@ -125,7 +125,13 @@ func (h *Handler) formatPreviewComment(p store.Preview, marker, idle string) str
 			}
 		}
 		if d, err := time.ParseDuration(idle); err == nil {
-			fmt.Fprintf(&b, "\nSleeps after %g minutes without a request. Open a link to wake it.\n", d.Minutes())
+			duration := fmt.Sprintf("%g minutes", d.Minutes())
+			if d == time.Hour {
+				duration = "1 hour"
+			} else if d%time.Hour == 0 {
+				duration = fmt.Sprintf("%g hours", d.Hours())
+			}
+			fmt.Fprintf(&b, "\nSleeps after %s without a request. Open a link to wake it.\n", duration)
 		} else if idle == "off" {
 			b.WriteString("\nIdle sleep is off.\n")
 		}

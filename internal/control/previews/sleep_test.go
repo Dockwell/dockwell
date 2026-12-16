@@ -4,6 +4,7 @@ package previews
 
 import (
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,7 +12,9 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/revision"
+	"github.com/dockwell/dockwell/internal/scope"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
@@ -49,9 +52,17 @@ func TestPreviewSleepReportScopeActivityAndReconnect(t *testing.T) {
 			}
 			for action, actor := range map[string]string{ActionSlept: "mira", ActionWoke: revision.SystemActor} {
 				events, err := tx.EventsOfAction(ctx, action)
-				if err != nil || len(events) != 1 || events[0].Actor != actor {
+				if err != nil || len(events) != 1 || events[0].Actor != actor || action == ActionWoke && events[0].Surface != store.SurfaceAutomatic {
 					t.Fatalf("events for %s: %v, %v", action, events, err)
 				}
+			}
+			sleeping.Asleep = true
+			if err := h.saveReport(ctx, tx, "srv_a", rows, report, "", revision.By{}); err != nil {
+				return err
+			}
+			events, err := tx.EventsOfAction(ctx, ActionSlept)
+			if err != nil || len(events) != 2 || (events[0].Surface != store.SurfaceAutomatic && events[1].Surface != store.SurfaceAutomatic) {
+				t.Fatalf("automatic sleep attribution: %+v, %v", events, err)
 			}
 			if err := h.saveReport(ctx, tx, "srv_a", rows, &agentv1.PreviewSleep{}, "", revision.By{}); err != nil {
 				return err
@@ -62,6 +73,48 @@ func TestPreviewSleepReportScopeActivityAndReconnect(t *testing.T) {
 			return nil
 		}); err != nil {
 			t.Fatal(err)
+		}
+	})
+}
+
+func TestPreviewCommentSleepDuration(t *testing.T) {
+	h := &Handler{}
+	for raw, want := range map[string]string{"10m": "10 minutes", "60m": "1 hour", "24h": "24 hours"} {
+		got := h.formatPreviewComment(store.Preview{State: store.PreviewActive}, "", raw)
+		if !strings.Contains(got, "Sleeps after "+want+" without a request.") {
+			t.Errorf("%s: %s", raw, got)
+		}
+	}
+}
+
+func TestPlacementPollingOnlyWithEnabledPolicy(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		ctx := t.Context()
+		h := New(nil, nil, db, slog.New(slog.DiscardHandler))
+		if enabled, err := h.hasPreviewPolicy(ctx); err != nil || enabled {
+			t.Fatalf("empty project: %t, %v", enabled, err)
+		}
+		for _, enabled := range []bool{true, false} {
+			if err := db.Revise(ctx, func(tx *store.RevisionTx) error {
+				spec, err := proto.Marshal(&resourcev1.Environment{Previews: &resourcev1.PreviewPolicy{Enabled: enabled}})
+				if err != nil {
+					return err
+				}
+				at := time.Now()
+				if enabled {
+					if err := tx.CreateChange(ctx, store.Change{ID: "chg_rules", Summary: "Preview rules", Actor: "mira", State: store.ChangeApplying, Fingerprint: "f", Plan: []byte("{}"), CreatedAt: at}); err != nil {
+						return err
+					}
+				}
+				_, err = tx.AddRevision(ctx, store.NewRevision{ID: "env_staging", Scope: "prj_1", Kind: string(scope.EnvironmentKind), Name: "staging", Spec: spec, Change: "chg_rules", At: at})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := h.hasPreviewPolicy(ctx); err != nil || got != enabled {
+				t.Fatalf("enabled=%t: %t, %v", enabled, got, err)
+			}
 		}
 	})
 }

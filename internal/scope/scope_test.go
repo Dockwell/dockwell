@@ -108,3 +108,12 @@ func TestPreviewSleepAfterBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestPreviewMemoryBounds(t *testing.T) {
+	for _, gib := range []uint32{0, 1, 32, 33, 1<<32 - 1} {
+		env := &resourcev1.Environment{Previews: &resourcev1.PreviewPolicy{MemoryGib: gib}}
+		if err := (EnvironmentType{}).Validate(env); (err == nil) != (gib <= 32) {
+			t.Fatalf("memory %d GiB: %v", gib, err)
+		}
+	}
+}

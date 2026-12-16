@@ -24,6 +24,7 @@ import (
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/connection"
+	"github.com/dockwell/dockwell/internal/resource/container"
 	"github.com/dockwell/dockwell/internal/resource/network"
 	"github.com/dockwell/dockwell/internal/resource/service"
 	"github.com/dockwell/dockwell/internal/resource/variable"
@@ -1732,6 +1733,11 @@ func (e *Engine) buildPreviewAllowlist(ctx context.Context, in buildPreviewInput
 
 	edits = append(edits, volumeEdits...)
 	edits = append(edits, linkEdits...)
+	var required int64
+	for i := range serviceEdits {
+		required += previewMemory(serviceEdits[i].Spec.(*resourcev1.Service))
+	}
+	notes = append(notes, previewMemoryNotes(envEdit.Ref, in.Policy, required)...)
 	edits = append(edits, serviceEdits...)
 	edits = append(edits, routeEdits...)
 	edits = append(edits, dropEdits...)
@@ -1774,6 +1780,71 @@ func wirePreviewLinks(src *loadedSource, serviceEdits []Edit, generatedLinkSecre
 			}
 		}
 	}
+}
+
+func previewMemory(s *resourcev1.Service) int64 {
+	// Invalid limits are reported by service validation.
+	n, _ := container.ParseMemory(cmp.Or(s.GetApp().GetResources().GetMemory(), "512M"))
+	return n
+}
+
+func previewMemoryNotes(ref resource.Ref, policy *resourcev1.PreviewPolicy, required int64) []Note {
+	limit := cmp.Or(policy.GetMemoryGib(), 4)
+	if required <= int64(limit)<<30 {
+		return nil
+	}
+	return []Note{{
+		Reason: "preview_over_budget", Ref: ref,
+		Message: fmt.Sprintf("This preview needs %.4g GiB and the allocation is %d GiB. It will stay awake because it cannot wake within that allocation. Raise the allocation in preview rules or lower the service memory limits.", float64(required)/(1<<30), limit),
+	}}
+}
+
+// PreviewPolicyNotes estimates the next preview from eligible source services.
+// Also check deployed generations, which may still use older memory limits.
+func (e *Engine) PreviewPolicyNotes(ctx context.Context, tx *store.Tx, ref resource.Ref, source string, policy *resourcev1.PreviewPolicy) ([]Note, error) {
+	volumes := map[string]loadedRes[*resourcev1.Volume]{}
+	vols, err := tx.ListResources(ctx, source, string(volume.Kind))
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range vols {
+		spec, err := e.decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+		if err != nil {
+			return nil, err
+		}
+		volumes[r.Name] = loadedRes[*resourcev1.Volume]{rec: r, spec: spec.(*resourcev1.Volume)}
+	}
+	open, err := tx.ListPreviews(ctx, store.PreviewFilter{SourceEnvironmentID: source})
+	if err != nil {
+		return nil, err
+	}
+	envs := []string{source}
+	for i := range open {
+		if env := open[i].EnvironmentID; env != "" {
+			envs = append(envs, env)
+		}
+	}
+	var largest int64
+	for _, env := range envs {
+		services, err := tx.ListResources(ctx, env, string(service.Kind))
+		if err != nil {
+			return nil, err
+		}
+		var required int64
+		for _, r := range services {
+			spec, err := e.decode(ctx, tx, store.InRevision(r.ID, r.Kind, r.Revision), r.Spec)
+			if err != nil {
+				return nil, err
+			}
+			svc := spec.(*resourcev1.Service)
+			if env == source && previewServiceExclusionReason(r.Name, svc, volumes) != "" {
+				continue
+			}
+			required += previewMemory(svc)
+		}
+		largest = max(largest, required)
+	}
+	return previewMemoryNotes(ref, policy, largest), nil
 }
 
 // previewServiceExclusionReason returns a fact-consequence-fix note explaining

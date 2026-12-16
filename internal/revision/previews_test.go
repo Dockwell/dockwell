@@ -1975,3 +1975,30 @@ func TestPreviewGitURLBranchValidationOfflineRoutesAndCaseNames(t *testing.T) {
 		t.Errorf("missing preview_route_omitted note for Redirect: %+v", plan7.Notes)
 	}
 }
+
+func TestPreviewPlanWarnsAboutTotalMemory(t *testing.T) {
+	f := setupPreviewEngine(t)
+	var edits []Edit
+	for _, name := range []string{"db", "web"} {
+		edits = append(edits, Edit{
+			Ref: resource.Ref{Kind: service.Kind, Scope: f.staging, Name: name},
+			Spec: &resourcev1.Service{Runs: &resourcev1.Service_App{App: &resourcev1.Container{
+				Image: "nginx:1.27", Resources: &resourcev1.Resources{Memory: "2304M"},
+			}}},
+			Servers: []string{"srv_A"},
+		})
+	}
+	apply(t, f.e, propose(t, f.e, "Add two services", edits...))
+	p, _, err := f.e.PlanPreviewOpen(t.Context(), PreviewOpenRequest{
+		ProjectID: f.projID, SourceEnvironmentID: f.staging, Branch: "too-large", Generation: 1, By: By{Actor: "alice", Via: "cli"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range p.Notes {
+		if n.Reason == "preview_over_budget" && strings.Contains(n.Message, "4.5 GiB") && strings.Contains(n.Message, "4 GiB") {
+			return
+		}
+	}
+	t.Fatalf("missing memory warning: %+v", p.Notes)
+}

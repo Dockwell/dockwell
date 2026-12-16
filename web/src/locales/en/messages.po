@@ -6288,6 +6288,9 @@ msgstr "Asleep"
 msgid "Asleep, wakes on request"
 msgstr "Asleep, wakes on request"
 
+msgid "Asleep. Health checks failed during wake"
+msgstr "Asleep. Health checks failed during wake"
+
 msgid "Assigned when deployed"
 msgstr "Assigned when deployed"
 
@@ -6348,6 +6351,9 @@ msgstr "Can't save preview rules"
 msgid "Can't wake preview"
 msgstr "Can't wake preview"
 
+msgid "Can't wake: needs {required} GiB, allocation is {allocation} GiB"
+msgstr "Can't wake: needs {required} GiB, allocation is {allocation} GiB"
+
 msgid "Capabilities"
 msgstr "Capabilities"
 
@@ -6403,6 +6409,9 @@ msgstr "Different database release"
 
 msgid "Edit"
 msgstr "Edit"
+
+msgid "Edit rules"
+msgstr "Edit rules"
 
 msgid "Empty · {reason}"
 msgstr "Empty · {reason}"
@@ -6602,6 +6611,9 @@ msgstr "Sleep"
 msgid "Sleep after"
 msgstr "Sleep after"
 
+msgid "Stopped by a person. Start it to wake"
+msgstr "Stopped by a person. Start it to wake"
+
 msgid "Storage deleted"
 msgstr "Storage deleted"
 
@@ -6628,6 +6640,9 @@ msgstr "Waiting for approval"
 
 msgid "Wake"
 msgstr "Wake"
+
+msgid "Won't sleep: needs {required} GiB, allocation is {allocation} GiB"
+msgstr "Won't sleep: needs {required} GiB, allocation is {allocation} GiB"
 
 #. placeholder {0}: preview.sourceEnvironmentName
 msgid "{0} backup · {age}"

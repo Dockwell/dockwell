@@ -188,6 +188,9 @@ func (EnvironmentType) Validate(spec proto.Message) error {
 				return errors.New("choose an idle time between 10 minutes and 24 hours, or off")
 			}
 		}
+		if p.GetMemoryGib() > 32 {
+			return errors.New("choose a preview memory allocation between 1 and 32 GiB")
+		}
 		if p.GetMaxPreviews() > 20 {
 			return fmt.Errorf("preview limit must be between 1 and 20 per project, not %d", p.GetMaxPreviews())
 		}

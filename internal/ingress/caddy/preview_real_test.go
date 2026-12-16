@@ -90,10 +90,10 @@ func TestPreviewWakerOnRealCaddy(t *testing.T) {
 	res := c.waitServing(t, host, "/")
 	_ = res.Body.Close()
 	counts, err := c.PreviewRequests(t.Context())
-	if err != nil || counts[host] == 0 {
+	if err != nil || counts.Counts[host] == 0 || counts.Generation == "" {
 		b, _, _ := c.call(t.Context(), "GET", "/metrics", nil, nil)
 		for _, l := range strings.Split(string(b), "\n") {
-			if strings.Contains(l, "requests_total{") {
+			if strings.Contains(l, "reload") {
 				t.Log(l)
 			}
 		}
@@ -137,5 +137,29 @@ func TestPreviewWakerOnRealCaddy(t *testing.T) {
 	_ = res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("restored: %v", res)
+	}
+}
+
+func TestPreviewActivityAcrossUnrelatedReloadOnRealCaddy(t *testing.T) {
+	c := startCaddy(t)
+	const host = "activity.preview.example.com"
+	r := ingress.Route{ID: "dockwell.env_activity.web", Domain: host, Preview: true, Upstreams: []string{seenApp(t)}}
+	put(t, c, r)
+	read := func() ingress.PreviewTraffic {
+		for range 4 {
+			res := c.waitServing(t, host, "/")
+			_ = res.Body.Close()
+		}
+		got, err := c.PreviewRequests(t.Context())
+		if err != nil || got.Counts[host] != 4 {
+			t.Fatalf("traffic: %+v, %v", got, err)
+		}
+		return got
+	}
+	before := read()
+	put(t, c, ingress.Route{ID: "dockwell.env_other.web", Domain: "other.preview.example.com", Preview: true, Upstreams: r.Upstreams})
+	after := read()
+	if !after.Active(host, before.Generation, before.Counts[host]) || after.Active(host, after.Generation, 4) {
+		t.Fatalf("lost activity across reload: %+v -> %+v", before, after)
 	}
 }

@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"maps"
@@ -20,18 +21,21 @@ import (
 	"github.com/dockwell/dockwell/internal/agent/desired"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
+	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/container"
+	"github.com/dockwell/dockwell/internal/resource/resourcepb"
 	"github.com/dockwell/dockwell/internal/resource/service"
 )
 
 type sleepRoutes struct {
-	counts map[string]uint64
-	dial   map[string]string
+	generation string
+	counts     map[string]uint64
+	dial       map[string]string
 }
 
-func (r *sleepRoutes) PreviewRequests(context.Context) (map[string]uint64, error) {
-	return maps.Clone(r.counts), nil
+func (r *sleepRoutes) PreviewRequests(context.Context) (ingress.PreviewTraffic, error) {
+	return ingress.PreviewTraffic{Counts: maps.Clone(r.counts), Generation: r.generation}, nil
 }
 
 func (r *sleepRoutes) PreviewWaker(_ context.Context, env, dial string) error {
@@ -104,7 +108,7 @@ func TestPreviewIdleRestartAndRequestFloodWithoutControl(t *testing.T) {
 	s.run(t, ref, sleepSpec("nginx:1.27"), nil)
 	keepPreviewRoute(t, s.store, standEnv, "first")
 	keepPreviewRoute(t, s.store, standEnv, "second")
-	routes := &sleepRoutes{map[string]uint64{}, map[string]string{}}
+	routes := &sleepRoutes{counts: map[string]uint64{}, dial: map[string]string{}}
 	m := testPreviewManager(t, s.store, s.e.Client(), routes)
 	now := time.Now()
 	m.now = func() time.Time { return now }
@@ -114,6 +118,13 @@ func TestPreviewIdleRestartAndRequestFloodWithoutControl(t *testing.T) {
 	m.sample(t.Context())
 	if m.asleep(standEnv) {
 		t.Fatal("a request to the second route did not reset the idle clock")
+	}
+	now = now.Add(10 * time.Minute)
+	routes.generation = "unrelated reload"
+	routes.dial[standEnv] = "127.0.0.1:12345"
+	m.sample(t.Context())
+	if m.asleep(standEnv) || routes.dial[standEnv] != "" || !m.state[standEnv].LastRequest.Equal(now) {
+		t.Fatal("lost equal-count activity after reload or failed to repair awake routes")
 	}
 	now = now.Add(10 * time.Minute)
 	m.sample(t.Context())
@@ -139,7 +150,7 @@ func TestPreviewIdleRestartAndRequestFloodWithoutControl(t *testing.T) {
 	}
 	restarted.sample(t.Context())
 	dial := routes.dial[standEnv]
-	if !strings.HasPrefix(dial, "127.0.0.1:") {
+	if dial != m.dial || !strings.HasPrefix(dial, "127.0.0.1:") {
 		t.Fatal(dial)
 	}
 	before := s.e.Started(name)
@@ -172,7 +183,7 @@ func TestPreviewIdleRestartAndRequestFloodWithoutControl(t *testing.T) {
 
 func TestPreviewAllocationLRUAndManualStop(t *testing.T) {
 	s := newStand(t)
-	routes := &sleepRoutes{map[string]uint64{}, map[string]string{}}
+	routes := &sleepRoutes{counts: map[string]uint64{}, dial: map[string]string{}}
 	m := testPreviewManager(t, s.store, s.e.Client(), routes)
 	now := time.Now()
 	m.now = func() time.Time { return now }
@@ -219,9 +230,10 @@ func TestPreviewAllocationLRUAndManualStop(t *testing.T) {
 	}
 	name := docker.ContainerName(docker.Project("env_a"), "web")
 	s.e.Stop(name)
+	keepPreviewRoute(t, s.store, "env_a", "manual")
 	power("env_a", true)
 	power("env_a", false)
-	if s.e.Container(name).State.Running || !m.state["env_a"].Stops["web"].Manual {
+	if !m.asleep("env_a") || routes.dial["env_a"] == "" || m.report("env_a").GetSleepReason() != "manual_stop" || s.e.Container(name).State.Running || !m.state["env_a"].Stops["web"].Manual {
 		t.Fatal("a person's stop was not preserved")
 	}
 	if err := m.power(t.Context(), other.Scope, true, false); err == nil || !s.e.Container(service.ContainerName(other)).State.Running {
@@ -271,7 +283,7 @@ func TestPreviewWakeWithoutControlOnRealDocker(t *testing.T) {
 		t.Fatal(err)
 	}
 	keepPreviewRoute(t, store, env, "web")
-	routes := &sleepRoutes{map[string]uint64{}, map[string]string{}}
+	routes := &sleepRoutes{counts: map[string]uint64{}, dial: map[string]string{}}
 	m := testPreviewManager(t, store, c, routes)
 	setPreviewBudget(t, m, map[string]string{env: "10m"})
 	if err := m.power(t.Context(), env, true, false); err != nil {
@@ -303,11 +315,17 @@ func TestPreviewWakeWaitsForHealthAndFitsBudget(t *testing.T) {
 	spec.GetApp().Resources.Memory = "2G"
 	s.run(t, ref, spec, nil)
 	keepPreviewRoute(t, s.store, standEnv, "web")
-	routes := &sleepRoutes{map[string]uint64{}, map[string]string{}}
+	routes := &sleepRoutes{counts: map[string]uint64{}, dial: map[string]string{}}
 	m := testPreviewManager(t, s.store, s.e.Client(), routes)
 	now := time.Now()
 	m.now = func() time.Time { return now }
 	setPreviewBudget(t, m, map[string]string{standEnv: "10m"})
+	now = now.Add(15 * time.Minute)
+	m.sample(t.Context())
+	state := m.report(standEnv)
+	if state.GetAsleep() || state.GetSleepsAt() != nil || state.GetSleepReason() != "over_budget" || state.GetSleepRequiredBytes() != 2<<30 || state.GetSleepAllocationGib() != 1 {
+		t.Fatalf("oversized preview should stay awake: %v", state)
+	}
 	if err := m.power(t.Context(), standEnv, true, false); err != nil {
 		t.Fatal(err)
 	}
@@ -315,10 +333,11 @@ func TestPreviewWakeWaitsForHealthAndFitsBudget(t *testing.T) {
 	if err := m.power(t.Context(), standEnv, false, true); err == nil || s.e.Container(name).State.Running {
 		t.Fatal("started a preview larger than its allocation")
 	}
-	// A process restart between starting a container and checking it leaves
-	// the listener in place. Recheck that exact container without starting it.
+	// With enough memory the preview can start but must pass health
+	// before receiving traffic. Failed attempts return to sleep.
 	now = now.Add(previewInterval)
 	m.state[standEnv].Limit = 4 << 30
+	// Resume after a restart between starting and checking the container.
 	if err := s.e.Client().StartContainer(t.Context(), name); err != nil {
 		t.Fatal(err)
 	}
@@ -327,12 +346,15 @@ func TestPreviewWakeWaitsForHealthAndFitsBudget(t *testing.T) {
 	if err := m.power(t.Context(), standEnv, false, true); err == nil || routes.dial[standEnv] == "" || !m.asleep(standEnv) {
 		t.Fatal("released an unhealthy upstream")
 	}
+	if s.e.Container(name).State.Running || m.report(standEnv).GetSleepReason() != "health_failed" || m.state[standEnv].Waking {
+		t.Fatal("failed health check left the preview running behind its waker")
+	}
 	s.e.SetHealth(name, "healthy", "ready")
 	now = now.Add(previewInterval)
 	if err := m.power(t.Context(), standEnv, false, true); err != nil {
 		t.Fatal(err)
 	}
-	if s.e.Started(name) != starts || routes.dial[standEnv] != "" || m.asleep(standEnv) {
+	if s.e.Started(name) != starts+1 || m.report(standEnv).GetSleepReason() != "" || routes.dial[standEnv] != "" || m.asleep(standEnv) {
 		t.Fatal("failed to return traffic to the healthy instance")
 	}
 }
@@ -344,7 +366,7 @@ func TestPreviewRequiresBothDesiredAndContainerIdentity(t *testing.T) {
 	ordinary.Preview = false
 	ordinary.SleepAfter = ""
 	s.run(t, ref, ordinary, nil)
-	routes := &sleepRoutes{map[string]uint64{}, map[string]string{}}
+	routes := &sleepRoutes{counts: map[string]uint64{}, dial: map[string]string{}}
 	m := testPreviewManager(t, s.store, s.e.Client(), routes)
 	setPreviewBudget(t, m, map[string]string{standEnv: "10m"})
 	assertRefused := func() {
@@ -362,4 +384,169 @@ func TestPreviewRequiresBothDesiredAndContainerIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertRefused()
+}
+
+type previewStartup struct {
+	*service.Driver
+	ready func() bool
+}
+
+func (d *previewStartup) Apply(ctx context.Context, step resource.Step, spec proto.Message) error {
+	if !d.ready() {
+		return errors.New("database is still stopped at web startup")
+	}
+	return d.Driver.Apply(ctx, step, spec)
+}
+
+func TestPreviewRedeployWakesUnchangedDatabase(t *testing.T) {
+	s := newStand(t)
+	web := resource.Ref{Kind: service.Kind, Scope: standEnv, Name: "web"}
+	db := resource.Ref{Kind: service.Kind, Scope: standEnv, Name: "db"}
+	for _, ref := range []resource.Ref{web, db} {
+		s.run(t, ref, sleepSpec("nginx:1.27"), nil)
+	}
+	keepPreviewRoute(t, s.store, standEnv, "web")
+	routes := &sleepRoutes{counts: map[string]uint64{}, dial: map[string]string{}}
+	m := testPreviewManager(t, s.store, s.e.Client(), routes)
+	now := time.Now()
+	m.now = func() time.Time { return now }
+	alloc := map[string]string{standEnv: "10m"}
+	setPreviewBudget(t, m, alloc)
+	if err := m.power(t.Context(), standEnv, true, false); err != nil {
+		t.Fatal(err)
+	}
+	// A failed push left the preview waiting. An older control plane can
+	// send an empty allocation before the next push restores it.
+	setPreviewBudget(t, m, nil)
+	if !m.asleep(standEnv) || len(m.state[standEnv].Stops) != 2 || routes.dial[standEnv] == "" {
+		t.Fatal("lost stop receipts or waker during allocation gap")
+	}
+	setPreviewBudget(t, m, alloc)
+	spec := sleepSpec("nginx:1.27")
+	spec.GetApp().Command = []string{"nginx", "-g", "daemon off;"}
+	steps, err := s.local.Plan(t.Context(), []resource.Desired{{Ref: web, Spec: spec}})
+	if err != nil || len(steps) == 0 {
+		t.Fatalf("plan: %v, %v", steps, err)
+	}
+	driver, err := s.local.Drivers.Driver(service.Kind)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := s.r.cfg
+	cfg.Drivers = resource.NewRegistry(&previewStartup{Driver: driver.(*service.Driver), ready: func() bool { return s.e.Container(service.ContainerName(db)).State.Running }})
+	cfg.previews, cfg.unfinished = m, m.held
+	c := newCalls(t.Context(), cfg, func(*agentv1.ConnectRequest) error { return nil }, nil)
+	defer c.end()
+	call := stepCall(t, 1, resourcepb.Step(steps[0], ""), web, spec)
+	call.GetApply().Deploy = &agentv1.Deploy{Revision: 2, ChangeId: "chg_2"}
+	if res := c.finish(t.Context(), call); res.GetApply() == nil {
+		t.Fatalf("redeploy failed: %v", res)
+	}
+	if m.asleep(standEnv) || routes.dial[standEnv] != "" {
+		t.Fatal("redeploy left waker installed")
+	}
+	now = now.Add(10 * time.Minute)
+	m.sample(t.Context())
+	if !m.asleep(standEnv) {
+		t.Fatal("did not sleep after redeploy")
+	}
+	if err := m.power(t.Context(), standEnv, false, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []resource.Ref{db, web} {
+		target := service.Target(ref)
+		current, err := s.e.Client().ServiceContainer(t.Context(), target.Project, target.Service)
+		if err != nil || !current.State.Running || m.state[standEnv].Stops[ref.Name].Manual {
+			t.Fatalf("%s left stopped: %+v", ref, m.state[standEnv].Stops)
+		}
+	}
+	if m.asleep(standEnv) || routes.dial[standEnv] != "" {
+		t.Fatal("wake did not restore app routes")
+	}
+}
+
+func TestPreviewLoopOnlyWhileAllocated(t *testing.T) {
+	s := newStand(t)
+	ref := resource.Ref{Kind: service.Kind, Scope: standEnv, Name: "web"}
+	s.run(t, ref, sleepSpec("nginx:1.27"), nil)
+	keepPreviewRoute(t, s.store, standEnv, "web")
+	m := testPreviewManager(t, s.store, s.e.Client(), &sleepRoutes{counts: map[string]uint64{}, dial: map[string]string{}})
+	m.parent = t.Context()
+	defer m.shutdown()
+	m.manageLoop()
+	if m.cancel != nil || m.server != nil {
+		t.Fatal("idle server started preview work")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	setPreviewBudget(t, m, map[string]string{standEnv: "10m"})
+	if m.cancel == nil {
+		t.Fatal("no preview loop")
+	}
+	if err := m.power(t.Context(), standEnv, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if m.server == nil {
+		t.Fatal("no waker")
+	}
+	if _, err := s.store.Forget(ref, 1); err != nil {
+		t.Fatal(err)
+	}
+	setPreviewBudget(t, m, nil)
+	if m.cancel != nil || m.server != nil || len(m.state) != 0 {
+		t.Fatal("last teardown did not stop preview work")
+	}
+}
+
+func TestPreviewRouteApplyWakesAndHoldsGeneration(t *testing.T) {
+	s := newStand(t)
+	web := resource.Ref{Kind: service.Kind, Scope: standEnv, Name: "web"}
+	s.run(t, web, sleepSpec("nginx:1.27"), nil)
+	keepPreviewRoute(t, s.store, standEnv, "web")
+	routes := &sleepRoutes{counts: map[string]uint64{}, dial: map[string]string{}}
+	m := testPreviewManager(t, s.store, s.e.Client(), routes)
+	setPreviewBudget(t, m, map[string]string{standEnv: "10m"})
+	if err := m.power(t.Context(), standEnv, true, false); err != nil {
+		t.Fatal(err)
+	}
+	ref := resource.Ref{Kind: "route", Scope: standEnv, Name: "web"}
+	cfg := s.r.cfg
+	cfg.previews, cfg.unfinished = m, m.held
+	c := newCalls(t.Context(), cfg, nil, nil)
+	defer c.end()
+	call := stepCall(t, 1, resourcepb.Step(resource.Step{Ref: ref, Action: resource.ActionUpdate}, ""), ref, &resourcev1.Route{Preview: true, Service: "web", Domain: "web.preview.example.com", Port: 80})
+	step, refused := c.begin(t.Context(), call)
+	if refused != nil || step == nil {
+		t.Fatalf("route update refused: %v", refused)
+	}
+	defer m.held.end(step)
+	if m.asleep(standEnv) || !s.e.Container(service.ContainerName(web)).State.Running || routes.dial[standEnv] != "" {
+		t.Fatal("re-putting a route would expose a stopped upstream")
+	}
+	if err := m.power(t.Context(), standEnv, true, false); err == nil {
+		t.Fatal("slept during a route update")
+	}
+}
+
+func TestPreviewTeardownAfterAllocationGap(t *testing.T) {
+	s := newStand(t)
+	ref := resource.Ref{Kind: service.Kind, Scope: standEnv, Name: "web"}
+	s.run(t, ref, sleepSpec("nginx:1.27"), nil)
+	keepPreviewRoute(t, s.store, standEnv, "web")
+	m := testPreviewManager(t, s.store, s.e.Client(), &sleepRoutes{counts: map[string]uint64{}, dial: map[string]string{}})
+	setPreviewBudget(t, m, map[string]string{standEnv: "10m"})
+	if err := m.power(t.Context(), standEnv, true, false); err != nil {
+		t.Fatal(err)
+	}
+	setPreviewBudget(t, m, nil)
+	if m.server == nil {
+		t.Fatal("allocation gap closed the waker")
+	}
+	if _, err := s.store.Forget(ref, 1); err != nil {
+		t.Fatal(err)
+	}
+	m.sample(t.Context())
+	if m.server != nil || m.report(standEnv) != nil {
+		t.Fatal("kept a deleted preview without a further allocation")
+	}
 }

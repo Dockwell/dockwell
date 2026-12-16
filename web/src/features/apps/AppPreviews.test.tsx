@@ -146,6 +146,42 @@ describe("App · Previews tab (ADR 0139)", () => {
     expect(approveCalls[0]?.capabilities).toEqual(["deploy"]);
   });
 
+  it("shows why a preview cannot sleep or wake and opens rules for an editor", async () => {
+    const user = userEvent.setup();
+    const previews = ["over_budget", "manual_stop", "health_failed"].map((sleepReason, i) =>
+      create(PreviewSchema, {
+        id: `pvw_${i}`,
+        branch: `branch-${i}`,
+        projectId: "prj_1",
+        sourceEnvironmentId: ENV,
+        state: i === 1 ? PreviewState.WAITING : PreviewState.ACTIVE,
+        asleep: i > 0,
+        sleepReason,
+        sleepRequiredBytes: 1610612736n,
+        sleepAllocationGib: 1,
+      }),
+    );
+    renderAt(
+      "/apps/svc_web/previews",
+      baseApi({
+        previews: {
+          listPreviews: () => ({
+            previews,
+            sourceEnvironmentId: ENV,
+            sourceEnvironmentName: "staging",
+            policy: enabledPolicy,
+            activeCount: 3,
+          }),
+        },
+      }),
+    );
+    expect(await screen.findByText("Won't sleep: needs 1.5 GiB, allocation is 1 GiB")).toBeVisible();
+    expect(screen.getByText("Stopped by a person. Start it to wake")).toBeVisible();
+    expect(screen.getByText("Asleep. Health checks failed during wake")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Edit rules" }));
+    expect(await screen.findByRole("dialog", { name: "Preview rules" })).toBeVisible();
+  });
+
   it("sleeps and wakes from the menu, keeping the preview slot and URL", async () => {
     const user = userEvent.setup();
     const calls: string[] = [];

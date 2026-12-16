@@ -274,17 +274,16 @@ const (
 // result is then nil: the control plane stopped waiting at the call's own deadline,
 // which came first, and said so itself.
 func (c *calls) finish(ctx context.Context, call *agentv1.Call) *agentv1.CallResult {
-	step, refused := c.unfinished.begin(ctx, call)
-	if refused != nil {
-		return refused
-	}
 	done := make(chan *agentv1.CallResult, 1)
 	var state atomic.Int32
 	what := callKind(call)
 	overtime := resource.NewOvertime()
 	go func() {
-		result := c.run(resource.WithOvertime(ctx, overtime), call)
-		c.unfinished.end(step)
+		step, result := c.begin(ctx, call)
+		if result == nil {
+			result = c.run(resource.WithOvertime(ctx, overtime), call)
+			c.unfinished.end(step)
+		}
 		if state.CompareAndSwap(callRunning, callReturned) {
 			done <- result
 			return
@@ -319,6 +318,32 @@ func (c *calls) finish(ctx context.Context, call *agentv1.Call) *agentv1.CallRes
 	c.logger.Warn("a call didn't end when it should, so the agent left it behind and went on; something it touches may not be answering, such as a network mount",
 		slog.String("call", what), slog.Uint64("id", call.GetId()), slog.Int("left_behind", int(n)))
 	return nil
+}
+
+// Wake before registering the apply: it needs to claim the entire generation,
+// including this step's own resource. Keep the lock until begin registers it
+// so neither idle sleep nor another admission can intervene.
+func (c *calls) begin(ctx context.Context, call *agentv1.Call) (*step, *agentv1.CallResult) {
+	m, apply := c.cfg.previews, call.GetApply()
+	if m != nil && apply != nil && apply.GetStep().GetAction() != dockwellv1.PlanAction_PLAN_ACTION_DELETE {
+		ref := resourcepb.FromRef(apply.GetDesired().GetResource())
+		if (ref.Kind == service.Kind || ref.Kind == "route") && m.report(ref.Scope) != nil {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if ctx.Err() != nil {
+				return nil, callFailed(ctx.Err())
+			}
+			if p := m.state[ref.Scope]; p != nil && (p.Asleep || p.Stopping) {
+				if err := m.power(ctx, ref.Scope, false, false); err != nil {
+					return nil, callFailed(err)
+				}
+				if p.Asleep {
+					return nil, callFailed(errors.New("the preview was stopped by a person. Start it to wake it before deploying"))
+				}
+			}
+		}
+	}
+	return c.unfinished.begin(ctx, call)
 }
 
 // callKind names what a call asks, as the protocol does, for the log.
