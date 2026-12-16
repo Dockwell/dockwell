@@ -29,7 +29,7 @@ function fail(message: string): never {
  * cleanly when running against scripts/fakedocker, which doesn't run a real
  * Caddy binary inside the dockwell-ingress container.
  */
-async function startFakeCaddyAdmin(dataDir: string): Promise<() => Promise<void>> {
+export async function startFakeCaddyAdmin(dataDir: string): Promise<() => Promise<void>> {
   const runDir = join(dataDir, "ingress", "run");
   mkdirSync(runDir, { recursive: true });
   const sockPath = join(runDir, "admin.sock");

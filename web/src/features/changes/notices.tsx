@@ -170,6 +170,7 @@ export function needsPasskey(plan: Plan | undefined): boolean {
       // A decision about DNS records takes a fresh passkey, with no typed code (ADR 0104, section 5; ADR 0138).
       accessOf(plan).some((a) => dnsConsent(a.kind)) ||
       installs(plan) ||
+      plan.resources.some((r) => r.dockerUpgrade !== undefined) ||
       reboots(plan) ||
       plan.resources.some((r) => r.resource?.kind === "updates.schedule" && r.action !== PlanAction.NONE) ||
       // A removal cuts a server off and revokes what it holds (ADR 0090).

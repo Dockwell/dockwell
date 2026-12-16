@@ -333,7 +333,8 @@ type Decision struct {
 	Panel *Panel `json:",omitempty"`
 	// AgentUpgrade says a step upgrades its server's agent, for a server's host
 	// (ADR 0094). Its fingerprint covers it, the script's SHA-256 with it.
-	AgentUpgrade *AgentUpgrade `json:",omitempty"`
+	DockerUpgrade *v1.HostDockerUpgrade `json:",omitempty"`
+	AgentUpgrade  *AgentUpgrade         `json:",omitempty"`
 	// RegistryLogin names the registry login the step's pull signs in with, as the
 	// control plane picked it (ADR 0086). Its fingerprint covers it, so a login
 	// added between a plan and its apply makes the plan stale.

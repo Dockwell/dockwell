@@ -554,7 +554,13 @@ jobs:
           echo "dafb704d3e602980ef6dcadfbd9ca8b8660736cdbfbcbd1cdd5c0638ab097cfd  $RUNNER_TEMP/mysql-server-core.deb" | sha256sum -c -
           dpkg-deb -x "$RUNNER_TEMP/mysql-server-core.deb" "$RUNNER_TEMP/mysql-server-core"
           export DOCKWELL_TEST_MYSQLBINLOG="$RUNNER_TEMP/mysql-server-core/usr/bin/mysqlbinlog"
+          export DOCKWELL_TEST_DOCKER_REPO="$RUNNER_TEMP/docker-upgrade-repo"
+          scripts/docker-upgrade-fixture.sh "$DOCKWELL_TEST_DOCKER_REPO"
           go test -timeout 25m -race -run 'OnRealDocker' -v ./internal/... | tee "$RUNNER_TEMP/docker.out"
+          grep -q '^--- PASS: TestDockerUpgradeOnRealDocker ' "$RUNNER_TEMP/docker.out"
+          for mode in restore restart failed; do
+            grep -q "^[[:space:]]*--- PASS: TestDockerUpgradeOnRealDocker/$mode " "$RUNNER_TEMP/docker.out"
+          done
           grep -q '^--- PASS: TestReviewedImagePushOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestAptAutomaticUpdateScheduleOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestDNFAutomaticUpdateScheduleOnRealDocker ' "$RUNNER_TEMP/docker.out"

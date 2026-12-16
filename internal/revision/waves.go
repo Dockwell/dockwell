@@ -20,6 +20,7 @@ import (
 // over, and a step that fails stops the change there unless KeepGoing. Within a
 // wave, servers go side by side, each server's own steps in their order.
 type Waves struct {
+	Held map[string]string `json:",omitempty"`
 	// Order is each wave's servers, by ID, in the order they go.
 	Order [][]string `json:",omitempty"`
 	// Pause is how long to wait between one wave's end and the next's start.

@@ -467,6 +467,7 @@ message DockerServerSummary {
   uint32 needs_attention = 15;
   repeated DockerObject attention = 16;
   DockerImageSupport image_operations = 17;
+  DockerInstall install = 760;
 }
 
 // GetDockerOverviewRequest identifies the servers whose counts are wanted.

@@ -577,7 +577,7 @@ func (a *Agents) open(server, name string, hello *agentv1.Hello, send func(*agen
 		previewSleep:          hello.GetPreviewSleep() != nil,
 		hasPreviews:           len(hello.GetPreviewSleep().GetPreviews()) > 0,
 		agents:                a, sftpBackups: hello.GetSftpBackups(), backupSealVersion: hello.GetBackupSealVersion(), testsSFTPDestinations: hello.GetTestsSftpDestinations(), keepsControlBackups: hello.GetKeepsControlBackups(), guardsWaysIn: hello.GetGuardsWaysIn(), readsUpdates: hello.GetUpdates(), managesFiles: hello.GetManagesFiles(), transfersFiles: hello.GetTransfersFiles(), archivesFiles: hello.GetArchivesFiles(), filesRest: hello.GetFilesRest(), downloadsBackups: hello.GetDownloadsBackups(), managesSSH: hello.GetManagesSsh(), managesFirewall: hello.GetManagesFirewall(), takesOverUFW: hello.GetTakesOverUfw(), guardsDockerUDP: hello.GetGuardsDockerUdp(), readsTerminalCwd: hello.GetReadsTerminalCwd(), externalContainerControls: hello.GetExternalContainerControls(), movesFleetRangeNetworks: hello.GetMovesFleetRangeNetworks(), managedContainerPause: hello.GetManagedContainerPause(), pagesListings: hello.GetPagesListings(), firstPasswords: hello.GetFirstPasswords(), clickHouseBackups: hello.GetClickhouseBackups(), forwards: hello.GetForwards(), drills: hello.GetDrills(), readsOnePanel: hello.GetReadsOnepanel(), terminals: hello.GetTerminals(), sharesTerminals: hello.GetSharesTerminals(), containerTerminals: hello.GetContainerTerminals(), databaseConsole: hello.GetDatabaseConsole(), databaseImports: hello.GetDatabaseImports(), postgresReplicas: hello.GetPostgresReplicas(), databaseFailoverLease: hello.GetDatabaseFailoverLease(), databaseFailoverLeaseProblem: hello.GetDatabaseFailoverLeaseProblem(), databaseFailoverStates: slices.Clone(hello.GetDatabaseFailoverStates()), databaseFailoverSync: hello.GetDatabaseFailoverSync(), databaseFailoverEngines: hello.GetDatabaseFailoverEngines(), portPaths: hello.GetPortPaths(), sameEnvironmentPortChecks: hello.GetSameEnvironmentPortChecks(), cacheSessionRevocation: hello.GetCacheSessionRevocation(), fleetCacheCheck: hello.GetFleetCacheCheck(), databaseReplicaEngines: hello.GetDatabaseReplicaEngines(), fleetVolumes: hello.GetFleetVolumeMoves(), openTerminals: slices.Clone(hello.GetOpenTerminals()), opened: time.Now(), server: server, name: newSessionName(name), version: hello.GetBuild().GetVersion(), send: send, deliveryKey: slices.Clone(hello.GetDeliveryKey()), writesReferences: hello.GetWritesReferences(), makesFolders: hello.GetMakesFolders(), keepsRoutesPrivate: hello.GetKeepsRoutesPrivate(),
-		ownSettings: hello.GetOwnSettings(), writesFiles: hello.GetWritesFiles(), mountsSecretFiles: hello.GetMountsSecretFiles(), ownsVolumes: hello.GetOwnsVolumes(), followsPace: hello.GetFollowsPace(), bootID: hello.GetBootId(), actsOnUnits: hello.GetActsOnUnits(), upgradesItself: hello.GetUpgradesItself(), probesConnections: hello.GetProbesConnections(), readsTunnels: hello.GetReadsTunnels(), makesAppOwners: hello.GetMakesAppOwners(), readsAppPorts: hello.GetReadsAppPorts(), readsSockets: hello.GetReadsSockets(), readsLogWindows: hello.GetReadsLogWindows(), dockerCapabilities: hello.GetDockerCapabilities(), signsIn: hello.GetSignsIn(), restoresRouteSignIn: hello.GetRestoresRouteSignIn(), registryLogins: hello.GetRegistryLogins(), handsBuildLogins: hello.GetBuildLogins(), fleetImages: hello.GetFleetImages(), handsGitAuth: hello.GetBuildGitAuth(), handsGitBundle: hello.GetBuildGitBundle(), links: hello.GetLinks(), oneDatabaseBackups: hello.GetOneDatabaseBackups(),
+		ownSettings: hello.GetOwnSettings(), writesFiles: hello.GetWritesFiles(), mountsSecretFiles: hello.GetMountsSecretFiles(), ownsVolumes: hello.GetOwnsVolumes(), followsPace: hello.GetFollowsPace(), bootID: hello.GetBootId(), actsOnUnits: hello.GetActsOnUnits(), upgradesItself: hello.GetUpgradesItself(), dockerUpgrades: hello.GetDockerUpgrades(), controlStoreIndependent: hello.GetControlStoreIndependent(), controlStoreProblem: hello.GetControlStoreProblem(), probesConnections: hello.GetProbesConnections(), readsTunnels: hello.GetReadsTunnels(), makesAppOwners: hello.GetMakesAppOwners(), readsAppPorts: hello.GetReadsAppPorts(), readsSockets: hello.GetReadsSockets(), readsLogWindows: hello.GetReadsLogWindows(), dockerCapabilities: hello.GetDockerCapabilities(), signsIn: hello.GetSignsIn(), restoresRouteSignIn: hello.GetRestoresRouteSignIn(), registryLogins: hello.GetRegistryLogins(), handsBuildLogins: hello.GetBuildLogins(), fleetImages: hello.GetFleetImages(), handsGitAuth: hello.GetBuildGitAuth(), handsGitBundle: hello.GetBuildGitBundle(), links: hello.GetLinks(), oneDatabaseBackups: hello.GetOneDatabaseBackups(),
 		followsControlMoves: hello.GetFollowsControlMoves(), loadsCertificates: hello.GetLoadsCertificates(), balancesFleet: hello.GetBalancesFleet(), fleetAddress: hello.GetFleetAddress(), fleetAddressProblem: hello.GetFleetAddressProblem(), fleetAddressReason: hello.GetFleetAddressReason(), websiteHandy: hello.GetWebsiteHandy(), hostToolbox: hello.GetHostToolbox(), hostToolboxRecovery: hello.GetHostToolboxRecoveryError(), readsPanels: hello.GetReadsPanels(), stopsPanels: hello.GetStopsPanels(), remakesSwarmApps: hello.GetRemakesSwarmApps(), runsHostAccess: hello.GetRunsHostAccess(), servesRedirects: hello.GetServesRedirects(), checksPanelDomains: hello.GetChecksPanelDomains(), readsTakenReferences: hello.GetReadsTakenReferences(), volumeMoves: hello.GetVolumeMoves(), previewStorage: hello.GetPreviewStorage(), previewSanitizedSeed: hello.GetPreviewSanitizedSeed(),
 		pending: map[uint64]chan *agentv1.CallResult{}, progress: map[uint64]func(resource.Activity){}, outcomes: map[uint64]func(resource.Outcome){}, done: make(chan struct{}),
 		kicked: make(chan struct{}),
@@ -755,7 +755,9 @@ type Session struct {
 	hostToolboxRecovery string
 	// upgradesItself says the agent runs the install script a change carries to
 	// upgrade itself (ADR 0094).
-	upgradesItself bool
+	upgradesItself                          bool
+	dockerUpgrades, controlStoreIndependent bool
+	controlStoreProblem                     string
 	// readsTunnels says the agent reads the Cloudflare tunnels cloudflared runs on
 	// its server (ADR 0104).
 	readsTunnels bool
@@ -3086,4 +3088,34 @@ func (s *Session) managedPauseError() error {
 
 func (s *Session) workloadControlsError() error {
 	return fmt.Errorf("%w: update the agent on %s to use managed Docker workload controls", resource.ErrAgentTooOld, s.name)
+}
+
+// DockerUpgrade separates the pinned write from read-only plan and receipt
+// queries. Recheck capabilities on the actual session after a handoff.
+func (s *Session) DockerUpgrade(ctx context.Context, ref resource.Ref, ask *agentv1.UpgradeDocker) (*dockwellv1.HostDockerUpgrade, error) {
+	d := &agentv1.DesiredResource{Resource: resourcepb.Ref(ref), UpgradeDocker: ask}
+	call := &agentv1.Call{Call: &agentv1.Call_Plan{Plan: &agentv1.PlanCall{Desired: []*agentv1.DesiredResource{d}}}}
+	write := ask.Operation == "start" || ask.Operation == "release"
+	if write {
+		call.Call = &agentv1.Call_Apply{Apply: &agentv1.ApplyCall{Desired: d, Step: &dockwellv1.PlanStep{Action: dockwellv1.PlanAction_PLAN_ACTION_UPDATE, DockerUpgrade: ask.Reviewed}}}
+	}
+	reply, err := s.call(ctx, call, PlanTimeout, func(on *Session) error {
+		if !on.dockerUpgrades {
+			return fault.New(ErrOlderAgent, "Upgrade the agent on %s before upgrading Docker", on.name)
+		}
+		if ask.Control && !on.controlStoreIndependent && (ask.Operation == "plan" || ask.Operation == "start") {
+			return fmt.Errorf("The control store may stop with Docker. Upgrade by hand or move the store. %s", on.controlStoreProblem)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if write && reply.GetApply() != nil {
+		return nil, nil
+	}
+	if steps := reply.GetPlan().GetSteps(); !write && len(steps) == 1 && steps[0].GetDockerUpgrade() != nil {
+		return steps[0].GetDockerUpgrade(), nil
+	}
+	return nil, errors.New("The agent returned no Docker receipt. Check its version and connection")
 }

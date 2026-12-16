@@ -48,10 +48,11 @@ func (s StepState) Final() bool { return s == StepDone || s == StepFailed || s =
 
 // StepProgress is one step of an applying change and how it is going.
 type StepProgress struct {
-	DockerImageReceipts []*dockwellv1.DockerImageReceipt `json:"docker_image_receipts,omitempty"`
-	DockerReceipts      []*dockwellv1.DockerReceipt      `json:"docker_receipts,omitempty"`
-	Server              string                           `json:"server"`
-	ResourceID          string                           `json:"resource_id"`
+	DockerUpgrade       *dockwellv1.DockerUpgradeProgress `json:"docker_upgrade,omitempty"`
+	DockerImageReceipts []*dockwellv1.DockerImageReceipt  `json:"docker_image_receipts,omitempty"`
+	DockerReceipts      []*dockwellv1.DockerReceipt       `json:"docker_receipts,omitempty"`
+	Server              string                            `json:"server"`
+	ResourceID          string                            `json:"resource_id"`
 	// Provider tells a route's steps at Cloudflare apart from its own step on its
 	// server, which has none (ADR 0104).
 	Provider string          `json:"provider,omitempty"`
@@ -321,9 +322,18 @@ func (e *Engine) holdServers(changeID string, plan *Plan, rollback, resuming boo
 			}
 		}
 	}
+	// Two changes on different servers can still share the same replica
+	// set, database pair or ingress. Serialize their admission too.
+	for _, rule := range plan.WaveConstraints {
+		for _, peer := range rule.Servers {
+			if !slices.Contains(servers, peer) {
+				servers = append(servers, peer)
+			}
+		}
+	}
 	var docker, cleanup []string
 	for i := range plan.Resources {
-		if plan.Resources[i].DockerMaintenance != nil {
+		if plan.Resources[i].DockerMaintenance != nil || plan.Resources[i].DockerUpgrade != nil {
 			cleanup = append(cleanup, plan.Resources[i].Ref.Scope)
 		}
 		// A reboot takes down everything on its server, as Docker restarting does.
@@ -357,7 +367,7 @@ func (e *Engine) holdServers(changeID string, plan *Plan, rollback, resuming boo
 			if resuming {
 				e.waiters[other] = true
 			}
-			return busyChange(other, "Docker cleanup is applying on %s. Apply this change again once it ends", name(s))
+			return busyChange(other, "Docker maintenance is applying on %s. Apply this change again once it ends", name(s))
 		}
 	}
 	for _, s := range cleanup {
@@ -366,7 +376,7 @@ func (e *Engine) holdServers(changeID string, plan *Plan, rollback, resuming boo
 				if resuming {
 					e.waiters[other] = true
 				}
-				return busyChange(other, "%s is applying on %s. Apply Docker cleanup again once it ends", other, name(s))
+				return busyChange(other, "%s is applying on %s. Apply Docker maintenance again once it ends", other, name(s))
 			}
 		}
 	}
@@ -888,6 +898,9 @@ func stepMessage(state StepState, st *resource.Step, server string) string {
 		case StepFailed, StepSkipped:
 		}
 	}
+	if d := st.DockerUpgrade; d != nil {
+		return "Upgrade Docker to " + d.To + " on " + server
+	}
 	if u := st.AgentUpgrade; u != nil {
 		switch state {
 		case StepQueued:
@@ -1177,14 +1190,15 @@ func FleetBrief(b []byte) (*Plan, error) {
 		Fingerprint string
 		Waves       *Waves
 		Resources   []struct {
-			ID           string
-			Ref          resource.Ref
-			Action       resource.Action
-			Servers      []string
-			Install      *resource.Install
-			Reboot       *resource.Reboot
-			AgentUpgrade *resource.AgentUpgrade
-			Unit         *resource.Unit
+			ID            string
+			Ref           resource.Ref
+			Action        resource.Action
+			Servers       []string
+			Install       *resource.Install
+			Reboot        *resource.Reboot
+			DockerUpgrade *dockwellv1.HostDockerUpgrade
+			AgentUpgrade  *resource.AgentUpgrade
+			Unit          *resource.Unit
 		}
 		Servers []struct {
 			Server, Name     string
@@ -1197,7 +1211,7 @@ func FleetBrief(b []byte) (*Plan, error) {
 	p := &Plan{Fingerprint: stored.Fingerprint, Waves: stored.Waves, Resources: make([]ResourcePlan, len(stored.Resources)), Servers: make([]ServerPlan, len(stored.Servers))}
 	for i := range stored.Resources {
 		r := &stored.Resources[i]
-		p.Resources[i] = ResourcePlan{ID: r.ID, Ref: r.Ref, Action: r.Action, Servers: r.Servers, Install: r.Install, Reboot: r.Reboot, AgentUpgrade: r.AgentUpgrade, Unit: r.Unit}
+		p.Resources[i] = ResourcePlan{ID: r.ID, Ref: r.Ref, Action: r.Action, Servers: r.Servers, Install: r.Install, Reboot: r.Reboot, DockerUpgrade: r.DockerUpgrade, AgentUpgrade: r.AgentUpgrade, Unit: r.Unit}
 	}
 	for i, sv := range stored.Servers {
 		p.Servers[i] = ServerPlan{Server: sv.Server, Name: sv.Name, Offline: sv.Offline, Removed: sv.Removed}

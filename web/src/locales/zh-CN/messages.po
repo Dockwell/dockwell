@@ -3153,6 +3153,9 @@ msgstr "在 {serverName} 上更新 {withRule} 并允许这些地址"
 msgid "Update {withRule} and allow {n}/{portProtocol} on {serverName}"
 msgstr "在 {serverName} 上更新 {withRule} 并允许 {n}/{portProtocol}"
 
+msgid "Upgrade Docker on {servers} to {version}"
+msgstr "将 {servers} 上的 Docker 升级到 {version}"
+
 msgid "Upgrade the agent on {on} to {version}"
 msgstr "将 {on} 上的代理升级到 {version}"
 
@@ -15527,6 +15530,63 @@ msgstr "{staying, plural, other {之后有 # 个保持停止}}"
 msgid "{unsure, plural, one {# may stay stopped} other {# may stay stopped}}"
 msgstr "{unsure, plural, other {# 个可能保持停止}}"
 
+msgid " for about {duration} s"
+msgstr "，预计约 {duration} 秒"
+
+msgid "Connections through this ingress drop, including WebSockets and uploads."
+msgstr "通过此入口的连接将断开，包括 WebSocket 和上传连接。"
+
+msgid "Docker restarts it"
+msgstr "Docker 会重启它"
+
+msgid "Hold released"
+msgstr "已解除锁定"
+
+msgid "Inventory · {count} containers"
+msgstr "清单 · {count} 个容器"
+
+msgid "Keeps running"
+msgstr "保持运行"
+
+msgid "Live-restore keeps containers running across this patch. Neither containerd nor runc changes."
+msgstr "此补丁升级期间，live-restore 会让容器保持运行。containerd 和 runc 均无变更。"
+
+msgid "Manual recovery only. Downgrading may damage Docker data."
+msgstr "仅可手动恢复。降级可能损坏 Docker 数据。"
+
+msgid "New"
+msgstr "新建"
+
+msgid "Package versions"
+msgstr "软件包版本"
+
+msgid "Promote replica"
+msgstr "提升副本"
+
+msgid "Release hold"
+msgstr "解除锁定"
+
+msgid "Starts again by ID"
+msgstr "按 ID 重新启动"
+
+msgid "Starts and pauses again"
+msgstr "重启后再次暂停"
+
+msgid "Stays down"
+msgstr "保持关闭"
+
+msgid "The panel domain goes offline. Connect through localhost:7600 with a code, recovery code or dockwell recover."
+msgstr "面板域名将暂时无法访问。请通过 localhost:7600 使用验证码、恢复码或 dockwell recover 登录。"
+
+msgid "Volumes use local storage. The build cache stays and builds wait."
+msgstr "卷使用本地存储。构建缓存会保留，构建将等待。"
+
+msgid "Waits for its database lease"
+msgstr "等待数据库租约"
+
+msgid "{managed} managed and {external} other containers stop"
+msgstr "{managed} 个托管容器和 {external} 个其他容器将停止"
+
 msgid "Details"
 msgstr "详细信息"
 
@@ -15768,6 +15828,9 @@ msgstr "会销毁数据"
 msgid "Disable ufw when you select Keep"
 msgstr "选择“保留”后停用 ufw"
 
+msgid "Docker restarts"
+msgstr "Docker 将重启"
+
 msgid "Docker restarts, and keeps containers running while it does: it's a patch release, and live-restore is on"
 msgstr "Docker 会重启，期间容器保持运行：这是补丁版本，且已开启 live-restore"
 
@@ -15778,6 +15841,11 @@ msgstr "Docker 会重启：{server} 上的所有应用和网站都会停止，�
 #. placeholder {1}: impact.mayStayStoppedCount
 msgid "Docker stops {0} running containers. {1} may stay stopped."
 msgstr "Docker 将停止 {0} 个正在运行的容器。其中 {1} 个可能不会自动启动。"
+
+#. placeholder {0}: step.dockerUpgrade.from
+#. placeholder {1}: step.dockerUpgrade.to
+msgid "Docker {0} → {1} on {server}"
+msgstr "{server} 上的 Docker {0} → {1}"
 
 #. placeholder {0}: first.databaseName
 msgid "Dump <0>{0}</0> alone from <1>{name}</1>, with nothing stopped"
@@ -20652,9 +20720,6 @@ msgstr "打开 {rebuildName}"
 
 msgid "Open {targetName}"
 msgstr "打开 {targetName}"
-
-msgid "Promote replica"
-msgstr "提升副本"
 
 msgid "Promoting {standbyName} to primary and updating linked apps on the private network."
 msgstr "正在将 {standbyName} 提升为主库，并在私有网络上更新关联应用。"
@@ -26560,9 +26625,6 @@ msgstr "它会在“最近删除”中保留 7 天，期间可以放回原处。
 msgid "More than {countWords} items"
 msgstr "超过 {countWords} 项"
 
-msgid "New"
-msgstr "新建"
-
 msgid "New file"
 msgstr "新建文件"
 
@@ -27213,6 +27275,9 @@ msgstr "无法在 {server} 上规划{what}：{reason}"
 msgid "Canary"
 msgstr "金丝雀"
 
+msgid "Docker version"
+msgstr "Docker 版本"
+
 msgid "Draft"
 msgstr "草稿"
 
@@ -27351,6 +27416,9 @@ msgstr "每台服务器上待安装的更新，与其“更新”标签页所列
 msgid "To {release}, the control plane's version, by its own install script"
 msgstr "升级到控制平面的版本 {release}，使用其自带的安装脚本"
 
+msgid "Upgrade Docker"
+msgstr "升级 Docker"
+
 msgid "Upgrade the agent"
 msgstr "升级代理"
 
@@ -27392,6 +27460,9 @@ msgstr "已运行 {release}"
 
 msgid "servers a wave"
 msgstr "台服务器（每批）"
+
+msgid "the Docker upgrade"
+msgstr "Docker 升级"
 
 msgid "the agent's upgrade"
 msgstr "代理升级"
@@ -27494,6 +27565,24 @@ msgstr "{more, plural, other {{named} 等另外 # 台}}"
 
 msgid "{who} · {ago}"
 msgstr "{who} · {ago}"
+
+msgid "Newest in each server's major"
+msgstr "各服务器当前主版本中的最新版"
+
+msgid "Newest {n}.x"
+msgstr "最新的 {n}.x"
+
+msgid "Restart Docker in waves and verify each server"
+msgstr "分批重启 Docker 并验证每台服务器"
+
+msgid "{count} to {version}, {current} already there, {refused} unavailable"
+msgstr "{count} 台升级到 {version}，{current} 台已是该版本，{refused} 台不可用"
+
+msgid "{count} upgrades, {current} up to date, {refused} unavailable"
+msgstr "{count} 台升级，{current} 台已是最新版，{refused} 台不可用"
+
+msgid "{label} · Dockwell hasn't tested Docker {n} yet"
+msgstr "{label} · Dockwell 尚未测试 Docker {n}"
 
 msgid "Asked from {askedFrom}: an address limit that lets in this server or private networks can't be seen."
 msgstr "从 {askedFrom} 发出请求：放行本服务器或私有网络的地址限制无法从这里看出。"

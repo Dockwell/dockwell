@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -25,7 +26,8 @@ import (
 // may never end. So the resource waits instead, and nothing else does.
 type unfinished struct {
 	// left counts the calls left behind.
-	left atomic.Int32
+	left   atomic.Int32
+	engine bool
 	// back signals that what held calls up ended, for the control plane to hear on
 	// whichever stream is up. It holds one, as hearing once covers them all, and one
 	// sent with no stream up waits for the next.
@@ -65,6 +67,9 @@ func (u *unfinished) begin(ctx context.Context, call *agentv1.Call) (*step, *age
 	refs, applies := touches(call)
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if applies && u.engine && call.GetApply().GetDesired().GetUpgradeDocker() == nil {
+		return nil, callFailed(errors.New("docker is held for an upgrade. Check its change before applying another step"))
+	}
 	for s := range u.steps {
 		if s.local && slices.Contains(refs, s.ref) {
 			s.refused = true
@@ -93,6 +98,9 @@ func (u *unfinished) begin(ctx context.Context, call *agentv1.Call) (*step, *age
 func (u *unfinished) claim(ref resource.Ref) (*step, bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if u.engine {
+		return nil, false
+	}
 	for s := range u.steps {
 		if s.ref == ref {
 			return nil, false
@@ -139,4 +147,21 @@ func touches(call *agentv1.Call) ([]resource.Ref, bool) {
 		refs = append(refs, resourcepb.FromRef(d.GetResource()))
 	}
 	return refs, false
+}
+
+func (u *unfinished) reserveEngine() error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.engine || len(u.steps) > 1 {
+		return errors.New("another step holds this server. Wait for it to finish before upgrading Docker")
+	}
+	u.engine = true
+	return nil
+}
+
+func (u *unfinished) releaseEngine() {
+	u.mu.Lock()
+	u.engine = false
+	u.mu.Unlock()
+	u.wake()
 }

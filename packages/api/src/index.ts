@@ -7,6 +7,9 @@
 //   import { SystemService } from "@dockwell/api";
 //   const system = createClient(SystemService, transport);
 //   const { build } = await system.getVersion({});
+//
+// ChangeService.planDockerUpgrade returns a reviewed fleet plan. Use
+// manageDockerUpgrade on that change to recheck availability or release a hold.
 
 export * from "./gen/dockwell/catalog/v1alpha1/entry_pb";
 export * from "./gen/dockwell/resource/v1alpha1/specs_pb";

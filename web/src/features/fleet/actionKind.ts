@@ -4,9 +4,9 @@
  * The actions a fleet action takes, each a plan method of its own (ADR 0094). Kept apart from
  * New fleet action's page, so the route reads its URL without loading the page and its plan sheet.
  */
-export type ActionKind = "updates" | "unit" | "upgrade" | "reboot";
+export type ActionKind = "updates" | "unit" | "upgrade" | "docker" | "reboot";
 
-const ACTION_KINDS: readonly ActionKind[] = ["updates", "unit", "upgrade", "reboot"];
+const ACTION_KINDS: readonly ActionKind[] = ["updates", "unit", "upgrade", "docker", "reboot"];
 
 /** Whether a value from the URL names an action. */
 export function isFleetActionKind(value: unknown): value is ActionKind {

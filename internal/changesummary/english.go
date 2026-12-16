@@ -11,6 +11,7 @@ import (
 )
 
 var templates = map[v1.ChangeSummaryKind]string{
+	UpgradeDocker:             "Upgrade Docker on {servers} to {version}",
 	BuildApp:                  "Build {repository} as {name}",
 	RunImage:                  "Run {image} as {name}",
 	RunFolder:                 "Run {name} from {path}",

@@ -1,4 +1,5 @@
 [
+  {"message": {"kind": 760, "parts": {"servers": "pool:web", "version": "27.5.1"}}, "english": "Upgrade Docker on pool:web to 27.5.1"},
   {"message": {"kind": 1, "parts": {"repository": "git.example.com/web", "name": "order-api"}}, "english": "Build git.example.com/web as order-api"},
   {"message": {"kind": 2, "parts": {"image": "nginx:1.27", "name": "web"}}, "english": "Run nginx:1.27 as web"},
   {"message": {"kind": 3, "parts": {"name": "web", "path": "/srv/web"}}, "english": "Run web from /srv/web"},

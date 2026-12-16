@@ -1565,6 +1565,7 @@ type DockerServerSummary struct {
 	NeedsAttention  uint32                 `protobuf:"varint,15,opt,name=needs_attention,json=needsAttention,proto3" json:"needs_attention,omitempty"`
 	Attention       []*DockerObject        `protobuf:"bytes,16,rep,name=attention,proto3" json:"attention,omitempty"`
 	ImageOperations *DockerImageSupport    `protobuf:"bytes,17,opt,name=image_operations,json=imageOperations,proto3" json:"image_operations,omitempty"`
+	Install         *DockerInstall         `protobuf:"bytes,760,opt,name=install,proto3" json:"install,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -1714,6 +1715,13 @@ func (x *DockerServerSummary) GetAttention() []*DockerObject {
 func (x *DockerServerSummary) GetImageOperations() *DockerImageSupport {
 	if x != nil {
 		return x.ImageOperations
+	}
+	return nil
+}
+
+func (x *DockerServerSummary) GetInstall() *DockerInstall {
+	if x != nil {
+		return x.Install
 	}
 	return nil
 }
@@ -6302,7 +6310,7 @@ const file_dockwell_v1_docker_proto_rawDesc = "" +
 	"\x12_block_write_bytes\"d\n" +
 	"\x11DockerUnavailable\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x122\n" +
-	"\x05state\x18\x02 \x01(\x0e2\x1c.dockwell.v1.DockerReadStateR\x05state\"\xd0\x05\n" +
+	"\x05state\x18\x02 \x01(\x0e2\x1c.dockwell.v1.DockerReadStateR\x05state\"\x87\x06\n" +
 	"\x13DockerServerSummary\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12;\n" +
 	"\vobserved_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
@@ -6324,7 +6332,8 @@ const file_dockwell_v1_docker_proto_rawDesc = "" +
 	"\x10registry_mirrors\x18\x0e \x03(\tR\x0fregistryMirrors\x12'\n" +
 	"\x0fneeds_attention\x18\x0f \x01(\rR\x0eneedsAttention\x127\n" +
 	"\tattention\x18\x10 \x03(\v2\x19.dockwell.v1.DockerObjectR\tattention\x12J\n" +
-	"\x10image_operations\x18\x11 \x01(\v2\x1f.dockwell.v1.DockerImageSupportR\x0fimageOperationsB\x0f\n" +
+	"\x10image_operations\x18\x11 \x01(\v2\x1f.dockwell.v1.DockerImageSupportR\x0fimageOperations\x125\n" +
+	"\ainstall\x18\xf8\x05 \x01(\v2\x1a.dockwell.v1.DockerInstallR\ainstallB\x0f\n" +
 	"\r_live_restore\"9\n" +
 	"\x18GetDockerOverviewRequest\x12\x1d\n" +
 	"\n" +
@@ -6934,30 +6943,31 @@ var file_dockwell_v1_docker_proto_goTypes = []any{
 	(ContainerState)(0),                         // 85: dockwell.v1.ContainerState
 	(*ContainerPort)(nil),                       // 86: dockwell.v1.ContainerPort
 	(*ContainerMount)(nil),                      // 87: dockwell.v1.ContainerMount
-	(DockerCleanupKind)(0),                      // 88: dockwell.v1.DockerCleanupKind
-	(*DockerCleanupTarget)(nil),                 // 89: dockwell.v1.DockerCleanupTarget
-	(DockerReceiptReason)(0),                    // 90: dockwell.v1.DockerReceiptReason
-	(*DockerImageTag)(nil),                      // 91: dockwell.v1.DockerImageTag
-	(*DockerImageLoad)(nil),                     // 92: dockwell.v1.DockerImageLoad
-	(*DockerImageBuild)(nil),                    // 93: dockwell.v1.DockerImageBuild
-	(*DockerImagePush)(nil),                     // 94: dockwell.v1.DockerImagePush
-	(*DockerImageExport)(nil),                   // 95: dockwell.v1.DockerImageExport
-	(*DockerImagePull)(nil),                     // 96: dockwell.v1.DockerImagePull
-	(*Change)(nil),                              // 97: dockwell.v1.Change
-	(*DockerRegistryDescriptor)(nil),            // 98: dockwell.v1.DockerRegistryDescriptor
-	(*v1alpha1.NetworkIPAMPool)(nil),            // 99: dockwell.resource.v1alpha1.NetworkIPAMPool
-	(*v1alpha1.Network)(nil),                    // 100: dockwell.resource.v1alpha1.Network
-	(DockerNetworkAttachmentAction)(0),          // 101: dockwell.v1.DockerNetworkAttachmentAction
-	(DockerImageReason)(0),                      // 102: dockwell.v1.DockerImageReason
-	(*httpbody.HttpBody)(nil),                   // 103: google.api.HttpBody
-	(*v1alpha1.DockerDaemonLogging)(nil),        // 104: dockwell.resource.v1alpha1.DockerDaemonLogging
-	(*v1alpha1.DockerAddressPool)(nil),          // 105: dockwell.resource.v1alpha1.DockerAddressPool
-	(*v1alpha1.DockerDaemon)(nil),               // 106: dockwell.resource.v1alpha1.DockerDaemon
-	(*DockerDaemonImpact)(nil),                  // 107: dockwell.v1.DockerDaemonImpact
-	(*v1alpha1.ContainerLogging)(nil),           // 108: dockwell.resource.v1alpha1.ContainerLogging
-	(DockerContainerAction)(0),                  // 109: dockwell.v1.DockerContainerAction
-	(*WatchBuildResponse)(nil),                  // 110: dockwell.v1.WatchBuildResponse
-	(*CancelBuildResponse)(nil),                 // 111: dockwell.v1.CancelBuildResponse
+	(*DockerInstall)(nil),                       // 88: dockwell.v1.DockerInstall
+	(DockerCleanupKind)(0),                      // 89: dockwell.v1.DockerCleanupKind
+	(*DockerCleanupTarget)(nil),                 // 90: dockwell.v1.DockerCleanupTarget
+	(DockerReceiptReason)(0),                    // 91: dockwell.v1.DockerReceiptReason
+	(*DockerImageTag)(nil),                      // 92: dockwell.v1.DockerImageTag
+	(*DockerImageLoad)(nil),                     // 93: dockwell.v1.DockerImageLoad
+	(*DockerImageBuild)(nil),                    // 94: dockwell.v1.DockerImageBuild
+	(*DockerImagePush)(nil),                     // 95: dockwell.v1.DockerImagePush
+	(*DockerImageExport)(nil),                   // 96: dockwell.v1.DockerImageExport
+	(*DockerImagePull)(nil),                     // 97: dockwell.v1.DockerImagePull
+	(*Change)(nil),                              // 98: dockwell.v1.Change
+	(*DockerRegistryDescriptor)(nil),            // 99: dockwell.v1.DockerRegistryDescriptor
+	(*v1alpha1.NetworkIPAMPool)(nil),            // 100: dockwell.resource.v1alpha1.NetworkIPAMPool
+	(*v1alpha1.Network)(nil),                    // 101: dockwell.resource.v1alpha1.Network
+	(DockerNetworkAttachmentAction)(0),          // 102: dockwell.v1.DockerNetworkAttachmentAction
+	(DockerImageReason)(0),                      // 103: dockwell.v1.DockerImageReason
+	(*httpbody.HttpBody)(nil),                   // 104: google.api.HttpBody
+	(*v1alpha1.DockerDaemonLogging)(nil),        // 105: dockwell.resource.v1alpha1.DockerDaemonLogging
+	(*v1alpha1.DockerAddressPool)(nil),          // 106: dockwell.resource.v1alpha1.DockerAddressPool
+	(*v1alpha1.DockerDaemon)(nil),               // 107: dockwell.resource.v1alpha1.DockerDaemon
+	(*DockerDaemonImpact)(nil),                  // 108: dockwell.v1.DockerDaemonImpact
+	(*v1alpha1.ContainerLogging)(nil),           // 109: dockwell.resource.v1alpha1.ContainerLogging
+	(DockerContainerAction)(0),                  // 110: dockwell.v1.DockerContainerAction
+	(*WatchBuildResponse)(nil),                  // 111: dockwell.v1.WatchBuildResponse
+	(*CancelBuildResponse)(nil),                 // 112: dockwell.v1.CancelBuildResponse
 }
 var file_dockwell_v1_docker_proto_depIdxs = []int32{
 	0,   // 0: dockwell.v1.DockerObjectKey.kind:type_name -> dockwell.v1.DockerObjectKind
@@ -6987,153 +6997,154 @@ var file_dockwell_v1_docker_proto_depIdxs = []int32{
 	83,  // 24: dockwell.v1.DockerServerSummary.observed_at:type_name -> google.protobuf.Timestamp
 	13,  // 25: dockwell.v1.DockerServerSummary.attention:type_name -> dockwell.v1.DockerObject
 	45,  // 26: dockwell.v1.DockerServerSummary.image_operations:type_name -> dockwell.v1.DockerImageSupport
-	19,  // 27: dockwell.v1.GetDockerOverviewResponse.server_summaries:type_name -> dockwell.v1.DockerServerSummary
-	18,  // 28: dockwell.v1.GetDockerOverviewResponse.unavailable:type_name -> dockwell.v1.DockerUnavailable
-	9,   // 29: dockwell.v1.DockerObjectFilter.log_rotation:type_name -> dockwell.v1.DockerLogRotationState
-	85,  // 30: dockwell.v1.DockerObjectFilter.state:type_name -> dockwell.v1.ContainerState
-	1,   // 31: dockwell.v1.DockerObjectFilter.ownership:type_name -> dockwell.v1.DockerOwnership
-	4,   // 32: dockwell.v1.DockerObjectFilter.image_state:type_name -> dockwell.v1.DockerImageState
-	0,   // 33: dockwell.v1.ListDockerObjectsRequest.kind:type_name -> dockwell.v1.DockerObjectKind
-	22,  // 34: dockwell.v1.ListDockerObjectsRequest.filter:type_name -> dockwell.v1.DockerObjectFilter
-	13,  // 35: dockwell.v1.ListDockerObjectsResponse.objects:type_name -> dockwell.v1.DockerObject
-	18,  // 36: dockwell.v1.ListDockerObjectsResponse.unavailable:type_name -> dockwell.v1.DockerUnavailable
-	12,  // 37: dockwell.v1.GetDockerObjectRequest.key:type_name -> dockwell.v1.DockerObjectKey
-	13,  // 38: dockwell.v1.GetDockerObjectResponse.object:type_name -> dockwell.v1.DockerObject
-	12,  // 39: dockwell.v1.GetDockerObjectResponse.replacement_key:type_name -> dockwell.v1.DockerObjectKey
-	23,  // 40: dockwell.v1.WatchDockerObjectsRequest.selection:type_name -> dockwell.v1.ListDockerObjectsRequest
-	12,  // 41: dockwell.v1.WatchDockerObjectsRequest.visible_keys:type_name -> dockwell.v1.DockerObjectKey
-	12,  // 42: dockwell.v1.DockerHealthUpdate.key:type_name -> dockwell.v1.DockerObjectKey
-	2,   // 43: dockwell.v1.DockerHealthUpdate.health:type_name -> dockwell.v1.DockerHealth
-	83,  // 44: dockwell.v1.DockerHealthUpdate.observed_at:type_name -> google.protobuf.Timestamp
-	12,  // 45: dockwell.v1.WatchDockerObjectsResponse.changed_keys:type_name -> dockwell.v1.DockerObjectKey
-	17,  // 46: dockwell.v1.WatchDockerObjectsResponse.samples:type_name -> dockwell.v1.DockerSample
-	18,  // 47: dockwell.v1.WatchDockerObjectsResponse.unavailable:type_name -> dockwell.v1.DockerUnavailable
-	28,  // 48: dockwell.v1.WatchDockerObjectsResponse.health_updates:type_name -> dockwell.v1.DockerHealthUpdate
-	29,  // 49: dockwell.v1.WatchDockerObjectsResponse.watch_status:type_name -> dockwell.v1.DockerWatchStatus
-	83,  // 50: dockwell.v1.DockerImage.created_at:type_name -> google.protobuf.Timestamp
-	4,   // 51: dockwell.v1.DockerImage.state:type_name -> dockwell.v1.DockerImageState
-	32,  // 52: dockwell.v1.DockerImage.containers:type_name -> dockwell.v1.DockerImageContainer
-	34,  // 53: dockwell.v1.DockerImage.deployments:type_name -> dockwell.v1.DockerImageDeployment
-	33,  // 54: dockwell.v1.DockerImage.layers:type_name -> dockwell.v1.DockerImageLayer
-	35,  // 55: dockwell.v1.DockerImage.history:type_name -> dockwell.v1.DockerImageHistory
-	12,  // 56: dockwell.v1.DockerImageContainer.key:type_name -> dockwell.v1.DockerObjectKey
-	83,  // 57: dockwell.v1.DockerImageHistory.created_at:type_name -> google.protobuf.Timestamp
-	88,  // 58: dockwell.v1.DockerCleanupFilters.kinds:type_name -> dockwell.v1.DockerCleanupKind
-	36,  // 59: dockwell.v1.PreviewDockerCleanupRequest.filters:type_name -> dockwell.v1.DockerCleanupFilters
-	89,  // 60: dockwell.v1.PreviewDockerCleanupResponse.candidates:type_name -> dockwell.v1.DockerCleanupTarget
-	89,  // 61: dockwell.v1.PreviewDockerCleanupResponse.exclusions:type_name -> dockwell.v1.DockerCleanupTarget
-	18,  // 62: dockwell.v1.PreviewDockerCleanupResponse.unavailable:type_name -> dockwell.v1.DockerUnavailable
-	40,  // 63: dockwell.v1.PreviewDockerCleanupResponse.pauses:type_name -> dockwell.v1.DockerCleanupPause
-	39,  // 64: dockwell.v1.PreviewDockerCleanupResponse.server_limits:type_name -> dockwell.v1.DockerCleanupServerLimits
-	88,  // 65: dockwell.v1.DockerCleanupServerLimits.supported_kinds:type_name -> dockwell.v1.DockerCleanupKind
-	90,  // 66: dockwell.v1.DockerCleanupPause.reason:type_name -> dockwell.v1.DockerReceiptReason
-	43,  // 67: dockwell.v1.PlanDockerMaintenanceRequest.cleanup:type_name -> dockwell.v1.DockerCleanupSelection
-	91,  // 68: dockwell.v1.PlanDockerMaintenanceRequest.tag:type_name -> dockwell.v1.DockerImageTag
-	92,  // 69: dockwell.v1.PlanDockerMaintenanceRequest.load:type_name -> dockwell.v1.DockerImageLoad
-	93,  // 70: dockwell.v1.PlanDockerMaintenanceRequest.build:type_name -> dockwell.v1.DockerImageBuild
-	94,  // 71: dockwell.v1.PlanDockerMaintenanceRequest.push:type_name -> dockwell.v1.DockerImagePush
-	95,  // 72: dockwell.v1.PlanDockerMaintenanceRequest.export:type_name -> dockwell.v1.DockerImageExport
-	96,  // 73: dockwell.v1.PlanDockerMaintenanceRequest.pull:type_name -> dockwell.v1.DockerImagePull
-	81,  // 74: dockwell.v1.PlanDockerMaintenanceRequest.lifecycle:type_name -> dockwell.v1.DockerLifecycleSelection
-	42,  // 75: dockwell.v1.PlanDockerMaintenanceRequest.network_move:type_name -> dockwell.v1.DockerNetworkMoveSelection
-	12,  // 76: dockwell.v1.DockerNetworkMoveSelection.network:type_name -> dockwell.v1.DockerObjectKey
-	36,  // 77: dockwell.v1.DockerCleanupSelection.filters:type_name -> dockwell.v1.DockerCleanupFilters
-	89,  // 78: dockwell.v1.DockerCleanupSelection.targets:type_name -> dockwell.v1.DockerCleanupTarget
-	97,  // 79: dockwell.v1.PlanDockerMaintenanceResponse.change:type_name -> dockwell.v1.Change
-	46,  // 80: dockwell.v1.PlanDockerMaintenanceResponse.digest_check:type_name -> dockwell.v1.DockerImageDigestCheck
-	98,  // 81: dockwell.v1.DockerImageDigestCheck.current:type_name -> dockwell.v1.DockerRegistryDescriptor
-	98,  // 82: dockwell.v1.DockerImageDigestCheck.candidate:type_name -> dockwell.v1.DockerRegistryDescriptor
-	99,  // 83: dockwell.v1.DockerNetwork.pools:type_name -> dockwell.resource.v1alpha1.NetworkIPAMPool
-	83,  // 84: dockwell.v1.DockerNetwork.created_at:type_name -> google.protobuf.Timestamp
-	48,  // 85: dockwell.v1.DockerNetwork.attachments:type_name -> dockwell.v1.DockerNetworkEndpoint
-	5,   // 86: dockwell.v1.DockerNetwork.protection:type_name -> dockwell.v1.DockerStorageProtection
-	85,  // 87: dockwell.v1.DockerNetworkEndpoint.state:type_name -> dockwell.v1.ContainerState
-	83,  // 88: dockwell.v1.DockerVolume.size_observed_at:type_name -> google.protobuf.Timestamp
-	83,  // 89: dockwell.v1.DockerVolume.created_at:type_name -> google.protobuf.Timestamp
-	50,  // 90: dockwell.v1.DockerVolume.attachments:type_name -> dockwell.v1.DockerVolumeAttachment
-	5,   // 91: dockwell.v1.DockerVolume.protection:type_name -> dockwell.v1.DockerStorageProtection
-	85,  // 92: dockwell.v1.DockerVolumeAttachment.state:type_name -> dockwell.v1.ContainerState
-	12,  // 93: dockwell.v1.DockerVolumeMountRef.volume_key:type_name -> dockwell.v1.DockerObjectKey
-	100, // 94: dockwell.v1.DockerNetworkCandidate.spec:type_name -> dockwell.resource.v1alpha1.Network
-	52,  // 95: dockwell.v1.CheckDockerNetworkRequest.candidate:type_name -> dockwell.v1.DockerNetworkCandidate
-	55,  // 96: dockwell.v1.CheckDockerNetworkResponse.findings:type_name -> dockwell.v1.DockerNetworkFinding
-	18,  // 97: dockwell.v1.CheckDockerNetworkResponse.unavailable:type_name -> dockwell.v1.DockerUnavailable
-	6,   // 98: dockwell.v1.DockerNetworkFinding.code:type_name -> dockwell.v1.DockerNetworkCheckCode
-	12,  // 99: dockwell.v1.PlanDockerNetworkAttachmentRequest.network:type_name -> dockwell.v1.DockerObjectKey
-	12,  // 100: dockwell.v1.PlanDockerNetworkAttachmentRequest.container:type_name -> dockwell.v1.DockerObjectKey
-	101, // 101: dockwell.v1.PlanDockerNetworkAttachmentRequest.action:type_name -> dockwell.v1.DockerNetworkAttachmentAction
-	97,  // 102: dockwell.v1.PlanDockerNetworkAttachmentResponse.change:type_name -> dockwell.v1.Change
-	7,   // 103: dockwell.v1.DockerArtifactInfo.kind:type_name -> dockwell.v1.DockerArtifactKind
-	8,   // 104: dockwell.v1.DockerArtifactInfo.state:type_name -> dockwell.v1.DockerArtifactState
-	83,  // 105: dockwell.v1.DockerArtifactInfo.expires_at:type_name -> google.protobuf.Timestamp
-	60,  // 106: dockwell.v1.DockerArtifactInfo.images:type_name -> dockwell.v1.DockerArchiveImage
-	102, // 107: dockwell.v1.DockerArtifactInfo.failure:type_name -> dockwell.v1.DockerImageReason
-	59,  // 108: dockwell.v1.DockerArtifactInfo.failure_space:type_name -> dockwell.v1.DockerArtifactSpace
-	7,   // 109: dockwell.v1.BeginDockerArtifactUploadRequest.kind:type_name -> dockwell.v1.DockerArtifactKind
-	58,  // 110: dockwell.v1.ListDockerArtifactsResponse.artifacts:type_name -> dockwell.v1.DockerArtifactInfo
-	103, // 111: dockwell.v1.UploadDockerArtifactRequest.content:type_name -> google.api.HttpBody
-	103, // 112: dockwell.v1.DownloadDockerArtifactResponse.body:type_name -> google.api.HttpBody
-	83,  // 113: dockwell.v1.DockerSettings.observed_at:type_name -> google.protobuf.Timestamp
-	104, // 114: dockwell.v1.DockerSettings.logging:type_name -> dockwell.resource.v1alpha1.DockerDaemonLogging
-	105, // 115: dockwell.v1.DockerSettings.pools:type_name -> dockwell.resource.v1alpha1.DockerAddressPool
-	82,  // 116: dockwell.v1.DockerSettings.known_features:type_name -> dockwell.v1.DockerSettings.KnownFeaturesEntry
-	71,  // 117: dockwell.v1.DockerSettings.provenance:type_name -> dockwell.v1.DockerSettingSource
-	10,  // 118: dockwell.v1.DockerSettingsFinding.reason:type_name -> dockwell.v1.DockerSettingsFindingReason
-	70,  // 119: dockwell.v1.GetDockerSettingsResponse.settings:type_name -> dockwell.v1.DockerSettings
-	106, // 120: dockwell.v1.CheckDockerSettingsRequest.draft:type_name -> dockwell.resource.v1alpha1.DockerDaemon
-	72,  // 121: dockwell.v1.CheckDockerSettingsResponse.findings:type_name -> dockwell.v1.DockerSettingsFinding
-	107, // 122: dockwell.v1.CheckDockerSettingsResponse.impact:type_name -> dockwell.v1.DockerDaemonImpact
-	11,  // 123: dockwell.v1.CheckDockerSettingsResponse.mirror_reachability:type_name -> dockwell.v1.DockerMirrorReachability
-	12,  // 124: dockwell.v1.PlanDockerContainerLoggingRequest.container:type_name -> dockwell.v1.DockerObjectKey
-	108, // 125: dockwell.v1.PlanDockerContainerLoggingRequest.logging:type_name -> dockwell.resource.v1alpha1.ContainerLogging
-	97,  // 126: dockwell.v1.PlanDockerContainerLoggingResponse.change:type_name -> dockwell.v1.Change
-	12,  // 127: dockwell.v1.DockerLifecycleSelection.keys:type_name -> dockwell.v1.DockerObjectKey
-	109, // 128: dockwell.v1.DockerLifecycleSelection.action:type_name -> dockwell.v1.DockerContainerAction
-	20,  // 129: dockwell.v1.DockerService.GetDockerOverview:input_type -> dockwell.v1.GetDockerOverviewRequest
-	23,  // 130: dockwell.v1.DockerService.ListDockerObjects:input_type -> dockwell.v1.ListDockerObjectsRequest
-	25,  // 131: dockwell.v1.DockerService.GetDockerObject:input_type -> dockwell.v1.GetDockerObjectRequest
-	37,  // 132: dockwell.v1.DockerService.PreviewDockerCleanup:input_type -> dockwell.v1.PreviewDockerCleanupRequest
-	41,  // 133: dockwell.v1.DockerService.PlanDockerMaintenance:input_type -> dockwell.v1.PlanDockerMaintenanceRequest
-	79,  // 134: dockwell.v1.DockerService.WatchDockerImageBuild:input_type -> dockwell.v1.WatchDockerImageBuildRequest
-	80,  // 135: dockwell.v1.DockerService.CancelDockerImageBuild:input_type -> dockwell.v1.CancelDockerImageBuildRequest
-	53,  // 136: dockwell.v1.DockerService.CheckDockerNetwork:input_type -> dockwell.v1.CheckDockerNetworkRequest
-	56,  // 137: dockwell.v1.DockerService.PlanDockerNetworkAttachment:input_type -> dockwell.v1.PlanDockerNetworkAttachmentRequest
-	61,  // 138: dockwell.v1.DockerService.BeginDockerArtifactUpload:input_type -> dockwell.v1.BeginDockerArtifactUploadRequest
-	64,  // 139: dockwell.v1.DockerService.GetDockerArtifact:input_type -> dockwell.v1.GetDockerArtifactRequest
-	62,  // 140: dockwell.v1.DockerService.ListDockerArtifacts:input_type -> dockwell.v1.ListDockerArtifactsRequest
-	65,  // 141: dockwell.v1.DockerService.FinishDockerArtifactUpload:input_type -> dockwell.v1.FinishDockerArtifactUploadRequest
-	66,  // 142: dockwell.v1.DockerService.AbortDockerArtifact:input_type -> dockwell.v1.AbortDockerArtifactRequest
-	67,  // 143: dockwell.v1.DockerService.UploadDockerArtifact:input_type -> dockwell.v1.UploadDockerArtifactRequest
-	68,  // 144: dockwell.v1.DockerService.DownloadDockerArtifact:input_type -> dockwell.v1.DownloadDockerArtifactRequest
-	73,  // 145: dockwell.v1.DockerService.GetDockerSettings:input_type -> dockwell.v1.GetDockerSettingsRequest
-	75,  // 146: dockwell.v1.DockerService.CheckDockerSettings:input_type -> dockwell.v1.CheckDockerSettingsRequest
-	77,  // 147: dockwell.v1.DockerService.PlanDockerContainerLogging:input_type -> dockwell.v1.PlanDockerContainerLoggingRequest
-	27,  // 148: dockwell.v1.DockerService.WatchDockerObjects:input_type -> dockwell.v1.WatchDockerObjectsRequest
-	21,  // 149: dockwell.v1.DockerService.GetDockerOverview:output_type -> dockwell.v1.GetDockerOverviewResponse
-	24,  // 150: dockwell.v1.DockerService.ListDockerObjects:output_type -> dockwell.v1.ListDockerObjectsResponse
-	26,  // 151: dockwell.v1.DockerService.GetDockerObject:output_type -> dockwell.v1.GetDockerObjectResponse
-	38,  // 152: dockwell.v1.DockerService.PreviewDockerCleanup:output_type -> dockwell.v1.PreviewDockerCleanupResponse
-	44,  // 153: dockwell.v1.DockerService.PlanDockerMaintenance:output_type -> dockwell.v1.PlanDockerMaintenanceResponse
-	110, // 154: dockwell.v1.DockerService.WatchDockerImageBuild:output_type -> dockwell.v1.WatchBuildResponse
-	111, // 155: dockwell.v1.DockerService.CancelDockerImageBuild:output_type -> dockwell.v1.CancelBuildResponse
-	54,  // 156: dockwell.v1.DockerService.CheckDockerNetwork:output_type -> dockwell.v1.CheckDockerNetworkResponse
-	57,  // 157: dockwell.v1.DockerService.PlanDockerNetworkAttachment:output_type -> dockwell.v1.PlanDockerNetworkAttachmentResponse
-	58,  // 158: dockwell.v1.DockerService.BeginDockerArtifactUpload:output_type -> dockwell.v1.DockerArtifactInfo
-	58,  // 159: dockwell.v1.DockerService.GetDockerArtifact:output_type -> dockwell.v1.DockerArtifactInfo
-	63,  // 160: dockwell.v1.DockerService.ListDockerArtifacts:output_type -> dockwell.v1.ListDockerArtifactsResponse
-	58,  // 161: dockwell.v1.DockerService.FinishDockerArtifactUpload:output_type -> dockwell.v1.DockerArtifactInfo
-	58,  // 162: dockwell.v1.DockerService.AbortDockerArtifact:output_type -> dockwell.v1.DockerArtifactInfo
-	58,  // 163: dockwell.v1.DockerService.UploadDockerArtifact:output_type -> dockwell.v1.DockerArtifactInfo
-	69,  // 164: dockwell.v1.DockerService.DownloadDockerArtifact:output_type -> dockwell.v1.DownloadDockerArtifactResponse
-	74,  // 165: dockwell.v1.DockerService.GetDockerSettings:output_type -> dockwell.v1.GetDockerSettingsResponse
-	76,  // 166: dockwell.v1.DockerService.CheckDockerSettings:output_type -> dockwell.v1.CheckDockerSettingsResponse
-	78,  // 167: dockwell.v1.DockerService.PlanDockerContainerLogging:output_type -> dockwell.v1.PlanDockerContainerLoggingResponse
-	30,  // 168: dockwell.v1.DockerService.WatchDockerObjects:output_type -> dockwell.v1.WatchDockerObjectsResponse
-	149, // [149:169] is the sub-list for method output_type
-	129, // [129:149] is the sub-list for method input_type
-	129, // [129:129] is the sub-list for extension type_name
-	129, // [129:129] is the sub-list for extension extendee
-	0,   // [0:129] is the sub-list for field type_name
+	88,  // 27: dockwell.v1.DockerServerSummary.install:type_name -> dockwell.v1.DockerInstall
+	19,  // 28: dockwell.v1.GetDockerOverviewResponse.server_summaries:type_name -> dockwell.v1.DockerServerSummary
+	18,  // 29: dockwell.v1.GetDockerOverviewResponse.unavailable:type_name -> dockwell.v1.DockerUnavailable
+	9,   // 30: dockwell.v1.DockerObjectFilter.log_rotation:type_name -> dockwell.v1.DockerLogRotationState
+	85,  // 31: dockwell.v1.DockerObjectFilter.state:type_name -> dockwell.v1.ContainerState
+	1,   // 32: dockwell.v1.DockerObjectFilter.ownership:type_name -> dockwell.v1.DockerOwnership
+	4,   // 33: dockwell.v1.DockerObjectFilter.image_state:type_name -> dockwell.v1.DockerImageState
+	0,   // 34: dockwell.v1.ListDockerObjectsRequest.kind:type_name -> dockwell.v1.DockerObjectKind
+	22,  // 35: dockwell.v1.ListDockerObjectsRequest.filter:type_name -> dockwell.v1.DockerObjectFilter
+	13,  // 36: dockwell.v1.ListDockerObjectsResponse.objects:type_name -> dockwell.v1.DockerObject
+	18,  // 37: dockwell.v1.ListDockerObjectsResponse.unavailable:type_name -> dockwell.v1.DockerUnavailable
+	12,  // 38: dockwell.v1.GetDockerObjectRequest.key:type_name -> dockwell.v1.DockerObjectKey
+	13,  // 39: dockwell.v1.GetDockerObjectResponse.object:type_name -> dockwell.v1.DockerObject
+	12,  // 40: dockwell.v1.GetDockerObjectResponse.replacement_key:type_name -> dockwell.v1.DockerObjectKey
+	23,  // 41: dockwell.v1.WatchDockerObjectsRequest.selection:type_name -> dockwell.v1.ListDockerObjectsRequest
+	12,  // 42: dockwell.v1.WatchDockerObjectsRequest.visible_keys:type_name -> dockwell.v1.DockerObjectKey
+	12,  // 43: dockwell.v1.DockerHealthUpdate.key:type_name -> dockwell.v1.DockerObjectKey
+	2,   // 44: dockwell.v1.DockerHealthUpdate.health:type_name -> dockwell.v1.DockerHealth
+	83,  // 45: dockwell.v1.DockerHealthUpdate.observed_at:type_name -> google.protobuf.Timestamp
+	12,  // 46: dockwell.v1.WatchDockerObjectsResponse.changed_keys:type_name -> dockwell.v1.DockerObjectKey
+	17,  // 47: dockwell.v1.WatchDockerObjectsResponse.samples:type_name -> dockwell.v1.DockerSample
+	18,  // 48: dockwell.v1.WatchDockerObjectsResponse.unavailable:type_name -> dockwell.v1.DockerUnavailable
+	28,  // 49: dockwell.v1.WatchDockerObjectsResponse.health_updates:type_name -> dockwell.v1.DockerHealthUpdate
+	29,  // 50: dockwell.v1.WatchDockerObjectsResponse.watch_status:type_name -> dockwell.v1.DockerWatchStatus
+	83,  // 51: dockwell.v1.DockerImage.created_at:type_name -> google.protobuf.Timestamp
+	4,   // 52: dockwell.v1.DockerImage.state:type_name -> dockwell.v1.DockerImageState
+	32,  // 53: dockwell.v1.DockerImage.containers:type_name -> dockwell.v1.DockerImageContainer
+	34,  // 54: dockwell.v1.DockerImage.deployments:type_name -> dockwell.v1.DockerImageDeployment
+	33,  // 55: dockwell.v1.DockerImage.layers:type_name -> dockwell.v1.DockerImageLayer
+	35,  // 56: dockwell.v1.DockerImage.history:type_name -> dockwell.v1.DockerImageHistory
+	12,  // 57: dockwell.v1.DockerImageContainer.key:type_name -> dockwell.v1.DockerObjectKey
+	83,  // 58: dockwell.v1.DockerImageHistory.created_at:type_name -> google.protobuf.Timestamp
+	89,  // 59: dockwell.v1.DockerCleanupFilters.kinds:type_name -> dockwell.v1.DockerCleanupKind
+	36,  // 60: dockwell.v1.PreviewDockerCleanupRequest.filters:type_name -> dockwell.v1.DockerCleanupFilters
+	90,  // 61: dockwell.v1.PreviewDockerCleanupResponse.candidates:type_name -> dockwell.v1.DockerCleanupTarget
+	90,  // 62: dockwell.v1.PreviewDockerCleanupResponse.exclusions:type_name -> dockwell.v1.DockerCleanupTarget
+	18,  // 63: dockwell.v1.PreviewDockerCleanupResponse.unavailable:type_name -> dockwell.v1.DockerUnavailable
+	40,  // 64: dockwell.v1.PreviewDockerCleanupResponse.pauses:type_name -> dockwell.v1.DockerCleanupPause
+	39,  // 65: dockwell.v1.PreviewDockerCleanupResponse.server_limits:type_name -> dockwell.v1.DockerCleanupServerLimits
+	89,  // 66: dockwell.v1.DockerCleanupServerLimits.supported_kinds:type_name -> dockwell.v1.DockerCleanupKind
+	91,  // 67: dockwell.v1.DockerCleanupPause.reason:type_name -> dockwell.v1.DockerReceiptReason
+	43,  // 68: dockwell.v1.PlanDockerMaintenanceRequest.cleanup:type_name -> dockwell.v1.DockerCleanupSelection
+	92,  // 69: dockwell.v1.PlanDockerMaintenanceRequest.tag:type_name -> dockwell.v1.DockerImageTag
+	93,  // 70: dockwell.v1.PlanDockerMaintenanceRequest.load:type_name -> dockwell.v1.DockerImageLoad
+	94,  // 71: dockwell.v1.PlanDockerMaintenanceRequest.build:type_name -> dockwell.v1.DockerImageBuild
+	95,  // 72: dockwell.v1.PlanDockerMaintenanceRequest.push:type_name -> dockwell.v1.DockerImagePush
+	96,  // 73: dockwell.v1.PlanDockerMaintenanceRequest.export:type_name -> dockwell.v1.DockerImageExport
+	97,  // 74: dockwell.v1.PlanDockerMaintenanceRequest.pull:type_name -> dockwell.v1.DockerImagePull
+	81,  // 75: dockwell.v1.PlanDockerMaintenanceRequest.lifecycle:type_name -> dockwell.v1.DockerLifecycleSelection
+	42,  // 76: dockwell.v1.PlanDockerMaintenanceRequest.network_move:type_name -> dockwell.v1.DockerNetworkMoveSelection
+	12,  // 77: dockwell.v1.DockerNetworkMoveSelection.network:type_name -> dockwell.v1.DockerObjectKey
+	36,  // 78: dockwell.v1.DockerCleanupSelection.filters:type_name -> dockwell.v1.DockerCleanupFilters
+	90,  // 79: dockwell.v1.DockerCleanupSelection.targets:type_name -> dockwell.v1.DockerCleanupTarget
+	98,  // 80: dockwell.v1.PlanDockerMaintenanceResponse.change:type_name -> dockwell.v1.Change
+	46,  // 81: dockwell.v1.PlanDockerMaintenanceResponse.digest_check:type_name -> dockwell.v1.DockerImageDigestCheck
+	99,  // 82: dockwell.v1.DockerImageDigestCheck.current:type_name -> dockwell.v1.DockerRegistryDescriptor
+	99,  // 83: dockwell.v1.DockerImageDigestCheck.candidate:type_name -> dockwell.v1.DockerRegistryDescriptor
+	100, // 84: dockwell.v1.DockerNetwork.pools:type_name -> dockwell.resource.v1alpha1.NetworkIPAMPool
+	83,  // 85: dockwell.v1.DockerNetwork.created_at:type_name -> google.protobuf.Timestamp
+	48,  // 86: dockwell.v1.DockerNetwork.attachments:type_name -> dockwell.v1.DockerNetworkEndpoint
+	5,   // 87: dockwell.v1.DockerNetwork.protection:type_name -> dockwell.v1.DockerStorageProtection
+	85,  // 88: dockwell.v1.DockerNetworkEndpoint.state:type_name -> dockwell.v1.ContainerState
+	83,  // 89: dockwell.v1.DockerVolume.size_observed_at:type_name -> google.protobuf.Timestamp
+	83,  // 90: dockwell.v1.DockerVolume.created_at:type_name -> google.protobuf.Timestamp
+	50,  // 91: dockwell.v1.DockerVolume.attachments:type_name -> dockwell.v1.DockerVolumeAttachment
+	5,   // 92: dockwell.v1.DockerVolume.protection:type_name -> dockwell.v1.DockerStorageProtection
+	85,  // 93: dockwell.v1.DockerVolumeAttachment.state:type_name -> dockwell.v1.ContainerState
+	12,  // 94: dockwell.v1.DockerVolumeMountRef.volume_key:type_name -> dockwell.v1.DockerObjectKey
+	101, // 95: dockwell.v1.DockerNetworkCandidate.spec:type_name -> dockwell.resource.v1alpha1.Network
+	52,  // 96: dockwell.v1.CheckDockerNetworkRequest.candidate:type_name -> dockwell.v1.DockerNetworkCandidate
+	55,  // 97: dockwell.v1.CheckDockerNetworkResponse.findings:type_name -> dockwell.v1.DockerNetworkFinding
+	18,  // 98: dockwell.v1.CheckDockerNetworkResponse.unavailable:type_name -> dockwell.v1.DockerUnavailable
+	6,   // 99: dockwell.v1.DockerNetworkFinding.code:type_name -> dockwell.v1.DockerNetworkCheckCode
+	12,  // 100: dockwell.v1.PlanDockerNetworkAttachmentRequest.network:type_name -> dockwell.v1.DockerObjectKey
+	12,  // 101: dockwell.v1.PlanDockerNetworkAttachmentRequest.container:type_name -> dockwell.v1.DockerObjectKey
+	102, // 102: dockwell.v1.PlanDockerNetworkAttachmentRequest.action:type_name -> dockwell.v1.DockerNetworkAttachmentAction
+	98,  // 103: dockwell.v1.PlanDockerNetworkAttachmentResponse.change:type_name -> dockwell.v1.Change
+	7,   // 104: dockwell.v1.DockerArtifactInfo.kind:type_name -> dockwell.v1.DockerArtifactKind
+	8,   // 105: dockwell.v1.DockerArtifactInfo.state:type_name -> dockwell.v1.DockerArtifactState
+	83,  // 106: dockwell.v1.DockerArtifactInfo.expires_at:type_name -> google.protobuf.Timestamp
+	60,  // 107: dockwell.v1.DockerArtifactInfo.images:type_name -> dockwell.v1.DockerArchiveImage
+	103, // 108: dockwell.v1.DockerArtifactInfo.failure:type_name -> dockwell.v1.DockerImageReason
+	59,  // 109: dockwell.v1.DockerArtifactInfo.failure_space:type_name -> dockwell.v1.DockerArtifactSpace
+	7,   // 110: dockwell.v1.BeginDockerArtifactUploadRequest.kind:type_name -> dockwell.v1.DockerArtifactKind
+	58,  // 111: dockwell.v1.ListDockerArtifactsResponse.artifacts:type_name -> dockwell.v1.DockerArtifactInfo
+	104, // 112: dockwell.v1.UploadDockerArtifactRequest.content:type_name -> google.api.HttpBody
+	104, // 113: dockwell.v1.DownloadDockerArtifactResponse.body:type_name -> google.api.HttpBody
+	83,  // 114: dockwell.v1.DockerSettings.observed_at:type_name -> google.protobuf.Timestamp
+	105, // 115: dockwell.v1.DockerSettings.logging:type_name -> dockwell.resource.v1alpha1.DockerDaemonLogging
+	106, // 116: dockwell.v1.DockerSettings.pools:type_name -> dockwell.resource.v1alpha1.DockerAddressPool
+	82,  // 117: dockwell.v1.DockerSettings.known_features:type_name -> dockwell.v1.DockerSettings.KnownFeaturesEntry
+	71,  // 118: dockwell.v1.DockerSettings.provenance:type_name -> dockwell.v1.DockerSettingSource
+	10,  // 119: dockwell.v1.DockerSettingsFinding.reason:type_name -> dockwell.v1.DockerSettingsFindingReason
+	70,  // 120: dockwell.v1.GetDockerSettingsResponse.settings:type_name -> dockwell.v1.DockerSettings
+	107, // 121: dockwell.v1.CheckDockerSettingsRequest.draft:type_name -> dockwell.resource.v1alpha1.DockerDaemon
+	72,  // 122: dockwell.v1.CheckDockerSettingsResponse.findings:type_name -> dockwell.v1.DockerSettingsFinding
+	108, // 123: dockwell.v1.CheckDockerSettingsResponse.impact:type_name -> dockwell.v1.DockerDaemonImpact
+	11,  // 124: dockwell.v1.CheckDockerSettingsResponse.mirror_reachability:type_name -> dockwell.v1.DockerMirrorReachability
+	12,  // 125: dockwell.v1.PlanDockerContainerLoggingRequest.container:type_name -> dockwell.v1.DockerObjectKey
+	109, // 126: dockwell.v1.PlanDockerContainerLoggingRequest.logging:type_name -> dockwell.resource.v1alpha1.ContainerLogging
+	98,  // 127: dockwell.v1.PlanDockerContainerLoggingResponse.change:type_name -> dockwell.v1.Change
+	12,  // 128: dockwell.v1.DockerLifecycleSelection.keys:type_name -> dockwell.v1.DockerObjectKey
+	110, // 129: dockwell.v1.DockerLifecycleSelection.action:type_name -> dockwell.v1.DockerContainerAction
+	20,  // 130: dockwell.v1.DockerService.GetDockerOverview:input_type -> dockwell.v1.GetDockerOverviewRequest
+	23,  // 131: dockwell.v1.DockerService.ListDockerObjects:input_type -> dockwell.v1.ListDockerObjectsRequest
+	25,  // 132: dockwell.v1.DockerService.GetDockerObject:input_type -> dockwell.v1.GetDockerObjectRequest
+	37,  // 133: dockwell.v1.DockerService.PreviewDockerCleanup:input_type -> dockwell.v1.PreviewDockerCleanupRequest
+	41,  // 134: dockwell.v1.DockerService.PlanDockerMaintenance:input_type -> dockwell.v1.PlanDockerMaintenanceRequest
+	79,  // 135: dockwell.v1.DockerService.WatchDockerImageBuild:input_type -> dockwell.v1.WatchDockerImageBuildRequest
+	80,  // 136: dockwell.v1.DockerService.CancelDockerImageBuild:input_type -> dockwell.v1.CancelDockerImageBuildRequest
+	53,  // 137: dockwell.v1.DockerService.CheckDockerNetwork:input_type -> dockwell.v1.CheckDockerNetworkRequest
+	56,  // 138: dockwell.v1.DockerService.PlanDockerNetworkAttachment:input_type -> dockwell.v1.PlanDockerNetworkAttachmentRequest
+	61,  // 139: dockwell.v1.DockerService.BeginDockerArtifactUpload:input_type -> dockwell.v1.BeginDockerArtifactUploadRequest
+	64,  // 140: dockwell.v1.DockerService.GetDockerArtifact:input_type -> dockwell.v1.GetDockerArtifactRequest
+	62,  // 141: dockwell.v1.DockerService.ListDockerArtifacts:input_type -> dockwell.v1.ListDockerArtifactsRequest
+	65,  // 142: dockwell.v1.DockerService.FinishDockerArtifactUpload:input_type -> dockwell.v1.FinishDockerArtifactUploadRequest
+	66,  // 143: dockwell.v1.DockerService.AbortDockerArtifact:input_type -> dockwell.v1.AbortDockerArtifactRequest
+	67,  // 144: dockwell.v1.DockerService.UploadDockerArtifact:input_type -> dockwell.v1.UploadDockerArtifactRequest
+	68,  // 145: dockwell.v1.DockerService.DownloadDockerArtifact:input_type -> dockwell.v1.DownloadDockerArtifactRequest
+	73,  // 146: dockwell.v1.DockerService.GetDockerSettings:input_type -> dockwell.v1.GetDockerSettingsRequest
+	75,  // 147: dockwell.v1.DockerService.CheckDockerSettings:input_type -> dockwell.v1.CheckDockerSettingsRequest
+	77,  // 148: dockwell.v1.DockerService.PlanDockerContainerLogging:input_type -> dockwell.v1.PlanDockerContainerLoggingRequest
+	27,  // 149: dockwell.v1.DockerService.WatchDockerObjects:input_type -> dockwell.v1.WatchDockerObjectsRequest
+	21,  // 150: dockwell.v1.DockerService.GetDockerOverview:output_type -> dockwell.v1.GetDockerOverviewResponse
+	24,  // 151: dockwell.v1.DockerService.ListDockerObjects:output_type -> dockwell.v1.ListDockerObjectsResponse
+	26,  // 152: dockwell.v1.DockerService.GetDockerObject:output_type -> dockwell.v1.GetDockerObjectResponse
+	38,  // 153: dockwell.v1.DockerService.PreviewDockerCleanup:output_type -> dockwell.v1.PreviewDockerCleanupResponse
+	44,  // 154: dockwell.v1.DockerService.PlanDockerMaintenance:output_type -> dockwell.v1.PlanDockerMaintenanceResponse
+	111, // 155: dockwell.v1.DockerService.WatchDockerImageBuild:output_type -> dockwell.v1.WatchBuildResponse
+	112, // 156: dockwell.v1.DockerService.CancelDockerImageBuild:output_type -> dockwell.v1.CancelBuildResponse
+	54,  // 157: dockwell.v1.DockerService.CheckDockerNetwork:output_type -> dockwell.v1.CheckDockerNetworkResponse
+	57,  // 158: dockwell.v1.DockerService.PlanDockerNetworkAttachment:output_type -> dockwell.v1.PlanDockerNetworkAttachmentResponse
+	58,  // 159: dockwell.v1.DockerService.BeginDockerArtifactUpload:output_type -> dockwell.v1.DockerArtifactInfo
+	58,  // 160: dockwell.v1.DockerService.GetDockerArtifact:output_type -> dockwell.v1.DockerArtifactInfo
+	63,  // 161: dockwell.v1.DockerService.ListDockerArtifacts:output_type -> dockwell.v1.ListDockerArtifactsResponse
+	58,  // 162: dockwell.v1.DockerService.FinishDockerArtifactUpload:output_type -> dockwell.v1.DockerArtifactInfo
+	58,  // 163: dockwell.v1.DockerService.AbortDockerArtifact:output_type -> dockwell.v1.DockerArtifactInfo
+	58,  // 164: dockwell.v1.DockerService.UploadDockerArtifact:output_type -> dockwell.v1.DockerArtifactInfo
+	69,  // 165: dockwell.v1.DockerService.DownloadDockerArtifact:output_type -> dockwell.v1.DownloadDockerArtifactResponse
+	74,  // 166: dockwell.v1.DockerService.GetDockerSettings:output_type -> dockwell.v1.GetDockerSettingsResponse
+	76,  // 167: dockwell.v1.DockerService.CheckDockerSettings:output_type -> dockwell.v1.CheckDockerSettingsResponse
+	78,  // 168: dockwell.v1.DockerService.PlanDockerContainerLogging:output_type -> dockwell.v1.PlanDockerContainerLoggingResponse
+	30,  // 169: dockwell.v1.DockerService.WatchDockerObjects:output_type -> dockwell.v1.WatchDockerObjectsResponse
+	150, // [150:170] is the sub-list for method output_type
+	130, // [130:150] is the sub-list for method input_type
+	130, // [130:130] is the sub-list for extension type_name
+	130, // [130:130] is the sub-list for extension extendee
+	0,   // [0:130] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_docker_proto_init() }

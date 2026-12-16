@@ -235,6 +235,8 @@ type Agents interface {
 
 // Engine plans, applies and undoes changes.
 type Engine struct {
+	dockerProbe            func(context.Context, string, string, []string) bool
+	dockerRestored         func(context.Context, resource.Ref, string) bool
 	lossAdmissionChecked   atomic.Bool
 	lossAdmissionNeeded    atomic.Bool
 	fleetJoiningMu         sync.Mutex
@@ -471,6 +473,7 @@ type RestartTarget struct {
 
 // Edit sets one resource's desired spec; a nil Spec deletes it.
 type Edit struct {
+	DockerUpgrade       *dockwellv1.HostDockerUpgrade
 	recoverPromotion    bool
 	previewOwned        bool
 	credentialRef       string
@@ -814,13 +817,15 @@ type Intent struct {
 
 // Plan is what applying a change would do.
 type Plan struct {
-	PromotionRecovery *promotionRecovery    `json:",omitempty"`
-	GitHook           *GitHookEdit          `json:",omitempty"`
-	CatalogOrigin     *CatalogOrigin        `json:",omitempty"`
-	FleetBuilds       []resource.FleetBuild `json:",omitempty"`
-	LossMove          *LossMove             `json:",omitempty"`
-	FleetMove         *FleetMove            `json:",omitempty"`
-	Change            string                // the planned change's ID, to apply or discard
+	WaveRules         uint32                       `json:",omitempty"`
+	WaveConstraints   []*dockwellv1.WaveConstraint `json:",omitempty"`
+	PromotionRecovery *promotionRecovery           `json:",omitempty"`
+	GitHook           *GitHookEdit                 `json:",omitempty"`
+	CatalogOrigin     *CatalogOrigin               `json:",omitempty"`
+	FleetBuilds       []resource.FleetBuild        `json:",omitempty"`
+	LossMove          *LossMove                    `json:",omitempty"`
+	FleetMove         *FleetMove                   `json:",omitempty"`
+	Change            string                       // the planned change's ID, to apply or discard
 	Summary           string
 	SummaryMessage    *dockwellv1.ChangeSummary `json:",omitempty"`
 	Reverts           string                    // the change this undoes or rolls back, if any
@@ -905,6 +910,7 @@ const (
 
 // ResourcePlan is what a plan does to one resource as a whole.
 type ResourcePlan struct {
+	DockerUpgrade      *dockwellv1.HostDockerUpgrade    `json:",omitempty"`
 	SignInRepairServer string                           `json:",omitempty"`
 	UpdateSchedule     *dockwellv1.UpdateScheduleReview `json:",omitempty"`
 	// MeshPathsOnly identifies path changes covered by existing endpoint approval.
@@ -1119,7 +1125,7 @@ func (p *Plan) HasDockerImageAction() bool {
 func (p *Plan) HostAccess() bool {
 	// An install of updates reaches the whole server, as root, which a person approves.
 	return slices.ContainsFunc(p.Resources, func(r ResourcePlan) bool {
-		return r.Ref.Kind == "updates.schedule" && r.Action != resource.ActionNone || r.Toolbox != nil || len(r.HostAccess) > 0 || r.Install != nil || r.Reboot != nil || r.Unit != nil || r.Panel != nil || r.AgentUpgrade != nil || r.DockerMaintenance != nil
+		return r.Ref.Kind == "updates.schedule" && r.Action != resource.ActionNone || r.Toolbox != nil || len(r.HostAccess) > 0 || r.Install != nil || r.Reboot != nil || r.Unit != nil || r.Panel != nil || r.DockerUpgrade != nil || r.AgentUpgrade != nil || r.DockerMaintenance != nil
 	})
 }
 
@@ -1133,7 +1139,7 @@ func (p *Plan) AsGoodAsRoot() bool {
 		// install script as root (ADR 0094).
 		// An action on a system service is when its guard says so, as restarting SSH
 		// or Docker is (ADR 0082).
-		return r.Ref.Kind == "updates.schedule" && r.Action != resource.ActionNone || r.Toolbox != nil || r.Install != nil || r.Reboot != nil || r.AgentUpgrade != nil || r.Unit != nil && r.Unit.Passkey() || slices.ContainsFunc(r.HostAccess, resource.Access.AsGoodAsRoot)
+		return r.Ref.Kind == "updates.schedule" && r.Action != resource.ActionNone || r.Toolbox != nil || r.Install != nil || r.Reboot != nil || r.DockerUpgrade != nil || r.AgentUpgrade != nil || r.Unit != nil && r.Unit.Passkey() || slices.ContainsFunc(r.HostAccess, resource.Access.AsGoodAsRoot)
 	})
 }
 
@@ -1200,6 +1206,7 @@ func (p *Plan) Destructive() bool {
 
 // item is one edit with what it starts from.
 type item struct {
+	dockerUpgrade      *dockwellv1.HostDockerUpgrade
 	recoveryTargets    []string
 	resumeDNSMove      bool
 	signInRepairServer string
@@ -1366,7 +1373,7 @@ func reviewsDaemonFile(spec proto.Message) bool {
 // to roll back, and what goes wrong leaves its revision as it was. A restore into a
 // new database isn't one: it makes its service (ADR 0106).
 func (it item) noRevision() bool {
-	return it.toolbox != nil || it.dockerMaintenance != nil || reviewsDaemonFile(it.spec) || it.restart != "" || it.restore != nil && !it.restore.IntoNew() || it.moveFrom != (resource.Ref{}) && !it.changes() || it.install != nil && !it.changes() || it.reboot != "" && !it.changes() || it.upgrade != nil && !it.changes() || it.unit != nil && !it.changes() || it.panel != nil && !it.changes() || len(it.backups) > 0 && !it.changes()
+	return it.toolbox != nil || it.dockerMaintenance != nil || reviewsDaemonFile(it.spec) || it.restart != "" || it.restore != nil && !it.restore.IntoNew() || it.moveFrom != (resource.Ref{}) && !it.changes() || it.install != nil && !it.changes() || it.reboot != "" && !it.changes() || it.dockerUpgrade != nil || it.upgrade != nil && !it.changes() || it.unit != nil && !it.changes() || it.panel != nil && !it.changes() || len(it.backups) > 0 && !it.changes()
 }
 
 // backupOn is the backup the item takes on a server first, if any.
@@ -1697,6 +1704,10 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 		}
 		if slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Reboot && ed.Ref == items[i].ref }) {
 			items[i].reboot = changeID
+		}
+		if j := slices.IndexFunc(p.Edits, func(ed Edit) bool { return ed.DockerUpgrade != nil && ed.Ref == items[i].ref }); j >= 0 {
+			items[i].dockerUpgrade = proto.CloneOf(p.Edits[j].DockerUpgrade)
+			items[i].dockerUpgrade.ChangeId = changeID
 		}
 		if j := slices.IndexFunc(p.Edits, func(ed Edit) bool { return ed.UpgradeAgent != nil && ed.Ref == items[i].ref }); j >= 0 {
 			u := p.Edits[j].UpgradeAgent
@@ -4580,6 +4591,7 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		if root := rootDevicesOf[items[i].id]; len(root) > 0 {
 			rp.RootDevices = slices.Compact(slices.Sorted(slices.Values(root)))
 		}
+		rp.DockerUpgrade = items[i].dockerUpgrade
 		rp.AgentUpgrade = upgrades[items[i].id]
 		if items[i].ref.Kind == "docker.daemon" {
 			for _, server := range plan.Servers {
@@ -4621,6 +4633,9 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		}
 		if rp.Action != resource.ActionNone {
 			rp.NoUndo = e.kinds.ActsElsewhere(items[i].ref.Kind, items[i].current, items[i].spec)
+		}
+		if rp.DockerUpgrade != nil {
+			rp.NoUndo = "Docker cannot safely downgrade an upgraded data store. Check the engine before changing versions again."
 		}
 		if reviewsDaemonFile(items[i].spec) {
 			rp.Changes = nil
@@ -4673,6 +4688,19 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 	// that takes no step is in none, and the plan says so, once some server does.
 	var idle []string
 	plan.Waves, idle = with.wavesOf(plan, e.ControlServer())
+	if plan.HasDockerUpgrade() {
+		if err := e.freezeDocker(ctx, plan, with); err != nil {
+			return nil, err
+		}
+		if err := json.NewEncoder(fp).Encode([]any{plan.WaveRules, plan.WaveConstraints, plan.Waves}); err != nil {
+			return nil, err
+		}
+		for i := range plan.Resources {
+			if err := json.NewEncoder(fp).Encode(plan.Resources[i].DockerUpgrade); err != nil {
+				return nil, err
+			}
+		}
+	}
 	fmt.Fprint(fp, plan.Waves.fingerprint())
 	if len(idle) > 0 && len(plan.Servers) > 0 {
 		said := make([]string, 0, len(idle))
@@ -4952,6 +4980,9 @@ func (e *Engine) digest(changeID string, it *item) []byte {
 // planOn asks a server's agent what the items would take there.
 func (e *Engine) planOn(ctx context.Context, agent resource.Agent, server, name string, its []*item, reverts string) ([]resource.Step, error) {
 	if len(its) == 1 {
+		if u := its[0].dockerUpgrade; u != nil {
+			return []resource.Step{{Ref: its[0].ref, Decision: resource.Decision{Action: resource.ActionUpdate, DockerUpgrade: u}}}, nil
+		}
 		if approved := its[0].unfinished[server]; approved != nil && (approved.DockerDaemon != nil || approved.Toolbox != nil) {
 			// The daemon can be down during recovery. Resume the frozen step;
 			// its worker checks the transaction without repeating the write.
@@ -5766,6 +5797,9 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	var previewShare *previewShareOp
 	var previewStrip bool
 	if asked != nil && asked.plan != nil {
+		if asked.plan.HasDockerUpgrade() && asked.plan.WaveRules != dockerWaveRules {
+			return nil, fault.New(ErrPlanChanged, "The Docker rollout rules changed. Plan again")
+		}
 		rollsBackTo = asked.plan.RollsBackTo
 		previewProv = asked.plan.PreviewProvenance
 		previewTD = asked.plan.PreviewTeardownInfo
@@ -6167,6 +6201,9 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 				return err
 			}
 		}
+		if err := checkEngineHolds(ctx, tx.Tx, c.ID, plan); err != nil {
+			return err
+		}
 		if err := tx.StartApplying(ctx, c.ID, by.Actor, by.Via, record, now); err != nil {
 			return err
 		}
@@ -6284,6 +6321,9 @@ func (e *Engine) newID(kind resource.Kind) string {
 func (e *Engine) run(ctx context.Context, r *committed) error {
 	defer e.letGo(ctx, r.c.ID)
 	c, items, plan := r.c, r.items, r.plan
+	if plan.HasDockerUpgrade() {
+		return e.runDocker(ctx, c, plan)
+	}
 	type at struct {
 		server string
 		ref    resource.Ref
@@ -8089,6 +8129,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 			it.backupOne, it.backupAlso, it.alsoFor = backupOneIn(planned, ref)
 			it.install = installIn(planned, ref)
 			it.reboot = rebootIn(planned, ref)
+			it.dockerUpgrade = dockerUpgradeIn(planned, ref)
 			it.upgrade = upgradeIn(planned, ref)
 			it.unit = unitIn(planned, ref)
 			it.moveFrom = moveFromIn(planned, ref)
@@ -8170,6 +8211,18 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 	if err != nil {
 		e.letGo(ctx, changeID)
 		return nil, err
+	}
+	if planned.plan.HasDockerUpgrade() {
+		if slices.ContainsFunc(before.Steps, func(s StepProgress) bool { return s.DockerUpgrade.GetPhase() == "gate" }) {
+			e.letGo(ctx, changeID)
+			return nil, ErrPending
+		}
+		if err := e.holdServers(changeID, planned.plan, false, true); err != nil {
+			e.letGo(ctx, changeID)
+			return nil, err
+		}
+		e.track(changeID, before)
+		return &committed{c: c, asked: planned, items: items, plan: planned.plan, resumed: true}, nil
 	}
 	failed, failure := failedPromotion(planned, before), "Promotion did not finish. Check both database servers before reviewing a new plan"
 	if move != nil && len(move.CacheUsers) != 0 && !IsRollback(c) && !fleetCutover(move, &before) {
@@ -8486,6 +8539,7 @@ func (e *Engine) current(ctx context.Context, tx *store.Tx, c store.Change, aske
 		it.backupOne, it.backupAlso, it.alsoFor = backupOneIn(asked, ref)
 		it.install = installIn(asked, ref)
 		it.reboot = rebootIn(asked, ref)
+		it.dockerUpgrade = dockerUpgradeIn(asked, ref)
 		it.upgrade = upgradeIn(asked, ref)
 		it.unit = unitIn(asked, ref)
 		it.moveFrom = moveFromIn(asked, ref)
@@ -8610,7 +8664,7 @@ func (e *Engine) fail(ctx context.Context, c store.Change, at resource.Ref, caus
 	// fresh automatic revision would activate Docker without review or passkey.
 	// A shared-values strip also never rolls back into shared values (H1): the
 	// preview controller tears down the preview instead.
-	if IsRollback(c) || at.Kind == "docker.daemon" || repairingSignIn || promotionRecoveryIn(asked) != nil || errors.Is(cause, ErrCloudCleanup) ||
+	if IsRollback(c) || asked.plan.HasDockerUpgrade() || at.Kind == "docker.daemon" || repairingSignIn || promotionRecoveryIn(asked) != nil || errors.Is(cause, ErrCloudCleanup) ||
 		(asked != nil && asked.plan != nil && asked.plan.PreviewStripSharedValues) ||
 		asked.any(func(p *ResourcePlan) bool { return p.PromotesPostgres }) && !errors.Is(cause, resource.ErrPostgresDrainAborted) {
 		e.published(c.ID, store.ChangeFailed)
@@ -10287,6 +10341,8 @@ func FleetOf(plan *Plan) string {
 		return slices.ContainsFunc(plan.Resources, func(r ResourcePlan) bool { return f(&r) })
 	}
 	switch {
+	case plan.HasDockerUpgrade():
+		return store.FleetDockerUpgrade
 	case has(func(r *ResourcePlan) bool { return r.AgentUpgrade != nil }):
 		return store.FleetAgentUpgrade
 	case has(func(r *ResourcePlan) bool { return r.Reboot != nil }):

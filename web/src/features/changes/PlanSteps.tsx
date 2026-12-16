@@ -36,6 +36,7 @@ import { DockerArchiveStep } from "./DockerArchiveStep";
 import { DockerBuildStep } from "./DockerBuildStep";
 import { DockerPushStep } from "./DockerPushStep";
 import { DockerStops } from "./DockerStops";
+import { DockerPromotions, DockerUpgradeDetails } from "./DockerUpgradeDetails";
 import { MachineWords } from "./FailureNotice";
 import { PanelLine, PanelPlan } from "./PanelPlan";
 import { ProviderMeta, useProviderLine, writesAt } from "./ProviderSteps";
@@ -97,6 +98,14 @@ export function PlanSteps({
         </h3>
       ) : null}
       {rollout ? <RolloutLine rollout={rollout} /> : null}
+      {rollout?.waves
+        .flatMap((w) => w.held)
+        .map((line) => (
+          <p key={line} className="plan-rollout">
+            {line}
+          </p>
+        ))}
+      {plan?.waveRules ? <DockerPromotions plan={plan} /> : null}
       {groups.map((group) => (
         <div key={group.key} className="plan-group">
           {group.wave !== undefined ? <WaveHead group={group} progress={progress} /> : null}
@@ -222,6 +231,8 @@ function ServerSteps({
           <span className="plan-server-meta">
             {server.removed ? (
               <Trans>No steps: it left the fleet</Trans>
+            ) : server.steps.some((s) => s.dockerUpgrade?.transaction?.keepsRunning === false) ? (
+              <Trans>Docker restarts</Trans>
             ) : down > 0 && healthy > down ? (
               <Trans>
                 About {span} down, and up to {bound} until healthy
@@ -522,6 +533,10 @@ function StepRow({
             <Trans>
               Reboot <code>{server}</code>
             </Trans>
+          ) : step.dockerUpgrade ? (
+            <Trans>
+              Docker {step.dockerUpgrade.from} → {step.dockerUpgrade.to} on {server}
+            </Trans>
           ) : step.install ? (
             <InstallLine install={step.install} server={server} />
           ) : step.unit ? (
@@ -620,6 +635,9 @@ function StepRow({
       ) : null}
       {said ? <span className="plan-step-meta">{said}</span> : null}
       {planning && step.provider ? <ProviderMeta step={step.provider} /> : null}
+      {step.dockerUpgrade ? (
+        <DockerUpgradeDetails upgrade={step.dockerUpgrade} live={live} serverId={serverId} changeId={changeId} />
+      ) : null}
       {planning && step.install ? <InstallList install={step.install} server={server} serverId={serverId} /> : null}
       {planning && step.reboot ? <RebootPlan reboot={step.reboot} server={server} serverId={serverId} /> : null}
       {planning && step.unit ? <UnitPlan unit={step.unit} server={server} serverId={serverId} /> : null}

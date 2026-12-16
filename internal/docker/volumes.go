@@ -29,7 +29,7 @@ type Volume struct {
 
 // VolumeIdentity is the part of the volume inventory used for disk reads.
 type VolumeIdentity struct {
-	Name, Mountpoint, CreatedAt string
+	Name, Mountpoint, CreatedAt, Driver string
 }
 
 // VolumeInventory reads live volume identities without asking Docker to measure

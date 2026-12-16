@@ -6,9 +6,11 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/spf13/cobra"
@@ -254,6 +256,16 @@ func methodCommand(env *Env, m *Method, o *options) (*cobra.Command, error) {
 		cmd.Flags().DurationVar(&o.deployTimeout, "timeout", defaultDeployTimeout, "time to wait for the deploy, including approval and rollout")
 		cmd.MarkFlagsMutuallyExclusive("wait", "plan-only")
 	}
+	var batch uint32
+	var pause time.Duration
+	var noCanary, keepGoing bool
+	if m.Procedure == dockwellv1connect.ChangeServicePlanDockerUpgradeProcedure {
+		flags := cmd.Flags()
+		flags.Uint32Var(&batch, "batch", 0, "maximum servers per wave after the canary")
+		flags.DurationVar(&pause, "pause", 0, "time between waves, such as 30s")
+		flags.BoolVar(&noCanary, "no-canary", false, "start with a full wave")
+		flags.BoolVar(&keepGoing, "keep-going", false, "continue after an application health failure")
+	}
 	var b *binding
 	if m.Call != nil {
 		if b, err = bind(cmd.Flags(), env, m.Call.NewRequest().ProtoReflect().Descriptor(), m.Fields); err != nil {
@@ -270,6 +282,18 @@ func methodCommand(env *Env, m *Method, o *options) (*cobra.Command, error) {
 		req := m.Call.NewRequest()
 		if err := b.apply(req.ProtoReflect(), args); err != nil {
 			return err
+		}
+		if ask, ok := req.(*dockwellv1.PlanDockerUpgradeRequest); ok {
+
+			if ask.Version != "" && ask.Major != 0 {
+				return usage(errors.New("choose either --version or --major"))
+			}
+			if cmd.Flags().Changed("batch") || cmd.Flags().Changed("pause") || cmd.Flags().Changed("no-canary") || cmd.Flags().Changed("keep-going") {
+				if ask.Rollout != nil {
+					return usage(errors.New("choose --rollout or individual wave flags"))
+				}
+				ask.Rollout = &dockwellv1.FleetRollout{BatchSize: batch, Pause: durationpb.New(pause), NoCanary: noCanary, KeepGoing: keepGoing}
+			}
 		}
 		r := &runner{env: env, opts: o, command: cmd.CommandPath(), inline: b.inline()}
 		return r.method(cmd.Context(), m, req)
@@ -290,6 +314,7 @@ var proposers = map[string]bool{
 	"dockwell.v1.ChangeService.RestartService":               true,
 	"dockwell.v1.ChangeService.PlanInstallUpdates":           true,
 	"dockwell.v1.ChangeService.PlanReboot":                   true,
+	"dockwell.v1.ChangeService.PlanDockerUpgrade":            true,
 	"dockwell.v1.ChangeService.PlanAgentUpgrade":             true,
 	"dockwell.v1.ChangeService.PlanServerMesh":               true,
 	"dockwell.v1.ChangeService.PlanHetznerProject":           true,

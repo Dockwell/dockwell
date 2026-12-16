@@ -807,6 +807,9 @@ message Hello {
   bool moves_fleet_range_networks = 660;
   // Restores preview dumps in isolation and verifies login removal (ADR 0139).
   bool preview_sanitized_seed = 751;
+  bool docker_upgrades = 760;
+  bool control_store_independent = 767;
+  string control_store_problem = 768;
 }
 
 // DesiredHeld is what an agent keeps of what its server should run.
@@ -3187,6 +3190,7 @@ message DesiredResource {
   // delete so the agent labels it on create and verifies it before immediate
   // removal (ADR 0139).
   string storage_identity = 750;
+  UpgradeDocker upgrade_docker = 762;
 }
 
 // PanelAction is stopping or starting the own containers and services of Coolify
@@ -4946,4 +4950,13 @@ message PreviewSleepState {
   uint32 sleep_allocation_gib = 7;
   // Exit code of a crashed container when sleep_reason is crashed.
   int32 sleep_exit_code = 8;
+}
+
+message UpgradeDocker {
+  string change = 1;
+  string version = 2;
+  uint32 major = 3;
+  bool control = 4;
+  dockwell.v1.HostDockerUpgrade reviewed = 5;
+  string operation = 6;
 }

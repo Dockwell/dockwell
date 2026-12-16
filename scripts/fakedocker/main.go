@@ -489,6 +489,15 @@ func main() {
 	stateDir = dir
 	t := &tb{dir: dir}
 	e := dockertest.New(t)
+	if path := os.Getenv("FAKEDOCKER_VERSION_FILE"); path != "" {
+		e.VersionNow = func() string {
+			b, err := os.ReadFile(path) //nolint:gosec // Version marker in the test stand.
+			if err != nil {
+				return "27.3.1"
+			}
+			return strings.TrimSpace(string(b))
+		}
+	}
 	e.ArchiveLayer = os.Getenv("DOCKWELL_TEST_ARCHIVE_LAYER")
 	e.Mountpoints = os.Getenv("DOCKWELL_TEST_VOLUME_MOUNTPOINTS") == "1"
 	if addr := os.Getenv("FAKEDOCKER_LOG_LOAD"); addr != "" {

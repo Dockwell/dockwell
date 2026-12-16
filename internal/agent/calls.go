@@ -579,6 +579,9 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 		}
 		return &agentv1.CallResult{Result: &agentv1.CallResult_HostToolboxRead{HostToolboxRead: c.cfg.toolbox.status(ctx)}}
 	case call.GetPlan() != nil:
+		if ds := call.GetPlan().GetDesired(); len(ds) == 1 && ds[0].GetUpgradeDocker() != nil {
+			return c.engineCall(ctx, ds[0], false)
+		}
 		if result, checked := c.planHostToolbox(ctx, call.GetPlan()); checked {
 			return result
 		}
@@ -687,6 +690,9 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 		}
 		return &agentv1.CallResult{Result: &agentv1.CallResult_FleetImage{FleetImage: r}}
 	case call.GetApply() != nil:
+		if d := call.GetApply().GetDesired(); d.GetUpgradeDocker() != nil {
+			return c.engineCall(ctx, d, true)
+		}
 		step, err := resourcepb.FromStep(call.GetApply().GetStep())
 		if err != nil {
 			return fail(fmt.Errorf("this agent can't read the step it was sent: %w. "+
@@ -929,6 +935,14 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 			out, err = c.dockerImageList(ctx, ask)
 		default:
 			out, err = dockerInventoryList(ctx, c.cfg.Docker, ask)
+			if summary := out.GetOverview(); summary != nil && c.cfg.engineWorker != nil {
+				_, version, inspectErr := c.cfg.Docker.UpgradeInfo(ctx)
+				if inspectErr != nil {
+					summary.Install = &dockwellv1.DockerInstall{Refusal: inspectErr.Error()}
+				} else {
+					summary.Install = c.cfg.Updates.DockerInstall(ctx, version)
+				}
+			}
 			if summary := out.GetOverview(); summary != nil && c.cfg.artifacts != nil && c.cfg.images != nil {
 				_, supported := c.cfg.Builds.(service.Builder)
 				summary.ImageOperations = &dockwellv1.DockerImageSupport{CanBuild: supported, CanPush: true}

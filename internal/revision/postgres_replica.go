@@ -419,7 +419,7 @@ func (e *Engine) syncStandbyMaintenanceNotes(ctx context.Context, _ Proposal, it
 		if it.ref.Kind != host.Kind {
 			continue
 		}
-		if it.reboot != "" || it.install != nil || it.upgrade != nil {
+		if it.reboot != "" || it.install != nil || it.upgrade != nil || it.dockerUpgrade != nil {
 			affected[it.ref.Scope] = true
 		}
 	}

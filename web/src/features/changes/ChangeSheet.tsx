@@ -887,6 +887,7 @@ function ChangeSheet({
       <Icon name="undo" size={14} />
       {restarts(plan) ||
       installs(plan) ||
+      plan?.resources.some((r) => r.dockerUpgrade) ||
       reboots(plan) ||
       unitWithoutUndo(plan) ||
       toolbox ||
@@ -1888,7 +1889,9 @@ function PlanBody({
   // reboot takes offline.
   // So is what stopping a panel stops (ADR 0089).
   const installs =
-    plan?.servers.some((s) => s.steps.some((st) => st.install || st.reboot || st.unit || st.panel)) ?? false;
+    plan?.servers.some((s) =>
+      s.steps.some((st) => st.dockerUpgrade || st.install || st.reboot || st.unit || st.panel),
+    ) ?? false;
   const switchesUfw = plan?.notes.some((note) => note.reason === "ufw_takeover" || note.reason === "ufw_restore");
   const unitOnly =
     (plan?.resources.length ?? 0) > 0 &&
@@ -2436,7 +2439,12 @@ function Impact({ plan }: { plan: Plan | undefined }) {
   // An install that restarts Docker stops every container there, unless Docker keeps them running (ADR 0064).
   const dockerStops = servers
     .flatMap((s) => s.steps)
-    .some((s) => (s.install?.dockerRestarts === true && !s.install.keepsRunning) || s.unit?.dockerRestarts === true);
+    .some(
+      (s) =>
+        s.dockerUpgrade?.transaction?.keepsRunning === false ||
+        (s.install?.dockerRestarts === true && !s.install.keepsRunning) ||
+        s.unit?.dockerRestarts === true,
+    );
   // A reboot takes down everything on its server until it's back (ADR 0064).
   const rebooting = servers.flatMap((s) => s.steps).some((s) => s.reboot !== undefined);
   // An action on a system service says what it does to what that unit serves (ADR 0082).

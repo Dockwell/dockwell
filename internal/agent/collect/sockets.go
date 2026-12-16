@@ -629,3 +629,6 @@ func formatUID(uid uint32) string {
 	}
 	return strconv.FormatUint(uint64(uid), 10)
 }
+
+// ProcEndpoint decodes the local endpoint of a listener in /proc/net/tcp{,6}.
+func ProcEndpoint(s string) (string, uint32, bool) { return parseProcEndpoint(s) }

@@ -145,6 +145,8 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "ChangeService.listDrift": "unused",
   "ChangeService.proposeChange": "may",
   "ChangeService.planAgentUpgrade": "may",
+  "ChangeService.planDockerUpgrade": "may",
+  "ChangeService.manageDockerUpgrade": "may",
   "ChangeService.planCordonServer": "may",
   "ChangeService.planDrainServer": "may",
   "ChangeService.planFleetPlacement": "may",

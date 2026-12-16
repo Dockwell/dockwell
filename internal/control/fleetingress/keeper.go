@@ -1764,3 +1764,31 @@ func hostOf(address string) string {
 	}
 	return address
 }
+
+// ReplicaRestored verifies that every affected ingress lists this replica
+// again after its drain. A missing or stale reply cannot prove restoration.
+func (k *Keeper) ReplicaRestored(ctx context.Context, ref resource.Ref, server string) bool {
+	if err := k.Refresh(ctx); err != nil {
+		return false
+	}
+	routes := k.routesOf(ref.Scope, ref.Name)
+	for i := range routes {
+		route := &routes[i]
+		for _, ingress := range route.Ingress {
+			a, ok := k.Agents.Balancer(ingress)
+			if !ok {
+				return false
+			}
+			s, err := a.FleetStatus(ctx)
+			if err != nil {
+				return false
+			}
+			if !slices.ContainsFunc(s.GetUpstreams(), func(u *agentv1.FleetUpstreamStatus) bool {
+				return u.GetEnvironment() == ref.Scope && u.GetName() == route.Name && cmp.Or(u.GetServerId(), ingress) == server && !u.GetDraining() && u.GetHealthy()
+			}) {
+				return false
+			}
+		}
+	}
+	return true
+}

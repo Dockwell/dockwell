@@ -29,6 +29,7 @@ export function summaryMessageText(message: ChangeSummary, fallback: string, i18
     release,
     repository,
     revision,
+    servers,
     server,
     service,
     source,
@@ -96,6 +97,8 @@ export function summaryMessageText(message: ChangeSummary, fallback: string, i18
       return name ? i18n._(msg`Update ${name} from a Compose file`) : fallback;
     case Kind.REMOVE_CATALOG_COMPANION:
       return app && project ? i18n._(msg`Remove ${app} from ${project}`) : fallback;
+    case Kind.UPGRADE_DOCKER:
+      return servers && version ? i18n._(msg`Upgrade Docker on ${servers} to ${version}`) : fallback;
     case Kind.UPGRADE_CATALOG_VERSION:
       return project && from && version ? i18n._(msg`Upgrade ${project} from ${from} to ${version}`) : fallback;
     case Kind.UPGRADE_CATALOG_RELEASE:

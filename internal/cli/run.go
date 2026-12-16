@@ -130,13 +130,16 @@ func newRunCmd(stdio IO, g *globalFlags) *cobra.Command {
 // the control plane, for the panel and its agents: ways in, but not the
 // control plane's own (#850's review, H1, and its re-check, N1). Nil on a
 // server that joined.
-func runAgent(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logger, dir datadir.Dir, id *enroll.Identity, build buildinfo.Info, panel *ingress.Panel, ownPorts []int, proxied func() []uint16) error {
+func runAgent(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logger, dir datadir.Dir, id *enroll.Identity, build buildinfo.Info, panel *ingress.Panel, ownPorts []int, proxied func() []uint16, storeLocation ...string) error {
 	// Opened first, as the ingress keeps its certificates by DNS in it too.
 	kept, journal := keptDesired(logger, dir, id)
 	certs, _ := kept.(ingress.CertKeeper)
 	acmeAccounts, _ := kept.(ingress.ACMEAccountKeeper)
 	cfg := agentDrivers(ctx, stdio, logger, dir, panel, ownPorts, proxied, id.ControlURL, certs, acmeAccounts, kept)
 	cfg.Logger, cfg.Dir, cfg.Identity, cfg.Build, cfg.Files = logger, dir.Agent(), id, build, serverFiles(stdio, logger, dir)
+	if len(storeLocation) > 0 {
+		cfg.ControlStore = storeLocation[0]
+	}
 	cfg.OnePanel = serverOnePanel(stdio)
 	if cfg.Docker != nil {
 		cfg.Panels = serverPanels(stdio, cfg.Docker)
