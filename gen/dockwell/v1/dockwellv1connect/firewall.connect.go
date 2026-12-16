@@ -88,7 +88,9 @@ type FirewallServiceClient interface {
 	GetServerSsh(context.Context, *connect.Request[v1.GetServerSshRequest]) (*connect.Response[v1.GetServerSshResponse], error)
 	// ListServerSshKeys lists local accounts and a selected account's authorized SSH keys.
 	ListServerSshKeys(context.Context, *connect.Request[v1.ListServerSshKeysRequest]) (*connect.Response[v1.ListServerSshKeysResponse], error)
-	// EditServerSshKey adds one public key or removes a key by its fingerprint. It requires a fresh passkey.
+	// EditServerSshKey refuses direct writes. Use PlanSshKeyRotation and approve the reviewed change.
+	//
+	// Deprecated: do not use.
 	EditServerSshKey(context.Context, *connect.Request[v1.EditServerSshKeyRequest]) (*connect.Response[v1.EditServerSshKeyResponse], error)
 	// ListServerSshSessions lists authenticated SSH connections and whether the agent can disconnect each one.
 	ListServerSshSessions(context.Context, *connect.Request[v1.ListServerSshSessionsRequest]) (*connect.Response[v1.ListServerSshSessionsResponse], error)
@@ -219,6 +221,8 @@ func (c *firewallServiceClient) ListServerSshKeys(ctx context.Context, req *conn
 }
 
 // EditServerSshKey calls dockwell.v1.FirewallService.EditServerSshKey.
+//
+// Deprecated: do not use.
 func (c *firewallServiceClient) EditServerSshKey(ctx context.Context, req *connect.Request[v1.EditServerSshKeyRequest]) (*connect.Response[v1.EditServerSshKeyResponse], error) {
 	return c.editServerSshKey.CallUnary(ctx, req)
 }
@@ -274,7 +278,9 @@ type FirewallServiceHandler interface {
 	GetServerSsh(context.Context, *connect.Request[v1.GetServerSshRequest]) (*connect.Response[v1.GetServerSshResponse], error)
 	// ListServerSshKeys lists local accounts and a selected account's authorized SSH keys.
 	ListServerSshKeys(context.Context, *connect.Request[v1.ListServerSshKeysRequest]) (*connect.Response[v1.ListServerSshKeysResponse], error)
-	// EditServerSshKey adds one public key or removes a key by its fingerprint. It requires a fresh passkey.
+	// EditServerSshKey refuses direct writes. Use PlanSshKeyRotation and approve the reviewed change.
+	//
+	// Deprecated: do not use.
 	EditServerSshKey(context.Context, *connect.Request[v1.EditServerSshKeyRequest]) (*connect.Response[v1.EditServerSshKeyResponse], error)
 	// ListServerSshSessions lists authenticated SSH connections and whether the agent can disconnect each one.
 	ListServerSshSessions(context.Context, *connect.Request[v1.ListServerSshSessionsRequest]) (*connect.Response[v1.ListServerSshSessionsResponse], error)

@@ -665,7 +665,7 @@ function DayTable({
   const sheet = useChangeSheet();
   const may = useMay();
   const actionsFor = (event: Event): MenuAction[] => {
-    const planId = event.change?.id || unconfirmedPlanId(event);
+    const planId = event.change?.id || event.sshKey?.changeId || unconfirmedPlanId(event);
     return [
       { id: "open", label: t`Open`, onSelect: () => onSelect(event) },
       ...(planId
@@ -1029,7 +1029,7 @@ function Detail({
   const words = useChangeWords();
   const rows = useFieldRows();
   const change = event.change;
-  const unconfirmed = unconfirmedPlanId(event);
+  const relatedPlan = event.sshKey?.changeId || unconfirmedPlanId(event);
   const full = useQuery(ChangeService.method.getChange, { id: event.id }, { enabled: change !== undefined });
   const date = happenedAt(event);
   const ago = time.ago(date, now);
@@ -1109,6 +1109,16 @@ function Detail({
             words.surface(event.surface)
           )}
         </dd>
+        {event.sshKey ? (
+          <>
+            <dt>{t`Account`}</dt>
+            <dd>{event.sshKey.account}</dd>
+            <dt>{t`Fingerprint`}</dt>
+            <dd>
+              <code className="activity-code">{event.sshKey.fingerprint}</code>
+            </dd>
+          </>
+        ) : null}
         {change && proposedApart(change) ? (
           <>
             <dt>{t`Proposed by`}</dt>
@@ -1284,9 +1294,9 @@ function Detail({
             {change.state === ChangeState.PLANNED ? <Trans>Review plan</Trans> : <Trans>Open plan</Trans>}
           </Button>
         </div>
-      ) : unconfirmed ? (
+      ) : relatedPlan ? (
         <div className="activity-detail-actions">
-          <Button variant="ghost" icon="commit" onClick={() => onOpen(unconfirmed)}>
+          <Button variant="ghost" icon="commit" onClick={() => onOpen(relatedPlan)}>
             <Trans>Open plan</Trans>
           </Button>
         </div>

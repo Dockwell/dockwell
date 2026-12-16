@@ -197,6 +197,7 @@ func Step(s resource.Step, resourceID string) *dockwellv1.PlanStep {
 	p.Provider = Provider(s.Provider)
 	p.Unit = Unit(s.Unit)
 	p.Panel = Panel(s.Panel)
+	p.SshKeys = s.SSHKeys
 	p.DockerUpgrade = s.DockerUpgrade
 	p.AgentUpgrade = AgentUpgrade(s.AgentUpgrade)
 	p.RegistryLogin = s.RegistryLogin
@@ -601,6 +602,7 @@ func FromStep(p *dockwellv1.PlanStep) (resource.Step, error) {
 	s.Provider = ProviderFrom(p.GetProvider())
 	s.Unit = UnitFrom(p.GetUnit())
 	s.Panel = PanelFrom(p.GetPanel())
+	s.SSHKeys = p.GetSshKeys()
 	s.DockerUpgrade = p.GetDockerUpgrade()
 	s.AgentUpgrade = AgentUpgradeFrom(p.GetAgentUpgrade())
 	s.RegistryLogin = p.GetRegistryLogin()

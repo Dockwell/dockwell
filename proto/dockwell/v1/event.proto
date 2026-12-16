@@ -271,6 +271,15 @@ message Event {
   EventFirstStartRetry first_start_retry = 700;
   // Structured details for preview lifecycle events (ADR 0139).
   EventPreview preview = 750;
+  // A reviewed SSH key addition or removal on this server (ADR 0140).
+  EventSshKey ssh_key = 769;
+}
+
+// EventSshKey links one public fingerprint to the reviewed change.
+message EventSshKey {
+  string change_id = 1;
+  string account = 2;
+  string fingerprint = 3;
 }
 
 // EventPreview records a preview environment lifecycle event (ADR 0139).

@@ -116,6 +116,27 @@ Open the change in **Activity**. Check the named containers, service health and 
 
 Dockwell never rolls Docker back automatically. A newer engine may have changed the data on disk. If the engine failed, review the journal and the manual recovery command on the step. On dnf hosts, the step shows `dnf history undo` with the transaction number only when the history entry matches this upgrade. Otherwise, inspect `dnf history list` to find the transaction. Check backups and storage compatibility before considering a downgrade. After repair, choose **Release hold**. Dockwell verifies the receipt, confirms the transaction ended, and checks the engine version, storage and recorded container IDs. A failed check keeps the hold. The engine must run either the requested version or the original version after manual recovery.
 
+## Rotate an SSH key
+
+On **Servers**, select servers, choose **Run fleet action**, then **Rotate an SSH key**. Choose one login account and check how many servers have it. A server without that account stays out. You need a signed-in install admin or owner session and a passkey to approve the exact plan, including an undo.
+
+- **Replace** adds the new public key for up to 24 hours on each server with the old key. Turn on **Also add it where the old key isn't** only if you want to grant access on those other servers too. Replace needs OpenSSH 8.2 or later.
+- **Add** grants access permanently without removing anything. Paste a single OpenSSH public key or choose its `.pub` file. Use Ed25519, ECDSA, a FIDO key or RSA with at least 2048 bits. Keep the private key on your device.
+- **Remove** asks you to name an unrestricted key to keep. On a single server, **SSH → Keys** also lets you rely on an existing password-only sign-in route. Another unrestricted key must still remain.
+
+Replace and Remove start with one server. Keep your existing session open and check the account, fingerprints and skipped servers in the plan. When a server waits for proof, copy its command, substitute your local identity path and run it from the address you intend to use. Each login proves only that path to that server. A server without trustworthy sshd journal entries or where a key alone cannot sign in can only take Add through the fleet proof flow. Rotate externally managed keys at their source.
+
+You can start from the CLI and open its link in the signed-in panel to review and approve the change.
+
+```sh
+dockwell servers rotate-ssh-key --selector pool:web --account deploy \
+  --replace SHA256:OLD_FINGERPRINT --key ~/.ssh/deploy.pub --batch 2 --pause 30s
+```
+
+Use `--new` with a new filename to run your local `ssh-keygen`. After approval, enter the change ID when prompted or run `dockwell servers rotate-ssh-key --change ID --prove --key ~/.ssh/deploy.pub`. The CLI offers only that identity. Omit the file to use the matching key from your SSH agent. Use `--prove=false` to run the panel commands yourself. Check that each server name resolves from your machine.
+
+**Skip** backs out one pending login. **Stop rotation** backs out pending keys and leaves committed servers alone. A pending replacement expires in sshd even while the agent is offline. If someone edited the file, check the warning under **SSH → Keys** and remove the expired line by hand. **Undo** checks that the file still matches the last write. Reversing a replacement restores the original lines, including their options, and requires another fresh login before the replacement comes off.
+
 ## Run an app on several servers
 
 An app's **Placement** sets how many replicas it runs and where ([ADR 0118](adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md)):

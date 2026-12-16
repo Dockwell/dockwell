@@ -808,6 +808,7 @@ message Hello {
   // Restores preview dumps in isolation and verifies login removal (ADR 0139).
   bool preview_sanitized_seed = 751;
   bool docker_upgrades = 760;
+  bool ssh_key_rotation = 761;
   bool control_store_independent = 767;
   string control_store_problem = 768;
   // Rechecks live-restore for pinned packages at apply and at each install.
@@ -3193,6 +3194,7 @@ message DesiredResource {
   // removal (ADR 0139).
   string storage_identity = 750;
   UpgradeDocker upgrade_docker = 762;
+  SshKeyRotation ssh_keys = 763;
 }
 
 // PanelAction is stopping or starting the own containers and services of Coolify
@@ -3327,6 +3329,7 @@ message CallResult {
     // The steps a plan call judged, in the order it was given resources.
     PlanResult plan = 3;
     PreviewSleep preview_sleep = 755;
+    SshKeyResult ssh_keys = 764;
     // The step was carried out and verified.
     ApplyResult apply = 4;
     // The resources an observe call read.
@@ -4966,4 +4969,22 @@ message UpgradeDocker {
   string operation = 6;
   // Persist the health verdict with release in case its reply is lost.
   string health_problem = 7;
+}
+
+// SshKeyRotation carries a preview or one durable, reviewed step.
+message SshKeyRotation {
+  string change = 1;
+  string step = 2;
+  dockwell.v1.PlanSshKeyRotationRequest request = 3;
+  dockwell.v1.HostSshKeys reviewed = 4;
+  repeated bytes add = 5;
+  repeated bytes remove = 6;
+  string operation = 7;
+  int64 expiry = 8;
+}
+
+// SshKeyResult separates exact lines for sealing from the public receipt.
+message SshKeyResult {
+  SshKeyRotation rotation = 1;
+  dockwell.v1.SshKeyProgress progress = 2;
 }

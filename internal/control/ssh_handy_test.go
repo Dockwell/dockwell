@@ -55,7 +55,7 @@ func TestSSHOperationsTakeAProofForTheReviewedTarget(t *testing.T) {
 	defer release()
 	stream := client.Connect(t.Context())
 	defer func() { _ = stream.CloseRequest(); _ = stream.CloseResponse() }()
-	if err := stream.Send(&agentv1.ConnectRequest{Message: &agentv1.ConnectRequest_Hello{Hello: &agentv1.Hello{ManagesSsh: true, ManagesFirewall: true}}}); err != nil {
+	if err := stream.Send(&agentv1.ConnectRequest{Message: &agentv1.ConnectRequest_Hello{Hello: &agentv1.Hello{ManagesSsh: true, ManagesFirewall: true, SshKeyRotation: true}}}); err != nil {
 		t.Fatal(err)
 	}
 	if msg, err := stream.Receive(); err != nil || msg.GetWelcome() == nil {
@@ -82,6 +82,9 @@ func TestSSHOperationsTakeAProofForTheReviewedTarget(t *testing.T) {
 			}
 			result := &agentv1.CallResult{Id: call.GetId()}
 			switch {
+			case len(call.GetPlan().GetDesired()) == 1 && call.GetPlan().Desired[0].SshKeys != nil:
+				reviewed := &dockwellv1.HostSshKeys{Account: "deploy", Mode: "add", Challenge: "challenge", BeforeHash: "before", Added: &dockwellv1.SshKey{Fingerprint: fp}}
+				result.Result = &agentv1.CallResult_SshKeys{SshKeys: &agentv1.SshKeyResult{Rotation: &agentv1.SshKeyRotation{Reviewed: reviewed, Add: [][]byte{[]byte(public)}}}}
 			case call.GetEditSshKey() != nil:
 				request := call.GetEditSshKey()
 				operation := "remove"
@@ -122,6 +125,30 @@ func TestSSHOperationsTakeAProofForTheReviewedTarget(t *testing.T) {
 		}
 	}()
 
+	clientChanges := changeClient(b, b.origin)
+	token := createToken(t, b, dockwellv1.TokenScope_TOKEN_SCOPE_READ_WRITE)
+	withToken := changeClient(bearer{token: token, rt: b.client.Transport}, b.origin)
+	request := connect.NewRequest(&dockwellv1.PlanSshKeyRotationRequest{ServerIds: []string{server}, Account: "deploy", PublicKey: public})
+	if _, err := withToken.PlanSshKeyRotation(t.Context(), connect.NewRequest(request.Msg)); reasonOf(err) != authapi.ReasonNeedsSession {
+		t.Fatalf("token plan: %v", err)
+	}
+	planned, err := clientChanges.PlanSshKeyRotation(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := planned.Msg.Change
+	approval := connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: c.Id, Fingerprint: c.Plan.Fingerprint})
+	if _, err := withToken.ApplyChange(t.Context(), connect.NewRequest(approval.Msg)); reasonOf(err) != authapi.ReasonNeedsSession {
+		t.Fatalf("token apply: %v", err)
+	}
+	_, err = clientChanges.ApplyChange(t.Context(), approval)
+	if asked := stepUpAsked(err); asked.GetAction() != dockwellv1.StepUpAction_STEP_UP_ACTION_APPROVE_CHANGE || asked.GetTarget() != c.Id+":"+c.Plan.Fingerprint {
+		t.Fatalf("wrong SSH passkey target: %v", err)
+	}
+	approval.Msg.Proof = stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, c.Id)
+	if _, err = clientChanges.ApplyChange(t.Context(), approval); err == nil {
+		t.Fatal("accepted an ID-only proof for SSH")
+	}
 	firewalls := dockwellv1connect.NewFirewallServiceClient(b, b.origin)
 	edit := func(account, proof string, add bool) error {
 		r := &dockwellv1.EditServerSshKeyRequest{ServerId: server, Account: account, Proof: proof}
@@ -130,8 +157,13 @@ func TestSSHOperationsTakeAProofForTheReviewedTarget(t *testing.T) {
 		} else {
 			r.Edit = &dockwellv1.EditServerSshKeyRequest_RemoveFingerprint{RemoveFingerprint: fp}
 		}
-		_, err := firewalls.EditServerSshKey(t.Context(), connect.NewRequest(r))
+		_, err := firewalls.EditServerSshKey(t.Context(), connect.NewRequest(r)) //nolint:staticcheck // verify deprecated writes are refused
 		return err
+	}
+	for _, add := range []bool{true, false} {
+		if err := edit("deploy", "", add); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+			t.Fatalf("legacy SSH edit: %v", err)
+		}
 	}
 	disconnect := func(id, proof string) error {
 		_, err := firewalls.DisconnectServerSshSession(t.Context(), connect.NewRequest(&dockwellv1.DisconnectServerSshSessionRequest{ServerId: server, SessionId: id, Proof: proof}))
@@ -153,8 +185,6 @@ func TestSSHOperationsTakeAProofForTheReviewedTarget(t *testing.T) {
 		prefix string
 		code   connect.Code
 	}{
-		{func(proof string) error { return edit("deploy", proof, true) }, "add:deploy:", server + ":deploy:add:" + fp, 0},
-		{func(proof string) error { return edit("deploy", proof, false) }, "remove:deploy:", server + ":deploy:remove:" + fp, 0},
 		{func(proof string) error { return disconnect("session-1", proof) }, "session-1:", server + ":session-1", 0},
 		{ban, "203.0.113.9:", server + ":203.0.113.9", 0},
 		{func(proof string) error { return fail2ban(true, proof) }, "ban:sshd:192.0.2.17:", server + ":sshd:192.0.2.17", 0},
@@ -203,7 +233,7 @@ func TestSSHOperationsTakeAProofForTheReviewedTarget(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, action := range []string{firewall.EventSSHKeyAdded, firewall.EventSSHKeyRemoved, firewall.EventSSHDisconnected, firewall.EventSSHAddressBanned, firewall.EventSSHUnconfirmed, firewall.EventFail2banBanned, firewall.EventFail2banUnbanned} {
+	for _, action := range []string{firewall.EventSSHDisconnected, firewall.EventSSHAddressBanned, firewall.EventSSHUnconfirmed, firewall.EventFail2banBanned, firewall.EventFail2banUnbanned} {
 		if len(events[action]) != 1 {
 			t.Errorf("Activity has %d %s rows, want 1", len(events[action]), action)
 		}

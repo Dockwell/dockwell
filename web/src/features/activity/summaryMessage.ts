@@ -9,6 +9,8 @@ import { gitHookSummaryText, resourceActionText } from "./summaries";
 /** Words an explicit summary in the reader's language. Unknown or incomplete messages use the stored text. */
 export function summaryMessageText(message: ChangeSummary, fallback: string, i18n: I18n): string {
   const {
+    account,
+    operation,
     action,
     app,
     artifact,
@@ -97,6 +99,18 @@ export function summaryMessageText(message: ChangeSummary, fallback: string, i18
       return name ? i18n._(msg`Update ${name} from a Compose file`) : fallback;
     case Kind.REMOVE_CATALOG_COMPANION:
       return app && project ? i18n._(msg`Remove ${app} from ${project}`) : fallback;
+    case Kind.ROTATE_SSH_KEY:
+      if (!account || !servers) return fallback;
+      switch (operation) {
+        case "Add":
+          return i18n._(msg`Add a key for ${account} on ${servers}`);
+        case "Remove":
+          return i18n._(msg`Remove a key for ${account} on ${servers}`);
+        case "Replace":
+          return i18n._(msg`Replace a key for ${account} on ${servers}`);
+        default:
+          return fallback;
+      }
     case Kind.UPGRADE_DOCKER:
       if (servers && version === "the selected releases")
         return i18n._(msg`Upgrade Docker on ${servers} to the selected releases`);

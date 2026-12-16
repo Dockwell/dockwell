@@ -2953,6 +2953,8 @@ type ListServerSshKeysResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Accounts      []string               `protobuf:"bytes,1,rep,name=accounts,proto3" json:"accounts,omitempty"`
 	Keys          []*SshKey              `protobuf:"bytes,2,rep,name=keys,proto3" json:"keys,omitempty"`
+	ExpiredKey    string                 `protobuf:"bytes,768,opt,name=expired_key,json=expiredKey,proto3" json:"expired_key,omitempty"`
+	AddOnly       string                 `protobuf:"bytes,769,opt,name=add_only,json=addOnly,proto3" json:"add_only,omitempty"`
 	Account       string                 `protobuf:"bytes,3,opt,name=account,proto3" json:"account,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3000,6 +3002,20 @@ func (x *ListServerSshKeysResponse) GetKeys() []*SshKey {
 		return x.Keys
 	}
 	return nil
+}
+
+func (x *ListServerSshKeysResponse) GetExpiredKey() string {
+	if x != nil {
+		return x.ExpiredKey
+	}
+	return ""
+}
+
+func (x *ListServerSshKeysResponse) GetAddOnly() string {
+	if x != nil {
+		return x.AddOnly
+	}
+	return ""
 }
 
 func (x *ListServerSshKeysResponse) GetAccount() string {
@@ -4020,10 +4036,13 @@ const file_dockwell_v1_firewall_proto_rawDesc = "" +
 	"\aoptions\x18\x05 \x03(\tR\aoptions\"Q\n" +
 	"\x18ListServerSshKeysRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x18\n" +
-	"\aaccount\x18\x02 \x01(\tR\aaccount\"z\n" +
+	"\aaccount\x18\x02 \x01(\tR\aaccount\"\xb8\x01\n" +
 	"\x19ListServerSshKeysResponse\x12\x1a\n" +
 	"\baccounts\x18\x01 \x03(\tR\baccounts\x12'\n" +
-	"\x04keys\x18\x02 \x03(\v2\x13.dockwell.v1.SshKeyR\x04keys\x12\x18\n" +
+	"\x04keys\x18\x02 \x03(\v2\x13.dockwell.v1.SshKeyR\x04keys\x12 \n" +
+	"\vexpired_key\x18\x80\x06 \x01(\tR\n" +
+	"expiredKey\x12\x1a\n" +
+	"\badd_only\x18\x81\x06 \x01(\tR\aaddOnly\x12\x18\n" +
 	"\aaccount\x18\x03 \x01(\tR\aaccount\"\xc0\x01\n" +
 	"\x17EditServerSshKeyRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x18\n" +
@@ -4145,7 +4164,7 @@ const file_dockwell_v1_firewall_proto_rawDesc = "" +
 	"\x1cFAIL2BAN_STATE_NOT_INSTALLED\x10\x01\x12\x1a\n" +
 	"\x16FAIL2BAN_STATE_STOPPED\x10\x02\x12\x1a\n" +
 	"\x16FAIL2BAN_STATE_RUNNING\x10\x03\x12\x1d\n" +
-	"\x19FAIL2BAN_STATE_UNREADABLE\x10\x042\x84\x15\n" +
+	"\x19FAIL2BAN_STATE_UNREADABLE\x10\x042\x87\x15\n" +
 	"\x0fFirewallService\x12\xb2\x01\n" +
 	"\x11GetServerFirewall\x12%.dockwell.v1.GetServerFirewallRequest\x1a&.dockwell.v1.GetServerFirewallResponse\"N\xa0\xbb\x18\x01\xaa\xbb\x18\x0f\n" +
 	"\bfirewall\x12\x03get\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x06\x82\xd3\xe4\x93\x02\"\x12 /v1/servers/{server_id}/firewall\x90\x02\x01\x12\x99\x01\n" +
@@ -4153,9 +4172,9 @@ const file_dockwell_v1_firewall_proto_rawDesc = "" +
 	"\n" +
 	"\x03ssh\x12\x03get\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x06\x82\xd3\xe4\x93\x02\x1d\x12\x1b/v1/servers/{server_id}/ssh\x90\x02\x01\x12\xb2\x01\n" +
 	"\x11ListServerSshKeys\x12%.dockwell.v1.ListServerSshKeysRequest\x1a&.dockwell.v1.ListServerSshKeysResponse\"N\xa0\xbb\x18\x01\xaa\xbb\x18\v\n" +
-	"\x03ssh\x12\x04keys\xb0\xbb\x18\x01\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x06\x82\xd3\xe4\x93\x02\"\x12 /v1/servers/{server_id}/ssh/keys\x90\x02\x01\x12\xb3\x01\n" +
-	"\x10EditServerSshKey\x12$.dockwell.v1.EditServerSshKeyRequest\x1a%.dockwell.v1.EditServerSshKeyResponse\"R\xa0\xbb\x18\x04\xaa\xbb\x18\x0f\n" +
-	"\x03ssh\x12\bedit-key\xb0\xbb\x18\x01\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x06\x82\xd3\xe4\x93\x02%:\x01*\" /v1/servers/{server_id}/ssh/keys\x12\xc6\x01\n" +
+	"\x03ssh\x12\x04keys\xb0\xbb\x18\x01\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x06\x82\xd3\xe4\x93\x02\"\x12 /v1/servers/{server_id}/ssh/keys\x90\x02\x01\x12\xb6\x01\n" +
+	"\x10EditServerSshKey\x12$.dockwell.v1.EditServerSshKeyRequest\x1a%.dockwell.v1.EditServerSshKeyResponse\"U\xa0\xbb\x18\x04\xaa\xbb\x18\x0f\n" +
+	"\x03ssh\x12\bedit-key\xb0\xbb\x18\x01\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x06\x82\xd3\xe4\x93\x02%:\x01*\" /v1/servers/{server_id}/ssh/keys\x88\x02\x01\x12\xc6\x01\n" +
 	"\x15ListServerSshSessions\x12).dockwell.v1.ListServerSshSessionsRequest\x1a*.dockwell.v1.ListServerSshSessionsResponse\"V\xa0\xbb\x18\x01\xaa\xbb\x18\x0f\n" +
 	"\x03ssh\x12\bsessions\xb0\xbb\x18\x01\xc0\xbb\x18\x04Ȼ\x18\x04л\x18\x06\x82\xd3\xe4\x93\x02&\x12$/v1/servers/{server_id}/ssh/sessions\x90\x02\x01\x12\xe2\x01\n" +
 	"\x1aDisconnectServerSshSession\x12..dockwell.v1.DisconnectServerSshSessionRequest\x1a/.dockwell.v1.DisconnectServerSshSessionResponse\"c\xa0\xbb\x18\x04\xaa\xbb\x18\x11\n" +

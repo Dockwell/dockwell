@@ -123,9 +123,11 @@ func sshChallengeRunning(proc fs.FS, monitor, challenge string) bool {
 }
 
 type sshJournalEntry struct {
-	At      string `json:"__REALTIME_TIMESTAMP"`
-	Message string `json:"MESSAGE"`
-	UID     string `json:"_UID"`
+	PID        string `json:"_PID"`
+	Identifier string `json:"SYSLOG_IDENTIFIER"`
+	At         string `json:"__REALTIME_TIMESTAMP"`
+	Message    string `json:"MESSAGE"`
+	UID        string `json:"_UID"`
 }
 
 func (e sshJournalEntry) when() time.Time {

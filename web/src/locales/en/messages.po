@@ -444,6 +444,9 @@ msgstr "About"
 msgid "Access"
 msgstr "Access"
 
+msgid "Account"
+msgstr "Account"
+
 msgid "Actions"
 msgstr "Actions"
 
@@ -536,6 +539,9 @@ msgstr "Every change, server event, access grant, change of health, backup and a
 
 msgid "Filter loaded events"
 msgstr "Filter loaded events"
+
+msgid "Fingerprint"
+msgstr "Fingerprint"
 
 msgid "Fleet"
 msgstr "Fleet"
@@ -3346,6 +3352,9 @@ msgstr "volume"
 msgid "without {keys}"
 msgstr "without {keys}"
 
+msgid "Add a key for {account} on {servers}"
+msgstr "Add a key for {account} on {servers}"
+
 msgid "Add the DNS provider {name}"
 msgstr "Add the DNS provider {name}"
 
@@ -3373,8 +3382,14 @@ msgstr "Rebuild {database} replica on {server}"
 msgid "Redirect {wanted} to {goesTo}"
 msgstr "Redirect {wanted} to {goesTo}"
 
+msgid "Remove a key for {account} on {servers}"
+msgstr "Remove a key for {account} on {servers}"
+
 msgid "Remove {app} from {project}"
 msgstr "Remove {app} from {project}"
+
+msgid "Replace a key for {account} on {servers}"
+msgstr "Replace a key for {account} on {servers}"
 
 msgid "Run {name} from {path}"
 msgstr "Run {name} from {path}"
@@ -10768,9 +10783,6 @@ msgstr "{0} invited you as {where}"
 msgid "<0>{recover}</0> on the control server"
 msgstr "<0>{recover}</0> on the control server"
 
-msgid "Account"
-msgstr "Account"
-
 msgid "An open invite is for this email, so it can't be yours yet. Choose another, or ask an admin to revoke the invite in Members."
 msgstr "An open invite is for this email, so it can't be yours yet. Choose another, or ask an admin to revoke the invite in Members."
 
@@ -11796,9 +11808,6 @@ msgstr "Dockwell can't read this backup"
 
 msgid "Fetch"
 msgstr "Fetch"
-
-msgid "Fingerprint"
-msgstr "Fingerprint"
 
 msgid "How"
 msgstr "How"
@@ -16111,6 +16120,10 @@ msgstr "Restore <0>{0}</0>"
 msgid "Runs the control plane's install script, SHA-256 {sha}, which checks the release's signature before it installs it"
 msgstr "Runs the control plane's install script, SHA-256 {sha}, which checks the release's signature before it installs it"
 
+#. placeholder {0}: step.sshKeys.account
+msgid "SSH keys for {0} on {server}"
+msgstr "SSH keys for {0} on {server}"
+
 msgid "Save Docker settings on {server}"
 msgstr "Save Docker settings on {server}"
 
@@ -16544,6 +16557,48 @@ msgstr "This stopped before it reached that, and Dockwell put back the rest."
 
 msgid "What ran before runs again"
 msgstr "What ran before runs again"
+
+msgid "Cloud-init may restore this key when the server is rebuilt."
+msgstr "Cloud-init may restore this key when the server is rebuilt."
+
+msgid "Copy SSH command for {name}"
+msgstr "Copy SSH command for {name}"
+
+msgid "Key to keep"
+msgstr "Key to keep"
+
+msgid "Key unknown"
+msgstr "Key unknown"
+
+msgid "Proven from {peer} to port {port}. Other addresses aren't checked."
+msgstr "Proven from {peer} to port {port}. Other addresses aren't checked."
+
+msgid "Removal requires password sign-in and another unrestricted key."
+msgstr "Removal requires password sign-in and another unrestricted key."
+
+msgid "Sign in with the kept key"
+msgstr "Sign in with the kept key"
+
+msgid "Sign in with the new key"
+msgstr "Sign in with the new key"
+
+msgid "Signed in with the old key. The session stays open."
+msgstr "Signed in with the old key. The session stays open."
+
+msgid "Skip"
+msgstr "Skip"
+
+msgid "Stop rotation"
+msgstr "Stop rotation"
+
+msgid "The pending key expires after 24 hours without proof."
+msgstr "The pending key expires after 24 hours without proof."
+
+msgid "Use your key's path in place of ~/.ssh/id_ed25519."
+msgstr "Use your key's path in place of ~/.ssh/id_ed25519."
+
+msgid "{count} of {total} proven"
+msgstr "{count} of {total} proven"
 
 msgid "Developers with access to {environment} can edit its source values."
 msgstr "Developers with access to {environment} can edit its source values."
@@ -27487,6 +27542,9 @@ msgstr "Reload"
 msgid "Reload {service}"
 msgstr "Reload {service}"
 
+msgid "Replace, add or remove a key for one account"
+msgstr "Replace, add or remove a key for one account"
+
 msgid "Replicas move to other servers before the first wave and don't move back"
 msgstr "Replicas move to other servers before the first wave and don't move back"
 
@@ -27495,6 +27553,9 @@ msgstr "Restart {service}"
 
 msgid "Restart, reload, start or stop one service on each server"
 msgstr "Restart, reload, start or stop one service on each server"
+
+msgid "Rotate an SSH key"
+msgstr "Rotate an SSH key"
 
 msgid "Security updates"
 msgstr "Security updates"
@@ -27598,6 +27659,9 @@ msgstr "servers a wave"
 msgid "the Docker upgrade"
 msgstr "the Docker upgrade"
 
+msgid "the SSH key rotation"
+msgstr "the SSH key rotation"
+
 msgid "the agent's upgrade"
 msgstr "the agent's upgrade"
 
@@ -27699,6 +27763,45 @@ msgstr "{more, plural, one {{named} and # more} other {{named} and # more}}"
 
 msgid "{who} · {ago}"
 msgstr "{who} · {ago}"
+
+msgid "Add only"
+msgstr "Add only"
+
+msgid "Also add it where the old key isn't"
+msgstr "Also add it where the old key isn't"
+
+msgid "Choose a .pub file up to 16 KiB."
+msgstr "Choose a .pub file up to 16 KiB."
+
+msgid "Choose a public key file"
+msgstr "Choose a public key file"
+
+msgid "Choose an Ed25519, ECDSA, FIDO or RSA public key of at least 2048 bits for RSA."
+msgstr "Choose an Ed25519, ECDSA, FIDO or RSA public key of at least 2048 bits for RSA."
+
+msgid "Couldn't read the SSH accounts or keys."
+msgstr "Couldn't read the SSH accounts or keys."
+
+msgid "Key action"
+msgstr "Key action"
+
+msgid "No authorized keys for this account."
+msgstr "No authorized keys for this account."
+
+msgid "Old key"
+msgstr "Old key"
+
+msgid "OpenSSH public key"
+msgstr "OpenSSH public key"
+
+msgid "This is a private key. Paste the public key instead."
+msgstr "This is a private key. Paste the public key instead."
+
+msgid "Verify password sign-in instead"
+msgstr "Verify password sign-in instead"
+
+msgid "on {count} of {total} servers"
+msgstr "on {count} of {total} servers"
 
 msgid "Docker did not answer"
 msgstr "Docker did not answer"
@@ -31724,6 +31827,9 @@ msgstr "Choose a port from 1 to 65535."
 msgid "Choose an SSH session address or enter the IP address the server will see."
 msgstr "Choose an SSH session address or enter the IP address the server will see."
 
+msgid "Choose an unrestricted key"
+msgstr "Choose an unrestricted key"
+
 msgid "Edit settings"
 msgstr "Edit settings"
 
@@ -31753,12 +31859,6 @@ msgstr "No SSH logins match these filters."
 
 msgid "No active SSH sessions."
 msgstr "No active SSH sessions."
-
-msgid "No authorized keys for this account."
-msgstr "No authorized keys for this account."
-
-msgid "OpenSSH public key"
-msgstr "OpenSSH public key"
 
 msgid "Remove key"
 msgstr "Remove key"
@@ -31790,9 +31890,6 @@ msgstr "Showing recent matches within the log limit."
 
 msgid "The systemd socket sets the port and addresses."
 msgstr "The systemd socket sets the port and addresses."
-
-msgid "This is a private key. Paste the public key instead."
-msgstr "This is a private key. Paste the public key instead."
 
 msgid "Trusts a certificate authority"
 msgstr "Trusts a certificate authority"

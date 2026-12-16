@@ -333,6 +333,7 @@ type Decision struct {
 	Panel *Panel `json:",omitempty"`
 	// AgentUpgrade says a step upgrades its server's agent, for a server's host
 	// (ADR 0094). Its fingerprint covers it, the script's SHA-256 with it.
+	SSHKeys       *v1.HostSshKeys       `json:",omitempty"`
 	DockerUpgrade *v1.HostDockerUpgrade `json:",omitempty"`
 	AgentUpgrade  *AgentUpgrade         `json:",omitempty"`
 	// RegistryLogin names the registry login the step's pull signs in with, as the

@@ -2395,6 +2395,37 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/changes/{id}:manageSshKeyRotation:
+        post:
+            tags:
+                - ChangeService
+            description: ManageSshKeyRotation skips a waiting login or stops the rotation.
+            operationId: ChangeService_ManageSshKeyRotation
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/ManageSshKeyRotationRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ManageSshKeyRotationResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/changes/{id}:retry-fleet-move-cleanup:
         post:
             tags:
@@ -10177,8 +10208,8 @@ paths:
         post:
             tags:
                 - FirewallService
-            description: EditServerSshKey adds one public key or removes a key by
-                its fingerprint. It requires a fresh passkey.
+            description: EditServerSshKey refuses direct writes. Use PlanSshKeyRotation
+                and approve the reviewed change.
             operationId: FirewallService_EditServerSshKey
             parameters:
                 - name: serverId
@@ -10902,6 +10933,32 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/PlanRemoveServerResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/servers:planSshKeyRotation:
+        post:
+            tags:
+                - ChangeService
+            description: PlanSshKeyRotation reviews a public key change for each eligible
+                account.
+            operationId: ChangeService_PlanSshKeyRotation
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlanSshKeyRotationRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanSshKeyRotationResponse'
                 default:
                     description: Default error response
                     content:
@@ -18767,6 +18824,7 @@ components:
                         - CHANGE_SUMMARY_KIND_REMOVE_PREVIEW_SHARED_VALUES
                         - CHANGE_SUMMARY_KIND_SHARE_PREVIEW_VALUE
                         - CHANGE_SUMMARY_KIND_UPGRADE_DOCKER
+                        - CHANGE_SUMMARY_KIND_ROTATE_SSH_KEY
                     type: string
                     format: enum
                 parts:
@@ -26821,6 +26879,11 @@ components:
                         - $ref: '#/components/schemas/EventPreview'
                     description: Structured details for preview lifecycle events (ADR
                         0139).
+                sshKey:
+                    allOf:
+                        - $ref: '#/components/schemas/EventSshKey'
+                    description: A reviewed SSH key addition or removal on this server
+                        (ADR 0140).
             description: Event is one thing that happened.
         EventAlert:
             type: object
@@ -27460,6 +27523,17 @@ components:
                     type: boolean
             description: EventSetting is a setting of the install as someone changed
                 it.
+        EventSshKey:
+            type: object
+            properties:
+                changeId:
+                    type: string
+                account:
+                    type: string
+                fingerprint:
+                    type: string
+            description: EventSshKey links one public fingerprint to the reviewed
+                change.
         EventSubject:
             type: object
             properties:
@@ -30771,6 +30845,41 @@ components:
             description: |-
                 HostReboot is what rebooting a server does (ADR 0064): everything on it goes
                  offline until it's back, and Docker starts again what its restart policies say.
+        HostSshKeys:
+            type: object
+            properties:
+                account:
+                    type: string
+                mode:
+                    type: string
+                added:
+                    $ref: '#/components/schemas/SshKey'
+                removed:
+                    $ref: '#/components/schemas/SshKey'
+                kept:
+                    $ref: '#/components/schemas/SshKey'
+                addOnly:
+                    type: string
+                sessions:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/SshKeySession'
+                passwordRoute:
+                    type: boolean
+                beforeHash:
+                    type: string
+                challenge:
+                    type: string
+                host:
+                    type: string
+                port:
+                    type: integer
+                    format: uint32
+                cloudInit:
+                    type: boolean
+                restore:
+                    type: boolean
+            description: HostSshKeys describes one account's reviewed public key edits.
         HostToolboxOperation:
             type: object
             properties:
@@ -33665,6 +33774,10 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/SshKey'
+                expiredKey:
+                    type: string
+                addOnly:
+                    type: string
                 account:
                     type: string
             description: ListServerSshKeysResponse lists accounts and the selected
@@ -34222,6 +34335,23 @@ components:
                     $ref: '#/components/schemas/Change'
             description: ManageDockerUpgradeResponse returns the change after the
                 recovery action.
+        ManageSshKeyRotationRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                serverId:
+                    type: string
+                action:
+                    type: string
+            description: ManageSshKeyRotationRequest stops a rotation or skips a server
+                waiting for proof.
+        ManageSshKeyRotationResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: ManageSshKeyRotationResponse returns the current change.
         ManagedElsewhere:
             type: object
             properties:
@@ -37641,6 +37771,41 @@ components:
                     $ref: '#/components/schemas/Change'
             description: PlanServerMeshResponse contains the change for an admin to
                 review.
+        PlanSshKeyRotationRequest:
+            type: object
+            properties:
+                serverIds:
+                    type: array
+                    items:
+                        type: string
+                selector:
+                    type: string
+                rollout:
+                    $ref: '#/components/schemas/FleetRollout'
+                summary:
+                    type: string
+                account:
+                    type: string
+                publicKey:
+                    type: string
+                replace:
+                    type: string
+                remove:
+                    type: string
+                keep:
+                    type: string
+                addWhereMissing:
+                    type: boolean
+                passwordRoute:
+                    type: boolean
+            description: PlanSshKeyRotationRequest names a public key to add, a fingerprint
+                to remove, or both.
+        PlanSshKeyRotationResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: PlanSshKeyRotationResponse carries a plan for review.
         PlanStartPanelRequest:
             type: object
             properties:
@@ -38052,6 +38217,8 @@ components:
                          agent on create and immediate removal (ADR 0139).
                 dockerUpgrade:
                     $ref: '#/components/schemas/HostDockerUpgrade'
+                sshKeys:
+                    $ref: '#/components/schemas/HostSshKeys'
             description: PlanStep is what applying does to one resource on one server.
         PlanStopPanelRequest:
             type: object
@@ -38355,6 +38522,8 @@ components:
                         $ref: '#/components/schemas/NeedStorage'
                 dockerUpgrade:
                     $ref: '#/components/schemas/HostDockerUpgrade'
+                sshKeys:
+                    $ref: '#/components/schemas/HostSshKeys'
             description: PlannedResource is what a plan does to one resource as a
                 whole.
         PortMapping:
@@ -45580,6 +45749,63 @@ components:
                     items:
                         type: string
             description: SshKey describes a public key without disclosing its material.
+        SshKeyProgress:
+            type: object
+            properties:
+                phase:
+                    type: string
+                hash:
+                    type: string
+                proof:
+                    $ref: '#/components/schemas/SshKeyProof'
+                expiry:
+                    type: string
+                    format: date-time
+                command:
+                    type: string
+                problem:
+                    type: string
+                writeHashes:
+                    type: array
+                    items:
+                        type: string
+            description: SshKeyProgress is a durable step receipt without key material.
+        SshKeyProof:
+            type: object
+            properties:
+                account:
+                    type: string
+                peer:
+                    type: string
+                listener:
+                    type: string
+                monitor:
+                    type: integer
+                    format: int32
+                logger:
+                    type: integer
+                    format: int32
+                started:
+                    type: string
+                    format: date-time
+                authenticated:
+                    type: string
+                    format: date-time
+                fingerprint:
+                    type: string
+                inode:
+                    type: string
+            description: SshKeyProof ties the challenge process to the socket and
+                the journal.
+        SshKeySession:
+            type: object
+            properties:
+                peer:
+                    type: string
+                fingerprint:
+                    type: string
+            description: SshKeySession identifies an open session. An empty fingerprint
+                means unknown.
         SshLogin:
             type: object
             properties:
@@ -45964,6 +46190,8 @@ components:
                         Detail carries its prose.
                 dockerUpgrade:
                     $ref: '#/components/schemas/DockerUpgradeProgress'
+                sshKeys:
+                    $ref: '#/components/schemas/SshKeyProgress'
             description: StepProgress is one step of an applying change, and how it
                 is going.
         StepUpChoice:

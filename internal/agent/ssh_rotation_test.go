@@ -1,0 +1,331 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package agent
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	wire "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
+	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/agent/access"
+)
+
+const (
+	fixtureOld   = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOo8aYl+Fb2y0L53TbVo7kP1E9qnqqVxYz8SSpBBt+/G old workstation\n"
+	fixtureNew   = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEo8aYl+Fb2y0L53TbVo7kP1E9qnqqVxYz8SSpBBt+/G new workstation\n"
+	rotationPath = "deploy/.ssh/authorized_keys"
+)
+
+func rotationStand(t *testing.T) (standIns, *sshReader, *wire.SshKeyRotation) {
+	t.Helper()
+	s := newStandIns(t)
+	s.file(t, "etc/passwd", fmt.Sprintf("deploy:x:%d:%d::/deploy:/bin/sh\n", max(os.Getuid(), 1), os.Getgid()), 0o600)
+	s.file(t, "etc/group", "", 0o600)
+	s.file(t, "etc/shadow", "deploy:active:0", 0o600)
+	s.file(t, "proc/uptime", "101.2 0", 0o600)
+	s.file(t, "proc/net/tcp", "header\n", 0o600)
+	s.file(t, rotationPath, fixtureOld, 0o600)
+	s.tool(t, "usr/sbin/sshd", "if [ \"$1\" = -V ]; then echo OpenSSH_9.6; exit 0; fi\ncat <<END\n"+ubuntuSSHD+"authenticationmethods any\nEND")
+	s.tool(t, "usr/bin/journalctl", fmt.Sprintf(`echo '{"_UID":"0","_PID":"101","SYSLOG_IDENTIFIER":"sshd","__REALTIME_TIMESTAMP":"%d","MESSAGE":"Accepted publickey for deploy from 192.0.2.5 port 42000 ssh2: ED25519 SHA256:old"}'`, time.Now().UnixMicro()))
+	r := newSSHReader(Config{Tools: s.runner()})
+	r.rotations = t.TempDir()
+	r.precheck = func(context.Context, string, uint32, []byte) error { return nil }
+	q := &wire.SshKeyRotation{Request: &v1.PlanSshKeyRotationRequest{Account: "deploy", PublicKey: fixtureNew, Replace: parseSSHKeys([]byte(fixtureOld))[0].key.Fingerprint}}
+	return s, r, q
+}
+
+func rotationPlan(t *testing.T, r *sshReader, ask *wire.SshKeyRotation) *wire.SshKeyRotation {
+	t.Helper()
+	q, err := r.previewRotation(t.Context(), ask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.Step = "server"
+	q.Change = "change"
+	q.Reviewed.Host = "web"
+	return q
+}
+
+func advanceKeys(t *testing.T, r *sshReader, q *wire.SshKeyRotation, phase string) *v1.SshKeyProgress {
+	t.Helper()
+	p, err := r.advanceRotation(t.Context(), q)
+	if err != nil || p.GetPhase() != phase {
+		t.Fatalf("want phase %s, got %v, %v", phase, p, err)
+	}
+	return p
+}
+
+func keyFile(t *testing.T, s standIns) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(string(s), rotationPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestSSHRotationConnection(t *testing.T) {
+	s, r, _ := rotationStand(t)
+	start := time.Now().Truncate(time.Second)
+	s.file(t, "proc/stat", fmt.Sprintf("btime %d", start.Unix()-100), 0o600)
+	s.file(t, "proc/101/stat", "101 (sshd) S 1"+strings.Repeat(" 0", 17)+" 10000", 0o600)
+	session := access.SSHSession{User: "deploy", PID: 101, Local: netip.MustParseAddrPort("10.0.0.5:2222"), Peer: netip.MustParseAddrPort("192.0.2.5:42000")}
+	trial := &access.SSHChange{Account: "deploy", ProofKeys: []string{"SHA256:kept"}, StartedAt: start.Add(-time.Second)}
+	e := sshJournalEntry{At: strconv.FormatInt(start.UnixMicro(), 10), PID: "101", UID: "0", Identifier: "sshd", Message: "Accepted publickey for deploy from 192.0.2.5 port 42000 ssh2: ED25519 SHA256:kept"}
+	if sessionAuthentication(r.proc(), &session, e, trial) == nil {
+		t.Fatal("rejected the verified connection")
+	}
+	for name, edit := range map[string]func(*sshJournalEntry){
+		"other PID":   func(x *sshJournalEntry) { x.PID = "102" },
+		"other port":  func(x *sshJournalEntry) { x.Message = strings.ReplaceAll(x.Message, "42000", "42001") },
+		"auth.log":    func(x *sshJournalEntry) { x.UID = ""; x.Identifier = ""; x.PID = "" },
+		"certificate": func(x *sshJournalEntry) { x.Message = strings.ReplaceAll(x.Message, "ED25519", "ED25519-CERT") },
+		"late":        func(x *sshJournalEntry) { x.At = strconv.FormatInt(start.Add(121*time.Second).UnixMicro(), 10) },
+		"wrong key":   func(x *sshJournalEntry) { x.Message = strings.ReplaceAll(x.Message, "kept", "wrong") },
+	} {
+		x := e
+		edit(&x)
+		if sessionAuthentication(r.proc(), &session, x, trial) != nil {
+			t.Errorf("accepted %s", name)
+		}
+	}
+}
+
+func TestSSHRotationRecovery(t *testing.T) {
+	for _, phase := range []string{"prepared", "added", "waiting", "proven", "committed", "permanent", "removed"} {
+		t.Run(phase, func(t *testing.T) {
+			s, r, ask := rotationStand(t)
+			q := rotationPlan(t, r, ask)
+			proof := &v1.SshKeyProof{Fingerprint: q.Reviewed.Kept.Fingerprint, Peer: "192.0.2.5:42000", Listener: "10.0.0.5:2222"}
+			observed := ""
+			for range 8 {
+				_, err := r.advanceLocked(t.Context(), q, observed, proof, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rec, err := r.readRotation(r.receiptPath(q.Change))
+				if err != nil {
+					t.Fatal(err)
+				}
+				observed = rec.Progress.Phase
+				if observed == phase || phase == "prepared" && observed == "added" {
+					break
+				}
+			}
+			if phase == "prepared" {
+				rec, err := r.readRotation(r.receiptPath(q.Change))
+				if err != nil {
+					t.Fatal(err)
+				}
+				rec.Intent, rec.After = "added", rec.Progress.Hash
+				rec.Progress.Hash, rec.Progress.Phase = q.Reviewed.BeforeHash, "prepared"
+				rec.Progress.WriteHashes = nil
+				if err := r.saveRotation(rec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			restarted := newSSHReader(Config{Tools: s.runner()})
+			restarted.rotations = r.rotations
+			restarted.precheck = r.precheck
+			if phase == "added" || phase == "prepared" || phase == "waiting" {
+				if err := restarted.settingsReservation(); err == nil {
+					t.Fatal("lost reservation")
+				}
+				if _, err := restarted.previewRotation(t.Context(), ask); err == nil {
+					t.Fatal("concurrent edit")
+				}
+				advanceKeys(t, restarted, q, "waiting")
+				if !strings.Contains(keyFile(t, s), "expiry-time=") {
+					t.Fatal("no expiry")
+				}
+				q.Operation = "cancel"
+				advanceKeys(t, restarted, q, "cancelled")
+				if keyFile(t, s) != fixtureOld {
+					t.Fatal("did not back out exact line")
+				}
+				return
+			}
+			if phase == "committed" || phase == "permanent" {
+				q.Operation = "cancel"
+			}
+			for range 2 {
+				p := advanceKeys(t, restarted, q, "removed")
+				if len(p.WriteHashes) != 3 || keyFile(t, s) != fixtureNew {
+					t.Fatalf("resume wrote wrong keys: %v", p)
+				}
+			}
+			if err := restarted.settingsReservation(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestSSHRotationExpiryAndRefusals(t *testing.T) {
+	for _, edited := range []bool{false, true} {
+		s, r, ask := rotationStand(t)
+		q := rotationPlan(t, r, ask)
+		advanceKeys(t, r, q, "waiting")
+		rec, err := r.readRotation(r.receiptPath(q.Change))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if edited {
+			s.file(t, rotationPath, keyFile(t, s)+"# local\n", 0o600)
+			if _, err := r.advanceRotation(t.Context(), q); err == nil {
+				t.Fatal("ignored hash mismatch")
+			}
+		}
+		rec.Progress.Expiry = timestamppb.New(time.Now().Add(-time.Minute))
+		if err := r.saveRotation(rec); err != nil {
+			t.Fatal(err)
+		}
+		advanceKeys(t, r, q, "expired")
+		if (r.expiredWarning("deploy", parseSSHKeys([]byte(keyFile(t, s)))) != "") != edited || (keyFile(t, s) == fixtureOld) == edited {
+			t.Fatal("unsafe cleanup")
+		}
+	}
+	s, r, ask := rotationStand(t)
+	r.precheck = func(context.Context, string, uint32, []byte) error { return errors.New("no PK_OK") }
+	q := rotationPlan(t, r, ask)
+	advanceKeys(t, r, q, "failed")
+	if keyFile(t, s) != fixtureOld {
+		t.Fatal("denied key left behind")
+	}
+	s.tool(t, "usr/bin/journalctl", "exit 0")
+	if _, err := r.previewRotation(t.Context(), ask); err == nil {
+		t.Fatal("no journal")
+	}
+	ask.Request.Replace = ""
+	if rotationPlan(t, r, ask).Reviewed.AddOnly == "" {
+		t.Fatal("missing Add-only reason")
+	}
+	s.file(t, rotationPath, "# Ansible managed\n"+fixtureOld, 0o600)
+	if _, err := r.previewRotation(t.Context(), ask); err == nil {
+		t.Fatal("managed file")
+	}
+	if supportsExpiry("OpenSSH_8.1p1") || !supportsExpiry("OpenSSH_8.2p1") {
+		t.Fatal("expiry version")
+	}
+}
+
+func TestSSHRotationPasswordAndKeptKey(t *testing.T) {
+	s, r, ask := rotationStand(t)
+	ask.Request.Remove, ask.Request.Replace, ask.Request.PublicKey, ask.Request.PasswordRoute = ask.Request.Replace, "", "", true
+	for _, option := range []string{"restrict ", "no-pty ", `expiry-time="20991231" `, `command="true" `, `from="192.0.2.5" `} {
+		s.file(t, rotationPath, fixtureOld+option+fixtureNew, 0o600)
+		if _, err := r.previewRotation(t.Context(), ask); err == nil {
+			t.Fatalf("counted %s", option)
+		}
+	}
+	s.file(t, rotationPath, fixtureOld+fixtureNew, 0o600)
+	q := rotationPlan(t, r, ask)
+	advanceKeys(t, r, q, "removed")
+	if keyFile(t, s) != fixtureNew {
+		t.Fatal("password removal failed")
+	}
+	undo := &wire.SshKeyRotation{Operation: "undo", Request: &v1.PlanSshKeyRotationRequest{Account: "deploy"}, Add: q.Remove, Reviewed: &v1.HostSshKeys{BeforeHash: keysHash([]byte(fixtureNew))}}
+	back := rotationPlan(t, r, undo)
+	back.Change = "undo"
+	advanceKeys(t, r, back, "done")
+	if !bytes.Equal([]byte(keyFile(t, s)), []byte(fixtureNew+fixtureOld)) {
+		t.Fatal("lost original line")
+	}
+	if _, err := r.previewRotation(t.Context(), undo); err == nil {
+		t.Fatal("undo ignored changed hash")
+	}
+}
+
+func TestSSHRotationConnectionSettings(t *testing.T) {
+	s, r, ask := rotationStand(t)
+	q := rotationPlan(t, r, ask)
+	advanceKeys(t, r, q, "waiting")
+	proof := &v1.SshKeyProof{Account: "deploy", Fingerprint: q.Reviewed.Kept.Fingerprint, Peer: "192.0.2.5:42000", Listener: "10.0.0.5:2222"}
+	if _, err := r.advanceLocked(t.Context(), q, "waiting", proof, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.advanceLocked(t.Context(), q, "proven", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	// A listener-specific change after commit must still block the last write.
+	s.tool(t, "usr/sbin/sshd", `if [ "$*" = "-T -C user=deploy,addr=192.0.2.5,host=192.0.2.5,laddr=10.0.0.5,lport=2222" ]; then echo "pubkeyauthentication no"; fi
+cat <<END
+`+ubuntuSSHD+"authenticationmethods any\nEND")
+	if _, err := r.advanceRotation(t.Context(), q); err == nil || !strings.Contains(err.Error(), "public key alone") {
+		t.Fatalf("ignored Match: %v", err)
+	}
+	if keyFile(t, s) != fixtureOld+fixtureNew {
+		t.Fatal("removed key before listener check")
+	}
+	a, err := r.rotationAccount("deploy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.file(t, "etc/group", "ops:x:40000:deploy\n", 0o600)
+	for _, rule := range []string{"denyusers deploy@192.0.2.0/24", "allowusers another", "denygroups ops", "allowgroups other"} {
+		if r.connectionAllowed(a, "192.0.2.5", rule) == nil {
+			t.Errorf("ignored %q", rule)
+		}
+	}
+	if err := r.connectionAllowed(a, "192.0.2.5", "allowusers deploy@192.0.2.*\nallowgroups ops"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSSHRotationEligibility(t *testing.T) {
+	s, r, ask := rotationStand(t)
+	s.tool(t, "usr/sbin/sshd", "if [ \"$1\" = -V ]; then echo OpenSSH_8.1; exit 0; fi\ncat <<END\n"+ubuntuSSHD+"authenticationmethods any\nEND")
+	if _, err := r.previewRotation(t.Context(), ask); err == nil || !strings.Contains(err.Error(), "8.2") {
+		t.Fatalf("accepted old daemon: %v", err)
+	}
+	s.file(t, rotationPath, "", 0o600)
+	if _, err := r.previewRotation(t.Context(), ask); err == nil {
+		t.Fatal("granted additional access by default")
+	}
+	ask.Request.AddWhereMissing = true
+	q := rotationPlan(t, r, ask)
+	if q.Reviewed.Mode != "add" || q.Reviewed.Removed != nil {
+		t.Fatal("missing key is not a replacement")
+	}
+	advanceKeys(t, r, q, "done")
+	if keyFile(t, s) != fixtureNew {
+		t.Fatal("Add should be permanent")
+	}
+}
+
+func TestSSHRotationUndoReplacement(t *testing.T) {
+	s, r, _ := rotationStand(t)
+	s.file(t, rotationPath, fixtureNew, 0o600)
+	restricted := []byte("  no-pty,command=\"echo hello\" " + fixtureOld)
+	plain := []byte(strings.TrimSuffix(fixtureOld, "\n"))
+	ask := &wire.SshKeyRotation{Operation: "undo", Request: &v1.PlanSshKeyRotationRequest{Account: "deploy", Remove: parseSSHKeys([]byte(fixtureNew))[0].key.Fingerprint}, Add: [][]byte{restricted, plain}, Reviewed: &v1.HostSshKeys{BeforeHash: keysHash([]byte(fixtureNew))}}
+	q := rotationPlan(t, r, ask)
+	advanceKeys(t, r, q, "waiting")
+	if got := keyFile(t, s); !strings.HasPrefix(got, fixtureNew) || strings.Count(got, "expiry-time=") != 2 || !strings.Contains(got, ",no-pty,command=") {
+		t.Fatalf("unsafe provisional restoration: %s", got)
+	}
+	advanceKeys(t, r, q, "waiting")
+	proof := &v1.SshKeyProof{Account: "deploy", Fingerprint: q.Reviewed.Kept.Fingerprint, Peer: "192.0.2.5:42000", Listener: "10.0.0.5:2222"}
+	if _, err := r.advanceLocked(t.Context(), q, "waiting", proof, nil); err != nil {
+		t.Fatal(err)
+	}
+	advanceKeys(t, r, q, "removed")
+	if keyFile(t, s) != string(restricted)+string(plain) {
+		t.Fatal("undo did not restore exact lines, options and final newline")
+	}
+	if _, err := r.previewRotation(t.Context(), ask); err == nil {
+		t.Fatal("accepted an undo on another hash")
+	}
+}

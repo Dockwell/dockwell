@@ -170,7 +170,7 @@ export function needsPasskey(plan: Plan | undefined): boolean {
       // A decision about DNS records takes a fresh passkey, with no typed code (ADR 0104, section 5; ADR 0138).
       accessOf(plan).some((a) => dnsConsent(a.kind)) ||
       installs(plan) ||
-      plan.resources.some((r) => r.dockerUpgrade !== undefined) ||
+      plan.resources.some((r) => r.sshKeys !== undefined || r.dockerUpgrade !== undefined) ||
       reboots(plan) ||
       plan.resources.some((r) => r.resource?.kind === "updates.schedule" && r.action !== PlanAction.NONE) ||
       // A removal cuts a server off and revokes what it holds (ADR 0090).
@@ -1806,6 +1806,17 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
       case "first_steps":
         return { key, title: t`What to do first`, detail: note.message };
       // An agent from before fleet upgrades is upgraded once by the install script on its server (ADR 0094).
+      case "ssh_keys_unavailable":
+      case "ssh_keys_upgrade":
+        return {
+          key,
+          amber: true,
+          title: note.message,
+          detail:
+            note.reason === "ssh_keys_upgrade" && mayUpdateAgents ? (
+              <UpgradeAgentTextLink serverId={note.from} />
+            ) : undefined,
+        };
       case "older_agent": {
         const names = list(note.names);
         return note.names.length === 1

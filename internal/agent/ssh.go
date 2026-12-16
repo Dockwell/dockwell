@@ -65,6 +65,8 @@ var sshKeywords = map[string]string{
 // and the files that set it, and changes nothing (ADR 0052).
 type sshReader struct {
 	edits        sync.Mutex
+	rotations    string
+	precheck     func(context.Context, string, uint32, []byte) error
 	panelOverSSH bool
 	access       *access.Manager
 	tools        *hosttool.Runner

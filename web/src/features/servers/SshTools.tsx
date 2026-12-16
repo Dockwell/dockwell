@@ -4,6 +4,7 @@ import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import {
+  ChangeService,
   FirewallService,
   type Server,
   type ServerSsh,
@@ -21,6 +22,7 @@ import { useMay } from "../auth/may";
 import { withStepUpIfAsked } from "../auth/stepUp";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { useReadAgainOnceOver } from "../changes/follow";
+import { usePublicKey } from "../fleet/SshRotation";
 import "./SshTools.css";
 
 type View = "settings" | "keys" | "sessions" | "logins";
@@ -289,31 +291,32 @@ function useSSHWrite() {
 function SshKeys({ serverId, title, close }: { serverId: string; title: string; close: () => void }) {
   const { t, i18n } = useLingui();
   const transport = useTransport();
-  const client = createClient(FirewallService, transport);
-  const may = useMay()(FirewallService.method.editServerSshKey);
+  const client = createClient(ChangeService, transport);
+  const changes = useChangeSheet();
+  const may = useMay()(ChangeService.method.planSshKeyRotation, { install: true });
   const [account, setAccount] = useState("");
-  const [publicKey, setPublicKey] = useState("");
-  const { busy, error, run } = useSSHWrite();
+  const pasted = usePublicKey();
+  const [keep, setKeep] = useState("");
+  const [password, setPassword] = useState(false);
   const list = useQuery(FirewallService.method.listServerSshKeys, { serverId }, { retry: false });
   const read = useQuery(
     FirewallService.method.listServerSshKeys,
     { serverId, account },
     { enabled: !!account, retry: false },
   );
-  const add = (event: FormEvent) => {
-    event.preventDefault();
-    const pasted = publicKey.trim();
-    if (!pasted || busy) return;
-    void run(async () => {
-      if (pasted.includes("PRIVATE KEY") || pasted.startsWith("PuTTY-User-Key-File")) {
-        setPublicKey("");
-        throw new Error(t`This is a private key. Paste the public key instead.`);
-      }
-      await withStepUpIfAsked(transport, StepUpAction.EDIT_SSH_KEY, "", (proof) =>
-        client.editServerSshKey({ serverId, account, proof, edit: { case: "publicKey", value: pasted } }),
-      );
-      setPublicKey("");
-      await read.refetch();
+  const review = (remove = "") => {
+    close();
+    changes.open({
+      kind: "plan",
+      make: () =>
+        client.planSshKeyRotation({
+          serverIds: [serverId],
+          account,
+          remove,
+          publicKey: remove ? "" : pasted.value,
+          keep: remove && !password ? keep : "",
+          passwordRoute: !!remove && password,
+        }),
     });
   };
   return (
@@ -323,23 +326,41 @@ function SshKeys({ serverId, title, close }: { serverId: string; title: string; 
         value={account}
         onChange={(event) => {
           setAccount(event.target.value);
-          setPublicKey("");
+          pasted.clear();
+          setKeep("");
+          setPassword(false);
         }}
-        disabled={busy}
         options={[
           { value: "", label: t`Choose an account` },
           ...(list.data?.accounts ?? []).map((name) => ({ value: name, label: name })),
         ]}
       />
-      {list.error || read.error || error ? (
-        <Callout tone="critical">{sentence(error ?? read.error ?? list.error)}</Callout>
-      ) : null}
+      {list.error || read.error ? <Callout tone="critical">{sentence(read.error ?? list.error)}</Callout> : null}
       {account && read.data ? (
         <>
           {!read.data.keys.length ? (
             <p className="firewall-note">
               <Trans>No authorized keys for this account.</Trans>
             </p>
+          ) : null}
+          {read.data.expiredKey ? <Callout tone="warning">{read.data.expiredKey}</Callout> : null}
+          {read.data.keys.length ? (
+            <>
+              <Switch label={t`Verify password sign-in instead`} checked={password} onChange={setPassword} />
+              {!password ? (
+                <SelectField
+                  label={t`Key to keep`}
+                  value={keep}
+                  onChange={(e) => setKeep(e.target.value)}
+                  options={[
+                    { value: "", label: t`Choose an unrestricted key` },
+                    ...read.data.keys
+                      .filter((k) => !k.options.length)
+                      .map((k) => ({ value: k.fingerprint, label: `${k.comment || k.type} · ${k.fingerprint}` })),
+                  ]}
+                />
+              ) : null}
+            </>
           ) : null}
           <ul className="ssh-records">
             {read.data.keys.map((key, index) => (
@@ -369,38 +390,24 @@ function SshKeys({ serverId, title, close }: { serverId: string; title: string; 
                 <Button
                   size="sm"
                   variant="ghost"
-                  disabled={busy}
+                  disabled={!password && (!keep || keep === key.fingerprint)}
                   {...may.off}
-                  onClick={() =>
-                    void run(async () => {
-                      await withStepUpIfAsked(transport, StepUpAction.EDIT_SSH_KEY, "", (proof) =>
-                        client.editServerSshKey({
-                          serverId,
-                          account,
-                          proof,
-                          edit: { case: "removeFingerprint", value: key.fingerprint },
-                        }),
-                      );
-                      await read.refetch();
-                    })
-                  }
+                  onClick={() => review(key.fingerprint)}
                 >
                   <Trans>Remove key</Trans>
                 </Button>
               </li>
             ))}
           </ul>
-          <form className="ssh-sheet" onSubmit={add}>
-            <TextField
-              mono
-              label={t`OpenSSH public key`}
-              placeholder="ssh-ed25519 …"
-              value={publicKey}
-              onChange={(event) => setPublicKey(event.target.value)}
-              maxLength={16_384}
-              autoComplete="off"
-            />
-            <Button variant="secondary" type="submit" disabled={busy || !publicKey.trim()} {...may.off}>
+          <form
+            className="ssh-sheet"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (pasted.value) review();
+            }}
+          >
+            {pasted.field}
+            <Button variant="secondary" type="submit" disabled={!pasted.value} {...may.off}>
               <Trans>Add key</Trans>
             </Button>
           </form>

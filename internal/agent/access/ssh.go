@@ -78,6 +78,12 @@ func (m *Manager) CheckSSH(ctx context.Context, next *resourcev1.SshConfig) (*do
 		return nil, errors.New("this agent cannot safely reload and restore SSH settings")
 	}
 	m.mu.Lock()
+	if m.SSHReservation != nil {
+		if err := m.SSHReservation(); err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
+	}
 	base := m.confirmed.clone()
 	m.mu.Unlock()
 	trial, err := m.SSH.Plan(ctx, base.SSH, next)

@@ -10,6 +10,7 @@ import {
   PlanAction,
   type PlanAgentUpgradeRequest,
   type PlanDockerUpgradeRequest,
+  type PlanSshKeyRotationRequest,
   type PlanSystemServiceActionRequest,
   type Server,
   StepEffect,
@@ -567,4 +568,43 @@ describe("New fleet action, in the fleet's words (#1049's review)", () => {
     expect(await screen.findByText("Pick a service these servers run, or type another")).toBeVisible();
     expect(screen.queryByText(/every server here has/)).toBeNull();
   });
+});
+
+it("keeps eligible SSH accounts available if one server cannot list keys and requires a removal canary", async () => {
+  const user = userEvent.setup();
+  const calls: PlanSshKeyRotationRequest[] = [];
+  renderFleetAction(
+    [alpha, bravo, charlie],
+    "/fleet-actions?servers=srv_a,srv_b,srv_d&action=ssh&remove=old&keep=kept&noCanary=true",
+    {
+      firewall: {
+        listServerSshKeys(req) {
+          if (req.serverId === "srv_d") throw new ConnectError("offline", Code.Unavailable);
+          return req.account
+            ? {
+                keys: [
+                  { fingerprint: "old", comment: "old laptop" },
+                  { fingerprint: "kept", comment: "current laptop" },
+                ],
+              }
+            : { accounts: req.serverId === "srv_a" ? ["root", "deploy", "other"] : ["root", "deploy"] };
+        },
+      },
+      changes: {
+        planSshKeyRotation(req) {
+          calls.push(req);
+          return { change: planned("Remove an SSH key") };
+        },
+      },
+    },
+  );
+  await screen.findByRole("option", { name: /deploy.*on 2 of 3/ });
+  expect(screen.getByRole("combobox", { name: "Account" })).toHaveValue("deploy");
+  expect(await screen.findByRole("option", { name: /old laptop.*on 2 of 3/ })).toBeInTheDocument();
+  expect(screen.queryByRole("switch", { name: "One server first, on its own" })).toBeNull();
+  expect(screen.queryByRole("switch", { name: "Verify password sign-in instead" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Review plan" }));
+  await waitFor(() =>
+    expect(calls[0]).toMatchObject({ account: "deploy", remove: "old", keep: "kept", rollout: { noCanary: false } }),
+  );
 });

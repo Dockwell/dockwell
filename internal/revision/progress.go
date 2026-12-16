@@ -48,6 +48,7 @@ func (s StepState) Final() bool { return s == StepDone || s == StepFailed || s =
 
 // StepProgress is one step of an applying change and how it is going.
 type StepProgress struct {
+	SSHKeys             *dockwellv1.SshKeyProgress        `json:"ssh_keys,omitempty"`
 	DockerUpgrade       *dockwellv1.DockerUpgradeProgress `json:"docker_upgrade,omitempty"`
 	DockerImageReceipts []*dockwellv1.DockerImageReceipt  `json:"docker_image_receipts,omitempty"`
 	DockerReceipts      []*dockwellv1.DockerReceipt       `json:"docker_receipts,omitempty"`
@@ -907,6 +908,9 @@ func stepMessage(state StepState, st *resource.Step, server string) string {
 		case StepFailed, StepSkipped:
 		}
 	}
+	if st.SSHKeys != nil {
+		return "Rotate SSH keys for " + st.SSHKeys.Account + " on " + server
+	}
 	if d := st.DockerUpgrade; d != nil {
 		return "Upgrade Docker to " + d.To + " on " + server
 	}
@@ -1207,6 +1211,7 @@ func FleetBrief(b []byte) (*Plan, error) {
 			Servers       []string
 			Install       *resource.Install
 			Reboot        *resource.Reboot
+			SSHKeys       *dockwellv1.HostSshKeys
 			DockerUpgrade *dockwellv1.HostDockerUpgrade
 			AgentUpgrade  *resource.AgentUpgrade
 			Unit          *resource.Unit
@@ -1222,7 +1227,7 @@ func FleetBrief(b []byte) (*Plan, error) {
 	p := &Plan{Fingerprint: stored.Fingerprint, Waves: stored.Waves, Resources: make([]ResourcePlan, len(stored.Resources)), Servers: make([]ServerPlan, len(stored.Servers))}
 	for i := range stored.Resources {
 		r := &stored.Resources[i]
-		p.Resources[i] = ResourcePlan{ID: r.ID, Ref: r.Ref, Action: r.Action, Servers: r.Servers, Install: r.Install, Reboot: r.Reboot, DockerUpgrade: r.DockerUpgrade, AgentUpgrade: r.AgentUpgrade, Unit: r.Unit}
+		p.Resources[i] = ResourcePlan{ID: r.ID, Ref: r.Ref, Action: r.Action, Servers: r.Servers, Install: r.Install, Reboot: r.Reboot, SSHKeys: r.SSHKeys, DockerUpgrade: r.DockerUpgrade, AgentUpgrade: r.AgentUpgrade, Unit: r.Unit}
 	}
 	for i, sv := range stored.Servers {
 		p.Servers[i] = ServerPlan{Server: sv.Server, Name: sv.Name, Offline: sv.Offline, Removed: sv.Removed}
@@ -1294,7 +1299,7 @@ func (r *Record) UndoDeadline() time.Time {
 	// A change that made no revision, as a pull that found nothing newer, has
 	// nothing to undo, and offering to would only be refused. A restore makes none
 	// either, but what it replaced is there to put back.
-	if r.State != store.ChangeApplied || r.AppliedAt.IsZero() || !r.MadeRevisions && !r.Brief.Restore {
+	if r.State != store.ChangeApplied || r.AppliedAt.IsZero() || !r.MadeRevisions && !r.Brief.Restore && r.Fleet != store.FleetSSHKeys {
 		return time.Time{}
 	}
 	// What it did beside the servers stays done, so it offers no undo (ADR 0098).

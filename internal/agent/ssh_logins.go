@@ -40,7 +40,7 @@ var (
 
 func (r *sshReader) sshJournalLog(ctx context.Context, since time.Time, thisBoot bool) ([]sshJournalEntry, bool, error) {
 	args := []string{
-		"--quiet", "--no-pager", "--reverse", "--output=json", "--output-fields=MESSAGE,_UID",
+		"--quiet", "--no-pager", "--reverse", "--output=json", "--output-fields=MESSAGE,_UID,_PID,SYSLOG_IDENTIFIER",
 		"--since=@" + strconv.FormatInt(since.Unix(), 10), "-n", strconv.Itoa(maxSSHLogScan),
 	}
 	if thisBoot {

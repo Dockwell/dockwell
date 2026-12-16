@@ -439,6 +439,9 @@ msgstr "关于"
 msgid "Access"
 msgstr "访问"
 
+msgid "Account"
+msgstr "账户"
+
 msgid "Actions"
 msgstr "操作"
 
@@ -531,6 +534,9 @@ msgstr "所有变更、服务器事件、访问授权、健康变化、备份和
 
 msgid "Filter loaded events"
 msgstr "筛选已加载的事件"
+
+msgid "Fingerprint"
+msgstr "指纹"
 
 msgid "Fleet"
 msgstr "集群"
@@ -3341,6 +3347,9 @@ msgstr "卷"
 msgid "without {keys}"
 msgstr "移除 {keys}"
 
+msgid "Add a key for {account} on {servers}"
+msgstr "为 {servers} 上的 {account} 添加密钥"
+
 msgid "Add the DNS provider {name}"
 msgstr "添加 DNS 服务商 {name}"
 
@@ -3368,8 +3377,14 @@ msgstr "在 {server} 上重建 {database} 副本"
 msgid "Redirect {wanted} to {goesTo}"
 msgstr "将 {wanted} 重定向到 {goesTo}"
 
+msgid "Remove a key for {account} on {servers}"
+msgstr "移除 {servers} 上 {account} 的密钥"
+
 msgid "Remove {app} from {project}"
 msgstr "从 {project} 移除 {app}"
+
+msgid "Replace a key for {account} on {servers}"
+msgstr "替换 {servers} 上 {account} 的密钥"
 
 msgid "Run {name} from {path}"
 msgstr "从 {path} 运行 {name}"
@@ -10763,9 +10778,6 @@ msgstr "{0} 邀请你成为 {where}"
 msgid "<0>{recover}</0> on the control server"
 msgstr "在控制服务器上运行 <0>{recover}</0>"
 
-msgid "Account"
-msgstr "账户"
-
 msgid "An open invite is for this email, so it can't be yours yet. Choose another, or ask an admin to revoke the invite in Members."
 msgstr "有一份未接受的邀请发给了这个邮箱，所以它暂时不能用作你的邮箱。换一个邮箱，或者请管理员在“成员”中撤销这份邀请。"
 
@@ -11791,9 +11803,6 @@ msgstr "Dockwell 无法读取这个备份"
 
 msgid "Fetch"
 msgstr "取回"
-
-msgid "Fingerprint"
-msgstr "指纹"
 
 msgid "How"
 msgstr "方式"
@@ -16106,6 +16115,10 @@ msgstr "恢复 <0>{0}</0>"
 msgid "Runs the control plane's install script, SHA-256 {sha}, which checks the release's signature before it installs it"
 msgstr "运行控制平面自带的安装脚本（SHA-256 {sha}），它会先校验发布版本的签名再安装"
 
+#. placeholder {0}: step.sshKeys.account
+msgid "SSH keys for {0} on {server}"
+msgstr "{server} 上 {0} 的 SSH 密钥"
+
 msgid "Save Docker settings on {server}"
 msgstr "在 {server} 上保存 Docker 设置"
 
@@ -16539,6 +16552,48 @@ msgstr "此次变更在涉及它之前就已停止，Dockwell 已恢复其余部
 
 msgid "What ran before runs again"
 msgstr "之前运行的内容已重新运行"
+
+msgid "Cloud-init may restore this key when the server is rebuilt."
+msgstr "重建服务器时，cloud-init 可能会恢复此密钥。"
+
+msgid "Copy SSH command for {name}"
+msgstr "复制 {name} 的 SSH 命令"
+
+msgid "Key to keep"
+msgstr "要保留的密钥"
+
+msgid "Key unknown"
+msgstr "密钥未知"
+
+msgid "Proven from {peer} to port {port}. Other addresses aren't checked."
+msgstr "已验证从 {peer} 到端口 {port} 的登录。未检查其他地址。"
+
+msgid "Removal requires password sign-in and another unrestricted key."
+msgstr "移除密钥需要允许密码登录，且必须保留另一个不受限制的密钥。"
+
+msgid "Sign in with the kept key"
+msgstr "使用保留的密钥登录"
+
+msgid "Sign in with the new key"
+msgstr "使用新密钥登录"
+
+msgid "Signed in with the old key. The session stays open."
+msgstr "已使用旧密钥登录。会话将保持连接。"
+
+msgid "Skip"
+msgstr "跳过"
+
+msgid "Stop rotation"
+msgstr "停止轮换"
+
+msgid "The pending key expires after 24 hours without proof."
+msgstr "如果未通过验证，待验证的密钥将在 24 小时后过期。"
+
+msgid "Use your key's path in place of ~/.ssh/id_ed25519."
+msgstr "请将 ~/.ssh/id_ed25519 替换为你的密钥路径。"
+
+msgid "{count} of {total} proven"
+msgstr "已验证 {count}/{total}"
 
 msgid "Developers with access to {environment} can edit its source values."
 msgstr "有权访问 {environment} 的开发者可以编辑源值。"
@@ -27482,6 +27537,9 @@ msgstr "重新加载"
 msgid "Reload {service}"
 msgstr "重新加载 {service}"
 
+msgid "Replace, add or remove a key for one account"
+msgstr "替换、添加或移除一个账户的密钥"
+
 msgid "Replicas move to other servers before the first wave and don't move back"
 msgstr "副本会在第一批开始前迁移到其他服务器，之后不会迁回"
 
@@ -27490,6 +27548,9 @@ msgstr "重启 {service}"
 
 msgid "Restart, reload, start or stop one service on each server"
 msgstr "在每台服务器上重启、重新加载、启动或停止一个服务"
+
+msgid "Rotate an SSH key"
+msgstr "轮换 SSH 密钥"
 
 msgid "Security updates"
 msgstr "安全更新"
@@ -27593,6 +27654,9 @@ msgstr "台服务器（每批）"
 msgid "the Docker upgrade"
 msgstr "Docker 升级"
 
+msgid "the SSH key rotation"
+msgstr "SSH 密钥轮换"
+
 msgid "the agent's upgrade"
 msgstr "代理升级"
 
@@ -27694,6 +27758,45 @@ msgstr "{more, plural, other {{named} 等另外 # 台}}"
 
 msgid "{who} · {ago}"
 msgstr "{who} · {ago}"
+
+msgid "Add only"
+msgstr "仅可添加"
+
+msgid "Also add it where the old key isn't"
+msgstr "也在没有旧密钥的服务器上添加"
+
+msgid "Choose a .pub file up to 16 KiB."
+msgstr "请选择不超过 16 KiB 的 .pub 文件。"
+
+msgid "Choose a public key file"
+msgstr "选择公钥文件"
+
+msgid "Choose an Ed25519, ECDSA, FIDO or RSA public key of at least 2048 bits for RSA."
+msgstr "请选择 Ed25519、ECDSA、FIDO 或 RSA 公钥。RSA 密钥至少需要 2048 位。"
+
+msgid "Couldn't read the SSH accounts or keys."
+msgstr "无法读取 SSH 账户或密钥。"
+
+msgid "Key action"
+msgstr "密钥操作"
+
+msgid "No authorized keys for this account."
+msgstr "此账户没有已授权的密钥。"
+
+msgid "Old key"
+msgstr "旧密钥"
+
+msgid "OpenSSH public key"
+msgstr "OpenSSH 公钥"
+
+msgid "This is a private key. Paste the public key instead."
+msgstr "这是私钥。请改为粘贴公钥。"
+
+msgid "Verify password sign-in instead"
+msgstr "改用密码登录验证"
+
+msgid "on {count} of {total} servers"
+msgstr "共 {total} 台服务器，其中 {count} 台有此项"
 
 msgid "Docker did not answer"
 msgstr "Docker 未响应"
@@ -31719,6 +31822,9 @@ msgstr "请选择 1 到 65535 之间的端口。"
 msgid "Choose an SSH session address or enter the IP address the server will see."
 msgstr "请选择一个 SSH 会话地址，或输入服务器将看到的 IP 地址。"
 
+msgid "Choose an unrestricted key"
+msgstr "选择不受限制的密钥"
+
 msgid "Edit settings"
 msgstr "编辑设置"
 
@@ -31748,12 +31854,6 @@ msgstr "没有符合筛选条件的 SSH 登录记录。"
 
 msgid "No active SSH sessions."
 msgstr "没有活动的 SSH 会话。"
-
-msgid "No authorized keys for this account."
-msgstr "此账户没有已授权的密钥。"
-
-msgid "OpenSSH public key"
-msgstr "OpenSSH 公钥"
 
 msgid "Remove key"
 msgstr "移除密钥"
@@ -31785,9 +31885,6 @@ msgstr "仅显示日志上限内最近的匹配记录。"
 
 msgid "The systemd socket sets the port and addresses."
 msgstr "端口和地址由 systemd 套接字设置。"
-
-msgid "This is a private key. Paste the public key instead."
-msgstr "这是私钥。请改为粘贴公钥。"
 
 msgid "Trusts a certificate authority"
 msgstr "信任证书颁发机构"

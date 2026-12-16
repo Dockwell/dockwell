@@ -24,6 +24,7 @@ const cases: [Kind, Record<string, string>, string][] = [
     { servers: "alpha and bravo", version: "27.5.1" },
     "将 alpha and bravo 上的 Docker 升级到 27.5.1",
   ],
+  [Kind.ROTATE_SSH_KEY, { operation: "Replace", account: "deploy", servers: "alpha" }, "替换 alpha 上 deploy 的密钥"],
   [Kind.UPGRADE_DOCKER, { servers: "alpha", version: "the selected releases" }, "将 alpha 上的 Docker 升级到所选版本"],
   [Kind.BUILD_APP, { repository: "git.example.com/web", name: "order-api" }, "将 git.example.com/web 构建为 order-api"],
   [Kind.RUN_IMAGE, { image: "nginx:1.27", name: "web" }, "以 web 运行 nginx:1.27"],

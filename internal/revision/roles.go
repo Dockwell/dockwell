@@ -105,6 +105,9 @@ func (e *Engine) checkRolesOf(ctx context.Context, tx *store.Tx, actor string, c
 	if person && !installAdmin(ctx) {
 		for i := range items {
 			it := &items[i]
+			if it.sshKeys != nil {
+				return fault.New(ErrNeedsRole, "only an install admin can rotate SSH keys")
+			}
 			if it.dockerUpgrade != nil {
 				return fault.New(ErrNeedsRole, "only an install admin can upgrade Docker")
 			}

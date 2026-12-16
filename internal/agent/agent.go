@@ -629,6 +629,11 @@ func Run(ctx context.Context, cfg Config) error {
 		if settings, ok := m.SSH.(*sshSettings); ok {
 			cfg.ssh = settings.reader
 			cfg.ssh.access = m
+			if cfg.Dir != "" {
+				cfg.ssh.rotations = filepath.Join(cfg.Dir, "ssh-rotations")
+				m.SSHReservation = cfg.ssh.settingsReservation
+				go cfg.ssh.cleanRotations(ctx)
+			}
 		}
 	}
 	cfg.fail2ban = newFail2banReader(cfg)
@@ -949,6 +954,7 @@ func session(ctx context.Context, cfg Config) (err error) {
 		hello.DatabaseFailoverEngines = supported
 	}
 	hello.FleetVolumeMoves = cfg.FleetVolumes != nil
+	hello.SshKeyRotation = cfg.ssh != nil && cfg.ssh.rotations != ""
 	hello.DockerUpgrades = cfg.engineWorker != nil
 	hello.ChecksInstallLiveRestore = true
 	if cfg.ControlStore != "" {

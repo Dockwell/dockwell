@@ -51,3 +51,17 @@ func TestUnconfirmedFail2banActivityNamesTheAttempt(t *testing.T) {
 		t.Errorf("an existing jail-only event claims an operation: %v", old.GetFail2Ban())
 	}
 }
+
+func TestSSHKeyActivityLinksTheChange(t *testing.T) {
+	lookup := actors.New().In(t.Context(), nil)
+	for _, action := range []string{firewall.EventSSHKeyAdded, firewall.EventSSHKeyRemoved} {
+		event := FromAudit(&store.Event{Action: action, Subject: "chg_reviewed", Detail: "deploy SHA256:kept"}, lookup)
+		key := event.GetSshKey()
+		if event.Kind != dockwellv1.EventKind_EVENT_KIND_SERVER || key.GetChangeId() != "chg_reviewed" || key.GetAccount() != "deploy" || key.GetFingerprint() != "SHA256:kept" {
+			t.Fatalf("missing key details: %v", event)
+		}
+		if FromAudit(&store.Event{Action: action, Subject: "deploy", Detail: "SHA256:old"}, lookup).SshKey != nil {
+			t.Fatal("legacy edit linked to a change")
+		}
+	}
+}
