@@ -338,6 +338,37 @@ service ChangeService {
       body: "*"
     };
   }
+  // PlanDockerUpgrade simulates pinned Docker Engine upgrades in availability waves.
+  rpc PlanDockerUpgrade(PlanDockerUpgradeRequest) returns (PlanDockerUpgradeResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.command) = {
+      noun: "servers"
+      verb: "upgrade-docker"
+    };
+    option (google.api.http) = {
+      post: "/v1/servers:planDockerUpgrade"
+      body: "*"
+    };
+  }
+
+  // ManageDockerUpgrade checks a waiting gate, stops the change or verifies a held server.
+  rpc ManageDockerUpgrade(ManageDockerUpgradeRequest) returns (ManageDockerUpgradeResponse) {
+    option (dockwell.v1.effect) = EFFECT_APPLY;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.command) = {verb: "manage-docker-upgrade"};
+    option (google.api.http) = {
+      post: "/v1/changes/{id}:manageDockerUpgrade"
+      body: "*"
+    };
+  }
+
   // PlanAgentUpgrade plans upgrading servers' agents to the control plane's own
   // version, which must be a release (ADR 0094). Each server whose agent runs it
   // already takes no step, and the control server is never in it, as its agent is
@@ -931,6 +962,8 @@ message RolloutWave {
   // The servers, by ID, and by name for people, in the order they go.
   repeated string server_ids = 1;
   repeated string server_names = 2;
+  repeated string held = 762;
+  repeated PlanNote held_notes = 768;
 }
 
 // PlanInstallUpdatesRequest names the servers and which updates to install.
@@ -1607,6 +1640,7 @@ enum ChangeSummaryKind {
   CHANGE_SUMMARY_KIND_REMOVE_PREVIEW_SHARED_VALUES = 753;
   // kind, name, environment, action (share or unshare) for marking a source value shared with previews (ADR 0139).
   CHANGE_SUMMARY_KIND_SHARE_PREVIEW_VALUE = 754;
+  CHANGE_SUMMARY_KIND_UPGRADE_DOCKER = 760;
 }
 
 // ChangeFleetAction is how a fleet action went, as a list of them says it.
@@ -1907,6 +1941,8 @@ message Plan {
   // True when this plan tears down a preview environment whose deletions are
   // verified against engine-written provenance at apply (ADR 0139).
   bool preview_teardown = 750;
+  uint32 wave_rules = 765;
+  repeated WaveConstraint wave_constraints = 766;
 }
 
 // PlanPlace is where a plan's resources land, naming only what offers a choice.
@@ -2174,6 +2210,7 @@ message PlannedResource {
   // where they change (ADR 0099).
   repeated NeedStorage needs = 166;
   repeated NeedStorage needs_before = 167;
+  HostDockerUpgrade docker_upgrade = 760;
 }
 
 // HostAccess is something on a server that a resource reaches beyond what
@@ -2621,6 +2658,7 @@ message PlanStep {
   // Engine-written storage identity for a preview volume step, verified by the
   // agent on create and immediate removal (ADR 0139).
   string storage_identity = 750;
+  HostDockerUpgrade docker_upgrade = 760;
 }
 
 // UpdateScheduleReview records how to read the schedule's field changes.
@@ -3468,6 +3506,7 @@ message StepProgress {
   repeated FirstStartRetry first_start_retries = 700;
   // Structured parameters for localizing a DNS move refusal. Detail carries its prose.
   string dns_move_problem = 710;
+  DockerUpgradeProgress docker_upgrade = 760;
 }
 
 // FirstStartRetry records one automatic retry after a newly created container's
@@ -4173,4 +4212,110 @@ message PlanFleetPlacementRequest {
 // PlanFleetPlacementResponse carries the reviewed change.
 message PlanFleetPlacementResponse {
   Change change = 1;
+}
+
+// PlanDockerUpgradeRequest defaults to the newest tested release in the current major.
+message PlanDockerUpgradeRequest {
+  repeated string server_ids = 1;
+  string selector = 2;
+  FleetRollout rollout = 3;
+  string summary = 4;
+  string version = 5;
+  uint32 major = 6;
+}
+
+// PlanDockerUpgradeResponse carries the proposed change for review.
+message PlanDockerUpgradeResponse {
+  Change change = 1;
+}
+
+// ManageDockerUpgradeRequest selects a held server and the recovery action to take.
+message ManageDockerUpgradeRequest {
+  string id = 1;
+  string server_id = 2;
+  // check, stop or release.
+  string action = 3;
+}
+
+// ManageDockerUpgradeResponse returns the change after the recovery action.
+message ManageDockerUpgradeResponse {
+  Change change = 1;
+}
+
+// DockerInstall describes the installed engine, available versions and any reason to refuse an upgrade.
+message DockerInstall {
+  string kind = 1;
+  string repository = 2;
+  string version = 3;
+  repeated string versions = 4;
+  uint32 newest_tested = 5;
+  string refusal = 6;
+}
+
+// DockerUpgradeContainer records the container identity, state and expected restart behavior before an upgrade.
+message DockerUpgradeContainer {
+  string id = 1;
+  string name = 2;
+  string state = 3;
+  string effective = 4;
+  string configured = 5;
+  string service = 6;
+  string project = 7;
+  string started_at = 8;
+  bool restarts = 9;
+  bool protected_primary = 10;
+  string environment = 11;
+  bool managed = 12;
+  string environment_name = 13;
+}
+
+// HostDockerUpgrade captures the package transaction, inventory and expected downtime for one server.
+message HostDockerUpgrade {
+  DockerInstall install = 1;
+  string from = 2;
+  string to = 3;
+  PackageInstall transaction = 4;
+  repeated DockerUpgradeContainer containers = 5;
+  repeated string volumes = 6;
+  string driver = 7;
+  string snapshotter = 8;
+  repeated string downtime = 9;
+  uint32 restart_seconds = 10;
+  string control_access = 11;
+  repeated string permitted_packages = 12;
+  string change_id = 13;
+  bool control = 14;
+  DockerUpgradeProgress progress = 15;
+  repeated PlanNote downtime_notes = 16;
+}
+
+// DockerUpgradeProgress reports the agent's progress, hold status and recovery instructions.
+message DockerUpgradeProgress {
+  string phase = 1;
+  bool held = 2;
+  bool active = 3;
+  string problem = 4;
+  string recovery = 5;
+  repeated string notes = 6;
+  uint32 restart_seconds = 7;
+  bool fatal = 8;
+  int64 engine_ready = 9;
+  PlanNote gate = 10;
+  // The checks passing just before dispatch, kept across a control plane restart.
+  repeated WaveConstraint checks = 11;
+  repeated PlanNote skipped_checks = 12;
+  ResourceRef failed_service = 13;
+}
+
+// WaveConstraint freezes all members including peers outside the selected set.
+message WaveConstraint {
+  string kind = 1;
+  string scope = 2;
+  string name = 3;
+  repeated string servers = 4;
+  string primary = 5;
+  string path = 6;
+  string database_id = 7;
+  bool tunnel = 8;
+  bool http_only = 9;
 }

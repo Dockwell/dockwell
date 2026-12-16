@@ -661,10 +661,10 @@ func FleetActionRow(c *dockwellv1.Change) {
 		}
 	}
 	for _, r := range p.GetResources() {
-		if r.GetInstall() != nil || r.GetReboot() != nil || r.GetUnit() != nil || r.GetAgentUpgrade() != nil {
+		if r.GetInstall() != nil || r.GetReboot() != nil || r.GetUnit() != nil || r.GetAgentUpgrade() != nil || r.GetDockerUpgrade() != nil {
 			p.Resources = []*dockwellv1.PlannedResource{{
 				Id: r.GetId(), Resource: r.GetResource(), Action: r.GetAction(),
-				Install: r.GetInstall(), Reboot: r.GetReboot(), Unit: r.GetUnit(), AgentUpgrade: r.GetAgentUpgrade(),
+				Install: r.GetInstall(), Reboot: r.GetReboot(), Unit: r.GetUnit(), DockerUpgrade: r.GetDockerUpgrade(), AgentUpgrade: r.GetAgentUpgrade(),
 			}}
 			return
 		}
@@ -720,7 +720,7 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 	if pushPermission && (p.Token != nil || p.Session.ID == "") {
 		return nil, authapi.ReasonError(connect.CodePermissionDenied, errors.New("sign in to change a registry login's push permission"), authapi.ReasonNeedsSession)
 	}
-	if r.State == store.ChangePlanned && (r.Plan.HasDockerImageAction() || r.Plan.HasDockerLifecycle()) && (p.Token != nil || p.Session.ID == "") {
+	if r.State == store.ChangePlanned && (r.Plan.HasDockerUpgrade() || r.Plan.HasDockerImageAction() || r.Plan.HasDockerLifecycle()) && (p.Token != nil || p.Session.ID == "") {
 		return nil, authapi.ReasonError(connect.CodePermissionDenied, errors.New("sign in with an install admin account to apply this Docker action"), authapi.ReasonNeedsSession)
 	}
 	// What the caller's role refuses is said first, before anything is asked of
@@ -813,7 +813,7 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 			return nil, stepUpNeeded(err, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_HOST_TOOLBOX, target)
 		}
 		giveBack = back
-	case r.State == store.ChangePlanned && (r.Plan.CloudChange() || promotes || armsFailover || removesLastCopy || deletesOldPrimary || pushPermission || r.Plan.HasDockerMaintenance() || slices.ContainsFunc(r.Plan.Resources, func(p revision.ResourcePlan) bool { return p.DockerDaemon != nil })):
+	case r.State == store.ChangePlanned && (r.Plan.HasDockerUpgrade() || r.Plan.CloudChange() || promotes || armsFailover || removesLastCopy || deletesOldPrimary || pushPermission || r.Plan.HasDockerMaintenance() || slices.ContainsFunc(r.Plan.Resources, func(p revision.ResourcePlan) bool { return p.DockerDaemon != nil })):
 		target := r.ID + ":" + r.Fingerprint
 		if req.Msg.GetProof() == "" {
 			h.auth.AskedForStepUp(p, auth.StepUpApproveChange, target, func() { h.noteUnconfirmed(r.ID, who) })
@@ -2162,6 +2162,14 @@ func rolloutProto(p *revision.Plan) *dockwellv1.PlanRollout {
 	for _, wave := range w.Order {
 		pw := &dockwellv1.RolloutWave{ServerIds: wave}
 		for _, id := range wave {
+			if reason := w.HeldNotes[id]; reason != nil {
+				pw.HeldNotes = append(pw.HeldNotes, reason)
+			}
+			if reason := w.Held[id]; reason != "" {
+				pw.Held = append(pw.Held, reason)
+			}
+		}
+		for _, id := range wave {
 			pw.ServerNames = append(pw.ServerNames, cmp.Or(names[id], id))
 		}
 		out.Waves = append(out.Waves, pw)
@@ -2185,6 +2193,7 @@ func planProto(r *revision.Record) *dockwellv1.Plan {
 	if p == nil {
 		return out
 	}
+	out.WaveRules, out.WaveConstraints = p.WaveRules, p.WaveConstraints
 	out.StalePostgresPromotion = p.HasStalePostgresPromotion()
 	out.ArmsDatabaseFailover = p.HasDatabaseFailoverArm()
 	out.PreviewTeardown = p.PreviewTeardown
@@ -2211,7 +2220,7 @@ func planProto(r *revision.Record) *dockwellv1.Plan {
 			Id: r.ID, Resource: resourcepb.Ref(r.Ref), Action: resourcepb.Action(r.Action), BaseRevision: int64(r.Base),
 			Changes: resourcepb.Changes(r.Changes), Servers: r.Servers, PreviousServers: r.Previous, UpdateSchedule: r.UpdateSchedule,
 			HostAccess: resourcepb.HostAccess(r.HostAccess), Install: resourcepb.Install(r.Install), Reboot: resourcepb.Reboot(r.Reboot), Unit: resourcepb.Unit(r.Unit), Toolbox: r.Toolbox.Proto(), DockerDaemon: r.DockerDaemon, DockerMaintenance: r.DockerMaintenance, Panel: resourcepb.Panel(r.Panel),
-			AgentUpgrade:  resourcepb.AgentUpgrade(r.AgentUpgrade),
+			DockerUpgrade: r.DockerUpgrade, AgentUpgrade: resourcepb.AgentUpgrade(r.AgentUpgrade),
 			LetsGo:        r.Forget,
 			Storage:       linkStorageProto(r.Storage),
 			StorageBefore: linkStorageProto(r.StorageBefore),
@@ -2310,7 +2319,7 @@ func intentProto(i *revision.Intent) *dockwellv1.Intent {
 func stepProto(s *revision.StepProgress) *dockwellv1.StepProgress {
 	p := &dockwellv1.StepProgress{
 		ServerId: s.Server, ResourceId: s.ResourceID, Resource: resourcepb.Ref(s.Ref), Action: resourcepb.Action(s.Action),
-		DockerReceipts: s.DockerReceipts, DockerImageReceipts: s.DockerImageReceipts, State: stepStates[s.State], Message: s.Message, Activity: s.Activity, Detail: s.Detail, Reason: s.Reason, Lost: s.Lost, DnsMoveProblem: s.DNSMoveProblem,
+		DockerUpgrade: s.DockerUpgrade, DockerReceipts: s.DockerReceipts, DockerImageReceipts: s.DockerImageReceipts, State: stepStates[s.State], Message: s.Message, Activity: s.Activity, Detail: s.Detail, Reason: s.Reason, Lost: s.Lost, DnsMoveProblem: s.DNSMoveProblem,
 		Wave:  int32(s.Wave), //nolint:gosec // a wave's number, at most the fleet's size
 		Phase: dockwellv1.StepPhase(s.Phase), DoneBytes: s.Done, TotalBytes: s.Total,
 	}

@@ -222,6 +222,8 @@ func (c *Client) Ping(ctx context.Context) error {
 
 // Info is what the engine says of itself: the fields Dockwell uses.
 type Info struct {
+	Driver          string
+	OperatingSystem string
 	// Name is the server's hostname.
 	Name string
 	// DockerRootDir is where it keeps its data, such as /var/lib/docker.

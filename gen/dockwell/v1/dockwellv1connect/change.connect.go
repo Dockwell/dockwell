@@ -85,6 +85,12 @@ const (
 	// ChangeServicePlanRebootProcedure is the fully-qualified name of the ChangeService's PlanReboot
 	// RPC.
 	ChangeServicePlanRebootProcedure = "/dockwell.v1.ChangeService/PlanReboot"
+	// ChangeServicePlanDockerUpgradeProcedure is the fully-qualified name of the ChangeService's
+	// PlanDockerUpgrade RPC.
+	ChangeServicePlanDockerUpgradeProcedure = "/dockwell.v1.ChangeService/PlanDockerUpgrade"
+	// ChangeServiceManageDockerUpgradeProcedure is the fully-qualified name of the ChangeService's
+	// ManageDockerUpgrade RPC.
+	ChangeServiceManageDockerUpgradeProcedure = "/dockwell.v1.ChangeService/ManageDockerUpgrade"
 	// ChangeServicePlanAgentUpgradeProcedure is the fully-qualified name of the ChangeService's
 	// PlanAgentUpgrade RPC.
 	ChangeServicePlanAgentUpgradeProcedure = "/dockwell.v1.ChangeService/PlanAgentUpgrade"
@@ -223,6 +229,10 @@ type ChangeServiceClient interface {
 	// agent connects from another boot, and fails if none has after 15 minutes.
 	// See docs/adr/0064-a-change-on-a-server-installing-updates-and-rebooting.md.
 	PlanReboot(context.Context, *connect.Request[v1.PlanRebootRequest]) (*connect.Response[v1.PlanRebootResponse], error)
+	// PlanDockerUpgrade simulates pinned Docker Engine upgrades in availability waves.
+	PlanDockerUpgrade(context.Context, *connect.Request[v1.PlanDockerUpgradeRequest]) (*connect.Response[v1.PlanDockerUpgradeResponse], error)
+	// ManageDockerUpgrade checks a waiting gate, stops the change or verifies a held server.
+	ManageDockerUpgrade(context.Context, *connect.Request[v1.ManageDockerUpgradeRequest]) (*connect.Response[v1.ManageDockerUpgradeResponse], error)
 	// PlanAgentUpgrade plans upgrading servers' agents to the control plane's own
 	// version, which must be a release (ADR 0094). Each server whose agent runs it
 	// already takes no step, and the control server is never in it, as its agent is
@@ -415,6 +425,18 @@ func NewChangeServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(changeServiceMethods.ByName("PlanReboot")),
 			connect.WithClientOptions(opts...),
 		),
+		planDockerUpgrade: connect.NewClient[v1.PlanDockerUpgradeRequest, v1.PlanDockerUpgradeResponse](
+			httpClient,
+			baseURL+ChangeServicePlanDockerUpgradeProcedure,
+			connect.WithSchema(changeServiceMethods.ByName("PlanDockerUpgrade")),
+			connect.WithClientOptions(opts...),
+		),
+		manageDockerUpgrade: connect.NewClient[v1.ManageDockerUpgradeRequest, v1.ManageDockerUpgradeResponse](
+			httpClient,
+			baseURL+ChangeServiceManageDockerUpgradeProcedure,
+			connect.WithSchema(changeServiceMethods.ByName("ManageDockerUpgrade")),
+			connect.WithClientOptions(opts...),
+		),
 		planAgentUpgrade: connect.NewClient[v1.PlanAgentUpgradeRequest, v1.PlanAgentUpgradeResponse](
 			httpClient,
 			baseURL+ChangeServicePlanAgentUpgradeProcedure,
@@ -516,6 +538,8 @@ type changeServiceClient struct {
 	restartService          *connect.Client[v1.RestartServiceRequest, v1.RestartServiceResponse]
 	planInstallUpdates      *connect.Client[v1.PlanInstallUpdatesRequest, v1.PlanInstallUpdatesResponse]
 	planReboot              *connect.Client[v1.PlanRebootRequest, v1.PlanRebootResponse]
+	planDockerUpgrade       *connect.Client[v1.PlanDockerUpgradeRequest, v1.PlanDockerUpgradeResponse]
+	manageDockerUpgrade     *connect.Client[v1.ManageDockerUpgradeRequest, v1.ManageDockerUpgradeResponse]
 	planAgentUpgrade        *connect.Client[v1.PlanAgentUpgradeRequest, v1.PlanAgentUpgradeResponse]
 	planRemoveServer        *connect.Client[v1.PlanRemoveServerRequest, v1.PlanRemoveServerResponse]
 	planHostToolbox         *connect.Client[v1.PlanHostToolboxRequest, v1.PlanHostToolboxResponse]
@@ -614,6 +638,16 @@ func (c *changeServiceClient) PlanInstallUpdates(ctx context.Context, req *conne
 // PlanReboot calls dockwell.v1.ChangeService.PlanReboot.
 func (c *changeServiceClient) PlanReboot(ctx context.Context, req *connect.Request[v1.PlanRebootRequest]) (*connect.Response[v1.PlanRebootResponse], error) {
 	return c.planReboot.CallUnary(ctx, req)
+}
+
+// PlanDockerUpgrade calls dockwell.v1.ChangeService.PlanDockerUpgrade.
+func (c *changeServiceClient) PlanDockerUpgrade(ctx context.Context, req *connect.Request[v1.PlanDockerUpgradeRequest]) (*connect.Response[v1.PlanDockerUpgradeResponse], error) {
+	return c.planDockerUpgrade.CallUnary(ctx, req)
+}
+
+// ManageDockerUpgrade calls dockwell.v1.ChangeService.ManageDockerUpgrade.
+func (c *changeServiceClient) ManageDockerUpgrade(ctx context.Context, req *connect.Request[v1.ManageDockerUpgradeRequest]) (*connect.Response[v1.ManageDockerUpgradeResponse], error) {
+	return c.manageDockerUpgrade.CallUnary(ctx, req)
 }
 
 // PlanAgentUpgrade calls dockwell.v1.ChangeService.PlanAgentUpgrade.
@@ -779,6 +813,10 @@ type ChangeServiceHandler interface {
 	// agent connects from another boot, and fails if none has after 15 minutes.
 	// See docs/adr/0064-a-change-on-a-server-installing-updates-and-rebooting.md.
 	PlanReboot(context.Context, *connect.Request[v1.PlanRebootRequest]) (*connect.Response[v1.PlanRebootResponse], error)
+	// PlanDockerUpgrade simulates pinned Docker Engine upgrades in availability waves.
+	PlanDockerUpgrade(context.Context, *connect.Request[v1.PlanDockerUpgradeRequest]) (*connect.Response[v1.PlanDockerUpgradeResponse], error)
+	// ManageDockerUpgrade checks a waiting gate, stops the change or verifies a held server.
+	ManageDockerUpgrade(context.Context, *connect.Request[v1.ManageDockerUpgradeRequest]) (*connect.Response[v1.ManageDockerUpgradeResponse], error)
 	// PlanAgentUpgrade plans upgrading servers' agents to the control plane's own
 	// version, which must be a release (ADR 0094). Each server whose agent runs it
 	// already takes no step, and the control server is never in it, as its agent is
@@ -967,6 +1005,18 @@ func NewChangeServiceHandler(svc ChangeServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(changeServiceMethods.ByName("PlanReboot")),
 		connect.WithHandlerOptions(opts...),
 	)
+	changeServicePlanDockerUpgradeHandler := connect.NewUnaryHandler(
+		ChangeServicePlanDockerUpgradeProcedure,
+		svc.PlanDockerUpgrade,
+		connect.WithSchema(changeServiceMethods.ByName("PlanDockerUpgrade")),
+		connect.WithHandlerOptions(opts...),
+	)
+	changeServiceManageDockerUpgradeHandler := connect.NewUnaryHandler(
+		ChangeServiceManageDockerUpgradeProcedure,
+		svc.ManageDockerUpgrade,
+		connect.WithSchema(changeServiceMethods.ByName("ManageDockerUpgrade")),
+		connect.WithHandlerOptions(opts...),
+	)
 	changeServicePlanAgentUpgradeHandler := connect.NewUnaryHandler(
 		ChangeServicePlanAgentUpgradeProcedure,
 		svc.PlanAgentUpgrade,
@@ -1082,6 +1132,10 @@ func NewChangeServiceHandler(svc ChangeServiceHandler, opts ...connect.HandlerOp
 			changeServicePlanInstallUpdatesHandler.ServeHTTP(w, r)
 		case ChangeServicePlanRebootProcedure:
 			changeServicePlanRebootHandler.ServeHTTP(w, r)
+		case ChangeServicePlanDockerUpgradeProcedure:
+			changeServicePlanDockerUpgradeHandler.ServeHTTP(w, r)
+		case ChangeServiceManageDockerUpgradeProcedure:
+			changeServiceManageDockerUpgradeHandler.ServeHTTP(w, r)
 		case ChangeServicePlanAgentUpgradeProcedure:
 			changeServicePlanAgentUpgradeHandler.ServeHTTP(w, r)
 		case ChangeServicePlanRemoveServerProcedure:
@@ -1183,6 +1237,14 @@ func (UnimplementedChangeServiceHandler) PlanInstallUpdates(context.Context, *co
 
 func (UnimplementedChangeServiceHandler) PlanReboot(context.Context, *connect.Request[v1.PlanRebootRequest]) (*connect.Response[v1.PlanRebootResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.PlanReboot is not implemented"))
+}
+
+func (UnimplementedChangeServiceHandler) PlanDockerUpgrade(context.Context, *connect.Request[v1.PlanDockerUpgradeRequest]) (*connect.Response[v1.PlanDockerUpgradeResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.PlanDockerUpgrade is not implemented"))
+}
+
+func (UnimplementedChangeServiceHandler) ManageDockerUpgrade(context.Context, *connect.Request[v1.ManageDockerUpgradeRequest]) (*connect.Response[v1.ManageDockerUpgradeResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.ManageDockerUpgrade is not implemented"))
 }
 
 func (UnimplementedChangeServiceHandler) PlanAgentUpgrade(context.Context, *connect.Request[v1.PlanAgentUpgradeRequest]) (*connect.Response[v1.PlanAgentUpgradeResponse], error) {

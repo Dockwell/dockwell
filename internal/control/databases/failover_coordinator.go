@@ -524,7 +524,7 @@ func (h *Handler) loadFailoverSnapshot(ctx context.Context) (failoverSnapshot, e
 		changes, err := tx.ListApplyingAndRecentFleetChanges(
 			ctx,
 			maintServerIDs,
-			[]string{store.FleetReboot, store.FleetInstallUpdates, store.FleetAgentUpgrade},
+			[]string{store.FleetReboot, store.FleetInstallUpdates, store.FleetAgentUpgrade, store.FleetDockerUpgrade},
 			cutoff,
 		)
 		if err != nil {
@@ -2009,7 +2009,7 @@ func (h *Handler) checkStandbyMaintenanceSuppression(t *armedFailoverTarget, rec
 		info := &recent[i]
 		ch := info.change
 		touchesStandby := slices.Contains(info.servers, t.standbyID)
-		isMaint := ch.Fleet == store.FleetReboot || ch.Fleet == store.FleetInstallUpdates || ch.Fleet == store.FleetAgentUpgrade
+		isMaint := ch.Fleet == store.FleetReboot || ch.Fleet == store.FleetInstallUpdates || ch.Fleet == store.FleetAgentUpgrade || ch.Fleet == store.FleetDockerUpgrade
 		if ch.State == store.ChangeApplying {
 			if touchesStandby && isMaint {
 				h.failover.mu.Lock()
@@ -2046,7 +2046,7 @@ func (h *Handler) checkFailoverMaintenanceSuppression(t *armedFailoverTarget, re
 		info := &recent[i]
 		ch := info.change
 		touchesPrimary := slices.Contains(info.servers, t.primaryID)
-		isMaint := ch.Fleet == store.FleetReboot || ch.Fleet == store.FleetInstallUpdates || ch.Fleet == store.FleetAgentUpgrade
+		isMaint := ch.Fleet == store.FleetReboot || ch.Fleet == store.FleetInstallUpdates || ch.Fleet == store.FleetAgentUpgrade || ch.Fleet == store.FleetDockerUpgrade
 
 		if ch.State == store.ChangeApplying {
 			if touchesPrimary && isMaint {
@@ -2059,6 +2059,8 @@ func (h *Handler) checkFailoverMaintenanceSuppression(t *armedFailoverTarget, re
 					what = "reboot"
 				case store.FleetInstallUpdates:
 					what = "updates"
+				case store.FleetDockerUpgrade:
+					what = "Docker upgrade"
 				case store.FleetAgentUpgrade:
 					what = "agent upgrade"
 				}

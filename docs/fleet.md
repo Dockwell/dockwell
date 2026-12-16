@@ -82,6 +82,36 @@ A failed test alone never marks a tunnel that still answers as down: a peer is r
 
 You need Docker Engine 28.2 or later and the WireGuard kernel module on each server.
 
+## Upgrade Docker Engine
+
+Select servers on **Servers**, choose **Run fleet action**, then **Upgrade Docker**. You can also pick servers by label. You need an install admin or owner session and a passkey. An API token cannot plan or apply this change.
+
+On Debian and Ubuntu, Dockwell reads the configured apt repositories. For Docker CE, the default stays within each server's current major. Choose a newer major or an exact release to change that. For `docker.io`, the distribution chooses the update. This action keeps the package source, storage driver, image store and live-restore setting as they are. A server that cannot take the upgrade is listed with the reason.
+
+The CLI prints a link that fills in the fleet action and exits with status 4 (needs a person). Open the link in a signed-in panel session to review the target and request the plan. The CLI never sends a token for this action.
+
+```sh
+dockwell servers upgrade-docker --selector pool:web --version 27.5.1 --batch 2 --pause 30s
+```
+
+Use `--major 28` in place of `--version` to choose the newest available 28.x. The canary goes first unless you choose `--no-canary`. The control server always goes last, on its own, after every other server passes. If Dockwell cannot verify that its store will stay up, move the store off that server's Docker or upgrade the host by hand during maintenance.
+
+### Review what stops
+
+Open each server's inventory and package versions. Check single-instance apps, database writes and domains with only a local ingress. A proxy restart drops open connections, including uploads and WebSockets. To move writes before maintenance, review **Promote replica** separately and plan the upgrade again. Keep a way into the control server without its domain, for example `ssh -L 7600:127.0.0.1:7600 you@cp-1`. Open `localhost:7600` and sign in with a code, a recovery code or `dockwell recover`.
+
+A patch can keep containers running when live-restore is already on and neither containerd nor runc changes. Otherwise, Dockwell restores managed containers by their original IDs. A paused container returns paused, a stopped one stays stopped, and a protected primary waits for its supervisor to verify its lease. Docker handles external containers according to their restart policies. Dockwell lists those left down.
+
+Type the plan's confirmation code and confirm with your passkey. The waves separate replicas, database pairs and ingresses for the same fleet domain. Before each restart, another replica must be healthy and another ingress must serve each fleet domain. Dockwell waits up to two minutes for a peer to pass. If the change still waits, open the linked replicas or domain and choose **Check again** once another server can serve, or **Stop** and make a new plan. An incomplete drain stops the upgrade before apt runs.
+
+### If a server fails
+
+The plan lists checks that are already failing or unavailable, including tunnel-only routes that Dockwell cannot probe through the tunnel. Dockwell records which checks pass just before the upgrade. If a previously healthy app or route fails afterward, the rollout stops even with `--keep-going`. You can deploy a fix on that server.
+
+Open the change in **Activity**. Check the named containers, service health and routes. Builds and other changes wait while the server is held. Even with `--keep-going`, a timeout or an unaccounted package transaction stops the rollout. A package install may still be running after 15 minutes. Check the unit and apt log before intervening.
+
+Dockwell never rolls Docker back automatically. A newer engine may have changed the data on disk. If the engine failed, review the journal and the manual recovery command on the step. Check backups and storage compatibility before considering a downgrade. After repair, choose **Release hold**. Dockwell verifies the receipt, confirms the transaction ended, and checks the engine version, storage and recorded container IDs. A failed check keeps the hold. The engine must run either the requested version or the original version after manual recovery.
+
 ## Run an app on several servers
 
 An app's **Placement** sets how many replicas it runs and where ([ADR 0118](adr/0118-a-small-scheduler-replicas-pools-cordon-and-drain.md)):

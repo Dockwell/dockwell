@@ -698,7 +698,11 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 		}
 	}
 	wg.Go(func() {
-		agentErr = runAgent(agentCtx, stdio, g, logger, dir, own, build, panel, controlPorts, func() []uint16 { return front })
+		location := "sqlite"
+		if store.IsPostgres(f.database) {
+			location = f.database
+		}
+		agentErr = runAgent(agentCtx, stdio, g, logger, dir, own, build, panel, controlPorts, func() []uint16 { return front }, location)
 		cancel()
 	})
 	// A test asks no CA beyond the machine: only one it was given.

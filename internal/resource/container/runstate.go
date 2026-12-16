@@ -499,3 +499,23 @@ func (d *Docker) ApplyRestart(ctx context.Context, t Target, spec proto.Message,
 	}
 	return d.waitHealthy(ctx, t, i, 0)
 }
+
+// UpgradePolicy reads the configured policy even when a stop or database
+// lease forces the effective Engine policy to no.
+func (d *Docker) UpgradePolicy(c *docker.Container) (string, bool, error) {
+	unlock := d.lockRun(c.ID)
+	defer unlock()
+	record, err := d.runRecord(c.ID)
+	if err != nil {
+		return "", false, err
+	}
+	if d.FailoverRestartPolicy != nil {
+		if policy, _, armed := d.FailoverRestartPolicy(c.Config.Labels[docker.LabelProject], c.Config.Labels[docker.LabelService]); armed {
+			return restartNames[policy], true, nil
+		}
+	}
+	if record.State == stopped {
+		return restartNames[record.Policy], false, nil
+	}
+	return c.HostConfig.RestartPolicy.Name, false, nil
+}

@@ -2363,6 +2363,38 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/changes/{id}:manageDockerUpgrade:
+        post:
+            tags:
+                - ChangeService
+            description: ManageDockerUpgrade checks a waiting gate, stops the change
+                or verifies a held server.
+            operationId: ChangeService_ManageDockerUpgrade
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/ManageDockerUpgradeRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ManageDockerUpgradeResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/changes/{id}:retry-fleet-move-cleanup:
         post:
             tags:
@@ -5187,6 +5219,12 @@ paths:
                     type: array
                     items:
                         type: string
+                - name: upgradeVersions
+                  in: query
+                  description: Read apt package versions only for the Docker upgrade
+                    picker.
+                  schema:
+                    type: boolean
             responses:
                 "200":
                     description: OK
@@ -10710,6 +10748,32 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/PlanCordonServerResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/servers:planDockerUpgrade:
+        post:
+            tags:
+                - ChangeService
+            description: PlanDockerUpgrade simulates pinned Docker Engine upgrades
+                in availability waves.
+            operationId: ChangeService_PlanDockerUpgrade
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlanDockerUpgradeRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanDockerUpgradeResponse'
                 default:
                     description: Default error response
                     content:
@@ -18702,6 +18766,7 @@ components:
                         - CHANGE_SUMMARY_KIND_CLOSE_PREVIEW
                         - CHANGE_SUMMARY_KIND_REMOVE_PREVIEW_SHARED_VALUES
                         - CHANGE_SUMMARY_KIND_SHARE_PREVIEW_VALUE
+                        - CHANGE_SUMMARY_KIND_UPGRADE_DOCKER
                     type: string
                     format: enum
                 parts:
@@ -24768,6 +24833,26 @@ components:
                 moveExisting:
                     type: boolean
             description: DockerImageTag assigns one alias to an immutable local image.
+        DockerInstall:
+            type: object
+            properties:
+                kind:
+                    type: string
+                repository:
+                    type: string
+                version:
+                    type: string
+                versions:
+                    type: array
+                    items:
+                        type: string
+                newestTested:
+                    type: integer
+                    format: uint32
+                refusal:
+                    type: string
+            description: DockerInstall describes the installed engine, available versions
+                and any reason to refuse an upgrade.
         DockerLifecycleSelection:
             type: object
             properties:
@@ -25205,6 +25290,8 @@ components:
                         $ref: '#/components/schemas/DockerObject'
                 imageOperations:
                     $ref: '#/components/schemas/DockerImageSupport'
+                install:
+                    $ref: '#/components/schemas/DockerInstall'
             description: DockerServerSummary counts the Engine inventory at one point
                 in time.
         DockerSettingSource:
@@ -25332,6 +25419,77 @@ components:
                     type: string
                     format: enum
             description: DockerUnavailable names a server that did not answer a read.
+        DockerUpgradeContainer:
+            type: object
+            properties:
+                id:
+                    type: string
+                name:
+                    type: string
+                state:
+                    type: string
+                effective:
+                    type: string
+                configured:
+                    type: string
+                service:
+                    type: string
+                project:
+                    type: string
+                startedAt:
+                    type: string
+                restarts:
+                    type: boolean
+                protectedPrimary:
+                    type: boolean
+                environment:
+                    type: string
+                managed:
+                    type: boolean
+                environmentName:
+                    type: string
+            description: DockerUpgradeContainer records the container identity, state
+                and expected restart behavior before an upgrade.
+        DockerUpgradeProgress:
+            type: object
+            properties:
+                phase:
+                    type: string
+                held:
+                    type: boolean
+                active:
+                    type: boolean
+                problem:
+                    type: string
+                recovery:
+                    type: string
+                notes:
+                    type: array
+                    items:
+                        type: string
+                restartSeconds:
+                    type: integer
+                    format: uint32
+                fatal:
+                    type: boolean
+                engineReady:
+                    type: string
+                gate:
+                    $ref: '#/components/schemas/PlanNote'
+                checks:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/WaveConstraint'
+                    description: The checks passing just before dispatch, kept across
+                        a control plane restart.
+                skippedChecks:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/PlanNote'
+                failedService:
+                    $ref: '#/components/schemas/ResourceRef'
+            description: DockerUpgradeProgress reports the agent's progress, hold
+                status and recovery instructions.
         DockerVolume:
             type: object
             properties:
@@ -30364,6 +30522,54 @@ components:
                          plane's own, which the agent checks before it runs it.
             description: HostAgentUpgrade is what upgrading a server's agent does
                 (ADR 0094).
+        HostDockerUpgrade:
+            type: object
+            properties:
+                install:
+                    $ref: '#/components/schemas/DockerInstall'
+                from:
+                    type: string
+                to:
+                    type: string
+                transaction:
+                    $ref: '#/components/schemas/PackageInstall'
+                containers:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/DockerUpgradeContainer'
+                volumes:
+                    type: array
+                    items:
+                        type: string
+                driver:
+                    type: string
+                snapshotter:
+                    type: string
+                downtime:
+                    type: array
+                    items:
+                        type: string
+                restartSeconds:
+                    type: integer
+                    format: uint32
+                controlAccess:
+                    type: string
+                permittedPackages:
+                    type: array
+                    items:
+                        type: string
+                changeId:
+                    type: string
+                control:
+                    type: boolean
+                progress:
+                    $ref: '#/components/schemas/DockerUpgradeProgress'
+                downtimeNotes:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/PlanNote'
+            description: HostDockerUpgrade captures the package transaction, inventory
+                and expected downtime for one server.
         HostListener:
             type: object
             properties:
@@ -33986,6 +34192,25 @@ components:
                     description: True when it's a way back onto the server, which
                         took a passkey.
             description: MakeFileResponse is what was made.
+        ManageDockerUpgradeRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                serverId:
+                    type: string
+                action:
+                    type: string
+                    description: check, stop or release.
+            description: ManageDockerUpgradeRequest selects a held server and the
+                recovery action to take.
+        ManageDockerUpgradeResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: ManageDockerUpgradeResponse returns the change after the
+                recovery action.
         ManagedElsewhere:
             type: object
             properties:
@@ -36294,6 +36519,13 @@ components:
                     description: |-
                         True when this plan tears down a preview environment whose deletions are
                          verified against engine-written provenance at apply (ADR 0139).
+                waveRules:
+                    type: integer
+                    format: uint32
+                waveConstraints:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/WaveConstraint'
             description: |-
                 Plan is what applying a change would do: what changes, where, and for
                  how long.
@@ -36606,6 +36838,33 @@ components:
                     $ref: '#/components/schemas/Change'
             description: PlanDockerNetworkAttachmentResponse returns the reviewed
                 change for application.
+        PlanDockerUpgradeRequest:
+            type: object
+            properties:
+                serverIds:
+                    type: array
+                    items:
+                        type: string
+                selector:
+                    type: string
+                rollout:
+                    $ref: '#/components/schemas/FleetRollout'
+                summary:
+                    type: string
+                version:
+                    type: string
+                major:
+                    type: integer
+                    format: uint32
+            description: PlanDockerUpgradeRequest defaults to the newest tested release
+                in the current major.
+        PlanDockerUpgradeResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: PlanDockerUpgradeResponse carries the proposed change for
+                review.
         PlanDrainServerRequest:
             type: object
             properties:
@@ -37762,6 +38021,8 @@ components:
                     description: |-
                         Engine-written storage identity for a preview volume step, verified by the
                          agent on create and immediate removal (ADR 0139).
+                dockerUpgrade:
+                    $ref: '#/components/schemas/HostDockerUpgrade'
             description: PlanStep is what applying does to one resource on one server.
         PlanStopPanelRequest:
             type: object
@@ -38063,6 +38324,8 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/NeedStorage'
+                dockerUpgrade:
+                    $ref: '#/components/schemas/HostDockerUpgrade'
             description: PlannedResource is what a plan does to one resource as a
                 whole.
         PortMapping:
@@ -40717,6 +40980,14 @@ components:
                     type: array
                     items:
                         type: string
+                held:
+                    type: array
+                    items:
+                        type: string
+                heldNotes:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/PlanNote'
             description: RolloutWave is one wave of a rollout.
         RotateGitHookSecretRequest:
             type: object
@@ -45662,6 +45933,8 @@ components:
                     type: string
                     description: Structured parameters for localizing a DNS move refusal.
                         Detail carries its prose.
+                dockerUpgrade:
+                    $ref: '#/components/schemas/DockerUpgradeProgress'
             description: StepProgress is one step of an applying change, and how it
                 is going.
         StepUpChoice:
@@ -48957,6 +49230,31 @@ components:
                 preview:
                     $ref: '#/components/schemas/Preview'
             description: WakePreviewResponse gives the state reported by the server.
+        WaveConstraint:
+            type: object
+            properties:
+                kind:
+                    type: string
+                scope:
+                    type: string
+                name:
+                    type: string
+                servers:
+                    type: array
+                    items:
+                        type: string
+                primary:
+                    type: string
+                path:
+                    type: string
+                databaseId:
+                    type: string
+                tunnel:
+                    type: boolean
+                httpOnly:
+                    type: boolean
+            description: WaveConstraint freezes all members including peers outside
+                the selected set.
         WayOption:
             type: object
             properties:

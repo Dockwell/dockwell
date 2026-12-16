@@ -232,3 +232,20 @@ func (r replicaHealth) Replica(ref resource.Ref, server string) dockwellv1.Healt
 	state, _ := r.h.Replica(ref, server)
 	return state
 }
+
+func (f *fleetIngress) probeUpgrade(ctx context.Context, server, domain string, paths []string) bool {
+	addresses := f.records.Addresses()[server]
+	if len(addresses) == 0 {
+		return false
+	}
+	for _, addr := range addresses {
+		family := fleetingress.IPv4
+		if addr.Is6() {
+			family = fleetingress.IPv6
+		}
+		if healthy, known := f.records.Healthy(ctx, server, domain, paths, family); !healthy || !known {
+			return false
+		}
+	}
+	return true
+}

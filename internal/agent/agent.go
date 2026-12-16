@@ -188,7 +188,9 @@ type Config struct {
 	// Files reads this server's disk for a person. Nil reads nothing.
 	Files *files.Server
 	// Updates reads which package updates wait on this server. Nil reads none.
-	Updates *updates.Reader
+	Updates      *updates.Reader
+	ControlStore string
+	engineWorker *engineWorker
 	// UpgradesItself says the server's host upgrades the agent when a change asks
 	// it to (ADR 0094).
 	UpgradesItself bool
@@ -647,6 +649,9 @@ func Run(ctx context.Context, cfg Config) error {
 		cfg.RunControl.SecretFileValues = keptSecretFileValues(cfg.Desired)
 	}
 	cfg.unfinished = newUnfinished()
+	if err := cfg.resumeEngine(ctx); err != nil {
+		return err
+	}
 	defer resource.OnPathBack(cfg.unfinished.wake)()
 	cfg.forwards = &forwardPool{}
 	cfg.presence = newPresence(time.Now())
@@ -944,6 +949,14 @@ func session(ctx context.Context, cfg Config) (err error) {
 		hello.DatabaseFailoverEngines = supported
 	}
 	hello.FleetVolumeMoves = cfg.FleetVolumes != nil
+	hello.DockerUpgrades = cfg.engineWorker != nil
+	if cfg.ControlStore != "" {
+		if err := cfg.checkControlStore(ctx); err != nil {
+			hello.ControlStoreProblem = err.Error()
+		} else {
+			hello.ControlStoreIndependent = true
+		}
+	}
 	hello.KeepsControlBackups = cfg.Dir != ""
 	hello.DownloadsBackups = cfg.Backups != nil && cfg.Files != nil
 	hello.SeenGeneration = cfg.generations.Seen()

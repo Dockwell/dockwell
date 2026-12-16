@@ -105,6 +105,9 @@ func (e *Engine) checkRolesOf(ctx context.Context, tx *store.Tx, actor string, c
 	if person && !installAdmin(ctx) {
 		for i := range items {
 			it := &items[i]
+			if it.dockerUpgrade != nil {
+				return fault.New(ErrNeedsRole, "only an install admin can upgrade Docker")
+			}
 			if it.ref.Kind == lossPolicyKind || lossPolicyChanged(it.current, it.spec) {
 				return fault.New(ErrNeedsRole, "only an install admin can change loss recovery policies")
 			}

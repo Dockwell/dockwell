@@ -3153,6 +3153,12 @@ msgstr "在 {serverName} 上更新 {withRule} 并允许这些地址"
 msgid "Update {withRule} and allow {n}/{portProtocol} on {serverName}"
 msgstr "在 {serverName} 上更新 {withRule} 并允许 {n}/{portProtocol}"
 
+msgid "Upgrade Docker on {servers} to the selected releases"
+msgstr "将 {servers} 上的 Docker 升级到所选版本"
+
+msgid "Upgrade Docker on {servers} to {version}"
+msgstr "将 {servers} 上的 Docker 升级到 {version}"
+
 msgid "Upgrade the agent on {on} to {version}"
 msgstr "将 {on} 上的代理升级到 {version}"
 
@@ -15527,6 +15533,129 @@ msgstr "{staying, plural, other {之后有 # 个保持停止}}"
 msgid "{unsure, plural, one {# may stay stopped} other {# may stay stopped}}"
 msgstr "{unsure, plural, other {# 个可能保持停止}}"
 
+msgid " for about {duration} s"
+msgstr "，预计约 {duration} 秒"
+
+msgid "Connections through this ingress drop, including WebSockets and uploads."
+msgstr "通过此入口的连接将断开，包括 WebSocket 和上传连接。"
+
+msgid "Docker restarts it"
+msgstr "Docker 会重启它"
+
+msgid "Dockwell"
+msgstr "Dockwell"
+
+msgid "Hold released"
+msgstr "已解除锁定"
+
+msgid "Inventory · 1 container"
+msgstr "清单 · 1 个容器"
+
+msgid "Inventory · {count} containers"
+msgstr "清单 · {count} 个容器"
+
+msgid "Keeps running"
+msgstr "保持运行"
+
+msgid "Live-restore keeps containers running across this patch. Neither containerd nor runc changes."
+msgstr "此补丁升级期间，live-restore 会让容器保持运行。containerd 和 runc 均无变更。"
+
+msgid "Manual recovery only. Downgrading may damage Docker data."
+msgstr "仅可手动恢复。降级可能损坏 Docker 数据。"
+
+msgid "New"
+msgstr "新建"
+
+msgid "Open replicas for {name}"
+msgstr "打开 {name} 的副本面板"
+
+msgid "Open {domain}"
+msgstr "打开 {domain}"
+
+msgid "Package versions"
+msgstr "软件包版本"
+
+msgid "Promote replica"
+msgstr "提升副本"
+
+msgid "Release hold"
+msgstr "解除锁定"
+
+msgid "Restarts only after an error"
+msgstr "仅在出错后重启"
+
+msgid "Service, database or ingress placement changed. Stop and review a new plan"
+msgstr "服务、数据库或入口的部署位置已更改。请停止升级并查看新计划"
+
+msgid "Starts again by ID"
+msgstr "按 ID 重新启动"
+
+msgid "Starts and pauses again"
+msgstr "重启后再次暂停"
+
+msgid "Stays down"
+msgstr "保持关闭"
+
+msgid "The panel domain goes offline. Connect through localhost:7600 with a code, recovery code or dockwell recover."
+msgstr "面板域名将暂时无法访问。请通过 localhost:7600 使用验证码、恢复码或 dockwell recover 登录。"
+
+msgid "Volumes use local storage. The build cache stays and builds wait."
+msgstr "卷使用本地存储。构建缓存会保留，构建将等待。"
+
+msgid "Waits for its database lease"
+msgstr "等待数据库租约"
+
+msgid "{external, plural, one {# other container} other {# other containers}}"
+msgstr "{external, plural, other {# 个其他容器}}"
+
+msgid "{managed, plural, one {# Dockwell service} other {# Dockwell services}}"
+msgstr "{managed, plural, other {# 个 Dockwell 服务}}"
+
+msgid "{name} did not pass its HTTPS check. It will not be checked after the upgrade"
+msgstr "{name} 未通过 HTTPS 检查。升级后将跳过此检查"
+
+msgid "{name} goes down during the restart"
+msgstr "重启期间 {name} 将不可用"
+
+msgid "{name} has no direct HTTPS check. Tunnel-only routes are skipped"
+msgstr "{name} 无法直接进行 HTTPS 检查。仅通过隧道访问的路由将跳过检查"
+
+msgid "{name} has no other healthy replica"
+msgstr "{name} 没有其他健康的副本"
+
+msgid "{name} has no other ingress. This step will wait"
+msgstr "{name} 没有其他入口。此步骤将等待"
+
+msgid "{name} has no other verified ingress"
+msgstr "{name} 没有其他通过验证的入口"
+
+msgid "{name} has no recent healthy report. Its health will not be checked after the upgrade"
+msgstr "{name} 最近没有健康报告。升级后将跳过其健康检查"
+
+msgid "{name} is missing from an ingress. Its upstreams will not be checked after the upgrade"
+msgstr "部分入口缺少 {name}。升级后将跳过其上游检查"
+
+msgid "{name} keeps serving from {peer}"
+msgstr "{peer} 将继续为 {name} 提供服务"
+
+msgid "{name} pauses writes during the restart"
+msgstr "重启期间 {name} 将暂停写入"
+
+msgid "{name} stops during the restart"
+msgstr "重启期间 {name} 将停止"
+
+msgid "{name} uses HTTP. Routes without HTTPS aren't checked"
+msgstr "{name} 使用 HTTP。不会检查未启用 HTTPS 的路由"
+
+msgid "{name} waits for its standby before writing"
+msgstr "{name} 将等待备用数据库就绪后再写入"
+
+msgid "{name} waits for {peer} because both serve {service}"
+msgstr "{name} 与 {peer} 都为 {service} 提供服务，因此 {name} 将等待 {peer}"
+
+msgid "{services} and {others} stop"
+msgstr "{services}和{others}将停止"
+
 msgid "Details"
 msgstr "详细信息"
 
@@ -15768,6 +15897,9 @@ msgstr "会销毁数据"
 msgid "Disable ufw when you select Keep"
 msgstr "选择“保留”后停用 ufw"
 
+msgid "Docker restarts"
+msgstr "Docker 将重启"
+
 msgid "Docker restarts, and keeps containers running while it does: it's a patch release, and live-restore is on"
 msgstr "Docker 会重启，期间容器保持运行：这是补丁版本，且已开启 live-restore"
 
@@ -15778,6 +15910,16 @@ msgstr "Docker 会重启：{server} 上的所有应用和网站都会停止，�
 #. placeholder {1}: impact.mayStayStoppedCount
 msgid "Docker stops {0} running containers. {1} may stay stopped."
 msgstr "Docker 将停止 {0} 个正在运行的容器。其中 {1} 个可能不会自动启动。"
+
+#. placeholder {0}: step.dockerUpgrade.from
+#. placeholder {1}: step.dockerUpgrade.to
+msgid "Docker {0} → {1}"
+msgstr "Docker {0} → {1}"
+
+#. placeholder {0}: step.dockerUpgrade.from
+#. placeholder {1}: step.dockerUpgrade.to
+msgid "Docker {0} → {1} on {server}"
+msgstr "{server} 上的 Docker {0} → {1}"
 
 #. placeholder {0}: first.databaseName
 msgid "Dump <0>{0}</0> alone from <1>{name}</1>, with nothing stopped"
@@ -15989,6 +16131,9 @@ msgstr "第 {wave} 批"
 
 msgid "a step that fails doesn't stop the rest, and the change fails at the end"
 msgstr "某一步失败不会中止其余步骤，变更会在最后标记为失败"
+
+msgid "one server per wave"
+msgstr "每批一台服务器"
 
 msgid "the first step that fails stops the change, and no server after it is touched"
 msgstr "第一个失败的步骤会中止变更，之后的服务器都不会被改动"
@@ -20652,9 +20797,6 @@ msgstr "打开 {rebuildName}"
 
 msgid "Open {targetName}"
 msgstr "打开 {targetName}"
-
-msgid "Promote replica"
-msgstr "提升副本"
 
 msgid "Promoting {standbyName} to primary and updating linked apps on the private network."
 msgstr "正在将 {standbyName} 提升为主库，并在私有网络上更新关联应用。"
@@ -26560,9 +26702,6 @@ msgstr "它会在“最近删除”中保留 7 天，期间可以放回原处。
 msgid "More than {countWords} items"
 msgstr "超过 {countWords} 项"
 
-msgid "New"
-msgstr "新建"
-
 msgid "New file"
 msgstr "新建文件"
 
@@ -27213,6 +27352,9 @@ msgstr "无法在 {server} 上规划{what}：{reason}"
 msgid "Canary"
 msgstr "金丝雀"
 
+msgid "Docker version"
+msgstr "Docker 版本"
+
 msgid "Draft"
 msgstr "草稿"
 
@@ -27351,6 +27493,9 @@ msgstr "每台服务器上待安装的更新，与其“更新”标签页所列
 msgid "To {release}, the control plane's version, by its own install script"
 msgstr "升级到控制平面的版本 {release}，使用其自带的安装脚本"
 
+msgid "Upgrade Docker"
+msgstr "升级 Docker"
+
 msgid "Upgrade the agent"
 msgstr "升级代理"
 
@@ -27392,6 +27537,9 @@ msgstr "已运行 {release}"
 
 msgid "servers a wave"
 msgstr "台服务器（每批）"
+
+msgid "the Docker upgrade"
+msgstr "Docker 升级"
 
 msgid "the agent's upgrade"
 msgstr "代理升级"
@@ -27494,6 +27642,42 @@ msgstr "{more, plural, other {{named} 等另外 # 台}}"
 
 msgid "{who} · {ago}"
 msgstr "{who} · {ago}"
+
+msgid "Docker did not answer"
+msgstr "Docker 未响应"
+
+msgid "Newest in each server's major"
+msgstr "各服务器当前主版本中的最新版"
+
+msgid "Newest {n}.x"
+msgstr "最新的 {n}.x"
+
+msgid "Restart Docker in waves and verify each server"
+msgstr "分批重启 Docker 并验证每台服务器"
+
+msgid "Snap install"
+msgstr "通过 Snap 安装"
+
+msgid "static or unsupported install"
+msgstr "静态安装或安装方式不受支持"
+
+msgid "upgrade the agent"
+msgstr "请升级代理"
+
+msgid "{choice} · unavailable for this set"
+msgstr "{choice} · 不适用于所选服务器"
+
+msgid "{count} to {version}, {current} already there"
+msgstr "{count} 台升级到 {version}，{current} 台已是该版本"
+
+msgid "{count} upgrades, {current} up to date"
+msgstr "{count} 台升级，{current} 台已是最新版"
+
+msgid "{label} · Dockwell hasn't tested Docker {n} yet"
+msgstr "{label} · Dockwell 尚未测试 Docker {n}"
+
+msgid "{line}, {refused} can't: {why}"
+msgstr "{line}，{refused} 台无法升级，原因是{why}"
 
 msgid "Asked from {askedFrom}: an address limit that lets in this server or private networks can't be seen."
 msgstr "从 {askedFrom} 发出请求：放行本服务器或私有网络的地址限制无法从这里看出。"
@@ -30504,9 +30688,6 @@ msgstr "应用 {0}"
 #. placeholder {0}: server.name
 msgid "Containers on {0}"
 msgstr "{0} 上的容器"
-
-msgid "Dockwell"
-msgstr "Dockwell"
 
 msgid "Filter by name, PID or user"
 msgstr "按名称、PID 或用户筛选"
@@ -34032,9 +34213,6 @@ msgstr "只要 DNS 指向这里，并且端口 80 和 443 能到达这台服务�
 msgid "Only the owner sets it."
 msgstr "只有所有者可以设置。"
 
-msgid "Open {domain}"
-msgstr "打开 {domain}"
-
 msgid "Passkeys belong to the address they were made on: open it, and add one there."
 msgstr "通行密钥属于创建它的地址：请打开该地址，并在那里添加一个。"
 
@@ -34570,6 +34748,9 @@ msgstr "读取了日志"
 msgid "Read the logs of {name}"
 msgstr "读取了 {name} 的日志"
 
+msgid "Rechecked Docker upgrade availability"
+msgstr "重新检查了 Docker 升级可用性"
+
 msgid "Redeployed a preview"
 msgstr "重新部署了一个预览"
 
@@ -34587,6 +34768,9 @@ msgstr "拒绝续签某台服务器的证书"
 
 msgid "Refused to renew the certificate of {name}"
 msgstr "拒绝续签 {name} 的证书"
+
+msgid "Released a Docker upgrade hold"
+msgstr "解除了 Docker 升级锁定"
 
 msgid "Removed a Hetzner fleet entry"
 msgstr "已移除 Hetzner 集群入口"
@@ -34662,6 +34846,9 @@ msgstr "开始轮换部署密钥"
 
 msgid "Started rotating deploy key {name}"
 msgstr "开始轮换部署密钥 {name}"
+
+msgid "Stopped a Docker upgrade"
+msgstr "停止了 Docker 升级"
 
 msgid "Stopped sharing a value with previews"
 msgstr "停止与预览共享一个值"

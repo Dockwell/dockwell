@@ -352,3 +352,18 @@ describe("every change title in the reader's language (#1049's review, M1)", () 
     }
   });
 });
+
+it("translates Docker upgrade titles with one version or a mix of releases", async () => {
+  await activateLocale("zh-CN");
+  try {
+    const known = new Set(["alpha", "bravo"]);
+    expect(summaryInWords("Upgrade Docker on alpha and bravo to 27.5.1", i18n, known)).toBe(
+      "将 alpha and bravo 上的 Docker 升级到 27.5.1",
+    );
+    expect(summaryInWords("Upgrade Docker on alpha to the selected releases", i18n, known)).toBe(
+      "将 alpha 上的 Docker 升级到所选版本",
+    );
+  } finally {
+    await activateLocale("en");
+  }
+});

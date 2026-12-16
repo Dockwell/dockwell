@@ -36,6 +36,7 @@ import { DockerArchiveStep } from "./DockerArchiveStep";
 import { DockerBuildStep } from "./DockerBuildStep";
 import { DockerPushStep } from "./DockerPushStep";
 import { DockerStops } from "./DockerStops";
+import { DockerFailureLinks, DockerPromotions, DockerUpgradeDetails, dockerNoteText } from "./DockerUpgradeDetails";
 import { MachineWords } from "./FailureNotice";
 import { PanelLine, PanelPlan } from "./PanelPlan";
 import { ProviderMeta, useProviderLine, writesAt } from "./ProviderSteps";
@@ -82,7 +83,7 @@ export function PlanSteps({
   progress: readonly StepProgress[];
   changeId?: string;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const words = useChangeWords();
   const fleet = isFleet(plan);
   const groups = stepGroups(plan);
@@ -96,7 +97,15 @@ export function PlanSteps({
           {rollout ? <Trans>Steps by wave</Trans> : <Trans>Steps by server</Trans>}
         </h3>
       ) : null}
-      {rollout ? <RolloutLine rollout={rollout} /> : null}
+      {rollout ? <RolloutLine rollout={rollout} docker={!!plan?.waveRules} /> : null}
+      {rollout?.waves
+        .flatMap((w) => (w.heldNotes.length ? w.heldNotes.map((n) => dockerNoteText(n, i18n)) : w.held))
+        .map((line) => (
+          <p key={line} className="plan-rollout">
+            {line}
+          </p>
+        ))}
+      {plan?.waveRules && progress.length === 0 ? <DockerPromotions plan={plan} /> : null}
       {groups.map((group) => (
         <div key={group.key} className="plan-group">
           {group.wave !== undefined ? <WaveHead group={group} progress={progress} /> : null}
@@ -104,6 +113,7 @@ export function PlanSteps({
             <ServerSteps
               key={server.serverId}
               server={server}
+              plan={plan}
               progress={progress}
               changeId={changeId}
               words={words}
@@ -121,7 +131,7 @@ export function PlanSteps({
 }
 
 /** What a rollout does between its waves, and when it stops, in a line. */
-function RolloutLine({ rollout }: { rollout: PlanRollout }) {
+function RolloutLine({ rollout, docker }: { rollout: PlanRollout; docker: boolean }) {
   const { t } = useLingui();
   const time = useTimeWords();
   const count = rollout.waves.length;
@@ -130,17 +140,19 @@ function RolloutLine({ rollout }: { rollout: PlanRollout }) {
   const pause = time.span(pauseMs);
   const parts = [
     pauseMs > 0 ? t`${waves}, ${pause} apart` : t`${waves}, one after another`,
-    rollout.keepGoing
+    docker && count > 1 && rollout.waves.every((w) => w.serverIds.length === 1) ? t`one server per wave` : "",
+    !docker && rollout.keepGoing
       ? t`a step that fails doesn't stop the rest, and the change fails at the end`
       : t`the first step that fails stops the change, and no server after it is touched`,
   ];
-  return <p className="plan-rollout">{parts.join(" · ")}</p>;
+  return <p className="plan-rollout">{parts.filter(Boolean).join(" · ")}</p>;
 }
 
 /** A wave's heading: which wave, its servers, and, as the change applies, how it stands. */
 function WaveHead({ group, progress }: { group: StepGroup; progress: readonly StepProgress[] }) {
   const { t } = useLingui();
   const wave = group.wave ?? 0;
+  const singleDocker = group.servers.length === 1 && group.servers[0]?.steps[0]?.dockerUpgrade;
   const live = progress.length > 0 ? waveProgress(group, progress) : undefined;
   const servers =
     group.servers.length === 1
@@ -164,8 +176,10 @@ function WaveHead({ group, progress }: { group: StepGroup; progress: readonly St
   return (
     <div className={`plan-wave-head${live ? ` is-${live.state}` : ""}`}>
       <span className="plan-wave-name">{t`Wave ${wave}`}</span>
-      <span className="plan-wave-servers">{servers}</span>
-      {live && status ? <StatusBadge status={status} label={said} /> : null}
+      {singleDocker ? null : <span className="plan-wave-servers">{servers}</span>}
+      {live && status && !(singleDocker && live.state === "waiting") ? (
+        <StatusBadge status={status} label={said} />
+      ) : null}
       {live && total > 0 ? (
         <span className="plan-wave-bar" aria-hidden="true">
           <span style={{ width: `${Math.round((done / total) * 100)}%` }} />
@@ -176,6 +190,7 @@ function WaveHead({ group, progress }: { group: StepGroup; progress: readonly St
 }
 
 function ServerSteps({
+  plan,
   server,
   progress,
   changeId,
@@ -186,6 +201,7 @@ function ServerSteps({
   groupedLogs,
   tunnelled,
 }: {
+  plan: Plan | undefined;
   server: ServerPlan;
   progress: readonly StepProgress[];
   changeId: string;
@@ -206,6 +222,7 @@ function ServerSteps({
     const known = fleetServers?.find((s) => s.id === id);
     return known && known.connection === Connection.PENDING ? stateOf(known).word : t`Down`;
   };
+  const failure = progress.find((s) => s.serverId === server.serverId && s.state === StepState.FAILED);
   const down = longestDowntime([server]);
   const span = time.span(down);
   const healthy = longestUntilHealthy([server]);
@@ -222,6 +239,8 @@ function ServerSteps({
           <span className="plan-server-meta">
             {server.removed ? (
               <Trans>No steps: it left the fleet</Trans>
+            ) : server.steps.some((s) => s.dockerUpgrade?.transaction?.keepsRunning === false) ? (
+              <Trans>Docker restarts</Trans>
             ) : down > 0 && healthy > down ? (
               <Trans>
                 About {span} down, and up to {bound} until healthy
@@ -234,6 +253,7 @@ function ServerSteps({
           </span>
         </div>
       ) : null}
+      {plan?.waveRules && failure ? <DockerFailureLinks plan={plan} failure={failure} /> : null}
       {server.steps.length > 0 ? (
         <ol className="plan-steps">
           {server.steps.map((step) => (
@@ -285,7 +305,7 @@ function StepRow({
   /** Whether the plan publishes this route through a tunnel at Cloudflare. */
   tunnelled: boolean;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const time = useTimeWords();
   const providerLine = useProviderLine();
   if (step.dockerDaemon?.impact) {
@@ -497,7 +517,12 @@ function StepRow({
   const buildLogins = step.buildLogins.join(", ");
   const activity = live?.state === StepState.RUNNING ? live.activity : "";
   // Why it waits is the step's own to say; every other state its badge says, and a failure is said above.
-  const said = live?.state === StepState.WAITING ? live.message : "";
+  const said =
+    live?.state === StepState.WAITING
+      ? live.dockerUpgrade?.gate
+        ? dockerNoteText(live.dockerUpgrade.gate, i18n)
+        : live.message
+      : "";
   return (
     <li className={`plan-step${live?.state === StepState.RUNNING ? " is-running" : ""}`}>
       <span className="plan-step-what">
@@ -522,6 +547,16 @@ function StepRow({
             <Trans>
               Reboot <code>{server}</code>
             </Trans>
+          ) : step.dockerUpgrade ? (
+            fleet ? (
+              <Trans>
+                Docker {step.dockerUpgrade.from} → {step.dockerUpgrade.to}
+              </Trans>
+            ) : (
+              <Trans>
+                Docker {step.dockerUpgrade.from} → {step.dockerUpgrade.to} on {server}
+              </Trans>
+            )
           ) : step.install ? (
             <InstallLine install={step.install} server={server} />
           ) : step.unit ? (
@@ -620,6 +655,9 @@ function StepRow({
       ) : null}
       {said ? <span className="plan-step-meta">{said}</span> : null}
       {planning && step.provider ? <ProviderMeta step={step.provider} /> : null}
+      {step.dockerUpgrade ? (
+        <DockerUpgradeDetails upgrade={step.dockerUpgrade} live={live} serverId={serverId} changeId={changeId} />
+      ) : null}
       {planning && step.install ? <InstallList install={step.install} server={server} serverId={serverId} /> : null}
       {planning && step.reboot ? <RebootPlan reboot={step.reboot} server={server} serverId={serverId} /> : null}
       {planning && step.unit ? <UnitPlan unit={step.unit} server={server} serverId={serverId} /> : null}

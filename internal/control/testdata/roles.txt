@@ -100,9 +100,11 @@ ChangeService.DiscardChange                          plan         developer  dev
 ChangeService.GetChange                              read         viewer     viewer     project
 ChangeService.ListChanges                            read         viewer     viewer     project
 ChangeService.ListDrift                              read         viewer     viewer     project
+ChangeService.ManageDockerUpgrade                    apply        admin      admin      install  session
 ChangeService.PlanAgentUpgrade                       plan         admin      admin      install  session
 ChangeService.PlanCordonServer                       plan         admin      admin      install
 ChangeService.PlanDeleteCloudServer                  plan         admin      admin      install  session
+ChangeService.PlanDockerUpgrade                      plan         admin      admin      install  session
 ChangeService.PlanDrainServer                        plan         admin      admin      install
 ChangeService.PlanFleetEntry                         plan         admin      admin      install  session
 ChangeService.PlanFleetPlacement                     plan         admin      admin      install

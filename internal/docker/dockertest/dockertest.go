@@ -145,6 +145,8 @@ type Engine struct {
 	// APIVersion and MinAPIVersion are what /version reports.
 	APIVersion, MinAPIVersion     string
 	EngineVersion, EnginePlatform string
+	// VersionNow lets a package-manager stand report an engine restart.
+	VersionNow func() string
 	// IgnoreBuildCacheID simulates an Engine returning an unsafe prune scope.
 	IgnoreBuildCacheID, HideExtraCacheDeletes  bool
 	ReportExtraCacheID, ConcurrentCacheRemoval string
@@ -516,7 +518,11 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request) {
 	case path == "/_ping":
 		_, _ = w.Write([]byte("OK"))
 	case path == "/version":
-		writeJSON(w, http.StatusOK, map[string]any{"Version": e.EngineVersion, "ApiVersion": e.APIVersion, "MinAPIVersion": e.MinAPIVersion, "Arch": "amd64", "Platform": map[string]string{"Name": e.EnginePlatform}})
+		version := e.EngineVersion
+		if e.VersionNow != nil {
+			version = e.VersionNow()
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"Version": version, "ApiVersion": e.APIVersion, "MinAPIVersion": e.MinAPIVersion, "Arch": "amd64", "Platform": map[string]string{"Name": e.EnginePlatform}})
 	case path == "/events":
 		e.serveEvents(w, r)
 	case path == "/info":
@@ -560,7 +566,7 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request) {
 				swarmState = "inactive"
 			}
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"Images": len(e.distinctImages()), "DockerRootDir": root, "SecurityOptions": options, "NCPU": e.ncpu(), "LoggingDriver": driver, "LiveRestoreEnabled": e.LiveRestore, "DriverStatus": driverStatus, "RegistryConfig": map[string]any{"IndexConfigs": index, "Mirrors": e.Mirrors}, "Swarm": map[string]any{"Nodes": e.SwarmNodes, "ControlAvailable": e.SwarmControlAvailable || e.SwarmNodes > 0, "LocalNodeState": swarmState}})
+		writeJSON(w, http.StatusOK, map[string]any{"Images": len(e.distinctImages()), "DockerRootDir": root, "Driver": "overlay2", "SecurityOptions": options, "NCPU": e.ncpu(), "LoggingDriver": driver, "LiveRestoreEnabled": e.LiveRestore, "DriverStatus": driverStatus, "RegistryConfig": map[string]any{"IndexConfigs": index, "Mirrors": e.Mirrors}, "Swarm": map[string]any{"Nodes": e.SwarmNodes, "ControlAvailable": e.SwarmControlAvailable || e.SwarmNodes > 0, "LocalNodeState": swarmState}})
 	case path == "/services" && r.Method == http.MethodGet:
 		// An engine that isn't a swarm's manager says so, as Docker does.
 		if e.Services == nil {

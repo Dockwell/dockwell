@@ -127,7 +127,7 @@ function Replicas() {
   }, [add, placement, navigate, service.id]);
   if (!placement) {
     return (
-      <Panel title={t`Replicas`} className="replicas">
+      <Panel id="replicas" title={t`Replicas`} className="replicas">
         {read.isError ? (
           <ReadFailed
             error={read.error}
@@ -310,6 +310,7 @@ function Replicas() {
 
   return (
     <Panel
+      id="replicas"
       title={t`Replicas`}
       className="replicas"
       actions={

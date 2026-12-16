@@ -22,6 +22,7 @@ import {
   type IconName,
   PHONE_QUERY,
   SegmentedControl,
+  SelectField,
   StatusBadge,
   Switch,
   TextField,
@@ -60,6 +61,7 @@ import { useServerTiles } from "../servers/tiles";
 import { useFleet } from "../servers/useFleet";
 import { Page } from "../shell/Page";
 import type { ActionKind, FleetActionSearch } from "./actionKind";
+import { useDockerVersions } from "./dockerVersions";
 import { agentRelease, connected, inOrder, runs, waveSizes } from "./rollout";
 import "./FleetActionPage.css";
 
@@ -107,11 +109,14 @@ export function FleetActionPage({
   const [drainFirst, setDrainFirst] = useState(false);
   const [unitName, setUnitName] = useState("");
   const [unitVerb, setUnitVerb] = useState<UnitVerb>("restart");
-  const [canary, setCanary] = useState(true);
-  const [batch, setBatch] = useState("");
-  const [pause, setPause] = useState("");
-  const [stopFirst, setStopFirst] = useState(true);
+  const [canary, setCanary] = useState(!search.noCanary);
+  const [batch, setBatch] = useState(search.batch ?? "");
+  const [pause, setPause] = useState(search.pause ?? "");
+  const [stopOnFailure, setStopFirst] = useState(!search.keepGoing);
+  const stopFirst = action === "docker" || stopOnFailure;
   const release = agentRelease(all);
+  const [version, setVersion] = useState(search.version ?? "");
+  const docker = useDockerVersions(action === "docker" ? targets.filter(connected) : [], version);
   const phone = useMediaQuery(PHONE_QUERY);
   const shared = useSharedServices(action === "unit" ? targets : []);
   const services = shared.names;
@@ -143,7 +148,11 @@ export function FleetActionPage({
   const unitOk = action !== "unit" || SERVICE_NAME.test(unitName.trim());
   // Each wave's servers, in the order the plan takes them, so every wave can name its own (#1049, F1).
   const waveServers = splitWaves(acting, waves);
-  const ready = acting.length > 0 && unitOk && (action !== "upgrade" || release !== undefined);
+  const ready =
+    acting.length > 0 &&
+    unitOk &&
+    (action !== "docker" || version === docker.selected) &&
+    (action !== "upgrade" || release !== undefined);
   const plan: PlanInput = {
     servers: picked ?? (search.selector ? undefined : all.map((s) => s.id)),
     selector: picked ? "" : selectorText(selector.terms, selector.bad),
@@ -154,6 +163,7 @@ export function FleetActionPage({
       ...(pauseMinutes > 0 ? { pause: durationFromMs(Math.round(pauseMinutes * 60_000)) } : {}),
     }),
     action,
+    version: docker.selected,
     everyUpdate,
     drainFirst: drainFirst && all.length > 1,
     unitName: unitName.trim(),
@@ -191,6 +201,20 @@ export function FleetActionPage({
           <Step number={2} title={t`Action`} sub={t`What runs on each server`}>
             <Actions
               value={action}
+              dockerSummary={docker.summary}
+              dockerChoice={
+                docker.options.length > 1 ? (
+                  <SelectField
+                    size="sm"
+                    label={t`Docker version`}
+                    value={version}
+                    options={docker.options}
+                    onChange={(e) => setVersion(e.target.value)}
+                  />
+                ) : docker.read.isError ? (
+                  <Button size="sm" onClick={() => docker.read.refetch()}>{t`Retry`}</Button>
+                ) : null
+              }
               onChange={setAction}
               release={release}
               targets={targets}
@@ -273,6 +297,7 @@ export function FleetActionPage({
           </Step>
           <Step number={3} title={t`Rollout`} sub={t`How fast, and when to stop`}>
             <Rollout
+              docker={action === "docker"}
               waves={waveServers}
               servers={acting.length}
               canary={canary}
@@ -561,6 +586,8 @@ function Actions({
   release,
   targets,
   current,
+  dockerSummary,
+  dockerChoice,
   updatesChoice,
   rebootChoice,
 }: {
@@ -570,6 +597,8 @@ function Actions({
   targets: readonly Server[];
   current: number;
   /** Which updates, shown inside the updates card while it's picked. */
+  dockerSummary: string;
+  dockerChoice: ReactNode;
   updatesChoice: React.ReactNode;
   /** Whether a reboot drains first, inside the reboot card while it's picked. */
   rebootChoice: React.ReactNode;
@@ -593,6 +622,7 @@ function Actions({
       title: t`Act on a system service`,
       sub: t`Restart, reload, start or stop one service on each server`,
     },
+    { kind: "docker", title: t`Upgrade Docker`, sub: dockerSummary },
     { kind: "upgrade", title: t`Upgrade the agent`, sub: upgradeSub, disabled: !release },
     {
       kind: "reboot",
@@ -622,6 +652,9 @@ function Actions({
               <span className="fleet-action-card-sub">{c.sub}</span>
             </span>
           </label>
+          {c.kind === "docker" && value === "docker" && dockerChoice ? (
+            <div className="fleet-action-card-choice">{dockerChoice}</div>
+          ) : null}
           {c.kind === "updates" && value === "updates" ? (
             <div className="fleet-action-card-choice">{updatesChoice}</div>
           ) : null}
@@ -636,6 +669,7 @@ function Actions({
 
 /** The rollout: its waves drawn as they'd run, the canary, the batch, the pause, and when it stops. */
 function Rollout({
+  docker,
   waves,
   servers,
   canary,
@@ -648,6 +682,7 @@ function Rollout({
   stopFirst,
   onStopFirst,
 }: {
+  docker: boolean;
   /** Each wave's servers, in the order the plan takes them. */
   waves: readonly (readonly Server[])[];
   /** How many servers take a step, as the preview has it. */
@@ -721,22 +756,27 @@ function Rollout({
           suffix={t`min between waves`}
         />
       </div>
-      <div className="fleet-rollout-row is-switch">
-        <span className="fleet-rollout-label">{t`Stop if`}</span>
-        <Switch
-          checked={stopFirst}
-          onChange={onStopFirst}
-          label={t`A step fails`}
-          description={
-            stopFirst ? t`No server after it is touched` : t`Each server has its turn, and the change fails at the end`
-          }
-        />
-      </div>
+      {!docker ? (
+        <div className="fleet-rollout-row is-switch">
+          <span className="fleet-rollout-label">{t`Stop if`}</span>
+          <Switch
+            checked={stopFirst}
+            onChange={onStopFirst}
+            label={t`A step fails`}
+            description={
+              stopFirst
+                ? t`No server after it is touched`
+                : t`Each server has its turn, and the change fails at the end`
+            }
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
 
 interface PlanInput {
+  version: string;
   servers: string[] | undefined;
   selector: string;
   rollout: FleetRollout;
@@ -806,6 +846,7 @@ function ReviewPlan({ plan, ready }: { plan: PlanInput; ready: boolean }) {
   const mayPlan = {
     updates: may(ChangeService.method.planInstallUpdates, { install: true }),
     unit: may(ChangeService.method.planSystemServiceAction, { install: true }),
+    docker: may(ChangeService.method.planDockerUpgrade, { install: true }),
     upgrade: may(ChangeService.method.planAgentUpgrade, { install: true }),
     reboot: may(ChangeService.method.planReboot, { install: true }),
   };
@@ -815,6 +856,7 @@ function ReviewPlan({ plan, ready }: { plan: PlanInput; ready: boolean }) {
   const what = {
     updates: t`OS updates`,
     unit: plan.unitName || t`a system service`,
+    docker: t`the Docker upgrade`,
     upgrade: t`the agent's upgrade`,
     reboot: t`a reboot`,
   }[plan.action];
@@ -830,6 +872,11 @@ function ReviewPlan({ plan, ready }: { plan: PlanInput; ready: boolean }) {
               return await client.planInstallUpdates({ ...set, all: plan.everyUpdate });
             case "unit":
               return await client.planSystemServiceAction({ ...set, name: plan.unitName, action: plan.unitAction });
+            case "docker":
+              return await client.planDockerUpgrade({
+                ...set,
+                ...(plan.version.includes(".") ? { version: plan.version } : { major: Number(plan.version) }),
+              });
             case "upgrade":
               return await client.planAgentUpgrade(set);
             case "reboot":
@@ -917,6 +964,7 @@ function Summary({
   const actionWords = {
     updates: everyUpdate ? t`Apply every OS update` : t`Apply OS security updates`,
     unit: unitWords,
+    docker: t`Upgrade Docker`,
     upgrade: release ? t`Upgrade the agent to ${release}` : t`Upgrade the agent`,
     reboot: t`Reboot`,
   }[action];

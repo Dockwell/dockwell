@@ -19,7 +19,17 @@ interface FleetActionsSearch extends FleetActionSearch {
  */
 function readSearch(search: Record<string, unknown>): FleetActionsSearch {
   const action = search["action"];
-  const picked = isFleetActionKind(action) ? { action } : {};
+  const picked: FleetActionSearch = isFleetActionKind(action) ? { action } : {};
+  if (action === "docker") {
+    const version = String(search["version"] ?? "");
+    if (/^\d+(?:\.\d+\.\d+)?$/.test(version)) picked.version = version;
+    const batch = Number(search["batch"]);
+    const pause = Number(search["pause"]);
+    if (Number.isSafeInteger(batch) && batch > 0) picked.batch = String(batch);
+    if (Number.isFinite(pause) && pause > 0) picked.pause = String(pause);
+    picked.keepGoing = search["keepGoing"] === true;
+    picked.noCanary = search["noCanary"] === true;
+  }
   const servers = search["servers"];
   if (typeof servers === "string") {
     const ids = servers

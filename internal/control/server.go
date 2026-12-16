@@ -1205,6 +1205,7 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 		if f := cfg.fleetIngress; f != nil {
 			f.useHealth(healthHandler)
 			cfg.Changes.SetReplicaDrain(f.keeper.Drain)
+			cfg.Changes.SetDockerChecks(f.probeUpgrade, f.keeper.ReplicaRestored)
 		}
 		// A step never takes down a service's last healthy replica, and a service whose
 		// containers mount a volume, as an image's VOLUME makes, stays where it runs

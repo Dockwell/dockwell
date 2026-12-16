@@ -3158,6 +3158,12 @@ msgstr "Update {withRule} and allow addresses on {serverName}"
 msgid "Update {withRule} and allow {n}/{portProtocol} on {serverName}"
 msgstr "Update {withRule} and allow {n}/{portProtocol} on {serverName}"
 
+msgid "Upgrade Docker on {servers} to the selected releases"
+msgstr "Upgrade Docker on {servers} to the selected releases"
+
+msgid "Upgrade Docker on {servers} to {version}"
+msgstr "Upgrade Docker on {servers} to {version}"
+
 msgid "Upgrade the agent on {on} to {version}"
 msgstr "Upgrade the agent on {on} to {version}"
 
@@ -15532,6 +15538,129 @@ msgstr "{staying, plural, one {# stays stopped after} other {# stay stopped afte
 msgid "{unsure, plural, one {# may stay stopped} other {# may stay stopped}}"
 msgstr "{unsure, plural, one {# may stay stopped} other {# may stay stopped}}"
 
+msgid " for about {duration} s"
+msgstr " for about {duration} s"
+
+msgid "Connections through this ingress drop, including WebSockets and uploads."
+msgstr "Connections through this ingress drop, including WebSockets and uploads."
+
+msgid "Docker restarts it"
+msgstr "Docker restarts it"
+
+msgid "Dockwell"
+msgstr "Dockwell"
+
+msgid "Hold released"
+msgstr "Hold released"
+
+msgid "Inventory · 1 container"
+msgstr "Inventory · 1 container"
+
+msgid "Inventory · {count} containers"
+msgstr "Inventory · {count} containers"
+
+msgid "Keeps running"
+msgstr "Keeps running"
+
+msgid "Live-restore keeps containers running across this patch. Neither containerd nor runc changes."
+msgstr "Live-restore keeps containers running across this patch. Neither containerd nor runc changes."
+
+msgid "Manual recovery only. Downgrading may damage Docker data."
+msgstr "Manual recovery only. Downgrading may damage Docker data."
+
+msgid "New"
+msgstr "New"
+
+msgid "Open replicas for {name}"
+msgstr "Open replicas for {name}"
+
+msgid "Open {domain}"
+msgstr "Open {domain}"
+
+msgid "Package versions"
+msgstr "Package versions"
+
+msgid "Promote replica"
+msgstr "Promote replica"
+
+msgid "Release hold"
+msgstr "Release hold"
+
+msgid "Restarts only after an error"
+msgstr "Restarts only after an error"
+
+msgid "Service, database or ingress placement changed. Stop and review a new plan"
+msgstr "Service, database or ingress placement changed. Stop and review a new plan"
+
+msgid "Starts again by ID"
+msgstr "Starts again by ID"
+
+msgid "Starts and pauses again"
+msgstr "Starts and pauses again"
+
+msgid "Stays down"
+msgstr "Stays down"
+
+msgid "The panel domain goes offline. Connect through localhost:7600 with a code, recovery code or dockwell recover."
+msgstr "The panel domain goes offline. Connect through localhost:7600 with a code, recovery code or dockwell recover."
+
+msgid "Volumes use local storage. The build cache stays and builds wait."
+msgstr "Volumes use local storage. The build cache stays and builds wait."
+
+msgid "Waits for its database lease"
+msgstr "Waits for its database lease"
+
+msgid "{external, plural, one {# other container} other {# other containers}}"
+msgstr "{external, plural, one {# other container} other {# other containers}}"
+
+msgid "{managed, plural, one {# Dockwell service} other {# Dockwell services}}"
+msgstr "{managed, plural, one {# Dockwell service} other {# Dockwell services}}"
+
+msgid "{name} did not pass its HTTPS check. It will not be checked after the upgrade"
+msgstr "{name} did not pass its HTTPS check. It will not be checked after the upgrade"
+
+msgid "{name} goes down during the restart"
+msgstr "{name} goes down during the restart"
+
+msgid "{name} has no direct HTTPS check. Tunnel-only routes are skipped"
+msgstr "{name} has no direct HTTPS check. Tunnel-only routes are skipped"
+
+msgid "{name} has no other healthy replica"
+msgstr "{name} has no other healthy replica"
+
+msgid "{name} has no other ingress. This step will wait"
+msgstr "{name} has no other ingress. This step will wait"
+
+msgid "{name} has no other verified ingress"
+msgstr "{name} has no other verified ingress"
+
+msgid "{name} has no recent healthy report. Its health will not be checked after the upgrade"
+msgstr "{name} has no recent healthy report. Its health will not be checked after the upgrade"
+
+msgid "{name} is missing from an ingress. Its upstreams will not be checked after the upgrade"
+msgstr "{name} is missing from an ingress. Its upstreams will not be checked after the upgrade"
+
+msgid "{name} keeps serving from {peer}"
+msgstr "{name} keeps serving from {peer}"
+
+msgid "{name} pauses writes during the restart"
+msgstr "{name} pauses writes during the restart"
+
+msgid "{name} stops during the restart"
+msgstr "{name} stops during the restart"
+
+msgid "{name} uses HTTP. Routes without HTTPS aren't checked"
+msgstr "{name} uses HTTP. Routes without HTTPS aren't checked"
+
+msgid "{name} waits for its standby before writing"
+msgstr "{name} waits for its standby before writing"
+
+msgid "{name} waits for {peer} because both serve {service}"
+msgstr "{name} waits for {peer} because both serve {service}"
+
+msgid "{services} and {others} stop"
+msgstr "{services} and {others} stop"
+
 msgid "Details"
 msgstr "Details"
 
@@ -15773,6 +15902,9 @@ msgstr "Destroys data"
 msgid "Disable ufw when you select Keep"
 msgstr "Disable ufw when you select Keep"
 
+msgid "Docker restarts"
+msgstr "Docker restarts"
+
 msgid "Docker restarts, and keeps containers running while it does: it's a patch release, and live-restore is on"
 msgstr "Docker restarts, and keeps containers running while it does: it's a patch release, and live-restore is on"
 
@@ -15783,6 +15915,16 @@ msgstr "Docker restarts: every app and website on {server} stops until it's back
 #. placeholder {1}: impact.mayStayStoppedCount
 msgid "Docker stops {0} running containers. {1} may stay stopped."
 msgstr "Docker stops {0} running containers. {1} may stay stopped."
+
+#. placeholder {0}: step.dockerUpgrade.from
+#. placeholder {1}: step.dockerUpgrade.to
+msgid "Docker {0} → {1}"
+msgstr "Docker {0} → {1}"
+
+#. placeholder {0}: step.dockerUpgrade.from
+#. placeholder {1}: step.dockerUpgrade.to
+msgid "Docker {0} → {1} on {server}"
+msgstr "Docker {0} → {1} on {server}"
 
 #. placeholder {0}: first.databaseName
 msgid "Dump <0>{0}</0> alone from <1>{name}</1>, with nothing stopped"
@@ -15994,6 +16136,9 @@ msgstr "Wave {wave}"
 
 msgid "a step that fails doesn't stop the rest, and the change fails at the end"
 msgstr "a step that fails doesn't stop the rest, and the change fails at the end"
+
+msgid "one server per wave"
+msgstr "one server per wave"
 
 msgid "the first step that fails stops the change, and no server after it is touched"
 msgstr "the first step that fails stops the change, and no server after it is touched"
@@ -20657,9 +20802,6 @@ msgstr "Open {rebuildName}"
 
 msgid "Open {targetName}"
 msgstr "Open {targetName}"
-
-msgid "Promote replica"
-msgstr "Promote replica"
 
 msgid "Promoting {standbyName} to primary and updating linked apps on the private network."
 msgstr "Promoting {standbyName} to primary and updating linked apps on the private network."
@@ -26565,9 +26707,6 @@ msgstr "It's in Recently deleted for 7 days, where you can put it back."
 msgid "More than {countWords} items"
 msgstr "More than {countWords} items"
 
-msgid "New"
-msgstr "New"
-
 msgid "New file"
 msgstr "New file"
 
@@ -27218,6 +27357,9 @@ msgstr "Can't plan {what} on {server}: {reason}"
 msgid "Canary"
 msgstr "Canary"
 
+msgid "Docker version"
+msgstr "Docker version"
+
 msgid "Draft"
 msgstr "Draft"
 
@@ -27356,6 +27498,9 @@ msgstr "The updates waiting on each server, as its Updates tab lists them"
 msgid "To {release}, the control plane's version, by its own install script"
 msgstr "To {release}, the control plane's version, by its own install script"
 
+msgid "Upgrade Docker"
+msgstr "Upgrade Docker"
+
 msgid "Upgrade the agent"
 msgstr "Upgrade the agent"
 
@@ -27397,6 +27542,9 @@ msgstr "runs {release} already"
 
 msgid "servers a wave"
 msgstr "servers a wave"
+
+msgid "the Docker upgrade"
+msgstr "the Docker upgrade"
 
 msgid "the agent's upgrade"
 msgstr "the agent's upgrade"
@@ -27499,6 +27647,42 @@ msgstr "{more, plural, one {{named} and # more} other {{named} and # more}}"
 
 msgid "{who} · {ago}"
 msgstr "{who} · {ago}"
+
+msgid "Docker did not answer"
+msgstr "Docker did not answer"
+
+msgid "Newest in each server's major"
+msgstr "Newest in each server's major"
+
+msgid "Newest {n}.x"
+msgstr "Newest {n}.x"
+
+msgid "Restart Docker in waves and verify each server"
+msgstr "Restart Docker in waves and verify each server"
+
+msgid "Snap install"
+msgstr "Snap install"
+
+msgid "static or unsupported install"
+msgstr "static or unsupported install"
+
+msgid "upgrade the agent"
+msgstr "upgrade the agent"
+
+msgid "{choice} · unavailable for this set"
+msgstr "{choice} · unavailable for this set"
+
+msgid "{count} to {version}, {current} already there"
+msgstr "{count} to {version}, {current} already there"
+
+msgid "{count} upgrades, {current} up to date"
+msgstr "{count} upgrades, {current} up to date"
+
+msgid "{label} · Dockwell hasn't tested Docker {n} yet"
+msgstr "{label} · Dockwell hasn't tested Docker {n} yet"
+
+msgid "{line}, {refused} can't: {why}"
+msgstr "{line}, {refused} can't: {why}"
 
 msgid "Asked from {askedFrom}: an address limit that lets in this server or private networks can't be seen."
 msgstr "Asked from {askedFrom}: an address limit that lets in this server or private networks can't be seen."
@@ -30509,9 +30693,6 @@ msgstr "App {0}"
 #. placeholder {0}: server.name
 msgid "Containers on {0}"
 msgstr "Containers on {0}"
-
-msgid "Dockwell"
-msgstr "Dockwell"
 
 msgid "Filter by name, PID or user"
 msgstr "Filter by name, PID or user"
@@ -34037,9 +34218,6 @@ msgstr "Once DNS leads here and ports 80 and 443 reach this server, it comes on 
 msgid "Only the owner sets it."
 msgstr "Only the owner sets it."
 
-msgid "Open {domain}"
-msgstr "Open {domain}"
-
 msgid "Passkeys belong to the address they were made on: open it, and add one there."
 msgstr "Passkeys belong to the address they were made on: open it, and add one there."
 
@@ -34575,6 +34753,9 @@ msgstr "Read logs"
 msgid "Read the logs of {name}"
 msgstr "Read the logs of {name}"
 
+msgid "Rechecked Docker upgrade availability"
+msgstr "Rechecked Docker upgrade availability"
+
 msgid "Redeployed a preview"
 msgstr "Redeployed a preview"
 
@@ -34592,6 +34773,9 @@ msgstr "Refused to renew a server's certificate"
 
 msgid "Refused to renew the certificate of {name}"
 msgstr "Refused to renew the certificate of {name}"
+
+msgid "Released a Docker upgrade hold"
+msgstr "Released a Docker upgrade hold"
 
 msgid "Removed a Hetzner fleet entry"
 msgstr "Removed a Hetzner fleet entry"
@@ -34667,6 +34851,9 @@ msgstr "Started rotating a deploy key"
 
 msgid "Started rotating deploy key {name}"
 msgstr "Started rotating deploy key {name}"
+
+msgid "Stopped a Docker upgrade"
+msgstr "Stopped a Docker upgrade"
 
 msgid "Stopped sharing a value with previews"
 msgstr "Stopped sharing a value with previews"

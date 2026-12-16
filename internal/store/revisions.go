@@ -329,6 +329,7 @@ const (
 	FleetInstallUpdates = "install_updates"
 	FleetReboot         = "reboot"
 	FleetSystemService  = "system_service"
+	FleetDockerUpgrade  = "docker_upgrade"
 	FleetAgentUpgrade   = "agent_upgrade"
 	FleetRemoveServer   = "remove_server"
 	FleetMove           = "move"
@@ -337,7 +338,7 @@ const (
 )
 
 // FleetActions are the fleet actions, of what a change does to the fleet (ADR 0094).
-var FleetActions = []string{FleetInstallUpdates, FleetReboot, FleetSystemService, FleetAgentUpgrade}
+var FleetActions = []string{FleetInstallUpdates, FleetReboot, FleetSystemService, FleetAgentUpgrade, FleetDockerUpgrade}
 
 // AnyApplying reports whether a change is applying, as one a restart would stop
 // partway.
