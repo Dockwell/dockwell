@@ -517,7 +517,7 @@ export const ListPreviewsResponseSchema: GenMessage<ListPreviewsResponse> = /*@_
  */
 export type GetPreviewRequest = Message<"dockwell.v1.GetPreviewRequest"> & {
   /**
-   * Preview ID, preview environment ID, or preview environment name.
+   * Preview ID, preview environment ID, preview environment name, or pull request number.
    *
    * @generated from field: string id = 1;
    */
@@ -639,7 +639,7 @@ export const OpenPreviewResponseSchema: GenMessage<OpenPreviewResponse> = /*@__P
  */
 export type RedeployPreviewRequest = Message<"dockwell.v1.RedeployPreviewRequest"> & {
   /**
-   * Preview ID, preview environment ID, or preview environment name.
+   * Preview ID, preview environment ID, preview environment name, or pull request number.
    *
    * @generated from field: string id = 1;
    */
@@ -698,7 +698,7 @@ export const RedeployPreviewResponseSchema: GenMessage<RedeployPreviewResponse> 
  */
 export type ClosePreviewRequest = Message<"dockwell.v1.ClosePreviewRequest"> & {
   /**
-   * Preview ID, preview environment ID, or preview environment name.
+   * Preview ID, preview environment ID, preview environment name, or pull request number.
    *
    * @generated from field: string id = 1;
    */

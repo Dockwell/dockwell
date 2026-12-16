@@ -53,6 +53,7 @@ The [install guide](docs/install.md) covers every option: a particular version, 
 - Install apps from Dockwell's catalog, or from the Coolify, Dokploy, 1Panel, Runtipi and CasaOS stores.
 - Deploy an image, a Compose file or a Git repository, public or private over SSH, from GitHub or GitLab, or deploy from your CI with the GitHub Action or the GitLab template.
 - Deploy on push from any Git host: Dockwell manages project webhooks for GitLab connections through reviewed plans, gives copy-ready settings for Gitea, Forgejo and Bitbucket Cloud, and generates an HTTPS post-receive script for plain SSH servers ([how](docs/push-to-deploy.md)).
+- Get a preview of every pull request, with its own URL and database, optionally seeded from a backup; it sleeps when idle and goes away on merge ([how](docs/previews.md)).
 - See when a new version is out, and upgrade with a plan you can undo.
 - Connect an app to databases, storage, mail or anything else through connections you set up once.
 
@@ -126,6 +127,7 @@ Underneath, it's plain Docker, Compose, Caddy and systemd. Uninstalling Dockwell
 | [Running on several servers](docs/fleet.md) | The private network, replicas, serving a domain from every server, cross-server databases and database replicas |
 | [Push to deploy](docs/push-to-deploy.md) | Deploying on push from GitHub, GitLab, Gitea, Forgejo, Bitbucket Cloud and SSH servers |
 | [Deploy from CI](docs/deploy-from-ci.md) | Deploying an image from GitHub Actions or GitLab CI |
+| [Previews](docs/previews.md) | Previews of pull requests: rules, approvals, shared values, seeds, sleep and wake |
 | [Firewall](docs/firewall.md) | Firewall rules, ufw takeover, address blocks on the control server and step-order checks |
 | [Product requirements](docs/product/prd.md) | What Dockwell is for, its principles and its plan |
 | [Decision records](docs/adr/) | Why things are built the way they are |

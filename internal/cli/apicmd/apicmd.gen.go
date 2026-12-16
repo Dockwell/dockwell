@@ -4328,8 +4328,8 @@ func Methods() []*apicli.Method {
 			HTTP:      "POST /v1/previews/{id}:approve",
 			Noun:      "previews",
 			Verb:      "approve",
-			Short:     "Authoriz one exact commit and capability set for a pull request preview",
-			Long:      "Authoriz one exact commit and capability set for a pull request preview and\ndeploys it. Fork commits require a fresh passkey assertion.",
+			Short:     "Authorize one exact commit and capability set for a pull request preview",
+			Long:      "Authorize one exact commit and capability set for a pull request preview and\ndeploys it. Fork commits require a fresh passkey assertion.",
 			Effect:    v1.Effect_EFFECT_APPLY,
 			Fields: []apicli.Field{
 				{Path: "id", Help: "Preview ID, preview environment ID, preview environment name, or pull request number.", Arg: true},
@@ -4351,7 +4351,7 @@ func Methods() []*apicli.Method {
 			Long:      "Plan tearing down a preview environment and everything its provenance created.",
 			Effect:    v1.Effect_EFFECT_PLAN,
 			Fields: []apicli.Field{
-				{Path: "id", Help: "Preview ID, preview environment ID, or preview environment name.", Arg: true},
+				{Path: "id", Help: "Preview ID, preview environment ID, preview environment name, or pull request number.", Arg: true},
 				{Path: "project", Help: "Project, by name or ID, when id is a name."},
 				{Path: "summary", Help: "Optional summary for the change."},
 			},
@@ -4367,7 +4367,7 @@ func Methods() []*apicli.Method {
 			Long:      "Return one preview by ID or environment name.",
 			Effect:    v1.Effect_EFFECT_READ,
 			Fields: []apicli.Field{
-				{Path: "id", Help: "Preview ID, preview environment ID, or preview environment name.", Arg: true},
+				{Path: "id", Help: "Preview ID, preview environment ID, preview environment name, or pull request number.", Arg: true},
 				{Path: "project", Help: "Project, by name or ID, when id is a name."},
 			},
 			Call: apicli.Unary[v1.GetPreviewRequest, v1.GetPreviewResponse](dockwellv1connect.PreviewServiceGetPreviewProcedure),
@@ -4442,7 +4442,7 @@ func Methods() []*apicli.Method {
 			Long:      "Resolve a preview's branch to its current commit and plans updating the preview\nenvironment to that pinned commit.",
 			Effect:    v1.Effect_EFFECT_PLAN,
 			Fields: []apicli.Field{
-				{Path: "id", Help: "Preview ID, preview environment ID, or preview environment name.", Arg: true},
+				{Path: "id", Help: "Preview ID, preview environment ID, preview environment name, or pull request number.", Arg: true},
 				{Path: "project", Help: "Project, by name or ID, when id is a name."},
 				{Path: "summary", Help: "Optional summary for the change."},
 			},

@@ -874,7 +874,7 @@ func (x *ListPreviewsResponse) GetSharedValueCount() uint32 {
 // GetPreviewRequest names one preview.
 type GetPreviewRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Preview ID, preview environment ID, or preview environment name.
+	// Preview ID, preview environment ID, preview environment name, or pull request number.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Project, by name or ID, when id is a name.
 	Project       string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
@@ -1111,7 +1111,7 @@ func (x *OpenPreviewResponse) GetChange() *Change {
 // the new commit.
 type RedeployPreviewRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Preview ID, preview environment ID, or preview environment name.
+	// Preview ID, preview environment ID, preview environment name, or pull request number.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Project, by name or ID, when id is a name.
 	Project string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`
@@ -1228,7 +1228,7 @@ func (x *RedeployPreviewResponse) GetChange() *Change {
 // ClosePreviewRequest asks to plan tearing down a preview environment.
 type ClosePreviewRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Preview ID, preview environment ID, or preview environment name.
+	// Preview ID, preview environment ID, preview environment name, or pull request number.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Project, by name or ID, when id is a name.
 	Project string `protobuf:"bytes,2,opt,name=project,proto3" json:"project,omitempty"`

@@ -681,7 +681,7 @@ func Imperative(verb string) string {
 	case strings.HasSuffix(verb, "ies") && len(verb) > 4:
 		return strings.TrimSuffix(verb, "ies") + "y"
 	case strings.HasSuffix(verb, "sses"), strings.HasSuffix(verb, "shes"), strings.HasSuffix(verb, "ches"),
-		strings.HasSuffix(verb, "xes"), strings.HasSuffix(verb, "zes"):
+		strings.HasSuffix(verb, "xes"), strings.HasSuffix(verb, "zzes"):
 		return strings.TrimSuffix(verb, "es")
 	case strings.HasSuffix(verb, "s") && !strings.HasSuffix(verb, "ss"):
 		return strings.TrimSuffix(verb, "s")
