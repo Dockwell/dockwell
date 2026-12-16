@@ -42,13 +42,13 @@ echo '` + public + `'`,
 	if err != nil {
 		t.Fatal(err)
 	}
-	u := &v1.HostSshKeys{Account: "deploy", Host: "web-1", Port: 2222, Challenge: "dockwell-key-test", Kept: &v1.SshKey{Fingerprint: ssh.FingerprintSHA256(key)}}
+	u := &v1.HostSshKeys{Account: "deploy", Host: "web-1", Address: "2001:db8::7", Port: 2222, Challenge: "dockwell-key-test", Kept: &v1.SshKey{Fingerprint: ssh.FingerprintSHA256(key)}}
 	for _, identity := range []string{file, ""} {
 		if err := r.proveSSH(t.Context(), u, identity); err != nil {
 			t.Fatal(err)
 		}
 		args, err := os.ReadFile(os.Getenv("SSH_LOG"))
-		if err != nil || !strings.Contains(string(args), "-F none -o IdentitiesOnly=yes") || strings.Count(string(args), " -i ") != 1 || !strings.Contains(string(args), " -p 2222 -l deploy -- web-1 exec /bin/sh -c 'sleep 65; :' dockwell-key-test") {
+		if err != nil || !strings.Contains(string(args), "-F none -o IdentitiesOnly=yes -o HostName=2001:db8::7") || strings.Count(string(args), " -i ") != 1 || !strings.Contains(string(args), " -p 2222 -l deploy -- web-1 exec /bin/sh -c 'sleep 65; :' dockwell-key-test") {
 			t.Fatalf("proof args %s: %v", args, err)
 		}
 	}
@@ -56,6 +56,17 @@ echo '` + public + `'`,
 	if err := r.proveSSH(t.Context(), u, file); err == nil {
 		t.Fatal("used the wrong local key")
 	}
+	u.Mode, u.Restore, u.AlternativeKeys = "remove", true, []*v1.SshKey{{Fingerprint: ssh.FingerprintSHA256(key)}}
+	for _, identity := range []string{file, ""} {
+		if err := r.proveSSH(t.Context(), u, identity); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u.Address = "192.0.2.1 -o ProxyCommand=bad"
+	if _, err := proofArguments(u, file); err == nil {
+		t.Fatal("accepted an unsafe HostName")
+	}
+	u.Address = "192.0.2.1"
 	u.Host = "-ProxyCommand=test"
 	if _, err := proofArguments(u, file); err == nil {
 		t.Fatal("accepted an option as a host")

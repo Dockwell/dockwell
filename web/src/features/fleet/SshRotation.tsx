@@ -238,7 +238,7 @@ export function useRotation(servers: Server[], search: FleetActionSearch, single
       ) : null}
       {mode !== "remove" ? pasted.field : null}
       {mode === "replace" ? (
-        <Switch label={t`Also add it where the old key isn't`} checked={missing} onChange={setMissing} />
+        <Switch label={t`Grant new access on servers without the old key`} checked={missing} onChange={setMissing} />
       ) : null}
       {rows.map((s) =>
         s?.read.addOnly ? (

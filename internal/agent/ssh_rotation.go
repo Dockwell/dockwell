@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"slices"
 	"strconv"
@@ -152,7 +153,7 @@ func (r *sshReader) previewRotation(ctx context.Context, ask *wire.SshKeyRotatio
 		}
 		q.Add = [][]byte{append(line, '\n')}
 	}
-	for _, line := range q.Add {
+	for i, line := range q.Add {
 		k := parseSSHKeys(line)[0]
 		if k.key == nil || bytes.Contains(bytes.TrimSuffix(line, []byte{'\n'}), []byte{'\n'}) {
 			return nil, errors.New("invalid SSH key line")
@@ -161,7 +162,7 @@ func (r *sshReader) previewRotation(ctx context.Context, ask *wire.SshKeyRotatio
 			return nil, errors.New("the key is already authorized. Choose another key")
 		}
 		u.Added = k.key
-		if k.unrestricted() {
+		if i == 0 && k.unrestricted() {
 			u.Kept = k.key
 		}
 	}
@@ -169,7 +170,7 @@ func (r *sshReader) previewRotation(ctx context.Context, ask *wire.SshKeyRotatio
 	if m.Replace != "" {
 		old = m.Replace
 	}
-	var unrestricted bool
+	seen := map[string]bool{}
 	for _, k := range keys {
 		if k.key == nil {
 			continue
@@ -185,13 +186,22 @@ func (r *sshReader) previewRotation(ctx context.Context, ask *wire.SshKeyRotatio
 			}
 			continue
 		}
-		if k.unrestricted() {
-			unrestricted = true
-			if k.key.Fingerprint == m.Keep || u.Restore && u.Kept == nil || m.PasswordRoute && u.Kept == nil {
-				u.Kept = k.key
-			}
+		fp := k.key.Fingerprint
+		if seen[fp] {
+			continue
+		}
+		seen[fp] = true
+		if !k.unrestricted() {
+			continue
+		}
+		switch {
+		case m.Keep == fp || (u.Restore || m.PasswordRoute) && u.Kept == nil:
+			u.Kept = k.key
+		case u.Restore && u.Added == nil:
+			u.AlternativeKeys = append(u.AlternativeKeys, k.key)
 		}
 	}
+	u.NewAccess = u.Removed == nil && m.Replace != "" && m.AddWhereMissing
 	if old != "" && u.Removed == nil && (!m.AddWhereMissing || m.Replace == "") {
 		return nil, errors.New("this account does not have the old key. Check the fingerprint")
 	}
@@ -206,8 +216,11 @@ func (r *sshReader) previewRotation(ctx context.Context, ask *wire.SshKeyRotatio
 				return nil, errors.New("replacing a key needs OpenSSH 8.2 or later for expiry-time. Upgrade OpenSSH or choose Add")
 			}
 		}
-		if u.Kept == nil || u.Added == nil && !unrestricted {
-			return nil, errors.New("removal needs an unrestricted key that stays. Choose a key without options")
+		if err := r.secondaryKeys(a, values, u); err != nil {
+			return nil, err
+		}
+		if u.Kept == nil {
+			return nil, errors.New("removal needs an unrestricted key that stays. Choose a key whose first line has no options")
 		}
 		if u.PasswordRoute {
 			if u.Added != nil || u.Restore {
@@ -225,13 +238,28 @@ func (r *sshReader) previewRotation(ctx context.Context, ask *wire.SshKeyRotatio
 	if u.Removed != nil && !u.PasswordRoute && u.Port == 0 {
 		return nil, errors.New("cannot identify the SSH port. Check the listener")
 	}
+	listeners := rotationListeners(values, u.Port)
+	if needsProbe(u) && !matchingSSHAddress(netip.MustParseAddr("127.0.0.1"), listeners) {
+		return nil, fmt.Errorf("sshd does not listen on IPv4 loopback at port %d. Add 127.0.0.1 to ListenAddress for this port and review again", u.Port)
+	}
+	if needsProbe(u) && r.precheck == nil {
+		conn, err := probeListener(ctx, u.Port)
+		if err != nil {
+			return nil, err
+		}
+		_ = conn.Close()
+	}
 	sessions, _ := r.sessions(ctx, nil)
+	var newest uint64
 	if len(sessions) > 0 {
 		log, _, _ := r.sshJournalLog(ctx, time.Now().Add(-7*24*time.Hour), true)
 		for i := range sessions {
 			s := &sessions[i]
 			if s.User != a.name {
 				continue
+			}
+			if local := s.Local.Addr().Unmap(); uint32(s.Local.Port()) == u.Port && local.IsGlobalUnicast() && matchingSSHAddress(local, listeners) && s.StartTicks >= newest {
+				u.Address, newest = local.String(), s.StartTicks
 			}
 			session := &v1.SshKeySession{Peer: s.Peer.String()}
 			for _, entry := range log {
@@ -244,6 +272,10 @@ func (r *sshReader) previewRotation(ctx context.Context, ask *wire.SshKeyRotatio
 		}
 	}
 	return q, nil
+}
+
+func needsProbe(u *v1.HostSshKeys) bool {
+	return u.Added != nil && (!u.Restore || u.Mode == "replace" && u.Added.Fingerprint == u.Kept.GetFingerprint())
 }
 
 func sameRotation(a, b *wire.SshKeyRotation) bool {

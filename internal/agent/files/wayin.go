@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	"github.com/dockwell/dockwell/internal/mounts"
 	"github.com/dockwell/dockwell/internal/resource"
 )
@@ -385,4 +386,47 @@ func statIdentity(p string) (identity, bool) {
 		return identity{}, false
 	}
 	return identify(&st), true
+}
+
+// holdKeyFiles uses the resolved parent, including a bind mount of .ssh.
+// A move checks both ends in one critical section. A passkey cannot override
+// an account reservation.
+func (s *Server) holdKeyFiles(targets ...*target) (func(), *agentv1.FileRefusal) {
+	var accounts []string
+	if s.HoldSSHKeys == nil {
+		return func() {}, nil
+	}
+	for _, tg := range targets {
+		if tg.name != "authorized_keys" && tg.name != "authorized_keys2" && tg.name != ".ssh" {
+			continue
+		}
+		passwd, _ := s.accounts()
+		info := s.mounts()
+		for line := range strings.Lines(passwd) {
+			fields := strings.Split(line, ":")
+			if len(fields) < 6 || !path.IsAbs(fields[5]) {
+				continue
+			}
+			parent := path.Clean(fields[5])
+			if tg.name != ".ssh" {
+				parent = path.Join(parent, ".ssh")
+			}
+			match := path.Dir(tg.where) == parent
+			if !match && mounts.PassOver(info, parent) == parent {
+				id, ok := s.identityOf(parent)
+				match = ok && id == tg.w.last().id
+			}
+			if match {
+				accounts = append(accounts, fields[0])
+			}
+		}
+	}
+	if len(accounts) == 0 {
+		return func() {}, nil
+	}
+	release, err := s.HoldSSHKeys(accounts)
+	if err != nil {
+		return nil, &agentv1.FileRefusal{Kind: agentv1.FileRefusal_KIND_REFUSED, Path: targets[0].where, Message: err.Error()}
+	}
+	return release, nil
 }

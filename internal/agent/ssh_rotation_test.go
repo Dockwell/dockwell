@@ -55,6 +55,9 @@ func rotationPlan(t *testing.T, r *sshReader, ask *wire.SshKeyRotation) *wire.Ss
 	q.Step = "server"
 	q.Change = "change"
 	q.Reviewed.Host = "web"
+	if q.Reviewed.Address == "" {
+		q.Reviewed.Address = "192.0.2.15"
+	}
 	return q
 }
 
@@ -296,7 +299,7 @@ func TestSSHRotationEligibility(t *testing.T) {
 	}
 	ask.Request.AddWhereMissing = true
 	q := rotationPlan(t, r, ask)
-	if q.Reviewed.Mode != "add" || q.Reviewed.Removed != nil {
+	if q.Reviewed.Mode != "add" || q.Reviewed.Removed != nil || !q.Reviewed.NewAccess {
 		t.Fatal("missing key is not a replacement")
 	}
 	advanceKeys(t, r, q, "done")
@@ -309,8 +312,9 @@ func TestSSHRotationUndoReplacement(t *testing.T) {
 	s, r, _ := rotationStand(t)
 	s.file(t, rotationPath, fixtureNew, 0o600)
 	restricted := []byte("  no-pty,command=\"echo hello\" " + fixtureOld)
-	plain := []byte(strings.TrimSuffix(fixtureOld, "\n"))
-	ask := &wire.SshKeyRotation{Operation: "undo", Request: &v1.PlanSshKeyRotationRequest{Account: "deploy", Remove: parseSSHKeys([]byte(fixtureNew))[0].key.Fingerprint}, Add: [][]byte{restricted, plain}, Reviewed: &v1.HostSshKeys{BeforeHash: keysHash([]byte(fixtureNew))}}
+	plain := []byte(fixtureOld)
+	restricted = bytes.TrimSuffix(restricted, []byte{'\n'})
+	ask := &wire.SshKeyRotation{Operation: "undo", Request: &v1.PlanSshKeyRotationRequest{Account: "deploy", Remove: parseSSHKeys([]byte(fixtureNew))[0].key.Fingerprint}, Add: [][]byte{plain, restricted}, Reviewed: &v1.HostSshKeys{BeforeHash: keysHash([]byte(fixtureNew))}}
 	q := rotationPlan(t, r, ask)
 	advanceKeys(t, r, q, "waiting")
 	if got := keyFile(t, s); !strings.HasPrefix(got, fixtureNew) || strings.Count(got, "expiry-time=") != 2 || !strings.Contains(got, ",no-pty,command=") {
@@ -322,10 +326,183 @@ func TestSSHRotationUndoReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	advanceKeys(t, r, q, "removed")
-	if keyFile(t, s) != string(restricted)+string(plain) {
+	if keyFile(t, s) != string(plain)+string(restricted) {
 		t.Fatal("undo did not restore exact lines, options and final newline")
 	}
 	if _, err := r.previewRotation(t.Context(), ask); err == nil {
 		t.Fatal("accepted an undo on another hash")
+	}
+}
+
+func TestSSHRotationSecondFileAndFirstMatch(t *testing.T) {
+	s, r, ask := rotationStand(t)
+	s.file(t, rotationPath, fixtureOld+fixtureNew, 0o600)
+	keep := parseSSHKeys([]byte(fixtureNew))[0].key.Fingerprint
+	ask.Request = &v1.PlanSshKeyRotationRequest{Account: "deploy", Remove: ask.Request.Replace, Keep: keep}
+	q := rotationPlan(t, r, ask)
+	other := strings.Replace(fixtureNew, "IEo8", "IAo8", 1)
+	for _, line := range []string{fixtureOld, fixtureNew, "no-pty " + fixtureNew, other} {
+		s.file(t, rotationPath+"2", line, 0o600)
+		if _, err := r.previewRotation(t.Context(), ask); err == nil || !strings.Contains(err.Error(), "authorized_keys2") || !strings.Contains(err.Error(), "Move") {
+			t.Fatalf("secondary key ignored: %v", err)
+		}
+	}
+	if _, err := r.advanceRotation(t.Context(), q); err == nil || !strings.Contains(err.Error(), "authorized_keys2") {
+		t.Fatalf("accepted a new secondary key at apply: %v", err)
+	}
+	add := &wire.SshKeyRotation{Request: &v1.PlanSshKeyRotationRequest{Account: "deploy", PublicKey: strings.Replace(fixtureNew, "IEo8", "IGo8", 1)}}
+	if !strings.Contains(rotationPlan(t, r, add).Reviewed.AddOnly, "authorized_keys2") {
+		t.Fatal("missing Add-only explanation")
+	}
+	s.file(t, rotationPath+"2", "# retired\n", 0o600)
+	data := fixtureOld + "restrict " + fixtureNew + fixtureNew
+	s.file(t, rotationPath, data, 0o600)
+	if _, err := r.previewRotation(t.Context(), ask); err == nil || !strings.Contains(err.Error(), "first line") {
+		t.Fatalf("accepted restricted first match: %v", err)
+	}
+	if _, err := removeReviewed([]byte(data), q, keep); err == nil {
+		t.Fatal("ignored restricted first match before removal")
+	}
+}
+
+func TestSSHRotationPasswordLockedAfterReview(t *testing.T) {
+	s, r, ask := rotationStand(t)
+	s.file(t, rotationPath, fixtureOld+fixtureNew, 0o600)
+	ask.Request = &v1.PlanSshKeyRotationRequest{Account: "deploy", Remove: ask.Request.Replace, PasswordRoute: true}
+	q := rotationPlan(t, r, ask)
+	s.file(t, "etc/shadow", "deploy:!locked:0", 0o600)
+	if _, err := r.advanceRotation(t.Context(), q); err == nil {
+		t.Fatal("removed after password locked")
+	}
+	rec, err := r.readRotation(r.receiptPath(q.Change))
+	if err != nil || rec.Progress.Expiry == nil || rec.Progress.Expiry.AsTime() != rec.Started.Add(24*time.Hour).UTC().Truncate(time.Second) {
+		t.Fatalf("missing password deadline: %v %v", rec, err)
+	}
+	q.Operation = "abort"
+	advanceKeys(t, r, q, "cancelled")
+	if err := r.settingsReservation(); err != nil || keyFile(t, s) != fixtureOld+fixtureNew {
+		t.Fatalf("reservation or edit left behind: %v", err)
+	}
+}
+
+func TestSSHRotationHeldUntilDecision(t *testing.T) {
+	for _, decision := range []string{"retry", "release"} {
+		t.Run(decision, func(t *testing.T) {
+			s, r, ask := rotationStand(t)
+			q := rotationPlan(t, r, ask)
+			waiting := advanceKeys(t, r, q, "waiting")
+			expiry := waiting.Expiry.AsTime().Local().Format("20060102150405")
+			if !strings.Contains(keyFile(t, s), "expiry-time=\""+expiry+"\" ") || !strings.Contains(waiting.Command, "-o HostName=192.0.2.15 ") || !strings.Contains(waiting.Command, "-- 'web' ") {
+				t.Fatalf("pending line or SSH destination: %s, %s", keyFile(t, s), waiting.Command)
+			}
+			proof := &v1.SshKeyProof{Fingerprint: q.Reviewed.Kept.Fingerprint, Peer: "192.0.2.5:42000", Listener: "10.0.0.5:2222"}
+			for _, phase := range []string{"waiting", "proven", "committed"} {
+				if _, err := r.advanceLocked(t.Context(), q, phase, proof, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.file(t, rotationPath+"2", fixtureOld, 0o600)
+			if _, err := r.advanceRotation(t.Context(), q); err == nil {
+				t.Fatal("removed after duplicate appeared")
+			}
+			s.file(t, rotationPath+"2", "", 0o600)
+			restarted := newSSHReader(Config{Tools: s.runner()})
+			restarted.rotations = r.rotations
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			restarted.cleanRotations(ctx)
+			advanceKeys(t, restarted, q, "permanent")
+			list, err := restarted.listSSHKeys(t.Context(), &v1.ListServerSshKeysRequest{Account: "deploy"})
+			if err != nil || list.HeldChange != q.Change || restarted.settingsReservation() == nil || keyFile(t, s) != fixtureOld+fixtureNew {
+				t.Fatalf("lost hold: %v, %v", list, err)
+			}
+			if unlock, err := restarted.holdKeyFiles([]string{"deploy"}); err == nil {
+				unlock()
+				t.Fatal("file edit bypassed hold")
+			}
+			if decision == "release" {
+				s.tool(t, "usr/sbin/sshd", "exit 1")
+				list, err = restarted.listSSHKeys(t.Context(), &v1.ListServerSshKeysRequest{Account: "deploy"})
+				if err != nil || list.HeldChange != q.Change || len(list.Keys) > 0 {
+					t.Fatalf("recovery inaccessible: %v %v", list, err)
+				}
+			}
+			q.Operation = decision
+			if decision == "retry" {
+				advanceKeys(t, restarted, q, "removed")
+				if keyFile(t, s) != fixtureNew {
+					t.Fatal("retry did not finish removal")
+				}
+				q.Operation = "ack"
+				advanceKeys(t, restarted, q, "removed")
+			} else {
+				advanceKeys(t, restarted, q, "released")
+				if keyFile(t, s) != fixtureOld+fixtureNew {
+					t.Fatal("release edited keys")
+				}
+			}
+			if err := restarted.settingsReservation(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestSSHRotationUndoAddAcceptsAnotherKey(t *testing.T) {
+	s, r, ask := rotationStand(t)
+	other := strings.Replace(fixtureOld, "IOo8", "IAo8", 1)
+	data := fixtureOld + other + fixtureNew
+	s.file(t, rotationPath, data, 0o600)
+	ask.Operation = "undo"
+	ask.Request = &v1.PlanSshKeyRotationRequest{Account: "deploy", Remove: parseSSHKeys([]byte(fixtureNew))[0].key.Fingerprint}
+	ask.Reviewed = &v1.HostSshKeys{BeforeHash: keysHash([]byte(data))}
+	q := rotationPlan(t, r, ask)
+	second := parseSSHKeys([]byte(other))[0].key.Fingerprint
+	if keys := proofFingerprints(q.Reviewed); len(keys) != 2 || keys[1] != second {
+		t.Fatalf("missing second key: %v", keys)
+	}
+	advanceKeys(t, r, q, "waiting")
+	proof := &v1.SshKeyProof{Fingerprint: second, Peer: "192.0.2.5:42000", Listener: "10.0.0.5:2222"}
+	if _, err := r.advanceLocked(t.Context(), q, "waiting", proof, nil); err != nil {
+		t.Fatal(err)
+	}
+	advanceKeys(t, r, q, "removed")
+	if keyFile(t, s) != fixtureOld+other {
+		t.Fatal("undo removed another key")
+	}
+}
+
+func TestSSHRotationListenerAtReview(t *testing.T) {
+	s, r, ask := rotationStand(t)
+	ask.Request.Replace = ""
+	s.tool(t, "usr/sbin/sshd", "cat <<END\n"+strings.ReplaceAll(ubuntuSSHD, "0.0.0.0:2222", "192.0.2.7:2222")+"authenticationmethods any\nEND")
+	if _, err := r.previewRotation(t.Context(), ask); err == nil || !strings.Contains(err.Error(), "ListenAddress") {
+		t.Fatalf("non-loopback listener: %v", err)
+	}
+	r.precheck = nil
+	s.tool(t, "usr/sbin/sshd", "cat <<END\n"+strings.ReplaceAll(ubuntuSSHD, "2222", "0")+"authenticationmethods any\nEND")
+	if _, err := r.previewRotation(t.Context(), ask); err == nil || !strings.Contains(err.Error(), "IPv4 loopback") || strings.Contains(err.Error(), "dial tcp") {
+		t.Fatalf("listener refusal: %v", err)
+	}
+	if keyFile(t, s) != fixtureOld {
+		t.Fatal("review wrote to the file")
+	}
+}
+
+func TestSSHRotationAbortPending(t *testing.T) {
+	for _, edit := range []bool{false, true} {
+		s, r, ask := rotationStand(t)
+		q := rotationPlan(t, r, ask)
+		advanceKeys(t, r, q, "waiting")
+		expected := fixtureOld
+		if edit {
+			expected = keyFile(t, s) + "# edited outside Dockwell\n"
+			s.file(t, rotationPath, expected, 0o600)
+		}
+		q.Operation = "abort"
+		p := advanceKeys(t, r, q, "cancelled")
+		if (p.Problem != "") != edit || keyFile(t, s) != expected || r.settingsReservation() != nil {
+			t.Fatalf("unsafe failed-step cleanup: %v", p)
+		}
 	}
 }

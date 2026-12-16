@@ -632,6 +632,9 @@ func Run(ctx context.Context, cfg Config) error {
 			if cfg.Dir != "" {
 				cfg.ssh.rotations = filepath.Join(cfg.Dir, "ssh-rotations")
 				m.SSHReservation = cfg.ssh.settingsReservation
+				if cfg.Files != nil {
+					cfg.Files.HoldSSHKeys = cfg.ssh.holdKeyFiles
+				}
 				go cfg.ssh.cleanRotations(ctx)
 			}
 		}

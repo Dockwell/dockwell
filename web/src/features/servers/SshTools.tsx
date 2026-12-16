@@ -295,6 +295,7 @@ function SshKeys({ serverId, title, close }: { serverId: string; title: string; 
   const changes = useChangeSheet();
   const may = useMay()(ChangeService.method.planSshKeyRotation, { install: true });
   const [account, setAccount] = useState("");
+  const recovery = useSSHWrite();
   const pasted = usePublicKey();
   const [keep, setKeep] = useState("");
   const [password, setPassword] = useState(false);
@@ -304,6 +305,15 @@ function SshKeys({ serverId, title, close }: { serverId: string; title: string; 
     { serverId, account },
     { enabled: !!account, retry: false },
   );
+  const heldChange = read.data?.heldChange;
+  const resolveHold = (action: "retry" | "release") =>
+    recovery.run(async () => {
+      if (!heldChange) return;
+      await withStepUpIfAsked(transport, StepUpAction.APPROVE_CHANGE, "", (proof) =>
+        client.manageSshKeyRotation({ id: heldChange, serverId, action, proof }),
+      );
+      await read.refetch();
+    });
   const review = (remove = "") => {
     close();
     changes.open({
@@ -344,7 +354,25 @@ function SshKeys({ serverId, title, close }: { serverId: string; title: string; 
             </p>
           ) : null}
           {read.data.expiredKey ? <Callout tone="warning">{read.data.expiredKey}</Callout> : null}
-          {read.data.keys.length ? (
+          {heldChange ? (
+            <Callout tone="warning" title={t`SSH key removal needs your attention`}>
+              <div className="ssh-sheet">
+                <span>{t`Change ${heldChange} failed its final check. Retry checks the login rules again before removing the old key. Release ends the reservation and leaves the file as it is.`}</span>
+                <div className="ssh-proof-actions">
+                  <Button {...may.off} disabled={recovery.busy} onClick={() => resolveHold("retry")}>{t`Retry`}</Button>
+                  <Button
+                    {...may.off}
+                    variant="secondary"
+                    disabled={recovery.busy}
+                    onClick={() => resolveHold("release")}
+                  >{t`Release`}</Button>
+                </div>
+              </div>
+            </Callout>
+          ) : null}
+          {recovery.error ? <Callout tone="critical">{sentence(recovery.error)}</Callout> : null}
+          {read.data.addOnly ? <Callout tone="warning">{read.data.addOnly}</Callout> : null}
+          {read.data.keys.length && !heldChange ? (
             <>
               <Switch label={t`Verify password sign-in instead`} checked={password} onChange={setPassword} />
               {!password ? (
@@ -355,12 +383,18 @@ function SshKeys({ serverId, title, close }: { serverId: string; title: string; 
                   options={[
                     { value: "", label: t`Choose an unrestricted key` },
                     ...read.data.keys
-                      .filter((k) => !k.options.length)
+                      .filter(
+                        (k, i, keys) =>
+                          !k.options.length && keys.findIndex((x) => x.fingerprint === k.fingerprint) === i,
+                      )
                       .map((k) => ({ value: k.fingerprint, label: `${k.comment || k.type} · ${k.fingerprint}` })),
                   ]}
                 />
               ) : null}
             </>
+          ) : null}
+          {read.data.keys.length && !password && !keep && !heldChange ? (
+            <small>{t`Choose an unrestricted key to keep before removing another key. This keeps a way to sign in.`}</small>
           ) : null}
           <ul className="ssh-records">
             {read.data.keys.map((key, index) => (
@@ -390,7 +424,7 @@ function SshKeys({ serverId, title, close }: { serverId: string; title: string; 
                 <Button
                   size="sm"
                   variant="ghost"
-                  disabled={!password && (!keep || keep === key.fingerprint)}
+                  disabled={!!heldChange || (!password && (!keep || keep === key.fingerprint))}
                   {...may.off}
                   onClick={() => review(key.fingerprint)}
                 >
@@ -403,11 +437,11 @@ function SshKeys({ serverId, title, close }: { serverId: string; title: string; 
             className="ssh-sheet"
             onSubmit={(e) => {
               e.preventDefault();
-              if (pasted.value) review();
+              if (pasted.value && !heldChange) review();
             }}
           >
             {pasted.field}
-            <Button variant="secondary" type="submit" disabled={!pasted.value} {...may.off}>
+            <Button variant="secondary" type="submit" disabled={!!heldChange || !pasted.value} {...may.off}>
               <Trans>Add key</Trans>
             </Button>
           </form>

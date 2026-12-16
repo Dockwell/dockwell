@@ -16561,6 +16561,9 @@ msgstr "What ran before runs again"
 msgid "Cloud-init may restore this key when the server is rebuilt."
 msgstr "Cloud-init may restore this key when the server is rebuilt."
 
+msgid "Copy Dockwell command"
+msgstr "Copy Dockwell command"
+
 msgid "Copy SSH command for {name}"
 msgstr "Copy SSH command for {name}"
 
@@ -16570,11 +16573,23 @@ msgstr "Key to keep"
 msgid "Key unknown"
 msgstr "Key unknown"
 
+msgid "Local key path"
+msgstr "Local key path"
+
+msgid "New access. The old key was absent on this server."
+msgstr "New access. The old key was absent on this server."
+
 msgid "Proven from {peer} to port {port}. Other addresses aren't checked."
 msgstr "Proven from {peer} to port {port}. Other addresses aren't checked."
 
 msgid "Removal requires password sign-in and another unrestricted key."
 msgstr "Removal requires password sign-in and another unrestricted key."
+
+msgid "Run this on your computer. Dockwell uses your SSH agent to prove each login."
+msgstr "Run this on your computer. Dockwell uses your SSH agent to prove each login."
+
+msgid "Sign in with any of these keys"
+msgstr "Sign in with any of these keys"
 
 msgid "Sign in with the kept key"
 msgstr "Sign in with the kept key"
@@ -16588,14 +16603,23 @@ msgstr "Signed in with the old key. The session stays open."
 msgid "Skip"
 msgstr "Skip"
 
+msgid "Skip {name}"
+msgstr "Skip {name}"
+
 msgid "Stop rotation"
 msgstr "Stop rotation"
 
 msgid "The pending key expires after 24 hours without proof."
 msgstr "The pending key expires after 24 hours without proof."
 
-msgid "Use your key's path in place of ~/.ssh/id_ed25519."
-msgstr "Use your key's path in place of ~/.ssh/id_ed25519."
+msgid "To undo, sign in with any of these keys."
+msgstr "To undo, sign in with any of these keys."
+
+msgid "To undo, sign in with this key."
+msgstr "To undo, sign in with this key."
+
+msgid "Use SSH directly on {name}"
+msgstr "Use SSH directly on {name}"
 
 msgid "{count} of {total} proven"
 msgstr "{count} of {total} proven"
@@ -27767,9 +27791,6 @@ msgstr "{who} · {ago}"
 msgid "Add only"
 msgstr "Add only"
 
-msgid "Also add it where the old key isn't"
-msgstr "Also add it where the old key isn't"
-
 msgid "Choose a .pub file up to 16 KiB."
 msgstr "Choose a .pub file up to 16 KiB."
 
@@ -27781,6 +27802,9 @@ msgstr "Choose an Ed25519, ECDSA, FIDO or RSA public key of at least 2048 bits f
 
 msgid "Couldn't read the SSH accounts or keys."
 msgstr "Couldn't read the SSH accounts or keys."
+
+msgid "Grant new access on servers without the old key"
+msgstr "Grant new access on servers without the old key"
 
 msgid "Key action"
 msgstr "Key action"
@@ -31821,6 +31845,9 @@ msgstr "Ban in Fail2ban"
 msgid "Banned"
 msgstr "Banned"
 
+msgid "Change {heldChange} failed its final check. Retry checks the login rules again before removing the old key. Release ends the reservation and leaves the file as it is."
+msgstr "Change {heldChange} failed its final check. Retry checks the login rules again before removing the old key. Release ends the reservation and leaves the file as it is."
+
 msgid "Choose a port from 1 to 65535."
 msgstr "Choose a port from 1 to 65535."
 
@@ -31829,6 +31856,9 @@ msgstr "Choose an SSH session address or enter the IP address the server will se
 
 msgid "Choose an unrestricted key"
 msgstr "Choose an unrestricted key"
+
+msgid "Choose an unrestricted key to keep before removing another key. This keeps a way to sign in."
+msgstr "Choose an unrestricted key to keep before removing another key. This keeps a way to sign in."
 
 msgid "Edit settings"
 msgstr "Edit settings"
@@ -31860,11 +31890,17 @@ msgstr "No SSH logins match these filters."
 msgid "No active SSH sessions."
 msgstr "No active SSH sessions."
 
+msgid "Release"
+msgstr "Release"
+
 msgid "Remove key"
 msgstr "Remove key"
 
 msgid "Runs a command"
 msgstr "Runs a command"
+
+msgid "SSH key removal needs your attention"
+msgstr "SSH key removal needs your attention"
 
 #. placeholder {0}: server.name
 msgid "SSH keys on {0}"

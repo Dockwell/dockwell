@@ -86,6 +86,9 @@ const (
 
 // Server reads a server's files.
 type Server struct {
+	// HoldSSHKeys excludes key rotation until a file mutation finishes.
+	HoldSSHKeys func(accounts []string) (release func(), err error)
+
 	// DownloadHosts allows private and loopback addresses for these exact hostnames.
 	DownloadHosts []string
 

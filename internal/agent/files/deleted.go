@@ -514,6 +514,11 @@ func (s *Server) restore(ctx context.Context, t *trail, id, confirmed string, be
 	if why := credentials(tg.where); why != "" {
 		return refuse(refused(tg.where, why))
 	}
+	release, blocked := s.holdKeyFiles(tg)
+	if blocked != nil {
+		return refuse(blocked)
+	}
+	defer release()
 	wayIn := s.wayInAt(tg, &st, isDir(&st))
 	if wayIn && confirmed != tg.where {
 		return refuse(needsPasskey(tg.where, "putting it back"))

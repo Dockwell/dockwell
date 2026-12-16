@@ -218,9 +218,21 @@ export const flow: Flow = {
         for (const server of servers) writeFileSync(join(data, server, "accepted.pub"), key);
         await apply.click();
         for (const [i, server] of servers.entries()) {
+          await plan.getByRole("button", { name: "Copy Dockwell command" }).waitFor({ timeout: 20_000 });
+          await plan.getByText(`Use SSH directly on ${server}`).click();
           const copy = plan.getByRole("button", { name: `Copy SSH command for ${server}` });
           await copy.waitFor({ timeout: 20000 });
           await plan.getByText(`${i} of 2 proven`).waitFor();
+          await plan.getByLabel("Local key path").fill("~/.ssh/work laptop");
+          const proofText = await plan.innerText();
+          if (
+            !proofText.includes("-o HostName=") ||
+            !proofText.includes("work laptop") ||
+            !proofText.includes("--prove")
+          )
+            throw new Error("Missing proof destination, key path or CLI command");
+          if (stage === "undo" && !proofText.includes("To undo, sign in with this key."))
+            throw new Error("Unnamed undo identity");
           if (!i) await capture(stage);
           const challenge = (await plan.innerText()).match(/dockwell-key-[A-Za-z0-9]+/)?.[0];
           if (!challenge) throw new Error("No SSH login challenge");
@@ -238,13 +250,17 @@ export const flow: Flow = {
       const server = "key-east";
       const file = join(data, server, "backups/.ssh/authorized_keys");
       writeFileSync(file, `${oldKey}\n${nextKey}\n`);
-      await page.goto(`${origin}/servers/${ids.get(server)}/firewall#ssh`);
-      await page
-        .getByRole("region", { name: "SSH", exact: true })
-        .getByRole("button", { name: "Keys", exact: true })
-        .click();
       const keys = onTop(page.getByRole("dialog", { name: /SSH keys on/ }));
-      await keys.getByRole("combobox", { name: "Account", exact: true }).selectOption("backups");
+      const openKeys = async () => {
+        await page.goto(`${origin}/servers/${ids.get(server)}/firewall#ssh`);
+        await page
+          .getByRole("region", { name: "SSH", exact: true })
+          .getByRole("button", { name: "Keys", exact: true })
+          .click();
+        await keys.getByRole("combobox", { name: "Account", exact: true }).selectOption("backups");
+      };
+      await openKeys();
+      await keys.getByText(/Choose an unrestricted key to keep before/).waitFor();
       await keys.getByRole("switch", { name: "Verify password sign-in instead" }).click();
       await keys
         .getByRole("listitem")
@@ -256,7 +272,39 @@ export const flow: Flow = {
         throw new Error("The server card wrote before approval");
       const confirm = plan.getByRole("textbox", { name: /to apply it/ });
       if (await confirm.count()) await confirm.fill(await plan.locator("#plan-confirm-why code").innerText());
+      // Fail only the last connection-settings check, after commit. A
+      // fresh passkey on the server card must authorize the eventual retry.
+      const daemon = join(data, server, "usr/sbin/sshd");
+      const normal = readFileSync(daemon, "utf8");
+      const checks = join(data, server, "rotation-checks");
+      writeFileSync(
+        daemon,
+        normal.replace(
+          "cat <<END",
+          `case "$*" in
+        *user=backups,addr=127.0.0.1,host=127.0.0.1,*)
+          echo check >>"${checks}"
+          if [ "$(wc -l <"${checks}")" -eq 3 ]; then exit 1; fi;;
+      esac
+      cat <<END`,
+        ),
+      );
       await apply.click();
+      await plan
+        .getByText(/The final SSH check failed/)
+        .first()
+        .waitFor({ timeout: 20_000 });
+      writeFileSync(daemon, normal);
+      if (readFileSync(file, "utf8") !== `${oldKey}\n${nextKey}\n`) throw new Error("Failed final check removed a key");
+      step("SSH keys: a failed final check waits for a passkey on Retry");
+      await plan.getByRole("button", { name: /^Done/ }).click();
+      await plan.waitFor({ state: "hidden" });
+      await page.reload();
+      await openKeys();
+      await keys.getByText("SSH key removal needs your attention").waitFor();
+      await capture("recovery");
+      await keys.getByRole("button", { name: "Retry", exact: true }).click();
+      await keys.getByText("SSH key removal needs your attention").waitFor({ state: "hidden" });
       for (let i = 0; i < 50 && readFileSync(file, "utf8") !== `${oldKey}\n`; i++) await page.waitForTimeout(200);
       if (readFileSync(file, "utf8") !== `${oldKey}\n`)
         throw new Error("Password removal did not preserve the old identity");

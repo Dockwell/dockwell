@@ -107,6 +107,12 @@ func (s *Server) save(ctx context.Context, t *trail, p, content, wanted, confirm
 		return &agentv1.SaveFileResult{Refusal: changed(where)}
 	}
 	// Asked last, so a passkey isn't asked for over what would be refused anyway.
+	parent := &walked{steps: w.steps[:len(w.steps)-1]}
+	release, blocked := s.holdKeyFiles(&target{w: parent, name: w.last().name, where: where})
+	if blocked != nil {
+		return &agentv1.SaveFileResult{Refusal: blocked}
+	}
+	defer release()
 	wayIn := s.wayIn(w)
 	if wayIn && confirmed != where {
 		return &agentv1.SaveFileResult{Refusal: &agentv1.FileRefusal{

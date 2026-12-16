@@ -387,7 +387,7 @@ service ChangeService {
     };
   }
 
-  // ManageSshKeyRotation skips a waiting login or stops the rotation.
+  // ManageSshKeyRotation skips a login, stops a rotation or resolves a failed removal.
   rpc ManageSshKeyRotation(ManageSshKeyRotationRequest) returns (ManageSshKeyRotationResponse) {
     option (dockwell.v1.effect) = EFFECT_APPLY;
     option (dockwell.v1.min_role) = NEEDS_ADMIN;
@@ -4390,11 +4390,12 @@ message PlanSshKeyRotationResponse {
   Change change = 1;
 }
 
-// ManageSshKeyRotationRequest stops a rotation or skips a server waiting for proof.
+// ManageSshKeyRotationRequest requires a fresh passkey for retry and release.
 message ManageSshKeyRotationRequest {
   string id = 1;
   string server_id = 2;
   string action = 3;
+  string proof = 4;
 }
 
 // ManageSshKeyRotationResponse returns the current change.
@@ -4418,6 +4419,9 @@ message HostSshKeys {
   uint32 port = 12;
   bool cloud_init = 13;
   bool restore = 14;
+  string address = 15;
+  repeated SshKey alternative_keys = 16;
+  bool new_access = 17;
 }
 
 // SshKeySession identifies an open session. An empty fingerprint means unknown.

@@ -5,10 +5,11 @@ package revision
 import (
 	"context"
 	"errors"
-	"fmt"
+	"net/netip"
 	"slices"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	wire "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
@@ -71,6 +72,33 @@ func (e *Engine) previewSSH(ctx context.Context, server, name string, q *wire.Ss
 		return Edit{}, errors.New("the agent returned an incomplete SSH plan. Upgrade the agent")
 	}
 	ask.Reviewed.Host = name
+	if u := ask.Reviewed; u.Removed != nil && !u.PasswordRoute {
+		if err := e.db.View(ctx, func(tx *store.Tx) error {
+			data, err := tx.GetSetting(ctx, store.SettingPublicAddress(server))
+			if errors.Is(err, store.ErrNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			var network v1.ServerNetwork
+			if err := protojson.Unmarshal(data, &network); err != nil {
+				return err
+			}
+			for _, ip := range []string{network.GetIpv4().GetAddress(), network.GetIpv6().GetAddress()} {
+				if a, err := netip.ParseAddr(ip); err == nil && a.IsGlobalUnicast() {
+					u.Address = a.Unmap().String()
+					break
+				}
+			}
+			return nil
+		}); err != nil {
+			return Edit{}, err
+		}
+		if addr, err := netip.ParseAddr(u.Address); err != nil || addr.Zone() != "" || addr.IsUnspecified() {
+			return Edit{}, errors.New("no SSH address is available for this server. Set its public address or sign in over SSH and review again")
+		}
+	}
 	return Edit{Ref: resource.Ref{Kind: host.Kind, Scope: server, Name: host.Name}, SSHKeys: &SSHKeyEdit{Plan: ask.Reviewed, request: ask}}, nil
 }
 
@@ -210,6 +238,96 @@ func (e *Engine) ManageSSHKeys(ctx context.Context, change, server, action strin
 	})
 }
 
+// RecoverSSHKeys resumes only the sealed step that failed after commit.
+// Keep the original rollout failed: recovery never restarts later waves.
+func (e *Engine) RecoverSSHKeys(ctx context.Context, change, server, action string, by By) error {
+	if !installAdmin(ctx) {
+		return ErrNeedsRole
+	}
+	if action != "retry" && action != "release" {
+		return fault.New(ErrInvalid, "choose Retry or Release")
+	}
+	if !e.enter() {
+		return ErrStopping
+	}
+	defer e.exit()
+	if !e.own(change) {
+		return ErrBusy
+	}
+	defer e.letGo(ctx, change)
+	var c store.Change
+	if err := e.db.View(ctx, func(tx *store.Tx) error {
+		var err error
+		c, err = tx.GetChange(ctx, change)
+		return err
+	}); err != nil {
+		return err
+	}
+	plan, err := DecodePlan(c.Plan)
+	if err != nil {
+		return err
+	}
+	progress, err := decodeProgress(c.Progress)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(progress.Steps, func(s StepProgress) bool { return s.Server == server && s.Ref.Kind == host.Kind })
+	j := slices.IndexFunc(plan.Resources, func(r ResourcePlan) bool { return r.Ref.Scope == server && r.SSHKeys != nil })
+	if c.State != store.ChangeFailed || i < 0 || j < 0 {
+		return fault.New(ErrInvalid, "choose a failed SSH key change on this server")
+	}
+	step := progress.Steps[i]
+	q, err := e.openSSHKeys(ctx, change, &plan.Resources[j])
+	if err != nil {
+		return err
+	}
+	if step.State == StepDone && step.SSHKeys.GetPhase() == "removed" {
+		// A lost acknowledgement must not write another audit event.
+		q.Operation = "ack"
+		_, err = e.sshCall(ctx, server, q)
+		return err
+	}
+	if step.State != StepFailed || !slices.Contains([]string{"committed", "permanent"}, step.SSHKeys.GetPhase()) {
+		return fault.New(ErrInvalid, "this removal is not waiting for a decision")
+	}
+	q.Operation = action
+	res, err := e.sshCall(ctx, server, q)
+	if err != nil {
+		return fault.New(ErrInvalid, "The final check failed. Both keys are still reserved. Check SSH login rules and authorized_keys before retrying")
+	}
+	d := res.GetProgress()
+	e.track(change, progress)
+	if d.GetPhase() == "released" {
+		return e.saveSSHStep(ctx, c, i, StepFailed, "Reservation released. Review authorized_keys before planning again", d, q.Reviewed)
+	}
+	if d.GetPhase() != "removed" {
+		return fault.New(ErrInvalid, "the agent did not confirm removal. Check the SSH keys on this server")
+	}
+	c.AppliedBy, c.AppliedVia = by.Actor, by.Via
+	if err := e.saveSSHStep(ctx, c, i, StepDone, "SSH keys updated after retry", d, q.Reviewed); err != nil {
+		return err
+	}
+	q.Operation = "ack"
+	_, err = e.sshCall(ctx, server, q)
+	return err
+}
+
+func sshFailure(d *v1.SshKeyProgress) string {
+	switch d.GetPhase() {
+	case "committed", "permanent":
+		return "The final SSH check failed. The account is reserved. Check authorized_keys and login rules, then choose Retry or Release in the server’s SSH keys"
+	case "expired":
+		return "The login window closed. Dockwell kept the old key. Review the keys and plan again"
+	case "cancelled":
+		if d.Problem != "" {
+			return d.Problem
+		}
+	case "failed":
+		return "sshd did not accept the new key. Dockwell backed it out. Check the SSH listener and account login rules, then plan again"
+	}
+	return "Dockwell could not finish the SSH key change. Check the account’s login rules and authorized_keys before planning again"
+}
+
 func (e *Engine) sshDecision(ctx context.Context, change, server string) (string, error) {
 	var action string
 	err := e.db.View(ctx, func(tx *store.Tx) error {
@@ -296,21 +414,37 @@ func (e *Engine) runSSHKeys(ctx context.Context, c store.Change, p *Plan) error 
 					waiting = true
 					continue
 				}
+				if err != nil && q.Operation != "abort" {
+					// A final transport error can follow a write. Reconcile the
+					// exact receipt before deciding whether this step failed.
+					q.Operation = "abort"
+					res, err = e.sshCall(life, server, q)
+					if e.isStopping() || life.Err() != nil {
+						return ErrInterrupted
+					}
+					if errors.Is(err, resource.ErrNotConnected) || errors.Is(err, resource.ErrLost) {
+						waiting = true
+						continue
+					}
+				}
 				d := res.GetProgress()
 				state, message := StepDone, "SSH keys updated"
 				switch {
 				case err != nil:
-					state, message = StepFailed, err.Error()
+					state, message = StepFailed, sshFailure(d)
 				case d.GetPhase() == "waiting":
 					waiting = true
 					if proto.Equal(s.SSHKeys, d) {
 						continue
 					}
 					state, message = StepWaiting, "Sign in with the kept SSH key"
-				case d.GetPhase() == "cancelled" && action != "stop":
+				case d.GetPhase() == "cancelled" && q.Operation == "cancel" && action != "stop":
 					state, message = StepSkipped, "SSH key rotation skipped"
 				case d.GetPhase() != "removed" && d.GetPhase() != "done":
-					state, message = StepFailed, fmt.Sprintf("SSH key rotation %s. %s", d.GetPhase(), d.GetProblem())
+					state, message = StepFailed, sshFailure(d)
+					if action == "stop" && d.GetPhase() == "cancelled" && d.Problem == "" {
+						message = "SSH key rotation stopped. Review the keys to start a new change"
+					}
 				}
 				if state == StepFailed {
 					failed = true

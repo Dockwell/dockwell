@@ -2950,12 +2950,14 @@ func (x *ListServerSshKeysRequest) GetAccount() string {
 
 // ListServerSshKeysResponse lists accounts and the selected account's key metadata.
 type ListServerSshKeysResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Accounts      []string               `protobuf:"bytes,1,rep,name=accounts,proto3" json:"accounts,omitempty"`
-	Keys          []*SshKey              `protobuf:"bytes,2,rep,name=keys,proto3" json:"keys,omitempty"`
-	ExpiredKey    string                 `protobuf:"bytes,768,opt,name=expired_key,json=expiredKey,proto3" json:"expired_key,omitempty"`
-	AddOnly       string                 `protobuf:"bytes,769,opt,name=add_only,json=addOnly,proto3" json:"add_only,omitempty"`
-	Account       string                 `protobuf:"bytes,3,opt,name=account,proto3" json:"account,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Accounts   []string               `protobuf:"bytes,1,rep,name=accounts,proto3" json:"accounts,omitempty"`
+	Keys       []*SshKey              `protobuf:"bytes,2,rep,name=keys,proto3" json:"keys,omitempty"`
+	ExpiredKey string                 `protobuf:"bytes,768,opt,name=expired_key,json=expiredKey,proto3" json:"expired_key,omitempty"`
+	AddOnly    string                 `protobuf:"bytes,769,opt,name=add_only,json=addOnly,proto3" json:"add_only,omitempty"`
+	// A failed removal waiting for a decision on this account.
+	HeldChange    string `protobuf:"bytes,760,opt,name=held_change,json=heldChange,proto3" json:"held_change,omitempty"`
+	Account       string `protobuf:"bytes,3,opt,name=account,proto3" json:"account,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3014,6 +3016,13 @@ func (x *ListServerSshKeysResponse) GetExpiredKey() string {
 func (x *ListServerSshKeysResponse) GetAddOnly() string {
 	if x != nil {
 		return x.AddOnly
+	}
+	return ""
+}
+
+func (x *ListServerSshKeysResponse) GetHeldChange() string {
+	if x != nil {
+		return x.HeldChange
 	}
 	return ""
 }
@@ -4036,13 +4045,15 @@ const file_dockwell_v1_firewall_proto_rawDesc = "" +
 	"\aoptions\x18\x05 \x03(\tR\aoptions\"Q\n" +
 	"\x18ListServerSshKeysRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x18\n" +
-	"\aaccount\x18\x02 \x01(\tR\aaccount\"\xb8\x01\n" +
+	"\aaccount\x18\x02 \x01(\tR\aaccount\"\xda\x01\n" +
 	"\x19ListServerSshKeysResponse\x12\x1a\n" +
 	"\baccounts\x18\x01 \x03(\tR\baccounts\x12'\n" +
 	"\x04keys\x18\x02 \x03(\v2\x13.dockwell.v1.SshKeyR\x04keys\x12 \n" +
 	"\vexpired_key\x18\x80\x06 \x01(\tR\n" +
 	"expiredKey\x12\x1a\n" +
-	"\badd_only\x18\x81\x06 \x01(\tR\aaddOnly\x12\x18\n" +
+	"\badd_only\x18\x81\x06 \x01(\tR\aaddOnly\x12 \n" +
+	"\vheld_change\x18\xf8\x05 \x01(\tR\n" +
+	"heldChange\x12\x18\n" +
 	"\aaccount\x18\x03 \x01(\tR\aaccount\"\xc0\x01\n" +
 	"\x17EditServerSshKeyRequest\x12\x1b\n" +
 	"\tserver_id\x18\x01 \x01(\tR\bserverId\x12\x18\n" +

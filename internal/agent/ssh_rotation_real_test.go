@@ -32,7 +32,7 @@ func TestSSHKeyRotationOnRealDocker(t *testing.T) {
 	dockertest.Real(t)
 	dir := t.TempDir()
 	name := "dockwell-ssh-" + strings.ToLower(dockertest.Scope(t))
-	docker := func(args ...string) string {
+	docker := func(t *testing.T, args ...string) string {
 		t.Helper()
 		if socket := os.Getenv(dockertest.EnvReal); socket != "1" {
 			args = append([]string{"--host", "unix://" + socket}, args...)
@@ -48,32 +48,40 @@ func TestSSHKeyRotationOnRealDocker(t *testing.T) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	const image = `FROM debian:12
+	const image = `ARG BASE
+FROM ${BASE}
 ENV container=docker
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus openssh-server openssh-client e2fsprogs && useradd -m -s /bin/sh deploy && systemctl enable ssh
 COPY agent.test /agent.test
-CMD ["/bin/sh","-ec","test -w /sys/fs/cgroup/cgroup.controllers || mount -o remount,rw /sys/fs/cgroup; exec /usr/lib/systemd/systemd --unit=multi-user.target"]
+CMD ["/bin/sh","-ec","test -w /sys/fs/cgroup/cgroup.controllers || mount -o remount,rw /sys/fs/cgroup; exec /sbin/init --unit=multi-user.target"]
 `
 	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(image), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	docker("build", "-t", name, dir)
-	defer docker("image", "rm", name)
-	container := strings.TrimSpace(docker("run", "-d", "--privileged", "--cgroupns=private", "--network=none", "--tmpfs", "/run", "--tmpfs", "/run/lock", name))
-	defer docker("rm", "-fv", container)
-	docker("exec", container, "sh", "-ec", `
+	for _, base := range []string{"ubuntu:20.04", "debian:12", "debian:13"} {
+		t.Run(base, func(t *testing.T) {
+			docker(t, "build", "--build-arg", "BASE="+base, "-t", name, dir)
+			defer docker(t, "image", "rm", name)
+			container := strings.TrimSpace(docker(t, "run", "-d", "--privileged", "--cgroupns=private", "--network=none", "--tmpfs", "/run", "--tmpfs", "/run/lock", name))
+			defer docker(t, "rm", "-fv", container)
+			docker(t, "exec", container, "sh", "-ec", `
  for i in $(seq 1 60); do systemctl is-active --quiet ssh && break; sleep 1; done
  systemctl is-active ssh systemd-journald
  touch /run/dockwell-ssh-fixture
+ mkdir -p /etc/ssh/sshd_config.d
  echo 'MaxAuthTries 2' >/etc/ssh/sshd_config.d/01-test.conf
+ # The fixture makes many intentionally failed logins from one IP.
+ if sshd -T | grep -q '^persourcepenalties '; then echo 'PerSourcePenalties no' >>/etc/ssh/sshd_config.d/01-test.conf; fi
  systemctl restart ssh
  for key in old new other1 other2 other3; do ssh-keygen -q -t ed25519 -N '' -f "/run/$key"; done
  install -d -m700 -o deploy /home/deploy/.ssh
  install -m600 -o deploy /run/old.pub /home/deploy/.ssh/authorized_keys
  `)
-	out := docker("exec", "-e", inside+"=1", container, "/agent.test", "-test.run", "^TestSSHKeyRotationOnRealDocker$", "-test.v", "-test.timeout=4m")
-	if !strings.Contains(out, "--- PASS: TestSSHKeyRotationOnRealDocker ") || strings.Contains(out, "--- SKIP:") {
-		t.Fatal(out)
+			out := docker(t, "exec", "-e", inside+"=1", container, "/agent.test", "-test.run", "^TestSSHKeyRotationOnRealDocker$", "-test.v", "-test.timeout=4m")
+			if !strings.Contains(out, "--- PASS: TestSSHKeyRotationOnRealDocker ") || strings.Contains(out, "--- SKIP:") {
+				t.Fatal(out)
+			}
+		})
 	}
 }
 
@@ -278,7 +286,7 @@ func exerciseOpenSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec.Progress.Expiry.Seconds = time.Now().Add(-time.Hour).Unix()
-	rec.Pending = []byte("expiry-time=\"20010101000000Z\" " + newKey)
+	rec.Pending = []byte("expiry-time=\"20010101000000\" " + newKey)
 	rec.Progress.Hash = keysHash(append([]byte(old), rec.Pending...))
 	if err := r.saveRotation(rec); err != nil {
 		t.Fatal(err)

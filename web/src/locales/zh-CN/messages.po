@@ -16556,6 +16556,9 @@ msgstr "之前运行的内容已重新运行"
 msgid "Cloud-init may restore this key when the server is rebuilt."
 msgstr "重建服务器时，cloud-init 可能会恢复此密钥。"
 
+msgid "Copy Dockwell command"
+msgstr "复制 Dockwell 命令"
+
 msgid "Copy SSH command for {name}"
 msgstr "复制 {name} 的 SSH 命令"
 
@@ -16565,11 +16568,23 @@ msgstr "要保留的密钥"
 msgid "Key unknown"
 msgstr "密钥未知"
 
+msgid "Local key path"
+msgstr "本地密钥路径"
+
+msgid "New access. The old key was absent on this server."
+msgstr "新增访问权限。此服务器上没有旧密钥。"
+
 msgid "Proven from {peer} to port {port}. Other addresses aren't checked."
 msgstr "已验证从 {peer} 到端口 {port} 的登录。未检查其他地址。"
 
 msgid "Removal requires password sign-in and another unrestricted key."
 msgstr "移除密钥需要允许密码登录，且必须保留另一个不受限制的密钥。"
+
+msgid "Run this on your computer. Dockwell uses your SSH agent to prove each login."
+msgstr "请在你的电脑上运行此命令。Dockwell 会使用你的 SSH 代理验证每次登录。"
+
+msgid "Sign in with any of these keys"
+msgstr "使用以下任意密钥登录"
 
 msgid "Sign in with the kept key"
 msgstr "使用保留的密钥登录"
@@ -16583,14 +16598,23 @@ msgstr "已使用旧密钥登录。会话将保持连接。"
 msgid "Skip"
 msgstr "跳过"
 
+msgid "Skip {name}"
+msgstr "跳过 {name}"
+
 msgid "Stop rotation"
 msgstr "停止轮换"
 
 msgid "The pending key expires after 24 hours without proof."
 msgstr "如果未通过验证，待验证的密钥将在 24 小时后过期。"
 
-msgid "Use your key's path in place of ~/.ssh/id_ed25519."
-msgstr "请将 ~/.ssh/id_ed25519 替换为你的密钥路径。"
+msgid "To undo, sign in with any of these keys."
+msgstr "要撤销，请使用以下任意密钥登录。"
+
+msgid "To undo, sign in with this key."
+msgstr "要撤销，请使用此密钥登录。"
+
+msgid "Use SSH directly on {name}"
+msgstr "直接通过 SSH 登录 {name}"
 
 msgid "{count} of {total} proven"
 msgstr "已验证 {count}/{total}"
@@ -27762,9 +27786,6 @@ msgstr "{who} · {ago}"
 msgid "Add only"
 msgstr "仅可添加"
 
-msgid "Also add it where the old key isn't"
-msgstr "也在没有旧密钥的服务器上添加"
-
 msgid "Choose a .pub file up to 16 KiB."
 msgstr "请选择不超过 16 KiB 的 .pub 文件。"
 
@@ -27776,6 +27797,9 @@ msgstr "请选择 Ed25519、ECDSA、FIDO 或 RSA 公钥。RSA 密钥至少需要
 
 msgid "Couldn't read the SSH accounts or keys."
 msgstr "无法读取 SSH 账户或密钥。"
+
+msgid "Grant new access on servers without the old key"
+msgstr "为没有旧密钥的服务器授予新的访问权限"
 
 msgid "Key action"
 msgstr "密钥操作"
@@ -31816,6 +31840,9 @@ msgstr "通过 Fail2ban 封禁"
 msgid "Banned"
 msgstr "已封禁"
 
+msgid "Change {heldChange} failed its final check. Retry checks the login rules again before removing the old key. Release ends the reservation and leaves the file as it is."
+msgstr "变更 {heldChange} 未通过最终检查。重试会在移除旧密钥前再次检查登录规则。释放会解除预留，文件保持不变。"
+
 msgid "Choose a port from 1 to 65535."
 msgstr "请选择 1 到 65535 之间的端口。"
 
@@ -31824,6 +31851,9 @@ msgstr "请选择一个 SSH 会话地址，或输入服务器将看到的 IP 地
 
 msgid "Choose an unrestricted key"
 msgstr "选择不受限制的密钥"
+
+msgid "Choose an unrestricted key to keep before removing another key. This keeps a way to sign in."
+msgstr "移除密钥前，请选择保留一个不受限制的密钥，以便仍能登录。"
 
 msgid "Edit settings"
 msgstr "编辑设置"
@@ -31855,11 +31885,17 @@ msgstr "没有符合筛选条件的 SSH 登录记录。"
 msgid "No active SSH sessions."
 msgstr "没有活动的 SSH 会话。"
 
+msgid "Release"
+msgstr "释放"
+
 msgid "Remove key"
 msgstr "移除密钥"
 
 msgid "Runs a command"
 msgstr "运行命令"
+
+msgid "SSH key removal needs your attention"
+msgstr "SSH 密钥移除操作需要你处理"
 
 #. placeholder {0}: server.name
 msgid "SSH keys on {0}"

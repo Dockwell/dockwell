@@ -8,11 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -32,10 +31,13 @@ type rotationReceipt struct {
 	Addresses     []string
 	Intent, After string
 	Pending       []byte
+	// Held requires an explicit decision. Keep a completed retry visible
+	// until control confirms that it recorded the removal and its audit.
+	Held bool
 }
 
 func (rec *rotationReceipt) finished() bool {
-	return slices.Contains([]string{"removed", "done", "expired", "cancelled", "failed"}, rec.Progress.Phase)
+	return slices.Contains([]string{"removed", "done", "expired", "cancelled", "failed", "released"}, rec.Progress.Phase)
 }
 
 func (r *sshReader) receiptPath(change string) string {
@@ -91,17 +93,28 @@ func (r *sshReader) settingsReservation() error { return r.reserved("", "") }
 
 func (r *sshReader) reserved(account, change string) error {
 	return r.eachRotation(func(rec *rotationReceipt) error {
-		if !rec.finished() && rec.Request.Change != change && (account == "" || rec.Request.Reviewed.Account == account) {
+		if (!rec.finished() || rec.Held) && rec.Request.Change != change && (account == "" || rec.Request.Reviewed.Account == account) {
 			return fmt.Errorf("SSH keys for %s are reserved by change %s. Finish that change first", rec.Request.Reviewed.Account, rec.Request.Change)
 		}
 		return nil
 	})
 }
 
+func (r *sshReader) holdKeyFiles(accounts []string) (func(), error) {
+	r.edits.Lock()
+	for _, account := range accounts {
+		if err := r.reserved(account, ""); err != nil {
+			r.edits.Unlock()
+			return nil, err
+		}
+	}
+	return r.edits.Unlock, nil
+}
+
 func (r *sshReader) expiredWarning(account string, keys []authorizedKey) string {
 	var warning string
 	_ = r.eachRotation(func(rec *rotationReceipt) error {
-		if rec.Progress.Phase == "expired" && rec.Request.Reviewed.Account == account && rec.Progress.Problem != "" && slices.ContainsFunc(keys, func(k authorizedKey) bool {
+		if (rec.Progress.Phase == "expired" || rec.Progress.Phase == "cancelled") && rec.Request.Reviewed.Account == account && rec.Progress.Problem != "" && slices.ContainsFunc(keys, func(k authorizedKey) bool {
 			return k.key != nil && bytes.Contains(rec.Pending, k.raw)
 		}) {
 			warning = rec.Progress.Problem
@@ -116,7 +129,7 @@ func (r *sshReader) cleanRotations(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		_ = r.eachRotation(func(rec *rotationReceipt) error {
-			if rec.expired(time.Now()) || rec.Progress.Phase == "committed" || rec.Progress.Phase == "permanent" {
+			if rec.expired(time.Now()) {
 				_, _ = r.advanceRotation(ctx, rec.Request)
 			}
 			return nil
@@ -164,21 +177,19 @@ func (r *sshReader) startRotation(ctx context.Context, q *wire.SshKeyRotation, a
 		return nil, err
 	}
 	rec := &rotationReceipt{Request: q, Started: time.Now(), Progress: &v1.SshKeyProgress{Hash: u.BeforeHash, Phase: "prepared"}}
+	if u.Removed != nil {
+		if err := r.secondaryKeys(a, settings, u); err != nil {
+			return nil, err
+		}
+	}
+	rec.Progress.Expiry = timestamppb.New(rec.Started.Add(24 * time.Hour).Truncate(time.Second))
+	q.Expiry = rec.Progress.Expiry.Seconds
 	if u.Removed != nil && !u.PasswordRoute {
 		rec.Ticks, err = (&sshSettings{reader: r}).Started()
 		if err != nil {
 			return nil, err
 		}
-		for line := range strings.SplitSeq(settings, "\n") {
-			if listener, ok := strings.CutPrefix(line, "listenaddress "); ok {
-				host, port, err := net.SplitHostPort(listener)
-				if err == nil && port == strconv.FormatUint(uint64(u.Port), 10) {
-					rec.Addresses = append(rec.Addresses, host)
-				}
-			}
-		}
-		rec.Progress.Expiry = timestamppb.New(rec.Started.Add(24 * time.Hour).UTC().Truncate(time.Second))
-		q.Expiry = rec.Progress.Expiry.Seconds
+		rec.Addresses = rotationListeners(settings, u.Port)
 	}
 	if u.Mode == "replace" {
 		if !supportsExpiry(r.version(ctx)) || len(q.Add) == 0 || !u.Restore && len(q.Add) != 1 || rec.Progress.Expiry == nil {
@@ -186,7 +197,7 @@ func (r *sshReader) startRotation(ctx context.Context, q *wire.SshKeyRotation, a
 		}
 		// Undo can restore several lines with distinct restrictions. Bound every
 		// temporary grant in sshd, then restore the sealed bytes at commit.
-		expiry := rec.Progress.Expiry.AsTime().Format("20060102150405Z")
+		expiry := rec.Progress.Expiry.AsTime().Local().Format("20060102150405")
 		for _, line := range q.Add {
 			k := parseSSHKeys(line)[0]
 			if k.key == nil {
@@ -229,7 +240,7 @@ func (r *sshReader) rotationWrite(rec *rotationReceipt, dir *os.File, a sshAccou
 	return r.saveRotation(rec)
 }
 
-func removeReviewed(data []byte, q *wire.SshKeyRotation) ([]byte, error) {
+func removeReviewed(data []byte, q *wire.SshKeyRotation, keep string) ([]byte, error) {
 	var out []byte
 	count := 0
 	kept := false
@@ -241,7 +252,10 @@ func removeReviewed(data []byte, q *wire.SshKeyRotation) ([]byte, error) {
 			count++
 			continue
 		}
-		if k.unrestricted() && k.key.Fingerprint == q.Reviewed.Kept.GetFingerprint() {
+		if !kept && k.key != nil && k.key.Fingerprint == keep {
+			if !k.unrestricted() {
+				return nil, errors.New("the first line for the kept key has restrictions. Choose an unrestricted key")
+			}
 			kept = true
 		}
 		out = append(out, k.raw...)
@@ -254,14 +268,22 @@ func removeReviewed(data []byte, q *wire.SshKeyRotation) ([]byte, error) {
 
 func (r *sshReader) checkRemoval(ctx context.Context, a sshAccount, rec *rotationReceipt, data []byte) ([]byte, error) {
 	u := rec.Request.Reviewed
-	if !u.PasswordRoute && (rec.Progress.Proof == nil || rec.Progress.Proof.Fingerprint != u.Kept.GetFingerprint()) {
-		return nil, errors.New("a fresh login with the kept key is required")
+	keep := u.Kept.GetFingerprint()
+	if !u.PasswordRoute {
+		keep = rec.Progress.Proof.GetFingerprint()
+		if keep == "" || !slices.Contains(proofFingerprints(u), keep) {
+			return nil, errors.New("a fresh login with the kept key is required")
+		}
 	}
-	out, err := removeReviewed(data, rec.Request)
+	out, err := removeReviewed(data, rec.Request, keep)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := r.rotationSettings(ctx, a, rec.Progress.Proof, !u.PasswordRoute); err != nil {
+	settings, err := r.rotationSettings(ctx, a, rec.Progress.Proof, !u.PasswordRoute)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.secondaryKeys(a, settings, u); err != nil {
 		return nil, err
 	}
 	if u.PasswordRoute {
@@ -290,14 +312,14 @@ func (r *sshReader) advanceRotation(ctx context.Context, q *wire.SshKeyRotation)
 			if !sameRotation(rec.Request, q) {
 				return nil, errors.New("SSH rotation does not match its original receipt")
 			}
-			if rec.finished() {
+			if rec.finished() && q.Operation != "ack" {
 				return rec.Progress, nil
 			}
 			observed = rec.Progress.Phase
-			if !rec.expired(time.Now()) && q.Operation != "cancel" && rec.Intent == "" {
+			if !rec.expired(time.Now()) && q.Operation != "cancel" && q.Operation != "abort" && rec.Intent == "" {
 				switch observed {
 				case "added":
-					if len(q.Add) > 0 && (!q.Reviewed.Restore || q.Reviewed.Mode == "replace" && q.Reviewed.Added.GetFingerprint() == q.Reviewed.Kept.GetFingerprint()) {
+					if needsProbe(q.Reviewed) {
 						probe := r.precheck
 						if probe == nil {
 							probe = probeSSHKey
@@ -320,6 +342,27 @@ func (r *sshReader) advanceRotation(ctx context.Context, q *wire.SshKeyRotation)
 			return nil, err
 		}
 		progress, err := r.advanceLocked(ctx, q, observed, proof, rejection)
+		if err != nil && rec != nil {
+			if current, readErr := r.readRotation(r.receiptPath(q.Change)); readErr == nil && !current.finished() {
+				switch {
+				case current.Progress.Phase == "committed" || current.Progress.Phase == "permanent":
+					// Latch a failed final check before the next poll or restart.
+					current.Held = true
+					err = errors.Join(err, r.saveRotation(current))
+				case current.expired(time.Now()) || q.Operation == "abort" || q.Operation == "cancel":
+					// An unsafe or inaccessible file must never be rewritten
+					// to clean up a failed step. Leave a visible warning.
+					progress = current.Progress
+					phase := "cancelled"
+					if current.expired(time.Now()) {
+						phase = "expired"
+					}
+					progress.Phase, progress.Command = phase, ""
+					progress.Problem = "Dockwell could not verify cleanup. A pending key may remain. Review authorized_keys on the server"
+					err = r.saveRotation(current)
+				}
+			}
+		}
 		release()
 		if err != nil || progress != nil {
 			return progress, err
@@ -329,14 +372,17 @@ func (r *sshReader) advanceRotation(ctx context.Context, q *wire.SshKeyRotation)
 
 func (r *sshReader) advanceLocked(ctx context.Context, q *wire.SshKeyRotation, observed string, proof *v1.SshKeyProof, rejection error) (*v1.SshKeyProgress, error) {
 	u := q.Reviewed
-	a, err := r.rotationAccount(u.Account)
-	if err != nil {
-		return nil, err
-	}
 	rec, err := r.readRotation(r.receiptPath(q.Change))
 	if errors.Is(err, os.ErrNotExist) {
-		if q.Operation == "cancel" {
+		if q.Operation == "cancel" || q.Operation == "abort" {
 			return &v1.SshKeyProgress{Phase: "cancelled"}, nil
+		}
+		if q.Operation == "retry" || q.Operation == "release" || q.Operation == "ack" {
+			return nil, errors.New("the SSH key receipt is missing. Check the agent data folder")
+		}
+		a, accountErr := r.rotationAccount(u.Account)
+		if accountErr != nil {
+			return nil, accountErr
 		}
 		rec, err = r.startRotation(ctx, q, a)
 	} else if err == nil && rec.Progress.Phase != observed {
@@ -346,7 +392,47 @@ func (r *sshReader) advanceLocked(ctx context.Context, q *wire.SshKeyRotation, o
 		return nil, err
 	}
 	p := rec.Progress
-	dir, err := r.sshKeyDir(a, len(q.Add) > 0)
+	committed := p.Phase == "committed" || p.Phase == "permanent"
+	switch q.Operation {
+	case "ack":
+		if p.Phase != "removed" {
+			return nil, errors.New("the removal has not completed")
+		}
+		rec.Held = false
+		return p, r.saveRotation(rec)
+	case "retry", "release":
+		if !rec.Held || !committed {
+			return nil, errors.New("the SSH key change is not waiting for recovery")
+		}
+	case "abort":
+		if committed {
+			rec.Held = true
+			return p, r.saveRotation(rec)
+		}
+	default:
+		if rec.Held {
+			return p, nil
+		}
+	}
+	// Release is a receipt-only operation unless a crash interrupted
+	// the removal itself. In that case first reconcile its write hash.
+	if q.Operation == "release" && rec.Intent != "removed" {
+		return r.releaseRotation(rec)
+	}
+	expired := rec.expired(time.Now())
+	cancel := q.Operation == "cancel" || q.Operation == "abort"
+	if !committed && (expired || cancel) && len(rec.Pending) == 0 {
+		p.Phase, p.Command = "cancelled", ""
+		if expired {
+			p.Phase = "expired"
+		}
+		return p, r.saveRotation(rec)
+	}
+	a, err := r.rotationAccount(u.Account)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := r.sshKeyDir(a, len(q.Add) > 0 && !cancel && !expired)
 	if err != nil {
 		return nil, err
 	}
@@ -362,12 +448,17 @@ func (r *sshReader) advanceLocked(ctx context.Context, q *wire.SshKeyRotation, o
 		rec.advanceIntent()
 		return nil, r.saveRotation(rec)
 	}
-	expired := rec.expired(time.Now())
+	if q.Operation == "release" {
+		return r.releaseRotation(rec)
+	}
 	if hash != p.Hash {
-		if expired {
-			p.Phase = "expired"
+		if expired || cancel && !committed {
+			p.Phase, p.Command = "cancelled", ""
+			if expired {
+				p.Phase = "expired"
+			}
 			if len(rec.Pending) > 0 && bytes.Contains(data, bytes.TrimPrefix(rec.Pending, []byte{'\n'})) {
-				p.Problem = fmt.Sprintf("An expired key Dockwell added is still in %s's authorized_keys. Review the file", a.name)
+				p.Problem = fmt.Sprintf("A pending key Dockwell added is still in %s's authorized_keys. Review the file", a.name)
 			}
 			return p, r.saveRotation(rec)
 		}
@@ -379,7 +470,7 @@ func (r *sshReader) advanceLocked(ctx context.Context, q *wire.SshKeyRotation, o
 	// A crash before the rename must retry the recorded backout, even if
 	// the next dispatch is a normal resume or the probe would now pass.
 	backingOut := rec.Intent == "failed" || rec.Intent == "cancelled"
-	if p.Phase != "committed" && p.Phase != "permanent" && (expired || q.Operation == "cancel" || rejection != nil || backingOut) {
+	if !committed && (expired || cancel || rejection != nil || backingOut) {
 		phase := "cancelled"
 		switch {
 		case expired:
@@ -418,7 +509,11 @@ func (r *sshReader) advanceLocked(ctx context.Context, q *wire.SshKeyRotation, o
 			p.Phase = "proven"
 		} else {
 			p.Phase = "waiting"
-			p.Command = fmt.Sprintf("ssh -F none -o ControlPath=none -o ClearAllForwardings=yes -o PreferredAuthentications=publickey -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519 -p %d -l '%s' -- '%s' \"exec /bin/sh -c '%s' %s\"", u.Port, u.Account, u.Host, sshProofScript, u.Challenge)
+			addr, err := netip.ParseAddr(u.Address)
+			if err != nil || addr.Zone() != "" || addr.IsUnspecified() {
+				return nil, errors.New("the SSH address is missing. Check the server’s address and plan again")
+			}
+			p.Command = fmt.Sprintf("ssh -F none -o HostName=%s -o ControlPath=none -o ClearAllForwardings=yes -o PreferredAuthentications=publickey -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519 -p %d -l '%s' -- '%s' \"exec /bin/sh -c '%s' %s\"", addr, u.Port, u.Account, u.Host, sshProofScript, u.Challenge)
 			return p, r.saveRotation(rec)
 		}
 	case "waiting":
@@ -453,6 +548,11 @@ func (r *sshReader) advanceLocked(ctx context.Context, q *wire.SshKeyRotation, o
 		return nil, errors.New("unknown SSH receipt phase. Check the agent data folder")
 	}
 	return nil, r.saveRotation(rec)
+}
+
+func (r *sshReader) releaseRotation(rec *rotationReceipt) (*v1.SshKeyProgress, error) {
+	rec.Progress.Phase, rec.Held, rec.Intent, rec.After = "released", false, "", ""
+	return rec.Progress, r.saveRotation(rec)
 }
 
 func permanentKeys(rec *rotationReceipt, data []byte) []byte {

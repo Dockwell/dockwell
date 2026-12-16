@@ -2399,7 +2399,8 @@ paths:
         post:
             tags:
                 - ChangeService
-            description: ManageSshKeyRotation skips a waiting login or stops the rotation.
+            description: ManageSshKeyRotation skips a login, stops a rotation or resolves
+                a failed removal.
             operationId: ChangeService_ManageSshKeyRotation
             parameters:
                 - name: id
@@ -30879,6 +30880,14 @@ components:
                     type: boolean
                 restore:
                     type: boolean
+                address:
+                    type: string
+                alternativeKeys:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/SshKey'
+                newAccess:
+                    type: boolean
             description: HostSshKeys describes one account's reviewed public key edits.
         HostToolboxOperation:
             type: object
@@ -33778,6 +33787,9 @@ components:
                     type: string
                 addOnly:
                     type: string
+                heldChange:
+                    type: string
+                    description: A failed removal waiting for a decision on this account.
                 account:
                     type: string
             description: ListServerSshKeysResponse lists accounts and the selected
@@ -34344,8 +34356,10 @@ components:
                     type: string
                 action:
                     type: string
-            description: ManageSshKeyRotationRequest stops a rotation or skips a server
-                waiting for proof.
+                proof:
+                    type: string
+            description: ManageSshKeyRotationRequest requires a fresh passkey for
+                retry and release.
         ManageSshKeyRotationResponse:
             type: object
             properties:

@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -174,10 +176,16 @@ func (r *runner) rotateSSH(ctx context.Context, m *v1.PlanSshKeyRotationRequest,
 
 func proofArguments(u *v1.HostSshKeys, file string) ([]string, error) {
 	valid := regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9._-]*$`)
-	if !valid.MatchString(u.Account) || !valid.MatchString(u.Host) || !valid.MatchString(u.Challenge) || u.Port == 0 || u.Port > 65535 {
+	address, err := netip.ParseAddr(u.Address)
+	if err != nil || address.Zone() != "" || address.IsUnspecified() || !valid.MatchString(u.Account) || !valid.MatchString(u.Host) || !valid.MatchString(u.Challenge) || u.Port == 0 || u.Port > 65535 {
 		return nil, errors.New("invalid SSH proof destination. Review the plan")
 	}
-	return []string{"-F", "none", "-o", "IdentitiesOnly=yes", "-o", "ControlPath=none", "-o", "ClearAllForwardings=yes", "-o", "PreferredAuthentications=publickey", "-i", file, "-p", strconv.FormatUint(uint64(u.Port), 10), "-l", u.Account, "--", u.Host, "exec /bin/sh -c 'sleep 65; :' " + u.Challenge}, nil
+	return []string{"-F", "none", "-o", "IdentitiesOnly=yes", "-o", "HostName=" + address.String(), "-o", "ControlPath=none", "-o", "ClearAllForwardings=yes", "-o", "PreferredAuthentications=publickey", "-i", file, "-p", strconv.FormatUint(uint64(u.Port), 10), "-l", u.Account, "--", u.Host, "exec /bin/sh -c 'sleep 65; :' " + u.Challenge}, nil
+}
+
+func reviewedIdentity(u *v1.HostSshKeys, k ssh.PublicKey) bool {
+	fp := ssh.FingerprintSHA256(k)
+	return fp == u.Kept.GetFingerprint() || u.Restore && u.Mode == "remove" && slices.ContainsFunc(u.AlternativeKeys, func(key *v1.SshKey) bool { return key.Fingerprint == fp })
 }
 
 func (r *runner) proveSSH(ctx context.Context, u *v1.HostSshKeys, file string) error {
@@ -192,7 +200,7 @@ func (r *runner) proveSSH(ctx context.Context, u *v1.HostSshKeys, file string) e
 		}
 		defer os.RemoveAll(dir)
 		for line := range strings.SplitSeq(string(keys), "\n") {
-			if k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line)); err == nil && ssh.FingerprintSHA256(k) == u.Kept.GetFingerprint() {
+			if k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line)); err == nil && reviewedIdentity(u, k) {
 				file = filepath.Join(dir, "identity.pub")
 				if err := os.WriteFile(file, ssh.MarshalAuthorizedKey(k), 0o600); err != nil {
 					return err
@@ -209,7 +217,7 @@ func (r *runner) proveSSH(ctx context.Context, u *v1.HostSshKeys, file string) e
 			return err
 		}
 		k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
-		if err != nil || ssh.FingerprintSHA256(k) != u.Kept.GetFingerprint() {
+		if err != nil || !reviewedIdentity(u, k) {
 			return errors.New("the selected public key differs from the reviewed key")
 		}
 		if identity := strings.TrimSuffix(file, ".pub"); identity != "" {

@@ -569,6 +569,9 @@ jobs:
           grep -q '^--- PASS: TestDNFDockerUpgradeOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^[[:space:]]*--- PASS: TestDNFDockerUpgradeOnRealDocker/dnf ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestSSHKeyRotationOnRealDocker ' "$RUNNER_TEMP/docker.out"
+          for base in ubuntu:20.04 debian:12 debian:13; do
+            grep -q "^[[:space:]]*--- PASS: TestSSHKeyRotationOnRealDocker/$base " "$RUNNER_TEMP/docker.out"
+          done
           grep -q '^--- PASS: TestDockerUpgradeOnRealDocker ' "$RUNNER_TEMP/docker.out"
           for mode in restore restart failed; do
             grep -q "^[[:space:]]*--- PASS: TestDockerUpgradeOnRealDocker/$mode " "$RUNNER_TEMP/docker.out"

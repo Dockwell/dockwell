@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/auth"
 	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/control/agentapi"
 	"github.com/dockwell/dockwell/internal/control/authapi"
@@ -135,12 +136,38 @@ func (h *Handler) PlanSshKeyRotation(ctx context.Context, req *connect.Request[v
 	return connect.NewResponse(&v1.PlanSshKeyRotationResponse{Change: c}), nil
 }
 
-// ManageSshKeyRotation skips one proof or stops a rollout.
+// ManageSshKeyRotation manages a rollout or resolves a held removal.
 //
 //nolint:revive // generated RPC spelling
 func (h *Handler) ManageSshKeyRotation(ctx context.Context, req *connect.Request[v1.ManageSshKeyRotationRequest]) (*connect.Response[v1.ManageSshKeyRotationResponse], error) {
 	m := req.Msg
-	if err := h.engine.ManageSSHKeys(ctx, m.Id, m.ServerId, m.Action); err != nil {
+	if m.Action == "retry" || m.Action == "release" {
+		who, p, err := by(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if p.Token != nil || p.Session.ID == "" {
+			return nil, authapi.ReasonError(connect.CodePermissionDenied, auth.ErrNeedsSession, authapi.ReasonNeedsSession)
+		}
+		r, err := h.engine.Change(ctx, m.Id)
+		if err != nil {
+			return nil, h.rpcError(ctx, err)
+		}
+		if !r.Plan.HasSSHKeys() || r.State != store.ChangeFailed {
+			return nil, authapi.Invalid(errors.New("choose a failed SSH key change"))
+		}
+		target := r.ID + ":" + r.Fingerprint + ":" + m.ServerId + ":" + m.Action
+		if m.Proof == "" {
+			return nil, stepUpNeeded(auth.ErrNeedsStepUp, v1.StepUpAction_STEP_UP_ACTION_APPROVE_CHANGE, target)
+		}
+		client, _ := authapi.ClientFrom(ctx)
+		if err := h.auth.UseStepUp(ctx, client, p, m.Proof, auth.StepUpApproveChange, target); err != nil {
+			return nil, stepUpNeeded(err, v1.StepUpAction_STEP_UP_ACTION_APPROVE_CHANGE, target)
+		}
+		if err := h.engine.RecoverSSHKeys(ctx, m.Id, m.ServerId, m.Action, who); err != nil {
+			return nil, h.rpcError(ctx, err)
+		}
+	} else if err := h.engine.ManageSSHKeys(ctx, m.Id, m.ServerId, m.Action); err != nil {
 		return nil, h.rpcError(ctx, err)
 	}
 	c, err := h.change(ctx, m.Id)

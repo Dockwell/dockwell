@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/rsa"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"io/fs"
 	"net"
 	"net/netip"
+	"os"
 	"path"
 	"slices"
 	"strconv"
@@ -57,13 +59,33 @@ func (p *unsignedProbe) SignWithAlgorithm(r io.Reader, b []byte, _ string) (*ssh
 	return p.Sign(r, b)
 }
 
+func rotationListeners(settings string, port uint32) []string {
+	var addresses []string
+	for line := range strings.SplitSeq(settings, "\n") {
+		if value, ok := strings.CutPrefix(line, "listenaddress "); ok {
+			if addr, err := netip.ParseAddrPort(value); err == nil && uint32(addr.Port()) == port {
+				addresses = append(addresses, addr.Addr().Unmap().String())
+			}
+		}
+	}
+	return addresses
+}
+
+func probeListener(ctx context.Context, port uint32) (net.Conn, error) {
+	target := net.JoinHostPort("127.0.0.1", strconv.FormatUint(uint64(port), 10))
+	conn, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp", target)
+	if err != nil {
+		return nil, fmt.Errorf("cannot reach sshd on %s to check the new key. Allow SSH on IPv4 loopback at this port, then review again", target)
+	}
+	return conn, nil
+}
+
 func probeSSHKey(ctx context.Context, account string, port uint32, line []byte) error {
 	key, _, _, _, err := ssh.ParseAuthorizedKey(line)
 	if err != nil {
 		return err
 	}
-	target := net.JoinHostPort("127.0.0.1", strconv.FormatUint(uint64(port), 10))
-	conn, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp", target)
+	conn, err := probeListener(ctx, port)
 	if err != nil {
 		return err
 	}
@@ -73,7 +95,7 @@ func probeSSHKey(ctx context.Context, account string, port uint32, line []byte) 
 	}
 	probe := &unsignedProbe{key: key}
 	// Loopback only. No secret is offered, and acceptance never proves a login.
-	client, _, _, _ := ssh.NewClientConn(conn, target, &ssh.ClientConfig{User: account, HostKeyCallback: func(string, net.Addr, ssh.PublicKey) error { return nil }, Auth: []ssh.AuthMethod{ssh.PublicKeys(probe)}})
+	client, _, _, _ := ssh.NewClientConn(conn, conn.RemoteAddr().String(), &ssh.ClientConfig{User: account, HostKeyCallback: func(string, net.Addr, ssh.PublicKey) error { return nil }, Auth: []ssh.AuthMethod{ssh.PublicKeys(probe)}})
 	if client != nil {
 		_ = client.Close()
 	}
@@ -95,8 +117,11 @@ func (r *sshReader) proofAvailable(ctx context.Context, a sshAccount) error {
 	}) {
 		return errors.New("sshd has no verified login records. Enable SSH authentication logging in journald and sign in first")
 	}
-	_, err = r.rotationSettings(ctx, a, nil, true)
-	return err
+	settings, err := r.rotationSettings(ctx, a, nil, true)
+	if err != nil {
+		return err
+	}
+	return r.secondaryKeys(a, settings, nil)
 }
 
 func journalMonitor(proc fs.FS, monitor int, entry sshJournalEntry) bool {
@@ -127,6 +152,55 @@ func sessionAuthentication(proc fs.FS, s *access.SSHSession, entry sshJournalEnt
 	return &v1.SshKeyProof{Account: s.User, Peer: s.Peer.String(), Listener: s.Local.String(), Monitor: int32(s.PID), Logger: int32(pid), Started: timestamppb.New(started), Authenticated: timestamppb.New(entry.when()), Fingerprint: p.Fingerprint, Inode: s.Inode}
 }
 
+func proofFingerprints(u *v1.HostSshKeys) []string {
+	keys := []string{u.Kept.GetFingerprint()}
+	if u.Restore && u.Mode == "remove" {
+		for _, k := range u.AlternativeKeys {
+			keys = append(keys, k.Fingerprint)
+		}
+	}
+	return keys
+}
+
+// sshd can grant access through the second default file even after the
+// reviewed line is gone. Never edit that file or count it as a way in.
+func (r *sshReader) secondaryKeys(a sshAccount, settings string, u *v1.HostSshKeys) error {
+	if !slices.Contains(strings.Fields(sshValue(settings, "authorizedkeysfile")), ".ssh/authorized_keys2") {
+		return nil
+	}
+	dir, err := r.sshKeyDir(a, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	data, err := readAuthorizedFile(dir, a, "authorized_keys2")
+	if err != nil {
+		return errors.New("cannot check authorized_keys2. Check its ownership and permissions, then move its keys into authorized_keys")
+	}
+	const advice = "only Add is available. Move the keys from authorized_keys2 into authorized_keys and review again"
+	reviewed := map[string]bool{}
+	if u != nil {
+		reviewed[u.Removed.GetFingerprint()] = true
+		for _, fp := range proofFingerprints(u) {
+			reviewed[fp] = true
+		}
+	}
+	for _, k := range parseSSHKeys(data) {
+		if k.key != nil && reviewed[k.key.Fingerprint] {
+			return fmt.Errorf("authorized_keys2 also contains %s, so %s", k.key.Fingerprint, advice)
+		}
+	}
+	for line := range bytes.SplitSeq(data, []byte{'\n'}) {
+		if line = bytes.TrimSpace(line); len(line) > 0 && line[0] != '#' {
+			return errors.New(advice)
+		}
+	}
+	return nil
+}
+
 func (r *sshReader) rotationProof(ctx context.Context, rec *rotationReceipt) (*v1.SshKeyProof, error) {
 	u := rec.Request.Reviewed
 	if u.Port == 0 || u.Port > 65535 {
@@ -145,7 +219,7 @@ func (r *sshReader) rotationProof(ctx context.Context, rec *rotationReceipt) (*v
 		if err != nil {
 			return nil, err
 		}
-		trial := &access.SSHChange{Account: u.Account, StartedAt: rec.Started, ProofKeys: []string{u.Kept.Fingerprint}}
+		trial := &access.SSHChange{Account: u.Account, StartedAt: rec.Started, ProofKeys: proofFingerprints(u)}
 		for _, entry := range entries {
 			if proof := sessionAuthentication(r.proc(), s, entry, trial); proof != nil {
 				return proof, nil

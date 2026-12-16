@@ -155,24 +155,28 @@ func (r *sshReader) sshKeyDir(a sshAccount, create bool) (*os.File, error) {
 }
 
 func readAuthorized(dir *os.File, account sshAccount) ([]byte, error) {
+	return readAuthorizedFile(dir, account, "authorized_keys")
+}
+
+func readAuthorizedFile(dir *os.File, account sshAccount, name string) ([]byte, error) {
 	if dir == nil {
 		return nil, nil
 	}
-	fd, err := unix.Openat(int(dir.Fd()), "authorized_keys", unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.ENOENT) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	f := os.NewFile(uintptr(fd), "authorized_keys")
+	f := os.NewFile(uintptr(fd), name)
 	defer func() { _ = f.Close() }()
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
 		return nil, err
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 || st.Mode&0o022 != 0 || (st.Uid != 0 && int(st.Uid) != account.uid) {
-		return nil, errors.New("authorized_keys must be a regular file with a single name, writable only by its owner")
+		return nil, fmt.Errorf("%s must be a regular file with a single name, writable only by its owner", name)
 	}
 	return readSSHBounded(f, maxSSHKeysFile)
 }
@@ -265,11 +269,27 @@ func (r *sshReader) listSSHKeys(ctx context.Context, req *dockwellv1.ListServerS
 	if !ok {
 		return nil, errors.New("choose an account from the server's account list")
 	}
+	out.Account = account.name
+	if r.rotations != "" {
+		if err := r.eachRotation(func(rec *rotationReceipt) error {
+			if rec.Held && rec.Request.Reviewed.Account == account.name {
+				out.HeldChange = rec.Request.Change
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
 	keys, err := r.authorized(ctx, account)
 	if err != nil {
+		// A failed settings check may itself prevent listing this account.
+		// Leave the recovery actions reachable without exposing any keys.
+		if out.HeldChange != "" {
+			out.AddOnly = "Dockwell cannot list the keys. Check sshd settings and the permissions on authorized_keys"
+			return out, nil
+		}
 		return nil, err
 	}
-	out.Account = account.name
 	if r.rotations != "" {
 		out.ExpiredKey = r.expiredWarning(account.name, keys)
 		if err := r.proofAvailable(ctx, account); err != nil {

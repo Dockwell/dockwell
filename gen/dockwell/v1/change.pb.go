@@ -18936,12 +18936,13 @@ func (x *PlanSshKeyRotationResponse) GetChange() *Change {
 	return nil
 }
 
-// ManageSshKeyRotationRequest stops a rotation or skips a server waiting for proof.
+// ManageSshKeyRotationRequest requires a fresh passkey for retry and release.
 type ManageSshKeyRotationRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	ServerId      string                 `protobuf:"bytes,2,opt,name=server_id,json=serverId,proto3" json:"server_id,omitempty"`
 	Action        string                 `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
+	Proof         string                 `protobuf:"bytes,4,opt,name=proof,proto3" json:"proof,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -18997,6 +18998,13 @@ func (x *ManageSshKeyRotationRequest) GetAction() string {
 	return ""
 }
 
+func (x *ManageSshKeyRotationRequest) GetProof() string {
+	if x != nil {
+		return x.Proof
+	}
+	return ""
+}
+
 // ManageSshKeyRotationResponse returns the current change.
 type ManageSshKeyRotationResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -19044,23 +19052,26 @@ func (x *ManageSshKeyRotationResponse) GetChange() *Change {
 
 // HostSshKeys describes one account's reviewed public key edits.
 type HostSshKeys struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Account       string                 `protobuf:"bytes,1,opt,name=account,proto3" json:"account,omitempty"`
-	Mode          string                 `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
-	Added         *SshKey                `protobuf:"bytes,3,opt,name=added,proto3" json:"added,omitempty"`
-	Removed       *SshKey                `protobuf:"bytes,4,opt,name=removed,proto3" json:"removed,omitempty"`
-	Kept          *SshKey                `protobuf:"bytes,5,opt,name=kept,proto3" json:"kept,omitempty"`
-	AddOnly       string                 `protobuf:"bytes,6,opt,name=add_only,json=addOnly,proto3" json:"add_only,omitempty"`
-	Sessions      []*SshKeySession       `protobuf:"bytes,7,rep,name=sessions,proto3" json:"sessions,omitempty"`
-	PasswordRoute bool                   `protobuf:"varint,8,opt,name=password_route,json=passwordRoute,proto3" json:"password_route,omitempty"`
-	BeforeHash    string                 `protobuf:"bytes,9,opt,name=before_hash,json=beforeHash,proto3" json:"before_hash,omitempty"`
-	Challenge     string                 `protobuf:"bytes,10,opt,name=challenge,proto3" json:"challenge,omitempty"`
-	Host          string                 `protobuf:"bytes,11,opt,name=host,proto3" json:"host,omitempty"`
-	Port          uint32                 `protobuf:"varint,12,opt,name=port,proto3" json:"port,omitempty"`
-	CloudInit     bool                   `protobuf:"varint,13,opt,name=cloud_init,json=cloudInit,proto3" json:"cloud_init,omitempty"`
-	Restore       bool                   `protobuf:"varint,14,opt,name=restore,proto3" json:"restore,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Account         string                 `protobuf:"bytes,1,opt,name=account,proto3" json:"account,omitempty"`
+	Mode            string                 `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
+	Added           *SshKey                `protobuf:"bytes,3,opt,name=added,proto3" json:"added,omitempty"`
+	Removed         *SshKey                `protobuf:"bytes,4,opt,name=removed,proto3" json:"removed,omitempty"`
+	Kept            *SshKey                `protobuf:"bytes,5,opt,name=kept,proto3" json:"kept,omitempty"`
+	AddOnly         string                 `protobuf:"bytes,6,opt,name=add_only,json=addOnly,proto3" json:"add_only,omitempty"`
+	Sessions        []*SshKeySession       `protobuf:"bytes,7,rep,name=sessions,proto3" json:"sessions,omitempty"`
+	PasswordRoute   bool                   `protobuf:"varint,8,opt,name=password_route,json=passwordRoute,proto3" json:"password_route,omitempty"`
+	BeforeHash      string                 `protobuf:"bytes,9,opt,name=before_hash,json=beforeHash,proto3" json:"before_hash,omitempty"`
+	Challenge       string                 `protobuf:"bytes,10,opt,name=challenge,proto3" json:"challenge,omitempty"`
+	Host            string                 `protobuf:"bytes,11,opt,name=host,proto3" json:"host,omitempty"`
+	Port            uint32                 `protobuf:"varint,12,opt,name=port,proto3" json:"port,omitempty"`
+	CloudInit       bool                   `protobuf:"varint,13,opt,name=cloud_init,json=cloudInit,proto3" json:"cloud_init,omitempty"`
+	Restore         bool                   `protobuf:"varint,14,opt,name=restore,proto3" json:"restore,omitempty"`
+	Address         string                 `protobuf:"bytes,15,opt,name=address,proto3" json:"address,omitempty"`
+	AlternativeKeys []*SshKey              `protobuf:"bytes,16,rep,name=alternative_keys,json=alternativeKeys,proto3" json:"alternative_keys,omitempty"`
+	NewAccess       bool                   `protobuf:"varint,17,opt,name=new_access,json=newAccess,proto3" json:"new_access,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *HostSshKeys) Reset() {
@@ -19187,6 +19198,27 @@ func (x *HostSshKeys) GetCloudInit() bool {
 func (x *HostSshKeys) GetRestore() bool {
 	if x != nil {
 		return x.Restore
+	}
+	return false
+}
+
+func (x *HostSshKeys) GetAddress() string {
+	if x != nil {
+		return x.Address
+	}
+	return ""
+}
+
+func (x *HostSshKeys) GetAlternativeKeys() []*SshKey {
+	if x != nil {
+		return x.AlternativeKeys
+	}
+	return nil
+}
+
+func (x *HostSshKeys) GetNewAccess() bool {
+	if x != nil {
+		return x.NewAccess
 	}
 	return false
 }
@@ -20834,13 +20866,14 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	" \x01(\bR\x0faddWhereMissing\x12%\n" +
 	"\x0epassword_route\x18\v \x01(\bR\rpasswordRoute\"I\n" +
 	"\x1aPlanSshKeyRotationResponse\x12+\n" +
-	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"b\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"x\n" +
 	"\x1bManageSshKeyRotationRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\tserver_id\x18\x02 \x01(\tR\bserverId\x12\x16\n" +
-	"\x06action\x18\x03 \x01(\tR\x06action\"K\n" +
+	"\x06action\x18\x03 \x01(\tR\x06action\x12\x14\n" +
+	"\x05proof\x18\x04 \x01(\tR\x05proof\"K\n" +
 	"\x1cManageSshKeyRotationResponse\x12+\n" +
-	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xd8\x03\n" +
+	"\x06change\x18\x01 \x01(\v2\x13.dockwell.v1.ChangeR\x06change\"\xd1\x04\n" +
 	"\vHostSshKeys\x12\x18\n" +
 	"\aaccount\x18\x01 \x01(\tR\aaccount\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12)\n" +
@@ -20858,7 +20891,11 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x04port\x18\f \x01(\rR\x04port\x12\x1d\n" +
 	"\n" +
 	"cloud_init\x18\r \x01(\bR\tcloudInit\x12\x18\n" +
-	"\arestore\x18\x0e \x01(\bR\arestore\"E\n" +
+	"\arestore\x18\x0e \x01(\bR\arestore\x12\x18\n" +
+	"\aaddress\x18\x0f \x01(\tR\aaddress\x12>\n" +
+	"\x10alternative_keys\x18\x10 \x03(\v2\x13.dockwell.v1.SshKeyR\x0falternativeKeys\x12\x1d\n" +
+	"\n" +
+	"new_access\x18\x11 \x01(\bR\tnewAccess\"E\n" +
 	"\rSshKeySession\x12\x12\n" +
 	"\x04peer\x18\x01 \x01(\tR\x04peer\x12 \n" +
 	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\"\xf5\x01\n" +
@@ -21876,83 +21913,84 @@ var file_dockwell_v1_change_proto_depIdxs = []int32{
 	234, // 283: dockwell.v1.HostSshKeys.removed:type_name -> dockwell.v1.SshKey
 	234, // 284: dockwell.v1.HostSshKeys.kept:type_name -> dockwell.v1.SshKey
 	221, // 285: dockwell.v1.HostSshKeys.sessions:type_name -> dockwell.v1.SshKeySession
-	223, // 286: dockwell.v1.SshKeyProgress.proof:type_name -> dockwell.v1.SshKeyProof
-	227, // 287: dockwell.v1.SshKeyProgress.expiry:type_name -> google.protobuf.Timestamp
-	227, // 288: dockwell.v1.SshKeyProof.started:type_name -> google.protobuf.Timestamp
-	227, // 289: dockwell.v1.SshKeyProof.authenticated:type_name -> google.protobuf.Timestamp
-	194, // 290: dockwell.v1.ChangeService.PlanServerMesh:input_type -> dockwell.v1.PlanServerMeshRequest
-	197, // 291: dockwell.v1.ChangeService.PlanHetznerProject:input_type -> dockwell.v1.PlanHetznerProjectRequest
-	199, // 292: dockwell.v1.ChangeService.PlanProvisionServer:input_type -> dockwell.v1.PlanProvisionServerRequest
-	201, // 293: dockwell.v1.ChangeService.PlanDeleteCloudServer:input_type -> dockwell.v1.PlanDeleteCloudServerRequest
-	203, // 294: dockwell.v1.ChangeService.PlanFleetEntry:input_type -> dockwell.v1.PlanFleetEntryRequest
-	39,  // 295: dockwell.v1.ChangeService.ProposeChange:input_type -> dockwell.v1.ProposeChangeRequest
-	44,  // 296: dockwell.v1.ChangeService.GetChange:input_type -> dockwell.v1.GetChangeRequest
-	46,  // 297: dockwell.v1.ChangeService.ListChanges:input_type -> dockwell.v1.ListChangesRequest
-	48,  // 298: dockwell.v1.ChangeService.ApplyChange:input_type -> dockwell.v1.ApplyChangeRequest
-	49,  // 299: dockwell.v1.ChangeService.RetryFleetMoveCleanup:input_type -> dockwell.v1.RetryFleetMoveCleanupRequest
-	55,  // 300: dockwell.v1.ChangeService.WatchChange:input_type -> dockwell.v1.WatchChangeRequest
-	58,  // 301: dockwell.v1.ChangeService.UndoChange:input_type -> dockwell.v1.UndoChangeRequest
-	51,  // 302: dockwell.v1.ChangeService.ConfirmChange:input_type -> dockwell.v1.ConfirmChangeRequest
-	60,  // 303: dockwell.v1.ChangeService.DiscardChange:input_type -> dockwell.v1.DiscardChangeRequest
-	62,  // 304: dockwell.v1.ChangeService.RestartService:input_type -> dockwell.v1.RestartServiceRequest
-	67,  // 305: dockwell.v1.ChangeService.PlanInstallUpdates:input_type -> dockwell.v1.PlanInstallUpdatesRequest
-	69,  // 306: dockwell.v1.ChangeService.PlanReboot:input_type -> dockwell.v1.PlanRebootRequest
-	207, // 307: dockwell.v1.ChangeService.PlanDockerUpgrade:input_type -> dockwell.v1.PlanDockerUpgradeRequest
-	209, // 308: dockwell.v1.ChangeService.ManageDockerUpgrade:input_type -> dockwell.v1.ManageDockerUpgradeRequest
-	216, // 309: dockwell.v1.ChangeService.PlanSshKeyRotation:input_type -> dockwell.v1.PlanSshKeyRotationRequest
-	218, // 310: dockwell.v1.ChangeService.ManageSshKeyRotation:input_type -> dockwell.v1.ManageSshKeyRotationRequest
-	70,  // 311: dockwell.v1.ChangeService.PlanAgentUpgrade:input_type -> dockwell.v1.PlanAgentUpgradeRequest
-	73,  // 312: dockwell.v1.ChangeService.PlanRemoveServer:input_type -> dockwell.v1.PlanRemoveServerRequest
-	180, // 313: dockwell.v1.ChangeService.PlanHostToolbox:input_type -> dockwell.v1.PlanHostToolboxRequest
-	84,  // 314: dockwell.v1.ChangeService.PlanSystemServiceAction:input_type -> dockwell.v1.PlanSystemServiceActionRequest
-	77,  // 315: dockwell.v1.ChangeService.PlanCordonServer:input_type -> dockwell.v1.PlanCordonServerRequest
-	79,  // 316: dockwell.v1.ChangeService.PlanUncordonServer:input_type -> dockwell.v1.PlanUncordonServerRequest
-	205, // 317: dockwell.v1.ChangeService.PlanFleetPlacement:input_type -> dockwell.v1.PlanFleetPlacementRequest
-	81,  // 318: dockwell.v1.ChangeService.PlanDrainServer:input_type -> dockwell.v1.PlanDrainServerRequest
-	75,  // 319: dockwell.v1.ChangeService.PlanServerLabels:input_type -> dockwell.v1.PlanServerLabelsRequest
-	93,  // 320: dockwell.v1.ChangeService.ListDrift:input_type -> dockwell.v1.ListDriftRequest
-	97,  // 321: dockwell.v1.ChangeService.RevertDrift:input_type -> dockwell.v1.RevertDriftRequest
-	99,  // 322: dockwell.v1.ChangeService.AdoptDrift:input_type -> dockwell.v1.AdoptDriftRequest
-	105, // 323: dockwell.v1.ChangeService.RetryDeployStatus:input_type -> dockwell.v1.RetryDeployStatusRequest
-	196, // 324: dockwell.v1.ChangeService.PlanServerMesh:output_type -> dockwell.v1.PlanServerMeshResponse
-	198, // 325: dockwell.v1.ChangeService.PlanHetznerProject:output_type -> dockwell.v1.PlanHetznerProjectResponse
-	200, // 326: dockwell.v1.ChangeService.PlanProvisionServer:output_type -> dockwell.v1.PlanProvisionServerResponse
-	202, // 327: dockwell.v1.ChangeService.PlanDeleteCloudServer:output_type -> dockwell.v1.PlanDeleteCloudServerResponse
-	204, // 328: dockwell.v1.ChangeService.PlanFleetEntry:output_type -> dockwell.v1.PlanFleetEntryResponse
-	43,  // 329: dockwell.v1.ChangeService.ProposeChange:output_type -> dockwell.v1.ProposeChangeResponse
-	45,  // 330: dockwell.v1.ChangeService.GetChange:output_type -> dockwell.v1.GetChangeResponse
-	47,  // 331: dockwell.v1.ChangeService.ListChanges:output_type -> dockwell.v1.ListChangesResponse
-	54,  // 332: dockwell.v1.ChangeService.ApplyChange:output_type -> dockwell.v1.ApplyChangeResponse
-	50,  // 333: dockwell.v1.ChangeService.RetryFleetMoveCleanup:output_type -> dockwell.v1.RetryFleetMoveCleanupResponse
-	56,  // 334: dockwell.v1.ChangeService.WatchChange:output_type -> dockwell.v1.WatchChangeResponse
-	59,  // 335: dockwell.v1.ChangeService.UndoChange:output_type -> dockwell.v1.UndoChangeResponse
-	52,  // 336: dockwell.v1.ChangeService.ConfirmChange:output_type -> dockwell.v1.ConfirmChangeResponse
-	61,  // 337: dockwell.v1.ChangeService.DiscardChange:output_type -> dockwell.v1.DiscardChangeResponse
-	63,  // 338: dockwell.v1.ChangeService.RestartService:output_type -> dockwell.v1.RestartServiceResponse
-	68,  // 339: dockwell.v1.ChangeService.PlanInstallUpdates:output_type -> dockwell.v1.PlanInstallUpdatesResponse
-	72,  // 340: dockwell.v1.ChangeService.PlanReboot:output_type -> dockwell.v1.PlanRebootResponse
-	208, // 341: dockwell.v1.ChangeService.PlanDockerUpgrade:output_type -> dockwell.v1.PlanDockerUpgradeResponse
-	210, // 342: dockwell.v1.ChangeService.ManageDockerUpgrade:output_type -> dockwell.v1.ManageDockerUpgradeResponse
-	217, // 343: dockwell.v1.ChangeService.PlanSshKeyRotation:output_type -> dockwell.v1.PlanSshKeyRotationResponse
-	219, // 344: dockwell.v1.ChangeService.ManageSshKeyRotation:output_type -> dockwell.v1.ManageSshKeyRotationResponse
-	71,  // 345: dockwell.v1.ChangeService.PlanAgentUpgrade:output_type -> dockwell.v1.PlanAgentUpgradeResponse
-	74,  // 346: dockwell.v1.ChangeService.PlanRemoveServer:output_type -> dockwell.v1.PlanRemoveServerResponse
-	181, // 347: dockwell.v1.ChangeService.PlanHostToolbox:output_type -> dockwell.v1.PlanHostToolboxResponse
-	85,  // 348: dockwell.v1.ChangeService.PlanSystemServiceAction:output_type -> dockwell.v1.PlanSystemServiceActionResponse
-	78,  // 349: dockwell.v1.ChangeService.PlanCordonServer:output_type -> dockwell.v1.PlanCordonServerResponse
-	80,  // 350: dockwell.v1.ChangeService.PlanUncordonServer:output_type -> dockwell.v1.PlanUncordonServerResponse
-	206, // 351: dockwell.v1.ChangeService.PlanFleetPlacement:output_type -> dockwell.v1.PlanFleetPlacementResponse
-	82,  // 352: dockwell.v1.ChangeService.PlanDrainServer:output_type -> dockwell.v1.PlanDrainServerResponse
-	76,  // 353: dockwell.v1.ChangeService.PlanServerLabels:output_type -> dockwell.v1.PlanServerLabelsResponse
-	94,  // 354: dockwell.v1.ChangeService.ListDrift:output_type -> dockwell.v1.ListDriftResponse
-	98,  // 355: dockwell.v1.ChangeService.RevertDrift:output_type -> dockwell.v1.RevertDriftResponse
-	100, // 356: dockwell.v1.ChangeService.AdoptDrift:output_type -> dockwell.v1.AdoptDriftResponse
-	106, // 357: dockwell.v1.ChangeService.RetryDeployStatus:output_type -> dockwell.v1.RetryDeployStatusResponse
-	324, // [324:358] is the sub-list for method output_type
-	290, // [290:324] is the sub-list for method input_type
-	290, // [290:290] is the sub-list for extension type_name
-	290, // [290:290] is the sub-list for extension extendee
-	0,   // [0:290] is the sub-list for field type_name
+	234, // 286: dockwell.v1.HostSshKeys.alternative_keys:type_name -> dockwell.v1.SshKey
+	223, // 287: dockwell.v1.SshKeyProgress.proof:type_name -> dockwell.v1.SshKeyProof
+	227, // 288: dockwell.v1.SshKeyProgress.expiry:type_name -> google.protobuf.Timestamp
+	227, // 289: dockwell.v1.SshKeyProof.started:type_name -> google.protobuf.Timestamp
+	227, // 290: dockwell.v1.SshKeyProof.authenticated:type_name -> google.protobuf.Timestamp
+	194, // 291: dockwell.v1.ChangeService.PlanServerMesh:input_type -> dockwell.v1.PlanServerMeshRequest
+	197, // 292: dockwell.v1.ChangeService.PlanHetznerProject:input_type -> dockwell.v1.PlanHetznerProjectRequest
+	199, // 293: dockwell.v1.ChangeService.PlanProvisionServer:input_type -> dockwell.v1.PlanProvisionServerRequest
+	201, // 294: dockwell.v1.ChangeService.PlanDeleteCloudServer:input_type -> dockwell.v1.PlanDeleteCloudServerRequest
+	203, // 295: dockwell.v1.ChangeService.PlanFleetEntry:input_type -> dockwell.v1.PlanFleetEntryRequest
+	39,  // 296: dockwell.v1.ChangeService.ProposeChange:input_type -> dockwell.v1.ProposeChangeRequest
+	44,  // 297: dockwell.v1.ChangeService.GetChange:input_type -> dockwell.v1.GetChangeRequest
+	46,  // 298: dockwell.v1.ChangeService.ListChanges:input_type -> dockwell.v1.ListChangesRequest
+	48,  // 299: dockwell.v1.ChangeService.ApplyChange:input_type -> dockwell.v1.ApplyChangeRequest
+	49,  // 300: dockwell.v1.ChangeService.RetryFleetMoveCleanup:input_type -> dockwell.v1.RetryFleetMoveCleanupRequest
+	55,  // 301: dockwell.v1.ChangeService.WatchChange:input_type -> dockwell.v1.WatchChangeRequest
+	58,  // 302: dockwell.v1.ChangeService.UndoChange:input_type -> dockwell.v1.UndoChangeRequest
+	51,  // 303: dockwell.v1.ChangeService.ConfirmChange:input_type -> dockwell.v1.ConfirmChangeRequest
+	60,  // 304: dockwell.v1.ChangeService.DiscardChange:input_type -> dockwell.v1.DiscardChangeRequest
+	62,  // 305: dockwell.v1.ChangeService.RestartService:input_type -> dockwell.v1.RestartServiceRequest
+	67,  // 306: dockwell.v1.ChangeService.PlanInstallUpdates:input_type -> dockwell.v1.PlanInstallUpdatesRequest
+	69,  // 307: dockwell.v1.ChangeService.PlanReboot:input_type -> dockwell.v1.PlanRebootRequest
+	207, // 308: dockwell.v1.ChangeService.PlanDockerUpgrade:input_type -> dockwell.v1.PlanDockerUpgradeRequest
+	209, // 309: dockwell.v1.ChangeService.ManageDockerUpgrade:input_type -> dockwell.v1.ManageDockerUpgradeRequest
+	216, // 310: dockwell.v1.ChangeService.PlanSshKeyRotation:input_type -> dockwell.v1.PlanSshKeyRotationRequest
+	218, // 311: dockwell.v1.ChangeService.ManageSshKeyRotation:input_type -> dockwell.v1.ManageSshKeyRotationRequest
+	70,  // 312: dockwell.v1.ChangeService.PlanAgentUpgrade:input_type -> dockwell.v1.PlanAgentUpgradeRequest
+	73,  // 313: dockwell.v1.ChangeService.PlanRemoveServer:input_type -> dockwell.v1.PlanRemoveServerRequest
+	180, // 314: dockwell.v1.ChangeService.PlanHostToolbox:input_type -> dockwell.v1.PlanHostToolboxRequest
+	84,  // 315: dockwell.v1.ChangeService.PlanSystemServiceAction:input_type -> dockwell.v1.PlanSystemServiceActionRequest
+	77,  // 316: dockwell.v1.ChangeService.PlanCordonServer:input_type -> dockwell.v1.PlanCordonServerRequest
+	79,  // 317: dockwell.v1.ChangeService.PlanUncordonServer:input_type -> dockwell.v1.PlanUncordonServerRequest
+	205, // 318: dockwell.v1.ChangeService.PlanFleetPlacement:input_type -> dockwell.v1.PlanFleetPlacementRequest
+	81,  // 319: dockwell.v1.ChangeService.PlanDrainServer:input_type -> dockwell.v1.PlanDrainServerRequest
+	75,  // 320: dockwell.v1.ChangeService.PlanServerLabels:input_type -> dockwell.v1.PlanServerLabelsRequest
+	93,  // 321: dockwell.v1.ChangeService.ListDrift:input_type -> dockwell.v1.ListDriftRequest
+	97,  // 322: dockwell.v1.ChangeService.RevertDrift:input_type -> dockwell.v1.RevertDriftRequest
+	99,  // 323: dockwell.v1.ChangeService.AdoptDrift:input_type -> dockwell.v1.AdoptDriftRequest
+	105, // 324: dockwell.v1.ChangeService.RetryDeployStatus:input_type -> dockwell.v1.RetryDeployStatusRequest
+	196, // 325: dockwell.v1.ChangeService.PlanServerMesh:output_type -> dockwell.v1.PlanServerMeshResponse
+	198, // 326: dockwell.v1.ChangeService.PlanHetznerProject:output_type -> dockwell.v1.PlanHetznerProjectResponse
+	200, // 327: dockwell.v1.ChangeService.PlanProvisionServer:output_type -> dockwell.v1.PlanProvisionServerResponse
+	202, // 328: dockwell.v1.ChangeService.PlanDeleteCloudServer:output_type -> dockwell.v1.PlanDeleteCloudServerResponse
+	204, // 329: dockwell.v1.ChangeService.PlanFleetEntry:output_type -> dockwell.v1.PlanFleetEntryResponse
+	43,  // 330: dockwell.v1.ChangeService.ProposeChange:output_type -> dockwell.v1.ProposeChangeResponse
+	45,  // 331: dockwell.v1.ChangeService.GetChange:output_type -> dockwell.v1.GetChangeResponse
+	47,  // 332: dockwell.v1.ChangeService.ListChanges:output_type -> dockwell.v1.ListChangesResponse
+	54,  // 333: dockwell.v1.ChangeService.ApplyChange:output_type -> dockwell.v1.ApplyChangeResponse
+	50,  // 334: dockwell.v1.ChangeService.RetryFleetMoveCleanup:output_type -> dockwell.v1.RetryFleetMoveCleanupResponse
+	56,  // 335: dockwell.v1.ChangeService.WatchChange:output_type -> dockwell.v1.WatchChangeResponse
+	59,  // 336: dockwell.v1.ChangeService.UndoChange:output_type -> dockwell.v1.UndoChangeResponse
+	52,  // 337: dockwell.v1.ChangeService.ConfirmChange:output_type -> dockwell.v1.ConfirmChangeResponse
+	61,  // 338: dockwell.v1.ChangeService.DiscardChange:output_type -> dockwell.v1.DiscardChangeResponse
+	63,  // 339: dockwell.v1.ChangeService.RestartService:output_type -> dockwell.v1.RestartServiceResponse
+	68,  // 340: dockwell.v1.ChangeService.PlanInstallUpdates:output_type -> dockwell.v1.PlanInstallUpdatesResponse
+	72,  // 341: dockwell.v1.ChangeService.PlanReboot:output_type -> dockwell.v1.PlanRebootResponse
+	208, // 342: dockwell.v1.ChangeService.PlanDockerUpgrade:output_type -> dockwell.v1.PlanDockerUpgradeResponse
+	210, // 343: dockwell.v1.ChangeService.ManageDockerUpgrade:output_type -> dockwell.v1.ManageDockerUpgradeResponse
+	217, // 344: dockwell.v1.ChangeService.PlanSshKeyRotation:output_type -> dockwell.v1.PlanSshKeyRotationResponse
+	219, // 345: dockwell.v1.ChangeService.ManageSshKeyRotation:output_type -> dockwell.v1.ManageSshKeyRotationResponse
+	71,  // 346: dockwell.v1.ChangeService.PlanAgentUpgrade:output_type -> dockwell.v1.PlanAgentUpgradeResponse
+	74,  // 347: dockwell.v1.ChangeService.PlanRemoveServer:output_type -> dockwell.v1.PlanRemoveServerResponse
+	181, // 348: dockwell.v1.ChangeService.PlanHostToolbox:output_type -> dockwell.v1.PlanHostToolboxResponse
+	85,  // 349: dockwell.v1.ChangeService.PlanSystemServiceAction:output_type -> dockwell.v1.PlanSystemServiceActionResponse
+	78,  // 350: dockwell.v1.ChangeService.PlanCordonServer:output_type -> dockwell.v1.PlanCordonServerResponse
+	80,  // 351: dockwell.v1.ChangeService.PlanUncordonServer:output_type -> dockwell.v1.PlanUncordonServerResponse
+	206, // 352: dockwell.v1.ChangeService.PlanFleetPlacement:output_type -> dockwell.v1.PlanFleetPlacementResponse
+	82,  // 353: dockwell.v1.ChangeService.PlanDrainServer:output_type -> dockwell.v1.PlanDrainServerResponse
+	76,  // 354: dockwell.v1.ChangeService.PlanServerLabels:output_type -> dockwell.v1.PlanServerLabelsResponse
+	94,  // 355: dockwell.v1.ChangeService.ListDrift:output_type -> dockwell.v1.ListDriftResponse
+	98,  // 356: dockwell.v1.ChangeService.RevertDrift:output_type -> dockwell.v1.RevertDriftResponse
+	100, // 357: dockwell.v1.ChangeService.AdoptDrift:output_type -> dockwell.v1.AdoptDriftResponse
+	106, // 358: dockwell.v1.ChangeService.RetryDeployStatus:output_type -> dockwell.v1.RetryDeployStatusResponse
+	325, // [325:359] is the sub-list for method output_type
+	291, // [291:325] is the sub-list for method input_type
+	291, // [291:291] is the sub-list for extension type_name
+	291, // [291:291] is the sub-list for extension extendee
+	0,   // [0:291] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_change_proto_init() }

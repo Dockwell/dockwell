@@ -124,7 +124,7 @@ On **Servers**, select servers, choose **Run fleet action**, then **Rotate an SS
 - **Add** grants access permanently without removing anything. Paste a single OpenSSH public key or choose its `.pub` file. Use Ed25519, ECDSA, a FIDO key or RSA with at least 2048 bits. Keep the private key on your device.
 - **Remove** asks you to name an unrestricted key to keep. On a single server, **SSH → Keys** also lets you rely on an existing password-only sign-in route. Another unrestricted key must still remain.
 
-Replace and Remove start with one server. Keep your existing session open and check the account, fingerprints and skipped servers in the plan. When a server waits for proof, copy its command, substitute your local identity path and run it from the address you intend to use. Each login proves only that path to that server. A server without trustworthy sshd journal entries or where a key alone cannot sign in can only take Add through the fleet proof flow. Rotate externally managed keys at their source.
+Replace and Remove start with one server. Keep your existing session open and check the account, fingerprints and skipped servers in the plan. When a server waits for proof, copy the Dockwell command and run it on your computer. To use SSH directly, expand the server’s SSH command and enter your local key path before copying. Each login proves only that path to that server. A server without trustworthy sshd journal entries or where a key alone cannot sign in can only take Add through the fleet proof flow. Rotate externally managed keys at their source.
 
 You can start from the CLI and open its link in the signed-in panel to review and approve the change.
 
@@ -133,9 +133,13 @@ dockwell servers rotate-ssh-key --selector pool:web --account deploy \
   --replace SHA256:OLD_FINGERPRINT --key ~/.ssh/deploy.pub --batch 2 --pause 30s
 ```
 
-Use `--new` with a new filename to run your local `ssh-keygen`. After approval, enter the change ID when prompted or run `dockwell servers rotate-ssh-key --change ID --prove --key ~/.ssh/deploy.pub`. The CLI offers only that identity. Omit the file to use the matching key from your SSH agent. Use `--prove=false` to run the panel commands yourself. Check that each server name resolves from your machine.
+Use `--new` with a new filename to run your local `ssh-keygen`. After approval, enter the change ID when prompted or run `dockwell servers rotate-ssh-key --change ID --prove --key ~/.ssh/deploy.pub`. The CLI offers only that identity. Omit the file to use the matching key from your SSH agent. Use `--prove=false` to run the panel commands yourself. The command uses the reviewed IP address and displays the server name. Check the address before signing in, especially behind NAT.
 
-**Skip** backs out one pending login. **Stop rotation** backs out pending keys and leaves committed servers alone. A pending replacement expires in sshd even while the agent is offline. If someone edited the file, check the warning under **SSH → Keys** and remove the expired line by hand. **Undo** checks that the file still matches the last write. Reversing a replacement restores the original lines, including their options, and requires another fresh login before the replacement comes off.
+If sshd reads keys from both default files, move any keys in `authorized_keys2` into `authorized_keys` before replacing or removing a key. The first line matching the key you keep must have no options. For Add and Replace, the agent checks the new key with sshd on IPv4 loopback.
+
+**Skip** backs out one pending login. **Stop rotation** backs out pending keys and leaves committed servers alone. A pending replacement expires in sshd even while the agent is offline. If someone edited the file, check the warning under **SSH → Keys** and remove the expired line by hand. If the final check fails after commit, the account stays reserved. In **SSH → Keys**, select the account and check the login rules and key file. **Retry** repeats the final checks and finishes the removal if they pass. **Release** leaves the file unchanged and ends the reservation. Both actions require a passkey.
+
+**Undo** checks that the file still matches the last write. To undo an Add, sign in with any remaining unrestricted key listed in the plan. Reversing a replacement restores the original lines, including their options, and requires another fresh login before the replacement comes off.
 
 ## Run an app on several servers
 

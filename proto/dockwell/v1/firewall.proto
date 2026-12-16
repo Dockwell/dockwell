@@ -825,6 +825,8 @@ message ListServerSshKeysResponse {
   repeated SshKey keys = 2;
   string expired_key = 768;
   string add_only = 769;
+  // A failed removal waiting for a decision on this account.
+  string held_change = 760;
   string account = 3;
 }
 

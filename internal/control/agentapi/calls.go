@@ -585,6 +585,13 @@ func (a *Agents) open(server, name string, hello *agentv1.Hello, send func(*agen
 	if len(peers) > 0 {
 		s.serial, s.peerAddress = peers[0].serial, peers[0].addr
 	}
+	if s.peerAddress.IsGlobalUnicast() {
+		s.sshAddress = s.peerAddress.String()
+	} else {
+		// The embedded agent connects over loopback. Its outbound
+		// interface is a better fallback for a remote SSH client.
+		s.sshAddress = hello.GetInventory().GetOutboundAddress()
+	}
 	s.setKinds(hello.GetKinds(), hello.GetUnavailable())
 	if d := hello.GetDesired(); d != nil {
 		s.keeps, s.cache, s.held = true, d.GetCache(), make(map[resource.Ref]int64, len(d.GetHeld()))
@@ -706,6 +713,7 @@ func (a *Agents) connected(server string) {
 // Session is one stream to a server's agent, and the calls waiting on it.
 type Session struct {
 	peerAddress netip.Addr
+	sshAddress  string
 	serial      string
 	agents      *Agents
 	server      string
@@ -3147,6 +3155,11 @@ func (s *Session) RotateSSHKeys(ctx context.Context, ref resource.Ref, q *agentv
 	}
 	if reply.GetSshKeys() == nil {
 		return nil, errors.New("the agent returned no SSH key receipt. Check its version and connection")
+	}
+	// With no current SSH session the stream still identifies the server
+	// independently of its display name. An explicitly set address wins.
+	if u := reply.GetSshKeys().GetRotation().GetReviewed(); q.Change == "" && u != nil && u.Address == "" {
+		u.Address = s.sshAddress
 	}
 	return reply.GetSshKeys(), nil
 }

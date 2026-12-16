@@ -972,6 +972,12 @@ func (s *Server) CompressWithRecord(ctx context.Context, paths []string, archive
 			failJob(compressError(prep.dst.where, prep.bw, serr))
 			return
 		}
+		release, blocked := s.holdKeyFiles(prep.dst)
+		if blocked != nil {
+			failJob(blocked)
+			return
+		}
+		defer release()
 		ownWithMode(prep.tmpFd, &prep.dst.w.st, prep.archiveMode)
 		if rerr := unix.Renameat2(prep.dst.dir(), prep.tmpName, prep.dst.dir(), prep.dst.name, unix.RENAME_NOREPLACE); rerr != nil {
 			if errors.Is(rerr, unix.EEXIST) {
