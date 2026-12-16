@@ -19278,14 +19278,16 @@ func (x *SshKeySession) GetFingerprint() string {
 
 // SshKeyProgress is a durable step receipt without key material.
 type SshKeyProgress struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Phase         string                 `protobuf:"bytes,1,opt,name=phase,proto3" json:"phase,omitempty"`
-	Hash          string                 `protobuf:"bytes,2,opt,name=hash,proto3" json:"hash,omitempty"`
-	Proof         *SshKeyProof           `protobuf:"bytes,3,opt,name=proof,proto3" json:"proof,omitempty"`
-	Expiry        *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=expiry,proto3" json:"expiry,omitempty"`
-	Command       string                 `protobuf:"bytes,5,opt,name=command,proto3" json:"command,omitempty"`
-	Problem       string                 `protobuf:"bytes,6,opt,name=problem,proto3" json:"problem,omitempty"`
-	WriteHashes   []string               `protobuf:"bytes,7,rep,name=write_hashes,json=writeHashes,proto3" json:"write_hashes,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Phase       string                 `protobuf:"bytes,1,opt,name=phase,proto3" json:"phase,omitempty"`
+	Hash        string                 `protobuf:"bytes,2,opt,name=hash,proto3" json:"hash,omitempty"`
+	Proof       *SshKeyProof           `protobuf:"bytes,3,opt,name=proof,proto3" json:"proof,omitempty"`
+	Expiry      *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=expiry,proto3" json:"expiry,omitempty"`
+	Command     string                 `protobuf:"bytes,5,opt,name=command,proto3" json:"command,omitempty"`
+	Problem     string                 `protobuf:"bytes,6,opt,name=problem,proto3" json:"problem,omitempty"`
+	WriteHashes []string               `protobuf:"bytes,7,rep,name=write_hashes,json=writeHashes,proto3" json:"write_hashes,omitempty"`
+	// Phase of the receipt when the operator chose Retry or Release.
+	RecoveryPhase string `protobuf:"bytes,8,opt,name=recovery_phase,json=recoveryPhase,proto3" json:"recovery_phase,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -19367,6 +19369,13 @@ func (x *SshKeyProgress) GetWriteHashes() []string {
 		return x.WriteHashes
 	}
 	return nil
+}
+
+func (x *SshKeyProgress) GetRecoveryPhase() string {
+	if x != nil {
+		return x.RecoveryPhase
+	}
+	return ""
 }
 
 // SshKeyProof ties the challenge process to the socket and the journal.
@@ -20898,7 +20907,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"new_access\x18\x11 \x01(\bR\tnewAccess\"E\n" +
 	"\rSshKeySession\x12\x12\n" +
 	"\x04peer\x18\x01 \x01(\tR\x04peer\x12 \n" +
-	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\"\xf5\x01\n" +
+	"\vfingerprint\x18\x02 \x01(\tR\vfingerprint\"\x9c\x02\n" +
 	"\x0eSshKeyProgress\x12\x14\n" +
 	"\x05phase\x18\x01 \x01(\tR\x05phase\x12\x12\n" +
 	"\x04hash\x18\x02 \x01(\tR\x04hash\x12.\n" +
@@ -20906,7 +20915,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x06expiry\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x06expiry\x12\x18\n" +
 	"\acommand\x18\x05 \x01(\tR\acommand\x12\x18\n" +
 	"\aproblem\x18\x06 \x01(\tR\aproblem\x12!\n" +
-	"\fwrite_hashes\x18\a \x03(\tR\vwriteHashes\"\xb9\x02\n" +
+	"\fwrite_hashes\x18\a \x03(\tR\vwriteHashes\x12%\n" +
+	"\x0erecovery_phase\x18\b \x01(\tR\rrecoveryPhase\"\xb9\x02\n" +
 	"\vSshKeyProof\x12\x18\n" +
 	"\aaccount\x18\x01 \x01(\tR\aaccount\x12\x12\n" +
 	"\x04peer\x18\x02 \x01(\tR\x04peer\x12\x1a\n" +

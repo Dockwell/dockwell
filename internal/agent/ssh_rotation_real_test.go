@@ -73,6 +73,15 @@ CMD ["/bin/sh","-ec","test -w /sys/fs/cgroup/cgroup.controllers || mount -o remo
  # The fixture makes many intentionally failed logins from one IP.
  if sshd -T | grep -q '^persourcepenalties '; then echo 'PerSourcePenalties no' >>/etc/ssh/sshd_config.d/01-test.conf; fi
  systemctl restart ssh
+ # Pin the fixture's own public host key for every client, including the
+ # long-lived session. Older clients may not create root's ~/.ssh on login.
+ sed 's/^/127.0.0.1 /' /etc/ssh/ssh_host_ed25519_key.pub >/run/fixture-known-hosts
+ cat >/usr/local/bin/fixture-ssh <<'EOF'
+#!/bin/sh
+exec ssh -F /dev/null -o BatchMode=yes -o HostKeyAlgorithms=ssh-ed25519 \
+  -o UserKnownHostsFile=/run/fixture-known-hosts -o StrictHostKeyChecking=yes "$@"
+EOF
+ chmod 700 /usr/local/bin/fixture-ssh
  for key in old new other1 other2 other3; do ssh-keygen -q -t ed25519 -N '' -f "/run/$key"; done
  install -d -m700 -o deploy /home/deploy/.ssh
  install -m600 -o deploy /run/old.pub /home/deploy/.ssh/authorized_keys
@@ -118,7 +127,7 @@ func exerciseOpenSSH(t *testing.T) {
 	if plan := rotationPlan(t, r, &wire.SshKeyRotation{Request: &v1.PlanSshKeyRotationRequest{Account: "deploy", PublicKey: newKey}}); plan.Reviewed.AddOnly == "" {
 		t.Fatal("trusted auth.log alone")
 	}
-	run("ssh -F none -o StrictHostKeyChecking=accept-new -i /run/old deploy@127.0.0.1 true && journalctl --sync")
+	run("/usr/local/bin/fixture-ssh -o IdentitiesOnly=yes -i /run/old deploy@127.0.0.1 true && journalctl --sync")
 	rotationPlan(t, r, ask)
 	if supportsExpiry("OpenSSH_8.1p1") || !supportsExpiry(r.version(ctx)) {
 		t.Fatal("wrong expiry version boundary")
@@ -165,7 +174,7 @@ func exerciseOpenSSH(t *testing.T) {
 	}
 	run("cat /run/old.pub >" + file)
 	login := func(ctx context.Context, key, command string) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, "ssh", "-F", "none", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-i", "/run/"+key, "deploy@127.0.0.1", command)
+		cmd := exec.CommandContext(ctx, "/usr/local/bin/fixture-ssh", "-o", "IdentitiesOnly=yes", "-i", "/run/"+key, "deploy@127.0.0.1", command)
 		cmd.Stderr = os.Stderr
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
@@ -199,9 +208,9 @@ func exerciseOpenSSH(t *testing.T) {
 	run(`eval "$(ssh-agent -s)"
  trap 'ssh-agent -k' EXIT
  ssh-add /run/other1 /run/other2 /run/other3 /run/new
- if ssh -F none -o BatchMode=yes deploy@127.0.0.1 true 2>/run/attempt; then exit 1; fi
+ if /usr/local/bin/fixture-ssh deploy@127.0.0.1 true 2>/run/attempt; then exit 1; fi
  grep -i 'too many authentication failures' /run/attempt
- ssh -F none -o BatchMode=yes -o IdentitiesOnly=yes -i /run/new.pub deploy@127.0.0.1 true`)
+ /usr/local/bin/fixture-ssh -o IdentitiesOnly=yes -i /run/new.pub deploy@127.0.0.1 true`)
 	prove := func(q *wire.SshKeyRotation, key string) *v1.SshKeyProgress {
 		time.Sleep(100 * time.Millisecond)
 		login(ctx, key, fmt.Sprintf("exec /bin/sh -c '%s' %s", sshProofScript, q.Reviewed.Challenge))
@@ -227,6 +236,7 @@ func exerciseOpenSSH(t *testing.T) {
 			// Once committed, Stop cannot take the proven key back off.
 			q.Operation = "cancel"
 			advanceKeys(t, restart(), q, "removed")
+			q.Operation = "ack"
 			return advanceKeys(t, restart(), q, "removed")
 		}
 		t.Fatalf("proof missing: %s", run("journalctl -u ssh -n 20 --no-pager"))
@@ -258,6 +268,8 @@ func exerciseOpenSSH(t *testing.T) {
 	remove.Request.Remove, remove.Request.Keep, remove.Request.PasswordRoute = remove.Request.Keep, "", true
 	password := rotationPlan(t, r, remove)
 	password.Change = "password"
+	advanceKeys(t, r, password, "removed")
+	password.Operation = "ack"
 	advanceKeys(t, r, password, "removed")
 	if run("cat "+file) != old {
 		t.Fatal("password route lost the wrong key")
@@ -292,8 +304,9 @@ func exerciseOpenSSH(t *testing.T) {
 		t.Fatal(err)
 	}
 	run("printf '%s' '" + old + string(rec.Pending) + "# outside edit\n' >" + file)
-	if err := exec.CommandContext(ctx, "ssh", "-F", "none", "-o", "BatchMode=yes", "-i", "/run/new", "deploy@127.0.0.1", "true").Run(); err == nil {
-		t.Fatal("sshd accepted expired key")
+	out, err := exec.CommandContext(ctx, "/usr/local/bin/fixture-ssh", "-o", "IdentitiesOnly=yes", "-i", "/run/new", "deploy@127.0.0.1", "true").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "Permission denied") {
+		t.Fatalf("expected an authentication failure for the expired key, got %v: %s", err, out)
 	}
 	advanceKeys(t, r, expired, "expired")
 	if r.expiredWarning("deploy", parseSSHKeys([]byte(run("cat "+file)))) == "" {

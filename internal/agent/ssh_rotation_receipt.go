@@ -31,7 +31,7 @@ type rotationReceipt struct {
 	Addresses     []string
 	Intent, After string
 	Pending       []byte
-	// Held requires an explicit decision. Keep a completed retry visible
+	// Held requires an explicit decision. Keep every completed removal visible
 	// until control confirms that it recorded the removal and its audit.
 	Held bool
 }
@@ -114,10 +114,21 @@ func (r *sshReader) holdKeyFiles(accounts []string) (func(), error) {
 func (r *sshReader) expiredWarning(account string, keys []authorizedKey) string {
 	var warning string
 	_ = r.eachRotation(func(rec *rotationReceipt) error {
-		if (rec.Progress.Phase == "expired" || rec.Progress.Phase == "cancelled") && rec.Request.Reviewed.Account == account && rec.Progress.Problem != "" && slices.ContainsFunc(keys, func(k authorizedKey) bool {
+		p := rec.Progress
+		if rec.Request.Reviewed.Account != account || len(rec.Pending) == 0 {
+			return nil
+		}
+		var problem string
+		switch {
+		case p.Phase == "expired" || p.Phase == "cancelled":
+			problem = p.Problem
+		case p.Phase == "released" && p.RecoveryPhase == "committed":
+			problem = "The temporary key remains in authorized_keys with its original expiry. Remove its line before planning another replacement"
+		}
+		if problem != "" && slices.ContainsFunc(keys, func(k authorizedKey) bool {
 			return k.key != nil && bytes.Contains(rec.Pending, k.raw)
 		}) {
-			warning = rec.Progress.Problem
+			warning = problem
 		}
 		return nil
 	})
@@ -164,6 +175,25 @@ func (r *sshReader) lockRotation(account, change string) (func(), error) {
 	return release, nil
 }
 
+// OpenSSH before 8.7 parses local expiry-time with tm_isdst set to zero.
+// During daylight saving time, use the adjacent standard offset for that instant.
+func sshExpiryTime(version string, expiry time.Time) string {
+	const layout = "20060102150405"
+	if openSSHAtLeast8(version, 7) {
+		return expiry.UTC().Format(layout + "Z")
+	}
+	if expiry.IsDST() {
+		start, end := expiry.ZoneBounds()
+		for _, standard := range []time.Time{start.Add(-time.Second), end} {
+			if !standard.IsZero() && !standard.IsDST() {
+				_, offset := standard.Zone()
+				return expiry.In(time.FixedZone("", offset)).Format(layout)
+			}
+		}
+	}
+	return expiry.Format(layout)
+}
+
 func (r *sshReader) startRotation(ctx context.Context, q *wire.SshKeyRotation, a sshAccount) (*rotationReceipt, error) {
 	u := q.Reviewed
 	if err := os.MkdirAll(r.rotations, 0o700); err != nil {
@@ -192,12 +222,13 @@ func (r *sshReader) startRotation(ctx context.Context, q *wire.SshKeyRotation, a
 		rec.Addresses = rotationListeners(settings, u.Port)
 	}
 	if u.Mode == "replace" {
-		if !supportsExpiry(r.version(ctx)) || len(q.Add) == 0 || !u.Restore && len(q.Add) != 1 || rec.Progress.Expiry == nil {
+		version := r.version(ctx)
+		if !supportsExpiry(version) || len(q.Add) == 0 || !u.Restore && len(q.Add) != 1 || rec.Progress.Expiry == nil {
 			return nil, errors.New("replacing a key requires OpenSSH 8.2 and a pending public key")
 		}
 		// Undo can restore several lines with distinct restrictions. Bound every
 		// temporary grant in sshd, then restore the sealed bytes at commit.
-		expiry := rec.Progress.Expiry.AsTime().Local().Format("20060102150405")
+		expiry := sshExpiryTime(version, rec.Progress.Expiry.AsTime().Local())
 		for _, line := range q.Add {
 			k := parseSSHKeys(line)[0]
 			if k.key == nil {
@@ -218,6 +249,9 @@ func (r *sshReader) startRotation(ctx context.Context, q *wire.SshKeyRotation, a
 func (rec *rotationReceipt) advanceIntent() {
 	p := rec.Progress
 	p.Phase, p.Hash = rec.Intent, rec.After
+	if p.Phase == "removed" {
+		rec.Held = true
+	}
 	p.WriteHashes = append(p.WriteHashes, p.Hash)
 	rec.Intent, rec.After = "", ""
 }
@@ -312,7 +346,7 @@ func (r *sshReader) advanceRotation(ctx context.Context, q *wire.SshKeyRotation)
 			if !sameRotation(rec.Request, q) {
 				return nil, errors.New("SSH rotation does not match its original receipt")
 			}
-			if rec.finished() && q.Operation != "ack" {
+			if rec.finished() && (q.Operation != "ack" || rec.Progress.Phase == "removed" && !rec.Held) {
 				return rec.Progress, nil
 			}
 			observed = rec.Progress.Phase
@@ -348,6 +382,7 @@ func (r *sshReader) advanceRotation(ctx context.Context, q *wire.SshKeyRotation)
 				case current.Progress.Phase == "committed" || current.Progress.Phase == "permanent":
 					// Latch a failed final check before the next poll or restart.
 					current.Held = true
+					current.Progress.RecoveryPhase = ""
 					err = errors.Join(err, r.saveRotation(current))
 				case current.expired(time.Now()) || q.Operation == "abort" || q.Operation == "cancel":
 					// An unsafe or inaccessible file must never be rewritten
@@ -404,6 +439,9 @@ func (r *sshReader) advanceLocked(ctx context.Context, q *wire.SshKeyRotation, o
 		if !rec.Held || !committed {
 			return nil, errors.New("the SSH key change is not waiting for recovery")
 		}
+		if q.Operation == "retry" && p.RecoveryPhase == "" {
+			p.RecoveryPhase = p.Phase
+		}
 	case "abort":
 		if committed {
 			rec.Held = true
@@ -414,9 +452,8 @@ func (r *sshReader) advanceLocked(ctx context.Context, q *wire.SshKeyRotation, o
 			return p, nil
 		}
 	}
-	// Release is a receipt-only operation unless a crash interrupted
-	// the removal itself. In that case first reconcile its write hash.
-	if q.Operation == "release" && rec.Intent != "removed" {
+	// Reconcile a crash during either write before reporting what Release kept.
+	if q.Operation == "release" && rec.Intent == "" {
 		return r.releaseRotation(rec)
 	}
 	expired := rec.expired(time.Now())
@@ -533,12 +570,18 @@ func (r *sshReader) advanceLocked(ctx context.Context, q *wire.SshKeyRotation, o
 		}
 		p.Phase = "committed"
 	case "committed":
+		if u.Mode == "replace" && (p.Expiry == nil || !time.Now().Before(p.Expiry.AsTime())) {
+			return nil, errors.New("the temporary SSH key expired. Release the reservation, remove the expired line and plan a replacement to prove a fresh login")
+		}
 		permanent := permanentKeys(rec, data)
 		if !bytes.Equal(permanent, data) {
 			return nil, r.rotationWrite(rec, dir, a, data, permanent, "permanent")
 		}
 		p.Phase = "permanent"
 	case "permanent":
+		if q.Operation == "retry" && u.Mode == "replace" && (p.Expiry == nil || !time.Now().Before(p.Expiry.AsTime())) {
+			return nil, errors.New("the login proof expired. Release the reservation and plan removal again to prove a fresh login with the permanent key")
+		}
 		after, err := r.checkRemoval(ctx, a, rec, data)
 		if err != nil {
 			return nil, err
@@ -551,6 +594,7 @@ func (r *sshReader) advanceLocked(ctx context.Context, q *wire.SshKeyRotation, o
 }
 
 func (r *sshReader) releaseRotation(rec *rotationReceipt) (*v1.SshKeyProgress, error) {
+	rec.Progress.RecoveryPhase = rec.Progress.Phase
 	rec.Progress.Phase, rec.Held, rec.Intent, rec.After = "released", false, "", ""
 	return rec.Progress, r.saveRotation(rec)
 }

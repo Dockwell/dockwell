@@ -2,6 +2,7 @@
 
 import { create } from "@bufbuild/protobuf";
 import { ServerSshSchema } from "@dockwell/api";
+import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
@@ -17,26 +18,38 @@ it.each(["retry", "release"])("offers %s for a held removal and explains how to 
     heldChange = "";
     return {};
   });
-  renderWithApi(
-    <SshActions server={aServer({ id: "srv_1", name: "web" })} ssh={create(ServerSshSchema)} onChanged={() => {}} />,
-    {
-      auth: { getAuthState: () => authState() },
-      firewall: {
-        listServerSshKeys: () => ({
-          accounts: ["deploy"],
-          heldChange,
-          keys: [{ fingerprint: "old" }, { fingerprint: "kept" }],
-        }),
-      },
-      changes: { manageSshKeyRotation: manage },
+  const router = createRouter({
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+    routeTree: createRootRoute({
+      component: () => (
+        <SshActions server={aServer({ id: "srv_1", name: "web" })} ssh={create(ServerSshSchema)} onChanged={() => {}} />
+      ),
+    }),
+  });
+  renderWithApi(<RouterProvider router={router} />, {
+    auth: { getAuthState: () => authState() },
+    firewall: {
+      listServerSshKeys: () => ({
+        accounts: ["deploy"],
+        heldChange,
+        keys: [{ fingerprint: "old" }, { fingerprint: "kept" }],
+      }),
     },
-  );
-  await user.click(screen.getByRole("button", { name: "Keys" }));
+    changes: {
+      getChange: () => ({ change: { id: heldChange, summary: "Replace deploy key" } }),
+      manageSshKeyRotation: manage,
+    },
+  });
+  await user.click(await screen.findByRole("button", { name: "Keys" }));
   await user.selectOptions(
     await screen.findByRole("combobox", { name: "Account" }),
     await screen.findByRole("option", { name: "deploy" }),
   );
-  expect(await screen.findByText(/Change chg_failed/)).toBeVisible();
+  expect(await screen.findByRole("link", { name: "Replace deploy key" })).toHaveAttribute(
+    "href",
+    "/changes/chg_failed",
+  );
+  expect(screen.queryByText(/chg_failed/)).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: action === "retry" ? "Retry" : "Release" }));
   await waitFor(() =>
     expect(manage).toHaveBeenCalledWith(

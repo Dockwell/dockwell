@@ -207,7 +207,10 @@ func (s *Server) everyonesHomes() []string {
 
 // readAccounts reads who the server says there is.
 func readAccounts() (passwd, group string) {
-	p, _ := os.ReadFile("/etc/passwd")
+	p, err := os.ReadFile("/etc/passwd")
+	if err != nil {
+		p = nil // A partial account list cannot identify a reserved home.
+	}
 	g, _ := os.ReadFile("/etc/group")
 	return string(p), string(g)
 }
@@ -397,27 +400,27 @@ func (s *Server) holdKeyFiles(targets ...*target) (func(), *agentv1.FileRefusal)
 		return func() {}, nil
 	}
 	for _, tg := range targets {
-		if tg.name != "authorized_keys" && tg.name != "authorized_keys2" && tg.name != ".ssh" {
+		if !strings.HasPrefix(tg.name, "authorized_keys") && tg.name != ".ssh" {
 			continue
 		}
 		passwd, _ := s.accounts()
+		if strings.TrimSpace(passwd) == "" {
+			// An empty account asks the agent to check every reservation.
+			// A bind mount of .ssh may have a different last component.
+			accounts = append(accounts, "")
+			break
+		}
 		info := s.mounts()
 		for line := range strings.Lines(passwd) {
 			fields := strings.Split(line, ":")
-			if len(fields) < 6 || !path.IsAbs(fields[5]) {
+			if len(fields) < 6 || !path.IsAbs(fields[5]) || slices.Contains(accounts, fields[0]) {
 				continue
 			}
-			parent := path.Clean(fields[5])
-			if tg.name != ".ssh" {
-				parent = path.Join(parent, ".ssh")
-			}
-			match := path.Dir(tg.where) == parent
-			if !match && mounts.PassOver(info, parent) == parent {
-				id, ok := s.identityOf(parent)
-				match = ok && id == tg.w.last().id
-			}
-			if match {
-				accounts = append(accounts, fields[0])
+			for _, home := range bothWays(info, fields[5]) {
+				if s.keyFileInHome(info, tg, home) {
+					accounts = append(accounts, fields[0])
+					break
+				}
 			}
 		}
 	}
@@ -429,4 +432,24 @@ func (s *Server) holdKeyFiles(targets ...*target) (func(), *agentv1.FileRefusal)
 		return nil, &agentv1.FileRefusal{Kind: agentv1.FileRefusal_KIND_REFUSED, Path: targets[0].where, Message: err.Error()}
 	}
 	return release, nil
+}
+
+// Compare both the home and .ssh by identity. Either directory can appear
+// under another name via a bind mount.
+func (s *Server) keyFileInHome(info string, tg *target, home string) bool {
+	matches := func(dir string, step step) bool {
+		if mounts.PassOver(info, dir) != dir {
+			return false
+		}
+		id, ok := s.identityOf(dir)
+		return ok && id == step.id
+	}
+	parent := home
+	if tg.name != ".ssh" {
+		parent = path.Join(home, ".ssh")
+		if steps := tg.w.steps; len(steps) > 1 && tg.w.last().name == ".ssh" && matches(home, steps[len(steps)-2]) {
+			return true
+		}
+	}
+	return path.Dir(tg.where) == parent || matches(parent, tg.w.last())
 }

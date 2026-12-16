@@ -2399,8 +2399,7 @@ paths:
         post:
             tags:
                 - ChangeService
-            description: ManageSshKeyRotation skips a login, stops a rotation or resolves
-                a failed removal.
+            description: Skip a login, stop a rotation or resolve a failed removal.
             operationId: ChangeService_ManageSshKeyRotation
             parameters:
                 - name: id
@@ -45783,6 +45782,10 @@ components:
                     type: array
                     items:
                         type: string
+                recoveryPhase:
+                    type: string
+                    description: Phase of the receipt when the operator chose Retry
+                        or Release.
             description: SshKeyProgress is a durable step receipt without key material.
         SshKeyProof:
             type: object

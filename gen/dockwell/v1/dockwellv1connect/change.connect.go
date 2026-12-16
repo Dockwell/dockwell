@@ -241,7 +241,7 @@ type ChangeServiceClient interface {
 	ManageDockerUpgrade(context.Context, *connect.Request[v1.ManageDockerUpgradeRequest]) (*connect.Response[v1.ManageDockerUpgradeResponse], error)
 	// PlanSshKeyRotation reviews a public key change for each eligible account.
 	PlanSshKeyRotation(context.Context, *connect.Request[v1.PlanSshKeyRotationRequest]) (*connect.Response[v1.PlanSshKeyRotationResponse], error)
-	// ManageSshKeyRotation skips a login, stops a rotation or resolves a failed removal.
+	// Skip a login, stop a rotation or resolve a failed removal.
 	ManageSshKeyRotation(context.Context, *connect.Request[v1.ManageSshKeyRotationRequest]) (*connect.Response[v1.ManageSshKeyRotationResponse], error)
 	// PlanAgentUpgrade plans upgrading servers' agents to the control plane's own
 	// version, which must be a release (ADR 0094). Each server whose agent runs it
@@ -853,7 +853,7 @@ type ChangeServiceHandler interface {
 	ManageDockerUpgrade(context.Context, *connect.Request[v1.ManageDockerUpgradeRequest]) (*connect.Response[v1.ManageDockerUpgradeResponse], error)
 	// PlanSshKeyRotation reviews a public key change for each eligible account.
 	PlanSshKeyRotation(context.Context, *connect.Request[v1.PlanSshKeyRotationRequest]) (*connect.Response[v1.PlanSshKeyRotationResponse], error)
-	// ManageSshKeyRotation skips a login, stops a rotation or resolves a failed removal.
+	// Skip a login, stop a rotation or resolve a failed removal.
 	ManageSshKeyRotation(context.Context, *connect.Request[v1.ManageSshKeyRotationRequest]) (*connect.Response[v1.ManageSshKeyRotationResponse], error)
 	// PlanAgentUpgrade plans upgrading servers' agents to the control plane's own
 	// version, which must be a release (ADR 0094). Each server whose agent runs it

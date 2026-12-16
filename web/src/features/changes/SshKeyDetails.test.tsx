@@ -48,3 +48,13 @@ it.each([
   expect(screen.getByText(/New access/)).toBeVisible();
   expect(screen.getByText(`Proven from ${ip} to port 2222. Other addresses aren't checked.`)).toBeVisible();
 });
+
+it.each([
+  ["committed", "The temporary key remains in authorized_keys with its original expiry."],
+  ["permanent", "The new key is permanent and the old key remains."],
+])("explains what Release kept at %s", (recoveryPhase, message) => {
+  const live = create(StepProgressSchema, { sshKeys: { phase: "released", recoveryPhase } });
+  renderWithApi(<SshKeyDetails keys={create(HostSshKeysSchema, { mode: "replace" })} live={live} />, {});
+  expect(screen.getByText(message)).toBeVisible();
+  expect(screen.queryByText(/expires after 24 hours/)).not.toBeInTheDocument();
+});

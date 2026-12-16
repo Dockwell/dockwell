@@ -31,7 +31,7 @@ type sshOptions struct {
 
 func (r *runner) publicKey(ctx context.Context, o sshOptions) (string, error) {
 	if !strings.HasSuffix(o.file, ".pub") {
-		return "", usage(errors.New("--key needs a public key file ending in .pub"))
+		return "", usage(errors.New("the key path does not end in .pub, so it may point to a private key. Pass the public key file with --key, such as ~/.ssh/id_ed25519.pub"))
 	}
 	if o.generate {
 		base := strings.TrimSuffix(o.file, ".pub")
@@ -43,7 +43,7 @@ func (r *runner) publicKey(ctx context.Context, o sshOptions) (string, error) {
 		cmd := exec.CommandContext(ctx, "ssh-keygen", "-t", "ed25519", "-f", base) //nolint:gosec // fixed command and flags, local path is the value of -f
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = r.env.In, r.env.Out, r.env.Err
 		if err := cmd.Run(); err != nil {
-			return "", fmt.Errorf("ssh-keygen: %w", err)
+			return "", fmt.Errorf("the key pair could not be created. Check the path and ssh-keygen installation: %w", err)
 		}
 	}
 	f, err := os.Open(o.file)
@@ -62,17 +62,17 @@ func publicLine(raw string) (string, error) {
 	line := strings.TrimSpace(raw)
 	_, _, opts, _, err := ssh.ParseAuthorizedKey([]byte(line))
 	if err != nil || len(opts) > 0 || len(raw) > 16384 || strings.ContainsAny(line, "\r\n\x00") || strings.Contains(line, "PRIVATE KEY") {
-		return "", usage(errors.New("choose one OpenSSH public key without options"))
+		return "", usage(errors.New("the input is not a single plain OpenSSH public key. Provide one public key on one line without options"))
 	}
 	return line, nil
 }
 
 func (r *runner) rotateSSH(ctx context.Context, m *v1.PlanSshKeyRotationRequest, o sshOptions) error {
 	if o.change == "" && ((len(m.ServerIds) == 0) == (m.Selector == "") || m.Account == "") {
-		return usage(errors.New("pass --account and either --server-ids or --selector"))
+		return usage(errors.New("the rotation needs an account and one set of servers. Pass --account and either --server-ids or --selector"))
 	}
 	if o.generate && (o.file == "" || o.change != "" || m.Remove != "") {
-		return usage(errors.New("use --new with --key path.pub for Add or Replace"))
+		return usage(errors.New("a new key needs a public key path and an Add or Replace plan. Use --new with --key path.pub when planning the change"))
 	}
 	if o.file != "" {
 		line, err := r.publicKey(ctx, o)
@@ -91,7 +91,7 @@ func (r *runner) rotateSSH(ctx context.Context, m *v1.PlanSshKeyRotationRequest,
 		}
 		w := m.Rollout
 		if w.GetNoCanary() && (m.Replace != "" || m.Remove != "") {
-			return usage(errors.New("use a canary for Replace and Remove"))
+			return usage(errors.New("replacing or removing a key requires a canary. Omit --no-canary"))
 		}
 		query := url.Values{"action": {"ssh"}, "account": {m.Account}}
 		for name, value := range map[string]string{"servers": strings.Join(m.ServerIds, ","), "selector": m.Selector, "key": m.PublicKey, "replace": m.Replace, "remove": m.Remove, "keep": m.Keep, "summary": m.Summary} {
@@ -118,7 +118,7 @@ func (r *runner) rotateSSH(ctx context.Context, m *v1.PlanSshKeyRotationRequest,
 		}
 		link := c.PanelURL("/fleet-actions?" + query.Encode())
 		if !r.env.interactive() || !o.prove || m.PasswordRoute || m.Remove == "" && m.Replace == "" {
-			return ExitError{ExitNeedsPerson, fmt.Errorf("review and approve the SSH key plan with a passkey at %s. To prove a login, run dockwell servers rotate-ssh-key --change ID --prove", link)}
+			return ExitError{ExitNeedsPerson, fmt.Errorf("the SSH key plan needs your approval. Review it and use your passkey at %s. To prove a login, run dockwell servers rotate-ssh-key --change ID --prove", link)}
 		}
 		fmt.Fprintf(r.env.Err, "Review and approve the SSH key plan with a passkey at %s\nChange ID: ", link)
 		o.change, err = r.env.readLine()
@@ -127,7 +127,7 @@ func (r *runner) rotateSSH(ctx context.Context, m *v1.PlanSshKeyRotationRequest,
 		}
 	}
 	if !o.prove || o.change == "" {
-		return usage(errors.New("pass --change ID and --prove to follow an approved rotation"))
+		return usage(errors.New("login proof needs an approved rotation. Pass --change ID and --prove together"))
 	}
 	if err := r.connect(ctx); err != nil {
 		return err
@@ -143,7 +143,7 @@ func (r *runner) rotateSSH(ctx context.Context, m *v1.PlanSshKeyRotationRequest,
 			return nil
 		}
 		if c.GetState() != v1.ChangeState_CHANGE_STATE_APPLYING {
-			return errors.New("choose a running SSH key rotation after approving its plan")
+			return errors.New("this change is not running. Approve the SSH key plan or choose a running rotation with --change")
 		}
 		for _, s := range c.Steps {
 			if s.SshKeys.GetPhase() != "waiting" || seen[s.ServerId] {
@@ -156,7 +156,7 @@ func (r *runner) rotateSSH(ctx context.Context, m *v1.PlanSshKeyRotationRequest,
 				for _, step := range server.Steps {
 					if u := step.SshKeys; u != nil {
 						if m.Account != "" && m.Account != u.Account {
-							return errors.New("the change is for a different SSH account")
+							return errors.New("the change is for a different SSH account. Check the plan and pass its account with --account")
 						}
 						if err := r.proveSSH(ctx, u, o.file); err != nil {
 							return err
@@ -178,7 +178,7 @@ func proofArguments(u *v1.HostSshKeys, file string) ([]string, error) {
 	valid := regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9._-]*$`)
 	address, err := netip.ParseAddr(u.Address)
 	if err != nil || address.Zone() != "" || address.IsUnspecified() || !valid.MatchString(u.Account) || !valid.MatchString(u.Host) || !valid.MatchString(u.Challenge) || u.Port == 0 || u.Port > 65535 {
-		return nil, errors.New("invalid SSH proof destination. Review the plan")
+		return nil, errors.New("the SSH login destination is invalid. Review the server and account in the plan")
 	}
 	return []string{"-F", "none", "-o", "IdentitiesOnly=yes", "-o", "HostName=" + address.String(), "-o", "ControlPath=none", "-o", "ClearAllForwardings=yes", "-o", "PreferredAuthentications=publickey", "-i", file, "-p", strconv.FormatUint(uint64(u.Port), 10), "-l", u.Account, "--", u.Host, "exec /bin/sh -c 'sleep 65; :' " + u.Challenge}, nil
 }
@@ -192,7 +192,7 @@ func (r *runner) proveSSH(ctx context.Context, u *v1.HostSshKeys, file string) e
 	if file == "" {
 		keys, err := exec.CommandContext(ctx, "ssh-add", "-L").Output()
 		if err != nil {
-			return errors.New("no SSH agent identities. Pass --key path.pub")
+			return errors.New("the SSH agent returned no keys. Pass --key path.pub")
 		}
 		dir, err := os.MkdirTemp("", "dockwell-public-*")
 		if err != nil {
@@ -218,7 +218,7 @@ func (r *runner) proveSSH(ctx context.Context, u *v1.HostSshKeys, file string) e
 		}
 		k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(line))
 		if err != nil || !reviewedIdentity(u, k) {
-			return errors.New("the selected public key differs from the reviewed key")
+			return errors.New("the selected public key differs from the reviewed key. Pass the public key that matches the plan with --key")
 		}
 		if identity := strings.TrimSuffix(file, ".pub"); identity != "" {
 			if _, err := os.Stat(identity); err == nil {
@@ -233,7 +233,7 @@ func (r *runner) proveSSH(ctx context.Context, u *v1.HostSshKeys, file string) e
 	cmd := exec.CommandContext(ctx, "ssh", args...) //nolint:gosec // proofArguments validates the destination and fixes the remote command
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = r.env.In, r.env.Out, r.env.Err
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("SSH proof on %s: %w", u.Host, err)
+		return fmt.Errorf("the SSH login on %s failed. Check the key and connection, then try again: %w", u.Host, err)
 	}
 	return nil
 }

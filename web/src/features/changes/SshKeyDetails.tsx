@@ -139,6 +139,7 @@ export function SshProofs({ plan, progress, id }: { plan: Plan; progress: readon
 export function SshKeyDetails({ keys, live }: { keys: HostSshKeys; live: StepProgress | undefined }) {
   const { t } = useLingui();
   const proof = live?.sshKeys?.proof;
+  const released = live?.sshKeys?.phase === "released" ? live.sshKeys.recoveryPhase : "";
   const peer = proof?.peer.replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
   const port = proof?.listener.split(":").at(-1);
   return (
@@ -161,7 +162,11 @@ export function SshKeyDetails({ keys, live }: { keys: HostSshKeys; live: StepPro
           {keys.alternativeKeys.length ? t`Sign in with any of these keys` : t`Key to keep`} <KeyChoices keys={keys} />
         </div>
       ) : null}
-      {keys.mode === "replace" && !keys.restore ? (
+      {keys.mode === "replace" && released === "committed" ? (
+        <span>{t`The temporary key remains in authorized_keys with its original expiry.`}</span>
+      ) : keys.mode === "replace" && released === "permanent" ? (
+        <span>{t`The new key is permanent and the old key remains.`}</span>
+      ) : keys.mode === "replace" && !keys.restore ? (
         <span>{t`The pending key expires after 24 hours without proof.`}</span>
       ) : null}
       {keys.cloudInit ? <span>{t`Cloud-init may restore this key when the server is rebuilt.`}</span> : null}

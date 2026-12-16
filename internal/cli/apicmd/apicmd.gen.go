@@ -1190,7 +1190,7 @@ func Methods() []*apicli.Method {
 			Noun:      "changes",
 			Verb:      "manage-ssh-key-rotation",
 			Short:     "Skip a login",
-			Long:      "Skip a login, stops a rotation or resolves a failed removal.",
+			Long:      "Skip a login, stop a rotation or resolve a failed removal.",
 			Effect:    v1.Effect_EFFECT_APPLY,
 			Fields: []apicli.Field{
 				{Path: "id", Arg: true},

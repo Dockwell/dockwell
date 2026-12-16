@@ -169,6 +169,11 @@ func TestSSHRotationRecovery(t *testing.T) {
 					t.Fatalf("resume wrote wrong keys: %v", p)
 				}
 			}
+			if restarted.settingsReservation() == nil {
+				t.Fatal("removed receipt lost its hold before audit")
+			}
+			q.Operation = "ack"
+			advanceKeys(t, restarted, q, "removed")
 			if err := restarted.settingsReservation(); err != nil {
 				t.Fatal(err)
 			}
@@ -235,6 +240,8 @@ func TestSSHRotationPasswordAndKeptKey(t *testing.T) {
 	}
 	s.file(t, rotationPath, fixtureOld+fixtureNew, 0o600)
 	q := rotationPlan(t, r, ask)
+	advanceKeys(t, r, q, "removed")
+	q.Operation = "ack"
 	advanceKeys(t, r, q, "removed")
 	if keyFile(t, s) != fixtureNew {
 		t.Fatal("password removal failed")
@@ -326,6 +333,8 @@ func TestSSHRotationUndoReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	advanceKeys(t, r, q, "removed")
+	q.Operation = "ack"
+	advanceKeys(t, r, q, "removed")
 	if keyFile(t, s) != string(plain)+string(restricted) {
 		t.Fatal("undo did not restore exact lines, options and final newline")
 	}
@@ -391,7 +400,7 @@ func TestSSHRotationHeldUntilDecision(t *testing.T) {
 			s, r, ask := rotationStand(t)
 			q := rotationPlan(t, r, ask)
 			waiting := advanceKeys(t, r, q, "waiting")
-			expiry := waiting.Expiry.AsTime().Local().Format("20060102150405")
+			expiry := waiting.Expiry.AsTime().UTC().Format("20060102150405Z")
 			if !strings.Contains(keyFile(t, s), "expiry-time=\""+expiry+"\" ") || !strings.Contains(waiting.Command, "-o HostName=192.0.2.15 ") || !strings.Contains(waiting.Command, "-- 'web' ") {
 				t.Fatalf("pending line or SSH destination: %s, %s", keyFile(t, s), waiting.Command)
 			}
@@ -467,6 +476,8 @@ func TestSSHRotationUndoAddAcceptsAnotherKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	advanceKeys(t, r, q, "removed")
+	q.Operation = "ack"
+	advanceKeys(t, r, q, "removed")
 	if keyFile(t, s) != fixtureOld+other {
 		t.Fatal("undo removed another key")
 	}
@@ -504,5 +515,105 @@ func TestSSHRotationAbortPending(t *testing.T) {
 		if (p.Problem != "") != edit || keyFile(t, s) != expected || r.settingsReservation() != nil {
 			t.Fatalf("unsafe failed-step cleanup: %v", p)
 		}
+	}
+}
+
+func TestSSHExpiryTime(t *testing.T) {
+	zone, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, month := range []time.Month{time.January, time.July} {
+		expiry := time.Date(2026, month, 12, 13, 14, 15, 0, time.UTC)
+		for _, version := range []string{"OpenSSH_8.2p1", "OpenSSH_8.6", "OpenSSH_8.7", "OpenSSH_10.0"} {
+			want := expiry.Format("20060102150405Z")
+			if version == "OpenSSH_8.2p1" || version == "OpenSSH_8.6" {
+				want = expiry.Format("20060102") + "051415"
+			}
+			if got := sshExpiryTime(version, expiry.In(zone)); got != want {
+				t.Errorf("%s in %s: got %s, want %s", version, month, got, want)
+			}
+		}
+	}
+}
+
+func TestSSHRotationExpiredRetryAndRelease(t *testing.T) {
+	s, r, ask := rotationStand(t)
+	q := rotationPlan(t, r, ask)
+	advanceKeys(t, r, q, "waiting")
+	proof := &v1.SshKeyProof{Fingerprint: q.Reviewed.Kept.Fingerprint, Peer: "192.0.2.5:42000", Listener: "10.0.0.5:2222"}
+	for _, phase := range []string{"waiting", "proven"} {
+		if _, err := r.advanceLocked(t.Context(), q, phase, proof, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec, err := r.readRotation(r.receiptPath(q.Change))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Held = true
+	rec.Progress.Expiry = timestamppb.New(time.Now().Add(-time.Minute))
+	if err := r.saveRotation(rec); err != nil {
+		t.Fatal(err)
+	}
+	pending := keyFile(t, s)
+	q.Operation = "retry"
+	if _, err := r.advanceRotation(t.Context(), q); err == nil || !strings.Contains(err.Error(), "fresh login") || r.settingsReservation() == nil || keyFile(t, s) != pending {
+		t.Fatalf("stale proof advanced replacement: %v", err)
+	}
+	q.Operation = "release"
+	p := advanceKeys(t, r, q, "released")
+	list, err := r.listSSHKeys(t.Context(), &v1.ListServerSshKeysRequest{Account: "deploy"})
+	if err != nil || p.RecoveryPhase != "committed" || list.HeldChange != "" || !strings.Contains(list.ExpiredKey, "original expiry") || keyFile(t, s) != pending {
+		t.Fatalf("release hid or edited the temporary key: %v, %v, %v", p, list, err)
+	}
+}
+
+func TestSSHRotationReleaseAfterInterruptedWrite(t *testing.T) {
+	for _, intent := range []string{"permanent", "removed"} {
+		t.Run(intent, func(t *testing.T) {
+			s, r, ask := rotationStand(t)
+			q := rotationPlan(t, r, ask)
+			advanceKeys(t, r, q, "waiting")
+			rec, err := r.readRotation(r.receiptPath(q.Change))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The rename completed but the process crashed before it could
+			// advance the receipt. A decision must describe the actual file.
+			rec.Progress.Phase = "committed"
+			after := fixtureOld + fixtureNew
+			if intent == "removed" {
+				rec.Progress.Phase, rec.Progress.Hash = "permanent", keysHash([]byte(after))
+				after = fixtureNew
+			}
+			rec.Progress.Expiry = timestamppb.New(time.Now().Add(-time.Hour))
+			rec.Held, rec.Intent, rec.After = true, intent, keysHash([]byte(after))
+			s.file(t, rotationPath, after, 0o600)
+			if err := r.saveRotation(rec); err != nil {
+				t.Fatal(err)
+			}
+			q.Operation = "release"
+			if intent == "removed" {
+				advanceKeys(t, r, q, "removed")
+				if r.settingsReservation() == nil {
+					t.Fatal("late removal released before acknowledgement")
+				}
+				q.Operation = "ack"
+				advanceKeys(t, r, q, "removed")
+			} else {
+				q.Operation = "retry"
+				if _, err := r.advanceRotation(t.Context(), q); err == nil || !strings.Contains(err.Error(), "fresh login") {
+					t.Fatalf("reused expired proof after promotion: %v", err)
+				}
+				q.Operation = "release"
+				if p := advanceKeys(t, r, q, "released"); p.RecoveryPhase != "permanent" {
+					t.Fatalf("lost permanent key: %v", p)
+				}
+			}
+			if r.settingsReservation() != nil || keyFile(t, s) != after {
+				t.Fatal("release changed keys or kept the hold")
+			}
+		})
 	}
 }

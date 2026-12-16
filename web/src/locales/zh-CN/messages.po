@@ -16604,8 +16604,14 @@ msgstr "跳过 {name}"
 msgid "Stop rotation"
 msgstr "停止轮换"
 
+msgid "The new key is permanent and the old key remains."
+msgstr "新密钥已永久生效，旧密钥仍然保留。"
+
 msgid "The pending key expires after 24 hours without proof."
 msgstr "如果未通过验证，待验证的密钥将在 24 小时后过期。"
+
+msgid "The temporary key remains in authorized_keys with its original expiry."
+msgstr "临时密钥仍在 authorized_keys 中，到期时间不变。"
 
 msgid "To undo, sign in with any of these keys."
 msgstr "要撤销，请使用以下任意密钥登录。"
@@ -31840,9 +31846,6 @@ msgstr "通过 Fail2ban 封禁"
 msgid "Banned"
 msgstr "已封禁"
 
-msgid "Change {heldChange} failed its final check. Retry checks the login rules again before removing the old key. Release ends the reservation and leaves the file as it is."
-msgstr "变更 {heldChange} 未通过最终检查。重试会在移除旧密钥前再次检查登录规则。释放会解除预留，文件保持不变。"
-
 msgid "Choose a port from 1 to 65535."
 msgstr "请选择 1 到 65535 之间的端口。"
 
@@ -31890,6 +31893,9 @@ msgstr "释放"
 
 msgid "Remove key"
 msgstr "移除密钥"
+
+msgid "Retry removal or release the reservation without changing the file."
+msgstr "重试移除密钥，或解除预留并保持文件不变。"
 
 msgid "Runs a command"
 msgstr "运行命令"
@@ -34968,6 +34974,12 @@ msgstr "从预览 {name} 中移除了共享值"
 
 msgid "Replaced a lost replica"
 msgstr "已替换失联的副本"
+
+msgid "Requested another SSH key removal check"
+msgstr "请求重新检查能否移除 SSH 密钥"
+
+msgid "Requested release of an SSH key reservation"
+msgstr "请求解除 SSH 密钥预留"
 
 msgid "Revoked approval for preview {name}"
 msgstr "已撤销对预览 {name} 的批准"

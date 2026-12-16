@@ -220,3 +220,45 @@ func TestSSHReservationBlocksConfirmedSaveAndMove(t *testing.T) {
 		}
 	}
 }
+
+func TestSSHReservationResolvesHomeAndMissingAccounts(t *testing.T) {
+	for _, kind := range []string{"symlink", "bind", "missing passwd"} {
+		t.Run(kind, func(t *testing.T) {
+			d := newDisk(t)
+			home := filepath.Join(d.root, "real", "deploy")
+			written := filepath.Join(d.root, "homes", "deploy")
+			d.noAccounts(written)
+			want := "user0"
+			switch kind {
+			case "symlink":
+				link(t, filepath.Dir(home), filepath.Dir(written))
+				// Match the resolved path even without identity information.
+				d.server.identityOf = func(string) (identity, bool) { return identity{}, false }
+			case "bind":
+				d.server.identityOf = func(p string) (identity, bool) {
+					if p == written {
+						return statIdentity(home)
+					}
+					return statIdentity(p)
+				}
+			case "missing passwd":
+				d.noAccounts()
+				want = ""
+			}
+			d.server.HoldSSHKeys = func(accounts []string) (func(), error) {
+				if len(accounts) != 1 || accounts[0] != want {
+					t.Fatalf("checked %v, want %q", accounts, want)
+				}
+				return nil, errors.New("reserved by chg_123")
+			}
+			for _, name := range []string{"authorized_keys", "authorized_keys2", "authorized_keys.backup"} {
+				target := filepath.Join(home, ".ssh", name)
+				write(t, target, "old\n")
+				got, err := d.server.Save(t.Context(), target, "new\n", savable(t, d, target), "evt_save", target)
+				if err != nil || !strings.Contains(got.GetRefusal().GetMessage(), "chg_123") {
+					t.Fatalf("confirmed save: %v %v", got, err)
+				}
+			}
+		})
+	}
+}

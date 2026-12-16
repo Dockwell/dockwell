@@ -387,7 +387,7 @@ service ChangeService {
     };
   }
 
-  // ManageSshKeyRotation skips a login, stops a rotation or resolves a failed removal.
+  // Skip a login, stop a rotation or resolve a failed removal.
   rpc ManageSshKeyRotation(ManageSshKeyRotationRequest) returns (ManageSshKeyRotationResponse) {
     option (dockwell.v1.effect) = EFFECT_APPLY;
     option (dockwell.v1.min_role) = NEEDS_ADMIN;
@@ -4439,6 +4439,8 @@ message SshKeyProgress {
   string command = 5;
   string problem = 6;
   repeated string write_hashes = 7;
+  // Phase of the receipt when the operator chose Retry or Release.
+  string recovery_phase = 8;
 }
 
 // SshKeyProof ties the challenge process to the socket and the journal.

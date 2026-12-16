@@ -284,14 +284,14 @@ export const flow: Flow = {
           `case "$*" in
         *user=backups,addr=127.0.0.1,host=127.0.0.1,*)
           echo check >>"${checks}"
-          if [ "$(wc -l <"${checks}")" -eq 3 ]; then exit 1; fi;;
+          if [ "$(wc -l <"${checks}")" -eq 3 ]; then echo "Cannot check SSH login rules" >&2; exit 1; fi;;
       esac
       cat <<END`,
         ),
       );
       await apply.click();
       await plan
-        .getByText(/The final SSH check failed/)
+        .getByText(/Cannot check SSH login rules/)
         .first()
         .waitFor({ timeout: 20_000 });
       writeFileSync(daemon, normal);
@@ -301,10 +301,10 @@ export const flow: Flow = {
       await plan.waitFor({ state: "hidden" });
       await page.reload();
       await openKeys();
-      await keys.getByText("SSH key removal needs your attention").waitFor();
+      await keys.getByRole("link", { name: /backups/ }).waitFor();
       await capture("recovery");
       await keys.getByRole("button", { name: "Retry", exact: true }).click();
-      await keys.getByText("SSH key removal needs your attention").waitFor({ state: "hidden" });
+      await keys.getByRole("button", { name: "Retry", exact: true }).waitFor({ state: "hidden" });
       for (let i = 0; i < 50 && readFileSync(file, "utf8") !== `${oldKey}\n`; i++) await page.waitForTimeout(200);
       if (readFileSync(file, "utf8") !== `${oldKey}\n`)
         throw new Error("Password removal did not preserve the old identity");

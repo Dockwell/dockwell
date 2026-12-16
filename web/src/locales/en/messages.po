@@ -16609,8 +16609,14 @@ msgstr "Skip {name}"
 msgid "Stop rotation"
 msgstr "Stop rotation"
 
+msgid "The new key is permanent and the old key remains."
+msgstr "The new key is permanent and the old key remains."
+
 msgid "The pending key expires after 24 hours without proof."
 msgstr "The pending key expires after 24 hours without proof."
+
+msgid "The temporary key remains in authorized_keys with its original expiry."
+msgstr "The temporary key remains in authorized_keys with its original expiry."
 
 msgid "To undo, sign in with any of these keys."
 msgstr "To undo, sign in with any of these keys."
@@ -31845,9 +31851,6 @@ msgstr "Ban in Fail2ban"
 msgid "Banned"
 msgstr "Banned"
 
-msgid "Change {heldChange} failed its final check. Retry checks the login rules again before removing the old key. Release ends the reservation and leaves the file as it is."
-msgstr "Change {heldChange} failed its final check. Retry checks the login rules again before removing the old key. Release ends the reservation and leaves the file as it is."
-
 msgid "Choose a port from 1 to 65535."
 msgstr "Choose a port from 1 to 65535."
 
@@ -31895,6 +31898,9 @@ msgstr "Release"
 
 msgid "Remove key"
 msgstr "Remove key"
+
+msgid "Retry removal or release the reservation without changing the file."
+msgstr "Retry removal or release the reservation without changing the file."
 
 msgid "Runs a command"
 msgstr "Runs a command"
@@ -34973,6 +34979,12 @@ msgstr "Removed shared values from preview {name}"
 
 msgid "Replaced a lost replica"
 msgstr "Replaced a lost replica"
+
+msgid "Requested another SSH key removal check"
+msgstr "Requested another SSH key removal check"
+
+msgid "Requested release of an SSH key reservation"
+msgstr "Requested release of an SSH key reservation"
 
 msgid "Revoked approval for preview {name}"
 msgstr "Revoked approval for preview {name}"

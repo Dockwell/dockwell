@@ -41,6 +41,20 @@ describe("every recorded action", () => {
   }
 });
 
+describe("SSH key recovery", () => {
+  it.each([
+    ["en", "Requested another SSH key removal check", "Requested release of an SSH key reservation"],
+    ["zh-CN", "请求重新检查能否移除 SSH 密钥", "请求解除 SSH 密钥预留"],
+  ] as const)("distinguishes Retry from Release in %s", async (locale, retry, release) => {
+    await activateLocale(locale);
+    const say = renderHookWithApi(useAuditWords, {}).result.current;
+    const decision = (detail: string) => say(create(AuditEventSchema, { action: "ssh.key_manage", detail })).title;
+    expect(decision("retry committed")).toBe(retry);
+    expect(decision("release permanent")).toBe(release);
+    expect(decision("release removed")).toBe(release);
+  });
+});
+
 describe("reading logs", () => {
   it("names the service, or the server of a container Dockwell didn't make", async () => {
     const say = renderHookWithApi(useAuditWords, {}).result.current;

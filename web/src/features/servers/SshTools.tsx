@@ -18,11 +18,13 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 
 import { sentence } from "../../lib/errors";
+import { shownSummary } from "../activity/describe";
 import { useMay } from "../auth/may";
 import { withStepUpIfAsked } from "../auth/stepUp";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { useReadAgainOnceOver } from "../changes/follow";
 import { usePublicKey } from "../fleet/SshRotation";
+import { RefLink } from "../shell/RefLink";
 import "./SshTools.css";
 
 type View = "settings" | "keys" | "sessions" | "logins";
@@ -306,6 +308,9 @@ function SshKeys({ serverId, title, close }: { serverId: string; title: string; 
     { enabled: !!account, retry: false },
   );
   const heldChange = read.data?.heldChange;
+  const held = useQuery(ChangeService.method.getChange, { id: heldChange }, { enabled: !!heldChange, retry: false });
+  const change = held.data?.change;
+  const changeName = (change && shownSummary(change, i18n)) || t`SSH key removal needs your attention`;
   const resolveHold = (action: "retry" | "release") =>
     recovery.run(async () => {
       if (!heldChange) return;
@@ -355,10 +360,16 @@ function SshKeys({ serverId, title, close }: { serverId: string; title: string; 
           ) : null}
           {read.data.expiredKey ? <Callout tone="warning">{read.data.expiredKey}</Callout> : null}
           {heldChange ? (
-            <Callout tone="warning" title={t`SSH key removal needs your attention`}>
-              <div className="ssh-sheet">
-                <span>{t`Change ${heldChange} failed its final check. Retry checks the login rules again before removing the old key. Release ends the reservation and leaves the file as it is.`}</span>
-                <div className="ssh-proof-actions">
+            <Callout
+              tone="warning"
+              stacked
+              title={
+                <RefLink kind="change" id={heldChange} look="plain">
+                  {changeName}
+                </RefLink>
+              }
+              actions={
+                <>
                   <Button {...may.off} disabled={recovery.busy} onClick={() => resolveHold("retry")}>{t`Retry`}</Button>
                   <Button
                     {...may.off}
@@ -366,8 +377,10 @@ function SshKeys({ serverId, title, close }: { serverId: string; title: string; 
                     disabled={recovery.busy}
                     onClick={() => resolveHold("release")}
                   >{t`Release`}</Button>
-                </div>
-              </div>
+                </>
+              }
+            >
+              <Trans>Retry removal or release the reservation without changing the file.</Trans>
             </Callout>
           ) : null}
           {recovery.error ? <Callout tone="critical">{sentence(recovery.error)}</Callout> : null}

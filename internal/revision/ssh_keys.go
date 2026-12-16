@@ -3,6 +3,7 @@
 package revision
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/netip"
@@ -178,7 +179,7 @@ func (e *Engine) undoSSHKeys(ctx context.Context, c store.Change, p *Plan, by By
 	return e.propose(ctx, Proposal{Summary: "Undo: " + c.Summary, SummaryMessage: wrappedSummary(changesummary.Undo, p), Actor: by.Actor, Via: by.Via, Edits: edits, Rollout: rollout}, c.ID, true)
 }
 
-func (e *Engine) saveSSHStep(ctx context.Context, c store.Change, i int, state StepState, message string, d *v1.SshKeyProgress, plan *v1.HostSshKeys) error {
+func (e *Engine) saveSSHStep(ctx context.Context, c store.Change, i int, state StepState, message string, d *v1.SshKeyProgress, q *wire.SshKeyRotation) error {
 	_, u := e.step(c.ID, i, state, message)
 	if u == nil {
 		return errors.New("missing SSH step progress")
@@ -189,14 +190,22 @@ func (e *Engine) saveSSHStep(ctx context.Context, c store.Change, i int, state S
 	e.pmu.Unlock()
 	p := e.progress(c.ID)
 	err := e.db.Revise(ctx, func(tx *store.RevisionTx) error {
-		if state == StepDone {
-			for action, k := range map[string]*v1.SshKey{"ssh.key_add": plan.Added, "ssh.key_remove": plan.Removed} {
-				if k == nil {
-					continue
-				}
-				if err := tx.RecordEvent(ctx, store.Event{ID: id.New(id.Event), At: e.now(), Actor: c.AppliedBy, Surface: c.AppliedVia, Action: action, Target: u.Step.Server, Subject: c.ID, Detail: plan.Account + " " + k.Fingerprint}); err != nil {
-					return err
-				}
+		plan := q.Reviewed
+		if q.Operation == "retry" || q.Operation == "release" {
+			phase := cmp.Or(d.GetRecoveryPhase(), d.GetPhase(), "unknown")
+			if err := e.recordSSHEvent(ctx, tx, c, u.Step.Server, "ssh.key_manage", q.Operation+" "+phase); err != nil {
+				return err
+			}
+		}
+		keptPermanent := d.GetPhase() == "released" && d.RecoveryPhase == "permanent"
+		if plan.Added != nil && (state == StepDone || keptPermanent) {
+			if err := e.recordSSHEvent(ctx, tx, c, u.Step.Server, "ssh.key_add", plan.Account+" "+plan.Added.Fingerprint); err != nil {
+				return err
+			}
+		}
+		if plan.Removed != nil && state == StepDone {
+			if err := e.recordSSHEvent(ctx, tx, c, u.Step.Server, "ssh.key_remove", plan.Account+" "+plan.Removed.Fingerprint); err != nil {
+				return err
 			}
 		}
 		return writeProgress(ctx, tx, c.ID, p, e.now())
@@ -205,6 +214,13 @@ func (e *Engine) saveSSHStep(ctx context.Context, c store.Change, i int, state S
 		e.announce(c.ID, u)
 	}
 	return err
+}
+
+func (e *Engine) recordSSHEvent(ctx context.Context, tx *store.RevisionTx, c store.Change, server, action, detail string) error {
+	return tx.RecordEvent(ctx, store.Event{
+		ID: id.New(id.Event), At: e.now(), Actor: c.AppliedBy, Surface: c.AppliedVia,
+		Action: action, Target: server, Subject: c.ID, Detail: detail,
+	})
 }
 
 func rotationControl(change, server string) string { return "ssh.rotation." + change + "." + server }
@@ -238,7 +254,8 @@ func (e *Engine) ManageSSHKeys(ctx context.Context, change, server, action strin
 	})
 }
 
-// RecoverSSHKeys resumes only the sealed step that failed after commit.
+// RecoverSSHKeys asks the agent to reconcile the sealed step. A failed abort
+// may have left no progress in control, so only the agent knows what it holds.
 // Keep the original rollout failed: recovery never restarts later waves.
 func (e *Engine) RecoverSSHKeys(ctx context.Context, change, server, action string, by By) error {
 	if !installAdmin(ctx) {
@@ -287,24 +304,50 @@ func (e *Engine) RecoverSSHKeys(ctx context.Context, change, server, action stri
 		_, err = e.sshCall(ctx, server, q)
 		return err
 	}
-	if step.State != StepFailed || !slices.Contains([]string{"committed", "permanent"}, step.SSHKeys.GetPhase()) {
-		return fault.New(ErrInvalid, "this removal is not waiting for a decision")
+	if step.State != StepFailed {
+		return fault.New(ErrInvalid, "choose a failed SSH key step")
 	}
 	q.Operation = action
 	res, err := e.sshCall(ctx, server, q)
-	if err != nil {
-		return fault.New(ErrInvalid, "The final check failed. Both keys are still reserved. Check SSH login rules and authorized_keys before retrying")
-	}
 	d := res.GetProgress()
-	e.track(change, progress)
-	if d.GetPhase() == "released" {
-		return e.saveSSHStep(ctx, c, i, StepFailed, "Reservation released. Review authorized_keys before planning again", d, q.Reviewed)
+	if step.SSHKeys.GetPhase() == "released" && (err != nil || d.GetPhase() == "released") {
+		// Replaying an already recorded release cannot add another key event.
+		return err
 	}
-	if d.GetPhase() != "removed" {
-		return fault.New(ErrInvalid, "the agent did not confirm removal. Check the SSH keys on this server")
-	}
+	// Record the decision and its effect atomically even if the caller left.
+	ctx = context.WithoutCancel(ctx)
 	c.AppliedBy, c.AppliedVia = by.Actor, by.Via
-	if err := e.saveSSHStep(ctx, c, i, StepDone, "SSH keys updated after retry", d, q.Reviewed); err != nil {
+	e.track(change, progress)
+	if err != nil || d.GetPhase() != "released" && d.GetPhase() != "removed" {
+		message := sshFailure(d, err)
+		if d == nil {
+			d = step.SSHKeys
+		}
+		if saveErr := e.saveSSHStep(ctx, c, i, StepFailed, message, d, q); saveErr != nil {
+			return saveErr
+		}
+		return fault.New(ErrInvalid, "%s", message)
+	}
+	if d.RecoveryPhase == "" {
+		d.RecoveryPhase = step.SSHKeys.GetPhase()
+	}
+	if d.GetPhase() == "released" {
+		message := "Reservation released. Dockwell kept the old key"
+		if q.Reviewed.Added != nil {
+			switch d.RecoveryPhase {
+			case "permanent":
+				message = "Reservation released. The new key is permanent and the old key remains"
+			case "committed":
+				message = "Reservation released. The old key remains and the new key keeps its original expiry"
+			}
+		}
+		return e.saveSSHStep(ctx, c, i, StepFailed, message, d, q)
+	}
+	message := "SSH keys updated after retry"
+	if action == "release" {
+		message = "The old SSH key was already removed"
+	}
+	if err := e.saveSSHStep(ctx, c, i, StepDone, message, d, q); err != nil {
 		return err
 	}
 	q.Operation = "ack"
@@ -312,16 +355,23 @@ func (e *Engine) RecoverSSHKeys(ctx context.Context, change, server, action stri
 	return err
 }
 
-func sshFailure(d *v1.SshKeyProgress) string {
+func sshFailure(d *v1.SshKeyProgress, err error) string {
+	if d.GetProblem() != "" {
+		return d.Problem
+	}
+	if errors.Is(err, resource.ErrNotConnected) || errors.Is(err, resource.ErrLost) {
+		return "The server’s agent is not connected. Reconnect it and try again"
+	}
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+		if plain, _ := resource.Explain(err); plain != "" {
+			return plain
+		}
+	}
 	switch d.GetPhase() {
 	case "committed", "permanent":
 		return "The final SSH check failed. The account is reserved. Check authorized_keys and login rules, then choose Retry or Release in the server’s SSH keys"
 	case "expired":
 		return "The login window closed. Dockwell kept the old key. Review the keys and plan again"
-	case "cancelled":
-		if d.Problem != "" {
-			return d.Problem
-		}
 	case "failed":
 		return "sshd did not accept the new key. Dockwell backed it out. Check the SSH listener and account login rules, then plan again"
 	}
@@ -357,6 +407,7 @@ func (e *Engine) runSSHKeys(ctx context.Context, c store.Change, p *Plan) error 
 		waves = &Waves{Order: [][]string{serversOf(p)}}
 	}
 	requests := map[string]*wire.SshKeyRotation{}
+	failures := map[string]error{}
 	for i := range p.Resources {
 		r := &p.Resources[i]
 		q, err := e.openSSHKeys(ctx, c.ID, r)
@@ -378,10 +429,16 @@ func (e *Engine) runSSHKeys(ctx context.Context, c store.Change, p *Plan) error 
 					return errors.New("the SSH wave has no reviewed step")
 				}
 				s := progress().Steps[i]
+				q := requests[server]
 				if s.State.Final() {
+					// Resume the gap between committing the audit and sending ack.
+					if s.State == StepDone && s.SSHKeys.GetPhase() == "removed" && q.Operation != "ack" {
+						if err := e.ackSSHRemoval(life, server, q); err != nil {
+							return err
+						}
+					}
 					continue
 				}
-				q := requests[server]
 				action, err := e.sshDecision(life, c.ID, server)
 				if err != nil {
 					return err
@@ -395,14 +452,14 @@ func (e *Engine) runSSHKeys(ctx context.Context, c store.Change, p *Plan) error 
 							state = StepFailed
 							failed = true
 						}
-						if err := e.saveSSHStep(ctx, c, i, state, "SSH key rotation stopped", nil, q.Reviewed); err != nil {
+						if err := e.saveSSHStep(ctx, c, i, state, "SSH key rotation stopped", nil, q); err != nil {
 							return err
 						}
 						continue
 					}
 				}
 				if s.State == StepQueued {
-					if err := e.saveSSHStep(ctx, c, i, StepRunning, "Checking authorized_keys", nil, q.Reviewed); err != nil {
+					if err := e.saveSSHStep(ctx, c, i, StepRunning, "Checking authorized_keys", nil, q); err != nil {
 						return err
 					}
 				}
@@ -417,6 +474,7 @@ func (e *Engine) runSSHKeys(ctx context.Context, c store.Change, p *Plan) error 
 				if err != nil && q.Operation != "abort" {
 					// A final transport error can follow a write. Reconcile the
 					// exact receipt before deciding whether this step failed.
+					failures[server] = err
 					q.Operation = "abort"
 					res, err = e.sshCall(life, server, q)
 					if e.isStopping() || life.Err() != nil {
@@ -431,7 +489,7 @@ func (e *Engine) runSSHKeys(ctx context.Context, c store.Change, p *Plan) error 
 				state, message := StepDone, "SSH keys updated"
 				switch {
 				case err != nil:
-					state, message = StepFailed, sshFailure(d)
+					state, message = StepFailed, sshFailure(d, err)
 				case d.GetPhase() == "waiting":
 					waiting = true
 					if proto.Equal(s.SSHKeys, d) {
@@ -441,16 +499,21 @@ func (e *Engine) runSSHKeys(ctx context.Context, c store.Change, p *Plan) error 
 				case d.GetPhase() == "cancelled" && q.Operation == "cancel" && action != "stop":
 					state, message = StepSkipped, "SSH key rotation skipped"
 				case d.GetPhase() != "removed" && d.GetPhase() != "done":
-					state, message = StepFailed, sshFailure(d)
-					if action == "stop" && d.GetPhase() == "cancelled" && d.Problem == "" {
+					state, message = StepFailed, sshFailure(d, failures[server])
+					if action == "stop" && d.GetPhase() == "cancelled" && d.Problem == "" && failures[server] == nil {
 						message = "SSH key rotation stopped. Review the keys to start a new change"
 					}
 				}
 				if state == StepFailed {
 					failed = true
 				}
-				if err := e.saveSSHStep(ctx, c, i, state, message, d, q.Reviewed); err != nil {
+				if err := e.saveSSHStep(ctx, c, i, state, message, d, q); err != nil {
 					return err
+				}
+				if state == StepDone && d.GetPhase() == "removed" {
+					if err := e.ackSSHRemoval(life, server, q); err != nil {
+						return err
+					}
 				}
 			}
 			if !waiting {
@@ -469,4 +532,22 @@ func (e *Engine) runSSHKeys(ctx context.Context, c store.Change, p *Plan) error 
 	}
 	e.published(c.ID, store.ChangeApplied)
 	return nil
+}
+
+// Only acknowledge after the step and its audit are durable. A lost reply
+// can safely be retried without applying the step or recording it again.
+func (e *Engine) ackSSHRemoval(ctx context.Context, server string, q *wire.SshKeyRotation) error {
+	q.Operation = "ack"
+	for {
+		_, err := e.sshCall(ctx, server, q)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, resource.ErrNotConnected) && !errors.Is(err, resource.ErrLost) && !errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		if !e.pauseUntil(ctx, e.now().Add(2*time.Second)) {
+			return ErrInterrupted
+		}
+	}
 }

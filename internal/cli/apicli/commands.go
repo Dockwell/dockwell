@@ -323,8 +323,11 @@ func methodCommand(env *Env, m *Method, o *options) (*cobra.Command, error) {
 		r := &runner{env: env, opts: o, command: cmd.CommandPath(), inline: b.inline()}
 		if ask, ok := req.(*dockwellv1.PlanSshKeyRotationRequest); ok {
 			if batch != 0 || pause != 0 || noCanary || keepGoing {
-				if ask.Rollout != nil || pause < 0 {
-					return usage(errors.New("choose --rollout or individual wave flags with a nonnegative pause"))
+				if ask.Rollout != nil {
+					return usage(errors.New("--rollout already specifies the waves. Pass it alone or use individual wave flags"))
+				}
+				if pause < 0 {
+					return usage(errors.New("the pause between waves is negative. Set --pause to zero or a positive duration"))
 				}
 				ask.Rollout = &dockwellv1.FleetRollout{BatchSize: batch, Pause: durationpb.New(pause), NoCanary: noCanary, KeepGoing: keepGoing}
 			}

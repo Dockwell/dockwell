@@ -103,10 +103,12 @@ func checkRotationFile(dir *os.File, a sshAccount, data []byte) error {
 	return nil
 }
 
-func supportsExpiry(version string) bool {
+func supportsExpiry(version string) bool { return openSSHAtLeast8(version, 2) }
+
+func openSSHAtLeast8(version string, minMinor int) bool {
 	var major, minor int
 	n, _ := fmt.Sscanf(version, "OpenSSH_%d.%d", &major, &minor)
-	return n == 2 && (major > 8 || major == 8 && minor >= 2)
+	return n == 2 && (major > 8 || major == 8 && minor >= minMinor)
 }
 
 func (r *sshReader) previewRotation(ctx context.Context, ask *wire.SshKeyRotation) (*wire.SshKeyRotation, error) {
