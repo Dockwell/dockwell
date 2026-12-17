@@ -3,6 +3,7 @@
 - Status: Proposed
 - Date: 2026-12-16
 - Revised: 2026-12-16, after review round 1: one memory budget with admission, explicit allowlists, export permissions, masking per source, positions and an honest guarantee, acknowledgement per protocol, destination rules, and one sampling loop.
+- Revised: 2026-12-16, after review round 2: containers bound by the agent's own record, a sealed history of secret values for masking, one logical record identity, Loki's 260, one destination policy, grants that expire on agents, metric counts and opaque replica IDs, an outbox for every exported mutation, and requested against admitted concurrency.
 
 ## Context
 
@@ -97,7 +98,7 @@ A drain sends one or more **sources**, each a kind of record from one place:
 ### 3. Each agent sends its own, directly
 
 - **Agents send what they read, straight to the endpoint.** The control plane is never on the path of a server's logs or metrics.
-  - **It keeps working while the control server is away,** which is when people need logs most, as PRD principle 5 asks.
+  - **It keeps working while the control server is away,** which is when people need logs most, as PRD principle 5 asks, for up to the 7 days a grant lasts (below).
   - **It costs the control plane nothing per line.** The 250 MB budget for control plane and agent would otherwise carry a whole fleet's log traffic.
   - **A fleet's egress is spread** over its servers, not funnelled through one.
   - **The price is a key on every server a drain is placed on,** and egress from each to the endpoint. The plan says both: "Every server in scope holds this key. Use one that can only send." and "Each server sends to otel.example.com:443."
@@ -106,9 +107,12 @@ A drain sends one or more **sources**, each a kind of record from one place:
   - a drain with server sources goes to the servers in its allowlist;
   - a drain with service sources goes to the servers that run an allowed service. The change that first places an allowed service on a server adds the drain there, under the rule above. The change that takes the last one off removes it. So a server that runs nothing the drain allows never holds its key.
   - The agent keeps the drain in its desired record, values included, so it sends after a restart without the control plane.
-- **Removal.** Removing a drain, or a server or service from its allowlist, sends a forget to each affected agent (ADR 0054's tombstone).
-  - **A connected agent** stops sending at once and deletes the key and the drain's positions.
-  - **An agent that's away** can't hear it, and keeps the key, and can keep sending what it reads, until it reconnects. Then the forget is the first thing it hears. The plan says so, by server: "web-4 is offline, so it keeps this key until it's back. Rotate the key at Loki to cut it off now."
+- **A grant that expires.** An agent holds each drain under a grant that ends 7 days after it was last renewed. The control plane renews it on every connect and daily while the agent stays connected (`DrainGrant`, section 9).
+  - **An agent away for 7 days** stops sending that drain when the grant ends, erases its key, and keeps its positions. When it reconnects, the control plane renews the grant and fills the key again (ADR 0054), and the drain reads on from its positions, as far as the sources still hold. The agent says what happened as it reconnects: "web-4 stopped sending to Loki from 12 Dec 09:00 to 14 Dec 10:00. Its grant ended while it was away."
+  - So a drain keeps working through a control server outage of up to a week, and no longer.
+- **Removal.** Removing a drain, or narrowing it, sends a forget to each affected agent at once (ADR 0054's tombstone).
+  - **A connected agent** stops at once. Removing the whole drain deletes its key and its positions. Removing one service or server from the allowlist stops that source alone, and its position goes, while the drain's other sources and positions stay.
+  - **An agent that's away** can't hear it, and may send until it reconnects or its grant ends, whichever comes first. Then the forget is the first thing it hears. The plan says so, by server: "web-4 is offline. It may send until it's back, or until 23 Dec at the latest. Rotate the key at Loki to cut it off now."
 - **Older agents.** `Hello.drains` says an agent can run drains, and which sources and kinds it can send. A server whose agent can't isn't placed, and the drain's plan says so: "web-4's agent can't send logs to a drain. Upgrade it first." with **Upgrade agent**.
 - **One sampling loop.** Metrics are sampled by one loop the agent owns, whether or not it's connected. The control stream and the drains each read from it.
   - Its interval is the pace the control plane last set (ADR 0040), or 10 s while there's no control plane. A drain's minutes don't depend on anyone watching or on the control connection.
@@ -118,17 +122,29 @@ A drain sends one or more **sources**, each a kind of record from one place:
 
 Every source already lives somewhere it can be read again from. A drain keeps a **position** in it, not a copy of it, so the agent's disk stays flat however long an endpoint is down.
 
-- **The allowlist comes first.** The agent decides what a drain may read before it opens anything:
-  - **Containers** by the service ID and environment ID that the agent's desired record gives their Compose project and service (`com.docker.compose.project` and `com.docker.compose.service`, named by ADR 0035), checked against the allowlist's IDs. A container no desired record claims isn't a service's, whatever it's named.
-  - **Kept logs** of a removed container (ADR 0025's archive) by the same record.
-  - **The journal, the ingress's log and unmanaged containers** only for a drain whose allowlist names this server.
-
-  A container outside the list is never opened, so nothing of it is read, counted or held.
+- **The allowlist comes first.** The agent decides what a drain may read before it opens anything. A container outside the list is never opened, so nothing of it is read or held.
+- **A container is a service's only by the agent's own binding,** never by its labels. Compose's labels and a container's name can be copied by anyone with Docker on the server, so a hand-made twin would pass a check by labels.
+  - **The binding record.** The agent keeps a record of each container it created or adopted for a service, in `<data>/agent/bindings/`, sealed as desired records are (ADR 0054). It holds:
+    - the service's resource ID and its environment's ID;
+    - the server and the replica;
+    - the revision and change that made the container;
+    - the container's ID as Docker gave it to the agent's own create call.
+  - **The agent writes it in the step,** as it acts:
+    - a create or replace writes it from the container ID Docker returned, so a replica, a rollout's second container and a preview's containers each get their own;
+    - an adoption ([ADR 0031](0031-containers-dockwell-didnt-make.md), [ADR 0096](0096-a-taken-on-containers-values-kept-by-name.md)) writes it only when the take-on change is applied, for the container ID the plan named and nothing else;
+    - a move writes it on the new server as the container is made there, and ends it on the old one as the old container is removed;
+    - a removal ends it.
+  - **A name reused** by a new container doesn't inherit the old binding, which names a container ID.
+  - **Kept logs carry their binding.** When a step keeps a container's log (ADR 0025's archive), the binding goes with it, sealed in the archive's folder. So an archive the drain may read stays readable after the service moved away, and one it may not stays closed.
+  - **Ambiguous is refused.** A container that no binding names, or two containers that claim one replica's binding, aren't opened. The drain counts them by service and shows them, without opening their logs: "web-2 runs 2 containers that claim to be shop/api, replica 1. Neither is sent." with **Show containers**.
+  - **Containers from before this** have no binding, and aren't sent until their service's next deploy makes them again: "shop/api's containers on web-2 were made before drains. Redeploy it to send its logs." with **Redeploy**.
+- **The journal, the ingress's log and unmanaged containers** are read only for a drain whose allowlist names this server.
 - **Container logs from Docker's files.** Where a container logs to `json-file` and the engine's data root is readable (`/info`'s `DockerRootDir`, the agent's own Docker), the agent reads `<root>/containers/<id>/<id>-json.log` directly, as log shippers do.
   - One goroutine for all of a server's drains reads allowed containers' files in turn, through buffers from the drain budget.
   - **inotify** watches each allowed container's folder, through one watcher on the server, at most 256 watches.
   - Each line is decoded without allocating, as ADR 0109's journal parser is.
   - **Docker splits a line over 16 KiB** into fragments, and marks every one but the last as partial. The agent puts the fragments back together, up to 64 KiB, before masking (section 6). It masks before it cuts the line to ADR 0025's 16 KiB. What's past 64 KiB isn't sent, and is counted as cut.
+  - **The same holds on every reader a drain uses.** ADR 0025's archive reader and its Docker API reader cut at 16 KiB as they read today. For drains, both put fragments together up to 64 KiB and mask before cutting, as the file reader does. A record that a reader can only give cut, before masking, isn't sent at all, and is counted as cut.
   - **Rotation:** the agent holds a file's descriptor through Docker's rename, so it reads a rotated file to its end. If it fell further behind, it reads the compressed older files (`.1.gz`, `.2.gz`) while Docker keeps them, one at a time on the server.
   - **Descriptors:** at most 64 open log files for all drains on a server, each rotated file it still holds included. A drain that needs more reads its containers in turn.
 - **Elsewhere through Docker's API.** A container on another driver with dual logging, or on an engine whose data root the agent can't read (rootless Docker), is followed through Docker's log API.
@@ -140,33 +156,50 @@ Every source already lives somewhere it can be read again from. A drain keeps a 
 - **The ingress's access log** to a file Caddy rolls, at 10 MiB and 2 kept (slice 4). It's turned on only while a drain on that server sends access logs, and off again after.
 - **Metrics** fold the shared loop's samples into minutes (section 7), kept in memory only, at most 15 minutes for each drain on a server.
 
-**Positions.** A position names a generation of a source, not only a place in it:
+**One logical identity for a container's record.** A container's live file, its rotated and compressed files and its kept log hold the same lines in different forms, at different offsets, with truncation and holes. So a position is the last record sent, named the same way wherever that record now sits:
 
-| Source | Identity | Place |
+- **A container record's identity** is the container's ID, the stream (`stdout` or `stderr`), Docker's timestamp in nanoseconds, and a sequence: how many earlier records of that container and stream share the timestamp, counted in the order Docker wrote them. Docker writes a container's records in order, and ADR 0025's archive copies them in that order with their timestamps, so the identity is the same in every form.
+- **A physical hint goes with it:** the file's device and inode, its rotation generation and the offset, or the archive's file and its decompressed offset. The hint is only where to look first.
+- **Resuming** reads the record at the hint and checks its identity. If it doesn't match, as after a rotation, a compression or a handoff to the archive, the reader looks for the identity through the container's files from newest to oldest, then its archive. It resumes at the first record after it. "After" means a later timestamp, or the same timestamp, stream and a higher sequence.
+- **Continuity or a gap.** If the identity is found, nothing was missed. If it isn't, and the oldest record left is later than it, the lines between are gone: one `GAP_UNKNOWN`, from the position's time to the oldest record's. The same holds for:
+  - a hole in the archive (ADR 0025's marker);
+  - a file truncated under the reader;
+  - a kept log that starts after the position.
+- **A replaced container** under the same name is a new container ID, so it's a new source, read from its start.
+- **A partial line** isn't passed. The position stays before it until the line is whole, and a restart reads it again.
+
+**Other sources' positions:**
+
+| Source | Identity | Continuity |
 | --- | --- | --- |
-| A container's live log | The container's ID, the file's device and inode, its rotation generation (how many renames the agent has seen of it), and its first line's time, which tells a reused inode | The byte offset of the end of the last whole line |
-| A rotated or compressed file | The same identity, with the file's number and whether it's compressed | The offset in the decompressed stream |
-| A removed container's kept log | The container's ID and the archive's file | The offset, decompressed |
-| Through Docker's API | The container's ID | A time and how many lines share it (ADR 0025) |
-| The journal | The boot ID and the journal's cursor | The cursor |
-| The ingress's log | The file's device and inode | The byte offset |
+| The journal | The boot ID and the journal's cursor | `--after-cursor`. A cursor the journal no longer has, after a vacuum, is a `GAP_UNKNOWN` from its time to the oldest entry. |
+| `/var/log/messages`, where there's no journal (ADR 0067) | The file's device and inode, the offset, and a hash of its first 256 bytes, which tells a copytruncate or a reused inode | Rotation by rename is followed through the held descriptor. A copytruncate, a file that shrank, or a first line that changed is a `GAP_UNKNOWN`, read on from the new file's start. |
+| The ingress's log | The file's device and inode, and the offset | As `/var/log/messages`. |
+| A container through Docker's API | The container's ID, a time, and how many lines share it (ADR 0025) | **Outside the guarantee.** Lines that share a time are counted, and a count kept across a restart can land early or late if Docker gave that time to more lines meanwhile. Each resume of such a follow can send a line twice or miss one, and is counted as `AMBIGUOUS`. The drain's page says these containers are sent "without a guarantee", with **Use json-file**. |
 
-- **Handing over to the archive.** When a container is removed, its position moves to its kept log, at the same line. Docker's file and the archive hold the same lines, as ADR 0025 copies them. A position past what the archive kept is a gap of unknown size.
-- **A partial line** isn't passed: the position stays before it until the line is whole. A restart reads it again.
-- **Truncation.** A file smaller than its position was cut by someone else. The drain reads it from its start and counts a gap of unknown size.
-- **Replacement.** A new container under the same name is a new source, with its own position, read from its start.
-- **Docker's API position is ambiguous.** Lines that share a time are counted, and a count kept across a restart can land a line early or late if Docker gave that time to more lines meanwhile. So a source read this way may send a line twice or miss one at that time. Each restart of such a follow is counted as `AMBIGUOUS`.
+**Checkpoints.**
+
 - **The first position is written before the first send.** A restart then resumes there, and doesn't jump to a new end and skip what came between.
-- **Filtered and refused records move the position.** A line below `min_level`, one cut, and one an endpoint refused for good are counted and passed. The position follows them, so they aren't read again.
-- **Positions are written to `<data>/agent/drains/<drain>.pos`** after each batch the endpoint accepted, at most every 5 s, synced and renamed into place as desired records are. The file is `0600` in the agent's `0700` data folder and holds no log text. A write that fails stops reading for that drain on that server, and says why (section 8).
+- **After every batch the endpoint accepted,** the position is written to `<data>/agent/drains/<drain>.pos` and renamed into place. It's synced to disk at most once a second. The file is `0600` in the agent's `0700` data folder and holds no log text.
+- **Filtered-only progress has its own trigger.** A line below `min_level`, one cut, and one an endpoint refused for good are counted and passed. When nothing has been sent for a while but records were passed, the position is written after 10,000 such records or 30 s, whichever comes first, so a quiet drain over a noisy service doesn't read them all again after a restart.
+- **A write that fails** stops reading for that drain on that server, and says why (section 8).
 
 **The guarantee, said plainly.**
 
-- **Logs are sent at least once, on conditions:** the position file can be written, and the source still holds the lines when the drain reaches them.
-- **Duplicates are possible** for what was sent after the last position written, at most 5 s and one batch for each source. Each log record carries `log.record.uid`, a hash of its source's identity and place, so a store that deduplicates can, and Loki drops exact repeats itself.
+- **Logs from Docker's files and the journal are sent at least once,** on three conditions:
+  - the agent can write its checkpoint;
+  - the source still holds the records when the drain reaches them;
+  - the drain's grant hasn't ended (section 3).
+
+  Containers read through Docker's API are outside it, as above.
+- **Duplicates are possible:**
+  - **If the agent stops,** the one batch in flight, as its checkpoint is renamed after each accepted batch;
+  - **If the machine loses power,** up to a second of accepted batches, as the checkpoint is synced once a second.
+
+  Each log record carries `log.record.uid`, a hash of its logical identity, so a store that deduplicates can. Loki drops exact repeats itself.
 - **Order holds** within one source, not across sources.
-- **Metrics lose what was in memory** when the agent restarts, up to 15 minutes. That's counted, as minutes, on the next start.
-- **Where the source's history is gone,** whether rotated, vacuumed, truncated or past the archive, the size of the gap often can't be known. It's counted as one `GAP_UNKNOWN` with its start and end times, never as a number of lines Dockwell can't know. Where a count is known, as a refused batch, it's counted exactly.
+- **Metrics lose minutes** that were in memory when the agent stopped, and those it didn't sample while it was down. They're counted as section 7 says.
+- **Where the source's history is gone,** the size of the gap can't be known. It's counted as one `GAP_UNKNOWN` with its start and end times, never as a number of lines Dockwell can't know. Where a count is known, as a refused batch, it's counted exactly.
 
 ### 5. One memory budget, batching, delivery and what's dropped
 
@@ -202,7 +235,7 @@ Every source already lives somewhere it can be read again from. A drain keeps a 
 | --- | --- | --- | --- | --- |
 | OTLP over HTTP | 2xx, with no `partial_success` | 2xx with `partial_success.rejected_log_records` or `rejected_data_points` above 0: the rest counts as sent, the rejected as `REJECTED` | 429, 502, 503, 504, a timeout or a broken connection | any other 4xx, after the split below |
 | OTLP over gRPC | `OK` in the trailers, with no `partial_success` | as over HTTP | `UNAVAILABLE`, `DEADLINE_EXCEEDED`, `ABORTED`, `OUT_OF_RANGE`, `DATA_LOSS`, `CANCELLED`, and `RESOURCE_EXHAUSTED` only with `RetryInfo` | any other code |
-| Loki | 204 or another 2xx | none: Loki refuses a push whole | 429, 5xx, a timeout | 400 (too old, out of order, a line or labels too long) |
+| Loki | 204, and nothing else | none: Loki refuses a push whole | 260 (Loki's answer while ingestion is blocked for the tenant), any other 2xx but 204, 429, 5xx, a timeout | 400 (too old, out of order, a line or labels too long) |
 | Datadog logs | 202 | none | 408, 429, 5xx | 400, 413 after the split |
 | Datadog metrics | 202 with no `errors` | 202 with `errors`: each named series as `REJECTED` | 408, 429, 5xx | 400, 413 after the split |
 | JSON lines | 2xx | none | 408, 429, 5xx | any other 4xx |
@@ -210,6 +243,7 @@ Every source already lives somewhere it can be read again from. A drain keeps a 
 
 - **A response body is read up to 16 KiB** and parsed for what the table needs: OTLP's `partial_success` counts and Loki's or Datadog's reason, matched to a code such as `too_old`. Its text is never kept, logged or shown, as it may repeat what was sent.
 - **A refusal for good** of a batch over one record splits it in two and tries each half once. A half refused again is dropped and counted as `REJECTED`, with the code.
+- **Loki's success is 204 alone.** Loki answers 260 by default while an operator has blocked ingestion for a tenant, and drops what it was sent. So 260, and any 2xx other than 204, keeps the batch and sends it again with the waits below, with the state "Loki is blocking this tenant's logs." An installation set to answer 200 while it blocks can't be told apart from one that took the batch, and `docs/drains.md` says so.
 - **Syslog is best effort,** and the plan and the drain's page say so: "Syslog has no receipt. Lines in flight when the connection drops can be lost."
 - **Retries** wait 1 s, 2, 4 and so on up to 5 minutes, with jitter, or as long as `Retry-After` or `RetryInfo` asks, up to an hour. Nothing else is read meanwhile, so a down endpoint costs its reserved batch and a timer.
 - **Authentication.** A 401 or 403, or gRPC's `UNAUTHENTICATED` or `PERMISSION_DENIED`, stops the drain on that server. It sends nothing until the connection's credentials change, or a check passes: a person's **Check**, or ADR 0099's scheduled check. It never tries on its own, so a revoked key can't lock an account. "Loki refuses the key. Nothing is sent until it's replaced." with **Replace key**. The position holds.
@@ -259,13 +293,27 @@ And, by what the drain reads:
 
 **Masking.** Values Dockwell knows are secret are masked in what a drain sends, on the agent, before batching. This amends ADR 0025's "Nothing is redacted" for drains alone. A drain sends lines past Dockwell's permissions, to whoever reads the store, for as long as it keeps them. The panel's own reading is unchanged.
 
-- **Each source is matched against its own values only.**
-  - A container's lines are matched against the secret values its service's spec used **at the revision that made the container** (its `dev.dockwell.revision` label), with the connections linked to it at that revision. That's never a set for the whole server, so one service's secret can't be found, or hinted at, in another's lines.
-  - **After a rotation,** the previous revision's values stay in that service's matcher for 24 hours, or until its last container's lines are all read, whichever is later. That's at most two revisions a service.
-  - The values come from the agent's desired record (ADR 0054). The matchers are built in memory and never written down.
+- **Each source is matched against its own values only.** A container's lines are matched against the secret values its service's spec used at **the revision that made the container**, as its binding records it (section 4), with the connections linked to it at that revision. That's never a set for the whole server, so one service's secret can't be found, or hinted at, in another's lines. The revision before it is matched too, as an app can still print a value it held before a rotation, from a volume or a cache.
+- **A sealed history of values by revision.** The desired record keeps only the values the service runs with now (ADR 0054), so the agent keeps a history of its own for drains.
+  - **Where:** `<data>/agent/masking/<service>`, sealed whole with AES-256-GCM under the desired cache's key, as desired records are, `0600` in the `0700` data folder.
+  - **What:** for each revision a step applied on this server, the secret values its spec used and its linked connections' values, written in the same step, before the container starts.
+  - **How long:**
+    - a revision is kept while a container it made, or a kept log of one, still has lines a drain hasn't passed;
+    - at most 8 revisions a service, and none older than 30 days;
+    - at most 256 KiB a service and 4 MiB a server on disk.
+
+    Past any bound, the oldest goes first, and the containers it made stop being sent.
+  - **Only while a drain could use it:** a service that no drain on this server allows keeps no history, and the history goes with the drain's last forget.
+  - **Matchers** are built in memory from it, for the revisions of the containers being read now, and never written down.
+- **No complete matcher, no export.** A container isn't sent when:
+  - its binding has no revision, as for a container adopted or made before drains;
+  - its revision's values have left the history;
+  - the history can't be read.
+
+  The drain says so, with the fix: "shop/api's containers on web-2 can't be masked, so they aren't sent. Redeploy it." with **Redeploy**.
 - **Matched forms:** a value as it is, JSON-escaped, and URL-encoded.
 - **The marker is anonymous:** `[masked]`. It names no variable, so the name of a secret doesn't leave with the line.
-- **Matchers are bounded:** at most 512 KiB for all on a server, from the drain budget. A service whose values don't fit isn't sent at all, and the drain says so: "shop/api isn't sent from web-2. Its secrets are too many to mask." Masking is never partial.
+- **Matchers are bounded:** at most 512 KiB in memory for all on a server, from the drain budget. A service whose values don't fit isn't sent at all, and the drain says so: "shop/api isn't sent from web-2. Its secrets are too many to mask." Masking is never partial.
 - **What isn't masked,** and the drain's page and `docs/drains.md` say it:
   - a value under 8 bytes, as it would mask common words;
   - a value split across two lines, as a multi-line print can;
@@ -286,13 +334,25 @@ And, by what the drain reads:
 - Each server starting or stopping a drain's log source writes `logs.read` once, with the drain as the actor's surface and the service or the server's system log as the subject. That's what ADR 0025 and ADR 0067 record for a reader, without the hourly repeat, as a drain is one standing reading.
 - Revealing a drain connection's values is ADR 0099's, an admin's with a passkey. A token never reveals one.
 
-**Destinations.** The rules are ADR 0099's, and the check and the delivery use the same one, netguard's dial-time `DialFunc`, so a name that resolves elsewhere between the two gets nothing.
+**Destinations.** The rules are ADR 0099's, held by one policy that the live check and the delivery both dial through.
 
-- **Always refused:**
-  - link-local and metadata addresses;
-  - the server's own loopback and addresses, Docker's bridges, and the link range (`10.233.0.0/16`);
-  - **the fleet's protected addresses:** the control server's, and every mesh peer's on the private network ([ADR 0117](0117-a-private-network-between-servers.md)). A telemetry POST from the host is aimed by a person, and from the host those reach Caddy's admin API, every project's ports and the fleet's own services.
-- **A private address elsewhere,** such as a collector on the server's LAN, needs an install admin's approval: a drain that names one is applied by an admin, whoever proposed it.
+- **One policy builder,** `netguard.DrainPolicy`, gives the `DialFunc` that every drain probe and every drain connection on an agent uses. It checks each address a name resolves to at connect time, so a name that resolves elsewhere between the check and a send gets nothing.
+- **What it always refuses, and where each list comes from:**
+
+| Refused | Read from |
+| --- | --- |
+| Loopback, link-local, multicast and unspecified addresses | Fixed |
+| Metadata addresses (`169.254.169.254`, `fd00:ec2::254`, `100.100.100.200`) | Fixed |
+| The server's own addresses, on every interface | The kernel, through netlink (`internal/netif`) |
+| Docker's bridges and every Docker network's subnets | The agent's Docker, `/networks` |
+| The link range, `10.233.0.0/16` | Fixed |
+| The private network's ranges and every mesh peer's addresses ([ADR 0117](0117-a-private-network-between-servers.md)) | The agent's `MeshDesired` |
+| The control server's addresses: what its name resolves to, and what it says of itself in the welcome | The agent's connection settings and the welcome |
+
+  From the host, these reach Caddy's admin API, every project's ports and the fleet's own services, and a telemetry POST is aimed by a person.
+- **Refreshed when its sources change:** on netlink's address and link events, on a Docker network event, on a new `MeshDesired`, and on each welcome. Before each connection opens, the dial checks the policy is current, and rebuilds it if a source changed since.
+- **Fails closed.** If any source can't be read, as Docker not answering or netlink refusing, no drain connection opens on that server, and the drain says so: "web-2 can't tell which addresses are its own, so it sends nothing." with **Check again**.
+- **A private address elsewhere,** such as a collector on the server's LAN, needs an install admin's approval: a drain that names one is applied by an admin, whoever proposed it. Until an admin approves the plan, its live check sends no credentials. It connects and completes TLS only, and says "Reachable. Credentials are checked once an admin approves."
 - **Elsewhere:**
   - TLS with the certificate verified, or the connection's own CA for syslog;
   - no proxy from the environment, no user and password in a URL, no redirect followed.
@@ -311,6 +371,7 @@ And, by what the drain reads:
     - A wall clock that steps back skips the minutes it would repeat. One that steps forward leaves a gap.
     - The control plane compares the agent's clock with its own on connect. A difference over 30 s is a state, "web-2's clock is 3 minutes ahead", as times it sends would mislead.
   - **Missing cgroups:** container metrics need cgroup v2, as ADR 0065 reads them. On a server without it, or where a container's cgroup can't be read, container metrics aren't sent, and the drain says so.
+  - **Lost minutes are counted once, on start.** The position file keeps the last minute each drain sent from this server. As the agent starts, every whole minute from the one after it to the one before the first minute it will build is `METRICS_LOST`, counted once. That covers both the minutes that were in memory and those it didn't sample while it was down. Minutes the 15-minute buffer let go while an endpoint was down were counted as they went, so they aren't counted twice.
 - **Types by backend:**
 
 | Kind of figure | OTLP | Datadog | JSON lines |
@@ -336,20 +397,27 @@ And, by what the drain reads:
 | `container.memory.usage` | gauge | By | the replica's identity |
 | `dockwell.container.memory.limit` | gauge | By | the replica's identity |
 | `dockwell.service.replicas` | gauge | {replica} | `dockwell.health`: `healthy`, `unhealthy`, `starting`, `stopped`, all four sent |
-| `dockwell.drain.sent`, `dockwell.drain.dropped` | sum | {record} | `dockwell.source`: at most 9; `dockwell.reason`: the 6 counted reasons |
+| `dockwell.drain.sent` | sum | {record} | `dockwell.source`: at most 9 |
+| `dockwell.drain.dropped` | sum | {record} | `dockwell.source`: at most 9; `dockwell.reason`: `filtered`, `cut`, `REJECTED`, `TOO_OLD`, `AMBIGUOUS`, `GAP_UNKNOWN`, `METRICS_LOST` |
 
 - **Metric attributes are not log attributes.**
   - **A metric's resource:** `host.name`; with install authority also `host.id`; and for a service's metrics `service.name`, `service.namespace` (the project), `deployment.environment.name` and the replica's identity.
-  - **A replica's identity is stable:** `service.instance.id` is the service's ID and the server's ID, with the replica's number where a server runs more than one. A deploy keeps it, and a move to another server makes a new one.
+  - **A replica's identity is opaque and stable.** `service.instance.id` is the first 16 hex digits of an HMAC-SHA256, under a key of the drain's own, of the service's ID, the server's ID and the replica's number.
+    - A deploy keeps it, and a move to another server makes a new one.
+    - It names no server, so a project drain doesn't carry the server's ID.
+    - Each drain's key is its own, made with it and sealed in its spec, so two drains' IDs can't be joined.
   - **Never on a metric:** container ID, container name, image and revision, which change with every deploy.
   - **A log record's resource** has the metric's, plus `container.id`, `container.name`, `container.image.name`, `dockwell.revision` and `log.record.uid`.
-- **Cardinality.** At the bounds above, one server sends at most:
-  - host series: 153;
-  - container series: 3 for each replica, up to 128 replicas, 384 in all;
-  - replica health: 4 for each service;
-  - the drain's own: about 60.
+- **Cardinality.** At the bounds above, counted from the table once:
 
-  Each gauge's `.max` doubles its series on backends that need it.
+| Series | Most a server sends | With `.max` for each gauge |
+| --- | ---: | ---: |
+| Host: 56 gauges and 96 sums | 152 | 208 |
+| Containers: 3 gauges a replica, up to 128 replicas | 384 | 768 |
+| Replica health: 4 gauges a service, up to 128 services | 512 | 1,024 |
+| The drain's own: 9 for `sent`, 63 for `dropped` | 72 | 72 |
+
+  Every endpoint gets the `.max` series, as the types above say, so the right-hand column is what a server sends at most: 2,072, nearly all of it in a server that runs 128 services. The plan's estimate is what matters, from the inventory.
 - **The plan states the series** a drain adds for its backend, computed before apply from each server's observed inventory: the disks, interfaces, filesystems, services and replicas it reports now. "About 740 series from 3 servers: 420 for hosts, 320 for apps." For Datadog, the plan counts as Datadog does, each name and tag set, `.max` included, and adds that Datadog bills metrics sent this way as custom metrics. Container metrics are off by default for a `datadog` connection.
 - **Loki gets 5 labels** and nothing else as a label: `service_name`, `service_namespace`, `deployment_environment`, `host_name`, and `dockwell_source` (`container`, `journal`, `dockwell`, `access`).
   - The level, stream, replica, revision, container ID and `log_record_uid` go as structured metadata.
@@ -385,6 +453,12 @@ And, by what the drain reads:
 | Unreadable driver | "Docker on web-2 logs api with journald, which drains can't read." | **Use json-file** |
 | Not all read | "Drains read 8 of web-2's 12 containers on the local driver." | **Use json-file** |
 | Not admitted | "web-2 has room for 2 drains." | **Show drains** |
+| Not bound, or can't be masked | "shop/api's containers on web-2 were made before drains. Redeploy it to send its logs." | **Redeploy** |
+| Ambiguous container | "web-2 runs 2 containers that claim to be shop/api, replica 1. Neither is sent." | **Show containers** |
+| Without a guarantee | "Drains read 3 of web-2's containers through Docker's API, without a guarantee." | **Use json-file** |
+| Loki blocking | "Loki is blocking this tenant's logs." | **Check again** |
+| No address policy | "web-2 can't tell which addresses are its own, so it sends nothing." | **Check again** |
+| Grant ended | "web-4 stopped sending from 12 Dec 09:00 to 14 Dec 10:00. Its grant ended while it was away." | |
 | On hold | "Waiting for a plan: shop/production became protected." | **Review plan** |
 | Best effort | "Syslog has no receipt. Lines in flight when the connection drops can be lost." | |
 | Paused | "Paused" | **Resume** |
@@ -443,13 +517,24 @@ And, by what the drain reads:
   - `agent/v1/agent.proto`:
     - `Hello.drains` 770, with the kinds and sources the agent can send and its drain budget;
     - the agent's `DrainStatus` stream message at 771;
-    - `DrainCheckCall` 772 and its answer 773.
-  - The drain itself travels in `DesiredResource` as any resource does, with no new field.
-- **Migration.** Slices 1 to 3 add none: drains and connections are resources, health is in memory, and positions are agents' files. Slice 4 takes the next number after main's (0089 today) for the control plane's export outbox:
-  - **An ordered sequence.** `audit_events` gains `export_seq`, given in the same transaction that inserts the event, under the store's one writer (SQLite's, and Postgres's advisory write lock, as ADR 0065's writes use). So its order is the order events committed, with no gap a later commit fills.
-  - **`drain_positions`** (drain, the last `export_seq` accepted, time) holds each control-plane drain's place, written after each accepted batch.
-  - **One sender.** With more than one control plane on Postgres, a lease decides which sends, as ADR 0044 foresees for alerts.
-  - **Restarts.** A restart reads on from `drain_positions`, so a batch in flight at the stop is sent again. A new drain starts at the sequence's end, written before its first send. An event's row can't leave before every drain has passed it, as the audit log keeps every event (ADR 0047).
+    - `DrainCheckCall` 772 and its answer 773;
+    - `DrainGrant` 774, the control plane's renewal of each drain's grant on this server, with its expiry.
+  - The drain itself travels in `DesiredResource` as any resource does, with no new field. Its replica-identity key is a sealed field of `DrainSpec`, made by the plan that creates the drain and never shown.
+  - The binding records and the history of secret values are the agent's own files, with no wire message.
+- **Migration.** Slices 1 to 3 add none: drains and connections are resources, health is in memory, and positions, bindings and the masking history are agents' files. Slice 4 takes the next number after main's (0089 today) for the control plane's export outbox. Activity isn't one table: its events come from `audit_events` and from `changes`, and `UpdateEvent` rewrites an audit row after it was written. A sequence on inserts alone would miss both, so:
+  - **`drain_exports`** holds one entry for every mutation of something a control-plane drain exports:
+    - an audit event inserted;
+    - an audit event rewritten by `UpdateEvent`;
+    - each change of a `changes` row that Activity shows, such as a change being proposed, applied, failing or undone.
+
+    Each entry is written in the same transaction as the mutation, by the store's one hook for each, so no path writes the one without the other.
+  - **Content is immutable.** An entry holds the record as it will be sent: the `Event`, or the audit event, as it stood after that mutation, with the ID of what it's about and whether it's new or a rewrite. A later rewrite is a later entry, never an edit of an earlier one, so what was sent and what's owed never disagree.
+  - **Ordered.** Each entry's `seq` is given under the store's one writer (SQLite's, and Postgres's advisory write lock, as ADR 0065's writes use), so `seq` is commit order, with no gap a later commit fills.
+  - **Written only while it's needed.** Entries are written only while at least one control-plane drain exists. A new drain starts at the sequence's end, written before its first send.
+  - **`drain_positions`** (drain, the last `seq` accepted, time) holds each drain's place, written after each accepted batch.
+  - **Pruning.** An entry goes once every drain has passed it. One older than 30 days goes regardless. A drain still behind it then counts the exact number of entries it lost, from the `seq` numbers.
+  - **One sender, fenced.** A lease row names the sending control plane and an epoch, which goes up each time another takes the lease. Every write to `drain_positions` carries the epoch, and is refused if the epoch moved. So a control plane that lost the lease, and doesn't know yet, can send a batch twice, but can't move a position or skip entries.
+  - **Restarts.** A restart, or a new sender, reads on from `drain_positions`, so a batch in flight at the stop is sent again: at least once, with each entry's `seq` as its `log.record.uid`.
 - **The agent build** gains `internal/drain` (sources, positions, batching, pace, the budget and masking) and `internal/drain/otlp`, `loki`, `datadog`, `syslog` and `jsonl` (encoders):
   - **No OpenTelemetry SDK and no generated OTLP types.** `internal/drain/otlp` writes OTLP's protobuf with `protowire` from Go structs of its own, so the agent registers no OTLP descriptors. The agent's own protocol's descriptors already hold about 2.1 MB live (ADR 0060). Tests check its bytes against `go.opentelemetry.io/proto/otlp`, which only tests import.
   - **OTLP over gRPC goes through `connectrpc.com/connect`'s gRPC protocol,** with a codec that passes those bytes through, and reads `partial_success` from the response. The agent already links connect.
@@ -460,13 +545,24 @@ And, by what the drain reads:
 ### 10. Tests and budgets
 
 - **Each slice's gate is measured on the agent build, as the scripts measure, against main's build beside it.**
-  - **`make logs-load`** keeps its limits: 40 MB peak, one core for one reader of a flood and 150% for 20, with stats on time throughout. It adds these runs, each with the drains slice 1 admits (2) on a server of 128 containers:
-    - two drains sending a flood, with one reader following: at most 40 MB, and 125% of a core;
-    - the same with 20 readers: at most 40 MB, and 175%;
-    - one drain's endpoint stalled, accepting nothing, for the whole run. The agent's memory must stay flat within the 4 MiB budget, the position must hold, and the other drain keeps sending;
-    - input held above the drain's pace for the whole run: the backlog grows, its state says so, and, once Docker rotates past the position, one `GAP_UNKNOWN` is counted and no line is sent twice;
-    - the endpoint coming back: the drain catches up at its pace;
-    - a third drain refused admission, with its reason.
+  - **`make logs-load`** keeps its limits: 40 MB peak, one core for one reader of a flood and 150% for its 20 followers, with stats on time throughout.
+  - **Requested is not admitted.** Main's run of 20 followers is 20 follows from one reader, and ADR 0025 admits 8 of them, as one reader holds 8 places at most. Drains have a pool of their own: at most 8 Docker API follows on a server, shared by its drains, apart from the 16 readers' places. Each run below says both.
+  - **The fake engine writes `json-file` files** as Docker does, rotation and compression included, so drains read files there, as on a real server. One run makes them unreadable, so the drains fall back to the API pool.
+  - **The runs,** each with the drains slice 1 admits (2), on a server of 128 containers flooding their logs:
+
+| Run | Reader follows requested / admitted | Drain sources requested / admitted | Memory | CPU of one core |
+| --- | --- | --- | --- | --- |
+| Two drains on files, one reader | 1 / 1 | 256 containers on files (128 each), read in turn within 64 descriptors | at most 40 MB | at most 125% |
+| Two drains on files, 20 followers from one reader | 20 / 8 | the same | at most 40 MB | at most 175% |
+| Two drains through the API, 20 followers | 20 / 8 | 256 API follows / 8, shared by both drains | at most 40 MB | at most 175% |
+| One drain's endpoint stalled for the whole run, one reader | 1 / 1 | 256 on files; the stalled drain reads nothing past its reserved batch | flat, within the 4 MiB budget | at most 125% |
+| Input held above the pace for the whole run | 0 / 0 | 128 on files | at most 40 MB | at most 100% |
+| The endpoint coming back | 0 / 0 | 128 on files, catching up at the pace | at most 40 MB | at most 100% |
+
+  - **What each run must also show:**
+    - the stalled drain's position holds, and the other drain keeps sending;
+    - above the pace, the backlog grows and its state says so. Once Docker rotates past the position, one `GAP_UNKNOWN` is counted and no line is sent twice;
+    - a third drain is refused admission, with its reason.
   - **`make budgets`** runs an idle agent with one drain on to a local sink. The target is under 1 MB over main's.
   - **`make small-host`** runs with two drains on, one stalled, and keeps its gates.
   - Each slice's pull request states binary size, idle RSS and these peaks against main's.
@@ -474,9 +570,11 @@ And, by what the drain reads:
 - **On real Docker** (CI's Docker job, `TestDrain...OnRealDocker`):
   - rotation with compression while a drain is behind;
   - a line over 16 KiB in fragments, masked across them;
-  - a container removed mid-read and finished from the archive;
+  - a container removed mid-read and finished from the archive, its position found there by its logical identity;
+  - a position found again after its file rotated and was compressed, and a `GAP_UNKNOWN` where it rotated away;
   - a file truncated under the reader;
   - an agent restart mid-batch, sending again at most the last batch;
+  - a hand-made container with the same Compose labels and name as a service's replica, never opened;
   - the `local` driver's fallback, and `none` read as unreadable.
 
 ### 11. Slices
@@ -489,28 +587,34 @@ Each slice ships alone and leaves nothing half done.
      - the `drain` resource with its allowlist for one project and for several, re-authorization, and placement with the allowed services;
      - section 6's permissions, passkeys and destination rules;
      - the server's drain budget, admission at 2, and the bounds on descriptors, watches, decompression and follows;
-     - the file reader with generation-aware positions, fragments, rotation, truncation and the archive, and the API fallback in ADR 0025's pool;
-     - pace, batching, acknowledgement by protocol, retries and the authentication stop;
-     - masking per source and revision;
+     - the agent's binding records, written by every step that creates, adopts, moves or removes a container, and kept with archives;
+     - the file reader with logical record identities, fragments, rotation, truncation and the archive, and the API fallback in its own pool, outside the guarantee;
+     - checkpoints after each accepted batch, and on filtered-only progress;
+     - pace, batching, acknowledgement by protocol (Loki's 204 alone), retries and the authentication stop;
+     - masking per source and revision, from the sealed history, with the archive and API readers masking before they cut;
+     - the shared destination policy, failing closed;
+     - grants that expire after 7 days, and the forget on removal;
      - the counts, `DrainStatus`, the states, and `drain-failing`;
      - `logs.read` on start and stop;
-     - the forget on removal;
      - the Integrations section, sheet and mock, the app's Logs line, the server's row, the CLI, and `docs/drains.md`.
-   - Proto: `ConnectionSpec` and `CheckConnectionRequest` 770 and 771, `LinkKind` 770 and 771, `DrainSpec`, `DrainService`, `AlertRule.Condition` 770, `ChangeSummaryKind` 770, `EventKind` and `Event.drain` 770, `ConnectionInfo.drains` 775, agent 770 to 773.
-   - Packages: `internal/drain`, `internal/drain/otlp`, `internal/drain/loki`, `internal/agent` (the drain's runner and placement), `internal/agent/logs` (the shared line cut, level and follow pool, and a file reader), `internal/resource/drain`, `internal/resource/connection`, `internal/revision` (the allowlist, placement, re-authorization and the permission rows), `internal/control/drains`, `internal/alert`, panel, CLI.
+   - Proto: `ConnectionSpec` and `CheckConnectionRequest` 770 and 771, `LinkKind` 770 and 771, `DrainSpec`, `DrainService`, `AlertRule.Condition` 770, `ChangeSummaryKind` 770, `EventKind` and `Event.drain` 770, `ConnectionInfo.drains` 775, agent 770 to 774.
+   - Packages: `internal/drain`, `internal/drain/otlp`, `internal/drain/loki`, `internal/agent` (the drain's runner, placement, bindings, the masking history and grants), `internal/agent/logs` (the shared line cut, level and follow pool, fragments put together before masking in every reader, and a file reader), `internal/netguard` (`DrainPolicy`), `internal/resource/drain`, `internal/resource/connection`, `internal/revision` (the allowlist, placement, re-authorization and the permission rows), `internal/control/drains`, `internal/alert`, panel, CLI.
    - Tests:
-     - **Encoders and acknowledgement:** encoders against generated OTLP types and Loki's push format; OTLP's partial success counted; Loki's 400 reasons matched without keeping text.
-     - **Positions:** rotation, a reused inode, truncation, a partial line at a restart, the archive handoff, a replaced container, and the first position written before the first send.
+     - **Encoders and acknowledgement:** encoders against generated OTLP types and Loki's push format; OTLP's partial success counted; Loki's 400 reasons matched without keeping text; Loki's 260 and a 200 kept for retry.
+     - **Positions:** a logical identity found again after rotation, compression and the archive handoff; a reused inode; truncation; a hole in the archive as `GAP_UNKNOWN`; a partial line at a restart; a replaced container; the first position written before the first send; filtered-only progress written after 10,000 records or 30 s; `/var/log/messages` across a rename and a copytruncate.
+     - **Bindings:** a create, a replace, a rollout's two containers, a preview, an adoption bound only once its change applies, a move, and a reused name; a hand-made twin and two claimants refused unopened; a container from before drains refused with **Redeploy**.
      - **Pace and retries:** the pace's fairness, with a flood beside a service of 100 lines a second losing none of it; retries with `Retry-After`; a refusal's split; a 401 sending nothing until the key changes or a check passes.
-     - **Masking:** as-is, JSON-escaped and URL-encoded values; a value across Docker's fragments and across the 16 KiB cut; another service's value never matched; the previous revision's value matched within its window and not after; short values skipped; a service whose values don't fit not sent.
+     - **Masking:** as-is, JSON-escaped and URL-encoded values; a value across Docker's fragments and across the 16 KiB cut; another service's value never matched; the producing revision's and the one before it matched after two rotations in a day; a container whose revision left the history, or has none, not sent; the history's count, age and size bounds; the archive and API readers masking before they cut; short values skipped; a service whose values don't fit not sent.
      - **Authorization:**
        - the allowlist keeping an unlisted container unopened, its kept log included;
        - a new service added only by a plan whose proposer passes the checks;
        - an environment turned protected putting the drain on hold;
        - a developer's drain in production waiting, and an admin's own asking a passkey;
        - a token without the logs grant, or with read scope, refused;
-       - a revoke reaching a connected agent at once, and an offline agent at its reconnect, before anything else.
-     - **Destinations:** netguard refusing loopback, the server's own addresses, bridges, metadata, the control server and mesh peers; a private address waiting for an admin; a changed URL asking for the key again.
+       - a revoke reaching a connected agent at once, and an offline agent at its reconnect, before anything else;
+       - an offline agent stopping at its grant's end, erasing the key, and reading on from its positions once renewed;
+       - one service removed from a drain, with the drain's other sources and positions kept.
+     - **Destinations:** the shared policy refusing loopback, the server's own addresses, bridges, the link range, metadata, the control server and mesh peers, at check and at send alike; the policy rebuilt on an address, network and mesh change; no connection while a source can't be read; a private address's check sending no credentials before an admin approves; a changed URL asking for the key again.
      - **Budgets:** `make logs-load`, `make budgets` and `make small-host` as section 10, and the real Loki, Collector and Docker tests.
    - e2e: `web/e2e/drains-flow.ts`, with a sink on the stand:
      - add a Loki connection and a drain for one project from the app's Logs tab;
@@ -536,7 +640,8 @@ Each slice ships alone and leaves nothing half done.
      - the wall clock stepped back and forward;
      - samples kept while the control stream is down;
      - the series bound at 128 containers, 16 disks, 16 filesystems and 16 interfaces;
-     - a deploy keeping a replica's series, and a move making a new one;
+     - a deploy keeping a replica's opaque ID, a move making a new one, and two drains giving the same replica different IDs;
+     - `METRICS_LOST` counted once after a restart, for minutes in memory and minutes not sampled, and not again for minutes the buffer already let go;
      - the estimate against the series a sink then receives;
      - the Collector over gRPC, partial success included.
    - e2e: the slice 1 flow adds metrics and sees the series in the plan and a host metric at the sink.
@@ -554,14 +659,17 @@ Each slice ships alone and leaves nothing half done.
      - journal sources with boot ID and cursor;
      - Caddy's access log turned on to a rolled file while a drain wants it, with masked addresses and no query strings by default;
      - server selectors resolved to server IDs;
-     - the control plane's export outbox and its single sender;
+     - the control plane's export outbox, written with every exported mutation, and its fenced sender;
      - the permissions table's last rows, with session-only sources refused to tokens.
-   - Migration: `audit_events.export_seq` and `drain_positions`, main's next number (0089 today).
+   - Migration: `drain_exports`, `drain_positions` and the sender's lease, main's next number (0089 today).
    - Tests:
      - the journal's cursor across an agent restart, a reboot and a vacuum, the vacuum counted as `GAP_UNKNOWN`;
      - Caddy's access log on and off with no restart of the ingress (real Caddy, `DOCKWELL_TEST_CADDY`);
      - masking of addresses and queries;
-     - the outbox's order under concurrent writes, its restart and its lease, on SQLite and Postgres;
+     - an entry for each audit insert, each `UpdateEvent` rewrite and each change transition Activity shows, written or rolled back with it;
+     - a rewrite sent as a new entry, with the earlier one unchanged;
+     - the outbox's order under concurrent writes, its restart, and a sender that lost its lease unable to move a position, on SQLite and Postgres;
+     - pruning at 30 days counting a lagging drain's exact loss;
      - an Activity-only drain placed on no server;
      - the owner-only audit source refused to an admin and to every token.
    - e2e: an admin adds a server-selector drain of the system log with a passkey, and sees a journal line at the sink.
@@ -592,18 +700,24 @@ Each slice ships alone and leaves nothing half done.
 - **Masking every secret on the server in every line.** It would catch more, but one service's matcher would reveal, by what it masks, that another's value appears in a line, and it would grow with the server rather than the service. Matching each source against its own values is bounded and leaks nothing between projects.
 - **Naming the variable in the marker.** It helps a reader, but a secret's name says what leaked and where to look. `[masked]` says only that something was.
 - **Masking nothing, as ADR 0025.** In the panel, Dockwell's permissions guard what's read. In a drain, the store's permissions do, and keep it for as long as they keep it. Masking what Dockwell knows costs a bounded matcher and catches the commonest leak, an app that prints its own database URL.
-- **Container ID as a metric label.** It's exact, but every deploy would make new series, which Datadog bills and Prometheus-style stores keep for their retention. A replica's identity of service and server is stable across deploys.
+- **Container ID as a metric label.** It's exact, but every deploy would make new series, which Datadog bills and Prometheus-style stores keep for their retention. An opaque ID of service, server and replica is stable across deploys and names no server.
+- **Telling a service's containers by their Compose labels.** It needs no new record, but anyone with Docker on the server can copy labels and names, and a twin would be exported under a service's name. A binding the agent writes from the container ID its own create call returned can't be copied.
+- **Matching a container against the values its service runs with now.** It needs no history, but a container made by an older revision printed older values, and after a rotation those are the ones that leak. A sealed history by revision, bounded, matches what the container actually had.
+- **Offsets as positions.** They're cheap, but a live file, its compressed rotations and the archive hold the same line at different offsets. A logical identity of container, stream, timestamp and sequence names one record wherever it sits.
+- **A grant that never expires on an agent.** It keeps a drain sending through any outage, but a server offline when its drain was removed would send for as long as it stayed away. Seven days covers a long outage and bounds the rest.
 
 ## Consequences
 
 - An install can send its apps' logs and its servers' metrics to the store a team already uses, from every server directly, with one plan that lists exactly what it sends.
 - An agent reads continuously while a drain is on, where ADR 0040 and ADR 0025 had it read only while someone looked. All of it fits one 4 MiB budget a server, with admission at 2 drains in slice 1, and each slice measures it against main.
-- Delivery is at least once while the source keeps its history and the agent can save its place. Duplicates are bounded to the last few seconds, metrics lose what was in memory at a restart, and a gap whose size can't be known is said as one.
-- Syslog has no receipt, and its plan and page say so.
-- Every server a drain reaches holds its connection's key, sealed in its desired record. A stolen server gives up a key that, as asked, can only send. A server offline when a drain is removed keeps its key until it's back, and the plan offers rotation at the provider as the fix.
-- Values Dockwell knows are secret are masked in what drains send, matched per service and revision. What the panel shows is unchanged.
+- Delivery from Docker's files and the journal is at least once while the source keeps its history, the agent can save its place and the grant lasts. Duplicates are bounded to the batch in flight, or a second of batches at a power loss. Metrics lose what was in memory at a restart, counted once. A gap whose size can't be known is said as one. Containers read through Docker's API are sent without a guarantee, and say so.
+- Syslog has no receipt, and its plan and page say so. Loki's success is 204 alone, and a Loki set to answer 200 while blocking can't be told apart.
+- Every server a drain reaches holds its connection's key, sealed in its desired record. A stolen server gives up a key that, as asked, can only send. A server offline when a drain is removed may send until it's back or its grant ends, at most 7 days, and the plan offers rotation at the provider as the fix. A drain keeps sending through a control server outage for up to those 7 days.
+- Only containers the agent itself made or adopted are sent, by a binding it writes. Containers made before drains are sent from their service's next deploy.
+- Values Dockwell knows are secret are masked in what drains send, matched per container against its own revision's values from a sealed, bounded history. A container that can't be masked completely isn't sent. What the panel shows is unchanged.
 - Exporting a project's logs needs write scope, a developer's role, reach and the logs grant. A protected environment's export needs a passkey, an admin's own included. Anything beyond a project is an install admin's, and journal sources are a session's only.
 - Metrics are sampled by the agent whether or not the control plane is connected.
 - The ingress gains an access log, written only while a drain wants it.
-- The audit log gains an export sequence, which any later export can use.
+- Every mutation of Activity and the audit log that a drain exports writes an outbox entry in its own transaction, which any later export can use.
+- Drain probes and deliveries dial through one address policy, which refuses the server's own, Docker's, the mesh's and the control server's addresses, and sends nothing when it can't be built.
 - The PRD's Observe row is met with OpenTelemetry and Loki in slice 1 and Datadog in slice 3. Traces stay with the apps.
