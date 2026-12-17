@@ -80,7 +80,8 @@ const (
 	// StepUpCreateToken creates an API token.
 	StepUpCreateToken StepUpAction = "token.create"
 	// StepUpApplyRootChange applies a change that gives something as much as
-	// root on a server. Its target is the change's ID.
+	// root on a server. Its target is the change's ID and the fingerprint of
+	// the plan reviewed, as "chg_…:fingerprint".
 	StepUpApplyRootChange StepUpAction = "change.apply_root"
 	// StepUpSaveWayBackIn saves a file that's a way back onto a server. Its
 	// target is the server's ID and the file's path, with every link followed.

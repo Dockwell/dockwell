@@ -2453,7 +2453,8 @@ export enum StepUpAction {
 
   /**
    * Applying a change that gives something as much as root on a server, with
-   * ChangeService.ApplyChange. The target is the change's ID.
+   * ChangeService.ApplyChange. The target is the change's ID and the
+   * fingerprint of the plan reviewed, as "chg_…:fingerprint".
    *
    * @generated from enum value: STEP_UP_ACTION_APPLY_ROOT_CHANGE = 8;
    */

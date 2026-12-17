@@ -421,7 +421,7 @@ func TestAWaveWaitsForAServerComingBack(t *testing.T) {
 	if got := wavesOf(change); !slices.EqualFunc(got, [][]string{{"alpha"}, {"bravo"}}, slices.Equal) {
 		t.Fatalf("the waves are %v", got)
 	}
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+	proof := rootProof(t, b, change)
 	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint(), Proof: proof})); err != nil {
 		t.Fatal(err)
 	}
@@ -530,7 +530,7 @@ func TestAnAgentUpgradeRunsTheControlPlanesScript(t *testing.T) {
 	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint()})); connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), "passkey") {
 		t.Fatalf("an upgrade applied without a passkey = %v", err)
 	}
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+	proof := rootProof(t, b, change)
 	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint(), Proof: proof})); err != nil {
 		t.Fatal(err)
 	}
@@ -597,7 +597,7 @@ func TestAnAgentUpgradeThatFailsSaysWhy(t *testing.T) {
 	alpha.upgrader.mu.Lock()
 	alpha.upgrader.fail = errors.New("the install script ended with status 1, and the agent still runs 0.9.3: Error: the release's signature doesn't check out")
 	alpha.upgrader.mu.Unlock()
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+	proof := rootProof(t, b, change)
 	done := actedOn(t, c, change, proof)
 	if done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_FAILED || !strings.Contains(done.GetError()+done.GetSteps()[0].GetDetail(), "signature doesn't check out") {
 		t.Errorf("the upgrade ended %v: %s / %s", done.GetState(), done.GetError(), done.GetSteps()[0].GetDetail())
@@ -639,7 +639,7 @@ func TestAPauseCountsFromAWaveThatWaitedForItsServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	change := res.Msg.GetChange()
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+	proof := rootProof(t, b, change)
 	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint(), Proof: proof})); err != nil {
 		t.Fatal(err)
 	}
@@ -733,7 +733,7 @@ func TestAChangeThatKeepsGoingRemembersAFailureAcrossAResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	change := res.Msg.GetChange()
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+	proof := rootProof(t, b, change)
 	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint(), Proof: proof})); err != nil {
 		t.Fatal(err)
 	}
@@ -783,7 +783,7 @@ func TestAServerGoneBeforeItsTurnIsAFailureThatKeepsGoing(t *testing.T) {
 	if got := wavesOf(change); !slices.EqualFunc(got, [][]string{{"alpha"}, {"bravo"}}, slices.Equal) {
 		t.Fatalf("the waves are %v", got)
 	}
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+	proof := rootProof(t, b, change)
 	done := actedOn(t, c, change, proof)
 	if done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_FAILED || !strings.Contains(done.GetError(), "2 servers failed: alpha and bravo") {
 		t.Errorf("the change ended %v: %q, want failed naming alpha and bravo", done.GetState(), done.GetError())
@@ -815,7 +815,7 @@ func TestAResumeWaitsOnlyForServersWithStepsLeft(t *testing.T) {
 	if got := wavesOf(change); !slices.EqualFunc(got, [][]string{{"alpha", "bravo"}}, slices.Equal) {
 		t.Fatalf("the waves are %v, want one of both", got)
 	}
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+	proof := rootProof(t, b, change)
 	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint(), Proof: proof})); err != nil {
 		t.Fatal(err)
 	}
@@ -866,7 +866,7 @@ func TestALostServerSkipsTheWavesAfterIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	change := res.Msg.GetChange()
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+	proof := rootProof(t, b, change)
 	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint(), Proof: proof})); err != nil {
 		t.Fatal(err)
 	}
@@ -912,7 +912,7 @@ func TestALostServerLeavesNoStepWaitingBesideIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	change := res.Msg.GetChange()
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+	proof := rootProof(t, b, change)
 	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint(), Proof: proof})); err != nil {
 		t.Fatal(err)
 	}

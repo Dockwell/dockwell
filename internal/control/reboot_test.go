@@ -60,7 +60,7 @@ func TestARebootPassesOnceTheServerIsBackOnAnotherBoot(t *testing.T) {
 	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint()})); connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), "passkey") {
 		t.Fatalf("a reboot applied without a passkey = %v", err)
 	}
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+	proof := rootProof(t, b, change)
 	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint(), Proof: proof})); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestARebootWhoseServerDoesntComeBackFails(t *testing.T) {
 	s := f.addHostServer(t, p)
 	c := changeClient(b, b.origin)
 	change, _ := planReboot(t, c, s)
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+	proof := rootProof(t, b, change)
 	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint(), Proof: proof})); err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestARebootThatFailsIsSaidAtTheNextLook(t *testing.T) {
 	s := f.addHostServer(t, p)
 	c := changeClient(b, b.origin)
 	change, _ := planReboot(t, c, s)
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+	proof := rootProof(t, b, change)
 	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint(), Proof: proof})); err != nil {
 		t.Fatal(err)
 	}

@@ -292,8 +292,12 @@ export function UpdateSeveralSheet({
   // reviewed isn't what would apply.
   const applyRow = async (row: Row, change: Change, again: boolean): Promise<void> => {
     try {
-      const res = await withStepUpIfAsked(transport, StepUpAction.APPLY_ROOT_CHANGE, change.id, (proof) =>
-        client.applyChange({ id: change.id, fingerprint: change.plan?.fingerprint ?? "", proof }),
+      const fingerprint = change.plan?.fingerprint ?? "";
+      const res = await withStepUpIfAsked(
+        transport,
+        StepUpAction.APPLY_ROOT_CHANGE,
+        `${change.id}:${fingerprint}`,
+        (proof) => client.applyChange({ id: change.id, fingerprint, proof }),
       );
       const now = res.change ?? change;
       set(row.service.id, { kind: "applying", change: now });

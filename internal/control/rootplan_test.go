@@ -22,11 +22,16 @@ import (
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
 
+func rootProof(t *testing.T, b *browser, change *dockwellv1.Change) string {
+	t.Helper()
+	return stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId()+":"+change.GetPlan().GetFingerprint())
+}
+
 // applyAsRoot applies a plan that's as good as root, with a passkey for it.
 func applyAsRoot(t *testing.T, b *browser, change *dockwellv1.Change) {
 	t.Helper()
 	c := changeClient(b, b.origin)
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+	proof := rootProof(t, b, change)
 	w := watch(t, c, change.GetId())
 	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{
 		Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint(), Proof: proof,
@@ -71,14 +76,17 @@ func testAPlanAsGoodAsRootTakesAPasskey(t *testing.T, backend store.Backend) {
 	}
 	fingerprint := root.GetPlan().GetFingerprint()
 	action := dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE
+	target := root.GetId() + ":" + fingerprint
 
 	// Without one it asks, having checked everything else, and nothing runs.
 	if err := apply(fingerprint, ""); reasonOf(err) != "needs_step_up" || connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatalf("with no proof = %v", err)
+	} else if asked := stepUpAsked(err); asked.GetAction() != action || asked.GetTarget() != target {
+		t.Fatalf("step-up = %v, want a root proof for %s", asked, target)
 	}
 	planned()
 	// What else would refuse it comes first, and leaves a proof unspent.
-	proof := stepUpFor(t, b, action, root.GetId())
+	proof := stepUpFor(t, b, action, target)
 	if err := apply("not-this-plan", proof); reasonOf(err) != "plan_changed" {
 		t.Fatalf("with another fingerprint = %v", err)
 	}
@@ -87,8 +95,10 @@ func testAPlanAsGoodAsRootTakesAPasskey(t *testing.T, backend store.Backend) {
 	}
 	// One for another change, or for something else, doesn't do, and it's spent.
 	for what, other := range map[string]string{
-		"another change":    stepUpFor(t, b, action, "chg_another"),
-		"revealing instead": stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_REVEAL_SECRET, root.GetId()),
+		"the ID alone":      stepUpFor(t, b, action, root.GetId()),
+		"an earlier plan":   stepUpFor(t, b, action, root.GetId()+":previous-fingerprint"),
+		"another change":    stepUpFor(t, b, action, "chg_another:"+fingerprint),
+		"revealing instead": stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_REVEAL_SECRET, target),
 	} {
 		if err := apply(fingerprint, other); reasonOf(err) != "needs_step_up" {
 			t.Fatalf("with a proof for %s = %v", what, err)
@@ -370,7 +380,7 @@ func TestARefusedApplyLeavesItsProofToUse(t *testing.T) {
 	registerImages(f.addDockerServer(t))
 	c := changeClient(b, b.origin)
 	planned := proposeEdit(t, c, socketEdit(nil))
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, planned.GetId())
+	proof := rootProof(t, b, planned)
 	server := f.lastDocker
 	server.stop()
 	waitConnected(t, f, server.id.ServerID, false)

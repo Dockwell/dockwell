@@ -291,7 +291,7 @@ func TestInstallingUpdatesIsAPlanAPersonAppliesWithAPasskey(t *testing.T) {
 		t.Fatal("something was installed before the plan was applied")
 	}
 
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+	proof := rootProof(t, b, change)
 	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint(), Proof: proof})); err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +365,7 @@ func TestAnInstallThatRebootsOrRestartsDockerApplies(t *testing.T) {
 			if gated := change.GetPlan().GetWaveRules() != 0; gated != (tc.waiting.DockerRestarts && !tc.waiting.KeepsRunning) {
 				t.Fatalf("unexpected availability gate for %s: %v", tc.name, gated)
 			}
-			proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+			proof := rootProof(t, b, change)
 			if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint(), Proof: proof})); err != nil {
 				t.Fatalf("applying a plan with %s: %v", tc.name, err)
 			}
@@ -398,7 +398,7 @@ func TestAnInstallLongerThanAnyStepsTimeApplies(t *testing.T) {
 		t.Fatal(err)
 	}
 	change := res.Msg.GetChange()
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+	proof := rootProof(t, b, change)
 	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint(), Proof: proof})); err != nil {
 		t.Fatal(err)
 	}
@@ -430,7 +430,7 @@ func TestAnInstallIsFollowedAgainAfterTheControlPlaneRestarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	change := res.Msg.GetChange()
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+	proof := rootProof(t, b, change)
 	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint(), Proof: proof})); err != nil {
 		t.Fatal(err)
 	}
@@ -524,7 +524,7 @@ func TestUpdatingOnePackagePlansItAndWhatItNeeds(t *testing.T) {
 	if !slices.Equal(asked, []string{"openssl"}) {
 		t.Errorf("the agent was asked for %v, want openssl once", asked)
 	}
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+	proof := rootProof(t, b, change)
 	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint(), Proof: proof})); err != nil {
 		t.Fatal(err)
 	}
@@ -653,7 +653,7 @@ func TestTheUpdatesTabFollowsAnInstallAndReadsAgainAfter(t *testing.T) {
 		t.Fatal(err)
 	}
 	change := res.Msg.GetChange()
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+	proof := rootProof(t, b, change)
 	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint(), Proof: proof})); err != nil {
 		t.Fatal(err)
 	}
