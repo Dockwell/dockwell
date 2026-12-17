@@ -123,7 +123,7 @@ type watched struct {
 	meshAddresses             []string
 	needsMeshDNS, meshEnabled bool // its addresses in this server's private block
 	started                   time.Time
-	listed                    time.Time // when a list first showed it
+	listedRunning             time.Time // when a list first showed this run running
 	runningTick               uint64    // kernel boot ticks when this run was last seen running
 	state                     dockwellv1.HealthState
 	since                     time.Time
@@ -471,7 +471,7 @@ func (m *Monitor) scan(ctx context.Context) time.Duration {
 			}
 			w = &watched{
 				project: project, service: s.Labels[docker.LabelService], number: int32(s.Number()), //nolint:gosec // a container's number
-				name: strings.TrimPrefix(firstName(s.Names), "/"), state: dockwellv1.HealthState_HEALTH_STATE_UNKNOWN, since: now, listed: now,
+				name: strings.TrimPrefix(firstName(s.Names), "/"), state: dockwellv1.HealthState_HEALTH_STATE_UNKNOWN, since: now,
 			}
 			if label := s.Labels[Label]; label != "" {
 				if c, err := Parse(label); err == nil {
@@ -497,6 +497,11 @@ func (m *Monitor) scan(ctx context.Context) time.Duration {
 			w.volumes, changed = v, true
 		}
 		w.dockerState, w.status = s.State, s.Status
+		if s.State != dockerRunning {
+			w.listedRunning = time.Time{}
+		} else if w.listedRunning.IsZero() {
+			w.listedRunning = now
+		}
 		m.listed(w, s.State)
 		if a := Address(s.NetworkSettings.Networks); a != "" {
 			w.address = a
@@ -789,12 +794,13 @@ func (m *Monitor) check(ctx context.Context, w *watched, c *Check, address strin
 	}
 	// A failure in the start period doesn't count, as Docker has it. Until a read
 	// says when the container started, the period runs from when a list first
-	// showed it, which is no earlier: so a Docker that hangs before that read
-	// doesn't keep a dead app reading as healthy. A read that comes later starts
-	// the count again anyway, as for a restart.
+	// showed this run running, which is no earlier: so a Docker that hangs before
+	// that read doesn't keep a dead app reading as healthy, and time spent created
+	// doesn't use up the period. A read that comes later starts the count again
+	// anyway, as for a restart.
 	start := w.started
 	if start.IsZero() {
-		start = w.listed
+		start = w.listedRunning
 	}
 	if now.Sub(start) < c.StartPeriod {
 		return

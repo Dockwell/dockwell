@@ -515,6 +515,42 @@ func TestFailuresCountBeforeAReadSaysWhenItStarted(t *testing.T) {
 	eventually(t, "it is unhealthy", m, stateOf(checked, dockwellv1.HealthState_HEALTH_STATE_UNHEALTHY))
 }
 
+// Without a read, the start period runs from when the container is first listed
+// running, so time it spent created doesn't use up its grace.
+func TestTimeCreatedDoesntUseUpTheStartPeriod(t *testing.T) {
+	e := dockertest.New(t)
+	c := e.AddContainer(docker.Container{
+		Name:            "/" + docker.InstanceName(project, "web", 1),
+		Config:          docker.Config{Labels: labels("web", 1, health.Label, `{"tcp":{"port":80},"interval":10000000,"start_period":1000000000}`)},
+		State:           docker.State{Status: "created"},
+		NetworkSettings: docker.ContainerNetworkSettings{Networks: map[string]*docker.EndpointSettings{"bridge": {IPAddress: "172.17.0.2"}}},
+	})
+	e.Intercept(func(r *http.Request) error {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/json") && !strings.HasSuffix(r.URL.Path, "/containers/json") {
+			return errors.New("the read hangs up")
+		}
+		return nil
+	})
+	m := start(t, e, func(context.Context, *health.Check, string) (health.Result, error) {
+		return health.Result{Passed: false, Output: "refused", At: time.Now()}, nil
+	})
+	time.Sleep(1500 * time.Millisecond) // longer than its start period, while created
+	if err := e.Client().StartContainer(context.Background(), c.ID); err != nil {
+		t.Fatal(err)
+	}
+	unhealthy := stateOf(docker.InstanceName(project, "web", 1), dockwellv1.HealthState_HEALTH_STATE_UNHEALTHY)
+	for until := time.Now().Add(500 * time.Millisecond); time.Now().Before(until); time.Sleep(5 * time.Millisecond) {
+		byName := map[string]*dockwellv1.InstanceHealth{}
+		for _, i := range m.Report() {
+			byName[i.GetContainer()] = i
+		}
+		if unhealthy(byName) {
+			t.Fatal("it read as unhealthy inside its start period, counted from when it was created")
+		}
+	}
+	eventually(t, "it is unhealthy after its start period", m, unhealthy)
+}
+
 // What the agent's own check last said stops standing once it's too old, as a check
 // that has stopped finishing says nothing of how the app is now.
 func TestWhatACheckSaidLongAgoReadsAsNotKnown(t *testing.T) {
