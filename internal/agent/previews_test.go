@@ -573,6 +573,52 @@ func TestPreviewTeardownAfterAllocationGap(t *testing.T) {
 	}
 }
 
+func TestPreviewExitBeforeEventsRollOver(t *testing.T) {
+	for _, scenario := range []string{"crash", "person stopped", "person stopped a later run"} {
+		t.Run(scenario, func(t *testing.T) {
+			s := newStand(t)
+			ref := resource.Ref{Kind: service.Kind, Scope: standEnv, Name: "web"}
+			spec := sleepSpec("nginx:1.27")
+			spec.GetApp().Restart = resourcev1.RestartPolicy_RESTART_POLICY_NO
+			s.run(t, ref, spec, nil)
+			other := resource.Ref{Kind: service.Kind, Scope: "env_other", Name: "busy"}
+			s.run(t, other, spec, nil)
+			m := testPreviewManager(t, s.store, s.e.Client(), &sleepRoutes{dial: map[string]string{}})
+			setPreviewBudget(t, m, map[string]string{standEnv: "10m"})
+			name := service.ContainerName(ref)
+			if scenario == "person stopped" {
+				s.e.EmitContainerEvents(name, "kill", "stop")
+			}
+			s.e.Exit(name, 1)
+			m.sample(t.Context())
+			if state := m.report(standEnv); state.GetAsleep() || state.GetSleepReason() != "" {
+				t.Fatalf("before idle sleep: %v", state)
+			}
+			if scenario == "person stopped a later run" {
+				if err := s.e.Client().StartContainer(t.Context(), s.e.Container(name).ID); err != nil {
+					t.Fatal(err)
+				}
+				s.e.EmitContainerEvents(name, "kill", "stop")
+				s.e.Exit(name, 1)
+			}
+			for range 300 {
+				s.e.EmitContainerEvents(service.ContainerName(other), "exec_create")
+			}
+			m.sample(t.Context())
+			m.now = func() time.Time { return time.Now().Add(11 * time.Minute) }
+			m.sample(t.Context())
+			state := m.report(standEnv)
+			if scenario == "crash" {
+				if !state.GetAsleep() || state.GetSleepReason() != "crashed" || state.GetSleepExitCode() != 1 || m.state[standEnv].Stops["web"].Manual {
+					t.Fatalf("idle after crash: %v", state)
+				}
+			} else if !state.GetAsleep() || state.GetSleepReason() != "manual_stop" || !m.state[standEnv].Stops["web"].Manual {
+				t.Fatalf("idle after a person's stop: %v", state)
+			}
+		})
+	}
+}
+
 func TestPreviewRepairPush(t *testing.T) {
 	for _, scenario := range []string{"awake crash", "out of memory", "events read fails once", "wake retries exhausted", "crashing image", "immediately after a failed request wake", "second push", "smaller replacement"} {
 		t.Run(scenario, func(t *testing.T) {
