@@ -526,18 +526,30 @@ func (s *segmentWriter) close() error {
 
 // List returns what the archive keeps of a service, newest first.
 func (a *Archive) List(project, service string) []*Kept {
+	kept, _ := a.Inventory(project, service)
+	return kept
+}
+
+// Inventory also reports whether absence is conclusive for cursor pruning.
+func (a *Archive) Inventory(project, service string) ([]*Kept, bool) {
 	dir, ok := a.serviceDir(project, service)
 	if !ok {
-		return nil
+		return nil, false
 	}
-	return a.listIn(dir)
+	return a.inventoryIn(dir)
 }
 
 func (a *Archive) listIn(dir string) []*Kept {
+	kept, _ := a.inventoryIn(dir)
+	return kept
+}
+
+func (a *Archive) inventoryIn(dir string) ([]*Kept, bool) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		return nil, errors.Is(err, os.ErrNotExist)
 	}
+	complete := true
 	var out []*Kept
 	for _, e := range entries {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
@@ -545,13 +557,14 @@ func (a *Archive) listIn(dir string) []*Kept {
 		}
 		k, err := readKept(filepath.Join(dir, e.Name()))
 		if err != nil {
+			complete = false
 			a.logger().Warn("can't read a kept log's record, so it can't be read back", slog.String("dir", e.Name()), slog.String("error", err.Error()))
 			continue
 		}
 		out = append(out, k)
 	}
 	slices.SortFunc(out, func(x, y *Kept) int { return y.KeptAt.Compare(x.KeptAt) })
-	return out
+	return out, complete
 }
 
 // errBrokenRecord means a kept log's record is there, and can't be what commit wrote.

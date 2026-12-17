@@ -431,6 +431,8 @@ type DrainStatus struct {
 	BehindBytes   int64                  `protobuf:"varint,6,opt,name=behind_bytes,json=behindBytes,proto3" json:"behind_bytes,omitempty"`
 	Growing       bool                   `protobuf:"varint,7,opt,name=growing,proto3" json:"growing,omitempty"`
 	Sources       []*DrainCounts         `protobuf:"bytes,8,rep,name=sources,proto3" json:"sources,omitempty"`
+	// Services read from the archive, separate from the live container limit.
+	KeptServices  []string `protobuf:"bytes,9,rep,name=kept_services,json=keptServices,proto3" json:"kept_services,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -517,6 +519,13 @@ func (x *DrainStatus) GetGrowing() bool {
 func (x *DrainStatus) GetSources() []*DrainCounts {
 	if x != nil {
 		return x.Sources
+	}
+	return nil
+}
+
+func (x *DrainStatus) GetKeptServices() []string {
+	if x != nil {
+		return x.KeptServices
 	}
 	return nil
 }
@@ -660,7 +669,7 @@ const file_dockwell_v1_drain_proto_rawDesc = "" +
 	"\aservers\x18\x06 \x03(\v2\x18.dockwell.v1.DrainStatusR\aservers\x12\x14\n" +
 	"\x05scope\x18\a \x01(\tR\x05scope\x12\x12\n" +
 	"\x04held\x18\b \x01(\bR\x04held\x12\x1a\n" +
-	"\brevision\x18\t \x01(\x03R\brevision\"\x8c\x02\n" +
+	"\brevision\x18\t \x01(\x03R\brevision\"\xb1\x02\n" +
 	"\vDrainStatus\x12\x14\n" +
 	"\x05drain\x18\x01 \x01(\tR\x05drain\x12\x16\n" +
 	"\x06server\x18\x02 \x01(\tR\x06server\x12\x12\n" +
@@ -669,7 +678,8 @@ const file_dockwell_v1_drain_proto_rawDesc = "" +
 	"\x0ebehind_seconds\x18\x05 \x01(\x03R\rbehindSeconds\x12!\n" +
 	"\fbehind_bytes\x18\x06 \x01(\x03R\vbehindBytes\x12\x18\n" +
 	"\agrowing\x18\a \x01(\bR\agrowing\x122\n" +
-	"\asources\x18\b \x03(\v2\x18.dockwell.v1.DrainCountsR\asources\"\xed\x01\n" +
+	"\asources\x18\b \x03(\v2\x18.dockwell.v1.DrainCountsR\asources\x12#\n" +
+	"\rkept_services\x18\t \x03(\tR\fkeptServices\"\xed\x01\n" +
 	"\vDrainCounts\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12\x12\n" +
 	"\x04sent\x18\x02 \x01(\x04R\x04sent\x12\x1a\n" +

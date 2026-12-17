@@ -126,11 +126,17 @@ func (s *Service) reconcileReads(ctx context.Context, server string, st *v.Drain
 				out[key] = name
 			}
 		}
-		for _, src := range st.GetSources() {
-			key := st.GetDrain() + "/" + src.GetService()
+		start := func(service string) {
+			key := st.GetDrain() + "/" + service
 			if name := allowed[key]; name != "" {
 				out[key] = name
 			}
+		}
+		for _, src := range st.GetSources() {
+			start(src.GetService())
+		}
+		for _, service := range st.GetKeptServices() {
+			start(service)
 		}
 		return out
 	}
@@ -192,11 +198,12 @@ func (s *Service) record(server string, st *v.DrainStatus) {
 		return
 	}
 	s.refresh.Lock()
-	if len(st.GetSources()) > 0 && len(s.sources[server]) > 0 {
+	if (len(st.GetSources()) > 0 || len(st.GetKeptServices()) > 0) && len(s.sources[server]) > 0 {
 		s.reconcileReads(context.Background(), server, st)
 	}
 	s.refresh.Unlock()
 	st = proto.CloneOf(st)
+	st.KeptServices = nil
 	st.Server = server
 	s.mu.Lock()
 	defer s.mu.Unlock()

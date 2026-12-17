@@ -17126,8 +17126,10 @@ type DrainAllow struct {
 	ServiceRevision     int64  `protobuf:"varint,9,opt,name=service_revision,json=serviceRevision,proto3" json:"service_revision,omitempty"`
 	EnvironmentRevision int64  `protobuf:"varint,10,opt,name=environment_revision,json=environmentRevision,proto3" json:"environment_revision,omitempty"`
 	Selector            string `protobuf:"bytes,11,opt,name=selector,proto3" json:"selector,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// Drain revision that began this uninterrupted service authorization.
+	ApprovalRevision int64 `protobuf:"varint,12,opt,name=approval_revision,json=approvalRevision,proto3" json:"approval_revision,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *DrainAllow) Reset() {
@@ -17235,6 +17237,13 @@ func (x *DrainAllow) GetSelector() string {
 		return x.Selector
 	}
 	return ""
+}
+
+func (x *DrainAllow) GetApprovalRevision() int64 {
+	if x != nil {
+		return x.ApprovalRevision
+	}
+	return 0
 }
 
 var file_dockwell_resource_v1alpha1_specs_proto_extTypes = []protoimpl.ExtensionInfo{
@@ -18670,7 +18679,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\vreplica_key\x18\a \x01(\fB\x04\xc8\xf3\x18\x01R\n" +
 	"replicaKey\x12/\n" +
 	"\x13connection_revision\x18\b \x01(\x03R\x12connectionRevision\x12/\n" +
-	"\x13private_destination\x18\t \x01(\bR\x12privateDestination\"\x85\x03\n" +
+	"\x13private_destination\x18\t \x01(\bR\x12privateDestination\"\xb8\x03\n" +
 	"\n" +
 	"DrainAllow\x12 \n" +
 	"\venvironment\x18\x01 \x01(\tR\venvironment\x12\x18\n" +
@@ -18684,7 +18693,8 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x10service_revision\x18\t \x01(\x03R\x0fserviceRevision\x121\n" +
 	"\x14environment_revision\x18\n" +
 	" \x01(\x03R\x13environmentRevision\x12\x1a\n" +
-	"\bselector\x18\v \x01(\tR\bselector*\x90\x01\n" +
+	"\bselector\x18\v \x01(\tR\bselector\x121\n" +
+	"\x11approval_revision\x18\f \x01(\x03B\x04\xe2A\x01\x03R\x10approvalRevision*\x90\x01\n" +
 	"\x0fDesiredRunState\x12!\n" +
 	"\x1dDESIRED_RUN_STATE_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19DESIRED_RUN_STATE_RUNNING\x10\x01\x12\x1d\n" +

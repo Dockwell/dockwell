@@ -3644,4 +3644,6 @@ message DrainAllow {
   int64 service_revision = 9;
   int64 environment_revision = 10;
   string selector = 11;
+  // Drain revision that began this uninterrupted service authorization.
+  int64 approval_revision = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
 }

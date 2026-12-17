@@ -26359,6 +26359,11 @@ components:
                     type: string
                 selector:
                     type: string
+                approvalRevision:
+                    readOnly: true
+                    type: string
+                    description: Drain revision that began this uninterrupted service
+                        authorization.
             description: DrainAllow identifies a service and the placement reviewed
                 in a plan.
         DrainCounts:
@@ -26478,6 +26483,12 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/DrainCounts'
+                keptServices:
+                    type: array
+                    items:
+                        type: string
+                    description: Services read from the archive, separate from the
+                        live container limit.
             description: DrainStatus reports one server's progress and current delivery
                 problem.
         Drift:
@@ -37719,6 +37730,13 @@ components:
                          it in its own words. A note kept from before these did has only its message.
                 meshPath:
                     $ref: '#/components/schemas/MeshPathEvidence'
+                serverIds:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        For drain_service and drain_stop, identities in the order of the server
+                         names following project, environment and service in names.
             description: PlanNote is one thing a person should know before applying
                 a plan.
         PlanPanelDomainsRequest:

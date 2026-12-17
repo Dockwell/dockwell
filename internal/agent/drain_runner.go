@@ -36,13 +36,14 @@ type drainCursor struct {
 	Counts   *v.DrainCounts
 }
 type drainCheckpoint struct {
-	From    int64
-	Since   map[string]int64
-	Last    int64
-	Blocked int64
-	Sources map[string]*drainCursor
-	saved   time.Time
-	pending int
+	From     int64
+	Since    map[string]int64
+	Approval map[string]int64
+	Last     int64
+	Blocked  int64
+	Sources  map[string]*drainCursor
+	saved    time.Time
+	pending  int
 }
 
 func replica(n int) string { return strconv.Itoa(n) }
@@ -93,22 +94,25 @@ func (p *drainCheckpoint) load(path string, g drain.Grant) error {
 			return errors.New("the drain position cannot be read")
 		}
 	}
-	// Record approval even for services without a container yet. An omitted
-	// service loses both its time and cursors, so a re-add starts afresh.
+	// A server can miss the entire interval between removal and reapproval.
+	// Only an uninterrupted authorization can resume from its old cursor.
+	approval := make(map[string]int64, len(g.Spec.GetAllow()))
 	since := make(map[string]int64, len(g.Spec.GetAllow()))
 	for _, a := range g.Spec.GetAllow() {
-		at := p.Since[a.GetService()]
-		if at <= 0 {
+		service := a.GetService()
+		approval[service] = a.GetApprovalRevision()
+		at := p.Since[service]
+		if at <= 0 || p.Approval[service] != approval[service] {
 			at = now
 		}
-		since[a.GetService()] = at
+		since[service] = at
 	}
-	p.Since = since
 	for id, cur := range p.Sources {
-		if cur == nil || since[cur.Service] == 0 {
+		if cur == nil || since[cur.Service] == 0 || p.Since[cur.Service] <= 0 || p.Approval[cur.Service] != approval[cur.Service] {
 			delete(p.Sources, id)
 		}
 	}
+	p.Since, p.Approval = since, approval
 	return p.save(path)
 }
 
@@ -127,26 +131,25 @@ type exportRun struct {
 	growing   bool
 	gapUntil  time.Time
 	live      []string
+	kept      []string
 }
 
 // A complete inventory includes authenticated kept logs. Keep an archived
 // cursor through its last read, but never publish it as a live container.
-func (x *exportRun) inventory(sources []drainSource, ambiguous bool) error {
+func (x *exportRun) inventory(sources []drainSource, seen drainInventory) error {
 	x.live = x.live[:0]
-	present := make(map[string]bool, len(sources))
 	for i := range sources {
 		src := &sources[i]
-		present[src.Container] = true
 		if src.kept == nil && len(x.live) < 1024 {
 			x.live = append(x.live, src.Container)
 		}
 	}
-	if ambiguous {
+	if seen.incomplete || seen.live == nil {
 		return nil
 	}
 	before := len(x.p.Sources)
 	for id := range x.p.Sources {
-		if !present[id] {
+		if !seen.live[id] && !seen.archived[id[:min(12, len(id))]] {
 			delete(x.p.Sources, id)
 		}
 	}
@@ -163,6 +166,15 @@ func (x *exportRun) cursor(src drainSource) *drainCursor {
 	cur := &drainCursor{Service: src.Service, Position: logs.Position{Identity: drain.Identity{Time: x.p.Since[src.Service]}}, Counts: &v.DrainCounts{Service: src.Service}}
 	x.p.Sources[src.Container] = cur
 	return cur
+}
+
+// A kept source starts only once the reader gets to it. A stalled sibling
+// or missing masking history can leave an eligible archive unopened. Keep
+// reporting starts for the life of this grant in case a heartbeat is lost.
+func (x *exportRun) startKept(service string) {
+	if i, ok := slices.BinarySearch(x.kept, service); !ok {
+		x.kept = slices.Insert(x.kept, i, service)
+	}
 }
 
 func (x *exportRun) status(code string) {
@@ -182,6 +194,7 @@ func (x *exportRun) status(code string) {
 		x.lastLag, x.measured = x.behind, now
 	}
 	st := &v.DrainStatus{Growing: x.growing, Server: x.d.server, Drain: x.g.ID, Code: code, LastAccepted: x.p.Last, BehindSeconds: x.behind, BehindBytes: x.bytes}
+	st.KeptServices = slices.Clone(x.kept)
 	for _, id := range x.live {
 		if cur := x.p.Sources[id]; cur != nil {
 			st.Sources = append(st.Sources, proto.CloneOf(cur.Counts))
@@ -230,7 +243,8 @@ func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.C
 	idleAPI := time.Duration(0)
 	var positions []logs.Position
 	for ctx.Err() == nil {
-		sources, code, err := d.sources(ctx, g.Spec)
+		seen := drainInventory{tracked: x.p.Sources}
+		sources, code, err := d.sources(ctx, g.Spec, &seen)
 		if err != nil {
 			x.status(code)
 			if !sleep(ctx, 5*time.Second) {
@@ -238,7 +252,7 @@ func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.C
 			}
 			continue
 		}
-		if err = x.inventory(sources, code == "ambiguous"); err != nil {
+		if err = x.inventory(sources, seen); err != nil {
 			x.status("checkpoint")
 			return
 		}
@@ -421,6 +435,7 @@ func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCurs
 			cur.Counts.GapStart = k.HoleFrom.UnixNano()
 			cur.Counts.GapEnd = k.HoleTo.UnixNano()
 		}
+		x.startKept(src.Service)
 		if err = k.Export(ctx, logs.Resume(cur.Position, each)); err != nil {
 			return size, "unreadable"
 		}

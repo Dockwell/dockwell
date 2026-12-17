@@ -41,7 +41,7 @@ func newDrainService(t *testing.T) *drainServiceFixture {
 
 func (f *drainServiceFixture) sources(t *testing.T, want int) []drainSource {
 	t.Helper()
-	got, code, err := f.d.sources(t.Context(), f.g.Spec)
+	got, code, err := f.d.sources(t.Context(), f.g.Spec, &drainInventory{})
 	if err != nil || len(got) != want || code != "" {
 		t.Fatalf("want %d, got %v, %s, %v", want, got, code, err)
 	}
@@ -192,7 +192,7 @@ func TestDrainBindingReusedName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, code, err := f.d.sources(t.Context(), f.g.Spec)
+	got, code, err := f.d.sources(t.Context(), f.g.Spec, &drainInventory{})
 	if len(got) != 0 || code != "unbound" || err != nil {
 		t.Fatal(got, code, err)
 	}

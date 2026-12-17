@@ -4,6 +4,8 @@ package revision
 
 import (
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	r "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
@@ -110,5 +112,56 @@ func TestDrainKeyOnlyEdit(t *testing.T) {
 	next = withDrainKey(otlp, edit)
 	if next.Otlp.Headers[0].Value != "new" || next.Otlp.Headers[1].Value != "keep" || !next.Otlp.Uncompressed || otlp.Otlp.Headers[0].Value != "old" {
 		t.Fatal("lost headers")
+	}
+}
+
+func TestDrainApprovalRevision(t *testing.T) {
+	propose := func(previous *r.DrainSpec, revision int64, services ...string) *r.DrainSpec {
+		d := &r.DrainSpec{}
+		for _, service := range services {
+			d.Allow = append(d.Allow, &r.DrainAllow{Service: service, Servers: []string{"srv_a"}, ApprovalRevision: 99, ServiceRevision: revision})
+		}
+		stampDrainApprovals(previous, d, revision)
+		return d
+	}
+	first := propose(nil, 1, "api", "web")
+	second := propose(first, 2, "web")
+	third := propose(second, 3, "api", "web")
+	if first.Allow[0].ApprovalRevision != 1 || third.Allow[0].ApprovalRevision != 3 || third.Allow[1].ApprovalRevision != 1 {
+		t.Fatal("accepted an untrusted identity or reset an uninterrupted authorization", first, third)
+	}
+	third.Paused = true
+	fourth := propose(third, 4, "api")
+	if fourth.Allow[0].ApprovalRevision != 4 {
+		t.Fatal("pause did not break authorization")
+	}
+	fourth.Allow[0].Servers = []string{"srv_b"}
+	if propose(fourth, 5, "api").Allow[0].ApprovalRevision != 5 {
+		t.Fatal("move did not break authorization")
+	}
+}
+
+func TestDrainRemovedServerPlan(t *testing.T) {
+	e, _, _ := setup(t, store.SQLite, "srv_A")
+	ids := []string{"srv_gone", "srv_also_gone"}
+	old := &r.DrainSpec{Allow: []*r.DrainAllow{{Service: "svc_web", ServiceName: "web", ProjectName: "shop", EnvironmentName: "prod", Servers: ids}}}
+	notes, err := e.drainNotes(t.Context(), []item{{ref: resource.Ref{Kind: "drain", Name: "logs"}, current: old}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stops int
+	for _, n := range notes {
+		if strings.Contains(n.Message, "srv_") {
+			t.Fatal("raw ID in plan", n)
+		}
+		if n.Reason == "drain_stop" {
+			stops++
+			if !slices.Equal(n.ServerIDs, ids) || !slices.Equal(n.Names, []string{"shop", "prod", "web", "", ""}) || strings.Count(n.Message, "a removed server") != 2 {
+				t.Fatal(n)
+			}
+		}
+	}
+	if stops != 1 {
+		t.Fatal(notes)
 	}
 }

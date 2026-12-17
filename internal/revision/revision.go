@@ -672,7 +672,8 @@ type Note struct {
 	// Ref is the resource it is about.
 	Ref resource.Ref
 	// Names are what it is about, as the API's PlanNote says.
-	Names []string `json:",omitempty"`
+	Names     []string `json:",omitempty"`
+	ServerIDs []string `json:",omitempty"`
 	// Deleted is what it says would be deleted, and Named says that and Names hold
 	// all Message does, as the API's PlanNote says.
 	Deleted []string `json:",omitempty"`

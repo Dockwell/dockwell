@@ -8574,8 +8574,11 @@ type PlanNote struct {
 	Deleted []string `protobuf:"bytes,6,rep,name=deleted,proto3" json:"deleted,omitempty"`
 	// True when names and deleted hold all that message says, so a surface can say
 	// it in its own words. A note kept from before these did has only its message.
-	Named         bool              `protobuf:"varint,7,opt,name=named,proto3" json:"named,omitempty"`
-	MeshPath      *MeshPathEvidence `protobuf:"bytes,8,opt,name=mesh_path,json=meshPath,proto3" json:"mesh_path,omitempty"`
+	Named    bool              `protobuf:"varint,7,opt,name=named,proto3" json:"named,omitempty"`
+	MeshPath *MeshPathEvidence `protobuf:"bytes,8,opt,name=mesh_path,json=meshPath,proto3" json:"mesh_path,omitempty"`
+	// For drain_service and drain_stop, identities in the order of the server
+	// names following project, environment and service in names.
+	ServerIds     []string `protobuf:"bytes,9,rep,name=server_ids,json=serverIds,proto3" json:"server_ids,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8662,6 +8665,13 @@ func (x *PlanNote) GetNamed() bool {
 func (x *PlanNote) GetMeshPath() *MeshPathEvidence {
 	if x != nil {
 		return x.MeshPath
+	}
+	return nil
+}
+
+func (x *PlanNote) GetServerIds() []string {
+	if x != nil {
+		return x.ServerIds
 	}
 	return nil
 }
@@ -19908,7 +19918,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x13_mesh_needs_passkey\"G\n" +
 	"\tPlanPlace\x12\x18\n" +
 	"\aproject\x18\x01 \x01(\tR\aproject\x12 \n" +
-	"\venvironment\x18\x02 \x01(\tR\venvironment\"\x88\x02\n" +
+	"\venvironment\x18\x02 \x01(\tR\venvironment\"\xa7\x02\n" +
 	"\bPlanNote\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x124\n" +
@@ -19917,7 +19927,9 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x04from\x18\x05 \x01(\tR\x04from\x12\x18\n" +
 	"\adeleted\x18\x06 \x03(\tR\adeleted\x12\x14\n" +
 	"\x05named\x18\a \x01(\bR\x05named\x12:\n" +
-	"\tmesh_path\x18\b \x01(\v2\x1d.dockwell.v1.MeshPathEvidenceR\bmeshPath\"\xbc\x02\n" +
+	"\tmesh_path\x18\b \x01(\v2\x1d.dockwell.v1.MeshPathEvidenceR\bmeshPath\x12\x1d\n" +
+	"\n" +
+	"server_ids\x18\t \x03(\tR\tserverIds\"\xbc\x02\n" +
 	"\x10MeshPathEvidence\x12!\n" +
 	"\ffirst_server\x18\x01 \x01(\tR\vfirstServer\x12#\n" +
 	"\rsecond_server\x18\x02 \x01(\tR\fsecondServer\x12\x12\n" +

@@ -80,7 +80,7 @@ func (e *Engine) resolveDrain(ctx context.Context, tx *store.Tx, scopeID string,
 		if err != nil {
 			return err
 		}
-		resolved = append(resolved, &r.DrainAllow{ServiceRevision: int64(service.Revision), EnvironmentRevision: int64(env.Revision), Selector: selector, Service: service.ID, ServiceName: service.Name, Environment: env.ID, EnvironmentName: env.Name, Project: project.ID, ProjectName: project.Name, Protected: scope.ProtectedSpec(env.Name, env.Spec), Servers: servers})
+		resolved = append(resolved, &r.DrainAllow{ApprovalRevision: entry.GetApprovalRevision(), ServiceRevision: int64(service.Revision), EnvironmentRevision: int64(env.Revision), Selector: selector, Service: service.ID, ServiceName: service.Name, Environment: env.ID, EnvironmentName: env.Name, Project: project.ID, ProjectName: project.Name, Protected: scope.ProtectedSpec(env.Name, env.Spec), Servers: servers})
 	}
 	d.Allow = resolved
 	return nil
@@ -204,6 +204,25 @@ func (e *Engine) drainConnection(ctx context.Context, tx *store.Tx, name string)
 	return c, int64(it.base), nil
 }
 
+// Take the authorization identity only from committed state, never the
+// proposal. An unrelated edit must not reset another service's progress.
+func stampDrainApprovals(previous, next *r.DrainSpec, revision int64) {
+	old := make(map[string]*r.DrainAllow, len(previous.GetAllow()))
+	if !previous.GetPaused() {
+		for _, a := range previous.GetAllow() {
+			old[a.GetService()] = a
+		}
+	}
+	for _, a := range next.GetAllow() {
+		a.ApprovalRevision = revision
+		if prior := old[a.GetService()]; prior.GetApprovalRevision() > 0 &&
+			prior.GetEnvironment() == a.GetEnvironment() && prior.GetProtected() == a.GetProtected() &&
+			prior.GetSelector() == a.GetSelector() && slices.Equal(prior.GetServers(), a.GetServers()) {
+			a.ApprovalRevision = prior.GetApprovalRevision()
+		}
+	}
+}
+
 func (e *Engine) prepareDrain(ctx context.Context, tx *store.Tx, it *item, d *r.DrainSpec) error {
 	previous, _ := it.current.(*r.DrainSpec)
 	d.ReplicaKey = slices.Clone(previous.GetReplicaKey())
@@ -216,6 +235,7 @@ func (e *Engine) prepareDrain(ctx context.Context, tx *store.Tx, it *item, d *r.
 	if err := e.resolveDrain(ctx, tx, it.ref.Scope, d); err != nil {
 		return err
 	}
+	stampDrainApprovals(previous, d, int64(it.base)+1)
 	_, revision, err := e.drainConnection(ctx, tx, d.GetConnection())
 	d.ConnectionRevision = revision
 	return err
@@ -466,21 +486,32 @@ func (e *Engine) drainNotes(ctx context.Context, items []item) ([]Note, error) {
 		if err != nil {
 			return nil, err
 		}
+		for id, name := range names {
+			if id == name {
+				names[id] = ""
+			}
+		}
+		serverName := func(id string) string {
+			if names[id] == "" {
+				return "a removed server"
+			}
+			return names[id]
+		}
 		for _, server := range drainServers(previous) {
 			if _, ok := e.agents.Agent(server); !ok {
-				notes = append(notes, Note{Reason: "drain_offline", Ref: it.ref, Message: names[server] + " is offline. It may send for up to 7 days. Rotate the key to stop it now."})
+				notes = append(notes, Note{Reason: "drain_offline", Ref: it.ref, Message: serverName(server) + " is offline. It may send for up to 7 days. Rotate the key to stop it now."})
 			}
 		}
 		// Give the panel the same reviewed names as the CLI. Never ask it
 		// to resolve historical IDs against today's potentially different fleet.
 		describe := func(allow *r.DrainAllow, reason, action string) {
 			facts := []string{allow.GetProjectName(), allow.GetEnvironmentName(), allow.GetServiceName()}
+			var shown []string
 			for _, id := range allow.GetServers() {
-				if names[id] != id {
-					facts = append(facts, names[id])
-				}
+				facts = append(facts, names[id])
+				shown = append(shown, serverName(id))
 			}
-			notes = append(notes, Note{Reason: reason, Ref: it.ref, Names: facts, Message: fmt.Sprintf("%s %s from %s", action, strings.Join(facts[:3], "/"), strings.Join(facts[3:], ", "))})
+			notes = append(notes, Note{Reason: reason, Ref: it.ref, Names: facts, ServerIDs: allow.GetServers(), Message: fmt.Sprintf("%s %s from %s", action, strings.Join(facts[:3], "/"), strings.Join(shown, ", "))})
 		}
 		for _, old := range previous.GetAllow() {
 			if d.GetPaused() || !slices.ContainsFunc(d.GetAllow(), func(a *r.DrainAllow) bool {
@@ -501,11 +532,11 @@ func (e *Engine) drainNotes(ctx context.Context, items []item) ([]Note, error) {
 			agent, online := e.agents.Agent(id)
 			check, ok := agent.(logChecker)
 			if !ok || !online {
-				return nil, fault.New(ErrInvalid, "%s cannot check the log destination. Connect or upgrade its agent", names[id])
+				return nil, fault.New(ErrInvalid, "%s cannot check the log destination. Connect or upgrade its agent", serverName(id))
 			}
 			result, err := check.CheckDrain(ctx, c)
 			if err != nil || !result.GetPassed() {
-				return nil, fault.New(ErrInvalid, "%s cannot send to %s. Check the destination and its key", names[id], u.Host)
+				return nil, fault.New(ErrInvalid, "%s cannot send to %s. Check the destination and its key", serverName(id), u.Host)
 			}
 			if result.GetPrivate() && !d.GetPrivateDestination() {
 				return nil, fault.New(ErrInvalid, "the destination is private. Request an install admin's approval")

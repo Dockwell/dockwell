@@ -13,6 +13,14 @@ import (
 )
 
 func TestDrainReadAudit(t *testing.T) {
+	testDrainReadAudit(t, false)
+}
+
+func TestDrainKeptReadAudit(t *testing.T) {
+	testDrainReadAudit(t, true)
+}
+
+func testDrainReadAudit(t *testing.T, kept bool) {
 	ctx := t.Context()
 	db, _ := storetest.Open(t, store.SQLite)
 	events := func(n int) {
@@ -22,7 +30,8 @@ func TestDrainReadAudit(t *testing.T) {
 			if len(got) != n {
 				t.Errorf("got %d events, want %d", len(got), n)
 			}
-			for _, e := range got {
+			for i := range got {
+				e := &got[i]
 				if e.Target != "svc_web" || e.Actor != "drain:drn_a" || !strings.Contains(e.Detail, "receiver") {
 					t.Error(e)
 				}
@@ -45,17 +54,26 @@ func TestDrainReadAudit(t *testing.T) {
 	}
 	events(0)
 	st.Sources = st.Sources[:1]
+	if kept {
+		st.Sources = nil
+		st.KeptServices = []string{"svc_unapproved"}
+		s.record(server, st)
+		events(0)
+		st.KeptServices = []string{"svc_web", "svc_web"}
+	}
 	s.record("srv_wrong", st)
 	events(0)
 	s.record(server, st)
 	s.record(server, st)
-	if len(s.status[server+"/drn_a"].GetSources()) != 1 {
+	if len(s.status[server+"/drn_a"].GetSources()) != len(st.GetSources()) {
 		t.Fatal("missing live source")
 	}
 	events(1)
 	s = New(db, nil, nil)
 	s.replaceSources(ctx, server, allow)
 	s.record(server, st)
+	events(1)
+	s.record(server, &v.DrainStatus{Drain: "drn_a", Sources: []*v.DrainCounts{{Service: "svc_web"}}})
 	events(1)
 	s.replaceSources(ctx, server, nil)
 	s.record(server, st)

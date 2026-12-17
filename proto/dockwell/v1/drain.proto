@@ -103,6 +103,8 @@ message DrainStatus {
   int64 behind_bytes = 6;
   bool growing = 7;
   repeated DrainCounts sources = 8;
+  // Services read from the archive, separate from the live container limit.
+  repeated string kept_services = 9;
 }
 
 // DrainCounts counts delivery outcomes for a source since it was enabled.

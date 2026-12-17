@@ -54,7 +54,7 @@ func TestDrainBindingAndTwins(t *testing.T) {
 	ctr := eng.AddContainer(docker.Container{Name: "original", Config: docker.Config{Labels: labels}})
 	check := func(spec *r.DrainSpec, want int, reason string) {
 		t.Helper()
-		sources, code, err := d.sources(t.Context(), spec)
+		sources, code, err := d.sources(t.Context(), spec, &drainInventory{})
 		if len(sources) != want || code != reason || err != nil {
 			t.Fatalf("got %d candidates, %s, %v", len(sources), code, err)
 		}
@@ -82,7 +82,7 @@ func TestDrainBindingAndTwins(t *testing.T) {
 	}
 	check(g.Spec, 0, "ambiguous")
 	d.unbind(ctr.ID)
-	check(g.Spec, 0, "unbound")
+	check(g.Spec, 0, "ambiguous")
 }
 
 func TestDrainRevisionHistory(t *testing.T) {
@@ -305,7 +305,7 @@ func TestDrainArchiveAndAPI(t *testing.T) {
 	cur := &drainCursor{Service: "svc_api", Counts: &v.DrainCounts{}}
 	var positions []logs.Position
 	batch := testLokiBatch(t, d)
-	live, _, err := d.sources(ctx, g.Spec)
+	live, _, err := d.sources(ctx, g.Spec, &drainInventory{})
 	if err != nil || len(live) != 1 {
 		t.Fatal(err, len(live))
 	}
@@ -336,10 +336,10 @@ func TestDrainArchiveAndAPI(t *testing.T) {
 	}
 	d.unbind(c.ID)
 	other := &r.DrainSpec{Allow: []*r.DrainAllow{{Service: "svc_other", ServiceName: "api", Environment: "env_shop", Servers: []string{"srv_one"}}}}
-	if sources, _, err := d.sources(ctx, other); err != nil || len(sources) != 0 {
+	if sources, _, err := d.sources(ctx, other, &drainInventory{}); err != nil || len(sources) != 0 {
 		t.Fatal("another service read a kept log", err)
 	}
-	kept, _, err := d.sources(ctx, g.Spec)
+	kept, _, err := d.sources(ctx, g.Spec, &drainInventory{})
 	if err != nil || len(kept) != 1 || kept[0].kept == nil {
 		t.Fatal("archive lost its binding", err, len(kept))
 	}
@@ -347,6 +347,10 @@ func TestDrainArchiveAndAPI(t *testing.T) {
 	positions = positions[:0]
 	if n, why := x.collect(ctx, kept[0], cur, "", 1<<20, batch, &positions); why != "" || n != 16<<10 || len(positions) != 1 || cur.Counts.GetCut() != 1 {
 		t.Fatal("archive handoff", n, why, positions, cur.Counts)
+	}
+	x.status("sending")
+	if !slices.Equal(d.statuses[g.ID].GetKeptServices(), []string{"svc_api"}) || len(d.statuses[g.ID].GetSources()) != 0 {
+		t.Fatal("archive read not reported separately")
 	}
 	k := kept[0].kept
 	k.HoleFrom = time.Unix(0, cur.Position.Time)
@@ -406,20 +410,20 @@ func TestDrainBindingsAndDriversOnRealDocker(t *testing.T) {
 	}
 	for _, driver := range []string{"local", "none"} {
 		id := create("api", driver)
-		if sources, why, err := d.sources(ctx, g.Spec); err != nil || len(sources) != 0 || why != "unbound" {
+		if sources, why, err := d.sources(ctx, g.Spec, &drainInventory{}); err != nil || len(sources) != 0 || why != "unbound" {
 			t.Fatal("name inherited an old binding", why, err)
 		}
 		if err := d.bind(ctx, container.Target{Scope: env, Service: "api"}, id, image, nil); err != nil {
 			t.Fatal(err)
 		}
 		twin := create("twin", driver)
-		if sources, why, err := d.sources(ctx, g.Spec); err != nil || len(sources) != 0 || why != "ambiguous" {
+		if sources, why, err := d.sources(ctx, g.Spec, &drainInventory{}); err != nil || len(sources) != 0 || why != "ambiguous" {
 			t.Fatal("twin admitted", why, err)
 		}
 		if err := client.RemoveContainer(ctx, twin, true); err != nil {
 			t.Fatal(err)
 		}
-		sources, _, err := d.sources(ctx, g.Spec)
+		sources, _, err := d.sources(ctx, g.Spec, &drainInventory{})
 		if err != nil || len(sources) != 1 {
 			t.Fatal(err, len(sources))
 		}
@@ -614,6 +618,7 @@ func TestDrainSkewedRenewNarrowForget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	g.Spec.Allow[0].ApprovalRevision = 17
 	future := time.Now().Add(drain.GrantLife + 2*time.Minute).Unix()
 	apply := func(entries ...drain.Grant) {
 		t.Helper()
@@ -654,7 +659,7 @@ func TestDrainSkewedRenewNarrowForget(t *testing.T) {
 		t.Fatal("narrowing did not replace only the changed worker")
 	}
 	var saved drainSnapshot
-	if err := d.store.OpenLocal(d.path("grant"), "grant", d.server, &saved); err != nil || saved.Expires > time.Now().Add(drain.GrantLife).Unix() || len(saved.Grants) != 2 || len(saved.Grants[1].Spec.GetAllow()) != 1 {
+	if err := d.store.OpenLocal(d.path("grant"), "grant", d.server, &saved); err != nil || saved.Expires > time.Now().Add(drain.GrantLife).Unix() || len(saved.Grants) != 2 || len(saved.Grants[1].Spec.GetAllow()) != 1 || saved.Grants[1].Spec.GetAllow()[0].GetApprovalRevision() != 17 {
 		t.Fatal("grant not narrowed and clamped", err)
 	}
 	apply()
@@ -671,7 +676,7 @@ func TestDrainDeployPositionBound(t *testing.T) {
 	}
 	for i := range 2000 {
 		src := drainSource{drainBinding: drainBinding{Service: "svc_api", Container: strconv.Itoa(i)}}
-		if err := x.inventory([]drainSource{src}, false); err != nil {
+		if err := x.inventory([]drainSource{src}, drainInventory{live: map[string]bool{src.Container: true}}); err != nil {
 			t.Fatal(err)
 		}
 		x.cursor(src).Counts.Sent++
@@ -686,12 +691,32 @@ func TestDrainDeployPositionBound(t *testing.T) {
 		t.Fatal(err, info, st)
 	}
 	// A kept log is resumable even though it no longer appears in live status.
-	if err := x.inventory([]drainSource{{drainBinding: drainBinding{Container: "1999"}, kept: &logs.Kept{}}}, false); err != nil {
+	archive := drainSource{drainBinding: drainBinding{Container: "1999", Service: "svc_api"}, kept: &logs.Kept{}}
+	seen := drainInventory{live: map[string]bool{}, archived: map[string]bool{"1999": true}}
+	if err := x.inventory([]drainSource{archive, archive}, seen); err != nil {
 		t.Fatal(err)
 	}
 	x.status("sending")
-	if len(d.statuses[g.ID].GetSources()) != 0 || len(x.p.Sources) != 1 {
+	if len(d.statuses[g.ID].GetKeptServices()) != 0 {
+		t.Fatal("listing alone started a read")
+	}
+	x.startKept(archive.Service)
+	x.startKept(archive.Service)
+	x.status("sending")
+	if len(d.statuses[g.ID].GetSources()) != 0 || len(x.p.Sources) != 1 || !slices.Equal(d.statuses[g.ID].GetKeptServices(), []string{"svc_api"}) {
 		t.Fatal("lost archived progress or reported a retired container")
+	}
+	many := make([]drainSource, 1025)
+	for i := range many {
+		many[i].Container = strconv.Itoa(2000 + i)
+		x.cursor(many[i])
+	}
+	if err := x.inventory(append(many, archive), drainInventory{}); err != nil {
+		t.Fatal(err)
+	}
+	x.status("sending")
+	if len(d.statuses[g.ID].GetSources()) != 1024 || !slices.Equal(d.statuses[g.ID].GetKeptServices(), []string{"svc_api"}) {
+		t.Fatal("live cap swallowed archived service")
 	}
 }
 
@@ -733,5 +758,131 @@ func TestDrainServiceAuthorizationWindows(t *testing.T) {
 		if x = load(); x.p.Since["svc_new"] != 0 || len(x.p.Sources) != 0 {
 			t.Fatal("removal kept access")
 		}
+	}
+}
+
+func TestDrainMissedRemoval(t *testing.T) {
+	d, _, g := exportFixture(t)
+	g.Spec.Allow[0].ApprovalRevision = 1
+	g.Spec.Allow = append(g.Spec.Allow, &r.DrainAllow{Service: "svc_other", ApprovalRevision: 1})
+	path := filepath.Join(d.dir, "checkpoint")
+	load := func() *exportRun {
+		x := &exportRun{d: d, g: g, path: path}
+		if err := x.p.load(path, g); err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	src := drainSource{drainBinding: drainBinding{Service: "svc_api", Container: "same-id"}}
+	other := drainSource{drainBinding: drainBinding{Service: "svc_other", Container: "uninterrupted"}}
+	x := load()
+	x.cursor(src).Counts.Sent = 3
+	x.cursor(src).Position.Stream = "stdout"
+	x.cursor(src).Position.Offset = 1024
+	x.cursor(other).Counts.Sent = 4
+	if err := x.p.save(path); err != nil {
+		t.Fatal(err)
+	}
+	// Revision 2 removed svc_api, but the disconnected server never saw it.
+	t2 := time.Now()
+	g.Spec.Allow[0].ApprovalRevision = 3
+	t3 := time.Now()
+	x = load()
+	cur := x.cursor(src)
+	if cur.Position.Time < t3.UnixNano() || cur.Position.Offset != 0 || cur.Counts.GetSent() != 0 || x.cursor(other).Counts.GetSent() != 4 {
+		t.Fatal("incorrect resume after reauthorization", x.p)
+	}
+	var sent []string
+	emit := logs.Resume(cur.Position, func(line logs.ExportLine) bool { sent = append(sent, string(line.Text)); return true })
+	emit(t2, docker.Stdout, []byte("unauthorized"), false)
+	emit(time.Now(), docker.Stdout, []byte("approved"), false)
+	if !slices.Equal(sent, []string{"approved"}) {
+		t.Fatal(sent)
+	}
+	if load().p.Since[src.Service] != cur.Position.Time {
+		t.Fatal("restart changed renewed approval")
+	}
+}
+
+func TestDrainPositionSurvivesBindingFailure(t *testing.T) {
+	d, eng, g := exportFixture(t)
+	ctx := resource.WithDeploy(t.Context(), resource.Deploy{ResourceID: "svc_api", Revision: 1})
+	c := eng.AddContainer(docker.Container{Name: "/stopped", Config: docker.Config{Labels: map[string]string{docker.LabelProject: docker.Project("env_shop"), docker.LabelService: "api"}}})
+	if err := d.bind(ctx, container.Target{Service: "api", Scope: "env_shop"}, c.ID, "test", nil); err != nil {
+		t.Fatal(err)
+	}
+	x := exportRun{d: d, g: g, path: filepath.Join(d.dir, "checkpoint")}
+	if err := x.p.load(x.path, g); err != nil {
+		t.Fatal(err)
+	}
+	scan := func(want int, why string) {
+		t.Helper()
+		seen := drainInventory{tracked: x.p.Sources}
+		sources, code, err := d.sources(ctx, g.Spec, &seen)
+		if err != nil || len(sources) != want || code != why {
+			t.Fatal(err, code, sources)
+		}
+		if err := x.inventory(sources, seen); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scan(1, "")
+	src := drainSource{drainBinding: drainBinding{Service: "svc_api", Container: c.ID}}
+	x.cursor(src).Counts.Sent = 42
+	if err := x.p.save(x.path); err != nil {
+		t.Fatal(err)
+	}
+	check := func(binding string) {
+		t.Helper()
+		box, err := os.ReadFile(binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(binding, []byte("unreadable"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		scan(0, "ambiguous")
+		if err := os.Remove(binding); err != nil {
+			t.Fatal(err)
+		}
+		scan(0, "ambiguous")
+		if err := os.WriteFile(binding, box, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		scan(1, "")
+		if x.cursor(src).Counts.GetSent() != 42 {
+			t.Fatal("lost cursor during failed open")
+		}
+	}
+	check(filepath.Join(d.dir, "bindings", c.ID))
+	d.archive = &logs.Archive{Dir: t.TempDir(), Client: d.docker, Bind: d.archiveBinding}
+	eng.Print("stopped", docker.Stdout, "archived")
+	keep := d.archive.Begin(ctx, c, false)
+	if keep == nil {
+		t.Fatal("archive unavailable")
+	}
+	keep.Finish(ctx, c)
+	if err := d.docker.RemoveContainer(ctx, c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	kept := d.archive.List(docker.Project("env_shop"), "api")
+	if len(kept) != 1 {
+		t.Fatal(kept)
+	}
+	check(kept[0].BindingPath())
+	dir := filepath.Dir(kept[0].BindingPath())
+	if err := os.Remove(filepath.Join(dir, "kept.json")); err != nil {
+		t.Fatal(err)
+	}
+	scan(0, "ambiguous")
+	if x.cursor(src).Counts.GetSent() != 42 {
+		t.Fatal("incomplete archive inventory pruned cursor")
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	scan(0, "")
+	if len(x.p.Sources) != 0 {
+		t.Fatal("retained cursor after removal from both inventories")
 	}
 }

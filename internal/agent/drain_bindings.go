@@ -213,7 +213,24 @@ type drainSource struct {
 	kept  *logs.Kept
 }
 
-func (d *drainManager) sources(ctx context.Context, spec *r.DrainSpec) ([]drainSource, string, error) {
+// Presence is independent of eligibility. Even a stopped container or a
+// temporarily unreadable sealed binding must retain its saved position.
+type drainInventory struct {
+	tracked        map[string]*drainCursor
+	live, archived map[string]bool
+	incomplete     bool
+}
+
+func (seen *drainInventory) trackedArchive(short string) bool {
+	for id := range seen.tracked {
+		if id[:min(12, len(id))] == short {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *drainManager) sources(ctx context.Context, spec *r.DrainSpec, seen *drainInventory) ([]drainSource, string, error) {
 	var out []drainSource
 	if len(spec.GetAllow()) == 0 {
 		return nil, "", nil
@@ -233,16 +250,24 @@ func (d *drainManager) sources(ctx context.Context, spec *r.DrainSpec) ([]drainS
 	}
 	claims := map[string]int{}
 	var candidates []drainSource
-	live := map[string]bool{}
+	seen.live = make(map[string]bool, len(all))
+	seen.archived = map[string]bool{}
+	ambiguous := false
 	slot := func(id string, n int) string { return id + "/" + replica(max(1, n)) }
 	for i := range all {
 		c := &all[i]
 		if !safeDrainID(c.ID) {
 			continue
 		}
-		live[c.ID] = true
+		seen.live[c.ID] = true
 		var b drainBinding
-		if d.store.OpenLocal(filepath.Join(d.dir, "bindings", c.ID), "binding", c.ID, &b) == nil && b.Container == c.ID && b.matches(allowed[b.Service], d.server) {
+		err := d.store.OpenLocal(filepath.Join(d.dir, "bindings", c.ID), "binding", c.ID, &b)
+		// A foreign container normally has no binding. A missing binding
+		// for a previously read source is an ambiguous inventory.
+		if err != nil && (seen.tracked[c.ID] != nil || !errors.Is(err, fs.ErrNotExist)) {
+			ambiguous = true
+		}
+		if err == nil && b.Container == c.ID && b.matches(allowed[b.Service], d.server) {
 			candidates = append(candidates, drainSource{drainBinding: b, allow: allowed[b.Service]})
 			claims[slot(b.Service, b.Replica)]++
 			continue
@@ -263,14 +288,32 @@ func (d *drainManager) sources(ctx context.Context, spec *r.DrainSpec) ([]drainS
 	}
 	if d.archive != nil {
 		for _, a := range allowed {
-			for _, k := range d.archive.List(docker.Project(a.GetEnvironment()), a.GetServiceName()) {
+			kept, complete := d.archive.Inventory(docker.Project(a.GetEnvironment()), a.GetServiceName())
+			if !complete {
+				seen.incomplete = true
+			}
+			for _, k := range kept {
+				if k.ContainerID == "" {
+					seen.incomplete = true
+					continue
+				}
+				seen.archived[k.ContainerID] = true
 				var b drainBinding
-				if k.ContainerID == "" || d.store.OpenLocal(k.BindingPath(), "archive", k.ContainerID, &b) != nil || !safeDrainID(b.Container) || !b.matches(a, d.server) || !strings.HasPrefix(b.Container, k.ContainerID) || live[b.Container] {
+				if err := d.store.OpenLocal(k.BindingPath(), "archive", k.ContainerID, &b); err != nil {
+					if !errors.Is(err, fs.ErrNotExist) || seen.trackedArchive(k.ContainerID) {
+						ambiguous = true
+					}
+					continue
+				}
+				if !safeDrainID(b.Container) || !b.matches(a, d.server) || !strings.HasPrefix(b.Container, k.ContainerID) || seen.live[b.Container] {
 					continue
 				}
 				out = append(out, drainSource{drainBinding: b, allow: a, kept: k})
 			}
 		}
+	}
+	if ambiguous || seen.incomplete {
+		code = "ambiguous"
 	}
 	return out, code, nil
 }
