@@ -86,6 +86,9 @@ type sleepState struct {
 	// A stop receipt names an exact run, not just a service name. A person
 	// starting and stopping even the same ID invalidates that receipt.
 	Stops map[string]previewStop
+	// One verdict per awake service. Only sleep can turn it into a
+	// receipt authorizing a wake, after checking the exact run again.
+	Exits map[string]previewStop `json:",omitempty"`
 }
 
 type previewStop struct {
@@ -531,6 +534,7 @@ func (m *previewManager) sample(ctx context.Context) {
 	if len(m.state) == 0 {
 		m.manageLoop()
 	}
+	m.sampleExits(ctx, all)
 	var traffic ingress.PreviewTraffic
 	if m.routeHosts(all) {
 		repairErr := m.repairRoutes(ctx, all)
@@ -576,6 +580,65 @@ func (m *previewManager) sample(ctx context.Context) {
 	}
 	if err := m.save(); err != nil {
 		m.logger.Error("cannot save preview activity", "error", err)
+	}
+}
+
+// Docker only keeps the last 256 events across the whole server. Classify
+// exits while their history is still available, even on a busy preview.
+func (m *previewManager) sampleExits(ctx context.Context, all map[string]*previewWork) {
+	awake := map[[2]string]resource.Ref{}
+	for env, w := range all {
+		p := m.state[env]
+		if p.Asleep || p.Stopping || p.Waking {
+			continue
+		}
+		maps.DeleteFunc(p.Exits, func(name string, _ previewStop) bool { return w.memory[name] == 0 })
+		for _, ref := range w.refs {
+			awake[[2]string{docker.Project(env), ref.Name}] = ref
+		}
+	}
+	if len(awake) == 0 {
+		return
+	}
+	// Labels narrow the search, but a rollout can leave several containers
+	// with the same labels. Resolve each service once, just as sleep does.
+	exited, err := m.runtime.Client.ListContainers(ctx, map[string][]string{
+		"status": {"exited"}, "label": {binding.PreviewLabelKey + "=true"},
+	})
+	if err != nil {
+		m.logger.Warn("cannot list exited previews", "error", err)
+		return
+	}
+	for i := range exited {
+		s := &exited[i]
+		key := [2]string{s.Labels[docker.LabelProject], s.Labels[docker.LabelService]}
+		ref, ok := awake[key]
+		if !ok || s.State != "exited" {
+			continue
+		}
+		delete(awake, key)
+		c, err := m.previewContainer(ctx, ref)
+		if err != nil {
+			m.logger.Warn("cannot inspect exited preview", "error", err)
+			continue
+		}
+		p := m.state[ref.Scope]
+		if c.State.Status != "exited" || p.Exits[ref.Name].sameRun(c) {
+			continue
+		}
+		exit := manualStop(c)
+		if !m.runtime.HasSavedStopOrPause(c.ID) {
+			crashed, err := m.previewCrashed(ctx, c)
+			if err != nil {
+				m.logger.Warn("cannot classify preview exit", "error", err)
+				continue
+			}
+			exit.Manual = !crashed
+		}
+		if p.Exits == nil {
+			p.Exits = map[string]previewStop{}
+		}
+		p.Exits[ref.Name] = exit
 	}
 }
 
@@ -799,18 +862,26 @@ func (m *previewManager) claim(w *previewWork) (func(), error) {
 	return release, nil
 }
 
+func (m *previewManager) previewContainer(ctx context.Context, ref resource.Ref) (*docker.Container, error) {
+	target := service.Target(ref)
+	c, err := m.runtime.Client.ServiceContainer(ctx, target.Project, target.Service)
+	if err != nil {
+		return nil, err
+	}
+	if c.Config.Labels[binding.PreviewLabelKey] != "true" {
+		return nil, errors.New("the container is not marked as a preview")
+	}
+	return c, nil
+}
+
 // Check the entire generation before redirecting any route or stopping a
 // service. Never use a service name as authority to start a replacement.
 func (m *previewManager) containers(ctx context.Context, w *previewWork) (map[string]*docker.Container, error) {
 	byName := make(map[string]*docker.Container, len(w.refs))
 	for _, ref := range w.refs {
-		target := service.Target(ref)
-		c, err := m.runtime.Client.ServiceContainer(ctx, target.Project, target.Service)
+		c, err := m.previewContainer(ctx, ref)
 		if err != nil {
 			return nil, err
-		}
-		if c.Config.Labels[binding.PreviewLabelKey] != "true" {
-			return nil, errors.New("the container is not marked as a preview")
 		}
 		byName[ref.Name] = c
 	}
@@ -872,9 +943,13 @@ func (m *previewManager) sleepHeld(ctx context.Context, env string, w *previewWo
 			case !p.Waking || previous.wakeRun(c):
 				// A failed events read settles nothing: the stop resumes on the
 				// next tick rather than recording a crash as a person's stop.
-				crashed, err := m.previewCrashed(ctx, c)
-				if err != nil {
-					return err
+				exit := p.Exits[ref.Name]
+				crashed := !exit.Manual
+				if !exit.sameRun(c) {
+					crashed, err = m.previewCrashed(ctx, c)
+					if err != nil {
+						return err
+					}
 				}
 				if crashed {
 					stop.Manual = false
@@ -921,6 +996,7 @@ func (m *previewManager) sleepHeld(ctx context.Context, env string, w *previewWo
 		p.Reason = "manual_stop"
 	}
 	p.Asleep, p.Stopping, p.Waking = true, false, false
+	p.Exits = nil
 	return m.save()
 }
 
@@ -961,7 +1037,11 @@ func (s previewStop) wakeRun(c *docker.Container) bool {
 }
 
 func (s previewStop) canStart(c *docker.Container, confirmed bool) bool {
-	return (!s.Manual || confirmed) && s.ID == c.ID && s.Started.Equal(c.State.StartedAt) && s.Finished.Equal(c.State.FinishedAt)
+	return (!s.Manual || confirmed) && s.sameRun(c)
+}
+
+func (s previewStop) sameRun(c *docker.Container) bool {
+	return s.ID == c.ID && s.Started.Equal(c.State.StartedAt) && s.Finished.Equal(c.State.FinishedAt)
 }
 
 func (m *previewManager) wake(ctx context.Context, env string, all map[string]*previewWork, opts wakeOptions) error {

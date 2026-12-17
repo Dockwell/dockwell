@@ -902,7 +902,10 @@ describe("what a plan asks of whoever applies it", () => {
       expect(applies[0]?.proof).toBe("");
       expect(applies[1]).toMatchObject({ id: change.id, proof: "proof_1", fingerprint: change.plan?.fingerprint });
       expect(beginStepUp).toHaveBeenCalledWith(
-        expect.objectContaining({ action: StepUpAction.APPLY_ROOT_CHANGE, target: change.id }),
+        expect.objectContaining({
+          action: StepUpAction.APPLY_ROOT_CHANGE,
+          target: `${change.id}:${change.plan?.fingerprint}`,
+        }),
         expect.anything(),
       );
       expect(passkeys.get).toHaveBeenCalledTimes(1);

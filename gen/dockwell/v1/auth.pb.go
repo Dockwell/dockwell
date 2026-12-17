@@ -251,7 +251,8 @@ const (
 	// Creating an API token, with TokenService.CreateToken. It has no target.
 	StepUpAction_STEP_UP_ACTION_CREATE_TOKEN StepUpAction = 7
 	// Applying a change that gives something as much as root on a server, with
-	// ChangeService.ApplyChange. The target is the change's ID.
+	// ChangeService.ApplyChange. The target is the change's ID and the
+	// fingerprint of the plan reviewed, as "chg_…:fingerprint".
 	StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE StepUpAction = 8
 	// Saving a file that's a way back onto a server, with FileService.SaveFile.
 	// The target is the server's ID and the path ReadFile gave, as "srv_…:/path".

@@ -3660,8 +3660,8 @@ type ApplyChangeRequest struct {
 	Fingerprint string `protobuf:"bytes,2,opt,name=fingerprint,proto3" json:"fingerprint,omitempty"`
 	// The proof from FinishStepUp, for applying this change. A plan that gives
 	// something as much as root on a server needs it, which is why no API token
-	// can apply one. Call without it first: it checks everything else, then
-	// refuses with the reason needs_step_up.
+	// can apply one. Call without it first and use the action and target from
+	// StepUpNeeded. For a root change the target is "chg_…:fingerprint".
 	Proof string `protobuf:"bytes,3,opt,name=proof,proto3" json:"proof,omitempty"`
 	// Type the first eight characters of the fingerprint to acknowledge a stale PostgreSQL standby.
 	AcknowledgeStalePostgres string `protobuf:"bytes,4,opt,name=acknowledge_stale_postgres,json=acknowledgeStalePostgres,proto3" json:"acknowledge_stale_postgres,omitempty"`

@@ -64,7 +64,7 @@ func TestAnAdminRemovesAServer(t *testing.T) {
 	if _, err := person.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: ch.GetId(), Fingerprint: p.GetFingerprint()})); connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), "passkey") {
 		t.Fatalf("an admin applied a removal without a passkey: %v", err)
 	}
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, ch.GetId())
+	proof := rootProof(t, b, ch)
 	w := watch(t, person, ch.GetId())
 	if _, err := person.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: ch.GetId(), Fingerprint: p.GetFingerprint(), Proof: proof})); err != nil {
 		t.Fatal(err)
@@ -141,7 +141,7 @@ func TestOnlyAnAdminActsOnARemoval(t *testing.T) {
 	for _, ch := range []*dockwellv1.Change{removal, compromised} {
 		_, err = person.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: ch.GetId(), Fingerprint: ch.GetPlan().GetFingerprint()}))
 		needsRole(t, "a developer applying "+ch.GetSummary(), err)
-		proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, ch.GetId())
+		proof := rootProof(t, b, ch)
 		_, err = person.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: ch.GetId(), Fingerprint: ch.GetPlan().GetFingerprint(), Proof: proof}))
 		needsRole(t, "a developer applying "+ch.GetSummary()+" with their passkey", err)
 		_, err = person.DiscardChange(t.Context(), connect.NewRequest(&dockwellv1.DiscardChangeRequest{Id: ch.GetId()}))
@@ -186,7 +186,7 @@ func TestAnEmptyServerIsRemoved(t *testing.T) {
 	if p.GetRemoves().GetServerId() != second || len(p.GetServers()) != 1 || !p.GetServers()[0].GetRemoved() || p.GetServers()[0].GetServerName() != "hz-2" {
 		t.Fatalf("the plan removes %v, on %v", p.GetRemoves(), p.GetServers())
 	}
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, ch.GetId())
+	proof := rootProof(t, b, ch)
 	w := watch(t, person, ch.GetId())
 	if _, err := person.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: ch.GetId(), Fingerprint: p.GetFingerprint(), Proof: proof})); err != nil {
 		t.Fatal(err)

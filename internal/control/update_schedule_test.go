@@ -86,7 +86,7 @@ func TestSchedulePlanNeedsAPasskeyAndBindsTheAgentEvidence(t *testing.T) {
 			t.Fatalf("apply by token: %s", got)
 		}
 		driver.evidence.Store("after")
-		proof := stepUpFor(t, b, v1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+		proof := rootProof(t, b, change)
 		_, err = client.ApplyChange(t.Context(), connect.NewRequest(&v1.ApplyChangeRequest{
 			Id: change.GetId(), Fingerprint: fingerprint, Proof: proof,
 		}))

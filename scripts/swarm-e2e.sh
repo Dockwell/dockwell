@@ -266,7 +266,7 @@ apply() {
   fingerprint=$(change_field "$1" plan.fingerprint) || fail "can't read the plan of $1"
   answer=$(person ChangeService/ApplyChange "{\"id\":\"$1\",\"fingerprint\":\"$fingerprint\"}")
   if grep -q needs_step_up <<<"$answer"; then
-    proof=$("$stepup" "http://localhost:$port" "$cookie" "$passkey" STEP_UP_ACTION_APPLY_ROOT_CHANGE "$1") || fail "can't confirm $1 with the passkey"
+    proof=$("$stepup" "http://localhost:$port" "$cookie" "$passkey" STEP_UP_ACTION_APPLY_ROOT_CHANGE "$1:$fingerprint") || fail "can't confirm $1 with the passkey"
     person ChangeService/ApplyChange "{\"id\":\"$1\",\"fingerprint\":\"$fingerprint\",\"proof\":\"$proof\"}" >/dev/null
   fi
   for _ in $(seq 360); do

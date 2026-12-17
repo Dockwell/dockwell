@@ -478,8 +478,8 @@ export type ApplyChangeRequest = Message<"dockwell.v1.ApplyChangeRequest"> & {
   /**
    * The proof from FinishStepUp, for applying this change. A plan that gives
    * something as much as root on a server needs it, which is why no API token
-   * can apply one. Call without it first: it checks everything else, then
-   * refuses with the reason needs_step_up.
+   * can apply one. Call without it first and use the action and target from
+   * StepUpNeeded. For a root change the target is "chg_…:fingerprint".
    *
    * @generated from field: string proof = 3;
    */

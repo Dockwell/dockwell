@@ -178,7 +178,7 @@ func TestADeviceThatIsADiskIsRootThroughout(t *testing.T) {
 		t.Fatalf("the plan doesn't read the disk as root: %v", disk.GetPlan())
 	}
 	applyIt := func(ch *dockwellv1.Change) error {
-		proof := stepUpFor(t, s.b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, ch.GetId())
+		proof := rootProof(t, s.b, ch)
 		_, err := s.c.ApplyChange(ctx, connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: ch.GetId(), Fingerprint: ch.GetPlan().GetFingerprint(), Proof: proof}))
 		return err
 	}
@@ -289,7 +289,7 @@ func TestTurningPrivilegedOffSaysTheLabelsComeBack(t *testing.T) {
 		t.Errorf("turning privileged on says %v", got)
 	}
 	w := watch(t, s.c, on.GetId())
-	proof := stepUpFor(t, s.b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, on.GetId())
+	proof := rootProof(t, s.b, on)
 	if _, err := s.c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: on.GetId(), Fingerprint: on.GetPlan().GetFingerprint(), Proof: proof})); err != nil {
 		t.Fatal(err)
 	}

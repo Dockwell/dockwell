@@ -201,7 +201,7 @@ func TestHostAccessIsAnAdminsToApply(t *testing.T) {
 			t.Fatalf("a privileged service with a server path planned without host access: %v", ch.GetPlan())
 		}
 		applyIt := func() error {
-			proof := stepUpFor(t, s.b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, ch.GetId())
+			proof := rootProof(t, s.b, ch)
 			_, err := s.c.ApplyChange(ctx, connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: ch.GetId(), Fingerprint: ch.GetPlan().GetFingerprint(), Proof: proof}))
 			return err
 		}

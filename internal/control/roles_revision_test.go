@@ -177,7 +177,7 @@ func TestSomeoneElsesProtectedChangeIsApprovedWithAPasskey(t *testing.T) {
 		if err := applyIt(s.c, theirs.Fingerprint, wrong); reasonOf(err) != "needs_step_up" {
 			t.Errorf("approving with a passkey for another plan: %v, want needs_step_up", err)
 		}
-		root := stepUpFor(t, s.b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, theirs.Change)
+		root := stepUpFor(t, s.b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, theirs.Change+":"+theirs.Fingerprint)
 		if err := applyIt(s.c, theirs.Fingerprint, root); reasonOf(err) != "needs_step_up" {
 			t.Errorf("approving with a passkey for applying as root: %v, want needs_step_up", err)
 		}

@@ -43,7 +43,7 @@ A reboot's plan lists everything on the server as going offline, with each servi
 
 ### How it's confirmed
 
-- **The plan is as good as root.** The host driver's plan carries host access `root` for both edits, so `Plan.AsGoodAsRoot()` holds. `ApplyChange` then asks for the passkey, `STEP_UP_ACTION_APPLY_ROOT_CHANGE`, bound to the change's ID, which only a person signed in can give: a token, read-write or not, can't apply a plan for an install or a reboot, whoever planned it.
+- **The plan is as good as root.** The host driver's plan carries host access `root` for both edits, so `Plan.AsGoodAsRoot()` holds. `ApplyChange` then asks for `STEP_UP_ACTION_APPLY_ROOT_CHANGE`. The passkey proof binds the change's ID and the reviewed plan's fingerprint ([ADR 0140](0140-fleet-docker-upgrades-and-ssh-key-rotation.md#amendment-for-root-changes)). Only a signed-in person can give it. No API token can apply an install or a reboot, whoever planned it.
 - **Only an admin.** `server.host` is an install-wide kind, so `checkRoles` and `CheckApply` ask for an admin to plan or apply it, as for a firewall rule.
 - **A reboot of the control server is flagged as one that stops the panel,** as a plan that destroys data is, so the sheet asks to confirm it as well as the passkey.
 - **What asks for the typed code** is set below, under that heading.

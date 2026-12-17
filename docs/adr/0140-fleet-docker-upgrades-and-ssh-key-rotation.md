@@ -39,7 +39,7 @@ What exists already:
 
     `checkSSHAuthentication` then matches a journal entry from root's sshd (`_UID=0`, `SYSLOG_IDENTIFIER` `sshd`, `sshd-session` or `sshd-auth`) to the session's peer address and port, after the trial began.
 - **The panel can be reached without Caddy:** `ssh -L 7600:127.0.0.1:7600` to the control server, signing in with a code, a recovery code or `dockwell recover` (`docs/security/ingress.md`).
-- **Passkeys for changes:** a change that is as good as root asks for `STEP_UP_ACTION_APPLY_ROOT_CHANGE`, whose proof binds the change's ID, not its plan's fingerprint.
+- **Passkeys for changes.** A change that is as good as root asks for `STEP_UP_ACTION_APPLY_ROOT_CHANGE`, whose proof binds the change's ID and the fingerprint of the reviewed plan.
 
 The agent never uses SSH. The SSH keys here belong to the people and tools that sign in to the servers.
 
@@ -288,10 +288,10 @@ The agent never uses SSH. The SSH keys here belong to the people and tools that 
 
 ### 9. Permissions, audit and surfaces
 
-- **Permissions,** the same for both actions and for their undo:
-  - an install admin or the owner, in a signed-in session, and never an API token;
-  - a passkey whose proof binds the plan's fingerprint. `STEP_UP_ACTION_APPLY_ROOT_CHANGE` binds only the change's ID today. For these two actions, the proof binds the fingerprint, so a plan that changed after review can't be applied with it. That makes them the first root changes to bind it;
-  - a Docker upgrade also keeps the typed confirmation that ADR 0064 asks for any install that restarts Docker.
+- **Permissions** are the same for both actions and their undo.
+  - Only an install admin or the owner can apply them in a signed-in session. An API token cannot apply them.
+  - As for all root changes, the passkey proof binds the change's ID and the fingerprint of the reviewed plan.
+  - A Docker upgrade also keeps the typed confirmation that ADR 0064 asks for any install that restarts Docker.
 - **Audit and Activity:**
   - Each action is a change on Activity, with its waves and each server's step, and each proof with its connection.
   - SSH key rotation also writes the existing `ssh.key_add` and `ssh.key_remove` events for each server, with the account and fingerprints and a link to the change.
@@ -470,8 +470,12 @@ A manual **Go back** for tested Docker version pairs (section 4) is a later slic
 2. **Switching from `docker.io` to Docker's repository.** Recommendation: a later action that adds the repository and replaces the packages, with the same inventory and gates.
 3. **Turning on live-restore.** Recommendation: offer it in Docker settings (ADR 0107) with its own restart, rather than in this action.
 4. **Keys for everyone with server access,** as the mock's card says. Recommendation: a later record, once Dockwell keeps people's public keys on their profiles. This record rotates the keys of one named account.
-5. **Binding every root change's passkey to its fingerprint.** These two actions do it first. Recommendation: move `STEP_UP_ACTION_APPLY_ROOT_CHANGE` to the fingerprint for every root change in its own change.
+5. **Binding every root change's passkey to its fingerprint.** Resolved by the [amendment for root changes](#amendment-for-root-changes).
 6. **Proofs from more than one path.** A proof covers one peer and one listener. Recommendation: a later option to ask for a proof from each address the plan names, for servers that people reach several ways.
+
+### Amendment for root changes
+
+[Issue #1232](https://github.com/Dockwell/dockwell/issues/1232) closes question 5. The target of `STEP_UP_ACTION_APPLY_ROOT_CHANGE` is now `changeID:fingerprint`. If the plan changes after review, the earlier proof cannot apply it, even when the change keeps its ID.
 
 ## Alternatives considered
 

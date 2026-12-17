@@ -801,6 +801,7 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 	giveBack := func() {}
 	access := r.State == store.ChangePlanned && h.engine.TouchesAccess(r.Plan)
 	client, _ := authapi.ClientFrom(ctx)
+	target := r.ID + ":" + r.Fingerprint
 	switch {
 	case r.State == store.ChangePlanned && r.Plan.HasToolbox():
 		target := toolboxStepUpTarget(r.Plan, r.ID, r.Fingerprint)
@@ -814,7 +815,6 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 		}
 		giveBack = back
 	case r.State == store.ChangePlanned && (r.Plan.HasSSHKeys() || r.Plan.HasDockerUpgrade() || r.Plan.CloudChange() || promotes || armsFailover || removesLastCopy || deletesOldPrimary || pushPermission || r.Plan.HasDockerMaintenance() || slices.ContainsFunc(r.Plan.Resources, func(p revision.ResourcePlan) bool { return p.DockerDaemon != nil })):
-		target := r.ID + ":" + r.Fingerprint
 		if req.Msg.GetProof() == "" {
 			h.auth.AskedForStepUp(p, auth.StepUpApproveChange, target, func() { h.noteUnconfirmed(r.ID, who) })
 			return nil, stepUpNeeded(auth.ErrNeedsStepUp, dockwellv1.StepUpAction_STEP_UP_ACTION_APPROVE_CHANGE, target)
@@ -825,7 +825,6 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 		}
 		giveBack = back
 	case r.State == store.ChangePlanned && slices.ContainsFunc(r.Plan.Resources, func(r revision.ResourcePlan) bool { return r.Ref.Kind == "ssh.config" }):
-		target := r.ID + ":" + r.Fingerprint
 		if req.Msg.GetProof() == "" {
 			return nil, stepUpNeeded(auth.ErrNeedsStepUp, dockwellv1.StepUpAction_STEP_UP_ACTION_APPROVE_CHANGE, target)
 		}
@@ -836,7 +835,6 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 		giveBack = back
 	case approve.Protected && approve.Theirs:
 		// One passkey approves the plan, root's included: it's bound to its fingerprint.
-		target := r.ID + ":" + r.Fingerprint
 		back, err := h.auth.HoldStepUp(ctx, client, p, req.Msg.GetProof(), auth.StepUpApproveChange, target)
 		if err != nil {
 			h.auth.AskedForStepUp(p, auth.StepUpApproveChange, target, func() { h.noteUnconfirmed(r.ID, who) })
@@ -845,13 +843,13 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 		giveBack = back
 	case r.State == store.ChangePlanned && (r.Plan.AsGoodAsRoot() || access || r.Plan.SendsKeys() || r.Plan.Removes != nil || r.Plan.Unholds):
 		// With no proof, the session's cover may stand in (ADR 0075).
-		back, err := h.auth.HoldStepUp(ctx, client, p, req.Msg.GetProof(), auth.StepUpApplyRootChange, r.ID)
+		back, err := h.auth.HoldStepUp(ctx, client, p, req.Msg.GetProof(), auth.StepUpApplyRootChange, target)
 		if err != nil && !errors.Is(err, auth.ErrNeedsStepUp) && !errors.Is(err, auth.ErrNeedsSession) {
 			return nil, authapi.StepUpRefused(err)
 		}
 		if err != nil {
-			h.auth.AskedForStepUp(p, auth.StepUpApplyRootChange, r.ID, func() { h.noteUnconfirmed(r.ID, who) })
-			return nil, stepUpNeeded(err, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, r.ID)
+			h.auth.AskedForStepUp(p, auth.StepUpApplyRootChange, target, func() { h.noteUnconfirmed(r.ID, who) })
+			return nil, stepUpNeeded(err, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, target)
 		}
 		giveBack = back
 	}

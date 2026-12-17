@@ -546,7 +546,11 @@ func applyChange(t *testing.T, c dockwellv1connect.ChangeServiceClient, req *doc
 	if !ok {
 		return res, err
 	}
-	proof := stepUpFor(t, b.browser, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, req.GetId())
+	asked := stepUpAsked(err)
+	if asked.GetAction() != dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE {
+		return res, err
+	}
+	proof := stepUpFor(t, b.browser, asked.GetAction(), asked.GetTarget())
 	again := proto.CloneOf(req)
 	again.Proof = proof
 	return c.ApplyChange(t.Context(), connect.NewRequest(again))

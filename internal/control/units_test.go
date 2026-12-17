@@ -217,7 +217,7 @@ func TestWhatDockwellNeedsIsGuarded(t *testing.T) {
 	if _, err := c.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: change.GetId(), Fingerprint: change.GetPlan().GetFingerprint()})); connect.CodeOf(err) != connect.CodePermissionDenied || !strings.Contains(err.Error(), "passkey") {
 		t.Fatalf("restarting SSH without a passkey = %v", err)
 	}
-	proof := stepUpFor(t, b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, change.GetId())
+	proof := rootProof(t, b, change)
 	if done := actedOn(t, c, change, proof); done.GetState() != dockwellv1.ChangeState_CHANGE_STATE_APPLIED {
 		t.Fatalf("restarting SSH ended %v: %s", done.GetState(), done.GetError())
 	}

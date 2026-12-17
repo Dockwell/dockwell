@@ -771,13 +771,17 @@ function ChangeSheet({
     opening.onApplying?.();
     try {
       const fingerprint = change.plan?.fingerprint ?? "";
-      const res = await withStepUpIfAsked(transport, StepUpAction.APPLY_ROOT_CHANGE, change.id, (proof) =>
-        client.applyChange({
-          id: change.id,
-          fingerprint,
-          proof,
-          acknowledgeStalePostgres: stalePostgres ? typed.trim() : "",
-        }),
+      const res = await withStepUpIfAsked(
+        transport,
+        StepUpAction.APPLY_ROOT_CHANGE,
+        `${change.id}:${fingerprint}`,
+        (proof) =>
+          client.applyChange({
+            id: change.id,
+            fingerprint,
+            proof,
+            acknowledgeStalePostgres: stalePostgres ? typed.trim() : "",
+          }),
       );
       if (generation !== applyGeneration.current) return;
       const next = res.change;

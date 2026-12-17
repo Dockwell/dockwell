@@ -6,7 +6,7 @@
 // same BeginStepUp and FinishStepUp the panel does, for the session the claim signed
 // in with, and prints the proof. It is never part of a release.
 //
-//	go run ./scripts/stepup http://localhost:7697 <cookie file> <passkey file> STEP_UP_ACTION_APPLY_ROOT_CHANGE chg_…
+//	go run ./scripts/stepup http://localhost:7697 <cookie file> <passkey file> STEP_UP_ACTION_APPLY_ROOT_CHANGE chg_…:fingerprint
 package main
 
 import (

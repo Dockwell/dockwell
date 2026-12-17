@@ -405,7 +405,7 @@ person_apply() {
 }
 # person_apply_root applies a plan that's as good as root, as the panel does: the
 # server refuses it with no passkey, and takes it with a proof from a real step-up,
-# with the passkey the claim made, for this change alone.
+# with the passkey the claim made, for this change and plan.
 person_apply_root() {
   local fingerprint answer proof
   fingerprint=$(change_field "$1" plan.fingerprint) || fail "can't read the plan of $1"
@@ -415,13 +415,13 @@ person_apply_root() {
   [[ "${answer##*$'\n'}" == 403 ]] || fail "a person applied $1, which is as good as root, with no passkey: $answer"
   grep -qi '^dockwell-error: needs_step_up' <<<"$answer" || fail "the server refused a person applying $1 for another reason: $answer"
   [[ "$(change_field "$1" state)" == CHANGE_STATE_PLANNED ]] || fail "$1 isn't planned after it was refused"
-  proof=$("$stepup" "http://localhost:$port" "$cookie" "$passkey" STEP_UP_ACTION_APPLY_ROOT_CHANGE "$1") || fail "can't confirm $1 with the passkey"
+  proof=$("$stepup" "http://localhost:$port" "$cookie" "$passkey" STEP_UP_ACTION_APPLY_ROOT_CHANGE "$1:$fingerprint") || fail "can't confirm $1 with the passkey"
   person_call ChangeService/ApplyChange "{\"id\":\"$1\",\"fingerprint\":\"$fingerprint\",\"proof\":\"$proof\"}" >/dev/null || fail "a person can't apply $1 with its passkey"
   wait_applied "$1"
 }
 # person_apply_held applies a plan a token may not, as the panel does: with no
 # passkey where the session's recent confirmation covers it (ADR 0075), and with a
-# proof from a real step-up, for this change alone, where the server asks for one.
+# proof for this change and plan where the server asks for one.
 person_apply_held() {
   local fingerprint answer proof
   fingerprint=$(change_field "$1" plan.fingerprint) || fail "can't read the plan of $1"
@@ -429,7 +429,7 @@ person_apply_held() {
     -H "Cookie: $(cat "$cookie")" -d "{\"id\":\"$1\",\"fingerprint\":\"$fingerprint\"}" "http://localhost:$port/dockwell.v1.ChangeService/ApplyChange") ||
     fail "the API didn't answer a person applying $1"
   if [[ "${answer##*$'\n'}" == 403 ]] && grep -qi '^dockwell-error: needs_step_up' <<<"$answer"; then
-    proof=$("$stepup" "http://localhost:$port" "$cookie" "$passkey" STEP_UP_ACTION_APPLY_ROOT_CHANGE "$1") || fail "can't confirm $1 with the passkey"
+    proof=$("$stepup" "http://localhost:$port" "$cookie" "$passkey" STEP_UP_ACTION_APPLY_ROOT_CHANGE "$1:$fingerprint") || fail "can't confirm $1 with the passkey"
     person_call ChangeService/ApplyChange "{\"id\":\"$1\",\"fingerprint\":\"$fingerprint\",\"proof\":\"$proof\"}" >/dev/null || fail "a person can't apply $1 with its passkey"
   elif [[ "${answer##*$'\n'}" != 200 ]]; then
     fail "a person can't apply $1: $answer"

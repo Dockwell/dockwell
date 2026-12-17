@@ -101,7 +101,7 @@ func (s *dnsStand) confirmed(t *testing.T) map[string]map[string]bool {
 // applyWithPasskey applies ch as the person, with a passkey for it.
 func (s *dnsStand) applyWithPasskey(t *testing.T, ch *dockwellv1.Change) error {
 	t.Helper()
-	proof := stepUpFor(t, s.b, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_ROOT_CHANGE, ch.GetId())
+	proof := rootProof(t, s.b, ch)
 	_, err := s.person.ApplyChange(t.Context(), connect.NewRequest(&dockwellv1.ApplyChangeRequest{Id: ch.GetId(), Fingerprint: ch.GetPlan().GetFingerprint(), Proof: proof}))
 	return err
 }
