@@ -296,7 +296,9 @@ jobs:
     # two real fixtures (#1089) main's run reached 40 with every test passing.
     # ADR 0134's PostgreSQL across two servers (#573) adds up to its own 20, and
     # slice 4's moves and promotion up to 15 more.
-    timeout-minutes: 85
+    # On 2026-12-17 a slow AlmaLinux mirror held the dnf fixture for 11 minutes,
+    # and internal/agent's tests reached go test's 25; they now have 40.
+    timeout-minutes: 100
     # The drivers' tests against the runner's Docker Engine, beside docker compose
     # (ADR 0021).
     env:
@@ -565,7 +567,7 @@ jobs:
           command -v createrepo_c || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends createrepo-c; }
           export DOCKWELL_TEST_DOCKER_DNF_REPO="$RUNNER_TEMP/docker-upgrade-dnf-repo"
           scripts/docker-upgrade-dnf-fixture.sh "$DOCKWELL_TEST_DOCKER_DNF_REPO"
-          go test -timeout 25m -race -run 'OnRealDocker' -v ./internal/... | tee "$RUNNER_TEMP/docker.out"
+          go test -timeout 40m -race -run 'OnRealDocker' -v ./internal/... | tee "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestDNFDockerUpgradeOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^[[:space:]]*--- PASS: TestDNFDockerUpgradeOnRealDocker/dnf ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestSSHKeyRotationOnRealDocker ' "$RUNNER_TEMP/docker.out"
