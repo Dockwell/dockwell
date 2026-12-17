@@ -74,6 +74,7 @@ func (dnf) list(ctx context.Context, r *Reader) ([]*dockwellv1.PackageUpdate, []
 		if err != nil {
 			return nil, nil, false, err
 		}
+		waiting = oncePerPackage(waiting)
 	} else {
 		waiting = parseDnfCheckUpdate(res.out)
 	}
@@ -114,6 +115,22 @@ func (dnf) list(ctx context.Context, r *Reader) ([]*dockwellv1.PackageUpdate, []
 		return nil, nil, false, err
 	}
 	return waiting, nil, marks, nil
+}
+
+// oncePerPackage keeps the first row for each package and architecture: repoquery
+// prints the newest version once for each repository that offers it, where
+// check-update printed it once.
+func oncePerPackage(rows []*dockwellv1.PackageUpdate) []*dockwellv1.PackageUpdate {
+	seen := map[string]bool{}
+	out := rows[:0]
+	for _, p := range rows {
+		key := p.GetName() + "." + p.GetArchitecture()
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // An installed RPM lives in @System. Its original repository is a

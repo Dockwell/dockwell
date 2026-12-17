@@ -349,3 +349,16 @@ func TestDNF5HistoryNeedsCompletedUpgrade(t *testing.T) {
 		}
 	}
 }
+
+// Two repositories offering the same newest version list the package once, as
+// check-update did.
+func TestDNF5UpdatesOncePerPackage(t *testing.T) {
+	rows, err := parseDNF5Query("docker-ce|x86_64|3:28.5.2-1.fc41|docker-ce-stable|\ndocker-ce|x86_64|3:28.5.2-1.fc41|docker-ce-mirror|\nopenssl-libs|x86_64|1:3.2.6-1.fc41|updates|\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := oncePerPackage(rows)
+	if len(got) != 2 || got[0].GetOrigin() != "docker-ce-stable" || got[1].GetName() != "openssl-libs" {
+		t.Fatalf("listed %v", got)
+	}
+}
