@@ -1,5 +1,8 @@
-Installed Packages
-docker-ce.x86_64                3:27.5.0-1.fc41                 @System
-Available Packages
-docker-ce.x86_64                3:27.5.0-1.fc41                 docker-ce-stable
-docker-ce.x86_64                3:27.5.1-1.fc41                 docker-ce-stable
+containerd.io|x86_64|1.7.29-1.fc41|@System|docker-ce-stable
+containerd.io|x86_64|1.7.29-1.fc41|docker-ce-stable|
+docker-ce-cli|x86_64|1:28.5.1-1.fc41|@System|docker-ce-stable
+docker-ce-cli|x86_64|1:28.5.1-1.fc41|docker-ce-stable|
+docker-ce-cli|x86_64|1:28.5.2-1.fc41|docker-ce-stable|
+docker-ce|x86_64|3:28.5.1-1.fc41|@System|docker-ce-stable
+docker-ce|x86_64|3:28.5.1-1.fc41|docker-ce-stable|
+docker-ce|x86_64|3:28.5.2-1.fc41|docker-ce-stable|

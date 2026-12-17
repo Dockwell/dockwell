@@ -1,0 +1,2 @@
+docker-ce.x86_64	3:28.5.1-1.fc41	The open-source application container engine
+docker-ce-cli.x86_64	1:28.5.1-1.fc41	The open-source application container engine

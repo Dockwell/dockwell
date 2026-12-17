@@ -1,0 +1,9 @@
+[
+  {
+    "name":"FEDORA-2025-e6f76d56fc",
+    "type":"security",
+    "severity":"Moderate",
+    "nevra":"openssl-libs-1:3.2.6-2.fc41.x86_64",
+    "buildtime":"2025-10-13 02:01:36"
+  }
+]

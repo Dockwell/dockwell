@@ -63,7 +63,8 @@ func (dnf) list(ctx context.Context, r *Reader) ([]*dockwellv1.PackageUpdate, []
 	if err != nil {
 		return nil, nil, false, err
 	}
-	// Only dnf 4 check-update reports pending updates with status 100.
+	// check-update reports pending updates with status 100. repoquery
+	// exits successfully whether or not it finds any.
 	if res.code != 0 && (five || res.code != 100) {
 		return nil, nil, false, fail("Reading what dnf would upgrade", res)
 	}
@@ -143,16 +144,16 @@ func parseDNF5Advisories(out []byte) (map[string]advisory, error) {
 	if err := json.Unmarshal(out, &rows); err != nil {
 		return nil, err
 	}
+	if rows == nil {
+		return nil, errors.New("dnf returned no advisory list")
+	}
 	found := map[string]advisory{}
 	for _, row := range rows {
 		name, arch, ok := splitNEVRA(row.NEVRA)
 		if !ok || row.Name == "" {
 			return nil, errors.New("dnf returned an incomplete security advisory")
 		}
-		key := name + "." + arch
-		if was, ok := found[key]; !ok || severityRank(was.severity) < severityRank(row.Severity) {
-			found[key] = advisory{id: row.Name, severity: row.Severity}
-		}
+		recordAdvisory(found, name+"."+arch, row.Name, row.Severity)
 	}
 	return found, nil
 }
@@ -214,13 +215,15 @@ func parseDnfUpdateinfo(out []byte) map[string]advisory {
 			continue
 		}
 		severity, _, _ := strings.Cut(f[1], "/")
-		key := name + "." + arch
-		if was, ok := found[key]; ok && severityRank(was.severity) >= severityRank(severity) {
-			continue
-		}
-		found[key] = advisory{id: f[0], severity: severity}
+		recordAdvisory(found, name+"."+arch, f[0], severity)
 	}
 	return found
+}
+
+func recordAdvisory(found map[string]advisory, key, id, severity string) {
+	if was, ok := found[key]; !ok || severityRank(was.severity) < severityRank(severity) {
+		found[key] = advisory{id: id, severity: severity}
+	}
 }
 
 // severityRank orders advisories' severities, so the worst is the one shown.

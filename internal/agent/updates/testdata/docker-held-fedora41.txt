@@ -1,0 +1,4 @@
+Updating and loading repositories:
+Repositories loaded.
+Failed to resolve the transaction:
+Argument 'docker-ce-3:28.5.2-1.fc41.x86_64' matches only packages excluded by versionlock.

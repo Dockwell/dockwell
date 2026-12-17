@@ -412,8 +412,8 @@ Each slice ships alone and leaves nothing half done.
    - Tests:
      - engine tests for pools and for an install and a reboot planned after the slice getting the same waves, while ones planned before keep theirs;
      - a drain with no server outside the change, refused with why;
-     - unit tests on recorded `dnf list --showduplicates` and `dnf history` output from AlmaLinux 9 and Fedora;
-     - a real-Docker test on an AlmaLinux 9 systemd container, with its own fixture, required in CI as in slice 1.
+     - unit tests on recorded package lists from `dnf list --showduplicates` on AlmaLinux 9 and `dnf repoquery` on Fedora, and transaction history from both;
+     - real-Docker tests on AlmaLinux 9 and Fedora 41 and 43 systemd containers, each with a local RPM repository, required in CI as in slice 1.
    - e2e: the slice 1 flow gains a pool of three and shows one server per wave, with the reason.
 3. **Slice 3: SSH key rotation, and the SSH card on changes.**
    - What it does: sections 7 and 8, including:

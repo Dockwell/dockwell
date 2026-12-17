@@ -7,6 +7,10 @@
 # Keep the projects' source notices verbatim, including their trailing spaces.
 /web/public/catalog-media/licenses/** linguist-vendored=true whitespace=-blank-at-eol
 
+# dnf5 ends these recorded tables with a blank line.
+/internal/agent/updates/testdata/docker-history-fedora41.txt whitespace=-blank-at-eof
+/internal/agent/updates/testdata/docker-transaction-fedora41.txt whitespace=-blank-at-eof
+
 # Generated: `make generate` (proto/, tokens), the router plugin (routeTree),
 # and the package managers.
 /gen/**                             linguist-generated=true

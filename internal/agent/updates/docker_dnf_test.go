@@ -4,6 +4,9 @@ package updates
 
 import (
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,8 +15,7 @@ import (
 	"github.com/dockwell/dockwell/internal/docker"
 )
 
-// The list and history excerpts are from dnf with isolated EL9 and Fedora 41
-// install roots, CE RPMs and a fixture transaction tagged through libdnf.
+// The dnf 4 list and history excerpts use an isolated EL9 install root.
 const rpmSimulation = `Dependencies resolved.
 ================================================================================
  Package            Arch        Version             Repository             Size
@@ -30,14 +32,10 @@ Total size: 35 M
 Operation aborted.`
 
 func TestDockerRPMs(t *testing.T) {
-	for _, osID := range []string{"almalinux", "rocky", "rhel", "fedora"} {
+	for _, osID := range []string{"almalinux", "rocky", "rhel"} {
 		t.Run(osID, func(t *testing.T) {
 			ctx := t.Context()
-			version, fixture := "9.5", "alma9"
-			if osID == "fedora" {
-				version, fixture = "41", "fedora41"
-			}
-			s := newStand(t, "ID="+osID+"\nVERSION_ID="+version)
+			s := newStand(t, "ID="+osID+"\nVERSION_ID=9.5")
 			write(t, s.root, "run/systemd/system/marker", "", 0o600)
 			s.tool(rpmPath, `case "$1" in
  -qf) echo docker-ce;;
@@ -45,8 +43,8 @@ func TestDockerRPMs(t *testing.T) {
  *) exit 9;;
  esac`)
 			s.tool(dnfPath, `case "$*" in
- "-q list --showduplicates "*) cat "$FIX/docker-list-`+fixture+`.txt";;
- "history info last") cat "$FIX/docker-history-`+fixture+`.txt";;
+ "-q list --showduplicates "*) cat "$FIX/docker-list-alma9.txt";;
+ "history info last") cat "$FIX/docker-history-alma9.txt";;
  "-y --downloadonly --setopt=install_weak_deps=False --repo=docker-ce-stable upgrade docker-ce-3:27.5.1-1.el9.x86_64 docker-ce-cli-1:27.5.1-1.el9.x86_64") touch "$ROOT/staged";;
  "--assumeno --cacheonly "*) test -f "$ROOT/staged" || exit 9; echo '`+rpmSimulation+`'; exit 1;;
  "--assumeno --setopt=install_weak_deps=False --repo=docker-ce-stable upgrade docker-ce-3:27.5.1-1.el9.x86_64 docker-ce-cli-1:27.5.1-1.el9.x86_64") echo '`+rpmSimulation+`'; exit 1;;
@@ -65,9 +63,6 @@ func TestDockerRPMs(t *testing.T) {
 			}
 			if s.called("dnf_history_undo") != 0 {
 				t.Fatal("executed recovery")
-			}
-			if osID == "fedora" {
-				return
 			}
 			u, err := r.PlanDockerUpgrade(ctx, "27.5.0", "", 0, &docker.Info{Driver: "overlay2", LiveRestoreEnabled: true})
 			if err != nil {
@@ -121,7 +116,7 @@ func TestDockerDNFRejectsUnreviewedTransactions(t *testing.T) {
 		{"Transaction Summary", "Installing dependencies:\n curl x86_64 8.0-1.el9 baseos 1 M\nTransaction Summary"},
 		{"Transaction Summary", "Removing:\n runc x86_64 1.0-1.el9 @baseos 1 M\nTransaction Summary"},
 	} {
-		if err := checkDNFTransaction(strings.Replace(rpmSimulation, change[0], change[1], 1), pins); err == nil {
+		if err := checkDNFTransaction(strings.Replace(rpmSimulation, change[0], change[1], 1), pins, false); err == nil {
 			t.Errorf("accepted %s", change[1])
 		}
 	}
@@ -163,7 +158,7 @@ Operation aborted by the user.`
 	if u.To != "27.5.1" || u.Transaction.KeepsRunning || !slices.Equal(u.PermittedPackages, []string{"moby-engine", "containerd"}) {
 		t.Fatal(u)
 	}
-	if err := checkDNFTransaction(strings.Replace(sim, "replacing containerd", "replacing curl", 1), u.Transaction.Packages); err == nil {
+	if err := checkDNFTransaction(strings.Replace(sim, "replacing containerd", "replacing curl", 1), u.Transaction.Packages, true); err == nil {
 		t.Fatal("unrelated replacement")
 	}
 	if _, err := r.PlanDockerUpgrade(ctx, "26.1.5", "27.5.1", 0, info); err == nil {
@@ -203,6 +198,154 @@ func TestDockerDNFFiltering(t *testing.T) {
 		_, err := r.PlanDockerUpgrade(t.Context(), "27.5.0", "", 0, &docker.Info{Driver: "overlay2"})
 		if !errors.Is(err, errDNFFiltered) {
 			t.Fatalf("%s: %v", reason, err)
+		}
+	}
+}
+
+// Recorded with LC_ALL=C in TestDNF5DockerUpgradeOnRealDocker, run
+// https://github.com/Dockwell/dockwell/actions/runs/50035104855.
+// The security advisory comes from Fedora 41's archived updates in that run.
+func fedoraStand(t *testing.T) *stand {
+	t.Helper()
+	s := newStand(t, "ID=fedora\nVERSION_ID=41")
+	write(t, s.root, "run/systemd/system/marker", "", 0o600)
+	s.tool(rpmPath, `case "$1" in
+ -qf) echo docker-ce;;
+ -q) cat "$FIX/docker-installed-fedora41.txt";;
+ *) exit 9;;
+ esac`)
+	s.tool("/usr/bin/dnf5", `simulate() {
+ cat "$FIX/docker-transaction-fedora41.txt"
+ cat "$FIX/docker-transaction-stderr-fedora41.txt" >&2
+ exit 1
+}
+case "$*" in
+ "-q repoquery --installed --available --queryformat `+dnf5Format+` "*) cat "$FIX/docker-list-fedora41.txt";;
+ "-q --cacheonly repoquery --upgrades --latest-limit=1 --queryformat `+dnf5Format+`") cat "$FIX/docker-updates-fedora41.txt";;
+ "-q --cacheonly advisory list --security --json") cat "$FIX/docker-advisories-fedora41.txt";;
+ "history info last") cat "$FIX/docker-history-fedora41.txt";;
+ "-y --setopt=install_weak_deps=False --repo=docker-ce-stable upgrade docker-ce-3:28.5.2-1.fc41.x86_64 docker-ce-cli-1:28.5.2-1.fc41.x86_64 --downloadonly") touch "$ROOT/staged";;
+ "--assumeno --cacheonly "*) test -f "$ROOT/staged" || exit 9; simulate;;
+ "--assumeno --setopt=install_weak_deps=False --repo=docker-ce-stable upgrade docker-ce-3:28.5.2-1.fc41.x86_64 docker-ce-cli-1:28.5.2-1.fc41.x86_64") simulate;;
+ *) exit 9;;
+ esac`)
+	if err := os.Symlink("dnf5", filepath.Join(s.root, "usr", "bin", "dnf")); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestDNF5UpdateRead(t *testing.T) {
+	s := fedoraStand(t)
+	write(t, s.root, "var/cache/libdnf5/docker-ce-stable/repodata/repomd.xml", "", 0o600)
+	got, err := New(Options{Root: s.root}).Read(t.Context(), true, false)
+	if err != nil || got.GetListsTime() == nil || !got.GetMarksSecurity() || len(got.GetPackages()) != 2 || got.RefreshError != "" {
+		t.Fatalf("updates: %v, %v", got, err)
+	}
+	p := byName(got.Packages, "docker-ce")
+	if p.GetAvailable() != "3:28.5.2-1.fc41" || p.GetInstalled() != "3:28.5.1-1.fc41" || p.GetOrigin() != "docker-ce-stable" || p.GetArchitecture() != "x86_64" || p.GetSecurity() {
+		t.Fatal(p)
+	}
+	advisories := fixture(t, "dnf-security-fedora41.txt")
+	found, err := parseDNF5Advisories(advisories)
+	if err != nil || found["openssl-libs.x86_64"] != (advisory{"FEDORA-2025-e6f76d56fc", "Moderate"}) {
+		t.Fatalf("advisories: %v, %v", found, err)
+	}
+	if _, err := parseDNF5Advisories(advisories[:len(advisories)/2]); err == nil {
+		t.Fatal("accepted truncated advisories")
+	}
+}
+
+func TestDockerDNF5(t *testing.T) {
+	s := fedoraStand(t)
+	r := New(Options{Root: s.root})
+	ctx := t.Context()
+	u, err := r.PlanDockerUpgrade(ctx, "28.5.1", "28.5.2", 0, &docker.Info{Driver: "overlay2", LiveRestoreEnabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.Install.Repository != "docker-ce-stable" || !slices.Equal(u.Install.Versions, []string{"28.5.2", "28.5.1"}) || !u.Transaction.KeepsRunning || !slices.Equal(u.PermittedPackages, ceNames[:3]) || len(u.Transaction.Packages) != 2 || r.exists("staged") {
+		t.Fatal(u)
+	}
+	if err := r.StageDockerRPMs(ctx, u.Transaction.Packages); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.CheckDockerPins(ctx, u.Transaction.Packages); err == nil {
+		t.Fatal("accepted old installed versions")
+	}
+	if _, err := r.PlanDockerUpgrade(ctx, "28.5.1", "28.5.3", 0, &docker.Info{Driver: "overlay2"}); err == nil {
+		t.Fatal("accepted unavailable version")
+	}
+	table := string(fixture(t, "docker-transaction-fedora41.txt"))
+	for _, bad := range []string{
+		strings.Replace(table, "replacing docker-ce ", "replacing curl ", 1),
+		strings.Replace(table, "3:28.5.1", "3:28.5.0", 1),
+		strings.Replace(table, "Replacing:", "Removing:", 1),
+		strings.Split(table, "Replacing:")[0],
+	} {
+		if err := checkDNFTransaction(bad, u.Transaction.Packages, true); err == nil {
+			t.Fatalf("accepted transaction: %s", bad)
+		}
+	}
+	for _, test := range []struct {
+		name string
+		code int
+		want string
+	}{
+		{"nothing", 0, "no Docker RPMs to upgrade"},
+		{"missing", 1, "No match for argument"},
+		{"held", 1, errDNFFiltered.Error()},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			stream := 2
+			if test.code == 0 {
+				stream = 1
+			}
+			s.tool("/usr/bin/dnf5", fmt.Sprintf(`cat "$FIX/docker-%s-fedora41.txt" >&%d; exit %d`, test.name, stream, test.code))
+			err := r.simulateDockerRPMs(t.Context(), u.Transaction.Packages, "--assumeno")
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestDNF5FilteredAndIncompleteCatalog(t *testing.T) {
+	s := fedoraStand(t)
+	r := New(Options{Root: s.root})
+	s.tool("/usr/bin/dnf5", `case "$*" in
+ "-q repoquery "*) grep -v '^docker-ce|' "$FIX/docker-list-fedora41.txt";;
+ "-q --cacheonly --setopt=disable_excludes=* repoquery "*) cat "$FIX/docker-list-fedora41.txt";;
+ *) exit 9;;
+ esac`)
+	if got := r.DockerInstall(t.Context(), "28.5.1").Refusal; got != errDNFFiltered.Error() {
+		t.Fatal(got)
+	}
+	for _, cmd := range []string{
+		`cut -d'|' -f1-4 "$FIX/docker-list-fedora41.txt"`,
+		`cat "$FIX/docker-list-fedora41.txt" "$FIX/docker-list-fedora41.txt"`,
+	} {
+		s.tool("/usr/bin/dnf5", cmd)
+		if got := r.DockerInstall(t.Context(), "28.5.1"); got.Refusal == "" {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestDNF5HistoryNeedsCompletedUpgrade(t *testing.T) {
+	s := fedoraStand(t)
+	r := New(Options{Root: s.root})
+	const unit = "engine-f05a28cd91d82c9dc47171dc9e02779311d1f6d363bfcc97b173d10b9e8beb1e"
+	if got := r.DockerRecovery(t.Context(), unit); got != "dnf history undo 4" {
+		t.Fatal(got)
+	}
+	if got := r.DockerRecovery(t.Context(), "unrelated"); got != "dnf history list" {
+		t.Fatal(got)
+	}
+	for _, edit := range []string{"/Status/d", "/Comment/d", "/Replaced/,$d", "/Transaction ID/d"} {
+		s.tool("/usr/bin/dnf5", `sed '`+edit+`' "$FIX/docker-history-fedora41.txt"`)
+		if got := r.DockerRecovery(t.Context(), unit); got != "dnf history list" {
+			t.Fatalf("%s: %s", edit, got)
 		}
 	}
 }

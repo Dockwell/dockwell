@@ -100,36 +100,6 @@ CMD ["/bin/sh","-ec","test -w /sys/fs/cgroup/cgroup.controllers || mount -o remo
 			id := outer(t, "run", "-d", "--privileged", "--cgroupns=private", "--network=none", "--tmpfs", "/run", "--tmpfs", "/run/lock", "-v", fixtureDir+":/repo:ro", "-v", image+":/busybox.tar:ro", name)
 			defer outer(t, "rm", "-fv", id)
 			outer(t, "exec", id, "sh", "-ec", dockerUpgradeFixtureScript(mode))
-			if release, ok := strings.CutPrefix(mode, "fedora"); ok {
-				t.Log(outer(t, "exec", id, "sh", "-ec", `
-export LC_ALL=C COLUMNS=4096
-capture() {
-  name=$1
-  shift
-  code=0
-  dnf "$@" >/tmp/stdout 2>/tmp/stderr || code=$?
-  echo "record $name $code $(base64 -w0 /tmp/stdout) :$(base64 -w0 /tmp/stderr)"
-  cat /tmp/stdout /tmp/stderr
-}
-v=1.fc`+release+`.x86_64
-fmt='%{name}|%{arch}|%{evr}|%{repoid}|%{from_repo}\n'
-capture list -q repoquery --installed --available --queryformat "$fmt" docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin docker-ce-rootless-extras
-capture updates -q --cacheonly repoquery --upgrades --latest-limit=1 --queryformat "$fmt"
-capture advisories -q --cacheonly advisory list --security --json
-capture rpmversion --version
-rpm -q --qf '%{NAME}.%{ARCH}\t%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}\t%{SUMMARY}\n' -- docker-ce.x86_64 docker-ce-cli.x86_64 | base64 -w0; echo
-simulate() { capture "$1" --assumeno --setopt=install_weak_deps=False --repo=docker-ce-stable upgrade "docker-ce-3:$2-$v" "docker-ce-cli-1:$2-$v"; }
-simulate transaction 28.5.2
-simulate nothing 28.5.1
-simulate missing 28.5.3
-dnf -q versionlock add docker-ce
-simulate held 28.5.2
-dnf -q versionlock clear
-`))
-				defer func() {
-					t.Log(outer(t, "exec", id, "sh", "-ec", `export LC_ALL=C; dnf history info last >/tmp/info; echo "record history 0 $(base64 -w0 /tmp/info) :"; cat /tmp/info`))
-				}()
-			}
 			out := outer(t, "exec", "-e", inside+"="+mode, id, "/upgrade.test", "-test.run", "^"+strings.Split(t.Name(), "/")[0]+"$", "-test.v", "-test.timeout=8m")
 			if !strings.Contains(out, "--- PASS: "+strings.Split(t.Name(), "/")[0]+" ") {
 				t.Fatal(out)
@@ -278,15 +248,17 @@ func exerciseUpgrade(t *testing.T, mode string) {
 		}
 		return func() {}, nil
 	}
+	ask := &agentv1.UpgradeDocker{Change: "chg_test"}
 	from, to := "27.5.0", "27.5.1"
 	if strings.HasPrefix(mode, "fedora") {
 		from, to = "28.5.1", "28.5.2"
+		ask.Version = to
 		read, err := cfg.Updates.Read(ctx, true, true)
-		if err != nil || len(read.GetPackages()) != 2 || !read.GetMarksSecurity() {
+		if err != nil || len(read.GetPackages()) != 2 || !read.GetMarksSecurity() || read.GetRefreshError() != "" {
 			t.Fatalf("reading pending Docker updates: %v, %v", read, err)
 		}
 	}
-	plan, err := cfg.planEngine(ctx, &agentv1.UpgradeDocker{Change: "chg_test"})
+	plan, err := cfg.planEngine(ctx, ask)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,6 +307,12 @@ func exerciseUpgrade(t *testing.T, mode string) {
 		}
 		if mode == "failed" {
 			t.Fatal("broken engine passed")
+		}
+		if strings.HasPrefix(mode, "fedora") {
+			read, err := cfg.Updates.Read(ctx, false, false)
+			if err != nil || read.GetUnavailable() != "" || len(read.GetPackages()) != 0 {
+				t.Fatalf("reading updates after the upgrade: %v, %v", read, err)
+			}
 		}
 		if rpmFixture(mode) {
 			if err := cfg.Updates.CheckDockerPins(ctx, plan.Transaction.Packages); err != nil {

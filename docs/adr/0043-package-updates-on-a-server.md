@@ -18,7 +18,7 @@ What bears on it:
 
 ### The distribution's own tool, and nothing else
 
-The agent reads and installs updates with the package manager the distribution has: **apt** on Debian, Ubuntu and what's built on them, **dnf** 4 on AlmaLinux, Rocky Linux and RHEL, and **apk** on Alpine. It picks by `ID` and `ID_LIKE` in `os-release`, and runs the tool from its fixed path: `/usr/bin/apt-get` (with `dpkg-query` and `apt-cache` beside it), `/usr/bin/dnf` (with `rpm`), `/sbin/apk`. Anything else, and a server whose tool isn't at its path, says "Dockwell can't read updates on this server" with what it found. No `yum` alone, `zypper` or `pacman`: they can come later, each with its own tests on its own distribution. Fedora isn't read yet either: its dnf is dnf 5, whose output isn't dnf 4's, so a server whose `/usr/bin/dnf` leads to dnf 5 says so, rather than reading it wrong and marking no security fix.
+The agent reads and installs updates with the package manager the distribution has: **apt** on Debian, Ubuntu and what's built on them, **dnf** on AlmaLinux, Rocky Linux, RHEL and Fedora, and **apk** on Alpine. It picks by `ID` and `ID_LIKE` in `os-release`, and runs the tool from its fixed path: `/usr/bin/apt-get` (with `dpkg-query` and `apt-cache` beside it), `/usr/bin/dnf` (with `rpm`), `/sbin/apk`. Anything else, and a server whose tool isn't at its path, says "Dockwell can't read updates on this server" with what it found. No `yum` alone, `zypper` or `pacman`: they can come later, each with its own tests on its own distribution. When `/usr/bin/dnf` resolves to dnf 5, the agent reads pending versions with `repoquery --upgrades --latest-limit=1` and security advisories with `advisory list --security --json`.
 
 ### How it runs
 
@@ -32,7 +32,7 @@ The agent reads and installs updates with the package manager the distribution h
 ### What it reads
 
 - **What waits:** each package with its installed version, the version it would get, where that comes from, and its one-line description. For apt, that's what `apt-get upgrade --with-new-pkgs` would do, so a new kernel that a metapackage pulls in is there, and nothing that would be removed. Packages apt holds back, such as Ubuntu's phased updates, are counted apart, as an upgrade wouldn't take them yet.
-- **Which are security fixes,** as the distribution says: for apt, a version from a suite that ends in `-security`, such as `noble-security` or `bookworm-security`; for dnf, a package a security advisory names in `updateinfo`. Alpine doesn't mark them, so on Alpine none is, and the tab says so rather than guess.
+- **Which are security fixes,** as the distribution says: for apt, a version from a suite that ends in `-security`, such as `noble-security` or `bookworm-security`; for dnf, a package a security advisory names in `updateinfo` or `advisory list`. Alpine doesn't mark them, so on Alpine none is, and the tab says so rather than guess.
 - **Whether a reboot is needed now:** `/run/reboot-required` where Debian and Ubuntu write it, `dnf needs-restarting -r` where it's installed, and otherwise a kernel under `/lib/modules` newer than the one running.
 - **What installing would need:** a reboot for a new kernel, libc, D-Bus, the CPU's microcode, or systemd under dnf, the core set `dnf needs-restarting` uses (Debian and Ubuntu re-execute systemd as it's upgraded), and a restart of Docker for Docker's own engine, which stops every container, and starts again only those set to restart, unless Docker keeps containers running across a restart (`live-restore`). Nothing else is claimed: which programs keep an old library until they restart isn't known before installing.
 
@@ -73,7 +73,7 @@ The control plane reads the newest release at most daily, and only when someone 
 ## Consequences
 
 - Updates work on the distributions the PRD names, with the same three code paths everywhere and no shell. Another package manager is new code with its own tests, not a setting.
-- The parsers rest on output the C locale makes stable: apt's `Inst` lines, `dnf check-update` and `updateinfo`, and `apk version`. Their tests run on output taken from each distribution, and CI's Docker job runs the reader on real Debian, Ubuntu, AlmaLinux and Alpine images, so a release that changes them fails there first.
+- The parsers rest on output the C locale makes stable: apt's `Inst` lines, `dnf check-update` and `updateinfo`, and `apk version`. Their tests run on output taken from each distribution, and CI's Docker job runs the reader on real Debian, Ubuntu, AlmaLinux, Fedora and Alpine images, so a release that changes them fails there first.
 - A server that refreshes its own lists is never refreshed for Dockwell, and one that doesn't is refreshed at most once a day when someone looks. What the tab shows is as old as the lists, and it says when they were refreshed.
 - What a library update restarts isn't shown, as only the install can tell. The plan says what's known: a reboot, and Docker.
 - Rebooting from the panel takes the panel down with the server when the control plane runs there. Its plan says so.
