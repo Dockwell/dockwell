@@ -277,10 +277,7 @@ func (r *Reader) manager() (manager, string) {
 	}
 	name := cmp.Or(release["PRETTY_NAME"], release["NAME"], release["ID"], "this system")
 	if m == nil {
-		return nil, fmt.Sprintf("Dockwell reads updates with apt, dnf 4 or apk, and %s uses none of them", name)
-	}
-	if m.kind() == dockwellv1.PackageManager_PACKAGE_MANAGER_DNF && r.dnf5() {
-		return nil, fmt.Sprintf("Dockwell reads updates with dnf 4, and %s has dnf 5, which it doesn't read yet", name)
+		return nil, fmt.Sprintf("Dockwell reads updates with apt, dnf or apk, and %s uses none of them", name)
 	}
 	if tool := toolOf(m); !r.executable(tool) {
 		return nil, fmt.Sprintf("Dockwell reads updates on %s with %s, and %s isn't there", name, filepath.Base(tool), tool)
@@ -293,8 +290,7 @@ func byID(id string) manager {
 	switch id {
 	case "debian", "ubuntu":
 		return apt{}
-	case "rhel", "centos", "almalinux", "rocky":
-		// Fedora has dnf 5, whose output differs, so it isn't one of these yet.
+	case "rhel", "centos", "almalinux", "rocky", "fedora":
 		return dnf{}
 	case "alpine":
 		return apk{}

@@ -6,6 +6,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"strings"
@@ -28,7 +30,11 @@ func (dnf) kind() dockwellv1.PackageManager { return dockwellv1.PackageManager_P
 // listsTime is when dnf last fetched a repository's metadata, or the agent last
 // had it do so.
 func (dnf) listsTime(r *Reader) time.Time {
-	t := r.newestModTime("var/cache/dnf/*/repodata/repomd.xml")
+	cache := "var/cache/dnf"
+	if r.dnf5() {
+		cache = "var/cache/libdnf5"
+	}
+	t := r.newestModTime(cache + "/*/repodata/repomd.xml")
 	if r.refreshed.After(t) {
 		t = r.refreshed
 	}
@@ -48,21 +54,36 @@ func (dnf) refresh(ctx context.Context, r *Reader) error {
 }
 
 func (dnf) list(ctx context.Context, r *Reader) ([]*dockwellv1.PackageUpdate, []string, bool, error) {
+	five := r.dnf5()
 	args := []string{"-q", "--cacheonly", "check-update"}
+	if five {
+		args = []string{"-q", "--cacheonly", "repoquery", "--upgrades", "--latest-limit=1", "--queryformat", dnf5Format}
+	}
 	res, err := r.run(ctx, "Reading what dnf would upgrade", dnfPath, ReadTimeout, args...)
 	if err != nil {
 		return nil, nil, false, err
 	}
-	// 100 says there are updates, and 0 that there are none.
-	if res.code != 100 && res.code != 0 {
+	// Only dnf 4 check-update reports pending updates with status 100.
+	if res.code != 0 && (five || res.code != 100) {
 		return nil, nil, false, fail("Reading what dnf would upgrade", res)
 	}
-	waiting := parseDnfCheckUpdate(res.out)
+	var waiting []*dockwellv1.PackageUpdate
+	if five {
+		waiting, err = parseDNF5Query(string(res.out))
+		if err != nil {
+			return nil, nil, false, err
+		}
+	} else {
+		waiting = parseDnfCheckUpdate(res.out)
+	}
 	if len(waiting) == 0 {
 		return nil, nil, true, nil
 	}
 	marks := true
 	args = []string{"-q", "--cacheonly", "updateinfo", "list", "--security"}
+	if five {
+		args = []string{"-q", "--cacheonly", "advisory", "list", "--security", "--json"}
+	}
 	res, err = r.run(ctx, "Reading dnf's security advisories", dnfPath, ReadTimeout, args...)
 	switch {
 	case err != nil:
@@ -72,7 +93,16 @@ func (dnf) list(ctx context.Context, r *Reader) ([]*dockwellv1.PackageUpdate, []
 		r.logger.Warn("couldn't read which updates are security fixes", slog.Any("error", fail("Reading dnf's security advisories", res)))
 		marks = false
 	default:
-		advisories := parseDnfUpdateinfo(res.out)
+		var advisories map[string]advisory
+		if five {
+			advisories, err = parseDNF5Advisories(res.out)
+			if err != nil {
+				r.logger.Warn("couldn't read dnf's security advisories", slog.Any("error", err))
+				marks = false
+			}
+		} else {
+			advisories = parseDnfUpdateinfo(res.out)
+		}
 		for _, p := range waiting {
 			if a, ok := advisories[p.GetName()+"."+p.GetArchitecture()]; ok {
 				p.Security, p.Advisory, p.Severity = true, a.id, a.severity
@@ -83,6 +113,48 @@ func (dnf) list(ctx context.Context, r *Reader) ([]*dockwellv1.PackageUpdate, []
 		return nil, nil, false, err
 	}
 	return waiting, nil, marks, nil
+}
+
+// An installed RPM lives in @System. Its original repository is a
+// separate field, which is empty for available packages.
+const dnf5Format = `%{name}|%{arch}|%{evr}|%{repoid}|%{from_repo}\n`
+
+func parseDNF5Query(out string) ([]*dockwellv1.PackageUpdate, error) {
+	var packages []*dockwellv1.PackageUpdate
+	for line := range strings.Lines(out) {
+		f := strings.Split(strings.TrimSuffix(line, "\n"), "|")
+		if len(f) != 5 || f[0] == "" || !rpmID().MatchString(f[1]) || !rpmEVR().MatchString(f[2]) || f[3] == "" {
+			return nil, errors.New("dnf returned an unreadable package. Check the repository metadata")
+		}
+		p := &dockwellv1.PackageUpdate{Name: f[0], Architecture: f[1]}
+		version := strings.TrimPrefix(f[2], "0:")
+		if f[3] == "@System" {
+			p.Installed, p.Origin = version, f[4]
+		} else {
+			p.Available, p.Origin = version, f[3]
+		}
+		packages = append(packages, p)
+	}
+	return packages, nil
+}
+
+func parseDNF5Advisories(out []byte) (map[string]advisory, error) {
+	var rows []struct{ Name, Severity, NEVRA string }
+	if err := json.Unmarshal(out, &rows); err != nil {
+		return nil, err
+	}
+	found := map[string]advisory{}
+	for _, row := range rows {
+		name, arch, ok := splitNEVRA(row.NEVRA)
+		if !ok || row.Name == "" {
+			return nil, errors.New("dnf returned an incomplete security advisory")
+		}
+		key := name + "." + arch
+		if was, ok := found[key]; !ok || severityRank(was.severity) < severityRank(row.Severity) {
+			found[key] = advisory{id: row.Name, severity: row.Severity}
+		}
+	}
+	return found, nil
 }
 
 // parseDnfCheckUpdate reads dnf check-update, a line at a time: a package, its new

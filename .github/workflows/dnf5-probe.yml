@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: Fedora Docker upgrade
+on:
+  push:
+    branches: [t3/1232-dnf5]
+permissions:
+  contents: read
+jobs:
+  docker-go:
+    name: Go on Docker (dnf)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      DOCKWELL_TEST: "1"
+      DOCKWELL_TEST_DOCKER: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/docker-hub-mirror
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - run: scripts/go-mod-download.sh
+      - name: Tests against Docker
+        run: |
+          set -o pipefail
+          docker pull busybox:1.37
+          command -v createrepo_c || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends createrepo-c; }
+          export DOCKWELL_TEST_DOCKER_FEDORA_REPO="$RUNNER_TEMP/docker-upgrade-fedora-repo"
+          for release in 41 43; do
+            scripts/docker-upgrade-dnf-fixture.sh "$DOCKWELL_TEST_DOCKER_FEDORA_REPO/$release" "$release"
+          done
+          go test -timeout 30m -race -run '^TestDNF5DockerUpgradeOnRealDocker$' -v ./internal/agent | tee "$RUNNER_TEMP/docker.out"
+          for release in 41 43; do
+            grep -q "^[[:space:]]*--- PASS: TestDNF5DockerUpgradeOnRealDocker/fedora$release " "$RUNNER_TEMP/docker.out"
+          done
+      - name: Record Fedora security advisory format
+        if: always()
+        run: |
+          docker run --rm fedora:41 dnf -q --repo=updates --setopt=updates.metalink= --setopt=updates.baseurl=https://archives.fedoraproject.org/pub/archive/fedora/linux/updates/41/Everything/x86_64/ advisory list --installed --security --contains-pkgs=openssl-libs --json > "$RUNNER_TEMP/advisory.json"
+          echo "record security 0 $(base64 -w0 "$RUNNER_TEMP/advisory.json") :"

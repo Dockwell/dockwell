@@ -464,7 +464,7 @@ esac`)
 func TestWhatCantBeRead(t *testing.T) {
 	arch := newStand(t, "NAME=\"Arch Linux\"\nID=arch\nPRETTY_NAME=\"Arch Linux\"\n")
 	got, err := New(Options{Root: arch.root}).Read(t.Context(), true, false)
-	if err != nil || got.GetUnavailable() != "Dockwell reads updates with apt, dnf 4 or apk, and Arch Linux uses none of them" {
+	if err != nil || got.GetUnavailable() != "Dockwell reads updates with apt, dnf or apk, and Arch Linux uses none of them" {
 		t.Errorf("on Arch: %v, %v", got, err)
 	}
 	bare := newStand(t, ubuntu)
@@ -621,26 +621,25 @@ esac`)
 	}
 }
 
-// Fedora's dnf is dnf 5, whose output isn't dnf 4's, so neither it nor any server
-// whose dnf leads to dnf 5 is read, rather than read wrong.
-func TestNoUpdatesReadWithDnf5(t *testing.T) {
-	fedora := newStand(t, "NAME=\"Fedora Linux\"\nID=fedora\nPRETTY_NAME=\"Fedora Linux 41 (Server Edition)\"\n")
-	fedora.tool(dnfPath, `exit 0`)
-	got, err := New(Options{Root: fedora.root}).Read(t.Context(), true, false)
-	if err != nil || got.GetUnavailable() != "Dockwell reads updates with apt, dnf 4 or apk, and Fedora Linux 41 (Server Edition) uses none of them" {
-		t.Errorf("on Fedora: %v, %v", got, err)
-	}
-	alma := newStand(t, "NAME=\"AlmaLinux\"\nID=\"almalinux\"\nPRETTY_NAME=\"AlmaLinux 10.0\"\n")
-	alma.tool("/usr/bin/dnf5", `exit 0`)
-	if err := os.Symlink("dnf5", filepath.Join(alma.root, "usr", "bin", "dnf")); err != nil {
-		t.Fatal(err)
-	}
-	got, err = New(Options{Root: alma.root}).Read(t.Context(), true, false)
-	if err != nil || got.GetUnavailable() != "Dockwell reads updates with dnf 4, and AlmaLinux 10.0 has dnf 5, which it doesn't read yet" {
-		t.Errorf("with dnf 5: %v, %v", got, err)
-	}
-	if alma.called("") != 0 {
-		t.Errorf("ran %v", alma.calls())
+func TestDNFVersionFollowsBinary(t *testing.T) {
+	for _, id := range []string{"fedora", "almalinux"} {
+		for _, binary := range []string{"dnf4", "dnf5"} {
+			t.Run(id+"/"+binary, func(t *testing.T) {
+				s := newStand(t, "ID="+id)
+				s.tool("/usr/bin/"+binary, `case "$*" in
+ "-q --cacheonly check-update") test -f "$ROOT/usr/bin/dnf4";;
+ "-q --cacheonly repoquery --upgrades --latest-limit=1 --queryformat "*) test -f "$ROOT/usr/bin/dnf5";;
+ *) exit 9;;
+ esac`)
+				if err := os.Symlink(binary, filepath.Join(s.root, "usr", "bin", "dnf")); err != nil {
+					t.Fatal(err)
+				}
+				got, err := New(Options{Root: s.root}).Read(t.Context(), false, false)
+				if err != nil || got.GetManager() != dockwellv1.PackageManager_PACKAGE_MANAGER_DNF || len(got.Packages) != 0 {
+					t.Fatalf("read: %v, %v", got, err)
+				}
+			})
+		}
 	}
 }
 
