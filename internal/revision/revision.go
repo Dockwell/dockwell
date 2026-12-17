@@ -236,6 +236,8 @@ type Agents interface {
 
 // Engine plans, applies and undoes changes.
 type Engine struct {
+	exportChanged          func(context.Context)
+	drainHistory           drainHistoryCache
 	dockerProbe            func(context.Context, string, string, []string) bool
 	dockerRestored         func(context.Context, resource.Ref, string) bool
 	lossAdmissionChecked   atomic.Bool
@@ -670,7 +672,8 @@ type Note struct {
 	// Ref is the resource it is about.
 	Ref resource.Ref
 	// Names are what it is about, as the API's PlanNote says.
-	Names []string `json:",omitempty"`
+	Names     []string `json:",omitempty"`
+	ServerIDs []string `json:",omitempty"`
 	// Deleted is what it says would be deleted, and Named says that and Names hold
 	// all Message does, as the API's PlanNote says.
 	Deleted []string `json:",omitempty"`
@@ -2691,8 +2694,21 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool, remov
 					return err
 				}
 				it.spec = proto.Clone(ed.Spec)
+				if d, ok := it.spec.(*resourcev1.DrainSpec); ok {
+					if err := e.prepareDrain(ctx, tx, &it, d); err != nil {
+						return err
+					}
+				}
 				if user, ok := it.spec.(*resourcev1.DatabaseUser); ok {
 					user.EndsSessions = ed.endsDatabaseSessions
+				}
+				// As with a push-permission edit, an administrator can change a
+				// key without reading back the other credentials. The base revision
+				// above pins the exact destination the administrator reviewed.
+				if c, ok := it.spec.(*resourcev1.ConnectionSpec); ok && ed.Base > 0 && !ed.Observed && !ed.Reverses && !ed.Restores && installAdmin(ctx) {
+					if saved, ok := it.current.(*resourcev1.ConnectionSpec); ok {
+						it.spec = withDrainKey(saved, c)
+					}
 				}
 				registryPushOnly := false
 				if login, ok := it.spec.(*resourcev1.RegistryLogin); ok && login.AllowPush != nil &&
@@ -2942,6 +2958,9 @@ func (e *Engine) load(ctx context.Context, tx *store.Tx, ref resource.Ref) (item
 		return item{}, fault.New(ErrInvalid, "%w", err)
 	}
 	it := item{ref: ref, level: t.Level(), runs: t.Level().RunsOnServers() && !resource.RunsOnNoServer(t), sealed: resource.Sealed(t)}
+	if ref.Kind == "drain" && strings.HasPrefix(ref.Scope, "org_") {
+		it.level = resource.LevelOrganization
+	}
 	r, err := tx.GetResource(ctx, string(ref.Kind), ref.Scope, ref.Name)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -3140,6 +3159,9 @@ func (e *Engine) checkName(ref resource.Ref, stored bool) error {
 // It runs when proposing, and again in the transaction that applies, so a
 // change planned before the world moved can't slip through.
 func (e *Engine) check(ctx context.Context, tx *store.Tx, items []item) error {
+	if err := e.checkDrains(ctx, tx, items); err != nil {
+		return err
+	}
 	if err := e.refuseLinkedGoing(ctx, tx, items); err != nil {
 		return err
 	}
@@ -4629,6 +4651,11 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		return nil, err
 	}
 	keyNotes = append(keyNotes, shared...)
+	exports, err := e.drainNotes(ctx, items)
+	if err != nil {
+		return nil, err
+	}
+	keyNotes = append(keyNotes, exports...)
 	e.planPreviewZoneKeys(ctx, &keys, items, plan, access, fp)
 	for i := range items {
 		rp := items[i].resourcePlan(actions[items[i].id])
@@ -6037,6 +6064,9 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		if err := e.unmoved(ctx, tx.Tx, c, items); err != nil {
 			return err
 		}
+		if err := e.checkDrains(ctx, tx.Tx, items); err != nil {
+			return err
+		}
 		if err := e.keepDatabaseCopiesOnRemoval(ctx, tx, items, plan.Removes); err != nil {
 			return err
 		}
@@ -6415,6 +6445,11 @@ func (e *Engine) newID(kind resource.Kind) string {
 func (e *Engine) run(ctx context.Context, r *committed) error {
 	defer e.letGo(ctx, r.c.ID)
 	c, items, plan := r.c, r.items, r.plan
+	if e.exportChanged != nil && slices.ContainsFunc(items, func(it item) bool {
+		return it.ref.Kind == "drain" || it.ref.Kind == "connection" || it.ref.Kind == "environment" || it.ref.Kind == "service" && drainPlacementChanged(&it)
+	}) {
+		e.exportChanged(ctx)
+	}
 	if plan.HasSSHKeys() {
 		return e.runSSHKeys(ctx, c, plan)
 	}
@@ -7130,7 +7165,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 			callCtx = resource.WithAgentUpgrade(callCtx, ask)
 		}
 		last, guarded := lastAccess[q.server]
-		callCtx = resource.WithDeploy(callCtx, resource.Deploy{Revision: it.rev, Change: c.ID, Rollback: IsRollback(c), Undoes: c.Reverts, LastAccess: guarded && last == qi})
+		callCtx = resource.WithDeploy(callCtx, resource.Deploy{ResourceID: it.id, Revision: it.rev, Change: c.ID, Rollback: IsRollback(c), Undoes: c.Reverts, LastAccess: guarded && last == qi})
 		if m := plan.FleetMove; !cutover && m != nil && q.server == m.Target && !IsRollback(c) {
 			switch {
 			case q.step.Ref == m.Service:

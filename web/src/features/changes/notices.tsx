@@ -23,7 +23,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { shownRef } from "../../lib/built";
-import { formatBytes, formatDateTime } from "../../lib/format";
+import { formatBytes, formatDateTime, formatDrainPace } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
 import { useTimeWords } from "../../lib/time";
 import { appOf as appOfService } from "../apps/app";
@@ -1269,6 +1269,7 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
   // One a tool still manages leads the plan, as a person acts on it first.
   const worthWarning = (plan?.notes ?? [])
     // A redirect sent back is said in the cache line, and new checks in the asides.
+    .filter((note) => !((note.reason === "drain_service" || note.reason === "drain_stop") && note.names.length >= 3))
     .filter((note) => note.reason !== "redirect_reversed" && note.reason !== "route_check")
     .filter((note) => (note.reason !== "volumes_stay" || rollingBack) && !namesItsManager(note))
     .sort((a, b) => Number(b.reason === "managed_elsewhere") - Number(a.reason === "managed_elsewhere"));
@@ -1276,6 +1277,12 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     const key = `note-${i}`;
     const name = note.resource?.name ?? "";
     switch (note.reason) {
+      case "drain_limits": {
+        const [host, limit] = note.names;
+        if (!host || !limit) return { key, title: note.message };
+        const pace = formatDrainPace(Number(limit), i18n.locale);
+        return { key, title: t`Send logs to ${host}`, detail: t`Each server holds the key and sends up to ${pace}.` };
+      }
       case "git_hook_source_changed":
         return {
           key,

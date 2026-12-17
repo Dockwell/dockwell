@@ -254,6 +254,9 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "DomainService.planTestAddress": "may",
   "DomainService.previewTestAddress": "may",
   "DomainService.listSigninProviders": "read",
+  "DrainService.checkDrain": "may",
+  "DrainService.getDrain": "unused",
+  "DrainService.listDrains": "may",
 
   "EventService.countEvents": "read",
   "EventService.listEvents": "read",

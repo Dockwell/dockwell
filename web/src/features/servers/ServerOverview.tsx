@@ -3,9 +3,9 @@
 import { Connection, type IngressPortHolder, IngressProblem, type IngressStatus } from "@dockwell/api";
 import { Callout, PHONE_QUERY, useMediaQuery } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
-
 import { RouterButtonLink } from "../../lib/links";
 import { CaddyLogButton } from "../changes/CaddyLog";
+import { ServerDrains } from "../drains/Drains";
 import { OnePanelCallout } from "../import/OnePanelImport";
 import { StopPanelCallout } from "../import/StopPanel";
 import type { ListRouteProps } from "../shell/ListTools";
@@ -69,6 +69,7 @@ export function ServerOverview({ id, search, onSearch }: { id: string } & ListRo
             </>
           )}
           {/* The fleet domains it's ingress for and the replicas on it they reach, where it has any. */}
+          <ServerDrains server={server.id} />
           <FleetTraffic server={server} />
           {/* How this server joins the private network and reaches its peers (#1049, E3). */}
           <ServerMeshPanel server={server} />

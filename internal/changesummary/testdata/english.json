@@ -1,4 +1,5 @@
 [
+  {"message": {"kind": 770, "parts": {"project": "shop", "name": "Loki"}}, "english": "Send shop logs to Loki"},
   {"message": {"kind": 761, "parts": {"operation": "Replace", "account": "deploy", "servers": "pool:web"}}, "english": "Replace a key for deploy on pool:web"},
   {"message": {"kind": 760, "parts": {"servers": "pool:web", "version": "27.5.1"}}, "english": "Upgrade Docker on pool:web to 27.5.1"},
   {"message": {"kind": 1, "parts": {"repository": "git.example.com/web", "name": "order-api"}}, "english": "Build git.example.com/web as order-api"},

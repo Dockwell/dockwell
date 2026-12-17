@@ -471,6 +471,8 @@ func scalarOrMessage(fd protoreflect.FieldDescriptor, s string, env *Env, blank 
 // an alert channel's token, a registry login's password or ECR key, or an SFTP
 // destination's key or password.
 var sealedMessages = []protoreflect.FullName{
+	(&resourcev1.DrainHeader{}).ProtoReflect().Descriptor().FullName(),
+	(&resourcev1.ConnectionLoki{}).ProtoReflect().Descriptor().FullName(),
 	(&resourcev1.AlertChannel{}).ProtoReflect().Descriptor().FullName(),
 	(&resourcev1.ConnectionCustomField{}).ProtoReflect().Descriptor().FullName(),
 	(&resourcev1.BackupDestinationSftp{}).ProtoReflect().Descriptor().FullName(),

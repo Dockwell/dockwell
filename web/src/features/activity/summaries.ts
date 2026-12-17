@@ -632,6 +632,11 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     ([, db = "", name = ""], i18n) => i18n._(msg`Delete database ${db} from ${name}`),
   ],
   [
+    /^Change log (?:forwarding for|drain) ([A-Za-z0-9][\w.-]*)$/,
+    "w",
+    ([, name = ""], i18n) => i18n._(msg`Change log drain ${name}`),
+  ],
+  [
     /^Change the connection ([A-Za-z0-9][\w.-]*)$/,
     "w",
     ([, name = ""], i18n) => i18n._(msg`Change the connection ${name}`),
@@ -975,6 +980,7 @@ const NOUNS: Readonly<Record<string, MessageDescriptor>> = {
   project: msg({ message: "project", context: "a kind of resource, in a change's title" }),
   environment: msg({ message: "environment", context: "a kind of resource, in a change's title" }),
   network: msg({ message: "network", context: "a kind of resource, in a change's title" }),
+  drain: msg({ message: "log drain", context: "a kind of resource, in a change's title" }),
   connection: msg({ message: "connection", context: "a kind of resource, in a change's title" }),
   link: msg({ message: "link", context: "a kind of resource, in a change's title" }),
   certificate: msg({ message: "certificate", context: "a kind of resource, in a change's title" }),

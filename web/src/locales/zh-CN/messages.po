@@ -2490,6 +2490,9 @@ msgstr "更改 {name} 的自动更新时间安排"
 msgid "Change deploy approval for {name}"
 msgstr "更改 {name} 的部署审批"
 
+msgid "Change log drain {name}"
+msgstr "修改日志转发目标 {name}"
+
 msgid "Change the DNS provider {name}"
 msgstr "更改 DNS 服务商 {name}"
 
@@ -3301,6 +3304,10 @@ msgid "link"
 msgstr "关联"
 
 msgctxt "a kind of resource, in a change's title"
+msgid "log drain"
+msgstr "日志转发目标"
+
+msgctxt "a kind of resource, in a change's title"
 msgid "network"
 msgstr "网络"
 
@@ -3397,6 +3404,9 @@ msgstr "以 {name} 运行 {wanted}"
 
 msgid "Send {domain} to {service}, and point {app} at it"
 msgstr "将 {domain} 发送到 {service}，并让 {app} 指向它"
+
+msgid "Send {project} logs to {name}"
+msgstr "将 {project} 的日志发送到 {name}"
 
 msgid "Send {wanted} to {name}"
 msgstr "将 {wanted} 发送到 {name}"
@@ -4850,6 +4860,9 @@ msgstr "域名未发布"
 
 msgid "High memory use"
 msgstr "内存用量过高"
+
+msgid "Log forwarding failed"
+msgstr "日志转发失败"
 
 msgid "Restore test failed"
 msgstr "恢复测试失败"
@@ -15139,6 +15152,9 @@ msgstr "{restarts, plural, other {你无法查看的项目中有 # 个应用随�
 msgid "{same} stays as it is"
 msgstr "{same} 保持不变"
 
+msgid "{sending, plural, one {# server sends logs · nothing goes down} other {# servers send logs · nothing goes down}}"
+msgstr "{sending, plural, other {# 台服务器发送日志 · 服务不中断}}"
+
 msgid "{server} is back after its reboot"
 msgstr "{server} 重启后已恢复"
 
@@ -15157,6 +15173,9 @@ msgstr "{site} 已部署"
 #. placeholder {0}: steps.length
 msgid "{stepsDone} of {0} done"
 msgstr "已完成 {stepsDone} / {0}"
+
+msgid "{stopping, plural, one {# server stops sending logs · nothing goes down} other {# servers stop sending logs · nothing goes down}}"
+msgstr "{stopping, plural, other {# 台服务器停止发送日志 · 服务不中断}}"
 
 msgid "{subject} is changed"
 msgstr "{subject} 已更改"
@@ -16769,6 +16788,9 @@ msgstr "<0>{source}</0>，只读"
 msgid "A certificate on the server"
 msgstr "服务器上的证书"
 
+msgid "Container logs"
+msgstr "容器日志"
+
 msgid "Destination address"
 msgstr "目标地址"
 
@@ -16795,6 +16817,9 @@ msgstr "域名未知"
 
 msgid "Update time"
 msgstr "更新时间"
+
+msgid "a removed server"
+msgstr "已移除的服务器"
 
 msgid "a sign-in lasts, in hours"
 msgstr "登录持续时间（小时）"
@@ -16846,6 +16871,9 @@ msgstr "备注"
 
 msgid "commit"
 msgstr "提交"
+
+msgid "connection"
+msgstr "连接"
 
 msgid "data"
 msgstr "数据"
@@ -16926,6 +16954,12 @@ msgctxt "an app's need, met"
 msgid "link"
 msgstr "关联"
 
+msgid "log drain"
+msgstr "日志转发目标"
+
+msgid "minimum level"
+msgstr "最低级别"
+
 msgid "mounted at"
 msgstr "挂载位置"
 
@@ -16947,11 +16981,17 @@ msgstr "一台服务器"
 msgid "option"
 msgstr "选项"
 
+msgid "pace per server"
+msgstr "每台服务器的速率"
+
 msgid "password in"
 msgstr "密码所在"
 
 msgid "path"
 msgstr "路径"
+
+msgid "paused"
+msgstr "已暂停"
 
 msgid "port"
 msgstr "端口"
@@ -16964,6 +17004,9 @@ msgstr "服务器端口"
 
 msgid "port's address"
 msgstr "端口地址"
+
+msgid "private destination"
+msgstr "私有目标"
 
 msgid "protocol"
 msgstr "协议"
@@ -17029,6 +17072,9 @@ msgstr "登录代数"
 
 msgid "signs in with"
 msgstr "登录方式"
+
+msgid "source"
+msgstr "来源"
 
 msgid "sources"
 msgstr "来源"
@@ -17134,6 +17180,14 @@ msgstr "存储桶是否在路径中"
 
 msgid "yes"
 msgstr "是"
+
+#. placeholder {0}: servers.length
+msgid "{0, plural, one {allow # server} other {allow # servers}}"
+msgstr "{0, plural, other {允许 # 台服务器}}"
+
+#. placeholder {0}: servers.length
+msgid "{0, plural, one {stop on # server} other {stop on # servers}}"
+msgstr "{0, plural, other {在 # 台服务器上停止发送}}"
 
 msgid "{count, plural, one {# project} other {# projects}}"
 msgstr "{count, plural, other {# 个项目}}"
@@ -17540,6 +17594,9 @@ msgstr "每次查询都要等待这么久，一个依次发出 30 次查询的�
 
 msgid "Each query waits that long, so a page that makes 30 queries one after another takes {total} ms more."
 msgstr "每次查询都要等待这么久，一个依次发出 30 次查询的页面会多花 {total} 毫秒。"
+
+msgid "Each server holds the key and sends up to {pace}."
+msgstr "每台服务器都保存密钥，发送速率上限为 {pace}。"
 
 msgid "Each server's DNS record is written once it serves {domain} with its certificate, and taken out within 30 s while it doesn't."
 msgstr "每台服务器用自己的证书提供 {domain} 后，才会写入它的 DNS 记录；停止提供后，30 秒内移除。"
@@ -18020,6 +18077,9 @@ msgstr "从 {primary} 向 {standby} 初始化新的备库"
 
 msgid "Select {server} for future relay paths"
 msgstr "将 {server} 选为后续中继路径的服务器"
+
+msgid "Send logs to {host}"
+msgstr "将日志发送到 {host}"
 
 msgid "Some of these servers send {domain} only to their own replicas"
 msgstr "其中一些服务器只会把 {domain} 发往自己的副本"
@@ -23696,8 +23756,8 @@ msgid "{0} CPUs"
 msgstr "{0} 个 CPU"
 
 #. placeholder {0}: ports.length - 2
+#. placeholder {0}: problems.length - 1
 #. placeholder {0}: remaining.toLocaleString(i18n.locale)
-#. placeholder {0}: values.length - 2
 msgid "+{0} more"
 msgstr "另有 {0} 项"
 
@@ -26379,6 +26439,160 @@ msgstr "{server} 的集群地址段 {range} 与通往 {name} 的路由冲突，�
 
 msgid "{server}'s fleet range {range} is held by private network bridge <0>{name}</0>, so its replicas are reached by their Docker addresses"
 msgstr "{server} 的集群地址段 {range} 被私有网络网桥 <0>{name}</0> 占用，因此通过 Docker 地址访问它的副本"
+
+msgid "Add log drain"
+msgstr "添加日志转发目标"
+
+msgid "Add the connection {newName}"
+msgstr "添加连接 {newName}"
+
+#. placeholder {0}: time.span(Number(problem?.behindSeconds ?? 0n) * 1000)
+msgid "Behind by {0}"
+msgstr "落后 {0}"
+
+msgid "Can't mask its secrets"
+msgstr "无法隐藏密钥"
+
+msgid "Can't read these logs"
+msgstr "无法读取这些日志"
+
+msgid "Can't save its log position"
+msgstr "无法保存日志读取位置"
+
+msgid "Change key"
+msgstr "更换密钥"
+
+msgid "Check passed"
+msgstr "检查通过"
+
+msgid "Check storage"
+msgstr "检查存储"
+
+msgid "Check the destination"
+msgstr "检查目标"
+
+msgid "Choose a service"
+msgstr "选择服务"
+
+msgid "Connection name"
+msgstr "连接名称"
+
+msgid "Custom pace (KiB/s)"
+msgstr "自定义速率 (KiB/s)"
+
+msgid "Destination did not acknowledge delivery"
+msgstr "目标未确认接收日志"
+
+msgid "Destination unreachable"
+msgstr "无法连接到目标"
+
+msgid "Docker logs are unavailable"
+msgstr "无法读取 Docker 日志"
+
+msgid "Header name"
+msgstr "响应头名称"
+
+msgid "Header value"
+msgstr "请求头值"
+
+msgid "Ingest URL"
+msgstr "接收端 URL"
+
+msgid "Key refused"
+msgstr "密钥被拒绝"
+
+#. placeholder {0}: here.length
+msgid "Log destinations ({0})"
+msgstr "日志目标（{0}）"
+
+msgid "Log drains"
+msgstr "日志转发目标"
+
+msgid "Loki does not keep structured metadata."
+msgstr "Loki 不保留结构化元数据。"
+
+msgid "Loki stopped accepting logs"
+msgstr "Loki 已停止接收日志"
+
+msgid "Memory or reader limit reached"
+msgstr "已达到内存或读取器上限"
+
+msgid "Minimum level"
+msgstr "最低级别"
+
+msgid "Network policy blocks delivery"
+msgstr "网络策略阻止发送日志"
+
+msgid "New connection"
+msgstr "新建连接"
+
+msgid "No service runs on its servers yet"
+msgstr "服务器上尚未运行任何服务"
+
+msgid "Not linked to a deploy"
+msgstr "未关联部署"
+
+msgid "Pace per server"
+msgstr "每台服务器的速率"
+
+msgid "Password or token"
+msgstr "密码或令牌"
+
+msgid "Paste a key that can only send."
+msgstr "粘贴仅有发送权限的密钥。"
+
+msgid "Private destination"
+msgstr "私有目标"
+
+msgid "Provider"
+msgstr "云服务商"
+
+msgid "Reachable. Credentials are checked once an admin approves."
+msgstr "目标可达。管理员批准后会检查凭据。"
+
+#. placeholder {0}: s.serviceName
+msgid "Redeploy {0}"
+msgstr "重新部署 {0}"
+
+msgid "Request approval for a private destination"
+msgstr "请求批准使用私有目标"
+
+msgid "Required when the connection has more than one header."
+msgstr "连接使用多个请求头时必填。"
+
+msgid "Review connection"
+msgstr "查看连接计划"
+
+msgid "Review each log drain after changing the key to resume sending."
+msgstr "更换密钥后，请逐一审核日志转发目标以恢复发送。"
+
+#. placeholder {0}: sentTo.join(", ")
+msgid "Sent to {0}"
+msgstr "已发送至 {0}"
+
+msgid "Server authorization expired"
+msgstr "服务器授权已过期"
+
+msgid "Several containers claim these logs"
+msgstr "多个容器声明拥有这些日志"
+
+msgid "Some lines were lost to rotation"
+msgstr "部分日志行因轮转而丢失"
+
+msgid "Tenant"
+msgstr "租户"
+
+msgid "This key can read logs too. A key that can only send is safer."
+msgstr "此密钥还可以读取日志。仅有发送权限的密钥更安全。"
+
+msgid "Values Dockwell knows are secret are masked. Anything else an app prints is sent as printed."
+msgstr "Dockwell 会遮盖已知的机密值。应用输出的其他内容将原样发送。"
+
+msgid "best effort"
+msgstr "尽力而为"
+
+msgid "{words} on {name}"
+msgstr "{name} 上的状态为“{words}”"
 
 msgid "$ of $"
 msgstr "第 $ 项，共 $ 项"
@@ -31463,9 +31677,6 @@ msgstr "正在加载这里运行的内容"
 msgid "No apps run here."
 msgstr "这里没有运行任何应用。"
 
-msgid "Provider"
-msgstr "云服务商"
-
 msgid "{heard}."
 msgstr "{heard}。"
 
@@ -33737,9 +33948,6 @@ msgstr "创建服务器、集群入口和 DNS"
 
 msgid "Read & Write, scoped to one Hetzner Cloud project"
 msgstr "仅限一个 Hetzner Cloud 项目的读写权限"
-
-msgid "Review connection"
-msgstr "查看连接计划"
 
 msgid "Token shared with Hetzner DNS"
 msgstr "与 Hetzner DNS 共用令牌"
@@ -37576,9 +37784,6 @@ msgstr "扩展"
 
 msgid "Forward a path such as /api to another app or address."
 msgstr "将 /api 等路径转发到另一个应用或地址。"
-
-msgid "Header name"
-msgstr "响应头名称"
 
 msgid "Immutable"
 msgstr "不可变（immutable）"

@@ -4,6 +4,8 @@ package system_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/agent/hosttool"
 	"github.com/dockwell/dockwell/internal/agent/logs"
 	"github.com/dockwell/dockwell/internal/agent/system"
 	"github.com/dockwell/dockwell/internal/agent/system/systemtest"
@@ -181,4 +184,52 @@ func TestASearchSaysHowFarItLooked(t *testing.T) {
 	if !slices.ContainsFunc(more.Lines, func(l *dockwellv1.SystemLogLine) bool { return l.GetMessage() == "timeout again" }) {
 		t.Errorf("the next search found %v", more.Lines)
 	}
+}
+
+func TestDrainMessagesRenameAndCopytruncate(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "var", "log", "messages")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(s string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte("Nov 12 08:00:01 web-1 daemon.info nginx[812]: "+s+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("before")
+	r := &system.Reader{Tools: &hosttool.Runner{Root: root}, Root: root}
+	g := &got{}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- r.FollowJournal(ctx, "", "", g.add) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	// Wait for the follow to hold its descriptor. The initial file is
+	// skipped, and a late append to that file must survive the rename.
+	time.Sleep(300 * time.Millisecond)
+	if err := os.Rename(path, path+".1"); err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.OpenFile(path+".1", os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = old.WriteString("Nov 12 08:00:02 web-1 daemon.info nginx[812]: late\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err = old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	write("new")
+	g.wait(t, "late", "new")
+	write("grew past the previous offset")
+	g.wait(t, "late", "new", "(gap)", "grew past the previous offset")
+	write("short")
+	g.wait(t, "late", "new", "(gap)", "grew past the previous offset", "(gap)", "short")
 }

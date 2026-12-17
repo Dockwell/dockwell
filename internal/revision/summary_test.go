@@ -22,6 +22,7 @@ func testSummaryDataSurvivesAStoredPlan(t *testing.T, backend store.Backend) {
 	e, _, db := setup(t, backend, "srv_A")
 	env := production(t, db)
 	cases := map[dockwellv1.ChangeSummaryKind]map[string]string{
+		changesummary.Drain:                     {"project": "shop", "name": "Loki"},
 		changesummary.UpgradeDocker:             {"servers": "pool:web", "version": "27.5.1"},
 		changesummary.RotateSSHKey:              {"operation": "Replace", "account": "deploy", "servers": "pool:web"},
 		changesummary.GitHook:                   {"verb": "create", "name": "web"},

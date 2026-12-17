@@ -578,6 +578,7 @@ func (i *interceptor) check(ctx context.Context, p auth.Principal, procedure str
 	if store.RoleRank(held) >= store.RoleRank(needs) {
 		caller := place.Caller{UserID: p.User.ID, Grants: grants}
 		if p.Token != nil {
+			caller.TokenExports = p.Token.Scope == store.ScopeReadWrite && p.Token.HasGrant(store.GrantLogs)
 			caller.TokenID, caller.TokenRole, caller.TokenInProjects = p.Token.ID, p.Token.Role, p.Token.Projects != nil
 		}
 		return place.WithCaller(ctx, caller), "", "", nil

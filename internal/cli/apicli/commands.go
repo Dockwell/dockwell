@@ -475,6 +475,14 @@ func holdsOthers(kind resource.Kind) bool {
 // gitea", "Run backup on a schedule", "Change the app web", "Delete the task backup",
 // "Remove the variable LOG_LEVEL".
 func changeSummary(verb string, kind resource.Kind, name string, spec *resourcev1.Spec) (string, *dockwellv1.ChangeSummary) {
+	if kind == "drain" {
+		switch verb {
+		case "pause":
+			return "Pause log drain " + name, nil
+		case "resume":
+			return "Resume log drain " + name, nil
+		}
+	}
 	message := resourceSummary(verb, kind, name, spec)
 	return changesummary.English(message), message
 }
@@ -541,7 +549,14 @@ func kindCommand(env *Env, k *Kind, parent *cobra.Command, o *options) (*cobra.C
 		settingsFlags(parent, o)
 	}
 	unplaced := resource.RunsOnNoServer(t)
-	for _, v := range kindVerbs {
+	verbs := kindVerbs
+	if kind == "drain" {
+		verbs = slices.Clone(verbs)
+		for _, op := range []string{"pause", "resume"} {
+			verbs = append(verbs, struct{ verb, short, long string }{op, op + " %s", "Plan a change to " + op + " %s %s."})
+		}
+	}
+	for _, v := range verbs {
 		cmd := &cobra.Command{
 			Use:   v.verb + " <name>",
 			Short: fmt.Sprintf(v.short, withArticle(what)),
@@ -560,8 +575,27 @@ func kindCommand(env *Env, k *Kind, parent *cobra.Command, o *options) (*cobra.C
 		cmd.Flags().BoolVarP(&o.yes, "yes", "y", false, "apply without asking")
 		cmd.Flags().BoolVar(&o.planOnly, "plan-only", false, "show the plan and leave it planned, without applying it")
 		var b *binding
-		if v.verb != "delete" {
-			if b, err = bind(cmd.Flags(), env, specField.Message(), k.Fields); err != nil {
+		var environment string
+		toggle := v.verb == "pause" || v.verb == "resume"
+		if v.verb != "delete" && !toggle {
+			fields := slices.Clone(k.Fields)
+			if kind == "drain" {
+				cmd.Flags().StringVar(&environment, "environment", "", "include the services now in this environment, by name or ID")
+				fields = slices.DeleteFunc(fields, func(f Field) bool { return f.Path == "replica_key" || f.Path == "connection_revision" })
+				for i := range fields {
+					if fields[i].Path == "sources" {
+						fields[i].Flag = "send"
+					}
+				}
+			}
+			if kind == "connection" {
+				for i := range fields {
+					if fields[i].Path == "loki.password" {
+						fields[i].Flag = "password"
+					}
+				}
+			}
+			if b, err = bind(cmd.Flags(), env, specField.Message(), fields); err != nil {
 				return nil, fmt.Errorf("%s: %w", k.Noun, err)
 			}
 		}
@@ -589,7 +623,7 @@ func kindCommand(env *Env, k *Kind, parent *cobra.Command, o *options) (*cobra.C
 			edit := &dockwellv1.Edit{Resource: &dockwellv1.ResourceRef{Name: name}}
 			if verb == "delete" {
 				edit.Resource.Kind, edit.Delete, edit.WithContents = string(kind), true, contents
-			} else {
+			} else if !toggle {
 				spec := &resourcev1.Spec{}
 				m := spec.ProtoReflect().Mutable(specField).Message()
 				if err := b.apply(m, nil); err != nil {
@@ -605,6 +639,33 @@ func kindCommand(env *Env, k *Kind, parent *cobra.Command, o *options) (*cobra.C
 			}
 			req := &dockwellv1.ProposeChangeRequest{Summary: text, SummaryMessage: message, Edits: []*dockwellv1.Edit{edit}}
 			r := &runner{env: env, opts: o, command: cmd.CommandPath(), choiceFlag: where.flagFor}
+			if kind == "drain" && verb != "delete" {
+				if err := r.prepareLogDrain(cmd, edit, verb, environment); err != nil {
+					return err
+				}
+			}
+			if c := edit.GetSpec().GetConnection(); c.GetKind() == resourcev1.LinkKind_LINK_KIND_LOKI || c.GetKind() == resourcev1.LinkKind_LINK_KIND_OTLP {
+				// With an explicit ingest kind and no endpoint flag, --url names
+				// the ingest endpoint. Never use that value for control-plane RPCs.
+				if c.GetLoki().GetUrl() == "" && c.GetOtlp().GetUrl() == "" && cmd.Flags().Changed("url") {
+					endpoint := o.settings.URL
+					o.settings.URL = ""
+					if c.GetKind() == resourcev1.LinkKind_LINK_KIND_LOKI {
+						if c.Loki == nil {
+							c.Loki = &resourcev1.ConnectionLoki{}
+						}
+						c.Loki.Url = endpoint
+					} else {
+						if c.Otlp == nil {
+							c.Otlp = &resourcev1.ConnectionOtlp{}
+						}
+						c.Otlp.Url = endpoint
+					}
+				}
+				if verb == "create" && !cmd.Flags().Changed("reach") && len(c.GetProjects()) == 0 {
+					c.Reach = resourcev1.ConnectionReach_CONNECTION_REACH_EVERY
+				}
+			}
 			if keepsEnv {
 				if err := r.keepOwnEnv(cmd.Context(), edit, removeEnv); err != nil {
 					return err

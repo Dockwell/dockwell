@@ -31,6 +31,12 @@
 # check: when a run of the baseline fails, its logs are shown and there's no
 # comparison.
 #
+# When both commits support drains, a second set of runs measures one
+# idle log drain. Those runs alone use the loopback TLS stand and fake
+# Docker. CI builds dockwell-agent-drains beside the baseline agent from
+# that commit. Locally, BASELINE_SOURCE can name its source directory.
+# Only the two plain idle figures are subject to budgets.
+#
 # Runs start STAGGER seconds apart (3 by default), alternating between the
 # two binaries, so that no two start at once and contend for the CPU.
 #
@@ -53,7 +59,7 @@
 #              drop and read again.
 #
 # MB here is 10^6 bytes. The results go to $GITHUB_STEP_SUMMARY when it is
-# set, and as JSON to the second argument.
+# set, and as JSON to the third argument.
 set -euo pipefail
 # Anything this starts asks nothing beyond this machine (DOCKWELL_TEST, ADR 0034).
 export DOCKWELL_TEST=1
@@ -228,7 +234,7 @@ connections() {
 # agent build $3, called $4, as run $1, and writes their figures to
 # $work/$1/figures.
 run() {
-  local k=$1 dir="$work/$1" api="" control agent ticket connected figures
+  local k=$1 dir="$work/$1" api="" control agent ticket connected figures mode=${5:-plain}
   mkdir -p "$dir"
   echo "$4" >"$dir/name"
   cp "$2" "$dir/control"
@@ -247,9 +253,18 @@ run() {
   [[ -n "$api" ]] || fail "$k" "the control plane didn't say where it listens within 30 s"
   curl -fsS "http://$api/healthz" >/dev/null 2>&1 || fail "$k" "the control plane didn't answer /healthz on $api within 30 s"
   connections "$k"
-  pause "$settle"
-  kill -0 "$control" 2>/dev/null || fail "$k" "the control plane exited before it was measured"
-  figures=$(sample "$k" "$control")
+  figures=
+  if [[ $mode == plain ]]; then
+    pause "$settle"
+    kill -0 "$control" 2>/dev/null || fail "$k" "the control plane exited before it was measured"
+    figures=$(sample "$k" "$control")
+  else
+    "$work/logload" "$dir/docker" 127.0.0.1:0 >"$dir/logload.log" 2>&1 &
+    echo "$!" >>"$work/pids"
+    for _ in $(seq 100); do [[ -S $dir/docker/docker.sock ]] && break; sleep 0.1; done
+    [[ -S $dir/docker/docker.sock ]] || fail "$k" "the fake Docker engine didn't start"
+    export DOCKER_HOST="unix://$dir/docker/docker.sock" SSL_CERT_FILE="$work/receiver/ca.pem"
+  fi
 
   # A server that joins it with a ticket, running the agent build.
   ticket=$("$dir/control" token create --data-dir "$dir/control.d" 2>>"$dir/control.log" |
@@ -270,9 +285,18 @@ run() {
     sleep 0.1
   done
   ((connected >= 2)) || fail "$k" "the joined agent didn't connect within 30 s"
+  if [[ $mode == drain ]]; then
+    export DOCKWELL_DATA_DIR="$dir/control.d"
+    {
+      "$dir/control" environments create telemetry --yes &&
+      "$dir/control" services create exporter --on "budgets-agent-$k" --environment telemetry --app-image fixture/app:1 --yes &&
+      "$dir/control" connections create receiver --kind loki --loki-url "$sink/loki/api/v1/push" --reach every --yes &&
+      "$dir/control" drains create idle --connection receiver --environment telemetry --yes
+    } >>"$dir/connections.log" 2>&1 || fail "$k" "could not start the idle drain"
+  fi
   pause "$settle"
   kill -0 "$agent" 2>/dev/null || fail "$k" "the agent exited before it was measured"
-  figures+=" $(sample "$k" "$agent")"
+  figures="${figures:+$figures }$(sample "$k" "$agent")"
   echo "$figures" >"$dir/figures"
 }
 
@@ -289,8 +313,8 @@ budget() { awk -v b="$1" 'BEGIN { printf "%d MB", b / 1e6 }'; }
 delta() { awk -v d="$1" 'BEGIN { printf "%+.1f MB", d / 1e6 }'; }
 status() { if (($1 < $2)); then echo "Within budget"; else echo "Over budget"; fi; }
 
-# Field i (0 to 5) of the figures of runs first to first + runs - 1:
-# control RSS, PSS and anonymous, then the agent's.
+# Each plain run records control RSS, PSS and anonymous, then the
+# agent's. A drain run records just its agent's three measurements.
 column() {
   local i=$1 first=$2 k
   local -a f
@@ -305,9 +329,45 @@ if [[ -n $baseline ]]; then
 else
   echo "budgets: measuring $runs runs of $bin with $agent_bin, $stagger s apart, after $settle s each"
 fi
+# Older builds may print the root help with a successful exit code.
+supports_drains() {
+  "$1" drains create --help 2>/dev/null | grep -F 'dockwell drains create ' >/dev/null
+}
+drain_note="Skipped the idle log drain comparison because it needs two builds with drain support."
+drain_base=
+if [[ -n $baseline ]] && supports_drains "$bin" && supports_drains "$baseline"; then
+  # Each overlay is compiled from its own commit. Never substitute the
+  # current agent for a different baseline, or use an overlay for plain RSS.
+  scripts/drain-stand.sh "$work/receiver" agent
+  companion="$(dirname "$baseline_agent")/dockwell-agent-drains"
+  source_dir=${BASELINE_SOURCE:-}
+  if [[ -z $source_dir && $baseline_agent == */bin/dockwell-agent ]]; then
+    source_dir=${baseline_agent%/bin/dockwell-agent}
+  fi
+  if [[ -x $companion ]]; then
+    drain_base=$companion
+  elif cmp -s "$agent_bin" "$baseline_agent"; then
+    drain_base="$work/receiver/dockwell-agent"
+  elif [[ -n $source_dir && -x $source_dir/scripts/drain-stand.sh ]]; then
+    (cd "$source_dir" && scripts/drain-stand.sh "$work/base-receiver" agent)
+    drain_base="$work/base-receiver/dockwell-agent"
+  else
+    drain_note="Skipped the idle log drain comparison because the baseline test agent was unavailable."
+  fi
+fi
+if [[ -n $drain_base ]]; then
+  go build -o "$work/logload" ./scripts/logload
+  python3 scripts/drain-sink.py "$work/receiver" >"$work/sink" &
+  echo "$!" >>"$work/pids"
+  for _ in $(seq 100); do [[ -s "$work/sink" ]] && break; sleep 0.1; done
+  sink=$(cat "$work/sink")
+  [[ -n $sink ]] || { echo "budgets: the local receiver didn't start" >&2; exit 1; }
+  drain_note="Only the idle log drain row uses a local TLS receiver and a test build of each agent."
+fi
 # Runs 0 to runs - 1 are this build's, and the next as many the baseline's.
 this_jobs=()
 base_jobs=()
+drain_jobs=()
 for ((k = 0; k < runs; k++)); do
   ((k == 0)) || sleep "$stagger"
   run "$k" "$bin" "$agent_bin" "this build" &
@@ -316,6 +376,14 @@ for ((k = 0; k < runs; k++)); do
     sleep "$stagger"
     run "$((runs + k))" "$baseline" "$baseline_agent" "$baseline_name" &
     base_jobs+=($!)
+  fi
+  if [[ -n $drain_base ]]; then
+    sleep "$stagger"
+    run "$((2*runs + k))" "$bin" "$work/receiver/dockwell-agent" "this build with one drain" drain &
+    drain_jobs+=($!)
+    sleep "$stagger"
+    run "$((3*runs + k))" "$baseline" "$drain_base" "$baseline_name with one drain" drain &
+    drain_jobs+=($!)
   fi
 done
 failed=0
@@ -334,6 +402,17 @@ if [[ -n $baseline_failed ]]; then
   baseline=
 fi
 
+for job in "${drain_jobs[@]}"; do
+  if ! wait "$job"; then
+    drain_base=
+    drain_note="Skipped the idle log drain comparison because a test run failed. See the job log."
+  fi
+done
+if [[ -n $baseline_failed ]]; then
+  drain_base=
+  drain_note="Skipped the idle log drain comparison because the baseline runs failed."
+fi
+
 # medians fills the associative array named $2 with the medians of one
 # binary's runs, starting at run $1: control_rss and so on, and for RSS each
 # run's figure (control_rss_runs) and their range (control_rss_range).
@@ -342,6 +421,7 @@ medians() {
   local first=$1 i name
   local -n into=$2
   local -a names=(control_rss control_pss control_anon agent_rss agent_pss agent_anon) col
+  if [[ ${3:-} == drain ]]; then names=(drain_agent_rss drain_agent_pss drain_agent_anon); fi
   for i in "${!names[@]}"; do
     name=${names[i]}
     mapfile -t col < <(column "$i" "$first")
@@ -362,6 +442,10 @@ if [[ -n $baseline ]]; then
   base[version]=$("$baseline" version 2>/dev/null | awk '$1 == "dockwell" { print $2 }' || true)
   base[commit]=$("$baseline" version 2>/dev/null | awk '$1 == "commit" { print $2 }' || true)
 fi
+if [[ -n $drain_base ]]; then
+  medians "$((2*runs))" this drain
+  medians "$((3*runs))" base drain
+fi
 agent_rss=${this[agent_rss]}
 control_rss=${this[control_rss]}
 
@@ -373,7 +457,11 @@ table=$(
 | A control plane with its own agent, the full build | $(mb "$control_rss") | $(mb "${this[control_pss]}") | $(mb "${this[control_anon]}") | $(budget "$control_budget") | $(status "$control_rss" "$control_budget") |
 EOF
 )
+if [[ -n $drain_base ]]; then
+  table+=$'\n'"| An agent sending to one idle log drain | $(mb "${this[drain_agent_rss]}") | $(mb "${this[drain_agent_pss]}") | $(mb "${this[drain_agent_anon]}") | None | Informational |"
+fi
 echo "$table"
+echo "$drain_note"
 warning=
 if ((agent_rss >= agent_warn && agent_rss < agent_budget)); then
   warning="An agent on its own idles at $(mb "$agent_rss") RSS, over the $(budget "$agent_warn") warning line. This check fails at $(budget "$agent_budget"). Compare with main's figures to find what grew it, and trim it while the change is small."
@@ -408,6 +496,11 @@ if [[ -n $baseline ]]; then
 | A control plane with its own agent | $(mb "$control_rss") | $(mb "${base[control_rss]}") | $(delta "$control_change") | ${this[control_rss_range]} | ${base[control_rss_range]} |
 EOF
   )
+  if [[ -n $drain_base ]]; then
+    drain_rss=${this[drain_agent_rss]}
+    base_drain_rss=${base[drain_agent_rss]}
+    comparison+=$'\n'"| An agent sending to one idle log drain | $(mb "$drain_rss") | $(mb "$base_drain_rss") | $(delta "$((drain_rss - base_drain_rss))") | ${this[drain_agent_rss_range]} | ${base[drain_agent_rss_range]} |"
+  fi
   echo
   echo "$comparison"
   echo "$builds"
@@ -417,6 +510,8 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     echo "### Memory at idle"
     echo
     echo "$table"
+    echo
+    echo "$drain_note"
     echo
     if [[ -n $warning ]]; then
       echo "**$warning**"
@@ -449,6 +544,12 @@ figures() {
   local in=$2 v
   printf '%s"version": "%s",\n%s"commit": "%s",\n' "$in" "${of[version]}" "$in" "${of[commit]}"
   printf '%s"agent_build": "%s",\n' "$in" "${of[agent_build]}"
+  if [[ -n $drain_base ]]; then
+    for v in drain_agent_rss drain_agent_pss drain_agent_anon; do
+      printf '%s"%s_bytes": %s,\n' "$in" "$v" "${of[$v]}"
+    done
+    printf '%s"drain_agent_rss_runs_bytes": [%s],\n' "$in" "${of[drain_agent_rss_runs]}"
+  fi
   for v in agent_rss agent_pss agent_anon control_rss control_pss control_anon; do
     printf '%s"%s_bytes": %s,\n' "$in" "$v" "${of[$v]}"
   done
@@ -475,7 +576,7 @@ if [[ -n "$out" ]]; then
       echo
       echo "  },"
     fi
-    printf '  "builds": %s,\n' "$(json_string "$builds")"
+    printf '  "builds": %s,\n' "$(json_string "$builds $drain_note")"
     printf '  "settle_seconds": %s,\n  "stagger_seconds": %s,\n  "runs": %s,\n' "$settle" "$stagger" "$runs"
     printf '  "agent_budget_bytes": %s,\n  "agent_warn_bytes": %s,\n  "control_budget_bytes": %s\n' \
       "$agent_budget" "$agent_warn" "$control_budget"

@@ -656,7 +656,7 @@ func (r *reconciler) make(ctx context.Context, rec desired.Record, spec proto.Me
 	ref := rec.Ref
 	// Labelled with the revision and change it ran, as the step that made it was,
 	// so its logs and what the control plane reads of it are that deploy's.
-	ctx = resource.WithDeploy(ctx, resource.Deploy{Revision: int(rec.Revision), Change: rec.Change})
+	ctx = resource.WithDeploy(ctx, resource.Deploy{ResourceID: rec.ResourceID, Revision: int(rec.Revision), Change: rec.Change})
 	steps, err := r.local.Plan(ctx, []resource.Desired{{Ref: ref, Spec: spec}})
 	switch {
 	case err != nil:

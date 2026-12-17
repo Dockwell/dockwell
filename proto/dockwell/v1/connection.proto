@@ -250,6 +250,7 @@ message ListConnectionsResponse {
 // ConnectionInfo is a connection as a caller may see it: never its keys. Below an
 // admin, its name, kind and what it reaches alone.
 message ConnectionInfo {
+  repeated string drains = 775;
   // Its resource's ID, and its name, such as "outline-uploads".
   string id = 1;
   string name = 2;
@@ -351,6 +352,8 @@ message ConnectionUse {
 
 // CheckConnectionRequest is a connection to check, as typed, or a saved one again.
 message CheckConnectionRequest {
+  dockwell.resource.v1alpha1.ConnectionOtlp otlp = 770 [(dockwell.resource.v1alpha1.sensitive) = true];
+  dockwell.resource.v1alpha1.ConnectionLoki loki = 771 [(dockwell.resource.v1alpha1.sensitive) = true];
   // A saved connection to check again, by name, with what's typed here in place of
   // what it saved.
   string name = 1;

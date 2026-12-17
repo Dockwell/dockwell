@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+package dockwell.v1;
+
+import "dockwell/resource/v1alpha1/specs.proto";
+import "dockwell/v1/options.proto";
+import "google/api/annotations.proto";
+
+// DrainService reads and checks log exports. ChangeService plans every edit.
+service DrainService {
+  option (dockwell.v1.nouns) = {
+    name: "drains"
+    help: "Send selected services' container logs to Loki or OTLP over HTTP."
+  };
+  // ListDrains lists the log destinations you can manage.
+  rpc ListDrains(ListDrainsRequest) returns (ListDrainsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.needs_grant) = TOKEN_GRANT_LOGS;
+    option (dockwell.v1.min_role) = NEEDS_DEVELOPER;
+    option (dockwell.v1.min_role_protected) = NEEDS_DEVELOPER;
+    option (dockwell.v1.reach) = REACH_NAMED;
+    option (google.api.http) = {get: "/v1/drains"};
+  }
+  // GetDrain shows one log destination and its servers.
+  rpc GetDrain(GetDrainRequest) returns (GetDrainResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.needs_grant) = TOKEN_GRANT_LOGS;
+    option (dockwell.v1.min_role) = NEEDS_DEVELOPER;
+    option (dockwell.v1.min_role_protected) = NEEDS_DEVELOPER;
+    option (dockwell.v1.reach) = REACH_NAMED;
+    option (google.api.http) = {get: "/v1/drains/{id}"};
+  }
+  // CheckDrain sends a test record from each selected server.
+  rpc CheckDrain(CheckDrainRequest) returns (CheckDrainResponse) {
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.needs_grant) = TOKEN_GRANT_LOGS;
+    option (dockwell.v1.min_role) = NEEDS_DEVELOPER;
+    option (dockwell.v1.min_role_protected) = NEEDS_DEVELOPER;
+    option (dockwell.v1.reach) = REACH_NAMED;
+    option (google.api.http) = {
+      post: "/v1/drains:check"
+      body: "*"
+    };
+  }
+}
+
+// ListDrainsRequest lists the exports within the caller's reach.
+message ListDrainsRequest {}
+
+// ListDrainsResponse returns only the destinations the caller may manage.
+message ListDrainsResponse {
+  repeated DrainInfo drains = 1;
+}
+
+// GetDrainRequest selects an export by name or ID.
+message GetDrainRequest {
+  string id = 1;
+}
+
+// GetDrainResponse describes one authorized log export.
+message GetDrainResponse {
+  DrainInfo drain = 1;
+}
+
+// CheckDrainRequest probes a saved export or a proposed selection of services.
+message CheckDrainRequest {
+  string id = 1 [(dockwell.v1.optional_arg) = true];
+  string connection = 2;
+  repeated string servers = 3;
+  repeated dockwell.resource.v1alpha1.DrainAllow allow = 4;
+}
+
+// CheckDrainResponse reports the outcome separately for each selected server.
+message CheckDrainResponse {
+  repeated DrainStatus servers = 1;
+}
+
+// DrainInfo describes an export without credentials or replica keys.
+message DrainInfo {
+  string id = 1;
+  string name = 2;
+  dockwell.resource.v1alpha1.DrainSpec spec = 3;
+  string host = 4;
+  string kind = 5;
+  repeated DrainStatus servers = 6;
+  string scope = 7;
+  bool held = 8;
+  int64 revision = 9;
+}
+
+// DrainStatus reports one server's progress and current delivery problem.
+message DrainStatus {
+  string drain = 1;
+  string server = 2;
+  string code = 3;
+  int64 last_accepted = 4;
+  int64 behind_seconds = 5;
+  int64 behind_bytes = 6;
+  bool growing = 7;
+  repeated DrainCounts sources = 8;
+  // Services read from the archive, separate from the live container limit.
+  repeated string kept_services = 9;
+}
+
+// DrainCounts counts delivery outcomes for a source since it was enabled.
+message DrainCounts {
+  string service = 1;
+  uint64 sent = 2;
+  uint64 filtered = 3;
+  uint64 cut = 4;
+  uint64 rejected = 5;
+  uint64 ambiguous = 6;
+  uint64 gaps = 7;
+  int64 gap_start = 8;
+  int64 gap_end = 9;
+}

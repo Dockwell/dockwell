@@ -191,12 +191,13 @@ type Standings interface {
 // Evaluator decides, from what the control plane holds already, what each rule
 // holds for, opens and resolves alerts, and sends what's due (ADR 0044).
 type Evaluator struct {
-	DB      *store.DB
-	Keeper  *secrets.Keeper
-	Engine  *revision.Engine
-	Fleet   Fleet
-	Domains Domains
-	Health  Health
+	DrainFailures func(context.Context) (map[string]string, error)
+	DB            *store.DB
+	Keeper        *secrets.Keeper
+	Engine        *revision.Engine
+	Fleet         Fleet
+	Domains       Domains
+	Health        Health
 	// Standings say whether an app is down. Nil judges by Health's states alone.
 	Standings Standings
 	// Checks say how each check of a URL stands (ADR 0066). Nil has none.

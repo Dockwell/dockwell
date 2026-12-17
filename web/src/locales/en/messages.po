@@ -2495,6 +2495,9 @@ msgstr "Change automatic updates on {name}"
 msgid "Change deploy approval for {name}"
 msgstr "Change deploy approval for {name}"
 
+msgid "Change log drain {name}"
+msgstr "Change log drain {name}"
+
 msgid "Change the DNS provider {name}"
 msgstr "Change the DNS provider {name}"
 
@@ -3306,6 +3309,10 @@ msgid "link"
 msgstr "link"
 
 msgctxt "a kind of resource, in a change's title"
+msgid "log drain"
+msgstr "log drain"
+
+msgctxt "a kind of resource, in a change's title"
 msgid "network"
 msgstr "network"
 
@@ -3402,6 +3409,9 @@ msgstr "Run {wanted} as {name}"
 
 msgid "Send {domain} to {service}, and point {app} at it"
 msgstr "Send {domain} to {service}, and point {app} at it"
+
+msgid "Send {project} logs to {name}"
+msgstr "Send {project} logs to {name}"
 
 msgid "Send {wanted} to {name}"
 msgstr "Send {wanted} to {name}"
@@ -4855,6 +4865,9 @@ msgstr "Domain unpublished"
 
 msgid "High memory use"
 msgstr "High memory use"
+
+msgid "Log forwarding failed"
+msgstr "Log forwarding failed"
 
 msgid "Restore test failed"
 msgstr "Restore test failed"
@@ -15144,6 +15157,9 @@ msgstr "{restarts, plural, one {# app in a project you can't see restarts with i
 msgid "{same} stays as it is"
 msgstr "{same} stays as it is"
 
+msgid "{sending, plural, one {# server sends logs · nothing goes down} other {# servers send logs · nothing goes down}}"
+msgstr "{sending, plural, one {# server sends logs · nothing goes down} other {# servers send logs · nothing goes down}}"
+
 msgid "{server} is back after its reboot"
 msgstr "{server} is back after its reboot"
 
@@ -15162,6 +15178,9 @@ msgstr "{site} is deployed"
 #. placeholder {0}: steps.length
 msgid "{stepsDone} of {0} done"
 msgstr "{stepsDone} of {0} done"
+
+msgid "{stopping, plural, one {# server stops sending logs · nothing goes down} other {# servers stop sending logs · nothing goes down}}"
+msgstr "{stopping, plural, one {# server stops sending logs · nothing goes down} other {# servers stop sending logs · nothing goes down}}"
 
 msgid "{subject} is changed"
 msgstr "{subject} is changed"
@@ -16774,6 +16793,9 @@ msgstr "<0>{source}</0>, read-only"
 msgid "A certificate on the server"
 msgstr "A certificate on the server"
 
+msgid "Container logs"
+msgstr "Container logs"
+
 msgid "Destination address"
 msgstr "Destination address"
 
@@ -16800,6 +16822,9 @@ msgstr "Unknown domain"
 
 msgid "Update time"
 msgstr "Update time"
+
+msgid "a removed server"
+msgstr "a removed server"
 
 msgid "a sign-in lasts, in hours"
 msgstr "a sign-in lasts, in hours"
@@ -16851,6 +16876,9 @@ msgstr "comment"
 
 msgid "commit"
 msgstr "commit"
+
+msgid "connection"
+msgstr "connection"
 
 msgid "data"
 msgstr "data"
@@ -16931,6 +16959,12 @@ msgctxt "an app's need, met"
 msgid "link"
 msgstr "link"
 
+msgid "log drain"
+msgstr "log drain"
+
+msgid "minimum level"
+msgstr "minimum level"
+
 msgid "mounted at"
 msgstr "mounted at"
 
@@ -16952,11 +16986,17 @@ msgstr "one server"
 msgid "option"
 msgstr "option"
 
+msgid "pace per server"
+msgstr "pace per server"
+
 msgid "password in"
 msgstr "password in"
 
 msgid "path"
 msgstr "path"
+
+msgid "paused"
+msgstr "paused"
 
 msgid "port"
 msgstr "port"
@@ -16969,6 +17009,9 @@ msgstr "port on the server"
 
 msgid "port's address"
 msgstr "port's address"
+
+msgid "private destination"
+msgstr "private destination"
 
 msgid "protocol"
 msgstr "protocol"
@@ -17034,6 +17077,9 @@ msgstr "sign-in generation"
 
 msgid "signs in with"
 msgstr "signs in with"
+
+msgid "source"
+msgstr "source"
 
 msgid "sources"
 msgstr "sources"
@@ -17139,6 +17185,14 @@ msgstr "whether the bucket goes in the path"
 
 msgid "yes"
 msgstr "yes"
+
+#. placeholder {0}: servers.length
+msgid "{0, plural, one {allow # server} other {allow # servers}}"
+msgstr "{0, plural, one {allow # server} other {allow # servers}}"
+
+#. placeholder {0}: servers.length
+msgid "{0, plural, one {stop on # server} other {stop on # servers}}"
+msgstr "{0, plural, one {stop on # server} other {stop on # servers}}"
 
 msgid "{count, plural, one {# project} other {# projects}}"
 msgstr "{count, plural, one {# project} other {# projects}}"
@@ -17545,6 +17599,9 @@ msgstr "Each query waits that long, so a page that makes 30 queries one after an
 
 msgid "Each query waits that long, so a page that makes 30 queries one after another takes {total} ms more."
 msgstr "Each query waits that long, so a page that makes 30 queries one after another takes {total} ms more."
+
+msgid "Each server holds the key and sends up to {pace}."
+msgstr "Each server holds the key and sends up to {pace}."
 
 msgid "Each server's DNS record is written once it serves {domain} with its certificate, and taken out within 30 s while it doesn't."
 msgstr "Each server's DNS record is written once it serves {domain} with its certificate, and taken out within 30 s while it doesn't."
@@ -18025,6 +18082,9 @@ msgstr "Seeds a fresh standby on {standby} from {primary}"
 
 msgid "Select {server} for future relay paths"
 msgstr "Select {server} for future relay paths"
+
+msgid "Send logs to {host}"
+msgstr "Send logs to {host}"
 
 msgid "Some of these servers send {domain} only to their own replicas"
 msgstr "Some of these servers send {domain} only to their own replicas"
@@ -23701,8 +23761,8 @@ msgid "{0} CPUs"
 msgstr "{0} CPUs"
 
 #. placeholder {0}: ports.length - 2
+#. placeholder {0}: problems.length - 1
 #. placeholder {0}: remaining.toLocaleString(i18n.locale)
-#. placeholder {0}: values.length - 2
 msgid "+{0} more"
 msgstr "+{0} more"
 
@@ -26384,6 +26444,160 @@ msgstr "{server}'s fleet range {range} conflicts with the route to {name}, so it
 
 msgid "{server}'s fleet range {range} is held by private network bridge <0>{name}</0>, so its replicas are reached by their Docker addresses"
 msgstr "{server}'s fleet range {range} is held by private network bridge <0>{name}</0>, so its replicas are reached by their Docker addresses"
+
+msgid "Add log drain"
+msgstr "Add log drain"
+
+msgid "Add the connection {newName}"
+msgstr "Add the connection {newName}"
+
+#. placeholder {0}: time.span(Number(problem?.behindSeconds ?? 0n) * 1000)
+msgid "Behind by {0}"
+msgstr "Behind by {0}"
+
+msgid "Can't mask its secrets"
+msgstr "Can't mask its secrets"
+
+msgid "Can't read these logs"
+msgstr "Can't read these logs"
+
+msgid "Can't save its log position"
+msgstr "Can't save its log position"
+
+msgid "Change key"
+msgstr "Change key"
+
+msgid "Check passed"
+msgstr "Check passed"
+
+msgid "Check storage"
+msgstr "Check storage"
+
+msgid "Check the destination"
+msgstr "Check the destination"
+
+msgid "Choose a service"
+msgstr "Choose a service"
+
+msgid "Connection name"
+msgstr "Connection name"
+
+msgid "Custom pace (KiB/s)"
+msgstr "Custom pace (KiB/s)"
+
+msgid "Destination did not acknowledge delivery"
+msgstr "Destination did not acknowledge delivery"
+
+msgid "Destination unreachable"
+msgstr "Destination unreachable"
+
+msgid "Docker logs are unavailable"
+msgstr "Docker logs are unavailable"
+
+msgid "Header name"
+msgstr "Header name"
+
+msgid "Header value"
+msgstr "Header value"
+
+msgid "Ingest URL"
+msgstr "Ingest URL"
+
+msgid "Key refused"
+msgstr "Key refused"
+
+#. placeholder {0}: here.length
+msgid "Log destinations ({0})"
+msgstr "Log destinations ({0})"
+
+msgid "Log drains"
+msgstr "Log drains"
+
+msgid "Loki does not keep structured metadata."
+msgstr "Loki does not keep structured metadata."
+
+msgid "Loki stopped accepting logs"
+msgstr "Loki stopped accepting logs"
+
+msgid "Memory or reader limit reached"
+msgstr "Memory or reader limit reached"
+
+msgid "Minimum level"
+msgstr "Minimum level"
+
+msgid "Network policy blocks delivery"
+msgstr "Network policy blocks delivery"
+
+msgid "New connection"
+msgstr "New connection"
+
+msgid "No service runs on its servers yet"
+msgstr "No service runs on its servers yet"
+
+msgid "Not linked to a deploy"
+msgstr "Not linked to a deploy"
+
+msgid "Pace per server"
+msgstr "Pace per server"
+
+msgid "Password or token"
+msgstr "Password or token"
+
+msgid "Paste a key that can only send."
+msgstr "Paste a key that can only send."
+
+msgid "Private destination"
+msgstr "Private destination"
+
+msgid "Provider"
+msgstr "Provider"
+
+msgid "Reachable. Credentials are checked once an admin approves."
+msgstr "Reachable. Credentials are checked once an admin approves."
+
+#. placeholder {0}: s.serviceName
+msgid "Redeploy {0}"
+msgstr "Redeploy {0}"
+
+msgid "Request approval for a private destination"
+msgstr "Request approval for a private destination"
+
+msgid "Required when the connection has more than one header."
+msgstr "Required when the connection has more than one header."
+
+msgid "Review connection"
+msgstr "Review connection"
+
+msgid "Review each log drain after changing the key to resume sending."
+msgstr "Review each log drain after changing the key to resume sending."
+
+#. placeholder {0}: sentTo.join(", ")
+msgid "Sent to {0}"
+msgstr "Sent to {0}"
+
+msgid "Server authorization expired"
+msgstr "Server authorization expired"
+
+msgid "Several containers claim these logs"
+msgstr "Several containers claim these logs"
+
+msgid "Some lines were lost to rotation"
+msgstr "Some lines were lost to rotation"
+
+msgid "Tenant"
+msgstr "Tenant"
+
+msgid "This key can read logs too. A key that can only send is safer."
+msgstr "This key can read logs too. A key that can only send is safer."
+
+msgid "Values Dockwell knows are secret are masked. Anything else an app prints is sent as printed."
+msgstr "Values Dockwell knows are secret are masked. Anything else an app prints is sent as printed."
+
+msgid "best effort"
+msgstr "best effort"
+
+msgid "{words} on {name}"
+msgstr "{words} on {name}"
 
 msgid "$ of $"
 msgstr "$ of $"
@@ -31468,9 +31682,6 @@ msgstr "Loading what runs here"
 msgid "No apps run here."
 msgstr "No apps run here."
 
-msgid "Provider"
-msgstr "Provider"
-
 msgid "{heard}."
 msgstr "{heard}."
 
@@ -33742,9 +33953,6 @@ msgstr "Provision servers, fleet entry, and DNS"
 
 msgid "Read & Write, scoped to one Hetzner Cloud project"
 msgstr "Read & Write, scoped to one Hetzner Cloud project"
-
-msgid "Review connection"
-msgstr "Review connection"
 
 msgid "Token shared with Hetzner DNS"
 msgstr "Token shared with Hetzner DNS"
@@ -37581,9 +37789,6 @@ msgstr "Extensions"
 
 msgid "Forward a path such as /api to another app or address."
 msgstr "Forward a path such as /api to another app or address."
-
-msgid "Header name"
-msgstr "Header name"
 
 msgid "Immutable"
 msgstr "Immutable"

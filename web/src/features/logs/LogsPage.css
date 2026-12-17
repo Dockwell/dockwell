@@ -404,6 +404,16 @@
   padding-block-end: var(--space-1);
 }
 
+.logs.is-phone .logs-tools:has(.integrations-head) .logs-chips {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.logs.is-phone .logs-tools .integrations-head {
+  max-width: 45%;
+  overflow-wrap: anywhere;
+}
+
 .logs.is-phone .logs-search {
   flex: 1 1 0;
   max-width: none;

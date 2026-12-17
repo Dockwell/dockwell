@@ -206,6 +206,10 @@ func (r *Reader) reshare() {
 			following++
 		}
 	}
+	if r.exports {
+		following++
+		r.exportPace.set(shedRate / following)
+	}
 	for s := range r.places {
 		if !s.call.GetFollow() {
 			continue
@@ -316,3 +320,15 @@ func (p *pacer) wait(ctx context.Context, size int) {
 	}
 	p.owed, p.since = 0, now
 }
+
+// Exporting reserves one fair share of the server's reading rate for all
+// drain work. The manager serializes collectors, including API fallbacks.
+func (r *Reader) Exporting(on bool) {
+	r.placesMu.Lock()
+	defer r.placesMu.Unlock()
+	r.exports = on
+	r.reshare()
+}
+
+// PaceExport charges raw record bytes, including lines a filter discards.
+func (r *Reader) PaceExport(ctx context.Context, size int) { r.exportPace.wait(ctx, size) }

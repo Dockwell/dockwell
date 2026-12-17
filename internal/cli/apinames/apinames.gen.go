@@ -47,6 +47,7 @@ func Commands() []string {
 		"docker",
 		"docker-daemons",
 		"domains",
+		"drains",
 		"drift",
 		"environments",
 		"events",

@@ -267,7 +267,7 @@ func TestAKeptLogWhoseFirstCopyRanOutOfTimeSaysSoPastItsLineLimit(t *testing.T) 
 	// Its time being up partway, without a clock: the same read of the newest lines,
 	// which the engine ends 10,001 lines before the last.
 	e.BreakLog("app-1", copyTail-10_000)
-	if _, _, err := k.copy(ctx, c, docker.LogOptions{Tail: copyTail + 1}); err == nil {
+	if _, _, err := k.copy(ctx, c, docker.LogOptions{Tail: copyTail + 1}, false); err == nil {
 		t.Fatal("the read didn't stop partway")
 	}
 	e.Stop("app-1")

@@ -42,6 +42,10 @@ const LabelSet = docker.OwnPrefix + "set"
 
 // Docker is a Runtime on the Docker Engine.
 type Docker struct {
+	// Bind records an ID returned by this driver's own create or adoption.
+	Bind   func(context.Context, Target, string, string, map[string]string) error
+	Unbind func(string)
+
 	Client     *docker.Client
 	MeshBridge func(context.Context, string) (string, error)
 	MeshDNS    func(context.Context, *docker.CreateRequest) error
@@ -2245,6 +2249,9 @@ func (d *Docker) discard(ctx context.Context, id, name string) {
 			slog.String("container", name), slog.String("id", id[:min(12, len(id))]), slog.String("error", err.Error()))
 		return
 	}
+	if d.Unbind != nil {
+		d.Unbind(id)
+	}
 	d.forgetRun(id)
 }
 
@@ -2313,7 +2320,13 @@ func (d *Docker) Remove(ctx context.Context, t Target) error {
 		return err
 	}
 	if id != "" {
-		return d.Client.Adopted.Forget(id)
+		if err := d.Client.Adopted.Forget(id); err != nil {
+			return err
+		}
+		if d.Unbind != nil {
+			d.Unbind(id)
+		}
+		return nil
 	}
 	c, err := d.find(ctx, t.Name)
 	if err != nil {

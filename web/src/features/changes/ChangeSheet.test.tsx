@@ -100,6 +100,37 @@ afterEach(() => {
 });
 
 describe("the plan sheet", () => {
+  it("counts drain servers by ID and presents service and server names as text", async () => {
+    const planned = shopPlanned();
+    if (!planned.plan) throw new Error("missing plan");
+    const resource = { kind: "drain", scope: "prj_shop", name: "logs" };
+    planned.plan.resources = [create(PlannedResourceSchema, { resource, action: PlanAction.UPDATE, id: "drn_shop" })];
+    planned.plan.notes = [
+      create(PlanNoteSchema, {
+        resource,
+        reason: "drain_stop",
+        names: ["shop", "production", "web", "east", "east", "", ""],
+        serverIds: ["srv_a", "srv_b", "srv_c", "srv_d"],
+      }),
+      create(PlanNoteSchema, {
+        resource,
+        reason: "drain_stop",
+        names: ["shop", "production", "worker", "east"],
+        serverIds: ["srv_b"],
+      }),
+    ];
+    renderSheet(
+      { kind: "propose", summary: "Narrow logs", edits: [] },
+      { changes: { proposeChange: () => ({ change: planned }), watchChange: quietWatch } },
+    );
+    const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+    expect(await within(sheet).findByText("4 servers stop sending logs · nothing goes down")).toBeVisible();
+    for (const value of ["shop / production / web", "east, east, a removed server, a removed server"]) {
+      expect(within(sheet).getByText(value).closest("code")).toBeNull();
+    }
+    expect(sheet).not.toHaveTextContent("srv_");
+  });
+
   it("discloses the forwarding limit while reviewing a ufw takeover", async () => {
     const planned = webPlanned();
     if (!planned.plan) throw new Error("webPlanned has no plan");

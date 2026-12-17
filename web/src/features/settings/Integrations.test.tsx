@@ -14,6 +14,7 @@ import {
   Role,
   type UseDestinationAsConnectionRequest,
   type WatchChangeResponse,
+  type WatchServersResponse,
 } from "@dockwell/api";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -23,6 +24,8 @@ import { activateLocale } from "../../app/i18n";
 import { expectAccessible } from "../../test/a11y";
 import { authState, mira } from "../../test/auth";
 import { feed, onPhone, renderAt } from "../../test/render";
+
+import { aServer, changed, snapshotComplete } from "../../test/servers";
 
 const MiB = 1024 * 1024;
 
@@ -106,12 +109,13 @@ describe("Integrations", () => {
     expect(sections.map((s) => s.querySelector("h2")?.textContent)).toEqual([
       "Git",
       "Object storage",
+      "Log drains",
       "Registries",
       "DNS and proxies",
       "Sign-in",
     ]);
     // Git holds GitHub and GitLab, Storage holds three cards, Registries Docker Hub's and GitHub's, DNS Cloudflare's and Domains.
-    expect(sections.map((s) => s.getAttribute("data-cards"))).toEqual(["2", "3", "2", "2", "1"]);
+    expect(sections.map((s) => s.getAttribute("data-cards"))).toEqual(["2", "3", "2", "2", "2", "1"]);
     // Each header is its name, how many, and its action, in one line: no sentence under it.
     const head = storage.querySelector(".integrations-head");
     expect(head?.children).toHaveLength(3);
@@ -152,6 +156,116 @@ describe("Integrations", () => {
         "1 connected · the services Dockwell builds from, deploys with, routes through and backs up to",
       ),
     ).toBeVisible();
+  });
+
+  it("counts log drains and offers actions for the affected server and service", async () => {
+    const sample = (code: string) => ({
+      id: `drn_${code}`,
+      name: code,
+      kind: "Loki",
+      spec: { connection: "logs", allow: [{ service: "svc_web", serviceName: "web", servers: ["srv_shop"] }] },
+      servers: [{ code, server: "srv_shop" }],
+    });
+    renderAt("/settings/integrations", {
+      drains: {
+        listDrains: () => ({
+          drains: ["mask", "checkpoint", "key", "policy", "limit", "loki_blocked", "blocked"].map(sample),
+        }),
+      },
+    });
+    expect(await screen.findByText(/^7 connected ·/)).toBeVisible();
+    const board = within(screen.getByRole("region", { name: "Log drains" }));
+    expect(board.getByRole("button", { name: "Redeploy" })).toBeVisible();
+    expect(board.getByRole("button", { name: "Change key" })).toBeVisible();
+    expect(board.getByRole("link", { name: "Check storage" })).toHaveAttribute("href", "/servers/srv_shop");
+    expect(board.getByText("Loki stopped accepting logs")).toBeVisible();
+    expect(board.getByText("Can't save its log position")).toBeVisible();
+    expect(board.getByText("Can't mask its secrets")).toBeVisible();
+    expect(board.getByRole("heading").parentElement?.parentElement?.querySelectorAll(".dw-tone-critical")).toHaveLength(
+      7,
+    );
+    expect(board.getByText(/did not acknowledge delivery/)).toBeVisible();
+    expect(board.getByText(/Network policy/)).toBeVisible();
+    expect(board.getByText(/Memory or reader limit/)).toBeVisible();
+  });
+
+  it("names the affected server, prioritizes failures and puts best effort in the metadata", async () => {
+    const watch = feed<WatchServersResponse>();
+    watch.push(changed(aServer({ id: "srv_b", name: "east" })), snapshotComplete);
+    renderAt("/settings/integrations", {
+      servers: { watchServers: watch.stream },
+      drains: {
+        listDrains: () => ({
+          drains: [
+            {
+              id: "drn_logs",
+              name: "multi",
+              servers: [
+                { server: "srv_a", code: "waiting" },
+                { server: "srv_b", code: "key" },
+                { server: "srv_c", code: "sending" },
+              ],
+            },
+            { id: "drn_best", name: "fallback", servers: [{ server: "srv_a", code: "api" }] },
+            ...[11n, 86400n].map((behindSeconds) => ({
+              id: `drn_${behindSeconds}`,
+              name: "slow",
+              servers: [{ server: "srv_a", code: "sending", behindBytes: 42n, behindSeconds }],
+            })),
+          ],
+        }),
+      },
+    });
+    const board = within(await screen.findByRole("region", { name: "Log drains" }));
+    expect((await board.findByText("Key refused on east")).closest(".dw-status")).toHaveClass("dw-tone-critical");
+    expect(board.getByText("+1 more")).toBeVisible();
+    expect(board.getByText("Sending").closest(".dw-status")).toHaveClass("dw-tone-healthy");
+    expect(board.getByText(/best effort/).closest(".drain-meta")).not.toBeNull();
+    for (const label of ["Behind by 11 s", "Behind by 1 day"]) {
+      expect(board.getByText(label).closest(".dw-status")).toHaveClass("dw-tone-warning");
+    }
+  });
+
+  it("offers one Redeploy and requires a choice for multiple services", async () => {
+    const user = userEvent.setup();
+    renderAt("/settings/integrations", {
+      drains: {
+        listDrains: () => ({
+          drains: [
+            {
+              id: "drn_logs",
+              name: "logs",
+              servers: [{ server: "srv_a", code: "ambiguous" }],
+              spec: {
+                allow: ["web", "worker"].map((service) => ({ service, serviceName: service, servers: ["srv_a"] })),
+              },
+            },
+          ],
+        }),
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Redeploy" }));
+    const sheet = within(await screen.findByRole("dialog", { name: "Redeploy" }));
+    expect(sheet.getByRole("button", { name: "Redeploy" })).toBeDisabled();
+    await user.selectOptions(sheet.getByLabelText("Service"), "worker");
+    expect(sheet.getByRole("button", { name: "Redeploy" })).toBeEnabled();
+  });
+
+  it("detects a private destination and offers a custom pace alongside presets", async () => {
+    const user = userEvent.setup();
+    renderAt("/settings/integrations", {
+      connections: { checkConnection: () => ({ passed: true, code: "private", words: "Reachable" }) },
+    });
+    await user.click(await screen.findByRole("button", { name: "Add log drain" }));
+    const sheet = within(screen.getByRole("dialog", { name: "Add log drain" }));
+    const pace = sheet.getByLabelText("Pace per server");
+    expect(pace).toHaveDisplayValue("1 MiB/s");
+    await user.selectOptions(pace, "custom");
+    expect(sheet.getByLabelText("Custom pace (KiB/s)")).toHaveValue(1024);
+    await user.type(sheet.getByLabelText("Ingest URL"), "https://logs.example.org");
+    await sheet.findByText("Reachable", {}, { timeout: 4000 });
+    expect(sheet.getByText(/Private destination/)).toBeVisible();
+    expect(sheet.queryByLabelText("Request approval for a private destination")).toBeNull();
   });
 
   it("connects S3-compatible storage through the connection sheet", async () => {

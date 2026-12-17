@@ -30,6 +30,7 @@ export * from "./gen/dockwell/v1/control_move_pb";
 export * from "./gen/dockwell/v1/database_pb";
 export * from "./gen/dockwell/v1/docker_pb";
 export * from "./gen/dockwell/v1/domain_pb";
+export * from "./gen/dockwell/v1/drain_pb";
 export * from "./gen/dockwell/v1/event_pb";
 export * from "./gen/dockwell/v1/file_pb";
 export * from "./gen/dockwell/v1/firewall_pb";

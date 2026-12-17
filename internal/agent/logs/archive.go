@@ -107,6 +107,8 @@ func (k *Kept) wentBefore(t time.Time) bool {
 // its owner can read, as they may hold secrets. A failure in here never stops
 // a change: it is logged, and the logs aren't kept.
 type Archive struct {
+	// Bind copies the authenticated source identity beside the compressed log.
+	Bind   func(containerID, dir string) error
 	Dir    string
 	Client *docker.Client
 	Logger *slog.Logger
@@ -178,10 +180,11 @@ func (a *Archive) serviceDir(project, service string) (string, bool) {
 
 // keep is one container's log on its way into the archive.
 type keep struct {
-	a    *Archive
-	meta Kept
-	dir  string // its directory, under a temporary name until it is done
-	seg  *segmentWriter
+	fullID string
+	a      *Archive
+	meta   Kept
+	dir    string // its directory, under a temporary name until it is done
+	seg    *segmentWriter
 	// segments are the files written so far, oldest first.
 	segments []string
 	next     int
@@ -198,7 +201,7 @@ type keep struct {
 // Begin copies what the container's log holds, while it still runs, so the
 // step's downtime doesn't wait for it. It returns what Finish takes in.
 func (a *Archive) Begin(ctx context.Context, c *docker.Container, failed bool) container.LogKeep {
-	k := &keep{a: a, meta: keptOf(c, failed)}
+	k := &keep{a: a, fullID: c.ID, meta: keptOf(c, failed)}
 	dir, ok := a.serviceDir(k.meta.Project, k.meta.Service)
 	if !ok {
 		a.logger().Warn("won't keep a container's log, as its labels don't name a directory", slog.String("container", c.Name))
@@ -230,7 +233,7 @@ func (a *Archive) Begin(ctx context.Context, c *docker.Container, failed bool) c
 	copyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wait)
 	defer cancel()
 	// One more than it keeps, to know whether there are more.
-	got, _, err := k.copy(copyCtx, c, docker.LogOptions{Tail: copyTail + 1})
+	got, _, err := k.copy(copyCtx, c, docker.LogOptions{Tail: copyTail + 1}, false)
 	if got > copyTail {
 		k.meta.CutShort = true
 	}
@@ -298,13 +301,17 @@ func shortID(id string) string { return id[:min(12, len(id))] }
 
 // copy reads the container's log into its files, from the last line copied. It
 // says how many lines it read, and the time of the first new one.
-func (k *keep) copy(ctx context.Context, c *docker.Container, o docker.LogOptions) (int, time.Time, error) {
+func (k *keep) copy(ctx context.Context, c *docker.Container, o docker.LogOptions, final bool) (int, time.Time, error) {
 	o.Since = k.last
 	rd, err := k.a.Client.ContainerLogs(ctx, c.ID, c.Config.Tty, o)
 	if err != nil {
 		return 0, time.Time{}, err
 	}
 	defer rd.Close()
+	rd.ForMasking()
+	if final {
+		rd.FinalFragments()
+	}
 	// Docker's since takes lines of exactly that time, and the copy before this
 	// one has the first of them. Lines within one copy can come a little out of
 	// order, or share a time, and all of them count.
@@ -397,7 +404,7 @@ func (k *keep) Finish(ctx context.Context, c *docker.Container) {
 	a := k.a
 	before := k.last
 	// One more than it looks back, to know whether it reached the last copy.
-	got, first, err := k.copy(ctx, c, docker.LogOptions{Tail: catchUpTail + 1})
+	got, first, err := k.copy(ctx, c, docker.LogOptions{Tail: catchUpTail + 1}, true)
 	if got > catchUpTail {
 		// It wrote more while it stopped than this looks back: the lines
 		// between the two copies are gone, and a marker says where.
@@ -441,6 +448,11 @@ func (a *Archive) WaitPruned() { a.pruning.Wait() }
 
 // commit writes the record and moves the log into place.
 func (k *keep) commit() error {
+	if k.a.Bind != nil {
+		if err := k.a.Bind(k.fullID, k.dir); err != nil {
+			return err
+		}
+	}
 	for _, name := range k.segments {
 		info, err := os.Stat(name)
 		if err != nil {
@@ -514,18 +526,30 @@ func (s *segmentWriter) close() error {
 
 // List returns what the archive keeps of a service, newest first.
 func (a *Archive) List(project, service string) []*Kept {
+	kept, _ := a.Inventory(project, service)
+	return kept
+}
+
+// Inventory also reports whether absence is conclusive for cursor pruning.
+func (a *Archive) Inventory(project, service string) ([]*Kept, bool) {
 	dir, ok := a.serviceDir(project, service)
 	if !ok {
-		return nil
+		return nil, false
 	}
-	return a.listIn(dir)
+	return a.inventoryIn(dir)
 }
 
 func (a *Archive) listIn(dir string) []*Kept {
+	kept, _ := a.inventoryIn(dir)
+	return kept
+}
+
+func (a *Archive) inventoryIn(dir string) ([]*Kept, bool) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		return nil, errors.Is(err, os.ErrNotExist)
 	}
+	complete := true
 	var out []*Kept
 	for _, e := range entries {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
@@ -533,13 +557,14 @@ func (a *Archive) listIn(dir string) []*Kept {
 		}
 		k, err := readKept(filepath.Join(dir, e.Name()))
 		if err != nil {
+			complete = false
 			a.logger().Warn("can't read a kept log's record, so it can't be read back", slog.String("dir", e.Name()), slog.String("error", err.Error()))
 			continue
 		}
 		out = append(out, k)
 	}
 	slices.SortFunc(out, func(x, y *Kept) int { return y.KeptAt.Compare(x.KeptAt) })
-	return out
+	return out, complete
 }
 
 // errBrokenRecord means a kept log's record is there, and can't be what commit wrote.
@@ -765,7 +790,7 @@ func readSegment(ctx context.Context, name string, buf []byte, fn func(*keptLine
 	}
 	defer gz.Close()
 	sc := bufio.NewScanner(gz)
-	sc.Buffer(buf, docker.MaxLogLine+128)
+	sc.Buffer(buf, (64<<10)+128)
 	var l keptLine
 	for n := 1; sc.Scan(); n++ {
 		if n%1024 == 0 && ctx.Err() != nil {
@@ -806,4 +831,13 @@ func parseKeptLine(line []byte, l *keptLine) bool {
 		l.stream = docker.Stderr
 	}
 	return true
+}
+
+// BindingPath is the authenticated identity stored with a kept log.
+func (k *Kept) BindingPath() string { return filepath.Join(k.dir, "binding") }
+
+// Export reads whole records for masking. The caller must have verified the
+// binding at BindingPath against its allowlist before calling this method.
+func (k *Kept) Export(ctx context.Context, each func(time.Time, docker.LogStream, []byte, bool) bool) error {
+	return k.read(ctx, func(l *keptLine) bool { return each(l.time, l.stream, l.text, l.cut != 0) })
 }

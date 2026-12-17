@@ -5712,6 +5712,75 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/drains:
+        get:
+            tags:
+                - DrainService
+            description: ListDrains lists the log destinations you can manage.
+            operationId: DrainService_ListDrains
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListDrainsResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/drains/{id}:
+        get:
+            tags:
+                - DrainService
+            description: GetDrain shows one log destination and its servers.
+            operationId: DrainService_GetDrain
+            parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/GetDrainResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/drains:check:
+        post:
+            tags:
+                - DrainService
+            description: CheckDrain sends a test record from each selected server.
+            operationId: DrainService_CheckDrain
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/CheckDrainRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/CheckDrainResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/drift:
         get:
             tags:
@@ -5825,6 +5894,7 @@ paths:
                     items:
                         enum:
                             - EVENT_KIND_UNSPECIFIED
+                            - EVENT_KIND_DRAIN
                             - EVENT_KIND_CHANGE
                             - EVENT_KIND_SERVER
                             - EVENT_KIND_ACCESS
@@ -14562,6 +14632,7 @@ components:
                         - CONDITION_DNS_MOVE_PARTIAL
                         - CONDITION_DATABASE_UNREACHABLE
                         - CONDITION_DATABASE_FAILOVER
+                        - CONDITION_DRAIN_FAILING
                     type: string
                     description: What the rule watches for, and how much it matters,
                         as it did when it fired.
@@ -14668,6 +14739,7 @@ components:
                         - CONDITION_DNS_MOVE_PARTIAL
                         - CONDITION_DATABASE_UNREACHABLE
                         - CONDITION_DATABASE_FAILOVER
+                        - CONDITION_DRAIN_FAILING
                     type: string
                     description: The built-in rule's condition, or unset for a rule
                         named by a person.
@@ -15171,6 +15243,7 @@ components:
                         - CONDITION_DNS_MOVE_PARTIAL
                         - CONDITION_DATABASE_UNREACHABLE
                         - CONDITION_DATABASE_FAILOVER
+                        - CONDITION_DRAIN_FAILING
                     type: string
                     description: What it watches for.
                     format: enum
@@ -15275,6 +15348,7 @@ components:
                         - CONDITION_DNS_MOVE_PARTIAL
                         - CONDITION_DATABASE_UNREACHABLE
                         - CONDITION_DATABASE_FAILOVER
+                        - CONDITION_DRAIN_FAILING
                     type: string
                     description: Message ID for the condition's title, independent
                         of the rule's name.
@@ -18825,6 +18899,7 @@ components:
                         - CHANGE_SUMMARY_KIND_SHARE_PREVIEW_VALUE
                         - CHANGE_SUMMARY_KIND_UPGRADE_DOCKER
                         - CHANGE_SUMMARY_KIND_ROTATE_SSH_KEY
+                        - CHANGE_SUMMARY_KIND_DRAIN
                     type: string
                     format: enum
                 parts:
@@ -18978,6 +19053,10 @@ components:
         CheckConnectionRequest:
             type: object
             properties:
+                otlp:
+                    $ref: '#/components/schemas/ConnectionOtlp'
+                loki:
+                    $ref: '#/components/schemas/ConnectionLoki'
                 name:
                     type: string
                     description: |-
@@ -19309,6 +19388,32 @@ components:
                          provider's zone holds it. For a zone outside the project, only the state and,
                          for admins, the provider and zone are returned. Unset for unconnected names (ADR 0104).
             description: CheckDomainResponse says what DNS says of it.
+        CheckDrainRequest:
+            type: object
+            properties:
+                id:
+                    type: string
+                connection:
+                    type: string
+                servers:
+                    type: array
+                    items:
+                        type: string
+                allow:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/DrainAllow'
+            description: CheckDrainRequest probes a saved export or a proposed selection
+                of services.
+        CheckDrainResponse:
+            type: object
+            properties:
+                servers:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/DrainStatus'
+            description: CheckDrainResponse reports the outcome separately for each
+                selected server.
         CheckGitLabConnectionRequest:
             type: object
             properties:
@@ -20701,6 +20806,10 @@ components:
         ConnectionInfo:
             type: object
             properties:
+                drains:
+                    type: array
+                    items:
+                        type: string
                 id:
                     type: string
                     description: Its resource's ID, and its name, such as "outline-uploads".
@@ -20715,6 +20824,8 @@ components:
                         - LINK_KIND_S3
                         - LINK_KIND_SMTP
                         - LINK_KIND_CUSTOM
+                        - LINK_KIND_OTLP
+                        - LINK_KIND_LOKI
                     type: string
                     description: What kind of thing it reaches.
                     format: enum
@@ -20809,6 +20920,31 @@ components:
             description: |-
                 ConnectionInfo is a connection as a caller may see it: never its keys. Below an
                  admin, its name, kind and what it reaches alone.
+        ConnectionLoki:
+            type: object
+            properties:
+                url:
+                    type: string
+                tenant:
+                    type: string
+                user:
+                    type: string
+                password:
+                    type: string
+            description: ConnectionLoki configures a Loki push URL, tenant and optional
+                credentials.
+        ConnectionOtlp:
+            type: object
+            properties:
+                url:
+                    type: string
+                headers:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/DrainHeader'
+                uncompressed:
+                    type: boolean
+            description: ConnectionOtlp posts protobuf to a complete HTTP logs endpoint.
         ConnectionRead:
             type: object
             properties:
@@ -20987,6 +21123,10 @@ components:
         ConnectionSpec:
             type: object
             properties:
+                otlp:
+                    $ref: '#/components/schemas/ConnectionOtlp'
+                loki:
+                    $ref: '#/components/schemas/ConnectionLoki'
                 displayName:
                     type: string
                     description: What the panel calls it, such as "Outline's uploads".
@@ -20996,6 +21136,8 @@ components:
                         - LINK_KIND_S3
                         - LINK_KIND_SMTP
                         - LINK_KIND_CUSTOM
+                        - LINK_KIND_OTLP
+                        - LINK_KIND_LOKI
                     type: string
                     description: What kind of thing it reaches.
                     format: enum
@@ -26187,6 +26329,168 @@ components:
                     type: string
                     description: The bytes, as they come. Over REST they're the body.
             description: DownloadFileResponse is part of what's downloaded.
+        DrainAllow:
+            type: object
+            properties:
+                environment:
+                    type: string
+                service:
+                    type: string
+                servers:
+                    type: array
+                    items:
+                        type: string
+                project:
+                    type: string
+                protected:
+                    type: boolean
+                serviceName:
+                    type: string
+                projectName:
+                    type: string
+                environmentName:
+                    type: string
+                serviceRevision:
+                    type: string
+                    description: |-
+                        Pinned by the planner. Intervening changes must be checked even if the
+                         service later moves back or the environment becomes open again.
+                environmentRevision:
+                    type: string
+                selector:
+                    type: string
+                approvalRevision:
+                    readOnly: true
+                    type: string
+                    description: Drain revision that began this uninterrupted service
+                        authorization.
+            description: DrainAllow identifies a service and the placement reviewed
+                in a plan.
+        DrainCounts:
+            type: object
+            properties:
+                service:
+                    type: string
+                sent:
+                    type: string
+                filtered:
+                    type: string
+                cut:
+                    type: string
+                rejected:
+                    type: string
+                ambiguous:
+                    type: string
+                gaps:
+                    type: string
+                gapStart:
+                    type: string
+                gapEnd:
+                    type: string
+            description: DrainCounts counts delivery outcomes for a source since it
+                was enabled.
+        DrainEvent:
+            type: object
+            properties:
+                name:
+                    type: string
+                server:
+                    type: string
+                state:
+                    type: string
+            description: DrainEvent describes a change to a log destination on one
+                server.
+        DrainHeader:
+            type: object
+            properties:
+                name:
+                    type: string
+                value:
+                    type: string
+            description: DrainHeader holds an OTLP header whose value is sealed.
+        DrainInfo:
+            type: object
+            properties:
+                id:
+                    type: string
+                name:
+                    type: string
+                spec:
+                    $ref: '#/components/schemas/DrainSpec'
+                host:
+                    type: string
+                kind:
+                    type: string
+                servers:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/DrainStatus'
+                scope:
+                    type: string
+                held:
+                    type: boolean
+                revision:
+                    type: string
+            description: DrainInfo describes an export without credentials or replica
+                keys.
+        DrainSpec:
+            type: object
+            properties:
+                connection:
+                    type: string
+                sources:
+                    type: array
+                    items:
+                        type: string
+                allow:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/DrainAllow'
+                minLevel:
+                    type: string
+                pace:
+                    type: integer
+                    format: uint32
+                paused:
+                    type: boolean
+                replicaKey:
+                    type: string
+                    format: bytes
+                connectionRevision:
+                    type: string
+                privateDestination:
+                    type: boolean
+            description: DrainSpec authorizes only explicit service identities. An
+                empty allowlist sends nothing.
+        DrainStatus:
+            type: object
+            properties:
+                drain:
+                    type: string
+                server:
+                    type: string
+                code:
+                    type: string
+                lastAccepted:
+                    type: string
+                behindSeconds:
+                    type: string
+                behindBytes:
+                    type: string
+                growing:
+                    type: boolean
+                sources:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/DrainCounts'
+                keptServices:
+                    type: array
+                    items:
+                        type: string
+                    description: Services read from the archive, separate from the
+                        live container limit.
+            description: DrainStatus reports one server's progress and current delivery
+                problem.
         Drift:
             type: object
             properties:
@@ -26700,6 +27004,8 @@ components:
         Event:
             type: object
             properties:
+                drain:
+                    $ref: '#/components/schemas/DrainEvent'
                 id:
                     type: string
                     description: |-
@@ -26708,6 +27014,7 @@ components:
                 kind:
                     enum:
                         - EVENT_KIND_UNSPECIFIED
+                        - EVENT_KIND_DRAIN
                         - EVENT_KIND_CHANGE
                         - EVENT_KIND_SERVER
                         - EVENT_KIND_ACCESS
@@ -26953,6 +27260,7 @@ components:
                         - CONDITION_DNS_MOVE_PARTIAL
                         - CONDITION_DATABASE_UNREACHABLE
                         - CONDITION_DATABASE_FAILOVER
+                        - CONDITION_DRAIN_FAILING
                     type: string
                     description: |-
                         What its title says, apart, for the panel to say in its own language: the
@@ -27297,6 +27605,7 @@ components:
                 kind:
                     enum:
                         - EVENT_KIND_UNSPECIFIED
+                        - EVENT_KIND_DRAIN
                         - EVENT_KIND_CHANGE
                         - EVENT_KIND_SERVER
                         - EVENT_KIND_ACCESS
@@ -29067,6 +29376,12 @@ components:
                 settings:
                     $ref: '#/components/schemas/DockerSettings'
             description: GetDockerSettingsResponse returns the selected Engine settings.
+        GetDrainResponse:
+            type: object
+            properties:
+                drain:
+                    $ref: '#/components/schemas/DrainInfo'
+            description: GetDrainResponse describes one authorized log export.
         GetGitHookResponse:
             type: object
             properties:
@@ -32672,6 +32987,8 @@ components:
                         - LINK_KIND_S3
                         - LINK_KIND_SMTP
                         - LINK_KIND_CUSTOM
+                        - LINK_KIND_OTLP
+                        - LINK_KIND_LOKI
                     type: string
                     description: What kind of thing it reaches. Unset is a database,
                         of its engine.
@@ -33327,6 +33644,15 @@ components:
                         $ref: '#/components/schemas/Domain'
                     description: The domains, sorted by name.
             description: ListDomainsResponse lists domains.
+        ListDrainsResponse:
+            type: object
+            properties:
+                drains:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/DrainInfo'
+            description: ListDrainsResponse returns only the destinations the caller
+                may manage.
         ListDriftResponse:
             type: object
             properties:
@@ -33554,6 +33880,11 @@ components:
         ListLogSourcesResponse:
             type: object
             properties:
+                sentTo:
+                    type: array
+                    items:
+                        type: string
+                    description: Destinations visible to every reader of this service.
                 service:
                     allOf:
                         - $ref: '#/components/schemas/LoggedService'
@@ -37399,6 +37730,13 @@ components:
                          it in its own words. A note kept from before these did has only its message.
                 meshPath:
                     $ref: '#/components/schemas/MeshPathEvidence'
+                serverIds:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        For drain_service and drain_stop, identities in the order of the server
+                         names following project, environment and service in names.
             description: PlanNote is one thing a person should know before applying
                 a plan.
         PlanPanelDomainsRequest:
@@ -45668,6 +46006,10 @@ components:
                         - $ref: '#/components/schemas/ConnectionSpec'
                     description: Numbered in the block every kind holds in shared
                         messages, 90 to 99.
+                drain:
+                    allOf:
+                        - $ref: '#/components/schemas/DrainSpec'
+                    description: A reviewed export of selected services’ logs.
                 dnsProvider:
                     allOf:
                         - $ref: '#/components/schemas/DnsProvider'
@@ -50359,6 +50701,9 @@ tags:
          where, and whether its certificate is pending, issued or failed, with what
          to do when it failed. Change routes with ChangeService, as kind "route". See
          docs/adr/0024-the-caddy-ingress-driver.md.
+    - name: DrainService
+      description: DrainService reads and checks log exports. ChangeService plans
+        every edit.
     - name: EventService
       description: |-
         EventService is the timeline: every change to managed state, with who

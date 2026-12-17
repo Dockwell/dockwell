@@ -568,6 +568,8 @@ jobs:
           export DOCKWELL_TEST_DOCKER_DNF_REPO="$RUNNER_TEMP/docker-upgrade-dnf-repo"
           scripts/docker-upgrade-dnf-fixture.sh "$DOCKWELL_TEST_DOCKER_DNF_REPO"
           go test -timeout 40m -race -run 'OnRealDocker' -v ./internal/... | tee "$RUNNER_TEMP/docker.out"
+          grep -q '^--- PASS: TestDrainFragmentsOnRealDocker ' "$RUNNER_TEMP/docker.out"
+          grep -q '^--- PASS: TestDrainBindingsAndDriversOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestDNFDockerUpgradeOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^[[:space:]]*--- PASS: TestDNFDockerUpgradeOnRealDocker/dnf ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestSSHKeyRotationOnRealDocker ' "$RUNNER_TEMP/docker.out"
@@ -884,6 +886,15 @@ jobs:
       - name: Go modules, tried again if the proxy breaks off
         if: steps.pick.outputs.run == 'true'
         run: scripts/go-mod-download.sh
+      - name: Log receivers, pinned by SHA-256
+        if: steps.pick.outputs.run == 'true'
+        run: |
+          scripts/drain-tools.sh "$RUNNER_TEMP/drain-tools"
+          export DOCKWELL_TEST_LOKI="$RUNNER_TEMP/drain-tools/loki"
+          export DOCKWELL_TEST_OTELCOL="$RUNNER_TEMP/drain-tools/otelcol"
+          go test -count=1 -race -v -run '^TestDrainOnReal' ./internal/drain | tee "$RUNNER_TEMP/drains.out"
+          grep -q '^--- PASS: TestDrainOnRealCollector ' "$RUNNER_TEMP/drains.out"
+          grep -q '^--- PASS: TestDrainOnRealLoki ' "$RUNNER_TEMP/drains.out"
       - name: Caddy and Pebble, pinned by SHA-256
         if: steps.pick.outputs.run == 'true'
         run: |

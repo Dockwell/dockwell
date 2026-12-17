@@ -15,14 +15,15 @@ import type { PlanChange, PlanValue } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { type ReactNode, useMemo } from "react";
-
 import { shownImage, shownRef } from "../../lib/built";
+import { formatDrainPace } from "../../lib/format";
 import { useScheduleWords } from "../updates/scheduleWords";
 import { asGoodAsRoot } from "./plan";
 
 /** What the rows of a plan are read from: a resource's kind and what changes in it. */
 export interface FieldSource {
   kind: string;
+  drainFacts?: { names: string[]; reason: string }[] | undefined;
   scheduleZone?: string | undefined;
   /** The tunnel a route is published through, by name, as the plan's steps at Cloudflare say it (ADR 0104). */
   tunnel?: string;
@@ -130,7 +131,7 @@ export function spacedDuration(value: string): string {
 
 export function useFieldRows(): FieldRows {
   const scheduleWords = useScheduleWords();
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   return useMemo(() => {
     const labels: Readonly<Record<string, string>> = {
       image: t`image`,
@@ -213,6 +214,7 @@ export function useFieldRows(): FieldRows {
       },
     };
     const kinds: Readonly<Record<string, string>> = {
+      drain: t`log drain`,
       "database.user": t`database user`,
       "firewall.policy": t({ message: "firewall policy", context: "a kind of resource, in a change's title" }),
       // A server's own record, which holds its labels (ADR 0091).
@@ -653,6 +655,7 @@ export function useFieldRows(): FieldRows {
     const rows = ({
       kind,
       scheduleZone,
+      drainFacts = [],
       changes,
       hostAccess = [],
       keptPaths = [],
@@ -671,6 +674,39 @@ export function useFieldRows(): FieldRows {
       tunnel,
       routeName,
     }: FieldSource): PlanChange[] => {
+      if (kind === "drain") {
+        const titles: Record<string, string> = {
+          connection: t`connection`,
+          min_level: t`minimum level`,
+          pace: t`pace per server`,
+          private_destination: t`private destination`,
+          paused: t`paused`,
+          sources: t`source`,
+        };
+        const facts = changes.flatMap((change) => {
+          const title = titles[change.path];
+          if (!title) return [];
+          return [
+            plain(change.path, change, title, (value) => {
+              if (change.path === "pace") return said(formatDrainPace(Number(value), i18n.locale));
+              if (change.path === "sources") return said(t`Container logs`);
+              return yesNo(value);
+            }),
+          ];
+        });
+        for (const { names, reason } of drainFacts) {
+          const service = names.slice(0, 3).join(" / ");
+          const servers = names.slice(3).map((name) => name || t`a removed server`);
+          const stop = reason === "drain_stop";
+          const label = stop
+            ? plural(servers.length, { one: "stop on # server", other: "stop on # servers" })
+            : plural(servers.length, { one: "allow # server", other: "allow # servers" });
+          const side = stop ? "from" : "to";
+          facts.push({ path: `allow.${facts.length}`, label: t`service`, [side]: said(service) });
+          facts.push({ path: `servers.${facts.length}`, label, [side]: said(servers.join(", ")) });
+        }
+        return facts;
+      }
       if (kind === "updates.schedule") {
         return changes.map((change) =>
           plain(change.path, change, labels[change.path] ?? humanize(change.path), (value) =>
@@ -890,7 +926,7 @@ export function useFieldRows(): FieldRows {
         .map(({ row }) => row);
     };
     return Object.assign(rows, { kindWord: (kind: string) => kinds[kind] });
-  }, [scheduleWords, t]);
+  }, [scheduleWords, t, i18n.locale]);
 }
 
 /** Where a route keeps what it has of its sign-in provider, which the control plane fills in. */

@@ -18,6 +18,7 @@ import {
   DatabaseService,
   DockerService,
   DomainService,
+  DrainService,
   EventService,
   FileService,
   FirewallService,
@@ -100,6 +101,7 @@ export type Api = {
   images?: Partial<ServiceImpl<typeof ImageService>>;
   docker?: Partial<ServiceImpl<typeof DockerService>>;
   appUpdates?: Partial<ServiceImpl<typeof ServiceUpdateService>>;
+  drains?: Partial<ServiceImpl<typeof DrainService>>;
   connections?: Partial<ServiceImpl<typeof ConnectionService>>;
   previews?: Partial<ServiceImpl<typeof PreviewService>>;
 };
@@ -209,6 +211,7 @@ function apiWrapper(api: Api, cache: CacheOptions = {}) {
       service(ControlBackupService, api.controlBackup ?? {});
       service(ControlMoveService, { getControlMove: () => ({}), ...api.controlMove });
       service(DatabaseService, { listDatabases: () => ({}), ...api.databases });
+      service(DrainService, { listDrains: () => ({}), ...api.drains });
       service(ConnectionService, { listConnections: () => ({}), ...api.connections });
       service(WebsiteService, { listWebsites: () => ({}), ...api.websites });
       service(BuildService, api.builds ?? {});

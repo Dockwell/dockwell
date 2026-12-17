@@ -319,6 +319,7 @@ const (
 	ChangeSummaryKind_CHANGE_SUMMARY_KIND_SHARE_PREVIEW_VALUE ChangeSummaryKind = 754
 	ChangeSummaryKind_CHANGE_SUMMARY_KIND_UPGRADE_DOCKER      ChangeSummaryKind = 760
 	ChangeSummaryKind_CHANGE_SUMMARY_KIND_ROTATE_SSH_KEY      ChangeSummaryKind = 761
+	ChangeSummaryKind_CHANGE_SUMMARY_KIND_DRAIN               ChangeSummaryKind = 770
 )
 
 // Enum value maps for ChangeSummaryKind.
@@ -363,6 +364,7 @@ var (
 		754: "CHANGE_SUMMARY_KIND_SHARE_PREVIEW_VALUE",
 		760: "CHANGE_SUMMARY_KIND_UPGRADE_DOCKER",
 		761: "CHANGE_SUMMARY_KIND_ROTATE_SSH_KEY",
+		770: "CHANGE_SUMMARY_KIND_DRAIN",
 	}
 	ChangeSummaryKind_value = map[string]int32{
 		"CHANGE_SUMMARY_KIND_UNSPECIFIED":                  0,
@@ -404,6 +406,7 @@ var (
 		"CHANGE_SUMMARY_KIND_SHARE_PREVIEW_VALUE":          754,
 		"CHANGE_SUMMARY_KIND_UPGRADE_DOCKER":               760,
 		"CHANGE_SUMMARY_KIND_ROTATE_SSH_KEY":               761,
+		"CHANGE_SUMMARY_KIND_DRAIN":                        770,
 	}
 )
 
@@ -8571,8 +8574,11 @@ type PlanNote struct {
 	Deleted []string `protobuf:"bytes,6,rep,name=deleted,proto3" json:"deleted,omitempty"`
 	// True when names and deleted hold all that message says, so a surface can say
 	// it in its own words. A note kept from before these did has only its message.
-	Named         bool              `protobuf:"varint,7,opt,name=named,proto3" json:"named,omitempty"`
-	MeshPath      *MeshPathEvidence `protobuf:"bytes,8,opt,name=mesh_path,json=meshPath,proto3" json:"mesh_path,omitempty"`
+	Named    bool              `protobuf:"varint,7,opt,name=named,proto3" json:"named,omitempty"`
+	MeshPath *MeshPathEvidence `protobuf:"bytes,8,opt,name=mesh_path,json=meshPath,proto3" json:"mesh_path,omitempty"`
+	// For drain_service and drain_stop, identities in the order of the server
+	// names following project, environment and service in names.
+	ServerIds     []string `protobuf:"bytes,9,rep,name=server_ids,json=serverIds,proto3" json:"server_ids,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -8659,6 +8665,13 @@ func (x *PlanNote) GetNamed() bool {
 func (x *PlanNote) GetMeshPath() *MeshPathEvidence {
 	if x != nil {
 		return x.MeshPath
+	}
+	return nil
+}
+
+func (x *PlanNote) GetServerIds() []string {
+	if x != nil {
+		return x.ServerIds
 	}
 	return nil
 }
@@ -19905,7 +19918,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x13_mesh_needs_passkey\"G\n" +
 	"\tPlanPlace\x12\x18\n" +
 	"\aproject\x18\x01 \x01(\tR\aproject\x12 \n" +
-	"\venvironment\x18\x02 \x01(\tR\venvironment\"\x88\x02\n" +
+	"\venvironment\x18\x02 \x01(\tR\venvironment\"\xa7\x02\n" +
 	"\bPlanNote\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x124\n" +
@@ -19914,7 +19927,9 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x04from\x18\x05 \x01(\tR\x04from\x12\x18\n" +
 	"\adeleted\x18\x06 \x03(\tR\adeleted\x12\x14\n" +
 	"\x05named\x18\a \x01(\bR\x05named\x12:\n" +
-	"\tmesh_path\x18\b \x01(\v2\x1d.dockwell.v1.MeshPathEvidenceR\bmeshPath\"\xbc\x02\n" +
+	"\tmesh_path\x18\b \x01(\v2\x1d.dockwell.v1.MeshPathEvidenceR\bmeshPath\x12\x1d\n" +
+	"\n" +
+	"server_ids\x18\t \x03(\tR\tserverIds\"\xbc\x02\n" +
 	"\x10MeshPathEvidence\x12!\n" +
 	"\ffirst_server\x18\x01 \x01(\tR\vfirstServer\x12#\n" +
 	"\rsecond_server\x18\x02 \x01(\tR\fsecondServer\x12\x12\n" +
@@ -20954,7 +20969,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x1cSYSTEM_SERVICE_GUARD_NETWORK\x10\x04\x1a\v\xa2\xbb\x18\aNetwork\x12/\n" +
 	"\x1dSYSTEM_SERVICE_GUARD_FIREWALL\x10\x05\x1a\f\xa2\xbb\x18\bFirewall\x12+\n" +
 	"\x1bSYSTEM_SERVICE_GUARD_SYSTEM\x10\x06\x1a\n" +
-	"\xa2\xbb\x18\x06System*\xfd\f\n" +
+	"\xa2\xbb\x18\x06System*\x9d\r\n" +
 	"\x11ChangeSummaryKind\x12#\n" +
 	"\x1fCHANGE_SUMMARY_KIND_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dCHANGE_SUMMARY_KIND_BUILD_APP\x10\x01\x12!\n" +
@@ -20995,7 +21010,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"0CHANGE_SUMMARY_KIND_REMOVE_PREVIEW_SHARED_VALUES\x10\xf1\x05\x12,\n" +
 	"'CHANGE_SUMMARY_KIND_SHARE_PREVIEW_VALUE\x10\xf2\x05\x12'\n" +
 	"\"CHANGE_SUMMARY_KIND_UPGRADE_DOCKER\x10\xf8\x05\x12'\n" +
-	"\"CHANGE_SUMMARY_KIND_ROTATE_SSH_KEY\x10\xf9\x05*\x8f\x01\n" +
+	"\"CHANGE_SUMMARY_KIND_ROTATE_SSH_KEY\x10\xf9\x05\x12\x1e\n" +
+	"\x19CHANGE_SUMMARY_KIND_DRAIN\x10\x82\x06*\x8f\x01\n" +
 	"\x0eDeployProvider\x12\x1f\n" +
 	"\x1bDEPLOY_PROVIDER_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eDEPLOY_PROVIDER_GITHUB_ACTIONS\x10\x01\x12\x1d\n" +

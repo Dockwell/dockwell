@@ -740,6 +740,10 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 	switch {
 	case r.StaleMeshDraft:
 		return nil, h.rpcError(ctx, revision.StaleMeshDraft())
+	case approve.Export && p.Token != nil:
+		return nil, authapi.ReasonError(connect.CodePermissionDenied, errors.New("a protected log export needs an admin to approve it with a passkey"), authapi.ReasonNeedsSession)
+	case approve.Export && fp == "":
+		return nil, authapi.ReasonError(connect.CodeFailedPrecondition, fmt.Errorf("review the protected log export, then apply it with its fingerprint, %s, to approve it", r.Fingerprint), "needs_confirmation")
 	case approve.Protected && approve.Theirs && p.Token != nil:
 		return nil, authapi.ReasonError(connect.CodePermissionDenied,
 			fmt.Errorf("%s is someone else's change in a protected environment, which an admin or the owner approves with a passkey, so no API token may apply it. %s", r.ID, signIn),
@@ -833,7 +837,7 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 			return nil, stepUpNeeded(err, dockwellv1.StepUpAction_STEP_UP_ACTION_APPROVE_CHANGE, target)
 		}
 		giveBack = back
-	case approve.Protected && approve.Theirs:
+	case approve.Export || approve.Protected && approve.Theirs:
 		// One passkey approves the plan, root's included: it's bound to its fingerprint.
 		back, err := h.auth.HoldStepUp(ctx, client, p, req.Msg.GetProof(), auth.StepUpApproveChange, target)
 		if err != nil {
@@ -1550,7 +1554,11 @@ func (h *Handler) edits(ctx context.Context, in []*dockwellv1.Edit) ([]revision.
 				loaded.Projects = inReach(ctx, loaded.Projects)
 				tree = &loaded
 			}
-			if ref.Scope, err = resolve(ctx, tx, tree, t.Level(), e.GetProject(), ref.Scope); err != nil {
+			level := t.Level()
+			if ref.Kind == "drain" && strings.HasPrefix(ref.Scope, "org_") {
+				level = resource.LevelOrganization
+			}
+			if ref.Scope, err = resolve(ctx, tx, tree, level, e.GetProject(), ref.Scope); err != nil {
 				var choice *scope.ChoiceError
 				if errors.As(err, &choice) {
 					// Which field takes the choice: an environment's project
@@ -2213,7 +2221,7 @@ func planProto(r *revision.Record) *dockwellv1.Plan {
 	out.Rollout = rolloutProto(p)
 	for i := range p.Notes {
 		n := &p.Notes[i]
-		out.Notes = append(out.Notes, &dockwellv1.PlanNote{Reason: n.Reason, Message: n.Message, Resource: resourcepb.Ref(n.Ref), Names: n.Names, From: n.From, Deleted: n.Deleted, Named: n.Named, MeshPath: n.MeshPath})
+		out.Notes = append(out.Notes, &dockwellv1.PlanNote{Reason: n.Reason, Message: n.Message, Resource: resourcepb.Ref(n.Ref), Names: n.Names, ServerIds: n.ServerIDs, From: n.From, Deleted: n.Deleted, Named: n.Named, MeshPath: n.MeshPath})
 	}
 	for _, place := range p.Places {
 		out.Places = append(out.Places, &dockwellv1.PlanPlace{Project: place.Project, Environment: place.Environment})

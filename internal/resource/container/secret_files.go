@@ -232,6 +232,9 @@ func (d *Docker) removeMountedContainer(ctx context.Context, c *docker.Container
 	if err := d.Client.RemoveContainer(ctx, c.ID, true); err != nil && !docker.IsNotFound(err) {
 		return err
 	}
+	if d.Unbind != nil {
+		d.Unbind(c.ID)
+	}
 	if err := d.removeUnusedSecretFiles(ctx, c); err != nil {
 		d.logger().WarnContext(ctx, "can't remove a secret file after removing its container. The file prune tries again", "error", err)
 	}

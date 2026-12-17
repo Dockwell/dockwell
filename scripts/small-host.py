@@ -414,12 +414,26 @@ class Stand:
             image = "postgres:17" if name == "reporting" else "fixture/small-host:prints"
             args = ("--app-mounts", '{"volume":"db-data","target":"/var/lib/postgresql/data"}') if name == "reporting" else ()
             self.cli("services", "create", name, "--on", own, "--app-image", image, *args, "--yes")
+        receiver = self.work / "receiver"
+        sink = self.start("log-receiver", sys.executable, Path(__file__).with_name("drain-sink.py"),
+                          receiver, stdout_log=True)
+        endpoint = address(self.logs["log-receiver"], r"(https://192\.0\.2\.1:\d+)", sink)
+        (receiver / "second.stall").touch()
+        self.cli("environments", "create", "telemetry", "--yes")
+        self.cli("services", "create", "exporter", "--environment", "telemetry", "--on", own,
+                 "--app-image", "fixture/small-host:prints", "--yes")
+        for name in ("first", "second"):
+            self.cli("connections", "create", name, "--kind", "loki", "--loki-url",
+                     f"{endpoint}/{name}/loki/api/v1/push", "--reach", "every", "--yes")
+            self.cli("drains", "create", name, "--connection", name, "--environment", "telemetry", "--yes")
+        request(self.log_origin, "POST", "/print", data=b"INFO checking delivery\n")
+        until("the unstalled log receiver", (receiver / "first.sent").exists)
         self.before = self.app_state()
         volumes = self.get("/v1/resources?kind=volume")["resources"]
         self.volumes = {v["resource"]["name"]: v["id"] for v in volumes}
         services = self.get("/v1/services")["services"]
         self.service = next(s["id"] for s in services if s["resource"]["name"] == APPS[0])
-        self.cli("services", "create", "pressure-build", "--on", own,
+        self.cli("services", "create", "pressure-build", "--environment", "production", "--on", own,
                  "--app-image", "fixture/small-host:prints", "--yes")
         self.source = self.work / "payload.bin"
         with self.source.open("wb") as payload:
@@ -427,7 +441,7 @@ class Stand:
                 payload.write(os.urandom(MIB).replace(b":", b"_"))
 
     def build_plan(self, name, action="create"):
-        planned = json.loads(self.cli("services", action, name, "--on", self.server,
+        planned = json.loads(self.cli("services", action, name, "--environment", "production", "--on", self.server,
                                      "--build-git-url", self.git_url, "--build-git-ref", "main",
                                      "--build-builder", "dockerfile", "--json", "--plan-only"))
         return planned["change"]["id"]

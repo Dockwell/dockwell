@@ -74,8 +74,9 @@ var ErrMoving = errors.New("the agent is moving to a new stream")
 // any order, and a timeout; a caller that gives up cancels it on the
 // agent. See docs/adr/0017-the-change-api-and-the-agent-stream.md.
 type Agents struct {
-	kinds  *resource.Registry
-	logger *slog.Logger
+	drainStatus func(string, *dockwellv1.DrainStatus)
+	kinds       *resource.Registry
+	logger      *slog.Logger
 	// applyTimeout is ApplyTimeout as the Agents were made.
 	applyTimeout time.Duration
 	moveGrace    time.Duration
@@ -108,6 +109,7 @@ type Agents struct {
 	forwards      map[uint64]*forwardLink  // forwarded connections waiting for their streams
 	transfers     map[uint64]*transfer     // uploads' writes and downloads under way, by their streams
 	onConnect     []func(server string)
+	beforeConnect func(*Session)
 	previewReport func(*Session, *agentv1.PreviewSleep)
 	// opened is closed, and made again, whenever a session opens, for the
 	// calls waiting for a server's next stream.
@@ -577,7 +579,7 @@ func (a *Agents) open(server, name string, hello *agentv1.Hello, send func(*agen
 		previewSleep:          hello.GetPreviewSleep() != nil,
 		hasPreviews:           len(hello.GetPreviewSleep().GetPreviews()) > 0,
 		agents:                a, sftpBackups: hello.GetSftpBackups(), backupSealVersion: hello.GetBackupSealVersion(), testsSFTPDestinations: hello.GetTestsSftpDestinations(), keepsControlBackups: hello.GetKeepsControlBackups(), guardsWaysIn: hello.GetGuardsWaysIn(), readsUpdates: hello.GetUpdates(), managesFiles: hello.GetManagesFiles(), transfersFiles: hello.GetTransfersFiles(), archivesFiles: hello.GetArchivesFiles(), filesRest: hello.GetFilesRest(), downloadsBackups: hello.GetDownloadsBackups(), managesSSH: hello.GetManagesSsh(), managesFirewall: hello.GetManagesFirewall(), takesOverUFW: hello.GetTakesOverUfw(), guardsDockerUDP: hello.GetGuardsDockerUdp(), readsTerminalCwd: hello.GetReadsTerminalCwd(), externalContainerControls: hello.GetExternalContainerControls(), movesFleetRangeNetworks: hello.GetMovesFleetRangeNetworks(), managedContainerPause: hello.GetManagedContainerPause(), pagesListings: hello.GetPagesListings(), firstPasswords: hello.GetFirstPasswords(), clickHouseBackups: hello.GetClickhouseBackups(), forwards: hello.GetForwards(), drills: hello.GetDrills(), readsOnePanel: hello.GetReadsOnepanel(), terminals: hello.GetTerminals(), sharesTerminals: hello.GetSharesTerminals(), containerTerminals: hello.GetContainerTerminals(), databaseConsole: hello.GetDatabaseConsole(), databaseImports: hello.GetDatabaseImports(), postgresReplicas: hello.GetPostgresReplicas(), databaseFailoverLease: hello.GetDatabaseFailoverLease(), databaseFailoverLeaseProblem: hello.GetDatabaseFailoverLeaseProblem(), databaseFailoverStates: slices.Clone(hello.GetDatabaseFailoverStates()), databaseFailoverSync: hello.GetDatabaseFailoverSync(), databaseFailoverEngines: hello.GetDatabaseFailoverEngines(), portPaths: hello.GetPortPaths(), sameEnvironmentPortChecks: hello.GetSameEnvironmentPortChecks(), cacheSessionRevocation: hello.GetCacheSessionRevocation(), fleetCacheCheck: hello.GetFleetCacheCheck(), databaseReplicaEngines: hello.GetDatabaseReplicaEngines(), fleetVolumes: hello.GetFleetVolumeMoves(), openTerminals: slices.Clone(hello.GetOpenTerminals()), opened: time.Now(), server: server, name: newSessionName(name), version: hello.GetBuild().GetVersion(), send: send, deliveryKey: slices.Clone(hello.GetDeliveryKey()), writesReferences: hello.GetWritesReferences(), makesFolders: hello.GetMakesFolders(), keepsRoutesPrivate: hello.GetKeepsRoutesPrivate(),
-		ownSettings: hello.GetOwnSettings(), writesFiles: hello.GetWritesFiles(), mountsSecretFiles: hello.GetMountsSecretFiles(), ownsVolumes: hello.GetOwnsVolumes(), followsPace: hello.GetFollowsPace(), bootID: hello.GetBootId(), actsOnUnits: hello.GetActsOnUnits(), upgradesItself: hello.GetUpgradesItself(), sshKeyRotation: hello.GetSshKeyRotation(), dockerUpgrades: hello.GetDockerUpgrades(), checksInstallLiveRestore: hello.GetChecksInstallLiveRestore(), controlStoreIndependent: hello.GetControlStoreIndependent(), controlStoreProblem: hello.GetControlStoreProblem(), probesConnections: hello.GetProbesConnections(), readsTunnels: hello.GetReadsTunnels(), makesAppOwners: hello.GetMakesAppOwners(), readsAppPorts: hello.GetReadsAppPorts(), readsSockets: hello.GetReadsSockets(), readsLogWindows: hello.GetReadsLogWindows(), dockerCapabilities: hello.GetDockerCapabilities(), signsIn: hello.GetSignsIn(), restoresRouteSignIn: hello.GetRestoresRouteSignIn(), registryLogins: hello.GetRegistryLogins(), handsBuildLogins: hello.GetBuildLogins(), fleetImages: hello.GetFleetImages(), handsGitAuth: hello.GetBuildGitAuth(), handsGitBundle: hello.GetBuildGitBundle(), links: hello.GetLinks(), oneDatabaseBackups: hello.GetOneDatabaseBackups(),
+		ownSettings: hello.GetOwnSettings(), writesFiles: hello.GetWritesFiles(), mountsSecretFiles: hello.GetMountsSecretFiles(), ownsVolumes: hello.GetOwnsVolumes(), followsPace: hello.GetFollowsPace(), bootID: hello.GetBootId(), actsOnUnits: hello.GetActsOnUnits(), upgradesItself: hello.GetUpgradesItself(), sshKeyRotation: hello.GetSshKeyRotation(), dockerUpgrades: hello.GetDockerUpgrades(), checksInstallLiveRestore: hello.GetChecksInstallLiveRestore(), controlStoreIndependent: hello.GetControlStoreIndependent(), controlStoreProblem: hello.GetControlStoreProblem(), drains: hello.GetDrains(), probesConnections: hello.GetProbesConnections(), readsTunnels: hello.GetReadsTunnels(), makesAppOwners: hello.GetMakesAppOwners(), readsAppPorts: hello.GetReadsAppPorts(), readsSockets: hello.GetReadsSockets(), readsLogWindows: hello.GetReadsLogWindows(), dockerCapabilities: hello.GetDockerCapabilities(), signsIn: hello.GetSignsIn(), restoresRouteSignIn: hello.GetRestoresRouteSignIn(), registryLogins: hello.GetRegistryLogins(), handsBuildLogins: hello.GetBuildLogins(), fleetImages: hello.GetFleetImages(), handsGitAuth: hello.GetBuildGitAuth(), handsGitBundle: hello.GetBuildGitBundle(), links: hello.GetLinks(), oneDatabaseBackups: hello.GetOneDatabaseBackups(),
 		followsControlMoves: hello.GetFollowsControlMoves(), loadsCertificates: hello.GetLoadsCertificates(), balancesFleet: hello.GetBalancesFleet(), fleetAddress: hello.GetFleetAddress(), fleetAddressProblem: hello.GetFleetAddressProblem(), fleetAddressReason: hello.GetFleetAddressReason(), websiteHandy: hello.GetWebsiteHandy(), hostToolbox: hello.GetHostToolbox(), hostToolboxRecovery: hello.GetHostToolboxRecoveryError(), readsPanels: hello.GetReadsPanels(), stopsPanels: hello.GetStopsPanels(), remakesSwarmApps: hello.GetRemakesSwarmApps(), runsHostAccess: hello.GetRunsHostAccess(), servesRedirects: hello.GetServesRedirects(), checksPanelDomains: hello.GetChecksPanelDomains(), readsTakenReferences: hello.GetReadsTakenReferences(), volumeMoves: hello.GetVolumeMoves(), previewStorage: hello.GetPreviewStorage(), previewSanitizedSeed: hello.GetPreviewSanitizedSeed(),
 		pending: map[uint64]chan *agentv1.CallResult{}, progress: map[uint64]func(resource.Activity){}, outcomes: map[uint64]func(resource.Outcome){}, done: make(chan struct{}),
 		kicked: make(chan struct{}),
@@ -598,6 +600,9 @@ func (a *Agents) open(server, name string, hello *agentv1.Hello, send func(*agen
 		for _, h := range d.GetHeld() {
 			s.held[resourcepb.FromRef(h.GetResource())] = h.GetRevision()
 		}
+	}
+	if s.drains != nil && a.beforeConnect != nil {
+		a.beforeConnect(s)
 	}
 	a.mu.Lock()
 	// A server back from another boot has moved what was read of its updates, as a
@@ -712,6 +717,7 @@ func (a *Agents) connected(server string) {
 
 // Session is one stream to a server's agent, and the calls waiting on it.
 type Session struct {
+	drains      *agentv1.DrainCapabilities
 	peerAddress netip.Addr
 	sshAddress  string
 	serial      string
@@ -1925,7 +1931,7 @@ func (s *Session) Apply(ctx context.Context, step resource.Step, desired proto.M
 	stage := resource.FleetCacheStageOf(ctx)
 	call.FleetCacheLinkNetworks, call.FleetCacheUsers = stage.LinkNetworks, stage.Users
 	if d := resource.DeployOf(ctx); d != (resource.Deploy{}) {
-		call.Deploy = &agentv1.Deploy{Revision: int64(d.Revision), ChangeId: d.Change, Rollback: d.Rollback, Undoes: d.Undoes, LastAccessStep: d.LastAccess}
+		call.Deploy = &agentv1.Deploy{ResourceId: d.ResourceID, Revision: int64(d.Revision), ChangeId: d.Change, Rollback: d.Rollback, Undoes: d.Undoes, LastAccessStep: d.LastAccess}
 	}
 	var seal func(*Session) error
 	if requiresLiveRestore || distributed || workload || logging || uses || login.Registry != "" || len(builds) > 0 || gitAuth != "" || packReader != nil || needsUFWCapability(desired) {
@@ -2087,7 +2093,7 @@ func (s *Session) Remember(ctx context.Context, ref resource.Ref, spec proto.Mes
 		return false, err
 	}
 	defer clear(values)
-	call := &agentv1.RememberCall{Desired: dr, Deploy: &agentv1.Deploy{Revision: int64(revision), ChangeId: change}, ImageDigest: imageDigest}
+	call := &agentv1.RememberCall{Desired: dr, Deploy: &agentv1.Deploy{ResourceId: resource.DeployOf(ctx).ResourceID, Revision: int64(revision), ChangeId: change}, ImageDigest: imageDigest}
 	var seal func(*Session) error
 	if uses || resource.RunIntent(spec) != 0 {
 		seal = func(on *Session) error {

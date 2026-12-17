@@ -163,6 +163,13 @@ jobs:
           if grep -q '^  - id: dockwell-agent$' .goreleaser.yaml; then
             go tool -modfile=tools/go.mod goreleaser build --snapshot --clean --skip=before --single-target --id dockwell-agent --output footprint-base/dockwell-agent
           fi
+      # Only the configured comparison needs a loopback TLS test agent.
+      - name: Build the baseline agent for the idle log drain comparison
+        if: hashFiles('scripts/drain-stand.sh') != ''
+        continue-on-error: true
+        run: |
+          scripts/drain-stand.sh "$RUNNER_TEMP/idle-drain" agent
+          mv "$RUNNER_TEMP/idle-drain/dockwell-agent" footprint-base/dockwell-agent-drains
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: footprint-base
@@ -210,6 +217,9 @@ jobs:
             if [[ -f footprint-base/dockwell-agent ]]; then
               chmod +x footprint-base/dockwell-agent
               export BASELINE_AGENT=footprint-base/dockwell-agent
+              if [[ -f footprint-base/dockwell-agent-drains ]]; then
+                chmod +x footprint-base/dockwell-agent-drains
+              fi
             fi
           elif [[ -n "$PR" ]]; then
             echo "::warning title=No comparison::The Build of main job didn't produce main's build, so there's no comparison with it. Only this pull request's figures can fail this check. Re-run the workflow to compare."

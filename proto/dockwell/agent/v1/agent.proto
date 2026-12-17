@@ -12,6 +12,7 @@ import "dockwell/v1/container.proto";
 import "dockwell/v1/database.proto";
 import "dockwell/v1/docker.proto";
 import "dockwell/v1/domain.proto";
+import "dockwell/v1/drain.proto";
 import "dockwell/v1/file.proto";
 import "dockwell/v1/firewall.proto";
 import "dockwell/v1/health.proto";
@@ -139,6 +140,7 @@ message ConnectRequest {
   oneof message {
     // The first message on every stream.
     Hello hello = 1;
+    dockwell.v1.DrainStatus drain_status = 771;
     // Preview state changes since the hello (ADR 0139).
     PreviewSleep preview_sleep = 753;
     // A sample of the server's resource use.
@@ -484,6 +486,7 @@ message Draining {}
 
 // Hello introduces the agent at the start of a stream.
 message Hello {
+  DrainCapabilities drains = 770;
   // True when the agent keeps the port paths of links whose database runs on
   // another server (MeshDesired.port_paths), with their readers, bindings and
   // checks. The control plane opens no such link to a server whose agent doesn't
@@ -843,6 +846,7 @@ message ConnectResponse {
   oneof message {
     // The answer to a hello.
     Welcome welcome = 1;
+    DrainGrant drain_grant = 774;
     // A call for the agent to make with its drivers.
     Call call = 2;
     // Stops a call the control plane no longer waits for.
@@ -1253,6 +1257,7 @@ message Call {
     // Check a connection from where an app is (ADR 0099). Every kind of need takes
     // 370 to 379.
     ProbeConnectionCall probe_connection = 370;
+    DrainCheckCall drain_check = 772;
     TestSftpDestinationCall test_sftp_destination = 371;
     // Read the Cloudflare tunnels cloudflared runs on the server now (ADR 0104).
     // ADR 0104 takes 340 to 349.
@@ -3051,6 +3056,7 @@ message ApplyCall {
 
 // Deploy says which revision and change a step carries out.
 message Deploy {
+  string resource_id = 770;
   // The revision applying runs toward.
   int64 revision = 1;
   // The change.
@@ -3441,6 +3447,7 @@ message CallResult {
     // What image_updates found.
     ImageUpdatesResult image_updates = 250;
     ProbeConnectionResult probe_connection = 370;
+    DrainCheckResult drain_check = 773;
     dockwell.v1.TestBackupDestinationResponse test_sftp_destination = 371;
     ReadTunnelsResult read_tunnels = 340;
     MakeAppOwnerResult make_app_owner = 381;
@@ -4987,4 +4994,31 @@ message SshKeyRotation {
 message SshKeyResult {
   SshKeyRotation rotation = 1;
   dockwell.v1.SshKeyProgress progress = 2;
+}
+
+// DrainCapabilities advertises export protocols, sources and the server budget in bytes.
+message DrainCapabilities {
+  repeated string kinds = 1;
+  repeated string sources = 2;
+  uint32 budget = 3;
+}
+
+// DrainCheckCall delivers a connection sealed for a single session.
+message DrainCheckCall {
+  bytes sealed = 1;
+}
+
+// DrainCheckResult reports the probe outcome without provider response text.
+message DrainCheckResult {
+  bool passed = 1;
+  string code = 2;
+  bool private = 3;
+  bool reads = 4;
+  bool legacy = 5;
+}
+// A full replacement. Anything omitted is forgotten before additions are opened.
+message DrainGrant {
+  repeated DesiredResource desired = 1;
+  int64 expires = 2;
+  repeated string control_addresses = 3;
 }

@@ -54,3 +54,9 @@ Log lines never go in the control plane's store.
 - **Roles.** Until members arrive, whoever has a session can read every service's logs. Roles will narrow this, as they narrow everything else.
 - **A session has no grant to withhold.** A person signed in can read logs, so a stolen session can too, for as long as it lasts.
 - **A search stays in the panel's address.** `?q=` holds it so that a view can be reloaded and linked, which puts what you searched for in your browser's history and in any link you copy, though the audit log leaves it out as sensitive. Taking it out would lose both, and needs a way of sharing a view of its own, so this stands for now. Each change replaces the last, so it doesn't stack up behind the back button. A reload sends it to the panel, which logs no addresses, though a proxy of your own in front of it might, and `Referrer-Policy: same-origin` keeps it from other sites. A search through REST goes in `GET /v1/services/{id}/logs?query=`, so whatever logs your client's requests has it too. On a shared browser, clear a search for a secret's value before you leave.
+
+## Exports to a log store
+
+A [log drain](../drains.md) gives the receiver a copy of the selected services' output. The agent checks its own sealed container binding, including for kept logs, before reading. It matches values from the producing revision and its predecessor and replaces known secrets of eight bytes or more with `[masked]` before the line cut. The panel's log reader remains unchanged.
+
+An app can still print personal data, unknown secrets, shorter values, fragments and encodings the matcher does not recognize. Treat the destination as sensitive. Use an ingest-only key and restrict who can query the receiver. Rotate the key at the receiver to revoke a disconnected server immediately. Otherwise its last grant can remain valid for up to seven days.

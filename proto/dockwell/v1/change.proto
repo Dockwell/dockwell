@@ -1678,6 +1678,7 @@ enum ChangeSummaryKind {
   CHANGE_SUMMARY_KIND_SHARE_PREVIEW_VALUE = 754;
   CHANGE_SUMMARY_KIND_UPGRADE_DOCKER = 760;
   CHANGE_SUMMARY_KIND_ROTATE_SSH_KEY = 761;
+  CHANGE_SUMMARY_KIND_DRAIN = 770;
 }
 
 // ChangeFleetAction is how a fleet action went, as a list of them says it.
@@ -2074,6 +2075,9 @@ message PlanNote {
   // it in its own words. A note kept from before these did has only its message.
   bool named = 7;
   MeshPathEvidence mesh_path = 8;
+  // For drain_service and drain_stop, identities in the order of the server
+  // names following project, environment and service in names.
+  repeated string server_ids = 9;
 }
 
 // MeshPathEvidence explains a selected or unavailable private-network path.

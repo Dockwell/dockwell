@@ -73,7 +73,8 @@ type AccessConfirmer interface {
 
 // Config configures Run.
 type Config struct {
-	Mesh interface {
+	drains *drainManager
+	Mesh   interface {
 		Restore(context.Context) error
 		Apply(context.Context, *agentv1.MeshDesired) error
 		Report(context.Context) *agentv1.MeshReport
@@ -655,6 +656,10 @@ func Run(ctx context.Context, cfg Config) error {
 	linkJoins(cfg.Drivers, cfg.Desired)
 	if cfg.RunControl != nil && cfg.Desired != nil {
 		cfg.RunControl.SecretFileValues = keptSecretFileValues(cfg.Desired)
+		cfg.drains = newDrains(ctx, cfg)
+		if cfg.drains != nil {
+			defer cfg.drains.close()
+		}
 	}
 	cfg.unfinished = newUnfinished()
 	if err := cfg.resumeEngine(ctx); err != nil {
@@ -808,6 +813,9 @@ func connectionReason(err error) string {
 // 0054). The certificates by DNS it was given go from its ingress first, as their
 // keys are revoked (ADR 0090). Joining again starts afresh.
 func forget(ctx context.Context, cfg Config) {
+	if cfg.drains != nil {
+		_ = cfg.drains.install(drainSnapshot{})
+	}
 	if cfg.presence == nil {
 		return
 	}
@@ -967,6 +975,9 @@ func session(ctx context.Context, cfg Config) (err error) {
 			hello.ControlStoreIndependent = true
 		}
 	}
+	if cfg.drains != nil {
+		hello.Drains = &agentv1.DrainCapabilities{Kinds: []string{"loki", "otlp"}, Sources: []string{"container-logs"}, Budget: 4 << 20}
+	}
 	hello.KeepsControlBackups = cfg.Dir != ""
 	hello.DownloadsBackups = cfg.Backups != nil && cfg.Files != nil
 	hello.SeenGeneration = cfg.generations.Seen()
@@ -1078,6 +1089,10 @@ func session(ctx context.Context, cfg Config) (err error) {
 				return
 			}
 			switch {
+			case msg.GetDrainGrant() != nil && cfg.drains != nil:
+				if err := cfg.drains.grant(key, msg.GetDrainGrant()); err != nil {
+					cfg.Logger.WarnContext(ctx, "cannot keep log export grant", "error", err)
+				}
 			case msg.GetCall() != nil:
 				calls.start(msg.GetCall())
 			case msg.GetCancel() != nil:
@@ -1088,6 +1103,9 @@ func session(ctx context.Context, cfg Config) (err error) {
 				select {
 				case <-meshQueue:
 				default:
+				}
+				if cfg.drains != nil {
+					cfg.drains.updateMesh(msg.GetMeshDesired())
 				}
 				meshQueue <- msg.GetMeshDesired()
 			case msg.GetControlMoved() != nil:
@@ -1170,11 +1188,16 @@ func session(ctx context.Context, cfg Config) (err error) {
 
 	// When the control plane ends the stream, Send only says EOF; the
 	// reason comes from Receive.
+	var reported time.Time
 	sendStats := func() error {
 		stats := cfg.Collector.Stats(ctx, time.Now())
 		stats.Interval = durationpb.New(interval)
 		calls.rememberInventorySamples(stats)
 		err := send(&agentv1.ConnectRequest{Message: &agentv1.ConnectRequest_Stats{Stats: stats}})
+		if err == nil && cfg.drains != nil && time.Since(reported) >= 30*time.Second {
+			err = cfg.drains.report(send)
+			reported = time.Now()
+		}
 		if !errors.Is(err, io.EOF) {
 			return err
 		}

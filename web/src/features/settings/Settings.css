@@ -1775,3 +1775,50 @@ table.audit-table,
   gap: 8px;
   margin-top: 8px;
 }
+
+.drain-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding-block: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+
+.log-drains > .integrations-head,
+.drain-meta,
+.drain-health {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.log-drains > .integrations-head > h2 {
+  margin-inline-end: auto;
+}
+
+.drain-meta {
+  white-space: nowrap;
+}
+
+.drain-meta > strong,
+.drain-meta > .settings-meta:first-of-type {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drain-meta > strong {
+  flex-shrink: 0;
+  max-width: 50%;
+}
+
+.drain-health > .dw-status {
+  min-width: 0;
+  margin-inline-end: auto;
+}
+
+.drain-health > :not(.dw-status),
+.drain-health .dw-status-meta {
+  flex: none;
+}
