@@ -129,7 +129,8 @@ A kit that can't be staged refuses the step with nothing drained or stopped. The
 
 **The upgrade installs from the kit, not from the internet.** ADR 0140's transaction changes in one way: the reviewed pins are installed from the local repository, with every other source turned off:
 
-- apt: `apt-get -o Dir::Etc::sourcelist=/…/kit/sources.list -o Dir::Etc::sourceparts=- -o Dir::State::Lists=/…/kit/lists install …`
+- apt: `apt-get -o Dir::Etc::sourcelist=/…/kit/sources.list -o Dir::Etc::sourceparts=- -o Dir::State::Lists=/…/kit/lists -o Dir::Cache=/…/kit/cache -o Dir::Cache::Archives=/…/kit/archives/ install …`, with a fresh, empty `archives/` for every operation. apt 2.6 takes a file already in its archive cache by name and size without checking its digest again ([acquire-item.cc](https://github.com/Debian/apt/blob/2.6.1/apt-pkg/acquire-item.cc#L3492-L3505)), so the host's cache must never be in reach. A test puts a different build of the same name and size in the host cache and shows it isn't installed.
+- apt's lists come from an authenticated `apt-get update` against the kit's final location, with the `signed-by` key readable by `_apt`, as part of staging.
 - dnf: `dnf --disablerepo='*' --repofrompath=dockwell-kit-<id>,/…/kit/repo --enablerepo=dockwell-kit-<id> …`
 
 **Immediately before the install,** inside `start`, the agent:
@@ -138,7 +139,9 @@ A kit that can't be staged refuses the step with nothing drained or stopped. The
 - checks the kit's files against the manifest again;
 - simulates the exact transaction against the local repository.
 
-The simulation's complete set of installs, upgrades, downgrades, removals and erasures must equal the reviewed delta. Anything else refuses, with the install not begun. Since the repository holds only the reviewed files, no republication upstream can change what's installed between review and install.
+The simulation's complete set of installs, upgrades, downgrades, removals and erasures must equal the reviewed delta. Anything else refuses, with the install not begun.
+
+apt's simulation can't see one thing: a package whose `Replaces` lets it take over another installed package's files, which dpkg then marks as disappeared without any planned removal ([policy 7.6.1](https://www.debian.org/doc/debian-policy/ch-relationships.html#overwriting-files-in-other-packages)). So the agent reads each kit package's `Replaces` and refuses when it names an installed package outside the delta. A fixture with `Replaces` alone, without `Conflicts` or `Breaks`, tests it. Since the repository holds only the reviewed files, no republication upstream can change what's installed between review and install.
 
 **Space, per filesystem.** The agent sums what each distinct filesystem (by `st_dev`) will take, and reserves it with 5% of that disk left free, as ADR 0033 does:
 
@@ -198,6 +201,8 @@ The forward command is offered while the kit verifies and the transaction has en
 **Copies on the server.** The agent writes `kit/README` (0600, root) with the receipt's ID, the kit's index digest, the eligible commands only, their warnings and the report as text. It rewrites the file whenever the receipt's state changes, and removes it when the receipt stops being current. A stale README's commands fail their own check.
 
 **A damaged kit is staged again under the same hold.** **Stage again** is a `ManageDockerUpgrade` action. It downloads the missing or damaged files, checks them against the reviewed manifest, and rebuilds the repository. It never releases or moves the hold. A file no longer downloadable leaves the kit incomplete, and the report says so.
+
+**A kit that can't be repaired has its own resolution.** When **Stage again** can't complete the kit and the server otherwise passes every release check (one complete set installed and configured, its daemons running, every identity and before-value matching), the step offers **Release without a way back**: a passkey bound to the change, an audit event `docker_upgrade.kit_abandoned` naming the files that couldn't be had, and the receipt keeps the fact. A server that fails any other release check stays held.
 
 **Nothing is shown until it's tested.** Slice 2 builds the commands and their conformance tests. Slice 3 shows them, once those tests pass (section 11).
 
@@ -259,7 +264,13 @@ The report's foot says: "Other changes the newer engine made may not show here."
   - a kit that no longer verifies.
 
   The step says which, apart from any app failure.
-- **Release compares in either direction.** **Release hold** passes only when every package of one complete set, earlier or target, is installed and configured at its pin, with nothing of the other set left. The running daemons must be that set's, and every before-value and identity in the inventory must match. A mix of the two sets stays held.
+- **Release compares in either direction.** **Release hold** passes only when every package of one complete set, earlier or target, is installed and configured at its pin, with nothing of the other set left. The running daemons must be that set's, and every before-value and identity in the inventory must match, with these rules:
+  - Docker's built-in networks (`bridge`, `host`, `none`) are compared by their effective configuration, not their ID, as Docker makes the default bridge anew on a cold start ([daemon_unix.go](https://github.com/moby/moby/blob/docker-v29.1.3/daemon/daemon_unix.go#L837-L882));
+  - a user network that is gone is a lost identity, resolved by **Accept loss**;
+  - a volume whose identity was already "unknown" before the upgrade is compared by name and backing mount only, and the release says so;
+  - Docker packages outside the transaction must be at their before-versions.
+
+  A mix of the two sets stays held.
 - **A lost identity has its own resolution, never an ordinary release.** Some losses can't be undone: a container Docker removed for `AutoRemove` can't come back under its ID. While any recorded identity is gone, **Release hold** refuses, and the step offers **Accept loss**:
   - a reviewed resolution listing each lost container, image or volume, by server and ID, with its fingerprint;
   - an install admin applies it with `STEP_UP_ACTION_APPROVE_CHANGE`, bound to `changeID:resolution fingerprint`;
@@ -368,7 +379,7 @@ Each slice ships alone and leaves nothing half done. The read-only contracts shi
      - release holding on a mixed package set, a changed remap, a missing image and a re-made volume;
      - **Accept loss** as the only way past a removed `AutoRemove` container, on real Docker;
      - the access tests in section 8.
-2. **Slice 2: staging, the local repository, the upgrade from the kit, and the commands' conformance tests, with no command shown.**
+2. **Slice 2: staging, the local repository, the upgrade from the kit, and the commands' conformance tests, with no command shown.** Kit-based upgrades stay behind a flag that is off, so ADR 0140's existing recovery commands keep working, until slice 3 ships the commands and the README; slice 3 turns it on.
    - What it does:
      - the manifest at planning, with its full chains;
      - `stage` before the drain, with space per filesystem;
@@ -409,7 +420,7 @@ Each slice ships alone and leaves nothing half done. The read-only contracts shi
 - **Audit:**
   - `docker_upgrade.kit_shown` records each showing of the commands;
   - `docker_upgrade.accept_loss` records each lost object accepted;
-  - **Stage again** and **Release hold** keep `docker_upgrade.manage`.
+  - **Stage again** and **Release hold** keep `docker_upgrade.manage`. **Release without a way back** is audited as `docker_upgrade.kit_abandoned`, behind the same passkey as **Accept loss**.
 
   Staging, size and removal are on the server's Activity.
 - **CLI:** none for the kit. The CLI hands an upgrade to the panel today, and the kit follows it there. On the server, `dockwell kit check` and `kit/README` work offline.
@@ -448,6 +459,15 @@ What remains, each with its slice 0 investigation:
 4. **Checking the earlier `dockerd`'s flags and `daemon.json`** (finding 7). `dockerd --validate` would run a binary from the kit. Investigate whether it reads only the file, and whether a transient unit with no network, a read-only filesystem and no access to `/run` and Docker's data can run it safely. Recommendation: until shown, the report says "can't tell" for acceptance, as it does now.
 5. **Identity of volumes made before slice 1** (finding 5). They have no generation, and Docker can't add one. Recommendation: keep "unknown", and let them gain a generation when Dockwell next makes them anew. Investigate whether the backing directory's device and inode, taken together, are a safe enough identity to offer as "probably the same", and say no if they aren't.
 
+**Carried into the slices from the final review.** Each is a requirement on the slice that builds it, with a test:
+
+- dnf: check each RPM's signature by the signer's full fingerprint, not `rpm -K` alone; keep every upstream package key offline in the kit; set the repository check options explicitly; test an absent vendor key and a rotated one.
+- RPM scriptlet failures, `%post` included, are warnings to RPM: capture each scriptlet's result, and report "can't tell" where configuration can't be shown complete. `.rpmnew` and `.rpmsave` are both handled.
+- The simulation and the install run under the package manager's lock, revalidated inside it, and an offline command holds the kit against release, **Stage again** and cleanup while it runs.
+- Publishing a kit fsyncs every file and directory, renames, then fsyncs the parent, before staging is acknowledged. Replacing a damaged kit follows the same steps.
+- The report's example lines say "may" where completion wasn't observed: a shared anonymous volume can survive, a migration can be skipped, and `systemctl cat` shows files on disk, not loaded units.
+- The index digest is a staging receipt bound to the approved manifest. **Stage again** writes a new receipt and makes the old commands stale.
+
 ## Alternatives considered
 
 - **The first draft's in-place Go back** (tested version pairs, kept earlier packages, preconditions, the upgrade's runner in reverse). Round 1 showed:
@@ -459,7 +479,7 @@ What remains, each with its slice 0 investigation:
   - a held server the runner wouldn't admit a second change on.
 - **Round 1's offline `dpkg -i` and `rpm -Uvh` commands:** `dpkg` doesn't check dependencies on a downgrade, and `Replaces` can take files from another package. `rpm` can't reinstall the same version with `--oldpackage`, and `Obsoletes` can erase packages. A package manager from a repository made only of the kit resolves all of that within an allowed delta.
 - **Installing the upgrade from the internet and staging the kit beside it:** the bytes approved and the bytes installed could differ by a signed republication. Installing from the kit makes them the same files.
-- **Trusting a volume's name and `CreatedAt`:** the time is a directory's ctime in whole seconds, and a volume made again in the same second passes. A label only Dockwell sets at creation can't be reused.
+- **Trusting a volume's name and `CreatedAt`:** the time is a directory's ctime in whole seconds, and a volume made again in the same second passes. A label can be copied: Docker accepts any labels a caller sets when it makes a volume ([volume_routes.go](https://github.com/moby/moby/blob/v28.5.2/api/server/router/volume/volume_routes.go#L119-L125)), so the generation is only evidence alongside the backing device and mount source. Where a remake by something other than Dockwell can't be excluded, identity is "unknown".
 - **No change at all,** as ADR 0140 leaves it: a held server with an `apt-get` or `dnf history undo` line that depends on the repository and says nothing of the risk.
 - **Keeping only the earlier set:** then finishing an upgrade whose target version is withdrawn mid-hold is impossible.
 - **Restore the server from a provider snapshot:** Dockwell doesn't hold whole-server images, and a snapshot loses everything written since. Where one exists it's a last resort, outside Dockwell.
