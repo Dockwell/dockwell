@@ -1055,9 +1055,6 @@ func session(ctx context.Context, cfg Config) (err error) {
 	if addr := peer.Load(); addr != nil {
 		parent = networkkind.WithControlPeer(parent, *addr)
 	}
-	if cfg.drains != nil {
-		go cfg.drains.report(ctx, send)
-	}
 	calls := newCalls(parent, cfg, send, key)
 	recvErr := make(chan error, 1)
 	received := make(chan struct{})
@@ -1191,11 +1188,16 @@ func session(ctx context.Context, cfg Config) (err error) {
 
 	// When the control plane ends the stream, Send only says EOF; the
 	// reason comes from Receive.
+	var reported time.Time
 	sendStats := func() error {
 		stats := cfg.Collector.Stats(ctx, time.Now())
 		stats.Interval = durationpb.New(interval)
 		calls.rememberInventorySamples(stats)
 		err := send(&agentv1.ConnectRequest{Message: &agentv1.ConnectRequest_Stats{Stats: stats}})
+		if err == nil && cfg.drains != nil && time.Since(reported) >= 30*time.Second {
+			err = cfg.drains.report(send)
+			reported = time.Now()
+		}
 		if !errors.Is(err, io.EOF) {
 			return err
 		}

@@ -14,10 +14,11 @@ import (
 // One watcher wakes all idle drains. It carries no records. A missed event,
 // unavailable inotify or a 257th folder only delays a scan until the timer.
 type drainWatch struct {
-	mu   sync.Mutex
-	file *os.File
-	dirs map[string]bool
-	wake chan struct{}
+	mu      sync.Mutex
+	workers sync.WaitGroup
+	file    *os.File
+	dirs    map[string]bool
+	wake    chan struct{}
 }
 
 func (w *drainWatch) add(ctx context.Context, dir string) {
@@ -34,7 +35,8 @@ func (w *drainWatch) add(ctx context.Context, dir string) {
 		w.file = os.NewFile(uintptr(fd), "log directories")
 		w.dirs = map[string]bool{}
 		w.wake = make(chan struct{})
-		go w.read(ctx, w.file)
+		f := w.file
+		w.workers.Go(func() { w.read(ctx, f) })
 	}
 	raw, err := w.file.SyscallConn()
 	if err != nil {
@@ -46,6 +48,10 @@ func (w *drainWatch) add(ctx context.Context, dir string) {
 		}
 	})
 }
+
+// Join after stopping both producers. The event buffer belongs to the
+// shared file reader and must be gone before its bytes can be reused.
+func (w *drainWatch) join() { w.workers.Wait() }
 
 func (w *drainWatch) read(ctx context.Context, f *os.File) {
 	// Wake an idle reader at most once per 100 ms, even during a flood.

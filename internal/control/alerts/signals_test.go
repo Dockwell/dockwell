@@ -14,6 +14,7 @@ import (
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/checks"
 	"github.com/dockwell/dockwell/internal/control/publish"
+	"github.com/dockwell/dockwell/internal/resource/alert"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
@@ -297,5 +298,45 @@ func TestADroppedCertificateNameRaisesCertificateFailedAlert(t *testing.T) {
 	}
 	if out, err := (&signals{e: &Evaluator{}}).droppedCertificates(t.Context()); out != nil || err != nil {
 		t.Fatalf("with nil DroppedCertificates: (%+v, %v)", out, err)
+	}
+}
+
+func TestDrainFailingAfterTenMinutes(t *testing.T) {
+	db, _ := storetest.Open(t, store.SQLite)
+	now := t0
+	if err := db.Update(t.Context(), func(tx *store.Tx) error {
+		return tx.CreateServer(t.Context(), store.Server{ID: "srv_2", Name: "west", CreatedAt: now, CertSerial: "x", CertNotAfter: now.Add(time.Hour)})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e := evaluator(&now)
+	e.DB = db
+	e.DrainFailures = func(context.Context) (map[string]string, error) {
+		return map[string]string{"drn_one/srv_2": "receiver"}, nil
+	}
+	r := rule{id: "alr_drain", name: "drain-failing"}
+	for _, d := range alert.Defaults() {
+		if d.Name == r.name {
+			r.spec = d.Rule
+		}
+	}
+	if r.spec.GetCondition() != resourcev1.AlertRule_CONDITION_DRAIN_FAILING {
+		t.Fatal("missing default")
+	}
+	for _, elapsed := range []time.Duration{0, 10*time.Minute - time.Second, 10 * time.Minute} {
+		now = t0.Add(elapsed)
+		s := &signals{e: e, now: e.Now()}
+		results, err := s.of(t.Context(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opens, _ := e.judge(r, results, nil, e.Now(), false)
+		if elapsed < 10*time.Minute {
+			if len(opens) > 0 {
+				t.Fatalf("opened after %v", elapsed)
+			}
+		} else if len(opens) != 1 || opens[0].Thing != "drain:drn_one/srv_2" || opens[0].Title != "receiver cannot send logs on west" {
+			t.Fatalf("after ten minutes: %v", opens)
+		}
 	}
 }

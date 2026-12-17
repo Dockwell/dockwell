@@ -75,7 +75,15 @@ func (d *drainManager) archiveBinding(id, dir string) error {
 
 func (d *drainManager) history(service string) ([]secretRevision, error) {
 	var h []secretRevision
-	err := d.store.OpenLocal(filepath.Join(d.dir, "masking", service), "masking", service, &h)
+	path := filepath.Join(d.dir, "masking", service)
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 256<<10 {
+		return nil, errors.New("invalid sealed masking history")
+	}
+	err = d.store.OpenLocal(path, "masking", service, &h)
 	return h, err
 }
 

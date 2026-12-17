@@ -23,6 +23,10 @@ import (
 func TestDrainPositions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "messages")
 	var reader logs.ExportReader
+	if !reader.Open(&drain.Memory{}) {
+		t.Fatal("reader did not fit")
+	}
+	defer reader.Close()
 	var pos logs.Position
 	var got []string
 	var gaps int
@@ -135,6 +139,10 @@ func TestDrainInterleavedFragments(t *testing.T) {
 	}
 	var pos logs.Position
 	var r logs.ExportReader
+	if !r.Open(&drain.Memory{}) {
+		t.Fatal("reader did not fit")
+	}
+	defer r.Close()
 	err := r.ReadFiles(t.Context(), path, pos, func(line logs.ExportLine) bool {
 		pos = line.Position
 		return false
@@ -144,11 +152,64 @@ func TestDrainInterleavedFragments(t *testing.T) {
 	}
 	var got []string
 	var restart logs.ExportReader
+	if !restart.Open(&drain.Memory{}) {
+		t.Fatal("reader did not fit")
+	}
+	defer restart.Close()
 	err = restart.ReadFiles(t.Context(), path, pos, func(line logs.ExportLine) bool {
 		got = append(got, string(line.Text))
 		return true
 	})
 	if err != nil || !slices.Equal(got, []string{"secret-value"}) {
 		t.Fatal(got, err)
+	}
+}
+
+func TestDrainReusedInode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "container-json.log")
+	write := func(stamp, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(`{"log":"`+text+`\n","stream":"stdout","time":"2026-01-01T00:00:`+stamp+`Z"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("01", "first")
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reader logs.ExportReader
+	if !reader.Open(&drain.Memory{}) {
+		t.Fatal("reader did not fit")
+	}
+	defer reader.Close()
+	var pos logs.Position
+	var lines []string
+	gaps := 0
+	read := func() {
+		t.Helper()
+		if err := reader.ReadFiles(t.Context(), path, pos, func(line logs.ExportLine) bool {
+			if line.Gap {
+				gaps++
+			}
+			pos = line.Position
+			lines = append(lines, string(line.Text))
+			return true
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read()
+	// Reuse the very same inode, path, size and offset. Only the logical
+	// identity distinguishes the old record from the replacement.
+	write("02", "other")
+	after, err := os.Stat(path)
+	if err != nil || !os.SameFile(before, after) || before.Size() != after.Size() {
+		t.Fatal("fixture did not reuse the old physical hint", err)
+	}
+	read()
+	read()
+	if gaps != 1 || !slices.Equal(lines, []string{"first", "other"}) {
+		t.Fatal(lines, gaps)
 	}
 }

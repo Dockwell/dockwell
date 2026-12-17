@@ -13,3 +13,5 @@ type drainWatch struct{}
 
 func (*drainWatch) add(context.Context, string)   {}
 func (*drainWatch) wait(ctx context.Context) bool { return sleep(ctx, time.Second) }
+
+func (*drainWatch) join() {}

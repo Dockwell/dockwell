@@ -4,6 +4,7 @@ package system
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
@@ -246,28 +246,34 @@ func (r *Reader) feedFile(ctx context.Context, h *journalHub) error {
 	}
 	path := filepath.Join(root, "var", "log", "messages")
 	var f *os.File
-	var ino uint64
+	var identity os.FileInfo
 	var at int64
+	var prefix [256]byte
+	var fingerprint [sha256.Size]byte
+	var length int
+	remember := func() {
+		length, _ = f.ReadAt(prefix[:min(at, int64(len(prefix)))], 0)
+		fingerprint = sha256.Sum256(prefix[:length])
+	}
 	open := func(fromEnd bool) error {
+		next, err := os.Open(path) //nolint:gosec // the server's own syslog file, below the stand's root in a test
+		if err != nil {
+			return err
+		}
+		fi, err := next.Stat()
+		if err != nil {
+			_ = next.Close()
+			return err
+		}
 		if f != nil {
 			_ = f.Close()
 		}
-		var err error
-		f, err = os.Open(path) //nolint:gosec // G304: the server's own syslog file, below the stand's root in a test
-		if err != nil {
-			return err
-		}
-		fi, err := f.Stat()
-		if err != nil {
-			return err
-		}
-		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-			ino = st.Ino
-		}
+		f, identity = next, fi
 		at = 0
 		if fromEnd {
 			at = fi.Size()
 		}
+		remember()
 		return nil
 	}
 	if err := open(true); err != nil {
@@ -277,23 +283,7 @@ func (r *Reader) feedFile(ctx context.Context, h *journalHub) error {
 	year := time.Now().Year()
 	var rest []byte
 	buf := make([]byte, 64<<10)
-	tick := time.NewTicker(filePoll)
-	defer tick.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-tick.C:
-		}
-		if fi, err := os.Stat(path); err == nil {
-			st, ok := fi.Sys().(*syscall.Stat_t)
-			if ok && st.Ino != ino || fi.Size() < at {
-				if err := open(false); err != nil {
-					continue
-				}
-				rest = rest[:0]
-			}
-		}
+	read := func() {
 		for {
 			n, err := f.ReadAt(buf, at)
 			at += int64(n)
@@ -314,6 +304,36 @@ func (r *Reader) feedFile(ctx context.Context, h *journalHub) error {
 			}
 			if n == 0 || errors.Is(err, io.EOF) || err != nil {
 				break
+			}
+		}
+		if length < len(prefix) {
+			remember()
+		}
+	}
+	tick := time.NewTicker(filePoll)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-tick.C:
+		}
+		// Check the held descriptor before switching names. A copytruncate
+		// can grow beyond the old offset between two polls. Compare only
+		// bytes already consumed, so appending to a short file is safe.
+		if fi, err := f.Stat(); err == nil {
+			n, _ := f.ReadAt(prefix[:length], 0)
+			if fi.Size() < at || n != length || sha256.Sum256(prefix[:n]) != fingerprint {
+				h.send(logs.JournalEntry{Gap: true})
+				at, length = 0, 0
+				rest = rest[:0]
+			}
+		}
+		read()
+		if fi, err := os.Stat(path); err == nil && !os.SameFile(identity, fi) {
+			if err := open(false); err == nil {
+				rest = rest[:0]
+				read()
 			}
 		}
 	}
@@ -369,7 +389,7 @@ func (r *Reader) FollowJournal(ctx context.Context, unit, after string, each fun
 			if len(seen) > 0 && seen[e.Line.GetCursor()] {
 				continue
 			}
-			if unit != "" && !aboutUnit(e, unit) {
+			if !e.Gap && unit != "" && !aboutUnit(e, unit) {
 				continue
 			}
 			e.Dropped, dropped = dropped, 0

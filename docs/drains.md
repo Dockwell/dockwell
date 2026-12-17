@@ -51,4 +51,6 @@ Every server that sends holds a sealed copy of the ingest key. During a control 
 
 Before cutting lines to 16 KiB the agent replaces known secret values of at least eight bytes with `[masked]`. It matches the producing revision and the one before it, including JSON escapes and URL encoding. It skips a line it cannot reassemble within 64 KiB. If a container has no trusted binding or its values are no longer available, redeploy the service.
 
+A service keeps masking history only while an approved drain covers it. If its secrets rotated before the first approval, the agent may have only the current revision. It holds back that container’s logs. Redeploy the service so the agent can mask both the new values and their predecessors. Older containers with missing history stay blocked.
+
 Short values, partial values, other encodings such as base64, values split across lines and secrets the app generates itself may go through unchanged. Personal data can appear in logs. Keep it out of application output. See the [log threat model](security/logs.md).

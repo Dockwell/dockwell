@@ -8,29 +8,55 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
-func field(dst []byte, n protowire.Number, value []byte) []byte {
-	return protowire.AppendBytes(protowire.AppendTag(dst, n, protowire.BytesType), value)
+// Length-delimited messages are sized first so even a wide log line
+// needs no scratch buffers outside the reserved batch.
+func size(n int) int { return 1 + protowire.SizeBytes(n) } // all tags here are one byte
+
+func header(dst []byte, n protowire.Number, length int) []byte {
+	return protowire.AppendVarint(protowire.AppendTag(dst, n, protowire.BytesType), uint64(length)) //nolint:gosec // length of a bounded field
 }
 
-func attr(dst []byte, n protowire.Number, key, value string) []byte {
-	kv := field(nil, 1, []byte(key))
-	return field(dst, n, field(kv, 2, field(nil, 1, []byte(value))))
+func field(dst []byte, n protowire.Number, value string) []byte {
+	return protowire.AppendString(protowire.AppendTag(dst, n, protowire.BytesType), value)
+}
+
+func attrSize(a [2]string) int {
+	return size(len(a[0])) + size(size(len(a[1])))
+}
+
+func attrsSize(attrs [][2]string) int {
+	var total int
+	for _, a := range attrs {
+		total += size(attrSize(a))
+	}
+	return total
+}
+
+func appendAttrs(dst []byte, n protowire.Number, attrs [][2]string) []byte {
+	for _, a := range attrs {
+		dst = header(dst, n, attrSize(a))
+		dst = field(dst, 1, a[0])
+		dst = header(dst, 2, size(len(a[1])))
+		dst = field(dst, 1, a[1])
+	}
+	return dst
 }
 
 // Append adds one ResourceLogs entry to an ExportLogsServiceRequest.
 func Append(dst []byte, at, severity uint64, level, text string, resource, attributes [][2]string) []byte {
-	var res []byte
-	for _, a := range resource {
-		res = attr(res, 1, a[0], a[1])
-	}
-	rec := protowire.AppendFixed64(protowire.AppendTag(nil, 1, protowire.Fixed64Type), at)
-	rec = protowire.AppendVarint(protowire.AppendTag(rec, 2, protowire.VarintType), severity)
-	rec = field(rec, 3, []byte(level))
-	rec = field(rec, 5, field(nil, 1, []byte(text)))
-	for _, a := range attributes {
-		rec = attr(rec, 6, a[0], a[1])
-	}
-	return field(dst, 1, field(field(nil, 1, res), 2, field(nil, 2, rec)))
+	res := attrsSize(resource)
+	rec := 9 + 1 + protowire.SizeVarint(severity) + size(len(level)) + size(size(len(text))) + attrsSize(attributes)
+	dst = header(dst, 1, size(res)+size(size(rec))) // ResourceLogs
+	dst = header(dst, 1, res)
+	dst = appendAttrs(dst, 1, resource)
+	dst = header(dst, 2, size(rec)) // ScopeLogs
+	dst = header(dst, 2, rec)
+	dst = protowire.AppendFixed64(protowire.AppendTag(dst, 1, protowire.Fixed64Type), at)
+	dst = protowire.AppendVarint(protowire.AppendTag(dst, 2, protowire.VarintType), severity)
+	dst = field(dst, 3, level)
+	dst = header(dst, 5, size(len(text)))
+	dst = field(dst, 1, text)
+	return appendAttrs(dst, 6, attributes)
 }
 
 // Rejected returns the count in partial_success. Malformed responses cannot

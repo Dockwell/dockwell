@@ -262,7 +262,8 @@ run() {
   # It runs with tasks scheduled, as a server that has some does.
   mkdir -p "$dir/agent.d/agent/tasks"
   tasks_json "$api" >"$dir/agent.d/agent/tasks/tasks.json"
-  export DOCKER_HOST="unix://$dir/docker/docker.sock" SSL_CERT_FILE="$work/receiver/ca.pem"
+  export DOCKER_HOST="unix://$dir/docker/docker.sock"
+  if [[ ${BUDGET_DRAINS:-1} == 1 ]]; then export SSL_CERT_FILE="$work/receiver/ca.pem"; fi
   "$dir/agent" run --data-dir "$dir/agent.d" --log-format json >"$dir/agent.log" 2>&1 &
   agent=$!
   echo "$agent" >>"$work/pids"
@@ -279,7 +280,7 @@ run() {
     "$dir/control" environments create telemetry --yes &&
     "$dir/control" services create exporter --on "budgets-agent-$k" --environment telemetry --app-image fixture/app:1 --yes
   } >>"$dir/connections.log" 2>&1 || fail "$k" "could not start the idle container"
-  if ((k < runs)); then
+  if ((k < runs)) && [[ ${BUDGET_DRAINS:-1} == 1 ]]; then
     {
       "$dir/control" connections create receiver --kind loki --loki-url "$sink/loki/api/v1/push" --reach every --yes &&
       "$dir/control" drains create idle --connection receiver --environment telemetry --yes
@@ -322,13 +323,19 @@ else
 fi
 # Only this branch gets the drain. The overlay changes the synthetic
 # TLS receiver's final socket address and leaves the release build untouched.
-scripts/drain-stand.sh "$work/receiver" agent
-agent_bin="$work/receiver/dockwell-agent"
+if [[ ${BUDGET_DRAINS:-1} == 1 ]]; then
+  scripts/drain-stand.sh "$work/receiver" agent
+  agent_bin="$work/receiver/dockwell-agent"
+else
+  echo "budgets: no drains configured on either build"
+fi
 go build -o "$work/logload" ./scripts/logload
-python3 scripts/drain-sink.py "$work/receiver" >"$work/sink" &
-echo "$!" >>"$work/pids"
-for _ in $(seq 100); do [[ -s "$work/sink" ]] && break; sleep 0.1; done
-sink=$(cat "$work/sink")
+if [[ ${BUDGET_DRAINS:-1} == 1 ]]; then
+  python3 scripts/drain-sink.py "$work/receiver" >"$work/sink" &
+  echo "$!" >>"$work/pids"
+  for _ in $(seq 100); do [[ -s "$work/sink" ]] && break; sleep 0.1; done
+  sink=$(cat "$work/sink")
+fi
 # Runs 0 to runs - 1 are this build's, and the next as many the baseline's.
 this_jobs=()
 base_jobs=()

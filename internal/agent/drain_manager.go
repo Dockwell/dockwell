@@ -23,6 +23,7 @@ import (
 	v "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/agent/desired"
 	"github.com/dockwell/dockwell/internal/agent/logs"
+	"github.com/dockwell/dockwell/internal/agent/pageout"
 	"github.com/dockwell/dockwell/internal/delivery"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/drain"
@@ -37,11 +38,12 @@ type drainManager struct {
 	docker            *docker.Client
 	store             *desired.Store
 	archive           *logs.Archive
+	memory            drain.Memory
 	zip               drain.Compressor
 	reader            logs.ExportReader
 	watch             drainWatch
 	panel             *logs.Reader
-	api               map[string]bool
+	api               map[string]bool // drain/container slot -> TTY framing
 	reading           sync.Mutex
 	replace           sync.Mutex
 	stop              context.CancelFunc
@@ -67,7 +69,7 @@ func newDrains(ctx context.Context, cfg Config) *drainManager {
 		return nil
 	}
 	d := &drainManager{ctx: ctx, dir: cfg.Dir, server: cfg.Identity.ServerID, host: cfg.Identity.ServerName, control: cfg.Identity.URL, docker: cfg.Docker, store: cache}
-	d.meshReady = cfg.Mesh == nil || cache.OpenLocal(d.path("mesh"), "mesh", d.server, &d.mesh) == nil
+	d.meshReady = cfg.Mesh == nil
 	cfg.RunControl.Bind = d.bind
 	cfg.RunControl.Unbind = d.unbind
 	if rd, ok := cfg.Logs.(*logs.Reader); ok && rd.Archive != nil {
@@ -78,6 +80,9 @@ func newDrains(ctx context.Context, cfg Config) *drainManager {
 	var snap drainSnapshot
 	if cache.OpenLocal(d.path("grant"), "grant", d.server, &snap) == nil {
 		if snap.Expires > time.Now().Unix() {
+			if cfg.Mesh != nil {
+				d.meshReady = cache.OpenLocal(d.path("mesh"), "mesh", d.server, &d.mesh) == nil
+			}
 			_ = d.install(snap)
 		} else {
 			_ = os.Remove(d.path("grant"))
@@ -89,10 +94,21 @@ func (d *drainManager) path(name string) string { return filepath.Join(d.dir, "d
 func (d *drainManager) close() {
 	d.replace.Lock()
 	defer d.replace.Unlock()
+	d.stopWorkers()
+}
+
+// Workers release their own batches. The shared reader and compressor
+// outlive a single worker, including one stopped on authentication.
+func (d *drainManager) stopWorkers() {
 	if d.stop != nil {
 		d.stop()
 		d.workers.Wait()
+		d.watch.join()
+		d.stop = nil
 	}
+	d.active = nil
+	d.reader.Close()
+	d.zip.Reset()
 }
 
 func (d *drainManager) grant(key *delivery.Key, g *a.DrainGrant) error {
@@ -126,22 +142,40 @@ func (d *drainManager) grant(key *delivery.Key, g *a.DrainGrant) error {
 func (d *drainManager) install(snap drainSnapshot) error {
 	d.replace.Lock()
 	defer d.replace.Unlock()
-	if d.stop != nil {
-		d.stop()
-		d.workers.Wait()
+	// Provisioning a server and unsealing the initial histories touches
+	// code the steady-state reader never uses. Reclaim those executable
+	// pages once the grant burst settles, as for other agent transfers.
+	if len(snap.Grants) > 0 {
+		defer pageout.Hold()()
 	}
+	// An empty replacement is also sent to servers that have never had a
+	// drain. A probe still needs the control exclusions. After a restart,
+	// leftover cursors or history must be forgotten even without a grant.
+	if len(snap.Grants) == 0 && d.stop == nil && d.generation == 0 {
+		if _, err := os.Stat(d.path("")); errors.Is(err, os.ErrNotExist) {
+			d.mu.Lock()
+			d.bounds = snap.Control
+			d.mu.Unlock()
+			return nil
+		}
+	}
+	d.stopWorkers()
 	if d.panel != nil {
 		d.panel.Exporting(len(snap.Grants) > 0)
 	}
-	d.api = map[string]bool{}
+	d.api = nil
 	d.generation++
 	gen := d.generation
 	if err := os.Remove(d.path("grant")); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	d.mu.Lock()
-	d.allowed = map[string]bool{}
-	d.statuses = map[string]*v.DrainStatus{}
+	d.allowed, d.statuses = nil, nil
+	if len(snap.Grants) != 0 {
+		d.allowed = map[string]bool{}
+		d.statuses = map[string]*v.DrainStatus{}
+		d.api = map[string]bool{}
+	}
 	d.bounds = slices.Clone(snap.Control)
 	for _, g := range snap.Grants {
 		for _, allow := range g.Spec.GetAllow() {
@@ -149,6 +183,9 @@ func (d *drainManager) install(snap drainSnapshot) error {
 				d.allowed[allow.GetService()] = true
 			}
 		}
+	}
+	if len(d.allowed) > 0 && d.mesh != nil {
+		d.meshReady = d.store.SealLocal(d.path("mesh"), "mesh", d.server, d.mesh) == nil
 	}
 	// Seed a newly approved service only from its authenticated desired
 	// record. Older containers cannot borrow the current revision's values.
@@ -170,7 +207,14 @@ func (d *drainManager) install(snap drainSnapshot) error {
 							values = append(values, v)
 						}
 					}
-					if err = d.rememberSecrets(drainBinding{Service: rec.ResourceID, Revision: int(rec.Revision)}, values, time.Now()); err != nil {
+					// A first grant cannot reconstruct the predecessor of an
+					// already rotated secret. Keep this revision as the seed
+					// for the next deploy but refuse its own logs.
+					seed := secretRevision{Revision: int(rec.Revision), At: time.Now(), Values: values}
+					if seed.Revision > 1 {
+						seed.Previous = seed.Revision - 1
+					}
+					if err = d.writeHistory(rec.ResourceID, []secretRevision{seed}); err != nil {
 						d.mu.Unlock()
 						return err
 					}
@@ -213,6 +257,7 @@ func (d *drainManager) install(snap drainSnapshot) error {
 		if gen != d.generation {
 			return
 		}
+		d.stopWorkers()
 		_ = os.Remove(d.path("grant"))
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -230,27 +275,21 @@ func (d *drainManager) install(snap drainSnapshot) error {
 	return nil
 }
 
-func (d *drainManager) report(ctx context.Context, send func(*a.ConnectRequest) error) {
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-	for {
-		d.mu.Lock()
-		var list []*v.DrainStatus
-		for _, st := range d.statuses {
-			list = append(list, proto.CloneOf(st))
-		}
-		d.mu.Unlock()
-		for _, st := range list {
-			if send(&a.ConnectRequest{Message: &a.ConnectRequest_DrainStatus{DrainStatus: st}}) != nil {
-				return
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
+// Report on the existing stats heartbeat. An unplaced server owns no
+// drain reporting goroutine, timer or status buffers.
+func (d *drainManager) report(send func(*a.ConnectRequest) error) error {
+	d.mu.Lock()
+	var list []*v.DrainStatus
+	for _, st := range d.statuses {
+		list = append(list, proto.CloneOf(st))
+	}
+	d.mu.Unlock()
+	for _, st := range list {
+		if err := send(&a.ConnectRequest{Message: &a.ConnectRequest_DrainStatus{DrainStatus: st}}); err != nil {
+			return err
 		}
 	}
+	return nil
 }
 
 func hostPrefix(ip netip.Addr) netip.Prefix {
@@ -286,8 +325,10 @@ func (d *drainManager) updateMesh(m *a.MeshDesired) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	// Checks need the current exclusions even on an unplaced server.
+	// Only an offline runner needs to recover them from disk.
 	d.mesh = values
-	d.meshReady = d.store.SealLocal(d.path("mesh"), "mesh", d.server, values) == nil
+	d.meshReady = len(d.allowed) == 0 || d.store.SealLocal(d.path("mesh"), "mesh", d.server, values) == nil
 }
 
 func (d *drainManager) policy() netguard.DrainPolicy {
@@ -352,9 +393,7 @@ func (c *calls) checkDrain(ctx context.Context, call *a.DrainCheckCall) (*a.Drai
 		return nil, err
 	}
 	result := d.probe(ctx, spec)
-	if result.GetPassed() && !result.GetPrivate() {
-		d.unblock(spec)
-	}
+	d.checked(spec, result)
 	return result, nil
 }
 
@@ -380,7 +419,18 @@ func (d *drainManager) probe(ctx context.Context, spec *r.ConnectionSpec) *a.Dra
 		}
 		private = private || netguard.ForbiddenAtDial(ip, netguard.Options{}) != ""
 	}
+	if !d.memory.Take(drain.TLSBytes) {
+		return &a.DrainCheckResult{Code: "limit"}
+	}
+	defer d.memory.Give(drain.TLSBytes)
+	// A private check may authenticate only against a current, approved
+	// grant with exactly these credentials. Keep Private set even after
+	// success so another plan still has to request approval.
+	var approved context.Context
 	if private {
+		approved = d.privateGrant(spec)
+	}
+	if private && approved == nil {
 		port := u.Port()
 		if port == "" {
 			port = "443"
@@ -396,23 +446,60 @@ func (d *drainManager) probe(ctx context.Context, spec *r.ConnectionSpec) *a.Dra
 		}
 		return &a.DrainCheckResult{Passed: true, Private: true, Code: "private"}
 	}
-	sender := drain.Sender{Spec: spec, Client: drain.Client(policy.Dialer(false)), Zip: &d.zip}
+	if approved != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		stop := context.AfterFunc(approved, cancel)
+		defer stop()
+		if approved.Err() != nil {
+			return fail
+		}
+	}
+	sender := drain.Sender{Spec: spec, Client: drain.Client(policy.Dialer(private)), Zip: &d.zip, Memory: &d.memory}
 	defer sender.Client.CloseIdleConnections()
 	result := sender.Check(ctx)
-	return &a.DrainCheckResult{Passed: result.Sent == 1, Code: result.Code, Reads: result.Reads, Legacy: result.Legacy}
+	if private && result.Sent == 1 {
+		result.Code = "accepted"
+	}
+	return &a.DrainCheckResult{Passed: result.Sent == 1, Private: private, Code: result.Code, Reads: result.Reads, Legacy: result.Legacy}
 }
 
-// unblock releases an authentication stop only for the exact connection
-// that passed. A probe typed with a different key cannot resume an export.
-func (d *drainManager) unblock(spec *r.ConnectionSpec) {
+func (d *drainManager) privateGrant(spec *r.ConnectionSpec) context.Context {
 	d.replace.Lock()
 	defer d.replace.Unlock()
+	if d.active == nil || d.active.Err() != nil {
+		return nil
+	}
+	var snap drainSnapshot
+	if d.store.OpenLocal(d.path("grant"), "grant", d.server, &snap) != nil || snap.Expires <= time.Now().Unix() {
+		return nil
+	}
+	for _, g := range snap.Grants {
+		if g.Spec.GetPrivateDestination() && proto.Equal(g.Connection, spec) {
+			return d.active
+		}
+	}
+	return nil
+}
+
+// A successful check must have received a real acknowledgement with the
+// saved key. A private TLS-only probe proves nothing about authentication.
+func (d *drainManager) checked(spec *r.ConnectionSpec, result *a.DrainCheckResult) {
+	if !result.GetPassed() || result.GetPrivate() && result.GetCode() != "accepted" {
+		return
+	}
+	d.replace.Lock()
+	defer d.replace.Unlock()
+	if d.active == nil || d.active.Err() != nil {
+		return
+	}
 	var snap drainSnapshot
 	if d.store.OpenLocal(d.path("grant"), "grant", d.server, &snap) != nil || snap.Expires <= time.Now().Unix() {
 		return
 	}
 	for _, g := range snap.Grants {
-		if !proto.Equal(spec, g.Connection) {
+		if !proto.Equal(spec, g.Connection) || result.GetPrivate() && !g.Spec.GetPrivateDestination() {
 			continue
 		}
 		d.mu.Lock()

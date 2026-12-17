@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -22,7 +23,8 @@ import (
 
 func TestWire(t *testing.T) {
 	rec := Record{At: 123, Level: "error", Text: "message", Service: "api", Project: "shop", Environment: "prod", UID: "id", Stream: "stdout"}
-	b := &Batch{}
+	b := NewBatch(&Memory{}, false)
+	defer b.Close()
 	if !b.Append(rec) {
 		t.Fatal("record refused")
 	}
@@ -35,7 +37,7 @@ func TestWire(t *testing.T) {
 	if row.GetResource().GetAttributes()[0].GetValue().GetStringValue() != "api" || line.GetTimeUnixNano() != 123 || line.GetBody().GetStringValue() != "message" || line.GetSeverityNumber() != 17 || line.GetAttributes()[0].GetValue().GetStringValue() != "id" {
 		t.Fatal("bad OTLP record")
 	}
-	b = &Batch{Loki: true}
+	b.Reset(true, false)
 	for range 2 {
 		b.Append(rec)
 	}
@@ -126,5 +128,81 @@ func TestNoRedirect(t *testing.T) {
 	s := Sender{Spec: &r.ConnectionSpec{Loki: &r.ConnectionLoki{Url: server.URL}}, Client: client, Zip: &Compressor{}}
 	if !s.Check(t.Context()).Retry {
 		t.Fatal("redirect accepted")
+	}
+}
+
+func TestDrainBudget(t *testing.T) {
+	var mem Memory
+	if (&Batch{}).Append(Record{Text: "not reserved"}) {
+		t.Fatal("accepted a line without a reservation")
+	}
+	a, b := NewBatch(&mem, false), NewBatch(&mem, false)
+	if a == nil || b == nil {
+		t.Fatal("two batches did not fit")
+	}
+	if a.raw != nil || a.wire != nil || a.receipt != nil || a.ends != nil {
+		t.Fatal("idle batch materialized its buffers")
+	}
+	var zip Compressor
+	a.Reset(true, false)
+	raw := strings.Repeat("\x01", 16<<10)
+	for a.Append(Record{At: 123, Text: raw, Level: "info"}) {
+	}
+	if a.Len() == 0 || cap(a.raw) > MaxPayload || cap(a.wire) > MaxPayload {
+		t.Fatal("grew beyond reservation")
+	}
+	n := int(Budget - mem.Used())
+	if !mem.Take(n) || mem.Take(1) || NewBatch(&mem, true) != nil {
+		t.Fatal("budget overflow")
+	}
+	if _, err := zip.encode(a, a.raw, true); !errors.Is(err, errBudget) {
+		t.Fatal("unreserved compressor", err)
+	}
+	mem.Give(n)
+	if _, err := zip.encode(a, a.raw, true); err != nil {
+		t.Fatal(err)
+	}
+	if mem.Used() > Budget {
+		t.Fatal("over budget")
+	}
+	a.Close()
+	b.Close()
+	zip.Reset()
+	if mem.Used() != 0 {
+		t.Fatal("memory leak", mem.Used())
+	}
+}
+
+func TestDrainEncodingUsesReservedBatch(t *testing.T) {
+	b := NewBatch(&Memory{}, false)
+	defer b.Close()
+	rec := Record{At: 123, Level: "warn", Text: strings.Repeat("\x00\n\"\\界x", 2048), Service: "api", UID: "id", Stream: "stdout"}
+	for _, isLoki := range []bool{false, true} {
+		allocs := testing.AllocsPerRun(10, func() {
+			b.Reset(isLoki, false)
+			if !b.Append(rec) {
+				t.Fatal("wide record refused")
+			}
+		})
+		if allocs != 0 {
+			t.Fatalf("Loki=%t, got %g extra allocations per append", isLoki, allocs)
+		}
+		var text string
+		if isLoki {
+			var stream loki.Stream
+			if err := json.Unmarshal(b.raw, &stream); err != nil {
+				t.Fatal(err)
+			}
+			text, _ = stream.Values[0][1].(string)
+		} else {
+			var data logs.LogsData
+			if err := proto.Unmarshal(b.raw, &data); err != nil {
+				t.Fatal(err)
+			}
+			text = data.GetResourceLogs()[0].GetScopeLogs()[0].GetLogRecords()[0].GetBody().GetStringValue()
+		}
+		if text != rec.Text {
+			t.Fatal("escaped record changed")
+		}
 	}
 }

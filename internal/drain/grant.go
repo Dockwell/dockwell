@@ -46,10 +46,5 @@ func Unpack(s string, m proto.Message) error {
 	return proto.Unmarshal(b, m)
 }
 
-// Admits reserves bounded, shared readers, gzip state and matchers once,
-// then both wire buffers and the TLS connection for each destination.
-func Admits(count int) bool {
-	const shared = (128 + 128 + 1280 + 512 + 512) << 10
-	const perDrain = 2*MaxPayload + 64<<10
-	return count >= 0 && count <= MaxDrains && shared+count*perDrain <= Budget
-}
+// Admits bounds placements. Runtime buffer ownership is enforced by Memory.
+func Admits(count int) bool { return count >= 0 && count <= MaxDrains }

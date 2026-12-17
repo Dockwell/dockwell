@@ -15,6 +15,8 @@ export async function drainsFlow(
 ) {
   const received: string[] = [];
   let stopped = false;
+  let refuseKey = false;
+  let refused = 0;
   const sink = createServer(
     { key: readFileSync(join(dir, "key.pem")), cert: readFileSync(join(dir, "ca.pem")) },
     (req, res) => {
@@ -24,6 +26,12 @@ export async function drainsFlow(
       }
       if (req.method === "GET") {
         res.writeHead(403).end();
+        return;
+      }
+      if (refuseKey) {
+        refused++;
+        req.resume();
+        res.writeHead(401).end();
         return;
       }
       const chunks: Buffer[] = [];
@@ -87,6 +95,22 @@ export async function drainsFlow(
       .first()
       .waitFor({ timeout: 60000 });
     await shoot(page, "drain-sending");
+
+    // A 401 holds the cursor through subsequent writes. Checking the saved
+    // connection successfully resumes it without a new connection revision.
+    refuseKey = true;
+    await post("/print", "INFO held-for-key\n");
+    await wait(() => refused > 0);
+    await post("/print", "INFO after-refusal\n");
+    const section = page.getByRole("region", { name: "Log and metric drains" });
+    await section.getByText(/Key refused/).waitFor({ timeout: 75000 });
+    if (refused !== 1) throw new Error("the agent retried a refused key");
+    refuseKey = false;
+    await section.getByRole("button", { name: "Manage" }).click();
+    await page.getByText("Check passed", { exact: true }).waitFor({ timeout: 15000 });
+    await wait(() => received.some((line) => line.includes("after-refusal")));
+    if (received.filter((line) => line.includes("held-for-key")).length !== 1)
+      throw new Error("the saved-key check skipped or repeated the held record");
   } catch (err) {
     console.error((await page.locator("body").innerText()).slice(-1700));
     throw err;

@@ -67,9 +67,13 @@ func Endpoint(c *r.ConnectionSpec) string {
 // Batch is a bounded wire payload. Offsets allow one split without retaining
 // a second set of log records.
 type Batch struct {
-	raw          []byte
-	ends         []int
-	Loki, Legacy bool
+	mem           *Memory
+	charge        int
+	size, records int
+	wire, receipt []byte
+	raw           []byte
+	ends          []int
+	Loki, Legacy  bool
 }
 
 // Len counts the records.
@@ -77,11 +81,26 @@ func (b *Batch) Len() int { return len(b.ends) }
 
 // Append refuses a record that would overflow the batch.
 func (b *Batch) Append(v Record) bool {
-	if b.Len() >= MaxRecords {
+	if b.mem == nil || b.Len() >= b.records {
+		return false
+	}
+	// Bound the largest representation before append can grow past the
+	// reservation. JSON may escape any byte as six bytes. Metadata has
+	// fixed names and bounded IDs, but include every variable input.
+	metadata := len(v.Service) + len(v.Project) + len(v.Environment) + len(v.Host) + len(v.HostID) + len(v.Container) + len(v.Name) + len(v.Image) + len(v.Level) + len(v.Stream) + len(v.Replica) + len(v.Revision) + len(v.UID)
+	if v.Check {
+		metadata += len(v.UID)
+	}
+	need := 1024 + metadata + len(v.Text)
+	if b.Loki {
+		need = 1024 + 6*metadata + loki.QuotedSize(v.Text)
+	}
+	if need > b.size-len(b.raw) {
 		return false
 	}
 	if b.raw == nil {
-		b.raw = make([]byte, 0, MaxPayload)
+		b.raw = make([]byte, 0, b.size)
+		b.ends = make([]int, 0, b.records)
 	}
 	dst := b.raw
 	if b.Loki {
@@ -161,40 +180,80 @@ func Delay(attempt int, after string, now time.Time) time.Duration {
 
 // Compressor is shared by all destinations on the agent.
 type Compressor struct {
-	mu sync.Mutex
-	w  *gzip.Writer
+	mu  sync.Mutex
+	w   *gzip.Writer
+	mem *Memory
 }
 
-func (z *Compressor) encode(raw []byte, isLoki, compress bool) ([]byte, error) {
-	var out bytes.Buffer
+// Reset lets go of the flate workspace after the last export stops.
+func (z *Compressor) Reset() {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	z.w = nil
+	if z.mem != nil {
+		z.mem.Give(compressorBytes)
+		z.mem = nil
+	}
+}
+
+// fixedOutput never grows its backing storage. The extra space left at
+// batch close covers the gzip framing of an incompressible payload.
+type fixedOutput []byte
+
+func (o *fixedOutput) Write(p []byte) (int, error) {
+	if len(p) > cap(*o)-len(*o) {
+		return 0, io.ErrShortBuffer
+	}
+	*o = append(*o, p...)
+	return len(p), nil
+}
+
+var errBudget = errors.New("drain memory limit reached")
+
+func (z *Compressor) encode(b *Batch, raw []byte, compress bool) ([]byte, error) {
+	if b.mem == nil {
+		return nil, errBudget
+	}
+	if b.wire == nil {
+		b.wire = make([]byte, 0, b.size)
+		b.receipt = make([]byte, responseBytes)
+	}
+	out := fixedOutput(b.wire[:0])
 	var w io.Writer = &out
 	if compress {
 		z.mu.Lock()
 		defer z.mu.Unlock()
 		if z.w == nil {
-			z.w, _ = gzip.NewWriterLevel(&out, 2)
+			if !b.mem.Take(compressorBytes) {
+				return nil, errBudget
+			}
+			z.mem = b.mem
+			z.w, _ = gzip.NewWriterLevel(&out, gzip.HuffmanOnly)
 		} else {
 			z.w.Reset(&out)
 		}
+		defer z.w.Reset(io.Discard)
 		w = z.w
 	}
-	if isLoki {
-		_, _ = io.WriteString(w, `{"streams":[`)
+	if b.Loki {
+		if _, err := io.WriteString(w, `{"streams":[`); err != nil {
+			return nil, err
+		}
 	}
-	_, _ = w.Write(raw)
-	if isLoki {
-		_, _ = io.WriteString(w, "]}")
+	if _, err := w.Write(raw); err != nil {
+		return nil, err
+	}
+	if b.Loki {
+		if _, err := io.WriteString(w, "]}"); err != nil {
+			return nil, err
+		}
 	}
 	if compress {
 		if err := z.w.Close(); err != nil {
 			return nil, err
 		}
-		z.w.Reset(io.Discard)
 	}
-	if out.Len() > MaxPayload {
-		return nil, errors.New("the compressed batch is too large")
-	}
-	return out.Bytes(), nil
+	return out, nil
 }
 
 // Sender owns one connection and one batch in flight.
@@ -202,6 +261,7 @@ type Sender struct {
 	Spec   *r.ConnectionSpec
 	Client *http.Client
 	Zip    *Compressor
+	Memory *Memory
 }
 
 // Client uses no proxy, cookies or redirects.
@@ -209,7 +269,7 @@ func Client(dial netguard.DialFunc) *http.Client {
 	return &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: &http.Transport{DialContext: dial, MaxConnsPerHost: 1, MaxIdleConns: 1, IdleConnTimeout: time.Minute, TLSHandshakeTimeout: 10 * time.Second, MaxResponseHeaderBytes: 16 << 10, DisableCompression: true}}
 }
 
-func (s *Sender) request(ctx context.Context, method, endpoint string, payload []byte, compressed bool) (int, []byte, string) {
+func (s *Sender) request(ctx context.Context, method, endpoint string, payload []byte, compressed bool, receipt []byte) (int, []byte, string) {
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(payload))
 	if err != nil || req.URL.Scheme != "https" || req.URL.User != nil {
 		return 0, nil, ""
@@ -238,10 +298,11 @@ func (s *Sender) request(ctx context.Context, method, endpoint string, payload [
 		return 0, nil, ""
 	}
 	defer res.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(res.Body, 16<<10))
-	if err != nil || (len(b) == 16<<10 && res.StatusCode/100 == 2 && s.Spec.GetLoki() == nil) {
+	n, err := io.ReadFull(res.Body, receipt)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) || (n == len(receipt) && res.StatusCode/100 == 2 && s.Spec.GetLoki() == nil) {
 		return 0, nil, ""
 	}
+	b := receipt[:n]
 	return res.StatusCode, b, res.Header.Get("Retry-After")
 }
 
@@ -256,11 +317,14 @@ func (s *Sender) Send(ctx context.Context, b *Batch, start, end, attempt int) Re
 		}
 	}
 	compress := !s.Spec.GetOtlp().GetUncompressed()
-	payload, err := s.Zip.encode(b.raw[off:b.ends[end-1]], b.Loki, compress)
+	payload, err := s.Zip.encode(b, b.raw[off:b.ends[end-1]], compress)
+	if errors.Is(err, errBudget) {
+		return Result{Retry: true, Code: "limit", Wait: time.Second}
+	}
 	if err != nil {
 		return Result{Code: "size", Rejected: end - start}
 	}
-	status, body, after := s.request(ctx, http.MethodPost, Endpoint(s.Spec), payload, compress)
+	status, body, after := s.request(ctx, http.MethodPost, Endpoint(s.Spec), payload, compress, b.receipt)
 	res := Ack(b.Loki, status, end-start, body)
 	if res.Retry {
 		res.Wait = Delay(attempt, after, time.Now())
@@ -272,17 +336,22 @@ func (s *Sender) Send(ctx context.Context, b *Batch, start, end, attempt int) Re
 func (s *Sender) Check(ctx context.Context) Result {
 	// A probe can be the only record on a quiet server. Let it release
 	// the compression workspace instead of retaining it until the next check.
-	defer func() {
-		s.Zip.mu.Lock()
-		s.Zip.w = nil
-		s.Zip.mu.Unlock()
-	}()
-	b := &Batch{Loki: s.Spec.GetLoki() != nil}
+	defer s.Zip.Reset()
+	mem := s.Memory
+	if mem == nil {
+		mem = &Memory{}
+	}
+	b := NewBatch(mem, true)
+	if b == nil {
+		return Result{Code: "limit"}
+	}
+	defer b.Close()
+	b.Loki = s.Spec.GetLoki() != nil
 	v := Record{At: time.Now().UnixNano(), Service: "dockwell.check", Level: "info", Text: "dockwell.check", UID: rand.Text(), Stream: "stdout", Check: true}
 	b.Append(v)
 	res := s.Send(ctx, b, 0, 1, 0)
 	if b.Loki && res.Code == "metadata" {
-		b = &Batch{Loki: true, Legacy: true}
+		b.Reset(true, true)
 		b.Append(v)
 		res = s.Send(ctx, b, 0, 1, 0)
 		res.Legacy = true
@@ -291,7 +360,7 @@ func (s *Sender) Check(ctx context.Context) Result {
 		u, _ := url.Parse(Endpoint(s.Spec))
 		u.Path = "/loki/api/v1/labels"
 		u.RawPath = ""
-		status, _, _ := s.request(ctx, http.MethodGet, u.String(), nil, false)
+		status, _, _ := s.request(ctx, http.MethodGet, u.String(), nil, false, b.receipt)
 		res.Reads = status == http.StatusOK
 	}
 	if res.Rejected > 0 && strings.TrimSpace(res.Code) == "" {

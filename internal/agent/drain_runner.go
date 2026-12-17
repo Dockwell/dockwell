@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -129,6 +130,10 @@ func (x *exportRun) status(code string) {
 }
 
 func (d *drainManager) runDrain(ctx context.Context, g drain.Grant) {
+	d.export(ctx, g, drain.Client(d.policy().Dialer(g.Spec.GetPrivateDestination())))
+}
+
+func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.Client) {
 	x := exportRun{d: d, g: g, path: d.path(g.ID + ".pos"), lastWrite: time.Now()}
 	if x.p.load(x.path, g) != nil {
 		x.status("checkpoint")
@@ -138,11 +143,24 @@ func (d *drainManager) runDrain(ctx context.Context, g drain.Grant) {
 		x.status("key")
 		return
 	}
-	x.sender = drain.Sender{Spec: g.Connection, Client: drain.Client(d.policy().Dialer(g.Spec.GetPrivateDestination())), Zip: &d.zip}
+	// One TLS connection and the fixed-size index of batch positions.
+	const workerBytes = drain.TLSBytes + 80*drain.MaxRecords
+	if !d.memory.Take(workerBytes) {
+		x.status("limit")
+		return
+	}
+	defer d.memory.Give(workerBytes)
+	batch := drain.NewBatch(&d.memory, false)
+	if batch == nil {
+		x.status("limit")
+		return
+	}
+	defer batch.Close()
+	x.sender = drain.Sender{Spec: g.Connection, Client: client, Zip: &d.zip}
 	defer x.sender.Client.CloseIdleConnections()
 	x.status("sending")
-	batch := &drain.Batch{}
-	positions := make([]logs.Position, 0, drain.MaxRecords)
+	idleAPI := time.Duration(0)
+	var positions []logs.Position
 	for ctx.Err() == nil {
 		sources, code, err := d.sources(ctx, g.Spec)
 		if err != nil {
@@ -173,6 +191,8 @@ func (d *drainManager) runDrain(ctx context.Context, g drain.Grant) {
 		d.reading.Unlock()
 		pace := max(1, int(g.Spec.GetPace()))
 		used := 0
+		allAPI := len(sources) > 0
+		pending := x.p.pending
 
 		for i := range sources {
 			src := &sources[i]
@@ -193,6 +213,7 @@ func (d *drainManager) runDrain(ctx context.Context, g drain.Grant) {
 			d.reading.Lock()
 			n, reason := x.collect(ctx, *src, cur, info.DockerRootDir, max(1, pace/max(len(sources), 1)), batch, &positions)
 			d.reading.Unlock()
+			allAPI = allAPI && reason == "api"
 			if reason != "" && (x.failed == "" || reason != "api") {
 				x.failed = reason
 			}
@@ -220,6 +241,18 @@ func (d *drainManager) runDrain(ctx context.Context, g drain.Grant) {
 			x.behind = 0
 		}
 		x.status(x.failed)
+		// API snapshots have no file notification. A quiet source
+		// otherwise repeats list, info, inspect and log reads every
+		// second. Only back off empty API-only scans, never a file or
+		// a scan making filtered progress.
+		if allAPI && used == 0 && x.p.pending == pending {
+			idleAPI = min(5*time.Second, max(time.Second, idleAPI*2))
+			if !sleep(ctx, idleAPI) {
+				return
+			}
+			continue
+		}
+		idleAPI = 0
 		if used == 0 && !d.watch.wait(ctx) {
 			return
 		}
@@ -238,6 +271,13 @@ func (x *exportRun) saveFiltered(now time.Time) error {
 }
 
 func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCursor, root string, quota int, batch *drain.Batch, positions *[]logs.Position) (int, string) {
+	// Match one source at a time. The 512 KiB matcher is built from
+	// at most 256 KiB each of sealed, decrypted and decoded history.
+	const masking = (512 + 3*256) << 10
+	if !x.d.memory.Take(masking) {
+		return 0, "limit"
+	}
+	defer x.d.memory.Give(masking)
 	matcher, err := x.d.matcher(src.drainBinding)
 	if err != nil {
 		return 0, "mask"
@@ -280,6 +320,9 @@ func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCurs
 			if cut {
 				cur.Counts.Cut++
 			}
+			if *positions == nil {
+				*positions = make([]logs.Position, 0, drain.MaxRecords)
+			}
 			*positions = append(*positions, line.Position)
 			size += len(text)
 			return size < quota && batch.Len() < drain.MaxRecords && time.Since(start) < 2*time.Second
@@ -293,6 +336,11 @@ func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCurs
 		return x.p.pending < 10000 && time.Since(start) < 2*time.Second
 	}
 	if k := src.kept; k != nil {
+		const archiveBytes = 256 << 10
+		if !x.d.memory.Take(archiveBytes) {
+			return 0, "limit"
+		}
+		defer x.d.memory.Give(archiveBytes)
 		if !k.HoleFrom.IsZero() && cur.Position.Time < k.HoleTo.UnixNano() && cur.Counts.GetGapEnd() != k.HoleTo.UnixNano() {
 			x.failed = "gap"
 			cur.Counts.Gaps++
@@ -307,6 +355,9 @@ func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCurs
 	if filepath.IsAbs(root) {
 		path := filepath.Join(root, "containers", src.Container, src.Container+"-json.log")
 		if _, err = os.Stat(path); err == nil {
+			if !x.d.reader.Open(&x.d.memory) {
+				return 0, "limit"
+			}
 			x.d.watch.add(ctx, filepath.Dir(path))
 			if err = x.d.reader.ReadFiles(ctx, path, cur.Position, each); err == nil {
 				delete(x.d.api, x.g.ID+"/"+src.Container)
@@ -318,17 +369,31 @@ func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCurs
 		}
 	}
 	slot := x.g.ID + "/" + src.Container
-	if !x.d.api[slot] && len(x.d.api) >= 8 {
+	tty, admitted := x.d.api[slot]
+	if !admitted && len(x.d.api) >= 8 {
 		return 0, "limit"
 	}
-	x.d.api[slot] = true
-	c, err := x.d.docker.InspectContainer(ctx, src.Container)
-	if err != nil || c.ID != src.Container || c.HostConfig.LogConfig != nil && c.HostConfig.LogConfig.Type == "none" {
-		return 0, "unreadable"
+	// Fallback slots are shared. Only the serialized reader has an
+	// open Docker body, frame buffer and two wide partial lines.
+	const apiBytes = 384 << 10
+	if !x.d.memory.Take(apiBytes) {
+		return 0, "limit"
+	}
+	defer x.d.memory.Give(apiBytes)
+	if !admitted {
+		// TTY framing and the log driver are fixed at container creation.
+		// Cache just the framing bit for this verified full Docker ID.
+		// Repeated idle reads need no inspect response with app secrets.
+		c, err := x.d.docker.InspectContainer(ctx, src.Container)
+		if err != nil || c.ID != src.Container || c.HostConfig.LogConfig != nil && c.HostConfig.LogConfig.Type == "none" {
+			return 0, "unreadable"
+		}
+		tty = c.Config.Tty
+		x.d.api[slot] = tty
 	}
 	call, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	rd, err := x.d.docker.ContainerLogs(call, src.Container, c.Config.Tty, docker.LogOptions{Since: time.Unix(0, cur.Position.Time)})
+	rd, err := x.d.docker.ContainerLogs(call, src.Container, tty, docker.LogOptions{Since: time.Unix(0, cur.Position.Time)})
 	if err != nil {
 		return 0, "unreadable"
 	}

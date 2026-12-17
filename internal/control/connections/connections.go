@@ -1165,7 +1165,7 @@ func (s *Service) checkDrain(ctx context.Context, session *agentapi.Session, srv
 	}
 	words := "The log destination did not accept the check. Check the URL and key."
 	switch {
-	case res.GetPrivate():
+	case res.GetPrivate() && res.GetCode() == "private":
 		words = "Reachable. Credentials are checked once an admin approves."
 	case res.GetReads():
 		words = "This key can read logs too. A key that can only send is safer."

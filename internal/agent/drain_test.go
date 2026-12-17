@@ -17,6 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
+	a "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	r "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/agent/desired"
@@ -226,7 +229,7 @@ func TestDrainCheckpointAndAuthenticationStop(t *testing.T) {
 	cur := &drainCursor{Service: "svc_api", Counts: &v.DrainCounts{}}
 	x.p.Sources["first"] = cur
 	x.p.Sources["gone"] = &drainCursor{Service: "svc_removed", Counts: &v.DrainCounts{}}
-	b := &drain.Batch{Loki: true}
+	b := testLokiBatch(t, d)
 	var positions []logs.Position
 	for n := range 4 {
 		b.Append(drain.Record{At: int64(n + 1), Text: "event"})
@@ -299,13 +302,26 @@ func TestDrainArchiveAndAPI(t *testing.T) {
 	x := exportRun{d: d, g: g}
 	cur := &drainCursor{Service: "svc_api", Counts: &v.DrainCounts{}}
 	var positions []logs.Position
-	batch := &drain.Batch{Loki: true}
+	batch := testLokiBatch(t, d)
 	live, _, err := d.sources(ctx, g.Spec)
 	if err != nil || len(live) != 1 {
 		t.Fatal(err, len(live))
 	}
+	// A concurrent user can exhaust the shared budget. A refused reader
+	// must neither claim an API slot nor consume the first log record.
+	remaining := int(drain.Budget - d.memory.Used())
+	if !d.memory.Take(remaining) || d.reader.Open(&d.memory) {
+		t.Fatal("unreserved file reader")
+	}
+	if n, reason := x.collect(ctx, live[0], cur, "", 1, batch, &positions); reason != "limit" || n != 0 || len(positions) != 0 || len(d.api) != 0 || batch.Len() != 0 || cur.Position != (logs.Position{}) {
+		t.Fatal("exhaustion advanced the reader", reason, n, cur.Position)
+	}
+	d.memory.Give(remaining)
 	if _, reason := x.collect(ctx, live[0], cur, "", 1, batch, &positions); reason != "api" || len(positions) != 1 {
 		t.Fatal(reason, positions)
+	}
+	if tty, ok := d.api[g.ID+"/"+c.ID]; !ok || tty {
+		t.Fatal("non-TTY API source has no slot")
 	}
 	cur.Position = positions[0]
 	keep := d.archive.Begin(ctx, c, false)
@@ -408,7 +424,7 @@ func TestDrainBindingsAndDriversOnRealDocker(t *testing.T) {
 		x := exportRun{d: d, g: g}
 		cur := &drainCursor{Service: "svc_api", Counts: &v.DrainCounts{}}
 		var positions []logs.Position
-		_, why := x.collect(ctx, sources[0], cur, "", 1<<20, &drain.Batch{Loki: true}, &positions)
+		_, why := x.collect(ctx, sources[0], cur, "", 1<<20, testLokiBatch(t, d), &positions)
 		if driver == "local" && (why != "api" || len(positions) != 2) || driver == "none" && (why != "unreadable" || len(positions) != 0) {
 			t.Fatal(driver, why, len(positions))
 		}
@@ -417,4 +433,164 @@ func TestDrainBindingsAndDriversOnRealDocker(t *testing.T) {
 		}
 		d.unbind(id)
 	}
+}
+
+func TestDrainFirstAuthorizationAfterRotation(t *testing.T) {
+	d, _, g := exportFixture(t)
+	d.allowed = nil
+	ref := resource.Ref{Kind: "service", Name: "api", Scope: "env_shop"}
+	spec, err := proto.Marshal(&r.Service{Runs: &r.Service_App{App: &r.Container{Image: "app:v2"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, key := range []string{"first-password", "second-password"} {
+		if err := d.store.Keep(desired.Record{Ref: ref, ResourceID: "svc_api", Revision: int64(i + 1), Spec: spec, Values: map[string]string{"KEY": key}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := d.history("svc_api"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("kept secrets without authorization")
+	}
+	if err := d.install(drainSnapshot{Expires: time.Now().Add(time.Hour).Unix(), Grants: []drain.Grant{g}}); err != nil {
+		t.Fatal(err)
+	}
+	d.close()
+	b := drainBinding{Service: "svc_api", Revision: 2}
+	if _, err := d.matcher(b); err == nil {
+		t.Fatal("masked an already rotated service without its predecessor")
+	}
+	b.Revision++
+	if err := d.rememberSecrets(b, []string{"third-password"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	m, err := d.matcher(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, _ := m.Line([]byte("first-password second-password third-password"), false); text != "first-password [masked] [masked]" {
+		t.Fatal(text)
+	}
+}
+
+func TestDrainSuccessfulCheckResumesMatchingKey(t *testing.T) {
+	d, _, g := exportFixture(t)
+	if err := os.MkdirAll(d.path(""), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := d.path(g.ID + ".pos")
+	p := drainCheckpoint{Blocked: g.Spec.GetConnectionRevision()}
+	if err := p.load(path, g); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.install(drainSnapshot{Expires: time.Now().Add(time.Hour).Unix(), Grants: []drain.Grant{g}}); err != nil {
+		t.Fatal(err)
+	}
+	d.workers.Wait()
+	if d.statuses[g.ID].GetCode() != "key" {
+		t.Fatal("expected durable stop")
+	}
+	other := proto.CloneOf(g.Connection)
+	other.Loki.Password = "other-password"
+	d.checked(g.Connection, &a.DrainCheckResult{Code: "key"})
+	d.checked(g.Connection, &a.DrainCheckResult{Passed: true, Private: true})
+	d.checked(other, &a.DrainCheckResult{Passed: true})
+	if d.statuses[g.ID].GetCode() != "key" {
+		t.Fatal("another key unlocked the drain")
+	}
+	d.checked(g.Connection, &a.DrainCheckResult{Passed: true})
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		d.mu.Lock()
+		code := d.statuses[g.ID].GetCode()
+		d.mu.Unlock()
+		if code == "sending" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("runner did not resume", code)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	d.close()
+	var saved drainCheckpoint
+	if err := saved.load(path, g); err != nil || saved.Blocked != 0 || saved.From != p.From {
+		t.Fatal(err, saved)
+	}
+	if d.memory.Used() != 0 {
+		t.Fatal("worker leaked reservations", d.memory.Used())
+	}
+}
+
+func TestDrainIdleAndRelease(t *testing.T) {
+	d, _, g := exportFixture(t)
+	d.allowed, d.statuses = nil, nil
+	d.updateMesh(&a.MeshDesired{Address: "10.4.0.1"})
+	if err := d.install(drainSnapshot{Control: []string{"192.0.2.1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if d.active != nil || d.stop != nil || d.api != nil || d.statuses != nil || d.allowed != nil || d.memory.Used() != 0 || d.generation != 0 {
+		t.Fatal("empty placement allocated a runner")
+	}
+	if _, err := os.Stat(d.path("")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("unplaced server wrote runner state", err)
+	}
+	if err := d.install(drainSnapshot{Expires: time.Now().Add(time.Hour).Unix(), Grants: []drain.Grant{g}}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for d.memory.Used() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if d.memory.Used() == 0 {
+		t.Fatal("no worker reservation")
+	}
+	if err := d.install(drainSnapshot{}); err != nil {
+		t.Fatal(err)
+	}
+	if d.memory.Used() != 0 || d.active != nil || d.stop != nil || d.api != nil || d.statuses != nil {
+		t.Fatal("forget left worker state")
+	}
+}
+
+func TestDrainPrivateCheckNeedsLiveMatchingGrant(t *testing.T) {
+	d, _, g := exportFixture(t)
+	apply := func() {
+		if err := d.install(drainSnapshot{Expires: time.Now().Add(time.Hour).Unix(), Grants: []drain.Grant{g}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply()
+	if d.privateGrant(g.Connection) != nil {
+		t.Fatal("a public plan authorized a private request")
+	}
+	// Update a clone. The first worker still owns the original.
+	g.Spec = proto.CloneOf(g.Spec)
+	g.Spec.PrivateDestination = true
+	apply()
+	approved := d.privateGrant(g.Connection)
+	if approved == nil || approved.Err() != nil {
+		t.Fatal("approved check refused")
+	}
+	other := proto.CloneOf(g.Connection)
+	other.Loki.Password = "different-key"
+	if d.privateGrant(other) != nil {
+		t.Fatal("changed key inherited approval")
+	}
+	if err := d.install(drainSnapshot{}); err != nil {
+		t.Fatal(err)
+	}
+	if approved.Err() == nil || d.privateGrant(g.Connection) != nil {
+		t.Fatal("check outlived approval")
+	}
+}
+
+func testLokiBatch(t *testing.T, d *drainManager) *drain.Batch {
+	t.Helper()
+	b := drain.NewBatch(&d.memory, false)
+	if b == nil {
+		t.Fatal("cannot reserve batch")
+	}
+	t.Cleanup(b.Close)
+	b.Reset(true, false)
+	return b
 }

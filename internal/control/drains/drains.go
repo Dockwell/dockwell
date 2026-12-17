@@ -244,7 +244,7 @@ func (s *Service) CheckDrain(ctx context.Context, req *connect.Request[v.CheckDr
 				return nil, err
 			}
 			st.Code = result.GetCode()
-			if result.GetPassed() && !result.GetPrivate() {
+			if result.GetPassed() && (!result.GetPrivate() || result.GetCode() == "accepted") {
 				st.Code = "passed"
 				if result.GetReads() {
 					st.Code = "reads"

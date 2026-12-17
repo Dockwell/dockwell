@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/dockwell/dockwell/internal/docker"
@@ -36,6 +37,7 @@ type ExportLine struct {
 
 // ExportReader is shared by the drains and reads one file at a time.
 type ExportReader struct {
+	mem   *drain.Memory
 	buf   *bufio.Reader
 	gz    *gzip.Reader
 	parts [2]fragment
@@ -53,14 +55,45 @@ type dockerLine struct {
 	Time   time.Time
 }
 
+// One physical line, a partial line for each stream, flate's reader,
+// the inotify event buffer, and transient JSON decode space.
+const fileBytes = (128 + 2*64 + 64 + 16 + 208) << 10
+
+// Open acquires the shared reader once, before allocating its buffers.
+func (r *ExportReader) Open(mem *drain.Memory) bool {
+	if r.mem != nil {
+		return r.mem == mem
+	}
+	if !mem.Take(fileBytes) {
+		return false
+	}
+	r.mem = mem
+	return true
+}
+
+// Close returns the reader's memory on revocation, renewal or shutdown.
+func (r *ExportReader) Close() {
+	mem := r.mem
+	*r = ExportReader{}
+	if mem != nil {
+		mem.Give(fileBytes)
+	}
+}
+
 // ReadFiles follows renames through the open file and recovers by identity
 // through retained generations when a hint no longer identifies the record.
 func (r *ExportReader) ReadFiles(ctx context.Context, path string, pos Position, each func(ExportLine) bool) error {
+	if r.mem == nil {
+		return errors.New("drain reader has no memory reservation")
+	}
 	for i := range r.parts {
 		r.parts[i] = fragment{data: r.parts[i].data[:0]}
 	}
 	if r.buf == nil {
 		r.buf = bufio.NewReaderSize(nil, 128<<10)
+		for i := range r.parts {
+			r.parts[i].data = make([]byte, 0, 64<<10)
+		}
 	}
 	// For equal timestamps the hint points to the first occurrence, so
 	// resuming can verify the sequence without rescanning every rotation.
@@ -113,29 +146,24 @@ func (r *ExportReader) ReadFiles(ctx context.Context, path string, pos Position,
 			if err != nil {
 				return false, err
 			}
-			var line dockerLine
-			if err = json.Unmarshal(raw, &line); err != nil {
+			name, at, text, end, err := decodeDockerLine(raw)
+			if err != nil {
 				if hint {
 					return false, nil
 				}
 				return false, err
 			}
 			stream := 0
-			if line.Stream == "stderr" {
+			if name == "stderr" {
 				stream = 1
-			} else if line.Stream != "stdout" {
+			} else if name != "stdout" {
 				return false, errors.New("unknown Docker output stream")
 			}
 			p := &r.parts[stream]
 			if p.at.IsZero() {
-				p.at, p.start, p.file = line.Time, off, file
+				p.at, p.start, p.file = at, off, file
 			}
 			off += int64(len(raw))
-			text := []byte(line.Log)
-			end := bytes.HasSuffix(text, []byte{'\n'})
-			if end {
-				text = bytes.TrimSuffix(text, []byte{'\n'})
-			}
 			if len(p.data)+len(text) > 64<<10 {
 				p.over = true
 			} else if !p.over {
@@ -144,7 +172,7 @@ func (r *ExportReader) ReadFiles(ctx context.Context, path string, pos Position,
 			if !end {
 				continue
 			}
-			id := drain.Identity{Time: p.at.UnixNano(), Stream: line.Stream}
+			id := drain.Identity{Time: p.at.UnixNano(), Stream: name}
 			if prev[stream].Time == id.Time {
 				id.Seq = prev[stream].Seq + 1
 			} else {
@@ -253,4 +281,42 @@ func Resume(pos Position, each func(ExportLine) bool) func(time.Time, docker.Log
 		}
 		return each(ExportLine{Position: Position{Identity: id}, Text: text, Cut: cut, Gap: gap})
 	}
+}
+
+// Plain Docker records need no intermediate string or decoder. Only take
+// the exact three-field shape with no escapes except the final newline.
+// Fragments, quoted text, attributes and other field orders use JSON.
+func decodeDockerLine(raw []byte) (string, time.Time, []byte, bool, error) {
+	if b, ok := bytes.CutPrefix(raw, []byte(`{"log":`)); ok {
+		b = bytes.TrimPrefix(b, []byte(" "))
+		if len(b) > 0 && b[0] == '"' {
+			i := bytes.IndexAny(b[1:], "\\\"")
+			if i >= 0 && bytes.HasPrefix(b[1+i:], []byte(`\n",`)) {
+				body := b[1 : 1+i]
+				tail := bytes.TrimPrefix(b[1+i+4:], []byte(" "))
+				stream := ""
+				for _, name := range []string{"stdout", "stderr"} {
+					if rest, ok := bytes.CutPrefix(tail, []byte(`"stream":"`+name+`","time":"`)); ok {
+						tail = rest
+						stream = name
+						break
+					}
+					if rest, ok := bytes.CutPrefix(tail, []byte(`"stream": "`+name+`", "time": "`)); ok {
+						tail = rest
+						stream = name
+						break
+					}
+				}
+				if stamp, ok := bytes.CutSuffix(tail, []byte("\"}\n")); ok && stream != "" && len(stamp) <= 40 {
+					if at, err := time.Parse(time.RFC3339Nano, string(stamp)); err == nil {
+						return stream, at, body, true, nil
+					}
+				}
+			}
+		}
+	}
+	var line dockerLine
+	err := json.Unmarshal(raw, &line)
+	text, end := strings.CutSuffix(line.Log, "\n")
+	return line.Stream, line.Time, []byte(text), end, err
 }

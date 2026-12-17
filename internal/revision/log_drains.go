@@ -442,7 +442,7 @@ func (e *Engine) drainNotes(ctx context.Context, items []item) ([]Note, error) {
 			if result.GetPrivate() && !d.GetPrivateDestination() {
 				return nil, fault.New(ErrInvalid, "the destination is private. Request an install admin's approval")
 			}
-			if result.GetPrivate() {
+			if result.GetPrivate() && result.GetCode() != "accepted" {
 				notes = append(notes, Note{Reason: "drain_private", Ref: it.ref, Message: "Reachable. Credentials are checked once an admin approves."})
 			}
 		}

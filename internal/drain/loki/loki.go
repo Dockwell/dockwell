@@ -5,8 +5,8 @@ package loki
 
 import (
 	"bytes"
-	"encoding/json"
 	"strconv"
+	"unicode/utf8"
 )
 
 // Stream is one entry in the push request. Only stable fields become labels.
@@ -42,15 +42,34 @@ func object(dst []byte, fields [][2]string) []byte {
 	return append(dst, '}')
 }
 
-func quote(dst []byte, s string) []byte {
+// QuotedSize bounds the encoded line without allocating a second copy.
+func QuotedSize(s string) int {
+	n := len(s) + 2
 	for i := range len(s) {
 		if s[i] < 0x20 || s[i] == '"' || s[i] == '\\' || s[i] >= 0x80 {
-			b, _ := json.Marshal(s)
-			return append(dst, b...)
+			n += 5
 		}
 	}
+	return n
+}
+
+// Write JSON escapes straight into the batch. Go string quoting would
+// allow invalid JSON escapes such as backslash-x for control characters.
+func quote(dst []byte, s string) []byte {
+	const hex = "0123456789abcdef"
 	dst = append(dst, '"')
-	dst = append(dst, s...)
+	for _, c := range s {
+		switch {
+		case c == '"' || c == '\\':
+			dst = append(dst, '\\', byte(c))
+		case c < 0x20:
+			dst = append(dst, '\\', 'u', '0', '0', hex[c>>4], hex[c&15])
+		case c < utf8.RuneSelf:
+			dst = append(dst, byte(c))
+		default:
+			dst = utf8.AppendRune(dst, c)
+		}
+	}
 	return append(dst, '"')
 }
 
