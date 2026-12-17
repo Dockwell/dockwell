@@ -497,6 +497,11 @@ func (s *Server) publishDownload(ctx, bound context.Context, t *trail, job *arch
 		s.wayInAt(dst, nil, false) && !job.wayBackIn {
 		return nil, gone(dest)
 	}
+	release, blocked := s.holdKeyFiles(dst)
+	if blocked != nil {
+		return nil, blocked
+	}
+	defer release()
 	// Past this point cancel cannot win, and publication is a single atomic
 	// link of the checked inode that fails when the destination exists.
 	s.mu.Lock()

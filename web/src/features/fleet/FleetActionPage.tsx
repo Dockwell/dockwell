@@ -63,6 +63,7 @@ import { Page } from "../shell/Page";
 import type { ActionKind, FleetActionSearch } from "./actionKind";
 import { useDockerVersions } from "./dockerVersions";
 import { agentRelease, connected, inOrder, runs, waveSizes } from "./rollout";
+import { useRotation } from "./SshRotation";
 import "./FleetActionPage.css";
 
 /** What a unit action does, of those a fleet runs. */
@@ -111,7 +112,14 @@ export function FleetActionPage({
   const [perPool, setPerPool] = useState(search.perPool ?? "1");
   const [unitName, setUnitName] = useState("");
   const [unitVerb, setUnitVerb] = useState<UnitVerb>("restart");
-  const [canary, setCanary] = useState(!search.noCanary);
+  const rotation = useRotation(
+    action === "ssh" ? targets.filter(connected) : [],
+    search,
+    !search.selector && targets.length === 1,
+  );
+  const required = action === "ssh" && rotation.forceCanary;
+  const [first, setCanary] = useState(!search.noCanary);
+  const canary = required || first;
   const [batch, setBatch] = useState(search.batch ?? "");
   const [pause, setPause] = useState(search.pause ?? "");
   const [stopOnFailure, setStopFirst] = useState(!search.keepGoing);
@@ -187,6 +195,7 @@ export function FleetActionPage({
   const ready =
     acting.length > 0 &&
     unitOk &&
+    (action !== "ssh" || rotation.ready) &&
     (!limitPools || validPoolLimit(perPool)) &&
     (action !== "docker" || (version === docker.selected && (!moveDocker || placement.data === true))) &&
     (action !== "upgrade" || release !== undefined);
@@ -201,6 +210,7 @@ export function FleetActionPage({
       ...(pauseMinutes > 0 ? { pause: durationFromMs(Math.round(pauseMinutes * 60_000)) } : {}),
     }),
     action,
+    rotation: rotation.request,
     version: docker.selected,
     everyUpdate,
     drainFirst: action === "docker" ? moveDocker : drainFirst && all.length > 1,
@@ -239,6 +249,7 @@ export function FleetActionPage({
           <Step number={2} title={t`Action`} sub={t`What runs on each server`}>
             <Actions
               value={action}
+              sshChoice={rotation.field}
               dockerSummary={docker.summary}
               dockerChoice={
                 <>
@@ -360,7 +371,7 @@ export function FleetActionPage({
               waves={waveServers}
               servers={acting.length}
               canary={canary}
-              onCanary={setCanary}
+              onCanary={required ? undefined : setCanary}
               batch={batch}
               onBatch={setBatch}
               auto={Math.ceil(acting.length / 4) || 1}
@@ -645,6 +656,7 @@ function Actions({
   release,
   targets,
   current,
+  sshChoice,
   dockerSummary,
   dockerChoice,
   updatesChoice,
@@ -656,6 +668,7 @@ function Actions({
   targets: readonly Server[];
   current: number;
   /** Which updates, shown inside the updates card while it's picked. */
+  sshChoice: ReactNode;
   dockerSummary: string;
   dockerChoice: ReactNode;
   updatesChoice: React.ReactNode;
@@ -681,6 +694,7 @@ function Actions({
       title: t`Act on a system service`,
       sub: t`Restart, reload, start or stop one service on each server`,
     },
+    { kind: "ssh", title: t`Rotate an SSH key`, sub: t`Replace, add or remove a key for one account` },
     { kind: "docker", title: t`Upgrade Docker`, sub: dockerSummary },
     { kind: "upgrade", title: t`Upgrade the agent`, sub: upgradeSub, disabled: !release },
     {
@@ -711,6 +725,7 @@ function Actions({
               <span className="fleet-action-card-sub">{c.sub}</span>
             </span>
           </label>
+          {c.kind === "ssh" && value === "ssh" ? <div className="fleet-action-card-choice">{sshChoice}</div> : null}
           {c.kind === "docker" && value === "docker" && dockerChoice ? (
             <div className="fleet-action-card-choice">{dockerChoice}</div>
           ) : null}
@@ -755,7 +770,7 @@ function Rollout({
   /** How many servers take a step, as the preview has it. */
   servers: number;
   canary: boolean;
-  onCanary: (on: boolean) => void;
+  onCanary: ((on: boolean) => void) | undefined;
   batch: string;
   onBatch: (v: string) => void;
   /** The batch the control plane picks when it's left to it: a quarter of the servers, rounded up. */
@@ -795,7 +810,11 @@ function Rollout({
       </div>
       <div className="fleet-rollout-row is-switch">
         <span className="fleet-rollout-label">{t`Canary`}</span>
-        <Switch checked={canary} onChange={onCanary} label={t`One server first, on its own`} />
+        {onCanary ? (
+          <Switch checked={canary} onChange={onCanary} label={t`One server first, on its own`} />
+        ) : (
+          <span>{t`One server first, on its own`}</span>
+        )}
       </div>
       <div className="fleet-rollout-row is-field">
         <span className="fleet-rollout-label">{t`Batch`}</span>
@@ -864,6 +883,7 @@ function Rollout({
 }
 
 interface PlanInput {
+  rotation: ReturnType<typeof useRotation>["request"];
   version: string;
   servers: string[] | undefined;
   selector: string;
@@ -959,6 +979,7 @@ function ReviewPlan({ plan, ready }: { plan: PlanInput; ready: boolean }) {
   const mayPlan = {
     updates: may(ChangeService.method.planInstallUpdates, { install: true }),
     unit: may(ChangeService.method.planSystemServiceAction, { install: true }),
+    ssh: may(ChangeService.method.planSshKeyRotation, { install: true }),
     docker: may(ChangeService.method.planDockerUpgrade, { install: true }),
     upgrade: may(ChangeService.method.planAgentUpgrade, { install: true }),
     reboot: may(ChangeService.method.planReboot, { install: true }),
@@ -969,6 +990,7 @@ function ReviewPlan({ plan, ready }: { plan: PlanInput; ready: boolean }) {
   const what = {
     updates: t`OS updates`,
     unit: plan.unitName || t`a system service`,
+    ssh: t`the SSH key rotation`,
     docker: t`the Docker upgrade`,
     upgrade: t`the agent's upgrade`,
     reboot: t`a reboot`,
@@ -989,6 +1011,8 @@ function ReviewPlan({ plan, ready }: { plan: PlanInput; ready: boolean }) {
               return await client.planInstallUpdates({ ...set, all: plan.everyUpdate });
             case "unit":
               return await client.planSystemServiceAction({ ...set, name: plan.unitName, action: plan.unitAction });
+            case "ssh":
+              return await client.planSshKeyRotation({ ...set, ...plan.rotation });
             case "docker":
               return await client.planDockerUpgrade({
                 ...set,
@@ -1082,6 +1106,7 @@ function Summary({
   const actionWords = {
     updates: everyUpdate ? t`Apply every OS update` : t`Apply OS security updates`,
     unit: unitWords,
+    ssh: t`Rotate an SSH key`,
     docker: t`Upgrade Docker`,
     upgrade: release ? t`Upgrade the agent to ${release}` : t`Upgrade the agent`,
     reboot: t`Reboot`,

@@ -20,7 +20,15 @@ interface FleetActionsSearch extends FleetActionSearch {
 function readSearch(search: Record<string, unknown>): FleetActionsSearch {
   const action = search["action"];
   const picked: FleetActionSearch = isFleetActionKind(action) ? { action } : {};
-  if (action === "docker") {
+  if (action === "ssh") {
+    for (const field of ["account", "key", "replace", "remove", "keep", "summary"] as const) {
+      const value = search[field];
+      if (typeof value === "string" && !value.includes("PRIVATE KEY")) picked[field] = value;
+    }
+    picked.missing = search["missing"] === true;
+    picked.password = search["password"] === true;
+  }
+  if (action === "docker" || action === "ssh") {
     const version = String(search["version"] ?? "");
     if (/^\d+(?:\.\d+\.\d+)?$/.test(version)) picked.version = version;
     const batch = Number(search["batch"]);

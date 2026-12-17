@@ -210,7 +210,10 @@ func methodCommand(env *Env, m *Method, o *options) (*cobra.Command, error) {
 	if err != nil {
 		return nil, err
 	}
+	rotation := m.Procedure == dockwellv1connect.ChangeServicePlanSshKeyRotationProcedure
 	switch {
+	case rotation:
+		long += "\n\nReview the prefilled plan in the panel with a passkey. Use --change ID to follow its waves with your local SSH client."
 	case m.Procedure == dockwellv1connect.ChangeServicePlanDockerUpgradeProcedure:
 		long += "\n\nIt prints a link to review these settings in the panel. A signed-in install admin or owner must plan the upgrade and approve it with a passkey."
 	case plans:
@@ -247,10 +250,10 @@ func methodCommand(env *Env, m *Method, o *options) (*cobra.Command, error) {
 		}
 		return nil
 	}
-	if plans || m.Effect == dockwellv1.Effect_EFFECT_APPLY {
+	if plans && !rotation || m.Effect == dockwellv1.Effect_EFFECT_APPLY {
 		cmd.Flags().BoolVarP(&o.yes, "yes", "y", false, "apply without asking")
 	}
-	if plans {
+	if plans && !rotation {
 		cmd.Flags().BoolVar(&o.planOnly, "plan-only", false, "show the plan and leave it planned, without applying it")
 	}
 	if isDeploy {
@@ -261,6 +264,18 @@ func methodCommand(env *Env, m *Method, o *options) (*cobra.Command, error) {
 	var batch, perPool uint32
 	var pause time.Duration
 	var noCanary, keepGoing bool
+	var sshOpts sshOptions
+	if rotation {
+		flags := cmd.Flags()
+		flags.StringVar(&sshOpts.file, "key", "", "local .pub file for the new or kept key")
+		flags.StringVar(&sshOpts.change, "change", "", "follow an approved SSH key change by ID")
+		flags.BoolVar(&sshOpts.generate, "new", false, "run your local ssh-keygen for a new Ed25519 key")
+		flags.BoolVar(&sshOpts.prove, "prove", true, "sign in locally with the kept identity as each wave starts")
+		flags.Uint32Var(&batch, "batch", 0, "servers per wave after the canary")
+		flags.DurationVar(&pause, "pause", 0, "time between waves")
+		flags.BoolVar(&noCanary, "no-canary", false, "start Add with a full wave")
+		flags.BoolVar(&keepGoing, "keep-going", false, "continue after a failed server")
+	}
 	if m.Procedure == dockwellv1connect.ChangeServicePlanDockerUpgradeProcedure {
 		flags := cmd.Flags()
 		flags.Uint32Var(&perPool, "per-pool", 1, "maximum servers from each pool per wave")
@@ -306,6 +321,18 @@ func methodCommand(env *Env, m *Method, o *options) (*cobra.Command, error) {
 			}
 		}
 		r := &runner{env: env, opts: o, command: cmd.CommandPath(), inline: b.inline()}
+		if ask, ok := req.(*dockwellv1.PlanSshKeyRotationRequest); ok {
+			if batch != 0 || pause != 0 || noCanary || keepGoing {
+				if ask.Rollout != nil {
+					return usage(errors.New("--rollout already specifies the waves. Pass it alone or use individual wave flags"))
+				}
+				if pause < 0 {
+					return usage(errors.New("the pause between waves is negative. Set --pause to zero or a positive duration"))
+				}
+				ask.Rollout = &dockwellv1.FleetRollout{BatchSize: batch, Pause: durationpb.New(pause), NoCanary: noCanary, KeepGoing: keepGoing}
+			}
+			return r.rotateSSH(cmd.Context(), ask, sshOpts)
+		}
 		return r.method(cmd.Context(), m, req)
 	}
 	return cmd, nil
@@ -324,6 +351,7 @@ var proposers = map[string]bool{
 	"dockwell.v1.ChangeService.RestartService":               true,
 	"dockwell.v1.ChangeService.PlanInstallUpdates":           true,
 	"dockwell.v1.ChangeService.PlanReboot":                   true,
+	"dockwell.v1.ChangeService.PlanSshKeyRotation":           true,
 	"dockwell.v1.ChangeService.PlanDockerUpgrade":            true,
 	"dockwell.v1.ChangeService.PlanAgentUpgrade":             true,
 	"dockwell.v1.ChangeService.PlanServerMesh":               true,

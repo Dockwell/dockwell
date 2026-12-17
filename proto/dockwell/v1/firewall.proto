@@ -82,8 +82,9 @@ service FirewallService {
     option (google.api.http) = {get: "/v1/servers/{server_id}/ssh/keys"};
   }
 
-  // EditServerSshKey adds one public key or removes a key by its fingerprint. It requires a fresh passkey.
+  // EditServerSshKey refuses direct writes. Use PlanSshKeyRotation and approve the reviewed change.
   rpc EditServerSshKey(EditServerSshKeyRequest) returns (EditServerSshKeyResponse) {
+    option deprecated = true;
     option (dockwell.v1.effect) = EFFECT_DESTRUCTIVE;
     option (dockwell.v1.min_role) = NEEDS_ADMIN;
     option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
@@ -822,6 +823,10 @@ message ListServerSshKeysRequest {
 message ListServerSshKeysResponse {
   repeated string accounts = 1;
   repeated SshKey keys = 2;
+  string expired_key = 768;
+  string add_only = 769;
+  // A failed removal waiting for a decision on this account.
+  string held_change = 760;
   string account = 3;
 }
 

@@ -882,6 +882,13 @@ func FromAudit(a *store.Event, look actors.Lookup) *dockwellv1.Event {
 		slices.Contains(terminals.Actions, a.Action) || slices.Contains(terminals.ShareActions, a.Action) || slices.Contains(fileWrites, a.Action) || slices.Contains(jailActions, a.Action) {
 		e.Kind = dockwellv1.EventKind_EVENT_KIND_SERVER
 	}
+	if a.Action == firewall.EventSSHKeyAdded || a.Action == firewall.EventSSHKeyRemoved {
+		e.Kind = dockwellv1.EventKind_EVENT_KIND_SERVER
+		// Legacy direct edits used the account as subject and had no change.
+		if account, fp, ok := strings.Cut(a.Detail, " "); ok && strings.HasPrefix(a.Subject, "chg_") && strings.HasPrefix(fp, "SHA256:") {
+			e.SshKey = &dockwellv1.EventSshKey{ChangeId: a.Subject, Account: account, Fingerprint: fp}
+		}
+	}
 	if a.Action == firewall.EventFail2banUnconfirmed {
 		if op, jail, ok := strings.Cut(a.Detail, " "); ok && (op == "ban" || op == "unban") {
 			e.Fail2Ban = &dockwellv1.EventFail2Ban{Operation: op, Jail: jail, Address: a.Subject}

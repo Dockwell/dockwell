@@ -4,17 +4,12 @@ package firewall
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/netip"
-	"strings"
 	"time"
 
 	"connectrpc.com/connect"
-	"golang.org/x/crypto/ssh"
-	"google.golang.org/protobuf/proto"
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/auth"
@@ -115,47 +110,11 @@ func sshRead[Req, Res any](ctx context.Context, h *Handler, serverID string, req
 	return connect.NewResponse(out), nil
 }
 
-// EditServerSshKey adds or removes a public key with a fresh passkey.
+// EditServerSshKey refuses legacy writes. Every key edit requires a reviewed change.
 //
 //nolint:revive // generated service method name
-func (h *Handler) EditServerSshKey(ctx context.Context, req *connect.Request[dockwellv1.EditServerSshKeyRequest]) (*connect.Response[dockwellv1.EditServerSshKeyResponse], error) {
-	m := req.Msg
-	action, target := EventSSHKeyRemoved, "remove:"+m.GetRemoveFingerprint()
-	if public := m.GetPublicKey(); public != "" {
-		if strings.Contains(public, "PRIVATE KEY") || strings.HasPrefix(public, "PuTTY-User-Key-File") {
-			return nil, authapi.Invalid(errors.New("this is a private key. Paste the public key instead"))
-		}
-		if len(public) > 16<<10 {
-			return nil, authapi.Invalid(errors.New("paste one OpenSSH public key under 16 KiB"))
-		}
-		key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(public))
-		if err != nil {
-			return nil, authapi.Invalid(errors.New("paste one public key in OpenSSH format"))
-		}
-		action, target = EventSSHKeyAdded, fmt.Sprintf("add:%s|%x", ssh.FingerprintSHA256(key), sha256.Sum256([]byte(public)))
-	} else if fp := m.GetRemoveFingerprint(); len(fp) != 50 || !strings.HasPrefix(fp, "SHA256:") {
-		return nil, authapi.Invalid(errors.New("choose a key by its SHA256 fingerprint"))
-	}
-	if m.GetAccount() == "" || len(m.GetAccount()) > 64 || strings.ContainsAny(m.GetAccount(), ":\n\r") {
-		return nil, authapi.Invalid(errors.New("choose a local SSH account"))
-	}
-	srv, session, err := h.session(ctx, m.GetServerId(), "which keys are authorized")
-	if err != nil {
-		return nil, err
-	}
-	p, err := h.sshWrite(ctx, m.GetProof(), srv.GetId()+":"+m.GetAccount()+":"+target, auth.StepUpEditSSHKey, dockwellv1.StepUpAction_STEP_UP_ACTION_EDIT_SSH_KEY)
-	if err != nil {
-		return nil, err
-	}
-	ctx = context.WithoutCancel(ctx)
-	edit := proto.CloneOf(m)
-	edit.Proof = ""
-	out, err := session.EditSSHKey(ctx, edit)
-	if err != nil {
-		return nil, h.sshWriteError(ctx, p, srv, action, m.GetAccount(), "SSH keys", "change an authorized key", err)
-	}
-	h.sshRecord(ctx, p, srv.GetId(), action, m.GetAccount(), out.GetKey().GetFingerprint())
-	return connect.NewResponse(out), nil
+func (h *Handler) EditServerSshKey(context.Context, *connect.Request[dockwellv1.EditServerSshKeyRequest]) (*connect.Response[dockwellv1.EditServerSshKeyResponse], error) {
+	return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("SSH key edits need a reviewed plan. Use PlanSshKeyRotation"))
 }
 
 // DisconnectServerSshSession disconnects an identified SSH session.

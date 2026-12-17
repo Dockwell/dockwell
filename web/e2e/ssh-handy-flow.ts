@@ -12,10 +12,6 @@ const message = (...fields: Buffer[]) => Buffer.concat(fields);
 const rpc = (name: string) => new RegExp(`/dockwell\\.v1\\.FirewallService/${name}(\\?|$)`);
 const respond = (route: Route, body: Buffer) => route.fulfill({ status: 200, contentType: "application/proto", body });
 const authRpc = (name: string) => new RegExp(`/dockwell\\.v1\\.AuthService/${name}(\\?|$)`);
-const addedKey =
-  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOo8aYl+Fb2y0L53TbVo7kP1E9qnqqVxYz8SSpBBt+/G Temporary workstation";
-const addedFingerprint = "SHA256:temporary";
-
 function field(body: Uint8Array, want: number): string {
   const reader = new BinaryReader(body);
   while (reader.pos < reader.len) {
@@ -116,7 +112,6 @@ export const flow: Flow = {
         ),
       ],
     ] as const;
-    let keyAdded = false;
     let extraSession = false;
     const fixtureKey = bytes(
       2,
@@ -128,22 +123,7 @@ export const flow: Flow = {
         bytes(5, 'from="192.0.2.0/24"'),
       ),
     );
-    const keysFixture = (route: Route) =>
-      respond(
-        route,
-        message(
-          bytes(1, "deploy"),
-          fixtureKey,
-          ...(keyAdded
-            ? [
-                bytes(
-                  2,
-                  message(bytes(1, "ssh-ed25519"), bytes(2, "Temporary workstation"), bytes(3, addedFingerprint)),
-                ),
-              ]
-            : []),
-        ),
-      );
+    const keysFixture = (route: Route) => respond(route, message(bytes(1, "deploy"), fixtureKey));
     const sessionsFixture = (route: Route) =>
       respond(
         route,
@@ -196,33 +176,11 @@ export const flow: Flow = {
         await keys.getByText("Runs a command").waitFor();
         await keys.getByText('from="192.0.2.0/24"').waitFor();
         await keys.getByRole("textbox", { name: "OpenSSH public key" }).fill("-----BEGIN OPENSSH PRIVATE KEY-----");
-        await keys.getByRole("button", { name: "Add key" }).click();
         await keys.getByText(/this is a private key/i).waitFor();
         await shoot(page, `ssh-handy-keys-${name}`);
         if (name === "desktop") {
-          step("add and remove an SSH key with the browser's virtual passkey");
-          await keys.getByRole("textbox", { name: "OpenSSH public key" }).fill(addedKey);
-          keyAdded = true;
-          await sshPasskey(
-            page,
-            "EditServerSshKey",
-            264,
-            `${server}:deploy:add:fixture`,
-            5,
-            keys.getByRole("button", { name: "Add key" }),
-          );
-          await keys.getByText("Temporary workstation").waitFor();
-          const added = keys.getByRole("listitem").filter({ hasText: "Temporary workstation" });
-          keyAdded = false;
-          await sshPasskey(
-            page,
-            "EditServerSshKey",
-            264,
-            `${server}:deploy:remove:${addedFingerprint}`,
-            5,
-            added.getByRole("button", { name: "Remove key" }),
-          );
-          await added.waitFor({ state: "hidden" });
+          if (await keys.getByRole("button", { name: "Add key" }).isEnabled())
+            throw new Error("Private material enabled a plan");
         }
         await keys.getByRole("button", { name: "Close", exact: true }).last().click();
 

@@ -476,6 +476,7 @@ type RestartTarget struct {
 
 // Edit sets one resource's desired spec; a nil Spec deletes it.
 type Edit struct {
+	SSHKeys             *SSHKeyEdit
 	DockerUpgrade       *dockwellv1.HostDockerUpgrade
 	recoverPromotion    bool
 	previewOwned        bool
@@ -913,6 +914,8 @@ const (
 
 // ResourcePlan is what a plan does to one resource as a whole.
 type ResourcePlan struct {
+	SSHKeys            *dockwellv1.HostSshKeys          `json:",omitempty"`
+	SealedSSHKeys      []byte                           `json:",omitempty"`
 	DockerUpgrade      *dockwellv1.HostDockerUpgrade    `json:",omitempty"`
 	SignInRepairServer string                           `json:",omitempty"`
 	UpdateSchedule     *dockwellv1.UpdateScheduleReview `json:",omitempty"`
@@ -1129,7 +1132,7 @@ func (p *Plan) HasDockerImageAction() bool {
 func (p *Plan) HostAccess() bool {
 	// An install of updates reaches the whole server, as root, which a person approves.
 	return slices.ContainsFunc(p.Resources, func(r ResourcePlan) bool {
-		return r.Ref.Kind == "updates.schedule" && r.Action != resource.ActionNone || r.Toolbox != nil || len(r.HostAccess) > 0 || r.Install != nil || r.Reboot != nil || r.Unit != nil || r.Panel != nil || r.DockerUpgrade != nil || r.AgentUpgrade != nil || r.DockerMaintenance != nil
+		return r.Ref.Kind == "updates.schedule" && r.Action != resource.ActionNone || r.Toolbox != nil || len(r.HostAccess) > 0 || r.Install != nil || r.Reboot != nil || r.Unit != nil || r.Panel != nil || r.DockerUpgrade != nil || r.SSHKeys != nil || r.AgentUpgrade != nil || r.DockerMaintenance != nil
 	})
 }
 
@@ -1143,7 +1146,7 @@ func (p *Plan) AsGoodAsRoot() bool {
 		// install script as root (ADR 0094).
 		// An action on a system service is when its guard says so, as restarting SSH
 		// or Docker is (ADR 0082).
-		return r.Ref.Kind == "updates.schedule" && r.Action != resource.ActionNone || r.Toolbox != nil || r.Install != nil || r.Reboot != nil || r.DockerUpgrade != nil || r.AgentUpgrade != nil || r.Unit != nil && r.Unit.Passkey() || slices.ContainsFunc(r.HostAccess, resource.Access.AsGoodAsRoot)
+		return r.Ref.Kind == "updates.schedule" && r.Action != resource.ActionNone || r.Toolbox != nil || r.Install != nil || r.Reboot != nil || r.DockerUpgrade != nil || r.SSHKeys != nil || r.AgentUpgrade != nil || r.Unit != nil && r.Unit.Passkey() || slices.ContainsFunc(r.HostAccess, resource.Access.AsGoodAsRoot)
 	})
 }
 
@@ -1210,6 +1213,7 @@ func (p *Plan) Destructive() bool {
 
 // item is one edit with what it starts from.
 type item struct {
+	sshKeys            *SSHKeyEdit
 	dockerUpgrade      *dockwellv1.HostDockerUpgrade
 	recoveryTargets    []string
 	resumeDNSMove      bool
@@ -1377,7 +1381,7 @@ func reviewsDaemonFile(spec proto.Message) bool {
 // to roll back, and what goes wrong leaves its revision as it was. A restore into a
 // new database isn't one: it makes its service (ADR 0106).
 func (it item) noRevision() bool {
-	return it.toolbox != nil || it.dockerMaintenance != nil || reviewsDaemonFile(it.spec) || it.restart != "" || it.restore != nil && !it.restore.IntoNew() || it.moveFrom != (resource.Ref{}) && !it.changes() || it.install != nil && !it.changes() || it.reboot != "" && !it.changes() || it.dockerUpgrade != nil || it.upgrade != nil && !it.changes() || it.unit != nil && !it.changes() || it.panel != nil && !it.changes() || len(it.backups) > 0 && !it.changes()
+	return it.toolbox != nil || it.dockerMaintenance != nil || reviewsDaemonFile(it.spec) || it.restart != "" || it.restore != nil && !it.restore.IntoNew() || it.moveFrom != (resource.Ref{}) && !it.changes() || it.install != nil && !it.changes() || it.reboot != "" && !it.changes() || it.dockerUpgrade != nil || it.sshKeys != nil || it.upgrade != nil && !it.changes() || it.unit != nil && !it.changes() || it.panel != nil && !it.changes() || len(it.backups) > 0 && !it.changes()
 }
 
 // backupOn is the backup the item takes on a server first, if any.
@@ -1415,7 +1419,7 @@ func (it item) restoreOn(server string) *resource.RestoreSource {
 // changes reports whether the item makes a new revision: its spec, or
 // where it runs, differs from the latest revision.
 func (it item) changes() bool {
-	if it.toolbox != nil || it.dockerMaintenance != nil || it.dockerUpgrade != nil || reviewsDaemonFile(it.spec) {
+	if it.toolbox != nil || it.dockerMaintenance != nil || it.dockerUpgrade != nil || it.sshKeys != nil || reviewsDaemonFile(it.spec) {
 		return false
 	}
 	if it.rotates || it.ciDeploy {
@@ -1708,6 +1712,13 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 		}
 		if slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Reboot && ed.Ref == items[i].ref }) {
 			items[i].reboot = changeID
+		}
+		if j := slices.IndexFunc(p.Edits, func(ed Edit) bool { return ed.SSHKeys != nil && ed.Ref == items[i].ref }); j >= 0 {
+			step, err := e.sealSSHKeys(ctx, changeID, items[i].ref.Scope, p.Edits[j].SSHKeys)
+			if err != nil {
+				return nil, err
+			}
+			items[i].sshKeys = step
 		}
 		if j := slices.IndexFunc(p.Edits, func(ed Edit) bool { return ed.DockerUpgrade != nil && ed.Ref == items[i].ref }); j >= 0 {
 			items[i].dockerUpgrade = proto.CloneOf(p.Edits[j].DockerUpgrade)
@@ -4631,6 +4642,12 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 		if root := rootDevicesOf[items[i].id]; len(root) > 0 {
 			rp.RootDevices = slices.Compact(slices.Sorted(slices.Values(root)))
 		}
+		if k := items[i].sshKeys; k != nil {
+			rp.SSHKeys, rp.SealedSSHKeys = k.Plan, k.Sealed
+			if err := json.NewEncoder(fp).Encode(k); err != nil {
+				return nil, err
+			}
+		}
 		rp.DockerUpgrade = items[i].dockerUpgrade
 		rp.AgentUpgrade = upgrades[items[i].id]
 		if items[i].ref.Kind == "docker.daemon" {
@@ -5027,6 +5044,12 @@ func (e *Engine) planOn(ctx context.Context, agent resource.Agent, server, name 
 	// Docker has its own planning RPC. A drain can also have ordinary
 	// resource steps on this host, which still need the agent's plan.
 	for i, it := range its {
+		if k := it.sshKeys; k != nil {
+			if len(its) != 1 {
+				return nil, errors.New("review SSH keys separately")
+			}
+			return []resource.Step{{Ref: it.ref, Decision: resource.Decision{Action: resource.ActionUpdate, SSHKeys: k.Plan}}}, nil
+		}
 		if u := it.dockerUpgrade; u != nil {
 			var steps []resource.Step
 			if len(its) > 1 {
@@ -6392,6 +6415,9 @@ func (e *Engine) newID(kind resource.Kind) string {
 func (e *Engine) run(ctx context.Context, r *committed) error {
 	defer e.letGo(ctx, r.c.ID)
 	c, items, plan := r.c, r.items, r.plan
+	if plan.HasSSHKeys() {
+		return e.runSSHKeys(ctx, c, plan)
+	}
 	if plan.HasDockerUpgrade() && !drainPending(e.progress(c.ID)) {
 		return e.runDocker(ctx, c, plan)
 	}
@@ -7527,7 +7553,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		// after that step had gone on record under the one before.
 		for i := range items {
 			it := &items[i]
-			if it.dockerUpgrade != nil || (it.ref.Kind == host.Kind) != hosts {
+			if it.dockerUpgrade != nil || it.sshKeys != nil || (it.ref.Kind == host.Kind) != hosts {
 				continue
 			}
 			for _, s := range it.servers {
@@ -7889,7 +7915,7 @@ func waveGroup(n, i, wave int, waveAt func(int) int) int {
 // unit's action or an agent's upgrade, which is all a fleet action plans. Only such
 // steps go side by side (ADR 0094).
 func onHostAlone(s *resource.Step) bool {
-	return s.Install != nil || s.Reboot != nil || s.Unit != nil || s.AgentUpgrade != nil || s.DockerUpgrade != nil
+	return s.Install != nil || s.Reboot != nil || s.Unit != nil || s.AgentUpgrade != nil || s.DockerUpgrade != nil || s.SSHKeys != nil
 }
 
 // refile files backups as r says, once a step has moved what they're of.
@@ -8199,7 +8225,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 				}
 				it.encoded, it.id = asked, cmp.Or(it.id, ci.ResourceID)
 			}
-			if !it.resumeDNSMove && toolboxIn(planned, ref) == nil && dockerMaintenanceIn(planned, ref) == nil && dockerUpgradeIn(planned, ref) == nil && !reviewsDaemonFile(it.spec) && (!bytes.Equal(it.encoded, asked) || it.base == 0) {
+			if !it.resumeDNSMove && toolboxIn(planned, ref) == nil && dockerMaintenanceIn(planned, ref) == nil && dockerUpgradeIn(planned, ref) == nil && sshKeysIn(planned, ref) == nil && !reviewsDaemonFile(it.spec) && (!bytes.Equal(it.encoded, asked) || it.base == 0) {
 				// A later change moved it on. What a drain was still to take off a
 				// server it drained goes all the same, whatever version runs there, as
 				// the latest placement doesn't have that server either (ADR 0118).
@@ -8273,6 +8299,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 			it.backupOne, it.backupAlso, it.alsoFor = backupOneIn(planned, ref)
 			it.install = installIn(planned, ref)
 			it.reboot = rebootIn(planned, ref)
+			it.sshKeys = sshKeysIn(planned, ref)
 			it.dockerUpgrade = dockerUpgradeIn(planned, ref)
 			it.upgrade = upgradeIn(planned, ref)
 			it.unit = unitIn(planned, ref)
@@ -8289,10 +8316,10 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 					it.storageIdentity = vol.GetStorageIdentity()
 				}
 			}
-			if it.toolbox != nil || it.dockerUpgrade != nil {
+			if it.toolbox != nil || it.dockerUpgrade != nil || it.sshKeys != nil {
 				it.servers = ci.Servers
 			}
-			if (it.toolbox != nil || it.dockerMaintenance != nil || it.dockerUpgrade != nil) && it.id == "" {
+			if (it.toolbox != nil || it.dockerMaintenance != nil || it.dockerUpgrade != nil || it.sshKeys != nil) && it.id == "" {
 				it.id = ci.ResourceID
 			}
 			if err := markGone(ctx, tx, &it); err != nil {
@@ -8360,7 +8387,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 		e.letGo(ctx, changeID)
 		return nil, ErrPending
 	}
-	if planned.plan.HasDockerUpgrade() && !drainPending(&before) {
+	if planned.plan.HasSSHKeys() || planned.plan.HasDockerUpgrade() && !drainPending(&before) {
 		if err := e.holdServers(changeID, planned.plan, false, true); err != nil {
 			e.letGo(ctx, changeID)
 			return nil, err
@@ -8683,6 +8710,7 @@ func (e *Engine) current(ctx context.Context, tx *store.Tx, c store.Change, aske
 		it.backupOne, it.backupAlso, it.alsoFor = backupOneIn(asked, ref)
 		it.install = installIn(asked, ref)
 		it.reboot = rebootIn(asked, ref)
+		it.sshKeys = sshKeysIn(asked, ref)
 		it.dockerUpgrade = dockerUpgradeIn(asked, ref)
 		it.upgrade = upgradeIn(asked, ref)
 		it.unit = unitIn(asked, ref)
@@ -8808,7 +8836,7 @@ func (e *Engine) fail(ctx context.Context, c store.Change, at resource.Ref, caus
 	// fresh automatic revision would activate Docker without review or passkey.
 	// A shared-values strip also never rolls back into shared values (H1): the
 	// preview controller tears down the preview instead.
-	if IsRollback(c) || asked.plan.HasDockerUpgrade() || at.Kind == "docker.daemon" || repairingSignIn || promotionRecoveryIn(asked) != nil || errors.Is(cause, ErrCloudCleanup) ||
+	if IsRollback(c) || asked.plan.HasSSHKeys() || asked.plan.HasDockerUpgrade() || at.Kind == "docker.daemon" || repairingSignIn || promotionRecoveryIn(asked) != nil || errors.Is(cause, ErrCloudCleanup) ||
 		(asked != nil && asked.plan != nil && asked.plan.PreviewStripSharedValues) ||
 		asked.any(func(p *ResourcePlan) bool { return p.PromotesPostgres }) && !errors.Is(cause, resource.ErrPostgresDrainAborted) {
 		e.published(c.ID, store.ChangeFailed)
@@ -10130,6 +10158,9 @@ func (e *Engine) Undo(ctx context.Context, changeID string, by By) (*Plan, error
 	if err := e.withinUndoWindow(c); err != nil {
 		return nil, err
 	}
+	if took.plan.HasSSHKeys() {
+		return e.undoSSHKeys(ctx, c, took.plan, by)
+	}
 	if restores {
 		return e.undoRestore(ctx, c, took, ref, source, by)
 	}
@@ -10485,6 +10516,8 @@ func FleetOf(plan *Plan) string {
 		return slices.ContainsFunc(plan.Resources, func(r ResourcePlan) bool { return f(&r) })
 	}
 	switch {
+	case plan.HasSSHKeys():
+		return store.FleetSSHKeys
 	case plan.HasDockerUpgrade():
 		return store.FleetDockerUpgrade
 	case has(func(r *ResourcePlan) bool { return r.AgentUpgrade != nil }):

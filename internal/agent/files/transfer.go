@@ -448,6 +448,11 @@ func (s *Server) finishUpload(ctx context.Context, t *trail, u *upload, began *a
 	case !errors.Is(err, unix.ENOENT):
 		return refuse(failed(tg.where, err))
 	}
+	release, blocked := s.holdKeyFiles(tg)
+	if blocked != nil {
+		return refuse(blocked)
+	}
+	defer release()
 	// What was a way back in when it began took a passkey for this path. What
 	// became one since didn't, and a finish takes none, so it starts again.
 	wayIn := s.wayInAt(tg, nil, false)

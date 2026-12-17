@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	"github.com/dockwell/dockwell/internal/mounts"
 	"github.com/dockwell/dockwell/internal/resource"
 )
@@ -206,7 +207,10 @@ func (s *Server) everyonesHomes() []string {
 
 // readAccounts reads who the server says there is.
 func readAccounts() (passwd, group string) {
-	p, _ := os.ReadFile("/etc/passwd")
+	p, err := os.ReadFile("/etc/passwd")
+	if err != nil {
+		p = nil // A partial account list cannot identify a reserved home.
+	}
 	g, _ := os.ReadFile("/etc/group")
 	return string(p), string(g)
 }
@@ -385,4 +389,67 @@ func statIdentity(p string) (identity, bool) {
 		return identity{}, false
 	}
 	return identify(&st), true
+}
+
+// holdKeyFiles uses the resolved parent, including a bind mount of .ssh.
+// A move checks both ends in one critical section. A passkey cannot override
+// an account reservation.
+func (s *Server) holdKeyFiles(targets ...*target) (func(), *agentv1.FileRefusal) {
+	var accounts []string
+	if s.HoldSSHKeys == nil {
+		return func() {}, nil
+	}
+	for _, tg := range targets {
+		if !strings.HasPrefix(tg.name, "authorized_keys") && tg.name != ".ssh" {
+			continue
+		}
+		passwd, _ := s.accounts()
+		if strings.TrimSpace(passwd) == "" {
+			// An empty account asks the agent to check every reservation.
+			// A bind mount of .ssh may have a different last component.
+			accounts = append(accounts, "")
+			break
+		}
+		info := s.mounts()
+		for line := range strings.Lines(passwd) {
+			fields := strings.Split(line, ":")
+			if len(fields) < 6 || !path.IsAbs(fields[5]) || slices.Contains(accounts, fields[0]) {
+				continue
+			}
+			for _, home := range bothWays(info, fields[5]) {
+				if s.keyFileInHome(info, tg, home) {
+					accounts = append(accounts, fields[0])
+					break
+				}
+			}
+		}
+	}
+	if len(accounts) == 0 {
+		return func() {}, nil
+	}
+	release, err := s.HoldSSHKeys(accounts)
+	if err != nil {
+		return nil, &agentv1.FileRefusal{Kind: agentv1.FileRefusal_KIND_REFUSED, Path: targets[0].where, Message: err.Error()}
+	}
+	return release, nil
+}
+
+// Compare both the home and .ssh by identity. Either directory can appear
+// under another name via a bind mount.
+func (s *Server) keyFileInHome(info string, tg *target, home string) bool {
+	matches := func(dir string, step step) bool {
+		if mounts.PassOver(info, dir) != dir {
+			return false
+		}
+		id, ok := s.identityOf(dir)
+		return ok && id == step.id
+	}
+	parent := home
+	if tg.name != ".ssh" {
+		parent = path.Join(home, ".ssh")
+		if steps := tg.w.steps; len(steps) > 1 && tg.w.last().name == ".ssh" && matches(home, steps[len(steps)-2]) {
+			return true
+		}
+	}
+	return path.Dir(tg.where) == parent || matches(parent, tg.w.last())
 }

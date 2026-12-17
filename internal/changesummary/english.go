@@ -11,6 +11,7 @@ import (
 )
 
 var templates = map[v1.ChangeSummaryKind]string{
+	RotateSSHKey:              "{operation} a key for {account} on {servers}",
 	UpgradeDocker:             "Upgrade Docker on {servers} to {version}",
 	BuildApp:                  "Build {repository} as {name}",
 	RunImage:                  "Run {image} as {name}",

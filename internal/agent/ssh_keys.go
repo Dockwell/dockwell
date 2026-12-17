@@ -21,7 +21,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
-	"github.com/dockwell/dockwell/internal/resource"
 )
 
 const maxSSHKeysFile = 1 << 20
@@ -156,24 +155,28 @@ func (r *sshReader) sshKeyDir(a sshAccount, create bool) (*os.File, error) {
 }
 
 func readAuthorized(dir *os.File, account sshAccount) ([]byte, error) {
+	return readAuthorizedFile(dir, account, "authorized_keys")
+}
+
+func readAuthorizedFile(dir *os.File, account sshAccount, name string) ([]byte, error) {
 	if dir == nil {
 		return nil, nil
 	}
-	fd, err := unix.Openat(int(dir.Fd()), "authorized_keys", unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.ENOENT) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	f := os.NewFile(uintptr(fd), "authorized_keys")
+	f := os.NewFile(uintptr(fd), name)
 	defer func() { _ = f.Close() }()
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
 		return nil, err
 	}
 	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Nlink != 1 || st.Mode&0o022 != 0 || (st.Uid != 0 && int(st.Uid) != account.uid) {
-		return nil, errors.New("authorized_keys must be a regular file with a single name, writable only by its owner")
+		return nil, fmt.Errorf("%s must be a regular file with a single name, writable only by its owner", name)
 	}
 	return readSSHBounded(f, maxSSHKeysFile)
 }
@@ -185,7 +188,12 @@ type authorizedKey struct {
 }
 
 func (k authorizedKey) unrestricted() bool {
-	return k.key != nil && len(k.options) == 0 && !strings.Contains(k.key.GetType(), "-cert-")
+	if k.key == nil || len(k.options) != 0 || strings.Contains(k.key.Type, "-cert-") {
+		return false
+	}
+	// ParseAuthorizedKey uses the binary type. sshd also checks the text label.
+	fields := bytes.Fields(k.raw)
+	return len(fields) >= 2 && string(fields[0]) == k.key.Type && !bytes.ContainsRune(k.raw, 0)
 }
 
 func parseSSHKeys(data []byte) []authorizedKey {
@@ -228,8 +236,11 @@ func parsePastedSSHKey(text string) ([]byte, *dockwellv1.SshKey, error) {
 		return nil, nil, errors.New("paste one public key in OpenSSH format")
 	}
 	key, comment, options, _, err := ssh.ParseAuthorizedKey([]byte(text))
-	if err != nil || len(options) != 0 {
+	if err != nil || len(options) != 0 || strings.Fields(text)[0] != key.Type() {
 		return nil, nil, errors.New("paste one public key in OpenSSH format without authorized_keys options")
+	}
+	if err := supportedSSHKey(key); err != nil {
+		return nil, nil, err
 	}
 	if _, certificate := key.(*ssh.Certificate); certificate {
 		return nil, nil, errors.New("paste a public key instead of an SSH certificate")
@@ -258,11 +269,33 @@ func (r *sshReader) listSSHKeys(ctx context.Context, req *dockwellv1.ListServerS
 	if !ok {
 		return nil, errors.New("choose an account from the server's account list")
 	}
+	out.Account = account.name
+	if r.rotations != "" {
+		if err := r.eachRotation(func(rec *rotationReceipt) error {
+			if rec.Held && rec.Request.Reviewed.Account == account.name {
+				out.HeldChange = rec.Request.Change
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
 	keys, err := r.authorized(ctx, account)
 	if err != nil {
+		// A failed settings check may itself prevent listing this account.
+		// Leave the recovery actions reachable without exposing any keys.
+		if out.HeldChange != "" {
+			out.AddOnly = "Dockwell cannot list the keys. Check sshd settings and the permissions on authorized_keys"
+			return out, nil
+		}
 		return nil, err
 	}
-	out.Account = account.name
+	if r.rotations != "" {
+		out.ExpiredKey = r.expiredWarning(account.name, keys)
+		if err := r.proofAvailable(ctx, account); err != nil {
+			out.AddOnly = err.Error()
+		}
+	}
 	for _, k := range keys {
 		if k.key != nil {
 			out.Keys = append(out.Keys, k.key)
@@ -299,101 +332,8 @@ func (r *sshReader) checkAuthorizedPath(ctx context.Context, account sshAccount)
 	return nil
 }
 
-func (r *sshReader) editSSHKey(ctx context.Context, req *dockwellv1.EditServerSshKeyRequest) (_ *dockwellv1.EditServerSshKeyResponse, retErr error) {
-	attempted := false
-	defer func() {
-		if retErr != nil && !attempted {
-			retErr = resource.PlainlyBecause(resource.ReasonSSHRefused, retErr.Error(), retErr)
-		}
-	}()
-	if r.access != nil {
-		release, err := r.access.HoldSSHKeys()
-		if err != nil {
-			return nil, err
-		}
-		defer release()
-	}
-	r.edits.Lock()
-	defer r.edits.Unlock()
-	accounts, err := r.accounts()
-	if err != nil {
-		return nil, err
-	}
-	a, ok := accountNamed(accounts, req.GetAccount())
-	if !ok {
-		return nil, errors.New("choose an account from the server's account list")
-	}
-	if err := r.checkAuthorizedPath(ctx, a); err != nil {
-		return nil, err
-	}
-	add := req.GetPublicKey() != ""
-	var line []byte
-	var result *dockwellv1.SshKey
-	if add {
-		line, result, err = parsePastedSSHKey(req.GetPublicKey())
-		if err != nil {
-			return nil, err
-		}
-	}
-	dir, err := r.sshKeyDir(a, add)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = dir.Close() }()
-	data, err := readAuthorized(dir, a)
-	if err != nil {
-		return nil, err
-	}
-	original := slices.Clone(data)
-	keys := parseSSHKeys(data)
-	if add {
-		for _, k := range keys {
-			if k.key.GetFingerprint() == result.GetFingerprint() {
-				return nil, errors.New("this key is already authorized for the account")
-			}
-		}
-		at := time.Now().UTC().Truncate(time.Second)
-		if len(data) > 0 && data[len(data)-1] != '\n' {
-			data = append(data, '\n')
-		}
-		data = fmt.Appendf(data, "# dockwell-added %s %s\n%s\n", at.Format(time.RFC3339), result.Fingerprint, line)
-		result.Added = timestamppb.New(at)
-	} else {
-		data = data[:0:0]
-		var remaining bool
-		for i, k := range keys {
-			if k.key != nil && k.key.GetFingerprint() == req.GetRemoveFingerprint() {
-				result = k.key
-				continue
-			}
-			if k.key == nil && i+1 < len(keys) && keys[i+1].key.GetFingerprint() == req.GetRemoveFingerprint() && bytes.HasPrefix(k.raw, []byte("# dockwell-added ")) {
-				continue
-			}
-			remaining = remaining || k.unrestricted()
-			data = append(data, k.raw...)
-		}
-		if result == nil {
-			return nil, errors.New("the key is no longer in authorized_keys. Read the keys again")
-		}
-		if !remaining {
-			return nil, errors.New("the account would have no unrestricted SSH keys. Add a replacement key first")
-		}
-		if err := r.checkKeyRemoval(ctx, a); err != nil {
-			return nil, err
-		}
-	}
-	if len(data) > maxSSHKeysFile {
-		return nil, errors.New("authorized_keys would exceed the size limit")
-	}
-	attempted = true
-	if err := replaceAuthorized(dir, a, original, data); err != nil {
-		return nil, err
-	}
-	return &dockwellv1.EditServerSshKeyResponse{Key: result}, nil
-}
-
 // An unrestricted line doesn't establish that the owner still has its private
-// key. A direct removal needs a password route as well as a remaining key.
+// key. A password-based removal needs a password route as well as a remaining key.
 func (r *sshReader) checkKeyRemoval(ctx context.Context, a sshAccount) error {
 	files := readSSHDConfig(r.root, r.changed)
 	for _, match := range files.writeMatches {

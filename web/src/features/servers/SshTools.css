@@ -17,6 +17,8 @@
 
 .ssh-sheet {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: var(--space-3);
 }
 
@@ -63,4 +65,36 @@
 
 .ssh-records small {
   color: var(--ink-muted);
+}
+
+.ssh-proof {
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-2);
+}
+
+.ssh-command,
+.ssh-proof-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.ssh-command {
+  flex-wrap: wrap;
+}
+
+.ssh-command code {
+  flex: 1 1 16rem;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ssh-raw summary {
+  cursor: pointer;
+}
+
+.ssh-raw[open] summary {
+  margin-bottom: var(--space-3);
 }

@@ -577,13 +577,20 @@ func (a *Agents) open(server, name string, hello *agentv1.Hello, send func(*agen
 		previewSleep:          hello.GetPreviewSleep() != nil,
 		hasPreviews:           len(hello.GetPreviewSleep().GetPreviews()) > 0,
 		agents:                a, sftpBackups: hello.GetSftpBackups(), backupSealVersion: hello.GetBackupSealVersion(), testsSFTPDestinations: hello.GetTestsSftpDestinations(), keepsControlBackups: hello.GetKeepsControlBackups(), guardsWaysIn: hello.GetGuardsWaysIn(), readsUpdates: hello.GetUpdates(), managesFiles: hello.GetManagesFiles(), transfersFiles: hello.GetTransfersFiles(), archivesFiles: hello.GetArchivesFiles(), filesRest: hello.GetFilesRest(), downloadsBackups: hello.GetDownloadsBackups(), managesSSH: hello.GetManagesSsh(), managesFirewall: hello.GetManagesFirewall(), takesOverUFW: hello.GetTakesOverUfw(), guardsDockerUDP: hello.GetGuardsDockerUdp(), readsTerminalCwd: hello.GetReadsTerminalCwd(), externalContainerControls: hello.GetExternalContainerControls(), movesFleetRangeNetworks: hello.GetMovesFleetRangeNetworks(), managedContainerPause: hello.GetManagedContainerPause(), pagesListings: hello.GetPagesListings(), firstPasswords: hello.GetFirstPasswords(), clickHouseBackups: hello.GetClickhouseBackups(), forwards: hello.GetForwards(), drills: hello.GetDrills(), readsOnePanel: hello.GetReadsOnepanel(), terminals: hello.GetTerminals(), sharesTerminals: hello.GetSharesTerminals(), containerTerminals: hello.GetContainerTerminals(), databaseConsole: hello.GetDatabaseConsole(), databaseImports: hello.GetDatabaseImports(), postgresReplicas: hello.GetPostgresReplicas(), databaseFailoverLease: hello.GetDatabaseFailoverLease(), databaseFailoverLeaseProblem: hello.GetDatabaseFailoverLeaseProblem(), databaseFailoverStates: slices.Clone(hello.GetDatabaseFailoverStates()), databaseFailoverSync: hello.GetDatabaseFailoverSync(), databaseFailoverEngines: hello.GetDatabaseFailoverEngines(), portPaths: hello.GetPortPaths(), sameEnvironmentPortChecks: hello.GetSameEnvironmentPortChecks(), cacheSessionRevocation: hello.GetCacheSessionRevocation(), fleetCacheCheck: hello.GetFleetCacheCheck(), databaseReplicaEngines: hello.GetDatabaseReplicaEngines(), fleetVolumes: hello.GetFleetVolumeMoves(), openTerminals: slices.Clone(hello.GetOpenTerminals()), opened: time.Now(), server: server, name: newSessionName(name), version: hello.GetBuild().GetVersion(), send: send, deliveryKey: slices.Clone(hello.GetDeliveryKey()), writesReferences: hello.GetWritesReferences(), makesFolders: hello.GetMakesFolders(), keepsRoutesPrivate: hello.GetKeepsRoutesPrivate(),
-		ownSettings: hello.GetOwnSettings(), writesFiles: hello.GetWritesFiles(), mountsSecretFiles: hello.GetMountsSecretFiles(), ownsVolumes: hello.GetOwnsVolumes(), followsPace: hello.GetFollowsPace(), bootID: hello.GetBootId(), actsOnUnits: hello.GetActsOnUnits(), upgradesItself: hello.GetUpgradesItself(), dockerUpgrades: hello.GetDockerUpgrades(), checksInstallLiveRestore: hello.GetChecksInstallLiveRestore(), controlStoreIndependent: hello.GetControlStoreIndependent(), controlStoreProblem: hello.GetControlStoreProblem(), probesConnections: hello.GetProbesConnections(), readsTunnels: hello.GetReadsTunnels(), makesAppOwners: hello.GetMakesAppOwners(), readsAppPorts: hello.GetReadsAppPorts(), readsSockets: hello.GetReadsSockets(), readsLogWindows: hello.GetReadsLogWindows(), dockerCapabilities: hello.GetDockerCapabilities(), signsIn: hello.GetSignsIn(), restoresRouteSignIn: hello.GetRestoresRouteSignIn(), registryLogins: hello.GetRegistryLogins(), handsBuildLogins: hello.GetBuildLogins(), fleetImages: hello.GetFleetImages(), handsGitAuth: hello.GetBuildGitAuth(), handsGitBundle: hello.GetBuildGitBundle(), links: hello.GetLinks(), oneDatabaseBackups: hello.GetOneDatabaseBackups(),
+		ownSettings: hello.GetOwnSettings(), writesFiles: hello.GetWritesFiles(), mountsSecretFiles: hello.GetMountsSecretFiles(), ownsVolumes: hello.GetOwnsVolumes(), followsPace: hello.GetFollowsPace(), bootID: hello.GetBootId(), actsOnUnits: hello.GetActsOnUnits(), upgradesItself: hello.GetUpgradesItself(), sshKeyRotation: hello.GetSshKeyRotation(), dockerUpgrades: hello.GetDockerUpgrades(), checksInstallLiveRestore: hello.GetChecksInstallLiveRestore(), controlStoreIndependent: hello.GetControlStoreIndependent(), controlStoreProblem: hello.GetControlStoreProblem(), probesConnections: hello.GetProbesConnections(), readsTunnels: hello.GetReadsTunnels(), makesAppOwners: hello.GetMakesAppOwners(), readsAppPorts: hello.GetReadsAppPorts(), readsSockets: hello.GetReadsSockets(), readsLogWindows: hello.GetReadsLogWindows(), dockerCapabilities: hello.GetDockerCapabilities(), signsIn: hello.GetSignsIn(), restoresRouteSignIn: hello.GetRestoresRouteSignIn(), registryLogins: hello.GetRegistryLogins(), handsBuildLogins: hello.GetBuildLogins(), fleetImages: hello.GetFleetImages(), handsGitAuth: hello.GetBuildGitAuth(), handsGitBundle: hello.GetBuildGitBundle(), links: hello.GetLinks(), oneDatabaseBackups: hello.GetOneDatabaseBackups(),
 		followsControlMoves: hello.GetFollowsControlMoves(), loadsCertificates: hello.GetLoadsCertificates(), balancesFleet: hello.GetBalancesFleet(), fleetAddress: hello.GetFleetAddress(), fleetAddressProblem: hello.GetFleetAddressProblem(), fleetAddressReason: hello.GetFleetAddressReason(), websiteHandy: hello.GetWebsiteHandy(), hostToolbox: hello.GetHostToolbox(), hostToolboxRecovery: hello.GetHostToolboxRecoveryError(), readsPanels: hello.GetReadsPanels(), stopsPanels: hello.GetStopsPanels(), remakesSwarmApps: hello.GetRemakesSwarmApps(), runsHostAccess: hello.GetRunsHostAccess(), servesRedirects: hello.GetServesRedirects(), checksPanelDomains: hello.GetChecksPanelDomains(), readsTakenReferences: hello.GetReadsTakenReferences(), volumeMoves: hello.GetVolumeMoves(), previewStorage: hello.GetPreviewStorage(), previewSanitizedSeed: hello.GetPreviewSanitizedSeed(),
 		pending: map[uint64]chan *agentv1.CallResult{}, progress: map[uint64]func(resource.Activity){}, outcomes: map[uint64]func(resource.Outcome){}, done: make(chan struct{}),
 		kicked: make(chan struct{}),
 	}
 	if len(peers) > 0 {
 		s.serial, s.peerAddress = peers[0].serial, peers[0].addr
+	}
+	if s.peerAddress.IsGlobalUnicast() {
+		s.sshAddress = s.peerAddress.String()
+	} else {
+		// The embedded agent connects over loopback. Its outbound
+		// interface is a better fallback for a remote SSH client.
+		s.sshAddress = hello.GetInventory().GetOutboundAddress()
 	}
 	s.setKinds(hello.GetKinds(), hello.GetUnavailable())
 	if d := hello.GetDesired(); d != nil {
@@ -706,6 +713,7 @@ func (a *Agents) connected(server string) {
 // Session is one stream to a server's agent, and the calls waiting on it.
 type Session struct {
 	peerAddress netip.Addr
+	sshAddress  string
 	serial      string
 	agents      *Agents
 	server      string
@@ -756,6 +764,7 @@ type Session struct {
 	// upgradesItself says the agent runs the install script a change carries to
 	// upgrade itself (ADR 0094).
 	upgradesItself                          bool
+	sshKeyRotation                          bool
 	dockerUpgrades, controlStoreIndependent bool
 	checksInstallLiveRestore                bool
 	controlStoreProblem                     string
@@ -3126,4 +3135,31 @@ func (s *Session) DockerUpgrade(ctx context.Context, ref resource.Ref, ask *agen
 		return steps[0].GetDockerUpgrade(), nil
 	}
 	return nil, errors.New("the agent returned no Docker receipt. Check its version and connection")
+}
+
+// RotateSSHKeys sends a read-only preview or advances an approved host step.
+func (s *Session) RotateSSHKeys(ctx context.Context, ref resource.Ref, q *agentv1.SshKeyRotation) (*agentv1.SshKeyResult, error) {
+	d := &agentv1.DesiredResource{Resource: resourcepb.Ref(ref), SshKeys: q}
+	call := &agentv1.Call{Call: &agentv1.Call_Plan{Plan: &agentv1.PlanCall{Desired: []*agentv1.DesiredResource{d}}}}
+	if q.Change != "" {
+		call.Call = &agentv1.Call_Apply{Apply: &agentv1.ApplyCall{Desired: d, Step: &dockwellv1.PlanStep{Action: dockwellv1.PlanAction_PLAN_ACTION_UPDATE, SshKeys: q.Reviewed}}}
+	}
+	reply, err := s.call(ctx, call, PlanTimeout, func(on *Session) error {
+		if !on.sshKeyRotation {
+			return fault.New(ErrOlderAgent, "Upgrade the agent on %s before rotating SSH keys", on.name)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if reply.GetSshKeys() == nil {
+		return nil, errors.New("the agent returned no SSH key receipt. Check its version and connection")
+	}
+	// With no current SSH session the stream still identifies the server
+	// independently of its display name. An explicitly set address wins.
+	if u := reply.GetSshKeys().GetRotation().GetReviewed(); q.Change == "" && u != nil && u.Address == "" {
+		u.Address = s.sshAddress
+	}
+	return reply.GetSshKeys(), nil
 }

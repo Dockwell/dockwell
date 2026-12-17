@@ -661,10 +661,10 @@ func FleetActionRow(c *dockwellv1.Change) {
 		}
 	}
 	for _, r := range p.GetResources() {
-		if r.GetInstall() != nil || r.GetReboot() != nil || r.GetUnit() != nil || r.GetAgentUpgrade() != nil || r.GetDockerUpgrade() != nil {
+		if r.GetInstall() != nil || r.GetReboot() != nil || r.GetUnit() != nil || r.GetAgentUpgrade() != nil || r.GetDockerUpgrade() != nil || r.GetSshKeys() != nil {
 			p.Resources = []*dockwellv1.PlannedResource{{
 				Id: r.GetId(), Resource: r.GetResource(), Action: r.GetAction(),
-				Install: r.GetInstall(), Reboot: r.GetReboot(), Unit: r.GetUnit(), DockerUpgrade: r.GetDockerUpgrade(), AgentUpgrade: r.GetAgentUpgrade(),
+				Install: r.GetInstall(), Reboot: r.GetReboot(), Unit: r.GetUnit(), SshKeys: r.GetSshKeys(), DockerUpgrade: r.GetDockerUpgrade(), AgentUpgrade: r.GetAgentUpgrade(),
 			}}
 			return
 		}
@@ -720,8 +720,8 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 	if pushPermission && (p.Token != nil || p.Session.ID == "") {
 		return nil, authapi.ReasonError(connect.CodePermissionDenied, errors.New("sign in to change a registry login's push permission"), authapi.ReasonNeedsSession)
 	}
-	if r.State == store.ChangePlanned && (r.Plan.HasDockerUpgrade() || r.Plan.HasDockerImageAction() || r.Plan.HasDockerLifecycle()) && (p.Token != nil || p.Session.ID == "") {
-		return nil, authapi.ReasonError(connect.CodePermissionDenied, errors.New("sign in with an install admin account to apply this Docker action"), authapi.ReasonNeedsSession)
+	if r.State == store.ChangePlanned && (r.Plan.HasSSHKeys() || r.Plan.HasDockerUpgrade() || r.Plan.HasDockerImageAction() || r.Plan.HasDockerLifecycle()) && (p.Token != nil || p.Session.ID == "") {
+		return nil, authapi.ReasonError(connect.CodePermissionDenied, errors.New("sign in with an install admin account to apply this server action"), authapi.ReasonNeedsSession)
 	}
 	// What the caller's role refuses is said first, before anything is asked of
 	// them; applying checks it again (ADR 0048, check 2).
@@ -813,7 +813,7 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 			return nil, stepUpNeeded(err, dockwellv1.StepUpAction_STEP_UP_ACTION_APPLY_HOST_TOOLBOX, target)
 		}
 		giveBack = back
-	case r.State == store.ChangePlanned && (r.Plan.HasDockerUpgrade() || r.Plan.CloudChange() || promotes || armsFailover || removesLastCopy || deletesOldPrimary || pushPermission || r.Plan.HasDockerMaintenance() || slices.ContainsFunc(r.Plan.Resources, func(p revision.ResourcePlan) bool { return p.DockerDaemon != nil })):
+	case r.State == store.ChangePlanned && (r.Plan.HasSSHKeys() || r.Plan.HasDockerUpgrade() || r.Plan.CloudChange() || promotes || armsFailover || removesLastCopy || deletesOldPrimary || pushPermission || r.Plan.HasDockerMaintenance() || slices.ContainsFunc(r.Plan.Resources, func(p revision.ResourcePlan) bool { return p.DockerDaemon != nil })):
 		target := r.ID + ":" + r.Fingerprint
 		if req.Msg.GetProof() == "" {
 			h.auth.AskedForStepUp(p, auth.StepUpApproveChange, target, func() { h.noteUnconfirmed(r.ID, who) })
@@ -1135,9 +1135,18 @@ func final(s dockwellv1.ChangeState) bool {
 
 // UndoChange plans undoing an applied change.
 func (h *Handler) UndoChange(ctx context.Context, req *connect.Request[dockwellv1.UndoChangeRequest]) (*connect.Response[dockwellv1.UndoChangeResponse], error) {
-	who, _, err := by(ctx)
+	who, p, err := by(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if p.Token != nil || p.Session.ID == "" {
+		r, err := h.engine.Change(ctx, req.Msg.GetId())
+		if err != nil {
+			return nil, h.rpcError(ctx, err)
+		}
+		if r.Plan.HasSSHKeys() {
+			return nil, authapi.ReasonError(connect.CodePermissionDenied, errors.New("sign in to undo SSH key changes"), authapi.ReasonNeedsSession)
+		}
 	}
 	plan, err := h.engine.Undo(ctx, req.Msg.GetId(), who)
 	if err != nil {
@@ -2223,7 +2232,7 @@ func planProto(r *revision.Record) *dockwellv1.Plan {
 			Id: r.ID, Resource: resourcepb.Ref(r.Ref), Action: resourcepb.Action(r.Action), BaseRevision: int64(r.Base),
 			Changes: resourcepb.Changes(r.Changes), Servers: r.Servers, PreviousServers: r.Previous, UpdateSchedule: r.UpdateSchedule,
 			HostAccess: resourcepb.HostAccess(r.HostAccess), Install: resourcepb.Install(r.Install), Reboot: resourcepb.Reboot(r.Reboot), Unit: resourcepb.Unit(r.Unit), Toolbox: r.Toolbox.Proto(), DockerDaemon: r.DockerDaemon, DockerMaintenance: r.DockerMaintenance, Panel: resourcepb.Panel(r.Panel),
-			DockerUpgrade: r.DockerUpgrade, AgentUpgrade: resourcepb.AgentUpgrade(r.AgentUpgrade),
+			SshKeys: r.SSHKeys, DockerUpgrade: r.DockerUpgrade, AgentUpgrade: resourcepb.AgentUpgrade(r.AgentUpgrade),
 			LetsGo:        r.Forget,
 			Storage:       linkStorageProto(r.Storage),
 			StorageBefore: linkStorageProto(r.StorageBefore),
@@ -2325,7 +2334,7 @@ func intentProto(i *revision.Intent) *dockwellv1.Intent {
 func stepProto(s *revision.StepProgress) *dockwellv1.StepProgress {
 	p := &dockwellv1.StepProgress{
 		ServerId: s.Server, ResourceId: s.ResourceID, Resource: resourcepb.Ref(s.Ref), Action: resourcepb.Action(s.Action),
-		DockerUpgrade: s.DockerUpgrade, DockerReceipts: s.DockerReceipts, DockerImageReceipts: s.DockerImageReceipts, State: stepStates[s.State], Message: s.Message, Activity: s.Activity, Detail: s.Detail, Reason: s.Reason, Lost: s.Lost, DnsMoveProblem: s.DNSMoveProblem,
+		SshKeys: s.SSHKeys, DockerUpgrade: s.DockerUpgrade, DockerReceipts: s.DockerReceipts, DockerImageReceipts: s.DockerImageReceipts, State: stepStates[s.State], Message: s.Message, Activity: s.Activity, Detail: s.Detail, Reason: s.Reason, Lost: s.Lost, DnsMoveProblem: s.DNSMoveProblem,
 		Wave:  int32(s.Wave), //nolint:gosec // a wave's number, at most the fleet's size
 		Phase: dockwellv1.StepPhase(s.Phase), DoneBytes: s.Done, TotalBytes: s.Total,
 	}

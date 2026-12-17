@@ -42,7 +42,7 @@ const PAGE = 25;
 const NAMED = 3;
 
 /** What a fleet action did, as its plan says: the host step it took on each server (ADR 0094). */
-type Did = "docker" | "updates" | "unit" | "upgrade" | "reboot" | "other";
+type Did = "ssh" | "docker" | "updates" | "unit" | "upgrade" | "reboot" | "other";
 
 /** A fleet action as the list shows it: what it did, where, how it ran and how it ended. */
 export interface FleetActionRow {
@@ -64,6 +64,7 @@ export interface FleetActionRow {
 /** What a change's plan did to its servers, for the list's title. */
 function didOf(change: Change): { did: Did; unit?: { name: string; action: SystemServiceAction }; version?: string } {
   for (const r of change.plan?.resources ?? []) {
+    if (r.sshKeys) return { did: "ssh" };
     if (r.dockerUpgrade) return { did: "docker", version: r.dockerUpgrade.to };
     if (r.agentUpgrade) return { did: "upgrade", version: r.agentUpgrade.to };
     if (r.reboot) return { did: "reboot" };
@@ -111,19 +112,21 @@ function useRows(changes: readonly Change[]): FleetActionRow[] {
       const { did, unit, version } = didOf(change);
       const servers = serversOf(change);
       const title =
-        did === "docker"
-          ? t`Upgrade Docker`
-          : did === "upgrade"
-            ? version
-              ? t`Upgrade agents to ${version}`
-              : t`Upgrade agents`
-            : did === "reboot"
-              ? t`Reboot`
-              : did === "unit" && unit
-                ? unitTitle(unit.name, unit.action, change.summary)
-                : did === "updates"
-                  ? t`Apply OS updates`
-                  : change.summary;
+        did === "ssh"
+          ? t`Rotate an SSH key`
+          : did === "docker"
+            ? t`Upgrade Docker`
+            : did === "upgrade"
+              ? version
+                ? t`Upgrade agents to ${version}`
+                : t`Upgrade agents`
+              : did === "reboot"
+                ? t`Reboot`
+                : did === "unit" && unit
+                  ? unitTitle(unit.name, unit.action, change.summary)
+                  : did === "updates"
+                    ? t`Apply OS updates`
+                    : change.summary;
       const icon: IconName =
         did === "reboot"
           ? "refresh"

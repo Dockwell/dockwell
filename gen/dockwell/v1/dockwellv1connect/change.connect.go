@@ -91,6 +91,12 @@ const (
 	// ChangeServiceManageDockerUpgradeProcedure is the fully-qualified name of the ChangeService's
 	// ManageDockerUpgrade RPC.
 	ChangeServiceManageDockerUpgradeProcedure = "/dockwell.v1.ChangeService/ManageDockerUpgrade"
+	// ChangeServicePlanSshKeyRotationProcedure is the fully-qualified name of the ChangeService's
+	// PlanSshKeyRotation RPC.
+	ChangeServicePlanSshKeyRotationProcedure = "/dockwell.v1.ChangeService/PlanSshKeyRotation"
+	// ChangeServiceManageSshKeyRotationProcedure is the fully-qualified name of the ChangeService's
+	// ManageSshKeyRotation RPC.
+	ChangeServiceManageSshKeyRotationProcedure = "/dockwell.v1.ChangeService/ManageSshKeyRotation"
 	// ChangeServicePlanAgentUpgradeProcedure is the fully-qualified name of the ChangeService's
 	// PlanAgentUpgrade RPC.
 	ChangeServicePlanAgentUpgradeProcedure = "/dockwell.v1.ChangeService/PlanAgentUpgrade"
@@ -233,6 +239,10 @@ type ChangeServiceClient interface {
 	PlanDockerUpgrade(context.Context, *connect.Request[v1.PlanDockerUpgradeRequest]) (*connect.Response[v1.PlanDockerUpgradeResponse], error)
 	// ManageDockerUpgrade checks a waiting gate, stops the change or verifies a held server.
 	ManageDockerUpgrade(context.Context, *connect.Request[v1.ManageDockerUpgradeRequest]) (*connect.Response[v1.ManageDockerUpgradeResponse], error)
+	// PlanSshKeyRotation reviews a public key change for each eligible account.
+	PlanSshKeyRotation(context.Context, *connect.Request[v1.PlanSshKeyRotationRequest]) (*connect.Response[v1.PlanSshKeyRotationResponse], error)
+	// Skip a login, stop a rotation or resolve a failed removal.
+	ManageSshKeyRotation(context.Context, *connect.Request[v1.ManageSshKeyRotationRequest]) (*connect.Response[v1.ManageSshKeyRotationResponse], error)
 	// PlanAgentUpgrade plans upgrading servers' agents to the control plane's own
 	// version, which must be a release (ADR 0094). Each server whose agent runs it
 	// already takes no step, and the control server is never in it, as its agent is
@@ -437,6 +447,18 @@ func NewChangeServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(changeServiceMethods.ByName("ManageDockerUpgrade")),
 			connect.WithClientOptions(opts...),
 		),
+		planSshKeyRotation: connect.NewClient[v1.PlanSshKeyRotationRequest, v1.PlanSshKeyRotationResponse](
+			httpClient,
+			baseURL+ChangeServicePlanSshKeyRotationProcedure,
+			connect.WithSchema(changeServiceMethods.ByName("PlanSshKeyRotation")),
+			connect.WithClientOptions(opts...),
+		),
+		manageSshKeyRotation: connect.NewClient[v1.ManageSshKeyRotationRequest, v1.ManageSshKeyRotationResponse](
+			httpClient,
+			baseURL+ChangeServiceManageSshKeyRotationProcedure,
+			connect.WithSchema(changeServiceMethods.ByName("ManageSshKeyRotation")),
+			connect.WithClientOptions(opts...),
+		),
 		planAgentUpgrade: connect.NewClient[v1.PlanAgentUpgradeRequest, v1.PlanAgentUpgradeResponse](
 			httpClient,
 			baseURL+ChangeServicePlanAgentUpgradeProcedure,
@@ -540,6 +562,8 @@ type changeServiceClient struct {
 	planReboot              *connect.Client[v1.PlanRebootRequest, v1.PlanRebootResponse]
 	planDockerUpgrade       *connect.Client[v1.PlanDockerUpgradeRequest, v1.PlanDockerUpgradeResponse]
 	manageDockerUpgrade     *connect.Client[v1.ManageDockerUpgradeRequest, v1.ManageDockerUpgradeResponse]
+	planSshKeyRotation      *connect.Client[v1.PlanSshKeyRotationRequest, v1.PlanSshKeyRotationResponse]
+	manageSshKeyRotation    *connect.Client[v1.ManageSshKeyRotationRequest, v1.ManageSshKeyRotationResponse]
 	planAgentUpgrade        *connect.Client[v1.PlanAgentUpgradeRequest, v1.PlanAgentUpgradeResponse]
 	planRemoveServer        *connect.Client[v1.PlanRemoveServerRequest, v1.PlanRemoveServerResponse]
 	planHostToolbox         *connect.Client[v1.PlanHostToolboxRequest, v1.PlanHostToolboxResponse]
@@ -648,6 +672,16 @@ func (c *changeServiceClient) PlanDockerUpgrade(ctx context.Context, req *connec
 // ManageDockerUpgrade calls dockwell.v1.ChangeService.ManageDockerUpgrade.
 func (c *changeServiceClient) ManageDockerUpgrade(ctx context.Context, req *connect.Request[v1.ManageDockerUpgradeRequest]) (*connect.Response[v1.ManageDockerUpgradeResponse], error) {
 	return c.manageDockerUpgrade.CallUnary(ctx, req)
+}
+
+// PlanSshKeyRotation calls dockwell.v1.ChangeService.PlanSshKeyRotation.
+func (c *changeServiceClient) PlanSshKeyRotation(ctx context.Context, req *connect.Request[v1.PlanSshKeyRotationRequest]) (*connect.Response[v1.PlanSshKeyRotationResponse], error) {
+	return c.planSshKeyRotation.CallUnary(ctx, req)
+}
+
+// ManageSshKeyRotation calls dockwell.v1.ChangeService.ManageSshKeyRotation.
+func (c *changeServiceClient) ManageSshKeyRotation(ctx context.Context, req *connect.Request[v1.ManageSshKeyRotationRequest]) (*connect.Response[v1.ManageSshKeyRotationResponse], error) {
+	return c.manageSshKeyRotation.CallUnary(ctx, req)
 }
 
 // PlanAgentUpgrade calls dockwell.v1.ChangeService.PlanAgentUpgrade.
@@ -817,6 +851,10 @@ type ChangeServiceHandler interface {
 	PlanDockerUpgrade(context.Context, *connect.Request[v1.PlanDockerUpgradeRequest]) (*connect.Response[v1.PlanDockerUpgradeResponse], error)
 	// ManageDockerUpgrade checks a waiting gate, stops the change or verifies a held server.
 	ManageDockerUpgrade(context.Context, *connect.Request[v1.ManageDockerUpgradeRequest]) (*connect.Response[v1.ManageDockerUpgradeResponse], error)
+	// PlanSshKeyRotation reviews a public key change for each eligible account.
+	PlanSshKeyRotation(context.Context, *connect.Request[v1.PlanSshKeyRotationRequest]) (*connect.Response[v1.PlanSshKeyRotationResponse], error)
+	// Skip a login, stop a rotation or resolve a failed removal.
+	ManageSshKeyRotation(context.Context, *connect.Request[v1.ManageSshKeyRotationRequest]) (*connect.Response[v1.ManageSshKeyRotationResponse], error)
 	// PlanAgentUpgrade plans upgrading servers' agents to the control plane's own
 	// version, which must be a release (ADR 0094). Each server whose agent runs it
 	// already takes no step, and the control server is never in it, as its agent is
@@ -1017,6 +1055,18 @@ func NewChangeServiceHandler(svc ChangeServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(changeServiceMethods.ByName("ManageDockerUpgrade")),
 		connect.WithHandlerOptions(opts...),
 	)
+	changeServicePlanSshKeyRotationHandler := connect.NewUnaryHandler(
+		ChangeServicePlanSshKeyRotationProcedure,
+		svc.PlanSshKeyRotation,
+		connect.WithSchema(changeServiceMethods.ByName("PlanSshKeyRotation")),
+		connect.WithHandlerOptions(opts...),
+	)
+	changeServiceManageSshKeyRotationHandler := connect.NewUnaryHandler(
+		ChangeServiceManageSshKeyRotationProcedure,
+		svc.ManageSshKeyRotation,
+		connect.WithSchema(changeServiceMethods.ByName("ManageSshKeyRotation")),
+		connect.WithHandlerOptions(opts...),
+	)
 	changeServicePlanAgentUpgradeHandler := connect.NewUnaryHandler(
 		ChangeServicePlanAgentUpgradeProcedure,
 		svc.PlanAgentUpgrade,
@@ -1136,6 +1186,10 @@ func NewChangeServiceHandler(svc ChangeServiceHandler, opts ...connect.HandlerOp
 			changeServicePlanDockerUpgradeHandler.ServeHTTP(w, r)
 		case ChangeServiceManageDockerUpgradeProcedure:
 			changeServiceManageDockerUpgradeHandler.ServeHTTP(w, r)
+		case ChangeServicePlanSshKeyRotationProcedure:
+			changeServicePlanSshKeyRotationHandler.ServeHTTP(w, r)
+		case ChangeServiceManageSshKeyRotationProcedure:
+			changeServiceManageSshKeyRotationHandler.ServeHTTP(w, r)
 		case ChangeServicePlanAgentUpgradeProcedure:
 			changeServicePlanAgentUpgradeHandler.ServeHTTP(w, r)
 		case ChangeServicePlanRemoveServerProcedure:
@@ -1245,6 +1299,14 @@ func (UnimplementedChangeServiceHandler) PlanDockerUpgrade(context.Context, *con
 
 func (UnimplementedChangeServiceHandler) ManageDockerUpgrade(context.Context, *connect.Request[v1.ManageDockerUpgradeRequest]) (*connect.Response[v1.ManageDockerUpgradeResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.ManageDockerUpgrade is not implemented"))
+}
+
+func (UnimplementedChangeServiceHandler) PlanSshKeyRotation(context.Context, *connect.Request[v1.PlanSshKeyRotationRequest]) (*connect.Response[v1.PlanSshKeyRotationResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.PlanSshKeyRotation is not implemented"))
+}
+
+func (UnimplementedChangeServiceHandler) ManageSshKeyRotation(context.Context, *connect.Request[v1.ManageSshKeyRotationRequest]) (*connect.Response[v1.ManageSshKeyRotationResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.ManageSshKeyRotation is not implemented"))
 }
 
 func (UnimplementedChangeServiceHandler) PlanAgentUpgrade(context.Context, *connect.Request[v1.PlanAgentUpgradeRequest]) (*connect.Response[v1.PlanAgentUpgradeResponse], error) {

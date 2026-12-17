@@ -68,8 +68,10 @@ type Table interface {
 // Manager keeps who reaches the server. Its methods are the firewall drivers'
 // backend.
 type Manager struct {
-	SSH SSHBackend
-	UFW UFWBackend
+	// SSHReservation checks durable key receipts while the access mutex is held.
+	SSHReservation func() error
+	SSH            SSHBackend
+	UFW            UFWBackend
 	// Dir holds its state: confirmed.json, waiting.json, verdicts.json, and
 	// confirmed.nft, the table as last confirmed, for loading at boot.
 	Dir   string
@@ -643,6 +645,12 @@ func (m *Manager) editAccess(ctx context.Context, fn func(*state), ssh bool, mov
 	// a confirmation or the timer.
 	host := m.readHost(ctx)
 	m.mu.Lock()
+	if ssh && m.SSHReservation != nil {
+		if err := m.SSHReservation(); err != nil {
+			m.mu.Unlock()
+			return err
+		}
+	}
 	if d.Rollback && ssh {
 		defer m.mu.Unlock()
 		if m.waiting != nil && m.waiting.change == d.Change {

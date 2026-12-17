@@ -1916,7 +1916,7 @@ function PlanBody({
   // So is what stopping a panel stops (ADR 0089).
   const installs =
     plan?.servers.some((s) =>
-      s.steps.some((st) => st.dockerUpgrade || st.install || st.reboot || st.unit || st.panel),
+      s.steps.some((st) => st.sshKeys || st.dockerUpgrade || st.install || st.reboot || st.unit || st.panel),
     ) ?? false;
   const switchesUfw = plan?.notes.some((note) => note.reason === "ufw_takeover" || note.reason === "ufw_restore");
   const unitOnly =
@@ -2141,6 +2141,7 @@ function PlanBody({
       {plan?.resources.map((r) => r.toolbox && <ToolboxPlanView key={r.id} plan={r.toolbox} />)}
       {/* An action on a system service is its step (ADR 0082): the host it edits says nothing more. */}
       {unitOnly ||
+      plan?.resources.some((r) => r.sshKeys) ||
       plan?.resources.some((r) => r.toolbox) ||
       cleansDocker(plan) ||
       dockerLifecycle(plan) ||

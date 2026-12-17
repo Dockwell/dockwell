@@ -5,6 +5,7 @@ syntax = "proto3";
 package dockwell.v1;
 
 import "dockwell/resource/v1alpha1/specs.proto";
+import "dockwell/v1/firewall.proto";
 import "dockwell/v1/options.proto";
 import "dockwell/v1/token.proto";
 import "dockwell/v1/update.proto";
@@ -365,6 +366,37 @@ service ChangeService {
     option (dockwell.v1.command) = {verb: "manage-docker-upgrade"};
     option (google.api.http) = {
       post: "/v1/changes/{id}:manageDockerUpgrade"
+      body: "*"
+    };
+  }
+
+  // PlanSshKeyRotation reviews a public key change for each eligible account.
+  rpc PlanSshKeyRotation(PlanSshKeyRotationRequest) returns (PlanSshKeyRotationResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.command) = {
+      noun: "servers"
+      verb: "rotate-ssh-key"
+    };
+    option (google.api.http) = {
+      post: "/v1/servers:planSshKeyRotation"
+      body: "*"
+    };
+  }
+
+  // Skip a login, stop a rotation or resolve a failed removal.
+  rpc ManageSshKeyRotation(ManageSshKeyRotationRequest) returns (ManageSshKeyRotationResponse) {
+    option (dockwell.v1.effect) = EFFECT_APPLY;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.command) = {verb: "manage-ssh-key-rotation"};
+    option (google.api.http) = {
+      post: "/v1/changes/{id}:manageSshKeyRotation"
       body: "*"
     };
   }
@@ -1645,6 +1677,7 @@ enum ChangeSummaryKind {
   // kind, name, environment, action (share or unshare) for marking a source value shared with previews (ADR 0139).
   CHANGE_SUMMARY_KIND_SHARE_PREVIEW_VALUE = 754;
   CHANGE_SUMMARY_KIND_UPGRADE_DOCKER = 760;
+  CHANGE_SUMMARY_KIND_ROTATE_SSH_KEY = 761;
 }
 
 // ChangeFleetAction is how a fleet action went, as a list of them says it.
@@ -2215,6 +2248,7 @@ message PlannedResource {
   repeated NeedStorage needs = 166;
   repeated NeedStorage needs_before = 167;
   HostDockerUpgrade docker_upgrade = 760;
+  HostSshKeys ssh_keys = 761;
 }
 
 // HostAccess is something on a server that a resource reaches beyond what
@@ -2665,6 +2699,7 @@ message PlanStep {
   // agent on create and immediate removal (ADR 0139).
   string storage_identity = 750;
   HostDockerUpgrade docker_upgrade = 760;
+  HostSshKeys ssh_keys = 761;
 }
 
 // UpdateScheduleReview records how to read the schedule's field changes.
@@ -3513,6 +3548,7 @@ message StepProgress {
   // Structured parameters for localizing a DNS move refusal. Detail carries its prose.
   string dns_move_problem = 710;
   DockerUpgradeProgress docker_upgrade = 760;
+  SshKeyProgress ssh_keys = 761;
 }
 
 // FirstStartRetry records one automatic retry after a newly created container's
@@ -4332,4 +4368,90 @@ message WaveConstraint {
   bool http_only = 9;
   // The reviewed plan allows this single-ingress domain to go down.
   bool accepted_downtime = 10;
+}
+
+// PlanSshKeyRotationRequest names a public key to add, a fingerprint to remove, or both.
+message PlanSshKeyRotationRequest {
+  repeated string server_ids = 1;
+  string selector = 2;
+  FleetRollout rollout = 3;
+  string summary = 4;
+  string account = 5;
+  string public_key = 6;
+  string replace = 7;
+  string remove = 8;
+  string keep = 9;
+  bool add_where_missing = 10;
+  bool password_route = 11;
+}
+
+// PlanSshKeyRotationResponse carries a plan for review.
+message PlanSshKeyRotationResponse {
+  Change change = 1;
+}
+
+// ManageSshKeyRotationRequest requires a fresh passkey for retry and release.
+message ManageSshKeyRotationRequest {
+  string id = 1;
+  string server_id = 2;
+  string action = 3;
+  string proof = 4;
+}
+
+// ManageSshKeyRotationResponse returns the current change.
+message ManageSshKeyRotationResponse {
+  Change change = 1;
+}
+
+// HostSshKeys describes one account's reviewed public key edits.
+message HostSshKeys {
+  string account = 1;
+  string mode = 2;
+  SshKey added = 3;
+  SshKey removed = 4;
+  SshKey kept = 5;
+  string add_only = 6;
+  repeated SshKeySession sessions = 7;
+  bool password_route = 8;
+  string before_hash = 9;
+  string challenge = 10;
+  string host = 11;
+  uint32 port = 12;
+  bool cloud_init = 13;
+  bool restore = 14;
+  string address = 15;
+  repeated SshKey alternative_keys = 16;
+  bool new_access = 17;
+}
+
+// SshKeySession identifies an open session. An empty fingerprint means unknown.
+message SshKeySession {
+  string peer = 1;
+  string fingerprint = 2;
+}
+
+// SshKeyProgress is a durable step receipt without key material.
+message SshKeyProgress {
+  string phase = 1;
+  string hash = 2;
+  SshKeyProof proof = 3;
+  google.protobuf.Timestamp expiry = 4;
+  string command = 5;
+  string problem = 6;
+  repeated string write_hashes = 7;
+  // Phase of the receipt when the operator chose Retry or Release.
+  string recovery_phase = 8;
+}
+
+// SshKeyProof ties the challenge process to the socket and the journal.
+message SshKeyProof {
+  string account = 1;
+  string peer = 2;
+  string listener = 3;
+  int32 monitor = 4;
+  int32 logger = 5;
+  google.protobuf.Timestamp started = 6;
+  google.protobuf.Timestamp authenticated = 7;
+  string fingerprint = 8;
+  string inode = 9;
 }

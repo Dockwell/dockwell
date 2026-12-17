@@ -285,6 +285,11 @@ func (s *Server) make(ctx context.Context, t *trail, p string, kind dockwellv1.F
 	if why := credentials(tg.where); why != "" {
 		return refuse(refused(tg.where, why))
 	}
+	release, blocked := s.holdKeyFiles(tg)
+	if blocked != nil {
+		return refuse(blocked)
+	}
+	defer release()
 	wayIn := s.wayInAt(tg, nil, kind == dockwellv1.FileType_FILE_TYPE_DIRECTORY)
 	if wayIn && confirmed != tg.where {
 		return refuse(needsPasskey(tg.where, "making it"))
@@ -500,6 +505,11 @@ func (s *Server) move(ctx context.Context, t *trail, from, to, confirmedFrom, co
 	case !errors.Is(err, unix.ENOENT):
 		return refuse(failed(dst.where, err))
 	}
+	release, blocked := s.holdKeyFiles(src, dst)
+	if blocked != nil {
+		return refuse(blocked)
+	}
+	defer release()
 	wayIn := s.wayInAt(src, &st, isDir(&st)) || s.wayInAt(dst, &st, isDir(&st))
 	if wayIn && (confirmedFrom != src.where || confirmedTo != dst.where) {
 		r := needsPasskey(src.where, "moving it")
@@ -605,6 +615,11 @@ func (s *Server) delete(ctx context.Context, t *trail, p string, forGood bool, c
 	if !forGood && !s.canKeep(&st) {
 		return refuse(cantKeep(tg.where))
 	}
+	release, blocked := s.holdKeyFiles(tg)
+	if blocked != nil {
+		return refuse(blocked)
+	}
+	defer release()
 	wayIn := s.wayInAt(tg, &st, isDir(&st))
 	if wayIn && confirmed != tg.where {
 		return refuse(needsPasskey(tg.where, "deleting it"))

@@ -58,10 +58,11 @@ import {
   waveProgress,
 } from "./plan";
 import { RebootPlan } from "./RebootPlan";
+/** How a step's verb reads, from how it is going. */
+import { SshKeyDetails, SshProofs } from "./SshKeyDetails";
 import { UnitLine, UnitPlan } from "./UnitPlan";
 import { type ChangeWords, reachLines, type Tense, tunnelledRoutes, useChangeWords } from "./words";
 
-/** How a step's verb reads, from how it is going. */
 function tenseOf(state: StepState | undefined): Tense {
   switch (state) {
     case StepState.RUNNING:
@@ -103,6 +104,7 @@ export function PlanSteps({
           {rollout ? <Trans>Steps by wave</Trans> : <Trans>Steps by server</Trans>}
         </h3>
       ) : null}
+      {plan?.resources.some((r) => r.sshKeys) ? <SshProofs plan={plan} progress={progress} id={changeId} /> : null}
       {rollout ? <RolloutLine rollout={rollout} docker={!!plan?.waveRules} /> : null}
       {rollout?.waves
         .flatMap((w) => (w.heldNotes.length ? w.heldNotes.map((n) => dockerNoteText(n, i18n)) : w.held))
@@ -571,6 +573,10 @@ function StepRow({
             <Trans>
               Reboot <code>{server}</code>
             </Trans>
+          ) : step.sshKeys ? (
+            <Trans>
+              SSH keys for {step.sshKeys.account} on {server}
+            </Trans>
           ) : step.dockerUpgrade ? (
             fleet ? (
               <Trans>
@@ -688,6 +694,7 @@ function StepRow({
         </div>
       ) : null}
       {planning && step.provider ? <ProviderMeta step={step.provider} /> : null}
+      {step.sshKeys ? <SshKeyDetails keys={step.sshKeys} live={live} /> : null}
       {step.dockerUpgrade ? (
         <DockerUpgradeDetails upgrade={step.dockerUpgrade} live={live} serverId={serverId} changeId={changeId} />
       ) : live?.dockerUpgrade?.phase === "gate" ? (

@@ -579,6 +579,9 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 		}
 		return &agentv1.CallResult{Result: &agentv1.CallResult_HostToolboxRead{HostToolboxRead: c.cfg.toolbox.status(ctx)}}
 	case call.GetPlan() != nil:
+		if ds := call.GetPlan().GetDesired(); len(ds) == 1 && ds[0].GetSshKeys() != nil {
+			return c.rotationCall(ctx, ds[0].SshKeys, false)
+		}
 		if ds := call.GetPlan().GetDesired(); len(ds) == 1 && ds[0].GetUpgradeDocker() != nil {
 			return c.engineCall(ctx, ds[0], false)
 		}
@@ -690,6 +693,9 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 		}
 		return &agentv1.CallResult{Result: &agentv1.CallResult_FleetImage{FleetImage: r}}
 	case call.GetApply() != nil:
+		if d := call.GetApply().GetDesired(); d.GetSshKeys() != nil {
+			return c.rotationCall(ctx, d.SshKeys, true)
+		}
 		if d := call.GetApply().GetDesired(); d.GetUpgradeDocker() != nil {
 			return c.engineCall(ctx, d, true)
 		}
@@ -1120,11 +1126,7 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 		}
 		return &agentv1.CallResult{Result: &agentv1.CallResult_ListSshKeys{ListSshKeys: result}}
 	case call.GetEditSshKey() != nil:
-		result, err := c.cfg.ssh.editSSHKey(ctx, call.GetEditSshKey())
-		if err != nil {
-			return fail(err)
-		}
-		return &agentv1.CallResult{Result: &agentv1.CallResult_EditSshKey{EditSshKey: result}}
+		return fail(errors.New("review a key rotation with PlanSshKeyRotation"))
 	case call.GetListSshSessions() != nil:
 		result, err := c.cfg.ssh.listSSHSessions(ctx)
 		if err != nil {

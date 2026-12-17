@@ -10,6 +10,8 @@
 //
 // ChangeService.planDockerUpgrade returns a reviewed fleet plan. Use
 // manageDockerUpgrade on that change to recheck availability or release a hold.
+// ChangeService.planSshKeyRotation reviews public keys for one account.
+// Use manageSshKeyRotation to skip a waiting server or stop the rollout.
 
 export * from "./gen/dockwell/catalog/v1alpha1/entry_pb";
 export * from "./gen/dockwell/resource/v1alpha1/specs_pb";

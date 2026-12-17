@@ -4,6 +4,7 @@ package files
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -188,5 +189,76 @@ func TestAVolumeAsksNothingUnlessItsDataIsListed(t *testing.T) {
 	d.server.systemPlaces = func() []string { return []string{data} }
 	if got := d.read(t, file).GetFile(); !got.GetWayBackIn() {
 		t.Fatalf("a volume whose data is somewhere listed reads %v", got)
+	}
+}
+
+func TestSSHReservationBlocksConfirmedSaveAndMove(t *testing.T) {
+	d := newDisk(t)
+	home := filepath.Join(d.root, "deploy")
+	d.noAccounts(home)
+	d.server.HoldSSHKeys = func(accounts []string) (func(), error) {
+		if len(accounts) != 1 || accounts[0] != "user0" {
+			return func() {}, nil
+		}
+		return nil, errors.New("SSH keys reserved by change chg_123")
+	}
+	for _, name := range []string{"authorized_keys", "authorized_keys2"} {
+		target := filepath.Join(home, ".ssh", name)
+		write(t, target, "old\n")
+		via := filepath.Join(d.root, name+"-alias")
+		link(t, target, via)
+		got, err := d.server.Save(t.Context(), via, "new\n", savable(t, d, via), "evt_save", target)
+		if err != nil || !strings.Contains(got.GetRefusal().GetMessage(), "chg_123") {
+			t.Fatalf("confirmed save: %v %v", got, err)
+		}
+		to := target + ".other"
+		if got := d.move(t, target, to, target, to); !strings.Contains(got.GetRefusal().GetMessage(), "chg_123") {
+			t.Fatalf("move: %v", got)
+		}
+		if data, err := os.ReadFile(target); err != nil || string(data) != "old\n" {
+			t.Fatalf("changed file: %q %v", data, err)
+		}
+	}
+}
+
+func TestSSHReservationResolvesHomeAndMissingAccounts(t *testing.T) {
+	for _, kind := range []string{"symlink", "bind", "missing passwd"} {
+		t.Run(kind, func(t *testing.T) {
+			d := newDisk(t)
+			home := filepath.Join(d.root, "real", "deploy")
+			written := filepath.Join(d.root, "homes", "deploy")
+			d.noAccounts(written)
+			want := "user0"
+			switch kind {
+			case "symlink":
+				link(t, filepath.Dir(home), filepath.Dir(written))
+				// Match the resolved path even without identity information.
+				d.server.identityOf = func(string) (identity, bool) { return identity{}, false }
+			case "bind":
+				d.server.identityOf = func(p string) (identity, bool) {
+					if p == written {
+						return statIdentity(home)
+					}
+					return statIdentity(p)
+				}
+			case "missing passwd":
+				d.noAccounts()
+				want = ""
+			}
+			d.server.HoldSSHKeys = func(accounts []string) (func(), error) {
+				if len(accounts) != 1 || accounts[0] != want {
+					t.Fatalf("checked %v, want %q", accounts, want)
+				}
+				return nil, errors.New("reserved by chg_123")
+			}
+			for _, name := range []string{"authorized_keys", "authorized_keys2", "authorized_keys.backup"} {
+				target := filepath.Join(home, ".ssh", name)
+				write(t, target, "old\n")
+				got, err := d.server.Save(t.Context(), target, "new\n", savable(t, d, target), "evt_save", target)
+				if err != nil || !strings.Contains(got.GetRefusal().GetMessage(), "chg_123") {
+					t.Fatalf("confirmed save: %v %v", got, err)
+				}
+			}
+		})
 	}
 }

@@ -50,6 +50,12 @@ export function useAuditWords(): (event: AuditEvent) => Said {
           };
         case "database_replica.plan":
           return { title: t`Planned a PostgreSQL replica change` };
+        case "ssh.key_manage":
+          return {
+            title: e.detail.startsWith("release ")
+              ? t`Requested release of an SSH key reservation`
+              : t`Requested another SSH key removal check`,
+          };
         case "docker_upgrade.manage":
           return {
             title:

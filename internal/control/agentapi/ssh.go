@@ -29,25 +29,6 @@ func (s *Session) ListSSHKeys(ctx context.Context, req *dockwellv1.ListServerSsh
 	return out, nil
 }
 
-// EditSSHKey forwards an SSH request to the server.
-func (s *Session) EditSSHKey(ctx context.Context, req *dockwellv1.EditServerSshKeyRequest) (*dockwellv1.EditServerSshKeyResponse, error) {
-	if !s.managesSSH {
-		return nil, ErrAgentOutdated
-	}
-	got, err := s.call(ctx, &agentv1.Call{Call: &agentv1.Call_EditSshKey{EditSshKey: req}}, ObserveTimeout, nil)
-	if unknownCall(err) {
-		return nil, ErrAgentOutdated
-	}
-	if err != nil {
-		return nil, err
-	}
-	out := got.GetEditSshKey()
-	if out == nil {
-		return nil, errors.New("the agent returned no SSH result")
-	}
-	return out, nil
-}
-
 // ListSSHSessions forwards an SSH request to the server.
 func (s *Session) ListSSHSessions(ctx context.Context, req *dockwellv1.ListServerSshSessionsRequest) (*dockwellv1.ListServerSshSessionsResponse, error) {
 	if !s.managesSSH {
