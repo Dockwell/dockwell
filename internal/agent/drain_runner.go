@@ -27,6 +27,9 @@ import (
 	"github.com/dockwell/dockwell/internal/drain"
 )
 
+// Charged for the lifetime of each open checkpoint, including load/save.
+const checkpointBytes = 128 << 10
+
 type drainCursor struct {
 	Service  string
 	Position logs.Position
@@ -34,6 +37,7 @@ type drainCursor struct {
 }
 type drainCheckpoint struct {
 	From    int64
+	Since   map[string]int64
 	Last    int64
 	Blocked int64
 	Sources map[string]*drainCursor
@@ -48,7 +52,14 @@ func (p *drainCheckpoint) save(path string) error {
 		return err
 	}
 	defer os.Remove(f.Name())
-	if err = json.NewEncoder(f).Encode(p); err == nil && time.Since(p.saved) >= time.Second {
+	data, err := json.Marshal(p)
+	if err == nil && len(data) > checkpointBytes {
+		err = errors.New("the log drain position file is full")
+	}
+	if err == nil {
+		_, err = f.Write(data)
+	}
+	if err == nil && time.Since(p.saved) >= time.Second {
 		err = f.Sync()
 		p.saved = time.Now()
 	}
@@ -63,25 +74,38 @@ func (p *drainCheckpoint) save(path string) error {
 }
 
 func (p *drainCheckpoint) load(path string, g drain.Grant) error {
-	data, err := os.ReadFile(path) //nolint:gosec // server-issued drain ID
+	now := time.Now().UnixNano()
+	f, err := os.Open(path) //nolint:gosec // server-issued drain ID
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		p.From = time.Now().UnixNano()
+		p.From = now
 		p.Sources = map[string]*drainCursor{}
 	case err != nil:
 		return err
-	case json.Unmarshal(data, p) != nil || p.Sources == nil || p.From == 0:
-		return errors.New("the drain position cannot be read")
-	}
-	for id, cur := range p.Sources {
-		keep := false
-		for _, a := range g.Spec.GetAllow() {
-			if cur != nil && cur.Service == a.GetService() {
-				keep = true
-				break
-			}
+	default:
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil || !info.Mode().IsRegular() || info.Size() > checkpointBytes {
+			return errors.New("invalid log drain position file")
 		}
-		if !keep {
+		data, err := io.ReadAll(io.LimitReader(f, checkpointBytes+1))
+		if err != nil || len(data) > checkpointBytes || json.Unmarshal(data, p) != nil || p.Sources == nil || p.From == 0 {
+			return errors.New("the drain position cannot be read")
+		}
+	}
+	// Record approval even for services without a container yet. An omitted
+	// service loses both its time and cursors, so a re-add starts afresh.
+	since := make(map[string]int64, len(g.Spec.GetAllow()))
+	for _, a := range g.Spec.GetAllow() {
+		at := p.Since[a.GetService()]
+		if at <= 0 {
+			at = now
+		}
+		since[a.GetService()] = at
+	}
+	p.Since = since
+	for id, cur := range p.Sources {
+		if cur == nil || since[cur.Service] == 0 {
 			delete(p.Sources, id)
 		}
 	}
@@ -102,6 +126,43 @@ type exportRun struct {
 	lastLag   int64
 	growing   bool
 	gapUntil  time.Time
+	live      []string
+}
+
+// A complete inventory includes authenticated kept logs. Keep an archived
+// cursor through its last read, but never publish it as a live container.
+func (x *exportRun) inventory(sources []drainSource, ambiguous bool) error {
+	x.live = x.live[:0]
+	present := make(map[string]bool, len(sources))
+	for i := range sources {
+		src := &sources[i]
+		present[src.Container] = true
+		if src.kept == nil && len(x.live) < 1024 {
+			x.live = append(x.live, src.Container)
+		}
+	}
+	if ambiguous {
+		return nil
+	}
+	before := len(x.p.Sources)
+	for id := range x.p.Sources {
+		if !present[id] {
+			delete(x.p.Sources, id)
+		}
+	}
+	if len(x.p.Sources) != before {
+		return x.p.save(x.path)
+	}
+	return nil
+}
+
+func (x *exportRun) cursor(src drainSource) *drainCursor {
+	if cur := x.p.Sources[src.Container]; cur != nil {
+		return cur
+	}
+	cur := &drainCursor{Service: src.Service, Position: logs.Position{Identity: drain.Identity{Time: x.p.Since[src.Service]}}, Counts: &v.DrainCounts{Service: src.Service}}
+	x.p.Sources[src.Container] = cur
+	return cur
 }
 
 func (x *exportRun) status(code string) {
@@ -121,8 +182,10 @@ func (x *exportRun) status(code string) {
 		x.lastLag, x.measured = x.behind, now
 	}
 	st := &v.DrainStatus{Growing: x.growing, Server: x.d.server, Drain: x.g.ID, Code: code, LastAccepted: x.p.Last, BehindSeconds: x.behind, BehindBytes: x.bytes}
-	for _, cur := range x.p.Sources {
-		st.Sources = append(st.Sources, proto.CloneOf(cur.Counts))
+	for _, id := range x.live {
+		if cur := x.p.Sources[id]; cur != nil {
+			st.Sources = append(st.Sources, proto.CloneOf(cur.Counts))
+		}
 	}
 	x.d.mu.Lock()
 	x.d.statuses[x.g.ID] = st
@@ -135,6 +198,11 @@ func (d *drainManager) runDrain(ctx context.Context, g drain.Grant) {
 
 func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.Client) {
 	x := exportRun{d: d, g: g, path: d.path(g.ID + ".pos"), lastWrite: time.Now()}
+	if !d.memory.Take(checkpointBytes) {
+		x.status("limit")
+		return
+	}
+	defer d.memory.Give(checkpointBytes)
 	if x.p.load(x.path, g) != nil {
 		x.status("checkpoint")
 		return
@@ -170,6 +238,10 @@ func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.C
 			}
 			continue
 		}
+		if err = x.inventory(sources, code == "ambiguous"); err != nil {
+			x.status("checkpoint")
+			return
+		}
 		info, err := d.docker.Info(ctx)
 		if err != nil {
 			x.status("docker")
@@ -201,8 +273,7 @@ func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.C
 			}
 			cur := x.p.Sources[src.Container]
 			if cur == nil {
-				cur = &drainCursor{Service: src.Service, Position: logs.Position{Identity: drain.Identity{Time: x.p.From}}, Counts: &v.DrainCounts{Service: src.Service}}
-				x.p.Sources[src.Container] = cur
+				cur = x.cursor(*src)
 				if err = x.p.save(x.path); err != nil {
 					x.status("checkpoint")
 					return
@@ -277,8 +348,11 @@ func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCurs
 	if !x.d.memory.Take(masking) {
 		return 0, "limit"
 	}
-	defer x.d.memory.Give(masking)
 	matcher, err := x.d.matcher(src.drainBinding)
+	// The sealed and decrypted input buffers have left scope. Only the
+	// decoded strings and matcher overlap the reader.
+	x.d.memory.Give(512 << 10)
+	defer x.d.memory.Give(masking - (512 << 10))
 	if err != nil {
 		return 0, "mask"
 	}

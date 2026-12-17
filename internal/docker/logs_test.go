@@ -167,3 +167,23 @@ func TestRotationIsBounded(t *testing.T) {
 		t.Error("local rotates by itself")
 	}
 }
+
+func TestArchiveFinalFragments(t *testing.T) {
+	for _, tty := range []bool{false, true} {
+		chunk := []byte(stamp + " unfinished secret")
+		if !tty {
+			chunk = frame(Stderr, string(chunk))
+		}
+		live := reader(tty, chunk)
+		live.ForMasking()
+		if lines := readAll(t, live); len(lines) != 0 {
+			t.Fatal("premature flush", lines)
+		}
+		stopped := reader(tty, chunk)
+		stopped.ForMasking()
+		stopped.FinalFragments()
+		if lines := readAll(t, stopped); len(lines) != 1 || lines[0].text != "unfinished secret" {
+			t.Fatal(lines)
+		}
+	}
+}

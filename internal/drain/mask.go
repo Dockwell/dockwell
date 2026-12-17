@@ -20,6 +20,17 @@ func NewMasker(values []string) (*Masker, error) {
 	m := &Masker{}
 	left := 512 << 10
 	seen := map[string]bool{}
+	// Docker splits PEMs and other multiline values at the newline.
+	// Keep the original as well for escaped or URL-encoded forms.
+	for _, v := range values {
+		if strings.Contains(v, "\n") {
+			for line := range strings.SplitSeq(v, "\n") {
+				if line = strings.TrimSuffix(line, "\r"); len(line) >= 8 {
+					values = append(values, line)
+				}
+			}
+		}
+	}
 	for _, v := range values {
 		if len(v) < 8 {
 			continue

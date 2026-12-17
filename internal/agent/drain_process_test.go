@@ -143,7 +143,7 @@ func TestDrainCrashMidBatch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d := &drainManager{dir: root, server: "srv_one", store: cache, docker: docker.New(os.Getenv("DOCKWELL_DRAIN_SOCKET")), statuses: map[string]*v.DrainStatus{}, api: map[string]bool{}}
+		d := &drainManager{dir: root, server: "srv_one", store: cache, docker: docker.New(os.Getenv("DOCKWELL_DRAIN_SOCKET")), statuses: map[string]*v.DrainStatus{}, drainRuntime: &drainRuntime{api: map[string]bool{}}}
 		var snap drainSnapshot
 		if err := cache.OpenLocal(d.path("grant"), "grant", d.server, &snap); err != nil {
 			t.Fatal(err)

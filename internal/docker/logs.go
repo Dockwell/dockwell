@@ -114,10 +114,11 @@ func ParseLogTime(b []byte) (time.Time, bool) {
 // per line: a noisy container's lines may be dropped as soon as they are
 // seen, and seeing them should cost almost nothing.
 type LogReader struct {
-	wide bool
-	body io.ReadCloser
-	br   *bufio.Reader
-	tty  bool
+	wide  bool
+	final bool
+	body  io.ReadCloser
+	br    *bufio.Reader
+	tty   bool
 
 	hdr   [8]byte
 	frame []byte
@@ -304,7 +305,7 @@ func (r *LogReader) ended(err error) (*LogEntry, error) {
 	if errors.Is(err, ErrLogLimit) {
 		return nil, err
 	}
-	if r.wide {
+	if r.wide && (!r.final || !errors.Is(err, io.EOF)) {
 		return nil, err
 	}
 	for s := range r.parts {
@@ -367,3 +368,7 @@ func (r *LogReader) finish(s LogStream, p *partial) *LogEntry {
 // ForMasking joins complete records up to 64 KiB before the export cut.
 // An unfinished record at EOF remains before the next checkpoint.
 func (r *LogReader) ForMasking() { r.wide = true }
+
+// FinalFragments flushes unfinished output at a clean EOF only after a
+// container stops. A live snapshot must wait for the rest of the secret.
+func (r *LogReader) FinalFragments() { r.final = true }

@@ -24,11 +24,13 @@ import (
 	v "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/agent/desired"
 	"github.com/dockwell/dockwell/internal/agent/logs"
+	"github.com/dockwell/dockwell/internal/delivery"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
 	"github.com/dockwell/dockwell/internal/drain"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/container"
+	"github.com/dockwell/dockwell/internal/secrets"
 )
 
 func exportFixture(t *testing.T) (*drainManager, *dockertest.Engine, drain.Grant) {
@@ -39,7 +41,7 @@ func exportFixture(t *testing.T) (*drainManager, *dockertest.Engine, drain.Grant
 		t.Fatal(err)
 	}
 	eng := dockertest.New(t)
-	d := &drainManager{ctx: t.Context(), store: cache, dir: dir, docker: eng.Client(), server: "srv_one", allowed: map[string]bool{"svc_api": true}, statuses: map[string]*v.DrainStatus{}}
+	d := &drainManager{drainRuntime: &drainRuntime{}, ctx: t.Context(), store: cache, dir: dir, docker: eng.Client(), server: "srv_one", allowed: map[string]bool{"svc_api": true}, statuses: map[string]*v.DrainStatus{}}
 	t.Cleanup(d.close)
 	g := drain.Grant{ID: "drn_test", Spec: &r.DrainSpec{Allow: []*r.DrainAllow{{Service: "svc_api", ServiceName: "api", Environment: "env_shop", Servers: []string{"srv_one"}}}, ConnectionRevision: 1, Pace: 1 << 20}, Connection: &r.ConnectionSpec{Loki: &r.ConnectionLoki{Url: "https://logs.example.com", Password: "stand-ingest-secret"}}}
 	return d, eng, g
@@ -523,12 +525,23 @@ func TestDrainSuccessfulCheckResumesMatchingKey(t *testing.T) {
 
 func TestDrainIdleAndRelease(t *testing.T) {
 	d, _, g := exportFixture(t)
-	d.allowed, d.statuses = nil, nil
+	d.allowed, d.statuses, d.drainRuntime, d.empty = nil, nil, nil, true
 	d.updateMesh(&a.MeshDesired{Address: "10.4.0.1"})
 	if err := d.install(drainSnapshot{Control: []string{"192.0.2.1"}}); err != nil {
 		t.Fatal(err)
 	}
-	if d.active != nil || d.stop != nil || d.api != nil || d.statuses != nil || d.allowed != nil || d.memory.Used() != 0 || d.generation != 0 {
+	empty := &a.DrainGrant{ControlAddresses: []string{"192.0.2.1"}}
+	if n := testing.AllocsPerRun(100, func() {
+		if err := d.grant(nil, empty); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.report(func(*a.ConnectRequest) error { t.Fatal("spurious idle report"); return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}); n != 0 {
+		t.Fatalf("empty grant and heartbeat allocated %v objects", n)
+	}
+	if d.drainRuntime != nil || d.statuses != nil || d.allowed != nil || d.memory.Used() != 0 || d.generation != 0 {
 		t.Fatal("empty placement allocated a runner")
 	}
 	if _, err := os.Stat(d.path("")); !errors.Is(err, os.ErrNotExist) {
@@ -547,7 +560,7 @@ func TestDrainIdleAndRelease(t *testing.T) {
 	if err := d.install(drainSnapshot{}); err != nil {
 		t.Fatal(err)
 	}
-	if d.memory.Used() != 0 || d.active != nil || d.stop != nil || d.api != nil || d.statuses != nil {
+	if d.memory.Used() != 0 || d.drainRuntime != nil || d.statuses != nil {
 		t.Fatal("forget left worker state")
 	}
 }
@@ -593,4 +606,132 @@ func testLokiBatch(t *testing.T, d *drainManager) *drain.Batch {
 	t.Cleanup(b.Close)
 	b.Reset(true, false)
 	return b
+}
+
+func TestDrainSkewedRenewNarrowForget(t *testing.T) {
+	d, _, g := exportFixture(t)
+	key, err := delivery.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	future := time.Now().Add(drain.GrantLife + 2*time.Minute).Unix()
+	apply := func(entries ...drain.Grant) {
+		t.Helper()
+		msg := &a.DrainGrant{Expires: future}
+		for _, entry := range entries {
+			ref := resource.Ref{Kind: "drain", Scope: d.server, Name: entry.ID}
+			spec, err := drain.Pack(entry.Spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn, err := drain.Pack(entry.Connection)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sealed, err := secrets.SealValues(key.Public(), d.server, ref, map[string]string{"spec": spec, "connection": conn})
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg.Desired = append(msg.Desired, &a.DesiredResource{Resource: &v.ResourceRef{Kind: "drain", Scope: d.server, Name: entry.ID}, Spec: sealed})
+		}
+		if err := d.grant(key, msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	other := g
+	other.ID = "drn_other"
+	other.Spec = proto.CloneOf(g.Spec)
+	other.Spec.Allow = append(other.Spec.Allow, &r.DrainAllow{Service: "svc_second", Servers: []string{d.server}})
+	apply(g, other)
+	one, two := d.running[g.ID], d.running[other.ID]
+	apply(g, other)
+	if d.running[g.ID] != one || d.running[other.ID] != two {
+		t.Fatal("renewal restarted workers")
+	}
+	other.Spec.Allow = other.Spec.Allow[:1]
+	apply(g, other)
+	if d.running[g.ID] != one || two.ctx.Err() == nil || d.allowed["svc_second"] {
+		t.Fatal("narrowing did not replace only the changed worker")
+	}
+	var saved drainSnapshot
+	if err := d.store.OpenLocal(d.path("grant"), "grant", d.server, &saved); err != nil || saved.Expires > time.Now().Add(drain.GrantLife).Unix() || len(saved.Grants) != 2 || len(saved.Grants[1].Spec.GetAllow()) != 1 {
+		t.Fatal("grant not narrowed and clamped", err)
+	}
+	apply()
+	if _, err := os.Stat(d.path("grant")); !errors.Is(err, os.ErrNotExist) || d.drainRuntime != nil || one.ctx.Err() == nil || d.memory.Used() != 0 {
+		t.Fatal("skew prevented forget", err)
+	}
+}
+
+func TestDrainDeployPositionBound(t *testing.T) {
+	d, _, g := exportFixture(t)
+	x := exportRun{d: d, g: g, path: filepath.Join(d.dir, "checkpoint")}
+	if err := x.p.load(x.path, g); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2000 {
+		src := drainSource{drainBinding: drainBinding{Service: "svc_api", Container: strconv.Itoa(i)}}
+		if err := x.inventory([]drainSource{src}, false); err != nil {
+			t.Fatal(err)
+		}
+		x.cursor(src).Counts.Sent++
+		if err := x.p.save(x.path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	x.status("sending")
+	st := d.statuses[g.ID]
+	info, err := os.Stat(x.path)
+	if err != nil || info.Size() > 1024 || len(x.p.Sources) != 1 || len(st.GetSources()) != 1 || st.GetSources()[0].GetSent() != 1 {
+		t.Fatal(err, info, st)
+	}
+	// A kept log is resumable even though it no longer appears in live status.
+	if err := x.inventory([]drainSource{{drainBinding: drainBinding{Container: "1999"}, kept: &logs.Kept{}}}, false); err != nil {
+		t.Fatal(err)
+	}
+	x.status("sending")
+	if len(d.statuses[g.ID].GetSources()) != 0 || len(x.p.Sources) != 1 {
+		t.Fatal("lost archived progress or reported a retired container")
+	}
+}
+
+func TestDrainServiceAuthorizationWindows(t *testing.T) {
+	d, _, g := exportFixture(t)
+	path := filepath.Join(d.dir, "checkpoint")
+	load := func() *exportRun {
+		x := &exportRun{d: d, g: g, path: path}
+		if err := x.p.load(path, g); err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	start := load().p.Since["svc_api"]
+	svc := &r.DrainAllow{Service: "svc_new", Servers: []string{d.server}}
+	for _, op := range []string{"added", "added back"} {
+		before := time.Now()
+		g.Spec.Allow = append(g.Spec.Allow, svc)
+		x := load()
+		src := drainSource{drainBinding: drainBinding{Service: "svc_new", Container: "same-id"}}
+		cur := x.cursor(src)
+		if cur.Position.Time < before.UnixNano() || x.p.Since["svc_api"] != start {
+			t.Fatal(op, "incorrect approval boundary", x.p.Since)
+		}
+		var sent []string
+		emit := logs.Resume(cur.Position, func(line logs.ExportLine) bool { sent = append(sent, string(line.Text)); return true })
+		emit(before.Add(-time.Nanosecond), docker.Stdout, []byte("before"), false)
+		emit(time.Now(), docker.Stdout, []byte("after"), false)
+		if !slices.Equal(sent, []string{"after"}) {
+			t.Fatal(op, sent)
+		}
+		if err := x.p.save(path); err != nil {
+			t.Fatal(err)
+		}
+		if load().p.Since["svc_new"] != cur.Position.Time {
+			t.Fatal("restart changed approval")
+		}
+		g.Spec.Allow = g.Spec.Allow[:1]
+		if x = load(); x.p.Since["svc_new"] != 0 || len(x.p.Sources) != 0 {
+			t.Fatal("removal kept access")
+		}
+	}
 }

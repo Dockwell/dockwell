@@ -151,6 +151,8 @@ func Ack(isLoki bool, status, count int, body []byte) Result {
 		return Result{Code: "key", Auth: true}
 	case isLoki && status == 204:
 		return Result{Sent: count}
+	case isLoki && status == 260:
+		return Result{Code: "loki_blocked", Retry: true}
 	case isLoki && status/100 == 2:
 		return Result{Code: "blocked", Retry: true}
 	case isLoki && status == 400:

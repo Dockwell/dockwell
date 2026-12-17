@@ -233,7 +233,7 @@ func (a *Archive) Begin(ctx context.Context, c *docker.Container, failed bool) c
 	copyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), wait)
 	defer cancel()
 	// One more than it keeps, to know whether there are more.
-	got, _, err := k.copy(copyCtx, c, docker.LogOptions{Tail: copyTail + 1})
+	got, _, err := k.copy(copyCtx, c, docker.LogOptions{Tail: copyTail + 1}, false)
 	if got > copyTail {
 		k.meta.CutShort = true
 	}
@@ -301,7 +301,7 @@ func shortID(id string) string { return id[:min(12, len(id))] }
 
 // copy reads the container's log into its files, from the last line copied. It
 // says how many lines it read, and the time of the first new one.
-func (k *keep) copy(ctx context.Context, c *docker.Container, o docker.LogOptions) (int, time.Time, error) {
+func (k *keep) copy(ctx context.Context, c *docker.Container, o docker.LogOptions, final bool) (int, time.Time, error) {
 	o.Since = k.last
 	rd, err := k.a.Client.ContainerLogs(ctx, c.ID, c.Config.Tty, o)
 	if err != nil {
@@ -309,6 +309,9 @@ func (k *keep) copy(ctx context.Context, c *docker.Container, o docker.LogOption
 	}
 	defer rd.Close()
 	rd.ForMasking()
+	if final {
+		rd.FinalFragments()
+	}
 	// Docker's since takes lines of exactly that time, and the copy before this
 	// one has the first of them. Lines within one copy can come a little out of
 	// order, or share a time, and all of them count.
@@ -401,7 +404,7 @@ func (k *keep) Finish(ctx context.Context, c *docker.Container) {
 	a := k.a
 	before := k.last
 	// One more than it looks back, to know whether it reached the last copy.
-	got, first, err := k.copy(ctx, c, docker.LogOptions{Tail: catchUpTail + 1})
+	got, first, err := k.copy(ctx, c, docker.LogOptions{Tail: catchUpTail + 1}, true)
 	if got > catchUpTail {
 		// It wrote more while it stopped than this looks back: the lines
 		// between the two copies are gone, and a marker says where.

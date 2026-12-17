@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,6 +32,8 @@ import (
 	"github.com/dockwell/dockwell/internal/resource"
 )
 
+// The binding hooks must exist before the first deploy. They record identity,
+// never log contents. Network exclusions also serve pre-approval probes.
 type drainManager struct {
 	ctx               context.Context
 	dir, server, host string
@@ -38,25 +41,55 @@ type drainManager struct {
 	docker            *docker.Client
 	store             *desired.Store
 	archive           *logs.Archive
-	memory            drain.Memory
-	zip               drain.Compressor
-	reader            logs.ExportReader
-	watch             drainWatch
 	panel             *logs.Reader
-	api               map[string]bool // drain/container slot -> TTY framing
-	reading           sync.Mutex
-	replace           sync.Mutex
-	stop              context.CancelFunc
-	active            context.Context
-	workers           sync.WaitGroup
-	mu                sync.Mutex
-	allowed           map[string]bool
-	statuses          map[string]*v.DrainStatus
-	bounds            []string
-	mesh              []string
-	meshReady         bool
-	generation        uint64
+
+	mu           sync.Mutex
+	allowed      map[string]bool
+	statuses     map[string]*v.DrainStatus
+	bounds, mesh []string
+	meshReady    bool
+
+	// Probes and workers share the same byte limit and compressor.
+	memory     drain.Memory
+	zip        drain.Compressor
+	replace    sync.Mutex
+	generation uint64
+	empty      bool
+	*drainRuntime
 }
+
+// Allocated under replace only for a grant. A worker may access these fields
+// until it is joined. The last removal drops the runtime as a unit.
+type drainRuntime struct {
+	reader  logs.ExportReader
+	watch   drainWatch
+	api     map[string]bool // drain/container slot -> TTY framing
+	reading sync.Mutex
+	stop    context.CancelFunc
+	active  context.Context
+	workers sync.WaitGroup
+	running map[string]*drainWorker
+	expiry  *time.Timer
+}
+
+// Each authorization owns its cancellation, including any private probe.
+type drainWorker struct {
+	grant  drain.Grant
+	ctx    context.Context
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func (d *drainManager) start(g drain.Grant) {
+	ctx, cancel := context.WithCancel(d.active)
+	w := &drainWorker{grant: g, ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	d.running[g.ID] = w
+	d.workers.Go(func() {
+		defer close(w.done)
+		d.runDrain(ctx, g)
+	})
+}
+
 type drainSnapshot struct {
 	Expires int64
 	Control []string
@@ -76,6 +109,10 @@ func newDrains(ctx context.Context, cfg Config) *drainManager {
 		d.panel = rd
 		d.archive = rd.Archive
 		rd.Archive.Bind = d.archiveBinding
+	}
+	if _, err := os.Stat(d.path("")); errors.Is(err, os.ErrNotExist) {
+		d.empty = true
+		return d
 	}
 	var snap drainSnapshot
 	if cache.OpenLocal(d.path("grant"), "grant", d.server, &snap) == nil {
@@ -100,6 +137,14 @@ func (d *drainManager) close() {
 // Workers release their own batches. The shared reader and compressor
 // outlive a single worker, including one stopped on authentication.
 func (d *drainManager) stopWorkers() {
+	if d.drainRuntime == nil {
+		return
+	}
+	if d.expiry != nil {
+		d.expiry.Stop()
+		d.expiry = nil
+	}
+	d.running = nil
 	if d.stop != nil {
 		d.stop()
 		d.workers.Wait()
@@ -113,13 +158,13 @@ func (d *drainManager) stopWorkers() {
 
 func (d *drainManager) grant(key *delivery.Key, g *a.DrainGrant) error {
 	snap := drainSnapshot{Expires: g.GetExpires(), Control: g.GetControlAddresses()}
-	if !drain.Admits(len(g.GetDesired())) || snap.Expires > time.Now().Add(drain.GrantLife+time.Minute).Unix() {
+	if !drain.Admits(len(g.GetDesired())) {
 		return errors.New("invalid log export grant")
 	}
 	for _, want := range g.GetDesired() {
 		ref := want.GetResource()
 		id := ref.GetName()
-		if !safeDrainID(id) || ref.GetKind() != "drain" || ref.GetScope() != d.server {
+		if slices.ContainsFunc(snap.Grants, func(g drain.Grant) bool { return g.ID == id }) || !safeDrainID(id) || ref.GetKind() != "drain" || ref.GetScope() != d.server {
 			return errors.New("invalid log export identity")
 		}
 		values, err := key.Open(d.server, resource.Ref{Kind: "drain", Scope: d.server, Name: id}, want.GetSpec())
@@ -139,7 +184,7 @@ func (d *drainManager) grant(key *delivery.Key, g *a.DrainGrant) error {
 	return d.install(snap)
 }
 
-func (d *drainManager) install(snap drainSnapshot) error {
+func (d *drainManager) install(snap drainSnapshot) (installErr error) {
 	d.replace.Lock()
 	defer d.replace.Unlock()
 	// Provisioning a server and unsealing the initial histories touches
@@ -151,30 +196,83 @@ func (d *drainManager) install(snap drainSnapshot) error {
 	// An empty replacement is also sent to servers that have never had a
 	// drain. A probe still needs the control exclusions. After a restart,
 	// leftover cursors or history must be forgotten even without a grant.
-	if len(snap.Grants) == 0 && d.stop == nil && d.generation == 0 {
-		if _, err := os.Stat(d.path("")); errors.Is(err, os.ErrNotExist) {
-			d.mu.Lock()
-			d.bounds = snap.Control
-			d.mu.Unlock()
-			return nil
-		}
+	if len(snap.Grants) == 0 && d.drainRuntime == nil && d.empty {
+		d.mu.Lock()
+		d.bounds = snap.Control
+		d.mu.Unlock()
+		return nil
 	}
-	d.stopWorkers()
+	d.empty = false
+	if d.drainRuntime == nil {
+		d.drainRuntime = &drainRuntime{}
+	}
+	// A slow agent clock must never keep an older, broader grant alive.
+	// Forget is unconditional. A later expiry only shortens to our local cap.
+	snap.Expires = min(snap.Expires, time.Now().Add(drain.GrantLife).Unix())
+	d.generation++
+	gen := d.generation
+	defer func() {
+		if installErr != nil {
+			d.stopWorkers()
+			d.drainRuntime = nil
+			_ = os.Remove(d.path("grant"))
+			d.mu.Lock()
+			d.allowed, d.statuses = nil, nil
+			d.mu.Unlock()
+			if d.panel != nil {
+				d.panel.Exporting(false)
+			}
+		}
+	}()
+	if d.expiry != nil {
+		d.expiry.Stop()
+	}
+	same := len(d.running) > 0 && len(d.running) == len(snap.Grants)
+	for id, w := range d.running {
+		if slices.ContainsFunc(snap.Grants, func(g drain.Grant) bool {
+			return g.ID == id && g.Legacy == w.grant.Legacy && proto.Equal(g.Spec, w.grant.Spec) && proto.Equal(g.Connection, w.grant.Connection)
+		}) {
+			continue
+		}
+		same = false
+		w.cancel()
+		<-w.done
+		delete(d.running, id)
+		d.reading.Lock()
+		maps.DeleteFunc(d.api, func(slot string, _ bool) bool { return strings.HasPrefix(slot, id+"/") })
+		d.reading.Unlock()
+	}
+	if same {
+		d.mu.Lock()
+		d.bounds = slices.Clone(snap.Control)
+		d.mu.Unlock()
+		return d.renew(snap, gen)
+	}
+	if len(d.running) == 0 {
+		d.stopWorkers()
+		d.api = nil
+	}
 	if d.panel != nil {
 		d.panel.Exporting(len(snap.Grants) > 0)
 	}
-	d.api = nil
-	d.generation++
-	gen := d.generation
-	if err := os.Remove(d.path("grant")); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	if len(snap.Grants) == 0 {
+		if err := os.Remove(d.path("grant")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	d.mu.Lock()
-	d.allowed, d.statuses = nil, nil
+	d.allowed = nil
+	maps.DeleteFunc(d.statuses, func(id string, _ *v.DrainStatus) bool { return d.running[id] == nil })
 	if len(snap.Grants) != 0 {
 		d.allowed = map[string]bool{}
-		d.statuses = map[string]*v.DrainStatus{}
-		d.api = map[string]bool{}
+		if d.statuses == nil {
+			d.statuses = map[string]*v.DrainStatus{}
+		}
+		if d.api == nil {
+			d.api = map[string]bool{}
+		}
+	} else {
+		d.statuses = nil
 	}
 	d.bounds = slices.Clone(snap.Control)
 	for _, g := range snap.Grants {
@@ -236,22 +334,26 @@ func (d *drainManager) install(snap drainSnapshot) error {
 		}
 	}
 	if len(snap.Grants) == 0 {
+		d.drainRuntime = nil
+		d.empty = true
 		return nil
 	}
+	return d.renew(snap, gen)
+}
+
+func (d *drainManager) renew(snap drainSnapshot, gen uint64) error {
 	until := time.Unix(snap.Expires, 0)
-	if !until.After(time.Now()) || until.After(time.Now().Add(drain.GrantLife+time.Minute)) {
+	if !until.After(time.Now()) {
 		return errors.New("the drain grant expired")
 	}
 	if err := d.store.SealLocal(d.path("grant"), "grant", d.server, snap); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithDeadline(d.ctx, until)
-	d.stop = cancel
-	d.active = ctx
-	context.AfterFunc(ctx, func() {
-		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return
-		}
+	if d.active == nil {
+		d.active, d.stop = context.WithCancel(d.ctx)
+		d.running = make(map[string]*drainWorker)
+	}
+	d.expiry = time.AfterFunc(time.Until(until), func() {
 		d.replace.Lock()
 		defer d.replace.Unlock()
 		if gen != d.generation {
@@ -270,7 +372,9 @@ func (d *drainManager) install(snap drainSnapshot) error {
 		}
 	})
 	for _, g := range snap.Grants {
-		d.workers.Go(func() { d.runDrain(ctx, g) })
+		if d.running[g.ID] == nil {
+			d.start(g)
+		}
 	}
 	return nil
 }
@@ -468,7 +572,7 @@ func (d *drainManager) probe(ctx context.Context, spec *r.ConnectionSpec) *a.Dra
 func (d *drainManager) privateGrant(spec *r.ConnectionSpec) context.Context {
 	d.replace.Lock()
 	defer d.replace.Unlock()
-	if d.active == nil || d.active.Err() != nil {
+	if d.drainRuntime == nil || d.active == nil || d.active.Err() != nil {
 		return nil
 	}
 	var snap drainSnapshot
@@ -477,7 +581,9 @@ func (d *drainManager) privateGrant(spec *r.ConnectionSpec) context.Context {
 	}
 	for _, g := range snap.Grants {
 		if g.Spec.GetPrivateDestination() && proto.Equal(g.Connection, spec) {
-			return d.active
+			if w := d.running[g.ID]; w != nil {
+				return w.ctx
+			}
 		}
 	}
 	return nil
@@ -491,7 +597,7 @@ func (d *drainManager) checked(spec *r.ConnectionSpec, result *a.DrainCheckResul
 	}
 	d.replace.Lock()
 	defer d.replace.Unlock()
-	if d.active == nil || d.active.Err() != nil {
+	if d.drainRuntime == nil || d.active == nil || d.active.Err() != nil {
 		return
 	}
 	var snap drainSnapshot
@@ -508,18 +614,32 @@ func (d *drainManager) checked(spec *r.ConnectionSpec, result *a.DrainCheckResul
 		if !blocked {
 			continue
 		}
-		var p drainCheckpoint
-		path := d.path(g.ID + ".pos")
-		if p.load(path, g) != nil {
-			continue
-		}
-		p.Blocked = 0
-		if p.save(path) != nil {
+		if !d.clearAuthStop(g) {
 			continue
 		}
 		d.mu.Lock()
 		delete(d.statuses, g.ID)
 		d.mu.Unlock()
-		d.workers.Go(func() { d.runDrain(d.active, g) })
+		if w := d.running[g.ID]; w != nil {
+			w.cancel()
+			<-w.done
+		}
+		d.start(g)
 	}
+}
+
+// Release the temporary checkpoint reservation before restarting this worker
+// or attempting to clear another worker's stop.
+func (d *drainManager) clearAuthStop(g drain.Grant) bool {
+	if !d.memory.Take(checkpointBytes) {
+		return false
+	}
+	defer d.memory.Give(checkpointBytes)
+	var p drainCheckpoint
+	path := d.path(g.ID + ".pos")
+	if p.load(path, g) != nil {
+		return false
+	}
+	p.Blocked = 0
+	return p.save(path) == nil
 }

@@ -66,6 +66,9 @@ func TestWire(t *testing.T) {
 }
 
 func TestReceipts(t *testing.T) {
+	if Ack(true, 260, 1, nil).Code != "loki_blocked" {
+		t.Fatal("Loki stopped ingestion")
+	}
 	for _, status := range []int{200, 201, 260, 429, 500, 503, 302} {
 		if result := Ack(true, status, 4, nil); !result.Retry || result.Sent != 0 {
 			t.Fatal(status, result)
@@ -204,5 +207,15 @@ func TestDrainEncodingUsesReservedBatch(t *testing.T) {
 		if text != rec.Text {
 			t.Fatal("escaped record changed")
 		}
+	}
+}
+
+func TestMultilineSecret(t *testing.T) {
+	m, err := NewMasker([]string{"-----BEGIN PRIVATE KEY-----\r\nabcdefgh\nshort\n-----END PRIVATE KEY-----\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := m.Line([]byte("header abcdefgh short"), false); got != "header [masked] short" {
+		t.Fatal(got)
 	}
 }
