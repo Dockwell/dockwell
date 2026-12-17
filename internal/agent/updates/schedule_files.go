@@ -142,6 +142,10 @@ func (r *Reader) activeScheduleTimer(ctx context.Context) (string, error) {
 	case apt:
 		timers = []string{aptScheduleTimer}
 	case dnf:
+		// The schedule editor manages dnf 4's timers and configuration.
+		if r.dnf5() {
+			return "", errors.New("this package manager has no supported automatic update timer")
+		}
 		timers = []string{dnfInstallTimer, dnfScheduleTimer}
 	default:
 		return "", errors.New("this package manager has no supported automatic update timer")

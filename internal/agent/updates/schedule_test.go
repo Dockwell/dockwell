@@ -231,6 +231,20 @@ func TestAutomaticUpdateScheduleRecoversInterruptedWrite(t *testing.T) {
 	}
 }
 
+func TestDNF5DoesNotEditDNF4Timers(t *testing.T) {
+	r, _, _, put := scheduleFixture(t, dnfInstallTimer)
+	put("usr/bin/dnf5", "")
+	if err := os.Remove(r.path(dnfPath)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("dnf5", r.path(dnfPath)); err != nil {
+		t.Fatal(err)
+	}
+	if timer, err := r.activeScheduleTimer(t.Context()); err == nil || timer != "" {
+		t.Fatalf("dnf 5 selected a dnf 4 timer: %q, %v", timer, err)
+	}
+}
+
 func TestAutomaticUpdateScheduleRejectsUnknownOrAmbiguousDNFConfiguration(t *testing.T) {
 	for _, body := range []string{
 		"[commands]\napply_updates = yes\n",

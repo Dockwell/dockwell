@@ -1,4 +1,17 @@
-Transaction ID : 1
+Transaction ID : 4
+Begin time     : 2026-12-17 10:56:31
+Begin rpmdb    : 5ee65c281491543976349bba23ab3626fa317ff67e4d9ce3692fbe842db71c1c
+End time       : 2026-12-17 10:56:43
+End rpmdb      : a335a78967c89ae46e08e63775be213d951164db269da658ce535b63a5a2a423
+User           : 0 Super User <root>
+Status         : Ok
 Releasever     : 41
-Command Line   : -y --comment=engine-fixture upgrade docker-ce
-Comment        : engine-fixture
+Description    : /usr/bin/dnf -y --cacheonly --comment=engine-f05a28cd91d82c9dc47171dc9e02779311d1f6d363bfcc97b173d10b9e8beb1e --setopt=install_weak_deps=False --repo=docker-ce-stable upgrade docker-ce-3:28.5.2-1.fc41.x86_64 docker-ce-cli-1:28.5.2-1.fc41.x86_64
+Comment        : engine-f05a28cd91d82c9dc47171dc9e02779311d1f6d363bfcc97b173d10b9e8beb1e
+Packages altered:
+  Action   Package                              Reason Repository
+  Upgrade  docker-ce-3:28.5.2-1.fc41.x86_64     User   docker-ce-stable
+  Upgrade  docker-ce-cli-1:28.5.2-1.fc41.x86_64 User   docker-ce-stable
+  Replaced docker-ce-3:28.5.1-1.fc41.x86_64     User   @System
+  Replaced docker-ce-cli-1:28.5.1-1.fc41.x86_64 User   @System
+

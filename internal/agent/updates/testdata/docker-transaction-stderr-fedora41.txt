@@ -1,0 +1,5 @@
+Updating and loading repositories:
+Repositories loaded.
+Total size of inbound packages is 29 MiB. Need to download 29 MiB.
+After this operation, 234 KiB extra will be used (install 122 MiB, remove 122 MiB).
+Operation aborted by the user.

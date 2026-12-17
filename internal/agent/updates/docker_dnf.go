@@ -61,11 +61,10 @@ func rpmOrigin(osID, kind, from, repo string) bool {
 	}
 }
 
-func dockerRPMs(out string, names []string) (map[string]*rpmPackage, error) {
-	result := map[string]*rpmPackage{}
+func parseDNF4List(out string, names []string) ([]*v1.PackageUpdate, error) {
+	var result []*v1.PackageUpdate
 	installed := false
-	// dnf 4 wraps a long package name onto a line of its own. dnf 5
-	// reports the source repository without the leading @ in some builds.
+	// dnf 4 wraps a long package name onto a line of its own.
 	var partial string
 	for line := range strings.Lines(out) {
 		line = strings.TrimSpace(line)
@@ -94,22 +93,67 @@ func dockerRPMs(out string, names []string) (map[string]*rpmPackage, error) {
 		if len(f) != 3 || !rpmEVR().MatchString(f[1]) || !rpmID().MatchString(arch) {
 			return nil, fmt.Errorf("dnf returned an unreadable version for %s. Check the package list", name)
 		}
-		pkg := result[name]
-		if pkg == nil {
-			pkg = &rpmPackage{}
-			result[name] = pkg
-		}
+		row := &v1.PackageUpdate{Name: name, Architecture: arch, Origin: strings.TrimPrefix(f[2], "@")}
 		version := strings.TrimPrefix(f[1], "0:")
 		if installed || strings.HasPrefix(f[2], "@") {
-			if pkg.installed != "" {
-				return nil, fmt.Errorf("multiple installations of %s were found. Check the RPM database", name)
-			}
-			pkg.installed, pkg.arch, pkg.from = version, arch, strings.TrimPrefix(f[2], "@")
+			row.Installed = version
 		} else {
-			pkg.versions = append(pkg.versions, &v1.PackageUpdate{Name: name, Architecture: arch, Available: version, Origin: f[2]})
+			row.Available = version
 		}
+		result = append(result, row)
 	}
 	return result, nil
+}
+
+func (r *Reader) dockerRPMList(ctx context.Context, names []string, unfiltered bool) (map[string]*rpmPackage, error) {
+	args := []string{"-q"}
+	five := r.dnf5()
+	if unfiltered {
+		args = append(args, "--cacheonly")
+		if five {
+			args = append(args, "--setopt=disable_excludes=*")
+		} else {
+			args = append(args, "--disableexcludes=all", "--disableplugin=versionlock")
+		}
+	}
+	if five {
+		args = append(args, "repoquery", "--installed", "--available", "--queryformat", dnf5Format)
+	} else {
+		args = append(args, "list", "--showduplicates")
+	}
+	out, err := r.dockerTool(ctx, dnfPath, append(args, names...)...)
+	if err != nil {
+		return nil, err
+	}
+	var rows []*v1.PackageUpdate
+	if five {
+		rows, err = parseDNF5Query(out)
+	} else {
+		rows, err = parseDNF4List(out, names)
+	}
+	if err != nil {
+		return nil, err
+	}
+	pkgs := map[string]*rpmPackage{}
+	for _, row := range rows {
+		if !slices.Contains(names, row.Name) {
+			continue
+		}
+		pkg := pkgs[row.Name]
+		if pkg == nil {
+			pkg = &rpmPackage{}
+			pkgs[row.Name] = pkg
+		}
+		if row.Installed == "" {
+			pkg.versions = append(pkg.versions, row)
+			continue
+		}
+		if pkg.installed != "" {
+			return nil, fmt.Errorf("multiple installations of %s were found. Check the RPM database", row.Name)
+		}
+		pkg.installed, pkg.arch, pkg.from = row.Installed, row.Architecture, row.Origin
+	}
+	return pkgs, nil
 }
 
 func (r *Reader) dnfCatalog(ctx context.Context, path, current, osID string) (*dockerCatalog, error) {
@@ -122,15 +166,18 @@ func (r *Reader) dnfCatalog(ctx context.Context, path, current, osID string) (*d
 	if kind == "moby-engine" {
 		names = mobyNames
 	}
-	out, err := r.dockerTool(ctx, dnfPath, append([]string{"-q", "list", "--showduplicates"}, names...)...)
-	if err != nil {
-		return nil, err
-	}
-	pkgs, err := dockerRPMs(out, names)
+	pkgs, err := r.dockerRPMList(ctx, names, false)
 	if err != nil {
 		return nil, err
 	}
 	engine := pkgs[kind]
+	// dnf 5 excludes can hide even the installed row from repoquery.
+	if (engine == nil || engine.installed == "") && r.dnf5() {
+		all, err := r.dockerRPMList(ctx, []string{kind}, true)
+		if err == nil && all[kind] != nil && all[kind].installed != "" {
+			return nil, errDNFFiltered
+		}
+	}
 	if engine == nil || release(current) == "" || release(engine.installed) != release(current) {
 		return nil, errors.New("the running engine differs from its RPM. Restart Docker and plan again")
 	}
@@ -162,14 +209,11 @@ func (r *Reader) dnfCatalog(ctx context.Context, path, current, osID string) (*d
 	if len(c.install.Versions) == 0 || kind == "docker-ce" && len(c.install.Versions) < 2 {
 		// Diagnose filtering against the same metadata. Never simulate or
 		// install with version locks or exclusions disabled.
-		all, err := r.dockerTool(ctx, dnfPath, "-q", "--cacheonly", "--disableexcludes=all", "--disableplugin=versionlock", "list", "--showduplicates", kind)
-		if err == nil {
-			unfiltered, err := dockerRPMs(all, []string{kind})
-			if err == nil && unfiltered[kind] != nil {
-				for _, v := range unfiltered[kind].versions {
-					if v.Architecture == engine.arch && rpmOrigin(osID, kind, engine.from, v.Origin) && !slices.Contains(c.install.Versions, release(v.Available)) {
-						return nil, errDNFFiltered
-					}
+		unfiltered, err := r.dockerRPMList(ctx, []string{kind}, true)
+		if err == nil && unfiltered[kind] != nil {
+			for _, v := range unfiltered[kind].versions {
+				if v.Architecture == engine.arch && rpmOrigin(osID, kind, engine.from, v.Origin) && !slices.Contains(c.install.Versions, release(v.Available)) {
+					return nil, errDNFFiltered
 				}
 			}
 		}
@@ -249,7 +293,14 @@ func (r *Reader) StageDockerRPMs(ctx context.Context, pins []*v1.PackageUpdate) 
 	if len(pins) == 0 {
 		return errors.New("no Docker RPMs were pinned. Plan again")
 	}
-	args := append([]string{"-y", "--downloadonly"}, dnfDockerArgs(pins)...)
+	// dnf 5 accepts --downloadonly only after the upgrade command.
+	args := dnfDockerArgs(pins)
+	if r.dnf5() {
+		args = append(args, "--downloadonly")
+	} else {
+		args = append([]string{"--downloadonly"}, args...)
+	}
+	args = append([]string{"-y"}, args...)
 	res, err := r.run(ctx, "Downloading Docker RPMs", dnfPath, DownloadTimeout, args...)
 	if err != nil {
 		return err
@@ -270,22 +321,26 @@ func (r *Reader) simulateDockerRPMs(ctx context.Context, pins []*v1.PackageUpdat
 	// exit 1, so require the complete table and the explicit cancellation.
 	output := string(res.out) + res.errs
 	declined := strings.Contains(output, "Operation aborted.") || strings.Contains(output, "Operation aborted by the user.")
+	if res.code == 0 && strings.Contains(output, "Nothing to do.") {
+		return errors.New("dnf has no Docker RPMs to upgrade. Refresh the package lists and plan again")
+	}
 	if res.code != 1 || !declined {
 		reason := strings.ToLower(output)
-		if strings.Contains(reason, "versionlock") || strings.Contains(reason, "exclude filtering") || strings.Contains(reason, "excludepkgs") {
+		if strings.Contains(reason, "versionlock") || strings.Contains(reason, "exclude filtering") || strings.Contains(reason, "excludepkgs") || strings.Contains(reason, "only excluded packages") {
 			return errDNFFiltered
 		}
 		return fail("Checking Docker RPMs", res)
 	}
-	return checkDNFTransaction(string(res.out), pins)
+	return checkDNFTransaction(string(res.out), pins, r.dnf5())
 }
 
 // Only an upgrade of every pin is allowed. In dnf 5 each upgrade also
 // lists the outgoing NEVRA. An obsolete or an unrelated replacement fails.
-func checkDNFTransaction(out string, pins []*v1.PackageUpdate) error {
+func checkDNFTransaction(out string, pins []*v1.PackageUpdate, five bool) error {
 	seen := map[string]bool{}
 	replaced := map[string]bool{}
 	inTable, summary, counted := false, false, false
+	replacements := false
 	var section, partial string
 	for line := range strings.Lines(out) {
 		line = strings.TrimSpace(line)
@@ -304,6 +359,7 @@ func checkDNFTransaction(out string, pins []*v1.PackageUpdate) error {
 				case "Upgrade", "Upgrading":
 					counted = err == nil && n == len(pins)
 				case "Replacing":
+					replacements = true
 					if err != nil || n != len(replaced) {
 						return errors.New("dnf would replace other packages. Check the transaction")
 					}
@@ -360,7 +416,7 @@ func checkDNFTransaction(out string, pins []*v1.PackageUpdate) error {
 			seen[p.Name] = true
 		}
 	}
-	if partial != "" || !counted || len(seen) != len(pins) {
+	if partial != "" || !counted || len(seen) != len(pins) || five && (!replacements || len(replaced) != len(pins)) {
 		return errors.New("dnf did not confirm every Docker RPM. Check the repositories and plan again")
 	}
 	return nil
@@ -371,15 +427,30 @@ func checkDNFTransaction(out string, pins []*v1.PackageUpdate) error {
 func (r *Reader) DockerRecovery(ctx context.Context, unit string) string {
 	out, err := r.dockerTool(ctx, dnfPath, "history", "info", "last")
 	if err == nil {
-		var id, comment string
+		var id, comment, status string
+		var upgraded, replaced int
 		for line := range strings.Lines(out) {
+			if strings.HasPrefix(strings.TrimSpace(line), "Upgrade ") {
+				upgraded++
+			}
+			if strings.HasPrefix(strings.TrimSpace(line), "Replaced ") {
+				replaced++
+			}
 			k, v, _ := strings.Cut(line, ":")
 			switch strings.TrimSpace(k) {
 			case "Transaction ID":
+				if id != "" {
+					return "dnf history list"
+				}
 				id = strings.TrimSpace(v)
+			case "Status":
+				status = strings.TrimSpace(v)
 			case "Comment":
 				comment = strings.TrimSpace(v)
 			}
+		}
+		if r.dnf5() && (status != "Ok" || upgraded == 0 || upgraded != replaced) {
+			return "dnf history list"
 		}
 		if n, err := strconv.ParseUint(id, 10, 64); err == nil && n > 0 && unit != "" && comment == unit {
 			return "dnf history undo " + id

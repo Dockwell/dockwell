@@ -31,6 +31,12 @@ func TestDNFDockerUpgradeOnRealDocker(t *testing.T) {
 	realUpgrade(t, "DOCKWELL_TEST_DOCKER_DNF_REPO", []string{"dnf"})
 }
 
+func TestDNF5DockerUpgradeOnRealDocker(t *testing.T) {
+	realUpgrade(t, "DOCKWELL_TEST_DOCKER_FEDORA_REPO", []string{"fedora41", "fedora43"})
+}
+
+func rpmFixture(mode string) bool { return mode == "dnf" || strings.HasPrefix(mode, "fedora") }
+
 // Only the nested, network-isolated host has a repository and a socket
 // the test may modify.
 func realUpgrade(t *testing.T, fixture string, modes []string) {
@@ -62,29 +68,36 @@ func realUpgrade(t *testing.T, fixture string, modes []string) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("compile fixture: %v\n%s", err, out)
 	}
-	base := `FROM debian:12
-ENV container=docker
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus iptables python3 libseccomp2 procps && rm -f /usr/sbin/policy-rc.d /etc/apt/sources.list.d/debian.sources && rm -rf /var/lib/apt/lists/*
-`
-	if modes[0] == "dnf" {
-		base = `FROM almalinux:9
-ENV container=docker
-RUN dnf install -y --setopt=install_weak_deps=False systemd dbus-broker iptables-nft container-selinux libseccomp shadow-utils tar xz procps-ng && dnf clean all && rm -f /etc/yum.repos.d/*.repo
-`
-	}
-	file := base + `COPY upgrade.test /upgrade.test
-CMD ["/bin/sh","-ec","test -w /sys/fs/cgroup/cgroup.controllers || mount -o remount,rw /sys/fs/cgroup; exec /usr/lib/systemd/systemd --unit=multi-user.target"]
-`
-	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(file), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	outer(t, "build", "-t", name, dir)
-	defer outer(t, "image", "rm", name)
 	image := filepath.Join(dir, "busybox.tar")
 	outer(t, "save", "-o", image, "busybox:1.37")
+	var built string
+	defer func() {
+		if built != "" {
+			outer(t, "image", "rm", name)
+		}
+	}()
 	for _, mode := range modes {
 		t.Run(mode, func(t *testing.T) {
-			id := outer(t, "run", "-d", "--privileged", "--cgroupns=private", "--network=none", "--tmpfs", "/run", "--tmpfs", "/run/lock", "-v", repo+":/repo:ro", "-v", image+":/busybox.tar:ro", name)
+			fixtureDir := repo
+			if release, fedora := strings.CutPrefix(mode, "fedora"); fedora {
+				fixtureDir = filepath.Join(repo, release)
+			}
+			base := dockerUpgradeBase(mode)
+			if built != base {
+				if built != "" {
+					outer(t, "image", "rm", name)
+					built = ""
+				}
+				file := base + `COPY upgrade.test /upgrade.test
+CMD ["/bin/sh","-ec","test -w /sys/fs/cgroup/cgroup.controllers || mount -o remount,rw /sys/fs/cgroup; exec /usr/lib/systemd/systemd --unit=multi-user.target"]
+`
+				if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(file), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				outer(t, "build", "-t", name, dir)
+				built = base
+			}
+			id := outer(t, "run", "-d", "--privileged", "--cgroupns=private", "--network=none", "--tmpfs", "/run", "--tmpfs", "/run/lock", "-v", fixtureDir+":/repo:ro", "-v", image+":/busybox.tar:ro", name)
 			defer outer(t, "rm", "-fv", id)
 			outer(t, "exec", id, "sh", "-ec", dockerUpgradeFixtureScript(mode))
 			out := outer(t, "exec", "-e", inside+"="+mode, id, "/upgrade.test", "-test.run", "^"+strings.Split(t.Name(), "/")[0]+"$", "-test.v", "-test.timeout=8m")
@@ -95,6 +108,28 @@ CMD ["/bin/sh","-ec","test -w /sys/fs/cgroup/cgroup.controllers || mount -o remo
 	}
 }
 
+func dockerUpgradeBase(mode string) string {
+	base := `FROM debian:12
+ENV container=docker
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus iptables python3 libseccomp2 procps && rm -f /usr/sbin/policy-rc.d /etc/apt/sources.list.d/debian.sources && rm -rf /var/lib/apt/lists/*
+`
+	if mode == "dnf" {
+		base = `FROM almalinux:9
+ENV container=docker
+RUN dnf install -y --setopt=install_weak_deps=False systemd dbus-broker iptables-nft container-selinux libseccomp shadow-utils tar xz procps-ng && dnf clean all && rm -f /etc/yum.repos.d/*.repo
+`
+	}
+	if release, fedora := strings.CutPrefix(mode, "fedora"); fedora {
+		// Both releases are archived. Use the signed release repository
+		// for systemd and Docker's dependencies before isolating the host.
+		base = fmt.Sprintf(`FROM fedora:%s
+ENV container=docker
+RUN dnf -y --repo=fedora --setopt=fedora.metalink= --setopt=fedora.baseurl=https://archives.fedoraproject.org/pub/archive/fedora/linux/releases/%s/Everything/x86_64/os/ --setopt=install_weak_deps=False install systemd dbus-broker iptables-nft nftables container-selinux libcgroup libseccomp shadow-utils tar xz procps-ng && dnf clean all && rm -f /etc/yum.repos.d/*.repo
+`, release, release)
+	}
+	return base
+}
+
 func dockerUpgradeFixtureScript(mode string) string {
 	source := `systemd-run --unit=fixture --service-type=exec python3 -m http.server 8123 --bind 127.0.0.1 --directory /repo
 index=http://127.0.0.1:8123/dists/bookworm/stable/binary-amd64/Packages
@@ -103,7 +138,7 @@ echo "deb [trusted=yes] http://127.0.0.1:8123 bookworm stable" >/etc/apt/sources
 apt-get -o Acquire::Retries=5 -o APT::Update::Error-Mode=any update`
 	install := `v=5:27.5.0-1~debian.12~bookworm
 DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y docker-ce="$v" docker-ce-cli="$v" containerd.io`
-	if mode == "dnf" {
+	if rpmFixture(mode) {
 		source = `cat >/etc/yum.repos.d/fixture.repo <<'REPO'
 [docker-ce-stable]
 name=Docker CE fixture
@@ -112,6 +147,9 @@ enabled=1
 gpgcheck=0
 REPO`
 		install = `dnf -y --setopt=install_weak_deps=False install docker-ce-3:27.5.0-1.el9.x86_64 docker-ce-cli-1:27.5.0-1.el9.x86_64 containerd.io`
+		if release, fedora := strings.CutPrefix(mode, "fedora"); fedora {
+			install = fmt.Sprintf(`dnf -y --setopt=install_weak_deps=False install docker-ce-3:28.5.1-1.fc%[1]s.x86_64 docker-ce-cli-1:28.5.1-1.fc%[1]s.x86_64 containerd.io`, release)
+		}
 	}
 	return fmt.Sprintf(`
 test -w /sys/fs/cgroup/cgroup.controllers
@@ -145,7 +183,7 @@ docker load -i /busybox.tar
 }
 
 func TestDockerUpgradeFixtureScript(t *testing.T) {
-	for _, mode := range []string{"restore", "restart", "failed", "dnf"} {
+	for _, mode := range []string{"restore", "restart", "failed", "dnf", "fedora41", "fedora43"} {
 		t.Run(mode, func(t *testing.T) {
 			script := dockerUpgradeFixtureScript(mode)
 			cmd := exec.CommandContext(t.Context(), "sh", "-n")
@@ -183,7 +221,7 @@ func exerciseUpgrade(t *testing.T, mode string) {
 		return strings.TrimSpace(string(out))
 	}
 	// A nested test must never touch the runner's daemon or package manager.
-	if run("cat /proc/1/comm") != "systemd" || mode == "dnf" && run("grep ^baseurl= /etc/yum.repos.d/fixture.repo") != "baseurl=file:///repo" || mode != "dnf" && run("cat /etc/apt/sources.list") != "deb [trusted=yes] http://127.0.0.1:8123 bookworm stable" {
+	if run("cat /proc/1/comm") != "systemd" || rpmFixture(mode) && run("grep ^baseurl= /etc/yum.repos.d/fixture.repo") != "baseurl=file:///repo" || !rpmFixture(mode) && run("cat /etc/apt/sources.list") != "deb [trusted=yes] http://127.0.0.1:8123 bookworm stable" {
 		t.Fatal("not the isolated upgrade host")
 	}
 	d := docker.New("/var/run/docker.sock")
@@ -210,12 +248,22 @@ func exerciseUpgrade(t *testing.T, mode string) {
 		}
 		return func() {}, nil
 	}
-	plan, err := cfg.planEngine(ctx, &agentv1.UpgradeDocker{Change: "chg_test"})
+	ask := &agentv1.UpgradeDocker{Change: "chg_test"}
+	from, to := "27.5.0", "27.5.1"
+	if strings.HasPrefix(mode, "fedora") {
+		from, to = "28.5.1", "28.5.2"
+		ask.Version = to
+		read, err := cfg.Updates.Read(ctx, true, true)
+		if err != nil || len(read.GetPackages()) != 2 || !read.GetMarksSecurity() || read.GetRefreshError() != "" {
+			t.Fatalf("reading pending Docker updates: %v, %v", read, err)
+		}
+	}
+	plan, err := cfg.planEngine(ctx, ask)
 	if err != nil {
 		t.Fatal(err)
 	}
 	live := mode == "restore"
-	if plan.To != "27.5.1" || plan.Transaction.KeepsRunning != live || len(plan.Containers) != 5 {
+	if plan.From != from || plan.To != to || plan.Transaction.KeepsRunning != live || len(plan.Containers) != 5 {
 		t.Fatal(plan)
 	}
 	if mode == "failed" {
@@ -260,7 +308,13 @@ func exerciseUpgrade(t *testing.T, mode string) {
 		if mode == "failed" {
 			t.Fatal("broken engine passed")
 		}
-		if mode == "dnf" {
+		if strings.HasPrefix(mode, "fedora") {
+			read, err := cfg.Updates.Read(ctx, false, false)
+			if err != nil || read.GetUnavailable() != "" || len(read.GetPackages()) != 0 {
+				t.Fatalf("reading updates after the upgrade: %v, %v", read, err)
+			}
+		}
+		if rpmFixture(mode) {
 			if err := cfg.Updates.CheckDockerPins(ctx, plan.Transaction.Packages); err != nil {
 				t.Fatal(err)
 			}

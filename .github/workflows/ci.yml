@@ -567,11 +567,18 @@ jobs:
           command -v createrepo_c || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends createrepo-c; }
           export DOCKWELL_TEST_DOCKER_DNF_REPO="$RUNNER_TEMP/docker-upgrade-dnf-repo"
           scripts/docker-upgrade-dnf-fixture.sh "$DOCKWELL_TEST_DOCKER_DNF_REPO"
+          export DOCKWELL_TEST_DOCKER_FEDORA_REPO="$RUNNER_TEMP/docker-upgrade-fedora-repo"
+          for release in 41 43; do
+            scripts/docker-upgrade-dnf-fixture.sh "$DOCKWELL_TEST_DOCKER_FEDORA_REPO/$release" "$release"
+          done
           go test -timeout 40m -race -run 'OnRealDocker' -v ./internal/... | tee "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestDrainFragmentsOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestDrainBindingsAndDriversOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^--- PASS: TestDNFDockerUpgradeOnRealDocker ' "$RUNNER_TEMP/docker.out"
           grep -q '^[[:space:]]*--- PASS: TestDNFDockerUpgradeOnRealDocker/dnf ' "$RUNNER_TEMP/docker.out"
+          for release in 41 43; do
+            grep -q "^[[:space:]]*--- PASS: TestDNF5DockerUpgradeOnRealDocker/fedora$release " "$RUNNER_TEMP/docker.out"
+          done
           grep -q '^--- PASS: TestSSHKeyRotationOnRealDocker ' "$RUNNER_TEMP/docker.out"
           for base in ubuntu:20.04 debian:12 debian:13; do
             grep -q "^[[:space:]]*--- PASS: TestSSHKeyRotationOnRealDocker/$base " "$RUNNER_TEMP/docker.out"

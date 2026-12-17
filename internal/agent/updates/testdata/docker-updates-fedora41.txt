@@ -1,0 +1,2 @@
+docker-ce-cli|x86_64|1:28.5.2-1.fc41|docker-ce-stable|
+docker-ce|x86_64|3:28.5.2-1.fc41|docker-ce-stable|
