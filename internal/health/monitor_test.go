@@ -493,6 +493,28 @@ func TestAHungDockerStopsNoCheck(t *testing.T) {
 	eventually(t, "what only Docker can say reads as not known", m, stateOf(plain, dockwellv1.HealthState_HEALTH_STATE_UNKNOWN))
 }
 
+// A dead app reads as unhealthy by the agent's own check even when Docker never
+// answers a read of it, as a Docker that hangs before its first read would have it:
+// failures count from when a list first showed the container.
+func TestFailuresCountBeforeAReadSaysWhenItStarted(t *testing.T) {
+	e := dockertest.New(t)
+	add(e, "web", health.Label, `{"tcp":{"port":80},"interval":10000000}`)
+	e.Intercept(func(r *http.Request) error {
+		if strings.HasSuffix(r.URL.Path, "/json") && !strings.HasSuffix(r.URL.Path, "/containers/json") {
+			return errors.New("the read hangs up")
+		}
+		return nil
+	})
+	var failing atomic.Bool
+	m := start(t, e, func(context.Context, *health.Check, string) (health.Result, error) {
+		return health.Result{Passed: !failing.Load(), Output: "ok", At: time.Now()}, nil
+	})
+	checked := docker.InstanceName(project, "web", 1)
+	eventually(t, "it is healthy", m, stateOf(checked, dockwellv1.HealthState_HEALTH_STATE_HEALTHY))
+	failing.Store(true)
+	eventually(t, "it is unhealthy", m, stateOf(checked, dockwellv1.HealthState_HEALTH_STATE_UNHEALTHY))
+}
+
 // What the agent's own check last said stops standing once it's too old, as a check
 // that has stopped finishing says nothing of how the app is now.
 func TestWhatACheckSaidLongAgoReadsAsNotKnown(t *testing.T) {
