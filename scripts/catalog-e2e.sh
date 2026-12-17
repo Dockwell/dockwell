@@ -259,7 +259,7 @@ try_apply() {
     answer=$(person_answer ChangeService/ApplyChange "{\"id\":\"$1\",\"fingerprint\":\"$fingerprint\"}") || fail "a person can't reach the API to apply $1"
   done
   if [[ "${answer##*$'\n'}" == 403 ]] && grep -qi '^dockwell-error: needs_step_up' <<<"$answer"; then
-    proof=$("$stepup" "http://localhost:$dockwell_port" "$cookie" "$passkey" STEP_UP_ACTION_APPLY_ROOT_CHANGE "$1") || fail "can't confirm $1 with the passkey"
+    proof=$("$stepup" "http://localhost:$dockwell_port" "$cookie" "$passkey" STEP_UP_ACTION_APPLY_ROOT_CHANGE "$1:$fingerprint") || fail "can't confirm $1 with the passkey"
     answer=$(person_answer ChangeService/ApplyChange "{\"id\":\"$1\",\"fingerprint\":\"$fingerprint\",\"proof\":\"$proof\"}") || fail "a person can't reach the API to apply $1"
   fi
   [[ "${answer##*$'\n'}" == 200 ]] || fail "a person can't apply $1: $answer"

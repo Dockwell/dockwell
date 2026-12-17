@@ -600,28 +600,38 @@ func (m *previewManager) sampleExits(ctx context.Context, all map[string]*previe
 	if len(awake) == 0 {
 		return
 	}
-	// Stream one list. Inspect even a known ID because another run of
-	// that container can start and exit between samples.
-	err := m.runtime.Client.EachContainer(ctx, map[string][]string{"status": {"exited"}}, func(s *docker.ContainerSummary) error {
-		ref, ok := awake[[2]string{s.Labels[docker.LabelProject], s.Labels[docker.LabelService]}]
-		if !ok || s.State != "exited" || s.Labels[binding.PreviewLabelKey] != "true" {
-			return nil
+	// Labels narrow the search, but a rollout can leave several containers
+	// with the same labels. Resolve each service once, just as sleep does.
+	exited, err := m.runtime.Client.ListContainers(ctx, map[string][]string{
+		"status": {"exited"}, "label": {binding.PreviewLabelKey + "=true"},
+	})
+	if err != nil {
+		m.logger.Warn("cannot list exited previews", "error", err)
+		return
+	}
+	for i := range exited {
+		s := &exited[i]
+		key := [2]string{s.Labels[docker.LabelProject], s.Labels[docker.LabelService]}
+		ref, ok := awake[key]
+		if !ok || s.State != "exited" {
+			continue
 		}
-		c, err := m.runtime.Client.InspectContainer(ctx, s.ID)
+		delete(awake, key)
+		c, err := m.previewContainer(ctx, ref)
 		if err != nil {
 			m.logger.Warn("cannot inspect exited preview", "error", err)
-			return nil
+			continue
 		}
 		p := m.state[ref.Scope]
 		if c.State.Status != "exited" || p.Exits[ref.Name].sameRun(c) {
-			return nil
+			continue
 		}
 		exit := manualStop(c)
 		if !m.runtime.HasSavedStopOrPause(c.ID) {
 			crashed, err := m.previewCrashed(ctx, c)
 			if err != nil {
 				m.logger.Warn("cannot classify preview exit", "error", err)
-				return nil
+				continue
 			}
 			exit.Manual = !crashed
 		}
@@ -629,10 +639,6 @@ func (m *previewManager) sampleExits(ctx context.Context, all map[string]*previe
 			p.Exits = map[string]previewStop{}
 		}
 		p.Exits[ref.Name] = exit
-		return nil
-	})
-	if err != nil {
-		m.logger.Warn("cannot list exited previews", "error", err)
 	}
 }
 
@@ -856,18 +862,26 @@ func (m *previewManager) claim(w *previewWork) (func(), error) {
 	return release, nil
 }
 
+func (m *previewManager) previewContainer(ctx context.Context, ref resource.Ref) (*docker.Container, error) {
+	target := service.Target(ref)
+	c, err := m.runtime.Client.ServiceContainer(ctx, target.Project, target.Service)
+	if err != nil {
+		return nil, err
+	}
+	if c.Config.Labels[binding.PreviewLabelKey] != "true" {
+		return nil, errors.New("the container is not marked as a preview")
+	}
+	return c, nil
+}
+
 // Check the entire generation before redirecting any route or stopping a
 // service. Never use a service name as authority to start a replacement.
 func (m *previewManager) containers(ctx context.Context, w *previewWork) (map[string]*docker.Container, error) {
 	byName := make(map[string]*docker.Container, len(w.refs))
 	for _, ref := range w.refs {
-		target := service.Target(ref)
-		c, err := m.runtime.Client.ServiceContainer(ctx, target.Project, target.Service)
+		c, err := m.previewContainer(ctx, ref)
 		if err != nil {
 			return nil, err
-		}
-		if c.Config.Labels[binding.PreviewLabelKey] != "true" {
-			return nil, errors.New("the container is not marked as a preview")
 		}
 		byName[ref.Name] = c
 	}

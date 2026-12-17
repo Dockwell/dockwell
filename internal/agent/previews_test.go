@@ -574,18 +574,26 @@ func TestPreviewTeardownAfterAllocationGap(t *testing.T) {
 }
 
 func TestPreviewExitBeforeEventsRollOver(t *testing.T) {
-	for _, scenario := range []string{"crash", "person stopped", "person stopped a later run"} {
+	for _, scenario := range []string{"crash", "crash with an exited twin", "person stopped", "person stopped a later run"} {
 		t.Run(scenario, func(t *testing.T) {
 			s := newStand(t)
 			ref := resource.Ref{Kind: service.Kind, Scope: standEnv, Name: "web"}
 			spec := sleepSpec("nginx:1.27")
 			spec.GetApp().Restart = resourcev1.RestartPolicy_RESTART_POLICY_NO
+			if scenario == "crash with an exited twin" {
+				// Docker lists an older rollout container after the current one.
+				s.e.AddContainer(docker.Container{Name: "/leftover", State: docker.State{Status: "exited"}})
+			}
 			s.run(t, ref, spec, nil)
 			other := resource.Ref{Kind: service.Kind, Scope: "env_other", Name: "busy"}
 			s.run(t, other, spec, nil)
 			m := testPreviewManager(t, s.store, s.e.Client(), &sleepRoutes{dial: map[string]string{}})
 			setPreviewBudget(t, m, map[string]string{standEnv: "10m"})
 			name := service.ContainerName(ref)
+			if scenario == "crash with an exited twin" {
+				labels := s.e.Container(name).Config.Labels
+				s.e.Edit("leftover", func(c *docker.Container) { c.Config.Labels = maps.Clone(labels) })
+			}
 			if scenario == "person stopped" {
 				s.e.EmitContainerEvents(name, "kill", "stop")
 			}
@@ -608,7 +616,7 @@ func TestPreviewExitBeforeEventsRollOver(t *testing.T) {
 			m.now = func() time.Time { return time.Now().Add(11 * time.Minute) }
 			m.sample(t.Context())
 			state := m.report(standEnv)
-			if scenario == "crash" {
+			if scenario == "crash" || scenario == "crash with an exited twin" {
 				if !state.GetAsleep() || state.GetSleepReason() != "crashed" || state.GetSleepExitCode() != 1 || m.state[standEnv].Stops["web"].Manual {
 					t.Fatalf("idle after crash: %v", state)
 				}
