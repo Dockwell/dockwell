@@ -68,7 +68,7 @@ func keepDrain(was, is *r.ConnectionSpec) (resource.Kept, error) {
 	same := DrainURL(was) == DrainURL(is) && was.GetLoki().GetTenant() == is.GetLoki().GetTenant()
 	kept := resource.Kept{Reason: "kept_key", Words: "keeps the key saved for this endpoint"}
 	if m := is.GetLoki(); m != nil {
-		if m.GetPassword() != "" {
+		if m.GetPassword() != "" || was.GetLoki().GetPassword() == "" && m.GetUser() == "" {
 			return resource.Kept{}, nil
 		}
 		if !same || m.GetUser() != "" {

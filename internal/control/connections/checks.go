@@ -176,7 +176,16 @@ func (c *Checker) Check(ctx context.Context) {
 			disabled[conn.ID] = true
 			continue
 		}
-		if at := c.targets(ctx, conn.Name); len(at) > 0 {
+		var at []Target
+		if c.s != nil && c.s.DrainKeyServers != nil && (conn.Spec.GetLoki() != nil || conn.Spec.GetOtlp() != nil) {
+			approved, err := c.s.DrainKeyServers(ctx, conn.Name, conn.Revision)
+			if err == nil && c.s.fleet != nil {
+				at = drainTargets(c.s.fleet.List(), approved)
+			}
+		} else {
+			at = c.targets(ctx, conn.Name)
+		}
+		if len(at) > 0 {
 			starts = append(starts, start{conn, at})
 		} else {
 			// Nothing can check it now, so nothing went out: it waits as one no server
@@ -316,8 +325,22 @@ func (c *Checker) from(ctx context.Context, name string) []Target {
 	if err != nil {
 		return nil
 	}
+	return connectedTargets(c.s.fleet.List(), linked)
+}
+
+func drainTargets(servers []*dockwellv1.Server, approved map[string]bool) []Target {
+	linked := map[string]Target{}
+	for server, ok := range approved {
+		if ok {
+			linked[server] = Target{Server: server}
+		}
+	}
+	return connectedTargets(servers, linked)
+}
+
+func connectedTargets(servers []*dockwellv1.Server, linked map[string]Target) []Target {
 	var on, control []Target
-	for _, srv := range c.s.fleet.List() {
+	for _, srv := range servers {
 		if srv.GetConnection() != dockwellv1.Connection_CONNECTION_CONNECTED {
 			continue
 		}

@@ -237,6 +237,7 @@ type Agents interface {
 // Engine plans, applies and undoes changes.
 type Engine struct {
 	exportChanged          func(context.Context)
+	drainHistory           drainHistoryCache
 	dockerProbe            func(context.Context, string, string, []string) bool
 	dockerRestored         func(context.Context, resource.Ref, string) bool
 	lossAdmissionChecked   atomic.Bool
@@ -2699,6 +2700,14 @@ func (e *Engine) itemsOnce(ctx context.Context, edits []Edit, rotate bool, remov
 				}
 				if user, ok := it.spec.(*resourcev1.DatabaseUser); ok {
 					user.EndsSessions = ed.endsDatabaseSessions
+				}
+				// As with a push-permission edit, an administrator can change a
+				// key without reading back the other credentials. The base revision
+				// above pins the exact destination the administrator reviewed.
+				if c, ok := it.spec.(*resourcev1.ConnectionSpec); ok && ed.Base > 0 && !ed.Observed && !ed.Reverses && !ed.Restores && installAdmin(ctx) {
+					if saved, ok := it.current.(*resourcev1.ConnectionSpec); ok {
+						it.spec = withDrainKey(saved, c)
+					}
 				}
 				registryPushOnly := false
 				if login, ok := it.spec.(*resourcev1.RegistryLogin); ok && login.AllowPush != nil &&

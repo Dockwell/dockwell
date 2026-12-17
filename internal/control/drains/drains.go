@@ -5,7 +5,9 @@ package drains
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -34,11 +36,12 @@ type Service struct {
 	mu      sync.Mutex
 	status  map[string]*v.DrainStatus
 	sources map[string]map[string]string
+	started map[string]map[string]string
 }
 
 // New attaches stream and change hooks before any agent connects.
 func New(db *store.DB, e *revision.Engine, agents *agentapi.Agents) *Service {
-	s := &Service{db: db, engine: e, agents: agents, status: map[string]*v.DrainStatus{}, sources: map[string]map[string]string{}}
+	s := &Service{db: db, engine: e, agents: agents, status: map[string]*v.DrainStatus{}, sources: map[string]map[string]string{}, started: map[string]map[string]string{}}
 	if agents != nil {
 		agents.OnDrainStatus(s.record)
 		agents.BeforeDrains(func(session *agentapi.Session) { s.syncGrant(context.Background(), session) })
@@ -77,7 +80,9 @@ func (s *Service) syncGrant(ctx context.Context, session *agentapi.Session) {
 	server := session.DrainServer()
 	rows, err := s.engine.LogDrains(ctx)
 	if err != nil {
-		_ = session.GrantDrains(ctx, nil)
+		if session.GrantDrains(ctx, nil) == nil {
+			s.replaceSources(ctx, server, nil)
+		}
 		return
 	}
 	var grants []drain.Grant
@@ -100,38 +105,97 @@ func (s *Service) syncGrant(ctx context.Context, session *agentapi.Session) {
 	if err = session.GrantDrains(ctx, grants); err != nil {
 		return
 	}
-	before := s.sources[server]
+	s.replaceSources(ctx, server, sources)
+}
+
+// Grant delivery establishes eligibility. Only a report from the authenticated
+// agent can start a read. Keep the acknowledged set beside its audit events so
+// reconnects and control restarts cannot duplicate a start.
+func (s *Service) replaceSources(ctx context.Context, server string, sources map[string]string) {
 	s.sources[server] = sources
-	if len(sources)+len(before) == 0 {
+	s.reconcileReads(ctx, server, nil)
+}
+
+// Caller holds refresh. The setting contains only source IDs and drain names.
+func (s *Service) reconcileReads(ctx context.Context, server string, st *v.DrainStatus) {
+	allowed := s.sources[server]
+	next := func(before map[string]string) map[string]string {
+		out := map[string]string{}
+		for key, name := range before {
+			if allowed[key] != "" {
+				out[key] = name
+			}
+		}
+		for _, src := range st.GetSources() {
+			key := st.GetDrain() + "/" + src.GetService()
+			if name := allowed[key]; name != "" {
+				out[key] = name
+			}
+		}
+		return out
+	}
+	if prev, ok := s.started[server]; ok && maps.Equal(prev, next(prev)) {
 		return
 	}
-	_ = s.db.Update(ctx, func(tx *store.Tx) error {
+	var committed map[string]string
+	err := s.db.Update(ctx, func(tx *store.Tx) error {
+		setting := "server.drain_reads." + server
+		raw, err := tx.GetSetting(ctx, setting)
+		before := map[string]string{}
+		if err == nil {
+			if err := json.Unmarshal(raw, &before); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		committed = next(before)
+		if maps.Equal(before, committed) {
+			return nil
+		}
 		record := func(key, name, op string) error {
 			drainID, subject, _ := strings.Cut(key, "/")
 			return tx.RecordEvent(ctx, store.Event{ID: id.New(id.Event), At: time.Now(), Actor: "drain:" + drainID, Action: "logs.read", Subject: subject, Target: subject, Detail: name + " " + op + " sending logs on " + server, Surface: store.SurfaceAutomatic})
 		}
 		for key, name := range before {
-			if _, ok := sources[key]; !ok {
+			if committed[key] == "" {
 				if err := record(key, name, "stopped"); err != nil {
 					return err
 				}
 			}
 		}
-		for key, name := range sources {
-			if _, ok := before[key]; !ok {
+		for key, name := range committed {
+			if before[key] == "" {
 				if err := record(key, name, "started"); err != nil {
 					return err
 				}
 			}
 		}
-		return nil
+		if len(committed) == 0 {
+			return tx.DeleteSetting(ctx, setting)
+		}
+		data, err := json.Marshal(committed)
+		if err != nil {
+			return err
+		}
+		return tx.PutSetting(ctx, setting, data)
 	})
+	if err == nil {
+		s.started[server] = committed
+	} else {
+		delete(s.started, server)
+	}
 }
 
 func (s *Service) record(server string, st *v.DrainStatus) {
 	if st.GetDrain() == "" || len(st.GetSources()) > 1024 {
 		return
 	}
+	s.refresh.Lock()
+	if len(st.GetSources()) > 0 && len(s.sources[server]) > 0 {
+		s.reconcileReads(context.Background(), server, st)
+	}
+	s.refresh.Unlock()
 	st = proto.CloneOf(st)
 	st.Server = server
 	s.mu.Lock()
@@ -189,7 +253,11 @@ func (s *Service) ListDrains(ctx context.Context, _ *connect.Request[v.ListDrain
 	out := &v.ListDrainsResponse{}
 	for _, row := range rows {
 		if visible(ctx, row) {
-			out.Drains = append(out.Drains, s.info(row))
+			info := s.info(row)
+			if !maySeeEndpoint(ctx) {
+				info.Host = ""
+			}
+			out.Drains = append(out.Drains, info)
 		}
 	}
 	return connect.NewResponse(out), nil
@@ -214,7 +282,11 @@ func (s *Service) GetDrain(ctx context.Context, req *connect.Request[v.GetDrainR
 	if err != nil {
 		return nil, err
 	}
-	return connect.NewResponse(&v.GetDrainResponse{Drain: s.info(row)}), nil
+	info := s.info(row)
+	if !maySeeEndpoint(ctx) {
+		info.Host = ""
+	}
+	return connect.NewResponse(&v.GetDrainResponse{Drain: info}), nil
 }
 
 // CheckDrain probes each selected service's own servers.
@@ -275,17 +347,21 @@ func (s *Service) Failures(ctx context.Context) (map[string]string, error) {
 			if !ok || session == nil {
 				continue
 			}
-			switch st.GetCode() {
-			case "key", "checkpoint", "gap", "blocked", "unreachable", "policy":
+			if failing(st) {
 				out[row.ID+"/"+st.GetServer()] = row.Name
-			default:
-				if st.GetGrowing() || st.GetBehindBytes() > 0 && time.Now().Unix()-st.GetLastAccepted() > 600 {
-					out[row.ID+"/"+st.GetServer()] = row.Name
-				}
 			}
 		}
 	}
 	return out, nil
+}
+
+func failing(st *v.DrainStatus) bool {
+	switch st.GetCode() {
+	case "key", "checkpoint", "gap", "blocked", "loki_blocked", "unreachable", "policy", "mask", "limit":
+		return true
+	default:
+		return st.GetGrowing() || st.GetBehindBytes() > 0 && time.Now().Unix()-st.GetLastAccepted() > 600
+	}
 }
 
 // Uses names every drain that prevents deleting its connection.
@@ -302,7 +378,31 @@ func (s *Service) Uses(ctx context.Context) (map[string][]string, error) {
 	return out, nil
 }
 
-// Destinations is the only drain detail disclosed to log viewers.
+// KeyServers names the servers with active authorization for this exact
+// connection revision. A held or paused drain cannot grant access.
+func (s *Service) KeyServers(ctx context.Context, name string, rev int) (map[string]bool, error) {
+	rows, err := s.engine.LogDrains(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, row := range rows {
+		if row.Held || row.Spec.GetPaused() || row.Spec.GetConnection() != name || row.Spec.GetConnectionRevision() != int64(rev) {
+			continue
+		}
+		for _, server := range servers(row.Spec) {
+			out[server] = true
+		}
+	}
+	return out, nil
+}
+
+func maySeeEndpoint(ctx context.Context) bool {
+	caller, ok := place.CallerFrom(ctx)
+	return ok && store.RoleRank(place.Holds(caller.Grants, place.Install)) >= store.RoleRank(store.RoleAdmin)
+}
+
+// Destinations discloses endpoint hosts only to connection administrators.
 func (s *Service) Destinations(ctx context.Context, service string) []string {
 	rows, err := s.engine.LogDrains(ctx)
 	if err != nil {
@@ -311,8 +411,11 @@ func (s *Service) Destinations(ctx context.Context, service string) []string {
 	var out []string
 	for _, row := range rows {
 		if !row.Held && !row.Spec.GetPaused() && slices.ContainsFunc(row.Spec.GetAllow(), func(a *r.DrainAllow) bool { return a.GetService() == service }) {
-			info := s.info(row)
-			out = append(out, info.GetKind()+" ("+info.GetHost()+")")
+			name := row.Name
+			if maySeeEndpoint(ctx) {
+				name += " (" + s.info(row).GetHost() + ")"
+			}
+			out = append(out, name)
 		}
 	}
 	return out

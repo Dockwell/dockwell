@@ -474,10 +474,11 @@ func (c *Connections) ProjectFor(ctx context.Context, environment, project strin
 // Service serves ConnectionService.
 type Service struct {
 	// DrainUses is restricted to install admins.
-	DrainUses   func(context.Context) (map[string][]string, error)
-	connections *Connections
-	fleet       *fleet.Hub
-	agents      *agentapi.Agents
+	DrainUses       func(context.Context) (map[string][]string, error)
+	DrainKeyServers func(context.Context, string, int) (map[string]bool, error)
+	connections     *Connections
+	fleet           *fleet.Hub
+	agents          *agentapi.Agents
 	// changes plans ConnectStorage's change, and db reads the app it connects.
 	changes Changes
 	db      *store.DB
@@ -694,11 +695,14 @@ func (s *Service) check(ctx context.Context, msg *dockwellv1.CheckConnectionRequ
 		return nil, nil, Saved{}, err
 	}
 	if connection.DrainURL(spec) != "" {
+		if err := s.mayHoldKeys(ctx, msg, srv, ref); err != nil {
+			return nil, nil, Saved{}, err
+		}
 		got, err := s.checkDrain(ctx, session, srv, spec)
 		return got, srv, ref, err
 	}
 	if spec.GetCustom() == nil {
-		if err := s.mayHoldKeys(ctx, msg, srv); err != nil {
+		if err := s.mayHoldKeys(ctx, msg, srv, ref); err != nil {
 			return nil, nil, Saved{}, err
 		}
 	}
@@ -742,6 +746,9 @@ func (s *Service) checkSaved(ctx context.Context, c Saved, at Target, full bool)
 		return nil, err
 	}
 	if connection.DrainURL(c.Spec) != "" {
+		if err := s.mayHoldKeys(ctx, &dockwellv1.CheckConnectionRequest{Name: c.Name}, srv, c); err != nil {
+			return nil, err
+		}
 		return s.checkDrain(ctx, session, srv, c.Spec)
 	}
 	req := probeOf(c.Spec, at.Prefix, false)
@@ -822,9 +829,21 @@ func scheduledProbe(c *resourcev1.ConnectionSpec, prefix string) probe.Request {
 // that reads them, or for the check from where such an app is, and to the control
 // server's own agent, which holds them already (ADR 0099, #710). Keys typed in the
 // request are the caller's to send anywhere.
-func (s *Service) mayHoldKeys(ctx context.Context, req *dockwellv1.CheckConnectionRequest, srv *dockwellv1.Server) error {
+func (s *Service) mayHoldKeys(ctx context.Context, req *dockwellv1.CheckConnectionRequest, srv *dockwellv1.Server, saved Saved) error {
 	if req.GetName() == "" || req.GetS3().GetSecretKey() != "" || req.GetSmtp().GetPassword() != "" || srv.GetControlServer() {
 		return nil
+	}
+	if connection.DrainURL(saved.Spec) != "" {
+		if s.DrainKeyServers != nil {
+			servers, err := s.DrainKeyServers(ctx, saved.Name, saved.Revision)
+			if err != nil {
+				return err
+			}
+			if servers[srv.GetId()] {
+				return nil
+			}
+		}
+		return authapi.ReasonError(connect.CodeFailedPrecondition, errors.New("check the saved key from the control server or an approved log drain server"), "keys_stay")
 	}
 	runs, err := s.connections.ServersOf(ctx, req.GetName())
 	if err != nil {

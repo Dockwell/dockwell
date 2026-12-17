@@ -1389,6 +1389,7 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			handle(dockwellv1connect.NewDrainServiceHandler(*cfg.logDrains, opts...))
 			(*logsOut).Destinations = (*cfg.logDrains).Destinations
 			conns.DrainUses = (*cfg.logDrains).Uses
+			conns.DrainKeyServers = (*cfg.logDrains).KeyServers
 			if *alertsOut != nil {
 				(*alertsOut).DrainFailures = (*cfg.logDrains).Failures
 			}

@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 
 	"google.golang.org/protobuf/proto"
 
@@ -96,6 +98,55 @@ func (e *Engine) drainSelector(ctx context.Context, tx *store.Tx, service store.
 	return svc.GetPlacement().GetSelector(), nil
 }
 
+// Revisions are immutable. Cache only a verified interval for this exact
+// approval, never a decision about the current resource or its placement.
+// A failed read grants no authority and can be retried on the next request.
+type drainInterval struct {
+	resource string
+	approved int64
+}
+type drainProgress struct {
+	through int64
+	blocked int64
+}
+type drainHistoryCache struct {
+	mu       sync.Mutex
+	progress map[drainInterval]drainProgress
+}
+
+func (c *drainHistoryCache) permits(key drainInterval, current int64, check func(int) (bool, error)) bool {
+	if current <= key.approved+1 {
+		return true
+	}
+	c.mu.Lock()
+	p := c.progress[key]
+	c.mu.Unlock()
+	if p.blocked != 0 && p.blocked < current {
+		return false
+	}
+	if p.through >= current-1 {
+		return true
+	}
+	for n := max(p.through, key.approved) + 1; n < current; n++ {
+		ok, err := check(int(n))
+		if err != nil {
+			return false
+		}
+		if !ok {
+			p.blocked = n
+			break
+		}
+		p.through = n
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.progress == nil || len(c.progress) >= 4096 {
+		c.progress = make(map[drainInterval]drainProgress)
+	}
+	c.progress[key] = p
+	return p.blocked == 0 || p.blocked >= current
+}
+
 // Check every intervening placement and protection state. Returning to the
 // reviewed servers after a move never revives an old authorization.
 func (e *Engine) stillAllowed(ctx context.Context, tx *store.Tx, scopeID string, d *r.DrainSpec) bool {
@@ -109,25 +160,28 @@ func (e *Engine) stillAllowed(ctx context.Context, tx *store.Tx, scopeID string,
 			old.GetServiceRevision() > now.GetServiceRevision() || old.GetEnvironmentRevision() > now.GetEnvironmentRevision() {
 			return false
 		}
-		for n := old.GetEnvironmentRevision() + 1; n < now.GetEnvironmentRevision(); n++ {
-			env, err := tx.GetRevision(ctx, old.GetEnvironment(), int(n))
-			if err != nil || env.Spec == nil || scope.ProtectedSpec(env.Name, env.Spec) != old.GetProtected() {
-				return false
+		if !e.drainHistory.permits(drainInterval{old.GetEnvironment(), old.GetEnvironmentRevision()}, now.GetEnvironmentRevision(), func(n int) (bool, error) {
+			env, err := tx.GetRevision(ctx, old.GetEnvironment(), n)
+			if err != nil {
+				return false, err
 			}
+			return env.Spec != nil && scope.ProtectedSpec(env.Name, env.Spec) == old.GetProtected(), nil
+		}) {
+			return false
 		}
-		for n := old.GetServiceRevision() + 1; n < now.GetServiceRevision(); n++ {
-			svc, err := tx.GetRevision(ctx, old.GetService(), int(n))
+		if !e.drainHistory.permits(drainInterval{old.GetService(), old.GetServiceRevision()}, now.GetServiceRevision(), func(n int) (bool, error) {
+			svc, err := tx.GetRevision(ctx, old.GetService(), n)
 			if err != nil || svc.Spec == nil {
-				return false
+				return false, err
 			}
 			selector, err := e.drainSelector(ctx, tx, svc.Resource)
 			if err != nil || selector != old.GetSelector() {
-				return false
+				return false, err
 			}
-			where, err := tx.Placement(ctx, old.GetService(), int(n))
-			if err != nil || !slices.Equal(where, old.GetServers()) {
-				return false
-			}
+			where, err := tx.Placement(ctx, old.GetService(), n)
+			return slices.Equal(where, old.GetServers()), err
+		}) {
+			return false
 		}
 		now.ServiceRevision, now.EnvironmentRevision = old.GetServiceRevision(), old.GetEnvironmentRevision()
 	}
@@ -417,18 +471,32 @@ func (e *Engine) drainNotes(ctx context.Context, items []item) ([]Note, error) {
 				notes = append(notes, Note{Reason: "drain_offline", Ref: it.ref, Message: names[server] + " is offline. It may send for up to 7 days. Rotate the key to stop it now."})
 			}
 		}
+		// Give the panel the same reviewed names as the CLI. Never ask it
+		// to resolve historical IDs against today's potentially different fleet.
+		describe := func(allow *r.DrainAllow, reason, action string) {
+			facts := []string{allow.GetProjectName(), allow.GetEnvironmentName(), allow.GetServiceName()}
+			for _, id := range allow.GetServers() {
+				if names[id] != id {
+					facts = append(facts, names[id])
+				}
+			}
+			notes = append(notes, Note{Reason: reason, Ref: it.ref, Names: facts, Message: fmt.Sprintf("%s %s from %s", action, strings.Join(facts[:3], "/"), strings.Join(facts[3:], ", "))})
+		}
+		for _, old := range previous.GetAllow() {
+			if d.GetPaused() || !slices.ContainsFunc(d.GetAllow(), func(a *r.DrainAllow) bool {
+				return a.GetService() == old.GetService() && slices.Equal(a.GetServers(), old.GetServers())
+			}) {
+				describe(old, "drain_stop", "Stops sending")
+			}
+		}
 		if d == nil || d.GetPaused() {
 			continue
 		}
 		u, _ := url.Parse(connection.DrainURL(c))
 		for _, allow := range d.GetAllow() {
-			var servers []string
-			for _, id := range allow.GetServers() {
-				servers = append(servers, names[id])
-			}
-			notes = append(notes, Note{Reason: "drain_service", Ref: it.ref, Message: fmt.Sprintf("Sends %s/%s/%s from %s to %s", allow.GetProjectName(), allow.GetEnvironmentName(), allow.GetServiceName(), strings.Join(servers, ", "), u.Host)})
+			describe(allow, "drain_service", "Sends")
 		}
-		notes = append(notes, Note{Reason: "drain_limits", Ref: it.ref, Message: fmt.Sprintf("Each server holds this key and sends up to %d bytes/s at %s or above. Use a key that can only send.", d.GetPace(), d.GetMinLevel())})
+		notes = append(notes, Note{Reason: "drain_limits", Ref: it.ref, Names: []string{u.Host, strconv.FormatUint(uint64(d.GetPace()), 10)}, Message: fmt.Sprintf("Each server holds this key and sends to %s at up to %d bytes/s at %s or above. Use a key that can only send.", u.Host, d.GetPace(), d.GetMinLevel())})
 		for _, id := range drainServers(d) {
 			agent, online := e.agents.Agent(id)
 			check, ok := agent.(logChecker)
@@ -488,4 +556,26 @@ func drainPlacementChanged(it *item) bool {
 	before, _ := it.current.(*r.Service)
 	after, _ := it.spec.(*r.Service)
 	return after == nil || before.GetPlacement().GetSelector() != after.GetPlacement().GetSelector() || !slices.Equal(it.servers, it.placed)
+}
+
+// withDrainKey recognizes only a password or a single OTLP header value.
+// A complete edit (in particular one supplying a URL) takes the usual path.
+// Invalid partial edits fail normal validation without inheriting any fields.
+func withDrainKey(saved, edit *r.ConnectionSpec) *r.ConnectionSpec {
+	if password := edit.GetLoki().GetPassword(); password != "" && saved.GetLoki() != nil && proto.Equal(edit, &r.ConnectionSpec{Loki: &r.ConnectionLoki{Password: password}}) {
+		next := proto.CloneOf(saved)
+		next.Loki.Password = password
+		return next
+	}
+	h := edit.GetOtlp().GetHeaders()
+	if len(h) == 1 && h[0].GetValue() != "" && proto.Equal(edit, &r.ConnectionSpec{Otlp: &r.ConnectionOtlp{Headers: h}}) {
+		for i, old := range saved.GetOtlp().GetHeaders() {
+			if strings.EqualFold(old.GetName(), h[0].GetName()) || h[0].GetName() == "" && len(saved.GetOtlp().GetHeaders()) == 1 {
+				next := proto.CloneOf(saved)
+				next.Otlp.Headers[i].Value = h[0].GetValue()
+				return next
+			}
+		}
+	}
+	return edit
 }

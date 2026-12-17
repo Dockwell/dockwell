@@ -39,3 +39,12 @@ func TestDrainRetarget(t *testing.T) {
 		}
 	}
 }
+
+func TestDrainAnonymousRetarget(t *testing.T) {
+	c := &r.ConnectionSpec{Kind: r.LinkKind_LINK_KIND_LOKI, Loki: &r.ConnectionLoki{Url: "https://logs.example.com/first"}}
+	moved := proto.CloneOf(c)
+	moved.Loki.Url = "https://logs.example.com/second"
+	if kept, err := (Type{}).Keep(c, moved); err != nil || kept.Reason != "" {
+		t.Fatal(kept, err)
+	}
+}
