@@ -127,8 +127,8 @@ a{color:var(--link)}a:hover{text-decoration:underline}
 </section>
 <section style="flex: 1 1 100%; min-width: 0">
 <div style="display:flex; align-items:center; justify-content:space-between; gap:8px">
-<h2 class="heading">Log and metric drains</h2>
-<x-import component-from-global-scope="Dockwell.Button" icon="plus" onClick="{{openDrain}}">Add drain</x-import>
+<h2 class="heading">Log drains</h2>
+<x-import component-from-global-scope="Dockwell.Button" icon="plus" onClick="{{openDrain}}">Add log drain</x-import>
 </div>
 <article class="dw-panel" style="display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:16px">
 <div style="flex:1 1 232px"><strong>Loki</strong> · <code>loki.example.com</code><div>Container logs · shop / production</div></div>
@@ -180,7 +180,7 @@ class Component extends DCLogic {
     return {
       theme: this.props.theme ?? 'light',
       openDrain: () => this.setState({drain: true}),
-      drainSheet: h(DW.Sheet, {open: this.state?.drain || this.props.phone, title:'Add drain', onClose: () => this.setState({drain:false}),
+      drainSheet: h(DW.Sheet, {open: this.state?.drain || this.props.phone, title:'Add log drain', onClose: () => this.setState({drain:false}),
         footer:h(DW.Button, {variant:'primary'}, 'Review plan')},
         h('div', {style:{display:'grid', gap:16, width:'100%', maxWidth:'calc(100vw - 48px)'}},
           h(DW.Button, {}, 'Loki · loki.example.com'), h(DW.Button, {icon:'plus'}, 'New connection'),

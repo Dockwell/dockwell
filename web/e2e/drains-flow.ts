@@ -6,12 +6,14 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import type { Page } from "playwright-core";
 import type { Flow } from "./flows.ts";
+import { bytes, number } from "./wire.ts";
 
 export async function drainsFlow(
   page: Page,
   dir: string,
   post: (path: string, text: string) => Promise<void>,
   shoot: (page: Page, name: string) => Promise<void>,
+  captureStates = false,
 ) {
   const received: string[] = [];
   let stopped = false;
@@ -21,7 +23,9 @@ export async function drainsFlow(
     { key: readFileSync(join(dir, "key.pem")), cert: readFileSync(join(dir, "ca.pem")) },
     (req, res) => {
       if (stopped) {
-        res.writeHead(503).end();
+        // Deterministic recovery even if the status poll and screenshots
+        // take longer than a complete exponential backoff interval.
+        res.writeHead(503, { "Retry-After": "2" }).end();
         return;
       }
       if (req.method === "GET") {
@@ -60,7 +64,7 @@ export async function drainsFlow(
     throw new Error(`receiver did not get the expected line (${received.length} records)`);
   };
   try {
-    await press("Add drain");
+    await press("Add log drain");
     await page.getByLabel("Ingest URL").fill(endpoint);
     await page.getByLabel("Password or token").fill("test-ingest-key");
     await page.getByText("Check passed", { exact: true }).waitFor({ timeout: 15000 });
@@ -71,12 +75,27 @@ export async function drainsFlow(
     await done.click({ timeout: 5000 }).catch(() => {});
     await press("Review plan");
     await page
-      .getByText(/Sends .*staging.*web/)
+      .getByText(/staging \/ web/)
       .first()
       .waitFor({ timeout: 15000 });
+    const plan = await page.getByRole("dialog").last().innerText();
+    if (
+      /(env|svc|srv|prj)_|1048576/.test(plan) ||
+      !/allow 1 server/.test(plan) ||
+      !plan.includes("1 MiB/s") ||
+      !plan.includes("1 server sends logs")
+    )
+      throw new Error(plan);
     await shoot(page, "drain-plan");
     await press(/^Apply plan/);
     await done.click({ timeout: 5000 }).catch(() => {});
+    // Authorization starts on the agent. Applying the plan can finish
+    // before it has received the grant and established the first cursor.
+    await page.goto(new URL("/settings/integrations", page.url()).href);
+    await page
+      .getByText(/^Sending(?: without a delivery guarantee)?$/)
+      .first()
+      .waitFor({ timeout: 75000 });
     await post("/print", "INFO export-test stand-secret-value\n");
     await wait(() => received.some((line) => line.includes("export-test [masked]")));
     if (received.some((line) => line.includes("stand-secret-value"))) throw new Error("secret escaped");
@@ -102,21 +121,85 @@ export async function drainsFlow(
     await post("/print", "INFO held-for-key\n");
     await wait(() => refused > 0);
     await post("/print", "INFO after-refusal\n");
-    const section = page.getByRole("region", { name: "Log and metric drains" });
+    const section = page.getByRole("region", { name: "Log drains" });
     await section.getByText(/Key refused/).waitFor({ timeout: 75000 });
+    await shoot(page, "drain-key");
     if (refused !== 1) throw new Error("the agent retried a refused key");
+    await section.getByRole("button", { name: "Change key" }).click();
+    const rotation = page.getByRole("dialog", { name: "Change key" });
+    await rotation.getByLabel("Password or token").fill("stand-replacement");
+    await rotation.getByRole("button", { name: "Review plan" }).click();
+    await page
+      .getByRole("button", { name: /^Apply plan/ })
+      .last()
+      .waitFor({ timeout: 15000 });
+    await page.goto(new URL("/settings/integrations", page.url()).href);
     refuseKey = false;
     await section.getByRole("button", { name: "Manage" }).click();
     await page.getByText("Check passed", { exact: true }).waitFor({ timeout: 15000 });
     await wait(() => received.some((line) => line.includes("after-refusal")));
     if (received.filter((line) => line.includes("held-for-key")).length !== 1)
       throw new Error("the saved-key check skipped or repeated the held record");
+    if (captureStates) await healthShots(page, shoot);
   } catch (err) {
     console.error((await page.locator("body").innerText()).slice(-1700));
     throw err;
   } finally {
     sink.closeAllConnections();
     sink.close();
+  }
+}
+
+// Presentation fixtures for states the TLS stand cannot safely induce,
+// e.g. a lost checkpoint. Keep these downstream of all delivery assertions.
+async function healthShots(page: Page, shoot: (page: Page, name: string) => Promise<void>) {
+  const rpc = /\/ListDrains(?:\?|$)/;
+  const allow = Buffer.concat([
+    bytes(2, "svc_shop"),
+    bytes(3, "srv_shop"),
+    bytes(6, "web"),
+    bytes(7, "default"),
+    bytes(8, "staging"),
+  ]);
+  for (const code of [
+    "sending",
+    "api",
+    "held",
+    "paused",
+    "empty",
+    "waiting",
+    "mask",
+    "unbound",
+    "ambiguous",
+    "checkpoint",
+    "expired",
+    "gap",
+    "policy",
+    "limit",
+    "blocked",
+    "loki_blocked",
+    "docker",
+    "unreadable",
+    "unreachable",
+  ]) {
+    const spec = Buffer.concat([bytes(1, "log-store"), bytes(3, allow), number(6, Number(code === "paused"))]);
+    const info = Buffer.concat([
+      bytes(1, "drn_shop"),
+      bytes(2, "app-logs"),
+      bytes(3, spec),
+      bytes(4, "logs.example.com"),
+      bytes(5, "Loki"),
+      number(8, Number(code === "held")),
+      ...(code === "empty" ? [] : [bytes(6, Buffer.concat([bytes(2, "srv_shop"), bytes(3, code)]))]),
+    ]);
+    await page.route(rpc, (route) => route.fulfill({ contentType: "application/proto", body: bytes(1, info) }));
+    await page.goto(new URL("/settings/integrations", page.url()).href);
+    await page
+      .getByRole("region", { name: "Log drains" })
+      .getByText(/logs.example.com/)
+      .waitFor({ timeout: 15000 });
+    await shoot(page, `drain-state-${code}`);
+    await page.unroute(rpc);
   }
 }
 
@@ -127,8 +210,8 @@ export const flow: Flow = {
   run: async (page, { origin, step, shoot }) => {
     step("open the log destination sheet from Integrations");
     await page.goto(`${origin}/settings/integrations`);
-    const section = page.getByRole("region", { name: "Log and metric drains" });
-    await section.getByRole("button", { name: "Add drain" }).click();
+    const section = page.getByRole("region", { name: "Log drains" });
+    await section.getByRole("button", { name: "Add log drain" }).click();
     await page.getByLabel("Ingest URL").waitFor();
     await shoot(page, "drain-settings");
     await page.keyboard.press("Escape");

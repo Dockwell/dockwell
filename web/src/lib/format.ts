@@ -240,6 +240,11 @@ export function formatBytes(bytes: number | bigint, locale: string): string {
   return `${amountIn(n, unit, locale)} ${BYTE_UNITS[unit]}`;
 }
 
+/** Drain limits use binary units, matching the per-server policy. */
+export function formatDrainPace(bytes: number, locale: string): string {
+  return `${formatBytes(bytes, locale).replace(/([KM])B$/, "$1iB")}/s`;
+}
+
 /**
  * A part of a whole, both in the whole's unit, for "7.4 of 8 GB": the part
  * as a bare number and the whole with its unit.

@@ -271,10 +271,8 @@ async function shoot(page: Page, name: string) {
     await page.emulateMedia({ colorScheme: scheme });
     for (const width of [1440, 800, 390, 360]) {
       await atWidth(page, { width, height: width >= 800 ? 970 : 844 });
-      if (name === "drain-behind" || name === "drain-sending") {
-        await page
-          .getByRole("region", { name: "Log and metric drains" })
-          .evaluate((el) => el.scrollIntoView({ block: "center" }));
+      if (name.startsWith("drain-") && !["drain-connection", "drain-plan"].includes(name)) {
+        await page.getByRole("region", { name: "Log drains" }).evaluate((el) => el.scrollIntoView({ block: "center" }));
       }
       await sleep(250);
       await page.screenshot({ path: join(shots, `${name}-${width}-${scheme}.png`) });
@@ -449,7 +447,7 @@ async function main() {
   await page.goto(url);
   await page.getByRole("heading", { name: "No logs yet" }).waitFor({ timeout: 15_000 });
   if (values.drains) {
-    await drainsFlow(page, resolve(bin, ".."), post, shoot);
+    await drainsFlow(page, resolve(bin, ".."), post, shoot, !!shots);
     return;
   }
   await shoot(page, "empty");

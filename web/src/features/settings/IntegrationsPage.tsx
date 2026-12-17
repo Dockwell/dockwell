@@ -46,7 +46,7 @@ import {
   providerDisplayName,
   useDnsProviders,
 } from "../dns/dns";
-import { Drains } from "../drains/Drains";
+import { Drains, useDrainList } from "../drains/Drains";
 import { RegistryLoginSheet } from "../registries/RegistryLoginSheet";
 import {
   REGISTRY_NAMES,
@@ -148,7 +148,9 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
     : mayListApps
       ? undefined
       : 0;
+  const drains = useDrainList();
   const counts = [
+    drains.count,
     read ? connected : undefined,
     logins.data ? loginList.length : undefined,
     dns.data ? dnsList.length : undefined,

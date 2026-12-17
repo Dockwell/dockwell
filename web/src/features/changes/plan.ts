@@ -341,6 +341,16 @@ export function diffResources(
     const steps = (plan?.servers ?? []).flatMap((s) => s.steps).filter((s) => s.resourceId === resource.id);
     const changes = rows({
       kind,
+      drainFacts:
+        kind === "drain"
+          ? plan?.notes.filter(
+              (n) =>
+                (n.reason === "drain_service" || n.reason === "drain_stop") &&
+                n.names.length >= 3 &&
+                n.resource?.name === resource.resource?.name &&
+                n.resource?.scope === resource.resource?.scope,
+            )
+          : undefined,
       tunnel: tunnelOf(steps),
       routeName: (id, side) => {
         const route = routes.get(id);

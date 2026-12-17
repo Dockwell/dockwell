@@ -2417,6 +2417,22 @@ function Impact({ plan }: { plan: Plan | undefined }) {
   const websiteOf = useWebsiteOfEnvironment(stopsAny);
   const databases = useQuery(DatabaseService.method.listDatabases, {}, { enabled: stopsAny }).data?.databases;
   const servers = (plan?.servers ?? []).filter((s) => !s.removed);
+  if (!servers.length && plan?.resources.every((r) => r.resource?.kind === "drain")) {
+    const count = (reason: string) =>
+      new Set(plan.notes.filter((n) => n.reason === reason).flatMap((n) => n.names.slice(3))).size;
+    const sending = count("drain_service");
+    const stopping = count("drain_stop");
+    if (sending)
+      return plural(sending, {
+        one: "# server sends logs · nothing goes down",
+        other: "# servers send logs · nothing goes down",
+      });
+    if (stopping)
+      return plural(stopping, {
+        one: "# server stops sending logs · nothing goes down",
+        other: "# servers stop sending logs · nothing goes down",
+      });
+  }
   // A change of labels alone is on its servers, with no step there (ADR 0091).
   const labelled = labelsOnly(plan);
   if (servers.length === 0 && labelled.length > 0) {

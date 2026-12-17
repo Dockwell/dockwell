@@ -15,54 +15,195 @@ import { Advanced, Button, SelectField, Sheet, StatusBadge, Switch, TextField } 
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useEffect, useMemo, useState } from "react";
 import { sentence } from "../../lib/errors";
+import { formatDrainPace } from "../../lib/format";
+import { RouterButtonLink } from "../../lib/links";
 import { useServices } from "../apps/useServices";
+import { useWorkloadControls } from "../apps/workload";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { useConnections } from "../connections/useConnections";
 import { useAllResources } from "../projects/useProjects";
 import "../connections/Connections.css";
 
-function useDrainList() {
+export function useDrainList() {
   const may = useMay();
   const allowed = may(DrainService.method.listDrains).allowed;
   const query = useQuery(DrainService.method.listDrains, {}, { enabled: allowed, refetchInterval: 30000 });
-  return { allowed, rows: query.data?.drains ?? [], refresh: query.refetch };
+  return {
+    allowed,
+    count: allowed ? query.data?.drains.length : 0,
+    rows: query.data?.drains ?? [],
+    refresh: query.refetch,
+  };
 }
 function Health({ row, server }: { row: DrainInfo; server?: string }) {
   const { t } = useLingui();
+  const { restart } = useWorkloadControls();
+  const may = useMay();
+  const [rotate, setRotate] = useState(false);
   const statuses = row.servers.filter((s) => !server || s.server === server);
-  const problem = statuses.find((s) => s.code !== "sending" || s.growing);
-  const state = row.held
-    ? t`Review changes`
+  const problem =
+    statuses.find((s) => (s.code !== "sending" && s.code !== "api") || s.growing) ??
+    statuses.find((s) => s.code === "api");
+  const code = row.held
+    ? "held"
     : row.spec?.paused
-      ? t`Paused`
+      ? "paused"
       : !statuses.length
-        ? t`No services on a server`
-        : !problem
-          ? t`Sending`
-          : problem.code === "key"
-            ? t`Key refused. Change the key.`
-            : problem.code === "mask" || problem.code === "unbound" || problem.code === "ambiguous"
-              ? t`Redeploy to send these logs`
-              : problem.code === "waiting"
-                ? t`Waiting for the server`
-                : problem.code === "api"
-                  ? t`Sending without a delivery guarantee`
-                  : problem.code === "checkpoint"
-                    ? t`Lost position. Check server storage.`
-                    : problem.code === "expired"
-                      ? t`Reconnect the server`
-                      : problem.code === "gap"
-                        ? t`Some lines were lost to rotation`
-                        : problem.behindBytes > 0n
-                          ? t`Behind by ${problem.behindSeconds} seconds`
-                          : t`Check the destination`;
+        ? "empty"
+        : (problem?.code ?? "sending");
+  const state = () => {
+    switch (code) {
+      case "held":
+        return t`Review changes`;
+      case "paused":
+        return t`Paused`;
+      case "empty":
+        return t`No services on a server`;
+      case "key":
+        return t`Key refused`;
+      case "mask":
+        return t`Missing secrets for masking. Redeploy to send these logs`;
+      case "unbound":
+        return t`Redeploy to send these logs`;
+      case "ambiguous":
+        return t`Multiple containers claim these logs. Redeploy to send these logs`;
+      case "waiting":
+        return t`Waiting for the server`;
+      case "checkpoint":
+        return t`Lost position. The server could not read or save the log position.`;
+      case "expired":
+        return t`Server authorization expired`;
+      case "gap":
+        return t`Some lines were lost to rotation`;
+      case "policy":
+        return t`Network policy prevents sending to this destination`;
+      case "limit":
+        return t`The server reached its log drain memory or reader limit`;
+      case "blocked":
+        return t`The destination did not acknowledge delivery`;
+      case "loki_blocked":
+        return t`Loki has blocked ingestion (260)`;
+      case "unreadable":
+        return t`The server cannot read these logs`;
+      case "docker":
+        return t`Docker logs are unavailable`;
+    }
+    if (problem && (problem.behindBytes > 0n || problem.growing)) return t`Behind by ${problem.behindSeconds} seconds`;
+    if (code === "api") return t`Sending without a delivery guarantee`;
+    if (code === "sending") return t`Sending`;
+    return t`Destination unreachable`;
+  };
+  const needsDeploy = ["mask", "unbound", "ambiguous"].includes(code);
+  const services = row.spec?.allow.filter((a) => problem && a.servers.includes(problem.server)) ?? [];
+  const connection = row.spec?.connection;
   return (
-    <StatusBadge
-      status={row.held || problem ? "unknown" : row.spec?.paused || !statuses.length ? "unknown" : "healthy"}
-      label={state}
-      labelIsState
-    />
+    <div className="drain-health">
+      <StatusBadge status={code === "sending" && !problem ? "healthy" : "unknown"} label={state()} labelIsState />
+      {code === "key" && connection ? (
+        <Button
+          size="sm"
+          variant="secondary"
+          {...may(ChangeService.method.proposeChange, { install: true }).off}
+          onClick={() => setRotate(true)}
+        >
+          <Trans>Change key</Trans>
+        </Button>
+      ) : null}
+      {rotate && connection ? <ChangeKey name={connection} onClose={() => setRotate(false)} /> : null}
+      {needsDeploy
+        ? services.map((s) => (
+            <Button
+              key={s.service}
+              variant="secondary"
+              size="sm"
+              onClick={() => restart(s.service, undefined, t`Redeploy ${s.serviceName}`)}
+            >
+              {services.length === 1 ? t`Redeploy` : t`Redeploy ${s.environmentName} / ${s.serviceName}`}
+            </Button>
+          ))
+        : null}
+      {problem && code === "checkpoint" ? (
+        <RouterButtonLink to="/servers/$serverId" params={{ serverId: problem.server }} size="sm">
+          <Trans>Check storage</Trans>
+        </RouterButtonLink>
+      ) : null}
+    </div>
+  );
+}
+
+function ChangeKey({ name, onClose }: { name: string; onClose: () => void }) {
+  const { t } = useLingui();
+  const sheet = useChangeSheet();
+  const list = useConnections();
+  const saved = list.data?.connections.find((c) => c.name === name);
+  const [password, setPassword] = useState("");
+  const [header, setHeader] = useState("");
+  const loki = saved?.kind === LinkKind.LOKI;
+  const review = () => {
+    if (!saved?.revision || !saved.endpoint) return;
+    sheet.open({
+      kind: "propose",
+      summary: t`Change the connection ${name}`,
+      edits: [
+        {
+          resource: { kind: "connection", name },
+          baseRevision: saved.revision,
+          spec: {
+            kind: {
+              case: "connection",
+              value: loki ? { loki: { password } } : { otlp: { headers: [{ name: header, value: password }] } },
+            },
+          },
+        },
+      ],
+      onClose: (change) => {
+        if (change?.state === ChangeState.APPLIED) {
+          void list.refetch();
+          onClose();
+        }
+      },
+    });
+  };
+  return (
+    <Sheet
+      open
+      title={t`Change key`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            <Trans>Cancel</Trans>
+          </Button>
+          <Button variant="primary" onClick={review} disabled={!password || !saved?.revision || !saved.endpoint}>
+            <Trans>Review plan</Trans>
+          </Button>
+        </>
+      }
+    >
+      <div className="connection-sheet">
+        <strong>{name}</strong>
+        <span className="settings-meta">{saved?.endpoint}</span>
+        {saved && !loki ? (
+          <TextField
+            label={t`Header name`}
+            hint={t`Required when the connection has more than one header.`}
+            value={header}
+            onChange={(e) => setHeader(e.target.value)}
+          />
+        ) : null}
+        <TextField
+          type="password"
+          autoComplete="off"
+          label={loki ? t`Password or token` : t`Header value`}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+        <p className="settings-meta">
+          <Trans>Review each log drain after changing the key to resume sending.</Trans>
+        </p>
+      </div>
+    </Sheet>
   );
 }
 
@@ -91,7 +232,7 @@ export function Drains({ app, sentTo, query = "" }: { app?: string; sentTo?: str
   const first = matching[0];
   const add = (
     <Button size="sm" variant="ghost" icon="plus" onClick={() => setOpen({})}>
-      <Trans>Add drain</Trans>
+      <Trans>Add log drain</Trans>
     </Button>
   );
   return (
@@ -106,7 +247,7 @@ export function Drains({ app, sentTo, query = "" }: { app?: string; sentTo?: str
           {allowed ? (
             first ? (
               <Button variant="ghost" size="sm" onClick={() => setOpen({ editing: first })}>
-                <Trans>Drains</Trans>
+                <Trans>Log drains</Trans>
               </Button>
             ) : (
               add
@@ -114,10 +255,10 @@ export function Drains({ app, sentTo, query = "" }: { app?: string; sentTo?: str
           ) : null}
         </div>
       ) : allowed ? (
-        <section data-cards="1" className="integrations-section" aria-label={t`Log and metric drains`}>
+        <section data-cards="2" className="integrations-section log-drains" aria-label={t`Log drains`}>
           <div className="integrations-head">
             <h2 className="dw-text-heading">
-              <Trans>Log and metric drains</Trans>
+              <Trans>Log drains</Trans>
             </h2>
             {add}
           </div>
@@ -125,7 +266,7 @@ export function Drains({ app, sentTo, query = "" }: { app?: string; sentTo?: str
             <div className="integrations-head drain-row" key={row.id}>
               <strong>{row.name}</strong>
               <span className="settings-meta">
-                {row.kind} · {row.host} · <Trans>Container logs</Trans> ·{" "}
+                {[row.kind, row.host].filter(Boolean).join(" · ")} · <Trans>Container logs</Trans> ·{" "}
                 {[...new Set(row.spec?.allow.map((a) => a.projectName))].join(", ")}
               </span>
               <Health row={row} />
@@ -150,6 +291,7 @@ export function Drains({ app, sentTo, query = "" }: { app?: string; sentTo?: str
   );
 }
 
+const presets = [256 << 10, 1 << 20, 4 << 20];
 const templates = [
   { id: "loki", label: "Loki", url: "", header: "" },
   { id: "grafana", label: "Grafana Cloud · Loki", url: "", header: "" },
@@ -168,7 +310,7 @@ function DrainSheet({
   editing: DrainInfo | undefined;
   onClose: () => void;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const may = useMay();
   const sheet = useChangeSheet();
   const transport = useTransport();
@@ -207,8 +349,11 @@ function DrainSheet({
   const [password, setPassword] = useState("");
   const [header, setHeader] = useState("");
   const [level, setLevel] = useState(editing?.spec?.minLevel ?? "info");
-  const [pace, setPace] = useState(String(editing?.spec?.pace ?? 1048576));
-  const [privateDestination, setPrivate] = useState(editing?.spec?.privateDestination ?? false);
+  const [pace, setPace] = useState(editing?.spec?.pace ?? 1048576);
+  const [custom, setCustom] = useState(!presets.includes(pace));
+  const [detected, detect] = useState(false);
+  const [override, setOverride] = useState(editing?.spec?.privateDestination ?? false);
+  const privateDestination = detected || override;
   const [checked, setChecked] = useState("");
   const [again, retry] = useState(0);
   const loki = template === "loki" || template === "grafana";
@@ -226,6 +371,7 @@ function DrainSheet({
   const saved = editing?.spec?.connection;
   const canCheck = may(ConnectionService.method.checkConnection).allowed;
   useEffect(() => {
+    detect(false);
     setChecked(again ? t`Checking` : "");
     if (!allowed || (!connection && (!url.startsWith("https://") || !canCheck))) return;
     const ctrl = new AbortController();
@@ -236,7 +382,9 @@ function DrainSheet({
             connection === saved && id ? { id } : { connection, allow: JSON.parse(scopeJSON) },
             { signal: ctrl.signal },
           );
+          if (ctrl.signal.aborted) return;
           const states = result.servers;
+          detect(states.some((s) => s.code === "private"));
           setChecked(
             states.some((s) => s.code === "private")
               ? t`Reachable. Credentials are checked once an admin approves.`
@@ -250,6 +398,8 @@ function DrainSheet({
           );
         } else {
           const result = await links.checkConnection({ ...fields, server: from }, { signal: ctrl.signal });
+          if (ctrl.signal.aborted) return;
+          detect(result.code === "private");
           setChecked(result.passed && !result.code ? t`Check passed` : result.words);
         }
       } catch (err) {
@@ -301,7 +451,7 @@ function DrainSheet({
     };
     sheet.open({
       kind: "propose",
-      summary: t`Change log forwarding for ${name}`,
+      summary: t`Change log drain ${name}`,
       edits: [
         {
           resource: { kind: "drain", scope: project, name },
@@ -337,7 +487,7 @@ function DrainSheet({
   return (
     <Sheet
       open
-      title={editing ? name : t`Add drain`}
+      title={editing ? name : t`Add log drain`}
       onClose={onClose}
       footer={
         <>
@@ -353,7 +503,7 @@ function DrainSheet({
             <Button
               variant="primary"
               onClick={() => plan("save")}
-              disabled={!name || !project || !allow.length || !Number(pace)}
+              disabled={!name || !project || !allow.length || !Number.isInteger(pace) || pace <= 0 || pace > 16 << 20}
             >
               <Trans>Review plan</Trans>
             </Button>
@@ -392,7 +542,11 @@ function DrainSheet({
         <SelectField
           label={t`Connection`}
           value={connection}
-          onChange={(e) => choose(e.target.value)}
+          onChange={(e) => {
+            choose(e.target.value);
+            setOverride(false);
+            detect(false);
+          }}
           options={[
             { value: "", label: t`New connection` },
             ...destinations.map((c) => ({ value: c.name, label: c.displayName || c.name })),
@@ -408,6 +562,8 @@ function DrainSheet({
               onChange={(e) => {
                 const item = templates.find((v) => v.id === e.target.value);
                 if (item) {
+                  setOverride(false);
+                  detect(false);
                   setTemplate(item.id);
                   setURL(item.url);
                   setHeader(item.header);
@@ -421,6 +577,8 @@ function DrainSheet({
               type="url"
               value={url}
               onChange={(e) => {
+                setOverride(false);
+                detect(false);
                 setURL(e.target.value);
                 setPassword("");
               }}
@@ -444,7 +602,14 @@ function DrainSheet({
           </>
         ) : null}
         <div aria-live="polite" className="integrations-head">
-          <span>{checked}</span>
+          <span>
+            {detected ? (
+              <strong>
+                <Trans>Private destination</Trans> ·{" "}
+              </strong>
+            ) : null}
+            {checked}
+          </span>
           <Button variant="secondary" size="sm" onClick={() => retry((n) => n + 1)} disabled={!allowed}>
             <Trans>Check</Trans>
           </Button>
@@ -464,19 +629,31 @@ function DrainSheet({
           onChange={(e) => setLevel(e.target.value)}
           options={["trace", "debug", "info", "warn", "error", "fatal"].map((value) => ({ value, label: value }))}
         />
-        <Advanced summary={t`Pace and private destinations`}>
+        <SelectField
+          label={t`Pace per server`}
+          value={custom ? "custom" : String(pace)}
+          options={[
+            ...presets.map((n) => ({ value: String(n), label: formatDrainPace(n, i18n.locale) })),
+            { value: "custom", label: t`Custom` },
+          ]}
+          onChange={(e) => {
+            setCustom(e.target.value === "custom");
+            if (e.target.value !== "custom") setPace(Number(e.target.value));
+          }}
+        />
+        {custom ? (
           <TextField
-            label={t`Bytes per second on each server`}
+            label={t`Custom pace (KiB/s)`}
             type="number"
-            value={pace}
-            onChange={(e) => setPace(e.target.value)}
+            value={pace ? String(pace / 1024) : ""}
+            onChange={(e) => setPace(Number(e.target.value) * 1024)}
           />
-          <Switch
-            checked={privateDestination}
-            label={t`Request approval for a private destination`}
-            onChange={setPrivate}
-          />
-        </Advanced>
+        ) : null}
+        {!detected ? (
+          <Advanced summary={t`Private destination`}>
+            <Switch checked={override} label={t`Request approval for a private destination`} onChange={setOverride} />
+          </Advanced>
+        ) : null}
         <p className="settings-meta">
           <Trans>Values Dockwell knows are secret are masked. Anything else an app prints is sent as printed.</Trans>
         </p>
