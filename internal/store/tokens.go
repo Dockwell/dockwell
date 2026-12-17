@@ -77,6 +77,10 @@ const (
 // GrantLogs lets a token read logs, which often hold secrets that apps print.
 const GrantLogs = "logs"
 
+// GrantMetrics lets a token export metrics to a drain: a server's and its
+// apps' use, never what they print (ADR 0141).
+const GrantMetrics = "metrics"
+
 // HasGrant reports a token that may do what grant says.
 func (t *APIToken) HasGrant(grant string) bool { return slices.Contains(t.Grants, grant) }
 

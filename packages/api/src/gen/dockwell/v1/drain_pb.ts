@@ -16,7 +16,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file dockwell/v1/drain.proto.
  */
 export const file_dockwell_v1_drain: GenFile = /*@__PURE__*/
-  fileDesc("Chdkb2Nrd2VsbC92MS9kcmFpbi5wcm90bxILZG9ja3dlbGwudjEiEwoRTGlzdERyYWluc1JlcXVlc3QiPAoSTGlzdERyYWluc1Jlc3BvbnNlEiYKBmRyYWlucxgBIAMoCzIWLmRvY2t3ZWxsLnYxLkRyYWluSW5mbyIdCg9HZXREcmFpblJlcXVlc3QSCgoCaWQYASABKAkiOQoQR2V0RHJhaW5SZXNwb25zZRIlCgVkcmFpbhgBIAEoCzIWLmRvY2t3ZWxsLnYxLkRyYWluSW5mbyKBAQoRQ2hlY2tEcmFpblJlcXVlc3QSEAoCaWQYASABKAlCBLC7GAESEgoKY29ubmVjdGlvbhgCIAEoCRIPCgdzZXJ2ZXJzGAMgAygJEjUKBWFsbG93GAQgAygLMiYuZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuRHJhaW5BbGxvdyI/ChJDaGVja0RyYWluUmVzcG9uc2USKQoHc2VydmVycxgBIAMoCzIYLmRvY2t3ZWxsLnYxLkRyYWluU3RhdHVzItABCglEcmFpbkluZm8SCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIzCgRzcGVjGAMgASgLMiUuZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuRHJhaW5TcGVjEgwKBGhvc3QYBCABKAkSDAoEa2luZBgFIAEoCRIpCgdzZXJ2ZXJzGAYgAygLMhguZG9ja3dlbGwudjEuRHJhaW5TdGF0dXMSDQoFc2NvcGUYByABKAkSDAoEaGVsZBgIIAEoCBIQCghyZXZpc2lvbhgJIAEoAyLSAQoLRHJhaW5TdGF0dXMSDQoFZHJhaW4YASABKAkSDgoGc2VydmVyGAIgASgJEgwKBGNvZGUYAyABKAkSFQoNbGFzdF9hY2NlcHRlZBgEIAEoAxIWCg5iZWhpbmRfc2Vjb25kcxgFIAEoAxIUCgxiZWhpbmRfYnl0ZXMYBiABKAMSDwoHZ3Jvd2luZxgHIAEoCBIpCgdzb3VyY2VzGAggAygLMhguZG9ja3dlbGwudjEuRHJhaW5Db3VudHMSFQoNa2VwdF9zZXJ2aWNlcxgJIAMoCSKiAQoLRHJhaW5Db3VudHMSDwoHc2VydmljZRgBIAEoCRIMCgRzZW50GAIgASgEEhAKCGZpbHRlcmVkGAMgASgEEgsKA2N1dBgEIAEoBBIQCghyZWplY3RlZBgFIAEoBBIRCglhbWJpZ3VvdXMYBiABKAQSDAoEZ2FwcxgHIAEoBBIRCglnYXBfc3RhcnQYCCABKAMSDwoHZ2FwX2VuZBgJIAEoAzLSAwoMRHJhaW5TZXJ2aWNlEngKCkxpc3REcmFpbnMSHi5kb2Nrd2VsbC52MS5MaXN0RHJhaW5zUmVxdWVzdBofLmRvY2t3ZWxsLnYxLkxpc3REcmFpbnNSZXNwb25zZSIpkAIBoLsYAbi7GAHAuxgDyLsYA9C7GAWC0+STAgwSCi92MS9kcmFpbnMSdwoIR2V0RHJhaW4SHC5kb2Nrd2VsbC52MS5HZXREcmFpblJlcXVlc3QaHS5kb2Nrd2VsbC52MS5HZXREcmFpblJlc3BvbnNlIi6QAgGguxgBuLsYAcC7GAPIuxgD0LsYBYLT5JMCERIPL3YxL2RyYWlucy97aWR9En4KCkNoZWNrRHJhaW4SHi5kb2Nrd2VsbC52MS5DaGVja0RyYWluUmVxdWVzdBofLmRvY2t3ZWxsLnYxLkNoZWNrRHJhaW5SZXNwb25zZSIvoLsYAbi7GAHAuxgDyLsYA9C7GAWC0+STAhU6ASoiEC92MS9kcmFpbnM6Y2hlY2saT6K7GEsKBmRyYWlucxJBU2VuZCBzZWxlY3RlZCBzZXJ2aWNlcycgY29udGFpbmVyIGxvZ3MgdG8gTG9raSBvciBPVExQIG92ZXIgSFRUUC5CowEKD2NvbS5kb2Nrd2VsbC52MUIKRHJhaW5Qcm90b1ABWjdnaXRodWIuY29tL2RvY2t3ZWxsL2RvY2t3ZWxsL2dlbi9kb2Nrd2VsbC92MTtkb2Nrd2VsbHYxogIDRFhYqgILRG9ja3dlbGwuVjHKAgtEb2Nrd2VsbFxWMeICF0RvY2t3ZWxsXFYxXEdQQk1ldGFkYXRh6gIMRG9ja3dlbGw6OlYxYgZwcm90bzM", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_options, file_google_api_annotations]);
+  fileDesc("Chdkb2Nrd2VsbC92MS9kcmFpbi5wcm90bxILZG9ja3dlbGwudjEiEwoRTGlzdERyYWluc1JlcXVlc3QiPAoSTGlzdERyYWluc1Jlc3BvbnNlEiYKBmRyYWlucxgBIAMoCzIWLmRvY2t3ZWxsLnYxLkRyYWluSW5mbyIdCg9HZXREcmFpblJlcXVlc3QSCgoCaWQYASABKAkiOQoQR2V0RHJhaW5SZXNwb25zZRIlCgVkcmFpbhgBIAEoCzIWLmRvY2t3ZWxsLnYxLkRyYWluSW5mbyKhAQoRQ2hlY2tEcmFpblJlcXVlc3QSEAoCaWQYASABKAlCBLC7GAESEgoKY29ubmVjdGlvbhgCIAEoCRIPCgdzZXJ2ZXJzGAMgAygJEjUKBWFsbG93GAQgAygLMiYuZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuRHJhaW5BbGxvdxIPCgdzb3VyY2VzGAUgAygJEg0KBXNjb3BlGAYgASgJImkKEkNoZWNrRHJhaW5SZXNwb25zZRIpCgdzZXJ2ZXJzGAEgAygLMhguZG9ja3dlbGwudjEuRHJhaW5TdGF0dXMSKAoGc2VyaWVzGAIgASgLMhguZG9ja3dlbGwudjEuRHJhaW5TZXJpZXMiSgoLRHJhaW5TZXJpZXMSDQoFdG90YWwYASABKA0SDwoHc2VydmVycxgCIAEoDRINCgVob3N0cxgDIAEoDRIMCgRhcHBzGAQgASgNItABCglEcmFpbkluZm8SCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIzCgRzcGVjGAMgASgLMiUuZG9ja3dlbGwucmVzb3VyY2UudjFhbHBoYTEuRHJhaW5TcGVjEgwKBGhvc3QYBCABKAkSDAoEa2luZBgFIAEoCRIpCgdzZXJ2ZXJzGAYgAygLMhguZG9ja3dlbGwudjEuRHJhaW5TdGF0dXMSDQoFc2NvcGUYByABKAkSDAoEaGVsZBgIIAEoCBIQCghyZXZpc2lvbhgJIAEoAyKaAgoLRHJhaW5TdGF0dXMSDQoFZHJhaW4YASABKAkSDgoGc2VydmVyGAIgASgJEgwKBGNvZGUYAyABKAkSFQoNbGFzdF9hY2NlcHRlZBgEIAEoAxIWCg5iZWhpbmRfc2Vjb25kcxgFIAEoAxIUCgxiZWhpbmRfYnl0ZXMYBiABKAMSDwoHZ3Jvd2luZxgHIAEoCBIpCgdzb3VyY2VzGAggAygLMhguZG9ja3dlbGwudjEuRHJhaW5Db3VudHMSFQoNa2VwdF9zZXJ2aWNlcxgJIAMoCRIqCgdtZXRyaWNzGAogASgLMhkuZG9ja3dlbGwudjEuRHJhaW5NZXRyaWNzEhoKEmNsb2NrX3NrZXdfc2Vjb25kcxgLIAEoAyJ3CgxEcmFpbk1ldHJpY3MSDAoEc2VudBgBIAEoBBIQCghyZWplY3RlZBgCIAEoBBIUCgxsb3N0X21pbnV0ZXMYAyABKAQSEwoLbGFzdF9taW51dGUYBCABKAMSDAoEY29kZRgFIAEoCRIOCgZzZXJpZXMYBiABKA0iogEKC0RyYWluQ291bnRzEg8KB3NlcnZpY2UYASABKAkSDAoEc2VudBgCIAEoBBIQCghmaWx0ZXJlZBgDIAEoBBILCgNjdXQYBCABKAQSEAoIcmVqZWN0ZWQYBSABKAQSEQoJYW1iaWd1b3VzGAYgASgEEgwKBGdhcHMYByABKAQSEQoJZ2FwX3N0YXJ0GAggASgDEg8KB2dhcF9lbmQYCSABKAMy1wMKDERyYWluU2VydmljZRJ5CgpMaXN0RHJhaW5zEh4uZG9ja3dlbGwudjEuTGlzdERyYWluc1JlcXVlc3QaHy5kb2Nrd2VsbC52MS5MaXN0RHJhaW5zUmVzcG9uc2UiKpACAaC7GAG4uxiCBsC7GAPIuxgD0LsYBYLT5JMCDBIKL3YxL2RyYWlucxJ4CghHZXREcmFpbhIcLmRvY2t3ZWxsLnYxLkdldERyYWluUmVxdWVzdBodLmRvY2t3ZWxsLnYxLkdldERyYWluUmVzcG9uc2UiL5ACAaC7GAG4uxiCBsC7GAPIuxgD0LsYBYLT5JMCERIPL3YxL2RyYWlucy97aWR9En8KCkNoZWNrRHJhaW4SHi5kb2Nrd2VsbC52MS5DaGVja0RyYWluUmVxdWVzdBofLmRvY2t3ZWxsLnYxLkNoZWNrRHJhaW5SZXNwb25zZSIwoLsYAbi7GIIGwLsYA8i7GAPQuxgFgtPkkwIVOgEqIhAvdjEvZHJhaW5zOmNoZWNrGlGiuxhNCgZkcmFpbnMSQ1NlbmQgc2VsZWN0ZWQgc2VydmljZXMnIGNvbnRhaW5lciBsb2dzIGFuZCBtZXRyaWNzIHRvIExva2kgb3IgT1RMUC5CowEKD2NvbS5kb2Nrd2VsbC52MUIKRHJhaW5Qcm90b1ABWjdnaXRodWIuY29tL2RvY2t3ZWxsL2RvY2t3ZWxsL2dlbi9kb2Nrd2VsbC92MTtkb2Nrd2VsbHYxogIDRFhYqgILRG9ja3dlbGwuVjHKAgtEb2Nrd2VsbFxWMeICF0RvY2t3ZWxsXFYxXEdQQk1ldGFkYXRh6gIMRG9ja3dlbGw6OlYxYgZwcm90bzM", [file_dockwell_resource_v1alpha1_specs, file_dockwell_v1_options, file_google_api_annotations]);
 
 /**
  * ListDrainsRequest lists the exports within the caller's reach.
@@ -115,6 +115,22 @@ export type CheckDrainRequest = Message<"dockwell.v1.CheckDrainRequest"> & {
    * @generated from field: repeated dockwell.resource.v1alpha1.DrainAllow allow = 4;
    */
   allow: DrainAllow[];
+
+  /**
+   * What the drain sends, for the series estimate and which records the check
+   * sends. Empty means container logs.
+   *
+   * @generated from field: repeated string sources = 5;
+   */
+  sources: string[];
+
+  /**
+   * Where the drain lives, as the plan would have it: a project's ID, or the
+   * organization's for a drain of every project. Empty infers it from allow.
+   *
+   * @generated from field: string scope = 6;
+   */
+  scope: string;
 };
 
 /**
@@ -134,6 +150,14 @@ export type CheckDrainResponse = Message<"dockwell.v1.CheckDrainResponse"> & {
    * @generated from field: repeated dockwell.v1.DrainStatus servers = 1;
    */
   servers: DrainStatus[];
+
+  /**
+   * The metric series the drain adds, from each server's inventory now. Unset
+   * when it sends no metrics.
+   *
+   * @generated from field: dockwell.v1.DrainSeries series = 2;
+   */
+  series?: DrainSeries | undefined;
 };
 
 /**
@@ -142,6 +166,45 @@ export type CheckDrainResponse = Message<"dockwell.v1.CheckDrainResponse"> & {
  */
 export const CheckDrainResponseSchema: GenMessage<CheckDrainResponse> = /*@__PURE__*/
   messageDesc(file_dockwell_v1_drain, 5);
+
+/**
+ * DrainSeries estimates the metric series a drain adds, from what each server
+ * reports now: its filesystems, disks, interfaces, services and replicas.
+ *
+ * @generated from message dockwell.v1.DrainSeries
+ */
+export type DrainSeries = Message<"dockwell.v1.DrainSeries"> & {
+  /**
+   * @generated from field: uint32 total = 1;
+   */
+  total: number;
+
+  /**
+   * @generated from field: uint32 servers = 2;
+   */
+  servers: number;
+
+  /**
+   * Host metrics and the drain's own counts.
+   *
+   * @generated from field: uint32 hosts = 3;
+   */
+  hosts: number;
+
+  /**
+   * Container metrics and replica health.
+   *
+   * @generated from field: uint32 apps = 4;
+   */
+  apps: number;
+};
+
+/**
+ * Describes the message dockwell.v1.DrainSeries.
+ * Use `create(DrainSeriesSchema)` to create a new message.
+ */
+export const DrainSeriesSchema: GenMessage<DrainSeries> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_drain, 6);
 
 /**
  * DrainInfo describes an export without credentials or replica keys.
@@ -200,7 +263,7 @@ export type DrainInfo = Message<"dockwell.v1.DrainInfo"> & {
  * Use `create(DrainInfoSchema)` to create a new message.
  */
 export const DrainInfoSchema: GenMessage<DrainInfo> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_drain, 6);
+  messageDesc(file_dockwell_v1_drain, 7);
 
 /**
  * DrainStatus reports one server's progress and current delivery problem.
@@ -254,6 +317,22 @@ export type DrainStatus = Message<"dockwell.v1.DrainStatus"> & {
    * @generated from field: repeated string kept_services = 9;
    */
   keptServices: string[];
+
+  /**
+   * What the server's metrics sources sent. Unset for a drain of logs alone.
+   *
+   * @generated from field: dockwell.v1.DrainMetrics metrics = 10;
+   */
+  metrics?: DrainMetrics | undefined;
+
+  /**
+   * How far the server's clock is ahead of the control server's, in seconds,
+   * when the difference is over 30 s. Negative is behind. Set by the control
+   * plane.
+   *
+   * @generated from field: int64 clock_skew_seconds = 11;
+   */
+  clockSkewSeconds: bigint;
 };
 
 /**
@@ -261,7 +340,65 @@ export type DrainStatus = Message<"dockwell.v1.DrainStatus"> & {
  * Use `create(DrainStatusSchema)` to create a new message.
  */
 export const DrainStatusSchema: GenMessage<DrainStatus> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_drain, 7);
+  messageDesc(file_dockwell_v1_drain, 8);
+
+/**
+ * DrainMetrics counts a server's metric minutes for a drain since it started there.
+ *
+ * @generated from message dockwell.v1.DrainMetrics
+ */
+export type DrainMetrics = Message<"dockwell.v1.DrainMetrics"> & {
+  /**
+   * Data points the endpoint accepted.
+   *
+   * @generated from field: uint64 sent = 1;
+   */
+  sent: bigint;
+
+  /**
+   * Data points it refused.
+   *
+   * @generated from field: uint64 rejected = 2;
+   */
+  rejected: bigint;
+
+  /**
+   * Whole minutes lost: those in memory when the agent stopped, those it didn't
+   * sample while it was down, and those the 15-minute buffer let go.
+   *
+   * @generated from field: uint64 lost_minutes = 3;
+   */
+  lostMinutes: bigint;
+
+  /**
+   * The last minute accepted, in Unix seconds.
+   *
+   * @generated from field: int64 last_minute = 4;
+   */
+  lastMinute: bigint;
+
+  /**
+   * The metric sources' state: "sending", "no_cgroup", "lost", or a delivery
+   * code as DrainStatus has.
+   *
+   * @generated from field: string code = 5;
+   */
+  code: string;
+
+  /**
+   * Series in the last minute sent.
+   *
+   * @generated from field: uint32 series = 6;
+   */
+  series: number;
+};
+
+/**
+ * Describes the message dockwell.v1.DrainMetrics.
+ * Use `create(DrainMetricsSchema)` to create a new message.
+ */
+export const DrainMetricsSchema: GenMessage<DrainMetrics> = /*@__PURE__*/
+  messageDesc(file_dockwell_v1_drain, 9);
 
 /**
  * DrainCounts counts delivery outcomes for a source since it was enabled.
@@ -320,7 +457,7 @@ export type DrainCounts = Message<"dockwell.v1.DrainCounts"> & {
  * Use `create(DrainCountsSchema)` to create a new message.
  */
 export const DrainCountsSchema: GenMessage<DrainCounts> = /*@__PURE__*/
-  messageDesc(file_dockwell_v1_drain, 8);
+  messageDesc(file_dockwell_v1_drain, 10);
 
 /**
  * DrainService reads and checks log exports. ChangeService plans every edit.

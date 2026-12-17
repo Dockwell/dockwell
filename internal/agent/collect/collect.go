@@ -74,6 +74,7 @@ type Collector struct {
 	DaemonUID func() (uint32, bool)
 
 	prev    *sample
+	devices map[string]string
 	prevCPU map[string]cpuUsage
 	// What's known of the process of each container in neither of Docker's usual places (#852).
 	byPID map[string]pidCgroup
@@ -231,12 +232,14 @@ func (c *Collector) Stats(ctx context.Context, now time.Time) *dockwellv1.Server
 		}
 	}
 
+	c.devices = map[string]string{}
 	for _, m := range c.mounts() {
 		size, used, err := c.Statfs(m.point)
 		if err != nil || size == 0 {
 			continue
 		}
 		st.Disks = append(st.Disks, &dockwellv1.DiskUsage{MountPoint: m.point, UsedBytes: used, SizeBytes: size})
+		c.devices[m.point] = m.device
 	}
 	st.DiskReadBytes, st.DiskWrittenBytes, st.DiskIo = c.diskStats()
 	st.Containers, st.ContainersOmitted, st.ContainersUnread = c.containerUsage(ctx, now)
@@ -244,6 +247,10 @@ func (c *Collector) Stats(ctx context.Context, now time.Time) *dockwellv1.Server
 	c.prev = cur
 	return st
 }
+
+// Devices names the device of each filesystem the last Stats read, by its
+// mount point. Stats makes a new map each time, so a sample may keep it.
+func (c *Collector) Devices() map[string]string { return c.devices }
 
 // DiskOf finds the data disk that holds path: the one mounted at the longest
 // prefix of it. ok is false when no data disk holds it, or its size can't be

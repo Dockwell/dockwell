@@ -2430,6 +2430,17 @@ function Impact({ plan }: { plan: Plan | undefined }) {
       ).size;
     const sending = count("drain_service");
     const stopping = count("drain_stop");
+    const what = plan.notes.find((n) => n.reason === "drain_limits")?.names[2];
+    if (sending && what === "metrics")
+      return plural(sending, {
+        one: "# server sends metrics · nothing goes down",
+        other: "# servers send metrics · nothing goes down",
+      });
+    if (sending && what === "both")
+      return plural(sending, {
+        one: "# server sends logs and metrics · nothing goes down",
+        other: "# servers send logs and metrics · nothing goes down",
+      });
     if (sending)
       return plural(sending, {
         one: "# server sends logs · nothing goes down",

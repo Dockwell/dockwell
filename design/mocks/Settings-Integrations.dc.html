@@ -127,16 +127,27 @@ a{color:var(--link)}a:hover{text-decoration:underline}
 </section>
 <section style="flex: 1 1 100%; min-width: 0">
 <div style="display:flex; align-items:center; justify-content:space-between; gap:8px">
-<h2 class="heading">Log drains</h2>
-<x-import component-from-global-scope="Dockwell.Button" icon="plus" onClick="{{openDrain}}">Add log drain</x-import>
+<h2 class="heading">Log and metric drains</h2>
+<x-import component-from-global-scope="Dockwell.Button" icon="plus" onClick="{{openDrain}}">Add drain</x-import>
 </div>
 <article style="display:grid; gap:8px; padding:12px 0; border-top:1px solid var(--line); min-width:0">
-<div style="display:flex; align-items:center; gap:8px; min-width:0"><strong>app-logs</strong><span style="color:var(--ink-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis">Loki · loki.example.com · Container logs · shop</span></div>
+<div style="display:flex; align-items:center; gap:8px; min-width:0"><strong>app-logs</strong><span style="color:var(--ink-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis">Loki · loki.example.com · Logs · shop</span></div>
 <div style="display:flex; align-items:center; justify-content:space-between; gap:8px">
 <x-import component-from-global-scope="Dockwell.StatusBadge" status="healthy" label="Sending"></x-import>
 <x-import component-from-global-scope="Dockwell.Button" size="sm" variant="secondary" onClick="{{openDrain}}">Manage</x-import>
 </div>
 </article>
+<article style="display:grid; gap:8px; padding:12px 0; border-top:1px solid var(--line); min-width:0">
+<div style="display:flex; align-items:center; gap:8px; min-width:0"><strong>fleet-metrics</strong><span style="color:var(--ink-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis">OTLP · otel.example.com · Logs · Metrics · shop, blog</span></div>
+<div style="display:flex; align-items:center; justify-content:space-between; gap:8px">
+<x-import component-from-global-scope="Dockwell.StatusBadge" status="degraded" label="Clock 3 minutes ahead on web-2" meta="+1 more"></x-import>
+<div style="display:flex; gap:8px">
+<x-import component-from-global-scope="Dockwell.Button" size="sm" variant="secondary">Show server</x-import>
+<x-import component-from-global-scope="Dockwell.Button" size="sm" variant="secondary" onClick="{{openDrain}}">Manage</x-import>
+</div>
+</div>
+</article>
+<!-- The metric states, each in this row's layout: "Container metrics need cgroup v2" (degraded, Show server), "Lost 12 minutes of metrics" (degraded, no action), "Clock 3 minutes ahead" or "behind" (degraded, Show server). -->
 {{drainSheet}}
 </section>
 
@@ -183,11 +194,13 @@ class Component extends DCLogic {
     return {
       theme: this.props.theme ?? 'light',
       openDrain: () => this.setState({drain: true}),
-      drainSheet: h(DW.Sheet, {open: this.state?.drain || this.props.phone, title:'Add log drain', onClose: () => this.setState({drain:false}),
+      drainSheet: h(DW.Sheet, {open: this.state?.drain || this.props.phone, title:'Add drain', onClose: () => this.setState({drain:false}),
         footer:h(DW.Button, {variant:'primary'}, 'Review plan')},
         h('div', {style:{display:'grid', gap:16, width:'100%', maxWidth:'calc(100vw - 48px)'}},
-          h(DW.Button, {}, 'Loki · loki.example.com'), h(DW.Button, {icon:'plus'}, 'New connection'),
-          h('label', {}, h('input', {type:'checkbox', defaultChecked:true}), 'Container logs'),
+          h(DW.Button, {}, 'OTLP · gRPC · otel.example.com'), h(DW.Button, {icon:'plus'}, 'New connection'),
+          h(DW.Switch, {checked:true, label:'Logs', onChange:() => {}}),
+          h(DW.Switch, {checked:true, label:'Metrics', description:'CPU, memory and health of each app', onChange:() => {}}),
+          h('span', {style:{color:'var(--ink-muted)'}}, 'About 740 series from 3 servers: 420 for hosts, 320 for apps.'),
           h(DW.Button, {}, 'shop / production'), h(DW.Button, {}, 'Minimum level · Info'),
           h('details', {}, h('summary', {}, 'More'), 'Pace per server · 1 MiB/s'),
           'Values Dockwell knows are secret are masked. Anything else an app prints is sent as printed.')),

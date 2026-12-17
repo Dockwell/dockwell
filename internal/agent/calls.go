@@ -29,6 +29,7 @@ import (
 	"github.com/dockwell/dockwell/internal/agent/enroll"
 	"github.com/dockwell/dockwell/internal/agent/files"
 	"github.com/dockwell/dockwell/internal/agent/pageout"
+	"github.com/dockwell/dockwell/internal/agent/sampling"
 	"github.com/dockwell/dockwell/internal/agent/system"
 	"github.com/dockwell/dockwell/internal/backup"
 	"github.com/dockwell/dockwell/internal/backup/sftpstore"
@@ -529,7 +530,7 @@ func (c *calls) stop() {
 // before its answer are refused, and the control plane sends them again on
 // the next stream. drain then waits for the calls under way to finish, so
 // moving doesn't cut a step off halfway. It gives up after drainLimit.
-func (c *calls) drain(ctx context.Context, recvErr <-chan error, tick <-chan time.Time, sendStats func() error) error {
+func (c *calls) drain(ctx context.Context, recvErr <-chan error, tick <-chan sampling.Sample, sendStats func(sampling.Sample) error) error {
 	c.close()
 	c.stopReading()
 	if err := c.send(&agentv1.ConnectRequest{Message: &agentv1.ConnectRequest_Draining{Draining: &agentv1.Draining{}}}); err != nil {
@@ -544,8 +545,8 @@ func (c *calls) drain(ctx context.Context, recvErr <-chan error, tick <-chan tim
 			return ctx.Err()
 		case err := <-recvErr:
 			return err
-		case <-tick:
-			if err := sendStats(); err != nil {
+		case s := <-tick:
+			if err := sendStats(s); err != nil {
 				return err
 			}
 		case <-c.idle:

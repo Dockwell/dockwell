@@ -61,6 +61,9 @@ const (
 	// other read: a token of either scope needs the logs grant. Only the
 	// token's maker can ask for it.
 	AccessLogs
+	// AccessExports is for calls that read what drains export, which holds no
+	// log text: a token needs the logs or the metrics grant.
+	AccessExports
 	// AccessSession is for calls that remove data or cut off access
 	// (EFFECT_DESTRUCTIVE), and for managing sign-in and tokens. Only a
 	// signed-in session may make them, never a token.
@@ -84,6 +87,9 @@ var (
 		"Sign in and do it in the panel")
 	ErrDeployRepoAdminOnly    = errors.New("only an install admin can bind this deploy token to that repository")
 	ErrDeployRepoNotDeveloper = errors.New("only a developer on this app can change its deploy token's status repository")
+	// ErrTokenExports is a token with neither export grant reading drains.
+	ErrTokenExports = errors.New("this API token can't read drains. " +
+		"Create a token that can read logs or export metrics in Settings, under API tokens")
 )
 
 // NewToken is a token just made, with the secret that is shown only once.
@@ -239,7 +245,7 @@ func (s *Service) CreateLocalToken(ctx context.Context, actor, name, scope strin
 			return u, errNoOwner(ctx, tx, "local access has nobody to act for")
 		}
 		return u, err
-	}, actor, strings.TrimPrefix(actor, "cli:"), name, scope, []string{store.GrantLogs}, &expires, TokenReach{}, nil)
+	}, actor, strings.TrimPrefix(actor, "cli:"), name, scope, []string{store.GrantLogs, store.GrantMetrics}, &expires, TokenReach{}, nil)
 }
 
 // RevokeLocalToken revokes a token CreateLocalToken made, for whoever can
@@ -292,8 +298,8 @@ func (s *Service) createToken(ctx context.Context, who func(*store.Tx) (store.Us
 		return NewToken{}, fmt.Errorf("%w: choose the token's scope, read-only or read-write", ErrInvalid)
 	}
 	for _, g := range grants {
-		if g != store.GrantLogs {
-			return NewToken{}, fmt.Errorf("%w: a token can't be granted %q. It can be granted %s", ErrInvalid, g, store.GrantLogs)
+		if g != store.GrantLogs && g != store.GrantMetrics {
+			return NewToken{}, fmt.Errorf("%w: a token can't be granted %q. It can be granted %s or %s", ErrInvalid, g, store.GrantLogs, store.GrantMetrics)
 		}
 	}
 	now := s.now()
@@ -628,7 +634,9 @@ func (s *Service) AuthenticateToken(ctx context.Context, client Client, secret s
 		return Principal{}, s.refuseToken(ctx, client, p, p.Actor(), "read-only, and the call makes changes", call, ErrTokenScope)
 	case need == AccessLogs && !tok.HasGrant(store.GrantLogs):
 		return Principal{}, s.refuseToken(ctx, client, p, p.Actor(), "without the logs grant, and the call reads logs", call, ErrTokenLogs)
-	case need != AccessRead && need != AccessWrite && need != AccessLogs:
+	case need == AccessExports && !tok.HasGrant(store.GrantLogs) && !tok.HasGrant(store.GrantMetrics):
+		return Principal{}, s.refuseToken(ctx, client, p, p.Actor(), "without the logs or metrics grant, and the call reads drains", call, ErrTokenExports)
+	case need != AccessRead && need != AccessWrite && need != AccessLogs && need != AccessExports:
 		return Principal{}, s.refuseToken(ctx, client, p, p.Actor(), "a token, and the call needs a session", call, ErrNeedsSession)
 	}
 	s.touchToken(ctx, &p, client, now)

@@ -244,7 +244,7 @@ func TestDrainCheckpointAndAuthenticationStop(t *testing.T) {
 	if err = restored.load(x.path, g); err != nil {
 		t.Fatal(err)
 	}
-	if restored.Blocked != 1 || len(restored.Sources) != 1 || restored.Sources["first"].Position.Time != 2 || requests.Load() != 3 {
+	if !d.stopped(g) || len(restored.Sources) != 1 || restored.Sources["first"].Position.Time != 2 || requests.Load() != 3 {
 		t.Fatal("bad checkpoint", restored)
 	}
 }
@@ -497,13 +497,13 @@ func TestDrainSuccessfulCheckResumesMatchingKey(t *testing.T) {
 	}
 	other := proto.CloneOf(g.Connection)
 	other.Loki.Password = "other-password"
-	d.checked(g.Connection, &a.DrainCheckResult{Code: "key"})
-	d.checked(g.Connection, &a.DrainCheckResult{Passed: true, Private: true})
-	d.checked(other, &a.DrainCheckResult{Passed: true})
+	d.checked(g.Connection, &a.DrainCheckResult{Code: "key"}, true, false)
+	d.checked(g.Connection, &a.DrainCheckResult{Passed: true, Private: true}, true, false)
+	d.checked(other, &a.DrainCheckResult{Passed: true}, true, false)
 	if d.statuses[g.ID].GetCode() != "key" {
 		t.Fatal("another key unlocked the drain")
 	}
-	d.checked(g.Connection, &a.DrainCheckResult{Passed: true})
+	d.checked(g.Connection, &a.DrainCheckResult{Passed: true}, true, false)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		d.mu.Lock()

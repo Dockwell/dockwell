@@ -1178,7 +1178,7 @@ func Holds(values map[string]map[string]bool, spec *resourcev1.ConnectionSpec) b
 }
 
 func (s *Service) checkDrain(ctx context.Context, session *agentapi.Session, srv *dockwellv1.Server, c *resourcev1.ConnectionSpec) (*dockwellv1.CheckConnectionResponse, error) {
-	res, err := session.CheckDrain(ctx, c)
+	res, err := session.CheckDrain(ctx, c, nil)
 	if err != nil {
 		return nil, err
 	}

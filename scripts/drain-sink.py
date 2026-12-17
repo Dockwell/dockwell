@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Loopback-only, TLS Loki receiver for footprint and overload measurements."""
+"""Loopback-only, TLS Loki and OTLP/HTTP receiver for footprint and overload measurements."""
 import gzip
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -23,9 +23,25 @@ class Sink(BaseHTTPRequestHandler):
 
     def do_POST(self):
         data = self.rfile.read(int(self.headers["Content-Length"]))
+        key = "second" if self.path.startswith("/second/") else "first"
+        if self.path.endswith(("/v1/logs", "/v1/metrics")):
+            # OTLP over HTTP: logs count in <key>.sent, metrics in <key>.metrics.
+            body = gzip.decompress(data) if self.headers.get("Content-Encoding") == "gzip" else data
+            check = b"dockwell.check" in body
+            if not check and (root / (key + ".stall")).exists():
+                self.answer(503)
+                return
+            if not check:
+                kind = "metrics" if self.path.endswith("/v1/metrics") else "sent"
+                with (root / (key + "." + kind)).open("a") as log:
+                    print(len(body), file=log)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-protobuf")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         records = json.loads(gzip.decompress(data))["streams"]
         check = records[0]["values"][0][1] == "dockwell.check"
-        key = "second" if self.path.startswith("/second/") else "first"
         if not check and (root / (key + ".stall")).exists():
             self.answer(503)
             return

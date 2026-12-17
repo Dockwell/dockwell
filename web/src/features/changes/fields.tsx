@@ -214,7 +214,7 @@ export function useFieldRows(): FieldRows {
       },
     };
     const kinds: Readonly<Record<string, string>> = {
-      drain: t`log drain`,
+      drain: t`drain`,
       "database.user": t`database user`,
       "firewall.policy": t({ message: "firewall policy", context: "a kind of resource, in a change's title" }),
       // A server's own record, which holds its labels (ADR 0091).
@@ -681,7 +681,12 @@ export function useFieldRows(): FieldRows {
           pace: t`pace per server`,
           private_destination: t`private destination`,
           paused: t`paused`,
-          sources: t`source`,
+          sources: t`sources`,
+        };
+        const source: Record<string, string> = {
+          "container-logs": t`Container logs`,
+          "container-metrics": t`Container metrics`,
+          "host-metrics": t`Host metrics`,
         };
         const facts = changes.flatMap((change) => {
           const title = titles[change.path];
@@ -689,7 +694,14 @@ export function useFieldRows(): FieldRows {
           return [
             plain(change.path, change, title, (value) => {
               if (change.path === "pace") return said(formatDrainPace(Number(value), i18n.locale));
-              if (change.path === "sources") return said(t`Container logs`);
+              if (change.path === "sources")
+                return said(
+                  String(value)
+                    .split(/[\s,[\]"]+/)
+                    .filter(Boolean)
+                    .map((id) => source[id] ?? id)
+                    .join(", "),
+                );
               return yesNo(value);
             }),
           ];

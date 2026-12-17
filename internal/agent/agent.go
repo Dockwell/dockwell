@@ -29,7 +29,6 @@ import (
 
 	"connectrpc.com/connect"
 
-	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
@@ -43,6 +42,7 @@ import (
 	"github.com/dockwell/dockwell/internal/agent/files"
 	"github.com/dockwell/dockwell/internal/agent/hosttool"
 	"github.com/dockwell/dockwell/internal/agent/mesh"
+	"github.com/dockwell/dockwell/internal/agent/sampling"
 	"github.com/dockwell/dockwell/internal/agent/system"
 	"github.com/dockwell/dockwell/internal/agent/terminal"
 	"github.com/dockwell/dockwell/internal/agent/tunnels"
@@ -51,6 +51,7 @@ import (
 	"github.com/dockwell/dockwell/internal/buildinfo"
 	"github.com/dockwell/dockwell/internal/delivery"
 	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/drain"
 	"github.com/dockwell/dockwell/internal/human"
 	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/pki"
@@ -74,7 +75,9 @@ type AccessConfirmer interface {
 // Config configures Run.
 type Config struct {
 	drains *drainManager
-	Mesh   interface {
+	// samples is the one sampling loop the stream and the drains read.
+	samples *sampling.Loop
+	Mesh    interface {
 		Restore(context.Context) error
 		Apply(context.Context, *agentv1.MeshDesired) error
 		Report(context.Context) *agentv1.MeshReport
@@ -615,6 +618,18 @@ func Run(ctx context.Context, cfg Config) error {
 	if cfg.Collector == nil {
 		cfg.Collector = collect.New()
 	}
+	// One loop samples the server, connected or not (ADR 0141 section 3).
+	cfg.samples = sampling.New(cfg.Collector)
+	sampled, stopSampling := context.WithCancel(ctx)
+	samplingDone := make(chan struct{})
+	go func() {
+		defer close(samplingDone)
+		cfg.samples.Run(sampled)
+	}()
+	defer func() {
+		stopSampling()
+		<-samplingDone
+	}()
 	cfg.outlook = &outlook{}
 	cfg.firewall = newFirewallReader(cfg)
 	cfg.disks = &diskUse{lifetime: ctx, docker: cfg.Docker, collector: cfg.Collector, now: time.Now}
@@ -976,7 +991,7 @@ func session(ctx context.Context, cfg Config) (err error) {
 		}
 	}
 	if cfg.drains != nil {
-		hello.Drains = &agentv1.DrainCapabilities{Kinds: []string{"loki", "otlp"}, Sources: []string{"container-logs"}, Budget: 4 << 20}
+		hello.Drains = &agentv1.DrainCapabilities{Kinds: []string{"loki", "otlp", "otlp-grpc"}, Sources: []string{drain.SourceLogs, drain.SourceContainerMetrics, drain.SourceHostMetrics}, Budget: drain.Budget}
 	}
 	hello.KeepsControlBackups = cfg.Dir != ""
 	hello.DownloadsBackups = cfg.Backups != nil && cfg.Files != nil
@@ -1189,9 +1204,18 @@ func session(ctx context.Context, cfg Config) (err error) {
 	// When the control plane ends the stream, Send only says EOF; the
 	// reason comes from Receive.
 	var reported time.Time
-	sendStats := func() error {
-		stats := cfg.Collector.Stats(ctx, time.Now())
-		stats.Interval = durationpb.New(interval)
+	samples := cfg.samples
+	if samples == nil {
+		samples = sampling.New(cfg.Collector)
+		go samples.Run(ctx)
+	}
+	// The stream's heartbeat is the loop's sample, sent while the stream is up.
+	sampled, stopReading := samples.Read()
+	defer stopReading()
+	samples.Pace(interval)
+	defer samples.Pace(0)
+	sendStats := func(s sampling.Sample) error {
+		stats := s.Stats
 		calls.rememberInventorySamples(stats)
 		err := send(&agentv1.ConnectRequest{Message: &agentv1.ConnectRequest_Stats{Stats: stats}})
 		if err == nil && cfg.drains != nil && time.Since(reported) >= 30*time.Second {
@@ -1209,8 +1233,6 @@ func session(ctx context.Context, cfg Config) (err error) {
 		}
 	}
 
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
 	every := cfg.KindsEvery
 	if every <= 0 {
 		every = DefaultKindsEvery
@@ -1218,8 +1240,14 @@ func session(ctx context.Context, cfg Config) (err error) {
 	recheck := time.NewTicker(every)
 	defer recheck.Stop()
 	checks := newKindsCheck(cfg.Drivers)
-	if err := sendStats(); err != nil {
-		return err
+	samples.Now()
+	select {
+	case s := <-sampled:
+		if err := sendStats(s); err != nil {
+			return err
+		}
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 	// Apart from the rest, as a server that isn't on a cloud has nothing to answer
 	// and takes its whole timeout to say so, and nothing waits for this.
@@ -1353,7 +1381,7 @@ func session(ctx context.Context, cfg Config) (err error) {
 		case <-renewed:
 			// Finish the calls under way first, so moving the stream
 			// doesn't cut a step off halfway.
-			if err := calls.drain(ctx, recvErr, ticker.C, sendStats); err != nil {
+			if err := calls.drain(ctx, recvErr, sampled, sendStats); err != nil {
 				return err
 			}
 			return errRenewed
@@ -1363,24 +1391,19 @@ func session(ctx context.Context, cfg Config) (err error) {
 			}
 		case err := <-recvErr:
 			return err
-		case <-ticker.C:
-			if err := sendStats(); err != nil {
+		case s := <-sampled:
+			if err := sendStats(s); err != nil {
 				return err
 			}
 		case d := <-paced:
 			if d == interval {
 				continue
 			}
-			sooner := d < interval
 			cfg.Logger.DebugContext(ctx, "the control plane changed how often to send stats", slog.String("stats_every", human.Duration(d)))
 			interval = d
-			ticker.Reset(d)
-			// Someone just started watching: a new sample now, not at the old pace.
-			if sooner {
-				if err := sendStats(); err != nil {
-					return err
-				}
-			}
+			// Someone who just started watching gets a new sample now, not
+			// at the old pace: the loop samples at once when it's sooner.
+			samples.Pace(d)
 		}
 	}
 }

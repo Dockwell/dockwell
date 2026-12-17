@@ -199,11 +199,17 @@ func (x *GetDrainResponse) GetDrain() *DrainInfo {
 
 // CheckDrainRequest probes a saved export or a proposed selection of services.
 type CheckDrainRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Connection    string                 `protobuf:"bytes,2,opt,name=connection,proto3" json:"connection,omitempty"`
-	Servers       []string               `protobuf:"bytes,3,rep,name=servers,proto3" json:"servers,omitempty"`
-	Allow         []*v1alpha1.DrainAllow `protobuf:"bytes,4,rep,name=allow,proto3" json:"allow,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Id         string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Connection string                 `protobuf:"bytes,2,opt,name=connection,proto3" json:"connection,omitempty"`
+	Servers    []string               `protobuf:"bytes,3,rep,name=servers,proto3" json:"servers,omitempty"`
+	Allow      []*v1alpha1.DrainAllow `protobuf:"bytes,4,rep,name=allow,proto3" json:"allow,omitempty"`
+	// What the drain sends, for the series estimate and which records the check
+	// sends. Empty means container logs.
+	Sources []string `protobuf:"bytes,5,rep,name=sources,proto3" json:"sources,omitempty"`
+	// Where the drain lives, as the plan would have it: a project's ID, or the
+	// organization's for a drain of every project. Empty infers it from allow.
+	Scope         string `protobuf:"bytes,6,opt,name=scope,proto3" json:"scope,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -266,10 +272,27 @@ func (x *CheckDrainRequest) GetAllow() []*v1alpha1.DrainAllow {
 	return nil
 }
 
+func (x *CheckDrainRequest) GetSources() []string {
+	if x != nil {
+		return x.Sources
+	}
+	return nil
+}
+
+func (x *CheckDrainRequest) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
+}
+
 // CheckDrainResponse reports the outcome separately for each selected server.
 type CheckDrainResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Servers       []*DrainStatus         `protobuf:"bytes,1,rep,name=servers,proto3" json:"servers,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Servers []*DrainStatus         `protobuf:"bytes,1,rep,name=servers,proto3" json:"servers,omitempty"`
+	// The metric series the drain adds, from each server's inventory now. Unset
+	// when it sends no metrics.
+	Series        *DrainSeries `protobuf:"bytes,2,opt,name=series,proto3" json:"series,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -311,6 +334,85 @@ func (x *CheckDrainResponse) GetServers() []*DrainStatus {
 	return nil
 }
 
+func (x *CheckDrainResponse) GetSeries() *DrainSeries {
+	if x != nil {
+		return x.Series
+	}
+	return nil
+}
+
+// DrainSeries estimates the metric series a drain adds, from what each server
+// reports now: its filesystems, disks, interfaces, services and replicas.
+type DrainSeries struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Total   uint32                 `protobuf:"varint,1,opt,name=total,proto3" json:"total,omitempty"`
+	Servers uint32                 `protobuf:"varint,2,opt,name=servers,proto3" json:"servers,omitempty"`
+	// Host metrics and the drain's own counts.
+	Hosts uint32 `protobuf:"varint,3,opt,name=hosts,proto3" json:"hosts,omitempty"`
+	// Container metrics and replica health.
+	Apps          uint32 `protobuf:"varint,4,opt,name=apps,proto3" json:"apps,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DrainSeries) Reset() {
+	*x = DrainSeries{}
+	mi := &file_dockwell_v1_drain_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DrainSeries) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DrainSeries) ProtoMessage() {}
+
+func (x *DrainSeries) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_drain_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DrainSeries.ProtoReflect.Descriptor instead.
+func (*DrainSeries) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_drain_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *DrainSeries) GetTotal() uint32 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+func (x *DrainSeries) GetServers() uint32 {
+	if x != nil {
+		return x.Servers
+	}
+	return 0
+}
+
+func (x *DrainSeries) GetHosts() uint32 {
+	if x != nil {
+		return x.Hosts
+	}
+	return 0
+}
+
+func (x *DrainSeries) GetApps() uint32 {
+	if x != nil {
+		return x.Apps
+	}
+	return 0
+}
+
 // DrainInfo describes an export without credentials or replica keys.
 type DrainInfo struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -329,7 +431,7 @@ type DrainInfo struct {
 
 func (x *DrainInfo) Reset() {
 	*x = DrainInfo{}
-	mi := &file_dockwell_v1_drain_proto_msgTypes[6]
+	mi := &file_dockwell_v1_drain_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -341,7 +443,7 @@ func (x *DrainInfo) String() string {
 func (*DrainInfo) ProtoMessage() {}
 
 func (x *DrainInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_drain_proto_msgTypes[6]
+	mi := &file_dockwell_v1_drain_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -354,7 +456,7 @@ func (x *DrainInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DrainInfo.ProtoReflect.Descriptor instead.
 func (*DrainInfo) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_drain_proto_rawDescGZIP(), []int{6}
+	return file_dockwell_v1_drain_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *DrainInfo) GetId() string {
@@ -432,14 +534,20 @@ type DrainStatus struct {
 	Growing       bool                   `protobuf:"varint,7,opt,name=growing,proto3" json:"growing,omitempty"`
 	Sources       []*DrainCounts         `protobuf:"bytes,8,rep,name=sources,proto3" json:"sources,omitempty"`
 	// Services read from the archive, separate from the live container limit.
-	KeptServices  []string `protobuf:"bytes,9,rep,name=kept_services,json=keptServices,proto3" json:"kept_services,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	KeptServices []string `protobuf:"bytes,9,rep,name=kept_services,json=keptServices,proto3" json:"kept_services,omitempty"`
+	// What the server's metrics sources sent. Unset for a drain of logs alone.
+	Metrics *DrainMetrics `protobuf:"bytes,10,opt,name=metrics,proto3" json:"metrics,omitempty"`
+	// How far the server's clock is ahead of the control server's, in seconds,
+	// when the difference is over 30 s. Negative is behind. Set by the control
+	// plane.
+	ClockSkewSeconds int64 `protobuf:"varint,11,opt,name=clock_skew_seconds,json=clockSkewSeconds,proto3" json:"clock_skew_seconds,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *DrainStatus) Reset() {
 	*x = DrainStatus{}
-	mi := &file_dockwell_v1_drain_proto_msgTypes[7]
+	mi := &file_dockwell_v1_drain_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -451,7 +559,7 @@ func (x *DrainStatus) String() string {
 func (*DrainStatus) ProtoMessage() {}
 
 func (x *DrainStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_drain_proto_msgTypes[7]
+	mi := &file_dockwell_v1_drain_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -464,7 +572,7 @@ func (x *DrainStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DrainStatus.ProtoReflect.Descriptor instead.
 func (*DrainStatus) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_drain_proto_rawDescGZIP(), []int{7}
+	return file_dockwell_v1_drain_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *DrainStatus) GetDrain() string {
@@ -530,6 +638,113 @@ func (x *DrainStatus) GetKeptServices() []string {
 	return nil
 }
 
+func (x *DrainStatus) GetMetrics() *DrainMetrics {
+	if x != nil {
+		return x.Metrics
+	}
+	return nil
+}
+
+func (x *DrainStatus) GetClockSkewSeconds() int64 {
+	if x != nil {
+		return x.ClockSkewSeconds
+	}
+	return 0
+}
+
+// DrainMetrics counts a server's metric minutes for a drain since it started there.
+type DrainMetrics struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Data points the endpoint accepted.
+	Sent uint64 `protobuf:"varint,1,opt,name=sent,proto3" json:"sent,omitempty"`
+	// Data points it refused.
+	Rejected uint64 `protobuf:"varint,2,opt,name=rejected,proto3" json:"rejected,omitempty"`
+	// Whole minutes lost: those in memory when the agent stopped, those it didn't
+	// sample while it was down, and those the 15-minute buffer let go.
+	LostMinutes uint64 `protobuf:"varint,3,opt,name=lost_minutes,json=lostMinutes,proto3" json:"lost_minutes,omitempty"`
+	// The last minute accepted, in Unix seconds.
+	LastMinute int64 `protobuf:"varint,4,opt,name=last_minute,json=lastMinute,proto3" json:"last_minute,omitempty"`
+	// The metric sources' state: "sending", "no_cgroup", "lost", or a delivery
+	// code as DrainStatus has.
+	Code string `protobuf:"bytes,5,opt,name=code,proto3" json:"code,omitempty"`
+	// Series in the last minute sent.
+	Series        uint32 `protobuf:"varint,6,opt,name=series,proto3" json:"series,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DrainMetrics) Reset() {
+	*x = DrainMetrics{}
+	mi := &file_dockwell_v1_drain_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DrainMetrics) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DrainMetrics) ProtoMessage() {}
+
+func (x *DrainMetrics) ProtoReflect() protoreflect.Message {
+	mi := &file_dockwell_v1_drain_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DrainMetrics.ProtoReflect.Descriptor instead.
+func (*DrainMetrics) Descriptor() ([]byte, []int) {
+	return file_dockwell_v1_drain_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *DrainMetrics) GetSent() uint64 {
+	if x != nil {
+		return x.Sent
+	}
+	return 0
+}
+
+func (x *DrainMetrics) GetRejected() uint64 {
+	if x != nil {
+		return x.Rejected
+	}
+	return 0
+}
+
+func (x *DrainMetrics) GetLostMinutes() uint64 {
+	if x != nil {
+		return x.LostMinutes
+	}
+	return 0
+}
+
+func (x *DrainMetrics) GetLastMinute() int64 {
+	if x != nil {
+		return x.LastMinute
+	}
+	return 0
+}
+
+func (x *DrainMetrics) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *DrainMetrics) GetSeries() uint32 {
+	if x != nil {
+		return x.Series
+	}
+	return 0
+}
+
 // DrainCounts counts delivery outcomes for a source since it was enabled.
 type DrainCounts struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -548,7 +763,7 @@ type DrainCounts struct {
 
 func (x *DrainCounts) Reset() {
 	*x = DrainCounts{}
-	mi := &file_dockwell_v1_drain_proto_msgTypes[8]
+	mi := &file_dockwell_v1_drain_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -560,7 +775,7 @@ func (x *DrainCounts) String() string {
 func (*DrainCounts) ProtoMessage() {}
 
 func (x *DrainCounts) ProtoReflect() protoreflect.Message {
-	mi := &file_dockwell_v1_drain_proto_msgTypes[8]
+	mi := &file_dockwell_v1_drain_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -573,7 +788,7 @@ func (x *DrainCounts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DrainCounts.ProtoReflect.Descriptor instead.
 func (*DrainCounts) Descriptor() ([]byte, []int) {
-	return file_dockwell_v1_drain_proto_rawDescGZIP(), []int{8}
+	return file_dockwell_v1_drain_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *DrainCounts) GetService() string {
@@ -650,16 +865,24 @@ const file_dockwell_v1_drain_proto_rawDesc = "" +
 	"\x0fGetDrainRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"@\n" +
 	"\x10GetDrainResponse\x12,\n" +
-	"\x05drain\x18\x01 \x01(\v2\x16.dockwell.v1.DrainInfoR\x05drain\"\xa1\x01\n" +
+	"\x05drain\x18\x01 \x01(\v2\x16.dockwell.v1.DrainInfoR\x05drain\"\xd1\x01\n" +
 	"\x11CheckDrainRequest\x12\x14\n" +
 	"\x02id\x18\x01 \x01(\tB\x04\xb0\xbb\x18\x01R\x02id\x12\x1e\n" +
 	"\n" +
 	"connection\x18\x02 \x01(\tR\n" +
 	"connection\x12\x18\n" +
 	"\aservers\x18\x03 \x03(\tR\aservers\x12<\n" +
-	"\x05allow\x18\x04 \x03(\v2&.dockwell.resource.v1alpha1.DrainAllowR\x05allow\"H\n" +
+	"\x05allow\x18\x04 \x03(\v2&.dockwell.resource.v1alpha1.DrainAllowR\x05allow\x12\x18\n" +
+	"\asources\x18\x05 \x03(\tR\asources\x12\x14\n" +
+	"\x05scope\x18\x06 \x01(\tR\x05scope\"z\n" +
 	"\x12CheckDrainResponse\x122\n" +
-	"\aservers\x18\x01 \x03(\v2\x18.dockwell.v1.DrainStatusR\aservers\"\x8c\x02\n" +
+	"\aservers\x18\x01 \x03(\v2\x18.dockwell.v1.DrainStatusR\aservers\x120\n" +
+	"\x06series\x18\x02 \x01(\v2\x18.dockwell.v1.DrainSeriesR\x06series\"g\n" +
+	"\vDrainSeries\x12\x14\n" +
+	"\x05total\x18\x01 \x01(\rR\x05total\x12\x18\n" +
+	"\aservers\x18\x02 \x01(\rR\aservers\x12\x14\n" +
+	"\x05hosts\x18\x03 \x01(\rR\x05hosts\x12\x12\n" +
+	"\x04apps\x18\x04 \x01(\rR\x04apps\"\x8c\x02\n" +
 	"\tDrainInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x129\n" +
@@ -669,7 +892,7 @@ const file_dockwell_v1_drain_proto_rawDesc = "" +
 	"\aservers\x18\x06 \x03(\v2\x18.dockwell.v1.DrainStatusR\aservers\x12\x14\n" +
 	"\x05scope\x18\a \x01(\tR\x05scope\x12\x12\n" +
 	"\x04held\x18\b \x01(\bR\x04held\x12\x1a\n" +
-	"\brevision\x18\t \x01(\x03R\brevision\"\xb1\x02\n" +
+	"\brevision\x18\t \x01(\x03R\brevision\"\x94\x03\n" +
 	"\vDrainStatus\x12\x14\n" +
 	"\x05drain\x18\x01 \x01(\tR\x05drain\x12\x16\n" +
 	"\x06server\x18\x02 \x01(\tR\x06server\x12\x12\n" +
@@ -679,7 +902,18 @@ const file_dockwell_v1_drain_proto_rawDesc = "" +
 	"\fbehind_bytes\x18\x06 \x01(\x03R\vbehindBytes\x12\x18\n" +
 	"\agrowing\x18\a \x01(\bR\agrowing\x122\n" +
 	"\asources\x18\b \x03(\v2\x18.dockwell.v1.DrainCountsR\asources\x12#\n" +
-	"\rkept_services\x18\t \x03(\tR\fkeptServices\"\xed\x01\n" +
+	"\rkept_services\x18\t \x03(\tR\fkeptServices\x123\n" +
+	"\ametrics\x18\n" +
+	" \x01(\v2\x19.dockwell.v1.DrainMetricsR\ametrics\x12,\n" +
+	"\x12clock_skew_seconds\x18\v \x01(\x03R\x10clockSkewSeconds\"\xae\x01\n" +
+	"\fDrainMetrics\x12\x12\n" +
+	"\x04sent\x18\x01 \x01(\x04R\x04sent\x12\x1a\n" +
+	"\brejected\x18\x02 \x01(\x04R\brejected\x12!\n" +
+	"\flost_minutes\x18\x03 \x01(\x04R\vlostMinutes\x12\x1f\n" +
+	"\vlast_minute\x18\x04 \x01(\x03R\n" +
+	"lastMinute\x12\x12\n" +
+	"\x04code\x18\x05 \x01(\tR\x04code\x12\x16\n" +
+	"\x06series\x18\x06 \x01(\rR\x06series\"\xed\x01\n" +
 	"\vDrainCounts\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12\x12\n" +
 	"\x04sent\x18\x02 \x01(\x04R\x04sent\x12\x1a\n" +
@@ -689,15 +923,15 @@ const file_dockwell_v1_drain_proto_rawDesc = "" +
 	"\tambiguous\x18\x06 \x01(\x04R\tambiguous\x12\x12\n" +
 	"\x04gaps\x18\a \x01(\x04R\x04gaps\x12\x1b\n" +
 	"\tgap_start\x18\b \x01(\x03R\bgapStart\x12\x17\n" +
-	"\agap_end\x18\t \x01(\x03R\x06gapEnd2\xd2\x03\n" +
-	"\fDrainService\x12x\n" +
+	"\agap_end\x18\t \x01(\x03R\x06gapEnd2\xd7\x03\n" +
+	"\fDrainService\x12y\n" +
 	"\n" +
-	"ListDrains\x12\x1e.dockwell.v1.ListDrainsRequest\x1a\x1f.dockwell.v1.ListDrainsResponse\")\xa0\xbb\x18\x01\xb8\xbb\x18\x01\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x05\x82\xd3\xe4\x93\x02\f\x12\n" +
-	"/v1/drains\x90\x02\x01\x12w\n" +
-	"\bGetDrain\x12\x1c.dockwell.v1.GetDrainRequest\x1a\x1d.dockwell.v1.GetDrainResponse\".\xa0\xbb\x18\x01\xb8\xbb\x18\x01\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x05\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/drains/{id}\x90\x02\x01\x12~\n" +
+	"ListDrains\x12\x1e.dockwell.v1.ListDrainsRequest\x1a\x1f.dockwell.v1.ListDrainsResponse\"*\xa0\xbb\x18\x01\xb8\xbb\x18\x82\x06\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x05\x82\xd3\xe4\x93\x02\f\x12\n" +
+	"/v1/drains\x90\x02\x01\x12x\n" +
+	"\bGetDrain\x12\x1c.dockwell.v1.GetDrainRequest\x1a\x1d.dockwell.v1.GetDrainResponse\"/\xa0\xbb\x18\x01\xb8\xbb\x18\x82\x06\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x05\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/drains/{id}\x90\x02\x01\x12\x7f\n" +
 	"\n" +
-	"CheckDrain\x12\x1e.dockwell.v1.CheckDrainRequest\x1a\x1f.dockwell.v1.CheckDrainResponse\"/\xa0\xbb\x18\x01\xb8\xbb\x18\x01\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x05\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/drains:check\x1aO\xa2\xbb\x18K\n" +
-	"\x06drains\x12ASend selected services' container logs to Loki or OTLP over HTTP.B\xa3\x01\n" +
+	"CheckDrain\x12\x1e.dockwell.v1.CheckDrainRequest\x1a\x1f.dockwell.v1.CheckDrainResponse\"0\xa0\xbb\x18\x01\xb8\xbb\x18\x82\x06\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x05\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/drains:check\x1aQ\xa2\xbb\x18M\n" +
+	"\x06drains\x12CSend selected services' container logs and metrics to Loki or OTLP.B\xa3\x01\n" +
 	"\x0fcom.dockwell.v1B\n" +
 	"DrainProtoP\x01Z7github.com/dockwell/dockwell/gen/dockwell/v1;dockwellv1\xa2\x02\x03DXX\xaa\x02\vDockwell.V1\xca\x02\vDockwell\\V1\xe2\x02\x17Dockwell\\V1\\GPBMetadata\xea\x02\fDockwell::V1b\x06proto3"
 
@@ -713,7 +947,7 @@ func file_dockwell_v1_drain_proto_rawDescGZIP() []byte {
 	return file_dockwell_v1_drain_proto_rawDescData
 }
 
-var file_dockwell_v1_drain_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_dockwell_v1_drain_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_dockwell_v1_drain_proto_goTypes = []any{
 	(*ListDrainsRequest)(nil),   // 0: dockwell.v1.ListDrainsRequest
 	(*ListDrainsResponse)(nil),  // 1: dockwell.v1.ListDrainsResponse
@@ -721,31 +955,35 @@ var file_dockwell_v1_drain_proto_goTypes = []any{
 	(*GetDrainResponse)(nil),    // 3: dockwell.v1.GetDrainResponse
 	(*CheckDrainRequest)(nil),   // 4: dockwell.v1.CheckDrainRequest
 	(*CheckDrainResponse)(nil),  // 5: dockwell.v1.CheckDrainResponse
-	(*DrainInfo)(nil),           // 6: dockwell.v1.DrainInfo
-	(*DrainStatus)(nil),         // 7: dockwell.v1.DrainStatus
-	(*DrainCounts)(nil),         // 8: dockwell.v1.DrainCounts
-	(*v1alpha1.DrainAllow)(nil), // 9: dockwell.resource.v1alpha1.DrainAllow
-	(*v1alpha1.DrainSpec)(nil),  // 10: dockwell.resource.v1alpha1.DrainSpec
+	(*DrainSeries)(nil),         // 6: dockwell.v1.DrainSeries
+	(*DrainInfo)(nil),           // 7: dockwell.v1.DrainInfo
+	(*DrainStatus)(nil),         // 8: dockwell.v1.DrainStatus
+	(*DrainMetrics)(nil),        // 9: dockwell.v1.DrainMetrics
+	(*DrainCounts)(nil),         // 10: dockwell.v1.DrainCounts
+	(*v1alpha1.DrainAllow)(nil), // 11: dockwell.resource.v1alpha1.DrainAllow
+	(*v1alpha1.DrainSpec)(nil),  // 12: dockwell.resource.v1alpha1.DrainSpec
 }
 var file_dockwell_v1_drain_proto_depIdxs = []int32{
-	6,  // 0: dockwell.v1.ListDrainsResponse.drains:type_name -> dockwell.v1.DrainInfo
-	6,  // 1: dockwell.v1.GetDrainResponse.drain:type_name -> dockwell.v1.DrainInfo
-	9,  // 2: dockwell.v1.CheckDrainRequest.allow:type_name -> dockwell.resource.v1alpha1.DrainAllow
-	7,  // 3: dockwell.v1.CheckDrainResponse.servers:type_name -> dockwell.v1.DrainStatus
-	10, // 4: dockwell.v1.DrainInfo.spec:type_name -> dockwell.resource.v1alpha1.DrainSpec
-	7,  // 5: dockwell.v1.DrainInfo.servers:type_name -> dockwell.v1.DrainStatus
-	8,  // 6: dockwell.v1.DrainStatus.sources:type_name -> dockwell.v1.DrainCounts
-	0,  // 7: dockwell.v1.DrainService.ListDrains:input_type -> dockwell.v1.ListDrainsRequest
-	2,  // 8: dockwell.v1.DrainService.GetDrain:input_type -> dockwell.v1.GetDrainRequest
-	4,  // 9: dockwell.v1.DrainService.CheckDrain:input_type -> dockwell.v1.CheckDrainRequest
-	1,  // 10: dockwell.v1.DrainService.ListDrains:output_type -> dockwell.v1.ListDrainsResponse
-	3,  // 11: dockwell.v1.DrainService.GetDrain:output_type -> dockwell.v1.GetDrainResponse
-	5,  // 12: dockwell.v1.DrainService.CheckDrain:output_type -> dockwell.v1.CheckDrainResponse
-	10, // [10:13] is the sub-list for method output_type
-	7,  // [7:10] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	7,  // 0: dockwell.v1.ListDrainsResponse.drains:type_name -> dockwell.v1.DrainInfo
+	7,  // 1: dockwell.v1.GetDrainResponse.drain:type_name -> dockwell.v1.DrainInfo
+	11, // 2: dockwell.v1.CheckDrainRequest.allow:type_name -> dockwell.resource.v1alpha1.DrainAllow
+	8,  // 3: dockwell.v1.CheckDrainResponse.servers:type_name -> dockwell.v1.DrainStatus
+	6,  // 4: dockwell.v1.CheckDrainResponse.series:type_name -> dockwell.v1.DrainSeries
+	12, // 5: dockwell.v1.DrainInfo.spec:type_name -> dockwell.resource.v1alpha1.DrainSpec
+	8,  // 6: dockwell.v1.DrainInfo.servers:type_name -> dockwell.v1.DrainStatus
+	10, // 7: dockwell.v1.DrainStatus.sources:type_name -> dockwell.v1.DrainCounts
+	9,  // 8: dockwell.v1.DrainStatus.metrics:type_name -> dockwell.v1.DrainMetrics
+	0,  // 9: dockwell.v1.DrainService.ListDrains:input_type -> dockwell.v1.ListDrainsRequest
+	2,  // 10: dockwell.v1.DrainService.GetDrain:input_type -> dockwell.v1.GetDrainRequest
+	4,  // 11: dockwell.v1.DrainService.CheckDrain:input_type -> dockwell.v1.CheckDrainRequest
+	1,  // 12: dockwell.v1.DrainService.ListDrains:output_type -> dockwell.v1.ListDrainsResponse
+	3,  // 13: dockwell.v1.DrainService.GetDrain:output_type -> dockwell.v1.GetDrainResponse
+	5,  // 14: dockwell.v1.DrainService.CheckDrain:output_type -> dockwell.v1.CheckDrainResponse
+	12, // [12:15] is the sub-list for method output_type
+	9,  // [9:12] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_drain_proto_init() }
@@ -760,7 +998,7 @@ func file_dockwell_v1_drain_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_dockwell_v1_drain_proto_rawDesc), len(file_dockwell_v1_drain_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   9,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

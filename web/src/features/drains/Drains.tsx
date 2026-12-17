@@ -8,11 +8,13 @@ import {
   ConnectionReach,
   ConnectionService,
   type DrainInfo,
+  type DrainSeries,
   DrainService,
   type DrainStatus,
   LinkKind,
 } from "@dockwell/api";
 import { Advanced, Button, SelectField, Sheet, StatusBadge, Switch, TextField } from "@dockwell/ui";
+import { plural } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useEffect, useMemo, useState } from "react";
 import { sentence } from "../../lib/errors";
@@ -27,6 +29,7 @@ import { useConnections } from "../connections/useConnections";
 import { useAllResources } from "../projects/useProjects";
 import { useSharedFleetView } from "../servers/useFleet";
 import "../connections/Connections.css";
+import { seriesWords } from "./series";
 
 export function useDrainList() {
   const may = useMay();
@@ -41,13 +44,27 @@ export function useDrainList() {
 }
 function deliveryState(s: DrainStatus) {
   if (s.code !== "sending" && s.code !== "api") return s.code;
-  return s.growing || s.behindBytes > 0n ? "behind" : "sending";
+  if (s.growing || s.behindBytes > 0n) return "behind";
+  // Metrics have states of their own beside the logs' (ADR 0141 slice 2).
+  const metrics = s.metrics?.code;
+  if (metrics && metrics !== "sending") return metrics;
+  if (s.clockSkewSeconds !== 0n) return "skew";
+  return "sending";
 }
 
 function tone(code: string) {
   if (code === "sending") return "healthy";
-  if (["behind", "waiting", "paused", "expired", "held", "empty"].includes(code)) return "degraded";
+  if (
+    ["behind", "waiting", "paused", "expired", "held", "empty", "no_cgroup", "lost", "skew", "rejected"].includes(code)
+  )
+    return "degraded";
   return "down";
+}
+
+/** What a drain sends: logs, metrics, or both. */
+function sends(sources: readonly string[] | undefined) {
+  const list = sources?.length ? sources : ["container-logs"];
+  return { logs: list.includes("container-logs"), metrics: list.some((s) => s.endsWith("-metrics")) };
 }
 
 function Health({ row, server, manage }: { row: DrainInfo; server?: string; manage?: () => void }) {
@@ -109,6 +126,20 @@ function Health({ row, server, manage }: { row: DrainInfo; server?: string; mana
         return t`Docker logs are unavailable`;
       case "behind":
         return t`Behind by ${time.span(Number(problem?.behindSeconds ?? 0n) * 1000)}`;
+      case "no_cgroup":
+        return t`Needs cgroup v2`;
+      case "lost":
+        return plural(Number(problem?.metrics?.lostMinutes ?? 0n), {
+          one: "Lost # minute of metrics",
+          other: "Lost # minutes of metrics",
+        });
+      case "skew": {
+        const skew = Number(problem?.clockSkewSeconds ?? 0n);
+        const span = time.span(Math.abs(skew) * 1000);
+        return skew > 0 ? t`Clock ${span} ahead` : t`Clock ${span} behind`;
+      }
+      case "rejected":
+        return t`Destination rejected some records`;
       case "sending":
         return t`Sending`;
       default:
@@ -171,6 +202,11 @@ function Health({ row, server, manage }: { row: DrainInfo; server?: string; mana
             ]}
           />
         </Sheet>
+      ) : null}
+      {problem && (code === "skew" || code === "no_cgroup") ? (
+        <RouterButtonLink to="/servers/$serverId" params={{ serverId: problem.server }} size="sm">
+          <Trans>Show server</Trans>
+        </RouterButtonLink>
       ) : null}
       {problem && code === "checkpoint" ? (
         <RouterButtonLink to="/servers/$serverId" params={{ serverId: problem.server }} size="sm">
@@ -285,7 +321,7 @@ export function Drains({ app, sentTo, query = "" }: { app?: string; sentTo?: str
   const first = matching[0];
   const add = (
     <Button size="sm" variant="ghost" icon="plus" onClick={() => setOpen({})}>
-      <Trans>Add log drain</Trans>
+      <Trans>Add drain</Trans>
     </Button>
   );
   return (
@@ -308,10 +344,10 @@ export function Drains({ app, sentTo, query = "" }: { app?: string; sentTo?: str
           ) : null}
         </div>
       ) : allowed ? (
-        <section data-cards="2" className="integrations-section log-drains" aria-label={t`Log drains`}>
+        <section data-cards="2" className="integrations-section log-drains" aria-label={t`Log and metric drains`}>
           <div className="integrations-head">
             <h2 className="dw-text-heading">
-              <Trans>Log drains</Trans>
+              <Trans>Log and metric drains</Trans>
             </h2>
             {add}
           </div>
@@ -319,7 +355,8 @@ export function Drains({ app, sentTo, query = "" }: { app?: string; sentTo?: str
             const meta = [
               row.kind,
               row.host,
-              t`Container logs`,
+              sends(row.spec?.sources).logs ? t`Logs` : "",
+              sends(row.spec?.sources).metrics ? t`Metrics` : "",
               [...new Set(row.spec?.allow.map((a) => a.projectName))].join(", "),
             ]
               .filter(Boolean)
@@ -362,6 +399,7 @@ const templates = [
   { id: "loki", label: "Loki", url: "", header: "" },
   { id: "grafana", label: "Grafana Cloud · Loki", url: "", header: "" },
   { id: "otlp", label: "OTLP · HTTP", url: "", header: "Authorization" },
+  { id: "otlp-grpc", label: "OTLP · gRPC", url: "", header: "Authorization" },
   { id: "grafana-otlp", label: "Grafana Cloud · OTLP", url: "", header: "Authorization" },
   { id: "honeycomb", label: "Honeycomb", url: "https://api.honeycomb.io/v1/logs", header: "x-honeycomb-team" },
   { id: "newrelic", label: "New Relic", url: "https://otlp.nr-data.net/v1/logs", header: "api-key" },
@@ -415,6 +453,12 @@ function DrainSheet({
   const [password, setPassword] = useState("");
   const [header, setHeader] = useState("");
   const [level, setLevel] = useState(editing?.spec?.minLevel ?? "info");
+  const saved0 = editing?.spec?.sources ?? [];
+  const [sendLogs, setSendLogs] = useState(!editing || !saved0.length || saved0.includes("container-logs"));
+  // The metric sources picked here; until the switch is touched, what's saved
+  // stays as it is, so an edit of pace never sends more than before.
+  const [metricChoice, setMetricChoice] = useState<string[]>();
+  const [series, setSeries] = useState<DrainSeries>();
   const [pace, setPace] = useState(editing?.spec?.pace ?? 1048576);
   const [custom, setCustom] = useState(!presets.includes(pace));
   const [detected, detect] = useState(false);
@@ -423,12 +467,36 @@ function DrainSheet({
   const [checked, setChecked] = useState("");
   const [again, retry] = useState(0);
   const loki = template === "loki" || template === "grafana";
+  // Metrics go to OTLP alone, and are on by default there.
+  const chosen = connection ? destinations.find((c) => c.name === connection) : undefined;
+  const takesMetrics = connection ? chosen?.kind === LinkKind.OTLP : !loki;
+  const metricDefaults = project === org ? ["container-metrics", "host-metrics"] : ["container-metrics"];
+  const metricSources = takesMetrics
+    ? (metricChoice ?? (editing ? saved0.filter((s) => s.endsWith("-metrics")) : metricDefaults)).filter(
+        (s) => s !== "host-metrics" || project === org,
+      )
+    : [];
+  const metrics = metricSources.length > 0;
+  const sources = [...(sendLogs ? ["container-logs"] : []), ...metricSources];
+  const sourcesJSON = JSON.stringify(sources);
+  const savedSourcesJSON = JSON.stringify(saved0);
+  // A saved drain is checked as saved only while its services are; a change
+  // of them is checked as the form, so the estimate follows it.
+  const sameServices =
+    JSON.stringify(allow.map((a) => a.service).sort()) ===
+    JSON.stringify((editing?.spec?.allow ?? []).map((a) => a.service).sort());
   const fields = useMemo(
     () =>
       loki
         ? { loki: { url, user, password, tenant } }
-        : { otlp: { url, headers: password ? [{ name: header, value: password }] : [] } },
-    [loki, url, user, password, tenant, header],
+        : {
+            otlp: {
+              url,
+              headers: password ? [{ name: header, value: password }] : [],
+              protocol: template === "otlp-grpc" ? "grpc" : "",
+            },
+          },
+    [loki, url, user, password, tenant, header, template],
   );
   const allowed = may(DrainService.method.checkDrain).allowed;
   const from = offered.flatMap((s) => (ids.includes(s.id) ? s.deployments.map((d) => d.serverId) : []))[0] ?? "";
@@ -438,6 +506,7 @@ function DrainSheet({
   const canCheck = may(ConnectionService.method.checkConnection).allowed;
   useEffect(() => {
     detect(false);
+    setSeries(undefined);
     setChecked(again ? t`Checking` : "");
     if (!allowed || (!connection && (!url.startsWith("https://") || !canCheck))) return;
     const ctrl = new AbortController();
@@ -445,10 +514,13 @@ function DrainSheet({
       try {
         if (connection) {
           const result = await api.checkDrain(
-            connection === saved && id ? { id } : { connection, allow: JSON.parse(scopeJSON) },
+            connection === saved && id && sourcesJSON === savedSourcesJSON && sameServices
+              ? { id }
+              : { connection, allow: JSON.parse(scopeJSON), sources: JSON.parse(sourcesJSON), scope: project },
             { signal: ctrl.signal },
           );
           if (ctrl.signal.aborted) return;
+          setSeries(result.series);
           const states = result.servers;
           detect(states.some((s) => s.code === "private"));
           setChecked(
@@ -476,7 +548,25 @@ function DrainSheet({
       ctrl.abort();
       clearTimeout(timer);
     };
-  }, [api, links, allowed, connection, id, saved, canCheck, fields, from, scopeJSON, url, t, again]);
+  }, [
+    api,
+    links,
+    allowed,
+    connection,
+    id,
+    saved,
+    canCheck,
+    fields,
+    from,
+    scopeJSON,
+    sourcesJSON,
+    sameServices,
+    savedSourcesJSON,
+    project,
+    url,
+    t,
+    again,
+  ]);
   const save = () =>
     sheet.open({
       kind: "propose",
@@ -508,7 +598,7 @@ function DrainSheet({
   const plan = (action: "remove" | "save" | "pause" | "resume") => {
     const value = {
       connection,
-      sources: ["container-logs"],
+      sources,
       minLevel: level,
       pace: Number(pace),
       paused: editing?.spec?.paused ?? false,
@@ -534,7 +624,7 @@ function DrainSheet({
                         : {
                             connection: saved ?? "",
                             allow: editing?.spec?.allow ?? [],
-                            sources: ["container-logs"],
+                            sources: editing?.spec?.sources ?? ["container-logs"],
                             minLevel: editing?.spec?.minLevel ?? "info",
                             pace: editing?.spec?.pace ?? 1048576,
                             privateDestination: editing?.spec?.privateDestination ?? false,
@@ -553,7 +643,7 @@ function DrainSheet({
   return (
     <Sheet
       open
-      title={editing ? name : t`Add log drain`}
+      title={editing ? name : t`Add drain`}
       onClose={onClose}
       footer={
         <>
@@ -569,7 +659,15 @@ function DrainSheet({
             <Button
               variant="primary"
               onClick={() => plan("save")}
-              disabled={!name || !project || !allow.length || !Number.isInteger(pace) || pace <= 0 || pace > 16 << 20}
+              disabled={
+                !name ||
+                !project ||
+                !allow.length ||
+                !sources.length ||
+                !Number.isInteger(pace) ||
+                pace <= 0 ||
+                pace > 16 << 20
+              }
             >
               <Trans>Review plan</Trans>
             </Button>
@@ -601,7 +699,8 @@ function DrainSheet({
             select(undefined);
           }}
           options={[
-            ...(install.allowed && projects.length > 1 ? [{ value: org, label: t`Every project` }] : []),
+            // Server metrics need a drain for every project, even with one.
+            ...(install.allowed && org ? [{ value: org, label: t`Every project` }] : []),
             ...projects.map((p) => ({ value: p.id, label: p.displayName || p.resource?.name || p.id })),
           ]}
         />
@@ -680,7 +779,21 @@ function DrainSheet({
             <Trans>Check</Trans>
           </Button>
         </div>
-        <Switch checked disabled label={t`Container logs`} onChange={() => {}} />
+        <Switch checked={sendLogs} label={t`Logs`} onChange={setSendLogs} />
+        <Switch
+          checked={metrics}
+          disabled={!takesMetrics}
+          label={t`Metrics`}
+          description={
+            !takesMetrics
+              ? t`Loki takes logs only.`
+              : project === org
+                ? t`Apps and the servers they run on`
+                : t`CPU, memory and health of each app`
+          }
+          onChange={(on) => setMetricChoice(on ? metricDefaults : [])}
+        />
+        {metrics && series ? <p className="settings-meta">{seriesWords(series)}</p> : null}
         {offered.map((s) => (
           <Switch
             key={s.id}

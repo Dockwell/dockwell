@@ -170,16 +170,23 @@ func (e *Engine) checkRolesOf(ctx context.Context, tx *store.Tx, actor string, c
 			if err != nil {
 				return err
 			}
+			// What the export sends decides the grant a token needs: logs
+			// the logs grant, metrics the metrics grant (ADR 0141 section 6).
+			logs, metrics := e.exportSends(ctx, tx, it)
 			export := it.ref.Kind == "drain" || protected || private
 			if it.ref.Kind == "connection" && !export && caller.TokenID != "" {
-				rows, err := e.storedDrains(ctx, tx)
-				if err != nil {
-					return err
-				}
-				export = slices.ContainsFunc(rows, func(row LogDrain) bool { return row.Spec.GetConnection() == it.ref.Name })
+				export = logs || metrics
 			}
-			if export && caller.TokenID != "" && !caller.TokenExports {
-				return fault.New(ErrNeedsRole, "exporting logs requires a write token with the logs grant")
+			if export && caller.TokenID != "" {
+				if logs && !caller.TokenExports {
+					return fault.New(ErrNeedsRole, "exporting logs requires a write token with the logs grant")
+				}
+				if metrics && !caller.TokenMetrics {
+					return fault.New(ErrNeedsRole, "exporting metrics requires a write token with the metrics grant")
+				}
+				if !logs && !metrics && !caller.TokenExports && !caller.TokenMetrics {
+					return fault.New(ErrNeedsRole, "exporting requires a write token with the logs or metrics grant")
+				}
 			}
 			if protected && a == applying && caller.TokenID != "" {
 				return fault.New(ErrNeedsRole, "a protected log export requires an admin session with a passkey")

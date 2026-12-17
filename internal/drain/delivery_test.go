@@ -158,11 +158,11 @@ func TestDrainBudget(t *testing.T) {
 	if !mem.Take(n) || mem.Take(1) || NewBatch(&mem, true) != nil {
 		t.Fatal("budget overflow")
 	}
-	if _, err := zip.encode(a, a.raw, true); !errors.Is(err, errBudget) {
+	if _, err := zip.encode(a, a.raw, true, false); !errors.Is(err, errBudget) {
 		t.Fatal("unreserved compressor", err)
 	}
 	mem.Give(n)
-	if _, err := zip.encode(a, a.raw, true); err != nil {
+	if _, err := zip.encode(a, a.raw, true, false); err != nil {
 		t.Fatal(err)
 	}
 	if mem.Used() > Budget {

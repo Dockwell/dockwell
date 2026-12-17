@@ -19403,6 +19403,18 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/DrainAllow'
+                sources:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        What the drain sends, for the series estimate and which records the check
+                         sends. Empty means container logs.
+                scope:
+                    type: string
+                    description: |-
+                        Where the drain lives, as the plan would have it: a project's ID, or the
+                         organization's for a drain of every project. Empty infers it from allow.
             description: CheckDrainRequest probes a saved export or a proposed selection
                 of services.
         CheckDrainResponse:
@@ -19412,6 +19424,12 @@ components:
                     type: array
                     items:
                         $ref: '#/components/schemas/DrainStatus'
+                series:
+                    allOf:
+                        - $ref: '#/components/schemas/DrainSeries'
+                    description: |-
+                        The metric series the drain adds, from each server's inventory now. Unset
+                         when it sends no metrics.
             description: CheckDrainResponse reports the outcome separately for each
                 selected server.
         CheckGitLabConnectionRequest:
@@ -20944,7 +20962,13 @@ components:
                         $ref: '#/components/schemas/DrainHeader'
                 uncompressed:
                     type: boolean
-            description: ConnectionOtlp posts protobuf to a complete HTTP logs endpoint.
+                protocol:
+                    type: string
+                    description: 'How it sends: "http/protobuf", the default, or "grpc".'
+            description: |-
+                ConnectionOtlp sends OTLP protobuf. Over HTTP the URL is the complete logs
+                 endpoint, ending in /v1/logs for metrics too. Over gRPC it's the collector's
+                 address, such as https://otel.example.com:4317.
         ConnectionRead:
             type: object
             properties:
@@ -22365,6 +22389,7 @@ components:
                         enum:
                             - TOKEN_GRANT_UNSPECIFIED
                             - TOKEN_GRANT_LOGS
+                            - TOKEN_GRANT_METRICS
                         type: string
                         format: enum
                     description: |-
@@ -26433,6 +26458,54 @@ components:
                     type: string
             description: DrainInfo describes an export without credentials or replica
                 keys.
+        DrainMetrics:
+            type: object
+            properties:
+                sent:
+                    type: string
+                    description: Data points the endpoint accepted.
+                rejected:
+                    type: string
+                    description: Data points it refused.
+                lostMinutes:
+                    type: string
+                    description: |-
+                        Whole minutes lost: those in memory when the agent stopped, those it didn't
+                         sample while it was down, and those the 15-minute buffer let go.
+                lastMinute:
+                    type: string
+                    description: The last minute accepted, in Unix seconds.
+                code:
+                    type: string
+                    description: |-
+                        The metric sources' state: "sending", "no_cgroup", "lost", or a delivery
+                         code as DrainStatus has.
+                series:
+                    type: integer
+                    description: Series in the last minute sent.
+                    format: uint32
+            description: DrainMetrics counts a server's metric minutes for a drain
+                since it started there.
+        DrainSeries:
+            type: object
+            properties:
+                total:
+                    type: integer
+                    format: uint32
+                servers:
+                    type: integer
+                    format: uint32
+                hosts:
+                    type: integer
+                    description: Host metrics and the drain's own counts.
+                    format: uint32
+                apps:
+                    type: integer
+                    description: Container metrics and replica health.
+                    format: uint32
+            description: |-
+                DrainSeries estimates the metric series a drain adds, from what each server
+                 reports now: its filesystems, disks, interfaces, services and replicas.
         DrainSpec:
             type: object
             properties:
@@ -26460,6 +26533,18 @@ components:
                     type: string
                 privateDestination:
                     type: boolean
+                install:
+                    readOnly: true
+                    type: boolean
+                    description: |-
+                        Set by the planner for a drain of the organization, which has install
+                         authority: only its records carry host.id, host.arch and os.type.
+                metricsRevision:
+                    readOnly: true
+                    type: string
+                    description: |-
+                        Drain revision that began this uninterrupted run of metrics. A server
+                         whose metric position is from another counts no minutes lost.
             description: DrainSpec authorizes only explicit service identities. An
                 empty allowlist sends nothing.
         DrainStatus:
@@ -26489,6 +26574,17 @@ components:
                         type: string
                     description: Services read from the archive, separate from the
                         live container limit.
+                metrics:
+                    allOf:
+                        - $ref: '#/components/schemas/DrainMetrics'
+                    description: What the server's metrics sources sent. Unset for
+                        a drain of logs alone.
+                clockSkewSeconds:
+                    type: string
+                    description: |-
+                        How far the server's clock is ahead of the control server's, in seconds,
+                         when the difference is over 30 s. Negative is behind. Set by the control
+                         plane.
             description: DrainStatus reports one server's progress and current delivery
                 problem.
         Drift:
@@ -47490,6 +47586,7 @@ components:
                         enum:
                             - TOKEN_GRANT_UNSPECIFIED
                             - TOKEN_GRANT_LOGS
+                            - TOKEN_GRANT_METRICS
                         type: string
                         format: enum
                     description: What it may do beyond its scope.

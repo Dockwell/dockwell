@@ -75,8 +75,12 @@ var ErrMoving = errors.New("the agent is moving to a new stream")
 // agent. See docs/adr/0017-the-change-api-and-the-agent-stream.md.
 type Agents struct {
 	drainStatus func(string, *dockwellv1.DrainStatus)
-	kinds       *resource.Registry
-	logger      *slog.Logger
+	// skew is how far each server's clock is ahead of this one's, from its
+	// latest sample (ADR 0141 section 7).
+	skewMu sync.Mutex
+	skew   map[string]time.Duration
+	kinds  *resource.Registry
+	logger *slog.Logger
 	// applyTimeout is ApplyTimeout as the Agents were made.
 	applyTimeout time.Duration
 	moveGrace    time.Duration

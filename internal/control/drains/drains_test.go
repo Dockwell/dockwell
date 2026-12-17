@@ -98,4 +98,12 @@ func TestDrainFailureCodes(t *testing.T) {
 	if failing(&v.DrainStatus{Code: "api"}) || failing(&v.DrainStatus{Code: "sending"}) {
 		t.Fatal("healthy delivery counted as failure")
 	}
+	if !failing(&v.DrainStatus{Code: "sending", Metrics: &v.DrainMetrics{Code: "key"}}) {
+		t.Fatal("a refused key for metrics isn't a failure")
+	}
+	for _, code := range []string{"sending", "lost", "no_cgroup"} {
+		if failing(&v.DrainStatus{Code: "sending", Metrics: &v.DrainMetrics{Code: code}}) {
+			t.Fatal(code, "is a state, not a failing drain")
+		}
+	}
 }

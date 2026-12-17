@@ -97,17 +97,22 @@ const (
 	// Reading logs, which often hold secrets and personal data that apps
 	// print.
 	TokenGrant_TOKEN_GRANT_LOGS TokenGrant = 1
+	// Exporting metrics to a drain (ADR 0141): a server's and its apps' use,
+	// never what they print.
+	TokenGrant_TOKEN_GRANT_METRICS TokenGrant = 770
 )
 
 // Enum value maps for TokenGrant.
 var (
 	TokenGrant_name = map[int32]string{
-		0: "TOKEN_GRANT_UNSPECIFIED",
-		1: "TOKEN_GRANT_LOGS",
+		0:   "TOKEN_GRANT_UNSPECIFIED",
+		1:   "TOKEN_GRANT_LOGS",
+		770: "TOKEN_GRANT_METRICS",
 	}
 	TokenGrant_value = map[string]int32{
 		"TOKEN_GRANT_UNSPECIFIED": 0,
 		"TOKEN_GRANT_LOGS":        1,
+		"TOKEN_GRANT_METRICS":     770,
 	}
 )
 
@@ -597,11 +602,12 @@ const file_dockwell_v1_options_proto_rawDesc = "" +
 	"\vEFFECT_READ\x10\x01\x12\x0f\n" +
 	"\vEFFECT_PLAN\x10\x02\x12\x10\n" +
 	"\fEFFECT_APPLY\x10\x03\x12\x16\n" +
-	"\x12EFFECT_DESTRUCTIVE\x10\x04*?\n" +
+	"\x12EFFECT_DESTRUCTIVE\x10\x04*Y\n" +
 	"\n" +
 	"TokenGrant\x12\x1b\n" +
 	"\x17TOKEN_GRANT_UNSPECIFIED\x10\x00\x12\x14\n" +
-	"\x10TOKEN_GRANT_LOGS\x10\x01*z\n" +
+	"\x10TOKEN_GRANT_LOGS\x10\x01\x12\x18\n" +
+	"\x13TOKEN_GRANT_METRICS\x10\x82\x06*z\n" +
 	"\x05Needs\x12\x15\n" +
 	"\x11NEEDS_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rNEEDS_NOTHING\x10\x01\x12\x10\n" +

@@ -10,6 +10,7 @@ import (
 
 	r "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/control/place"
+	"github.com/dockwell/dockwell/internal/drain"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
@@ -164,4 +165,155 @@ func TestDrainRemovedServerPlan(t *testing.T) {
 	if stops != 1 {
 		t.Fatal(notes)
 	}
+}
+
+func TestDrainSends(t *testing.T) {
+	loki := &r.ConnectionSpec{Loki: &r.ConnectionLoki{Url: "https://logs.example/loki/api/v1/push"}}
+	http := &r.ConnectionSpec{Otlp: &r.ConnectionOtlp{Url: "https://otel.example/v1/logs"}}
+	base := &r.ConnectionSpec{Otlp: &r.ConnectionOtlp{Url: "https://otel.example/otlp"}}
+	grpc := &r.ConnectionSpec{Otlp: &r.ConnectionOtlp{Url: "https://otel.example:4317", Protocol: "grpc"}}
+	logs := &r.DrainSpec{Sources: []string{drain.SourceLogs}}
+	apps := &r.DrainSpec{Sources: []string{drain.SourceLogs, drain.SourceContainerMetrics}}
+	hosts := &r.DrainSpec{Sources: []string{drain.SourceHostMetrics}}
+	for _, tc := range []struct {
+		name    string
+		d       *r.DrainSpec
+		c       *r.ConnectionSpec
+		install bool
+		refused string
+	}{
+		{"logs to Loki", logs, loki, false, ""},
+		{"metrics to Loki", apps, loki, false, "Loki takes logs only"},
+		{"metrics over HTTP", apps, http, false, ""},
+		{"metrics without a logs URL", apps, base, false, "/v1/logs"},
+		{"metrics over gRPC", apps, grpc, false, ""},
+		{"server metrics in a project", hosts, grpc, false, "install authority"},
+		{"server metrics for every project", hosts, grpc, true, ""},
+	} {
+		err := drainSends(tc.d, tc.c, tc.install)
+		if tc.refused == "" && err != nil || tc.refused != "" && (err == nil || !strings.Contains(err.Error(), tc.refused)) {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+}
+
+func TestDrainSeriesFromInventory(t *testing.T) {
+	e := &Engine{}
+	e.OnDrainInventory(func(server string, services []string) drain.Inventory {
+		if server == "srv_a" {
+			return drain.Inventory{Filesystems: 2, Disks: 1, Interfaces: 1, Replicas: []int{2}}
+		}
+		return drain.Inventory{Filesystems: 1, Disks: 1, Interfaces: 2, Replicas: slices.Repeat([]int{1}, len(services))}
+	})
+	d := &r.DrainSpec{Sources: []string{drain.SourceLogs, drain.SourceContainerMetrics, drain.SourceHostMetrics}, Allow: []*r.DrainAllow{
+		{Service: "svc_web", Servers: []string{"srv_a", "srv_b"}},
+		{Service: "svc_api", Servers: []string{"srv_b"}},
+	}}
+	servers, hosts, apps := e.DrainSeries(d)
+	// Host: 16 + 6 a filesystem + 4 a disk + 2 an interface, and the drain's
+	// own 8 a source; apps: 8 a service and 6 a replica.
+	if servers != 2 || hosts != (16+12+4+2+24)+(16+6+4+4+24) || apps != (8+12)+(16+12) {
+		t.Fatal(servers, hosts, apps)
+	}
+	if s, _, _ := e.DrainSeries(&r.DrainSpec{Sources: []string{drain.SourceLogs}, Allow: d.Allow}); s != 0 {
+		t.Fatal("a drain of logs alone states no series")
+	}
+	if about(738) != 740 || about(85) != 85 {
+		t.Fatal(about(738))
+	}
+}
+
+// H1 and M5: logs or metrics newly enabled start afresh, so no server reads
+// from before, even one that missed the changes between.
+func TestDrainSourcesNewlyEnabledStartAfresh(t *testing.T) {
+	plan := func(previous *r.DrainSpec, revision int64, sources ...string) *r.DrainSpec {
+		d := &r.DrainSpec{Sources: sources, Allow: []*r.DrainAllow{{Service: "api", Servers: []string{"srv_a"}}}}
+		stampDrainApprovals(previous, d, revision)
+		return d
+	}
+	metricsOnly := plan(nil, 1, drain.SourceContainerMetrics)
+	both := plan(metricsOnly, 2, drain.SourceLogs, drain.SourceContainerMetrics)
+	if both.Allow[0].ApprovalRevision != 2 || both.MetricsRevision != 1 {
+		t.Fatal("logs enabled kept the approval metrics had, or metrics restarted", both)
+	}
+	again := plan(both, 3, drain.SourceLogs, drain.SourceContainerMetrics)
+	if again.Allow[0].ApprovalRevision != 2 || again.MetricsRevision != 1 {
+		t.Fatal("an unrelated edit restarted an authorization", again)
+	}
+	logsOnly := plan(again, 4, drain.SourceLogs)
+	metricsBack := plan(logsOnly, 5, drain.SourceLogs, drain.SourceContainerMetrics)
+	if metricsBack.MetricsRevision != 5 || metricsBack.Allow[0].ApprovalRevision != 2 {
+		t.Fatal("metrics back on resumed an old run", metricsBack)
+	}
+	// A drain from before slice 2 has no sources, which is logs.
+	old := &r.DrainSpec{Allow: []*r.DrainAllow{{Service: "api", Servers: []string{"srv_a"}, ApprovalRevision: 7}}}
+	if kept := plan(old, 8, drain.SourceLogs); kept.Allow[0].ApprovalRevision != 7 {
+		t.Fatal("a slice 1 drain lost its approval", kept)
+	}
+}
+
+// The capacity guard: a plan that doesn't fit a server is refused naming it,
+// the room a drain has and what this one needs, with the narrowing to do.
+func TestDrainAdmissionInBytes(t *testing.T) {
+	big := drain.Inventory{Filesystems: 16, Disks: 16, Interfaces: 16, Replicas: slices.Repeat([]int{2}, drain.MaxServices)}
+	small := drain.Inventory{Filesystems: 1, Disks: 1, Interfaces: 1, Replicas: []int{1, 2}}
+	all := []string{drain.SourceLogs, drain.SourceContainerMetrics, drain.SourceHostMetrics}
+	logs := placed{name: "app-logs", shape: drain.Shape{Logs: true}}
+	fits := placed{name: "fleet", shape: drain.Shape{Logs: true, Metrics: true}, need: drain.NeedOf(small, all), planned: true}
+	if msg := admitServer("web-1", []placed{logs, fits}); msg != "" {
+		t.Fatal(msg)
+	}
+	heavy := placed{name: "fleet", shape: drain.Shape{Logs: true, Metrics: true}, need: drain.NeedOf(big, all), planned: true}
+	other := placed{name: "other", shape: drain.Shape{Logs: true, Metrics: true}, need: drain.NeedOf(small, all)}
+	msg := admitServer("web-1", []placed{other, heavy})
+	if !strings.HasPrefix(msg, "web-1 has room for about ") || !strings.Contains(msg, "and fleet needs ") || !strings.HasSuffix(msg, "Turn off container metrics, or choose fewer services") {
+		t.Fatal(msg)
+	}
+	if msg := admitServer("web-1", []placed{logs, fits, other}); !strings.Contains(msg, "room for 2 drains") {
+		t.Fatal(msg)
+	}
+	// Past the services a drain sends on a server, the count refuses it,
+	// whatever its share.
+	many := placed{name: "fleet", shape: drain.Shape{Metrics: true}, need: drain.NeedOf(drain.Inventory{Replicas: slices.Repeat([]int{1}, drain.MaxServices+1)}, all), planned: true}
+	if msg := admitServer("web-1", []placed{many}); msg != "fleet sends metrics for 65 services on web-1, and a drain sends them for at most 64. Choose fewer services, or turn off container metrics" {
+		t.Fatal(msg)
+	}
+}
+
+// M6: an export needs the grant for what it sends: logs the logs grant,
+// metrics the metrics grant, both for both.
+func TestDrainExportGrantsBySource(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		e, _, db := setup(t, b, "srv_A")
+		e.RequireRoles()
+		env := production(t, db)
+		project := envProjectOf(t, db, env)
+		logs := &r.DrainSpec{Sources: []string{drain.SourceLogs}}
+		metrics := &r.DrainSpec{Sources: []string{drain.SourceContainerMetrics}}
+		both := &r.DrainSpec{Sources: []string{drain.SourceLogs, drain.SourceContainerMetrics}}
+		for _, tc := range []struct {
+			name           string
+			spec           *r.DrainSpec
+			logsG, metrics bool
+			ok             bool
+		}{
+			{"metrics with the logs grant", metrics, true, false, false},
+			{"metrics with the metrics grant", metrics, false, true, true},
+			{"logs with the metrics grant", logs, false, true, false},
+			{"both with one grant", both, false, true, false},
+			{"both with both", both, true, true, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				caller := place.Caller{UserID: "usr_ada", TokenID: "tok_test", TokenExports: tc.logsG, TokenMetrics: tc.metrics, Grants: []store.Grant{{UserID: "usr_ada", ProjectID: project, Role: store.RoleDeveloper}}}
+				ctx := place.WithCaller(t.Context(), caller)
+				it := item{ref: resource.Ref{Kind: "drain", Scope: project, Name: "export"}, level: resource.LevelProject, spec: tc.spec}
+				err := db.View(ctx, func(tx *store.Tx) error {
+					return e.checkRolesOf(ctx, tx, "user:usr_ada", nil, nil, []item{it}, planning)
+				})
+				if (err == nil) != tc.ok {
+					t.Fatalf("allowed=%t, got %v", tc.ok, err)
+				}
+			})
+		}
+	})
 }

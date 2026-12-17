@@ -4,12 +4,8 @@ package agent
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -17,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -28,7 +25,7 @@ import (
 )
 
 // Charged for the lifetime of each open checkpoint, including load/save.
-const checkpointBytes = 128 << 10
+const checkpointBytes = drain.CheckpointBytes
 
 type drainCursor struct {
 	Service  string
@@ -118,6 +115,7 @@ func (p *drainCheckpoint) load(path string, g drain.Grant) error {
 
 type exportRun struct {
 	d         *drainManager
+	stop      context.CancelFunc
 	g         drain.Grant
 	path      string
 	p         drainCheckpoint
@@ -205,27 +203,64 @@ func (x *exportRun) status(code string) {
 	x.d.mu.Unlock()
 }
 
+// beside runs f beside the drain's logs, and returns what stops it and waits
+// for it.
+func beside(ctx context.Context, f func(context.Context)) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	var done sync.WaitGroup
+	done.Go(func() { f(ctx) })
+	return func() {
+		cancel()
+		done.Wait()
+	}
+}
+
+// release lets go of the batch, if the logs hold it, before stopping the
+// metrics: their sender may be waiting for it.
+func release(shared *sync.Mutex, held *bool, stopMetrics func()) {
+	if *held {
+		*held = false
+		shared.Unlock()
+	}
+	stopMetrics()
+}
+
 func (d *drainManager) runDrain(ctx context.Context, g drain.Grant) {
-	d.export(ctx, g, drain.Client(d.policy().Dialer(g.Spec.GetPrivateDestination())))
+	d.export(ctx, g, drain.ClientFor(g.Connection, d.policy().Dialer(g.Spec.GetPrivateDestination())))
 }
 
 func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.Client) {
-	x := exportRun{d: d, g: g, path: d.path(g.ID + ".pos"), lastWrite: time.Now()}
-	if !d.memory.Take(checkpointBytes) {
-		x.status("limit")
-		return
-	}
-	defer d.memory.Give(checkpointBytes)
-	if x.p.load(x.path, g) != nil {
-		x.status("checkpoint")
-		return
-	}
-	if x.p.Blocked != 0 && x.p.Blocked == g.Spec.GetConnectionRevision() {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	x := exportRun{d: d, g: g, path: d.path(g.ID + ".pos"), lastWrite: time.Now(), stop: cancel}
+	logsOn := drain.Logs(g.Spec.GetSources())
+	if d.stopped(g) {
 		x.status("key")
 		return
 	}
-	// One TLS connection and the fixed-size index of batch positions.
-	const workerBytes = drain.TLSBytes + 80*drain.MaxRecords
+	// A drain of metrics alone keeps no log position: logs enabled later
+	// start from then (ADR 0141 section 1).
+	if logsOn {
+		if !d.memory.Take(checkpointBytes) {
+			x.status("limit")
+			return
+		}
+		defer d.memory.Give(checkpointBytes)
+		if x.p.load(x.path, g) != nil {
+			x.status("checkpoint")
+			return
+		}
+		if x.p.Blocked != 0 && x.p.Blocked == g.Spec.GetConnectionRevision() {
+			x.status("key")
+			return
+		}
+	}
+	// One connection, with gRPC's framing and receipt, and the fixed-size
+	// index of batch positions: what drain.Fixed admits.
+	workerBytes := drain.WorkerBytes
+	if drain.GRPC(g.Connection) {
+		workerBytes += drain.H2Bytes + drain.ReceiptInflate
+	}
 	if !d.memory.Take(workerBytes) {
 		x.status("limit")
 		return
@@ -239,6 +274,26 @@ func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.C
 	defer batch.Close()
 	x.sender = drain.Sender{Spec: g.Connection, Client: client, Zip: &d.zip}
 	defer x.sender.Client.CloseIdleConnections()
+	// Metrics share the drain's batch and connection with its logs, in turn.
+	var shared sync.Mutex
+	held := false
+	stopMetrics := func() {}
+	if drain.Metrics(g.Spec.GetSources()) {
+		stopMetrics = beside(ctx, func(ctx context.Context) {
+			sender := drain.Sender{Spec: g.Connection, Client: client, Zip: &d.zip}
+			d.exportMetrics(ctx, g, &sender, batch, &shared, x.p.From, cancel)
+		})
+	}
+	defer release(&shared, &held, stopMetrics)
+	defer func() {
+		if d.stopped(g) {
+			x.status("key")
+		}
+	}()
+	if !logsOn {
+		<-ctx.Done()
+		return
+	}
 	x.status("sending")
 	idleAPI := time.Duration(0)
 	var positions []logs.Position
@@ -293,6 +348,8 @@ func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.C
 					return
 				}
 			}
+			shared.Lock()
+			held = true
 			batch.Reset(g.Connection.GetLoki() != nil, x.g.Legacy)
 			positions = positions[:0]
 			d.reading.Lock()
@@ -313,6 +370,8 @@ func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.C
 				x.status("checkpoint")
 				return
 			}
+			shared.Unlock()
+			held = false
 			used += n
 			if wait := time.Duration(used)*time.Second/time.Duration(pace) - time.Since(start); wait > 0 && !sleep(ctx, wait) {
 				return
@@ -358,7 +417,7 @@ func (x *exportRun) saveFiltered(now time.Time) error {
 func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCursor, root string, quota int, batch *drain.Batch, positions *[]logs.Position) (int, string) {
 	// Match one source at a time. The 512 KiB matcher is built from
 	// at most 256 KiB each of sealed, decrypted and decoded history.
-	const masking = (512 + 3*256) << 10
+	const masking = drain.MaskingBytes
 	if !x.d.memory.Take(masking) {
 		return 0, "limit"
 	}
@@ -370,9 +429,7 @@ func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCurs
 	if err != nil {
 		return 0, "mask"
 	}
-	mac := hmac.New(sha256.New, x.g.Spec.GetReplicaKey())
-	_, _ = fmt.Fprintf(mac, "%s/%s/%d", src.Service, x.d.server, src.Replica)
-	instance := hex.EncodeToString(mac.Sum(nil)[:8])
+	instance := drain.Instance(x.g.Spec.GetReplicaKey(), src.Service, x.d.server, src.Replica)
 	var size int
 	levels := []string{"trace", "debug", "info", "warn", "error", "fatal"}
 	minimum := slices.Index(levels, x.g.Spec.GetMinLevel())
@@ -520,11 +577,14 @@ func (x *exportRun) deliver(ctx context.Context, cur *drainCursor, b *drain.Batc
 			return true
 		}
 		if result.Auth {
-			x.p.Blocked = x.g.Spec.GetConnectionRevision()
-			if x.p.save(x.path) != nil {
+			// One stop for the drain: its metrics stop too.
+			if x.d.stopDrain(x.g) != nil {
 				x.status("checkpoint")
 			} else {
 				x.status("key")
+			}
+			if x.stop != nil {
+				x.stop()
 			}
 			return false
 		}

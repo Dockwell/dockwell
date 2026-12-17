@@ -237,6 +237,7 @@ type Agents interface {
 // Engine plans, applies and undoes changes.
 type Engine struct {
 	exportChanged          func(context.Context)
+	drainInventory         drainInventory
 	drainHistory           drainHistoryCache
 	dockerProbe            func(context.Context, string, string, []string) bool
 	dockerRestored         func(context.Context, resource.Ref, string) bool

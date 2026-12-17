@@ -30799,8 +30799,12 @@ func (x *DrainCapabilities) GetBudget() uint32 {
 
 // DrainCheckCall delivers a connection sealed for a single session.
 type DrainCheckCall struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Sealed        []byte                 `protobuf:"bytes,1,opt,name=sealed,proto3" json:"sealed,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Sealed []byte                 `protobuf:"bytes,1,opt,name=sealed,proto3" json:"sealed,omitempty"`
+	// Send a test metric point too, for a drain that sends metrics. A drain of
+	// metrics alone sends no test log record.
+	Metrics       bool `protobuf:"varint,2,opt,name=metrics,proto3" json:"metrics,omitempty"`
+	NoLogs        bool `protobuf:"varint,3,opt,name=no_logs,json=noLogs,proto3" json:"no_logs,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -30840,6 +30844,20 @@ func (x *DrainCheckCall) GetSealed() []byte {
 		return x.Sealed
 	}
 	return nil
+}
+
+func (x *DrainCheckCall) GetMetrics() bool {
+	if x != nil {
+		return x.Metrics
+	}
+	return false
+}
+
+func (x *DrainCheckCall) GetNoLogs() bool {
+	if x != nil {
+		return x.NoLogs
+	}
+	return false
 }
 
 // DrainCheckResult reports the probe outcome without provider response text.
@@ -33461,9 +33479,11 @@ const file_dockwell_agent_v1_agent_proto_rawDesc = "" +
 	"\x11DrainCapabilities\x12\x14\n" +
 	"\x05kinds\x18\x01 \x03(\tR\x05kinds\x12\x18\n" +
 	"\asources\x18\x02 \x03(\tR\asources\x12\x16\n" +
-	"\x06budget\x18\x03 \x01(\rR\x06budget\"(\n" +
+	"\x06budget\x18\x03 \x01(\rR\x06budget\"[\n" +
 	"\x0eDrainCheckCall\x12\x16\n" +
-	"\x06sealed\x18\x01 \x01(\fR\x06sealed\"\x86\x01\n" +
+	"\x06sealed\x18\x01 \x01(\fR\x06sealed\x12\x18\n" +
+	"\ametrics\x18\x02 \x01(\bR\ametrics\x12\x17\n" +
+	"\ano_logs\x18\x03 \x01(\bR\x06noLogs\"\x86\x01\n" +
 	"\x10DrainCheckResult\x12\x16\n" +
 	"\x06passed\x18\x01 \x01(\bR\x06passed\x12\x12\n" +
 	"\x04code\x18\x02 \x01(\tR\x04code\x12\x18\n" +

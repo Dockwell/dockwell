@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { readFileSync } from "node:fs";
+import { createSecureServer, type ServerHttp2Stream } from "node:http2";
 import { createServer } from "node:https";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -51,11 +52,14 @@ export async function drainsFlow(
   const address = sink.address();
   if (!address || typeof address === "string") throw new Error("no stand receiver");
   const endpoint = `https://192.0.2.1:${address.port}/loki/api/v1/push`;
-  const form = page.getByRole("dialog", { name: "Add log drain", exact: true });
+  const form = page.getByRole("dialog", { name: "Add drain", exact: true });
   const review = page.getByRole("dialog", { name: "Review plan", exact: true });
   const apply = review.getByRole("button", { name: /^Apply plan/ });
   const done = page.getByRole("dialog").last().getByRole("button", { name: "Done", exact: true });
-  const row = page.getByRole("region", { name: "Log drains" }).locator(".drain-row").filter({ hasText: "app-logs" });
+  const row = page
+    .getByRole("region", { name: "Log and metric drains" })
+    .locator(".drain-row")
+    .filter({ hasText: "app-logs" });
   const wait = async (test: () => boolean) => {
     for (let i = 0; i < 150; i++) {
       if (test()) return;
@@ -64,7 +68,7 @@ export async function drainsFlow(
     throw new Error(`receiver did not get the expected line (${received.length} records)`);
   };
   try {
-    await page.getByRole("button", { name: "Add log drain", exact: true }).click({ timeout: 15000 });
+    await page.getByRole("button", { name: "Add drain", exact: true }).click({ timeout: 15000 });
     await form.getByLabel("Ingest URL").fill(endpoint);
     await form.getByLabel("Password or token").fill("test-ingest-key");
     await form.getByText("Check passed", { exact: true }).waitFor({ timeout: 15000 });
@@ -135,12 +139,97 @@ export async function drainsFlow(
     await wait(() => received.some((line) => line.includes("after-refusal")));
     if (received.filter((line) => line.includes("held-for-key")).length !== 1)
       throw new Error("the saved-key check skipped or repeated the held record");
+    await metricsFlow(page, dir, shoot, form, review, done);
     if (captureStates) await healthShots(page, shoot);
   } catch (err) {
     console.error((await page.locator("body").innerText()).slice(-1700));
     throw err;
   } finally {
     sink.closeAllConnections();
+    sink.close();
+  }
+}
+
+// A second drain, to OTLP over gRPC, sends logs and metrics for every
+// project: the sheet and the plan state its series, and a host metric
+// arrives at the sink once the first whole minute closes (ADR 0141 slice 2).
+async function metricsFlow(
+  page: Page,
+  dir: string,
+  shoot: (page: Page, name: string) => Promise<void>,
+  form: ReturnType<Page["getByRole"]>,
+  review: ReturnType<Page["getByRole"]>,
+  done: ReturnType<Page["getByRole"]>,
+) {
+  const metrics: string[] = [];
+  let logs = 0;
+  const sink = createSecureServer({ key: readFileSync(join(dir, "key.pem")), cert: readFileSync(join(dir, "ca.pem")) });
+  sink.on("stream", (stream: ServerHttp2Stream, headers) => {
+    const chunks: Buffer[] = [];
+    stream.on("data", (chunk: Buffer) => chunks.push(chunk));
+    stream.on("end", () => {
+      const body = Buffer.concat(chunks);
+      const message = body.subarray(5);
+      const data = body[0] === 1 ? gunzipSync(message) : message;
+      if (String(headers[":path"]).includes("MetricsService")) metrics.push(data.toString("latin1"));
+      else logs++;
+      stream.respond({ ":status": 200, "content-type": "application/grpc" }, { waitForTrailers: true });
+      stream.on("wantTrailers", () => stream.sendTrailers({ "grpc-status": "0" }));
+      stream.end(Buffer.alloc(5));
+    });
+  });
+  await new Promise<void>((ready) => sink.listen(0, "127.0.0.1", ready));
+  const address = sink.address();
+  if (!address || typeof address === "string") throw new Error("no gRPC receiver");
+  try {
+    await page.goto(new URL("/settings/integrations", page.url()).href);
+    await page.getByRole("button", { name: "Add drain", exact: true }).click({ timeout: 15000 });
+    await form.getByLabel("Connection name").fill("otel");
+    await form.getByLabel("Provider").selectOption({ label: "OTLP · gRPC" });
+    await form.getByLabel("Ingest URL").fill(`https://192.0.2.1:${address.port}`);
+    await form.getByLabel("Header value").fill("Bearer stand-otel");
+    await form.getByText("Check passed", { exact: true }).waitFor({ timeout: 15000 });
+    await form.getByLabel("Project").selectOption({ label: "Every project" });
+    await form.getByRole("button", { name: "Review connection" }).click();
+    await review.getByRole("button", { name: /^Apply plan/ }).click({ timeout: 30000 });
+    await done.click({ timeout: 30000 });
+    await form.getByLabel("Name").fill("app-metrics");
+    const metricsSwitch = form.getByRole("switch", { name: /Metrics/ });
+    if (!(await metricsSwitch.isChecked())) throw new Error("metrics are off by default for OTLP");
+    await form.getByText(/^About \d+ series from 1 server: \d+ for hosts, \d+ for apps\.$/).waitFor({ timeout: 20000 });
+    await shoot(page, "drain-metrics-sheet");
+    await form.getByRole("button", { name: "Review plan", exact: true }).click();
+    const plan = review.filter({ hasText: "1 server sends logs and metrics" });
+    await plan.waitFor({ timeout: 30000 });
+    const words = await plan.innerText();
+    if (
+      !/About \d+ series from 1 server: \d+ for hosts, \d+ for apps\./.test(words) ||
+      !words.includes("Send logs and metrics to 192.0.2.1")
+    )
+      throw new Error(words);
+    await shoot(page, "drain-metrics-plan");
+    await plan.getByRole("button", { name: /^Apply plan/ }).click();
+    await done.click({ timeout: 30000 });
+    // The first whole minute closes within two of the grant.
+    for (let i = 0; i < 900 && !metrics.some((m) => m.includes("system.memory.usage")); i++)
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    const minute = metrics.find((m) => m.includes("system.memory.usage"));
+    if (!minute) throw new Error(`no host metric at the sink (${metrics.length} requests, ${logs} log requests)`);
+    // The stand's fake Docker has no cgroups, so no container figures:
+    // replica health and the drain's own counts stand for the apps.
+    for (const name of ["dockwell.service.replicas", "dockwell.drain.sent", "dockwell.drain.dropped", "service.name"])
+      if (!minute.includes(name)) throw new Error(`the minute has no ${name}`);
+    for (const name of ["container.id", "container.image.name", "dockwell.revision"])
+      if (minute.includes(name)) throw new Error(`a metric carries ${name}`);
+    await page.goto(new URL("/settings/integrations", page.url()).href);
+    await page
+      .getByRole("region", { name: "Log and metric drains" })
+      .locator(".drain-row")
+      .filter({ hasText: "app-metrics" })
+      .getByText(/^(Sending|Needs cgroup v2)$/)
+      .waitFor({ timeout: 60000 });
+    await shoot(page, "drain-metrics-row");
+  } finally {
     sink.close();
   }
 }
@@ -184,10 +273,31 @@ async function healthShots(page: Page, shoot: (page: Page, name: string) => Prom
     "docker",
     "unreadable",
     "unreachable",
+    "no_cgroup",
+    "lost",
+    "skew",
   ]) {
     const spec = Buffer.concat([bytes(1, "log-store"), bytes(3, allow), number(6, Number(code === "paused"))]);
+    // The metric states ride on a sending status: the metrics' own code
+    // (DrainStatus.metrics 10, DrainMetrics.code 5 and lost_minutes 3) or
+    // the clock's skew (11).
+    const metric = ["no_cgroup", "lost", "skew"].includes(code);
+    const extra = !metric
+      ? []
+      : code === "skew"
+        ? [number(11, 180), bytes(10, bytes(5, "sending"))]
+        : [bytes(10, Buffer.concat([number(3, 12), bytes(5, code)]))];
     const status = (server: string, state: string, lag = 0) =>
-      bytes(6, Buffer.concat([bytes(2, server), bytes(3, state), number(5, lag), number(6, Number(lag > 0))]));
+      bytes(
+        6,
+        Buffer.concat([
+          bytes(2, server),
+          bytes(3, metric ? "sending" : state),
+          number(5, lag),
+          number(6, Number(lag > 0)),
+          ...extra,
+        ]),
+      );
     const lag = code === "behind" ? 11 : code === "day" ? 86400 : 0;
     const info = Buffer.concat([
       bytes(1, "drn_shop"),
@@ -205,7 +315,7 @@ async function healthShots(page: Page, shoot: (page: Page, name: string) => Prom
     await page.route(rpc, (route) => route.fulfill({ contentType: "application/proto", body: bytes(1, info) }));
     await page.goto(new URL("/settings/integrations", page.url()).href);
     const fixture = page
-      .getByRole("region", { name: "Log drains" })
+      .getByRole("region", { name: "Log and metric drains" })
       .locator(".drain-row")
       .filter({ hasText: "logs.example.com" });
     await fixture.waitFor({ timeout: 15000 });
@@ -225,9 +335,9 @@ export const flow: Flow = {
   run: async (page, { origin, step, shoot }) => {
     step("open the log destination sheet from Integrations");
     await page.goto(`${origin}/settings/integrations`);
-    const section = page.getByRole("region", { name: "Log drains" });
-    await section.getByRole("button", { name: "Add log drain" }).click();
-    const form = page.getByRole("dialog", { name: "Add log drain", exact: true });
+    const section = page.getByRole("region", { name: "Log and metric drains" });
+    await section.getByRole("button", { name: "Add drain" }).click();
+    const form = page.getByRole("dialog", { name: "Add drain", exact: true });
     await form.getByLabel("Ingest URL").waitFor();
     await shoot(page, "drain-settings");
     await page.keyboard.press("Escape");

@@ -16818,12 +16818,16 @@ func (x *FleetEntry) GetConnectionRevision() int32 {
 	return 0
 }
 
-// ConnectionOtlp posts protobuf to a complete HTTP logs endpoint.
+// ConnectionOtlp sends OTLP protobuf. Over HTTP the URL is the complete logs
+// endpoint, ending in /v1/logs for metrics too. Over gRPC it's the collector's
+// address, such as https://otel.example.com:4317.
 type ConnectionOtlp struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Url           string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
-	Headers       []*DrainHeader         `protobuf:"bytes,2,rep,name=headers,proto3" json:"headers,omitempty"`
-	Uncompressed  bool                   `protobuf:"varint,3,opt,name=uncompressed,proto3" json:"uncompressed,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Url          string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
+	Headers      []*DrainHeader         `protobuf:"bytes,2,rep,name=headers,proto3" json:"headers,omitempty"`
+	Uncompressed bool                   `protobuf:"varint,3,opt,name=uncompressed,proto3" json:"uncompressed,omitempty"`
+	// How it sends: "http/protobuf", the default, or "grpc".
+	Protocol      string `protobuf:"bytes,4,opt,name=protocol,proto3" json:"protocol,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -16877,6 +16881,13 @@ func (x *ConnectionOtlp) GetUncompressed() bool {
 		return x.Uncompressed
 	}
 	return false
+}
+
+func (x *ConnectionOtlp) GetProtocol() string {
+	if x != nil {
+		return x.Protocol
+	}
+	return ""
 }
 
 // DrainHeader holds an OTLP header whose value is sealed.
@@ -17013,8 +17024,14 @@ type DrainSpec struct {
 	ReplicaKey         []byte                 `protobuf:"bytes,7,opt,name=replica_key,json=replicaKey,proto3" json:"replica_key,omitempty"`
 	ConnectionRevision int64                  `protobuf:"varint,8,opt,name=connection_revision,json=connectionRevision,proto3" json:"connection_revision,omitempty"`
 	PrivateDestination bool                   `protobuf:"varint,9,opt,name=private_destination,json=privateDestination,proto3" json:"private_destination,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Set by the planner for a drain of the organization, which has install
+	// authority: only its records carry host.id, host.arch and os.type.
+	Install bool `protobuf:"varint,10,opt,name=install,proto3" json:"install,omitempty"`
+	// Drain revision that began this uninterrupted run of metrics. A server
+	// whose metric position is from another counts no minutes lost.
+	MetricsRevision int64 `protobuf:"varint,11,opt,name=metrics_revision,json=metricsRevision,proto3" json:"metrics_revision,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *DrainSpec) Reset() {
@@ -17108,6 +17125,20 @@ func (x *DrainSpec) GetPrivateDestination() bool {
 		return x.PrivateDestination
 	}
 	return false
+}
+
+func (x *DrainSpec) GetInstall() bool {
+	if x != nil {
+		return x.Install
+	}
+	return false
+}
+
+func (x *DrainSpec) GetMetricsRevision() int64 {
+	if x != nil {
+		return x.MetricsRevision
+	}
+	return 0
 }
 
 // DrainAllow identifies a service and the placement reviewed in a plan.
@@ -18654,11 +18685,12 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\vfloating_ip\x18\x05 \x01(\bR\n" +
 	"floatingIp\x12\x12\n" +
 	"\x04cost\x18\x06 \x01(\tR\x04cost\x12/\n" +
-	"\x13connection_revision\x18\a \x01(\x05R\x12connectionRevision\"\x89\x01\n" +
+	"\x13connection_revision\x18\a \x01(\x05R\x12connectionRevision\"\xa5\x01\n" +
 	"\x0eConnectionOtlp\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12A\n" +
 	"\aheaders\x18\x02 \x03(\v2'.dockwell.resource.v1alpha1.DrainHeaderR\aheaders\x12\"\n" +
-	"\funcompressed\x18\x03 \x01(\bR\funcompressed\"=\n" +
+	"\funcompressed\x18\x03 \x01(\bR\funcompressed\x12\x1a\n" +
+	"\bprotocol\x18\x04 \x01(\tR\bprotocol\"=\n" +
 	"\vDrainHeader\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
 	"\x05value\x18\x02 \x01(\tB\x04\xc8\xf3\x18\x01R\x05value\"v\n" +
@@ -18666,7 +18698,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x16\n" +
 	"\x06tenant\x18\x02 \x01(\tR\x06tenant\x12\x18\n" +
 	"\x04user\x18\x03 \x01(\tB\x04\xc8\xf3\x18\x01R\x04user\x12 \n" +
-	"\bpassword\x18\x04 \x01(\tB\x04\xc8\xf3\x18\x01R\bpassword\"\xd5\x02\n" +
+	"\bpassword\x18\x04 \x01(\tB\x04\xc8\xf3\x18\x01R\bpassword\"\xa6\x03\n" +
 	"\tDrainSpec\x12\x1e\n" +
 	"\n" +
 	"connection\x18\x01 \x01(\tR\n" +
@@ -18679,7 +18711,10 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\vreplica_key\x18\a \x01(\fB\x04\xc8\xf3\x18\x01R\n" +
 	"replicaKey\x12/\n" +
 	"\x13connection_revision\x18\b \x01(\x03R\x12connectionRevision\x12/\n" +
-	"\x13private_destination\x18\t \x01(\bR\x12privateDestination\"\xb8\x03\n" +
+	"\x13private_destination\x18\t \x01(\bR\x12privateDestination\x12\x1e\n" +
+	"\ainstall\x18\n" +
+	" \x01(\bB\x04\xe2A\x01\x03R\ainstall\x12/\n" +
+	"\x10metrics_revision\x18\v \x01(\x03B\x04\xe2A\x01\x03R\x0fmetricsRevision\"\xb8\x03\n" +
 	"\n" +
 	"DrainAllow\x12 \n" +
 	"\venvironment\x18\x01 \x01(\tR\venvironment\x12\x18\n" +

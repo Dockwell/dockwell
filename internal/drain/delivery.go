@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -74,6 +75,22 @@ type Batch struct {
 	raw           []byte
 	ends          []int
 	Loki, Legacy  bool
+	// Metrics holds ResourceMetrics groups, each weighing its data points,
+	// cumulative in weights.
+	Metrics bool
+	weights []int32
+}
+
+// count is how many records, or data points, a range of the batch holds.
+func (b *Batch) count(start, end int) int {
+	if !b.Metrics {
+		return end - start
+	}
+	n := b.weights[end-1]
+	if start > 0 {
+		n -= b.weights[start-1]
+	}
+	return int(n)
 }
 
 // Len counts the records.
@@ -81,7 +98,7 @@ func (b *Batch) Len() int { return len(b.ends) }
 
 // Append refuses a record that would overflow the batch.
 func (b *Batch) Append(v Record) bool {
-	if b.mem == nil || b.Len() >= b.records {
+	if b.mem == nil || b.Len() >= b.records || b.Metrics {
 		return false
 	}
 	// Bound the largest representation before append can grow past the
@@ -212,7 +229,7 @@ func (o *fixedOutput) Write(p []byte) (int, error) {
 
 var errBudget = errors.New("drain memory limit reached")
 
-func (z *Compressor) encode(b *Batch, raw []byte, compress bool) ([]byte, error) {
+func (z *Compressor) encode(b *Batch, raw []byte, compress, grpc bool) ([]byte, error) {
 	if b.mem == nil {
 		return nil, errBudget
 	}
@@ -221,6 +238,11 @@ func (z *Compressor) encode(b *Batch, raw []byte, compress bool) ([]byte, error)
 		b.receipt = make([]byte, responseBytes)
 	}
 	out := fixedOutput(b.wire[:0])
+	if grpc {
+		// gRPC's message prefix: the compressed flag and the length, set
+		// once the message is written.
+		out = append(out, 0, 0, 0, 0, 0)
+	}
 	var w io.Writer = &out
 	if compress {
 		z.mu.Lock()
@@ -254,6 +276,12 @@ func (z *Compressor) encode(b *Batch, raw []byte, compress bool) ([]byte, error)
 		if err := z.w.Close(); err != nil {
 			return nil, err
 		}
+	}
+	if grpc {
+		if compress {
+			out[0] = 1
+		}
+		binary.BigEndian.PutUint32(out[1:5], uint32(len(out)-5)) //nolint:gosec // within the batch
 	}
 	return out, nil
 }
@@ -319,23 +347,54 @@ func (s *Sender) Send(ctx context.Context, b *Batch, start, end, attempt int) Re
 		}
 	}
 	compress := !s.Spec.GetOtlp().GetUncompressed()
-	payload, err := s.Zip.encode(b, b.raw[off:b.ends[end-1]], compress)
+	grpc := GRPC(s.Spec)
+	payload, err := s.Zip.encode(b, b.raw[off:b.ends[end-1]], compress, grpc)
 	if errors.Is(err, errBudget) {
 		return Result{Retry: true, Code: "limit", Wait: time.Second}
 	}
+	count := b.count(start, end)
 	if err != nil {
-		return Result{Code: "size", Rejected: end - start}
+		return Result{Code: "size", Rejected: count}
 	}
-	status, body, after := s.request(ctx, http.MethodPost, Endpoint(s.Spec), payload, compress, b.receipt)
-	res := Ack(b.Loki, status, end-start, body)
+	if grpc {
+		res := s.call(ctx, b.Metrics, payload, compress, b.receipt, count)
+		if res.Retry && res.Wait == 0 {
+			res.Wait = Delay(attempt, "", time.Now())
+		}
+		return res
+	}
+	endpoint := Endpoint(s.Spec)
+	if b.Metrics {
+		endpoint = MetricsURL(s.Spec)
+	}
+	status, body, after := s.request(ctx, http.MethodPost, endpoint, payload, compress, b.receipt)
+	res := Ack(b.Loki, status, count, body)
 	if res.Retry {
 		res.Wait = Delay(attempt, after, time.Now())
 	}
 	return res
 }
 
-// Check uses the same sender and acknowledgement as a real batch.
-func (s *Sender) Check(ctx context.Context) Result {
+// Check uses the same sender and acknowledgement as a real batch: a log
+// record, and a metric point for a drain that sends metrics.
+func (s *Sender) Check(ctx context.Context) Result { return s.CheckSources(ctx, true, false) }
+
+// CheckSources checks what a drain sends: a log record, a metric point, or both.
+func (s *Sender) CheckSources(ctx context.Context, logs, metrics bool) Result {
+	if !logs {
+		return s.checkMetrics(ctx)
+	}
+	res := s.checkLogs(ctx)
+	if metrics && res.Sent == 1 {
+		m := s.checkMetrics(ctx)
+		if m.Sent != 1 {
+			return m
+		}
+	}
+	return res
+}
+
+func (s *Sender) checkLogs(ctx context.Context) Result {
 	// A probe can be the only record on a quiet server. Let it release
 	// the compression workspace instead of retaining it until the next check.
 	defer s.Zip.Reset()
@@ -377,5 +436,6 @@ func (b *Batch) Reset(lokiProtocol, legacy bool) {
 	clear(b.raw)
 	b.raw = b.raw[:0]
 	b.ends = b.ends[:0]
-	b.Loki, b.Legacy = lokiProtocol, legacy
+	b.Loki, b.Legacy, b.Metrics = lokiProtocol, legacy, false
+	b.weights = b.weights[:0]
 }

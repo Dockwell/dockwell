@@ -496,6 +496,9 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 				h.agents.drainStatus(peer.ServerID, msg.GetDrainStatus())
 			case msg.GetStats() != nil:
 				stats := msg.GetStats()
+				if stats.GetTime() != nil {
+					h.agents.clocked(peer.ServerID, stats.GetTime().AsTime())
+				}
 				if !hello.GetFollowsPace() {
 					stats.Interval = durationpb.New(told)
 				}

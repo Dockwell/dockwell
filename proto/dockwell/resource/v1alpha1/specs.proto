@@ -3596,11 +3596,15 @@ message FleetEntry {
   int32 connection_revision = 7;
 }
 
-// ConnectionOtlp posts protobuf to a complete HTTP logs endpoint.
+// ConnectionOtlp sends OTLP protobuf. Over HTTP the URL is the complete logs
+// endpoint, ending in /v1/logs for metrics too. Over gRPC it's the collector's
+// address, such as https://otel.example.com:4317.
 message ConnectionOtlp {
   string url = 1;
   repeated DrainHeader headers = 2;
   bool uncompressed = 3;
+  // How it sends: "http/protobuf", the default, or "grpc".
+  string protocol = 4;
 }
 
 // DrainHeader holds an OTLP header whose value is sealed.
@@ -3627,6 +3631,12 @@ message DrainSpec {
   bytes replica_key = 7 [(sensitive) = true];
   int64 connection_revision = 8;
   bool private_destination = 9;
+  // Set by the planner for a drain of the organization, which has install
+  // authority: only its records carry host.id, host.arch and os.type.
+  bool install = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Drain revision that began this uninterrupted run of metrics. A server
+  // whose metric position is from another counts no minutes lost.
+  int64 metrics_revision = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // DrainAllow identifies a service and the placement reviewed in a plan.

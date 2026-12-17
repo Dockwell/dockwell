@@ -35,6 +35,7 @@ import { useMay } from "../auth/may";
 import { failoverLossWords } from "../databases/failoverLag";
 import { engineOfImage } from "../databases/useDatabases";
 import { providerDisplayName } from "../dns/dns";
+import { seriesWords } from "../drains/series";
 import { UpgradeAgentTextLink, useAgentBehind, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { useMeshWords } from "../servers/meshWords";
 import { useFleetView, useSharedFleetView } from "../servers/useFleet";
@@ -1278,10 +1279,25 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     const name = note.resource?.name ?? "";
     switch (note.reason) {
       case "drain_limits": {
-        const [host, limit] = note.names;
+        const [host, limit, what] = note.names;
         if (!host || !limit) return { key, title: note.message };
         const pace = formatDrainPace(Number(limit), i18n.locale);
-        return { key, title: t`Send logs to ${host}`, detail: t`Each server holds the key and sends up to ${pace}.` };
+        if (what === "metrics")
+          return {
+            key,
+            title: t`Send metrics to ${host}`,
+            detail: t`Each server holds the key and sends each minute.`,
+          };
+        return {
+          key,
+          title: what === "both" ? t`Send logs and metrics to ${host}` : t`Send logs to ${host}`,
+          detail: t`Each server holds the key and sends up to ${pace}.`,
+        };
+      }
+      case "drain_series": {
+        const [total, servers, hosts, apps] = note.names.map(Number);
+        if (!servers) return { key, title: note.message };
+        return { key, title: seriesWords({ total: total ?? 0, servers, hosts: hosts ?? 0, apps: apps ?? 0 }) };
       }
       case "git_hook_source_changed":
         return {

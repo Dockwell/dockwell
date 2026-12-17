@@ -28,6 +28,11 @@ import (
 type drainBinding struct {
 	Container, Server, Service, Environment, Name, Image, Change string
 	Revision, Replica                                            int
+	// Run and Written say when it was written: the agent run, and the
+	// bindings' count as it was (drainManager.stamp). A sample taken before
+	// it was written, or a rate across it, isn't this binding's.
+	Run     string `json:",omitempty"`
+	Written uint64 `json:",omitempty"`
 }
 type secretRevision struct {
 	Revision int
@@ -50,12 +55,21 @@ func (d *drainManager) bind(ctx context.Context, t container.Target, id, image s
 			return err
 		}
 	}
-	return d.store.SealLocal(filepath.Join(d.dir, "bindings", id), "binding", id, b)
+	return d.changeBinding(func() error {
+		b.Run, b.Written = d.run, d.bindings.Load()
+		return d.store.SealLocal(filepath.Join(d.dir, "bindings", id), "binding", id, b)
+	})
+}
+
+// readBinding opens a container's binding, as long as it's no bigger than
+// any real one: a bigger file is damaged, and isn't read.
+func (d *drainManager) readBinding(id string, b *drainBinding) error {
+	return d.store.OpenLocalAtMost(filepath.Join(d.dir, "bindings", id), "binding", id, drain.MaxBindingFile, b)
 }
 
 func (d *drainManager) unbind(id string) {
 	if safeDrainID(id) {
-		_ = os.Remove(filepath.Join(d.dir, "bindings", id))
+		_ = d.changeBinding(func() error { return os.Remove(filepath.Join(d.dir, "bindings", id)) })
 	}
 }
 
@@ -64,7 +78,7 @@ func (d *drainManager) archiveBinding(id, dir string) error {
 		return nil
 	}
 	var b drainBinding
-	if err := d.store.OpenLocal(filepath.Join(d.dir, "bindings", id), "binding", id, &b); err != nil {
+	if err := d.readBinding(id, &b); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
@@ -261,7 +275,7 @@ func (d *drainManager) sources(ctx context.Context, spec *r.DrainSpec, seen *dra
 		}
 		seen.live[c.ID] = true
 		var b drainBinding
-		err := d.store.OpenLocal(filepath.Join(d.dir, "bindings", c.ID), "binding", c.ID, &b)
+		err := d.readBinding(c.ID, &b)
 		// A foreign container normally has no binding. A missing binding
 		// for a previously read source is an ambiguous inventory.
 		if err != nil && (seen.tracked[c.ID] != nil || !errors.Is(err, fs.ErrNotExist)) {
@@ -299,7 +313,7 @@ func (d *drainManager) sources(ctx context.Context, spec *r.DrainSpec, seen *dra
 				}
 				seen.archived[k.ContainerID] = true
 				var b drainBinding
-				if err := d.store.OpenLocal(k.BindingPath(), "archive", k.ContainerID, &b); err != nil {
+				if err := d.store.OpenLocalAtMost(k.BindingPath(), "archive", k.ContainerID, drain.MaxBindingFile, &b); err != nil {
 					if !errors.Is(err, fs.ErrNotExist) || seen.trackedArchive(k.ContainerID) {
 						ambiguous = true
 					}
