@@ -1,274 +1,358 @@
-# 0142. Going back after a fleet Docker upgrade
+# 0142. A way back after a fleet Docker upgrade: a recovery kit first
 
 - Status: Proposed
 - Date: 2026-12-17
+- Revised: 2026-12-17, after review round 1: no automated in-place Go back in these slices. What ships is a recovery kit (both package sets staged and authenticated, two tested offline commands, a read-only report of what going back would risk) and a CI harness that records what a round trip keeps, before any button.
 
 ## Context
 
-[ADR 0140](0140-fleet-docker-upgrades-and-ssh-key-rotation.md) made Docker upgrades a fleet action and refused any downgrade. Its section 4 left one door open: "A manual Go back may come in a later slice, only for version pairs the project has tested as compatible. It would also need the storage driver and snapshotter verified unchanged, every package for the earlier version cached, and a recent backup of the affected volumes. Anything else says it can't go back." This record decides that slice.
+[ADR 0140](0140-fleet-docker-upgrades-and-ssh-key-rotation.md) made Docker upgrades a fleet action and refused any downgrade. Its section 4 left one door open: "A manual Go back may come in a later slice, only for version pairs the project has tested as compatible. It would also need the storage driver and snapshotter verified unchanged, every package for the earlier version cached, and a recent backup of the affected volumes. Anything else says it can't go back."
 
-What exists on main today:
+The first draft of this record proposed that Go back: a tested list of version pairs, kept packages, 17 preconditions, and the upgrade's runner run in the other direction. The review showed that Docker and containerd themselves change and delete state when an engine starts, in ways no precondition Dockwell can check before the restart would catch. This revision decides what can be made safe now.
 
-- **The upgrade's receipt** lives in the agent's data folder, at `engine-upgrades/engine-<hash of the change ID>/receipt` (`internal/agent/docker_upgrade.go`). It holds the reviewed `HostDockerUpgrade`: the install kind and repository, `from` and `to`, the pinned package transaction, the container record by Engine ID, the volumes, and the storage driver and snapshotter read before the install. An `active` marker keeps the server held across agent restarts.
+### What exists on main
+
+- **The upgrade's receipt** lives in the agent's data folder, at `engine-upgrades/engine-<hash of the change ID>/receipt` (`internal/agent/docker_upgrade.go`). It holds the reviewed `HostDockerUpgrade`: the install kind and repository, `from` and `to`, the pinned transaction, the container record by Engine ID, the volume names, and the storage driver and snapshotter read before the install. An `active` marker keeps the server held across agent restarts.
 - **The package rules** (`internal/agent/updates/docker.go`, `docker_dnf.go`):
-  - apt pins each package with `name=version`, simulates the exact command twice, refuses any removal (`--no-remove`) and any package outside the permitted set, and refuses a version that would go backwards (`dpkg --compare-versions … gt`).
-  - dnf downloads the exact pins with `--downloadonly` at apply, then simulates and installs `--cacheonly`, with the unit's name as the transaction's comment. The dnf5 branch (`t3/1232-dnf5`, PR #1239) extends this to Fedora's dnf5.
-  - Nothing keeps the packages of the version that was replaced. apt's cache may hold them, until something cleans it. dnf's staged RPMs are the new ones.
-- **When the engine doesn't come back,** the step fails and the server stays held. It shows the engine's last journal lines and a command to go back by hand: `apt-get install --allow-downgrades docker-ce=… docker-ce-cli=… containerd.io=…` (`recoveryCommand`), or `dnf history undo <id>` only when the last history entry carries this unit's comment (`DockerRecovery`). `docs/fleet.md` tells the person to check backups and storage before considering it.
-- **Release hold** (`ManageDockerUpgrade`, action `release`, audited as `docker_upgrade.manage`) verifies the receipt, an ended transaction, the engine version, the storage driver and snapshotter, and every recorded container ID. It accepts either the requested version or the recorded original after manual recovery.
-- **Storage moves** (`internal/docker/upgrade.go`): `StorageMoves` lists the version moves known to drop a driver (devicemapper and aufs at 25, overlay at 29). `CheckStorage` refuses them before the install. `NewestTested` is 29.
-- **Backups of volumes** ([ADR 0033](0033-backups-of-volumes-and-databases.md)) copy a Dockwell volume to a plain `.tar.gz`, or dump a known database, and can be restored. Volumes Dockwell doesn't manage have no backup in Dockwell.
-- **Root changes** take `STEP_UP_ACTION_APPLY_ROOT_CHANGE`, whose target is `changeID:fingerprint` since #1236 ([ADR 0140's amendment](0140-fleet-docker-upgrades-and-ssh-key-rotation.md#amendment-for-root-changes)).
+  - apt pins each package as `name=version`, simulates the exact command twice, refuses any removal and any package outside the permitted set, and refuses a version that would go backwards.
+  - dnf downloads the exact pins with `--downloadonly` at apply, then installs `--cacheonly`, with the unit's name as the transaction's comment. The dnf5 branch (`t3/1232-dnf5`, PR #1239) extends this to Fedora.
+  - Nothing keeps the packages of the version that was replaced.
+- **When the engine doesn't come back,** the step fails, the server stays held, and the step shows `DockerUpgradeProgress.recovery`:
+  - on apt, `apt-get install --allow-downgrades docker-ce=… …` against the repository (`recoveryCommand`);
+  - on dnf, `dnf history undo <id>` when the last history entry carries this unit's comment (`DockerRecovery`).
 
-What Docker and containerd promise, and don't:
+  Both depend on a repository that may have withdrawn the version since. dnf can't undo a transaction whose packages it can no longer fetch, and the dnf5 branch counts only `Upgrade` entries when it reads history ([docker_dnf.go at 0976e5b4f](https://github.com/Dockwell/dockwell/blob/0976e5b4faf867dd8b5269cf021f678cfa65116e/internal/agent/updates/docker_dnf.go#L425-L459)).
+- **Holds and release** (`internal/revision/docker_run.go`, `internal/agent/unfinished.go`):
+  - A held server's hold belongs to its upgrade change. Control admission (`checkEngineHolds`) and the agent's reservation (`reserveEngine`) refuse any second change on it.
+  - When only apps' health fails, the runner releases the engine so a fixing deploy can run (ADR 0140's slice 1 amendment).
+  - **Release hold** checks the receipt, an ended transaction, the engine's version, the driver and snapshotter, and every recorded container ID. It doesn't check images or volumes.
+- **The agent's RPC adapter** (`internal/control/agentapi/calls.go`) treats only `start`, `release` and `seal` as writes.
+- **Storage moves:** `docker.StorageMoves` lists aufs and devicemapper at 25 and overlay at 29. Docker's own record differs (below).
+- **The Docker client** (`internal/docker`) negotiates at most API 1.47 for ordinary calls. It uses 1.48 and 1.49 for image archives, and mesh admission checks 1.50. `HostConfig` doesn't decode `AutoRemove`.
+- **Backups of volumes** ([ADR 0033](0033-backups-of-volumes-and-databases.md)). The manifest (`internal/backup/backup.go`) records:
+  - the volume by name only;
+  - `OneDatabase` for a dump of one database in a shared server;
+  - `Changed`, the count of files that changed while they were read.
 
-- **Docker promises no downgrade.** Its install pages show how to install a chosen version, and its daemon and storage pages describe upgrades only. Nothing says an older engine can read what a newer one wrote under `/var/lib/docker`.
-- **Live restore holds across patch releases only.** "Live restore is only supported when installing patch releases (`YY.MM.x`), not for major (`YY.MM`) daemon upgrades." And: "If you skip releases during an upgrade, the daemon may not restore its connection to the containers." ([Docker docs, live restore](https://docs.docker.com/engine/daemon/live-restore/)).
-- **The image store hides what the other store holds.** "The containerd image store is the default storage backend for Docker Engine 29.0 and later on fresh installations." An upgraded install keeps overlay2 until someone turns the containerd store on. When they do, "existing images and containers from the overlay2 driver remain on disk but become hidden", and they "reappear if you switch back" ([Docker docs, containerd image store](https://docs.docker.com/engine/storage/containerd/)). So a switch in either direction makes containers disappear from the engine's view without deleting them.
-- **An unknown key in `daemon.json` stops the engine.** `dockerd --validate` reports "the following directives don't match any configuration option: unknown-option" with exit code 1, and a daemon that finds a conflict between its flags and the file "fails to start" ([dockerd reference](https://docs.docker.com/reference/cli/dockerd/)). A key that a newer engine accepts, written while it ran, can keep an older engine from starting at all.
-- **containerd supports going forward only.** Its `RELEASES.md` says "Upgrades are supported for sequential minor releases", "Patch releases are always backward compatible with their minor version", and "There are no compatibility guarantees with upgrades to _major_ versions". It says nothing about downgrades. Storage and snapshot formats are "Not Covered": "Between upgrades of subsequent, _minor_ versions, we may migrate these formats." Its configuration "is automatically migrated to the latest version on each startup", and "Migrating a configuration to the latest version will limit the prior versions of containerd" ([containerd RELEASES.md](https://github.com/containerd/containerd/blob/main/RELEASES.md)).
-- **Engine 29 raised the API's minimum to 1.44** (Docker 25). An engine still serves older API versions down to its minimum, with each version's own defaults.
+  So a backup can be partial, or of an earlier volume that had the same name.
+- **Passkeys.** `ApplyChange` asks for `STEP_UP_ACTION_APPROVE_CHANGE` for a Docker upgrade, bound to `changeID:fingerprint` ([ADR 0140's amendment](0140-fleet-docker-upgrades-and-ssh-key-rotation.md#amendment-for-root-changes) and #1236). That action "also stands for applying a change that gives something as much as root".
+- **The CLI can't plan an upgrade.** No CLI credential may, so `dockwell servers upgrade-docker` hands its choices to the panel (`internal/cli/apicli/flow.go`).
 
-So a Go back is safe only where Dockwell has shown it to be, for a named pair of versions, on a named distribution, with the state the newer engine wrote kept to what that test covered.
+### What Docker and containerd do when an engine starts
+
+- **Docker 28.5.2 deletes containers set to remove themselves.** On start, `restore()` queues a container with `HostConfig.AutoRemove` for removal "if live-restore is disabled or if the container has already exited". It then calls `containerRm` with `ForceRemove: true, RemoveVolume: true`, which deletes the container's writable layer and its anonymous volumes ([moby daemon.go at v28.5.2](https://github.com/moby/moby/blob/v28.5.2/daemon/daemon.go)). Any engine restart, upgrade or downgrade, can trigger this. An engine change that also replaces containerd ends every task, so `--rm` containers go even with live restore on.
+- **Docker 29.1.3 rewrites every container's configuration as it starts.** `restore()` backfills the image platform, migrates restart policies and network modes, renames a fluentd option, and then calls `checkpointAndSave` for every container, whatever client API made it ([moby daemon.go at docker-v29.1.3](https://github.com/moby/moby/blob/docker-v29.1.3/daemon/daemon.go#L336-L388), [container.go](https://github.com/moby/moby/blob/docker-v29.1.3/daemon/container/container.go#L193-L233)). An API ceiling on Dockwell's client can't prevent it.
+- **Docker 29.0 names a network feature that breaks on downgrade:** "If Docker is downgraded to a version that does not have this support the network will become unusable" (moby/moby#50114, [Engine 29 release notes](https://docs.docker.com/engine/release-notes/29/)).
+- **containerd 2.x migrates and deletes its old layout.** The `v1` schema's version 4 migration, `migrateSandboxes`, "moves sandboxes from root bucket into v1 bucket". It then deletes every non-`v1` namespace bucket at the root, whether or not it held sandboxes ([containerd migrations.go at v2.1.5](https://github.com/containerd/containerd/blob/v2.1.5/core/metadata/migrations.go#L173-L252)). containerd's `RELEASES.md` promises upgrades only: "Upgrades are supported for sequential minor releases", "There are no compatibility guarantees with upgrades to _major_ versions". It lists storage and snapshot formats as not covered: "we may migrate these formats" ([RELEASES.md](https://github.com/containerd/containerd/blob/main/RELEASES.md)).
+- **An engine version doesn't fix its containerd.** `docker-ce` 29.1.3 for Debian 12 depends on `containerd.io (>= 1.7.27)` (Docker's `Packages` index for bookworm), so one engine release runs on containerd 1.7 or 2.x.
+- **The containerd image store hides the other store's data.** It became "the default for fresh installs" in Engine 29.0, but not for daemons with `userns-remap`, and it could be turned on before 29. When it's on, "existing images and containers from the overlay2 driver remain on disk but become hidden", and they "reappear if you switch back" ([containerd image store](https://docs.docker.com/engine/storage/containerd/)).
+- **Live restore holds across patch releases only** ([live restore](https://docs.docker.com/engine/daemon/live-restore/)).
+- **An unknown key in `daemon.json`** fails `dockerd --validate` with "the following directives don't match any configuration option". A conflict between the file and the service's flags makes the daemon fail to start ([dockerd reference](https://docs.docker.com/reference/cli/dockerd/)). `--validate` shows the file parses. It doesn't show that the daemon starts.
+- **The API's minimum moved twice.** Engine 29.0 to 29.2 need API 1.44 or later. 29.3 lowered it to 1.40 ([Engine 29 release notes](https://docs.docker.com/engine/release-notes/29/), [API version matrix](https://docs.docker.com/reference/api/engine/)). The daemon's own `/version` says its minimum.
+- **Storage drivers were removed earlier than Dockwell's table says.** aufs and the legacy `overlay` driver were removed in 24.0, and devicemapper in 25.0 ([deprecated features](https://docs.docker.com/engine/deprecated/)).
+
+So an engine that starts can delete containers and volumes, rewrite every container's configuration, and migrate containerd's store past what an earlier containerd reads. It does this before any check Dockwell runs after the restart, and none of it shows in the storage driver's name.
 
 ## Decision
 
-### 1. When Go back is offered
+### 1. No automated in-place Go back in these slices
 
-**Go back undoes one Docker upgrade on one server, and nothing else.** It takes the engine from the receipt's `to` back to its `from`, with the same package set the upgrade changed. It's offered only when every one of these holds:
+- **Dockwell doesn't offer a Go back button, plan or step for Docker.** A plan's promise is that what it says happens is what happens. For going back, Dockwell can't keep that promise: the evidence above shows the engine and containerd deleting and rewriting state as they start, and no list of version numbers says which state a given server holds.
+- **What ships instead is a recovery kit,** which amends ADR 0140's failure path:
+  - both complete package sets, staged and authenticated before the upgrade stops anything (section 2);
+  - two tested offline commands on a held step, forward and back, each with its warning (section 3);
+  - a read-only report of what going back would risk, from the agent's own inventory (section 4);
+  - stricter holds and release (section 5).
+- **Then a CI harness** that upgrades and goes back on exact package builds, and records what survives (section 7). It produces evidence, not a feature.
+- **An automated Go back stays possible later,** under the conditions in section 8, in a record of its own that cites the harness's evidence.
 
-1. **The upgrade was Dockwell's,** with a receipt made by an agent that has this record's slice 1, so it kept the earlier packages and their checksums (section 2).
-2. **The engine still runs exactly what that upgrade installed,** by version and by package pins. An engine upgraded again since, by Dockwell or by hand, can only go back from its latest Dockwell upgrade.
-3. **The upgrade's step ended with the engine answering:** `ready`, a failed health check on apps, or a held server whose engine answers. A held server whose newer engine never answered is out of scope here (open question 2).
-4. **Within the Go back window,** 14 days from the engine's readiness after the upgrade (open question 1). The longer a newer engine runs, the more state it writes that an older one has to read.
-5. **The pair is on Dockwell's tested list** for this server, below.
-6. **Every precondition in section 3 passes,** as the agent checks them.
+### 2. Both package sets, staged and authenticated
 
-**The tested list.** The agent build carries `internal/docker/goback_pairs.json`, embedded and read by `docker.GoBackPair`. Each row is one tested pair:
+**At apply, before anything stops,** the agent stages two complete package sets in the receipt's folder, `kit/earlier/` and `kit/target/`:
 
-| Field | Example | Meaning |
+- **earlier:** every package the transaction changes, at its installed version;
+- **target:** the same packages at the reviewed pins, plus any package the transaction adds.
+
+It does this after its last check of the plan and before the receipt says `installing`. If either set can't be staged and authenticated in full, the step refuses with nothing stopped or installed: "Dockwell couldn't keep Docker 28.5.2's packages on web-1, so nothing was installed. Check the repository, then plan again." The plan says beforehand that the kit is kept, with its size. The fingerprint covers that, so a staging failure can't quietly change what was reviewed (open question 1).
+
+**Authentication, bound to the reviewed manifest.** Each package's entry in `kit/manifest.json` records:
+
+- its name, version, architecture and size;
+- the repository it came from, by host, suite or repository ID, and the index it was listed in;
+- the key that signed that index or the package: on apt, the `InRelease` signer's fingerprint; on dnf, the RPM signature's key ID, among the repository's `gpgkey`s;
+- its SHA-256, from the signed index (apt's `Packages`, dnf's `primary.xml`), and the file's own SHA-256, which must equal it.
+
+A version listed by more than one origin, or by an origin other than the one apt or dnf installed from, is refused. So is a file whose digest or signature doesn't match. The manifest's own SHA-256 goes into the receipt and the step's progress before the install. The pins in the manifest must equal the reviewed transaction's `installed` and `available`, or the step refuses. Files are fetched by the package manager's own downloader (`apt-get download`, `dnf download`), into a root-owned folder, 0700, with files 0600. A package already gone from its repository can still come from `/var/cache/apt/archives` or dnf's cache, if its digest equals the signed index's entry. Nothing is staged on trust alone.
+
+**Space, per filesystem.** The two sets take about 95 MB each for `docker-ce` with containerd and its plugins (the newest Debian 12 set in Docker's repository sums to 94 MB). Checking a set also unpacks the earlier `dockerd` and `containerd`, about as much again, in a scratch folder on the same filesystem. Before staging, the agent reserves the total on the filesystem holding its data folder, and leaves 5% of that disk free as ADR 0033 does. Without the room, the plan says so and can't be applied: "Upgrading Docker on web-3 needs 280 MB free on /var to keep the way back, and has 120 MB."
+
+**Retention.** The kit stays:
+
+- through the upgrade, any hold, and the release of that hold;
+- for 14 days after the later of the step's end and the release.
+
+Cleanup is the agent's, and checks first that no receipt using the kit is active or held, so it never removes a kit a server may still need. A later Docker upgrade on the server keeps its own kit, and the older kit goes once its own 14 days end. Each removal is on the server's Activity.
+
+**What the upgrade installs doesn't change.** ADR 0140's transaction still installs the reviewed pins from the repository. The kit's target set comes from the same signed index, so its digests are those of what was installed, and slice 2 checks that after the install.
+
+### 3. Two tested offline commands on a held step
+
+When an upgrade step fails and the server stays held, the step shows two commands in place of today's single `recovery` line. Each has absolute paths to the kit's files and uses the low-level package tool, so no repository, mirror or network can change what it installs:
+
+- **Forward,** to finish the upgrade:
+
+  `dpkg --force-confold -i /var/lib/dockwell/agent/engine-upgrades/engine-3f9c…/kit/target/containerd.io_2.2.0-1~debian.12~bookworm_amd64.deb /var/lib/dockwell/agent/engine-upgrades/engine-3f9c…/kit/target/docker-ce_5%3a29.1.3-1~debian.12~bookworm_amd64.deb …`
+
+  On dnf: `rpm -Uvh /var/lib/dockwell/…/kit/target/docker-ce-29.1.3-1.el9.x86_64.rpm …`
+- **Back,** to reinstall the earlier packages:
+
+  `dpkg --force-confold -i /var/lib/dockwell/…/kit/earlier/containerd.io_1.7.28-1~debian.12~bookworm_amd64.deb /var/lib/dockwell/…/kit/earlier/docker-ce_5%3a28.5.2-1~debian.12~bookworm_amd64.deb …`
+
+  On dnf: `rpm -Uvh --oldpackage /var/lib/dockwell/…/kit/earlier/….rpm …`
+
+Each command:
+
+- names every file in its set, in one transaction, and nothing else;
+- is preceded on the step by `sha256sum -c /var/lib/dockwell/…/kit/manifest.sha256`, which checks the files against the manifest;
+- is generated by one function from the manifest, and exercised by the harness (section 7) on every fixture: forward after a failed start, back after an upgrade, both with the network cut.
+
+**The back command carries its warning,** above it, and isn't shown without it: "Going back may leave containers, networks or volumes unreadable. On web-1, Dockwell found these at risk:", followed by the report's lines (section 4).
+
+**When the back command isn't offered:**
+
+- when the upgrade added a package, as a `docker.io` point release does when it splits one: reinstalling the earlier set leaves the new package in place, and Dockwell hasn't shown that's safe. The step says so: "Docker 20.10.24 added containerd-shim on web-1, so Dockwell has no command back."
+- when the kit isn't complete or no longer matches its manifest.
+
+The forward command is always offered while the kit is complete.
+
+**Copies on the server.** The agent writes both commands, with the warning and the report as text, into `kit/README` (0600, root). They can be read on the server when the control plane is away, as when the control server's own Docker failed (ADR 0140 section 6).
+
+**The server stays held.** Running either command is a person's act, outside Dockwell. **Release hold** then checks what's there (section 5).
+
+### 4. What going back would risk: a read-only report
+
+The agent builds the report from its own inventory. It shows on the held step, and on the server's Docker card for as long as the kit is kept. It has one line per risk, each naming the server and the object. It offers no button that removes, switches or rewrites anything. Its only action is **Back up now**, for Dockwell's own volumes.
+
+| Risk | How the agent finds it | Line, for example |
 | --- | --- | --- |
-| `distribution` | `debian:12` | `ID` and the major of `VERSION_ID` from `os-release` |
-| `architecture` | `amd64` | The package architecture the test ran on |
-| `install` | `docker-ce` | `docker-ce`, `docker.io` or `moby-engine` (ADR 0140's `DockerInstall.kind`) |
-| `engine` | `28.5` to `29.1` | Engine major and minor, from and to |
-| `containerd` | `1.7` to `2.1` | containerd major and minor, from and to, as the two package sets carry them |
-| `storage` | `overlay2`, `overlayfs` | The driver and, where the containerd store is on, the snapshotter, each tested |
-| `build_cache` | `kept` or `remove` | Whether the older engine read the newer engine's build cache in the test |
-| `test` | `TestDockerGoBackOnRealDocker/debian-12-docker-ce-28.5-29.1` | The subtest that proves the row |
-| `fixture` | `5:28.5.2-1~debian.12~bookworm`, `5:29.1.3-1~debian.12~bookworm` | The exact package versions the test used |
+| A container set to remove itself | `HostConfig.AutoRemove`, which `internal/docker` will decode | "report-job is set to remove itself, so Docker deletes it and its anonymous volumes when it starts again." |
+| An anonymous volume | A volume with no name given, mounted by one container | "An unnamed volume of report-job holds 1.2 GB and goes if report-job is removed." |
+| A network using a newer-only feature | Each network's driver, IPAM and options, against a table in the agent build of features and the engine release that added them, starting with 29.0's moby/moby#50114 | "Network shop_backend uses a subnet setting Docker 28.5 doesn't have, so it can't be used after going back." |
+| The containerd image store | `driver-type` `io.containerd.snapshotter.v1`, with the snapshotter's name, before and now | "Docker on web-1 uses the containerd image store. An engine using overlay2 hides every image and container in it." |
+| A containerd major change | The earlier and target `containerd` versions in the kit | "containerd moved from 1.7 to 2.2 on web-1. containerd 2 migrates its store, and containerd 1.7 can't read it." |
+| Every container's configuration rewritten | The target engine's major, from the table above | "Docker 29.1 rewrote every container's settings when it started. Dockwell hasn't shown that Docker 28.5 reads them." |
+| User namespaces, data root and cgroup driver | `SecurityOptions` (`name=userns`), `DockerRootDir`, `CgroupDriver`, before and now | "Docker on web-1 keeps its data in /srv/docker and remaps users. Going back reads both as they are now." |
+| Service flags and configuration | Dockwell's service-source checks (`internal/resource/dockerdaemon`): `dockerd`'s effective `ExecStart` with every systemd drop-in, `containerd --config`, and the files each reads | "A drop-in on web-1 starts dockerd with --feature-x, which Docker 28.5 doesn't accept." |
+| `daemon.json` and `config.toml` | The earlier `dockerd --validate --config-file` and `containerd --config <file> config dump`, unpacked from the authenticated kit into a scratch folder and run as checks only, with no network and no access to Docker's data | "daemon.json parses for Docker 28.5. That doesn't show Docker 28.5 starts with it." |
+| Backups | Each volume on the server, against the rule below | "pgdata on web-1 has no whole-volume backup since 16 Dec." with **Back up now** |
+| No recorded round trip | The harness's evidence for these exact builds and profile (section 7) | "Dockwell has no record of going back from these exact Docker builds on Debian 12." |
 
-- **Patch levels.** A row covers every patch release of both minors. containerd promises patch releases stay compatible within their minor. Docker makes no such promise, so this is Dockwell's bet, kept honest by CI running each row on the newest patch of both minors. A patch release found to break a row gets an `except` entry naming the version, and that version is then treated as untested.
-- **What proves a row.** The real-Docker round trip in section 7, run for every row in CI's Docker job. A row without its subtest, or a subtest that skips, fails the job. A unit test (`TestGoBackPairsHaveTests`) checks that every row names a subtest and fixture versions that the fixture scripts fetch.
-- **Who adds a row.** A maintainer, by pull request, with the fixture versions added to `scripts/docker-upgrade-fixture.sh` or `scripts/docker-upgrade-dnf-fixture.sh`. A row is never added by hand without its test passing in that pull request's CI.
-- **How it's kept current.** When `docker.NewestTested` moves to a new major, the same pull request adds rows from each minor that Dockwell has upgraded from in the last 90 days to the new one, on Debian 12, Ubuntu 24.04 and AlmaLinux 9. Other distributions get rows when someone asks and adds a fixture. The list ships with the agent, so an agent offers only the pairs its own release was tested with. The plan says which: "Tested by Dockwell 0.24 on Debian 12".
-- **Never across a containerd major,** whatever a row says: containerd makes no promise for a major upgrade, so a row whose containerd moves from 1.x to 2.x is refused by `TestGoBackPairsHaveTests` unless its test also covers the containerd store and the build cache on that distribution. Rows like this are the ones most worth having, as Engine 29 brings containerd 2, so the rule asks for more proof, not none.
+**Backups count only as whole-volume coverage of the volume as it is now.** For each local volume, the report states the latest backup that is all of these:
 
-**Where the pair isn't listed,** Go back isn't offered, and the server's Docker card says why in one line: "Going back from Docker 29.1 to 28.5 hasn't been tested on Rocky 9." Its action is **Check again**, which reads the list from the agent after an agent upgrade.
+- **whole:** an archive of the volume with no file that changed while it was read (`Changed` 0), or a known database's dump of every database (not `OneDatabase`);
+- **of this volume:** its manifest records the volume's `CreatedAt`, slice 1's addition, and it equals the volume's now. A volume made again under the same name has no backup until a new one is taken;
+- **verified:** the file is present and hashes to its manifest's SHA-256, and no restore drill of it has failed ([ADR 0068](0068-restore-drills.md)).
 
-### 2. Keeping the way back, at upgrade time
+The line gives its age: "pgdata: whole backup from 16 Dec, 09:40, 2 days old." A partial dump, a copy with changed files, or a backup of an earlier volume of the same name is named as not covering it. **Back up now** opens ADR 0033's backup for a Dockwell volume. A volume Dockwell doesn't manage says "No backup in Dockwell", with nothing to click.
 
-Slice 1 changes the upgrade (ADR 0140) so that a Go back is possible later.
+**What the report doesn't do.** It doesn't decide or block anything. It's what a person needs to judge the back command, gathered where they'll read it. Every risk Dockwell can find gets a line. Some risks have none, and the report says so at its foot: "Other changes the newer engine made may not show here."
 
-- **The earlier packages are kept.** Before the install, after the plan's final check and before the receipt says `installing`, the agent fetches each package the transaction replaces, at its installed version, into the receipt's folder (`kept/`, mode 0700, files 0600).
-  - apt: `apt-get download name=version` for each, from the repository apt installed it from. apt checks each file against the signed `Packages` index as it downloads. Where the repository no longer has the version, the file in `/var/cache/apt/archives` is used, if its SHA-256 matches the one the signed index still lists for that version (`apt-cache show name=version`). With neither, nothing is kept for that package.
-  - dnf: `dnf download` of each installed NEVRA, checked against the repository metadata's checksum and the RPM's own signature (`rpm -K`).
-  - The SHA-256 of each kept file, its name, version, architecture and size go into the receipt and into `HostDockerUpgrade.kept` (section 6).
-- **Room first.** The kept files need their size plus 5% of the disk free, as ADR 0033's backups do. Without the room, or with any package not kept, the upgrade still runs, and its plan says so: "Going back won't be possible on web-3: 190 MB is needed to keep Docker 28.5.2's packages." The fingerprint covers it.
-- **The kept files go** when the window closes, when a later Docker upgrade on the server replaces the receipt's `to`, or when a Go back ends `ready`. The agent removes them on its own and says so on the server's Activity.
-- **Dockwell's containers stay readable by the earlier engine during the window.** While a window is open, the agent's Docker client creates and updates containers, networks and volumes through the earlier engine's API version, recorded in the receipt (`from_api`). The newer engine serves it, with that version's defaults. The client already gates its features by version, from `MinAPIVersion` 1.41 to `MaxAPIVersion` 1.47 and the image archive's 1.48 and 1.49 (`internal/docker`), so it behaves as it would on the earlier engine, and a container made that way only uses options the earlier engine knows. Below API 1.44 that isn't possible on Engine 29 and later, so a move from an engine older than 25 to 29 or later offers no Go back, and the plan says so.
+### 5. Holds and release
 
-### 3. Preconditions, each checked by the agent
+- **The kit never releases or moves a hold.** It belongs to the upgrade's change and step, and makes no second change. Its staging is part of `start`, a write the agent adapter already treats as one. The report is a read (`kit`), with the same capability and control-store checks as `plan`.
+- **Integrity failures stay held, apart from app failures.** The runner releases a server whose engine and identities check out while apps fail, so a deploy can fix them, as today. A server stays held for any of:
+  - an active transaction or an unreadable receipt;
+  - an engine that doesn't answer, or runs neither version of the kit;
+  - a changed driver, snapshotter, data root or user namespace setting;
+  - a missing or replaced container ID, image ID or volume;
+  - a kit whose files no longer match its manifest while the hold stands.
 
-The agent checks every precondition when Go back is planned, again when its step starts, and again just before the package transaction. Each failure has its own state, one line, and one fix. The plan lists every failing state, not only the first.
+  The step says which, apart from any app failure.
+- **Release verification adds images and volumes.** Before the install, the receipt records every image ID and every volume's name and `CreatedAt` (`HostDockerUpgrade.identities`). **Release hold** checks that each is still there, beside the container IDs. A volume made again under its name fails the check.
+- **After a person ran the back command,** **Release hold** accepts the earlier version only if every package of the earlier set is installed at its pin, as `dpkg-query` or `rpm -q` says. The same goes for the target set after the forward command. A mix of the two sets stays held.
+- **ADR 0140's other rules stay:** `FleetDockerUpgrade`'s failover pause, the wave constraints, the control server last, and protected primaries left to their supervisor.
 
-| State | Check | What the server says | Fix |
-| --- | --- | --- | --- |
-| `untested_pair` | The pair, distribution, architecture, install kind, driver and snapshotter are on the list | "Going back from Docker 29.1 to 28.5 hasn't been tested on Rocky 9." | **Check again** after an agent upgrade |
-| `window_closed` | Within 14 days of the upgrade's engine readiness | "Going back closed on 30 Dec, 14 days after the upgrade." | None in Dockwell. The card links to the manual command (section 8) |
-| `engine_moved` | `/version` and the installed package versions equal the receipt's `to` pins | "Docker on web-1 runs 29.1.4, not 29.1.3 as the upgrade left it." | **Go back from the latest upgrade**, where that was Dockwell's |
-| `storage_changed` | `Driver` and `driver-type` equal both the receipt's before-upgrade values and the engine's now | "Docker on web-1 now uses the containerd image store. Going back would hide its images and containers." | Switch the store back in Docker settings, then **Check again** |
-| `packages_missing` | Every kept file is present, or the version is still in the repository | "docker-ce 5:28.5.2 isn't kept on web-1 and its repository no longer has it." | **Add a repository** that carries it, then **Check again** |
-| `checksum_mismatch` | Every kept or downloaded file's SHA-256 equals the receipt's | "The kept containerd.io package on web-1 doesn't match the checksum taken at the upgrade. Dockwell won't install it." | **Download again**, which fetches it from the repository and checks it against the same checksum |
-| `engine_config_refused` | The earlier `dockerd`, unpacked from the kept package into a scratch folder (`dpkg-deb -x` or `rpm2cpio`), runs `--validate --config-file /etc/docker/daemon.json` and exits 0 | "Docker 28.5 doesn't accept the setting `firewall-backend` in daemon.json on web-1." | Remove the setting in **Docker settings**, then **Check again** |
-| `containerd_config_refused` | The earlier `containerd`, unpacked the same way, runs `config dump --config /etc/containerd/config.toml` (or the package's own copy, where dpkg or rpm will put it back) and exits 0 | "containerd 1.7 can't read config.toml on web-1, which containerd 2.1 rewrote." | **Restore config.toml** from the copy the receipt kept before the upgrade (section 4) |
-| `created_since` | Every container, network, volume and image created after the upgrade's engine readiness is Dockwell's and was made through `from_api` | "Container metrics-agent was created by Docker 29.1 on web-1, outside Dockwell. Docker 28.5 may not read it." | Remove it, then **Check again** |
-| `build_cache` | The row says `kept`, or the server has no build cache | "Docker 28.5 wasn't tested with Docker 29.1's build cache." | **Remove build cache** (ADR 0107's reviewed plan), then **Check again** |
-| `plugin` | No managed plugin (`docker plugin ls`) exists | "Plugin rclone is installed on web-1. Dockwell doesn't go back with managed plugins." | Remove the plugin, then **Check again** |
-| `swarm` | The engine is in no Swarm | "Docker on web-1 has joined a Swarm since the upgrade." | Leave the Swarm, then **Check again** |
-| `plugin_volume` | Every volume uses the `local` driver (ADR 0140's rule) | "Volume media uses the nfs plugin and might not mount after the restart." | Move it to a local volume, then **Check again** |
-| `no_backup` | Each local volume has a finished backup taken after the upgrade's engine readiness (ADR 0033), or is in the plan's accepted list | "pgdata on web-1 has no backup since the upgrade." | **Back up now**, or, for a volume Dockwell can't back up, **Go back without a backup** (section 5) |
-| `no_room` | Room for the unpacked binaries, a fresh download where needed, and the receipt | "Going back on web-1 needs 240 MB free and has 90 MB." | Free space, then **Check again** |
-| `held` | No other change holds the server, and no build runs (ADR 0122) | "web-1 is held by the change Upgrade agent on pool:web." | Wait, or open that change |
-| `agent_old` | The agent has the `docker_go_back` capability | "The agent on web-1 can't go back yet." | **Upgrade agent** |
+### 6. Data loss: every way, and what this record does
 
-- **Nothing in this list stops or changes anything.** The scratch folder with the unpacked binaries is removed when the check ends, and the binaries never run as a daemon.
-- **A backup counts** when it finished, after the upgrade's engine readiness, and its record says it can be restored (ADR 0033). A failed restore drill on it ([ADR 0068](0068-restore-drills.md)) makes it not count.
-- **`created_since` uses the engine's own `Created` times**, compared with `engine_ready` in the receipt, and the agent's record of what it made through `from_api`. An object Dockwell made counts as Dockwell's only if the agent's record holds its ID.
-
-### 4. How it runs: a change with a plan
-
-**Go back is a change with a plan and no revision,** as the upgrade is (PRD principle 2, ADR 0064, ADR 0140). Dockwell holds no desired engine version, and going back changes no spec.
-
-- **One step per server,** a `DockerUpgrade` host step whose `HostDockerUpgrade` carries `go_back` (section 6). So everything ADR 0140 built for the upgrade's step applies, unchanged:
-  - the inventory of what stops, by container, Compose project and volume, read at planning and again as the step starts, refusing on a difference;
-  - the wave rules (replicas, database pairs, fleet domain ingresses, `per_pool`), frozen in `Plan.wave_rules` and `Plan.wave_constraints`, and the availability gate before each server, with **Check again** and **Stop**;
-  - the ingress drain that fails closed, and `drain` to move replicas off first where servers outside the change can take them;
-  - ADR 0137's failover pause, with primaries left to their supervisor and `GuardStart`;
-  - the control server last, in a wave of its own, only after its store check, with the way in without Caddy;
-  - the receipt written before dispatch, the transaction in its own `systemd-run --collect` unit, resume without running it twice, the container record reconciled by ID, and the hold that outlasts the 15-minute clock.
-- **Every failure stops the change,** whatever `keep_going` says, as for the upgrade.
-- **The transaction.** It installs exactly the kept files, by path, and nothing else.
-  - apt: `apt-get install --allow-downgrades --no-install-recommends --no-remove -o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef -- ./kept/docker-ce_….deb …`, simulated first with `--simulate`. A simulation that would touch a package outside the receipt's permitted set, remove anything, or leave any package at a version other than the receipt's `from` pin is refused.
-  - dnf: `dnf downgrade -y --cacheonly --comment=<unit> ./kept/*.rpm`, simulated first with `--assumeno`, with the same rules.
-  - A package the upgrade added as new (a `docker.io` split, ADR 0140) is removed only if nothing outside the permitted set depends on it, and the plan lists it as removed. Otherwise it stays, and the plan says so.
-- **Configuration files.** Before the upgrade's install, slice 1 also copies `/etc/docker/daemon.json` and `/etc/containerd/config.toml` into the receipt. Go back never writes them on its own. With `--force-confold`, a file someone changed stays as it is, and the precondition above checks that the earlier engine reads it. **Restore config.toml** is a separate, reviewed edit of the server's host that puts back the receipt's copy, for the one case where containerd rewrote it.
-- **Health after** is ADR 0140's, with `to` meaning the receipt's `from`:
-  1. the engine answers `/_ping`, and `/version` says the earlier version, within 2 minutes;
-  2. the storage driver and snapshotter are those of the receipt;
-  3. the agent's client reconnects, and goes back to negotiating its API version normally;
-  4. every container in the record made just before Go back is in its recorded state, by ID, and each running Dockwell service is healthy;
-  5. each route the server serves passes fleet ingress's check, with ADR 0140's slice 1 amendment.
-
-  It adds one check: `docker image ls` and `docker volume ls` list at least every ID listed before Go back. An image or volume the earlier engine doesn't list fails the step, and the server stays held. Nothing is pulled, made or deleted to cover it.
-- **When Go back itself fails,** the server stays held, and Dockwell never makes a second automatic attempt, in either direction. The step shows:
-  - what failed, with the engine's last journal lines;
-  - the exact command the agent ran;
-  - the exact command to return to the newer version, from the same receipt: `apt-get install docker-ce=5:29.1.3-1~debian.12~bookworm docker-ce-cli=5:29.1.3-1~debian.12~bookworm containerd.io=2.1.5-1`, or `dnf history undo <id>` when the history entry's comment is this unit's.
-
-  **Release hold** then works as in ADR 0140, and accepts the engine at either version of the pair after a person's repair.
-- **After a Go back that ends `ready`,** the receipt of the original upgrade is closed, its kept files go, and the server's Docker card says "Docker 28.5.2 · went back from 29.1.3 on 18 Dec". Upgrading again is a new upgrade change, with its own receipt and its own window.
-
-### 5. Data loss: every way, and what prevents it
-
-| Way data could be lost or made unreadable | Prevented by |
+| Way data could be lost or made unreadable | What this record does |
 | --- | --- |
-| The earlier engine can't read container, image or network metadata the newer one wrote | Only tested pairs (section 1). Health checks every recorded ID and every listed image and volume after. A miss holds the server, and nothing is deleted or remade |
-| A container the newer engine made uses an option the earlier engine lacks | Dockwell's own are made through `from_api` during the window. Anything else made since is `created_since`, refused until removed |
-| The storage driver or image store switched, hiding images and containers | `storage_changed` refuses. Health checks the driver and snapshotter after, and the server stays held |
-| The earlier engine refuses `daemon.json` and doesn't start | `engine_config_refused`, with the earlier `dockerd --validate` on the actual file before anything stops |
-| containerd's configuration was migrated past what the earlier containerd reads | `containerd_config_refused`, with the earlier `containerd config dump`, and **Restore config.toml** from the receipt's copy |
-| containerd's metadata or snapshot formats were migrated (containerd's "Not Covered") | Only tested pairs, and a containerd major move needs the store and build cache tested too |
-| The build cache is unreadable, which can keep builds or the engine from working | `build_cache`: a row says `kept`, or the cache is removed first through ADR 0107's reviewed plan. Build cache is never a volume's data |
-| A volume's own files change | The engine doesn't rewrite a local volume's files. A plugin volume is refused (`plugin_volume`). A backup after the upgrade, or an explicit acceptance, is still required (`no_backup`), as the engine restart stops what writes to them |
-| A database is cut mid-write by the restart | As ADR 0140: the primary stops with Docker, writes wait, failover pauses, **Promote replica** is offered, and a primary and its replica are never in one wave |
-| A wrong or tampered package is installed | Only kept files whose SHA-256 equals the one taken from the signed repository index at the upgrade. A fresh download must match the same checksum |
-| A partial transaction leaves the engine and containerd at mismatched versions | The simulation, the exact pins, the receipt and resume without running twice. A failure holds the server with both commands. No second automatic attempt |
-| Managed plugins or Swarm state written by the newer engine | `plugin` and `swarm` refuse |
-| A container that doesn't load is removed or replaced | Go back never removes, creates or replaces a container. One that's gone, or under a new ID, fails the step and holds the server, as in ADR 0140 |
-| The control plane's store stops mid-change | ADR 0140's store check on the control server, which goes last |
-| A container's writable layer is lost | Containers aren't recreated, and the driver can't change, so each layer stays where it is |
+| Docker deletes `AutoRemove` containers and their anonymous volumes as it starts | The report names each such container and anonymous volume. The back command's warning repeats them. Dockwell runs nothing |
+| A newer engine rewrites every container's configuration | The report says so for the engine majors known to do it. No command back is presented as safe |
+| A network uses a feature the earlier engine lacks | The report names it, from the agent's feature table |
+| containerd migrates its store and deletes the old buckets | The report names a containerd major change. The harness records what survives for exact builds |
+| The image store switched, hiding images and containers | The report states the store before and now |
+| The earlier engine refuses its configuration or flags and doesn't start | The report runs the earlier binaries' own checks on the actual files, and reads the effective flags, saying a parse isn't a start |
+| A user namespace, data root or cgroup driver change makes data appear missing | The report states each, before and now. Release holds on a change |
+| A volume's data is lost with no copy | The report states each volume's whole, verified backup of the current volume, and offers **Back up now** for Dockwell's |
+| The return path vanishes when a repository withdraws a version | Both sets are staged and authenticated before anything stops, and kept through any hold |
+| Wrong or tampered bytes are installed | Only files whose digests and signers match the signed index, bound to the reviewed pins. Commands name absolute paths and use `dpkg` or `rpm`, with the manifest checked first |
+| A partial transaction leaves the engine and containerd at different versions | Each command installs its whole set in one transaction. Release accepts only one complete set |
+| The kit is cleaned up while a server still needs it | Cleanup skips any kit with an active or held receipt |
+| A container, image or volume disappears without notice | The receipt records them all. Release holds on any that are gone or replaced |
+| A split package is left behind on the way back | No back command is offered |
+| The control plane's store stops mid-change | ADR 0140's store check on the control server, which goes last. The kit's README is readable on the server without the control plane |
 
-**Going back without a backup.** For a volume with no backup since the upgrade, the person can accept going on without one. The plan lists each such volume by name, server and size, with "No backup since the upgrade". The accepted list is part of the plan, so the fingerprint covers it, and the passkey that applies the plan is bound to that fingerprint. The audit event names each volume. Only a volume Dockwell can't back up (one it doesn't manage) can be accepted in the panel by default; see open question 5 for Dockwell's own.
+### 7. The evidence harness
 
-### 6. Permissions, audit, API, panel and CLI
+A CI round trip that records what survives. It's a measurement, not a gate on any feature.
 
-- **Permissions** are the upgrade's: only an install admin or the owner can apply it, in a signed-in session, never with an API token. The passkey is `STEP_UP_ACTION_APPLY_ROOT_CHANGE`, bound to `changeID:fingerprint` as #1236 made it. The typed confirmation ADR 0064 asks for an install that restarts Docker applies too. No new step-up action is needed.
+- **Exact builds.** Each fixture names exact package versions with their digests, per distribution release and architecture, and the test checks that what's installed matches. Debian 12 and Ubuntu 24.04 are separate fixtures, as is AlmaLinux 9. Fedora joins only with fixtures from real Fedora mirrors, after PR #1239.
+- **Signed, on real storage.** The fixture repositories are signed with a test key that apt and dnf verify (no `trusted=yes`, no `gpgcheck=0`). Engines run on overlay2 over a real filesystem, not `vfs`. A second profile uses the containerd image store with its `overlayfs` snapshotter.
+- **Profiles:** live restore on and off, each storage profile, and each containerd pairing the fixture's engine accepts, so 1.7 and 2.x are both run where `containerd.io (>= 1.7.27)` allows both.
+- **What runs, in each profile:**
+  1. The setup:
+     - containers through Dockwell's driver with its full option set;
+     - a container with `AutoRemove`, and anonymous volumes;
+     - named volumes with files whose checksums are taken, and writable layers with checksums too;
+     - a custom network, and one using the newest feature the fixture's engine has;
+     - a build that fills the cache, and images pulled.
+  2. Upgrade through the agent, with the kit staged.
+  3. Under the newer engine:
+     - pull images and build again;
+     - change a container's restart policy and attach it to a network;
+     - carry traffic between containers.
+  4. Cut the network, and run the kit's back command.
+  5. Cold-restart the engine, and record, per object, whether it's kept, changed, lost or unreadable:
+     - the engine's start;
+     - every container by ID and its state;
+     - every image, volume and network;
+     - the files' checksums;
+     - the build cache;
+     - each container's restart.
+  6. Run the forward command and record the same.
+  7. Then the failure cases:
+     - a repository withdrawn after staging;
+     - an install whose package script fails part way;
+     - a dnf history with no entry for the upgrade.
+- **The record.** Each run writes `go-back-evidence.json`, per fixture and profile, as a CI artifact, and a summary on the job. CI compares the fixtures and profiles it expected against the subtests that passed, and fails the job if any skipped or is missing. The test is named `TestDockerKitRoundTripOnRealDocker`, so the Docker job runs it.
+- **When it runs.** On main, and on a pull request that changes the upgrade, the kit, the fixtures or the harness, through a rule in `scripts/ci-jobs.sh` with its example in `scripts/ci-jobs-test.sh` (ADR 0050).
+
+### 8. Not now, and what would change that
+
+**An in-place Go back button,** a plan that reinstalls the earlier set with the upgrade's waves, gates and health checks, is not in these slices. A later record could propose it only for exact builds and profiles where all of these hold:
+
+1. The harness has recorded round trips for those exact builds and that profile, with every object kept, over enough runs to trust it.
+2. The containerd major doesn't change, and containerd isn't shared with anything else on the server.
+3. A server with `AutoRemove` containers or anonymous volumes holding data is refused, not warned about.
+4. A network with a newer-only feature, a changed store, or a changed user namespace, data root or cgroup driver is refused.
+5. The hold has a defined owner across both directions: one change that owns the upgrade and its reversal, or a released source receipt before a second change, with crash-safe hand-over.
+6. Separate check and execute capabilities, with the check contract shipped first.
+7. Whole, verified backups of the current volumes, newer than the upgrade, required and enforced by the server.
+
+Until then, the kit makes the manual way back honest about its risk and fast to run.
+
+### 9. Permissions, audit, API, panel and CLI
+
+- **Permissions:**
+  - The report and the kit's facts (sizes, versions, manifest) are read-only, under the upgrade's own permissions: an install admin or the owner, in a signed-in session. No API token can read them, as no token can plan an upgrade.
+  - **Showing the commands, or downloading the manifest,** takes the existing step-up for the upgrade: `STEP_UP_ACTION_APPROVE_CHANGE`, bound to the upgrade change's `changeID:fingerprint`. The proof is good for that change alone.
+  - Staging the kit is part of applying the upgrade, which already takes that passkey and ADR 0064's typed confirmation.
 - **Audit and Activity:**
-  - The change is on Activity like any fleet action, with waves, steps and each step's preconditions.
-  - A new audit action, `docker_go_back.accept_no_backup`, is written at apply for each accepted volume, with the server and volume.
-  - **Release hold** keeps `docker_upgrade.manage`. **Download again** and **Restore config.toml** are host edits with their own plans, audited as changes.
-  - The summary is a new `ChangeSummaryKind`, in English and zh-CN: "Go back to Docker 28.5.2 on web-1" or "Go back to Docker 28.5 on 6 servers".
-- **API:** a new RPC, `ChangeService.PlanDockerGoBack`, beside `PlanDockerUpgrade`. A new RPC rather than a flag on the upgrade's request, because its input is a past change, not a version.
-  - `PlanDockerGoBackRequest`: `upgrade_change_id`, `server_ids` (default every server that change upgraded and can go back), `rollout` (`FleetRollout`), `accept_no_backup` (server and volume pairs), `drain`, `summary`, and `check`, which returns each server's preconditions without making a change.
-  - The plan reuses `HostDockerUpgrade` with `go_back` set, so the engine, the agent and the panel's plan rows run one code path for both directions.
-  - `DockerServerSummary.go_back` says, for the server page and the fleet list, whether Go back is offered, to which version, until when, and the failing states.
+  - A new audit action, `docker_upgrade.kit_shown`, records each showing of the commands, with the actor, change and server.
+  - The kit's staging, its size and its removal are on the server's Activity.
+  - **Release hold** keeps `docker_upgrade.manage`.
+- **API:** no new plan RPC. One read RPC:
+  - `ChangeService.GetDockerUpgradeKit`, session only, takes `change_id`, `server_id` and an optional `proof`;
+  - it returns the report, the manifest's summary and the kit's expiry, and, with a valid proof, the two commands and the manifest.
+  - `DockerUpgradeProgress.recovery` stays empty for a step with a kit, so the commands aren't readable without the step-up. Steps from before slice 2 keep showing it.
 - **Panel:**
-  - **On the upgrade change's page,** once it has ended: a **Go back** button in the change's menu, with a line under it: "4 of 6 servers can go back until 30 Dec". It opens the plan for those servers. A server that can't is listed under the plan with its state's line and fix.
-  - **On a server's Docker card:** "Docker 29.1.3 · upgraded 16 Dec · Go back possible until 30 Dec", with **Go back** in the card's menu. When it can't, the card shows the first failing state's line and its fix, and **Show all** lists the rest.
-  - **The plan sheet** reads like the upgrade's, with the direction stated in each row: "web-1: Docker 29.1.3 back to 28.5.2 · 7 Dockwell services and 2 other containers stop for about 40 s". Volumes without a backup are a group of their own, each with **Back up now**, and, for those that allow it, **Go back without a backup** as a checkbox per volume.
-  - **A held step** after a failed Go back shows the failure, the two commands with **Copy**, and **Release hold**.
-  - Field text follows the text budget: one line of help per field at most, and each refusal a title and one sentence with its action.
-- **CLI,** generated from the API and named beside `upgrade-docker`:
-  - `dockwell servers go-back-docker --change chg_… [--servers web-1,web-2] [--accept-no-backup web-1:pgdata] [--drain] [--check]`
-  - with the rollout flags (`--batch`, `--pause`, `--no-canary`, `--keep-going`, `--per-pool`). `--check` prints each server's states and fixes, and changes nothing.
-- **Docs:** `docs/fleet.md`'s paragraph on going back (today: "Dockwell never rolls Docker back automatically") gains the Go back section with slice 2, and keeps saying that nothing goes back on its own.
+  - **A held step** shows what failed, the report's lines, and **Show commands**, which asks for the passkey, then shows the forward command and, with its warning, the back command, each with **Copy**.
+  - **The server's Docker card,** while a kit is kept: "Docker 29.1.3 · upgraded 16 Dec · way back kept until 30 Dec", with **Show risks** for the report.
+  - **The upgrade's plan** says per server that the kit is kept and its size, or why it can't be.
+  - Field text follows the text budget: one line of help per field, and each refusal a title and one sentence with its action.
+- **CLI:** none for the kit. The CLI hands an upgrade to the panel today, and the kit follows it there. On the server itself, `kit/README` holds the commands and the report.
+- **Docs:** `docs/fleet.md`'s paragraph on going back gains the kit with slice 2. It keeps saying that Dockwell never goes back on its own.
 
-### 7. Numbers, migration and capabilities
+### 10. Corrections to code on main
 
-- **Proto block 780 to 789.** The highest block on main is 760 to 769 (ADR 0140). ADR 0141 holds 770 to 779, used on `t3/drains-1` (PR #1237). Nothing on main or any open branch uses 780 to 899 (checked on 2026-12-17 at `2de6af29e`). Fields added to messages that exist today take the block. New messages number from 1.
+Slice 1 fixes what the review found wrong in today's code and claims:
+
+- `docker.StorageMoves` follows Docker's deprecation record: aufs and `overlay` at 24, devicemapper at 25.
+- The client reads the daemon's own `MinAPIVersion` from `/version` rather than assuming one. Dockwell's client keeps its own floor of 1.41.
+- No API ceiling is added. The first draft's idea of creating containers through the earlier engine's API is dropped: it can't stop the engine's own rewrites, and it would have broken image archives (1.48 and 1.49) and mesh admission (1.50).
+
+### 11. Numbers, migration and capabilities
+
+- **Proto block 780 to 789.** The highest block on main is 760 to 769 (ADR 0140). ADR 0141 holds 770 to 779. Nothing on main or any open branch uses 780 to 899 (checked on 2026-12-17 at `2de6af29e`, and by the review across every remote branch and pull request head). Fields added to messages that exist today take the block. New messages number from 1. This narrower scope uses:
   - `change.proto`:
-    - `HostDockerUpgrade.go_back` 780 (`HostDockerGoBack`: the upgrade change and step it undoes, the receipt's `from` and `to`, the pair row it rests on, each precondition with its state, the volumes with their latest backup or their acceptance, and the objects created since);
-    - `HostDockerUpgrade.kept` 781 (repeated `KeptPackage`: name, version, architecture, SHA-256, size, and whether it was kept or is to be downloaded);
-    - `HostDockerUpgrade.from_api` 782, the earlier engine's API version;
-    - `DockerUpgradeProgress.go_back_until` 783, the end of the window, set when the engine is ready after an upgrade;
-    - `DockerUpgradeProgress.return_command` 784, the command back to the newer version after a failed Go back;
-    - `ChangeSummaryKind` 780.
-  - New RPC `PlanDockerGoBack`, with `PlanDockerGoBackRequest` and `PlanDockerGoBackResponse` numbered from 1.
-  - `docker.proto`: `DockerServerSummary.go_back` 780 (`DockerGoBack`: offered, to, until, and the failing states).
-  - `agent.proto`:
-    - `Hello.docker_go_back` 780, the capability, and `Hello.docker_go_back_pairs` 781, the tested list's version;
-    - `UpgradeDocker.go_back` 782, the reviewed Go back, with the operations `go-back-check`, `go-back-start` and `download-again`.
-- **No migration.** Receipts, kept files and copies of the configuration live in the agent's data folder. The window and the facts on the change live with its step, as the upgrade's do. A slice that finds it needs a table takes the next number after main's.
-- **The agent build** gains the pair list (a few kilobytes, embedded), the precondition checks, and the unpacking of a kept package into a scratch folder with `dpkg-deb` or `rpm2cpio` and `cpio`, run as tools, not linked. Nothing new is listed in `cmd/dockwell/build_test.go`. `make budgets` checks idle memory with each slice.
-- **Disk.** Kept packages for `docker-ce` with containerd and its plugins are about 150 to 250 MB a server, for 14 days. The plan states the size per server.
+    - `HostDockerUpgrade.kit` 780 (`DockerUpgradeKit`: the manifest's SHA-256, its size and filesystem, the two sets as `KitPackage`s with name, version, architecture, origin, signer, SHA-256 and size, whether a back command exists and why not, and the expiry);
+    - `HostDockerUpgrade.identities` 781 (`DockerIdentities`: image IDs, and volumes with their `CreatedAt`);
+    - `DockerUpgradeProgress.risks` 782 (repeated `DockerKitRisk`: kind, object, line).
+  - New RPC `GetDockerUpgradeKit`, with request and response messages numbered from 1. The commands live only in its response.
+  - `docker.proto`: `DockerServerSummary.upgrade_kit` 780 (`DockerKitSummary`: the change, the expiry, and the count of risks).
+  - `agent.proto`: `Hello.docker_kit` 780, the capability to stage a kit and report its risks. The report is an `UpgradeDocker` operation (`kit`), with no new field.
+  - 783 to 789 stay free. A later Go back record may take them.
+  - The first draft's `go_back`, `kept`, `from_api`, `go_back_until`, `return_command`, `PlanDockerGoBack`, `Hello.docker_go_back_pairs` and the new `ChangeSummaryKind` are dropped.
+- **No migration.** Kits and receipts live in the agent's data folder, and the facts on the change live with its step. The backup manifest's new `volume_created` is a field in its JSON file. A slice that finds it needs a table takes the next number after main's.
+- **The agent build** gains the staging, authentication and report code, and runs `dpkg-deb`, `rpm2cpio`, `gpgv` and `rpm -K` as tools, not linked. Nothing new is listed in `cmd/dockwell/build_test.go`. `make budgets` checks idle memory with each slice.
+- **An agent without `docker_kit`** upgrades as ADR 0140 says, with today's recovery line, and its plan says: "The agent on web-1 can't keep a way back. Upgrade the agent first to keep one." with **Upgrade agent**.
 
-### 8. Slices
+### 12. Slices
 
-Each slice ships alone and leaves nothing half done.
+Each slice ships alone and leaves nothing half done. The read-only contracts ship first.
 
-1. **Slice 1: keep the way back, and say whether it's open.**
+1. **Slice 1: the report and stricter release, read-only.**
    - What it does:
-     - the upgrade keeps the earlier packages with their checksums, and copies of `daemon.json` and `config.toml`, with the room check and the plan line when it can't;
-     - `from_api` during the window, and the removal of kept files when it closes;
-     - the tested list's format, `docker.GoBackPair`, and `TestGoBackPairsHaveTests`, with no rows yet;
-     - every precondition in section 3 as a read-only check, on `DockerServerSummary.go_back` and in `--check` (which works before any row exists and says `untested_pair`);
-     - the server card's line.
-   - Proto: `HostDockerUpgrade.kept` 781 and `from_api` 782, `DockerUpgradeProgress.go_back_until` 783, `DockerServerSummary.go_back` 780, agent `Hello.docker_go_back` 780 and `docker_go_back_pairs` 781.
-   - Packages: `internal/agent/updates` (download, checksums, unpacking), `internal/agent` (receipt, `from_api`, checks), `internal/docker` (pairs), `internal/control/changes` (`--check` through `PlanDockerGoBack` with `check` only), panel card, CLI.
+     - `AutoRemove` decoded;
+     - the receipt's identities, and **Release hold** checking images and volumes;
+     - integrity failures held apart from app failures;
+     - the backup manifest's `volume_created`, and the whole-coverage rule;
+     - every report line that needs no kit, on the held step and the Docker card, through the `kit` operation;
+     - the corrections in section 10.
+   - Proto: `HostDockerUpgrade.identities` 781, `DockerUpgradeProgress.risks` 782, `DockerServerSummary.upgrade_kit` 780, agent `Hello.docker_kit` 780 (reporting only until slice 2).
    - Tests:
-     - unit tests on recorded `apt-get download`, `apt-cache show` and `dnf download` output, a checksum that doesn't match, a version gone from the repository but in apt's cache, and a disk without room;
-     - each precondition's state from a fake engine and package manager, including `created_since` for an object the agent made and one it didn't;
-     - `from_api` used for a create during the window and dropped after it;
-     - `TestDockerUpgradeOnRealDocker` (Debian 12) and `TestDNFDockerUpgradeOnRealDocker` (AlmaLinux 9) extended: after the upgrade, the kept files exist, match their checksums, and unpack to a `dockerd --validate` that passes.
-2. **Slice 2: Go back with apt (Debian and Ubuntu).**
-   - What it does: `PlanDockerGoBack` making changes, the step on ADR 0140's runner, the transaction from kept files, the extra health check, failure with both commands and no second attempt, **Download again**, **Restore config.toml**, the acceptance of unbacked volumes and its audit action, the panel's button, plan and held state, the CLI, docs, and the first rows of the tested list for Debian 12 and Ubuntu 24.04.
-   - Proto: `HostDockerUpgrade.go_back` 780, `DockerUpgradeProgress.return_command` 784, `ChangeSummaryKind` 780, agent `UpgradeDocker.go_back` 782, the new RPC.
+     - unit tests for each risk's detection from recorded `inspect` and `info` output, including a network with the 29.0 feature, the containerd store, userns and a drop-in flag;
+     - backup coverage refusing a `OneDatabase` dump, a copy with `Changed` above 0, a backup of a volume made again, and a file whose digest doesn't match;
+     - release holding on a missing image and a re-made volume;
+     - `TestDockerUpgradeOnRealDocker` extended with an `AutoRemove` container that the report names.
+2. **Slice 2: the kit.**
+   - What it does:
+     - staging and authenticating both sets, on apt and dnf;
+     - space per filesystem, and retention that skips active receipts;
+     - the two commands and the warning, `kit/README`;
+     - `GetDockerUpgradeKit` with its step-up, `docker_upgrade.kit_shown`;
+     - the panel's **Show commands**, card line and plan line, and docs;
+     - the earlier binaries' configuration checks in the report.
+   - Proto: `HostDockerUpgrade.kit` 780, the new RPC.
    - Tests:
-     - engine tests: waves, gate and drain as for the upgrade; a precondition that fails between plan and step refusing the step; acceptance covered by the fingerprint, and a changed list refusing the passkey's proof;
-     - a Go back whose engine doesn't come back, held with both commands and never retried; **Release hold** accepting either version after repair;
-     - **`TestDockerGoBackOnRealDocker`**, in CI's Docker job, one subtest per Debian 12 and Ubuntu 24.04 row, on the systemd container ADR 0140 built:
-       1. start containers through Dockwell's driver with its full option set, a container outside Dockwell, named volumes with files whose checksums are taken, a custom network, a build that fills the cache, and pulled images;
-       2. upgrade with the slice 1 receipt, live-restore on and off;
-       3. under the newer engine, create a Dockwell container through `from_api`, a volume and a network;
-       4. back up the volumes, then Go back;
-       5. check the engine's version, driver and snapshotter, every container by ID and state, every image and volume listed, the volumes' file checksums, the network, a build that uses the cache (for a `kept` row), and a restart of each container;
-       6. then a negative pair: a `daemon.json` key only the newer engine knows is refused before anything stops.
-
-       The job fails if any subtest skips.
-   - e2e: `web/e2e/fleet-docker-go-back-flow.ts` on the stand's fake package manager: open an upgrade change, see which servers can go back and why one can't, accept one unbacked volume, apply with a passkey, and watch the waves. Shots on desktop and phone.
-3. **Slice 3: Go back with dnf (AlmaLinux 9, Rocky 9, RHEL 9 and Fedora).**
-   - What it does: the dnf transaction from kept RPMs, its simulation and comment, the RPM signature check, `dnf history undo` as the return command only when the entry is this unit's, dnf5 once PR #1239 has landed, and rows for AlmaLinux 9.
-   - Tests: unit tests on recorded `dnf downgrade --assumeno` output from AlmaLinux 9 and Fedora, and `TestDockerGoBackOnRealDocker`'s AlmaLinux 9 subtests on the slice 2 steps, with its own fixture, required in CI.
-
-A Go back for a held server whose newer engine never answered is not planned here (open question 2).
+     - recorded `apt-get download`, `Packages` and `InRelease` output, a version under two origins refused, a digest mismatch refused, a version gone from the repository found in apt's cache by digest;
+     - staging that fails refusing the step with nothing stopped;
+     - a kit kept through a hold and its release, and cleanup skipping it while held;
+     - the step-up refusing a proof for another change or fingerprint;
+     - no back command for a `docker.io` split.
+   - e2e: `web/e2e/fleet-docker-kit-flow.ts` on the stand's fake package manager: see the plan's kit line, fail one server's engine, read the report on the held step, show the commands with a passkey, and **Release hold** after the fake forward command. Shots on desktop and phone.
+3. **Slice 3: the evidence harness** (section 7), on Debian 12, Ubuntu 24.04 and AlmaLinux 9, with signed fixtures (`scripts/docker-upgrade-fixture.sh` and `scripts/docker-upgrade-dnf-fixture.sh` gain signing and exact digests), its `scripts/ci-jobs.sh` rule, and its artifact. Fedora fixtures follow PR #1239.
 
 ### Open questions
 
-1. **The window's length.** Recommendation: 14 days. It covers the week a problem usually shows itself in, and bounds both the disk the kept packages take and how long Dockwell's containers are made through the earlier API.
-2. **Going back when the newer engine never answered.** That's the case where a person most wants it, and the one with the least to check: the engine can't report its driver or what it wrote, and it may have migrated formats before it failed. Recommendation: not in these slices. Keep the held server's manual command. If wanted, a later slice reads the driver from the files, validates the configuration with the earlier binaries, and asks for a tested row that covers "the newer engine failed to start once".
-3. **The earlier API during the window.** It keeps Dockwell's containers readable by the earlier engine, but new engine features Dockwell might use wait 14 days after each upgrade. Recommendation: accept it. The client already runs against engines down to API 1.41 with the same gates, so the cost is the newer features (today the image archive's 1.48 and 1.49) waiting out the window. The alternative is to refuse Go back once Dockwell has made anything since the upgrade, which closes it at the first deploy.
-4. **Keeping packages by default.** About 150 to 250 MB a server for 14 days. Recommendation: on by default, with the plan's line when there's no room. An install-wide setting to turn it off can come if someone asks.
-5. **Going back without a backup of Dockwell's own volumes.** The brief allows accepting no backup with a passkey. Recommendation: allow it only for volumes Dockwell doesn't manage, and offer **Back up now** for Dockwell's own, which is one click and the safer default. The owner may prefer to allow both.
-6. **Which rows CI carries.** Each row costs a real-Docker round trip of a few minutes. Recommendation: the last two minors to the newest on Debian 12, Ubuntu 24.04 and AlmaLinux 9, on amd64 only. arm64 rows count only once CI runs an arm64 runner; until then an arm64 server gets `untested_pair`.
-7. **Servers already on the containerd image store.** Recommendation: offer Go back there only once a row is tested with the `overlayfs` snapshotter. Today that store is on only for fresh installs of 29 and later, so this matters from the first move after 29.
+1. **A kit for every upgrade.** If staging fails, the upgrade refuses with nothing stopped. Recommendation: keep it required. A reviewed plan may go without a kit only by an explicit choice the fingerprint covers ("Upgrade without a way back"), for servers short of space.
+2. **How long a kit stays.** Recommendation: 14 days after the later of the step's end and the hold's release, as a ceiling, about 190 MB a server for Docker's repository.
+3. **Where the harness runs.** It's the slowest Docker job: one round trip per fixture, profile and containerd pairing. Recommendation: on main and on pull requests that touch the upgrade, the kit or the fixtures, amd64 only, starting with Docker's newest two minors on Debian 12, Ubuntu 24.04 and AlmaLinux 9.
+4. **Whether to come back to an automated Go back** once the harness has data. Recommendation: decide from the evidence after a month of runs, in a new record, under section 8's conditions.
 
 ## Alternatives considered
 
-- **No Go back at all,** as ADR 0140 leaves it: a held server with a command. It's honest, and it's where every server outside a tested pair stays. But the person who wants to go back then runs a downgrade by hand with none of the checks above, on a server where the newer engine may have written what the older can't read.
-- **Restore the server from a backup or a provider snapshot:** Dockwell doesn't hold whole-server images, a snapshot loses everything written since, and it restarts the whole machine. Where it exists it's a fine last resort, outside Dockwell.
-- **Reinstall the earlier engine on an empty `/var/lib/docker` and pull again:** it reads nothing the newer engine wrote, so it always starts. But every container's writable layer, every volume Dockwell didn't back up, and every container outside Dockwell are lost, and every image is pulled again. It's the plan to use when a Go back can't be tested, and it should be a restore, not a Docker action.
-- **An automatic Go back after a failed upgrade:** rejected in ADR 0140 and here. A downgrade on a server nobody is watching, over data nobody checked, is the way to lose it.
-- **`dnf history undo` and `apt-get install --allow-downgrades` against the repository, without kept packages:** the distribution's `docker.io` versions leave the archive when a point release replaces them, and a repository can change what a version's file is. Kept files with checksums taken at the upgrade don't move.
-- **A flag on `PlanDockerUpgrade` to pick an older version:** it would let any version go anywhere, without the receipt that says what the server ran before and what changed since. Go back's input is the receipt, so it's its own request.
-- **Trusting Docker's compatibility without a tested list:** Docker and containerd make no downgrade promise, and containerd says formats may migrate between minors. Only a test of the exact pair says anything.
+- **The first draft's in-place Go back** (tested version pairs, kept earlier packages, preconditions, the upgrade's runner in reverse). The review showed:
+  - Docker 28.5.2 deleting `AutoRemove` containers and their volumes as it starts;
+  - Docker 29 rewriting every container's configuration whatever API made it;
+  - containerd 2.x deleting its old layout;
+  - a version pair not fixing containerd;
+  - backups that could be partial or of another volume;
+  - a return path that a repository could withdraw;
+  - a held server that the runner wouldn't admit a second change on.
+
+  Each could be patched in part, but together they leave a plan promising what it can't keep.
+- **No change at all,** as ADR 0140 leaves it: a held server with an `apt-get` or `dnf history undo` line. It depends on the repository still having the version, says nothing of what going back risks, and on dnf can fail outright. The kit costs about 190 MB a server for 14 days and fixes all three.
+- **Keeping only the earlier set:** then finishing an upgrade whose target version is withdrawn mid-hold is impossible. Both directions need their bytes.
+- **Restore the server from a provider snapshot:** Dockwell doesn't hold whole-server images, and a snapshot loses everything written since. Where one exists it's a fine last resort, outside Dockwell.
+- **Reinstall the earlier engine on an empty data root and pull again:** it always starts, but loses every writable layer, every volume without a backup, and everything outside Dockwell. It's a restore, not a Docker action.
+- **An API ceiling during a window:** can't stop the engine's own rewrites at start, and breaks features Dockwell uses (section 10).
 
 ## Consequences
 
-- A Docker upgrade can be undone, by a person, with a passkey, for 14 days, on servers where Dockwell has tested that exact pair. Everywhere else the server says why it can't, with one fix.
-- Every upgrade keeps the earlier packages and two configuration files, at 150 to 250 MB a server for 14 days.
-- For 14 days after an upgrade, Dockwell makes containers through the earlier engine's API.
-- Go back uses the upgrade's runner, waves, gates and health checks, so a fix to one is a fix to both.
-- A failed Go back holds the server with the commands for both directions, and Dockwell never tries again on its own.
-- CI gains one real-Docker round trip per tested row, and a row can't land without its test.
-- Going back across a containerd major takes more proof than a row within one.
+- No Docker downgrade runs from Dockwell. A held server gets both package sets, authenticated, with two offline commands that no repository can change, and a report of what going back would risk.
+- Every upgrade keeps about 190 MB of packages per server, for up to 14 days after it ends or its hold is released. An upgrade with no room for them doesn't start, unless its plan says it goes without a way back.
+- **Release hold** gets stricter: images and volumes join container IDs, and only one complete package set is accepted.
+- Backups count for a volume only when they're whole, verified and of the volume as it is now. This is stricter than ADR 0033 needed until now.
+- CI gains a round-trip harness that measures what survives going back, per exact build and profile. A later record can use its evidence, and nothing before then depends on it.
+- Today's code is corrected: Docker's storage-driver removals, and the daemon's own API minimum.
