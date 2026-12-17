@@ -2419,7 +2419,11 @@ function Impact({ plan }: { plan: Plan | undefined }) {
   const servers = (plan?.servers ?? []).filter((s) => !s.removed);
   if (!servers.length && plan?.resources.every((r) => r.resource?.kind === "drain")) {
     const count = (reason: string) =>
-      new Set(plan.notes.filter((n) => n.reason === reason).flatMap((n) => n.names.slice(3))).size;
+      new Set(
+        plan.notes
+          .filter((n) => n.reason === reason)
+          .flatMap((n) => (n.serverIds.length ? n.serverIds : n.names.slice(3))),
+      ).size;
     const sending = count("drain_service");
     const stopping = count("drain_stop");
     if (sending)

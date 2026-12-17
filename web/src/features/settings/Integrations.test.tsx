@@ -14,6 +14,7 @@ import {
   Role,
   type UseDestinationAsConnectionRequest,
   type WatchChangeResponse,
+  type WatchServersResponse,
 } from "@dockwell/api";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -23,6 +24,8 @@ import { activateLocale } from "../../app/i18n";
 import { expectAccessible } from "../../test/a11y";
 import { authState, mira } from "../../test/auth";
 import { feed, onPhone, renderAt } from "../../test/render";
+
+import { aServer, changed, snapshotComplete } from "../../test/servers";
 
 const MiB = 1024 * 1024;
 
@@ -175,10 +178,77 @@ describe("Integrations", () => {
     expect(board.getByRole("button", { name: "Redeploy" })).toBeVisible();
     expect(board.getByRole("button", { name: "Change key" })).toBeVisible();
     expect(board.getByRole("link", { name: "Check storage" })).toHaveAttribute("href", "/servers/srv_shop");
-    expect(board.getByText(/Loki has blocked ingestion/)).toBeVisible();
+    expect(board.getByText("Loki stopped accepting logs")).toBeVisible();
+    expect(board.getByText("Can't save its log position")).toBeVisible();
+    expect(board.getByText("Can't mask its secrets")).toBeVisible();
+    expect(board.getByRole("heading").parentElement?.parentElement?.querySelectorAll(".dw-tone-critical")).toHaveLength(
+      7,
+    );
     expect(board.getByText(/did not acknowledge delivery/)).toBeVisible();
     expect(board.getByText(/Network policy/)).toBeVisible();
-    expect(board.getByText(/memory or reader limit/)).toBeVisible();
+    expect(board.getByText(/Memory or reader limit/)).toBeVisible();
+  });
+
+  it("names the affected server, prioritizes failures and puts best effort in the metadata", async () => {
+    const watch = feed<WatchServersResponse>();
+    watch.push(changed(aServer({ id: "srv_b", name: "east" })), snapshotComplete);
+    renderAt("/settings/integrations", {
+      servers: { watchServers: watch.stream },
+      drains: {
+        listDrains: () => ({
+          drains: [
+            {
+              id: "drn_logs",
+              name: "multi",
+              servers: [
+                { server: "srv_a", code: "waiting" },
+                { server: "srv_b", code: "key" },
+                { server: "srv_c", code: "sending" },
+              ],
+            },
+            { id: "drn_best", name: "fallback", servers: [{ server: "srv_a", code: "api" }] },
+            ...[11n, 86400n].map((behindSeconds) => ({
+              id: `drn_${behindSeconds}`,
+              name: "slow",
+              servers: [{ server: "srv_a", code: "sending", behindBytes: 42n, behindSeconds }],
+            })),
+          ],
+        }),
+      },
+    });
+    const board = within(await screen.findByRole("region", { name: "Log drains" }));
+    expect((await board.findByText("Key refused on east")).closest(".dw-status")).toHaveClass("dw-tone-critical");
+    expect(board.getByText("+1 more")).toBeVisible();
+    expect(board.getByText("Sending").closest(".dw-status")).toHaveClass("dw-tone-healthy");
+    expect(board.getByText(/best effort/).closest(".drain-meta")).not.toBeNull();
+    for (const label of ["Behind by 11 s", "Behind by 1 day"]) {
+      expect(board.getByText(label).closest(".dw-status")).toHaveClass("dw-tone-warning");
+    }
+  });
+
+  it("offers one Redeploy and requires a choice for multiple services", async () => {
+    const user = userEvent.setup();
+    renderAt("/settings/integrations", {
+      drains: {
+        listDrains: () => ({
+          drains: [
+            {
+              id: "drn_logs",
+              name: "logs",
+              servers: [{ server: "srv_a", code: "ambiguous" }],
+              spec: {
+                allow: ["web", "worker"].map((service) => ({ service, serviceName: service, servers: ["srv_a"] })),
+              },
+            },
+          ],
+        }),
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Redeploy" }));
+    const sheet = within(await screen.findByRole("dialog", { name: "Redeploy" }));
+    expect(sheet.getByRole("button", { name: "Redeploy" })).toBeDisabled();
+    await user.selectOptions(sheet.getByLabelText("Service"), "worker");
+    expect(sheet.getByRole("button", { name: "Redeploy" })).toBeEnabled();
   });
 
   it("detects a private destination and offers a custom pace alongside presets", async () => {

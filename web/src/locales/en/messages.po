@@ -16823,6 +16823,9 @@ msgstr "Unknown domain"
 msgid "Update time"
 msgstr "Update time"
 
+msgid "a removed server"
+msgstr "a removed server"
+
 msgid "a sign-in lasts, in hours"
 msgstr "a sign-in lasts, in hours"
 
@@ -23758,8 +23761,8 @@ msgid "{0} CPUs"
 msgstr "{0} CPUs"
 
 #. placeholder {0}: ports.length - 2
+#. placeholder {0}: problems.length - 1
 #. placeholder {0}: remaining.toLocaleString(i18n.locale)
-#. placeholder {0}: values.length - 2
 msgid "+{0} more"
 msgstr "+{0} more"
 
@@ -26448,9 +26451,18 @@ msgstr "Add log drain"
 msgid "Add the connection {newName}"
 msgstr "Add the connection {newName}"
 
-#. placeholder {0}: problem.behindSeconds
-msgid "Behind by {0} seconds"
-msgstr "Behind by {0} seconds"
+#. placeholder {0}: time.span(Number(problem?.behindSeconds ?? 0n) * 1000)
+msgid "Behind by {0}"
+msgstr "Behind by {0}"
+
+msgid "Can't mask its secrets"
+msgstr "Can't mask its secrets"
+
+msgid "Can't read these logs"
+msgstr "Can't read these logs"
+
+msgid "Can't save its log position"
+msgstr "Can't save its log position"
 
 msgid "Change key"
 msgstr "Change key"
@@ -26464,11 +26476,17 @@ msgstr "Check storage"
 msgid "Check the destination"
 msgstr "Check the destination"
 
+msgid "Choose a service"
+msgstr "Choose a service"
+
 msgid "Connection name"
 msgstr "Connection name"
 
 msgid "Custom pace (KiB/s)"
 msgstr "Custom pace (KiB/s)"
+
+msgid "Destination did not acknowledge delivery"
+msgstr "Destination did not acknowledge delivery"
 
 msgid "Destination unreachable"
 msgstr "Destination unreachable"
@@ -26498,29 +26516,26 @@ msgstr "Log drains"
 msgid "Loki does not keep structured metadata."
 msgstr "Loki does not keep structured metadata."
 
-msgid "Loki has blocked ingestion (260)"
-msgstr "Loki has blocked ingestion (260)"
+msgid "Loki stopped accepting logs"
+msgstr "Loki stopped accepting logs"
 
-msgid "Lost position. The server could not read or save the log position."
-msgstr "Lost position. The server could not read or save the log position."
+msgid "Memory or reader limit reached"
+msgstr "Memory or reader limit reached"
 
 msgid "Minimum level"
 msgstr "Minimum level"
 
-msgid "Missing secrets for masking. Redeploy to send these logs"
-msgstr "Missing secrets for masking. Redeploy to send these logs"
-
-msgid "Multiple containers claim these logs. Redeploy to send these logs"
-msgstr "Multiple containers claim these logs. Redeploy to send these logs"
-
-msgid "Network policy prevents sending to this destination"
-msgstr "Network policy prevents sending to this destination"
+msgid "Network policy blocks delivery"
+msgstr "Network policy blocks delivery"
 
 msgid "New connection"
 msgstr "New connection"
 
-msgid "No services on a server"
-msgstr "No services on a server"
+msgid "No service runs on its servers yet"
+msgstr "No service runs on its servers yet"
+
+msgid "Not linked to a deploy"
+msgstr "Not linked to a deploy"
 
 msgid "Pace per server"
 msgstr "Pace per server"
@@ -26540,17 +26555,9 @@ msgstr "Provider"
 msgid "Reachable. Credentials are checked once an admin approves."
 msgstr "Reachable. Credentials are checked once an admin approves."
 
-msgid "Redeploy to send these logs"
-msgstr "Redeploy to send these logs"
-
 #. placeholder {0}: s.serviceName
 msgid "Redeploy {0}"
 msgstr "Redeploy {0}"
-
-#. placeholder {0}: s.environmentName
-#. placeholder {1}: s.serviceName
-msgid "Redeploy {0} / {1}"
-msgstr "Redeploy {0} / {1}"
 
 msgid "Request approval for a private destination"
 msgstr "Request approval for a private destination"
@@ -26564,9 +26571,6 @@ msgstr "Review connection"
 msgid "Review each log drain after changing the key to resume sending."
 msgstr "Review each log drain after changing the key to resume sending."
 
-msgid "Sending without a delivery guarantee"
-msgstr "Sending without a delivery guarantee"
-
 #. placeholder {0}: sentTo.join(", ")
 msgid "Sent to {0}"
 msgstr "Sent to {0}"
@@ -26574,26 +26578,26 @@ msgstr "Sent to {0}"
 msgid "Server authorization expired"
 msgstr "Server authorization expired"
 
+msgid "Several containers claim these logs"
+msgstr "Several containers claim these logs"
+
 msgid "Some lines were lost to rotation"
 msgstr "Some lines were lost to rotation"
 
 msgid "Tenant"
 msgstr "Tenant"
 
-msgid "The destination did not acknowledge delivery"
-msgstr "The destination did not acknowledge delivery"
-
-msgid "The server cannot read these logs"
-msgstr "The server cannot read these logs"
-
-msgid "The server reached its log drain memory or reader limit"
-msgstr "The server reached its log drain memory or reader limit"
-
 msgid "This key can read logs too. A key that can only send is safer."
 msgstr "This key can read logs too. A key that can only send is safer."
 
 msgid "Values Dockwell knows are secret are masked. Anything else an app prints is sent as printed."
 msgstr "Values Dockwell knows are secret are masked. Anything else an app prints is sent as printed."
+
+msgid "best effort"
+msgstr "best effort"
+
+msgid "{words} on {name}"
+msgstr "{words} on {name}"
 
 msgid "$ of $"
 msgstr "$ of $"

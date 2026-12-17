@@ -1776,23 +1776,19 @@ table.audit-table,
   margin-top: 8px;
 }
 
-.integrations-head.drain-row {
-  flex-wrap: wrap;
-  overflow-wrap: anywhere;
+.drain-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
   padding-block: var(--space-3);
   border-top: 1px solid var(--line);
 }
 
-.drain-row .settings-meta {
-  flex: 1 1 12rem;
-  min-width: 0;
-}
-
 .log-drains > .integrations-head,
+.drain-meta,
 .drain-health {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: var(--space-2);
   min-width: 0;
 }
@@ -1801,8 +1797,28 @@ table.audit-table,
   margin-inline-end: auto;
 }
 
-.drain-health > .dw-status > .dw-status-label {
-  white-space: normal;
-  overflow: visible;
-  text-overflow: clip;
+.drain-meta {
+  white-space: nowrap;
+}
+
+.drain-meta > strong,
+.drain-meta > .settings-meta:first-of-type {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.drain-meta > strong {
+  flex-shrink: 0;
+  max-width: 50%;
+}
+
+.drain-health > .dw-status {
+  min-width: 0;
+  margin-inline-end: auto;
+}
+
+.drain-health > :not(.dw-status),
+.drain-health .dw-status-meta {
+  flex: none;
 }

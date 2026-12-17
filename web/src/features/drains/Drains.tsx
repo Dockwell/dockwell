@@ -9,6 +9,7 @@ import {
   ConnectionService,
   type DrainInfo,
   DrainService,
+  type DrainStatus,
   LinkKind,
 } from "@dockwell/api";
 import { Advanced, Button, SelectField, Sheet, StatusBadge, Switch, TextField } from "@dockwell/ui";
@@ -17,12 +18,14 @@ import { useEffect, useMemo, useState } from "react";
 import { sentence } from "../../lib/errors";
 import { formatDrainPace } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
+import { useTimeWords } from "../../lib/time";
 import { useServices } from "../apps/useServices";
 import { useWorkloadControls } from "../apps/workload";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { useConnections } from "../connections/useConnections";
 import { useAllResources } from "../projects/useProjects";
+import { useSharedFleetView } from "../servers/useFleet";
 import "../connections/Connections.css";
 
 export function useDrainList() {
@@ -36,22 +39,38 @@ export function useDrainList() {
     refresh: query.refetch,
   };
 }
-function Health({ row, server }: { row: DrainInfo; server?: string }) {
+function deliveryState(s: DrainStatus) {
+  if (s.code !== "sending" && s.code !== "api") return s.code;
+  return s.growing || s.behindBytes > 0n ? "behind" : "sending";
+}
+
+function tone(code: string) {
+  if (code === "sending") return "healthy";
+  if (["behind", "waiting", "paused", "expired", "held", "empty"].includes(code)) return "degraded";
+  return "down";
+}
+
+function Health({ row, server, manage }: { row: DrainInfo; server?: string; manage?: () => void }) {
   const { t } = useLingui();
+  const time = useTimeWords();
+  const fleet = useSharedFleetView();
   const { restart } = useWorkloadControls();
   const may = useMay();
   const [rotate, setRotate] = useState(false);
+  const [pick, setPick] = useState<string>();
   const statuses = row.servers.filter((s) => !server || s.server === server);
+  const problems = statuses.filter((s) => deliveryState(s) !== "sending");
   const problem =
-    statuses.find((s) => (s.code !== "sending" && s.code !== "api") || s.growing) ??
-    statuses.find((s) => s.code === "api");
+    row.held || row.spec?.paused ? undefined : (problems.find((s) => tone(deliveryState(s)) === "down") ?? problems[0]);
   const code = row.held
     ? "held"
     : row.spec?.paused
       ? "paused"
       : !statuses.length
         ? "empty"
-        : (problem?.code ?? "sending");
+        : problem
+          ? deliveryState(problem)
+          : "sending";
   const state = () => {
     switch (code) {
       case "held":
@@ -59,47 +78,59 @@ function Health({ row, server }: { row: DrainInfo; server?: string }) {
       case "paused":
         return t`Paused`;
       case "empty":
-        return t`No services on a server`;
+        return t`No service runs on its servers yet`;
       case "key":
         return t`Key refused`;
       case "mask":
-        return t`Missing secrets for masking. Redeploy to send these logs`;
+        return t`Can't mask its secrets`;
       case "unbound":
-        return t`Redeploy to send these logs`;
+        return t`Not linked to a deploy`;
       case "ambiguous":
-        return t`Multiple containers claim these logs. Redeploy to send these logs`;
+        return t`Several containers claim these logs`;
       case "waiting":
         return t`Waiting for the server`;
       case "checkpoint":
-        return t`Lost position. The server could not read or save the log position.`;
+        return t`Can't save its log position`;
       case "expired":
         return t`Server authorization expired`;
       case "gap":
         return t`Some lines were lost to rotation`;
       case "policy":
-        return t`Network policy prevents sending to this destination`;
+        return t`Network policy blocks delivery`;
       case "limit":
-        return t`The server reached its log drain memory or reader limit`;
+        return t`Memory or reader limit reached`;
       case "blocked":
-        return t`The destination did not acknowledge delivery`;
+        return t`Destination did not acknowledge delivery`;
       case "loki_blocked":
-        return t`Loki has blocked ingestion (260)`;
+        return t`Loki stopped accepting logs`;
       case "unreadable":
-        return t`The server cannot read these logs`;
+        return t`Can't read these logs`;
       case "docker":
         return t`Docker logs are unavailable`;
+      case "behind":
+        return t`Behind by ${time.span(Number(problem?.behindSeconds ?? 0n) * 1000)}`;
+      case "sending":
+        return t`Sending`;
+      default:
+        return t`Destination unreachable`;
     }
-    if (problem && (problem.behindBytes > 0n || problem.growing)) return t`Behind by ${problem.behindSeconds} seconds`;
-    if (code === "api") return t`Sending without a delivery guarantee`;
-    if (code === "sending") return t`Sending`;
-    return t`Destination unreachable`;
   };
+  const words = state();
+  const name = problem && statuses.length > 1 ? fleet?.servers?.find((s) => s.id === problem.server)?.name : undefined;
+  const label = name ? t`${words} on ${name}` : words;
+  const more = problem && problems.length > 1 ? t`+${problems.length - 1} more` : undefined;
   const needsDeploy = ["mask", "unbound", "ambiguous"].includes(code);
   const services = row.spec?.allow.filter((a) => problem && a.servers.includes(problem.server)) ?? [];
+  const only = services.length === 1 ? services[0] : undefined;
+  const selected = services.find((s) => s.service === pick);
+  const redeploy = (s: (typeof services)[number]) => {
+    setPick(undefined);
+    restart(s.service, undefined, t`Redeploy ${s.serviceName}`);
+  };
   const connection = row.spec?.connection;
   return (
     <div className="drain-health">
-      <StatusBadge status={code === "sending" && !problem ? "healthy" : "unknown"} label={state()} labelIsState />
+      <StatusBadge status={tone(code)} label={label} meta={more} labelIsState />
       {code === "key" && connection ? (
         <Button
           size="sm"
@@ -111,22 +142,45 @@ function Health({ row, server }: { row: DrainInfo; server?: string }) {
         </Button>
       ) : null}
       {rotate && connection ? <ChangeKey name={connection} onClose={() => setRotate(false)} /> : null}
-      {needsDeploy
-        ? services.map((s) => (
-            <Button
-              key={s.service}
-              variant="secondary"
-              size="sm"
-              onClick={() => restart(s.service, undefined, t`Redeploy ${s.serviceName}`)}
-            >
-              {services.length === 1 ? t`Redeploy` : t`Redeploy ${s.environmentName} / ${s.serviceName}`}
+      {needsDeploy && services.length ? (
+        <Button variant="secondary" size="sm" onClick={() => (only ? redeploy(only) : setPick(""))}>
+          <Trans>Redeploy</Trans>
+        </Button>
+      ) : null}
+      {pick !== undefined && needsDeploy ? (
+        <Sheet
+          open
+          title={t`Redeploy`}
+          onClose={() => setPick(undefined)}
+          footer={
+            <Button variant="primary" disabled={!selected} onClick={() => selected && redeploy(selected)}>
+              <Trans>Redeploy</Trans>
             </Button>
-          ))
-        : null}
+          }
+        >
+          <SelectField
+            label={t`Service`}
+            value={pick}
+            onChange={(e) => setPick(e.target.value)}
+            options={[
+              { value: "", label: t`Choose a service` },
+              ...services.map((s) => ({
+                value: s.service,
+                label: [s.projectName, s.environmentName, s.serviceName].filter(Boolean).join(" / "),
+              })),
+            ]}
+          />
+        </Sheet>
+      ) : null}
       {problem && code === "checkpoint" ? (
         <RouterButtonLink to="/servers/$serverId" params={{ serverId: problem.server }} size="sm">
           <Trans>Check storage</Trans>
         </RouterButtonLink>
+      ) : null}
+      {manage ? (
+        <Button size="sm" variant="secondary" onClick={manage}>
+          <Trans>Manage</Trans>
+        </Button>
       ) : null}
     </div>
   );
@@ -211,8 +265,7 @@ export function ServerDrains({ server }: { server: string }) {
   const { rows } = useDrainList();
   const here = rows.filter((d) => d.servers.some((s) => s.server === server));
   const worst =
-    here.find((d) => d.held || d.servers.some((s) => s.server === server && (s.code !== "sending" || s.growing))) ??
-    here[0];
+    here.find((d) => d.held || d.servers.some((s) => s.server === server && deliveryState(s) !== "sending")) ?? here[0];
   return worst ? (
     <div className="integrations-head">
       <Trans>Log destinations ({here.length})</Trans>
@@ -262,19 +315,32 @@ export function Drains({ app, sentTo, query = "" }: { app?: string; sentTo?: str
             </h2>
             {add}
           </div>
-          {matching.map((row) => (
-            <div className="integrations-head drain-row" key={row.id}>
-              <strong>{row.name}</strong>
-              <span className="settings-meta">
-                {[row.kind, row.host].filter(Boolean).join(" · ")} · <Trans>Container logs</Trans> ·{" "}
-                {[...new Set(row.spec?.allow.map((a) => a.projectName))].join(", ")}
-              </span>
-              <Health row={row} />
-              <Button size="sm" variant="secondary" onClick={() => setOpen({ editing: row })}>
-                <Trans>Manage</Trans>
-              </Button>
-            </div>
-          ))}
+          {matching.map((row) => {
+            const meta = [
+              row.kind,
+              row.host,
+              t`Container logs`,
+              [...new Set(row.spec?.allow.map((a) => a.projectName))].join(", "),
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            return (
+              <div className="drain-row" key={row.id}>
+                <div className="drain-meta">
+                  <strong title={row.name}>{row.name}</strong>
+                  <span className="settings-meta" title={meta}>
+                    {meta}
+                  </span>
+                  {!row.held && !row.spec?.paused && row.servers.some((s) => s.code === "api") ? (
+                    <span className="settings-meta">
+                      · <Trans>best effort</Trans>
+                    </span>
+                  ) : null}
+                </div>
+                <Health row={row} manage={() => setOpen({ editing: row })} />
+              </div>
+            );
+          })}
         </section>
       ) : null}
       {open ? (

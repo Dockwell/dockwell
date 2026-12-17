@@ -272,7 +272,27 @@ async function shoot(page: Page, name: string) {
     for (const width of [1440, 800, 390, 360]) {
       await atWidth(page, { width, height: width >= 800 ? 970 : 844 });
       if (name.startsWith("drain-") && !["drain-connection", "drain-plan"].includes(name)) {
-        await page.getByRole("region", { name: "Log drains" }).evaluate((el) => el.scrollIntoView({ block: "center" }));
+        await page.getByRole("region", { name: "Log drains" }).evaluate((el) => {
+          el.scrollIntoView({ block: "center" });
+          const row = el.querySelector(".drain-row");
+          const health = row?.querySelector(".drain-health");
+          const meta = row?.querySelector(".drain-meta");
+          if (
+            !row ||
+            !health ||
+            !meta ||
+            row.scrollWidth > row.clientWidth ||
+            health.scrollWidth > health.clientWidth ||
+            health.children.length > 3 ||
+            meta.getBoundingClientRect().bottom > health.getBoundingClientRect().top
+          )
+            throw new Error(`Invalid drain row at ${window.innerWidth}px: ${row?.textContent}`);
+          const mid = health.getBoundingClientRect().top + health.clientHeight / 2;
+          for (const child of health.children) {
+            const box = child.getBoundingClientRect();
+            if (box.top > mid || box.bottom < mid) throw new Error("Wrapped drain action");
+          }
+        });
       }
       await sleep(250);
       await page.screenshot({ path: join(shots, `${name}-${width}-${scheme}.png`) });

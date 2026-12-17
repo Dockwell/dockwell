@@ -130,9 +130,12 @@ a{color:var(--link)}a:hover{text-decoration:underline}
 <h2 class="heading">Log drains</h2>
 <x-import component-from-global-scope="Dockwell.Button" icon="plus" onClick="{{openDrain}}">Add log drain</x-import>
 </div>
-<article class="dw-panel" style="display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:16px">
-<div style="flex:1 1 232px"><strong>Loki</strong> · <code>loki.example.com</code><div>Container logs · shop / production</div></div>
+<article style="display:grid; gap:8px; padding:12px 0; border-top:1px solid var(--line); min-width:0">
+<div style="display:flex; align-items:center; gap:8px; min-width:0"><strong>app-logs</strong><span style="color:var(--ink-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis">Loki · loki.example.com · Container logs · shop</span></div>
+<div style="display:flex; align-items:center; justify-content:space-between; gap:8px">
 <x-import component-from-global-scope="Dockwell.StatusBadge" status="healthy" label="Sending"></x-import>
+<x-import component-from-global-scope="Dockwell.Button" size="sm" variant="secondary" onClick="{{openDrain}}">Manage</x-import>
+</div>
 </article>
 {{drainSheet}}
 </section>

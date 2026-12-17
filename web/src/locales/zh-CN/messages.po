@@ -16818,6 +16818,9 @@ msgstr "域名未知"
 msgid "Update time"
 msgstr "更新时间"
 
+msgid "a removed server"
+msgstr "已移除的服务器"
+
 msgid "a sign-in lasts, in hours"
 msgstr "登录持续时间（小时）"
 
@@ -23753,8 +23756,8 @@ msgid "{0} CPUs"
 msgstr "{0} 个 CPU"
 
 #. placeholder {0}: ports.length - 2
+#. placeholder {0}: problems.length - 1
 #. placeholder {0}: remaining.toLocaleString(i18n.locale)
-#. placeholder {0}: values.length - 2
 msgid "+{0} more"
 msgstr "另有 {0} 项"
 
@@ -26443,9 +26446,18 @@ msgstr "添加日志转发目标"
 msgid "Add the connection {newName}"
 msgstr "添加连接 {newName}"
 
-#. placeholder {0}: problem.behindSeconds
-msgid "Behind by {0} seconds"
-msgstr "落后 {0} 秒"
+#. placeholder {0}: time.span(Number(problem?.behindSeconds ?? 0n) * 1000)
+msgid "Behind by {0}"
+msgstr "落后 {0}"
+
+msgid "Can't mask its secrets"
+msgstr "无法隐藏密钥"
+
+msgid "Can't read these logs"
+msgstr "无法读取这些日志"
+
+msgid "Can't save its log position"
+msgstr "无法保存日志读取位置"
 
 msgid "Change key"
 msgstr "更换密钥"
@@ -26459,11 +26471,17 @@ msgstr "检查存储"
 msgid "Check the destination"
 msgstr "检查目标"
 
+msgid "Choose a service"
+msgstr "选择服务"
+
 msgid "Connection name"
 msgstr "连接名称"
 
 msgid "Custom pace (KiB/s)"
 msgstr "自定义速率 (KiB/s)"
+
+msgid "Destination did not acknowledge delivery"
+msgstr "目标未确认接收日志"
 
 msgid "Destination unreachable"
 msgstr "无法连接到目标"
@@ -26493,29 +26511,26 @@ msgstr "日志转发目标"
 msgid "Loki does not keep structured metadata."
 msgstr "Loki 不保留结构化元数据。"
 
-msgid "Loki has blocked ingestion (260)"
-msgstr "Loki 已阻止写入 (260)"
+msgid "Loki stopped accepting logs"
+msgstr "Loki 已停止接收日志"
 
-msgid "Lost position. The server could not read or save the log position."
-msgstr "日志位置丢失。服务器无法读取或保存日志位置。"
+msgid "Memory or reader limit reached"
+msgstr "已达到内存或读取器上限"
 
 msgid "Minimum level"
 msgstr "最低级别"
 
-msgid "Missing secrets for masking. Redeploy to send these logs"
-msgstr "缺少用于脱敏的密钥。请重新部署以发送这些日志"
-
-msgid "Multiple containers claim these logs. Redeploy to send these logs"
-msgstr "多个容器都声明拥有这些日志。请重新部署以发送这些日志"
-
-msgid "Network policy prevents sending to this destination"
-msgstr "网络策略禁止向此目标发送日志"
+msgid "Network policy blocks delivery"
+msgstr "网络策略阻止发送日志"
 
 msgid "New connection"
 msgstr "新建连接"
 
-msgid "No services on a server"
-msgstr "服务器上没有服务"
+msgid "No service runs on its servers yet"
+msgstr "服务器上尚未运行任何服务"
+
+msgid "Not linked to a deploy"
+msgstr "未关联部署"
 
 msgid "Pace per server"
 msgstr "每台服务器的速率"
@@ -26535,17 +26550,9 @@ msgstr "云服务商"
 msgid "Reachable. Credentials are checked once an admin approves."
 msgstr "目标可达。管理员批准后会检查凭据。"
 
-msgid "Redeploy to send these logs"
-msgstr "重新部署以发送这些日志"
-
 #. placeholder {0}: s.serviceName
 msgid "Redeploy {0}"
 msgstr "重新部署 {0}"
-
-#. placeholder {0}: s.environmentName
-#. placeholder {1}: s.serviceName
-msgid "Redeploy {0} / {1}"
-msgstr "重新部署 {0} / {1}"
 
 msgid "Request approval for a private destination"
 msgstr "请求批准使用私有目标"
@@ -26559,9 +26566,6 @@ msgstr "查看连接计划"
 msgid "Review each log drain after changing the key to resume sending."
 msgstr "更换密钥后，请逐一审核日志转发目标以恢复发送。"
 
-msgid "Sending without a delivery guarantee"
-msgstr "正在发送，无法保证送达"
-
 #. placeholder {0}: sentTo.join(", ")
 msgid "Sent to {0}"
 msgstr "已发送至 {0}"
@@ -26569,26 +26573,26 @@ msgstr "已发送至 {0}"
 msgid "Server authorization expired"
 msgstr "服务器授权已过期"
 
+msgid "Several containers claim these logs"
+msgstr "多个容器声明拥有这些日志"
+
 msgid "Some lines were lost to rotation"
 msgstr "部分日志行因轮转而丢失"
 
 msgid "Tenant"
 msgstr "租户"
 
-msgid "The destination did not acknowledge delivery"
-msgstr "目标未确认收到日志"
-
-msgid "The server cannot read these logs"
-msgstr "服务器无法读取这些日志"
-
-msgid "The server reached its log drain memory or reader limit"
-msgstr "服务器已达到日志转发的内存或读取器数量上限"
-
 msgid "This key can read logs too. A key that can only send is safer."
 msgstr "此密钥还可以读取日志。仅有发送权限的密钥更安全。"
 
 msgid "Values Dockwell knows are secret are masked. Anything else an app prints is sent as printed."
 msgstr "Dockwell 会遮盖已知的机密值。应用输出的其他内容将原样发送。"
+
+msgid "best effort"
+msgstr "尽力而为"
+
+msgid "{words} on {name}"
+msgstr "{name} 上的状态为“{words}”"
 
 msgid "$ of $"
 msgstr "第 $ 项，共 $ 项"

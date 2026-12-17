@@ -696,14 +696,14 @@ export function useFieldRows(): FieldRows {
         });
         for (const { names, reason } of drainFacts) {
           const service = names.slice(0, 3).join(" / ");
-          const servers = names.slice(3);
+          const servers = names.slice(3).map((name) => name || t`a removed server`);
           const stop = reason === "drain_stop";
           const label = stop
             ? plural(servers.length, { one: "stop on # server", other: "stop on # servers" })
             : plural(servers.length, { one: "allow # server", other: "allow # servers" });
           const side = stop ? "from" : "to";
-          facts.push({ path: `allow.${facts.length}`, label: t`service`, [side]: service });
-          facts.push({ path: `servers.${facts.length}`, label, [side]: servers.join(", ") });
+          facts.push({ path: `allow.${facts.length}`, label: t`service`, [side]: said(service) });
+          facts.push({ path: `servers.${facts.length}`, label, [side]: said(servers.join(", ")) });
         }
         return facts;
       }
