@@ -77,6 +77,9 @@ func (Type) Validate(spec proto.Message) error {
 	switch {
 	case strings.ContainsAny(name, "\r\n") || len([]rune(name)) > maxDisplayName:
 		return fmt.Errorf("a connection's name is a few words on one line, at most %d characters", maxDisplayName)
+	case c.GetLoki() != nil || c.GetOtlp() != nil || c.GetKind() == resourcev1.LinkKind_LINK_KIND_LOKI || c.GetKind() == resourcev1.LinkKind_LINK_KIND_OTLP:
+		c.DisplayName = name
+		return checkDrain(c)
 	case c.GetKind() == resourcev1.LinkKind_LINK_KIND_S3 && c.GetS3() == nil:
 		return errors.New("a connection to S3 storage needs its endpoint, bucket and keys")
 	case c.GetKind() == resourcev1.LinkKind_LINK_KIND_S3 && c.GetSmtp() != nil:
@@ -164,6 +167,9 @@ func checkS3(s *resourcev1.ConnectionS3) error {
 // Validate can't.
 func (Type) CheckNew(spec proto.Message) error {
 	c := spec.(*resourcev1.ConnectionSpec) //nolint:forcetypeassert // Validate saw it
+	if DrainURL(c) != "" {
+		return newDrain(c)
+	}
 	if c.GetKind() == resourcev1.LinkKind_LINK_KIND_CUSTOM {
 		return nil
 	}
@@ -192,6 +198,9 @@ func (Type) Keep(current, desired proto.Message) (resource.Kept, error) {
 	is, same := desired.(*resourcev1.ConnectionSpec)
 	if !ok || !same {
 		return resource.Kept{}, nil
+	}
+	if DrainURL(is) != "" || DrainURL(was) != "" {
+		return keepDrain(was, is)
 	}
 	if was.GetCustom() != nil && is.GetCustom() != nil {
 		kept := keepCustom(was, is)
@@ -234,7 +243,7 @@ func (Type) ChangesWhatsRead(current, spec proto.Message) bool {
 	was, ok := current.(*resourcev1.ConnectionSpec)
 	is, same := spec.(*resourcev1.ConnectionSpec)
 	return !ok || !same || was.GetKind() != is.GetKind() || !proto.Equal(was.GetS3(), is.GetS3()) || !proto.Equal(was.GetSmtp(), is.GetSmtp()) ||
-		!sameCustomFields(was, is)
+		!proto.Equal(was.GetLoki(), is.GetLoki()) || !proto.Equal(was.GetOtlp(), is.GetOtlp()) || !sameCustomFields(was, is)
 }
 
 // StampSaver records whether an install admin chose where the connection goes,

@@ -90,6 +90,7 @@ var agentPackages = []string{
 	"internal/probe",    // checking a connection from an app's networks, in a throwaway container of the agent's own binary (ADR 0099)
 	"internal/registry", // reading an image from its registry, for a form (ADR 0062)
 	"internal/resource",
+	"internal/drain", "internal/drain/otlp", "internal/drain/loki",
 	"internal/resource/binding",      // a service's environment and label, from what it uses
 	"internal/resource/container",    // the Docker driver's kinds
 	"internal/resource/dockerdaemon", // the local Docker settings driver and recovery worker (ADR 0107)

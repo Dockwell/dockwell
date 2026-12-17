@@ -93,6 +93,8 @@ message ListLogSourcesRequest {
 
 // ListLogSourcesResponse lists where a service's logs come from.
 message ListLogSourcesResponse {
+  // Destinations visible to every reader of this service.
+  repeated string sent_to = 770;
   // The service.
   LoggedService service = 1;
   // Each container with logs, newest first.

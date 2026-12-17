@@ -96,6 +96,8 @@ func many(r *resourcev1.AlertRule, alerts []store.Alert) string {
 		return fmt.Sprintf("%d PostgreSQL standbys stopped streaming or fell behind", n)
 	case resourcev1.AlertRule_CONDITION_DATABASE_UNREACHABLE:
 		return fmt.Sprintf("%d apps can't reach their databases on other servers", n)
+	case resourcev1.AlertRule_CONDITION_DRAIN_FAILING:
+		return fmt.Sprintf("%d log drains cannot send logs", n)
 	case resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER:
 		return fmt.Sprintf("%d databases had an automatic failover event", n)
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED:

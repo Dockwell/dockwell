@@ -41,10 +41,10 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-
 import { reasonOf, sentence } from "../../lib/errors";
 import { formatClock } from "../../lib/format";
 import { useAppDeploy } from "../apps/deployAction";
+import { Drains } from "../drains/Drains";
 import { EmptyState } from "../shell/EmptyState";
 import { drawEntry } from "./draw";
 import { downloadLogText, useCopyLogText } from "./export";
@@ -744,6 +744,7 @@ export function LogsPage({
             {rangeControl}
           </>
         )}
+        {!server ? <Drains app={id} sentTo={sources.data?.sentTo} /> : null}
       </div>
       {phone ? null : chooser}
       <LogPane

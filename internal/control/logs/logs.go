@@ -95,13 +95,15 @@ const (
 
 // Handler implements LogService.
 type Handler struct {
-	agents     *agentapi.Agents
-	changes    *changes.Handler
-	containers *containers.Handler
-	db         *store.DB
-	logger     *slog.Logger
-	now        func() time.Time
-	options    Options
+	// Destinations reports only display names and hosts for this service.
+	Destinations func(context.Context, string) []string
+	agents       *agentapi.Agents
+	changes      *changes.Handler
+	containers   *containers.Handler
+	db           *store.DB
+	logger       *slog.Logger
+	now          func() time.Time
+	options      Options
 
 	auditMu sync.Mutex
 	audited map[string]time.Time
@@ -546,6 +548,9 @@ func (h *Handler) ListLogSources(ctx context.Context, req *connect.Request[dockw
 		return nil, err
 	}
 	res := &dockwellv1.ListLogSourcesResponse{Service: t.proto()}
+	if h.Destinations != nil && t.id != "" {
+		res.SentTo = h.Destinations(ctx, t.id)
+	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, s := range t.servers {

@@ -61,7 +61,8 @@ const TombstoneLife = 7 * 24 * time.Hour
 
 // Record is one resource as its server should hold it.
 type Record struct {
-	Ref resource.Ref
+	ResourceID string
+	Ref        resource.Ref
 	// ScopeName is the name of the resource's scope, which its Docker
 	// objects are named after (ADR 0035), where its kind has one.
 	ScopeName string
@@ -117,17 +118,18 @@ func (a Standing) Down() bool { return a.Stopped || a.Lost || a.Unsure != "" }
 
 // sealed is what a record keeps inside its sealing.
 type sealed struct {
-	ScopeName string            `json:"scope_name,omitempty"`
-	Revision  int64             `json:"revision"`
-	Change    string            `json:"change,omitempty"`
-	Spec      []byte            `json:"spec,omitempty"`
-	Values    map[string]string `json:"values,omitempty"`
-	Image     string            `json:"image,omitempty"`
-	Digest    string            `json:"digest,omitempty"`
-	Stopped   bool              `json:"stopped,omitempty"`
-	Lost      bool              `json:"lost,omitempty"`
-	Unsure    string            `json:"unsure,omitempty"`
-	Volumes   map[string]string `json:"volumes,omitempty"`
+	ResourceID string            `json:"resource_id,omitempty"`
+	ScopeName  string            `json:"scope_name,omitempty"`
+	Revision   int64             `json:"revision"`
+	Change     string            `json:"change,omitempty"`
+	Spec       []byte            `json:"spec,omitempty"`
+	Values     map[string]string `json:"values,omitempty"`
+	Image      string            `json:"image,omitempty"`
+	Digest     string            `json:"digest,omitempty"`
+	Stopped    bool              `json:"stopped,omitempty"`
+	Lost       bool              `json:"lost,omitempty"`
+	Unsure     string            `json:"unsure,omitempty"`
+	Volumes    map[string]string `json:"volumes,omitempty"`
 	// Gone marks a tombstone: the resource was deleted at Revision, at At, in
 	// Unix seconds. It holds nothing else.
 	Gone bool  `json:"gone,omitempty"`
@@ -472,7 +474,7 @@ func (s *Store) dropLocked(ref resource.Ref, why error) error {
 // kept says a step or the control plane had it kept, rather than a look.
 func (s *Store) write(r Record, kept bool) error {
 	in := sealed{
-		ScopeName: r.ScopeName, Revision: r.Revision, Change: r.Change, Spec: r.Spec, Values: r.Values, Image: r.Image.ID, Digest: r.Image.Digest,
+		ResourceID: r.ResourceID, ScopeName: r.ScopeName, Revision: r.Revision, Change: r.Change, Spec: r.Spec, Values: r.Values, Image: r.Image.ID, Digest: r.Image.Digest,
 		Stopped: r.Stopped, Lost: r.Lost, Unsure: r.Unsure, Volumes: r.Volumes,
 	}
 	at := s.now()
@@ -683,7 +685,7 @@ func (s *Store) read(path string) (Record, sealed, error) {
 		return Record{}, sealed{}, fmt.Errorf("%w: what it holds doesn't read: %w", errDamaged, err)
 	}
 	r := Record{
-		Ref: ref, ScopeName: in.ScopeName, Revision: in.Revision, Change: in.Change, Values: in.Values,
+		ResourceID: in.ResourceID, Ref: ref, ScopeName: in.ScopeName, Revision: in.Revision, Change: in.Change, Values: in.Values,
 		Image: resource.Image{ID: in.Image, Digest: in.Digest}, Stopped: in.Stopped, Lost: in.Lost, Unsure: in.Unsure, Volumes: in.Volumes,
 	}
 	if !in.Gone {
@@ -758,4 +760,49 @@ func syncDir(dir string) error {
 	}
 	defer func() { _ = d.Close() }()
 	return d.Sync()
+}
+
+// SealLocal stores an auxiliary agent record under the desired key. The
+// purpose and identity are authenticated separately from the file path, so
+// moving a binding into an archive preserves it but swapping two does not.
+func (s *Store) SealLocal(path, purpose, name string, value any) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	defer clear(data)
+	nonce := make([]byte, s.aead.NonceSize())
+	if _, err = rand.Read(nonce); err != nil {
+		return err
+	}
+	box := s.aead.Seal(nonce, nonce, data, []byte("dockwell.local.v1\x00"+s.server+"\x00"+purpose+"\x00"+name))
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return writeDurably(path, box)
+}
+
+// OpenLocal verifies an auxiliary record before decoding it.
+func (s *Store) OpenLocal(path, purpose, name string, value any) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxRecord {
+		return errDamaged
+	}
+	box, err := os.ReadFile(path) //nolint:gosec // agent-owned auxiliary record
+	if err != nil {
+		return err
+	}
+	n := s.aead.NonceSize()
+	if len(box) < n {
+		return errDamaged
+	}
+	data, err := s.aead.Open(nil, box[:n], box[n:], []byte("dockwell.local.v1\x00"+s.server+"\x00"+purpose+"\x00"+name))
+	if err != nil {
+		return errDamaged
+	}
+	defer clear(data)
+	return json.Unmarshal(data, value)
 }

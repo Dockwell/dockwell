@@ -100,8 +100,10 @@ type Reader struct {
 	// (ADR 0067). Nil follows none.
 	Journal Journal
 
-	placesMu sync.Mutex
-	places   map[*stream]bool
+	exports    bool
+	exportPace pacer
+	placesMu   sync.Mutex
+	places     map[*stream]bool
 
 	scansOnce sync.Once
 	scans     chan struct{}
@@ -1412,6 +1414,10 @@ func (s *stream) readKept(st *sourceState, src *source) {
 	e := &docker.LogEntry{}
 	entry := func(l *keptLine) *docker.LogEntry {
 		e.Stream, e.Text, e.Cut = l.stream, l.text, l.cut
+		if len(e.Text) > docker.MaxLogLine {
+			e.Cut += len(e.Text) - docker.MaxLogLine
+			e.Text = e.Text[:docker.MaxLogLine]
+		}
 		return e
 	}
 	searching := s.filter.searching()

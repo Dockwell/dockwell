@@ -46,6 +46,7 @@ import {
   providerDisplayName,
   useDnsProviders,
 } from "../dns/dns";
+import { Drains } from "../drains/Drains";
 import { RegistryLoginSheet } from "../registries/RegistryLoginSheet";
 import {
   REGISTRY_NAMES,
@@ -256,6 +257,7 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
             <ListPager {...storagePages} />
           </section>
 
+          <Drains query={place.query} />
           <section className="integrations-section" aria-labelledby="integrations-registries" {...cards(registryCards)}>
             <div className="integrations-head">
               <h2 id="integrations-registries" className="dw-text-heading">

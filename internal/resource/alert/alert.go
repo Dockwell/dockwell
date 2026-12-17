@@ -290,6 +290,8 @@ func Word(c resourcev1.AlertRule_Condition) string {
 		return "an app that can't reach its database"
 	case resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER:
 		return "automatic database failover"
+	case resourcev1.AlertRule_CONDITION_DRAIN_FAILING:
+		return "a log drain that cannot keep up"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED:
 		return "a DNS move that stalls"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:
@@ -343,6 +345,8 @@ func Title(r *resourcev1.AlertRule) string {
 		return "Can't reach its database"
 	case resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER:
 		return "Database automatic failover"
+	case resourcev1.AlertRule_CONDITION_DRAIN_FAILING:
+		return "Log drain failing"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED:
 		return "DNS move stalled"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:
@@ -397,6 +401,8 @@ func Expression(r *resourcev1.AlertRule) string {
 		return "link.reach != ok"
 	case resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER:
 		return "database.failover != ok"
+	case resourcev1.AlertRule_CONDITION_DRAIN_FAILING:
+		return "drain.delivery != ok"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED:
 		return "dns.move.waiting_on != none"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:
@@ -454,6 +460,7 @@ func Defaults() []Default {
 		// Off until a person turns it on: an update is news, not trouble (ADR 0079).
 		{"update-available", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_UPDATE_AVAILABLE, Severity: warning, Disabled: true}},
 		{"catalog-source-stuck", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_CATALOG_SOURCE_STUCK, Duration: "1h", Severity: warning, Repeat: "24h"}},
+		{"drain-failing", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DRAIN_FAILING, Duration: "10m", Severity: warning, Repeat: "24h"}},
 		{"database-replica", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DATABASE_REPLICA, Threshold: 30, Duration: "2m", Severity: warning, Repeat: "4h"}},
 		// A path that falls back commits within 20 s, so 2 minutes waits out one (ADR 0134).
 		{"database-unreachable", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DATABASE_UNREACHABLE, Duration: "2m", Severity: critical, Repeat: "4h"}},

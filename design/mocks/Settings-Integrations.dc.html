@@ -125,6 +125,18 @@ a{color:var(--link)}a:hover{text-decoration:underline}
 </sc-for>
 </div>
 </section>
+<section style="flex: 1 1 100%; min-width: 0">
+<div style="display:flex; align-items:center; justify-content:space-between; gap:8px">
+<h2 class="heading">Log and metric drains</h2>
+<x-import component-from-global-scope="Dockwell.Button" icon="plus" onClick="{{openDrain}}">Add drain</x-import>
+</div>
+<article class="dw-panel" style="display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:16px">
+<div style="flex:1 1 232px"><strong>Loki</strong> · <code>loki.example.com</code><div>Container logs · shop / production</div></div>
+<x-import component-from-global-scope="Dockwell.StatusBadge" status="healthy" label="Sending"></x-import>
+</article>
+{{drainSheet}}
+</section>
+
 
 <section style="flex: 4 1 836px; min-width: 0; display: flex; flex-direction: column; gap: 12px;">
 <div style="display: flex; align-items: baseline; gap: 8px;"><h2 class="heading" style="margin: 0;">Cloud providers</h2><span style="font-size: 13px; color: var(--ink-muted);">2 of 4 connected · Dockwell creates and replaces servers through them</span></div>
@@ -167,6 +179,15 @@ class Component extends DCLogic {
     });
     return {
       theme: this.props.theme ?? 'light',
+      openDrain: () => this.setState({drain: true}),
+      drainSheet: h(DW.Sheet, {open: this.state?.drain || this.props.phone, title:'Add drain', onClose: () => this.setState({drain:false}),
+        footer:h(DW.Button, {variant:'primary'}, 'Review plan')},
+        h('div', {style:{display:'grid', gap:16, width:'100%', maxWidth:'calc(100vw - 48px)'}},
+          h(DW.Button, {}, 'Loki · loki.example.com'), h(DW.Button, {icon:'plus'}, 'New connection'),
+          h('label', {}, h('input', {type:'checkbox', defaultChecked:true}), 'Container logs'),
+          h(DW.Button, {}, 'shop / production'), h(DW.Button, {}, 'Minimum level · Info'),
+          h('details', {}, h('summary', {}, 'More'), 'Pace per server · 1 MiB/s'),
+          'Values Dockwell knows are secret are masked. Anything else an app prints is sent as printed.')),
       git: [
         card('GitHub', true, h(React.Fragment, null, 'GitHub app on ', code('acme'), ' · 23 repositories')),
         card('GitLab', false, 'Deploy from gitlab.com or your own GitLab.'),

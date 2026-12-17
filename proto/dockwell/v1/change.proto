@@ -1678,6 +1678,7 @@ enum ChangeSummaryKind {
   CHANGE_SUMMARY_KIND_SHARE_PREVIEW_VALUE = 754;
   CHANGE_SUMMARY_KIND_UPGRADE_DOCKER = 760;
   CHANGE_SUMMARY_KIND_ROTATE_SSH_KEY = 761;
+  CHANGE_SUMMARY_KIND_DRAIN = 770;
 }
 
 // ChangeFleetAction is how a fleet action went, as a list of them says it.

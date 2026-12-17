@@ -319,6 +319,7 @@ const (
 	ChangeSummaryKind_CHANGE_SUMMARY_KIND_SHARE_PREVIEW_VALUE ChangeSummaryKind = 754
 	ChangeSummaryKind_CHANGE_SUMMARY_KIND_UPGRADE_DOCKER      ChangeSummaryKind = 760
 	ChangeSummaryKind_CHANGE_SUMMARY_KIND_ROTATE_SSH_KEY      ChangeSummaryKind = 761
+	ChangeSummaryKind_CHANGE_SUMMARY_KIND_DRAIN               ChangeSummaryKind = 770
 )
 
 // Enum value maps for ChangeSummaryKind.
@@ -363,6 +364,7 @@ var (
 		754: "CHANGE_SUMMARY_KIND_SHARE_PREVIEW_VALUE",
 		760: "CHANGE_SUMMARY_KIND_UPGRADE_DOCKER",
 		761: "CHANGE_SUMMARY_KIND_ROTATE_SSH_KEY",
+		770: "CHANGE_SUMMARY_KIND_DRAIN",
 	}
 	ChangeSummaryKind_value = map[string]int32{
 		"CHANGE_SUMMARY_KIND_UNSPECIFIED":                  0,
@@ -404,6 +406,7 @@ var (
 		"CHANGE_SUMMARY_KIND_SHARE_PREVIEW_VALUE":          754,
 		"CHANGE_SUMMARY_KIND_UPGRADE_DOCKER":               760,
 		"CHANGE_SUMMARY_KIND_ROTATE_SSH_KEY":               761,
+		"CHANGE_SUMMARY_KIND_DRAIN":                        770,
 	}
 )
 
@@ -20954,7 +20957,7 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"\x1cSYSTEM_SERVICE_GUARD_NETWORK\x10\x04\x1a\v\xa2\xbb\x18\aNetwork\x12/\n" +
 	"\x1dSYSTEM_SERVICE_GUARD_FIREWALL\x10\x05\x1a\f\xa2\xbb\x18\bFirewall\x12+\n" +
 	"\x1bSYSTEM_SERVICE_GUARD_SYSTEM\x10\x06\x1a\n" +
-	"\xa2\xbb\x18\x06System*\xfd\f\n" +
+	"\xa2\xbb\x18\x06System*\x9d\r\n" +
 	"\x11ChangeSummaryKind\x12#\n" +
 	"\x1fCHANGE_SUMMARY_KIND_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dCHANGE_SUMMARY_KIND_BUILD_APP\x10\x01\x12!\n" +
@@ -20995,7 +20998,8 @@ const file_dockwell_v1_change_proto_rawDesc = "" +
 	"0CHANGE_SUMMARY_KIND_REMOVE_PREVIEW_SHARED_VALUES\x10\xf1\x05\x12,\n" +
 	"'CHANGE_SUMMARY_KIND_SHARE_PREVIEW_VALUE\x10\xf2\x05\x12'\n" +
 	"\"CHANGE_SUMMARY_KIND_UPGRADE_DOCKER\x10\xf8\x05\x12'\n" +
-	"\"CHANGE_SUMMARY_KIND_ROTATE_SSH_KEY\x10\xf9\x05*\x8f\x01\n" +
+	"\"CHANGE_SUMMARY_KIND_ROTATE_SSH_KEY\x10\xf9\x05\x12\x1e\n" +
+	"\x19CHANGE_SUMMARY_KIND_DRAIN\x10\x82\x06*\x8f\x01\n" +
 	"\x0eDeployProvider\x12\x1f\n" +
 	"\x1bDEPLOY_PROVIDER_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eDEPLOY_PROVIDER_GITHUB_ACTIONS\x10\x01\x12\x1d\n" +

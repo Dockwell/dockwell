@@ -188,6 +188,7 @@ message WatchEventsResponse {
 
 // Event is one thing that happened.
 message Event {
+  DrainEvent drain = 770;
   // The event's ID: a change's own ("chg_…") for a change, and the audit
   // log's ("evt_…") for the rest.
   string id = 1;
@@ -661,6 +662,7 @@ message EventSubject {
 // EventKind sorts events, for filtering.
 enum EventKind {
   EVENT_KIND_UNSPECIFIED = 0;
+  EVENT_KIND_DRAIN = 770;
   // A change to managed state: a plan waiting to be applied, or a change
   // applying, applied or failed, rollbacks and undos included.
   EVENT_KIND_CHANGE = 1;
@@ -735,4 +737,11 @@ message EventControlBackup {
   string bundle = 1;
   string place = 2;
   string problem = 3;
+}
+
+// DrainEvent describes a change to a log destination on one server.
+message DrainEvent {
+  string name = 1;
+  string server = 2;
+  string state = 3;
 }

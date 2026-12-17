@@ -175,7 +175,7 @@ func (e *Engine) Remember(ctx context.Context, server string) (Filled, error) {
 			errs = append(errs, fmt.Errorf("%s: %w", l.ref, err))
 			continue
 		}
-		kept, err := r.Remember(ctx, l.ref, spec, l.res.Revision, l.res.ChangeID, digest)
+		kept, err := r.Remember(resource.WithDeploy(ctx, resource.Deploy{ResourceID: l.res.ID}), l.ref, spec, l.res.Revision, l.res.ChangeID, digest)
 		switch {
 		case err != nil:
 			errs = append(errs, fmt.Errorf("%s: %w", l.ref, err))

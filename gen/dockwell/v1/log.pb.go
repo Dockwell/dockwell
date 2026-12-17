@@ -471,6 +471,8 @@ func (x *ListLogSourcesRequest) GetServer() string {
 // ListLogSourcesResponse lists where a service's logs come from.
 type ListLogSourcesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// Destinations visible to every reader of this service.
+	SentTo []string `protobuf:"bytes,770,rep,name=sent_to,json=sentTo,proto3" json:"sent_to,omitempty"`
 	// The service.
 	Service *LoggedService `protobuf:"bytes,1,opt,name=service,proto3" json:"service,omitempty"`
 	// Each container with logs, newest first.
@@ -509,6 +511,13 @@ func (x *ListLogSourcesResponse) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ListLogSourcesResponse.ProtoReflect.Descriptor instead.
 func (*ListLogSourcesResponse) Descriptor() ([]byte, []int) {
 	return file_dockwell_v1_log_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *ListLogSourcesResponse) GetSentTo() []string {
+	if x != nil {
+		return x.SentTo
+	}
+	return nil
 }
 
 func (x *ListLogSourcesResponse) GetService() *LoggedService {
@@ -1686,8 +1695,9 @@ const file_dockwell_v1_log_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x18\n" +
 	"\aproject\x18\x02 \x01(\tR\aproject\x12 \n" +
 	"\venvironment\x18\x03 \x01(\tR\venvironment\x12\x16\n" +
-	"\x06server\x18\x04 \x01(\tR\x06server\"\xb8\x01\n" +
-	"\x16ListLogSourcesResponse\x124\n" +
+	"\x06server\x18\x04 \x01(\tR\x06server\"\xd2\x01\n" +
+	"\x16ListLogSourcesResponse\x12\x18\n" +
+	"\asent_to\x18\x82\x06 \x03(\tR\x06sentTo\x124\n" +
 	"\aservice\x18\x01 \x01(\v2\x1a.dockwell.v1.LoggedServiceR\aservice\x120\n" +
 	"\asources\x18\x02 \x03(\v2\x16.dockwell.v1.LogSourceR\asources\x126\n" +
 	"\aservers\x18\x03 \x03(\v2\x1c.dockwell.v1.ServerLogStatusR\aservers\"o\n" +

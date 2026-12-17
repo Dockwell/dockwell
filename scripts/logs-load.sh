@@ -82,6 +82,12 @@ said() { echo "median $median MB, largest $largest MB, $cpu% of a CPU"; }
 (cd "$root" && go build -o "$work/logload" ./scripts/logload && go build -o "$work/claim" ./scripts/claim &&
   go build -o "$work/syslogfollow" ./scripts/syslogfollow)
 
+if [[ ${DRAIN_LOAD:-0} == 1 ]]; then
+  scripts/drain-stand.sh "$work/receiver" agent
+  agent="$work/receiver/dockwell-agent"
+  export SSL_CERT_FILE="$work/receiver/ca.pem"
+fi
+
 # The agent's journal: a stand-in journalctl whose follow writes as fast as it's
 # read, as a journal flooding would, and whose reads give a line.
 tools=$work/tools
@@ -143,6 +149,77 @@ server=$("$full" servers list --json | jq -r '.servers[] | select(.name == "load
 last_seen() { "$full" servers list --json | jq -r '.servers[] | select(.name == "load-agent") | .lastSeenTime'; }
 
 flood() { curl -fsS -X POST "http://$load/flood?size=$1" >/dev/null; }
+
+# ADR 0141. Use the same fake Docker socket, sampler, follower and stats
+# probes, in a fresh run so the search and flood figures remain comparable.
+if [[ ${DRAIN_LOAD:-0} == 1 ]]; then
+  "$full" environments create telemetry --yes >"$work/scope.log" 2>&1 || fail "creating the fixture environment"
+  for start in 0 32 64 96; do
+    flags=()
+    for n in $(seq "$start" "$((start+31))"); do
+      flags+=(--edits "{\"resource\":{\"kind\":\"service\",\"scope\":\"telemetry\",\"name\":\"worker-$n\"},\"servers\":[\"$server\"],\"spec\":{\"service\":{\"app\":{\"image\":\"demo/app:1\"}}}}")
+    done
+    "$full" changes propose --summary "Start 32 log writers" "${flags[@]}" --yes >>"$work/scope.log" 2>&1 || fail "starting the 128 writers"
+  done
+  mapfile -t ids < <(curl -fsS --unix-socket "$work/docker/docker.sock" 'http://localhost/v1.43/containers/json?all=1' |
+    jq -r '.[] | select(.Labels["com.docker.compose.service"] | startswith("worker-")) | .Id')
+  [[ ${#ids[@]} == 128 ]] || fail "expected 128 Docker sources, have ${#ids[@]}"
+  python3 scripts/drain-files.py "$work/docker" "${ids[@]}" >"$work/writers.log" 2>&1 &
+  pids+=($!)
+  python3 scripts/drain-sink.py "$work/receiver" >"$work/sink.log" 2>&1 &
+  pids+=($!)
+  for _ in $(seq 100); do [[ -s "$work/sink.log" ]] && break; sleep 0.1; done
+  receiver=$(head -1 "$work/sink.log")
+  for key in first second; do
+    "$full" connections create "$key" --kind loki --loki-url "$receiver/$key/loki/api/v1/push" --reach every --yes >>"$work/scope.log" 2>&1 || fail "creating $key"
+    "$full" drains create "$key" --connection "$key" --environment telemetry --yes >>"$work/scope.log" 2>&1 || fail "starting $key"
+  done
+  if "$full" drains create third --connection first --environment telemetry --yes >"$work/third.log" 2>&1 || ! grep -q 'room for 2 drains' "$work/third.log"; then
+    fail "a third drain must be refused by name"
+  fi
+  echo "third drain refused at admission"
+  errors=0
+  measure_drains() {
+    local name=$1 wanted=$2 admitted=$3 limit=$4 seen pid
+    local -a readers=()
+    if ((wanted)); then
+      flood 200
+      for _ in $(seq "$wanted"); do
+        "$full" logs follow web --environment production --tail -1 --json >/dev/null 2>"$work/viewer.log" &
+        readers+=($!)
+      done
+      pids+=("${readers[@]}")
+    fi
+    sleep 3
+    seen=$(last_seen)
+    sample "$agent_pid" "$seconds"
+    followers=$(curl -fsS "http://$load/followers")
+    echo "$name, followers $wanted requested / $followers admitted: agent $(said)"
+    if ! awk -v mem="$largest" -v cpu="$cpu" -v limit="$limit" 'BEGIN { exit !(mem<=40 && cpu<=limit) }'; then errors=1; fi
+    if ((seconds>=30)) && [[ "$seen" == "$(last_seen)" ]]; then fail "stats stopped during $name"; fi
+    [[ "$followers" == "$admitted" ]] || fail "$name admitted $followers readers"
+    for pid in "${readers[@]}"; do kill "$pid" 2>/dev/null || true; done
+    if ((wanted)); then wait "${readers[@]}" || true; flood 0; fi
+  }
+  measure_drains "two drains on files, 256 sources" 1 1 125
+  measure_drains "two drains on files, 256 sources" 20 8 175
+  touch "$work/receiver/second.stall"
+  sleep 2
+  before=$(wc -l <"$work/receiver/first.sent")
+  held=$(wc -l <"$work/receiver/second.sent")
+  measure_drains "one stalled drain on files, 256 sources" 1 1 125
+  [[ $(wc -l <"$work/receiver/second.sent") == "$held" && $(wc -l <"$work/receiver/first.sent") -gt "$before" ]] || fail "a stalled receiver did not isolate its batch"
+  "$full" drains pause second --yes >>"$work/scope.log" 2>&1 || fail "pausing the second drain"
+  measure_drains "above pace on files, 128 sources" 0 0 100
+  touch "$work/docker/pause"
+  measure_drains "catching up, 128 sources" 0 0 100
+  mv "$work/docker/containers" "$work/docker/hidden"
+  rm "$work/receiver/second.stall"
+  "$full" drains resume second --yes >>"$work/scope.log" 2>&1 || fail "resuming the second drain"
+  measure_drains "API fallback, 256 requested, at most 8 admitted" 20 8 175
+  ((errors==0)) || fail "a drain run exceeded its CPU or memory gate"
+  exit 0
+fi
 
 echo "agent build, before any reader: $(rss "$agent_pid") MB"
 "$full" logs follow web --tail -1 --json >/dev/null 2>"$work/follow.log" &
@@ -270,4 +347,5 @@ echo "8 at once, the most one reader can: agent's largest $largest MB; control p
 under "the agent's memory with 8 searches" "$largest" "$max_search_mb"
 kill "$watching" 2>/dev/null || true
 kill -0 "$agent_pid" 2>/dev/null || fail "the agent stopped during the searches"
+DRAIN_LOAD=1 "$root/scripts/logs-load.sh" "$full" "$agent" "$seconds"
 echo "logs-load: ok"

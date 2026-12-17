@@ -7,6 +7,7 @@ import v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 
 // Summary kinds name the generated operations described by each message.
 const (
+	Drain                     = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_DRAIN
 	RotateSSHKey              = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_ROTATE_SSH_KEY
 	UpgradeDocker             = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_UPGRADE_DOCKER
 	BuildApp                  = v1.ChangeSummaryKind_CHANGE_SUMMARY_KIND_BUILD_APP

@@ -106,12 +106,13 @@ describe("Integrations", () => {
     expect(sections.map((s) => s.querySelector("h2")?.textContent)).toEqual([
       "Git",
       "Object storage",
+      "Log and metric drains",
       "Registries",
       "DNS and proxies",
       "Sign-in",
     ]);
     // Git holds GitHub and GitLab, Storage holds three cards, Registries Docker Hub's and GitHub's, DNS Cloudflare's and Domains.
-    expect(sections.map((s) => s.getAttribute("data-cards"))).toEqual(["2", "3", "2", "2", "1"]);
+    expect(sections.map((s) => s.getAttribute("data-cards"))).toEqual(["2", "3", "1", "2", "2", "1"]);
     // Each header is its name, how many, and its action, in one line: no sentence under it.
     const head = storage.querySelector(".integrations-head");
     expect(head?.children).toHaveLength(3);

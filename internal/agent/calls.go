@@ -789,7 +789,7 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 		})
 		if d := call.GetApply().GetDeploy(); d != nil {
 			ctx = resource.WithDeploy(ctx, resource.Deploy{
-				Revision: int(d.GetRevision()), Change: d.GetChangeId(), Rollback: d.GetRollback(), Undoes: d.GetUndoes(), LastAccess: d.GetLastAccessStep(),
+				ResourceID: d.GetResourceId(), Revision: int(d.GetRevision()), Change: d.GetChangeId(), Rollback: d.GetRollback(), Undoes: d.GetUndoes(), LastAccess: d.GetLastAccessStep(),
 			})
 			ctx = resource.WithBuilds(ctx, c.buildUpdates(d.GetChangeId(), ref))
 		}
@@ -874,7 +874,7 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 		if c.cfg.Desired != nil && !c.guardsAccess(ref.Kind) && step.ExactRestart == "" {
 			deploy := call.GetApply().GetDeploy()
 			r := desired.Record{
-				Ref: ref, ScopeName: call.GetApply().GetDesired().GetScopeName(), Revision: deploy.GetRevision(), Change: deploy.GetChangeId(),
+				ResourceID: deploy.GetResourceId(), Ref: ref, ScopeName: call.GetApply().GetDesired().GetScopeName(), Revision: deploy.GetRevision(), Change: deploy.GetChangeId(),
 				Values: resource.ValuesFrom(applyCtx),
 				// A step that made it, made it again or restarted it started it, so
 				// what was seen of it stopped is gone.
@@ -1472,6 +1472,13 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 		}
 		return &agentv1.CallResult{Result: &agentv1.CallResult_ReadTunnels{ReadTunnels: &agentv1.ReadTunnelsResult{Tunnels: c.cfg.Tunnels.Find(ctx)}}}
 	}
+	if check := call.GetDrainCheck(); check != nil {
+		found, err := c.checkDrain(ctx, check)
+		if err != nil {
+			return fail(err)
+		}
+		return &agentv1.CallResult{Result: &agentv1.CallResult_DrainCheck{DrainCheck: found}}
+	}
 	if check := call.GetProbeConnection(); check != nil {
 		found, err := c.probeConnection(ctx, check)
 		if err != nil {
@@ -1864,7 +1871,7 @@ func (c *calls) remember(ctx context.Context, call *agentv1.RememberCall) (bool,
 	if scopeName != "" {
 		ctx = resource.WithScopeNames(ctx, map[string]string{ref.Scope: scopeName})
 	}
-	r := desired.Record{Ref: ref, ScopeName: scopeName, Revision: revision, Change: call.GetDeploy().GetChangeId()}
+	r := desired.Record{ResourceID: call.GetDeploy().GetResourceId(), Ref: ref, ScopeName: scopeName, Revision: revision, Change: call.GetDeploy().GetChangeId()}
 	if sealed := call.GetValues(); len(sealed) > 0 {
 		if c.delivery == nil {
 			return false, fmt.Errorf("this agent has no delivery key to open the values sent for %s", ref)

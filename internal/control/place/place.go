@@ -52,6 +52,7 @@ type Caller struct {
 	// these say why, for a refusal's words.
 	TokenRole       string
 	TokenInProjects bool
+	TokenExports    bool
 }
 
 type callerKey struct{}
@@ -192,7 +193,7 @@ func (pl *Placer) Of(ctx context.Context, objectID string) ([]Place, error) {
 		return []Place{p}, err
 	case id.Project, id.Environment, id.Service, id.Variable, id.Secret, id.Route, id.Resource, id.ComposeTemplate,
 		volumePrefix, networkPrefix, policyPrefix, destinationPrefix, (task.Type{}).IDPrefix(),
-		databaseUser, databaseLogical, catalogSource, registryLogin, dnsProvider, certificateID, signinProvider, connectionPrefix, githubApp, gitlabConnection, gitDeployKey, id.AlertRule, id.AlertChannel, id.AlertCheck:
+		databaseUser, databaseLogical, catalogSource, registryLogin, dnsProvider, certificateID, signinProvider, connectionPrefix, githubApp, gitlabConnection, gitDeployKey, "drn", id.AlertRule, id.AlertChannel, id.AlertCheck:
 		r, err := tx.GetResourceByID(ctx, objectID)
 		if err != nil {
 			return nil, err

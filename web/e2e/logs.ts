@@ -19,12 +19,12 @@
 // Chromium is the system's: CHROMIUM_PATH, or /usr/bin/chromium.
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism, loadavg, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright-core";
+import { drainsFlow } from "./drains-flow.ts";
 
 import { describePages, watchBrowser } from "./report.ts";
 import { atWidth, LONG_HOSTNAME } from "./sheets.ts";
@@ -36,7 +36,7 @@ process.env["DOCKWELL_TEST_HOSTNAME"] ??= LONG_HOSTNAME;
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { shots: { type: "string" }, measure: { type: "boolean" } },
+  options: { drains: { type: "boolean" }, shots: { type: "string" }, measure: { type: "boolean" } },
 });
 const bin = resolve(positionals[0] ?? "bin/dockwell");
 const shots = values.shots ? resolve(values.shots) : undefined;
@@ -271,6 +271,11 @@ async function shoot(page: Page, name: string) {
     await page.emulateMedia({ colorScheme: scheme });
     for (const width of [1440, 800, 390, 360]) {
       await atWidth(page, { width, height: width >= 800 ? 970 : 844 });
+      if (name === "drain-behind" || name === "drain-sending") {
+        await page
+          .getByRole("region", { name: "Log and metric drains" })
+          .evaluate((el) => el.scrollIntoView({ block: "center" }));
+      }
       await sleep(250);
       await page.screenshot({ path: join(shots, `${name}-${width}-${scheme}.png`) });
     }
@@ -394,7 +399,24 @@ async function main() {
     claimed.match(/http:\/\/localhost:\d+\/claim#[A-Za-z0-9_-]+/)?.[0] ?? fail(`dockwell claim printed:\n${claimed}`);
   execFileSync("go", ["run", "./scripts/claim", link], { stdio: "inherit" });
   dockwell("login", "--local");
-  dockwell("services", "create", "web", "--app-image", "ghcr.io/acme/shop:1", "--yes");
+  if (values.drains) {
+    dockwell("environments", "create", "staging", "--yes");
+    const file = join(data, "fixture-value");
+    writeFileSync(file, "stand-secret-value", { mode: 0o600 });
+    dockwell("secrets", "create", "EXPORT_SECRET", "--environment", "staging", "--value-file", file, "--yes");
+    dockwell(
+      "services",
+      "create",
+      "web",
+      "--environment",
+      "staging",
+      "--app-image",
+      "ghcr.io/acme/shop:1",
+      "--secrets",
+      "CREDENTIAL=EXPORT_SECRET",
+      "--yes",
+    );
+  } else dockwell("services", "create", "web", "--app-image", "ghcr.io/acme/shop:1", "--yes");
   const services = JSON.parse(dockwell("resources", "list", "--kind", "service", "--json")) as {
     resources: { id: string }[];
   };
@@ -426,6 +448,10 @@ async function main() {
   step("no logs yet is a state of its own");
   await page.goto(url);
   await page.getByRole("heading", { name: "No logs yet" }).waitFor({ timeout: 15_000 });
+  if (values.drains) {
+    await drainsFlow(page, resolve(bin, ".."), post, shoot);
+    return;
+  }
   await shoot(page, "empty");
 
   step("a line reaches the browser within a second");

@@ -2391,6 +2391,8 @@ message Spec {
     RegistryLogin registry_login = 100;
     // Numbered in the block every kind holds in shared messages, 90 to 99.
     ConnectionSpec connection = 90;
+    // A reviewed export of selected services’ logs.
+    DrainSpec drain = 770;
     // What writes a DNS zone's records, so the control plane can prove a name by
     // DNS-01, kind "dns.provider" (ADR 0088). Numbered in the block DNS-01 holds,
     // 120 to 129.
@@ -2520,6 +2522,8 @@ message DnsProvider {
 // an app linked to it. See
 // docs/adr/0099-every-kind-of-thing-an-app-needs-met-the-same-three-ways.md.
 message ConnectionSpec {
+  ConnectionOtlp otlp = 770;
+  ConnectionLoki loki = 771;
   // What the panel calls it, such as "Outline's uploads".
   string display_name = 1;
   // What kind of thing it reaches.
@@ -2953,6 +2957,7 @@ message AlertRule {
     // Automatic database failover completed, was held back, failed, or detected
     // a restore generation mismatch (ADR 0137, block 690 to 699).
     CONDITION_DATABASE_FAILOVER = 690;
+    CONDITION_DRAIN_FAILING = 770;
   }
   // How much it matters, which a message says and a channel can choose by.
   enum Severity {
@@ -3221,6 +3226,8 @@ enum LinkKind {
   LINK_KIND_S3 = 1;
   LINK_KIND_SMTP = 2;
   LINK_KIND_CUSTOM = 3;
+  LINK_KIND_OTLP = 770;
+  LINK_KIND_LOKI = 771;
 }
 
 // LinkFeature is what an app needs of what a link reaches, numbered as the catalog
@@ -3587,4 +3594,54 @@ message FleetEntry {
   bool floating_ip = 5;
   string cost = 6;
   int32 connection_revision = 7;
+}
+
+// ConnectionOtlp posts protobuf to a complete HTTP logs endpoint.
+message ConnectionOtlp {
+  string url = 1;
+  repeated DrainHeader headers = 2;
+  bool uncompressed = 3;
+}
+
+// DrainHeader holds an OTLP header whose value is sealed.
+message DrainHeader {
+  string name = 1;
+  string value = 2 [(sensitive) = true];
+}
+
+// ConnectionLoki configures a Loki push URL, tenant and optional credentials.
+message ConnectionLoki {
+  string url = 1;
+  string tenant = 2;
+  string user = 3 [(sensitive) = true];
+  string password = 4 [(sensitive) = true];
+}
+// DrainSpec authorizes only explicit service identities. An empty allowlist sends nothing.
+message DrainSpec {
+  string connection = 1;
+  repeated string sources = 2;
+  repeated DrainAllow allow = 3;
+  string min_level = 4;
+  uint32 pace = 5;
+  bool paused = 6;
+  bytes replica_key = 7 [(sensitive) = true];
+  int64 connection_revision = 8;
+  bool private_destination = 9;
+}
+
+// DrainAllow identifies a service and the placement reviewed in a plan.
+message DrainAllow {
+  string environment = 1;
+  string service = 2;
+  repeated string servers = 3;
+  string project = 4;
+  bool protected = 5;
+  string service_name = 6;
+  string project_name = 7;
+  string environment_name = 8;
+  // Pinned by the planner. Intervening changes must be checked even if the
+  // service later moves back or the environment becomes open again.
+  int64 service_revision = 9;
+  int64 environment_revision = 10;
+  string selector = 11;
 }

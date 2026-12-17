@@ -1,0 +1,409 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package agent
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	v "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/agent/logs"
+	"github.com/dockwell/dockwell/internal/docker"
+	"github.com/dockwell/dockwell/internal/drain"
+)
+
+type drainCursor struct {
+	Service  string
+	Position logs.Position
+	Counts   *v.DrainCounts
+}
+type drainCheckpoint struct {
+	From    int64
+	Last    int64
+	Blocked int64
+	Sources map[string]*drainCursor
+	saved   time.Time
+	pending int
+}
+
+func replica(n int) string { return strconv.Itoa(n) }
+func (p *drainCheckpoint) save(path string) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".position-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if err = json.NewEncoder(f).Encode(p); err == nil && time.Since(p.saved) >= time.Second {
+		err = f.Sync()
+		p.saved = time.Now()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	p.pending = 0
+	return os.Rename(f.Name(), path)
+}
+
+func (p *drainCheckpoint) load(path string, g drain.Grant) error {
+	data, err := os.ReadFile(path) //nolint:gosec // server-issued drain ID
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		p.From = time.Now().UnixNano()
+		p.Sources = map[string]*drainCursor{}
+	case err != nil:
+		return err
+	case json.Unmarshal(data, p) != nil || p.Sources == nil || p.From == 0:
+		return errors.New("the drain position cannot be read")
+	}
+	for id, cur := range p.Sources {
+		keep := false
+		for _, a := range g.Spec.GetAllow() {
+			if cur != nil && cur.Service == a.GetService() {
+				keep = true
+				break
+			}
+		}
+		if !keep {
+			delete(p.Sources, id)
+		}
+	}
+	return p.save(path)
+}
+
+type exportRun struct {
+	d         *drainManager
+	g         drain.Grant
+	path      string
+	p         drainCheckpoint
+	sender    drain.Sender
+	behind    int64
+	bytes     int64
+	failed    string
+	lastWrite time.Time
+	measured  time.Time
+	lastLag   int64
+	growing   bool
+	gapUntil  time.Time
+}
+
+func (x *exportRun) status(code string) {
+	now := time.Now()
+	if code == "gap" {
+		x.gapUntil = now.Add(12 * time.Minute)
+	}
+	if code == "sending" && now.Before(x.gapUntil) {
+		code = "gap"
+	}
+	if x.behind == 0 {
+		x.growing = false
+		x.lastLag = 0
+		x.measured = now
+	} else if now.Sub(x.measured) >= 30*time.Second {
+		x.growing = !x.measured.IsZero() && x.behind > x.lastLag
+		x.lastLag, x.measured = x.behind, now
+	}
+	st := &v.DrainStatus{Growing: x.growing, Server: x.d.server, Drain: x.g.ID, Code: code, LastAccepted: x.p.Last, BehindSeconds: x.behind, BehindBytes: x.bytes}
+	for _, cur := range x.p.Sources {
+		st.Sources = append(st.Sources, proto.CloneOf(cur.Counts))
+	}
+	x.d.mu.Lock()
+	x.d.statuses[x.g.ID] = st
+	x.d.mu.Unlock()
+}
+
+func (d *drainManager) runDrain(ctx context.Context, g drain.Grant) {
+	x := exportRun{d: d, g: g, path: d.path(g.ID + ".pos"), lastWrite: time.Now()}
+	if x.p.load(x.path, g) != nil {
+		x.status("checkpoint")
+		return
+	}
+	if x.p.Blocked != 0 && x.p.Blocked == g.Spec.GetConnectionRevision() {
+		x.status("key")
+		return
+	}
+	x.sender = drain.Sender{Spec: g.Connection, Client: drain.Client(d.policy().Dialer(g.Spec.GetPrivateDestination())), Zip: &d.zip}
+	defer x.sender.Client.CloseIdleConnections()
+	x.status("sending")
+	batch := &drain.Batch{}
+	positions := make([]logs.Position, 0, drain.MaxRecords)
+	for ctx.Err() == nil {
+		sources, code, err := d.sources(ctx, g.Spec)
+		if err != nil {
+			x.status(code)
+			if !sleep(ctx, 5*time.Second) {
+				return
+			}
+			continue
+		}
+		info, err := d.docker.Info(ctx)
+		if err != nil {
+			x.status("docker")
+			if !sleep(ctx, 5*time.Second) {
+				return
+			}
+			continue
+		}
+		start := time.Now()
+		x.failed = code
+		// Release API slots after a container is replaced or archived.
+		d.reading.Lock()
+		for slot := range d.api {
+			id, mine := strings.CutPrefix(slot, g.ID+"/")
+			if mine && !slices.ContainsFunc(sources, func(src drainSource) bool { return src.Container == id && src.kept == nil }) {
+				delete(d.api, slot)
+			}
+		}
+		d.reading.Unlock()
+		pace := max(1, int(g.Spec.GetPace()))
+		used := 0
+
+		for i := range sources {
+			src := &sources[i]
+			if ctx.Err() != nil {
+				return
+			}
+			cur := x.p.Sources[src.Container]
+			if cur == nil {
+				cur = &drainCursor{Service: src.Service, Position: logs.Position{Identity: drain.Identity{Time: x.p.From}}, Counts: &v.DrainCounts{Service: src.Service}}
+				x.p.Sources[src.Container] = cur
+				if err = x.p.save(x.path); err != nil {
+					x.status("checkpoint")
+					return
+				}
+			}
+			batch.Reset(g.Connection.GetLoki() != nil, x.g.Legacy)
+			positions = positions[:0]
+			d.reading.Lock()
+			n, reason := x.collect(ctx, *src, cur, info.DockerRootDir, max(1, pace/max(len(sources), 1)), batch, &positions)
+			d.reading.Unlock()
+			if reason != "" && (x.failed == "" || reason != "api") {
+				x.failed = reason
+			}
+			if batch.Len() > 0 {
+				x.bytes = int64(n)
+				x.behind = max(0, time.Now().Unix()-positions[0].Time/int64(time.Second))
+				if !x.deliver(ctx, cur, batch, positions, 0, batch.Len(), true) {
+					return
+				}
+				x.bytes = 0
+			} else if err = x.saveFiltered(time.Now()); err != nil {
+				x.status("checkpoint")
+				return
+			}
+			used += n
+			if wait := time.Duration(used)*time.Second/time.Duration(pace) - time.Since(start); wait > 0 && !sleep(ctx, wait) {
+				return
+			}
+		}
+		if x.failed == "" {
+			x.failed = "sending"
+		}
+		if used == 0 {
+			x.bytes = 0
+			x.behind = 0
+		}
+		x.status(x.failed)
+		if used == 0 && !d.watch.wait(ctx) {
+			return
+		}
+	}
+}
+
+func (x *exportRun) saveFiltered(now time.Time) error {
+	if x.p.pending == 0 || x.p.pending < 10000 && now.Sub(x.lastWrite) < 30*time.Second {
+		return nil
+	}
+	if err := x.p.save(x.path); err != nil {
+		return err
+	}
+	x.lastWrite = now
+	return nil
+}
+
+func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCursor, root string, quota int, batch *drain.Batch, positions *[]logs.Position) (int, string) {
+	matcher, err := x.d.matcher(src.drainBinding)
+	if err != nil {
+		return 0, "mask"
+	}
+	mac := hmac.New(sha256.New, x.g.Spec.GetReplicaKey())
+	_, _ = fmt.Fprintf(mac, "%s/%s/%d", src.Service, x.d.server, src.Replica)
+	instance := hex.EncodeToString(mac.Sum(nil)[:8])
+	var size int
+	levels := []string{"trace", "debug", "info", "warn", "error", "fatal"}
+	minimum := slices.Index(levels, x.g.Spec.GetMinLevel())
+	start := time.Now()
+	each := func(line logs.ExportLine) bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		if line.Gap {
+			x.failed = "gap"
+			cur.Counts.Gaps++
+			cur.Counts.GapStart = cur.Position.Time
+			cur.Counts.GapEnd = line.Time
+		}
+		if x.d.panel != nil {
+			x.d.panel.PaceExport(ctx, len(line.Text))
+		}
+		level := int(logs.ReadLevel(line.Text))
+		if level == 0 {
+			level = 2
+		}
+		text, cut := matcher.Line(line.Text, line.Cut)
+		switch {
+		case line.Cut:
+			cur.Counts.Cut++
+		case level < minimum:
+			cur.Counts.Filtered++
+		default:
+			rec := drain.Record{At: line.Time, Level: levels[level], Text: text, Stream: line.Stream, Replica: instance, Revision: replica(src.Revision), Container: src.Container, Name: src.Name, Image: src.Image, UID: line.UID(src.Container), Service: src.Name, Project: src.allow.GetProjectName(), Environment: src.allow.GetEnvironmentName(), Host: x.d.host}
+			if !batch.Append(rec) {
+				return false
+			}
+			if cut {
+				cur.Counts.Cut++
+			}
+			*positions = append(*positions, line.Position)
+			size += len(text)
+			return size < quota && batch.Len() < drain.MaxRecords && time.Since(start) < 2*time.Second
+		}
+		if batch.Len() == 0 {
+			cur.Position = line.Position
+			x.p.pending++
+		} else {
+			(*positions)[batch.Len()-1] = line.Position
+		}
+		return x.p.pending < 10000 && time.Since(start) < 2*time.Second
+	}
+	if k := src.kept; k != nil {
+		if !k.HoleFrom.IsZero() && cur.Position.Time < k.HoleTo.UnixNano() && cur.Counts.GetGapEnd() != k.HoleTo.UnixNano() {
+			x.failed = "gap"
+			cur.Counts.Gaps++
+			cur.Counts.GapStart = k.HoleFrom.UnixNano()
+			cur.Counts.GapEnd = k.HoleTo.UnixNano()
+		}
+		if err = k.Export(ctx, logs.Resume(cur.Position, each)); err != nil {
+			return size, "unreadable"
+		}
+		return size, ""
+	}
+	if filepath.IsAbs(root) {
+		path := filepath.Join(root, "containers", src.Container, src.Container+"-json.log")
+		if _, err = os.Stat(path); err == nil {
+			x.d.watch.add(ctx, filepath.Dir(path))
+			if err = x.d.reader.ReadFiles(ctx, path, cur.Position, each); err == nil {
+				delete(x.d.api, x.g.ID+"/"+src.Container)
+				return size, ""
+			}
+			if size > 0 || !errors.Is(err, os.ErrPermission) {
+				return size, "unreadable"
+			}
+		}
+	}
+	slot := x.g.ID + "/" + src.Container
+	if !x.d.api[slot] && len(x.d.api) >= 8 {
+		return 0, "limit"
+	}
+	x.d.api[slot] = true
+	c, err := x.d.docker.InspectContainer(ctx, src.Container)
+	if err != nil || c.ID != src.Container || c.HostConfig.LogConfig != nil && c.HostConfig.LogConfig.Type == "none" {
+		return 0, "unreadable"
+	}
+	call, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	rd, err := x.d.docker.ContainerLogs(call, src.Container, c.Config.Tty, docker.LogOptions{Since: time.Unix(0, cur.Position.Time)})
+	if err != nil {
+		return 0, "unreadable"
+	}
+	defer rd.Close()
+	rd.ForMasking()
+	accept := logs.Resume(cur.Position, each)
+	if cur.Position.Stream != "" {
+		cur.Counts.Ambiguous++
+	}
+	for {
+		entry, err := rd.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return size, "unreadable"
+		}
+		t, ok := docker.ParseLogTime(entry.Time)
+		if !ok {
+			return size, "unreadable"
+		}
+		if !accept(t, entry.Stream, entry.Text, entry.Cut != 0) {
+			break
+		}
+	}
+	return size, "api"
+}
+
+func (x *exportRun) deliver(ctx context.Context, cur *drainCursor, b *drain.Batch, positions []logs.Position, lo, hi int, split bool) bool {
+	for attempt := 0; ctx.Err() == nil; attempt++ {
+		result := x.sender.Send(ctx, b, lo, hi, attempt)
+		if result.Code == "metadata" && b.Loki && !b.Legacy {
+			// Retry from the same durable position using the legacy label set.
+			x.g.Legacy = true
+			return true
+		}
+		if result.Auth {
+			x.p.Blocked = x.g.Spec.GetConnectionRevision()
+			if x.p.save(x.path) != nil {
+				x.status("checkpoint")
+			} else {
+				x.status("key")
+			}
+			return false
+		}
+		if result.Retry {
+			x.behind = max(0, time.Now().Unix()-positions[lo].Time/int64(time.Second))
+			x.status(result.Code)
+			if !sleep(ctx, result.Wait) {
+				return false
+			}
+			continue
+		}
+		if result.Rejected == hi-lo && result.Code != "" && split && hi-lo > 1 {
+			mid := (lo + hi) / 2
+			return x.deliver(ctx, cur, b, positions, lo, mid, false) && x.deliver(ctx, cur, b, positions, mid, hi, false)
+		}
+		cur.Counts.Sent += uint64(max(0, result.Sent))
+		cur.Counts.Rejected += uint64(max(0, result.Rejected))
+		if result.Rejected > 0 {
+			x.failed = "rejected"
+			if strings.TrimSpace(result.Code) != "" {
+				x.failed = result.Code
+			}
+		}
+		cur.Position = positions[hi-1]
+		if result.Sent > 0 {
+			x.p.Last = time.Now().Unix()
+		}
+		if x.p.save(x.path) != nil {
+			x.status("checkpoint")
+			return false
+		}
+		x.lastWrite = time.Now()
+		return true
+	}
+	return false
+}

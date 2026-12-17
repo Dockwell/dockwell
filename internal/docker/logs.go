@@ -114,6 +114,7 @@ func ParseLogTime(b []byte) (time.Time, bool) {
 // per line: a noisy container's lines may be dropped as soon as they are
 // seen, and seeing them should cost almost nothing.
 type LogReader struct {
+	wide bool
 	body io.ReadCloser
 	br   *bufio.Reader
 	tty  bool
@@ -303,6 +304,9 @@ func (r *LogReader) ended(err error) (*LogEntry, error) {
 	if errors.Is(err, ErrLogLimit) {
 		return nil, err
 	}
+	if r.wide {
+		return nil, err
+	}
 	for s := range r.parts {
 		if p := &r.parts[s]; len(p.buf) > 0 || p.cut > 0 {
 			e := r.finish(LogStream(s), p)
@@ -328,15 +332,19 @@ func (r *LogReader) take(s LogStream, payload []byte, over, size int, ended bool
 	if ended {
 		text = bytes.TrimRight(text, "\r\n")
 	}
+	limit := MaxLogLine
+	if r.wide {
+		limit = 64 << 10
+	}
 	p := &r.parts[s]
 	if ended && over == 0 && len(p.buf) == 0 && p.cut == 0 {
-		r.entry = LogEntry{Stream: s, Time: ts, Text: text[:min(len(text), MaxLogLine)], Cut: max(0, len(text)-MaxLogLine), Size: size}
+		r.entry = LogEntry{Stream: s, Time: ts, Text: text[:min(len(text), limit)], Cut: max(0, len(text)-limit), Size: size}
 		return &r.entry
 	}
 	if len(p.buf) == 0 && p.cut == 0 {
 		p.time = append(p.time[:0], ts...)
 	}
-	room := MaxLogLine - len(p.buf)
+	room := limit - len(p.buf)
 	n := min(room, len(text))
 	p.buf = append(p.buf, text[:n]...)
 	p.cut += len(text) - n + over
@@ -355,3 +363,7 @@ func (r *LogReader) finish(s LogStream, p *partial) *LogEntry {
 	p.buf, p.cut, p.size = p.buf[:0], 0, 0
 	return &r.entry
 }
+
+// ForMasking joins complete records up to 64 KiB before the export cut.
+// An unfinished record at EOF remains before the next checkpoint.
+func (r *LogReader) ForMasking() { r.wide = true }

@@ -2495,6 +2495,9 @@ msgstr "Change automatic updates on {name}"
 msgid "Change deploy approval for {name}"
 msgstr "Change deploy approval for {name}"
 
+msgid "Change log forwarding for {name}"
+msgstr "Change log forwarding for {name}"
+
 msgid "Change the DNS provider {name}"
 msgstr "Change the DNS provider {name}"
 
@@ -3282,6 +3285,10 @@ msgid "domain"
 msgstr "domain"
 
 msgctxt "a kind of resource, in a change's title"
+msgid "drain"
+msgstr "drain"
+
+msgctxt "a kind of resource, in a change's title"
 msgid "environment"
 msgstr "environment"
 
@@ -3402,6 +3409,9 @@ msgstr "Run {wanted} as {name}"
 
 msgid "Send {domain} to {service}, and point {app} at it"
 msgstr "Send {domain} to {service}, and point {app} at it"
+
+msgid "Send {project} logs to {name}"
+msgstr "Send {project} logs to {name}"
 
 msgid "Send {wanted} to {name}"
 msgstr "Send {wanted} to {name}"
@@ -4855,6 +4865,9 @@ msgstr "Domain unpublished"
 
 msgid "High memory use"
 msgstr "High memory use"
+
+msgid "Log forwarding failed"
+msgstr "Log forwarding failed"
 
 msgid "Restore test failed"
 msgstr "Restore test failed"
@@ -26385,6 +26398,114 @@ msgstr "{server}'s fleet range {range} conflicts with the route to {name}, so it
 msgid "{server}'s fleet range {range} is held by private network bridge <0>{name}</0>, so its replicas are reached by their Docker addresses"
 msgstr "{server}'s fleet range {range} is held by private network bridge <0>{name}</0>, so its replicas are reached by their Docker addresses"
 
+msgid "Add drain"
+msgstr "Add drain"
+
+msgid "Add the connection {newName}"
+msgstr "Add the connection {newName}"
+
+#. placeholder {0}: problem.behindSeconds
+msgid "Behind by {0} seconds"
+msgstr "Behind by {0} seconds"
+
+msgid "Bytes per second on each server"
+msgstr "Bytes per second on each server"
+
+msgid "Check passed"
+msgstr "Check passed"
+
+msgid "Check the destination"
+msgstr "Check the destination"
+
+msgid "Connection name"
+msgstr "Connection name"
+
+msgid "Container logs"
+msgstr "Container logs"
+
+msgid "Drains"
+msgstr "Drains"
+
+msgid "Header name"
+msgstr "Header name"
+
+msgid "Header value"
+msgstr "Header value"
+
+msgid "Ingest URL"
+msgstr "Ingest URL"
+
+msgid "Key refused. Change the key."
+msgstr "Key refused. Change the key."
+
+msgid "Log and metric drains"
+msgstr "Log and metric drains"
+
+#. placeholder {0}: here.length
+msgid "Log destinations ({0})"
+msgstr "Log destinations ({0})"
+
+msgid "Loki does not keep structured metadata."
+msgstr "Loki does not keep structured metadata."
+
+msgid "Lost position. Check server storage."
+msgstr "Lost position. Check server storage."
+
+msgid "Minimum level"
+msgstr "Minimum level"
+
+msgid "New connection"
+msgstr "New connection"
+
+msgid "No services on a server"
+msgstr "No services on a server"
+
+msgid "Pace and private destinations"
+msgstr "Pace and private destinations"
+
+msgid "Password or token"
+msgstr "Password or token"
+
+msgid "Paste a key that can only send."
+msgstr "Paste a key that can only send."
+
+msgid "Provider"
+msgstr "Provider"
+
+msgid "Reachable. Credentials are checked once an admin approves."
+msgstr "Reachable. Credentials are checked once an admin approves."
+
+msgid "Reconnect the server"
+msgstr "Reconnect the server"
+
+msgid "Redeploy to send these logs"
+msgstr "Redeploy to send these logs"
+
+msgid "Request approval for a private destination"
+msgstr "Request approval for a private destination"
+
+msgid "Review connection"
+msgstr "Review connection"
+
+msgid "Sending without a delivery guarantee"
+msgstr "Sending without a delivery guarantee"
+
+#. placeholder {0}: sentTo.join(", ")
+msgid "Sent to {0}"
+msgstr "Sent to {0}"
+
+msgid "Some lines were lost to rotation"
+msgstr "Some lines were lost to rotation"
+
+msgid "Tenant"
+msgstr "Tenant"
+
+msgid "This key can read logs too. A key that can only send is safer."
+msgstr "This key can read logs too. A key that can only send is safer."
+
+msgid "Values Dockwell knows are secret are masked. Anything else an app prints is sent as printed."
+msgstr "Values Dockwell knows are secret are masked. Anything else an app prints is sent as printed."
+
 msgid "$ of $"
 msgstr "$ of $"
 
@@ -31468,9 +31589,6 @@ msgstr "Loading what runs here"
 msgid "No apps run here."
 msgstr "No apps run here."
 
-msgid "Provider"
-msgstr "Provider"
-
 msgid "{heard}."
 msgstr "{heard}."
 
@@ -33742,9 +33860,6 @@ msgstr "Provision servers, fleet entry, and DNS"
 
 msgid "Read & Write, scoped to one Hetzner Cloud project"
 msgstr "Read & Write, scoped to one Hetzner Cloud project"
-
-msgid "Review connection"
-msgstr "Review connection"
 
 msgid "Token shared with Hetzner DNS"
 msgstr "Token shared with Hetzner DNS"
@@ -37581,9 +37696,6 @@ msgstr "Extensions"
 
 msgid "Forward a path such as /api to another app or address."
 msgstr "Forward a path such as /api to another app or address."
-
-msgid "Header name"
-msgstr "Header name"
 
 msgid "Immutable"
 msgstr "Immutable"

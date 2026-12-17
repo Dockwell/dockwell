@@ -2490,6 +2490,9 @@ msgstr "更改 {name} 的自动更新时间安排"
 msgid "Change deploy approval for {name}"
 msgstr "更改 {name} 的部署审批"
 
+msgid "Change log forwarding for {name}"
+msgstr "更改 {name} 的日志转发"
+
 msgid "Change the DNS provider {name}"
 msgstr "更改 DNS 服务商 {name}"
 
@@ -3277,6 +3280,10 @@ msgid "domain"
 msgstr "域名"
 
 msgctxt "a kind of resource, in a change's title"
+msgid "drain"
+msgstr "日志转发"
+
+msgctxt "a kind of resource, in a change's title"
 msgid "environment"
 msgstr "环境"
 
@@ -3397,6 +3404,9 @@ msgstr "以 {name} 运行 {wanted}"
 
 msgid "Send {domain} to {service}, and point {app} at it"
 msgstr "将 {domain} 发送到 {service}，并让 {app} 指向它"
+
+msgid "Send {project} logs to {name}"
+msgstr "将 {project} 的日志发送到 {name}"
 
 msgid "Send {wanted} to {name}"
 msgstr "将 {wanted} 发送到 {name}"
@@ -4850,6 +4860,9 @@ msgstr "域名未发布"
 
 msgid "High memory use"
 msgstr "内存用量过高"
+
+msgid "Log forwarding failed"
+msgstr "日志转发失败"
 
 msgid "Restore test failed"
 msgstr "恢复测试失败"
@@ -26380,6 +26393,114 @@ msgstr "{server} 的集群地址段 {range} 与通往 {name} 的路由冲突，�
 msgid "{server}'s fleet range {range} is held by private network bridge <0>{name}</0>, so its replicas are reached by their Docker addresses"
 msgstr "{server} 的集群地址段 {range} 被私有网络网桥 <0>{name}</0> 占用，因此通过 Docker 地址访问它的副本"
 
+msgid "Add drain"
+msgstr "添加日志转发"
+
+msgid "Add the connection {newName}"
+msgstr "添加连接 {newName}"
+
+#. placeholder {0}: problem.behindSeconds
+msgid "Behind by {0} seconds"
+msgstr "落后 {0} 秒"
+
+msgid "Bytes per second on each server"
+msgstr "每台服务器每秒发送的字节数"
+
+msgid "Check passed"
+msgstr "检查通过"
+
+msgid "Check the destination"
+msgstr "检查目标"
+
+msgid "Connection name"
+msgstr "连接名称"
+
+msgid "Container logs"
+msgstr "容器日志"
+
+msgid "Drains"
+msgstr "日志转发"
+
+msgid "Header name"
+msgstr "响应头名称"
+
+msgid "Header value"
+msgstr "请求头值"
+
+msgid "Ingest URL"
+msgstr "接收端 URL"
+
+msgid "Key refused. Change the key."
+msgstr "密钥被拒绝。请更换密钥。"
+
+msgid "Log and metric drains"
+msgstr "日志和指标转发"
+
+#. placeholder {0}: here.length
+msgid "Log destinations ({0})"
+msgstr "日志目标（{0}）"
+
+msgid "Loki does not keep structured metadata."
+msgstr "Loki 不保留结构化元数据。"
+
+msgid "Lost position. Check server storage."
+msgstr "读取位置丢失。请检查服务器存储空间。"
+
+msgid "Minimum level"
+msgstr "最低级别"
+
+msgid "New connection"
+msgstr "新建连接"
+
+msgid "No services on a server"
+msgstr "服务器上没有服务"
+
+msgid "Pace and private destinations"
+msgstr "速率和私有目标"
+
+msgid "Password or token"
+msgstr "密码或令牌"
+
+msgid "Paste a key that can only send."
+msgstr "粘贴仅有发送权限的密钥。"
+
+msgid "Provider"
+msgstr "云服务商"
+
+msgid "Reachable. Credentials are checked once an admin approves."
+msgstr "目标可达。管理员批准后会检查凭据。"
+
+msgid "Reconnect the server"
+msgstr "重新连接服务器"
+
+msgid "Redeploy to send these logs"
+msgstr "重新部署以发送这些日志"
+
+msgid "Request approval for a private destination"
+msgstr "请求批准使用私有目标"
+
+msgid "Review connection"
+msgstr "查看连接计划"
+
+msgid "Sending without a delivery guarantee"
+msgstr "正在发送，无法保证送达"
+
+#. placeholder {0}: sentTo.join(", ")
+msgid "Sent to {0}"
+msgstr "已发送至 {0}"
+
+msgid "Some lines were lost to rotation"
+msgstr "部分日志行因轮转而丢失"
+
+msgid "Tenant"
+msgstr "租户"
+
+msgid "This key can read logs too. A key that can only send is safer."
+msgstr "此密钥还可以读取日志。仅有发送权限的密钥更安全。"
+
+msgid "Values Dockwell knows are secret are masked. Anything else an app prints is sent as printed."
+msgstr "Dockwell 会遮盖已知的机密值。应用输出的其他内容将原样发送。"
+
 msgid "$ of $"
 msgstr "第 $ 项，共 $ 项"
 
@@ -31463,9 +31584,6 @@ msgstr "正在加载这里运行的内容"
 msgid "No apps run here."
 msgstr "这里没有运行任何应用。"
 
-msgid "Provider"
-msgstr "云服务商"
-
 msgid "{heard}."
 msgstr "{heard}。"
 
@@ -33737,9 +33855,6 @@ msgstr "创建服务器、集群入口和 DNS"
 
 msgid "Read & Write, scoped to one Hetzner Cloud project"
 msgstr "仅限一个 Hetzner Cloud 项目的读写权限"
-
-msgid "Review connection"
-msgstr "查看连接计划"
 
 msgid "Token shared with Hetzner DNS"
 msgstr "与 Hetzner DNS 共用令牌"
@@ -37576,9 +37691,6 @@ msgstr "扩展"
 
 msgid "Forward a path such as /api to another app or address."
 msgstr "将 /api 等路径转发到另一个应用或地址。"
-
-msgid "Header name"
-msgstr "响应头名称"
 
 msgid "Immutable"
 msgstr "不可变（immutable）"

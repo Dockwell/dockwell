@@ -422,10 +422,19 @@ func (d *Docker) Adopt(ctx context.Context, t Target, id string, spec *resourcev
 	if err != nil {
 		return err
 	}
-	return d.Client.Adopted.Take(id, docker.Taken{
+	if err := d.Client.Adopted.Take(id, docker.Taken{
 		Project: t.Project, Service: t.Service, Name: strings.TrimPrefix(c.Name, "/"), Compose: c.Config.Labels[docker.LabelProject],
 		Leads: leads, References: referencesLabel(spec), LinkedAs: strings.Join(linked, ","),
-	})
+	}); err != nil {
+		return err
+	}
+	if d.Bind != nil && t.Scoped {
+		if err := d.Bind(ctx, t, id, spec.GetImage(), spec.GetEnv()); err != nil {
+			_ = d.Client.Adopted.Forget(id)
+			return err
+		}
+	}
+	return nil
 }
 
 // takenOn is the full ID of what t runs, while that is a container that was taken on

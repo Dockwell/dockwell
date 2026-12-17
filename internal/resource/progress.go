@@ -71,9 +71,10 @@ func Tell(ctx context.Context, a Activity) {
 // makes to carry, such as a container's labels, and whether the change rolls
 // a failed one back.
 type Deploy struct {
-	Revision int
-	Change   string
-	Rollback bool
+	ResourceID string
+	Revision   int
+	Change     string
+	Rollback   bool
 	// Undoes is the change ID this step undoes or rolls back, if any, so an Undo
 	// of a deleted database restores only that change's pre-delete backup.
 	Undoes string

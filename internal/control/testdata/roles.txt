@@ -218,6 +218,9 @@ DomainService.PreviewTestAddress                     read         developer  dev
 DomainService.RenewCertificate                       apply        developer  admin      project
 DomainService.SetCustomCertificate                   plan         admin      admin      project
 DomainService.SyncDnsProvider                        read         admin      admin      install
+DrainService.CheckDrain                              read         developer  developer  named
+DrainService.GetDrain                                read         developer  developer  named
+DrainService.ListDrains                              read         developer  developer  named
 EventService.CountEvents                             read         viewer     viewer     project
 EventService.ListEvents                              read         viewer     viewer     project
 EventService.WatchEvents                             read         viewer     viewer     project

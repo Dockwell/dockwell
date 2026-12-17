@@ -492,6 +492,8 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 		case msg := <-msgs:
 			silence.Reset(h.silence)
 			switch {
+			case msg.GetDrainStatus() != nil && session != nil && h.agents.drainStatus != nil:
+				h.agents.drainStatus(peer.ServerID, msg.GetDrainStatus())
 			case msg.GetStats() != nil:
 				stats := msg.GetStats()
 				if !hello.GetFollowsPace() {

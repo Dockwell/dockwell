@@ -473,6 +473,8 @@ func (c *Connections) ProjectFor(ctx context.Context, environment, project strin
 
 // Service serves ConnectionService.
 type Service struct {
+	// DrainUses is restricted to install admins.
+	DrainUses   func(context.Context) (map[string][]string, error)
 	connections *Connections
 	fleet       *fleet.Hub
 	agents      *agentapi.Agents
@@ -523,6 +525,13 @@ func (s *Service) ListConnections(ctx context.Context, req *connect.Request[dock
 		return nil, err
 	}
 	admin, mine := callerProjects(ctx)
+	var drainUses map[string][]string
+	if admin && s.DrainUses != nil {
+		drainUses, err = s.DrainUses(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
 	// SMTP held is an install admin's alone: never compare caller-writable secrets
 	// against sealed SMTP passwords for anyone below install admin (H6, #833).
 	var ownSecrets []string
@@ -557,9 +566,13 @@ func (s *Service) ListConnections(ctx context.Context, req *connect.Request[dock
 		}
 		switch {
 		case admin:
+			info.Drains = drainUses[c.Name]
 			info.Revision = int64(c.Revision)
 			s3 := c.Spec.GetS3()
 			info.Endpoint, info.Region, info.Bucket, info.PathStyle, info.PublicUrl = s3.GetEndpoint(), s3.GetRegion(), s3.GetBucket(), s3.GetPathStyle(), s3.GetPublicUrl()
+			if endpoint := connection.DrainURL(c.Spec); endpoint != "" {
+				info.Endpoint = endpoint
+			}
 			if m := c.Spec.GetSmtp(); m != nil {
 				info.Host, info.Port, info.Security = m.GetHost(), uint32(connection.Port(m)), connection.Security(m) //nolint:gosec // a port
 			}
@@ -651,7 +664,7 @@ func (s *Service) CheckConnection(ctx context.Context, req *connect.Request[dock
 	// A check of a saved connection as it's saved, from a network of its own, is the
 	// one the schedule makes, so it's kept as its last from that server (#799).
 	m := req.Msg
-	if m.GetName() != "" && m.GetS3() == nil && m.GetSmtp() == nil && m.GetCustom() == nil && m.GetEnvironment() == "" && m.GetPrefix() == "" && !m.GetPresign() {
+	if m.GetName() != "" && m.GetOtlp() == nil && m.GetLoki() == nil && m.GetS3() == nil && m.GetSmtp() == nil && m.GetCustom() == nil && m.GetEnvironment() == "" && m.GetPrefix() == "" && !m.GetPresign() {
 		s.checks.record(ref, srv.GetId(), got)
 	}
 	return connect.NewResponse(got), nil
@@ -679,6 +692,10 @@ func (s *Service) check(ctx context.Context, msg *dockwellv1.CheckConnectionRequ
 	session, srv, err := s.session(ctx, msg.GetServer())
 	if err != nil {
 		return nil, nil, Saved{}, err
+	}
+	if connection.DrainURL(spec) != "" {
+		got, err := s.checkDrain(ctx, session, srv, spec)
+		return got, srv, ref, err
 	}
 	if spec.GetCustom() == nil {
 		if err := s.mayHoldKeys(ctx, msg, srv); err != nil {
@@ -723,6 +740,9 @@ func (s *Service) checkSaved(ctx context.Context, c Saved, at Target, full bool)
 	session, srv, err := s.session(ctx, at.Server)
 	if err != nil {
 		return nil, err
+	}
+	if connection.DrainURL(c.Spec) != "" {
+		return s.checkDrain(ctx, session, srv, c.Spec)
 	}
 	req := probeOf(c.Spec, at.Prefix, false)
 	if !full {
@@ -849,6 +869,31 @@ func probeOf(c *resourcev1.ConnectionSpec, prefix string, presign bool) probe.Re
 // toCheck is the connection a check reaches: as typed, or a saved one with what's
 // typed in its place, whose keys go only where they were saved to go.
 func toCheck(req *dockwellv1.CheckConnectionRequest, saved *resourcev1.ConnectionSpec) (*resourcev1.ConnectionSpec, error) {
+	if req.GetLoki() != nil || req.GetOtlp() != nil || connection.DrainURL(saved) != "" {
+		if req.GetS3() != nil || req.GetSmtp() != nil || req.GetCustom() != nil {
+			return nil, authapi.Invalid(errors.New("choose one connection kind"))
+		}
+		if req.GetOtlp() == nil && req.GetLoki() == nil {
+			return saved, nil
+		}
+		c := &resourcev1.ConnectionSpec{Loki: req.GetLoki(), Otlp: req.GetOtlp(), Kind: resourcev1.LinkKind_LINK_KIND_LOKI}
+		if c.GetOtlp() != nil {
+			c.Kind = resourcev1.LinkKind_LINK_KIND_OTLP
+		}
+		typ := connection.Type{}
+		if err := typ.Validate(c); err != nil {
+			return nil, authapi.Invalid(err)
+		}
+		if saved != nil {
+			if _, err := typ.Keep(saved, c); err != nil {
+				return nil, authapi.Invalid(err)
+			}
+		}
+		if err := typ.CheckNew(c); err != nil {
+			return nil, authapi.Invalid(err)
+		}
+		return c, nil
+	}
 	if req.GetCustom() != nil || saved.GetKind() == resourcev1.LinkKind_LINK_KIND_CUSTOM {
 		if req.GetS3() != nil || req.GetSmtp() != nil || req.GetPresign() || req.GetPrefix() != "" {
 			return nil, authapi.Invalid(errors.New("a Custom check takes only an HTTPS URL or a TCP host and port"))
@@ -1111,4 +1156,23 @@ func Holds(values map[string]map[string]bool, spec *resourcev1.ConnectionSpec) b
 		}
 	}
 	return false
+}
+
+func (s *Service) checkDrain(ctx context.Context, session *agentapi.Session, srv *dockwellv1.Server, c *resourcev1.ConnectionSpec) (*dockwellv1.CheckConnectionResponse, error) {
+	res, err := session.CheckDrain(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	words := "The log destination did not accept the check. Check the URL and key."
+	switch {
+	case res.GetPrivate():
+		words = "Reachable. Credentials are checked once an admin approves."
+	case res.GetReads():
+		words = "This key can read logs too. A key that can only send is safer."
+	case res.GetLegacy():
+		words = "Loki does not keep structured metadata."
+	case res.GetPassed():
+		words = "The destination accepted a test record."
+	}
+	return &dockwellv1.CheckConnectionResponse{Passed: res.GetPassed(), Code: res.GetCode(), Words: words, Server: srv.GetName(), Time: timestamppb.New(s.checks.clock())}, nil
 }

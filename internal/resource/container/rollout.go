@@ -1397,6 +1397,11 @@ func (d *Docker) make(ctx context.Context, t Target, spec *resourcev1.Container,
 		undo()
 		return err
 	}
+	if d.Bind != nil && t.Scoped {
+		if err := d.Bind(ctx, t, id, spec.GetImage(), spec.GetEnv()); err != nil {
+			return "", nil, discard(fmt.Errorf("cannot bind the new container: %w", err))
+		}
+	}
 	if pin := cmp.Or(checkedImage, spec.GetImage()); docker.IsImageID(pin) {
 		observed, err := d.Client.InspectContainer(ctx, id)
 		if err != nil || observed.Image != pin {

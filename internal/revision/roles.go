@@ -165,6 +165,30 @@ func (e *Engine) checkRolesOf(ctx context.Context, tx *store.Tx, actor string, c
 		if err != nil {
 			return err
 		}
+		if (it.ref.Kind == "drain" || it.ref.Kind == "connection") && a != discarding {
+			protected, private, err := e.exportProtection(ctx, tx, it)
+			if err != nil {
+				return err
+			}
+			export := it.ref.Kind == "drain" || protected || private
+			if it.ref.Kind == "connection" && !export && caller.TokenID != "" {
+				rows, err := e.storedDrains(ctx, tx)
+				if err != nil {
+					return err
+				}
+				export = slices.ContainsFunc(rows, func(row LogDrain) bool { return row.Spec.GetConnection() == it.ref.Name })
+			}
+			if export && caller.TokenID != "" && !caller.TokenExports {
+				return fault.New(ErrNeedsRole, "exporting logs requires a write token with the logs grant")
+			}
+			if protected && a == applying && caller.TokenID != "" {
+				return fault.New(ErrNeedsRole, "a protected log export requires an admin session with a passkey")
+			}
+			at.Protected = at.Protected || protected
+			if private && a == applying && !installAdmin(ctx) {
+				return &Refusal{act: a, Held: place.Holds(caller.Grants, place.Install), Needs: store.RoleAdmin, Why: "a private destination needs an install admin"}
+			}
+		}
 		if it.forLink != (resource.Ref{}) {
 			// Made for an app's link: the role it needs is where the link is (ADR 0084).
 			if !own {
@@ -915,6 +939,12 @@ func (e *Engine) placed(ctx context.Context, tx *store.Tx, c store.Change, asked
 		}
 		it.follows = ci.Follows
 		it.restore, _, _, it.forLink = restoreIn(asked, ref)
+		if ref.Kind == "drain" && ci.Spec != nil {
+			it.spec, err = e.decode(ctx, tx, store.InChange(ci.ResourceID, ci.Kind, c.ID, i), ci.Spec)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if ref.Kind == scope.EnvironmentKind && ci.Spec != nil {
 			// An environment's spec holds nothing sealed. One that can't be read
 			// counts as protected after.
@@ -959,6 +989,8 @@ type Approval struct {
 	Protected bool
 	// Theirs says another person proposed it.
 	Theirs bool
+	// Export requires approval even by its own proposer.
+	Export bool
 }
 
 // ApprovalOf says what applying changeID needs of the caller in ctx beyond a
@@ -991,6 +1023,22 @@ func (e *Engine) approvalIn(ctx context.Context, tx *store.Tx, c store.Change) (
 	// A plan Dockwell made has no other person to approve it for.
 	out := Approval{Theirs: !mine && aPerson(c.Actor)}
 	out.Protected, err = e.protectedChange(ctx, tx, c)
+	if err == nil && slices.ContainsFunc(c.Items, func(ci store.ChangeItem) bool { return ci.Kind == "drain" || ci.Kind == "connection" }) {
+		items, loadErr := e.placed(ctx, tx, c, readPlan(c))
+		if loadErr != nil {
+			return Approval{}, loadErr
+		}
+		for i := range items {
+			protected, _, checkErr := e.exportProtection(ctx, tx, &items[i])
+			if checkErr != nil {
+				return Approval{}, checkErr
+			}
+			if protected {
+				out.Protected = true
+				out.Export = true
+			}
+		}
+	}
 	return out, err
 }
 
@@ -1047,5 +1095,5 @@ func (e *Engine) ApplyingOf(ctx context.Context, tx *store.Tx, changeID string) 
 		return Applying{}, err
 	}
 	approval, err := e.approvalIn(ctx, tx, c)
-	return Applying{Approves: approval.Protected && approval.Theirs, Discards: discards}, err
+	return Applying{Approves: approval.Export || approval.Protected && approval.Theirs, Discards: discards}, err
 }

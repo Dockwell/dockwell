@@ -94,6 +94,24 @@ func (s *signals) of(ctx context.Context, r rule) ([]finding, error) {
 		return s.unreached(), nil
 	case resourcev1.AlertRule_CONDITION_DOMAIN_UNPUBLISHED:
 		return s.unpublished(ctx, r)
+	case resourcev1.AlertRule_CONDITION_DRAIN_FAILING:
+		if s.e.DrainFailures == nil {
+			return nil, nil
+		}
+		bad, err := s.e.DrainFailures(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var out []finding
+		for key, name := range bad {
+			subject, server, _ := strings.Cut(key, "/")
+			var srv string
+			if err := s.e.DB.View(ctx, func(tx *store.Tx) error { row, err := tx.GetServer(ctx, server); srv = row.Name; return err }); err != nil {
+				return nil, err
+			}
+			out = append(out, finding{thing: "drain:" + key, verdict: holds, title: name + " cannot send logs on " + srv, detail: "Check the connection and backlog in Integrations.", subjectID: subject, serverID: server, subjectName: name, path: "/settings/integrations", facts: Facts{Server: srv}})
+		}
+		return out, nil
 	case resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER:
 		return nil, nil
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED:

@@ -99,6 +99,8 @@ export function summaryMessageText(message: ChangeSummary, fallback: string, i18
       return name ? i18n._(msg`Update ${name} from a Compose file`) : fallback;
     case Kind.REMOVE_CATALOG_COMPANION:
       return app && project ? i18n._(msg`Remove ${app} from ${project}`) : fallback;
+    case Kind.DRAIN:
+      return name && project ? i18n._(msg`Send ${project} logs to ${name}`) : fallback;
     case Kind.ROTATE_SSH_KEY:
       if (!account || !servers) return fallback;
       switch (operation) {

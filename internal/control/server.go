@@ -65,6 +65,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/databases"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/control/domains"
+	"github.com/dockwell/dockwell/internal/control/drains"
 	"github.com/dockwell/dockwell/internal/control/events"
 	"github.com/dockwell/dockwell/internal/control/files"
 	"github.com/dockwell/dockwell/internal/control/firewall"
@@ -275,6 +276,7 @@ type Config struct {
 	// connections are the connections apps use (ADR 0099), and connectionChecks
 	// where apiRoutes puts what checks them on a schedule (#799).
 	connections      *connections.Connections
+	logDrains        **drains.Service
 	connectionChecks **connections.Checker
 	// ConnectionChecks checks a connection's bucket before an install links an app to
 	// it: each server's agent, from a network made for the check, unless a test
@@ -371,6 +373,7 @@ type Server struct {
 	history *history.Recorder
 	// connectionChecks checks each connection on a schedule (#799), unless
 	// manualConnectionChecks leaves that to a test.
+	logDrains              *drains.Service
 	connectionChecks       *connections.Checker
 	manualConnectionChecks bool
 	manualAlerts           bool
@@ -673,6 +676,7 @@ func New(cfg Config) (*Server, error) {
 			}
 		}
 	}
+	cfg.logDrains = new(*drains.Service)
 	cfg.connectionChecks = new(*connections.Checker)
 	var histRecorder *history.Recorder
 	if cfg.Identity != nil && cfg.Store != nil && cfg.Fleet != nil {
@@ -695,6 +699,7 @@ func New(cfg Config) (*Server, error) {
 	s.mesh = cfg.mesh
 	s.fleetIngress = cfg.fleetIngress
 	s.provision = cloudManager
+	s.logDrains = *cfg.logDrains
 	s.connectionChecks, s.manualConnectionChecks = *cfg.connectionChecks, cfg.ManualConnectionChecks
 	if cfg.Agents != nil {
 		agents := cfg.Agents
@@ -1380,6 +1385,13 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			conns := connections.New(cfg.connections, cfg.Fleet, cfg.Agents, ch, cfg.Store)
 			*cfg.connectionChecks = conns.Checks()
 			handle(dockwellv1connect.NewConnectionServiceHandler(conns, opts...))
+			*cfg.logDrains = drains.New(cfg.Store, cfg.Changes, cfg.Agents)
+			handle(dockwellv1connect.NewDrainServiceHandler(*cfg.logDrains, opts...))
+			(*logsOut).Destinations = (*cfg.logDrains).Destinations
+			conns.DrainUses = (*cfg.logDrains).Uses
+			if *alertsOut != nil {
+				(*alertsOut).DrainFailures = (*cfg.logDrains).Failures
+			}
 			// An install checks a connection's bucket from where the app is to run
 			// before it links the app to it.
 			var bucketChecks catalogapi.ConnectionChecks = conns
@@ -1797,6 +1809,9 @@ func (s *Server) Run(ctx context.Context, ls Listeners) error {
 		api.Go(func() { s.certificates.Run(apiCtx) })
 	}
 	// Each connection is checked once it's saved or changed, and every 6 hours (#799).
+	if s.logDrains != nil {
+		api.Go(func() { s.logDrains.Run(apiCtx) })
+	}
 	if s.connectionChecks != nil && !s.manualConnectionChecks {
 		api.Go(func() { s.connectionChecks.Run(apiCtx) })
 	}

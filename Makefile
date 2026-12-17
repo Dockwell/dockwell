@@ -198,6 +198,7 @@ e2e: build ## Claim, sign in, run the panel's flows, follow logs, walk a server'
 	@failed=""; \
 	run() { name=$$1; shift; "$$@" || failed="$$failed $$name"; }; \
 	run sign-in env DOCKWELL_E2E_GITSERVE=bin/gitserve DOCKWELL_E2E_GITSSHSERVE=bin/gitsshserve node web/e2e/sign-in.ts $(BIN) --fake-docker bin/fakedocker $(if $(SHOTS),--shots $(SHOTS)); \
+	run drains scripts/drains-e2e.sh $(if $(SHOTS),--shots $(SHOTS)); \
 	run logs node web/e2e/logs.ts $(BIN) $(if $(SHOTS),--shots $(SHOTS)); \
 	run files node web/e2e/files.ts $(BIN) $(if $(SHOTS),--shots $(SHOTS)); \
 	run updates node web/e2e/updates.ts $(BIN) $(if $(SHOTS),--shots $(SHOTS)); \

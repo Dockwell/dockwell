@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package drain
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	logs "go.opentelemetry.io/proto/otlp/logs/v1"
+	"google.golang.org/protobuf/proto"
+
+	r "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/drain/loki"
+)
+
+func TestWire(t *testing.T) {
+	rec := Record{At: 123, Level: "error", Text: "message", Service: "api", Project: "shop", Environment: "prod", UID: "id", Stream: "stdout"}
+	b := &Batch{}
+	if !b.Append(rec) {
+		t.Fatal("record refused")
+	}
+	var decoded logs.LogsData
+	if err := proto.Unmarshal(b.raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	row := decoded.GetResourceLogs()[0]
+	line := row.GetScopeLogs()[0].GetLogRecords()[0]
+	if row.GetResource().GetAttributes()[0].GetValue().GetStringValue() != "api" || line.GetTimeUnixNano() != 123 || line.GetBody().GetStringValue() != "message" || line.GetSeverityNumber() != 17 || line.GetAttributes()[0].GetValue().GetStringValue() != "id" {
+		t.Fatal("bad OTLP record")
+	}
+	b = &Batch{Loki: true}
+	for range 2 {
+		b.Append(rec)
+	}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		gz, err := gzip.NewReader(req.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer gz.Close()
+		var data struct{ Streams []loki.Stream }
+		if err = json.NewDecoder(gz).Decode(&data); err != nil {
+			t.Error(err)
+			return
+		}
+		if len(data.Streams) != 1 || data.Streams[0].Labels["service_name"] != "api" || data.Streams[0].Values[0][1] != "message" || data.Streams[0].Values[0][0] != "123" || len(data.Streams[0].Labels) != 5 {
+			t.Error("bad Loki stream")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	s := Sender{Spec: &r.ConnectionSpec{Loki: &r.ConnectionLoki{Url: server.URL}}, Client: server.Client(), Zip: &Compressor{}}
+	if got := s.Send(t.Context(), b, 1, 2, 0); got.Sent != 1 {
+		t.Fatal(got)
+	}
+}
+
+func TestReceipts(t *testing.T) {
+	for _, status := range []int{200, 201, 260, 429, 500, 503, 302} {
+		if result := Ack(true, status, 4, nil); !result.Retry || result.Sent != 0 {
+			t.Fatal(status, result)
+		}
+	}
+	for _, status := range []int{401, 403} {
+		if !Ack(false, status, 2, nil).Auth || !Ack(true, status, 2, nil).Auth {
+			t.Fatal(status)
+		}
+	}
+	if v := Ack(false, 200, 4, []byte{10, 2, 8, 1}); v.Sent != 3 || v.Rejected != 1 || v.Retry {
+		t.Fatal(v)
+	}
+	if !Ack(false, 200, 4, []byte{10, 2, 8, 5}).Retry || !Ack(false, 200, 4, []byte{10}).Retry {
+		t.Fatal("invalid receipt advanced")
+	}
+	if v := Ack(true, 400, 4, []byte("entry too far behind: private text")); v.Code != "too_old" || v.Rejected != 4 {
+		t.Fatal(v)
+	}
+	if Delay(1, "124", time.Now()) != 124*time.Second {
+		t.Fatal("Retry-After ignored")
+	}
+}
+
+func TestMaskBeforeCut(t *testing.T) {
+	m, err := NewMasker([]string{"abc/def \"xy", "123456789", "345678901", "short"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []string{"abc/def \"xy", `abc/def \"xy`, "abc%2Fdef+%22xy", "12345678901"} {
+		if text, cut := m.Line([]byte(input), false); text != "[masked]" || cut {
+			t.Errorf("%q => %q", input, text)
+		}
+	}
+	if text, _ := m.Line([]byte("short another-service"), false); text != "short another-service" {
+		t.Fatal(text)
+	}
+	if text, _ := m.Line(append(bytes.Repeat([]byte("x"), (16<<10)-4), []byte("123456789")...), false); strings.Contains(text, "123") {
+		t.Fatal("cut leaked bytes")
+	}
+	if _, err = NewMasker([]string{strings.Repeat("a", 512<<10)}); err == nil {
+		t.Fatal("oversized matcher")
+	}
+	if text, _ := m.Line([]byte("partial"), true); text != "" {
+		t.Fatal("sent a partial line")
+	}
+}
+
+func TestNoRedirect(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/" {
+			t.Error("redirect followed")
+		}
+		_, _ = io.Copy(io.Discard, req.Body)
+		http.Redirect(w, req, "/other", http.StatusFound)
+	}))
+	defer server.Close()
+	client := server.Client()
+	client.CheckRedirect = Client(nil).CheckRedirect
+	s := Sender{Spec: &r.ConnectionSpec{Loki: &r.ConnectionLoki{Url: server.URL}}, Client: client, Zip: &Compressor{}}
+	if !s.Check(t.Context()).Retry {
+		t.Fatal("redirect accepted")
+	}
+}

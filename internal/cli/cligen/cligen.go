@@ -422,15 +422,19 @@ func joinKinds(nouns []Noun, kinds []Kind) ([]Noun, error) {
 			if k.Noun != n.Name {
 				continue
 			}
-			for _, v := range kindVerbs {
+			verbs := kindVerbs
+			if k.Field == "drain" {
+				verbs = append(slices.Clone(verbs), "pause", "resume")
+			}
+			for _, v := range verbs {
 				if slices.Contains(n.verbs, v) {
 					return nil, fmt.Errorf("dockwell %s %s is both a method's and the kind %s's; drop the method, as a kind's commands propose a change already", n.Name, v, k.Field)
 				}
 			}
-			n.verbs = append(n.verbs, kindVerbs...)
+			n.verbs = append(n.verbs, verbs...)
 			n.Short = nounShort(n.Name, n.verbs, n.Short)
 			n.Long += "\n\n" + reflow(fmt.Sprintf("dockwell %s %s each propose a change, show its plan, and ask before applying it.",
-				n.Name, list(kindVerbs, "and")))
+				n.Name, list(verbs, "and")))
 		}
 	}
 	return nouns, nil

@@ -107,6 +107,8 @@ func (k *Kept) wentBefore(t time.Time) bool {
 // its owner can read, as they may hold secrets. A failure in here never stops
 // a change: it is logged, and the logs aren't kept.
 type Archive struct {
+	// Bind copies the authenticated source identity beside the compressed log.
+	Bind   func(containerID, dir string) error
 	Dir    string
 	Client *docker.Client
 	Logger *slog.Logger
@@ -178,10 +180,11 @@ func (a *Archive) serviceDir(project, service string) (string, bool) {
 
 // keep is one container's log on its way into the archive.
 type keep struct {
-	a    *Archive
-	meta Kept
-	dir  string // its directory, under a temporary name until it is done
-	seg  *segmentWriter
+	fullID string
+	a      *Archive
+	meta   Kept
+	dir    string // its directory, under a temporary name until it is done
+	seg    *segmentWriter
 	// segments are the files written so far, oldest first.
 	segments []string
 	next     int
@@ -198,7 +201,7 @@ type keep struct {
 // Begin copies what the container's log holds, while it still runs, so the
 // step's downtime doesn't wait for it. It returns what Finish takes in.
 func (a *Archive) Begin(ctx context.Context, c *docker.Container, failed bool) container.LogKeep {
-	k := &keep{a: a, meta: keptOf(c, failed)}
+	k := &keep{a: a, fullID: c.ID, meta: keptOf(c, failed)}
 	dir, ok := a.serviceDir(k.meta.Project, k.meta.Service)
 	if !ok {
 		a.logger().Warn("won't keep a container's log, as its labels don't name a directory", slog.String("container", c.Name))
@@ -305,6 +308,7 @@ func (k *keep) copy(ctx context.Context, c *docker.Container, o docker.LogOption
 		return 0, time.Time{}, err
 	}
 	defer rd.Close()
+	rd.ForMasking()
 	// Docker's since takes lines of exactly that time, and the copy before this
 	// one has the first of them. Lines within one copy can come a little out of
 	// order, or share a time, and all of them count.
@@ -441,6 +445,11 @@ func (a *Archive) WaitPruned() { a.pruning.Wait() }
 
 // commit writes the record and moves the log into place.
 func (k *keep) commit() error {
+	if k.a.Bind != nil {
+		if err := k.a.Bind(k.fullID, k.dir); err != nil {
+			return err
+		}
+	}
 	for _, name := range k.segments {
 		info, err := os.Stat(name)
 		if err != nil {
@@ -765,7 +774,7 @@ func readSegment(ctx context.Context, name string, buf []byte, fn func(*keptLine
 	}
 	defer gz.Close()
 	sc := bufio.NewScanner(gz)
-	sc.Buffer(buf, docker.MaxLogLine+128)
+	sc.Buffer(buf, (64<<10)+128)
 	var l keptLine
 	for n := 1; sc.Scan(); n++ {
 		if n%1024 == 0 && ctx.Err() != nil {
@@ -806,4 +815,13 @@ func parseKeptLine(line []byte, l *keptLine) bool {
 		l.stream = docker.Stderr
 	}
 	return true
+}
+
+// BindingPath is the authenticated identity stored with a kept log.
+func (k *Kept) BindingPath() string { return filepath.Join(k.dir, "binding") }
+
+// Export reads whole records for masking. The caller must have verified the
+// binding at BindingPath against its allowlist before calling this method.
+func (k *Kept) Export(ctx context.Context, each func(time.Time, docker.LogStream, []byte, bool) bool) error {
+	return k.read(ctx, func(l *keptLine) bool { return each(l.time, l.stream, l.text, l.cut != 0) })
 }

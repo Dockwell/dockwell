@@ -12,6 +12,10 @@ cleanup() { rm -rf -- "$work"; }
 trap cleanup EXIT
 
 cd "$root"
+[[ -x "$full" ]] || exit 1
+scripts/drain-stand.sh "$work/receiver"
+full="$work/receiver/dockwell"
+export SSL_CERT_FILE="$work/receiver/ca.pem"
 for tool in claim fakedocker gitserve; do
   CGO_ENABLED=0 go build -o "$work/$tool" "./scripts/$tool"
 done

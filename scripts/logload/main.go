@@ -62,6 +62,9 @@ func main() {
 	}
 	t := &tb{dir: dir}
 	e := dockertest.New(t)
+	if os.Getenv("DRAIN_LOAD") == "1" {
+		e.SetDockerRoot(dir)
+	}
 	// Any image can be pulled. One tagged broken prints why, and exits at once.
 	e.Find = func(ref string) (dockertest.Image, bool) {
 		img := dockertest.Image{Size: 8 << 20, Config: docker.Config{Cmd: []string{"serve"}, Env: []string{"PATH=/usr/bin:/bin"}}}
