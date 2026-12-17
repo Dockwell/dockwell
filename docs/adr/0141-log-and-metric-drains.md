@@ -112,6 +112,7 @@ A drain sends one or more **sources**, each a kind of record from one place:
   - So a drain keeps working through a control server outage of up to a week, and no longer.
 - **Removal.** Removing a drain, or narrowing it, sends a forget to each affected agent at once (ADR 0054's tombstone).
   - **A connected agent** stops at once. Removing the whole drain deletes its key and its positions. Removing one service or server from the allowlist stops that source alone, and its position goes, while the drain's other sources and positions stay.
+  - The sealed entry carries the drain revision that began the service's current authorization. The agent saves it alongside the service's start time. A new revision for that entry resets the time and all its positions, even when the agent missed a removal and the same container still runs. An unrelated drain edit preserves the entry's revision.
   - **An agent that's away** can't hear it, and may send until it reconnects or its grant ends, whichever comes first. Then the forget is the first thing it hears. The plan says so, by server: "web-4 is offline. It may send until it's back, or until 23 Dec at the latest. Rotate the key at Loki to cut it off now."
 - **Older agents.** `Hello.drains` says an agent can run drains, and which sources and kinds it can send. A server whose agent can't isn't placed, and the drain's plan says so: "web-4's agent can't send logs to a drain. Upgrade it first." with **Upgrade agent**.
 - **One sampling loop.** Metrics are sampled by one loop the agent owns, whether or not it's connected. The control stream and the drains each read from it.
@@ -136,6 +137,7 @@ Every source already lives somewhere it can be read again from. A drain keeps a 
     - a removal ends it.
   - **A name reused** by a new container doesn't inherit the old binding, which names a container ID.
   - **Kept logs carry their binding.** When a step keeps a container's log (ADR 0025's archive), the binding goes with it, sealed in the archive's folder. So an archive the drain may read stays readable after the service moved away, and one it may not stays closed.
+  - A cursor stays while its container appears in Docker's full list, including stopped containers, or in the archive. A binding that fails to open blocks reading without erasing progress. An incomplete archive inventory defers pruning.
   - **Ambiguous is refused.** A container that no binding names, or two containers that claim one replica's binding, aren't opened. The drain counts them by service and shows them, without opening their logs: "web-2 runs 2 containers that claim to be shop/api, replica 1. Neither is sent." with **Show containers**.
   - **Containers from before this** have no binding, and aren't sent until their service's next deploy makes them again: "shop/api's containers on web-2 were made before drains. Redeploy it to send its logs." with **Redeploy**.
 - **The journal, the ingress's log and unmanaged containers** are read only for a drain whose allowlist names this server.
@@ -332,7 +334,7 @@ And, by what the drain reads:
 **On record.**
 
 - Each drain change is on Activity with its plan.
-- Each server starting or stopping a drain's log source writes `logs.read` once, with the drain as the actor's surface and the service or the server's system log as the subject. That's what ADR 0025 and ADR 0067 record for a reader, without the hourly repeat, as a drain is one standing reading.
+- Each server starting or stopping a drain's log source writes `logs.read` once, with the drain as the actor's surface and the service or the server's system log as the subject. That's what ADR 0025 and ADR 0067 record for a reader, without the hourly repeat, as a drain is one standing reading. The agent reports services read from kept logs separately from its 1,024 live container counters. The control plane checks both against the grant and records one start per drain, server and service across restarts.
 - Revealing a drain connection's values is ADR 0099's, an admin's with a passkey. A token never reveals one.
 
 **Destinations.** The rules are ADR 0099's, held by one policy that the live check and the delivery both dial through.
@@ -564,7 +566,7 @@ And, by what the drain reads:
     - the stalled drain's position holds, and the other drain keeps sending;
     - above the pace, the backlog grows and its state says so. Once Docker rotates past the position, one `GAP_UNKNOWN` is counted and no line is sent twice;
     - a third drain is refused admission, with its reason.
-  - **`make budgets`** runs an idle agent with one drain on to a local sink. The target is under 1 MB over main's.
+  - **`make budgets`** gates plain idle RSS at 40 MB for the agent and 250 MB for the control plane with its agent. When both builds support drains, a separate row compares agents sending to one idle log drain on a local TLS sink. The target for that comparison is under 1 MB over main's. Otherwise the summary explains why it was skipped.
   - **`make small-host`** runs with two drains on, one stalled, and keeps its gates.
   - Each slice's pull request states binary size, idle RSS and these peaks against main's.
 - **Real services in CI.** `scripts/drain-tools.sh <dir>` fetches pinned releases of Loki and the OpenTelemetry Collector, as `scripts/ingress-tools.sh` fetches Caddy. Tests run against them when `DOCKWELL_TEST_LOKI` and `DOCKWELL_TEST_OTELCOL` name them. CI sets both and fails the job if any skips. The real Collector test exercises full acknowledgement. The [pinned v0.136.0 OTLP logs receiver](https://github.com/open-telemetry/opentelemetry-collector/blob/receiver/otlpreceiver/v0.136.0/receiver/otlpreceiver/internal/logs/otlp.go) returns an empty export response or a request-level error. Filtering records in a processor cannot produce a partial-success receipt. TestReceipts uses a synthetic protobuf response to check that rejected records are counted.
