@@ -119,7 +119,7 @@ func TestDrainUnreadableEndpoint(t *testing.T) {
 		{Syslog: &r.ConnectionSyslog{Host: "logs.example.com\n", Port: 6514}},
 		{Loki: &r.ConnectionLoki{Url: "https://logs.example.com/\x7f"}},
 	} {
-		info := s.info(revision.LogDrain{ID: "drn_1", Name: "papertrail", Spec: &r.DrainSpec{Paused: true}, Connection: c})
+		info := s.info(t.Context(), revision.LogDrain{ID: "drn_1", Name: "papertrail", Spec: &r.DrainSpec{Paused: true}, Connection: c})
 		if info.GetHost() != "" {
 			t.Fatalf("%q", info.GetHost())
 		}

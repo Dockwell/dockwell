@@ -104,12 +104,15 @@ func (s *signals) of(ctx context.Context, r rule) ([]finding, error) {
 		}
 		var out []finding
 		for key, name := range bad {
-			subject, server, _ := strings.Cut(key, "/")
-			var srv string
-			if err := s.e.DB.View(ctx, func(tx *store.Tx) error { row, err := tx.GetServer(ctx, server); srv = row.Name; return err }); err != nil {
-				return nil, err
+			subject, server, _ := strings.Cut(strings.TrimPrefix(key, store.AuditDrainPrefix), "/")
+			srv, what := "the control server", "events"
+			if server != "" {
+				what = "logs"
+				if err := s.e.DB.View(ctx, func(tx *store.Tx) error { row, err := tx.GetServer(ctx, server); srv = row.Name; return err }); err != nil {
+					return nil, err
+				}
 			}
-			out = append(out, finding{thing: "drain:" + key, verdict: holds, title: name + " cannot send logs on " + srv, detail: "Check the connection and backlog in Integrations.", subjectID: subject, serverID: server, subjectName: name, path: "/settings/integrations", facts: Facts{Server: srv}})
+			out = append(out, finding{thing: "drain:" + key, verdict: holds, title: name + " cannot send " + what + " on " + srv, detail: "Check the connection and backlog in Integrations.", subjectID: subject, serverID: server, subjectName: name, path: "/settings/integrations", facts: Facts{Server: srv}})
 		}
 		return out, nil
 	case resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER:

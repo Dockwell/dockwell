@@ -1387,6 +1387,21 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			*cfg.connectionChecks = conns.Checks()
 			handle(dockwellv1connect.NewConnectionServiceHandler(conns, opts...))
 			*cfg.logDrains = drains.New(cfg.Store, cfg.Changes, cfg.Agents)
+			(*cfg.logDrains).ControlAddresses(func(ctx context.Context) ([]string, error) {
+				names := controlAddresses(cfg.Fleet)
+				if cfg.Identity != nil {
+					local, public, err := agentURLs(cfg.Identity)(ctx)
+					if err != nil {
+						return nil, err
+					}
+					if local != "" {
+						names = append(names, local)
+					}
+					names = append(names, public...)
+				}
+				return names, nil
+			})
+			conns.ControlProbe = (*cfg.logDrains).Probe
 			// A drain's plan states its series from what each server reports now.
 			cfg.Changes.OnDrainInventory(func(server string, services []string) drainexport.Inventory {
 				srv, err := cfg.Fleet.Get(server)

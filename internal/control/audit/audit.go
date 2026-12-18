@@ -23,6 +23,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/changes"
 	"github.com/dockwell/dockwell/internal/control/events"
 	"github.com/dockwell/dockwell/internal/control/paging"
+	"github.com/dockwell/dockwell/internal/drain"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
@@ -79,6 +80,7 @@ func (h *Handler) ListAuditEvents(ctx context.Context, req *connect.Request[dock
 		return nil, authapi.Invalid(fmt.Errorf("query is %d characters, and holds %d at most. Shorten it", n, store.MaxAuditQuery))
 	}
 	f := store.AuditFilter{ActorPrefixes: actorPrefixes[m.GetActor()], Query: m.GetQuery()}
+	f.IncludeOwnerEvents = revision.MayExportControl(ctx, []string{drain.SourceAudit})
 	if _, ok := actorPrefixes[m.GetActor()]; !ok && m.GetActor() != dockwellv1.AuditActor_AUDIT_ACTOR_UNSPECIFIED {
 		return nil, authapi.Invalid(errors.New("actor isn't a kind Dockwell knows. Leave it out for every kind"))
 	}

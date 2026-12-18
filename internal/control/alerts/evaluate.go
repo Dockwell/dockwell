@@ -804,7 +804,7 @@ func record(ctx context.Context, tx *store.Tx, action string, a store.Alert, now
 	}
 	return tx.RecordEvent(ctx, store.Event{
 		ID: id.New(id.Event), At: now, Actor: revision.SystemActor, Action: action,
-		Subject: cmp.Or(a.SubjectID, a.ServerID), Target: a.ServerID, Detail: string(detail), Surface: store.SurfaceAutomatic,
+		OwnerOnly: a.OwnerOnly(), Subject: cmp.Or(a.SubjectID, a.ServerID), Target: a.ServerID, Detail: string(detail), Surface: store.SurfaceAutomatic,
 	})
 }
 
@@ -850,6 +850,9 @@ func (e *Evaluator) queue(ctx context.Context, now time.Time) error {
 	unsent := map[string][]store.Alert{}
 	for i := range st.open {
 		a := st.open[i]
+		if a.OwnerOnly() {
+			continue // Shared channels cannot establish an owner session.
+		}
 		r, ok := byID[a.RuleID]
 		if !ok || r.spec.GetDisabled() || len(channelsOf(r, st.channels)) == 0 || muted(st.mutes, r.name, a.ServerID, now) {
 			continue

@@ -670,3 +670,8 @@ func (b *Batch) ResetFor(c *r.ConnectionSpec, legacy bool) {
 	b.Reset(FormatOf(c), legacy)
 	b.token = c.GetSyslog()
 }
+
+// PaceDelay is the time still owed for the bytes read in one turn.
+func PaceDelay(used, pace int, elapsed time.Duration) time.Duration {
+	return time.Duration(used)*time.Second/time.Duration(max(1, pace)) - elapsed
+}

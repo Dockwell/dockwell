@@ -238,6 +238,7 @@ type Agents interface {
 type Engine struct {
 	exportChanged          func(context.Context)
 	drainInventory         drainInventory
+	controlProbe           ControlProbe
 	drainHistory           drainHistoryCache
 	dockerProbe            func(context.Context, string, string, []string) bool
 	dockerRestored         func(context.Context, resource.Ref, string) bool

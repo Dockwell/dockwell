@@ -238,7 +238,7 @@ describe("Integrations", () => {
         servers: [{ server: "srv_shop", name: "shop" }],
         serverSelector: "pool:web",
       },
-      servers: [{ server: "srv_shop", code }],
+      servers: [{ server: "srv_shop", code, behindBytes: code === "journal_gap" ? 1024n : 0n }],
     });
     renderAt("/settings/integrations", {
       drains: {
@@ -278,6 +278,103 @@ describe("Integrations", () => {
     await screen.findByText("Some lines were lost to a journal vacuum");
     await expectAccessible(container);
   });
+
+  it("shows a past loss as a dated warning without offering to raise pace", async () => {
+    renderAt("/settings/integrations", {
+      drains: {
+        listDrains: () => ({
+          drains: [
+            {
+              id: "drn_a",
+              name: "history",
+              kind: "Loki",
+              spec: { connection: "logs", sources: ["activity"] },
+              servers: [{ code: "pruned", sources: [{ service: "activity", gaps: 12n, gapEnd: 1720000000n }] }],
+            },
+          ],
+        }),
+      },
+    });
+    const warning = await screen.findByText(/12 records expired/);
+    expect(warning.closest(".dw-status")).toHaveClass("dw-tone-warning");
+    expect(warning.textContent).toMatch(/2024/);
+    expect(screen.queryByRole("button", { name: "Raise pace" })).toBeNull();
+  });
+
+  it.each([Role.OWNER, Role.ADMIN])(
+    "edits a split pair at both saved revisions and explains audit access (%s)",
+    async (role) => {
+      const user = userEvent.setup();
+      const proposed: ProposeChangeRequest[] = [];
+      renderAt("/settings/integrations", {
+        auth: { getAuthState: () => authState({ user: { ...mira, role } }) },
+        connections: {
+          listConnections: () => ({
+            connections: [{ id: "cnx_l", name: "loki", kind: LinkKind.LOKI, reach: ConnectionReach.EVERY }],
+          }),
+        },
+        resources: {
+          listResources: () => ({
+            resources: [{ id: "prj_shop", resource: { kind: "project", scope: "org_acme", name: "shop" } }],
+          }),
+        },
+        drains: {
+          listDrains: () => ({
+            drains: [
+              {
+                id: "drn_a",
+                scope: "org_acme",
+                name: "server-logs",
+                revision: 3n,
+                kind: "Loki",
+                spec: { connection: "loki", sources: ["system-log"], pace: 1048576, minLevel: "info" },
+              },
+              {
+                id: "drn_b",
+                scope: "org_acme",
+                name: "server-logs-events",
+                revision: 7n,
+                kind: "Loki",
+                spec: { connection: "loki", sources: ["activity"], pace: 2097152, minLevel: "info" },
+              },
+            ],
+          }),
+          checkDrain: () => ({ servers: [{ code: "passed" }] }),
+        },
+        changes: {
+          proposeChange: (req: ProposeChangeRequest) => {
+            proposed.push(req);
+            throw new Error("planned");
+          },
+        },
+      });
+      const [manage] = await screen.findAllByRole("button", { name: "Manage" });
+      if (!manage) throw new Error("Missing drain");
+      await user.click(manage);
+      const sheet = within(await screen.findByRole("dialog", { name: "server-logs" }));
+      expect(sheet.getByRole("switch", { name: /^Activity/ })).toBeChecked();
+      const audit = sheet.getByRole("switch", { name: /^Audit log/ });
+      expect(sheet.getByText("Sign-ins and all other audited actions")).toBeVisible();
+      if (role === Role.ADMIN) {
+        expect(audit).toBeDisabled();
+        expect(sheet.getByText(/Only the owner/)).toBeVisible();
+        return;
+      }
+      await user.click(audit);
+      const review = sheet.getByRole("button", { name: "Review plan" });
+      await waitFor(() => expect(review).toBeEnabled(), { timeout: 4000 });
+      await user.click(review);
+      await waitFor(() => expect(proposed).toHaveLength(1));
+      expect(proposed[0]?.edits).toMatchObject([
+        { resource: { name: "server-logs" }, baseRevision: 3n },
+        {
+          resource: { name: "server-logs-events" },
+          baseRevision: 7n,
+          spec: { kind: { value: { sources: ["activity", "audit-log"], pace: 2097152 } } },
+        },
+      ]);
+    },
+  );
 
   it("says each metric state in the row, with the server to fix", async () => {
     const row = (name: string, status: object) => ({

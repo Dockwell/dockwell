@@ -13,6 +13,13 @@ import (
 
 // Excluded tables are still snapshotted unless the snapshot itself omits them.
 var noBackupTrigger = map[string]string{
+	"drain_sender":               "sender lease and sequence counters change with delivery and activity",
+	"drain_streams":              "source counters advance with activity history",
+	"drain_runs":                 "subscription boundaries are written with a revision that schedules a backup",
+	"drain_progress":             "pending progress samples of applying changes",
+	"drain_owner_events":         "visibility of audit history, snapshotted with the events",
+	"drain_exports":              "pending delivery of activity history",
+	"drain_positions":            "delivery checkpoints and sender health",
 	"preview_seeds":              "preview deployment outcomes recorded beside the change",
 	"preview_seed_reservations":  "transient restore admission, reconciled against applying changes",
 	"schema_migrations":          "schema bookkeeping",

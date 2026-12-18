@@ -12,6 +12,7 @@ import {
   DrainService,
   type DrainStatus,
   LinkKind,
+  Role,
 } from "@dockwell/api";
 import { Advanced, Button, SelectField, Sheet, StatusBadge, Switch, TextField } from "@dockwell/ui";
 import { plural } from "@lingui/core/macro";
@@ -24,6 +25,7 @@ import { useTimeWords } from "../../lib/time";
 import { useServices } from "../apps/useServices";
 import { useWorkloadControls } from "../apps/workload";
 import { useMay } from "../auth/may";
+import { useSignedIn } from "../auth/useAuthState";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { useConnections } from "../connections/useConnections";
 import { useAllResources } from "../projects/useProjects";
@@ -57,6 +59,7 @@ function tone(code: string) {
   if (
     [
       "behind",
+      "pruned",
       "waiting",
       "paused",
       "expired",
@@ -87,7 +90,7 @@ function sends(sources: readonly string[] | undefined) {
 }
 
 function Health({ row, server, manage }: { row: DrainInfo; server?: string; manage?: () => void }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const time = useTimeWords();
   const fleet = useSharedFleetView();
   const { restart } = useWorkloadControls();
@@ -131,6 +134,18 @@ function Health({ row, server, manage }: { row: DrainInfo; server?: string; mana
         return t`Server authorization expired`;
       case "gap":
         return row.kind === "Syslog" ? t`Some lines may not have arrived` : t`Some lines were lost to rotation`;
+      case "pruned": {
+        const when = i18n.date(Number(problem?.sources[0]?.gapEnd ?? 0n) * 1000, {
+          dateStyle: "medium",
+          timeStyle: "short",
+        });
+        return plural(Number(problem?.sources[0]?.gaps ?? 0n), {
+          one: `# record expired after 30 days. Last loss: ${when}`,
+          other: `# records expired after 30 days. Last loss: ${when}`,
+        });
+      }
+      case "too_old":
+        return t`Records were too old for Datadog`;
       case "journal_gap":
         return t`Some lines were lost to a journal vacuum`;
       case "no_journal":
@@ -233,12 +248,15 @@ function Health({ row, server, manage }: { row: DrainInfo; server?: string; mana
           <Trans>Show server</Trans>
         </RouterButtonLink>
       ) : null}
-      {problem && code === "checkpoint" ? (
+      {problem?.server && code === "checkpoint" ? (
         <RouterButtonLink to="/servers/$serverId" params={{ serverId: problem.server }} size="sm">
           <Trans>Check storage</Trans>
         </RouterButtonLink>
       ) : null}
-      {manage && (code === "journal_gap" || (code === "gap" && row.kind !== "Syslog")) ? (
+      {manage &&
+      problem &&
+      ["behind", "pruned", "journal_gap", "gap"].includes(code) &&
+      (problem.behindBytes > 0n || problem.growing) ? (
         <Button size="sm" variant="secondary" onClick={manage}>
           <Trans>Raise pace</Trans>
         </Button>
@@ -432,6 +450,8 @@ export function Drains({ app, sentTo, query = "" }: { app?: string; sentTo?: str
               own.includes("dockwell-logs") ? t`Dockwell's own logs` : "",
               own.includes("system-log") ? t`System log` : "",
               own.includes("access-logs") ? t`Access logs` : "",
+              own.includes("activity") ? t`Activity` : "",
+              own.includes("audit-log") ? t`Audit log` : "",
               [...new Set(row.spec?.allow.map((a) => a.projectName))].join(", "),
               row.spec?.servers.length
                 ? row.spec.serverSelector || plural(row.spec.servers.length, { one: "# server", other: "# servers" })
@@ -464,6 +484,7 @@ export function Drains({ app, sentTo, query = "" }: { app?: string; sentTo?: str
         <DrainSheet
           app={app}
           editing={open.editing}
+          pair={pairedDrain(open.editing, rows)}
           onClose={() => {
             setOpen(undefined);
             void refresh();
@@ -536,13 +557,40 @@ const linkKinds = {
 const drainKinds: LinkKind[] = Object.values(linkKinds);
 const metricKinds: LinkKind[] = [LinkKind.OTLP, LinkKind.DATADOG, LinkKind.HTTPS_JSON];
 
+function splitName(name: string, suffix: string) {
+  return name.slice(0, 63 - suffix.length).replace(/-+$/, "") + suffix;
+}
+
+function isControl(row: DrainInfo) {
+  return row.spec?.sources.some((s) => s === "activity" || s === "audit-log") ?? false;
+}
+
+// Pair only visible halves on the same connection. Truncation can make a
+// generated name ambiguous, in which case each row keeps its own controls.
+function pairedDrain(row: DrainInfo | undefined, rows: DrainInfo[]) {
+  if (!row?.spec?.connection) return;
+  const matches = (a: DrainInfo) =>
+    rows.filter(
+      (b) =>
+        a.scope === b.scope &&
+        a.spec?.connection === b.spec?.connection &&
+        isControl(a) !== isControl(b) &&
+        (b.name === splitName(a.name, isControl(a) ? "-apps" : "-events") ||
+          a.name === splitName(b.name, isControl(b) ? "-apps" : "-events")),
+    );
+  const peers = matches(row);
+  if (peers.length === 1 && peers[0] && matches(peers[0]).length === 1) return peers[0];
+}
+
 function DrainSheet({
   app,
   editing,
+  pair,
   onClose,
 }: {
   app: string | undefined;
   editing: DrainInfo | undefined;
+  pair: DrainInfo | undefined;
   onClose: () => void;
 }) {
   const { t, i18n } = useLingui();
@@ -569,7 +617,12 @@ function DrainSheet({
     picked ??
     editing?.scope ??
     (app ? appProject : install.allowed && projects.length > 1 ? org : (projects[0]?.id ?? ""));
-  const [selected, select] = useState<string[] | undefined>(editing?.spec?.allow.map((a) => a.service));
+  // Freeze both base revisions when opening, even if the list refreshes.
+  const [peer] = useState(pair);
+  const controlFirst = !!editing && isControl(editing);
+  const agent = controlFirst ? peer : editing;
+  const history = controlFirst ? editing : peer;
+  const [selected, select] = useState<string[] | undefined>(agent?.spec?.allow.map((a) => a.service));
   const offered = services.filter((s) => s.id && (project === org || projectOf(s.resource?.scope) === project));
   const ids = selected ?? offered.map((s) => s.id);
   const selectedServices = offered
@@ -591,9 +644,15 @@ function DrainSheet({
   const [port, setPort] = useState(6514);
   const [ca, setCA] = useState("");
   const [secret, setSecret] = useState("");
-  const [level, setLevel] = useState(editing?.spec?.minLevel ?? "info");
-  const saved0 = editing?.spec?.sources ?? [];
-  const [sendLogs, setSendLogs] = useState(!editing || !saved0.length || saved0.includes("container-logs"));
+  const [level, setLevel] = useState(agent?.spec?.minLevel ?? "info");
+  const saved0 = agent?.spec?.sources ?? [];
+  const savedControl = history?.spec?.sources ?? [];
+  const owner = useSignedIn()?.user?.role === Role.OWNER;
+  const [activity, setActivity] = useState(savedControl.includes("activity"));
+  const [audit, setAudit] = useState(savedControl.includes("audit-log"));
+  const [sendLogs, setSendLogs] = useState(
+    !editing || (!!agent && !saved0.length) || saved0.includes("container-logs"),
+  );
   // The metric sources picked here; until the switch is touched, what's saved
   // stays as it is, so an edit of pace never sends more than before.
   const [metricChoice, setMetricChoice] = useState<string[]>();
@@ -605,11 +664,11 @@ function DrainSheet({
   // The servers a server's own sources are read on: those the drain reads now
   // ("saved"), every server, or those a selector matches, each resolved by the
   // plan. A saved drain shows what it reads, never what it would read anew.
-  const savedServers = editing?.spec?.servers ?? [];
-  const initialSelector = editing?.spec?.serverSelector || (savedServers.length ? "saved" : "*");
+  const savedServers = agent?.spec?.servers ?? [];
+  const initialSelector = agent?.spec?.serverSelector || (savedServers.length ? "saved" : "*");
   const [selector, setSelector] = useState(initialSelector);
-  const [queryStrings, setQueryStrings] = useState(editing?.spec?.queryStrings ?? false);
-  const [clientAddresses, setClientAddresses] = useState(editing?.spec?.clientAddresses || "masked");
+  const [queryStrings, setQueryStrings] = useState(agent?.spec?.queryStrings ?? false);
+  const [clientAddresses, setClientAddresses] = useState(agent?.spec?.clientAddresses || "masked");
   const fleet = useSharedFleetView()?.servers ?? [];
   const selectors = [...new Set(fleet.flatMap((s) => s.labels ?? []))].sort();
   const [series, setSeries] = useState<DrainSeries>();
@@ -642,6 +701,8 @@ function DrainSheet({
   const forEvery = org !== "" && project === org;
   const own = forEvery ? ownSources : [];
   const sources = [...(sendLogs ? ["container-logs"] : []), ...metricSources, ...own];
+  const control = forEvery ? [...(activity ? ["activity"] : []), ...(audit ? ["audit-log"] : [])] : [];
+  const mixed = control.length > 0 && sources.length > 0;
   // Apps' services only while the drain sends an app's logs or metrics.
   const apps = sendLogs || metrics;
   const allow = apps ? selectedServices : [];
@@ -662,17 +723,18 @@ function DrainSheet({
   // A check names its servers when the scope is a list: the saved one, or
   // every server now in place of one, never neither for a drain that lists
   // them, which would read as every server.
-  const savedList = !!editing && savedServers.length > 0 && !editing.spec?.serverSelector;
+  const savedList = !!agent && savedServers.length > 0 && !agent.spec?.serverSelector;
   const checkServersJSON = JSON.stringify(
     selector === "saved" || (selector === "*" && savedList) ? matchingServers(selector) : [],
   );
-  const sourcesJSON = JSON.stringify(sources);
-  const savedSourcesJSON = JSON.stringify(saved0);
+  const sourcesJSON = JSON.stringify(sources.length ? sources : control);
+  const controlJSON = JSON.stringify(control);
+  const savedSourcesJSON = JSON.stringify(sources.length ? saved0 : savedControl);
   // A saved drain is checked as saved only while its services are; a change
   // of them is checked as the form, so the estimate follows it.
   const sameServices =
     JSON.stringify(allow.map((a) => a.service).sort()) ===
-    JSON.stringify((editing?.spec?.allow ?? []).map((a) => a.service).sort());
+    JSON.stringify((agent?.spec?.allow ?? []).map((a) => a.service).sort());
   const fields = useMemo(() => {
     switch (form) {
       case "loki":
@@ -713,7 +775,7 @@ function DrainSheet({
   const scopeJSON = JSON.stringify(allow);
   // A saved drain is checked as saved only while its servers are as saved.
   const sameSelector = selector === initialSelector;
-  const id = editing?.id;
+  const id = sources.length ? agent?.id : history?.id;
   const saved = editing?.spec?.connection;
   const canCheck = may(ConnectionService.method.checkConnection).allowed;
   useEffect(() => {
@@ -740,6 +802,14 @@ function DrainSheet({
             { signal: ctrl.signal },
           );
           if (ctrl.signal.aborted) return;
+          if (mixed) {
+            const extra = await api.checkDrain(
+              { connection, sources: JSON.parse(controlJSON), scope: project },
+              { signal: ctrl.signal },
+            );
+            if (ctrl.signal.aborted) return;
+            result.servers.push(...extra.servers);
+          }
           setSeries(result.series);
           const states = result.servers;
           detect(states.some((s) => s.code === "private"));
@@ -784,6 +854,8 @@ function DrainSheet({
     from,
     scopeJSON,
     sourcesJSON,
+    controlJSON,
+    mixed,
     sameServices,
     savedSourcesJSON,
     project,
@@ -837,6 +909,30 @@ function DrainSheet({
       queryStrings: access && queryStrings,
       clientAddresses: access ? clientAddresses : "",
     };
+    const events = {
+      ...value,
+      sources: control,
+      allow: [],
+      servers: [],
+      serverSelector: "",
+      queryStrings: false,
+      clientAddresses: "",
+      minLevel: history?.spec?.minLevel || "info",
+    };
+    const primary = peer
+      ? controlFirst
+        ? events
+        : value
+      : control.length && (!sources.length || controlFirst)
+        ? events
+        : value;
+    const secondary = {
+      ...(controlFirst ? value : events),
+      pace: peer?.spec?.pace ?? value.pace,
+      paused: peer?.spec?.paused ?? value.paused,
+      privateDestination: peer?.spec?.privateDestination ?? value.privateDestination,
+    };
+    const suffix = controlFirst ? "-apps" : "-events";
     sheet.open({
       kind: "propose",
       summary: t`Change log drain ${name}`,
@@ -844,7 +940,7 @@ function DrainSheet({
         {
           resource: { kind: "drain", scope: project, name },
           baseRevision: editing?.revision ?? 0n,
-          ...(action === "remove"
+          ...(action === "remove" || (action === "save" && !primary.sources.length)
             ? { delete: true }
             : {
                 spec: {
@@ -852,7 +948,7 @@ function DrainSheet({
                     case: "drain" as const,
                     value:
                       action === "save"
-                        ? value
+                        ? primary
                         : {
                             connection: saved ?? "",
                             allow: editing?.spec?.allow ?? [],
@@ -870,6 +966,21 @@ function DrainSheet({
                 },
               }),
         },
+        ...(action === "save" && (mixed || peer)
+          ? [
+              {
+                resource: {
+                  kind: "drain",
+                  scope: project,
+                  name: peer?.name ?? splitName(name, suffix),
+                },
+                baseRevision: peer?.revision ?? 0n,
+                ...(secondary.sources.length
+                  ? { spec: { kind: { case: "drain" as const, value: secondary } } }
+                  : { delete: true }),
+              },
+            ]
+          : []),
       ],
       onClose: (change) => {
         if (change) onClose();
@@ -898,8 +1009,8 @@ function DrainSheet({
               disabled={
                 !name ||
                 !project ||
-                !(allow.length || onServers) ||
-                !sources.length ||
+                (sources.length > 0 && !(allow.length || onServers)) ||
+                !(sources.length || control.length) ||
                 !Number.isInteger(pace) ||
                 pace <= 0 ||
                 pace > 16 << 20
@@ -1132,6 +1243,36 @@ function DrainSheet({
         ) : null}
         {forEvery ? (
           <>
+            <Switch
+              checked={activity}
+              label={t`Activity`}
+              description={t`Events from the control server`}
+              onChange={setActivity}
+            />
+            <Switch
+              checked={audit}
+              disabled={!owner}
+              label={t`Audit log`}
+              description={
+                <>
+                  <span>
+                    <Trans>Sign-ins and all other audited actions</Trans>
+                  </span>
+                  {!owner ? (
+                    <span>
+                      {" "}
+                      <Trans>Only the owner can apply this with a passkey</Trans>
+                    </span>
+                  ) : null}
+                </>
+              }
+              onChange={setAudit}
+            />
+            {mixed ? (
+              <span className="settings-meta">
+                <Trans>Two drains share this connection, one for the control server and one for the agents.</Trans>
+              </span>
+            ) : null}
             {serverSources.map((src) => (
               <Switch
                 key={src}
@@ -1182,12 +1323,14 @@ function DrainSheet({
             onChange={(on) => select(on ? [...ids, s.id] : ids.filter((v) => v !== s.id))}
           />
         ))}
-        <SelectField
-          label={t`Minimum level`}
-          value={level}
-          onChange={(e) => setLevel(e.target.value)}
-          options={["trace", "debug", "info", "warn", "error", "fatal"].map((value) => ({ value, label: value }))}
-        />
+        {sends(sources).logs && sources.length ? (
+          <SelectField
+            label={t`Minimum level`}
+            value={level}
+            onChange={(e) => setLevel(e.target.value)}
+            options={["trace", "debug", "info", "warn", "error", "fatal"].map((value) => ({ value, label: value }))}
+          />
+        ) : null}
         <Advanced summary={t`More`}>
           <div className="connection-sheet">
             <SelectField
@@ -1236,9 +1379,11 @@ function DrainSheet({
             <Switch checked={override} label={t`Request approval for a private destination`} onChange={setOverride} />
           </Advanced>
         ) : null}
-        <p className="settings-meta">
-          <Trans>Values Dockwell knows are secret are masked. Anything else an app prints is sent as printed.</Trans>
-        </p>
+        {sendLogs ? (
+          <p className="settings-meta">
+            <Trans>Values Dockwell knows are secret are masked. Anything else an app prints is sent as printed.</Trans>
+          </p>
+        ) : null}
       </div>
     </Sheet>
   );

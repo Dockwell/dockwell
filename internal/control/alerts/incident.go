@@ -64,7 +64,7 @@ func (h *Handler) GetAlertIncident(ctx context.Context, req *connect.Request[doc
 	var first store.Alert
 	err := h.db.View(ctx, func(tx *store.Tx) error {
 		var err error
-		first, err = tx.GetAlert(ctx, alertID)
+		first, err = visibleAlert(ctx, tx, alertID)
 		return err
 	})
 	var check checkMatch
@@ -74,7 +74,7 @@ func (h *Handler) GetAlertIncident(ctx context.Context, req *connect.Request[doc
 	var serverID string
 	if err == nil {
 		err = h.db.View(ctx, func(tx *store.Tx) error {
-			a, err := tx.GetAlert(ctx, alertID)
+			a, err := visibleAlert(ctx, tx, alertID)
 			if err != nil {
 				return err
 			}

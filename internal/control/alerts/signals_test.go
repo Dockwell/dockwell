@@ -4,15 +4,18 @@ package alerts
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/checks"
+	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/control/publish"
 	"github.com/dockwell/dockwell/internal/resource/alert"
 	"github.com/dockwell/dockwell/internal/store"
@@ -339,4 +342,87 @@ func TestDrainFailingAfterTenMinutes(t *testing.T) {
 			t.Fatalf("after ten minutes: %v", opens)
 		}
 	}
+}
+
+func TestControlDrainFailureNeedsNoServer(t *testing.T) {
+	e := &Evaluator{DrainFailures: func(context.Context) (map[string]string, error) {
+		return map[string]string{"drn_history/": "history"}, nil
+	}}
+	r := rule{spec: &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DRAIN_FAILING}}
+	results, err := (&signals{e: e}).of(t.Context(), r)
+	if err != nil || len(results) != 1 || results[0].title != "history cannot send events on the control server" || results[0].subjectID != "drn_history" || results[0].serverID != "" {
+		t.Fatal(results, err)
+	}
+}
+
+func TestAuditDrainAlertIsPrivate(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		ctx := t.Context()
+		db, _ := storetest.Open(t, b)
+		now := t0
+		e := evaluator(&now)
+		e.DB = db
+		e.DrainFailures = func(context.Context) (map[string]string, error) {
+			return map[string]string{"audit:drn_history/": "history"}, nil
+		}
+		r := rule{id: "alr_drain", name: "drain-failing"}
+		for _, d := range alert.Defaults() {
+			if d.Name == r.name {
+				r.spec = d.Rule
+			}
+		}
+		results, err := (&signals{e: e}).of(ctx, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.judge(r, results, nil, now, false)
+		now = now.Add(10 * time.Minute)
+		opens, _ := e.judge(r, results, nil, now, false)
+		if len(opens) != 1 || opens[0].SubjectID != "drn_history" {
+			t.Fatal(opens)
+		}
+		if err := e.write(ctx, opens, nil, now); err != nil {
+			t.Fatal(err)
+		}
+		h := New(e, slog.Default())
+		for _, resolved := range []bool{false, true} {
+			if resolved {
+				if err := e.write(ctx, nil, []resolution{{alert: opens[0]}}, now.Add(time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for role, want := range map[string]int{store.RoleAdmin: 0, store.RoleOwner: 1} {
+				caller := place.WithCaller(ctx, place.Caller{UserID: "usr_a", Grants: []store.Grant{{ProjectID: store.Install, Role: role}}})
+				if role == store.RoleAdmin {
+					if _, err := h.GetAlertIncident(caller, connect.NewRequest(&dockwellv1.GetAlertIncidentRequest{Id: opens[0].ID})); connect.CodeOf(err) != connect.CodeNotFound {
+						t.Errorf("private incident: %v", err)
+					}
+					if _, err := h.ListAlertDeliveries(caller, connect.NewRequest(&dockwellv1.ListAlertDeliveriesRequest{AlertId: opens[0].ID})); connect.CodeOf(err) != connect.CodeNotFound {
+						t.Errorf("private deliveries: %v", err)
+					}
+				}
+				if err := db.View(ctx, func(tx *store.Tx) error {
+					f := store.TimelineFilter{Actions: []string{ActionFiring, ActionResolved}, IncludeOwnerEvents: ownerSession(caller)}
+					entries, err := tx.Timeline(ctx, store.TimelineQuery{Filter: f})
+					expected := want
+					if resolved {
+						expected *= 2
+					}
+					if len(entries) != expected {
+						t.Errorf("%s sees %d alert events, want %d", role, len(entries), expected)
+					}
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				list, err := h.ListAlerts(caller, connect.NewRequest(&dockwellv1.ListAlertsRequest{}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n := len(list.Msg.GetAlerts()); n != want || !resolved && int(list.Msg.GetFiring()) != want {
+					t.Errorf("%s sees %d alerts, firing=%d", role, n, list.Msg.GetFiring())
+				}
+			}
+		}
+	})
 }

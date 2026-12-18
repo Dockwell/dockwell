@@ -251,7 +251,7 @@ func (t *RevisionTx) EnqueueCIStatusForChange(ctx context.Context, changeID, sta
 	); err != nil {
 		return false, fmt.Errorf("recording CI status %s for %s: %w", state, changeID, err)
 	}
-	return true, nil
+	return true, t.exportMutation(ctx, changeID, true, true)
 }
 
 // EnqueuePreviewCIStatus writes a preview check run transition to
@@ -465,22 +465,28 @@ func (t *Tx) CIStatusMarkDelivered(ctx context.Context, entryID, changeID string
 			return fmt.Errorf("propagating remote CI status ID for %s: %w", changeID, err)
 		}
 	}
-	return nil
+	return t.exportCIStatus(ctx, entryID)
 }
 
 // CIStatusMarkSuperseded marks an older pending transition as superseded so it
 // will never overwrite a newer status.
 func (t *Tx) CIStatusMarkSuperseded(ctx context.Context, entryID string, at time.Time) error {
-	_, err := t.exec(ctx, `UPDATE ci_status_outbox SET delivery_state = ?, updated_at = ? WHERE id = ? AND delivery_state = ?`,
+	res, err := t.exec(ctx, `UPDATE ci_status_outbox SET delivery_state = ?, updated_at = ? WHERE id = ? AND delivery_state = ?`,
 		CIStatusDeliverySuperseded, millis(at), entryID, CIStatusDeliveryPending)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	return t.exportCIStatus(ctx, entryID)
 }
 
 // CIStatusMarkRetry records a transient failure and schedules the next retry.
 // The retry window starts at the first attempt (retry_since = 0 until then).
 func (t *Tx) CIStatusMarkRetry(ctx context.Context, entryID, credentialRef, reasonCode, lastErr string, nextAttempt, at time.Time) error {
 	ms := millis(at)
-	_, err := t.exec(ctx, `UPDATE ci_status_outbox
+	res, err := t.exec(ctx, `UPDATE ci_status_outbox
 		SET attempts = attempts + 1,
 			credential_ref = CASE WHEN ? != '' THEN ? ELSE credential_ref END,
 			reason_code = ?, last_error = ?, next_attempt_at = ?,
@@ -488,7 +494,13 @@ func (t *Tx) CIStatusMarkRetry(ctx context.Context, entryID, credentialRef, reas
 			updated_at = ?
 		WHERE id = ? AND delivery_state = ?`,
 		credentialRef, credentialRef, reasonCode, lastErr, millis(nextAttempt), ms, ms, entryID, CIStatusDeliveryPending)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	return t.exportCIStatus(ctx, entryID)
 }
 
 // CIStatusMarkFinal ends delivery attempts for an entry as failed or skipped.
@@ -497,13 +509,35 @@ func (t *Tx) CIStatusMarkFinal(ctx context.Context, entryID, deliveryState, cred
 	if countAttempt {
 		inc = 1
 	}
-	_, err := t.exec(ctx, `UPDATE ci_status_outbox
+	res, err := t.exec(ctx, `UPDATE ci_status_outbox
 		SET delivery_state = ?, attempts = attempts + ?,
 			credential_ref = CASE WHEN ? != '' THEN ? ELSE credential_ref END,
 			reason_code = ?, last_error = ?, updated_at = ?
 		WHERE id = ? AND delivery_state = ?`,
 		deliveryState, inc, credentialRef, credentialRef, reasonCode, lastErr, millis(at), entryID, CIStatusDeliveryPending)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	return t.exportCIStatus(ctx, entryID)
+}
+
+// Preview statuses share this outbox but have no change on Activity.
+// A delivery can also update the remote URL on a later transition.
+func (t *Tx) exportCIStatus(ctx context.Context, entryID string) error {
+	var change string
+	err := t.queryRow(ctx, `SELECT o.change_id FROM ci_status_outbox o
+ JOIN ci_deploy_origins d ON d.change_id=o.change_id WHERE o.id=?`, entryID).Scan(&change)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		t.exportErr = err
+		return err
+	}
+	return t.exportMutation(ctx, change, true, true)
 }
 
 // CIStatusLatest returns the newest transition for each named change ID.
@@ -636,5 +670,5 @@ func (t *Tx) CIStatusRequeueLatest(ctx context.Context, changeID, changeURL stri
 	e.AllowedRepository = allowedRepo
 	e.RetrySince = time.Time{}
 	e.UpdatedAt = now
-	return e, nil
+	return e, t.exportCIStatus(ctx, e.ID)
 }

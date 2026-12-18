@@ -20,6 +20,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/gen/dockwell/v1/dockwellv1connect"
@@ -29,6 +30,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/control/registrylogins"
 	"github.com/dockwell/dockwell/internal/control/updates"
+	"github.com/dockwell/dockwell/internal/drain"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/probe"
 	"github.com/dockwell/dockwell/internal/resource"
@@ -475,6 +477,7 @@ func (c *Connections) ProjectFor(ctx context.Context, environment, project strin
 type Service struct {
 	// DrainUses is restricted to install admins.
 	DrainUses       func(context.Context) (map[string][]string, error)
+	ControlProbe    func(context.Context, *resourcev1.ConnectionSpec) *agentv1.DrainCheckResult
 	DrainKeyServers func(context.Context, string, int) (map[string]bool, error)
 	// DrainSources says what the drains on a saved connection send, so its
 	// check sends the same: nil checks container logs.
@@ -696,6 +699,11 @@ func (s *Service) check(ctx context.Context, msg *dockwellv1.CheckConnectionRequ
 	if err := link.CheckPrefix(msg.GetPrefix()); err != nil {
 		return nil, nil, Saved{}, authapi.Invalid(err)
 	}
+	if connection.IsDrain(spec) && s.fromControl(ctx, msg) {
+		srv := &dockwellv1.Server{Name: "Control server"}
+		got, err := s.checkDrain(ctx, nil, srv, spec, nil)
+		return got, srv, ref, err
+	}
 	session, srv, err := s.session(ctx, msg.GetServer())
 	if err != nil {
 		return nil, nil, Saved{}, err
@@ -747,6 +755,9 @@ func (s *Service) probe(ctx context.Context, session *agentapi.Session, srv *doc
 // it's saved or changed, and on its schedule one that writes nothing (ADR 0099):
 // storage's one signed read, and a mail server's sign-in, which sends nothing.
 func (s *Service) checkSaved(ctx context.Context, c Saved, at Target, full bool) (*dockwellv1.CheckConnectionResponse, error) {
+	if connection.IsDrain(c.Spec) && (at.Server == "" || s.fromControl(ctx, &dockwellv1.CheckConnectionRequest{Name: c.Name})) {
+		return s.checkDrain(ctx, nil, &dockwellv1.Server{Name: "Control server"}, c.Spec, nil)
+	}
 	session, srv, err := s.session(ctx, at.Server)
 	if err != nil {
 		return nil, err
@@ -1210,9 +1221,24 @@ func (s *Service) drainSources(ctx context.Context, msg *dockwellv1.CheckConnect
 }
 
 func (s *Service) checkDrain(ctx context.Context, session *agentapi.Session, srv *dockwellv1.Server, c *resourcev1.ConnectionSpec, sources []string) (*dockwellv1.CheckConnectionResponse, error) {
-	res, err := session.CheckDrain(ctx, c, sources)
-	if err != nil {
-		return nil, err
+	var res *agentv1.DrainCheckResult
+	if session == nil {
+		if s.ControlProbe == nil {
+			return nil, errors.New("the control server cannot check this connection")
+		}
+		res = s.ControlProbe(ctx, c)
+	} else {
+		var err error
+		// A shared destination can serve two drains. Agents check only
+		// the sources they send and never need a control source capability.
+		agentSources := slices.DeleteFunc(slices.Clone(sources), drain.ControlSource)
+		if len(sources) > 0 && len(agentSources) == 0 {
+			return nil, errors.New("only the control server can check this drain")
+		}
+		res, err = session.CheckDrain(ctx, c, agentSources)
+		if err != nil {
+			return nil, err
+		}
 	}
 	words := "The log destination did not accept the check. Check the URL and key."
 	switch {
@@ -1236,4 +1262,20 @@ func (s *Service) checkDrain(ctx context.Context, session *agentapi.Session, srv
 		words = "The destination refuses the key. Paste a key that can send."
 	}
 	return &dockwellv1.CheckConnectionResponse{Passed: res.GetPassed(), Code: res.GetCode(), Words: words, Server: srv.GetName(), Time: timestamppb.New(s.checks.clock())}, nil
+}
+
+// fromControl must consider saved use even when a form overrides its
+// sources. A pre-placement check has no agent authorized for a saved key.
+func (s *Service) fromControl(ctx context.Context, m *dockwellv1.CheckConnectionRequest) bool {
+	if slices.ContainsFunc(m.GetDrainSources(), drain.ControlSource) {
+		return true
+	}
+	if m.GetName() == "" {
+		return false
+	}
+	if s.DrainSources == nil {
+		return true
+	}
+	saved := s.DrainSources(ctx, m.GetName())
+	return len(saved) == 0 || drain.ControlOnly(saved)
 }

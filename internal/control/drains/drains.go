@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Package drains projects reviewed log exports to the servers that run them.
+// Package drains distributes agent grants and sends control-plane events.
 package drains
 
 import (
@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -16,18 +17,24 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
+	a "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	r "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/agentapi"
 	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/drain"
 	"github.com/dockwell/dockwell/internal/id"
+	"github.com/dockwell/dockwell/internal/netguard"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
-// Service keeps the latest status per server in memory only.
+// Service keeps agent health in memory and control health with each checkpoint.
 type Service struct {
+	policy    netguard.DrainPolicy
+	clientFor func(*r.ConnectionSpec, netguard.DialFunc) *http.Client
+	memory    drain.Memory
+
 	db      *store.DB
 	engine  *revision.Engine
 	agents  *agentapi.Agents
@@ -40,7 +47,11 @@ type Service struct {
 
 // New attaches stream and change hooks before any agent connects.
 func New(db *store.DB, e *revision.Engine, agents *agentapi.Agents) *Service {
-	s := &Service{db: db, engine: e, agents: agents, status: map[string]*v.DrainStatus{}, sources: map[string]map[string]string{}, started: map[string]map[string]string{}}
+	s := &Service{clientFor: drain.ClientFor, db: db, engine: e, agents: agents, status: map[string]*v.DrainStatus{}, sources: map[string]map[string]string{}, started: map[string]map[string]string{}}
+	s.policy = netguard.DrainPolicy{Local: netguard.InterfaceHosts, Docker: dockerRanges, Mesh: s.meshRanges}
+	if e != nil {
+		e.OnControlProbe(s.Probe)
+	}
 	if agents != nil {
 		agents.OnDrainStatus(s.record)
 		agents.BeforeDrains(func(session *agentapi.Session) { s.syncGrant(context.Background(), session) })
@@ -49,8 +60,11 @@ func New(db *store.DB, e *revision.Engine, agents *agentapi.Agents) *Service {
 	return s
 }
 
-// Run renews grants once a day, including through quiet periods.
+// Run sends control-plane events and renews agent grants once a day.
 func (s *Service) Run(ctx context.Context) {
+	done := make(chan struct{})
+	go func() { defer close(done); s.runSender(ctx) }()
+	defer func() { <-done }()
 	t := time.NewTicker(24 * time.Hour)
 	defer t.Stop()
 	for {
@@ -87,7 +101,7 @@ func (s *Service) syncGrant(ctx context.Context, session *agentapi.Session) {
 	var grants []drain.Grant
 	sources := map[string]string{}
 	for _, row := range rows {
-		if row.Held || row.Spec.GetPaused() {
+		if row.Held || row.Spec.GetPaused() || !drain.Known(row.Spec.GetSources()) {
 			continue
 		}
 		spec := proto.CloneOf(row.Spec)
@@ -229,6 +243,9 @@ func visible(ctx context.Context, row revision.LogDrain) bool {
 	if !ok {
 		return false
 	}
+	if slices.ContainsFunc(row.Spec.GetSources(), drain.ControlSource) {
+		return revision.MayExportControl(ctx, row.Spec.GetSources())
+	}
 	sendsLogs, sendsMetrics := drain.Reads(row.Spec.GetSources()), drain.Metrics(row.Spec.GetSources())
 	if caller.TokenID != "" && (!caller.TokenExports || !sendsLogs) && (!caller.TokenMetrics || !sendsMetrics) {
 		return false
@@ -256,7 +273,7 @@ func servers(d *r.DrainSpec) []string {
 	return slices.Compact(ids)
 }
 
-func (s *Service) info(row revision.LogDrain) *v.DrainInfo {
+func (s *Service) info(ctx context.Context, row revision.LogDrain) *v.DrainInfo {
 	spec := proto.CloneOf(row.Spec)
 	spec.ReplicaKey = nil
 	// An address that can't be read lists no host, never a nil URL.
@@ -273,6 +290,10 @@ func (s *Service) info(row revision.LogDrain) *v.DrainInfo {
 		kind = "JSON lines"
 	}
 	info := &v.DrainInfo{Id: row.ID, Name: row.Name, Spec: spec, Host: host, Kind: kind, Held: row.Held, Revision: row.Revision, Scope: row.Scope}
+	if drain.ControlOnly(spec.GetSources()) {
+		info.Servers = s.controlStatus(ctx, row)
+		return info
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, id := range servers(spec) {
@@ -301,7 +322,7 @@ func (s *Service) ListDrains(ctx context.Context, _ *connect.Request[v.ListDrain
 	out := &v.ListDrainsResponse{}
 	for _, row := range rows {
 		if visible(ctx, row) {
-			info := s.info(row)
+			info := s.info(ctx, row)
 			if !maySeeEndpoint(ctx) {
 				info.Host = ""
 			}
@@ -330,7 +351,7 @@ func (s *Service) GetDrain(ctx context.Context, req *connect.Request[v.GetDrainR
 	if err != nil {
 		return nil, err
 	}
-	info := s.info(row)
+	info := s.info(ctx, row)
 	if !maySeeEndpoint(ctx) {
 		info.Host = ""
 	}
@@ -354,7 +375,7 @@ func (s *Service) formKeepsServers(ctx context.Context, req *v.CheckDrainRequest
 	return nil
 }
 
-// CheckDrain probes each selected service's own servers.
+// CheckDrain probes from the source, either the control plane or the selected agents.
 func (s *Service) CheckDrain(ctx context.Context, req *connect.Request[v.CheckDrainRequest]) (*connect.Response[v.CheckDrainResponse], error) {
 	var row revision.LogDrain
 	var err error
@@ -391,6 +412,11 @@ func (s *Service) CheckDrain(ctx context.Context, req *connect.Request[v.CheckDr
 	if n, hosts, apps := s.engine.DrainSeries(spec); n > 0 {
 		out.Series = &v.DrainSeries{Total: uint32(hosts + apps), Servers: uint32(n), Hosts: uint32(hosts), Apps: uint32(apps)} //nolint:gosec // bounded by the series caps
 	}
+	if drain.ControlOnly(sources) {
+		code := checkCode(s.Probe(ctx, row.Connection))
+		out.Servers = append(out.Servers, &v.DrainStatus{Code: code, Drain: row.ID})
+		return connect.NewResponse(out), nil
+	}
 	for _, server := range servers(row.Spec) {
 		st := &v.DrainStatus{Server: server, Drain: row.ID, Code: "offline"}
 		if session, ok := s.agents.Session(server); ok {
@@ -398,22 +424,27 @@ func (s *Service) CheckDrain(ctx context.Context, req *connect.Request[v.CheckDr
 			if err != nil {
 				return nil, err
 			}
-			st.Code = result.GetCode()
-			if result.GetPassed() && (!result.GetPrivate() || result.GetCode() == "accepted") {
-				st.Code = "passed"
-				if result.GetReads() {
-					st.Code = "reads"
-				} else if result.GetLegacy() {
-					st.Code = "legacy"
-				}
-			}
+			st.Code = checkCode(result)
 		}
 		out.Servers = append(out.Servers, st)
 	}
 	return connect.NewResponse(out), nil
 }
 
-// Failures returns an alert subject for each connected server with a
+func checkCode(result *a.DrainCheckResult) string {
+	if !result.GetPassed() || result.GetPrivate() && result.GetCode() != "accepted" {
+		return result.GetCode()
+	}
+	if result.GetReads() {
+		return "reads"
+	}
+	if result.GetLegacy() {
+		return "legacy"
+	}
+	return "passed"
+}
+
+// Failures returns an alert subject for each sender with a
 // persistent delivery problem. The alert evaluator applies the ten-minute hold.
 func (s *Service) Failures(ctx context.Context) (map[string]string, error) {
 	rows, err := s.engine.LogDrains(ctx)
@@ -425,7 +456,17 @@ func (s *Service) Failures(ctx context.Context) (map[string]string, error) {
 		if row.Held || row.Spec.GetPaused() {
 			continue
 		}
-		for _, st := range s.info(row).GetServers() {
+		for _, st := range s.info(ctx, row).GetServers() {
+			if drain.ControlOnly(row.Spec.GetSources()) {
+				if failing(st) {
+					key := row.ID + "/"
+					if slices.Contains(row.Spec.GetSources(), drain.SourceAudit) {
+						key = store.AuditDrainPrefix + key
+					}
+					out[key] = row.Name
+				}
+				continue
+			}
 			session, ok := s.agents.Session(st.GetServer())
 			if !ok || session == nil {
 				continue
@@ -507,7 +548,7 @@ func (s *Service) KeyServers(ctx context.Context, name string, rev int) (map[str
 	}
 	out := map[string]bool{}
 	for _, row := range rows {
-		if row.Held || row.Spec.GetPaused() || row.Spec.GetConnection() != name || row.Spec.GetConnectionRevision() != int64(rev) {
+		if row.Held || row.Spec.GetPaused() || !drain.Known(row.Spec.GetSources()) || row.Spec.GetConnection() != name || row.Spec.GetConnectionRevision() != int64(rev) {
 			continue
 		}
 		for _, server := range servers(row.Spec) {
@@ -533,7 +574,7 @@ func (s *Service) Destinations(ctx context.Context, service string) []string {
 		if !row.Held && !row.Spec.GetPaused() && slices.ContainsFunc(row.Spec.GetAllow(), func(a *r.DrainAllow) bool { return a.GetService() == service }) {
 			name := row.Name
 			if maySeeEndpoint(ctx) {
-				name += " (" + s.info(row).GetHost() + ")"
+				name += " (" + s.info(ctx, row).GetHost() + ")"
 			}
 			out = append(out, name)
 		}

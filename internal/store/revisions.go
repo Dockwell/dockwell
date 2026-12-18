@@ -198,7 +198,7 @@ func (t *RevisionTx) CreateChange(ctx context.Context, c Change) error {
 			return fmt.Errorf("can't record change %s: %w", c.ID, err)
 		}
 	}
-	return nil
+	return t.exportMutation(ctx, c.ID, true, false)
 }
 
 const changeColumns = `id, summary, actor, state, reverts, fingerprint, fingerprint_scheme, plan, error, created_at, applied_at,
@@ -470,7 +470,7 @@ func (t *RevisionTx) StartApplying(ctx context.Context, changeID, by, via string
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("planned change %s: %w", changeID, ErrNotFound)
 	}
-	return nil
+	return t.exportMutation(ctx, changeID, true, true)
 }
 
 // SetChangeProgress records how an applying change's steps are going.
@@ -478,7 +478,7 @@ func (t *RevisionTx) SetChangeProgress(ctx context.Context, changeID string, pro
 	if _, err := t.exec(ctx, `UPDATE changes SET progress = ? WHERE id = ?`, progress, changeID); err != nil {
 		return fmt.Errorf("can't record the progress of change %s: %w", changeID, err)
 	}
-	return nil
+	return t.markDrainProgress(ctx, changeID)
 }
 
 // SetChangeState moves a change on. appliedAt is recorded when set.
@@ -494,6 +494,9 @@ func (t *RevisionTx) SetChangeState(ctx context.Context, changeID, state, errTex
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
+	}
+	if err := t.exportMutation(ctx, changeID, true, true); err != nil {
+		return err
 	}
 	if state != ChangeApplying {
 		reason := "change_failed"
@@ -932,6 +935,10 @@ func (t *RevisionTx) AddRevision(ctx context.Context, n NewRevision) (Revision, 
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, r.ID, r.Revision, n.Scope, u.As, u.Kind, u.Name, u.Revision, u.Scope); err != nil {
 			return Revision{}, fmt.Errorf("can't record what %s %s uses: %w", n.Kind, n.Name, err)
 		}
+	}
+	if err := t.drainRevision(ctx, r); err != nil {
+		t.exportErr = err
+		return Revision{}, err
 	}
 	return Revision{Resource: r, CreatedAt: n.At}, nil
 }

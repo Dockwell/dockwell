@@ -31,8 +31,10 @@ import (
 	"github.com/dockwell/dockwell/internal/control/authapi"
 	"github.com/dockwell/dockwell/internal/control/checks"
 	"github.com/dockwell/dockwell/internal/control/paging"
+	"github.com/dockwell/dockwell/internal/drain"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource/alert"
+	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -124,6 +126,18 @@ func alertOf(a store.Alert, serverName string, mutes []store.AlertMute, names ac
 	return out
 }
 
+func ownerSession(ctx context.Context) bool {
+	return revision.MayExportControl(ctx, []string{drain.SourceAudit})
+}
+
+func visibleAlert(ctx context.Context, tx *store.Tx, alertID string) (store.Alert, error) {
+	a, err := tx.GetAlert(ctx, alertID)
+	if err == nil && a.OwnerOnly() && !ownerSession(ctx) {
+		return store.Alert{}, store.ErrNotFound
+	}
+	return a, err
+}
+
 // ListAlerts returns what's firing, then what resolved, a page at a time.
 func (h *Handler) ListAlerts(ctx context.Context, req *connect.Request[dockwellv1.ListAlertsRequest]) (*connect.Response[dockwellv1.ListAlertsResponse], error) {
 	m := req.Msg
@@ -151,6 +165,9 @@ func (h *Handler) ListAlerts(ctx context.Context, req *connect.Request[dockwellv
 		if err != nil {
 			return err
 		}
+		if !ownerSession(ctx) {
+			open = slices.DeleteFunc(open, store.Alert.OwnerOnly)
+		}
 		res.Firing = int32(len(open)) //nolint:gosec // as many as are open, far under 2^31
 		if !more {
 			slices.SortFunc(open, func(a, b store.Alert) int {
@@ -167,7 +184,7 @@ func (h *Handler) ListAlerts(ctx context.Context, req *connect.Request[dockwellv
 		if more {
 			at = &after.At
 		}
-		page, err := tx.ResolvedAlerts(ctx, at, after.ID, size+1)
+		page, err := tx.VisibleResolvedAlerts(ctx, at, after.ID, size+1, ownerSession(ctx))
 		if err != nil {
 			return err
 		}
@@ -257,7 +274,7 @@ func (h *Handler) ListAlertRules(ctx context.Context, _ *connect.Request[dockwel
 		if err != nil {
 			return err
 		}
-		fired, err := tx.RulesFired(ctx)
+		fired, err := tx.RulesFired(ctx, ownerSession(ctx))
 		if err != nil {
 			return err
 		}
@@ -383,7 +400,7 @@ func (h *Handler) ListAlertDeliveries(ctx context.Context, req *connect.Request[
 func (h *Handler) deliveriesOf(ctx context.Context, alertID string, size int) (*connect.Response[dockwellv1.ListAlertDeliveriesResponse], error) {
 	res := &dockwellv1.ListAlertDeliveriesResponse{}
 	err := h.db.View(ctx, func(tx *store.Tx) error {
-		a, err := tx.GetAlert(ctx, alertID)
+		a, err := visibleAlert(ctx, tx, alertID)
 		if err != nil {
 			return err
 		}
@@ -726,7 +743,7 @@ func (h *Handler) acknowledge(ctx context.Context, alertID string, on bool) (*do
 	now := h.eval.now().Truncate(time.Millisecond)
 	var said *dockwellv1.Alert
 	err := h.db.Update(ctx, func(tx *store.Tx) error {
-		a, err := tx.GetAlert(ctx, alertID)
+		a, err := visibleAlert(ctx, tx, alertID)
 		if errors.Is(err, store.ErrNotFound) {
 			return authapi.ReasonError(connect.CodeNotFound, fmt.Errorf("there's no alert %s. List them to find its ID", alertID), "not_found")
 		}
@@ -805,7 +822,7 @@ func recordSeen(ctx context.Context, tx *store.Tx, action string, a store.Alert,
 	}
 	return tx.RecordEvent(ctx, store.Event{
 		ID: id.New(id.Event), At: now, Actor: actor, Action: action,
-		Subject: cmp.Or(a.SubjectID, a.ServerID), Target: a.ServerID, Detail: string(detail), Surface: surface,
+		OwnerOnly: a.OwnerOnly(), Subject: cmp.Or(a.SubjectID, a.ServerID), Target: a.ServerID, Detail: string(detail), Surface: surface,
 	})
 }
 
