@@ -22,7 +22,9 @@ const (
 	rpmPath = "/usr/bin/rpm"
 )
 
-var errUnknownDNF = errors.New("this server uses a dnf version Dockwell does not recognize, so Dockwell cannot manage updates. Use the server's package manager directly or restore the distribution's supported DNF 4 or DNF 5 package")
+// errUnknownDNF is why Dockwell leaves a dnf it doesn't know alone: guessing
+// dnf 4 would skip dnf 5's transaction checks.
+var errUnknownDNF = errors.New("this server's /usr/bin/dnf is neither dnf 4 nor dnf 5, so Dockwell can't read or install its updates. Reinstall the distribution's own dnf package")
 
 // dnf reads updates on AlmaLinux, Rocky Linux, RHEL and Fedora.
 type dnf struct{}
