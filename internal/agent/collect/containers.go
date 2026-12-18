@@ -17,13 +17,60 @@ import (
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 )
 
-// cpuUsage is what a container's cgroup said its CPU time was, at a sample, and
-// which cgroup said it: a restart that keeps the container's ID makes a new one
-// (#852).
-type cpuUsage struct {
-	at   time.Time
-	usec uint64
-	ino  uint64
+// CPUReading is a cgroup's cumulative CPU time and identity at a monotonic
+// time in this agent run. A restarted container can keep its ID while getting
+// a different cgroup (#852).
+type CPUReading struct {
+	At          time.Duration
+	Usec        uint64
+	Inode       uint64
+	HasPrevious bool `json:"-"`
+}
+
+var cpuClock = time.Now()
+
+// ContainerCPU is the last Stats call's immutable set of CPU readings.
+func (c *Collector) ContainerCPU() map[string]CPUReading { return c.prevCPU }
+
+// BindingCPU starts a drain's CPU interval at a binding write. A container
+// just created by Docker has yet to use CPU. For an existing container, read
+// its own counter, including in nonstandard cgroup locations.
+func (c *Collector) BindingCPU(ctx context.Context, id string, created bool) *CPUReading {
+	if created {
+		return &CPUReading{At: time.Since(cpuClock)}
+	}
+	if !containerIDish(id) {
+		return nil
+	}
+	dir, _, _, ok := c.cgroupOf(id)
+	if !ok && c.ContainerPID != nil {
+		ctx, cancel := context.WithTimeout(ctx, pidAskBudget)
+		defer cancel()
+		pid, err := c.ContainerPID(ctx, id)
+		if err == nil && pid > 0 {
+			dir, _, _, ok = c.cgroupAt(id, pid)
+			if ok {
+				again, err := c.ContainerPID(ctx, id)
+				ok = err == nil && again == pid
+			}
+		}
+	}
+	if !ok {
+		return nil
+	}
+	p, ok := c.readCPU(dir)
+	if !ok {
+		return nil
+	}
+	return &p
+}
+
+func (c *Collector) readCPU(dir string) (CPUReading, bool) {
+	usec, ok := usageUsec(c.cgroupFile(dir + "/cpu.stat"))
+	if !ok {
+		return CPUReading{}, false
+	}
+	return CPUReading{At: time.Since(cpuClock), Usec: usec, Inode: c.cgroupIno(dir)}, true
 }
 
 // dockerPlaces are where a rootful Docker puts a container's cgroup, under
@@ -71,10 +118,11 @@ const MaxTrackedContainers = 128
 // says (#852); a host without it reads as none.
 func (c *Collector) containerUsage(ctx context.Context, now time.Time) ([]*dockwellv1.ContainerUsage, uint32, dockwellv1.ContainerUsageUnread) {
 	if c.Containers == nil {
+		c.prevCPU = nil
 		return nil, 0, dockwellv1.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_UNSPECIFIED
 	}
 	ids := c.Containers()
-	seen := make(map[string]cpuUsage, min(len(ids), MaxTrackedContainers))
+	seen := make(map[string]CPUReading, min(len(ids), MaxTrackedContainers))
 	running := make(map[string]bool, min(len(ids), MaxTrackedContainers))
 	asks := 0
 	// One budget for the whole sample's asks, ended with the loop that sends it.
@@ -105,17 +153,15 @@ func (c *Collector) containerUsage(ctx context.Context, now time.Time) ([]*dockw
 			continue
 		}
 		u := &dockwellv1.ContainerUsage{ContainerId: id}
-		if usec, ok := usageUsec(c.cgroupFile(dir + "/cpu.stat")); ok {
-			ino := c.cgroupIno(dir)
-			seen[id] = cpuUsage{at: now, usec: usec, ino: ino}
-			// A cgroup made again since, as a restart that keeps the ID makes one,
-			// counts from 0: its time can pass the last run's within one interval,
-			// and the difference would mix two runs (#852).
-			if p, ok := c.prevCPU[id]; ok && usec >= p.usec && ino == p.ino {
-				if elapsed := now.Sub(p.at).Microseconds(); elapsed > 0 {
-					u.CpuPercent = float64(usec-p.usec) / float64(elapsed) * 100
+		if cpu, ok := c.readCPU(dir); ok {
+			p, previous := c.prevCPU[id]
+			cpu.HasPrevious = previous
+			if previous && cpu.Usec >= p.Usec && cpu.Inode == p.Inode {
+				if elapsed := now.Sub(c.prev.at).Microseconds(); elapsed > 0 {
+					u.CpuPercent = float64(cpu.Usec-p.Usec) / float64(elapsed) * 100
 				}
 			}
+			seen[id] = cpu
 		}
 		// As docker stats says it: what it holds, less the file cache the kernel can
 		// take back at once (#848's review, M3).

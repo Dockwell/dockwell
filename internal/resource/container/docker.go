@@ -43,7 +43,8 @@ const LabelSet = docker.OwnPrefix + "set"
 // Docker is a Runtime on the Docker Engine.
 type Docker struct {
 	// Bind records an ID returned by this driver's own create or adoption.
-	Bind   func(context.Context, Target, string, string, map[string]string) error
+	// A created container has yet to start.
+	Bind   func(ctx context.Context, target Target, id, image string, env map[string]string, created bool) error
 	Unbind func(string)
 
 	Client     *docker.Client

@@ -33,7 +33,11 @@ import (
 	"github.com/dockwell/dockwell/internal/secrets"
 )
 
-func exportFixture(t *testing.T) (*drainManager, *dockertest.Engine, drain.Grant) {
+func (d *drainManager) bind(ctx context.Context, t container.Target, id, image string, env map[string]string) error {
+	return d.bindContainer(ctx, t, id, image, env, false)
+}
+
+func exportFixture(t testing.TB) (*drainManager, *dockertest.Engine, drain.Grant) {
 	t.Helper()
 	dir := t.TempDir()
 	cache, err := desired.Open(dir, "srv_one", nil)

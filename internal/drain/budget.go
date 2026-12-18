@@ -183,6 +183,9 @@ const (
 	// costs the replica until it's folded.
 	BindingBytes = 512
 	SampleBytes  = 384
+	// StoppedBindingBytes covers each stopped replica past the agent's
+	// fixed scratch space during an oversized binding inventory scan.
+	StoppedBindingBytes = 512
 	// ServiceBytes is a service's health as a sample keeps it.
 	ServiceBytes = 128
 	// workingBase is a sample's own working memory, whatever it holds.
