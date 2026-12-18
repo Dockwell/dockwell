@@ -114,6 +114,21 @@ func TestDrainKeyOnlyEdit(t *testing.T) {
 	if next.Otlp.Headers[0].Value != "new" || next.Otlp.Headers[1].Value != "keep" || !next.Otlp.Uncompressed || otlp.Otlp.Headers[0].Value != "old" {
 		t.Fatal("lost headers")
 	}
+	dd := &r.ConnectionSpec{Datadog: &r.ConnectionDatadog{Site: "datadoghq.eu", ApiKey: "old"}}
+	if next := withDrainKey(dd, &r.ConnectionSpec{Datadog: &r.ConnectionDatadog{ApiKey: "new"}}); next.Datadog.ApiKey != "new" || next.Datadog.Site != "datadoghq.eu" || dd.Datadog.ApiKey != "old" {
+		t.Fatal("Datadog key", next)
+	}
+	if moved := (&r.ConnectionSpec{Datadog: &r.ConnectionDatadog{Site: "datadoghq.com", ApiKey: "new"}}); withDrainKey(dd, moved) != moved {
+		t.Fatal("a new site inherited the saved site")
+	}
+	sys := &r.ConnectionSpec{Syslog: &r.ConnectionSyslog{Host: "in.logs.betterstack.com", Port: 6514, Token: "old", TokenElement: "logtail@11993", TokenParam: "source_token"}}
+	if next := withDrainKey(sys, &r.ConnectionSpec{Syslog: &r.ConnectionSyslog{Token: "new"}}); next.Syslog.Token != "new" || next.Syslog.Port != 6514 {
+		t.Fatal("syslog token", next)
+	}
+	jl := &r.ConnectionSpec{HttpsJson: &r.ConnectionHttpsJson{Url: "https://sink.example", Header: "Authorization", Value: "old", Secret: "sign"}}
+	if next := withDrainKey(jl, &r.ConnectionSpec{HttpsJson: &r.ConnectionHttpsJson{Value: "new"}}); next.HttpsJson.Value != "new" || next.HttpsJson.Secret != "sign" {
+		t.Fatal("JSON lines value", next)
+	}
 }
 
 func TestDrainApprovalRevision(t *testing.T) {
@@ -172,6 +187,9 @@ func TestDrainSends(t *testing.T) {
 	http := &r.ConnectionSpec{Otlp: &r.ConnectionOtlp{Url: "https://otel.example/v1/logs"}}
 	base := &r.ConnectionSpec{Otlp: &r.ConnectionOtlp{Url: "https://otel.example/otlp"}}
 	grpc := &r.ConnectionSpec{Otlp: &r.ConnectionOtlp{Url: "https://otel.example:4317", Protocol: "grpc"}}
+	dd := &r.ConnectionSpec{Datadog: &r.ConnectionDatadog{Site: "datadoghq.com"}}
+	sys := &r.ConnectionSpec{Syslog: &r.ConnectionSyslog{Host: "logs.example", Port: 6514}}
+	jl := &r.ConnectionSpec{HttpsJson: &r.ConnectionHttpsJson{Url: "https://sink.example/in"}}
 	logs := &r.DrainSpec{Sources: []string{drain.SourceLogs}}
 	apps := &r.DrainSpec{Sources: []string{drain.SourceLogs, drain.SourceContainerMetrics}}
 	hosts := &r.DrainSpec{Sources: []string{drain.SourceHostMetrics}}
@@ -189,6 +207,11 @@ func TestDrainSends(t *testing.T) {
 		{"metrics over gRPC", apps, grpc, false, ""},
 		{"server metrics in a project", hosts, grpc, false, "install authority"},
 		{"server metrics for every project", hosts, grpc, true, ""},
+		{"metrics to Datadog", apps, dd, false, ""},
+		{"server metrics to Datadog", hosts, dd, true, ""},
+		{"logs to syslog", logs, sys, false, ""},
+		{"metrics to syslog", apps, sys, false, "syslog takes logs only"},
+		{"metrics as JSON lines", apps, jl, false, ""},
 	} {
 		err := drainSends(tc.d, tc.c, tc.install)
 		if tc.refused == "" && err != nil || tc.refused != "" && (err == nil || !strings.Contains(err.Error(), tc.refused)) {
@@ -316,4 +339,55 @@ func TestDrainExportGrantsBySource(t *testing.T) {
 			})
 		}
 	})
+}
+
+// Datadog's plan says it bills the series as custom metrics, counted as the
+// estimate counts them; syslog's says it has no receipt; others say neither.
+func TestDrainKindNotes(t *testing.T) {
+	ref := resource.Ref{Kind: "drain", Name: "fleet"}
+	if n := kindNotes(&r.ConnectionSpec{Datadog: &r.ConnectionDatadog{}}, ref, 738); len(n) != 1 || n[0].Reason != "drain_custom_metrics" || n[0].Names[0] != "738" || n[0].Message != "Datadog bills these as about 740 custom metrics." {
+		t.Fatal(n)
+	}
+	if n := kindNotes(&r.ConnectionSpec{Datadog: &r.ConnectionDatadog{}}, ref, 0); len(n) != 0 {
+		t.Fatal("a Datadog drain of logs alone billed metrics", n)
+	}
+	if n := kindNotes(&r.ConnectionSpec{Syslog: &r.ConnectionSyslog{}}, ref, 0); len(n) != 1 || n[0].Reason != "drain_best_effort" {
+		t.Fatal(n)
+	}
+	for _, c := range []*r.ConnectionSpec{{Otlp: &r.ConnectionOtlp{}}, {HttpsJson: &r.ConnectionHttpsJson{}}} {
+		if n := kindNotes(c, ref, 100); len(n) != 0 {
+			t.Fatal(n)
+		}
+	}
+}
+
+// H3: the plan says where a drain sends from an address it can read, and
+// refuses one it can't rather than reading a nil URL.
+func TestDrainPlanRefusesAnUnreadableEndpoint(t *testing.T) {
+	if _, err := drainHost(&r.ConnectionSpec{Syslog: &r.ConnectionSyslog{Host: "logs.example.com\n", Port: 6514}}); err == nil {
+		t.Fatal("read a host with a newline")
+	}
+	if host, err := drainHost(&r.ConnectionSpec{Syslog: &r.ConnectionSyslog{Host: "logs.example.com", Port: 6514}}); err != nil || host != "logs.example.com:6514" {
+		t.Fatal(host, err)
+	}
+}
+
+// M4: Change key rotates whichever secret a JSON lines connection has: the
+// header's value, the signing secret, or both.
+func TestDrainKeyOnlyEditForJSONLines(t *testing.T) {
+	signed := &r.ConnectionSpec{HttpsJson: &r.ConnectionHttpsJson{Url: "https://sink.example", Secret: "old"}}
+	next := withDrainKey(signed, &r.ConnectionSpec{HttpsJson: &r.ConnectionHttpsJson{Secret: "new"}})
+	if next.GetHttpsJson().GetSecret() != "new" || next.GetHttpsJson().GetUrl() != "https://sink.example" || signed.HttpsJson.Secret != "old" {
+		t.Fatal("signing secret", next)
+	}
+	both := &r.ConnectionSpec{HttpsJson: &r.ConnectionHttpsJson{Url: "https://sink.example", Header: "Authorization", Value: "old", Secret: "old"}}
+	next = withDrainKey(both, &r.ConnectionSpec{HttpsJson: &r.ConnectionHttpsJson{Value: "v2", Secret: "s2"}})
+	if next.GetHttpsJson().GetValue() != "v2" || next.GetHttpsJson().GetSecret() != "s2" || next.GetHttpsJson().GetHeader() != "Authorization" {
+		t.Fatal("both", next)
+	}
+	// A header's value for a connection with no header isn't a key edit.
+	edit := &r.ConnectionSpec{HttpsJson: &r.ConnectionHttpsJson{Value: "v2"}}
+	if withDrainKey(signed, edit) != edit {
+		t.Fatal("gave a headerless connection a header's value")
+	}
 }

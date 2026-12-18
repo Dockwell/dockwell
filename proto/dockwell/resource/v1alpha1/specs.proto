@@ -2524,6 +2524,9 @@ message DnsProvider {
 message ConnectionSpec {
   ConnectionOtlp otlp = 770;
   ConnectionLoki loki = 771;
+  ConnectionDatadog datadog = 772;
+  ConnectionSyslog syslog = 773;
+  ConnectionHttpsJson https_json = 774;
   // What the panel calls it, such as "Outline's uploads".
   string display_name = 1;
   // What kind of thing it reaches.
@@ -3228,6 +3231,9 @@ enum LinkKind {
   LINK_KIND_CUSTOM = 3;
   LINK_KIND_OTLP = 770;
   LINK_KIND_LOKI = 771;
+  LINK_KIND_DATADOG = 772;
+  LINK_KIND_SYSLOG = 773;
+  LINK_KIND_HTTPS_JSON = 774;
 }
 
 // LinkFeature is what an app needs of what a link reaches, numbered as the catalog
@@ -3620,6 +3626,46 @@ message ConnectionLoki {
   string user = 3 [(sensitive) = true];
   string password = 4 [(sensitive) = true];
 }
+// ConnectionDatadog sends logs and metrics to Datadog's intake for a site.
+message ConnectionDatadog {
+  // The site: datadoghq.com, us3.datadoghq.com, us5.datadoghq.com,
+  // datadoghq.eu, ap1.datadoghq.com, ap2.datadoghq.com or ddog-gov.com.
+  string site = 1;
+  // An API key, sent as DD-API-KEY and never logged.
+  string api_key = 2 [(sensitive) = true];
+}
+
+// ConnectionSyslog sends RFC 5424 records over TLS, framed as RFC 5425 says. It
+// has no receipt, so delivery is best effort.
+message ConnectionSyslog {
+  // The receiver's host, such as logs.example.com.
+  string host = 1;
+  // Its TLS port, such as 6514.
+  uint32 port = 2;
+  // A PEM CA to trust in place of the public roots, for a receiver of your own.
+  string ca = 3;
+  // A token the provider reads from structured data, such as Better Stack's
+  // source token. Empty sends none.
+  string token = 4 [(sensitive) = true];
+  // The structured data element the token goes in, such as logtail@11993.
+  string token_element = 5;
+  // The token's parameter, such as source_token.
+  string token_param = 6;
+}
+
+// ConnectionHttpsJson posts logs and metrics as JSON lines over HTTPS, each body
+// signed as a webhook is (docs/webhooks.md).
+message ConnectionHttpsJson {
+  // Where it posts, an HTTPS URL.
+  string url = 1;
+  // A header that signs in, such as Authorization.
+  string header = 2;
+  // That header's value.
+  string value = 3 [(sensitive) = true];
+  // What signs each body, in a Dockwell-Signature header. Empty signs nothing.
+  string secret = 4 [(sensitive) = true];
+}
+
 // DrainSpec authorizes only explicit service identities. An empty allowlist sends nothing.
 message DrainSpec {
   string connection = 1;

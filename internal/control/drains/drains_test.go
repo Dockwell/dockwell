@@ -6,8 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	r "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/place"
+	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
 )
@@ -105,5 +107,40 @@ func TestDrainFailureCodes(t *testing.T) {
 		if failing(&v.DrainStatus{Code: "sending", Metrics: &v.DrainMetrics{Code: code}}) {
 			t.Fatal(code, "is a state, not a failing drain")
 		}
+	}
+}
+
+// H3: a connection saved with an address that can't be read, as a syslog host
+// with a newline from before it was refused, lists its drain without a host,
+// never a panic.
+func TestDrainUnreadableEndpoint(t *testing.T) {
+	s := &Service{}
+	for _, c := range []*r.ConnectionSpec{
+		{Syslog: &r.ConnectionSyslog{Host: "logs.example.com\n", Port: 6514}},
+		{Loki: &r.ConnectionLoki{Url: "https://logs.example.com/\x7f"}},
+	} {
+		info := s.info(revision.LogDrain{ID: "drn_1", Name: "papertrail", Spec: &r.DrainSpec{Paused: true}, Connection: c})
+		if info.GetHost() != "" {
+			t.Fatalf("%q", info.GetHost())
+		}
+	}
+}
+
+// M3: a saved connection is checked for what its drains send: metrics alone
+// when no drain on it sends logs.
+func TestDrainSourcesOfAConnection(t *testing.T) {
+	rows := []revision.LogDrain{
+		{Spec: &r.DrainSpec{Connection: "dd", Sources: []string{"container-metrics"}}},
+		{Spec: &r.DrainSpec{Connection: "dd", Sources: []string{"host-metrics", "container-metrics"}}},
+		{Spec: &r.DrainSpec{Connection: "loki"}},
+	}
+	if got := sourcesOn(rows, "dd"); strings.Join(got, ",") != "container-metrics,host-metrics" {
+		t.Fatal(got)
+	}
+	if got := sourcesOn(rows, "loki"); strings.Join(got, ",") != "container-logs" {
+		t.Fatal(got)
+	}
+	if got := sourcesOn(rows, "unused"); got != nil {
+		t.Fatal(got)
 	}
 }

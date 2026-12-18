@@ -6,7 +6,8 @@ package loki
 import (
 	"bytes"
 	"strconv"
-	"unicode/utf8"
+
+	"github.com/dockwell/dockwell/internal/drain/jsonl"
 )
 
 // Stream is one entry in the push request. Only stable fields become labels.
@@ -30,48 +31,12 @@ func Append(dst []byte, at int64, text string, labels, metadata [][2]string) []b
 	return append(dst, ']', ']', '}')
 }
 
-func object(dst []byte, fields [][2]string) []byte {
-	dst = append(dst, '{')
-	for i, field := range fields {
-		if i > 0 {
-			dst = append(dst, ',')
-		}
-		dst = quote(dst, field[0])
-		dst = quote(append(dst, ':'), field[1])
-	}
-	return append(dst, '}')
-}
+func object(dst []byte, fields [][2]string) []byte { return jsonl.Object(dst, fields) }
 
 // QuotedSize bounds the encoded line without allocating a second copy.
-func QuotedSize(s string) int {
-	n := len(s) + 2
-	for i := range len(s) {
-		if s[i] < 0x20 || s[i] == '"' || s[i] == '\\' || s[i] >= 0x80 {
-			n += 5
-		}
-	}
-	return n
-}
+func QuotedSize(s string) int { return jsonl.QuotedSize(s) }
 
-// Write JSON escapes straight into the batch. Go string quoting would
-// allow invalid JSON escapes such as backslash-x for control characters.
-func quote(dst []byte, s string) []byte {
-	const hex = "0123456789abcdef"
-	dst = append(dst, '"')
-	for _, c := range s {
-		switch {
-		case c == '"' || c == '\\':
-			dst = append(dst, '\\', byte(c))
-		case c < 0x20:
-			dst = append(dst, '\\', 'u', '0', '0', hex[c>>4], hex[c&15])
-		case c < utf8.RuneSelf:
-			dst = append(dst, byte(c))
-		default:
-			dst = utf8.AppendRune(dst, c)
-		}
-	}
-	return append(dst, '"')
-}
+func quote(dst []byte, s string) []byte { return jsonl.Quote(dst, s) }
 
 // Reason returns only known codes. A Loki error can quote the line and labels.
 func Reason(body []byte) string {

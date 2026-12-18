@@ -28,6 +28,7 @@ import (
 	"github.com/dockwell/dockwell/internal/changesummary"
 	"github.com/dockwell/dockwell/internal/store"
 	"github.com/dockwell/dockwell/internal/store/storetest"
+	"github.com/dockwell/dockwell/internal/webhook"
 )
 
 var t0 = time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
@@ -276,7 +277,7 @@ func TestAWebhook(t *testing.T) {
 		}
 		signature = r.Header.Get("Dockwell-Signature")
 		_ = json.Unmarshal(body, &got)
-		if want := Signature("s3cret", t0, body); signature != want {
+		if want := webhook.Signature("s3cret", t0, body); signature != want {
 			t.Errorf("the signature is %q, want %q", signature, want)
 		}
 		w.WriteHeader(http.StatusAccepted)
@@ -519,12 +520,12 @@ func TestTheDocumentedCheckTakesWhatsSigned(t *testing.T) {
 	at := time.Now().Add(-10 * time.Minute)
 	body := []byte(`{"status":"test"}`)
 	old := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(string(body)))
-	old.Header.Set("Dockwell-Signature", Signature("s3cret", at, body))
+	old.Header.Set("Dockwell-Signature", webhook.Signature("s3cret", at, body))
 	if _, good := fromDockwell(old, []byte("s3cret")); good {
 		t.Errorf("the documented check took a request signed 10 minutes ago")
 	}
 	changed := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"status":"firing"}`))
-	changed.Header.Set("Dockwell-Signature", Signature("s3cret", time.Now(), body))
+	changed.Header.Set("Dockwell-Signature", webhook.Signature("s3cret", time.Now(), body))
 	if _, good := fromDockwell(changed, []byte("s3cret")); good {
 		t.Errorf("the documented check took a body other than the one signed")
 	}

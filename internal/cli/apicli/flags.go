@@ -473,6 +473,9 @@ func scalarOrMessage(fd protoreflect.FieldDescriptor, s string, env *Env, blank 
 var sealedMessages = []protoreflect.FullName{
 	(&resourcev1.DrainHeader{}).ProtoReflect().Descriptor().FullName(),
 	(&resourcev1.ConnectionLoki{}).ProtoReflect().Descriptor().FullName(),
+	(&resourcev1.ConnectionDatadog{}).ProtoReflect().Descriptor().FullName(),
+	(&resourcev1.ConnectionSyslog{}).ProtoReflect().Descriptor().FullName(),
+	(&resourcev1.ConnectionHttpsJson{}).ProtoReflect().Descriptor().FullName(),
 	(&resourcev1.AlertChannel{}).ProtoReflect().Descriptor().FullName(),
 	(&resourcev1.ConnectionCustomField{}).ProtoReflect().Descriptor().FullName(),
 	(&resourcev1.BackupDestinationSftp{}).ProtoReflect().Descriptor().FullName(),

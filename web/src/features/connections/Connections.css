@@ -566,3 +566,29 @@ a.connections-name:hover {
   margin: 0;
   color: var(--ink-muted);
 }
+
+/* A syslog drain's own CA, pasted or loaded from a file (ADR 0141 slice 3). */
+.drain-ca {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: 12px;
+}
+
+.drain-ca textarea {
+  width: 100%;
+  min-height: 72px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  font: 400 12px / 18px var(--font-mono);
+  box-sizing: border-box;
+  resize: vertical;
+}
+
+.drain-ca textarea:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}

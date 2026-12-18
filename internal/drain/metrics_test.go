@@ -67,7 +67,7 @@ func encodeMinute(t *testing.T, m *Minute, h Host) *metrics.MetricsData {
 	t.Helper()
 	b := NewBatch(&Memory{}, false)
 	defer b.Close()
-	b.ResetMetrics()
+	b.ResetMetrics(FormatOTLP)
 	for _, g := range m.Groups {
 		if !b.AppendGroup(m.At, h.Attributes(g.Resource), g.Points, 0) {
 			t.Fatal("a group didn't fit")
@@ -734,7 +734,7 @@ func TestGRPCReceipts(t *testing.T) {
 	}
 	b := NewBatch(&Memory{}, false)
 	defer b.Close()
-	b.ResetMetrics()
+	b.ResetMetrics(FormatOTLP)
 	points := []otlpPoint{{Series: &otlp.Series{Name: "system.uptime", Unit: "s"}, Value: 1, Max: 1}, {Series: &otlp.Series{Name: "system.disk.io", Unit: "By", Sum: true}, Value: 7, Start: 1}}
 	b.AppendGroup(1_800_000_000, [][2]string{{"host.name", "web-2"}}, points, 3)
 	b.AppendGroup(1_800_000_000, [][2]string{{"host.name", "web-2"}}, points[1:], 1)
@@ -793,7 +793,7 @@ func TestEstimateAgainstSink(t *testing.T) {
 	})
 	batch := NewBatch(&Memory{}, false)
 	defer batch.Close()
-	batch.ResetMetrics()
+	batch.ResetMetrics(FormatOTLP)
 	h := Host{Name: "web-2"}
 	for i, g := range m.Groups {
 		batch.AppendGroup(m.At, h.Attributes(g.Resource), g.Points, m.Points(i, i+1))

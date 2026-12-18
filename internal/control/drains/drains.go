@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -238,12 +237,20 @@ func servers(d *r.DrainSpec) []string {
 func (s *Service) info(row revision.LogDrain) *v.DrainInfo {
 	spec := proto.CloneOf(row.Spec)
 	spec.ReplicaKey = nil
-	u, _ := url.Parse(drain.Endpoint(row.Connection))
+	// An address that can't be read lists no host, never a nil URL.
+	host, _ := drain.EndpointHost(row.Connection)
 	kind := "OTLP"
-	if row.Connection.GetLoki() != nil {
+	switch c := row.Connection; {
+	case c.GetLoki() != nil:
 		kind = "Loki"
+	case c.GetDatadog() != nil:
+		kind = "Datadog"
+	case c.GetSyslog() != nil:
+		kind = "Syslog"
+	case c.GetHttpsJson() != nil:
+		kind = "JSON lines"
 	}
-	info := &v.DrainInfo{Id: row.ID, Name: row.Name, Spec: spec, Host: u.Host, Kind: kind, Held: row.Held, Revision: row.Revision, Scope: row.Scope}
+	info := &v.DrainInfo{Id: row.ID, Name: row.Name, Spec: spec, Host: host, Kind: kind, Held: row.Held, Revision: row.Revision, Scope: row.Scope}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, id := range servers(spec) {
@@ -398,6 +405,38 @@ func failing(st *v.DrainStatus) bool {
 	default:
 		return st.GetGrowing() || st.GetBehindBytes() > 0 && time.Now().Unix()-st.GetLastAccepted() > 600
 	}
+}
+
+// Sources is what the drains on a connection send, for its check, or nil
+// when none uses it.
+func (s *Service) Sources(ctx context.Context, name string) []string {
+	rows, err := s.engine.LogDrains(ctx)
+	if err != nil {
+		return nil
+	}
+	return sourcesOn(rows, name)
+}
+
+// sourcesOn is what the drains on a connection send, sorted, container logs
+// for a drain saved with no sources.
+func sourcesOn(rows []revision.LogDrain, name string) []string {
+	var out []string
+	for _, row := range rows {
+		if row.Spec.GetConnection() != name {
+			continue
+		}
+		sources := row.Spec.GetSources()
+		if len(sources) == 0 {
+			sources = []string{drain.SourceLogs}
+		}
+		for _, src := range sources {
+			if !slices.Contains(out, src) {
+				out = append(out, src)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // Uses names every drain that prevents deleting its connection.

@@ -251,6 +251,11 @@ message ListConnectionsResponse {
 // admin, its name, kind and what it reaches alone.
 message ConnectionInfo {
   repeated string drains = 775;
+  // For a JSON lines drain connection, to an admin: the header that signs in,
+  // empty for none, and whether it signs each body. They say which secrets
+  // Change key asks for.
+  string drain_header = 776;
+  bool drain_signs = 777;
   // Its resource's ID, and its name, such as "outline-uploads".
   string id = 1;
   string name = 2;
@@ -354,6 +359,9 @@ message ConnectionUse {
 message CheckConnectionRequest {
   dockwell.resource.v1alpha1.ConnectionOtlp otlp = 770 [(dockwell.resource.v1alpha1.sensitive) = true];
   dockwell.resource.v1alpha1.ConnectionLoki loki = 771 [(dockwell.resource.v1alpha1.sensitive) = true];
+  dockwell.resource.v1alpha1.ConnectionDatadog datadog = 772 [(dockwell.resource.v1alpha1.sensitive) = true];
+  dockwell.resource.v1alpha1.ConnectionSyslog syslog = 773 [(dockwell.resource.v1alpha1.sensitive) = true];
+  dockwell.resource.v1alpha1.ConnectionHttpsJson https_json = 774 [(dockwell.resource.v1alpha1.sensitive) = true];
   // A saved connection to check again, by name, with what's typed here in place of
   // what it saved.
   string name = 1;
@@ -377,6 +385,10 @@ message CheckConnectionRequest {
   dockwell.resource.v1alpha1.ConnectionSmtp smtp = 8 [(dockwell.resource.v1alpha1.sensitive) = true];
   // A Custom check as typed, with no connection values sent to it.
   dockwell.resource.v1alpha1.ConnectionCustomCheck custom = 9;
+  // What a drain on this connection would send, for a drain connection: its
+  // check sends what the drain sends, a metric point alone for a drain of
+  // metrics. Empty means container logs.
+  repeated string drain_sources = 776;
 }
 
 // CheckConnectionResponse is what a check found: codes, never a body.

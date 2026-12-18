@@ -476,9 +476,12 @@ type Service struct {
 	// DrainUses is restricted to install admins.
 	DrainUses       func(context.Context) (map[string][]string, error)
 	DrainKeyServers func(context.Context, string, int) (map[string]bool, error)
-	connections     *Connections
-	fleet           *fleet.Hub
-	agents          *agentapi.Agents
+	// DrainSources says what the drains on a saved connection send, so its
+	// check sends the same: nil checks container logs.
+	DrainSources func(ctx context.Context, name string) []string
+	connections  *Connections
+	fleet        *fleet.Hub
+	agents       *agentapi.Agents
 	// changes plans ConnectStorage's change, and db reads the app it connects.
 	changes Changes
 	db      *store.DB
@@ -574,6 +577,9 @@ func (s *Service) ListConnections(ctx context.Context, req *connect.Request[dock
 			if endpoint := connection.DrainURL(c.Spec); endpoint != "" {
 				info.Endpoint = endpoint
 			}
+			if j := c.Spec.GetHttpsJson(); j != nil {
+				info.DrainHeader, info.DrainSigns = j.GetHeader(), j.GetSecret() != ""
+			}
 			if m := c.Spec.GetSmtp(); m != nil {
 				info.Host, info.Port, info.Security = m.GetHost(), uint32(connection.Port(m)), connection.Security(m) //nolint:gosec // a port
 			}
@@ -665,7 +671,7 @@ func (s *Service) CheckConnection(ctx context.Context, req *connect.Request[dock
 	// A check of a saved connection as it's saved, from a network of its own, is the
 	// one the schedule makes, so it's kept as its last from that server (#799).
 	m := req.Msg
-	if m.GetName() != "" && m.GetOtlp() == nil && m.GetLoki() == nil && m.GetS3() == nil && m.GetSmtp() == nil && m.GetCustom() == nil && m.GetEnvironment() == "" && m.GetPrefix() == "" && !m.GetPresign() {
+	if m.GetName() != "" && !typedDrain(m) && m.GetS3() == nil && m.GetSmtp() == nil && m.GetCustom() == nil && m.GetEnvironment() == "" && m.GetPrefix() == "" && !m.GetPresign() {
 		s.checks.record(ref, srv.GetId(), got)
 	}
 	return connect.NewResponse(got), nil
@@ -698,7 +704,7 @@ func (s *Service) check(ctx context.Context, msg *dockwellv1.CheckConnectionRequ
 		if err := s.mayHoldKeys(ctx, msg, srv, ref); err != nil {
 			return nil, nil, Saved{}, err
 		}
-		got, err := s.checkDrain(ctx, session, srv, spec)
+		got, err := s.checkDrain(ctx, session, srv, spec, s.drainSources(ctx, msg))
 		return got, srv, ref, err
 	}
 	if spec.GetCustom() == nil {
@@ -749,7 +755,7 @@ func (s *Service) checkSaved(ctx context.Context, c Saved, at Target, full bool)
 		if err := s.mayHoldKeys(ctx, &dockwellv1.CheckConnectionRequest{Name: c.Name}, srv, c); err != nil {
 			return nil, err
 		}
-		return s.checkDrain(ctx, session, srv, c.Spec)
+		return s.checkDrain(ctx, session, srv, c.Spec, s.drainSources(ctx, &dockwellv1.CheckConnectionRequest{Name: c.Name}))
 	}
 	req := probeOf(c.Spec, at.Prefix, false)
 	if !full {
@@ -885,19 +891,33 @@ func probeOf(c *resourcev1.ConnectionSpec, prefix string, presign bool) probe.Re
 	}
 }
 
+// typedDrain says a check names a drain connection's parts as typed.
+func typedDrain(m *dockwellv1.CheckConnectionRequest) bool {
+	return m.GetOtlp() != nil || m.GetLoki() != nil || m.GetDatadog() != nil || m.GetSyslog() != nil || m.GetHttpsJson() != nil
+}
+
 // toCheck is the connection a check reaches: as typed, or a saved one with what's
 // typed in its place, whose keys go only where they were saved to go.
 func toCheck(req *dockwellv1.CheckConnectionRequest, saved *resourcev1.ConnectionSpec) (*resourcev1.ConnectionSpec, error) {
-	if req.GetLoki() != nil || req.GetOtlp() != nil || connection.DrainURL(saved) != "" {
+	if typedDrain(req) || connection.DrainURL(saved) != "" {
 		if req.GetS3() != nil || req.GetSmtp() != nil || req.GetCustom() != nil {
 			return nil, authapi.Invalid(errors.New("choose one connection kind"))
 		}
-		if req.GetOtlp() == nil && req.GetLoki() == nil {
+		if !typedDrain(req) {
 			return saved, nil
 		}
-		c := &resourcev1.ConnectionSpec{Loki: req.GetLoki(), Otlp: req.GetOtlp(), Kind: resourcev1.LinkKind_LINK_KIND_LOKI}
-		if c.GetOtlp() != nil {
+		c := &resourcev1.ConnectionSpec{Loki: req.GetLoki(), Otlp: req.GetOtlp(), Datadog: req.GetDatadog(), Syslog: req.GetSyslog(), HttpsJson: req.GetHttpsJson()}
+		switch {
+		case c.GetOtlp() != nil:
 			c.Kind = resourcev1.LinkKind_LINK_KIND_OTLP
+		case c.GetLoki() != nil:
+			c.Kind = resourcev1.LinkKind_LINK_KIND_LOKI
+		case c.GetDatadog() != nil:
+			c.Kind = resourcev1.LinkKind_LINK_KIND_DATADOG
+		case c.GetSyslog() != nil:
+			c.Kind = resourcev1.LinkKind_LINK_KIND_SYSLOG
+		default:
+			c.Kind = resourcev1.LinkKind_LINK_KIND_HTTPS_JSON
 		}
 		typ := connection.Type{}
 		if err := typ.Validate(c); err != nil {
@@ -1177,12 +1197,30 @@ func Holds(values map[string]map[string]bool, spec *resourcev1.ConnectionSpec) b
 	return false
 }
 
-func (s *Service) checkDrain(ctx context.Context, session *agentapi.Session, srv *dockwellv1.Server, c *resourcev1.ConnectionSpec) (*dockwellv1.CheckConnectionResponse, error) {
-	res, err := session.CheckDrain(ctx, c, nil)
+// drainSources is what a drain connection's check sends: what the form's
+// drain sends, or for a saved connection what its drains send.
+func (s *Service) drainSources(ctx context.Context, msg *dockwellv1.CheckConnectionRequest) []string {
+	if len(msg.GetDrainSources()) > 0 {
+		return msg.GetDrainSources()
+	}
+	if msg.GetName() != "" && s.DrainSources != nil {
+		return s.DrainSources(ctx, msg.GetName())
+	}
+	return nil
+}
+
+func (s *Service) checkDrain(ctx context.Context, session *agentapi.Session, srv *dockwellv1.Server, c *resourcev1.ConnectionSpec, sources []string) (*dockwellv1.CheckConnectionResponse, error) {
+	res, err := session.CheckDrain(ctx, c, sources)
 	if err != nil {
 		return nil, err
 	}
 	words := "The log destination did not accept the check. Check the URL and key."
+	switch {
+	case c.GetDatadog() != nil:
+		words = "Datadog did not accept the check. Check the site and the API key."
+	case c.GetSyslog() != nil:
+		words = "The receiver didn't take the check over TLS. Check the host, the port and the CA."
+	}
 	switch {
 	case res.GetPrivate() && res.GetCode() == "private":
 		words = "Reachable. Credentials are checked once an admin approves."
@@ -1190,8 +1228,12 @@ func (s *Service) checkDrain(ctx context.Context, session *agentapi.Session, srv
 		words = "This key can read logs too. A key that can only send is safer."
 	case res.GetLegacy():
 		words = "Loki does not keep structured metadata."
+	case res.GetPassed() && c.GetSyslog() != nil:
+		words = "The receiver took a test record over TLS. Syslog has no receipt, so delivery is best effort."
 	case res.GetPassed():
 		words = "The destination accepted a test record."
+	case res.GetCode() == "key":
+		words = "The destination refuses the key. Paste a key that can send."
 	}
 	return &dockwellv1.CheckConnectionResponse{Passed: res.GetPassed(), Code: res.GetCode(), Words: words, Server: srv.GetName(), Time: timestamppb.New(s.checks.clock())}, nil
 }

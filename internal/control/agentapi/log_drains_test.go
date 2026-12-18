@@ -49,3 +49,24 @@ func TestDrainGrantsForAnOlderAgent(t *testing.T) {
 		}
 	}
 }
+
+// An agent from before slice 3 is never sent a Datadog, syslog or JSON lines
+// grant, and such a grant has no spec it reads: under spec3 alone.
+func TestDrainGrantsForASliceTwoAgent(t *testing.T) {
+	slice2 := &Session{drains: &a.DrainCapabilities{Kinds: []string{"loki", "otlp", "otlp-grpc"}, Sources: []string{drain.SourceLogs, drain.SourceContainerMetrics, drain.SourceHostMetrics}, Budget: drain.Budget}}
+	now := &Session{drains: &a.DrainCapabilities{Kinds: []string{"loki", "otlp", "otlp-grpc", "datadog", "syslog", "https_json"}, Sources: []string{drain.SourceLogs, drain.SourceContainerMetrics, drain.SourceHostMetrics}, Budget: drain.Budget}}
+	for _, c := range []*r.ConnectionSpec{
+		{Datadog: &r.ConnectionDatadog{Site: "datadoghq.com", ApiKey: "k"}},
+		{Syslog: &r.ConnectionSyslog{Host: "logs.example.com", Port: 6514}},
+		{HttpsJson: &r.ConnectionHttpsJson{Url: "https://sink.example.com"}},
+	} {
+		g := drain.Grant{ID: "drn_" + kindOf(c), Spec: &r.DrainSpec{Sources: []string{drain.SourceLogs}}, Connection: c}
+		if slice2.CanDrain(kindOf(c), sourcesOf(g.Spec)) || !now.CanDrain(kindOf(c), sourcesOf(g.Spec)) {
+			t.Errorf("%s: sent to the wrong agents", kindOf(c))
+		}
+		values, err := GrantValues(g)
+		if err != nil || values["spec3"] == "" || values["spec2"] != "" || values["spec"] != "" {
+			t.Errorf("%s: %v %v", kindOf(c), err, values)
+		}
+	}
+}

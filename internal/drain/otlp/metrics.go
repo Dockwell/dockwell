@@ -22,7 +22,9 @@ type Series struct {
 type Point struct {
 	*Series
 	// Value is the minute's average for a gauge, or the cumulative total for
-	// a sum, with Start its start time in Unix nanoseconds.
+	// a sum, with Start its start time in Unix nanoseconds. Max is a gauge's
+	// high, or a sum's increase over the minute, which Datadog's count
+	// sends; OTLP sends the cumulative total alone.
 	Value, Max float64
 	Start      uint64
 }

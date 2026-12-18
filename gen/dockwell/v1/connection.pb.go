@@ -908,6 +908,11 @@ func (x *ListConnectionsResponse) GetConnections() []*ConnectionInfo {
 type ConnectionInfo struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Drains []string               `protobuf:"bytes,775,rep,name=drains,proto3" json:"drains,omitempty"`
+	// For a JSON lines drain connection, to an admin: the header that signs in,
+	// empty for none, and whether it signs each body. They say which secrets
+	// Change key asks for.
+	DrainHeader string `protobuf:"bytes,776,opt,name=drain_header,json=drainHeader,proto3" json:"drain_header,omitempty"`
+	DrainSigns  bool   `protobuf:"varint,777,opt,name=drain_signs,json=drainSigns,proto3" json:"drain_signs,omitempty"`
 	// Its resource's ID, and its name, such as "outline-uploads".
 	Id   string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
@@ -997,6 +1002,20 @@ func (x *ConnectionInfo) GetDrains() []string {
 		return x.Drains
 	}
 	return nil
+}
+
+func (x *ConnectionInfo) GetDrainHeader() string {
+	if x != nil {
+		return x.DrainHeader
+	}
+	return ""
+}
+
+func (x *ConnectionInfo) GetDrainSigns() bool {
+	if x != nil {
+		return x.DrainSigns
+	}
+	return false
 }
 
 func (x *ConnectionInfo) GetId() string {
@@ -1462,9 +1481,12 @@ func (x *ConnectionUse) GetCustomFiles() map[string]string {
 
 // CheckConnectionRequest is a connection to check, as typed, or a saved one again.
 type CheckConnectionRequest struct {
-	state protoimpl.MessageState   `protogen:"open.v1"`
-	Otlp  *v1alpha1.ConnectionOtlp `protobuf:"bytes,770,opt,name=otlp,proto3" json:"otlp,omitempty"`
-	Loki  *v1alpha1.ConnectionLoki `protobuf:"bytes,771,opt,name=loki,proto3" json:"loki,omitempty"`
+	state     protoimpl.MessageState        `protogen:"open.v1"`
+	Otlp      *v1alpha1.ConnectionOtlp      `protobuf:"bytes,770,opt,name=otlp,proto3" json:"otlp,omitempty"`
+	Loki      *v1alpha1.ConnectionLoki      `protobuf:"bytes,771,opt,name=loki,proto3" json:"loki,omitempty"`
+	Datadog   *v1alpha1.ConnectionDatadog   `protobuf:"bytes,772,opt,name=datadog,proto3" json:"datadog,omitempty"`
+	Syslog    *v1alpha1.ConnectionSyslog    `protobuf:"bytes,773,opt,name=syslog,proto3" json:"syslog,omitempty"`
+	HttpsJson *v1alpha1.ConnectionHttpsJson `protobuf:"bytes,774,opt,name=https_json,json=httpsJson,proto3" json:"https_json,omitempty"`
 	// A saved connection to check again, by name, with what's typed here in place of
 	// what it saved.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -1487,7 +1509,11 @@ type CheckConnectionRequest struct {
 	// while its host, port, security and user stay.
 	Smtp *v1alpha1.ConnectionSmtp `protobuf:"bytes,8,opt,name=smtp,proto3" json:"smtp,omitempty"`
 	// A Custom check as typed, with no connection values sent to it.
-	Custom        *v1alpha1.ConnectionCustomCheck `protobuf:"bytes,9,opt,name=custom,proto3" json:"custom,omitempty"`
+	Custom *v1alpha1.ConnectionCustomCheck `protobuf:"bytes,9,opt,name=custom,proto3" json:"custom,omitempty"`
+	// What a drain on this connection would send, for a drain connection: its
+	// check sends what the drain sends, a metric point alone for a drain of
+	// metrics. Empty means container logs.
+	DrainSources  []string `protobuf:"bytes,776,rep,name=drain_sources,json=drainSources,proto3" json:"drain_sources,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1532,6 +1558,27 @@ func (x *CheckConnectionRequest) GetOtlp() *v1alpha1.ConnectionOtlp {
 func (x *CheckConnectionRequest) GetLoki() *v1alpha1.ConnectionLoki {
 	if x != nil {
 		return x.Loki
+	}
+	return nil
+}
+
+func (x *CheckConnectionRequest) GetDatadog() *v1alpha1.ConnectionDatadog {
+	if x != nil {
+		return x.Datadog
+	}
+	return nil
+}
+
+func (x *CheckConnectionRequest) GetSyslog() *v1alpha1.ConnectionSyslog {
+	if x != nil {
+		return x.Syslog
+	}
+	return nil
+}
+
+func (x *CheckConnectionRequest) GetHttpsJson() *v1alpha1.ConnectionHttpsJson {
+	if x != nil {
+		return x.HttpsJson
 	}
 	return nil
 }
@@ -1595,6 +1642,13 @@ func (x *CheckConnectionRequest) GetSmtp() *v1alpha1.ConnectionSmtp {
 func (x *CheckConnectionRequest) GetCustom() *v1alpha1.ConnectionCustomCheck {
 	if x != nil {
 		return x.Custom
+	}
+	return nil
+}
+
+func (x *CheckConnectionRequest) GetDrainSources() []string {
+	if x != nil {
+		return x.DrainSources
 	}
 	return nil
 }
@@ -1801,9 +1855,12 @@ const file_dockwell_v1_connection_proto_rawDesc = "" +
 	"\aproject\x18\x01 \x01(\tR\aproject\x12 \n" +
 	"\venvironment\x18\x02 \x01(\tR\venvironment\"X\n" +
 	"\x17ListConnectionsResponse\x12=\n" +
-	"\vconnections\x18\x01 \x03(\v2\x1b.dockwell.v1.ConnectionInfoR\vconnections\"\xde\x06\n" +
+	"\vconnections\x18\x01 \x03(\v2\x1b.dockwell.v1.ConnectionInfoR\vconnections\"\xa4\a\n" +
 	"\x0eConnectionInfo\x12\x17\n" +
-	"\x06drains\x18\x87\x06 \x03(\tR\x06drains\x12\x0e\n" +
+	"\x06drains\x18\x87\x06 \x03(\tR\x06drains\x12\"\n" +
+	"\fdrain_header\x18\x88\x06 \x01(\tR\vdrainHeader\x12 \n" +
+	"\vdrain_signs\x18\x89\x06 \x01(\bR\n" +
+	"drainSigns\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12!\n" +
 	"\fdisplay_name\x18\x03 \x01(\tR\vdisplayName\x128\n" +
@@ -1870,10 +1927,14 @@ const file_dockwell_v1_connection_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a>\n" +
 	"\x10CustomFilesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x89\x04\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xa3\x06\n" +
 	"\x16CheckConnectionRequest\x12E\n" +
 	"\x04otlp\x18\x82\x06 \x01(\v2*.dockwell.resource.v1alpha1.ConnectionOtlpB\x04\xc8\xf3\x18\x01R\x04otlp\x12E\n" +
-	"\x04loki\x18\x83\x06 \x01(\v2*.dockwell.resource.v1alpha1.ConnectionLokiB\x04\xc8\xf3\x18\x01R\x04loki\x12\x12\n" +
+	"\x04loki\x18\x83\x06 \x01(\v2*.dockwell.resource.v1alpha1.ConnectionLokiB\x04\xc8\xf3\x18\x01R\x04loki\x12N\n" +
+	"\adatadog\x18\x84\x06 \x01(\v2-.dockwell.resource.v1alpha1.ConnectionDatadogB\x04\xc8\xf3\x18\x01R\adatadog\x12K\n" +
+	"\x06syslog\x18\x85\x06 \x01(\v2,.dockwell.resource.v1alpha1.ConnectionSyslogB\x04\xc8\xf3\x18\x01R\x06syslog\x12U\n" +
+	"\n" +
+	"https_json\x18\x86\x06 \x01(\v2/.dockwell.resource.v1alpha1.ConnectionHttpsJsonB\x04\xc8\xf3\x18\x01R\thttpsJson\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12>\n" +
 	"\x02s3\x18\x02 \x01(\v2(.dockwell.resource.v1alpha1.ConnectionS3B\x04\xc8\xf3\x18\x01R\x02s3\x12\x16\n" +
 	"\x06server\x18\x03 \x01(\tR\x06server\x12 \n" +
@@ -1882,7 +1943,8 @@ const file_dockwell_v1_connection_proto_rawDesc = "" +
 	"\apresign\x18\x06 \x01(\bR\apresign\x12\x16\n" +
 	"\x06prefix\x18\a \x01(\tR\x06prefix\x12D\n" +
 	"\x04smtp\x18\b \x01(\v2*.dockwell.resource.v1alpha1.ConnectionSmtpB\x04\xc8\xf3\x18\x01R\x04smtp\x12I\n" +
-	"\x06custom\x18\t \x01(\v21.dockwell.resource.v1alpha1.ConnectionCustomCheckR\x06custom\"\x81\x02\n" +
+	"\x06custom\x18\t \x01(\v21.dockwell.resource.v1alpha1.ConnectionCustomCheckR\x06custom\x12$\n" +
+	"\rdrain_sources\x18\x88\x06 \x03(\tR\fdrainSources\"\x81\x02\n" +
 	"\x17CheckConnectionResponse\x12\x16\n" +
 	"\x06passed\x18\x01 \x01(\bR\x06passed\x12\x12\n" +
 	"\x04step\x18\x02 \x01(\tR\x04step\x12\x12\n" +
@@ -1955,10 +2017,13 @@ var file_dockwell_v1_connection_proto_goTypes = []any{
 	(v1alpha1.ConnectionCustomType)(0),     // 34: dockwell.resource.v1alpha1.ConnectionCustomType
 	(*v1alpha1.ConnectionOtlp)(nil),        // 35: dockwell.resource.v1alpha1.ConnectionOtlp
 	(*v1alpha1.ConnectionLoki)(nil),        // 36: dockwell.resource.v1alpha1.ConnectionLoki
-	(*v1alpha1.ConnectionS3)(nil),          // 37: dockwell.resource.v1alpha1.ConnectionS3
-	(*v1alpha1.ConnectionSmtp)(nil),        // 38: dockwell.resource.v1alpha1.ConnectionSmtp
-	(*timestamppb.Timestamp)(nil),          // 39: google.protobuf.Timestamp
-	(v1alpha1.LinkPart)(0),                 // 40: dockwell.resource.v1alpha1.LinkPart
+	(*v1alpha1.ConnectionDatadog)(nil),     // 37: dockwell.resource.v1alpha1.ConnectionDatadog
+	(*v1alpha1.ConnectionSyslog)(nil),      // 38: dockwell.resource.v1alpha1.ConnectionSyslog
+	(*v1alpha1.ConnectionHttpsJson)(nil),   // 39: dockwell.resource.v1alpha1.ConnectionHttpsJson
+	(*v1alpha1.ConnectionS3)(nil),          // 40: dockwell.resource.v1alpha1.ConnectionS3
+	(*v1alpha1.ConnectionSmtp)(nil),        // 41: dockwell.resource.v1alpha1.ConnectionSmtp
+	(*timestamppb.Timestamp)(nil),          // 42: google.protobuf.Timestamp
+	(v1alpha1.LinkPart)(0),                 // 43: dockwell.resource.v1alpha1.LinkPart
 }
 var file_dockwell_v1_connection_proto_depIdxs = []int32{
 	28, // 0: dockwell.v1.CreateCustomConnectionRequest.custom:type_name -> dockwell.resource.v1alpha1.ConnectionCustom
@@ -1990,32 +2055,35 @@ var file_dockwell_v1_connection_proto_depIdxs = []int32{
 	27, // 26: dockwell.v1.ConnectionUse.custom_files:type_name -> dockwell.v1.ConnectionUse.CustomFilesEntry
 	35, // 27: dockwell.v1.CheckConnectionRequest.otlp:type_name -> dockwell.resource.v1alpha1.ConnectionOtlp
 	36, // 28: dockwell.v1.CheckConnectionRequest.loki:type_name -> dockwell.resource.v1alpha1.ConnectionLoki
-	37, // 29: dockwell.v1.CheckConnectionRequest.s3:type_name -> dockwell.resource.v1alpha1.ConnectionS3
-	38, // 30: dockwell.v1.CheckConnectionRequest.smtp:type_name -> dockwell.resource.v1alpha1.ConnectionSmtp
-	33, // 31: dockwell.v1.CheckConnectionRequest.custom:type_name -> dockwell.resource.v1alpha1.ConnectionCustomCheck
-	39, // 32: dockwell.v1.CheckConnectionResponse.time:type_name -> google.protobuf.Timestamp
-	3,  // 33: dockwell.v1.ConnectCustomRequest.FilesEntry.value:type_name -> dockwell.v1.CustomFileMapping
-	40, // 34: dockwell.v1.ConnectStorageRequest.SetsEntry.value:type_name -> dockwell.resource.v1alpha1.LinkPart
-	40, // 35: dockwell.v1.ConnectionUse.SetsEntry.value:type_name -> dockwell.resource.v1alpha1.LinkPart
-	12, // 36: dockwell.v1.ConnectionService.ListConnections:input_type -> dockwell.v1.ListConnectionsRequest
-	18, // 37: dockwell.v1.ConnectionService.CheckConnection:input_type -> dockwell.v1.CheckConnectionRequest
-	0,  // 38: dockwell.v1.ConnectionService.CreateCustomConnection:input_type -> dockwell.v1.CreateCustomConnectionRequest
-	2,  // 39: dockwell.v1.ConnectionService.ConnectCustom:input_type -> dockwell.v1.ConnectCustomRequest
-	5,  // 40: dockwell.v1.ConnectionService.DisconnectCustom:input_type -> dockwell.v1.DisconnectCustomRequest
-	8,  // 41: dockwell.v1.ConnectionService.ConnectStorage:input_type -> dockwell.v1.ConnectStorageRequest
-	10, // 42: dockwell.v1.ConnectionService.DisconnectStorage:input_type -> dockwell.v1.DisconnectStorageRequest
-	13, // 43: dockwell.v1.ConnectionService.ListConnections:output_type -> dockwell.v1.ListConnectionsResponse
-	19, // 44: dockwell.v1.ConnectionService.CheckConnection:output_type -> dockwell.v1.CheckConnectionResponse
-	1,  // 45: dockwell.v1.ConnectionService.CreateCustomConnection:output_type -> dockwell.v1.CreateCustomConnectionResponse
-	6,  // 46: dockwell.v1.ConnectionService.ConnectCustom:output_type -> dockwell.v1.ConnectCustomResponse
-	7,  // 47: dockwell.v1.ConnectionService.DisconnectCustom:output_type -> dockwell.v1.DisconnectCustomResponse
-	9,  // 48: dockwell.v1.ConnectionService.ConnectStorage:output_type -> dockwell.v1.ConnectStorageResponse
-	11, // 49: dockwell.v1.ConnectionService.DisconnectStorage:output_type -> dockwell.v1.DisconnectStorageResponse
-	43, // [43:50] is the sub-list for method output_type
-	36, // [36:43] is the sub-list for method input_type
-	36, // [36:36] is the sub-list for extension type_name
-	36, // [36:36] is the sub-list for extension extendee
-	0,  // [0:36] is the sub-list for field type_name
+	37, // 29: dockwell.v1.CheckConnectionRequest.datadog:type_name -> dockwell.resource.v1alpha1.ConnectionDatadog
+	38, // 30: dockwell.v1.CheckConnectionRequest.syslog:type_name -> dockwell.resource.v1alpha1.ConnectionSyslog
+	39, // 31: dockwell.v1.CheckConnectionRequest.https_json:type_name -> dockwell.resource.v1alpha1.ConnectionHttpsJson
+	40, // 32: dockwell.v1.CheckConnectionRequest.s3:type_name -> dockwell.resource.v1alpha1.ConnectionS3
+	41, // 33: dockwell.v1.CheckConnectionRequest.smtp:type_name -> dockwell.resource.v1alpha1.ConnectionSmtp
+	33, // 34: dockwell.v1.CheckConnectionRequest.custom:type_name -> dockwell.resource.v1alpha1.ConnectionCustomCheck
+	42, // 35: dockwell.v1.CheckConnectionResponse.time:type_name -> google.protobuf.Timestamp
+	3,  // 36: dockwell.v1.ConnectCustomRequest.FilesEntry.value:type_name -> dockwell.v1.CustomFileMapping
+	43, // 37: dockwell.v1.ConnectStorageRequest.SetsEntry.value:type_name -> dockwell.resource.v1alpha1.LinkPart
+	43, // 38: dockwell.v1.ConnectionUse.SetsEntry.value:type_name -> dockwell.resource.v1alpha1.LinkPart
+	12, // 39: dockwell.v1.ConnectionService.ListConnections:input_type -> dockwell.v1.ListConnectionsRequest
+	18, // 40: dockwell.v1.ConnectionService.CheckConnection:input_type -> dockwell.v1.CheckConnectionRequest
+	0,  // 41: dockwell.v1.ConnectionService.CreateCustomConnection:input_type -> dockwell.v1.CreateCustomConnectionRequest
+	2,  // 42: dockwell.v1.ConnectionService.ConnectCustom:input_type -> dockwell.v1.ConnectCustomRequest
+	5,  // 43: dockwell.v1.ConnectionService.DisconnectCustom:input_type -> dockwell.v1.DisconnectCustomRequest
+	8,  // 44: dockwell.v1.ConnectionService.ConnectStorage:input_type -> dockwell.v1.ConnectStorageRequest
+	10, // 45: dockwell.v1.ConnectionService.DisconnectStorage:input_type -> dockwell.v1.DisconnectStorageRequest
+	13, // 46: dockwell.v1.ConnectionService.ListConnections:output_type -> dockwell.v1.ListConnectionsResponse
+	19, // 47: dockwell.v1.ConnectionService.CheckConnection:output_type -> dockwell.v1.CheckConnectionResponse
+	1,  // 48: dockwell.v1.ConnectionService.CreateCustomConnection:output_type -> dockwell.v1.CreateCustomConnectionResponse
+	6,  // 49: dockwell.v1.ConnectionService.ConnectCustom:output_type -> dockwell.v1.ConnectCustomResponse
+	7,  // 50: dockwell.v1.ConnectionService.DisconnectCustom:output_type -> dockwell.v1.DisconnectCustomResponse
+	9,  // 51: dockwell.v1.ConnectionService.ConnectStorage:output_type -> dockwell.v1.ConnectStorageResponse
+	11, // 52: dockwell.v1.ConnectionService.DisconnectStorage:output_type -> dockwell.v1.DisconnectStorageResponse
+	46, // [46:53] is the sub-list for method output_type
+	39, // [39:46] is the sub-list for method input_type
+	39, // [39:39] is the sub-list for extension type_name
+	39, // [39:39] is the sub-list for extension extendee
+	0,  // [0:39] is the sub-list for field type_name
 }
 
 func init() { file_dockwell_v1_connection_proto_init() }

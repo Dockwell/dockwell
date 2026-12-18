@@ -5,12 +5,9 @@ package alerts
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,6 +35,7 @@ import (
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/alert"
 	"github.com/dockwell/dockwell/internal/smtpauth"
+	"github.com/dockwell/dockwell/internal/webhook"
 )
 
 // TelegramAPI is where a Telegram channel's bot sends.
@@ -120,16 +118,6 @@ func (s *Sender) once(ctx context.Context, c *resourcev1.AlertChannel, m Message
 	default:
 		return failure(alertoutcome.UnsupportedChannel, "this channel sends nowhere Dockwell knows of")
 	}
-}
-
-// Signature is what signs a webhook's body: when it was sent, and the HMAC-SHA256,
-// under the channel's secret, of that time, a dot, and the body.
-func Signature(secret string, at time.Time, body []byte) string {
-	t := strconv.FormatInt(at.Unix(), 10)
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(t + "."))
-	mac.Write(body)
-	return "t=" + t + ",v1=" + hex.EncodeToString(mac.Sum(nil))
 }
 
 // explain says, from what the far end answered to a request it didn't take, why,
@@ -346,7 +334,7 @@ func (s *Sender) webhook(ctx context.Context, w *resourcev1.AlertWebhook, m Mess
 	}
 	header := http.Header{}
 	if w.GetSecret() != "" {
-		header.Set("Dockwell-Signature", Signature(w.GetSecret(), m.At, body))
+		header.Set(webhook.Header, webhook.Signature(w.GetSecret(), m.At, body))
 	}
 	// What a webhook answers is its own, and may say what signs in to it, so only
 	// its status is kept.

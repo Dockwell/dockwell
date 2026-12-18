@@ -16,3 +16,11 @@ export function seriesWords(s: Pick<DrainSeries, "total" | "servers" | "hosts" |
     other: `About ${total} series from # servers: ${hosts} for hosts, ${apps} for apps.`,
   });
 }
+
+/** Datadog's bill for what a drain sends: each series is a custom metric there. */
+export function customMetricWords(total: number) {
+  return plural(about(total), {
+    one: "Datadog bills this as # custom metric.",
+    other: "Datadog bills these as about # custom metrics.",
+  });
+}

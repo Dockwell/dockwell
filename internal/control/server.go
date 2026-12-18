@@ -1410,6 +1410,7 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			(*logsOut).Destinations = (*cfg.logDrains).Destinations
 			conns.DrainUses = (*cfg.logDrains).Uses
 			conns.DrainKeyServers = (*cfg.logDrains).KeyServers
+			conns.DrainSources = (*cfg.logDrains).Sources
 			if *alertsOut != nil {
 				(*alertsOut).DrainFailures = (*cfg.logDrains).Failures
 			}

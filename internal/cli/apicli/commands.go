@@ -644,18 +644,25 @@ func kindCommand(env *Env, k *Kind, parent *cobra.Command, o *options) (*cobra.C
 					return err
 				}
 			}
-			if c := edit.GetSpec().GetConnection(); c.GetKind() == resourcev1.LinkKind_LINK_KIND_LOKI || c.GetKind() == resourcev1.LinkKind_LINK_KIND_OTLP {
+			if c := edit.GetSpec().GetConnection(); slices.Contains(drainKinds, c.GetKind()) {
 				// With an explicit ingest kind and no endpoint flag, --url names
 				// the ingest endpoint. Never use that value for control-plane RPCs.
-				if c.GetLoki().GetUrl() == "" && c.GetOtlp().GetUrl() == "" && cmd.Flags().Changed("url") {
+				urlKind := c.GetKind() == resourcev1.LinkKind_LINK_KIND_LOKI || c.GetKind() == resourcev1.LinkKind_LINK_KIND_OTLP || c.GetKind() == resourcev1.LinkKind_LINK_KIND_HTTPS_JSON
+				if urlKind && c.GetLoki().GetUrl() == "" && c.GetOtlp().GetUrl() == "" && c.GetHttpsJson().GetUrl() == "" && cmd.Flags().Changed("url") {
 					endpoint := o.settings.URL
 					o.settings.URL = ""
-					if c.GetKind() == resourcev1.LinkKind_LINK_KIND_LOKI {
+					switch c.GetKind() {
+					case resourcev1.LinkKind_LINK_KIND_LOKI:
 						if c.Loki == nil {
 							c.Loki = &resourcev1.ConnectionLoki{}
 						}
 						c.Loki.Url = endpoint
-					} else {
+					case resourcev1.LinkKind_LINK_KIND_HTTPS_JSON:
+						if c.HttpsJson == nil {
+							c.HttpsJson = &resourcev1.ConnectionHttpsJson{}
+						}
+						c.HttpsJson.Url = endpoint
+					default:
 						if c.Otlp == nil {
 							c.Otlp = &resourcev1.ConnectionOtlp{}
 						}
@@ -813,3 +820,6 @@ func withArticle(what string) string {
 	}
 	return "a " + what
 }
+
+// drainKinds are the connection kinds a drain sends to (ADR 0141).
+var drainKinds = []resourcev1.LinkKind{resourcev1.LinkKind_LINK_KIND_LOKI, resourcev1.LinkKind_LINK_KIND_OTLP, resourcev1.LinkKind_LINK_KIND_DATADOG, resourcev1.LinkKind_LINK_KIND_SYSLOG, resourcev1.LinkKind_LINK_KIND_HTTPS_JSON}

@@ -92,6 +92,8 @@ var agentPackages = []string{
 	"internal/registry", // reading an image from its registry, for a form (ADR 0062)
 	"internal/resource",
 	"internal/drain", "internal/drain/otlp", "internal/drain/loki",
+	"internal/drain/datadog", "internal/drain/syslog", "internal/drain/jsonl", // slice 3's encoders (ADR 0141)
+	"internal/webhook",               // signs a JSON lines drain's body as a webhook's (docs/webhooks.md)
 	"internal/resource/binding",      // a service's environment and label, from what it uses
 	"internal/resource/container",    // the Docker driver's kinds
 	"internal/resource/dockerdaemon", // the local Docker settings driver and recovery worker (ADR 0107)

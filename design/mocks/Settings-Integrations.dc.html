@@ -147,6 +147,14 @@ a{color:var(--link)}a:hover{text-decoration:underline}
 </div>
 </div>
 </article>
+<article style="display:grid; gap:8px; padding:12px 0; border-top:1px solid var(--line); min-width:0">
+<div style="display:flex; align-items:center; gap:8px; min-width:0"><strong>papertrail</strong><span style="color:var(--ink-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis">Syslog · logs5.papertrailapp.com:6514 · Logs · shop · best effort</span></div>
+<div style="display:flex; align-items:center; justify-content:space-between; gap:8px">
+<x-import component-from-global-scope="Dockwell.StatusBadge" status="healthy" label="Sending"></x-import>
+<x-import component-from-global-scope="Dockwell.Button" size="sm" variant="secondary" onClick="{{openDrain}}">Manage</x-import>
+</div>
+</article>
+<!-- Syslog has no receipt, so its row says "best effort" after what it sends, and a dropped connection reads "Some lines may not have arrived" (degraded, no action). Datadog's rows read as OTLP's; a Datadog key refused reads "Key refused" with Change key. -->
 <!-- The metric states, each in this row's layout: "Container metrics need cgroup v2" (degraded, Show server), "Lost 12 minutes of metrics" (degraded, no action), "Clock 3 minutes ahead" or "behind" (degraded, Show server). -->
 {{drainSheet}}
 </section>
@@ -195,15 +203,25 @@ class Component extends DCLogic {
       theme: this.props.theme ?? 'light',
       openDrain: () => this.setState({drain: true}),
       drainSheet: h(DW.Sheet, {open: this.state?.drain || this.props.phone, title:'Add drain', onClose: () => this.setState({drain:false}),
-        footer:h(DW.Button, {variant:'primary'}, 'Review plan')},
+        footer:h(DW.Button, {variant:'primary'}, 'Review connection')},
         h('div', {style:{display:'grid', gap:16, width:'100%', maxWidth:'calc(100vw - 48px)'}},
-          h(DW.Button, {}, 'OTLP · gRPC · otel.example.com'), h(DW.Button, {icon:'plus'}, 'New connection'),
+          h(DW.Button, {icon:'plus'}, 'New connection'),
+          h(DW.TextField, {label:'Connection name', value:'datadog', onChange:() => {}}),
+          // Providers: Loki, Grafana Cloud · Loki, OTLP · HTTP, OTLP · gRPC, Grafana Cloud · OTLP, Honeycomb, New Relic, Axiom,
+          // Datadog, Syslog over TLS, Better Stack, Papertrail, JSON lines. Each fills the parts of its kind:
+          //   Datadog: Site (picker) and API key. Syslog: Host, Port, CA under More; Better Stack adds Source token.
+          //   JSON lines: URL, Header name and value, Signing secret.
+          h(DW.Button, {}, 'Provider · Datadog'),
+          h(DW.Button, {}, 'Site · EU · datadoghq.eu'),
+          h(DW.TextField, {label:'API key', type:'password', value:'', hint:'Paste a key that can only send.', onChange:() => {}}),
+          h('span', {style:{color:'var(--ink-muted)'}}, 'Check passed'),
           h(DW.Switch, {checked:true, label:'Logs', onChange:() => {}}),
           h(DW.Switch, {checked:true, label:'Metrics', description:'CPU, memory and health of each app', onChange:() => {}}),
-          h('span', {style:{color:'var(--ink-muted)'}}, 'About 740 series from 3 servers: 420 for hosts, 320 for apps.'),
+          h('span', {style:{color:'var(--ink-muted)'}}, 'About 740 series from 3 servers: 420 for hosts, 320 for apps. Datadog bills these as about 740 custom metrics.'),
           h(DW.Button, {}, 'shop / production'), h(DW.Button, {}, 'Minimum level · Info'),
           h('details', {}, h('summary', {}, 'More'), 'Pace per server · 1 MiB/s'),
           'Values Dockwell knows are secret are masked. Anything else an app prints is sent as printed.')),
+      // Syslog's sheet adds one line under the check: "Syslog has no receipt. Lines in flight when the connection drops can be lost."
       git: [
         card('GitHub', true, h(React.Fragment, null, 'GitHub app on ', code('acme'), ' · 23 repositories')),
         card('GitLab', false, 'Deploy from gitlab.com or your own GitLab.'),

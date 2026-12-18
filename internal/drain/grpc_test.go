@@ -25,7 +25,7 @@ func metricsBatch(t *testing.T) *Batch {
 	t.Helper()
 	b := NewBatch(&Memory{}, false)
 	t.Cleanup(b.Close)
-	b.ResetMetrics()
+	b.ResetMetrics(FormatOTLP)
 	points := []otlpPoint{{Series: cpuUse, Value: 1, Max: 1}}
 	if !b.AppendGroup(1_800_000_000, [][2]string{{"host.name", "web-2"}}, points, 2) {
 		t.Fatal("no room")

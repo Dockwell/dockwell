@@ -120,6 +120,8 @@ describe("the plan sheet", () => {
       }),
       create(PlanNoteSchema, { resource, reason: "drain_limits", names: ["otel.example.com", "1048576", "both"] }),
       create(PlanNoteSchema, { resource, reason: "drain_series", names: ["738", "3", "418", "320"] }),
+      create(PlanNoteSchema, { resource, reason: "drain_custom_metrics", names: ["738"] }),
+      create(PlanNoteSchema, { resource, reason: "drain_best_effort" }),
     ];
     renderSheet(
       { kind: "propose", summary: "Send metrics", edits: [] },
@@ -129,6 +131,10 @@ describe("the plan sheet", () => {
     expect(await within(sheet).findByText("2 servers send logs and metrics · nothing goes down")).toBeVisible();
     expect(within(sheet).getByText("Send logs and metrics to otel.example.com")).toBeVisible();
     expect(within(sheet).getByText("About 740 series from 3 servers: 420 for hosts, 320 for apps.")).toBeVisible();
+    // Datadog's bill, and syslog's best effort (ADR 0141 slice 3).
+    expect(within(sheet).getByText("Datadog bills these as about 740 custom metrics.")).toBeVisible();
+    expect(within(sheet).getByText("Syslog has no receipt.")).toBeVisible();
+    expect(within(sheet).getByText(/Lines in flight when the connection drops can be lost\./)).toBeVisible();
   });
 
   it("counts drain servers by ID and presents service and server names as text", async () => {

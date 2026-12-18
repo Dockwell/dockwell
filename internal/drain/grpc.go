@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/rand"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
@@ -22,6 +21,8 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 
 	r "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/drain/datadog"
+	"github.com/dockwell/dockwell/internal/drain/jsonl"
 	"github.com/dockwell/dockwell/internal/drain/otlp"
 	"github.com/dockwell/dockwell/internal/netguard"
 )
@@ -41,6 +42,13 @@ func GRPC(c *r.ConnectionSpec) bool { return c.GetOtlp().GetProtocol() == "grpc"
 // place of /v1/logs, or empty when the URL doesn't end so. Over gRPC it's the
 // collector's address, as for logs.
 func MetricsURL(c *r.ConnectionSpec) string {
+	switch {
+	case c.GetDatadog() != nil:
+		return datadog.SeriesURL(c.GetDatadog().GetSite())
+	case c.GetHttpsJson() != nil:
+		// One stream of lines, each with its type.
+		return c.GetHttpsJson().GetUrl()
+	}
 	o := c.GetOtlp()
 	if o == nil {
 		return ""
@@ -466,11 +474,11 @@ func next(b []byte) (protowire.Number, []byte, []byte, bool) {
 	return n, value, b[size:], true
 }
 
-// ResetMetrics empties the batch for metric groups. The first time, it
-// reserves the index of each group's weight, which a batch of logs never
-// needs; false says the budget has no room for it.
-func (b *Batch) ResetMetrics() bool {
-	b.Reset(false, false)
+// ResetMetrics empties the batch for metric groups in a format. The first
+// time, it reserves the index of each group's weight, which a batch of logs
+// never needs; false says the budget has no room for it.
+func (b *Batch) ResetMetrics(f Format) bool {
+	b.Reset(f, false)
 	if b.mem == nil {
 		return false
 	}
@@ -486,9 +494,27 @@ func (b *Batch) ResetMetrics() bool {
 }
 
 // AppendGroup adds one resource's points for the minute that starts at at
-// (Unix seconds). It refuses a group that doesn't fit, before writing it.
+// (Unix seconds), in the batch's format. It refuses a group that doesn't fit,
+// before writing it.
 func (b *Batch) AppendGroup(at int64, resource [][2]string, points []otlp.Point, weight int) bool {
-	if b.mem == nil || !b.Metrics || b.Len() >= b.records || otlp.Bound(resource, points) > min(MaxPayload, b.size)-128-len(b.raw) {
+	if b.mem == nil || !b.Metrics || b.Len() >= b.records {
+		return false
+	}
+	var bound int
+	var host string
+	var tags [][2]string
+	switch b.Format {
+	case FormatDatadog:
+		host, tags = splitHost(resource)
+		bound = 1 + datadog.SeriesSize(host, tags, points)
+	case FormatJSONL:
+		bound = jsonl.MetricsSize(resource, points)
+	case FormatOTLP:
+		bound = otlp.Bound(resource, points)
+	default:
+		return false
+	}
+	if bound > min(MaxPayload, b.size)-128-len(b.raw) {
 		return false
 	}
 	if b.raw == nil {
@@ -497,14 +523,38 @@ func (b *Batch) AppendGroup(at int64, resource [][2]string, points []otlp.Point,
 	if b.ends == nil {
 		b.ends = make([]int, 0, b.records)
 	}
-	b.raw = otlp.AppendResourceMetrics(b.raw, uint64(at+60)*uint64(time.Second), resource, points) //nolint:gosec // a minute after 1970
-	total := int32(min(weight, 1<<20))                                                             //nolint:gosec // a group's points
+	end := uint64(at+60) * uint64(time.Second) //nolint:gosec // a minute after 1970
+	switch b.Format {
+	case FormatDatadog:
+		if len(b.raw) > 0 {
+			b.raw = append(b.raw, ',')
+		}
+		b.raw = datadog.AppendSeries(b.raw, at+60, host, tags, points)
+	case FormatJSONL:
+		b.raw = jsonl.AppendMetrics(b.raw, int64(end), resource, points) //nolint:gosec // a minute after 1970
+	default:
+		b.raw = otlp.AppendResourceMetrics(b.raw, end, resource, points)
+	}
+	total := int32(min(weight, 1<<20)) //nolint:gosec // a group's points
 	if n := len(b.weights); n > 0 {
 		total += b.weights[n-1]
 	}
 	b.ends = append(b.ends, len(b.raw))
 	b.weights = append(b.weights, total)
 	return true
+}
+
+// splitHost takes host.name out of a resource: Datadog's series name their
+// host as a resource, and carry the rest as tags.
+func splitHost(resource [][2]string) (string, [][2]string) {
+	for i, a := range resource {
+		if a[0] == "host.name" {
+			tags := make([][2]string, 0, len(resource)-1)
+			tags = append(tags, resource[:i]...)
+			return a[1], append(tags, resource[i+1:]...)
+		}
+	}
+	return "", resource
 }
 
 // Host is what a server's metric resource says of it. ID, Arch and OS are
@@ -530,7 +580,11 @@ func (h Host) Attributes(res Resource) [][2]string {
 	return out
 }
 
-// checkMetrics sends one gauge point, dockwell.check, with a random ID.
+// checkMetrics sends one gauge point, dockwell.check, with the same
+// attributes every time: a backend that keeps or bills a series for each
+// name and attribute set, as Datadog does, holds one for a drain's checks
+// however many run. The check's own ID goes with its log record, which
+// makes no series.
 func (s *Sender) checkMetrics(ctx context.Context) Result {
 	if MetricsURL(s.Spec) == "" {
 		return Result{Code: "metrics_url"}
@@ -545,10 +599,10 @@ func (s *Sender) checkMetrics(ctx context.Context) Result {
 		return Result{Code: "limit"}
 	}
 	defer b.Close()
-	if !b.ResetMetrics() {
+	if !b.ResetMetrics(FormatOf(s.Spec)) {
 		return Result{Code: "limit"}
 	}
-	p := []otlp.Point{{Series: &otlp.Series{Name: "dockwell.check", Unit: "1", Attributes: [][2]string{{"dockwell.check", rand.Text()}}}, Value: 1, Max: 1}}
+	p := []otlp.Point{{Series: &otlp.Series{Name: "dockwell.check", Unit: "1", Attributes: [][2]string{{"dockwell.check", "true"}}}, Value: 1, Max: 1}}
 	if !b.AppendGroup(time.Now().Unix()/60*60, [][2]string{{"service.name", "dockwell.check"}}, p[:1], 2) {
 		return Result{Code: "limit"}
 	}

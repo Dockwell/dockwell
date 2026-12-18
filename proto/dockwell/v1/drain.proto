@@ -11,7 +11,7 @@ import "google/api/annotations.proto";
 service DrainService {
   option (dockwell.v1.nouns) = {
     name: "drains"
-    help: "Send selected services' container logs and metrics to Loki or OTLP."
+    help: "Send selected services' container logs and metrics to Loki, OTLP, Datadog, syslog or JSON lines."
   };
   // ListDrains lists the log destinations you can manage.
   rpc ListDrains(ListDrainsRequest) returns (ListDrainsResponse) {
@@ -149,6 +149,9 @@ message DrainMetrics {
   string code = 5;
   // Series in the last minute sent.
   uint32 series = 6;
+  // Data points dropped before sending, as past the endpoint's time limits:
+  // Datadog takes points up to an hour old and ten minutes ahead.
+  uint64 too_old = 7;
 }
 
 // DrainCounts counts delivery outcomes for a source since it was enabled.
@@ -162,4 +165,7 @@ message DrainCounts {
   uint64 gaps = 7;
   int64 gap_start = 8;
   int64 gap_end = 9;
+  // Lines dropped before sending, as past the endpoint's time limit: Datadog
+  // takes logs up to 18 hours old.
+  uint64 too_old = 10;
 }

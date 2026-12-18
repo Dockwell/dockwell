@@ -38,6 +38,9 @@ type metricsCheckpoint struct {
 	Last           int64
 	Sent, Rejected map[string]uint64
 	Lost           uint64
+	// TooOld counts the points dropped before sending as past the
+	// endpoint's time limits, by source.
+	TooOld map[string]uint64 `json:",omitempty"`
 }
 
 func (p *metricsCheckpoint) load(path string, approval int64) error {
@@ -63,6 +66,9 @@ func (p *metricsCheckpoint) load(path string, approval int64) error {
 	}
 	if p.Rejected == nil {
 		p.Rejected = map[string]uint64{}
+	}
+	if p.TooOld == nil {
+		p.TooOld = map[string]uint64{}
 	}
 	return nil
 }
@@ -106,6 +112,9 @@ type healthStates interface {
 }
 
 type metricsRun struct {
+	// clock is the time the endpoint's limits are checked by: time.Now, or a
+	// test's.
+	clock   func() time.Time
 	d       *drainManager
 	g       drain.Grant
 	sender  *drain.Sender
@@ -374,12 +383,13 @@ func (m *metricsRun) sample(s sampling.Sample) drain.Sample {
 				o.Dropped[0] += c.GetFiltered()
 				o.Dropped[1] += c.GetCut()
 				o.Dropped[2] += c.GetRejected()
+				o.Dropped[3] += c.GetTooOld()
 				o.Dropped[4] += c.GetAmbiguous()
 				o.Dropped[5] += c.GetGaps()
 			}
 		} else {
 			m.mu.Lock()
-			o.Sent, o.Dropped[2], o.Dropped[6] = m.p.Sent[src], m.p.Rejected[src], m.p.Lost
+			o.Sent, o.Dropped[2], o.Dropped[3], o.Dropped[6] = m.p.Sent[src], m.p.Rejected[src], m.p.TooOld[src], m.p.Lost
 			m.mu.Unlock()
 		}
 		out.Own = append(out.Own, o)
@@ -597,7 +607,17 @@ func (m *metricsRun) send(ctx context.Context) bool {
 	m.lock.Lock()
 	defer m.lock.Unlock()
 	m.mu.Lock()
-	if !m.batch.ResetMetrics() {
+	if m.tooOld(m.now()) {
+		if !m.settle(0) {
+			m.mu.Unlock()
+			return false
+		}
+		if len(m.buf.Minutes) == 0 {
+			m.mu.Unlock()
+			return true
+		}
+	}
+	if !m.batch.ResetMetrics(drain.FormatOf(m.g.Connection)) {
 		m.code, m.next = "limit", time.Now().Add(5*time.Second)
 		m.mu.Unlock()
 		return true
@@ -621,6 +641,8 @@ fill:
 		minute := m.buf.Minutes[0]
 		if minute.Sent < len(minute.Groups) {
 			m.p.Rejected[m.groupSource(&minute.Groups[minute.Sent])] += uint64(minute.Points(minute.Sent, minute.Sent+1)) //nolint:gosec // positive
+			// The minute goes out without it, and says so.
+			minute.Short = true
 		}
 		minute.Sent++
 		defer m.mu.Unlock()
@@ -639,9 +661,94 @@ fill:
 	return m.settle(done)
 }
 
+func (m *metricsRun) now() time.Time {
+	if m.clock != nil {
+		return m.clock()
+	}
+	return time.Now()
+}
+
+// tooOld drops, before they're sent, the minutes past the endpoint's time
+// limits, counting their points as TOO_OLD: Datadog takes points up to an
+// hour old and ten minutes ahead (ADR 0141 section 5). It says whether it
+// dropped any. The caller holds mu.
+func (m *metricsRun) tooOld(now time.Time) bool {
+	if m.g.Connection.GetDatadog() == nil {
+		return false
+	}
+	oldest, latest := now.Add(-drain.DatadogPointAge).Unix(), now.Add(drain.DatadogPointAhead).Unix()
+	dropped := false
+	for _, minute := range m.buf.Minutes {
+		// A point's time is its minute's end.
+		if at := minute.At + 60; minute.Busy || at >= oldest && at <= latest {
+			continue
+		}
+		for gi := minute.Sent; gi < len(minute.Groups); gi++ {
+			m.p.TooOld[m.groupSource(&minute.Groups[gi])] += uint64(minute.Points(gi, gi+1)) //nolint:gosec // positive
+		}
+		minute.Sent, dropped = len(minute.Groups), true
+	}
+	return dropped
+}
+
+// expire drops the leading groups of lo to hi whose minute is past the
+// endpoint's time limits, counting their points as TOO_OLD, and says how
+// many. The groups come oldest first, so those expired are the head.
+func (m *metricsRun) expire(lo, hi int) int {
+	if m.g.Connection.GetDatadog() == nil {
+		return 0
+	}
+	now := m.now()
+	oldest, latest := now.Add(-drain.DatadogPointAge).Unix(), now.Add(drain.DatadogPointAhead).Unix()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, r := range m.refs[lo:hi] {
+		if at := r.minute + 60; at >= oldest && at <= latest {
+			break
+		}
+		m.p.TooOld[r.source] += uint64(r.weight) //nolint:gosec // a group's points
+		n++
+	}
+	return n
+}
+
+// nextExpired is the first of the groups lo to hi past the endpoint's time
+// limits, or -1.
+func (m *metricsRun) nextExpired(lo, hi int) int {
+	if m.g.Connection.GetDatadog() == nil {
+		return -1
+	}
+	now := m.now()
+	oldest, latest := now.Add(-drain.DatadogPointAge).Unix(), now.Add(drain.DatadogPointAhead).Unix()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := lo; i < hi; i++ {
+		if at := m.refs[i].minute + 60; at < oldest || at > latest {
+			return i
+		}
+	}
+	return -1
+}
+
 // deliver sends groups lo to hi, and splits a refusal for good once. It
 // returns how many leading groups are done with, sent or refused.
 func (m *metricsRun) deliver(ctx context.Context, lo, hi int, split bool) (int, bool) {
+	// The point limits are checked before every send, a refusal's halves
+	// included, as its wait can take a minute past them.
+	if lo += m.expire(lo, hi); lo == hi {
+		return hi, true
+	}
+	// Every group is checked, against both limits: a group past them further
+	// on, as a clock set back puts the newest minutes ahead, goes as the head
+	// of a range of its own.
+	if at := m.nextExpired(lo, hi); at > lo {
+		done, ok := m.deliver(ctx, lo, at, split)
+		if !ok || done < at {
+			return done, ok
+		}
+		return m.deliver(ctx, at, hi, split)
+	}
 	res := m.sender.Send(ctx, m.batch, lo, hi, m.attempt)
 	switch {
 	case res.Auth:
@@ -791,14 +898,17 @@ func (m *metricsRun) publish() {
 	case code == "sending" && time.Now().Before(m.shortTo):
 		code = "limit"
 	}
-	var sent, rejected uint64
+	var sent, rejected, old uint64
 	for _, n := range m.p.Sent {
 		sent += n
 	}
 	for _, n := range m.p.Rejected {
 		rejected += n
 	}
-	st := &v.DrainMetrics{Sent: sent, Rejected: rejected, LostMinutes: m.p.Lost, LastMinute: m.p.Last, Code: code, Series: m.series}
+	for _, n := range m.p.TooOld {
+		old += n
+	}
+	st := &v.DrainMetrics{Sent: sent, Rejected: rejected, LostMinutes: m.p.Lost, LastMinute: m.p.Last, Code: code, Series: m.series, TooOld: old}
 	m.mu.Unlock()
 	m.d.mu.Lock()
 	defer m.d.mu.Unlock()

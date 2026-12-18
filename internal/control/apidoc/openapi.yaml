@@ -19057,6 +19057,12 @@ components:
                     $ref: '#/components/schemas/ConnectionOtlp'
                 loki:
                     $ref: '#/components/schemas/ConnectionLoki'
+                datadog:
+                    $ref: '#/components/schemas/ConnectionDatadog'
+                syslog:
+                    $ref: '#/components/schemas/ConnectionSyslog'
+                httpsJson:
+                    $ref: '#/components/schemas/ConnectionHttpsJson'
                 name:
                     type: string
                     description: |-
@@ -19100,6 +19106,14 @@ components:
                         - $ref: '#/components/schemas/ConnectionCustomCheck'
                     description: A Custom check as typed, with no connection values
                         sent to it.
+                drainSources:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        What a drain on this connection would send, for a drain connection: its
+                         check sends what the drain sends, a metric point alone for a drain of
+                         metrics. Empty means container logs.
             description: CheckConnectionRequest is a connection to check, as typed,
                 or a saved one again.
         CheckConnectionResponse:
@@ -20821,6 +20835,38 @@ components:
                     type: integer
                     format: uint32
             description: ConnectionCustomTCP is the host and port of a TCP check.
+        ConnectionDatadog:
+            type: object
+            properties:
+                site:
+                    type: string
+                    description: |-
+                        The site: datadoghq.com, us3.datadoghq.com, us5.datadoghq.com,
+                         datadoghq.eu, ap1.datadoghq.com, ap2.datadoghq.com or ddog-gov.com.
+                apiKey:
+                    type: string
+                    description: An API key, sent as DD-API-KEY and never logged.
+            description: ConnectionDatadog sends logs and metrics to Datadog's intake
+                for a site.
+        ConnectionHttpsJson:
+            type: object
+            properties:
+                url:
+                    type: string
+                    description: Where it posts, an HTTPS URL.
+                header:
+                    type: string
+                    description: A header that signs in, such as Authorization.
+                value:
+                    type: string
+                    description: That header's value.
+                secret:
+                    type: string
+                    description: What signs each body, in a Dockwell-Signature header.
+                        Empty signs nothing.
+            description: |-
+                ConnectionHttpsJson posts logs and metrics as JSON lines over HTTPS, each body
+                 signed as a webhook is (docs/webhooks.md).
         ConnectionInfo:
             type: object
             properties:
@@ -20828,6 +20874,14 @@ components:
                     type: array
                     items:
                         type: string
+                drainHeader:
+                    type: string
+                    description: |-
+                        For a JSON lines drain connection, to an admin: the header that signs in,
+                         empty for none, and whether it signs each body. They say which secrets
+                         Change key asks for.
+                drainSigns:
+                    type: boolean
                 id:
                     type: string
                     description: Its resource's ID, and its name, such as "outline-uploads".
@@ -20844,6 +20898,9 @@ components:
                         - LINK_KIND_CUSTOM
                         - LINK_KIND_OTLP
                         - LINK_KIND_LOKI
+                        - LINK_KIND_DATADOG
+                        - LINK_KIND_SYSLOG
+                        - LINK_KIND_HTTPS_JSON
                     type: string
                     description: What kind of thing it reaches.
                     format: enum
@@ -21151,6 +21208,12 @@ components:
                     $ref: '#/components/schemas/ConnectionOtlp'
                 loki:
                     $ref: '#/components/schemas/ConnectionLoki'
+                datadog:
+                    $ref: '#/components/schemas/ConnectionDatadog'
+                syslog:
+                    $ref: '#/components/schemas/ConnectionSyslog'
+                httpsJson:
+                    $ref: '#/components/schemas/ConnectionHttpsJson'
                 displayName:
                     type: string
                     description: What the panel calls it, such as "Outline's uploads".
@@ -21162,6 +21225,9 @@ components:
                         - LINK_KIND_CUSTOM
                         - LINK_KIND_OTLP
                         - LINK_KIND_LOKI
+                        - LINK_KIND_DATADOG
+                        - LINK_KIND_SYSLOG
+                        - LINK_KIND_HTTPS_JSON
                     type: string
                     description: What kind of thing it reaches.
                     format: enum
@@ -21220,6 +21286,35 @@ components:
                  Dockwell keeps its secrets encrypted, and sends them only to the servers that run
                  an app linked to it. See
                  docs/adr/0099-every-kind-of-thing-an-app-needs-met-the-same-three-ways.md.
+        ConnectionSyslog:
+            type: object
+            properties:
+                host:
+                    type: string
+                    description: The receiver's host, such as logs.example.com.
+                port:
+                    type: integer
+                    description: Its TLS port, such as 6514.
+                    format: uint32
+                ca:
+                    type: string
+                    description: A PEM CA to trust in place of the public roots, for
+                        a receiver of your own.
+                token:
+                    type: string
+                    description: |-
+                        A token the provider reads from structured data, such as Better Stack's
+                         source token. Empty sends none.
+                tokenElement:
+                    type: string
+                    description: The structured data element the token goes in, such
+                        as logtail@11993.
+                tokenParam:
+                    type: string
+                    description: The token's parameter, such as source_token.
+            description: |-
+                ConnectionSyslog sends RFC 5424 records over TLS, framed as RFC 5425 says. It
+                 has no receipt, so delivery is best effort.
         ConnectionUse:
             type: object
             properties:
@@ -26412,6 +26507,11 @@ components:
                     type: string
                 gapEnd:
                     type: string
+                tooOld:
+                    type: string
+                    description: |-
+                        Lines dropped before sending, as past the endpoint's time limit: Datadog
+                         takes logs up to 18 hours old.
             description: DrainCounts counts delivery outcomes for a source since it
                 was enabled.
         DrainEvent:
@@ -26484,6 +26584,11 @@ components:
                     type: integer
                     description: Series in the last minute sent.
                     format: uint32
+                tooOld:
+                    type: string
+                    description: |-
+                        Data points dropped before sending, as past the endpoint's time limits:
+                         Datadog takes points up to an hour old and ten minutes ahead.
             description: DrainMetrics counts a server's metric minutes for a drain
                 since it started there.
         DrainSeries:
@@ -33085,6 +33190,9 @@ components:
                         - LINK_KIND_CUSTOM
                         - LINK_KIND_OTLP
                         - LINK_KIND_LOKI
+                        - LINK_KIND_DATADOG
+                        - LINK_KIND_SYSLOG
+                        - LINK_KIND_HTTPS_JSON
                     type: string
                     description: What kind of thing it reaches. Unset is a database,
                         of its engine.

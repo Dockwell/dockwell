@@ -991,7 +991,7 @@ func session(ctx context.Context, cfg Config) (err error) {
 		}
 	}
 	if cfg.drains != nil {
-		hello.Drains = &agentv1.DrainCapabilities{Kinds: []string{"loki", "otlp", "otlp-grpc"}, Sources: []string{drain.SourceLogs, drain.SourceContainerMetrics, drain.SourceHostMetrics}, Budget: drain.Budget}
+		hello.Drains = &agentv1.DrainCapabilities{Kinds: []string{"loki", "otlp", "otlp-grpc", "datadog", "syslog", "https_json"}, Sources: []string{drain.SourceLogs, drain.SourceContainerMetrics, drain.SourceHostMetrics}, Budget: drain.Budget}
 	}
 	hello.KeepsControlBackups = cfg.Dir != ""
 	hello.DownloadsBackups = cfg.Backups != nil && cfg.Files != nil
