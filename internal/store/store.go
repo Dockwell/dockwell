@@ -356,9 +356,10 @@ func (db *DB) Close() error {
 
 // Tx is a transaction. Its methods are the store's queries.
 type Tx struct {
-	tx      *sql.Tx
-	dialect *dialect
-	db      *DB
+	exportErr error
+	tx        *sql.Tx
+	dialect   *dialect
+	db        *DB
 	// recorded is set once a write records an audit event; nil in a read.
 	recorded *bool
 	// opener is the DB's, when it has one.
@@ -439,7 +440,11 @@ func (db *DB) Update(ctx context.Context, fn func(*Tx) error) error {
 func (db *DB) writeTx(ctx context.Context, fn func(*Tx) error) error {
 	var recorded bool
 	err := db.update(ctx, func(tx *sql.Tx) error {
-		return fn(&Tx{tx: tx, dialect: db.dialect, db: db, recorded: &recorded, opener: db.openerNow()})
+		t := &Tx{tx: tx, dialect: db.dialect, db: db, recorded: &recorded, opener: db.openerNow()}
+		if err := fn(t); err != nil {
+			return err
+		}
+		return t.exportErr
 	})
 	if err == nil && recorded {
 		db.recorded.fire()

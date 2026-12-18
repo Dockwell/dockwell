@@ -57,7 +57,7 @@ A drain sends one or more **sources**, each a kind of record from one place:
 | Containers Dockwell didn't make | Each agent | A line, as container logs | Install | 4c |
 | Ingress access logs | Each agent that runs an ingress | A request: host, method, path, status, size, duration, the upstream, the client's address | Install | 4a |
 | Activity | The control plane | An event as the timeline has it (`Event`) | Install | 4b |
-| Audit log | The control plane | An audit event as `ListAuditEvents` returns it | The owner, in a session | 4b, see open question 1 |
+| Audit log | The control plane | An audit event as `ListAuditEvents` returns it | The owner, in a session | 4b |
 
 - **Container logs come first.** They're what people go to a log store for, every PRD persona has them, and they hold the hardest problems: volume, secrets and permissions.
 - **No traces.** Dockwell makes none, and an app that does sends them itself.
@@ -536,20 +536,20 @@ And, by what the drain reads:
     - `DrainGrant` 774, the control plane's renewal of each drain's grant on this server, with its expiry.
   - The drain itself travels in `DesiredResource` as any resource does, with no new field. Its replica-identity key is a sealed field of `DrainSpec`, made by the plan that creates the drain and never shown.
   - The binding records and the history of secret values are the agent's own files, with no wire message.
-- **Migration.** Slices 1 to 3 add none: drains and connections are resources, health is in memory, and positions, bindings and the masking history are agents' files. Slice 4b takes the next number after main's (0089 today) for the control plane's export outbox. Activity isn't one table: its events come from `audit_events` and from `changes`, and `UpdateEvent` rewrites an audit row after it was written. A sequence on inserts alone would miss both, so:
+- **Migration.** Slices 1 to 3 add none: drains and connections are resources, health is in memory, and positions, bindings and the masking history are agents' files. Slice 4b uses migration 0089 for the control plane's export outbox. Activity isn't one table: its events come from `audit_events` and from `changes`, and `UpdateEvent` rewrites an audit row after it was written. A sequence on inserts alone would miss both, so:
   - **`drain_exports`** holds one entry for every mutation of something a control-plane drain exports:
     - an audit event inserted;
     - an audit event rewritten by `UpdateEvent`;
-    - each change of a `changes` row that Activity shows, such as a change being proposed, applied, failing or undone.
+    - each change of state Activity shows, such as a change being proposed, applied, failing or undone, and updates to its CI deploy origin and status.
 
-    Each entry is written in the same transaction as the mutation, by the store's one hook for each, so no path writes the one without the other.
+    Each transition is written in the same transaction as the mutation. Step progress marks the change in `drain_progress` in that transaction. The next sender turn samples its latest progress, unless a transition already included it.
   - **Content is immutable.** An entry holds the record as it will be sent: the `Event`, or the audit event, as it stood after that mutation, with the ID of what it's about and whether it's new or a rewrite. A later rewrite is a later entry, never an edit of an earlier one, so what was sent and what's owed never disagree.
   - **Ordered.** Each entry's `seq` is given under the store's one writer (SQLite's, and Postgres's advisory write lock, as ADR 0065's writes use), so `seq` is commit order, with no gap a later commit fills.
   - **Written only while it's needed.** Entries are written only while at least one control-plane drain exists. A new drain starts at the sequence's end, written before its first send.
-  - **`drain_positions`** (drain, the last `seq` accepted, time) holds each drain's place, written after each accepted batch.
-  - **Pruning.** An entry goes once every drain has passed it. One older than 30 days goes regardless. A drain still behind it then counts the exact number of entries it lost, from the `seq` numbers.
+  - **`drain_positions`** holds each drain’s place per source, including its run, epoch, last settled `seq`, time and health. The sender saves it before sending and after each receipt.
+  - **Pruning.** An entry goes once every drain has passed it. One older than 30 days goes regardless. A drain still behind it then counts the exact number of entries it lost, from the source ordinals.
   - **One sender, fenced.** A lease row names the sending control plane and an epoch, which goes up each time another takes the lease. Every write to `drain_positions` carries the epoch, and is refused if the epoch moved. So a control plane that lost the lease, and doesn't know yet, can send a batch twice, but can't move a position or skip entries.
-  - **Restarts.** A restart, or a new sender, reads on from `drain_positions`, so a batch in flight at the stop is sent again: at least once, with each entry's `seq` as its `log.record.uid`.
+  - **Restarts.** A restart, or a new sender, reads on from `drain_positions`, so a batch in flight at the stop is sent again: at least once, with the same stored `log.record.uid`. New entries use independent ULIDs because a restore can reuse sequence numbers.
 - **The agent build** gains `internal/drain` (sources, positions, batching, pace, the budget and masking) and `internal/drain/otlp`, `loki`, `datadog`, `syslog` and `jsonl` (encoders):
   - **No OpenTelemetry SDK and no generated OTLP types.** `internal/drain/otlp` writes OTLP's protobuf with `protowire` from Go structs of its own, so the agent registers no OTLP descriptors. The agent's own protocol's descriptors already hold about 2.1 MB live (ADR 0060). Tests check its bytes against `go.opentelemetry.io/proto/otlp`, which only tests import.
   - **OTLP over gRPC is gRPC's framing over the standard library's HTTP/2,** in `internal/drain`: the batch's reserved bytes behind the 5-byte prefix, compressed by the shared Huffman-only writer, with the status read from the trailers and `partial_success` from the one response message, inflated within a 64 KiB reservation when a server answers in gzip. connect's gRPC client was the plan, but it marshals each message into buffers of its own pool and compresses with default-level gzip writers of its own, neither within section 5's budget. The agent links no new package or module for it.
@@ -719,18 +719,13 @@ Each slice ships alone and leaves nothing half done.
        - a read: `ServerReadBytes` (72 KiB), taken while the reading lock is held, as masking's is, so it never adds to the peak (`TestServerReadsFit`);
        - a rotation scan: `RotationBytes` (32 KiB), at most `MaxRotationEntries` (1,024) entries and `MaxRotated` (8) rotations;
        - a check of the access log: `AccessConfigRead` (8 KiB) a part of Caddy's config, `AccessCheckBytes` (64 KiB) the check.
-5. **Slice 4b: Activity and the audit log, from the control plane.**
-   - What it does:
-     - the control plane's export outbox, written with every exported mutation, and its fenced sender;
-     - the permissions table's last rows: Activity an install admin's, the audit log the owner's.
-   - Migration: `drain_exports`, `drain_positions` and the sender's lease, main's next number.
-   - Tests:
-     - an entry for each audit insert, each `UpdateEvent` rewrite and each change transition Activity shows, written or rolled back with it;
-     - a rewrite sent as a new entry, with the earlier one unchanged;
-     - the outbox's order under concurrent writes, its restart, and a sender that lost its lease unable to move a position, on SQLite and Postgres;
-     - pruning at 30 days counting a lagging drain's exact loss;
-     - an Activity-only drain placed on no server;
-     - the owner-only audit source refused to an admin and to every token.
+5. **Slice 4b as built. Activity and the audit log from the control plane.**
+   - Migration 0089 adds the tables in section 9. The store’s `exportMutation` records inserts, rewrites and changes in the writer transaction. The full build uses the timeline and audit projections to freeze each subscribed source’s protobuf JSON. An undo also updates the original change’s Activity record. A store write error aborts the transaction. A projection error produces a cut record with only the subject ID, kind and a fixed message. The sender samples up to 16 pending changes per turn, oldest first. A new Activity run first settles outstanding samples for the previous subscribers, so the new run receives no earlier progress.
+   - `drain_sender` holds the commit-ordered tail and a 45-second lease. `drain_runs` captures that tail when a source starts. The sender renews about every 15 seconds. Editing pace keeps the run. Editing a connection fences sends and preserves the backlog until reapproval. Pausing the drain, removing it or the source, or selecting another connection ends the run. `drain_streams` keeps each source’s last sequence, ordinal and cumulative bytes so pruning leaves exact counts even when sources interleave or the entire outbox is empty.
+   - One worker visits each ready source in turn. It reads up to 128 rows by indexed sequence and builds one batch. In addition to the shared batch, worker, protocol and compression reservations it charges two 256 KiB fields for the SQL payload and its copy before reading. SQL withholds larger bodies, counted as cut. Backoff and idle time hold no batch. Each source gets an equal share of the pace. The log time is when the outbox entry was written. The UID is generated and stored with it.
+   - Every attempt checks the lease and run. Every checkpoint checks them under the store writer. Pruning takes prefixes of up to 512 entries per source. A gap counts the missing source ordinals. A dated warning lasts a day. **Raise pace** opens the sheet only while behind. The warning alone never triggers an alert. The existing status list uses an empty server ID for each control source. Failures feed the drain alert, and state transitions write `drain.failing`, `drain.losing` and `drain.recovered` with the checkpoint. A loss episode ends when that source catches up. Health and alert events for a drain with the audit source carry an immutable owner-only marker in `drain_owner_events`. They stay out of Activity exports and shared alert channels.
+   - The sheet splits a mixed selection into two edits on one connection. It reopens unambiguous pairs by scoped name and connection, keeping both base revisions. Only the agent drain grants that connection to its reviewed servers. The control server checks and sends through the same netguard policy and protocol code. An install admin can export Activity. Only an owner session can export the audit log, with a passkey on approval. This also covers removing the source or changing its connection.
+   - SQLite and Postgres tests exercise the upgrade from 0088, mutation rollback, concurrent writers, restart, in-flight takeover and exact pruning loss. A writer guard checks production SQL paths. RPC tests cover role changes, tokens and passkey approval. The panel flow applies both drains together and checks the journal, Activity and audit records at the receiver.
 6. **Slice 4c: containers Dockwell didn't make, from each agent.** Moved out of 4a after three review rounds found new cases in the same mechanism (a container's eligibility over time); this is the simpler design. Its 4a code is on the branch `t3/0141-drains-4c-wip`.
    - What it does:
      - the source `unmanaged-logs`, read as a service's containers are, with no matcher, at most 32 on a server, by name; the plan and the sheet say their lines go unmasked.
@@ -744,7 +739,7 @@ Each slice ships alone and leaves nothing half done.
 
 ### Open questions
 
-1. **The audit log as a source, and the edition.** The PRD gives Organization "unlimited audit retention and export", while [ADR 0047](0047-the-audit-log-for-a-person.md) exports everything in Community until packaging is decided. A drain of the audit log is an export. Recommendation: build it in slice 4b as the owner's, unrestricted, and let the packaging decision's own record settle the edition, as ADR 0047 does.
+1. **Resolved in slice 4b.** The owner can export the audit log without an edition restriction, as in [ADR 0047](0047-the-audit-log-for-a-person.md). The packaging decision’s own record will settle the edition.
 2. **A disk spool.** This record keeps none. If people lose logs to rotation during long outages, a bounded spool (say 256 MiB a server, beside ADR 0025's archive) can come later, behind the same positions.
 3. **Resolution finer than a minute.** The loop samples every 10 s. Recommendation: offer 10 s for host metrics only, once asked, as it sextuples series points and Datadog's bill.
 4. **Masking by pattern** (card numbers, emails, tokens of known shapes). Recommendation: keep it out. A pattern is a promise Dockwell can't keep, and a cost on every line. A collector a person runs can do it.
@@ -786,6 +781,6 @@ Each slice ships alone and leaves nothing half done.
 - Exporting a project's logs needs write scope, a developer's role, reach and the logs grant. A protected environment's export needs a passkey, an admin's own included. Anything beyond a project is an install admin's, and journal sources are a session's only.
 - Metrics are sampled by the agent whether or not the control plane is connected.
 - The ingress gains an access log, written only while a drain wants it.
-- Every mutation of Activity and the audit log that a drain exports writes an outbox entry in its own transaction, which any later export can use.
+- Each exported transition writes an outbox entry in its transaction. Step updates coalesce until the next progress sample or state transition.
 - Drain probes and deliveries dial through one address policy, which refuses the server's own, Docker's, the mesh's and the control server's addresses, and sends nothing when it can't be built.
 - The PRD's Observe row is met with OpenTelemetry and Loki in slice 1 and Datadog in slice 3. Traces stay with the apps.

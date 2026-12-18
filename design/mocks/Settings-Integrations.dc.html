@@ -164,6 +164,14 @@ a{color:var(--link)}a:hover{text-decoration:underline}
 </div>
 </div>
 </article>
+<article style="display:grid; gap:8px; padding:12px 0; border-top:1px solid var(--line); min-width:0">
+<div><strong>history</strong> · Loki · logs.example.com · Activity · Audit log</div>
+<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap">
+<x-import component-from-global-scope="Dockwell.StatusBadge" status="degraded" label="12 records expired after 30 days. Last loss: Dec 17, 2026, 8:45 AM"></x-import>
+<!-- Offer Raise pace only with a backlog. -->
+<x-import component-from-global-scope="Dockwell.Button" size="sm" variant="secondary" onClick="{{openDrain}}">Manage</x-import>
+</div>
+</article>
 <!-- A server's own sources (ADR 0141 slice 4a), each state in this row's layout: "Some lines were lost to a journal vacuum" (down, Raise pace); "No system log to read" where a server keeps neither a journal nor /var/log/messages (degraded, Show server); "No ingress to log" (degraded, Show server). -->
 <!-- Syslog has no receipt, so its row says "best effort" after what it sends, and a dropped connection reads "Some lines may not have arrived" (degraded, no action). Datadog's rows read as OTLP's; a Datadog key refused reads "Key refused" with Change key. -->
 <!-- The metric states, each in this row's layout: "Container metrics need cgroup v2" (degraded, Show server), "Lost 12 minutes of metrics" (degraded, no action), "Clock 3 minutes ahead" or "behind" (degraded, Show server). -->
@@ -230,6 +238,10 @@ class Component extends DCLogic {
           h(DW.Switch, {checked:true, label:'Metrics', description:'CPU, memory and health of each app', onChange:() => {}}),
           // A drain for every project adds a server's own sources, each a switch, and the servers they're read on.
           h(DW.Switch, {checked:false, label:"Dockwell's own logs", description:'The agent and the control plane', onChange:() => {}}),
+          h(DW.Switch, {checked:true, label:'Activity', description:'Events from the control server', onChange:() => {}}),
+          // For other roles, disable the switch and add 'Only the owner can apply this with a passkey'.
+          h(DW.Switch, {checked:false, label:'Audit log', description:'Sign-ins and all other audited actions', onChange:() => {}}),
+          h('span', {}, 'Two drains share this connection, one for the control server and one for the agents.'),
           h(DW.Switch, {checked:true, label:'System log', description:'The journal, or /var/log/messages', onChange:() => {}}),
           h(DW.Switch, {checked:true, label:'Access logs', description:'A line for each request to the ingress', onChange:() => {}}),
           h(DW.Button, {}, 'Servers · pool:web · 3 servers'),

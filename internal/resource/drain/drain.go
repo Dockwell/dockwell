@@ -47,13 +47,21 @@ func (Type) Validate(m proto.Message) error {
 	}
 	// Kept in one order, so an unchanged drain plans nothing.
 	var sources []string
-	for _, known := range drain.AllSources {
+	for _, known := range slices.Concat(drain.AllSources, []string{drain.SourceActivity, drain.SourceAudit}) {
 		if slices.Contains(d.GetSources(), known) {
 			sources = append(sources, known)
 		}
 	}
 	if len(sources) != len(slices.Compact(slices.Sorted(slices.Values(d.GetSources())))) {
-		return errors.New("choose what to send: container logs or metrics, host metrics, Dockwell's own logs, the system log or access logs")
+		return errors.New("choose what to send: container logs or metrics, host metrics, Dockwell's own logs, the system log, access logs, Activity or the audit log")
+	}
+	if slices.ContainsFunc(sources, drain.ControlSource) {
+		if !drain.ControlOnly(sources) {
+			return errors.New("send Activity and the audit log in a separate drain on this connection")
+		}
+		if len(d.GetAllow()) != 0 || len(d.GetServers()) != 0 || d.GetServerSelector() != "" {
+			return errors.New("the control server sends these events. Leave out apps and servers")
+		}
 	}
 	d.Sources = sources
 	// The access log's options, with their defaults (ADR 0141 section 2),

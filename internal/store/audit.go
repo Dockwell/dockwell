@@ -12,6 +12,7 @@ import (
 // AuditFilter narrows the audit log as a person reads it. Each part that is
 // set must hold. See docs/adr/0047-the-audit-log-for-a-person.md.
 type AuditFilter struct {
+	IncludeOwnerEvents bool
 	// Since keeps what happened at or after it. Zero keeps everything.
 	Since time.Time
 	// ActorPrefixes keeps what actors whose names start with one of these
@@ -54,6 +55,9 @@ func (t *Tx) FileAccessUndo(ctx context.Context, eventID string) ([]byte, error)
 func (t *Tx) AuditEvents(ctx context.Context, f AuditFilter, before TimelineCursor, limit int) ([]Event, error) {
 	var w []string
 	var args []any
+	if !f.IncludeOwnerEvents {
+		w = append(w, "NOT EXISTS (SELECT 1 FROM drain_owner_events WHERE event_id=audit_events.id)")
+	}
 	if !f.Since.IsZero() {
 		w = append(w, "at >= ?")
 		args = append(args, millis(f.Since))

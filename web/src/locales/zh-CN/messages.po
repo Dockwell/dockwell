@@ -1803,6 +1803,9 @@ msgstr "登录了"
 msgid "Signed out other sessions"
 msgstr "退出了其他会话"
 
+msgid "Some records expired before {name} could send them"
+msgstr "部分记录在 {name} 发送前已过期"
+
 msgid "Some visitors public DNS sends to {target} may not reach {service}."
 msgstr "被公开 DNS 引向 {target} 的部分访问者可能无法访问 {service}。"
 
@@ -2111,8 +2114,14 @@ msgstr "{name} 在 {server} 上重新运行"
 msgid "{name} keeps changing on {server}"
 msgstr "{name} 在 {server} 上反复变化"
 
+msgid "{name} resumed sending records"
+msgstr "{name} 已恢复发送记录"
+
 msgid "{name} stopped running on {server}"
 msgstr "{name} 在 {server} 上停止运行"
+
+msgid "{name} stopped sending records"
+msgstr "{name} 已停止发送记录"
 
 msgid "{name} turned unhealthy on {server}"
 msgstr "{name} 在 {server} 上变为不健康"
@@ -4858,11 +4867,11 @@ msgstr "磁盘已满"
 msgid "Domain unpublished"
 msgstr "域名未发布"
 
+msgid "Drain failing"
+msgstr "转发失败"
+
 msgid "High memory use"
 msgstr "内存用量过高"
-
-msgid "Log forwarding failed"
-msgstr "日志转发失败"
 
 msgid "Restore test failed"
 msgstr "恢复测试失败"
@@ -17282,6 +17291,9 @@ msgstr "文件中的同名服务会替换它，文件未提到的服务会被删
 msgid "A service of the same name in the file replaces it."
 msgstr "文件中的同名服务会替换它。"
 
+msgid "Activity and the audit log"
+msgstr "动态和审计日志"
+
 msgid "Add a rule for any of these ports you want to keep open: {closes}."
 msgstr "如需保持以下端口开放，请添加允许规则：{closes}。"
 
@@ -18240,6 +18252,9 @@ msgstr "控制平面通过 DNS 证明 {path}。服务器上的密钥会从那里
 msgid "The control plane stays on its server: a drain moves apps, not the panel."
 msgstr "控制平面留在它的服务器上：排空只移动应用，不移动面板。"
 
+msgid "The control server sends {what} to {host}"
+msgstr "控制服务器将{what}发送至 {host}"
+
 msgid "The copy is {size}, unpacked into the new volume before it first starts. If that fails, Dockwell removes what this made."
 msgstr "副本大小为 {size}，会在首次启动前解压到新卷中。如果失败，Dockwell 会删除这次创建的内容。"
 
@@ -18414,6 +18429,9 @@ msgstr "关闭软件包更新后的自动重启"
 msgid "Two containers may write to {shared}, which can corrupt a database"
 msgstr "两个容器可能同时写入 {shared}，这可能损坏数据库"
 
+msgid "Two drains share this connection, one for the control server and one for the agents."
+msgstr "两个转发目标共用此连接，一个由控制服务器发送，另一个由代理发送。"
+
 msgid "Undo may not bring everything back."
 msgstr "撤销可能无法恢复所有内容。"
 
@@ -18578,6 +18596,9 @@ msgstr "https:// 地址将报错，已看到其 HSTS 的浏览器在 HSTS 过期
 
 msgid "no path"
 msgstr "无可用路径"
+
+msgid "the audit log"
+msgstr "审计日志"
 
 #. placeholder {0}: ref.slice("refs/heads/".length)
 msgid "the branch {0}"
@@ -26512,6 +26533,9 @@ msgstr "应用日志"
 msgid "Apps and the servers they run on"
 msgstr "应用及其所在的服务器"
 
+msgid "Audit log"
+msgstr "审计日志"
+
 #. placeholder {0}: time.span(Number(problem?.behindSeconds ?? 0n) * 1000)
 msgid "Behind by {0}"
 msgstr "落后 {0}"
@@ -26578,6 +26602,9 @@ msgstr "无法读取 Docker 日志"
 
 msgid "Dockwell's own logs"
 msgstr "Dockwell 自身的日志"
+
+msgid "Events from the control server"
+msgstr "来自控制服务器的事件"
 
 msgid "Full"
 msgstr "完整"
@@ -26646,6 +26673,9 @@ msgstr "没有可读取的系统日志"
 msgid "Not linked to a deploy"
 msgstr "未关联部署"
 
+msgid "Only the owner can apply this with a passkey"
+msgstr "只有所有者可以使用通行密钥应用此更改"
+
 msgid "Pace per server"
 msgstr "每台服务器的速率"
 
@@ -26669,6 +26699,9 @@ msgstr "提高速率"
 
 msgid "Reachable. Credentials are checked once an admin approves."
 msgstr "目标可达。管理员批准后会检查凭据。"
+
+msgid "Records were too old for Datadog"
+msgstr "记录过旧，Datadog 无法接收"
 
 #. placeholder {0}: s.serviceName
 msgid "Redeploy {0}"
@@ -26701,6 +26734,9 @@ msgstr "多个容器声明拥有这些日志"
 
 msgid "Show server"
 msgstr "查看服务器"
+
+msgid "Sign-ins and all other audited actions"
+msgstr "登录及所有其他受审计的操作"
 
 msgid "Signs each body as webhooks are signed."
 msgstr "按 webhook 的方式为每个请求体签名。"
@@ -26752,6 +26788,10 @@ msgstr "你自己的 CA"
 
 msgid "best effort"
 msgstr "尽力而为"
+
+#. placeholder {0}: Number(problem?.sources[0]?.gaps ?? 0n)
+msgid "{0, plural, one {# record expired after 30 days. Last loss: {when}} other {# records expired after 30 days. Last loss: {when}}}"
+msgstr "{0, plural, other {# 条记录在 30 天后过期。上次丢失时间：{when}}}"
 
 #. placeholder {0}: fleet.length
 msgid "{0, plural, one {Every server · # server} other {Every server · # servers}}"
@@ -33220,9 +33260,6 @@ msgstr "所有来源"
 
 msgid "Applied by"
 msgstr "应用者"
-
-msgid "Audit log"
-msgstr "审计日志"
 
 msgid "CLI"
 msgstr "CLI"

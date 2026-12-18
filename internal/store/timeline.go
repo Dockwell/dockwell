@@ -16,6 +16,7 @@ import (
 
 // TimelineFilter narrows the timeline. Every field that is set must hold.
 type TimelineFilter struct {
+	IncludeOwnerEvents bool
 	// Changes includes changes. Actions includes the audit events with
 	// these actions. With neither, the timeline is empty.
 	Changes bool
@@ -104,6 +105,9 @@ type TimelinePlace struct {
 	// with Discarded finds these.
 	Discarded bool
 }
+
+// Changes visible on the timeline, including a watch's removals.
+const timelineChange = "NOT (c.actor = ? AND c.reverts IS NULL AND c.fleet <> ? AND NOT EXISTS (SELECT 1 FROM change_items i WHERE i.change_id = c.id AND i.kind = ?))"
 
 // A change's time on the timeline.
 const changeTime = `COALESCE(c.applied_at, c.created_at)`
@@ -264,7 +268,7 @@ func timelineUnion(q TimelineQuery) (string, []any) {
 	changes := func(state string) []string {
 		// So is a measured private network path change, the one fleet.mesh change Dockwell
 		// makes on its own: the fleet moving a pair of servers to another path (ADR 0130).
-		w := []string{state, "NOT (c.actor = ? AND c.reverts IS NULL AND c.fleet <> ? AND NOT EXISTS (SELECT 1 FROM change_items i WHERE i.change_id = c.id AND i.kind = ?))"}
+		w := []string{state, timelineChange}
 		args = append(args, ChangeDiscarded, systemActor, FleetPrivateNetwork, catalogSourceKind)
 		if q.Started {
 			w = append(w, "c.applied_at IS NOT NULL")
@@ -321,6 +325,9 @@ func timelineUnion(q TimelineQuery) (string, []any) {
 	}
 	if len(actions) > 0 && len(q.ChangeIDs) == 0 {
 		w := []string{"action IN (" + marks(len(actions)) + ")"}
+		if !f.IncludeOwnerEvents {
+			w = append(w, "NOT EXISTS (SELECT 1 FROM drain_owner_events WHERE event_id=audit_events.id)")
+		}
 		for _, a := range actions {
 			args = append(args, a)
 		}

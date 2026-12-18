@@ -95,7 +95,10 @@ func (t *RevisionTx) RecordCIDeploy(ctx context.Context, o CIDeployOrigin, chang
 	_, err := t.exec(ctx, `INSERT INTO ci_deploy_keys (service_id, digest, commit_sha, change_id)
 		VALUES (?, ?, ?, ?) ON CONFLICT (service_id, digest, commit_sha)
 		DO UPDATE SET change_id = excluded.change_id`, o.Service, o.Digest, o.Commit, change)
-	return err
+	if err != nil {
+		return err
+	}
+	return t.exportMutation(ctx, change, true, true)
 }
 
 // ForgetStaleCIDeploy releases only the key still pointing at this planned

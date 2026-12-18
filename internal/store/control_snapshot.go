@@ -216,9 +216,9 @@ func (db *DB) copyControlToSQLite(ctx context.Context, path string, keepOutages 
 				if !keepOutages {
 					continue
 				}
-			}
-			if table == "control_backup" {
-				if _, err := tx.ExecContext(ctx, "DELETE FROM control_backup"); err != nil {
+			case "control_backup", "drain_sender", "drain_streams":
+				// Replace rows seeded by migrations with the source's live state.
+				if _, err := tx.ExecContext(ctx, "DELETE FROM "+identifier(table)); err != nil { //nolint:gosec // quoted name from the three fixed cases above
 					return err
 				}
 			}

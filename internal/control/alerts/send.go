@@ -97,6 +97,18 @@ func many(r *resourcev1.AlertRule, alerts []store.Alert) string {
 	case resourcev1.AlertRule_CONDITION_DATABASE_UNREACHABLE:
 		return fmt.Sprintf("%d apps can't reach their databases on other servers", n)
 	case resourcev1.AlertRule_CONDITION_DRAIN_FAILING:
+		logs := 0
+		for i := range alerts {
+			if alerts[i].ServerID != "" {
+				logs++
+			}
+		}
+		if logs == 0 {
+			return fmt.Sprintf("%d drains cannot send events", n)
+		}
+		if logs < n {
+			return fmt.Sprintf("%d drains cannot send logs or events", n)
+		}
 		return fmt.Sprintf("%d log drains cannot send logs", n)
 	case resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER:
 		return fmt.Sprintf("%d databases had an automatic failover event", n)

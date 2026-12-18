@@ -53,6 +53,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/terminals"
 	"github.com/dockwell/dockwell/internal/controlbackup"
 	"github.com/dockwell/dockwell/internal/controlmove"
+	"github.com/dockwell/dockwell/internal/drain"
 	"github.com/dockwell/dockwell/internal/resource/resourcepb"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
@@ -140,6 +141,7 @@ var (
 	// What became of making an app's owner is observed, so an event; the install that
 	// asked for it is a change (ADR 0105).
 	ownerActions = owners.Actions
+	drainActions = []string{"drain.failing", "drain.recovered", "drain.losing"}
 	// An alert is the control plane's record, and a mute no change (ADR 0044).
 	alertActions = alerts.Actions
 	// What a push came to is an event, and the deploy it applied a change (ADR 0046).
@@ -193,12 +195,13 @@ var (
 	// Its changes are those that do something to the fleet as a whole, as each
 	// change's record says (store.Change.Fleet). Each is of another kind too.
 	fleetActions = []string{"server.join", "server.revoke", fleet.ActionRename, fleet.ActionServerDown, fleet.ActionServerBack, fleetingress.ActionAddressOnlyRetired}
-	adminActions = slices.Concat([]string{auth.ActionAccountName, auth.ActionAccountEmail, auth.ActionAccountTimeZone}, controlbackup.Actions, controlmove.Actions)
+	adminActions = slices.Concat(drainActions, []string{auth.ActionAccountName, auth.ActionAccountEmail, auth.ActionAccountTimeZone}, controlbackup.Actions, controlmove.Actions)
 )
 
 // forReader leaves out of f what only admins see on the timeline, for a caller
 // below an admin.
 func forReader(ctx context.Context, f store.TimelineFilter) store.TimelineFilter {
+	f.IncludeOwnerEvents = revision.MayExportControl(ctx, []string{drain.SourceAudit})
 	if _, narrowed := authapi.Narrowed(ctx); narrowed {
 		f.Actions = slices.DeleteFunc(slices.Clone(f.Actions), func(a string) bool { return slices.Contains(adminActions, a) })
 	}
@@ -399,6 +402,7 @@ func kindOfAction(action string) dockwellv1.EventKind {
 		{dockwellv1.EventKind_EVENT_KIND_TASK, taskActions},
 		{dockwellv1.EventKind_EVENT_KIND_APP_OWNER, ownerActions},
 		{dockwellv1.EventKind_EVENT_KIND_ALERT, alertActions},
+		{dockwellv1.EventKind_EVENT_KIND_DRAIN, drainActions},
 		{dockwellv1.EventKind_EVENT_KIND_PUSH, pushActions},
 		{dockwellv1.EventKind_EVENT_KIND_PREVIEW, previewActions},
 		{dockwellv1.EventKind_EVENT_KIND_CHANGE, changeActions},
@@ -1042,6 +1046,12 @@ func FromAudit(a *store.Event, look actors.Lookup) *dockwellv1.Event {
 		}
 		return e
 	}
+	if slices.Contains(drainActions, a.Action) {
+		e.Kind = dockwellv1.EventKind_EVENT_KIND_DRAIN
+		e.Subject = &dockwellv1.EventSubject{Id: a.Subject, Name: a.Detail}
+		e.Drain = &dockwellv1.DrainEvent{Name: a.Detail, Server: a.Target, State: strings.TrimPrefix(a.Action, "drain.")}
+		return e
+	}
 	if slices.Contains(alertActions, a.Action) {
 		// As for health: only internal/control/alerts writes these, and what it
 		// writes holds nothing that signs in, nor any address.
@@ -1238,6 +1248,9 @@ func filter(kinds []dockwellv1.EventKind, serverID, resourceID, actorID string, 
 	if every || want[dockwellv1.EventKind_EVENT_KIND_APP_OWNER] {
 		f.Actions = append(f.Actions, ownerActions...)
 	}
+	if every || want[dockwellv1.EventKind_EVENT_KIND_DRAIN] {
+		f.Actions = append(f.Actions, drainActions...)
+	}
 	if every || want[dockwellv1.EventKind_EVENT_KIND_ALERT] {
 		f.Actions = append(f.Actions, alertActions...)
 	}
@@ -1295,4 +1308,35 @@ var ownerStates = map[string]dockwellv1.CatalogOwnerState{
 	store.OwnerMade:         dockwellv1.CatalogOwnerState_CATALOG_OWNER_STATE_MADE,
 	store.OwnerFailed:       dockwellv1.CatalogOwnerState_CATALOG_OWNER_STATE_FAILED,
 	store.OwnerOpened:       dockwellv1.CatalogOwnerState_CATALOG_OWNER_STATE_OPENED,
+}
+
+// Export renders install Activity without a particular reader's buttons or
+// project restrictions. Audit-only actions never reach an Activity drain.
+func Export(ctx context.Context, tx *store.Tx, engine *revision.Engine, look actors.Lookup, e *store.Event, c *store.Change) (*dockwellv1.Event, error) {
+	if c != nil {
+		records, err := engine.Records(ctx, tx, []store.Change{*c})
+		if err != nil {
+			return nil, err
+		}
+		at := c.AppliedAt
+		if at.IsZero() {
+			at = c.CreatedAt
+		}
+		out := changeEvent(at, records[0], look)
+		if c.State == store.ChangePlanned {
+			places, err := place.NewPlacer(tx).Of(ctx, c.ID)
+			if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, place.ErrUnknown) {
+				return nil, err
+			}
+			out.Change.Protected = slices.ContainsFunc(places, func(p place.Place) bool { return p.Protected })
+		}
+		return out, nil
+	}
+	f, err := filter(nil, "", "", "", 0)
+	if err != nil || !slices.Contains(f.Actions, e.Action) {
+		return nil, err
+	}
+	out := FromAudit(e, look)
+	AttachAlertSummary(ctx, tx, out)
+	return out, nil
 }

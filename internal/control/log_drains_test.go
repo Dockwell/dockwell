@@ -205,3 +205,79 @@ func TestDrainBlankSelectorIsRefused(t *testing.T) {
 		t.Fatalf("a plan with a blank selector: %v", err)
 	}
 }
+
+// Exercise the public proposal and apply paths, including the owner changing
+// role between calls and the strictest source on a shared connection.
+func TestControlDrainAuthority(t *testing.T) {
+	f := startFull(t, store.SQLite, nil)
+	b := signedIn(t, f)
+	ctx := t.Context()
+	c := changeClient(b, b.origin)
+	var org string
+	if err := f.store.View(ctx, func(tx *store.Tx) error { o, err := tx.Organization(ctx); org = o.ID; return err }); err != nil {
+		t.Fatal(err)
+	}
+	conn := &r.ConnectionSpec{Kind: r.LinkKind_LINK_KIND_LOKI, Reach: r.ConnectionReach_CONNECTION_REACH_EVERY, Loki: &r.ConnectionLoki{Url: "https://logs.example.com/loki/api/v1/push", Password: "ingest-only-fixture"}}
+	connectionEdit := &v.Edit{Resource: &v.ResourceRef{Name: "receiver"}, Spec: &r.Spec{Kind: &r.Spec_Connection{Connection: conn}}}
+	apply(t, c, propose(t, c, "Add receiver", connectionEdit))
+	edit := func(name, source string) *v.Edit {
+		spec := &r.DrainSpec{Connection: "receiver", Paused: true, Sources: []string{source}}
+		return &v.Edit{Resource: &v.ResourceRef{Name: name, Scope: org}, Spec: &r.Spec{Kind: &r.Spec_Drain{Drain: spec}}}
+	}
+	audit := edit("history", "audit-log")
+	for _, grants := range [][]v.TokenGrant{nil, {v.TokenGrant_TOKEN_GRANT_LOGS}, {v.TokenGrant_TOKEN_GRANT_METRICS}, {v.TokenGrant_TOKEN_GRANT_LOGS, v.TokenGrant_TOKEN_GRANT_METRICS}} {
+		res, err := dockwellv1connect.NewTokenServiceClient(b, b.origin, connect.WithProtoJSON()).CreateToken(ctx, connect.NewRequest(&v.CreateTokenRequest{Name: "Audit " + fmt.Sprint(grants), Scope: v.TokenScope_TOKEN_SCOPE_READ_WRITE, Grants: grants, Proof: stepUpFor(t, b, v.StepUpAction_STEP_UP_ACTION_CREATE_TOKEN, "")}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		api := changeClient(bearer{token: res.Msg.GetSecret(), rt: h2cTransport(t, f.api)}, "http://"+f.api)
+		_, err = api.ProposeChange(ctx, connect.NewRequest(&v.ProposeChangeRequest{Summary: "Export audit", Edits: []*v.Edit{audit}}))
+		if connect.CodeOf(err) != connect.CodePermissionDenied {
+			t.Errorf("token %v: %v", grants, err)
+		}
+	}
+	ch := propose(t, c, "Send audit", audit)
+	req := &v.ApplyChangeRequest{Id: ch.GetId(), Fingerprint: ch.GetPlan().GetFingerprint()}
+	if _, err := c.ApplyChange(ctx, connect.NewRequest(req)); reasonOf(err) != authapi.ReasonNeedsStepUp {
+		t.Fatalf("no step-up: %v", err)
+	}
+	req.Proof = stepUpFor(t, b, v.StepUpAction_STEP_UP_ACTION_APPROVE_CHANGE, req.Id+":"+req.Fingerprint)
+	if _, err := c.ApplyChange(ctx, connect.NewRequest(req)); err != nil {
+		t.Fatal(err)
+	}
+	later := propose(t, c, "Another export", edit("later", "audit-log"))
+	hold := aMember(t, f)
+	hold(onInstall(store.RoleAdmin))
+	if _, err := c.ApplyChange(ctx, connect.NewRequest(&v.ApplyChangeRequest{Id: later.GetId(), Fingerprint: later.GetPlan().GetFingerprint()})); connect.CodeOf(err) != connect.CodePermissionDenied || reasonOf(err) == authapi.ReasonNeedsStepUp {
+		t.Fatalf("former owner applying: %v", err)
+	}
+	deny := func(ed *v.Edit) {
+		t.Helper()
+		_, err := c.ProposeChange(ctx, connect.NewRequest(&v.ProposeChangeRequest{Summary: "Export", Edits: []*v.Edit{ed}}))
+		if connect.CodeOf(err) != connect.CodePermissionDenied {
+			t.Errorf("allowed %s: %v", ed.GetResource().GetName(), err)
+		}
+	}
+	deny(edit("another", "audit-log"))
+	remove := edit("history", "activity")
+	remove.BaseRevision = 1
+	deny(remove)
+	connectionEdit.BaseRevision = 1
+	conn.Loki.Password = "another-ingest-key"
+	deny(connectionEdit)
+	api := dockwellv1connect.NewDrainServiceClient(b, b.origin)
+	if list, err := api.ListDrains(ctx, connect.NewRequest(&v.ListDrainsRequest{})); err != nil || len(list.Msg.GetDrains()) != 0 {
+		t.Fatalf("admin sees audit drain: %v %v", list, err)
+	}
+	apply(t, c, propose(t, c, "Activity", edit("timeline", "activity")))
+	listed, err := api.ListDrains(ctx, connect.NewRequest(&v.ListDrainsRequest{}))
+	if err != nil || len(listed.Msg.GetDrains()) != 1 {
+		t.Fatalf("admin should see just Activity: %v %v", listed, err)
+	}
+	timeline := listed.Msg.GetDrains()[0].GetSpec()
+	if !timeline.GetInstall() || len(timeline.GetAllow()) != 0 || len(timeline.GetServers()) != 0 || timeline.GetServerSelector() != "" {
+		t.Fatalf("Activity received a placement: %v", timeline)
+	}
+	hold(onInstall(store.RoleDeveloper))
+	deny(edit("mine", "activity"))
+}

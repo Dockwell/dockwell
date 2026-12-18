@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -188,6 +189,23 @@ func (t *Tx) UnacknowledgeAlert(ctx context.Context, id, actor string) (bool, er
 	return n > 0, nil
 }
 
+// AuditDrainPrefix marks a failure before the alert evaluator assigns a
+// thing. Its visibility is immutable, even once the drain is gone.
+const (
+	AuditDrainPrefix = "audit:"
+	ownerAlertPrefix = "drain:" + AuditDrainPrefix
+)
+
+// OwnerOnly identifies an alert for a drain that includes the audit log.
+func (a Alert) OwnerOnly() bool { return strings.HasPrefix(a.Thing, ownerAlertPrefix) }
+
+func visibleAlerts(owner bool) string {
+	if owner {
+		return "1=1"
+	}
+	return "thing NOT LIKE '" + ownerAlertPrefix + "%'"
+}
+
 // OpenAlerts returns every alert that's firing, oldest first.
 func (t *Tx) OpenAlerts(ctx context.Context) ([]Alert, error) {
 	return t.alerts(ctx, `SELECT `+alertColumns+` FROM alerts WHERE resolved_at IS NULL ORDER BY opened_at, id`)
@@ -224,11 +242,16 @@ func (t *Tx) AlertTold(ctx context.Context, ruleID, thing string) (bool, error) 
 // ResolvedAlerts returns a page of alerts that resolved, newest first by when they
 // fired, after the one at afterAt and afterID when those are set.
 func (t *Tx) ResolvedAlerts(ctx context.Context, afterAt *time.Time, afterID string, limit int) ([]Alert, error) {
+	return t.VisibleResolvedAlerts(ctx, afterAt, afterID, limit, true)
+}
+
+// VisibleResolvedAlerts applies the caller's visibility before pagination.
+func (t *Tx) VisibleResolvedAlerts(ctx context.Context, afterAt *time.Time, afterID string, limit int, owner bool) ([]Alert, error) {
 	if afterAt == nil {
-		return t.alerts(ctx, `SELECT `+alertColumns+` FROM alerts WHERE resolved_at IS NOT NULL ORDER BY opened_at DESC, id DESC LIMIT ?`, limit)
+		return t.alerts(ctx, `SELECT `+alertColumns+` FROM alerts WHERE `+visibleAlerts(owner)+` AND resolved_at IS NOT NULL ORDER BY opened_at DESC, id DESC LIMIT ?`, limit)
 	}
 	at := millis(*afterAt)
-	return t.alerts(ctx, `SELECT `+alertColumns+` FROM alerts WHERE resolved_at IS NOT NULL AND (opened_at < ? OR (opened_at = ? AND id < ?))
+	return t.alerts(ctx, `SELECT `+alertColumns+` FROM alerts WHERE `+visibleAlerts(owner)+` AND resolved_at IS NOT NULL AND (opened_at < ? OR (opened_at = ? AND id < ?))
 		ORDER BY opened_at DESC, id DESC LIMIT ?`, at, at, afterID, limit)
 }
 
@@ -240,8 +263,8 @@ type RuleFired struct {
 }
 
 // RulesFired returns how each rule that ever fired has, by rule ID.
-func (t *Tx) RulesFired(ctx context.Context) (map[string]RuleFired, error) {
-	rows, err := t.query(ctx, `SELECT rule_id, SUM(CASE WHEN resolved_at IS NULL THEN 1 ELSE 0 END), MAX(opened_at) FROM alerts GROUP BY rule_id`)
+func (t *Tx) RulesFired(ctx context.Context, owner bool) (map[string]RuleFired, error) {
+	rows, err := t.query(ctx, `SELECT rule_id, SUM(CASE WHEN resolved_at IS NULL THEN 1 ELSE 0 END), MAX(opened_at) FROM alerts WHERE `+visibleAlerts(owner)+` GROUP BY rule_id`)
 	if err != nil {
 		return nil, fmt.Errorf("can't read how rules fired: %w", err)
 	}

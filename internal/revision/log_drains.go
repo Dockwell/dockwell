@@ -18,6 +18,7 @@ import (
 
 	a "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	r "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/control/place"
 	"github.com/dockwell/dockwell/internal/drain"
 	"github.com/dockwell/dockwell/internal/fault"
 	"github.com/dockwell/dockwell/internal/labels"
@@ -285,6 +286,10 @@ func (c *drainHistoryCache) permits(key drainInterval, current int64, check func
 // reviewed servers after a move never revives an old authorization.
 func (e *Engine) stillAllowed(ctx context.Context, tx *store.Tx, scopeID string, d *r.DrainSpec) bool {
 	// A stored spec naming a source this build doesn't know is held.
+	if drain.ControlOnly(d.GetSources()) {
+		org, err := tx.Organization(ctx)
+		return err == nil && scopeID == org.ID && d.GetInstall() && len(d.GetAllow()) == 0 && len(d.GetServers()) == 0 && d.GetServerSelector() == ""
+	}
 	if !drain.Known(d.GetSources()) {
 		return false
 	}
@@ -652,6 +657,9 @@ func boolRank(b bool) int {
 // drainSends checks what a drain sends against where it sends it and its
 // authority (ADR 0141 sections 2 and 6).
 func drainSends(d *r.DrainSpec, c *r.ConnectionSpec, install bool) error {
+	if slices.ContainsFunc(d.GetSources(), drain.ControlSource) && (!install || !drain.ControlOnly(d.GetSources()) || len(d.GetAllow()) != 0 || len(d.GetServers()) != 0 || d.GetServerSelector() != "") {
+		return fault.New(ErrInvalid, "send Activity and the audit log from an install drain without apps or servers")
+	}
 	if drain.OnServers(d.GetSources()) && !install {
 		return fault.New(ErrInvalid, "a server's own logs need install authority. Send them from a drain for every project")
 	}
@@ -673,9 +681,23 @@ func drainSends(d *r.DrainSpec, c *r.ConnectionSpec, install bool) error {
 	return nil
 }
 
-// exportSends says what a drain item, or the drains a connection item
-// serves, send before or after the change.
-func (e *Engine) exportSends(ctx context.Context, tx *store.Tx, it *item) (logs, metrics, session bool) {
+// MayExportControl is shared by plan, apply, undo, connection edits,
+// form checks and reads. No caller is never an owner session.
+func MayExportControl(ctx context.Context, sources []string) bool {
+	caller, ok := place.CallerFrom(ctx)
+	role := place.Holds(caller.Grants, place.Install)
+	if !ok || !drain.ControlOnly(sources) {
+		return false
+	}
+	if slices.Contains(sources, drain.SourceAudit) {
+		return caller.UserID != "" && caller.TokenID == "" && role == store.RoleOwner
+	}
+	return store.RoleRank(role) >= store.RoleRank(store.RoleAdmin) && (caller.TokenID == "" || caller.TokenExports)
+}
+
+// exportSpecs checks the stricter of before and after, including all users
+// of a changed connection.
+func (e *Engine) exportSpecs(ctx context.Context, tx *store.Tx, it *item) ([]*r.DrainSpec, error) {
 	var specs []*r.DrainSpec
 	switch it.ref.Kind {
 	case "drain":
@@ -687,7 +709,7 @@ func (e *Engine) exportSends(ctx context.Context, tx *store.Tx, it *item) (logs,
 	case "connection":
 		rows, err := e.storedDrains(ctx, tx)
 		if err != nil {
-			return true, true, true
+			return nil, err
 		}
 		for _, row := range rows {
 			if row.Spec.GetConnection() == it.ref.Name {
@@ -695,12 +717,24 @@ func (e *Engine) exportSends(ctx context.Context, tx *store.Tx, it *item) (logs,
 			}
 		}
 	}
-	for _, d := range specs {
-		logs = logs || drain.Reads(d.GetSources())
-		metrics = metrics || drain.Metrics(d.GetSources())
-		session = session || drain.SessionOnly(d.GetSources())
+	return specs, nil
+}
+
+func (e *Engine) exportSends(ctx context.Context, tx *store.Tx, it *item) (logs, metrics, session bool, err error) {
+	specs, err := e.exportSpecs(ctx, tx, it)
+	if err != nil {
+		return false, false, false, err
 	}
-	return logs, metrics, session
+	for _, d := range specs {
+		sources := d.GetSources()
+		if slices.ContainsFunc(sources, drain.ControlSource) && !MayExportControl(ctx, sources) {
+			return false, false, false, fault.New(ErrNeedsRole, "only an install admin can export Activity. Only the owner signed in with a session can export the audit log")
+		}
+		logs = logs || drain.Reads(sources)
+		metrics = metrics || drain.Metrics(sources)
+		session = session || drain.SessionOnly(sources)
+	}
+	return logs, metrics, session, nil
 }
 
 func drainServers(d *r.DrainSpec) []string {
@@ -716,24 +750,9 @@ func drainServers(d *r.DrainSpec) []string {
 }
 
 func (e *Engine) exportProtection(ctx context.Context, tx *store.Tx, it *item) (protected, private bool, err error) {
-	var specs []*r.DrainSpec
-	switch it.ref.Kind {
-	case "connection":
-		rows, err := e.storedDrains(ctx, tx)
-		if err != nil {
-			return false, false, err
-		}
-		for _, row := range rows {
-			if row.Spec.GetConnection() == it.ref.Name {
-				specs = append(specs, row.Spec)
-			}
-		}
-	case "drain":
-		for _, m := range []proto.Message{it.current, it.spec} {
-			if d, ok := m.(*r.DrainSpec); ok {
-				specs = append(specs, d)
-			}
-		}
+	specs, err := e.exportSpecs(ctx, tx, it)
+	if err != nil {
+		return false, false, err
 	}
 	for _, d := range specs {
 		private = private || d.GetPrivateDestination()
@@ -750,6 +769,12 @@ func (e *Engine) exportProtection(ctx context.Context, tx *store.Tx, it *item) (
 	}
 	return protected, private, nil
 }
+
+// ControlProbe checks a destination inside the control plane.
+type ControlProbe func(context.Context, *r.ConnectionSpec) *a.DrainCheckResult
+
+// OnControlProbe supplies the probe used during planning and apply.
+func (e *Engine) OnControlProbe(check ControlProbe) { e.controlProbe = check }
 
 type logChecker interface {
 	CheckDrain(context.Context, *r.ConnectionSpec, []string) (*a.DrainCheckResult, error)
@@ -848,6 +873,28 @@ func (e *Engine) drainNotes(ctx context.Context, items []item) ([]Note, error) {
 		host, err := drainHost(c)
 		if err != nil {
 			return nil, err
+		}
+		if drain.ControlOnly(d.GetSources()) {
+			if e.controlProbe == nil {
+				return nil, fault.New(ErrInvalid, "the control server cannot check this connection")
+			}
+			result := e.controlProbe(ctx, c)
+			if !result.GetPassed() {
+				return nil, fault.New(ErrInvalid, "the control server cannot send to %s. Check the destination and its key", host)
+			}
+			if result.GetPrivate() && !d.GetPrivateDestination() {
+				return nil, fault.New(ErrInvalid, "the destination is private. Request an install admin's approval")
+			}
+			notes = append(notes, Note{Reason: "drain_events", Ref: it.ref, Names: append([]string{host}, d.GetSources()...), Message: "The control server sends " + strings.Join(d.GetSources(), " and ") + " to " + host})
+			notes = append(notes, kindNotes(c, it.ref, 0)...)
+			for j := range items {
+				other, ok := items[j].spec.(*r.DrainSpec)
+				if ok && other.GetConnection() == d.GetConnection() && !drain.ControlOnly(other.GetSources()) {
+					notes = append(notes, Note{Reason: "drain_split", Ref: it.ref, Message: "Two drains share this connection, one for the control server and one for the agents."})
+					break
+				}
+			}
+			continue
 		}
 		for _, allow := range d.GetAllow() {
 			describe(allow, "drain_service", "Sends")
@@ -1043,7 +1090,7 @@ func (e *Engine) LogDrainForm(ctx context.Context, name string, allow []*r.Drain
 		}
 	}
 	err := e.db.View(ctx, func(tx *store.Tx) error {
-		servers := drain.OnServers(sources)
+		servers := drain.OnServers(sources) || drain.ControlOnly(sources)
 		if len(allow) == 0 && !servers {
 			return ErrOutOfReach
 		}

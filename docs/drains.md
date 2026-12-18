@@ -37,6 +37,25 @@ JSON lines receive a POST of `application/x-ndjson`, not compressed, one JSON ob
 
 A metric's `time` is the end of its minute. A gauge has the minute's average and its high. A counter is cumulative, with its start. With a signing secret, each body has a `Dockwell-Signature` header, signed exactly as a webhook's is: check it as [Receiving alerts by webhook](webhooks.md#checking-the-signature) says, over the body as it arrives.
 
+## Activity and the audit log
+
+In the drain sheet choose **Every project**. Turn on **Activity** for the install's timeline or **Audit log** for the audit trail. Turn off app logs, metrics and server logs to send only these events. The control server checks the destination and sends the events itself. No agent gets a grant or key for this drain. If you also select sources on agents, the plan creates two drains on the same connection. Those agents get the key for their own drain.
+
+| Source | Who can approve | Body | Loki’s `dockwell_source` |
+| --- | --- | --- | --- |
+| Activity | An install admin. A token also needs the logs grant. | The timeline’s `Event` in JSON, including changes as they progress | `activity` |
+| Audit log | Only the owner in a session, with a passkey. No API token can export it. | The `AuditEvent` returned by `ListAuditEvents`, in JSON | `audit-log` |
+
+Each source starts when you turn it on and sends no history. Changing the pace keeps its place. Editing the connection, including rotating its key, holds delivery for review. Dockwell keeps recording events while the drain is on hold. Approve the drain again to resume from the saved position. **Pausing** the drain, removing it or its source, or choosing a different connection ends the run. Starting again covers new events only.
+
+A later update goes out as a new record with the same event ID. Activity includes each change of state and samples the latest step progress once per sender turn. The log timestamp is when the record was written. The original event time is in the body.
+
+The control server sends at least once while the destination accepts the records and the outbox still holds them. A restart, a restore or a change of sender can repeat a batch. Where the protocol carries `log.record.uid`, use it to deduplicate records. Retries keep that ID. Events written after a restore get fresh IDs. Syslog is best effort. Records use level `info` and share the drain's pace equally between selected sources. A record larger than 256 KiB or too large to encode in a batch by itself is passed over and counted as cut. If Dockwell can't render a record, it sends the ID, kind and a short message and counts it as cut. The receiver limits above still apply.
+
+Dockwell removes an entry once every drain of its source has passed it, or after 30 days even if a drain is behind or on hold. A warning shows how many records expired and when Dockwell last detected a loss. **Raise pace** can help a drain catch up while it is behind. It cannot recover expired records. A past loss alone does not fire **Drain failing**.
+
+Only the owner sees health events and alerts for a drain that includes the audit log. These events go to the audit log and stay out of Activity exports and shared alert channels.
+
 ## A server's own logs
 
 A drain for every project can send what each server writes itself, beside or instead of its apps' logs. Turn on any of these in the sheet, then choose the servers: every server, or those a label selector such as `pool:web` matches. The plan names the servers each source reads. It resolves the selector to those servers when you apply it. A server that comes to match later isn't read until a new plan adds it. A server that leaves the selector stops the drain at once, and it stays stopped, even if the server matches again, until you review a new plan. Each source on each server starts from when it was turned on: turning one off and on again never sends what came while it was off.

@@ -124,6 +124,11 @@ func (e *Engine) checkRolesOf(ctx context.Context, tx *store.Tx, actor string, c
 		e.logger.ErrorContext(ctx, "a person's change reached the engine without who they are", "actor", actor)
 		return fault.New(ErrNeedsRole, "can't check your role for this change, so it didn't happen. Try again, and report it if it keeps happening")
 	case !ok:
+		for i := range items {
+			if _, _, _, err := e.exportSends(ctx, tx, &items[i]); err != nil {
+				return err
+			}
+		}
 		return nil // Dockwell's own, or the engine's own tests
 	}
 	own := false
@@ -172,7 +177,10 @@ func (e *Engine) checkRolesOf(ctx context.Context, tx *store.Tx, actor string, c
 			}
 			// What the export sends decides the grant a token needs: logs
 			// the logs grant, metrics the metrics grant (ADR 0141 section 6).
-			logs, metrics, session := e.exportSends(ctx, tx, it)
+			logs, metrics, session, err := e.exportSends(ctx, tx, it)
+			if err != nil {
+				return err
+			}
 			export := it.ref.Kind == "drain" || protected || private
 			if it.ref.Kind == "connection" && !export && caller.TokenID != "" {
 				export = logs || metrics

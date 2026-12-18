@@ -65,6 +65,13 @@ export function useDescribe(): (event: Event, summaries: ReadonlyMap<string, str
       if (event.kind === EventKind.HEALTH && !event.cloudflare) return describeHealth(event, i18n);
       if (event.kind === EventKind.PUSH) return describePush(event, i18n);
       if (event.kind === EventKind.ALERT) return describeAlert(event, i18n);
+      if (event.action.startsWith("drain.")) {
+        const name = event.drain?.name ?? event.subject?.name ?? "";
+        if (event.action === "drain.recovered") return { title: t`${name} resumed sending records`, icon: "activity" };
+        if (event.action === "drain.losing")
+          return { title: t`Some records expired before ${name} could send them`, icon: "activity", tone: "warning" };
+        return { title: t`${name} stopped sending records`, icon: "activity", tone: "critical" };
+      }
       if (event.preview) {
         const name = event.preview.environmentName;
         if (event.action === "preview.slept") return { title: t`Preview ${name} went to sleep`, icon: "moon" };

@@ -71,3 +71,17 @@ func TestDrainCheckSources(t *testing.T) {
 		}
 	}
 }
+
+func TestControlDrainProbeKeepsSavedKeyLocal(t *testing.T) {
+	s := Service{DrainSources: func(context.Context, string) []string {
+		return []string{"activity", "audit-log"}
+	}}
+	for _, sources := range [][]string{nil, {"activity"}, {"container-logs"}} {
+		if !s.fromControl(t.Context(), &v.CheckConnectionRequest{Name: "receiver", Server: "srv_other", DrainSources: sources}) {
+			t.Fatalf("sent a control-only key to an agent with override %v", sources)
+		}
+	}
+	if !s.fromControl(t.Context(), &v.CheckConnectionRequest{DrainSources: []string{"audit-log"}}) {
+		t.Fatal("typed control source checked on agent")
+	}
+}

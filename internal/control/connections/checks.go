@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/drain"
 	"github.com/dockwell/dockwell/internal/resource/connection"
 )
 
@@ -180,8 +181,14 @@ func (c *Checker) Check(ctx context.Context) {
 		var at []Target
 		if c.s != nil && c.s.DrainKeyServers != nil && connection.IsDrain(conn.Spec) {
 			approved, err := c.s.DrainKeyServers(ctx, conn.Name, conn.Revision)
-			if err == nil && c.s.fleet != nil {
-				at = drainTargets(c.s.fleet.List(), approved)
+			if err == nil {
+				sources := c.s.drainSources(ctx, &dockwellv1.CheckConnectionRequest{Name: conn.Name})
+				if len(sources) == 0 || slices.ContainsFunc(sources, drain.ControlSource) {
+					at = []Target{{}} // A check in the control process, even without a connected agent.
+				}
+				if len(sources) > 0 && !drain.ControlOnly(sources) && c.s.fleet != nil {
+					at = append(at, drainTargets(c.s.fleet.List(), approved)...)
+				}
 			}
 		} else {
 			at = c.targets(ctx, conn.Name)

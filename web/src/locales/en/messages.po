@@ -1808,6 +1808,9 @@ msgstr "Signed in"
 msgid "Signed out other sessions"
 msgstr "Signed out other sessions"
 
+msgid "Some records expired before {name} could send them"
+msgstr "Some records expired before {name} could send them"
+
 msgid "Some visitors public DNS sends to {target} may not reach {service}."
 msgstr "Some visitors public DNS sends to {target} may not reach {service}."
 
@@ -2116,8 +2119,14 @@ msgstr "{name} is running again on {server}"
 msgid "{name} keeps changing on {server}"
 msgstr "{name} keeps changing on {server}"
 
+msgid "{name} resumed sending records"
+msgstr "{name} resumed sending records"
+
 msgid "{name} stopped running on {server}"
 msgstr "{name} stopped running on {server}"
+
+msgid "{name} stopped sending records"
+msgstr "{name} stopped sending records"
 
 msgid "{name} turned unhealthy on {server}"
 msgstr "{name} turned unhealthy on {server}"
@@ -4863,11 +4872,11 @@ msgstr "Disk full"
 msgid "Domain unpublished"
 msgstr "Domain unpublished"
 
+msgid "Drain failing"
+msgstr "Drain failing"
+
 msgid "High memory use"
 msgstr "High memory use"
-
-msgid "Log forwarding failed"
-msgstr "Log forwarding failed"
 
 msgid "Restore test failed"
 msgstr "Restore test failed"
@@ -17287,6 +17296,9 @@ msgstr "A service of the same name in the file replaces it, and one the file doe
 msgid "A service of the same name in the file replaces it."
 msgstr "A service of the same name in the file replaces it."
 
+msgid "Activity and the audit log"
+msgstr "Activity and the audit log"
+
 msgid "Add a rule for any of these ports you want to keep open: {closes}."
 msgstr "Add a rule for any of these ports you want to keep open: {closes}."
 
@@ -18245,6 +18257,9 @@ msgstr "The control plane proves {path} by DNS. A key on a server serves its nam
 msgid "The control plane stays on its server: a drain moves apps, not the panel."
 msgstr "The control plane stays on its server: a drain moves apps, not the panel."
 
+msgid "The control server sends {what} to {host}"
+msgstr "The control server sends {what} to {host}"
+
 msgid "The copy is {size}, unpacked into the new volume before it first starts. If that fails, Dockwell removes what this made."
 msgstr "The copy is {size}, unpacked into the new volume before it first starts. If that fails, Dockwell removes what this made."
 
@@ -18419,6 +18434,9 @@ msgstr "Turns off automatic reboots after package updates"
 msgid "Two containers may write to {shared}, which can corrupt a database"
 msgstr "Two containers may write to {shared}, which can corrupt a database"
 
+msgid "Two drains share this connection, one for the control server and one for the agents."
+msgstr "Two drains share this connection, one for the control server and one for the agents."
+
 msgid "Undo may not bring everything back."
 msgstr "Undo may not bring everything back."
 
@@ -18583,6 +18601,9 @@ msgstr "https:// addresses get an error, and browsers that saw HSTS from it refu
 
 msgid "no path"
 msgstr "no path"
+
+msgid "the audit log"
+msgstr "the audit log"
 
 #. placeholder {0}: ref.slice("refs/heads/".length)
 msgid "the branch {0}"
@@ -26517,6 +26538,9 @@ msgstr "App logs"
 msgid "Apps and the servers they run on"
 msgstr "Apps and the servers they run on"
 
+msgid "Audit log"
+msgstr "Audit log"
+
 #. placeholder {0}: time.span(Number(problem?.behindSeconds ?? 0n) * 1000)
 msgid "Behind by {0}"
 msgstr "Behind by {0}"
@@ -26583,6 +26607,9 @@ msgstr "Docker logs are unavailable"
 
 msgid "Dockwell's own logs"
 msgstr "Dockwell's own logs"
+
+msgid "Events from the control server"
+msgstr "Events from the control server"
 
 msgid "Full"
 msgstr "Full"
@@ -26651,6 +26678,9 @@ msgstr "No system log to read"
 msgid "Not linked to a deploy"
 msgstr "Not linked to a deploy"
 
+msgid "Only the owner can apply this with a passkey"
+msgstr "Only the owner can apply this with a passkey"
+
 msgid "Pace per server"
 msgstr "Pace per server"
 
@@ -26674,6 +26704,9 @@ msgstr "Raise pace"
 
 msgid "Reachable. Credentials are checked once an admin approves."
 msgstr "Reachable. Credentials are checked once an admin approves."
+
+msgid "Records were too old for Datadog"
+msgstr "Records were too old for Datadog"
 
 #. placeholder {0}: s.serviceName
 msgid "Redeploy {0}"
@@ -26706,6 +26739,9 @@ msgstr "Several containers claim these logs"
 
 msgid "Show server"
 msgstr "Show server"
+
+msgid "Sign-ins and all other audited actions"
+msgstr "Sign-ins and all other audited actions"
 
 msgid "Signs each body as webhooks are signed."
 msgstr "Signs each body as webhooks are signed."
@@ -26757,6 +26793,10 @@ msgstr "Your own CA"
 
 msgid "best effort"
 msgstr "best effort"
+
+#. placeholder {0}: Number(problem?.sources[0]?.gaps ?? 0n)
+msgid "{0, plural, one {# record expired after 30 days. Last loss: {when}} other {# records expired after 30 days. Last loss: {when}}}"
+msgstr "{0, plural, one {# record expired after 30 days. Last loss: {when}} other {# records expired after 30 days. Last loss: {when}}}"
 
 #. placeholder {0}: fleet.length
 msgid "{0, plural, one {Every server · # server} other {Every server · # servers}}"
@@ -33225,9 +33265,6 @@ msgstr "All sources"
 
 msgid "Applied by"
 msgstr "Applied by"
-
-msgid "Audit log"
-msgstr "Audit log"
 
 msgid "CLI"
 msgstr "CLI"

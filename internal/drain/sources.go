@@ -50,11 +50,11 @@ func ServerSources(sources []string) []string {
 // passkey: Dockwell's own logs and the system log, as ADR 0067 holds for the
 // journal they come from (ADR 0141 section 6).
 func SessionOnly(sources []string) bool {
-	return slices.Contains(sources, SourceDockwellLogs) || slices.Contains(sources, SourceSystemLog)
+	return slices.Contains(sources, SourceAudit) || slices.Contains(sources, SourceDockwellLogs) || slices.Contains(sources, SourceSystemLog)
 }
 
 // Reads reports a source of log lines: container logs, or a server's own.
-func Reads(sources []string) bool { return Logs(sources) || OnServers(sources) }
+func Reads(sources []string) bool { return Logs(sources) || OnServers(sources) || ControlOnly(sources) }
 
 // ServerKey names a server source where a service's ID would be: in a
 // drain's positions, its counts and logs.read's subject.
@@ -65,6 +65,8 @@ func ServerKey(source string) string { return "server:" + source }
 // ingress's access log.
 func LokiSource(source string) string {
 	switch source {
+	case SourceActivity, SourceAudit:
+		return source
 	case SourceDockwellLogs:
 		return "dockwell"
 	case SourceSystemLog:
@@ -73,4 +75,19 @@ func LokiSource(source string) string {
 		return "access"
 	}
 	return "container"
+}
+
+// These sources belong to the control plane. They must never appear in
+// AllSources (the agent's advertised capabilities) or pass Known (grants).
+const (
+	SourceActivity = "activity"
+	SourceAudit    = "audit-log"
+)
+
+// ControlSource identifies an install event stream.
+func ControlSource(source string) bool { return source == SourceActivity || source == SourceAudit }
+
+// ControlOnly rejects mixed and unknown sources, even in a stored grant.
+func ControlOnly(sources []string) bool {
+	return len(sources) > 0 && !slices.ContainsFunc(sources, func(s string) bool { return !ControlSource(s) })
 }

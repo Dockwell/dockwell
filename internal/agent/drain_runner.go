@@ -475,7 +475,7 @@ func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.C
 			shared.Unlock()
 			held = false
 			used += n
-			if wait := time.Duration(used)*time.Second/time.Duration(pace) - time.Since(start); wait > 0 && !sleep(ctx, wait) {
+			if wait := drain.PaceDelay(used, pace, time.Since(start)); wait > 0 && !sleep(ctx, wait) {
 				return
 			}
 		}

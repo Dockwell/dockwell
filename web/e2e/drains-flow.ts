@@ -494,6 +494,8 @@ async function systemLogFlow(
     const metrics = form.getByRole("switch", { name: /^Metrics/ });
     if (await metrics.isChecked()) await metrics.click();
     await form.getByRole("switch", { name: /^System log/ }).click();
+    await form.getByRole("switch", { name: /^Activity/ }).click();
+    await form.getByRole("switch", { name: /^Audit log/ }).click();
     await form.getByLabel("Servers").waitFor();
     await form.getByText("Check passed", { exact: true }).waitFor({ timeout: 20000 });
     await shoot(page, "drain-system-sheet");
@@ -512,13 +514,18 @@ async function systemLogFlow(
     await plan.waitFor({ timeout: 30000 });
     const words = await plan.innerText();
     if (/(env|svc|srv|prj)_/.test(words) || !words.includes("1 server sends logs")) throw new Error(words);
+    if (!words.includes("Two drains share this connection")) throw new Error(words);
     await shoot(page, "drain-system-plan");
     // Applying it asks the passkey, an admin's own change included.
     await plan.getByRole("button", { name: /^Apply plan/ }).click();
     await done.click({ timeout: 60000 });
 
     await page.goto(new URL("/settings/integrations", page.url()).href);
-    const row = drains.filter({ hasText: "server-logs" });
+    const row = drains.filter({ hasText: "System log" });
+    await drains
+      .filter({ hasText: "server-logs-events" })
+      .getByText("Sending", { exact: true })
+      .waitFor({ timeout: 75000 });
     await row.getByText("Sending", { exact: true }).waitFor({ timeout: 75000 });
     // The drain starts from now: a line written after its first read arrives.
     for (let i = 0; i < 150 && !received.some((line) => line.includes("journal-e2e")); i++) {
@@ -528,7 +535,17 @@ async function systemLogFlow(
     if (!received.some((line) => line.includes("journal-e2e")))
       throw new Error(`no journal line at the sink (${received.length} lines)`);
     if (!labels.includes("journal")) throw new Error(`the journal's lines came labelled ${labels.join(", ")}`);
+    for (let i = 0; i < 100 && !(labels.includes("activity") && labels.includes("audit-log")); i++)
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    if (!labels.includes("activity") || !labels.includes("audit-log"))
+      throw new Error(`Missing control records: ${labels.join(", ")}`);
     await shoot(page, "drain-system-row");
+    await row.getByRole("button", { name: "Manage" }).click();
+    const edit = page.getByRole("dialog", { name: "server-logs", exact: true });
+    for (const name of [/^Activity/, /^Audit log/, /^System log/]) {
+      if (!(await edit.getByRole("switch", { name }).isChecked())) throw new Error(`Missing paired source ${name}`);
+    }
+    await edit.getByRole("button", { name: "Cancel" }).click();
   } finally {
     sink.closeAllConnections();
     sink.close();
@@ -579,10 +596,15 @@ async function healthShots(page: Page, shoot: (page: Page, name: string) => Prom
     "skew",
     "syslog",
     "journal_gap",
+    "pruned",
     "no_journal",
     "no_ingress",
   ]) {
-    const spec = Buffer.concat([bytes(1, "log-store"), bytes(3, allow), number(6, Number(code === "paused"))]);
+    const spec = Buffer.concat([
+      bytes(1, "log-store"),
+      code === "pruned" ? bytes(2, "activity") : bytes(3, allow),
+      number(6, Number(code === "paused")),
+    ]);
     // The metric states ride on a sending status: the metrics' own code
     // (DrainStatus.metrics 10, DrainMetrics.code 5 and lost_minutes 3) or
     // the clock's skew (11).
@@ -596,7 +618,10 @@ async function healthShots(page: Page, shoot: (page: Page, name: string) => Prom
       bytes(
         6,
         Buffer.concat([
-          bytes(2, server),
+          bytes(2, code === "pruned" ? "" : server),
+          ...(code === "pruned"
+            ? [bytes(8, Buffer.concat([bytes(1, "activity"), number(7, 12), number(9, 1720000000)]))]
+            : []),
           bytes(3, metric ? "sending" : state),
           number(5, lag),
           number(6, Number(lag > 0)),
@@ -624,6 +649,11 @@ async function healthShots(page: Page, shoot: (page: Page, name: string) => Prom
       .locator(".drain-row")
       .filter({ hasText: "logs.example.com" });
     await fixture.waitFor({ timeout: 15000 });
+    if (code === "pruned") {
+      await fixture.getByText(/12 records expired after 30 days.*2024/).waitFor();
+      if (await fixture.getByRole("button", { name: "Raise pace" }).count())
+        throw new Error("Caught-up drain offers Raise pace");
+    }
     if (code === "multi") {
       await fixture.getByText(`Key refused on ${own.name}`, { exact: true }).waitFor({ timeout: 15000 });
       await fixture.getByText("+1 more", { exact: true }).waitFor({ timeout: 15000 });

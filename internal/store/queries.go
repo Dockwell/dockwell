@@ -531,11 +531,13 @@ func (t *Tx) MarkJoinTokenUsed(ctx context.Context, id, serverID string, at time
 
 // Event is one entry in the audit log.
 type Event struct {
-	ID      string
-	At      time.Time
-	Actor   string
-	Action  string
-	Subject string
+	// OwnerOnly marks private drain health at insertion, even after removal.
+	OwnerOnly bool
+	ID        string
+	At        time.Time
+	Actor     string
+	Action    string
+	Subject   string
 	// Detail is free text for people, which may hold addresses. Nothing
 	// reads it to find what an event is about: Target says that.
 	Detail string
@@ -582,23 +584,22 @@ func SurfaceOf(actor string) string {
 
 // RecordEvent appends to the audit log.
 func (t *Tx) RecordEvent(ctx context.Context, e Event) error {
-	_, err := t.exec(ctx, `INSERT INTO audit_events (id, at, actor, action, subject, detail, surface, target) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		e.ID, millis(e.At), e.Actor, e.Action, e.Subject, e.Detail, e.Surface, e.Target)
-	if err != nil {
-		return fmt.Errorf("can't record audit event %s: %w", e.Action, err)
-	}
-	if t.recorded != nil {
-		*t.recorded = true
-	}
-	return nil
+	_, err := t.insertEvent(ctx, e, false)
+	return err
 }
 
 // RecordEventOnce records e unless an event of its ID is there, as for one a server
 // sends again, and says whether it recorded it.
 func (t *Tx) RecordEventOnce(ctx context.Context, e Event) (bool, error) {
-	res, err := t.exec(ctx, `INSERT INTO audit_events (id, at, actor, action, subject, detail, surface, target) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (id) DO NOTHING`,
-		e.ID, millis(e.At), e.Actor, e.Action, e.Subject, e.Detail, e.Surface, e.Target)
+	return t.insertEvent(ctx, e, true)
+}
+
+func (t *Tx) insertEvent(ctx context.Context, e Event, once bool) (bool, error) {
+	query := `INSERT INTO audit_events (id, at, actor, action, subject, detail, surface, target) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+	if once {
+		query += " ON CONFLICT (id) DO NOTHING"
+	}
+	res, err := t.exec(ctx, query, e.ID, millis(e.At), e.Actor, e.Action, e.Subject, e.Detail, e.Surface, e.Target)
 	if err != nil {
 		return false, fmt.Errorf("can't record audit event %s: %w", e.Action, err)
 	}
@@ -609,7 +610,13 @@ func (t *Tx) RecordEventOnce(ctx context.Context, e Event) (bool, error) {
 	if t.recorded != nil {
 		*t.recorded = true
 	}
-	return true, nil
+	if e.OwnerOnly {
+		if _, err := t.exec(ctx, "INSERT INTO drain_owner_events (event_id) VALUES (?)", e.ID); err != nil {
+			t.exportErr = err
+			return false, err
+		}
+	}
+	return true, t.exportMutation(ctx, e.ID, false, false)
 }
 
 // UpdateEvent rewrites an event that tells of something still going on, as a
@@ -629,7 +636,7 @@ func (t *Tx) UpdateEvent(ctx context.Context, e Event) error {
 	if t.recorded != nil {
 		*t.recorded = true
 	}
-	return nil
+	return t.exportMutation(ctx, e.ID, false, true)
 }
 
 // LatestEvent reads the newest audit event of an action, about a subject and a

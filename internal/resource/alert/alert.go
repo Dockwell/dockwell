@@ -291,7 +291,7 @@ func Word(c resourcev1.AlertRule_Condition) string {
 	case resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER:
 		return "automatic database failover"
 	case resourcev1.AlertRule_CONDITION_DRAIN_FAILING:
-		return "a log drain that cannot keep up"
+		return "a drain that cannot keep up"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED:
 		return "a DNS move that stalls"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:
@@ -346,7 +346,7 @@ func Title(r *resourcev1.AlertRule) string {
 	case resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER:
 		return "Database automatic failover"
 	case resourcev1.AlertRule_CONDITION_DRAIN_FAILING:
-		return "Log drain failing"
+		return "Drain failing"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED:
 		return "DNS move stalled"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:

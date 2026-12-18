@@ -1278,6 +1278,18 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
     const key = `note-${i}`;
     const name = note.resource?.name ?? "";
     switch (note.reason) {
+      case "drain_events": {
+        const [host, ...sources] = note.names;
+        const what =
+          sources.length === 2
+            ? t`Activity and the audit log`
+            : sources.includes("activity")
+              ? t`Activity`
+              : t`the audit log`;
+        return { key, title: t`The control server sends ${what} to ${host}` };
+      }
+      case "drain_split":
+        return { key, title: t`Two drains share this connection, one for the control server and one for the agents.` };
       case "drain_limits": {
         const [host, limit, what] = note.names;
         if (!host || !limit) return { key, title: note.message };

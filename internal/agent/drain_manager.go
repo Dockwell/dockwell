@@ -5,8 +5,6 @@ package agent
 import (
 	"context"
 	"crypto/rand"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -820,84 +818,7 @@ func (d *drainManager) safeProbe(ctx context.Context, spec *r.ConnectionSpec, me
 }
 
 func (d *drainManager) probe(ctx context.Context, spec *r.ConnectionSpec, metrics, noLogs bool) *a.DrainCheckResult {
-	fail := &a.DrainCheckResult{Code: "policy"}
-	u, err := url.Parse(drain.Endpoint(spec))
-	if err != nil || u.User != nil || u.Scheme != "https" && (u.Scheme != "tls" || spec.GetSyslog() == nil) {
-		return fail
-	}
-	policy := d.policy()
-	opts, err := policy.Options(ctx, true)
-	if err != nil {
-		return fail
-	}
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", u.Hostname())
-	if err != nil || len(ips) == 0 {
-		return fail
-	}
-	private := false
-	for _, ip := range ips {
-		if netguard.ForbiddenAtDial(ip, opts) != "" {
-			return fail
-		}
-		private = private || netguard.ForbiddenAtDial(ip, netguard.Options{}) != ""
-	}
-	// What a worker holds for its connection, the gRPC framing and receipt
-	// included.
-	conn := drain.TLSBytes + drain.KindBytes(spec)
-	if drain.GRPC(spec) {
-		conn += drain.H2Bytes + drain.ReceiptInflate
-	}
-	if !d.memory.Take(conn) {
-		return &a.DrainCheckResult{Code: "limit"}
-	}
-	defer d.memory.Give(conn)
-	// A private check may authenticate only against a current, approved
-	// grant with exactly these credentials. Keep Private set even after
-	// success so another plan still has to request approval.
-	var approved context.Context
-	if private {
-		approved = d.privateGrant(spec)
-	}
-	if private && approved == nil {
-		port := u.Port()
-		if port == "" {
-			port = "443"
-		}
-		conn, err := policy.Dialer(true)(ctx, "tcp", net.JoinHostPort(u.Hostname(), port))
-		if err != nil {
-			return fail
-		}
-		defer conn.Close()
-		cfg := &tls.Config{ServerName: u.Hostname(), MinVersion: tls.VersionTLS12}
-		if ca := spec.GetSyslog().GetCa(); ca != "" && len(ca) <= drain.MaxSyslogCA {
-			cfg.RootCAs = x509.NewCertPool()
-			cfg.RootCAs.AppendCertsFromPEM([]byte(ca))
-		}
-		hs, cancel := context.WithTimeout(ctx, drain.HandshakeTimeout)
-		defer cancel()
-		if tls.Client(conn, cfg).HandshakeContext(hs) != nil {
-			return fail
-		}
-		return &a.DrainCheckResult{Passed: true, Private: true, Code: "private"}
-	}
-	if approved != nil {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithCancel(ctx)
-		defer cancel()
-		stop := context.AfterFunc(approved, cancel)
-		defer stop()
-		if approved.Err() != nil {
-			return fail
-		}
-	}
-	sender := drain.Sender{Spec: spec, Client: drain.ClientFor(spec, policy.Dialer(private)), Zip: &d.zip, Memory: &d.memory, Dial: policy.Dialer(private)}
-	defer sender.Client.CloseIdleConnections()
-	defer sender.Close()
-	result := sender.CheckSources(ctx, !noLogs, metrics)
-	if private && result.Sent == 1 {
-		result.Code = "accepted"
-	}
-	return &a.DrainCheckResult{Passed: result.Sent == 1, Private: private, Code: result.Code, Reads: result.Reads, Legacy: result.Legacy}
+	return drain.Probe(ctx, spec, metrics, noLogs, d.policy(), &d.memory, &d.zip, func() context.Context { return d.privateGrant(spec) })
 }
 
 func (d *drainManager) privateGrant(spec *r.ConnectionSpec) context.Context {
