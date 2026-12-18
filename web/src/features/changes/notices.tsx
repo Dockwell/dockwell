@@ -1309,6 +1309,40 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           title: t`Syslog has no receipt`,
           detail: t`Lines in flight when the connection drops can be lost.`,
         };
+      case "drain_server":
+      case "drain_server_stop": {
+        // A server's own source, then the servers it's read on (ADR 0141 slice 4a).
+        const [source = "", ...servers] = note.names;
+        const on = list(servers);
+        const sending = note.reason === "drain_server";
+        switch (source) {
+          case "dockwell-logs":
+            return {
+              key,
+              title: sending ? t`Send Dockwell's own logs from ${on}` : t`Stop sending Dockwell's own logs from ${on}`,
+            };
+          case "system-log":
+            return {
+              key,
+              title: sending ? t`Send the system log from ${on}` : t`Stop sending the system log from ${on}`,
+            };
+          case "access-logs":
+            return { key, title: sending ? t`Send access logs from ${on}` : t`Stop sending access logs from ${on}` };
+        }
+        return { key, title: note.message };
+      }
+      case "drain_access": {
+        const [addresses, queries] = note.names;
+        return {
+          key,
+          title:
+            addresses === "full" ? t`Client addresses are sent whole` : t`Client addresses are cut to their /24 or /48`,
+          detail:
+            queries === "on"
+              ? t`Query strings are sent, less setup keys and sign-in codes.`
+              : t`Query strings are left off.`,
+        };
+      }
       case "git_hook_source_changed":
         return {
           key,

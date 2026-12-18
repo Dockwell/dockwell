@@ -83,7 +83,17 @@ func (p *drainCheckpoint) save(path string) error {
 	return os.Rename(f.Name(), path)
 }
 
-func (p *drainCheckpoint) load(path string, g drain.Grant) error {
+func (p *drainCheckpoint) load(path string, g drain.Grant, server string) error {
+	if err := p.open(path, g, server); err != nil {
+		return err
+	}
+	return p.save(path)
+}
+
+// open reads a drain's positions and its grants' times on server, for the
+// caller to save with what it adds: the grant and its first positions in one
+// write.
+func (p *drainCheckpoint) open(path string, g drain.Grant, server string) error {
 	now := time.Now().UnixNano()
 	f, err := os.Open(path) //nolint:gosec // server-issued drain ID
 	switch {
@@ -107,14 +117,27 @@ func (p *drainCheckpoint) load(path string, g drain.Grant) error {
 	// Only an uninterrupted authorization can resume from its old cursor.
 	approval := make(map[string]int64, len(g.Spec.GetAllow()))
 	since := make(map[string]int64, len(g.Spec.GetAllow()))
-	for _, a := range g.Spec.GetAllow() {
-		service := a.GetService()
-		approval[service] = a.GetApprovalRevision()
+	authorize := func(service string, revision int64) {
+		approval[service] = revision
 		at := p.Since[service]
-		if at <= 0 || p.Approval[service] != approval[service] {
+		if at <= 0 || p.Approval[service] != revision {
 			at = now
 		}
 		since[service] = at
+	}
+	// A service is read for app logs alone: its allowlist serves metrics too.
+	if drain.Logs(g.Spec.GetSources()) {
+		for _, a := range g.Spec.GetAllow() {
+			authorize(a.GetService(), a.GetApprovalRevision())
+		}
+	}
+	// A server's own sources each have a run of their own on this server,
+	// with the revision that began it, read by gate B alone. A source with
+	// none, or another server's, isn't granted here.
+	for _, src := range drain.ServerSources(g.Spec.GetSources()) {
+		if revision := approvalOf(g.Spec, server, src); revision > 0 {
+			authorize(drain.ServerKey(src), revision)
+		}
 	}
 	for id, cur := range p.Sources {
 		if cur == nil || since[cur.Service] == 0 || p.Since[cur.Service] <= 0 || p.Approval[cur.Service] != approval[cur.Service] {
@@ -122,7 +145,7 @@ func (p *drainCheckpoint) load(path string, g drain.Grant) error {
 		}
 	}
 	p.Since, p.Approval = since, approval
-	return p.save(path)
+	return nil
 }
 
 type exportRun struct {
@@ -140,13 +163,43 @@ type exportRun struct {
 	lastLag   int64
 	growing   bool
 	gapUntil  time.Time
-	live      []string
-	kept      []string
+	// gapCode is the gap that's shown while gapUntil lasts: a source's lines
+	// lost to rotation, or a journal vacuumed before they were sent.
+	gapCode string
+	// quiet is when each quiet journal source is read again.
+	quiet map[string]time.Time
+	live  []string
+	kept  []string
 	// written is syslog's last batch written: its source and the times of
 	// its first and last records. A connection that drops after it can't
 	// say whether it arrived (ADR 0141 section 5).
 	written                *drainCursor
 	writtenFrom, writtenTo int64
+	// clock is the time an endpoint's time limits are checked by, and pause
+	// a retry's wait: time.Now and a sleep, or a test's.
+	clock func() time.Time
+	pause func(context.Context, time.Duration) bool
+	// opened is when this run opened its checkpoint: a grant written then is
+	// written with its sources' first positions. ends is where each file
+	// source ended before then.
+	opened int64
+	ends   map[string]fileEnd
+}
+
+// now is the time the endpoint's time limits are checked by.
+func (x *exportRun) now() time.Time {
+	if x.clock != nil {
+		return x.clock()
+	}
+	return time.Now()
+}
+
+// wait waits out a retry, or reports the run stopped.
+func (x *exportRun) wait(ctx context.Context, d time.Duration) bool {
+	if x.pause != nil {
+		return x.pause(ctx, d)
+	}
+	return sleep(ctx, d)
 }
 
 // A complete inventory includes authenticated kept logs. Keep an archived
@@ -164,8 +217,9 @@ func (x *exportRun) inventory(sources []drainSource, seen drainInventory) error 
 	}
 	before := len(x.p.Sources)
 	for id, cur := range x.p.Sources {
-		// A syslog batch's source is kept while a gap may still land on it.
-		if cur == x.written {
+		// A syslog batch's source is kept while a gap may still land on it,
+		// and a server's own source while it's granted, as load says.
+		if cur == x.written || strings.HasPrefix(id, "server:") {
 			continue
 		}
 		if !seen.live[id] && !seen.archived[id[:min(12, len(id))]] {
@@ -182,7 +236,13 @@ func (x *exportRun) cursor(src drainSource) *drainCursor {
 	if cur := x.p.Sources[src.Container]; cur != nil {
 		return cur
 	}
-	cur := &drainCursor{Service: src.Service, Position: logs.Position{Identity: drain.Identity{Time: x.p.Since[src.Service]}}, Counts: &v.DrainCounts{Service: src.Service}}
+	// Gate C: a position begins at its grant; a server source's by startOf,
+	// made with its grant (prepare).
+	pos := logs.Position{Identity: drain.Identity{Time: x.p.Since[src.Service]}}
+	if src.kind != "" {
+		pos = x.startOf(src)
+	}
+	cur := &drainCursor{Service: src.Service, Position: pos, Counts: &v.DrainCounts{Service: src.Service}}
 	x.p.Sources[src.Container] = cur
 	return cur
 }
@@ -198,11 +258,11 @@ func (x *exportRun) startKept(service string) {
 
 func (x *exportRun) status(code string) {
 	now := time.Now()
-	if code == "gap" {
-		x.gapUntil = now.Add(12 * time.Minute)
+	if code == "gap" || code == "journal_gap" {
+		x.gapUntil, x.gapCode = now.Add(12*time.Minute), code
 	}
 	if code == "sending" && now.Before(x.gapUntil) {
-		code = "gap"
+		code = x.gapCode
 	}
 	if x.behind == 0 {
 		x.growing = false
@@ -247,14 +307,20 @@ func release(shared *sync.Mutex, held *bool, stopMetrics func()) {
 }
 
 func (d *drainManager) runDrain(ctx context.Context, g drain.Grant) {
-	d.export(ctx, g, drain.ClientFor(g.Connection, d.policy().Dialer(g.Spec.GetPrivateDestination())))
+	d.export(ctx, g, drainClient(d, g))
+}
+
+// drainClient is the client a drain sends with, through the destination
+// policy; a test of the worker's lifecycle gives its own receiver's.
+var drainClient = func(d *drainManager, g drain.Grant) *http.Client {
+	return drain.ClientFor(g.Connection, d.policy().Dialer(g.Spec.GetPrivateDestination()))
 }
 
 func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.Client) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	x := exportRun{d: d, g: g, path: d.path(g.ID + ".pos"), lastWrite: time.Now(), stop: cancel}
-	logsOn := drain.Logs(g.Spec.GetSources())
+	x := exportRun{d: d, g: g, path: d.path(g.ID + ".pos"), lastWrite: time.Now(), stop: cancel, quiet: map[string]time.Time{}}
+	logsOn := drain.Reads(g.Spec.GetSources())
 	if d.stopped(g) {
 		x.status("key")
 		return
@@ -267,10 +333,20 @@ func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.C
 			return
 		}
 		defer d.memory.Give(checkpointBytes)
-		if x.p.load(x.path, g) != nil {
+		// Gate C: the grant and its sources' first positions are one write,
+		// each file's taken where it ended before the grant's time.
+		x.opened = time.Now().UnixNano()
+		x.ends = x.fileEnds()
+		if x.p.open(x.path, g, d.server) != nil {
 			x.status("checkpoint")
 			return
 		}
+		x.prepare()
+		if x.p.save(x.path) != nil {
+			x.status("checkpoint")
+			return
+		}
+		x.turnOn(ctx)
 		if x.p.Blocked != 0 && x.p.Blocked == g.Spec.GetConnectionRevision() {
 			x.status("key")
 			return
@@ -333,13 +409,17 @@ func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.C
 			x.status("checkpoint")
 			return
 		}
-		info, err := d.docker.Info(ctx)
-		if err != nil {
-			x.status("docker")
-			if !sleep(ctx, 5*time.Second) {
-				return
+		// Docker's data root, for containers' files: a drain of a server's
+		// own sources alone asks Docker nothing.
+		info := &docker.Info{}
+		if slices.ContainsFunc(sources, func(src drainSource) bool { return src.kind == "" }) {
+			if info, err = d.docker.Info(ctx); err != nil {
+				x.status("docker")
+				if !sleep(ctx, 5*time.Second) {
+					return
+				}
+				continue
 			}
-			continue
 		}
 		start := time.Now()
 		x.failed = code
@@ -445,7 +525,7 @@ func (x *exportRun) nextExpired(positions []batched) int {
 	if x.g.Connection.GetDatadog() == nil {
 		return -1
 	}
-	oldest := time.Now().Add(-drain.DatadogLogAge).UnixNano()
+	oldest := x.now().Add(-drain.DatadogLogAge).UnixNano()
 	for i := range positions {
 		if positions[i].at < oldest {
 			return i
@@ -460,7 +540,7 @@ func (x *exportRun) expired(positions []batched) int {
 	if x.g.Connection.GetDatadog() == nil {
 		return 0
 	}
-	oldest := time.Now().Add(-drain.DatadogLogAge).UnixNano()
+	oldest := x.now().Add(-drain.DatadogLogAge).UnixNano()
 	n := 0
 	for n < len(positions) && positions[n].at < oldest {
 		n++
@@ -480,6 +560,9 @@ func (x *exportRun) saveFiltered(now time.Time) error {
 }
 
 func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCursor, root string, quota int, batch *drain.Batch, positions *[]batched) (int, string) {
+	if src.kind != "" {
+		return x.collectServer(ctx, src, cur, quota, batch, positions)
+	}
 	// Match one source at a time. The 512 KiB matcher is built from
 	// at most 256 KiB each of sealed, decrypted and decoded history.
 	const masking = drain.MaskingBytes
@@ -496,14 +579,13 @@ func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCurs
 	}
 	instance := drain.Instance(x.g.Spec.GetReplicaKey(), src.Service, x.d.server, src.Replica)
 	var size int
-	levels := []string{"trace", "debug", "info", "warn", "error", "fatal"}
 	minimum := slices.Index(levels, x.g.Spec.GetMinLevel())
 	start := time.Now()
 	// Datadog takes lines up to 18 hours old: an older one is dropped as
 	// TOO_OLD, counted, before it's sent (ADR 0141 section 5).
 	oldest := int64(math.MinInt64)
 	if x.g.Connection.GetDatadog() != nil {
-		oldest = start.Add(-drain.DatadogLogAge).UnixNano()
+		oldest = x.now().Add(-drain.DatadogLogAge).UnixNano()
 	}
 	each := func(line logs.ExportLine) bool {
 		if ctx.Err() != nil {
@@ -708,7 +790,7 @@ func (x *exportRun) deliver(ctx context.Context, cur *drainCursor, b *drain.Batc
 		if result.Retry {
 			x.behind = max(0, time.Now().Unix()-positions[lo].at/int64(time.Second))
 			x.status(result.Code)
-			if !sleep(ctx, result.Wait) {
+			if !x.wait(ctx, result.Wait) {
 				return false
 			}
 			continue

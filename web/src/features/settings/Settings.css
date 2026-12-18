@@ -1813,9 +1813,24 @@ table.audit-table,
   max-width: 50%;
 }
 
+/* A state says its whole words, over more lines where a phone's is too
+   narrow, with its actions beside it. */
 .drain-health > .dw-status {
   min-width: 0;
-  margin-inline-end: auto;
+  flex: 1 1 0;
+  white-space: normal;
+}
+
+.drain-health > .dw-status .dw-glyph {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 5px;
+}
+
+.drain-health > .dw-status .dw-status-label {
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: break-word;
 }
 
 .drain-health > :not(.dw-status),

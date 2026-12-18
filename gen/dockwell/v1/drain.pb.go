@@ -209,9 +209,12 @@ type CheckDrainRequest struct {
 	Sources []string `protobuf:"bytes,5,rep,name=sources,proto3" json:"sources,omitempty"`
 	// Where the drain lives, as the plan would have it: a project's ID, or the
 	// organization's for a drain of every project. Empty infers it from allow.
-	Scope         string `protobuf:"bytes,6,opt,name=scope,proto3" json:"scope,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Scope string `protobuf:"bytes,6,opt,name=scope,proto3" json:"scope,omitempty"`
+	// The label selector of servers whose own sources the drain reads, as the
+	// plan would resolve it. Empty with server sources reads every server.
+	ServerSelector string `protobuf:"bytes,7,opt,name=server_selector,json=serverSelector,proto3" json:"server_selector,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *CheckDrainRequest) Reset() {
@@ -282,6 +285,13 @@ func (x *CheckDrainRequest) GetSources() []string {
 func (x *CheckDrainRequest) GetScope() string {
 	if x != nil {
 		return x.Scope
+	}
+	return ""
+}
+
+func (x *CheckDrainRequest) GetServerSelector() string {
+	if x != nil {
+		return x.ServerSelector
 	}
 	return ""
 }
@@ -885,7 +895,7 @@ const file_dockwell_v1_drain_proto_rawDesc = "" +
 	"\x0fGetDrainRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"@\n" +
 	"\x10GetDrainResponse\x12,\n" +
-	"\x05drain\x18\x01 \x01(\v2\x16.dockwell.v1.DrainInfoR\x05drain\"\xd1\x01\n" +
+	"\x05drain\x18\x01 \x01(\v2\x16.dockwell.v1.DrainInfoR\x05drain\"\xfa\x01\n" +
 	"\x11CheckDrainRequest\x12\x14\n" +
 	"\x02id\x18\x01 \x01(\tB\x04\xb0\xbb\x18\x01R\x02id\x12\x1e\n" +
 	"\n" +
@@ -894,7 +904,8 @@ const file_dockwell_v1_drain_proto_rawDesc = "" +
 	"\aservers\x18\x03 \x03(\tR\aservers\x12<\n" +
 	"\x05allow\x18\x04 \x03(\v2&.dockwell.resource.v1alpha1.DrainAllowR\x05allow\x12\x18\n" +
 	"\asources\x18\x05 \x03(\tR\asources\x12\x14\n" +
-	"\x05scope\x18\x06 \x01(\tR\x05scope\"z\n" +
+	"\x05scope\x18\x06 \x01(\tR\x05scope\x12'\n" +
+	"\x0fserver_selector\x18\a \x01(\tR\x0eserverSelector\"z\n" +
 	"\x12CheckDrainResponse\x122\n" +
 	"\aservers\x18\x01 \x03(\v2\x18.dockwell.v1.DrainStatusR\aservers\x120\n" +
 	"\x06series\x18\x02 \x01(\v2\x18.dockwell.v1.DrainSeriesR\x06series\"g\n" +

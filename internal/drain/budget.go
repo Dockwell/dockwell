@@ -46,7 +46,7 @@ type Shape struct {
 
 // ShapeOf is a drain's shape.
 func ShapeOf(d *r.DrainSpec, c *r.ConnectionSpec) Shape {
-	return Shape{Logs: Logs(d.GetSources()), Metrics: Metrics(d.GetSources()), GRPC: GRPC(c), Kind: KindBytes(c)}
+	return Shape{Logs: Reads(d.GetSources()), Metrics: Metrics(d.GetSources()), GRPC: GRPC(c), Kind: KindBytes(c)}
 }
 
 // What each kind of slice 3 holds beyond the batch and its connection, each
@@ -217,7 +217,7 @@ func NeedOf(inv Inventory, sources []string) Need {
 		return n
 	}
 	own := 0
-	for _, s := range []string{SourceLogs, SourceContainerMetrics, SourceHostMetrics} {
+	for _, s := range AllSources {
 		if slices.Contains(sources, s) {
 			own++
 		}
@@ -299,4 +299,55 @@ func Admit(shapes []Shape, needs []Need) (misfit Misfit, drain, room int) {
 		}
 	}
 	return Fits, -1, 0
+}
+
+// Bounds on what a server's own sources read, by construction (ADR 0141
+// slice 4a). The plan and the agent use the same figures.
+const (
+	// MaxJournalLine is the longest line of journalctl's JSON a drain reads:
+	// an entry past it is passed and counted as cut. A message is cut to
+	// MaxMessage after it's decoded, as a container's line is.
+	MaxJournalLine = 32 << 10
+	// JournalBuffer is journalctl's output buffer, the drain budget's, which
+	// holds one line at most.
+	JournalBuffer = MaxJournalLine
+	// MaxMessage is where a journal or access record's text is cut.
+	MaxMessage = 16 << 10
+	// MaxAccessLine is the longest line of the ingress's access log a drain
+	// reads; a longer one, with many headers, is passed and counted as cut.
+	MaxAccessLine = 16 << 10
+	// MaxMessagesLine is the longest line of /var/log/messages a drain reads.
+	MaxMessagesLine = 16 << 10
+	// HeadBytes is how much of a file's start its position hashes, to tell a
+	// copytruncate or a reused inode.
+	HeadBytes = 256
+	// ServerReadBytes is the largest a server source's read takes at once:
+	// journalctl's buffer and the parser's scratch, or an access log line, the
+	// parser's scratch and the body it writes (ServerReadNeeds). It's taken
+	// while the reading lock is held, as the masking reservation is, so it
+	// never adds to the peak (MaskingBytes).
+	ServerReadBytes = 72 << 10
+	// RotationBytes is a scan of a log's rotated files, at most MaxRotated
+	// of them out of MaxRotationEntries in its folder.
+	RotationBytes      = 32 << 10
+	MaxRotated         = 8
+	MaxRotationEntries = 1024
+	// AccessConfigRead is the most of Caddy's config one read of a check of
+	// the access log takes: a logger, or a server's logs, never its routes.
+	// A check reserves AccessCheckBytes while it runs: three such reads, and
+	// the admin client's buffers for each.
+	AccessConfigRead = 8 << 10
+	AccessCheckBytes = 64 << 10
+	// AccessLogRoll and AccessLogKeep are the ingress's access log: rolled
+	// at 10 MiB, two kept.
+	AccessLogRoll = 10
+	AccessLogKeep = 2
+)
+
+// ServerReadNeeds is what each server source's read holds, each within
+// ServerReadBytes (TestServerReadsFit).
+var ServerReadNeeds = map[string]int{
+	SourceDockwellLogs: JournalBuffer + JournalScratch,
+	SourceSystemLog:    max(JournalBuffer+JournalScratch, MaxMessagesLine+MaxMessage),
+	SourceAccessLogs:   MaxAccessLine + accessScratch + accessBody,
 }

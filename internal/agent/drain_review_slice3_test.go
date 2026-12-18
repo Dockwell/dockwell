@@ -57,7 +57,7 @@ func TestDrainDatadogLinesExpireDuringARetry(t *testing.T) {
 	g.Connection = &r.ConnectionSpec{Datadog: &r.ConnectionDatadog{Site: "datadoghq.com", ApiKey: "the-key"}}
 	client := (&datadogSink{srv: sink}).client()
 	x := exportRun{d: d, g: g, path: filepath.Join(d.dir, "checkpoint"), sender: drain.Sender{Spec: g.Connection, Client: client, Zip: &d.zip}}
-	if err := x.p.load(x.path, g); err != nil {
+	if err := x.p.load(x.path, g, "srv_one"); err != nil {
 		t.Fatal(err)
 	}
 	cur := &drainCursor{Service: "svc_api", Counts: &v.DrainCounts{}}
@@ -66,7 +66,8 @@ func TestDrainDatadogLinesExpireDuringARetry(t *testing.T) {
 	defer b.Close()
 	b.ResetFor(g.Connection, false)
 	now := time.Now()
-	// The first ages past 18 hours during the one-second wait; the others don't.
+	frozen(&x, now)
+	// The first ages past 18 hours during the wait; the others don't.
 	times := []int64{now.Add(-drain.DatadogLogAge + 400*time.Millisecond).UnixNano(), now.Add(-time.Hour).UnixNano(), now.UnixNano()}
 	var positions []batched
 	for i, at := range times {
@@ -123,7 +124,7 @@ func TestDrainSyslogGapSurvivesAStop(t *testing.T) {
 	g.Connection = &r.ConnectionSpec{Syslog: &r.ConnectionSyslog{Host: host, Port: uint32(p), Ca: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw}))}}
 	x := exportRun{d: d, g: g, path: filepath.Join(d.dir, "checkpoint"), sender: drain.Sender{Spec: g.Connection, Dial: (&net.Dialer{}).DialContext}}
 	defer x.sender.Close()
-	if err := x.p.load(x.path, g); err != nil {
+	if err := x.p.load(x.path, g, "srv_one"); err != nil {
 		t.Fatal(err)
 	}
 	cur := &drainCursor{Service: "svc_api", Counts: &v.DrainCounts{}}
@@ -147,7 +148,7 @@ func TestDrainSyslogGapSurvivesAStop(t *testing.T) {
 		t.Fatal("nothing was sent before the drop")
 	}
 	var restored drainCheckpoint
-	if err := restored.load(x.path, g); err != nil {
+	if err := restored.load(x.path, g, "srv_one"); err != nil {
 		t.Fatal(err)
 	}
 	got := restored.Sources["c1"]

@@ -2422,14 +2422,15 @@ function Impact({ plan }: { plan: Plan | undefined }) {
   const databases = useQuery(DatabaseService.method.listDatabases, {}, { enabled: stopsAny }).data?.databases;
   const servers = (plan?.servers ?? []).filter((s) => !s.removed);
   if (!servers.length && plan?.resources.every((r) => r.resource?.kind === "drain")) {
-    const count = (reason: string) =>
+    const count = (...reasons: string[]) =>
       new Set(
         plan.notes
-          .filter((n) => n.reason === reason)
+          .filter((n) => reasons.includes(n.reason))
           .flatMap((n) => (n.serverIds.length ? n.serverIds : n.names.slice(3))),
       ).size;
-    const sending = count("drain_service");
-    const stopping = count("drain_stop");
+    // A server's own sources send from the servers they name, as a service's from where it runs.
+    const sending = count("drain_service", "drain_server");
+    const stopping = count("drain_stop", "drain_server_stop");
     const what = plan.notes.find((n) => n.reason === "drain_limits")?.names[2];
     if (sending && what === "metrics")
       return plural(sending, {

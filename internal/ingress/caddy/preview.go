@@ -103,6 +103,11 @@ func (c *Caddy) previewTraffic(ctx context.Context) (ingress.PreviewTraffic, err
 		return ingress.PreviewTraffic{}, errors.New("the request counts from Caddy were truncated")
 	}
 	traffic := ingress.PreviewTraffic{Counts: map[string]uint64{}}
+	// A proxied request is counted under the route's first handler, which is
+	// the step that logs its upstream (upstreamStep) in a route written since,
+	// and the proxy in one written before: the larger of the two, by host, is
+	// right whichever Caddy instruments.
+	logged := map[string]uint64{}
 	for raw := range bytes.Lines(body) {
 		if value, ok := bytes.CutPrefix(raw, []byte("caddy_config_last_reload_success_timestamp_seconds ")); ok {
 			traffic.Generation = strings.TrimSpace(string(value))
@@ -112,7 +117,8 @@ func (c *Caddy) previewTraffic(ctx context.Context) (ingress.PreviewTraffic, err
 			continue
 		}
 		labels, value, ok := strings.Cut(strings.TrimSpace(string(raw)), "} ")
-		if !ok || !strings.Contains(labels, `handler="reverse_proxy"`) {
+		proxied, step := strings.Contains(labels, `handler="reverse_proxy"`), strings.Contains(labels, `handler="log_append"`)
+		if !ok || !proxied && !step {
 			continue
 		}
 		_, host, ok := strings.Cut(labels, `host="`)
@@ -124,7 +130,14 @@ func (c *Caddy) previewTraffic(ctx context.Context) (ingress.PreviewTraffic, err
 		if err != nil {
 			return ingress.PreviewTraffic{}, err
 		}
-		traffic.Counts[strings.ToLower(host)] += uint64(n)
+		if step {
+			logged[strings.ToLower(host)] += uint64(n)
+		} else {
+			traffic.Counts[strings.ToLower(host)] += uint64(n)
+		}
+	}
+	for host, n := range logged {
+		traffic.Counts[host] = max(traffic.Counts[host], n)
 	}
 	return traffic, nil
 }

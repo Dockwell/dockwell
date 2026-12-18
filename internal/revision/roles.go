@@ -172,10 +172,13 @@ func (e *Engine) checkRolesOf(ctx context.Context, tx *store.Tx, actor string, c
 			}
 			// What the export sends decides the grant a token needs: logs
 			// the logs grant, metrics the metrics grant (ADR 0141 section 6).
-			logs, metrics := e.exportSends(ctx, tx, it)
+			logs, metrics, session := e.exportSends(ctx, tx, it)
 			export := it.ref.Kind == "drain" || protected || private
 			if it.ref.Kind == "connection" && !export && caller.TokenID != "" {
 				export = logs || metrics
+			}
+			if session && caller.TokenID != "" {
+				return fault.New(ErrNeedsRole, "a token can't export Dockwell's own logs or the system log. Propose it in the panel, signed in, and apply it with a passkey")
 			}
 			if export && caller.TokenID != "" {
 				if logs && !caller.TokenExports {

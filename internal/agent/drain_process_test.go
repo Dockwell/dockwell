@@ -84,7 +84,7 @@ func newExportStand(t *testing.T, ack func(http.ResponseWriter, *http.Request)) 
 		t.Fatal(err)
 	}
 	var p drainCheckpoint
-	if err := p.load(d.path(g.ID+".pos"), g); err != nil {
+	if err := p.load(d.path(g.ID+".pos"), g, "srv_one"); err != nil {
 		t.Fatal(err)
 	}
 	return s

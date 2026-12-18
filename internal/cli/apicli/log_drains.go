@@ -69,6 +69,17 @@ func (rnr *runner) prepareLogDrain(cmd *cobra.Command, edit *v.Edit, verb, env s
 			if flags.Changed("paused") {
 				current.Paused = d.GetPaused()
 			}
+			// A server's own sources: the servers they're read on, by a
+			// selector or named, and the access log's options.
+			if flags.Changed("server-selector") || flags.Changed("servers") {
+				current.ServerSelector, current.Servers = d.GetServerSelector(), d.GetServers()
+			}
+			if flags.Changed("query-strings") {
+				current.QueryStrings = d.GetQueryStrings()
+			}
+			if flags.Changed("client-addresses") {
+				current.ClientAddresses = d.GetClientAddresses()
+			}
 		}
 		d = current
 		edit.Spec = &r.Spec{Kind: &r.Spec_Drain{Drain: d}}

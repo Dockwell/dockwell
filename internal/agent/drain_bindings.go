@@ -225,6 +225,9 @@ type drainSource struct {
 	drainBinding
 	allow *r.DrainAllow
 	kept  *logs.Kept
+	// kind is a server's own source (ADR 0141 slice 4a), or empty for a
+	// service's container.
+	kind string
 }
 
 // Presence is independent of eligibility. Even a stopped container or a
@@ -245,9 +248,11 @@ func (seen *drainInventory) trackedArchive(short string) bool {
 }
 
 func (d *drainManager) sources(ctx context.Context, spec *r.DrainSpec, seen *drainInventory) ([]drainSource, string, error) {
-	var out []drainSource
-	if len(spec.GetAllow()) == 0 {
-		return nil, "", nil
+	out := d.serverSources(spec)
+	// Each source reads what its own allowlist names (ADR 0141 slice 4a): a
+	// service's containers for app logs alone.
+	if !drain.Logs(spec.GetSources()) || len(spec.GetAllow()) == 0 {
+		return out, "", nil
 	}
 	all, err := d.docker.ListContainers(ctx, nil)
 	if err != nil {

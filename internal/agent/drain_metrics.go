@@ -377,8 +377,14 @@ func (m *metricsRun) sample(s sampling.Sample) drain.Sample {
 	m.d.mu.Unlock()
 	for _, src := range sources {
 		o := drain.Own{Source: src}
-		if src == drain.SourceLogs {
+		if src == drain.SourceLogs || slices.Contains(drain.ServerSourceList, src) {
 			for _, c := range logs.GetSources() {
+				// A server source's counts are under its key, and container
+				// logs' under each service's ID.
+				if server := strings.HasPrefix(c.GetService(), "server:"); server != (src != drain.SourceLogs) ||
+					server && c.GetService() != drain.ServerKey(src) {
+					continue
+				}
 				o.Sent += c.GetSent()
 				o.Dropped[0] += c.GetFiltered()
 				o.Dropped[1] += c.GetCut()

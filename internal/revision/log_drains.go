@@ -20,6 +20,7 @@ import (
 	r "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/drain"
 	"github.com/dockwell/dockwell/internal/fault"
+	"github.com/dockwell/dockwell/internal/labels"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/connection"
 	"github.com/dockwell/dockwell/internal/scope"
@@ -84,7 +85,127 @@ func (e *Engine) resolveDrain(ctx context.Context, tx *store.Tx, scopeID string,
 		resolved = append(resolved, &r.DrainAllow{ApprovalRevision: entry.GetApprovalRevision(), ServiceRevision: int64(service.Revision), EnvironmentRevision: int64(env.Revision), Selector: selector, Service: service.ID, ServiceName: service.Name, Environment: env.ID, EnvironmentName: env.Name, Project: project.ID, ProjectName: project.Name, Protected: scope.ProtectedSpec(env.Name, env.Spec), Servers: servers})
 	}
 	d.Allow = resolved
+	return e.resolveDrainServers(ctx, tx, d)
+}
+
+// resolveDrainServers resolves the servers a drain reads its own sources on
+// (ADR 0141 slice 4a): those its label selector matches now; with no selector,
+// those it names, or with neither, every server now. Each is an ID, so a server
+// that comes to match later isn't read until a plan adds it, and each keeps the
+// revision that began its run.
+func (e *Engine) resolveDrainServers(ctx context.Context, tx *store.Tx, d *r.DrainSpec) error {
+	if !drain.OnServers(d.GetSources()) {
+		d.Servers, d.ServerSelector = nil, ""
+		return nil
+	}
+	sel, err := labels.ParseSelector(d.GetServerSelector())
+	if err != nil {
+		return fault.New(ErrInvalid, "%w", err)
+	}
+	// A selector of no labels, as blanks are, would read every server.
+	if d.GetServerSelector() != "" && len(sel) == 0 {
+		return fault.New(ErrInvalid, "the server selector %q names no label, so it would read every server. Choose a label, or every server", d.GetServerSelector())
+	}
+	all, err := tx.ListServers(ctx)
+	if err != nil {
+		return err
+	}
+	hosts, err := e.hostsOf(ctx, tx)
+	if err != nil {
+		return err
+	}
+	revisions, err := hostRevisions(ctx, tx)
+	if err != nil {
+		return err
+	}
+	approved := map[string]map[string]int64{}
+	for _, s := range d.GetServers() {
+		approved[s.GetServer()] = s.GetSourceApprovals()
+	}
+	explicit := d.GetServerSelector() == "" && len(d.GetServers()) > 0
+	var out []*r.DrainServer
+	for i := range all {
+		srv := &all[i]
+		_, listed := approved[srv.ID]
+		if explicit && !listed || !explicit && !sel.Matches(hosts[srv.ID].GetLabels()) {
+			continue
+		}
+		s := &r.DrainServer{Server: srv.ID, Name: srv.Name, SourceApprovals: maps.Clone(approved[srv.ID])}
+		// A selector's servers are pinned to their labels' revision; servers
+		// named, every server's included once resolved, aren't by labels.
+		if d.GetServerSelector() != "" {
+			s.HostRevision = revisions[srv.ID].revision
+		}
+		out = append(out, s)
+	}
+	if explicit && len(out) != len(d.GetServers()) {
+		return fault.New(ErrInvalid, "choose servers that are in the fleet")
+	}
+	if len(out) == 0 {
+		return fault.New(ErrInvalid, "no server matches %q. Choose a label selector that matches one", d.GetServerSelector())
+	}
+	d.Servers = out
 	return nil
+}
+
+// hostRevision is a server's labels' resource and its revision now.
+type hostRevision struct {
+	id       string
+	revision int64
+}
+
+// hostRevisions is each server's labels' resource and revision, by server.
+func hostRevisions(ctx context.Context, tx *store.Tx) (map[string]hostRevision, error) {
+	rows, err := tx.ListKind(ctx, "server.host")
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]hostRevision, len(rows))
+	for i := range rows {
+		out[rows[i].Scope] = hostRevision{id: rows[i].ID, revision: int64(rows[i].Revision)}
+	}
+	return out, nil
+}
+
+// serversStillMatch says each server a selector resolved to has matched it in
+// every revision of its labels since the plan: one that left, even to come back,
+// needs a new plan (ADR 0141 slice 4a).
+func (e *Engine) serversStillMatch(ctx context.Context, tx *store.Tx, d *r.DrainSpec) bool {
+	if d.GetServerSelector() == "" {
+		return true
+	}
+	sel, err := labels.ParseSelector(d.GetServerSelector())
+	if err != nil || len(sel) == 0 {
+		return false
+	}
+	revisions, err := hostRevisions(ctx, tx)
+	if err != nil {
+		return false
+	}
+	for _, s := range d.GetServers() {
+		now := revisions[s.GetServer()]
+		if now.revision < s.GetHostRevision() {
+			return false
+		}
+		if now.id == "" {
+			continue
+		}
+		if !e.drainHistory.permits(drainInterval{now.id, s.GetHostRevision(), "selector " + normalSelector(d.GetServerSelector())}, now.revision, func(n int) (bool, error) {
+			host, err := tx.GetRevision(ctx, now.id, n)
+			if err != nil || host.Spec == nil {
+				return false, err
+			}
+			m, err := e.decode(ctx, tx, store.InRevision(host.ID, host.Kind, n), host.Spec)
+			if err != nil {
+				return false, err
+			}
+			h, ok := m.(*r.ServerHost)
+			return ok && sel.Matches(h.GetLabels()), nil
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 func (e *Engine) drainSelector(ctx context.Context, tx *store.Tx, service store.Resource) (string, error) {
@@ -105,7 +226,19 @@ func (e *Engine) drainSelector(ctx context.Context, tx *store.Tx, service store.
 type drainInterval struct {
 	resource string
 	approved int64
+	// want is what each revision is held to, normalized, as two drains may
+	// pin the same revision and hold it to different things: a selector, a
+	// protection, a placement (ADR 0141 slice 4a, R3).
+	want string
 }
+
+// normalSelector is a selector as one decision keys it: its terms sorted.
+func normalSelector(sel string) string {
+	terms := strings.Fields(sel)
+	slices.Sort(terms)
+	return strings.Join(slices.Compact(terms), " ")
+}
+
 type drainProgress struct {
 	through int64
 	blocked int64
@@ -151,6 +284,10 @@ func (c *drainHistoryCache) permits(key drainInterval, current int64, check func
 // Check every intervening placement and protection state. Returning to the
 // reviewed servers after a move never revives an old authorization.
 func (e *Engine) stillAllowed(ctx context.Context, tx *store.Tx, scopeID string, d *r.DrainSpec) bool {
+	// A stored spec naming a source this build doesn't know is held.
+	if !drain.Known(d.GetSources()) {
+		return false
+	}
 	check := proto.CloneOf(d)
 	if e.resolveDrain(ctx, tx, scopeID, check) != nil {
 		return false
@@ -161,7 +298,7 @@ func (e *Engine) stillAllowed(ctx context.Context, tx *store.Tx, scopeID string,
 			old.GetServiceRevision() > now.GetServiceRevision() || old.GetEnvironmentRevision() > now.GetEnvironmentRevision() {
 			return false
 		}
-		if !e.drainHistory.permits(drainInterval{old.GetEnvironment(), old.GetEnvironmentRevision()}, now.GetEnvironmentRevision(), func(n int) (bool, error) {
+		if !e.drainHistory.permits(drainInterval{old.GetEnvironment(), old.GetEnvironmentRevision(), fmt.Sprintf("protected %t", old.GetProtected())}, now.GetEnvironmentRevision(), func(n int) (bool, error) {
 			env, err := tx.GetRevision(ctx, old.GetEnvironment(), n)
 			if err != nil {
 				return false, err
@@ -170,7 +307,7 @@ func (e *Engine) stillAllowed(ctx context.Context, tx *store.Tx, scopeID string,
 		}) {
 			return false
 		}
-		if !e.drainHistory.permits(drainInterval{old.GetService(), old.GetServiceRevision()}, now.GetServiceRevision(), func(n int) (bool, error) {
+		if !e.drainHistory.permits(drainInterval{old.GetService(), old.GetServiceRevision(), "placement " + normalSelector(old.GetSelector()) + " on " + strings.Join(old.GetServers(), ",")}, now.GetServiceRevision(), func(n int) (bool, error) {
 			svc, err := tx.GetRevision(ctx, old.GetService(), n)
 			if err != nil || svc.Spec == nil {
 				return false, err
@@ -186,6 +323,18 @@ func (e *Engine) stillAllowed(ctx context.Context, tx *store.Tx, scopeID string,
 		}
 		now.ServiceRevision, now.EnvironmentRevision = old.GetServiceRevision(), old.GetEnvironmentRevision()
 	}
+	// A server that left the selector, or the fleet, holds the drain; one that
+	// came to match it waits for a plan to add it, and a new name changes
+	// nothing.
+	for _, s := range d.GetServers() {
+		if !slices.ContainsFunc(check.GetServers(), func(n *r.DrainServer) bool { return n.GetServer() == s.GetServer() }) {
+			return false
+		}
+	}
+	if !e.serversStillMatch(ctx, tx, d) {
+		return false
+	}
+	check.Servers = d.GetServers()
 	return proto.Equal(d, check)
 }
 
@@ -230,6 +379,28 @@ func stampDrainApprovals(previous, next *r.DrainSpec, revision int64) {
 			a.ApprovalRevision = prior.GetApprovalRevision()
 		}
 	}
+	// A server's own sources run on from where they were while the server
+	// stays, as a service's do; a server added, or sources turned on, start
+	// a new run, read from then.
+	// Each source on each server has its own run: one that was on, on the
+	// same server, keeps it; one turned on, or on a server added, starts one.
+	servers := map[string]map[string]int64{}
+	if running {
+		for _, s := range previous.GetServers() {
+			servers[s.GetServer()] = s.GetSourceApprovals()
+		}
+	}
+	on := drain.ServerSources(next.GetSources())
+	for _, s := range next.GetServers() {
+		approvals := make(map[string]int64, len(on))
+		for _, src := range on {
+			approvals[src] = revision
+			if prior := servers[s.GetServer()][src]; prior > 0 && slices.Contains(previous.GetSources(), src) {
+				approvals[src] = prior
+			}
+		}
+		s.SourceApprovals = approvals
+	}
 }
 
 func (e *Engine) prepareDrain(ctx context.Context, tx *store.Tx, it *item, d *r.DrainSpec) error {
@@ -243,6 +414,11 @@ func (e *Engine) prepareDrain(ctx context.Context, tx *store.Tx, it *item, d *r.
 	}
 	if err := e.resolveDrain(ctx, tx, it.ref.Scope, d); err != nil {
 		return err
+	}
+	// A drain held since its last plan starts every run afresh: whatever it
+	// read before the hold isn't read on from (R3).
+	if previous != nil && !e.stillAllowed(ctx, tx, it.ref.Scope, previous) {
+		previous = nil
 	}
 	stampDrainApprovals(previous, d, int64(it.base)+1)
 	org, err := tx.Organization(ctx)
@@ -476,6 +652,9 @@ func boolRank(b bool) int {
 // drainSends checks what a drain sends against where it sends it and its
 // authority (ADR 0141 sections 2 and 6).
 func drainSends(d *r.DrainSpec, c *r.ConnectionSpec, install bool) error {
+	if drain.OnServers(d.GetSources()) && !install {
+		return fault.New(ErrInvalid, "a server's own logs need install authority. Send them from a drain for every project")
+	}
 	if !drain.Metrics(d.GetSources()) {
 		return nil
 	}
@@ -496,7 +675,7 @@ func drainSends(d *r.DrainSpec, c *r.ConnectionSpec, install bool) error {
 
 // exportSends says what a drain item, or the drains a connection item
 // serves, send before or after the change.
-func (e *Engine) exportSends(ctx context.Context, tx *store.Tx, it *item) (logs, metrics bool) {
+func (e *Engine) exportSends(ctx context.Context, tx *store.Tx, it *item) (logs, metrics, session bool) {
 	var specs []*r.DrainSpec
 	switch it.ref.Kind {
 	case "drain":
@@ -508,7 +687,7 @@ func (e *Engine) exportSends(ctx context.Context, tx *store.Tx, it *item) (logs,
 	case "connection":
 		rows, err := e.storedDrains(ctx, tx)
 		if err != nil {
-			return true, true
+			return true, true, true
 		}
 		for _, row := range rows {
 			if row.Spec.GetConnection() == it.ref.Name {
@@ -517,16 +696,20 @@ func (e *Engine) exportSends(ctx context.Context, tx *store.Tx, it *item) (logs,
 		}
 	}
 	for _, d := range specs {
-		logs = logs || drain.Logs(d.GetSources())
+		logs = logs || drain.Reads(d.GetSources())
 		metrics = metrics || drain.Metrics(d.GetSources())
+		session = session || drain.SessionOnly(d.GetSources())
 	}
-	return logs, metrics
+	return logs, metrics, session
 }
 
 func drainServers(d *r.DrainSpec) []string {
 	var ids []string
 	for _, a := range d.GetAllow() {
 		ids = append(ids, a.GetServers()...)
+	}
+	for _, s := range d.GetServers() {
+		ids = append(ids, s.GetServer())
 	}
 	slices.Sort(ids)
 	return slices.Compact(ids)
@@ -554,6 +737,9 @@ func (e *Engine) exportProtection(ctx context.Context, tx *store.Tx, it *item) (
 	}
 	for _, d := range specs {
 		private = private || d.GetPrivateDestination()
+		// Dockwell's own logs and the system log are a session's alone, with
+		// a passkey, as the journal is (ADR 0141 section 6).
+		protected = protected || drain.SessionOnly(d.GetSources())
 		for _, entry := range d.GetAllow() {
 			env, err := tx.GetResourceByID(ctx, entry.GetEnvironment())
 			if err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -650,6 +836,9 @@ func (e *Engine) drainNotes(ctx context.Context, items []item) ([]Note, error) {
 			}
 		}
 		if d == nil || d.GetPaused() {
+			notes = append(notes, serverNotes(it.ref, previous, nil, serverName)...)
+		}
+		if d == nil || d.GetPaused() {
 			continue
 		}
 		// Said before any server is asked to check what it can't send.
@@ -663,10 +852,11 @@ func (e *Engine) drainNotes(ctx context.Context, items []item) ([]Note, error) {
 		for _, allow := range d.GetAllow() {
 			describe(allow, "drain_service", "Sends")
 		}
+		notes = append(notes, serverNotes(it.ref, previous, d, serverName)...)
 		// What it sends, third, for the panel's words: logs, metrics or both.
 		what := "logs"
 		switch {
-		case drain.Metrics(d.GetSources()) && drain.Logs(d.GetSources()):
+		case drain.Metrics(d.GetSources()) && drain.Reads(d.GetSources()):
 			what = "both"
 		case drain.Metrics(d.GetSources()):
 			what = "metrics"
@@ -702,6 +892,70 @@ func (e *Engine) drainNotes(ctx context.Context, items []item) ([]Note, error) {
 		}
 	}
 	return notes, nil
+}
+
+// sourceWords are a server source's words in a plan's message.
+var sourceWords = map[string]string{
+	drain.SourceDockwellLogs: "Dockwell's own logs",
+	drain.SourceSystemLog:    "the system log",
+	drain.SourceAccessLogs:   "access logs",
+}
+
+// serverNotes say what a drain sends from each server's own sources, and what
+// it stops sending (ADR 0141 slice 4a): a note for each source, naming the
+// servers it reads, with the source first in Names and the servers' IDs. They say
+// too how access logs are sent.
+func serverNotes(ref resource.Ref, before, after *r.DrainSpec, name func(string) string) []Note {
+	var notes []Note
+	ids := func(d *r.DrainSpec) []string {
+		var out []string
+		for _, s := range d.GetServers() {
+			out = append(out, s.GetServer())
+		}
+		return out
+	}
+	say := func(reason, verb, src string, servers []string) {
+		if len(servers) == 0 {
+			return
+		}
+		names := []string{src}
+		shown := make([]string, 0, len(servers))
+		for _, id := range servers {
+			names = append(names, name(id))
+			shown = append(shown, name(id))
+		}
+		notes = append(notes, Note{Reason: reason, Ref: ref, Names: names, ServerIDs: servers, Message: fmt.Sprintf("%s %s from %s", verb, sourceWords[src], strings.Join(shown, ", "))})
+	}
+	now := ids(after)
+	for _, src := range drain.ServerSources(before.GetSources()) {
+		var gone []string
+		for _, id := range ids(before) {
+			if !slices.Contains(drain.ServerSources(after.GetSources()), src) || !slices.Contains(now, id) {
+				gone = append(gone, id)
+			}
+		}
+		say("drain_server_stop", "Stops sending", src, gone)
+	}
+	if after == nil {
+		return notes
+	}
+	for _, src := range drain.ServerSources(after.GetSources()) {
+		say("drain_server", "Sends", src, now)
+	}
+	if slices.Contains(after.GetSources(), drain.SourceAccessLogs) {
+		addresses, queries := "masked", "off"
+		message := "Client addresses are cut to their /24 or /48"
+		if after.GetClientAddresses() == drain.AddressesFull {
+			addresses, message = "full", "Client addresses are sent whole"
+		}
+		if after.GetQueryStrings() {
+			queries, message = "on", message+", with query strings."
+		} else {
+			message += ", without query strings."
+		}
+		notes = append(notes, Note{Reason: "drain_access", Ref: ref, Names: []string{addresses, queries}, Message: message})
+	}
+	return notes
 }
 
 // drainHost is where a drain's connection sends, for the plan's words, or an
@@ -780,10 +1034,17 @@ func (e *Engine) OnLogDrains(fn func(context.Context)) { e.exportChanged = fn }
 // raw server IDs from a caller as authority to send a saved key there.
 // It holds the form to the plan's rule for what it sends, so a check says no
 // more than a plan would: host series only with install authority.
-func (e *Engine) LogDrainForm(ctx context.Context, name string, allow []*r.DrainAllow, sources []string, scopeID string) (LogDrain, error) {
-	row := LogDrain{Spec: &r.DrainSpec{Connection: name, Allow: allow, Sources: sources}}
+func (e *Engine) LogDrainForm(ctx context.Context, name string, allow []*r.DrainAllow, sources []string, scopeID, selector string, servers []string) (LogDrain, error) {
+	row := LogDrain{Spec: &r.DrainSpec{Connection: name, Allow: allow, Sources: sources, ServerSelector: selector}}
+	// Servers named, as a saved drain lists them, with no selector.
+	if selector == "" {
+		for _, id := range servers {
+			row.Spec.Servers = append(row.Spec.Servers, &r.DrainServer{Server: id})
+		}
+	}
 	err := e.db.View(ctx, func(tx *store.Tx) error {
-		if len(allow) == 0 {
+		servers := drain.OnServers(sources)
+		if len(allow) == 0 && !servers {
 			return ErrOutOfReach
 		}
 		org, err := tx.Organization(ctx)
@@ -793,7 +1054,11 @@ func (e *Engine) LogDrainForm(ctx context.Context, name string, allow []*r.Drain
 		if err := e.resolveDrain(ctx, tx, org.ID, row.Spec); err != nil {
 			return err
 		}
-		row.Scope = row.Spec.GetAllow()[0].GetProject()
+		// A server's own sources are the install's, as the plan makes them.
+		row.Scope = org.ID
+		if !servers {
+			row.Scope = row.Spec.GetAllow()[0].GetProject()
+		}
 		for _, a := range row.Spec.GetAllow() {
 			if a.GetProject() != row.Scope {
 				row.Scope = org.ID
