@@ -404,6 +404,9 @@ func (r *Reader) StartDockerUnit(ctx context.Context, name, dir string, ps []*v1
 	}
 	tool, log, install := aptGet, "apt.log", dockerArgs(pinned(ps))
 	if dockerDNF(r.osRelease()) {
+		if r.dnfVersion() == dnfUnknown {
+			return errUnknownDNF
+		}
 		tool, log = dnfPath, "dnf.log"
 		install = append([]string{"-y", "--cacheonly", "--comment=" + name}, dnfDockerArgs(ps)...)
 	}

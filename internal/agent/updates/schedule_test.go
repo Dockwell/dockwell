@@ -80,7 +80,10 @@ if [ ! -f "$f" ]; then f=/dev/null; fi
 		put("etc/apt/apt.conf.d/20auto-upgrades", "APT::Periodic::Unattended-Upgrade \"1\";\n")
 	} else {
 		put("etc/os-release", "ID=almalinux\nID_LIKE=\"rhel centos fedora\"\n")
-		put("usr/bin/dnf", "")
+		put("usr/bin/dnf-3", "")
+		if err := os.Symlink("dnf-3", filepath.Join(root, dnfPath)); err != nil {
+			t.Fatal(err)
+		}
 		put("usr/bin/dnf-automatic", "")
 		put("etc/dnf/automatic.conf", dnfScheduleFixture)
 		put("etc/systemd/system/timers.target.wants/"+timer, "")

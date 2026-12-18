@@ -105,9 +105,8 @@ func parseDNF4List(out string, names []string) ([]*v1.PackageUpdate, error) {
 	return result, nil
 }
 
-func (r *Reader) dockerRPMList(ctx context.Context, names []string, unfiltered bool) (map[string]*rpmPackage, error) {
+func (r *Reader) dockerRPMList(ctx context.Context, names []string, five, unfiltered bool) (map[string]*rpmPackage, error) {
 	args := []string{"-q"}
-	five := r.dnf5()
 	if unfiltered {
 		args = append(args, "--cacheonly")
 		if five {
@@ -157,6 +156,11 @@ func (r *Reader) dockerRPMList(ctx context.Context, names []string, unfiltered b
 }
 
 func (r *Reader) dnfCatalog(ctx context.Context, path, current, osID string) (*dockerCatalog, error) {
+	version := r.dnfVersion()
+	if version == dnfUnknown {
+		return nil, errUnknownDNF
+	}
+	five := version == dnf5
 	owner, err := r.dockerTool(ctx, rpmPath, "-qf", "--qf", "%{NAME}", path)
 	kind := strings.TrimSpace(owner)
 	if err != nil || (kind != "docker-ce" && kind != "moby-engine") {
@@ -166,14 +170,14 @@ func (r *Reader) dnfCatalog(ctx context.Context, path, current, osID string) (*d
 	if kind == "moby-engine" {
 		names = mobyNames
 	}
-	pkgs, err := r.dockerRPMList(ctx, names, false)
+	pkgs, err := r.dockerRPMList(ctx, names, five, false)
 	if err != nil {
 		return nil, err
 	}
 	engine := pkgs[kind]
 	// dnf 5 excludes can hide even the installed row from repoquery.
-	if (engine == nil || engine.installed == "") && r.dnf5() {
-		all, err := r.dockerRPMList(ctx, []string{kind}, true)
+	if (engine == nil || engine.installed == "") && five {
+		all, err := r.dockerRPMList(ctx, []string{kind}, five, true)
 		if err == nil && all[kind] != nil && all[kind].installed != "" {
 			return nil, errDNFFiltered
 		}
@@ -209,7 +213,7 @@ func (r *Reader) dnfCatalog(ctx context.Context, path, current, osID string) (*d
 	if len(c.install.Versions) == 0 || kind == "docker-ce" && len(c.install.Versions) < 2 {
 		// Diagnose filtering against the same metadata. Never simulate or
 		// install with version locks or exclusions disabled.
-		unfiltered, err := r.dockerRPMList(ctx, []string{kind}, true)
+		unfiltered, err := r.dockerRPMList(ctx, []string{kind}, five, true)
 		if err == nil && unfiltered[kind] != nil {
 			for _, v := range unfiltered[kind].versions {
 				if v.Architecture == engine.arch && rpmOrigin(osID, kind, engine.from, v.Origin) && !slices.Contains(c.install.Versions, release(v.Available)) {
@@ -293,9 +297,13 @@ func (r *Reader) StageDockerRPMs(ctx context.Context, pins []*v1.PackageUpdate) 
 	if len(pins) == 0 {
 		return errors.New("no Docker RPMs were pinned. Plan again")
 	}
+	version := r.dnfVersion()
+	if version == dnfUnknown {
+		return errUnknownDNF
+	}
 	// dnf 5 accepts --downloadonly only after the upgrade command.
 	args := dnfDockerArgs(pins)
-	if r.dnf5() {
+	if version == dnf5 {
 		args = append(args, "--downloadonly")
 	} else {
 		args = append([]string{"--downloadonly"}, args...)
@@ -312,6 +320,10 @@ func (r *Reader) StageDockerRPMs(ctx context.Context, pins []*v1.PackageUpdate) 
 }
 
 func (r *Reader) simulateDockerRPMs(ctx context.Context, pins []*v1.PackageUpdate, args ...string) error {
+	version := r.dnfVersion()
+	if version == dnfUnknown {
+		return errUnknownDNF
+	}
 	args = append(args, dnfDockerArgs(pins)...)
 	res, err := r.runWithEnv(ctx, "Checking Docker RPMs", dnfPath, ReadTimeout, []string{"COLUMNS=4096"}, args...)
 	if err != nil {
@@ -331,7 +343,7 @@ func (r *Reader) simulateDockerRPMs(ctx context.Context, pins []*v1.PackageUpdat
 		}
 		return fail("Checking Docker RPMs", res)
 	}
-	return checkDNFTransaction(string(res.out), pins, r.dnf5())
+	return checkDNFTransaction(string(res.out), pins, version == dnf5)
 }
 
 // Only an upgrade of every pin is allowed. In dnf 5 each upgrade also
@@ -425,6 +437,10 @@ func checkDNFTransaction(out string, pins []*v1.PackageUpdate, five bool) error 
 // DockerRecovery returns a manual command only for the history entry
 // carrying this unit's unique comment. Never guess an undo ID from recency.
 func (r *Reader) DockerRecovery(ctx context.Context, unit string) string {
+	version := r.dnfVersion()
+	if version == dnfUnknown {
+		return "dnf history list"
+	}
 	out, err := r.dockerTool(ctx, dnfPath, "history", "info", "last")
 	if err == nil {
 		var id, comment, status string
@@ -449,7 +465,7 @@ func (r *Reader) DockerRecovery(ctx context.Context, unit string) string {
 				comment = strings.TrimSpace(v)
 			}
 		}
-		if r.dnf5() && (status != "Ok" || upgraded == 0 || upgraded != replaced) {
+		if version == dnf5 && (status != "Ok" || upgraded == 0 || upgraded != replaced) {
 			return "dnf history list"
 		}
 		if n, err := strconv.ParseUint(id, 10, 64); err == nil && n > 0 && unit != "" && comment == unit {

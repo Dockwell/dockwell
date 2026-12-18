@@ -22,6 +22,10 @@ const (
 	rpmPath = "/usr/bin/rpm"
 )
 
+// errUnknownDNF is why Dockwell leaves a dnf it doesn't know alone: guessing
+// dnf 4 would skip dnf 5's transaction checks.
+var errUnknownDNF = errors.New("dnf on this server is neither dnf 4 nor dnf 5, so Dockwell can't read its updates or upgrade Docker. Reinstall the package that owns /usr/bin/dnf: dnf, or dnf5 on Fedora 41 and later")
+
 // dnf reads updates on AlmaLinux, Rocky Linux, RHEL and Fedora.
 type dnf struct{}
 
@@ -31,7 +35,7 @@ func (dnf) kind() dockwellv1.PackageManager { return dockwellv1.PackageManager_P
 // had it do so.
 func (dnf) listsTime(r *Reader) time.Time {
 	cache := "var/cache/dnf"
-	if r.dnf5() {
+	if r.dnfVersion() == dnf5 {
 		cache = "var/cache/libdnf5"
 	}
 	t := r.newestModTime(cache + "/*/repodata/repomd.xml")
@@ -54,7 +58,7 @@ func (dnf) refresh(ctx context.Context, r *Reader) error {
 }
 
 func (dnf) list(ctx context.Context, r *Reader) ([]*dockwellv1.PackageUpdate, []string, bool, error) {
-	five := r.dnf5()
+	five := r.dnfVersion() == dnf5
 	args := []string{"-q", "--cacheonly", "check-update"}
 	if five {
 		args = []string{"-q", "--cacheonly", "repoquery", "--upgrades", "--latest-limit=1", "--queryformat", dnf5Format}
@@ -337,6 +341,9 @@ func (dnf) reboot(ctx context.Context, r *Reader) (bool, []string, bool) {
 // automatic says whether dnf-automatic installs updates: its install timer, or
 // its plain one with apply_updates on.
 func (dnf) automatic(r *Reader) *dockwellv1.AutomaticUpdates {
+	if r.dnfVersion() == dnf5 {
+		return dnf5Automatic(r)
+	}
 	if !r.exists("usr/bin/dnf-automatic") {
 		return &dockwellv1.AutomaticUpdates{}
 	}
@@ -347,10 +354,68 @@ func (dnf) automatic(r *Reader) *dockwellv1.AutomaticUpdates {
 		for line := range strings.Lines(string(b)) {
 			key, val, ok := strings.Cut(line, "=")
 			if ok && strings.TrimSpace(key) == "apply_updates" {
-				v := strings.ToLower(strings.TrimSpace(val))
-				on = v == "yes" || v == "true" || v == "1" || v == "on"
+				on = dnfApplyUpdates(val)
 			}
 		}
 	}
 	return &dockwellv1.AutomaticUpdates{Tool: "dnf-automatic", On: on}
+}
+
+// dnf5Automatic reads the automatic plugin's timer and configuration.
+func dnf5Automatic(r *Reader) *dockwellv1.AutomaticUpdates {
+	const timer = "dnf5-automatic.timer"
+	if !r.exists("usr/lib/systemd/system/" + timer) {
+		return &dockwellv1.AutomaticUpdates{}
+	}
+	out := &dockwellv1.AutomaticUpdates{Tool: "dnf5-automatic"}
+	// dnf-automatic.timer is the unit's alias, so a link enabled under dnf 4
+	// before the move to dnf 5 still runs it. A masked unit runs neither way.
+	wants := "etc/systemd/system/timers.target.wants/"
+	if !r.linked(wants+timer) && !r.linked(wants+"dnf-automatic.timer") || r.masked(timer) {
+		return out
+	}
+	// The host configuration overrides the deprecated location and the shipped defaults.
+	for _, path := range []string{
+		"usr/share/dnf5/dnf5-plugins/automatic.conf",
+		"etc/dnf/dnf5-plugins/automatic.conf",
+		"etc/dnf/automatic.conf",
+	} {
+		b, _ := os.ReadFile(r.path(path))
+		inCommands := false
+		for line := range strings.Lines(string(b)) {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "[") {
+				inCommands = line == "[commands]"
+				continue
+			}
+			key, val, ok := strings.Cut(line, "=")
+			if inCommands && ok && strings.TrimSpace(key) == "apply_updates" {
+				out.On = dnfApplyUpdates(val)
+			}
+		}
+	}
+	return out
+}
+
+func dnfApplyUpdates(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "yes", "true", "1", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+// linked says a link or file is at p, under the root, without following it:
+// an enablement link names its unit by an absolute path, which only the
+// server's own root resolves.
+func (r *Reader) linked(p string) bool {
+	_, err := os.Lstat(r.path(p))
+	return err == nil
+}
+
+// masked says systemd's unit is masked: linked to /dev/null in /etc.
+func (r *Reader) masked(unit string) bool {
+	to, err := os.Readlink(r.path("etc/systemd/system/" + unit))
+	return err == nil && to == "/dev/null"
 }

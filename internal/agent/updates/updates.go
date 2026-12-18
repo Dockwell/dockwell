@@ -282,6 +282,9 @@ func (r *Reader) manager() (manager, string) {
 	if tool := toolOf(m); !r.executable(tool) {
 		return nil, fmt.Sprintf("Dockwell reads updates on %s with %s, and %s isn't there", name, filepath.Base(tool), tool)
 	}
+	if m.kind() == dockwellv1.PackageManager_PACKAGE_MANAGER_DNF && r.dnfVersion() == dnfUnknown {
+		return nil, errUnknownDNF.Error()
+	}
 	return m, ""
 }
 
@@ -310,10 +313,29 @@ func toolOf(m manager) string {
 	}
 }
 
-// dnf5 says the server's dnf is dnf 5, as Fedora's is, which /usr/bin/dnf leads to.
-func (r *Reader) dnf5() bool {
+type dnfVersion int
+
+const (
+	dnfUnknown dnfVersion = iota
+	dnf4
+	dnf5
+)
+
+// dnfVersion identifies the implementation that /usr/bin/dnf leads to.
+func (r *Reader) dnfVersion() dnfVersion {
 	to, err := filepath.EvalSymlinks(r.path(dnfPath))
-	return err == nil && strings.HasPrefix(filepath.Base(to), "dnf5")
+	if err != nil {
+		return dnfUnknown
+	}
+	name := filepath.Base(to)
+	switch {
+	case name == "dnf-3", name == "dnf4":
+		return dnf4
+	case strings.HasPrefix(name, "dnf5"):
+		return dnf5
+	default:
+		return dnfUnknown
+	}
 }
 
 // osRelease reads the server's os-release.
