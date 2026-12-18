@@ -15157,8 +15157,14 @@ msgstr "{restarts, plural, one {# app in a project you can't see restarts with i
 msgid "{same} stays as it is"
 msgstr "{same} stays as it is"
 
+msgid "{sending, plural, one {# server sends logs and metrics · nothing goes down} other {# servers send logs and metrics · nothing goes down}}"
+msgstr "{sending, plural, one {# server sends logs and metrics · nothing goes down} other {# servers send logs and metrics · nothing goes down}}"
+
 msgid "{sending, plural, one {# server sends logs · nothing goes down} other {# servers send logs · nothing goes down}}"
 msgstr "{sending, plural, one {# server sends logs · nothing goes down} other {# servers send logs · nothing goes down}}"
+
+msgid "{sending, plural, one {# server sends metrics · nothing goes down} other {# servers send metrics · nothing goes down}}"
+msgstr "{sending, plural, one {# server sends metrics · nothing goes down} other {# servers send metrics · nothing goes down}}"
 
 msgid "{server} is back after its reboot"
 msgstr "{server} is back after its reboot"
@@ -16796,6 +16802,9 @@ msgstr "A certificate on the server"
 msgid "Container logs"
 msgstr "Container logs"
 
+msgid "Container metrics"
+msgstr "Container metrics"
+
 msgid "Destination address"
 msgstr "Destination address"
 
@@ -16804,6 +16813,9 @@ msgstr "Dockwell's own tunnel"
 
 msgid "Ends at Cloudflare"
 msgstr "Ends at Cloudflare"
+
+msgid "Host metrics"
+msgstr "Host metrics"
 
 msgid "Reboot command"
 msgstr "Reboot command"
@@ -16898,6 +16910,9 @@ msgstr "display name"
 msgid "doesn't come back"
 msgstr "doesn't come back"
 
+msgid "drain"
+msgstr "drain"
+
 msgid "driver"
 msgstr "driver"
 
@@ -16958,9 +16973,6 @@ msgstr "lets sign in the groups"
 msgctxt "an app's need, met"
 msgid "link"
 msgstr "link"
-
-msgid "log drain"
-msgstr "log drain"
 
 msgid "minimum level"
 msgstr "minimum level"
@@ -17077,9 +17089,6 @@ msgstr "sign-in generation"
 
 msgid "signs in with"
 msgstr "signs in with"
-
-msgid "source"
-msgstr "source"
 
 msgid "sources"
 msgstr "sources"
@@ -17600,6 +17609,9 @@ msgstr "Each query waits that long, so a page that makes 30 queries one after an
 msgid "Each query waits that long, so a page that makes 30 queries one after another takes {total} ms more."
 msgstr "Each query waits that long, so a page that makes 30 queries one after another takes {total} ms more."
 
+msgid "Each server holds the key and sends each minute."
+msgstr "Each server holds the key and sends each minute."
+
 msgid "Each server holds the key and sends up to {pace}."
 msgstr "Each server holds the key and sends up to {pace}."
 
@@ -18083,8 +18095,14 @@ msgstr "Seeds a fresh standby on {standby} from {primary}"
 msgid "Select {server} for future relay paths"
 msgstr "Select {server} for future relay paths"
 
+msgid "Send logs and metrics to {host}"
+msgstr "Send logs and metrics to {host}"
+
 msgid "Send logs to {host}"
 msgstr "Send logs to {host}"
+
+msgid "Send metrics to {host}"
+msgstr "Send metrics to {host}"
 
 msgid "Some of these servers send {domain} only to their own replicas"
 msgstr "Some of these servers send {domain} only to their own replicas"
@@ -26445,15 +26463,21 @@ msgstr "{server}'s fleet range {range} conflicts with the route to {name}, so it
 msgid "{server}'s fleet range {range} is held by private network bridge <0>{name}</0>, so its replicas are reached by their Docker addresses"
 msgstr "{server}'s fleet range {range} is held by private network bridge <0>{name}</0>, so its replicas are reached by their Docker addresses"
 
-msgid "Add log drain"
-msgstr "Add log drain"
+msgid "Add drain"
+msgstr "Add drain"
 
 msgid "Add the connection {newName}"
 msgstr "Add the connection {newName}"
 
+msgid "Apps and the servers they run on"
+msgstr "Apps and the servers they run on"
+
 #. placeholder {0}: time.span(Number(problem?.behindSeconds ?? 0n) * 1000)
 msgid "Behind by {0}"
 msgstr "Behind by {0}"
+
+msgid "CPU, memory and health of each app"
+msgstr "CPU, memory and health of each app"
 
 msgid "Can't mask its secrets"
 msgstr "Can't mask its secrets"
@@ -26479,6 +26503,12 @@ msgstr "Check the destination"
 msgid "Choose a service"
 msgstr "Choose a service"
 
+msgid "Clock {span} ahead"
+msgstr "Clock {span} ahead"
+
+msgid "Clock {span} behind"
+msgstr "Clock {span} behind"
+
 msgid "Connection name"
 msgstr "Connection name"
 
@@ -26487,6 +26517,9 @@ msgstr "Custom pace (KiB/s)"
 
 msgid "Destination did not acknowledge delivery"
 msgstr "Destination did not acknowledge delivery"
+
+msgid "Destination rejected some records"
+msgstr "Destination rejected some records"
 
 msgid "Destination unreachable"
 msgstr "Destination unreachable"
@@ -26506,6 +26539,9 @@ msgstr "Ingest URL"
 msgid "Key refused"
 msgstr "Key refused"
 
+msgid "Log and metric drains"
+msgstr "Log and metric drains"
+
 #. placeholder {0}: here.length
 msgid "Log destinations ({0})"
 msgstr "Log destinations ({0})"
@@ -26519,11 +26555,17 @@ msgstr "Loki does not keep structured metadata."
 msgid "Loki stopped accepting logs"
 msgstr "Loki stopped accepting logs"
 
+msgid "Loki takes logs only."
+msgstr "Loki takes logs only."
+
 msgid "Memory or reader limit reached"
 msgstr "Memory or reader limit reached"
 
 msgid "Minimum level"
 msgstr "Minimum level"
+
+msgid "Needs cgroup v2"
+msgstr "Needs cgroup v2"
 
 msgid "Network policy blocks delivery"
 msgstr "Network policy blocks delivery"
@@ -26581,6 +26623,9 @@ msgstr "Server authorization expired"
 msgid "Several containers claim these logs"
 msgstr "Several containers claim these logs"
 
+msgid "Show server"
+msgstr "Show server"
+
 msgid "Some lines were lost to rotation"
 msgstr "Some lines were lost to rotation"
 
@@ -26596,8 +26641,16 @@ msgstr "Values Dockwell knows are secret are masked. Anything else an app prints
 msgid "best effort"
 msgstr "best effort"
 
+#. placeholder {0}: Number(problem?.metrics?.lostMinutes ?? 0n)
+msgid "{0, plural, one {Lost # minute of metrics} other {Lost # minutes of metrics}}"
+msgstr "{0, plural, one {Lost # minute of metrics} other {Lost # minutes of metrics}}"
+
 msgid "{words} on {name}"
 msgstr "{words} on {name}"
+
+#. placeholder {0}: s.servers
+msgid "{0, plural, one {About {total} series from # server: {hosts} for hosts, {apps} for apps.} other {About {total} series from # servers: {hosts} for hosts, {apps} for apps.}}"
+msgstr "{0, plural, one {About {total} series from # server: {hosts} for hosts, {apps} for apps.} other {About {total} series from # servers: {hosts} for hosts, {apps} for apps.}}"
 
 msgid "$ of $"
 msgstr "$ of $"
@@ -34925,6 +34978,9 @@ msgstr "Read servers, apps, plans and activity. Every token can, and changes not
 
 msgid "Scopes"
 msgstr "Scopes"
+
+msgid "Send servers' and apps' metrics to a drain. Never what apps print."
+msgstr "Send servers' and apps' metrics to a drain. Never what apps print."
 
 msgid "Set status repository"
 msgstr "Set status repository"

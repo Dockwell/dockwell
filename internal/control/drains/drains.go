@@ -212,7 +212,12 @@ func (s *Service) record(server string, st *v.DrainStatus) {
 
 func visible(ctx context.Context, row revision.LogDrain) bool {
 	caller, ok := place.CallerFrom(ctx)
-	if !ok || caller.TokenID != "" && !caller.TokenExports {
+	// A token sees a drain only with the grant for what it sends.
+	if !ok {
+		return false
+	}
+	sendsLogs, sendsMetrics := drain.Logs(row.Spec.GetSources()), drain.Metrics(row.Spec.GetSources())
+	if caller.TokenID != "" && (!caller.TokenExports || !sendsLogs) && (!caller.TokenMetrics || !sendsMetrics) {
 		return false
 	}
 	if strings.HasPrefix(row.Scope, "prj_") {
@@ -246,7 +251,14 @@ func (s *Service) info(row revision.LogDrain) *v.DrainInfo {
 		if st == nil {
 			st = &v.DrainStatus{Drain: row.ID, Server: id, Code: "waiting"}
 		}
-		info.Servers = append(info.Servers, proto.CloneOf(st))
+		st = proto.CloneOf(st)
+		// A server's times mislead when its clock is off (ADR 0141 section 7).
+		if s.agents != nil && drain.Metrics(spec.GetSources()) {
+			if skew := s.agents.ClockSkew(id); skew > 30*time.Second || skew < -30*time.Second {
+				st.ClockSkewSeconds = int64(skew / time.Second)
+			}
+		}
+		info.Servers = append(info.Servers, st)
 	}
 	return info
 }
@@ -301,7 +313,10 @@ func (s *Service) CheckDrain(ctx context.Context, req *connect.Request[v.CheckDr
 	var row revision.LogDrain
 	var err error
 	if req.Msg.GetId() == "" {
-		row, err = s.engine.LogDrainForm(ctx, req.Msg.GetConnection(), req.Msg.GetAllow())
+		row, err = s.engine.LogDrainForm(ctx, req.Msg.GetConnection(), req.Msg.GetAllow(), req.Msg.GetSources(), req.Msg.GetScope())
+		if errors.Is(err, revision.ErrInvalid) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
 		if err != nil || !visible(ctx, row) {
 			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("choose services and a connection in your projects"))
 		}
@@ -314,11 +329,20 @@ func (s *Service) CheckDrain(ctx context.Context, req *connect.Request[v.CheckDr
 	if row.Held {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("review the changed destination before checking it"))
 	}
+	sources := row.Spec.GetSources()
+	if req.Msg.GetId() == "" {
+		sources = req.Msg.GetSources()
+	}
 	out := &v.CheckDrainResponse{}
+	spec := proto.CloneOf(row.Spec)
+	spec.Sources = sources
+	if n, hosts, apps := s.engine.DrainSeries(spec); n > 0 {
+		out.Series = &v.DrainSeries{Total: uint32(hosts + apps), Servers: uint32(n), Hosts: uint32(hosts), Apps: uint32(apps)} //nolint:gosec // bounded by the series caps
+	}
 	for _, server := range servers(row.Spec) {
 		st := &v.DrainStatus{Server: server, Drain: row.ID, Code: "offline"}
 		if session, ok := s.agents.Session(server); ok {
-			result, err := session.CheckDrain(ctx, row.Connection)
+			result, err := session.CheckDrain(ctx, row.Connection, sources)
 			if err != nil {
 				return nil, err
 			}
@@ -363,6 +387,11 @@ func (s *Service) Failures(ctx context.Context) (map[string]string, error) {
 }
 
 func failing(st *v.DrainStatus) bool {
+	// A drain's metrics fail as its logs do, though the logs may still send.
+	switch st.GetMetrics().GetCode() {
+	case "key", "checkpoint", "unreachable", "limit":
+		return true
+	}
 	switch st.GetCode() {
 	case "key", "checkpoint", "gap", "blocked", "loki_blocked", "unreachable", "policy", "mask", "limit":
 		return true

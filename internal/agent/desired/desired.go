@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"maps"
@@ -784,16 +785,31 @@ func (s *Store) SealLocal(path, purpose, name string, value any) error {
 
 // OpenLocal verifies an auxiliary record before decoding it.
 func (s *Store) OpenLocal(path, purpose, name string, value any) error {
-	info, err := os.Stat(path)
+	return s.OpenLocalAtMost(path, purpose, name, maxRecord, value)
+}
+
+// OpenLocalAtMost is OpenLocal for a record of at most limit bytes: a
+// bigger file is damaged, and no more than limit and a byte of it is read,
+// should it grow while it's read.
+func (s *Store) OpenLocalAtMost(path, purpose, name string, limit int64, value any) error {
+	f, err := os.Open(path) //nolint:gosec // agent-owned auxiliary record
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || info.Size() > maxRecord {
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() > limit {
 		return errDamaged
 	}
-	box, err := os.ReadFile(path) //nolint:gosec // agent-owned auxiliary record
+	box, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return err
+	}
+	if int64(len(box)) > limit {
+		return errDamaged
 	}
 	n := s.aead.NonceSize()
 	if len(box) < n {

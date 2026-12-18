@@ -3,10 +3,12 @@
 package revision
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -206,9 +208,17 @@ func (e *Engine) drainConnection(ctx context.Context, tx *store.Tx, name string)
 
 // Take the authorization identity only from committed state, never the
 // proposal. An unrelated edit must not reset another service's progress.
+// Logs newly enabled start a new authorization for every service, as a
+// re-added service does, and metrics newly enabled a new run: a server reads
+// neither from before, even one that missed the changes between.
 func stampDrainApprovals(previous, next *r.DrainSpec, revision int64) {
+	running := previous != nil && !previous.GetPaused()
+	next.MetricsRevision = revision
+	if running && drain.Metrics(previous.GetSources()) && previous.GetMetricsRevision() > 0 {
+		next.MetricsRevision = previous.GetMetricsRevision()
+	}
 	old := make(map[string]*r.DrainAllow, len(previous.GetAllow()))
-	if !previous.GetPaused() {
+	if running && drain.Logs(previous.GetSources()) {
 		for _, a := range previous.GetAllow() {
 			old[a.GetService()] = a
 		}
@@ -236,6 +246,12 @@ func (e *Engine) prepareDrain(ctx context.Context, tx *store.Tx, it *item, d *r.
 		return err
 	}
 	stampDrainApprovals(previous, d, int64(it.base)+1)
+	org, err := tx.Organization(ctx)
+	if err != nil {
+		return err
+	}
+	// Only a drain of the organization carries install facts (section 6).
+	d.Install = it.ref.Scope == org.ID
 	_, revision, err := e.drainConnection(ctx, tx, d.GetConnection())
 	d.ConnectionRevision = revision
 	return err
@@ -360,7 +376,14 @@ func (e *Engine) checkDrains(ctx context.Context, tx *store.Tx, items []item) er
 			values = append(values, field.GetSecretValue(), string(field.GetFileValue()))
 		}
 	}
-	counts := map[string]int{}
+	// What each server would hold (ADR 0141 section 5).
+	planned := map[string]bool{}
+	for i := range items {
+		if items[i].ref.Kind == "drain" {
+			planned[items[i].id] = true
+		}
+	}
+	perServer := map[string][]placed{}
 	for _, row := range rows {
 		d := row.Spec
 		name := d.GetConnection()
@@ -378,20 +401,124 @@ func (e *Engine) checkDrains(ctx context.Context, tx *store.Tx, items []item) er
 		if row.Scope == org.ID && c.GetReach() != r.ConnectionReach_CONNECTION_REACH_EVERY || row.Scope != org.ID && !connection.Reaches(c, row.Scope) {
 			return fault.New(ErrInvalid, "the connection does not reach the log drain's projects")
 		}
+		if err := drainSends(d, c, row.Scope == org.ID); err != nil {
+			return err
+		}
+		if d.GetPaused() {
+			continue
+		}
 		for _, server := range drainServers(d) {
-			if !d.GetPaused() {
-				counts[server]++
-			}
-			if !drain.Admits(counts[server]) {
-				srv, err := tx.GetServer(ctx, server)
-				if err != nil {
-					return err
+			var services []string
+			for _, allow := range d.GetAllow() {
+				if slices.Contains(allow.GetServers(), server) {
+					services = append(services, allow.GetService())
 				}
-				return fault.New(ErrInvalid, "%s has room for 2 drains. Remove one, or narrow this drain's servers", srv.Name)
+			}
+			inv := drain.Inventory{}
+			if e.drainInventory != nil {
+				inv = e.drainInventory(server, services)
+			}
+			perServer[server] = append(perServer[server], placed{name: row.Name, shape: drain.ShapeOf(d, c), need: drain.NeedOf(inv, d.GetSources()), planned: planned[row.ID]})
+		}
+	}
+	for _, server := range slices.Sorted(maps.Keys(perServer)) {
+		list := perServer[server]
+		if admitServer("", list) == "" {
+			continue
+		}
+		srv, err := tx.GetServer(ctx, server)
+		if err != nil {
+			return err
+		}
+		return fault.New(ErrInvalid, "%s", admitServer(srv.Name, list))
+	}
+	return nil
+}
+
+// placed is a drain as a plan would leave it on one server.
+type placed struct {
+	name    string
+	shape   drain.Shape
+	need    drain.Need
+	planned bool
+}
+
+// admitServer says why a server can't hold its drains, naming it, or ""
+// when it can. The drains the plan changes are checked first, so a refusal
+// names them.
+func admitServer(server string, list []placed) string {
+	slices.SortStableFunc(list, func(a, b placed) int { return cmp.Compare(boolRank(b.planned), boolRank(a.planned)) })
+	shapes, needs := make([]drain.Shape, len(list)), make([]drain.Need, len(list))
+	for i := range list {
+		shapes[i], needs[i] = list[i].shape, list[i].need
+	}
+	misfit, which, room := drain.Admit(shapes, needs)
+	switch misfit {
+	case drain.Fits:
+		return ""
+	case drain.TooMany:
+		return server + " has room for 2 drains. Remove one, or narrow this drain's servers"
+	case drain.NoRoom:
+		return server + " has no room for another drain over gRPC beside its log drains. Send over HTTP, or remove a drain"
+	case drain.TooManyServices:
+		return fmt.Sprintf("%s sends metrics for %d services on %s, and a drain sends them for at most %d. Choose fewer services, or turn off container metrics", list[which].name, list[which].need.Services, server, room)
+	case drain.TooManySeries:
+	}
+	return fmt.Sprintf("%s has room for about %d metric series a drain, and %s needs %d. Turn off container metrics, or choose fewer services", server, room, list[which].name, list[which].need.Entries)
+}
+
+func boolRank(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// drainSends checks what a drain sends against where it sends it and its
+// authority (ADR 0141 sections 2 and 6).
+func drainSends(d *r.DrainSpec, c *r.ConnectionSpec, install bool) error {
+	if !drain.Metrics(d.GetSources()) {
+		return nil
+	}
+	if c.GetLoki() != nil {
+		return fault.New(ErrInvalid, "Loki takes logs only. Choose an OTLP connection to send metrics")
+	}
+	if drain.MetricsURL(c) == "" {
+		return fault.New(ErrInvalid, "metrics over OTLP HTTP need a URL ending in /v1/logs. Use the logs URL, or gRPC")
+	}
+	if slices.Contains(d.GetSources(), drain.SourceHostMetrics) && !install {
+		return fault.New(ErrInvalid, "server metrics need install authority. Send them from a drain for every project")
+	}
+	return nil
+}
+
+// exportSends says what a drain item, or the drains a connection item
+// serves, send before or after the change.
+func (e *Engine) exportSends(ctx context.Context, tx *store.Tx, it *item) (logs, metrics bool) {
+	var specs []*r.DrainSpec
+	switch it.ref.Kind {
+	case "drain":
+		for _, m := range []proto.Message{it.current, it.spec} {
+			if d, ok := m.(*r.DrainSpec); ok && d != nil {
+				specs = append(specs, d)
+			}
+		}
+	case "connection":
+		rows, err := e.storedDrains(ctx, tx)
+		if err != nil {
+			return true, true
+		}
+		for _, row := range rows {
+			if row.Spec.GetConnection() == it.ref.Name {
+				specs = append(specs, row.Spec)
 			}
 		}
 	}
-	return nil
+	for _, d := range specs {
+		logs = logs || drain.Logs(d.GetSources())
+		metrics = metrics || drain.Metrics(d.GetSources())
+	}
+	return logs, metrics
 }
 
 func drainServers(d *r.DrainSpec) []string {
@@ -437,7 +564,7 @@ func (e *Engine) exportProtection(ctx context.Context, tx *store.Tx, it *item) (
 }
 
 type logChecker interface {
-	CheckDrain(context.Context, *r.ConnectionSpec) (*a.DrainCheckResult, error)
+	CheckDrain(context.Context, *r.ConnectionSpec, []string) (*a.DrainCheckResult, error)
 }
 
 func (e *Engine) drainNotes(ctx context.Context, items []item) ([]Note, error) {
@@ -523,18 +650,38 @@ func (e *Engine) drainNotes(ctx context.Context, items []item) ([]Note, error) {
 		if d == nil || d.GetPaused() {
 			continue
 		}
+		// Said before any server is asked to check what it can't send.
+		if err := drainSends(d, c, !strings.HasPrefix(it.ref.Scope, "prj_")); err != nil {
+			return nil, err
+		}
 		u, _ := url.Parse(connection.DrainURL(c))
 		for _, allow := range d.GetAllow() {
 			describe(allow, "drain_service", "Sends")
 		}
-		notes = append(notes, Note{Reason: "drain_limits", Ref: it.ref, Names: []string{u.Host, strconv.FormatUint(uint64(d.GetPace()), 10)}, Message: fmt.Sprintf("Each server holds this key and sends to %s at up to %d bytes/s at %s or above. Use a key that can only send.", u.Host, d.GetPace(), d.GetMinLevel())})
+		// What it sends, third, for the panel's words: logs, metrics or both.
+		what := "logs"
+		switch {
+		case drain.Metrics(d.GetSources()) && drain.Logs(d.GetSources()):
+			what = "both"
+		case drain.Metrics(d.GetSources()):
+			what = "metrics"
+		}
+		notes = append(notes, Note{Reason: "drain_limits", Ref: it.ref, Names: []string{u.Host, strconv.FormatUint(uint64(d.GetPace()), 10), what}, Message: fmt.Sprintf("Each server holds this key and sends to %s at up to %d bytes/s at %s or above. Use a key that can only send.", u.Host, d.GetPace(), d.GetMinLevel())})
+		if servers, hosts, apps := e.DrainSeries(d); servers > 0 {
+			total := hosts + apps
+			message := fmt.Sprintf("About %d series from %d servers: %d for hosts, %d for apps.", about(total), servers, about(hosts), about(apps))
+			if servers == 1 {
+				message = fmt.Sprintf("About %d series from 1 server: %d for hosts, %d for apps.", about(total), about(hosts), about(apps))
+			}
+			notes = append(notes, Note{Reason: "drain_series", Ref: it.ref, Names: []string{strconv.Itoa(total), strconv.Itoa(servers), strconv.Itoa(hosts), strconv.Itoa(apps)}, Message: message})
+		}
 		for _, id := range drainServers(d) {
 			agent, online := e.agents.Agent(id)
 			check, ok := agent.(logChecker)
 			if !ok || !online {
 				return nil, fault.New(ErrInvalid, "%s cannot check the log destination. Connect or upgrade its agent", serverName(id))
 			}
-			result, err := check.CheckDrain(ctx, c)
+			result, err := check.CheckDrain(ctx, c, d.GetSources())
 			if err != nil || !result.GetPassed() {
 				return nil, fault.New(ErrInvalid, "%s cannot send to %s. Check the destination and its key", serverName(id), u.Host)
 			}
@@ -549,13 +696,57 @@ func (e *Engine) drainNotes(ctx context.Context, items []item) ([]Note, error) {
 	return notes, nil
 }
 
+// drainInventory reads what a server reports now, for the services a drain
+// reads there.
+type drainInventory func(server string, services []string) drain.Inventory
+
+// OnDrainInventory says what each server reports now, for the series a
+// drain's plan states: its filesystems, disks and interfaces, and the
+// replicas of the services it runs.
+func (e *Engine) OnDrainInventory(fn func(server string, services []string) drain.Inventory) {
+	e.drainInventory = fn
+}
+
+// DrainSeries estimates the metric series a drain adds, from each server's
+// observed inventory, as its agents build them (ADR 0141 section 7).
+func (e *Engine) DrainSeries(d *r.DrainSpec) (servers, hosts, apps int) {
+	if !drain.Metrics(d.GetSources()) {
+		return 0, 0, 0
+	}
+	for _, server := range drainServers(d) {
+		var services []string
+		for _, allow := range d.GetAllow() {
+			if slices.Contains(allow.GetServers(), server) {
+				services = append(services, allow.GetService())
+			}
+		}
+		inv := drain.Inventory{}
+		if e.drainInventory != nil {
+			inv = e.drainInventory(server, services)
+		}
+		host, app := drain.Series(inv, d.GetSources())
+		servers, hosts, apps = servers+1, hosts+host, apps+app
+	}
+	return servers, hosts, apps
+}
+
+// about rounds a count for the plan's words, as an estimate is one.
+func about(n int) int {
+	if n < 100 {
+		return n
+	}
+	return (n + 5) / 10 * 10
+}
+
 // OnLogDrains refreshes grants immediately after the reviewed state commits.
 func (e *Engine) OnLogDrains(fn func(context.Context)) { e.exportChanged = fn }
 
 // LogDrainForm resolves only explicit service identities. Checks never accept
 // raw server IDs from a caller as authority to send a saved key there.
-func (e *Engine) LogDrainForm(ctx context.Context, name string, allow []*r.DrainAllow) (LogDrain, error) {
-	row := LogDrain{Spec: &r.DrainSpec{Connection: name, Allow: allow}}
+// It holds the form to the plan's rule for what it sends, so a check says no
+// more than a plan would: host series only with install authority.
+func (e *Engine) LogDrainForm(ctx context.Context, name string, allow []*r.DrainAllow, sources []string, scopeID string) (LogDrain, error) {
+	row := LogDrain{Spec: &r.DrainSpec{Connection: name, Allow: allow, Sources: sources}}
 	err := e.db.View(ctx, func(tx *store.Tx) error {
 		if len(allow) == 0 {
 			return ErrOutOfReach
@@ -573,12 +764,21 @@ func (e *Engine) LogDrainForm(ctx context.Context, name string, allow []*r.Drain
 				row.Scope = org.ID
 			}
 		}
+		// A drain of every project lives in the organization, even over one
+		// project's services, as the plan makes it.
+		switch scopeID {
+		case "", row.Scope:
+		case org.ID:
+			row.Scope = org.ID
+		default:
+			return ErrOutOfReach
+		}
 		c, _, err := e.drainConnection(ctx, tx, name)
 		if err != nil || row.Scope == org.ID && c.GetReach() != r.ConnectionReach_CONNECTION_REACH_EVERY || row.Scope != org.ID && !connection.Reaches(c, row.Scope) {
 			return ErrOutOfReach
 		}
 		row.Connection = c
-		return nil
+		return drainSends(row.Spec, c, row.Scope == org.ID)
 	})
 	return row, err
 }

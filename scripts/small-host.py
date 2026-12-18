@@ -422,10 +422,12 @@ class Stand:
         self.cli("environments", "create", "telemetry", "--yes")
         self.cli("services", "create", "exporter", "--environment", "telemetry", "--on", own,
                  "--app-image", "fixture/small-host:prints", "--yes")
+        # Two drains send logs and metrics, one of them stalled (ADR 0141 slice 2).
         for name in ("first", "second"):
-            self.cli("connections", "create", name, "--kind", "loki", "--loki-url",
-                     f"{endpoint}/{name}/loki/api/v1/push", "--reach", "every", "--yes")
-            self.cli("drains", "create", name, "--connection", name, "--environment", "telemetry", "--yes")
+            self.cli("connections", "create", name, "--kind", "otlp", "--otlp-url",
+                     f"{endpoint}/{name}/v1/logs", "--reach", "every", "--yes")
+            self.cli("drains", "create", name, "--connection", name, "--send", "container-logs",
+                     "--send", "container-metrics", "--environment", "telemetry", "--yes")
         request(self.log_origin, "POST", "/print", data=b"INFO checking delivery\n")
         until("the unstalled log receiver", (receiver / "first.sent").exists)
         self.before = self.app_state()
@@ -731,6 +733,9 @@ def run(work, full, caddy, out, duration, mode):
         stand.setup()
         peers = tuple(stand.procs)
         mixed(stand, duration, report)
+        metrics = work / "receiver" / "first.metrics"
+        until("a minute of metrics at the unstalled receiver", metrics.exists, 150)
+        report["metric_requests"] = len(metrics.read_text().splitlines())
         if any(proc.poll() is not None for proc in peers):
             raise RuntimeError("a required stand process exited")
         after = stand.app_state()

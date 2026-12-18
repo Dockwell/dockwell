@@ -271,8 +271,11 @@ async function shoot(page: Page, name: string) {
     await page.emulateMedia({ colorScheme: scheme });
     for (const width of [1440, 800, 390, 360]) {
       await atWidth(page, { width, height: width >= 800 ? 970 : 844 });
-      if (name.startsWith("drain-") && !["drain-connection", "drain-plan"].includes(name)) {
-        await page.getByRole("region", { name: "Log drains" }).evaluate((el) => {
+      if (
+        name.startsWith("drain-") &&
+        !["drain-connection", "drain-plan", "drain-metrics-sheet", "drain-metrics-plan"].includes(name)
+      ) {
+        await page.getByRole("region", { name: "Log and metric drains" }).evaluate((el) => {
           el.scrollIntoView({ block: "center" });
           const row = el.querySelector(".drain-row");
           const health = row?.querySelector(".drain-health");

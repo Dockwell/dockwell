@@ -367,6 +367,7 @@ function Scopes({ token }: { token: Token }) {
       )}
       {token.scope === TokenScope.READ_WRITE ? <Tag label="write" value="undoable" /> : null}
       {token.grants.includes(TokenGrant.LOGS) ? <Tag label="logs" value="read" /> : null}
+      {token.grants.includes(TokenGrant.METRICS) ? <Tag label="metrics" value="export" /> : null}
       <span className="tokens-tag-where" title={where}>
         <Tag label="in" value={where} />
       </span>
@@ -848,6 +849,7 @@ function CreateToken({ onCreated, taken }: { onCreated: (made: Made) => void; ta
   const name = typed ?? suggested;
   const [writes, setWrites] = useState(false);
   const [readsLogs, setReadsLogs] = useState(false);
+  const [exportsMetrics, setExportsMetrics] = useState(false);
   const [expiry, setExpiry] = useState<Expiry>("90");
   const [projects, setProjects] = useState<readonly string[]>([]);
   const [role, setRole] = useState<TokenRole>(TokenRole.UNSPECIFIED);
@@ -866,7 +868,7 @@ function CreateToken({ onCreated, taken }: { onCreated: (made: Made) => void; ta
         createClient(TokenService, transport).createToken({
           name: trimmed,
           scope: writes ? TokenScope.READ_WRITE : TokenScope.READ_ONLY,
-          grants: readsLogs ? [TokenGrant.LOGS] : [],
+          grants: [...(readsLogs ? [TokenGrant.LOGS] : []), ...(exportsMetrics ? [TokenGrant.METRICS] : [])],
           projects: [...projects],
           role,
           proof,
@@ -885,6 +887,7 @@ function CreateToken({ onCreated, taken }: { onCreated: (made: Made) => void; ta
       setName(undefined);
       setWrites(false);
       setReadsLogs(false);
+      setExportsMetrics(false);
       setExpiry("90");
       setProjects([]);
       setRole(TokenRole.UNSPECIFIED);
@@ -961,6 +964,13 @@ function CreateToken({ onCreated, taken }: { onCreated: (made: Made) => void; ta
               checked={readsLogs}
               onChange={setReadsLogs}
               text={t`Read apps' logs, which often hold what apps shouldn't print.`}
+            />
+            <ScopeCard
+              label="metrics"
+              value="export"
+              checked={exportsMetrics}
+              onChange={setExportsMetrics}
+              text={t`Send servers' and apps' metrics to a drain. Never what apps print.`}
             />
           </div>
           <span className="dw-field-hint">

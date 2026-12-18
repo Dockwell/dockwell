@@ -48,3 +48,28 @@ func TestDrainAnonymousRetarget(t *testing.T) {
 		t.Fatal(kept, err)
 	}
 }
+
+func TestDrainGRPCProtocol(t *testing.T) {
+	typ := Type{}
+	c := &r.ConnectionSpec{Kind: r.LinkKind_LINK_KIND_OTLP, Otlp: &r.ConnectionOtlp{Url: "https://otel.example.com:4317", Protocol: "grpc", Headers: []*r.DrainHeader{{Name: "Authorization", Value: "Bearer secret-ingest"}}}}
+	if err := typ.Validate(c); err != nil {
+		t.Fatal(err)
+	}
+	bad := proto.CloneOf(c)
+	bad.Otlp.Protocol = "thrift"
+	if typ.Validate(bad) == nil {
+		t.Fatal("an unknown protocol")
+	}
+	// The protocol is part of the destination: changing it asks for the key.
+	moved := proto.CloneOf(c)
+	moved.Otlp.Protocol = ""
+	moved.Otlp.Headers[0].Value = ""
+	if _, err := typ.Keep(c, moved); err == nil {
+		t.Fatal("kept a key across protocols")
+	}
+	same := proto.CloneOf(c)
+	same.Otlp.Headers[0].Value = ""
+	if kept, err := typ.Keep(c, same); err != nil || kept.Reason == "" || same.Otlp.Headers[0].Value != "Bearer secret-ingest" {
+		t.Fatal(kept, err)
+	}
+}

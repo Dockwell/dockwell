@@ -170,10 +170,17 @@ if [[ ${DRAIN_LOAD:-0} == 1 ]]; then
   pids+=($!)
   for _ in $(seq 100); do [[ -s "$work/sink.log" ]] && break; sleep 0.1; done
   receiver=$(head -1 "$work/sink.log")
+  # Both drains send logs to OTLP over HTTP. Metrics for 128 services are
+  # past what a drain sends on a server, and the plan says so; the last run
+  # sends metrics for fewer (ADR 0141 slice 2).
   for key in first second; do
-    "$full" connections create "$key" --kind loki --loki-url "$receiver/$key/loki/api/v1/push" --reach every --yes >>"$work/scope.log" 2>&1 || fail "creating $key"
-    "$full" drains create "$key" --connection "$key" --environment telemetry --yes >>"$work/scope.log" 2>&1 || fail "starting $key"
+    "$full" connections create "$key" --kind otlp --otlp-url "$receiver/$key/v1/logs" --reach every --yes >>"$work/scope.log" 2>&1 || fail "creating $key"
+    "$full" drains create "$key" --connection "$key" --send container-logs --environment telemetry --yes >>"$work/scope.log" 2>&1 || fail "starting $key"
   done
+  if "$full" drains update first --send container-logs --send container-metrics --yes >"$work/room.log" 2>&1 || ! grep -q 'first sends metrics for 128 services on .*, and a drain sends them for at most 64' "$work/room.log"; then
+    fail "metrics for 128 services must be refused at the plan, naming the limit: $(cat "$work/room.log")"
+  fi
+  echo "metrics for 128 services refused at the plan: $(grep -o 'sends metrics for 128 services on .*, and a drain sends them for at most 64' "$work/room.log")"
   if "$full" drains create third --connection first --environment telemetry --yes >"$work/third.log" 2>&1 || ! grep -q 'room for 2 drains' "$work/third.log"; then
     fail "a third drain must be refused by name"
   fi
@@ -205,10 +212,15 @@ if [[ ${DRAIN_LOAD:-0} == 1 ]]; then
   measure_drains "two drains on files, 256 sources" 20 8 175
   touch "$work/receiver/second.stall"
   sleep 2
-  before=$(wc -l <"$work/receiver/first.sent")
-  held=$(wc -l <"$work/receiver/second.sent")
+  # Each drain's state on the agent, should the check below fail.
+  "$full" drains list --json >"$work/drains.json" 2>&1 || true
+  before=$(wc -l 2>/dev/null <"$work/receiver/first.sent" || echo 0)
+  held=$(wc -l 2>/dev/null <"$work/receiver/second.sent" || echo 0)
   measure_drains "one stalled drain on files, 256 sources" 1 1 125
-  [[ $(wc -l <"$work/receiver/second.sent") == "$held" && $(wc -l <"$work/receiver/first.sent") -gt "$before" ]] || fail "a stalled receiver did not isolate its batch"
+  after_held=$(wc -l 2>/dev/null <"$work/receiver/second.sent" || echo 0)
+  after=$(wc -l 2>/dev/null <"$work/receiver/first.sent" || echo 0)
+  [[ $after_held == "$held" && $after -gt "$before" ]] ||
+    fail "a stalled receiver did not isolate its batch: the stalled one went from $held to $after_held batches, the other from $before to $after. The drains said: $(jq -c '[.drains[] | {name, servers: [.servers[] | {code, metrics}]}]' "$work/drains.json" 2>/dev/null)"
   "$full" drains pause second --yes >>"$work/scope.log" 2>&1 || fail "pausing the second drain"
   measure_drains "above pace on files, 128 sources" 0 0 100
   touch "$work/docker/pause"
@@ -217,7 +229,28 @@ if [[ ${DRAIN_LOAD:-0} == 1 ]]; then
   rm "$work/receiver/second.stall"
   "$full" drains resume second --yes >>"$work/scope.log" 2>&1 || fail "resuming the second drain"
   measure_drains "API fallback, 256 requested, at most 8 admitted" 20 8 175
+  # Both drains send logs and metrics for 8 services each, which fits; each
+  # receiver must get its minutes.
+  mapfile -t picked < <("$full" services list --environment telemetry --json | jq -c '.services[:16][] | {service: .id, environment: .resource.scope}')
+  ((${#picked[@]} == 16)) || fail "expected 16 services to narrow to, have ${#picked[@]}"
+  for key in first second; do
+    allow=()
+    if [[ $key == first ]]; then range=("${picked[@]:0:8}"); else range=("${picked[@]:8:8}"); fi
+    for a in "${range[@]}"; do allow+=(--allow "$a"); done
+    "$full" drains update "$key" "${allow[@]}" --send container-logs --send container-metrics --yes >>"$work/scope.log" 2>&1 || fail "narrowing $key to send metrics: $(tail -3 "$work/scope.log")"
+  done
+  for _ in $(seq 180); do
+    [[ -s "$work/receiver/first.metrics" && -s "$work/receiver/second.metrics" ]] && break
+    sleep 1
+  done
+  sample "$agent_pid" 10
+  echo "two drains of logs and metrics for 8 services each: agent $(said)"
+  awk -v mem="$largest" 'BEGIN { exit !(mem<=40) }' || fail "the agent passed 40 MB sending metrics"
+  for key in first second; do
+    [[ -s "$work/receiver/$key.metrics" ]] || fail "no minute of metrics reached the $key receiver. The drains said: $("$full" drains list --json 2>/dev/null | jq -c '[.drains[] | {name, metrics: [.servers[].metrics]}]')"
+  done
   ((errors==0)) || fail "a drain run exceeded its CPU or memory gate"
+  echo "metrics: $(wc -l <"$work/receiver/first.metrics") requests to the first receiver, $(wc -l <"$work/receiver/second.metrics") to the second; the drains said $("$full" drains list --json 2>/dev/null | jq -c '[.drains[] | {name, metrics: [.servers[].metrics]}]')"
   exit 0
 fi
 

@@ -468,8 +468,12 @@ var tokenAccess = func() map[string]auth.Access {
 				switch effect {
 				case dockwellv1.Effect_EFFECT_READ:
 					m[procedure] = auth.AccessRead
-					if proto.GetExtension(md.Options(), dockwellv1.E_NeedsGrant) == dockwellv1.TokenGrant_TOKEN_GRANT_LOGS {
+					switch proto.GetExtension(md.Options(), dockwellv1.E_NeedsGrant) {
+					case dockwellv1.TokenGrant_TOKEN_GRANT_LOGS:
 						m[procedure] = auth.AccessLogs
+					case dockwellv1.TokenGrant_TOKEN_GRANT_METRICS:
+						// Met by either grant: what it reads holds no log text.
+						m[procedure] = auth.AccessExports
 					}
 				case dockwellv1.Effect_EFFECT_PLAN, dockwellv1.Effect_EFFECT_APPLY:
 					m[procedure] = auth.AccessWrite
@@ -579,6 +583,7 @@ func (i *interceptor) check(ctx context.Context, p auth.Principal, procedure str
 		caller := place.Caller{UserID: p.User.ID, Grants: grants}
 		if p.Token != nil {
 			caller.TokenExports = p.Token.Scope == store.ScopeReadWrite && p.Token.HasGrant(store.GrantLogs)
+			caller.TokenMetrics = p.Token.Scope == store.ScopeReadWrite && p.Token.HasGrant(store.GrantMetrics)
 			caller.TokenID, caller.TokenRole, caller.TokenInProjects = p.Token.ID, p.Token.Role, p.Token.Projects != nil
 		}
 		return place.WithCaller(ctx, caller), "", "", nil

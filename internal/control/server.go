@@ -107,6 +107,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/watchroutes"
 	"github.com/dockwell/dockwell/internal/control/websites"
 	"github.com/dockwell/dockwell/internal/controlbackup"
+	drainexport "github.com/dockwell/dockwell/internal/drain"
 	"github.com/dockwell/dockwell/internal/gitref"
 	"github.com/dockwell/dockwell/internal/https"
 	"github.com/dockwell/dockwell/internal/panel"
@@ -1386,6 +1387,25 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			*cfg.connectionChecks = conns.Checks()
 			handle(dockwellv1connect.NewConnectionServiceHandler(conns, opts...))
 			*cfg.logDrains = drains.New(cfg.Store, cfg.Changes, cfg.Agents)
+			// A drain's plan states its series from what each server reports now.
+			cfg.Changes.OnDrainInventory(func(server string, services []string) drainexport.Inventory {
+				srv, err := cfg.Fleet.Get(server)
+				if err != nil {
+					return drainexport.Inventory{}
+				}
+				st := srv.GetStats()
+				inv := drainexport.Inventory{Filesystems: len(st.GetDisks()), Disks: len(st.GetDiskIo()), Interfaces: len(st.GetNetworkIo())}
+				for _, id := range services {
+					replicas := 1
+					for _, u := range st.GetContainers() {
+						if u.GetServiceId() == id && u.GetReplicas() > 0 {
+							replicas = int(u.GetReplicas())
+						}
+					}
+					inv.Replicas = append(inv.Replicas, replicas)
+				}
+				return inv
+			})
 			handle(dockwellv1connect.NewDrainServiceHandler(*cfg.logDrains, opts...))
 			(*logsOut).Destinations = (*cfg.logDrains).Destinations
 			conns.DrainUses = (*cfg.logDrains).Uses

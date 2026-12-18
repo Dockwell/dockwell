@@ -30,6 +30,9 @@ enum TokenGrant {
   // Reading logs, which often hold secrets and personal data that apps
   // print.
   TOKEN_GRANT_LOGS = 1;
+  // Exporting metrics to a drain (ADR 0141): a server's and its apps' use,
+  // never what they print.
+  TOKEN_GRANT_METRICS = 770;
 }
 
 // Command names a method's command in the dockwell CLI, dockwell <noun>

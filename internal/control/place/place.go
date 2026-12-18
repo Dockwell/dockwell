@@ -53,6 +53,9 @@ type Caller struct {
 	TokenRole       string
 	TokenInProjects bool
 	TokenExports    bool
+	// TokenMetrics is a write token with the metrics grant, which exports
+	// metrics; TokenExports, with the logs grant, exports logs.
+	TokenMetrics bool
 }
 
 type callerKey struct{}

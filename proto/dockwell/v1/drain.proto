@@ -11,14 +11,14 @@ import "google/api/annotations.proto";
 service DrainService {
   option (dockwell.v1.nouns) = {
     name: "drains"
-    help: "Send selected services' container logs to Loki or OTLP over HTTP."
+    help: "Send selected services' container logs and metrics to Loki or OTLP."
   };
   // ListDrains lists the log destinations you can manage.
   rpc ListDrains(ListDrainsRequest) returns (ListDrainsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
 
     option (dockwell.v1.effect) = EFFECT_READ;
-    option (dockwell.v1.needs_grant) = TOKEN_GRANT_LOGS;
+    option (dockwell.v1.needs_grant) = TOKEN_GRANT_METRICS;
     option (dockwell.v1.min_role) = NEEDS_DEVELOPER;
     option (dockwell.v1.min_role_protected) = NEEDS_DEVELOPER;
     option (dockwell.v1.reach) = REACH_NAMED;
@@ -29,7 +29,7 @@ service DrainService {
     option idempotency_level = NO_SIDE_EFFECTS;
 
     option (dockwell.v1.effect) = EFFECT_READ;
-    option (dockwell.v1.needs_grant) = TOKEN_GRANT_LOGS;
+    option (dockwell.v1.needs_grant) = TOKEN_GRANT_METRICS;
     option (dockwell.v1.min_role) = NEEDS_DEVELOPER;
     option (dockwell.v1.min_role_protected) = NEEDS_DEVELOPER;
     option (dockwell.v1.reach) = REACH_NAMED;
@@ -38,7 +38,7 @@ service DrainService {
   // CheckDrain sends a test record from each selected server.
   rpc CheckDrain(CheckDrainRequest) returns (CheckDrainResponse) {
     option (dockwell.v1.effect) = EFFECT_READ;
-    option (dockwell.v1.needs_grant) = TOKEN_GRANT_LOGS;
+    option (dockwell.v1.needs_grant) = TOKEN_GRANT_METRICS;
     option (dockwell.v1.min_role) = NEEDS_DEVELOPER;
     option (dockwell.v1.min_role_protected) = NEEDS_DEVELOPER;
     option (dockwell.v1.reach) = REACH_NAMED;
@@ -73,11 +73,31 @@ message CheckDrainRequest {
   string connection = 2;
   repeated string servers = 3;
   repeated dockwell.resource.v1alpha1.DrainAllow allow = 4;
+  // What the drain sends, for the series estimate and which records the check
+  // sends. Empty means container logs.
+  repeated string sources = 5;
+  // Where the drain lives, as the plan would have it: a project's ID, or the
+  // organization's for a drain of every project. Empty infers it from allow.
+  string scope = 6;
 }
 
 // CheckDrainResponse reports the outcome separately for each selected server.
 message CheckDrainResponse {
   repeated DrainStatus servers = 1;
+  // The metric series the drain adds, from each server's inventory now. Unset
+  // when it sends no metrics.
+  DrainSeries series = 2;
+}
+
+// DrainSeries estimates the metric series a drain adds, from what each server
+// reports now: its filesystems, disks, interfaces, services and replicas.
+message DrainSeries {
+  uint32 total = 1;
+  uint32 servers = 2;
+  // Host metrics and the drain's own counts.
+  uint32 hosts = 3;
+  // Container metrics and replica health.
+  uint32 apps = 4;
 }
 
 // DrainInfo describes an export without credentials or replica keys.
@@ -105,6 +125,30 @@ message DrainStatus {
   repeated DrainCounts sources = 8;
   // Services read from the archive, separate from the live container limit.
   repeated string kept_services = 9;
+  // What the server's metrics sources sent. Unset for a drain of logs alone.
+  DrainMetrics metrics = 10;
+  // How far the server's clock is ahead of the control server's, in seconds,
+  // when the difference is over 30 s. Negative is behind. Set by the control
+  // plane.
+  int64 clock_skew_seconds = 11;
+}
+
+// DrainMetrics counts a server's metric minutes for a drain since it started there.
+message DrainMetrics {
+  // Data points the endpoint accepted.
+  uint64 sent = 1;
+  // Data points it refused.
+  uint64 rejected = 2;
+  // Whole minutes lost: those in memory when the agent stopped, those it didn't
+  // sample while it was down, and those the 15-minute buffer let go.
+  uint64 lost_minutes = 3;
+  // The last minute accepted, in Unix seconds.
+  int64 last_minute = 4;
+  // The metric sources' state: "sending", "no_cgroup", "lost", or a delivery
+  // code as DrainStatus has.
+  string code = 5;
+  // Series in the last minute sent.
+  uint32 series = 6;
 }
 
 // DrainCounts counts delivery outcomes for a source since it was enabled.

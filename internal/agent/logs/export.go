@@ -57,7 +57,7 @@ type dockerLine struct {
 
 // One physical line, a partial line for each stream, flate's reader,
 // the inotify event buffer, and transient JSON decode space.
-const fileBytes = (128 + 2*64 + 64 + 16 + 208) << 10
+const fileBytes = drain.FileReaderBytes
 
 // Open acquires the shared reader once, before allocating its buffers.
 func (r *ExportReader) Open(mem *drain.Memory) bool {

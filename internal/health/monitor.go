@@ -214,6 +214,26 @@ func (m *Monitor) ScannedAt() time.Time {
 	return m.scannedAt
 }
 
+// State is how a container is now, by its ID, as Report says it, and false
+// when the monitor doesn't know it. It changes nothing: the stream's next
+// report is due as it was. A drain's metrics read it for the IDs the
+// agent's own bindings name, so the other containers cost them nothing.
+func (m *Monitor) State(id string) (dockwellv1.HealthState, bool) {
+	m.init()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w := m.watched[id]
+	if m.scannedAt.IsZero() || w == nil {
+		return dockwellv1.HealthState_HEALTH_STATE_UNSPECIFIED, false
+	}
+	state := w.state
+	confirmed, goodFor := m.confirmed(w)
+	if w.check == nil && m.isBlind() || time.Since(confirmed) > goodFor && !confirmed.IsZero() {
+		state = dockwellv1.HealthState_HEALTH_STATE_UNKNOWN
+	}
+	return state, true
+}
+
 // Report is how each container is, sorted by project, service and number. It is
 // nil until a list has come from Docker, as a monitor that has read nothing can't
 // say what runs. What only Docker can say reads as not known while Docker doesn't

@@ -902,6 +902,7 @@ jobs:
           go test -count=1 -race -v -run '^TestDrainOnReal' ./internal/drain | tee "$RUNNER_TEMP/drains.out"
           grep -q '^--- PASS: TestDrainOnRealCollector ' "$RUNNER_TEMP/drains.out"
           grep -q '^--- PASS: TestDrainOnRealLoki ' "$RUNNER_TEMP/drains.out"
+          grep -q '^--- PASS: TestDrainOnRealCollectorOverGRPC ' "$RUNNER_TEMP/drains.out"
       - name: Caddy and Pebble, pinned by SHA-256
         if: steps.pick.outputs.run == 'true'
         run: |

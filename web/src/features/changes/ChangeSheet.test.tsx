@@ -100,6 +100,37 @@ afterEach(() => {
 });
 
 describe("the plan sheet", () => {
+  it("states a metrics drain's series and what its servers send", async () => {
+    const planned = shopPlanned();
+    if (!planned.plan) throw new Error("missing plan");
+    const resource = { kind: "drain", scope: "org_acme", name: "fleet" };
+    planned.plan.resources = [create(PlannedResourceSchema, { resource, action: PlanAction.CREATE, id: "drn_fleet" })];
+    planned.plan.notes = [
+      create(PlanNoteSchema, {
+        resource,
+        reason: "drain_service",
+        names: ["shop", "production", "web", "east"],
+        serverIds: ["srv_a"],
+      }),
+      create(PlanNoteSchema, {
+        resource,
+        reason: "drain_service",
+        names: ["blog", "production", "site", "west"],
+        serverIds: ["srv_b"],
+      }),
+      create(PlanNoteSchema, { resource, reason: "drain_limits", names: ["otel.example.com", "1048576", "both"] }),
+      create(PlanNoteSchema, { resource, reason: "drain_series", names: ["738", "3", "418", "320"] }),
+    ];
+    renderSheet(
+      { kind: "propose", summary: "Send metrics", edits: [] },
+      { changes: { proposeChange: () => ({ change: planned }), watchChange: quietWatch } },
+    );
+    const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+    expect(await within(sheet).findByText("2 servers send logs and metrics · nothing goes down")).toBeVisible();
+    expect(within(sheet).getByText("Send logs and metrics to otel.example.com")).toBeVisible();
+    expect(within(sheet).getByText("About 740 series from 3 servers: 420 for hosts, 320 for apps.")).toBeVisible();
+  });
+
   it("counts drain servers by ID and presents service and server names as text", async () => {
     const planned = shopPlanned();
     if (!planned.plan) throw new Error("missing plan");

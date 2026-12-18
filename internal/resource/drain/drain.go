@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Package drain defines a log export. Its server placement is derived from
+// Package drain defines a log and metric export. Its server placement is derived from
 // approved service IDs, never from a caller-supplied list of machines.
 package drain
 
@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	r "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/drain"
 	"github.com/dockwell/dockwell/internal/resource"
 )
 
@@ -42,11 +43,19 @@ func (Type) Validate(m proto.Message) error {
 		return errors.New("choose a connection for the logs")
 	}
 	if len(d.GetSources()) == 0 {
-		d.Sources = []string{"container-logs"}
+		d.Sources = []string{drain.SourceLogs}
 	}
-	if !slices.Equal(d.GetSources(), []string{"container-logs"}) {
-		return errors.New("choose container logs as the source")
+	// Kept in one order, so an unchanged drain plans nothing.
+	var sources []string
+	for _, known := range []string{drain.SourceLogs, drain.SourceContainerMetrics, drain.SourceHostMetrics} {
+		if slices.Contains(d.GetSources(), known) {
+			sources = append(sources, known)
+		}
 	}
+	if len(sources) != len(slices.Compact(slices.Sorted(slices.Values(d.GetSources())))) {
+		return errors.New("choose container logs, container metrics or host metrics to send")
+	}
+	d.Sources = sources
 	if d.GetMinLevel() == "" {
 		d.MinLevel = "info"
 	}

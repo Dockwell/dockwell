@@ -17,15 +17,16 @@ import (
 )
 
 // CheckDrain seals the connection for this stream only.
-func (s *Session) CheckDrain(ctx context.Context, c *r.ConnectionSpec) (*a.DrainCheckResult, error) {
-	kind := "otlp"
-	if c.GetLoki() != nil {
-		kind = "loki"
+// It sends what the drain sends: a log record, a metric point, or both.
+func (s *Session) CheckDrain(ctx context.Context, c *r.ConnectionSpec, sources []string) (*a.DrainCheckResult, error) {
+	kind := kindOf(c)
+	if len(sources) == 0 {
+		sources = []string{drain.SourceLogs}
 	}
-	if s.drains.GetBudget() < drain.Budget || !slices.Contains(s.drains.GetKinds(), kind) || !slices.Contains(s.drains.GetSources(), "container-logs") {
+	if !s.CanDrain(kind, sources) {
 		return nil, ErrOlderAgent
 	}
-	call := &a.DrainCheckCall{}
+	call := &a.DrainCheckCall{Metrics: drain.Metrics(sources), NoLogs: !drain.Logs(sources)}
 	packed, err := drain.Pack(c)
 	if err != nil {
 		return nil, err
@@ -44,6 +45,20 @@ func (s *Session) CheckDrain(ctx context.Context, c *r.ConnectionSpec) (*a.Drain
 	return res.GetDrainCheck(), nil
 }
 
+// CanDrain reports whether the server's agent can send these sources to a
+// connection of this kind, within the drain budget.
+func (s *Session) CanDrain(kind string, sources []string) bool {
+	if s.drains.GetBudget() < drain.Budget || !slices.Contains(s.drains.GetKinds(), kind) {
+		return false
+	}
+	for _, source := range sources {
+		if !slices.Contains(s.drains.GetSources(), source) {
+			return false
+		}
+	}
+	return true
+}
+
 // GrantDrains replaces the server's set, including an empty set on removal.
 func (s *Session) GrantDrains(ctx context.Context, grants []drain.Grant) error {
 	if s.drains == nil {
@@ -60,22 +75,60 @@ func (s *Session) GrantDrains(ctx context.Context, grants []drain.Grant) error {
 		g.ControlAddresses = append(g.ControlAddresses, host.Addr().String())
 	}
 	for _, entry := range grants {
+		// Only what this agent says it sends. One that can't is left out,
+		// so it forgets the drain rather than sending what it shouldn't.
+		if !s.CanDrain(kindOf(entry.Connection), sourcesOf(entry.Spec)) {
+			continue
+		}
 		ref := resource.Ref{Kind: "drain", Scope: s.server, Name: entry.ID}
-		spec, err := drain.Pack(entry.Spec)
+		values, err := GrantValues(entry)
 		if err != nil {
 			return err
 		}
-		connection, err := drain.Pack(entry.Connection)
-		if err != nil {
-			return err
-		}
-		sealed, err := s.seal(ref, map[string]string{"connection": connection, "spec": spec, "legacy": strconv.FormatBool(entry.Legacy)})
+		sealed, err := s.seal(ref, values)
 		if err != nil {
 			return err
 		}
 		g.Desired = append(g.Desired, &a.DesiredResource{Resource: &v.ResourceRef{Kind: "drain", Scope: s.server, Name: entry.ID}, Spec: sealed})
 	}
 	return s.write(&a.ConnectResponse{Message: &a.ConnectResponse_DrainGrant{DrainGrant: g}})
+}
+
+func kindOf(c *r.ConnectionSpec) string {
+	switch {
+	case c.GetLoki() != nil:
+		return "loki"
+	case drain.GRPC(c):
+		return "otlp-grpc"
+	}
+	return "otlp"
+}
+
+func sourcesOf(d *r.DrainSpec) []string {
+	if len(d.GetSources()) == 0 {
+		return []string{drain.SourceLogs}
+	}
+	return d.GetSources()
+}
+
+// GrantValues is what a grant seals for an agent. A grant an agent from before
+// slice 2 can't send as meant, such as metrics or gRPC, goes under spec2,
+// which such an agent doesn't read: it refuses the grant rather than sending
+// logs for it.
+func GrantValues(entry drain.Grant) (map[string]string, error) {
+	spec, err := drain.Pack(entry.Spec)
+	if err != nil {
+		return nil, err
+	}
+	connection, err := drain.Pack(entry.Connection)
+	if err != nil {
+		return nil, err
+	}
+	key := "spec"
+	if !slices.Equal(sourcesOf(entry.Spec), []string{drain.SourceLogs}) || drain.GRPC(entry.Connection) {
+		key = "spec2"
+	}
+	return map[string]string{"connection": connection, key: spec, "legacy": strconv.FormatBool(entry.Legacy)}, nil
 }
 
 // BeforeDrains sends the replacement grant before publishing a session.
@@ -86,3 +139,28 @@ func (s *Session) DrainServer() string { return s.server }
 
 // OnDrainStatus installs the receiver before streams start.
 func (agents *Agents) OnDrainStatus(fn func(string, *v.DrainStatus)) { agents.drainStatus = fn }
+
+// clocked records how far a server's clock is from this one's, by the time
+// it stamped a sample with as it arrives.
+func (agents *Agents) clocked(server string, at time.Time) {
+	if agents == nil || at.IsZero() {
+		return
+	}
+	agents.skewMu.Lock()
+	defer agents.skewMu.Unlock()
+	if agents.skew == nil {
+		agents.skew = map[string]time.Duration{}
+	}
+	agents.skew[server] = time.Until(at).Round(time.Second)
+}
+
+// ClockSkew is how far a server's clock is ahead of the control server's, by
+// its latest sample. Negative is behind.
+func (agents *Agents) ClockSkew(server string) time.Duration {
+	if agents == nil {
+		return 0
+	}
+	agents.skewMu.Lock()
+	defer agents.skewMu.Unlock()
+	return agents.skew[server]
+}

@@ -15152,8 +15152,14 @@ msgstr "{restarts, plural, other {你无法查看的项目中有 # 个应用随�
 msgid "{same} stays as it is"
 msgstr "{same} 保持不变"
 
+msgid "{sending, plural, one {# server sends logs and metrics · nothing goes down} other {# servers send logs and metrics · nothing goes down}}"
+msgstr "{sending, plural, other {# 台服务器发送日志和指标 · 服务不中断}}"
+
 msgid "{sending, plural, one {# server sends logs · nothing goes down} other {# servers send logs · nothing goes down}}"
 msgstr "{sending, plural, other {# 台服务器发送日志 · 服务不中断}}"
+
+msgid "{sending, plural, one {# server sends metrics · nothing goes down} other {# servers send metrics · nothing goes down}}"
+msgstr "{sending, plural, other {# 台服务器发送指标 · 服务不中断}}"
 
 msgid "{server} is back after its reboot"
 msgstr "{server} 重启后已恢复"
@@ -16791,6 +16797,9 @@ msgstr "服务器上的证书"
 msgid "Container logs"
 msgstr "容器日志"
 
+msgid "Container metrics"
+msgstr "容器指标"
+
 msgid "Destination address"
 msgstr "目标地址"
 
@@ -16799,6 +16808,9 @@ msgstr "Dockwell 自己的隧道"
 
 msgid "Ends at Cloudflare"
 msgstr "在 Cloudflare 终止"
+
+msgid "Host metrics"
+msgstr "主机指标"
 
 msgid "Reboot command"
 msgstr "重启命令"
@@ -16893,6 +16905,9 @@ msgstr "显示名称"
 msgid "doesn't come back"
 msgstr "不再恢复"
 
+msgid "drain"
+msgstr "转发目标"
+
 msgid "driver"
 msgstr "驱动"
 
@@ -16953,9 +16968,6 @@ msgstr "允许以下组登录"
 msgctxt "an app's need, met"
 msgid "link"
 msgstr "关联"
-
-msgid "log drain"
-msgstr "日志转发目标"
 
 msgid "minimum level"
 msgstr "最低级别"
@@ -17072,9 +17084,6 @@ msgstr "登录代数"
 
 msgid "signs in with"
 msgstr "登录方式"
-
-msgid "source"
-msgstr "来源"
 
 msgid "sources"
 msgstr "来源"
@@ -17595,6 +17604,9 @@ msgstr "每次查询都要等待这么久，一个依次发出 30 次查询的�
 msgid "Each query waits that long, so a page that makes 30 queries one after another takes {total} ms more."
 msgstr "每次查询都要等待这么久，一个依次发出 30 次查询的页面会多花 {total} 毫秒。"
 
+msgid "Each server holds the key and sends each minute."
+msgstr "每台服务器都保存密钥，每分钟发送一次。"
+
 msgid "Each server holds the key and sends up to {pace}."
 msgstr "每台服务器都保存密钥，发送速率上限为 {pace}。"
 
@@ -18078,8 +18090,14 @@ msgstr "从 {primary} 向 {standby} 初始化新的备库"
 msgid "Select {server} for future relay paths"
 msgstr "将 {server} 选为后续中继路径的服务器"
 
+msgid "Send logs and metrics to {host}"
+msgstr "将日志和指标发送到 {host}"
+
 msgid "Send logs to {host}"
 msgstr "将日志发送到 {host}"
+
+msgid "Send metrics to {host}"
+msgstr "将指标发送到 {host}"
 
 msgid "Some of these servers send {domain} only to their own replicas"
 msgstr "其中一些服务器只会把 {domain} 发往自己的副本"
@@ -26440,15 +26458,21 @@ msgstr "{server} 的集群地址段 {range} 与通往 {name} 的路由冲突，�
 msgid "{server}'s fleet range {range} is held by private network bridge <0>{name}</0>, so its replicas are reached by their Docker addresses"
 msgstr "{server} 的集群地址段 {range} 被私有网络网桥 <0>{name}</0> 占用，因此通过 Docker 地址访问它的副本"
 
-msgid "Add log drain"
-msgstr "添加日志转发目标"
+msgid "Add drain"
+msgstr "添加转发目标"
 
 msgid "Add the connection {newName}"
 msgstr "添加连接 {newName}"
 
+msgid "Apps and the servers they run on"
+msgstr "应用及其所在的服务器"
+
 #. placeholder {0}: time.span(Number(problem?.behindSeconds ?? 0n) * 1000)
 msgid "Behind by {0}"
 msgstr "落后 {0}"
+
+msgid "CPU, memory and health of each app"
+msgstr "每个应用的 CPU、内存和健康状况"
 
 msgid "Can't mask its secrets"
 msgstr "无法隐藏密钥"
@@ -26474,6 +26498,12 @@ msgstr "检查目标"
 msgid "Choose a service"
 msgstr "选择服务"
 
+msgid "Clock {span} ahead"
+msgstr "时钟快了 {span}"
+
+msgid "Clock {span} behind"
+msgstr "时钟慢了 {span}"
+
 msgid "Connection name"
 msgstr "连接名称"
 
@@ -26482,6 +26512,9 @@ msgstr "自定义速率 (KiB/s)"
 
 msgid "Destination did not acknowledge delivery"
 msgstr "目标未确认接收日志"
+
+msgid "Destination rejected some records"
+msgstr "目标拒绝了部分记录"
 
 msgid "Destination unreachable"
 msgstr "无法连接到目标"
@@ -26501,6 +26534,9 @@ msgstr "接收端 URL"
 msgid "Key refused"
 msgstr "密钥被拒绝"
 
+msgid "Log and metric drains"
+msgstr "日志和指标转发目标"
+
 #. placeholder {0}: here.length
 msgid "Log destinations ({0})"
 msgstr "日志目标（{0}）"
@@ -26514,11 +26550,17 @@ msgstr "Loki 不保留结构化元数据。"
 msgid "Loki stopped accepting logs"
 msgstr "Loki 已停止接收日志"
 
+msgid "Loki takes logs only."
+msgstr "Loki 只接收日志。"
+
 msgid "Memory or reader limit reached"
 msgstr "已达到内存或读取器上限"
 
 msgid "Minimum level"
 msgstr "最低级别"
+
+msgid "Needs cgroup v2"
+msgstr "需要 cgroup v2"
 
 msgid "Network policy blocks delivery"
 msgstr "网络策略阻止发送日志"
@@ -26576,6 +26618,9 @@ msgstr "服务器授权已过期"
 msgid "Several containers claim these logs"
 msgstr "多个容器声明拥有这些日志"
 
+msgid "Show server"
+msgstr "查看服务器"
+
 msgid "Some lines were lost to rotation"
 msgstr "部分日志行因轮转而丢失"
 
@@ -26591,8 +26636,16 @@ msgstr "Dockwell 会遮盖已知的机密值。应用输出的其他内容将原
 msgid "best effort"
 msgstr "尽力而为"
 
+#. placeholder {0}: Number(problem?.metrics?.lostMinutes ?? 0n)
+msgid "{0, plural, one {Lost # minute of metrics} other {Lost # minutes of metrics}}"
+msgstr "{0, plural, other {丢失了 # 分钟的指标}}"
+
 msgid "{words} on {name}"
 msgstr "{name} 上的状态为“{words}”"
+
+#. placeholder {0}: s.servers
+msgid "{0, plural, one {About {total} series from # server: {hosts} for hosts, {apps} for apps.} other {About {total} series from # servers: {hosts} for hosts, {apps} for apps.}}"
+msgstr "{0, plural, other {来自 # 台服务器的约 {total} 个序列：主机 {hosts} 个，应用 {apps} 个。}}"
 
 msgid "$ of $"
 msgstr "第 $ 项，共 $ 项"
@@ -34920,6 +34973,9 @@ msgstr "读取服务器、应用、计划和动态。所有令牌都可以，且
 
 msgid "Scopes"
 msgstr "范围"
+
+msgid "Send servers' and apps' metrics to a drain. Never what apps print."
+msgstr "将服务器和应用的指标发送到转发目标，绝不包含应用输出的内容。"
 
 msgid "Set status repository"
 msgstr "设置状态仓库"

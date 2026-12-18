@@ -31,6 +31,9 @@ func checkDrain(c *r.ConnectionSpec) error {
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || len(u.String()) > 2048 || netguard.Forbidden(u.Host, netguard.Options{Private: true}) != "" {
 		return errors.New("use a reachable HTTPS ingest URL without credentials, a query or a fragment")
 	}
+	if p := c.GetOtlp().GetProtocol(); p != "" && p != "http/protobuf" && p != "grpc" {
+		return errors.New("choose http/protobuf or grpc as the OTLP protocol")
+	}
 	m := c.GetLoki()
 	if strings.ContainsAny(m.GetUser()+m.GetTenant()+m.GetPassword(), "\r\n\x00") || strings.Contains(m.GetUser(), ":") || len(m.GetUser())+len(m.GetPassword())+len(m.GetTenant()) > 8192 {
 		return errors.New("use a single line for each Loki credential")
@@ -65,7 +68,7 @@ func keepDrain(was, is *r.ConnectionSpec) (resource.Kept, error) {
 	if was.GetKind() != is.GetKind() {
 		return resource.Kept{}, missing
 	}
-	same := DrainURL(was) == DrainURL(is) && was.GetLoki().GetTenant() == is.GetLoki().GetTenant()
+	same := DrainURL(was) == DrainURL(is) && was.GetLoki().GetTenant() == is.GetLoki().GetTenant() && was.GetOtlp().GetProtocol() == is.GetOtlp().GetProtocol()
 	kept := resource.Kept{Reason: "kept_key", Words: "keeps the key saved for this endpoint"}
 	if m := is.GetLoki(); m != nil {
 		if m.GetPassword() != "" || was.GetLoki().GetPassword() == "" && m.GetUser() == "" {

@@ -293,6 +293,16 @@ run() {
       "$dir/control" connections create receiver --kind loki --loki-url "$sink/loki/api/v1/push" --reach every --yes &&
       "$dir/control" drains create idle --connection receiver --environment telemetry --yes
     } >>"$dir/connections.log" 2>&1 || fail "$k" "could not start the idle drain"
+  elif [[ $mode == metrics ]]; then
+    # The same idle drain, to OTLP over HTTP, sending its app's logs and
+    # metrics (ADR 0141 slice 2). The settle covers several minutes sent.
+    export DOCKWELL_DATA_DIR="$dir/control.d"
+    {
+      "$dir/control" environments create telemetry --yes &&
+      "$dir/control" services create exporter --on "budgets-agent-$k" --environment telemetry --app-image fixture/app:1 --yes &&
+      "$dir/control" connections create receiver --kind otlp --otlp-url "$sink/v1/logs" --reach every --yes &&
+      "$dir/control" drains create idle --connection receiver --send container-logs --send container-metrics --environment telemetry --yes
+    } >>"$dir/connections.log" 2>&1 || fail "$k" "could not start the idle drain of logs and metrics"
   fi
   pause "$settle"
   kill -0 "$agent" 2>/dev/null || fail "$k" "the agent exited before it was measured"
@@ -333,6 +343,9 @@ fi
 supports_drains() {
   "$1" drains create --help 2>/dev/null | grep -F 'dockwell drains create ' >/dev/null
 }
+supports_metrics() {
+  "$1" connections create --help 2>/dev/null | grep -F -- '--otlp-protocol' >/dev/null
+}
 drain_note="Skipped the idle log drain comparison because it needs two builds with drain support."
 drain_base=
 if [[ -n $baseline ]] && supports_drains "$bin" && supports_drains "$baseline"; then
@@ -368,6 +381,7 @@ fi
 this_jobs=()
 base_jobs=()
 drain_jobs=()
+metrics_jobs=()
 for ((k = 0; k < runs; k++)); do
   ((k == 0)) || sleep "$stagger"
   run "$k" "$bin" "$agent_bin" "this build" &
@@ -384,6 +398,11 @@ for ((k = 0; k < runs; k++)); do
     sleep "$stagger"
     run "$((3*runs + k))" "$baseline" "$drain_base" "$baseline_name with one drain" drain &
     drain_jobs+=($!)
+    if supports_metrics "$bin"; then
+      sleep "$stagger"
+      run "$((4*runs + k))" "$bin" "$work/receiver/dockwell-agent" "this build with one drain of logs and metrics" metrics &
+      metrics_jobs+=($!)
+    fi
   fi
 done
 failed=0
@@ -402,6 +421,8 @@ if [[ -n $baseline_failed ]]; then
   baseline=
 fi
 
+metrics_runs=${#metrics_jobs[@]}
+for job in "${metrics_jobs[@]}"; do wait "$job" || metrics_runs=0; done
 for job in "${drain_jobs[@]}"; do
   if ! wait "$job"; then
     drain_base=
@@ -422,6 +443,7 @@ medians() {
   local -n into=$2
   local -a names=(control_rss control_pss control_anon agent_rss agent_pss agent_anon) col
   if [[ ${3:-} == drain ]]; then names=(drain_agent_rss drain_agent_pss drain_agent_anon); fi
+  if [[ ${3:-} == metrics ]]; then names=(metrics_agent_rss metrics_agent_pss metrics_agent_anon); fi
   for i in "${!names[@]}"; do
     name=${names[i]}
     mapfile -t col < <(column "$i" "$first")
@@ -445,6 +467,7 @@ fi
 if [[ -n $drain_base ]]; then
   medians "$((2*runs))" this drain
   medians "$((3*runs))" base drain
+  ((metrics_runs == 0)) || medians "$((4*runs))" this metrics
 fi
 agent_rss=${this[agent_rss]}
 control_rss=${this[control_rss]}
@@ -459,6 +482,9 @@ EOF
 )
 if [[ -n $drain_base ]]; then
   table+=$'\n'"| An agent sending to one idle log drain | $(mb "${this[drain_agent_rss]}") | $(mb "${this[drain_agent_pss]}") | $(mb "${this[drain_agent_anon]}") | None | Informational |"
+  if [[ -n ${this[metrics_agent_rss]:-} ]]; then
+    table+=$'\n'"| An agent sending logs and metrics to one idle OTLP drain | $(mb "${this[metrics_agent_rss]}") | $(mb "${this[metrics_agent_pss]}") | $(mb "${this[metrics_agent_anon]}") | None | Informational |"
+  fi
 fi
 echo "$table"
 echo "$drain_note"
@@ -549,6 +575,11 @@ figures() {
       printf '%s"%s_bytes": %s,\n' "$in" "$v" "${of[$v]}"
     done
     printf '%s"drain_agent_rss_runs_bytes": [%s],\n' "$in" "${of[drain_agent_rss_runs]}"
+  fi
+  if [[ -n ${of[metrics_agent_rss]:-} ]]; then
+    for v in metrics_agent_rss metrics_agent_pss metrics_agent_anon; do
+      printf '%s"%s_bytes": %s,\n' "$in" "$v" "${of[$v]}"
+    done
   fi
   for v in agent_rss agent_pss agent_anon control_rss control_pss control_anon; do
     printf '%s"%s_bytes": %s,\n' "$in" "$v" "${of[$v]}"

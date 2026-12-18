@@ -5006,6 +5006,10 @@ message DrainCapabilities {
 // DrainCheckCall delivers a connection sealed for a single session.
 message DrainCheckCall {
   bytes sealed = 1;
+  // Send a test metric point too, for a drain that sends metrics. A drain of
+  // metrics alone sends no test log record.
+  bool metrics = 2;
+  bool no_logs = 3;
 }
 
 // DrainCheckResult reports the probe outcome without provider response text.

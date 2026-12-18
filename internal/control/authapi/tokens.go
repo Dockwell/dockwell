@@ -56,10 +56,14 @@ func (h *Handler) CreateToken(ctx context.Context, req *connect.Request[dockwell
 	}
 	grants := make([]string, 0, len(m.GetGrants()))
 	for _, g := range m.GetGrants() {
-		if g != dockwellv1.TokenGrant_TOKEN_GRANT_LOGS {
+		switch g {
+		case dockwellv1.TokenGrant_TOKEN_GRANT_LOGS:
+			grants = append(grants, store.GrantLogs)
+		case dockwellv1.TokenGrant_TOKEN_GRANT_METRICS:
+			grants = append(grants, store.GrantMetrics)
+		default:
 			return nil, h.rpcError(ctx, fmt.Errorf("%w: a token can't be granted %s", auth.ErrInvalid, g))
 		}
-		grants = append(grants, store.GrantLogs)
 	}
 	reach := auth.TokenReach{}
 	switch m.GetRole() {
@@ -262,6 +266,9 @@ func tokenProto(t *store.APIToken) *dockwellv1.Token {
 	}
 	if t.HasGrant(store.GrantLogs) {
 		out.Grants = append(out.Grants, dockwellv1.TokenGrant_TOKEN_GRANT_LOGS)
+	}
+	if t.HasGrant(store.GrantMetrics) {
+		out.Grants = append(out.Grants, dockwellv1.TokenGrant_TOKEN_GRANT_METRICS)
 	}
 	switch t.Role {
 	case store.RoleDeveloper:

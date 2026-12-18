@@ -11,6 +11,7 @@ import {
   ConnectionInfoSchema,
   ConnectionReach,
   LinkKind,
+  type ProposeChangeRequest,
   Role,
   type UseDestinationAsConnectionRequest,
   type WatchChangeResponse,
@@ -109,7 +110,7 @@ describe("Integrations", () => {
     expect(sections.map((s) => s.querySelector("h2")?.textContent)).toEqual([
       "Git",
       "Object storage",
-      "Log drains",
+      "Log and metric drains",
       "Registries",
       "DNS and proxies",
       "Sign-in",
@@ -174,7 +175,7 @@ describe("Integrations", () => {
       },
     });
     expect(await screen.findByText(/^7 connected ·/)).toBeVisible();
-    const board = within(screen.getByRole("region", { name: "Log drains" }));
+    const board = within(screen.getByRole("region", { name: "Log and metric drains" }));
     expect(board.getByRole("button", { name: "Redeploy" })).toBeVisible();
     expect(board.getByRole("button", { name: "Change key" })).toBeVisible();
     expect(board.getByRole("link", { name: "Check storage" })).toHaveAttribute("href", "/servers/srv_shop");
@@ -216,13 +217,165 @@ describe("Integrations", () => {
         }),
       },
     });
-    const board = within(await screen.findByRole("region", { name: "Log drains" }));
+    const board = within(await screen.findByRole("region", { name: "Log and metric drains" }));
     expect((await board.findByText("Key refused on east")).closest(".dw-status")).toHaveClass("dw-tone-critical");
     expect(board.getByText("+1 more")).toBeVisible();
     expect(board.getByText("Sending").closest(".dw-status")).toHaveClass("dw-tone-healthy");
     expect(board.getByText(/best effort/).closest(".drain-meta")).not.toBeNull();
     for (const label of ["Behind by 11 s", "Behind by 1 day"]) {
       expect(board.getByText(label).closest(".dw-status")).toHaveClass("dw-tone-warning");
+    }
+  });
+
+  it("says each metric state in the row, with the server to fix", async () => {
+    const row = (name: string, status: object) => ({
+      id: `drn_${name}`,
+      name,
+      kind: "OTLP",
+      spec: { connection: "otel", sources: ["container-logs", "container-metrics"] },
+      servers: [{ server: "srv_shop", code: "sending", ...status }],
+    });
+    renderAt("/settings/integrations", {
+      drains: {
+        listDrains: () => ({
+          drains: [
+            row("cgroups", { metrics: { code: "no_cgroup" } }),
+            row("restart", { metrics: { code: "lost", lostMinutes: 12n } }),
+            row("ahead", { clockSkewSeconds: 180n, metrics: { code: "sending" } }),
+            row("behind", { clockSkewSeconds: -45n, metrics: { code: "sending" } }),
+            row("fine", { metrics: { code: "sending" } }),
+          ],
+        }),
+      },
+    });
+    const board = within(await screen.findByRole("region", { name: "Log and metric drains" }));
+    for (const label of ["Needs cgroup v2", "Lost 12 minutes of metrics", "Clock 3 min ahead", "Clock 45 s behind"]) {
+      expect((await board.findByText(label)).closest(".dw-status")).toHaveClass("dw-tone-warning");
+    }
+    expect(board.getAllByRole("link", { name: "Show server" })).toHaveLength(3);
+    expect(board.getAllByRole("link", { name: "Show server" })[0]).toHaveAttribute("href", "/servers/srv_shop");
+    expect(board.getAllByText("OTLP · Logs · Metrics", { exact: false }).length).toBeGreaterThan(0);
+    expect(board.getByText("Sending").closest(".dw-status")).toHaveClass("dw-tone-healthy");
+  });
+
+  it("sends metrics to OTLP by default and states the series before review", async () => {
+    const user = userEvent.setup();
+    const asked: { sources: string[] }[] = [];
+    renderAt("/settings/integrations", {
+      connections: {
+        listConnections: () => ({
+          connections: [
+            { id: "cnx_o", name: "otel", kind: LinkKind.OTLP, reach: ConnectionReach.EVERY },
+            { id: "cnx_l", name: "loki", kind: LinkKind.LOKI, reach: ConnectionReach.EVERY },
+          ],
+        }),
+      },
+      drains: {
+        checkDrain: (req: { sources: string[] }) => {
+          asked.push(req);
+          return {
+            servers: [{ server: "srv_shop", code: "passed" }],
+            series: req.sources.some((s) => s.endsWith("-metrics"))
+              ? { total: 738, servers: 3, hosts: 418, apps: 320 }
+              : undefined,
+          };
+        },
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Add drain" }));
+    const sheet = within(screen.getByRole("dialog", { name: "Add drain" }));
+    await user.selectOptions(sheet.getByLabelText("Connection"), "otel");
+    expect(sheet.getByRole("switch", { name: /Metrics/ })).toBeChecked();
+    expect(
+      await sheet.findByText("About 740 series from 3 servers: 420 for hosts, 320 for apps.", {}, { timeout: 4000 }),
+    ).toBeVisible();
+    expect(asked.at(-1)?.sources).toContain("container-metrics");
+    await user.selectOptions(sheet.getByLabelText("Connection"), "loki");
+    expect(sheet.getByRole("switch", { name: /Metrics/ })).not.toBeChecked();
+    expect(sheet.getByRole("switch", { name: /Metrics/ })).toBeDisabled();
+    expect(sheet.getByText("Loki takes logs only.")).toBeVisible();
+    expect(sheet.queryByText(/series from/)).toBeNull();
+  });
+
+  it("editing a drain keeps what it sends, and checks a changed selection as a form", async () => {
+    const user = userEvent.setup();
+    const proposed: (string[] | undefined)[] = [];
+    const checks: { id: string; allow: unknown[] }[] = [];
+    const drain = (name: string, sources: string[]) => ({
+      id: `drn_${name}`,
+      name,
+      kind: "OTLP",
+      revision: 3n,
+      scope: "org_1",
+      spec: {
+        connection: "otel",
+        sources,
+        pace: 1048576,
+        allow: ["svc_web", "svc_api"].map((service) => ({
+          service,
+          serviceName: service.slice(4),
+          servers: ["srv_shop"],
+        })),
+      },
+      servers: [{ server: "srv_shop", code: "sending" }],
+    });
+    renderAt("/settings/integrations", {
+      connections: {
+        listConnections: () => ({
+          connections: [{ id: "cnx_o", name: "otel", kind: LinkKind.OTLP, reach: ConnectionReach.EVERY }],
+        }),
+      },
+      services: {
+        listServices: () => ({
+          services: ["web", "api"].map((name) => ({
+            id: `svc_${name}`,
+            resource: { kind: "service", name, scope: "env_1" },
+          })),
+        }),
+      },
+      resources: {
+        listResources: () => ({
+          resources: [
+            { id: "prj_1", displayName: "shop", resource: { kind: "project", name: "shop", scope: "org_1" } },
+            { id: "env_1", resource: { kind: "environment", name: "production", scope: "prj_1" } },
+          ],
+        }),
+      },
+      drains: {
+        listDrains: () => ({ drains: [drain("apps", ["container-metrics"]), drain("hosts", ["host-metrics"])] }),
+        checkDrain: (req: { id: string; allow: unknown[] }) => {
+          checks.push(req);
+          return { servers: [{ server: "srv_shop", code: "passed" }] };
+        },
+      },
+      changes: {
+        proposeChange: (req: ProposeChangeRequest) => {
+          const kind = req.edits[0]?.spec?.kind;
+          proposed.push(kind?.case === "drain" ? kind.value.sources : undefined);
+          throw new Error("planned");
+        },
+      },
+    });
+    const board = within(await screen.findByRole("region", { name: "Log and metric drains" }));
+    for (const [name, sources] of [
+      ["apps", ["container-metrics"]],
+      ["hosts", ["host-metrics"]],
+    ] as const) {
+      const row = (await board.findByText(name)).closest(".drain-row") as HTMLElement;
+      await user.click(within(row).getByRole("button", { name: "Manage" }));
+      const sheet = within(await screen.findByRole("dialog", { name }));
+      await user.selectOptions(sheet.getByLabelText("Pace per server"), String(4 << 20));
+      await user.click(sheet.getByRole("button", { name: "Review plan" }));
+      await waitFor(() => expect(proposed.length).toBeGreaterThan(0));
+      expect(proposed.at(-1)).toEqual(sources);
+      if (name === "apps") {
+        await waitFor(() => expect(checks.some((c) => c.id === "drn_apps")).toBe(true));
+        await user.click(sheet.getByRole("switch", { name: /api$/ }));
+        await waitFor(() => expect(checks.at(-1)?.id).toBe(""), { timeout: 4000 });
+        expect(checks.at(-1)?.allow).toHaveLength(1);
+      }
+      await user.click(sheet.getByRole("button", { name: "Cancel" }));
+      proposed.length = 0;
     }
   });
 
@@ -256,8 +409,8 @@ describe("Integrations", () => {
     renderAt("/settings/integrations", {
       connections: { checkConnection: () => ({ passed: true, code: "private", words: "Reachable" }) },
     });
-    await user.click(await screen.findByRole("button", { name: "Add log drain" }));
-    const sheet = within(screen.getByRole("dialog", { name: "Add log drain" }));
+    await user.click(await screen.findByRole("button", { name: "Add drain" }));
+    const sheet = within(screen.getByRole("dialog", { name: "Add drain" }));
     const pace = sheet.getByLabelText("Pace per server");
     expect(pace).toHaveDisplayValue("1 MiB/s");
     await user.selectOptions(pace, "custom");

@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package drain
+
+import (
+	"slices"
+
+	r "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+)
+
+// The server's drain budget, part by part (ADR 0141 section 5). The plan
+// admits a drain with these figures, and the agent reserves the same ones, so
+// what a plan admits is what the agent can hold.
+const (
+	// CheckpointBytes is a log drain's open position file.
+	CheckpointBytes = 128 << 10
+	// WorkerBytes is a drain's connection with TLS and its batch's index of
+	// positions.
+	WorkerBytes = TLSBytes + 80*MaxRecords
+	// BatchBytes is a drain's batch filling and in flight, and its receipt.
+	BatchBytes = 2*MaxPayload + 8*MaxRecords + responseBytes
+	// FileReaderBytes is the server's one reader of Docker's log files:
+	// physical lines, joined fragments and decompression.
+	FileReaderBytes = (128 + 2*64 + 64 + 16 + 208) << 10
+	// MaskingBytes is the largest the log reader's masking takes at once:
+	// the sealed, decrypted and decoded history and the matcher.
+	MaskingBytes = (512 + 3*256) << 10
+	// H2Bytes is a gRPC connection's HTTP/2 framing: a read frame, a
+	// stream's receive window, the header tables and the write buffer,
+	// as ClientFor bounds them.
+	H2Bytes = (16 + 16 + 8 + 8) << 10
+	// MetricsFixedBytes is a metrics drain's position and its batch's index
+	// of group weights.
+	MetricsFixedBytes = MetricsCheckpointBytes + 4*MaxRecords
+	// MetricsCheckpointBytes bounds the metric position file.
+	MetricsCheckpointBytes = 1 << 10
+)
+
+// Shape is what decides a drain's reservations.
+type Shape struct{ Logs, Metrics, GRPC bool }
+
+// ShapeOf is a drain's shape.
+func ShapeOf(d *r.DrainSpec, c *r.ConnectionSpec) Shape {
+	return Shape{Logs: Logs(d.GetSources()), Metrics: Metrics(d.GetSources()), GRPC: GRPC(c)}
+}
+
+// Fixed is everything a server's drains reserve before their metrics: what
+// they share, reserved once, and what each one holds.
+func Fixed(shapes []Shape) int {
+	if len(shapes) == 0 {
+		return 0
+	}
+	n := compressorBytes
+	logs := false
+	for _, s := range shapes {
+		n += WorkerBytes + BatchBytes
+		if s.Logs {
+			n += CheckpointBytes
+			logs = true
+		}
+		if s.Metrics {
+			n += MetricsFixedBytes
+		}
+		if s.GRPC {
+			n += H2Bytes + receiptInflate
+		}
+	}
+	if logs {
+		n += FileReaderBytes + MaskingBytes
+	}
+	return n
+}
+
+// Share is the room each metrics drain on a server has for its live series,
+// its buffered minutes and its working memory: what the budget leaves after
+// every fixed reservation, the log reader's whole workspace included, split
+// evenly. Logs never wait on metrics.
+func Share(shapes []Shape) int {
+	n := 0
+	for _, s := range shapes {
+		if s.Metrics {
+			n++
+		}
+	}
+	room := Budget - Fixed(shapes)
+	if n == 0 || room <= 0 {
+		return 0
+	}
+	return room / n
+}
+
+// Hard counts, checked at plan time or before anything is read, so the bytes
+// below never have to cover an unbounded input (ADR 0141 slice 2).
+const (
+	// MaxServices is the most services a metrics drain sends on a server:
+	// with their health, four series each, they fit one drain's share. A
+	// plan over it is refused.
+	MaxServices = 64
+	// MaxBindingFile is the largest binding file a drain reads, far above
+	// any real binding; a bigger one is unreadable, and isn't opened.
+	MaxBindingFile = 64 << 10
+)
+
+// What the agent charges a metrics drain's share for, in bytes, each a bound
+// measured against the heap the folder and the runner retain
+// (TestChargeCoversTheHeap).
+const (
+	// EntryBytes is one live series: its accumulator and its map slot,
+	// each as it comes, until a minute closes and the map is made again
+	// without the series that left.
+	EntryBytes = 320
+	// DescriptorBytes is what a plan counts for a series whose attributes
+	// come from the server, a device or an interface: its own name, unit and
+	// attributes, at a device's, a mount's or an interface's usual name.
+	// The agent charges each by its strings' length, once while the series
+	// is live and once in each minute that holds it.
+	DescriptorBytes = 224
+	// pointBytes is a buffered point, which shares its series' descriptor,
+	// and groupBytes a group's own share of a minute.
+	pointBytes = 32
+	groupBytes = 64
+	// BindingBytes is a replica's binding as a sample keeps it, read from
+	// the agent's store at that sample, and SampleBytes what the sample
+	// costs the replica until it's folded.
+	BindingBytes = 512
+	SampleBytes  = 384
+	// ServiceBytes is a service's health as a sample keeps it.
+	ServiceBytes = 128
+	// workingBase is a sample's own working memory, whatever it holds.
+	workingBase = 8 << 10
+)
+
+// Need is what a metrics drain needs of its share for an inventory: its
+// live series, one buffered minute of them and its working memory.
+type Need struct {
+	Entries, Descriptors, Points, Groups, Containers, Services int
+}
+
+// Bytes is the need in bytes, as the agent charges it.
+func (n Need) Bytes() int {
+	return n.Entries*EntryBytes + 2*n.Descriptors*DescriptorBytes + MinuteSize(n.Points, n.Groups) + Working(n.Containers, n.Services)
+}
+
+// MinuteSize is what a buffered minute of points in groups holds.
+func MinuteSize(points, groups int) int { return groupBytes + groups*groupBytes + points*pointBytes }
+
+// Working is a sample's working memory, with the bindings it keeps for
+// replicas and the health it keeps for services.
+func Working(containers, services int) int {
+	return workingBase + containers*(BindingBytes+SampleBytes) + services*ServiceBytes
+}
+
+// NeedOf is what a drain sending sources needs for an inventory, at the
+// bounds the agent keeps.
+func NeedOf(inv Inventory, sources []string) Need {
+	var n Need
+	if !Metrics(sources) {
+		return n
+	}
+	own := 0
+	for _, s := range []string{SourceLogs, SourceContainerMetrics, SourceHostMetrics} {
+		if slices.Contains(sources, s) {
+			own++
+		}
+	}
+	// The drain's own series share descriptors every drain has.
+	n.Entries += own * (1 + len(Reasons))
+	n.Groups = 1
+	if slices.Contains(sources, SourceHostMetrics) {
+		fs, disks, ifaces := min(inv.Filesystems, MaxFilesystems), min(inv.Disks, MaxDisks), min(inv.Interfaces, MaxInterfaces)
+		dynamic := 3*fs + 4*disks + 2*ifaces
+		n.Entries += 8 + dynamic
+		n.Descriptors += dynamic
+	}
+	if slices.Contains(sources, SourceContainerMetrics) {
+		// Each service's health is four series, all or none. A drain past
+		// MaxServices is refused before its bytes count.
+		services, replicas := len(inv.Replicas), 0
+		for _, r := range inv.Replicas {
+			replicas += r
+		}
+		replicas = min(replicas, MaxReplicas)
+		n.Entries += 4*services + 3*replicas
+		n.Groups += services + replicas
+		n.Containers, n.Services = replicas, services
+	}
+	n.Points = n.Entries
+	return n
+}
+
+// Room says what a metrics drain's share holds, in series, for the plan's
+// words: how many series of this need fit.
+func Room(share int, n Need) int {
+	if n.Entries == 0 {
+		return 0
+	}
+	per := n.Bytes() / n.Entries
+	return max(0, share/max(per, 1))
+}
+
+// Misfit is what keeps a server's drains from fitting its budget.
+type Misfit int
+
+// The ways drains don't fit a server.
+const (
+	Fits Misfit = iota
+	// TooMany is past MaxDrains.
+	TooMany
+	// NoRoom is fixed reservations past the budget, as two gRPC drains
+	// beside the log reader's workspace are.
+	NoRoom
+	// TooManySeries is a metrics drain whose need is past its share.
+	TooManySeries
+	// TooManyServices is a metrics drain past MaxServices on a server.
+	TooManyServices
+)
+
+// Admit checks a server's drains as a plan would leave them, in the order
+// given: none past MaxDrains, every fixed reservation within the budget, and
+// each metrics drain within MaxServices and its need within its share. For
+// TooManyServices it says which drain, and MaxServices; for TooManySeries,
+// which drain, and the series its share has room for. The planner and the agent use
+// the same figures, so what's admitted is what the agent holds.
+func Admit(shapes []Shape, needs []Need) (misfit Misfit, drain, room int) {
+	switch {
+	case !Admits(len(shapes)):
+		return TooMany, -1, 0
+	case Fixed(shapes) > Budget:
+		return NoRoom, -1, 0
+	}
+	for i, n := range needs {
+		if shapes[i].Metrics && n.Services > MaxServices {
+			return TooManyServices, i, MaxServices
+		}
+	}
+	share := Share(shapes)
+	for i, n := range needs {
+		if shapes[i].Metrics && n.Bytes() > share {
+			return TooManySeries, i, Room(share, n)
+		}
+	}
+	return Fits, -1, 0
+}
