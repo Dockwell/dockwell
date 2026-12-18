@@ -17886,6 +17886,9 @@ msgstr "Leave it alone in {tool} from now on."
 msgid "Leaves out {file}"
 msgstr "Leaves out {file}"
 
+msgid "Lines in flight when the connection drops can be lost."
+msgstr "Lines in flight when the connection drops can be lost."
+
 msgid "Loads the dump from {taken} into {name} on {server}"
 msgstr "Loads the dump from {taken} into {name} on {server}"
 
@@ -18148,6 +18151,9 @@ msgstr "Synchronous mode waits for {standby} to flush every commit before acknow
 
 msgid "Synchronous replication lost zero committed writes."
 msgstr "Synchronous replication lost zero committed writes."
+
+msgid "Syslog has no receipt"
+msgstr "Syslog has no receipt"
 
 msgid "Take out the range that covers everything for it to ban anyone."
 msgstr "Take out the range that covers everything for it to ban anyone."
@@ -26476,6 +26482,9 @@ msgstr "Apps and the servers they run on"
 msgid "Behind by {0}"
 msgstr "Behind by {0}"
 
+msgid "CA certificate (PEM), trusted in place of public roots"
+msgstr "CA certificate (PEM), trusted in place of public roots"
+
 msgid "CPU, memory and health of each app"
 msgstr "CPU, memory and health of each app"
 
@@ -26512,6 +26521,9 @@ msgstr "Clock {span} behind"
 msgid "Connection name"
 msgstr "Connection name"
 
+msgid "Container metrics are off: Datadog bills each series."
+msgstr "Container metrics are off: Datadog bills each series."
+
 msgid "Custom pace (KiB/s)"
 msgstr "Custom pace (KiB/s)"
 
@@ -26538,6 +26550,9 @@ msgstr "Ingest URL"
 
 msgid "Key refused"
 msgstr "Key refused"
+
+msgid "Load CA file"
+msgstr "Load CA file"
 
 msgid "Log and metric drains"
 msgstr "Log and metric drains"
@@ -26626,8 +26641,29 @@ msgstr "Several containers claim these logs"
 msgid "Show server"
 msgstr "Show server"
 
+msgid "Signs each body as webhooks are signed."
+msgstr "Signs each body as webhooks are signed."
+
+msgid "Site"
+msgstr "Site"
+
+msgid "Some lines may not have arrived"
+msgstr "Some lines may not have arrived"
+
 msgid "Some lines were lost to rotation"
 msgstr "Some lines were lost to rotation"
+
+msgid "Source token"
+msgstr "Source token"
+
+msgid "Syslog has no receipt. Lines in flight when the connection drops can be lost."
+msgstr "Syslog has no receipt. Lines in flight when the connection drops can be lost."
+
+msgid "Syslog takes logs only."
+msgstr "Syslog takes logs only."
+
+msgid "TLS port"
+msgstr "TLS port"
 
 msgid "Tenant"
 msgstr "Tenant"
@@ -26637,6 +26673,9 @@ msgstr "This key can read logs too. A key that can only send is safer."
 
 msgid "Values Dockwell knows are secret are masked. Anything else an app prints is sent as printed."
 msgstr "Values Dockwell knows are secret are masked. Anything else an app prints is sent as printed."
+
+msgid "Your own CA"
+msgstr "Your own CA"
 
 msgid "best effort"
 msgstr "best effort"
@@ -26651,6 +26690,10 @@ msgstr "{words} on {name}"
 #. placeholder {0}: s.servers
 msgid "{0, plural, one {About {total} series from # server: {hosts} for hosts, {apps} for apps.} other {About {total} series from # servers: {hosts} for hosts, {apps} for apps.}}"
 msgstr "{0, plural, one {About {total} series from # server: {hosts} for hosts, {apps} for apps.} other {About {total} series from # servers: {hosts} for hosts, {apps} for apps.}}"
+
+#. placeholder {0}: about(total)
+msgid "{0, plural, one {Datadog bills this as # custom metric.} other {Datadog bills these as about # custom metrics.}}"
+msgstr "{0, plural, one {Datadog bills this as # custom metric.} other {Datadog bills these as about # custom metrics.}}"
 
 msgid "$ of $"
 msgstr "$ of $"

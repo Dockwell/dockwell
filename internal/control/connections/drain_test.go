@@ -5,6 +5,7 @@ package connections
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	r "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
@@ -44,5 +45,29 @@ func TestDrainSavedKeyTargets(t *testing.T) {
 	fleet = slices.Delete(fleet, 3, 4)
 	if len(drainTargets(fleet, nil)) != 0 {
 		t.Fatal("fallback sent a saved key to an unrelated server")
+	}
+}
+
+// M3: a drain connection's check sends what its drain sends: as typed with
+// the form, or, for a saved one, what the drains on it send.
+func TestDrainCheckSources(t *testing.T) {
+	s := &Service{DrainSources: func(_ context.Context, name string) []string {
+		if name == "dd" {
+			return []string{"container-metrics"}
+		}
+		return nil
+	}}
+	for _, tc := range []struct {
+		msg  *v.CheckConnectionRequest
+		want string
+	}{
+		{&v.CheckConnectionRequest{DrainSources: []string{"host-metrics"}}, "host-metrics"},
+		{&v.CheckConnectionRequest{Name: "dd"}, "container-metrics"},
+		{&v.CheckConnectionRequest{Name: "dd", DrainSources: []string{"container-logs"}}, "container-logs"},
+		{&v.CheckConnectionRequest{Name: "loki"}, ""},
+	} {
+		if got := strings.Join(s.drainSources(t.Context(), tc.msg), ","); got != tc.want {
+			t.Errorf("%v: %q, want %q", tc.msg, got, tc.want)
+		}
 	}
 }

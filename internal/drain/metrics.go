@@ -229,7 +229,10 @@ type state struct {
 	s                     *otlp.Series
 	weighted, weight, max float64
 	last, value, start    float64
-	seen                  bool
+	// base is a sum's value where its open minute began: the last minute's
+	// close, its first sample, or zero after a reset.
+	base float64
+	seen bool
 	// size is what the series was charged: its entry and its descriptor.
 	size int
 }
@@ -399,7 +402,7 @@ func (f *Folder) close() *Minute {
 	}
 	for k, st := range f.series {
 		if m != nil {
-			p := otlp.Point{Series: st.s, Value: st.value, Start: uint64(max(st.start, 0))}
+			p := otlp.Point{Series: st.s, Value: st.value, Max: max(st.value-st.base, 0), Start: uint64(max(st.start, 0))}
 			if !st.s.Sum {
 				p.Value = st.last
 				if st.weight > 0 {
@@ -415,6 +418,7 @@ func (f *Folder) close() *Minute {
 		}
 		st.seen = false
 		st.weighted, st.weight, st.max, st.last = 0, 0, 0, 0
+		st.base = st.value
 	}
 	if m == nil {
 		return nil
@@ -540,9 +544,9 @@ func (f *Folder) counter(desc *otlp.Series, value, start, now float64, attrs ...
 	case st == nil:
 		return
 	case made:
-		st.start = start
+		st.start, st.base = start, value
 	case value < st.value:
-		st.start = now
+		st.start, st.base = now, 0
 	}
 	st.value = value
 	st.seen = true
@@ -644,7 +648,7 @@ func (f *Folder) fold(s Sample, weight time.Duration, gaugesOnly bool) {
 			if rebooted {
 				for k, c := range f.series {
 					if c.s.Sum && k.res == host && !strings.HasPrefix(c.s.Name, "dockwell.") {
-						c.value, c.start = 0, boot
+						c.value, c.start, c.base = 0, boot, 0
 					}
 				}
 			}

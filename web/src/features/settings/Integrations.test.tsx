@@ -297,6 +297,198 @@ describe("Integrations", () => {
     expect(sheet.queryByText(/series from/)).toBeNull();
   });
 
+  it("offers Datadog, syslog and JSON lines with their parts, and says what each means (ADR 0141 slice 3)", async () => {
+    const user = userEvent.setup();
+    const checked: Record<string, unknown>[] = [];
+    const proposed: ProposeChangeRequest[] = [];
+    renderAt("/settings/integrations", {
+      connections: {
+        listConnections: () => ({
+          connections: [
+            { id: "cnx_d", name: "datadog", kind: LinkKind.DATADOG, reach: ConnectionReach.EVERY },
+            { id: "cnx_s", name: "papertrail", kind: LinkKind.SYSLOG, reach: ConnectionReach.EVERY },
+          ],
+        }),
+        checkConnection: (req: Record<string, unknown>) => {
+          checked.push(req);
+          return { passed: true };
+        },
+      },
+      drains: {
+        checkDrain: (req: { sources: string[] }) => ({
+          servers: [{ server: "srv_shop", code: "passed" }],
+          series: req.sources.some((s) => s.endsWith("-metrics"))
+            ? { total: 738, servers: 3, hosts: 418, apps: 320 }
+            : undefined,
+        }),
+      },
+      changes: {
+        proposeChange: (req: ProposeChangeRequest) => {
+          proposed.push(req);
+          return { change: create(ChangeSchema, { id: "chg_1", state: ChangeState.PLANNED }) };
+        },
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Add drain" }));
+    const sheet = within(screen.getByRole("dialog", { name: "Add drain" }));
+    // A saved Datadog connection: metrics, stated with Datadog's bill.
+    await user.selectOptions(sheet.getByLabelText("Connection"), "datadog");
+    const metricsSwitch = sheet.getByRole("switch", { name: /Metrics/ });
+    expect(metricsSwitch).not.toBeDisabled();
+    // Server metrics alone are on for every project: Datadog bills each series.
+    if (metricsSwitch.getAttribute("aria-checked") !== "true") await user.click(metricsSwitch);
+    expect(
+      await sheet.findByText(/Datadog bills these as about 740 custom metrics\./, {}, { timeout: 4000 }),
+    ).toBeVisible();
+    // Syslog: logs alone, and best effort said plainly.
+    await user.selectOptions(sheet.getByLabelText("Connection"), "papertrail");
+    expect(sheet.getByRole("switch", { name: /Metrics/ })).toBeDisabled();
+    expect(sheet.getByText("Syslog takes logs only.")).toBeVisible();
+    expect(
+      sheet.getByText("Syslog has no receipt. Lines in flight when the connection drops can be lost."),
+    ).toBeVisible();
+    // A new connection: each provider fills its kind's parts.
+    await user.selectOptions(sheet.getByLabelText("Connection"), "");
+    await user.selectOptions(sheet.getByLabelText("Provider"), "datadog");
+    expect(sheet.getByLabelText("Site")).toHaveValue("datadoghq.com");
+    await user.selectOptions(sheet.getByLabelText("Site"), "datadoghq.eu");
+    await user.type(sheet.getByLabelText("API key"), "the-key");
+    await waitFor(
+      () => expect(checked.at(-1)).toMatchObject({ datadog: { site: "datadoghq.eu", apiKey: "the-key" } }),
+      {
+        timeout: 4000,
+      },
+    );
+    expect(sheet.getByText("Container metrics are off: Datadog bills each series.")).toBeVisible();
+    await user.selectOptions(sheet.getByLabelText("Provider"), "betterstack");
+    expect(sheet.getByLabelText("Host")).toHaveValue("in.logs.betterstack.com");
+    expect(sheet.getByLabelText("TLS port")).toHaveValue(6514);
+    await user.type(sheet.getByLabelText("Source token"), "tok");
+    await waitFor(
+      () =>
+        expect(checked.at(-1)).toMatchObject({
+          syslog: { host: "in.logs.betterstack.com", port: 6514, token: "tok", tokenElement: "logtail@11993" },
+        }),
+      { timeout: 4000 },
+    );
+    await user.selectOptions(sheet.getByLabelText("Provider"), "papertrail");
+    expect(sheet.queryByLabelText("Source token")).toBeNull();
+    await user.selectOptions(sheet.getByLabelText("Provider"), "jsonl");
+    await user.type(sheet.getByLabelText("URL"), "https://sink.example.com/in");
+    await user.type(sheet.getByLabelText("Header value"), "Bearer t");
+    await user.type(sheet.getByLabelText("Signing secret"), "sign");
+    await waitFor(
+      () =>
+        expect(checked.at(-1)).toMatchObject({
+          httpsJson: { url: "https://sink.example.com/in", header: "Authorization", value: "Bearer t", secret: "sign" },
+        }),
+      { timeout: 4000 },
+    );
+    expect(proposed).toHaveLength(0);
+  });
+
+  it("checks a new connection for what its drain sends: metrics alone when logs are off (M3)", async () => {
+    const user = userEvent.setup();
+    const checked: { drainSources?: string[]; httpsJson?: unknown }[] = [];
+    renderAt("/settings/integrations", {
+      connections: {
+        listConnections: () => ({ connections: [] }),
+        checkConnection: (req: { drainSources?: string[] }) => {
+          checked.push(req);
+          return { passed: true };
+        },
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Add drain" }));
+    const sheet = within(screen.getByRole("dialog", { name: "Add drain" }));
+    await user.selectOptions(sheet.getByLabelText("Provider"), "jsonl");
+    await user.type(sheet.getByLabelText("URL"), "https://sink.example.com/in");
+    await waitFor(() => expect(checked.at(-1)?.drainSources).toContain("container-logs"), { timeout: 4000 });
+    const metricsSwitch = sheet.getByRole("switch", { name: /Metrics/ });
+    if (metricsSwitch.getAttribute("aria-checked") !== "true") await user.click(metricsSwitch);
+    await user.click(sheet.getByRole("switch", { name: "Logs" }));
+    await waitFor(
+      () => {
+        const sources = checked.at(-1)?.drainSources ?? [];
+        expect(sources).not.toContain("container-logs");
+        expect(sources).toContain("container-metrics");
+      },
+      { timeout: 4000 },
+    );
+  });
+
+  it("asks a signing-only JSON lines connection for its signing secret on Change key (M4)", async () => {
+    const user = userEvent.setup();
+    const proposed: ProposeChangeRequest[] = [];
+    renderAt("/settings/integrations", {
+      connections: {
+        listConnections: () => ({
+          connections: [
+            {
+              id: "cnx_j",
+              name: "sink",
+              kind: LinkKind.HTTPS_JSON,
+              reach: ConnectionReach.EVERY,
+              revision: 3n,
+              endpoint: "https://sink.example.com/in",
+              drainSigns: true,
+            },
+          ],
+        }),
+      },
+      drains: {
+        listDrains: () => ({
+          drains: [
+            {
+              id: "drn_j",
+              name: "lines",
+              kind: "JSON lines",
+              spec: { connection: "sink", sources: ["container-logs"] },
+              servers: [{ server: "srv_a", code: "key" }],
+            },
+          ],
+        }),
+      },
+      changes: {
+        proposeChange: (req: ProposeChangeRequest) => {
+          proposed.push(req);
+          throw new Error("planned");
+        },
+      },
+    });
+    const board = within(await screen.findByRole("region", { name: "Log and metric drains" }));
+    await user.click(await board.findByRole("button", { name: "Change key" }));
+    const rotation = within(await screen.findByRole("dialog", { name: "Change key" }));
+    expect(rotation.queryByLabelText("Header value")).toBeNull();
+    await user.type(rotation.getByLabelText("Signing secret"), "new-secret");
+    await user.click(rotation.getByRole("button", { name: "Review plan" }));
+    await waitFor(() => expect(proposed).toHaveLength(1));
+    const kind = proposed[0]?.edits[0]?.spec?.kind;
+    expect(kind?.case === "connection" && kind.value.httpsJson).toMatchObject({ secret: "new-secret", value: "" });
+  });
+
+  it("says a syslog drain is best effort, and a dropped connection as lines that may not have arrived", async () => {
+    renderAt("/settings/integrations", {
+      drains: {
+        listDrains: () => ({
+          drains: [
+            {
+              id: "drn_sys",
+              name: "papertrail",
+              kind: "Syslog",
+              host: "logs5.papertrailapp.com:6514",
+              spec: { connection: "papertrail", sources: ["container-logs"] },
+              servers: [{ server: "srv_a", code: "gap" }],
+            },
+          ],
+        }),
+      },
+    });
+    const board = within(await screen.findByRole("region", { name: "Log and metric drains" }));
+    expect(await board.findByText("Some lines may not have arrived")).toBeVisible();
+    expect(board.getByText(/best effort/).closest(".drain-meta")).not.toBeNull();
+  });
+
   it("editing a drain keeps what it sends, and checks a changed selection as a form", async () => {
     const user = userEvent.setup();
     const proposed: (string[] | undefined)[] = [];

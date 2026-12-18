@@ -232,10 +232,10 @@ func TestDrainCheckpointAndAuthenticationStop(t *testing.T) {
 	x.p.Sources["first"] = cur
 	x.p.Sources["gone"] = &drainCursor{Service: "svc_removed", Counts: &v.DrainCounts{}}
 	b := testLokiBatch(t, d)
-	var positions []logs.Position
+	var positions []batched
 	for n := range 4 {
 		b.Append(drain.Record{At: int64(n + 1), Text: "event"})
-		positions = append(positions, logs.Position{Identity: drain.Identity{Time: int64(n + 1)}})
+		positions = append(positions, batched{Position: logs.Position{Identity: drain.Identity{Time: int64(n + 1)}}, at: int64(n + 1)})
 	}
 	if x.deliver(t.Context(), cur, b, positions, 0, 4, true) {
 		t.Fatal("ignored 401")
@@ -303,7 +303,7 @@ func TestDrainArchiveAndAPI(t *testing.T) {
 	eng.Print("original", docker.Stdout, "one", strings.Repeat("x", 16380)+key)
 	x := exportRun{d: d, g: g}
 	cur := &drainCursor{Service: "svc_api", Counts: &v.DrainCounts{}}
-	var positions []logs.Position
+	var positions []batched
 	batch := testLokiBatch(t, d)
 	live, _, err := d.sources(ctx, g.Spec, &drainInventory{})
 	if err != nil || len(live) != 1 {
@@ -325,7 +325,7 @@ func TestDrainArchiveAndAPI(t *testing.T) {
 	if tty, ok := d.api[g.ID+"/"+c.ID]; !ok || tty {
 		t.Fatal("non-TTY API source has no slot")
 	}
-	cur.Position = positions[0]
+	cur.Position = positions[0].Position
 	keep := d.archive.Begin(ctx, c, false)
 	if keep == nil {
 		t.Fatal("archive unavailable")
@@ -343,9 +343,10 @@ func TestDrainArchiveAndAPI(t *testing.T) {
 	if err != nil || len(kept) != 1 || kept[0].kept == nil {
 		t.Fatal("archive lost its binding", err, len(kept))
 	}
-	batch.Reset(true, false)
+	batch.Reset(drain.FormatLoki, false)
 	positions = positions[:0]
-	if n, why := x.collect(ctx, kept[0], cur, "", 1<<20, batch, &positions); why != "" || n != 16<<10 || len(positions) != 1 || cur.Counts.GetCut() != 1 {
+	// The line's cut counts with it, once it's delivered.
+	if n, why := x.collect(ctx, kept[0], cur, "", 1<<20, batch, &positions); why != "" || n != 16<<10 || len(positions) != 1 || positions[0].cut != 1 || cur.Counts.GetCut() != 0 {
 		t.Fatal("archive handoff", n, why, positions, cur.Counts)
 	}
 	x.status("sending")
@@ -356,7 +357,7 @@ func TestDrainArchiveAndAPI(t *testing.T) {
 	k.HoleFrom = time.Unix(0, cur.Position.Time)
 	k.HoleTo = k.HoleFrom.Add(time.Nanosecond)
 	for range 2 {
-		batch.Reset(true, false)
+		batch.Reset(drain.FormatLoki, false)
 		positions = positions[:0]
 		x.collect(ctx, kept[0], cur, "", 1<<20, batch, &positions)
 	}
@@ -429,7 +430,7 @@ func TestDrainBindingsAndDriversOnRealDocker(t *testing.T) {
 		}
 		x := exportRun{d: d, g: g}
 		cur := &drainCursor{Service: "svc_api", Counts: &v.DrainCounts{}}
-		var positions []logs.Position
+		var positions []batched
 		_, why := x.collect(ctx, sources[0], cur, "", 1<<20, testLokiBatch(t, d), &positions)
 		if driver == "local" && (why != "api" || len(positions) != 2) || driver == "none" && (why != "unreadable" || len(positions) != 0) {
 			t.Fatal(driver, why, len(positions))
@@ -608,7 +609,7 @@ func testLokiBatch(t *testing.T, d *drainManager) *drain.Batch {
 		t.Fatal("cannot reserve batch")
 	}
 	t.Cleanup(b.Close)
-	b.Reset(true, false)
+	b.Reset(drain.FormatLoki, false)
 	return b
 }
 

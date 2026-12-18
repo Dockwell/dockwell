@@ -37,7 +37,7 @@ func TestWire(t *testing.T) {
 	if row.GetResource().GetAttributes()[0].GetValue().GetStringValue() != "api" || line.GetTimeUnixNano() != 123 || line.GetBody().GetStringValue() != "message" || line.GetSeverityNumber() != 17 || line.GetAttributes()[0].GetValue().GetStringValue() != "id" {
 		t.Fatal("bad OTLP record")
 	}
-	b.Reset(true, false)
+	b.Reset(FormatLoki, false)
 	for range 2 {
 		b.Append(rec)
 	}
@@ -66,26 +66,26 @@ func TestWire(t *testing.T) {
 }
 
 func TestReceipts(t *testing.T) {
-	if Ack(true, 260, 1, nil).Code != "loki_blocked" {
+	if Ack(FormatLoki, false, 260, 1, nil).Code != "loki_blocked" {
 		t.Fatal("Loki stopped ingestion")
 	}
 	for _, status := range []int{200, 201, 260, 429, 500, 503, 302} {
-		if result := Ack(true, status, 4, nil); !result.Retry || result.Sent != 0 {
+		if result := Ack(FormatLoki, false, status, 4, nil); !result.Retry || result.Sent != 0 {
 			t.Fatal(status, result)
 		}
 	}
 	for _, status := range []int{401, 403} {
-		if !Ack(false, status, 2, nil).Auth || !Ack(true, status, 2, nil).Auth {
+		if !Ack(FormatOTLP, false, status, 2, nil).Auth || !Ack(FormatLoki, false, status, 2, nil).Auth {
 			t.Fatal(status)
 		}
 	}
-	if v := Ack(false, 200, 4, []byte{10, 2, 8, 1}); v.Sent != 3 || v.Rejected != 1 || v.Retry {
+	if v := Ack(FormatOTLP, false, 200, 4, []byte{10, 2, 8, 1}); v.Sent != 3 || v.Rejected != 1 || v.Retry {
 		t.Fatal(v)
 	}
-	if !Ack(false, 200, 4, []byte{10, 2, 8, 5}).Retry || !Ack(false, 200, 4, []byte{10}).Retry {
+	if !Ack(FormatOTLP, false, 200, 4, []byte{10, 2, 8, 5}).Retry || !Ack(FormatOTLP, false, 200, 4, []byte{10}).Retry {
 		t.Fatal("invalid receipt advanced")
 	}
-	if v := Ack(true, 400, 4, []byte("entry too far behind: private text")); v.Code != "too_old" || v.Rejected != 4 {
+	if v := Ack(FormatLoki, false, 400, 4, []byte("entry too far behind: private text")); v.Code != "too_old" || v.Rejected != 4 {
 		t.Fatal(v)
 	}
 	if Delay(1, "124", time.Now()) != 124*time.Second {
@@ -147,7 +147,7 @@ func TestDrainBudget(t *testing.T) {
 		t.Fatal("idle batch materialized its buffers")
 	}
 	var zip Compressor
-	a.Reset(true, false)
+	a.Reset(FormatLoki, false)
 	raw := strings.Repeat("\x01", 16<<10)
 	for a.Append(Record{At: 123, Text: raw, Level: "info"}) {
 	}
@@ -181,8 +181,12 @@ func TestDrainEncodingUsesReservedBatch(t *testing.T) {
 	defer b.Close()
 	rec := Record{At: 123, Level: "warn", Text: strings.Repeat("\x00\n\"\\界x", 2048), Service: "api", UID: "id", Stream: "stdout"}
 	for _, isLoki := range []bool{false, true} {
+		f := FormatOTLP
+		if isLoki {
+			f = FormatLoki
+		}
 		allocs := testing.AllocsPerRun(10, func() {
-			b.Reset(isLoki, false)
+			b.Reset(f, false)
 			if !b.Append(rec) {
 				t.Fatal("wide record refused")
 			}

@@ -35,7 +35,7 @@ import { useMay } from "../auth/may";
 import { failoverLossWords } from "../databases/failoverLag";
 import { engineOfImage } from "../databases/useDatabases";
 import { providerDisplayName } from "../dns/dns";
-import { seriesWords } from "../drains/series";
+import { customMetricWords, seriesWords } from "../drains/series";
 import { UpgradeAgentTextLink, useAgentBehind, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { useMeshWords } from "../servers/meshWords";
 import { useFleetView, useSharedFleetView } from "../servers/useFleet";
@@ -1299,6 +1299,16 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
         if (!servers) return { key, title: note.message };
         return { key, title: seriesWords({ total: total ?? 0, servers, hosts: hosts ?? 0, apps: apps ?? 0 }) };
       }
+      case "drain_custom_metrics": {
+        const total = Number(note.names[0] ?? 0);
+        return { key, title: customMetricWords(total) };
+      }
+      case "drain_best_effort":
+        return {
+          key,
+          title: t`Syslog has no receipt`,
+          detail: t`Lines in flight when the connection drops can be lost.`,
+        };
       case "git_hook_source_changed":
         return {
           key,

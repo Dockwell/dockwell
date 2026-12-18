@@ -1,6 +1,6 @@
-# Send logs and metrics to Loki or OpenTelemetry
+# Send logs and metrics to Loki, OpenTelemetry, Datadog, syslog or JSON lines
 
-Open an app's **Logs** tab and choose **Add drain**, or go to **Settings → Integrations → Log and metric drains**. Choose what to send: logs, metrics, or both. Metrics are on by default for an OTLP connection. Loki takes logs only. Select a saved connection or create a dedicated one. Use an HTTPS ingest URL and a key that can only send. A drain cannot use a connection shared with an app.
+Open an app's **Logs** tab and choose **Add drain**, or go to **Settings → Integrations → Log and metric drains**. Choose what to send: logs, metrics, or both. Metrics are on by default for OTLP and JSON lines. For Datadog, which bills each series, server metrics alone are on for a drain of every project, and container metrics only when you turn them on. Loki and syslog take logs only. Select a saved connection or create a dedicated one. The provider picker fills the parts for Grafana Cloud, Honeycomb, New Relic, Axiom, Datadog, Better Stack and Papertrail. Use a key that can only send. A drain cannot use a connection shared with an app.
 
 Choose a project and the services to include. Review the service names, servers, destination and rate in the plan. Only those service IDs are included. An empty selection sends nothing. Review a new plan to include new services, change the destination, or authorize a change of placement or protection.
 
@@ -12,13 +12,30 @@ Anyone who reads the app's logs can see where they go. The receiver controls who
 | --- | --- | --- |
 | Loki | The full push URL, typically ending in `/loki/api/v1/push`. Supply a tenant if needed. A user and password use Basic authentication. A token alone uses Bearer authentication. | HTTP 204 only. A 200 or 260 may mean ingestion is blocked. Dockwell retries. |
 | OTLP over HTTP | The full logs URL, typically ending in `/v1/logs`. Metrics go to the same URL with `/v1/metrics` in place of `/v1/logs`, so a drain that sends metrics needs a URL that ends in `/v1/logs`. Supply the header name and its complete value, including any required prefix. | A successful HTTP response with a valid protobuf receipt. Rejected records in a partial success are counted and the accepted part is not retried. |
+| Datadog | The site, such as `datadoghq.com` or `datadoghq.eu`, and an API key, sent as `DD-API-KEY` and never logged. Logs go to `https://http-intake.logs.<site>/api/v2/logs`, metrics to `https://api.<site>/api/v2/series`. | Logs: HTTP 202 only. Metrics: HTTP 202, with each series named in its `errors` counted as rejected. 408, 429 and 5xx are retried. 400 and 413 refuse the batch, after it's split once. |
+| Syslog over TLS | A host and its TLS port, such as 6514. The receiver's certificate is checked against public roots, or against a CA of your own that you paste or load under **Your own CA**, and nothing else. Better Stack's source token goes in structured data, with its element and parameter names, which the Better Stack template fills. | **No receipt.** A record written to the connection counts as sent. A batch whose write fails is sent again on a new connection. Lines in flight when the connection drops can be lost: the batch written before the drop is counted as a gap with its times, as nothing says whether it arrived. |
+| JSON lines | An HTTPS URL, one header that signs in, such as `Authorization`, and a signing secret. | Any 2xx. 408, 429 and 5xx are retried. Any other 4xx refuses the batch. |
 | OTLP over gRPC | The collector's address, such as `https://otel.example.com:4317`, over TLS with HTTP/2. A receiver that doesn't offer HTTP/2 in its TLS handshake gets no request, and so neither the key nor the payload. Headers are sent as gRPC metadata. | `OK` in the trailers. Rejected records or data points in a partial success are counted. `UNAVAILABLE`, `DEADLINE_EXCEEDED`, `ABORTED`, `OUT_OF_RANGE`, `DATA_LOSS` and `CANCELLED` are retried, and `RESOURCE_EXHAUSTED` only with `RetryInfo`, for as long as it asks. `UNAUTHENTICATED` and `PERMISSION_DENIED` stop the sender as a refused key does. Any other code refuses the batch. |
 
-The check sends a synthetic `dockwell.check` record from each selected server, and a `dockwell.check` metric point when the drain sends metrics. For Loki it also checks whether the key can list labels. A private destination needs an install admin's approval. Until then the check verifies TLS without sending credentials. Loopback, metadata, the server itself, Docker networks, mesh ranges and control plane addresses are excluded.
+The check sends a synthetic `dockwell.check` record from each selected server, and a `dockwell.check` metric point when the drain sends metrics. For Loki it also checks whether the key can list labels. For Datadog it first checks the key at `/api/v1/validate`. For syslog it completes TLS and writes the record, as there's no receipt to read. A check sends what the drain sends: a drain of metrics alone is checked with a metric point alone. The metric point is the same series every time, so repeated checks don't add series that Datadog bills. A private destination needs an install admin's approval. Until then the check verifies TLS without sending credentials. Loopback, metadata, the server itself, Docker networks, mesh ranges and control plane addresses are excluded.
 
 OTLP uses protobuf and gzip by default. Resource attributes include `service.name`, `service.namespace` (project), `deployment.environment.name`, `host.name`, `service.instance.id`, `container.id`, `container.name`, `container.image.name` and `dockwell.revision`. Each record has a timestamp, body, severity, `log.iostream` and `log.record.uid`.
 
 Loki receives gzipped JSON with the labels `service_name`, `service_namespace`, `deployment_environment`, `host_name` and `dockwell_source`. The timestamp is in nanoseconds. Level, stream, replica, revision, container ID and record ID are structured metadata. With older Loki versions, level becomes a label and structured metadata is omitted.
+
+Datadog receives gzipped JSON. Each line carries `ddsource: dockwell`, `service`, `hostname`, `status` from the level (`warn` is `warning` and `fatal` is `critical`), the time in milliseconds, and `ddtags` with `project`, `environment`, `replica` and `source:container`. The container's ID, name and image, the revision, the stream and the record ID go as attributes under the names OTLP uses. Datadog takes lines up to 18 hours old: an older line is counted as `TOO_OLD` and not sent. A batch, at most 1,000 records and 256 KiB, is within its intake's 5 MB and 1,000 records.
+
+Syslog receives RFC 5424 records framed by octet counting, as RFC 5425 sends them over TLS. The facility is user-level, and the severity follows the level. HOSTNAME is the server, APP-NAME the service cut to 48 characters, and MSGID `container`. Structured data is `[dockwell@32473 project="shop" environment="production" replica="…" uid="…"]`, where 32473 is the enterprise number RFC 5612 keeps for examples. A record is at most 8,192 octets, the size every receiver must take: a longer line is cut to fit, and counted as cut.
+
+JSON lines receive a POST of `application/x-ndjson`, not compressed, one JSON object a line:
+
+```json
+{"type":"log","time":"2026-12-17T09:12:03.123456789Z","level":"info","body":"GET /health 200","resource":{"service.name":"api","service.namespace":"shop","deployment.environment.name":"production","host.name":"web-2","service.instance.id":"…","container.id":"…","container.name":"…","container.image.name":"…","dockwell.revision":"7"},"attributes":{"log.record.uid":"…","log.iostream":"stdout"}}
+{"type":"metric","time":"2026-12-17T09:13:00Z","name":"container.memory.usage","unit":"By","kind":"gauge","avg":104857600,"max":125829120,"resource":{"host.name":"web-2","service.name":"api"},"attributes":{}}
+{"type":"metric","time":"2026-12-17T09:13:00Z","name":"system.network.io","unit":"By","kind":"counter","value":7340032,"start":"2026-12-17T08:00:00Z","resource":{"host.name":"web-2"},"attributes":{"network.interface.name":"eth0","network.io.direction":"receive"}}
+```
+
+A metric's `time` is the end of its minute. A gauge has the minute's average and its high. A counter is cumulative, with its start. With a signing secret, each body has a `Dockwell-Signature` header, signed exactly as a webhook's is: check it as [Receiving alerts by webhook](webhooks.md#checking-the-signature) says, over the body as it arrives.
 
 ## Metrics
 
@@ -43,14 +60,15 @@ Each server sends one point a minute for each series, built from the samples the
 | `dockwell.drain.sent` | sum | {record} | `dockwell.source` |
 | `dockwell.drain.dropped` | sum | {record} | `dockwell.source`, `dockwell.reason`: `filtered`, `cut`, `REJECTED`, `TOO_OLD`, `AMBIGUOUS`, `GAP_UNKNOWN`, `METRICS_LOST` |
 
-- A gauge is the minute's average, weighted by the time each sample covers, and its highest as a second gauge named `<name>.max`.
-- A sum is cumulative and monotonic, with its start time. A counter that goes down, after a reboot or a restart, starts again with a new start time, so a rate is never negative.
+- A gauge is the minute's average, weighted by the time each sample covers, and its highest as a second gauge named `<name>.max`. Datadog takes both as `gauge`, type 3.
+- A sum is cumulative and monotonic, with its start time. A counter that goes down, after a reboot or a restart, starts again with a new start time, so a rate is never negative. Datadog takes it as `count`, type 1, of the minute's increase, with `interval` 60.
+- Datadog takes points up to an hour old and ten minutes ahead. A minute past either, as one that waited through a long retry, is counted as `TOO_OLD` and not sent.
 - Host metrics, the `system.*` series, need a drain for every project, which an install admin approves. A project's drain sends its apps' metrics.
 - A server sends at most 16 filesystems on whole disks, 16 disks, 16 physical interfaces and 128 replicas.
 
 Every metric carries `host.name`. An app's metrics carry `service.name`, `service.namespace` (the project) and `deployment.environment.name`, and a replica's carry `service.instance.id`. That ID is opaque: an HMAC under the drain's own key of the service, the server and the replica's number. A deploy keeps it, a move to another server makes a new one, and two drains give the same replica different IDs. A metric never carries a container's ID, name or image, or a revision. Only a drain for every project adds `host.id`, `host.arch` and `os.type`.
 
-The plan states the series a drain adds, from what each server reports now: "About 740 series from 3 servers: 420 for hosts, 320 for apps."
+The plan states the series a drain adds, from what each server reports now: "About 740 series from 3 servers: 420 for hosts, 320 for apps." For Datadog it adds what they cost: "Datadog bills these as about 740 custom metrics." Datadog counts a series as each name and tag set, `.max` included, as the estimate does.
 
 Each server's drains share 4 MiB. What the log reader needs is set aside first, and the metrics drains on a server share the rest evenly, about 270 KiB beside two log drains. A drain's live series, its buffered minutes and its working memory come out of its share. The plan checks each server's share against the series its inventory needs, and refuses a drain that doesn't fit, saying how many series a drain there has room for. A drain sends metrics for at most 64 services on a server. Turn off container metrics, or choose fewer services. Should a server's inventory grow past the plan, the drain leaves out the series it has no room for and says so. A server keeps up to 15 minutes in memory while the endpoint is down, as its share has room, and counts what it lets go as `METRICS_LOST`. Minutes in memory when the agent stops, and minutes it didn't sample while it was down, are counted once as it starts again. Container metrics need cgroup v2. On a server without it the drain says so and sends host metrics alone. A server whose clock is more than 30 seconds off the control server's says so too, as its times would mislead.
 
@@ -63,6 +81,9 @@ dockwell connections create loki-main --kind loki --loki-url https://loki.exampl
 dockwell drains create shop-logs --connection loki-main --send container-logs --project shop --environment staging
 dockwell connections create otel --kind otlp --otlp-url https://otel.example.com:4317 --otlp-protocol grpc --otlp-headers @otel-headers.json --reach every
 dockwell drains create shop-metrics --connection otel --send container-logs --send container-metrics --project shop --environment staging
+dockwell connections create datadog --kind datadog --datadog-site datadoghq.eu --datadog-api-key-file - --reach every
+dockwell connections create papertrail --kind syslog --syslog-host logs5.papertrailapp.com --syslog-port 12345 --reach every
+dockwell connections create sink --kind https-json --https-json-url https://sink.example.com/in --https-json-header Authorization --https-json-value-file - --https-json-secret-file secret.txt --reach every
 dockwell drains list
 dockwell drains get shop-logs
 dockwell drains check shop-logs
@@ -81,6 +102,8 @@ Sending starts at the time the agent receives the grant. The default minimum lev
 The agent keeps a position on disk for each container. It retries temporary failures from the same position. Authentication failures stop the sender until the key changes or a check with the saved key passes. For a stalled destination, check the endpoint, then raise the pace if needed to catch up. After a restart the last batch can arrive twice. A power loss can replay about a second of batches. Deduplicate by record ID when available.
 
 Delivery from Docker JSON files is at least once while the source retains the records, the position can be saved and the grant is valid. Docker rotation can erase unsent lines. The agent reports a gap when the number lost is unknown. Docker API fallback has no delivery guarantee. Prefer the json-file driver.
+
+Syslog is best effort, as it has no receipt. A plan for it says so, and so does its drain's row.
 
 Every server that sends holds a sealed copy of the ingest key. During a control plane outage it can keep sending for up to seven days. A removed server that is offline may continue until it reconnects or its grant expires. Revoke the key at the provider to stop it immediately.
 

@@ -260,7 +260,7 @@ service:
 	})
 	b := NewBatch(&Memory{}, false)
 	defer b.Close()
-	b.ResetMetrics()
+	b.ResetMetrics(FormatOTLP)
 	for i, g := range m.Groups {
 		b.AppendGroup(m.At, Host{Name: "web-2"}.Attributes(g.Resource), g.Points, m.Points(i, i+1))
 	}

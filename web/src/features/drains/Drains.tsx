@@ -29,7 +29,7 @@ import { useConnections } from "../connections/useConnections";
 import { useAllResources } from "../projects/useProjects";
 import { useSharedFleetView } from "../servers/useFleet";
 import "../connections/Connections.css";
-import { seriesWords } from "./series";
+import { customMetricWords, seriesWords } from "./series";
 
 export function useDrainList() {
   const may = useMay();
@@ -111,7 +111,7 @@ function Health({ row, server, manage }: { row: DrainInfo; server?: string; mana
       case "expired":
         return t`Server authorization expired`;
       case "gap":
-        return t`Some lines were lost to rotation`;
+        return row.kind === "Syslog" ? t`Some lines may not have arrived` : t`Some lines were lost to rotation`;
       case "policy":
         return t`Network policy blocks delivery`;
       case "limit":
@@ -222,6 +222,23 @@ function Health({ row, server, manage }: { row: DrainInfo; server?: string; mana
   );
 }
 
+/** The edit that replaces a connection's key, by its kind: the rest stays as saved. */
+function keyEdit(kind: LinkKind | undefined, header: string, key: string, secret: string) {
+  switch (kind) {
+    case LinkKind.LOKI:
+      return { loki: { password: key } };
+    case LinkKind.DATADOG:
+      return { datadog: { apiKey: key } };
+    case LinkKind.SYSLOG:
+      return { syslog: { token: key } };
+    case LinkKind.HTTPS_JSON:
+      // Whichever secrets it has: the header's value, the signing secret, or both.
+      return { httpsJson: { value: key, secret } };
+    default:
+      return { otlp: { headers: [{ name: header, value: key }] } };
+  }
+}
+
 function ChangeKey({ name, onClose }: { name: string; onClose: () => void }) {
   const { t } = useLingui();
   const sheet = useChangeSheet();
@@ -229,7 +246,13 @@ function ChangeKey({ name, onClose }: { name: string; onClose: () => void }) {
   const saved = list.data?.connections.find((c) => c.name === name);
   const [password, setPassword] = useState("");
   const [header, setHeader] = useState("");
-  const loki = saved?.kind === LinkKind.LOKI;
+  const [secret, setSecret] = useState("");
+  const kind = saved?.kind;
+  // A JSON lines connection asks for the secrets it has; every other kind for its key.
+  const jsonLines = kind === LinkKind.HTTPS_JSON;
+  const asksKey = !jsonLines || !!saved?.drainHeader;
+  const asksSecret = jsonLines && !!saved?.drainSigns;
+  const typed = (asksKey && !!password) || (asksSecret && !!secret);
   const review = () => {
     if (!saved?.revision || !saved.endpoint) return;
     sheet.open({
@@ -239,12 +262,7 @@ function ChangeKey({ name, onClose }: { name: string; onClose: () => void }) {
         {
           resource: { kind: "connection", name },
           baseRevision: saved.revision,
-          spec: {
-            kind: {
-              case: "connection",
-              value: loki ? { loki: { password } } : { otlp: { headers: [{ name: header, value: password }] } },
-            },
-          },
+          spec: { kind: { case: "connection", value: keyEdit(kind, header, password, secret) } },
         },
       ],
       onClose: (change) => {
@@ -254,6 +272,18 @@ function ChangeKey({ name, onClose }: { name: string; onClose: () => void }) {
         }
       },
     });
+  };
+  const label = () => {
+    switch (kind) {
+      case LinkKind.LOKI:
+        return t`Password or token`;
+      case LinkKind.DATADOG:
+        return t`API key`;
+      case LinkKind.SYSLOG:
+        return t`Source token`;
+      default:
+        return t`Header value`;
+    }
   };
   return (
     <Sheet
@@ -265,7 +295,7 @@ function ChangeKey({ name, onClose }: { name: string; onClose: () => void }) {
           <Button variant="secondary" onClick={onClose}>
             <Trans>Cancel</Trans>
           </Button>
-          <Button variant="primary" onClick={review} disabled={!password || !saved?.revision || !saved.endpoint}>
+          <Button variant="primary" onClick={review} disabled={!typed || !saved?.revision || !saved.endpoint}>
             <Trans>Review plan</Trans>
           </Button>
         </>
@@ -274,7 +304,7 @@ function ChangeKey({ name, onClose }: { name: string; onClose: () => void }) {
       <div className="connection-sheet">
         <strong>{name}</strong>
         <span className="settings-meta">{saved?.endpoint}</span>
-        {saved && !loki ? (
+        {saved && kind === LinkKind.OTLP ? (
           <TextField
             label={t`Header name`}
             hint={t`Required when the connection has more than one header.`}
@@ -282,13 +312,24 @@ function ChangeKey({ name, onClose }: { name: string; onClose: () => void }) {
             onChange={(e) => setHeader(e.target.value)}
           />
         ) : null}
-        <TextField
-          type="password"
-          autoComplete="off"
-          label={loki ? t`Password or token` : t`Header value`}
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-        />
+        {asksKey ? (
+          <TextField
+            type="password"
+            autoComplete="off"
+            label={label()}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        ) : null}
+        {asksSecret ? (
+          <TextField
+            type="password"
+            autoComplete="off"
+            label={t`Signing secret`}
+            value={secret}
+            onChange={(e) => setSecret(e.target.value)}
+          />
+        ) : null}
         <p className="settings-meta">
           <Trans>Review each log drain after changing the key to resume sending.</Trans>
         </p>
@@ -368,7 +409,9 @@ export function Drains({ app, sentTo, query = "" }: { app?: string; sentTo?: str
                   <span className="settings-meta" title={meta}>
                     {meta}
                   </span>
-                  {!row.held && !row.spec?.paused && row.servers.some((s) => s.code === "api") ? (
+                  {!row.held &&
+                  !row.spec?.paused &&
+                  (row.kind === "Syslog" || row.servers.some((s) => s.code === "api")) ? (
                     <span className="settings-meta">
                       · <Trans>best effort</Trans>
                     </span>
@@ -395,16 +438,67 @@ export function Drains({ app, sentTo, query = "" }: { app?: string; sentTo?: str
 }
 
 const presets = [256 << 10, 1 << 20, 4 << 20];
-const templates = [
-  { id: "loki", label: "Loki", url: "", header: "" },
-  { id: "grafana", label: "Grafana Cloud · Loki", url: "", header: "" },
-  { id: "otlp", label: "OTLP · HTTP", url: "", header: "Authorization" },
-  { id: "otlp-grpc", label: "OTLP · gRPC", url: "", header: "Authorization" },
-  { id: "grafana-otlp", label: "Grafana Cloud · OTLP", url: "", header: "Authorization" },
-  { id: "honeycomb", label: "Honeycomb", url: "https://api.honeycomb.io/v1/logs", header: "x-honeycomb-team" },
-  { id: "newrelic", label: "New Relic", url: "https://otlp.nr-data.net/v1/logs", header: "api-key" },
-  { id: "axiom", label: "Axiom", url: "https://api.axiom.co/v1/logs", header: "Authorization" },
+/** What a provider's form fills: the kind of connection, and its defaults. */
+type Template = {
+  id: string;
+  label: string;
+  kind: "loki" | "otlp" | "datadog" | "syslog" | "https_json";
+  url?: string;
+  header?: string;
+  host?: string;
+  port?: number;
+  tokenElement?: string;
+  tokenParam?: string;
+};
+const templates: Template[] = [
+  { id: "loki", label: "Loki", kind: "loki" },
+  { id: "grafana", label: "Grafana Cloud · Loki", kind: "loki" },
+  { id: "otlp", label: "OTLP · HTTP", kind: "otlp", header: "Authorization" },
+  { id: "otlp-grpc", label: "OTLP · gRPC", kind: "otlp", header: "Authorization" },
+  { id: "grafana-otlp", label: "Grafana Cloud · OTLP", kind: "otlp", header: "Authorization" },
+  {
+    id: "honeycomb",
+    label: "Honeycomb",
+    kind: "otlp",
+    url: "https://api.honeycomb.io/v1/logs",
+    header: "x-honeycomb-team",
+  },
+  { id: "newrelic", label: "New Relic", kind: "otlp", url: "https://otlp.nr-data.net/v1/logs", header: "api-key" },
+  { id: "axiom", label: "Axiom", kind: "otlp", url: "https://api.axiom.co/v1/logs", header: "Authorization" },
+  { id: "datadog", label: "Datadog", kind: "datadog" },
+  { id: "syslog", label: "Syslog over TLS", kind: "syslog", port: 6514 },
+  {
+    id: "betterstack",
+    label: "Better Stack",
+    kind: "syslog",
+    host: "in.logs.betterstack.com",
+    port: 6514,
+    tokenElement: "logtail@11993",
+    tokenParam: "source_token",
+  },
+  { id: "papertrail", label: "Papertrail", kind: "syslog" },
+  { id: "jsonl", label: "JSON lines", kind: "https_json", header: "Authorization" },
 ];
+const datadogSites = [
+  { value: "datadoghq.com", label: "US1 · datadoghq.com" },
+  { value: "us3.datadoghq.com", label: "US3 · us3.datadoghq.com" },
+  { value: "us5.datadoghq.com", label: "US5 · us5.datadoghq.com" },
+  { value: "datadoghq.eu", label: "EU · datadoghq.eu" },
+  { value: "ap1.datadoghq.com", label: "AP1 · ap1.datadoghq.com" },
+  { value: "ap2.datadoghq.com", label: "AP2 · ap2.datadoghq.com" },
+  { value: "ddog-gov.com", label: "US1-FED · ddog-gov.com" },
+];
+const linkKinds = {
+  loki: LinkKind.LOKI,
+  otlp: LinkKind.OTLP,
+  datadog: LinkKind.DATADOG,
+  syslog: LinkKind.SYSLOG,
+  https_json: LinkKind.HTTPS_JSON,
+} as const;
+/** The kinds a drain sends to, and of those the ones that take metrics. */
+const drainKinds: LinkKind[] = Object.values(linkKinds);
+const metricKinds: LinkKind[] = [LinkKind.OTLP, LinkKind.DATADOG, LinkKind.HTTPS_JSON];
+
 function DrainSheet({
   app,
   editing,
@@ -440,9 +534,7 @@ function DrainSheet({
     .filter((s) => ids.includes(s.id))
     .map((s) => ({ service: s.id, environment: s.resource?.scope ?? "" }));
   const listed = useConnections();
-  const destinations = (listed.data?.connections ?? []).filter(
-    (c) => c.kind === LinkKind.LOKI || c.kind === LinkKind.OTLP,
-  );
+  const destinations = (listed.data?.connections ?? []).filter((c) => drainKinds.includes(c.kind));
   const [name, setName] = useState(editing?.name ?? "app-logs");
   const [connection, choose] = useState(editing?.spec?.connection ?? "");
   const [newName, setNewName] = useState("log-store");
@@ -452,6 +544,11 @@ function DrainSheet({
   const [user, setUser] = useState("");
   const [password, setPassword] = useState("");
   const [header, setHeader] = useState("");
+  const [site, setSite] = useState("datadoghq.com");
+  const [host, setHost] = useState("");
+  const [port, setPort] = useState(6514);
+  const [ca, setCA] = useState("");
+  const [secret, setSecret] = useState("");
   const [level, setLevel] = useState(editing?.spec?.minLevel ?? "info");
   const saved0 = editing?.spec?.sources ?? [];
   const [sendLogs, setSendLogs] = useState(!editing || !saved0.length || saved0.includes("container-logs"));
@@ -466,17 +563,25 @@ function DrainSheet({
   const privateDestination = detected || override;
   const [checked, setChecked] = useState("");
   const [again, retry] = useState(0);
-  const loki = template === "loki" || template === "grafana";
-  // Metrics go to OTLP alone, and are on by default there.
+  const picked0 = templates.find((v) => v.id === template) ?? templates[0];
+  const form = picked0?.kind ?? "loki";
+  const loki = form === "loki";
+  // Metrics go to OTLP, Datadog and JSON lines, and are on by default there,
+  // but for Datadog, which bills each series: there, server metrics alone for
+  // every project, and container metrics only when asked (ADR 0141 section 7).
   const chosen = connection ? destinations.find((c) => c.name === connection) : undefined;
-  const takesMetrics = connection ? chosen?.kind === LinkKind.OTLP : !loki;
-  const metricDefaults = project === org ? ["container-metrics", "host-metrics"] : ["container-metrics"];
+  const kind = connection ? chosen?.kind : linkKinds[form];
+  const takesMetrics = kind !== undefined && metricKinds.includes(kind);
+  // What turning metrics on sends, and what's on before anyone asks.
+  const metricsOn = project === org ? ["container-metrics", "host-metrics"] : ["container-metrics"];
+  const metricDefaults = kind === LinkKind.DATADOG ? metricsOn.filter((s) => s === "host-metrics") : metricsOn;
   const metricSources = takesMetrics
     ? (metricChoice ?? (editing ? saved0.filter((s) => s.endsWith("-metrics")) : metricDefaults)).filter(
         (s) => s !== "host-metrics" || project === org,
       )
     : [];
   const metrics = metricSources.length > 0;
+  const askedFor = metricChoice !== undefined || !!editing;
   const sources = [...(sendLogs ? ["container-logs"] : []), ...metricSources];
   const sourcesJSON = JSON.stringify(sources);
   const savedSourcesJSON = JSON.stringify(saved0);
@@ -485,19 +590,37 @@ function DrainSheet({
   const sameServices =
     JSON.stringify(allow.map((a) => a.service).sort()) ===
     JSON.stringify((editing?.spec?.allow ?? []).map((a) => a.service).sort());
-  const fields = useMemo(
-    () =>
-      loki
-        ? { loki: { url, user, password, tenant } }
-        : {
-            otlp: {
-              url,
-              headers: password ? [{ name: header, value: password }] : [],
-              protocol: template === "otlp-grpc" ? "grpc" : "",
-            },
+  const fields = useMemo(() => {
+    switch (form) {
+      case "loki":
+        return { loki: { url, user, password, tenant } };
+      case "datadog":
+        return { datadog: { site, apiKey: password } };
+      case "syslog":
+        return {
+          syslog: {
+            host,
+            port,
+            ca,
+            token: picked0?.tokenElement ? password : "",
+            tokenElement: picked0?.tokenElement ?? "",
+            tokenParam: picked0?.tokenParam ?? "",
           },
-    [loki, url, user, password, tenant, header, template],
-  );
+        };
+      case "https_json":
+        return { httpsJson: { url, header: password ? header : "", value: password, secret } };
+      default:
+        return {
+          otlp: {
+            url,
+            headers: password ? [{ name: header, value: password }] : [],
+            protocol: template === "otlp-grpc" ? "grpc" : "",
+          },
+        };
+    }
+  }, [form, url, user, password, tenant, header, template, site, host, port, ca, secret, picked0]);
+  // A typed connection is checked once it says where it goes.
+  const typed = form === "datadog" ? !!password : form === "syslog" ? !!host && port > 0 : url.startsWith("https://");
   const allowed = may(DrainService.method.checkDrain).allowed;
   const from = offered.flatMap((s) => (ids.includes(s.id) ? s.deployments.map((d) => d.serverId) : []))[0] ?? "";
   const scopeJSON = JSON.stringify(allow);
@@ -508,7 +631,7 @@ function DrainSheet({
     detect(false);
     setSeries(undefined);
     setChecked(again ? t`Checking` : "");
-    if (!allowed || (!connection && (!url.startsWith("https://") || !canCheck))) return;
+    if (!allowed || (!connection && (!typed || !canCheck))) return;
     const ctrl = new AbortController();
     const timer = setTimeout(async () => {
       try {
@@ -535,7 +658,11 @@ function DrainSheet({
                     : t`Check the destination`,
           );
         } else {
-          const result = await links.checkConnection({ ...fields, server: from }, { signal: ctrl.signal });
+          // The check sends what the drain sends: a metric point alone for metrics alone.
+          const result = await links.checkConnection(
+            { ...fields, server: from, drainSources: JSON.parse(sourcesJSON) },
+            { signal: ctrl.signal },
+          );
           if (ctrl.signal.aborted) return;
           detect(result.code === "private");
           setChecked(result.passed && !result.code ? t`Check passed` : result.words);
@@ -563,7 +690,7 @@ function DrainSheet({
     sameServices,
     savedSourcesJSON,
     project,
-    url,
+    typed,
     t,
     again,
   ]);
@@ -579,7 +706,7 @@ function DrainSheet({
               case: "connection",
               value: {
                 ...fields,
-                kind: loki ? LinkKind.LOKI : LinkKind.OTLP,
+                kind: linkKinds[form],
                 reach: project === org ? ConnectionReach.EVERY : ConnectionReach.PROJECTS,
                 projects: project === org ? [] : [project],
               },
@@ -672,7 +799,7 @@ function DrainSheet({
               <Trans>Review plan</Trans>
             </Button>
           ) : (
-            <Button variant="primary" onClick={save} disabled={!url || !newName || !project} {...install.off}>
+            <Button variant="primary" onClick={save} disabled={!typed || !newName || !project} {...install.off}>
               <Trans>Review connection</Trans>
             </Button>
           )}
@@ -730,40 +857,123 @@ function DrainSheet({
                   setOverride(false);
                   detect(false);
                   setTemplate(item.id);
-                  setURL(item.url);
-                  setHeader(item.header);
+                  setURL(item.url ?? "");
+                  setHeader(item.header ?? "");
+                  setHost(item.host ?? "");
+                  setPort(item.port ?? 6514);
                   setPassword("");
                   setUser("");
+                  setSecret("");
+                  setMetricChoice(undefined);
                 }
               }}
             />
-            <TextField
-              label={t`Ingest URL`}
-              type="url"
-              value={url}
-              onChange={(e) => {
-                setOverride(false);
-                detect(false);
-                setURL(e.target.value);
-                setPassword("");
-              }}
-            />
+            {form === "datadog" ? (
+              <SelectField
+                label={t`Site`}
+                value={site}
+                options={datadogSites}
+                onChange={(e) => {
+                  setSite(e.target.value);
+                  setPassword("");
+                }}
+              />
+            ) : form === "syslog" ? (
+              <>
+                <TextField
+                  label={t`Host`}
+                  value={host}
+                  placeholder="logs.example.com"
+                  onChange={(e) => {
+                    setOverride(false);
+                    detect(false);
+                    setHost(e.target.value.trim());
+                    setPassword("");
+                  }}
+                />
+                <TextField
+                  label={t`TLS port`}
+                  type="number"
+                  value={port ? String(port) : ""}
+                  onChange={(e) => {
+                    setPort(Number(e.target.value));
+                    setPassword("");
+                  }}
+                />
+              </>
+            ) : (
+              <TextField
+                label={form === "https_json" ? t`URL` : t`Ingest URL`}
+                type="url"
+                value={url}
+                onChange={(e) => {
+                  setOverride(false);
+                  detect(false);
+                  setURL(e.target.value);
+                  setPassword("");
+                  setSecret("");
+                }}
+              />
+            )}
             {loki ? (
               <>
                 <TextField label={t`Tenant`} value={tenant} onChange={(e) => setTenant(e.target.value)} />
                 <TextField label={t`User`} value={user} onChange={(e) => setUser(e.target.value)} />
               </>
-            ) : (
+            ) : form === "otlp" || form === "https_json" ? (
               <TextField label={t`Header name`} value={header} onChange={(e) => setHeader(e.target.value)} />
-            )}
-            <TextField
-              label={loki ? t`Password or token` : t`Header value`}
-              type="password"
-              autoComplete="off"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              hint={t`Paste a key that can only send.`}
-            />
+            ) : null}
+            {form !== "syslog" || picked0?.tokenElement ? (
+              <TextField
+                label={
+                  form === "loki"
+                    ? t`Password or token`
+                    : form === "datadog"
+                      ? t`API key`
+                      : form === "syslog"
+                        ? t`Source token`
+                        : t`Header value`
+                }
+                type="password"
+                autoComplete="off"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                hint={t`Paste a key that can only send.`}
+              />
+            ) : null}
+            {form === "https_json" ? (
+              <TextField
+                label={t`Signing secret`}
+                type="password"
+                autoComplete="off"
+                value={secret}
+                onChange={(e) => setSecret(e.target.value)}
+                hint={t`Signs each body as webhooks are signed.`}
+              />
+            ) : null}
+            {form === "syslog" ? (
+              <Advanced summary={t`Your own CA`}>
+                <div className="drain-ca">
+                  <label className="dw-label" htmlFor="drain-ca">
+                    <Trans>CA certificate (PEM), trusted in place of public roots</Trans>
+                  </label>
+                  <input
+                    type="file"
+                    accept=".pem,.crt"
+                    aria-label={t`Load CA file`}
+                    onChange={(e) => void e.target.files?.[0]?.text().then(setCA)}
+                  />
+                  <textarea
+                    id="drain-ca"
+                    rows={4}
+                    spellCheck={false}
+                    placeholder="-----BEGIN CERTIFICATE-----"
+                    value={ca}
+                    onChange={(e) => setCA(e.target.value)}
+                  />
+                </div>
+              </Advanced>
+            ) : null}
           </>
         ) : null}
         <div aria-live="polite" className="integrations-head">
@@ -786,14 +996,31 @@ function DrainSheet({
           label={t`Metrics`}
           description={
             !takesMetrics
-              ? t`Loki takes logs only.`
+              ? kind === LinkKind.SYSLOG
+                ? t`Syslog takes logs only.`
+                : t`Loki takes logs only.`
               : project === org
                 ? t`Apps and the servers they run on`
                 : t`CPU, memory and health of each app`
           }
-          onChange={(on) => setMetricChoice(on ? metricDefaults : [])}
+          onChange={(on) => setMetricChoice(on ? metricsOn : [])}
         />
-        {metrics && series ? <p className="settings-meta">{seriesWords(series)}</p> : null}
+        {metrics && series ? (
+          <p className="settings-meta">
+            {seriesWords(series)}
+            {kind === LinkKind.DATADOG ? ` ${customMetricWords(series.total)}` : null}
+          </p>
+        ) : null}
+        {kind === LinkKind.DATADOG && !askedFor ? (
+          <p className="settings-meta">
+            <Trans>Container metrics are off: Datadog bills each series.</Trans>
+          </p>
+        ) : null}
+        {kind === LinkKind.SYSLOG ? (
+          <p className="settings-meta">
+            <Trans>Syslog has no receipt. Lines in flight when the connection drops can be lost.</Trans>
+          </p>
+        ) : null}
         {offered.map((s) => (
           <Switch
             key={s.id}

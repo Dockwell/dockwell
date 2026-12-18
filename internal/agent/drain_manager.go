@@ -6,14 +6,18 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"maps"
 	"net"
 	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -119,6 +123,10 @@ type drainSnapshot struct {
 	// mean. It reads Grants alone, and a snapshot it writes has no More, so
 	// what it revoked stays revoked.
 	More []drain.Grant `json:",omitempty"`
+	// Third holds the grants an agent from before slice 3 can't send as they
+	// mean, as Datadog's, syslog's and JSON lines' are, which it would read
+	// in More. It reads Grants and More alone.
+	Third []drain.Grant `json:",omitempty"`
 }
 
 func newDrains(ctx context.Context, cfg Config) *drainManager {
@@ -182,12 +190,21 @@ func (d *drainManager) changeBinding(change func() error) error {
 	return change()
 }
 
-// compatible says whether an agent from before slice 2 sends a grant as it
-// means: container logs alone, over HTTP. Only these go in the grant file
-// such an agent reads, so a downgraded agent sends nothing it shouldn't.
-func compatible(g drain.Grant) bool {
+// slice is the first slice whose agent sends a grant as it means: 1 for
+// container logs alone to OTLP over HTTP or Loki, 2 for metrics or gRPC, 3
+// for Datadog, syslog and JSON lines. A grant goes in the part of the grant
+// file the agents of its slice read, so a downgraded agent sends nothing it
+// shouldn't.
+func slice(g drain.Grant) int {
+	c := g.Connection
+	if c.GetDatadog() != nil || c.GetSyslog() != nil || c.GetHttpsJson() != nil {
+		return 3
+	}
 	src := g.Spec.GetSources()
-	return (len(src) == 0 || slices.Equal(src, []string{drain.SourceLogs})) && !drain.GRPC(g.Connection)
+	if (len(src) == 0 || slices.Equal(src, []string{drain.SourceLogs})) && !drain.GRPC(c) {
+		return 1
+	}
+	return 2
 }
 
 // stopSnapshotWrite, set by a test, stops a snapshot's write.
@@ -197,9 +214,18 @@ var stopSnapshotWrite func() bool
 // not at all: the compatible ones in Grants, which an agent from before
 // slice 2 reads, and the rest in More, which it passes over.
 func (d *drainManager) saveSnapshot(snap drainSnapshot) error {
-	all := slices.Concat(snap.Grants, snap.More)
-	snap.Grants = slices.DeleteFunc(slices.Clone(all), func(g drain.Grant) bool { return !compatible(g) })
-	snap.More = slices.DeleteFunc(all, compatible)
+	all := slices.Concat(snap.Grants, snap.More, snap.Third)
+	snap.Grants, snap.More, snap.Third = nil, nil, nil
+	for _, g := range all {
+		switch slice(g) {
+		case 1:
+			snap.Grants = append(snap.Grants, g)
+		case 2:
+			snap.More = append(snap.More, g)
+		default:
+			snap.Third = append(snap.Third, g)
+		}
+	}
 	if stopSnapshotWrite != nil && stopSnapshotWrite() {
 		return errors.New("stopped")
 	}
@@ -212,7 +238,7 @@ func (d *drainManager) loadSnapshot(snap *drainSnapshot) error {
 	if err := d.store.OpenLocal(d.path("grant"), "grant", d.server, &got); err != nil {
 		return err
 	}
-	got.Grants, got.More = slices.Concat(got.Grants, got.More), nil
+	got.Grants, got.More, got.Third = slices.Concat(got.Grants, got.More, got.Third), nil, nil
 	*snap = got
 	return nil
 }
@@ -351,8 +377,13 @@ func (d *drainManager) grant(key *delivery.Key, g *a.DrainGrant) error {
 		}
 		entry := drain.Grant{ID: id, Spec: &r.DrainSpec{}, Connection: &r.ConnectionSpec{}, Legacy: values["legacy"] == "true"}
 		// spec2 holds a grant an agent before slice 2 can't send as meant,
-		// such as metrics: it finds no spec and refuses the grant.
-		spec := values["spec2"]
+		// such as metrics, and spec3 one an agent before slice 3 can't, such
+		// as Datadog: such an agent finds no spec it reads and refuses the
+		// grant.
+		spec := values["spec3"]
+		if spec == "" {
+			spec = values["spec2"]
+		}
 		if spec == "" {
 			spec = values["spec"]
 		}
@@ -712,15 +743,32 @@ func (c *calls) checkDrain(ctx context.Context, call *a.DrainCheckCall) (*a.Drai
 	if err := drain.Unpack(values["connection"], spec); err != nil {
 		return nil, err
 	}
-	result := d.probe(ctx, spec, call.GetMetrics(), call.GetNoLogs())
+	result := d.safeProbe(ctx, spec, call.GetMetrics(), call.GetNoLogs())
 	d.checked(spec, result, !call.GetNoLogs(), call.GetMetrics())
 	return result, nil
+}
+
+// drainProbe is the check itself, which a test replaces.
+var drainProbe = (*drainManager).probe
+
+// safeProbe runs a connection's check, and turns a panic in it into a failed
+// check, so the agent keeps running. It logs the stack here, with no record
+// content or secret: the panic's value is left out, as it could hold either.
+// This is the one recover around drains: accounting fails loudly in tests.
+func (d *drainManager) safeProbe(ctx context.Context, spec *r.ConnectionSpec, metrics, noLogs bool) (result *a.DrainCheckResult) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("a log destination check failed inside the agent, which keeps running", "panic", fmt.Sprintf("%T", p), "stack", string(debug.Stack()))
+			result = &a.DrainCheckResult{Code: "internal"}
+		}
+	}()
+	return drainProbe(d, ctx, spec, metrics, noLogs)
 }
 
 func (d *drainManager) probe(ctx context.Context, spec *r.ConnectionSpec, metrics, noLogs bool) *a.DrainCheckResult {
 	fail := &a.DrainCheckResult{Code: "policy"}
 	u, err := url.Parse(drain.Endpoint(spec))
-	if err != nil || u.Scheme != "https" || u.User != nil {
+	if err != nil || u.User != nil || u.Scheme != "https" && (u.Scheme != "tls" || spec.GetSyslog() == nil) {
 		return fail
 	}
 	policy := d.policy()
@@ -741,7 +789,7 @@ func (d *drainManager) probe(ctx context.Context, spec *r.ConnectionSpec, metric
 	}
 	// What a worker holds for its connection, the gRPC framing and receipt
 	// included.
-	conn := drain.TLSBytes
+	conn := drain.TLSBytes + drain.KindBytes(spec)
 	if drain.GRPC(spec) {
 		conn += drain.H2Bytes + drain.ReceiptInflate
 	}
@@ -766,8 +814,14 @@ func (d *drainManager) probe(ctx context.Context, spec *r.ConnectionSpec, metric
 			return fail
 		}
 		defer conn.Close()
-		tlsConn := tls.Client(conn, &tls.Config{ServerName: u.Hostname(), MinVersion: tls.VersionTLS12})
-		if tlsConn.HandshakeContext(ctx) != nil {
+		cfg := &tls.Config{ServerName: u.Hostname(), MinVersion: tls.VersionTLS12}
+		if ca := spec.GetSyslog().GetCa(); ca != "" && len(ca) <= drain.MaxSyslogCA {
+			cfg.RootCAs = x509.NewCertPool()
+			cfg.RootCAs.AppendCertsFromPEM([]byte(ca))
+		}
+		hs, cancel := context.WithTimeout(ctx, drain.HandshakeTimeout)
+		defer cancel()
+		if tls.Client(conn, cfg).HandshakeContext(hs) != nil {
 			return fail
 		}
 		return &a.DrainCheckResult{Passed: true, Private: true, Code: "private"}
@@ -782,8 +836,9 @@ func (d *drainManager) probe(ctx context.Context, spec *r.ConnectionSpec, metric
 			return fail
 		}
 	}
-	sender := drain.Sender{Spec: spec, Client: drain.ClientFor(spec, policy.Dialer(private)), Zip: &d.zip, Memory: &d.memory}
+	sender := drain.Sender{Spec: spec, Client: drain.ClientFor(spec, policy.Dialer(private)), Zip: &d.zip, Memory: &d.memory, Dial: policy.Dialer(private)}
 	defer sender.Client.CloseIdleConnections()
+	defer sender.Close()
 	result := sender.CheckSources(ctx, !noLogs, metrics)
 	if private && result.Sent == 1 {
 		result.Code = "accepted"

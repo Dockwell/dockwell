@@ -4,6 +4,7 @@ package drain
 
 import (
 	"slices"
+	"time"
 
 	r "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 )
@@ -36,13 +37,70 @@ const (
 	MetricsCheckpointBytes = 1 << 10
 )
 
-// Shape is what decides a drain's reservations.
-type Shape struct{ Logs, Metrics, GRPC bool }
+// Shape is what decides a drain's reservations: what it sends, over gRPC or
+// not, and its kind's own working memory (KindBytes).
+type Shape struct {
+	Logs, Metrics, GRPC bool
+	Kind                int
+}
 
 // ShapeOf is a drain's shape.
 func ShapeOf(d *r.DrainSpec, c *r.ConnectionSpec) Shape {
-	return Shape{Logs: Logs(d.GetSources()), Metrics: Metrics(d.GetSources()), GRPC: GRPC(c)}
+	return Shape{Logs: Logs(d.GetSources()), Metrics: Metrics(d.GetSources()), GRPC: GRPC(c), Kind: KindBytes(c)}
 }
+
+// What each kind of slice 3 holds beyond the batch and its connection, each
+// bound by construction (ADR 0141 slice 3):
+//   - Datadog writes into the batch and reads its receipt, errors and all,
+//     in place, within the batch's 16 KiB. Its logs and its series go to two
+//     hosts, so a drain may hold a second TLS connection: TLSBytes more.
+//   - syslog parses a CA of its own, at most MaxSyslogCA of PEM, into a
+//     pool it holds with its connection.
+//   - JSON lines sign each body: an HMAC's state and its header.
+const (
+	// MaxSyslogCA is the longest CA a syslog connection may hold, in PEM.
+	MaxSyslogCA = 16 << 10
+	// SyslogCABytes is that CA parsed, with its pool.
+	SyslogCABytes = 4 * MaxSyslogCA
+	// SignBytes is a JSON lines body's signature.
+	SignBytes = 1 << 10
+)
+
+// KindBytes is what a connection's kind reserves beyond the batch and its
+// connection.
+func KindBytes(c *r.ConnectionSpec) int {
+	switch {
+	case c.GetDatadog() != nil:
+		return TLSBytes
+	case c.GetSyslog().GetCa() != "":
+		return SyslogCABytes
+	case c.GetHttpsJson().GetSecret() != "":
+		return SignBytes
+	}
+	return 0
+}
+
+// Limits slice 3 holds to by construction, each checked by a test
+// (TestSliceThreeBounds):
+const (
+	// HandshakeTimeout bounds a TLS handshake: a receiver that stalls in it
+	// holds the drain's one connection no longer.
+	HandshakeTimeout = 10 * time.Second
+	// DatadogLogsRequest and DatadogLogsRecords are Datadog's log intake's
+	// limits, past a batch's MaxPayload and MaxRecords.
+	DatadogLogsRequest = 5_000_000
+	DatadogLogsRecords = 1000
+	// DatadogSeriesCompressed is its series intake's limit, past a batch
+	// gzipped.
+	DatadogSeriesCompressed = 500_000
+	// DatadogLogAge is the oldest line Datadog takes; an older one is
+	// dropped as TOO_OLD before it's sent.
+	DatadogLogAge = 18 * time.Hour
+	// DatadogPointAge and DatadogPointAhead bound a point's time: older,
+	// or further ahead, and its minute is dropped as TOO_OLD.
+	DatadogPointAge   = time.Hour
+	DatadogPointAhead = 10 * time.Minute
+)
 
 // Fixed is everything a server's drains reserve before their metrics: what
 // they share, reserved once, and what each one holds.
@@ -64,6 +122,7 @@ func Fixed(shapes []Shape) int {
 		if s.GRPC {
 			n += H2Bytes + receiptInflate
 		}
+		n += s.Kind
 	}
 	if logs {
 		n += FileReaderBytes + MaskingBytes

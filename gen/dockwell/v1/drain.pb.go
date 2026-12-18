@@ -668,7 +668,10 @@ type DrainMetrics struct {
 	// code as DrainStatus has.
 	Code string `protobuf:"bytes,5,opt,name=code,proto3" json:"code,omitempty"`
 	// Series in the last minute sent.
-	Series        uint32 `protobuf:"varint,6,opt,name=series,proto3" json:"series,omitempty"`
+	Series uint32 `protobuf:"varint,6,opt,name=series,proto3" json:"series,omitempty"`
+	// Data points dropped before sending, as past the endpoint's time limits:
+	// Datadog takes points up to an hour old and ten minutes ahead.
+	TooOld        uint64 `protobuf:"varint,7,opt,name=too_old,json=tooOld,proto3" json:"too_old,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -745,18 +748,28 @@ func (x *DrainMetrics) GetSeries() uint32 {
 	return 0
 }
 
+func (x *DrainMetrics) GetTooOld() uint64 {
+	if x != nil {
+		return x.TooOld
+	}
+	return 0
+}
+
 // DrainCounts counts delivery outcomes for a source since it was enabled.
 type DrainCounts struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Service       string                 `protobuf:"bytes,1,opt,name=service,proto3" json:"service,omitempty"`
-	Sent          uint64                 `protobuf:"varint,2,opt,name=sent,proto3" json:"sent,omitempty"`
-	Filtered      uint64                 `protobuf:"varint,3,opt,name=filtered,proto3" json:"filtered,omitempty"`
-	Cut           uint64                 `protobuf:"varint,4,opt,name=cut,proto3" json:"cut,omitempty"`
-	Rejected      uint64                 `protobuf:"varint,5,opt,name=rejected,proto3" json:"rejected,omitempty"`
-	Ambiguous     uint64                 `protobuf:"varint,6,opt,name=ambiguous,proto3" json:"ambiguous,omitempty"`
-	Gaps          uint64                 `protobuf:"varint,7,opt,name=gaps,proto3" json:"gaps,omitempty"`
-	GapStart      int64                  `protobuf:"varint,8,opt,name=gap_start,json=gapStart,proto3" json:"gap_start,omitempty"`
-	GapEnd        int64                  `protobuf:"varint,9,opt,name=gap_end,json=gapEnd,proto3" json:"gap_end,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Service   string                 `protobuf:"bytes,1,opt,name=service,proto3" json:"service,omitempty"`
+	Sent      uint64                 `protobuf:"varint,2,opt,name=sent,proto3" json:"sent,omitempty"`
+	Filtered  uint64                 `protobuf:"varint,3,opt,name=filtered,proto3" json:"filtered,omitempty"`
+	Cut       uint64                 `protobuf:"varint,4,opt,name=cut,proto3" json:"cut,omitempty"`
+	Rejected  uint64                 `protobuf:"varint,5,opt,name=rejected,proto3" json:"rejected,omitempty"`
+	Ambiguous uint64                 `protobuf:"varint,6,opt,name=ambiguous,proto3" json:"ambiguous,omitempty"`
+	Gaps      uint64                 `protobuf:"varint,7,opt,name=gaps,proto3" json:"gaps,omitempty"`
+	GapStart  int64                  `protobuf:"varint,8,opt,name=gap_start,json=gapStart,proto3" json:"gap_start,omitempty"`
+	GapEnd    int64                  `protobuf:"varint,9,opt,name=gap_end,json=gapEnd,proto3" json:"gap_end,omitempty"`
+	// Lines dropped before sending, as past the endpoint's time limit: Datadog
+	// takes logs up to 18 hours old.
+	TooOld        uint64 `protobuf:"varint,10,opt,name=too_old,json=tooOld,proto3" json:"too_old,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -854,6 +867,13 @@ func (x *DrainCounts) GetGapEnd() int64 {
 	return 0
 }
 
+func (x *DrainCounts) GetTooOld() uint64 {
+	if x != nil {
+		return x.TooOld
+	}
+	return 0
+}
+
 var File_dockwell_v1_drain_proto protoreflect.FileDescriptor
 
 const file_dockwell_v1_drain_proto_rawDesc = "" +
@@ -905,7 +925,7 @@ const file_dockwell_v1_drain_proto_rawDesc = "" +
 	"\rkept_services\x18\t \x03(\tR\fkeptServices\x123\n" +
 	"\ametrics\x18\n" +
 	" \x01(\v2\x19.dockwell.v1.DrainMetricsR\ametrics\x12,\n" +
-	"\x12clock_skew_seconds\x18\v \x01(\x03R\x10clockSkewSeconds\"\xae\x01\n" +
+	"\x12clock_skew_seconds\x18\v \x01(\x03R\x10clockSkewSeconds\"\xc7\x01\n" +
 	"\fDrainMetrics\x12\x12\n" +
 	"\x04sent\x18\x01 \x01(\x04R\x04sent\x12\x1a\n" +
 	"\brejected\x18\x02 \x01(\x04R\brejected\x12!\n" +
@@ -913,7 +933,8 @@ const file_dockwell_v1_drain_proto_rawDesc = "" +
 	"\vlast_minute\x18\x04 \x01(\x03R\n" +
 	"lastMinute\x12\x12\n" +
 	"\x04code\x18\x05 \x01(\tR\x04code\x12\x16\n" +
-	"\x06series\x18\x06 \x01(\rR\x06series\"\xed\x01\n" +
+	"\x06series\x18\x06 \x01(\rR\x06series\x12\x17\n" +
+	"\atoo_old\x18\a \x01(\x04R\x06tooOld\"\x86\x02\n" +
 	"\vDrainCounts\x12\x18\n" +
 	"\aservice\x18\x01 \x01(\tR\aservice\x12\x12\n" +
 	"\x04sent\x18\x02 \x01(\x04R\x04sent\x12\x1a\n" +
@@ -923,15 +944,17 @@ const file_dockwell_v1_drain_proto_rawDesc = "" +
 	"\tambiguous\x18\x06 \x01(\x04R\tambiguous\x12\x12\n" +
 	"\x04gaps\x18\a \x01(\x04R\x04gaps\x12\x1b\n" +
 	"\tgap_start\x18\b \x01(\x03R\bgapStart\x12\x17\n" +
-	"\agap_end\x18\t \x01(\x03R\x06gapEnd2\xd7\x03\n" +
+	"\agap_end\x18\t \x01(\x03R\x06gapEnd\x12\x17\n" +
+	"\atoo_old\x18\n" +
+	" \x01(\x04R\x06tooOld2\xf4\x03\n" +
 	"\fDrainService\x12y\n" +
 	"\n" +
 	"ListDrains\x12\x1e.dockwell.v1.ListDrainsRequest\x1a\x1f.dockwell.v1.ListDrainsResponse\"*\xa0\xbb\x18\x01\xb8\xbb\x18\x82\x06\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x05\x82\xd3\xe4\x93\x02\f\x12\n" +
 	"/v1/drains\x90\x02\x01\x12x\n" +
 	"\bGetDrain\x12\x1c.dockwell.v1.GetDrainRequest\x1a\x1d.dockwell.v1.GetDrainResponse\"/\xa0\xbb\x18\x01\xb8\xbb\x18\x82\x06\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x05\x82\xd3\xe4\x93\x02\x11\x12\x0f/v1/drains/{id}\x90\x02\x01\x12\x7f\n" +
 	"\n" +
-	"CheckDrain\x12\x1e.dockwell.v1.CheckDrainRequest\x1a\x1f.dockwell.v1.CheckDrainResponse\"0\xa0\xbb\x18\x01\xb8\xbb\x18\x82\x06\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x05\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/drains:check\x1aQ\xa2\xbb\x18M\n" +
-	"\x06drains\x12CSend selected services' container logs and metrics to Loki or OTLP.B\xa3\x01\n" +
+	"CheckDrain\x12\x1e.dockwell.v1.CheckDrainRequest\x1a\x1f.dockwell.v1.CheckDrainResponse\"0\xa0\xbb\x18\x01\xb8\xbb\x18\x82\x06\xc0\xbb\x18\x03Ȼ\x18\x03л\x18\x05\x82\xd3\xe4\x93\x02\x15:\x01*\"\x10/v1/drains:check\x1an\xa2\xbb\x18j\n" +
+	"\x06drains\x12`Send selected services' container logs and metrics to Loki, OTLP, Datadog, syslog or JSON lines.B\xa3\x01\n" +
 	"\x0fcom.dockwell.v1B\n" +
 	"DrainProtoP\x01Z7github.com/dockwell/dockwell/gen/dockwell/v1;dockwellv1\xa2\x02\x03DXX\xaa\x02\vDockwell.V1\xca\x02\vDockwell\\V1\xe2\x02\x17Dockwell\\V1\\GPBMetadata\xea\x02\fDockwell::V1b\x06proto3"
 

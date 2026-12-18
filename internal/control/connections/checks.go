@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/resource/connection"
 )
 
 // Checker checks each saved connection on a schedule and keeps each one's last
@@ -177,7 +178,7 @@ func (c *Checker) Check(ctx context.Context) {
 			continue
 		}
 		var at []Target
-		if c.s != nil && c.s.DrainKeyServers != nil && (conn.Spec.GetLoki() != nil || conn.Spec.GetOtlp() != nil) {
+		if c.s != nil && c.s.DrainKeyServers != nil && connection.IsDrain(conn.Spec) {
 			approved, err := c.s.DrainKeyServers(ctx, conn.Name, conn.Revision)
 			if err == nil && c.s.fleet != nil {
 				at = drainTargets(c.s.fleet.List(), approved)

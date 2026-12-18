@@ -98,6 +98,12 @@ func kindOf(c *r.ConnectionSpec) string {
 	switch {
 	case c.GetLoki() != nil:
 		return "loki"
+	case c.GetDatadog() != nil:
+		return "datadog"
+	case c.GetSyslog() != nil:
+		return "syslog"
+	case c.GetHttpsJson() != nil:
+		return "https_json"
 	case drain.GRPC(c):
 		return "otlp-grpc"
 	}
@@ -113,8 +119,9 @@ func sourcesOf(d *r.DrainSpec) []string {
 
 // GrantValues is what a grant seals for an agent. A grant an agent from before
 // slice 2 can't send as meant, such as metrics or gRPC, goes under spec2,
-// which such an agent doesn't read: it refuses the grant rather than sending
-// logs for it.
+// and one an agent from before slice 3 can't, as Datadog, syslog and JSON
+// lines, under spec3: an agent that doesn't read the key refuses the grant
+// rather than sending logs for it.
 func GrantValues(entry drain.Grant) (map[string]string, error) {
 	spec, err := drain.Pack(entry.Spec)
 	if err != nil {
@@ -125,7 +132,10 @@ func GrantValues(entry drain.Grant) (map[string]string, error) {
 		return nil, err
 	}
 	key := "spec"
-	if !slices.Equal(sourcesOf(entry.Spec), []string{drain.SourceLogs}) || drain.GRPC(entry.Connection) {
+	switch c := entry.Connection; {
+	case c.GetDatadog() != nil || c.GetSyslog() != nil || c.GetHttpsJson() != nil:
+		key = "spec3"
+	case !slices.Equal(sourcesOf(entry.Spec), []string{drain.SourceLogs}) || drain.GRPC(c):
 		key = "spec2"
 	}
 	return map[string]string{"connection": connection, key: spec, "legacy": strconv.FormatBool(entry.Legacy)}, nil

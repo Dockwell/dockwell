@@ -17881,6 +17881,9 @@ msgstr "从现在起不要在 {tool} 中操作它。"
 msgid "Leaves out {file}"
 msgstr "不收录 {file}"
 
+msgid "Lines in flight when the connection drops can be lost."
+msgstr "连接断开时仍在传输的行可能丢失。"
+
 msgid "Loads the dump from {taken} into {name} on {server}"
 msgstr "把 {taken} 的转储加载到 {server} 上的 {name}"
 
@@ -18143,6 +18146,9 @@ msgstr "同步模式会等待 {standby} 落盘每次提交后再返回确认。"
 
 msgid "Synchronous replication lost zero committed writes."
 msgstr "同步复制未丢失已提交的写入。"
+
+msgid "Syslog has no receipt"
+msgstr "Syslog 没有回执"
 
 msgid "Take out the range that covers everything for it to ban anyone."
 msgstr "去掉覆盖所有地址的范围，它才能封禁任何人。"
@@ -26471,6 +26477,9 @@ msgstr "应用及其所在的服务器"
 msgid "Behind by {0}"
 msgstr "落后 {0}"
 
+msgid "CA certificate (PEM), trusted in place of public roots"
+msgstr "CA 证书（PEM），代替公共根证书受信任"
+
 msgid "CPU, memory and health of each app"
 msgstr "每个应用的 CPU、内存和健康状况"
 
@@ -26507,6 +26516,9 @@ msgstr "时钟慢了 {span}"
 msgid "Connection name"
 msgstr "连接名称"
 
+msgid "Container metrics are off: Datadog bills each series."
+msgstr "容器指标已关闭：Datadog 按每个序列计费。"
+
 msgid "Custom pace (KiB/s)"
 msgstr "自定义速率 (KiB/s)"
 
@@ -26533,6 +26545,9 @@ msgstr "接收端 URL"
 
 msgid "Key refused"
 msgstr "密钥被拒绝"
+
+msgid "Load CA file"
+msgstr "载入 CA 文件"
 
 msgid "Log and metric drains"
 msgstr "日志和指标转发目标"
@@ -26621,8 +26636,29 @@ msgstr "多个容器声明拥有这些日志"
 msgid "Show server"
 msgstr "查看服务器"
 
+msgid "Signs each body as webhooks are signed."
+msgstr "按 webhook 的方式为每个请求体签名。"
+
+msgid "Site"
+msgstr "站点"
+
+msgid "Some lines may not have arrived"
+msgstr "部分行可能未送达"
+
 msgid "Some lines were lost to rotation"
 msgstr "部分日志行因轮转而丢失"
+
+msgid "Source token"
+msgstr "源令牌"
+
+msgid "Syslog has no receipt. Lines in flight when the connection drops can be lost."
+msgstr "Syslog 没有回执。连接断开时仍在传输的行可能丢失。"
+
+msgid "Syslog takes logs only."
+msgstr "Syslog 只接收日志。"
+
+msgid "TLS port"
+msgstr "TLS 端口"
 
 msgid "Tenant"
 msgstr "租户"
@@ -26632,6 +26668,9 @@ msgstr "此密钥还可以读取日志。仅有发送权限的密钥更安全。
 
 msgid "Values Dockwell knows are secret are masked. Anything else an app prints is sent as printed."
 msgstr "Dockwell 会遮盖已知的机密值。应用输出的其他内容将原样发送。"
+
+msgid "Your own CA"
+msgstr "你自己的 CA"
 
 msgid "best effort"
 msgstr "尽力而为"
@@ -26646,6 +26685,10 @@ msgstr "{name} 上的状态为“{words}”"
 #. placeholder {0}: s.servers
 msgid "{0, plural, one {About {total} series from # server: {hosts} for hosts, {apps} for apps.} other {About {total} series from # servers: {hosts} for hosts, {apps} for apps.}}"
 msgstr "{0, plural, other {来自 # 台服务器的约 {total} 个序列：主机 {hosts} 个，应用 {apps} 个。}}"
+
+#. placeholder {0}: about(total)
+msgid "{0, plural, one {Datadog bills this as # custom metric.} other {Datadog bills these as about # custom metrics.}}"
+msgstr "{0, plural, other {Datadog 将其按约 # 个自定义指标计费。}}"
 
 msgid "$ of $"
 msgstr "第 $ 项，共 $ 项"

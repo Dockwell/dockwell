@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -201,7 +200,7 @@ func (e *Engine) drainConnection(ctx context.Context, tx *store.Tx, name string)
 	}
 	c, _ := it.current.(*r.ConnectionSpec)
 	if connection.DrainURL(c) == "" || c.GetShared() {
-		return nil, 0, fault.New(ErrInvalid, "choose a dedicated Loki or OTLP connection")
+		return nil, 0, fault.New(ErrInvalid, "choose a dedicated Loki, OTLP, Datadog, syslog or JSON lines connection")
 	}
 	return c, int64(it.base), nil
 }
@@ -481,7 +480,10 @@ func drainSends(d *r.DrainSpec, c *r.ConnectionSpec, install bool) error {
 		return nil
 	}
 	if c.GetLoki() != nil {
-		return fault.New(ErrInvalid, "Loki takes logs only. Choose an OTLP connection to send metrics")
+		return fault.New(ErrInvalid, "Loki takes logs only. Choose an OTLP, Datadog or JSON lines connection to send metrics")
+	}
+	if c.GetSyslog() != nil {
+		return fault.New(ErrInvalid, "syslog takes logs only. Choose an OTLP, Datadog or JSON lines connection to send metrics")
 	}
 	if drain.MetricsURL(c) == "" {
 		return fault.New(ErrInvalid, "metrics over OTLP HTTP need a URL ending in /v1/logs. Use the logs URL, or gRPC")
@@ -654,7 +656,10 @@ func (e *Engine) drainNotes(ctx context.Context, items []item) ([]Note, error) {
 		if err := drainSends(d, c, !strings.HasPrefix(it.ref.Scope, "prj_")); err != nil {
 			return nil, err
 		}
-		u, _ := url.Parse(connection.DrainURL(c))
+		host, err := drainHost(c)
+		if err != nil {
+			return nil, err
+		}
 		for _, allow := range d.GetAllow() {
 			describe(allow, "drain_service", "Sends")
 		}
@@ -666,7 +671,7 @@ func (e *Engine) drainNotes(ctx context.Context, items []item) ([]Note, error) {
 		case drain.Metrics(d.GetSources()):
 			what = "metrics"
 		}
-		notes = append(notes, Note{Reason: "drain_limits", Ref: it.ref, Names: []string{u.Host, strconv.FormatUint(uint64(d.GetPace()), 10), what}, Message: fmt.Sprintf("Each server holds this key and sends to %s at up to %d bytes/s at %s or above. Use a key that can only send.", u.Host, d.GetPace(), d.GetMinLevel())})
+		notes = append(notes, Note{Reason: "drain_limits", Ref: it.ref, Names: []string{host, strconv.FormatUint(uint64(d.GetPace()), 10), what}, Message: fmt.Sprintf("Each server holds this key and sends to %s at up to %d bytes/s at %s or above. Use a key that can only send.", host, d.GetPace(), d.GetMinLevel())})
 		if servers, hosts, apps := e.DrainSeries(d); servers > 0 {
 			total := hosts + apps
 			message := fmt.Sprintf("About %d series from %d servers: %d for hosts, %d for apps.", about(total), servers, about(hosts), about(apps))
@@ -674,6 +679,9 @@ func (e *Engine) drainNotes(ctx context.Context, items []item) ([]Note, error) {
 				message = fmt.Sprintf("About %d series from 1 server: %d for hosts, %d for apps.", about(total), about(hosts), about(apps))
 			}
 			notes = append(notes, Note{Reason: "drain_series", Ref: it.ref, Names: []string{strconv.Itoa(total), strconv.Itoa(servers), strconv.Itoa(hosts), strconv.Itoa(apps)}, Message: message})
+			notes = append(notes, kindNotes(c, it.ref, total)...)
+		} else {
+			notes = append(notes, kindNotes(c, it.ref, 0)...)
 		}
 		for _, id := range drainServers(d) {
 			agent, online := e.agents.Agent(id)
@@ -683,7 +691,7 @@ func (e *Engine) drainNotes(ctx context.Context, items []item) ([]Note, error) {
 			}
 			result, err := check.CheckDrain(ctx, c, d.GetSources())
 			if err != nil || !result.GetPassed() {
-				return nil, fault.New(ErrInvalid, "%s cannot send to %s. Check the destination and its key", serverName(id), u.Host)
+				return nil, fault.New(ErrInvalid, "%s cannot send to %s. Check the destination and its key", serverName(id), host)
 			}
 			if result.GetPrivate() && !d.GetPrivateDestination() {
 				return nil, fault.New(ErrInvalid, "the destination is private. Request an install admin's approval")
@@ -694,6 +702,33 @@ func (e *Engine) drainNotes(ctx context.Context, items []item) ([]Note, error) {
 		}
 	}
 	return notes, nil
+}
+
+// drainHost is where a drain's connection sends, for the plan's words, or an
+// error a person can act on when its address can't be read.
+func drainHost(c *r.ConnectionSpec) (string, error) {
+	if connection.DrainURL(c) == "" {
+		return "", fault.New(ErrInvalid, "choose a dedicated Loki, OTLP, Datadog, syslog or JSON lines connection")
+	}
+	host, err := drain.EndpointHost(c)
+	if err != nil {
+		return "", fault.New(ErrInvalid, "the connection's address can't be read. Edit the connection and enter it again")
+	}
+	return host, nil
+}
+
+// kindNotes says what a drain's kind means for the plan beyond the rest:
+// Datadog bills each series it sends as a custom metric, counted as Datadog
+// counts them, each name and tag set, .max included, as the estimate is;
+// syslog has no receipt.
+func kindNotes(c *r.ConnectionSpec, ref resource.Ref, series int) []Note {
+	switch {
+	case c.GetDatadog() != nil && series > 0:
+		return []Note{{Reason: "drain_custom_metrics", Ref: ref, Names: []string{strconv.Itoa(series)}, Message: fmt.Sprintf("Datadog bills these as about %d custom metrics.", about(series))}}
+	case c.GetSyslog() != nil:
+		return []Note{{Reason: "drain_best_effort", Ref: ref, Message: "Syslog has no receipt. Lines in flight when the connection drops can be lost."}}
+	}
+	return nil
 }
 
 // drainInventory reads what a server reports now, for the services a drain
@@ -789,13 +824,39 @@ func drainPlacementChanged(it *item) bool {
 	return after == nil || before.GetPlacement().GetSelector() != after.GetPlacement().GetSelector() || !slices.Equal(it.servers, it.placed)
 }
 
-// withDrainKey recognizes only a password or a single OTLP header value.
+// withDrainKey recognizes only a password, a single OTLP header value, a
+// Datadog API key, a syslog token, or a JSON lines header's value or
+// signing secret.
 // A complete edit (in particular one supplying a URL) takes the usual path.
 // Invalid partial edits fail normal validation without inheriting any fields.
 func withDrainKey(saved, edit *r.ConnectionSpec) *r.ConnectionSpec {
 	if password := edit.GetLoki().GetPassword(); password != "" && saved.GetLoki() != nil && proto.Equal(edit, &r.ConnectionSpec{Loki: &r.ConnectionLoki{Password: password}}) {
 		next := proto.CloneOf(saved)
 		next.Loki.Password = password
+		return next
+	}
+	if key := edit.GetDatadog().GetApiKey(); key != "" && saved.GetDatadog() != nil && proto.Equal(edit, &r.ConnectionSpec{Datadog: &r.ConnectionDatadog{ApiKey: key}}) {
+		next := proto.CloneOf(saved)
+		next.Datadog.ApiKey = key
+		return next
+	}
+	if token := edit.GetSyslog().GetToken(); token != "" && saved.GetSyslog().GetTokenElement() != "" && proto.Equal(edit, &r.ConnectionSpec{Syslog: &r.ConnectionSyslog{Token: token}}) {
+		next := proto.CloneOf(saved)
+		next.Syslog.Token = token
+		return next
+	}
+	// JSON lines rotate whichever secret the connection has: the header's
+	// value, which needs a saved header, the signing secret, or both.
+	if j := edit.GetHttpsJson(); saved.GetHttpsJson() != nil && (j.GetValue() != "" || j.GetSecret() != "") &&
+		(j.GetValue() == "" || saved.GetHttpsJson().GetHeader() != "") &&
+		proto.Equal(edit, &r.ConnectionSpec{HttpsJson: &r.ConnectionHttpsJson{Value: j.GetValue(), Secret: j.GetSecret()}}) {
+		next := proto.CloneOf(saved)
+		if j.GetValue() != "" {
+			next.HttpsJson.Value = j.GetValue()
+		}
+		if j.GetSecret() != "" {
+			next.HttpsJson.Secret = j.GetSecret()
+		}
 		return next
 	}
 	h := edit.GetOtlp().GetHeaders()
