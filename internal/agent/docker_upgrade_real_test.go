@@ -124,7 +124,7 @@ RUN dnf install -y --setopt=install_weak_deps=False systemd dbus-broker iptables
 		// for systemd and Docker's dependencies before isolating the host.
 		base = fmt.Sprintf(`FROM fedora:%s
 ENV container=docker
-RUN dnf -y --repo=fedora --setopt=fedora.metalink= --setopt=fedora.baseurl=https://archives.fedoraproject.org/pub/archive/fedora/linux/releases/%s/Everything/x86_64/os/ --setopt=install_weak_deps=False install systemd dbus-broker iptables-nft nftables container-selinux libcgroup libseccomp shadow-utils tar xz procps-ng && dnf clean all && rm -f /etc/yum.repos.d/*.repo
+RUN dnf -y --repo=fedora --setopt=fedora.metalink= --setopt=fedora.baseurl=https://archives.fedoraproject.org/pub/archive/fedora/linux/releases/%s/Everything/x86_64/os/ --setopt=install_weak_deps=False install dnf5-plugin-automatic systemd dbus-broker iptables-nft nftables container-selinux libcgroup libseccomp shadow-utils tar xz procps-ng && dnf clean all && rm -f /etc/yum.repos.d/*.repo
 `, release, release)
 	}
 	return base
@@ -256,6 +256,15 @@ func exerciseUpgrade(t *testing.T, mode string) {
 		read, err := cfg.Updates.Read(ctx, true, true)
 		if err != nil || len(read.GetPackages()) != 2 || !read.GetMarksSecurity() || read.GetRefreshError() != "" {
 			t.Fatalf("reading pending Docker updates: %v, %v", read, err)
+		}
+		if automatic := read.GetAutomatic(); automatic.GetTool() != "dnf5-automatic" || automatic.GetOn() {
+			t.Fatalf("automatic updates with no timer enabled: %v", automatic)
+		}
+		run(`printf '[commands]\napply_updates = yes\n' >/etc/dnf/automatic.conf
+systemctl enable dnf5-automatic.timer`)
+		read, err = cfg.Updates.Read(ctx, false, false)
+		if automatic := read.GetAutomatic(); err != nil || automatic.GetTool() != "dnf5-automatic" || !automatic.GetOn() {
+			t.Fatalf("automatic updates with the timer enabled: %v, %v", automatic, err)
 		}
 	}
 	plan, err := cfg.planEngine(ctx, ask)

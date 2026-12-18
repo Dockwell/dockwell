@@ -244,6 +244,15 @@ func (s *stand) tool(path, body string) {
 	write(s.t, s.root, path, script, 0o755)
 }
 
+// dnf4Tool installs the DNF 4 stand-in with the EL binary name.
+func (s *stand) dnf4Tool(body string) {
+	s.t.Helper()
+	s.tool("/usr/bin/dnf-3", body)
+	if err := os.Symlink("dnf-3", filepath.Join(s.root, dnfPath)); err != nil && !errors.Is(err, os.ErrExist) {
+		s.t.Fatal(err)
+	}
+}
+
 // calls is how the stand-ins were called, one line each.
 func (s *stand) calls() []string {
 	b, _ := os.ReadFile(filepath.Join(s.root, "calls"))
@@ -396,7 +405,7 @@ esac`)
 
 func TestReadOnAlmaLinux(t *testing.T) {
 	s := newStand(t, "NAME=\"AlmaLinux\"\nID=\"almalinux\"\nID_LIKE=\"rhel centos fedora\"\nPRETTY_NAME=\"AlmaLinux 9.5 (Teal Serval)\"\n")
-	s.tool(dnfPath, `case "$*" in
+	s.dnf4Tool(`case "$*" in
 *makecache) mkdir -p "$ROOT/var/cache/dnf/baseos-1/repodata"; touch "$ROOT/var/cache/dnf/baseos-1/repodata/repomd.xml" ;;
 *check-update) cat "$FIX/dnf-check-update.txt"; exit 100 ;;
 *"updateinfo list --security") cat "$FIX/dnf-updateinfo.txt" ;;
@@ -623,12 +632,15 @@ esac`)
 
 func TestDNFVersionFollowsBinary(t *testing.T) {
 	for _, id := range []string{"fedora", "almalinux"} {
-		for _, binary := range []string{"dnf4", "dnf5"} {
+		for _, binary := range []string{"dnf-3", "dnf4", "dnf5", "dnf5-custom"} {
 			t.Run(id+"/"+binary, func(t *testing.T) {
 				s := newStand(t, "ID="+id)
+				want := "-q --cacheonly check-update"
+				if strings.HasPrefix(binary, "dnf5") {
+					want = "-q --cacheonly repoquery --upgrades --latest-limit=1 --queryformat " + dnf5Format
+				}
 				s.tool("/usr/bin/"+binary, `case "$*" in
- "-q --cacheonly check-update") test -f "$ROOT/usr/bin/dnf4";;
- "-q --cacheonly repoquery --upgrades --latest-limit=1 --queryformat "*) test -f "$ROOT/usr/bin/dnf5";;
+ '`+want+`') exit 0;;
  *) exit 9;;
  esac`)
 				if err := os.Symlink(binary, filepath.Join(s.root, "usr", "bin", "dnf")); err != nil {
@@ -640,6 +652,82 @@ func TestDNFVersionFollowsBinary(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestUnknownDNFIsUnsupported(t *testing.T) {
+	for _, binary := range []string{"dnf", "dnf-custom"} {
+		t.Run(binary, func(t *testing.T) {
+			s := newStand(t, "ID=fedora")
+			s.tool("/usr/bin/"+binary, "exit 9")
+			if binary != "dnf" {
+				if err := os.Symlink(binary, filepath.Join(s.root, dnfPath)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r := New(Options{Root: s.root})
+			got, err := r.Read(t.Context(), true, true)
+			if err != nil || got.GetReason() != ReasonUnsupported || got.GetUnavailable() != errUnknownDNF.Error() {
+				t.Fatalf("read: %v, %v", got, err)
+			}
+			if _, err := r.PlanInstall(t.Context(), true); err == nil || !strings.Contains(err.Error(), errUnknownDNF.Error()) {
+				t.Fatalf("plan install: %v", err)
+			}
+			if calls := s.calls(); len(calls) != 0 {
+				t.Fatalf("ran unknown dnf: %v", calls)
+			}
+		})
+	}
+}
+
+func TestDNF5Automatic(t *testing.T) {
+	const timer = "dnf5-automatic.timer"
+	for _, tt := range []struct {
+		name, defaults, deprecated, host string
+		enabled, on                      bool
+	}{
+		{name: "installed", defaults: "no"},
+		{name: "disabled with apply_updates", defaults: "yes"},
+		{name: "enabled without apply_updates", defaults: "no", enabled: true},
+		{name: "enabled with host override", defaults: "no", host: "yes", enabled: true, on: true},
+		{name: "enabled with shipped setting", defaults: "yes", enabled: true, on: true},
+		{name: "enabled with deprecated setting", defaults: "no", deprecated: "yes", enabled: true, on: true},
+		{name: "host override turns off updates", defaults: "no", deprecated: "yes", host: "no", enabled: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newStand(t, "ID=fedora")
+			s.tool("/usr/bin/dnf5", "exit 0")
+			if err := os.Symlink("dnf5", filepath.Join(s.root, dnfPath)); err != nil {
+				t.Fatal(err)
+			}
+			write(t, s.root, "usr/lib/systemd/system/"+timer, "[Install]\nWantedBy=timers.target\n", 0o644)
+			for path, value := range map[string]string{
+				"usr/share/dnf5/dnf5-plugins/automatic.conf": tt.defaults,
+				"etc/dnf/dnf5-plugins/automatic.conf":        tt.deprecated,
+				"etc/dnf/automatic.conf":                     tt.host,
+			} {
+				if value != "" {
+					write(t, s.root, path, "[commands]\napply_updates = "+value+"\n", 0o644)
+				}
+			}
+			if tt.enabled {
+				wants := filepath.Join(s.root, "etc", "systemd", "system", "timers.target.wants")
+				if err := os.MkdirAll(wants, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("../../../../usr/lib/systemd/system/"+timer, filepath.Join(wants, timer)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			read, err := New(Options{Root: s.root}).Read(t.Context(), false, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := read.GetAutomatic()
+			if got.GetTool() != "dnf5-automatic" || got.GetOn() != tt.on {
+				t.Errorf("automatic = %v, want dnf5-automatic with on=%t", got, tt.on)
+			}
+		})
 	}
 }
 

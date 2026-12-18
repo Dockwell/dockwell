@@ -22,6 +22,8 @@ const (
 	rpmPath = "/usr/bin/rpm"
 )
 
+var errUnknownDNF = errors.New("this server uses a dnf version Dockwell does not recognize, so Dockwell cannot manage updates. Use the server's package manager directly or restore the distribution's supported DNF 4 or DNF 5 package")
+
 // dnf reads updates on AlmaLinux, Rocky Linux, RHEL and Fedora.
 type dnf struct{}
 
@@ -31,7 +33,7 @@ func (dnf) kind() dockwellv1.PackageManager { return dockwellv1.PackageManager_P
 // had it do so.
 func (dnf) listsTime(r *Reader) time.Time {
 	cache := "var/cache/dnf"
-	if r.dnf5() {
+	if r.dnfVersion() == dnf5 {
 		cache = "var/cache/libdnf5"
 	}
 	t := r.newestModTime(cache + "/*/repodata/repomd.xml")
@@ -54,7 +56,7 @@ func (dnf) refresh(ctx context.Context, r *Reader) error {
 }
 
 func (dnf) list(ctx context.Context, r *Reader) ([]*dockwellv1.PackageUpdate, []string, bool, error) {
-	five := r.dnf5()
+	five := r.dnfVersion() == dnf5
 	args := []string{"-q", "--cacheonly", "check-update"}
 	if five {
 		args = []string{"-q", "--cacheonly", "repoquery", "--upgrades", "--latest-limit=1", "--queryformat", dnf5Format}
@@ -337,6 +339,9 @@ func (dnf) reboot(ctx context.Context, r *Reader) (bool, []string, bool) {
 // automatic says whether dnf-automatic installs updates: its install timer, or
 // its plain one with apply_updates on.
 func (dnf) automatic(r *Reader) *dockwellv1.AutomaticUpdates {
+	if r.dnfVersion() == dnf5 {
+		return dnf5Automatic(r)
+	}
 	if !r.exists("usr/bin/dnf-automatic") {
 		return &dockwellv1.AutomaticUpdates{}
 	}
@@ -347,10 +352,51 @@ func (dnf) automatic(r *Reader) *dockwellv1.AutomaticUpdates {
 		for line := range strings.Lines(string(b)) {
 			key, val, ok := strings.Cut(line, "=")
 			if ok && strings.TrimSpace(key) == "apply_updates" {
-				v := strings.ToLower(strings.TrimSpace(val))
-				on = v == "yes" || v == "true" || v == "1" || v == "on"
+				on = dnfApplyUpdates(val)
 			}
 		}
 	}
 	return &dockwellv1.AutomaticUpdates{Tool: "dnf-automatic", On: on}
+}
+
+// dnf5Automatic reads the automatic plugin's timer and configuration.
+func dnf5Automatic(r *Reader) *dockwellv1.AutomaticUpdates {
+	const timer = "dnf5-automatic.timer"
+	if !r.exists("usr/lib/systemd/system/" + timer) {
+		return &dockwellv1.AutomaticUpdates{}
+	}
+	out := &dockwellv1.AutomaticUpdates{Tool: "dnf5-automatic"}
+	if !r.exists("etc/systemd/system/timers.target.wants/" + timer) {
+		return out
+	}
+	// The host configuration overrides the deprecated location and the shipped defaults.
+	for _, path := range []string{
+		"usr/share/dnf5/dnf5-plugins/automatic.conf",
+		"etc/dnf/dnf5-plugins/automatic.conf",
+		"etc/dnf/automatic.conf",
+	} {
+		b, _ := os.ReadFile(r.path(path))
+		inCommands := false
+		for line := range strings.Lines(string(b)) {
+			line = strings.TrimSpace(line)
+			if strings.HasPrefix(line, "[") {
+				inCommands = line == "[commands]"
+				continue
+			}
+			key, val, ok := strings.Cut(line, "=")
+			if inCommands && ok && strings.TrimSpace(key) == "apply_updates" {
+				out.On = dnfApplyUpdates(val)
+			}
+		}
+	}
+	return out
+}
+
+func dnfApplyUpdates(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "yes", "true", "1", "on":
+		return true
+	default:
+		return false
+	}
 }
