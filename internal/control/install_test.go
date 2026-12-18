@@ -627,7 +627,7 @@ func TestTheUpdatesTabFollowsAnInstallAndReadsAgainAfter(t *testing.T) {
 	t.Parallel()
 	f := startFull(t, store.SQLite, nil)
 	b := signedIn(t, f)
-	root := aptStand(t, 0)
+	root := aptStand(t)
 	p := &packages{installed: map[string]string{}, waiting: &resource.Install{Packages: []resource.InstallPackage{
 		{Name: "openssl", From: "3.0.13-0ubuntu3.4", To: "3.0.13-0ubuntu3.5", Security: true},
 	}}}

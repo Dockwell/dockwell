@@ -316,9 +316,15 @@ func TestDockerAttachmentResumesAfterItsContainerWasReplaced(t *testing.T) {
 			t.Fatalf("interrupted change: %v, %v", record, err)
 		}
 		next := revision.New(s.full.store, s.full.kinds, s.full.agents, s.full.keeper, slog.New(slog.DiscardHandler))
-		if err := next.Resume(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+		// Releasing the Docker hook lets the old agent call finish. Resume
+		// can plan only once the agent has cleared that call's step for web.
+		waitFor(t, "web's interrupted step to end", func() bool {
+			err := next.Resume(t.Context())
+			if err != nil && !errors.Is(err, resource.ErrUnfinished) {
+				t.Fatal(err)
+			}
+			return err == nil
+		})
 		next.Wait()
 		record, err = next.Change(t.Context(), approved.GetId())
 		if err != nil || record.State != store.ChangeApplied || s.workload(t, scope).ID != after.ID {
