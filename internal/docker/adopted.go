@@ -188,6 +188,36 @@ func (a *Adopted) Forget(id string) error {
 	return a.save(next)
 }
 
+// Holds reports a container taken on, by its full ID, or an error when the
+// record can't be read, which a reader that must fail closed takes as taken. A
+// nil record has none.
+func (a *Adopted) Holds(id string) (bool, error) {
+	if a == nil {
+		return false, nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.load(); err != nil {
+		return false, err
+	}
+	_, ok := a.byID[id]
+	return ok, nil
+}
+
+// Taken is every container taken on, by full ID, or an error when the record
+// can't be read. A nil record has none.
+func (a *Adopted) Taken() (map[string]Taken, error) {
+	if a == nil {
+		return nil, nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.load(); err != nil {
+		return nil, err
+	}
+	return maps.Clone(a.byID), nil
+}
+
 // snapshot is the record now. Nil on a client with none, and for one it can't read,
 // which reads as none, as its Take and Forget say why.
 func (a *Adopted) snapshot() map[string]Taken {

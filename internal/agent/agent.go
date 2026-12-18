@@ -132,6 +132,9 @@ type Config struct {
 	// Fleet balances fleet routes across replicas on other servers (ADR 0120). Nil
 	// on a server with no ingress.
 	Fleet FleetBalancer
+	// AccessLogs turns the ingress's access log on and off for drains (ADR
+	// 0141 slice 4a). Nil is a server whose ingress writes none.
+	AccessLogs AccessLogs
 	// NoLookup keeps this server from asking a public STUN server how it reaches
 	// the internet (ADR 0034).
 	NoLookup bool
@@ -322,6 +325,14 @@ func sayFleetAddress(hello *agentv1.Hello, fleet FleetBalancer) {
 	}); ok {
 		hello.FleetAddressReason = f.FleetAddressReason()
 	}
+}
+
+// AccessLogs turns the ingress's access log on or off, with no restart of the
+// ingress, and says the file it's written to.
+type AccessLogs interface {
+	AccessLog(ctx context.Context, on bool) (string, error)
+	// AccessLogFile is where it's written, whether it's on or not.
+	AccessLogFile() string
 }
 
 // DomainReporter says where a server's routes' domains stand (ADR 0024).
@@ -991,7 +1002,7 @@ func session(ctx context.Context, cfg Config) (err error) {
 		}
 	}
 	if cfg.drains != nil {
-		hello.Drains = &agentv1.DrainCapabilities{Kinds: []string{"loki", "otlp", "otlp-grpc", "datadog", "syslog", "https_json"}, Sources: []string{drain.SourceLogs, drain.SourceContainerMetrics, drain.SourceHostMetrics}, Budget: drain.Budget}
+		hello.Drains = &agentv1.DrainCapabilities{Kinds: []string{"loki", "otlp", "otlp-grpc", "datadog", "syslog", "https_json"}, Sources: slices.Clone(drain.AllSources), Budget: drain.Budget}
 	}
 	hello.KeepsControlBackups = cfg.Dir != ""
 	hello.DownloadsBackups = cfg.Backups != nil && cfg.Files != nil

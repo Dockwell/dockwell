@@ -314,6 +314,18 @@ const MaxLine = 1 << 20
 // returns how many lines it skipped for being longer than MaxLine, and how the
 // tool ended, with the last of what it said on standard error.
 func (r *Runner) Stream(ctx context.Context, t Tool, args []string, each func(line []byte) bool) (int, Result, error) {
+	return r.stream(ctx, t, args, func(out io.Reader) int { return readLines(out, each) })
+}
+
+// StreamInto is Stream with its lines read into buf, which the caller owns
+// and bounds: a line longer than buf is passed, counted as skipped, and comes to
+// each as nil, in its place, so a caller can count it where it was. It
+// allocates no buffer of its own.
+func (r *Runner) StreamInto(ctx context.Context, t Tool, args []string, buf []byte, each func(line []byte) bool) (int, Result, error) {
+	return r.stream(ctx, t, args, func(out io.Reader) int { return readInto(out, buf, each) })
+}
+
+func (r *Runner) stream(ctx context.Context, t Tool, args []string, read func(io.Reader) int) (int, Result, error) {
 	if r.Off {
 		return 0, Result{Code: -1}, fmt.Errorf("%s %w", t.Name, ErrOff)
 	}
@@ -341,7 +353,7 @@ func (r *Runner) Stream(ctx context.Context, t Tool, args []string, each func(li
 	if err := cmd.Start(); err != nil {
 		return 0, Result{Code: -1}, fmt.Errorf("can't run %s: %w", r.path(path), err)
 	}
-	skipped := readLines(out, each)
+	skipped := read(out)
 	stop()
 	err = cmd.Wait()
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
@@ -357,6 +369,49 @@ func (r *Runner) Stream(ctx context.Context, t Tool, args []string, each func(li
 
 // readLines passes each line of out to each until out ends or each says to
 // stop, skipping a line longer than MaxLine, and says how many it skipped.
+// readInto passes each line of out, read into buf, to each, and returns how
+// many it skipped for not fitting buf.
+func readInto(out io.Reader, buf []byte, each func([]byte) bool) int {
+	start, end, skipped, skipping := 0, 0, 0, false
+	for {
+		if i := bytes.IndexByte(buf[start:end], '\n'); i >= 0 {
+			line := buf[start : start+i]
+			start += i + 1
+			if skipping {
+				skipping = false
+				skipped++
+				if !each(nil) {
+					return skipped
+				}
+				continue
+			}
+			if !each(bytes.TrimRight(line, "\r")) {
+				return skipped
+			}
+			continue
+		}
+		switch {
+		case start > 0:
+			end = copy(buf, buf[start:end])
+			start = 0
+		case end == len(buf):
+			// A line longer than buf: what's held goes, and the rest of it.
+			skipping, end = true, 0
+		}
+		n, err := out.Read(buf[end:])
+		end += n
+		if err != nil {
+			if end > start && !skipping {
+				each(bytes.TrimRight(buf[start:end], "\r"))
+			} else if skipping {
+				skipped++
+				each(nil)
+			}
+			return skipped
+		}
+	}
+}
+
 func readLines(out io.Reader, each func([]byte) bool) int {
 	br := bufio.NewReaderSize(out, 64<<10)
 	var long []byte

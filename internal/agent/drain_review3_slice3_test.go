@@ -49,6 +49,7 @@ func TestDrainExpiredRecordBehindANewerOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	x := &exportRun{d: d, g: g, path: filepath.Join(d.dir, "checkpoint"), sender: drain.Sender{Spec: g.Connection, Client: (&datadogSink{srv: sink.srv}).client(), Zip: &d.zip}}
+	frozen(x, now)
 	if err := x.p.load(x.path, g); err != nil {
 		t.Fatal(err)
 	}

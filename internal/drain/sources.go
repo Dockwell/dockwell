@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package drain
+
+import "slices"
+
+// A server's own sources (ADR 0141 slice 4a): read on each server the drain's
+// allowlist names, never for a service.
+const (
+	// SourceDockwellLogs is the dockwell unit's journal, which on the control
+	// server covers the control plane too.
+	SourceDockwellLogs = "dockwell-logs"
+	// SourceSystemLog is the system log: the journal, or /var/log/messages
+	// where there's no journal (ADR 0067).
+	SourceSystemLog = "system-log"
+	// SourceUnmanagedLogs is the logs of containers Dockwell didn't make.
+	// Dockwell knows none of their secrets, so nothing in them is masked.
+	SourceUnmanagedLogs = "unmanaged-logs"
+	// SourceAccessLogs is the ingress's access log, one record a request.
+	SourceAccessLogs = "access-logs"
+)
+
+// ServerSourceList is every server source, in the order a drain keeps them.
+var ServerSourceList = []string{SourceDockwellLogs, SourceSystemLog, SourceUnmanagedLogs, SourceAccessLogs}
+
+// AllSources is every source, in the order a drain keeps them.
+var AllSources = []string{SourceLogs, SourceContainerMetrics, SourceHostMetrics, SourceDockwellLogs, SourceSystemLog, SourceUnmanagedLogs, SourceAccessLogs}
+
+// OnServers reports a server source among sources.
+func OnServers(sources []string) bool {
+	return slices.ContainsFunc(sources, func(s string) bool { return slices.Contains(ServerSourceList, s) })
+}
+
+// ServerSources is the server sources among sources, in order.
+func ServerSources(sources []string) []string {
+	var out []string
+	for _, s := range ServerSourceList {
+		if slices.Contains(sources, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// SessionOnly reports a source only a person in a session may export, with a
+// passkey: Dockwell's own logs and the system log, as ADR 0067 holds for the
+// journal they come from (ADR 0141 section 6).
+func SessionOnly(sources []string) bool {
+	return slices.Contains(sources, SourceDockwellLogs) || slices.Contains(sources, SourceSystemLog)
+}
+
+// Reads reports a source of log lines: container logs, or a server's own.
+func Reads(sources []string) bool { return Logs(sources) || OnServers(sources) }
+
+// ServerKey names a server source where a service's ID would be: in a
+// drain's positions, its counts and logs.read's subject.
+func ServerKey(source string) string { return "server:" + source }
+
+// LokiSource is the dockwell_source label a source's lines carry
+// (ADR 0141 section 7): a container's, Dockwell's own, the journal's, or the
+// ingress's access log.
+func LokiSource(source string) string {
+	switch source {
+	case SourceDockwellLogs:
+		return "dockwell"
+	case SourceSystemLog:
+		return "journal"
+	case SourceAccessLogs:
+		return "access"
+	}
+	return "container"
+}

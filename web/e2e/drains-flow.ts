@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createSecureServer, type ServerHttp2Stream } from "node:http2";
 import { createServer } from "node:https";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import type { Page } from "playwright-core";
@@ -16,6 +17,7 @@ export async function drainsFlow(
   post: (path: string, text: string) => Promise<void>,
   shoot: (page: Page, name: string) => Promise<void>,
   captureStates = false,
+  tools?: string,
 ) {
   const received: string[] = [];
   let stopped = false;
@@ -142,6 +144,7 @@ export async function drainsFlow(
       throw new Error("the saved-key check skipped or repeated the held record");
     await metricsFlow(page, dir, shoot, form, review, done);
     await jsonLinesFlow(page, dir, post, shoot, form, review, done);
+    if (tools) await systemLogFlow(page, dir, shoot, form, review, done, tools);
     if (captureStates) await healthShots(page, shoot);
   } catch (err) {
     console.error((await page.locator("body").innerText()).slice(-1700));
@@ -356,6 +359,182 @@ async function jsonLinesFlow(
   }
 }
 
+/**
+ * A folder of stand-ins for the server's own tools, for DOCKWELL_TEST_TOOLS: a
+ * journal, and a journalctl that reads it as a drain asks, from a cursor's
+ * seqnum or since a time (ADR 0141 slice 4a). The stand has no systemd.
+ */
+export function drainTools(): string {
+  const dir = mkdtempSync(join(tmpdir(), "dockwell-drain-tools-"));
+  mkdirSync(join(dir, "usr", "bin"), { recursive: true });
+  mkdirSync(join(dir, "run", "systemd", "journal"), { recursive: true });
+  const store = join(dir, "journal.tsv");
+  writeFileSync(store, "");
+  writeFileSync(
+    join(dir, "usr", "bin", "journalctl"),
+    [
+      "#!/bin/sh",
+      `store='${store}'`,
+      "cursor=''; since=''; unit=''",
+      'for a in "$@"; do',
+      '  case "$a" in',
+      '  --cursor=*) cursor=$(printf %s "$a" | cut -d= -f2-) ;;',
+      '  --since=@*) since=$(printf %s "$a" | cut -d@ -f2) ;;',
+      '  --unit=*) unit=$(printf %s "$a" | cut -d= -f2-) ;;',
+      "  esac",
+      "done",
+      "sid=''; seq=0",
+      'if [ -n "$cursor" ]; then',
+      "  sid=$(printf '%s\n' \"$cursor\" | tr ';' '\n' | sed -n 's/^s=//p')",
+      "  seq=$((0x$(printf '%s\n' \"$cursor\" | tr ';' '\n' | sed -n 's/^i=//p')))",
+      "fi",
+      `exec awk -F'\t' -v cursor="$cursor" -v sid="$sid" -v seq="$seq" -v since="$since" -v unit="$unit" '`,
+      'unit != "" && $4 != unit { next }',
+      'since != "" && $3 < since * 1000000 { next }',
+      'cursor != "" && !on { if ($1 == sid && $2 >= seq + 0) on = 1; else next }',
+      '{ print $5 }\' "$store"',
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  return dir;
+}
+
+let journalSeq = 0;
+
+/** Writes a line to the stand-in journal, as a unit would. */
+function journal(tools: string, unit: string, message: string) {
+  journalSeq++;
+  const us = Date.now() * 1000;
+  const entry = {
+    __CURSOR: `s=e2e;i=${journalSeq.toString(16)};b=boot;t=${us.toString(16)}`,
+    __REALTIME_TIMESTAMP: String(us),
+    _BOOT_ID: "boot",
+    _SYSTEMD_UNIT: unit,
+    PRIORITY: "6",
+    MESSAGE: message,
+  };
+  appendFileSync(join(tools, "journal.tsv"), `e2e\t${journalSeq}\t${us}\t${unit}\t${JSON.stringify(entry)}\n`);
+}
+
+// An admin adds a drain of the system log for every server, with a passkey,
+// and a line the journal writes arrives at the sink (ADR 0141 slice 4a).
+async function systemLogFlow(
+  page: Page,
+  dir: string,
+  shoot: (page: Page, name: string) => Promise<void>,
+  form: ReturnType<Page["getByRole"]>,
+  review: ReturnType<Page["getByRole"]>,
+  done: ReturnType<Page["getByRole"]>,
+  tools: string,
+) {
+  const received: string[] = [];
+  const labels: string[] = [];
+  const sink = createServer(
+    { key: readFileSync(join(dir, "key.pem")), cert: readFileSync(join(dir, "ca.pem")) },
+    (req, res) => {
+      if (req.method === "GET") {
+        res.writeHead(403).end();
+        return;
+      }
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        const body = JSON.parse(gunzipSync(Buffer.concat(chunks)).toString());
+        for (const stream of body.streams) {
+          labels.push(stream.stream.dockwell_source);
+          for (const row of stream.values) received.push(row[1]);
+        }
+        res.writeHead(204).end();
+      });
+    },
+  );
+  await new Promise<void>((ready) => sink.listen(0, "127.0.0.1", ready));
+  const address = sink.address();
+  if (!address || typeof address === "string") throw new Error("no journal receiver");
+  const drains = page.getByRole("region", { name: "Log and metric drains" }).locator(".drain-row");
+  try {
+    // A passkey in this browser, which applying the plan asks for: the
+    // stand signed in with a one-time link, which offers to add one.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("WebAuthn.enable", { enableUI: false });
+    await cdp.send("WebAuthn.addVirtualAuthenticator", {
+      options: {
+        protocol: "ctap2",
+        transport: "internal",
+        hasResidentKey: true,
+        hasUserVerification: true,
+        isUserVerified: true,
+        automaticPresenceSimulation: true,
+      },
+    });
+    await page.goto(new URL("/profile", page.url()).href);
+    await page.getByRole("button", { name: "Add passkey" }).first().click({ timeout: 15000 });
+    await page.getByRole("region", { name: "Passkeys" }).getByRole("listitem").nth(1).waitFor({ timeout: 15000 });
+
+    // Two drains a server: the JSON lines drain makes way.
+    await page.goto(new URL("/settings/integrations", page.url()).href);
+    await drains.filter({ hasText: "app-lines" }).getByRole("button", { name: "Manage" }).click();
+    await page.getByRole("dialog", { name: "app-lines", exact: true }).getByRole("button", { name: "Remove" }).click();
+    await review.getByRole("button", { name: /^Delete app-lines/ }).click({ timeout: 30000 });
+    await done.click({ timeout: 30000 });
+
+    await page.getByRole("button", { name: "Add drain", exact: true }).click({ timeout: 15000 });
+    await form.getByLabel("Connection name").fill("journal-store");
+    await form.getByLabel("Ingest URL").fill(`https://192.0.2.1:${address.port}/loki/api/v1/push`);
+    await form.getByLabel("Password or token").fill("stand-journal-key");
+    await form.getByLabel("Project").selectOption({ label: "Every project" });
+    await form.getByText("Check passed", { exact: true }).waitFor({ timeout: 15000 });
+    await form.getByRole("button", { name: "Review connection" }).click();
+    await review.getByRole("button", { name: /^Apply plan/ }).click({ timeout: 30000 });
+    await done.click({ timeout: 30000 });
+    await form.getByLabel("Name").fill("server-logs");
+    const apps = form.getByRole("switch", { name: /^App logs/ });
+    if (await apps.isChecked()) await apps.click();
+    const metrics = form.getByRole("switch", { name: /^Metrics/ });
+    if (await metrics.isChecked()) await metrics.click();
+    await form.getByRole("switch", { name: /^System log/ }).click();
+    await form.getByLabel("Servers").waitFor();
+    await form.getByText("Check passed", { exact: true }).waitFor({ timeout: 20000 });
+    await shoot(page, "drain-system-sheet");
+    // Access logs' options are under More: client addresses masked and no
+    // query strings by default. The stand runs no ingress, so it's left off.
+    await form.getByRole("switch", { name: /^Access logs/ }).click();
+    await form.getByText("More", { exact: true }).click();
+    if ((await form.getByLabel("Client addresses").inputValue()) !== "masked")
+      throw new Error("client addresses aren't masked by default");
+    if (await form.getByRole("switch", { name: /^Query strings/ }).isChecked())
+      throw new Error("query strings are sent by default");
+    await shoot(page, "drain-access-options");
+    await form.getByRole("switch", { name: /^Access logs/ }).click();
+    await form.getByRole("button", { name: "Review plan", exact: true }).click();
+    const plan = review.filter({ hasText: /Send the system log from / });
+    await plan.waitFor({ timeout: 30000 });
+    const words = await plan.innerText();
+    if (/(env|svc|srv|prj)_/.test(words) || !words.includes("1 server sends logs")) throw new Error(words);
+    await shoot(page, "drain-system-plan");
+    // Applying it asks the passkey, an admin's own change included.
+    await plan.getByRole("button", { name: /^Apply plan/ }).click();
+    await done.click({ timeout: 60000 });
+
+    await page.goto(new URL("/settings/integrations", page.url()).href);
+    const row = drains.filter({ hasText: "server-logs" });
+    await row.getByText("Sending", { exact: true }).waitFor({ timeout: 75000 });
+    // The drain starts from now: a line written after its first read arrives.
+    for (let i = 0; i < 150 && !received.some((line) => line.includes("journal-e2e")); i++) {
+      if (i % 10 === 0) journal(tools, "cron.service", `journal-e2e ran the hourly jobs ${i}`);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    if (!received.some((line) => line.includes("journal-e2e")))
+      throw new Error(`no journal line at the sink (${received.length} lines)`);
+    if (!labels.includes("journal")) throw new Error(`the journal's lines came labelled ${labels.join(", ")}`);
+    await shoot(page, "drain-system-row");
+  } finally {
+    sink.closeAllConnections();
+    sink.close();
+  }
+}
+
 // Presentation fixtures for states the TLS stand cannot safely induce,
 // e.g. a lost checkpoint. Keep these downstream of all delivery assertions.
 async function healthShots(page: Page, shoot: (page: Page, name: string) => Promise<void>) {
@@ -399,6 +578,10 @@ async function healthShots(page: Page, shoot: (page: Page, name: string) => Prom
     "lost",
     "skew",
     "syslog",
+    "journal_gap",
+    "no_journal",
+    "no_ingress",
+    "unmanaged_limit",
   ]) {
     const spec = Buffer.concat([bytes(1, "log-store"), bytes(3, allow), number(6, Number(code === "paused"))]);
     // The metric states ride on a sending status: the metrics' own code

@@ -33,6 +33,7 @@ import (
 	"github.com/dockwell/dockwell/internal/agent/logs"
 	"github.com/dockwell/dockwell/internal/agent/pageout"
 	"github.com/dockwell/dockwell/internal/agent/sampling"
+	"github.com/dockwell/dockwell/internal/agent/system"
 	"github.com/dockwell/dockwell/internal/delivery"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/drain"
@@ -52,6 +53,28 @@ type drainManager struct {
 	panel             *logs.Reader
 	health            HealthReporter
 	samples           *sampling.Loop
+	// system reads the journal and /var/log/messages, and access turns the
+	// ingress's access log on and off, for a server's own sources.
+	system *system.Reader
+	access AccessLogs
+	// accessFile is the access log, while a drain here has it on, and
+	// accessAt when the ingress last said so. accessMarked says a drain
+	// turned it on, as the mark on disk says across a restart.
+	accessMu     sync.Mutex
+	accessFile   string
+	accessAt     time.Time
+	accessMarked bool
+	// accessWanted says a grant here sends the access log; accessRetry turns
+	// it off again later, after a cleanup that failed.
+	accessWanted bool
+	accessRetry  *time.Timer
+	// released is the record of releases while a grant reads strangers
+	// (readStrangers), and started when this agent started, its floor when
+	// it can't be read.
+	touchMu        sync.Mutex
+	released       *releasedRecord
+	readsStrangers bool
+	started        int64
 
 	mu          sync.Mutex
 	allowed     map[string]bool
@@ -127,6 +150,9 @@ type drainSnapshot struct {
 	// mean, as Datadog's, syslog's and JSON lines' are, which it would read
 	// in More. It reads Grants and More alone.
 	Third []drain.Grant `json:",omitempty"`
+	// Fourth holds the grants of a server's own sources, which an agent from
+	// before slice 4a can't send: it reads Grants, More and Third alone.
+	Fourth []drain.Grant `json:",omitempty"`
 }
 
 func newDrains(ctx context.Context, cfg Config) *drainManager {
@@ -134,7 +160,7 @@ func newDrains(ctx context.Context, cfg Config) *drainManager {
 	if !ok || cfg.Docker == nil || cfg.RunControl == nil || cfg.Dir == "" {
 		return nil
 	}
-	d := &drainManager{ctx: ctx, dir: cfg.Dir, server: cfg.Identity.ServerID, host: cfg.Identity.ServerName, control: cfg.Identity.URL, docker: cfg.Docker, store: cache, health: cfg.Health, samples: cfg.samples}
+	d := &drainManager{ctx: ctx, dir: cfg.Dir, server: cfg.Identity.ServerID, host: cfg.Identity.ServerName, control: cfg.Identity.URL, docker: cfg.Docker, store: cache, health: cfg.Health, samples: cfg.samples, system: cfg.System, access: cfg.AccessLogs}
 	d.meshReady = cfg.Mesh == nil
 	d.run = rand.Text()
 	if cfg.samples != nil {
@@ -147,22 +173,34 @@ func newDrains(ctx context.Context, cfg Config) *drainManager {
 		d.archive = rd.Archive
 		rd.Archive.Bind = d.archiveBinding
 	}
+	d.started = time.Now().UnixNano()
+	d.boot(cfg.Mesh != nil)
+	return d
+}
+
+// boot takes up what the agent's disk holds as it starts: the grants, while
+// they last, and the access log as they want it, which a grant that expired
+// while the agent was down leaves to turn off (ADR 0141 slice 4a).
+func (d *drainManager) boot(mesh bool) {
+	if _, err := os.Stat(d.path("access")); err == nil {
+		d.accessMarked = true
+	}
+	defer d.reconcileAccess()
 	if _, err := os.Stat(d.path("")); errors.Is(err, os.ErrNotExist) {
 		d.empty = true
-		return d
+		return
 	}
 	var snap drainSnapshot
 	if d.loadSnapshot(&snap) == nil {
 		if snap.Expires > time.Now().Unix() {
-			if cfg.Mesh != nil {
-				d.meshReady = cache.OpenLocal(d.path("mesh"), "mesh", d.server, &d.mesh) == nil
+			if mesh {
+				d.meshReady = d.store.OpenLocal(d.path("mesh"), "mesh", d.server, &d.mesh) == nil
 			}
 			_ = d.install(snap)
 		} else {
 			d.removeSnapshot()
 		}
 	}
-	return d
 }
 func (d *drainManager) path(name string) string { return filepath.Join(d.dir, "drains", name) }
 
@@ -192,10 +230,14 @@ func (d *drainManager) changeBinding(change func() error) error {
 
 // slice is the first slice whose agent sends a grant as it means: 1 for
 // container logs alone to OTLP over HTTP or Loki, 2 for metrics or gRPC, 3
-// for Datadog, syslog and JSON lines. A grant goes in the part of the grant
+// for Datadog, syslog and JSON lines, 4 for a server's own sources (slice 4a),
+// whatever it sends them to. A grant goes in the part of the grant
 // file the agents of its slice read, so a downgraded agent sends nothing it
 // shouldn't.
 func slice(g drain.Grant) int {
+	if drain.OnServers(g.Spec.GetSources()) {
+		return 4
+	}
 	c := g.Connection
 	if c.GetDatadog() != nil || c.GetSyslog() != nil || c.GetHttpsJson() != nil {
 		return 3
@@ -214,16 +256,18 @@ var stopSnapshotWrite func() bool
 // not at all: the compatible ones in Grants, which an agent from before
 // slice 2 reads, and the rest in More, which it passes over.
 func (d *drainManager) saveSnapshot(snap drainSnapshot) error {
-	all := slices.Concat(snap.Grants, snap.More, snap.Third)
-	snap.Grants, snap.More, snap.Third = nil, nil, nil
+	all := slices.Concat(snap.Grants, snap.More, snap.Third, snap.Fourth)
+	snap.Grants, snap.More, snap.Third, snap.Fourth = nil, nil, nil, nil
 	for _, g := range all {
 		switch slice(g) {
 		case 1:
 			snap.Grants = append(snap.Grants, g)
 		case 2:
 			snap.More = append(snap.More, g)
-		default:
+		case 3:
 			snap.Third = append(snap.Third, g)
+		default:
+			snap.Fourth = append(snap.Fourth, g)
 		}
 	}
 	if stopSnapshotWrite != nil && stopSnapshotWrite() {
@@ -238,7 +282,7 @@ func (d *drainManager) loadSnapshot(snap *drainSnapshot) error {
 	if err := d.store.OpenLocal(d.path("grant"), "grant", d.server, &got); err != nil {
 		return err
 	}
-	got.Grants, got.More, got.Third = slices.Concat(got.Grants, got.More, got.Third), nil, nil
+	got.Grants, got.More, got.Third, got.Fourth = slices.Concat(got.Grants, got.More, got.Third, got.Fourth), nil, nil, nil
 	*snap = got
 	return nil
 }
@@ -336,6 +380,12 @@ func (d *drainManager) close() {
 		d.kept = nil
 	}
 	d.stopWorkers()
+	d.accessMu.Lock()
+	if d.accessRetry != nil {
+		d.accessRetry.Stop()
+		d.accessRetry = nil
+	}
+	d.accessMu.Unlock()
 }
 
 // Workers release their own batches. The shared reader and compressor
@@ -377,10 +427,13 @@ func (d *drainManager) grant(key *delivery.Key, g *a.DrainGrant) error {
 		}
 		entry := drain.Grant{ID: id, Spec: &r.DrainSpec{}, Connection: &r.ConnectionSpec{}, Legacy: values["legacy"] == "true"}
 		// spec2 holds a grant an agent before slice 2 can't send as meant,
-		// such as metrics, and spec3 one an agent before slice 3 can't, such
-		// as Datadog: such an agent finds no spec it reads and refuses the
-		// grant.
-		spec := values["spec3"]
+		// such as metrics, spec3 one an agent before slice 3 can't, such as
+		// Datadog, and spec4 one of a server's own sources: such an agent
+		// finds no spec it reads and refuses the grant.
+		spec := values["spec4"]
+		if spec == "" {
+			spec = values["spec3"]
+		}
 		if spec == "" {
 			spec = values["spec2"]
 		}
@@ -412,6 +465,12 @@ func (d *drainManager) install(snap drainSnapshot) (installErr error) {
 	if len(snap.Grants) > 0 {
 		defer pageout.Hold()()
 	}
+	// The access log is on only while a drain here sends it, and the record
+	// of releases kept only while one reads strangers.
+	d.wantAccess(wantsAccess(snap.Grants, d.server))
+	d.readStrangers(slices.ContainsFunc(snap.Grants, func(g drain.Grant) bool {
+		return granted(g.Spec, d.server, drain.SourceUnmanagedLogs)
+	}))
 	// An empty replacement is also sent to servers that have never had a
 	// drain. A probe still needs the control exclusions. After a restart,
 	// leftover cursors or history must be forgotten even without a grant.
@@ -432,6 +491,7 @@ func (d *drainManager) install(snap drainSnapshot) (installErr error) {
 	gen := d.generation
 	defer func() {
 		if installErr != nil {
+			d.wantAccess(false)
 			d.stopWorkers()
 			d.drainRuntime = nil
 			d.keepOnly(snap.Grants)
@@ -501,9 +561,13 @@ func (d *drainManager) install(snap drainSnapshot) (installErr error) {
 	}
 	d.share, d.granted = drain.Share(shapes), len(snap.Grants) > 0
 	for _, g := range snap.Grants {
-		// Masking history and log reading are for drains of logs alone.
-		if !drain.Logs(g.Spec.GetSources()) {
+		// Masking history and log reading are for drains of logs alone, and
+		// masking for container logs alone.
+		if !drain.Reads(g.Spec.GetSources()) {
 			d.metricsOnly[g.ID] = true
+			continue
+		}
+		if !drain.Logs(g.Spec.GetSources()) {
 			continue
 		}
 		for _, allow := range g.Spec.GetAllow() {
@@ -596,6 +660,8 @@ func (d *drainManager) renew(snap drainSnapshot, gen uint64) error {
 		}
 		d.stopWorkers()
 		d.removeSnapshot()
+		// Nothing reads the access log once the grant is gone.
+		d.wantAccess(false)
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.allowed = nil
@@ -887,7 +953,7 @@ func (d *drainManager) checked(spec *r.ConnectionSpec, result *a.DrainCheckResul
 		if !proto.Equal(spec, g.Connection) || result.GetPrivate() && !g.Spec.GetPrivateDestination() {
 			continue
 		}
-		if drain.Logs(g.Spec.GetSources()) && !withLogs || drain.Metrics(g.Spec.GetSources()) && !withMetrics {
+		if drain.Reads(g.Spec.GetSources()) && !withLogs || drain.Metrics(g.Spec.GetSources()) && !withMetrics {
 			continue
 		}
 		if !d.stopped(g) && !d.legacyStop(g) {

@@ -47,15 +47,31 @@ func (Type) Validate(m proto.Message) error {
 	}
 	// Kept in one order, so an unchanged drain plans nothing.
 	var sources []string
-	for _, known := range []string{drain.SourceLogs, drain.SourceContainerMetrics, drain.SourceHostMetrics} {
+	for _, known := range drain.AllSources {
 		if slices.Contains(d.GetSources(), known) {
 			sources = append(sources, known)
 		}
 	}
 	if len(sources) != len(slices.Compact(slices.Sorted(slices.Values(d.GetSources())))) {
-		return errors.New("choose container logs, container metrics or host metrics to send")
+		return errors.New("choose what to send: container logs or metrics, host metrics, Dockwell's own logs, the system log, containers Dockwell didn't make or access logs")
 	}
 	d.Sources = sources
+	// The access log's options, with their defaults (ADR 0141 section 2),
+	// and none on a drain that sends no access log, which plans as before.
+	switch d.GetClientAddresses() {
+	case "", drain.AddressesMasked, drain.AddressesFull:
+	default:
+		return errors.New("client addresses are masked or full")
+	}
+	switch {
+	case !slices.Contains(sources, drain.SourceAccessLogs):
+		d.QueryStrings, d.ClientAddresses = false, ""
+	case d.GetClientAddresses() == "":
+		d.ClientAddresses = drain.AddressesMasked
+	}
+	if !drain.OnServers(sources) {
+		d.Servers, d.ServerSelector = nil, ""
+	}
 	if d.GetMinLevel() == "" {
 		d.MinLevel = "info"
 	}

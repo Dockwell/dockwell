@@ -66,7 +66,8 @@ func TestDrainDatadogLinesExpireDuringARetry(t *testing.T) {
 	defer b.Close()
 	b.ResetFor(g.Connection, false)
 	now := time.Now()
-	// The first ages past 18 hours during the one-second wait; the others don't.
+	frozen(&x, now)
+	// The first ages past 18 hours during the wait; the others don't.
 	times := []int64{now.Add(-drain.DatadogLogAge + 400*time.Millisecond).UnixNano(), now.Add(-time.Hour).UnixNano(), now.UnixNano()}
 	var positions []batched
 	for i, at := range times {

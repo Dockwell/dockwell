@@ -24,7 +24,7 @@ import { availableParallelism, loadavg, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright-core";
-import { drainsFlow } from "./drains-flow.ts";
+import { drainsFlow, drainTools } from "./drains-flow.ts";
 
 import { describePages, watchBrowser } from "./report.ts";
 import { atWidth, LONG_HOSTNAME } from "./sheets.ts";
@@ -46,6 +46,8 @@ const origin = `http://localhost:${port}`;
 const load = `http://127.0.0.1:${loadPort}`;
 const data = mkdtempSync(join(tmpdir(), "dockwell-logs-"));
 const socketDir = mkdtempSync(join(tmpdir(), "dw-"));
+// The drains' stand-ins for the server's journal (ADR 0141 slice 4a).
+const tools = values.drains ? drainTools() : undefined;
 
 const kids: ChildProcess[] = [];
 let browser: Browser | undefined;
@@ -84,6 +86,7 @@ function env(): NodeJS.ProcessEnv {
     DOCKWELL_DATA_DIR: data,
     DOCKWELL_LOG_FORMAT: "text",
     USER: "mira",
+    ...(tools ? { DOCKWELL_TEST_TOOLS: tools } : {}),
   };
 }
 
@@ -470,7 +473,7 @@ async function main() {
   await page.goto(url);
   await page.getByRole("heading", { name: "No logs yet" }).waitFor({ timeout: 15_000 });
   if (values.drains) {
-    await drainsFlow(page, resolve(bin, ".."), post, shoot, !!shots);
+    await drainsFlow(page, resolve(bin, ".."), post, shoot, !!shots, tools);
     return;
   }
   await shoot(page, "empty");
@@ -1209,6 +1212,7 @@ async function finish(code: number) {
   await sleep(200);
   rmSync(data, { recursive: true, force: true });
   rmSync(socketDir, { recursive: true, force: true });
+  if (tools) rmSync(tools, { recursive: true, force: true });
   process.exit(code);
 }
 

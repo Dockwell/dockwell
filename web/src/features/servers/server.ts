@@ -6,6 +6,7 @@ import { type Status, useUIStrings } from "@dockwell/ui";
 import { useLingui } from "@lingui/react/macro";
 
 import { useTimeWords } from "../../lib/time";
+import { labelTexts } from "./labels";
 import { publicAddressOf } from "./network";
 import type { FleetState } from "./useFleet";
 
@@ -123,6 +124,8 @@ export interface ServerSummary {
   architecture?: string;
   /** Its OS, such as alpine, where its agent has said, for the commands its service manager takes. */
   osId?: string;
+  /** Its labels as key:value, by key, as a selector names them (ADR 0091). */
+  labels?: readonly string[];
 }
 
 /**
@@ -199,6 +202,7 @@ function summaries(servers: readonly Server[], prev: readonly ServerSummary[] | 
       ...(server.controlServer ? { control: true } : {}),
       ...(server.inventory?.architecture ? { architecture: server.inventory.architecture } : {}),
       ...(server.inventory?.osId ? { osId: server.inventory.osId } : {}),
+      ...(Object.keys(server.labels).length ? { labels: labelTexts(server.labels) } : {}),
     };
     const old = prev?.[i];
     return old && sameSummary(old, summary) ? old : summary;
@@ -218,6 +222,7 @@ function sameSummary(a: ServerSummary, b: ServerSummary): boolean {
     a.strained === b.strained &&
     a.architecture === b.architecture &&
     a.osId === b.osId &&
+    (a.labels ?? []).join(" ") === (b.labels ?? []).join(" ") &&
     a.lent?.[0] === b.lent?.[0] &&
     a.lent?.[1] === b.lent?.[1] &&
     a.control === b.control

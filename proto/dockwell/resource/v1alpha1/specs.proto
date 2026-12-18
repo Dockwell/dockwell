@@ -3683,6 +3683,34 @@ message DrainSpec {
   // Drain revision that began this uninterrupted run of metrics. A server
   // whose metric position is from another counts no minutes lost.
   int64 metrics_revision = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Ingress access logs: send each request's query string, which is left off
+  // by default. Caddy's key, code and state are filtered whatever this says.
+  bool query_strings = 12;
+  // Ingress access logs: "masked" (the default) sends a client's address cut
+  // to its /24 or /48, and "full" sends it whole.
+  string client_addresses = 13;
+  // The servers whose own sources the drain reads: Dockwell's own logs, the
+  // system log, containers Dockwell didn't make and ingress access logs. The
+  // plan resolves server_selector to them; only these are read.
+  repeated DrainServer servers = 14;
+  // The label selector the servers were picked by, as ADR 0091 writes one;
+  // empty for servers named one by one. A server that leaves it puts the
+  // drain on hold until a new plan.
+  string server_selector = 15;
+}
+
+// DrainServer is a server a drain reads its own sources on, as the plan
+// resolved it.
+message DrainServer {
+  string server = 1;
+  string name = 2;
+  // Drain revision that began each source's uninterrupted authorization on
+  // this server, by source: a source turned off and on again, or a server
+  // added, starts a run of its own, read from then.
+  map<string, int64> source_approvals = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // The revision of the server's labels the plan read, for a selector: a
+  // server that left the selector since holds the drain, even back in it.
+  int64 host_revision = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // DrainAllow identifies a service and the placement reviewed in a plan.

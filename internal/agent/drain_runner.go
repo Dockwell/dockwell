@@ -43,6 +43,9 @@ type drainCursor struct {
 	Service  string
 	Position logs.Position
 	Counts   *v.DrainCounts
+	// From is when this position began: a stranger's is read on only while
+	// it hasn't been Dockwell's since (exportRun.eligible).
+	From int64 `json:",omitempty"`
 }
 type drainCheckpoint struct {
 	From     int64
@@ -84,6 +87,15 @@ func (p *drainCheckpoint) save(path string) error {
 }
 
 func (p *drainCheckpoint) load(path string, g drain.Grant) error {
+	if err := p.open(path, g); err != nil {
+		return err
+	}
+	return p.save(path)
+}
+
+// open reads a drain's positions and its grants' times, for the caller to
+// save with what it adds: the grant and its first positions in one write.
+func (p *drainCheckpoint) open(path string, g drain.Grant) error {
 	now := time.Now().UnixNano()
 	f, err := os.Open(path) //nolint:gosec // server-issued drain ID
 	switch {
@@ -107,14 +119,29 @@ func (p *drainCheckpoint) load(path string, g drain.Grant) error {
 	// Only an uninterrupted authorization can resume from its old cursor.
 	approval := make(map[string]int64, len(g.Spec.GetAllow()))
 	since := make(map[string]int64, len(g.Spec.GetAllow()))
-	for _, a := range g.Spec.GetAllow() {
-		service := a.GetService()
-		approval[service] = a.GetApprovalRevision()
+	authorize := func(service string, revision int64) {
+		approval[service] = revision
 		at := p.Since[service]
-		if at <= 0 || p.Approval[service] != approval[service] {
+		if at <= 0 || p.Approval[service] != revision {
 			at = now
 		}
 		since[service] = at
+	}
+	// A service is read for app logs alone: its allowlist serves metrics too.
+	if drain.Logs(g.Spec.GetSources()) {
+		for _, a := range g.Spec.GetAllow() {
+			authorize(a.GetService(), a.GetApprovalRevision())
+		}
+	}
+	// A server's own sources each have a run of their own: the grant names
+	// this server alone, with the revision that began each source's run. A
+	// source with none isn't granted.
+	for _, s := range g.Spec.GetServers() {
+		for _, src := range drain.ServerSources(g.Spec.GetSources()) {
+			if revision := s.GetSourceApprovals()[src]; revision > 0 {
+				authorize(drain.ServerKey(src), revision)
+			}
+		}
 	}
 	for id, cur := range p.Sources {
 		if cur == nil || since[cur.Service] == 0 || p.Since[cur.Service] <= 0 || p.Approval[cur.Service] != approval[cur.Service] {
@@ -122,7 +149,7 @@ func (p *drainCheckpoint) load(path string, g drain.Grant) error {
 		}
 	}
 	p.Since, p.Approval = since, approval
-	return p.save(path)
+	return nil
 }
 
 type exportRun struct {
@@ -140,13 +167,44 @@ type exportRun struct {
 	lastLag   int64
 	growing   bool
 	gapUntil  time.Time
-	live      []string
-	kept      []string
+	// gapCode is the gap that's shown while gapUntil lasts: a source's lines
+	// lost to rotation, or a journal vacuumed before they were sent.
+	gapCode string
+	// quiet is when each quiet journal source is read again.
+	quiet map[string]time.Time
+	live  []string
+	kept  []string
 	// written is syslog's last batch written: its source and the times of
 	// its first and last records. A connection that drops after it can't
 	// say whether it arrived (ADR 0141 section 5).
 	written                *drainCursor
 	writtenFrom, writtenTo int64
+	// sending is the source the batch being delivered was read from, for
+	// gate A at each attempt.
+	sending *drainSource
+	// clock is the time an endpoint's time limits are checked by, and pause
+	// a retry's wait: time.Now and a sleep, or a test's.
+	clock func() time.Time
+	pause func(context.Context, time.Duration) bool
+	// opened is when this run opened its checkpoint: a grant written then is
+	// written with its sources' first positions.
+	opened int64
+}
+
+// now is the time the endpoint's time limits are checked by.
+func (x *exportRun) now() time.Time {
+	if x.clock != nil {
+		return x.clock()
+	}
+	return time.Now()
+}
+
+// wait waits out a retry, or reports the run stopped.
+func (x *exportRun) wait(ctx context.Context, d time.Duration) bool {
+	if x.pause != nil {
+		return x.pause(ctx, d)
+	}
+	return sleep(ctx, d)
 }
 
 // A complete inventory includes authenticated kept logs. Keep an archived
@@ -164,8 +222,9 @@ func (x *exportRun) inventory(sources []drainSource, seen drainInventory) error 
 	}
 	before := len(x.p.Sources)
 	for id, cur := range x.p.Sources {
-		// A syslog batch's source is kept while a gap may still land on it.
-		if cur == x.written {
+		// A syslog batch's source is kept while a gap may still land on it,
+		// and a server's own source while it's granted, as load says.
+		if cur == x.written || strings.HasPrefix(id, "server:") {
 			continue
 		}
 		if !seen.live[id] && !seen.archived[id[:min(12, len(id))]] {
@@ -182,7 +241,13 @@ func (x *exportRun) cursor(src drainSource) *drainCursor {
 	if cur := x.p.Sources[src.Container]; cur != nil {
 		return cur
 	}
-	cur := &drainCursor{Service: src.Service, Position: logs.Position{Identity: drain.Identity{Time: x.p.Since[src.Service]}}, Counts: &v.DrainCounts{Service: src.Service}}
+	// Gate C: a position begins at its grant, or a stranger's at its last
+	// release; a server source's was made with its grant (prepare).
+	pos := logs.Position{Identity: drain.Identity{Time: x.p.Since[src.Service]}}
+	if src.kind != "" {
+		pos = x.startOf(src, "")
+	}
+	cur := &drainCursor{Service: src.Service, Position: pos, Counts: &v.DrainCounts{Service: src.Service}, From: time.Now().UnixNano()}
 	x.p.Sources[src.Container] = cur
 	return cur
 }
@@ -198,11 +263,11 @@ func (x *exportRun) startKept(service string) {
 
 func (x *exportRun) status(code string) {
 	now := time.Now()
-	if code == "gap" {
-		x.gapUntil = now.Add(12 * time.Minute)
+	if code == "gap" || code == "journal_gap" {
+		x.gapUntil, x.gapCode = now.Add(12*time.Minute), code
 	}
 	if code == "sending" && now.Before(x.gapUntil) {
-		code = "gap"
+		code = x.gapCode
 	}
 	if x.behind == 0 {
 		x.growing = false
@@ -247,14 +312,20 @@ func release(shared *sync.Mutex, held *bool, stopMetrics func()) {
 }
 
 func (d *drainManager) runDrain(ctx context.Context, g drain.Grant) {
-	d.export(ctx, g, drain.ClientFor(g.Connection, d.policy().Dialer(g.Spec.GetPrivateDestination())))
+	d.export(ctx, g, drainClient(d, g))
+}
+
+// drainClient is the client a drain sends with, through the destination
+// policy; a test of the worker's lifecycle gives its own receiver's.
+var drainClient = func(d *drainManager, g drain.Grant) *http.Client {
+	return drain.ClientFor(g.Connection, d.policy().Dialer(g.Spec.GetPrivateDestination()))
 }
 
 func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.Client) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	x := exportRun{d: d, g: g, path: d.path(g.ID + ".pos"), lastWrite: time.Now(), stop: cancel}
-	logsOn := drain.Logs(g.Spec.GetSources())
+	x := exportRun{d: d, g: g, path: d.path(g.ID + ".pos"), lastWrite: time.Now(), stop: cancel, quiet: map[string]time.Time{}}
+	logsOn := drain.Reads(g.Spec.GetSources())
 	if d.stopped(g) {
 		x.status("key")
 		return
@@ -267,7 +338,14 @@ func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.C
 			return
 		}
 		defer d.memory.Give(checkpointBytes)
-		if x.p.load(x.path, g) != nil {
+		// Gate C: the grant and its sources' first positions are one write.
+		x.opened = time.Now().UnixNano()
+		if x.p.open(x.path, g) != nil {
+			x.status("checkpoint")
+			return
+		}
+		x.prepare(ctx)
+		if x.p.save(x.path) != nil {
 			x.status("checkpoint")
 			return
 		}
@@ -333,13 +411,17 @@ func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.C
 			x.status("checkpoint")
 			return
 		}
-		info, err := d.docker.Info(ctx)
-		if err != nil {
-			x.status("docker")
-			if !sleep(ctx, 5*time.Second) {
-				return
+		// Docker's data root, for containers' files: a drain of a server's
+		// own sources alone asks Docker nothing.
+		info := &docker.Info{}
+		if slices.ContainsFunc(sources, func(src drainSource) bool { return src.kind == "" || src.kind == drain.SourceUnmanagedLogs }) {
+			if info, err = d.docker.Info(ctx); err != nil {
+				x.status("docker")
+				if !sleep(ctx, 5*time.Second) {
+					return
+				}
+				continue
 			}
-			continue
 		}
 		start := time.Now()
 		x.failed = code
@@ -384,7 +466,11 @@ func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.C
 			if batch.Len() > 0 {
 				x.bytes = int64(n)
 				x.behind = max(0, time.Now().Unix()-positions[0].at/int64(time.Second))
-				if !x.deliver(ctx, cur, batch, positions, 0, batch.Len(), true) {
+				// Gate A is asked at every attempt deliver makes.
+				x.sending = src
+				ok := x.deliver(ctx, cur, batch, positions, 0, batch.Len(), true)
+				x.sending = nil
+				if !ok {
 					return
 				}
 				x.bytes = 0
@@ -445,7 +531,7 @@ func (x *exportRun) nextExpired(positions []batched) int {
 	if x.g.Connection.GetDatadog() == nil {
 		return -1
 	}
-	oldest := time.Now().Add(-drain.DatadogLogAge).UnixNano()
+	oldest := x.now().Add(-drain.DatadogLogAge).UnixNano()
 	for i := range positions {
 		if positions[i].at < oldest {
 			return i
@@ -460,7 +546,7 @@ func (x *exportRun) expired(positions []batched) int {
 	if x.g.Connection.GetDatadog() == nil {
 		return 0
 	}
-	oldest := time.Now().Add(-drain.DatadogLogAge).UnixNano()
+	oldest := x.now().Add(-drain.DatadogLogAge).UnixNano()
 	n := 0
 	for n < len(positions) && positions[n].at < oldest {
 		n++
@@ -480,30 +566,48 @@ func (x *exportRun) saveFiltered(now time.Time) error {
 }
 
 func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCursor, root string, quota int, batch *drain.Batch, positions *[]batched) (int, string) {
-	// Match one source at a time. The 512 KiB matcher is built from
-	// at most 256 KiB each of sealed, decrypted and decoded history.
-	const masking = drain.MaskingBytes
-	if !x.d.memory.Take(masking) {
-		return 0, "limit"
+	if src.kind != "" && src.kind != drain.SourceUnmanagedLogs {
+		return x.collectServer(ctx, src, cur, quota, batch, positions)
 	}
-	matcher, err := x.d.matcher(src.drainBinding)
-	// The sealed and decrypted input buffers have left scope. Only the
-	// decoded strings and matcher overlap the reader.
-	x.d.memory.Give(512 << 10)
-	defer x.d.memory.Give(masking - (512 << 10))
-	if err != nil {
-		return 0, "mask"
+	if !x.sendable(src, cur) {
+		// Dockwell's now, or since this position began: never read on.
+		if x.forget(src) != nil {
+			return 0, "checkpoint"
+		}
+		return 0, ""
 	}
-	instance := drain.Instance(x.g.Spec.GetReplicaKey(), src.Service, x.d.server, src.Replica)
+	var matcher *drain.Masker
+	var err error
+	instance, revision, project, environment, source := drain.Instance(x.g.Spec.GetReplicaKey(), src.Service, x.d.server, src.Replica), replica(src.Revision), src.allow.GetProjectName(), src.allow.GetEnvironmentName(), ""
+	if src.kind == drain.SourceUnmanagedLogs {
+		// Dockwell knows none of a stranger's secrets: nothing is masked,
+		// as the plan and the sheet say. It's no service's replica.
+		matcher, _ = drain.NewMasker(nil)
+		instance, revision, source = "", "", drain.SourceUnmanagedLogs
+	} else {
+		// Match one source at a time. The 512 KiB matcher is built from
+		// at most 256 KiB each of sealed, decrypted and decoded history.
+		const masking = drain.MaskingBytes
+		if !x.d.memory.Take(masking) {
+			return 0, "limit"
+		}
+		matcher, err = x.d.matcher(src.drainBinding)
+		// The sealed and decrypted input buffers have left scope. Only the
+		// decoded strings and matcher overlap the reader.
+		x.d.memory.Give(512 << 10)
+		defer x.d.memory.Give(masking - (512 << 10))
+		if err != nil {
+			return 0, "mask"
+		}
+	}
 	var size int
-	levels := []string{"trace", "debug", "info", "warn", "error", "fatal"}
 	minimum := slices.Index(levels, x.g.Spec.GetMinLevel())
 	start := time.Now()
 	// Datadog takes lines up to 18 hours old: an older one is dropped as
 	// TOO_OLD, counted, before it's sent (ADR 0141 section 5).
 	oldest := int64(math.MinInt64)
 	if x.g.Connection.GetDatadog() != nil {
-		oldest = start.Add(-drain.DatadogLogAge).UnixNano()
+		oldest = x.now().Add(-drain.DatadogLogAge).UnixNano()
 	}
 	each := func(line logs.ExportLine) bool {
 		if ctx.Err() != nil {
@@ -534,7 +638,7 @@ func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCurs
 		case line.Time < oldest:
 			tooOld = 1
 		default:
-			rec := drain.Record{At: line.Time, Level: levels[level], Text: text, Stream: line.Stream, Replica: instance, Revision: replica(src.Revision), Container: src.Container, Name: src.Name, Image: src.Image, UID: line.UID(src.Container), Service: src.Name, Project: src.allow.GetProjectName(), Environment: src.allow.GetEnvironmentName(), Host: x.d.host}
+			rec := drain.Record{At: line.Time, Level: levels[level], Text: text, Stream: line.Stream, Replica: instance, Revision: revision, Container: src.Container, Name: src.Name, Image: src.Image, UID: line.UID(src.Container), Service: src.Name, Project: project, Environment: environment, Host: x.d.host, Source: source}
 			if !batch.Append(rec) {
 				return false
 			}
@@ -653,6 +757,16 @@ func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCurs
 func (x *exportRun) deliver(ctx context.Context, cur *drainCursor, b *drain.Batch, positions []batched, lo, hi int, split bool) bool {
 	first := lo
 	for attempt := 0; ctx.Err() == nil; attempt++ {
+		// Gate A, at every attempt: the first, each retry and each half of
+		// a split. What a source may no longer send goes, unsent, with its
+		// position; it starts again by startOf.
+		if x.sending != nil && !x.sendable(*x.sending, cur) {
+			if x.forget(*x.sending) != nil {
+				x.status("checkpoint")
+				return false
+			}
+			return true
+		}
 		// Datadog's 18 hours are checked before every attempt, by each
 		// record's own time, as a retry's wait can take a line past them:
 		// what has expired is dropped, and counted with the rest once the
@@ -708,7 +822,7 @@ func (x *exportRun) deliver(ctx context.Context, cur *drainCursor, b *drain.Batc
 		if result.Retry {
 			x.behind = max(0, time.Now().Unix()-positions[lo].at/int64(time.Second))
 			x.status(result.Code)
-			if !sleep(ctx, result.Wait) {
+			if !x.wait(ctx, result.Wait) {
 				return false
 			}
 			continue

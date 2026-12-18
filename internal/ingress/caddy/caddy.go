@@ -189,6 +189,8 @@ type Caddy struct {
 	// changed isn't written again each minute.
 	goodMu sync.Mutex
 	good   []byte
+	// sawRead, set by a test, hears each read of the admin API and its size.
+	sawRead func(path string, n int)
 }
 
 var _ ingress.Proxy = (*Caddy)(nil)
@@ -335,6 +337,9 @@ func (c *Caddy) call(ctx context.Context, method, path string, body []byte, head
 	}
 	defer res.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(res.Body, maxConfigFile))
+	if c.sawRead != nil && method == http.MethodGet {
+		c.sawRead(path, len(b))
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, "", ctx.Err()
@@ -343,6 +348,42 @@ func (c *Caddy) call(ctx context.Context, method, path string, body []byte, head
 	}
 	if res.StatusCode >= 300 {
 		return nil, "", &adminError{Status: res.StatusCode, Message: errorOf(b)}
+	}
+	return b, res.Header.Get("Etag"), nil
+}
+
+// callAtMost reads what the admin API answers a GET with, at most limit bytes
+// of it: more is an error, never a part read as the whole.
+func (c *Caddy) callAtMost(ctx context.Context, method, path string, limit int64) ([]byte, string, error) {
+	wait := c.AdminWait
+	if wait == 0 {
+		wait = adminWait
+	}
+	bounded, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	req, err := http.NewRequestWithContext(bounded, method, "http://dockwell"+path, http.NoBody)
+	if err != nil {
+		return nil, "", err
+	}
+	res, err := c.client().Do(req)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, "", ctx.Err()
+		}
+		return nil, "", fmt.Errorf("%w: %w", errDown, err)
+	}
+	defer res.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if c.sawRead != nil {
+		c.sawRead(path, len(b))
+	}
+	switch {
+	case err != nil:
+		return nil, "", fmt.Errorf("%w: %w", errDown, err)
+	case res.StatusCode >= 300:
+		return nil, "", &adminError{Status: res.StatusCode, Message: errorOf(b)}
+	case int64(len(b)) > limit:
+		return nil, "", fmt.Errorf("caddy's %s is past %d bytes, more than Dockwell writes there", path, limit)
 	}
 	return b, res.Header.Get("Etag"), nil
 }
@@ -539,6 +580,10 @@ type handler struct {
 	HandleResponse []responseHandler `json:"handle_response,omitempty"`
 	// Request is a headers handler's: what it changes of the request (unclaimed).
 	Request *headerOps `json:"request,omitempty"`
+	// Key and Value are a log_append's: what it adds to a request's access log
+	// line (upstreamStep).
+	Key   string `json:"key,omitempty"`
+	Value string `json:"value,omitempty"`
 }
 
 // rewrite is what a reverse_proxy asks its upstream in place of the request.
@@ -2102,6 +2147,8 @@ func readRoute(raw json.RawMessage) (ingress.Route, bool) {
 		return ingress.Route{}, false
 	}
 	out := ingress.Route{ID: id}
+	// The upstream step is what every route has, wherever a version put it.
+	raw, _ = withoutUpstream(raw)
 	raw, out.Held, out.Setup = unheld(raw)
 	raw, out.Paused = unpaused(raw)
 	raw, out.Waker = withoutWaker(raw)
@@ -3066,7 +3113,7 @@ func (c *Caddy) PutRoute(ctx context.Context, r ingress.Route) error {
 	if err != nil {
 		return err
 	}
-	body, err := json.Marshal(routeJSON(r))
+	body, err := json.Marshal(written(r))
 	if err != nil {
 		return err
 	}
@@ -3096,7 +3143,7 @@ func (c *Caddy) PutRoutes(ctx context.Context, list []ingress.Route) error {
 		if err != nil {
 			return err
 		}
-		body, err := json.Marshal(routeJSON(r))
+		body, err := json.Marshal(written(r))
 		if err != nil {
 			return err
 		}

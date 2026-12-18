@@ -70,3 +70,27 @@ func TestDrainGrantsForASliceTwoAgent(t *testing.T) {
 		}
 	}
 }
+
+// An agent from before slice 4a is never sent a grant of a server's own
+// sources, and such a grant has no spec it reads: under spec4 alone, whatever
+// it's sent to.
+func TestDrainGrantsForASliceThreeAgent(t *testing.T) {
+	kinds := []string{"loki", "otlp", "otlp-grpc", "datadog", "syslog", "https_json"}
+	slice3 := &Session{drains: &a.DrainCapabilities{Kinds: kinds, Sources: []string{drain.SourceLogs, drain.SourceContainerMetrics, drain.SourceHostMetrics}, Budget: drain.Budget}}
+	now := &Session{drains: &a.DrainCapabilities{Kinds: kinds, Sources: drain.AllSources, Budget: drain.Budget}}
+	for _, c := range []*r.ConnectionSpec{
+		{Loki: &r.ConnectionLoki{Url: "https://logs.example.com"}},
+		{Datadog: &r.ConnectionDatadog{Site: "datadoghq.com", ApiKey: "k"}},
+	} {
+		for _, src := range drain.ServerSourceList {
+			g := drain.Grant{ID: "drn_" + src, Spec: &r.DrainSpec{Sources: []string{drain.SourceLogs, src}}, Connection: c}
+			if slice3.CanDrain(kindOf(c), sourcesOf(g.Spec)) || !now.CanDrain(kindOf(c), sourcesOf(g.Spec)) {
+				t.Errorf("%s to %s: sent to the wrong agents", src, kindOf(c))
+			}
+			values, err := GrantValues(g)
+			if err != nil || values["spec4"] == "" || values["spec3"] != "" || values["spec2"] != "" || values["spec"] != "" {
+				t.Errorf("%s to %s: %v %v", src, kindOf(c), err, values)
+			}
+		}
+	}
+}

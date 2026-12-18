@@ -66,7 +66,7 @@ func TestDrainRoles(t *testing.T) {
 
 func TestDrainHistoryBound(t *testing.T) {
 	var c drainHistoryCache
-	key := drainInterval{"svc_web", 1}
+	key := drainInterval{"svc_web", 1, ""}
 	reads := 0
 	read := func(n int) (bool, error) { reads++; return n != 5002, nil }
 	for range 100 {
@@ -85,10 +85,10 @@ func TestDrainHistoryBound(t *testing.T) {
 			t.Fatal("a move back revived the approval")
 		}
 	}
-	if reads != 5001 || !c.permits(drainInterval{"svc_web", 5003}, 5005, read) {
+	if reads != 5001 || !c.permits(drainInterval{"svc_web", 5003, ""}, 5005, read) {
 		t.Fatal("a new approval must have an independent interval", reads)
 	}
-	retry := drainInterval{"svc_other", 1}
+	retry := drainInterval{"svc_other", 1, ""}
 	if c.permits(retry, 3, func(int) (bool, error) { return false, errors.New("temporary read error") }) || !c.permits(retry, 3, read) {
 		t.Fatal("a failed read authorized the service or cached a permanent refusal")
 	}

@@ -15047,8 +15047,8 @@ msgid "{0, plural, one {# resource is deleted} other {# resources are deleted}}"
 msgstr "{0, plural, one {# resource is deleted} other {# resources are deleted}}"
 
 #. placeholder {0}: group.servers.length
+#. placeholder {0}: matching(sel)
 #. placeholder {0}: names.length
-#. placeholder {0}: row.servers.length
 msgid "{0, plural, one {# server} other {# servers}}"
 msgstr "{0, plural, one {# server} other {# servers}}"
 
@@ -17513,6 +17513,12 @@ msgstr "ClickHouse sends the app password in clear text inside each server"
 msgid "ClickHouse upgrades in place"
 msgstr "ClickHouse upgrades in place"
 
+msgid "Client addresses are cut to their /24 or /48"
+msgstr "Client addresses are cut to their /24 or /48"
+
+msgid "Client addresses are sent whole"
+msgstr "Client addresses are sent whole"
+
 msgid "Clients with their own settings need the new password."
 msgstr "Clients with their own settings need the new password."
 
@@ -17572,6 +17578,9 @@ msgstr "Dockwell didn't make that volume, and won't delete it. Whatever else mou
 
 msgid "Dockwell doesn't keep {domain}'s DNS"
 msgstr "Dockwell doesn't keep {domain}'s DNS"
+
+msgid "Dockwell doesn't know these containers' secrets"
+msgstr "Dockwell doesn't know these containers' secrets"
 
 msgid "Dockwell keeps it under Integrations, where Put it back writes it again."
 msgstr "Dockwell keeps it under Integrations, where Put it back writes it again."
@@ -18006,6 +18015,12 @@ msgstr "Pulls {image} again, and replaces {name} whatever that finds, as more th
 msgid "Pulls {image} again, and replaces {name} with what that names now, in place of the digest it's pinned to."
 msgstr "Pulls {image} again, and replaces {name} with what that names now, in place of the digest it's pinned to."
 
+msgid "Query strings are left off."
+msgstr "Query strings are left off."
+
+msgid "Query strings are sent, less setup keys and sign-in codes."
+msgstr "Query strings are sent, less setup keys and sign-in codes."
+
 msgid "Railpack says: {warning}"
 msgstr "Railpack says: {warning}"
 
@@ -18098,14 +18113,26 @@ msgstr "Seeds a fresh standby on {standby} from {primary}"
 msgid "Select {server} for future relay paths"
 msgstr "Select {server} for future relay paths"
 
+msgid "Send Dockwell's own logs from {on}"
+msgstr "Send Dockwell's own logs from {on}"
+
+msgid "Send access logs from {on}"
+msgstr "Send access logs from {on}"
+
 msgid "Send logs and metrics to {host}"
 msgstr "Send logs and metrics to {host}"
+
+msgid "Send logs of containers Dockwell didn't make from {on}"
+msgstr "Send logs of containers Dockwell didn't make from {on}"
 
 msgid "Send logs to {host}"
 msgstr "Send logs to {host}"
 
 msgid "Send metrics to {host}"
 msgstr "Send metrics to {host}"
+
+msgid "Send the system log from {on}"
+msgstr "Send the system log from {on}"
 
 msgid "Some of these servers send {domain} only to their own replicas"
 msgstr "Some of these servers send {domain} only to their own replicas"
@@ -18121,6 +18148,18 @@ msgstr "Something may still manage {container}"
 
 msgid "Starts on every placed server"
 msgstr "Starts on every placed server"
+
+msgid "Stop sending Dockwell's own logs from {on}"
+msgstr "Stop sending Dockwell's own logs from {on}"
+
+msgid "Stop sending access logs from {on}"
+msgstr "Stop sending access logs from {on}"
+
+msgid "Stop sending logs of containers Dockwell didn't make from {on}"
+msgstr "Stop sending logs of containers Dockwell didn't make from {on}"
+
+msgid "Stop sending the system log from {on}"
+msgstr "Stop sending the system log from {on}"
 
 msgid "Stops following its branch, and stays at this commit until you move it."
 msgstr "Stops following its branch, and stays at this commit until you move it."
@@ -18295,6 +18334,9 @@ msgstr "The timer keeps its delay of up to {delay}"
 
 msgid "The {image} that revision {revision} ran, {digest}, isn't on the server, and its registry won't give it, so {name} runs what {image} is now"
 msgstr "The {image} that revision {revision} ran, {digest}, isn't on the server, and its registry won't give it, so {name} runs what {image} is now"
+
+msgid "Their lines are sent unmasked."
+msgstr "Their lines are sent unmasked."
 
 msgid "Their writes there are lost if the move rolls back."
 msgstr "Their writes there are lost if the move rolls back."
@@ -26469,11 +26511,20 @@ msgstr "{server}'s fleet range {range} conflicts with the route to {name}, so it
 msgid "{server}'s fleet range {range} is held by private network bridge <0>{name}</0>, so its replicas are reached by their Docker addresses"
 msgstr "{server}'s fleet range {range} is held by private network bridge <0>{name}</0>, so its replicas are reached by their Docker addresses"
 
+msgid "A line for each request to the ingress"
+msgstr "A line for each request to the ingress"
+
+msgid "Access logs"
+msgstr "Access logs"
+
 msgid "Add drain"
 msgstr "Add drain"
 
 msgid "Add the connection {newName}"
 msgstr "Add the connection {newName}"
+
+msgid "App logs"
+msgstr "App logs"
 
 msgid "Apps and the servers they run on"
 msgstr "Apps and the servers they run on"
@@ -26512,6 +26563,9 @@ msgstr "Check the destination"
 msgid "Choose a service"
 msgstr "Choose a service"
 
+msgid "Client addresses"
+msgstr "Client addresses"
+
 msgid "Clock {span} ahead"
 msgstr "Clock {span} ahead"
 
@@ -26523,6 +26577,9 @@ msgstr "Connection name"
 
 msgid "Container metrics are off: Datadog bills each series."
 msgstr "Container metrics are off: Datadog bills each series."
+
+msgid "Containers Dockwell didn't make"
+msgstr "Containers Dockwell didn't make"
 
 msgid "Custom pace (KiB/s)"
 msgstr "Custom pace (KiB/s)"
@@ -26538,6 +26595,12 @@ msgstr "Destination unreachable"
 
 msgid "Docker logs are unavailable"
 msgstr "Docker logs are unavailable"
+
+msgid "Dockwell's own logs"
+msgstr "Dockwell's own logs"
+
+msgid "Full"
+msgstr "Full"
 
 msgid "Header name"
 msgstr "Header name"
@@ -26573,6 +26636,9 @@ msgstr "Loki stopped accepting logs"
 msgid "Loki takes logs only."
 msgstr "Loki takes logs only."
 
+msgid "Masked to /24 and /48"
+msgstr "Masked to /24 and /48"
+
 msgid "Memory or reader limit reached"
 msgstr "Memory or reader limit reached"
 
@@ -26588,8 +26654,14 @@ msgstr "Network policy blocks delivery"
 msgid "New connection"
 msgstr "New connection"
 
+msgid "No ingress to log"
+msgstr "No ingress to log"
+
 msgid "No service runs on its servers yet"
 msgstr "No service runs on its servers yet"
+
+msgid "No system log to read"
+msgstr "No system log to read"
 
 msgid "Not linked to a deploy"
 msgstr "Not linked to a deploy"
@@ -26609,8 +26681,17 @@ msgstr "Private destination"
 msgid "Provider"
 msgstr "Provider"
 
+msgid "Query strings"
+msgstr "Query strings"
+
+msgid "Raise pace"
+msgstr "Raise pace"
+
 msgid "Reachable. Credentials are checked once an admin approves."
 msgstr "Reachable. Credentials are checked once an admin approves."
+
+msgid "Reads {maxUnmanaged} of the containers Dockwell didn't make"
+msgstr "Reads {maxUnmanaged} of the containers Dockwell didn't make"
 
 #. placeholder {0}: s.serviceName
 msgid "Redeploy {0}"
@@ -26632,8 +26713,14 @@ msgstr "Review each log drain after changing the key to resume sending."
 msgid "Sent to {0}"
 msgstr "Sent to {0}"
 
+msgid "Sent unmasked: Dockwell doesn't know their secrets."
+msgstr "Sent unmasked: Dockwell doesn't know their secrets."
+
 msgid "Server authorization expired"
 msgstr "Server authorization expired"
+
+msgid "Setup keys and sign-in codes are always left out"
+msgstr "Setup keys and sign-in codes are always left out"
 
 msgid "Several containers claim these logs"
 msgstr "Several containers claim these logs"
@@ -26650,6 +26737,9 @@ msgstr "Site"
 msgid "Some lines may not have arrived"
 msgstr "Some lines may not have arrived"
 
+msgid "Some lines were lost to a journal vacuum"
+msgstr "Some lines were lost to a journal vacuum"
+
 msgid "Some lines were lost to rotation"
 msgstr "Some lines were lost to rotation"
 
@@ -26662,11 +26752,20 @@ msgstr "Syslog has no receipt. Lines in flight when the connection drops can be 
 msgid "Syslog takes logs only."
 msgstr "Syslog takes logs only."
 
+msgid "System log"
+msgstr "System log"
+
 msgid "TLS port"
 msgstr "TLS port"
 
 msgid "Tenant"
 msgstr "Tenant"
+
+msgid "The agent and the control plane"
+msgstr "The agent and the control plane"
+
+msgid "The journal, or /var/log/messages"
+msgstr "The journal, or /var/log/messages"
 
 msgid "This key can read logs too. A key that can only send is safer."
 msgstr "This key can read logs too. A key that can only send is safer."
@@ -26680,9 +26779,17 @@ msgstr "Your own CA"
 msgid "best effort"
 msgstr "best effort"
 
+#. placeholder {0}: fleet.length
+msgid "{0, plural, one {Every server · # server} other {Every server · # servers}}"
+msgstr "{0, plural, one {Every server · # server} other {Every server · # servers}}"
+
 #. placeholder {0}: Number(problem?.metrics?.lostMinutes ?? 0n)
 msgid "{0, plural, one {Lost # minute of metrics} other {Lost # minutes of metrics}}"
 msgstr "{0, plural, one {Lost # minute of metrics} other {Lost # minutes of metrics}}"
+
+#. placeholder {0}: savedServers.length
+msgid "{0, plural, one {The # server it reads} other {The # servers it reads}}"
+msgstr "{0, plural, one {The # server it reads} other {The # servers it reads}}"
 
 msgid "{words} on {name}"
 msgstr "{words} on {name}"
@@ -29640,9 +29747,6 @@ msgstr "and {morePorts} more"
 msgid "Apps you run with Dockwell are under <0>Apps</0>."
 msgstr "Apps you run with Dockwell are under <0>Apps</0>."
 
-msgid "Containers Dockwell didn't make"
-msgstr "Containers Dockwell didn't make"
-
 #. placeholder {0}: server.name
 msgid "Docker is slow to answer on {0}"
 msgstr "Docker is slow to answer on {0}"
@@ -31676,9 +31780,6 @@ msgstr "Set the public address of {name}"
 
 msgid "Show the processes on {name}"
 msgstr "Show the processes on {name}"
-
-msgid "System log"
-msgstr "System log"
 
 msgid "System services"
 msgstr "System services"

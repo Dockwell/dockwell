@@ -37,6 +37,29 @@ JSON lines receive a POST of `application/x-ndjson`, not compressed, one JSON ob
 
 A metric's `time` is the end of its minute. A gauge has the minute's average and its high. A counter is cumulative, with its start. With a signing secret, each body has a `Dockwell-Signature` header, signed exactly as a webhook's is: check it as [Receiving alerts by webhook](webhooks.md#checking-the-signature) says, over the body as it arrives.
 
+## A server's own logs
+
+A drain for every project can send what each server writes itself, beside or instead of its apps' logs. Turn on any of these in the sheet, then choose the servers: every server, or those a label selector such as `pool:web` matches. The plan names the servers each source reads. It resolves the selector to those servers when you apply it. A server that comes to match later isn't read until a new plan adds it. A server that leaves the selector stops the drain at once, and it stays stopped, even if the server matches again, until you review a new plan. Each source on each server starts from when it was turned on: turning one off and on again never sends what came while it was off.
+
+| Source | What a record is | Loki's `dockwell_source` | Who can send it |
+| --- | --- | --- | --- |
+| Dockwell's own logs | A line of the `dockwell` unit's journal, which on the control server covers the control plane too | `dockwell` | An install admin, signed in to the panel, approving with a passkey. Never a token. |
+| System log | A journal entry, with its unit and priority, or a line of `/var/log/messages` on a server that keeps no journal | `journal` | The same |
+| Containers Dockwell didn't make | A line of their logs, read as an app's are, up to 32 containers a server | `container` | An install admin, or a token with the logs grant |
+| Access logs | A request to the ingress | `access` | The same |
+
+- **The system log** is read through `journalctl -o json`, from a position of the entry's seqnum and boot, so a restart of the agent or a reboot of the server reads on from the last entry sent. When the journal no longer has that entry, as after a vacuum, what came between is gone: the drain counts one gap from its time to the oldest entry left, and says "Some lines were lost to a journal vacuum". On a server that keeps no journal, `/var/log/messages` is read from a position of its device, inode, offset and first 256 bytes. A rotation by rename is read to its end, then each file rotated after it, oldest first by its name's number or date, then the new file. When the rotated files can't be put in order, as with numbered and dated names side by side or more than 8 of them, what's between counts a gap. A copytruncate, a file that shrank, or a file whose first line changed counts a gap and reads on from the new start. A server with neither says "No system log to read". The system log and Dockwell's own logs are a session's alone, as in the panel, because they hold what any process on the server prints.
+- **Containers Dockwell didn't make** have secrets Dockwell doesn't know, so their lines are sent unmasked. The plan and the sheet say so. A container with Dockwell's labels, or in one of its Compose projects, is never read as one: it would be a container Dockwell made before drains, whose secrets it does know. One that Dockwell takes on stops being read at once, and what was read of it isn't sent, even from a batch waiting to retry. One it lets go of is read from then. If the agent can't read its record of when it let containers go, each such container is read from when the agent started.
+- **Access logs** turn on the ingress's access log while a drain on that server sends them, to a file Caddy rolls at 10 MiB, two kept, and off again after, or when the drain's grant on that server ends, with no restart of the ingress. An agent that was stopped when the grant ended turns it off as it starts, and tries again each minute until the ingress takes it. Each record's body is a JSON object of the request:
+
+  ```json
+  {"host":"shop.example.com","method":"GET","path":"/cart","status":200,"size":5120,"duration_ms":12.5,"upstream":"10.233.0.4:8080","client":"203.0.113.0"}
+  ```
+
+  Under **More**, **Client addresses** are masked to their /24 or /48 by default, or sent whole, and **Query strings** are left off by default. A setup link's `key` and a sign-in's `code` and `state` are left out whatever you choose. Request and response headers aren't written to the file.
+
+A line of the journal or a file longer than its bound is passed and counted as cut: 32 KiB of journal JSON, 16 KiB of `/var/log/messages` and 16 KiB of an access log line. A message is cut to 16 KiB. An agent from before these sources is never sent a drain of them: upgrade it first.
+
 ## Metrics
 
 Each server sends one point a minute for each series, built from the samples the agent already takes for the panel, every 10 seconds while nobody watches. It samples whether or not the control server is reachable. A minute less than half covered by samples is left out, never sent as zero.
@@ -108,6 +131,8 @@ Syslog is best effort, as it has no receipt. A plan for it says so, and so does 
 Every server that sends holds a sealed copy of the ingest key. During a control plane outage it can keep sending for up to seven days. A removed server that is offline may continue until it reconnects or its grant expires. Revoke the key at the provider to stop it immediately.
 
 ## Masking
+
+Masking is for apps' logs. A server's own sources aren't masked: the system log and Dockwell's own logs hold what the server prints, and Dockwell doesn't know the secrets of containers it didn't make.
 
 Before cutting lines to 16 KiB the agent replaces known secret values of at least eight bytes with `[masked]`. It matches the producing revision and the one before it, including JSON escapes and URL encoding. It skips a line it cannot reassemble within 64 KiB. If a container has no trusted binding or its values are no longer available, redeploy the service.
 
