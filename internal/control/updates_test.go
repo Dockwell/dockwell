@@ -3,6 +3,7 @@
 package control
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,9 +26,9 @@ import (
 )
 
 // aptStand is an Ubuntu server's files with stand-ins for apt, which print the
-// agent's fixtures and note each call. A first read of what waits sleeps for
-// slow, as a busy server's would.
-func aptStand(t *testing.T, slow time.Duration) string {
+// agent's fixtures and note each call. A test can hold a read open by creating
+// hold-upgrade in the stand's root.
+func aptStand(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	fix, err := filepath.Abs("../agent/updates/testdata")
@@ -46,11 +47,11 @@ func aptStand(t *testing.T, slow time.Duration) string {
 	put("etc/os-release", "PRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\nID=ubuntu\nID_LIKE=debian\n", 0o644)
 	put("var/lib/apt/lists/archive.ubuntu.com_dists_noble_InRelease", "", 0o644)
 	head := fmt.Sprintf("#!/bin/sh\nFIX=%q\nROOT=%q\necho \"$(basename \"$0\") $*\" >> \"$ROOT/calls\"\n", fix, root)
-	put("usr/bin/apt-get", head+fmt.Sprintf(`case "$*" in
+	put("usr/bin/apt-get", head+`case "$*" in
 *" update") touch "$ROOT/var/lib/apt/lists/archive.ubuntu.com_dists_noble_InRelease" ;;
-*" upgrade") [ -e "$ROOT/slept" ] || { touch "$ROOT/slept"; sleep %.1f; }; cat "$FIX/apt-simulate-ubuntu.txt" ;;
+*" upgrade") while [ -e "$ROOT/hold-upgrade" ]; do sleep 0.05; done; cat "$FIX/apt-simulate-ubuntu.txt" ;;
 esac
-`, slow.Seconds()), 0o755)
+`, 0o755)
 	put("usr/bin/dpkg-query", head+`cat "$FIX/dpkg-query.txt"; exit 1`+"\n", 0o755)
 	put("usr/bin/apt-cache", head+`cat "$FIX/apt-cache-show.txt"`+"\n", 0o755)
 	return root
@@ -99,7 +100,7 @@ func TestAServersUpdates(t *testing.T) {
 func testAServersUpdates(t *testing.T, backend store.Backend) {
 	f := startFull(t, backend, nil)
 	b := signedIn(t, f)
-	root := aptStand(t, 0)
+	root := aptStand(t)
 	server := f.addReadingServer(t, root, nil)
 	c := dockwellv1connect.NewUpdateServiceClient(b, b.origin, connect.WithProtoJSON())
 	id := server.id.ServerID
@@ -188,40 +189,47 @@ func TestASlowReadAnswersWhileItChecks(t *testing.T) {
 	t.Parallel()
 	f := startFull(t, store.SQLite, nil)
 	b := signedIn(t, f)
-	server := f.addReadingServer(t, aptStand(t, 5*time.Second), nil)
+	root := aptStand(t)
+	hold := filepath.Join(root, "hold-upgrade")
+	if err := os.WriteFile(hold, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := f.addReadingServer(t, root, nil)
 	c := dockwellv1connect.NewUpdateServiceClient(b, b.origin, connect.WithProtoJSON())
-	start := time.Now()
-	res, err := c.GetServerUpdates(t.Context(), connect.NewRequest(&dockwellv1.GetServerUpdatesRequest{Id: server.id.ServerID}))
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	request := &dockwellv1.GetServerUpdatesRequest{Id: server.id.ServerID}
+	res, err := c.GetServerUpdates(ctx, connect.NewRequest(request))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u := res.Msg.GetUpdates(); !u.GetChecking() || len(u.GetPackages()) != 0 || time.Since(start) > 4500*time.Millisecond {
-		t.Errorf("after %v: %v, want checking with nothing yet", time.Since(start), u)
+	if u := res.Msg.GetUpdates(); !u.GetChecking() || len(u.GetPackages()) != 0 {
+		t.Fatalf("while apt is held: %v, want checking with nothing yet", u)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		res, err := c.GetServerUpdates(t.Context(), connect.NewRequest(&dockwellv1.GetServerUpdatesRequest{Id: server.id.ServerID}))
+	if err := os.Remove(hold); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the read to finish", func() bool {
+		res, err := c.GetServerUpdates(ctx, connect.NewRequest(request))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if u := res.Msg.GetUpdates(); !u.GetChecking() {
-			if len(u.GetPackages()) != 8 {
-				t.Errorf("once read: %v", u)
-			}
-			return
+		u := res.Msg.GetUpdates()
+		if u.GetChecking() {
+			return false
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("the read never finished")
+		if len(u.GetPackages()) != 8 {
+			t.Errorf("once read: %v", u)
 		}
-		time.Sleep(100 * time.Millisecond)
-	}
+		return true
+	})
 }
 
 func TestNoUpdatesThroughAnOlderAgent(t *testing.T) {
 	t.Parallel()
 	f := startFull(t, store.SQLite, nil)
 	b := signedIn(t, f)
-	root := aptStand(t, 0)
+	root := aptStand(t)
 	server := f.addReadingServer(t, root, func(h *agentv1.Hello) { h.Updates = false })
 	c := dockwellv1connect.NewUpdateServiceClient(b, b.origin, connect.WithProtoJSON())
 	res, err := c.GetServerUpdates(t.Context(), connect.NewRequest(&dockwellv1.GetServerUpdatesRequest{Id: server.id.ServerID}))
@@ -242,7 +250,7 @@ func TestATokenCantCheckNow(t *testing.T) {
 	t.Parallel()
 	f := startFull(t, store.SQLite, nil)
 	b := signedIn(t, f)
-	root := aptStand(t, 0)
+	root := aptStand(t)
 	server := f.addReadingServer(t, root, nil)
 	secret, _ := logToken(t, b)
 	c := dockwellv1connect.NewUpdateServiceClient(bearer{token: secret, rt: h2cTransport(t, f.api)}, "http://"+f.api, connect.WithProtoJSON())

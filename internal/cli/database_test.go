@@ -151,8 +151,14 @@ func TestAFailedFirstStartCanStartAgain(t *testing.T) {
 		if err := os.RemoveAll(d.Agent()); err != nil {
 			t.Fatal(err)
 		}
-		_, logs, stop = startRunWithLogs(t, dir, "/claim#", database...)
+		// The simulated interruption leaves the first claim link on record.
+		// It can still be used if the panel gets the same address again.
+		out, logs, stop := startRunWithLogs(t, dir, "This install has no owner yet.", database...)
 		stop()
+		announcement := out.String()
+		if !strings.Contains(announcement, "/claim#") && !strings.Contains(announcement, "The claim link printed earlier still works") {
+			t.Errorf("the resumed start did not announce how to claim the install:\n%s", announcement)
+		}
 		if got := installOf(t, logs.String()); got != install {
 			t.Errorf("the start after an unfinished one made install %s, want %s carried on", got, install)
 		}
