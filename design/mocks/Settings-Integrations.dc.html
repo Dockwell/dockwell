@@ -154,6 +154,17 @@ a{color:var(--link)}a:hover{text-decoration:underline}
 <x-import component-from-global-scope="Dockwell.Button" size="sm" variant="secondary" onClick="{{openDrain}}">Manage</x-import>
 </div>
 </article>
+<article style="display:grid; gap:8px; padding:12px 0; border-top:1px solid var(--line); min-width:0">
+<div style="display:flex; align-items:center; gap:8px; min-width:0"><strong>server-logs</strong><span style="color:var(--ink-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis">Loki · loki.example.com · System log · Access logs · pool:web</span></div>
+<div style="display:flex; align-items:center; justify-content:space-between; gap:8px">
+<x-import component-from-global-scope="Dockwell.StatusBadge" status="down" label="Some lines were lost to a journal vacuum on web-2"></x-import>
+<div style="display:flex; gap:8px">
+<x-import component-from-global-scope="Dockwell.Button" size="sm" variant="secondary" onClick="{{openDrain}}">Raise pace</x-import>
+<x-import component-from-global-scope="Dockwell.Button" size="sm" variant="secondary" onClick="{{openDrain}}">Manage</x-import>
+</div>
+</div>
+</article>
+<!-- A server's own sources (ADR 0141 slice 4a), each state in this row's layout: "Some lines were lost to a journal vacuum" (down, Raise pace); "No system log to read" where a server keeps neither a journal nor /var/log/messages (degraded, Show server); "No ingress to log" (degraded, Show server). -->
 <!-- Syslog has no receipt, so its row says "best effort" after what it sends, and a dropped connection reads "Some lines may not have arrived" (degraded, no action). Datadog's rows read as OTLP's; a Datadog key refused reads "Key refused" with Change key. -->
 <!-- The metric states, each in this row's layout: "Container metrics need cgroup v2" (degraded, Show server), "Lost 12 minutes of metrics" (degraded, no action), "Clock 3 minutes ahead" or "behind" (degraded, Show server). -->
 {{drainSheet}}
@@ -215,11 +226,18 @@ class Component extends DCLogic {
           h(DW.Button, {}, 'Site · EU · datadoghq.eu'),
           h(DW.TextField, {label:'API key', type:'password', value:'', hint:'Paste a key that can only send.', onChange:() => {}}),
           h('span', {style:{color:'var(--ink-muted)'}}, 'Check passed'),
-          h(DW.Switch, {checked:true, label:'Logs', onChange:() => {}}),
+          h(DW.Switch, {checked:true, label:'App logs', onChange:() => {}}),
           h(DW.Switch, {checked:true, label:'Metrics', description:'CPU, memory and health of each app', onChange:() => {}}),
+          // A drain for every project adds a server's own sources, each a switch, and the servers they're read on.
+          h(DW.Switch, {checked:false, label:"Dockwell's own logs", description:'The agent and the control plane', onChange:() => {}}),
+          h(DW.Switch, {checked:true, label:'System log', description:'The journal, or /var/log/messages', onChange:() => {}}),
+          h(DW.Switch, {checked:true, label:'Access logs', description:'A line for each request to the ingress', onChange:() => {}}),
+          h(DW.Button, {}, 'Servers · pool:web · 3 servers'),
           h('span', {style:{color:'var(--ink-muted)'}}, 'About 740 series from 3 servers: 420 for hosts, 320 for apps. Datadog bills these as about 740 custom metrics.'),
           h(DW.Button, {}, 'shop / production'), h(DW.Button, {}, 'Minimum level · Info'),
-          h('details', {}, h('summary', {}, 'More'), 'Pace per server · 1 MiB/s'),
+          h('details', {}, h('summary', {}, 'More'), 'Pace per server · 1 MiB/s',
+            h(DW.Button, {}, 'Client addresses · Masked to /24 and /48'),
+            h(DW.Switch, {checked:false, label:'Query strings', description:'Setup keys and sign-in codes are always left out', onChange:() => {}})),
           'Values Dockwell knows are secret are masked. Anything else an app prints is sent as printed.')),
       // Syslog's sheet adds one line under the check: "Syslog has no receipt. Lines in flight when the connection drops can be lost."
       git: [

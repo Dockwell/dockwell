@@ -121,3 +121,87 @@ type v1connectChange struct {
 	changes dockwellv1connect.ChangeServiceClient
 	drains  dockwellv1connect.DrainServiceClient
 }
+
+// Round 3: a form check of a saved drain that lists its servers, with neither
+// servers nor a selector, would read every server: it's refused. Named, the
+// servers are checked as the form says.
+func TestDrainFormCheckKeepsAListedDrainsServers(t *testing.T) {
+	f := startFull(t, store.SQLite, nil)
+	b := signedIn(t, f)
+	f.addDockerServer(t)
+	c := changeClient(b, b.origin)
+	var server, org string
+	if err := f.store.View(t.Context(), func(tx *store.Tx) error {
+		o, err := tx.Organization(t.Context())
+		if err != nil {
+			return err
+		}
+		org = o.ID
+		all, err := tx.ListServers(t.Context())
+		if err == nil && len(all) > 0 {
+			server = all[0].ID
+		}
+		return err
+	}); err != nil || server == "" {
+		t.Fatal("no server", err)
+	}
+	conn := &r.ConnectionSpec{Kind: r.LinkKind_LINK_KIND_LOKI, Reach: r.ConnectionReach_CONNECTION_REACH_EVERY, Loki: &r.ConnectionLoki{Url: "https://logs.example.com/loki/api/v1/push", Password: "ingest-only-fixture"}}
+	apply(t, c, propose(t, c, "Add receiver", &v.Edit{Resource: &v.ResourceRef{Name: "receiver"}, Spec: &r.Spec{Kind: &r.Spec_Connection{Connection: conn}}}))
+	d := &r.DrainSpec{Connection: "receiver", Paused: true, Sources: []string{"access-logs"}, Servers: []*r.DrainServer{{Server: server}}}
+	apply(t, c, propose(t, c, "Send access logs", &v.Edit{Resource: &v.ResourceRef{Name: "access", Scope: org}, Spec: &r.Spec{Kind: &r.Spec_Drain{Drain: d}}}))
+	drains := dockwellv1connect.NewDrainServiceClient(b, b.origin)
+	list, err := drains.ListDrains(t.Context(), connect.NewRequest(&v.ListDrainsRequest{}))
+	if err != nil || len(list.Msg.GetDrains()) != 1 || len(list.Msg.GetDrains()[0].GetSpec().GetServers()) != 1 {
+		t.Fatalf("the drain: %v, %v", list, err)
+	}
+	id := list.Msg.GetDrains()[0].GetId()
+	form := &v.CheckDrainRequest{Id: id, Connection: "receiver", Sources: []string{"access-logs"}}
+	if _, err := drains.CheckDrain(t.Context(), connect.NewRequest(form)); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("a form check with no servers for a listed drain: %v", err)
+	}
+	form.Servers = []string{server}
+	if _, err := drains.CheckDrain(t.Context(), connect.NewRequest(form)); connect.CodeOf(err) == connect.CodeInvalidArgument {
+		t.Fatalf("a form check naming the drain's servers was refused: %v", err)
+	}
+}
+
+// Round 4, medium 6: a selector of blanks names no label. It doesn't get past
+// a listed drain's guard as a selector, and no plan reads it as every server.
+func TestDrainBlankSelectorIsRefused(t *testing.T) {
+	f := startFull(t, store.SQLite, nil)
+	b := signedIn(t, f)
+	f.addDockerServer(t)
+	c := changeClient(b, b.origin)
+	var server, org string
+	if err := f.store.View(t.Context(), func(tx *store.Tx) error {
+		o, err := tx.Organization(t.Context())
+		if err != nil {
+			return err
+		}
+		org = o.ID
+		all, err := tx.ListServers(t.Context())
+		if err == nil && len(all) > 0 {
+			server = all[0].ID
+		}
+		return err
+	}); err != nil || server == "" {
+		t.Fatal("no server", err)
+	}
+	conn := &r.ConnectionSpec{Kind: r.LinkKind_LINK_KIND_LOKI, Reach: r.ConnectionReach_CONNECTION_REACH_EVERY, Loki: &r.ConnectionLoki{Url: "https://logs.example.com/loki/api/v1/push", Password: "ingest-only-fixture"}}
+	apply(t, c, propose(t, c, "Add receiver", &v.Edit{Resource: &v.ResourceRef{Name: "receiver"}, Spec: &r.Spec{Kind: &r.Spec_Connection{Connection: conn}}}))
+	d := &r.DrainSpec{Connection: "receiver", Paused: true, Sources: []string{"access-logs"}, Servers: []*r.DrainServer{{Server: server}}}
+	apply(t, c, propose(t, c, "Send access logs", &v.Edit{Resource: &v.ResourceRef{Name: "access", Scope: org}, Spec: &r.Spec{Kind: &r.Spec_Drain{Drain: d}}}))
+	drains := dockwellv1connect.NewDrainServiceClient(b, b.origin)
+	list, err := drains.ListDrains(t.Context(), connect.NewRequest(&v.ListDrainsRequest{}))
+	if err != nil || len(list.Msg.GetDrains()) != 1 {
+		t.Fatalf("the drain: %v, %v", list, err)
+	}
+	form := &v.CheckDrainRequest{Id: list.Msg.GetDrains()[0].GetId(), Connection: "receiver", Sources: []string{"access-logs"}, ServerSelector: "   "}
+	if _, err := drains.CheckDrain(t.Context(), connect.NewRequest(form)); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("a form check with a blank selector for a listed drain: %v", err)
+	}
+	blank := &r.DrainSpec{Connection: "receiver", Paused: true, Sources: []string{"access-logs"}, ServerSelector: " \t "}
+	if _, err := c.ProposeChange(t.Context(), connect.NewRequest(&v.ProposeChangeRequest{Summary: "Every server?", Edits: []*v.Edit{{Resource: &v.ResourceRef{Name: "blank", Scope: org}, Spec: &r.Spec{Kind: &r.Spec_Drain{Drain: blank}}}}})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("a plan with a blank selector: %v", err)
+	}
+}

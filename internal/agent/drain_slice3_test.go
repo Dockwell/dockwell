@@ -258,7 +258,7 @@ func TestDrainSyslogDropCountsAGap(t *testing.T) {
 	g.Connection = &r.ConnectionSpec{Syslog: &r.ConnectionSyslog{Host: host, Port: uint32(p), Ca: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw}))}}
 	x := exportRun{d: d, g: g, path: filepath.Join(d.dir, "checkpoint"), sender: drain.Sender{Spec: g.Connection, Dial: (&net.Dialer{}).DialContext}}
 	defer x.sender.Close()
-	if err := x.p.load(x.path, g); err != nil {
+	if err := x.p.load(x.path, g, "srv_one"); err != nil {
 		t.Fatal(err)
 	}
 	cur := &drainCursor{Service: "svc_api", Counts: &v.DrainCounts{}}

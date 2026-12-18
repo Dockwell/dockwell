@@ -46,8 +46,14 @@ type Record struct {
 	At                                                                  int64
 	Level, Text, Stream, Replica, Revision, Container, Name, Image, UID string
 	Service, Project, Environment, Host, HostID                         string
-	Check                                                               bool
+	// Source is the drain source the record is from (SourceLogs and the
+	// server sources); empty is a container's.
+	Source string
+	Check  bool
 }
+
+// label is the dockwell_source a record carries.
+func (v *Record) label() string { return LokiSource(v.Source) }
 
 // Identity names one logical line across readers and rotations.
 type Identity struct {
@@ -166,7 +172,7 @@ func (b *Batch) Append(v Record) bool {
 	// Bound the largest representation before append can grow past the
 	// reservation. JSON may escape any byte as six bytes. Metadata has
 	// fixed names and bounded IDs, but include every variable input.
-	metadata := len(v.Service) + len(v.Project) + len(v.Environment) + len(v.Host) + len(v.HostID) + len(v.Container) + len(v.Name) + len(v.Image) + len(v.Level) + len(v.Stream) + len(v.Replica) + len(v.Revision) + len(v.UID)
+	metadata := len(v.Source) + len(v.Service) + len(v.Project) + len(v.Environment) + len(v.Host) + len(v.HostID) + len(v.Container) + len(v.Name) + len(v.Image) + len(v.Level) + len(v.Stream) + len(v.Replica) + len(v.Revision) + len(v.UID)
 	if v.Check {
 		metadata += len(v.UID)
 	}
@@ -200,7 +206,7 @@ func (b *Batch) Append(v Record) bool {
 	}
 	switch b.Format {
 	case FormatLoki:
-		labels := [][2]string{{"service_name", v.Service}, {"service_namespace", v.Project}, {"deployment_environment", v.Environment}, {"host_name", v.Host}, {"dockwell_source", "container"}}
+		labels := [][2]string{{"service_name", v.Service}, {"service_namespace", v.Project}, {"deployment_environment", v.Environment}, {"host_name", v.Host}, {"dockwell_source", v.label()}}
 		meta := [][2]string{{"level", v.Level}, {"stream", v.Stream}, {"replica", v.Replica}, {"revision", v.Revision}, {"container_id", v.Container}, {"log_record_uid", v.UID}}
 		if v.Check {
 			meta = append(meta, [2]string{"dockwell_check", v.UID})
@@ -211,7 +217,7 @@ func (b *Batch) Append(v Record) bool {
 		}
 		dst = loki.Append(dst, v.At, v.Text, labels, meta)
 	case FormatDatadog:
-		tags := [...][2]string{{"project", v.Project}, {"environment", v.Environment}, {"replica", v.Replica}, {"source", "container"}}
+		tags := [...][2]string{{"project", v.Project}, {"environment", v.Environment}, {"replica", v.Replica}, {"source", v.label()}}
 		dst = datadog.AppendLog(dst, v.At, v.Level, v.Text, v.Service, v.Host, tags[:], v.attributes(attrs[:0], false))
 	case FormatSyslog:
 		dst, b.Cut = syslog.Append(dst, &line, v.Text)
@@ -234,7 +240,7 @@ func (b *Batch) Append(v Record) bool {
 
 // syslog is the record as RFC 5424 has it, with a provider's token.
 func (v *Record) syslog(t *r.ConnectionSyslog) syslog.Record {
-	rec := syslog.Record{At: v.At, Level: v.Level, Host: v.Host, App: v.Service, Source: "container", Project: v.Project, Environment: v.Environment, Replica: v.Replica, UID: v.UID}
+	rec := syslog.Record{At: v.At, Level: v.Level, Host: v.Host, App: v.Service, Source: v.label(), Project: v.Project, Environment: v.Environment, Replica: v.Replica, UID: v.UID}
 	if v.Check {
 		rec.Check = v.UID
 	}
@@ -268,6 +274,11 @@ func (v *Record) attributes(attrs [][2]string, own bool) [][2]string {
 	}
 	if v.Check {
 		attrs = append(attrs, [2]string{"dockwell.check", v.UID})
+	}
+	// A server's own record says which: its unit or the ingress is its
+	// service, so a store can't tell it from an app's by that alone.
+	if v.Source != "" && v.Source != SourceLogs {
+		attrs = append(attrs, [2]string{"dockwell.source", v.label()})
 	}
 	return attrs
 }

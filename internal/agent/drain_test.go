@@ -175,7 +175,7 @@ func TestDrainFilteredCheckpoints(t *testing.T) {
 	d, _, g := exportFixture(t)
 	now := time.Now()
 	x := exportRun{path: filepath.Join(d.dir, "checkpoint"), lastWrite: now}
-	if err := x.p.load(x.path, g); err != nil {
+	if err := x.p.load(x.path, g, "srv_one"); err != nil {
 		t.Fatal(err)
 	}
 	cur := &drainCursor{Service: "svc_api", Counts: &v.DrainCounts{}}
@@ -189,7 +189,7 @@ func TestDrainFilteredCheckpoints(t *testing.T) {
 			t.Fatal(err)
 		}
 		var restored drainCheckpoint
-		if err := restored.load(x.path, g); err != nil {
+		if err := restored.load(x.path, g, "srv_one"); err != nil {
 			t.Fatal(err)
 		}
 		saved := restored.Sources["container"]
@@ -221,7 +221,7 @@ func TestDrainCheckpointAndAuthenticationStop(t *testing.T) {
 	defer server.Close()
 	g.Connection.Loki.Url = server.URL
 	x := exportRun{d: d, g: g, path: filepath.Join(d.dir, "checkpoint"), sender: drain.Sender{Spec: g.Connection, Client: server.Client(), Zip: &d.zip}}
-	if err := x.p.load(x.path, g); err != nil {
+	if err := x.p.load(x.path, g, "srv_one"); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(x.path)
@@ -241,7 +241,7 @@ func TestDrainCheckpointAndAuthenticationStop(t *testing.T) {
 		t.Fatal("ignored 401")
 	}
 	var restored drainCheckpoint
-	if err = restored.load(x.path, g); err != nil {
+	if err = restored.load(x.path, g, "srv_one"); err != nil {
 		t.Fatal(err)
 	}
 	if !d.stopped(g) || len(restored.Sources) != 1 || restored.Sources["first"].Position.Time != 2 || requests.Load() != 3 {
@@ -486,7 +486,7 @@ func TestDrainSuccessfulCheckResumesMatchingKey(t *testing.T) {
 	}
 	path := d.path(g.ID + ".pos")
 	p := drainCheckpoint{Blocked: g.Spec.GetConnectionRevision()}
-	if err := p.load(path, g); err != nil {
+	if err := p.load(path, g, "srv_one"); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.install(drainSnapshot{Expires: time.Now().Add(time.Hour).Unix(), Grants: []drain.Grant{g}}); err != nil {
@@ -520,7 +520,7 @@ func TestDrainSuccessfulCheckResumesMatchingKey(t *testing.T) {
 	}
 	d.close()
 	var saved drainCheckpoint
-	if err := saved.load(path, g); err != nil || saved.Blocked != 0 || saved.From != p.From {
+	if err := saved.load(path, g, "srv_one"); err != nil || saved.Blocked != 0 || saved.From != p.From {
 		t.Fatal(err, saved)
 	}
 	if d.memory.Used() != 0 {
@@ -672,7 +672,7 @@ func TestDrainSkewedRenewNarrowForget(t *testing.T) {
 func TestDrainDeployPositionBound(t *testing.T) {
 	d, _, g := exportFixture(t)
 	x := exportRun{d: d, g: g, path: filepath.Join(d.dir, "checkpoint")}
-	if err := x.p.load(x.path, g); err != nil {
+	if err := x.p.load(x.path, g, "srv_one"); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 2000 {
@@ -726,7 +726,7 @@ func TestDrainServiceAuthorizationWindows(t *testing.T) {
 	path := filepath.Join(d.dir, "checkpoint")
 	load := func() *exportRun {
 		x := &exportRun{d: d, g: g, path: path}
-		if err := x.p.load(path, g); err != nil {
+		if err := x.p.load(path, g, "srv_one"); err != nil {
 			t.Fatal(err)
 		}
 		return x
@@ -769,7 +769,7 @@ func TestDrainMissedRemoval(t *testing.T) {
 	path := filepath.Join(d.dir, "checkpoint")
 	load := func() *exportRun {
 		x := &exportRun{d: d, g: g, path: path}
-		if err := x.p.load(path, g); err != nil {
+		if err := x.p.load(path, g, "srv_one"); err != nil {
 			t.Fatal(err)
 		}
 		return x
@@ -813,7 +813,7 @@ func TestDrainPositionSurvivesBindingFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	x := exportRun{d: d, g: g, path: filepath.Join(d.dir, "checkpoint")}
-	if err := x.p.load(x.path, g); err != nil {
+	if err := x.p.load(x.path, g, "srv_one"); err != nil {
 		t.Fatal(err)
 	}
 	scan := func(want int, why string) {

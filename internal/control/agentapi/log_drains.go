@@ -4,6 +4,7 @@ package agentapi
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strconv"
 	"time"
@@ -26,7 +27,7 @@ func (s *Session) CheckDrain(ctx context.Context, c *r.ConnectionSpec, sources [
 	if !s.CanDrain(kind, sources) {
 		return nil, ErrOlderAgent
 	}
-	call := &a.DrainCheckCall{Metrics: drain.Metrics(sources), NoLogs: !drain.Logs(sources)}
+	call := &a.DrainCheckCall{Metrics: drain.Metrics(sources), NoLogs: !drain.Reads(sources)}
 	packed, err := drain.Pack(c)
 	if err != nil {
 		return nil, err
@@ -56,7 +57,8 @@ func (s *Session) CanDrain(kind string, sources []string) bool {
 			return false
 		}
 	}
-	return true
+	// A source this control plane doesn't know, though an agent says it can.
+	return drain.Known(sources)
 }
 
 // GrantDrains replaces the server's set, including an empty set on removal.
@@ -120,9 +122,13 @@ func sourcesOf(d *r.DrainSpec) []string {
 // GrantValues is what a grant seals for an agent. A grant an agent from before
 // slice 2 can't send as meant, such as metrics or gRPC, goes under spec2,
 // and one an agent from before slice 3 can't, as Datadog, syslog and JSON
-// lines, under spec3: an agent that doesn't read the key refuses the grant
+// lines, under spec3, and one of a server's own sources under spec4: an agent
+// that doesn't read the key refuses the grant
 // rather than sending logs for it.
 func GrantValues(entry drain.Grant) (map[string]string, error) {
+	if !drain.Known(entry.Spec.GetSources()) {
+		return nil, fmt.Errorf("the drain %s names a source this control plane doesn't send; edit the drain to choose its sources again", entry.ID)
+	}
 	spec, err := drain.Pack(entry.Spec)
 	if err != nil {
 		return nil, err
@@ -133,6 +139,8 @@ func GrantValues(entry drain.Grant) (map[string]string, error) {
 	}
 	key := "spec"
 	switch c := entry.Connection; {
+	case drain.OnServers(entry.Spec.GetSources()):
+		key = "spec4"
 	case c.GetDatadog() != nil || c.GetSyslog() != nil || c.GetHttpsJson() != nil:
 		key = "spec3"
 	case !slices.Equal(sourcesOf(entry.Spec), []string{drain.SourceLogs}) || drain.GRPC(c):

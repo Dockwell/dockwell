@@ -6447,7 +6447,8 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	defer e.letGo(ctx, r.c.ID)
 	c, items, plan := r.c, r.items, r.plan
 	if e.exportChanged != nil && slices.ContainsFunc(items, func(it item) bool {
-		return it.ref.Kind == "drain" || it.ref.Kind == "connection" || it.ref.Kind == "environment" || it.ref.Kind == "service" && drainPlacementChanged(&it)
+		// A server's labels decide what a selector reads (ADR 0141 slice 4a).
+		return it.ref.Kind == "drain" || it.ref.Kind == "connection" || it.ref.Kind == "environment" || it.ref.Kind == "server.host" || it.ref.Kind == "service" && drainPlacementChanged(&it)
 	}) {
 		e.exportChanged(ctx)
 	}

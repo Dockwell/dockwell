@@ -2847,6 +2847,7 @@ func Methods() []*apicli.Method {
 				{Path: "allow"},
 				{Path: "sources", Help: "What the drain sends, for the series estimate and which records the check sends. Empty means container logs."},
 				{Path: "scope", Help: "Where the drain lives, as the plan would have it: a project's ID, or the organization's for a drain of every project. Empty infers it from allow."},
+				{Path: "server_selector", Help: "The label selector of servers whose own sources the drain reads, as the plan would resolve it. Empty with server sources reads every server."},
 			},
 			Call: apicli.Unary[v1.CheckDrainRequest, v1.CheckDrainResponse](dockwellv1connect.DrainServiceCheckDrainProcedure),
 		},
@@ -7606,6 +7607,10 @@ func Kinds() []*apicli.Kind {
 				{Path: "replica_key", Sensitive: true},
 				{Path: "connection_revision"},
 				{Path: "private_destination"},
+				{Path: "query_strings", Help: "Ingress access logs: send each request's query string, which is left off by default. Caddy's key, code and state are filtered whatever this says."},
+				{Path: "client_addresses", Help: "Ingress access logs: \"masked\" (the default) sends a client's address cut to its /24 or /48, and \"full\" sends it whole."},
+				{Path: "servers", Help: "The servers whose own sources the drain reads: Dockwell's own logs, the system log and ingress access logs. The plan resolves server_selector to them; only these are read."},
+				{Path: "server_selector", Help: "The label selector the servers were picked by, as ADR 0091 writes one; empty for servers named one by one. A server that leaves it puts the drain on hold until a new plan."},
 			},
 		},
 		{

@@ -185,8 +185,9 @@ func TestARouteFromPlanToRequestAndBackOnRealCaddy(t *testing.T) {
 		t.Errorf("/apis = %q", got)
 	}
 
-	// A hand edit reads as drift.
-	if _, _, err := s.caddy.call(t.Context(), http.MethodPatch, "/id/"+ingress.RouteID(ref)+"/handle/0/upstreams", []byte(`[{"dial":"203.0.113.9:80"}]`), nil); err != nil {
+	// A hand edit reads as drift: the proxy is the route's last step, after
+	// the one that logs its upstream.
+	if _, _, err := s.caddy.call(t.Context(), http.MethodPatch, "/id/"+ingress.RouteID(ref)+"/handle/1/upstreams", []byte(`[{"dial":"203.0.113.9:80"}]`), nil); err != nil {
 		t.Fatal(err)
 	}
 	steps, err = s.agent.Plan(t.Context(), []resource.Desired{{Ref: ref, Spec: www}})

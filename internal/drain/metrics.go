@@ -585,7 +585,7 @@ var (
 	// own holds each source's sent and dropped series.
 	own = func() map[string]*[1 + len(Reasons)]*otlp.Series {
 		out := map[string]*[1 + len(Reasons)]*otlp.Series{}
-		for _, src := range []string{SourceLogs, SourceContainerMetrics, SourceHostMetrics} {
+		for _, src := range AllSources {
 			var set [1 + len(Reasons)]*otlp.Series
 			at := [2]string{"dockwell.source", src}
 			set[0] = &otlp.Series{Name: "dockwell.drain.sent", Unit: "{record}", Sum: true, Attributes: [][2]string{at}}
@@ -807,7 +807,7 @@ func Series(inv Inventory, sources []string) (hosts, apps int) {
 	}
 	if Metrics(sources) {
 		hosts += 8 * len(slices.DeleteFunc(slices.Clone(sources), func(s string) bool {
-			return s != SourceLogs && s != SourceContainerMetrics && s != SourceHostMetrics
+			return !slices.Contains(AllSources, s)
 		}))
 	}
 	return hosts, apps

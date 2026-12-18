@@ -227,6 +227,58 @@ describe("Integrations", () => {
     }
   });
 
+  it("says a server's own sources and their states, with the fix", async () => {
+    const row = (name: string, code: string) => ({
+      id: `drn_${name}`,
+      name,
+      kind: "Loki",
+      spec: {
+        connection: "logs",
+        sources: ["system-log", "access-logs"],
+        servers: [{ server: "srv_shop", name: "shop" }],
+        serverSelector: "pool:web",
+      },
+      servers: [{ server: "srv_shop", code }],
+    });
+    renderAt("/settings/integrations", {
+      drains: {
+        listDrains: () => ({
+          drains: [row("vacuumed", "journal_gap"), row("journal", "no_journal"), row("ingress", "no_ingress")],
+        }),
+      },
+    });
+    const board = within(await screen.findByRole("region", { name: "Log and metric drains" }));
+    expect((await board.findByText("Some lines were lost to a journal vacuum")).closest(".dw-status")).toHaveClass(
+      "dw-tone-critical",
+    );
+    expect(board.getByRole("button", { name: "Raise pace" })).toBeVisible();
+    for (const label of ["No system log to read", "No ingress to log"]) {
+      expect(board.getByText(label).closest(".dw-status")).toHaveClass("dw-tone-warning");
+    }
+    expect(board.getAllByRole("link", { name: "Show server" })).toHaveLength(2);
+    expect(board.getAllByText(/System log · Access logs · pool:web/).length).toBe(3);
+  });
+
+  it("is accessible with a drain of a server's own sources", async () => {
+    const { container } = renderAt("/settings/integrations", {
+      drains: {
+        listDrains: () => ({
+          drains: [
+            {
+              id: "drn_server",
+              name: "server-logs",
+              kind: "Loki",
+              spec: { connection: "logs", sources: ["system-log"], servers: [{ server: "srv_shop", name: "shop" }] },
+              servers: [{ server: "srv_shop", code: "journal_gap" }],
+            },
+          ],
+        }),
+      },
+    });
+    await screen.findByText("Some lines were lost to a journal vacuum");
+    await expectAccessible(container);
+  });
+
   it("says each metric state in the row, with the server to fix", async () => {
     const row = (name: string, status: object) => ({
       id: `drn_${name}`,
@@ -256,6 +308,261 @@ describe("Integrations", () => {
     expect(board.getAllByRole("link", { name: "Show server" })[0]).toHaveAttribute("href", "/servers/srv_shop");
     expect(board.getAllByText("OTLP · Logs · Metrics", { exact: false }).length).toBeGreaterThan(0);
     expect(board.getByText("Sending").closest(".dw-status")).toHaveClass("dw-tone-healthy");
+  });
+
+  it("sends a server's own sources for every project, on the servers a selector picks (ADR 0141 slice 4a)", async () => {
+    const user = userEvent.setup();
+    const asked: { sources: string[]; serverSelector?: string; allow?: unknown[] }[] = [];
+    const proposed: ProposeChangeRequest[] = [];
+    renderAt("/settings/integrations", {
+      connections: {
+        listConnections: () => ({
+          connections: [{ id: "cnx_l", name: "loki", kind: LinkKind.LOKI, reach: ConnectionReach.EVERY }],
+        }),
+      },
+      drains: {
+        checkDrain: (req: { sources: string[] }) => {
+          asked.push(req);
+          return { servers: [{ server: "srv_shop", code: "passed" }] };
+        },
+      },
+      changes: {
+        proposeChange: (req: ProposeChangeRequest) => {
+          proposed.push(req);
+          throw new Error("planned");
+        },
+      },
+      resources: {
+        listResources: () => ({
+          resources: ["shop", "blog"].map((name) => ({
+            id: `prj_${name}`,
+            resource: { kind: "project", scope: "org_acme", name },
+          })),
+        }),
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Add drain" }));
+    const sheet = within(screen.getByRole("dialog", { name: "Add drain" }));
+    await user.selectOptions(sheet.getByLabelText("Connection"), "loki");
+    await user.selectOptions(sheet.getByLabelText("Project"), "shop");
+    expect(sheet.queryByRole("switch", { name: /^System log/ })).toBeNull();
+    await user.selectOptions(sheet.getByLabelText("Project"), "Every project");
+    await user.click(sheet.getByRole("switch", { name: /^App logs/ }));
+    await user.click(sheet.getByRole("switch", { name: /^System log/ }));
+    await user.click(sheet.getByRole("switch", { name: /^Access logs/ }));
+    expect(sheet.queryByRole("switch", { name: /didn't make/ })).toBeNull();
+    expect(sheet.getByLabelText("Servers")).toHaveDisplayValue(/^Every server/);
+    await waitFor(() => expect(asked.at(-1)?.sources).toEqual(["system-log", "access-logs"]), { timeout: 4000 });
+    expect(asked.at(-1)?.allow).toEqual([]);
+    // The access log's options are under More, masked and without queries by default.
+    expect(sheet.queryByLabelText("Client addresses")).toBeNull();
+    await user.click(sheet.getByText("More"));
+    expect(sheet.getByLabelText("Client addresses")).toHaveDisplayValue("Masked to /24 and /48");
+    expect(sheet.getByRole("switch", { name: /^Query strings/ })).not.toBeChecked();
+    await user.click(sheet.getByRole("button", { name: "Review plan" }));
+    await waitFor(() => expect(proposed).toHaveLength(1));
+    const kind = proposed[0]?.edits[0]?.spec?.kind;
+    const drain = kind?.case === "drain" ? kind.value : undefined;
+    expect(drain?.sources).toEqual(["system-log", "access-logs"]);
+    expect(drain?.allow).toEqual([]);
+    expect(drain?.serverSelector).toBe("");
+    expect(drain?.clientAddresses).toBe("masked");
+    expect(drain?.queryStrings).toBe(false);
+    expect(proposed[0]?.edits[0]?.resource?.scope).toBe("org_acme");
+  });
+
+  it("shows the servers a saved drain reads, and keeps them unless another choice is made (M3)", async () => {
+    const user = userEvent.setup();
+    const proposed: ProposeChangeRequest[] = [];
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(aServer({ id: "srv_a", name: "web-1", labels: { pool: "web" } })),
+      changed(aServer({ id: "srv_b", name: "web-2", labels: { pool: "web" } })),
+      changed(aServer({ id: "srv_c", name: "db-1" })),
+      snapshotComplete,
+    );
+    renderAt("/settings/integrations", {
+      servers: { watchServers: watch.stream },
+      connections: {
+        listConnections: () => ({
+          connections: [{ id: "cnx_l", name: "loki", kind: LinkKind.LOKI, reach: ConnectionReach.EVERY }],
+        }),
+      },
+      drains: {
+        listDrains: () => ({
+          drains: [
+            {
+              id: "drn_s",
+              name: "server-logs",
+              kind: "Loki",
+              scope: "org_acme",
+              revision: 2n,
+              spec: {
+                connection: "loki",
+                sources: ["system-log"],
+                servers: [{ server: "srv_a", name: "web-1", sourceApprovals: { "system-log": 1n } }],
+              },
+              servers: [{ server: "srv_a", code: "sending" }],
+            },
+          ],
+        }),
+        checkDrain: () => ({ servers: [{ server: "srv_a", code: "passed" }] }),
+      },
+      changes: {
+        proposeChange: (req: ProposeChangeRequest) => {
+          proposed.push(req);
+          throw new Error("planned");
+        },
+      },
+      resources: {
+        listResources: () => ({
+          resources: ["shop", "blog"].map((name) => ({
+            id: `prj_${name}`,
+            resource: { kind: "project", scope: "org_acme", name },
+          })),
+        }),
+      },
+    });
+    const board = within(await screen.findByRole("region", { name: "Log and metric drains" }));
+    await user.click(await board.findByRole("button", { name: "Manage" }));
+    const sheet = within(await screen.findByRole("dialog", { name: "server-logs" }));
+    const servers = sheet.getByLabelText("Servers");
+    // It reads web-1 alone, as it was planned, though the fleet has three.
+    expect(servers).toHaveDisplayValue("web-1");
+    await user.click(sheet.getByText("More"));
+    await user.selectOptions(sheet.getByLabelText("Pace per server"), String(4 << 20));
+    await user.click(sheet.getByRole("button", { name: "Review plan" }));
+    await waitFor(() => expect(proposed).toHaveLength(1));
+    let kind = proposed[0]?.edits[0]?.spec?.kind;
+    let drain = kind?.case === "drain" ? kind.value : undefined;
+    expect(drain?.servers.map((s) => s.server)).toEqual(["srv_a"]);
+    expect(drain?.serverSelector).toBe("");
+    await user.selectOptions(servers, "pool:web");
+    await user.click(sheet.getByRole("button", { name: "Review plan" }));
+    await waitFor(() => expect(proposed).toHaveLength(2));
+    kind = proposed[1]?.edits[0]?.spec?.kind;
+    drain = kind?.case === "drain" ? kind.value : undefined;
+    expect(drain?.servers).toEqual([]);
+    expect(drain?.serverSelector).toBe("pool:web");
+  });
+
+  // A saved drain of a server's own sources that lists one server, and the
+  // checks its sheet asks.
+  const listedDrain = () => {
+    const asked: { id?: string; connection?: string; serverSelector?: string; servers?: string[] }[] = [];
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(aServer({ id: "srv_a", name: "web-1" })),
+      changed(aServer({ id: "srv_b", name: "web-2" })),
+      changed(aServer({ id: "srv_c", name: "db-1" })),
+      snapshotComplete,
+    );
+    renderAt("/settings/integrations", {
+      servers: { watchServers: watch.stream },
+      connections: {
+        listConnections: () => ({
+          connections: [{ id: "cnx_l", name: "loki", kind: LinkKind.LOKI, reach: ConnectionReach.EVERY }],
+        }),
+      },
+      drains: {
+        listDrains: () => ({
+          drains: [
+            {
+              id: "drn_s",
+              name: "server-logs",
+              kind: "Loki",
+              scope: "org_acme",
+              revision: 2n,
+              spec: {
+                connection: "loki",
+                sources: ["system-log"],
+                servers: [{ server: "srv_a", name: "web-1", sourceApprovals: { "system-log": 1n } }],
+              },
+              servers: [{ server: "srv_a", code: "sending" }],
+            },
+          ],
+        }),
+        checkDrain: (req: (typeof asked)[number]) => {
+          asked.push(req);
+          return { servers: [{ server: "srv_a", code: "passed" }] };
+        },
+      },
+      resources: {
+        listResources: () => ({
+          resources: ["shop", "blog"].map((name) => ({
+            id: `prj_${name}`,
+            resource: { kind: "project", scope: "org_acme", name },
+          })),
+        }),
+      },
+    });
+    return asked;
+  };
+
+  it("checks an edited scope as the form, not as saved (R12)", async () => {
+    const user = userEvent.setup();
+    const asked = listedDrain();
+    const board = within(await screen.findByRole("region", { name: "Log and metric drains" }));
+    await user.click(await board.findByRole("button", { name: "Manage" }));
+    const sheet = within(await screen.findByRole("dialog", { name: "server-logs" }));
+    await waitFor(() => expect(asked.at(-1)?.id).toBe("drn_s"), { timeout: 4000 });
+    expect(asked.at(-1)?.connection ?? "").toBe("");
+    await user.selectOptions(sheet.getByLabelText("Servers"), "*");
+    await user.click(sheet.getByRole("button", { name: "Check" }));
+    // Every server now, named, as the drain lists its servers.
+    await waitFor(() => expect(asked.at(-1)?.connection).toBe("loki"), { timeout: 4000 });
+    expect(asked.at(-1)?.servers).toEqual(["srv_a", "srv_b", "srv_c"]);
+  });
+
+  it("keeps a listed drain's servers when another field is checked (round 3)", async () => {
+    const user = userEvent.setup();
+    const asked = listedDrain();
+    const board = within(await screen.findByRole("region", { name: "Log and metric drains" }));
+    await user.click(await board.findByRole("button", { name: "Manage" }));
+    const sheet = within(await screen.findByRole("dialog", { name: "server-logs" }));
+    await waitFor(() => expect(asked.at(-1)?.id).toBe("drn_s"), { timeout: 4000 });
+    await user.click(sheet.getByRole("switch", { name: /Access logs/ }));
+    await user.click(sheet.getByRole("button", { name: "Check" }));
+    await waitFor(() => expect(asked.at(-1)?.connection).toBe("loki"), { timeout: 4000 });
+    expect(asked.at(-1)?.servers).toEqual(["srv_a"]);
+    expect(asked.at(-1)?.serverSelector ?? "").toBe("");
+  });
+
+  it("checks a new connection through a server the drain reads from (M4)", async () => {
+    const user = userEvent.setup();
+    const checked: { server?: string }[] = [];
+    const watch = feed<WatchServersResponse>();
+    watch.push(
+      changed(aServer({ id: "srv_c", name: "db-1" })),
+      changed(aServer({ id: "srv_a", name: "web-1", labels: { pool: "web" } })),
+      snapshotComplete,
+    );
+    renderAt("/settings/integrations", {
+      servers: { watchServers: watch.stream },
+      connections: {
+        listConnections: () => ({ connections: [] }),
+        checkConnection: (req: { server?: string }) => {
+          checked.push(req);
+          return { passed: true };
+        },
+      },
+      resources: {
+        listResources: () => ({
+          resources: ["shop", "blog"].map((name) => ({
+            id: `prj_${name}`,
+            resource: { kind: "project", scope: "org_acme", name },
+          })),
+        }),
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: "Add drain" }));
+    const sheet = within(screen.getByRole("dialog", { name: "Add drain" }));
+    await user.selectOptions(sheet.getByLabelText("Project"), "Every project");
+    await user.click(sheet.getByRole("switch", { name: /^App logs/ }));
+    await user.click(sheet.getByRole("switch", { name: /^System log/ }));
+    await user.selectOptions(sheet.getByLabelText("Servers"), "pool:web");
+    await user.type(sheet.getByLabelText("Ingest URL"), "https://logs.example.org/loki/api/v1/push");
+    await waitFor(() => expect(checked.at(-1)?.server).toBe("srv_a"), { timeout: 4000 });
   });
 
   it("sends metrics to OTLP by default and states the series before review", async () => {
@@ -406,7 +713,7 @@ describe("Integrations", () => {
     await waitFor(() => expect(checked.at(-1)?.drainSources).toContain("container-logs"), { timeout: 4000 });
     const metricsSwitch = sheet.getByRole("switch", { name: /Metrics/ });
     if (metricsSwitch.getAttribute("aria-checked") !== "true") await user.click(metricsSwitch);
-    await user.click(sheet.getByRole("switch", { name: "Logs" }));
+    await user.click(sheet.getByRole("switch", { name: "App logs" }));
     await waitFor(
       () => {
         const sources = checked.at(-1)?.drainSources ?? [];
@@ -556,6 +863,8 @@ describe("Integrations", () => {
       const row = (await board.findByText(name)).closest(".drain-row") as HTMLElement;
       await user.click(within(row).getByRole("button", { name: "Manage" }));
       const sheet = within(await screen.findByRole("dialog", { name }));
+      // Pace is under More.
+      await user.click(sheet.getByText("More"));
       await user.selectOptions(sheet.getByLabelText("Pace per server"), String(4 << 20));
       await user.click(sheet.getByRole("button", { name: "Review plan" }));
       await waitFor(() => expect(proposed.length).toBeGreaterThan(0));
@@ -603,6 +912,7 @@ describe("Integrations", () => {
     });
     await user.click(await screen.findByRole("button", { name: "Add drain" }));
     const sheet = within(screen.getByRole("dialog", { name: "Add drain" }));
+    await user.click(sheet.getByText("More"));
     const pace = sheet.getByLabelText("Pace per server");
     expect(pace).toHaveDisplayValue("1 MiB/s");
     await user.selectOptions(pace, "custom");

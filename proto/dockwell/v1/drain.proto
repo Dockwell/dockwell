@@ -79,6 +79,9 @@ message CheckDrainRequest {
   // Where the drain lives, as the plan would have it: a project's ID, or the
   // organization's for a drain of every project. Empty infers it from allow.
   string scope = 6;
+  // The label selector of servers whose own sources the drain reads, as the
+  // plan would resolve it. Empty with server sources reads every server.
+  string server_selector = 7;
 }
 
 // CheckDrainResponse reports the outcome separately for each selected server.

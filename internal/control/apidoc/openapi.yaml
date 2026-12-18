@@ -19429,6 +19429,11 @@ components:
                     description: |-
                         Where the drain lives, as the plan would have it: a project's ID, or the
                          organization's for a drain of every project. Empty infers it from allow.
+                serverSelector:
+                    type: string
+                    description: |-
+                        The label selector of servers whose own sources the drain reads, as the
+                         plan would resolve it. Empty with server sources reads every server.
             description: CheckDrainRequest probes a saved export or a proposed selection
                 of services.
         CheckDrainResponse:
@@ -26611,6 +26616,31 @@ components:
             description: |-
                 DrainSeries estimates the metric series a drain adds, from what each server
                  reports now: its filesystems, disks, interfaces, services and replicas.
+        DrainServer:
+            type: object
+            properties:
+                server:
+                    type: string
+                name:
+                    type: string
+                sourceApprovals:
+                    readOnly: true
+                    type: object
+                    additionalProperties:
+                        type: string
+                    description: |-
+                        Drain revision that began each source's uninterrupted authorization on
+                         this server, by source: a source turned off and on again, or a server
+                         added, starts a run of its own, read from then.
+                hostRevision:
+                    readOnly: true
+                    type: string
+                    description: |-
+                        The revision of the server's labels the plan read, for a selector: a
+                         server that left the selector since holds the drain, even back in it.
+            description: |-
+                DrainServer is a server a drain reads its own sources on, as the plan
+                 resolved it.
         DrainSpec:
             type: object
             properties:
@@ -26650,6 +26680,30 @@ components:
                     description: |-
                         Drain revision that began this uninterrupted run of metrics. A server
                          whose metric position is from another counts no minutes lost.
+                queryStrings:
+                    type: boolean
+                    description: |-
+                        Ingress access logs: send each request's query string, which is left off
+                         by default. Caddy's key, code and state are filtered whatever this says.
+                clientAddresses:
+                    type: string
+                    description: |-
+                        Ingress access logs: "masked" (the default) sends a client's address cut
+                         to its /24 or /48, and "full" sends it whole.
+                servers:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/DrainServer'
+                    description: |-
+                        The servers whose own sources the drain reads: Dockwell's own logs, the
+                         system log and ingress access logs. The plan resolves server_selector to
+                         them; only these are read.
+                serverSelector:
+                    type: string
+                    description: |-
+                        The label selector the servers were picked by, as ADR 0091 writes one;
+                         empty for servers named one by one. A server that leaves it puts the
+                         drain on hold until a new plan.
             description: DrainSpec authorizes only explicit service identities. An
                 empty allowlist sends nothing.
         DrainStatus:

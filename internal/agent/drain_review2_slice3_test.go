@@ -5,6 +5,7 @@ package agent
 import (
 	"bufio"
 	"compress/gzip"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -72,6 +73,18 @@ type printed struct {
 
 // collectDatadog makes a Datadog export of one service at info and above,
 // with lines printed in order, and collects them into a batch.
+// frozen holds a run's clock at now, and has each retry's wait move it an hour
+// on, with no real wait, so a test of the time limits doesn't race a slow
+// runner.
+func frozen(x *exportRun, now time.Time) {
+	clock := now
+	x.clock = func() time.Time { return clock }
+	x.pause = func(ctx context.Context, _ time.Duration) bool {
+		clock = clock.Add(time.Hour)
+		return ctx.Err() == nil
+	}
+}
+
 func collectDatadog(t *testing.T, sink *datadogLines, lines ...printed) (*exportRun, *drainCursor, *drain.Batch, []batched) {
 	t.Helper()
 	d, eng, g := exportFixture(t)
@@ -88,7 +101,17 @@ func collectDatadog(t *testing.T, sink *datadogLines, lines ...printed) (*export
 		eng.PrintAt("api", l.at, docker.Stdout, l.text)
 	}
 	x := &exportRun{d: d, g: g, path: filepath.Join(d.dir, "checkpoint"), sender: drain.Sender{Spec: g.Connection, Client: (&datadogSink{srv: sink.srv}).client(), Zip: &d.zip}}
-	if err := x.p.load(x.path, g); err != nil {
+	// The endpoint's time limits go by a clock the test holds at its newest
+	// line, and each retry's wait moves it on an hour, whatever a runner's
+	// speed.
+	var newest time.Time
+	for _, l := range lines {
+		if l.at.After(newest) {
+			newest = l.at
+		}
+	}
+	frozen(x, newest)
+	if err := x.p.load(x.path, g, "srv_one"); err != nil {
 		t.Fatal(err)
 	}
 	live, _, err := d.sources(ctx, g.Spec, &drainInventory{})
@@ -142,7 +165,7 @@ func TestDrainFilteredCountsWithItsPosition(t *testing.T) {
 		t.Fatal(err)
 	}
 	var restored drainCheckpoint
-	if err := restored.load(x.path, x.g); err != nil {
+	if err := restored.load(x.path, x.g, "srv_one"); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range restored.Sources {
@@ -207,7 +230,7 @@ func TestDrainSyslogGapAfterItsSourceLeft(t *testing.T) {
 	g.Connection = &r.ConnectionSpec{Syslog: &r.ConnectionSyslog{Host: host, Port: uint32(p), Ca: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw}))}}
 	x := exportRun{d: d, g: g, path: filepath.Join(d.dir, "checkpoint"), sender: drain.Sender{Spec: g.Connection, Dial: (&net.Dialer{}).DialContext}}
 	defer x.sender.Close()
-	if err := x.p.load(x.path, g); err != nil {
+	if err := x.p.load(x.path, g, "srv_one"); err != nil {
 		t.Fatal(err)
 	}
 	gone := &drainCursor{Service: "svc_api", Counts: &v.DrainCounts{}}
@@ -231,7 +254,7 @@ func TestDrainSyslogGapAfterItsSourceLeft(t *testing.T) {
 	for at := int64(200); at < 5000; at += 100 {
 		send(stays, at)
 		var restored drainCheckpoint
-		if err := restored.load(x.path, g); err != nil {
+		if err := restored.load(x.path, g, "srv_one"); err != nil {
 			t.Fatal(err)
 		}
 		gaps := uint64(0)

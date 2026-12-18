@@ -1975,3 +1975,34 @@ func (m *Manager) KeepReconciled(ctx context.Context, every time.Duration) {
 		}
 	}
 }
+
+// ErrNoAccessLog is a proxy that writes no access log Dockwell can read.
+var ErrNoAccessLog = errors.New("this server's ingress writes no access log Dockwell can read")
+
+// accessLogger is a proxy that writes an access log while asked (ADR 0141).
+type accessLogger interface {
+	AccessLog(ctx context.Context, on bool) error
+	AccessLogFile() string
+}
+
+// AccessLogFile is where the ingress writes its access log, on the server's
+// side, whether it's on or not, or "" for one that writes none.
+func (m *Manager) AccessLogFile() string {
+	if p, ok := m.Proxy.(accessLogger); ok {
+		return p.AccessLogFile()
+	}
+	return ""
+}
+
+// AccessLog turns the ingress's access log on or off, with no restart of the
+// ingress, and says the file it's written to, on the server's side.
+func (m *Manager) AccessLog(ctx context.Context, on bool) (string, error) {
+	p, ok := m.Proxy.(accessLogger)
+	if !ok {
+		return "", ErrNoAccessLog
+	}
+	if err := p.AccessLog(ctx, on); err != nil {
+		return "", err
+	}
+	return p.AccessLogFile(), nil
+}

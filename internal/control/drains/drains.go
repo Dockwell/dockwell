@@ -92,12 +92,26 @@ func (s *Service) syncGrant(ctx context.Context, session *agentapi.Session) {
 		}
 		spec := proto.CloneOf(row.Spec)
 		spec.Allow = slices.DeleteFunc(spec.Allow, func(a *r.DrainAllow) bool { return !slices.Contains(a.GetServers(), server) })
-		if len(spec.Allow) == 0 {
+		// A server's own sources go to the servers the drain names, each
+		// told of itself alone.
+		spec.Servers = slices.DeleteFunc(spec.Servers, func(s *r.DrainServer) bool { return s.GetServer() != server })
+		if len(spec.Allow) == 0 && len(spec.Servers) == 0 {
 			continue
 		}
 		for _, a := range spec.Allow {
 			a.Servers = []string{server}
-			sources[row.ID+"/"+a.GetService()] = row.Name
+			// A service's logs are read for app logs alone.
+			if drain.Logs(spec.GetSources()) {
+				sources[row.ID+"/"+a.GetService()] = row.Name
+			}
+		}
+		// Each server source this server is granted, by its own run.
+		for _, s := range spec.Servers {
+			for _, src := range drain.ServerSources(spec.GetSources()) {
+				if s.GetSourceApprovals()[src] > 0 {
+					sources[row.ID+"/"+drain.ServerKey(src)] = row.Name
+				}
+			}
 		}
 		grants = append(grants, drain.Grant{ID: row.ID, Spec: spec, Connection: row.Connection})
 	}
@@ -215,8 +229,13 @@ func visible(ctx context.Context, row revision.LogDrain) bool {
 	if !ok {
 		return false
 	}
-	sendsLogs, sendsMetrics := drain.Logs(row.Spec.GetSources()), drain.Metrics(row.Spec.GetSources())
+	sendsLogs, sendsMetrics := drain.Reads(row.Spec.GetSources()), drain.Metrics(row.Spec.GetSources())
 	if caller.TokenID != "" && (!caller.TokenExports || !sendsLogs) && (!caller.TokenMetrics || !sendsMetrics) {
+		return false
+	}
+	// A token never reads the system log, nor what a drain of it says
+	// (ADR 0067).
+	if caller.TokenID != "" && drain.SessionOnly(row.Spec.GetSources()) {
 		return false
 	}
 	if strings.HasPrefix(row.Scope, "prj_") {
@@ -229,6 +248,9 @@ func servers(d *r.DrainSpec) []string {
 	var ids []string
 	for _, a := range d.GetAllow() {
 		ids = append(ids, a.GetServers()...)
+	}
+	for _, s := range d.GetServers() {
+		ids = append(ids, s.GetServer())
 	}
 	slices.Sort(ids)
 	return slices.Compact(ids)
@@ -315,12 +337,35 @@ func (s *Service) GetDrain(ctx context.Context, req *connect.Request[v.GetDrainR
 	return connect.NewResponse(&v.GetDrainResponse{Drain: info}), nil
 }
 
+// formKeepsServers refuses a form check of a saved drain that lists its
+// servers, with server sources and neither servers nor a selector: that reads
+// as every server, which the drain doesn't read.
+func (s *Service) formKeepsServers(ctx context.Context, req *v.CheckDrainRequest) error {
+	if req.GetId() == "" || !drain.OnServers(req.GetSources()) || strings.TrimSpace(req.GetServerSelector()) != "" || len(req.GetServers()) > 0 {
+		return nil
+	}
+	saved, err := s.find(ctx, req.GetId())
+	if err != nil {
+		return err
+	}
+	if saved.Spec.GetServerSelector() == "" && len(saved.Spec.GetServers()) > 0 {
+		return connect.NewError(connect.CodeInvalidArgument, errors.New("this drain reads only the servers it lists, so a check that names none would read every server; name its servers or a selector"))
+	}
+	return nil
+}
+
 // CheckDrain probes each selected service's own servers.
 func (s *Service) CheckDrain(ctx context.Context, req *connect.Request[v.CheckDrainRequest]) (*connect.Response[v.CheckDrainResponse], error) {
 	var row revision.LogDrain
 	var err error
-	if req.Msg.GetId() == "" {
-		row, err = s.engine.LogDrainForm(ctx, req.Msg.GetConnection(), req.Msg.GetAllow(), req.Msg.GetSources(), req.Msg.GetScope())
+	// The form is checked as it stands, with its id when it edits a saved
+	// drain; an id alone checks the drain as saved.
+	form := req.Msg.GetId() == "" || req.Msg.GetConnection() != ""
+	if form {
+		if err := s.formKeepsServers(ctx, req.Msg); err != nil {
+			return nil, err
+		}
+		row, err = s.engine.LogDrainForm(ctx, req.Msg.GetConnection(), req.Msg.GetAllow(), req.Msg.GetSources(), req.Msg.GetScope(), req.Msg.GetServerSelector(), req.Msg.GetServers())
 		if errors.Is(err, revision.ErrInvalid) {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
@@ -337,7 +382,7 @@ func (s *Service) CheckDrain(ctx context.Context, req *connect.Request[v.CheckDr
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("review the changed destination before checking it"))
 	}
 	sources := row.Spec.GetSources()
-	if req.Msg.GetId() == "" {
+	if form {
 		sources = req.Msg.GetSources()
 	}
 	out := &v.CheckDrainResponse{}
@@ -400,7 +445,7 @@ func failing(st *v.DrainStatus) bool {
 		return true
 	}
 	switch st.GetCode() {
-	case "key", "checkpoint", "gap", "blocked", "loki_blocked", "unreachable", "policy", "mask", "limit":
+	case "key", "checkpoint", "gap", "journal_gap", "blocked", "loki_blocked", "unreachable", "policy", "mask", "limit":
 		return true
 	default:
 		return st.GetGrowing() || st.GetBehindBytes() > 0 && time.Now().Unix()-st.GetLastAccepted() > 600

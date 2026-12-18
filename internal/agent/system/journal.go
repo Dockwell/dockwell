@@ -417,7 +417,8 @@ func messagesEntry(text string, year int) (*dockwellv1.SystemLogLine, bool) {
 	line := &dockwellv1.SystemLogLine{Unit: m[4], Message: cut(m[6])}
 	switch {
 	case m[1] != "":
-		if t, err := time.Parse("Jan _2 15:04:05 2006", m[1]+" "+strconv.Itoa(year)); err == nil {
+		// Traditional syslog writes the server's local time with no zone.
+		if t, err := time.ParseInLocation("Jan _2 15:04:05 2006", m[1]+" "+strconv.Itoa(year), time.Local); err == nil {
 			// A line from December read in January is last year's.
 			if t.After(time.Now().Add(24 * time.Hour)) {
 				t = t.AddDate(-1, 0, 0)
