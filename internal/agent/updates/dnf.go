@@ -24,7 +24,7 @@ const (
 
 // errUnknownDNF is why Dockwell leaves a dnf it doesn't know alone: guessing
 // dnf 4 would skip dnf 5's transaction checks.
-var errUnknownDNF = errors.New("this server's /usr/bin/dnf is neither dnf 4 nor dnf 5, so Dockwell can't read or install its updates. Reinstall the distribution's own dnf package")
+var errUnknownDNF = errors.New("dnf on this server is neither dnf 4 nor dnf 5, so Dockwell can't read its updates or upgrade Docker. Reinstall the package that owns /usr/bin/dnf: dnf, or dnf5 on Fedora 41 and later")
 
 // dnf reads updates on AlmaLinux, Rocky Linux, RHEL and Fedora.
 type dnf struct{}
@@ -368,7 +368,10 @@ func dnf5Automatic(r *Reader) *dockwellv1.AutomaticUpdates {
 		return &dockwellv1.AutomaticUpdates{}
 	}
 	out := &dockwellv1.AutomaticUpdates{Tool: "dnf5-automatic"}
-	if !r.exists("etc/systemd/system/timers.target.wants/" + timer) {
+	// dnf-automatic.timer is the unit's alias, so a link enabled under dnf 4
+	// before the move to dnf 5 still runs it. A masked unit runs neither way.
+	wants := "etc/systemd/system/timers.target.wants/"
+	if !r.linked(wants+timer) && !r.linked(wants+"dnf-automatic.timer") || r.masked(timer) {
 		return out
 	}
 	// The host configuration overrides the deprecated location and the shipped defaults.
@@ -401,4 +404,18 @@ func dnfApplyUpdates(value string) bool {
 	default:
 		return false
 	}
+}
+
+// linked says a link or file is at p, under the root, without following it:
+// an enablement link names its unit by an absolute path, which only the
+// server's own root resolves.
+func (r *Reader) linked(p string) bool {
+	_, err := os.Lstat(r.path(p))
+	return err == nil
+}
+
+// masked says systemd's unit is masked: linked to /dev/null in /etc.
+func (r *Reader) masked(unit string) bool {
+	to, err := os.Readlink(r.path("etc/systemd/system/" + unit))
+	return err == nil && to == "/dev/null"
 }

@@ -3,6 +3,7 @@
 package updates
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -684,7 +685,12 @@ func TestDNF5Automatic(t *testing.T) {
 	const timer = "dnf5-automatic.timer"
 	for _, tt := range []struct {
 		name, defaults, deprecated, host string
-		enabled, on                      bool
+		// link is the name the timer is enabled by, and target what the
+		// link names: the alias a dnf 4 host enabled, or systemd's own
+		// absolute path, which only the server's root resolves.
+		link, target    string
+		enabled, masked bool
+		on              bool
 	}{
 		{name: "installed", defaults: "no"},
 		{name: "disabled with apply_updates", defaults: "yes"},
@@ -693,6 +699,9 @@ func TestDNF5Automatic(t *testing.T) {
 		{name: "enabled with shipped setting", defaults: "yes", enabled: true, on: true},
 		{name: "enabled with deprecated setting", defaults: "no", deprecated: "yes", enabled: true, on: true},
 		{name: "host override turns off updates", defaults: "no", deprecated: "yes", host: "no", enabled: true},
+		{name: "enabled by its dnf 4 alias", defaults: "yes", enabled: true, link: "dnf-automatic.timer", on: true},
+		{name: "enabled by an absolute link", defaults: "yes", enabled: true, target: "/usr/lib/systemd/system/" + timer, on: true},
+		{name: "masked", defaults: "yes", enabled: true, masked: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newStand(t, "ID=fedora")
@@ -715,7 +724,13 @@ func TestDNF5Automatic(t *testing.T) {
 				if err := os.MkdirAll(wants, 0o755); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.Symlink("../../../../usr/lib/systemd/system/"+timer, filepath.Join(wants, timer)); err != nil {
+				link, target := cmp.Or(tt.link, timer), cmp.Or(tt.target, "../../../../usr/lib/systemd/system/"+timer)
+				if err := os.Symlink(target, filepath.Join(wants, link)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tt.masked {
+				if err := os.Symlink("/dev/null", filepath.Join(s.root, "etc", "systemd", "system", timer)); err != nil {
 					t.Fatal(err)
 				}
 			}
