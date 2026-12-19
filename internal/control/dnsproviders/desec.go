@@ -56,31 +56,39 @@ func NewDeSEC(c Credentials, e Endpoint, b *Budget) (*DeSEC, error) {
 		return nil, errors.New("enter the deSEC API token")
 	}
 	d := &DeSEC{id: c.ID, token: token, zones: c.Spec.GetZones(), probeName: probeLabel}
-	d.g = gate{http: newRest(e, DeSECAPI, "deSEC", "Token "+token), budget: b, share: ShareOther, meter: d.meter, display: "deSEC"}
+	// Every deSEC request can overlap every other through the unknown-account
+	// pool, which every known account's windows sum: one lane for all.
+	d.g = gate{
+		http: newRest(e, DeSECAPI, "deSEC", "Token "+token), budget: b, share: ShareOther, display: "deSEC",
+		meter: meter{resolve: d.resolve, plan: d.plan, lane: "desec"},
+	}
 	return d, nil
 }
 
-// meter counts a deSEC request: in its account's windows once the token's
-// account is known (asking deSEC first, through the gate, if it isn't yet),
-// otherwise in the unknown pool's and every known account's. A write also
-// counts in its domain's windows, which its 429 holds; any other 429 holds
-// the account's.
-func (d *DeSEC) meter(ctx context.Context, share Share, r request) ([]store.QuotaLimit, []string, error) {
-	account := ""
-	if !r.discovery {
-		var err error
-		if account, err = d.account(ctx); err != nil {
-			return nil, nil, err
-		}
+// resolve is the token's account, asking deSEC first, through the gate, if
+// it isn't known yet; discovery itself counts as an unknown account's.
+func (d *DeSEC) resolve(ctx context.Context, r request) (string, error) {
+	if r.discovery {
+		return "", nil
 	}
-	count, err := d.g.budget.desecLimits(ctx, account, r.zone, r.kind, share)
+	return d.account(ctx)
+}
+
+// plan counts a deSEC request: in its account's windows once the token's
+// account is known, otherwise in the unknown pool's, with room needed in every
+// known account's, as the store holds them in this transaction. A write also
+// counts in its domain's windows. deSEC's 429 doesn't say which limit it hit,
+// so a write's holds its domain and its account both; any other's holds the
+// account.
+func (d *DeSEC) plan(ctx context.Context, tx *store.Tx, share Share, account string, r request) ([]store.QuotaLimit, []string, error) {
+	count, err := desecLimitsTx(ctx, tx, account, r.zone, r.kind, share)
 	if err != nil {
 		return nil, nil, err
 	}
+	refused, err := desecAccountsTx(ctx, tx, account)
 	if r.kind == desecWrite {
-		return count, []string{desecDomainClass + r.zone}, nil
+		refused = append(refused, desecDomainClass+r.zone)
 	}
-	refused, err := d.g.budget.desecAccounts(ctx, account)
 	return count, refused, err
 }
 

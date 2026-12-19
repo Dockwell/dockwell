@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -59,22 +60,40 @@ type answer struct {
 	body   []byte
 }
 
-// retryAfter is how long a 429 asks to wait: Retry-After, or DigitalOcean's
-// Ratelimit-Reset, the time its oldest counted request expires, or a minute.
-func (a answer) retryAfter() time.Duration {
-	if n, err := strconv.Atoi(strings.TrimSpace(a.header.Get("Retry-After"))); err == nil && n >= 0 {
-		return time.Duration(n) * time.Second
+// maxRetryAfter bounds how long any 429 holds a scope, whatever it says: a
+// provider's day, the longest window it counts in.
+const maxRetryAfter = 24 * time.Hour
+
+// retryAfter is how long a 429 asks to wait, between a second and a day:
+// Retry-After in seconds, or DigitalOcean's Ratelimit-Reset, the Unix time its
+// oldest counted request expires, or a minute. Each is bounded before any
+// arithmetic, so no value overflows into a century or a negative wait.
+func retryAfter(h http.Header) time.Duration {
+	bounded := func(sec int64) time.Duration {
+		return time.Duration(min(max(sec, 1), int64(maxRetryAfter/time.Second))) * time.Second
 	}
-	if reset, err := strconv.ParseInt(strings.TrimSpace(a.header.Get("Ratelimit-Reset")), 10, 64); err == nil {
-		return max(time.Until(time.Unix(reset, 0)), time.Second)
+	if n, err := strconv.ParseInt(strings.TrimSpace(h.Get("Retry-After")), 10, 64); err == nil && n >= 0 {
+		return bounded(n)
+	}
+	if reset, err := strconv.ParseInt(strings.TrimSpace(h.Get("Ratelimit-Reset")), 10, 64); err == nil && reset > 0 {
+		now := time.Now().Unix()
+		if reset > now+int64(maxRetryAfter/time.Second) {
+			return maxRetryAfter
+		}
+		return bounded(reset - now)
 	}
 	return time.Minute
 }
 
+// errBodyCut is an answer whose body was cut off after its headers arrived.
+var errBodyCut = errors.New("the answer was cut off")
+
 // do sends one request. A transport error leaves the outcome unknown, and is
 // returned as is: never as a refusal, which would read as "didn't land". It
-// sends only what the gate counted (gate.go).
-func (r rest) do(ctx context.Context, method, url string, body any) (answer, error) {
+// sends only what the gate counted (gate.go), and hands the status and
+// headers to headers as soon as they arrive, before the body is read; an error
+// from it is the answer.
+func (r rest) do(ctx context.Context, method, url string, body any, headers func(int, http.Header) error) (answer, error) {
 	if ctx.Value(gateMark{}) == nil {
 		return answer{}, errUngated
 	}
@@ -110,11 +129,16 @@ func (r rest) do(ctx context.Context, method, url string, body any) (answer, err
 		return answer{}, fmt.Errorf("can't reach %s's API. Records stay as they were until it answers: %w", r.display, err)
 	}
 	defer res.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(res.Body, 8<<20))
-	if err != nil {
-		return answer{}, fmt.Errorf("%s's answer was cut off: %w", r.display, err)
+	a := answer{status: res.StatusCode, header: res.Header}
+	if headers != nil {
+		if err := headers(res.StatusCode, res.Header); err != nil {
+			return a, err
+		}
 	}
-	return answer{status: res.StatusCode, header: res.Header, body: b}, nil
+	if a.body, err = io.ReadAll(io.LimitReader(res.Body, 8<<20)); err != nil {
+		return a, fmt.Errorf("%s's answer was cut off: %w: %w", r.display, errBodyCut, err)
+	}
+	return a, nil
 }
 
 // detail is a short reason from an error body, never the request.

@@ -125,28 +125,57 @@ func (b *Budget) now() time.Time {
 // Spend counts one request in every limit, waiting where a window of a minute
 // or less opens before ctx's deadline, and otherwise refusing with when.
 func (b *Budget) Spend(ctx context.Context, provider, zone string, limits []store.QuotaLimit) error {
-	if b == nil || b.DB == nil {
-		return nil
-	}
+	plan := func(context.Context, *store.Tx) ([]store.QuotaLimit, error) { return limits, nil }
 	for {
-		now := b.now()
-		err := b.DB.Update(ctx, func(tx *store.Tx) error { return tx.SpendDNSQuota(ctx, now, limits, false) })
-		var spent *store.QuotaBlocked
-		if !errors.As(err, &spent) {
+		wait, err := b.spendPlan(ctx, provider, zone, plan)
+		if err != nil || wait == 0 {
 			return err
 		}
-		wait := spent.Until.Sub(now)
-		deadline, bounded := ctx.Deadline()
-		if spent.Limit.Span > time.Minute || spent.Limit.Span == 0 || bounded && wait > time.Until(deadline) {
-			return &BudgetError{Provider: provider, Zone: zone, Until: spent.Until, Refused: spent.Limit.Period == "refused"}
+		if err := pause(ctx, wait); err != nil {
+			return err
 		}
-		t := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			t.Stop()
-			return ctx.Err()
-		case <-t.C:
+	}
+}
+
+// spendPlan makes one attempt to count a request in the limits plan chooses,
+// inside the transaction that checks and counts them, so the scopes are those
+// the store holds at that moment. It never sleeps: where only pacing stands in
+// the way (a window of a minute or less, opening before ctx's deadline) it
+// counts nothing and says how long to wait, so its caller can let others go
+// meanwhile and then plan again from scratch. Otherwise it refuses with when.
+func (b *Budget) spendPlan(ctx context.Context, provider, zone string, plan func(context.Context, *store.Tx) ([]store.QuotaLimit, error)) (time.Duration, error) {
+	if b == nil || b.DB == nil {
+		return 0, nil
+	}
+	now := b.now()
+	err := b.DB.Update(ctx, func(tx *store.Tx) error {
+		limits, err := plan(ctx, tx)
+		if err != nil {
+			return err
 		}
+		return tx.SpendDNSQuota(ctx, now, limits, false)
+	})
+	var spent *store.QuotaBlocked
+	if !errors.As(err, &spent) {
+		return 0, err
+	}
+	wait := spent.Until.Sub(now)
+	deadline, bounded := ctx.Deadline()
+	if spent.Limit.Span > time.Minute || spent.Limit.Span == 0 || bounded && wait > time.Until(deadline) {
+		return 0, &BudgetError{Provider: provider, Zone: zone, Until: spent.Until, Refused: spent.Limit.Period == "refused"}
+	}
+	return max(wait, time.Millisecond), nil
+}
+
+// pause waits d, or until ctx ends.
+func pause(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
 	}
 }
 
@@ -164,13 +193,18 @@ func (b *Budget) Blocked(ctx context.Context, limits []store.QuotaLimit) (time.T
 	return time.Time{}, err
 }
 
-// Refused keeps a provider's 429 and its Retry-After for every scope it names.
-func (b *Budget) Refused(ctx context.Context, scopes []string, after time.Duration) {
+// Refused keeps a provider's 429 and its Retry-After for every scope it
+// names, in a context of its own that the request's cancellation doesn't
+// reach, bounded so a stuck store can't hold the lane for long. A failure to
+// keep it is returned: the request then fails, rather than look kept.
+func (b *Budget) Refused(ctx context.Context, scopes []string, after time.Duration) error {
 	if b == nil || b.DB == nil {
-		return
+		return nil
 	}
-	until := b.now().Add(max(after, time.Second))
-	_ = b.DB.Update(context.WithoutCancel(ctx), func(tx *store.Tx) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	until := b.now().Add(min(max(after, time.Second), maxRetryAfter))
+	err := b.DB.Update(ctx, func(tx *store.Tx) error {
 		for _, s := range scopes {
 			if err := tx.BlockDNSQuota(ctx, s, until); err != nil {
 				return err
@@ -178,6 +212,10 @@ func (b *Budget) Refused(ctx context.Context, scopes []string, after time.Durati
 		}
 		return nil
 	})
+	if err != nil {
+		return fmt.Errorf("the provider said too many requests, and Dockwell couldn't keep when to ask again, so it sent nothing more. Check the control plane's store: %w", err)
+	}
+	return nil
 }
 
 // Scope classes, and the scope whose rows count for every scope of a class: a
@@ -196,32 +234,46 @@ func limit(scope, class, period string, span time.Duration, most int) store.Quot
 }
 
 // knownDesecAccounts is every deSEC account scope with counts kept.
-func (b *Budget) knownDesecAccounts(ctx context.Context) ([]string, error) {
+func knownDesecAccounts(ctx context.Context, tx *store.Tx) ([]string, error) {
 	var out []string
-	if b == nil || b.DB == nil {
-		return out, nil
-	}
-	err := b.DB.View(ctx, func(tx *store.Tx) error {
-		scopes, err := tx.DNSQuotaScopes(ctx, desecAccountClass)
-		for _, s := range scopes {
-			if s != desecUnknown && !strings.HasSuffix(s, "*") {
-				out = append(out, s)
-			}
+	scopes, err := tx.DNSQuotaScopes(ctx, desecAccountClass)
+	for _, s := range scopes {
+		if s != desecUnknown && !strings.HasSuffix(s, "*") {
+			out = append(out, s)
 		}
-		return err
-	})
+	}
 	return out, err
 }
 
-// desecAccounts is every account scope a 429 holds: the token's own account
+// view reads the budget's store, or nothing without one.
+func (b *Budget) view(ctx context.Context, fn func(*store.Tx) error) error {
+	if b == nil || b.DB == nil {
+		return fn(nil)
+	}
+	return b.DB.View(ctx, fn)
+}
+
+// desecAccountsTx is every account scope a 429 holds: the token's own account
 // when it can see it, otherwise the unknown pool and every known account, as
-// the token may be in any of them.
-func (b *Budget) desecAccounts(ctx context.Context, account string) ([]string, error) {
+// the token may be in any of them. A known account's windows also sum the
+// pool, so a hold on the pool holds a newly known account too.
+func desecAccountsTx(ctx context.Context, tx *store.Tx, account string) ([]string, error) {
 	if account != "" {
 		return []string{desecAccountClass + account}, nil
 	}
-	known, err := b.knownDesecAccounts(ctx)
-	return append([]string{desecUnknown}, known...), err
+	out := []string{desecUnknown}
+	if tx == nil {
+		return out, nil
+	}
+	known, err := knownDesecAccounts(ctx, tx)
+	return append(out, known...), err
+}
+
+// desecAccounts is desecAccountsTx in a read of its own.
+func (b *Budget) desecAccounts(ctx context.Context, account string) ([]string, error) {
+	var out []string
+	err := b.view(ctx, func(tx *store.Tx) error { var e error; out, e = desecAccountsTx(ctx, tx, account); return e })
+	return out, err
 }
 
 // desecKind is what a deSEC request is, as deSEC limits it.
@@ -265,22 +317,36 @@ func accountWindows(scope string, share Share, kind desecKind, also []string, ch
 	return out
 }
 
-// desecLimits is every window one deSEC request counts in.
+// desecLimits is desecLimitsTx in a read of its own, for a dry check.
+func (b *Budget) desecLimits(ctx context.Context, account, domain string, kind desecKind, share Share) ([]store.QuotaLimit, error) {
+	var out []store.QuotaLimit
+	err := b.view(ctx, func(tx *store.Tx) error {
+		var e error
+		out, e = desecLimitsTx(ctx, tx, account, domain, kind, share)
+		return e
+	})
+	return out, err
+}
+
+// desecLimitsTx is every window one deSEC request counts in.
 //
 // A token whose account Dockwell can see counts in that account; the
 // account's windows also sum the unknown-account pool, so what any token spent
 // before its account was known, or while it couldn't say, still counts for
 // the account, once. A token that can't see its account counts in the pool,
 // and needs room in every known account's windows too, as it may be in any.
-func (b *Budget) desecLimits(ctx context.Context, account, domain string, kind desecKind, share Share) ([]store.QuotaLimit, error) {
+func desecLimitsTx(ctx context.Context, tx *store.Tx, account, domain string, kind desecKind, share Share) ([]store.QuotaLimit, error) {
 	var out []store.QuotaLimit
 	if account != "" {
 		out = accountWindows(desecAccountClass+account, share, kind, []string{desecUnknown}, false)
 	} else {
 		out = accountWindows(desecUnknown, share, kind, nil, false)
-		known, err := b.knownDesecAccounts(ctx)
-		if err != nil {
-			return nil, err
+		var known []string
+		if tx != nil {
+			var err error
+			if known, err = knownDesecAccounts(ctx, tx); err != nil {
+				return nil, err
+			}
 		}
 		for _, a := range known {
 			out = append(out, accountWindows(a, share, kind, []string{desecUnknown}, true)...)

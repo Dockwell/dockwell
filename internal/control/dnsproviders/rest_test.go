@@ -471,27 +471,45 @@ func TestDeSECTooManyRequests(t *testing.T) {
 	ctx := t.Context()
 	z := zoneOf(t, c)
 	id := Identity{Kind: "desec", ZoneID: z.ID, Name: "www." + z.Name, Type: "A", Value: "192.0.2.1", TTL: 3600}
-	// Per domain: writes stop, reads go on.
+	// A write's 429 doesn't say whether the domain's limit or the account's was
+	// hit, so it holds both: neither another write nor a read goes out.
 	api.Throttle("domain:"+restZone, time.Hour)
 	var spent *BudgetError
 	if _, err := c.Create(ctx, z, id, setKey(id)); !errors.As(err, &spent) || !spent.Refused || spent.Until.Before(time.Now().Add(50*time.Minute)) {
 		t.Fatalf("first 429: %v", err)
 	}
-	writes := api.Writes[restZone]
-	if _, err := c.Create(ctx, z, id, setKey(id)); !errors.Is(err, ErrBudget) || api.Writes[restZone] != writes {
-		t.Fatalf("Dockwell sent a write the provider had refused until later: %v", err)
-	}
-	if _, err := c.Read(ctx, z, id.Name, "A"); err != nil {
-		t.Fatal(err)
-	}
-	// Per account: every request stops.
-	api.Throttle("account:acct-1", 2*time.Hour)
-	if _, err := c.Read(ctx, z, id.Name, "A"); !errors.Is(err, ErrBudget) {
-		t.Fatal(err)
-	}
+	api.Lock()
 	sent := api.Requests["acct-1"]
-	if _, err := c.Read(ctx, z, id.Name, "A"); !errors.Is(err, ErrBudget) || api.Requests["acct-1"] != sent {
+	api.Unlock()
+	if _, err := c.Create(ctx, z, id, setKey(id)); !errors.Is(err, ErrBudget) {
+		t.Fatalf("Dockwell wrote where the provider had refused until later: %v", err)
+	}
+	if _, err := c.Read(ctx, z, id.Name, "A"); !errors.Is(err, ErrBudget) {
+		t.Fatalf("Dockwell read through a write's 429: %v", err)
+	}
+	api.Lock()
+	if api.Requests["acct-1"] != sent {
+		t.Fatalf("%d requests went out after the 429", api.Requests["acct-1"]-sent)
+	}
+	api.Unlock()
+
+	// A read's 429 holds the account: every request stops.
+	c2, api2, _ := newDeSEC(t, testDB(t))
+	z2 := zoneOf(t, c2)
+	api2.Throttle("account:acct-1", 2*time.Hour)
+	if _, err := c2.Read(ctx, z2, id.Name, "A"); !errors.Is(err, ErrBudget) {
+		t.Fatal(err)
+	}
+	api2.Lock()
+	sent = api2.Requests["acct-1"]
+	api2.Unlock()
+	if _, err := c2.Read(ctx, z2, id.Name, "A"); !errors.Is(err, ErrBudget) {
 		t.Fatal("Dockwell read through an account the provider had refused", err)
+	}
+	api2.Lock()
+	defer api2.Unlock()
+	if api2.Requests["acct-1"] != sent {
+		t.Fatal("a request went to a refused account")
 	}
 }
 

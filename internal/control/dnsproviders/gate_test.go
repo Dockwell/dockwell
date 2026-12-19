@@ -34,7 +34,7 @@ func TestEveryRequestIsGated(t *testing.T) {
 			}
 		}
 	}
-	if _, err := newRest(Endpoint{Base: "http://127.0.0.1:1"}, "", "test", "").do(t.Context(), http.MethodGet, "/", nil); !errors.Is(err, errUngated) {
+	if _, err := newRest(Endpoint{Base: "http://127.0.0.1:1"}, "", "test", "").do(t.Context(), http.MethodGet, "/", nil, nil); !errors.Is(err, errUngated) {
 		t.Fatalf("an unmarked request went out: %v", err)
 	}
 
@@ -309,11 +309,25 @@ func TestReviewPartialCancel(t *testing.T) {
 	first, second := row("first"), row("second")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	a.AfterCreate = func(record dotest.Record) {
-		if record.Name == "second" {
-			cancel()
+	// The second create lands at the fake, and its answer never reaches the
+	// client: the caller goes away first. The fake keeps the record either way,
+	// so the client can't tell whether it landed.
+	created := false
+	a.AfterCreate = func(record dotest.Record) { created = created || record.Name == "second" }
+	fake := c.g.http.client
+	c.g.http.client = doerFunc(func(req *http.Request) (*http.Response, error) {
+		res, err := fake.Do(req)
+		a.Lock()
+		lost := created
+		a.Unlock()
+		if err != nil || !lost {
+			return res, err
 		}
-	}
+		_ = res.Body.Close()
+		cancel()
+		<-req.Context().Done()
+		return nil, req.Context().Err()
+	})
 	j := Journal{DB: db, API: c, Zone: z, Provider: first.Provider}
 	if err := j.Run(ctx, []dnswork.Intent{{Row: first, Goal: dnswork.Publish}, {Row: second, Goal: dnswork.Publish}}); err == nil {
 		t.Fatal("the cancelled batch succeeded")

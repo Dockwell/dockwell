@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/miekg/dns"
+
 	"google.golang.org/protobuf/proto"
 
 	"github.com/dockwell/dockwell/internal/control/dnswork"
@@ -218,13 +220,9 @@ func TestGuardedPublishersShareLeasesAndNeverAdopt(t *testing.T) {
 		t.Fatalf("adopted owner's record: %+v", rows[0])
 	}
 	id := dnsproviders.Receipt(rows[1])
-	live, err := api.Read(ctx, zs[0], id.Name, id.Type)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := api.SetTTL(ctx, zs[0], id, 300, live); err != nil {
-		t.Fatal(err)
-	}
+	// The owner changes the set's TTL at the server. Dockwell itself refuses
+	// to change a TTL its value shares with another.
+	primary.SetTTL(id.Name, dns.TypeA, 300)
 	if err := s.pub.Sync(ctx, "primary"); err != nil {
 		t.Fatal(err)
 	}
