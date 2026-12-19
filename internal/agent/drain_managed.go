@@ -26,6 +26,9 @@ func (d *drainManager) managedPath() string { return filepath.Join(d.dir, "manag
 type managedRecord struct {
 	IDs      []string
 	Overflow bool
+	// Rebuilt is the number of leading IDs excluded by the last rebuild.
+	// Later adoptions do not prolong the notice after those IDs disappear.
+	Rebuilt int `json:",omitempty"`
 }
 
 func (m *managedRecord) UnmarshalJSON(b []byte) error {
@@ -49,6 +52,19 @@ func (m *managedRecord) add(id string) bool {
 	return true
 }
 
+// Keep only IDs excluded by the inventory in the notice's prefix.
+// An overflow tombstone may already be in the list from EachTaken.
+func (m *managedRecord) addRebuilt(id string) bool {
+	if !m.add(id) {
+		return false
+	}
+	if i := slices.Index(m.IDs, id); i >= m.Rebuilt {
+		m.IDs[i], m.IDs[m.Rebuilt] = m.IDs[m.Rebuilt], m.IDs[i]
+		m.Rebuilt++
+	}
+	return true
+}
+
 // bootManaged runs before any bindings can disappear. A missing file in
 // an existing directory is damage, not a fresh installation. Never replace
 // unreadable history with a guess from the containers still adopted.
@@ -62,6 +78,9 @@ func (d *drainManager) bootManaged() {
 		adopted.BeforeTake = d.beforeTake
 		adopted.BeforeForget = d.beforeForget
 	}
+	// A nil list means there is no usable history yet. A successful
+	// inventory can rebuild it, even when no containers are present.
+	d.managed = managedRecord{}
 	d.managedFailure = "managed_read"
 	var m managedRecord
 	err := d.store.OpenLocalAtMost(d.managedPath(), "managed", d.server, 32<<10, &m)
@@ -70,10 +89,22 @@ func (d *drainManager) bootManaged() {
 			return
 		}
 		m.IDs = []string{}
-	} else if err != nil || m.IDs == nil || len(m.IDs) > maxManaged || slices.ContainsFunc(m.IDs, func(id string) bool { return !docker.IsFullID(id) }) {
+	} else if err != nil || m.IDs == nil || len(m.IDs) > maxManaged || m.Rebuilt < 0 || m.Rebuilt > len(m.IDs) || slices.ContainsFunc(m.IDs, func(id string) bool { return !docker.IsFullID(id) }) {
 		return
 	}
-	if adopted.EachTaken(func(id string) error { m.add(id); return nil }) != nil {
+	// An older but readable adoption file may lack released IDs. After
+	// overflow, only a complete inventory can establish a safe list.
+	if m.Overflow {
+		d.managed.Overflow = true
+		d.managedFailure = ""
+		return
+	}
+	if err := adopted.EachTaken(func(id string) error {
+		m.add(id)
+		return nil
+	}); err != nil {
+		d.managed = m
+		d.managedFailure = "managed_adoptions"
 		return
 	}
 	firstBinding := len(m.IDs)
@@ -104,7 +135,7 @@ func (d *drainManager) bootManaged() {
 		if m.add(id) {
 			return true
 		}
-		return adopted != nil && adopted.KeepReleased(id) == nil
+		return adopted != nil && adopted.KeepReleased(id, false) == nil
 	}) {
 		return
 	}
@@ -113,7 +144,8 @@ func (d *drainManager) bootManaged() {
 	if !d.saveManaged() && adopted != nil {
 		// An old binding can be removed before the next successful write.
 		for _, id := range m.IDs[firstBinding:] {
-			if adopted.KeepReleased(id) != nil {
+			if adopted.KeepReleased(id, false) != nil {
+				d.managed = managedRecord{}
 				d.managedFailure = "managed_read"
 				return
 			}
@@ -125,11 +157,12 @@ func (d *drainManager) bootManaged() {
 // A failed write keeps the exclusion in memory and is retried on the next
 // complete scan. The adoption record covers a restart before that retry.
 func (d *drainManager) saveManaged() bool {
-	if d.managedFailure == "managed_read" {
+	if d.managed.IDs == nil || d.managedFailure == "managed_adoptions" {
 		return false
 	}
 	if d.store.SealLocal(d.managedPath(), "managed", d.server, d.managed) != nil {
-		d.managed.Overflow = true
+		// A write failure is independent of capacity. Only add sets
+		// Overflow, when an ID actually needs the adoption record.
 		d.managedFailure = "managed_save"
 		return false
 	}
@@ -168,7 +201,7 @@ func (d *drainManager) beforeForget(id string) bool {
 
 func (d *drainManager) recordManaged(id string) bool {
 	d.managedChanges++
-	if d.managedFailure == "managed_read" {
+	if d.managed.IDs == nil || d.managedFailure == "managed_adoptions" {
 		return false
 	}
 	if d.managedFailure == "" && slices.Contains(d.managed.IDs, id) {
@@ -192,24 +225,48 @@ type managedScan struct {
 	present [maxManaged]bool
 	missing managedRecord
 	changes uint64
+	rebuild bool
+	failure string
+	rebuilt bool
 }
 
 func (d *drainManager) beginManagedScan() managedScan {
 	d.managedMu.Lock()
 	defer d.managedMu.Unlock()
-	return managedScan{ids: slices.Clone(d.managed.IDs), changes: d.managedChanges}
+	scan := managedScan{ids: slices.Clone(d.managed.IDs), changes: d.managedChanges}
+	if d.managed.IDs == nil && d.managedHold() != "" {
+		scan.rebuild = true
+		scan.missing.IDs = []string{}
+		if err := d.docker.Adopted.EachTaken(func(id string) error { scan.missing.add(id); return nil }); err != nil {
+			scan.failure = "managed_adoptions"
+		}
+	}
+	return scan
 }
 
-func (s *managedScan) visit(c docker.ContainerDigest) bool {
+func (s *managedScan) visit(c docker.ContainerDigest, adopted *docker.Adopted) bool {
+	if s.rebuild {
+		// No container from this inventory is eligible. An incomplete
+		// pass can only add conservative exclusions, never remove one.
+		if c.Rebuilt {
+			s.missing.addRebuilt(c.ID)
+		} else if s.failure == "" && !c.Own && !managedProject(c.Project) && !s.missing.addRebuilt(c.ID) {
+			if adopted == nil || adopted.KeepReleased(c.ID, true) != nil {
+				s.failure = "managed_adoptions"
+			}
+		}
+		return true
+	}
 	if i := slices.Index(s.ids, c.ID); i >= 0 {
 		s.present[i] = true
 		return true
 	}
-	if c.Taken {
+	if c.Rebuilt {
+		s.missing.addRebuilt(c.ID)
+	} else if c.Taken {
 		s.missing.add(c.ID)
-		return true
 	}
-	return false
+	return c.Taken
 }
 
 // Docker never reuses IDs. Only a complete list can disprove presence,
@@ -217,15 +274,39 @@ func (s *managedScan) visit(c docker.ContainerDigest) bool {
 func (d *drainManager) finishManagedScan(s *managedScan, complete bool) string {
 	d.managedMu.Lock()
 	defer d.managedMu.Unlock()
-	if !complete || d.managedFailure == "managed_read" {
+	if s.failure != "" {
+		d.managedFailure = s.failure
+		return d.managedHold()
+	}
+	if !complete {
+		return d.managedHold()
+	}
+	if s.rebuild {
+		if s.changes != d.managedChanges {
+			return d.managedHold()
+		}
+		// Install only a complete, stable snapshot, under the same guard
+		// as a take. A failed save leaves the source held for a retry.
+		d.managed = s.missing
+		d.managedFailure = ""
+		d.saveManaged()
+		s.rebuilt = d.managed.Rebuilt != 0
+		return d.managedHold()
+	}
+	if d.managedFailure == "managed_adoptions" {
 		return d.managedHold()
 	}
 	m := &d.managed
 	before := len(m.IDs)
 	overflow := m.Overflow
+	rebuilt := m.Rebuilt
 	m.IDs = slices.DeleteFunc(m.IDs, func(id string) bool {
 		i := slices.Index(s.ids, id)
-		return i >= 0 && !s.present[i]
+		gone := i >= 0 && !s.present[i]
+		if gone && i < rebuilt {
+			m.Rebuilt--
+		}
+		return gone
 	})
 	changed := before != len(m.IDs)
 	// A racing take can add an ID that Docker's snapshot didn't include.
@@ -233,11 +314,16 @@ func (d *drainManager) finishManagedScan(s *managedScan, complete bool) string {
 	stable := s.changes == d.managedChanges
 	if stable {
 		m.Overflow = s.missing.Overflow
-		for _, id := range s.missing.IDs {
-			m.add(id)
+		for i, id := range s.missing.IDs {
+			if i < s.missing.Rebuilt {
+				m.addRebuilt(id)
+			} else {
+				m.add(id)
+			}
 		}
 	}
-	if changed || before != len(m.IDs) || overflow != m.Overflow || d.managedFailure != "" {
+	s.rebuilt = m.Rebuilt > 0
+	if changed || before != len(m.IDs) || overflow != m.Overflow || rebuilt != m.Rebuilt || d.managedFailure != "" {
 		d.saveManaged()
 	}
 	if stable && !m.Overflow && d.managedFailure == "" {
@@ -257,7 +343,7 @@ func (d *drainManager) pruneManaged() {
 	defer cancel()
 	scan := d.beginManagedScan()
 	skipped, err := d.docker.EachContainerDigest(ctx, drain.ListObjectBytes, func(c docker.ContainerDigest) error {
-		scan.visit(c)
+		scan.visit(c, d.docker.Adopted)
 		return nil
 	})
 	d.finishManagedScan(&scan, err == nil && skipped == 0)

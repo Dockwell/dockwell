@@ -19,7 +19,7 @@ import (
 type ContainerDigest struct {
 	ID, Name, State          string
 	Project, Service, Number string
-	Own, Taken               bool
+	Own, Taken, Rebuilt      bool
 }
 
 // ErrObjectTooBig means a container summary exceeded the reader's reservation.
@@ -48,6 +48,7 @@ func (c *Client) EachContainerDigest(ctx context.Context, limit int64, each func
 	return readDigests(res.Body, limit, func(d ContainerDigest) error {
 		if t, ok := taken[d.ID]; ok {
 			d.Own, d.Taken = true, true
+			d.Rebuilt = t.Released && t.Rebuilt
 			if !t.Released {
 				d.Project, d.Service, d.Number = t.Project, t.Service, "1"
 			}

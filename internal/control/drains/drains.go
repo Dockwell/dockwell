@@ -486,7 +486,7 @@ func failing(st *v.DrainStatus) bool {
 		return true
 	}
 	switch st.GetCode() {
-	case "key", "checkpoint", "gap", "journal_gap", "managed_full", "managed_read", "managed_save", "blocked", "loki_blocked", "unreachable", "policy", "mask", "limit":
+	case "key", "checkpoint", "gap", "journal_gap", "managed_full", "managed_read", "managed_save", "managed_adoptions", "blocked", "loki_blocked", "unreachable", "policy", "mask", "limit":
 		return true
 	default:
 		return st.GetGrowing() || st.GetBehindBytes() > 0 && time.Now().Unix()-st.GetLastAccepted() > 600

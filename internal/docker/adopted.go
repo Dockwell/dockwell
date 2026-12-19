@@ -43,9 +43,11 @@ const LabelLeads = OwnPrefix + "leads"
 type Taken struct {
 	// Released keeps only the ID until the agent can save its exclusion.
 	// It confers no service labels or control over the container.
-	Released bool   `json:"released,omitempty"`
-	Project  string `json:"project"`
-	Service  string `json:"service"`
+	Released bool `json:"released,omitempty"`
+	// Rebuilt marks a released ID excluded solely by a drain inventory.
+	Rebuilt bool   `json:"rebuilt,omitempty"`
+	Project string `json:"project"`
+	Service string `json:"service"`
 	// Name is what it was called when it was taken on. A rollout renames it while
 	// it stops it, so what it's called in Docker may not be that any more.
 	Name string `json:"name,omitempty"`
@@ -221,9 +223,9 @@ func (a *Adopted) Forget(id string) error {
 	return a.save(next)
 }
 
-// KeepReleased preserves an old binding that could not be imported into
-// the exclusion list at boot. A current adoption always takes precedence.
-func (a *Adopted) KeepReleased(id string) error {
+// KeepReleased preserves a binding or inventory ID that did not fit in
+// the exclusion list. A current adoption always takes precedence.
+func (a *Adopted) KeepReleased(id string, rebuilt bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err := a.load(); err != nil {
@@ -233,7 +235,7 @@ func (a *Adopted) KeepReleased(id string) error {
 		return nil
 	}
 	next := maps.Clone(a.byID)
-	next[id] = Taken{Released: true}
+	next[id] = Taken{Released: true, Rebuilt: rebuilt}
 	return a.save(next)
 }
 

@@ -382,7 +382,7 @@ func (d *drainManager) sources(ctx context.Context, spec *r.DrainSpec, seen *dra
 		if tracked != nil {
 			seen.live[c.ID] = true
 		}
-		if unmanagedLogs && !scan.visit(c) {
+		if unmanagedLogs && !scan.visit(c, d.docker.Adopted) {
 			unmanaged.add(c, d.server)
 		}
 		if len(allowed) == 0 {
@@ -424,6 +424,11 @@ func (d *drainManager) sources(ctx context.Context, spec *r.DrainSpec, seen *dra
 		return nil, "limit", err
 	}
 	if err != nil {
+		if unmanagedLogs {
+			if hold := d.finishManagedScan(&scan, false); hold != "" {
+				return nil, hold, err
+			}
+		}
 		return nil, "docker", err
 	}
 	seen.skipped = skipped
@@ -480,6 +485,9 @@ func (d *drainManager) sources(ctx context.Context, spec *r.DrainSpec, seen *dra
 	out = append(out, unmanaged.list...)
 	if unmanaged.over && code == "" {
 		code = "unmanaged_limit"
+	}
+	if scan.rebuilt && code == "" {
+		code = "managed_rebuilt"
 	}
 	return out, code, nil
 }
