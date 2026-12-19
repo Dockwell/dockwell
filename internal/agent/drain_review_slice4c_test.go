@@ -265,7 +265,7 @@ func TestDrainHistoryOverflowRelease(t *testing.T) {
 	if err := n.docker.RemoveContainer(t.Context(), wide, true); err != nil {
 		t.Fatal(err)
 	}
-	if out, code, err := n.sources(t.Context(), g.Spec, &drainInventory{}); err != nil || len(out) != 0 || code != "" || n.managed.Overflow {
+	if out, code, err := n.sources(t.Context(), g.Spec, &drainInventory{}); err != nil || len(out) != 0 || code != "managed_rebuilt" || n.managed.Overflow {
 		t.Fatal("complete list did not recover", code, err)
 	}
 	if ok, _ := n.mayReadUnmanaged(id); ok {

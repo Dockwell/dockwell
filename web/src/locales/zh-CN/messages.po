@@ -26539,6 +26539,9 @@ msgstr "添加转发目标"
 msgid "Add the connection {newName}"
 msgstr "添加连接 {newName}"
 
+msgid "Adoption record unavailable. Unmasked logs on hold. Check the agent's storage"
+msgstr "接管记录不可用。已暂停发送未经遮盖的日志。请检查代理的存储空间"
+
 msgid "App logs"
 msgstr "应用日志"
 
@@ -26561,8 +26564,8 @@ msgstr "每个应用的 CPU、内存和健康状况"
 msgid "Can't mask its secrets"
 msgstr "无法隐藏密钥"
 
-msgid "Can't read the managed container list. Unmasked logs on hold. Restore the list and restart the agent in the server terminal"
-msgstr "无法读取托管容器列表。已暂停发送未经遮盖的日志。请在服务器终端中恢复列表并重启代理"
+msgid "Can't read the managed container list. Unmasked logs on hold. The agent will retry automatically"
+msgstr "无法读取托管容器列表。已暂停发送未经遮盖的日志。代理将自动重试"
 
 msgid "Can't read these logs"
 msgstr "无法读取这些日志"
@@ -26669,6 +26672,9 @@ msgstr "Loki 只接收日志。"
 
 msgid "Managed container list full. Unmasked logs on hold. Remove unused containers in the server terminal"
 msgstr "托管容器列表已满。已暂停发送未经遮盖的日志。请在服务器终端中移除不再使用的容器"
+
+msgid "Managed container list rebuilt. Unmanaged containers already present send no logs. Recreate them to include them."
+msgstr "已重建托管容器列表。此前已有的非托管容器不会发送日志。请重新创建这些容器以包含其日志。"
 
 msgid "Masked to /24 and /48"
 msgstr "遮盖到 /24 和 /48"

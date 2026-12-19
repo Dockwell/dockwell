@@ -45,13 +45,13 @@ export function useDrainList() {
   };
 }
 function deliveryState(s: DrainStatus) {
-  if (s.code !== "sending" && s.code !== "api") return s.code;
+  if (s.code !== "sending" && s.code !== "api" && s.code !== "managed_rebuilt") return s.code;
   if (s.growing || s.behindBytes > 0n) return "behind";
   // Metrics have states of their own beside the logs' (ADR 0141 slice 2).
   const metrics = s.metrics?.code;
   if (metrics && metrics !== "sending") return metrics;
   if (s.clockSkewSeconds !== 0n) return "skew";
-  return "sending";
+  return s.code === "managed_rebuilt" ? s.code : "sending";
 }
 
 function tone(code: string) {
@@ -72,6 +72,7 @@ function tone(code: string) {
       "no_journal",
       "no_ingress",
       "unmanaged_limit",
+      "managed_rebuilt",
     ].includes(code)
   )
     return "degraded";
@@ -158,7 +159,11 @@ function Health({ row, server, manage }: { row: DrainInfo; server?: string; mana
       case "managed_full":
         return t`Managed container list full. Unmasked logs on hold. Remove unused containers in the server terminal`;
       case "managed_read":
-        return t`Can't read the managed container list. Unmasked logs on hold. Restore the list and restart the agent in the server terminal`;
+        return t`Can't read the managed container list. Unmasked logs on hold. The agent will retry automatically`;
+      case "managed_rebuilt":
+        return t`Managed container list rebuilt. Unmanaged containers already present send no logs. Recreate them to include them.`;
+      case "managed_adoptions":
+        return t`Adoption record unavailable. Unmasked logs on hold. Check the agent's storage`;
       case "managed_save":
         return t`Can't save the managed container list. Unmasked logs on hold. Restore write access in the server terminal`;
       case "policy":
@@ -261,6 +266,8 @@ function Health({ row, server, manage }: { row: DrainInfo; server?: string; mana
         "unmanaged_limit",
         "managed_full",
         "managed_read",
+        "managed_rebuilt",
+        "managed_adoptions",
         "managed_save",
       ].includes(code) ? (
         <RouterButtonLink to="/servers/$serverId" params={{ serverId: problem.server }} size="sm">

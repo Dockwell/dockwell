@@ -73,7 +73,9 @@ A drain for every project can send what each server writes itself, beside or ins
   Choose **Show server** in the drain, then **Terminal**.
   - If all 256 entries are in use, remove only containers you no longer need. Stopped containers still count. The agent frees entries automatically once Docker confirms the containers are gone.
   - If the agent can't save the list, check free space and restore write access to the agent's `managed` directory. The agent retries automatically.
-  - If the list is damaged or missing, restore the last complete `managed/ids` file from this agent's backup (normally `/var/lib/dockwell/agent/managed/ids`) and restart the agent. Keep the source off if you can't recover every ID. Deleting the directory or using a stale backup can expose logs from released containers.
+  - If the list is damaged or missing, the agent rebuilds it automatically from Docker's next complete list, including stopped containers. It does the same on startup if more than 256 IDs needed protection, even if the adoption record that held the extra IDs is missing. Until then, unmasked logs stay on hold.
+  - After the agent rebuilds the list, unmanaged containers that were already present send no logs. Recreate them to include them. New containers qualify as usual.
+  - If the agent can't read or write its adoption record, unmasked logs stay on hold. Check the agent's storage and access to `adopted-containers.json`.
 - **Access logs** turn on the ingress's access log while a drain on that server sends them, to a file Caddy rolls at 10 MiB, two kept, and off again after, or when the drain's grant on that server ends, with no restart of the ingress. An agent that was stopped when the grant ended turns it off as it starts, and tries again each minute until the ingress takes it. Each record's body is a JSON object of the request:
 
   ```json

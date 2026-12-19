@@ -122,10 +122,12 @@ func TestDrainWorkerUnmanagedHoldSurvivesRestart(t *testing.T) {
 			present := e.AddContainer(docker.Container{Name: "/stopped", State: docker.State{Status: "exited"}}).ID
 			e.AddContainer(docker.Container{Name: "/other"})
 			ids := []string{present}
-			for i := 1; i < maxManaged; i++ {
+			for i := 1; code == "managed_full" && i < maxManaged; i++ {
 				ids = append(ids, e.AddContainer(docker.Container{Name: fmt.Sprintf("/taken-%d", i)}).ID)
 			}
+			var wide string
 			if code == "managed_read" {
+				wide = e.AddContainer(docker.Container{Name: "/wide", Config: docker.Config{Labels: map[string]string{"wide": strings.Repeat("x", drain.ListObjectBytes)}}}).ID
 				if err := os.WriteFile(d.managedPath(), []byte("broken"), 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -160,7 +162,18 @@ func TestDrainWorkerUnmanagedHoldSurvivesRestart(t *testing.T) {
 			if reads.Load() != 0 || len(sink.seen()) != 0 {
 				t.Fatal(reads.Load(), sink.seen())
 			}
-			if code == "managed_full" {
+			if code == "managed_read" {
+				if err := n.docker.RemoveContainer(t.Context(), wide, true); err != nil {
+					t.Fatal(err)
+				}
+				awaitDrainCode(t, n, g, "managed_rebuilt")
+				e.AddContainer(docker.Container{Name: "/new"})
+				e.Print("new", docker.Stdout, "created after rebuild")
+				until(t, "new container after rebuild", func() bool { return got(sink, "created after rebuild") })
+				if got(sink, "held") || got(sink, "released") {
+					t.Fatal(sink.seen())
+				}
+			} else {
 				for _, id := range ids[1:3] {
 					if err := n.docker.RemoveContainer(t.Context(), id, true); err != nil {
 						t.Fatal(err)
@@ -330,7 +343,7 @@ func TestDrainUnmanagedUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	d = restartAgent(t, d)
-	if list, code, err = d.sources(t.Context(), g.Spec, &drainInventory{}); err != nil || code != "managed_read" || len(list) != 0 {
+	if list, code, err = d.sources(t.Context(), g.Spec, &drainInventory{}); err != nil || code != "managed_rebuilt" || len(list) != 0 {
 		t.Fatal("missing history was treated as new", list, code, err)
 	}
 }

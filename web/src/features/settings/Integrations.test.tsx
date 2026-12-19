@@ -249,6 +249,8 @@ describe("Integrations", () => {
             row("ingress", "no_ingress"),
             row("full", "managed_full"),
             row("read", "managed_read"),
+            row("rebuilt", "managed_rebuilt"),
+            row("adoptions", "managed_adoptions"),
             row("save", "managed_save"),
             row("partial", "unmanaged_limit"),
           ],
@@ -260,18 +262,45 @@ describe("Integrations", () => {
       "dw-tone-critical",
     );
     expect(board.getByRole("button", { name: "Raise pace" })).toBeVisible();
-    for (const label of ["No system log to read", "No ingress to log", "Reads the first 32 containers by name"]) {
+    for (const label of [
+      "No system log to read",
+      "No ingress to log",
+      "Reads the first 32 containers by name",
+      "Managed container list rebuilt. Unmanaged containers already present send no logs. Recreate them to include them.",
+    ]) {
       expect(board.getByText(label).closest(".dw-status")).toHaveClass("dw-tone-warning");
     }
     for (const label of [
       "Managed container list full. Unmasked logs on hold. Remove unused containers in the server terminal",
-      "Can't read the managed container list. Unmasked logs on hold. Restore the list and restart the agent in the server terminal",
+      "Can't read the managed container list. Unmasked logs on hold. The agent will retry automatically",
+      "Adoption record unavailable. Unmasked logs on hold. Check the agent's storage",
       "Can't save the managed container list. Unmasked logs on hold. Restore write access in the server terminal",
     ]) {
       expect(board.getByText(label).closest(".dw-status")).toHaveClass("dw-tone-critical");
     }
-    expect(board.getAllByRole("link", { name: "Show server" })).toHaveLength(6);
-    expect(board.getAllByText(/System log · Access logs · pool:web/).length).toBe(7);
+    expect(board.getAllByRole("link", { name: "Show server" })).toHaveLength(8);
+    expect(board.getAllByText(/System log · Access logs · pool:web/).length).toBe(9);
+  });
+
+  it("explains managed container recovery in Simplified Chinese", async () => {
+    await activateLocale("zh-CN");
+    renderAt("/settings/integrations", {
+      drains: {
+        listDrains: () => ({
+          drains: ["managed_adoptions", "managed_rebuilt"].map((code) => ({
+            id: `drn_${code}`,
+            name: code,
+            kind: "Loki",
+            spec: { connection: "logs", sources: ["unmanaged-logs"] },
+            servers: [{ server: "srv_shop", code }],
+          })),
+        }),
+      },
+    });
+    expect(await screen.findByText("接管记录不可用。已暂停发送未经遮盖的日志。请检查代理的存储空间")).toBeVisible();
+    expect(
+      await screen.findByText("已重建托管容器列表。此前已有的非托管容器不会发送日志。请重新创建这些容器以包含其日志。"),
+    ).toBeVisible();
   });
 
   it("is accessible with a drain of a server's own sources", async () => {

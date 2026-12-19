@@ -26544,6 +26544,9 @@ msgstr "Add drain"
 msgid "Add the connection {newName}"
 msgstr "Add the connection {newName}"
 
+msgid "Adoption record unavailable. Unmasked logs on hold. Check the agent's storage"
+msgstr "Adoption record unavailable. Unmasked logs on hold. Check the agent's storage"
+
 msgid "App logs"
 msgstr "App logs"
 
@@ -26566,8 +26569,8 @@ msgstr "CPU, memory and health of each app"
 msgid "Can't mask its secrets"
 msgstr "Can't mask its secrets"
 
-msgid "Can't read the managed container list. Unmasked logs on hold. Restore the list and restart the agent in the server terminal"
-msgstr "Can't read the managed container list. Unmasked logs on hold. Restore the list and restart the agent in the server terminal"
+msgid "Can't read the managed container list. Unmasked logs on hold. The agent will retry automatically"
+msgstr "Can't read the managed container list. Unmasked logs on hold. The agent will retry automatically"
 
 msgid "Can't read these logs"
 msgstr "Can't read these logs"
@@ -26674,6 +26677,9 @@ msgstr "Loki takes logs only."
 
 msgid "Managed container list full. Unmasked logs on hold. Remove unused containers in the server terminal"
 msgstr "Managed container list full. Unmasked logs on hold. Remove unused containers in the server terminal"
+
+msgid "Managed container list rebuilt. Unmanaged containers already present send no logs. Recreate them to include them."
+msgstr "Managed container list rebuilt. Unmanaged containers already present send no logs. Recreate them to include them."
 
 msgid "Masked to /24 and /48"
 msgstr "Masked to /24 and /48"
