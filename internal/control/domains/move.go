@@ -65,6 +65,24 @@ func (h *Handler) PlanDnsProviderMove(ctx context.Context, req *connect.Request[
 		return nil, authapi.Invalid(fmt.Errorf("%s is published through a tunnel, so Dockwell can't move its DNS provider directly", domain))
 	}
 
+	from, to := curPub.GetProvider(), cmp.Or(curPub.GetMove().GetProvider(), strings.TrimSpace(m.GetDnsProvider()))
+	_, kinds := h.allProviderZonesAndKinds(ctx)
+	if err := publish.GuardedMoveRefusal(domain, kinds[from], kinds[to], released); err != nil {
+		return nil, authapi.Invalid(err)
+	}
+	if m.GetBatchId() != "" {
+		// Check the stored kinds before building a live view, which contacts both providers.
+		var batch store.DNSMoveBatch
+		err := h.db.View(ctx, func(tx *store.Tx) error { var e error; batch, e = tx.DNSMoveBatchOf(ctx, m.GetBatchId()); return e })
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+		if batch.Phase == store.DNSMoveBatchActive {
+			if err := publish.GuardedMoveRefusal(domain, cmp.Or(batch.FromProviderKind, kinds[batch.FromProvider]), cmp.Or(batch.ToProviderKind, kinds[batch.ToProvider]), released); err != nil {
+				return nil, authapi.Invalid(err)
+			}
+		}
+	}
 	if m.GetZoneBatch() || m.GetBatchId() != "" || m.GetAction() == dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_JOIN_BATCH {
 		return h.planDNSMoveBatch(ctx, m, b, pubRoute)
 	}

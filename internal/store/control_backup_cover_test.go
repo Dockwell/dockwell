@@ -13,6 +13,9 @@ import (
 
 // Excluded tables are still snapshotted unless the snapshot itself omits them.
 var noBackupTrigger = map[string]string{
+	"dns_rrset_leases":           "transient DNS writer leases are omitted from snapshots",
+	"dns_scope_checks":           "observations of credential scope, refreshed by connection checks",
+	"dns_create_markers":         "short-lived recovery information written with the receipt that triggers a backup",
 	"drain_sender":               "sender lease and sequence counters change with delivery and activity",
 	"drain_streams":              "source counters advance with activity history",
 	"drain_runs":                 "subscription boundaries are written with a revision that schedules a backup",

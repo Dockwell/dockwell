@@ -4547,11 +4547,10 @@ paths:
             tags:
                 - DomainService
             description: |-
-                CheckDnsProvider checks a DNS provider's token from the control plane, as a
-                 certificate would use it, and saves nothing: with a token as typed, or a
-                 saved provider's again. It lists the zones the token reaches, and in each
-                 zone asked for writes a TXT record, _dockwell-check-<random>.<zone>, then
-                 deletes it. An admin's, signed in, as a provider is install-wide.
+                CheckDnsProvider checks DNS credentials from the control plane. Cloudflare
+                 and Hetzner write and remove a test TXT in each selected zone. RFC 2136
+                 signs authoritative queries and tests empty deletions at random names with
+                 the name-not-in-use prerequisite. Only an admin with a session may check.
             operationId: DomainService_CheckDnsProvider
             requestBody:
                 content:
@@ -4566,6 +4565,32 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/CheckDnsProviderResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/dnsProviders:resume:
+        post:
+            tags:
+                - DomainService
+            description: ResumeDnsWork releases the restore hold after an admin stops
+                the old control plane.
+            operationId: DomainService_ResumeDnsWork
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/ResumeDnsWorkRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ResumeDnsWorkResponse'
                 default:
                     description: Default error response
                     content:
@@ -5459,6 +5484,12 @@ paths:
                     Force an immediate fresh delegation and authoritative-nameserver check
                      when a DNS provider move is active on this domain (ADR 0138). Only admins
                      may force a check, and the control plane throttles forced checks per domain.
+                  schema:
+                    type: boolean
+                - name: checkGuardedDns
+                  in: query
+                  description: Re-read uncertain receipts for this domain. Requires
+                    a developer.
                   schema:
                     type: boolean
             responses:
@@ -16812,6 +16843,7 @@ components:
                         - STEP_UP_ACTION_BAN_SSH_ADDRESS
                         - STEP_UP_ACTION_BAN_FAIL2BAN_ADDRESS
                         - STEP_UP_ACTION_DOWNLOAD_CERTIFICATE_KEY
+                        - STEP_UP_ACTION_RESUME_DNS_WORK
                         - STEP_UP_ACTION_APPLY_HOST_TOOLBOX
                         - STEP_UP_ACTION_KEEP_CATALOG_OWNER_PASSWORD
                         - STEP_UP_ACTION_REVEAL_SERVICE_VALUE
@@ -19186,8 +19218,8 @@ components:
             properties:
                 provider:
                     type: string
-                    description: 'Which provider''s API: "cloudflare" or "hetzner".
-                        Unset when name says which.'
+                    description: The DNS provider kind, "cloudflare", "hetzner" or
+                        "rfc2136". Unset when name says which.
                 apiToken:
                     type: string
                     description: |-
@@ -19198,8 +19230,8 @@ components:
                     items:
                         type: string
                     description: |-
-                        The zones to write a record in. Empty lists the zones the token reaches and
-                         writes in none.
+                        Zones to check. Required for a new RFC 2136 connection. With a token
+                         alone an empty list asks which zones it reaches without writing.
                 name:
                     type: string
                     description: |-
@@ -19222,6 +19254,11 @@ components:
                     description: |-
                         Ignores any saved tunnel_api_token during this check, as when removing the
                          second token so the main API token answers for tunnels again.
+                rfc2136:
+                    allOf:
+                        - $ref: '#/components/schemas/DnsProviderRfc2136'
+                    description: The primary and TSIG key to check for the listed
+                        RFC 2136 zones.
             description: |-
                 CheckDnsProviderRequest is a token to check, or a saved provider to check
                  again.
@@ -19295,6 +19332,10 @@ components:
                     description: |-
                         Whether the second tunnel token verified as active at the provider. True
                          even when it lacks API Tokens read so its own rights record can't be read.
+                scope:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/DnsScopeCheck'
             description: CheckDnsProviderResponse says what the token may do.
         CheckDockerNetworkRequest:
             type: object
@@ -23970,7 +24011,8 @@ components:
             properties:
                 provider:
                     type: string
-                    description: 'Which provider''s API: "cloudflare" or "hetzner".'
+                    description: The DNS provider kind, "cloudflare", "hetzner" or
+                        "rfc2136".
                 zones:
                     type: array
                     items:
@@ -24038,6 +24080,8 @@ components:
                         Reuse the token from the connected cloud project of the same provider (for
                          Hetzner, the Hetzner Cloud connection from ADR 0125) instead of storing a
                          separate api_token (ADR 0136).
+                rfc2136:
+                    $ref: '#/components/schemas/DnsProviderRfc2136'
             description: |-
                 DnsProvider is what writes the records of one or more DNS zones through a DNS
                  provider's API, so the control plane can prove a name by DNS-01 and get its
@@ -24126,7 +24170,59 @@ components:
                     description: |-
                         Reuses the connected cloud project token of the same provider instead of
                          storing a separate DNS API token (ADR 0136): an admin's alone.
+                rfc2136Server:
+                    type: string
+                rfc2136KeyName:
+                    type: string
+                rfc2136Algorithm:
+                    type: string
+                allowPrivate:
+                    type: boolean
             description: DnsProviderInfo is a DNS provider, without its token.
+        DnsProviderRfc2136:
+            type: object
+            properties:
+                server:
+                    type: string
+                    description: Primary DNS hostname or address with an optional
+                        port. Defaults to TCP 53.
+                keyName:
+                    type: string
+                    description: The TSIG key name as a DNS name.
+                algorithm:
+                    type: string
+                    description: hmac-sha256 (default), hmac-sha384 or hmac-sha512.
+                secret:
+                    type: string
+                    description: Base64-encoded key. Omit only when retaining the
+                        existing credential.
+                allowPrivate:
+                    type: boolean
+                    description: Allow private addresses for this primary. Mesh ranges
+                        remain blocked.
+            description: DnsProviderRfc2136 signs direct queries and updates to a
+                primary server.
+        DnsScopeCheck:
+            type: object
+            properties:
+                type:
+                    type: string
+                operation:
+                    type: string
+                nameScope:
+                    type: string
+                state:
+                    enum:
+                        - STATE_UNSPECIFIED
+                        - STATE_HAS
+                        - STATE_LACKS
+                        - STATE_UNKNOWN
+                    type: string
+                    format: enum
+                zone:
+                    type: string
+            description: DnsScopeCheck reports one operation tested at a particular
+                class of names.
         DnsZoneBatchPreview:
             type: object
             properties:
@@ -24209,6 +24305,9 @@ components:
                     type: string
                     description: 'The account that holds it: one token can reach zones
                         in several.'
+                minimumTtl:
+                    type: integer
+                    format: uint32
             description: DnsZoneCheck is what writing a record in one zone came to.
         DockerAddressPool:
             type: object
@@ -33866,6 +33965,8 @@ components:
                         When ListDnsProvidersRequest.domain was supplied and public DNS delegation
                          matched exactly one eligible provider for its zone, that provider's name.
                          Empty when delegation could not tell or no domain was supplied.
+                dnsWorkHeld:
+                    type: boolean
             description: ListDnsProvidersResponse holds the DNS providers.
         ListDockerArtifactsResponse:
             type: object
@@ -41252,6 +41353,25 @@ components:
                 RestorePlan is what a step that restores a volume does: it says what comes
                  back, and what stops while it does. What's in the volume is replaced, and the
                  server keeps a copy of it for 7 days.
+        ResumeDnsWorkRequest:
+            type: object
+            properties:
+                proof:
+                    type: string
+                    description: Passkey proof for STEP_UP_ACTION_RESUME_DNS_WORK.
+            description: ResumeDnsWorkRequest confirms that the previous control plane
+                has stopped.
+        ResumeDnsWorkResponse:
+            type: object
+            properties:
+                unreadableZones:
+                    type: array
+                    items:
+                        type: string
+                    description: Zones that could not be checked before resuming.
+                        Their writes still require live guards.
+            description: ResumeDnsWorkResponse acknowledges that guarded writers may
+                run.
         ResumeGitLabHooksRequest:
             type: object
             properties:
@@ -48982,7 +49102,28 @@ components:
                     description: |-
                         The DNS provider API kind that keeps these records, such as "cloudflare" or
                          "hetzner" (ADR 0136).
+                foreignRecords:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TrafficForeignRecord'
+                unsureRecords:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TrafficForeignRecord'
             description: TrafficEntry is how clients find an ingress server.
+        TrafficForeignRecord:
+            type: object
+            properties:
+                name:
+                    type: string
+                type:
+                    type: string
+                value:
+                    type: string
+                server:
+                    type: string
+            description: TrafficForeignRecord identifies a value Dockwell will leave
+                alone.
         TrafficIngress:
             type: object
             properties:
@@ -49151,6 +49292,8 @@ components:
                         The domain is served from one server: its path shows its DNS, which can
                          move between providers, and that server, without fleet entries (ADR 0138,
                          section 8, part b).
+                dnsWorkHeld:
+                    type: boolean
             description: |-
                 TrafficPath is how a request for a fleet domain travels, in four steps: DNS,
                  ingress, route and replica (ADR 0120).

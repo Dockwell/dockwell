@@ -486,7 +486,7 @@ func (m *Manager) providerSpecs(ctx context.Context, tx *store.Tx) (map[string]*
 			return nil, err
 		}
 		if p, ok := spec.(*resourcev1.DnsProvider); ok {
-			p.ApiToken = ""
+			dnsprovider.ClearCredentials(p)
 			out[r.Name] = p
 		}
 	}
@@ -1249,14 +1249,38 @@ func (m *Manager) orderFor(ctx context.Context, w *want, names []string, saved m
 	s := &solver{
 		m:           m,
 		providers:   map[string]dnsproviders.API{},
+		guarded:     map[string]dnsproviders.Guarded{},
 		zones:       map[string][]dnsproviders.Zone{},
 		pinnedZones: w.ZoneID,
 		waitAtZone:  w.WaitAtZone,
 	}
 	for _, name := range names {
 		p := w.Provider[name]
-		if s.providers[p] != nil {
+		if s.providers[p] != nil || s.guarded[p] != nil {
 			continue
+		}
+		if m.DNS != nil && m.ProviderAPI == nil {
+			conn, err := m.DNS.Named(ctx, p)
+			if err != nil {
+				return nil, err
+			}
+			if dnsprovider.IsGuarded(conn.Spec.GetProvider()) {
+				g, err := m.DNS.OpenGuarded(ctx, conn)
+				if err != nil {
+					return nil, err
+				}
+				zs, err := g.Zones(ctx)
+				if err != nil {
+					return nil, err
+				}
+				s.guarded[p] = g
+				for _, z := range zs {
+					if saved[p] == nil || slices.Contains(saved[p], z.Name) {
+						s.zones[p] = append(s.zones[p], z)
+					}
+				}
+				continue
+			}
 		}
 		api, err := m.apiOf(ctx, p)
 		if err != nil {

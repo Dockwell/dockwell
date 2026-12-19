@@ -211,6 +211,34 @@ func TestControlBackupOpensAConsistentStoreAndKey(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer restored.Close()
+		const hold = "SELECT COUNT(*) FROM settings WHERE key='dns_guarded_held'"
+		var count int
+		if err := restored.QueryRowContext(ctx, hold).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("restore hold = %d: %v", count, err)
+		}
+		moved := filepath.Join(t.TempDir(), "moved")
+		bundleKey, err := h.key(r.Base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ExtractWithKeyFile(ctx, b.file.Name(), bundleKey, moved, install); err != nil {
+			t.Fatal(err)
+		}
+		moveDB, err := sql.Open("sqlite", filepath.Join(moved, "state.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer moveDB.Close()
+		if err := moveDB.QueryRowContext(ctx, hold).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("move hold = %d: %v", count, err)
+		}
+		parent := t.TempDir()
+		if _, err := Extract(ctx, io.NewSectionReader(b.file, 0, b.size/2), r.Phrase, filepath.Join(parent, "broken")); err == nil {
+			t.Fatal("truncated bundle accepted")
+		}
+		if files, err := os.ReadDir(parent); err != nil || len(files) != 0 {
+			t.Fatalf("failed extract left files: %v %v", files, err)
+		}
 		var check string
 		if err := restored.QueryRowContext(ctx, "PRAGMA quick_check").Scan(&check); err != nil || check != "ok" {
 			t.Fatalf("quick_check = %q, %v", check, err)

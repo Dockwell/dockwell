@@ -34,6 +34,7 @@ type Zone struct {
 	ReadOnly bool
 	// DefaultTTL is the zone's default TTL in seconds, when reported by the provider.
 	DefaultTTL int
+	MinTTL     int
 	// Nameservers are the authoritative nameservers assigned to this zone by
 	// the provider, normalized lowercase with no trailing dot (ADR 0138).
 	Nameservers []string
@@ -45,7 +46,7 @@ type TXT struct {
 }
 
 // API is the minimum Dockwell asks of a DNS provider's API (verify, list zones,
-// and DNS-01 TXT records).
+// and DNS-01 TXT records) on the legacy API.
 type API interface {
 	// Verify says whether the token is one the provider takes.
 	Verify(ctx context.Context) error
@@ -61,7 +62,7 @@ type API interface {
 
 // RecordAPI is a provider-neutral DNS API that manages A, AAAA, CNAME and TXT
 // records with TTLs for domain publishing and fleet ingress (ADR 0136). Every
-// shipped DNS provider implements RecordAPI.
+// guarded provider uses Guarded instead.
 type RecordAPI interface {
 	API
 	RecordsAt(ctx context.Context, zone Zone, name string) ([]Record, error)
@@ -139,7 +140,8 @@ type Providers struct {
 	Hetzner func(token string) API
 	// Factories maps additional provider kinds to constructors so a third
 	// provider is a small addition (ADR 0136).
-	Factories map[string]func(token string) API
+	Factories        map[string]func(token string) API
+	GuardedFactories map[string]func(Credentials) (Guarded, error)
 
 	cleanupMu      sync.Mutex
 	pendingCleanup []PendingProbeCleanup
@@ -370,9 +372,11 @@ func (p *Providers) All(ctx context.Context) ([]Saved, error) {
 
 // Info is a provider as anyone may see it: no token.
 type Info struct {
-	ID, Name, Provider string
-	Revision           int
-	Zones              []string
+	Server, KeyName, Algorithm string
+	AllowPrivate               bool
+	ID, Name, Provider         string
+	Revision                   int
+	Zones                      []string
 	// TunnelTokenSet says it holds a second token, for tunnels alone.
 	TunnelTokenSet bool
 	// Projects are the projects it serves, by ID.
@@ -398,8 +402,9 @@ func (p *Providers) Shown(ctx context.Context) ([]Info, error) {
 			TunnelTokenSet: s.Spec.GetTunnelApiToken() != "", Projects: s.Spec.GetProjects(),
 			EveryProject: s.Spec.GetEveryProject(), StrictZones: s.Spec.GetStrictZones(),
 			UseCloudProject: s.Spec.GetUseCloudProject(),
+			Server:          s.Spec.GetRfc2136().GetServer(), KeyName: s.Spec.GetRfc2136().GetKeyName(), Algorithm: s.Spec.GetRfc2136().GetAlgorithm(), AllowPrivate: s.Spec.GetRfc2136().GetAllowPrivate(),
 		})
-		s.Spec.ApiToken, s.Spec.TunnelApiToken = "", ""
+		dnsprovider.ClearCredentials(s.Spec)
 	}
 	return out, err
 }
@@ -496,6 +501,9 @@ func (p *Providers) TokenFor(ctx context.Context, saved Saved) (string, error) {
 
 // APIFor reaches the API of a provider's kind with its token.
 func (p *Providers) APIFor(provider, token string) (API, error) {
+	if dnsprovider.IsGuarded(provider) {
+		return nil, errors.New("this provider requires guarded DNS writes")
+	}
 	if fn := p.Factories[provider]; fn != nil {
 		return fn(token), nil
 	}

@@ -533,6 +533,15 @@ func (h *Handler) buildTrafficPlan(
 		}
 		plan.cfRecords = append(plan.cfRecords, rows...)
 	}
+	// DNS-01 receipts belong to the order, not a route. Show a held
+	// challenge alongside the domain's address records.
+	if h.DNS != nil {
+		uncertain, err := tx.UncertainDNSChallenges(ctx, plan.domain)
+		if err != nil {
+			return nil, err
+		}
+		plan.cfRecords = append(plan.cfRecords, uncertain...)
+	}
 	slices.Sort(plan.entries)
 	return plan, nil
 }
@@ -622,6 +631,13 @@ func (h *Handler) buildTrafficPath(
 		DrainSeconds:  uint32(fleetingress.DrainFor / time.Second),
 		Routes:        plan.trafficRoutes,
 		OneServer:     !slices.ContainsFunc(plan.routes, func(br boundRoute) bool { return br.spec.GetFleet() != nil }),
+	}
+	if h.DNS != nil {
+		held, err := h.DNS.Held(ctx)
+		if err != nil {
+			return nil, err
+		}
+		path.DnsWorkHeld = held
 	}
 	for iBr := range plan.routes {
 		br := &plan.routes[iBr]
@@ -827,6 +843,14 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 	}
 	if err := checkDomainRole(ctx, b, store.RoleViewer); err != nil {
 		return nil, err
+	}
+	if req.Msg.GetCheckGuardedDns() && h.DNS != nil {
+		if err := checkDomainRole(ctx, b, store.RoleDeveloper); err != nil {
+			return nil, err
+		}
+		if err := h.DNS.Recheck(ctx, strings.ToLower(strings.TrimSpace(req.Msg.GetDomain()))); err != nil {
+			return nil, err
+		}
 	}
 	if req.Msg.GetCheckDnsMove() && !callerIsInstallAdmin(ctx) {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("only an install admin can force a DNS move check"))
@@ -1402,6 +1426,9 @@ func (h *Handler) trafficEntryFromRecords(plan *trafficDomainPlan, servers map[s
 	ownsV4, ownsV6, entryAddrs := cloudEntryOwnership(cloudEntry)
 	for iRow := range plan.cfRecords {
 		row := &plan.cfRecords[iRow]
+		if row.Type == "TXT" && row.Provider == entry.Provider && (row.State == store.DNSUnsure || row.State == store.DNSWriting) {
+			entry.UnsureRecords = append(entry.UnsureRecords, &dockwellv1.TrafficForeignRecord{Name: row.Name, Type: row.Type, Value: row.Content})
+		}
 		if row.Type != "A" && row.Type != "AAAA" {
 			continue
 		}
@@ -1434,6 +1461,15 @@ func (h *Handler) trafficEntryFromRecords(plan *trafficDomainPlan, servers map[s
 				}
 			}
 		}
+		if row.State == store.DNSUnsure || row.State == store.DNSWriting || row.ForeignValue {
+			issue := &dockwellv1.TrafficForeignRecord{Name: row.Name, Type: row.Type, Value: row.Content, Server: rec.ServerName}
+			if row.ForeignValue {
+				entry.ForeignRecords = append(entry.ForeignRecords, issue)
+			} else {
+				entry.UnsureRecords = append(entry.UnsureRecords, issue)
+				continue
+			}
+		}
 		entry.Records = append(entry.Records, rec)
 	}
 	if entry.Provider != "" && len(entryAddrs) > 0 {
@@ -1442,7 +1478,7 @@ func (h *Handler) trafficEntryFromRecords(plan *trafficDomainPlan, servers map[s
 	if entry.Ttl == 0 && len(entry.Records) > 0 {
 		entry.Ttl = publish.FleetTTL
 	}
-	if len(entry.Records) == 0 && !entry.Tunnel {
+	if len(entry.Records) == 0 && len(entry.UnsureRecords) == 0 && !entry.Tunnel {
 		entry.Provider = ""
 		entry.ProviderKind = ""
 		entry.PointAt = pointAt

@@ -6,8 +6,12 @@
 // the zones it reaches and writes and deletes a TXT record in each, as a plan that
 // never shows the token.
 
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+import type { Page } from "playwright-core";
 import type { Flow } from "./flows.ts";
 import { atWidth } from "./sheets.ts";
+import { number } from "./wire.ts";
 
 function fail(message: string): never {
   throw new Error(message);
@@ -16,9 +20,46 @@ function fail(message: string): never {
 // The stand-in's made-up token (scripts/fakedocker/cloudflare.go).
 const TOKEN = "e2e-cloudflare-token";
 
+export async function connectPrimary(page: Page) {
+  const server = process.env["DOCKWELL_TEST_RFC2136"];
+  if (!server) fail("the fake primary is missing");
+  const section = page.getByRole("region", { name: "DNS and proxies" });
+  const saved = section.getByRole("article", { name: "RFC 2136", exact: true });
+  if (await saved.count()) return;
+  await section.getByRole("button", { name: "Connect RFC 2136" }).click();
+  const sheet = page.getByRole("dialog", { name: "Connect RFC 2136" });
+  await sheet.getByLabel("Primary DNS server").fill(server);
+  await sheet.getByLabel("Zones", { exact: true }).fill("guarded.example.org");
+  const secret = "ZHVtbXktdGVzdC1vbmx5LWRvY2t3ZWxsLWtleQ==";
+  await sheet.getByLabel("TSIG secret").fill(secret);
+  await sheet.getByText("Signed queries verified").waitFor({ timeout: 15000 });
+  await sheet.getByText("Adding records unconfirmed").first().waitFor();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
+  for (const name of ["Copy BIND policy", "Copy Knot ACL", "Copy PowerDNS policy"]) {
+    await sheet.getByRole("button", { name }).click();
+    await sheet.getByRole("button", { name: "Copied" }).first().waitFor({ timeout: 3000 });
+  }
+  const policy = await page.evaluate(() => navigator.clipboard.readText());
+  for (const line of [
+    "dnsupdate=yes",
+    "allow-dnsupdate-from=192.0.2.1",
+    "pdnsutil set-meta guarded.example.org TSIG-ALLOW-DNSUPDATE dockwell",
+  ]) {
+    if (!policy.split("\n").includes(line)) fail(`missing PowerDNS instruction: ${line}`);
+  }
+  await sheet.getByRole("button", { name: "Review plan" }).click();
+  const plan = page.locator(".plan-sheet");
+  const apply = plan.getByRole("button", { name: /Apply plan/ });
+  await apply.waitFor({ timeout: 15000 });
+  if ((await plan.innerText()).includes(secret)) fail("the plan shows the TSIG secret");
+  await apply.click();
+  await plan.getByRole("button", { name: "Done" }).click({ timeout: 30000 });
+  await saved.getByText("Connected").waitFor({ timeout: 15000 });
+}
+
 export const flow: Flow = {
   order: 99,
-  run: async (page, { origin, step, shoot }) => {
+  run: async (page, { origin, step, shoot, bin, data }) => {
     if (!process.env["DOCKWELL_TEST_CLOUDFLARE"]) {
       step("DNS providers: there's no stand-in for Cloudflare here, so nothing writes DNS");
       return;
@@ -70,10 +111,65 @@ export const flow: Flow = {
     if ((await page.locator("body").innerText()).includes(TOKEN)) fail("the page shows the provider's token");
     await shoot(page, "dns-providers-connected");
 
+    step("DNS providers: check RFC 2136 scope, copy policies and refuse the owner's record");
+    await connectPrimary(page);
+    const cli = (...args: string[]) =>
+      execFileSync(bin, [...args, "--data-dir", data], {
+        env: {
+          ...process.env,
+          USER: "mira",
+          DOCKWELL_URL: "",
+          DOCKWELL_TOKEN: "",
+          XDG_CONFIG_HOME: join(data, "cli-primary"),
+        },
+      });
+    cli("login", "--local");
+    const servers = (await (await page.request.get(`${origin}/v1/servers`)).json()) as { servers: { id: string }[] };
+    const server = servers.servers[0]?.id;
+    if (!server) fail("no control server");
+    const address = (value: string) => cli("servers", "set-public-address", server, "--address", value, "--yes");
+    address("203.0.113.10");
+    try {
+      const result = await page.evaluate(async (id) => {
+        const res = await fetch("/v1/websites", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            domain: "owner.guarded.example.org",
+            website: { folder: { root: "/var/www/owner" } },
+            servers: [id],
+            publish: { provider: "rfc2136", way: "ROUTE_WAY_OWN_HTTPS" },
+          }),
+        });
+        return res.text();
+      }, server);
+      if (!result.includes("Dockwell didn't make")) fail(`owner's record wasn't refused: ${result.slice(0, 500)}`);
+    } finally {
+      address("");
+    }
+
+    // Supply the post-restore flag only. Resume, including the passkey, goes to the control plane.
+    step("DNS providers: resume guarded DNS after a restore");
+    const list = /\/dockwell\.v1\.DomainService\/ListDnsProviders(\?|$)/;
+    await page.route(list, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: Buffer.concat([await response.body(), number(780, 1)]) });
+    });
+    await page.reload();
+    const resume = section.getByRole("button", { name: "Resume DNS work" });
+    await resume.waitFor({ timeout: 15000 });
+    await page.unroute(list);
+    const resumed = page.waitForResponse((r) => r.url().includes("/ResumeDnsWork") && r.ok(), { timeout: 30000 });
+    await resume.click();
+    await resumed;
+    await resume.waitFor({ state: "hidden", timeout: 15000 });
+
     step("DNS providers: the section on a phone");
     await atWidth(page, { width: 390, height: 844 });
     await section.scrollIntoViewIfNeeded();
     await shoot(page, "dns-providers-phone");
     await atWidth(page, { width: 1440, height: 900 });
+    // Later flows test project reach with Cloudflare as the only connected provider.
+    cli("dns-providers", "delete", "rfc2136", "--yes");
   },
 };

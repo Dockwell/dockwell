@@ -216,6 +216,7 @@ DomainService.PlanFleetDomain                        plan         developer  dev
 DomainService.PlanTestAddress                        plan         developer  developer  project
 DomainService.PreviewTestAddress                     read         developer  developer  project
 DomainService.RenewCertificate                       apply        developer  admin      project
+DomainService.ResumeDnsWork                          apply        admin      admin      install  session
 DomainService.SetCustomCertificate                   plan         admin      admin      project
 DomainService.SyncDnsProvider                        read         admin      admin      install
 DrainService.CheckDrain                              read         developer  developer  named

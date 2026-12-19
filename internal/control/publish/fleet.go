@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
+	"github.com/dockwell/dockwell/internal/control/dnswork"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/revision"
@@ -102,6 +103,9 @@ func (p *Publisher) withdrawRecord(ctx context.Context, id string, compromised b
 		return err
 	}); err != nil {
 		return err
+	}
+	if dnsprovider.IsGuarded(row.ProviderKind) {
+		return p.GuardedBatch(ctx, []dnswork.Intent{{Row: row, Goal: dnswork.Withdraw, KeepOne: !compromised}})
 	}
 	if row.State == store.CloudflareWithdrawn {
 		return nil
@@ -199,6 +203,9 @@ func (p *Publisher) PutBack(ctx context.Context, id string) error {
 		return err
 	}); err != nil {
 		return err
+	}
+	if dnsprovider.IsGuarded(row.ProviderKind) {
+		return p.GuardedBatch(ctx, []dnswork.Intent{{Row: row, Goal: dnswork.Publish, Existing: true}})
 	}
 	if row.State != store.CloudflareWithdrawn && row.State != store.CloudflareWithdrawing {
 		return nil
@@ -347,6 +354,9 @@ func (p *Publisher) Readdress(ctx context.Context, id, content string) error {
 	}
 	if sameCanonicalValue(row.Type, row.Content, content) {
 		return nil
+	}
+	if dnsprovider.IsGuarded(row.ProviderKind) {
+		return p.GuardedBatch(ctx, []dnswork.Intent{{Row: row, Goal: dnswork.Readdress, NextValue: content, Existing: true}})
 	}
 	newID := id
 	savedContent := content

@@ -56,6 +56,9 @@ const (
 	// DomainServiceSyncDnsProviderProcedure is the fully-qualified name of the DomainService's
 	// SyncDnsProvider RPC.
 	DomainServiceSyncDnsProviderProcedure = "/dockwell.v1.DomainService/SyncDnsProvider"
+	// DomainServiceResumeDnsWorkProcedure is the fully-qualified name of the DomainService's
+	// ResumeDnsWork RPC.
+	DomainServiceResumeDnsWorkProcedure = "/dockwell.v1.DomainService/ResumeDnsWork"
 	// DomainServiceCheckDnsProviderProcedure is the fully-qualified name of the DomainService's
 	// CheckDnsProvider RPC.
 	DomainServiceCheckDnsProviderProcedure = "/dockwell.v1.DomainService/CheckDnsProvider"
@@ -125,11 +128,12 @@ type DomainServiceClient interface {
 	// while Cloudflare says too many requests it waits for that to pass (#820). An
 	// admin's, as a provider is install-wide.
 	SyncDnsProvider(context.Context, *connect.Request[v1.SyncDnsProviderRequest]) (*connect.Response[v1.SyncDnsProviderResponse], error)
-	// CheckDnsProvider checks a DNS provider's token from the control plane, as a
-	// certificate would use it, and saves nothing: with a token as typed, or a
-	// saved provider's again. It lists the zones the token reaches, and in each
-	// zone asked for writes a TXT record, _dockwell-check-<random>.<zone>, then
-	// deletes it. An admin's, signed in, as a provider is install-wide.
+	// ResumeDnsWork releases the restore hold after an admin stops the old control plane.
+	ResumeDnsWork(context.Context, *connect.Request[v1.ResumeDnsWorkRequest]) (*connect.Response[v1.ResumeDnsWorkResponse], error)
+	// CheckDnsProvider checks DNS credentials from the control plane. Cloudflare
+	// and Hetzner write and remove a test TXT in each selected zone. RFC 2136
+	// signs authoritative queries and tests empty deletions at random names with
+	// the name-not-in-use prerequisite. Only an admin with a session may check.
 	CheckDnsProvider(context.Context, *connect.Request[v1.CheckDnsProviderRequest]) (*connect.Response[v1.CheckDnsProviderResponse], error)
 	// ListSigninProviders lists the providers people sign in to private routes with
 	// (ADR 0087): an admin's, every provider with everything but its secret; below an
@@ -238,6 +242,12 @@ func NewDomainServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(domainServiceMethods.ByName("SyncDnsProvider")),
 			connect.WithClientOptions(opts...),
 		),
+		resumeDnsWork: connect.NewClient[v1.ResumeDnsWorkRequest, v1.ResumeDnsWorkResponse](
+			httpClient,
+			baseURL+DomainServiceResumeDnsWorkProcedure,
+			connect.WithSchema(domainServiceMethods.ByName("ResumeDnsWork")),
+			connect.WithClientOptions(opts...),
+		),
 		checkDnsProvider: connect.NewClient[v1.CheckDnsProviderRequest, v1.CheckDnsProviderResponse](
 			httpClient,
 			baseURL+DomainServiceCheckDnsProviderProcedure,
@@ -314,6 +324,7 @@ type domainServiceClient struct {
 	listCertificates     *connect.Client[v1.ListCertificatesRequest, v1.ListCertificatesResponse]
 	listDnsProviders     *connect.Client[v1.ListDnsProvidersRequest, v1.ListDnsProvidersResponse]
 	syncDnsProvider      *connect.Client[v1.SyncDnsProviderRequest, v1.SyncDnsProviderResponse]
+	resumeDnsWork        *connect.Client[v1.ResumeDnsWorkRequest, v1.ResumeDnsWorkResponse]
 	checkDnsProvider     *connect.Client[v1.CheckDnsProviderRequest, v1.CheckDnsProviderResponse]
 	listSigninProviders  *connect.Client[v1.ListSigninProvidersRequest, v1.ListSigninProvidersResponse]
 	checkSigninProvider  *connect.Client[v1.CheckSigninProviderRequest, v1.CheckSigninProviderResponse]
@@ -359,6 +370,11 @@ func (c *domainServiceClient) ListDnsProviders(ctx context.Context, req *connect
 // SyncDnsProvider calls dockwell.v1.DomainService.SyncDnsProvider.
 func (c *domainServiceClient) SyncDnsProvider(ctx context.Context, req *connect.Request[v1.SyncDnsProviderRequest]) (*connect.Response[v1.SyncDnsProviderResponse], error) {
 	return c.syncDnsProvider.CallUnary(ctx, req)
+}
+
+// ResumeDnsWork calls dockwell.v1.DomainService.ResumeDnsWork.
+func (c *domainServiceClient) ResumeDnsWork(ctx context.Context, req *connect.Request[v1.ResumeDnsWorkRequest]) (*connect.Response[v1.ResumeDnsWorkResponse], error) {
+	return c.resumeDnsWork.CallUnary(ctx, req)
 }
 
 // CheckDnsProvider calls dockwell.v1.DomainService.CheckDnsProvider.
@@ -448,11 +464,12 @@ type DomainServiceHandler interface {
 	// while Cloudflare says too many requests it waits for that to pass (#820). An
 	// admin's, as a provider is install-wide.
 	SyncDnsProvider(context.Context, *connect.Request[v1.SyncDnsProviderRequest]) (*connect.Response[v1.SyncDnsProviderResponse], error)
-	// CheckDnsProvider checks a DNS provider's token from the control plane, as a
-	// certificate would use it, and saves nothing: with a token as typed, or a
-	// saved provider's again. It lists the zones the token reaches, and in each
-	// zone asked for writes a TXT record, _dockwell-check-<random>.<zone>, then
-	// deletes it. An admin's, signed in, as a provider is install-wide.
+	// ResumeDnsWork releases the restore hold after an admin stops the old control plane.
+	ResumeDnsWork(context.Context, *connect.Request[v1.ResumeDnsWorkRequest]) (*connect.Response[v1.ResumeDnsWorkResponse], error)
+	// CheckDnsProvider checks DNS credentials from the control plane. Cloudflare
+	// and Hetzner write and remove a test TXT in each selected zone. RFC 2136
+	// signs authoritative queries and tests empty deletions at random names with
+	// the name-not-in-use prerequisite. Only an admin with a session may check.
 	CheckDnsProvider(context.Context, *connect.Request[v1.CheckDnsProviderRequest]) (*connect.Response[v1.CheckDnsProviderResponse], error)
 	// ListSigninProviders lists the providers people sign in to private routes with
 	// (ADR 0087): an admin's, every provider with everything but its secret; below an
@@ -557,6 +574,12 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(domainServiceMethods.ByName("SyncDnsProvider")),
 		connect.WithHandlerOptions(opts...),
 	)
+	domainServiceResumeDnsWorkHandler := connect.NewUnaryHandler(
+		DomainServiceResumeDnsWorkProcedure,
+		svc.ResumeDnsWork,
+		connect.WithSchema(domainServiceMethods.ByName("ResumeDnsWork")),
+		connect.WithHandlerOptions(opts...),
+	)
 	domainServiceCheckDnsProviderHandler := connect.NewUnaryHandler(
 		DomainServiceCheckDnsProviderProcedure,
 		svc.CheckDnsProvider,
@@ -637,6 +660,8 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 			domainServiceListDnsProvidersHandler.ServeHTTP(w, r)
 		case DomainServiceSyncDnsProviderProcedure:
 			domainServiceSyncDnsProviderHandler.ServeHTTP(w, r)
+		case DomainServiceResumeDnsWorkProcedure:
+			domainServiceResumeDnsWorkHandler.ServeHTTP(w, r)
 		case DomainServiceCheckDnsProviderProcedure:
 			domainServiceCheckDnsProviderHandler.ServeHTTP(w, r)
 		case DomainServiceListSigninProvidersProcedure:
@@ -692,6 +717,10 @@ func (UnimplementedDomainServiceHandler) ListDnsProviders(context.Context, *conn
 
 func (UnimplementedDomainServiceHandler) SyncDnsProvider(context.Context, *connect.Request[v1.SyncDnsProviderRequest]) (*connect.Response[v1.SyncDnsProviderResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DomainService.SyncDnsProvider is not implemented"))
+}
+
+func (UnimplementedDomainServiceHandler) ResumeDnsWork(context.Context, *connect.Request[v1.ResumeDnsWorkRequest]) (*connect.Response[v1.ResumeDnsWorkResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DomainService.ResumeDnsWork is not implemented"))
 }
 
 func (UnimplementedDomainServiceHandler) CheckDnsProvider(context.Context, *connect.Request[v1.CheckDnsProviderRequest]) (*connect.Response[v1.CheckDnsProviderResponse], error) {

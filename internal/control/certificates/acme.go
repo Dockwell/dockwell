@@ -156,6 +156,8 @@ func parseKey(p []byte) (crypto.Signer, error) {
 
 // solver writes a name's challenge record through the provider whose zone holds it.
 type solver struct {
+	guarded     map[string]dnsproviders.Guarded
+	challenges  []challenge
 	m           *Manager
 	providers   map[string]dnsproviders.API // by provider name
 	zones       map[string][]dnsproviders.Zone
@@ -174,7 +176,7 @@ type solver struct {
 // (C12; ADR 0138, part d2, W2).
 func (s *solver) write(ctx context.Context, provider, name, value string) ([]string, error) {
 	api := s.providers[provider]
-	if api == nil {
+	if api == nil && s.guarded[provider] == nil {
 		return nil, fmt.Errorf("the DNS provider %s isn't there", provider)
 	}
 	host := strings.TrimPrefix(name, "*.")
@@ -190,6 +192,9 @@ func (s *solver) write(ctx context.Context, provider, name, value string) ([]str
 		return nil, fmt.Errorf("the DNS provider %s holds %s in zone %s instead of pinned zone %s; re-publish %s before issuing its certificate", provider, host, zone.ID, wantZoneID, host)
 	}
 	n := noted{Provider: provider, ZoneID: zone.ID, Zone: zone.Name, Name: "_acme-challenge." + host, Value: value, At: s.m.now()}
+	if s.guarded[provider] != nil {
+		return s.guardedChallenge(ctx, n, zone)
+	}
 	if err := s.m.note(ctx, n, ""); err != nil {
 		return nil, err
 	}
@@ -206,6 +211,7 @@ func (s *solver) write(ctx context.Context, provider, name, value string) ([]str
 func (s *solver) cleanup(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
+	s.cleanupChallenges(ctx)
 	for _, n := range s.written {
 		if err := s.providers[n.Provider].Delete(ctx, dnsproviders.Zone{ID: n.ZoneID, Name: n.Zone}, n.ID); err != nil {
 			s.m.logger().Warn("can't delete a challenge record; it's noted, and goes as the control plane next starts", "name", n.Name, "error", err.Error())

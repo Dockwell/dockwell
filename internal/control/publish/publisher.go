@@ -130,15 +130,17 @@ func (p *Publisher) Comment(routeID string) string {
 
 // target is where a route publishes: its provider, its token's API, and its zone.
 type target struct {
-	provider     string
-	providerKind string
-	displayName  string
-	quotaScope   string
-	dns          dnsproviders.RecordAPI
-	proxy        dnsproviders.ProxyAPI
-	tunnels      dnsproviders.TunnelAPI
-	tunnelCaps   *dnsproviders.Cloudflare
-	zone         dnsproviders.Zone
+	guarded                 dnsproviders.Guarded
+	connection, fingerprint string
+	provider                string
+	providerKind            string
+	displayName             string
+	quotaScope              string
+	dns                     dnsproviders.RecordAPI
+	proxy                   dnsproviders.ProxyAPI
+	tunnels                 dnsproviders.TunnelAPI
+	tunnelCaps              *dnsproviders.Cloudflare
+	zone                    dnsproviders.Zone
 	// cached says it's a live check's, whose reads may be up to 30 seconds old.
 	cached bool
 }
@@ -165,6 +167,9 @@ func (p *Publisher) targetFrom(ctx context.Context, saved dnsproviders.Saved, na
 	provider := saved.Name
 	kind := saved.Spec.GetProvider()
 	display := dnsprovider.DisplayName(kind)
+	if dnsprovider.IsGuarded(kind) {
+		return p.guardedTarget(ctx, saved, name)
+	}
 	tok, err := p.Providers.TokenFor(ctx, saved)
 	if err != nil {
 		return nil, Unreadable{err}
@@ -491,6 +496,11 @@ func (p *Publisher) PlanWithCertificates(ctx context.Context, changeID string, r
 			k := strings.ToLower(allReceipts[i].Name)
 			receiptsByName[k] = append(receiptsByName[k], allReceipts[i])
 		}
+		for i := range routes {
+			if err := p.checkGuardedMoves(ctx, routes[i]); err != nil {
+				return nil, err
+			}
+		}
 		if err := p.checkScopeRule(ctx, routes, receiptsByName, serving, certs); err != nil {
 			return nil, err
 		}
@@ -518,6 +528,11 @@ func (p *Publisher) PlanWithCertificates(ctx context.Context, changeID string, r
 		out[routes[i].Ref] = steps
 	}
 	for _, pp := range providers {
+		if dnsprovider.IsGuarded(pp.After.GetProvider()) {
+			if err := p.checkGuardedProvider(ctx, pp, allReceipts, serving); err != nil {
+				return nil, err
+			}
+		}
 		steps, err := p.planProvider(ctx, pp, allReceipts, inChange)
 		if err != nil {
 			return nil, err
@@ -840,6 +855,10 @@ func (p *Publisher) planRoute(ctx context.Context, changeID string, r revision.P
 		wKind := recordKindOf(*w)
 		rec := &resource.ProviderRecord{ID: w.ID, Type: w.Type, Name: w.Name, Content: w.Content, Proxied: w.Proxied, TTL: w.TTL, Comment: w.Comment}
 		words := recordWords(dnsproviders.Record{Type: w.Type, Content: w.Content, Proxied: w.Proxied})
+		if dnsprovider.IsGuarded(wKind) {
+			steps = append(steps, step(r, resource.ActionDelete, resource.ProviderStep{Provider: w.Provider, ProviderKind: wKind, Action: resource.ProviderDeleteRecord, Target: w.Zone, Name: w.Name, Was: words, ZoneID: w.ZoneID, Record: rec}))
+			continue
+		}
 		if at := cmp.Or(w.MoveImportedAt, w.TakenOnAt); at != nil {
 			words += ", made in " + dnsprovider.DisplayName(wKind) + " and taken on " + at.Format("2 January")
 		}
@@ -1227,6 +1246,9 @@ func dnsReleaseAdvice(err error) error {
 func providerMoveRefusal(domain, fromProvider, fromKind, toProvider, toKind string, isFleet, isTunnel bool) error {
 	fromName := dnsprovider.DisplayName(fromKind)
 	toName := dnsprovider.DisplayName(toKind)
+	if err := GuardedMoveRefusal(domain, fromKind, toKind, false); err != nil {
+		return err
+	}
 	if fromName == toName {
 		if fromProvider != toProvider {
 			fromName = fmt.Sprintf("%s (%s)", fromName, fromProvider)
@@ -1358,6 +1380,10 @@ func (p *Publisher) planWrites(ctx context.Context, r revision.PublishRoute, pub
 			return nil, nil, nil, err
 		}
 		steps = append(steps, rule...)
+	}
+	if t.guarded != nil {
+		planned, kept, err := p.planGuarded(ctx, r, t, written, want, nil)
+		return planned, kept, t, err
 	}
 	there, err := t.dns.RecordsAt(ctx, t.zone, name)
 	if err != nil {
@@ -1708,6 +1734,9 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 	if err != nil {
 		return nil, nil, err
 	}
+	if t.guarded != nil && !r.RemovesEntry && (rawOwnsV4 || rawOwnsV6) {
+		return nil, nil, guardedCloudRefusal(t.providerKind, name)
+	}
 	// Limit entry-aware DNS planning to DNS provider move transitions (E2).
 	// On DNS-neutral edits (such as port changes) or server removals, preserve
 	// existing receipts for every family where CloudEntryOwnsDNS is true (ready,
@@ -1777,6 +1806,9 @@ func (p *Publisher) planFleetWrites(ctx context.Context, r revision.PublishRoute
 				ofServer[d.Content], nameOf[server] = server, facts.Name
 			}
 		}
+	}
+	if t.guarded != nil {
+		return p.planGuarded(ctx, r, t, written, want, ofServer)
 	}
 	there, err := t.dns.RecordsAt(ctx, t.zone, name)
 	if err != nil {

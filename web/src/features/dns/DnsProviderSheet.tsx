@@ -9,9 +9,10 @@ import {
   type CheckDnsProviderResponse,
   type DnsProviderInfo,
   DnsProviderState,
+  DnsScopeCheck_State,
   DomainService,
 } from "@dockwell/api";
-import { Advanced, Button, Callout, Sheet, StatusBadge, Switch, TextField } from "@dockwell/ui";
+import { Advanced, Button, Callout, SelectField, Sheet, StatusBadge, Switch, TextField } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
@@ -21,6 +22,7 @@ import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { useAllResources } from "../projects/useProjects";
 import { CLOUDFLARE_TOKENS, type DnsProviderKind, freeProviderName, HETZNER_TOKENS, providerDisplayName } from "./dns";
+import { Policies } from "./GuardedDns";
 import "./Dns.css";
 
 /** How long typing pauses before a token is checked. */
@@ -60,6 +62,12 @@ export function DnsProviderSheet({
   const sheet = useChangeSheet();
 
   const providerKind: DnsProviderKind = (editing?.provider || initialProvider || "cloudflare") as DnsProviderKind;
+  const rfc = providerKind === "rfc2136";
+  const [server, setServer] = useState(editing?.rfc2136Server ?? "");
+  const [keyName, setKeyName] = useState(editing?.rfc2136KeyName ?? "dockwell");
+  const [allowPrivate, setAllowPrivate] = useState(editing?.allowPrivate ?? false);
+  const [algorithm, setAlgorithm] = useState(editing?.rfc2136Algorithm || "hmac-sha256");
+  const [zoneText, setZoneText] = useState(editing?.zones.join(", ") ?? "");
   const isHetzner = providerKind === "hetzner";
   const displayName = providerDisplayName(providerKind);
   const tokenUrl = isHetzner ? HETZNER_TOKENS : CLOUDFLARE_TOKENS;
@@ -94,11 +102,22 @@ export function DnsProviderSheet({
   const effectiveUseCloudProject = isHetzner && useCloudProject;
   // M3: Switching off Cloud token reuse requires a newly checked standalone token.
   const turningOffCloudReuse = Boolean(editing?.useCloudProject) && !effectiveUseCloudProject;
+  const tsig = { server, keyName, algorithm, allowPrivate, secret: token };
+  const keyChanged =
+    editing &&
+    (server !== editing.rfc2136Server ||
+      keyName !== editing.rfc2136KeyName ||
+      algorithm !== editing.rfc2136Algorithm ||
+      allowPrivate !== editing.allowPrivate ||
+      picked?.join() !== editing.zones.join());
   const checkable =
-    mayCheck.allowed && (effectiveUseCloudProject || token !== "" || (editing !== undefined && !turningOffCloudReuse));
+    (!rfc || (server !== "" && keyName !== "" && Boolean(picked?.length) && (!keyChanged || token !== ""))) &&
+    mayCheck.allowed &&
+    (effectiveUseCloudProject || token !== "" || (editing !== undefined && !turningOffCloudReuse));
   // No zone picked yet and none of several picked ask the same, so neither asks again.
   const what = JSON.stringify([
     providerKind,
+    rfc ? tsig : null,
     effectiveUseCloudProject,
     effectiveUseCloudProject ? "" : token,
     isHetzner ? "" : tunnelToken,
@@ -130,9 +149,10 @@ export function DnsProviderSheet({
             ? ""
             : (editing?.name ?? "");
         const said = await client.checkDnsProvider({
-          name: sendName,
+          name: rfc ? (editing?.name ?? "") : sendName,
+          ...(rfc ? { rfc2136: tsig } : {}),
           provider: providerKind,
-          apiToken: effectiveUseCloudProject ? "" : token,
+          apiToken: rfc || effectiveUseCloudProject ? "" : token,
           useCloudProject: effectiveUseCloudProject,
           zones: picked ?? [],
           ...(!isHetzner && tunnelToken !== "" ? { tunnelApiToken: tunnelToken } : {}),
@@ -160,7 +180,11 @@ export function DnsProviderSheet({
   };
 
   const zones = picked ?? [];
-  const writes = answer?.state === DnsProviderState.WRITES && !checking;
+  const writes =
+    (rfc ? answer?.state === DnsProviderState.REACHES : answer?.state === DnsProviderState.WRITES) &&
+    !checking &&
+    !failure &&
+    checkable;
   // Widening keeps the projects it named: they may still prove any name in its zones
   // by DNS, which every project alone allows only for names their routes publish.
   const namedProjects = everyProject ? [...new Set(editing?.projects ?? [])].sort() : [...new Set(selected)].sort();
@@ -182,7 +206,12 @@ export function DnsProviderSheet({
       (tunnelCap?.state === CapabilityState.HAS ||
         (tunnelCap?.state === CapabilityState.UNKNOWN && Boolean(answer?.tunnelTokenVerified))));
   const providerChanged =
-    !editing || token !== "" || tunnelChanged || cloudLinkChanged || zones.join() !== editing.zones.join();
+    !editing ||
+    (rfc && keyChanged) ||
+    token !== "" ||
+    tunnelChanged ||
+    cloudLinkChanged ||
+    zones.join() !== editing.zones.join();
   const reachReady = everyProject || namedProjects.length > 0;
   const hasCredential = effectiveUseCloudProject || token !== "" || (editing !== undefined && !turningOffCloudReuse);
   const ready =
@@ -208,7 +237,8 @@ export function DnsProviderSheet({
     checkable &&
     !checking &&
     answer !== undefined &&
-    (hasMissingCapability ||
+    (rfc ||
+      hasMissingCapability ||
       answer.state === DnsProviderState.CANT_WRITE ||
       answer.state === DnsProviderState.REFUSED ||
       answer.state === DnsProviderState.UNREACHABLE);
@@ -218,9 +248,11 @@ export function DnsProviderSheet({
       kind: "propose",
       summary: editing
         ? t`Change the DNS provider ${name}`
-        : isHetzner
-          ? t`Prove names by DNS through Hetzner`
-          : t`Prove names by DNS through Cloudflare`,
+        : rfc
+          ? t`Prove names by DNS through RFC 2136`
+          : isHetzner
+            ? t`Prove names by DNS through Hetzner`
+            : t`Prove names by DNS through Cloudflare`,
       edits: [
         {
           resource: { kind: "dns.provider", name },
@@ -231,8 +263,9 @@ export function DnsProviderSheet({
               case: "dnsProvider",
               value: {
                 provider: providerKind,
+                ...(rfc ? { rfc2136: tsig } : {}),
                 zones,
-                apiToken: effectiveUseCloudProject ? "" : token,
+                apiToken: rfc || effectiveUseCloudProject ? "" : token,
                 useCloudProject: effectiveUseCloudProject,
                 projects: namedProjects,
                 everyProject,
@@ -267,7 +300,7 @@ export function DnsProviderSheet({
       case DnsProviderState.CANT_WRITE:
         return t`Can't write DNS`;
       case DnsProviderState.REACHES:
-        return zones.length === 0 ? t`Token works · pick its zones` : t`Checking`;
+        return rfc ? t`Signed queries verified` : zones.length === 0 ? t`Token works · pick its zones` : t`Checking`;
     }
     return t`Can't reach ${displayName}`;
   };
@@ -275,7 +308,7 @@ export function DnsProviderSheet({
     a.state === DnsProviderState.WRITES
       ? "healthy"
       : a.state === DnsProviderState.REACHES
-        ? zones.length === 0
+        ? rfc || zones.length === 0
           ? "healthy"
           : "deploying"
         : a.state === DnsProviderState.UNREACHABLE
@@ -344,7 +377,15 @@ export function DnsProviderSheet({
     <Sheet
       open
       onClose={onClose}
-      title={editing ? t`DNS provider ${editing.name}` : isHetzner ? t`Connect Hetzner DNS` : t`Connect Cloudflare`}
+      title={
+        editing
+          ? t`DNS provider ${editing.name}`
+          : rfc
+            ? t`Connect RFC 2136`
+            : isHetzner
+              ? t`Connect Hetzner DNS`
+              : t`Connect Cloudflare`
+      }
       footer={
         <>
           {editing ? (
@@ -373,7 +414,65 @@ export function DnsProviderSheet({
             label={t`Use connected Hetzner Cloud token`}
           />
         ) : null}
-        {effectiveUseCloudProject ? null : (
+        {rfc ? (
+          <>
+            <TextField
+              mono
+              label={t`Primary DNS server`}
+              placeholder="ns1.example.com:53"
+              value={server}
+              onChange={(e) => setServer(e.target.value.trim())}
+            />
+            <TextField
+              mono
+              label={t`Zones`}
+              placeholder="example.com, example.org"
+              value={zoneText}
+              onChange={(e) => {
+                setZoneText(e.target.value);
+                setPicked(
+                  e.target.value
+                    .toLowerCase()
+                    .split(/[,\s]+/)
+                    .filter(Boolean)
+                    .map((z) => z.replace(/\.$/, ""))
+                    .sort(),
+                );
+              }}
+            />
+            <TextField
+              mono
+              label={t`TSIG key name`}
+              value={keyName}
+              onChange={(e) => setKeyName(e.target.value.trim())}
+            />
+            <TextField
+              mono
+              type="password"
+              autoComplete="off"
+              label={t`TSIG secret`}
+              value={token}
+              placeholder={editing && !keyChanged ? t`Kept unless you paste one` : undefined}
+              hint={keyChanged && !token ? t`Enter the secret again to change the key, server or zones.` : undefined}
+              onChange={(e) => setToken(e.target.value.trim())}
+            />
+            <SelectField
+              label={t`Algorithm`}
+              value={algorithm}
+              onChange={(e) => setAlgorithm(e.target.value)}
+              options={["hmac-sha256", "hmac-sha384", "hmac-sha512"].map((value) => ({
+                value,
+                label: value.toUpperCase(),
+              }))}
+            />
+            <Switch
+              checked={allowPrivate}
+              onChange={setAllowPrivate}
+              label={t`Allow private addresses for this primary`}
+            />
+            <Policies zones={zones} keyName={keyName} />
+          </>
+        ) : effectiveUseCloudProject ? null : (
           <>
             <TextField
               label={t`API token`}
@@ -414,6 +513,36 @@ export function DnsProviderSheet({
               ) : null}
             </div>
           ) : null}
+          {rfc &&
+            !checking &&
+            answer?.scope.map((c) =>
+              c.operation === "read" ? null : (
+                <div className="dns-sheet-status" key={c.zone + c.type + c.operation}>
+                  <code>
+                    {c.zone} · {c.type}
+                  </code>
+                  <StatusBadge
+                    status={
+                      c.state === DnsScopeCheck_State.HAS
+                        ? "healthy"
+                        : c.state === DnsScopeCheck_State.LACKS
+                          ? "down"
+                          : "unknown"
+                    }
+                    label={
+                      c.operation === "add"
+                        ? t`Adding records unconfirmed`
+                        : c.state === DnsScopeCheck_State.HAS
+                          ? t`Empty deletion accepted`
+                          : c.state === DnsScopeCheck_State.LACKS
+                            ? t`Empty deletion refused`
+                            : t`Deletion unconfirmed`
+                    }
+                    labelIsState
+                  />
+                </div>
+              ),
+            )}
           {topDetail ? <p className="dns-sheet-said">{topDetail}</p> : null}
           {showCloudflareCaps ? (
             <CloudflareCapabilities
@@ -465,7 +594,7 @@ export function DnsProviderSheet({
             </p>
           ) : null}
         </div>
-        {offered.length > 0 ? (
+        {!rfc && offered.length > 0 ? (
           <fieldset className="dns-zones">
             <legend>{t`Zones`}</legend>
             {offered.map((zone) => {
@@ -522,7 +651,7 @@ export function DnsProviderSheet({
             {failure}
           </Callout>
         ) : null}
-        {!editing || !isHetzner ? (
+        {!editing || (!rfc && !isHetzner) ? (
           <Advanced
             summary={
               !editing
@@ -546,7 +675,7 @@ export function DnsProviderSheet({
                   onChange={(event) => setTypedName(event.target.value)}
                 />
               )}
-              {isHetzner ? null : (
+              {rfc || isHetzner ? null : (
                 <>
                   <TextField
                     label={t`Tunnel API token (optional)`}

@@ -28,6 +28,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/mattn/go-shellwords v1.0.12
 	github.com/mdlayher/netlink v1.11.2
+	github.com/miekg/dns v1.1.74
 	github.com/moby/patternmatcher v0.6.1
 	github.com/pjbgf/sha1cd v0.8.0
 	github.com/pkg/sftp v1.13.13

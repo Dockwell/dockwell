@@ -278,18 +278,18 @@ func (s *splitKey) Write(p []byte) (int, error) {
 // Extract verifies the entire bundle before exposing its database and key in a
 // new directory. It is an offline operation and does not start a control plane.
 func Extract(ctx context.Context, r io.Reader, passphrase, dir string) (Header, error) {
-	return extract(ctx, dir, func(w io.Writer) (Header, error) { return openBundle(w, r, passphrase) })
+	return extract(ctx, dir, true, func(w io.Writer) (Header, error) { return openBundle(w, r, passphrase) })
 }
 
 // ExtractWithKey is Extract with the bundle's own key, as a move hands it over
 // and the old control server keeps it until the move is confirmed (ADR 0126).
 func ExtractWithKey(ctx context.Context, r io.Reader, key []byte, dir string) (Header, error) {
-	return extract(ctx, dir, func(w io.Writer) (Header, error) {
+	return extract(ctx, dir, false, func(w io.Writer) (Header, error) {
 		return openBundleWith(r, func(_ Header, head []byte, r io.Reader) error { return openWithKey(w, r, head, key) })
 	})
 }
 
-func extract(ctx context.Context, dir string, open func(io.Writer) (Header, error)) (Header, error) {
+func extract(ctx context.Context, dir string, holdDNS bool, open func(io.Writer) (Header, error)) (Header, error) {
 	stage, err := os.MkdirTemp(filepath.Dir(dir), ".dockwell-open-")
 	if err != nil {
 		return Header{}, err
@@ -316,6 +316,11 @@ func extract(ctx context.Context, dir string, open func(io.Writer) (Header, erro
 	}
 	if err := store.ClearPendingCIStatusesInSnapshot(ctx, dbPath); err != nil {
 		return h, fmt.Errorf("prepare the control plane store: %w", err)
+	}
+	if holdDNS {
+		if err := store.HoldDNSInSnapshot(ctx, dbPath); err != nil {
+			return h, err
+		}
 	}
 	if err := store.HoldGitHookRegistrationsInSnapshot(ctx, dbPath); err != nil {
 		return h, fmt.Errorf("hold recovered GitLab webhooks: %w", err)

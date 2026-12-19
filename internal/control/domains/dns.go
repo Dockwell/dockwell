@@ -39,6 +39,10 @@ func (h *Handler) ListDnsProviders(ctx context.Context, req *connect.Request[doc
 	if err != nil {
 		return nil, err
 	}
+	out.DnsWorkHeld, err = h.DNS.Held(ctx)
+	if err != nil {
+		return nil, err
+	}
 	admin, projects := callerProjects(ctx)
 	// Narrowed to a project's providers, the list says which serve a project the
 	// caller may read, and no other's (ADR 0104).
@@ -66,6 +70,12 @@ func (h *Handler) providerInfo(ctx context.Context, p *dnsproviders.Info, admin 
 	info := &dockwellv1.DnsProviderInfo{Id: p.ID, Name: p.Name, Revision: int64(p.Revision), Provider: p.Provider, Zones: p.Zones, TunnelApiTokenSet: p.TunnelTokenSet, Projects: p.Projects, EveryProject: p.EveryProject, StrictZones: p.StrictZones, UseCloudProject: p.UseCloudProject}
 	// What a provider keeps is an admin's alone, as the trim below an admin drops it,
 	// so nothing is read at Cloudflare for anyone else (the review's M5).
+	if admin {
+		info.Rfc2136Server = p.Server
+		info.Rfc2136KeyName = p.KeyName
+		info.Rfc2136Algorithm = p.Algorithm
+		info.AllowPrivate = p.AllowPrivate
+	}
 	if h.Cloudflare == nil || !admin {
 		return info
 	}
@@ -114,7 +124,7 @@ func (h *Handler) SyncDnsProvider(ctx context.Context, req *connect.Request[dock
 }
 
 // CheckDnsProvider checks a token from the control plane, as typed or as a saved
-// provider has it, and saves nothing. The token goes to its provider's API alone.
+// provider has it. Only the resulting scope is saved for a guarded connection.
 //
 //nolint:revive // the generated DomainServiceHandler names it
 func (h *Handler) CheckDnsProvider(ctx context.Context, req *connect.Request[dockwellv1.CheckDnsProviderRequest]) (*connect.Response[dockwellv1.CheckDnsProviderResponse], error) {
@@ -143,6 +153,9 @@ func (h *Handler) CheckDnsProvider(ctx context.Context, req *connect.Request[doc
 				token = saved.Spec.GetApiToken()
 			}
 		}
+	}
+	if dnsprovider.IsGuarded(provider) || m.GetRfc2136() != nil {
+		return h.checkGuarded(ctx, m, saved, provider)
 	}
 	if provider == "" {
 		provider = dnsprovider.Cloudflare

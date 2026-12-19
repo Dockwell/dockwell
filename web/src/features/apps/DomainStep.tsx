@@ -221,6 +221,11 @@ function RecordState({
         </StateLine>
       );
     case CloudflareName.TAKEN: {
+      if ((check.providerKind || providerKind) === "rfc2136") {
+        return (
+          <StateLine status="down">{t`Dockwell didn't make the record at ${domain}. It can't publish there. Remove the record at the primary, then check again.`}</StateLine>
+        );
+      }
       if (check.recordId === "") {
         const next = nextName(sub || "www");
         return (

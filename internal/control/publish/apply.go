@@ -98,6 +98,9 @@ func (p *Publisher) apply(ctx context.Context, changeID string, route revision.P
 	default:
 		// Cleanup and restores need no reach check. The dispatch below rejects unknown actions.
 	}
+	if dnsprovider.IsGuarded(s.ProviderKind) {
+		return "", p.applyGuarded(ctx, changeID, route, s)
+	}
 	switch s.Action {
 	case resource.ProviderCreateRecord, resource.ProviderRestoreRecord:
 		return p.createRecord(ctx, changeID, route, s, "")
@@ -197,6 +200,9 @@ func (p *Publisher) zoneOf(ctx context.Context, s resource.ProviderStep) (*targe
 	t, err := p.target(ctx, s.Provider, s.Name)
 	if err != nil {
 		return nil, err
+	}
+	if t.guarded != nil && t.providerKind != s.ProviderKind {
+		return nil, changedProvider(s)
 	}
 	if s.ZoneID != "" && t.zone.ID != s.ZoneID {
 		return nil, fmt.Errorf("%s is in another zone at %s than when the change was planned. Plan it again", s.Name, t.displayName)

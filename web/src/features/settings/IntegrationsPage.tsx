@@ -46,6 +46,7 @@ import {
   providerDisplayName,
   useDnsProviders,
 } from "../dns/dns";
+import { DnsRestoreHold } from "../dns/GuardedDns";
 import { Drains, useDrainList } from "../drains/Drains";
 import { RegistryLoginSheet } from "../registries/RegistryLoginSheet";
 import {
@@ -360,6 +361,7 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
                 </Button>
               ) : null}
             </div>
+            <DnsRestoreHold held={!!dns.data?.dnsWorkHeld} refresh={() => void dns.refetch()} />
             <div className="integrations-grid">
               {dnsPages.page.rows.map((p) => {
                 const kind = p.provider || "cloudflare";
@@ -419,11 +421,21 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
                 state={<span className="settings-meta">{t`Any DNS provider`}</span>}
                 text={t`Says which record to make, then gets the certificate`}
                 action={
-                  <Link to="/domains" className="dw-btn dw-btn-secondary dw-btn-sm">
-                    <span>
-                      <Trans>Open Domains</Trans>
-                    </span>
-                  </Link>
+                  <div className="integrations-actions">
+                    <Button
+                      size="sm"
+                      icon="plus"
+                      onClick={() => setProvider({ initialProvider: "rfc2136" })}
+                      {...mayPlan.off}
+                    >
+                      <Trans>Connect RFC 2136</Trans>
+                    </Button>
+                    <Link to="/domains" className="dw-btn dw-btn-secondary dw-btn-sm">
+                      <span>
+                        <Trans>Open Domains</Trans>
+                      </span>
+                    </Link>
+                  </div>
                 }
               />
             </div>
@@ -855,7 +867,7 @@ function ProviderCard({
   return (
     <Card
       icon="globe"
-      brand={isHetzner ? undefined : "cloudflare"}
+      brand={kind === "cloudflare" ? "cloudflare" : undefined}
       name={duplicateKind ? `${providerCardName(kind)} · ${p.name}` : providerCardName(kind)}
       state={<StatusBadge status="healthy" label={t`Connected`} />}
       text={

@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dockwell/dockwell/internal/control/dnswork"
+	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -365,7 +367,7 @@ func (r *Records) Look(ctx context.Context) error {
 	seenTroubles := map[troubleKey]bool{}
 	type scopeJob struct {
 		scope   providerScope
-		run     func(context.Context) error
+		run     scopeWorker
 		started bool
 		err     error
 	}
@@ -435,12 +437,28 @@ func (r *Records) Look(ctx context.Context) error {
 			wg.Go(func() {
 				scopeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 				defer cancel()
+				pending := &guardedQueue{}
+
 				for _, job := range queue {
 					if scopeCtx.Err() != nil {
 						break
 					}
 					job.started = true
-					job.err = job.run(scopeCtx)
+					job.err = job.run(scopeCtx, pending)
+				}
+				if len(pending.intents) > 0 {
+					recorder, ok := r.Recorder.(guardedRecorder)
+					var err error
+					if ok {
+						err = recorder.GuardedBatch(scopeCtx, pending.intents)
+					} else {
+						err = errors.New("the recorder can't make guarded DNS changes")
+					}
+					if err != nil {
+						for _, job := range queue {
+							job.err = errors.Join(job.err, err)
+						}
+					}
 				}
 			})
 		}
@@ -576,7 +594,7 @@ type held struct {
 // long as each name keeps one of each type, puts back or writes those of servers
 // that do, past their hold-down, and moves a record to its server's new address.
 // It queues work by scope so each provider can run independently (ADR 0138).
-func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[string][]netip.Addr, skipScopes map[providerScope]bool) map[providerScope]func(context.Context) error {
+func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[string][]netip.Addr, skipScopes map[providerScope]bool) map[providerScope]scopeWorker {
 	var excluded map[string]bool
 	if r.Excluded != nil {
 		excluded = r.Excluded()
@@ -639,7 +657,7 @@ func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[s
 	var holdsMu sync.Mutex
 	backDone := map[lookKey]bool{}
 	outDone := map[lookKey]bool{}
-	keepScope := func(ctx context.Context, keys []recordGroup) error {
+	keepScope := func(ctx context.Context, keys []recordGroup, q *guardedQueue) error {
 		var result error
 	groupLoop:
 		for _, k := range keys {
@@ -661,6 +679,10 @@ func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[s
 				if h.moved == "" || excluded[h.server] {
 					continue
 				}
+				if dnsprovider.IsGuarded(h.row.ProviderKind) {
+					q.intents = append(q.intents, dnswork.Intent{Row: *h.row, Goal: dnswork.Readdress, NextValue: h.moved, Existing: true})
+					continue
+				}
 				if err := r.Recorder.Readdress(ctx, h.row.ID, h.moved); err != nil {
 					result = errors.Join(result, err)
 					continue groupLoop
@@ -677,6 +699,14 @@ func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[s
 					continue
 				}
 				if !withdrawing && r.holding(h.server, rt.Domain, family, now) {
+					continue
+				}
+				if dnsprovider.IsGuarded(h.row.ProviderKind) {
+					q.intents = append(q.intents, dnswork.Intent{
+						Row: *h.row, Goal: dnswork.Publish, Existing: true,
+						Committed: func() { r.back(h.server, rt.Domain, family, now) },
+					})
+					h.row.State = store.CloudflarePublished
 					continue
 				}
 				if err := r.Recorder.PutBack(ctx, h.row.ID); err != nil {
@@ -703,7 +733,7 @@ func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[s
 				// gone/changed/unreadable rows never count as a live sibling (H4).
 				// Cloudflare keeps main's exact rule (D4).
 				survives := h.row.State != store.CloudflareWithdrawn
-				if hetznerGroup {
+				if hetznerGroup || dnsprovider.IsGuarded(h.row.ProviderKind) {
 					survives = h.row.State == store.CloudflarePublished
 				}
 				if survives && (healthy || !known) {
@@ -722,6 +752,16 @@ func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[s
 				}
 				if live == 0 && !excluded[h.server] {
 					r.logger().WarnContext(ctx, "no server of a fleet route serves its domain, so its records of that type stay, for clients to try each", slog.String("name", h.row.Name), slog.String("type", h.row.Type), slog.String("provider", k.provider))
+					continue
+				}
+				if dnsprovider.IsGuarded(h.row.ProviderKind) {
+					if h.moved != "" || (h.row.State != store.CloudflarePublished && h.row.State != store.CloudflareWithdrawing) {
+						continue
+					}
+					q.intents = append(q.intents, dnswork.Intent{
+						Row: *h.row, Goal: dnswork.Withdraw, KeepOne: !excluded[h.server],
+						Committed: func() { r.out(h.server, rt.Domain, family, now) },
+					})
 					continue
 				}
 				if err := r.Recorder.Withdraw(ctx, h.row.ID); err != nil {
@@ -751,10 +791,10 @@ func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[s
 		}
 		return result
 	}
-	jobs := make(map[providerScope]func(context.Context) error, len(scopes))
+	jobs := make(map[providerScope]scopeWorker, len(scopes))
 	for _, scope := range scopes {
-		jobs[scope] = func(ctx context.Context) error {
-			return keepScope(ctx, scopeGroups[scope])
+		jobs[scope] = func(ctx context.Context, q *guardedQueue) error {
+			return keepScope(ctx, scopeGroups[scope], q)
 		}
 	}
 	return jobs
@@ -842,3 +882,15 @@ func (r *Records) FamilyStanding(server, domain string, family Family) (bool, bo
 	}
 	return r.standingOf(server, domain, family)
 }
+
+// A queue belongs to the single goroutine handling this zone. Hold-downs
+// advance only after the guarded request commits.
+type guardedRecorder interface {
+	GuardedBatch(context.Context, []dnswork.Intent) error
+}
+type (
+	scopeWorker  func(context.Context, *guardedQueue) error
+	guardedQueue struct {
+		intents []dnswork.Intent
+	}
+)
