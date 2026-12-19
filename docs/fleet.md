@@ -191,6 +191,12 @@ Once a second server is on the private network, a domain's row offers **Serve fr
   - Dockwell changes or removes only records it created. A record already at the name, or one whose create Dockwell can't confirm, is left alone and shown in **Traffic path**, with **Check again**.
   - After a control-plane restore, DNS changes for these zones wait until an install admin chooses **Resume DNS work** with a passkey.
   - Moving a domain to or from an RFC 2136 zone, **Release DNS management** and Hetzner entries aren't available for these zones yet.
+- With no DNS provider connected for the domain, and if no provider ever published it, the plan serves it as **You keep the records**. You set the records at your DNS host, and Dockwell does the rest ([ADR 0143](adr/0143-fleet-domains-at-any-dns-provider.md), sections 5 and 6):
+  - **Traffic path** shows the exact A and AAAA records to set, with **Copy records**, and checks them against public DNS: Not yet seen, Matches, Missing, Stale, Gone or Can't tell. An alert opens when a domain stays Gone, Stale or Missing for 30 minutes, and at once when it's Gone.
+  - The certificate is proven over HTTP on port 80 by every server that DNS sends visitors to. Before Dockwell asks the certificate authority, each of those servers must answer. An address in DNS that isn't one of your servers holds the renewal, and Traffic path names it.
+  - A server added to the domain says which address to add to DNS. A server that never had the domain's certificate key waits for it: an install admin chooses **Send \<server\> the certificate** with a passkey.
+  - A server leaving the domain keeps serving until public DNS stops pointing at it, for as long as the record's TTL, or 48 hours when no TTL was seen. **Stop serving now** ends the wait. A server off the private network stops at once, and the plan says so first.
+  - A wildcard domain needs a connected DNS provider, because its certificate can only be proven through DNS.
 - **Traffic path** shows the records, the servers with their health and share of requests, and the replicas, including any replica still on the old way of reaching it and what stops it moving over.
 - If the control server goes away, every server keeps serving with what it had.
 
@@ -367,7 +373,8 @@ In **Integrations**, find **Hetzner Cloud** and choose **Connect**. Enter a **Pr
 
 - Returning a pair on its own when an endpoint is behind NAT, shared with another peer, or open to any source. For now, choose **Switch to** on the pair.
 - Cross-server links to MongoDB replica sets, or to Redis Cluster and Sentinel.
-- deSEC, DigitalOcean and Route 53 for fleet domains, and serving a fleet domain whose records you keep yourself (later slices of [ADR 0143](adr/0143-fleet-domains-at-any-dns-provider.md)).
+- deSEC, DigitalOcean and Route 53 for fleet domains (later slices of [ADR 0143](adr/0143-fleet-domains-at-any-dns-provider.md)).
+- Switching a domain that a DNS provider published, or was released from one, to **You keep the records**.
 - Moving zone-wide batches, wildcard certificates or Hetzner Cloud entries between DNS providers (later slices of [ADR 0138](adr/0138-moving-a-live-fleet-domain-between-dns-providers.md)).
 
 The [milestones](https://github.com/Dockwell/dockwell/milestones) show what's next.
