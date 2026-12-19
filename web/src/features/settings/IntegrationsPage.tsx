@@ -108,6 +108,7 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
   const hetznerOptions = useHetznerOptions();
   const hasCloudflareDns = dnsList.some((p) => (p.provider || "cloudflare") === "cloudflare");
   const hasHetznerDns = dnsList.some((p) => p.provider === "hetzner");
+  const hasRoute53Dns = dnsList.some((p) => p.provider === "route53");
   const hasDesecDns = dnsList.some((p) => p.provider === "desec");
   const hasDigitalOceanDns = dnsList.some((p) => p.provider === "digitalocean");
   const hetznerDnsUsesCloudToken = dnsList.some((p) => p.provider === "hetzner" && p.useCloudProject);
@@ -196,7 +197,7 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
     : 2;
   const dnsCards =
     dns.data || dns.error
-      ? dnsList.length + (hasCloudflareDns ? 0 : 1) + (hasDesecDns && hasDigitalOceanDns ? 0 : 1) + 1
+      ? dnsList.length + (hasCloudflareDns ? 0 : 1) + (hasDesecDns && hasDigitalOceanDns && hasRoute53Dns ? 0 : 1) + 1
       : 2;
   const signinCards = Math.max(1, signinList.length);
   const zoneCount = dnsList.reduce((n, p) => n + p.zones.length, 0);
@@ -420,10 +421,10 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
                   mayPlanDns={mayPlan.off}
                 />
               )}
-              {/* deSEC and DigitalOcean share one card, with a Connect for each not yet connected (ADR 0143). */}
-              {(hasDesecDns && hasDigitalOceanDns) ||
+              {/* deSEC, DigitalOcean and Route 53 share one card, with a Connect for each not yet connected (ADR 0143). */}
+              {(hasDesecDns && hasDigitalOceanDns && hasRoute53Dns) ||
               (!dns.data && !dns.error) ||
-              (place.query && !"desec digitalocean dns".includes(place.query)) ? null : (
+              (place.query && !"desec digitalocean route 53 route53 aws dns".includes(place.query)) ? null : (
                 <Card
                   icon="globe"
                   name={t`More DNS providers`}
@@ -439,6 +440,16 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
                           {...mayPlan.off}
                         >
                           <Trans>Connect deSEC</Trans>
+                        </Button>
+                      )}
+                      {hasRoute53Dns ? null : (
+                        <Button
+                          size="sm"
+                          icon="plus"
+                          onClick={() => setProvider({ initialProvider: "route53" })}
+                          {...mayPlan.off}
+                        >
+                          <Trans>Connect Route 53</Trans>
                         </Button>
                       )}
                       {hasDigitalOceanDns ? null : (

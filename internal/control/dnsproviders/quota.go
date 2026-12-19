@@ -221,9 +221,11 @@ func (b *Budget) Refused(ctx context.Context, scopes []string, after time.Durati
 // Scope classes, and the scope whose rows count for every scope of a class: a
 // restore's bound on what was spent meanwhile.
 const (
-	desecDomainClass  = "desec:domain:"
-	desecAccountClass = "desec:account:"
-	doTokenClass      = "digitalocean:token:"
+	desecDomainClass    = "desec:domain:"
+	desecAccountClass   = "desec:account:"
+	route53AccountClass = "route53:account:"
+	route53PerSecond    = 4
+	doTokenClass        = "digitalocean:token:"
 	// desecUnknown is the pool every deSEC token whose account Dockwell can't
 	// see counts against, beside every known account.
 	desecUnknown = desecAccountClass + "unknown"
@@ -446,6 +448,7 @@ func ResumeBudgets(ctx context.Context, tx *store.Tx, taken, now time.Time, dese
 			{"minute:manage", time.Minute, desecManagePerMin, manage},
 			{"hour:manage", time.Hour, desecManagePerHour, manage},
 		},
+		route53AccountClass: {{"second", time.Second, route53PerSecond, func(time.Duration) int { return route53PerSecond }}},
 		doTokenClass: {
 			{"minute", time.Minute, doPerMinute, do},
 			{"hour", time.Hour, doPerHour, do},

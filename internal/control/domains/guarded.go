@@ -24,10 +24,10 @@ import (
 )
 
 func (h *Handler) checkGuarded(ctx context.Context, m *dockwellv1.CheckDnsProviderRequest, s dnsproviders.Saved, kind string) (*connect.Response[dockwellv1.CheckDnsProviderResponse], error) {
-	spec := &resourcev1.DnsProvider{Provider: kind, Zones: m.GetZones(), Rfc2136: proto.CloneOf(m.GetRfc2136()), ApiToken: m.GetApiToken(), UseCloudProject: m.GetUseCloudProject(), TunnelApiToken: m.GetTunnelApiToken()}
-	typed := spec.GetRfc2136().GetSecret() != "" || spec.GetApiToken() != ""
+	spec := &resourcev1.DnsProvider{Provider: kind, Route53: proto.CloneOf(m.GetRoute53()), Zones: m.GetZones(), Rfc2136: proto.CloneOf(m.GetRfc2136()), ApiToken: m.GetApiToken(), UseCloudProject: m.GetUseCloudProject(), TunnelApiToken: m.GetTunnelApiToken()}
+	typed := spec.GetRoute53().GetSecretAccessKey() != "" || spec.GetRfc2136().GetSecret() != "" || spec.GetApiToken() != ""
 	if s.Spec != nil {
-		if len(spec.Zones) == 0 {
+		if len(spec.Zones) == 0 && (kind != dnsprovider.Route53 || !typed) {
 			spec.Zones = s.Spec.GetZones()
 		}
 		if spec.Rfc2136 == nil {
@@ -38,10 +38,18 @@ func (h *Handler) checkGuarded(ctx context.Context, m *dockwellv1.CheckDnsProvid
 		}
 	}
 	t := dnsprovider.Type{}
-	if kind != dnsprovider.RFC2136 && len(spec.Zones) == 0 {
+	if kind == dnsprovider.Route53 && len(spec.Zones) == 0 {
+		// A key alone lists public zones. With IDs the check obtains names via
+		// GetHostedZone, so restricted keys never need ListHostedZones.
+		if err := dnsprovider.ValidateRoute53(spec); err != nil {
+			return nil, authapi.Invalid(err)
+		}
+		if err := t.CheckNew(spec); err != nil {
+			return nil, authapi.Invalid(err)
+		}
+	} else if kind != dnsprovider.RFC2136 && len(spec.Zones) == 0 {
 		return h.findGuardedZones(ctx, spec, s)
-	}
-	if err := t.Validate(spec); err != nil {
+	} else if err := t.Validate(spec); err != nil {
 		return nil, authapi.Invalid(err)
 	}
 	if s.Spec != nil {
@@ -57,7 +65,11 @@ func (h *Handler) checkGuarded(ctx context.Context, m *dockwellv1.CheckDnsProvid
 	out := &dockwellv1.CheckDnsProviderResponse{}
 	for _, z := range zones {
 		out.Reaches = append(out.Reaches, z.Name)
-		out.Zones = append(out.Zones, &dockwellv1.DnsZoneCheck{Zone: z.Name, MinimumTtl: uint32(min(2147483647, max(0, z.MinTTL)))})
+		check := &dockwellv1.DnsZoneCheck{Zone: z.Name, MinimumTtl: uint32(min(2147483647, max(0, z.MinTTL)))}
+		if kind == dnsprovider.Route53 {
+			check.Detail = z.ID
+		}
+		out.Zones = append(out.Zones, check)
 	}
 	for _, c := range result.Checks {
 		v := dockwellv1.DnsScopeCheck_STATE_UNKNOWN
@@ -70,6 +82,9 @@ func (h *Handler) checkGuarded(ctx context.Context, m *dockwellv1.CheckDnsProvid
 		}
 		if c.Type == dnsproviders.TokenScopeType {
 			// A token that can make tokens is warned of, as a Cloudflare one is.
+			if c.Operation != dnsproviders.TokenScopeManage {
+				continue
+			}
 			out.MakesTokens = c.State == dnsproviders.Has
 			out.MainTokenMakesTokens = out.MakesTokens
 			continue
@@ -82,6 +97,10 @@ func (h *Handler) checkGuarded(ctx context.Context, m *dockwellv1.CheckDnsProvid
 			state = dnsproviders.Refused
 		}
 		out.Detail = result.Err.Error()
+		if errors.Is(result.Err, dnsproviders.ErrZonesUnlisted) && kind == dnsprovider.Route53 {
+			state = dnsproviders.Reaches
+			out.Detail = "This key can't list hosted zones. Enter the hosted zone IDs."
+		}
 	}
 	out.State = stateOf(state)
 	if s.ID != "" {
@@ -197,10 +216,17 @@ func (h *Handler) checkRestoredZones(ctx context.Context, saved []dnsproviders.S
 		if !dnsprovider.IsGuarded(s.Spec.GetProvider()) {
 			continue
 		}
-		for _, zone := range s.Spec.GetZones() {
+		for i, zone := range s.Spec.GetZones() {
 			one := s
 			one.Spec = proto.CloneOf(s.Spec)
 			one.Spec.Zones = []string{zone}
+			if k := one.Spec.Route53; k != nil {
+				if i >= len(k.HostedZoneIds) {
+					unreadable = append(unreadable, zone)
+					continue
+				}
+				k.HostedZoneIds = []string{k.HostedZoneIds[i]}
+			}
 			var receipts []store.CloudflareRecord
 			for i := range rows {
 				if rows[i].Provider == s.Name && rows[i].Zone == zone {

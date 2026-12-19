@@ -166,6 +166,7 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
   const primary = `127.0.0.1:${port + 1006}`;
   // And deSEC's and DigitalOcean's APIs, for the guarded REST providers (ADR 0143).
   const desec = `127.0.0.1:${port + 1007}`;
+  const route53 = `127.0.0.1:${port + 1013}`;
   const digitalocean = `127.0.0.1:${port + 1008}`;
   docker = spawn(resolve(path), [join(data, "docker")], {
     stdio: ["ignore", "pipe", "inherit"],
@@ -181,6 +182,7 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
       FAKEDOCKER_RFC2136: primary,
       FAKEDOCKER_GITHUB: github,
       FAKEDOCKER_GITLAB: gitlab,
+      FAKEDOCKER_ROUTE53: route53,
       FAKEDOCKER_DESEC: desec,
       FAKEDOCKER_DIGITALOCEAN: digitalocean,
     },
@@ -207,6 +209,7 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
   process.env["DOCKWELL_TEST_REGISTRY"] = `http://${registry}`;
   process.env["DOCKWELL_TEST_CLOUDFLARE"] = `http://${cloudflare}/client/v4`;
   process.env["DOCKWELL_TEST_HETZNER"] = `http://${hetzner}/v1`;
+  process.env["DOCKWELL_TEST_ROUTE53"] = `http://${route53}`;
   process.env["DOCKWELL_TEST_DESEC"] = `http://${desec}/api/v1`;
   process.env["DOCKWELL_TEST_DIGITALOCEAN"] = `http://${digitalocean}/v2`;
   process.env["DOCKWELL_TEST_DELEGATION"] = `http://${delegation}`;
@@ -220,6 +223,7 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
     DOCKWELL_TEST_REGISTRY: `http://${registry}`,
     DOCKWELL_TEST_CLOUDFLARE: `http://${cloudflare}/client/v4`,
     DOCKWELL_TEST_HETZNER: `http://${hetzner}/v1`,
+    DOCKWELL_TEST_ROUTE53: `http://${route53}`,
     DOCKWELL_TEST_DESEC: `http://${desec}/api/v1`,
     DOCKWELL_TEST_DIGITALOCEAN: `http://${digitalocean}/v2`,
     DOCKWELL_TEST_DELEGATION: `http://${delegation}`,

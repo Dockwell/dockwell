@@ -22457,6 +22457,12 @@ msgstr "来自 Hetzner Cloud 项目的读写（Read & Write）API 令牌。"
 msgid "A custom token with domain read and update."
 msgstr "具有域名读取和更新权限的自定义令牌。"
 
+msgid "Access key refused"
+msgstr "访问密钥被拒绝"
+
+msgid "Access key verified"
+msgstr "访问密钥已验证"
+
 msgid "Adding A and AAAA unconfirmed"
 msgstr "尚未确认能否添加 A 和 AAAA 记录"
 
@@ -22469,6 +22475,9 @@ msgstr "算法"
 msgid "Allow private addresses for this primary"
 msgstr "允许此主服务器使用私有地址"
 
+msgid "An AWS root key has full account access"
+msgstr "AWS 根用户密钥拥有账户的全部权限"
+
 msgid "Another change updated this RRSet at the same time. Try again."
 msgstr "另一项更改同时更新了此 RRSet。请重试。"
 
@@ -22478,11 +22487,17 @@ msgstr "{displayName} 上有另一项操作正在锁定此资源。请稍等片�
 msgid "Both tokens can make other tokens"
 msgstr "两个令牌都可以创建其他令牌"
 
+msgid "Can add a test TXT record"
+msgstr "可添加测试 TXT 记录"
+
 msgid "Can add records"
 msgstr "可以添加记录"
 
 msgid "Can delete records"
 msgstr "可以删除记录"
+
+msgid "Can delete the test TXT record"
+msgstr "可删除测试 TXT 记录"
 
 msgid "Can publish through tunnels"
 msgstr "可通过隧道发布"
@@ -22503,6 +22518,9 @@ msgstr "可以为 {0} 写入 DNS"
 #. placeholder {0}: zones.length
 msgid "Can write DNS for {0} zones"
 msgstr "可以为 {0} 个区域写入 DNS"
+
+msgid "Can't add a test TXT record"
+msgstr "无法添加测试 TXT 记录"
 
 msgid "Can't add records"
 msgstr "无法添加记录"
@@ -22559,6 +22577,9 @@ msgstr "DNS 服务商 {0}"
 msgid "Deletion unconfirmed"
 msgstr "尚未确认删除权限"
 
+msgid "Dockwell won't use it. Use an IAM user's access key instead."
+msgstr "Dockwell 不会使用此密钥。请改用 IAM 用户的访问密钥。"
+
 msgid "Dockwell wrote a temporary check record and couldn't remove it yet. Dockwell will retry removing it automatically; check again shortly."
 msgstr "Dockwell 写入了一条临时检查记录，暂时未能移除。Dockwell 将自动重试移除；请稍后再检查。"
 
@@ -22568,6 +22589,9 @@ msgstr "已接受对空记录集的删除请求"
 msgid "Empty deletion refused"
 msgstr "拒绝对空记录集的删除请求"
 
+msgid "Enter hosted zone IDs"
+msgstr "输入托管区域 ID"
+
 msgid "Enter the secret again to change the key, server or zones."
 msgstr "更改密钥、服务器或区域时，请重新输入密钥内容。"
 
@@ -22576,6 +22600,9 @@ msgstr "更改区域需要重新输入令牌。"
 
 msgid "Fix token rights at {displayName}"
 msgstr "在 {displayName} 修复令牌权限"
+
+msgid "Hosted zone IDs"
+msgstr "托管区域 ID"
 
 msgid "Kept unless you paste one"
 msgstr "保留原值，除非你粘贴新的"
@@ -22616,6 +22643,9 @@ msgstr "在 Hetzner Console 创建令牌"
 msgid "Named {name} · Second token for tunnels"
 msgstr "名为 {name} · 用于隧道的第二个令牌"
 
+msgid "No public hosted zones"
+msgstr "没有公有托管区域"
+
 msgid "One token for DNS and tunnels"
 msgstr "DNS 和隧道共用一个令牌"
 
@@ -22631,11 +22661,17 @@ msgstr "粘贴一个读写 API 令牌以停止复用 Hetzner Cloud 令牌。"
 msgid "Pick a project, or serve every project."
 msgstr "请选择一个项目，或允许所有项目使用。"
 
+msgid "Pick hosted zones"
+msgstr "选择托管区域"
+
 msgid "Primary DNS server"
 msgstr "DNS 主服务器"
 
 msgid "Prove names by DNS through {displayName}"
 msgstr "通过 {displayName} 以 DNS 验证域名"
+
+msgid "Public hosted zones"
+msgstr "公有托管区域"
 
 msgid "Reads zone settings"
 msgstr "可读取区域设置"
@@ -22688,6 +22724,9 @@ msgstr "此 Hetzner 令牌缺少 DNS 写入权限。请在 Hetzner Console 中�
 
 msgid "This is a secondary zone, so Dockwell can't edit its records here. Switch it to a primary zone at {displayName} or connect its primary DNS provider."
 msgstr "这是一个辅助区域，Dockwell 无法在此编辑其记录。请在 {displayName} 将其切换为主区域，或连接其主 DNS 提供商。"
+
+msgid "This key can't list hosted zones."
+msgstr "此密钥无法列出托管区域。"
 
 msgid "This token can make other tokens"
 msgstr "此令牌可创建其他令牌"
@@ -22752,6 +22791,9 @@ msgstr "请使用不带 perm_manage_tokens 的 deSEC 令牌。"
 msgid "Use a scoped token without API Tokens write or other credential-making rights."
 msgstr "请使用限定范围的令牌，不要包含 API Tokens 写入或其他可创建凭据的权限。"
 
+msgid "Use an IAM user's key for the selected public zones."
+msgstr "请使用可访问所选公有托管区域的 IAM 用户密钥。"
+
 msgid "Use connected Hetzner Cloud token"
 msgstr "使用已连接的 Hetzner Cloud 令牌"
 
@@ -22785,8 +22827,14 @@ msgstr "{provider} 将 {zone} 的记录保留至少 {ttl} 秒，因此故障服�
 msgid "A server that fails can stay in some visitors' DNS for up to {span}; ask {provider} to lower the minimum TTL."
 msgstr "故障服务器最多可能在部分访客的 DNS 中停留 {span}；请让 {provider} 调低最小 TTL。"
 
+msgid "Allow listing all hosted zones"
+msgstr "允许列出所有托管区域"
+
 msgid "Copy BIND policy"
 msgstr "复制 BIND 策略"
+
+msgid "Copy IAM policy"
+msgstr "复制 IAM 策略"
 
 msgid "Copy Knot ACL"
 msgstr "复制 Knot 访问控制列表"
@@ -22794,8 +22842,8 @@ msgstr "复制 Knot 访问控制列表"
 msgid "Copy PowerDNS policy"
 msgstr "复制 PowerDNS 策略"
 
-msgid "DNS changes at RFC 2136, deSEC and DigitalOcean are paused after the restore"
-msgstr "恢复后，RFC 2136、deSEC 和 DigitalOcean 的 DNS 更改已暂停"
+msgid "DNS changes at RFC 2136, deSEC, DigitalOcean and Route 53 are paused after the restore"
+msgstr "恢复后，RFC 2136、deSEC、DigitalOcean 和 Route 53 的 DNS 更改已暂停"
 
 msgid "DNS work resumed"
 msgstr "DNS 工作已恢复"
@@ -34589,6 +34637,9 @@ msgstr "云服务商将在之后推出。"
 
 msgid "Connect DigitalOcean"
 msgstr "连接 DigitalOcean"
+
+msgid "Connect Route 53"
+msgstr "连接 Route 53"
 
 msgid "Connect a registry"
 msgstr "连接镜像仓库"

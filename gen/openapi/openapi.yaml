@@ -19244,7 +19244,8 @@ components:
                 provider:
                     type: string
                     description: The DNS provider kind, "cloudflare", "hetzner", "desec",
-                        "digitalocean" or "rfc2136". Unset when name says which.
+                        "digitalocean", "route53" or "rfc2136". Unset when name says
+                        which.
                 apiToken:
                     type: string
                     description: |-
@@ -19284,6 +19285,11 @@ components:
                         - $ref: '#/components/schemas/DnsProviderRfc2136'
                     description: The primary and TSIG key to check for the listed
                         RFC 2136 zones.
+                route53:
+                    allOf:
+                        - $ref: '#/components/schemas/DnsProviderRoute53'
+                    description: With no hosted zone IDs, list public zones without
+                        writing.
             description: |-
                 CheckDnsProviderRequest is a token to check, or a saved provider to check
                  again.
@@ -24037,7 +24043,7 @@ components:
                 provider:
                     type: string
                     description: |-
-                        The DNS provider kind, "cloudflare", "hetzner", "desec", "digitalocean" or
+                        The DNS provider kind, "cloudflare", "hetzner", "desec", "digitalocean", "route53" or
                          "rfc2136".
                 zones:
                     type: array
@@ -24111,6 +24117,8 @@ components:
                          separate api_token (ADR 0136).
                 rfc2136:
                     $ref: '#/components/schemas/DnsProviderRfc2136'
+                route53:
+                    $ref: '#/components/schemas/DnsProviderRoute53'
             description: |-
                 DnsProvider is what writes the records of one or more DNS zones through a DNS
                  provider's API, so the control plane can prove a name by DNS-01 and get its
@@ -24213,6 +24221,10 @@ components:
                         Why its token is more than Dockwell needs, when the last check found it can
                          make or manage tokens, such as a deSEC token with perm_manage_tokens. Empty
                          otherwise: an admin's alone (ADR 0143).
+                awsPrincipal:
+                    type: string
+                    description: The principal ARN returned by STS for this key, for
+                        an admin alone.
             description: DnsProviderInfo is a DNS provider, without its token.
         DnsProviderRfc2136:
             type: object
@@ -24237,6 +24249,21 @@ components:
                         remain blocked.
             description: DnsProviderRfc2136 signs direct queries and updates to a
                 primary server.
+        DnsProviderRoute53:
+            type: object
+            properties:
+                accessKeyId:
+                    type: string
+                secretAccessKey:
+                    type: string
+                hostedZoneIds:
+                    type: array
+                    items:
+                        type: string
+                    description: One public hosted zone ID per entry in DnsProvider.zones,
+                        in the same order.
+            description: DnsProviderRoute53 names an IAM user key and the public zones
+                it may write.
         DnsScopeCheck:
             type: object
             properties:
@@ -24330,7 +24357,9 @@ components:
                     description: Whether a record was written there, and deleted.
                 detail:
                     type: string
-                    description: The provider's own words, when it couldn't.
+                    description: |-
+                        The provider's own words when it couldn't, or the hosted zone ID for
+                         Route 53, where several public zones may share a name.
                 sslMode:
                     type: string
                     description: |-

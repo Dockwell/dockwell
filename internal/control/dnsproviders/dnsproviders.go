@@ -146,6 +146,7 @@ type Providers struct {
 	// own unless a test's stand-in.
 	Endpoints map[string]Endpoint
 
+	route53        route53Cache
 	cleanupMu      sync.Mutex
 	pendingCleanup []PendingProbeCleanup
 }
@@ -393,6 +394,7 @@ type Info struct {
 	// MakesTokensReason says why the token is more than Dockwell needs, when its
 	// last check found it can make or manage tokens (ADR 0143).
 	MakesTokensReason string
+	AWSPrincipal      string
 }
 
 // Shown returns every provider without its token, sorted by name. The token is
@@ -403,8 +405,19 @@ func (p *Providers) Shown(ctx context.Context) ([]Info, error) {
 	out := make([]Info, 0, len(all))
 	for i := range all {
 		s := &all[i]
+		var principal string
+		if s.Spec.GetProvider() == dnsprovider.Route53 {
+			if e := p.db.View(ctx, func(tx *store.Tx) error {
+				var e error
+				principal, e = tx.DNSPrincipal(ctx, s.ID, dnsprovider.CredentialFingerprint(s.Spec))
+				return e
+			}); e != nil {
+				return nil, e
+			}
+		}
 		out = append(out, Info{
-			ID: s.ID, Name: s.Name, Revision: s.Revision, Provider: s.Spec.GetProvider(), Zones: s.Spec.GetZones(),
+			AWSPrincipal: principal,
+			ID:           s.ID, Name: s.Name, Revision: s.Revision, Provider: s.Spec.GetProvider(), Zones: s.Spec.GetZones(),
 			TunnelTokenSet: s.Spec.GetTunnelApiToken() != "", Projects: s.Spec.GetProjects(),
 			EveryProject: s.Spec.GetEveryProject(), StrictZones: s.Spec.GetStrictZones(),
 			UseCloudProject: s.Spec.GetUseCloudProject(),
@@ -436,6 +449,9 @@ func (p *Providers) makesTokensReason(ctx context.Context, s *Saved) string {
 
 // MakesTokensReason is what a token that can make tokens means, and the fix.
 func MakesTokensReason(kind string) string {
+	if kind == dnsprovider.Route53 {
+		return "An AWS root key has full account access. Dockwell won't use it. Use an IAM user's access key instead."
+	}
 	if kind == dnsprovider.DeSEC {
 		return "This deSEC token has perm_manage_tokens, so anyone holding it can make tokens with any rights in the account. Make a token without it, and connect that one instead."
 	}

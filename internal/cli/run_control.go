@@ -1379,7 +1379,7 @@ func guardedDNSEndpoints(getenv func(string) string, logger *slog.Logger) map[st
 		return nil
 	}
 	out := map[string]dnsproviders.Endpoint{}
-	for kind, env := range map[string]string{dnsprovider.DeSEC: envTestDeSEC, dnsprovider.DigitalOcean: envTestDigitalOcean} {
+	for kind, env := range map[string]string{dnsprovider.DeSEC: envTestDeSEC, dnsprovider.DigitalOcean: envTestDigitalOcean, dnsprovider.Route53: "DOCKWELL_TEST_ROUTE53"} {
 		base := getenv(env)
 		if base == "" {
 			out[kind] = dnsproviders.Endpoint{Base: "http://" + kind + ".invalid"}

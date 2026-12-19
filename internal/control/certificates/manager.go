@@ -1299,7 +1299,13 @@ func (m *Manager) orderFor(ctx context.Context, w *want, names []string, saved m
 					return nil, err
 				}
 				s.guardedKind[p] = conn.Spec.GetProvider()
-				zs, err := g.Zones(dnsproviders.WithShare(ctx, dnsproviders.ShareDNS01))
+				var hosts []string
+				for _, domain := range names {
+					if w.Provider[domain] == p {
+						hosts = append(hosts, strings.TrimPrefix(domain, "*."))
+					}
+				}
+				zs, err := dnsproviders.ZonesFor(dnsproviders.WithShare(ctx, dnsproviders.ShareDNS01), g, hosts)
 				if err != nil {
 					return nil, err
 				}

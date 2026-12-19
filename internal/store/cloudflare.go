@@ -82,6 +82,14 @@ type CloudflareRecord struct {
 
 const cloudflareRecordColumns = `id, provider, provider_kind, zone_id, zone, name, type, content, proxied, ttl, comment, route_id, change_id, taken_on_at, replaced, state, checked_at, created_at, fleet, server_id, move_imported_at, move_import_ttl, create_nonce, attempt_until, foreign_value, provider_record_id`
 
+// Migration 0092 predates Route 53. Its name index would allow only one
+// challenge for an apex and its wildcard. Use the existing per-value index
+// (fleet=1) for these receipts too. Keep this storage detail here: a DNS-01
+// challenge is never a fleet address in the journal or the record keeper.
+func (r *CloudflareRecord) route53Challenge() bool {
+	return r.ProviderKind == "route53" && r.Type == "TXT"
+}
+
 func scanCloudflareRecord(row interface{ Scan(...any) error }) (CloudflareRecord, error) {
 	var r CloudflareRecord
 	var proxied, fleet, foreign int
@@ -91,7 +99,7 @@ func scanCloudflareRecord(row interface{ Scan(...any) error }) (CloudflareRecord
 	if err := row.Scan(&r.ID, &r.Provider, &r.ProviderKind, &r.ZoneID, &r.Zone, &r.Name, &r.Type, &r.Content, &proxied, &r.TTL, &r.Comment, &r.RouteID, &r.ChangeID, &taken, &r.Replaced, &r.State, &checked, &created, &fleet, &r.ServerID, &imported, &r.MoveImportTTL, &r.CreateNonce, &until, &foreign, &r.ProviderRecordID); err != nil {
 		return CloudflareRecord{}, err
 	}
-	r.Proxied, r.TakenOnAt, r.CheckedAt, r.CreatedAt, r.Fleet = proxied != 0, timePtr(taken), timePtr(checked), fromMillis(created), fleet != 0
+	r.Proxied, r.TakenOnAt, r.CheckedAt, r.CreatedAt, r.Fleet = proxied != 0, timePtr(taken), timePtr(checked), fromMillis(created), fleet != 0 && !r.route53Challenge()
 	r.ForeignValue = foreign != 0
 	r.AttemptUntil = timePtr(until)
 	r.MoveImportedAt = timePtr(imported)
@@ -113,7 +121,7 @@ func (t *Tx) PutCloudflareRecord(ctx context.Context, r CloudflareRecord) error 
  move_imported_at = COALESCE(cloudflare_records.move_imported_at, excluded.move_imported_at),
 		move_import_ttl = CASE WHEN cloudflare_records.move_imported_at IS NULL THEN excluded.move_import_ttl ELSE cloudflare_records.move_import_ttl END`,
 		r.ID, r.Provider, r.ProviderKind, r.ZoneID, r.Zone, strings.ToLower(r.Name), r.Type, r.Content, boolInt(r.Proxied), r.TTL, r.Comment, r.RouteID, r.ChangeID,
-		nullMillis(r.TakenOnAt), r.Replaced, r.State, nullMillis(r.CheckedAt), millis(r.CreatedAt), boolInt(r.Fleet), r.ServerID, nullMillis(r.MoveImportedAt), r.MoveImportTTL, r.CreateNonce, nullMillis(r.AttemptUntil), boolInt(r.ForeignValue), r.ProviderRecordID)
+		nullMillis(r.TakenOnAt), r.Replaced, r.State, nullMillis(r.CheckedAt), millis(r.CreatedAt), boolInt(r.Fleet || r.route53Challenge()), r.ServerID, nullMillis(r.MoveImportedAt), r.MoveImportTTL, r.CreateNonce, nullMillis(r.AttemptUntil), boolInt(r.ForeignValue), r.ProviderRecordID)
 	if t.unique(err) {
 		return fmt.Errorf("a %s record at %s is kept already under another ID, so this one can't be kept beside it, and the change stops here. Plan it again, and if it stops the same way, report it: %w", r.Type, r.Name, ErrConflict)
 	}

@@ -502,6 +502,8 @@ message DnsProviderInfo {
   // make or manage tokens, such as a deSEC token with perm_manage_tokens. Empty
   // otherwise: an admin's alone (ADR 0143).
   string makes_tokens_reason = 784;
+  // The principal ARN returned by STS for this key, for an admin alone.
+  string aws_principal = 785;
 }
 
 // KeptRecord is a copy of a record made by hand that Dockwell keeps (ADR 0104).
@@ -521,7 +523,7 @@ message KeptRecord {
 // CheckDnsProviderRequest is a token to check, or a saved provider to check
 // again.
 message CheckDnsProviderRequest {
-  // The DNS provider kind, "cloudflare", "hetzner", "desec", "digitalocean" or "rfc2136". Unset when name says which.
+  // The DNS provider kind, "cloudflare", "hetzner", "desec", "digitalocean", "route53" or "rfc2136". Unset when name says which.
   string provider = 1;
   // The token, as typed. Unset to check a saved provider's or the connected
   // cloud project's token.
@@ -545,6 +547,8 @@ message CheckDnsProviderRequest {
   bool clear_tunnel_api_token = 7;
   // The primary and TSIG key to check for the listed RFC 2136 zones.
   dockwell.resource.v1alpha1.DnsProviderRfc2136 rfc2136 = 780;
+  // With no hosted zone IDs, list public zones without writing.
+  dockwell.resource.v1alpha1.DnsProviderRoute53 route53 = 781;
 }
 
 // CheckDnsProviderResponse says what the token may do.
@@ -625,7 +629,8 @@ message DnsZoneCheck {
   string zone = 1;
   // Whether a record was written there, and deleted.
   bool writes = 2;
-  // The provider's own words, when it couldn't.
+  // The provider's own words when it couldn't, or the hosted zone ID for
+  // Route 53, where several public zones may share a name.
   string detail = 3;
   // Its SSL/TLS mode at Cloudflare, such as "flexible", "full" or "strict", or
   // empty where it couldn't be read.

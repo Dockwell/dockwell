@@ -57,6 +57,9 @@ type RRSet struct {
 	TTL        int
 	Values     []string
 	IDs        map[string]string
+	// Route 53 compares the DELETE against the original set. Keep any
+	// noncanonical address spellings separate from receipt identities.
+	rawAddresses map[string]string
 	// A matching random sibling suggests synthesis. Only an atomic absence
 	// prerequisite can distinguish it from an identical explicit record.
 	PossibleWildcard bool
@@ -181,9 +184,13 @@ type Credentials struct {
 }
 
 // OpenGuarded opens a client with no access to legacy writes. A counted
-// client (deSEC, DigitalOcean) spends the share named on ctx at its entry
+// client (deSEC, DigitalOcean or Route 53) spends the share named on ctx at its entry
 // point, for every request it makes that doesn't name another.
 func (p *Providers) OpenGuarded(ctx context.Context, s Saved) (Guarded, error) {
+	return p.openGuarded(ctx, s, false)
+}
+
+func (p *Providers) openGuarded(ctx context.Context, s Saved, check bool) (Guarded, error) {
 	c := Credentials{ID: s.ID, Spec: s.Spec}
 	if f := p.GuardedFactories[s.Spec.GetProvider()]; f != nil {
 		return f(c)
@@ -191,6 +198,11 @@ func (p *Providers) OpenGuarded(ctx context.Context, s Saved) (Guarded, error) {
 	switch s.Spec.GetProvider() {
 	case dnsprovider.RFC2136:
 		return NewRFC2136(c)
+	case dnsprovider.Route53:
+		if _, err := openShare(ctx); err != nil {
+			return nil, err
+		}
+		return p.route53.open(ctx, c, p.Endpoints[dnsprovider.Route53], p.Budget(), check)
 	case dnsprovider.DeSEC, dnsprovider.DigitalOcean:
 		share, err := openShare(ctx)
 		if err != nil {
@@ -226,8 +238,11 @@ func (p *Providers) Held(ctx context.Context) (bool, error) {
 // is needed by a plan. Only the same connection and credential can reuse it.
 func (p *Providers) CheckGuarded(ctx context.Context, s Saved) ([]Zone, ScopeResult) {
 	ctx = EnsureShare(ctx, ShareOther)
-	api, err := p.OpenGuarded(ctx, s)
+	api, err := p.openGuarded(ctx, s, true)
 	if err != nil {
+		if root, ok := errors.AsType[*RootKeyError](err); ok {
+			return nil, p.saveChecks(ctx, s, ScopeResult{Checks: principalChecks(root.Principal, Has), Err: err})
+		}
 		return nil, ScopeResult{Err: err}
 	}
 	zones, err := api.Zones(ctx)
@@ -235,6 +250,21 @@ func (p *Providers) CheckGuarded(ctx context.Context, s Saved) ([]Zone, ScopeRes
 		return nil, ScopeResult{Err: err}
 	}
 	var result ScopeResult
+	if r, ok := api.(*Route53); ok {
+		if len(r.ids) == 0 {
+			return zones, result
+		}
+		if len(s.Spec.Zones) == 0 {
+			// The admin entered IDs alone. Bind them to their public names in
+			// the same order a saved spec will have for the scope fingerprint.
+			s.Spec.Route53.HostedZoneIds = nil
+			for _, z := range zones {
+				s.Spec.Zones = append(s.Spec.Zones, z.Name)
+				s.Spec.Route53.HostedZoneIds = append(s.Spec.Route53.HostedZoneIds, z.ID)
+			}
+		}
+		result.Checks = principalChecks(r.principal, Lacks)
+	}
 	for _, z := range zones {
 		var part ScopeResult
 		sets := []RRSet{{}} // Only serial comparisons share a zone key.
@@ -257,8 +287,16 @@ func (p *Providers) CheckGuarded(ctx context.Context, s Saved) ([]Zone, ScopeRes
 		}
 		result.Checks = append(result.Checks, part.Checks...)
 	}
+	return zones, p.saveChecks(ctx, s, result)
+}
+
+func principalChecks(arn string, manage Have) []Scope {
+	return []Scope{{Type: TokenScopeType, Operation: "principal", NameScope: arn, State: Has}, {Type: TokenScopeType, Operation: TokenScopeManage, NameScope: TokenScopeAccount, State: manage}}
+}
+
+func (p *Providers) saveChecks(ctx context.Context, s Saved, result ScopeResult) ScopeResult {
 	fp := dnsprovider.CredentialFingerprint(s.Spec)
-	err = p.db.Update(ctx, func(tx *store.Tx) error {
+	err := p.db.Update(ctx, func(tx *store.Tx) error {
 		for _, c := range result.Checks {
 			if err := tx.PutDNSScope(ctx, store.DNSScope{Connection: s.ID, Fingerprint: fp, Zone: c.Zone, Type: c.Type, Operation: c.Operation, NameScope: c.NameScope, State: int(c.State)}); err != nil {
 				return err
@@ -267,7 +305,7 @@ func (p *Providers) CheckGuarded(ctx context.Context, s Saved) ([]Zone, ScopeRes
 		return nil
 	})
 	result.Err = errors.Join(result.Err, err)
-	return zones, result
+	return result
 }
 
 // Leases fences receipt commits for a single zone batch.

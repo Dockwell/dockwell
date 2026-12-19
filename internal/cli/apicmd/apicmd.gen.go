@@ -2274,7 +2274,7 @@ func Methods() []*apicli.Method {
 			Long:      "Check DNS credentials from the control plane. Cloudflare and Hetzner write and\nremove a test TXT in each selected zone. RFC 2136 signs authoritative queries\nand tests empty deletions at random names with the name-not-in-use prerequisite.\nOnly an admin with a session may check.",
 			Effect:    v1.Effect_EFFECT_PLAN,
 			Fields: []apicli.Field{
-				{Path: "provider", Help: "The DNS provider kind, \"cloudflare\", \"hetzner\", \"desec\", \"digitalocean\" or \"rfc2136\". Unset when name says which."},
+				{Path: "provider", Help: "The DNS provider kind, \"cloudflare\", \"hetzner\", \"desec\", \"digitalocean\", \"route53\" or \"rfc2136\". Unset when name says which."},
 				{Path: "api_token", Help: "The token, as typed. Unset to check a saved provider's or the connected cloud project's token.", Sensitive: true},
 				{Path: "zones", Help: "Zones to check. Required for a new RFC 2136 connection. With a token alone an empty list asks which zones it reaches without writing."},
 				{Path: "name", Help: "A saved provider to check again, by name, with what it saved for anything left unset here."},
@@ -2282,6 +2282,7 @@ func Methods() []*apicli.Method {
 				{Path: "tunnel_api_token", Help: "A second token for tunnels alone, as typed under Advanced on Cloudflare (ADR 0104, section 6). Unset uses a saved provider's tunnel_api_token when checking a saved provider, unless clear_tunnel_api_token is set.", Sensitive: true},
 				{Path: "clear_tunnel_api_token", Help: "Ignores any saved tunnel_api_token during this check, as when removing the second token so the main API token answers for tunnels again."},
 				{Path: "rfc2136", Help: "The primary and TSIG key to check for the listed RFC 2136 zones."},
+				{Path: "route53", Help: "With no hosted zone IDs, list public zones without writing."},
 			},
 			Call: apicli.Unary[v1.CheckDnsProviderRequest, v1.CheckDnsProviderResponse](dockwellv1connect.DomainServiceCheckDnsProviderProcedure),
 		},
@@ -7641,7 +7642,7 @@ func Kinds() []*apicli.Kind {
 			Short: "What writes a DNS zone's records, so the control plane can prove a name by DNS-01, kind \"dns.provider\" (ADR 0088)",
 			Long:  "DnsProvider is what writes the records of one or more DNS zones through a DNS\nprovider's API, so the control plane can prove a name by DNS-01 and get its\ncertificate, kind \"dns.provider\". It lives in the organization, and only an\nadmin adds, changes or removes one. Its token stays on the control plane, and\ngoes to no server. See\ndocs/adr/0088-certificates-by-dns-01-and-wildcard-domains.md.",
 			Fields: []apicli.Field{
-				{Path: "provider", Help: "The DNS provider kind, \"cloudflare\", \"hetzner\", \"desec\", \"digitalocean\" or \"rfc2136\"."},
+				{Path: "provider", Help: "The DNS provider kind, \"cloudflare\", \"hetzner\", \"desec\", \"digitalocean\", \"route53\" or \"rfc2136\"."},
 				{Path: "zones", Help: "The zones it writes in, such as \"example.com\", each checked before it's saved."},
 				{Path: "api_token", Help: "The provider's API token: for Cloudflare, an API token with Zone:Read and DNS:Edit, scoped to its zones, not the Global API Key; for Hetzner, a Hetzner Cloud project API token with Read & Write access; for deSEC, a token restricted by policies to A, AAAA and TXT writes in its domains; for DigitalOcean, a custom-scoped token with domain read and update. Leave it out of an update to keep it, or set use_cloud_project for Hetzner to reuse the connected Hetzner Cloud project token.", Sensitive: true},
 				{Path: "projects", Help: "The projects whose routes it proves and publishes names for, by ID. Empty reaches none unless every_project is set."},
@@ -7656,6 +7657,9 @@ func Kinds() []*apicli.Kind {
 				{Path: "rfc2136.algorithm", Help: "hmac-sha256 (default), hmac-sha384 or hmac-sha512."},
 				{Path: "rfc2136.secret", Help: "Base64-encoded key. Omit only when retaining the existing credential.", Sensitive: true},
 				{Path: "rfc2136.allow_private", Help: "Allow private addresses for this primary. Mesh ranges remain blocked."},
+				{Path: "route53.access_key_id"},
+				{Path: "route53.secret_access_key", Sensitive: true},
+				{Path: "route53.hosted_zone_ids", Help: "One public hosted zone ID per entry in DnsProvider.zones, in the same order."},
 			},
 		},
 		{

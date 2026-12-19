@@ -76,6 +76,7 @@ func (h *Handler) providerInfo(ctx context.Context, p *dnsproviders.Info, admin 
 		info.Rfc2136Algorithm = p.Algorithm
 		info.AllowPrivate = p.AllowPrivate
 		info.MakesTokensReason = p.MakesTokensReason
+		info.AwsPrincipal = p.AWSPrincipal
 	}
 	if h.Cloudflare == nil || !admin {
 		return info
@@ -155,7 +156,7 @@ func (h *Handler) CheckDnsProvider(ctx context.Context, req *connect.Request[doc
 			}
 		}
 	}
-	if dnsprovider.IsGuarded(provider) || m.GetRfc2136() != nil {
+	if dnsprovider.IsGuarded(provider) || m.GetRfc2136() != nil || m.GetRoute53() != nil {
 		return h.checkGuarded(ctx, m, saved, provider)
 	}
 	if provider == "" {

@@ -19,7 +19,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { expectAccessible } from "../../test/a11y";
 import { feed, renderAt, renderWithApi } from "../../test/render";
-import { GuardedIssues } from "./GuardedDns";
+import { GuardedIssues, route53Policy } from "./GuardedDns";
 
 function planned() {
   return vi.fn((req: ProposeChangeRequest) => {
@@ -212,5 +212,77 @@ describe("Traffic path at a guarded REST provider", () => {
         "A server that fails can stay in some visitors' DNS for up to an hour; ask deSEC to lower the minimum TTL.",
       ),
     ).toBeVisible();
+  });
+});
+
+describe("Route 53", () => {
+  it("scopes every change to the picked ARNs and types, with listing opt-in", () => {
+    const ids = ["ZONE1", "ZONE2"];
+    const Resource = ids.map((id) => `arn:aws:route53:::hostedzone/${id}`);
+    const scoped = [
+      { Effect: "Allow", Action: ["route53:GetHostedZone", "route53:ListResourceRecordSets"], Resource },
+      {
+        Effect: "Allow",
+        Action: "route53:ChangeResourceRecordSets",
+        Resource,
+        Condition: {
+          "ForAllValues:StringEquals": { "route53:ChangeResourceRecordSetsRecordTypes": ["A", "AAAA", "TXT"] },
+        },
+      },
+    ];
+    expect(JSON.parse(route53Policy(ids, false)).Statement).toEqual(scoped);
+    expect(JSON.parse(route53Policy(ids, true)).Statement).toEqual([
+      ...scoped,
+      { Effect: "Allow", Action: "route53:ListHostedZones", Resource: "*" },
+    ]);
+    expect(route53Policy(["Z*"], true)).toBe("");
+  });
+  it("picks a public zone by ID and plans its resolved name without a token", async () => {
+    const user = userEvent.setup();
+    const proposed = planned();
+    const checks: CheckDnsProviderRequest[] = [];
+    renderAt("/settings/integrations", {
+      backups: { listBackupDestinations: () => ({ destinations: [] }) },
+      domains: {
+        listDnsProviders: () => ({ providers: [] }),
+        checkDnsProvider: (req: CheckDnsProviderRequest) => {
+          checks.push(req);
+          if (!req.route53?.hostedZoneIds.length)
+            return {
+              state: DnsProviderState.REACHES,
+              reaches: ["example.org", "other.org"],
+              zones: [
+                { zone: "example.org", detail: "ZONE1" },
+                { zone: "other.org", detail: "ZONE2" },
+              ],
+            };
+          return {
+            state: DnsProviderState.REACHES,
+            reaches: ["example.org"],
+            zones: [{ zone: "example.org", detail: "ZONE1" }],
+            scope: [{ zone: "example.org", type: "TXT", operation: "add", nameScope: "random", state: HAS }],
+          };
+        },
+      },
+      changes: { proposeChange: proposed, watchChange: feed<WatchChangeResponse>().stream },
+    });
+    await user.click(await screen.findByRole("button", { name: "Connect Route 53" }));
+    const sheet = within(await screen.findByRole("dialog", { name: "Connect Route 53" }));
+    await user.type(sheet.getByLabelText("Access key ID"), "USER");
+    await user.type(sheet.getByLabelText("Secret access key"), "fake");
+    await user.click(await sheet.findByRole("checkbox", { name: /example.org/ }, { timeout: 5000 }));
+    await sheet.findByText("Access key verified", {}, { timeout: 5000 });
+    expect(checks.at(-1)).toMatchObject({
+      apiToken: "",
+      route53: { accessKeyId: "USER", secretAccessKey: "fake", hostedZoneIds: ["ZONE1"] },
+    });
+    await user.click(sheet.getByRole("button", { name: "Review plan" }));
+    await waitFor(() => expect(proposed).toHaveBeenCalled());
+    expect(proposed.mock.calls[0]?.[0].edits[0]?.spec?.kind.value).toMatchObject({
+      zones: ["example.org"],
+      provider: "route53",
+      apiToken: "",
+      route53: { hostedZoneIds: ["ZONE1"] },
+    });
   });
 });

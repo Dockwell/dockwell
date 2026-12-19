@@ -4,7 +4,7 @@ import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import { DomainService, StepUpAction, type TrafficEntry } from "@dockwell/api";
-import { Button, Callout, CopyButton } from "@dockwell/ui";
+import { Button, Callout, CopyButton, Switch } from "@dockwell/ui";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
 
@@ -54,7 +54,7 @@ export function DnsRestoreHold({ held, refresh }: { held: boolean; refresh: () =
   return (
     <Callout
       tone="warning"
-      title={t`DNS changes at RFC 2136, deSEC and DigitalOcean are paused after the restore`}
+      title={t`DNS changes at RFC 2136, deSEC, DigitalOcean and Route 53 are paused after the restore`}
       actions={
         may.allowed ? (
           <Button loading={busy} onClick={resume}>
@@ -186,6 +186,45 @@ export function Policies({ zones, keyName }: { zones: string[]; keyName: string 
           </>
         ) : null}
       </p>
+    </>
+  );
+}
+
+export function route53Policy(ids: string[], list: boolean) {
+  if (!ids.length || ids.some((id) => !/^Z[A-Z0-9]{1,31}$/.test(id))) return "";
+  const Resource = ids.map((id) => `arn:aws:route53:::hostedzone/${id}`);
+  return JSON.stringify(
+    {
+      Version: "2012-10-17",
+      Statement: [
+        { Effect: "Allow", Action: ["route53:GetHostedZone", "route53:ListResourceRecordSets"], Resource },
+        {
+          Effect: "Allow",
+          Action: "route53:ChangeResourceRecordSets",
+          Resource,
+          Condition: {
+            "ForAllValues:StringEquals": { "route53:ChangeResourceRecordSetsRecordTypes": ["A", "AAAA", "TXT"] },
+          },
+        },
+        ...(list ? [{ Effect: "Allow", Action: "route53:ListHostedZones", Resource: "*" }] : []),
+      ],
+    },
+    null,
+    2,
+  );
+}
+
+export function Route53Policy({ ids }: { ids: string[] }) {
+  const { t } = useLingui();
+  const [list, setList] = useState(false);
+  const policy = route53Policy(ids, list);
+  if (!policy) return null;
+  return (
+    <>
+      <Switch checked={list} onChange={setList} label={t`Allow listing all hosted zones`} />
+      <div className="dns-sheet-status">
+        <CopyButton text={policy} label={t`Copy IAM policy`} copiedLabel={t`Copied`} />
+      </div>
     </>
   );
 }
