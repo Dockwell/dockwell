@@ -81,3 +81,44 @@ func TestGuardedCredentialFieldsAndRedaction(t *testing.T) {
 		t.Fatal("unchanged credential was not kept", err)
 	}
 }
+
+// TestRESTCredentialsServedWithoutSecrets walks deSEC's and DigitalOcean's
+// specs as RFC 2136's: the token is sealed, reaches no surface a reader sees,
+// and is kept on an edit only for the same zones.
+func TestRESTCredentialsServedWithoutSecrets(t *testing.T) {
+	const secret = "sentinel-rest-token-never-served"
+	for _, kind := range []string{dnsprovider.DeSEC, dnsprovider.DigitalOcean} {
+		p := &resourcev1.DnsProvider{Provider: kind, Zones: []string{"example.org"}, ApiToken: secret}
+		if err := (dnsprovider.Type{}).Validate(p); err != nil {
+			t.Fatal(kind, err)
+		}
+		if err := (dnsprovider.Type{}).CheckNew(p); err != nil {
+			t.Fatal(kind, err)
+		}
+		public := proto.CloneOf(p)
+		dnsprovider.ClearCredentials(public)
+		for _, view := range []any{public, resource.DiffRotating(nil, p), resourcepb.Changes(resource.DiffRotating(nil, p)), resourcepb.Changes(resource.DiffRotating(p, nil))} {
+			if strings.Contains(fmt.Sprint(view), secret) {
+				t.Fatalf("%s: token reached %T", kind, view)
+			}
+		}
+		same := proto.CloneOf(public)
+		same.EveryProject = true
+		if _, err := (dnsprovider.Type{}).Keep(p, same); err != nil || same.GetApiToken() != secret {
+			t.Fatalf("%s: unchanged credential not kept: %v", kind, err)
+		}
+		wider := proto.CloneOf(public)
+		wider.Zones = []string{"example.com", "example.org"}
+		if _, err := (dnsprovider.Type{}).Keep(p, wider); err == nil {
+			t.Fatalf("%s: a token stayed behind for other zones", kind)
+		}
+		rotated := proto.CloneOf(p)
+		rotated.ApiToken = "other"
+		if dnsprovider.CredentialFingerprint(rotated) == dnsprovider.CredentialFingerprint(p) {
+			t.Fatalf("%s: the fingerprint missed the token", kind)
+		}
+		if !dnsprovider.IsGuarded(kind) {
+			t.Fatalf("%s isn't guarded", kind)
+		}
+	}
+}

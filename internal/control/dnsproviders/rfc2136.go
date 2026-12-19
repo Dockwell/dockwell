@@ -46,7 +46,7 @@ func NewRFC2136(c Credentials) (*RFC2136, error) {
 	if err := checkDialTarget(k.Server); err != nil {
 		return nil, err
 	}
-	return &RFC2136{id: c.ID, server: k.Server, key: dns.Fqdn(k.KeyName), algorithm: dns.Fqdn(k.Algorithm), secret: k.Secret, zones: spec.Zones, dial: netguard.Dialer(netguard.Options{Private: k.AllowPrivate, Loopback: isTestProcess()}), probeName: func() string { return "_dockwell-check-" + strings.ToLower(rand.Text()) }}, nil
+	return &RFC2136{id: c.ID, server: k.Server, key: dns.Fqdn(k.KeyName), algorithm: dns.Fqdn(k.Algorithm), secret: k.Secret, zones: spec.Zones, dial: netguard.Dialer(netguard.Options{Private: k.AllowPrivate, Loopback: isTestProcess()}), probeName: probeLabel}, nil
 }
 
 func (c *RFC2136) exchange(ctx context.Context, m *dns.Msg, zone string) (*dns.Msg, error) {
@@ -396,6 +396,16 @@ func (c *RFC2136) Apply(ctx context.Context, z Zone, changes []Change) error {
 		return fmt.Errorf("%w for %s at %s (%s). Records stay as they were. Check the key's update policy", ErrRefused, z.Name, c.server, dns.RcodeToString[r.Rcode])
 	}
 }
+
+func (c *RFC2136) withProbe(label string) Guarded {
+	prepared := *c
+	prepared.probeName = func() string { return label }
+	return &prepared
+}
+
+func (c *RFC2136) nextProbe() string { return c.probeName() }
+
+func (c *RFC2136) probeTypes() []string { return []string{"A", "AAAA", "TXT"} }
 
 // Check tests empty deletions at fresh names, without inferring add rights.
 func (c *RFC2136) Check(ctx context.Context, zones []Zone) ScopeResult {

@@ -106,6 +106,10 @@ type Publisher struct {
 	moveForceAt       map[string]time.Time
 	zoneIDErrMu       sync.Mutex
 	zoneIDErr         map[string]zoneIDFailure
+	// driftedAt is when drift last read each deSEC zone, so drift is paced to
+	// its share of the account's day (ADR 0143, section 7).
+	driftedMu sync.Mutex
+	driftedAt map[string]time.Time
 }
 
 var (

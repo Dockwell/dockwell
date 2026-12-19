@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { timestampDate } from "@bufbuild/protobuf/wkt";
 import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@connectrpc/connect-query";
 import { DomainService, StepUpAction, type TrafficEntry } from "@dockwell/api";
@@ -8,10 +9,12 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useState } from "react";
 
 import { sentence } from "../../lib/errors";
+import { formatDateTime } from "../../lib/format";
 import { useMay } from "../auth/may";
 import { withStepUpIfAsked } from "../auth/stepUp";
 import { publicAddressOf } from "../servers/network";
 import { useFleet } from "../servers/useFleet";
+import { providerDisplayName } from "./dns";
 
 export function DnsRestoreHold({ held, refresh }: { held: boolean; refresh: () => void }) {
   const { t } = useLingui();
@@ -42,8 +45,8 @@ export function DnsRestoreHold({ held, refresh }: { held: boolean; refresh: () =
     return (
       <Callout tone="warning" title={t`DNS work resumed`}>
         <Trans>
-          Dockwell couldn't read {zones}. Changes there must wait for a successful read. Check the primary and key in
-          Integrations.
+          Dockwell couldn't read {zones}. Changes there must wait for a successful read. Check the provider and its
+          credentials in Integrations.
         </Trans>
       </Callout>
     );
@@ -51,7 +54,7 @@ export function DnsRestoreHold({ held, refresh }: { held: boolean; refresh: () =
   return (
     <Callout
       tone="warning"
-      title={t`RFC 2136 changes are paused after the restore`}
+      title={t`DNS changes at RFC 2136, deSEC and DigitalOcean are paused after the restore`}
       actions={
         may.allowed ? (
           <Button loading={busy} onClick={resume}>
@@ -77,10 +80,21 @@ export function GuardedIssues({
   refresh: () => void;
   canCheck: boolean;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const transport = useTransport();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
+  const provider = providerDisplayName(entry.providerKind);
+  const where = entry.providerKind === "rfc2136" ? t`the primary` : provider;
+  const zone = entry.zone || domain;
+  const floor = entry.ttlFloor;
+  const span =
+    floor >= 3600 && floor % 3600 === 0
+      ? floor === 3600
+        ? t`an hour`
+        : t`${floor / 3600} hours`
+      : t`${Math.ceil(floor / 60)} minutes`;
+  const budgetAt = entry.budgetUntil ? formatDateTime(timestampDate(entry.budgetUntil), i18n.locale) : "";
   const check = async () => {
     setBusy(true);
     setFailure("");
@@ -95,6 +109,16 @@ export function GuardedIssues({
   };
   return (
     <>
+      {budgetAt ? (
+        <Callout tone="warning" title={t`${provider}'s request budget for this account is spent`}>
+          {t`Dockwell checks ${zone}'s records again at ${budgetAt}.`}
+        </Callout>
+      ) : null}
+      {floor > 0 ? (
+        <Callout tone="info" title={t`${provider} keeps ${zone}'s records for at least ${floor} s`}>
+          {t`A server that fails can stay in some visitors' DNS for up to ${span}; ask ${provider} to lower the minimum TTL.`}
+        </Callout>
+      ) : null}
       {entry.unsureRecords.length > 0 ? (
         <Callout
           tone="warning"
@@ -110,7 +134,7 @@ export function GuardedIssues({
           {entry.unsureRecords.map(({ name, type, value }) => (
             <p
               key={name + type + value}
-            >{t`Dockwell won't change the ${type} record for ${value} at ${name}. Remove it at the primary if it isn't yours, or remove ${domain} from Dockwell to leave it as it is.`}</p>
+            >{t`Dockwell won't change the ${type} record for ${value} at ${name}. Remove it at ${where} if it isn't yours, or remove ${domain} from Dockwell to leave it as it is.`}</p>
           ))}
           {failure ? <p>{failure}</p> : null}
         </Callout>
@@ -120,7 +144,7 @@ export function GuardedIssues({
           key={name + type + value}
           tone="warning"
           title={t`Dockwell didn't make the ${type} record for ${value} at ${name}`}
-        >{t`${server} stays out of Dockwell's records. Remove the record at the primary to bring it back.`}</Callout>
+        >{t`${server} stays out of Dockwell's records. Remove the record at ${where} to bring it back.`}</Callout>
       ))}
     </>
   );

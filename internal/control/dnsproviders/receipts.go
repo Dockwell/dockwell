@@ -22,12 +22,29 @@ type Journal struct {
 	Zone     Zone
 	Provider string
 	Changed  func(context.Context, store.CloudflareRecord)
+	// held are leases a caller already took for every set Run touches, as
+	// drift does for one listing of a zone.
+	held *Leases
 }
 
 const markerPrefix = "_dockwell-create-"
 
-func marker(r store.CloudflareRecord) Identity {
-	return Identity{Kind: r.ProviderKind, ZoneID: r.ZoneID, Name: markerPrefix + r.CreateNonce + "." + r.Zone, Type: "TXT", TTL: 60, Value: r.CreateNonce}
+func marker(r store.CloudflareRecord) Identity { return markerAt(r, 0) }
+
+// markerAt is the create marker at a zone whose provider keeps records for at
+// least floor seconds (deSEC's minimum_ttl), as a lower TTL is refused there.
+func markerAt(r store.CloudflareRecord, floor int) Identity {
+	return Identity{Kind: r.ProviderKind, ZoneID: r.ZoneID, Name: markerPrefix + r.CreateNonce + "." + r.Zone, Type: "TXT", TTL: max(60, floor), Value: r.CreateNonce}
+}
+
+// found is a marker as the provider holds it: the nonce alone proves it, and
+// its TTL and record ID are what a guarded delete of it compares.
+func found(m Identity, s RRSet) (Identity, bool) {
+	if !slices.Contains(s.Values, m.Value) {
+		return m, false
+	}
+	m.TTL, m.ProviderID = s.TTL, s.IDs[m.Value]
+	return m, true
 }
 func setKey(id Identity) RRSet { return RRSet{Name: id.Name, Type: id.Type} }
 
@@ -52,7 +69,7 @@ func (j Journal) Run(ctx context.Context, intents []dnswork.Intent) error {
 			keys = append(keys, setKey(marker(*r)))
 		}
 	}
-	return WithLeases(ctx, j.DB, j.Provider, j.Zone.ID, keys, func(ctx context.Context, ls *Leases) error {
+	run := func(ctx context.Context, ls *Leases) error {
 		b := batch{Journal: j, ls: ls, sets: map[recordKey]RRSet{}, known: map[string]store.CloudflareRecord{}}
 		var rows []store.CloudflareRecord
 		if err := j.DB.View(ctx, func(tx *store.Tx) error {
@@ -78,7 +95,109 @@ func (j Journal) Run(ctx context.Context, intents []dnswork.Intent) error {
 			}
 		}
 		return b.send(ctx)
+	}
+	if j.held != nil {
+		for _, k := range keys {
+			if !slices.ContainsFunc(j.held.rows, func(l store.DNSLease) bool { return l.Name == k.Name && l.Type == k.Type }) {
+				return store.ErrDNSLease
+			}
+		}
+		return run(ctx, j.held)
+	}
+	return WithLeases(ctx, j.DB, j.Provider, j.Zone.ID, keys, run)
+}
+
+// Drift reconciles each receipt of one zone on its own, against one listing
+// of the zone taken under all their leases, where the provider lists a zone in
+// one request (deSEC, DigitalOcean): one read a zone a pass, not one a set. It
+// returns one error per intent, in order.
+func (j Journal) Drift(ctx context.Context, intents []dnswork.Intent) []error {
+	errs := make([]error, len(intents))
+	lister, ok := j.API.(zoneLister)
+	if !ok || len(intents) == 0 {
+		for i := range intents {
+			errs[i] = j.Run(ctx, intents[i:i+1])
+		}
+		return errs
+	}
+	var keys []RRSet
+	for i := range intents {
+		r := intents[i].Row
+		keys = append(keys, setKey(Receipt(r)))
+		if r.CreateNonce != "" {
+			keys = append(keys, setKey(markerAt(r, j.Zone.MinTTL)))
+		}
+	}
+	err := WithLeases(ctx, j.DB, j.Provider, j.Zone.ID, keys, func(ctx context.Context, ls *Leases) error {
+		sets, err := lister.ReadZone(ctx, j.Zone)
+		if err != nil {
+			return err
+		}
+		listed := &listed{Guarded: j.API, sets: map[recordKey]RRSet{}}
+		for _, s := range sets {
+			listed.sets[recordKey{s.Name, s.Type}] = s
+		}
+		one := j
+		one.API, one.held = listed, ls
+		for i := range intents {
+			errs[i] = one.Run(ctx, intents[i:i+1])
+		}
+		return nil
 	})
+	if err != nil {
+		for i := range errs {
+			errs[i] = err
+		}
+	}
+	return errs
+}
+
+// listed answers reads from one listing of a whole zone taken under the
+// leases, until a write through it changes a set, which it then reads afresh.
+type listed struct {
+	Guarded
+	sets  map[recordKey]RRSet
+	fresh map[recordKey]bool
+}
+
+func (l *listed) Read(ctx context.Context, z Zone, name, typ string) (RRSet, error) {
+	k := recordKey{name, typ}
+	if l.fresh[k] {
+		return l.Guarded.Read(ctx, z, name, typ)
+	}
+	if s, ok := l.sets[k]; ok {
+		return s, nil
+	}
+	return RRSet{Name: name, Type: typ}, nil
+}
+
+func (l *listed) wrote(changes []Change) {
+	if l.fresh == nil {
+		l.fresh = map[recordKey]bool{}
+	}
+	for idx := range changes {
+		l.fresh[recordKey{changes[idx].Identity.Name, changes[idx].Identity.Type}] = true
+	}
+}
+
+func (l *listed) Apply(ctx context.Context, z Zone, changes []Change) error {
+	l.wrote(changes)
+	return l.Guarded.Apply(ctx, z, changes)
+}
+
+func (l *listed) Delete(ctx context.Context, z Zone, id Identity, s RRSet, keepOne bool) error {
+	l.wrote([]Change{{Identity: id}})
+	return l.Guarded.Delete(ctx, z, id, s, keepOne)
+}
+
+func (l *listed) Create(ctx context.Context, z Zone, id Identity, s RRSet) (Identity, error) {
+	l.wrote([]Change{{Identity: id}})
+	return l.Guarded.Create(ctx, z, id, s)
+}
+
+func (l *listed) SetTTL(ctx context.Context, z Zone, id Identity, ttl int, s RRSet) (Identity, error) {
+	l.wrote([]Change{{Identity: id}})
+	return l.Guarded.SetTTL(ctx, z, id, ttl, s)
 }
 
 type (
@@ -129,19 +248,26 @@ func (b *batch) recoverCreate(ctx context.Context, r *store.CloudflareRecord, li
 		r.State = store.DNSUnsure
 		return b.save(ctx, *r)
 	}
-	m := marker(*r)
+	m := markerAt(*r, b.Zone.MinTTL)
 	if !slices.ContainsFunc(b.ls.rows, func(l store.DNSLease) bool { return l.Name == m.Name && l.Type == m.Type }) {
 		return store.ErrDNSLease
 	}
-	proof, err := b.read(ctx, m)
-	if err != nil {
-		return err
+	var proof RRSet
+	if _, none := b.API.(markerless); !none {
+		var err error
+		if proof, err = b.read(ctx, m); err != nil {
+			return err
+		}
 	}
+	held, landed := found(m, proof)
 	switch {
-	case proof.Holds(m):
+	case landed:
 		r.State = store.CloudflarePublished
 		r.ForeignValue = false
-		b.markers = append(b.markers, m)
+		// The marker went in the same request, or after the create was
+		// answered: the value's record ID is the one Dockwell made.
+		r.ProviderRecordID = live.IDs[r.Content]
+		b.markers = append(b.markers, held)
 	case r.State == store.DNSUnsure:
 		return nil
 	case r.AttemptUntil == nil || time.Now().Before(r.AttemptUntil.Add(2*time.Minute)):
@@ -152,11 +278,15 @@ func (b *batch) recoverCreate(ctx context.Context, r *store.CloudflareRecord, li
 		r.State = ""
 		if r.Fleet && goal != dnswork.Remove {
 			r.State = store.CloudflareWithdrawn
+			r.ProviderRecordID = ""
 		}
 	}
+	_, markerlessAPI := b.API.(markerless)
 	if err := b.ls.Commit(ctx, func(tx *store.Tx) error {
-		if err := tx.RememberDNSMarker(ctx, *r); err != nil {
-			return err
+		if !markerlessAPI {
+			if err := tx.RememberDNSMarker(ctx, *r); err != nil {
+				return err
+			}
 		}
 		if r.State != store.DNSUnsure {
 			r.CreateNonce = ""
@@ -272,6 +402,7 @@ func (b *batch) plan(ctx context.Context, in dnswork.Intent) error {
 			}
 			next := r
 			next.Content = in.NextValue
+			next.ProviderRecordID = ""
 			next.ID = Receipt(next).Key()
 			if next.ID == r.ID {
 				return nil
@@ -361,7 +492,8 @@ func (b *batch) plan(ctx context.Context, in dnswork.Intent) error {
 		r.AttemptUntil = &until
 		r.State = store.DNSWriting
 		r.ForeignValue = false
-		m := marker(r)
+		r.ProviderRecordID = ""
+		m := markerAt(r, b.Zone.MinTTL)
 		b.changes = append(b.changes, Change{Operation: AddValue, Identity: id, Expect: live}, Change{Operation: AddValue, Identity: m, Expect: setKey(m)})
 		b.markers = append(b.markers, m)
 		b.before = append(b.before, r)
@@ -388,6 +520,7 @@ func (b *batch) plan(ctx context.Context, in dnswork.Intent) error {
 		r.CheckedAt = &now
 		b.before = append(b.before, r)
 		r.State = store.CloudflareWithdrawn
+		r.ProviderRecordID = ""
 		if in.Goal == dnswork.Remove {
 			r.State = ""
 		}
@@ -399,6 +532,8 @@ func (b *batch) plan(ctx context.Context, in dnswork.Intent) error {
 }
 
 func (b *batch) send(ctx context.Context) error {
+	// A client that writes no markers has none to check again later.
+	_, markerlessAPI := b.API.(markerless)
 	if len(b.changes) > 0 {
 		if err := b.ls.Commit(ctx, func(tx *store.Tx) error {
 			for idx := range b.before {
@@ -411,14 +546,54 @@ func (b *batch) send(ctx context.Context) error {
 		}); err != nil {
 			return err
 		}
-		err := b.API.Apply(ctx, b.Zone, b.changes)
+		var created map[string]string
+		var err error
+		if c, ok := b.API.(Creator); ok {
+			created, err = c.ApplyCreated(ctx, b.Zone, b.changes)
+		} else {
+			err = b.API.Apply(ctx, b.Zone, b.changes)
+		}
+		// What the provider answered is committed even when the caller has
+		// gone: in a context of its own, still fenced by the leases.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
 		if err != nil {
-			// A definite prerequisite refusal didn't land. A transport error leaves
-			// the durable intent in place, even if reading the value would succeed.
-			if errors.Is(err, ErrRefused) || errors.Is(err, ErrRRSetChanged) || errors.Is(err, ErrLastLiveRecord) || errors.Is(err, ErrNotOurs) {
+			// Where the writes aren't one request, what the provider confirmed
+			// before the failure is kept as it landed (DigitalOcean).
+			if len(created) > 0 {
+				if e := b.ls.Commit(ctx, func(tx *store.Tx) error {
+					for i := range b.after {
+						r := b.after[i]
+						id, ok := created[r.ID]
+						if !ok {
+							continue
+						}
+						if r.State == store.CloudflarePublished {
+							r.ProviderRecordID = id
+						}
+						if r.State == "" {
+							if err := tx.DeleteCloudflareRecord(ctx, r.ID); err != nil {
+								return err
+							}
+						} else if err := tx.PutCloudflareRecord(ctx, r); err != nil {
+							return err
+						}
+					}
+					return nil
+				}); e != nil {
+					return errors.Join(err, e)
+				}
+			}
+			// A definite prerequisite refusal didn't land, nor did a request the
+			// budget held back. A transport error leaves the durable intent in
+			// place, even if reading the value would succeed.
+			if errors.Is(err, ErrRefused) || errors.Is(err, ErrRRSetChanged) || errors.Is(err, ErrLastLiveRecord) || errors.Is(err, ErrNotOurs) || errors.Is(err, ErrBudget) {
 				if e := b.ls.Commit(ctx, func(tx *store.Tx) error {
 					for idx := range b.before {
 						r := b.before[idx]
+						if _, landed := created[r.ID]; landed {
+							continue
+						}
 						previous, ok := b.known[r.ID]
 						if ok {
 							if err := tx.PutCloudflareRecord(ctx, previous); err != nil {
@@ -438,7 +613,10 @@ func (b *batch) send(ctx context.Context) error {
 		if err := b.ls.Commit(ctx, func(tx *store.Tx) error {
 			for i := range b.after {
 				r := b.after[i]
-				if b.before[i].CreateNonce != "" {
+				if id := created[r.ID]; id != "" && r.State == store.CloudflarePublished {
+					r.ProviderRecordID = id
+				}
+				if b.before[i].CreateNonce != "" && !markerlessAPI {
 					if err := tx.RememberDNSMarker(ctx, b.before[i]); err != nil {
 						return err
 					}
@@ -456,8 +634,10 @@ func (b *batch) send(ctx context.Context) error {
 			return err
 		}
 	}
-	for _, m := range b.markers {
-		_ = b.cleanup(ctx, m)
+	if _, none := b.API.(markerless); !none {
+		for _, m := range b.markers {
+			_ = b.cleanup(ctx, m)
+		}
 	}
 	return nil
 }
@@ -467,7 +647,8 @@ func (b *batch) cleanup(ctx context.Context, m Identity) error {
 	if err != nil {
 		return err
 	}
-	if !live.Holds(m) {
+	m, ok := found(m, live)
+	if !ok {
 		return nil
 	}
 	if err := b.API.Delete(ctx, b.Zone, m, live, false); err != nil {
@@ -491,7 +672,11 @@ func (j Journal) CheckMarker(ctx context.Context, r store.CloudflareRecord) erro
 	if err == nil && current.CreateNonce == r.CreateNonce && (current.State == store.DNSWriting || current.State == store.DNSUnsure) {
 		return j.Run(ctx, []dnswork.Intent{{Row: current, Goal: dnswork.Inspect}})
 	}
-	m := marker(r)
+	if _, none := j.API.(markerless); none {
+		// No marker was written, so there's none to find or clean up.
+		return nil
+	}
+	m := markerAt(r, j.Zone.MinTTL)
 	return WithLeases(ctx, j.DB, j.Provider, j.Zone.ID, []RRSet{setKey(m)}, func(ctx context.Context, ls *Leases) error {
 		return (&batch{Journal: j, ls: ls}).cleanup(ctx, m)
 	})

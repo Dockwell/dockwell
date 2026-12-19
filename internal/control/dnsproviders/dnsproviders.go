@@ -142,6 +142,9 @@ type Providers struct {
 	// provider is a small addition (ADR 0136).
 	Factories        map[string]func(token string) API
 	GuardedFactories map[string]func(Credentials) (Guarded, error)
+	// Endpoints are where the REST guarded providers' APIs are, by kind: their
+	// own unless a test's stand-in.
+	Endpoints map[string]Endpoint
 
 	cleanupMu      sync.Mutex
 	pendingCleanup []PendingProbeCleanup
@@ -387,6 +390,9 @@ type Info struct {
 	StrictZones []string
 	// UseCloudProject says it reuses the connected cloud project's token (ADR 0136).
 	UseCloudProject bool
+	// MakesTokensReason says why the token is more than Dockwell needs, when its
+	// last check found it can make or manage tokens (ADR 0143).
+	MakesTokensReason string
 }
 
 // Shown returns every provider without its token, sorted by name. The token is
@@ -403,10 +409,37 @@ func (p *Providers) Shown(ctx context.Context) ([]Info, error) {
 			EveryProject: s.Spec.GetEveryProject(), StrictZones: s.Spec.GetStrictZones(),
 			UseCloudProject: s.Spec.GetUseCloudProject(),
 			Server:          s.Spec.GetRfc2136().GetServer(), KeyName: s.Spec.GetRfc2136().GetKeyName(), Algorithm: s.Spec.GetRfc2136().GetAlgorithm(), AllowPrivate: s.Spec.GetRfc2136().GetAllowPrivate(),
+			MakesTokensReason: p.makesTokensReason(ctx, s),
 		})
 		dnsprovider.ClearCredentials(s.Spec)
 	}
 	return out, err
+}
+
+// makesTokensReason reads the last check of a guarded connection's token, for
+// its current credential alone.
+func (p *Providers) makesTokensReason(ctx context.Context, s *Saved) string {
+	if !dnsprovider.IsGuarded(s.Spec.GetProvider()) || s.Spec.GetProvider() == dnsprovider.RFC2136 {
+		return ""
+	}
+	var state int
+	err := p.db.View(ctx, func(tx *store.Tx) error {
+		var e error
+		state, e = tx.DNSScope(ctx, store.DNSScope{Connection: s.ID, Fingerprint: dnsprovider.CredentialFingerprint(s.Spec), Type: TokenScopeType, Operation: TokenScopeManage, NameScope: TokenScopeAccount})
+		return e
+	})
+	if err != nil || Have(state) != Has {
+		return ""
+	}
+	return MakesTokensReason(s.Spec.GetProvider())
+}
+
+// MakesTokensReason is what a token that can make tokens means, and the fix.
+func MakesTokensReason(kind string) string {
+	if kind == dnsprovider.DeSEC {
+		return "This deSEC token has perm_manage_tokens, so anyone holding it can make tokens with any rights in the account. Make a token without it, and connect that one instead."
+	}
+	return ""
 }
 
 // ActionCheck is a saved provider's token checked again, on Activity: who checked

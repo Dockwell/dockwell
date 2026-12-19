@@ -164,6 +164,9 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
   // And the steerable delegation stand-in for public NS & authoritative answers (ADR 0138).
   const delegation = `127.0.0.1:${port + 1005}`;
   const primary = `127.0.0.1:${port + 1006}`;
+  // And deSEC's and DigitalOcean's APIs, for the guarded REST providers (ADR 0143).
+  const desec = `127.0.0.1:${port + 1007}`;
+  const digitalocean = `127.0.0.1:${port + 1008}`;
   docker = spawn(resolve(path), [join(data, "docker")], {
     stdio: ["ignore", "pipe", "inherit"],
     env: {
@@ -178,6 +181,8 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
       FAKEDOCKER_RFC2136: primary,
       FAKEDOCKER_GITHUB: github,
       FAKEDOCKER_GITLAB: gitlab,
+      FAKEDOCKER_DESEC: desec,
+      FAKEDOCKER_DIGITALOCEAN: digitalocean,
     },
   });
   // A fake that dies, or says nothing, would otherwise hang until the job's timeout.
@@ -202,6 +207,8 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
   process.env["DOCKWELL_TEST_REGISTRY"] = `http://${registry}`;
   process.env["DOCKWELL_TEST_CLOUDFLARE"] = `http://${cloudflare}/client/v4`;
   process.env["DOCKWELL_TEST_HETZNER"] = `http://${hetzner}/v1`;
+  process.env["DOCKWELL_TEST_DESEC"] = `http://${desec}/api/v1`;
+  process.env["DOCKWELL_TEST_DIGITALOCEAN"] = `http://${digitalocean}/v2`;
   process.env["DOCKWELL_TEST_DELEGATION"] = `http://${delegation}`;
   process.env["DOCKWELL_TEST_GITHUB"] = `http://${github}`;
   process.env["DOCKWELL_TEST_GITLAB"] = `http://${gitlab}`;
@@ -213,6 +220,8 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
     DOCKWELL_TEST_REGISTRY: `http://${registry}`,
     DOCKWELL_TEST_CLOUDFLARE: `http://${cloudflare}/client/v4`,
     DOCKWELL_TEST_HETZNER: `http://${hetzner}/v1`,
+    DOCKWELL_TEST_DESEC: `http://${desec}/api/v1`,
+    DOCKWELL_TEST_DIGITALOCEAN: `http://${digitalocean}/v2`,
     DOCKWELL_TEST_DELEGATION: `http://${delegation}`,
     DOCKWELL_TEST_GITHUB: `http://${github}`,
     DOCKWELL_TEST_GITLAB: `http://${gitlab}`,

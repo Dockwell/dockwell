@@ -8119,6 +8119,9 @@ msgstr "DNS provider"
 msgid "Dockwell didn't make the record at {domain}. It can't publish there. Remove the record at the primary, then check again."
 msgstr "Dockwell didn't make the record at {domain}. It can't publish there. Remove the record at the primary, then check again."
 
+msgid "Dockwell didn't make the record at {domain}. It can't publish there. Remove the record at {providerName}, then check again."
+msgstr "Dockwell didn't make the record at {domain}. It can't publish there. Remove the record at {providerName}, then check again."
+
 msgid "Dockwell writes nothing at {providerName}. What's in front ends HTTPS"
 msgstr "Dockwell writes nothing at {providerName}. What's in front ends HTTPS"
 
@@ -22456,6 +22459,12 @@ msgstr "Too old to read"
 msgid "A Read & Write API token from your Hetzner Cloud project."
 msgstr "A Read & Write API token from your Hetzner Cloud project."
 
+msgid "A custom token with domain read and update."
+msgstr "A custom token with domain read and update."
+
+msgid "Adding A and AAAA unconfirmed"
+msgstr "Adding A and AAAA unconfirmed"
+
 msgid "Adding records unconfirmed"
 msgstr "Adding records unconfirmed"
 
@@ -22473,6 +22482,12 @@ msgstr "Another operation is locking this resource at {displayName}. Wait a mome
 
 msgid "Both tokens can make other tokens"
 msgstr "Both tokens can make other tokens"
+
+msgid "Can add records"
+msgstr "Can add records"
+
+msgid "Can delete records"
+msgstr "Can delete records"
 
 msgid "Can publish through tunnels"
 msgstr "Can publish through tunnels"
@@ -22494,11 +22509,20 @@ msgstr "Can write DNS for {0}"
 msgid "Can write DNS for {0} zones"
 msgstr "Can write DNS for {0} zones"
 
+msgid "Can't add records"
+msgstr "Can't add records"
+
+msgid "Can't change TTLs"
+msgstr "Can't change TTLs"
+
 msgid "Can't check this token's rights (add Account API Tokens:Read)"
 msgstr "Can't check this token's rights (add Account API Tokens:Read)"
 
 msgid "Can't check this token's rights (add User API Tokens:Read)"
 msgstr "Can't check this token's rights (add User API Tokens:Read)"
+
+msgid "Can't delete records"
+msgstr "Can't delete records"
 
 msgid "Can't publish through tunnels: the token lacks Cloudflare Tunnel edit"
 msgstr "Can't publish through tunnels: the token lacks Cloudflare Tunnel edit"
@@ -22512,6 +22536,9 @@ msgstr "Can't write DNS"
 msgid "Change protection is enabled on this RRSet at {displayName}. Remove change protection and try again."
 msgstr "Change protection is enabled on this RRSet at {displayName}. Remove change protection and try again."
 
+msgid "Changing TTLs unconfirmed"
+msgstr "Changing TTLs unconfirmed"
+
 msgid "Checks its own rights"
 msgstr "Checks its own rights"
 
@@ -22520,6 +22547,9 @@ msgstr "Connect Hetzner DNS"
 
 msgid "Connect RFC 2136"
 msgstr "Connect RFC 2136"
+
+msgid "Connect {displayName}"
+msgstr "Connect {displayName}"
 
 msgid "Couldn't verify the tunnels' token at Cloudflare, so its rights aren't known. Check again in a moment."
 msgstr "Couldn't verify the tunnels' token at Cloudflare, so its rights aren't known. Check again in a moment."
@@ -22545,6 +22575,9 @@ msgstr "Empty deletion refused"
 
 msgid "Enter the secret again to change the key, server or zones."
 msgstr "Enter the secret again to change the key, server or zones."
+
+msgid "Enter the token again to change the zones."
+msgstr "Enter the token again to change the zones."
 
 msgid "Fix token rights at {displayName}"
 msgstr "Fix token rights at {displayName}"
@@ -22579,6 +22612,9 @@ msgstr "Make a narrower one"
 msgid "Make a token at Cloudflare"
 msgstr "Make a token at Cloudflare"
 
+msgid "Make a token at {displayName}"
+msgstr "Make a token at {displayName}"
+
 msgid "Make a token in Hetzner Console"
 msgstr "Make a token in Hetzner Console"
 
@@ -22591,6 +22627,9 @@ msgstr "One token for DNS and tunnels"
 msgid "Open Cloudflare tokens"
 msgstr "Open Cloudflare tokens"
 
+msgid "Out of requests at {displayName}"
+msgstr "Out of requests at {displayName}"
+
 msgid "Paste a Read & Write API token to stop reusing the Hetzner Cloud token."
 msgstr "Paste a Read & Write API token to stop reusing the Hetzner Cloud token."
 
@@ -22600,11 +22639,17 @@ msgstr "Pick a project, or serve every project."
 msgid "Primary DNS server"
 msgstr "Primary DNS server"
 
+msgid "Prove names by DNS through {displayName}"
+msgstr "Prove names by DNS through {displayName}"
+
 msgid "Reads zone settings"
 msgstr "Reads zone settings"
 
 msgid "Remove second token and use the main token for tunnels"
 msgstr "Remove second token and use the main token for tunnels"
+
+msgid "Restricted to A, AAAA and TXT writes in its domains, without token management."
+msgstr "Restricted to A, AAAA and TXT writes in its domains, without token management."
 
 msgid "Scope it to these zones"
 msgstr "Scope it to these zones"
@@ -22658,6 +22703,12 @@ msgstr "This {displayName} zone or project reached its DNS record limit. Remove 
 msgid "Token permissions"
 msgstr "Token permissions"
 
+msgid "Token verified"
+msgstr "Token verified"
+
+msgid "Token works · enter its domains"
+msgstr "Token works · enter its domains"
+
 msgid "Token works · pick its zones"
 msgstr "Token works · pick its zones"
 
@@ -22700,6 +22751,9 @@ msgstr "Tunnels: can't check edit rights (1 tunnel visible)"
 msgid "Tunnels: can't check edit rights ({tunnelCount} tunnels visible)"
 msgstr "Tunnels: can't check edit rights ({tunnelCount} tunnels visible)"
 
+msgid "Use a deSEC token without perm_manage_tokens."
+msgstr "Use a deSEC token without perm_manage_tokens."
+
 msgid "Use a scoped token without API Tokens write or other credential-making rights."
 msgstr "Use a scoped token without API Tokens write or other credential-making rights."
 
@@ -22727,6 +22781,15 @@ msgstr "Zones"
 msgid "{displayName} DNS is under maintenance. Wait a few minutes and try again."
 msgstr "{displayName} DNS is under maintenance. Wait a few minutes and try again."
 
+msgid "{displayName} doesn't list this token's domains."
+msgstr "{displayName} doesn't list this token's domains."
+
+msgid "{provider} keeps {zone}'s records for at least {ttl} s, so a server that fails stays in some visitors' DNS that long."
+msgstr "{provider} keeps {zone}'s records for at least {ttl} s, so a server that fails stays in some visitors' DNS that long."
+
+msgid "A server that fails can stay in some visitors' DNS for up to {span}; ask {provider} to lower the minimum TTL."
+msgstr "A server that fails can stay in some visitors' DNS for up to {span}; ask {provider} to lower the minimum TTL."
+
 msgid "Copy BIND policy"
 msgstr "Copy BIND policy"
 
@@ -22736,26 +22799,29 @@ msgstr "Copy Knot ACL"
 msgid "Copy PowerDNS policy"
 msgstr "Copy PowerDNS policy"
 
+msgid "DNS changes at RFC 2136, deSEC and DigitalOcean are paused after the restore"
+msgstr "DNS changes at RFC 2136, deSEC and DigitalOcean are paused after the restore"
+
 msgid "DNS work resumed"
 msgstr "DNS work resumed"
 
 msgid "Dockwell can't confirm which records it made"
 msgstr "Dockwell can't confirm which records it made"
 
-msgid "Dockwell couldn't read {zones}. Changes there must wait for a successful read. Check the primary and key in Integrations."
-msgstr "Dockwell couldn't read {zones}. Changes there must wait for a successful read. Check the primary and key in Integrations."
+msgid "Dockwell checks {zone}'s records again at {budgetAt}."
+msgstr "Dockwell checks {zone}'s records again at {budgetAt}."
+
+msgid "Dockwell couldn't read {zones}. Changes there must wait for a successful read. Check the provider and its credentials in Integrations."
+msgstr "Dockwell couldn't read {zones}. Changes there must wait for a successful read. Check the provider and its credentials in Integrations."
 
 msgid "Dockwell didn't make the {type} record for {value} at {name}"
 msgstr "Dockwell didn't make the {type} record for {value} at {name}"
 
-msgid "Dockwell won't change the {type} record for {value} at {name}. Remove it at the primary if it isn't yours, or remove {domain} from Dockwell to leave it as it is."
-msgstr "Dockwell won't change the {type} record for {value} at {name}. Remove it at the primary if it isn't yours, or remove {domain} from Dockwell to leave it as it is."
+msgid "Dockwell won't change the {type} record for {value} at {name}. Remove it at {where} if it isn't yours, or remove {domain} from Dockwell to leave it as it is."
+msgstr "Dockwell won't change the {type} record for {value} at {name}. Remove it at {where} if it isn't yours, or remove {domain} from Dockwell to leave it as it is."
 
 msgid "PowerDNS can't restrict a key by record type."
 msgstr "PowerDNS can't restrict a key by record type."
-
-msgid "RFC 2136 changes are paused after the restore"
-msgstr "RFC 2136 changes are paused after the restore"
 
 msgid "Replace 192.0.2.1 with the control server's address in pdns.conf."
 msgstr "Replace 192.0.2.1 with the control server's address in pdns.conf."
@@ -22769,8 +22835,28 @@ msgstr "Stop the previous control plane before resuming DNS changes."
 msgid "These BIND and Knot policies allow adding and deleting A, AAAA and TXT records."
 msgstr "These BIND and Knot policies allow adding and deleting A, AAAA and TXT records."
 
-msgid "{server} stays out of Dockwell's records. Remove the record at the primary to bring it back."
-msgstr "{server} stays out of Dockwell's records. Remove the record at the primary to bring it back."
+msgid "an hour"
+msgstr "an hour"
+
+msgid "the primary"
+msgstr "the primary"
+
+#. placeholder {0}: floor / 3600
+msgid "{0} hours"
+msgstr "{0} hours"
+
+#. placeholder {0}: Math.ceil(floor / 60)
+msgid "{0} minutes"
+msgstr "{0} minutes"
+
+msgid "{provider} keeps {zone}'s records for at least {floor} s"
+msgstr "{provider} keeps {zone}'s records for at least {floor} s"
+
+msgid "{provider}'s request budget for this account is spent"
+msgstr "{provider}'s request budget for this account is spent"
+
+msgid "{server} stays out of Dockwell's records. Remove the record at {where} to bring it back."
+msgstr "{server} stays out of Dockwell's records. Remove the record at {where} to bring it back."
 
 msgid "A DNS record for {domain} changed at {toLabel}. Restore the serving address or ask an install admin to release DNS management."
 msgstr "A DNS record for {domain} changed at {toLabel}. Restore the serving address or ask an install admin to release DNS management."
@@ -34494,6 +34580,9 @@ msgstr "Any DNS provider"
 msgid "Bucket <0>{0}</0> at <1/>"
 msgstr "Bucket <0>{0}</0> at <1/>"
 
+msgid "Certificates and fleet records by DNS"
+msgstr "Certificates and fleet records by DNS"
+
 msgid "Certificates by DNS, its proxy and tunnels"
 msgstr "Certificates by DNS, its proxy and tunnels"
 
@@ -34503,8 +34592,14 @@ msgstr "Client <0>{clientId}</0>"
 msgid "Cloud providers come later."
 msgstr "Cloud providers come later."
 
+msgid "Connect DigitalOcean"
+msgstr "Connect DigitalOcean"
+
 msgid "Connect a registry"
 msgstr "Connect a registry"
+
+msgid "Connect deSEC"
+msgstr "Connect deSEC"
 
 msgid "DNS and proxies"
 msgstr "DNS and proxies"
@@ -34538,6 +34633,9 @@ msgstr "Kept: {name}, {0}. Put back once its name is free"
 
 msgid "Loading where backups go"
 msgstr "Loading where backups go"
+
+msgid "More DNS providers"
+msgstr "More DNS providers"
 
 msgid "No backup yet"
 msgstr "No backup yet"
@@ -34590,6 +34688,9 @@ msgstr "Show {hidden} more"
 
 msgid "Sign-in provider"
 msgstr "Sign-in provider"
+
+msgid "This token can make other tokens. Make one without that right."
+msgstr "This token can make other tokens. Make one without that right."
 
 msgid "Use it for every project"
 msgstr "Use it for every project"

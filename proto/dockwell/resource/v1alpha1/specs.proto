@@ -2477,14 +2477,18 @@ message DnsCertificate {
 // admin adds, changes or removes one. Its token stays on the control plane, and
 // goes to no server. See docs/adr/0088-certificates-by-dns-01-and-wildcard-domains.md.
 message DnsProvider {
-  // The DNS provider kind, "cloudflare", "hetzner" or "rfc2136".
+  // The DNS provider kind, "cloudflare", "hetzner", "desec", "digitalocean" or
+  // "rfc2136".
   string provider = 1;
   // The zones it writes in, such as "example.com", each checked before it's
   // saved.
   repeated string zones = 2;
   // The provider's API token: for Cloudflare, an API token with Zone:Read and
   // DNS:Edit, scoped to its zones, not the Global API Key; for Hetzner, a
-  // Hetzner Cloud project API token with Read & Write access. Leave it out of an
+  // Hetzner Cloud project API token with Read & Write access; for deSEC, a token
+  // restricted by policies to A, AAAA and TXT writes in its domains; for
+  // DigitalOcean, a custom-scoped token with domain read and update. Leave it
+  // out of an
   // update to keep it, or set use_cloud_project for Hetzner to reuse the
   // connected Hetzner Cloud project token.
   string api_token = 3 [(sensitive) = true];

@@ -21,7 +21,15 @@ import { StateLine } from "../apps/DomainStep";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { useAllResources } from "../projects/useProjects";
-import { CLOUDFLARE_TOKENS, type DnsProviderKind, freeProviderName, HETZNER_TOKENS, providerDisplayName } from "./dns";
+import {
+  CLOUDFLARE_TOKENS,
+  DESEC_TOKENS,
+  DIGITALOCEAN_TOKENS,
+  type DnsProviderKind,
+  freeProviderName,
+  HETZNER_TOKENS,
+  providerDisplayName,
+} from "./dns";
 import { Policies } from "./GuardedDns";
 import "./Dns.css";
 
@@ -63,6 +71,9 @@ export function DnsProviderSheet({
 
   const providerKind: DnsProviderKind = (editing?.provider || initialProvider || "cloudflare") as DnsProviderKind;
   const rfc = providerKind === "rfc2136";
+  // deSEC and DigitalOcean: an API token, written through the guarded interface (ADR 0143).
+  const rest = providerKind === "desec" || providerKind === "digitalocean";
+  const isDesec = providerKind === "desec";
   const [server, setServer] = useState(editing?.rfc2136Server ?? "");
   const [keyName, setKeyName] = useState(editing?.rfc2136KeyName ?? "dockwell");
   const [allowPrivate, setAllowPrivate] = useState(editing?.allowPrivate ?? false);
@@ -70,7 +81,13 @@ export function DnsProviderSheet({
   const [zoneText, setZoneText] = useState(editing?.zones.join(", ") ?? "");
   const isHetzner = providerKind === "hetzner";
   const displayName = providerDisplayName(providerKind);
-  const tokenUrl = isHetzner ? HETZNER_TOKENS : CLOUDFLARE_TOKENS;
+  const tokenUrl = isHetzner
+    ? HETZNER_TOKENS
+    : isDesec
+      ? DESEC_TOKENS
+      : providerKind === "digitalocean"
+        ? DIGITALOCEAN_TOKENS
+        : CLOUDFLARE_TOKENS;
 
   const resources = useAllResources();
   const projects = (resources.data ?? [])
@@ -94,6 +111,11 @@ export function DnsProviderSheet({
   const [answer, setAnswer] = useState<CheckDnsProviderResponse>();
   const [checking, setChecking] = useState(false);
   const [failure, setFailure] = useState<string>();
+  // deSEC may refuse to list a restricted token's domains: then they're typed, as RFC 2136's are.
+  const [unlisted, setUnlisted] = useState(false);
+  // The zones the token reached when none was picked yet, kept apart from a
+  // later check of the picked ones, which names only those.
+  const [discovered, setDiscovered] = useState<string[]>([]);
   const asked = useRef(0);
 
   const name = editing?.name ?? typedName ?? freeProviderName(providerKind, existing);
@@ -103,15 +125,19 @@ export function DnsProviderSheet({
   // M3: Switching off Cloud token reuse requires a newly checked standalone token.
   const turningOffCloudReuse = Boolean(editing?.useCloudProject) && !effectiveUseCloudProject;
   const tsig = { server, keyName, algorithm, allowPrivate, secret: token };
+  // A saved secret is reused only for the same key, server and zones; a saved
+  // token only for the same zones.
   const keyChanged =
     editing &&
-    (server !== editing.rfc2136Server ||
-      keyName !== editing.rfc2136KeyName ||
-      algorithm !== editing.rfc2136Algorithm ||
-      allowPrivate !== editing.allowPrivate ||
-      picked?.join() !== editing.zones.join());
+    (picked?.join() !== editing.zones.join() ||
+      (rfc &&
+        (server !== editing.rfc2136Server ||
+          keyName !== editing.rfc2136KeyName ||
+          algorithm !== editing.rfc2136Algorithm ||
+          allowPrivate !== editing.allowPrivate)));
   const checkable =
     (!rfc || (server !== "" && keyName !== "" && Boolean(picked?.length) && (!keyChanged || token !== ""))) &&
+    (!rest || !keyChanged || token !== "") &&
     mayCheck.allowed &&
     (effectiveUseCloudProject || token !== "" || (editing !== undefined && !turningOffCloudReuse));
   // No zone picked yet and none of several picked ask the same, so neither asks again.
@@ -160,8 +186,17 @@ export function DnsProviderSheet({
         });
         if (mine !== asked.current) return;
         setAnswer(said);
+        if (
+          (picked ?? []).length === 0 &&
+          (said.state === DnsProviderState.REACHES || said.state === DnsProviderState.WRITES)
+        ) {
+          setDiscovered([...said.reaches]);
+        }
+        if (rest && (picked ?? []).length === 0 && said.state === DnsProviderState.REACHES) {
+          setUnlisted(said.reaches.length === 0 && said.detail !== "");
+        }
         // The only zone the token reaches, picked; of several, none until a person picks.
-        if (picked === undefined && said.state === DnsProviderState.REACHES) {
+        if (picked === undefined && said.state === DnsProviderState.REACHES && !(rest && said.reaches.length === 0)) {
           setPicked(said.reaches.length === 1 ? [...said.reaches] : []);
         }
       } catch (err) {
@@ -181,7 +216,16 @@ export function DnsProviderSheet({
 
   const zones = picked ?? [];
   const writes =
-    (rfc ? answer?.state === DnsProviderState.REACHES : answer?.state === DnsProviderState.WRITES) &&
+    (rfc
+      ? answer?.state === DnsProviderState.REACHES
+      : rest
+        ? answer?.state === DnsProviderState.REACHES &&
+          (answer?.scope.length ?? 0) > 0 &&
+          // A token that can't add or delete records can't keep them.
+          !answer.scope.some(
+            (c) => (c.operation === "add" || c.operation === "delete") && c.state === DnsScopeCheck_State.LACKS,
+          )
+        : answer?.state === DnsProviderState.WRITES) &&
     !checking &&
     !failure &&
     checkable;
@@ -207,7 +251,7 @@ export function DnsProviderSheet({
         (tunnelCap?.state === CapabilityState.UNKNOWN && Boolean(answer?.tunnelTokenVerified))));
   const providerChanged =
     !editing ||
-    (rfc && keyChanged) ||
+    ((rfc || rest) && keyChanged) ||
     token !== "" ||
     tunnelChanged ||
     cloudLinkChanged ||
@@ -216,7 +260,7 @@ export function DnsProviderSheet({
   const hasCredential = effectiveUseCloudProject || token !== "" || (editing !== undefined && !turningOffCloudReuse);
   const ready =
     hasCredential && zones.length > 0 && reachReady && tunnelTokenOk && (providerChanged ? writes : reachChanged);
-  const offered = [...new Set([...(answer?.reaches ?? []), ...(editing?.zones ?? [])])].sort();
+  const offered = [...new Set([...discovered, ...(answer?.reaches ?? []), ...(editing?.zones ?? [])])].sort();
   // The token reaches more than it's used for, whether or not it has written yet.
   const good = answer?.state === DnsProviderState.WRITES || answer?.state === DnsProviderState.REACHES;
   const wider = good && !checking && (answer?.reaches.length ?? 0) > zones.length;
@@ -238,6 +282,7 @@ export function DnsProviderSheet({
     !checking &&
     answer !== undefined &&
     (rfc ||
+      rest ||
       hasMissingCapability ||
       answer.state === DnsProviderState.CANT_WRITE ||
       answer.state === DnsProviderState.REFUSED ||
@@ -250,9 +295,11 @@ export function DnsProviderSheet({
         ? t`Change the DNS provider ${name}`
         : rfc
           ? t`Prove names by DNS through RFC 2136`
-          : isHetzner
-            ? t`Prove names by DNS through Hetzner`
-            : t`Prove names by DNS through Cloudflare`,
+          : rest
+            ? t`Prove names by DNS through ${displayName}`
+            : isHetzner
+              ? t`Prove names by DNS through Hetzner`
+              : t`Prove names by DNS through Cloudflare`,
       edits: [
         {
           resource: { kind: "dns.provider", name },
@@ -269,7 +316,7 @@ export function DnsProviderSheet({
                 useCloudProject: effectiveUseCloudProject,
                 projects: namedProjects,
                 everyProject,
-                strictZones: isHetzner ? [] : (editing?.strictZones ?? []).filter((z) => zones.includes(z)),
+                strictZones: isHetzner || rest ? [] : (editing?.strictZones ?? []).filter((z) => zones.includes(z)),
                 ...(!isHetzner && tunnelToken !== "" ? { tunnelApiToken: tunnelToken } : {}),
                 ...(!isHetzner && clearTunnelToken ? { clearTunnelApiToken: true } : {}),
               },
@@ -300,15 +347,20 @@ export function DnsProviderSheet({
       case DnsProviderState.CANT_WRITE:
         return t`Can't write DNS`;
       case DnsProviderState.REACHES:
+        if (rest) {
+          if (zones.length > 0) return a.scope.length > 0 ? t`Token verified` : t`Checking`;
+          return unlisted ? t`Token works · enter its domains` : t`Token works · pick its zones`;
+        }
         return rfc ? t`Signed queries verified` : zones.length === 0 ? t`Token works · pick its zones` : t`Checking`;
     }
+    if (rest && /too many requests|request budget/.test(a.detail)) return t`Out of requests at ${displayName}`;
     return t`Can't reach ${displayName}`;
   };
   const stateStatus = (a: CheckDnsProviderResponse) =>
     a.state === DnsProviderState.WRITES
       ? "healthy"
       : a.state === DnsProviderState.REACHES
-        ? rfc || zones.length === 0
+        ? rfc || rest || zones.length === 0
           ? "healthy"
           : "deploying"
         : a.state === DnsProviderState.UNREACHABLE
@@ -317,6 +369,8 @@ export function DnsProviderSheet({
   const zoneIdPrefix = useId();
   const translateDetail = (raw: string): string => {
     if (!raw) return "";
+    // deSEC's and DigitalOcean's answers already say what to do, and when.
+    if (rest) return raw;
     const low = raw.toLowerCase();
     if (dnsLacks) {
       return isHetzner
@@ -382,9 +436,11 @@ export function DnsProviderSheet({
           ? t`DNS provider ${editing.name}`
           : rfc
             ? t`Connect RFC 2136`
-            : isHetzner
-              ? t`Connect Hetzner DNS`
-              : t`Connect Cloudflare`
+            : rest
+              ? t`Connect ${displayName}`
+              : isHetzner
+                ? t`Connect Hetzner DNS`
+                : t`Connect Cloudflare`
       }
       footer={
         <>
@@ -409,7 +465,10 @@ export function DnsProviderSheet({
             onChange={(on) => {
               setUseCloudProject(on);
               if (on) setToken("");
-              if (!editing) setPicked(undefined);
+              if (!editing) {
+                setPicked(undefined);
+                setDiscovered([]);
+              }
             }}
             label={t`Use connected Hetzner Cloud token`}
           />
@@ -486,16 +545,56 @@ export function DnsProviderSheet({
                   ? t`Paste a Read & Write API token to stop reusing the Hetzner Cloud token.`
                   : isHetzner
                     ? t`A Read & Write API token from your Hetzner Cloud project.`
-                    : t`Zone:Read and DNS:Edit; Tunnel:Edit to publish through tunnels.`
+                    : isDesec
+                      ? t`Restricted to A, AAAA and TXT writes in its domains, without token management.`
+                      : rest
+                        ? t`A custom token with domain read and update.`
+                        : t`Zone:Read and DNS:Edit; Tunnel:Edit to publish through tunnels.`
               }
               onChange={(event) => {
                 setToken(event.target.value.trim());
-                if (!editing) setPicked(undefined);
+                if (!editing) {
+                  setPicked(undefined);
+                  setUnlisted(false);
+                  setDiscovered([]);
+                }
               }}
             />
             <a href={tokenUrl} target="_blank" rel="noreferrer" className="cp-link">
-              {isHetzner ? <Trans>Make a token in Hetzner Console</Trans> : <Trans>Make a token at Cloudflare</Trans>}
+              {isHetzner ? (
+                <Trans>Make a token in Hetzner Console</Trans>
+              ) : rest ? (
+                t`Make a token at ${displayName}`
+              ) : (
+                <Trans>Make a token at Cloudflare</Trans>
+              )}
             </a>
+            {rest && (editing || unlisted) ? (
+              <TextField
+                mono
+                label={t`Zones`}
+                placeholder="example.com, example.org"
+                value={zoneText}
+                hint={
+                  keyChanged && !token
+                    ? t`Enter the token again to change the zones.`
+                    : unlisted
+                      ? t`${displayName} doesn't list this token's domains.`
+                      : undefined
+                }
+                onChange={(e) => {
+                  setZoneText(e.target.value);
+                  setPicked(
+                    e.target.value
+                      .toLowerCase()
+                      .split(/[,\s]+/)
+                      .filter(Boolean)
+                      .map((z) => z.replace(/\.$/, ""))
+                      .sort(),
+                  );
+                }}
+              />
+            ) : null}
           </>
         )}
         <div className="dns-sheet-check" aria-live="polite">
@@ -543,7 +642,12 @@ export function DnsProviderSheet({
                 </div>
               ),
             )}
-          {topDetail ? <p className="dns-sheet-said">{topDetail}</p> : null}
+          {rest && !checking && answer && answer.scope.length > 0 ? (
+            <RestScope answer={answer} provider={displayName} />
+          ) : null}
+          {topDetail && !(rest && unlisted && zones.length === 0) ? (
+            <p className="dns-sheet-said">{topDetail}</p>
+          ) : null}
           {showCloudflareCaps ? (
             <CloudflareCapabilities
               answer={answer}
@@ -577,7 +681,11 @@ export function DnsProviderSheet({
                 </a>
               }
             >
-              <Trans>Use a scoped token without API Tokens write or other credential-making rights.</Trans>
+              {isDesec ? (
+                <Trans>Use a deSEC token without perm_manage_tokens.</Trans>
+              ) : (
+                <Trans>Use a scoped token without API Tokens write or other credential-making rights.</Trans>
+              )}
             </Callout>
           ) : null}
           {wider ? (
@@ -594,7 +702,7 @@ export function DnsProviderSheet({
             </p>
           ) : null}
         </div>
-        {!rfc && offered.length > 0 ? (
+        {!rfc && !(rest && (editing || unlisted)) && offered.length > 0 ? (
           <fieldset className="dns-zones">
             <legend>{t`Zones`}</legend>
             {offered.map((zone) => {
@@ -651,7 +759,7 @@ export function DnsProviderSheet({
             {failure}
           </Callout>
         ) : null}
-        {!editing || (!rfc && !isHetzner) ? (
+        {!editing || (!rfc && !rest && !isHetzner) ? (
           <Advanced
             summary={
               !editing
@@ -675,7 +783,7 @@ export function DnsProviderSheet({
                   onChange={(event) => setTypedName(event.target.value)}
                 />
               )}
-              {rfc || isHetzner ? null : (
+              {rfc || rest || isHetzner ? null : (
                 <>
                   <TextField
                     label={t`Tunnel API token (optional)`}
@@ -706,6 +814,58 @@ export function DnsProviderSheet({
         ) : null}
       </div>
     </Sheet>
+  );
+}
+
+/**
+ * What a deSEC or DigitalOcean check proved in each zone (ADR 0143, section 4):
+ * a TXT written and deleted at a fresh name, the rights that stay unknown, and
+ * the provider's TTL floor where it's above a fleet record's 60 s.
+ */
+function RestScope({ answer, provider }: { answer: CheckDnsProviderResponse; provider: string }) {
+  const { t } = useLingui();
+  type Row = { zone: string; label: string; status: "healthy" | "down" | "unknown" };
+  const rows: Row[] = [];
+  const seen = new Set<string>();
+  for (const c of answer.scope) {
+    if (c.operation === "read") continue;
+    const has = c.state === DnsScopeCheck_State.HAS;
+    const lacks = c.state === DnsScopeCheck_State.LACKS;
+    let label: string;
+    if (c.operation === "add") {
+      if (c.nameScope !== "random" && has) continue;
+      label = has ? t`Can add records` : lacks ? t`Can't add records` : t`Adding A and AAAA unconfirmed`;
+    } else if (c.operation === "delete") {
+      label = has ? t`Can delete records` : lacks ? t`Can't delete records` : t`Deletion unconfirmed`;
+    } else if (c.operation === "update") {
+      if (has) continue;
+      label = lacks ? t`Can't change TTLs` : t`Changing TTLs unconfirmed`;
+    } else continue;
+    const key = c.zone + label;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    rows.push({ zone: c.zone, label, status: has ? "healthy" : lacks ? "down" : "unknown" });
+  }
+  return (
+    <>
+      {rows.map((r) => (
+        <div className="dns-sheet-status" key={r.zone + r.label}>
+          <code>{r.zone}</code>
+          <StatusBadge status={r.status} label={r.label} labelIsState />
+        </div>
+      ))}
+      {answer.zones
+        .filter((z) => z.minimumTtl > 60)
+        .map((z) => {
+          const zone = z.zone;
+          const ttl = z.minimumTtl;
+          return (
+            <StateLine key={zone} status="degraded">
+              {t`${provider} keeps ${zone}'s records for at least ${ttl} s, so a server that fails stays in some visitors' DNS that long.`}
+            </StateLine>
+          );
+        })}
+    </>
   );
 }
 

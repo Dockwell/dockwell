@@ -66,8 +66,10 @@ func TestGuardedInterface(t *testing.T) {
 func conformance(t *testing.T, g Guarded, z Zone) {
 	t.Helper()
 	ctx := t.Context()
+	kind := kindOf(g)
+	ttl := max(60, z.MinTTL)
 	name := "www-" + strings.ToLower(rand.Text()) + "." + z.Name
-	id := Identity{Kind: "rfc2136", ZoneID: z.ID, Name: name, Type: "A", Value: "192.0.2.11", TTL: 60}
+	id := Identity{Kind: kind, ZoneID: z.ID, Name: name, Type: "A", Value: "192.0.2.11", TTL: ttl}
 	read := func() RRSet {
 		t.Helper()
 		s, err := g.Read(ctx, z, name, "A")
@@ -77,7 +79,8 @@ func conformance(t *testing.T, g Guarded, z Zone) {
 		return s
 	}
 	empty := read()
-	if _, err := g.Create(ctx, z, id, empty); err != nil {
+	id, err := g.Create(ctx, z, id, empty)
+	if err != nil {
 		t.Fatal(err)
 	}
 	one := read()
@@ -89,15 +92,17 @@ func conformance(t *testing.T, g Guarded, z Zone) {
 	}
 	other := id
 	other.Value = "192.0.2.12"
-	if _, err := g.Create(ctx, z, other, one); err != nil {
+	other.ProviderID = ""
+	if other, err = g.Create(ctx, z, other, one); err != nil {
 		t.Fatal(err)
 	}
 	for _, op := range []Operation{AddValue, RemoveValue, SetLifetime} {
 		target := id
 		if op == AddValue {
 			target.Value = "192.0.2.13"
+			target.ProviderID = ""
 		}
-		if err := g.Apply(ctx, z, []Change{{Operation: op, Identity: target, Expect: one, TTL: 300}}); !errors.Is(err, ErrRRSetChanged) {
+		if err := g.Apply(ctx, z, []Change{{Operation: op, Identity: target, Expect: one, TTL: ttl + 240}}); !errors.Is(err, ErrRRSetChanged) {
 			t.Fatalf("stale sibling %v: %v", op, err)
 		}
 	}
@@ -119,7 +124,7 @@ func conformance(t *testing.T, g Guarded, z Zone) {
 	if s := read(); !s.Holds(other) || len(s.Values) != 1 {
 		t.Fatalf("sibling lost: %+v", s)
 	}
-	changed, err := g.SetTTL(ctx, z, other, 120, read())
+	changed, err := g.SetTTL(ctx, z, other, ttl+60, read())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +134,17 @@ func conformance(t *testing.T, g Guarded, z Zone) {
 	if err := g.Delete(ctx, z, changed, read(), false); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// kindOf is the provider kind a test client writes as.
+func kindOf(g Guarded) string {
+	switch g.(type) {
+	case *DeSEC:
+		return "desec"
+	case *DigitalOcean:
+		return "digitalocean"
+	}
+	return "rfc2136"
 }
 
 func TestRFC2136KnotOnRealDocker(t *testing.T)     { realServer(t, "DOCKWELL_TEST_RFC2136_KNOT") }
@@ -205,8 +221,12 @@ func (c cutOff) Apply(ctx context.Context, z Zone, changes []Change) error {
 func interruptedCreate(t *testing.T, g Guarded, z Zone) {
 	ctx := t.Context()
 	db, _ := storetest.Open(t, store.SQLite)
+	kind := kindOf(g)
+	// Where a provider's writes are one request, the marker proves a create
+	// that landed after the cut. Where they aren't, nothing can: it's held.
+	_, held := g.(markerless)
 	for _, land := range []bool{false, true} {
-		r := store.CloudflareRecord{Provider: "primary", ProviderKind: "rfc2136", ZoneID: z.ID, Zone: z.Name, Name: "cut-" + strings.ToLower(rand.Text()) + "." + z.Name, Type: "A", Content: "192.0.2.11", TTL: 60, Fleet: true, ServerID: "srv_1", RouteID: "rte_1", CreatedAt: time.Now()}
+		r := store.CloudflareRecord{Provider: "primary", ProviderKind: kind, ZoneID: z.ID, Zone: z.Name, Name: "cut-" + strings.ToLower(rand.Text()) + "." + z.Name, Type: "A", Content: "192.0.2.11", TTL: max(60, z.MinTTL), Fleet: true, ServerID: "srv_1", RouteID: "rte_1", CreatedAt: time.Now()}
 		id := Receipt(r)
 		r.ID = id.Key()
 		j := Journal{DB: db, API: cutOff{g, land}, Zone: z, Provider: r.Provider}
@@ -233,21 +253,41 @@ func interruptedCreate(t *testing.T, g Guarded, z Zone) {
 				t.Fatal(err)
 			}
 		}
+		proven := land && !held
 		j.API = g
 		err := j.Run(ctx, []dnswork.Intent{{Row: r, Goal: dnswork.Withdraw}})
-		if land && err != nil || !land && !errors.Is(err, ErrUnsure) {
+		if proven && err != nil || !proven && !errors.Is(err, ErrUnsure) {
 			t.Fatalf("withdraw: %v", err)
 		}
 		live, err := g.Read(ctx, z, id.Name, id.Type)
-		if err != nil || slices.Contains(live.Values, id.Value) == land {
+		if err != nil || slices.Contains(live.Values, id.Value) == proven {
 			t.Fatalf("land=%t: %+v %v", land, live, err)
 		}
-		if !land {
+		if !proven {
 			if err := j.Run(ctx, []dnswork.Intent{{Row: r, Goal: dnswork.Publish}}); !errors.Is(err, ErrUnsure) {
 				t.Fatalf("adopted value: %v", err)
 			}
-			if err := g.Delete(ctx, z, id, live, false); err != nil {
+			// A plan made before the hold has no nonce for its marker (#1261):
+			// it's told of the hold, and changes nothing.
+			fresh := r
+			fresh.CreateNonce, fresh.AttemptUntil, fresh.State = "", nil, ""
+			for _, goal := range []string{dnswork.Publish, dnswork.Remove} {
+				if err := j.Run(ctx, []dnswork.Intent{{Row: fresh, Goal: goal}}); !errors.Is(err, ErrUnsure) {
+					t.Fatalf("fresh %s: %v", goal, err)
+				}
+			}
+			// Check again keeps the hold while the value is there, and lets go
+			// once someone removes it.
+			if err := j.Run(ctx, []dnswork.Intent{{Row: r, Goal: dnswork.Recheck}}); !errors.Is(err, ErrUnsure) {
+				t.Fatalf("recheck with the value: %v", err)
+			}
+			owner := id
+			owner.ProviderID = live.IDs[id.Value]
+			if err := g.Delete(ctx, z, owner, live, false); err != nil {
 				t.Fatal(err)
+			}
+			if err := j.Run(ctx, []dnswork.Intent{{Row: r, Goal: dnswork.Recheck}}); err != nil {
+				t.Fatalf("recheck once gone: %v", err)
 			}
 		} else {
 			if err := j.Run(ctx, []dnswork.Intent{{Row: r, Goal: dnswork.Publish}}); err != nil {

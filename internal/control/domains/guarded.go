@@ -5,7 +5,9 @@ package domains
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -23,7 +25,7 @@ import (
 
 func (h *Handler) checkGuarded(ctx context.Context, m *dockwellv1.CheckDnsProviderRequest, s dnsproviders.Saved, kind string) (*connect.Response[dockwellv1.CheckDnsProviderResponse], error) {
 	spec := &resourcev1.DnsProvider{Provider: kind, Zones: m.GetZones(), Rfc2136: proto.CloneOf(m.GetRfc2136()), ApiToken: m.GetApiToken(), UseCloudProject: m.GetUseCloudProject(), TunnelApiToken: m.GetTunnelApiToken()}
-	typed := spec.GetRfc2136().GetSecret() != ""
+	typed := spec.GetRfc2136().GetSecret() != "" || spec.GetApiToken() != ""
 	if s.Spec != nil {
 		if len(spec.Zones) == 0 {
 			spec.Zones = s.Spec.GetZones()
@@ -36,6 +38,9 @@ func (h *Handler) checkGuarded(ctx context.Context, m *dockwellv1.CheckDnsProvid
 		}
 	}
 	t := dnsprovider.Type{}
+	if kind != dnsprovider.RFC2136 && len(spec.Zones) == 0 {
+		return h.findGuardedZones(ctx, spec, s)
+	}
 	if err := t.Validate(spec); err != nil {
 		return nil, authapi.Invalid(err)
 	}
@@ -63,10 +68,19 @@ func (h *Handler) checkGuarded(ctx context.Context, m *dockwellv1.CheckDnsProvid
 			v = dockwellv1.DnsScopeCheck_STATE_LACKS
 		case dnsproviders.Unknown:
 		}
+		if c.Type == dnsproviders.TokenScopeType {
+			// A token that can make tokens is warned of, as a Cloudflare one is.
+			out.MakesTokens = c.State == dnsproviders.Has
+			out.MainTokenMakesTokens = out.MakesTokens
+			continue
+		}
 		out.Scope = append(out.Scope, &dockwellv1.DnsScopeCheck{Zone: c.Zone, Type: c.Type, Operation: c.Operation, NameScope: c.NameScope, State: v})
 	}
 	if result.Err != nil {
 		state = dnsproviders.Unreachable
+		if errors.Is(result.Err, dnsproviders.ErrBadToken) {
+			state = dnsproviders.Refused
+		}
 		out.Detail = result.Err.Error()
 	}
 	out.State = stateOf(state)
@@ -74,6 +88,35 @@ func (h *Handler) checkGuarded(ctx context.Context, m *dockwellv1.CheckDnsProvid
 		if err := h.recordCheck(ctx, s, spec.Zones, dnsproviders.Result{State: state}, typed); err != nil {
 			return nil, err
 		}
+	}
+	return connect.NewResponse(out), nil
+}
+
+// findGuardedZones lists the zones a deSEC or DigitalOcean token reaches,
+// before any are picked, writing nothing. Where deSEC won't list them for a
+// restricted token, it says so, and the sheet takes the domains' names.
+func (h *Handler) findGuardedZones(ctx context.Context, spec *resourcev1.DnsProvider, s dnsproviders.Saved) (*connect.Response[dockwellv1.CheckDnsProviderResponse], error) {
+	if spec.GetApiToken() == "" {
+		if s.Spec == nil {
+			return nil, authapi.Invalid(fmt.Errorf("enter the %s API token", dnsprovider.DisplayName(spec.GetProvider())))
+		}
+		spec.ApiToken = s.Spec.GetApiToken()
+	}
+	if strings.ContainsAny(spec.GetApiToken(), " \t\r\n") {
+		return nil, authapi.Invalid(errors.New("the API token has a space or a line break in it. Paste the token alone"))
+	}
+	s.Spec = spec
+	out := &dockwellv1.CheckDnsProviderResponse{State: stateOf(dnsproviders.Reaches)}
+	names, err := h.DNS.FindGuardedZones(ctx, s)
+	switch {
+	case errors.Is(err, dnsproviders.ErrZonesUnlisted):
+		out.Detail = err.Error()
+	case errors.Is(err, dnsproviders.ErrBadToken):
+		out.State, out.Detail = stateOf(dnsproviders.Refused), err.Error()
+	case err != nil:
+		out.State, out.Detail = stateOf(dnsproviders.Unreachable), err.Error()
+	default:
+		out.Reaches = names
 	}
 	return connect.NewResponse(out), nil
 }
@@ -106,6 +149,26 @@ func (h *Handler) ResumeDnsWork(ctx context.Context, req *connect.Request[dockwe
 func (h *Handler) resumeAfterRestore(ctx context.Context, saved []dnsproviders.Saved, event store.Event) (*connect.Response[dockwellv1.ResumeDnsWorkResponse], error) {
 	var rows []store.CloudflareRecord
 	if err := h.db.View(ctx, func(tx *store.Tx) error { var e error; rows, e = tx.CloudflareRecordsAll(ctx); return e }); err != nil {
+		return nil, err
+	}
+	desecZones := 0
+	for _, s := range saved {
+		if s.Spec.GetProvider() == dnsprovider.DeSEC {
+			desecZones += len(s.Spec.GetZones())
+		}
+	}
+	// Every budget window first, no lower than what the control plane running
+	// from the older copy could have spent since its snapshot, so even the
+	// reads below count against it. Once per hold.
+	if err := h.db.Update(ctx, func(tx *store.Tx) error {
+		held, err := tx.DNSWorkHeld(ctx)
+		if err != nil || !held {
+			return err
+		}
+		return tx.BudgetDNSResume(ctx, func(since time.Time) error {
+			return dnsproviders.ResumeBudgets(ctx, tx, since, time.Now(), desecZones)
+		})
+	}); err != nil {
 		return nil, err
 	}
 	unreadable := h.checkRestoredZones(ctx, saved, rows)

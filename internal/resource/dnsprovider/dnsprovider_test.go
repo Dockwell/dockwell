@@ -23,7 +23,10 @@ func TestAProvidersZones(t *testing.T) {
 		says string
 	}{
 		{&resourcev1.DnsProvider{Zones: []string{"example.com"}}, "cloudflare"},
-		{&resourcev1.DnsProvider{Provider: "route53", Zones: []string{"example.com"}}, "Use cloudflare or hetzner"},
+		{&resourcev1.DnsProvider{Provider: "route53", Zones: []string{"example.com"}}, "Use cloudflare, hetzner, desec or digitalocean"},
+		{&resourcev1.DnsProvider{Provider: DeSEC, Zones: []string{"example.com"}, UseCloudProject: true}, "takes an API token alone"},
+		{&resourcev1.DnsProvider{Provider: DigitalOcean, Zones: []string{"example.com"}, Rfc2136: &resourcev1.DnsProviderRfc2136{}}, "takes an API token alone"},
+		{&resourcev1.DnsProvider{Provider: DeSEC, Zones: []string{"example.com"}, TunnelApiToken: "t"}, "only available on Cloudflare"},
 		{&resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, TunnelApiToken: "t"}, "only available on Cloudflare"},
 		{&resourcev1.DnsProvider{Provider: Hetzner, Zones: []string{"example.com"}, StrictZones: []string{"example.com"}}, "only available on Cloudflare"},
 		{&resourcev1.DnsProvider{Provider: Cloudflare, Zones: []string{"example.com"}, UseCloudProject: true}, "only Hetzner DNS"},

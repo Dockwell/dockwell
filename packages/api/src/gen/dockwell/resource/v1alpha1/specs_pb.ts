@@ -6302,7 +6302,8 @@ export const DnsCertificateSchema: GenMessage<DnsCertificate> = /*@__PURE__*/
  */
 export type DnsProvider = Message<"dockwell.resource.v1alpha1.DnsProvider"> & {
   /**
-   * The DNS provider kind, "cloudflare", "hetzner" or "rfc2136".
+   * The DNS provider kind, "cloudflare", "hetzner", "desec", "digitalocean" or
+   * "rfc2136".
    *
    * @generated from field: string provider = 1;
    */
@@ -6319,7 +6320,10 @@ export type DnsProvider = Message<"dockwell.resource.v1alpha1.DnsProvider"> & {
   /**
    * The provider's API token: for Cloudflare, an API token with Zone:Read and
    * DNS:Edit, scoped to its zones, not the Global API Key; for Hetzner, a
-   * Hetzner Cloud project API token with Read & Write access. Leave it out of an
+   * Hetzner Cloud project API token with Read & Write access; for deSEC, a token
+   * restricted by policies to A, AAAA and TXT writes in its domains; for
+   * DigitalOcean, a custom-scoped token with domain read and update. Leave it
+   * out of an
    * update to keep it, or set use_cloud_project for Hetzner to reuse the
    * connected Hetzner Cloud project token.
    *

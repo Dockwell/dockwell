@@ -11917,14 +11917,18 @@ func (x *DnsCertificate) GetProjects() []string {
 // goes to no server. See docs/adr/0088-certificates-by-dns-01-and-wildcard-domains.md.
 type DnsProvider struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The DNS provider kind, "cloudflare", "hetzner" or "rfc2136".
+	// The DNS provider kind, "cloudflare", "hetzner", "desec", "digitalocean" or
+	// "rfc2136".
 	Provider string `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
 	// The zones it writes in, such as "example.com", each checked before it's
 	// saved.
 	Zones []string `protobuf:"bytes,2,rep,name=zones,proto3" json:"zones,omitempty"`
 	// The provider's API token: for Cloudflare, an API token with Zone:Read and
 	// DNS:Edit, scoped to its zones, not the Global API Key; for Hetzner, a
-	// Hetzner Cloud project API token with Read & Write access. Leave it out of an
+	// Hetzner Cloud project API token with Read & Write access; for deSEC, a token
+	// restricted by policies to A, AAAA and TXT writes in its domains; for
+	// DigitalOcean, a custom-scoped token with domain read and update. Leave it
+	// out of an
 	// update to keep it, or set use_cloud_project for Hetzner to reuse the
 	// connected Hetzner Cloud project token.
 	ApiToken string `protobuf:"bytes,3,opt,name=api_token,json=apiToken,proto3" json:"api_token,omitempty"`

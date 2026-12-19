@@ -3,6 +3,7 @@
 package domains
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -850,6 +851,18 @@ func (h *Handler) buildTrafficPath(
 	} else {
 		path.Entry = h.trafficEntryFromRecords(plan, servers, kinds, path.CloudEntry)
 	}
+	// A spent share of a guarded provider's request budget holds up the
+	// keeper's restores or drift's checks: Traffic path says until when (ADR 0143).
+	if e := path.Entry; e != nil && h.DNS != nil && e.GetProvider() != "" && dnsprovider.IsGuarded(e.GetProviderKind()) {
+		until, err := h.DNS.BudgetUntil(ctx, e.GetProvider(), e.GetZone())
+		switch {
+		case err != nil:
+			// Traffic path still says the rest; the budget's reading is logged.
+			h.logger.WarnContext(ctx, "couldn't read a DNS provider's request budget", slog.String("provider", e.GetProvider()), slog.String("error", err.Error()))
+		case !until.IsZero():
+			e.BudgetUntil = timestamppb.New(until)
+		}
+	}
 	// One domain's path, asked for itself, says which provider renews the
 	// certificate of a domain whose DNS management was released (ADR 0138).
 	if refreshMove && h.Cloudflare != nil {
@@ -1541,6 +1554,11 @@ func (h *Handler) trafficEntryFromRecords(plan *trafficDomainPlan, servers map[s
 	}
 	if entry.Ttl == 0 && len(entry.Records) > 0 {
 		entry.Ttl = publish.FleetTTL
+	}
+	// A provider's TTL floor above a fleet record's 60 s keeps a failed server
+	// in some visitors' DNS that long (ADR 0143, section 3).
+	if dnsprovider.IsGuarded(cmp.Or(entry.ProviderKind, providerKinds[entry.Provider])) && entry.Ttl > publish.FleetTTL {
+		entry.TtlFloor = entry.Ttl
 	}
 	if len(entry.Records) == 0 && len(entry.UnsureRecords) == 0 && !entry.Tunnel {
 		entry.Provider = ""

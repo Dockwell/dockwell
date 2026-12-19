@@ -2274,7 +2274,7 @@ func Methods() []*apicli.Method {
 			Long:      "Check DNS credentials from the control plane. Cloudflare and Hetzner write and\nremove a test TXT in each selected zone. RFC 2136 signs authoritative queries\nand tests empty deletions at random names with the name-not-in-use prerequisite.\nOnly an admin with a session may check.",
 			Effect:    v1.Effect_EFFECT_PLAN,
 			Fields: []apicli.Field{
-				{Path: "provider", Help: "The DNS provider kind, \"cloudflare\", \"hetzner\" or \"rfc2136\". Unset when name says which."},
+				{Path: "provider", Help: "The DNS provider kind, \"cloudflare\", \"hetzner\", \"desec\", \"digitalocean\" or \"rfc2136\". Unset when name says which."},
 				{Path: "api_token", Help: "The token, as typed. Unset to check a saved provider's or the connected cloud project's token.", Sensitive: true},
 				{Path: "zones", Help: "Zones to check. Required for a new RFC 2136 connection. With a token alone an empty list asks which zones it reaches without writing."},
 				{Path: "name", Help: "A saved provider to check again, by name, with what it saved for anything left unset here."},
@@ -7641,9 +7641,9 @@ func Kinds() []*apicli.Kind {
 			Short: "What writes a DNS zone's records, so the control plane can prove a name by DNS-01, kind \"dns.provider\" (ADR 0088)",
 			Long:  "DnsProvider is what writes the records of one or more DNS zones through a DNS\nprovider's API, so the control plane can prove a name by DNS-01 and get its\ncertificate, kind \"dns.provider\". It lives in the organization, and only an\nadmin adds, changes or removes one. Its token stays on the control plane, and\ngoes to no server. See\ndocs/adr/0088-certificates-by-dns-01-and-wildcard-domains.md.",
 			Fields: []apicli.Field{
-				{Path: "provider", Help: "The DNS provider kind, \"cloudflare\", \"hetzner\" or \"rfc2136\"."},
+				{Path: "provider", Help: "The DNS provider kind, \"cloudflare\", \"hetzner\", \"desec\", \"digitalocean\" or \"rfc2136\"."},
 				{Path: "zones", Help: "The zones it writes in, such as \"example.com\", each checked before it's saved."},
-				{Path: "api_token", Help: "The provider's API token: for Cloudflare, an API token with Zone:Read and DNS:Edit, scoped to its zones, not the Global API Key; for Hetzner, a Hetzner Cloud project API token with Read & Write access. Leave it out of an update to keep it, or set use_cloud_project for Hetzner to reuse the connected Hetzner Cloud project token.", Sensitive: true},
+				{Path: "api_token", Help: "The provider's API token: for Cloudflare, an API token with Zone:Read and DNS:Edit, scoped to its zones, not the Global API Key; for Hetzner, a Hetzner Cloud project API token with Read & Write access; for deSEC, a token restricted by policies to A, AAAA and TXT writes in its domains; for DigitalOcean, a custom-scoped token with domain read and update. Leave it out of an update to keep it, or set use_cloud_project for Hetzner to reuse the connected Hetzner Cloud project token.", Sensitive: true},
 				{Path: "projects", Help: "The projects whose routes it proves and publishes names for, by ID. Empty reaches none unless every_project is set."},
 				{Path: "tunnel_api_token", Help: "A second token for tunnels alone, for whoever wants one: Cloudflare Tunnel Edit, and API Tokens Read to check its own rights. Empty, the API token does tunnels too, as one token may carry both (ADR 0104, amending ADR 0099). Leave it out of an update to keep it.", Sensitive: true},
 				{Path: "strict_zones", Help: "The zones an admin set to Full (strict) through Dockwell, so Cloudflare reaches every proxied name in them over HTTPS with a certificate it checks. A zone's mode changes how all its proxied names are reached, so it's set here, on its own plan, never as a side effect of one domain (ADR 0104)."},

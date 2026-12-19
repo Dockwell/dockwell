@@ -8,7 +8,7 @@ import { Link } from "@tanstack/react-router";
 import { type ReactNode, type Ref, useId } from "react";
 
 import { formatClock } from "../../lib/format";
-import { providerCardName, providerDisplayName } from "../dns/dns";
+import { isGuardedKind, providerCardName, providerDisplayName } from "../dns/dns";
 import { nextName, oneLabel, type TakeOverInit, wayOf, type Zone } from "./publish";
 
 import "./DomainStep.css";
@@ -224,6 +224,11 @@ function RecordState({
       if ((check.providerKind || providerKind) === "rfc2136") {
         return (
           <StateLine status="down">{t`Dockwell didn't make the record at ${domain}. It can't publish there. Remove the record at the primary, then check again.`}</StateLine>
+        );
+      }
+      if (isGuardedKind(check.providerKind || providerKind)) {
+        return (
+          <StateLine status="down">{t`Dockwell didn't make the record at ${domain}. It can't publish there. Remove the record at ${providerName}, then check again.`}</StateLine>
         );
       }
       if (check.recordId === "") {

@@ -498,6 +498,10 @@ message DnsProviderInfo {
   string rfc2136_key_name = 781;
   string rfc2136_algorithm = 782;
   bool allow_private = 783;
+  // Why its token is more than Dockwell needs, when the last check found it can
+  // make or manage tokens, such as a deSEC token with perm_manage_tokens. Empty
+  // otherwise: an admin's alone (ADR 0143).
+  string makes_tokens_reason = 784;
 }
 
 // KeptRecord is a copy of a record made by hand that Dockwell keeps (ADR 0104).
@@ -517,7 +521,7 @@ message KeptRecord {
 // CheckDnsProviderRequest is a token to check, or a saved provider to check
 // again.
 message CheckDnsProviderRequest {
-  // The DNS provider kind, "cloudflare", "hetzner" or "rfc2136". Unset when name says which.
+  // The DNS provider kind, "cloudflare", "hetzner", "desec", "digitalocean" or "rfc2136". Unset when name says which.
   string provider = 1;
   // The token, as typed. Unset to check a saved provider's or the connected
   // cloud project's token.
@@ -2053,7 +2057,13 @@ message TrafficEntry {
   // "hetzner" (ADR 0136).
   string provider_kind = 9;
   repeated TrafficForeignRecord foreign_records = 780;
+  // The provider's smallest TTL for the zone, in seconds, when it's above 60, so
+  // a server that fails stays in some visitors' DNS for that long (ADR 0143).
+  uint32 ttl_floor = 781;
   repeated TrafficForeignRecord unsure_records = 782;
+  // When the provider's request budget allows Dockwell to check or write these
+  // records again, while a share of it is spent. Unset otherwise (ADR 0143).
+  google.protobuf.Timestamp budget_until = 783;
 }
 
 // TrafficRecord is one A or AAAA record Dockwell keeps.

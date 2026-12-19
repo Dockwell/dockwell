@@ -156,9 +156,11 @@ func parseKey(p []byte) (crypto.Signer, error) {
 
 // solver writes a name's challenge record through the provider whose zone holds it.
 type solver struct {
-	unchecked   func(string)
-	http01      *HTTP01
-	guarded     map[string]dnsproviders.Guarded
+	unchecked func(string)
+	http01    *HTTP01
+	guarded   map[string]dnsproviders.Guarded
+	// guardedKind is each guarded provider's kind, which its receipts carry.
+	guardedKind map[string]string
 	challenges  []challenge
 	m           *Manager
 	providers   map[string]dnsproviders.API // by provider name
