@@ -17,6 +17,7 @@ import (
 var noBackupTrigger = map[string]string{
 	"dns_rrset_leases":           "transient DNS writer leases are omitted from snapshots",
 	"dns_scope_checks":           "observations of credential scope, refreshed by connection checks",
+	"dns_quota_windows":          "request counts change with every provider request; snapshotted with the receipts, and a restore adds what could have been spent since",
 	"owner_dns_readings":         "public DNS observations, included in the snapshot without scheduling backups on every check",
 	"owner_dns_addresses":        "per-address clocks snapshotted with public DNS readings",
 	"dns_create_markers":         "short-lived recovery information written with the receipt that triggers a backup",

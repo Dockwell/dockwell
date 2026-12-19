@@ -20,6 +20,9 @@ import (
 )
 
 func (p *Publisher) guardedTarget(ctx context.Context, s dnsproviders.Saved, name string) (*target, error) {
+	// Plans and their steps spend the general share, unless their caller (the
+	// keeper, drift) named its own first.
+	ctx = dnsproviders.EnsureShare(ctx, dnsproviders.ShareOther)
 	api, err := p.Providers.OpenGuarded(ctx, s)
 	if err != nil {
 		return nil, err
@@ -132,9 +135,18 @@ func (p *Publisher) planGuarded(ctx context.Context, r revision.PublishRoute, t 
 		}); err != nil {
 			return nil, nil, err
 		}
+		var notes []string
 		if dnsproviders.Have(state) != dnsproviders.Has {
-			ps.Routing = fmt.Sprintf("Dockwell hasn't confirmed the key can update %s records at %s. If the server refuses, the change stops there and the records stay as they were.", d.Type, name)
+			credential, refuser := "key", "server"
+			if t.providerKind != dnsprovider.RFC2136 {
+				credential, refuser = "token", t.displayName
+			}
+			notes = append(notes, fmt.Sprintf("Dockwell hasn't confirmed the %s can update %s records at %s. If %s refuses, the change stops there and the records stay as they were.", credential, d.Type, name, refuserWords(refuser)))
 		}
+		if ttl > FleetTTL && servers != nil {
+			notes = append(notes, TTLFloorNote(t.displayName, t.zone.Name, ttl))
+		}
+		ps.Routing = strings.Join(notes, " ")
 		if servers != nil {
 			ps.To += ", once the server serves " + name
 		}
@@ -147,6 +159,26 @@ func (p *Publisher) journal(t *target) dnsproviders.Journal {
 	return dnsproviders.Journal{DB: p.DB, API: t.guarded, Provider: t.provider, Zone: t.zone, Changed: func(ctx context.Context, r store.CloudflareRecord) {
 		p.note(ctx, ActionLetGo, r.RouteID, told{Provider: r.Provider, ProviderKind: r.ProviderKind, Target: r.Zone, Name: r.Name, Drift: true})
 	}}
+}
+
+func refuserWords(r string) string {
+	if r == "server" {
+		return "the server"
+	}
+	return r
+}
+
+// TTLFloorNote says what a provider's TTL floor above 60 s means for a fleet
+// domain, and how to lower it (ADR 0143, section 3).
+func TTLFloorNote(provider, zone string, ttl int) string {
+	how := fmt.Sprintf("up to %d minutes", (ttl+59)/60)
+	switch {
+	case ttl%3600 == 0 && ttl == 3600:
+		how = "up to an hour"
+	case ttl%3600 == 0:
+		how = fmt.Sprintf("up to %d hours", ttl/3600)
+	}
+	return fmt.Sprintf("%s keeps %s's records for at least %d s, so a server that fails can stay in some visitors' DNS for %s. Ask %s to lower the domain's minimum TTL.", provider, zone, ttl, how, provider)
 }
 
 func changedProvider(s resource.ProviderStep) error {
@@ -218,8 +250,16 @@ func (p *Publisher) GuardedBatch(ctx context.Context, intents []dnswork.Intent) 
 	if len(intents) == 0 {
 		return nil
 	}
+	// The keeper pays from its reserve, from the zone's discovery on: the share
+	// is named before anything is read. Putting servers back stops before a
+	// domain's last writes of the day; taking them out doesn't (ADR 0143, section 7).
+	restores := slices.ContainsFunc(intents, func(in dnswork.Intent) bool { return in.Goal == dnswork.Publish || in.Goal == dnswork.Readdress })
+	share := dnsproviders.ShareKeeper
+	if restores {
+		share = dnsproviders.ShareRestore
+	}
 	first := intents[0].Row
-	t, err := p.target(ctx, first.Provider, first.Name)
+	t, err := p.target(dnsproviders.WithShare(ctx, share), first.Provider, first.Name)
 	if err != nil {
 		return err
 	}
@@ -228,6 +268,7 @@ func (p *Publisher) GuardedBatch(ctx context.Context, intents []dnswork.Intent) 
 	}
 	j := p.journal(t)
 	run := func(batch []dnswork.Intent) error {
+		ctx := dnsproviders.WithShare(ctx, share)
 		if err := j.Run(ctx, batch); err != nil {
 			return err
 		}
@@ -239,6 +280,14 @@ func (p *Publisher) GuardedBatch(ctx context.Context, intents []dnswork.Intent) 
 		return nil
 	}
 	err = run(intents)
+	if restores && errors.Is(err, dnsproviders.ErrBudget) {
+		withdrawals := slices.DeleteFunc(slices.Clone(intents), func(in dnswork.Intent) bool { return in.Goal == dnswork.Publish || in.Goal == dnswork.Readdress })
+		if len(withdrawals) > 0 {
+			share = dnsproviders.ShareKeeper
+			return errors.Join(err, run(withdrawals))
+		}
+		return err
+	}
 	if len(intents) > 1 && (errors.Is(err, dnsproviders.ErrRefused) || errors.Is(err, dnsproviders.ErrRRSetChanged) || errors.Is(err, dnsproviders.ErrNotOurs) || errors.Is(err, dnsproviders.ErrLastLiveRecord) || errors.Is(err, dnsproviders.ErrUnsure)) {
 		var failures []error
 		for idx := range intents {
@@ -273,14 +322,18 @@ func (p *Publisher) guardedDrift(ctx context.Context, rows []store.CloudflareRec
 		return fmt.Errorf("%s moved to another DNS zone. Dockwell left its records alone. Check the connected zones", rows[0].Name)
 	}
 	journal := p.journal(t)
-	var failures []error
+	intents := make([]dnswork.Intent, 0, len(rows))
 	for idx := range rows {
 		r := rows[idx]
 		goal := dnswork.Inspect
 		if r.Type == "TXT" && p.now().Sub(r.CreatedAt).Minutes() > 10 && r.State != store.DNSUnsure {
 			goal = dnswork.Remove
 		}
-		if err := journal.Run(ctx, []dnswork.Intent{{Row: r, Goal: goal}}); err != nil && !errors.Is(err, dnsproviders.ErrUnsure) {
+		intents = append(intents, dnswork.Intent{Row: r, Goal: goal})
+	}
+	var failures []error
+	for _, err := range journal.Drift(ctx, intents) {
+		if err != nil && !errors.Is(err, dnsproviders.ErrUnsure) {
 			failures = append(failures, err)
 		}
 	}
@@ -305,7 +358,7 @@ func (p *Publisher) checkGuardedProvider(ctx context.Context, pp revision.Publis
 		}
 		for _, zone := range pp.After.GetZones() {
 			if slices.Contains(other.GetZones(), zone) {
-				return fmt.Errorf("%s is already connected through %s. Only one RFC 2136 connection can hold it. Remove it from %s first", zone, name, name)
+				return fmt.Errorf("%s is already connected through %s. Only one RFC 2136, deSEC or DigitalOcean connection can hold it. Remove it from %s first", zone, name, name)
 			}
 		}
 	}

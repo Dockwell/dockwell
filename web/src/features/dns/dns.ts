@@ -13,7 +13,18 @@ export const CLOUDFLARE_TOKENS = "https://dash.cloudflare.com/profile/api-tokens
 /** Where a Hetzner Cloud project API token is made. */
 export const HETZNER_TOKENS = "https://console.hetzner.cloud/";
 
-export type DnsProviderKind = "cloudflare" | "hetzner" | "rfc2136";
+/** Where a deSEC token is made. */
+export const DESEC_TOKENS = "https://desec.io/tokens";
+
+/** Where a DigitalOcean API token is made. */
+export const DIGITALOCEAN_TOKENS = "https://cloud.digitalocean.com/account/api/tokens";
+
+export type DnsProviderKind = "cloudflare" | "hetzner" | "rfc2136" | "desec" | "digitalocean";
+
+/** Providers whose writes all go through the guarded interface (ADR 0143). */
+export function isGuardedKind(kind?: string): boolean {
+  return kind === "rfc2136" || kind === "desec" || kind === "digitalocean";
+}
 
 /** Human-facing DNS provider name for sentences ("at Hetzner", "at Cloudflare"). */
 export function providerDisplayName(kind?: string): string {
@@ -22,6 +33,10 @@ export function providerDisplayName(kind?: string): string {
       return "Hetzner";
     case "rfc2136":
       return "RFC 2136";
+    case "desec":
+      return "deSEC";
+    case "digitalocean":
+      return "DigitalOcean";
     case "":
     case undefined:
     case "cloudflare":
@@ -38,6 +53,10 @@ export function providerCardName(kind?: string): string {
       return "Hetzner DNS";
     case "rfc2136":
       return "RFC 2136";
+    case "desec":
+      return "deSEC";
+    case "digitalocean":
+      return "DigitalOcean";
     case "":
     case undefined:
     case "cloudflare":

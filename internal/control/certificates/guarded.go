@@ -3,6 +3,7 @@
 package certificates
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 
@@ -18,7 +19,10 @@ type challenge struct {
 }
 
 func (s *solver) guardedChallenge(ctx context.Context, n noted, z dnsproviders.Zone) ([]string, error) {
-	row := store.CloudflareRecord{Provider: n.Provider, ProviderKind: dnsprovider.RFC2136, ZoneID: z.ID, Zone: z.Name, Name: n.Name, Type: "TXT", Content: n.Value, TTL: 60, CreatedAt: n.At, RouteID: "dns-01:" + n.Value}
+	// DNS-01 pays from its own share of a provider's daily cap (ADR 0143, section 7).
+	ctx = dnsproviders.WithShare(ctx, dnsproviders.ShareDNS01)
+	kind := cmp.Or(s.guardedKind[n.Provider], dnsprovider.RFC2136)
+	row := store.CloudflareRecord{Provider: n.Provider, ProviderKind: kind, ZoneID: z.ID, Zone: z.Name, Name: n.Name, Type: "TXT", Content: n.Value, TTL: max(60, z.MinTTL), CreatedAt: n.At, RouteID: "dns-01:" + n.Value}
 	row.ID = dnsproviders.Receipt(row).Key()
 	j := dnsproviders.Journal{DB: s.m.DB, API: s.guarded[n.Provider], Provider: n.Provider, Zone: z}
 	if err := j.Run(ctx, []dnswork.Intent{{Row: row, Goal: dnswork.Publish}}); err != nil {
@@ -31,6 +35,7 @@ func (s *solver) guardedChallenge(ctx context.Context, n noted, z dnsproviders.Z
 // Cleanup always uses the exact receipt. Drift also retires stale challenges
 // after an interrupted order, through the same journal.
 func (s *solver) cleanupChallenges(ctx context.Context) {
+	ctx = dnsproviders.WithShare(ctx, dnsproviders.ShareDNS01)
 	for idx := range s.challenges {
 		c := s.challenges[idx]
 		if err := c.journal.Run(ctx, []dnswork.Intent{{Row: c.row, Goal: dnswork.Remove}}); err != nil {

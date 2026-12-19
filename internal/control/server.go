@@ -290,6 +290,9 @@ type Config struct {
 	// HetznerDNSAPI reaches Hetzner Cloud's DNS API with a token (ADR 0136):
 	// Hetzner's own unless a test passes one that reaches its own stand-in.
 	HetznerDNSAPI func(token string) dnsproviders.API
+	// DNSEndpoints are where the guarded REST providers' APIs are, by kind (ADR
+	// 0143): their own unless a test names a stand-in.
+	DNSEndpoints map[string]dnsproviders.Endpoint
 	// DelegationReader reads public NS delegation and authoritative DNS answers
 	// for provider picking and live fleet DNS moves (ADR 0138). Nil uses
 	// PublicDelegationReader in production and OffDelegationReader in tests.
@@ -479,6 +482,7 @@ func New(cfg Config) (*Server, error) {
 		if cfg.HetznerDNSAPI != nil {
 			cfg.dns.Hetzner = cfg.HetznerDNSAPI
 		}
+		cfg.dns.Endpoints = cfg.DNSEndpoints
 		if !cfg.CertificatesOff {
 			cfg.certificates = &certificates.Manager{
 				DB: cfg.Store, Keeper: cfg.Secrets, DNS: cfg.dns, Directory: cfg.CertificateCA, HTTP: cfg.CertificateClient,

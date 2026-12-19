@@ -35,12 +35,11 @@ type Identity struct {
 }
 
 // Key is the global receipt key, stable across TTL changes and key rotations.
+// It leaves out the provider's record ID: a receipt is written, in writing,
+// before the provider answers with one, and the ID it then gets is kept beside
+// it (store.CloudflareRecord.ProviderRecordID) and compared by every write.
 func (id Identity) Key() string {
-	key := strings.Join([]string{id.Kind, id.ZoneID, id.Name, id.Type, base64.RawURLEncoding.EncodeToString([]byte(id.Value))}, ":")
-	if id.ProviderID != "" {
-		key += ":" + id.ProviderID
-	}
-	return key
+	return strings.Join([]string{id.Kind, id.ZoneID, id.Name, id.Type, base64.RawURLEncoding.EncodeToString([]byte(id.Value))}, ":")
 }
 
 func (id Identity) notOurs() error {
@@ -49,7 +48,7 @@ func (id Identity) notOurs() error {
 
 // Receipt reconstructs the identity a write must match.
 func Receipt(r store.CloudflareRecord) Identity {
-	return Identity{Kind: r.ProviderKind, ZoneID: r.ZoneID, Name: r.Name, Type: r.Type, Value: r.Content, TTL: r.TTL}
+	return Identity{Kind: r.ProviderKind, ZoneID: r.ZoneID, Name: r.Name, Type: r.Type, Value: r.Content, TTL: r.TTL, ProviderID: r.ProviderRecordID}
 }
 
 // RRSet is one authoritative read, including all sibling values.
@@ -114,23 +113,107 @@ type Guarded interface {
 	Check(context.Context, []Zone) ScopeResult
 }
 
+// Creator is a provider whose creates answer with its own record ID
+// (DigitalOcean). ApplyCreated is Apply, and also says which ID each created
+// identity got, by its Key, so its receipt keeps the ID later writes compare.
+type Creator interface {
+	ApplyCreated(context.Context, Zone, []Change) (map[string]string, error)
+}
+
+// zoneLister reads every RRset of a zone in one listing, which drift uses
+// where a provider counts requests (deSEC, DigitalOcean).
+type zoneLister interface {
+	ReadZone(context.Context, Zone) ([]RRSet, error)
+}
+
+// probingClient writes its check's probes at a fresh name of each type it
+// lists, which the check leases first.
+type probingClient interface {
+	Guarded
+	withProbe(label string) Guarded
+	probeTypes() []string
+	nextProbe() string
+}
+
+// zoneFinder lists every zone a token reaches, before any are picked.
+type zoneFinder interface {
+	FindZones(context.Context) ([]string, error)
+}
+
+// ErrZonesUnlisted is a token its provider won't list zones for, such as a
+// deSEC token restricted by policies: the sheet takes the zones' names instead.
+var ErrZonesUnlisted = errors.New("the provider doesn't list domains for this token. Enter the domains it writes in")
+
+// ErrBadToken is a token the provider doesn't take.
+var ErrBadToken = errors.New("the provider doesn't take this token")
+
+// FindGuardedZones lists the zones a REST guarded provider's token reaches,
+// for the sheet to offer before any are picked. It writes nothing.
+func (p *Providers) FindGuardedZones(ctx context.Context, s Saved) ([]string, error) {
+	ctx = EnsureShare(ctx, ShareOther)
+	api, err := p.OpenGuarded(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	f, ok := api.(zoneFinder)
+	if !ok {
+		return nil, ErrZonesUnlisted
+	}
+	return f.FindZones(ctx)
+}
+
+// markerless is a provider whose writes aren't one request, so a create
+// marker proves nothing: a lost answer is held as unsure (DigitalOcean).
+type markerless interface{ noCreateMarker() }
+
+// What a check says of a token's own rights, kept as a scope result with no
+// zone: whether it can make or manage tokens (DnsProviderInfo.makes_tokens_reason).
+const (
+	TokenScopeType    = "token"
+	TokenScopeManage  = "manage"
+	TokenScopeAccount = "account"
+)
+
 // Credentials binds the opened provider spec to its stable connection ID.
 type Credentials struct {
 	ID   string
 	Spec *resourcev1.DnsProvider
 }
 
-// OpenGuarded opens a client with no access to legacy writes.
-func (p *Providers) OpenGuarded(_ context.Context, s Saved) (Guarded, error) {
+// OpenGuarded opens a client with no access to legacy writes. A counted
+// client (deSEC, DigitalOcean) spends the share named on ctx at its entry
+// point, for every request it makes that doesn't name another.
+func (p *Providers) OpenGuarded(ctx context.Context, s Saved) (Guarded, error) {
 	c := Credentials{ID: s.ID, Spec: s.Spec}
 	if f := p.GuardedFactories[s.Spec.GetProvider()]; f != nil {
 		return f(c)
 	}
-	if s.Spec.GetProvider() != dnsprovider.RFC2136 {
-		return nil, fmt.Errorf("%s doesn't support guarded DNS changes", s.Name)
+	switch s.Spec.GetProvider() {
+	case dnsprovider.RFC2136:
+		return NewRFC2136(c)
+	case dnsprovider.DeSEC, dnsprovider.DigitalOcean:
+		share, err := openShare(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if s.Spec.GetProvider() == dnsprovider.DeSEC {
+			d, err := NewDeSEC(c, p.Endpoints[dnsprovider.DeSEC], p.Budget())
+			if err == nil {
+				d.g.share = share
+			}
+			return d, err
+		}
+		d, err := NewDigitalOcean(c, p.Endpoints[dnsprovider.DigitalOcean], p.Budget())
+		if err == nil {
+			d.g.share = share
+		}
+		return d, err
 	}
-	return NewRFC2136(c)
+	return nil, fmt.Errorf("%s doesn't support guarded DNS changes", s.Name)
 }
+
+// Budget counts the guarded REST providers' requests in this database.
+func (p *Providers) Budget() *Budget { return &Budget{DB: p.db} }
 
 // Held reports the restore barrier for guarded writers.
 func (p *Providers) Held(ctx context.Context) (bool, error) {
@@ -142,6 +225,7 @@ func (p *Providers) Held(ctx context.Context) (bool, error) {
 // CheckGuarded runs only on an explicit administrator check. No write probe
 // is needed by a plan. Only the same connection and credential can reuse it.
 func (p *Providers) CheckGuarded(ctx context.Context, s Saved) ([]Zone, ScopeResult) {
+	ctx = EnsureShare(ctx, ShareOther)
 	api, err := p.OpenGuarded(ctx, s)
 	if err != nil {
 		return nil, ScopeResult{Err: err}
@@ -155,15 +239,13 @@ func (p *Providers) CheckGuarded(ctx context.Context, s Saved) ([]Zone, ScopeRes
 		var part ScopeResult
 		sets := []RRSet{{}} // Only serial comparisons share a zone key.
 		checker := api
-		if primary, ok := api.(*RFC2136); ok {
-			// Use one random owner name for the three independent no-op updates.
-			label := primary.probeName()
-			prepared := *primary
-			prepared.probeName = func() string { return label }
-			for _, typ := range []string{"A", "AAAA", "TXT"} {
+		if probing, ok := api.(probingClient); ok {
+			// One random owner name for every probe in the zone, leased first.
+			label := probing.nextProbe()
+			for _, typ := range probing.probeTypes() {
 				sets = append(sets, RRSet{Name: label + "." + z.Name, Type: typ})
 			}
-			checker = &prepared
+			checker = probing.withProbe(label)
 		}
 		err = WithLeases(ctx, p.db, s.Name, z.ID, sets, func(ctx context.Context, _ *Leases) error {
 			part = checker.Check(ctx, []Zone{z})
@@ -274,6 +356,7 @@ const ActionResume = "dns_provider.resume"
 // VerifyReceipts reads through a replacement credential, or through every
 // restored connection while writers are still fenced out.
 func (p *Providers) VerifyReceipts(ctx context.Context, s Saved, rows []store.CloudflareRecord, rotation bool) error {
+	ctx = EnsureShare(ctx, ShareOther)
 	api, err := p.OpenGuarded(ctx, s)
 	if err != nil {
 		return err
@@ -304,6 +387,7 @@ func (p *Providers) VerifyReceipts(ctx context.Context, s Saved, rows []store.Cl
 
 // Recheck clears an unsure receipt only after its value disappears.
 func (p *Providers) Recheck(ctx context.Context, name string) error {
+	ctx = EnsureShare(ctx, ShareOther)
 	var rows []store.CloudflareRecord
 	if err := p.db.View(ctx, func(tx *store.Tx) error { var err error; rows, err = tx.CloudflareRecordsAll(ctx); return err }); err != nil {
 		return err

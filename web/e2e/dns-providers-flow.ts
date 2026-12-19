@@ -66,6 +66,51 @@ async function connectPrimary(page: Page, setAddress: (value: string) => void) {
   await saved.getByText("Connected").waitFor({ timeout: 15000 });
 }
 
+// deSEC's and DigitalOcean's stand-ins' made-up tokens (scripts/fakedocker/guarded_rest.go).
+const DESEC_TOKEN = "e2e-desec-token";
+const DESEC_SPENT = "e2e-desec-spent-token";
+const DO_TOKEN = "e2e-digitalocean-token";
+
+/** Connects a guarded REST provider from its card: the zone list, the probe, the plan (ADR 0143). */
+async function connectRest(
+  page: Page,
+  shoot: (page: Page, name: string) => Promise<void>,
+  name: "deSEC" | "DigitalOcean",
+  token: string,
+  zone: string,
+) {
+  const section = page.getByRole("region", { name: "DNS and proxies" });
+  await section.getByRole("button", { name: `Connect ${name}` }).click();
+  const sheet = page.getByRole("dialog", { name: `Connect ${name}` });
+  await sheet.getByLabel("API token").fill(token);
+  // The only domain the token reaches is picked at once, as Cloudflare's is.
+  const box = sheet.getByRole("checkbox", { name: zone });
+  await box.waitFor({ timeout: 20_000 });
+  await box.check();
+  await sheet.getByText("Token verified").waitFor({ timeout: 30_000 });
+  await sheet.getByText("Can add records").first().waitFor();
+  if (name === "deSEC") {
+    // deSEC's minimum TTL is above a fleet record's 60 s, and the sheet says what that means.
+    await sheet.getByText(`deSEC keeps ${zone}'s records for at least 3600 s`).waitFor();
+    await sheet.getByText("Adding A and AAAA unconfirmed").first().waitFor();
+  }
+  await shoot(page, `dns-providers-${name.toLowerCase()}-sheet`);
+  await atWidth(page, { width: 390, height: 844 });
+  await shoot(page, `dns-providers-${name.toLowerCase()}-sheet-phone`);
+  const width = await page.evaluate(() => document.documentElement.scrollWidth);
+  if (width > 390) fail(`the ${name} sheet scrolls sideways on a phone (${width} px)`);
+  await atWidth(page, { width: 1440, height: 900 });
+  await sheet.getByRole("button", { name: "Review plan" }).click();
+  const plan = page.locator(".plan-sheet");
+  const apply = plan.getByRole("button", { name: /Apply plan/ });
+  await apply.waitFor({ timeout: 15_000 });
+  if ((await plan.innerText()).includes(token)) fail(`the ${name} plan shows its token`);
+  await apply.click();
+  await plan.getByRole("button", { name: "Done" }).click({ timeout: 30_000 });
+  await section.getByRole("article", { name, exact: true }).getByText("Connected").waitFor({ timeout: 15_000 });
+  if ((await page.locator("body").innerText()).includes(token)) fail(`the page shows the ${name} token`);
+}
+
 export const flow: Flow = {
   order: 99,
   run: async (page, { origin, step, shoot, bin, data }) => {
@@ -175,6 +220,34 @@ export const flow: Flow = {
     await resumed;
     await resume.waitFor({ state: "hidden", timeout: 15000 });
 
+    if (process.env["DOCKWELL_TEST_DESEC"] && process.env["DOCKWELL_TEST_DIGITALOCEAN"]) {
+      step("DNS providers: connect deSEC with its TTL floor, and DigitalOcean");
+      await page.goto(`${origin}/settings/integrations`);
+      await section.waitFor({ timeout: 20_000 });
+      await connectRest(page, shoot, "deSEC", DESEC_TOKEN, "desec.example.org");
+      await connectRest(page, shoot, "DigitalOcean", DO_TOKEN, "do.example.org");
+
+      // Last of the deSEC steps: the spent account counts against every deSEC
+      // account Dockwell can't tell apart from it, for the rest of the run.
+      step("DNS providers: a deSEC account whose requests are spent says until when");
+      await section
+        .getByRole("article", { name: "deSEC", exact: true })
+        .getByRole("button", { name: "Manage" })
+        .click();
+      const desec = page.getByRole("dialog", { name: "DNS provider desec" });
+      await desec.getByLabel("API token").fill(DESEC_SPENT);
+      const said = desec.getByText(/too many requests for this account\. .*Dockwell tries again at \d\d:\d\d UTC/);
+      await said.waitFor({ timeout: 20_000 });
+      await desec.getByText("Out of requests at deSEC").waitFor();
+      if (!(await desec.getByRole("button", { name: "Review plan" }).isDisabled()))
+        fail("a spent deSEC token goes ahead");
+      await shoot(page, "dns-providers-desec-spent");
+      // deSEC's Retry-After is kept, so checking again asks deSEC nothing and says the same.
+      await desec.getByRole("button", { name: "Check again" }).click();
+      await said.waitFor({ timeout: 20_000 });
+      await desec.getByRole("button", { name: "Cancel" }).click();
+    }
+
     step("DNS providers: the section on a phone");
     await atWidth(page, { width: 390, height: 844 });
     await section.scrollIntoViewIfNeeded();
@@ -182,5 +255,8 @@ export const flow: Flow = {
     await atWidth(page, { width: 1440, height: 900 });
     // Later flows test project reach with Cloudflare as the only connected provider.
     cli("dns-providers", "delete", "rfc2136", "--yes");
+    for (const kind of ["desec", "digitalocean"]) {
+      if (process.env["DOCKWELL_TEST_DESEC"]) cli("dns-providers", "delete", kind, "--yes");
+    }
   },
 };

@@ -35,6 +35,10 @@ const (
 	// Hetzner is Hetzner Cloud's DNS API (zones and RRsets at api.hetzner.cloud/v1).
 	Hetzner = "hetzner"
 	RFC2136 = "rfc2136"
+	// DeSEC is deSEC's REST API (desec.io/api/v1), written by whole RRsets (ADR 0143).
+	DeSEC = "desec"
+	// DigitalOcean is DigitalOcean's DNS API (api.digitalocean.com/v2), by record ID (ADR 0143).
+	DigitalOcean = "digitalocean"
 )
 
 // DisplayName is the provider's name as shown to people.
@@ -46,6 +50,10 @@ func DisplayName(provider string) string {
 		return "RFC 2136"
 	case Hetzner:
 		return "Hetzner"
+	case DeSEC:
+		return "deSEC"
+	case DigitalOcean:
+		return "DigitalOcean"
 	}
 	return provider
 }
@@ -158,10 +166,14 @@ func (Type) Validate(spec proto.Message) error {
 		if p.GetRfc2136() != nil {
 			return errors.New("a TSIG key needs an RFC 2136 connection")
 		}
+	case DeSEC, DigitalOcean:
+		if p.GetRfc2136() != nil || p.GetUseCloudProject() || len(p.GetPutBack()) > 0 {
+			return fmt.Errorf("%s takes an API token alone. Leave out the TSIG key, the cloud project and records to put back", DisplayName(p.GetProvider()))
+		}
 	case "":
-		return errors.New("a DNS provider needs a kind. Choose cloudflare, hetzner or rfc2136")
+		return errors.New("a DNS provider needs a kind. Choose cloudflare, hetzner, desec, digitalocean or rfc2136")
 	default:
-		return fmt.Errorf("%q isn't a supported DNS provider. Use cloudflare or hetzner for API tokens, or rfc2136 for a TSIG key", p.GetProvider())
+		return fmt.Errorf("%q isn't a supported DNS provider. Use cloudflare, hetzner, desec or digitalocean for API tokens, or rfc2136 for a TSIG key", p.GetProvider())
 	}
 	if len(p.GetZones()) == 0 {
 		return errors.New("a DNS provider needs the zones it writes in, such as example.com. Check its token to list the zones it reaches")
@@ -346,6 +358,12 @@ func (Type) StripTransient(spec proto.Message) proto.Message {
 func (Type) CheckNew(spec proto.Message) error {
 	p := spec.(*resourcev1.DnsProvider) //nolint:forcetypeassert // Validate saw it
 	if IsGuarded(p.GetProvider()) {
+		if p.GetProvider() != RFC2136 {
+			if p.GetApiToken() == "" {
+				return fmt.Errorf("enter the %s API token", DisplayName(p.GetProvider()))
+			}
+			return nil
+		}
 		if p.GetRfc2136().GetSecret() == "" {
 			return errors.New("enter the TSIG secret for this key")
 		}
@@ -379,6 +397,17 @@ func (Type) Keep(current, desired proto.Message) (resource.Kept, error) {
 	if is.GetProvider() != was.GetProvider() {
 		return resource.Kept{}, fmt.Errorf("a DNS provider's kind can't change from %s to %s once it exists. Connect a new DNS provider instead", DisplayName(was.GetProvider()), DisplayName(is.GetProvider()))
 	}
+	if IsGuarded(is.GetProvider()) && is.GetProvider() != RFC2136 {
+		if is.GetApiToken() != "" {
+			return resource.Kept{}, nil
+		}
+		// A token is kept only for the same zones, so it never stays behind for others.
+		if CredentialFingerprint(is) != CredentialFingerprint(withoutSecrets(was)) {
+			return resource.Kept{}, fmt.Errorf("the zones changed. Dockwell can't reuse the saved %s token for them. Enter the API token again", DisplayName(is.GetProvider()))
+		}
+		is.ApiToken = was.GetApiToken()
+		return resource.Kept{Reason: "kept_token", Words: "keeps the token it was saved with, as the update left that out"}, nil
+	}
 	if IsGuarded(is.GetProvider()) {
 		if is.GetRfc2136().GetSecret() != "" {
 			return resource.Kept{}, nil
@@ -409,7 +438,7 @@ func (Type) Keep(current, desired proto.Message) (resource.Kept, error) {
 }
 
 // IsGuarded identifies providers that cannot use the legacy record API.
-func IsGuarded(kind string) bool { return kind == RFC2136 }
+func IsGuarded(kind string) bool { return kind == RFC2136 || kind == DeSEC || kind == DigitalOcean }
 
 // CredentialFingerprint includes the whole nested credential, including consent.
 // It never goes to a client, even in a plan.

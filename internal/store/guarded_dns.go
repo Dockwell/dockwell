@@ -6,21 +6,42 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const dnsHeld = "dns_guarded_held"
 
-// HoldDNSInSnapshot is only for a staged backup restore, never a move.
-func HoldDNSInSnapshot(ctx context.Context, path string) error {
+// HoldDNSInSnapshot is only for a staged backup restore, never a move. It keeps
+// when the snapshot was taken, from which resuming bounds what the control plane
+// running from it meanwhile could have spent at each provider.
+func HoldDNSInSnapshot(ctx context.Context, path string, taken time.Time) error {
 	db, err := openControlSnapshot(path, false)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	_, err = db.ExecContext(ctx, "INSERT INTO settings(key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", dnsHeld, []byte("1"), millis(time.Now()))
+	_, err = db.ExecContext(ctx, "INSERT INTO settings(key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", dnsHeld, []byte(strconv.FormatInt(millis(taken), 10)), millis(time.Now()))
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, "DELETE FROM settings WHERE key=?", dnsBudgeted)
 	return err
+}
+
+// DNSHeldSince is when the snapshot of a held restore was taken, or the zero
+// time when that isn't known, which a resume reads as the longest gap.
+func (t *Tx) DNSHeldSince(ctx context.Context) (time.Time, error) {
+	v, err := t.GetSetting(ctx, dnsHeld)
+	if err != nil {
+		return time.Time{}, err
+	}
+	n, err := strconv.ParseInt(string(v), 10, 64)
+	if err != nil || n <= 1 {
+		return time.Time{}, nil //nolint:nilerr // a hold from before slice 3 says "1"
+	}
+	return fromMillis(n), nil
 }
 
 // DNSWorkHeld checks whether the restored database still blocks guarded writes.
@@ -32,6 +53,26 @@ func (t *Tx) DNSWorkHeld(ctx context.Context) (bool, error) {
 	return err == nil, err
 }
 
+const dnsBudgeted = "dns_guarded_budgeted"
+
+// BudgetDNSResume runs set once per hold, with when the held snapshot was
+// taken, so a resume that's tried again doesn't count the gap twice.
+func (t *Tx) BudgetDNSResume(ctx context.Context, set func(since time.Time) error) error {
+	if _, err := t.GetSetting(ctx, dnsBudgeted); err == nil {
+		return nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	since, err := t.DNSHeldSince(ctx)
+	if err != nil {
+		return err
+	}
+	if err := set(since); err != nil {
+		return err
+	}
+	return t.PutSetting(ctx, dnsBudgeted, []byte("1"))
+}
+
 // ResumeDNSWork discards old generations before opening the restored database to writers.
 func (t *Tx) ResumeDNSWork(ctx context.Context) error {
 	held, err := t.DNSWorkHeld(ctx)
@@ -39,6 +80,9 @@ func (t *Tx) ResumeDNSWork(ctx context.Context) error {
 		return err
 	}
 	if _, err = t.exec(ctx, "DELETE FROM dns_rrset_leases"); err != nil {
+		return err
+	}
+	if err := t.DeleteSetting(ctx, dnsBudgeted); err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
 	return t.DeleteSetting(ctx, dnsHeld)

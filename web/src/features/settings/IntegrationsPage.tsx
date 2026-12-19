@@ -108,6 +108,8 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
   const hetznerOptions = useHetznerOptions();
   const hasCloudflareDns = dnsList.some((p) => (p.provider || "cloudflare") === "cloudflare");
   const hasHetznerDns = dnsList.some((p) => p.provider === "hetzner");
+  const hasDesecDns = dnsList.some((p) => p.provider === "desec");
+  const hasDigitalOceanDns = dnsList.some((p) => p.provider === "digitalocean");
   const hetznerDnsUsesCloudToken = dnsList.some((p) => p.provider === "hetzner" && p.useCloudProject);
   // A DNS provider to connect, or to change (ADR 0088, ADR 0136).
   const [provider, setProvider] = useState<{
@@ -192,7 +194,10 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
       (loginList.some((l) => l.registry === "docker.io") ? 0 : 1) +
       (loginList.some((l) => l.registry === "ghcr.io") ? 0 : 1)
     : 2;
-  const dnsCards = dns.data || dns.error ? dnsList.length + (hasCloudflareDns ? 0 : 1) + 1 : 2;
+  const dnsCards =
+    dns.data || dns.error
+      ? dnsList.length + (hasCloudflareDns ? 0 : 1) + (hasDesecDns && hasDigitalOceanDns ? 0 : 1) + 1
+      : 2;
   const signinCards = Math.max(1, signinList.length);
   const zoneCount = dnsList.reduce((n, p) => n + p.zones.length, 0);
   return (
@@ -413,6 +418,41 @@ export function IntegrationsPage({ search, onSearch }: ListRouteProps) {
                     setProvider({ initialProvider: "hetzner", initialUseCloudProject: useCloudProject })
                   }
                   mayPlanDns={mayPlan.off}
+                />
+              )}
+              {/* deSEC and DigitalOcean share one card, with a Connect for each not yet connected (ADR 0143). */}
+              {(hasDesecDns && hasDigitalOceanDns) ||
+              (!dns.data && !dns.error) ||
+              (place.query && !"desec digitalocean dns".includes(place.query)) ? null : (
+                <Card
+                  icon="globe"
+                  name={t`More DNS providers`}
+                  state={<span className="settings-meta">{t`Not connected`}</span>}
+                  text={t`Certificates and fleet records by DNS`}
+                  action={
+                    <div className="integrations-actions">
+                      {hasDesecDns ? null : (
+                        <Button
+                          size="sm"
+                          icon="plus"
+                          onClick={() => setProvider({ initialProvider: "desec" })}
+                          {...mayPlan.off}
+                        >
+                          <Trans>Connect deSEC</Trans>
+                        </Button>
+                      )}
+                      {hasDigitalOceanDns ? null : (
+                        <Button
+                          size="sm"
+                          icon="plus"
+                          onClick={() => setProvider({ initialProvider: "digitalocean" })}
+                          {...mayPlan.off}
+                        >
+                          <Trans>Connect DigitalOcean</Trans>
+                        </Button>
+                      )}
+                    </div>
+                  }
                 />
               )}
               <Card
@@ -879,6 +919,9 @@ function ProviderCard({
             <code>{p.zones.join(", ")}</code>
           </span>
           {p.useCloudProject ? <span className="integrations-sub">{t`Uses Hetzner Cloud token`}</span> : null}
+          {p.makesTokensReason ? (
+            <StateLine status="degraded">{t`This token can make other tokens. Make one without that right.`}</StateLine>
+          ) : null}
           {!isHetzner && p.tunnelApiTokenSet ? (
             <span className="integrations-sub">{t`Uses a second token for tunnels`}</span>
           ) : null}

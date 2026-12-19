@@ -646,6 +646,13 @@ func main() {
 	if addr := os.Getenv("FAKEDOCKER_HETZNER"); addr != "" {
 		hzAPI = serveHetzner(addr)
 	}
+	// deSEC's and DigitalOcean's APIs, for the guarded REST providers (ADR 0143).
+	if addr := os.Getenv("FAKEDOCKER_DESEC"); addr != "" {
+		serveDeSEC(addr)
+	}
+	if addr := os.Getenv("FAKEDOCKER_DIGITALOCEAN"); addr != "" {
+		serveDigitalOcean(addr)
+	}
 	// Steerable public NS delegation and authoritative DNS stand-in
 	// (DOCKWELL_TEST_DELEGATION, ADR 0138).
 	if addr := os.Getenv("FAKEDOCKER_DELEGATION"); addr != "" {

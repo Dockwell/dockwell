@@ -595,6 +595,7 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 		CatalogFollow:    !isSet(stdio.Getenv(envTest)),
 		DNSAPI:           dnsAPI(stdio.Getenv, logger),
 		HetznerDNSAPI:    hetznerDNSAPI(stdio.Getenv, logger),
+		DNSEndpoints:     guardedDNSEndpoints(stdio.Getenv, logger),
 		DelegationReader: delegationReader(stdio.Getenv, logger),
 		GitHub:           gitHub(stdio.Getenv, logger),
 		GitLab:           gitLab(stdio.Getenv, logger),
@@ -1360,6 +1361,34 @@ func hetznerDNSAPI(getenv func(string) string, logger *slog.Logger) func(token s
 		}
 		return &dnsproviders.Hetzner{Token: token, Base: base, Client: &http.Client{Timeout: 15 * time.Second}}
 	}
+}
+
+// envTestDeSEC and envTestDigitalOcean name, in a test, stand-ins for deSEC's
+// and DigitalOcean's APIs (ADR 0143).
+const (
+	envTestDeSEC        = "DOCKWELL_TEST_DESEC"
+	envTestDigitalOcean = "DOCKWELL_TEST_DIGITALOCEAN"
+)
+
+// guardedDNSEndpoints is where the control plane reaches deSEC and
+// DigitalOcean: their own APIs, unless this is a test, which reaches only the
+// stand-ins its environment names, and with none an address that never
+// resolves (RFC 2606).
+func guardedDNSEndpoints(getenv func(string) string, logger *slog.Logger) map[string]dnsproviders.Endpoint {
+	if !isSet(getenv(envTest)) {
+		return nil
+	}
+	out := map[string]dnsproviders.Endpoint{}
+	for kind, env := range map[string]string{dnsprovider.DeSEC: envTestDeSEC, dnsprovider.DigitalOcean: envTestDigitalOcean} {
+		base := getenv(env)
+		if base == "" {
+			out[kind] = dnsproviders.Endpoint{Base: "http://" + kind + ".invalid"}
+			continue
+		}
+		logger.Info("this is a test, so the control plane writes DNS through a provider's stand-in, and reaches no live DNS provider", "env", env, "stand_in", base)
+		out[kind] = dnsproviders.Endpoint{Base: base, Client: &http.Client{Timeout: 15 * time.Second}}
+	}
+	return out
 }
 
 // envTestDelegation names, in a test, a loopback HTTP stand-in for public NS

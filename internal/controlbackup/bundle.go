@@ -318,7 +318,7 @@ func extract(ctx context.Context, dir string, holdDNS bool, open func(io.Writer)
 		return h, fmt.Errorf("prepare the control plane store: %w", err)
 	}
 	if holdDNS {
-		if err := store.HoldDNSInSnapshot(ctx, dbPath); err != nil {
+		if err := store.HoldDNSInSnapshot(ctx, dbPath, h.Taken); err != nil {
 			return h, err
 		}
 	}

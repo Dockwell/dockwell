@@ -1267,6 +1267,7 @@ func (m *Manager) orderFor(ctx context.Context, w *want, names []string, saved m
 		m:           m,
 		providers:   map[string]dnsproviders.API{},
 		guarded:     map[string]dnsproviders.Guarded{},
+		guardedKind: map[string]string{},
 		zones:       map[string][]dnsproviders.Zone{},
 		pinnedZones: w.ZoneID,
 		waitAtZone:  w.WaitAtZone,
@@ -1293,11 +1294,12 @@ func (m *Manager) orderFor(ctx context.Context, w *want, names []string, saved m
 				return nil, err
 			}
 			if dnsprovider.IsGuarded(conn.Spec.GetProvider()) {
-				g, err := m.DNS.OpenGuarded(ctx, conn)
+				g, err := m.DNS.OpenGuarded(dnsproviders.WithShare(ctx, dnsproviders.ShareDNS01), conn)
 				if err != nil {
 					return nil, err
 				}
-				zs, err := g.Zones(ctx)
+				s.guardedKind[p] = conn.Spec.GetProvider()
+				zs, err := g.Zones(dnsproviders.WithShare(ctx, dnsproviders.ShareDNS01))
 				if err != nil {
 					return nil, err
 				}

@@ -75,6 +75,7 @@ func (h *Handler) providerInfo(ctx context.Context, p *dnsproviders.Info, admin 
 		info.Rfc2136KeyName = p.KeyName
 		info.Rfc2136Algorithm = p.Algorithm
 		info.AllowPrivate = p.AllowPrivate
+		info.MakesTokensReason = p.MakesTokensReason
 	}
 	if h.Cloudflare == nil || !admin {
 		return info

@@ -8114,6 +8114,9 @@ msgstr "DNS 服务商"
 msgid "Dockwell didn't make the record at {domain}. It can't publish there. Remove the record at the primary, then check again."
 msgstr "此记录并非由 Dockwell 在 {domain} 创建，无法在此发布。请在主服务器上删除记录，然后重新检查。"
 
+msgid "Dockwell didn't make the record at {domain}. It can't publish there. Remove the record at {providerName}, then check again."
+msgstr "该记录不是 Dockwell 在 {domain} 创建的，无法在那里发布。请在 {providerName} 删除该记录，然后再次检查。"
+
 msgid "Dockwell writes nothing at {providerName}. What's in front ends HTTPS"
 msgstr "Dockwell 不会在 {providerName} 写入任何内容，前端负责终止 HTTPS"
 
@@ -22451,6 +22454,12 @@ msgstr "版本过旧，无法读取"
 msgid "A Read & Write API token from your Hetzner Cloud project."
 msgstr "来自 Hetzner Cloud 项目的读写（Read & Write）API 令牌。"
 
+msgid "A custom token with domain read and update."
+msgstr "具有域名读取和更新权限的自定义令牌。"
+
+msgid "Adding A and AAAA unconfirmed"
+msgstr "尚未确认能否添加 A 和 AAAA 记录"
+
 msgid "Adding records unconfirmed"
 msgstr "尚未确认添加记录的权限"
 
@@ -22468,6 +22477,12 @@ msgstr "{displayName} 上有另一项操作正在锁定此资源。请稍等片�
 
 msgid "Both tokens can make other tokens"
 msgstr "两个令牌都可以创建其他令牌"
+
+msgid "Can add records"
+msgstr "可以添加记录"
+
+msgid "Can delete records"
+msgstr "可以删除记录"
 
 msgid "Can publish through tunnels"
 msgstr "可通过隧道发布"
@@ -22489,11 +22504,20 @@ msgstr "可以为 {0} 写入 DNS"
 msgid "Can write DNS for {0} zones"
 msgstr "可以为 {0} 个区域写入 DNS"
 
+msgid "Can't add records"
+msgstr "无法添加记录"
+
+msgid "Can't change TTLs"
+msgstr "无法更改 TTL"
+
 msgid "Can't check this token's rights (add Account API Tokens:Read)"
 msgstr "无法检查此令牌的权限（请添加 Account API Tokens:Read）"
 
 msgid "Can't check this token's rights (add User API Tokens:Read)"
 msgstr "无法检查此令牌的权限（请添加 User API Tokens:Read）"
+
+msgid "Can't delete records"
+msgstr "无法删除记录"
 
 msgid "Can't publish through tunnels: the token lacks Cloudflare Tunnel edit"
 msgstr "无法通过隧道发布：该令牌缺少 Cloudflare Tunnel 编辑权限"
@@ -22507,6 +22531,9 @@ msgstr "无法写入 DNS"
 msgid "Change protection is enabled on this RRSet at {displayName}. Remove change protection and try again."
 msgstr "{displayName} 上的此 RRSet 已启用变更保护。请移除变更保护后重试。"
 
+msgid "Changing TTLs unconfirmed"
+msgstr "尚未确认能否更改 TTL"
+
 msgid "Checks its own rights"
 msgstr "可检查自身权限"
 
@@ -22515,6 +22542,9 @@ msgstr "连接 Hetzner DNS"
 
 msgid "Connect RFC 2136"
 msgstr "连接 RFC 2136"
+
+msgid "Connect {displayName}"
+msgstr "连接 {displayName}"
 
 msgid "Couldn't verify the tunnels' token at Cloudflare, so its rights aren't known. Check again in a moment."
 msgstr "无法在 Cloudflare 验证隧道令牌，因此未知其权限。请稍后重新检查。"
@@ -22540,6 +22570,9 @@ msgstr "拒绝对空记录集的删除请求"
 
 msgid "Enter the secret again to change the key, server or zones."
 msgstr "更改密钥、服务器或区域时，请重新输入密钥内容。"
+
+msgid "Enter the token again to change the zones."
+msgstr "更改区域需要重新输入令牌。"
 
 msgid "Fix token rights at {displayName}"
 msgstr "在 {displayName} 修复令牌权限"
@@ -22574,6 +22607,9 @@ msgstr "创建权限更小的令牌"
 msgid "Make a token at Cloudflare"
 msgstr "在 Cloudflare 创建令牌"
 
+msgid "Make a token at {displayName}"
+msgstr "在 {displayName} 创建令牌"
+
 msgid "Make a token in Hetzner Console"
 msgstr "在 Hetzner Console 创建令牌"
 
@@ -22586,6 +22622,9 @@ msgstr "DNS 和隧道共用一个令牌"
 msgid "Open Cloudflare tokens"
 msgstr "打开 Cloudflare 令牌页面"
 
+msgid "Out of requests at {displayName}"
+msgstr "{displayName} 的请求额度已用完"
+
 msgid "Paste a Read & Write API token to stop reusing the Hetzner Cloud token."
 msgstr "粘贴一个读写 API 令牌以停止复用 Hetzner Cloud 令牌。"
 
@@ -22595,11 +22634,17 @@ msgstr "请选择一个项目，或允许所有项目使用。"
 msgid "Primary DNS server"
 msgstr "DNS 主服务器"
 
+msgid "Prove names by DNS through {displayName}"
+msgstr "通过 {displayName} 以 DNS 验证域名"
+
 msgid "Reads zone settings"
 msgstr "可读取区域设置"
 
 msgid "Remove second token and use the main token for tunnels"
 msgstr "移除第二个令牌，改用主令牌管理隧道"
+
+msgid "Restricted to A, AAAA and TXT writes in its domains, without token management."
+msgstr "仅限在其域名中写入 A、AAAA 和 TXT 记录，且不能管理令牌。"
 
 msgid "Scope it to these zones"
 msgstr "将其范围限定为这些区域"
@@ -22653,6 +22698,12 @@ msgstr "此 {displayName} 区域或项目已达到 DNS 记录上限。请在 {di
 msgid "Token permissions"
 msgstr "令牌权限"
 
+msgid "Token verified"
+msgstr "令牌已验证"
+
+msgid "Token works · enter its domains"
+msgstr "令牌可用 · 请输入其域名"
+
 msgid "Token works · pick its zones"
 msgstr "令牌可用 · 选择其区域"
 
@@ -22695,6 +22746,9 @@ msgstr "隧道：无法检查编辑权限（可见 1 条隧道）"
 msgid "Tunnels: can't check edit rights ({tunnelCount} tunnels visible)"
 msgstr "隧道：无法检查编辑权限（可见 {tunnelCount} 条隧道）"
 
+msgid "Use a deSEC token without perm_manage_tokens."
+msgstr "请使用不带 perm_manage_tokens 的 deSEC 令牌。"
+
 msgid "Use a scoped token without API Tokens write or other credential-making rights."
 msgstr "请使用限定范围的令牌，不要包含 API Tokens 写入或其他可创建凭据的权限。"
 
@@ -22722,6 +22776,15 @@ msgstr "区域"
 msgid "{displayName} DNS is under maintenance. Wait a few minutes and try again."
 msgstr "{displayName} DNS 正在维护中。请等待几分钟后重试。"
 
+msgid "{displayName} doesn't list this token's domains."
+msgstr "{displayName} 不列出此令牌的域名。"
+
+msgid "{provider} keeps {zone}'s records for at least {ttl} s, so a server that fails stays in some visitors' DNS that long."
+msgstr "{provider} 将 {zone} 的记录保留至少 {ttl} 秒，因此故障服务器会在部分访客的 DNS 中停留这么久。"
+
+msgid "A server that fails can stay in some visitors' DNS for up to {span}; ask {provider} to lower the minimum TTL."
+msgstr "故障服务器最多可能在部分访客的 DNS 中停留 {span}；请让 {provider} 调低最小 TTL。"
+
 msgid "Copy BIND policy"
 msgstr "复制 BIND 策略"
 
@@ -22731,26 +22794,29 @@ msgstr "复制 Knot 访问控制列表"
 msgid "Copy PowerDNS policy"
 msgstr "复制 PowerDNS 策略"
 
+msgid "DNS changes at RFC 2136, deSEC and DigitalOcean are paused after the restore"
+msgstr "恢复后，RFC 2136、deSEC 和 DigitalOcean 的 DNS 更改已暂停"
+
 msgid "DNS work resumed"
 msgstr "DNS 工作已恢复"
 
 msgid "Dockwell can't confirm which records it made"
 msgstr "Dockwell 无法确认哪些记录由它创建"
 
-msgid "Dockwell couldn't read {zones}. Changes there must wait for a successful read. Check the primary and key in Integrations."
-msgstr "Dockwell 无法读取 {zones}。成功读取后才能更改这些区域。请在“集成”中检查主服务器和密钥。"
+msgid "Dockwell checks {zone}'s records again at {budgetAt}."
+msgstr "Dockwell 将在 {budgetAt} 再次检查 {zone} 的记录。"
+
+msgid "Dockwell couldn't read {zones}. Changes there must wait for a successful read. Check the provider and its credentials in Integrations."
+msgstr "Dockwell 无法读取 {zones}。那里的更改须等到读取成功。请在“集成”中检查该提供商及其凭据。"
 
 msgid "Dockwell didn't make the {type} record for {value} at {name}"
 msgstr "{name} 的 {type} 记录 {value} 并非由 Dockwell 创建"
 
-msgid "Dockwell won't change the {type} record for {value} at {name}. Remove it at the primary if it isn't yours, or remove {domain} from Dockwell to leave it as it is."
-msgstr "Dockwell 不会更改 {name} 的 {type} 记录 {value}。若该记录不属于你，请在主服务器上删除它。若要保留原样，请从 Dockwell 移除 {domain}。"
+msgid "Dockwell won't change the {type} record for {value} at {name}. Remove it at {where} if it isn't yours, or remove {domain} from Dockwell to leave it as it is."
+msgstr "Dockwell 不会更改 {name} 处指向 {value} 的 {type} 记录。如果它不是你的，请在 {where} 删除；或从 Dockwell 中移除 {domain} 以保留现状。"
 
 msgid "PowerDNS can't restrict a key by record type."
 msgstr "PowerDNS 无法按记录类型限制密钥权限。"
-
-msgid "RFC 2136 changes are paused after the restore"
-msgstr "恢复备份后已暂停 RFC 2136 更改"
 
 msgid "Replace 192.0.2.1 with the control server's address in pdns.conf."
 msgstr "请将 pdns.conf 中的 192.0.2.1 替换为控制服务器的地址。"
@@ -22764,8 +22830,28 @@ msgstr "请先停止原控制平面，再继续更改 DNS。"
 msgid "These BIND and Knot policies allow adding and deleting A, AAAA and TXT records."
 msgstr "这些 BIND 和 Knot 策略允许添加和删除 A、AAAA 和 TXT 记录。"
 
-msgid "{server} stays out of Dockwell's records. Remove the record at the primary to bring it back."
-msgstr "Dockwell 暂不会将 {server} 加入记录。请在主服务器上删除该记录以重新加入。"
+msgid "an hour"
+msgstr "一小时"
+
+msgid "the primary"
+msgstr "主服务器"
+
+#. placeholder {0}: floor / 3600
+msgid "{0} hours"
+msgstr "{0} 小时"
+
+#. placeholder {0}: Math.ceil(floor / 60)
+msgid "{0} minutes"
+msgstr "{0} 分钟"
+
+msgid "{provider} keeps {zone}'s records for at least {floor} s"
+msgstr "{provider} 将 {zone} 的记录保留至少 {floor} 秒"
+
+msgid "{provider}'s request budget for this account is spent"
+msgstr "{provider} 此账户的请求额度已用完"
+
+msgid "{server} stays out of Dockwell's records. Remove the record at {where} to bring it back."
+msgstr "{server} 不在 Dockwell 的记录中。请在 {where} 删除该记录以恢复它。"
 
 msgid "A DNS record for {domain} changed at {toLabel}. Restore the serving address or ask an install admin to release DNS management."
 msgstr "{domain} 在 {toLabel} 的 DNS 记录已更改。请恢复提供服务的地址，或请安装管理员解除 DNS 管理。"
@@ -34489,6 +34575,9 @@ msgstr "任何 DNS 服务商"
 msgid "Bucket <0>{0}</0> at <1/>"
 msgstr "存储桶 <0>{0}</0>，位于 <1/>"
 
+msgid "Certificates and fleet records by DNS"
+msgstr "通过 DNS 签发证书并维护多服务器记录"
+
 msgid "Certificates by DNS, its proxy and tunnels"
 msgstr "通过 DNS 签发证书，以及它的代理和隧道"
 
@@ -34498,8 +34587,14 @@ msgstr "客户端 <0>{clientId}</0>"
 msgid "Cloud providers come later."
 msgstr "云服务商将在之后推出。"
 
+msgid "Connect DigitalOcean"
+msgstr "连接 DigitalOcean"
+
 msgid "Connect a registry"
 msgstr "连接镜像仓库"
+
+msgid "Connect deSEC"
+msgstr "连接 deSEC"
 
 msgid "DNS and proxies"
 msgstr "DNS 和代理"
@@ -34533,6 +34628,9 @@ msgstr "已保留：{name}，{0}。名称空出后可以恢复"
 
 msgid "Loading where backups go"
 msgstr "正在加载备份去向"
+
+msgid "More DNS providers"
+msgstr "更多 DNS 提供商"
 
 msgid "No backup yet"
 msgstr "尚无备份"
@@ -34585,6 +34683,9 @@ msgstr "再显示 {hidden} 条"
 
 msgid "Sign-in provider"
 msgstr "登录提供方"
+
+msgid "This token can make other tokens. Make one without that right."
+msgstr "此令牌可以创建其他令牌。请创建一个不带该权限的令牌。"
 
 msgid "Use it for every project"
 msgstr "为所有项目启用"

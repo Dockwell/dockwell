@@ -46,7 +46,7 @@ import { environmentOf } from "../apps/app";
 import { usePlaces, useServices } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
-import { providerCardName, providerDisplayName } from "../dns/dns";
+import { isGuardedKind, providerCardName, providerDisplayName } from "../dns/dns";
 import { DnsRestoreHold, GuardedIssues } from "../dns/GuardedDns";
 import { useDnsMoveDetail } from "../dns/moveWords";
 import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
@@ -205,7 +205,7 @@ export function TrafficPathSheet({
     DomainService.method.setCustomCertificate,
     projectId ? { project: projectId } : undefined,
   ).allowed;
-  const guarded = path?.entry?.providerKind === "rfc2136";
+  const guarded = isGuardedKind(path?.entry?.providerKind);
   const canQueryMoveTargets = Boolean(
     !guarded &&
       mayMoveDns &&
@@ -225,7 +225,7 @@ export function TrafficPathSheet({
   );
   const moveTargets = (providersQuery.data?.providers ?? []).filter(
     (p) =>
-      p.provider !== "rfc2136" &&
+      !isGuardedKind(p.provider) &&
       p.name !== path?.entry?.provider &&
       p.zones.some((z) => zoneCoversDomain(z, path?.domain ?? activeDomain)),
   );

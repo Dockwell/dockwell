@@ -300,6 +300,14 @@ func (p *Publisher) Managed(ctx context.Context, provider string) (records int32
 // completion and errors per provider so one provider's 429 never taints another
 // provider's Sync or advances a skipped provider's readAt (H7, C6).
 func (p *Publisher) drift(ctx context.Context, provider string) (completed map[string]bool, provErrs map[string]error, skipped map[string]bool, topErr error) {
+	// The timer's drift spends drift's share; Sync now, asked for one
+	// provider, the general one. Named before anything is read.
+	share := dnsproviders.ShareOther
+	if provider == "" {
+		share = dnsproviders.ShareDrift
+		p.sweepQuota(ctx)
+	}
+	ctx = dnsproviders.WithShare(ctx, share)
 	p.checkLateMarkers(ctx, provider)
 	completed = map[string]bool{}
 	provErrs = map[string]error{}
@@ -379,9 +387,20 @@ func (p *Publisher) drift(ctx context.Context, provider string) (completed map[s
 		}
 		byZone[k] = append(byZone[k], records[i])
 	}
+	desecZones := 0
+	for _, zk := range zoneOrder {
+		if zk.kind == dnsprovider.DeSEC {
+			desecZones++
+		}
+	}
 	for _, zk := range zoneOrder {
 		held := byZone[zk]
 		readProv := held[0].Provider
+		// The timer's drift of a deSEC zone is paced to drift's share of the
+		// account's day; Sync now, asked for one provider, isn't.
+		if zk.kind == dnsprovider.DeSEC && provider == "" && !p.driftDue(zk.provider+"\x00"+zk.zoneID, dnsproviders.DesecDriftEvery(desecZones)) {
+			continue
+		}
 		if isThrottled(readProv) {
 			for i := range held {
 				skipped[held[i].Provider] = true
@@ -762,4 +781,31 @@ func (p *Publisher) markRecords(ctx context.Context, held []store.CloudflareReco
 		}
 		return nil
 	})
+}
+
+// driftDue says whether a paced zone is due a drift read, and if so, marks it
+// read now.
+func (p *Publisher) driftDue(key string, every time.Duration) bool {
+	p.driftedMu.Lock()
+	defer p.driftedMu.Unlock()
+	now := p.now()
+	if last, ok := p.driftedAt[key]; ok && now.Sub(last) < every {
+		return false
+	}
+	if p.driftedAt == nil {
+		p.driftedAt = map[string]time.Time{}
+	}
+	p.driftedAt[key] = now
+	return true
+}
+
+// sweepQuota clears request counts no window can sum any more, a bounded
+// number each drift pass (ADR 0143, section 3).
+func (p *Publisher) sweepQuota(ctx context.Context) {
+	if err := p.DB.Update(ctx, func(tx *store.Tx) error {
+		_, err := tx.SweepDNSQuota(ctx, time.Now(), 5000)
+		return err
+	}); err != nil {
+		p.log().WarnContext(ctx, "couldn't sweep DNS request counts; the next drift pass tries again", slog.String("error", err.Error()))
+	}
 }
