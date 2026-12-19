@@ -49,7 +49,12 @@ type testStand struct {
 
 func newHetznerStand(t *testing.T, servers map[string]publish.Facts) *testStand {
 	t.Helper()
-	db, _ := storetest.Open(t, store.SQLite)
+	return newDNSStand(t, servers, store.SQLite)
+}
+
+func newDNSStand(t *testing.T, servers map[string]publish.Facts, backend store.Backend) *testStand {
+	t.Helper()
+	db, _ := storetest.Open(t, backend)
 	logger := slog.New(slog.DiscardHandler)
 	if _, err := revision.Setup(t.Context(), db, logger); err != nil {
 		t.Fatal(err)
