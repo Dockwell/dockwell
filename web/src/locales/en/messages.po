@@ -22700,11 +22700,14 @@ msgstr "Dockwell didn't make the {type} record for {value} at {name}"
 msgid "Dockwell won't change the {type} record for {value} at {name}. Remove it at the primary if it isn't yours, or remove {domain} from Dockwell to leave it as it is."
 msgstr "Dockwell won't change the {type} record for {value} at {name}. Remove it at the primary if it isn't yours, or remove {domain} from Dockwell to leave it as it is."
 
-msgid "PowerDNS can't restrict a key by record type. Replace 192.0.2.1 with the control server's address in pdns.conf."
-msgstr "PowerDNS can't restrict a key by record type. Replace 192.0.2.1 with the control server's address in pdns.conf."
+msgid "PowerDNS can't restrict a key by record type."
+msgstr "PowerDNS can't restrict a key by record type."
 
 msgid "RFC 2136 changes are paused after the restore"
 msgstr "RFC 2136 changes are paused after the restore"
+
+msgid "Replace 192.0.2.1 with the control server's address in pdns.conf."
+msgstr "Replace 192.0.2.1 with the control server's address in pdns.conf."
 
 msgid "Resume DNS work"
 msgstr "Resume DNS work"

@@ -20,7 +20,7 @@ function fail(message: string): never {
 // The stand-in's made-up token (scripts/fakedocker/cloudflare.go).
 const TOKEN = "e2e-cloudflare-token";
 
-export async function connectPrimary(page: Page) {
+async function connectPrimary(page: Page, setAddress: (value: string) => void) {
   const server = process.env["DOCKWELL_TEST_RFC2136"];
   if (!server) fail("the fake primary is missing");
   const section = page.getByRole("region", { name: "DNS and proxies" });
@@ -39,6 +39,8 @@ export async function connectPrimary(page: Page) {
     await sheet.getByRole("button", { name }).click();
     await sheet.getByRole("button", { name: "Copied" }).first().waitFor({ timeout: 3000 });
   }
+  const hint = sheet.getByText(/Replace 192\.0\.2\.1 with the control server's address/);
+  await hint.waitFor();
   const policy = await page.evaluate(() => navigator.clipboard.readText());
   for (const line of [
     "dnsupdate=yes",
@@ -47,6 +49,13 @@ export async function connectPrimary(page: Page) {
   ]) {
     if (!policy.split("\n").includes(line)) fail(`missing PowerDNS instruction: ${line}`);
   }
+  setAddress("203.0.113.10");
+  await hint.waitFor({ state: "hidden", timeout: 15000 });
+  await sheet.getByRole("button", { name: "Copy PowerDNS policy" }).click();
+  await page.waitForFunction(
+    async (expected) => (await navigator.clipboard.readText()) === expected,
+    policy.replace("192.0.2.1", "203.0.113.10"),
+  );
   await sheet.getByRole("button", { name: "Review plan" }).click();
   const plan = page.locator(".plan-sheet");
   const apply = plan.getByRole("button", { name: /Apply plan/ });
@@ -112,7 +121,6 @@ export const flow: Flow = {
     await shoot(page, "dns-providers-connected");
 
     step("DNS providers: check RFC 2136 scope, copy policies and refuse the owner's record");
-    await connectPrimary(page);
     const cli = (...args: string[]) =>
       execFileSync(bin, [...args, "--data-dir", data], {
         env: {
@@ -124,12 +132,15 @@ export const flow: Flow = {
         },
       });
     cli("login", "--local");
-    const servers = (await (await page.request.get(`${origin}/v1/servers`)).json()) as { servers: { id: string }[] };
-    const server = servers.servers[0]?.id;
+    const servers = (await (await page.request.get(`${origin}/v1/servers`)).json()) as {
+      servers: { id: string; controlServer?: boolean }[];
+    };
+    const server = servers.servers.find((s) => s.controlServer)?.id;
     if (!server) fail("no control server");
     const address = (value: string) => cli("servers", "set-public-address", server, "--address", value, "--yes");
-    address("203.0.113.10");
+    address("");
     try {
+      await connectPrimary(page, address);
       const result = await page.evaluate(async (id) => {
         const res = await fetch("/v1/websites", {
           method: "POST",
