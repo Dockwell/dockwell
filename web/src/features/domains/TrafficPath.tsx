@@ -57,6 +57,7 @@ import { ActionMenu, type MenuAction } from "../shell/ActionMenu";
 import { useWebsites } from "../websites/website";
 import { useLiveServerCheck } from "./fleetLive";
 import { LinkHoldAction, LinkHoldReason, LinkHoldState } from "./LinkHold";
+import { OwnerDns } from "./OwnerDns";
 import {
   ReplicaActionButton,
   ServerProblemActions,
@@ -458,6 +459,7 @@ export function TrafficPathSheet({
   const pendingSettingUp = Boolean(path?.pendingCloudEntry && !pendingNeedsRemovalReview);
   const entryAction =
     path &&
+    !path.ownerDns &&
     !guarded &&
     !path.oneServer &&
     may.allowed &&
@@ -545,7 +547,7 @@ export function TrafficPathSheet({
           {guarded && path.entry ? (
             <GuardedIssues entry={path.entry} domain={activeDomain} refresh={refresh} canCheck={mayMoveDns} />
           ) : null}
-          <TrafficPathView path={path} dnsMoveActions={guarded ? undefined : dnsMoveActions} />
+          <TrafficPathView path={path} refresh={refresh} dnsMoveActions={guarded ? undefined : dnsMoveActions} />
         </>
       ) : read.error ? (
         <Callout
@@ -566,7 +568,15 @@ export function TrafficPathSheet({
   );
 }
 
-export function TrafficPathView({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveActions | undefined }) {
+export function TrafficPathView({
+  path,
+  dnsMoveActions,
+  refresh,
+}: {
+  path: Path;
+  refresh?: (() => void) | undefined;
+  dnsMoveActions?: DnsMoveActions | undefined;
+}) {
   const { t } = useLingui();
   const entry = path.entry;
   const isLive = useLiveServerCheck();
@@ -644,7 +654,11 @@ export function TrafficPathView({ path, dnsMoveActions }: { path: Path; dnsMoveA
               )}
             </Callout>
           )}
-          <Entry path={path} dnsMoveActions={dnsMoveActions} />
+          {path.ownerDns ? (
+            <OwnerDns path={path} refresh={refresh} />
+          ) : (
+            <Entry path={path} dnsMoveActions={dnsMoveActions} />
+          )}
         </li>
         <li className="traffic-step" aria-labelledby="traffic-ingress">
           <h3 id="traffic-ingress" className="traffic-step-title">

@@ -556,6 +556,21 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
   [/^Remove Docker build cache$/, "", (_, i18n) => i18n._(msg`Remove Docker build cache`)],
   [/^Replace lost replica of (\S+)$/, "k", ([, name = ""], i18n) => i18n._(msg`Replace lost replica of ${name}`)],
   [/^Disconnect Hetzner Cloud$/, "", (_, i18n) => i18n._(msg`Disconnect Hetzner Cloud`)],
+  [
+    /^Send (\S+) the certificate for (\S+)$/,
+    "kd",
+    ([, server = "", domain = ""], i18n) => i18n._(msg`Send ${server} the certificate for ${domain}`),
+  ],
+  [
+    /^Stop serving (\S+) on servers that left DNS$/,
+    "d",
+    ([, domain = ""], i18n) => i18n._(msg`Stop serving ${domain} on servers that left DNS`),
+  ],
+  [
+    /^Stop serving (\S+) on (\S+)$/,
+    "dk",
+    ([, domain = "", server = ""], i18n) => i18n._(msg`Stop serving ${domain} on ${server}`),
+  ],
   [/^Serve (\S+) from every server$/, "d", ([, domain = ""], i18n) => i18n._(msg`Serve ${domain} from every server`)],
   [/^Run (\S+) from a Compose file$/, "k", ([, name = ""], i18n) => i18n._(msg`Run ${name} from a Compose file`)],
   [

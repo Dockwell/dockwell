@@ -1730,6 +1730,48 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
           detail: t`The private network is off on them.`,
         };
       }
+      case "owner_dns":
+        return {
+          key,
+          title: t`You keep the records`,
+          detail: t`Dockwell checks public DNS and proves the certificate by HTTP on every ingress.`,
+        };
+      case "owner_dns_old_agent": {
+        const [server] = note.names;
+        return { key, title: t`Update the agent on ${server}, then plan this again` };
+      }
+      case "owner_dns_join": {
+        const [domain, server, ip] = note.names;
+        return { key, title: t`Add ${ip} to ${domain}'s DNS.`, detail: t`Until you do, ${server} serves no visitors.` };
+      }
+      case "owner_dns_leaving": {
+        const [domain, server, ip] = note.names;
+        return {
+          key,
+          title: t`${server} keeps serving ${domain} until DNS stops pointing at it, then stops.`,
+          detail: t`Remove ${ip} from ${domain}'s DNS.`,
+        };
+      }
+      case "owner_dns_off_mesh": {
+        const [domain, server, ip] = note.names;
+        return {
+          key,
+          title: t`${server} isn't on the private network, so it stops serving ${domain} as soon as it leaves.`,
+          detail: t`Visitors DNS sends to ${ip} get no answer. Remove it from ${domain}'s DNS first.`,
+        };
+      }
+      case "owner_dns_stop": {
+        const [, ip] = note.names;
+        return { key, title: t`Visitors DNS still sends to ${ip} get no answer.` };
+      }
+      case "owner_dns_remove": {
+        const [domain, ip] = note.names;
+        return { key, title: t`Remove ${ip} from ${domain}'s DNS first, or visitors sent there get no answer` };
+      }
+      case "owner_dns_departed": {
+        const [domain, server] = note.names;
+        return { key, title: t`DNS no longer points ${domain} at ${server}, so it stops serving the domain` };
+      }
       case "fleet_records_by_hand": {
         // After the domain, "zone" where a connected zone holds it, then the addresses to point it at (#1049, D3).
         const [domain = "", zone = "", ...addresses] = note.names;

@@ -156,6 +156,8 @@ func parseKey(p []byte) (crypto.Signer, error) {
 
 // solver writes a name's challenge record through the provider whose zone holds it.
 type solver struct {
+	unchecked   func(string)
+	http01      *HTTP01
 	guarded     map[string]dnsproviders.Guarded
 	challenges  []challenge
 	m           *Manager
@@ -254,6 +256,13 @@ func (m *Manager) order(ctx context.Context, c *acme.Client, names []string, pro
 	if err != nil {
 		return nil, fmt.Errorf("ordering: %w", caError(err))
 	}
+	// All answers stay installed until every authorization has completed.
+	var removals []func()
+	defer func() {
+		for _, remove := range removals {
+			remove()
+		}
+	}()
 	var accept []*acme.Challenge
 	var waits []string
 	nameOf := map[string]string{}
@@ -265,14 +274,36 @@ func (m *Manager) order(ctx context.Context, c *acme.Client, names []string, pro
 		if z.Status == acme.StatusValid {
 			continue
 		}
+		kind := "dns-01"
+		if s.http01 != nil {
+			kind = "http-01"
+		}
 		var chal *acme.Challenge
 		for _, ch := range z.Challenges {
-			if ch.Type == "dns-01" {
+			if ch.Type == kind {
 				chal = ch
 			}
 		}
 		if chal == nil {
-			return nil, fmt.Errorf("the certificate authority offers no DNS-01 challenge for %s", z.Identifier.Value)
+			return nil, fmt.Errorf("the certificate authority offers no %s challenge for %s", strings.ToUpper(kind), z.Identifier.Value)
+		}
+		if s.http01 != nil {
+			if z.Wildcard {
+				return nil, errors.New("a wildcard needs DNS-01")
+			}
+			value, err := c.HTTP01ChallengeResponse(chal.Token)
+			if err != nil {
+				return nil, err
+			}
+			cleanup, err := s.http01.present(ctx, z.Identifier.Value, chal.Token, value, s.unchecked)
+			removals = append(removals, cleanup)
+			if err != nil {
+				return nil, err
+			}
+			accept = append(accept, chal)
+			waits = append(waits, u)
+			nameOf[u] = z.Identifier.Value
+			continue
 		}
 		value, err := c.DNS01ChallengeRecord(chal.Token)
 		if err != nil {

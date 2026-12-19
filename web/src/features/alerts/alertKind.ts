@@ -19,6 +19,7 @@ const LABELS = {
   [Condition.DOMAIN_UNPUBLISHED]: msg`Domain unpublished`,
   [Condition.DNS_MOVE_STALLED]: msg`DNS move stalled`,
   [Condition.DNS_MOVE_COVERAGE]: msg`DNS provider stopped answering`,
+  [Condition.OWNER_DNS_STALE]: msg`DNS records need attention`,
   [Condition.DNS_MOVE_PARTIAL]: msg`DNS provider answers in part`,
   [Condition.BACKUP_FAILED]: msg`Backup failed`,
   [Condition.BACKUP_LATE]: msg`Backup late`,

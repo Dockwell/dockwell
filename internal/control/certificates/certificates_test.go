@@ -408,6 +408,7 @@ func (r *recordingAPI) written() []string {
 }
 
 type pebble struct {
+	httpPort int
 	// directory is the CA's, management pebble-challtestsrv's, and admin Pebble's
 	// own, which says whether a certificate is revoked.
 	directory, management, admin string
@@ -429,9 +430,10 @@ func startPebble(t *testing.T, bins string) *pebble {
 	mgmt := fmt.Sprintf("127.0.0.1:%d", freePort(t))
 	api := freePort(t)
 	admin := fmt.Sprintf("127.0.0.1:%d", freePort(t))
+	httpPort := freePort(t)
 	config := map[string]any{"pebble": map[string]any{
 		"listenAddress": fmt.Sprintf("127.0.0.1:%d", api), "managementListenAddress": admin,
-		"certificate": certFile, "privateKey": keyFile, "httpPort": freePort(t), "tlsPort": freePort(t), "ocspResponderURL": "",
+		"certificate": certFile, "privateKey": keyFile, "httpPort": httpPort, "tlsPort": freePort(t), "ocspResponderURL": "",
 		"externalAccountBindingRequired": false, "retryAfter": map[string]int{"authz": 1, "order": 1},
 	}}
 	b, _ := json.Marshal(config)
@@ -461,6 +463,7 @@ func startPebble(t *testing.T, bins string) *pebble {
 	pemBytes, _ := os.ReadFile(certFile)
 	roots.AppendCertsFromPEM(pemBytes)
 	p := &pebble{
+		httpPort:  httpPort,
 		directory: fmt.Sprintf("https://localhost:%d/dir", api), management: "http://" + mgmt, admin: "https://" + admin,
 		client: &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}},
 	}

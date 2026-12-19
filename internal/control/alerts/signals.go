@@ -117,6 +117,16 @@ func (s *signals) of(ctx context.Context, r rule) ([]finding, error) {
 		return out, nil
 	case resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER:
 		return nil, nil
+	case resourcev1.AlertRule_CONDITION_OWNER_DNS_STALE:
+		if s.e.OwnerDNS == nil {
+			return nil, nil
+		}
+		domains, err := s.e.OwnerDNS(ctx)
+		var out []finding
+		for _, domain := range domains {
+			out = append(out, finding{thing: "owner-dns:" + domain, verdict: holds, title: domain + "'s DNS needs attention", detail: "Open Traffic path to check its records.", subjectID: domain, subjectName: domain, path: trafficPathOf(domain)})
+		}
+		return out, err
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED:
 		return s.movesStalled(ctx)
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:

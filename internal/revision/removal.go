@@ -412,6 +412,12 @@ func (e *Engine) RemoveServer(ctx context.Context, r RemoveServer, by By) (*Plan
 func removalEdit(it item, server, apps, moveTo string, compromised bool) Edit {
 	left := slices.DeleteFunc(slices.Clone(it.placed), func(s string) bool { return s == server })
 	edit := Edit{Ref: it.ref, Spec: it.current, Servers: left, Forget: true}
+	if rt, ok := it.current.(*resourcev1.Route); ok && rt.GetFleet().GetOwnerDns() {
+		next := proto.CloneOf(rt)
+		next.Fleet.Leaving = slices.DeleteFunc(next.Fleet.Leaving, func(l *resourcev1.RouteFleetLeaving) bool { return l.GetServerId() == server })
+		next.Fleet.Awaiting = slices.DeleteFunc(next.Fleet.Awaiting, func(id string) bool { return id == server })
+		edit.Spec = next
+	}
 	if _, replica := it.current.(*resourcev1.PostgresReplica); replica {
 		edit.Spec = nil
 		return edit

@@ -486,6 +486,7 @@ message Draining {}
 
 // Hello introduces the agent at the start of a stream.
 message Hello {
+  bool answers_challenges = 780;
   DrainCapabilities drains = 770;
   // True when the agent keeps the port paths of links whose database runs on
   // another server (MeshDesired.port_paths), with their readers, bindings and
@@ -1117,6 +1118,7 @@ message Call {
   google.protobuf.Duration timeout = 2;
   // What to do.
   oneof call {
+    PutChallengeCall put_challenge = 780;
     // Compare resources with what the server has, and judge each step.
     PlanCall plan = 3;
     // Replace the server's desired preview allocations (ADR 0139).
@@ -5025,4 +5027,14 @@ message DrainGrant {
   repeated DesiredResource desired = 1;
   int64 expires = 2;
   repeated string control_addresses = 3;
+}
+
+// PutChallengeCall installs one public HTTP-01 answer. The call ID on its
+// stream identifies the generation acknowledged by the result.
+message PutChallengeCall {
+  string domain = 1;
+  string token = 2;
+  string key_authorization = 3;
+  google.protobuf.Timestamp expires_at = 4;
+  bool remove = 5;
 }

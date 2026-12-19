@@ -8,12 +8,15 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
 	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/agentapi"
+	"github.com/dockwell/dockwell/internal/control/certificates"
+	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/control/fleetingress"
 	"github.com/dockwell/dockwell/internal/control/health"
 	meshcontrol "github.com/dockwell/dockwell/internal/control/mesh"
@@ -248,4 +251,61 @@ func (f *fleetIngress) probeUpgrade(ctx context.Context, server, domain string, 
 		}
 	}
 	return true
+}
+
+func (f *fleetIngress) ownerDNS(cfg *Config) {
+	reader, agents := cfg.publisher.Delegation, cfg.Agents
+	o := &fleetingress.OwnerDNS{KeysConfirmed: revision.KeysConfirmed, Records: f.records, Servers: f.view.Servers, Read: func(ctx context.Context, domain string) (map[string]uint32, bool) {
+		return dnsproviders.ReadOwnerDNS(ctx, reader, domain)
+	}}
+	f.view.AnswersChallenges = func(id string) bool { s, ok := agents.Session(id); return ok && s.AnswersChallenges() }
+	f.view.Owner = o
+	if m := cfg.certificates; m != nil {
+		o.Certificate = m.OwnerCertificate
+		m.HTTP01 = &certificates.HTTP01{Fresh: o.Fresh, IPv6: f.records.IPv6, Put: func(ctx context.Context, id string, put *agentv1.PutChallengeCall) error {
+			if s, ok := agents.Session(id); ok {
+				return s.PutChallenge(ctx, put)
+			}
+			return resource.ErrNotConnected
+		}}
+		o.Ready = m.HTTP01.Ready
+		o.Refresh = m.HTTP01.Refresh
+	}
+	cfg.Changes.SetOwnerDNSIngress(func(id string) (string, []string, bool) {
+		for _, s := range f.view.Servers() {
+			if s.GetId() == id {
+				var ips []string
+				for _, a := range f.records.Addresses()[id] {
+					ips = append(ips, a.String())
+				}
+				return s.GetName(), ips, f.view.MeshRunning()[id]
+			}
+		}
+		return id, nil, false
+	})
+}
+
+// RemovalNotes warns only about records still directing visitors to this server.
+func ownerRemovalNotes(ctx context.Context, o *fleetingress.OwnerDNS, id string) ([]revision.Note, error) {
+	routes, err := o.Routes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var notes []revision.Note
+	for _, r := range routes {
+		if !slices.Contains(r.Servers, id) {
+			continue
+		}
+		path, _, _, err := o.Check(ctx, r, fleetingress.Scheduled)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range o.Records.Addresses()[id] {
+			ip := a.String()
+			if slices.Contains(path.Seen, ip) {
+				notes = append(notes, revision.Note{Reason: "owner_dns_remove", Names: []string{r.Domain, ip}, Message: "Remove " + ip + " from " + r.Domain + "'s DNS first, or visitors sent there get no answer"})
+			}
+		}
+	}
+	return notes, nil
 }

@@ -1580,6 +1580,8 @@ export function alertTitle(
       if (a.variant === "dns_move_other_gap")
         return i18n._(msg`Public DNS sends ${subject}'s visitors to nameservers that don't answer for it`);
       return i18n._(msg`${where} doesn't answer for ${subject}`);
+    case AlertRule_Condition.OWNER_DNS_STALE:
+      return i18n._(msg`${subject}'s DNS needs attention`);
     case AlertRule_Condition.DNS_MOVE_PARTIAL:
       return server
         ? i18n._(msg`${where} doesn't answer for ${subject} on ${server}`)

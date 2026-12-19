@@ -593,6 +593,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.fleetIngress != nil && cfg.publisher != nil {
 		cfg.fleetIngress.records.Recorder = cfg.publisher
+		cfg.fleetIngress.ownerDNS(&cfg)
 	}
 	var cloudManager *provision.Manager
 	if cfg.Store != nil && cfg.Secrets != nil && cfg.Changes != nil && cfg.Identity != nil && cfg.Fleet != nil && cfg.Agents != nil {
@@ -743,6 +744,7 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Changes != nil && cfg.Agents != nil && cfg.Store != nil && cfg.Fleet != nil && cfg.fleetIngress != nil {
 		agents, view := cfg.Agents, cfg.fleetIngress.view
 		s.returns = &domains.Returns{
+			Owner: view.Owner, Answers: view.AnswersChallenges,
 			DB: cfg.Store, Decoder: cfg.fleetIngress.records.Decoder, Engine: cfg.Changes, Logger: cfg.Logger, OnConnect: agents.OnConnect, Mesh: view.MeshRunning,
 			Ready: func(server string) bool {
 				session, ok := agents.Session(server)
@@ -898,7 +900,15 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			firewallHandler.SetProxyPorts(cfg.Changes.FirewallProxyPorts)
 		}
 		if cfg.certificates != nil {
-			ch.SetRemovalNotes(cfg.certificates.RemovalNotes)
+			ch.WakeCertificates = cfg.certificates.Wake
+			ch.SetRemovalNotes(func(ctx context.Context, id, name string) ([]revision.Note, error) {
+				notes, err := cfg.certificates.RemovalNotes(ctx, id, name)
+				if err != nil || cfg.fleetIngress == nil || cfg.fleetIngress.view.Owner == nil {
+					return notes, err
+				}
+				extra, err := ownerRemovalNotes(ctx, cfg.fleetIngress.view.Owner, id)
+				return append(notes, extra...), err
+			})
 		}
 		handle(dockwellv1connect.NewChangeServiceHandler(ch, opts...))
 		own := containers.New(cfg.Agents, ch, cfg.Store, cfg.Logger)
@@ -1272,6 +1282,9 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			}
 		}
 		if f := cfg.fleetIngress; f != nil {
+			if f.view.Owner != nil {
+				(*alertsOut).OwnerDNS = f.view.Owner.Problems
+			}
 			(*alertsOut).FleetRecords = func(context.Context) []alerts.RecordsTrouble {
 				var out []alerts.RecordsTrouble
 				for _, t := range f.records.Troubles() {

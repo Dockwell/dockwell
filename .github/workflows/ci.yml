@@ -916,7 +916,10 @@ jobs:
           echo "DOCKWELL_TEST_PEBBLE=$RUNNER_TEMP/ingress-tools" >> "$GITHUB_ENV"
       - name: Tests against Caddy
         if: steps.pick.outputs.run == 'true'
-        run: go test -timeout 25m -race -run 'OnRealCaddy' -v ./internal/ingress/... ./internal/website/...
+        run: |
+          set -o pipefail
+          go test -timeout 25m -race -run 'OnRealCaddy' -v ./internal/ingress/... ./internal/website/... ./internal/control/certificates | tee "$RUNNER_TEMP/caddy.out"
+          grep -q '^--- PASS: TestFleetHTTP01OnEveryIngressOnRealCaddy ' "$RUNNER_TEMP/caddy.out"
 
   docker-e2e:
     name: Service end to end on Docker

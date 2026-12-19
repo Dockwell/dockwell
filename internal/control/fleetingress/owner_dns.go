@@ -1,0 +1,441 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package fleetingress
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"slices"
+	"sync"
+	"time"
+
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/resource/certificate"
+	"github.com/dockwell/dockwell/internal/store"
+)
+
+// OwnerDNS shares one reading between a certificate try, Traffic path and
+// automatic departures. Striped locks bound the coordination state even as
+// domains come and go. No database transaction waits on DNS or an agent.
+type OwnerDNS struct {
+	KeysConfirmed func(context.Context, *store.Tx) (map[string]map[string]bool, error)
+	Records       *Records
+	Servers       func() []*dockwellv1.Server
+	Read          func(context.Context, string) (map[string]uint32, bool)
+	Certificate   func(context.Context, string) (*dockwellv1.TrafficCertificateRenewal, error)
+	Ready         func(string, string) bool
+	Refresh       func(context.Context, string, string)
+	locks         [32]sync.Mutex
+}
+
+// OwnerRoute groups all ingress placements for one name, including departures.
+type OwnerRoute struct {
+	Domain  string
+	Servers []string
+	Leaving map[string]bool
+}
+
+// Routes collects owner-kept domains from the current route revisions.
+func (o *OwnerDNS) Routes(ctx context.Context) (map[string]*OwnerRoute, error) {
+	routes, err := ReadRoutes(ctx, o.Records.DB, o.Records.Decoder)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]*OwnerRoute{}
+	for i := range routes {
+		r := &routes[i]
+		if !r.OwnerDNS {
+			continue
+		}
+		d := out[r.Domain]
+		if d == nil {
+			d = &OwnerRoute{Domain: r.Domain, Leaving: map[string]bool{}}
+			out[r.Domain] = d
+		}
+		for _, s := range r.Ingress {
+			if !slices.Contains(d.Servers, s) {
+				d.Servers = append(d.Servers, s)
+			}
+		}
+		for _, id := range r.Leaving {
+			d.Leaving[id] = true
+		}
+	}
+	return out, nil
+}
+
+// Fresh checks public DNS for a certificate attempt regardless of the schedule.
+func (o *OwnerDNS) Fresh(ctx context.Context, domain string) (*dockwellv1.TrafficOwnerDns, error) {
+	routes, err := o.Routes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if routes[domain] == nil {
+		return nil, errors.New("this domain no longer uses owner-kept records")
+	}
+	path, _, _, err := o.Check(ctx, routes[domain], CertificateTry)
+	return path, err
+}
+
+// CheckReason selects the interval between DNS reads.
+type CheckReason int
+
+// The scheduler, panel and certificate worker share one clock per name.
+const (
+	Scheduled CheckReason = iota
+	TrafficOpen
+	CheckAgain
+	CertificateTry
+)
+
+// Check refreshes a reading when due and derives the records and departure times.
+func (o *OwnerDNS) Check(ctx context.Context, r *OwnerRoute, reason CheckReason) (*dockwellv1.TrafficOwnerDns, *dockwellv1.TrafficCertificateRenewal, store.OwnerDNS, error) {
+	// Stream calls can take seconds. A GET sees only completed acknowledgements
+	// and can still read the domain while a join is in flight.
+	if (reason == Scheduled || reason == CheckAgain) && o.Refresh != nil {
+		for _, id := range r.Servers {
+			o.Refresh(ctx, r.Domain, id)
+		}
+	}
+	var d store.OwnerDNS
+	var hash uint32
+	for i := range len(r.Domain) {
+		hash = hash*31 + uint32(r.Domain[i])
+	}
+	lock := &o.locks[hash%uint32(len(o.locks))]
+	lock.Lock()
+	defer lock.Unlock()
+	now := o.Records.now()
+	var keys map[string]map[string]bool
+	err := o.Records.DB.View(ctx, func(tx *store.Tx) error {
+		var err error
+		if d, err = tx.OwnerDNS(ctx, r.Domain); err != nil {
+			return err
+		}
+		keys, err = o.KeysConfirmed(ctx, tx)
+		return err
+	})
+	if err != nil {
+		return nil, nil, d, err
+	}
+	renewal := &dockwellv1.TrafficCertificateRenewal{Proof: dockwellv1.CertificateProof_CERTIFICATE_PROOF_HTTP_ON_EVERY_INGRESS}
+	if o.Certificate != nil {
+		renewal, err = o.Certificate(ctx, r.Domain)
+		if err != nil {
+			return nil, nil, d, err
+		}
+	}
+	var servers []*dockwellv1.OwnerDnsServer
+	complete := map[string]bool{}
+	assigned := map[string]string{}
+	addrs := o.Records.Addresses()
+	for _, srv := range o.Servers() {
+		id := srv.GetId()
+		if !slices.Contains(r.Servers, id) {
+			continue
+		}
+		s := &dockwellv1.OwnerDnsServer{ServerId: id, Name: srv.GetName(), Leaving: r.Leaving[id], WaitingForKey: !keys[id][certificate.FleetHolder(r.Domain)]}
+		if reason != CertificateTry && o.Ready != nil {
+			s.GettingReady = !o.Ready(r.Domain, id)
+		}
+		for _, a := range addrs[id] {
+			ip := a.Unmap().String()
+			s.Addresses = append(s.Addresses, ip)
+			assigned[ip] = id
+			family := IPv4
+			if a.Is6() {
+				family = IPv6
+			}
+			if ok, known := o.Records.FamilyStanding(id, r.Domain, family); renewal.ExpiresAt != nil && known && !ok {
+				s.Failing = append(s.Failing, a.String())
+			}
+		}
+		// A disconnected hub can lose the NAT address while retaining an
+		// interface address. Only a connected, complete pair rules that out.
+		if s.Leaving && srv.GetConnection() == dockwellv1.Connection_CONNECTION_CONNECTED {
+			n := srv.GetNetwork()
+			complete[id] = slices.Contains(s.Addresses, n.GetIpv4().GetAddress()) && slices.Contains(s.Addresses, n.GetIpv6().GetAddress())
+		}
+		servers = append(servers, s)
+	}
+	interval := 5 * time.Minute
+	if d.Blind == 0 && reason == Scheduled && d.State == int32(dockwellv1.OwnerDnsState_OWNER_DNS_STATE_MATCHES) {
+		interval = time.Hour
+	}
+	if len(r.Leaving) > 0 {
+		interval = time.Minute
+	}
+	if reason == CheckAgain {
+		interval = 10 * time.Second
+	}
+	read := reason == CertificateTry || d.Checked == 0 || now.Sub(time.UnixMilli(d.Checked)) >= interval
+	var expired []string
+	if read {
+		seen, ok := o.Read(ctx, r.Domain)
+		if ctx.Err() != nil {
+			return nil, nil, d, ctx.Err()
+		}
+		expired = observe(&d, assigned, r.Leaving, seen, ok, now)
+	}
+	// A reconnect can identify a previously foreign address even between
+	// DNS reads. Losing the live assignment must never erase that link.
+	changed := false
+	for ip, id := range assigned {
+		if a, ok := d.Addresses[ip]; ok && a.ServerID != id {
+			a.ServerID = id
+			d.Addresses[ip] = a
+			changed = true
+		}
+	}
+	for _, s := range servers {
+		if s.Leaving {
+			if end := stopTime(&d, s.ServerId, complete[s.ServerId]); !end.IsZero() {
+				s.StopsAt = timestamppb.New(end)
+			}
+		}
+	}
+	wasSeen := d.Ever
+	path := ownerPath(&d, servers, now)
+	path.Ipv6Unchecked = o.Records.IPv6 != nil && !o.Records.IPv6() && slices.ContainsFunc(path.Seen, func(ip string) bool { a, _ := netip.ParseAddr(ip); return a.Is6() })
+	if read || changed || wasSeen != d.Ever || int32(path.State) != d.State {
+		if int32(path.State) != d.State {
+			if !needsRecords(path.State) || !needsRecords(dockwellv1.OwnerDnsState(d.State)) {
+				d.Since = now.UnixMilli()
+			}
+			d.State = int32(path.State)
+		}
+		err = o.Records.DB.Update(ctx, func(tx *store.Tx) error {
+			for _, ip := range expired {
+				if err := tx.DeleteOwnerAddress(ctx, r.Domain, ip); err != nil {
+					return err
+				}
+			}
+			return tx.PutOwnerDNS(ctx, r.Domain, d)
+		})
+	}
+	return path, renewal, d, err
+}
+
+func observe(d *store.OwnerDNS, assigned map[string]string, leaving map[string]bool, seen map[string]uint32, ok bool, now time.Time) []string {
+	ms := now.UnixMilli()
+	d.Checked = ms
+	if !ok && d.Blind == 0 {
+		d.Blind = ms
+	}
+	interrupted := d.Blind > 0 && now.Sub(time.UnixMilli(d.Blind)) > 2*time.Minute
+	for ip := range assigned {
+		if _, has := d.Addresses[ip]; !has {
+			d.Addresses[ip] = store.OwnerAddress{Family: ipFamily(ip)}
+		}
+	}
+	for ip, ttl := range seen {
+		a := d.Addresses[ip]
+		a.Family = ipFamily(ip)
+		if a.First == 0 {
+			a.First = ms
+		}
+		a.TTL = max(a.TTL, ttl)
+		a.Absent = 0
+		a.Last = ms
+		if ok {
+			a.InReading = true
+		}
+		d.Addresses[ip] = a
+	}
+	var expired []string
+	for ip, a := range d.Addresses {
+		if _, found := seen[ip]; found {
+			continue
+		}
+		// A departing server's observed addresses still govern its wait
+		// when the hub is empty, even after a long blind stretch.
+		waiting := leaving[a.ServerID] && a.First != 0
+		if assigned[ip] == "" && !waiting && now.Sub(time.UnixMilli(a.Last)) > max(48*time.Hour, time.Duration(a.TTL)*time.Second) {
+			delete(d.Addresses, ip)
+			expired = append(expired, ip)
+			continue
+		}
+		if ok {
+			a.InReading = false
+		}
+		if interrupted {
+			a.Absent = 0
+		}
+		if ok && a.Absent == 0 {
+			a.Absent = ms
+		}
+		d.Addresses[ip] = a
+	}
+	if ok {
+		d.Conclusive = ms
+		d.Blind = 0
+	}
+	return expired
+}
+
+func ipFamily(ip string) int {
+	a, _ := netip.ParseAddr(ip)
+	if a.Is6() {
+		return 6
+	}
+	return 4
+}
+
+func stopTime(d *store.OwnerDNS, server string, complete bool) time.Time {
+	var until time.Time
+	for _, a := range d.Addresses {
+		if a.ServerID != server || a.First == 0 {
+			continue
+		}
+		if a.Absent == 0 {
+			return time.Time{}
+		}
+		wait := 48 * time.Hour
+		if a.TTL != 0 {
+			wait = time.Duration(max(60, a.TTL)) * time.Second
+		}
+		if t := time.UnixMilli(a.Absent).Add(wait); t.After(until) {
+			until = t
+		}
+	}
+	// Without a published address, absence only counts if both current
+	// addresses are known. Otherwise wait for the server to report.
+	if until.IsZero() && complete && d.Conclusive != 0 && d.Blind == 0 {
+		return time.UnixMilli(d.Conclusive)
+	}
+	return until
+}
+
+func minBlindTime(d *store.OwnerDNS) int64 {
+	if d.Conclusive != 0 {
+		return d.Conclusive
+	}
+	return d.Blind
+}
+
+func ownerPath(d *store.OwnerDNS, servers []*dockwellv1.OwnerDnsServer, now time.Time) *dockwellv1.TrafficOwnerDns {
+	p := &dockwellv1.TrafficOwnerDns{Servers: servers}
+	if d.Conclusive != 0 {
+		p.CheckedAt = timestamppb.New(time.UnixMilli(d.Conclusive))
+	}
+	for ip, a := range d.Addresses {
+		if d.Conclusive != 0 && a.InReading {
+			p.Seen = append(p.Seen, ip)
+		}
+	}
+	slices.Sort(p.Seen)
+	route := map[string]bool{}
+	for _, s := range servers {
+		if s.WaitingForKey {
+			continue
+		}
+		for _, ip := range s.Addresses {
+			route[ip] = true
+			if s.Leaving || s.GettingReady || slices.Contains(s.Failing, ip) {
+				continue
+			}
+			typ := "A"
+			if ipFamily(ip) == 6 {
+				typ = "AAAA"
+			}
+			p.Records = append(p.Records, &dockwellv1.TrafficRecord{Type: typ, Address: ip, ServerId: s.ServerId, ServerName: s.Name})
+			if !slices.Contains(p.Seen, ip) && !slices.Contains(p.Missing, s.Name) {
+				p.Missing = append(p.Missing, s.Name)
+			}
+		}
+	}
+	anyRoute, failing := false, false
+	for _, ip := range p.Seen {
+		if !route[ip] {
+			p.Stale = append(p.Stale, ip)
+		} else {
+			anyRoute = true
+			d.Ever = true
+		}
+		for _, s := range servers {
+			if slices.Contains(s.Failing, ip) {
+				failing = true
+			}
+		}
+	}
+	switch {
+	case d.Blind != 0 && now.Sub(time.UnixMilli(minBlindTime(d))) >= 10*time.Minute:
+		p.State = dockwellv1.OwnerDnsState_OWNER_DNS_STATE_CANT_TELL
+	case !anyRoute && d.Ever:
+		p.State = dockwellv1.OwnerDnsState_OWNER_DNS_STATE_GONE
+	case !anyRoute:
+		p.State = dockwellv1.OwnerDnsState_OWNER_DNS_STATE_NOT_YET_SEEN
+	case len(p.Stale) != 0 || failing:
+		p.State = dockwellv1.OwnerDnsState_OWNER_DNS_STATE_STALE
+	case len(p.Missing) != 0:
+		p.State = dockwellv1.OwnerDnsState_OWNER_DNS_STATE_MISSING
+	default:
+		p.State = dockwellv1.OwnerDnsState_OWNER_DNS_STATE_MATCHES
+	}
+	return p
+}
+
+// Problems evaluates persisted clocks even if nobody has Traffic path open.
+func (o *OwnerDNS) Problems(ctx context.Context) ([]string, error) {
+	var unused map[string]int64
+	if err := o.Records.DB.View(ctx, func(tx *store.Tx) error {
+		var err error
+		unused, err = tx.OwnerDNSReadings(ctx)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	routes, err := o.Routes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for domain := range routes {
+		delete(unused, domain)
+	}
+	if len(unused) > 0 {
+		if err := o.Records.DB.Update(ctx, func(tx *store.Tx) error {
+			for domain, checked := range unused {
+				if err := tx.DeleteOwnerDNS(ctx, domain, checked); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+	var out []string
+	for _, r := range routes {
+		path, renewal, d, err := o.Check(ctx, r, Scheduled)
+		if err != nil {
+			return nil, err
+		}
+		if ownerAlert(path.State, time.UnixMilli(d.Since), renewal, o.Records.now()) {
+			out = append(out, r.Domain)
+		}
+	}
+	return out, nil
+}
+
+func needsRecords(state dockwellv1.OwnerDnsState) bool {
+	return state == dockwellv1.OwnerDnsState_OWNER_DNS_STATE_STALE || state == dockwellv1.OwnerDnsState_OWNER_DNS_STATE_MISSING
+}
+
+func ownerAlert(state dockwellv1.OwnerDnsState, since time.Time, renewal *dockwellv1.TrafficCertificateRenewal, now time.Time) bool {
+	if renewal.GetWaitingOn() != nil && renewal.GetExpiresAt() != nil && !renewal.GetExpiresAt().AsTime().After(now.Add(14*24*time.Hour)) {
+		return true
+	}
+	switch state {
+	case dockwellv1.OwnerDnsState_OWNER_DNS_STATE_GONE:
+		return true
+	case dockwellv1.OwnerDnsState_OWNER_DNS_STATE_STALE, dockwellv1.OwnerDnsState_OWNER_DNS_STATE_MISSING:
+		return now.Sub(since) >= 30*time.Minute
+	case dockwellv1.OwnerDnsState_OWNER_DNS_STATE_CANT_TELL:
+		return now.Sub(since) >= 6*time.Hour
+	default:
+		return false
+	}
+}

@@ -299,6 +299,7 @@ export function AlertActions({ alert, size = "sm" }: { alert: Alert; size?: "sm"
       break;
     case Condition.DNS_MOVE_STALLED:
     case Condition.DNS_MOVE_COVERAGE:
+    case Condition.OWNER_DNS_STALE:
     case Condition.DNS_MOVE_PARTIAL:
       actions = alert.subjectId
         ? alert.subjectId.startsWith("dmb_")

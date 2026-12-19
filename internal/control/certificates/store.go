@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/store"
 )
 
@@ -62,6 +63,9 @@ type issued struct {
 
 // held is where one holder's certificate stands: nothing secret.
 type held struct {
+	Proof     string                      `json:"proof,omitempty"`
+	WaitingOn *dockwellv1.CertificateWait `json:"waiting_address,omitempty"`
+	Unchecked []string                    `json:"unchecked_addresses,omitempty"`
 	// Gen is the generation of what's issued, which its sealing is bound to.
 	Gen   int      `json:"gen,omitempty"`
 	Names []string `json:"names,omitempty"`
@@ -170,6 +174,12 @@ func putJSON(ctx context.Context, tx *store.Tx, key string, v any) error {
 func states(ctx context.Context, tx *store.Tx) (map[string]*held, error) {
 	out := map[string]*held{}
 	err := getJSON(ctx, tx, stateSetting, &out)
+	// Before owner-kept records, every stored generation used DNS-01.
+	for _, s := range out {
+		if s != nil && s.Gen > 0 && s.Proof == "" {
+			s.Proof = "dns"
+		}
+	}
 	return out, err
 }
 
