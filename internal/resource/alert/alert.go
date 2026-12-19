@@ -296,6 +296,8 @@ func Word(c resourcev1.AlertRule_Condition) string {
 		return "a DNS move that stalls"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:
 		return "a provider that stops answering during a DNS move"
+	case resourcev1.AlertRule_CONDITION_OWNER_DNS_STALE:
+		return "owner-kept DNS records that need attention"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL:
 		return "a provider that answers in part during a DNS move"
 	default:
@@ -351,6 +353,8 @@ func Title(r *resourcev1.AlertRule) string {
 		return "DNS move stalled"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:
 		return "DNS provider stopped answering"
+	case resourcev1.AlertRule_CONDITION_OWNER_DNS_STALE:
+		return "DNS records need attention"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL:
 		return "DNS provider answers in part"
 	default:
@@ -407,6 +411,8 @@ func Expression(r *resourcev1.AlertRule) string {
 		return "dns.move.waiting_on != none"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:
 		return "dns.move.provider.answers == none"
+	case resourcev1.AlertRule_CONDITION_OWNER_DNS_STALE:
+		return "dns.owner.stale"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL:
 		return "dns.move.provider.answers == some"
 	default:
@@ -472,6 +478,7 @@ func Defaults() []Default {
 		// Visitors sent where no nameserver answers get nothing: critical. One
 		// nameserver of several, or one server's address, is a warning (A4).
 		{"dns-move-coverage", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE, Duration: FormatDuration(DNSMoveGapFor), Severity: critical, Repeat: "4h"}},
+		{"owner-dns-stale", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_OWNER_DNS_STALE, Severity: warning, Repeat: "24h"}},
 		{"dns-move-partial", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL, Duration: FormatDuration(DNSMovePartialFor), Severity: warning, Repeat: "24h"}},
 	}
 	return slices.Clip(rules)

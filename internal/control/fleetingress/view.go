@@ -13,10 +13,12 @@ import (
 
 // View is what a domain's traffic path reads of fleet ingress (ADR 0120).
 type View struct {
-	Keeper  *Keeper
-	Records *Records
-	Servers func() []*dockwellv1.Server
-	Health  Health
+	AnswersChallenges func(string) bool
+	Owner             *OwnerDNS
+	Keeper            *Keeper
+	Records           *Records
+	Servers           func() []*dockwellv1.Server
+	Health            Health
 }
 
 // MeshRunning says which servers' private network runs.

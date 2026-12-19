@@ -69,10 +69,12 @@ type Handler struct {
 		Plan(context.Context, *dockwellv1.PlanServerMeshRequest, revision.By) (*revision.Plan, error)
 	}
 
-	engine *revision.Engine
-	auth   *auth.Service
-	db     *store.DB
-	logger *slog.Logger
+	// WakeCertificates delivers a freshly approved key on the manager's next pass.
+	WakeCertificates func()
+	engine           *revision.Engine
+	auth             *auth.Service
+	db               *store.DB
+	logger           *slog.Logger
 
 	mu sync.Mutex
 	// appliedIn is the session each change to who reaches a server was applied
@@ -245,6 +247,7 @@ func (h *Handler) ProposeChange(ctx context.Context, req *connect.Request[dockwe
 // words for, as a project it brings to life with an ID its services take, and
 // what the plan should say beside its steps.
 type Also struct {
+	SendCertificate      string
 	SummaryMessage       *dockwellv1.ChangeSummary
 	ClientSummaryMessage *dockwellv1.ChangeSummary
 	// ExternalAccess permits managed rule names in SetDatabaseExternalAccess.
@@ -450,7 +453,7 @@ func (h *Handler) proposeAlso(ctx context.Context, who revision.By, summary stri
 		summary = changesummary.English(also.SummaryMessage)
 	}
 	plan, err := h.engine.Propose(ctx, revision.Proposal{
-		Summary: summary, SummaryMessage: also.SummaryMessage, ClientSummaryMessage: also.ClientSummaryMessage, ClientSummaryRefs: clientSummaryRefs,
+		SendCertificate: also.SendCertificate, Summary: summary, SummaryMessage: also.SummaryMessage, ClientSummaryMessage: also.ClientSummaryMessage, ClientSummaryRefs: clientSummaryRefs,
 		Actor: who.Actor, Via: who.Via, Edits: slices.Concat(also.Edits, edits), Notes: also.Notes, IfNothing: also.IfNothing, Intent: also.Intent,
 		SkipBackup: also.SkipBackup, BackUp: also.BackUp, BackUpOne: also.BackUpOne, Empties: also.Empties, Records: also.Records,
 	})
@@ -874,6 +877,8 @@ func (h *Handler) ApplyChange(ctx context.Context, req *connect.Request[dockwell
 	if r.State == store.ChangePlanned && len(pairs) > 0 {
 		if err := h.db.Update(context.WithoutCancel(ctx), func(tx *store.Tx) error { return revision.ConfirmKeys(ctx, tx, pairs) }); err != nil {
 			h.logger.ErrorContext(ctx, "can't keep which servers may have which certificates' keys; apply the change's plan again to send them", slog.String("change", r.ID), slog.String("error", err.Error()))
+		} else if r.Plan.SendCertificate != "" && h.WakeCertificates != nil {
+			h.WakeCertificates()
 		}
 	}
 	c, err := h.change(ctx, r.ID)

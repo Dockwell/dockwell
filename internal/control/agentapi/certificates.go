@@ -58,3 +58,19 @@ func (s *Session) PutCertificates(ctx context.Context, certs []Certificate) (int
 	}
 	return int(r.GetPutCertificates().GetLoaded()), nil
 }
+
+// AnswersChallenges reports support for token-scoped HTTP-01 routes.
+func (s *Session) AnswersChallenges() bool { return s.answersChallenges }
+
+// PutChallenge waits for the result of this exact call on this stream.
+func (s *Session) PutChallenge(ctx context.Context, put *agentv1.PutChallengeCall) error {
+	ctx, cancel := context.WithTimeout(ctx, putTimeout)
+	defer cancel()
+	_, err := s.call(ctx, &agentv1.Call{Call: &agentv1.Call_PutChallenge{PutChallenge: put}}, putTimeout, func(on *Session) error {
+		if !on.AnswersChallenges() {
+			return ErrOlderAgent
+		}
+		return nil
+	})
+	return err
+}

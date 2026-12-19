@@ -151,9 +151,11 @@ type Caddy struct {
 	FleetHealthPort         int
 	fleetPort               atomic.Int32
 
-	previewMu     sync.Mutex
-	previewLast   ingress.PreviewTraffic
-	previewActive map[string]bool
+	challengeMu    sync.Mutex
+	challengeTimer *time.Timer
+	previewMu      sync.Mutex
+	previewLast    ingress.PreviewTraffic
+	previewActive  map[string]bool
 
 	// AdminWait bounds one call of the admin API. Zero means adminWait.
 	AdminWait time.Duration
@@ -1737,6 +1739,7 @@ func (c *Caddy) Start(ctx context.Context, panel *ingress.PanelSite, plainOnly b
 		if err == nil {
 			c.keepRunning(wait)
 			if servers, _, up, err := c.readServers(wait); err == nil && up {
+				c.sweepChallenges(wait)
 				c.sweepFleetFiles(servers)
 			}
 			return nil
@@ -1983,6 +1986,8 @@ func routesIn(servers map[string]json.RawMessage) (all, others []json.RawMessage
 	for _, raw := range plain {
 		id := routeID(raw)
 		switch {
+		case strings.HasPrefix(id, challengePrefix), id == challengeFallback:
+			others = append(others, raw)
 		case strings.HasPrefix(id, derivedPrefix), isGeneration(id):
 		case strings.HasPrefix(id, "dockwell."):
 			all = append(all, raw)
@@ -2689,6 +2694,7 @@ func (c *Caddy) editServers(servers map[string]json.RawMessage, edit func([]json
 	if plain, err = withSpellings(plain, plainSpellingsID); err != nil {
 		return err
 	}
+	plain = challengesFirst(plain)
 	if len(plain) == 0 && len(c.HTTPListen) == 0 {
 		delete(servers, httpServerName)
 		return nil

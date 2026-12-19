@@ -132,12 +132,13 @@ type DelegationResult struct {
 // AuthoritativeAnswer is a direct non-recursive (RD=0) answer from one
 // authoritative nameserver for a domain and record type (A or AAAA).
 type AuthoritativeAnswer struct {
-	Nameserver    string   `json:"nameserver"`
-	Name          string   `json:"name"`
-	Type          string   `json:"type"`
-	Authoritative bool     `json:"authoritative"`
-	RCode         int      `json:"rcode"`
-	Addresses     []string `json:"addresses,omitempty"`
+	Nameserver    string            `json:"nameserver"`
+	Name          string            `json:"name"`
+	Type          string            `json:"type"`
+	Authoritative bool              `json:"authoritative"`
+	RCode         int               `json:"rcode"`
+	TTLs          map[string]uint32 `json:"ttls,omitempty"`
+	Addresses     []string          `json:"addresses,omitempty"`
 }
 
 // DelegationReader reads public DNS delegation (both recursive and parent-side
@@ -680,6 +681,7 @@ func (r *PublicDelegationReader) AuthoritativeLookup(ctx context.Context, namese
 		}
 		out.Authoritative = msg.Authoritative
 		out.RCode = int(msg.RCode)
+		out.TTLs = addressTTLs(msg, host, qtype)
 		out.Addresses = extractAddresses(msg, host, qtype)
 		return out, nil
 	}

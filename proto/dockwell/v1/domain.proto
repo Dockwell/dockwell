@@ -1242,6 +1242,11 @@ message PreviewTestAddressResponse {
 
 // PlanFleetDomainRequest names a domain and whether to serve it from every server.
 message PlanFleetDomainRequest {
+  // Require the automatic choice to be owner-kept records.
+  bool owner_dns = 780;
+  // Server IDs for the two separate reviewed actions.
+  string stop_leaving = 781;
+  string send_certificate = 782;
   // The domain, such as "app.example.com".
   string domain = 1;
   // True serves it from every server as ingress; false takes it back to the one
@@ -1269,6 +1274,7 @@ message PlanFleetDomainResponse {
 
 // GetTrafficPathRequest names a domain.
 message GetTrafficPathRequest {
+  bool check_owner_dns = 780;
   // The domain, such as "app.example.com".
   string domain = 1;
   // Force an immediate fresh delegation and authoritative-nameserver check
@@ -1311,6 +1317,7 @@ message ListTrafficPathsResponse {
 // TrafficPath is how a request for a fleet domain travels, in four steps: DNS,
 // ingress, route and replica (ADR 0120).
 message TrafficPath {
+  TrafficOwnerDns owner_dns = 781;
   string domain = 1;
   // How clients find an ingress server.
   TrafficEntry entry = 2;
@@ -1351,9 +1358,27 @@ message TrafficPath {
   bool dns_work_held = 780;
 }
 
-// TrafficCertificateRenewal says which DNS provider renews a released fleet
-// domain's HTTPS certificate by DNS-01, and whether public DNS agrees (ADR 0138).
+// CertificateWait identifies the public address holding up a fleet renewal.
+message CertificateWait {
+  // Kind distinguishes a foreign address, a missing acknowledgement and a bad HTTP answer.
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_UNKNOWN_ADDRESS = 1;
+    KIND_AGENT_UNREACHABLE = 2;
+    KIND_WRONG_ANSWER = 3;
+  }
+  Kind kind = 1;
+  string server = 2;
+  string address = 3;
+}
+
+// TrafficCertificateRenewal describes the fleet certificate's proof and any
+// provider disagreement or address blocking its renewal (ADRs 0138 and 0143).
 message TrafficCertificateRenewal {
+  CertificateProof proof = 780;
+  CertificateWait waiting_on = 781;
+  // The agent answered but the control server could not connect to port 80.
+  repeated string unchecked_addresses = 782;
   // The connection the route is pinned to renew through.
   string provider = 1;
   string provider_kind = 2;
@@ -2310,4 +2335,48 @@ message TrafficForeignRecord {
   string type = 2;
   string value = 3;
   string server = 4;
+}
+
+// CertificateProof says how the control plane proves a name at renewal.
+enum CertificateProof {
+  CERTIFICATE_PROOF_UNSPECIFIED = 0;
+  CERTIFICATE_PROOF_DNS = 1;
+  CERTIFICATE_PROOF_HTTP_ON_EVERY_INGRESS = 2;
+}
+
+// OwnerDnsState compares public DNS with the servers that can serve the domain.
+enum OwnerDnsState {
+  OWNER_DNS_STATE_UNSPECIFIED = 0;
+  OWNER_DNS_STATE_CANT_TELL = 1;
+  OWNER_DNS_STATE_GONE = 2;
+  OWNER_DNS_STATE_NOT_YET_SEEN = 3;
+  OWNER_DNS_STATE_STALE = 4;
+  OWNER_DNS_STATE_MISSING = 5;
+  OWNER_DNS_STATE_MATCHES = 6;
+}
+
+// TrafficOwnerDns lists the records to set and the last conclusive public
+// reading. Stale addresses and missing servers can appear together.
+message TrafficOwnerDns {
+  OwnerDnsState state = 1;
+  repeated TrafficRecord records = 2;
+  repeated string seen = 3;
+  google.protobuf.Timestamp checked_at = 4;
+  repeated string stale = 5;
+  repeated string missing = 6;
+  repeated OwnerDnsServer servers = 7;
+  bool ipv6_unchecked = 8;
+}
+
+// OwnerDnsServer describes one ingress, including any wait for a certificate,
+// a challenge acknowledgement or the expiry of cached DNS answers.
+message OwnerDnsServer {
+  string server_id = 1;
+  string name = 2;
+  bool waiting_for_key = 3;
+  bool getting_ready = 4;
+  bool leaving = 5;
+  google.protobuf.Timestamp stops_at = 6;
+  repeated string failing = 7;
+  repeated string addresses = 8;
 }

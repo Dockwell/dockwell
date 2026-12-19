@@ -1518,6 +1518,16 @@ func (c *calls) run(ctx context.Context, call *agentv1.Call) *agentv1.CallResult
 		}
 		return &agentv1.CallResult{Result: &agentv1.CallResult_ReadPanel{ReadPanel: found}}
 	}
+	if put := call.GetPutChallenge(); put != nil {
+		proxy, ok := c.cfg.Certificates.(ingress.Challenger)
+		if !ok {
+			return callFailed(errors.New("this agent can't answer HTTP-01 challenges"))
+		}
+		if err := proxy.PutChallenge(ctx, ingress.Challenge{Domain: put.GetDomain(), Token: put.GetToken(), Answer: put.GetKeyAuthorization(), Expires: put.GetExpiresAt().AsTime(), Remove: put.GetRemove()}); err != nil {
+			return callFailed(err)
+		}
+		return &agentv1.CallResult{}
+	}
 	if put := call.GetPutCertificates(); put != nil {
 		return c.putCertificates(ctx, put)
 	}

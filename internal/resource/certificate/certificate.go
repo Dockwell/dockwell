@@ -147,6 +147,15 @@ func ZoneOf(zones []string, name string) string {
 	return best
 }
 
+// FleetZone is the most specific connected zone this project can use for
+// the domain. Planning and proof validation must agree on project scope.
+func FleetZone(p *resourcev1.DnsProvider, project, domain string) string {
+	if !dnsprovider.Serves(p, project) {
+		return ""
+	}
+	return ZoneOf(p.GetZones(), domain)
+}
+
 // RoutePublisher is the provider a route asks to write its DNS record, where
 // its way in points that record at its server or that server's tunnel.
 func RoutePublisher(r *resourcev1.Route) string {

@@ -236,6 +236,7 @@ type Agents interface {
 
 // Engine plans, applies and undoes changes.
 type Engine struct {
+	ownerDNSIngress        func(string) (string, []string, bool)
 	exportChanged          func(context.Context)
 	drainInventory         drainInventory
 	controlProbe           ControlProbe
@@ -691,6 +692,7 @@ type Note struct {
 
 // Proposal is a set of edits someone wants to make.
 type Proposal struct {
+	SendCertificate          string
 	promotionRecovery        *promotionRecovery
 	previewProvenance        *previewProvenanceMeta
 	previewTeardown          *previewTeardownPlan
@@ -826,6 +828,7 @@ type Intent struct {
 
 // Plan is what applying a change would do.
 type Plan struct {
+	SendCertificate   string                       `json:",omitempty"`
 	WaveRules         uint32                       `json:",omitempty"`
 	WaveConstraints   []*dockwellv1.WaveConstraint `json:",omitempty"`
 	PromotionRecovery *promotionRecovery           `json:",omitempty"`
@@ -1790,7 +1793,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 			return nil, err
 		}
 	}
-	plan, err := e.plan(ctx, changeID, items, false, planWith{drains: p.Drains, loss: p.LossMove, fleetMove: p.FleetMove, removal: p.Removes, rollout: p.Rollout, empties: p.Empties, unholds: slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Unholds }), reverts: reverts, rollsBackTo: p.RollsBackTo, previewProvenance: p.previewProvenance, previewTeardown: p.previewTeardown, previewDeployGuard: p.previewDeployGuard, previewShareOp: p.previewShareOp, previewStripSharedValues: p.previewStripSharedValues})
+	plan, err := e.plan(ctx, changeID, items, false, planWith{sendCertificate: p.SendCertificate, drains: p.Drains, loss: p.LossMove, fleetMove: p.FleetMove, removal: p.Removes, rollout: p.Rollout, empties: p.Empties, unholds: slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Unholds }), reverts: reverts, rollsBackTo: p.RollsBackTo, previewProvenance: p.previewProvenance, previewTeardown: p.previewTeardown, previewDeployGuard: p.previewDeployGuard, previewShareOp: p.previewShareOp, previewStripSharedValues: p.previewStripSharedValues})
 	if err != nil {
 		return nil, err
 	}
@@ -4070,6 +4073,34 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 			maps.Copy(names, more)
 		}
 	}
+	// A key approval is bound to an unchanged route, its current placement
+	// and exactly one destination. Rebuild the same step at apply time.
+	plan.SendCertificate = with.sendCertificate
+	if with.reviewed != nil {
+		plan.SendCertificate = with.reviewed.SendCertificate
+	}
+	if server := plan.SendCertificate; server != "" {
+		if len(items) != 1 || items[0].changes() || !slices.Contains(items[0].placed, server) {
+			return nil, fault.New(ErrInvalid, "the route changed. Plan the certificate delivery again")
+		}
+		it := &items[0]
+		rt, ok := it.spec.(*resourcev1.Route)
+		if !ok || !rt.GetFleet().GetOwnerDns() {
+			return nil, fault.New(ErrInvalid, "the route no longer uses owner-kept DNS")
+		}
+		a, _, err := e.keyFor(ctx, e.keys(ctx), rt, it.ref, server)
+		if err != nil {
+			return nil, err
+		}
+		if a == nil {
+			return nil, fault.New(ErrInvalid, "this server has already been approved for the certificate")
+		}
+		access[it.id] = []resource.Access{*a}
+		actions[it.id] = []resource.Action{resource.ActionUpdate}
+		plan.Servers = []ServerPlan{{Server: server, Name: names[server], Steps: []resource.Step{{Ref: it.ref, Action: resource.ActionUpdate, HostAccess: access[it.id]}}}}
+		fmt.Fprintf(fp, "deliver certificate %s|%s|%s\n", server, ref(it.ref), a.Address)
+		servers = nil
+	}
 	seenUnproxy := map[resource.Ref]bool{}
 	for _, server := range servers {
 		its := byServer[server]
@@ -4433,6 +4464,11 @@ func (e *Engine) plan(ctx context.Context, changeID string, items []item, rollba
 						a, note, err := e.keyFor(ctx, keys, rt, s.Ref, server)
 						if err != nil {
 							return nil, err
+						}
+						// A later addition awaits its own reviewed delivery. An automatic
+						// return can never grant itself a key.
+						if old, _ := it.current.(*resourcev1.Route); rt.GetFleet().GetOwnerDns() && old.GetFleet().GetOwnerDns() {
+							a = nil
 						}
 						if a != nil {
 							gained = append(gained, *a)
@@ -6906,6 +6942,13 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 	}
 	// runOne carries out one step, with mu held.
 	runOne := func(qi int, q queued) result {
+		if plan.SendCertificate != "" {
+			_, u := e.finished(c.ID, q.index, "Certificate delivery approved", q.step.Action)
+			if e.recordProgress(ctx, c.ID) {
+				e.announce(c.ID, u)
+			}
+			return result{}
+		}
 		if q.step.Provider != nil {
 			return runProvider(qi, q)
 		}

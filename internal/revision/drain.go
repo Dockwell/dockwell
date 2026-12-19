@@ -71,7 +71,7 @@ func (e *Engine) Cordon(ctx context.Context, servers []string, cordon bool, summ
 		return nil, fault.New(ErrInvalid, "name the servers, by ID")
 	}
 	var edits []Edit
-	var names, already []string
+	var names, already, returning []string
 	err := e.db.View(ctx, func(tx *store.Tx) error {
 		for _, id := range servers {
 			s, err := fleetServer(ctx, tx, id)
@@ -88,8 +88,13 @@ func (e *Engine) Cordon(ctx context.Context, servers []string, cordon bool, summ
 			}
 			names = append(names, s.Name)
 			edits = append(edits, *ed)
+			if !cordon {
+				returning = append(returning, id)
+			}
 		}
-		return nil
+		routes, err := e.cancelDepartures(ctx, tx, returning)
+		edits = append(edits, routes...)
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -111,6 +116,41 @@ func (e *Engine) Cordon(ctx context.Context, servers []string, cordon bool, summ
 		notes = append(notes, Note{Reason: "uncordon", Names: names, Message: human.List(names) + " may take replicas again; nothing moves back on its own"})
 	}
 	return e.propose(ctx, Proposal{Summary: summary, Actor: by.Actor, Via: by.Via, Edits: edits, Notes: notes}, "", false)
+}
+
+// A drained ingress on the mesh continues serving. Uncordoning it must
+// cancel its automatic stop in the same change as the host edit.
+func (e *Engine) cancelDepartures(ctx context.Context, tx *store.Tx, returning []string) ([]Edit, error) {
+	var edits []Edit
+	seen := map[string]bool{}
+	for _, server := range returning {
+		placed, err := tx.ListPlaced(ctx, server)
+		if err != nil {
+			return nil, err
+		}
+		for i := range placed {
+			r := &placed[i]
+			if r.Kind != string(routeKind) || seen[r.ID] {
+				continue
+			}
+			seen[r.ID] = true
+			ref := resource.Ref{Kind: routeKind, Scope: r.Scope, Name: r.Name}
+			it, err := e.load(ctx, tx, ref)
+			if err != nil {
+				return nil, err
+			}
+			rt, _ := it.current.(*resourcev1.Route)
+			if !rt.GetFleet().GetOwnerDns() || len(rt.GetFleet().GetLeaving()) == 0 {
+				continue
+			}
+			next := proto.CloneOf(rt)
+			next.Fleet.Leaving = slices.DeleteFunc(next.Fleet.Leaving, func(l *resourcev1.RouteFleetLeaving) bool { return slices.Contains(returning, l.GetServerId()) })
+			if len(next.Fleet.Leaving) != len(rt.Fleet.Leaving) {
+				edits = append(edits, Edit{Ref: ref, Base: it.base, Servers: it.placed, Spec: next})
+			}
+		}
+	}
+	return edits, nil
 }
 
 // Drain plans draining servers: each cordoned, and each replica there moved.
@@ -186,6 +226,43 @@ func (e *Engine) DrainEdits(ctx context.Context, tx *store.Tx, servers []string,
 		}
 		for i := range placed {
 			r := &placed[i]
+			if !reboot && e.ownerDNSIngress != nil && r.Kind == string(routeKind) {
+				ref := resource.Ref{Kind: routeKind, Scope: r.Scope, Name: r.Name}
+				if seen[ref] {
+					continue
+				}
+				seen[ref] = true
+				it, err := e.load(ctx, tx, ref)
+				if err != nil {
+					return nil, nil, err
+				}
+				rt, _ := it.current.(*resourcev1.Route)
+				if rt.GetFleet().GetOwnerDns() {
+					next := proto.CloneOf(rt)
+					on := slices.Clone(it.placed)
+					for _, sid := range servers {
+						if !slices.Contains(on, sid) {
+							continue
+						}
+						name, ips, mesh := e.ownerDNSIngress(sid)
+						if mesh {
+							if !slices.ContainsFunc(next.Fleet.Leaving, func(l *resourcev1.RouteFleetLeaving) bool { return l.GetServerId() == sid }) {
+								next.Fleet.Leaving = append(next.Fleet.Leaving, &resourcev1.RouteFleetLeaving{ServerId: sid, SinceUnix: e.now().Unix()})
+							}
+						} else {
+							on = slices.DeleteFunc(on, func(v string) bool { return v == sid })
+						}
+						for _, ip := range ips {
+							notes = append(notes, OwnerDeparture(ref, rt.GetDomain(), name, ip, mesh))
+						}
+					}
+					if len(on) == 0 {
+						return nil, nil, fault.New(ErrInvalid, "keep one server serving %s before draining its last ingress", rt.GetDomain())
+					}
+					edits = append(edits, Edit{Ref: ref, Base: it.base, Servers: on, Spec: next})
+				}
+				continue
+			}
 			if r.Kind != string(serviceKind) {
 				continue
 			}
@@ -728,4 +805,20 @@ func (e *Engine) deletesEverywhere(ctx context.Context, tx *store.Tx, it *item) 
 	}
 	slices.Sort(it.placed)
 	return nil
+}
+
+// SetOwnerDNSIngress supplies the current name, public addresses and mesh status for drain plans.
+func (e *Engine) SetOwnerDNSIngress(fn func(string) (string, []string, bool)) { e.ownerDNSIngress = fn }
+
+// OwnerDeparture describes what a domain loses when one ingress leaves.
+func OwnerDeparture(ref resource.Ref, domain, name, ip string, mesh bool) Note {
+	n := Note{Ref: ref, Names: []string{domain, name, ip}}
+	if mesh {
+		n.Reason = "owner_dns_leaving"
+		n.Message = fmt.Sprintf("%s keeps serving %s until DNS stops pointing at it, then stops. Remove %s from %s's DNS.", name, domain, ip, domain)
+	} else {
+		n.Reason = "owner_dns_off_mesh"
+		n.Message = fmt.Sprintf("%s isn't on the private network, so it stops serving %s as soon as it leaves. Visitors DNS sends to %s get no answer. Remove it from %s's DNS first.", name, domain, ip, domain)
+	}
+	return n
 }

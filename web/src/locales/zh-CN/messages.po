@@ -2297,6 +2297,9 @@ msgstr "{subject} 在等待域名服务器指向 {where}"
 msgid "{subject}'s DNS may still point at the removed Hetzner Cloud entry"
 msgstr "{subject} 的 DNS 可能仍指向已移除的 Hetzner Cloud 入口"
 
+msgid "{subject}'s DNS needs attention"
+msgstr "{subject} 的 DNS 需要处理"
+
 msgid "{subject}'s DNS points at a Hetzner Cloud entry with no servers"
 msgstr "{subject} 的 DNS 指向没有服务器的 Hetzner Cloud 入口"
 
@@ -3018,6 +3021,9 @@ msgstr "将 {from} 发送到 {to}"
 msgid "Send {project}'s mail through {connection}"
 msgstr "通过 {connection} 发送 {project} 的邮件"
 
+msgid "Send {server} the certificate for {domain}"
+msgstr "向 {server} 发送 {domain} 的证书"
+
 msgid "Send {wanted} to {name}, and point {followsApp} at it"
 msgstr "将 {wanted} 发送到 {name}，并让 {followsApp} 指向它"
 
@@ -3092,6 +3098,12 @@ msgstr "停止将备份发送到 {name}"
 
 msgid "Stop sending {from} to {to}"
 msgstr "不再把 {from} 发送到 {to}"
+
+msgid "Stop serving {domain} on servers that left DNS"
+msgstr "在已从 DNS 移除的服务器上停止为 {domain} 提供服务"
+
+msgid "Stop serving {domain} on {server}"
+msgstr "在 {server} 上停止为 {domain} 提供服务"
 
 msgid "Stop sharing the connection {label} with previews"
 msgstr "停止将连接 {label} 与预览共享"
@@ -4595,6 +4607,9 @@ msgstr "立即"
 
 msgid "Change the alert rule {ruleName}"
 msgstr "修改告警规则 {ruleName}"
+
+msgid "DNS records need attention"
+msgstr "DNS 记录需要处理"
 
 msgid "Daily"
 msgstr "每天"
@@ -17309,6 +17324,9 @@ msgstr "如需保持以下端口开放，请添加允许规则：{closes}。"
 msgid "Add it to what the jail never bans first, or apply this knowing it."
 msgstr "请先把它加入这个 jail 永不封禁的地址，或在知情的情况下应用。"
 
+msgid "Add {ip} to {domain}'s DNS."
+msgstr "请将 {ip} 添加到 {domain} 的 DNS 记录中。"
+
 msgid "Adding the server back, or undo, writes it again."
 msgstr "把服务器加回来，或撤销，都会重新写入它。"
 
@@ -17547,6 +17565,9 @@ msgstr "最终复制及在 {target} 上进行健康检查期间，连接会暂�
 msgid "Copy {size} while {name} runs on {source}"
 msgstr "在 {name} 继续于 {source} 运行时复制 {size} 数据"
 
+msgid "DNS no longer points {domain} at {server}, so it stops serving the domain"
+msgstr "DNS 已不再将 {domain} 指向 {server}，因此该服务器停止为此域名提供服务"
+
 msgid "DNS records for {domains} stay in place. To edit those routes while they publish here, ask an admin to restore access. Certificates proved through this provider may stop renewing."
 msgstr "{domains} 的 DNS 记录会保留。若要编辑仍通过此提供方发布的路由，请让管理员恢复访问权限。由此提供方验证的证书可能无法续期。"
 
@@ -17576,6 +17597,9 @@ msgstr "开发者可以在 {zones} 发布域名，并通过 DNS 验证自己在�
 
 msgid "Docker cleanup permanently removes the selected Docker artifacts"
 msgstr "Docker 清理将永久删除所选 Docker 对象"
+
+msgid "Dockwell checks public DNS and proves the certificate by HTTP on every ingress."
+msgstr "Dockwell 会检查公共 DNS，并通过每台入口服务器上的 HTTP 验证证书。"
 
 msgid "Dockwell checks that apps can sign in before switching them to the destination."
 msgstr "Dockwell 会先确认应用可以登录，再将它们切换到目标服务器。"
@@ -18058,6 +18082,12 @@ msgstr "控制平面的运行时间达到同一等待阈值后，才会开始恢
 msgid "Remove the DS record at your registrar before turning off DNSSEC and changing nameservers."
 msgstr "请先在域名注册商处移除 DS 记录，再关闭 DNSSEC 并更改域名服务器。"
 
+msgid "Remove {ip} from {domain}'s DNS first, or visitors sent there get no answer"
+msgstr "请先从 {domain} 的 DNS 记录中移除 {ip}，否则访问该地址的访客将得不到响应"
+
+msgid "Remove {ip} from {domain}'s DNS."
+msgstr "请从 {domain} 的 DNS 记录中移除 {ip}。"
+
 msgid "Removes Dockwell's records for {domain} at {toProvider} and keeps {fromProvider} serving."
 msgstr "移除 Dockwell 在 {toProvider} 上为 {domain} 管理的记录，并保持由 {fromProvider} 提供解析服务。"
 
@@ -18480,8 +18510,14 @@ msgstr "迁移期间，非托管客户端可以访问目标缓存"
 msgid "Unpauses on every placed server"
 msgstr "在每台已部署的服务器上取消暂停"
 
+msgid "Until you do, {server} serves no visitors."
+msgstr "在此之前，{server} 不会收到访客请求。"
+
 msgid "Update links and restart {apps} after the service starts on its destination"
 msgstr "服务在目标服务器启动后，更新连接并重启 {apps}"
+
+msgid "Update the agent on {server}, then plan this again"
+msgstr "请更新 {server} 上的代理程序，然后重新规划"
 
 msgid "Update the agent so it can disconnect sessions that used the old password."
 msgstr "请更新代理，使其能断开使用旧密码建立的会话。"
@@ -18509,6 +18545,12 @@ msgstr "取消暂停即可继续运行。"
 
 msgid "Use another database"
 msgstr "使用另一个数据库"
+
+msgid "Visitors DNS sends to {ip} get no answer. Remove it from {domain}'s DNS first."
+msgstr "DNS 指向 {ip} 的访客将得不到响应。请先从 {domain} 的 DNS 记录中移除此地址。"
+
+msgid "Visitors DNS still sends to {ip} get no answer."
+msgstr "DNS 仍指向 {ip} 的访客将得不到响应。"
 
 msgid "Volume data is deleted permanently and cannot be undone."
 msgstr "卷数据将被永久删除且无法撤销。"
@@ -18602,6 +18644,9 @@ msgstr "你选择了不备份。撤销会恢复旧版本，但不会恢复新版
 
 msgid "You confirm this change with your passkey."
 msgstr "请使用通行密钥确认此更改。"
+
+msgid "You keep the records"
+msgstr "你管理 DNS 记录"
 
 msgid "Your ufw rules stay on disk for undo. Forwarding for Podman, LXD or libvirt installed later stays blocked."
 msgstr "原有的 ufw 规则仍保存在磁盘上，可通过撤销恢复。接管后再安装 Podman、LXD 或 libvirt，其转发流量仍会被阻止。"
@@ -19039,6 +19084,12 @@ msgstr "{server} 已离线，它保留的 {name} 日志会留在磁盘上，直�
 
 msgid "{server} is waiting for its agent · added when it connects"
 msgstr "{server} 正在等待代理连接 · 连接后自动加入"
+
+msgid "{server} isn't on the private network, so it stops serving {domain} as soon as it leaves."
+msgstr "{server} 未加入专用网络，离开时将立即停止为 {domain} 提供服务。"
+
+msgid "{server} keeps serving {domain} until DNS stops pointing at it, then stops."
+msgstr "{server} 会继续为 {domain} 提供服务，直到 DNS 不再指向它。"
 
 msgid "{server} may have held the administrator password for {database}"
 msgstr "{server} 可能保存过 {database} 的管理员密码"
@@ -25617,6 +25668,99 @@ msgstr "{database} 的端口 {0} 不接受连接"
 
 msgid "{database} isn't running, so its name has no address"
 msgstr "{database} 未在运行，因此其名称没有地址"
+
+msgid "Address copied"
+msgstr "已复制地址"
+
+msgid "Copy records"
+msgstr "复制记录"
+
+msgid "Copy {address}"
+msgstr "复制 {address}"
+
+msgid "DNS doesn't point at any server yet. Set the records below."
+msgstr "DNS 尚未指向任何服务器。请设置下列记录。"
+
+msgid "DNS doesn't point at {server} yet. Visitors reach the other servers only."
+msgstr "DNS 尚未指向 {server}。访客只能访问其他服务器。"
+
+msgid "DNS no longer points {domain} at any server. Visitors can't reach it."
+msgstr "DNS 已不再将 {domain} 指向任何服务器。访客无法访问此域名。"
+
+msgid "DNS points at every server"
+msgstr "DNS 指向所有服务器"
+
+msgid "DNS points {domain} at {ip}, which isn't one of your servers. {domain}'s certificate can't be renewed while it does. Remove {ip} from {domain}'s DNS."
+msgstr "DNS 将 {domain} 指向 {ip}，这不是你的服务器地址。因此无法续订 {domain} 的证书。请从 {domain} 的 DNS 记录中移除 {ip}。"
+
+msgid "DNS still points at {ip}, which doesn't serve {domain}. Some visitors' requests fail there."
+msgstr "DNS 仍指向 {ip}，但该地址未为 {domain} 提供服务。部分访客请求会失败。"
+
+msgid "Dockwell can't check {domain} at {ip}, so a certificate renewal could fail there."
+msgstr "Dockwell 无法检查 {domain} 在 {ip} 上的响应，证书续期可能会因此失败。"
+
+msgid "Dockwell can't check {domain}'s IPv6 addresses, so a certificate renewal could fail there."
+msgstr "Dockwell 无法检查 {domain} 的 IPv6 地址，证书续期可能会因此失败。"
+
+msgid "Dockwell can't read {domain}'s DNS right now."
+msgstr "Dockwell 目前无法读取 {domain} 的 DNS 记录。"
+
+msgid "Getting {domain}'s certificate"
+msgstr "正在获取 {domain} 的证书"
+
+msgid "Gone"
+msgstr "已移除"
+
+msgid "Matches"
+msgstr "完全匹配"
+
+msgid "Missing"
+msgstr "记录不全"
+
+msgid "No addresses"
+msgstr "没有地址"
+
+msgid "No reading yet"
+msgstr "尚无检查结果"
+
+msgid "Not yet seen"
+msgstr "尚未检测到"
+
+msgid "Public DNS"
+msgstr "公共 DNS"
+
+msgid "Records copied"
+msgstr "已复制记录"
+
+msgid "Send {server} the certificate"
+msgstr "向 {server} 发送证书"
+
+msgid "Stale"
+msgstr "记录已过时"
+
+msgid "Stop serving now"
+msgstr "立即停止服务"
+
+msgid "{server} can't be reached, so {domain}'s certificate can't be renewed while DNS sends visitors to {ip}. Bring {server} back, or remove its address from {domain}'s DNS."
+msgstr "无法连接到 {server}。只要 DNS 仍将访客引向 {ip}，就无法续订 {domain} 的证书。请恢复 {server}，或从 {domain} 的 DNS 记录中移除其地址。"
+
+msgid "{server} doesn't answer the certificate check at {ip}. {domain}'s certificate can't be renewed while DNS sends visitors there. Remove {ip} from {domain}'s DNS, or check what answers on port 80 on {server}."
+msgstr "{server} 未正确响应 {ip} 上的证书检查。只要 DNS 仍将访客引向该地址，就无法续订 {domain} 的证书。请从 {domain} 的 DNS 记录中移除 {ip}，或检查 {server} 上哪个服务在响应端口 80 的请求。"
+
+msgid "{server} is getting ready"
+msgstr "{server} 正在准备中"
+
+msgid "{server} is waiting for {domain}'s certificate"
+msgstr "{server} 正在等待 {domain} 的证书"
+
+msgid "{server} isn't serving {domain}. Visitors sent to {ip} by DNS fail until it's back. Remove it from DNS if it won't be."
+msgstr "{server} 未为 {domain} 提供服务。恢复之前，DNS 指向 {ip} 的访客将无法访问。如果不再恢复，请移除该 DNS 记录。"
+
+msgid "{server} keeps serving until its addresses leave DNS"
+msgstr "{server} 将继续提供服务，直到 DNS 记录中不再有它的地址"
+
+msgid "{server} stops serving at {end}"
+msgstr "{server} 将于 {end} 停止服务"
 
 msgid "Changed in {providerName}, so removing it leaves it"
 msgstr "在 {providerName} 中已被修改，因此移除路由时会保留该记录"

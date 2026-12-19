@@ -4,6 +4,8 @@ package store_test
 
 import (
 	"database/sql"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -15,6 +17,8 @@ import (
 var noBackupTrigger = map[string]string{
 	"dns_rrset_leases":           "transient DNS writer leases are omitted from snapshots",
 	"dns_scope_checks":           "observations of credential scope, refreshed by connection checks",
+	"owner_dns_readings":         "public DNS observations, included in the snapshot without scheduling backups on every check",
+	"owner_dns_addresses":        "per-address clocks snapshotted with public DNS readings",
 	"dns_create_markers":         "short-lived recovery information written with the receipt that triggers a backup",
 	"drain_sender":               "sender lease and sequence counters change with delivery and activity",
 	"drain_streams":              "source counters advance with activity history",
@@ -111,6 +115,37 @@ func TestEveryTableHasAControlBackupTriggerOrExclusion(t *testing.T) {
 					t.Errorf("%s needs a backup trigger for %s or a documented exclusion", table, event)
 				}
 			}
+		}
+	})
+}
+
+func TestOwnerDNSInControlBackup(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		const domain = "shop.example.com"
+		db, _ := storetest.Open(t, b)
+		ctx := t.Context()
+		want := store.OwnerDNS{Checked: 1800000000000, Conclusive: 1799999990000, Blind: 1800000000000, Since: 1799999900000, State: 5, Ever: true, Addresses: map[string]store.OwnerAddress{
+			"192.0.2.1":   {Family: 4, First: 1799999800000, Last: 1799999990000, TTL: 300, InReading: true},
+			"2001:db8::1": {Family: 6, First: 1799999700000, Last: 1799999800000, TTL: 86400, Absent: 1799999990000},
+		}}
+		if err := db.Update(ctx, func(tx *store.Tx) error { return tx.PutOwnerDNS(ctx, domain, want) }); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "snapshot.db")
+		if _, err := db.SnapshotControl(ctx, path); err != nil {
+			t.Fatal(err)
+		}
+		copyDB, err := store.OpenExisting(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer copyDB.Close()
+		var got store.OwnerDNS
+		if err = copyDB.View(ctx, func(tx *store.Tx) error { var err error; got, err = tx.OwnerDNS(ctx, domain); return err }); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(want, got) {
+			t.Fatalf("DNS clocks in backup: %+v", got)
 		}
 	})
 }

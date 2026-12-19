@@ -199,6 +199,12 @@ func (e *Engine) publishing(ctx context.Context, changeID string, items []item, 
 		pr := publishRouteOf(it, "")
 		pr.RemovesEntry = removedEntries[pr.Before.GetDomain()]
 		pr.ServerRemoval = removal != nil && !pr.RemovesEntry
+		if pr.After.GetFleet().GetOwnerDns() {
+			keys := e.keysWith(ctx, items)
+			if err := e.checkFleetProof(ctx, keys, &pr, e.projectOf(ctx, keys, pr.Environment), nil); err != nil {
+				return nil, err
+			}
+		}
 		if pr.Before.GetPublish() == nil && pr.After.GetPublish() == nil {
 			continue
 		}
