@@ -1646,6 +1646,9 @@ msgstr "MongoDB 初始化后端口仍被占用，已在 {server} 上重启 {app}
 msgid "Restarted {app} on {server} after MongoDB's setup left its port busy (attempt {attempt})"
 msgstr "MongoDB 初始化后端口仍被占用，已在 {server} 上重启 {app}（第 {attempt} 次尝试）"
 
+msgid "Resumed DNS work after a restore"
+msgstr "恢复备份后已继续 DNS 工作"
+
 msgid "Retried reporting deploy status"
 msgstr "已重试上报部署状态"
 
@@ -2794,6 +2797,9 @@ msgstr "通过 Cloudflare 用 DNS 证明域名"
 
 msgid "Prove names by DNS through Hetzner"
 msgstr "通过 Hetzner 用 DNS 证明域名"
+
+msgid "Prove names by DNS through RFC 2136"
+msgstr "通过 RFC 2136 使用 DNS 验证域名"
 
 msgid "Publish port {port} on {name}"
 msgstr "在 {name} 上公开端口 {port}"
@@ -8089,6 +8095,9 @@ msgstr "Cloudflare 终止 HTTPS，隧道到达服务器的代理"
 
 msgid "DNS provider"
 msgstr "DNS 服务商"
+
+msgid "Dockwell didn't make the record at {domain}. It can't publish there. Remove the record at the primary, then check again."
+msgstr "此记录并非由 Dockwell 在 {domain} 创建，无法在此发布。请在主服务器上删除记录，然后重新检查。"
 
 msgid "Dockwell writes nothing at {providerName}. What's in front ends HTTPS"
 msgstr "Dockwell 不会在 {providerName} 写入任何内容，前端负责终止 HTTPS"
@@ -22391,6 +22400,15 @@ msgstr "版本过旧，无法读取"
 msgid "A Read & Write API token from your Hetzner Cloud project."
 msgstr "来自 Hetzner Cloud 项目的读写（Read & Write）API 令牌。"
 
+msgid "Adding records unconfirmed"
+msgstr "尚未确认添加记录的权限"
+
+msgid "Algorithm"
+msgstr "算法"
+
+msgid "Allow private addresses for this primary"
+msgstr "允许此主服务器使用私有地址"
+
 msgid "Another change updated this RRSet at the same time. Try again."
 msgstr "另一项更改同时更新了此 RRSet。请重试。"
 
@@ -22444,6 +22462,9 @@ msgstr "可检查自身权限"
 msgid "Connect Hetzner DNS"
 msgstr "连接 Hetzner DNS"
 
+msgid "Connect RFC 2136"
+msgstr "连接 RFC 2136"
+
 msgid "Couldn't verify the tunnels' token at Cloudflare, so its rights aren't known. Check again in a moment."
 msgstr "无法在 Cloudflare 验证隧道令牌，因此未知其权限。请稍后重新检查。"
 
@@ -22454,8 +22475,20 @@ msgstr "DNS 编辑：无法检查"
 msgid "DNS provider {0}"
 msgstr "DNS 服务商 {0}"
 
+msgid "Deletion unconfirmed"
+msgstr "尚未确认删除权限"
+
 msgid "Dockwell wrote a temporary check record and couldn't remove it yet. Dockwell will retry removing it automatically; check again shortly."
 msgstr "Dockwell 写入了一条临时检查记录，暂时未能移除。Dockwell 将自动重试移除；请稍后再检查。"
+
+msgid "Empty deletion accepted"
+msgstr "已接受对空记录集的删除请求"
+
+msgid "Empty deletion refused"
+msgstr "拒绝对空记录集的删除请求"
+
+msgid "Enter the secret again to change the key, server or zones."
+msgstr "更改密钥、服务器或区域时，请重新输入密钥内容。"
 
 msgid "Fix token rights at {displayName}"
 msgstr "在 {displayName} 修复令牌权限"
@@ -22508,6 +22541,9 @@ msgstr "粘贴一个读写 API 令牌以停止复用 Hetzner Cloud 令牌。"
 msgid "Pick a project, or serve every project."
 msgstr "请选择一个项目，或允许所有项目使用。"
 
+msgid "Primary DNS server"
+msgstr "DNS 主服务器"
+
 msgid "Reads zone settings"
 msgstr "可读取区域设置"
 
@@ -22522,6 +22558,15 @@ msgstr "用于隧道的第二个令牌"
 
 msgid "Separate token with Cloudflare Tunnel:Edit and User API Tokens:Read."
 msgstr "单独的令牌，具备 Cloudflare Tunnel:Edit 和 User API Tokens:Read 权限。"
+
+msgid "Signed queries verified"
+msgstr "已验证签名查询"
+
+msgid "TSIG key name"
+msgstr "TSIG 密钥名称"
+
+msgid "TSIG secret"
+msgstr "TSIG 密钥内容"
 
 msgid "The main token can make other tokens"
 msgstr "主令牌可以创建其他令牌"
@@ -22625,6 +22670,48 @@ msgstr "区域"
 
 msgid "{displayName} DNS is under maintenance. Wait a few minutes and try again."
 msgstr "{displayName} DNS 正在维护中。请等待几分钟后重试。"
+
+msgid "Copy BIND policy"
+msgstr "复制 BIND 策略"
+
+msgid "Copy Knot ACL"
+msgstr "复制 Knot 访问控制列表"
+
+msgid "Copy PowerDNS policy"
+msgstr "复制 PowerDNS 策略"
+
+msgid "DNS work resumed"
+msgstr "DNS 工作已恢复"
+
+msgid "Dockwell can't confirm which records it made"
+msgstr "Dockwell 无法确认哪些记录由它创建"
+
+msgid "Dockwell couldn't read {zones}. Changes there must wait for a successful read. Check the primary and key in Integrations."
+msgstr "Dockwell 无法读取 {zones}。成功读取后才能更改这些区域。请在“集成”中检查主服务器和密钥。"
+
+msgid "Dockwell didn't make the {type} record for {value} at {name}"
+msgstr "{name} 的 {type} 记录 {value} 并非由 Dockwell 创建"
+
+msgid "Dockwell won't change the {type} record for {value} at {name}. Remove it at the primary if it isn't yours, or remove {domain} from Dockwell to leave it as it is."
+msgstr "Dockwell 不会更改 {name} 的 {type} 记录 {value}。若该记录不属于你，请在主服务器上删除它。若要保留原样，请从 Dockwell 移除 {domain}。"
+
+msgid "PowerDNS can't restrict a key by record type. Replace 192.0.2.1 with the control server's address in pdns.conf."
+msgstr "PowerDNS 无法按记录类型限制密钥权限。请将 pdns.conf 中的 192.0.2.1 替换为控制服务器的地址。"
+
+msgid "RFC 2136 changes are paused after the restore"
+msgstr "恢复备份后已暂停 RFC 2136 更改"
+
+msgid "Resume DNS work"
+msgstr "继续 DNS 工作"
+
+msgid "Stop the previous control plane before resuming DNS changes."
+msgstr "请先停止原控制平面，再继续更改 DNS。"
+
+msgid "These BIND and Knot policies allow adding and deleting A, AAAA and TXT records."
+msgstr "这些 BIND 和 Knot 策略允许添加和删除 A、AAAA 和 TXT 记录。"
+
+msgid "{server} stays out of Dockwell's records. Remove the record at the primary to bring it back."
+msgstr "Dockwell 暂不会将 {server} 加入记录。请在主服务器上删除该记录以重新加入。"
 
 msgid "A DNS record for {domain} changed at {toLabel}. Restore the serving address or ask an install admin to release DNS management."
 msgstr "{domain} 在 {toLabel} 的 DNS 记录已更改。请恢复提供服务的地址，或请安装管理员解除 DNS 管理。"

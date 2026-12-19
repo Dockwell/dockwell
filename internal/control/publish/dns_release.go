@@ -140,6 +140,9 @@ func (p *Publisher) proofForRelease(ctx context.Context, project, domain string,
 // Read the connection's current zone before relying on the nameservers. A cached
 // zone listing can still name a zone that the token lost after review.
 func (p *Publisher) verifyCertificateTarget(ctx context.Context, t *target, pinned string, checks map[string]dnsproviders.DelegationResult) (zoneID string, verified bool) {
+	if t.guarded != nil {
+		return "", false
+	}
 	zones, err := t.dns.Zones(ctx)
 	if err != nil {
 		return t.zone.ID, false

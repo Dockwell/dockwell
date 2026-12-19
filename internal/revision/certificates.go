@@ -171,7 +171,7 @@ func (e *Engine) keys(ctx context.Context) *keyContext {
 				case *resourcev1.DnsCertificate:
 					k.shared = append(k.shared, certificate.Shared{ID: r.ID, Name: r.Name, Spec: s})
 				case *resourcev1.DnsProvider:
-					s.ApiToken = ""
+					dnsprovider.ClearCredentials(s)
 					k.providers[r.Name] = s
 				}
 			}

@@ -17,6 +17,8 @@ import (
 
 // What a published thing was found to be, as last read.
 const (
+	DNSWriting          = "writing"
+	DNSUnsure           = "unsure"
 	CloudflarePublished = "published"
 	CloudflareGone      = "gone"
 	CloudflareChanged   = "changed"
@@ -51,6 +53,9 @@ const (
 
 // CloudflareRecord is a DNS record Dockwell wrote or took on, as it wrote it.
 type CloudflareRecord struct {
+	CreateNonce                                                   string
+	AttemptUntil                                                  *time.Time
+	ForeignValue                                                  bool
 	ID, Provider, ProviderKind, ZoneID, Zone, Name, Type, Content string
 	Proxied                                                       bool
 	TTL                                                           int
@@ -72,17 +77,20 @@ type CloudflareRecord struct {
 	ServerID string
 }
 
-const cloudflareRecordColumns = `id, provider, provider_kind, zone_id, zone, name, type, content, proxied, ttl, comment, route_id, change_id, taken_on_at, replaced, state, checked_at, created_at, fleet, server_id, move_imported_at, move_import_ttl`
+const cloudflareRecordColumns = `id, provider, provider_kind, zone_id, zone, name, type, content, proxied, ttl, comment, route_id, change_id, taken_on_at, replaced, state, checked_at, created_at, fleet, server_id, move_imported_at, move_import_ttl, create_nonce, attempt_until, foreign_value`
 
 func scanCloudflareRecord(row interface{ Scan(...any) error }) (CloudflareRecord, error) {
 	var r CloudflareRecord
-	var proxied, fleet int
+	var proxied, fleet, foreign int
+	var until sql.NullInt64
 	var taken, checked, imported sql.NullInt64
 	var created int64
-	if err := row.Scan(&r.ID, &r.Provider, &r.ProviderKind, &r.ZoneID, &r.Zone, &r.Name, &r.Type, &r.Content, &proxied, &r.TTL, &r.Comment, &r.RouteID, &r.ChangeID, &taken, &r.Replaced, &r.State, &checked, &created, &fleet, &r.ServerID, &imported, &r.MoveImportTTL); err != nil {
+	if err := row.Scan(&r.ID, &r.Provider, &r.ProviderKind, &r.ZoneID, &r.Zone, &r.Name, &r.Type, &r.Content, &proxied, &r.TTL, &r.Comment, &r.RouteID, &r.ChangeID, &taken, &r.Replaced, &r.State, &checked, &created, &fleet, &r.ServerID, &imported, &r.MoveImportTTL, &r.CreateNonce, &until, &foreign); err != nil {
 		return CloudflareRecord{}, err
 	}
 	r.Proxied, r.TakenOnAt, r.CheckedAt, r.CreatedAt, r.Fleet = proxied != 0, timePtr(taken), timePtr(checked), fromMillis(created), fleet != 0
+	r.ForeignValue = foreign != 0
+	r.AttemptUntil = timePtr(until)
 	r.MoveImportedAt = timePtr(imported)
 	return r, nil
 }
@@ -93,15 +101,16 @@ func (t *Tx) PutCloudflareRecord(ctx context.Context, r CloudflareRecord) error 
 	if r.State == "" {
 		r.State = CloudflarePublished
 	}
-	_, err := t.exec(ctx, `INSERT INTO cloudflare_records (`+cloudflareRecordColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := t.exec(ctx, `INSERT INTO cloudflare_records (`+cloudflareRecordColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET provider = excluded.provider, provider_kind = excluded.provider_kind, zone_id = excluded.zone_id, zone = excluded.zone, name = excluded.name,
 		type = excluded.type, content = excluded.content, proxied = excluded.proxied, ttl = excluded.ttl, comment = excluded.comment,
 		route_id = excluded.route_id, change_id = excluded.change_id, taken_on_at = excluded.taken_on_at, replaced = excluded.replaced,
 		state = excluded.state, checked_at = excluded.checked_at, fleet = excluded.fleet, server_id = excluded.server_id,
-		move_imported_at = COALESCE(cloudflare_records.move_imported_at, excluded.move_imported_at),
+		create_nonce=excluded.create_nonce, attempt_until=excluded.attempt_until, foreign_value=excluded.foreign_value,
+ move_imported_at = COALESCE(cloudflare_records.move_imported_at, excluded.move_imported_at),
 		move_import_ttl = CASE WHEN cloudflare_records.move_imported_at IS NULL THEN excluded.move_import_ttl ELSE cloudflare_records.move_import_ttl END`,
 		r.ID, r.Provider, r.ProviderKind, r.ZoneID, r.Zone, strings.ToLower(r.Name), r.Type, r.Content, boolInt(r.Proxied), r.TTL, r.Comment, r.RouteID, r.ChangeID,
-		nullMillis(r.TakenOnAt), r.Replaced, r.State, nullMillis(r.CheckedAt), millis(r.CreatedAt), boolInt(r.Fleet), r.ServerID, nullMillis(r.MoveImportedAt), r.MoveImportTTL)
+		nullMillis(r.TakenOnAt), r.Replaced, r.State, nullMillis(r.CheckedAt), millis(r.CreatedAt), boolInt(r.Fleet), r.ServerID, nullMillis(r.MoveImportedAt), r.MoveImportTTL, r.CreateNonce, nullMillis(r.AttemptUntil), boolInt(r.ForeignValue))
 	if t.unique(err) {
 		return fmt.Errorf("a %s record at %s is kept already under another ID, so this one can't be kept beside it, and the change stops here. Plan it again, and if it stops the same way, report it: %w", r.Type, r.Name, ErrConflict)
 	}

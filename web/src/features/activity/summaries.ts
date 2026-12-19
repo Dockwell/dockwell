@@ -564,6 +564,7 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     ([, engine = "", server = ""], i18n) => i18n._(msg`Promote the ${engine} replica on ${server}`),
   ],
   [/^Forget (\S+)'s owner password$/, "k", ([, app = ""], i18n) => i18n._(msg`Forget ${app}'s owner password`)],
+  [/^Prove names by DNS through RFC 2136$/, "", (_, i18n) => i18n._(msg`Prove names by DNS through RFC 2136`)],
   [/^Prove names by DNS through Hetzner$/, "", (_, i18n) => i18n._(msg`Prove names by DNS through Hetzner`)],
   [/^Prove names by DNS through Cloudflare$/, "", (_, i18n) => i18n._(msg`Prove names by DNS through Cloudflare`)],
   [

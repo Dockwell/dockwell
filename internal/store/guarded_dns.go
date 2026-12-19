@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+)
+
+const dnsHeld = "dns_guarded_held"
+
+// HoldDNSInSnapshot is only for a staged backup restore, never a move.
+func HoldDNSInSnapshot(ctx context.Context, path string) error {
+	db, err := openControlSnapshot(path, false)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	_, err = db.ExecContext(ctx, "INSERT INTO settings(key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", dnsHeld, []byte("1"), millis(time.Now()))
+	return err
+}
+
+// DNSWorkHeld checks whether the restored database still blocks guarded writes.
+func (t *Tx) DNSWorkHeld(ctx context.Context) (bool, error) {
+	_, err := t.GetSetting(ctx, dnsHeld)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// ResumeDNSWork discards old generations before opening the restored database to writers.
+func (t *Tx) ResumeDNSWork(ctx context.Context) error {
+	held, err := t.DNSWorkHeld(ctx)
+	if err != nil || !held {
+		return err
+	}
+	if _, err = t.exec(ctx, "DELETE FROM dns_rrset_leases"); err != nil {
+		return err
+	}
+	return t.DeleteSetting(ctx, dnsHeld)
+}
+
+// ErrDNSLease means another writer holds the lease or the generation expired.
+var ErrDNSLease = errors.New("another DNS change still holds this record set. Dockwell couldn't start the update. Try again shortly")
+
+// ErrDNSHeld refuses writes until the restored control plane is confirmed.
+var ErrDNSHeld = errors.New("DNS changes are paused after the restore. Dockwell won't update records at this provider. Stop the previous control plane, then resume DNS work in Integrations")
+
+// DNSLease identifies one writer and generation of an RRSet lock.
+type DNSLease struct {
+	Provider, ZoneID, Name, Type, Holder string
+	Generation                           int64
+	Until                                time.Time
+}
+
+// TakeDNSLease advances the generation only after release or expiry.
+func (t *Tx) TakeDNSLease(ctx context.Context, l *DNSLease) error {
+	held, err := t.DNSWorkHeld(ctx)
+	if err != nil {
+		return err
+	}
+	if held {
+		return ErrDNSHeld
+	}
+	now := time.Now()
+	l.Until = now.Add(45 * time.Second)
+	err = t.queryRow(ctx, `INSERT INTO dns_rrset_leases (provider,zone_id,name,type,holder,generation,expires_at)
+ VALUES(?,?,?,?,?,1,?) ON CONFLICT(provider,zone_id,name,type) DO UPDATE SET
+ holder=excluded.holder, generation=dns_rrset_leases.generation+1, expires_at=excluded.expires_at
+ WHERE dns_rrset_leases.expires_at<=? RETURNING generation`, l.Provider, l.ZoneID, l.Name, l.Type, l.Holder, millis(l.Until), millis(now)).Scan(&l.Generation)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrDNSLease
+	}
+	return err
+}
+
+// ClearExpiredDNSLeases removes abandoned sets, including one-off marker names.
+func (t *Tx) ClearExpiredDNSLeases(ctx context.Context) error {
+	_, err := t.exec(ctx, "DELETE FROM dns_rrset_leases WHERE expires_at<=?", millis(time.Now()))
+	return err
+}
+
+// FenceDNSLease takes a write lock until the receipt transaction commits.
+func (t *Tx) FenceDNSLease(ctx context.Context, l DNSLease, release bool) error {
+	if release {
+		_, err := t.exec(ctx, "DELETE FROM dns_rrset_leases WHERE provider=? AND zone_id=? AND name=? AND type=? AND holder=? AND generation=?", l.Provider, l.ZoneID, l.Name, l.Type, l.Holder, l.Generation)
+		return err
+	}
+	res, err := t.exec(ctx, `UPDATE dns_rrset_leases SET expires_at=expires_at WHERE provider=? AND zone_id=? AND name=? AND type=? AND holder=? AND generation=? AND expires_at>?`, l.Provider, l.ZoneID, l.Name, l.Type, l.Holder, l.Generation, millis(time.Now()))
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrDNSLease
+	}
+	return nil
+}
+
+// DNSScope records one check for exactly one credential and name scope.
+type DNSScope struct {
+	Connection, Fingerprint, Zone, Type, Operation, NameScope string
+	State                                                     int
+}
+
+// PutDNSScope saves the latest result for that scope.
+func (t *Tx) PutDNSScope(ctx context.Context, s DNSScope) error {
+	_, err := t.exec(ctx, `INSERT INTO dns_scope_checks(connection,fingerprint,zone,type,operation,name_scope,state,checked_at)
+ VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(connection,fingerprint,zone,type,operation,name_scope)
+ DO UPDATE SET state=excluded.state,checked_at=excluded.checked_at`, s.Connection, s.Fingerprint, s.Zone, s.Type, s.Operation, s.NameScope, s.State, millis(time.Now()))
+	return err
+}
+
+// DNSScope reads a result, returning unknown for an untested credential.
+func (t *Tx) DNSScope(ctx context.Context, s DNSScope) (int, error) {
+	var state int
+	err := t.queryRow(ctx, `SELECT state FROM dns_scope_checks WHERE connection=? AND fingerprint=? AND zone=? AND type=? AND operation=? AND name_scope=?`, s.Connection, s.Fingerprint, s.Zone, s.Type, s.Operation, s.NameScope).Scan(&state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return state, err
+}
+
+// RememberDNSMarker keeps an interrupted create separate from any later
+// attempt with the same deterministic receipt ID.
+func (t *Tx) RememberDNSMarker(ctx context.Context, r CloudflareRecord) error {
+	_, err := t.exec(ctx, `INSERT INTO dns_create_markers(nonce,provider,zone_id,zone,receipt,expires_at)
+ VALUES(?,?,?,?,?,?) ON CONFLICT(nonce) DO NOTHING`, r.CreateNonce, r.Provider, r.ZoneID, r.Zone, r.ID, millis(time.Now().Add(24*time.Hour)))
+	return err
+}
+
+// DNSMarkers lists interrupted cleanup and late creates for the next drift check.
+func (t *Tx) DNSMarkers(ctx context.Context) ([]CloudflareRecord, error) {
+	rows, err := t.query(ctx, `SELECT nonce,provider,zone_id,zone,receipt FROM dns_create_markers`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CloudflareRecord
+	for rows.Next() {
+		var r CloudflareRecord
+		if err := rows.Scan(&r.CreateNonce, &r.Provider, &r.ZoneID, &r.Zone, &r.ID); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ForgetDNSMarker retires a cleaned nonce and expired attempts.
+func (t *Tx) ForgetDNSMarker(ctx context.Context, nonce string) error {
+	_, err := t.exec(ctx, "DELETE FROM dns_create_markers WHERE nonce=? OR expires_at<?", nonce, millis(time.Now()))
+	return err
+}
+
+// BindDNSScope retains only checks for the saved credential. Draft checks
+// have no connection ID until the first revision is committed.
+func (t *Tx) BindDNSScope(ctx context.Context, id, fingerprint string) error {
+	if fingerprint == "" {
+		_, err := t.exec(ctx, "DELETE FROM dns_scope_checks WHERE connection=?", id)
+		return err
+	}
+	if _, err := t.exec(ctx, "DELETE FROM dns_scope_checks WHERE connection=? AND fingerprint<>?", id, fingerprint); err != nil {
+		return err
+	}
+	if _, err := t.exec(ctx, `INSERT INTO dns_scope_checks(connection,fingerprint,zone,type,operation,name_scope,state,checked_at)
+ SELECT ?,fingerprint,zone,type,operation,name_scope,state,checked_at FROM dns_scope_checks WHERE connection='' AND fingerprint=?
+ ON CONFLICT(connection,fingerprint,zone,type,operation,name_scope) DO UPDATE SET state=excluded.state, checked_at=excluded.checked_at
+ WHERE excluded.checked_at>=dns_scope_checks.checked_at`, id, fingerprint); err != nil {
+		return err
+	}
+	_, err := t.exec(ctx, "DELETE FROM dns_scope_checks WHERE connection=''")
+	return err
+}
+
+// UncertainDNSChallenges lists only unresolved proof attempts for this domain.
+func (t *Tx) UncertainDNSChallenges(ctx context.Context, domain string) ([]CloudflareRecord, error) {
+	return t.cloudflareRecords(ctx, `WHERE type='TXT' AND name=? AND state IN (?,?) ORDER BY id`, "_acme-challenge."+strings.TrimPrefix(domain, "*."), DNSWriting, DNSUnsure)
+}

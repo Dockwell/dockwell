@@ -445,7 +445,12 @@ func (p *Publisher) Check(ctx context.Context, a CheckAsk) (out *dockwellv1.Clou
 			out.SslMode, _ = mode.(string)
 		}
 	}
-	there, err := t.dns.RecordsAt(ctx, t.zone, name)
+	var there []dnsproviders.Record
+	if t.guarded != nil {
+		there, err = t.guardedRecords(ctx, name, nil)
+	} else {
+		there, err = t.dns.RecordsAt(ctx, t.zone, name)
+	}
 	if err != nil {
 		return nil, p.cache.slowOn(t.quotaScope, err, now)
 	}
@@ -481,20 +486,25 @@ func (p *Publisher) Check(ctx context.Context, a CheckAsk) (out *dockwellv1.Clou
 		}
 		mine := false
 		for j := range ours {
-			if ours[j].ID == x.ID {
+			if ours[j].ID == x.ID && (t.guarded == nil || ours[j].State == store.CloudflarePublished && ours[j].TTL == x.TTL) {
 				mine = true
 			}
 		}
 		switch {
 		case mine:
 			out.State = dockwellv1.CloudflareName_CLOUDFLARE_NAME_OURS
-		case pointsHere(x, facts):
+		case t.guarded == nil && pointsHere(x, facts):
 			out.State = dockwellv1.CloudflareName_CLOUDFLARE_NAME_TAKE_ON
 		default:
 			out.State = dockwellv1.CloudflareName_CLOUDFLARE_NAME_TAKEN
 		}
 		if a.Admin && !mine {
 			out.Record, out.RecordId = recordWords(x), x.ID
+		}
+		if !mine && t.guarded != nil {
+			// There is no takeover to authorize, even for an admin.
+			out.RecordId = ""
+			break
 		}
 	}
 	past := t.proxy != nil && pastCertificate(t.zone.Name, name)
@@ -532,6 +542,10 @@ func (p *Publisher) ZoneRecordsAt(ctx context.Context, name string) (recs []dnsp
 	t, err := p.target(ctx, provider, name)
 	if err != nil {
 		return nil, true, err
+	}
+	if t.guarded != nil {
+		recs, err = t.guardedRecords(ctx, name, nil)
+		return recs, true, err
 	}
 	listed, err := p.cache.get(t.quotaScope, "zone:"+t.provider+":"+t.zone.ID, p.now(), func() (any, error) { return t.dns.ZoneRecords(ctx, t.zone) })
 	if err != nil {

@@ -6181,6 +6181,19 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 				return err
 			}
 			it.id, it.rev = rev.ID, rev.Revision
+			if it.ref.Kind == dnsprovider.Kind {
+				current, _ := it.current.(*resourcev1.DnsProvider)
+				next, _ := it.spec.(*resourcev1.DnsProvider)
+				var fingerprint string
+				if dnsprovider.IsGuarded(next.GetProvider()) {
+					fingerprint = dnsprovider.CredentialFingerprint(next)
+				}
+				if fingerprint != "" || dnsprovider.IsGuarded(current.GetProvider()) {
+					if err := tx.BindDNSScope(ctx, rev.ID, fingerprint); err != nil {
+						return err
+					}
+				}
+			}
 			if err := tx.PlaceRevision(ctx, rev.ID, rev.Revision, it.servers, now); err != nil {
 				return err
 			}

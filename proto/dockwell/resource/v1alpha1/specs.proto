@@ -2468,7 +2468,7 @@ message DnsCertificate {
 // admin adds, changes or removes one. Its token stays on the control plane, and
 // goes to no server. See docs/adr/0088-certificates-by-dns-01-and-wildcard-domains.md.
 message DnsProvider {
-  // Which provider's API: "cloudflare" or "hetzner".
+  // The DNS provider kind, "cloudflare", "hetzner" or "rfc2136".
   string provider = 1;
   // The zones it writes in, such as "example.com", each checked before it's
   // saved.
@@ -2511,6 +2511,7 @@ message DnsProvider {
   // Hetzner, the Hetzner Cloud connection from ADR 0125) instead of storing a
   // separate api_token (ADR 0136).
   bool use_cloud_project = 10;
+  DnsProviderRfc2136 rfc2136 = 780;
 }
 
 // ConnectionSpec is one set of values of one kind that something uses, kind
@@ -3730,4 +3731,18 @@ message DrainAllow {
   string selector = 11;
   // Drain revision that began this uninterrupted service authorization.
   int64 approval_revision = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// DnsProviderRfc2136 signs direct queries and updates to a primary server.
+message DnsProviderRfc2136 {
+  // Primary DNS hostname or address with an optional port. Defaults to TCP 53.
+  string server = 1;
+  // The TSIG key name as a DNS name.
+  string key_name = 2;
+  // hmac-sha256 (default), hmac-sha384 or hmac-sha512.
+  string algorithm = 3;
+  // Base64-encoded key. Omit only when retaining the existing credential.
+  string secret = 4 [(sensitive) = true];
+  // Allow private addresses for this primary. Mesh ranges remain blocked.
+  bool allow_private = 5;
 }

@@ -13,13 +13,15 @@ export const CLOUDFLARE_TOKENS = "https://dash.cloudflare.com/profile/api-tokens
 /** Where a Hetzner Cloud project API token is made. */
 export const HETZNER_TOKENS = "https://console.hetzner.cloud/";
 
-export type DnsProviderKind = "cloudflare" | "hetzner";
+export type DnsProviderKind = "cloudflare" | "hetzner" | "rfc2136";
 
 /** Human-facing DNS provider name for sentences ("at Hetzner", "at Cloudflare"). */
 export function providerDisplayName(kind?: string): string {
   switch (kind) {
     case "hetzner":
       return "Hetzner";
+    case "rfc2136":
+      return "RFC 2136";
     case "":
     case undefined:
     case "cloudflare":
@@ -34,6 +36,8 @@ export function providerCardName(kind?: string): string {
   switch (kind) {
     case "hetzner":
       return "Hetzner DNS";
+    case "rfc2136":
+      return "RFC 2136";
     case "":
     case undefined:
     case "cloudflare":
@@ -78,6 +82,16 @@ export function dnsProviderEdit(
         value: {
           provider: provider.provider || "cloudflare",
           zones: provider.zones,
+          ...(provider.provider === "rfc2136"
+            ? {
+                rfc2136: {
+                  server: provider.rfc2136Server,
+                  keyName: provider.rfc2136KeyName,
+                  algorithm: provider.rfc2136Algorithm,
+                  allowPrivate: provider.allowPrivate,
+                },
+              }
+            : {}),
           projects: provider.projects,
           everyProject: provider.everyProject,
           strictZones: provider.strictZones,

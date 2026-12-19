@@ -300,6 +300,7 @@ func (p *Publisher) Managed(ctx context.Context, provider string) (records int32
 // completion and errors per provider so one provider's 429 never taints another
 // provider's Sync or advances a skipped provider's readAt (H7, C6).
 func (p *Publisher) drift(ctx context.Context, provider string) (completed map[string]bool, provErrs map[string]error, skipped map[string]bool, topErr error) {
+	p.checkLateMarkers(ctx, provider)
 	completed = map[string]bool{}
 	provErrs = map[string]error{}
 	skipped = map[string]bool{}
@@ -587,6 +588,9 @@ func (p *Publisher) drainPendingProbeCleanups(ctx context.Context, provider stri
 		}) {
 			continue
 		}
+		if dnsprovider.IsGuarded(s.Spec.GetProvider()) {
+			continue
+		}
 		tok, err := p.Providers.TokenFor(ctx, s)
 		if err != nil {
 			continue
@@ -606,6 +610,9 @@ func (p *Publisher) drainPendingProbeCleanups(ctx context.Context, provider stri
 func (p *Publisher) driftZone(ctx context.Context, held []store.CloudflareRecord) error {
 	first := &held[0]
 	expectedKind := recordKindOf(*first)
+	if dnsprovider.IsGuarded(expectedKind) {
+		return p.guardedDrift(ctx, held)
+	}
 	t, err := p.target(ctx, first.Provider, first.Name)
 	if errors.As(err, new(Unreadable)) {
 		return p.markRecords(ctx, held, nil, nil, true, expectedKind)

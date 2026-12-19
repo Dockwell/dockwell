@@ -217,6 +217,7 @@ const (
 	// StepUpDownloadCertificateKey downloads the private key of a domain's active
 	// TLS certificate. Its target is the domain name.
 	StepUpDownloadCertificateKey StepUpAction = "certificate.key_download"
+	StepUpResumeDNSWork          StepUpAction = "dns_provider.resume"
 	// StepUpDownloadBackup confirms access to one backup's contents.
 	StepUpDownloadBackup StepUpAction = "backup.download"
 )
@@ -292,6 +293,7 @@ var stepUpActions = map[StepUpAction]struct {
 	StepUpRevealServiceValue:     {"revealing", true},
 	StepUpLinkProvider:           {"linking an account at", true},
 	StepUpChangeEmail:            {"changing your email to", true},
+	StepUpResumeDNSWork:          {"resuming DNS work after", true},
 	StepUpDownloadCertificateKey: {"downloading the private key of", true},
 	StepUpDownloadBackup:         {"downloading backup", true},
 	StepUpApproveForkPreview:     {"approving fork pull request preview", true},

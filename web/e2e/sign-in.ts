@@ -163,6 +163,7 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
   const hetzner = `127.0.0.1:${port + 1004}`;
   // And the steerable delegation stand-in for public NS & authoritative answers (ADR 0138).
   const delegation = `127.0.0.1:${port + 1005}`;
+  const primary = `127.0.0.1:${port + 1006}`;
   docker = spawn(resolve(path), [join(data, "docker")], {
     stdio: ["ignore", "pipe", "inherit"],
     env: {
@@ -174,6 +175,7 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
       FAKEDOCKER_CLOUDFLARE: cloudflare,
       FAKEDOCKER_HETZNER: hetzner,
       FAKEDOCKER_DELEGATION: delegation,
+      FAKEDOCKER_RFC2136: primary,
       FAKEDOCKER_GITHUB: github,
       FAKEDOCKER_GITLAB: gitlab,
     },
@@ -196,6 +198,7 @@ async function fakeDocker(): Promise<NodeJS.ProcessEnv> {
   });
   fakeSocket = socket;
   // Flows see it too, as one that reads images runs only where there's a registry to read.
+  process.env["DOCKWELL_TEST_RFC2136"] = primary;
   process.env["DOCKWELL_TEST_REGISTRY"] = `http://${registry}`;
   process.env["DOCKWELL_TEST_CLOUDFLARE"] = `http://${cloudflare}/client/v4`;
   process.env["DOCKWELL_TEST_HETZNER"] = `http://${hetzner}/v1`;

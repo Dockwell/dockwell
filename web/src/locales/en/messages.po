@@ -1651,6 +1651,9 @@ msgstr "Restarted {app} on {server} after MongoDB's setup left its port busy"
 msgid "Restarted {app} on {server} after MongoDB's setup left its port busy (attempt {attempt})"
 msgstr "Restarted {app} on {server} after MongoDB's setup left its port busy (attempt {attempt})"
 
+msgid "Resumed DNS work after a restore"
+msgstr "Resumed DNS work after a restore"
+
 msgid "Retried reporting deploy status"
 msgstr "Retried reporting deploy status"
 
@@ -2799,6 +2802,9 @@ msgstr "Prove names by DNS through Cloudflare"
 
 msgid "Prove names by DNS through Hetzner"
 msgstr "Prove names by DNS through Hetzner"
+
+msgid "Prove names by DNS through RFC 2136"
+msgstr "Prove names by DNS through RFC 2136"
 
 msgid "Publish port {port} on {name}"
 msgstr "Publish port {port} on {name}"
@@ -8094,6 +8100,9 @@ msgstr "Cloudflare ends HTTPS, and the tunnel reaches the server's proxy"
 
 msgid "DNS provider"
 msgstr "DNS provider"
+
+msgid "Dockwell didn't make the record at {domain}. It can't publish there. Remove the record at the primary, then check again."
+msgstr "Dockwell didn't make the record at {domain}. It can't publish there. Remove the record at the primary, then check again."
 
 msgid "Dockwell writes nothing at {providerName}. What's in front ends HTTPS"
 msgstr "Dockwell writes nothing at {providerName}. What's in front ends HTTPS"
@@ -22396,6 +22405,15 @@ msgstr "Too old to read"
 msgid "A Read & Write API token from your Hetzner Cloud project."
 msgstr "A Read & Write API token from your Hetzner Cloud project."
 
+msgid "Adding records unconfirmed"
+msgstr "Adding records unconfirmed"
+
+msgid "Algorithm"
+msgstr "Algorithm"
+
+msgid "Allow private addresses for this primary"
+msgstr "Allow private addresses for this primary"
+
 msgid "Another change updated this RRSet at the same time. Try again."
 msgstr "Another change updated this RRSet at the same time. Try again."
 
@@ -22449,6 +22467,9 @@ msgstr "Checks its own rights"
 msgid "Connect Hetzner DNS"
 msgstr "Connect Hetzner DNS"
 
+msgid "Connect RFC 2136"
+msgstr "Connect RFC 2136"
+
 msgid "Couldn't verify the tunnels' token at Cloudflare, so its rights aren't known. Check again in a moment."
 msgstr "Couldn't verify the tunnels' token at Cloudflare, so its rights aren't known. Check again in a moment."
 
@@ -22459,8 +22480,20 @@ msgstr "DNS edit: can't check"
 msgid "DNS provider {0}"
 msgstr "DNS provider {0}"
 
+msgid "Deletion unconfirmed"
+msgstr "Deletion unconfirmed"
+
 msgid "Dockwell wrote a temporary check record and couldn't remove it yet. Dockwell will retry removing it automatically; check again shortly."
 msgstr "Dockwell wrote a temporary check record and couldn't remove it yet. Dockwell will retry removing it automatically; check again shortly."
+
+msgid "Empty deletion accepted"
+msgstr "Empty deletion accepted"
+
+msgid "Empty deletion refused"
+msgstr "Empty deletion refused"
+
+msgid "Enter the secret again to change the key, server or zones."
+msgstr "Enter the secret again to change the key, server or zones."
 
 msgid "Fix token rights at {displayName}"
 msgstr "Fix token rights at {displayName}"
@@ -22513,6 +22546,9 @@ msgstr "Paste a Read & Write API token to stop reusing the Hetzner Cloud token."
 msgid "Pick a project, or serve every project."
 msgstr "Pick a project, or serve every project."
 
+msgid "Primary DNS server"
+msgstr "Primary DNS server"
+
 msgid "Reads zone settings"
 msgstr "Reads zone settings"
 
@@ -22527,6 +22563,15 @@ msgstr "Second token for tunnels"
 
 msgid "Separate token with Cloudflare Tunnel:Edit and User API Tokens:Read."
 msgstr "Separate token with Cloudflare Tunnel:Edit and User API Tokens:Read."
+
+msgid "Signed queries verified"
+msgstr "Signed queries verified"
+
+msgid "TSIG key name"
+msgstr "TSIG key name"
+
+msgid "TSIG secret"
+msgstr "TSIG secret"
 
 msgid "The main token can make other tokens"
 msgstr "The main token can make other tokens"
@@ -22630,6 +22675,48 @@ msgstr "Zones"
 
 msgid "{displayName} DNS is under maintenance. Wait a few minutes and try again."
 msgstr "{displayName} DNS is under maintenance. Wait a few minutes and try again."
+
+msgid "Copy BIND policy"
+msgstr "Copy BIND policy"
+
+msgid "Copy Knot ACL"
+msgstr "Copy Knot ACL"
+
+msgid "Copy PowerDNS policy"
+msgstr "Copy PowerDNS policy"
+
+msgid "DNS work resumed"
+msgstr "DNS work resumed"
+
+msgid "Dockwell can't confirm which records it made"
+msgstr "Dockwell can't confirm which records it made"
+
+msgid "Dockwell couldn't read {zones}. Changes there must wait for a successful read. Check the primary and key in Integrations."
+msgstr "Dockwell couldn't read {zones}. Changes there must wait for a successful read. Check the primary and key in Integrations."
+
+msgid "Dockwell didn't make the {type} record for {value} at {name}"
+msgstr "Dockwell didn't make the {type} record for {value} at {name}"
+
+msgid "Dockwell won't change the {type} record for {value} at {name}. Remove it at the primary if it isn't yours, or remove {domain} from Dockwell to leave it as it is."
+msgstr "Dockwell won't change the {type} record for {value} at {name}. Remove it at the primary if it isn't yours, or remove {domain} from Dockwell to leave it as it is."
+
+msgid "PowerDNS can't restrict a key by record type. Replace 192.0.2.1 with the control server's address in pdns.conf."
+msgstr "PowerDNS can't restrict a key by record type. Replace 192.0.2.1 with the control server's address in pdns.conf."
+
+msgid "RFC 2136 changes are paused after the restore"
+msgstr "RFC 2136 changes are paused after the restore"
+
+msgid "Resume DNS work"
+msgstr "Resume DNS work"
+
+msgid "Stop the previous control plane before resuming DNS changes."
+msgstr "Stop the previous control plane before resuming DNS changes."
+
+msgid "These BIND and Knot policies allow adding and deleting A, AAAA and TXT records."
+msgstr "These BIND and Knot policies allow adding and deleting A, AAAA and TXT records."
+
+msgid "{server} stays out of Dockwell's records. Remove the record at the primary to bring it back."
+msgstr "{server} stays out of Dockwell's records. Remove the record at the primary to bring it back."
 
 msgid "A DNS record for {domain} changed at {toLabel}. Restore the serving address or ask an install admin to release DNS management."
 msgstr "A DNS record for {domain} changed at {toLabel}. Restore the serving address or ask an install admin to release DNS management."

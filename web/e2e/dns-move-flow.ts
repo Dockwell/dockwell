@@ -805,6 +805,21 @@ export const flow: Flow = {
         }
         return answer(bytes(1, encodeTrafficPath(fixture, batchMode, batchUnjoined, batchHandedOff)))(route);
       });
+      // Include a guarded destination for this same apex. Traffic path must
+      // refuse to offer it even though it covers every member of the move.
+      const providersRe = /\/dockwell\.v1\.DomainService\/ListDnsProviders(\?|$)/;
+      let guardedCandidate = false;
+      await page.route(providersRe, async (route) => {
+        const response = await route.fetch();
+        const primary = Buffer.concat([
+          bytes(1, "dnp_primary"),
+          bytes(2, "primary"),
+          bytes(3, "rfc2136"),
+          bytes(4, "example.com"),
+        ]);
+        guardedCandidate = true;
+        await route.fulfill({ response, body: Buffer.concat([await response.body(), bytes(1, primary)]) });
+      });
       await page.route(planMoveRe, (route) => {
         const post = route.request().postDataBuffer();
         // action is field 2 (tag 0x10): START=1, CANCEL=2, FINISH=3, JOIN_BATCH=7
@@ -977,6 +992,10 @@ export const flow: Flow = {
         const dns = sheet.getByRole("listitem", { name: "DNS" });
         await dns.getByText("Cloudflare, zone example.com").waitFor({ timeout: SEEN_WITHIN });
 
+        step("DNS move: Traffic path excludes RFC 2136 from the destinations");
+        await dns.getByRole("button", { name: "Move to Hetzner DNS" }).waitFor({ timeout: SEEN_WITHIN });
+        if (!guardedCandidate || (await dns.getByText(/RFC 2136/).count()))
+          fail("guarded move destination was offered or the fixture was missed");
         // Start move from Cloudflare to Hetzner DNS.
         await dns.getByRole("button", { name: "Move to Hetzner DNS" }).click();
         const startPlan = onTop(page.getByRole("dialog", { name: "Review plan" }));
@@ -1396,6 +1415,7 @@ export const flow: Flow = {
         await page.unroute(listDomainsRe);
         await page.unroute(listTrafficRe);
         await page.unroute(getTrafficRe);
+        await page.unroute(providersRe);
         await page.unroute(planMoveRe);
         await page.unroute(applyChangeRe);
         await page.unroute(watchChangeRe);

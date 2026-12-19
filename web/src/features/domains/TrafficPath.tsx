@@ -47,6 +47,7 @@ import { usePlaces, useServices } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { providerCardName, providerDisplayName } from "../dns/dns";
+import { DnsRestoreHold, GuardedIssues } from "../dns/GuardedDns";
 import { useDnsMoveDetail } from "../dns/moveWords";
 import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
 import { FleetEntrySheet, useHetznerOptions } from "../servers/ProvisionServer";
@@ -203,8 +204,10 @@ export function TrafficPathSheet({
     DomainService.method.setCustomCertificate,
     projectId ? { project: projectId } : undefined,
   ).allowed;
+  const guarded = path?.entry?.providerKind === "rfc2136";
   const canQueryMoveTargets = Boolean(
-    mayMoveDns &&
+    !guarded &&
+      mayMoveDns &&
       projectId &&
       path &&
       !path.dnsMove &&
@@ -220,7 +223,10 @@ export function TrafficPathSheet({
     { enabled: canQueryMoveTargets, staleTime: 30_000 },
   );
   const moveTargets = (providersQuery.data?.providers ?? []).filter(
-    (p) => p.name !== path?.entry?.provider && p.zones.some((z) => zoneCoversDomain(z, path?.domain ?? activeDomain)),
+    (p) =>
+      p.provider !== "rfc2136" &&
+      p.name !== path?.entry?.provider &&
+      p.zones.some((z) => zoneCoversDomain(z, path?.domain ?? activeDomain)),
   );
   const options = useHetznerOptions();
   const client = createClient(ChangeService, transport);
@@ -451,7 +457,13 @@ export function TrafficPathSheet({
   );
   const pendingSettingUp = Boolean(path?.pendingCloudEntry && !pendingNeedsRemovalReview);
   const entryAction =
-    path && !path.oneServer && may.allowed && options.data?.connected && !path.dnsMove && !pendingSettingUp ? (
+    path &&
+    !guarded &&
+    !path.oneServer &&
+    may.allowed &&
+    options.data?.connected &&
+    !path.dnsMove &&
+    !pendingSettingUp ? (
       path.cloudEntry || path.pendingCloudEntry ? (
         <Button
           size="sm"
@@ -528,7 +540,13 @@ export function TrafficPathSheet({
       footer={entryAction}
     >
       {path ? (
-        <TrafficPathView path={path} dnsMoveActions={dnsMoveActions} />
+        <>
+          <DnsRestoreHold held={path.dnsWorkHeld} refresh={refresh} />
+          {guarded && path.entry ? (
+            <GuardedIssues entry={path.entry} domain={activeDomain} refresh={refresh} canCheck={mayMoveDns} />
+          ) : null}
+          <TrafficPathView path={path} dnsMoveActions={guarded ? undefined : dnsMoveActions} />
+        </>
       ) : read.error ? (
         <Callout
           tone="critical"

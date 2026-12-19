@@ -16,6 +16,7 @@ import (
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/resource/cloud"
+	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/revision"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -173,6 +174,9 @@ func (p *Publisher) entryDirectRows(ctx context.Context, domain string) ([]store
 		for i := range rows {
 			r := &rows[i]
 			if strings.EqualFold(r.Name, domain) && (r.Type == "A" || r.Type == "AAAA") && !isCloudEntryRecord(*r) {
+				if dnsprovider.IsGuarded(r.ProviderKind) {
+					return guardedCloudRefusal(r.ProviderKind, domain)
+				}
 				direct = append(direct, *r)
 			}
 		}

@@ -8,9 +8,15 @@
 package dnsprovider
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -28,6 +34,7 @@ const (
 	Cloudflare = "cloudflare"
 	// Hetzner is Hetzner Cloud's DNS API (zones and RRsets at api.hetzner.cloud/v1).
 	Hetzner = "hetzner"
+	RFC2136 = "rfc2136"
 )
 
 // DisplayName is the provider's name as shown to people.
@@ -35,6 +42,8 @@ func DisplayName(provider string) string {
 	switch provider {
 	case "", Cloudflare:
 		return "Cloudflare"
+	case RFC2136:
+		return "RFC 2136"
 	case Hetzner:
 		return "Hetzner"
 	}
@@ -141,11 +150,18 @@ func Covers(zone, name string) bool {
 func (Type) Validate(spec proto.Message) error {
 	p := spec.(*resourcev1.DnsProvider) //nolint:forcetypeassert // the kind's own message
 	switch p.GetProvider() {
+	case RFC2136:
+		if err := validateKey(p); err != nil {
+			return err
+		}
 	case Cloudflare, Hetzner:
+		if p.GetRfc2136() != nil {
+			return errors.New("a TSIG key needs an RFC 2136 connection")
+		}
 	case "":
-		return errors.New("a DNS provider needs its provider's API, cloudflare or hetzner")
+		return errors.New("a DNS provider needs a kind. Choose cloudflare, hetzner or rfc2136")
 	default:
-		return fmt.Errorf("a DNS provider writes through Cloudflare or Hetzner's API for now, and %q isn't one of them. Use cloudflare or hetzner", p.GetProvider())
+		return fmt.Errorf("%q isn't a supported DNS provider. Use cloudflare or hetzner for API tokens, or rfc2136 for a TSIG key", p.GetProvider())
 	}
 	if len(p.GetZones()) == 0 {
 		return errors.New("a DNS provider needs the zones it writes in, such as example.com. Check its token to list the zones it reaches")
@@ -238,7 +254,7 @@ func Serving(p *resourcev1.DnsProvider, project string) *resourcev1.DnsProvider 
 		return nil
 	}
 	out := proto.CloneOf(p)
-	out.ApiToken, out.TunnelApiToken = "", ""
+	ClearCredentials(out)
 	out.Projects = append(out.Projects, project)
 	return out
 }
@@ -303,9 +319,7 @@ func (Type) ChangesWhatsRead(current, spec proto.Message) bool {
 	if !ok || !same {
 		return true
 	}
-	return was.GetProvider() != is.GetProvider() || !slices.Equal(was.GetZones(), is.GetZones()) ||
-		was.GetApiToken() != is.GetApiToken() || was.GetTunnelApiToken() != is.GetTunnelApiToken() ||
-		was.GetUseCloudProject() != is.GetUseCloudProject()
+	return CredentialFingerprint(was) != CredentialFingerprint(is)
 }
 
 // DefaultNew spends a clear on a new provider, which has no second token to take
@@ -331,6 +345,12 @@ func (Type) StripTransient(spec proto.Message) proto.Message {
 // Keep fills in, so Validate can't.
 func (Type) CheckNew(spec proto.Message) error {
 	p := spec.(*resourcev1.DnsProvider) //nolint:forcetypeassert // Validate saw it
+	if IsGuarded(p.GetProvider()) {
+		if p.GetRfc2136().GetSecret() == "" {
+			return errors.New("enter the TSIG secret for this key")
+		}
+		return nil
+	}
 	if p.GetApiToken() == "" && !p.GetUseCloudProject() {
 		if p.GetProvider() == Hetzner {
 			return errors.New("a Hetzner DNS provider needs a Hetzner Cloud project API token with Read & Write access, or use_cloud_project to reuse the connected Hetzner Cloud token")
@@ -359,6 +379,16 @@ func (Type) Keep(current, desired proto.Message) (resource.Kept, error) {
 	if is.GetProvider() != was.GetProvider() {
 		return resource.Kept{}, fmt.Errorf("a DNS provider's kind can't change from %s to %s once it exists. Connect a new DNS provider instead", DisplayName(was.GetProvider()), DisplayName(is.GetProvider()))
 	}
+	if IsGuarded(is.GetProvider()) {
+		if is.GetRfc2136().GetSecret() != "" {
+			return resource.Kept{}, nil
+		}
+		if is.Rfc2136 == nil || CredentialFingerprint(is) != CredentialFingerprint(withoutSecrets(was)) {
+			return resource.Kept{}, errors.New("the server, key or zones changed. Dockwell can't reuse the saved secret. Enter the TSIG secret again")
+		}
+		is.Rfc2136.Secret = was.GetRfc2136().GetSecret()
+		return resource.Kept{Reason: "kept_token", Words: "keeps the saved TSIG secret"}, nil
+	}
 	if !is.GetUseCloudProject() && is.GetApiToken() == "" && was.GetApiToken() == "" {
 		return resource.Kept{}, errors.New("switching off cloud project token reuse requires a standalone API token")
 	}
@@ -376,4 +406,76 @@ func (Type) Keep(current, desired proto.Message) (resource.Kept, error) {
 	}
 	is.ApiToken = was.GetApiToken()
 	return resource.Kept{Reason: "kept_token", Words: "keeps the token it was saved with, as the update left that out"}, nil
+}
+
+// IsGuarded identifies providers that cannot use the legacy record API.
+func IsGuarded(kind string) bool { return kind == RFC2136 }
+
+// CredentialFingerprint includes the whole nested credential, including consent.
+// It never goes to a client, even in a plan.
+func CredentialFingerprint(p *resourcev1.DnsProvider) string {
+	c := proto.CloneOf(p)
+	c.Projects, c.StrictZones, c.PutBack = nil, nil, nil
+	c.EveryProject, c.ClearTunnelApiToken = false, false
+	b, _ := proto.MarshalOptions{Deterministic: true}.Marshal(c)
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// ClearCredentials removes every token before passing a provider to a reader.
+func ClearCredentials(p *resourcev1.DnsProvider) {
+	p.ApiToken, p.TunnelApiToken = "", ""
+	if p.Rfc2136 != nil {
+		p.Rfc2136.Secret = ""
+	}
+}
+
+func withoutSecrets(p *resourcev1.DnsProvider) *resourcev1.DnsProvider {
+	out := proto.CloneOf(p)
+	ClearCredentials(out)
+	return out
+}
+
+func validateKey(p *resourcev1.DnsProvider) error {
+	k := p.GetRfc2136()
+	if k == nil || p.GetApiToken() != "" || len(p.GetPutBack()) > 0 {
+		return errors.New("RFC 2136 needs a primary server and a TSIG key. Leave out API tokens and records to put back")
+	}
+	if k.Algorithm == "" {
+		k.Algorithm = "hmac-sha256"
+	}
+	switch k.Algorithm {
+	case "hmac-sha256", "hmac-sha384", "hmac-sha512":
+	default:
+		return errors.New("use HMAC-SHA256, HMAC-SHA384 or HMAC-SHA512 for the TSIG key")
+	}
+	k.KeyName = strings.ToLower(strings.TrimSuffix(k.KeyName, "."))
+	if len(k.KeyName) > 253 {
+		return errors.New("the TSIG key name is too long")
+	}
+	for _, l := range strings.Split(k.KeyName, ".") {
+		if !isLabel(strings.ReplaceAll(l, "_", "a")) {
+			return errors.New("enter the TSIG key name as a DNS name")
+		}
+	}
+	host, port, err := net.SplitHostPort(k.Server)
+	if err != nil {
+		host, port = k.Server, "53"
+	}
+	if _, err := netip.ParseAddr(host); err != nil {
+		for _, l := range strings.Split(strings.TrimSuffix(host, "."), ".") {
+			if !isLabel(strings.ToLower(l)) {
+				return errors.New("enter the primary server's name or address and optional port")
+			}
+		}
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || n == 0 {
+		return errors.New("enter a DNS port between 1 and 65535")
+	}
+	k.Server = net.JoinHostPort(host, port)
+	if _, err := base64.StdEncoding.DecodeString(k.Secret); err != nil || strings.ContainsAny(k.Secret, "\r\n") {
+		return errors.New("enter the TSIG secret in base64")
+	}
+	return nil
 }

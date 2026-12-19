@@ -50,6 +50,7 @@ import (
 
 	"github.com/dockwell/dockwell/internal/control/dnsproviders/cftest"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders/hztest"
+	"github.com/dockwell/dockwell/internal/control/dnsproviders/rfc2136test"
 	"github.com/dockwell/dockwell/internal/docker"
 	"github.com/dockwell/dockwell/internal/docker/dockertest"
 	"github.com/dockwell/dockwell/internal/resource/service"
@@ -625,6 +626,16 @@ func main() {
 	}
 	// Cloudflare's API, for the control plane to write DNS through, where a test
 	// names one (DOCKWELL_TEST_CLOUDFLARE, ADR 0088).
+	if addr := os.Getenv("FAKEDOCKER_RFC2136"); addr != "" {
+		primary, err := rfc2136test.Start(addr, "guarded.example.org")
+		if err != nil {
+			panic(err)
+		}
+		defer primary.Close()
+		if err := primary.Seed("owner.guarded.example.org. 60 IN A 192.0.2.11"); err != nil {
+			panic(err)
+		}
+	}
 	var cfAPI *cftest.API
 	if addr := os.Getenv("FAKEDOCKER_CLOUDFLARE"); addr != "" {
 		cfAPI = serveCloudflare(addr)

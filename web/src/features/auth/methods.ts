@@ -238,6 +238,7 @@ export const PANEL_METHODS: Record<string, PanelUse> = {
   "DockerService.watchDockerObjects": { within: "DockerService.getDockerOverview" },
 
   "DomainService.checkDnsProvider": "may",
+  "DomainService.resumeDnsWork": "may",
   "DomainService.downloadCertificate": "may",
   "DomainService.listCertificates": "read",
   "DomainService.checkDomain": "may",

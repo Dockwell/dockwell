@@ -83,6 +83,7 @@
   "database_replica.plan",
   "dns_provider.check",
   "dns_provider.check_typed",
+  "dns_provider.resume",
   "docker_upgrade.manage",
   "drain.failing",
   "drain.losing",
