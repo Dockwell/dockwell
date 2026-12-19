@@ -3,6 +3,7 @@
 package drain
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -27,42 +28,68 @@ import (
 	"time"
 
 	r "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	"github.com/dockwell/dockwell/internal/testport"
 )
 
-func freePort(t *testing.T) int {
-	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
-}
-
-func realReceiver(t *testing.T, key, config, flag, path string, port int) {
+func startRealReceiver(t *testing.T, key, flag, ready string, config func(int, string) string) (int, func() []byte) {
 	t.Helper()
 	bin := os.Getenv(key)
 	if bin == "" {
 		t.Skip(key + " not set")
 	}
-	dir := t.TempDir()
-	cfg := filepath.Join(dir, "config.yaml")
-	if err := os.WriteFile(cfg, []byte(config), 0o600); err != nil {
-		t.Fatal(err)
+attempts:
+	for attempt := 1; ; attempt++ {
+		port := testport.Free(t)
+		dir := t.TempDir()
+		cfg := filepath.Join(dir, "config.yaml")
+		if err := os.WriteFile(cfg, []byte(config(port, dir)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.CommandContext(t.Context(), bin, flag+cfg)
+		cmd.Dir = dir
+		out := syncBuffer{changed: make(chan struct{}, 1)}
+		cmd.Stdout, cmd.Stderr = &out, &out
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		var waitErr error
+		go func() {
+			waitErr = cmd.Wait()
+			close(done)
+		}()
+		t.Cleanup(func() {
+			_ = cmd.Process.Kill()
+			<-done
+		})
+
+		deadline := time.NewTimer(30 * time.Second)
+		for {
+			select {
+			case <-done:
+				deadline.Stop()
+				said := out.Bytes()
+				if attempt < 3 && bytes.Contains(said, []byte("bind: address already in use")) {
+					t.Logf("receiver hit a port collision on attempt %d, retrying: %s", attempt, tail(said))
+					continue attempts
+				}
+				t.Fatalf("receiver exited during startup: %v, receiver said %s", waitErr, tail(said))
+			case <-out.changed:
+				// A TCP probe could reach the process that took our port.
+				if bytes.Contains(out.Bytes(), []byte(ready)) {
+					deadline.Stop()
+					return port, out.Bytes
+				}
+			case <-deadline.C:
+				t.Fatalf("receiver did not start, receiver said %s", tail(out.Bytes()))
+			}
+		}
 	}
-	cmd := exec.CommandContext(t.Context(), bin, flag+cfg)
-	cmd.Dir = dir
-	output := filepath.Join(dir, "output")
-	f, err := os.Create(output)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	cmd.Stdout, cmd.Stderr = f, f
-	if err = cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+}
+
+func realReceiver(t *testing.T, key, flag, ready, path string, config func(int, string) string) {
+	t.Helper()
+	port, output := startRealReceiver(t, key, flag, ready, config)
 	target, err := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port))
 	if err != nil {
 		t.Fatal(err)
@@ -78,24 +105,18 @@ func realReceiver(t *testing.T, key, config, flag, path string, port int) {
 	s := Sender{Spec: spec, Client: proxy.Client(), Zip: &Compressor{}}
 	var last Result
 	for range 120 {
-		time.Sleep(250 * time.Millisecond)
-		conn, err := net.DialTimeout("tcp", target.Host, 100*time.Millisecond)
-		if err != nil {
-			continue
-		}
-		_ = conn.Close()
 		last = s.Check(t.Context())
 		if last.Sent == 1 && !last.Legacy {
 			return
 		}
+		time.Sleep(250 * time.Millisecond)
 	}
-	data, _ := os.ReadFile(output)
-	t.Fatalf("check %+v, receiver said %s", last, data[max(0, len(data)-1800):])
+	t.Fatalf("check %+v, receiver said %s", last, tail(output()))
 }
 
 func TestDrainOnRealLoki(t *testing.T) {
-	port := freePort(t)
-	config := fmt.Sprintf(`auth_enabled: false
+	realReceiver(t, "DOCKWELL_TEST_LOKI", "-config.file=", "Loki started", "/loki/api/v1/push", func(port int, dir string) string {
+		return fmt.Sprintf(`auth_enabled: false
 server:
   http_listen_address: 127.0.0.1
   http_listen_port: %d
@@ -123,13 +144,13 @@ schema_config:
         period: 24h
 analytics:
   reporting_enabled: false
-`, port, freePort(t), t.TempDir())
-	realReceiver(t, "DOCKWELL_TEST_LOKI", config, "-config.file=", "/loki/api/v1/push", port)
+`, port, testport.Free(t), dir)
+	})
 }
 
 func TestDrainOnRealCollector(t *testing.T) {
-	port := freePort(t)
-	config := fmt.Sprintf(`receivers:
+	realReceiver(t, "DOCKWELL_TEST_OTELCOL", "--config=", "Everything is ready.", "/v1/logs", func(port int, _ string) string {
+		return fmt.Sprintf(`receivers:
   otlp:
     protocols:
       http:
@@ -146,7 +167,7 @@ service:
       receivers: [otlp]
       exporters: [debug]
 `, port)
-	realReceiver(t, "DOCKWELL_TEST_OTELCOL", config, "--config=", "/v1/logs", port)
+	})
 }
 
 // selfSigned writes a certificate for 127.0.0.1 and returns a pool that
@@ -184,15 +205,14 @@ func selfSigned(t *testing.T, dir string) *x509.CertPool {
 // metrics pipeline. The pinned receiver answers no partial success, so
 // TestGRPCReceipts counts that from a synthetic answer (ADR 0141 section 10).
 func TestDrainOnRealCollectorOverGRPC(t *testing.T) {
-	bin := os.Getenv("DOCKWELL_TEST_OTELCOL")
-	if bin == "" {
+	if os.Getenv("DOCKWELL_TEST_OTELCOL") == "" {
 		t.Skip("DOCKWELL_TEST_OTELCOL not set")
 	}
 	dir := t.TempDir()
 	pool := selfSigned(t, dir)
 	collector := func(pipelines string) (*Sender, func() []byte) {
-		port := freePort(t)
-		config := fmt.Sprintf(`receivers:
+		port, output := startRealReceiver(t, "DOCKWELL_TEST_OTELCOL", "--config=", "Everything is ready.", func(port int, _ string) string {
+			return fmt.Sprintf(`receivers:
   otlp:
     protocols:
       grpc:
@@ -209,30 +229,12 @@ service:
       level: none
   pipelines:
 %s`, port, filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem"), pipelines)
-		cfg := filepath.Join(t.TempDir(), "config.yaml")
-		if err := os.WriteFile(cfg, []byte(config), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		var out syncBuffer
-		cmd := exec.CommandContext(t.Context(), bin, "--config="+cfg)
-		cmd.Stdout, cmd.Stderr = &out, &out
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-		for range 120 {
-			conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 100*time.Millisecond)
-			if err == nil {
-				_ = conn.Close()
-				break
-			}
-			time.Sleep(250 * time.Millisecond)
-		}
+		})
 		transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}
 		bound(transport)
 		client := &http.Client{Timeout: 15 * time.Second, Transport: transport}
 		spec := &r.ConnectionSpec{Otlp: &r.ConnectionOtlp{Url: fmt.Sprintf("https://127.0.0.1:%d", port), Protocol: "grpc"}}
-		return &Sender{Spec: spec, Client: client, Zip: &Compressor{}}, out.Bytes
+		return &Sender{Spec: spec, Client: client, Zip: &Compressor{}}, output
 	}
 	s, output := collector(`    logs:
       receivers: [otlp]
@@ -296,14 +298,19 @@ service:
 func tail(b []byte) []byte { return b[max(0, len(b)-1800):] }
 
 type syncBuffer struct {
-	mu sync.Mutex
-	b  []byte
+	mu      sync.Mutex
+	b       []byte
+	changed chan struct{}
 }
 
 func (s *syncBuffer) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.b = append(s.b, p...)
+	select {
+	case s.changed <- struct{}{}:
+	default:
+	}
 	return len(p), nil
 }
 
