@@ -187,10 +187,15 @@ Once a second server is on the private network, a domain's row offers **Serve fr
 - A replica whose database link has failed its check for 2 minutes is held out: every server that can reach another replica stops sending it new requests, and it's listed again on the first check that passes. A server that can't reach any other replica keeps sending to it, and when every replica's link fails, all of them keep serving. **Traffic path** and the app's page show the replica as "Held out · can't reach" its database, with the reason and the fix. See [Use a database on another server](#use-a-database-on-another-server).
 - One certificate is issued for the domain and installed on every server.
 - For a domain in a connected Cloudflare or Hetzner DNS zone, Dockwell keeps A and AAAA records for every server that can serve it, with a 60 s TTL. A failing server leaves the records within about 30 s, and the last record is never removed.
-- A zone on your own DNS server (BIND, Knot or PowerDNS) works the same way through RFC 2136 dynamic updates ([ADR 0143](adr/0143-fleet-domains-at-any-dns-provider.md)). In **Integrations**, choose **Connect RFC 2136** and enter the server's address and a TSIG key, then copy the update policy the sheet shows for your server. Dockwell checks what the key may change with a probe on a random name that can't touch your records.
+- A fleet domain can also keep its records on your own DNS server, at deSEC or at DigitalOcean ([ADR 0143](adr/0143-fleet-domains-at-any-dns-provider.md)). Connect it in **Integrations**:
+  - **Your own DNS server** (BIND, Knot or PowerDNS), through RFC 2136 dynamic updates: choose **Connect RFC 2136** and enter the server's address and a TSIG key, then copy the update policy the sheet shows for your server.
+  - **deSEC:** under **More DNS providers**, choose **Connect deSEC** and paste a token restricted by policies to writing A, AAAA and TXT records in its domains, with no token management. If deSEC won't list the token's domains, type them. deSEC keeps records for at least each domain's minimum TTL, often 3600 s, so a failing server can stay in some visitors' DNS that long. The plan and **Traffic path** say so.
+  - **DigitalOcean:** under **More DNS providers**, choose **Connect DigitalOcean** and paste a custom token with `domain:read` and `domain:update` only. DigitalOcean can't limit a token to one domain.
+  - Dockwell checks what the credential may change with a probe on a random name that can't touch your records.
   - Dockwell changes or removes only records it created. A record already at the name, or one whose create Dockwell can't confirm, is left alone and shown in **Traffic path**, with **Check again**.
+  - Dockwell paces its requests under each provider's limits and keeps a reserve for withdrawing failing servers and renewing certificates. When a share of deSEC's daily requests is spent, Traffic path says until when.
   - After a control-plane restore, DNS changes for these zones wait until an install admin chooses **Resume DNS work** with a passkey.
-  - Moving a domain to or from an RFC 2136 zone, **Release DNS management** and Hetzner entries aren't available for these zones yet.
+  - Moving a domain to or from one of these zones, **Release DNS management** and Hetzner entries aren't available for them yet.
 - With no DNS provider connected for the domain, and if no provider ever published it, the plan serves it as **You keep the records**. You set the records at your DNS host, and Dockwell does the rest ([ADR 0143](adr/0143-fleet-domains-at-any-dns-provider.md), sections 5 and 6):
   - **Traffic path** shows the exact A and AAAA records to set, with **Copy records**, and checks them against public DNS: Not yet seen, Matches, Missing, Stale, Gone or Can't tell. An alert opens when a domain stays Gone, Stale or Missing for 30 minutes, and at once when it's Gone.
   - The certificate is proven over HTTP on port 80 by every server that DNS sends visitors to. Before Dockwell asks the certificate authority, each of those servers must answer. An address in DNS that isn't one of your servers holds the renewal, and Traffic path names it.
@@ -373,7 +378,7 @@ In **Integrations**, find **Hetzner Cloud** and choose **Connect**. Enter a **Pr
 
 - Returning a pair on its own when an endpoint is behind NAT, shared with another peer, or open to any source. For now, choose **Switch to** on the pair.
 - Cross-server links to MongoDB replica sets, or to Redis Cluster and Sentinel.
-- deSEC, DigitalOcean and Route 53 for fleet domains (later slices of [ADR 0143](adr/0143-fleet-domains-at-any-dns-provider.md)).
+- Route 53 for fleet domains (the last slice of [ADR 0143](adr/0143-fleet-domains-at-any-dns-provider.md)).
 - Switching a domain that a DNS provider published, or was released from one, to **You keep the records**.
 - Moving zone-wide batches, wildcard certificates or Hetzner Cloud entries between DNS providers (later slices of [ADR 0138](adr/0138-moving-a-live-fleet-domain-between-dns-providers.md)).
 
