@@ -40,9 +40,11 @@ type batched struct {
 }
 
 type drainCursor struct {
-	Service  string
-	Position logs.Position
-	Counts   *v.DrainCounts
+	// Set from the inventory, never trusted to the checkpoint.
+	unmanagedID string
+	Service     string
+	Position    logs.Position
+	Counts      *v.DrainCounts
 }
 type drainCheckpoint struct {
 	From     int64
@@ -233,7 +235,7 @@ func (x *exportRun) inventory(sources []drainSource, seen drainInventory) error 
 }
 
 func (x *exportRun) cursor(src drainSource) *drainCursor {
-	if cur := x.p.Sources[src.Container]; cur != nil {
+	if cur := x.p.Sources[src.Container]; cur != nil && cur.Service == src.Service {
 		return cur
 	}
 	// Gate C: a position begins at its grant; a server source's by startOf,
@@ -409,10 +411,9 @@ func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.C
 			x.status("checkpoint")
 			return
 		}
-		// Docker's data root, for containers' files: a drain of a server's
-		// own sources alone asks Docker nothing.
+		// Only container logs need Docker's data root.
 		info := &docker.Info{}
-		if slices.ContainsFunc(sources, func(src drainSource) bool { return src.kind == "" }) {
+		if slices.ContainsFunc(sources, func(src drainSource) bool { return src.kind == "" || src.kind == drain.SourceUnmanagedLogs }) {
 			if info, err = d.docker.Info(ctx); err != nil {
 				x.status("docker")
 				if !sleep(ctx, 5*time.Second) {
@@ -442,9 +443,9 @@ func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.C
 			if ctx.Err() != nil {
 				return
 			}
-			cur := x.p.Sources[src.Container]
-			if cur == nil {
-				cur = x.cursor(*src)
+			previous := x.p.Sources[src.Container]
+			cur := x.cursor(*src)
+			if previous != cur {
 				if err = x.p.save(x.path); err != nil {
 					x.status("checkpoint")
 					return
@@ -464,7 +465,7 @@ func (d *drainManager) export(ctx context.Context, g drain.Grant, client *http.C
 			if batch.Len() > 0 {
 				x.bytes = int64(n)
 				x.behind = max(0, time.Now().Unix()-positions[0].at/int64(time.Second))
-				if !x.deliver(ctx, cur, batch, positions, 0, batch.Len(), true) {
+				if !x.deliver(ctx, cur, batch, positions) {
 					return
 				}
 				x.bytes = 0
@@ -560,24 +561,35 @@ func (x *exportRun) saveFiltered(now time.Time) error {
 }
 
 func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCursor, root string, quota int, batch *drain.Batch, positions *[]batched) (int, string) {
-	if src.kind != "" {
+	if src.kind != "" && src.kind != drain.SourceUnmanagedLogs {
 		return x.collectServer(ctx, src, cur, quota, batch, positions)
 	}
-	// Match one source at a time. The 512 KiB matcher is built from
-	// at most 256 KiB each of sealed, decrypted and decoded history.
-	const masking = drain.MaskingBytes
-	if !x.d.memory.Take(masking) {
-		return 0, "limit"
+	var matcher *drain.Masker
+	var err error
+	var instance, revision string
+	if src.kind == drain.SourceUnmanagedLogs {
+		cur.unmanagedID = src.Container
+		if ok, code := x.d.mayReadUnmanaged(src.Container); !ok {
+			return 0, code
+		}
+	} else {
+		// Match one source at a time. The 512 KiB matcher is built from
+		// at most 256 KiB each of sealed, decrypted and decoded history.
+		const masking = drain.MaskingBytes
+		if !x.d.memory.Take(masking) {
+			return 0, "limit"
+		}
+		matcher, err = x.d.matcher(src.drainBinding)
+		// The sealed and decrypted input buffers have left scope. Only the
+		// decoded strings and matcher overlap the reader.
+		x.d.memory.Give(512 << 10)
+		defer x.d.memory.Give(masking - (512 << 10))
+		if err != nil {
+			return 0, "mask"
+		}
+		revision = replica(src.Revision)
+		instance = drain.Instance(x.g.Spec.GetReplicaKey(), src.Service, x.d.server, src.Replica)
 	}
-	matcher, err := x.d.matcher(src.drainBinding)
-	// The sealed and decrypted input buffers have left scope. Only the
-	// decoded strings and matcher overlap the reader.
-	x.d.memory.Give(512 << 10)
-	defer x.d.memory.Give(masking - (512 << 10))
-	if err != nil {
-		return 0, "mask"
-	}
-	instance := drain.Instance(x.g.Spec.GetReplicaKey(), src.Service, x.d.server, src.Replica)
 	var size int
 	minimum := slices.Index(levels, x.g.Spec.GetMinLevel())
 	start := time.Now()
@@ -587,9 +599,18 @@ func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCurs
 	if x.g.Connection.GetDatadog() != nil {
 		oldest = x.now().Add(-drain.DatadogLogAge).UnixNano()
 	}
+	// A cut with no time can advance even an app's cursor before its
+	// first dated line. In that case the reader's initial seek no longer
+	// filters records before the grant. Unmasked logs always check each
+	// line because fragments can finish out of order on the two streams.
+	grant := x.p.Since[src.Service]
+	checkGrant := src.kind == drain.SourceUnmanagedLogs || cur.Position.Stream != "" && cur.Position.Time <= grant
 	each := func(line logs.ExportLine) bool {
 		if ctx.Err() != nil {
 			return false
+		}
+		if checkGrant && !line.NoTime && line.Time < grant {
+			return true
 		}
 		if line.Gap {
 			x.failed = "gap"
@@ -604,7 +625,15 @@ func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCurs
 		if level == 0 {
 			level = 2
 		}
-		text, cut := matcher.Line(line.Text, line.Cut)
+		var text string
+		var cut bool
+		if matcher != nil {
+			text, cut = matcher.Line(line.Text, line.Cut)
+		} else {
+			raw, truncated := drain.CutText(line.Text)
+			valid, extra := drain.CutText([]byte(strings.ToValidUTF8(string(raw), "�")))
+			text, cut = string(valid), truncated || extra
+		}
 		// A line passed counts with its position: at once before the
 		// batch's first record, or else with the record before it.
 		var filtered, cuts, tooOld uint32
@@ -616,7 +645,7 @@ func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCurs
 		case line.Time < oldest:
 			tooOld = 1
 		default:
-			rec := drain.Record{At: line.Time, Level: levels[level], Text: text, Stream: line.Stream, Replica: instance, Revision: replica(src.Revision), Container: src.Container, Name: src.Name, Image: src.Image, UID: line.UID(src.Container), Service: src.Name, Project: src.allow.GetProjectName(), Environment: src.allow.GetEnvironmentName(), Host: x.d.host}
+			rec := drain.Record{At: line.Time, Level: levels[level], Text: text, Stream: line.Stream, Replica: instance, Revision: revision, Source: src.kind, Container: src.Container, Name: src.Name, Image: src.Image, UID: line.UID(src.Container), Service: src.Name, Project: src.allow.GetProjectName(), Environment: src.allow.GetEnvironmentName(), Host: x.d.host}
 			if !batch.Append(rec) {
 				return false
 			}
@@ -722,7 +751,7 @@ func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCurs
 			return size, "unreadable"
 		}
 		t, ok := docker.ParseLogTime(entry.Time)
-		if !ok {
+		if !ok && len(entry.Time) != 0 {
 			return size, "unreadable"
 		}
 		if !accept(t, entry.Stream, entry.Text, entry.Cut != 0) {
@@ -732,7 +761,21 @@ func (x *exportRun) collect(ctx context.Context, src drainSource, cur *drainCurs
 	return size, "api"
 }
 
-func (x *exportRun) deliver(ctx context.Context, cur *drainCursor, b *drain.Batch, positions []batched, lo, hi int, split bool) bool {
+type deliveryState uint8
+
+const (
+	deliverySettled deliveryState = iota
+	deliveryHeld
+	deliveryStopped
+)
+
+// A hold abandons the rest of this batch without stopping the worker.
+// Only a settled prefix lets a split move on to the next range.
+func (x *exportRun) deliver(ctx context.Context, cur *drainCursor, b *drain.Batch, positions []batched) bool {
+	return x.deliverRange(ctx, cur, b, positions, 0, b.Len(), true) != deliveryStopped
+}
+
+func (x *exportRun) deliverRange(ctx context.Context, cur *drainCursor, b *drain.Batch, positions []batched, lo, hi int, split bool) deliveryState {
 	first := lo
 	for attempt := 0; ctx.Err() == nil; attempt++ {
 		// Datadog's 18 hours are checked before every attempt, by each
@@ -748,18 +791,29 @@ func (x *exportRun) deliver(ctx context.Context, cur *drainCursor, b *drain.Batc
 			x.settle(cur, positions[first:hi], hi-first)
 			if x.p.save(x.path) != nil {
 				x.status("checkpoint")
-				return false
+				return deliveryStopped
 			}
-			return true
+			return deliverySettled
 		}
 		if at := x.nextExpired(positions[lo:hi]); at > 0 {
-			return x.deliver(ctx, cur, b, positions, first, lo+at, split) && x.deliver(ctx, cur, b, positions, lo+at, hi, split)
+			if state := x.deliverRange(ctx, cur, b, positions, first, lo+at, split); state != deliverySettled {
+				return state
+			}
+			return x.deliverRange(ctx, cur, b, positions, lo+at, hi, split)
+		}
+		if cur.unmanagedID != "" {
+			if ok, code := x.d.mayReadUnmanaged(cur.unmanagedID); !ok {
+				if code != "" {
+					x.failed = code
+				}
+				return deliveryHeld
+			}
 		}
 		result := x.sender.Send(ctx, b, lo, hi, attempt)
 		if result.Code == "metadata" && b.Format == drain.FormatLoki && !b.Legacy {
 			// Retry from the same durable position using the legacy label set.
 			x.g.Legacy = true
-			return true
+			return deliveryHeld
 		}
 		if result.Auth {
 			// One stop for the drain: its metrics stop too.
@@ -771,7 +825,7 @@ func (x *exportRun) deliver(ctx context.Context, cur *drainCursor, b *drain.Batc
 			if x.stop != nil {
 				x.stop()
 			}
-			return false
+			return deliveryStopped
 		}
 		if result.Unknown && x.written != nil {
 			// Syslog's connection dropped: the batch written on it before
@@ -784,21 +838,24 @@ func (x *exportRun) deliver(ctx context.Context, cur *drainCursor, b *drain.Batc
 			// retry below keeps the gap.
 			if x.p.save(x.path) != nil {
 				x.status("checkpoint")
-				return false
+				return deliveryStopped
 			}
 		}
 		if result.Retry {
 			x.behind = max(0, time.Now().Unix()-positions[lo].at/int64(time.Second))
 			x.status(result.Code)
 			if !x.wait(ctx, result.Wait) {
-				return false
+				return deliveryStopped
 			}
 			continue
 		}
 		if result.Rejected == hi-lo && result.Code != "" && split && hi-lo > 1 {
 			mid := (lo + hi) / 2
 			// The first half takes the expired head, which it drops again.
-			return x.deliver(ctx, cur, b, positions, first, mid, false) && x.deliver(ctx, cur, b, positions, mid, hi, false)
+			if state := x.deliverRange(ctx, cur, b, positions, first, mid, false); state != deliverySettled {
+				return state
+			}
+			return x.deliverRange(ctx, cur, b, positions, mid, hi, false)
 		}
 		cur.Counts.Sent += uint64(max(0, result.Sent))
 		cur.Counts.Rejected += uint64(max(0, result.Rejected))
@@ -817,10 +874,10 @@ func (x *exportRun) deliver(ctx context.Context, cur *drainCursor, b *drain.Batc
 		}
 		if x.p.save(x.path) != nil {
 			x.status("checkpoint")
-			return false
+			return deliveryStopped
 		}
 		x.lastWrite = time.Now()
-		return true
+		return deliverySettled
 	}
-	return false
+	return deliveryStopped
 }

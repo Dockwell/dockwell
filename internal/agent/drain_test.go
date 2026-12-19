@@ -241,7 +241,7 @@ func TestDrainCheckpointAndAuthenticationStop(t *testing.T) {
 		b.Append(drain.Record{At: int64(n + 1), Text: "event"})
 		positions = append(positions, batched{Position: logs.Position{Identity: drain.Identity{Time: int64(n + 1)}}, at: int64(n + 1)})
 	}
-	if x.deliver(t.Context(), cur, b, positions, 0, 4, true) {
+	if x.deliver(t.Context(), cur, b, positions) {
 		t.Fatal("ignored 401")
 	}
 	var restored drainCheckpoint

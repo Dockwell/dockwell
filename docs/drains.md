@@ -64,9 +64,16 @@ A drain for every project can send what each server writes itself, beside or ins
 | --- | --- | --- | --- |
 | Dockwell's own logs | A line of the `dockwell` unit's journal, which on the control server covers the control plane too | `dockwell` | An install admin, signed in to the panel, approving with a passkey. Never a token. |
 | System log | A journal entry, with its unit and priority, or a line of `/var/log/messages` on a server that keeps no journal | `journal` | The same |
-| Access logs | A request to the ingress | `access` | The same |
+| Containers Dockwell didn't make | An unmasked line from a container Dockwell has never managed | `container` | An install admin |
+| Access logs | A request to the ingress | `access` | An install admin |
 
 - **The system log** is read through `journalctl -o json`, from a position of the entry's seqnum and boot, so a restart of the agent or a reboot of the server reads on from the last entry sent. When the journal no longer has that entry, as after a vacuum, what came between is gone: the drain counts one gap from its time to the oldest entry left, and says "Some lines were lost to a journal vacuum". On a server that keeps no journal, `/var/log/messages` is read from a position of its device, inode, offset and first 256 bytes. A rotation by rename is read to its end, then each file rotated after it, oldest first by its name's number or date, then the new file. At most 8 rotated files are read, and compressed ones aren't. A rotated file that isn't read counts a gap when it was written after the drain began, as do rotated files that can't be put in order, as with numbered and dated names side by side. A copytruncate, a file that shrank, or a file whose first line changed counts a gap and reads on from the new start. A server with neither says "No system log to read". The system log and Dockwell's own logs are a session's alone, as in the panel, because they hold what any process on the server prints.
+- **Containers Dockwell didn't make** sends unmasked logs from the first 32 eligible containers by name on each server. Docker labels exclude containers Dockwell creates. The agent remembers containers it takes on by ID, even after release. A full or unavailable list holds only these unmasked logs. You can still deploy and take on containers.
+
+  Choose **Show server** in the drain, then **Terminal**.
+  - If all 256 entries are in use, remove only containers you no longer need. Stopped containers still count. The agent frees entries automatically once Docker confirms the containers are gone.
+  - If the agent can't save the list, check free space and restore write access to the agent's `managed` directory. The agent retries automatically.
+  - If the list is damaged or missing, restore the last complete `managed/ids` file from this agent's backup (normally `/var/lib/dockwell/agent/managed/ids`) and restart the agent. Keep the source off if you can't recover every ID. Deleting the directory or using a stale backup can expose logs from released containers.
 - **Access logs** turn on the ingress's access log while a drain on that server sends them, to a file Caddy rolls at 10 MiB, two kept, and off again after, or when the drain's grant on that server ends, with no restart of the ingress. An agent that was stopped when the grant ended turns it off as it starts, and tries again each minute until the ingress takes it. Each record's body is a JSON object of the request:
 
   ```json

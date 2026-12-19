@@ -29,7 +29,7 @@ func approvalOf(spec *r.DrainSpec, server, source string) int64 {
 	}
 	for _, s := range spec.GetServers() {
 		if s.GetServer() == server {
-			return max(s.GetSourceApprovals()[source], 0)
+			return max(s.GetSourceApprovals()[drain.ApprovalKey(source)], 0)
 		}
 	}
 	return 0
@@ -47,7 +47,8 @@ func granted(spec *r.DrainSpec, server, source string) bool {
 func (d *drainManager) serverSources(spec *r.DrainSpec) []drainSource {
 	var out []drainSource
 	for _, src := range drain.ServerSources(spec.GetSources()) {
-		if !granted(spec, d.server, src) {
+		// Unmanaged containers each get a position by Docker ID, after listing.
+		if src == drain.SourceUnmanagedLogs || !granted(spec, d.server, src) {
 			continue
 		}
 		key := drain.ServerKey(src)

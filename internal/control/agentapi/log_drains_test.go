@@ -95,11 +95,11 @@ func TestDrainGrantsForASliceThreeAgent(t *testing.T) {
 	}
 }
 
-// Round 4, low 9: a source retired before it shipped, as unmanaged-logs, is
+// Round 4, low 9: a source retired before it shipped is
 // never granted, mixed with others, even to an agent that says it can send it.
 func TestDrainRetiredSourceIsNeverGranted(t *testing.T) {
-	s := &Session{drains: &a.DrainCapabilities{Kinds: []string{"loki"}, Sources: []string{drain.SourceLogs, drain.SourceSystemLog, "unmanaged-logs"}, Budget: drain.Budget}}
-	g := drain.Grant{ID: "drn_mixed", Spec: &r.DrainSpec{Sources: []string{drain.SourceSystemLog, "unmanaged-logs"}}, Connection: &r.ConnectionSpec{Loki: &r.ConnectionLoki{Url: "https://logs.example.com/loki/api/v1/push"}}}
+	s := &Session{drains: &a.DrainCapabilities{Kinds: []string{"loki"}, Sources: []string{drain.SourceLogs, drain.SourceSystemLog, "retired-logs"}, Budget: drain.Budget}}
+	g := drain.Grant{ID: "drn_mixed", Spec: &r.DrainSpec{Sources: []string{drain.SourceSystemLog, "retired-logs"}}, Connection: &r.ConnectionSpec{Loki: &r.ConnectionLoki{Url: "https://logs.example.com/loki/api/v1/push"}}}
 	if s.CanDrain(kindOf(g.Connection), sourcesOf(g.Spec)) {
 		t.Error("an agent may be sent a retired source")
 	}

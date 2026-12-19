@@ -273,7 +273,7 @@ func TestDrainSyslogDropCountsAGap(t *testing.T) {
 			b.Append(drain.Record{At: at, Level: "info", Text: "line", Service: "api", Host: "web-2"})
 			positions = append(positions, batched{Position: logs.Position{Identity: drain.Identity{Time: at}}, at: at})
 		}
-		if !x.deliver(t.Context(), cur, b, positions, 0, len(times), true) {
+		if !x.deliver(t.Context(), cur, b, positions) {
 			t.Fatal("not delivered")
 		}
 	}

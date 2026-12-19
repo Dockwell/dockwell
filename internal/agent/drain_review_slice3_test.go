@@ -74,7 +74,7 @@ func TestDrainDatadogLinesExpireDuringARetry(t *testing.T) {
 		b.Append(drain.Record{At: at, Level: "info", Text: "line " + strconv.Itoa(i), Service: "api", Host: "web-2"})
 		positions = append(positions, batched{Position: logs.Position{Identity: drain.Identity{Time: at}}, at: at})
 	}
-	if !x.deliver(t.Context(), cur, b, positions, 0, len(times), true) {
+	if !x.deliver(t.Context(), cur, b, positions) {
 		t.Fatal("not delivered")
 	}
 	mu.Lock()
@@ -136,7 +136,7 @@ func TestDrainSyslogGapSurvivesAStop(t *testing.T) {
 		b.ResetFor(g.Connection, false)
 		b.Append(drain.Record{At: at, Level: "info", Text: "line", Service: "api", Host: "web-2"})
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-		ok := x.deliver(ctx, cur, b, []batched{{Position: logs.Position{Identity: drain.Identity{Time: at}}, at: at}}, 0, 1, true)
+		ok := x.deliver(ctx, cur, b, []batched{{Position: logs.Position{Identity: drain.Identity{Time: at}}, at: at}})
 		cancel()
 		if !ok {
 			// Stopped in the retry after the drop.

@@ -141,7 +141,7 @@ func TestDrainRecordKeepsItsOwnTime(t *testing.T) {
 	if batch.Len() != 1 {
 		t.Fatal("batch", batch.Len())
 	}
-	if !x.deliver(t.Context(), cur, batch, positions, 0, 1, true) {
+	if !x.deliver(t.Context(), cur, batch, positions) {
 		t.Fatal("not delivered")
 	}
 	sink.mu.Lock()
@@ -173,7 +173,7 @@ func TestDrainFilteredCountsWithItsPosition(t *testing.T) {
 			t.Fatalf("a filtered line was saved before its position: %v", c)
 		}
 	}
-	if !x.deliver(t.Context(), cur, batch, positions, 0, batch.Len(), true) {
+	if !x.deliver(t.Context(), cur, batch, positions) {
 		t.Fatal("not delivered")
 	}
 	if cur.Counts.GetFiltered() != 1 || cur.Counts.GetSent() != 1 || cur.Position.Time != now.UnixNano() {
@@ -242,7 +242,7 @@ func TestDrainSyslogGapAfterItsSourceLeft(t *testing.T) {
 		t.Helper()
 		b.ResetFor(g.Connection, false)
 		b.Append(drain.Record{At: at, Level: "info", Text: "line", Service: "api", Host: "web-2"})
-		if !x.deliver(t.Context(), cur, b, []batched{{Position: logs.Position{Identity: drain.Identity{Time: at}}, at: at}}, 0, 1, true) {
+		if !x.deliver(t.Context(), cur, b, []batched{{Position: logs.Position{Identity: drain.Identity{Time: at}}, at: at}}) {
 			t.Fatal("not delivered")
 		}
 	}

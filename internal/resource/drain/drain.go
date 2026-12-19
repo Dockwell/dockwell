@@ -53,7 +53,7 @@ func (Type) Validate(m proto.Message) error {
 		}
 	}
 	if len(sources) != len(slices.Compact(slices.Sorted(slices.Values(d.GetSources())))) {
-		return errors.New("choose what to send: container logs or metrics, host metrics, Dockwell's own logs, the system log, access logs, Activity or the audit log")
+		return errors.New("choose what to send: container logs or metrics, host metrics, Dockwell's own logs, the system log, logs of containers Dockwell didn't make, access logs, Activity or the audit log")
 	}
 	if slices.ContainsFunc(sources, drain.ControlSource) {
 		if !drain.ControlOnly(sources) {

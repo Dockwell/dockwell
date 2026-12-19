@@ -17586,6 +17586,9 @@ msgstr "该卷不是 Dockwell 创建的，Dockwell 也不会删除它。其他�
 msgid "Dockwell doesn't keep {domain}'s DNS"
 msgstr "Dockwell 不管理 {domain} 的 DNS"
 
+msgid "Dockwell doesn't know these containers' secrets"
+msgstr "Dockwell 不知道这些容器的密钥"
+
 msgid "Dockwell keeps it under Integrations, where Put it back writes it again."
 msgstr "Dockwell 会在集成中保留它，可在那里用“恢复”重新写入。"
 
@@ -18126,6 +18129,9 @@ msgstr "从 {on} 发送访问日志"
 msgid "Send logs and metrics to {host}"
 msgstr "将日志和指标发送到 {host}"
 
+msgid "Send logs of containers Dockwell didn't make from {on}"
+msgstr "从 {on} 发送非 Dockwell 创建的容器的日志"
+
 msgid "Send logs to {host}"
 msgstr "将日志发送到 {host}"
 
@@ -18155,6 +18161,9 @@ msgstr "停止从 {on} 发送 Dockwell 自身的日志"
 
 msgid "Stop sending access logs from {on}"
 msgstr "停止从 {on} 发送访问日志"
+
+msgid "Stop sending logs of containers Dockwell didn't make from {on}"
+msgstr "停止从 {on} 发送非 Dockwell 创建的容器的日志"
 
 msgid "Stop sending the system log from {on}"
 msgstr "停止从 {on} 发送系统日志"
@@ -18335,6 +18344,9 @@ msgstr "保留定时器最长 {delay} 的延迟"
 
 msgid "The {image} that revision {revision} ran, {digest}, isn't on the server, and its registry won't give it, so {name} runs what {image} is now"
 msgstr "修订版本 {revision} 运行的 {image}（{digest}）已不在服务器上，其镜像仓库也不提供，因此 {name} 将运行 {image} 当前指向的镜像"
+
+msgid "Their lines are sent unmasked."
+msgstr "这些日志将原样发送，不会遮盖密钥。"
 
 msgid "Their writes there are lost if the move rolls back."
 msgstr "如果迁移回滚，这些客户端写入目标缓存的数据将丢失。"
@@ -26549,11 +26561,17 @@ msgstr "每个应用的 CPU、内存和健康状况"
 msgid "Can't mask its secrets"
 msgstr "无法隐藏密钥"
 
+msgid "Can't read the managed container list. Unmasked logs on hold. Restore the list and restart the agent in the server terminal"
+msgstr "无法读取托管容器列表。已暂停发送未经遮盖的日志。请在服务器终端中恢复列表并重启代理"
+
 msgid "Can't read these logs"
 msgstr "无法读取这些日志"
 
 msgid "Can't save its log position"
 msgstr "无法保存日志读取位置"
+
+msgid "Can't save the managed container list. Unmasked logs on hold. Restore write access in the server terminal"
+msgstr "无法保存托管容器列表。已暂停发送未经遮盖的日志。请在服务器终端中恢复写入权限"
 
 msgid "Change key"
 msgstr "更换密钥"
@@ -26584,6 +26602,9 @@ msgstr "连接名称"
 
 msgid "Container metrics are off: Datadog bills each series."
 msgstr "容器指标已关闭：Datadog 按每个序列计费。"
+
+msgid "Containers Dockwell didn't make"
+msgstr "非 Dockwell 创建的容器"
 
 msgid "Custom pace (KiB/s)"
 msgstr "自定义速率 (KiB/s)"
@@ -26634,6 +26655,9 @@ msgstr "日志目标（{0}）"
 msgid "Log drains"
 msgstr "日志转发目标"
 
+msgid "Logs go unmasked. Only containers Dockwell has never managed qualify."
+msgstr "日志不做遮盖。仅发送 Dockwell 从未托管过的容器的日志。"
+
 msgid "Loki does not keep structured metadata."
 msgstr "Loki 不保留结构化元数据。"
 
@@ -26642,6 +26666,9 @@ msgstr "Loki 已停止接收日志"
 
 msgid "Loki takes logs only."
 msgstr "Loki 只接收日志。"
+
+msgid "Managed container list full. Unmasked logs on hold. Remove unused containers in the server terminal"
+msgstr "托管容器列表已满。已暂停发送未经遮盖的日志。请在服务器终端中移除不再使用的容器"
 
 msgid "Masked to /24 and /48"
 msgstr "遮盖到 /24 和 /48"
@@ -26699,6 +26726,9 @@ msgstr "提高速率"
 
 msgid "Reachable. Credentials are checked once an admin approves."
 msgstr "目标可达。管理员批准后会检查凭据。"
+
+msgid "Reads the first 32 containers by name"
+msgstr "按名称排序，仅读取前 32 个容器"
 
 msgid "Records were too old for Datadog"
 msgstr "记录过旧，Datadog 无法接收"
@@ -29760,9 +29790,6 @@ msgstr "还有 {morePorts} 个"
 
 msgid "Apps you run with Dockwell are under <0>Apps</0>."
 msgstr "你用 Dockwell 运行的应用在<0>应用</0>中。"
-
-msgid "Containers Dockwell didn't make"
-msgstr "非 Dockwell 创建的容器"
 
 #. placeholder {0}: server.name
 msgid "Docker is slow to answer on {0}"

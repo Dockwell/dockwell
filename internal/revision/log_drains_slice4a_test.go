@@ -193,6 +193,7 @@ func TestDrainSessionOnlySources(t *testing.T) {
 			{"token plans Dockwell's own logs", drain.SourceDockwellLogs, true, planning, false},
 			{"token applies the system log", drain.SourceSystemLog, true, applying, false},
 			{"token plans access logs", drain.SourceAccessLogs, true, planning, true},
+			{"token plans unmanaged logs", drain.SourceUnmanagedLogs, true, planning, true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				caller := place.Caller{UserID: "usr_ada", Grants: []store.Grant{{UserID: "usr_ada", Role: store.RoleAdmin}}}
@@ -309,8 +310,8 @@ func TestDrainSelectorDecisionsAreTheirOwn(t *testing.T) {
 	})
 }
 
-// Round 4, low 9: a stored spec that mixes a retired source, as unmanaged-logs,
-// with others is held: it isn't still allowed.
+// A stored spec naming the old unmanaged source needs a fresh approval,
+// even if it carries the earlier experiment's approval.
 func TestDrainRetiredSourceIsHeld(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		e, _, db := setupFleet(t, b, map[string]float64{"srv_A": 0.5})
@@ -330,7 +331,19 @@ func TestDrainRetiredSourceIsHeld(t *testing.T) {
 				t.Fatal("the drain without the retired source is held")
 			}
 			d.Sources = append(d.Sources, "unmanaged-logs")
+			if e.stillAllowed(t.Context(), tx, org.ID, d) {
+				t.Fatal("allowed without an approval")
+			}
+			d.Servers[0].SourceApprovals[drain.SourceUnmanagedLogs] = 1
 			held = !e.stillAllowed(t.Context(), tx, org.ID, d)
+			stampDrainApprovals(nil, d, 2)
+			if !e.stillAllowed(t.Context(), tx, org.ID, d) || d.Servers[0].SourceApprovals[drain.ApprovalKey(drain.SourceUnmanagedLogs)] != 2 {
+				t.Fatal("fresh run not approved")
+			}
+			notes := serverNotes(resource.Ref{}, nil, d, func(id string) string { return id })
+			if !slices.ContainsFunc(notes, func(n Note) bool { return n.Reason == "drain_unmasked" && strings.Contains(n.Message, "unmasked") }) {
+				t.Fatal(notes)
+			}
 			return nil
 		})
 		if err != nil {

@@ -31,10 +31,11 @@ import (
 
 // lokiSink is a Loki that keeps each line's text it accepts, in order.
 type lokiSink struct {
-	mu     sync.Mutex
-	lines  []string
-	status int
-	srv    *httptest.Server
+	beforeReply func()
+	mu          sync.Mutex
+	lines       []string
+	status      int
+	srv         *httptest.Server
 }
 
 func newLokiSink(t *testing.T) *lokiSink {
@@ -57,6 +58,9 @@ func newLokiSink(t *testing.T) *lokiSink {
 		}
 		if err := json.NewDecoder(body).Decode(&push); err != nil {
 			t.Error(err)
+		}
+		if s.beforeReply != nil {
+			s.beforeReply()
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -129,7 +133,7 @@ func startRun(t *testing.T, d *drainManager, g drain.Grant, sink *lokiSink) *exp
 func approvals(sources []string) map[string]int64 {
 	out := map[string]int64{}
 	for _, src := range sources {
-		out[src] = 1
+		out[drain.ApprovalKey(src)] = 1
 	}
 	return out
 }
@@ -154,7 +158,7 @@ func round(t *testing.T, x *exportRun, src drainSource, sink *lokiSink, deliver 
 	if _, code := x.collect(t.Context(), src, cur, "", 1<<20, batch, &positions); code != "" && code != "journal_gap" && code != "gap" {
 		t.Fatalf("read: %s", code)
 	}
-	if batch.Len() > 0 && deliver && !x.deliver(t.Context(), cur, batch, positions, 0, batch.Len(), true) {
+	if batch.Len() > 0 && deliver && !x.deliver(t.Context(), cur, batch, positions) {
 		t.Fatal("not delivered")
 	}
 	if !deliver {

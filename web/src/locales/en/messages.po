@@ -17591,6 +17591,9 @@ msgstr "Dockwell didn't make that volume, and won't delete it. Whatever else mou
 msgid "Dockwell doesn't keep {domain}'s DNS"
 msgstr "Dockwell doesn't keep {domain}'s DNS"
 
+msgid "Dockwell doesn't know these containers' secrets"
+msgstr "Dockwell doesn't know these containers' secrets"
+
 msgid "Dockwell keeps it under Integrations, where Put it back writes it again."
 msgstr "Dockwell keeps it under Integrations, where Put it back writes it again."
 
@@ -18131,6 +18134,9 @@ msgstr "Send access logs from {on}"
 msgid "Send logs and metrics to {host}"
 msgstr "Send logs and metrics to {host}"
 
+msgid "Send logs of containers Dockwell didn't make from {on}"
+msgstr "Send logs of containers Dockwell didn't make from {on}"
+
 msgid "Send logs to {host}"
 msgstr "Send logs to {host}"
 
@@ -18160,6 +18166,9 @@ msgstr "Stop sending Dockwell's own logs from {on}"
 
 msgid "Stop sending access logs from {on}"
 msgstr "Stop sending access logs from {on}"
+
+msgid "Stop sending logs of containers Dockwell didn't make from {on}"
+msgstr "Stop sending logs of containers Dockwell didn't make from {on}"
 
 msgid "Stop sending the system log from {on}"
 msgstr "Stop sending the system log from {on}"
@@ -18340,6 +18349,9 @@ msgstr "The timer keeps its delay of up to {delay}"
 
 msgid "The {image} that revision {revision} ran, {digest}, isn't on the server, and its registry won't give it, so {name} runs what {image} is now"
 msgstr "The {image} that revision {revision} ran, {digest}, isn't on the server, and its registry won't give it, so {name} runs what {image} is now"
+
+msgid "Their lines are sent unmasked."
+msgstr "Their lines are sent unmasked."
 
 msgid "Their writes there are lost if the move rolls back."
 msgstr "Their writes there are lost if the move rolls back."
@@ -26554,11 +26566,17 @@ msgstr "CPU, memory and health of each app"
 msgid "Can't mask its secrets"
 msgstr "Can't mask its secrets"
 
+msgid "Can't read the managed container list. Unmasked logs on hold. Restore the list and restart the agent in the server terminal"
+msgstr "Can't read the managed container list. Unmasked logs on hold. Restore the list and restart the agent in the server terminal"
+
 msgid "Can't read these logs"
 msgstr "Can't read these logs"
 
 msgid "Can't save its log position"
 msgstr "Can't save its log position"
+
+msgid "Can't save the managed container list. Unmasked logs on hold. Restore write access in the server terminal"
+msgstr "Can't save the managed container list. Unmasked logs on hold. Restore write access in the server terminal"
 
 msgid "Change key"
 msgstr "Change key"
@@ -26589,6 +26607,9 @@ msgstr "Connection name"
 
 msgid "Container metrics are off: Datadog bills each series."
 msgstr "Container metrics are off: Datadog bills each series."
+
+msgid "Containers Dockwell didn't make"
+msgstr "Containers Dockwell didn't make"
 
 msgid "Custom pace (KiB/s)"
 msgstr "Custom pace (KiB/s)"
@@ -26639,6 +26660,9 @@ msgstr "Log destinations ({0})"
 msgid "Log drains"
 msgstr "Log drains"
 
+msgid "Logs go unmasked. Only containers Dockwell has never managed qualify."
+msgstr "Logs go unmasked. Only containers Dockwell has never managed qualify."
+
 msgid "Loki does not keep structured metadata."
 msgstr "Loki does not keep structured metadata."
 
@@ -26647,6 +26671,9 @@ msgstr "Loki stopped accepting logs"
 
 msgid "Loki takes logs only."
 msgstr "Loki takes logs only."
+
+msgid "Managed container list full. Unmasked logs on hold. Remove unused containers in the server terminal"
+msgstr "Managed container list full. Unmasked logs on hold. Remove unused containers in the server terminal"
 
 msgid "Masked to /24 and /48"
 msgstr "Masked to /24 and /48"
@@ -26704,6 +26731,9 @@ msgstr "Raise pace"
 
 msgid "Reachable. Credentials are checked once an admin approves."
 msgstr "Reachable. Credentials are checked once an admin approves."
+
+msgid "Reads the first 32 containers by name"
+msgstr "Reads the first 32 containers by name"
 
 msgid "Records were too old for Datadog"
 msgstr "Records were too old for Datadog"
@@ -29765,9 +29795,6 @@ msgstr "and {morePorts} more"
 
 msgid "Apps you run with Dockwell are under <0>Apps</0>."
 msgstr "Apps you run with Dockwell are under <0>Apps</0>."
-
-msgid "Containers Dockwell didn't make"
-msgstr "Containers Dockwell didn't make"
 
 #. placeholder {0}: server.name
 msgid "Docker is slow to answer on {0}"

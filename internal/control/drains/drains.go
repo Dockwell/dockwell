@@ -122,7 +122,7 @@ func (s *Service) syncGrant(ctx context.Context, session *agentapi.Session) {
 		// Each server source this server is granted, by its own run.
 		for _, s := range spec.Servers {
 			for _, src := range drain.ServerSources(spec.GetSources()) {
-				if s.GetSourceApprovals()[src] > 0 {
+				if s.GetSourceApprovals()[drain.ApprovalKey(src)] > 0 {
 					sources[row.ID+"/"+drain.ServerKey(src)] = row.Name
 				}
 			}
@@ -486,7 +486,7 @@ func failing(st *v.DrainStatus) bool {
 		return true
 	}
 	switch st.GetCode() {
-	case "key", "checkpoint", "gap", "journal_gap", "blocked", "loki_blocked", "unreachable", "policy", "mask", "limit":
+	case "key", "checkpoint", "gap", "journal_gap", "managed_full", "managed_read", "managed_save", "blocked", "loki_blocked", "unreachable", "policy", "mask", "limit":
 		return true
 	default:
 		return st.GetGrowing() || st.GetBehindBytes() > 0 && time.Now().Unix()-st.GetLastAccepted() > 600

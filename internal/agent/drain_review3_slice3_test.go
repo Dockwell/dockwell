@@ -66,7 +66,7 @@ func TestDrainExpiredRecordBehindANewerOne(t *testing.T) {
 	if _, why := x.collect(ctx, live[0], cur, d.dir, 1<<20, batch, &positions); why != "" || batch.Len() != 2 || positions[0].at != now.UnixNano() || positions[1].at != old.UnixNano() {
 		t.Fatal("not the reviewer's order", why, batch.Len(), positions)
 	}
-	if !x.deliver(t.Context(), cur, batch, positions, 0, 2, true) {
+	if !x.deliver(t.Context(), cur, batch, positions) {
 		t.Fatal("not delivered")
 	}
 	sink.mu.Lock()
