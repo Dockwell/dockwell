@@ -321,6 +321,7 @@ type drainInventory struct {
 	tracked        map[string]*drainCursor
 	live, archived map[string]bool
 	incomplete     bool
+	skipped        int
 }
 
 func (seen *drainInventory) trackedArchive(short string) bool {
@@ -335,52 +336,103 @@ func (seen *drainInventory) trackedArchive(short string) bool {
 func (d *drainManager) sources(ctx context.Context, spec *r.DrainSpec, seen *drainInventory) ([]drainSource, string, error) {
 	out := d.serverSources(spec)
 	// Each source reads what its own allowlist names (ADR 0141 slice 4a): a
-	// service's containers for app logs alone.
-	if !drain.Logs(spec.GetSources()) || len(spec.GetAllow()) == 0 {
+	// service's containers for app logs alone, unmanaged logs where granted.
+	appLogs := drain.Logs(spec.GetSources())
+	unmanagedLogs := granted(spec, d.server, drain.SourceUnmanagedLogs)
+	if (!appLogs || len(spec.GetAllow()) == 0) && !unmanagedLogs {
 		return out, "", nil
 	}
-	all, err := d.docker.ListContainers(ctx, nil)
-	if err != nil {
-		return nil, "docker", err
+	// Docker's list comes one container at a time, each within its share of
+	// the charge, as a digest with only the labels a binding needs.
+	// Under the reading lock, as masking's charge is: never both at once.
+	d.reading.Lock()
+	defer d.reading.Unlock()
+	if !d.memory.Take(drain.ListBytes) {
+		return nil, "limit", errors.New("no room in the drain budget for Docker's list")
 	}
+	defer d.memory.Give(drain.ListBytes)
 	code := ""
 	allowed := map[string]*r.DrainAllow{}
 	labels := map[string]string{}
-	for _, a := range spec.GetAllow() {
-		if slices.Contains(a.GetServers(), d.server) && a.GetService() != "" {
-			allowed[a.GetService()] = a
-			labels[docker.Project(a.GetEnvironment())+"/"+a.GetServiceName()] = a.GetService()
+	if appLogs {
+		for _, a := range spec.GetAllow() {
+			if slices.Contains(a.GetServers(), d.server) && a.GetService() != "" {
+				allowed[a.GetService()] = a
+				labels[docker.Project(a.GetEnvironment())+"/"+a.GetServiceName()] = a.GetService()
+			}
 		}
 	}
 	claims := map[string]int{}
 	var candidates []drainSource
-	seen.live = make(map[string]bool, len(all))
+	var unmanaged unmanagedSet
+	unmanagedKey := drain.ServerKey(drain.SourceUnmanagedLogs)
+	var scan managedScan
+	if unmanagedLogs {
+		scan = d.beginManagedScan()
+	}
+	// Bound the state carried across summaries, including forged claims
+	// with a different replica number on every container.
+	left := drain.ListCandidateBytes
+	seen.live = map[string]bool{}
 	seen.archived = map[string]bool{}
 	ambiguous := false
 	slot := func(id string, n int) string { return id + "/" + replica(max(1, n)) }
-	for i := range all {
-		c := &all[i]
-		if !safeDrainID(c.ID) {
-			continue
+	skipped, err := d.docker.EachContainerDigest(ctx, drain.ListObjectBytes, func(c docker.ContainerDigest) error {
+		tracked := seen.tracked[c.ID]
+		if tracked != nil {
+			seen.live[c.ID] = true
 		}
-		seen.live[c.ID] = true
+		if unmanagedLogs && !scan.visit(c) {
+			unmanaged.add(c, d.server)
+		}
+		if len(allowed) == 0 {
+			return nil
+		}
 		var b drainBinding
 		err := d.readBinding(c.ID, &b)
 		// A foreign container normally has no binding. A missing binding
-		// for a previously read source is an ambiguous inventory.
-		if err != nil && (seen.tracked[c.ID] != nil || !errors.Is(err, fs.ErrNotExist)) {
+		// for a previously read service makes the inventory ambiguous.
+		// An unmanaged source never had a binding.
+		if err != nil && (tracked != nil && tracked.Service != unmanagedKey || !errors.Is(err, fs.ErrNotExist)) {
 			ambiguous = true
 		}
 		if err == nil && b.Container == c.ID && b.matches(allowed[b.Service], d.server) {
+			seen.live[c.ID] = true
+			left -= 512 + len(b.Image) + len(b.Name) + len(b.Service) + len(b.Change) + len(b.Environment) + len(b.Server)
+			if left < 0 {
+				return docker.ErrObjectTooBig
+			}
 			candidates = append(candidates, drainSource{drainBinding: b, allow: allowed[b.Service]})
 			claims[slot(b.Service, b.Replica)]++
-			continue
+			return nil
 		}
-		if id := labels[c.Labels[docker.LabelProject]+"/"+c.Labels[docker.LabelService]]; id != "" {
+		if id := labels[c.Project+"/"+c.Service]; id != "" {
 			code = "unbound"
-			n, _ := strconv.Atoi(c.Labels[docker.LabelNumber])
-			claims[slot(id, n)]++
+			n, _ := strconv.Atoi(c.Number)
+			key := slot(id, n)
+			if claims[key] == 0 {
+				left -= len(key) + 64
+			}
+			if left < 0 {
+				return docker.ErrObjectTooBig
+			}
+			claims[key]++
 		}
+		return nil
+	})
+	if errors.Is(err, docker.ErrObjectTooBig) {
+		return nil, "limit", err
+	}
+	if err != nil {
+		return nil, "docker", err
+	}
+	seen.skipped = skipped
+	if skipped != 0 {
+		seen.incomplete = true
+	}
+	var hold string
+	if unmanagedLogs {
+		hold = d.finishManagedScan(&scan, skipped == 0)
 	}
 	for i := range candidates {
 		src := &candidates[i]
@@ -418,6 +470,16 @@ func (d *drainManager) sources(ctx context.Context, spec *r.DrainSpec, seen *dra
 	}
 	if ambiguous || seen.incomplete {
 		code = "ambiguous"
+	}
+	if skipped != 0 {
+		code = "limit"
+	}
+	if hold != "" {
+		return out, hold, nil
+	}
+	out = append(out, unmanaged.list...)
+	if unmanaged.over && code == "" {
+		code = "unmanaged_limit"
 	}
 	return out, code, nil
 }

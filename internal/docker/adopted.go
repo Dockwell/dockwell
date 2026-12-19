@@ -41,8 +41,11 @@ const LabelLeads = OwnPrefix + "leads"
 
 // Taken is what a container that was taken on is now.
 type Taken struct {
-	Project string `json:"project"`
-	Service string `json:"service"`
+	// Released keeps only the ID until the agent can save its exclusion.
+	// It confers no service labels or control over the container.
+	Released bool   `json:"released,omitempty"`
+	Project  string `json:"project"`
+	Service  string `json:"service"`
 	// Name is what it was called when it was taken on. A rollout renames it while
 	// it stops it, so what it's called in Docker may not be that any more.
 	Name string `json:"name,omitempty"`
@@ -75,11 +78,17 @@ type Taken struct {
 type Adopted struct {
 	// Path is the file. Empty keeps it in memory, as in tests.
 	Path string
+	// BeforeTake excludes the ID from unmasked logs until the adoption
+	// is visible. Its return value releases that guard after the write.
+	BeforeTake func(string) func()
+	// BeforeForget reports whether the exclusion is durable elsewhere.
+	BeforeForget func(string) bool
 
 	operations [32]sync.Mutex
 	mu         sync.Mutex
 	loaded     bool
 	byID       map[string]Taken
+	active     map[string]Taken
 }
 
 func (a *Adopted) load() error {
@@ -99,6 +108,7 @@ func (a *Adopted) load() error {
 			}
 		}
 	}
+	a.publish(a.byID)
 	a.loaded = true
 	return nil
 }
@@ -120,8 +130,21 @@ func (a *Adopted) save(next map[string]Taken) error {
 			return fmt.Errorf("can't record a container taken on: %w", err)
 		}
 	}
-	a.byID = next
+	a.publish(next)
 	return nil
+}
+
+// Keep ordinary Docker reads independent of released IDs. Both views
+// are immutable, so even a large record needs no copy on a drain read.
+func (a *Adopted) publish(next map[string]Taken) {
+	a.byID, a.active = next, next
+	for _, t := range next {
+		if t.Released {
+			a.active = maps.Clone(next)
+			maps.DeleteFunc(a.active, func(_ string, t Taken) bool { return t.Released })
+			break
+		}
+	}
 }
 
 // ErrContainerAdopted is returned when a direct action targets a managed container.
@@ -136,7 +159,7 @@ func (a *Adopted) WithExternal(id string, action func() error) error {
 	defer unlock()
 	a.mu.Lock()
 	err := a.load()
-	_, found := a.byID[id]
+	_, found := a.active[id]
 	a.mu.Unlock()
 	if err != nil {
 		return err
@@ -161,6 +184,10 @@ func (a *Adopted) lockIdentity(id string) func() {
 func (a *Adopted) Take(id string, t Taken) error {
 	unlock := a.lockIdentity(id)
 	defer unlock()
+	if a.BeforeTake != nil {
+		done := a.BeforeTake(id)
+		defer done()
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err := a.load(); err != nil {
@@ -175,17 +202,53 @@ func (a *Adopted) Take(id string, t Taken) error {
 func (a *Adopted) Forget(id string) error {
 	unlock := a.lockIdentity(id)
 	defer unlock()
+	taken, err := a.taken()
+	if err != nil {
+		return err
+	}
+	if _, ok := taken[id]; !ok {
+		return nil
+	}
+	keep := a.BeforeForget != nil && !a.BeforeForget(id)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	next := maps.Clone(a.byID)
+	if keep {
+		next[id] = Taken{Released: true}
+	} else {
+		delete(next, id)
+	}
+	return a.save(next)
+}
+
+// KeepReleased preserves an old binding that could not be imported into
+// the exclusion list at boot. A current adoption always takes precedence.
+func (a *Adopted) KeepReleased(id string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if err := a.load(); err != nil {
 		return err
 	}
-	if _, ok := a.byID[id]; !ok {
+	if _, ok := a.byID[id]; ok {
 		return nil
 	}
 	next := maps.Clone(a.byID)
-	delete(next, id)
+	next[id] = Taken{Released: true}
 	return a.save(next)
+}
+
+// ClearReleased drops tombstones after a complete inventory has accounted
+// for them. The next adoption write persists this cleanup. Re-importing
+// them on restart is safe and avoids encoding the whole record on a drain read.
+func (a *Adopted) ClearReleased() {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.loaded {
+		a.byID = a.active
+	}
 }
 
 // snapshot is the record now. Nil on a client with none, and for one it can't read,
@@ -199,7 +262,34 @@ func (a *Adopted) snapshot() map[string]Taken {
 	if a.load() != nil {
 		return nil
 	}
-	return a.byID
+	return a.active
+}
+
+// taken returns an immutable snapshot. Writers always replace the map.
+func (a *Adopted) taken() (map[string]Taken, error) {
+	if a == nil {
+		return nil, nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.load(); err != nil {
+		return nil, err
+	}
+	return a.byID, nil
+}
+
+// EachTaken visits the IDs already managed when the agent upgrades.
+func (a *Adopted) EachTaken(visit func(string) error) error {
+	taken, err := a.taken()
+	if err != nil {
+		return err
+	}
+	for id := range taken {
+		if err := visit(id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // asTaken gives labels those of what a container taken on is now, on a copy, as a

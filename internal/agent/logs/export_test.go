@@ -213,3 +213,28 @@ func TestDrainReusedInode(t *testing.T) {
 		t.Fatal(lines, gaps)
 	}
 }
+
+// A missing timestamp at the start of a stream must not impersonate the
+// dated checkpoint we are looking for when the physical hint is gone.
+func TestDrainResumeAfterUndatedLine(t *testing.T) {
+	pos := logs.Position{Identity: drain.Identity{Time: time.Unix(10, 0).UnixNano()}}
+	var got []string
+	read := func() {
+		emit := logs.Resume(pos, func(line logs.ExportLine) bool {
+			pos = line.Position
+			if line.Cut {
+				got = append(got, "cut")
+			} else {
+				got = append(got, string(line.Text))
+			}
+			return true
+		})
+		emit(time.Time{}, docker.Stdout, []byte("no time"), false)
+		emit(time.Unix(12, 0), docker.Stdout, []byte("dated"), false)
+	}
+	read()
+	read()
+	if !slices.Equal(got, []string{"cut", "dated"}) {
+		t.Fatal(got)
+	}
+}

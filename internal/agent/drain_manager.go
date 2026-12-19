@@ -96,6 +96,13 @@ type drainManager struct {
 	// maintained under bindMu together with the files it indexes.
 	bindingIndex     map[string]string
 	bindingIndexFull bool
+	// Listing and log reads share a reservation, even when a take needs
+	// to prune with no grants installed. Lock reading before managedMu.
+	reading        sync.Mutex
+	managedMu      sync.Mutex
+	managed        managedRecord
+	managedFailure string
+	managedChanges uint64
 	// run names this agent run, in each binding it writes.
 	run string
 	// kept removes, at their expiry, grants a failed install left on disk.
@@ -109,7 +116,6 @@ type drainRuntime struct {
 	reader  logs.ExportReader
 	watch   drainWatch
 	api     map[string]bool // drain/container slot -> TTY framing
-	reading sync.Mutex
 	stop    context.CancelFunc
 	active  context.Context
 	workers sync.WaitGroup
@@ -178,6 +184,9 @@ func newDrains(ctx context.Context, cfg Config) *drainManager {
 // they last, and the access log as they want it, which a grant that expired
 // while the agent was down leaves to turn off (ADR 0141 slice 4a).
 func (d *drainManager) boot(mesh bool) {
+	if d.docker != nil && d.store != nil {
+		d.bootManaged()
+	}
 	if _, err := os.Stat(d.path("access")); err == nil {
 		d.accessMarked = true
 	}

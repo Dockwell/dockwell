@@ -71,6 +71,7 @@ function tone(code: string) {
       "rejected",
       "no_journal",
       "no_ingress",
+      "unmanaged_limit",
     ].includes(code)
   )
     return "degraded";
@@ -78,7 +79,7 @@ function tone(code: string) {
 }
 
 /** A server's own sources, which a drain for every project reads on the servers it names (ADR 0141 slice 4a). */
-const serverSources = ["dockwell-logs", "system-log", "access-logs"] as const;
+const serverSources = ["dockwell-logs", "system-log", "unmanaged-logs", "access-logs"] as const;
 
 /** What a drain sends: logs, metrics, or both. */
 function sends(sources: readonly string[] | undefined) {
@@ -152,6 +153,14 @@ function Health({ row, server, manage }: { row: DrainInfo; server?: string; mana
         return t`No system log to read`;
       case "no_ingress":
         return t`No ingress to log`;
+      case "unmanaged_limit":
+        return t`Reads the first 32 containers by name`;
+      case "managed_full":
+        return t`Managed container list full. Unmasked logs on hold. Remove unused containers in the server terminal`;
+      case "managed_read":
+        return t`Can't read the managed container list. Unmasked logs on hold. Restore the list and restart the agent in the server terminal`;
+      case "managed_save":
+        return t`Can't save the managed container list. Unmasked logs on hold. Restore write access in the server terminal`;
       case "policy":
         return t`Network policy blocks delivery`;
       case "limit":
@@ -243,7 +252,17 @@ function Health({ row, server, manage }: { row: DrainInfo; server?: string; mana
           />
         </Sheet>
       ) : null}
-      {problem && ["skew", "no_cgroup", "no_journal", "no_ingress"].includes(code) ? (
+      {problem &&
+      [
+        "skew",
+        "no_cgroup",
+        "no_journal",
+        "no_ingress",
+        "unmanaged_limit",
+        "managed_full",
+        "managed_read",
+        "managed_save",
+      ].includes(code) ? (
         <RouterButtonLink to="/servers/$serverId" params={{ serverId: problem.server }} size="sm">
           <Trans>Show server</Trans>
         </RouterButtonLink>
@@ -449,6 +468,7 @@ export function Drains({ app, sentTo, query = "" }: { app?: string; sentTo?: str
               sends(row.spec?.sources).metrics ? t`Metrics` : "",
               own.includes("dockwell-logs") ? t`Dockwell's own logs` : "",
               own.includes("system-log") ? t`System log` : "",
+              own.includes("unmanaged-logs") ? t`Containers Dockwell didn't make` : "",
               own.includes("access-logs") ? t`Access logs` : "",
               own.includes("activity") ? t`Activity` : "",
               own.includes("audit-log") ? t`Audit log` : "",
@@ -599,6 +619,10 @@ function DrainSheet({
   const ownWords: Record<(typeof serverSources)[number], { label: string; hint: string }> = {
     "dockwell-logs": { label: t`Dockwell's own logs`, hint: t`The agent and the control plane` },
     "system-log": { label: t`System log`, hint: t`The journal, or /var/log/messages` },
+    "unmanaged-logs": {
+      label: t`Containers Dockwell didn't make`,
+      hint: t`Logs go unmasked. Only containers Dockwell has never managed qualify.`,
+    },
     "access-logs": { label: t`Access logs`, hint: t`A line for each request to the ingress` },
   };
   const transport = useTransport();

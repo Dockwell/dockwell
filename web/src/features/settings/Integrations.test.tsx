@@ -243,7 +243,15 @@ describe("Integrations", () => {
     renderAt("/settings/integrations", {
       drains: {
         listDrains: () => ({
-          drains: [row("vacuumed", "journal_gap"), row("journal", "no_journal"), row("ingress", "no_ingress")],
+          drains: [
+            row("vacuumed", "journal_gap"),
+            row("journal", "no_journal"),
+            row("ingress", "no_ingress"),
+            row("full", "managed_full"),
+            row("read", "managed_read"),
+            row("save", "managed_save"),
+            row("partial", "unmanaged_limit"),
+          ],
         }),
       },
     });
@@ -252,11 +260,18 @@ describe("Integrations", () => {
       "dw-tone-critical",
     );
     expect(board.getByRole("button", { name: "Raise pace" })).toBeVisible();
-    for (const label of ["No system log to read", "No ingress to log"]) {
+    for (const label of ["No system log to read", "No ingress to log", "Reads the first 32 containers by name"]) {
       expect(board.getByText(label).closest(".dw-status")).toHaveClass("dw-tone-warning");
     }
-    expect(board.getAllByRole("link", { name: "Show server" })).toHaveLength(2);
-    expect(board.getAllByText(/System log · Access logs · pool:web/).length).toBe(3);
+    for (const label of [
+      "Managed container list full. Unmasked logs on hold. Remove unused containers in the server terminal",
+      "Can't read the managed container list. Unmasked logs on hold. Restore the list and restart the agent in the server terminal",
+      "Can't save the managed container list. Unmasked logs on hold. Restore write access in the server terminal",
+    ]) {
+      expect(board.getByText(label).closest(".dw-status")).toHaveClass("dw-tone-critical");
+    }
+    expect(board.getAllByRole("link", { name: "Show server" })).toHaveLength(6);
+    expect(board.getAllByText(/System log · Access logs · pool:web/).length).toBe(7);
   });
 
   it("is accessible with a drain of a server's own sources", async () => {
@@ -447,9 +462,12 @@ describe("Integrations", () => {
     await user.click(sheet.getByRole("switch", { name: /^App logs/ }));
     await user.click(sheet.getByRole("switch", { name: /^System log/ }));
     await user.click(sheet.getByRole("switch", { name: /^Access logs/ }));
-    expect(sheet.queryByRole("switch", { name: /didn't make/ })).toBeNull();
+    await user.click(sheet.getByRole("switch", { name: /didn't make/ }));
+    expect(sheet.getByText("Logs go unmasked. Only containers Dockwell has never managed qualify.")).toBeVisible();
     expect(sheet.getByLabelText("Servers")).toHaveDisplayValue(/^Every server/);
-    await waitFor(() => expect(asked.at(-1)?.sources).toEqual(["system-log", "access-logs"]), { timeout: 4000 });
+    await waitFor(() => expect(asked.at(-1)?.sources).toEqual(["system-log", "access-logs", "unmanaged-logs"]), {
+      timeout: 4000,
+    });
     expect(asked.at(-1)?.allow).toEqual([]);
     // The access log's options are under More, masked and without queries by default.
     expect(sheet.queryByLabelText("Client addresses")).toBeNull();
@@ -460,7 +478,7 @@ describe("Integrations", () => {
     await waitFor(() => expect(proposed).toHaveLength(1));
     const kind = proposed[0]?.edits[0]?.spec?.kind;
     const drain = kind?.case === "drain" ? kind.value : undefined;
-    expect(drain?.sources).toEqual(["system-log", "access-logs"]);
+    expect(drain?.sources).toEqual(["system-log", "access-logs", "unmanaged-logs"]);
     expect(drain?.allow).toEqual([]);
     expect(drain?.serverSelector).toBe("");
     expect(drain?.clientAddresses).toBe("masked");

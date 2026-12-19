@@ -125,7 +125,7 @@ func Fixed(shapes []Shape) int {
 		n += s.Kind
 	}
 	if logs {
-		n += FileReaderBytes + MaskingBytes
+		n += FileReaderBytes + max(MaskingBytes, ListBytes)
 	}
 	return n
 }
@@ -321,6 +321,19 @@ const (
 	MaxAccessLine = 16 << 10
 	// MaxMessagesLine is the longest line of /var/log/messages a drain reads.
 	MaxMessagesLine = 16 << 10
+	// MaxUnmanaged is the first 32 containers by name on a server.
+	MaxUnmanaged = 32
+	// ListObjectBytes bounds the buffer for one Docker summary.
+	// ListBytes covers the input buffer, decoder, names and
+	// labels, one sealed binding and its decoded copy, the managed IDs and
+	// the bounded candidate and claim tables. Listing and masking share the
+	// same lock and reservation. Neither overlaps the other.
+	ListObjectBytes    = 32 << 10
+	ListCandidateBytes = 128 << 10
+	ListBytes          = 4*ListObjectBytes + 4*MaxBindingFile + ManagedBytes + ListCandidateBytes + (96 << 10)
+	// ManagedBytes covers the snapshot, presence bits, missing IDs and
+	// sealing a pruned record. Delivery only checks the in-memory IDs.
+	ManagedBytes = 160 << 10
 	// HeadBytes is how much of a file's start its position hashes, to tell a
 	// copytruncate or a reused inode.
 	HeadBytes = 256

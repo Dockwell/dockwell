@@ -290,6 +290,15 @@ func (e *Engine) stillAllowed(ctx context.Context, tx *store.Tx, scopeID string,
 		org, err := tx.Organization(ctx)
 		return err == nil && scopeID == org.ID && d.GetInstall() && len(d.GetAllow()) == 0 && len(d.GetServers()) == 0 && d.GetServerSelector() == ""
 	}
+	if slices.Contains(d.GetSources(), drain.SourceUnmanagedLogs) {
+		// Even an earlier build's positive approval under the retired name
+		// needs a new plan before we can export unmasked logs.
+		for _, server := range d.GetServers() {
+			if server.GetSourceApprovals()[drain.ApprovalKey(drain.SourceUnmanagedLogs)] <= 0 {
+				return false
+			}
+		}
+	}
 	if !drain.Known(d.GetSources()) {
 		return false
 	}
@@ -399,9 +408,10 @@ func stampDrainApprovals(previous, next *r.DrainSpec, revision int64) {
 	for _, s := range next.GetServers() {
 		approvals := make(map[string]int64, len(on))
 		for _, src := range on {
-			approvals[src] = revision
-			if prior := servers[s.GetServer()][src]; prior > 0 && slices.Contains(previous.GetSources(), src) {
-				approvals[src] = prior
+			key := drain.ApprovalKey(src)
+			approvals[key] = revision
+			if prior := servers[s.GetServer()][key]; prior > 0 && slices.Contains(previous.GetSources(), src) {
+				approvals[key] = prior
 			}
 		}
 		s.SourceApprovals = approvals
@@ -943,9 +953,10 @@ func (e *Engine) drainNotes(ctx context.Context, items []item) ([]Note, error) {
 
 // sourceWords are a server source's words in a plan's message.
 var sourceWords = map[string]string{
-	drain.SourceDockwellLogs: "Dockwell's own logs",
-	drain.SourceSystemLog:    "the system log",
-	drain.SourceAccessLogs:   "access logs",
+	drain.SourceDockwellLogs:  "Dockwell's own logs",
+	drain.SourceSystemLog:     "the system log",
+	drain.SourceUnmanagedLogs: "logs of containers Dockwell didn't make",
+	drain.SourceAccessLogs:    "access logs",
 }
 
 // serverNotes say what a drain sends from each server's own sources, and what
@@ -988,6 +999,9 @@ func serverNotes(ref resource.Ref, before, after *r.DrainSpec, name func(string)
 	}
 	for _, src := range drain.ServerSources(after.GetSources()) {
 		say("drain_server", "Sends", src, now)
+	}
+	if slices.Contains(after.GetSources(), drain.SourceUnmanagedLogs) {
+		notes = append(notes, Note{Reason: "drain_unmasked", Ref: ref, Message: "Dockwell doesn't know these containers' secrets, so their lines are sent unmasked."})
 	}
 	if slices.Contains(after.GetSources(), drain.SourceAccessLogs) {
 		addresses, queries := "masked", "off"

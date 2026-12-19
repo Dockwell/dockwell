@@ -730,12 +730,12 @@ Each slice ships alone and leaves nothing half done.
    - What it does:
      - the source `unmanaged-logs`, read as a service's containers are, with no matcher, at most 32 on a server, by name; the plan and the sheet say their lines go unmasked.
    - The design:
-     - **Never managed.** A container is read only if Dockwell has never managed it. Taking a container on, or binding one, adds its ID to a permanent list on the agent's disk, at most 256 entries, so there's no release time to track and no eviction.
-     - **On hold when it can't say.** When the list is full, or can't be read or saved, the whole source goes on hold: nothing of it is read until it can say again.
-     - **Pruned only at rest.** Entries go only while no drain reads the source, for containers Docker no longer has.
-     - **Docker's list** is read through a decoder whose buffer counts toward the drain's charge, keeping only the fields a drain needs.
-     - Every record is compared with the grant's time, as 4a's sources are.
-   - Tests drive the worker: a container taken on during a retry's wait, a full or unreadable list holding the source, and a restart.
+     - **Never managed.** Docker's immutable `dev.dockwell.*` labels and `env_*` or `srv_*` project names exclude Dockwell's own containers. A rollout uses no space in the list. Before taking a container on, the agent records its full ID in a sealed list of up to 256 IDs. At startup the agent imports existing adoptions and bindings that lack those labels. It cannot discover a container taken on and released entirely during a downgrade to v0.27 if neither record remains.
+     - **Holds affect only this source.** A full, unreadable or unwritable list holds unmasked logs. Deploys and adoptions continue. The agent saves an overflow mark atomically with the IDs and holds in memory if the write fails. On release it retries the ID and, if necessary, keeps just that ID in the adoption record. Such an entry excludes the container from unmasked logs without granting Dockwell control. An unreadable list stays on hold until restored and the agent restarted.
+     - **Pruning while reading.** Docker never reuses IDs. A complete inventory of running and stopped containers can remove absent IDs from the snapshot taken before that inventory, even with active grants. Only a complete inventory that accounts for every adoption and released entry, each recorded or gone, can clear the mark. A concurrent change leaves the mark for the next inventory.
+     - **One reader reservation.** Docker's list shares the log reader's reservation with masking. A summary over 32 KiB is skipped and counted. Other containers can still supply logs, but an incomplete inventory cannot remove IDs or positions. Each read and delivery attempt checks the in-memory list, releasing its lock before network I/O. A hold abandons the remaining batch without advancing past an unsent range.
+     - Every record is compared with the grant's time. A record without a time is passed and counted as cut. The approval key `unmanaged-logs/4c` requires a new plan for the retired source.
+   - Tests drive the worker through adoption during a retry, a blocked destination, full and damaged lists, release, restart and automatic recovery.
 
 ### Open questions
 

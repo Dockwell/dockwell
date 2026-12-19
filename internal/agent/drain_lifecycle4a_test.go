@@ -46,13 +46,14 @@ func startWorkers(t *testing.T, d *drainManager, g drain.Grant, sink *lokiSink) 
 
 // restartAgent stops d's workers and starts an agent again on the same disk,
 // as a restart does: what it knows is what its disk holds.
-func restartAgent(t *testing.T, d *drainManager) {
+func restartAgent(t *testing.T, d *drainManager) *drainManager {
 	t.Helper()
 	d.close()
 	n := &drainManager{ctx: d.ctx, dir: d.dir, server: d.server, host: d.host, control: d.control, docker: d.docker, store: d.store, system: d.system, access: d.access, meshReady: true}
 	n.run = rand.Text()
 	n.boot(false)
 	t.Cleanup(n.close)
+	return n
 }
 
 // positioned waits for the worker to write the grant and src's first position:

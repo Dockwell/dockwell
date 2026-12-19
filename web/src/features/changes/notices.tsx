@@ -1338,11 +1338,24 @@ export function useWarnings(plan: Plan | undefined, applied = false, serving: re
               key,
               title: sending ? t`Send the system log from ${on}` : t`Stop sending the system log from ${on}`,
             };
+          case "unmanaged-logs":
+            return {
+              key,
+              title: sending
+                ? t`Send logs of containers Dockwell didn't make from ${on}`
+                : t`Stop sending logs of containers Dockwell didn't make from ${on}`,
+            };
           case "access-logs":
             return { key, title: sending ? t`Send access logs from ${on}` : t`Stop sending access logs from ${on}` };
         }
         return { key, title: note.message };
       }
+      case "drain_unmasked":
+        return {
+          key,
+          title: t`Dockwell doesn't know these containers' secrets`,
+          detail: t`Their lines are sent unmasked.`,
+        };
       case "drain_access": {
         const [addresses, queries] = note.names;
         return {

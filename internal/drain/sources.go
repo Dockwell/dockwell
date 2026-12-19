@@ -13,19 +13,28 @@ const (
 	// SourceSystemLog is the system log: the journal, or /var/log/messages
 	// where there's no journal (ADR 0067).
 	SourceSystemLog = "system-log"
+	// SourceUnmanagedLogs sends unmasked lines only from containers Dockwell has never managed.
+	SourceUnmanagedLogs = "unmanaged-logs"
 	// SourceAccessLogs is the ingress's access log, one record a request.
 	SourceAccessLogs = "access-logs"
 )
 
 // ServerSourceList is every server source, in the order a drain keeps them.
-var ServerSourceList = []string{SourceDockwellLogs, SourceSystemLog, SourceAccessLogs}
+var ServerSourceList = []string{SourceDockwellLogs, SourceSystemLog, SourceUnmanagedLogs, SourceAccessLogs}
 
 // AllSources is every source, in the order a drain keeps them.
-var AllSources = []string{SourceLogs, SourceContainerMetrics, SourceHostMetrics, SourceDockwellLogs, SourceSystemLog, SourceAccessLogs}
+var AllSources = []string{SourceLogs, SourceContainerMetrics, SourceHostMetrics, SourceDockwellLogs, SourceSystemLog, SourceUnmanagedLogs, SourceAccessLogs}
 
-// Known reports every source among sources one this build knows. A source
-// retired before it shipped, as unmanaged-logs (ADR 0141 slice 4c), isn't: a
-// stored spec that names one is held, and never granted.
+// ApprovalKey separates the new never-managed source from the retired
+// experiment with the same name. Its old approvals cannot start a run.
+func ApprovalKey(source string) string {
+	if source == SourceUnmanagedLogs {
+		return source + "/4c"
+	}
+	return source
+}
+
+// Known reports whether this build knows every source.
 func Known(sources []string) bool {
 	return !slices.ContainsFunc(sources, func(s string) bool { return !slices.Contains(AllSources, s) })
 }

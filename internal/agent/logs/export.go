@@ -30,9 +30,10 @@ type Position struct {
 // ExportLine is valid only during the callback.
 type ExportLine struct {
 	Position
-	Text []byte
-	Cut  bool
-	Gap  bool
+	Text   []byte
+	Cut    bool
+	Gap    bool
+	NoTime bool
 }
 
 // ExportReader is shared by the drains and reads one file at a time.
@@ -78,6 +79,27 @@ func (r *ExportReader) Close() {
 	if mem != nil {
 		mem.Give(fileBytes)
 	}
+}
+
+// A missing timestamp is a cut at the last known position on its stream.
+// Before the stream's first timestamp there is only the seek time. Keep
+// those cuts in a separate sequence so a replay cannot mistake one for
+// the dated record it is looking for. They never produce a record UID.
+const undatedSequence = 1 << 63
+
+func lineIdentity(at time.Time, stream string, prev drain.Identity, pos Position) drain.Identity {
+	if at.IsZero() {
+		if prev.Stream == "" {
+			return drain.Identity{Stream: stream, Time: pos.Time, Seq: undatedSequence}
+		}
+		prev.Seq++
+		return prev
+	}
+	id := drain.Identity{Stream: stream, Time: at.UnixNano()}
+	if prev.Stream != "" && prev.Time == id.Time && prev.Seq < undatedSequence {
+		id.Seq = prev.Seq + 1
+	}
+	return id
 }
 
 // ReadFiles follows renames through the open file and recovers by identity
@@ -160,7 +182,7 @@ func (r *ExportReader) ReadFiles(ctx context.Context, path string, pos Position,
 				return false, errors.New("unknown Docker output stream")
 			}
 			p := &r.parts[stream]
-			if p.at.IsZero() {
+			if p.file == "" {
 				p.at, p.start, p.file = at, off, file
 			}
 			off += int64(len(raw))
@@ -172,16 +194,14 @@ func (r *ExportReader) ReadFiles(ctx context.Context, path string, pos Position,
 			if !end {
 				continue
 			}
-			id := drain.Identity{Time: p.at.UnixNano(), Stream: name}
-			if prev[stream].Time == id.Time {
-				id.Seq = prev[stream].Seq + 1
-			} else {
+			id := lineIdentity(p.at, name, prev[stream], pos)
+			if id.Seq == 0 || id.Seq == undatedSequence {
 				first[stream] = Position{Offset: p.start, File: p.file}
-				if !r.parts[1-stream].at.IsZero() {
+				if r.parts[1-stream].file != "" {
 					first[stream].File = ""
 				}
 			}
-			entry := ExportLine{Position: Position{Identity: id, Offset: first[stream].Offset, File: first[stream].File}, Text: bytes.TrimSuffix(p.data, []byte{'\r'}), Cut: p.over}
+			entry := ExportLine{Position: Position{Identity: id, Offset: first[stream].Offset, File: first[stream].File}, Text: bytes.TrimSuffix(p.data, []byte{'\r'}), Cut: p.over || p.at.IsZero(), NoTime: p.at.IsZero()}
 			*p = fragment{data: p.data[:0]}
 			if hint {
 				if id.Time != pos.Time || id.Stream != pos.Stream {
@@ -198,7 +218,7 @@ func (r *ExportReader) ReadFiles(ctx context.Context, path string, pos Position,
 				entry.Gap = true
 				found = true
 			}
-			if !found || pos.Stream == "" && id.Time < pos.Time {
+			if !found || pos.Stream == "" && !entry.NoTime && id.Time < pos.Time {
 				continue
 			}
 			if !each(entry) {
@@ -262,13 +282,11 @@ func Resume(pos Position, each func(ExportLine) bool) func(time.Time, docker.Log
 	var prev [3]drain.Identity
 	found := pos.Stream == ""
 	return func(t time.Time, s docker.LogStream, text []byte, cut bool) bool {
-		id := drain.Identity{Time: t.UnixNano(), Stream: "stdout"}
+		stream := "stdout"
 		if s == docker.Stderr {
-			id.Stream = "stderr"
+			stream = "stderr"
 		}
-		if id.Time == prev[s].Time {
-			id.Seq = prev[s].Seq + 1
-		}
+		id := lineIdentity(t, stream, prev[s], pos)
 		prev[s] = id
 		if !found && id == pos.Identity {
 			found = true
@@ -276,10 +294,10 @@ func Resume(pos Position, each func(ExportLine) bool) func(time.Time, docker.Log
 		}
 		gap := !found && id.Time > pos.Time
 		found = found || gap
-		if !found || pos.Stream == "" && id.Time < pos.Time {
+		if !found || pos.Stream == "" && !t.IsZero() && id.Time < pos.Time {
 			return true
 		}
-		return each(ExportLine{Position: Position{Identity: id}, Text: text, Cut: cut, Gap: gap})
+		return each(ExportLine{Position: Position{Identity: id}, Text: text, Cut: cut || t.IsZero(), NoTime: t.IsZero(), Gap: gap})
 	}
 }
 
