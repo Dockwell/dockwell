@@ -1,6 +1,6 @@
 # 0067. A server's system services and its system log, read
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-10
 - Amended: 2026-11-12, slice 3 decided in ADR 0082 (#567); 2026-11-13, the system log as built (#567)
 

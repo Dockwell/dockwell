@@ -1,6 +1,6 @@
 # 0065. A server's history, kept by the control plane
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-10
 
 ## Context

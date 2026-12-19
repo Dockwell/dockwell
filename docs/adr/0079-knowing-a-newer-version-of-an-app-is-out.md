@@ -1,6 +1,6 @@
 # 0079. Knowing a newer version of an app is out
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-12
 
 ## Context

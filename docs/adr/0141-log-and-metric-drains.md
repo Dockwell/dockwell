@@ -1,6 +1,6 @@
 # 0141. Log and metric drains
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-16
 - Revised: 2026-12-16, after review round 1: one memory budget with admission, explicit allowlists, export permissions, masking per source, positions and an honest guarantee, acknowledgement per protocol, destination rules, and one sampling loop.
 - Revised: 2026-12-16, after review round 2: containers bound by the agent's own record, a sealed history of secret values for masking, one logical record identity, Loki's 260, one destination policy, grants that expire on agents, metric counts and opaque replica IDs, an outbox for every exported mutation, and requested against admitted concurrency.

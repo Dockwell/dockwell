@@ -1,6 +1,6 @@
 # 0121. Private service names, encrypted relay and key rotation
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-29
 
 ## Private service names

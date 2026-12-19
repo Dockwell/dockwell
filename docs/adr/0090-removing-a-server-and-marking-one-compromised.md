@@ -1,6 +1,6 @@
 # 0090. Removing a server, and marking one compromised
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-13
 
 ## Context

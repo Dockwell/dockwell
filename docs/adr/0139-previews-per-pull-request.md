@@ -1,6 +1,6 @@
 # 0139. Previews per pull request
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-15
 
 ## Context

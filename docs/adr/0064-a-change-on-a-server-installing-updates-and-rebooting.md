@@ -1,6 +1,6 @@
 # 0064. A change on a server: installing updates and rebooting
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-10
 - Amended: 2026-11-11, updating packages one at a time or a selection (#521); 2026-11-12, rebooting as built (#521); 2026-11-12, an install that restarts nothing asks for the passkey alone (#521 follow-up)
 

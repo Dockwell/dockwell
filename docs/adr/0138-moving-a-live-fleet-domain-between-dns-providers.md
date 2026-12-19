@@ -1,6 +1,6 @@
 # 0138. Moving a live fleet domain between DNS providers
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-11
 - Amends [ADR 0136](0136-provider-neutral-dns-and-hetzner-dns.md) (unified DNS scope rule and live provider moves deferred to `#1156`), [ADR 0104](0104-adding-a-domain-publishes-it.md) (domain publishing) and [ADR 0120](0120-fleet-ingress.md) (fleet ingress DNS records).
 

@@ -1,6 +1,6 @@
 # 0120. Fleet ingress: one domain, healthy replicas on many servers
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-29
 
 ## Context

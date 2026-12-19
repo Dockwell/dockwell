@@ -1,6 +1,6 @@
 # 0124. Moving a service's data between servers
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-29
 
 ## Decision

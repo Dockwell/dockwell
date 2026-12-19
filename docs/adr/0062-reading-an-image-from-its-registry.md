@@ -1,6 +1,6 @@
 # 0062. Reading an image from its registry, for a form
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-10
 
 ## Context
