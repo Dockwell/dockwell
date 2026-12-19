@@ -1288,10 +1288,17 @@ func session(ctx context.Context, cfg Config) (err error) {
 		}
 	}
 	var healthChanged <-chan struct{}
+	var healthReportDue <-chan time.Time
+	var healthReportTimer *time.Timer
+	var lastHealthReport time.Time
 	sendHealth := func() error { return nil }
 	if cfg.Health != nil {
 		healthChanged = cfg.Health.Changed()
+		healthReportTimer = time.NewTimer(time.Hour)
+		healthReportTimer.Stop()
+		defer healthReportTimer.Stop()
 		sendHealth = func() error {
+			lastHealthReport = time.Now()
 			instances := cfg.Health.Report()
 			scanned := cfg.Health.ScannedAt()
 			blind := cfg.Health.DockerUnreadableSince()
@@ -1365,6 +1372,21 @@ func session(ctx context.Context, cfg Config) (err error) {
 				return err
 			}
 		case <-healthChanged:
+			// A scan can update many containers in quick succession. Each report
+			// contains the whole snapshot, so let those updates share one report.
+			if healthReportDue != nil {
+				continue
+			}
+			if wait := 100*time.Millisecond - time.Since(lastHealthReport); wait > 0 {
+				healthReportTimer.Reset(wait)
+				healthReportDue = healthReportTimer.C
+				continue
+			}
+			if err := sendHealth(); err != nil {
+				return err
+			}
+		case <-healthReportDue:
+			healthReportDue = nil
 			if err := sendHealth(); err != nil {
 				return err
 			}
