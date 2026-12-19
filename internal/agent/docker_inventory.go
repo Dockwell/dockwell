@@ -222,14 +222,15 @@ func inventoryKey(id string) *v1.DockerObjectKey {
 
 func inventorySummary(s *docker.ContainerSummary) *v1.DockerObject {
 	_, ingress := s.Labels[docker.LabelIngress]
-	old := serverContainer(s)
-	system := ingress || reservedLifecycleName(old.GetName()) || dockwellRepository(s.Image)
+	name := plainName(s.Names)
+	ports := publishedPorts(s.Ports)
+	system := ingress || reservedLifecycleName(name) || dockwellRepository(s.Image)
 	body := &v1.DockerContainer{
-		Image: bounded(s.Image, 512), ImageId: bounded(s.ImageID, 128), CreatedAt: old.GetCreateTime(),
-		ComposeProject: composeIdentity(old.GetComposeProject()), ComposeService: composeIdentity(old.GetComposeService()), OneOff: old.GetOneOff(),
+		Image: bounded(s.Image, 512), ImageId: bounded(s.ImageID, 128), CreatedAt: containerCreatedAt(s.Created),
+		ComposeProject: composeIdentity(s.Labels[docker.LabelProject]), ComposeService: composeIdentity(s.Labels[docker.LabelService]), OneOff: s.Labels[docker.LabelOneoff] == "True",
 		ComposeDirectory: composeDirectory(s.Labels[docker.LabelWorkingDir]),
-		Ports:            old.GetPorts(), Endpoints: inventoryEndpoints(s.NetworkSettings.Networks),
-		DetailsTruncated: old.GetMorePorts() > 0 || len(s.NetworkSettings.Networks) > listEach,
+		Ports:            ports[:min(len(ports), listEach)], Endpoints: inventoryEndpoints(s.NetworkSettings.Networks),
+		DetailsTruncated: len(ports) > listEach || len(s.NetworkSettings.Networks) > listEach,
 	}
 	for _, port := range body.Ports {
 		port.Address = inventoryAddress(port.GetAddress())
@@ -240,7 +241,7 @@ func inventorySummary(s *docker.ContainerSummary) *v1.DockerObject {
 		body.ExitCode = &exit
 	}
 	row := &v1.DockerObject{
-		Key: inventoryKey(s.ID), Name: bounded(old.GetName(), 255), State: old.GetState(), ObservedAt: timestamppb.Now(),
+		Key: inventoryKey(s.ID), Name: bounded(name, 255), State: containerState(s.State), ObservedAt: timestamppb.Now(),
 		Detail: &v1.DockerObject_Container{Container: body},
 	}
 	if system {
