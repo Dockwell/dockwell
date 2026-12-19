@@ -119,13 +119,17 @@ func (ms *dnsMoveStand) seedReadyCloudEntry(t *testing.T, asset store.CloudAsset
 	if asset.ResourceID == "" {
 		asset.ResourceID = "ent_" + asset.Marker
 	}
-	if err := ms.f.server.publisher.EntryDNS(t.Context(), asset, true, func(string) bool { return true }); err != nil {
-		t.Fatalf("EntryDNS enable %s: %v", asset.Name, err)
-	}
-	if err := ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
-		return tx.PutCloudAsset(t.Context(), asset)
+	// Keep the record keeper out until the asset owns DNS and the direct
+	// records are withdrawn, as during a production cutover.
+	if err := ms.f.server.fleetIngress.records.ChangeDNS(func() error {
+		if err := ms.f.server.publisher.EntryDNS(t.Context(), asset, true, func(string) bool { return true }); err != nil {
+			return err
+		}
+		return ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
+			return tx.PutCloudAsset(t.Context(), asset)
+		})
 	}); err != nil {
-		t.Fatal(err)
+		t.Fatalf("seed ready entry %s: %v", asset.Name, err)
 	}
 	_ = floating
 }
@@ -993,6 +997,12 @@ func (noopCloudEntryProvider) ApplyCloud(context.Context, store.Change, revision
 	return nil
 }
 
+func wireCloudEntryRecordKeeper(_ *dnsMoveStand, srv *Server) {
+	srv.fleetIngress.records.External = func(ctx context.Context, domain string) (bool, bool, error) {
+		return cloudOwnsDNS(ctx, srv.store, domain)
+	}
+}
+
 // E1, E2, E4, E6:
 //   - E1: Port-only route edits while an entry is switching, after its removal
 //     revision has committed (cleared spec before DNS step), or during partial
@@ -1007,13 +1017,9 @@ func (noopCloudEntryProvider) ApplyCloud(context.Context, store.Change, revision
 func TestCloudEntryRouteEditsKeepDNSDuringTransitionAndRefuseServerChanges(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, backend store.Backend) {
 		t.Parallel()
-		ms := newDNSMoveStandOn(t, backend)
+		ms := newDNSMoveStandOn(t, backend, wireCloudEntryRecordKeeper)
 		ms.wireCloudTrafficEntry()
 		ms.f.engine.SetCloudProvider(noopCloudEntryProvider{})
-		// Wire the exact production keeper External predicate (cloudOwnsDNS).
-		ms.f.server.fleetIngress.records.External = func(ctx context.Context, domain string) (bool, bool, error) {
-			return cloudOwnsDNS(ctx, ms.f.store, domain)
-		}
 
 		const domain, peerDomain = "edit-lb.example.com", "peer-edit.example.com"
 		const lbV4 = "198.51.100.60"
@@ -1144,42 +1150,46 @@ func TestCloudEntryRouteEditsKeepDNSDuringTransitionAndRefuseServerChanges(t *te
 
 		// E4: Entry in State="cleanup" refuses Start with cloud_entry_cleanup
 		// pointing to removal review (never "Wait") and sets CleanupNeeded in TrafficPath.
-		lb.State = "cleanup"
-		if err := ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
-			return tx.PutCloudAsset(t.Context(), lb)
+		// Finish any keeper writes before simulating cleanup. The keeper may
+		// restore direct records in cleanup, so return to ready under the same lock.
+		if err := ms.f.server.fleetIngress.records.ChangeDNS(func() error {
+			lb.State = "cleanup"
+			if err := ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
+				return tx.PutCloudAsset(t.Context(), lb)
+			}); err != nil {
+				return err
+			}
+			_, cleanErr := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
+				Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START,
+				DnsProvider: "hetzner",
+			}))
+			var cerr *connect.Error
+			if !errors.As(cleanErr, &cerr) ||
+				cerr.Meta().Get(authapi.ReasonKey) != "dns_provider_move_unsupported" ||
+				cerr.Meta().Get("Dockwell-Move-Subreason") != "cloud_entry_cleanup" ||
+				!strings.Contains(cleanErr.Error(), "Review its removal") ||
+				strings.Contains(cleanErr.Error(), "Wait") {
+				t.Fatalf("E4 cleanup Start refusal = %v, want cloud_entry_cleanup with Review its removal (no Wait)", cleanErr)
+			}
+			tpClean, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: domain}))
+			if err != nil {
+				return err
+			}
+			if !tpClean.Msg.GetPath().GetPendingCloudEntry().GetCleanupNeeded() || tpClean.Msg.GetZoneBatchPreview() != nil {
+				t.Fatalf("E4 cleanup TrafficPath: pending=%+v preview=%+v", tpClean.Msg.GetPath().GetPendingCloudEntry(), tpClean.Msg.GetZoneBatchPreview())
+			}
+			lb.State = "ready"
+			return ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
+				return tx.PutCloudAsset(t.Context(), lb)
+			})
 		}); err != nil {
 			t.Fatal(err)
-		}
-		_, cleanErr := ms.dom.PlanDnsProviderMove(ms.admin, connect.NewRequest(&dockwellv1.PlanDnsProviderMoveRequest{
-			Domain: domain, Action: dockwellv1.DnsProviderMoveAction_DNS_PROVIDER_MOVE_ACTION_START,
-			DnsProvider: "hetzner",
-		}))
-		cerr = nil
-		if !errors.As(cleanErr, &cerr) ||
-			cerr.Meta().Get(authapi.ReasonKey) != "dns_provider_move_unsupported" ||
-			cerr.Meta().Get("Dockwell-Move-Subreason") != "cloud_entry_cleanup" ||
-			!strings.Contains(cleanErr.Error(), "Review its removal") ||
-			strings.Contains(cleanErr.Error(), "Wait") {
-			t.Fatalf("E4 cleanup Start refusal = %v, want cloud_entry_cleanup with Review its removal (no Wait)", cleanErr)
-		}
-		tpClean, err := ms.dom.GetTrafficPath(ms.admin, connect.NewRequest(&dockwellv1.GetTrafficPathRequest{Domain: domain}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !tpClean.Msg.GetPath().GetPendingCloudEntry().GetCleanupNeeded() || tpClean.Msg.GetZoneBatchPreview() != nil {
-			t.Fatalf("E4 cleanup TrafficPath: pending=%+v preview=%+v", tpClean.Msg.GetPath().GetPendingCloudEntry(), tpClean.Msg.GetZoneBatchPreview())
 		}
 
 		// E1c: Partial fallback during an active DNS move (Cloudflare already
 		// restored direct A while Hetzner still holds entry A, asset still ready):
 		// neither a port-only edit nor Cancel may delete Cloudflare's restored
 		// direct A or re-create the entry A on Cloudflare.
-		lb.State = "ready"
-		if err := ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
-			return tx.PutCloudAsset(t.Context(), lb)
-		}); err != nil {
-			t.Fatal(err)
-		}
 		ms.answersTypeAt(cftest.DefaultNameservers, domain, "A", lbV4)
 		ms.del.SetZoneTTL("example.com", 60)
 		ms.del.SetDelegation("example.com", dnsproviders.DelegationResult{
@@ -1215,6 +1225,9 @@ func TestCloudEntryRouteEditsKeepDNSDuringTransitionAndRefuseServerChanges(t *te
 			return rerr
 		}); err != nil {
 			t.Fatal(err)
+		}
+		if cfEntryID == "" || len(cfDirect) != 2 {
+			t.Fatalf("E1c fallback setup: entry receipt %q, direct receipts %+v, want one entry and two direct receipts", cfEntryID, cfDirect)
 		}
 		ms.cf.Remove("example.com", cfEntryID)
 		if err := ms.f.store.Update(t.Context(), func(tx *store.Tx) error {
@@ -1329,12 +1342,9 @@ func TestCloudEntryRouteEditsKeepDNSDuringTransitionAndRefuseServerChanges(t *te
 
 		// V1: Server removal during a partial fallback on a ready Hetzner Cloud entry.
 		t.Run("V1_partial_fallback_server_removal", func(t *testing.T) {
-			ms2 := newDNSMoveStandOn(t, backend)
+			ms2 := newDNSMoveStandOn(t, backend, wireCloudEntryRecordKeeper)
 			ms2.wireCloudTrafficEntry()
 			ms2.f.engine.SetCloudProvider(noopCloudEntryProvider{})
-			ms2.f.server.fleetIngress.records.External = func(ctx context.Context, d string) (bool, bool, error) {
-				return cloudOwnsDNS(ctx, ms2.f.store, d)
-			}
 			const v1Domain = "v1-partial.example.com"
 			const v1LB = "198.51.100.65"
 			ms2.seedLiveFleetDomainOnCloudflare(t, "v1-partial", v1Domain)
