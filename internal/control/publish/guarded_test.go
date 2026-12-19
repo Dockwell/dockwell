@@ -398,3 +398,19 @@ func TestGuardedScopeFollowsSavedCredential(t *testing.T) {
 	s.deleteProvider(t, saved.Name)
 	check(newScope, dnsproviders.Unknown)
 }
+
+func TestRoute53MoveAndReleaseRefusals(t *testing.T) {
+	for _, side := range []struct {
+		from, to string
+		release  bool
+	}{
+		{dnsprovider.Route53, dnsprovider.Hetzner, false},
+		{dnsprovider.Cloudflare, dnsprovider.Route53, false},
+		{dnsprovider.Route53, "", true},
+	} {
+		err := publish.GuardedMoveRefusal("www.example.org", side.from, side.to, side.release)
+		if err == nil || !strings.Contains(err.Error(), "Route 53") {
+			t.Fatal(side, err)
+		}
+	}
+}

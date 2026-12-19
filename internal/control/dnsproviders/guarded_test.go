@@ -139,6 +139,8 @@ func conformance(t *testing.T, g Guarded, z Zone) {
 // kindOf is the provider kind a test client writes as.
 func kindOf(g Guarded) string {
 	switch g.(type) {
+	case *Route53:
+		return "route53"
 	case *DeSEC:
 		return "desec"
 	case *DigitalOcean:

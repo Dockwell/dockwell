@@ -27,7 +27,7 @@ func (p *Publisher) guardedTarget(ctx context.Context, s dnsproviders.Saved, nam
 	if err != nil {
 		return nil, err
 	}
-	zones, err := api.Zones(ctx)
+	zones, err := dnsproviders.ZonesFor(ctx, api, []string{name})
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +138,9 @@ func (p *Publisher) planGuarded(ctx context.Context, r revision.PublishRoute, t 
 		var notes []string
 		if dnsproviders.Have(state) != dnsproviders.Has {
 			credential, refuser := "key", "server"
-			if t.providerKind != dnsprovider.RFC2136 {
+			if t.providerKind == dnsprovider.Route53 {
+				refuser = t.displayName
+			} else if t.providerKind != dnsprovider.RFC2136 {
 				credential, refuser = "token", t.displayName
 			}
 			notes = append(notes, fmt.Sprintf("Dockwell hasn't confirmed the %s can update %s records at %s. If %s refuses, the change stops there and the records stay as they were.", credential, d.Type, name, refuserWords(refuser)))
@@ -358,7 +360,7 @@ func (p *Publisher) checkGuardedProvider(ctx context.Context, pp revision.Publis
 		}
 		for _, zone := range pp.After.GetZones() {
 			if slices.Contains(other.GetZones(), zone) {
-				return fmt.Errorf("%s is already connected through %s. Only one RFC 2136, deSEC or DigitalOcean connection can hold it. Remove it from %s first", zone, name, name)
+				return fmt.Errorf("%s is already connected through %s. Only one RFC 2136, deSEC, DigitalOcean or Route 53 connection can hold it. Remove it from %s first", zone, name, name)
 			}
 		}
 	}

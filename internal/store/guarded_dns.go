@@ -172,6 +172,16 @@ func (t *Tx) DNSScope(ctx context.Context, s DNSScope) (int, error) {
 	return state, err
 }
 
+// DNSPrincipal returns the principal observed for this exact credential.
+func (t *Tx) DNSPrincipal(ctx context.Context, connection, fingerprint string) (string, error) {
+	var arn string
+	err := t.queryRow(ctx, `SELECT name_scope FROM dns_scope_checks WHERE connection=? AND fingerprint=? AND type='token' AND operation='principal' ORDER BY checked_at DESC LIMIT 1`, connection, fingerprint).Scan(&arn)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return arn, err
+}
+
 // RememberDNSMarker keeps an interrupted create separate from any later
 // attempt with the same deterministic receipt ID.
 func (t *Tx) RememberDNSMarker(ctx context.Context, r CloudflareRecord) error {

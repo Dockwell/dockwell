@@ -11,6 +11,7 @@ import (
 
 	"github.com/dockwell/dockwell/internal/control/dnsproviders/desectest"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders/dotest"
+	"github.com/dockwell/dockwell/internal/control/dnsproviders/route53test"
 )
 
 // The made-up tokens deSEC's and DigitalOcean's stand-ins take (ADR 0143):
@@ -48,4 +49,9 @@ func serveDigitalOcean(addr string) *dotest.API {
 	srv := &http.Server{Handler: api, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = srv.Serve(listen(addr, "FAKEDOCKER_DIGITALOCEAN")) }()
 	return api
+}
+
+func serveRoute53(addr string) {
+	srv := &http.Server{Handler: route53test.New("aws.example.org"), ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = srv.Serve(listen(addr, "FAKEDOCKER_ROUTE53")) }()
 }

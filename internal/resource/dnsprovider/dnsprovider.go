@@ -39,6 +39,7 @@ const (
 	DeSEC = "desec"
 	// DigitalOcean is DigitalOcean's DNS API (api.digitalocean.com/v2), by record ID (ADR 0143).
 	DigitalOcean = "digitalocean"
+	Route53      = "route53"
 )
 
 // DisplayName is the provider's name as shown to people.
@@ -52,6 +53,8 @@ func DisplayName(provider string) string {
 		return "Hetzner"
 	case DeSEC:
 		return "deSEC"
+	case Route53:
+		return "Route 53"
 	case DigitalOcean:
 		return "DigitalOcean"
 	}
@@ -157,7 +160,17 @@ func Covers(zone, name string) bool {
 // Validate refuses what can't write DNS, in words that hold nothing of the token.
 func (Type) Validate(spec proto.Message) error {
 	p := spec.(*resourcev1.DnsProvider) //nolint:forcetypeassert // the kind's own message
+	if p.Route53 != nil && p.Provider != Route53 {
+		return errors.New("an AWS key needs a Route 53 connection")
+	}
 	switch p.GetProvider() {
+	case Route53:
+		if err := ValidateRoute53(p); err != nil {
+			return err
+		}
+		if p.Route53 != nil && len(p.Route53.HostedZoneIds) != len(p.Zones) {
+			return errors.New("enter one Route 53 hosted zone ID for each zone")
+		}
 	case RFC2136:
 		if err := validateKey(p); err != nil {
 			return err
@@ -171,9 +184,9 @@ func (Type) Validate(spec proto.Message) error {
 			return fmt.Errorf("%s takes an API token alone. Leave out the TSIG key, the cloud project and records to put back", DisplayName(p.GetProvider()))
 		}
 	case "":
-		return errors.New("a DNS provider needs a kind. Choose cloudflare, hetzner, desec, digitalocean or rfc2136")
+		return errors.New("a DNS provider needs a kind. Choose cloudflare, hetzner, desec, digitalocean, route53 or rfc2136")
 	default:
-		return fmt.Errorf("%q isn't a supported DNS provider. Use cloudflare, hetzner, desec or digitalocean for API tokens, or rfc2136 for a TSIG key", p.GetProvider())
+		return fmt.Errorf("%q isn't a supported DNS provider. Use cloudflare, hetzner, desec or digitalocean for API tokens, route53 for an AWS key, or rfc2136 for a TSIG key", p.GetProvider())
 	}
 	if len(p.GetZones()) == 0 {
 		return errors.New("a DNS provider needs the zones it writes in, such as example.com. Check its token to list the zones it reaches")
@@ -194,7 +207,19 @@ func (Type) Validate(spec proto.Message) error {
 		}
 		zones = append(zones, zone)
 	}
-	slices.Sort(zones)
+	// Keep the validated ID bound to its apex through sorting and restore.
+	if p.Route53 != nil {
+		byName := make(map[string]string, len(zones))
+		for i, name := range zones {
+			byName[name] = p.Route53.HostedZoneIds[i]
+		}
+		slices.Sort(zones)
+		for i, name := range zones {
+			p.Route53.HostedZoneIds[i] = byName[name]
+		}
+	} else {
+		slices.Sort(zones)
+	}
 	p.Zones = zones
 	if strings.ContainsAny(p.GetApiToken(), " \t\r\n") {
 		return errors.New("the API token has a space or a line break in it. Paste the token alone")
@@ -358,6 +383,12 @@ func (Type) StripTransient(spec proto.Message) proto.Message {
 func (Type) CheckNew(spec proto.Message) error {
 	p := spec.(*resourcev1.DnsProvider) //nolint:forcetypeassert // Validate saw it
 	if IsGuarded(p.GetProvider()) {
+		if p.Provider == Route53 {
+			if p.GetRoute53().GetSecretAccessKey() == "" {
+				return errors.New("enter the secret access key for this AWS key")
+			}
+			return nil
+		}
 		if p.GetProvider() != RFC2136 {
 			if p.GetApiToken() == "" {
 				return fmt.Errorf("enter the %s API token", DisplayName(p.GetProvider()))
@@ -396,6 +427,20 @@ func (Type) Keep(current, desired proto.Message) (resource.Kept, error) {
 	is.ClearTunnelApiToken = false
 	if is.GetProvider() != was.GetProvider() {
 		return resource.Kept{}, fmt.Errorf("a DNS provider's kind can't change from %s to %s once it exists. Connect a new DNS provider instead", DisplayName(was.GetProvider()), DisplayName(is.GetProvider()))
+	}
+	if is.Provider == Route53 {
+		if is.GetRoute53().GetSecretAccessKey() != "" {
+			return resource.Kept{}, nil
+		}
+		// A project-only edit from DnsProviderInfo has no key fields.
+		if is.Route53 == nil {
+			is.Route53 = withoutSecrets(was).Route53
+		}
+		if is.Route53 == nil || CredentialFingerprint(is) != CredentialFingerprint(withoutSecrets(was)) {
+			return resource.Kept{}, errors.New("the access key ID or zones changed. Dockwell can't reuse the saved key. Enter the secret access key again")
+		}
+		is.Route53.SecretAccessKey = was.GetRoute53().GetSecretAccessKey()
+		return resource.Kept{Reason: "kept_token", Words: "keeps the saved AWS secret access key"}, nil
 	}
 	if IsGuarded(is.GetProvider()) && is.GetProvider() != RFC2136 {
 		if is.GetApiToken() != "" {
@@ -438,7 +483,9 @@ func (Type) Keep(current, desired proto.Message) (resource.Kept, error) {
 }
 
 // IsGuarded identifies providers that cannot use the legacy record API.
-func IsGuarded(kind string) bool { return kind == RFC2136 || kind == DeSEC || kind == DigitalOcean }
+func IsGuarded(kind string) bool {
+	return kind == RFC2136 || kind == DeSEC || kind == DigitalOcean || kind == Route53
+}
 
 // CredentialFingerprint includes the whole nested credential, including consent.
 // It never goes to a client, even in a plan.
@@ -454,6 +501,9 @@ func CredentialFingerprint(p *resourcev1.DnsProvider) string {
 // ClearCredentials removes every token before passing a provider to a reader.
 func ClearCredentials(p *resourcev1.DnsProvider) {
 	p.ApiToken, p.TunnelApiToken = "", ""
+	if p.Route53 != nil {
+		p.Route53.SecretAccessKey = ""
+	}
 	if p.Rfc2136 != nil {
 		p.Rfc2136.Secret = ""
 	}
@@ -505,6 +555,31 @@ func validateKey(p *resourcev1.DnsProvider) error {
 	k.Server = net.JoinHostPort(host, port)
 	if _, err := base64.StdEncoding.DecodeString(k.Secret); err != nil || strings.ContainsAny(k.Secret, "\r\n") {
 		return errors.New("enter the TSIG secret in base64")
+	}
+	return nil
+}
+
+// ValidateRoute53 also checks discovery requests before a zone has been picked.
+func ValidateRoute53(p *resourcev1.DnsProvider) error {
+	if p.GetRfc2136() != nil || p.ApiToken != "" || p.TunnelApiToken != "" || p.UseCloudProject || len(p.PutBack) > 0 {
+		return errors.New("a Route 53 connection takes an IAM user's access key alone. Leave out other credentials and records to put back")
+	}
+	k := p.Route53
+	if k == nil {
+		return nil
+	} // A project-only edit. CheckNew requires the key.
+	if k.AccessKeyId == "" || strings.ContainsAny(k.AccessKeyId+k.SecretAccessKey, " \t\r\n") || strings.ContainsAny(k.AccessKeyId, "/,") {
+		return errors.New("enter the AWS access key ID and secret access key without spaces or line breaks")
+	}
+	if len(k.HostedZoneIds) > maxZones {
+		return fmt.Errorf("connect up to %d hosted zones at once", maxZones)
+	}
+	seen := map[string]bool{}
+	for _, id := range k.HostedZoneIds {
+		if !strings.HasPrefix(id, "Z") || len(id) < 2 || len(id) > 32 || strings.Trim(id, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != "" || seen[id] {
+			return errors.New("enter each hosted zone ID once, starting with Z and without the /hostedzone/ prefix")
+		}
+		seen[id] = true
 	}
 	return nil
 }

@@ -248,6 +248,10 @@ export const flow: Flow = {
       await desec.getByRole("button", { name: "Cancel" }).click();
     }
 
+    if (process.env["DOCKWELL_TEST_ROUTE53"]) {
+      step("DNS providers: refuse a root key and connect Route 53 by hosted zone ID");
+      await connectRoute53(page, shoot);
+    }
     step("DNS providers: the section on a phone");
     await atWidth(page, { width: 390, height: 844 });
     await section.scrollIntoViewIfNeeded();
@@ -255,8 +259,53 @@ export const flow: Flow = {
     await atWidth(page, { width: 1440, height: 900 });
     // Later flows test project reach with Cloudflare as the only connected provider.
     cli("dns-providers", "delete", "rfc2136", "--yes");
+    if (process.env["DOCKWELL_TEST_ROUTE53"]) cli("dns-providers", "delete", "route53", "--yes");
     for (const kind of ["desec", "digitalocean"]) {
       if (process.env["DOCKWELL_TEST_DESEC"]) cli("dns-providers", "delete", kind, "--yes");
     }
   },
 };
+
+async function connectRoute53(page: Page, shoot: (page: Page, name: string) => Promise<void>) {
+  const section = page.getByRole("region", { name: "DNS and proxies" });
+  await section.getByRole("button", { name: "Connect Route 53" }).click();
+  const sheet = page.getByRole("dialog", { name: "Connect Route 53" });
+  const secret = "e2e-aws-fake";
+  const review = sheet.getByRole("button", { name: "Review plan" });
+  for (const key of ["ROOT", "RESTRICTED"]) {
+    await sheet.getByLabel("Access key ID").fill(key);
+    await sheet.getByLabel("Secret access key").fill(secret);
+    if (key === "ROOT") {
+      await sheet.getByText("An AWS root key has full account access").waitFor();
+      if (!(await review.isDisabled())) fail("a root key reached review");
+    } else {
+      await sheet.getByLabel("Hosted zone IDs").fill("ZDOCKWELL");
+      await sheet.getByText("Access key verified").waitFor({ timeout: 20000 });
+      await sheet.getByText("Can delete the test TXT record").waitFor();
+      await sheet.getByText("Adding A and AAAA unconfirmed").waitFor();
+      await sheet.getByRole("button", { name: "Copy IAM policy" }).click();
+      await page.waitForFunction(async () =>
+        (await navigator.clipboard.readText()).includes("arn:aws:route53:::hostedzone/ZDOCKWELL"),
+      );
+    }
+    for (const width of [1440, 390]) {
+      await atWidth(page, { width, height: width === 390 ? 844 : 900 });
+      if (width === 1440) await shoot(page, `dns-providers-route53-${key.toLowerCase()}`);
+      if ((await page.evaluate(() => document.documentElement.scrollWidth)) > width) fail("Route 53 sheet overflows");
+    }
+    await atWidth(page, { width: 1440, height: 900 });
+  }
+  await review.click();
+  const plan = page.locator(".plan-sheet");
+  const apply = plan.getByRole("button", { name: /Apply plan/ });
+  await apply.waitFor({ timeout: 15000 });
+  if ((await plan.innerText()).includes(secret)) fail("the plan shows the AWS secret");
+  await apply.click();
+  await plan.getByRole("button", { name: "Done" }).click({ timeout: 30000 });
+  const saved = section.getByRole("article", { name: "Route 53", exact: true });
+  await saved.getByRole("button", { name: "Manage" }).click();
+  const edit = page.getByRole("dialog", { name: "DNS provider route53" });
+  await edit.getByText("arn:aws:iam::123456789012:user/dockwell").waitFor();
+  await edit.getByText("Access key verified").waitFor({ timeout: 20000 });
+  await edit.getByRole("button", { name: "Cancel" }).click();
+}

@@ -647,6 +647,9 @@ func main() {
 		hzAPI = serveHetzner(addr)
 	}
 	// deSEC's and DigitalOcean's APIs, for the guarded REST providers (ADR 0143).
+	if addr := os.Getenv("FAKEDOCKER_ROUTE53"); addr != "" {
+		serveRoute53(addr)
+	}
 	if addr := os.Getenv("FAKEDOCKER_DESEC"); addr != "" {
 		serveDeSEC(addr)
 	}

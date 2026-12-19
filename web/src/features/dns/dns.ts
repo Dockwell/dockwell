@@ -19,11 +19,11 @@ export const DESEC_TOKENS = "https://desec.io/tokens";
 /** Where a DigitalOcean API token is made. */
 export const DIGITALOCEAN_TOKENS = "https://cloud.digitalocean.com/account/api/tokens";
 
-export type DnsProviderKind = "cloudflare" | "hetzner" | "rfc2136" | "desec" | "digitalocean";
+export type DnsProviderKind = "cloudflare" | "hetzner" | "rfc2136" | "desec" | "digitalocean" | "route53";
 
 /** Providers whose writes all go through the guarded interface (ADR 0143). */
 export function isGuardedKind(kind?: string): boolean {
-  return kind === "rfc2136" || kind === "desec" || kind === "digitalocean";
+  return kind === "rfc2136" || kind === "desec" || kind === "digitalocean" || kind === "route53";
 }
 
 /** Human-facing DNS provider name for sentences ("at Hetzner", "at Cloudflare"). */
@@ -35,6 +35,8 @@ export function providerDisplayName(kind?: string): string {
       return "RFC 2136";
     case "desec":
       return "deSEC";
+    case "route53":
+      return "Route 53";
     case "digitalocean":
       return "DigitalOcean";
     case "":
@@ -55,6 +57,8 @@ export function providerCardName(kind?: string): string {
       return "RFC 2136";
     case "desec":
       return "deSEC";
+    case "route53":
+      return "Route 53";
     case "digitalocean":
       return "DigitalOcean";
     case "":

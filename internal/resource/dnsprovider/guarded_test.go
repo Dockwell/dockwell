@@ -32,8 +32,8 @@ func TestGuardedCredentialFieldsAndRedaction(t *testing.T) {
 		}
 	}
 	seed(p.ProtoReflect())
-	if p.GetRfc2136().GetSecret() != secret || !resource.Sealed(dnsprovider.Type{}) {
-		t.Fatal("TSIG secret isn't marked sensitive")
+	if p.GetRoute53().GetSecretAccessKey() != secret || p.GetRfc2136().GetSecret() != secret || !resource.Sealed(dnsprovider.Type{}) {
+		t.Fatal("a nested secret isn't marked sensitive")
 	}
 	public := proto.CloneOf(p)
 	dnsprovider.ClearCredentials(public)
@@ -120,5 +120,64 @@ func TestRESTCredentialsServedWithoutSecrets(t *testing.T) {
 		if !dnsprovider.IsGuarded(kind) {
 			t.Fatalf("%s isn't guarded", kind)
 		}
+	}
+}
+
+func TestRoute53CredentialBinding(t *testing.T) {
+	typ := dnsprovider.Type{}
+	p := &resourcev1.DnsProvider{Provider: dnsprovider.Route53, Zones: []string{"example.org"}, Route53: &resourcev1.DnsProviderRoute53{AccessKeyId: "KEY", SecretAccessKey: "sentinel", HostedZoneIds: []string{"ZABC"}}}
+	if err := typ.Validate(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := typ.CheckNew(p); err != nil {
+		t.Fatal(err)
+	}
+	public := proto.CloneOf(p)
+	dnsprovider.ClearCredentials(public)
+	if public.Route53.SecretAccessKey != "" || typ.CheckNew(public) == nil {
+		t.Fatal("secret exposed or optional on creation")
+	}
+	fp := dnsprovider.CredentialFingerprint(p)
+	for field, mutate := range map[string]func(*resourcev1.DnsProvider){
+		"access_key_id":     func(s *resourcev1.DnsProvider) { s.Route53.AccessKeyId = "OTHER" },
+		"secret_access_key": func(s *resourcev1.DnsProvider) { s.Route53.SecretAccessKey = "rotated" },
+		"hosted_zone_ids":   func(s *resourcev1.DnsProvider) { s.Route53.HostedZoneIds = []string{"ZOTHER"} },
+		"zones":             func(s *resourcev1.DnsProvider) { s.Zones = []string{"example.com"} },
+	} {
+		next := proto.CloneOf(p)
+		mutate(next)
+		if dnsprovider.CredentialFingerprint(next) == fp {
+			t.Fatal("fingerprint missed", field)
+		}
+		if field != "secret_access_key" {
+			dnsprovider.ClearCredentials(next)
+			if _, err := typ.Keep(p, next); err == nil {
+				t.Fatal("secret reused after changing", field)
+			}
+		}
+	}
+	for _, omit := range []bool{false, true} {
+		next := proto.CloneOf(public)
+		next.EveryProject = true
+		if omit {
+			next.Route53 = nil
+		}
+		if _, err := typ.Keep(p, next); err != nil || !proto.Equal(p.Route53, next.Route53) {
+			t.Fatal("unchanged key not kept", err)
+		}
+	}
+	for _, id := range []string{"*", "Z*", "Z/other", "ZABC\n"} {
+		next := proto.CloneOf(p)
+		next.Route53.HostedZoneIds = []string{id}
+		if typ.Validate(next) == nil {
+			t.Fatal("invalid hosted zone ID accepted", id)
+		}
+	}
+}
+
+func TestRoute53SortsZonesWithTheirIDs(t *testing.T) {
+	p := &resourcev1.DnsProvider{Provider: dnsprovider.Route53, Zones: []string{"b.example.org", "a.example.org"}, Route53: &resourcev1.DnsProviderRoute53{AccessKeyId: "KEY", HostedZoneIds: []string{"Z1", "Z2"}}}
+	if err := (dnsprovider.Type{}).Validate(p); err != nil || p.Zones[0] != "a.example.org" || p.Route53.HostedZoneIds[0] != "Z2" {
+		t.Fatal(p, err)
 	}
 }

@@ -39,7 +39,7 @@ type meter struct {
 	lane string
 }
 
-// gate is the only way a deSEC or DigitalOcean client reaches its provider
+// gate is the only way a counted client reaches its provider
 // (ADR 0143, section 3). Requests whose scopes can overlap share a lane, and
 // go through it one at a time: in one write transaction the gate chooses the
 // scopes, checks every window and counts the request; then it sends; and on a
@@ -51,7 +51,7 @@ type meter struct {
 // sent before a 429 it would run into is kept.
 //
 // The HTTP side (rest.do) sends only a request whose context carries the
-// gate's mark, which only send sets: a request that skips the gate fails.
+// gate's mark, which send sets: a request that skips the gate fails.
 type gate struct {
 	http    rest
 	budget  *Budget
@@ -60,23 +60,46 @@ type gate struct {
 	display string
 }
 
-// gateMark is set on a request's context by gate.send alone.
+// gateMark is set on a request's context by gate.send or awsCall after gate.enter.
 type gateMark struct{}
 
 // errUngated is a request that didn't go through the gate.
 var errUngated = errors.New("a DNS provider request skipped its request budget. Dockwell didn't send it. Report this")
 
-// lanes hold one token per lane: a request takes it for its whole way
-// through the gate.
-var lanes sync.Map
+// Count holders and waiters so a draft's STS fingerprint (and any other
+// transient scope) leaves no lane behind once the last caller is gone.
+type requestLane struct {
+	token chan struct{}
+	users int
+}
+
+var (
+	lanesMu sync.Mutex
+	lanes   = map[string]*requestLane{}
+)
 
 func takeLane(ctx context.Context, name string) (func(), error) {
-	l, _ := lanes.LoadOrStore(name, make(chan struct{}, 1))
-	ch := l.(chan struct{}) //nolint:forcetypeassert // only channels are stored
+	lanesMu.Lock()
+	l := lanes[name]
+	if l == nil {
+		l = &requestLane{token: make(chan struct{}, 1)}
+		lanes[name] = l
+	}
+	l.users++
+	lanesMu.Unlock()
+	drop := func() {
+		lanesMu.Lock()
+		l.users--
+		if l.users == 0 {
+			delete(lanes, name)
+		}
+		lanesMu.Unlock()
+	}
 	select {
-	case ch <- struct{}{}:
-		return func() { <-ch }, nil
+	case l.token <- struct{}{}:
+		return func() { <-l.token; drop() }, nil
 	case <-ctx.Done():
+		drop()
 		return nil, ctx.Err()
 	}
 }
@@ -88,13 +111,13 @@ func (g *gate) shareFor(ctx context.Context) Share {
 	return g.share
 }
 
-func (g *gate) send(ctx context.Context, r request) (answer, error) {
+func (g *gate) enter(ctx context.Context, r request) (func(), []string, error) {
 	share := g.shareFor(ctx)
 	account := ""
 	if g.meter.resolve != nil {
 		var err error
 		if account, err = g.meter.resolve(ctx, r); err != nil {
-			return answer{}, err
+			return nil, nil, err
 		}
 	}
 	// Plan, check and count with the lane held. Where only pacing stands in
@@ -106,7 +129,7 @@ func (g *gate) send(ctx context.Context, r request) (answer, error) {
 	for {
 		var err error
 		if release, err = takeLane(ctx, g.meter.lane); err != nil {
-			return answer{}, err
+			return nil, nil, err
 		}
 		wait, err := g.budget.spendPlan(ctx, g.display, r.zone, func(ctx context.Context, tx *store.Tx) ([]store.QuotaLimit, error) {
 			count, held, err := g.meter.plan(ctx, tx, share, account, r)
@@ -115,15 +138,23 @@ func (g *gate) send(ctx context.Context, r request) (answer, error) {
 		})
 		if err != nil {
 			release()
-			return answer{}, err
+			return nil, nil, err
 		}
 		if wait == 0 {
 			break
 		}
 		release()
 		if err := pause(ctx, wait); err != nil {
-			return answer{}, err
+			return nil, nil, err
 		}
+	}
+	return release, refused, nil
+}
+
+func (g *gate) send(ctx context.Context, r request) (answer, error) {
+	release, refused, err := g.enter(ctx, r)
+	if err != nil {
+		return answer{}, err
 	}
 	defer release()
 	limited := false

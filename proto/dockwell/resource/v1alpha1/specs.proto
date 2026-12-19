@@ -2477,7 +2477,7 @@ message DnsCertificate {
 // admin adds, changes or removes one. Its token stays on the control plane, and
 // goes to no server. See docs/adr/0088-certificates-by-dns-01-and-wildcard-domains.md.
 message DnsProvider {
-  // The DNS provider kind, "cloudflare", "hetzner", "desec", "digitalocean" or
+  // The DNS provider kind, "cloudflare", "hetzner", "desec", "digitalocean", "route53" or
   // "rfc2136".
   string provider = 1;
   // The zones it writes in, such as "example.com", each checked before it's
@@ -2525,6 +2525,7 @@ message DnsProvider {
   // separate api_token (ADR 0136).
   bool use_cloud_project = 10;
   DnsProviderRfc2136 rfc2136 = 780;
+  DnsProviderRoute53 route53 = 781;
 }
 
 // ConnectionSpec is one set of values of one kind that something uses, kind
@@ -3759,4 +3760,12 @@ message DnsProviderRfc2136 {
   string secret = 4 [(sensitive) = true];
   // Allow private addresses for this primary. Mesh ranges remain blocked.
   bool allow_private = 5;
+}
+
+// DnsProviderRoute53 names an IAM user key and the public zones it may write.
+message DnsProviderRoute53 {
+  string access_key_id = 1;
+  string secret_access_key = 2 [(sensitive) = true];
+  // One public hosted zone ID per entry in DnsProvider.zones, in the same order.
+  repeated string hosted_zone_ids = 3;
 }

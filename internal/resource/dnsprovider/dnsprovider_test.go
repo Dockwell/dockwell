@@ -23,7 +23,8 @@ func TestAProvidersZones(t *testing.T) {
 		says string
 	}{
 		{&resourcev1.DnsProvider{Zones: []string{"example.com"}}, "cloudflare"},
-		{&resourcev1.DnsProvider{Provider: "route53", Zones: []string{"example.com"}}, "Use cloudflare, hetzner, desec or digitalocean"},
+		{&resourcev1.DnsProvider{Provider: "unknown", Zones: []string{"example.com"}}, "route53 for an AWS key"},
+		{&resourcev1.DnsProvider{Provider: Route53, Zones: []string{"example.com"}, ApiToken: "t"}, "takes an IAM user's access key alone"},
 		{&resourcev1.DnsProvider{Provider: DeSEC, Zones: []string{"example.com"}, UseCloudProject: true}, "takes an API token alone"},
 		{&resourcev1.DnsProvider{Provider: DigitalOcean, Zones: []string{"example.com"}, Rfc2136: &resourcev1.DnsProviderRfc2136{}}, "takes an API token alone"},
 		{&resourcev1.DnsProvider{Provider: DeSEC, Zones: []string{"example.com"}, TunnelApiToken: "t"}, "only available on Cloudflare"},

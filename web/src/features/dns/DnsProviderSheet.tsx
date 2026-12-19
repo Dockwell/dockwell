@@ -30,7 +30,7 @@ import {
   HETZNER_TOKENS,
   providerDisplayName,
 } from "./dns";
-import { Policies } from "./GuardedDns";
+import { Policies, Route53Policy } from "./GuardedDns";
 import "./Dns.css";
 
 /** How long typing pauses before a token is checked. */
@@ -71,14 +71,16 @@ export function DnsProviderSheet({
 
   const providerKind: DnsProviderKind = (editing?.provider || initialProvider || "cloudflare") as DnsProviderKind;
   const rfc = providerKind === "rfc2136";
-  // deSEC and DigitalOcean: an API token, written through the guarded interface (ADR 0143).
-  const rest = providerKind === "desec" || providerKind === "digitalocean";
+  const aws = providerKind === "route53";
+  const [accessKeyId, setAccessKeyId] = useState("");
+  const [hosted, setHosted] = useState<{ zone: string; detail: string }[]>([]);
+  const rest = aws || providerKind === "desec" || providerKind === "digitalocean";
   const isDesec = providerKind === "desec";
   const [server, setServer] = useState(editing?.rfc2136Server ?? "");
   const [keyName, setKeyName] = useState(editing?.rfc2136KeyName ?? "dockwell");
   const [allowPrivate, setAllowPrivate] = useState(editing?.allowPrivate ?? false);
   const [algorithm, setAlgorithm] = useState(editing?.rfc2136Algorithm || "hmac-sha256");
-  const [zoneText, setZoneText] = useState(editing?.zones.join(", ") ?? "");
+  const [zoneText, setZoneText] = useState(aws ? "" : (editing?.zones.join(", ") ?? ""));
   const isHetzner = providerKind === "hetzner";
   const displayName = providerDisplayName(providerKind);
   const tokenUrl = isHetzner
@@ -106,7 +108,7 @@ export function DnsProviderSheet({
   // The zones picked, once the check has said which the token reaches: the only one
   // it reaches, or none of several, as a check writes in each one picked; until
   // then, the saved ones.
-  const [picked, setPicked] = useState<string[] | undefined>(editing ? [...editing.zones] : undefined);
+  const [picked, setPicked] = useState<string[] | undefined>(editing && !aws ? [...editing.zones] : undefined);
   const [typedName, setTypedName] = useState<string>();
   const [answer, setAnswer] = useState<CheckDnsProviderResponse>();
   const [checking, setChecking] = useState(false);
@@ -124,18 +126,29 @@ export function DnsProviderSheet({
   const effectiveUseCloudProject = isHetzner && useCloudProject;
   // M3: Switching off Cloud token reuse requires a newly checked standalone token.
   const turningOffCloudReuse = Boolean(editing?.useCloudProject) && !effectiveUseCloudProject;
+  const keepAWS = aws && editing && !accessKeyId && !token;
+  const route53 = aws && !keepAWS ? { accessKeyId, secretAccessKey: token, hostedZoneIds: picked ?? [] } : undefined;
+  const resetAWS = () => {
+    setPicked(undefined);
+    setHosted([]);
+    setUnlisted(false);
+    setZoneText("");
+    setAnswer(undefined);
+  };
   const tsig = { server, keyName, algorithm, allowPrivate, secret: token };
   // A saved secret is reused only for the same key, server and zones; a saved
   // token only for the same zones.
   const keyChanged =
     editing &&
-    (picked?.join() !== editing.zones.join() ||
+    ((!aws && picked?.join() !== editing.zones.join()) ||
+      (aws && !keepAWS) ||
       (rfc &&
         (server !== editing.rfc2136Server ||
           keyName !== editing.rfc2136KeyName ||
           algorithm !== editing.rfc2136Algorithm ||
           allowPrivate !== editing.allowPrivate)));
   const checkable =
+    (!aws || Boolean(keepAWS || (accessKeyId && token))) &&
     (!rfc || (server !== "" && keyName !== "" && Boolean(picked?.length) && (!keyChanged || token !== ""))) &&
     (!rest || !keyChanged || token !== "") &&
     mayCheck.allowed &&
@@ -144,6 +157,7 @@ export function DnsProviderSheet({
   const what = JSON.stringify([
     providerKind,
     rfc ? tsig : null,
+    route53,
     effectiveUseCloudProject,
     effectiveUseCloudProject ? "" : token,
     isHetzner ? "" : tunnelToken,
@@ -177,15 +191,24 @@ export function DnsProviderSheet({
         const said = await client.checkDnsProvider({
           name: rfc ? (editing?.name ?? "") : sendName,
           ...(rfc ? { rfc2136: tsig } : {}),
+          ...(route53 ? { route53 } : {}),
           provider: providerKind,
-          apiToken: rfc || effectiveUseCloudProject ? "" : token,
+          apiToken: rfc || aws || effectiveUseCloudProject ? "" : token,
           useCloudProject: effectiveUseCloudProject,
-          zones: picked ?? [],
+          zones: aws ? [] : (picked ?? []),
           ...(!isHetzner && tunnelToken !== "" ? { tunnelApiToken: tunnelToken } : {}),
           ...(!isHetzner && clearTunnelToken ? { clearTunnelApiToken: true } : {}),
         });
         if (mine !== asked.current) return;
         setAnswer(said);
+        if (aws) {
+          if (!picked?.length && said.state === DnsProviderState.REACHES) {
+            setHosted(said.zones);
+            setUnlisted(!said.zones.length && Boolean(said.detail));
+            if (!keepAWS && picked === undefined && said.zones.length === 1) setPicked(said.zones.map((z) => z.detail));
+          }
+          return;
+        }
         if (
           (picked ?? []).length === 0 &&
           (said.state === DnsProviderState.REACHES || said.state === DnsProviderState.WRITES)
@@ -214,7 +237,7 @@ export function DnsProviderSheet({
     setRecheck((n) => n + 1);
   };
 
-  const zones = picked ?? [];
+  const zones = aws ? (keepAWS ? editing.zones : picked?.length ? (answer?.reaches ?? []) : []) : (picked ?? []);
   const writes =
     (rfc
       ? answer?.state === DnsProviderState.REACHES
@@ -263,7 +286,7 @@ export function DnsProviderSheet({
   const offered = [...new Set([...discovered, ...(answer?.reaches ?? []), ...(editing?.zones ?? [])])].sort();
   // The token reaches more than it's used for, whether or not it has written yet.
   const good = answer?.state === DnsProviderState.WRITES || answer?.state === DnsProviderState.REACHES;
-  const wider = good && !checking && (answer?.reaches.length ?? 0) > zones.length;
+  const wider = !aws && good && !checking && (answer?.reaches.length ?? 0) > zones.length;
   const dnsLacks = answer?.capabilities.find(
     (c) => c.capability === Capability.DNS && c.state === CapabilityState.LACKS,
   );
@@ -311,8 +334,9 @@ export function DnsProviderSheet({
               value: {
                 provider: providerKind,
                 ...(rfc ? { rfc2136: tsig } : {}),
+                ...(route53 ? { route53: { ...route53, hostedZoneIds: answer?.zones.map((z) => z.detail) } } : {}),
                 zones,
-                apiToken: rfc || effectiveUseCloudProject ? "" : token,
+                apiToken: rfc || aws || effectiveUseCloudProject ? "" : token,
                 useCloudProject: effectiveUseCloudProject,
                 projects: namedProjects,
                 everyProject,
@@ -343,10 +367,15 @@ export function DnsProviderSheet({
       case DnsProviderState.WRITES:
         return zones.length === 1 ? t`Can write DNS for ${zones[0]}` : t`Can write DNS for ${zones.length} zones`;
       case DnsProviderState.REFUSED:
-        return t`Wrong token`;
+        return aws ? t`Access key refused` : t`Wrong token`;
       case DnsProviderState.CANT_WRITE:
         return t`Can't write DNS`;
       case DnsProviderState.REACHES:
+        if (aws) {
+          if (a.scope.length) return t`Access key verified`;
+          if (unlisted) return t`Enter hosted zone IDs`;
+          return a.reaches.length ? t`Pick hosted zones` : t`No public hosted zones`;
+        }
         if (rest) {
           if (zones.length > 0) return a.scope.length > 0 ? t`Token verified` : t`Checking`;
           return unlisted ? t`Token works · enter its domains` : t`Token works · pick its zones`;
@@ -531,6 +560,77 @@ export function DnsProviderSheet({
             />
             <Policies zones={zones} keyName={keyName} />
           </>
+        ) : aws ? (
+          <>
+            {editing?.awsPrincipal ? <code className="dns-sheet-said">{editing.awsPrincipal}</code> : null}
+            <TextField
+              mono
+              label={t`Access key ID`}
+              autoComplete="off"
+              value={accessKeyId}
+              placeholder={editing ? t`Kept unless you paste one` : undefined}
+              onChange={(e) => {
+                if (accessKeyId) setToken("");
+                setAccessKeyId(e.target.value.trim());
+                resetAWS();
+              }}
+            />
+            <TextField
+              mono
+              label={t`Secret access key`}
+              type="password"
+              autoComplete="off"
+              value={token}
+              placeholder={editing && !accessKeyId ? t`Kept unless you paste one` : undefined}
+              hint={t`Use an IAM user's key for the selected public zones.`}
+              onChange={(e) => {
+                setToken(e.target.value.trim());
+                resetAWS();
+              }}
+            />
+            {unlisted ? (
+              <TextField
+                mono
+                label={t`Hosted zone IDs`}
+                placeholder="Z0123456789, Z9876543210"
+                value={zoneText}
+                hint={t`This key can't list hosted zones.`}
+                onChange={(e) => {
+                  setZoneText(e.target.value);
+                  setPicked(
+                    e.target.value
+                      .toUpperCase()
+                      .split(/[,\s]+/)
+                      .filter(Boolean)
+                      .sort(),
+                  );
+                }}
+              />
+            ) : null}
+            {hosted.length ? (
+              <fieldset className="dns-zones">
+                <legend>
+                  <Trans>Public hosted zones</Trans>
+                </legend>
+                {hosted.map(({ zone, detail: id }) => (
+                  <label key={id} className="dns-zone">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(keepAWS || picked?.includes(id))}
+                      disabled={Boolean(keepAWS)}
+                      onChange={(e) =>
+                        setPicked(e.target.checked ? [...(picked ?? []), id].sort() : picked?.filter((x) => x !== id))
+                      }
+                    />
+                    <span>
+                      {zone} · {id}
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            ) : null}
+            <Route53Policy ids={keepAWS ? hosted.map((z) => z.detail) : (picked ?? [])} />
+          </>
         ) : effectiveUseCloudProject ? null : (
           <>
             <TextField
@@ -645,7 +745,11 @@ export function DnsProviderSheet({
           {rest && !checking && answer && answer.scope.length > 0 ? (
             <RestScope answer={answer} provider={displayName} />
           ) : null}
-          {topDetail && !(rest && unlisted && zones.length === 0) ? (
+          {aws && answer?.makesTokens && !checking ? (
+            <Callout tone="critical" title={t`An AWS root key has full account access`}>
+              <Trans>Dockwell won't use it. Use an IAM user's access key instead.</Trans>
+            </Callout>
+          ) : topDetail && !(rest && unlisted && zones.length === 0) ? (
             <p className="dns-sheet-said">{topDetail}</p>
           ) : null}
           {showCloudflareCaps ? (
@@ -663,7 +767,7 @@ export function DnsProviderSheet({
               </a>
             </p>
           ) : null}
-          {answer?.makesTokens && !checking ? (
+          {!aws && answer?.makesTokens && !checking ? (
             <Callout
               tone="warning"
               title={
@@ -702,7 +806,7 @@ export function DnsProviderSheet({
             </p>
           ) : null}
         </div>
-        {!rfc && !(rest && (editing || unlisted)) && offered.length > 0 ? (
+        {!aws && !rfc && !(rest && (editing || unlisted)) && offered.length > 0 ? (
           <fieldset className="dns-zones">
             <legend>{t`Zones`}</legend>
             {offered.map((zone) => {
@@ -818,7 +922,7 @@ export function DnsProviderSheet({
 }
 
 /**
- * What a deSEC or DigitalOcean check proved in each zone (ADR 0143, section 4):
+ * What a deSEC, DigitalOcean or Route 53 check proved in each zone (ADR 0143, section 4):
  * a TXT written and deleted at a fresh name, the rights that stay unknown, and
  * the provider's TTL floor where it's above a fleet record's 60 s.
  */
@@ -832,7 +936,16 @@ function RestScope({ answer, provider }: { answer: CheckDnsProviderResponse; pro
     const has = c.state === DnsScopeCheck_State.HAS;
     const lacks = c.state === DnsScopeCheck_State.LACKS;
     let label: string;
-    if (c.operation === "add") {
+    if (provider === "Route 53" && c.nameScope === "random" && c.type === "TXT") {
+      label =
+        c.operation === "add"
+          ? has
+            ? t`Can add a test TXT record`
+            : t`Can't add a test TXT record`
+          : has
+            ? t`Can delete the test TXT record`
+            : t`Deletion unconfirmed`;
+    } else if (c.operation === "add") {
       if (c.nameScope !== "random" && has) continue;
       label = has ? t`Can add records` : lacks ? t`Can't add records` : t`Adding A and AAAA unconfirmed`;
     } else if (c.operation === "delete") {

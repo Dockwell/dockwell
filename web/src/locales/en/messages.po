@@ -22462,6 +22462,12 @@ msgstr "A Read & Write API token from your Hetzner Cloud project."
 msgid "A custom token with domain read and update."
 msgstr "A custom token with domain read and update."
 
+msgid "Access key refused"
+msgstr "Access key refused"
+
+msgid "Access key verified"
+msgstr "Access key verified"
+
 msgid "Adding A and AAAA unconfirmed"
 msgstr "Adding A and AAAA unconfirmed"
 
@@ -22474,6 +22480,9 @@ msgstr "Algorithm"
 msgid "Allow private addresses for this primary"
 msgstr "Allow private addresses for this primary"
 
+msgid "An AWS root key has full account access"
+msgstr "An AWS root key has full account access"
+
 msgid "Another change updated this RRSet at the same time. Try again."
 msgstr "Another change updated this RRSet at the same time. Try again."
 
@@ -22483,11 +22492,17 @@ msgstr "Another operation is locking this resource at {displayName}. Wait a mome
 msgid "Both tokens can make other tokens"
 msgstr "Both tokens can make other tokens"
 
+msgid "Can add a test TXT record"
+msgstr "Can add a test TXT record"
+
 msgid "Can add records"
 msgstr "Can add records"
 
 msgid "Can delete records"
 msgstr "Can delete records"
+
+msgid "Can delete the test TXT record"
+msgstr "Can delete the test TXT record"
 
 msgid "Can publish through tunnels"
 msgstr "Can publish through tunnels"
@@ -22508,6 +22523,9 @@ msgstr "Can write DNS for {0}"
 #. placeholder {0}: zones.length
 msgid "Can write DNS for {0} zones"
 msgstr "Can write DNS for {0} zones"
+
+msgid "Can't add a test TXT record"
+msgstr "Can't add a test TXT record"
 
 msgid "Can't add records"
 msgstr "Can't add records"
@@ -22564,6 +22582,9 @@ msgstr "DNS provider {0}"
 msgid "Deletion unconfirmed"
 msgstr "Deletion unconfirmed"
 
+msgid "Dockwell won't use it. Use an IAM user's access key instead."
+msgstr "Dockwell won't use it. Use an IAM user's access key instead."
+
 msgid "Dockwell wrote a temporary check record and couldn't remove it yet. Dockwell will retry removing it automatically; check again shortly."
 msgstr "Dockwell wrote a temporary check record and couldn't remove it yet. Dockwell will retry removing it automatically; check again shortly."
 
@@ -22573,6 +22594,9 @@ msgstr "Empty deletion accepted"
 msgid "Empty deletion refused"
 msgstr "Empty deletion refused"
 
+msgid "Enter hosted zone IDs"
+msgstr "Enter hosted zone IDs"
+
 msgid "Enter the secret again to change the key, server or zones."
 msgstr "Enter the secret again to change the key, server or zones."
 
@@ -22581,6 +22605,9 @@ msgstr "Enter the token again to change the zones."
 
 msgid "Fix token rights at {displayName}"
 msgstr "Fix token rights at {displayName}"
+
+msgid "Hosted zone IDs"
+msgstr "Hosted zone IDs"
 
 msgid "Kept unless you paste one"
 msgstr "Kept unless you paste one"
@@ -22621,6 +22648,9 @@ msgstr "Make a token in Hetzner Console"
 msgid "Named {name} · Second token for tunnels"
 msgstr "Named {name} · Second token for tunnels"
 
+msgid "No public hosted zones"
+msgstr "No public hosted zones"
+
 msgid "One token for DNS and tunnels"
 msgstr "One token for DNS and tunnels"
 
@@ -22636,11 +22666,17 @@ msgstr "Paste a Read & Write API token to stop reusing the Hetzner Cloud token."
 msgid "Pick a project, or serve every project."
 msgstr "Pick a project, or serve every project."
 
+msgid "Pick hosted zones"
+msgstr "Pick hosted zones"
+
 msgid "Primary DNS server"
 msgstr "Primary DNS server"
 
 msgid "Prove names by DNS through {displayName}"
 msgstr "Prove names by DNS through {displayName}"
+
+msgid "Public hosted zones"
+msgstr "Public hosted zones"
 
 msgid "Reads zone settings"
 msgstr "Reads zone settings"
@@ -22693,6 +22729,9 @@ msgstr "This Hetzner token lacks write access for DNS. Create a Read & Write API
 
 msgid "This is a secondary zone, so Dockwell can't edit its records here. Switch it to a primary zone at {displayName} or connect its primary DNS provider."
 msgstr "This is a secondary zone, so Dockwell can't edit its records here. Switch it to a primary zone at {displayName} or connect its primary DNS provider."
+
+msgid "This key can't list hosted zones."
+msgstr "This key can't list hosted zones."
 
 msgid "This token can make other tokens"
 msgstr "This token can make other tokens"
@@ -22757,6 +22796,9 @@ msgstr "Use a deSEC token without perm_manage_tokens."
 msgid "Use a scoped token without API Tokens write or other credential-making rights."
 msgstr "Use a scoped token without API Tokens write or other credential-making rights."
 
+msgid "Use an IAM user's key for the selected public zones."
+msgstr "Use an IAM user's key for the selected public zones."
+
 msgid "Use connected Hetzner Cloud token"
 msgstr "Use connected Hetzner Cloud token"
 
@@ -22790,8 +22832,14 @@ msgstr "{provider} keeps {zone}'s records for at least {ttl} s, so a server that
 msgid "A server that fails can stay in some visitors' DNS for up to {span}; ask {provider} to lower the minimum TTL."
 msgstr "A server that fails can stay in some visitors' DNS for up to {span}; ask {provider} to lower the minimum TTL."
 
+msgid "Allow listing all hosted zones"
+msgstr "Allow listing all hosted zones"
+
 msgid "Copy BIND policy"
 msgstr "Copy BIND policy"
+
+msgid "Copy IAM policy"
+msgstr "Copy IAM policy"
 
 msgid "Copy Knot ACL"
 msgstr "Copy Knot ACL"
@@ -22799,8 +22847,8 @@ msgstr "Copy Knot ACL"
 msgid "Copy PowerDNS policy"
 msgstr "Copy PowerDNS policy"
 
-msgid "DNS changes at RFC 2136, deSEC and DigitalOcean are paused after the restore"
-msgstr "DNS changes at RFC 2136, deSEC and DigitalOcean are paused after the restore"
+msgid "DNS changes at RFC 2136, deSEC, DigitalOcean and Route 53 are paused after the restore"
+msgstr "DNS changes at RFC 2136, deSEC, DigitalOcean and Route 53 are paused after the restore"
 
 msgid "DNS work resumed"
 msgstr "DNS work resumed"
@@ -34594,6 +34642,9 @@ msgstr "Cloud providers come later."
 
 msgid "Connect DigitalOcean"
 msgstr "Connect DigitalOcean"
+
+msgid "Connect Route 53"
+msgstr "Connect Route 53"
 
 msgid "Connect a registry"
 msgstr "Connect a registry"
