@@ -64,7 +64,12 @@ func selfSignedPair(t *testing.T, domain string, notBefore, notAfter time.Time) 
 
 func setupDomainTest(t *testing.T, domain string, rep reports) *Handler {
 	t.Helper()
-	db, _ := storetest.Open(t, store.SQLite)
+	return setupDomainOn(t, store.SQLite, domain, rep)
+}
+
+func setupDomainOn(t *testing.T, backend store.Backend, domain string, rep reports) *Handler {
+	t.Helper()
+	db, _ := storetest.Open(t, backend)
 	logger := slog.New(slog.DiscardHandler)
 	if _, err := revision.Setup(t.Context(), db, logger); err != nil {
 		t.Fatal(err)

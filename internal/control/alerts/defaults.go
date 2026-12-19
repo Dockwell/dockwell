@@ -27,6 +27,7 @@ const DefaultsSummary = "Set up the default alert rules"
 // with the setting that says it was made: an upgraded install gets each once, and
 // one someone deleted stays deleted.
 var later = map[string]string{
+	"owner-dns-stale":      "alerts.defaults.owner-dns-stale",
 	"drain-failing":        "alerts.defaults.drain-failing",
 	"check-down":           "alerts.defaults.check-down",
 	"restore-drill-failed": "alerts.defaults.restore-drill-failed",

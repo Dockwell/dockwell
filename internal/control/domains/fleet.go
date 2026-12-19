@@ -27,6 +27,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/publish"
 	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/certificate"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/resource/route"
 	"github.com/dockwell/dockwell/internal/revision"
@@ -98,6 +99,9 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 	names := map[string]string{}
 	for _, s := range fleet {
 		names[s.GetId()] = s.GetName()
+	}
+	if m.GetSendCertificate() != "" || m.GetStopLeaving() != "" {
+		return h.ownerAction(ctx, b, m, names)
 	}
 	nameOf := func(id string) string {
 		if n := names[id]; n != "" {
@@ -189,22 +193,6 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		chosen, awaiting, away = connectedIngress(domain, ref, fleet)
 		notes = append(notes, away...)
 	}
-	// A server whose agent can't balance fleet routes serves its own replicas alone,
-	// or none, so it isn't an entry point and gets no record (the review's M6).
-	var able []string
-	for _, srv := range chosen {
-		if h.Agents != nil {
-			if session, ok := h.Agents.Session(srv); ok && (!session.BalancesFleet() || !session.FleetAddress()) {
-				notes = append(notes, revision.Note{
-					Reason: "fleet_ingress_old_agent", Ref: ref, Names: []string{domain, nameOf(srv), srv},
-					Message: nameOf(srv) + " cannot serve fleet addresses, so it isn't ingress for " + domain + ". Update its agent and check its network privileges, then plan this again",
-				})
-				continue
-			}
-		}
-		able = append(able, srv)
-	}
-	chosen = able
 	// With the private network off at a server, it reaches its own replicas alone,
 	// so it's ingress for a route only where it runs that route's service (L7).
 	mesh := h.Fleet.MeshRunning()
@@ -248,6 +236,7 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 	// untouched), auto-pick when a single eligible DNS provider holds the most
 	// specific zone, and refuse asking for dns_provider on a tie.
 	var autoProvider string
+	var resolved bool
 	if explicitProvider == "" && h.DNS != nil {
 		needsAuto := false
 		for iBr := range b.routes {
@@ -265,8 +254,64 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 				return nil, authapi.Invalid(fmt.Errorf("both %s hold %s. Pick one with dns_provider to serve %s from every server", strings.Join(tied, " and "), domain, domain))
 			}
 			autoProvider = picked
+			resolved = true
 		}
 	}
+	owner := false
+	if explicitProvider == "" && autoProvider == "" {
+		owner, err = h.ownerEligible(ctx, b)
+		if err != nil {
+			return nil, err
+		}
+		if owner && !resolved && h.DNS != nil {
+			picked, tied, err := h.resolveFleetProvider(ctx, b.projectID, domain)
+			if err != nil {
+				return nil, err
+			}
+			if len(tied) > 1 {
+				return nil, authapi.Invalid(fmt.Errorf("both %s hold %s. Pick one with dns_provider to serve %s from every server", strings.Join(tied, " and "), domain, domain))
+			}
+			if picked != "" {
+				autoProvider = picked
+				owner = false
+			}
+		}
+	}
+	if m.GetOwnerDns() && !owner {
+		return nil, authapi.Invalid(fmt.Errorf("%s needs its connected DNS provider", domain))
+	}
+	if owner {
+		if strings.HasPrefix(domain, "*.") {
+			return nil, authapi.Invalid(errors.New(domain + " needs a connected DNS provider. Without one, its certificate can't be issued. Connect the zone in Integrations."))
+		}
+		before := len(notes)
+		chosen = slices.DeleteFunc(chosen, func(id string) bool {
+			if h.Fleet.AnswersChallenges != nil && h.Fleet.AnswersChallenges(id) {
+				return false
+			}
+			notes = append(notes, revision.Note{Reason: "owner_dns_old_agent", Ref: ref, Names: []string{nameOf(id)}, Message: "Update the agent on " + nameOf(id) + ", then plan this again"})
+			return true
+		})
+		if len(chosen) == 0 && len(notes) > before {
+			return nil, authapi.Invalid(errors.New(notes[before].Message))
+		}
+	}
+	// A server whose agent can't balance fleet routes serves its own replicas alone,
+	// or none, so it isn't an entry point and gets no record (the review's M6).
+	var able []string
+	for _, srv := range chosen {
+		if h.Agents != nil {
+			if session, ok := h.Agents.Session(srv); ok && (!session.BalancesFleet() || !session.FleetAddress()) {
+				notes = append(notes, revision.Note{
+					Reason: "fleet_ingress_old_agent", Ref: ref, Names: []string{domain, nameOf(srv), srv},
+					Message: nameOf(srv) + " cannot serve fleet addresses, so it isn't ingress for " + domain + ". Update its agent and check its network privileges, then plan this again",
+				})
+				continue
+			}
+		}
+		able = append(able, srv)
+	}
+	chosen = able
 	for iBr := range b.routes {
 		br := &b.routes[iBr]
 		var on []string
@@ -303,7 +348,7 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 					Way:      cutoverWay,
 				}
 			}
-		case autoProvider != "" && next.GetPublish() == nil:
+		case autoProvider != "" && (next.GetPublish() == nil || next.GetFleet().GetOwnerDns()):
 			next.Publish = &resourcev1.RoutePublish{
 				Provider: autoProvider,
 				Way:      resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS,
@@ -312,6 +357,12 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 		way := next.GetPublish().GetWay()
 		published = published || way == resourcev1.RouteWay_ROUTE_WAY_PROXY || way == resourcev1.RouteWay_ROUTE_WAY_OWN_HTTPS
 		next.Fleet = &resourcev1.RouteFleet{Sticky: m.GetSticky(), SignInKey: key, SignInKeyFingerprint: fingerprint, Awaiting: awaiting}
+		if owner {
+			next.Fleet.OwnerDns = true
+			var membership []revision.Note
+			on, membership = ownerMembership(br, next, on, mesh, fleet, h.now())
+			notes = append(notes, membership...)
+		}
 		owner := addressOwner{br.res.Scope, br.spec.GetService()}
 		slot := predicted[owner]
 		if slot == 0 {
@@ -352,13 +403,16 @@ func (h *Handler) PlanFleetDomain(ctx context.Context, req *connect.Request[dock
 			Message: "The private network is off on some of these servers, so each of them sends " + domain + " to its own replicas alone",
 		})
 	}
-	if published {
+	switch {
+	case owner:
+		notes = append(notes, revision.Note{Reason: "owner_dns", Ref: ref, Names: []string{domain}, Message: "You keep the records. Dockwell checks public DNS and proves the certificate by HTTP on every ingress."})
+	case published:
 		// What the record keeper does is reviewed here (L8).
 		notes = append(notes, revision.Note{
 			Reason: "fleet_records_follow", Ref: ref, Names: []string{domain},
 			Message: "Each server's record is written once it serves " + domain + " with its certificate. A server that stops serving it leaves its records within 30 s, and is back once it serves it again",
 		})
-	} else {
+	default:
 		// The note names, after the domain, whether a connected zone holds it, and the
 		// addresses to point it at, for the panel's Copy and Connect (#1049, D3).
 		zone := ""
@@ -917,6 +971,9 @@ func (h *Handler) GetTrafficPath(ctx context.Context, req *connect.Request[dockw
 	if err != nil {
 		return nil, err
 	}
+	if err := h.ownerTraffic(ctx, path, plan, req.Msg.GetCheckOwnerDns()); err != nil {
+		return nil, err
+	}
 	var preview *dockwellv1.DnsZoneBatchPreview
 	if path.GetDnsMove() == nil && path.GetPendingCloudEntry() == nil {
 		var pub *resourcev1.RoutePublish
@@ -1105,6 +1162,13 @@ func (h *Handler) ListTrafficPaths(ctx context.Context, req *connect.Request[doc
 		path, err := h.buildTrafficPath(ctx, plan, servers, mesh, raw, mayOpenNetworks, false, false, allRoutes)
 		if err != nil {
 			return nil, err
+		}
+		// The detail view offers only ready, approved addresses.
+		for i := range plan.routes {
+			if plan.routes[i].spec.GetFleet().GetOwnerDns() {
+				path.Entry.PointAt = nil
+				break
+			}
 		}
 		res.Paths = append(res.Paths, path)
 	}
@@ -1581,20 +1645,15 @@ func (h *Handler) resolveFleetProvider(ctx context.Context, projectID, domain st
 	bestZone := ""
 	var best []string
 	for _, s := range all {
-		if !dnsprovider.Serves(s.Spec, projectID) {
+		z := certificate.FleetZone(s.Spec, projectID, domain)
+		switch {
+		case z == "":
 			continue
-		}
-		for _, z := range s.Spec.GetZones() {
-			if !dnsprovider.Covers(z, domain) {
-				continue
-			}
-			switch {
-			case len(z) > len(bestZone):
-				bestZone = z
-				best = []string{s.Name}
-			case z == bestZone:
-				best = append(best, s.Name)
-			}
+		case len(z) > len(bestZone):
+			bestZone = z
+			best = []string{s.Name}
+		case z == bestZone:
+			best = append(best, s.Name)
 		}
 	}
 	slices.Sort(best)

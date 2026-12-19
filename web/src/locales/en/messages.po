@@ -2302,6 +2302,9 @@ msgstr "{subject} waits for its nameservers to point at {where}"
 msgid "{subject}'s DNS may still point at the removed Hetzner Cloud entry"
 msgstr "{subject}'s DNS may still point at the removed Hetzner Cloud entry"
 
+msgid "{subject}'s DNS needs attention"
+msgstr "{subject}'s DNS needs attention"
+
 msgid "{subject}'s DNS points at a Hetzner Cloud entry with no servers"
 msgstr "{subject}'s DNS points at a Hetzner Cloud entry with no servers"
 
@@ -3023,6 +3026,9 @@ msgstr "Send {from} to {to}"
 msgid "Send {project}'s mail through {connection}"
 msgstr "Send {project}'s mail through {connection}"
 
+msgid "Send {server} the certificate for {domain}"
+msgstr "Send {server} the certificate for {domain}"
+
 msgid "Send {wanted} to {name}, and point {followsApp} at it"
 msgstr "Send {wanted} to {name}, and point {followsApp} at it"
 
@@ -3097,6 +3103,12 @@ msgstr "Stop sending backups to {name}"
 
 msgid "Stop sending {from} to {to}"
 msgstr "Stop sending {from} to {to}"
+
+msgid "Stop serving {domain} on servers that left DNS"
+msgstr "Stop serving {domain} on servers that left DNS"
+
+msgid "Stop serving {domain} on {server}"
+msgstr "Stop serving {domain} on {server}"
 
 msgid "Stop sharing the connection {label} with previews"
 msgstr "Stop sharing the connection {label} with previews"
@@ -4600,6 +4612,9 @@ msgstr "At once"
 
 msgid "Change the alert rule {ruleName}"
 msgstr "Change the alert rule {ruleName}"
+
+msgid "DNS records need attention"
+msgstr "DNS records need attention"
 
 msgid "Daily"
 msgstr "Daily"
@@ -17314,6 +17329,9 @@ msgstr "Add a rule for any of these ports you want to keep open: {closes}."
 msgid "Add it to what the jail never bans first, or apply this knowing it."
 msgstr "Add it to what the jail never bans first, or apply this knowing it."
 
+msgid "Add {ip} to {domain}'s DNS."
+msgstr "Add {ip} to {domain}'s DNS."
+
 msgid "Adding the server back, or undo, writes it again."
 msgstr "Adding the server back, or undo, writes it again."
 
@@ -17552,6 +17570,9 @@ msgstr "Connections pause during the final copy and health check on {target}."
 msgid "Copy {size} while {name} runs on {source}"
 msgstr "Copy {size} while {name} runs on {source}"
 
+msgid "DNS no longer points {domain} at {server}, so it stops serving the domain"
+msgstr "DNS no longer points {domain} at {server}, so it stops serving the domain"
+
 msgid "DNS records for {domains} stay in place. To edit those routes while they publish here, ask an admin to restore access. Certificates proved through this provider may stop renewing."
 msgstr "DNS records for {domains} stay in place. To edit those routes while they publish here, ask an admin to restore access. Certificates proved through this provider may stop renewing."
 
@@ -17581,6 +17602,9 @@ msgstr "Developers can publish names in {zones} and prove the names they publish
 
 msgid "Docker cleanup permanently removes the selected Docker artifacts"
 msgstr "Docker cleanup permanently removes the selected Docker artifacts"
+
+msgid "Dockwell checks public DNS and proves the certificate by HTTP on every ingress."
+msgstr "Dockwell checks public DNS and proves the certificate by HTTP on every ingress."
 
 msgid "Dockwell checks that apps can sign in before switching them to the destination."
 msgstr "Dockwell checks that apps can sign in before switching them to the destination."
@@ -18063,6 +18087,12 @@ msgstr "Recovery waits for the control plane to reach the same bound"
 msgid "Remove the DS record at your registrar before turning off DNSSEC and changing nameservers."
 msgstr "Remove the DS record at your registrar before turning off DNSSEC and changing nameservers."
 
+msgid "Remove {ip} from {domain}'s DNS first, or visitors sent there get no answer"
+msgstr "Remove {ip} from {domain}'s DNS first, or visitors sent there get no answer"
+
+msgid "Remove {ip} from {domain}'s DNS."
+msgstr "Remove {ip} from {domain}'s DNS."
+
 msgid "Removes Dockwell's records for {domain} at {toProvider} and keeps {fromProvider} serving."
 msgstr "Removes Dockwell's records for {domain} at {toProvider} and keeps {fromProvider} serving."
 
@@ -18485,8 +18515,14 @@ msgstr "Unmanaged clients can reach the destination during the move"
 msgid "Unpauses on every placed server"
 msgstr "Unpauses on every placed server"
 
+msgid "Until you do, {server} serves no visitors."
+msgstr "Until you do, {server} serves no visitors."
+
 msgid "Update links and restart {apps} after the service starts on its destination"
 msgstr "Update links and restart {apps} after the service starts on its destination"
+
+msgid "Update the agent on {server}, then plan this again"
+msgstr "Update the agent on {server}, then plan this again"
 
 msgid "Update the agent so it can disconnect sessions that used the old password."
 msgstr "Update the agent so it can disconnect sessions that used the old password."
@@ -18514,6 +18550,12 @@ msgstr "Use Unpause to run it."
 
 msgid "Use another database"
 msgstr "Use another database"
+
+msgid "Visitors DNS sends to {ip} get no answer. Remove it from {domain}'s DNS first."
+msgstr "Visitors DNS sends to {ip} get no answer. Remove it from {domain}'s DNS first."
+
+msgid "Visitors DNS still sends to {ip} get no answer."
+msgstr "Visitors DNS still sends to {ip} get no answer."
 
 msgid "Volume data is deleted permanently and cannot be undone."
 msgstr "Volume data is deleted permanently and cannot be undone."
@@ -18607,6 +18649,9 @@ msgstr "You asked for none. Undoing this puts the old version back, but not what
 
 msgid "You confirm this change with your passkey."
 msgstr "You confirm this change with your passkey."
+
+msgid "You keep the records"
+msgstr "You keep the records"
 
 msgid "Your ufw rules stay on disk for undo. Forwarding for Podman, LXD or libvirt installed later stays blocked."
 msgstr "Your ufw rules stay on disk for undo. Forwarding for Podman, LXD or libvirt installed later stays blocked."
@@ -19044,6 +19089,12 @@ msgstr "{server} is offline, so what it kept of {name} stays on its disk until i
 
 msgid "{server} is waiting for its agent · added when it connects"
 msgstr "{server} is waiting for its agent · added when it connects"
+
+msgid "{server} isn't on the private network, so it stops serving {domain} as soon as it leaves."
+msgstr "{server} isn't on the private network, so it stops serving {domain} as soon as it leaves."
+
+msgid "{server} keeps serving {domain} until DNS stops pointing at it, then stops."
+msgstr "{server} keeps serving {domain} until DNS stops pointing at it, then stops."
 
 msgid "{server} may have held the administrator password for {database}"
 msgstr "{server} may have held the administrator password for {database}"
@@ -25622,6 +25673,99 @@ msgstr "{database} doesn't take connections on port {0}"
 
 msgid "{database} isn't running, so its name has no address"
 msgstr "{database} isn't running, so its name has no address"
+
+msgid "Address copied"
+msgstr "Address copied"
+
+msgid "Copy records"
+msgstr "Copy records"
+
+msgid "Copy {address}"
+msgstr "Copy {address}"
+
+msgid "DNS doesn't point at any server yet. Set the records below."
+msgstr "DNS doesn't point at any server yet. Set the records below."
+
+msgid "DNS doesn't point at {server} yet. Visitors reach the other servers only."
+msgstr "DNS doesn't point at {server} yet. Visitors reach the other servers only."
+
+msgid "DNS no longer points {domain} at any server. Visitors can't reach it."
+msgstr "DNS no longer points {domain} at any server. Visitors can't reach it."
+
+msgid "DNS points at every server"
+msgstr "DNS points at every server"
+
+msgid "DNS points {domain} at {ip}, which isn't one of your servers. {domain}'s certificate can't be renewed while it does. Remove {ip} from {domain}'s DNS."
+msgstr "DNS points {domain} at {ip}, which isn't one of your servers. {domain}'s certificate can't be renewed while it does. Remove {ip} from {domain}'s DNS."
+
+msgid "DNS still points at {ip}, which doesn't serve {domain}. Some visitors' requests fail there."
+msgstr "DNS still points at {ip}, which doesn't serve {domain}. Some visitors' requests fail there."
+
+msgid "Dockwell can't check {domain} at {ip}, so a certificate renewal could fail there."
+msgstr "Dockwell can't check {domain} at {ip}, so a certificate renewal could fail there."
+
+msgid "Dockwell can't check {domain}'s IPv6 addresses, so a certificate renewal could fail there."
+msgstr "Dockwell can't check {domain}'s IPv6 addresses, so a certificate renewal could fail there."
+
+msgid "Dockwell can't read {domain}'s DNS right now."
+msgstr "Dockwell can't read {domain}'s DNS right now."
+
+msgid "Getting {domain}'s certificate"
+msgstr "Getting {domain}'s certificate"
+
+msgid "Gone"
+msgstr "Gone"
+
+msgid "Matches"
+msgstr "Matches"
+
+msgid "Missing"
+msgstr "Missing"
+
+msgid "No addresses"
+msgstr "No addresses"
+
+msgid "No reading yet"
+msgstr "No reading yet"
+
+msgid "Not yet seen"
+msgstr "Not yet seen"
+
+msgid "Public DNS"
+msgstr "Public DNS"
+
+msgid "Records copied"
+msgstr "Records copied"
+
+msgid "Send {server} the certificate"
+msgstr "Send {server} the certificate"
+
+msgid "Stale"
+msgstr "Stale"
+
+msgid "Stop serving now"
+msgstr "Stop serving now"
+
+msgid "{server} can't be reached, so {domain}'s certificate can't be renewed while DNS sends visitors to {ip}. Bring {server} back, or remove its address from {domain}'s DNS."
+msgstr "{server} can't be reached, so {domain}'s certificate can't be renewed while DNS sends visitors to {ip}. Bring {server} back, or remove its address from {domain}'s DNS."
+
+msgid "{server} doesn't answer the certificate check at {ip}. {domain}'s certificate can't be renewed while DNS sends visitors there. Remove {ip} from {domain}'s DNS, or check what answers on port 80 on {server}."
+msgstr "{server} doesn't answer the certificate check at {ip}. {domain}'s certificate can't be renewed while DNS sends visitors there. Remove {ip} from {domain}'s DNS, or check what answers on port 80 on {server}."
+
+msgid "{server} is getting ready"
+msgstr "{server} is getting ready"
+
+msgid "{server} is waiting for {domain}'s certificate"
+msgstr "{server} is waiting for {domain}'s certificate"
+
+msgid "{server} isn't serving {domain}. Visitors sent to {ip} by DNS fail until it's back. Remove it from DNS if it won't be."
+msgstr "{server} isn't serving {domain}. Visitors sent to {ip} by DNS fail until it's back. Remove it from DNS if it won't be."
+
+msgid "{server} keeps serving until its addresses leave DNS"
+msgstr "{server} keeps serving until its addresses leave DNS"
+
+msgid "{server} stops serving at {end}"
+msgstr "{server} stops serving at {end}"
 
 msgid "Changed in {providerName}, so removing it leaves it"
 msgstr "Changed in {providerName}, so removing it leaves it"

@@ -22,6 +22,8 @@ const RegionLabel = "region"
 
 // Route is one fleet route, as upstreams are made from it.
 type Route struct {
+	OwnerDNS                            bool
+	Leaving                             []string
 	ID, Environment, Name, Domain, Path string
 	// Service is its service, by name, in Environment, and Port the port it
 	// listens on in its container.

@@ -2031,6 +2031,15 @@ message RouteFleet {
   // change of its own and takes it off this list (ADR 0120). The control
   // plane's alone: no server reads it back.
   repeated string awaiting = 5;
+  // The owner keeps the records and every ingress answers HTTP-01.
+  bool owner_dns = 780;
+  repeated RouteFleetLeaving leaving = 781;
+}
+
+// RouteFleetLeaving keeps an ingress on the private network while cached DNS answers expire.
+message RouteFleetLeaving {
+  string server_id = 1;
+  int64 since_unix = 2;
 }
 
 // RouteRateLimit caps requests per minute from each believed visitor address.
@@ -2900,6 +2909,7 @@ message AlertRule {
   // What it watches for.
   enum Condition {
     CONDITION_UNSPECIFIED = 0;
+    CONDITION_OWNER_DNS_STALE = 780;
     // A service isn't running, or fails its health check.
     CONDITION_SERVICE_DOWN = 1;
     // The control plane hasn't heard from a server's agent.

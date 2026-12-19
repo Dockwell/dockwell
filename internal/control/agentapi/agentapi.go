@@ -369,7 +369,7 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 	}
 	attach := func() error {
 		var err error
-		detach, err = h.fleet.Attach(ctx, srv, hello.GetInventory(), hello.GetBuild())
+		detach, err = h.fleet.AttachHello(ctx, srv, hello)
 		if err != nil {
 			return err
 		}

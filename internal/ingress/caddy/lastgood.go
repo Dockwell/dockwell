@@ -244,6 +244,15 @@ func (c *Caddy) Recover(ctx context.Context) (recovered bool, err error) {
 	case err != nil:
 		return false, err
 	}
+	// A restarted agent inherits Caddy's routes but none of its timers.
+	// Include a recovered config, which may predate a token's removal.
+	defer func() {
+		if recovered || bytes.Contains(running, []byte(challengePrefix)) {
+			c.sweepChallenges(ctx)
+		} else if _, err := os.Stat(filepath.Join(c.Dir, challengeFile)); err == nil {
+			c.sweepChallenges(ctx)
+		}
+	}()
 	// A Caddy that came up from an empty file runs nothing, and one that came up
 	// from its bootstrap, as when its last config went missing, runs none of what
 	// the agent last gave it. Either reads as a server with no routes, which the

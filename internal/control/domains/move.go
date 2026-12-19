@@ -480,6 +480,7 @@ func showsExpectedNameservers(code dockwellv1.DnsMoveDetailCode) bool {
 
 func trafficRenewalProto(r *publish.CertificateRenewal) *dockwellv1.TrafficCertificateRenewal {
 	out := &dockwellv1.TrafficCertificateRenewal{
+		Proof:    dockwellv1.CertificateProof_CERTIFICATE_PROOF_DNS,
 		Provider: r.Provider, ProviderKind: r.ProviderKind, DelegatedProvider: r.Delegated, DelegatedProviderKind: r.DelegatedKind,
 		Checked: r.Checked, Follows: r.Follows, ProviderUnproven: r.Unproven, DelegatedOutside: r.Outside, DelegatedAmbiguous: r.Ambiguous,
 		MatchingProviders: r.Matches,

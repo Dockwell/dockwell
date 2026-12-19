@@ -43,8 +43,9 @@ type Waiter interface {
 	Wait(ctx context.Context, name, value string) error
 }
 
-// Manager gets, renews and keeps certificates by DNS-01.
+// Manager orders, renews and delivers certificates proven by DNS-01 or fleet HTTP-01.
 type Manager struct {
+	HTTP01 *HTTP01
 	DB     *store.DB
 	Keeper *secrets.Keeper
 	DNS    *dnsproviders.Providers
@@ -267,8 +268,10 @@ type Holder = string
 
 // want is what one holder's certificate should cover.
 type want struct {
-	Holder Holder
-	Name   string
+	unchecked []string
+	OwnerDNS  bool
+	Holder    Holder
+	Name      string
 	// Shared is true for a shared certificate resource (crt_...), which never
 	// drops names already covered by its current certificate on partial failure
 	// (ADR 0138, W2).
@@ -385,6 +388,11 @@ func (m *Manager) wants(ctx context.Context) (map[Holder]*want, map[string][]str
 					continue
 				}
 				if rt.GetFleet() != nil {
+					if rt.GetFleet().GetOwnerDns() {
+						m.placeFleet(out, nil, providers, rt.GetDomain(), project, server, panels, "", true)
+						out[certificate.FleetHolder(rt.GetDomain())].OwnerDNS = true
+						continue
+					}
 					m.placeFleet(out, shared, providers, rt.GetDomain(), project, server, panels, proof, kept)
 					pinZone(out, rt.GetDomain(), proof, pinnedZoneID)
 					if w := out[certificate.FleetHolder(rt.GetDomain())]; w != nil {
@@ -803,6 +811,9 @@ func (m *Manager) tick(ctx context.Context, wanted map[Holder]*want, zones map[s
 // unproven is a name of w that no provider proves now, as a fleet certificate
 // kept while its route's DNS has no provider to prove it.
 func (w *want) unproven() string {
+	if w.OwnerDNS {
+		return ""
+	}
 	for _, n := range w.Names {
 		if w.Provider[n] == "" {
 			return n
@@ -1128,6 +1139,7 @@ func (m *Manager) issue(ctx context.Context, w *want, s *held, zones map[string]
 	if err != nil {
 		s.Failures++
 		s.Message = sentence(err.Error())
+		s.WaitingOn, s.Unchecked = waitingOn(err), w.unchecked
 		s.Next = now.Add(backoff(s.Failures))
 		if s.WeeklyWait != nil && s.Next.After(s.WeeklyWait.RetryAt) {
 			s.WeeklyWait.RetryAt = s.Next
@@ -1167,6 +1179,11 @@ func (m *Manager) issue(ctx context.Context, w *want, s *held, zones map[string]
 	*s = held{
 		Gen: gen, Names: got.Names, Wanted: slices.Clone(w.Names), Serial: got.Serial, NotAfter: got.NotAfter, IssuedAt: got.IssuedAt,
 		RenewAt: at, WindowNext: now.Add(24 * time.Hour), LastOrder: now, RecentOrders: prevRecentOrders, RenewID: prevRenewID,
+	}
+	s.Proof = "dns"
+	if w.OwnerDNS {
+		s.Proof = "http-01"
+		s.Unchecked = w.unchecked
 	}
 	if len(dropped) > 0 {
 		// What failed is tried again once a day, with the rest, as a new order.
@@ -1254,7 +1271,18 @@ func (m *Manager) orderFor(ctx context.Context, w *want, names []string, saved m
 		pinnedZones: w.ZoneID,
 		waitAtZone:  w.WaitAtZone,
 	}
+	if w.OwnerDNS {
+		if m.HTTP01 == nil {
+			return nil, errors.New("HTTP-01 is unavailable")
+		}
+		s.http01 = m.HTTP01
+		w.unchecked = nil
+		s.unchecked = func(ip string) { w.unchecked = append(w.unchecked, ip) }
+	}
 	for _, name := range names {
+		if w.OwnerDNS {
+			break
+		}
 		p := w.Provider[name]
 		if s.providers[p] != nil || s.guarded[p] != nil {
 			continue

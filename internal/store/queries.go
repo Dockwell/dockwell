@@ -306,19 +306,20 @@ func (t *Tx) UpdateServerCert(ctx context.Context, id string, c CertUpdate) erro
 
 // ServerReport is what a server's agent last said about it, encoded.
 type ServerReport struct {
-	Inventory  []byte
-	AgentBuild []byte
+	Inventory         []byte
+	AgentBuild        []byte
+	AnswersChallenges bool
 }
 
 // SaveServerReport stores what a server's agent reported, and when.
 func (t *Tx) SaveServerReport(ctx context.Context, id string, r ServerReport, at time.Time) error {
-	return t.updateServer(ctx, id, `UPDATE servers SET inventory = ?, agent_build = ?, last_seen_at = ? WHERE id = ?`,
-		r.Inventory, r.AgentBuild, millis(at), id)
+	return t.updateServer(ctx, id, `UPDATE servers SET inventory = ?, agent_build = ?, answers_challenges = ?, last_seen_at = ? WHERE id = ?`,
+		r.Inventory, r.AgentBuild, boolInt(r.AnswersChallenges), millis(at), id)
 }
 
 // ServerReports returns the stored reports of active servers, by ID.
 func (t *Tx) ServerReports(ctx context.Context) (map[string]ServerReport, error) {
-	rows, err := t.query(ctx, `SELECT id, inventory, agent_build FROM servers WHERE revoked_at IS NULL AND inventory IS NOT NULL`)
+	rows, err := t.query(ctx, `SELECT id, inventory, agent_build, answers_challenges FROM servers WHERE revoked_at IS NULL AND inventory IS NOT NULL`)
 	if err != nil {
 		return nil, fmt.Errorf("can't read server reports: %w", err)
 	}
@@ -327,12 +328,23 @@ func (t *Tx) ServerReports(ctx context.Context) (map[string]ServerReport, error)
 	for rows.Next() {
 		var id string
 		var r ServerReport
-		if err := rows.Scan(&id, &r.Inventory, &r.AgentBuild); err != nil {
+		if err := rows.Scan(&id, &r.Inventory, &r.AgentBuild, &r.AnswersChallenges); err != nil {
 			return nil, err
 		}
 		out[id] = r
 	}
 	return out, rows.Err()
+}
+
+// ChallengeSupport reads only the last Hello capability, without loading
+// the fleet's inventories. A server that never reported has no known build.
+func (t *Tx) ChallengeSupport(ctx context.Context, id string) (supported, known bool, err error) {
+	err = t.queryRow(ctx, `SELECT answers_challenges FROM servers
+ WHERE id = ? AND revoked_at IS NULL AND (inventory IS NOT NULL OR agent_build IS NOT NULL)`, id).Scan(&supported)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, false, nil
+	}
+	return supported, err == nil, err
 }
 
 // TouchServer records that a server was heard from.

@@ -12,6 +12,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	agentv1 "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/store"
 )
@@ -378,13 +379,22 @@ func TestAWatchKeepsUpWithAFleetAnsweringAtOnce(t *testing.T) {
 
 func TestInventorySurvivesARestart(t *testing.T) {
 	h, db := newHub(t, "hz-1")
-	detach, err := h.Attach(t.Context(), store.Server{ID: "srv_A"}, inventory, &dockwellv1.BuildInfo{Version: "v0.4.0"})
+	detach, err := h.AttachHello(t.Context(), store.Server{ID: "srv_A"}, &agentv1.Hello{Inventory: inventory, Build: &dockwellv1.BuildInfo{Version: "v0.4.0"}, AnswersChallenges: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	detach()
 	again, err := New(t.Context(), db, slog.New(slog.DiscardHandler))
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.View(t.Context(), func(tx *store.Tx) error {
+		supported, known, err := tx.ChallengeSupport(t.Context(), "srv_A")
+		if !known || !supported {
+			t.Errorf("lost challenge support after restart: %v", err)
+		}
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	s := again.List()[0]

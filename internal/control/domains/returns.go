@@ -45,7 +45,9 @@ type returnsEngine interface {
 // can serve them, in a change of its own (ADR 0120): what the plan said it would
 // do, so nobody has to plan the domain again.
 type Returns struct {
-	DB *store.DB
+	Owner   *fleetingress.OwnerDNS
+	Answers func(string) bool
+	DB      *store.DB
 	// Decoder opens a stored route, whose sign-in key is sealed at rest.
 	Decoder fleetingress.Decoder
 	Engine  returnsEngine
@@ -84,6 +86,12 @@ func (r *Returns) Run(ctx context.Context) {
 	for {
 		if err := r.Once(ctx); err != nil && ctx.Err() == nil {
 			r.Logger.WarnContext(ctx, "can't add a server that's back to the domains served from every server; it's tried again in a minute", slog.String("error", err.Error()))
+		}
+		// Keep reading even when the alert rule has been disabled.
+		if r.Owner != nil {
+			if _, err := r.Owner.Problems(ctx); err != nil && ctx.Err() == nil {
+				r.Logger.WarnContext(ctx, "couldn't check owner-kept DNS records", slog.String("error", err.Error()))
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -154,7 +162,7 @@ func (r *Returns) Once(ctx context.Context) error {
 				return err
 			}
 			rt, ok := spec.(*resourcev1.Route)
-			awaits := ok && len(rt.GetFleet().GetAwaiting()) > 0
+			awaits := ok && (len(rt.GetFleet().GetAwaiting()) > 0 || len(rt.GetFleet().GetLeaving()) > 0)
 			r.mu.Lock()
 			if r.seen == nil {
 				r.seen = map[string]seenRoute{}
@@ -192,6 +200,10 @@ func (r *Returns) Once(ctx context.Context) error {
 	var order []string
 	for _, a := range routes {
 		domain := strings.ToLower(route.Where(a.spec))
+		if a.spec.GetFleet().GetOwnerDns() {
+			// Only owner-kept DNS shares the same absence clock across paths.
+			domain = strings.ToLower(a.spec.GetDomain())
+		}
 		if _, ok := byDomain[domain]; !ok {
 			order = append(order, domain)
 		}
@@ -201,7 +213,36 @@ func (r *Returns) Once(ctx context.Context) error {
 	by := revision.By{Actor: revision.SystemActor, Via: revision.ViaAutomatic}
 	var errs []error
 	for _, domain := range order {
-		edits, notes, summary := returning(byDomain[domain], r.Ready, mesh, fleet)
+		group := byDomain[domain]
+		edits, notes, summary, err := r.stopDeparted(ctx, domain, group)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if len(edits) == 0 {
+			ready := r.Ready
+			if group[0].spec.GetFleet().GetOwnerDns() {
+				ready = func(id string) bool { return r.Ready(id) && r.Answers != nil && r.Answers(id) }
+			}
+			edits, notes, summary = returning(group, ready, mesh, fleet)
+			if group[0].spec.GetFleet().GetOwnerDns() && r.Owner != nil && len(edits) > 0 {
+				// A return may still need its key. Describe the DNS step
+				// instead of claiming this server already serves visitors.
+				addresses := r.Owner.Records.Addresses()
+				var updated []revision.Note
+				for i := range notes {
+					n := &notes[i]
+					if n.Reason != ReturnedReason {
+						updated = append(updated, *n)
+						continue
+					}
+					for _, ip := range addresses[n.Names[2]] {
+						updated = append(updated, ownerJoin(n.Ref, domain, n.Names[1], ip.String()))
+					}
+				}
+				notes = updated
+			}
+		}
 		if len(edits) == 0 {
 			continue
 		}
@@ -320,4 +361,43 @@ func awaitedReason(id string, ready func(string) bool, mesh map[string]bool, rep
 		return dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_MESH_OFF
 	}
 	return dockwellv1.TrafficAwaitedReason_TRAFFIC_AWAITED_REASON_READY
+}
+
+// stopDeparted is separate from adding a returned server. Its revision is
+// based on exactly the route and addresses whose wait was checked.
+func (r *Returns) stopDeparted(ctx context.Context, domain string, routes []awaited) ([]revision.Edit, []revision.Note, string, error) {
+	if r.Owner == nil {
+		return nil, nil, "", nil
+	}
+	current := &fleetingress.OwnerRoute{Domain: domain, Leaving: map[string]bool{}}
+	for _, a := range routes {
+		current.Servers = append(current.Servers, a.placed...)
+		for _, l := range a.spec.GetFleet().GetLeaving() {
+			current.Leaving[l.GetServerId()] = true
+		}
+	}
+	if len(current.Leaving) == 0 {
+		return nil, nil, "", nil
+	}
+	path, _, d, err := r.Owner.Check(ctx, current, fleetingress.Scheduled)
+	if err != nil || d.Blind != 0 {
+		return nil, nil, "", err
+	}
+	var edits []revision.Edit
+	var notes []revision.Note
+	for _, a := range routes {
+		next := proto.CloneOf(a.spec)
+		placed := slices.Clone(a.placed)
+		for _, s := range path.GetServers() {
+			if !s.GetLeaving() || s.GetStopsAt() == nil || s.GetStopsAt().AsTime().After(time.UnixMilli(d.Conclusive)) || len(placed) < 2 || !dropLeaving(next, s.GetServerId()) {
+				continue
+			}
+			placed = slices.DeleteFunc(placed, func(id string) bool { return id == s.GetServerId() })
+			notes = append(notes, revision.Note{Ref: a.ref, Reason: "owner_dns_departed", Names: []string{domain, s.GetName()}, Message: "DNS no longer points " + domain + " at " + s.GetName() + ", so it stops serving the domain"})
+		}
+		if len(placed) < len(a.placed) {
+			edits = append(edits, revision.Edit{Ref: a.ref, Spec: next, Base: a.revision, Servers: placed})
+		}
+	}
+	return edits, notes, "Stop serving " + domain + " on servers that left DNS", nil
 }

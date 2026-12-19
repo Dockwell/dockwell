@@ -191,6 +191,7 @@ type Standings interface {
 // Evaluator decides, from what the control plane holds already, what each rule
 // holds for, opens and resolves alerts, and sends what's due (ADR 0044).
 type Evaluator struct {
+	OwnerDNS      func(context.Context) ([]string, error)
 	DrainFailures func(context.Context) (map[string]string, error)
 	DB            *store.DB
 	Keeper        *secrets.Keeper

@@ -2699,6 +2699,9 @@ func Methods() []*apicli.Method {
 			Long:      "Plan serving a domain from every server as ingress, each sending its requests to\nthe service's healthy replicas wherever they run, or back from that to the one\nserver its service runs on first. The plan says each server it runs on, each DNS\nrecord Dockwell keeps for it at Cloudflare, and where its certificate goes. See\ndocs/adr/0120-fleet-ingress.md.",
 			Effect:    v1.Effect_EFFECT_PLAN,
 			Fields: []apicli.Field{
+				{Path: "owner_dns", Help: "Require the automatic choice to be owner-kept records."},
+				{Path: "stop_leaving", Help: "Server IDs for the two separate reviewed actions."},
+				{Path: "send_certificate"},
 				{Path: "domain", Help: "The domain, such as \"app.example.com\"."},
 				{Path: "fleet", Help: "True serves it from every server as ingress; false takes it back to the one server its service runs on first."},
 				{Path: "server_ids", Help: "The servers that serve it as ingress, by ID. Empty is every server that can."},
@@ -2826,6 +2829,7 @@ func Methods() []*apicli.Method {
 			Long:      "Say how a request for a domain travels: the DNS records Dockwell keeps for it,\neach ingress server with its health and share of requests, the routes, and the\nreplicas behind them with their health and share. A domain on one server opens\nthis while Dockwell publishes it with direct records or an active DNS provider\nmove.",
 			Effect:    v1.Effect_EFFECT_READ,
 			Fields: []apicli.Field{
+				{Path: "check_owner_dns"},
 				{Path: "domain", Help: "The domain, such as \"app.example.com\"."},
 				{Path: "check_dns_move", Help: "Force an immediate fresh delegation and authoritative-nameserver check when a DNS provider move is active on this domain (ADR 0138). Only admins may force a check, and the control plane throttles forced checks per domain."},
 				{Path: "check_guarded_dns", Help: "Re-read uncertain receipts for this domain. Requires a developer."},
@@ -7314,6 +7318,8 @@ func Kinds() []*apicli.Kind {
 				{Path: "fleet.sign_in_key_fingerprint", Help: "The key's SHA-256 fingerprint, which a server reads back in its place."},
 				{Path: "fleet.address_slot", Help: "The reviewed stable address slot for this route's service (ADR 0129)."},
 				{Path: "fleet.awaiting", Help: "The servers, by ID, that the plan serving it from every server left out because they were down or waiting for their agent. As each one connects and can serve the route, the control plane adds it to the route's servers in a change of its own and takes it off this list (ADR 0120). The control plane's alone: no server reads it back."},
+				{Path: "fleet.owner_dns", Help: "The owner keeps the records and every ingress answers HTTP-01."},
+				{Path: "fleet.leaving"},
 			},
 		},
 		{

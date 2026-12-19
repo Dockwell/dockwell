@@ -299,14 +299,20 @@ func (h *Hub) Removed(id string) {
 	h.changedLocked(id, false, h.toProtoLocked(id, l, false))
 }
 
-// Attach records the stream of srv's agent opening with a hello. srv is
+// Attach records a connection without any advertised capabilities.
+func (h *Hub) Attach(ctx context.Context, srv store.Server, inventory *dockwellv1.ServerInventory, build *dockwellv1.BuildInfo) (func(), error) {
+	return h.AttachHello(ctx, srv, &agentv1.Hello{Inventory: inventory, Build: build})
+}
+
+// AttachHello records the stream of srv's agent opening with a hello. srv is
 // the server as the caller just read it, so a server that joined after the
 // hub loaded needs no second read. The returned function records the
 // stream closing.
-func (h *Hub) Attach(ctx context.Context, srv store.Server, inventory *dockwellv1.ServerInventory, build *dockwellv1.BuildInfo) (detach func(), err error) {
+func (h *Hub) AttachHello(ctx context.Context, srv store.Server, hello *agentv1.Hello) (detach func(), err error) {
+	inventory, build := hello.GetInventory(), hello.GetBuild()
 	id := srv.ID
 	now := h.now()
-	report := store.ServerReport{}
+	report := store.ServerReport{AnswersChallenges: hello.GetAnswersChallenges()}
 	if report.Inventory, err = proto.Marshal(inventory); err != nil {
 		return nil, err
 	}

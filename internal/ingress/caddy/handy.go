@@ -765,125 +765,16 @@ func (c *Caddy) obtainForcedACMECert(ctx context.Context, domain string) (forced
 // Caddy's HTTP server without dropping any existing routes or servers. The returned
 // cleanup function removes only that challenge route.
 func (c *Caddy) installHTTP01ChallengeRoute(ctx context.Context, domain, token, keyAuth string) (func(), error) {
-	_, httpsPort := c.ports()
-	servers, _, up, err := c.readServers(ctx)
-	if err != nil {
+	ch := ingress.Challenge{Domain: domain, Token: token, Answer: keyAuth, Expires: time.Now().Add(10 * time.Minute)}
+	if err := c.PutChallenge(ctx, ch); err != nil {
 		return nil, err
 	}
-	if !up || servers == nil {
-		return nil, errors.New("Caddy isn't serving routes right now")
-	}
-	const challengeID = "dockwell.acme.http01"
-	challengeRoute := map[string]any{
-		"@id":      challengeID,
-		"terminal": true,
-		"match": []any{
-			map[string]any{
-				"host": []string{domain},
-				"path": []string{"/.well-known/acme-challenge/" + token},
-			},
-		},
-		"handle": []any{
-			map[string]any{
-				"handler":     "static_response",
-				"status_code": 200,
-				"body":        keyAuth,
-			},
-		},
-	}
-
-	hadHTTPServer := false
-	var prevHTTPRaw json.RawMessage
-	if raw, ok := servers[httpServerName]; ok {
-		hadHTTPServer = true
-		prevHTTPRaw = append(json.RawMessage(nil), raw...)
-		var srv map[string]any
-		if err := json.Unmarshal(raw, &srv); err != nil {
-			return nil, fmt.Errorf("parse HTTP server config: %w", err)
-		}
-		var routes []any
-		if existing, ok := srv["routes"].([]any); ok {
-			for _, r := range existing {
-				if m, ok := r.(map[string]any); ok && m["@id"] == challengeID {
-					continue
-				}
-				routes = append(routes, r)
-			}
-		}
-		srv["routes"] = append([]any{challengeRoute}, routes...)
-		updated, err := json.Marshal(srv)
-		if err != nil {
-			return nil, err
-		}
-		servers[httpServerName] = updated
-	} else {
-		// No explicit plain HTTP server yet: add one for the challenge plus the standard
-		// HTTP->HTTPS redirect so other HTTP requests keep redirecting smoothly.
-		redirLoc := "https://{http.request.host}{http.request.uri}"
-		if httpsPort != 443 {
-			redirLoc = fmt.Sprintf("https://{http.request.host}:%d{http.request.uri}", httpsPort)
-		}
-		fallbackRedirect := map[string]any{
-			"handle": []any{
-				map[string]any{
-					"handler":     "static_response",
-					"status_code": 308,
-					"headers":     map[string][]string{"Location": {redirLoc}},
-				},
-			},
-		}
-		srv := map[string]any{
-			"listen": c.httpListenAddrs(),
-			"routes": []any{challengeRoute, fallbackRedirect},
-		}
-		updated, err := json.Marshal(srv)
-		if err != nil {
-			return nil, err
-		}
-		servers[httpServerName] = updated
-	}
-
-	body, err := json.Marshal(servers)
-	if err != nil {
-		return nil, err
-	}
-	if _, _, err := c.call(ctx, http.MethodPatch, serversPath, body, nil); err != nil {
-		return nil, err
-	}
-	cleanup := func() {
-		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	return func() {
+		clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
-		cur, _, ok, err := c.readServers(cleanCtx)
-		if err != nil || !ok || cur == nil {
-			return
-		}
-		if hadHTTPServer {
-			var srv map[string]any
-			if raw, exists := cur[httpServerName]; exists && json.Unmarshal(raw, &srv) == nil {
-				var routes []any
-				if existing, ok := srv["routes"].([]any); ok {
-					for _, r := range existing {
-						if m, ok := r.(map[string]any); ok && m["@id"] == challengeID {
-							continue
-						}
-						routes = append(routes, r)
-					}
-				}
-				srv["routes"] = routes
-				if updated, err := json.Marshal(srv); err == nil {
-					cur[httpServerName] = updated
-				}
-			} else if len(prevHTTPRaw) > 0 {
-				cur[httpServerName] = prevHTTPRaw
-			}
-		} else {
-			delete(cur, httpServerName)
-		}
-		if patched, err := json.Marshal(cur); err == nil {
-			_, _, _ = c.call(cleanCtx, http.MethodPatch, serversPath, patched, nil)
-		}
-	}
-	return cleanup, nil
+		ch.Remove = true
+		_ = c.PutChallenge(clean, ch)
+	}, nil
 }
 
 // acquireCertMagicLock takes CertMagic's FileStorage lock for domain inside root

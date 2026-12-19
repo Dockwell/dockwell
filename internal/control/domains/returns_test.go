@@ -13,6 +13,7 @@ import (
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
 	"github.com/dockwell/dockwell/internal/resource/route"
@@ -207,16 +208,15 @@ type refusingDomainEngine struct {
 
 func (e refusingDomainEngine) Propose(ctx context.Context, p revision.Proposal) (*revision.Plan, error) {
 	for i := range p.Edits {
-		if rt, ok := p.Edits[i].Spec.(*resourcev1.Route); ok && strings.EqualFold(rt.GetDomain(), e.refuseDomain) {
+		if rt, ok := p.Edits[i].Spec.(*resourcev1.Route); ok && strings.EqualFold(route.Where(rt), e.refuseDomain) {
 			return nil, errors.New(e.refuseDomain + " uses a Hetzner Cloud entry, so changing its servers is refused")
 		}
 	}
 	return e.returnsEngine.Propose(ctx, p)
 }
 
-// V4: Returns.Once plans and applies per domain so a refusal on one domain
-// (such as a Hetzner Cloud entry domain) does not block returning servers for
-// other fleet domains.
+// A refusal on a provider route must not block returns on another path
+// of the same domain or on another domain.
 func TestReturnsProposesPerDomainSoOneRefusalDoesNotBlockOthers(t *testing.T) {
 	storetest.Each(t, func(t *testing.T, b store.Backend) {
 		db, _ := storetest.Open(t, b)
@@ -251,7 +251,7 @@ func TestReturnsProposesPerDomainSoOneRefusalDoesNotBlockOthers(t *testing.T) {
 			t.Fatal(err)
 		}
 		plan, err := eng.Propose(t.Context(), revision.Proposal{
-			Summary: "Seed two fleet routes awaiting srv_2",
+			Summary: "Seed three fleet routes awaiting srv_2",
 			Actor:   "usr_test",
 			Edits: []revision.Edit{
 				{
@@ -272,6 +272,12 @@ func TestReturnsProposesPerDomainSoOneRefusalDoesNotBlockOthers(t *testing.T) {
 					Spec:       &resourcev1.Route{Domain: "a-entry.example.com", Service: "web", Port: 8080, Fleet: &resourcev1.RouteFleet{Awaiting: []string{"srv_2"}}},
 				},
 				{
+					Ref:        resource.Ref{Kind: route.Kind, Scope: env, Name: "path-rt"},
+					MustCreate: true,
+					Servers:    []string{"srv_1"},
+					Spec:       &resourcev1.Route{Domain: "a-entry.example.com", Path: "/shop", Service: "web", Port: 8080, Fleet: &resourcev1.RouteFleet{Awaiting: []string{"srv_2"}}},
+				},
+				{
 					Ref:        resource.Ref{Kind: route.Kind, Scope: env, Name: "direct-rt"},
 					MustCreate: true,
 					Servers:    []string{"srv_1"},
@@ -284,6 +290,13 @@ func TestReturnsProposesPerDomainSoOneRefusalDoesNotBlockOthers(t *testing.T) {
 		}
 		if err := eng.Apply(t.Context(), plan.Change); err != nil {
 			t.Fatal(err)
+		}
+
+		h := &Handler{DNS: dnsproviders.New(db, keeper)}
+		for project, want := range map[string]string{projectID: "cloudflare", "marketing": ""} {
+			if got, tied, err := h.resolveFleetProvider(t.Context(), project, "a-entry.example.com"); err != nil || got != want || len(tied) != 0 {
+				t.Fatalf("project %s provider = %q, %v, %v", project, got, tied, err)
+			}
 		}
 
 		r := &Returns{
@@ -322,6 +335,9 @@ func TestReturnsProposesPerDomainSoOneRefusalDoesNotBlockOthers(t *testing.T) {
 			}
 			slices.Sort(placed)
 			return placed, awaiting
+		}
+		if on, wait := checkPlaced("path-rt"); !slices.Equal(on, []string{"srv_1", "srv_2"}) || len(wait) != 0 {
+			t.Fatalf("provider return on /shop blocked by another path: placed=%v awaiting=%v", on, wait)
 		}
 		if on, wait := checkPlaced("direct-rt"); !slices.Equal(on, []string{"srv_1", "srv_2"}) || len(wait) != 0 {
 			t.Fatalf("direct-rt after Once: placed=%v awaiting=%v, want [srv_1 srv_2] and empty awaiting", on, wait)

@@ -1476,6 +1476,10 @@ func ReadRoutes(ctx context.Context, db *store.DB, dec Decoder) ([]Route, error)
 				Service: rt.GetService(), Port: rt.GetPort(), Sticky: rt.GetFleet().GetSticky(), Slot: rt.GetFleet().GetAddressSlot(), Ingress: placed,
 				Protected: rt.GetFleet().GetAddressSlot() != 0,
 			}
+			route.OwnerDNS = rt.GetFleet().GetOwnerDns()
+			for _, l := range rt.GetFleet().GetLeaving() {
+				route.Leaving = append(route.Leaving, l.GetServerId())
+			}
 			if svc, err := tx.GetResource(ctx, "service", r.Scope, rt.GetService()); err == nil && svc.Spec != nil {
 				if route.Replicas, err = tx.Placement(ctx, svc.ID, svc.Revision); err != nil {
 					return err

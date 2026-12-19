@@ -5478,6 +5478,10 @@ paths:
                   required: true
                   schema:
                     type: string
+                - name: checkOwnerDns
+                  in: query
+                  schema:
+                    type: boolean
                 - name: checkDnsMove
                   in: query
                   description: |-
@@ -14642,6 +14646,7 @@ components:
                 condition:
                     enum:
                         - CONDITION_UNSPECIFIED
+                        - CONDITION_OWNER_DNS_STALE
                         - CONDITION_SERVICE_DOWN
                         - CONDITION_SERVER_UNREACHABLE
                         - CONDITION_DISK_FULL
@@ -14749,6 +14754,7 @@ components:
                 builtInRule:
                     enum:
                         - CONDITION_UNSPECIFIED
+                        - CONDITION_OWNER_DNS_STALE
                         - CONDITION_SERVICE_DOWN
                         - CONDITION_SERVER_UNREACHABLE
                         - CONDITION_DISK_FULL
@@ -15253,6 +15259,7 @@ components:
                 condition:
                     enum:
                         - CONDITION_UNSPECIFIED
+                        - CONDITION_OWNER_DNS_STALE
                         - CONDITION_SERVICE_DOWN
                         - CONDITION_SERVER_UNREACHABLE
                         - CONDITION_DISK_FULL
@@ -15358,6 +15365,7 @@ components:
                 titleKind:
                     enum:
                         - CONDITION_UNSPECIFIED
+                        - CONDITION_OWNER_DNS_STALE
                         - CONDITION_SERVICE_DOWN
                         - CONDITION_SERVER_UNREACHABLE
                         - CONDITION_DISK_FULL
@@ -18521,6 +18529,23 @@ components:
                     format: uint32
             description: CertificateOrderWait says why an order is waiting and when
                 it can resume.
+        CertificateWait:
+            type: object
+            properties:
+                kind:
+                    enum:
+                        - KIND_UNSPECIFIED
+                        - KIND_UNKNOWN_ADDRESS
+                        - KIND_AGENT_UNREACHABLE
+                        - KIND_WRONG_ANSWER
+                    type: string
+                    format: enum
+                server:
+                    type: string
+                address:
+                    type: string
+            description: CertificateWait identifies the public address holding up
+                a fleet renewal.
         Change:
             type: object
             properties:
@@ -27593,6 +27618,7 @@ components:
                 condition:
                     enum:
                         - CONDITION_UNSPECIFIED
+                        - CONDITION_OWNER_DNS_STALE
                         - CONDITION_SERVICE_DOWN
                         - CONDITION_SERVER_UNREACHABLE
                         - CONDITION_DISK_FULL
@@ -36522,6 +36548,33 @@ components:
             description: |-
                 OwnerCommand is a command run in the service's running container, as docker exec
                  runs one. The inputs it names reach it in its environment, never its words.
+        OwnerDnsServer:
+            type: object
+            properties:
+                serverId:
+                    type: string
+                name:
+                    type: string
+                waitingForKey:
+                    type: boolean
+                gettingReady:
+                    type: boolean
+                leaving:
+                    type: boolean
+                stopsAt:
+                    type: string
+                    format: date-time
+                failing:
+                    type: array
+                    items:
+                        type: string
+                addresses:
+                    type: array
+                    items:
+                        type: string
+            description: |-
+                OwnerDnsServer describes one ingress, including any wait for a certificate,
+                 a challenge acknowledgement or the expiry of cached DNS answers.
         OwnerRequest:
             type: object
             properties:
@@ -37745,6 +37798,14 @@ components:
         PlanFleetDomainRequest:
             type: object
             properties:
+                ownerDns:
+                    type: boolean
+                    description: Require the automatic choice to be owner-kept records.
+                stopLeaving:
+                    type: string
+                    description: Server IDs for the two separate reviewed actions.
+                sendCertificate:
+                    type: string
                 domain:
                     type: string
                     description: The domain, such as "app.example.com".
@@ -42279,7 +42340,24 @@ components:
                          can serve the route, the control plane adds it to the route's servers in a
                          change of its own and takes it off this list (ADR 0120). The control
                          plane's alone: no server reads it back.
+                ownerDns:
+                    type: boolean
+                    description: The owner keeps the records and every ingress answers
+                        HTTP-01.
+                leaving:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/RouteFleetLeaving'
             description: RouteFleet is how a fleet route balances (ADR 0120).
+        RouteFleetLeaving:
+            type: object
+            properties:
+                serverId:
+                    type: string
+                sinceUnix:
+                    type: string
+            description: RouteFleetLeaving keeps an ingress on the private network
+                while cached DNS answers expire.
         RouteGoes:
             type: object
             properties:
@@ -48108,6 +48186,21 @@ components:
         TrafficCertificateRenewal:
             type: object
             properties:
+                proof:
+                    enum:
+                        - CERTIFICATE_PROOF_UNSPECIFIED
+                        - CERTIFICATE_PROOF_DNS
+                        - CERTIFICATE_PROOF_HTTP_ON_EVERY_INGRESS
+                    type: string
+                    format: enum
+                waitingOn:
+                    $ref: '#/components/schemas/CertificateWait'
+                uncheckedAddresses:
+                    type: array
+                    items:
+                        type: string
+                    description: The agent answered but the control server could not
+                        connect to port 80.
                 provider:
                     type: string
                     description: The connection the route is pinned to renew through.
@@ -48160,8 +48253,8 @@ components:
                          delegated_outside, each serves the route's project, and renewal can go
                          through it by a review (MOVE_CERTIFICATE_PROOF).
             description: |-
-                TrafficCertificateRenewal says which DNS provider renews a released fleet
-                 domain's HTTPS certificate by DNS-01, and whether public DNS agrees (ADR 0138).
+                TrafficCertificateRenewal describes the fleet certificate's proof and any
+                 provider disagreement or address blocking its renewal (ADRs 0138 and 0143).
         TrafficDnsMove:
             type: object
             properties:
@@ -49210,9 +49303,53 @@ components:
             description: |-
                 TrafficLinkHold is why fleet ingress holds a replica for its link to a database
                  on another server (ADR 0134).
+        TrafficOwnerDns:
+            type: object
+            properties:
+                state:
+                    enum:
+                        - OWNER_DNS_STATE_UNSPECIFIED
+                        - OWNER_DNS_STATE_CANT_TELL
+                        - OWNER_DNS_STATE_GONE
+                        - OWNER_DNS_STATE_NOT_YET_SEEN
+                        - OWNER_DNS_STATE_STALE
+                        - OWNER_DNS_STATE_MISSING
+                        - OWNER_DNS_STATE_MATCHES
+                    type: string
+                    format: enum
+                records:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TrafficRecord'
+                seen:
+                    type: array
+                    items:
+                        type: string
+                checkedAt:
+                    type: string
+                    format: date-time
+                stale:
+                    type: array
+                    items:
+                        type: string
+                missing:
+                    type: array
+                    items:
+                        type: string
+                servers:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/OwnerDnsServer'
+                ipv6Unchecked:
+                    type: boolean
+            description: |-
+                TrafficOwnerDns lists the records to set and the last conclusive public
+                 reading. Stale addresses and missing servers can appear together.
         TrafficPath:
             type: object
             properties:
+                ownerDns:
+                    $ref: '#/components/schemas/TrafficOwnerDns'
                 domain:
                     type: string
                 entry:

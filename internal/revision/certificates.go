@@ -304,9 +304,30 @@ func (e *Engine) checkPublishingCertificates(ctx context.Context, items []item, 
 	return nil
 }
 
-// checkFleetProof refuses a plan that leaves a fleet route with no provider to
-// prove its certificate: what the store holds for the route, with the records
-// the plan's own steps write or take on.
+// Prefer a connected agent's Hello. Undo and direct edits may add an
+// offline server, so check its last report too. A build version alone
+// cannot identify the capabilities of a development build.
+func (e *Engine) canAddChallengeServer(ctx context.Context, id string) (bool, error) {
+	if e.agents != nil {
+		if agent, connected := e.agents.Agent(id); connected {
+			capable, ok := agent.(interface{ AnswersChallenges() bool })
+			return ok && capable.AnswersChallenges(), nil
+		}
+	}
+	if e.db == nil {
+		return true, nil
+	}
+	var allowed bool
+	err := e.db.View(ctx, func(tx *store.Tx) error {
+		supported, known, err := tx.ChallengeSupport(ctx, id)
+		allowed = !known || supported
+		return err
+	})
+	return allowed, err
+}
+
+// checkFleetProof checks a single control-plane proof for the entire fleet.
+// Provider-backed routes count the records the plan writes or takes on.
 func (e *Engine) checkFleetProof(ctx context.Context, keys *keyContext, r *PublishRoute, project string, steps []resource.Step) error {
 	held := certificate.Held{}
 	if r.ID != "" {
@@ -319,6 +340,39 @@ func (e *Engine) checkFleetProof(ctx context.Context, keys *keyContext, r *Publi
 		}
 	}
 	domain := r.After.GetDomain()
+	if r.After.GetFleet().GetOwnerDns() {
+		if strings.HasPrefix(domain, "*.") {
+			return fault.New(ErrInvalid, "%s needs a connected DNS provider. Without one, its certificate can't be issued. Connect the zone in Integrations.", domain)
+		}
+		if len(held) != 0 || certificate.RouteProver(r.After) != "" || certificate.RouteProver(r.Before) != "" {
+			return fault.New(ErrInvalid, "%s was published through a DNS provider. Keep its existing certificate proof", domain)
+		}
+		if !r.Before.GetFleet().GetOwnerDns() || !strings.EqualFold(domain, r.Before.GetDomain()) {
+			if e.db != nil {
+				if err := e.checkOwnerHistory(ctx, domain); err != nil {
+					return err
+				}
+			}
+			for _, p := range keys.providers {
+				if certificate.FleetZone(p, project, domain) != "" {
+					return fault.New(ErrInvalid, "%s has a connected zone. Plan it with its DNS provider", domain)
+				}
+			}
+		}
+		for _, id := range r.Servers {
+			if slices.Contains(r.PreviousServers, id) {
+				continue
+			}
+			supported, err := e.canAddChallengeServer(ctx, id)
+			if err != nil {
+				return err
+			}
+			if !supported {
+				return fault.New(ErrInvalid, "Update the agent on %s, then plan this again", id)
+			}
+		}
+		return nil
+	}
 	for i := range steps {
 		ps := steps[i].Provider
 		if ps == nil || !strings.EqualFold(ps.Name, domain) {
@@ -432,7 +486,9 @@ func (e *Engine) keyFor(ctx context.Context, k *keyContext, rt *resourcev1.Route
 	domain := rt.GetDomain()
 	project := e.projectOf(ctx, k, ref.Scope)
 	holder, names := server, []string{domain}
-	if c, ok := certificate.Serving(k.shared, domain, project, server, e.controlServer, k.panels); ok {
+	if rt.GetFleet().GetOwnerDns() {
+		holder = certificate.FleetHolder(domain)
+	} else if c, ok := certificate.Serving(k.shared, domain, project, server, e.controlServer, k.panels); ok {
 		holder, names = c.ID, c.Spec.GetDomains()
 	} else if rt.GetFleet() != nil {
 		// Every server that serves a fleet route gets the one certificate the
@@ -574,4 +630,40 @@ func (e *Engine) checkCertificates(ctx context.Context, items []item) error {
 		}
 	}
 	return nil
+}
+
+// A provider release or deletion does not turn a previously published name
+// into a new one. Check this on entry to owner DNS in the engine, including
+// direct route edits and a name reused under another route. Page sealed
+// revisions so an install's history never has to fit in memory.
+func (e *Engine) checkOwnerHistory(ctx context.Context, domain string) error {
+	return e.db.View(ctx, func(tx *store.Tx) error {
+		var id string
+		var number int
+		for {
+			batch, err := tx.RouteHistory(ctx, id, number, 64)
+			if err != nil {
+				return err
+			}
+			if len(batch) == 0 {
+				return nil
+			}
+			for i := range batch {
+				r := &batch[i]
+				id, number = r.ID, r.Revision
+				plain, err := tx.Open(ctx, store.InRevision(id, r.Kind, number), r.Spec)
+				if err != nil {
+					return err
+				}
+				spec, err := e.kinds.Decode(routeKind, plain)
+				if err != nil {
+					return err
+				}
+				rt := spec.(*resourcev1.Route)
+				if strings.EqualFold(domain, rt.GetDomain()) && certificate.RouteProver(rt) != "" {
+					return fault.New(ErrInvalid, "%s was published through a DNS provider. Keep its existing certificate proof", domain)
+				}
+			}
+		}
+	})
 }
