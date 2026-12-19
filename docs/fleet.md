@@ -187,6 +187,10 @@ Once a second server is on the private network, a domain's row offers **Serve fr
 - A replica whose database link has failed its check for 2 minutes is held out: every server that can reach another replica stops sending it new requests, and it's listed again on the first check that passes. A server that can't reach any other replica keeps sending to it, and when every replica's link fails, all of them keep serving. **Traffic path** and the app's page show the replica as "Held out · can't reach" its database, with the reason and the fix. See [Use a database on another server](#use-a-database-on-another-server).
 - One certificate is issued for the domain and installed on every server.
 - For a domain in a connected Cloudflare or Hetzner DNS zone, Dockwell keeps A and AAAA records for every server that can serve it, with a 60 s TTL. A failing server leaves the records within about 30 s, and the last record is never removed.
+- A zone on your own DNS server (BIND, Knot or PowerDNS) works the same way through RFC 2136 dynamic updates ([ADR 0143](adr/0143-fleet-domains-at-any-dns-provider.md)). In **Integrations**, choose **Connect RFC 2136** and enter the server's address and a TSIG key, then copy the update policy the sheet shows for your server. Dockwell checks what the key may change with a probe on a random name that can't touch your records.
+  - Dockwell changes or removes only records it created. A record already at the name, or one whose create Dockwell can't confirm, is left alone and shown in **Traffic path**, with **Check again**.
+  - After a control-plane restore, DNS changes for these zones wait until an install admin chooses **Resume DNS work** with a passkey.
+  - Moving a domain to or from an RFC 2136 zone, **Release DNS management** and Hetzner entries aren't available for these zones yet.
 - **Traffic path** shows the records, the servers with their health and share of requests, and the replicas, including any replica still on the old way of reaching it and what stops it moving over.
 - If the control server goes away, every server keeps serving with what it had.
 
@@ -363,7 +367,7 @@ In **Integrations**, find **Hetzner Cloud** and choose **Connect**. Enter a **Pr
 
 - Returning a pair on its own when an endpoint is behind NAT, shared with another peer, or open to any source. For now, choose **Switch to** on the pair.
 - Cross-server links to MongoDB replica sets, or to Redis Cluster and Sentinel.
-- DNS providers other than Cloudflare and Hetzner for fleet domains.
+- deSEC, DigitalOcean and Route 53 for fleet domains, and serving a fleet domain whose records you keep yourself (later slices of [ADR 0143](adr/0143-fleet-domains-at-any-dns-provider.md)).
 - Moving zone-wide batches, wildcard certificates or Hetzner Cloud entries between DNS providers (later slices of [ADR 0138](adr/0138-moving-a-live-fleet-domain-between-dns-providers.md)).
 
 The [milestones](https://github.com/Dockwell/dockwell/milestones) show what's next.
