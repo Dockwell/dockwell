@@ -34,7 +34,7 @@ func newDrainService(t *testing.T) *drainServiceFixture {
 		eng.AddLocalImage(image, dockertest.Image{Config: docker.Config{Cmd: []string{"serve"}}})
 	}
 	d.docker.Adopted = &docker.Adopted{}
-	rt := &container.Docker{Client: d.docker, Bind: d.bind, Unbind: d.unbind, Settle: time.Millisecond, Poll: time.Millisecond, Soak: -1}
+	rt := &container.Docker{Client: d.docker, Bind: d.bindContainer, Unbind: d.unbind, Settle: time.Millisecond, Poll: time.Millisecond, Soak: -1}
 	project := docker.Project("env_shop")
 	return &drainServiceFixture{d, rt, container.Target{Name: project + "-api-1", Project: project, Scope: "env_shop", Service: "api", Scoped: true}, g}
 }
@@ -89,8 +89,8 @@ func TestDrainBindingRollout(t *testing.T) {
 	f := newDrainService(t)
 	old := f.run(t, 1, false)
 	checked := false
-	f.runtime.Bind = func(ctx context.Context, target container.Target, id, image string, env map[string]string) error {
-		if err := f.d.bind(ctx, target, id, image, env); err != nil {
+	f.runtime.Bind = func(ctx context.Context, target container.Target, id, image string, env map[string]string, created bool) error {
+		if err := f.d.bindContainer(ctx, target, id, image, env, created); err != nil {
 			return err
 		}
 		both := f.sources(t, 2)

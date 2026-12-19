@@ -631,16 +631,6 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	// One loop samples the server, connected or not (ADR 0141 section 3).
 	cfg.samples = sampling.New(cfg.Collector)
-	sampled, stopSampling := context.WithCancel(ctx)
-	samplingDone := make(chan struct{})
-	go func() {
-		defer close(samplingDone)
-		cfg.samples.Run(sampled)
-	}()
-	defer func() {
-		stopSampling()
-		<-samplingDone
-	}()
 	cfg.outlook = &outlook{}
 	cfg.firewall = newFirewallReader(cfg)
 	cfg.disks = &diskUse{lifetime: ctx, docker: cfg.Docker, collector: cfg.Collector, now: time.Now}
@@ -683,9 +673,19 @@ func Run(ctx context.Context, cfg Config) error {
 	if cfg.RunControl != nil && cfg.Desired != nil {
 		cfg.RunControl.SecretFileValues = keptSecretFileValues(cfg.Desired)
 		cfg.drains = newDrains(ctx, cfg)
-		if cfg.drains != nil {
-			defer cfg.drains.close()
-		}
+	}
+	sampled, stopSampling := context.WithCancel(ctx)
+	samplingDone := make(chan struct{})
+	go func() {
+		defer close(samplingDone)
+		cfg.samples.Run(sampled)
+	}()
+	defer func() {
+		stopSampling()
+		<-samplingDone
+	}()
+	if cfg.drains != nil {
+		defer cfg.drains.close()
 	}
 	cfg.unfinished = newUnfinished()
 	if err := cfg.resumeEngine(ctx); err != nil {

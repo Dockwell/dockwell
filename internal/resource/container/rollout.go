@@ -1398,7 +1398,7 @@ func (d *Docker) make(ctx context.Context, t Target, spec *resourcev1.Container,
 		return err
 	}
 	if d.Bind != nil && t.Scoped {
-		if err := d.Bind(ctx, t, id, spec.GetImage(), spec.GetEnv()); err != nil {
+		if err := d.Bind(ctx, t, id, spec.GetImage(), spec.GetEnv(), true); err != nil {
 			return "", nil, discard(fmt.Errorf("cannot bind the new container: %w", err))
 		}
 	}

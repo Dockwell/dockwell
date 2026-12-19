@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	v1 "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/agent/collect"
 )
 
 // Idle is the interval while no control plane sets one (ADR 0040's pace).
@@ -33,6 +34,12 @@ type Sample struct {
 	// or zero with none: a reader whose figures belong to something that
 	// can change, as a container's service by its binding, checks it hasn't.
 	Stamp uint64
+	// PreviousStamp is the preceding shared sample's stamp. A reader may
+	// have missed that sample or only just started.
+	PreviousStamp uint64
+	// ContainerCPU carries raw readings for a CPU interval starting at a
+	// binding write. They stay on the agent.
+	ContainerCPU map[string]collect.CPUReading
 }
 
 // Sampler is what the loop reads the server with. Stats keeps its previous
@@ -47,12 +54,13 @@ type Loop struct {
 	sampler Sampler
 	start   time.Time
 
-	mu      sync.Mutex
-	paced   time.Duration
-	kick    chan struct{}
-	changed chan struct{}
-	readers map[*reader]struct{}
-	stamp   func() uint64
+	mu            sync.Mutex
+	paced         time.Duration
+	kick          chan struct{}
+	changed       chan struct{}
+	readers       map[*reader]struct{}
+	stamp         func() uint64
+	previousStamp uint64
 }
 
 type reader struct{ out chan Sample }
@@ -160,7 +168,13 @@ func (l *Loop) sample(ctx context.Context, every time.Duration) {
 	now := time.Now()
 	st := l.sampler.Stats(ctx, now)
 	st.Interval = durationpb.New(every)
-	l.Publish(Sample{Stats: st, Wall: now.Round(0), Mono: now.Sub(l.start), Every: every, Devices: l.sampler.Devices(), Stamp: stamp})
+	s := Sample{Stats: st, Wall: now.Round(0), Mono: now.Sub(l.start), Every: every, Devices: l.sampler.Devices(), Stamp: stamp}
+	if c, ok := l.sampler.(interface {
+		ContainerCPU() map[string]collect.CPUReading
+	}); ok {
+		s.ContainerCPU = c.ContainerCPU()
+	}
+	l.publish(s)
 }
 
 // Publish hands each reader a sample, as the loop does when it samples. A
@@ -170,8 +184,13 @@ func (l *Loop) Publish(s Sample) {
 	if s.Stamp == 0 {
 		s.Stamp = l.stamped()
 	}
+	l.publish(s)
+}
+
+func (l *Loop) publish(s Sample) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	s.PreviousStamp, l.previousStamp = l.previousStamp, s.Stamp
 	for r := range l.readers {
 		select {
 		case <-r.out:

@@ -429,7 +429,7 @@ func (d *Docker) Adopt(ctx context.Context, t Target, id string, spec *resourcev
 		return err
 	}
 	if d.Bind != nil && t.Scoped {
-		if err := d.Bind(ctx, t, id, spec.GetImage(), spec.GetEnv()); err != nil {
+		if err := d.Bind(ctx, t, id, spec.GetImage(), spec.GetEnv(), false); err != nil {
 			_ = d.Client.Adopted.Forget(id)
 			return err
 		}

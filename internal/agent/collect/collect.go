@@ -75,7 +75,7 @@ type Collector struct {
 
 	prev    *sample
 	devices map[string]string
-	prevCPU map[string]cpuUsage
+	prevCPU map[string]CPUReading
 	// What's known of the process of each container in neither of Docker's usual places (#852).
 	byPID map[string]pidCgroup
 }

@@ -145,10 +145,6 @@ type metricsRun struct {
 	// delivery: "" when whole, "limit", "unbound" or "no_cgroup". read is
 	// the last sample's.
 	fit, read string
-	// prev is the stamp of the last sample read: a container's CPU is a
-	// rate over the interval since, so it's its binding's only when that
-	// binding was written before it.
-	prev uint64
 	// over says the grant names more services here than MaxServices.
 	over bool
 	// mu guards the minutes, the checkpoint and the state between the
@@ -403,19 +399,9 @@ func (m *metricsRun) sample(s sampling.Sample) drain.Sample {
 	return out
 }
 
-// containers reads, at each sample, the bindings the agent keeps now: a
-// container is a service's replica only while its binding, read from the
-// store, says so, and only if they're the bindings the sample was taken
-// with. Nothing is kept between samples.
-//
-// A running container's binding is read by its own ID, and kept for the
-// sample, charged as it comes: what a plan counts. Every other binding of
-// the drain's services is read in turn, keeping nothing: a replica with
-// nothing running adds one to its service's stopped count. However many
-// bindings a server keeps, they cost the sample nothing.
-//
-// With no room for a replica, or a binding that can't be read, the health
-// would read as fewer replicas: none goes out, and the drain says why.
+// containers reads each sampled container's binding and the indexed bindings
+// of each selected service. Only file identities survive a sample. Running
+// containers take precedence, and the newest revision represents each replica.
 func (m *metricsRun) containers(s sampling.Sample, out *drain.Sample) {
 	type replica struct {
 		service string
@@ -427,6 +413,7 @@ func (m *metricsRun) containers(s sampling.Sample, out *drain.Sample) {
 		id, service      string
 		number, revision int
 		use              *v.ContainerUsage
+		cpu              float64
 		noRate           bool
 	}
 	if s.Stats.GetContainersUnread() != v.ContainerUsageUnread_CONTAINER_USAGE_UNREAD_UNSPECIFIED {
@@ -436,12 +423,6 @@ func (m *metricsRun) containers(s sampling.Sample, out *drain.Sample) {
 		m.read = "limit"
 		out.Partial = true
 		return
-	}
-	// A rate is a binding's when the binding was there all its interval;
-	// an unstamped sample, as a test hands one, says nothing either way.
-	prev := m.prev
-	if s.Stamp != 0 {
-		m.prev = s.Stamp
 	}
 	usage := s.Stats.GetContainers()
 	health := make(map[string]*drain.Health, len(m.services))
@@ -461,7 +442,7 @@ func (m *metricsRun) containers(s sampling.Sample, out *drain.Sample) {
 		return "stopped"
 	}
 	// partial says some replicas are left out for room, unread that a
-	// binding couldn't be read, which could be any service's, and moved
+	// selected binding or one of unknown ownership couldn't be read, and moved
 	// that one was written after the sample was taken: whose it was then
 	// is unknown. Each would make the health read as fewer.
 	partial, unread, moved := false, false, false
@@ -475,6 +456,9 @@ func (m *metricsRun) containers(s sampling.Sample, out *drain.Sample) {
 		}
 		return b.Container == id && b.Server == m.d.server && m.services[b.Service] != nil
 	}
+	// Keep the indexed lookups and their reads in the same binding inventory.
+	// Release bindMu before folding or publishing.
+	m.d.bindMu.Lock()
 	reps := map[replica]*standing{}
 	each := drain.Working(1, 0) - drain.Working(0, 0)
 	for _, u := range usage {
@@ -488,7 +472,7 @@ func (m *metricsRun) containers(s sampling.Sample, out *drain.Sample) {
 			moved = true
 			continue
 		}
-		key := replica{b.Service, b.Replica}
+		key := replica{m.services[b.Service].ID, b.Replica}
 		st := reps[key]
 		switch {
 		case st == nil:
@@ -501,43 +485,62 @@ func (m *metricsRun) containers(s sampling.Sample, out *drain.Sample) {
 		case st.revision >= b.Revision:
 			continue
 		}
-		*st = standing{id: id, service: m.services[b.Service].ID, number: b.Replica, revision: b.Revision, use: u, noRate: s.Stamp != 0 && !m.d.before(&b, prev)}
+		cpu, ok := m.replicaCPU(s, u, &b)
+		*st = standing{id: id, service: m.services[b.Service].ID, number: b.Replica, revision: b.Revision, use: u, cpu: cpu, noRate: !ok}
 	}
 	running := func(id string) bool {
 		return slices.ContainsFunc(usage, func(u *v.ContainerUsage) bool { return u.GetContainerId() == id })
 	}
-	folder := filepath.Join(m.d.dir, "bindings")
-	f, err := os.Open(folder) //nolint:gosec // the agent's own folder
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		unread = true
+	type stoppedReplica struct {
+		id       string
+		revision int
 	}
-	for f != nil {
-		entries, err := f.ReadDir(32)
-		for _, e := range entries {
-			id := e.Name()
-			// The store writes each binding as a hidden temporary file
-			// first, which a crash can leave: never a binding.
-			if strings.HasPrefix(id, ".") || !safeDrainID(id) || !e.Type().IsRegular() || running(id) {
-				continue
-			}
-			if info, err := e.Info(); err != nil || info.Size() > drain.MaxBindingFile {
-				unread = unread || !errors.Is(err, os.ErrNotExist)
-				continue
-			}
-			var b drainBinding
-			if !ours(id, &b) || reps[replica{b.Service, b.Replica}] != nil {
-				continue
-			}
-			countReplica(health[b.Service], word(id, false))
+	// At most maxIndexedBindings entries of this shared scratch space are
+	// bounded independently of the share. Larger inventories pay for the
+	// extra entries while the sample has them.
+	stopped := map[replica]stoppedReplica{}
+	visit := func(id string) bool {
+		var b drainBinding
+		if running(id) || !ours(id, &b) {
+			return true
 		}
-		if err != nil {
-			if !errors.Is(err, io.EOF) {
-				unread = true
+		if s.Stamp != 0 && !m.d.before(&b, s.Stamp) {
+			moved = true
+			return true
+		}
+		key := replica{m.services[b.Service].ID, b.Replica}
+		if reps[key] != nil {
+			return true
+		}
+		old, exists := stopped[key]
+		switch {
+		case exists && (old.revision > b.Revision || old.revision == b.Revision && old.id <= id):
+			return true
+		case !exists && len(stopped) >= maxIndexedBindings && !m.take(drain.StoppedBindingBytes):
+			partial = true
+			return false
+		}
+		stopped[key] = stoppedReplica{id: id, revision: b.Revision}
+		return true
+	}
+	if len(m.services) > 0 {
+		if m.d.bindingIndex == nil && !m.d.bindingIndexFull {
+			m.d.loadBindingIndex()
+		}
+		if index := m.d.bindingIndex; index != nil {
+			for id, service := range index {
+				if (service == "" || m.services[service] != nil) && !visit(id) {
+					break
+				}
 			}
-			_ = f.Close()
-			f = nil
+		} else if complete := m.d.walkBindingFiles(visit); !complete && !partial {
+			unread = true
 		}
 	}
+	for key, st := range stopped {
+		countReplica(health[key.service], word(st.id, false))
+	}
+	m.d.bindMu.Unlock()
 	out.Partial = partial || unread
 	switch {
 	case unread:
@@ -549,10 +552,7 @@ func (m *metricsRun) containers(s sampling.Sample, out *drain.Sample) {
 	for _, st := range reps {
 		u := st.use
 		instance := drain.Instance(m.g.Spec.GetReplicaKey(), st.service, m.d.server, st.number)
-		rp := drain.Replica{Service: m.services[st.service], Instance: instance, CPU: u.GetCpuPercent() / 100, Memory: float64(u.GetMemoryBytes()), Limit: float64(u.GetMemoryLimitBytes()), NoRate: st.noRate}
-		if rp.NoRate {
-			rp.CPU = 0
-		}
+		rp := drain.Replica{Service: m.services[st.service], Instance: instance, CPU: st.cpu, Memory: float64(u.GetMemoryBytes()), Limit: float64(u.GetMemoryLimitBytes()), NoRate: st.noRate}
 		out.Replicas = append(out.Replicas, rp)
 		countReplica(health[st.service], word(st.id, true))
 	}
@@ -575,6 +575,26 @@ func (m *metricsRun) containers(s sampling.Sample, out *drain.Sample) {
 		out.Health = append(out.Health, *h)
 	}
 	sort.Slice(out.Health, func(i, j int) bool { return out.Health[i].Service.ID < out.Health[j].Service.ID })
+}
+
+// replicaCPU uses the collector's rate when its interval is already wholly
+// within this binding. A new binding can supply a more recent starting point.
+func (m *metricsRun) replicaCPU(s sampling.Sample, u *v.ContainerUsage, b *drainBinding) (float64, bool) {
+	regular := s.Stamp == 0 || m.d.before(b, s.PreviousStamp)
+	now, ok := s.ContainerCPU[b.Container]
+	from := b.CPU
+	// Samples from samplers without raw CPU readings carry their own rates.
+	if regular && (now.HasPrevious || s.ContainerCPU == nil) {
+		return u.GetCpuPercent() / 100, true
+	}
+	if !ok || from == nil || b.Run != m.d.run || now.Usec < from.Usec || !b.Created && now.Inode != from.Inode {
+		return 0, false
+	}
+	elapsed := now.At - from.At
+	if elapsed < max(time.Microsecond, s.Every/4) {
+		return 0, false
+	}
+	return float64(now.Usec-from.Usec) / float64(elapsed.Microseconds()), true
 }
 
 // countReplica adds a replica, by its word, to its service's health.

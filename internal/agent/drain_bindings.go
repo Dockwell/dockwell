@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dockwell/dockwell/internal/agent/collect"
 	"github.com/dockwell/dockwell/internal/agent/logs"
 
 	r "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
@@ -33,6 +35,9 @@ type drainBinding struct {
 	// it was written, or a rate across it, isn't this binding's.
 	Run     string `json:",omitempty"`
 	Written uint64 `json:",omitempty"`
+	// CPU starts this binding's first rate. It is used only in this run.
+	CPU     *collect.CPUReading `json:",omitempty"`
+	Created bool                `json:",omitempty"`
 }
 type secretRevision struct {
 	Revision int
@@ -42,7 +47,7 @@ type secretRevision struct {
 }
 
 func safeDrainID(s string) bool { return s != "" && filepath.Base(s) == s && s != "." && s != ".." }
-func (d *drainManager) bind(ctx context.Context, t container.Target, id, image string, env map[string]string) error {
+func (d *drainManager) bindContainer(ctx context.Context, t container.Target, id, image string, env map[string]string, created bool) error {
 	dep := resource.DeployOf(ctx)
 	if dep.ResourceID == "" || !safeDrainID(id) || !safeDrainID(dep.ResourceID) {
 		return nil
@@ -57,7 +62,19 @@ func (d *drainManager) bind(ctx context.Context, t container.Target, id, image s
 	}
 	return d.changeBinding(func() error {
 		b.Run, b.Written = d.run, d.bindings.Load()
-		return d.store.SealLocal(filepath.Join(d.dir, "bindings", id), "binding", id, b)
+		if d.collector != nil {
+			b.CPU = d.collector.BindingCPU(ctx, id, created)
+			b.Created = created
+		}
+		if err := d.store.SealLocal(filepath.Join(d.dir, "bindings", id), "binding", id, b); err != nil {
+			// The rename may have succeeded before the directory sync failed.
+			d.bindingIndex = nil
+			return err
+		}
+		if d.bindingIndex != nil && !strings.HasPrefix(id, ".") {
+			d.indexBinding(id, b.Service)
+		}
+		return nil
 	})
 }
 
@@ -69,7 +86,75 @@ func (d *drainManager) readBinding(id string, b *drainBinding) error {
 
 func (d *drainManager) unbind(id string) {
 	if safeDrainID(id) {
-		_ = d.changeBinding(func() error { return os.Remove(filepath.Join(d.dir, "bindings", id)) })
+		_ = d.changeBinding(func() error {
+			err := os.Remove(filepath.Join(d.dir, "bindings", id))
+			if err == nil || errors.Is(err, fs.ErrNotExist) {
+				delete(d.bindingIndex, id)
+				d.bindingIndexFull = false
+			}
+			return err
+		})
+	}
+}
+
+// The index has a fixed bound independent of any plan. An inventory that
+// exceeds it uses a streaming file scan until an unbind can make it fit.
+// Callers hold bindMu, so the index cannot disagree with a completed write.
+const (
+	maxIndexedBindings = 2048
+	maxBindingIDBytes  = 128
+)
+
+func (d *drainManager) indexBinding(id, service string) {
+	_, exists := d.bindingIndex[id]
+	if len(id) > maxBindingIDBytes || len(service) > maxBindingIDBytes ||
+		(len(d.bindingIndex) == maxIndexedBindings && !exists) {
+		d.bindingIndex, d.bindingIndexFull = nil, true
+		return
+	}
+	d.bindingIndex[strings.Clone(id)] = strings.Clone(service)
+}
+
+// loadBindingIndex reads old bindings once, when metrics first need the
+// index. An empty service means an unreadable binding whose owner is unknown.
+func (d *drainManager) loadBindingIndex() {
+	d.bindingIndex = map[string]string{}
+	if !d.walkBindingFiles(func(id string) bool {
+		var b drainBinding
+		err := d.readBinding(id, &b)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			d.indexBinding(id, "")
+		case b.Container == id && b.Server == d.server:
+			d.indexBinding(id, b.Service)
+		}
+		return !d.bindingIndexFull
+	}) {
+		d.bindingIndex = nil
+	}
+}
+
+// walkBindingFiles visits each binding without retaining the directory listing.
+// It returns false if the read failed or the visitor stopped it early.
+func (d *drainManager) walkBindingFiles(visit func(id string) bool) bool {
+	f, err := os.Open(filepath.Join(d.dir, "bindings"))
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	defer f.Close()
+	for {
+		entries, err := f.ReadDir(32)
+		for _, e := range entries {
+			id := e.Name()
+			// A crash can leave the store's hidden temporary files.
+			if !strings.HasPrefix(id, ".") && safeDrainID(id) && e.Type().IsRegular() && !visit(id) {
+				return false
+			}
+		}
+		if err != nil {
+			return errors.Is(err, io.EOF)
+		}
 	}
 }
 

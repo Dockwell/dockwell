@@ -27,6 +27,7 @@ import (
 	a "github.com/dockwell/dockwell/gen/dockwell/agent/v1"
 	r "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
 	v "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/agent/collect"
 	"github.com/dockwell/dockwell/internal/agent/desired"
 	"github.com/dockwell/dockwell/internal/agent/logs"
 	"github.com/dockwell/dockwell/internal/agent/pageout"
@@ -47,6 +48,7 @@ type drainManager struct {
 	control           func() string
 	docker            *docker.Client
 	store             *desired.Store
+	collector         *collect.Collector
 	archive           *logs.Archive
 	panel             *logs.Reader
 	health            HealthReporter
@@ -90,6 +92,10 @@ type drainManager struct {
 	// with it is checked against it when it's folded (stamp).
 	bindMu   sync.Mutex
 	bindings atomic.Uint64
+	// bindingIndex is rebuilt on the first container metrics sample and
+	// maintained under bindMu together with the files it indexes.
+	bindingIndex     map[string]string
+	bindingIndexFull bool
 	// run names this agent run, in each binding it writes.
 	run string
 	// kept removes, at their expiry, grants a failed install left on disk.
@@ -151,13 +157,13 @@ func newDrains(ctx context.Context, cfg Config) *drainManager {
 	if !ok || cfg.Docker == nil || cfg.RunControl == nil || cfg.Dir == "" {
 		return nil
 	}
-	d := &drainManager{ctx: ctx, dir: cfg.Dir, server: cfg.Identity.ServerID, host: cfg.Identity.ServerName, control: cfg.Identity.URL, docker: cfg.Docker, store: cache, health: cfg.Health, samples: cfg.samples, system: cfg.System, access: cfg.AccessLogs}
+	d := &drainManager{ctx: ctx, dir: cfg.Dir, server: cfg.Identity.ServerID, host: cfg.Identity.ServerName, control: cfg.Identity.URL, docker: cfg.Docker, store: cache, collector: cfg.Collector, health: cfg.Health, samples: cfg.samples, system: cfg.System, access: cfg.AccessLogs}
 	d.meshReady = cfg.Mesh == nil
 	d.run = rand.Text()
 	if cfg.samples != nil {
 		cfg.samples.StampWith(d.stamp)
 	}
-	cfg.RunControl.Bind = d.bind
+	cfg.RunControl.Bind = d.bindContainer
 	cfg.RunControl.Unbind = d.unbind
 	if rd, ok := cfg.Logs.(*logs.Reader); ok && rd.Archive != nil {
 		d.panel = rd
