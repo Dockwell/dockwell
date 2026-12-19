@@ -1,6 +1,6 @@
 # 0117. A private network between servers
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-28
 
 ## Decision

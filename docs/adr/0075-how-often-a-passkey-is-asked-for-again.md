@@ -1,6 +1,6 @@
 # 0075. How often a passkey is asked for again
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-12
 
 ## Context

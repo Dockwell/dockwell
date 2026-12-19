@@ -1,6 +1,6 @@
 # 0129. Fleet upstream identity and live upstreams
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-02
 - Issues: [#987](https://github.com/Dockwell/dockwell/issues/987), [#986](https://github.com/Dockwell/dockwell/issues/986)
 

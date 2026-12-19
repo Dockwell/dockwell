@@ -1,6 +1,6 @@
 # 0122. Fleet builders and image distribution
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-29
 
 ## Context

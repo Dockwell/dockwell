@@ -1,6 +1,6 @@
 # 0123. MySQL, MariaDB, Redis and Valkey read replicas
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-29
 
 ## Decision

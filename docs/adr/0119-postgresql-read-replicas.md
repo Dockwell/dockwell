@@ -1,6 +1,6 @@
 # 0119. PostgreSQL read replicas
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-28
 
 ## Decision

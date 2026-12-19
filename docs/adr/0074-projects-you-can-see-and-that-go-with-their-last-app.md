@@ -1,6 +1,6 @@
 # 0074. Projects you can see, and that go with their last app
 
-- Status: Proposed. Amends [ADR 0036](0036-deleting-a-project-takes-its-environments.md), where it says what the panel's plan to delete a project takes, and the PRD's progressive-disclosure row "Project in the scope bar".
+- Status: Accepted. Amends [ADR 0036](0036-deleting-a-project-takes-its-environments.md), where it says what the panel's plan to delete a project takes, and the PRD's progressive-disclosure row "Project in the scope bar".
 - Date: 2026-11-12
 
 ## Context

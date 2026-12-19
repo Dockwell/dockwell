@@ -1,6 +1,6 @@
 # 0118. A small scheduler: replicas, pools, cordon and drain
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-28
 
 ## Context

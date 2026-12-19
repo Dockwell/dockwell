@@ -1,6 +1,6 @@
 # 0136. Provider-neutral DNS and Hetzner DNS
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-10
 - Amends [ADR 0088](0088-certificates-by-dns-01-and-wildcard-domains.md) (DNS providers), [ADR 0104](0104-adding-a-domain-publishes-it.md) (domain publishing), [ADR 0120](0120-fleet-ingress.md) (fleet ingress DNS records) and [ADR 0125](0125-hetzner-provisioning-and-fleet-entry.md) (Hetzner Cloud connection).
 

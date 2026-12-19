@@ -1,6 +1,6 @@
 # 0091. Server labels
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-13
 
 ## Context

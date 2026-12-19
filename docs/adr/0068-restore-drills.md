@@ -1,6 +1,6 @@
 # 0068. Restore drills
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-10
 
 ## Context

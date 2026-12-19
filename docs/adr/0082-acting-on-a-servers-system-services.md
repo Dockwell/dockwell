@@ -1,6 +1,6 @@
 # 0082. Acting on a server's system services
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-12
 - Amended: 2026-11-12, after the security review of #578: guards by pattern, the agent's own unit, sockets and what goes with a unit; a firewall start; checks before SSH and network restarts; no journal lines in a step's error
 
