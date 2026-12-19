@@ -58,10 +58,11 @@ func NewDigitalOcean(c Credentials, e Endpoint, b *Budget) (*DigitalOcean, error
 	scope := tokenScope(token)
 	d.g = gate{
 		http: newRest(e, DigitalOceanAPI, "DigitalOcean", "Bearer "+token), budget: b, share: ShareOther, display: "DigitalOcean",
-		// DigitalOcean counts every request of a token alike, and its 429 holds the token.
-		meter: func(context.Context, Share, request) ([]store.QuotaLimit, []string, error) {
+		// DigitalOcean counts every request of a token alike, and its 429 holds
+		// the token: one lane per token.
+		meter: meter{lane: doTokenClass + scope, plan: func(context.Context, *store.Tx, Share, string, request) ([]store.QuotaLimit, []string, error) {
 			return doLimits(scope), []string{doTokenClass + scope}, nil
-		},
+		}},
 	}
 	return d, nil
 }

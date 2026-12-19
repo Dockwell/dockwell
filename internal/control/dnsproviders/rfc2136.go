@@ -345,6 +345,12 @@ func (c *RFC2136) Apply(ctx context.Context, z Zone, changes []Change) error {
 			if len(left[k]) != len(s.Values) {
 				return ErrRRSetChanged
 			}
+			// One TTL holds for a whole RRset (RFC 2181 section 5.2), so changing
+			// it changes every value's. As at deSEC and DigitalOcean, Dockwell
+			// changes it only where its value is the set's only one.
+			if len(s.Values) != 1 {
+				return fmt.Errorf("%s has %d %s records, which share one TTL at %s. Dockwell can't change its own record's TTL without changing the others'. Change the TTL at %s: %w", id.Name, len(s.Values), id.Type, c.server, c.server, ErrRefused)
+			}
 			m.RemoveRRset([]dns.RR{rr})
 			for _, v := range s.Values {
 				id.Value = v

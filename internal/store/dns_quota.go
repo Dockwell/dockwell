@@ -58,15 +58,20 @@ func (t *Tx) SpendDNSQuota(ctx context.Context, now time.Time, limits []QuotaLim
 	}
 	seen := map[string]bool{}
 	for _, l := range limits {
-		if !seen[l.Scope] {
-			seen[l.Scope] = true
+		// A provider's refusal holds its scope, and every window that sums it:
+		// a hold on the unknown-account pool holds a newly known account too.
+		for _, scope := range append([]string{l.Scope}, l.Also...) {
+			if seen[scope] {
+				continue
+			}
+			seen[scope] = true
 			var end int64
-			err := t.queryRow(ctx, "SELECT COALESCE(MAX(start),0) FROM dns_quota_windows WHERE scope=? AND period=?", l.Scope, blockPeriod).Scan(&end)
+			err := t.queryRow(ctx, "SELECT COALESCE(MAX(start),0) FROM dns_quota_windows WHERE scope=? AND period=?", scope, blockPeriod).Scan(&end)
 			if err != nil {
 				return err
 			}
 			if end > millis(now) {
-				later(QuotaLimit{Scope: l.Scope, Period: blockPeriod}, fromMillis(end))
+				later(QuotaLimit{Scope: scope, Period: blockPeriod}, fromMillis(end))
 			}
 		}
 		b := l.bucket()

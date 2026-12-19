@@ -152,6 +152,55 @@ func (j Journal) Drift(ctx context.Context, intents []dnswork.Intent) []error {
 	return errs
 }
 
+// wrapper is a Guarded that adds to another, as drift's listed does: the
+// capabilities of what it wraps still count.
+type wrapper interface{ unwrap() Guarded }
+
+// isMarkerless says whether a client, or what a wrapper wraps, writes no
+// create markers.
+func isMarkerless(g Guarded) bool {
+	for g != nil {
+		if _, ok := g.(markerless); ok {
+			return true
+		}
+		w, ok := g.(wrapper)
+		if !ok {
+			return false
+		}
+		g = w.unwrap()
+	}
+	return false
+}
+
+// asCreator finds a client's, or a wrapped client's, ApplyCreated.
+func asCreator(g Guarded) (Creator, bool) {
+	if c, ok := g.(Creator); ok {
+		return c, true
+	}
+	if w, ok := g.(wrapper); ok {
+		inner, ok := asCreator(w.unwrap())
+		if !ok {
+			return nil, false
+		}
+		return creatorThrough{w: g, c: inner}, true
+	}
+	return nil, false
+}
+
+// creatorThrough calls a wrapped client's ApplyCreated through its wrapper's
+// bookkeeping: drift's listing marks the sets it writes as read afresh.
+type creatorThrough struct {
+	w Guarded
+	c Creator
+}
+
+func (c creatorThrough) ApplyCreated(ctx context.Context, z Zone, changes []Change) (map[string]string, error) {
+	if l, ok := c.w.(*listed); ok {
+		l.wrote(changes)
+	}
+	return c.c.ApplyCreated(ctx, z, changes)
+}
+
 // listed answers reads from one listing of a whole zone taken under the
 // leases, until a write through it changes a set, which it then reads afresh.
 type listed struct {
@@ -159,6 +208,8 @@ type listed struct {
 	sets  map[recordKey]RRSet
 	fresh map[recordKey]bool
 }
+
+func (l *listed) unwrap() Guarded { return l.Guarded }
 
 func (l *listed) Read(ctx context.Context, z Zone, name, typ string) (RRSet, error) {
 	k := recordKey{name, typ}
@@ -253,7 +304,7 @@ func (b *batch) recoverCreate(ctx context.Context, r *store.CloudflareRecord, li
 		return store.ErrDNSLease
 	}
 	var proof RRSet
-	if _, none := b.API.(markerless); !none {
+	if !isMarkerless(b.API) {
 		var err error
 		if proof, err = b.read(ctx, m); err != nil {
 			return err
@@ -281,7 +332,7 @@ func (b *batch) recoverCreate(ctx context.Context, r *store.CloudflareRecord, li
 			r.ProviderRecordID = ""
 		}
 	}
-	_, markerlessAPI := b.API.(markerless)
+	markerlessAPI := isMarkerless(b.API)
 	if err := b.ls.Commit(ctx, func(tx *store.Tx) error {
 		if !markerlessAPI {
 			if err := tx.RememberDNSMarker(ctx, *r); err != nil {
@@ -533,7 +584,7 @@ func (b *batch) plan(ctx context.Context, in dnswork.Intent) error {
 
 func (b *batch) send(ctx context.Context) error {
 	// A client that writes no markers has none to check again later.
-	_, markerlessAPI := b.API.(markerless)
+	markerlessAPI := isMarkerless(b.API)
 	if len(b.changes) > 0 {
 		if err := b.ls.Commit(ctx, func(tx *store.Tx) error {
 			for idx := range b.before {
@@ -548,7 +599,7 @@ func (b *batch) send(ctx context.Context) error {
 		}
 		var created map[string]string
 		var err error
-		if c, ok := b.API.(Creator); ok {
+		if c, ok := asCreator(b.API); ok {
 			created, err = c.ApplyCreated(ctx, b.Zone, b.changes)
 		} else {
 			err = b.API.Apply(ctx, b.Zone, b.changes)
@@ -634,7 +685,7 @@ func (b *batch) send(ctx context.Context) error {
 			return err
 		}
 	}
-	if _, none := b.API.(markerless); !none {
+	if !isMarkerless(b.API) {
 		for _, m := range b.markers {
 			_ = b.cleanup(ctx, m)
 		}
@@ -672,7 +723,7 @@ func (j Journal) CheckMarker(ctx context.Context, r store.CloudflareRecord) erro
 	if err == nil && current.CreateNonce == r.CreateNonce && (current.State == store.DNSWriting || current.State == store.DNSUnsure) {
 		return j.Run(ctx, []dnswork.Intent{{Row: current, Goal: dnswork.Inspect}})
 	}
-	if _, none := j.API.(markerless); none {
+	if isMarkerless(j.API) {
 		// No marker was written, so there's none to find or clean up.
 		return nil
 	}

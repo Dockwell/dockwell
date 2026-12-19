@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/dockwell/dockwell/internal/store"
@@ -26,16 +27,28 @@ type request struct {
 	discovery bool
 }
 
-// meter says which windows a request counts in, and which scopes a 429 for it
-// holds until its Retry-After.
-type meter func(ctx context.Context, share Share, r request) (count []store.QuotaLimit, refused []string, err error)
+// meter is how a provider counts its requests.
+type meter struct {
+	// resolve finds, before the gate's lane is taken, what planning needs that
+	// takes a request of its own: deSEC's account, asked through the gate.
+	resolve func(ctx context.Context, r request) (account string, err error)
+	// plan says, inside the transaction that checks and counts, which windows
+	// the request counts in and which scopes a 429 for it holds.
+	plan func(ctx context.Context, tx *store.Tx, share Share, account string, r request) (count []store.QuotaLimit, refused []string, err error)
+	// lane names every request whose scopes can overlap: they go one at a time.
+	lane string
+}
 
 // gate is the only way a deSEC or DigitalOcean client reaches its provider
-// (ADR 0143, section 3). For each request, in order, it takes the share the
-// caller is spending (the request's context, or the share the client was
-// opened under at its entry point), counts the request in every window of
-// every scope it could count against, sends it, and keeps a 429's Retry-After
-// for its scopes before returning, so nothing else goes to them until then.
+// (ADR 0143, section 3). Requests whose scopes can overlap share a lane, and
+// go through it one at a time: in one write transaction the gate chooses the
+// scopes, checks every window and counts the request; then it sends; and on a
+// 429 it saves the hold from the headers, before the body is read and before
+// the lane is free, in a context the request's cancellation doesn't reach. A
+// pacing wait isn't spent in the lane: the gate lets it go, waits, and takes it
+// again to plan from scratch, counting and sending nothing meanwhile. So no other request can be planned on scopes
+// that are about to change, counted between another's check and count, or
+// sent before a 429 it would run into is kept.
 //
 // The HTTP side (rest.do) sends only a request whose context carries the
 // gate's mark, which only send sets: a request that skips the gate fails.
@@ -53,6 +66,21 @@ type gateMark struct{}
 // errUngated is a request that didn't go through the gate.
 var errUngated = errors.New("a DNS provider request skipped its request budget. Dockwell didn't send it. Report this")
 
+// lanes hold one token per lane: a request takes it for its whole way
+// through the gate.
+var lanes sync.Map
+
+func takeLane(ctx context.Context, name string) (func(), error) {
+	l, _ := lanes.LoadOrStore(name, make(chan struct{}, 1))
+	ch := l.(chan struct{}) //nolint:forcetypeassert // only channels are stored
+	select {
+	case ch <- struct{}{}:
+		return func() { <-ch }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 func (g *gate) shareFor(ctx context.Context) Share {
 	if s, ok := ctx.Value(shareKey{}).(Share); ok {
 		return s
@@ -62,23 +90,62 @@ func (g *gate) shareFor(ctx context.Context) Share {
 
 func (g *gate) send(ctx context.Context, r request) (answer, error) {
 	share := g.shareFor(ctx)
-	count, refused, err := g.meter(ctx, share, r)
-	if err != nil {
-		return answer{}, err
+	account := ""
+	if g.meter.resolve != nil {
+		var err error
+		if account, err = g.meter.resolve(ctx, r); err != nil {
+			return answer{}, err
+		}
 	}
-	if err := g.budget.Spend(ctx, g.display, r.zone, count); err != nil {
-		return answer{}, err
+	// Plan, check and count with the lane held. Where only pacing stands in
+	// the way, let the lane go while waiting, so other domains' requests (the
+	// keeper's withdrawals, DNS-01) aren't held behind this one, then take it
+	// again and plan from scratch: nothing is counted or sent meanwhile.
+	var release func()
+	var refused []string
+	for {
+		var err error
+		if release, err = takeLane(ctx, g.meter.lane); err != nil {
+			return answer{}, err
+		}
+		wait, err := g.budget.spendPlan(ctx, g.display, r.zone, func(ctx context.Context, tx *store.Tx) ([]store.QuotaLimit, error) {
+			count, held, err := g.meter.plan(ctx, tx, share, account, r)
+			refused = held
+			return count, err
+		})
+		if err != nil {
+			release()
+			return answer{}, err
+		}
+		if wait == 0 {
+			break
+		}
+		release()
+		if err := pause(ctx, wait); err != nil {
+			return answer{}, err
+		}
 	}
-	a, err := g.http.do(context.WithValue(ctx, gateMark{}, true), r.method, r.path, r.body)
+	defer release()
+	limited := false
+	var after time.Duration
+	a, err := g.http.do(context.WithValue(ctx, gateMark{}, true), r.method, r.path, r.body, func(status int, h http.Header) error {
+		if status != http.StatusTooManyRequests {
+			return nil
+		}
+		limited, after = true, retryAfter(h)
+		return g.budget.Refused(ctx, refused, after)
+	})
+	if limited {
+		// The hold is kept, or saying it couldn't be is the error, whatever the body.
+		if err != nil && !errors.Is(err, errBodyCut) {
+			return a, err
+		}
+		return a, &BudgetError{Provider: g.display, Zone: r.zone, Until: time.Now().Add(after), Refused: true}
+	}
 	if err != nil {
 		return a, err
 	}
-	switch a.status {
-	case http.StatusTooManyRequests:
-		after := a.retryAfter()
-		g.budget.Refused(ctx, refused, after)
-		return a, &BudgetError{Provider: g.display, Zone: r.zone, Until: time.Now().Add(max(after, time.Second)), Refused: true}
-	case http.StatusUnauthorized:
+	if a.status == http.StatusUnauthorized {
 		return a, fmt.Errorf("%s doesn't take this token. Make a new one and paste it: %w", g.display, ErrBadToken)
 	}
 	return a, nil

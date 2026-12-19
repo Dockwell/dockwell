@@ -81,6 +81,17 @@ func (s *Server) Seed(line string) error {
 	s.records[k] = append(s.records[k], rr)
 	return nil
 }
+
+// SetTTL changes an RRset's TTL as an owner would at the server, outside any
+// update Dockwell sends.
+func (s *Server) SetTTL(name string, typ uint16, ttl uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, rr := range s.records[key{strings.ToLower(dns.Fqdn(name)), typ}] {
+		rr.Header().Ttl = ttl
+	}
+}
+
 func of(rr dns.RR) key { return key{strings.ToLower(rr.Header().Name), rr.Header().Rrtype} }
 
 // ServeDNS answers signed queries and applies conditional updates.
