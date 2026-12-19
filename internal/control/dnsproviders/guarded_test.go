@@ -181,6 +181,8 @@ func checkServer(t *testing.T, c *RFC2136) {
 	if _, err := bad.Zones(ctx); err == nil {
 		t.Fatal("not authoritative")
 	}
+	t.Run("wildcard TXT", func(t *testing.T) { wildcardTXT(t, c, z) })
+	t.Run("wildcard CNAME", func(t *testing.T) { wildcardCNAME(t, c, z) })
 	wildcardPublish(t, c, z)
 	conformance(t, c, z)
 	interruptedCreate(t, c, z)
@@ -264,8 +266,15 @@ func TestRFC2136Fake(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer primary.Close()
-	if err := primary.Seed("*.wild." + testZone + ". 60 IN A 192.0.2.99"); err != nil {
-		t.Fatal(err)
+	for _, rr := range []string{
+		"*.wild." + testZone + ". 60 IN A 192.0.2.99",
+		"*." + testZone + `. 60 IN TXT "fallback"`,
+		"*.alias." + testZone + ". 60 IN CNAME target.example.net.",
+		"owned.alias." + testZone + ". 60 IN CNAME target.example.net.",
+	} {
+		if err := primary.Seed(rr); err != nil {
+			t.Fatal(err)
+		}
 	}
 	c := testRFC(t, primary.Addr)
 	checkServer(t, c)
@@ -355,6 +364,7 @@ func TestGuardedUncertainSetWaitsForOwner(t *testing.T) {
 	r := store.CloudflareRecord{Provider: "primary", ProviderKind: "rfc2136", ZoneID: z.ID, Zone: z.Name, Name: "www." + testZone, Type: "A", Content: "192.0.2.11", TTL: 60, RouteID: "route", CreatedAt: time.Now()}
 	id := Receipt(r)
 	r.ID = id.Key()
+	fresh := r
 	j := Journal{DB: db, API: cutOff{api, false}, Zone: z, Provider: r.Provider}
 	run := func(goal string) error { return j.Run(ctx, []dnswork.Intent{{Row: r, Goal: goal}}) }
 	if err := run(dnswork.Publish); !errors.Is(err, context.DeadlineExceeded) {
@@ -393,6 +403,12 @@ func TestGuardedUncertainSetWaitsForOwner(t *testing.T) {
 	}
 	if err := read(); err != nil || r.State != store.DNSUnsure || r.CreateNonce == "" {
 		t.Fatal(r, err)
+	}
+	// A plan made before the interrupted create has no nonce for its marker.
+	for _, goal := range []string{dnswork.Publish, dnswork.Remove} {
+		if err := j.Run(ctx, []dnswork.Intent{{Row: fresh, Goal: goal}}); !errors.Is(err, ErrUnsure) {
+			t.Errorf("fresh %s: %v", goal, err)
+		}
 	}
 	for _, goal := range []string{dnswork.Publish, dnswork.Withdraw, dnswork.Recheck} {
 		if err := run(goal); !errors.Is(err, ErrUnsure) {
@@ -647,4 +663,79 @@ func TestGuardedRetryAndLateMarker(t *testing.T) {
 			}
 		})
 	}
+}
+
+func wildcardTXT(t *testing.T, api Guarded, z Zone) {
+	t.Helper()
+	ctx := t.Context()
+	db, _ := storetest.Open(t, store.SQLite)
+	j := Journal{DB: db, API: api, Zone: z, Provider: "primary"}
+	row := store.CloudflareRecord{Provider: j.Provider, ProviderKind: "rfc2136", ZoneID: z.ID, Zone: z.Name, Name: "_acme-challenge." + z.Name, Type: "TXT", Content: "proof", TTL: 60, RouteID: "dns-01:proof", CreatedAt: time.Now()}
+	row.ID = Receipt(row).Key()
+	run := func(goal string) error { return j.Run(ctx, []dnswork.Intent{{Row: row, Goal: goal}}) }
+	check := func(name, want string) {
+		t.Helper()
+		s, err := api.Read(ctx, z, name, "TXT")
+		if err != nil || !slices.Equal(s.Values, []string{want}) {
+			t.Fatalf("%s TXT: %+v %v", name, s, err)
+		}
+	}
+	check(row.Name, "fallback")
+	if err := run(dnswork.Publish); err != nil {
+		t.Fatal(err)
+	}
+	check(row.Name, "proof")
+	if err := run(dnswork.Remove); err != nil {
+		t.Fatal(err)
+	}
+	check(row.Name, "fallback")
+	check("*."+z.Name, "fallback")
+
+	// A lost create with neither value nor marker must retire after the window.
+	j.API = cutOff{api, false}
+	if err := run(dnswork.Publish); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if err := db.Update(ctx, func(tx *store.Tx) error {
+		var err error
+		row, err = tx.CloudflareRecordByID(ctx, row.ID)
+		if err != nil {
+			return err
+		}
+		past := time.Now().Add(-3 * time.Minute)
+		row.AttemptUntil = &past
+		return tx.PutCloudflareRecord(ctx, row)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	j.API = api
+	m := marker(row)
+	if proof, err := api.Read(ctx, z, m.Name, m.Type); err != nil || len(proof.Values) != 0 {
+		t.Fatalf("absent marker: %+v %v", proof, err)
+	}
+	if err := run(dnswork.Inspect); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.View(ctx, func(tx *store.Tx) error { _, e := tx.CloudflareRecordByID(ctx, row.ID); return e }); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("phantom marker held the receipt: %v", err)
+	}
+}
+
+func wildcardCNAME(t *testing.T, api Guarded, z Zone) {
+	t.Helper()
+	ctx := t.Context()
+	name := "owned.alias." + z.Name
+	check := func() {
+		t.Helper()
+		live, err := api.Read(ctx, z, name, "CNAME")
+		if err != nil || !live.PossibleWildcard || !slices.Equal(live.Values, []string{"target.example.net"}) {
+			t.Fatal(live, err)
+		}
+	}
+	check()
+	id := Identity{Kind: "rfc2136", ZoneID: z.ID, Name: name, Type: "A", Value: "192.0.2.81", TTL: 60}
+	if _, err := api.Create(ctx, z, id, setKey(id)); !errors.Is(err, ErrRRSetChanged) || !strings.Contains(err.Error(), "CNAME") || !strings.Contains(err.Error(), name) {
+		t.Fatalf("CNAME refusal: %v", err)
+	}
+	check()
 }

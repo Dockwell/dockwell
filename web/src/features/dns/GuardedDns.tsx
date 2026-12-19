@@ -10,6 +10,8 @@ import { useState } from "react";
 import { sentence } from "../../lib/errors";
 import { useMay } from "../auth/may";
 import { withStepUpIfAsked } from "../auth/stepUp";
+import { publicAddressOf } from "../servers/network";
+import { useFleet } from "../servers/useFleet";
 
 export function DnsRestoreHold({ held, refresh }: { held: boolean; refresh: () => void }) {
   const { t } = useLingui();
@@ -126,6 +128,9 @@ export function GuardedIssues({
 
 export function Policies({ zones, keyName }: { zones: string[]; keyName: string }) {
   const { t } = useLingui();
+  const fleet = useFleet();
+  const control = fleet.status === "connecting" ? undefined : fleet.servers.find((s) => s.controlServer);
+  const address = control && publicAddressOf(control);
   const key = keyName.replace(/\.$/, "");
   if (!/^[a-zA-Z0-9_.-]+$/.test(key) || !zones.length || zones.some((z) => !/^[a-zA-Z0-9.-]+$/.test(z))) return null;
   const bind = zones.map((z) => `// ${z}\nupdate-policy { grant ${key}. subdomain ${z}. A AAAA TXT; };`).join("\n");
@@ -133,7 +138,7 @@ export function Policies({ zones, keyName }: { zones: string[]; keyName: string 
   const pdns = [
     "# pdns.conf",
     "dnsupdate=yes",
-    "allow-dnsupdate-from=192.0.2.1",
+    `allow-dnsupdate-from=${address || "192.0.2.1"}`,
     "",
     "# Shell",
     ...zones.map((z) => `pdnsutil set-meta ${z} TSIG-ALLOW-DNSUPDATE ${key}`),
@@ -149,10 +154,13 @@ export function Policies({ zones, keyName }: { zones: string[]; keyName: string 
         <CopyButton text={pdns} label={t`Copy PowerDNS policy`} copiedLabel={t`Copied`} />
       </div>
       <p className="dns-sheet-said">
-        <Trans>
-          PowerDNS can't restrict a key by record type. Replace 192.0.2.1 with the control server's address in
-          pdns.conf.
-        </Trans>
+        <Trans>PowerDNS can't restrict a key by record type.</Trans>
+        {!address ? (
+          <>
+            {" "}
+            <Trans>Replace 192.0.2.1 with the control server's address in pdns.conf.</Trans>
+          </>
+        ) : null}
       </p>
     </>
   );

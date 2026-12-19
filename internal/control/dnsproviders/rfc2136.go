@@ -139,11 +139,16 @@ func (c *RFC2136) Zones(ctx context.Context) ([]Zone, error) {
 // Read returns the signed primary answer for one name and type.
 func (c *RFC2136) Read(ctx context.Context, z Zone, name, typ string) (RRSet, error) {
 	s, err := c.read(ctx, z, name, typ)
-	if err != nil || len(s.Values) == 0 || name == z.Name || strings.HasPrefix(name, "*.") || typ == "TXT" {
+	if err != nil || len(s.Values) == 0 || name == z.Name || strings.HasPrefix(name, "*.") {
 		return s, err
 	}
 	match, err := c.matchesSibling(ctx, z, s)
 	s.PossibleWildcard = match
+	// A synthesized answer at a random marker name is no proof of a create.
+	if match && typ == "TXT" && strings.HasPrefix(name, markerPrefix) {
+		s.Values = nil
+		s.TTL = 0
+	}
 	return s, err
 }
 
@@ -364,15 +369,27 @@ func (c *RFC2136) Apply(ctx context.Context, z Zone, changes []Change) error {
 	case dns.RcodeNXRrset, dns.RcodeYXRrset, dns.RcodeYXDomain, dns.RcodeNameError:
 		for idx := range changes {
 			ch := changes[idx]
-			if ch.Operation == AddValue && ch.Expect.PossibleWildcard {
-				return fmt.Errorf("%s already has an explicit %s record or the set changed. Dockwell left the records alone. Check the exact name at the primary and plan again: %w", ch.Identity.Name, ch.Identity.Type, ErrRRSetChanged)
-			}
 			if ch.Operation != AddValue {
 				live, e := c.Read(ctx, z, ch.Identity.Name, ch.Identity.Type)
 				if e == nil && !live.Holds(ch.Identity) {
 					return ch.Identity.notOurs()
 				}
+				continue
 			}
+			typ := ch.Identity.Type
+			if !ch.Expect.PossibleWildcard {
+				if r.Rcode != dns.RcodeYXRrset {
+					continue
+				}
+				// An explicit CNAME identical to a wildcard can also
+				// fail the update's RRsetNotUsed prerequisite.
+				alias, e := c.Read(ctx, z, ch.Identity.Name, "CNAME")
+				if e != nil || !alias.PossibleWildcard {
+					continue
+				}
+				typ = "CNAME"
+			}
+			return fmt.Errorf("%s already has an explicit %s record or the set changed. Dockwell left the records alone. Check the exact name at the primary and plan again: %w", ch.Identity.Name, typ, ErrRRSetChanged)
 		}
 		return ErrRRSetChanged
 	default:

@@ -22695,11 +22695,14 @@ msgstr "{name} 的 {type} 记录 {value} 并非由 Dockwell 创建"
 msgid "Dockwell won't change the {type} record for {value} at {name}. Remove it at the primary if it isn't yours, or remove {domain} from Dockwell to leave it as it is."
 msgstr "Dockwell 不会更改 {name} 的 {type} 记录 {value}。若该记录不属于你，请在主服务器上删除它。若要保留原样，请从 Dockwell 移除 {domain}。"
 
-msgid "PowerDNS can't restrict a key by record type. Replace 192.0.2.1 with the control server's address in pdns.conf."
-msgstr "PowerDNS 无法按记录类型限制密钥权限。请将 pdns.conf 中的 192.0.2.1 替换为控制服务器的地址。"
+msgid "PowerDNS can't restrict a key by record type."
+msgstr "PowerDNS 无法按记录类型限制密钥权限。"
 
 msgid "RFC 2136 changes are paused after the restore"
 msgstr "恢复备份后已暂停 RFC 2136 更改"
+
+msgid "Replace 192.0.2.1 with the control server's address in pdns.conf."
+msgstr "请将 pdns.conf 中的 192.0.2.1 替换为控制服务器的地址。"
 
 msgid "Resume DNS work"
 msgstr "继续 DNS 工作"

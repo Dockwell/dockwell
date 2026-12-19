@@ -24,8 +24,10 @@ type Journal struct {
 	Changed  func(context.Context, store.CloudflareRecord)
 }
 
+const markerPrefix = "_dockwell-create-"
+
 func marker(r store.CloudflareRecord) Identity {
-	return Identity{Kind: r.ProviderKind, ZoneID: r.ZoneID, Name: "_dockwell-create-" + r.CreateNonce + "." + r.Zone, Type: "TXT", TTL: 60, Value: r.CreateNonce}
+	return Identity{Kind: r.ProviderKind, ZoneID: r.ZoneID, Name: markerPrefix + r.CreateNonce + "." + r.Zone, Type: "TXT", TTL: 60, Value: r.CreateNonce}
 }
 func setKey(id Identity) RRSet { return RRSet{Name: id.Name, Type: id.Type} }
 
@@ -66,6 +68,11 @@ func (j Journal) Run(ctx context.Context, intents []dnswork.Intent) error {
 		}
 		for idx := range attempts {
 			intent := attempts[idx]
+			// A plan made before the hold didn't lease the original marker.
+			// Only a caller carrying that nonce can reconcile the attempt.
+			if old := b.known[intent.Row.ID]; old.State == store.DNSUnsure && old.CreateNonce != intents[idx].Row.CreateNonce {
+				return ErrUnsure
+			}
 			if err := b.plan(ctx, intent); err != nil {
 				return err
 			}

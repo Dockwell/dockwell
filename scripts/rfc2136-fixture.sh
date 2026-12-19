@@ -13,6 +13,9 @@ $TTL 60
 @ IN NS ns
 ns IN A 192.0.2.53
 *.wild IN A 192.0.2.99
+* IN TXT "fallback"
+*.alias IN CNAME target.example.net.
+owned.alias IN CNAME target.example.net.
 ZONE
 cat >knot.conf <<EOF
 server:
@@ -54,7 +57,10 @@ INSERT INTO records(domain_id,name,type,content,ttl) VALUES
  (1,'guarded.example.org','SOA','ns.guarded.example.org hostmaster.guarded.example.org 1 600 60 86400 60',60),
  (1,'guarded.example.org','NS','ns.guarded.example.org',60),
  (1,'ns.guarded.example.org','A','192.0.2.53',60),
- (1,'*.wild.guarded.example.org','A','192.0.2.99',60);
+ (1,'*.wild.guarded.example.org','A','192.0.2.99',60),
+ (1,'*.guarded.example.org','TXT','"fallback"',60),
+ (1,'*.alias.guarded.example.org','CNAME','target.example.net',60),
+ (1,'owned.alias.guarded.example.org','CNAME','target.example.net',60);
 INSERT INTO tsigkeys(name,algorithm,secret) VALUES ('dockwell','hmac-sha256','$key');
 INSERT INTO domainmetadata(domain_id,kind,content) VALUES (1,'TSIG-ALLOW-DNSUPDATE','dockwell');
 EOF
