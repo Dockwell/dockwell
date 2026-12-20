@@ -486,12 +486,13 @@ func (e *Engine) projectOf(ctx context.Context, k *keyContext, env string) strin
 func (e *Engine) keyFor(ctx context.Context, k *keyContext, rt *resourcev1.Route, ref resource.Ref, server string) (*resource.Access, *Note, error) {
 	domain := rt.GetDomain()
 	project := e.projectOf(ctx, k, ref.Scope)
-	holder, names := server, []string{domain}
-	if rt.GetFleet().GetOwnerDns() {
-		holder = certificate.FleetHolder(domain)
-	} else if c, ok := certificate.Serving(k.shared, domain, project, server, e.controlServer, k.panels); ok {
-		holder, names = c.ID, c.Spec.GetDomains()
-	} else if rt.GetFleet() != nil {
+	names := []string{domain}
+	kind, holder, c := certificate.HolderOf(rt, k.shared, project, server, e.controlServer, k.panels)
+	switch kind {
+	case certificate.HolderOwnerFleet:
+	case certificate.HolderShared:
+		names = c.Spec.GetDomains()
+	case certificate.HolderFleet:
 		// Every server that serves a fleet route gets the one certificate the
 		// control plane gets for its domain (ADR 0120).
 		picked, tied := k.provingChoice(rt, project)
@@ -503,8 +504,7 @@ func (e *Engine) keyFor(ctx context.Context, k *keyContext, rt *resourcev1.Route
 			return nil, nil, fault.New(ErrInvalid, "%s is served from every server, so the control plane gets its certificate by DNS, once, for all of them, and no DNS provider proves it for its project. "+
 				"Have an admin connect its zone's DNS provider under Integrations, naming the project", domain)
 		}
-		holder = certificate.FleetHolder(domain)
-	} else {
+	default:
 		picked, tied := k.provingChoice(rt, project)
 		if picked == "" {
 			if len(tied) > 1 {

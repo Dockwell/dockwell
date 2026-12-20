@@ -510,6 +510,8 @@ type rawFleetStatus struct {
 	server string
 	ok     bool
 	res    *agentv1.FleetStatusResult
+	// at is when res was read, which a failed read leaves as it was.
+	at time.Time
 }
 
 type svcPlacementKey struct {
@@ -609,8 +611,8 @@ func (h *Handler) fetchRawStatuses(ctx context.Context, reporters []string) map[
 		wg.Go(func() {
 			cctx, cancel := context.WithTimeout(ctx, wait)
 			defer cancel()
-			st, err := h.Fleet.Status(cctx, s)
-			results[i] = &rawFleetStatus{server: s, ok: err == nil, res: st}
+			st := h.Fleet.CachedStatus(cctx, s)
+			results[i] = &rawFleetStatus{server: s, ok: st.Err == nil && st.Result != nil, res: st.Result, at: st.ReadAt}
 		})
 	}
 	wg.Wait()

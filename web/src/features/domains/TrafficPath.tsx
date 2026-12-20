@@ -67,6 +67,7 @@ import {
   useReplicaProblem,
   useServerProblem,
 } from "./replicaProblem";
+import { TraceRequest } from "./TraceRequest";
 import {
   shouldShowBatchNameservers,
   useBatchCancelBlockedNote,
@@ -548,6 +549,7 @@ export function TrafficPathSheet({
             <GuardedIssues entry={path.entry} domain={activeDomain} refresh={refresh} canCheck={mayMoveDns} />
           ) : null}
           <TrafficPathView path={path} refresh={refresh} dnsMoveActions={guarded ? undefined : dnsMoveActions} />
+          <TraceRequest key={activeDomain} domain={activeDomain} />
         </>
       ) : read.error ? (
         <Callout

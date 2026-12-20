@@ -119,7 +119,11 @@ func newFleetIngress(cfg Config) *fleetIngress {
 			return out
 		},
 	}
-	return &fleetIngress{keeper: keeper, records: records, changes: cfg.Changes, view: &fleetingress.View{Keeper: keeper, Records: records, Servers: hub.List}}
+	view := &fleetingress.View{Keeper: keeper, Records: records, Servers: hub.List}
+	// Traffic path, a trace and the Ingress tab ask each agent at most once per
+	// sampling period, however many people look (ADR 0144).
+	view.Statuses = &fleetingress.StatusCache{Fetch: view.Status}
+	return &fleetIngress{keeper: keeper, records: records, changes: cfg.Changes, view: view}
 }
 
 // useHealth has fleet ingress read how replicas are from the health handler.
@@ -255,9 +259,23 @@ func (f *fleetIngress) probeUpgrade(ctx context.Context, server, domain string, 
 
 func (f *fleetIngress) ownerDNS(cfg *Config) {
 	reader, agents := cfg.publisher.Delegation, cfg.Agents
-	o := &fleetingress.OwnerDNS{KeysConfirmed: revision.KeysConfirmed, Records: f.records, Servers: f.view.Servers, Read: func(ctx context.Context, domain string) (map[string]uint32, bool) {
-		return dnsproviders.ReadOwnerDNS(ctx, reader, domain)
-	}}
+	// One reading of a domain's public DNS at a time, shared by owner-kept
+	// records' checks and a trace, which starts one only through a reader that
+	// refuses private nameservers (ADR 0144, #1275).
+	reading := &fleetingress.PublicReading{
+		Read: func(ctx context.Context, domain string) (map[string]uint32, bool) {
+			return dnsproviders.ReadOwnerDNS(ctx, reader, domain)
+		},
+		Guarded: dnsproviders.DialsOnlyInternet,
+	}
+	f.view.Reading = reading
+	o := &fleetingress.OwnerDNS{
+		KeysConfirmed: revision.KeysConfirmed, Records: f.records, Servers: f.view.Servers,
+		Observe: func(ctx context.Context, domain string, fresh bool) (fleetingress.Reading, bool) {
+			r, outcome := reading.Scheduled(ctx, domain, fresh)
+			return r, outcome == fleetingress.Got
+		},
+	}
 	f.view.AnswersChallenges = func(id string) bool { s, ok := agents.Session(id); return ok && s.AnswersChallenges() }
 	f.view.Owner = o
 	if m := cfg.certificates; m != nil {

@@ -21975,6 +21975,7 @@ msgid "Used by {linked}. Disconnect or stop using it first"
 msgstr "正被 {linked} 使用，请先断开或停止使用"
 
 #. placeholder {0}: Number(d.connections)
+#. placeholder {0}: r.inFlight
 msgid "{0, plural, one {# connection} other {# connections}}"
 msgstr "{0, plural, other {# 个连接}}"
 
@@ -25660,6 +25661,9 @@ msgstr "此浏览器已离线，因此你的域名显示为未知。"
 msgid "This browser is offline, so your domains read Unknown. Last heard {ago}."
 msgstr "此浏览器已离线，因此你的域名显示为未知。上次收到消息是在{ago}。"
 
+msgid "Trace a request"
+msgstr "追踪一个请求"
+
 msgid "Until then, a domain doesn't lead to its app, and you can't add one here."
 msgstr "在此之前，域名无法跳转到它的应用，你也无法在这里添加域名。"
 
@@ -25947,6 +25951,341 @@ msgstr "经 Dockwell 的隧道"
 msgid "through {tunnel}"
 msgstr "经 {tunnel}"
 
+msgid "A shared certificate"
+msgstr "一张共享证书"
+
+msgid "A step fails."
+msgstr "有一步失败。"
+
+msgid "Add route"
+msgstr "添加路由"
+
+msgid "Another network holds its ingress network's addresses"
+msgstr "另一个网络占用了它入口网络的地址"
+
+msgid "Answers only listed addresses; other visitors get 403"
+msgstr "只应答列出的地址；其他访问者会得到 403"
+
+msgid "As read at {readAt}"
+msgstr "读取于 {readAt}"
+
+msgid "As {server} said at {saidAt}, over 30 s ago"
+msgstr "按 {server} 在 {saidAt} 所报，已超过 30 秒"
+
+msgid "Asks visitors to sign in first"
+msgstr "先要求访问者登录"
+
+msgid "At most {perMinute} requests a minute per visitor"
+msgstr "每位访问者每分钟最多 {perMinute} 个请求"
+
+msgid "Back to the replica that served a visitor, else the fewest connections"
+msgstr "发回之前为访客提供服务的副本，否则选连接最少的副本"
+
+msgid "Browsers may give up before they land."
+msgstr "浏览器可能在到达之前就放弃。"
+
+msgid "Can't tell from here: {list}."
+msgstr "从这里无法得知：{list}。"
+
+msgid "Certificate"
+msgstr "证书"
+
+msgid "Couldn't read DNS in time"
+msgstr "未能及时读取 DNS"
+
+msgid "DNS doesn't answer for {domain}."
+msgstr "DNS 没有为 {domain} 作出应答。"
+
+msgid "DNS doesn't point at {server} yet."
+msgstr "DNS 还没有指向 {server}。"
+
+msgid "DNS doesn't point {domain} at {server}."
+msgstr "DNS 没有把 {domain} 指向 {server}。"
+
+msgid "DNS sends {domain} to {address}, which isn't one of your servers."
+msgstr "DNS 把 {domain} 指向 {address}，它不是你的服务器。"
+
+msgid "DNS sends {domain} to {address}, {server}'s, which doesn't serve it."
+msgstr "DNS 把 {domain} 指向 {server} 的 {address}，而它不为该域名提供服务。"
+
+msgid "Dockwell can't tell what DNS says for {domain}."
+msgstr "Dockwell 无法确定 {domain} 的 DNS 结果。"
+
+msgid "Dockwell can't tell yet whether {server} serves {domain}."
+msgstr "Dockwell 还无法确定 {server} 是否为 {domain} 提供服务。"
+
+msgid "Dockwell hasn't read {domain}'s DNS yet."
+msgstr "Dockwell 还没有读取 {domain} 的 DNS。"
+
+msgid "Expires {day}"
+msgstr "{day} 到期"
+
+msgid "Fails"
+msgstr "失败"
+
+msgid "Goes through {servers}"
+msgstr "经过 {servers}"
+
+msgid "Goes through {servers} to {replicas}"
+msgstr "经过 {servers}，到达 {replicas}"
+
+msgid "Ingress server"
+msgstr "入口服务器"
+
+msgid "It looks every 5 s."
+msgstr "它每 5 秒检查一次。"
+
+msgid "It may still present the one before."
+msgstr "它可能仍在出示之前的证书。"
+
+msgid "It serves no visitors for it until it has it."
+msgstr "在拿到之前，它不为该域名服务任何访问者。"
+
+msgid "Its proxy isn't running"
+msgstr "它的代理没有运行"
+
+msgid "Its records are out of DNS until it does."
+msgstr "在它恢复之前，它的记录不在 DNS 中。"
+
+msgid "Key not taken yet"
+msgstr "密钥尚未取走"
+
+msgid "Key taken"
+msgstr "密钥已取走"
+
+msgid "Key waits for an admin"
+msgstr "密钥等待管理员确认"
+
+msgid "No certificate"
+msgstr "没有证书"
+
+msgid "No reading yet. Trace again after {after}."
+msgstr "还没有读取结果。请在 {after} 之后再次追踪。"
+
+msgid "No route of {domain} answers {path}."
+msgstr "{domain} 没有路由应答 {path}。"
+
+msgid "Not looked at yet"
+msgstr "尚未检查"
+
+msgctxt "a trace step worth knowing that fails nothing"
+msgid "Note"
+msgstr "提示"
+
+msgid "One certificate for every server"
+msgstr "所有服务器共用一张证书"
+
+msgid "Passes"
+msgstr "通过"
+
+msgid "Plain HTTP goes on to HTTPS first, with 308"
+msgstr "普通 HTTP 先以 308 转到 HTTPS"
+
+msgid "Redirects to {to} with {status}"
+msgstr "以 {status} 重定向到 {to}"
+
+msgid "Requests over a relay take longer."
+msgstr "经中继的请求耗时更长。"
+
+msgid "Shared certificate {sharedName}"
+msgstr "共享证书 {sharedName}"
+
+msgid "Some visitors' requests fail there. Remove it from {domain}'s DNS."
+msgstr "部分访问者的请求会在那里失败。请从 {domain} 的 DNS 中删除它。"
+
+msgid "Something else holds its ports 80 or 443"
+msgstr "其他程序占用了它的 80 或 443 端口"
+
+msgid "Still reading"
+msgstr "仍在读取"
+
+msgid "Still reading public DNS"
+msgstr "仍在读取公共 DNS"
+
+msgid "The fewest connections, in the same region first"
+msgstr "连接最少的副本，优先同一区域"
+
+msgid "The other steps are as Dockwell knows them."
+msgstr "其余各步是 Dockwell 已知的情况。"
+
+msgid "This uses DNS as read at {readAt}. Trace again after {after}."
+msgstr "这里用的是 {readAt} 读取的 DNS。请在 {after} 之后再次追踪。"
+
+msgid "Through {name} · {how}"
+msgstr "经由 {name} · {how}"
+
+msgid "To port {port} on its server"
+msgstr "到其服务器上的 {port} 端口"
+
+msgid "To {service} in {project} / {environment}"
+msgstr "到 {project} / {environment} 中的 {service}"
+
+msgid "Trace"
+msgstr "追踪"
+
+msgid "Trace again"
+msgstr "再次追踪"
+
+msgid "URL to trace"
+msgstr "要追踪的 URL"
+
+msgid "Uploaded for the route"
+msgstr "为该路由上传"
+
+msgid "Visitors DNS sends there fail until it does."
+msgstr "在它恢复之前，被 DNS 指向那里的访问者会失败。"
+
+msgid "Visitors DNS sends there fail until it's back, or until you remove its address from DNS."
+msgstr "被 DNS 指向那里的访问者会失败，直到它恢复，或你从 DNS 中删除它的地址。"
+
+msgid "Visitors DNS sends there fail until its records are out, within 30 s."
+msgstr "被 DNS 指向那里的访问者会失败，直到其记录在 30 秒内被移除。"
+
+msgid "Visitors can't find it."
+msgstr "访问者找不到它。"
+
+msgid "Visitors can't find it. Set its records."
+msgstr "访问者找不到它。请设置它的记录。"
+
+msgid "Visitors can't reach {domain} until it does."
+msgstr "在它恢复之前，访问者无法访问 {domain}。"
+
+msgid "Visitors can't reach {domain} until it's back."
+msgstr "在它恢复之前，访问者无法访问 {domain}。"
+
+msgid "Visitors don't reach it. Point {domain} at {address}."
+msgstr "访问者到达不了它。请把 {domain} 指向 {address}。"
+
+msgid "Visitors get a warning after it expires."
+msgstr "过期后访问者会看到警告。"
+
+msgid "Visitors get a warning until it is."
+msgstr "在签发之前，访问者会看到警告。"
+
+msgid "Visitors get the proxy's not-found page there."
+msgstr "访问者会在那里看到代理的未找到页面。"
+
+msgid "Visitors reach the other servers only."
+msgstr "访问者只能到达其他服务器。"
+
+msgid "Visitors reach the other servers only. Add {address} to {domain}'s DNS."
+msgstr "访问者只能到达其他服务器。请把 {address} 加入 {domain} 的 DNS。"
+
+msgid "Visitors sent there fail. Remove it from {domain}'s DNS."
+msgstr "被送到那里的访问者会失败。请从 {domain} 的 DNS 中删除它。"
+
+msgid "Visitors sent to {server} get 502."
+msgstr "被送到 {server} 的访问者会得到 502。"
+
+msgid "can't tell"
+msgstr "无法得知"
+
+msgid "fails"
+msgstr "失败"
+
+msgid "no route answers there"
+msgstr "那里没有路由应答"
+
+msgid "not followed: more than four redirects"
+msgstr "未继续：重定向超过四次"
+
+msgid "not followed: not one of your domains"
+msgstr "未继续：不是你的域名"
+
+msgid "on {affected} of {all} servers"
+msgstr "在 {all} 台服务器中的 {affected} 台上"
+
+msgid "on {server} itself"
+msgstr "就在 {server} 上"
+
+msgid "over the private network"
+msgstr "经私有网络"
+
+msgid "over the private network, IPv4"
+msgstr "经私有网络，IPv4"
+
+msgid "over the private network, IPv6"
+msgstr "经私有网络，IPv6"
+
+msgid "over the private network, by Tailscale"
+msgstr "经私有网络，通过 Tailscale"
+
+msgid "over the private network, by relay"
+msgstr "经私有网络，通过中继"
+
+msgid "passes"
+msgstr "通过"
+
+msgid "redirects to {to}"
+msgstr "重定向到 {to}"
+
+msgid "to {service}"
+msgstr "到 {service}"
+
+msgid "what DNS says now"
+msgstr "DNS 现在怎么说"
+
+msgid "what DNS says, as its servers disagree"
+msgstr "DNS 怎么说，因为它的服务器说法不一"
+
+msgid "what the app answers"
+msgstr "应用如何应答"
+
+msgid "what {server} reaches now"
+msgstr "{server} 现在能到达什么"
+
+msgid "what {server} reaches now, as it last said at {at}"
+msgstr "{server} 现在能到达什么（它最后一次报告于 {at}）"
+
+msgid "which certificate a server presents"
+msgstr "服务器出示的是哪张证书"
+
+msgid "which replica a request gets"
+msgstr "请求会到哪个副本"
+
+#. placeholder {0}: r.replicaCount
+msgid "{0, plural, one {# replica} other {# replicas}}"
+msgstr "{0, plural, other {# 个副本}}"
+
+msgid "{address} (not yours)"
+msgstr "{address}（不是你的）"
+
+msgid "{domain} redirects more than four times."
+msgstr "{domain} 重定向超过四次。"
+
+msgid "{domain}'s certificate expires soon and hasn't renewed."
+msgstr "{domain} 的证书即将过期，且尚未续期。"
+
+msgid "{domain}'s certificate isn't issued yet."
+msgstr "{domain} 的证书尚未签发。"
+
+msgid "{server} doesn't serve {domain}."
+msgstr "{server} 没有为 {domain} 提供服务。"
+
+msgid "{server} has no replica it can reach."
+msgstr "{server} 没有能到达的副本。"
+
+msgid "{server} hasn't said lately which replicas it reaches."
+msgstr "{server} 最近没有报告它能到达哪些副本。"
+
+msgid "{server} hasn't said which replicas it reaches"
+msgstr "{server} 还没有说明它能到达哪些副本"
+
+msgid "{server} hasn't taken {domain}'s current certificate yet."
+msgstr "{server} 还没有取走 {domain} 的当前证书。"
+
+msgid "{server} is down."
+msgstr "{server} 已宕机。"
+
+msgid "{server} is waiting for {domain}'s certificate."
+msgstr "{server} 正在等待 {domain} 的证书。"
+
+msgid "{server}'s own certificate"
+msgstr "{server} 自己的证书"
+
+msgid "{server}'s proxy gets it"
+msgstr "由 {server} 的代理获取"
+
 msgid "AAAA records follow the IPv4 check, as the control server has no IPv6"
 msgstr "由于控制服务器没有 IPv6，AAAA 记录跟随 IPv4 检查"
 
@@ -25961,9 +26300,6 @@ msgstr "请让安装管理员或拥有 {zone} 中所有项目权限的成员将�
 
 msgid "Ask an install admin to move the whole zone with its shared certificate."
 msgstr "请让安装管理员连同共享证书一起迁移整个区域。"
-
-msgid "Back to the replica that served a visitor, else the fewest connections"
-msgstr "发回之前为访客提供服务的副本，否则选连接最少的副本"
 
 msgid "Back · added when the move ends"
 msgstr "已恢复 · 迁移结束后加入"
@@ -26355,9 +26691,6 @@ msgstr "在 Dockwell 恢复直连 DNS 之前，流量仍由 Hetzner Cloud 入口
 
 msgid "The current certificate ends {ends}"
 msgstr "当前证书于 {ends} 到期"
-
-msgid "The fewest connections, in the same region first"
-msgstr "连接最少的副本，优先同一区域"
 
 msgid "The nameservers the registrar names don't answer for this domain"
 msgstr "域名注册商指定的域名服务器不响应此域名的查询"
@@ -28754,9 +29087,6 @@ msgstr "导入功能并非依据这个 1Panel 版本编写"
 
 msgid "Becomes"
 msgstr "将成为"
-
-msgid "Certificate"
-msgstr "证书"
 
 msgid "Couldn't read what 1Panel keeps"
 msgstr "无法读取 1Panel 保存的内容"

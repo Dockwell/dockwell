@@ -326,3 +326,40 @@ func Outside(names, zones []string) string {
 	}
 	return ""
 }
+
+// HolderKind is whose certificate a route proven by DNS takes on a server.
+type HolderKind int
+
+// The holders a route can take a certificate from, in the order HolderOf
+// decides them.
+const (
+	// HolderOwn is the server's own certificate, which names its routes.
+	HolderOwn HolderKind = iota
+	// HolderOwnerFleet is the fleet certificate of a domain whose records its
+	// owner keeps (ADR 0143).
+	HolderOwnerFleet
+	// HolderShared is a shared certificate an admin made that serves the name.
+	HolderShared
+	// HolderFleet is the one certificate the control plane gets for a fleet
+	// domain (ADR 0120).
+	HolderFleet
+)
+
+// HolderOf says whose certificate a route proven by DNS takes on server, and
+// the shared certificate where it's one: the rules a plan's key access follows
+// (revision's keyFor) and a trace shows (ADR 0144), in one place so the two
+// can't differ. The holder's ID is FleetHolder(domain) for both fleet kinds, the
+// shared certificate's ID, or server.
+func HolderOf(rt *resourcev1.Route, shared []Shared, project, server, control string, panels []string) (HolderKind, string, Shared) {
+	domain := rt.GetDomain()
+	if rt.GetFleet().GetOwnerDns() {
+		return HolderOwnerFleet, FleetHolder(domain), Shared{}
+	}
+	if c, ok := Serving(shared, domain, project, server, control, panels); ok {
+		return HolderShared, c.ID, c
+	}
+	if rt.GetFleet() != nil {
+		return HolderFleet, FleetHolder(domain), Shared{}
+	}
+	return HolderOwn, server, Shared{}
+}

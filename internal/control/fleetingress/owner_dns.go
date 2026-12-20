@@ -25,10 +25,14 @@ type OwnerDNS struct {
 	Records       *Records
 	Servers       func() []*dockwellv1.Server
 	Read          func(context.Context, string) (map[string]uint32, bool)
-	Certificate   func(context.Context, string) (*dockwellv1.TrafficCertificateRenewal, error)
-	Ready         func(string, string) bool
-	Refresh       func(context.Context, string, string)
-	locks         [32]sync.Mutex
+	// Observe, when set, reads in Read's place and says when the reading was
+	// taken, which Check stores. fresh is a certificate try's: never a finished
+	// reading (ADR 0143, "taken afresh for each try").
+	Observe     func(ctx context.Context, domain string, fresh bool) (Reading, bool)
+	Certificate func(context.Context, string) (*dockwellv1.TrafficCertificateRenewal, error)
+	Ready       func(string, string) bool
+	Refresh     func(context.Context, string, string)
+	locks       [32]sync.Mutex
 }
 
 // OwnerRoute groups all ingress placements for one name, including departures.
@@ -174,11 +178,12 @@ func (o *OwnerDNS) Check(ctx context.Context, r *OwnerRoute, reason CheckReason)
 	read := reason == CertificateTry || d.Checked == 0 || now.Sub(time.UnixMilli(d.Checked)) >= interval
 	var expired []string
 	if read {
-		seen, ok := o.Read(ctx, r.Domain)
+		seen, ok, at := o.observeDNS(ctx, r.Domain, reason == CertificateTry, now)
 		if ctx.Err() != nil {
 			return nil, nil, d, ctx.Err()
 		}
-		expired = observe(&d, assigned, r.Leaving, seen, ok, now)
+		// Stored at when the reading was taken, never when it was handed out.
+		expired = observe(&d, assigned, r.Leaving, seen, ok, at)
 	}
 	// A reconnect can identify a previously foreign address even between
 	// DNS reads. Losing the live assignment must never erase that link.
@@ -217,6 +222,23 @@ func (o *OwnerDNS) Check(ctx context.Context, r *OwnerRoute, reason CheckReason)
 		})
 	}
 	return path, renewal, d, err
+}
+
+// observeDNS reads a domain's public DNS, and when the reading was taken.
+func (o *OwnerDNS) observeDNS(ctx context.Context, domain string, fresh bool, now time.Time) (map[string]uint32, bool, time.Time) {
+	if o.Observe == nil {
+		seen, ok := o.Read(ctx, domain)
+		return seen, ok, now
+	}
+	r, got := o.Observe(ctx, domain, fresh)
+	if !got {
+		return map[string]uint32{}, false, now
+	}
+	at := r.At
+	if at.IsZero() {
+		at = now
+	}
+	return r.Addresses, r.Conclusive, at
 }
 
 func observe(d *store.OwnerDNS, assigned map[string]string, leaving map[string]bool, seen map[string]uint32, ok bool, now time.Time) []string {

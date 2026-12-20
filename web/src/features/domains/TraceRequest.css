@@ -1,0 +1,242 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* Trace a request, computed (ADR 0144): a URL, one line that says what fails and
+   how to put it right, then the steps a request takes on a spine, after
+   design/mocks/Domain-Traffic.dc.html's #trace. */
+.trace {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+/* Under a Traffic path, as far below it as its steps are from each other. */
+.traffic + .trace {
+  margin-top: var(--space-4);
+}
+
+/* In a sheet of its own the sheet is the frame. */
+.trace.is-bare {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.trace-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--ink);
+}
+
+.trace-form {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.trace-url {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.trace-error {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--critical);
+}
+
+.trace-out {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/* The one line, on the sunken surface the mock gives it. */
+.trace-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.trace-result.is-down {
+  background: var(--critical-soft);
+}
+
+.trace-consequence {
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.trace-action {
+  margin-inline-start: auto;
+}
+
+.trace-through {
+  align-self: flex-start;
+  max-width: 100%;
+}
+
+/* Each step on a spine: its mark, what it says, and how it stands. */
+.trace-steps {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.trace-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  column-gap: var(--space-3);
+  padding-bottom: var(--space-3);
+}
+
+.trace-step::before {
+  content: "";
+  position: absolute;
+  top: 28px;
+  bottom: 0;
+  left: 13px;
+  width: 2px;
+  background: var(--line);
+}
+
+.trace-step:last-child {
+  padding-bottom: 0;
+}
+
+.trace-step:last-child::before {
+  display: none;
+}
+
+.trace-mark {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  box-sizing: border-box;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  color: var(--ink-muted);
+  background: var(--surface);
+}
+
+.trace-step.is-healthy .trace-mark {
+  border-color: var(--cobalt);
+  color: var(--cobalt);
+}
+
+.trace-step.is-down .trace-mark {
+  border-color: var(--critical);
+  color: var(--critical);
+  background: var(--critical-soft);
+}
+
+.trace-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding-top: 4px;
+}
+
+.trace-step-title {
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 20px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.trace-step-title.is-mono,
+.trace-mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.trace-meta {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.trace-reason {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink);
+}
+
+.trace-hop {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.trace-state {
+  padding-top: 5px;
+}
+
+.trace-replicas {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A replica's name, then where it is, which wraps under it on a phone. */
+.trace-replicas > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-2);
+  min-width: 0;
+}
+
+.trace-unknowns {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--ink-muted);
+}
+
+/* On a phone the state moves under what the step says, so neither is squeezed. */
+@media (max-width: 720px) {
+  .trace-step {
+    grid-template-columns: 28px minmax(0, 1fr);
+  }
+
+  .trace-state {
+    grid-column: 2;
+    padding-top: var(--space-1);
+  }
+
+  .trace-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .trace-action {
+    margin-inline-start: 0;
+  }
+}

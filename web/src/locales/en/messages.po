@@ -21980,6 +21980,7 @@ msgid "Used by {linked}. Disconnect or stop using it first"
 msgstr "Used by {linked}. Disconnect or stop using it first"
 
 #. placeholder {0}: Number(d.connections)
+#. placeholder {0}: r.inFlight
 msgid "{0, plural, one {# connection} other {# connections}}"
 msgstr "{0, plural, one {# connection} other {# connections}}"
 
@@ -25665,6 +25666,9 @@ msgstr "This browser is offline, so your domains read Unknown."
 msgid "This browser is offline, so your domains read Unknown. Last heard {ago}."
 msgstr "This browser is offline, so your domains read Unknown. Last heard {ago}."
 
+msgid "Trace a request"
+msgstr "Trace a request"
+
 msgid "Until then, a domain doesn't lead to its app, and you can't add one here."
 msgstr "Until then, a domain doesn't lead to its app, and you can't add one here."
 
@@ -25952,6 +25956,341 @@ msgstr "through Dockwell's tunnel"
 msgid "through {tunnel}"
 msgstr "through {tunnel}"
 
+msgid "A shared certificate"
+msgstr "A shared certificate"
+
+msgid "A step fails."
+msgstr "A step fails."
+
+msgid "Add route"
+msgstr "Add route"
+
+msgid "Another network holds its ingress network's addresses"
+msgstr "Another network holds its ingress network's addresses"
+
+msgid "Answers only listed addresses; other visitors get 403"
+msgstr "Answers only listed addresses; other visitors get 403"
+
+msgid "As read at {readAt}"
+msgstr "As read at {readAt}"
+
+msgid "As {server} said at {saidAt}, over 30 s ago"
+msgstr "As {server} said at {saidAt}, over 30 s ago"
+
+msgid "Asks visitors to sign in first"
+msgstr "Asks visitors to sign in first"
+
+msgid "At most {perMinute} requests a minute per visitor"
+msgstr "At most {perMinute} requests a minute per visitor"
+
+msgid "Back to the replica that served a visitor, else the fewest connections"
+msgstr "Back to the replica that served a visitor, else the fewest connections"
+
+msgid "Browsers may give up before they land."
+msgstr "Browsers may give up before they land."
+
+msgid "Can't tell from here: {list}."
+msgstr "Can't tell from here: {list}."
+
+msgid "Certificate"
+msgstr "Certificate"
+
+msgid "Couldn't read DNS in time"
+msgstr "Couldn't read DNS in time"
+
+msgid "DNS doesn't answer for {domain}."
+msgstr "DNS doesn't answer for {domain}."
+
+msgid "DNS doesn't point at {server} yet."
+msgstr "DNS doesn't point at {server} yet."
+
+msgid "DNS doesn't point {domain} at {server}."
+msgstr "DNS doesn't point {domain} at {server}."
+
+msgid "DNS sends {domain} to {address}, which isn't one of your servers."
+msgstr "DNS sends {domain} to {address}, which isn't one of your servers."
+
+msgid "DNS sends {domain} to {address}, {server}'s, which doesn't serve it."
+msgstr "DNS sends {domain} to {address}, {server}'s, which doesn't serve it."
+
+msgid "Dockwell can't tell what DNS says for {domain}."
+msgstr "Dockwell can't tell what DNS says for {domain}."
+
+msgid "Dockwell can't tell yet whether {server} serves {domain}."
+msgstr "Dockwell can't tell yet whether {server} serves {domain}."
+
+msgid "Dockwell hasn't read {domain}'s DNS yet."
+msgstr "Dockwell hasn't read {domain}'s DNS yet."
+
+msgid "Expires {day}"
+msgstr "Expires {day}"
+
+msgid "Fails"
+msgstr "Fails"
+
+msgid "Goes through {servers}"
+msgstr "Goes through {servers}"
+
+msgid "Goes through {servers} to {replicas}"
+msgstr "Goes through {servers} to {replicas}"
+
+msgid "Ingress server"
+msgstr "Ingress server"
+
+msgid "It looks every 5 s."
+msgstr "It looks every 5 s."
+
+msgid "It may still present the one before."
+msgstr "It may still present the one before."
+
+msgid "It serves no visitors for it until it has it."
+msgstr "It serves no visitors for it until it has it."
+
+msgid "Its proxy isn't running"
+msgstr "Its proxy isn't running"
+
+msgid "Its records are out of DNS until it does."
+msgstr "Its records are out of DNS until it does."
+
+msgid "Key not taken yet"
+msgstr "Key not taken yet"
+
+msgid "Key taken"
+msgstr "Key taken"
+
+msgid "Key waits for an admin"
+msgstr "Key waits for an admin"
+
+msgid "No certificate"
+msgstr "No certificate"
+
+msgid "No reading yet. Trace again after {after}."
+msgstr "No reading yet. Trace again after {after}."
+
+msgid "No route of {domain} answers {path}."
+msgstr "No route of {domain} answers {path}."
+
+msgid "Not looked at yet"
+msgstr "Not looked at yet"
+
+msgctxt "a trace step worth knowing that fails nothing"
+msgid "Note"
+msgstr "Note"
+
+msgid "One certificate for every server"
+msgstr "One certificate for every server"
+
+msgid "Passes"
+msgstr "Passes"
+
+msgid "Plain HTTP goes on to HTTPS first, with 308"
+msgstr "Plain HTTP goes on to HTTPS first, with 308"
+
+msgid "Redirects to {to} with {status}"
+msgstr "Redirects to {to} with {status}"
+
+msgid "Requests over a relay take longer."
+msgstr "Requests over a relay take longer."
+
+msgid "Shared certificate {sharedName}"
+msgstr "Shared certificate {sharedName}"
+
+msgid "Some visitors' requests fail there. Remove it from {domain}'s DNS."
+msgstr "Some visitors' requests fail there. Remove it from {domain}'s DNS."
+
+msgid "Something else holds its ports 80 or 443"
+msgstr "Something else holds its ports 80 or 443"
+
+msgid "Still reading"
+msgstr "Still reading"
+
+msgid "Still reading public DNS"
+msgstr "Still reading public DNS"
+
+msgid "The fewest connections, in the same region first"
+msgstr "The fewest connections, in the same region first"
+
+msgid "The other steps are as Dockwell knows them."
+msgstr "The other steps are as Dockwell knows them."
+
+msgid "This uses DNS as read at {readAt}. Trace again after {after}."
+msgstr "This uses DNS as read at {readAt}. Trace again after {after}."
+
+msgid "Through {name} · {how}"
+msgstr "Through {name} · {how}"
+
+msgid "To port {port} on its server"
+msgstr "To port {port} on its server"
+
+msgid "To {service} in {project} / {environment}"
+msgstr "To {service} in {project} / {environment}"
+
+msgid "Trace"
+msgstr "Trace"
+
+msgid "Trace again"
+msgstr "Trace again"
+
+msgid "URL to trace"
+msgstr "URL to trace"
+
+msgid "Uploaded for the route"
+msgstr "Uploaded for the route"
+
+msgid "Visitors DNS sends there fail until it does."
+msgstr "Visitors DNS sends there fail until it does."
+
+msgid "Visitors DNS sends there fail until it's back, or until you remove its address from DNS."
+msgstr "Visitors DNS sends there fail until it's back, or until you remove its address from DNS."
+
+msgid "Visitors DNS sends there fail until its records are out, within 30 s."
+msgstr "Visitors DNS sends there fail until its records are out, within 30 s."
+
+msgid "Visitors can't find it."
+msgstr "Visitors can't find it."
+
+msgid "Visitors can't find it. Set its records."
+msgstr "Visitors can't find it. Set its records."
+
+msgid "Visitors can't reach {domain} until it does."
+msgstr "Visitors can't reach {domain} until it does."
+
+msgid "Visitors can't reach {domain} until it's back."
+msgstr "Visitors can't reach {domain} until it's back."
+
+msgid "Visitors don't reach it. Point {domain} at {address}."
+msgstr "Visitors don't reach it. Point {domain} at {address}."
+
+msgid "Visitors get a warning after it expires."
+msgstr "Visitors get a warning after it expires."
+
+msgid "Visitors get a warning until it is."
+msgstr "Visitors get a warning until it is."
+
+msgid "Visitors get the proxy's not-found page there."
+msgstr "Visitors get the proxy's not-found page there."
+
+msgid "Visitors reach the other servers only."
+msgstr "Visitors reach the other servers only."
+
+msgid "Visitors reach the other servers only. Add {address} to {domain}'s DNS."
+msgstr "Visitors reach the other servers only. Add {address} to {domain}'s DNS."
+
+msgid "Visitors sent there fail. Remove it from {domain}'s DNS."
+msgstr "Visitors sent there fail. Remove it from {domain}'s DNS."
+
+msgid "Visitors sent to {server} get 502."
+msgstr "Visitors sent to {server} get 502."
+
+msgid "can't tell"
+msgstr "can't tell"
+
+msgid "fails"
+msgstr "fails"
+
+msgid "no route answers there"
+msgstr "no route answers there"
+
+msgid "not followed: more than four redirects"
+msgstr "not followed: more than four redirects"
+
+msgid "not followed: not one of your domains"
+msgstr "not followed: not one of your domains"
+
+msgid "on {affected} of {all} servers"
+msgstr "on {affected} of {all} servers"
+
+msgid "on {server} itself"
+msgstr "on {server} itself"
+
+msgid "over the private network"
+msgstr "over the private network"
+
+msgid "over the private network, IPv4"
+msgstr "over the private network, IPv4"
+
+msgid "over the private network, IPv6"
+msgstr "over the private network, IPv6"
+
+msgid "over the private network, by Tailscale"
+msgstr "over the private network, by Tailscale"
+
+msgid "over the private network, by relay"
+msgstr "over the private network, by relay"
+
+msgid "passes"
+msgstr "passes"
+
+msgid "redirects to {to}"
+msgstr "redirects to {to}"
+
+msgid "to {service}"
+msgstr "to {service}"
+
+msgid "what DNS says now"
+msgstr "what DNS says now"
+
+msgid "what DNS says, as its servers disagree"
+msgstr "what DNS says, as its servers disagree"
+
+msgid "what the app answers"
+msgstr "what the app answers"
+
+msgid "what {server} reaches now"
+msgstr "what {server} reaches now"
+
+msgid "what {server} reaches now, as it last said at {at}"
+msgstr "what {server} reaches now, as it last said at {at}"
+
+msgid "which certificate a server presents"
+msgstr "which certificate a server presents"
+
+msgid "which replica a request gets"
+msgstr "which replica a request gets"
+
+#. placeholder {0}: r.replicaCount
+msgid "{0, plural, one {# replica} other {# replicas}}"
+msgstr "{0, plural, one {# replica} other {# replicas}}"
+
+msgid "{address} (not yours)"
+msgstr "{address} (not yours)"
+
+msgid "{domain} redirects more than four times."
+msgstr "{domain} redirects more than four times."
+
+msgid "{domain}'s certificate expires soon and hasn't renewed."
+msgstr "{domain}'s certificate expires soon and hasn't renewed."
+
+msgid "{domain}'s certificate isn't issued yet."
+msgstr "{domain}'s certificate isn't issued yet."
+
+msgid "{server} doesn't serve {domain}."
+msgstr "{server} doesn't serve {domain}."
+
+msgid "{server} has no replica it can reach."
+msgstr "{server} has no replica it can reach."
+
+msgid "{server} hasn't said lately which replicas it reaches."
+msgstr "{server} hasn't said lately which replicas it reaches."
+
+msgid "{server} hasn't said which replicas it reaches"
+msgstr "{server} hasn't said which replicas it reaches"
+
+msgid "{server} hasn't taken {domain}'s current certificate yet."
+msgstr "{server} hasn't taken {domain}'s current certificate yet."
+
+msgid "{server} is down."
+msgstr "{server} is down."
+
+msgid "{server} is waiting for {domain}'s certificate."
+msgstr "{server} is waiting for {domain}'s certificate."
+
+msgid "{server}'s own certificate"
+msgstr "{server}'s own certificate"
+
+msgid "{server}'s proxy gets it"
+msgstr "{server}'s proxy gets it"
+
 msgid "AAAA records follow the IPv4 check, as the control server has no IPv6"
 msgstr "AAAA records follow the IPv4 check, as the control server has no IPv6"
 
@@ -25966,9 +26305,6 @@ msgstr "Ask an install admin or someone with access to every project in {zone} t
 
 msgid "Ask an install admin to move the whole zone with its shared certificate."
 msgstr "Ask an install admin to move the whole zone with its shared certificate."
-
-msgid "Back to the replica that served a visitor, else the fewest connections"
-msgstr "Back to the replica that served a visitor, else the fewest connections"
 
 msgid "Back · added when the move ends"
 msgstr "Back · added when the move ends"
@@ -26360,9 +26696,6 @@ msgstr "The Hetzner Cloud entry still carries traffic until Dockwell restores di
 
 msgid "The current certificate ends {ends}"
 msgstr "The current certificate ends {ends}"
-
-msgid "The fewest connections, in the same region first"
-msgstr "The fewest connections, in the same region first"
 
 msgid "The nameservers the registrar names don't answer for this domain"
 msgstr "The nameservers the registrar names don't answer for this domain"
@@ -28759,9 +29092,6 @@ msgstr "A version of 1Panel this wasn't written from"
 
 msgid "Becomes"
 msgstr "Becomes"
-
-msgid "Certificate"
-msgstr "Certificate"
 
 msgid "Couldn't read what 1Panel keeps"
 msgstr "Couldn't read what 1Panel keeps"

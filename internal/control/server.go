@@ -974,6 +974,9 @@ func apiRoutes(cfg Config, ui http.Handler, ports *PublicPorts, hist *history.Re
 			domainHandler.Cloudflare = cfg.publisher
 		}
 		domainHandler.Lookup = cfg.DNSLookup
+		if cfg.mesh != nil {
+			domainHandler.MeshStatus = cfg.mesh.Status
+		}
 		if cfg.fleetIngress != nil {
 			domainHandler.Fleet = cfg.fleetIngress.view
 			if cfg.provision != nil {
