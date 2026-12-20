@@ -5,6 +5,8 @@ package fleetingress
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -224,5 +226,54 @@ func TestPublicReadingFreshTryOutwaitsAnOlderReading(t *testing.T) {
 	close(gate)
 	if o := <-done; o != Got || reads.Load() != 2 {
 		t.Fatalf("the try took the older reading: %v, %d reads", o, reads.Load())
+	}
+}
+
+// A name refused admission allocates nothing: 200 of them, then an hour, then one
+// admitted read, and the cache holds that one domain (#1282).
+func TestPublicReadingHoldsOnlyAdmittedNames(t *testing.T) {
+	clk := &clock{now: time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)}
+	p := &PublicReading{Now: clk.Now, Guarded: func() bool { return true }, Read: func(context.Context, string) (map[string]uint32, bool) {
+		return map[string]uint32{"192.0.2.1": 60}, true
+	}}
+	no := func() bool { return false }
+	for i := range 200 {
+		if _, o := p.Get(t.Context(), fmt.Sprintf("n%d.example.com", i), no); o != Refused {
+			t.Fatalf("name %d wasn't refused", i)
+		}
+	}
+	if n := p.Len(); n != 0 {
+		t.Fatalf("200 refused names hold %d entries", n)
+	}
+	p.Get(t.Context(), "kept.example.com", nil)
+	clk.add(time.Hour)
+	p.Get(t.Context(), "next.example.com", nil)
+	if n := p.Len(); n != 1 {
+		t.Fatalf("an hour later one read holds %d entries, want 1", n)
+	}
+}
+
+// The status cache holds the current fleet's servers alone: a read refused admission
+// keeps nothing new, and once server A is replaced by B, an admitted read of B drops A
+// (#1282).
+func TestStatusCacheHoldsTheCurrentFleet(t *testing.T) {
+	fleet := []string{"srv_a"}
+	var mu sync.Mutex
+	c := &StatusCache{
+		Fetch: func(context.Context, string) (*agentv1.FleetStatusResult, error) {
+			return &agentv1.FleetStatusResult{}, nil
+		},
+		Fleet: func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(fleet) },
+	}
+	c.Get(t.Context(), "srv_a")
+	if _, refused := c.Admitted(t.Context(), "srv_x", func() bool { return false }); !refused || c.Len() != 1 {
+		t.Fatalf("a refused read: refused %v, %d entries", refused, c.Len())
+	}
+	mu.Lock()
+	fleet = []string{"srv_b"}
+	mu.Unlock()
+	c.Get(t.Context(), "srv_b")
+	if c.Len() != 1 || c.Peek("srv_a").Result != nil {
+		t.Fatalf("A replaced by B still holds %d entries, A %v", c.Len(), c.Peek("srv_a").Result)
 	}
 }

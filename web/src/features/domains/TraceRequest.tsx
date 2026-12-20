@@ -42,7 +42,7 @@ import { type FormEvent, type ReactNode, type RefObject, useId, useRef, useState
 import { sentence } from "../../lib/errors";
 import { formatMoment } from "../../lib/format";
 import { AddDomainSheet } from "../apps/AddDomainSheet";
-import { useServices } from "../apps/useServices";
+import { usePlaces, useServices } from "../apps/useServices";
 import { useMay } from "../auth/may";
 import { useChangeSheet } from "../changes/ChangeSheet";
 import { UpgradeAgentLink, useMayUpgradeAgents } from "../servers/AgentUpdate";
@@ -252,7 +252,11 @@ function ResultLine({
   // Add route opens the sheet that adds a domain to the domain's own app, where the
   // caller may plan there: a domain whose routes all have paths takes one for the rest.
   const app = services?.find((x) => x.id === trace.serviceId);
-  const mayPlan = may(ChangeService.method.proposeChange, { environment: trace.environmentId }).allowed;
+  // Only once the environment is known, and the caller may plan there: before it
+  // resolves, may can only answer for wherever the caller develops.
+  const places = usePlaces();
+  const resolved = trace.environmentId !== "" && !places.isPending && places.place(trace.environmentId) !== undefined;
+  const mayPlan = resolved && may(ChangeService.method.proposeChange, { environment: trace.environmentId }).allowed;
   const addRoute =
     app && mayPlan ? (
       <>
@@ -269,7 +273,7 @@ function ResultLine({
     </Button>
   ) : null;
   const mode = trace.dnsMode;
-  const address = r.address;
+  const address = r.privateAddress ? t`a private address` : r.address;
   // Who keeps the records says how a DNS problem is put right: Dockwell does at a
   // provider, Traffic path shows it; records you keep, you copy and set.
   const copyRecords =
@@ -288,7 +292,11 @@ function ResultLine({
       break;
     }
     case TraceState.PENDING:
-      fact = t`Couldn't read DNS in time`;
+      // Worded by the step still waiting: DNS, or a server's word on its replicas.
+      fact =
+        r.step === TraceStepKind.DNS
+          ? t`Couldn't read DNS in time`
+          : t`${server} didn't say in time which replicas it reaches`;
       consequence = t`The other steps are as Dockwell knows them.`;
       break;
     case TraceState.UNKNOWN:
@@ -338,6 +346,12 @@ function ResultLine({
           fact: t`DNS sends ${domain} to ${address}, which isn't one of your servers.`,
           consequence: t`Some visitors' requests fail there. Remove it from ${domain}'s DNS.`,
           action: fixDns,
+        };
+      case TraceProblem.DNS_PROXY_DRIFT:
+        return {
+          fact: t`DNS answers ${domain} with ${address}, which isn't Cloudflare's.`,
+          consequence: t`Dockwell's records are proxied, so visitors sent there skip the proxy. Check ${domain}'s records at Cloudflare.`,
+          action: open,
         };
       case TraceProblem.DNS_NOT_INGRESS:
         return {
@@ -530,9 +544,10 @@ function DnsMeta({
   const { t } = useLingui();
   const lines: string[] = [];
   const addresses = step.addresses
-    .filter((a) => a.address)
+    .filter((a) => a.address || a.private)
     .map((a) => {
-      const address = a.address;
+      // A private address public DNS gives reaches an install admin alone.
+      const address = a.private ? t`a private address` : a.address;
       return a.serverName ? `${address} (${a.serverName})` : t`${address} (not yours)`;
     });
   if (addresses.length > 0) lines.push(addresses.join(" · "));

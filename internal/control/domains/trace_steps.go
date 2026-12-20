@@ -5,6 +5,7 @@ package domains
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"time"
 
@@ -12,14 +13,51 @@ import (
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/fleetingress"
+	"github.com/dockwell/dockwell/internal/ingress"
 	"github.com/dockwell/dockwell/internal/mesh"
+	"github.com/dockwell/dockwell/internal/netguard"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/certificate"
 	"github.com/dockwell/dockwell/internal/resource/route"
 )
 
 // ingressStep is whether a server serves the domain, as Traffic path says.
-func (t *tracer) ingressStep(srv *dockwellv1.Server, st fleetingress.Status, fleet bool, _ *tracedRoute) *dockwellv1.TraceStep {
+// isCloudflare says whether an address is Cloudflare's own.
+func isCloudflare(a netip.Addr) bool { return ingress.IsCloudflare(a) }
+
+// shown is an address as the caller may see it: a private one, which public DNS
+// can return, only to an install admin; "" to anyone else, said as "a private
+// address".
+func (t *tracer) shown(a string) string {
+	ip, err := netip.ParseAddr(a)
+	if t.admin || err != nil || netguard.ForbiddenAtDial(ip, netguard.Options{}) == "" {
+		return a
+	}
+	return ""
+}
+
+// standing is whether a server serves the domain at the address families the
+// DNS answer reaches it by, each judged on its own: a family that fails fails it;
+// one not looked at yet leaves it unknown. With none reached, as when DNS wasn't
+// read, its standing over every family.
+func (t *tracer) standing(id string, reached []netip.Addr) (healthy, known bool) {
+	if len(reached) == 0 {
+		return t.h.Fleet.Standing(id, t.domain)
+	}
+	healthy, known = true, true
+	for _, a := range reached {
+		h, k := t.h.Fleet.FamilyStanding(id, t.domain, familyOf(a))
+		switch {
+		case k && !h:
+			return false, true
+		case !k:
+			known = false
+		}
+	}
+	return healthy && known, known
+}
+
+func (t *tracer) ingressStep(srv *dockwellv1.Server, st fleetingress.Status, fleet bool, reached []netip.Addr) *dockwellv1.TraceStep {
 	step := &dockwellv1.TraceStep{Kind: dockwellv1.TraceStepKind_TRACE_STEP_KIND_INGRESS, State: dockwellv1.TraceState_TRACE_STATE_OK}
 	problem := func(tp dockwellv1.TrafficProblem, message string) {
 		step.State, step.Problem = dockwellv1.TraceState_TRACE_STATE_PROBLEM, dockwellv1.TraceProblem_TRACE_PROBLEM_INGRESS_NOT_SERVING
@@ -47,12 +85,15 @@ func (t *tracer) ingressStep(srv *dockwellv1.Server, st fleetingress.Status, fle
 				old = true
 			}
 		}
-		healthy, known := t.h.Fleet.Standing(srv.GetId(), t.domain)
+		healthy, known := t.standing(srv.GetId(), reached)
 		tp, message := ingressProblem(srv, old, st.Result.GetRemotesClosed(), known, healthy)
 		switch {
-		case tp == dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_REMOTES_CLOSED && (!known || healthy):
+		case tp == dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_REMOTES_CLOSED && known && healthy:
 			// It still serves, from its own replicas.
 			step.State, step.TrafficProblem = dockwellv1.TraceState_TRACE_STATE_NOTE, tp
+		case tp == dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_REMOTES_CLOSED && !known:
+			// Whether it still serves from its own replicas isn't known yet.
+			step.State, step.TrafficProblem = dockwellv1.TraceState_TRACE_STATE_UNKNOWN, tp
 		case tp != dockwellv1.TrafficProblem_TRAFFIC_PROBLEM_UNSPECIFIED:
 			problem(tp, message)
 		case !known:
@@ -303,7 +344,12 @@ func worst(steps []*dockwellv1.TraceStep) dockwellv1.TraceState {
 // result is the trace's one line: the first step that fails, in the order a
 // request takes them, with how many servers share it.
 func (t *tracer) result(out *dockwellv1.RequestTrace) *dockwellv1.TraceResult {
-	of := uint32(len(out.GetIngress())) //nolint:gosec // a fleet's servers
+	var of uint32
+	for _, ti := range out.GetIngress() {
+		if !t.judged || ti.GetReached() {
+			of++
+		}
+	}
 	kinds := []dockwellv1.TraceStepKind{
 		dockwellv1.TraceStepKind_TRACE_STEP_KIND_DNS, dockwellv1.TraceStepKind_TRACE_STEP_KIND_INGRESS,
 		dockwellv1.TraceStepKind_TRACE_STEP_KIND_CERTIFICATE, dockwellv1.TraceStepKind_TRACE_STEP_KIND_ROUTE,
@@ -317,13 +363,18 @@ func (t *tracer) result(out *dockwellv1.RequestTrace) *dockwellv1.TraceResult {
 				if s.GetKind() == kind && slices.Contains(states, s.GetState()) {
 					res := &dockwellv1.TraceResult{State: s.GetState(), Step: kind, Problem: s.GetProblem(), Of: of}
 					if kind == dockwellv1.TraceStepKind_TRACE_STEP_KIND_DNS {
-						res.Address, res.ServerName = t.dnsAddress, t.dnsServer
+						res.Address, res.ServerName = t.shown(t.dnsAddress), t.dnsServer
+						res.PrivateAddress = t.dnsAddress != "" && res.GetAddress() == ""
 					}
 					return res
 				}
 			}
 			var res *dockwellv1.TraceResult
 			for _, ti := range out.GetIngress() {
+				if t.judged && !ti.GetReached() {
+					// DNS sends no visitor there, so it fails nobody's request.
+					continue
+				}
 				for _, s := range ti.GetSteps() {
 					if s.GetKind() != kind || !slices.Contains(states, s.GetState()) {
 						continue
@@ -354,6 +405,9 @@ func (t *tracer) result(out *dockwellv1.RequestTrace) *dockwellv1.TraceResult {
 	res := &dockwellv1.TraceResult{State: dockwellv1.TraceState_TRACE_STATE_OK, Of: of}
 	replicas := map[string]bool{}
 	for _, ti := range out.GetIngress() {
+		if t.judged && !ti.GetReached() {
+			continue
+		}
 		for _, s := range ti.GetSteps() {
 			if s.GetKind() == dockwellv1.TraceStepKind_TRACE_STEP_KIND_INGRESS && rank(s.GetState()) <= rank(dockwellv1.TraceState_TRACE_STATE_NOTE) {
 				res.IngressCount++

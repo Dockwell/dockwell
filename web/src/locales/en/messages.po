@@ -25998,6 +25998,9 @@ msgstr "Certificate"
 msgid "Couldn't read DNS in time"
 msgstr "Couldn't read DNS in time"
 
+msgid "DNS answers {domain} with {address}, which isn't Cloudflare's."
+msgstr "DNS answers {domain} with {address}, which isn't Cloudflare's."
+
 msgid "DNS doesn't answer for {domain}."
 msgstr "DNS doesn't answer for {domain}."
 
@@ -26021,6 +26024,9 @@ msgstr "Dockwell can't tell yet whether {server} serves {domain}."
 
 msgid "Dockwell hasn't read {domain}'s DNS yet."
 msgstr "Dockwell hasn't read {domain}'s DNS yet."
+
+msgid "Dockwell's records are proxied, so visitors sent there skip the proxy. Check {domain}'s records at Cloudflare."
+msgstr "Dockwell's records are proxied, so visitors sent there skip the proxy. Check {domain}'s records at Cloudflare."
 
 msgid "Expires {day}"
 msgstr "Expires {day}"
@@ -26182,6 +26188,9 @@ msgstr "Visitors sent there fail. Remove it from {domain}'s DNS."
 msgid "Visitors sent to {server} get 502."
 msgstr "Visitors sent to {server} get 502."
 
+msgid "a private address"
+msgstr "a private address"
+
 msgid "can't tell"
 msgstr "can't tell"
 
@@ -26263,6 +26272,9 @@ msgstr "{domain}'s certificate expires soon and hasn't renewed."
 
 msgid "{domain}'s certificate isn't issued yet."
 msgstr "{domain}'s certificate isn't issued yet."
+
+msgid "{server} didn't say in time which replicas it reaches"
+msgstr "{server} didn't say in time which replicas it reaches"
 
 msgid "{server} doesn't serve {domain}."
 msgstr "{server} doesn't serve {domain}."

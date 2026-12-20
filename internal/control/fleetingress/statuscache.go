@@ -26,6 +26,9 @@ type StatusCache struct {
 	Fetch func(ctx context.Context, server string) (*agentv1.FleetStatusResult, error)
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
+	// Fleet lists the fleet's servers, by ID: each admitted read prunes the cache
+	// to them, so a server that left doesn't stay. Nil prunes nothing.
+	Fleet func() []string
 
 	mu      sync.Mutex
 	entries map[string]*statusEntry
@@ -83,27 +86,43 @@ func (c *StatusCache) Get(ctx context.Context, server string) Status {
 // admit first, under the lock that starts it, so a caller is charged only for a read
 // it starts. Refused, it gets the last status as it is, and true.
 func (c *StatusCache) Admitted(ctx context.Context, server string, admit func() bool) (Status, bool) {
+	// The fleet is read before c.mu, as nothing it calls may wait on the cache.
+	var fleet []string
+	if c.Fleet != nil {
+		fleet = c.Fleet()
+	}
 	c.mu.Lock()
 	if c.entries == nil {
 		c.entries = map[string]*statusEntry{}
 	}
 	e := c.entries[server]
-	if e == nil {
-		e = &statusEntry{}
-		c.entries[server] = e
-	}
-	if e.flight == nil && !e.tried.IsZero() && c.now().Sub(e.tried) < StatusFresh {
+	if e != nil && e.flight == nil && !e.tried.IsZero() && c.now().Sub(e.tried) < StatusFresh {
 		s := Status{Result: e.res, ReadAt: e.at, Err: e.err}
 		c.mu.Unlock()
 		return s, false
 	}
-	flight := e.flight
+	var flight chan struct{}
+	if e != nil {
+		flight = e.flight
+	}
 	if flight == nil && admit != nil && !admit() {
-		s := Status{Result: e.res, ReadAt: e.at, Err: e.err}
+		// Refused: nothing is started, and nothing new is kept.
+		var s Status
+		if e != nil {
+			s = Status{Result: e.res, ReadAt: e.at, Err: e.err}
+		}
 		c.mu.Unlock()
 		return s, true
 	}
 	if flight == nil {
+		// Admitted to read: the cache holds the fleet's servers alone, and this one.
+		if c.Fleet != nil {
+			c.keepLocked(append(fleet, server))
+		}
+		if e == nil {
+			e = &statusEntry{}
+			c.entries[server] = e
+		}
 		flight = make(chan struct{})
 		e.flight = flight
 		e.tried = c.now()
@@ -152,12 +171,17 @@ func (c *StatusCache) Peek(server string) Status {
 
 // Keep drops every server not in servers, as they left the fleet.
 func (c *StatusCache) Keep(servers []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.keepLocked(servers)
+}
+
+// keepLocked is Keep with c.mu held.
+func (c *StatusCache) keepLocked(servers []string) {
 	keep := make(map[string]bool, len(servers))
 	for _, s := range servers {
 		keep[s] = true
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	for id, e := range c.entries {
 		if !keep[id] && e.flight == nil {
 			delete(c.entries, id)
