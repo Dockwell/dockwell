@@ -175,7 +175,10 @@ var requestBound = map[string]bool{
 	// A trace is about the URL the request named, whose domain the handler checks the
 	// caller can read; what it names of other domains, certificates and addresses it
 	// filters itself (ADR 0144).
-	dockwellv1connect.DomainServiceTraceRequestProcedure:             true,
+	dockwellv1connect.DomainServiceTraceRequestProcedure: true,
+	// The Ingress tab is about the fleet's servers, narrowed and summed over the
+	// domains the caller can read by the handler itself (ADR 0144).
+	dockwellv1connect.DomainServiceListIngressProcedure:              true,
 	dockwellv1connect.DomainServicePlanTestAddressProcedure:          true,
 	dockwellv1connect.DomainServicePreviewTestAddressProcedure:       true,
 	dockwellv1connect.ComposeServiceListComposeTemplatesProcedure:    true,

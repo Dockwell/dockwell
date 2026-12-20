@@ -25781,6 +25781,87 @@ msgstr "{serving} of {0} serving"
 msgid "{withdrawn, plural, one {# record out} other {# records out}}"
 msgstr "{withdrawn, plural, one {# record out} other {# records out}}"
 
+msgid "Added once it can serve"
+msgstr "Added once it can serve"
+
+msgid "Another network holds its ingress network's addresses"
+msgstr "Another network holds its ingress network's addresses"
+
+msgid "As it said at {said}, over 30 s ago"
+msgstr "As it said at {said}, over 30 s ago"
+
+msgid "Can't read the ingress servers"
+msgstr "Can't read the ingress servers"
+
+msgid "Copy records"
+msgstr "Copy records"
+
+msgid "DNS at {count} providers"
+msgstr "DNS at {count} providers"
+
+msgid "DNS at {provider}"
+msgstr "DNS at {provider}"
+
+msgid "DNS you keep"
+msgstr "DNS you keep"
+
+msgid "Ingress servers"
+msgstr "Ingress servers"
+
+msgid "It hasn't said yet"
+msgstr "It hasn't said yet"
+
+msgid "Its proxy isn't running"
+msgstr "Its proxy isn't running"
+
+msgid "Leaving"
+msgstr "Leaving"
+
+msgid "No domain of yours is served from every server yet."
+msgstr "No domain of yours is served from every server yet."
+
+msgid "Not looked at yet"
+msgstr "Not looked at yet"
+
+msgid "Not serving"
+msgstr "Not serving"
+
+msgid "Reading the ingress servers"
+msgstr "Reading the ingress servers"
+
+msgid "Records copied"
+msgstr "Records copied"
+
+msgid "Send {server} the certificate"
+msgstr "Send {server} the certificate"
+
+msgid "Serving {serving} of {of}"
+msgstr "Serving {serving} of {of}"
+
+msgid "Share of connections, last 5 min"
+msgstr "Share of connections, last 5 min"
+
+msgid "Sites and ingress"
+msgstr "Sites and ingress"
+
+msgid "Something else holds its ports 80 or 443"
+msgstr "Something else holds its ports 80 or 443"
+
+msgid "Stops at {stops}"
+msgstr "Stops at {stops}"
+
+msgid "Turn on the private network"
+msgstr "Turn on the private network"
+
+msgid "{count, plural, one {# domain} other {# domains}}"
+msgstr "{count, plural, one {# domain} other {# domains}}"
+
+msgid "{serving} of {total} serving"
+msgstr "{serving} of {total} serving"
+
+msgid "{shared} of connections"
+msgstr "{shared} of connections"
+
 msgid "<0>{server}</0> has no working path to <1>{to}</1>"
 msgstr "<0>{server}</0> has no working path to <1>{to}</1>"
 
@@ -25814,9 +25895,6 @@ msgstr "{database} isn't running, so its name has no address"
 
 msgid "Address copied"
 msgstr "Address copied"
-
-msgid "Copy records"
-msgstr "Copy records"
 
 msgid "Copy {address}"
 msgstr "Copy {address}"
@@ -25871,12 +25949,6 @@ msgstr "Not yet seen"
 
 msgid "Public DNS"
 msgstr "Public DNS"
-
-msgid "Records copied"
-msgstr "Records copied"
-
-msgid "Send {server} the certificate"
-msgstr "Send {server} the certificate"
 
 msgid "Stale"
 msgstr "Stale"
@@ -25965,9 +26037,6 @@ msgstr "A step fails."
 msgid "Add route"
 msgstr "Add route"
 
-msgid "Another network holds its ingress network's addresses"
-msgstr "Another network holds its ingress network's addresses"
-
 msgid "Answers only listed addresses; other visitors get 403"
 msgstr "Answers only listed addresses; other visitors get 403"
 
@@ -26052,9 +26121,6 @@ msgstr "It may still present the one before."
 msgid "It serves no visitors for it until it has it."
 msgstr "It serves no visitors for it until it has it."
 
-msgid "Its proxy isn't running"
-msgstr "Its proxy isn't running"
-
 msgid "Its records are out of DNS until it does."
 msgstr "Its records are out of DNS until it does."
 
@@ -26075,9 +26141,6 @@ msgstr "No reading yet. Trace again after {after}."
 
 msgid "No route of {domain} answers {path}."
 msgstr "No route of {domain} answers {path}."
-
-msgid "Not looked at yet"
-msgstr "Not looked at yet"
 
 msgctxt "a trace step worth knowing that fails nothing"
 msgid "Note"
@@ -26103,9 +26166,6 @@ msgstr "Shared certificate {sharedName}"
 
 msgid "Some visitors' requests fail there. Remove it from {domain}'s DNS."
 msgstr "Some visitors' requests fail there. Remove it from {domain}'s DNS."
-
-msgid "Something else holds its ports 80 or 443"
-msgstr "Something else holds its ports 80 or 443"
 
 msgid "Still reading"
 msgstr "Still reading"
@@ -36484,9 +36544,6 @@ msgstr "{count, plural, one {# database} other {# databases}}"
 msgid "{count, plural, one {# domain on {where}} other {# domains on {where}}}"
 msgstr "{count, plural, one {# domain on {where}} other {# domains on {where}}}"
 
-msgid "{count, plural, one {# domain} other {# domains}}"
-msgstr "{count, plural, one {# domain} other {# domains}}"
-
 msgid "{count, plural, one {# project on {where}} other {# projects on {where}}}"
 msgstr "{count, plural, one {# project on {where}} other {# projects on {where}}}"
 
@@ -38928,9 +38985,6 @@ msgstr "Can't reach {host}"
 
 msgid "No domain"
 msgstr "No domain"
-
-msgid "Not serving"
-msgstr "Not serving"
 
 #. placeholder {0}: proxy.port
 msgid "Nothing listens on port {0}"

@@ -83,6 +83,9 @@ const (
 	// DomainServiceTraceRequestProcedure is the fully-qualified name of the DomainService's
 	// TraceRequest RPC.
 	DomainServiceTraceRequestProcedure = "/dockwell.v1.DomainService/TraceRequest"
+	// DomainServiceListIngressProcedure is the fully-qualified name of the DomainService's ListIngress
+	// RPC.
+	DomainServiceListIngressProcedure = "/dockwell.v1.DomainService/ListIngress"
 	// DomainServiceRenewCertificateProcedure is the fully-qualified name of the DomainService's
 	// RenewCertificate RPC.
 	DomainServiceRenewCertificateProcedure = "/dockwell.v1.DomainService/RenewCertificate"
@@ -179,6 +182,12 @@ type DomainServiceClient interface {
 	// must be a domain of a route the caller can read. See
 	// docs/adr/0144-trace-a-request-computed-and-the-ingress-tab.md.
 	TraceRequest(context.Context, *connect.Request[v1.TraceRequestRequest]) (*connect.Response[v1.TraceRequestResponse], error)
+	// ListIngress lists the fleet's ingress servers for the Ingress tab on
+	// Domains: each server's state over the fleet domains the caller can read,
+	// its share of their connections, its domains, and what it needs, as one
+	// action the caller may take. Shares are summed only over the caller's
+	// domains. See docs/adr/0144-trace-a-request-computed-and-the-ingress-tab.md.
+	ListIngress(context.Context, *connect.Request[v1.ListIngressRequest]) (*connect.Response[v1.ListIngressResponse], error)
 	// RenewCertificate requests an immediate certificate renewal for a domain,
 	// respecting certificate authority rate limits. Refuses when renewal is not
 	// yet due unless force is set, explaining why.
@@ -311,6 +320,13 @@ func NewDomainServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		listIngress: connect.NewClient[v1.ListIngressRequest, v1.ListIngressResponse](
+			httpClient,
+			baseURL+DomainServiceListIngressProcedure,
+			connect.WithSchema(domainServiceMethods.ByName("ListIngress")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 		renewCertificate: connect.NewClient[v1.RenewCertificateRequest, v1.RenewCertificateResponse](
 			httpClient,
 			baseURL+DomainServiceRenewCertificateProcedure,
@@ -350,6 +366,7 @@ type domainServiceClient struct {
 	getTrafficPath       *connect.Client[v1.GetTrafficPathRequest, v1.GetTrafficPathResponse]
 	listTrafficPaths     *connect.Client[v1.ListTrafficPathsRequest, v1.ListTrafficPathsResponse]
 	traceRequest         *connect.Client[v1.TraceRequestRequest, v1.TraceRequestResponse]
+	listIngress          *connect.Client[v1.ListIngressRequest, v1.ListIngressResponse]
 	renewCertificate     *connect.Client[v1.RenewCertificateRequest, v1.RenewCertificateResponse]
 	setCustomCertificate *connect.Client[v1.SetCustomCertificateRequest, v1.SetCustomCertificateResponse]
 	downloadCertificate  *connect.Client[v1.DownloadCertificateRequest, v1.DownloadCertificateResponse]
@@ -433,6 +450,11 @@ func (c *domainServiceClient) ListTrafficPaths(ctx context.Context, req *connect
 // TraceRequest calls dockwell.v1.DomainService.TraceRequest.
 func (c *domainServiceClient) TraceRequest(ctx context.Context, req *connect.Request[v1.TraceRequestRequest]) (*connect.Response[v1.TraceRequestResponse], error) {
 	return c.traceRequest.CallUnary(ctx, req)
+}
+
+// ListIngress calls dockwell.v1.DomainService.ListIngress.
+func (c *domainServiceClient) ListIngress(ctx context.Context, req *connect.Request[v1.ListIngressRequest]) (*connect.Response[v1.ListIngressResponse], error) {
+	return c.listIngress.CallUnary(ctx, req)
 }
 
 // RenewCertificate calls dockwell.v1.DomainService.RenewCertificate.
@@ -535,6 +557,12 @@ type DomainServiceHandler interface {
 	// must be a domain of a route the caller can read. See
 	// docs/adr/0144-trace-a-request-computed-and-the-ingress-tab.md.
 	TraceRequest(context.Context, *connect.Request[v1.TraceRequestRequest]) (*connect.Response[v1.TraceRequestResponse], error)
+	// ListIngress lists the fleet's ingress servers for the Ingress tab on
+	// Domains: each server's state over the fleet domains the caller can read,
+	// its share of their connections, its domains, and what it needs, as one
+	// action the caller may take. Shares are summed only over the caller's
+	// domains. See docs/adr/0144-trace-a-request-computed-and-the-ingress-tab.md.
+	ListIngress(context.Context, *connect.Request[v1.ListIngressRequest]) (*connect.Response[v1.ListIngressResponse], error)
 	// RenewCertificate requests an immediate certificate renewal for a domain,
 	// respecting certificate authority rate limits. Refuses when renewal is not
 	// yet due unless force is set, explaining why.
@@ -663,6 +691,13 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	domainServiceListIngressHandler := connect.NewUnaryHandler(
+		DomainServiceListIngressProcedure,
+		svc.ListIngress,
+		connect.WithSchema(domainServiceMethods.ByName("ListIngress")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	domainServiceRenewCertificateHandler := connect.NewUnaryHandler(
 		DomainServiceRenewCertificateProcedure,
 		svc.RenewCertificate,
@@ -715,6 +750,8 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 			domainServiceListTrafficPathsHandler.ServeHTTP(w, r)
 		case DomainServiceTraceRequestProcedure:
 			domainServiceTraceRequestHandler.ServeHTTP(w, r)
+		case DomainServiceListIngressProcedure:
+			domainServiceListIngressHandler.ServeHTTP(w, r)
 		case DomainServiceRenewCertificateProcedure:
 			domainServiceRenewCertificateHandler.ServeHTTP(w, r)
 		case DomainServiceSetCustomCertificateProcedure:
@@ -792,6 +829,10 @@ func (UnimplementedDomainServiceHandler) ListTrafficPaths(context.Context, *conn
 
 func (UnimplementedDomainServiceHandler) TraceRequest(context.Context, *connect.Request[v1.TraceRequestRequest]) (*connect.Response[v1.TraceRequestResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DomainService.TraceRequest is not implemented"))
+}
+
+func (UnimplementedDomainServiceHandler) ListIngress(context.Context, *connect.Request[v1.ListIngressRequest]) (*connect.Response[v1.ListIngressResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DomainService.ListIngress is not implemented"))
 }
 
 func (UnimplementedDomainServiceHandler) RenewCertificate(context.Context, *connect.Request[v1.RenewCertificateRequest]) (*connect.Response[v1.RenewCertificateResponse], error) {

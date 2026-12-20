@@ -209,6 +209,7 @@ DomainService.GetTrafficPath                         read         viewer     vie
 DomainService.ListCertificates                       read         viewer     viewer     named
 DomainService.ListDnsProviders                       read         viewer     viewer     named
 DomainService.ListDomains                            read         viewer     viewer     project
+DomainService.ListIngress                            read         viewer     viewer     project
 DomainService.ListSigninProviders                    read         viewer     viewer     named
 DomainService.ListTrafficPaths                       read         viewer     viewer     project
 DomainService.PlanDnsProviderMove                    plan         developer  developer  project

@@ -47,6 +47,7 @@ import { Route as ShellConnectionsIndexRouteImport } from './routes/_shell/conne
 import { Route as ShellConnectionsNameRouteImport } from './routes/_shell/connections.$name'
 import { Route as ShellDatabasesIndexRouteImport } from './routes/_shell/databases.index'
 import { Route as ShellDatabasesServiceIdRouteImport } from './routes/_shell/databases.$serviceId'
+import { Route as ShellDomainsIngressRouteImport } from './routes/_shell/domains_.ingress'
 import { Route as ShellProjectsIndexRouteImport } from './routes/_shell/projects.index'
 import { Route as ShellProjectsProjectIdRouteImport } from './routes/_shell/projects.$projectId'
 import { Route as ShellServersIndexRouteImport } from './routes/_shell/servers.index'
@@ -290,6 +291,11 @@ const ShellDatabasesIndexRoute = ShellDatabasesIndexRouteImport.update({
 const ShellDatabasesServiceIdRoute = ShellDatabasesServiceIdRouteImport.update({
   id: '/databases/$serviceId',
   path: '/databases/$serviceId',
+  getParentRoute: () => ShellRoute,
+} as any)
+const ShellDomainsIngressRoute = ShellDomainsIngressRouteImport.update({
+  id: '/domains_/ingress',
+  path: '/domains/ingress',
   getParentRoute: () => ShellRoute,
 } as any)
 const ShellProjectsIndexRoute = ShellProjectsIndexRouteImport.update({
@@ -707,6 +713,7 @@ export interface FileRoutesByFullPath {
   '/changes/$changeId': typeof ShellChangesChangeIdRoute
   '/connections/$name': typeof ShellConnectionsNameRoute
   '/databases/$serviceId': typeof ShellDatabasesServiceIdRouteWithChildren
+  '/domains/ingress': typeof ShellDomainsIngressRoute
   '/projects/$projectId': typeof ShellProjectsProjectIdRoute
   '/servers/docker': typeof ShellServersDockerRoute
   '/volumes/$volumeId': typeof ShellVolumesVolumeIdRoute
@@ -802,6 +809,7 @@ export interface FileRoutesByTo {
   '/catalog/sources': typeof ShellCatalogSourcesRoute
   '/changes/$changeId': typeof ShellChangesChangeIdRoute
   '/connections/$name': typeof ShellConnectionsNameRoute
+  '/domains/ingress': typeof ShellDomainsIngressRoute
   '/projects/$projectId': typeof ShellProjectsProjectIdRoute
   '/servers/docker': typeof ShellServersDockerRoute
   '/volumes/$volumeId': typeof ShellVolumesVolumeIdRoute
@@ -901,6 +909,7 @@ export interface FileRoutesById {
   '/_shell/changes/$changeId': typeof ShellChangesChangeIdRoute
   '/_shell/connections/$name': typeof ShellConnectionsNameRoute
   '/_shell/databases/$serviceId': typeof ShellDatabasesServiceIdRouteWithChildren
+  '/_shell/domains_/ingress': typeof ShellDomainsIngressRoute
   '/_shell/projects/$projectId': typeof ShellProjectsProjectIdRoute
   '/_shell/servers/docker': typeof ShellServersDockerRoute
   '/_shell/volumes/$volumeId': typeof ShellVolumesVolumeIdRoute
@@ -1000,6 +1009,7 @@ export interface FileRouteTypes {
     | '/changes/$changeId'
     | '/connections/$name'
     | '/databases/$serviceId'
+    | '/domains/ingress'
     | '/projects/$projectId'
     | '/servers/docker'
     | '/volumes/$volumeId'
@@ -1095,6 +1105,7 @@ export interface FileRouteTypes {
     | '/catalog/sources'
     | '/changes/$changeId'
     | '/connections/$name'
+    | '/domains/ingress'
     | '/projects/$projectId'
     | '/servers/docker'
     | '/volumes/$volumeId'
@@ -1193,6 +1204,7 @@ export interface FileRouteTypes {
     | '/_shell/changes/$changeId'
     | '/_shell/connections/$name'
     | '/_shell/databases/$serviceId'
+    | '/_shell/domains_/ingress'
     | '/_shell/projects/$projectId'
     | '/_shell/servers/docker'
     | '/_shell/volumes/$volumeId'
@@ -1523,6 +1535,13 @@ declare module '@tanstack/react-router' {
       path: '/databases/$serviceId'
       fullPath: '/databases/$serviceId'
       preLoaderRoute: typeof ShellDatabasesServiceIdRouteImport
+      parentRoute: typeof ShellRoute
+    }
+    '/_shell/domains_/ingress': {
+      id: '/_shell/domains_/ingress'
+      path: '/domains/ingress'
+      fullPath: '/domains/ingress'
+      preLoaderRoute: typeof ShellDomainsIngressRouteImport
       parentRoute: typeof ShellRoute
     }
     '/_shell/projects/': {
@@ -2096,6 +2115,7 @@ interface ShellRouteChildren {
   ShellChangesChangeIdRoute: typeof ShellChangesChangeIdRoute
   ShellConnectionsNameRoute: typeof ShellConnectionsNameRoute
   ShellDatabasesServiceIdRoute: typeof ShellDatabasesServiceIdRouteWithChildren
+  ShellDomainsIngressRoute: typeof ShellDomainsIngressRoute
   ShellProjectsProjectIdRoute: typeof ShellProjectsProjectIdRoute
   ShellServersDockerRoute: typeof ShellServersDockerRoute
   ShellVolumesVolumeIdRoute: typeof ShellVolumesVolumeIdRoute
@@ -2161,6 +2181,7 @@ const ShellRouteChildren: ShellRouteChildren = {
   ShellChangesChangeIdRoute: ShellChangesChangeIdRoute,
   ShellConnectionsNameRoute: ShellConnectionsNameRoute,
   ShellDatabasesServiceIdRoute: ShellDatabasesServiceIdRouteWithChildren,
+  ShellDomainsIngressRoute: ShellDomainsIngressRoute,
   ShellProjectsProjectIdRoute: ShellProjectsProjectIdRoute,
   ShellServersDockerRoute: ShellServersDockerRoute,
   ShellVolumesVolumeIdRoute: ShellVolumesVolumeIdRoute,

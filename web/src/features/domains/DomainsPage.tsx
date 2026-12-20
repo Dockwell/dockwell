@@ -105,6 +105,7 @@ import {
   ZoneMoveBatchesPanel,
 } from "./FleetServing";
 import { domainPlacement } from "./fleetLive";
+import { DomainsTabs, ingressCount } from "./IngressPage";
 import { ManageNameContext, PublishedCell, PublishedNote, ZonesContext } from "./Published";
 import { TraceSheet } from "./TraceRequest";
 import { TrafficPathSheet } from "./TrafficPath";
@@ -700,6 +701,7 @@ export function DomainsPage({
               ) : undefined
             }
           >
+            <DomainsTabs domains={all?.length} ingress={ingressCount(fleetPaths.paths)} />
             <section className={cx("apps-section", count > 0 && "has-filters")} aria-label={t`Domains`}>
               {count > 0 ? (
                 <div className="apps-filters">

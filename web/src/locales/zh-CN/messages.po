@@ -25776,6 +25776,87 @@ msgstr "{0} 台中有 {serving} 台在提供服务"
 msgid "{withdrawn, plural, one {# record out} other {# records out}}"
 msgstr "{withdrawn, plural, other {# 条记录已移出}}"
 
+msgid "Added once it can serve"
+msgstr "能提供服务后即加入"
+
+msgid "Another network holds its ingress network's addresses"
+msgstr "另一个网络占用了它入口网络的地址"
+
+msgid "As it said at {said}, over 30 s ago"
+msgstr "按它在 {said} 所报，已超过 30 秒"
+
+msgid "Can't read the ingress servers"
+msgstr "无法读取入口服务器"
+
+msgid "Copy records"
+msgstr "复制记录"
+
+msgid "DNS at {count} providers"
+msgstr "DNS 在 {count} 个服务商"
+
+msgid "DNS at {provider}"
+msgstr "DNS 在 {provider}"
+
+msgid "DNS you keep"
+msgstr "DNS 由你维护"
+
+msgid "Ingress servers"
+msgstr "入口服务器"
+
+msgid "It hasn't said yet"
+msgstr "它还没有报告"
+
+msgid "Its proxy isn't running"
+msgstr "它的代理没有运行"
+
+msgid "Leaving"
+msgstr "正在离开"
+
+msgid "No domain of yours is served from every server yet."
+msgstr "你还没有从所有服务器提供服务的域名。"
+
+msgid "Not looked at yet"
+msgstr "尚未检查"
+
+msgid "Not serving"
+msgstr "未在服务"
+
+msgid "Reading the ingress servers"
+msgstr "正在读取入口服务器"
+
+msgid "Records copied"
+msgstr "已复制记录"
+
+msgid "Send {server} the certificate"
+msgstr "向 {server} 发送证书"
+
+msgid "Serving {serving} of {of}"
+msgstr "在 {of} 个中为 {serving} 个提供服务"
+
+msgid "Share of connections, last 5 min"
+msgstr "连接占比，最近 5 分钟"
+
+msgid "Sites and ingress"
+msgstr "站点与入口"
+
+msgid "Something else holds its ports 80 or 443"
+msgstr "其他程序占用了它的 80 或 443 端口"
+
+msgid "Stops at {stops}"
+msgstr "于 {stops} 停止"
+
+msgid "Turn on the private network"
+msgstr "开启私有网络"
+
+msgid "{count, plural, one {# domain} other {# domains}}"
+msgstr "{count, plural, other {# 个域名}}"
+
+msgid "{serving} of {total} serving"
+msgstr "{total} 台中有 {serving} 台在服务"
+
+msgid "{shared} of connections"
+msgstr "占连接的 {shared}"
+
 msgid "<0>{server}</0> has no working path to <1>{to}</1>"
 msgstr "<0>{server}</0> 到 <1>{to}</1> 没有可用的路径"
 
@@ -25809,9 +25890,6 @@ msgstr "{database} 未在运行，因此其名称没有地址"
 
 msgid "Address copied"
 msgstr "已复制地址"
-
-msgid "Copy records"
-msgstr "复制记录"
 
 msgid "Copy {address}"
 msgstr "复制 {address}"
@@ -25866,12 +25944,6 @@ msgstr "尚未检测到"
 
 msgid "Public DNS"
 msgstr "公共 DNS"
-
-msgid "Records copied"
-msgstr "已复制记录"
-
-msgid "Send {server} the certificate"
-msgstr "向 {server} 发送证书"
 
 msgid "Stale"
 msgstr "记录已过时"
@@ -25960,9 +26032,6 @@ msgstr "有一步失败。"
 msgid "Add route"
 msgstr "添加路由"
 
-msgid "Another network holds its ingress network's addresses"
-msgstr "另一个网络占用了它入口网络的地址"
-
 msgid "Answers only listed addresses; other visitors get 403"
 msgstr "只应答列出的地址；其他访问者会得到 403"
 
@@ -26047,9 +26116,6 @@ msgstr "它可能仍在出示之前的证书。"
 msgid "It serves no visitors for it until it has it."
 msgstr "在拿到之前，它不为该域名服务任何访问者。"
 
-msgid "Its proxy isn't running"
-msgstr "它的代理没有运行"
-
 msgid "Its records are out of DNS until it does."
 msgstr "在它恢复之前，它的记录不在 DNS 中。"
 
@@ -26070,9 +26136,6 @@ msgstr "还没有读取结果。请在 {after} 之后再次追踪。"
 
 msgid "No route of {domain} answers {path}."
 msgstr "{domain} 没有路由应答 {path}。"
-
-msgid "Not looked at yet"
-msgstr "尚未检查"
 
 msgctxt "a trace step worth knowing that fails nothing"
 msgid "Note"
@@ -26098,9 +26161,6 @@ msgstr "共享证书 {sharedName}"
 
 msgid "Some visitors' requests fail there. Remove it from {domain}'s DNS."
 msgstr "部分访问者的请求会在那里失败。请从 {domain} 的 DNS 中删除它。"
-
-msgid "Something else holds its ports 80 or 443"
-msgstr "其他程序占用了它的 80 或 443 端口"
 
 msgid "Still reading"
 msgstr "仍在读取"
@@ -36479,9 +36539,6 @@ msgstr "{count, plural, other {# 个数据库}}"
 msgid "{count, plural, one {# domain on {where}} other {# domains on {where}}}"
 msgstr "{count, plural, other {{where} 上有 # 个域名}}"
 
-msgid "{count, plural, one {# domain} other {# domains}}"
-msgstr "{count, plural, other {# 个域名}}"
-
 msgid "{count, plural, one {# project on {where}} other {# projects on {where}}}"
 msgstr "{count, plural, other {{where} 上有 # 个项目}}"
 
@@ -38923,9 +38980,6 @@ msgstr "无法访问 {host}"
 
 msgid "No domain"
 msgstr "没有域名"
-
-msgid "Not serving"
-msgstr "未在服务"
 
 #. placeholder {0}: proxy.port
 msgid "Nothing listens on port {0}"
