@@ -24,7 +24,7 @@
 #
 # Both repositories run it through .github/workflows/catalog-proof.yml. It uses
 # throwaway data directories and removes what it made, so it never touches a real
-# install. It needs Docker, Go, git, curl, jq and openssl, and the ports the apps'
+# install. It needs Docker, Go, git, curl, jq, openssl and timeout, and the ports the apps'
 # entries suggest. SFTPGo also needs sshpass and OpenSSH's sftp and ssh-keyscan.
 # With E2E_ROOT set, as in CI, Dockwell runs as root through sudo, as it does on a
 # server.
@@ -33,6 +33,7 @@
 set -euo pipefail
 # Anything this starts asks nothing beyond this machine (DOCKWELL_TEST, ADR 0034).
 export DOCKWELL_TEST=1
+readonly apply_limit=600
 
 # It runs from a copy of itself that nothing else holds, made before any check runs,
 # and each check from a fresh copy of that, so a check that rewrites this file reaches
@@ -60,7 +61,7 @@ else
   copy=${2:?} dockwell=${3:?}
   shift 3
   trap 'chmod -R u+w "$copy"; rm -rf "${copy:?}"' EXIT
-  for tool in docker curl git go jq openssl; do
+  for tool in docker curl git go jq openssl timeout; do
     command -v "$tool" >/dev/null || {
       echo "catalog-e2e: $tool isn't installed, and the script needs it. Install it, such as with apt-get install $tool, then run it again" >&2
       exit 1
@@ -126,13 +127,18 @@ priv() { "${as_dockwell[@]}" "$@"; }
 
 cleanup() {
   local p
+  local docker_cleanup=(timeout --kill-after=1s 5s docker)
   for p in "${projects[@]}"; do
-    docker ps --all --quiet --filter "label=com.docker.compose.project=$p" | xargs --no-run-if-empty docker rm --force --volumes >/dev/null 2>&1 || true
-    docker volume ls --quiet --filter "label=com.docker.compose.project=$p" | xargs --no-run-if-empty docker volume rm --force >/dev/null 2>&1 || true
-    docker network ls --quiet --filter "label=com.docker.compose.project=$p" | xargs --no-run-if-empty docker network rm >/dev/null 2>&1 || true
+    "${docker_cleanup[@]}" ps --all --quiet --filter "label=com.docker.compose.project=$p" |
+      xargs --no-run-if-empty "${docker_cleanup[@]}" rm --force --volumes >/dev/null 2>&1 || true
+    "${docker_cleanup[@]}" volume ls --quiet --filter "label=com.docker.compose.project=$p" |
+      xargs --no-run-if-empty "${docker_cleanup[@]}" volume rm --force >/dev/null 2>&1 || true
+    "${docker_cleanup[@]}" network ls --quiet --filter "label=com.docker.compose.project=$p" |
+      xargs --no-run-if-empty "${docker_cleanup[@]}" network rm >/dev/null 2>&1 || true
   done
-  docker ps --all --quiet --filter label=dev.dockwell.volume-tool | xargs --no-run-if-empty docker rm --force >/dev/null 2>&1 || true
-  docker rm --force e2e-adminer-db >/dev/null 2>&1 || true
+  "${docker_cleanup[@]}" ps --all --quiet --filter label=dev.dockwell.volume-tool |
+    xargs --no-run-if-empty "${docker_cleanup[@]}" rm --force >/dev/null 2>&1 || true
+  "${docker_cleanup[@]}" rm --force e2e-adminer-db >/dev/null 2>&1 || true
   [[ -z "$pid" ]] || priv kill "$pid" 2>/dev/null || true
   wait 2>/dev/null || true
   chmod -R u+w "$work" "$copy" 2>/dev/null || true
@@ -150,10 +156,10 @@ fail() {
   [[ -z "$check_phase" ]] || exit 1
   if [[ -n "$project" ]]; then
     echo "--- what runs for it" >&2
-    docker ps --all --filter "label=com.docker.compose.project=$project" --format '{{.Names}} {{.Image}} {{.Status}}' >&2 || true
-    for c in $(docker ps --all --quiet --filter "label=com.docker.compose.project=$project" 2>/dev/null); do
-      echo "--- the log of $(docker inspect --format '{{.Name}}' "$c" 2>/dev/null)" >&2
-      docker logs --tail 40 "$c" >&2 2>&1 || true
+    timeout --kill-after=1s 5s docker ps --all --filter "label=com.docker.compose.project=$project" --format '{{.Names}} {{.Image}} {{.Status}}' >&2 || true
+    for c in $(timeout --kill-after=1s 5s docker ps --all --quiet --filter "label=com.docker.compose.project=$project" 2>/dev/null); do
+      echo "--- the log of $(timeout --kill-after=1s 5s docker inspect --format '{{.Name}}' "$c" 2>/dev/null)" >&2
+      timeout --kill-after=1s 5s docker logs --tail 40 "$c" >&2 2>&1 || true
     done
   fi
   echo "--- dockwell log, its last 200 lines" >&2
@@ -168,13 +174,15 @@ step() { echo "--- $*"; }
 # input_file, mode 0600, never as arguments, which ps shows and sudo logs (#745's
 # review, L2).
 dw() {
+  local command_limit=()
+  [[ -z "${dw_timeout:-}" ]] || command_limit=(timeout --kill-after=1s "$dw_timeout")
   if [[ -n "${input_file:-}" ]]; then
     # shellcheck disable=SC2016 # the inner shell reads its own arguments.
-    priv bash -c 'set -a && . "$1" && set +a && shift && exec "$@"' dw "$input_file" \
+    priv "${command_limit[@]}" bash -c 'set -a && . "$1" && set +a && shift && exec "$@"' dw "$input_file" \
       env DOCKWELL_DATA_DIR="$data" DOCKWELL_LOG_FORMAT=text "$bin" "$@"
     return
   fi
-  priv env DOCKWELL_DATA_DIR="$data" DOCKWELL_LOG_FORMAT=text "$bin" "$@"
+  priv "${command_limit[@]}" env DOCKWELL_DATA_DIR="$data" DOCKWELL_LOG_FORMAT=text "$bin" "$@"
 }
 # inputs_file writes the NAME=value pairs given_env_of holds into a fresh input_file,
 # mode 0600, or leaves none.
@@ -202,18 +210,20 @@ person_answer() {
   curl -sS --max-time 30 -D - -w '\n%{http_code}' --resolve "localhost:$dockwell_port:127.0.0.1" -H "Origin: http://localhost:$dockwell_port" -H 'Content-Type: application/json' \
     -H "Cookie: $(cat "$cookie")" -d "$2" "http://localhost:$dockwell_port/dockwell.v1.$1"
 }
-change_field() { dw changes get "$1" --json | jq -r ".change.$2"; }
+change_field() { dw_timeout=5 dw changes get "$1" --json | jq -r ".change.$2"; }
 # settles waits for a change to finish applying: it returns 0 once it's applied, and
 # 1 once it failed.
 settles() {
-  local state=""
-  for _ in $(seq 1200); do
-    state=$(change_field "$1" state) || state=""
-    [[ "$state" == CHANGE_STATE_APPLIED ]] && return 0
-    [[ "$state" == CHANGE_STATE_FAILED ]] && return 1
+  local status="" deadline=$((SECONDS + apply_limit))
+  while ((SECONDS < deadline)); do
+    status=$(change_field "$1" state) || status=""
+    [[ "$status" == CHANGE_STATE_APPLIED ]] && return 0
+    [[ "$status" == CHANGE_STATE_FAILED ]] && return 1
+    [[ "$status" != CHANGE_STATE_DISCARDED ]] || fail "$1 was discarded"
     sleep 0.5
   done
-  fail "$1 is $state after 10 min, want applied"
+  report_change "$(dw_timeout=5 dw changes get "$1" --json)"
+  fail "$1 is $status after $apply_limit s, want applied"
 }
 # try_apply applies a planned change: with the CLI's token when the plan lets one, and
 # as a person does in the panel when it destroys data or reaches the server,
@@ -232,11 +242,11 @@ quiet() {
 }
 try_apply() {
   local plan fingerprint answer proof said tries=0
-  plan=$(dw changes get "$1" --json) || fail "can't read $1"
+  plan=$(dw_timeout=5 dw changes get "$1" --json) || fail "can't read $1"
   if jq -e '.change.plan | (.destructive or .hostAccess) | not' <<<"$plan" >/dev/null; then
     # Refused as busy, the change stays planned: it's applied again once the other
     # ends, five times at most. Anything else fails as it did.
-    while ! said=$(dw changes apply "$1" --yes 2>&1 >/dev/null); do
+    while ! said=$(dw_timeout=$apply_limit dw changes apply "$1" --yes 2>&1 >/dev/null); do
       if [[ "$(change_field "$1" state)" == CHANGE_STATE_FAILED ]]; then
         # What the apply said is the failure's own words, which the check reads.
         printf '%s\n' "$said" >&2
@@ -247,7 +257,8 @@ try_apply() {
         quiet
         continue
       fi
-      fail "applying $1 failed: $said $(dw changes get "$1" --json)"
+      report_change "$(dw_timeout=5 dw changes get "$1" --json)"
+      fail "applying $1 failed: $said"
     done
     return 0
   fi
@@ -271,62 +282,215 @@ try_apply() {
 # before fail could list them.
 change_logs() {
   local svc
-  for svc in $(dw changes get "$1" --json 2>/dev/null | jq -r '[.change.plan.resources[]? | select(.resource.kind == "service") | .resource.name] | unique | .[]' 2>/dev/null); do
+  for svc in $(dw_timeout=5 dw changes get "$1" --json 2>/dev/null | jq -r '[.change.plan.resources[]? | select(.resource.kind == "service") | .resource.name] | unique | .[]' 2>/dev/null); do
     echo "--- what $svc printed in $1" >&2
-    dw logs read "$svc" --project "$installed" --change-id "$1" --page-size 60 >&2 2>&1 || true
+    dw_timeout=5 dw logs read "$svc" --project "$installed" --change-id "$1" --page-size 60 >&2 2>&1 || true
   done
 }
-apply() { try_apply "$1" || { change_logs "$1"; fail "$1 failed: $(dw changes get "$1" --json)"; }; }
+apply() { try_apply "$1" || apply_failed "$1"; }
+
+# Apply diagnostics use the public change's step progress, without dumping its plan.
+report_change() {
+  if [[ -z "$1" ]]; then
+    echo "--- could not read the change" >&2
+    return
+  fi
+  jq -r '
+    def timestamp: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
+    .change
+    | (if .applyTime then
+        (.applyTime | timestamp) as $start
+        | (if .state == "CHANGE_STATE_APPLYING" then now
+           else ([.steps[]?.finishTime | select(. != null) | timestamp] | max) // now end)
+        | "apply took \(([0, (. - $start)] | max) | floor) s"
+       else "apply has no start time" end) as $elapsed
+    | "--- change \(.id) \(.state), \($elapsed): \(.summary // "")",
+      (if .error then "    \(.error)" else empty end),
+      (if .rolledBackBy then "    rollback \(.rolledBackBy): \(.rollbackStatus.state // "unknown")" else empty end),
+      (.steps // [] | to_entries[] | "    step \(.key + 1) \(.value.state) \(.value.resource.kind // "") \(.value.resource.name // ""): \(.value.message // "")\(if .value.detail then " (\(.value.detail))" else "" end)")' <<<"$1" >&2
+}
+
+change_failure() {
+  jq -r '
+    .change as $change
+    | ([.change.steps // [] | to_entries[] | select(.value.state == "STEP_STATE_FAILED")][0]) as $step
+    | if $step then
+        "\($change.id): the change failed at step \($step.key + 1) (\($step.value.resource.name // $step.value.action // "unnamed")): \($step.value.message // $change.error // "unknown error")\(if $step.value.detail then " (\($step.value.detail))" else "" end)"
+      elif $change.rolledBackBy then "\($change.id): the change was rolled back in \($change.rolledBackBy): \($change.error // "unknown error")"
+      elif $change.undoneBy then "\($change.id): the change was undone in \($change.undoneBy)"
+      else "\($change.id): the change failed: \($change.error // "unknown error")" end' <<<"$1"
+}
+
+apply_failed() {
+  local record
+  record=$(dw_timeout=5 dw changes get "$1" --json) || fail "could not read failed change $1"
+  report_change "$record"
+  change_logs "$1"
+  fail "$(change_failure "$record")"
+}
 # registry_trouble says a failed change failed on a registry, and nothing about the
 # image or the entry: a step of it comes down to "registry" (StepProgress.reason), a
 # registry that didn't answer a pull properly; or, as CI's pulls time out too, a step
 # says the server can't reach the registry, which the product leaves without a
 # reason, as that may be the server's own network.
 registry_trouble() {
-  dw changes get "$1" --json | jq -e '.change.steps // [] | any(.reason == "registry" or ((.message // "") | contains("can'"'"'t reach the registry")))' >/dev/null
+  jq -e '.change.steps // [] | any(.reason == "registry" or ((.message // "") | contains("can'"'"'t reach the registry")))' >/dev/null <<<"$1"
 }
 # apply_patiently applies $change, which the function named $1 plans, setting change.
-# When it fails only as a registry didn't answer a pull properly, it says so, waits
-# for the rollback Dockwell makes of it and 30 s, plans it again and applies that,
-# once, as docker-e2e.sh's read_updates_patiently does for a package mirror. Anything
-# else fails at once, and so does a second failure or a rollback that fails.
+# On a registry failure or an unresponsive Docker socket, wait for recovery and
+# the rollback, then make a fresh plan once.
 apply_patiently() {
-  local said back
+  local record first why back deadline remaining
   try_apply "$change" && return 0
-  registry_trouble "$change" || {
+  record=$(dw_timeout=5 dw changes get "$change" --json) || fail "could not read failed change $change"
+  first=$(change_failure "$record")
+  report_change "$record"
+  if jq -e --arg error "Docker isn't answering on /var/run/docker.sock" '
+    [.change.error, (.change.steps[]? | select(.state == "STEP_STATE_FAILED") | .message, .detail)]
+    | any(. != null and contains($error))' >/dev/null <<<"$record"; then
+    why="Docker stopped answering on /var/run/docker.sock"
+    deadline=$((SECONDS + 60))
+    while :; do
+      remaining=$((deadline - SECONDS))
+      ((remaining > 0)) || fail "$first. Docker did not answer docker info within 60 s"
+      timeout --kill-after=1s "$((remaining < 5 ? remaining : 5))" docker info >/dev/null 2>&1 && break
+      sleep 1
+    done
+  elif registry_trouble "$record"; then
+    why="the registry failed to answer a pull"
+  else
     change_logs "$change"
-    fail "$change failed: $(dw changes get "$change" --json)"
-  }
-  said=$(dw changes get "$change" --json | jq -r '[.change.steps[] | select(.reason == "registry" or ((.message // "") | contains("can'"'"'t reach the registry"))) | "\(.reason // "no reason"): \(.message)"][0]')
-  echo "catalog-e2e: $change failed on a registry, not on the entry (a step says $said). Planning it again in 30 s, once" >&2
-  # The rollback Dockwell makes of it goes on record a moment after the failure.
-  back=""
-  for _ in $(seq 40); do
-    back=$(change_field "$change" rolledBackBy)
-    [[ -z "$back" || "$back" == null ]] || break
-    back=""
-    sleep 0.5
+    fail "$first"
+  fi
+  # The rollback goes on record after the failed state. Wait for it before
+  # replanning against the app's restored state.
+  back=$(jq -r '.change.rolledBackBy // empty' <<<"$record")
+  deadline=$((SECONDS + 20))
+  while [[ -z "$back" || "$back" == null ]]; do
+    ((SECONDS < deadline)) || fail "$first. No rollback appeared within 20 s"
+    back=$(change_field "$change" rolledBackBy) || back=""
+    if [[ -z "$back" || "$back" == null ]]; then sleep 0.5; fi
   done
-  [[ -n "$back" ]] || fail "$change failed on a registry, and no rollback of it came within 20 s: $(dw changes get "$change" --json)"
-  settles "$back" || fail "$change failed on a registry, and its rollback $back failed too: $(dw changes get "$back" --json)"
-  sleep 30
+  settles "$back" || {
+    report_change "$(dw_timeout=5 dw changes get "$back" --json)"
+    fail "$first. Its rollback $back failed too"
+  }
+  if [[ "$why" == Docker* ]]; then
+    echo "catalog-e2e: retrying once because $why and docker info now answers. First failure: $first" >&2
+  else
+    echo "catalog-e2e: retrying once in 30 s because $why. First failure: $first" >&2
+    sleep 30
+  fi
   "$1"
-  apply "$change"
+  try_apply "$change" && return 0
+  record=$(dw_timeout=5 dw changes get "$change" --json) || fail "$first. Retry $change failed and its change could not be read"
+  report_change "$record"
+  change_logs "$change"
+  fail "$first. Retry also failed: $(change_failure "$record")"
 }
 
+# container_change finds the applying or latest change to a service in this environment.
+# A check can trigger changes of Dockwell's own, as making Vaultwarden's owner
+# takes ADMIN_TOKEN out and recreates the container under the same name.
+container_change() {
+  local latest applied=${check_install_change:-${change:-}}
+  latest=$(dw_timeout=5 dw changes list --json | jq -c --arg env "$environment" --arg service "$1" '
+    [.changes[]? | select(.applyTime and (.rollback | not)) |
+      select(any(.steps[]?.resource; .scope == $env and .kind == "service" and ($service == "" or .name == $service)))] as $changes
+    | (first($changes[] | select(.state == "CHANGE_STATE_APPLYING")) // $changes[0])
+    | select(. != null) | {change: .}') || latest=""
+  if [[ -n "$latest" ]]; then
+    printf '%s\n' "$latest"
+  elif [[ -n "$applied" ]]; then
+    dw_timeout=5 dw changes get "$applied" --json
+  fi
+}
+
+container_failed() {
+  report_change "$1"
+  # A check can use the result of a command substitution without checking its
+  # exit status. Tell that check's own shell to stop even from a substitution.
+  if [[ -n "$check_phase" ]]; then
+    echo "catalog-e2e: $2" >&2
+    kill -USR1 "$check_pid"
+    exit 1
+  fi
+  fail "$2"
+}
+
+# wait_container runs a Docker probe, following the same change once selected.
+# Check the probe again on completion as the first miss may race the final step.
+wait_container() {
+  local name=$1 service=$2 record change_id status elapsed out remaining
+  shift 2
+  local deadline=$((SECONDS + apply_limit)) probe_timeout=5
+  if out=$("$@"); then
+    printf '%s\n' "$out"
+    return
+  fi
+  record=$(container_change "$service") || record=""
+  change_id=$(jq -r '.change.id // empty' <<<"$record")
+  elapsed=$(jq -r 'if .change.applyTime then
+    (now - (.change.applyTime | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601)) | floor
+    else 0 end' <<<"$record")
+  ((${elapsed:-0} <= 0)) || deadline=$((SECONDS + apply_limit - elapsed))
+  status=$(jq -r '.change.state // empty' <<<"$record")
+  if [[ "$status" == CHANGE_STATE_APPLYING ]]; then
+    echo "catalog-e2e: $name is missing or not running while $change_id applies" >&2
+    report_change "$record"
+    while [[ "$status" == CHANGE_STATE_APPLYING ]]; do
+      remaining=$((deadline - SECONDS))
+      ((remaining > 0)) || container_failed "$record" "Docker on this runner was still creating $name after $apply_limit s"
+      # Preserve the last known state when a status read fails.
+      if out=$(dw_timeout=$((remaining < 5 ? remaining : 5)) dw changes get "$change_id" --json); then
+        record=$out
+        status=$(jq -r '.change.state // empty' <<<"$record")
+      fi
+      [[ "$status" != CHANGE_STATE_APPLYING ]] || sleep 1
+    done
+  fi
+  if [[ "$status" == CHANGE_STATE_FAILED || "$(jq -r '.change.rolledBackBy // .change.undoneBy // empty' <<<"$record")" != "" ]]; then
+    container_failed "$record" "$name is missing or not running. $(change_failure "$record")"
+  fi
+  out=$("$@") || container_failed "$record" "Docker has no usable $name"
+  printf '%s\n' "$out"
+}
+
+project_containers() {
+  local out
+  out=$(timeout --kill-after=1s "$probe_timeout" docker ps --all --filter "label=com.docker.compose.project=$project" --format '{{.Names}}') || return 1
+  [[ -n "$out" ]] || return 1
+  printf '%s\n' "$out"
+}
+
+find_container() {
+  local out
+  out=$(timeout --kill-after=1s "$probe_timeout" docker ps --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$1" --format '{{.Names}}') || return 1
+  [[ -n "$out" && "$out" != *$'\n'* ]] || return 1
+  printf '%s\n' "$out"
+}
 # container names what a service of the app runs in.
 container() {
+  wait_container "$installed.production.$1-1" "$1" find_container "$1"
+}
+
+# See the running state and the requested field in one inspect, since the
+# container can be replaced between docker ps and docker inspect.
+inspect_running() {
   local out
-  out=$(docker ps --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=$1" --format '{{.Names}}') ||
-    fail "docker ps failed"
-  [[ -n "$out" && "$out" != *$'\n'* ]] || fail "Docker runs '$out' for $1, want one container"
-  echo "$out"
+  out=$(timeout --kill-after=1s "$probe_timeout" docker inspect --format "{{if .State.Running}}running {{end}}$1" "$2" 2>/dev/null) || return 1
+  [[ "$out" == "running "* ]] || return 1
+  printf '%s\n' "${out#running }"
+}
+inspect_container() {
+  timeout --kill-after=1s "$probe_timeout" docker inspect --format "$1" "$2"
 }
 # env_of reads what a container has in its environment, which is how a person's
 # passkey would see a generated secret.
 env_of() {
   local all
-  all=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$1") || fail "docker inspect $1 failed"
+  [[ -n "$1" ]] || return 1
+  all=$(wait_container "$1" "" inspect_container '{{range .Config.Env}}{{println .}}{{end}}' "$1") || return 1
   sed -n "s/^$2=//p" <<<"$all"
 }
 # generated reads a generated secret, and says nothing but that shows it.
@@ -647,20 +811,19 @@ settled() {
   local names health image service started running restarts was deadline
   quiet
   deadline=$((SECONDS + 120))
-  names=$(docker ps --all --filter "label=com.docker.compose.project=$project" --format '{{.Names}}') || fail "docker ps failed"
-  [[ -n "$names" ]] || fail "$id runs nothing once its install has applied"
+  names=$(wait_container "containers for $project" "" project_containers) || exit 1
   for c in $names; do
-    image=$(docker inspect --format '{{.Config.Image}}' "$c") || fail "docker inspect $c failed"
+    image=$(wait_container "$c" "" inspect_container '{{.Config.Image}}' "$c") || exit 1
     [[ "$image" == *@sha256:* ]] || fail "$c runs $image, not pinned by digest"
     [[ -z "${1:-}" || "$1" == *"image: $image"* ]] || fail "$c runs $image, which its entry doesn't name"
     # A service that uses a stand-in the floor gave for a secret reaches nothing
     # with it, so it's held to having started, not to its health; and one its check
     # proves refused is held to that check (#745).
-    service=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}}' "$c") || fail "docker inspect $c failed"
+    service=$(wait_container "$c" "" inspect_container '{{index .Config.Labels "com.docker.compose.service"}}' "$c") || exit 1
     if [[ " $unready $refused_of " == *" $service "* ]]; then
       continue
     fi
-    while health=$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$c") || fail "docker inspect $c failed"
+    while health=$(wait_container "$c" "$service" inspect_running '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$c") || exit 1
       [[ "$health" == starting ]]; do
       ((SECONDS < deadline)) || fail "$c still reads starting 2 minutes after the change applied, want healthy: its entry needs a health check that passes once it answers"
       sleep 1
@@ -902,7 +1065,7 @@ run_check() {
   env E2E_ID="$id" E2E_VERSION="${2:-}" E2E_PROJECT="${project:-}" E2E_INSTALLED="${installed:-}" E2E_ENVIRONMENT="${environment:-}" E2E_ENTRY="${entry:-}" \
     E2E_BIN="$bin" E2E_ADDR="$addr" E2E_DATA="$data" E2E_LOG="$log" E2E_COOKIE="$cookie" E2E_PASSKEY="$passkey" E2E_STEPUP="$stepup" \
     E2E_CATALOG_DIR="$catalog_dir" E2E_MEDIA_DIR="$media_dir" E2E_STATE="$state" E2E_INPUT_FILE="${input_file:-}" \
-    E2E_CATALOG_TOOL="$catalog_tool" \
+    E2E_CATALOG_TOOL="$catalog_tool" E2E_CHANGE="${change:-}" \
     bash "$dir/catalog-e2e.sh" --check "$phase" "$dir/check.sh" || fail "check_$id $phase failed"
   while read -r plan; do
     [[ "$plan" =~ ^chg_[A-Za-z0-9]+$ ]] && plans+=("$plan")
@@ -920,7 +1083,8 @@ if [[ -n "$check_phase" ]]; then
   readonly id=$E2E_ID version=$E2E_VERSION project=$E2E_PROJECT installed=$E2E_INSTALLED environment=$E2E_ENVIRONMENT entry=$E2E_ENTRY \
     bin=$E2E_BIN addr=$E2E_ADDR data=$E2E_DATA log=$E2E_LOG cookie=$E2E_COOKIE passkey=$E2E_PASSKEY stepup=$E2E_STEPUP \
     catalog_dir=$E2E_CATALOG_DIR media_dir=$E2E_MEDIA_DIR state=$E2E_STATE dockwell_port=${E2E_ADDR##*:} \
-    catalog_tool=$E2E_CATALOG_TOOL
+    catalog_tool=$E2E_CATALOG_TOOL check_install_change=$E2E_CHANGE check_pid=$BASHPID
+  trap 'exit 1' USR1
   readonly input_file=${E2E_INPUT_FILE:-}
   mapfile -t harness < <(declare -F | awk '{print $3}')
   readonly -f "${harness[@]}"

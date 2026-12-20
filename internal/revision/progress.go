@@ -101,6 +101,15 @@ type StepProgress struct {
 	// FirstStartRetries records bounded automatic retries after a container's
 	// first start hit a transient startup failure (such as MongoDB exit 48).
 	FirstStartRetries []resource.FirstStartRetry `json:"first_start_retries,omitempty"`
+
+	slowLog *slowStepLog
+}
+
+// The live step and its in-memory snapshots share this state under pmu.
+// It isn't part of the change's recorded progress.
+type slowStepLog struct {
+	timer  *time.Timer
+	logged bool
 }
 
 // Progress is how each step of an applying change is going: the plan's
@@ -426,6 +435,14 @@ func (e *Engine) letGo(ctx context.Context, changeID string) {
 	e.pmu.Lock()
 	defer e.pmu.Unlock()
 	delete(e.owned, changeID)
+	if p := e.live[changeID]; p != nil {
+		for i := range p.Steps {
+			if slow := p.Steps[i].slowLog; slow != nil && slow.timer != nil {
+				slow.timer.Stop()
+				slow.timer = nil
+			}
+		}
+	}
 	delete(e.live, changeID)
 	delete(e.on, changeID)
 	for s, c := range e.dockerFor {
@@ -500,16 +517,40 @@ func (e *Engine) progress(changeID string) *Progress {
 // the change or the step isn't tracked.
 func (e *Engine) step(changeID string, i int, state StepState, message string) (*Progress, *Update) {
 	e.pmu.Lock()
-	defer e.pmu.Unlock()
+	var slow *StepProgress
+	var elapsed time.Duration
+	defer func() {
+		e.pmu.Unlock()
+		if slow != nil {
+			e.logSlowApplyStep(changeID, i, *slow, elapsed)
+		}
+	}()
 	p, ok := e.live[changeID]
 	if !ok || i < 0 || i >= len(p.Steps) {
 		return nil, nil
 	}
 	s := &p.Steps[i]
 	now := e.now()
+	if log := s.slowLog; log != nil && log.timer != nil {
+		log.timer.Stop()
+		log.timer = nil
+		if elapsed = now.Sub(s.Started); !log.logged && elapsed >= slowApplyStep {
+			log.logged = true
+			before := *s
+			slow = &before
+		}
+	}
 	switch {
 	case state == StepRunning:
 		s.Started, s.Finished = now, time.Time{}
+		if e.logger != nil {
+			if s.slowLog == nil {
+				s.slowLog = &slowStepLog{}
+			}
+			if !s.slowLog.logged {
+				s.slowLog.timer = time.AfterFunc(slowApplyStep, func() { e.runningSlowApplyStep(changeID, i, now) })
+			}
+		}
 	case state.Final():
 		s.Finished = now
 	}
@@ -520,6 +561,32 @@ func (e *Engine) step(changeID string, i int, state StepState, message string) (
 	step := *s
 	c := p.clone()
 	return &c, &Update{Index: i, Step: &step}
+}
+
+const slowApplyStep = 30 * time.Second
+
+func (e *Engine) runningSlowApplyStep(changeID string, i int, started time.Time) {
+	e.pmu.Lock()
+	p := e.live[changeID]
+	if p == nil || i >= len(p.Steps) {
+		e.pmu.Unlock()
+		return
+	}
+	s := &p.Steps[i]
+	log := s.slowLog
+	if log == nil || log.timer == nil || log.logged || s.Started != started {
+		e.pmu.Unlock()
+		return
+	}
+	log.logged, log.timer = true, nil
+	step := *s
+	e.pmu.Unlock()
+	e.logSlowApplyStep(changeID, i, step, e.now().Sub(started))
+}
+
+func (e *Engine) logSlowApplyStep(changeID string, i int, s StepProgress, elapsed time.Duration) {
+	e.logger.Info("an apply step is slow", "change", changeID, "step", i+1, "server", s.Server,
+		"resource", s.Ref.String(), "action", s.Action.String(), "phase", dockwellv1.StepPhase(s.Phase).String(), "elapsed", elapsed.Round(time.Second))
 }
 
 // finished ends a step that ran, saying what it did in the end.
