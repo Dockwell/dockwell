@@ -80,6 +80,9 @@ const (
 	// DomainServiceListTrafficPathsProcedure is the fully-qualified name of the DomainService's
 	// ListTrafficPaths RPC.
 	DomainServiceListTrafficPathsProcedure = "/dockwell.v1.DomainService/ListTrafficPaths"
+	// DomainServiceTraceRequestProcedure is the fully-qualified name of the DomainService's
+	// TraceRequest RPC.
+	DomainServiceTraceRequestProcedure = "/dockwell.v1.DomainService/TraceRequest"
 	// DomainServiceRenewCertificateProcedure is the fully-qualified name of the DomainService's
 	// RenewCertificate RPC.
 	DomainServiceRenewCertificateProcedure = "/dockwell.v1.DomainService/RenewCertificate"
@@ -169,6 +172,13 @@ type DomainServiceClient interface {
 	// reading routes once and asking each involved server's agent for status once
 	// per call instead of once per domain.
 	ListTrafficPaths(context.Context, *connect.Request[v1.ListTrafficPathsRequest]) (*connect.Response[v1.ListTrafficPathsResponse], error)
+	// TraceRequest says where a request for a URL would go, from Dockwell's own
+	// state and a reading of public DNS: the DNS answer, each ingress server,
+	// the certificate, the route and the replicas behind it, with the first step
+	// that fails and what can't be known. It sends nothing to any app. The host
+	// must be a domain of a route the caller can read. See
+	// docs/adr/0144-trace-a-request-computed-and-the-ingress-tab.md.
+	TraceRequest(context.Context, *connect.Request[v1.TraceRequestRequest]) (*connect.Response[v1.TraceRequestResponse], error)
 	// RenewCertificate requests an immediate certificate renewal for a domain,
 	// respecting certificate authority rate limits. Refuses when renewal is not
 	// yet due unless force is set, explaining why.
@@ -294,6 +304,13 @@ func NewDomainServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		traceRequest: connect.NewClient[v1.TraceRequestRequest, v1.TraceRequestResponse](
+			httpClient,
+			baseURL+DomainServiceTraceRequestProcedure,
+			connect.WithSchema(domainServiceMethods.ByName("TraceRequest")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
 		renewCertificate: connect.NewClient[v1.RenewCertificateRequest, v1.RenewCertificateResponse](
 			httpClient,
 			baseURL+DomainServiceRenewCertificateProcedure,
@@ -332,6 +349,7 @@ type domainServiceClient struct {
 	planDnsProviderMove  *connect.Client[v1.PlanDnsProviderMoveRequest, v1.PlanDnsProviderMoveResponse]
 	getTrafficPath       *connect.Client[v1.GetTrafficPathRequest, v1.GetTrafficPathResponse]
 	listTrafficPaths     *connect.Client[v1.ListTrafficPathsRequest, v1.ListTrafficPathsResponse]
+	traceRequest         *connect.Client[v1.TraceRequestRequest, v1.TraceRequestResponse]
 	renewCertificate     *connect.Client[v1.RenewCertificateRequest, v1.RenewCertificateResponse]
 	setCustomCertificate *connect.Client[v1.SetCustomCertificateRequest, v1.SetCustomCertificateResponse]
 	downloadCertificate  *connect.Client[v1.DownloadCertificateRequest, v1.DownloadCertificateResponse]
@@ -410,6 +428,11 @@ func (c *domainServiceClient) GetTrafficPath(ctx context.Context, req *connect.R
 // ListTrafficPaths calls dockwell.v1.DomainService.ListTrafficPaths.
 func (c *domainServiceClient) ListTrafficPaths(ctx context.Context, req *connect.Request[v1.ListTrafficPathsRequest]) (*connect.Response[v1.ListTrafficPathsResponse], error) {
 	return c.listTrafficPaths.CallUnary(ctx, req)
+}
+
+// TraceRequest calls dockwell.v1.DomainService.TraceRequest.
+func (c *domainServiceClient) TraceRequest(ctx context.Context, req *connect.Request[v1.TraceRequestRequest]) (*connect.Response[v1.TraceRequestResponse], error) {
+	return c.traceRequest.CallUnary(ctx, req)
 }
 
 // RenewCertificate calls dockwell.v1.DomainService.RenewCertificate.
@@ -505,6 +528,13 @@ type DomainServiceHandler interface {
 	// reading routes once and asking each involved server's agent for status once
 	// per call instead of once per domain.
 	ListTrafficPaths(context.Context, *connect.Request[v1.ListTrafficPathsRequest]) (*connect.Response[v1.ListTrafficPathsResponse], error)
+	// TraceRequest says where a request for a URL would go, from Dockwell's own
+	// state and a reading of public DNS: the DNS answer, each ingress server,
+	// the certificate, the route and the replicas behind it, with the first step
+	// that fails and what can't be known. It sends nothing to any app. The host
+	// must be a domain of a route the caller can read. See
+	// docs/adr/0144-trace-a-request-computed-and-the-ingress-tab.md.
+	TraceRequest(context.Context, *connect.Request[v1.TraceRequestRequest]) (*connect.Response[v1.TraceRequestResponse], error)
 	// RenewCertificate requests an immediate certificate renewal for a domain,
 	// respecting certificate authority rate limits. Refuses when renewal is not
 	// yet due unless force is set, explaining why.
@@ -626,6 +656,13 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	domainServiceTraceRequestHandler := connect.NewUnaryHandler(
+		DomainServiceTraceRequestProcedure,
+		svc.TraceRequest,
+		connect.WithSchema(domainServiceMethods.ByName("TraceRequest")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
 	domainServiceRenewCertificateHandler := connect.NewUnaryHandler(
 		DomainServiceRenewCertificateProcedure,
 		svc.RenewCertificate,
@@ -676,6 +713,8 @@ func NewDomainServiceHandler(svc DomainServiceHandler, opts ...connect.HandlerOp
 			domainServiceGetTrafficPathHandler.ServeHTTP(w, r)
 		case DomainServiceListTrafficPathsProcedure:
 			domainServiceListTrafficPathsHandler.ServeHTTP(w, r)
+		case DomainServiceTraceRequestProcedure:
+			domainServiceTraceRequestHandler.ServeHTTP(w, r)
 		case DomainServiceRenewCertificateProcedure:
 			domainServiceRenewCertificateHandler.ServeHTTP(w, r)
 		case DomainServiceSetCustomCertificateProcedure:
@@ -749,6 +788,10 @@ func (UnimplementedDomainServiceHandler) GetTrafficPath(context.Context, *connec
 
 func (UnimplementedDomainServiceHandler) ListTrafficPaths(context.Context, *connect.Request[v1.ListTrafficPathsRequest]) (*connect.Response[v1.ListTrafficPathsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DomainService.ListTrafficPaths is not implemented"))
+}
+
+func (UnimplementedDomainServiceHandler) TraceRequest(context.Context, *connect.Request[v1.TraceRequestRequest]) (*connect.Response[v1.TraceRequestResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.DomainService.TraceRequest is not implemented"))
 }
 
 func (UnimplementedDomainServiceHandler) RenewCertificate(context.Context, *connect.Request[v1.RenewCertificateRequest]) (*connect.Response[v1.RenewCertificateResponse], error) {

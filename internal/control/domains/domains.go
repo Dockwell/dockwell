@@ -98,6 +98,11 @@ type Handler struct {
 	Fleet *fleetingress.View
 	// statusTimeout overrides statusWait in tests.
 	statusTimeout time.Duration
+	// MeshStatus reads the private network's pairs, for the path a trace names
+	// between an ingress and a replica (ADR 0127, ADR 0144); nil names none.
+	MeshStatus func(context.Context) (*dockwellv1.GetServerMeshResponse, error)
+	// traceLimits count traces per person and per install (ADR 0144).
+	traceLimits traceLimits
 
 	renewMu     sync.Mutex
 	renewLoaded bool

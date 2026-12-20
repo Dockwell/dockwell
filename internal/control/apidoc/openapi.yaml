@@ -5422,6 +5422,36 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/domains/trace:
+        get:
+            tags:
+                - DomainService
+            description: |-
+                TraceRequest says where a request for a URL would go, from Dockwell's own
+                 state and a reading of public DNS: the DNS answer, each ingress server,
+                 the certificate, the route and the replicas behind it, with the first step
+                 that fails and what can't be known. It sends nothing to any app. The host
+                 must be a domain of a route the caller can read. See
+                 docs/adr/0144-trace-a-request-computed-and-the-ingress-tab.md.
+            operationId: DomainService_TraceRequest
+            parameters:
+                - name: url
+                  in: query
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/TraceRequestResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/domains/traffic:
         get:
             tags:
@@ -41130,6 +41160,93 @@ components:
                     description: The change that keeps the new key.
             description: ReplaceGitHubPrivateKeyResponse says which key to delete
                 on GitHub.
+        RequestTrace:
+            type: object
+            properties:
+                result:
+                    allOf:
+                        - $ref: '#/components/schemas/TraceResult'
+                    description: The first step that fails, or how it goes when none
+                        does.
+                steps:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TraceStep'
+                    description: 'The steps every server shares: DNS, and the route
+                        with any redirects.'
+                ingress:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TraceIngress'
+                    description: |-
+                        Each ingress server the DNS answer reaches, with its own steps, the first
+                         failing one first.
+                unknowns:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TraceUnknown'
+                    description: What a computed trace can't know, each said as unknown,
+                        never as passing.
+                limitedUntil:
+                    type: string
+                    description: |-
+                        Set when the caller or the install traced too often in the last minute:
+                         this trace used only what Dockwell had already read, until then.
+                    format: date-time
+                readAt:
+                    type: string
+                    description: When public DNS was read for this trace; unset when
+                        it wasn't.
+                    format: date-time
+                domain:
+                    type: string
+                    description: The domain and path traced, after the URL was read.
+                path:
+                    type: string
+                plainHttp:
+                    type: boolean
+                    description: The URL was plain HTTP, which Caddy sends on to HTTPS
+                        with a 308 first.
+                hops:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TraceHop'
+                    description: Redirects followed from the route, in order, up to
+                        four.
+                dnsStored:
+                    type: boolean
+                    description: |-
+                        Whether DNS shows what Dockwell last read and stored, rather than a fresh
+                         reading: before the DNS reader refuses private nameservers (#1275), after
+                         the deadline, or while limited.
+                ownerDns:
+                    type: boolean
+                    description: |-
+                        The domain's records are its owner's, and its certificate's key reaches a
+                         server by an admin's Send the certificate (ADR 0143).
+                dnsMode:
+                    enum:
+                        - TRACE_DNS_MODE_UNSPECIFIED
+                        - TRACE_DNS_MODE_KEPT
+                        - TRACE_DNS_MODE_OWNER
+                        - TRACE_DNS_MODE_POINTED
+                    type: string
+                    description: Who keeps the domain's DNS records.
+                    format: enum
+                serviceId:
+                    type: string
+                    description: |-
+                        The service and environment of the domain's first route, by ID, for Add
+                         route.
+                environmentId:
+                    type: string
+                ownerRecords:
+                    type: array
+                    items:
+                        type: string
+                    description: For records you keep, the ones to set, as zone-file
+                        lines.
+            description: RequestTrace is where a request for a URL would go (ADR 0144).
         ResetCatalogOwnerPasswordRequest:
             type: object
             properties:
@@ -48201,6 +48318,399 @@ components:
                          Recovery codes still work while it is locked.
                     format: date-time
             description: Totp is the state of signing in with an authenticator app.
+        TraceAddress:
+            type: object
+            properties:
+                address:
+                    type: string
+                serverId:
+                    type: string
+                    description: The server it's assigned to, or empty for none of
+                        yours.
+                serverName:
+                    type: string
+            description: TraceAddress is one address public DNS gives.
+        TraceCertificate:
+            type: object
+            properties:
+                holder:
+                    enum:
+                        - TRACE_CERTIFICATE_HOLDER_UNSPECIFIED
+                        - TRACE_CERTIFICATE_HOLDER_FLEET
+                        - TRACE_CERTIFICATE_HOLDER_SHARED
+                        - TRACE_CERTIFICATE_HOLDER_SERVER
+                        - TRACE_CERTIFICATE_HOLDER_PROXY
+                        - TRACE_CERTIFICATE_HOLDER_CUSTOM
+                    type: string
+                    format: enum
+                sharedName:
+                    type: string
+                    description: A shared certificate's name, only for an install
+                        admin.
+                names:
+                    type: array
+                    items:
+                        type: string
+                    description: Its names that are domains the caller may read; an
+                        install admin sees all.
+                notAfter:
+                    type: string
+                    format: date-time
+                approved:
+                    type: boolean
+                    description: An admin confirmed this server may have its key.
+                delivered:
+                    type: boolean
+                    description: This server's agent said it took the current key.
+                held:
+                    type: boolean
+                    description: Dockwell holds this certificate, so what's above
+                        is known.
+            description: |-
+                TraceCertificate is the certificate a route takes on a server, as the plan's
+                 key rules pick it, with only the names the caller may read.
+        TraceHop:
+            type: object
+            properties:
+                url:
+                    type: string
+                    description: Where it lands.
+                domain:
+                    type: string
+                route:
+                    allOf:
+                        - $ref: '#/components/schemas/TraceRoute'
+                    description: The route that answers there, unless the trace stopped.
+                stopped:
+                    enum:
+                        - TRACE_PROBLEM_UNSPECIFIED
+                        - TRACE_PROBLEM_DNS_NO_ANSWER
+                        - TRACE_PROBLEM_DNS_FOREIGN
+                        - TRACE_PROBLEM_DNS_MISSING_SERVER
+                        - TRACE_PROBLEM_INGRESS_DOWN
+                        - TRACE_PROBLEM_INGRESS_NOT_SERVING
+                        - TRACE_PROBLEM_CERTIFICATE_WAITING_KEY
+                        - TRACE_PROBLEM_CERTIFICATE_NOT_TAKEN
+                        - TRACE_PROBLEM_CERTIFICATE_EXPIRING
+                        - TRACE_PROBLEM_ROUTE_NONE
+                        - TRACE_PROBLEM_ROUTE_SIGN_IN
+                        - TRACE_PROBLEM_ROUTE_ALLOW
+                        - TRACE_PROBLEM_ROUTE_RATE_LIMIT
+                        - TRACE_PROBLEM_REDIRECT_ELSEWHERE
+                        - TRACE_PROBLEM_REDIRECT_TOO_MANY
+                        - TRACE_PROBLEM_REPLICA_NONE
+                        - TRACE_PROBLEM_REPLICA_RELAY
+                        - TRACE_PROBLEM_ROUTE_HOST_PORT
+                        - TRACE_PROBLEM_DNS_NOT_INGRESS
+                    type: string
+                    description: Why the trace stopped here, if it did.
+                    format: enum
+            description: TraceHop is one redirect followed.
+        TraceIngress:
+            type: object
+            properties:
+                serverId:
+                    type: string
+                serverName:
+                    type: string
+                region:
+                    type: string
+                addresses:
+                    type: array
+                    items:
+                        type: string
+                    description: Its addresses in the DNS answer.
+                steps:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TraceStep'
+                    description: Ingress, certificate and replica, for this server.
+                statusReadAt:
+                    type: string
+                    description: When its fleet status was read; unset when none was.
+                    format: date-time
+                state:
+                    enum:
+                        - TRACE_STATE_UNSPECIFIED
+                        - TRACE_STATE_OK
+                        - TRACE_STATE_PROBLEM
+                        - TRACE_STATE_NOTE
+                        - TRACE_STATE_UNKNOWN
+                        - TRACE_STATE_PENDING
+                    type: string
+                    description: 'How it stands overall: its worst step.'
+                    format: enum
+            description: TraceIngress is one ingress server and its own steps.
+        TraceReplica:
+            type: object
+            properties:
+                service:
+                    type: string
+                serverId:
+                    type: string
+                serverName:
+                    type: string
+                region:
+                    type: string
+                healthy:
+                    type: boolean
+                    description: It answered its last probe.
+                inFlight:
+                    type: integer
+                    description: Connections open to it from this server now.
+                    format: uint32
+                local:
+                    type: boolean
+                    description: On the ingress server itself.
+                meshPath:
+                    type: string
+                    description: |-
+                        The private network's path between the two servers (ADR 0127), such as
+                         public_ipv4, public_ipv6, tailscale or relay; empty for a local one.
+                sameRegion:
+                    type: boolean
+                    description: In the ingress server's region.
+                address:
+                    type: string
+                    description: Its fleet address, only for an install admin.
+            description: TraceReplica is one replica an ingress server lists.
+        TraceRequestResponse:
+            type: object
+            properties:
+                trace:
+                    $ref: '#/components/schemas/RequestTrace'
+            description: TraceRequestResponse holds the trace.
+        TraceResult:
+            type: object
+            properties:
+                state:
+                    enum:
+                        - TRACE_STATE_UNSPECIFIED
+                        - TRACE_STATE_OK
+                        - TRACE_STATE_PROBLEM
+                        - TRACE_STATE_NOTE
+                        - TRACE_STATE_UNKNOWN
+                        - TRACE_STATE_PENDING
+                    type: string
+                    format: enum
+                step:
+                    enum:
+                        - TRACE_STEP_KIND_UNSPECIFIED
+                        - TRACE_STEP_KIND_DNS
+                        - TRACE_STEP_KIND_INGRESS
+                        - TRACE_STEP_KIND_CERTIFICATE
+                        - TRACE_STEP_KIND_ROUTE
+                        - TRACE_STEP_KIND_REPLICA
+                    type: string
+                    description: The failing step, and why.
+                    format: enum
+                problem:
+                    enum:
+                        - TRACE_PROBLEM_UNSPECIFIED
+                        - TRACE_PROBLEM_DNS_NO_ANSWER
+                        - TRACE_PROBLEM_DNS_FOREIGN
+                        - TRACE_PROBLEM_DNS_MISSING_SERVER
+                        - TRACE_PROBLEM_INGRESS_DOWN
+                        - TRACE_PROBLEM_INGRESS_NOT_SERVING
+                        - TRACE_PROBLEM_CERTIFICATE_WAITING_KEY
+                        - TRACE_PROBLEM_CERTIFICATE_NOT_TAKEN
+                        - TRACE_PROBLEM_CERTIFICATE_EXPIRING
+                        - TRACE_PROBLEM_ROUTE_NONE
+                        - TRACE_PROBLEM_ROUTE_SIGN_IN
+                        - TRACE_PROBLEM_ROUTE_ALLOW
+                        - TRACE_PROBLEM_ROUTE_RATE_LIMIT
+                        - TRACE_PROBLEM_REDIRECT_ELSEWHERE
+                        - TRACE_PROBLEM_REDIRECT_TOO_MANY
+                        - TRACE_PROBLEM_REPLICA_NONE
+                        - TRACE_PROBLEM_REPLICA_RELAY
+                        - TRACE_PROBLEM_ROUTE_HOST_PORT
+                        - TRACE_PROBLEM_DNS_NOT_INGRESS
+                    type: string
+                    format: enum
+                servers:
+                    type: integer
+                    description: How many of the servers the answer reaches share
+                        it, of how many.
+                    format: uint32
+                of:
+                    type: integer
+                    format: uint32
+                serverId:
+                    type: string
+                    description: The first server it names, for the panel's words.
+                serverName:
+                    type: string
+                ingressCount:
+                    type: integer
+                    description: |-
+                        How many ingress servers and replicas the request could reach, when no
+                         step fails.
+                    format: uint32
+                replicaCount:
+                    type: integer
+                    format: uint32
+                address:
+                    type: string
+                    description: The address it names, for the panel's words.
+            description: TraceResult is the trace's one line.
+        TraceRoute:
+            type: object
+            properties:
+                path:
+                    type: string
+                    description: The route's path, "" for the whole domain.
+                service:
+                    type: string
+                serviceId:
+                    type: string
+                environment:
+                    type: string
+                project:
+                    type: string
+                redirectTo:
+                    type: string
+                    description: A redirect's target and status.
+                redirectStatus:
+                    type: integer
+                    format: uint32
+                signIn:
+                    type: boolean
+                    description: What the route answers before the app.
+                allow:
+                    type: boolean
+                requestsPerMinute:
+                    type: integer
+                    format: uint32
+                hostPort:
+                    type: integer
+                    description: It sends to a port on its server.
+                    format: uint32
+            description: TraceRoute is the route that answers the path.
+        TraceStep:
+            type: object
+            properties:
+                kind:
+                    enum:
+                        - TRACE_STEP_KIND_UNSPECIFIED
+                        - TRACE_STEP_KIND_DNS
+                        - TRACE_STEP_KIND_INGRESS
+                        - TRACE_STEP_KIND_CERTIFICATE
+                        - TRACE_STEP_KIND_ROUTE
+                        - TRACE_STEP_KIND_REPLICA
+                    type: string
+                    format: enum
+                state:
+                    enum:
+                        - TRACE_STATE_UNSPECIFIED
+                        - TRACE_STATE_OK
+                        - TRACE_STATE_PROBLEM
+                        - TRACE_STATE_NOTE
+                        - TRACE_STATE_UNKNOWN
+                        - TRACE_STATE_PENDING
+                    type: string
+                    format: enum
+                problem:
+                    enum:
+                        - TRACE_PROBLEM_UNSPECIFIED
+                        - TRACE_PROBLEM_DNS_NO_ANSWER
+                        - TRACE_PROBLEM_DNS_FOREIGN
+                        - TRACE_PROBLEM_DNS_MISSING_SERVER
+                        - TRACE_PROBLEM_INGRESS_DOWN
+                        - TRACE_PROBLEM_INGRESS_NOT_SERVING
+                        - TRACE_PROBLEM_CERTIFICATE_WAITING_KEY
+                        - TRACE_PROBLEM_CERTIFICATE_NOT_TAKEN
+                        - TRACE_PROBLEM_CERTIFICATE_EXPIRING
+                        - TRACE_PROBLEM_ROUTE_NONE
+                        - TRACE_PROBLEM_ROUTE_SIGN_IN
+                        - TRACE_PROBLEM_ROUTE_ALLOW
+                        - TRACE_PROBLEM_ROUTE_RATE_LIMIT
+                        - TRACE_PROBLEM_REDIRECT_ELSEWHERE
+                        - TRACE_PROBLEM_REDIRECT_TOO_MANY
+                        - TRACE_PROBLEM_REPLICA_NONE
+                        - TRACE_PROBLEM_REPLICA_RELAY
+                        - TRACE_PROBLEM_ROUTE_HOST_PORT
+                        - TRACE_PROBLEM_DNS_NOT_INGRESS
+                    type: string
+                    format: enum
+                addresses:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TraceAddress'
+                    description: 'DNS: the addresses public DNS gives, each with its
+                        server where it has one.'
+                trafficProblem:
+                    enum:
+                        - TRAFFIC_PROBLEM_UNSPECIFIED
+                        - TRAFFIC_PROBLEM_OFFLINE
+                        - TRAFFIC_PROBLEM_INGRESS
+                        - TRAFFIC_PROBLEM_NOT_SERVING
+                        - TRAFFIC_PROBLEM_OLD_AGENT
+                        - TRAFFIC_PROBLEM_REMOTES_CLOSED
+                        - TRAFFIC_PROBLEM_WAITING_AGENT
+                    type: string
+                    description: 'Ingress: why it doesn''t serve, as Traffic path
+                        says.'
+                    format: enum
+                message:
+                    type: string
+                certificate:
+                    allOf:
+                        - $ref: '#/components/schemas/TraceCertificate'
+                    description: Certificate.
+                route:
+                    allOf:
+                        - $ref: '#/components/schemas/TraceRoute'
+                    description: Route.
+                replicas:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/TraceReplica'
+                    description: 'Replica: the replicas this server lists for the
+                        route.'
+                balancing:
+                    enum:
+                        - TRAFFIC_BALANCING_UNSPECIFIED
+                        - TRAFFIC_BALANCING_LEAST_CONNECTIONS
+                        - TRAFFIC_BALANCING_STICKY
+                    type: string
+                    description: 'Replica: how this server picks one.'
+                    format: enum
+                ingressProblem:
+                    enum:
+                        - INGRESS_PROBLEM_UNSPECIFIED
+                        - INGRESS_PROBLEM_PORTS_TAKEN
+                        - INGRESS_PROBLEM_SUBNET_TAKEN
+                        - INGRESS_PROBLEM_NOT_RUNNING
+                    type: string
+                    description: |-
+                        Ingress: what's wrong with the server's ingress, as a code. message carries
+                         the agent's own words only for an install admin, as they can name private
+                         ranges and Docker networks.
+                    format: enum
+            description: TraceStep is one step for one server, or for every server.
+        TraceUnknown:
+            type: object
+            properties:
+                kind:
+                    enum:
+                        - TRACE_UNKNOWN_KIND_UNSPECIFIED
+                        - TRACE_UNKNOWN_KIND_WHICH_REPLICA
+                        - TRACE_UNKNOWN_KIND_APP_ANSWER
+                        - TRACE_UNKNOWN_KIND_PRESENTED_CERTIFICATE
+                        - TRACE_UNKNOWN_KIND_STALE_STATUS
+                        - TRACE_UNKNOWN_KIND_DNS_INCONCLUSIVE
+                        - TRACE_UNKNOWN_KIND_DNS_NOT_READ
+                    type: string
+                    format: enum
+                serverId:
+                    type: string
+                serverName:
+                    type: string
+                since:
+                    type: string
+                    description: How old what's shown is, where it applies.
+                    format: date-time
+            description: TraceUnknown is something the trace can't know.
         TrafficAwaited:
             type: object
             properties:

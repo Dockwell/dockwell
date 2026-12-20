@@ -285,3 +285,13 @@ func checkNewTarget(r *resourcev1.Route) error {
 	}
 	return nil
 }
+
+// Follow is where a redirect route sends a request for reqPath: the host, and
+// the path as Caddy's matcher reads it (ADR 0070). A trace follows it (ADR 0144).
+func Follow(r *resourcev1.Route, reqPath string) (host, path string) { return follow(r, reqPath) }
+
+// Covers reports a route answering a path of its domain, as Caddy matches.
+func Covers(r *resourcev1.Route, path string) bool { return covers(r, path) }
+
+// AsMatched is a request path as Caddy's path matcher reads it.
+func AsMatched(p string) string { return asMatched(p) }

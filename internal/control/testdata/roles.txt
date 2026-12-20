@@ -219,6 +219,7 @@ DomainService.RenewCertificate                       apply        developer  adm
 DomainService.ResumeDnsWork                          apply        admin      admin      install  session
 DomainService.SetCustomCertificate                   plan         admin      admin      project
 DomainService.SyncDnsProvider                        read         admin      admin      install
+DomainService.TraceRequest                           read         viewer     viewer     project
 DrainService.CheckDrain                              read         developer  developer  named
 DrainService.GetDrain                                read         developer  developer  named
 DrainService.ListDrains                              read         developer  developer  named

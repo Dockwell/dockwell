@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/netip"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -391,5 +392,65 @@ func TestOwnerDNSDepartureWithMissingMetadata(t *testing.T) {
 		srv.Connection = v1.Connection_CONNECTION_CONNECTED
 		read(time.Time{}, v6)
 		read(now.Add(time.Minute), v4, v6)
+	})
+}
+
+// A trace reads a domain's DNS, its owner changes the records, and a certificate
+// try 9 s later reads afresh: its members are the new ones, and what's stored as
+// the last conclusive reading is the try's own reading's time, not the trace's
+// and not the time a cached one was handed out (ADR 0143, "taken afresh for each
+// try"; review H2).
+func TestOwnerDNSCertificateTryReadsAfresh(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, b store.Backend) {
+		db, _ := storetest.Open(t, b)
+		ctx := t.Context()
+		var mu sync.Mutex
+		now := time.Unix(1800000000, 0)
+		clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+		const old, fresh = "192.0.2.1", "192.0.2.2"
+		answer := map[string]uint32{old: 60}
+		reading := &PublicReading{Now: clock, Guarded: func() bool { return true }, Read: func(context.Context, string) (map[string]uint32, bool) {
+			mu.Lock()
+			defer mu.Unlock()
+			return answer, true
+		}}
+		r := &OwnerRoute{Domain: "shop.example.com", Servers: []string{"web-1", "web-2"}}
+		o := &OwnerDNS{
+			Records: &Records{DB: db, Now: clock, Addresses: func() map[string][]netip.Addr {
+				return map[string][]netip.Addr{"web-1": {netip.MustParseAddr(old)}, "web-2": {netip.MustParseAddr(fresh)}}
+			}},
+			Servers: func() []*v1.Server { return []*v1.Server{{Id: "web-1"}, {Id: "web-2"}} },
+			Observe: func(ctx context.Context, domain string, fresh bool) (Reading, bool) {
+				r, outcome := reading.Scheduled(ctx, domain, fresh)
+				return r, outcome == Got
+			},
+			KeysConfirmed: func(context.Context, *store.Tx) (map[string]map[string]bool, error) { return nil, nil },
+		}
+		if _, o := reading.Get(ctx, r.Domain, nil); o != Got {
+			t.Fatal("the trace didn't read")
+		}
+		mu.Lock()
+		answer = map[string]uint32{fresh: 60}
+		now = now.Add(9 * time.Second)
+		mu.Unlock()
+		path, _, d, err := o.Check(ctx, r, CertificateTry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(path.GetSeen(), []string{fresh}) {
+			t.Fatalf("the try saw %v, want only %s", path.GetSeen(), fresh)
+		}
+		if d.Conclusive != clock().UnixMilli() {
+			t.Fatalf("stored conclusive %d, want the try's reading's %d", d.Conclusive, clock().UnixMilli())
+		}
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			stored, err := tx.OwnerDNS(ctx, r.Domain)
+			if stored.Conclusive != clock().UnixMilli() || !stored.Addresses[fresh].InReading || stored.Addresses[old].InReading {
+				t.Fatalf("stored %+v", stored)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
 	})
 }

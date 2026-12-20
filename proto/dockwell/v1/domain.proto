@@ -265,6 +265,25 @@ service DomainService {
     option (google.api.http) = {get: "/v1/domains/traffic"};
   }
 
+  // TraceRequest says where a request for a URL would go, from Dockwell's own
+  // state and a reading of public DNS: the DNS answer, each ingress server,
+  // the certificate, the route and the replicas behind it, with the first step
+  // that fails and what can't be known. It sends nothing to any app. The host
+  // must be a domain of a route the caller can read. See
+  // docs/adr/0144-trace-a-request-computed-and-the-ingress-tab.md.
+  rpc TraceRequest(TraceRequestRequest) returns (TraceRequestResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_VIEWER;
+    option (dockwell.v1.min_role_protected) = NEEDS_VIEWER;
+    option (dockwell.v1.reach) = REACH_PROJECT;
+    option (dockwell.v1.command) = {
+      noun: "domains"
+      verb: "trace"
+    };
+    option (google.api.http) = {get: "/v1/domains/trace"};
+  }
+
   // RenewCertificate requests an immediate certificate renewal for a domain,
   // respecting certificate authority rate limits. Refuses when renewal is not
   // yet due unless force is set, explaining why.
@@ -2397,4 +2416,313 @@ message OwnerDnsServer {
   google.protobuf.Timestamp stops_at = 6;
   repeated string failing = 7;
   repeated string addresses = 8;
+}
+
+// TraceRequestRequest names the URL to trace, such as
+// "https://example.com/cart". A bare domain takes https and the path /.
+message TraceRequestRequest {
+  string url = 1 [(dockwell.v1.flag) = "address"];
+}
+
+// TraceRequestResponse holds the trace.
+message TraceRequestResponse {
+  RequestTrace trace = 1;
+}
+
+// RequestTrace is where a request for a URL would go (ADR 0144).
+message RequestTrace {
+  // The first step that fails, or how it goes when none does.
+  TraceResult result = 1;
+  // The steps every server shares: DNS, and the route with any redirects.
+  repeated TraceStep steps = 2;
+  // Each ingress server the DNS answer reaches, with its own steps, the first
+  // failing one first.
+  repeated TraceIngress ingress = 3;
+  // What a computed trace can't know, each said as unknown, never as passing.
+  repeated TraceUnknown unknowns = 4;
+  // Set when the caller or the install traced too often in the last minute:
+  // this trace used only what Dockwell had already read, until then.
+  google.protobuf.Timestamp limited_until = 5;
+  // When public DNS was read for this trace; unset when it wasn't.
+  google.protobuf.Timestamp read_at = 6;
+  // The domain and path traced, after the URL was read.
+  string domain = 7;
+  string path = 8;
+  // The URL was plain HTTP, which Caddy sends on to HTTPS with a 308 first.
+  bool plain_http = 9;
+  // Redirects followed from the route, in order, up to four.
+  repeated TraceHop hops = 10;
+  // Whether DNS shows what Dockwell last read and stored, rather than a fresh
+  // reading: before the DNS reader refuses private nameservers (#1275), after
+  // the deadline, or while limited.
+  bool dns_stored = 11;
+  // The domain's records are its owner's, and its certificate's key reaches a
+  // server by an admin's Send the certificate (ADR 0143).
+  bool owner_dns = 12;
+  // Who keeps the domain's DNS records.
+  TraceDnsMode dns_mode = 13;
+  // The service and environment of the domain's first route, by ID, for Add
+  // route.
+  string service_id = 14;
+  string environment_id = 15;
+  // For records you keep, the ones to set, as zone-file lines.
+  repeated string owner_records = 16;
+}
+
+// TraceResult is the trace's one line.
+message TraceResult {
+  TraceState state = 1;
+  // The failing step, and why.
+  TraceStepKind step = 2;
+  TraceProblem problem = 3;
+  // How many of the servers the answer reaches share it, of how many.
+  uint32 servers = 4;
+  uint32 of = 5;
+  // The first server it names, for the panel's words.
+  string server_id = 6;
+  string server_name = 7;
+  // How many ingress servers and replicas the request could reach, when no
+  // step fails.
+  uint32 ingress_count = 8;
+  uint32 replica_count = 9;
+  // The address it names, for the panel's words.
+  string address = 10;
+}
+
+// TraceState is how a step stands.
+enum TraceState {
+  TRACE_STATE_UNSPECIFIED = 0;
+  // It passes, as far as Dockwell can tell.
+  TRACE_STATE_OK = 1;
+  // It fails, with a problem and its fix.
+  TRACE_STATE_PROBLEM = 2;
+  // Something worth knowing that doesn't fail it, such as a sign-in gate.
+  TRACE_STATE_NOTE = 3;
+  // Dockwell can't tell.
+  TRACE_STATE_UNKNOWN = 4;
+  // It didn't answer before the deadline.
+  TRACE_STATE_PENDING = 5;
+}
+
+// TraceStepKind is a step of the path, in the order a request takes them.
+enum TraceStepKind {
+  TRACE_STEP_KIND_UNSPECIFIED = 0;
+  TRACE_STEP_KIND_DNS = 1;
+  TRACE_STEP_KIND_INGRESS = 2;
+  TRACE_STEP_KIND_CERTIFICATE = 3;
+  TRACE_STEP_KIND_ROUTE = 4;
+  TRACE_STEP_KIND_REPLICA = 5;
+}
+
+// TraceProblem is why a step fails or what it notes, which the panel words as a
+// fact, its consequence and its fix.
+enum TraceProblem {
+  TRACE_PROBLEM_UNSPECIFIED = 0;
+  // Public DNS has no address for the host.
+  TRACE_PROBLEM_DNS_NO_ANSWER = 1;
+  // Public DNS gives an address that isn't any server's (addresses).
+  TRACE_PROBLEM_DNS_FOREIGN = 2;
+  // Public DNS doesn't give a serving server's address yet.
+  TRACE_PROBLEM_DNS_MISSING_SERVER = 3;
+  // The server is down.
+  TRACE_PROBLEM_INGRESS_DOWN = 4;
+  // The server doesn't serve the domain (traffic_problem says why).
+  TRACE_PROBLEM_INGRESS_NOT_SERVING = 5;
+  // The server waits for an admin to send it the certificate's key.
+  TRACE_PROBLEM_CERTIFICATE_WAITING_KEY = 6;
+  // The server's agent hasn't said it took the current key.
+  TRACE_PROBLEM_CERTIFICATE_NOT_TAKEN = 7;
+  // The certificate expires within 14 days and hasn't renewed.
+  TRACE_PROBLEM_CERTIFICATE_EXPIRING = 8;
+  // No route of the domain answers the path.
+  TRACE_PROBLEM_ROUTE_NONE = 9;
+  // The route asks visitors to sign in first (a note).
+  TRACE_PROBLEM_ROUTE_SIGN_IN = 10;
+  // The route answers only listed addresses (a note).
+  TRACE_PROBLEM_ROUTE_ALLOW = 11;
+  // The route limits each visitor's requests per minute (a note).
+  TRACE_PROBLEM_ROUTE_RATE_LIMIT = 12;
+  // A redirect sends to a domain Dockwell doesn't serve, or one the caller
+  // can't read, which the trace doesn't follow.
+  TRACE_PROBLEM_REDIRECT_ELSEWHERE = 13;
+  // Redirects go on past four hops.
+  TRACE_PROBLEM_REDIRECT_TOO_MANY = 14;
+  // The server reaches no replica of the route's service.
+  TRACE_PROBLEM_REPLICA_NONE = 15;
+  // The server reaches replicas on other servers by relay (a note).
+  TRACE_PROBLEM_REPLICA_RELAY = 16;
+  // The route sends to a port on its server, not a service (a note).
+  TRACE_PROBLEM_ROUTE_HOST_PORT = 17;
+  // Public DNS gives the address of one of your servers that doesn't serve the
+  // domain (address, server_name).
+  TRACE_PROBLEM_DNS_NOT_INGRESS = 18;
+}
+
+// TraceDnsMode is who keeps a domain's DNS records, which says how a DNS problem
+// is put right.
+enum TraceDnsMode {
+  TRACE_DNS_MODE_UNSPECIFIED = 0;
+  // Dockwell keeps them at a connected provider, and takes a failing server's
+  // out within 30 s.
+  TRACE_DNS_MODE_KEPT = 1;
+  // You keep them, as a fleet domain with no connected zone (ADR 0143).
+  TRACE_DNS_MODE_OWNER = 2;
+  // You point the domain at its one server yourself.
+  TRACE_DNS_MODE_POINTED = 3;
+}
+
+// TraceStep is one step for one server, or for every server.
+message TraceStep {
+  TraceStepKind kind = 1;
+  TraceState state = 2;
+  TraceProblem problem = 3;
+  // DNS: the addresses public DNS gives, each with its server where it has one.
+  repeated TraceAddress addresses = 4;
+  // Ingress: why it doesn't serve, as Traffic path says.
+  TrafficProblem traffic_problem = 5;
+  string message = 6;
+  // Certificate.
+  TraceCertificate certificate = 7;
+  // Route.
+  TraceRoute route = 8;
+  // Replica: the replicas this server lists for the route.
+  repeated TraceReplica replicas = 9;
+  // Replica: how this server picks one.
+  TrafficBalancing balancing = 10;
+  // Ingress: what's wrong with the server's ingress, as a code. message carries
+  // the agent's own words only for an install admin, as they can name private
+  // ranges and Docker networks.
+  IngressProblem ingress_problem = 11;
+}
+
+// TraceAddress is one address public DNS gives.
+message TraceAddress {
+  string address = 1;
+  // The server it's assigned to, or empty for none of yours.
+  string server_id = 2;
+  string server_name = 3;
+}
+
+// TraceIngress is one ingress server and its own steps.
+message TraceIngress {
+  string server_id = 1;
+  string server_name = 2;
+  string region = 3;
+  // Its addresses in the DNS answer.
+  repeated string addresses = 4;
+  // Ingress, certificate and replica, for this server.
+  repeated TraceStep steps = 5;
+  // When its fleet status was read; unset when none was.
+  google.protobuf.Timestamp status_read_at = 6;
+  // How it stands overall: its worst step.
+  TraceState state = 7;
+}
+
+// TraceCertificate is the certificate a route takes on a server, as the plan's
+// key rules pick it, with only the names the caller may read.
+message TraceCertificate {
+  TraceCertificateHolder holder = 1;
+  // A shared certificate's name, only for an install admin.
+  string shared_name = 2;
+  // Its names that are domains the caller may read; an install admin sees all.
+  repeated string names = 3;
+  google.protobuf.Timestamp not_after = 4;
+  // An admin confirmed this server may have its key.
+  bool approved = 5;
+  // This server's agent said it took the current key.
+  bool delivered = 6;
+  // Dockwell holds this certificate, so what's above is known.
+  bool held = 7;
+}
+
+// TraceCertificateHolder is whose certificate a route takes.
+enum TraceCertificateHolder {
+  TRACE_CERTIFICATE_HOLDER_UNSPECIFIED = 0;
+  // The one certificate the control plane gets for a fleet domain.
+  TRACE_CERTIFICATE_HOLDER_FLEET = 1;
+  // A shared certificate an admin made (ADR 0088).
+  TRACE_CERTIFICATE_HOLDER_SHARED = 2;
+  // The server's own certificate by DNS.
+  TRACE_CERTIFICATE_HOLDER_SERVER = 3;
+  // The server's proxy gets it by HTTP; Dockwell holds nothing of it.
+  TRACE_CERTIFICATE_HOLDER_PROXY = 4;
+  // One uploaded for the route.
+  TRACE_CERTIFICATE_HOLDER_CUSTOM = 5;
+}
+
+// TraceRoute is the route that answers the path.
+message TraceRoute {
+  // The route's path, "" for the whole domain.
+  string path = 1;
+  string service = 2;
+  string service_id = 3;
+  string environment = 4;
+  string project = 5;
+  // A redirect's target and status.
+  string redirect_to = 6;
+  uint32 redirect_status = 7;
+  // What the route answers before the app.
+  bool sign_in = 8;
+  bool allow = 9;
+  uint32 requests_per_minute = 10;
+  // It sends to a port on its server.
+  uint32 host_port = 11;
+}
+
+// TraceHop is one redirect followed.
+message TraceHop {
+  // Where it lands.
+  string url = 1;
+  string domain = 2;
+  // The route that answers there, unless the trace stopped.
+  TraceRoute route = 3;
+  // Why the trace stopped here, if it did.
+  TraceProblem stopped = 4;
+}
+
+// TraceReplica is one replica an ingress server lists.
+message TraceReplica {
+  string service = 1;
+  string server_id = 2;
+  string server_name = 3;
+  string region = 4;
+  // It answered its last probe.
+  bool healthy = 5;
+  // Connections open to it from this server now.
+  uint32 in_flight = 6;
+  // On the ingress server itself.
+  bool local = 7;
+  // The private network's path between the two servers (ADR 0127), such as
+  // public_ipv4, public_ipv6, tailscale or relay; empty for a local one.
+  string mesh_path = 8;
+  // In the ingress server's region.
+  bool same_region = 9;
+  // Its fleet address, only for an install admin.
+  string address = 10;
+}
+
+// TraceUnknown is something the trace can't know.
+message TraceUnknown {
+  TraceUnknownKind kind = 1;
+  string server_id = 2;
+  string server_name = 3;
+  // How old what's shown is, where it applies.
+  google.protobuf.Timestamp since = 4;
+}
+
+// TraceUnknownKind is what a computed trace can't know.
+enum TraceUnknownKind {
+  TRACE_UNKNOWN_KIND_UNSPECIFIED = 0;
+  // Which replica a given request gets.
+  TRACE_UNKNOWN_KIND_WHICH_REPLICA = 1;
+  // What the app answers.
+  TRACE_UNKNOWN_KIND_APP_ANSWER = 2;
+  // Which certificate a server presents.
+  TRACE_UNKNOWN_KIND_PRESENTED_CERTIFICATE = 3;
+  // A server's status is older than 30 s.
+  TRACE_UNKNOWN_KIND_STALE_STATUS = 4;
+  // DNS gave no conclusive answer.
+  TRACE_UNKNOWN_KIND_DNS_INCONCLUSIVE = 5;
+  // DNS wasn't read for this trace.
+  TRACE_UNKNOWN_KIND_DNS_NOT_READ = 6;
 }

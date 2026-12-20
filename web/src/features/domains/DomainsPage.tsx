@@ -106,6 +106,7 @@ import {
 } from "./FleetServing";
 import { domainPlacement } from "./fleetLive";
 import { ManageNameContext, PublishedCell, PublishedNote, ZonesContext } from "./Published";
+import { TraceSheet } from "./TraceRequest";
 import { TrafficPathSheet } from "./TrafficPath";
 
 /** The list's place, in its URL: its filters, its sort and its page. */
@@ -248,6 +249,8 @@ export function DomainsPage({
     setTrafficHere(domain);
     if (search.traffic) onSearch?.({ ...search, traffic: domain });
   };
+  // Trace a request (ADR 0144): open with the domain to start from, or "" for none.
+  const [tracing, setTracing] = useState<string>();
   // When two connected providers hold the same zone on "Serve from every server" (M2).
   const [fleetProviderPick, setFleetProviderPick] = useState<{
     domain: string;
@@ -431,6 +434,13 @@ export function DomainsPage({
             },
           ]
         : []),
+      // Where a request for it would go, from what Dockwell knows (ADR 0144).
+      {
+        id: "trace",
+        icon: "activity" as const,
+        label: t`Trace a request`,
+        onSelect: () => setTracing(row.domain.name),
+      },
       ...(fleet && service && !row.website && scope && !row.route.hostPort && !row.route.redirect
         ? [
             {
@@ -531,6 +541,11 @@ export function DomainsPage({
       </Button>
     ) : null;
 
+  const trace = () => (
+    <Button icon="activity" onClick={() => setTracing("")}>
+      <Trans>Trace a request</Trans>
+    </Button>
+  );
   const add = (size?: "lg") => (
     <Button
       variant="primary"
@@ -674,7 +689,16 @@ export function DomainsPage({
             }
             status={reconnecting ? <Reconnecting /> : undefined}
             className="apps-page domains-page"
-            actions={canAdd ? add() : undefined}
+            actions={
+              canAdd ? (
+                <>
+                  {trace()}
+                  {add()}
+                </>
+              ) : count > 0 ? (
+                trace()
+              ) : undefined
+            }
           >
             <section className={cx("apps-section", count > 0 && "has-filters")} aria-label={t`Domains`}>
               {count > 0 ? (
@@ -833,6 +857,16 @@ export function DomainsPage({
             ) : null}
             {traffic ? (
               <TrafficPathSheet domain={traffic} onSelectDomain={setTraffic} onClose={() => setTraffic(undefined)} />
+            ) : null}
+            {tracing !== undefined ? (
+              <TraceSheet
+                domain={tracing || undefined}
+                onClose={() => setTracing(undefined)}
+                onOpenTraffic={(domain) => {
+                  setTracing(undefined);
+                  setTraffic(domain);
+                }}
+              />
             ) : null}
             {fleetProviderPick ? (
               <FleetProviderPickerSheet
