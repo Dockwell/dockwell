@@ -5422,6 +5422,30 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/domains/ingress:
+        get:
+            tags:
+                - DomainService
+            description: |-
+                ListIngress lists the fleet's ingress servers for the Ingress tab on
+                 Domains: each server's state over the fleet domains the caller can read,
+                 its share of their connections, its domains, and what it needs, as one
+                 action the caller may take. Shares are summed only over the caller's
+                 domains. See docs/adr/0144-trace-a-request-computed-and-the-ingress-tab.md.
+            operationId: DomainService_ListIngress
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListIngressResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/domains/trace:
         get:
             tags:
@@ -32502,6 +32526,37 @@ components:
                          no rollback candidate.
             description: IncidentSuspect points to the most recent relevant change
                 before firing.
+        IngressDomain:
+            type: object
+            properties:
+                domain:
+                    type: string
+                serving:
+                    type: boolean
+                problem:
+                    enum:
+                        - TRAFFIC_PROBLEM_UNSPECIFIED
+                        - TRAFFIC_PROBLEM_OFFLINE
+                        - TRAFFIC_PROBLEM_INGRESS
+                        - TRAFFIC_PROBLEM_NOT_SERVING
+                        - TRAFFIC_PROBLEM_OLD_AGENT
+                        - TRAFFIC_PROBLEM_REMOTES_CLOSED
+                        - TRAFFIC_PROBLEM_WAITING_AGENT
+                    type: string
+                    format: enum
+                leaving:
+                    type: boolean
+                    description: It's leaving this domain.
+                awaited:
+                    type: boolean
+                    description: The domain's plan left it out, and it's added once
+                        it can serve.
+                unchecked:
+                    type: boolean
+                    description: 'Whether it serves isn''t known yet: it hasn''t been
+                        looked at.'
+            description: IngressDomain is one fleet domain a server is on, or awaited
+                by.
         IngressEffect:
             type: object
             properties:
@@ -32537,6 +32592,28 @@ components:
             description: |-
                 IngressEffect is what a step does to the proxy that holds a server's public
                  ports.
+        IngressNeed:
+            type: object
+            properties:
+                kind:
+                    enum:
+                        - INGRESS_NEED_KIND_UNSPECIFIED
+                        - INGRESS_NEED_KIND_BRING_BACK
+                        - INGRESS_NEED_KIND_UPDATE_AGENT
+                        - INGRESS_NEED_KIND_SEND_CERTIFICATE
+                        - INGRESS_NEED_KIND_PRIVATE_NETWORK
+                        - INGRESS_NEED_KIND_COPY_RECORDS
+                    type: string
+                    format: enum
+                domain:
+                    type: string
+                    description: 'Send certificate and Copy records: the domain.'
+                records:
+                    type: array
+                    items:
+                        type: string
+                    description: 'Copy records: the records to set, as zone-file lines.'
+            description: IngressNeed is the one action an ingress server needs.
         IngressPortHolder:
             type: object
             properties:
@@ -32568,6 +32645,88 @@ components:
                         owns the socket.
             description: IngressPortHolder is one process or container holding a port
                 the ingress needs.
+        IngressServer:
+            type: object
+            properties:
+                serverId:
+                    type: string
+                name:
+                    type: string
+                region:
+                    type: string
+                    description: Its region label; empty for none.
+                addresses:
+                    type: array
+                    items:
+                        type: string
+                    description: Its public addresses. A private one only for an install
+                        admin.
+                state:
+                    enum:
+                        - INGRESS_STATE_UNSPECIFIED
+                        - INGRESS_STATE_SERVING
+                        - INGRESS_STATE_SERVING_SOME
+                        - INGRESS_STATE_NOT_SERVING
+                        - INGRESS_STATE_LEAVING
+                        - INGRESS_STATE_UNKNOWN
+                    type: string
+                    format: enum
+                problem:
+                    enum:
+                        - TRAFFIC_PROBLEM_UNSPECIFIED
+                        - TRAFFIC_PROBLEM_OFFLINE
+                        - TRAFFIC_PROBLEM_INGRESS
+                        - TRAFFIC_PROBLEM_NOT_SERVING
+                        - TRAFFIC_PROBLEM_OLD_AGENT
+                        - TRAFFIC_PROBLEM_REMOTES_CLOSED
+                        - TRAFFIC_PROBLEM_WAITING_AGENT
+                    type: string
+                    description: 'Not serving: why, as Traffic path says it.'
+                    format: enum
+                message:
+                    type: string
+                    description: The agent's own words, only for an install admin.
+                share:
+                    type: number
+                    description: |-
+                        Its connections over every listed server's, for the caller's domains, over
+                         the last five minutes, 0 to 1.
+                    format: double
+                domains:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/IngressDomain'
+                need:
+                    allOf:
+                        - $ref: '#/components/schemas/IngressNeed'
+                    description: What it needs, as the one action the caller may take;
+                        unset for none.
+                readAt:
+                    type: string
+                    description: When its fleet status was read; unset when it never
+                        was.
+                    format: date-time
+                servingCount:
+                    type: integer
+                    description: How many of its domains it serves.
+                    format: uint32
+                stopsAt:
+                    type: string
+                    description: 'Leaving: when it stops serving (ADR 0143 section
+                        6).'
+                    format: date-time
+                ingressProblem:
+                    enum:
+                        - INGRESS_PROBLEM_UNSPECIFIED
+                        - INGRESS_PROBLEM_PORTS_TAKEN
+                        - INGRESS_PROBLEM_SUBNET_TAKEN
+                        - INGRESS_PROBLEM_NOT_RUNNING
+                    type: string
+                    description: 'Not serving for its ingress: what''s wrong, as a
+                        code.'
+                    format: enum
+            description: IngressServer is one ingress server as the caller's fleet
+                domains see it.
         IngressStatus:
             type: object
             properties:
@@ -32631,6 +32790,28 @@ components:
                          false when it has not been created yet. Unset for older agents.
             description: IngressStatus is where a server's ingress stands, on a server
                 with routes.
+        IngressSummary:
+            type: object
+            properties:
+                serving:
+                    type: integer
+                    description: Servers serving every or some of their domains, of
+                        all listed.
+                    format: uint32
+                total:
+                    type: integer
+                    format: uint32
+                dnsProviders:
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        The DNS providers that keep the domains' records, by kind, such as
+                         "cloudflare", sorted.
+                ownerDns:
+                    type: boolean
+                    description: Some domain's records are its owner's (ADR 0143).
+            description: IngressSummary is the tab's header line.
         InnerDatabase:
             type: object
             properties:
@@ -34311,6 +34492,19 @@ components:
                     description: How the registry answered.
                     format: enum
             description: ListImageTagsResponse lists a repository's tags.
+        ListIngressResponse:
+            type: object
+            properties:
+                servers:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/IngressServer'
+                    description: |-
+                        One per server that's on a fleet route the caller can read, or awaited by
+                         one, by region and name.
+                summary:
+                    $ref: '#/components/schemas/IngressSummary'
+            description: ListIngressResponse is the Ingress tab (ADR 0144).
         ListJoinTicketsResponse:
             type: object
             properties:

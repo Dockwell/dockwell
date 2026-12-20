@@ -1,0 +1,153 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* The Ingress tab (ADR 0144): one row per ingress server, its state, share,
+   domains and the one thing it needs; a card on a phone. */
+.domains-tabs {
+  margin-bottom: var(--space-1);
+}
+
+.ingress-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.ingress-head,
+.ingress-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1.1fr);
+  column-gap: var(--space-4);
+  align-items: center;
+  padding: var(--space-3) var(--space-4);
+}
+
+.ingress-head {
+  padding-block: var(--space-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--ink-muted);
+  border-bottom: 1px solid var(--line);
+}
+
+.ingress-row + .ingress-row {
+  border-top: 1px solid var(--line);
+}
+
+/* A server that serves nothing is marked at its edge, as a list marks what needs a look. */
+.ingress-row.is-down {
+  box-shadow: inset 3px 0 0 var(--critical);
+}
+
+.ingress-server,
+.ingress-state,
+.ingress-share {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ingress-name {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.ingress-meta,
+.ingress-reason {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.ingress-reason {
+  color: var(--ink);
+}
+
+.ingress-domains,
+.ingress-need {
+  display: flex;
+  min-width: 0;
+}
+
+.ingress-need {
+  justify-content: flex-end;
+}
+
+.ingress-domain-list {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ingress-none {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-muted);
+}
+
+/* Narrower than a wide screen, the action takes a line of its own under the row, so
+   a long one, as Copy the restart command, never covers the domains beside it. */
+@media (max-width: 1200px) {
+  .ingress-head,
+  .ingress-row {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.8fr);
+  }
+
+  .ingress-head > span:last-child {
+    display: none;
+  }
+
+  .ingress-need {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+
+  .ingress-need:not(:empty) {
+    margin-top: var(--space-2);
+  }
+}
+
+/* On a phone each server is a card: what it is, how it stands, then the rest. */
+@media (max-width: 720px) {
+  .ingress-list {
+    gap: var(--space-3);
+    border: 0;
+    background: none;
+  }
+
+  .ingress-head {
+    display: none;
+  }
+
+  .ingress-row {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+  }
+
+  .ingress-row + .ingress-row {
+    border-top: 1px solid var(--line);
+  }
+
+  .ingress-need {
+    justify-content: flex-start;
+  }
+}
