@@ -22842,8 +22842,8 @@ msgstr "复制 Knot 访问控制列表"
 msgid "Copy PowerDNS policy"
 msgstr "复制 PowerDNS 策略"
 
-msgid "DNS changes at RFC 2136, deSEC, DigitalOcean and Route 53 are paused after the restore"
-msgstr "恢复后，RFC 2136、deSEC、DigitalOcean 和 Route 53 的 DNS 更改已暂停"
+msgid "DNS changes are paused after the restore"
+msgstr "恢复后，DNS 更改已暂停"
 
 msgid "DNS work resumed"
 msgstr "DNS 工作已恢复"
@@ -26013,9 +26013,6 @@ msgstr "需待 {zone} 的公开 DNS 确认仍由 {fromLabel} 提供解析后才�
 msgid "Cancelling move to {toLabel}"
 msgstr "正在取消迁移至 {toLabel}"
 
-msgid "Changed outside Dockwell. Review taking over this record to manage it again."
-msgstr "这条记录已在 Dockwell 外部更改。如需重新管理，请审核接管这条记录的计划。"
-
 msgid "Choose Hetzner entry"
 msgstr "选择 Hetzner 入口"
 
@@ -26315,6 +26312,9 @@ msgstr "通过 {provider} 续签 · 域名已迁移到 {provider}"
 
 msgid "Renews through {provider} · the move was cancelled"
 msgstr "通过 {provider} 续签 · 迁移已取消"
+
+msgid "Review takeover"
+msgstr "审核接管计划"
 
 msgid "Route"
 msgstr "路由"

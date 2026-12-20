@@ -53,7 +53,8 @@ const (
 
 // CloudflareRecord is a DNS record Dockwell wrote or took on, as it wrote it.
 type CloudflareRecord struct {
-	CreateNonce string
+	CreateNonce        string
+	WithdrawalActionID int64 // Hetzner remove_records action, zero until acknowledged.
 	// ProviderRecordID is the provider's own ID for the record, where it has one
 	// (DigitalOcean), which every guarded write compares (ADR 0143).
 	ProviderRecordID                                              string
@@ -80,7 +81,7 @@ type CloudflareRecord struct {
 	ServerID string
 }
 
-const cloudflareRecordColumns = `id, provider, provider_kind, zone_id, zone, name, type, content, proxied, ttl, comment, route_id, change_id, taken_on_at, replaced, state, checked_at, created_at, fleet, server_id, move_imported_at, move_import_ttl, create_nonce, attempt_until, foreign_value, provider_record_id`
+const cloudflareRecordColumns = `id, provider, provider_kind, zone_id, zone, name, type, content, proxied, ttl, comment, route_id, change_id, taken_on_at, replaced, state, checked_at, created_at, fleet, server_id, move_imported_at, move_import_ttl, create_nonce, attempt_until, foreign_value, provider_record_id, withdrawal_action_id`
 
 // Migration 0092 predates Route 53. Its name index would allow only one
 // challenge for an apex and its wildcard. Use the existing per-value index
@@ -96,7 +97,7 @@ func scanCloudflareRecord(row interface{ Scan(...any) error }) (CloudflareRecord
 	var until sql.NullInt64
 	var taken, checked, imported sql.NullInt64
 	var created int64
-	if err := row.Scan(&r.ID, &r.Provider, &r.ProviderKind, &r.ZoneID, &r.Zone, &r.Name, &r.Type, &r.Content, &proxied, &r.TTL, &r.Comment, &r.RouteID, &r.ChangeID, &taken, &r.Replaced, &r.State, &checked, &created, &fleet, &r.ServerID, &imported, &r.MoveImportTTL, &r.CreateNonce, &until, &foreign, &r.ProviderRecordID); err != nil {
+	if err := row.Scan(&r.ID, &r.Provider, &r.ProviderKind, &r.ZoneID, &r.Zone, &r.Name, &r.Type, &r.Content, &proxied, &r.TTL, &r.Comment, &r.RouteID, &r.ChangeID, &taken, &r.Replaced, &r.State, &checked, &created, &fleet, &r.ServerID, &imported, &r.MoveImportTTL, &r.CreateNonce, &until, &foreign, &r.ProviderRecordID, &r.WithdrawalActionID); err != nil {
 		return CloudflareRecord{}, err
 	}
 	r.Proxied, r.TakenOnAt, r.CheckedAt, r.CreatedAt, r.Fleet = proxied != 0, timePtr(taken), timePtr(checked), fromMillis(created), fleet != 0 && !r.route53Challenge()
@@ -112,16 +113,16 @@ func (t *Tx) PutCloudflareRecord(ctx context.Context, r CloudflareRecord) error 
 	if r.State == "" {
 		r.State = CloudflarePublished
 	}
-	_, err := t.exec(ctx, `INSERT INTO cloudflare_records (`+cloudflareRecordColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := t.exec(ctx, `INSERT INTO cloudflare_records (`+cloudflareRecordColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET provider = excluded.provider, provider_kind = excluded.provider_kind, zone_id = excluded.zone_id, zone = excluded.zone, name = excluded.name,
 		type = excluded.type, content = excluded.content, proxied = excluded.proxied, ttl = excluded.ttl, comment = excluded.comment,
 		route_id = excluded.route_id, change_id = excluded.change_id, taken_on_at = excluded.taken_on_at, replaced = excluded.replaced,
 		state = excluded.state, checked_at = excluded.checked_at, fleet = excluded.fleet, server_id = excluded.server_id,
-		create_nonce=excluded.create_nonce, attempt_until=excluded.attempt_until, foreign_value=excluded.foreign_value, provider_record_id=excluded.provider_record_id,
+		create_nonce=excluded.create_nonce, attempt_until=excluded.attempt_until, foreign_value=excluded.foreign_value, provider_record_id=excluded.provider_record_id, withdrawal_action_id=excluded.withdrawal_action_id,
  move_imported_at = COALESCE(cloudflare_records.move_imported_at, excluded.move_imported_at),
 		move_import_ttl = CASE WHEN cloudflare_records.move_imported_at IS NULL THEN excluded.move_import_ttl ELSE cloudflare_records.move_import_ttl END`,
 		r.ID, r.Provider, r.ProviderKind, r.ZoneID, r.Zone, strings.ToLower(r.Name), r.Type, r.Content, boolInt(r.Proxied), r.TTL, r.Comment, r.RouteID, r.ChangeID,
-		nullMillis(r.TakenOnAt), r.Replaced, r.State, nullMillis(r.CheckedAt), millis(r.CreatedAt), boolInt(r.Fleet || r.route53Challenge()), r.ServerID, nullMillis(r.MoveImportedAt), r.MoveImportTTL, r.CreateNonce, nullMillis(r.AttemptUntil), boolInt(r.ForeignValue), r.ProviderRecordID)
+		nullMillis(r.TakenOnAt), r.Replaced, r.State, nullMillis(r.CheckedAt), millis(r.CreatedAt), boolInt(r.Fleet || r.route53Challenge()), r.ServerID, nullMillis(r.MoveImportedAt), r.MoveImportTTL, r.CreateNonce, nullMillis(r.AttemptUntil), boolInt(r.ForeignValue), r.ProviderRecordID, r.WithdrawalActionID)
 	if t.unique(err) {
 		return fmt.Errorf("a %s record at %s is kept already under another ID, so this one can't be kept beside it, and the change stops here. Plan it again, and if it stops the same way, report it: %w", r.Type, r.Name, ErrConflict)
 	}
@@ -213,10 +214,28 @@ func (t *Tx) cloudflareRecords(ctx context.Context, where string, args ...any) (
 
 // DeleteCloudflareRecord forgets a record, once it's deleted at Cloudflare or let go.
 func (t *Tx) DeleteCloudflareRecord(ctx context.Context, id string) error {
-	if _, err := t.exec(ctx, `DELETE FROM cloudflare_records WHERE id = ?`, id); err != nil {
+	var routeID string
+	err := t.queryRow(ctx, `DELETE FROM cloudflare_records WHERE id = ? RETURNING route_id`, id).Scan(&routeID)
+	if errors.Is(err, ErrNotFound) || errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
 		return fmt.Errorf("can't forget the DNS record %s: %w", id, err)
 	}
-	return nil
+	if routeID == "" {
+		return nil
+	}
+	_, err = t.exec(ctx, `DELETE FROM dns_write_intents WHERE route_id = ?
+		AND NOT EXISTS (SELECT 1 FROM cloudflare_records WHERE route_id = ? AND type <> ?)`, routeID, routeID, CloudflarePendingType)
+	return err
+}
+
+// SetWithdrawal saves the outstanding Hetzner action without replacing any
+// other receipt fields. A zero action ID has a bounded reconciliation window.
+func (t *Tx) SetWithdrawal(ctx context.Context, id, state string, actionID int64, until *time.Time, now time.Time) error {
+	_, err := t.exec(ctx, `UPDATE cloudflare_records SET state=?, withdrawal_action_id=?, attempt_until=?, checked_at=? WHERE id=?`,
+		state, actionID, nullMillis(until), millis(now), id)
+	return err
 }
 
 // MarkCloudflareRecord says what the drift timer found of a record.

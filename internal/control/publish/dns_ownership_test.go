@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	resourcev1 "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders/cftest"
 	"github.com/dockwell/dockwell/internal/control/publish"
@@ -416,9 +417,6 @@ func (f *ownershipFleet) hzPreserved(t *testing.T, value, comment string, ttl in
 func TestDNSOwnershipHetznerMutation(t *testing.T) {
 	for _, action := range []string{"ttl", "comment", "withdrawal"} {
 		t.Run(action, func(t *testing.T) {
-			if action == "ttl" {
-				t.Skip("reproduces #1258: Hetzner TTL update after an edit")
-			}
 			f := liveFleet(t, dnsprovider.Hetzner, store.SQLite)
 			api := f.provs.Hetzner(testHZToken).(*dnsproviders.Hetzner)
 			zone := dnsproviders.Zone{ID: f.first.ZoneID, Name: ownerZone}
@@ -463,7 +461,6 @@ func TestDNSOwnershipHetznerPutBackSharedTTL(t *testing.T) {
 func TestDNSOwnershipCloudflareMutation(t *testing.T) {
 	for _, action := range []string{"ttl", "comment"} {
 		t.Run(action, func(t *testing.T) {
-			t.Skip("reproduces #1258: Cloudflare TTL and comment updates after an edit")
 			f := liveFleet(t, dnsprovider.Cloudflare, store.SQLite)
 			api := f.provs.Cloudflare(testCFToken).(*dnsproviders.Cloudflare)
 			zone := dnsproviders.Zone{ID: f.first.ZoneID, Name: ownerZone}
@@ -474,7 +471,7 @@ func TestDNSOwnershipCloudflareMutation(t *testing.T) {
 			f.cf.EditInPlace(ownerZone, old.ID, func(x *cftest.Record) { x.Content = "192.0.2.99"; x.Comment = "owner" })
 			want := f.cfRecord(t, old.ID)
 			if action == "ttl" {
-				_, err = api.SetRecordTTL(t.Context(), zone, old.ID, 300)
+				_, err = api.SetRecordTTL(t.Context(), zone, old, 300)
 			} else {
 				_, err = api.ChangeRecordComment(t.Context(), zone, old, "managed")
 			}
@@ -574,4 +571,14 @@ func TestDNSOwnershipHetznerPutBackCopiedIdentity(t *testing.T) {
 		t.Fatalf("drift re-adopted the replacement: %+v", f.rows(t))
 	}
 	f.hzPreserved(t, ownerIP, f.first.Comment, f.first.TTL)
+}
+
+func TestEditedFleetRecordCanBeReviewedBesideOwnedSibling(t *testing.T) {
+	f := liveFleet(t, dnsprovider.Cloudflare, store.SQLite)
+	first := f.cf.Records(ownerZone)[0]
+	f.cf.EditInPlace(ownerZone, first.ID, func(r *cftest.Record) { r.Content = "192.0.2.99" })
+	check, err := f.pub.Check(t.Context(), publish.CheckAsk{Server: "one", Project: "prj_1", Name: ownerName, Admin: true})
+	if err != nil || check == nil || check.State != dockwellv1.CloudflareName_CLOUDFLARE_NAME_TAKEN || check.RecordId != first.ID {
+		t.Fatalf("takeover check: %+v, %v", check, err)
+	}
 }

@@ -4,6 +4,7 @@ package certificates
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"slices"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders/cftest"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders/hztest"
+	"github.com/dockwell/dockwell/internal/store"
 )
 
 func ownershipSolver(t *testing.T, api dnsproviders.API) *solver {
@@ -28,9 +30,6 @@ func TestDNSOwnershipCloudflareDNS01(t *testing.T) {
 	const zone = "example.com"
 	for _, path := range []string{"append", "cleanup", "restart-without-id"} {
 		t.Run(path, func(t *testing.T) {
-			if path == "cleanup" || path == "restart-without-id" {
-				t.Skip("reproduces #1258: Cloudflare DNS-01 cleanup")
-			}
 			cf := cftest.New("token", zone)
 			srv := httptest.NewServer(cf)
 			t.Cleanup(srv.Close)
@@ -79,11 +78,8 @@ func TestDNSOwnershipCloudflareDNS01(t *testing.T) {
 
 func TestDNSOwnershipHetznerDNS01(t *testing.T) {
 	const zone = "example.com"
-	for _, path := range []string{"append", "append-same-value", "cleanup"} {
+	for _, path := range []string{"append", "append-same-value", "append-split-value", "cleanup"} {
 		t.Run(path, func(t *testing.T) {
-			if path == "append-same-value" {
-				t.Skip("reproduces #1258: Hetzner DNS-01 append reusing an owner's proof")
-			}
 			hz := hztest.New("token", zone)
 			srv := httptest.NewServer(hz)
 			t.Cleanup(srv.Close)
@@ -92,6 +88,9 @@ func TestDNSOwnershipHetznerDNS01(t *testing.T) {
 			ttl := 300
 			if path == "append-same-value" {
 				owner = hztest.Record{Value: `"proof"`}
+			}
+			if path == "append-split-value" {
+				owner = hztest.Record{Value: `"pr" "oof"`}
 			}
 			if path != "cleanup" {
 				hz.AddRecord(zone, "_acme-challenge", "TXT", owner.Value, owner.Comment, ttl)
@@ -109,5 +108,92 @@ func TestDNSOwnershipHetznerDNS01(t *testing.T) {
 				t.Fatalf("expected only %+v at TTL %d, got %+v", owner, ttl, got)
 			}
 		})
+	}
+}
+
+func TestRestoreHoldsChallengeWritesAndCleanup(t *testing.T) {
+	ctx := t.Context()
+	const zone = "example.com"
+	cf := cftest.New("token", zone)
+	srv := httptest.NewServer(cf)
+	t.Cleanup(srv.Close)
+	s := ownershipSolver(t, &dnsproviders.Cloudflare{Token: "token", Base: srv.URL + "/client/v4", Client: srv.Client()})
+	if _, err := s.write(ctx, "dns", zone, "proof"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.m.DB.Update(ctx, func(tx *store.Tx) error { return tx.PutSetting(ctx, "dns_guarded_held", []byte("1")) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.write(ctx, "dns", zone, "another"); !errors.Is(err, store.ErrDNSHeld) {
+		t.Fatalf("write under hold: %v", err)
+	}
+	s.cleanup(ctx)
+	s.m.cleanupNoted(ctx)
+	if len(cf.Records(zone)) != 1 {
+		t.Fatal("held cleanup mutated DNS")
+	}
+	if err := s.m.DB.Update(ctx, func(tx *store.Tx) error { return tx.ResumeDNSWork(ctx) }); err != nil {
+		t.Fatal(err)
+	}
+	s.m.cleanupNoted(ctx)
+	if len(cf.Records(zone)) != 0 {
+		t.Fatal("confirmed proof still present after resume")
+	}
+}
+
+func TestRetiredChallengeCannotDeleteIdenticalReplacement(t *testing.T) {
+	const zone = "example.com"
+	hz := hztest.New("token", zone)
+	srv := httptest.NewServer(hz)
+	t.Cleanup(srv.Close)
+	s := ownershipSolver(t, &dnsproviders.Hetzner{Token: "token", Base: srv.URL + "/v1", Client: srv.Client()})
+	if _, err := s.write(t.Context(), "dns", zone, "proof"); err != nil {
+		t.Fatal(err)
+	}
+	s.cleanup(t.Context())
+	if len(hz.RRSets(zone)) != 0 {
+		t.Fatal("challenge was not removed")
+	}
+	hz.AddRecord(zone, "_acme-challenge", "TXT", `"proof"`, "", 60)
+	s.cleanup(t.Context())
+	if len(hz.RRSets(zone)) != 1 {
+		t.Fatal("stale cleanup deleted the replacement")
+	}
+}
+
+func TestCloudflareChallengeCleanupAcceptsNormalizedTXT(t *testing.T) {
+	const zone = "example.com"
+	cf := cftest.New("token", zone)
+	srv := httptest.NewServer(cf)
+	t.Cleanup(srv.Close)
+	s := ownershipSolver(t, &dnsproviders.Cloudflare{Token: "token", Base: srv.URL + "/client/v4", Client: srv.Client()})
+	if _, err := s.write(t.Context(), "dns", zone, "proof"); err != nil {
+		t.Fatal(err)
+	}
+	cf.EditInPlace(zone, s.written[0].ID, func(r *cftest.Record) { r.Content = "proof"; r.TTL = 300 })
+	s.cleanup(t.Context())
+	if got := cf.Records(zone); len(got) != 0 {
+		t.Fatalf("left normalized proof: %+v", got)
+	}
+}
+
+func TestLostChallengeRetryKeepsConfirmedReceipt(t *testing.T) {
+	const zone = "example.com"
+	cf := cftest.New("token", zone)
+	srv := httptest.NewServer(cf)
+	t.Cleanup(srv.Close)
+	s := ownershipSolver(t, &dnsproviders.Cloudflare{Token: "token", Base: srv.URL + "/client/v4", Client: srv.Client()})
+	if _, err := s.write(t.Context(), "dns", zone, "proof"); err != nil {
+		t.Fatal(err)
+	}
+	first := s.written[0].ID
+	cf.LoseWrites = true
+	if _, err := s.write(t.Context(), "dns", zone, "proof"); err == nil {
+		t.Fatal("expected a lost response")
+	}
+	cf.LoseWrites = false
+	s.m.cleanupNoted(t.Context())
+	if got := cf.Records(zone); len(got) != 1 || got[0].ID == first {
+		t.Fatalf("expected only the unconfirmed proof: %+v", got)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"time"
@@ -79,7 +80,9 @@ func (t *Tx) ResumeDNSWork(ctx context.Context) error {
 	if err != nil || !held {
 		return err
 	}
-	if _, err = t.exec(ctx, "DELETE FROM dns_rrset_leases"); err != nil {
+	// Snapshots omit leases. Keep a live emergency writer started on this
+	// restored plane fenced until its provider response and receipt commit.
+	if _, err = t.exec(ctx, "DELETE FROM dns_rrset_leases WHERE holder NOT LIKE 'emergency:%' OR expires_at<=?", millis(time.Now())); err != nil {
 		return err
 	}
 	if err := t.DeleteSetting(ctx, dnsBudgeted); err != nil && !errors.Is(err, ErrNotFound) {
@@ -90,6 +93,45 @@ func (t *Tx) ResumeDNSWork(ctx context.Context) error {
 
 // ErrDNSLease means another writer holds the lease or the generation expired.
 var ErrDNSLease = errors.New("another DNS change still holds this record set. Dockwell couldn't start the update. Try again shortly")
+
+type skipBusyDNSLeasesKey struct{}
+
+// SkipBusyDNSLeases lets a periodic keeper try once and return to a busy
+// record set on its next tick instead of delaying work on the other sets.
+func SkipBusyDNSLeases(ctx context.Context) context.Context {
+	return context.WithValue(ctx, skipBusyDNSLeasesKey{}, true)
+}
+
+// WaitForDNSLease retries a busy record set for up to ten seconds (ADR 0143).
+// Each attempt must release its transaction before returning ErrDNSLease.
+// Only retry acquisition, never a provider write or a lost generation.
+func WaitForDNSLease(ctx context.Context, attempt func(context.Context) error) error {
+	if skip, _ := ctx.Value(skipBusyDNSLeasesKey{}).(bool); skip {
+		return attempt(ctx)
+	}
+	wait, stop := context.WithTimeoutCause(ctx, 10*time.Second, ErrDNSLease)
+	defer stop()
+	for {
+		if wait.Err() != nil {
+			return context.Cause(wait)
+		}
+		err := attempt(wait)
+		if err == nil {
+			return nil
+		}
+		if wait.Err() != nil {
+			return context.Cause(wait)
+		}
+		if !errors.Is(err, ErrDNSLease) {
+			return err
+		}
+		select {
+		case <-wait.Done():
+			return context.Cause(wait)
+		case <-time.After(50*time.Millisecond + rand.N(100*time.Millisecond)): //nolint:gosec // scheduling jitter only
+		}
+	}
+}
 
 // ErrDNSHeld refuses writes until the restored control plane is confirmed.
 var ErrDNSHeld = errors.New("DNS changes are paused after the restore. Dockwell won't update records at this provider. Stop the previous control plane, then resume DNS work in Integrations")
@@ -110,9 +152,23 @@ func (t *Tx) TakeDNSLease(ctx context.Context, l *DNSLease) error {
 	if held {
 		return ErrDNSHeld
 	}
+	return t.takeDNSLease(ctx, l)
+}
+
+// TakeEmergencyDNSLease lets a compromised server's address be withdrawn even
+// on a restored plane. It competes for exactly the same key as other writers.
+func (t *Tx) TakeEmergencyDNSLease(ctx context.Context, l *DNSLease) error {
+	if l.Type != "A" && l.Type != "AAAA" {
+		return ErrDNSHeld
+	}
+	l.Holder = "emergency:" + l.Holder
+	return t.takeDNSLease(ctx, l)
+}
+
+func (t *Tx) takeDNSLease(ctx context.Context, l *DNSLease) error {
 	now := time.Now()
 	l.Until = now.Add(45 * time.Second)
-	err = t.queryRow(ctx, `INSERT INTO dns_rrset_leases (provider,zone_id,name,type,holder,generation,expires_at)
+	err := t.queryRow(ctx, `INSERT INTO dns_rrset_leases (provider,zone_id,name,type,holder,generation,expires_at)
  VALUES(?,?,?,?,?,1,?) ON CONFLICT(provider,zone_id,name,type) DO UPDATE SET
  holder=excluded.holder, generation=dns_rrset_leases.generation+1, expires_at=excluded.expires_at
  WHERE dns_rrset_leases.expires_at<=? RETURNING generation`, l.Provider, l.ZoneID, l.Name, l.Type, l.Holder, millis(l.Until), millis(now)).Scan(&l.Generation)

@@ -42,6 +42,7 @@ import { reasonOf, sentence } from "../../lib/errors";
 import { formatDateTime } from "../../lib/format";
 import { RouterButtonLink } from "../../lib/links";
 import { useNow } from "../../lib/time";
+import { AddDomainSheet } from "../apps/AddDomainSheet";
 import { environmentOf } from "../apps/app";
 import { usePlaces, useServices } from "../apps/useServices";
 import { useMay } from "../auth/may";
@@ -999,11 +1000,31 @@ function useCancelBlockedNote(): (
   };
 }
 
-function EditedRecord() {
-  return <Trans>Changed outside Dockwell. Review taking over this record to manage it again.</Trans>;
+function EditedRecord({ path }: { path: Path }) {
+  const [reviewing, setReviewing] = useState(false);
+  const admin = useMay()(ChangeService.method.proposeChange, { install: true }).allowed;
+  const route = path.routes.find((r) => !r.path) ?? path.routes[0];
+  const service = useServices().data?.find((s) => s.id === route?.serviceId);
+  return (
+    <>
+      <Trans>Changed outside Dockwell</Trans>
+      {admin && service && !path.dnsWorkHeld && !isGuardedKind(path.entry?.providerKind) ? (
+        <>
+          {" "}
+          <Button size="sm" variant="secondary" onClick={() => setReviewing(true)}>
+            <Trans>Review takeover</Trans>
+          </Button>
+          {reviewing ? (
+            <AddDomainSheet service={service} named={path.domain} onClose={() => setReviewing(false)} />
+          ) : null}
+        </>
+      ) : null}
+    </>
+  );
 }
 
 function ProviderRecordList({
+  path,
   entry,
   heading,
   withdrawn,
@@ -1012,6 +1033,7 @@ function ProviderRecordList({
   cloudLabel,
   cloudAddresses,
 }: {
+  path: Path;
   entry: TrafficEntry | undefined;
   heading: ReactNode;
   withdrawn: (serverId: string, name: string) => string;
@@ -1036,7 +1058,7 @@ function ProviderRecordList({
                 <span className={r.withdrawn ? "traffic-mono traffic-withdrawn" : "traffic-mono"}>
                   {r.type} {r.address}
                 </span>
-                <span className="traffic-meta">{r.externallyEdited ? <EditedRecord /> : meta}</span>
+                <span className="traffic-meta">{r.externallyEdited ? <EditedRecord path={path} /> : meta}</span>
               </li>
             );
           })}
@@ -1189,6 +1211,7 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
           />
           <div className="traffic-dns-groups">
             <ProviderRecordList
+              path={path}
               entry={entry}
               heading={currentHeading}
               withdrawn={withdrawn}
@@ -1198,6 +1221,7 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
               cloudAddresses={cloud?.addresses}
             />
             <ProviderRecordList
+              path={path}
               entry={move.destinationEntry}
               heading={newHeading}
               withdrawn={withdrawn}
@@ -1476,6 +1500,7 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
         </div>
         <div className="traffic-dns-groups">
           <ProviderRecordList
+            path={path}
             entry={entry}
             heading={currentHeading}
             withdrawn={withdrawn}
@@ -1485,6 +1510,7 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
             cloudAddresses={cloud?.addresses}
           />
           <ProviderRecordList
+            path={path}
             entry={move.destinationEntry}
             heading={newHeading}
             withdrawn={withdrawn}
@@ -1691,7 +1717,7 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
               <span className="traffic-mono">{address}</span>
               {entry?.records.some((record) => record.address === address && record.externallyEdited) ? (
                 <span className="traffic-meta">
-                  <EditedRecord />
+                  <EditedRecord path={path} />
                 </span>
               ) : null}
             </li>
@@ -1758,7 +1784,7 @@ function Entry({ path, dnsMoveActions }: { path: Path; dnsMoveActions?: DnsMoveA
             </span>
             <span className="traffic-meta">
               {r.externallyEdited ? (
-                <EditedRecord />
+                <EditedRecord path={path} />
               ) : r.withdrawn ? (
                 withdrawn(r.serverId, r.serverName || r.address)
               ) : (

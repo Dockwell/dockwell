@@ -494,7 +494,10 @@ func (p *Publisher) Check(ctx context.Context, a CheckAsk) (out *dockwellv1.Clou
 		}
 		switch {
 		case mine:
-			out.State = dockwellv1.CloudflareName_CLOUDFLARE_NAME_OURS
+			// A managed sibling must not hide a record needing takeover.
+			if out.State == dockwellv1.CloudflareName_CLOUDFLARE_NAME_FREE {
+				out.State = dockwellv1.CloudflareName_CLOUDFLARE_NAME_OURS
+			}
 		case t.guarded == nil && pointsHere(x, facts):
 			out.State = dockwellv1.CloudflareName_CLOUDFLARE_NAME_TAKE_ON
 		default:

@@ -199,16 +199,26 @@ func (s *solver) write(ctx context.Context, provider, name, value string) ([]str
 	if s.guarded[provider] != nil {
 		return s.guardedChallenge(ctx, n, zone)
 	}
-	if err := s.m.note(ctx, n, ""); err != nil {
-		return nil, err
-	}
-	id, err := api.AppendTXT(ctx, zone, n.Name, value)
-	if err != nil {
-		return nil, err
-	}
-	n.ID = id
-	s.written = append(s.written, n)
-	return zone.Nameservers, s.m.note(ctx, n, id)
+	err := dnsproviders.WithLeases(ctx, s.m.DB, provider, zone.ID, []dnsproviders.RRSet{{Name: n.Name, Type: "TXT"}}, func(ctx context.Context, lease *dnsproviders.Leases) error {
+		if err := lease.Commit(ctx, func(tx *store.Tx) error { return noteChallenge(ctx, tx, n) }); err != nil {
+			return err
+		}
+		id, err := api.AppendTXT(ctx, zone, n.Name, value)
+		if err != nil {
+			return err
+		}
+		n.ID = id
+		if id != "" {
+			s.written = append(s.written, n)
+		}
+		return lease.Commit(ctx, func(tx *store.Tx) error {
+			if id == "" {
+				return forgetChallenge(ctx, tx, n)
+			}
+			return noteChallenge(ctx, tx, n)
+		})
+	})
+	return zone.Nameservers, err
 }
 
 // cleanup deletes every record written, on a context of its own, and forgets them.
@@ -217,11 +227,10 @@ func (s *solver) cleanup(ctx context.Context) {
 	defer cancel()
 	s.cleanupChallenges(ctx)
 	for _, n := range s.written {
-		if err := s.providers[n.Provider].Delete(ctx, dnsproviders.Zone{ID: n.ZoneID, Name: n.Zone}, n.ID); err != nil {
+		if err := s.m.removeChallenge(ctx, s.providers[n.Provider], n); err != nil {
 			s.m.logger().Warn("can't delete a challenge record; it's noted, and goes as the control plane next starts", "name", n.Name, "error", err.Error())
 			continue
 		}
-		_ = s.m.forget(ctx, n)
 	}
 }
 

@@ -6041,8 +6041,7 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		}
 	}
 	enqueuedCI := false
-	e.mu.Lock()
-	err = e.db.Revise(ctx, func(tx *store.RevisionTx) error {
+	err = e.reviseWithDNSGuard(ctx, items, func(tx *store.RevisionTx) error {
 		if create != nil {
 			if err := e.recordPlanned(ctx, tx, c, items); err != nil {
 				return err
@@ -6402,7 +6401,6 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		enqueuedCI = enqueued || supersededCI
 		return nil
 	})
-	e.mu.Unlock()
 	if err != nil {
 		if e.previewCreds != nil {
 			for ln, ref := range issuedPreviewCreds {

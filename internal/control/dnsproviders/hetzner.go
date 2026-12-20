@@ -12,13 +12,17 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/dockwell/dockwell/internal/control/dnswork"
 	"github.com/dockwell/dockwell/internal/netguard"
 )
 
@@ -220,7 +224,7 @@ type hetznerRRSetWire struct {
 	Records []hetznerRRSetRecord `json:"records"`
 }
 
-func (h *Hetzner) call(ctx context.Context, method, path string, body, into any) error {
+func (h *Hetzner) call(ctx context.Context, method, path string, body, into any) (result error) {
 	var payload io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -237,6 +241,20 @@ func (h *Hetzner) call(ctx context.Context, method, path string, body, into any)
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	// Only an unanswered POST that reached the wire can still remove a
+	// record. A dial failure or explicit refusal is safe to retry.
+	if method == http.MethodPost && strings.HasSuffix(path, "/actions/remove_records") {
+		var sent atomic.Bool
+		req = req.WithContext(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			WroteRequest: func(info httptrace.WroteRequestInfo) { sent.Store(info.Err == nil) },
+		}))
+		defer func() {
+			var api *APIError
+			if result != nil && sent.Load() && (!errors.As(result, &api) || api.Status >= 500) {
+				result = errors.Join(dnswork.ErrRemovalPending, result)
+			}
+		}()
 	}
 	resp, err := h.doer().Do(req)
 	if err != nil {
@@ -311,6 +329,9 @@ func (h *Hetzner) callMutate(ctx context.Context, path string, body any) (hetzne
 			return hetznerAction{}, err
 		}
 		if err := validateHetznerAction(got.Action); err != nil {
+			if strings.HasSuffix(path, "/actions/remove_records") {
+				return got.Action, errors.Join(dnswork.ErrRemovalPending, err)
+			}
 			return hetznerAction{}, err
 		}
 		return got.Action, nil
@@ -375,6 +396,27 @@ func (h *Hetzner) waitAction(ctx context.Context, a hetznerAction) error {
 	return &APIError{Provider: hetznerName, Status: http.StatusGatewayTimeout, Message: fmt.Sprintf("action %d did not finish in time", a.ID)}
 }
 
+// RemovalStatus resumes an interrupted wait without resending the removal.
+func (h *Hetzner) RemovalStatus(ctx context.Context, id int64) (string, error) {
+	var got struct {
+		Action hetznerAction `json:"action"`
+	}
+	if err := h.call(ctx, http.MethodGet, "/actions/"+strconv.FormatInt(id, 10), nil, &got); err != nil {
+		return "", err
+	}
+	if err := validateHetznerAction(got.Action); err != nil {
+		return "", err
+	}
+	if got.Action.ID != id {
+		return "", errors.New("the action ID changed while checking a Hetzner withdrawal")
+	}
+	return got.Action.Status, nil
+}
+
+type failedAction struct{ *APIError }
+
+func (e *failedAction) Unwrap() error { return e.APIError }
+
 func actionError(a hetznerAction) error {
 	e := &APIError{Provider: hetznerName, Status: http.StatusUnprocessableEntity, Message: fmt.Sprintf("action %d failed", a.ID)}
 	if a.Error != nil {
@@ -383,7 +425,7 @@ func actionError(a hetznerAction) error {
 			e.Message = oneLine(a.Error.Message)
 		}
 	}
-	return e
+	return &failedAction{e}
 }
 
 // Verify checks that Hetzner accepts the project token for reading zones.
@@ -447,13 +489,14 @@ func (h *Hetzner) AppendTXT(ctx context.Context, zone Zone, name, value string) 
 		return "", getErr
 	}
 	rrExists := getErr == nil
-	if rrExists {
-		// Check whether this exact wire value already exists.
-		for _, r := range existing.Records {
-			if r.Value == wireVal && r.Comment == "" {
-				return hetznerRecordID(zone.ID, rrName, "TXT", r.Value, r.Comment), nil
-			}
-		}
+	hasProof := func(set hetznerRRSetWire) bool {
+		return slices.ContainsFunc(set.Records, func(r hetznerRRSetRecord) bool {
+			return parseHetznerTXT(r.Value) == clean
+		})
+	}
+	if rrExists && hasProof(existing) {
+		// Already usable for validation, but never ours to remove.
+		return "", nil
 	}
 
 	addBody := func(withTTL bool) map[string]any {
@@ -475,7 +518,10 @@ func (h *Hetzner) AppendTXT(ctx context.Context, zone Zone, name, value string) 
 		// without ttl to preserve the existing RRSet's TTL.
 		var apiErr *APIError
 		if errors.As(err, &apiErr) && apiErr.ErrorCode == "invalid_input" {
-			if _, checkErr := h.getRRSet(ctx, zone, rrName, "TXT"); checkErr == nil {
+			if current, checkErr := h.getRRSet(ctx, zone, rrName, "TXT"); checkErr == nil {
+				if hasProof(current) {
+					return "", nil
+				}
 				act, err = h.callMutate(ctx, path, addBody(false))
 			}
 		}
@@ -708,8 +754,7 @@ func (h *Hetzner) ChangeRecordComment(ctx context.Context, zone Zone, record Rec
 		return Record{}, err
 	}
 	defer unlock()
-	record, err = h.RecordByID(ctx, zone, record.ID)
-	if err != nil {
+	if err := checkMutation(ctx, h, zone, record); err != nil {
 		return Record{}, err
 	}
 	path := hetznerRRSetPath(zone.ID, key.rrName, key.rrType) + "/actions/update_records"
@@ -736,6 +781,9 @@ func (h *Hetzner) ChangeTTL(ctx context.Context, zone Zone, r Record, ttl int) (
 		return Record{}, err
 	}
 	defer unlock()
+	if err := checkMutation(ctx, h, zone, r); err != nil {
+		return Record{}, err
+	}
 	if err := h.changeRRSetTTL(ctx, zone, rrName, rrType, wantTTL); err != nil {
 		return Record{}, err
 	}
@@ -782,17 +830,18 @@ func (h *Hetzner) changeRRSetTTL(ctx context.Context, zone Zone, rrName, rrType 
 // different comment, Delete refuses with ErrOwnershipChanged and leaves it
 // untouched.
 func (h *Hetzner) Delete(ctx context.Context, zone Zone, id string) error {
-	return h.deleteRecord(ctx, zone, id, false)
+	return h.DeleteTracked(ctx, zone, id, false, nil)
 }
 
 // DeleteKeepingOne removes one record from its RRSet only when the same final
 // RRSet read that proves ownership also shows at least one other live record
 // remaining in that RRSet (C2).
 func (h *Hetzner) DeleteKeepingOne(ctx context.Context, zone Zone, id string) error {
-	return h.deleteRecord(ctx, zone, id, true)
+	return h.DeleteTracked(ctx, zone, id, true, nil)
 }
 
-func (h *Hetzner) deleteRecord(ctx context.Context, zone Zone, id string, keepOne bool) error {
+// DeleteTracked saves a running action before waiting for its final status.
+func (h *Hetzner) DeleteTracked(ctx context.Context, zone Zone, id string, keepOne bool, started func(int64) error) error {
 	key, ok := parseHetznerRecordID(id)
 	if !ok || (zone.ID != "" && key.zoneID != zone.ID) {
 		return ErrNotARecordID
@@ -839,8 +888,16 @@ func (h *Hetzner) deleteRecord(ctx context.Context, zone Zone, id string, keepOn
 	if err != nil {
 		return h.confirmRemovalNotFound(ctx, zone, key, matchedWireVal, err)
 	}
+	if act.Status == "running" && started != nil {
+		if err := started(act.ID); err != nil {
+			return errors.Join(dnswork.ErrRemovalPending, err)
+		}
+	}
 	if err := h.waitAction(ctx, act); err != nil {
-		return h.confirmRemovalNotFound(ctx, zone, key, matchedWireVal, err)
+		if !errors.As(err, new(*failedAction)) {
+			return errors.Join(dnswork.ErrRemovalPending, err)
+		}
+		return err
 	}
 	return nil
 }

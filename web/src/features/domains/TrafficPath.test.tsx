@@ -216,13 +216,24 @@ describe("a fleet domain's traffic path", () => {
       },
     };
     renderWithApi(<TrafficPathSheet domain="app.example.com" onClose={() => {}} />, {
-      domains: { getTrafficPath: () => ({ path }) },
+      auth: { getAuthState: () => authState({ user: { ...mira, role: Role.ADMIN } }) },
+      services: {
+        listServices: () => ({
+          services: [{ id: "svc_1", resource: { kind: "service", scope: "env_1", name: "shop" } }],
+        }),
+      },
+      domains: {
+        getTrafficPath: () => ({ path }),
+        listDomains: () => ({ domains: [] }),
+        listDnsProviders: () => ({ providers: [] }),
+      },
     });
     const dns = await screen.findByRole("listitem", { name: "DNS" });
-    expect(
-      within(dns).getByText("Changed outside Dockwell. Review taking over this record to manage it again."),
-    ).toBeVisible();
+    expect(within(dns).getByText("Changed outside Dockwell")).toBeVisible();
     expect(within(dns).getByText("Out while web-3 is unhealthy")).toBeVisible();
+    await userEvent.click(await within(dns).findByRole("button", { name: "Review takeover" }));
+    const review = await screen.findByRole("dialog", { name: "Add a domain to shop" });
+    expect(within(review).getByDisplayValue(path.domain)).toBeVisible();
   });
 
   it("shows its records, its ingress servers, its route and its replicas", async () => {
@@ -1570,9 +1581,7 @@ describe("a fleet domain's traffic path", () => {
       );
       const dns = await screen.findByRole("listitem", { name: "DNS" });
       expect(within(dns).getByText("Moving to Hetzner · waiting for delegation")).toBeVisible();
-      expect(
-        within(dns).getByText("Changed outside Dockwell. Review taking over this record to manage it again."),
-      ).toBeVisible();
+      expect(within(dns).getByText("Changed outside Dockwell")).toBeVisible();
       expect(within(dns).getByText("Current · Cloudflare, zone example.com")).toBeVisible();
       expect(within(dns).getByText("New · Hetzner, zone example.com")).toBeVisible();
       expect(within(dns).getByText("helium.ns.hetzner.de")).toBeVisible();

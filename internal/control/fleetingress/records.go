@@ -656,6 +656,7 @@ func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[s
 	backDone := map[lookKey]bool{}
 	outDone := map[lookKey]bool{}
 	keepScope := func(ctx context.Context, keys []recordGroup, q *guardedQueue) error {
+		ctx = store.SkipBusyDNSLeases(ctx)
 		var result error
 	groupLoop:
 		for _, k := range keys {
@@ -682,6 +683,13 @@ func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[s
 					continue
 				}
 				if err := r.Recorder.Readdress(ctx, h.row.ID, h.moved); err != nil {
+					if errors.Is(err, store.ErrDNSLease) {
+						continue groupLoop
+					}
+					if errors.Is(err, dnswork.ErrRemovalPending) {
+						r.logger().WarnContext(ctx, "the DNS provider hasn't confirmed removing a server's old address", "server", h.server, "name", h.row.Name, "provider", k.provider, "address", h.row.Content, "error", err)
+						continue
+					}
 					result = errors.Join(result, err)
 					continue groupLoop
 				}
@@ -708,6 +716,12 @@ func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[s
 					continue
 				}
 				if err := r.Recorder.PutBack(ctx, h.row.ID); err != nil {
+					if errors.Is(err, store.ErrDNSLease) {
+						continue groupLoop
+					}
+					if errors.Is(err, dnswork.ErrRemovalPending) {
+						continue
+					}
 					if isOwnershipChanged(err) {
 						h.row.State = store.CloudflareChanged
 						r.warnKeeperFailure(ctx, h.row.Name, k.provider, err)
@@ -760,6 +774,13 @@ func (r *Records) keep(rt *Route, rows []store.CloudflareRecord, addresses map[s
 					continue
 				}
 				if err := r.Recorder.Withdraw(ctx, h.row.ID); err != nil {
+					if errors.Is(err, store.ErrDNSLease) {
+						break
+					}
+					if errors.Is(err, dnswork.ErrRemovalPending) {
+						// Only this address is awaiting a provider response.
+						continue
+					}
 					if isLastLiveRecord(err) {
 						r.logger().WarnContext(ctx, "the provider holds only one live record of this type, so it stays in DNS", slog.String("name", h.row.Name), slog.String("type", h.row.Type), slog.String("provider", k.provider))
 						continue

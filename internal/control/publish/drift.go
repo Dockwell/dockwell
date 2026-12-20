@@ -18,6 +18,7 @@ import (
 
 	dockwellv1 "github.com/dockwell/dockwell/gen/dockwell/v1"
 	"github.com/dockwell/dockwell/internal/control/dnsproviders"
+	"github.com/dockwell/dockwell/internal/control/dnswork"
 	"github.com/dockwell/dockwell/internal/id"
 	"github.com/dockwell/dockwell/internal/resource"
 	"github.com/dockwell/dockwell/internal/resource/dnsprovider"
@@ -314,8 +315,12 @@ func (p *Publisher) drift(ctx context.Context, provider string) (completed map[s
 	skipped = map[string]bool{}
 	var rules []store.CloudflareRule
 	var records []store.CloudflareRecord
+	var emergencies []store.Alert
 	if err := p.DB.View(ctx, func(tx *store.Tx) error {
 		var err error
+		if emergencies, err = tx.OpenAlerts(ctx); err != nil {
+			return err
+		}
 		if rules, err = tx.CloudflareRulesAll(ctx); err != nil {
 			return err
 		}
@@ -327,6 +332,42 @@ func (p *Publisher) drift(ctx context.Context, provider string) (completed map[s
 	if provider != "" {
 		rules = slices.DeleteFunc(rules, func(r store.CloudflareRule) bool { return r.Provider != provider })
 		records = slices.DeleteFunc(records, func(r store.CloudflareRecord) bool { return r.Provider != provider })
+	}
+	// An operator may have removed a compromised address manually after
+	// the emergency withdrawal failed. Verify the whole name, including
+	// replacement IDs, even for receipts the keeper no longer manages.
+	for i := range emergencies {
+		alert := &emergencies[i]
+		if alert.RuleID != store.CompromisedDNSAlert {
+			continue
+		}
+		var facts emergencyDNSFacts
+		var row *store.CloudflareRecord
+		if json.Unmarshal([]byte(alert.Facts), &facts) == nil && facts.Provider != "" && facts.Content != "" {
+			if provider != "" && facts.Provider != provider {
+				continue
+			}
+			row = &store.CloudflareRecord{ID: alert.Thing, Provider: facts.Provider, ProviderKind: facts.ProviderKind, ZoneID: facts.ZoneID, Name: facts.Name, Type: facts.Type, Content: facts.Content}
+		} else {
+			// Older alerts only have a record ID.
+			j := slices.IndexFunc(records, func(row store.CloudflareRecord) bool { return row.ID == alert.Thing })
+			if j < 0 {
+				continue
+			}
+			row = &records[j]
+		}
+		t, err := p.target(ctx, row.Provider, row.Name)
+		if err != nil || !sameRecordScope(*row, t) || t.dns == nil {
+			continue
+		}
+		live, err := t.dns.RecordsAt(ctx, t.zone, row.Name)
+		if err == nil && !slices.ContainsFunc(live, func(x dnsproviders.Record) bool {
+			return x.Type == row.Type && sameCanonicalValue(x.Type, row.Content, x.Content)
+		}) {
+			if err := p.emergencyAlert(ctx, *row, false); err != nil {
+				return completed, provErrs, skipped, err
+			}
+		}
 	}
 	// Each tunnel and zone is read on its own: one that fails says so and the rest
 	// are read. A 429 throttles only that provider's API quota scope so other
@@ -373,11 +414,23 @@ func (p *Publisher) drift(ctx context.Context, provider string) (completed map[s
 	for i := range records {
 		// What fleet ingress took out for an unhealthy server is its to put back
 		// (ADR 0120), not drift. In-progress withdrawals (CloudflareWithdrawing)
-		// ARE checked so drift reconciles them to withdrawn or published (E4).
+		// are checked so drift confirms when the address is gone (E4).
 		if records[i].Type == store.CloudflarePendingType || records[i].State == store.CloudflareWithdrawn {
 			continue
 		}
 		kind := recordKindOf(records[i])
+		if kind == dnsprovider.Hetzner && records[i].State == store.CloudflareWithdrawing {
+			row := &records[i]
+			err := p.reconcileWithdrawal(ctx, row)
+			if errors.Is(err, dnswork.ErrRemovalPending) {
+				if p.driftDue("withdrawal:"+row.ID, withdrawalWindow) {
+					p.log().WarnContext(ctx, "waiting for a DNS withdrawal", "provider", row.Provider, "name", row.Name, "address", row.Content, "error", err)
+				}
+			} else if err != nil && !errors.Is(err, store.ErrDNSHeld) {
+				errLists[row.Provider] = append(errLists[row.Provider], err)
+			}
+			continue
+		}
 		// A manual recreation can reproduce the exact Hetzner ID of a
 		// withdrawn address. Only a review can return it to the keeper.
 		if kind == dnsprovider.Hetzner && records[i].Fleet && records[i].State == store.CloudflareChanged {
@@ -695,15 +748,14 @@ func (p *Publisher) driftZone(ctx context.Context, held []store.CloudflareRecord
 
 // markRecords marks each of a zone's records with what the provider holds by its
 // ID, or, for unreadable, as Dockwell can't read them, putting each one newly not
-// published on Activity. Distinguish a changed identity from a missing
-// address and reconcile in-progress Hetzner withdrawals (E4).
+// published on Activity. In-progress Hetzner removals reconcile separately
+// under their lease, before grouping the remaining records by zone.
 func (p *Publisher) markRecords(ctx context.Context, held []store.CloudflareRecord, byID map[string]dnsproviders.Record, liveAll []dnsproviders.Record, unreadable bool, providerKind string) error {
 	now := p.now()
 	type driftKind int
 	const (
 		driftGone driftKind = iota
 		driftLetGo
-		driftWithdrawn
 	)
 	type driftEvent struct {
 		kind  driftKind
@@ -716,8 +768,6 @@ func (p *Publisher) markRecords(ctx context.Context, held []store.CloudflareReco
 			switch events[i].kind {
 			case driftLetGo:
 				p.note(ctx, ActionLetGo, events[i].route, events[i].t)
-			case driftWithdrawn:
-				p.note(ctx, ActionWithdrawn, events[i].route, events[i].t)
 			default:
 				p.note(ctx, ActionGone, events[i].route, events[i].t)
 			}
@@ -736,42 +786,35 @@ func (p *Publisher) markRecords(ctx context.Context, held []store.CloudflareReco
 		events = nil
 		for i := range held {
 			r := &held[i]
-			withdrawing := r.State == store.CloudflareWithdrawing
 			state := store.CloudflarePublished
 			got, ok := byID[r.ID]
 			switch {
 			case unreadable:
-				if withdrawing {
-					// Preserve in-progress withdrawal intent until the zone is readable (E4).
-					state = store.CloudflareWithdrawing
-				} else {
-					state = store.CloudflareUnreadable
-				}
+				state = store.CloudflareUnreadable
 			case !ok && hasLiveValue(r):
 				// The address is live under another identity.
 				state = store.CloudflareChanged
 			case !ok:
-				if withdrawing {
-					// Hetzner completed the withdrawal before the timeout: reconcile
-					// to withdrawn so the keeper restores it on recovery (E4).
-					state = store.CloudflareWithdrawn
-				} else {
-					state = store.CloudflareGone
-				}
+				state = store.CloudflareGone
 			case !ownsLive(receiptRecord(*r), got):
 				state = store.CloudflareChanged
 			}
 			if state == r.State {
 				continue
 			}
-			switch {
-			case withdrawing && state == store.CloudflareWithdrawn:
-				events = append(events, driftEvent{
-					kind:  driftWithdrawn,
-					route: r.RouteID,
-					t:     told{Provider: r.Provider, ProviderKind: providerKind, Target: r.Zone, Name: r.Name, Action: int(resource.ProviderDeleteRecord)},
-				})
-			case state != store.CloudflarePublished && (r.State == store.CloudflarePublished || withdrawing):
+			// A keeper may have started a withdrawal since this zone read.
+			// Never overwrite its pending removal with an older observation.
+			current, err := tx.CloudflareRecordByID(ctx, r.ID)
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if current.State != r.State || current.RouteID != r.RouteID || current.ChangeID != r.ChangeID {
+				continue
+			}
+			if state != store.CloudflarePublished && r.State == store.CloudflarePublished {
 				evKind := driftGone
 				if state == store.CloudflareChanged {
 					evKind = driftLetGo

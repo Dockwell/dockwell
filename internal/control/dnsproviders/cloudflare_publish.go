@@ -226,10 +226,28 @@ func (c *Cloudflare) RecordByID(ctx context.Context, zone Zone, id string) (Reco
 	return got, err
 }
 
+// checkMutation re-reads the exact record that authorized an in-place edit.
+// A provider ID alone survives changes to the data, comment and proxy mode.
+func checkMutation(ctx context.Context, api RecordAPI, zone Zone, want Record) error {
+	got, err := api.RecordByID(ctx, zone, want.ID)
+	if err != nil {
+		return err
+	}
+	if got.ID != want.ID || !strings.EqualFold(got.Name, want.Name) || got.Type != want.Type || got.Content != want.Content ||
+		got.Comment != want.Comment || got.Proxied != want.Proxied || got.TTL != want.TTL {
+		return ErrOwnershipChanged
+	}
+	return nil
+}
+
 // SetRecordTTL updates the TTL while keeping a live record in place.
-func (c *Cloudflare) SetRecordTTL(ctx context.Context, zone Zone, id string, ttl int) (Record, error) {
+func (c *Cloudflare) SetRecordTTL(ctx context.Context, zone Zone, record Record, ttl int) (Record, error) {
+	id := record.ID
 	if !recordID(id) {
 		return Record{}, ErrNotARecordID
+	}
+	if err := checkMutation(ctx, c, zone, record); err != nil {
+		return Record{}, err
 	}
 	var got Record
 	_, err := c.call(ctx, http.MethodPatch, "/zones/"+url.PathEscape(zone.ID)+"/dns_records/"+url.PathEscape(id), map[string]int{"ttl": ttl}, &got)
@@ -240,6 +258,9 @@ func (c *Cloudflare) SetRecordTTL(ctx context.Context, zone Zone, id string, ttl
 func (c *Cloudflare) ChangeRecordComment(ctx context.Context, zone Zone, record Record, comment string) (Record, error) {
 	if !recordID(record.ID) {
 		return Record{}, ErrNotARecordID
+	}
+	if err := checkMutation(ctx, c, zone, record); err != nil {
+		return Record{}, err
 	}
 	var got Record
 	_, err := c.call(ctx, http.MethodPatch, "/zones/"+url.PathEscape(zone.ID)+"/dns_records/"+url.PathEscape(record.ID), map[string]string{"comment": comment}, &got)

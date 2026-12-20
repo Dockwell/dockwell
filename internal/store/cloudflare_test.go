@@ -175,3 +175,30 @@ func TestATunnelHasOneWriter(t *testing.T) {
 		}
 	})
 }
+
+func TestHetznerWithdrawalReceipt(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, _ := storetest.Open(t, backend)
+		ctx := t.Context()
+		now := time.Now().Truncate(time.Millisecond)
+		r := store.CloudflareRecord{ID: "hz:1", ProviderKind: "hetzner", ZoneID: "z", Name: "web.example.com", Type: "A", Content: "192.0.2.1", CreatedAt: now}
+		const actionID = 1 << 34
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.PutCloudflareRecord(ctx, r); err != nil {
+				return err
+			}
+			return tx.SetWithdrawal(ctx, r.ID, store.CloudflareWithdrawing, actionID, nil, now)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.View(ctx, func(tx *store.Tx) error {
+			got, err := tx.CloudflareRecordByID(ctx, r.ID)
+			if got.WithdrawalActionID != actionID || got.State != store.CloudflareWithdrawing || got.Content != r.Content {
+				t.Errorf("withdrawal receipt: %+v", got)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

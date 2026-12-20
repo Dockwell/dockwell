@@ -5,6 +5,7 @@ package publish
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -335,6 +336,9 @@ func (p *Publisher) saveEntryRecord(ctx context.Context, t *target, intent store
 // EntryDNS changes only the provider entry's records and the direct records
 // Dockwell originally wrote. It leaves unrelated records alone.
 func (p *Publisher) EntryDNS(ctx context.Context, a store.CloudAsset, enable bool, healthy func(string) bool) error {
+	if err := dnsproviders.CheckWrites(ctx, p.DB); err != nil {
+		return err
+	}
 	comment := entryRecordComment(a)
 	if enable {
 		t, direct, err := p.entryRows(ctx, a.Name)
@@ -442,7 +446,7 @@ func (p *Publisher) EntryDNS(ctx context.Context, a store.CloudAsset, enable boo
 		}
 		if !slices.ContainsFunc(there, func(r dnsproviders.Record) bool { return r.Comment == comment }) &&
 			!slices.ContainsFunc(sc.direct, func(r store.CloudflareRecord) bool { return r.State == store.CloudflareWithdrawn }) {
-			if err := p.deleteEntryReceipts(ctx, sc.target, a.Name); err != nil {
+			if err := p.deleteEntryReceipts(ctx, sc.target, a.Name, sc.direct[0].RouteID); err != nil {
 				return err
 			}
 			continue
@@ -477,6 +481,22 @@ func (p *Publisher) FallbackEntryDNS(ctx context.Context, a store.CloudAsset, op
 	if manual {
 		return false, nil
 	}
+	if err := dnsproviders.CheckWrites(ctx, p.DB); err != nil {
+		if !options.Emergency || !errors.Is(err, store.ErrDNSHeld) {
+			return false, err
+		}
+		// No failover writes during a restore. Only evacuate the compromised server.
+		var failures []error
+		for i := range scopes {
+			for j := range scopes[i].direct {
+				row := &scopes[i].direct[j]
+				if row.ServerID != "" && row.ServerID == options.Exclude {
+					failures = append(failures, p.WithdrawCompromised(ctx, row.ID))
+				}
+			}
+		}
+		return false, errors.Join(failures...)
+	}
 	working := false
 	for i := range scopes {
 		if slices.ContainsFunc(scopes[i].direct, eligible) {
@@ -501,7 +521,105 @@ func (p *Publisher) FallbackEntryDNS(ctx context.Context, a store.CloudAsset, op
 	return working, errors.Join(errs...)
 }
 
-func (p *Publisher) deleteEntryReceipts(ctx context.Context, t *target, domain string) error {
+// A move may leave another live provider scope on the same route. Only
+// retire its intent if the connection or pinned zone has actually gone.
+func (p *Publisher) entryScopeExists(ctx context.Context, identity writeIdentity) (bool, error) {
+	saved, err := p.Providers.Named(ctx, identity.Provider)
+	if errors.Is(err, dnsproviders.ErrNoProvider) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if saved.Spec.GetProvider() != identity.Kind {
+		return false, nil
+	}
+	token, err := p.Providers.TokenFor(ctx, saved)
+	if err != nil {
+		return false, err
+	}
+	api, err := p.Providers.APIFor(identity.Kind, token)
+	if err != nil {
+		return false, err
+	}
+	zones, err := api.Zones(ctx)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(zones, func(z dnsproviders.Zone) bool {
+		return z.ID == identity.ZoneID && slices.Contains(saved.Spec.GetZones(), z.Name)
+	}), nil
+}
+
+// A lost create can leave a live load-balancer address with no receipt.
+// Retire its intent only after verifying that the address is gone.
+func (p *Publisher) removeInterruptedEntries(ctx context.Context, t *target, domain, routeID string) error {
+	var intents []store.DNSWriteIntent
+	if err := p.DB.View(ctx, func(tx *store.Tx) error {
+		var err error
+		intents, err = tx.EntryDNSIntents(ctx, routeID)
+		return err
+	}); err != nil {
+		return err
+	}
+	for _, w := range intents {
+		var identity writeIdentity
+		if err := json.Unmarshal([]byte(w.IdentityJSON), &identity); err != nil {
+			return err
+		}
+		want := identity.Record
+		if !strings.EqualFold(want.Name, domain) {
+			continue
+		}
+		if identity.Provider != t.provider || identity.Kind != t.providerKind || identity.ZoneID != t.zone.ID {
+			exists, err := p.entryScopeExists(ctx, identity)
+			if err != nil {
+				return err
+			}
+			if exists {
+				continue
+			}
+		} else if err := p.removeInterruptedEntry(ctx, t, w, want); err != nil {
+			return fmt.Errorf("can't turn off the cloud entry for %s while %s is unresolved: %w", domain, want.Content, err)
+		}
+		if err := p.DB.Update(ctx, func(tx *store.Tx) error { return tx.DeleteDNSWriteIntent(ctx, w) }); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *Publisher) removeInterruptedEntry(ctx context.Context, t *target, w store.DNSWriteIntent, want dnsproviders.Record) error {
+	live, err := t.dns.RecordsAt(ctx, t.zone, want.Name)
+	if err != nil {
+		return err
+	}
+	matches := func(r dnsproviders.Record) bool {
+		return r.Type == want.Type && sameCanonicalValue(want.Type, want.Content, r.Content)
+	}
+	if i := slices.IndexFunc(live, matches); i >= 0 {
+		if err := p.recoverCreate(ctx, t, w, want, live[i], live); err != nil {
+			return err
+		}
+		want.ID = live[i].ID
+		if err := t.deleteOwned(ctx, want, removeOwned, nil); err != nil && !notFound(err) {
+			return err
+		}
+		after, err := t.dns.RecordsAt(ctx, t.zone, want.Name)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(after, matches) {
+			return dnsproviders.ErrOwnershipChanged
+		}
+	}
+	return nil
+}
+
+func (p *Publisher) deleteEntryReceipts(ctx context.Context, t *target, domain, routeID string) error {
+	if err := p.removeInterruptedEntries(ctx, t, domain, routeID); err != nil {
+		return err
+	}
 	return p.DB.Update(ctx, func(tx *store.Tx) error {
 		rows, err := tx.CloudflareRecordsAll(ctx)
 		if err != nil {
@@ -563,11 +681,11 @@ func (p *Publisher) restoreEntryDNS(ctx context.Context, t *target, direct []sto
 		if !isCloudEntryRecord(*r) || !sameRecordScope(*r, t) || !strings.EqualFold(r.Name, a.Name) || r.Comment != entryRecordComment(a) || r.State == store.CloudflareWithdrawn {
 			continue
 		}
-		if err := t.deleteOwned(ctx, receiptRecord(*r), removeOwned); err != nil && !notFound(err) && !errors.Is(err, dnsproviders.ErrOwnershipChanged) {
+		if err := t.deleteOwned(ctx, receiptRecord(*r), removeOwned, nil); err != nil && !notFound(err) && !errors.Is(err, dnsproviders.ErrOwnershipChanged) {
 			return err
 		}
 	}
-	return p.deleteEntryReceipts(ctx, t, a.Name)
+	return p.deleteEntryReceipts(ctx, t, a.Name, direct[0].RouteID)
 }
 
 func sameServerSet(a, b []string) bool {

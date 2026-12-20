@@ -34,3 +34,22 @@ func (t *Tx) DeleteDNSWriteIntent(ctx context.Context, w DNSWriteIntent) error {
 		w.RouteID, w.Operation, w.IdentityJSON, w.ChangeID)
 	return err
 }
+
+// EntryDNSIntents lists interrupted entry writes, including an earlier
+// change that may have created a record without receiving a response.
+func (t *Tx) EntryDNSIntents(ctx context.Context, routeID string) ([]DNSWriteIntent, error) {
+	rows, err := t.query(ctx, "SELECT change_id, identity_json FROM dns_write_intents WHERE route_id = ? AND operation = 'entry'", routeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var intents []DNSWriteIntent
+	for rows.Next() {
+		w := DNSWriteIntent{RouteID: routeID, Operation: "entry"}
+		if err := rows.Scan(&w.ChangeID, &w.IdentityJSON); err != nil {
+			return nil, err
+		}
+		intents = append(intents, w)
+	}
+	return intents, rows.Err()
+}

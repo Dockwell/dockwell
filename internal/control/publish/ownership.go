@@ -72,7 +72,7 @@ const (
 // deleteOwned is the only provider delete in publish. Read again here, even
 // when a caller already read the record to save a backup. Hetzner repeats
 // its final value, comment and sibling check under the provider's RRSet lock.
-func (t *target) deleteOwned(ctx context.Context, expected dnsproviders.Record, policy deletePolicy) error {
+func (t *target) deleteOwned(ctx context.Context, expected dnsproviders.Record, policy deletePolicy, started func(int64) error) error {
 	live, err := t.dns.RecordByID(ctx, t.zone, expected.ID)
 	if policy == removeCompromised && t.providerKind == dnsprovider.Hetzner && errors.Is(err, dnsproviders.ErrOwnershipChanged) {
 		records, readErr := t.dns.RecordsAt(ctx, t.zone, expected.Name)
@@ -112,6 +112,9 @@ func (t *target) deleteOwned(ctx context.Context, expected dnsproviders.Record, 
 	}
 	if !ownsLive(expected, live) {
 		return dnsproviders.ErrOwnershipChanged
+	}
+	if hz, ok := t.dns.(*dnsproviders.Hetzner); ok && started != nil {
+		return hz.DeleteTracked(ctx, t.zone, expected.ID, policy == keepSibling, started)
 	}
 	if policy == keepSibling {
 		if guard, ok := t.dns.(dnsproviders.GuardedDeleter); ok {
