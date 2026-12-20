@@ -28,6 +28,22 @@ type CloudEdit struct {
 	// RemovedServer is the server this change takes out of the fleet.
 	RemovedServer string
 	Compromised   bool
+	// Resolve is set on the cloud server whose lost create the change resolves
+	// (ADR 0146).
+	Resolve *CloudResolve
+}
+
+// CloudResolve is a reviewed resolution of a server create whose answer was
+// lost: the receipt, by its resource ID, and the candidates to delete by their
+// IDs at the provider, none to only close it (ADR 0146).
+type CloudResolve struct {
+	Receipt string
+	Delete  []string `json:",omitempty"`
+	// Version is the receipt's version the plan was made at, and Shown the
+	// candidates its review listed: the commit refuses a receipt that moved
+	// since, and nothing outside Shown counts as reviewed (ADR 0146).
+	Version int64
+	Shown   []string `json:",omitempty"`
 }
 
 // CloudProvider plans and executes control-plane cloud operations.
@@ -71,10 +87,13 @@ func cloudServerDeletionFailed(kind resource.Kind, cause error) bool {
 	return kind == cloud.ServerKind && errors.Is(cause, ErrCloudCleanup)
 }
 
-func cloudEditOf(it *item, removes *Removal) CloudEdit {
+func cloudEditOf(it *item, removes *Removal, resolve *CloudResolve) CloudEdit {
 	edit := CloudEdit{Ref: it.ref, ID: it.id, Before: it.current, After: it.spec}
 	if removes != nil {
 		edit.RemovedServer, edit.Compromised = removes.Server, removes.Compromised
+	}
+	if resolve != nil && resolve.Receipt == it.id {
+		edit.Resolve = resolve
 	}
 	return edit
 }
@@ -95,13 +114,19 @@ func cloudStepOrder(step *resource.Step, removing bool) int {
 
 func cloudWords(state StepState, step *resource.ProviderStep) string {
 	var doing, done string
+	at := "Hetzner"
+	if step.ProviderKind == "digitalocean" {
+		at = "DigitalOcean"
+	}
 	switch step.Action {
 	case resource.ProviderCreateServer:
-		doing, done = "Creating the server at Hetzner", "Created the server at Hetzner"
+		doing, done = "Creating the server at "+at, "Created the server at "+at
 	case resource.ProviderWaitForServer:
 		doing, done = "Waiting for the server to join", "The server joined Dockwell"
 	case resource.ProviderDeleteServer:
-		doing, done = "Deleting the server at Hetzner", "Deleted the server at Hetzner"
+		doing, done = "Deleting the server at "+at, "Deleted the server at "+at
+	case resource.ProviderResolveCreate:
+		doing, done = "Resolving the lost create at "+at, "Resolved the lost create at "+at
 	case resource.ProviderCreateEntry:
 		doing, done = "Creating the fleet entry at Hetzner", "Created the fleet entry at Hetzner"
 	case resource.ProviderDeleteEntry:
@@ -121,6 +146,24 @@ func cloudWords(state StepState, step *resource.ProviderStep) string {
 	default:
 		return doing
 	}
+}
+
+// CheckCloudResolve configures the check that runs as a resolution of a lost
+// create commits: it gives a closure that runs inside the commit's transaction,
+// refuses a receipt that changed since review, and revokes its ticket there
+// (ADR 0146).
+func (e *Engine) CheckCloudResolve(check func(context.Context, CloudResolve) (func(*store.Tx) error, error)) {
+	e.checkCloudResolve = check
+}
+
+func (e *Engine) preflightCloudResolve(ctx context.Context, r *CloudResolve) (func(*store.Tx) error, error) {
+	if r == nil {
+		return nil, nil
+	}
+	if e.checkCloudResolve == nil {
+		return nil, fault.New(ErrInvalid, "cloud provisioning is unavailable on this control plane")
+	}
+	return e.checkCloudResolve(ctx, *r)
 }
 
 // CheckCloudProject configures apply-time revalidation before committing any
@@ -165,4 +208,32 @@ func (p *Plan) CloudChange() bool {
 		}
 	}
 	return false
+}
+
+// cloudProviderOf is the provider a cloud item runs at: its server's spec says,
+// or its receipt when it has none; fleet entries are Hetzner's. Other items
+// have none.
+func cloudProviderOf(ctx context.Context, tx *store.Tx, it *item) (string, error) {
+	if !cloudKind(it.ref.Kind) {
+		return "", nil
+	}
+	if it.ref.Kind != cloud.ServerKind {
+		return cloud.Hetzner, nil
+	}
+	for _, m := range []proto.Message{it.spec, it.current} {
+		if s, ok := m.(*spec.CloudServerSpec); ok && s != nil && s.GetProvider() != "" {
+			return s.GetProvider(), nil
+		}
+	}
+	a, err := tx.CloudAsset(ctx, it.id)
+	if errors.Is(err, store.ErrNotFound) {
+		return cloud.Hetzner, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if a.Provider == "" {
+		return cloud.Hetzner, nil
+	}
+	return a.Provider, nil
 }

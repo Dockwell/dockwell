@@ -4159,6 +4159,29 @@ describe("the plan sheet, once it runs", () => {
     expect(within(record).queryByRole("link", { name: /old\.example\.com/ })).toBeNull();
   });
 
+  it.each([
+    ["hetzner", "Disconnect Hetzner Cloud"],
+    ["digitalocean", "Disconnect DigitalOcean"],
+  ])("a plan that only deletes the %s connection says Disconnect on its button (ADR 0146)", async (name, words) => {
+    const disconnect = aServicePlan();
+    const plan = disconnect.plan;
+    const resource = plan?.resources[0];
+    if (!plan || !resource?.resource) throw new Error("no resource");
+    plan.summary = create(PlanSummarySchema, { destroy: 1 });
+    resource.action = PlanAction.DELETE;
+    resource.resource.kind = "cloud.project";
+    resource.resource.name = name;
+    plan.servers = [];
+    disconnect.summary = words;
+    renderSheet(
+      { kind: "plan", make: () => Promise.resolve({ change: disconnect }) },
+      { changes: { watchChange: feed<WatchChangeResponse>().stream } },
+    );
+    const sheet = await screen.findByRole("dialog", { name: "Review plan" });
+    expect(await within(sheet).findByRole("button", { name: new RegExp(words) })).toHaveClass("dw-btn-danger");
+    expect(within(sheet).queryByRole("button", { name: new RegExp(`Delete ${name}`) })).toBeNull();
+  });
+
   it("deleting says what it does: it stops, for good, with Delete all the way and the danger button", async () => {
     const user = userEvent.setup();
     const deleting = aServicePlan();

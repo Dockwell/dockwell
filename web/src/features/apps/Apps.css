@@ -627,6 +627,22 @@
   text-overflow: ellipsis;
 }
 
+/* A server named in an app's state: a long name ends in an ellipsis, with the whole name on hover, rather than pushing a phone's page sideways. */
+.app-server-link {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.app-server-link > .dw-btn-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-server-link > svg {
+  flex: none;
+}
+
 .app-danger-title {
   font-size: 14px;
   font-weight: 550;

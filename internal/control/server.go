@@ -132,7 +132,11 @@ const (
 type Config struct {
 	// HetznerAPI replaces the public provider client for tests.
 	HetznerAPI func(string) provision.Provider
-	provision  *provision.Manager
+	// CloudServers replaces other providers' server clients for tests, and
+	// DigitalOceanServers names a stand-in for DigitalOcean's API (ADR 0146).
+	CloudServers        func(provider, token string) provision.Servers
+	DigitalOceanServers string
+	provision           *provision.Manager
 	// FleetProbeRoots are what a fleet domain's certificate is checked against as the
 	// record keeper looks at whether a server serves it, and FleetProbePort the port
 	// it asks on: the system's roots and 443 unless a test's (ADR 0120).
@@ -607,7 +611,7 @@ func New(cfg Config) (*Server, error) {
 			Fleet: cfg.Fleet.List, UpdateCloud: cfg.Fleet.SetCloud,
 			Joined:  func(server string) bool { _, ok := cfg.Agents.Session(server); return ok },
 			Removed: func(server string) { cfg.Fleet.Removed(server); cfg.Agents.Kick(server) },
-			Factory: cfg.HetznerAPI,
+			Factory: cfg.HetznerAPI, Servers: cfg.CloudServers, DigitalOceanBase: cfg.DigitalOceanServers,
 		}
 		if cfg.dns != nil {
 			dnsProvs := cfg.dns
@@ -627,6 +631,7 @@ func New(cfg Config) (*Server, error) {
 		}
 		cfg.Changes.SetCloudProvider(cloudManager)
 		cfg.Changes.CheckCloudProject(cloudManager.CheckProjectCommit)
+		cfg.Changes.CheckCloudResolve(cloudManager.CheckResolve)
 		if cfg.fleetIngress != nil && cfg.publisher != nil {
 			cloudManager.EntryRoutes = &cloudEntryRoutes{
 				db: cfg.Store, secrets: cfg.Secrets, records: cfg.fleetIngress.records,
@@ -1855,6 +1860,7 @@ func (s *Server) Run(ctx context.Context, ls Listeners) error {
 	}
 	if s.provision != nil && !s.manualAlerts {
 		api.Go(func() { s.provision.Run(apiCtx) })
+		api.Go(func() { s.provision.Watch(apiCtx) })
 	}
 	// What Dockwell published at Cloudflare is read every few minutes (ADR 0104),
 	// and active live DNS provider moves check delegation every 30 s (ADR 0138).

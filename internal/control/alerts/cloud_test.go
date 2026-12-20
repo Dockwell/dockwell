@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package alerts
+
+import (
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/alert"
+	"github.com/dockwell/dockwell/internal/revision"
+	"github.com/dockwell/dockwell/internal/secrets/secretstest"
+	"github.com/dockwell/dockwell/internal/store"
+	"github.com/dockwell/dockwell/internal/store/storetest"
+)
+
+// A lost create and a server left behind hold from times the store keeps, so a
+// control plane that restarts counts the rule's hour from the same moment, and
+// a server that's ready holds nothing (ADR 0146).
+func TestACloudServerNeedingReviewHoldsFromTheStoresTime(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, _ := storetest.Open(t, backend)
+		ctx := t.Context()
+		attempted := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
+		// Made a week ago; its delete failed today. The hour counts from the failure.
+		expired := attempted.Add(-7 * 24 * time.Hour)
+		failed := attempted.Add(30 * time.Minute)
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			for _, a := range []store.CloudAsset{
+				{ResourceID: "csv_lost", ChangeID: "chg_1", Marker: "dw-1", Kind: "cloud.server", Name: "web-4", Location: "fra1", Provider: "digitalocean", AttemptedAt: attempted, State: "unsure"},
+				{ResourceID: "csv_left", ChangeID: "chg_2", Marker: "dw-2", Kind: "cloud.server", Name: "web-5", Location: "fra1", Provider: "digitalocean", ProviderKey: "502", ProviderClaim: "502", ExpiresAt: expired, FailedAt: failed, State: "cleanup"},
+				{ResourceID: "csv_deleting", ChangeID: "chg_4", Marker: "dw-4", Kind: "cloud.server", Name: "web-7", Location: "fra1", Provider: "digitalocean", AttemptedAt: attempted, PendingDelete: "504", FailedAt: failed, State: "deleting"},
+				{ResourceID: "csv_ok", ChangeID: "chg_3", Marker: "dw-3", Kind: "cloud.server", Name: "web-6", Location: "fra1", Provider: "digitalocean", ProviderKey: "503", ProviderClaim: "503", State: "ready"},
+			} {
+				if err := tx.PutCloudAsset(ctx, a); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for restart := range 2 {
+			got, err := (&signals{e: &Evaluator{DB: db}}).cloudNeedsReview(ctx)
+			if err != nil || len(got) != 3 {
+				t.Fatalf("findings after %d restarts: %+v, %v", restart, got, err)
+			}
+			byThing := map[string]finding{}
+			for _, f := range got {
+				byThing[f.thing] = f
+			}
+			if f := byThing["cloud:csv_lost"]; f.verdict != holds || !f.since.Equal(attempted) || f.title != "DigitalOcean didn't say whether it created web-4" || f.path != "/servers" {
+				t.Errorf("the lost create: %+v", f)
+			}
+			if f := byThing["cloud:csv_left"]; f.verdict != holds || !f.since.Equal(failed) || f.title != "web-5 is still at DigitalOcean" {
+				t.Errorf("the server left behind: %+v", f)
+			}
+			if f := byThing["cloud:csv_deleting"]; f.verdict != holds || !f.since.Equal(failed) || f.title != "DigitalOcean didn't confirm deleting web-7's servers" {
+				t.Errorf("an unconfirmed deletion: %+v", f)
+			}
+		}
+	})
+}
+
+// The rule reaches an install that had its first rules before it, once: one
+// someone deletes stays deleted.
+func TestTheCloudReviewRuleReachesAnUpgradedInstallOnce(t *testing.T) {
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		db, _ := storetest.Open(t, backend)
+		ctx := t.Context()
+		logger := slog.New(slog.DiscardHandler)
+		if _, err := revision.Setup(ctx, db, logger); err != nil {
+			t.Fatal(err)
+		}
+		kinds := resource.NewRegistry(alert.Rule{})
+		keeper := secretstest.Keeper(db, kinds)
+		engine := revision.New(db, kinds, nil, keeper, logger)
+		e := &Evaluator{DB: db, Engine: engine, Keeper: keeper, Logger: logger}
+		// An install from before: its first rules made, this one never.
+		if err := db.Update(ctx, func(tx *store.Tx) error {
+			if err := tx.PutSetting(ctx, settingDefaults, []byte("made")); err != nil {
+				return err
+			}
+			for name, setting := range later {
+				if name != "cloud-needs-review" {
+					if err := tx.PutSetting(ctx, setting, []byte("made")); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		has := func() (bool, int) {
+			var rows []store.Resource
+			if err := db.View(ctx, func(tx *store.Tx) (err error) {
+				rows, err = tx.ListKind(ctx, string(alert.RuleKind))
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range rows {
+				if r.Name == "cloud-needs-review" {
+					return len(r.Spec) > 0, r.Revision
+				}
+			}
+			return false, 0
+		}
+		if err := e.MakeDefaults(ctx); err != nil {
+			t.Fatal(err)
+		}
+		made, revisionMade := has()
+		if !made {
+			t.Fatal("the upgraded install didn't get the cloud review rule")
+		}
+		var rows []store.Resource
+		if err := db.View(ctx, func(tx *store.Tx) (err error) {
+			rows, err = tx.ListKind(ctx, string(alert.RuleKind))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("an upgraded install got %d rules, want only the new one", len(rows))
+		}
+		plan, err := engine.Propose(ctx, revision.Proposal{
+			Summary: "Delete the rule", Actor: "cli:test", Via: store.SurfaceCLI,
+			Edits: []revision.Edit{{Ref: resource.Ref{Kind: alert.RuleKind, Scope: rows[0].Scope, Name: "cloud-needs-review"}, Base: revisionMade}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := engine.Apply(ctx, plan.Change); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.MakeDefaults(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if again, _ := has(); again {
+			t.Fatal("a deleted cloud review rule came back")
+		}
+	})
+}

@@ -4,7 +4,11 @@ package control
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
+
+	"google.golang.org/protobuf/encoding/protojson"
 
 	"connectrpc.com/connect"
 
@@ -81,6 +85,80 @@ func TestApplyingACloudPlanNeedsItsOwnPasskey(t *testing.T) {
 		}
 		if got := waitWatch(t, watch).last(); got.GetState() != api.ChangeState_CHANGE_STATE_APPLIED {
 			t.Fatalf("the reviewed plan did not apply: %s", got.GetError())
+		}
+	})
+}
+
+// Below an install admin, a cloud provider is a summary: connected or not, and
+// counts. A lost create's candidates, their addresses and tags, and what servers
+// cost are an admin's, and so are the catalog and every plan (ADR 0146).
+func TestAViewerSeesACloudSummaryAndNothingAnAdminReviews(t *testing.T) {
+	t.Parallel()
+	storetest.Each(t, func(t *testing.T, backend store.Backend) {
+		f := startFull(t, backend, nil)
+		b := signedIn(t, f)
+		ctx := t.Context()
+		changes := changeClient(b, b.origin)
+		servers := dockwellv1connect.NewServerServiceClient(b, b.origin)
+		attempted := time.Now().Add(-2 * time.Hour)
+		if err := f.store.Update(ctx, func(tx *store.Tx) error {
+			for _, a := range []store.CloudAsset{
+				{
+					ResourceID: "csv_ready", ChangeID: "chg_1", Marker: "dw-ready", Kind: "cloud.server", Name: "web-3", Location: "fra1",
+					Provider: provision.DigitalOcean, ProviderKey: "501", ProviderClaim: "501", IPv4: "198.51.100.21", State: "ready",
+				},
+				{
+					ResourceID: "csv_lost", ChangeID: "chg_2", Marker: "dw-lost", Kind: "cloud.server", Name: "web-4", Location: "fra1",
+					Provider: provision.DigitalOcean, Configured: "502,503", AttemptedAt: attempted, State: "unsure",
+				},
+			} {
+				if err := tx.PutCloudAsset(ctx, a); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		setGrants := aMember(t, f)
+		setGrants(onInstall(store.RoleViewer))
+		summary, err := servers.ListCloudAccounts(ctx, connect.NewRequest(&api.ListCloudAccountsRequest{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var do *api.CloudProviderSummary
+		for _, p := range summary.Msg.GetProviders() {
+			if p.GetProvider() == provision.DigitalOcean {
+				do = p
+			}
+		}
+		if do.GetServers() != 1 || do.GetNeedsReview() != 1 || do.GetConnected() {
+			t.Fatalf("a viewer's summary = %v", do)
+		}
+		raw, err := protojson.Marshal(summary.Msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, secret := range []string{"502", "503", "198.51.100.21", "dw-lost", "web-4", "USD"} {
+			if strings.Contains(string(raw), secret) {
+				t.Errorf("a viewer's summary holds %q: %s", secret, raw)
+			}
+		}
+		_, err = servers.ListCloudReview(ctx, connect.NewRequest(&api.ListCloudReviewRequest{Provider: provision.DigitalOcean}))
+		needsRole(t, "a viewer reviewing lost creates", err)
+		_, err = servers.ListCloudCatalog(ctx, connect.NewRequest(&api.ListCloudCatalogRequest{Provider: provision.DigitalOcean}))
+		needsRole(t, "a viewer reading a provider's catalog", err)
+		_, err = changes.PlanCloudProject(ctx, connect.NewRequest(&api.PlanCloudProjectRequest{Provider: provision.DigitalOcean, Disconnect: true}))
+		needsRole(t, "a viewer disconnecting DigitalOcean", err)
+		_, err = changes.PlanResolveCloudCreate(ctx, connect.NewRequest(&api.PlanResolveCloudCreateRequest{Provider: provision.DigitalOcean, Receipt: "csv_lost"}))
+		needsRole(t, "a viewer resolving a lost create", err)
+		setGrants(onInstall(store.RoleAdmin))
+		review, err := servers.ListCloudReview(ctx, connect.NewRequest(&api.ListCloudReviewRequest{Provider: provision.DigitalOcean}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u := review.Msg.GetUnresolved(); len(u) != 1 || len(u[0].GetCandidates()) != 2 {
+			t.Fatalf("an admin's review = %v", review.Msg)
 		}
 	})
 }

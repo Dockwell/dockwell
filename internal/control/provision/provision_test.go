@@ -471,12 +471,12 @@ func TestProvisionWithHetzner(t *testing.T) {
 					}
 					serverID := options.GetServers()[0].GetServerId()
 					recordOldPrimaryCopy(t, m, serverID)
-					edit, note, err := m.Removal(t.Context(), serverID)
+					edit, notes, err := m.Removal(t.Context(), serverID)
 					if err != nil {
 						t.Fatal(err)
 					}
 					remove, err := m.Engine.RemoveServer(t.Context(), revision.RemoveServer{
-						Server: options.GetServers()[0].GetServerId(), Apps: revision.AppsStop, CloudDelete: &edit, Notes: []revision.Note{note},
+						Server: options.GetServers()[0].GetServerId(), Apps: revision.AppsStop, CloudDelete: &edit, Notes: notes,
 					}, byAdmin)
 					if err != nil {
 						t.Fatal(err)

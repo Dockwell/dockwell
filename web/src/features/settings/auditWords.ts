@@ -36,9 +36,13 @@ export function useAuditWords(): (event: AuditEvent) => Said {
         case "cloud_entry.delete":
           return { title: t`Removed a Hetzner fleet entry` };
         case "cloud_server.create":
-          return { title: t`Enrolled a Hetzner server` };
+          return { title: t`Enrolled a server created at a provider` };
         case "cloud_server.delete":
-          return { title: t`Deleted a Hetzner server` };
+          return { title: t`Deleted a server at its provider` };
+        case "cloud_server.resolve":
+          return { title: t`Resolved a lost server create` };
+        case "cloud_server.join_attempt":
+          return { title: t`Refused a join for a lost server create`, tone: "warning" };
         case "fleet.replica_replaced":
           return { title: t`Replaced a lost replica` };
         case "fleet.replacement_blocked":

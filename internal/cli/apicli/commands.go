@@ -356,6 +356,8 @@ var proposers = map[string]bool{
 	"dockwell.v1.ChangeService.PlanAgentUpgrade":             true,
 	"dockwell.v1.ChangeService.PlanServerMesh":               true,
 	"dockwell.v1.ChangeService.PlanHetznerProject":           true,
+	"dockwell.v1.ChangeService.PlanCloudProject":             true,
+	"dockwell.v1.ChangeService.PlanResolveCloudCreate":       true,
 	"dockwell.v1.ChangeService.PlanProvisionServer":          true,
 	"dockwell.v1.ChangeService.PlanDeleteCloudServer":        true,
 	"dockwell.v1.ChangeService.PlanFleetEntry":               true,

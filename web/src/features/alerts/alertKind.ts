@@ -6,6 +6,7 @@ import { useLingui } from "@lingui/react/macro";
 
 const LABELS = {
   [Condition.DRAIN_FAILING]: msg`Drain failing`,
+  [Condition.CLOUD_NEEDS_REVIEW]: msg`Cloud server needs review`,
   [Condition.SERVICE_DOWN]: msg`App down`,
   [Condition.CHECK_DOWN]: msg`Uptime check`,
   [Condition.SERVER_UNREACHABLE]: msg`Server offline`,

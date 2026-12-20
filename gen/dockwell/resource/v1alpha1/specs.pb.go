@@ -1773,6 +1773,10 @@ const (
 	// a restore generation mismatch (ADR 0137, block 690 to 699).
 	AlertRule_CONDITION_DATABASE_FAILOVER AlertRule_Condition = 690
 	AlertRule_CONDITION_DRAIN_FAILING     AlertRule_Condition = 770
+	// A server create whose answer was lost, or a server left behind after a
+	// failed cleanup, has waited an hour for an admin's review while it may cost
+	// money (ADR 0146).
+	AlertRule_CONDITION_CLOUD_NEEDS_REVIEW AlertRule_Condition = 810
 )
 
 // Enum value maps for AlertRule_Condition.
@@ -1802,6 +1806,7 @@ var (
 		680: "CONDITION_DATABASE_UNREACHABLE",
 		690: "CONDITION_DATABASE_FAILOVER",
 		770: "CONDITION_DRAIN_FAILING",
+		810: "CONDITION_CLOUD_NEEDS_REVIEW",
 	}
 	AlertRule_Condition_value = map[string]int32{
 		"CONDITION_UNSPECIFIED":          0,
@@ -1828,6 +1833,7 @@ var (
 		"CONDITION_DATABASE_UNREACHABLE": 680,
 		"CONDITION_DATABASE_FAILOVER":    690,
 		"CONDITION_DRAIN_FAILING":        770,
+		"CONDITION_CLOUD_NEEDS_REVIEW":   810,
 	}
 )
 
@@ -16691,9 +16697,12 @@ func (*PostgresReplicaAccount_Database) isPostgresReplicaAccount_Kind() {}
 
 // CloudProject is the credential a control plane uses to provision cloud resources.
 type CloudProject struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Provider      string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
-	ApiToken      string                 `protobuf:"bytes,2,opt,name=api_token,json=apiToken,proto3" json:"api_token,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Provider string                 `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	ApiToken string                 `protobuf:"bytes,2,opt,name=api_token,json=apiToken,proto3" json:"api_token,omitempty"`
+	// The account the token reached when it was checked, which a new token must
+	// reach too: DigitalOcean's team UUID, or its user's (ADR 0146).
+	AccountId     string `protobuf:"bytes,810,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -16738,6 +16747,13 @@ func (x *CloudProject) GetProvider() string {
 func (x *CloudProject) GetApiToken() string {
 	if x != nil {
 		return x.ApiToken
+	}
+	return ""
+}
+
+func (x *CloudProject) GetAccountId() string {
+	if x != nil {
+		return x.AccountId
 	}
 	return ""
 }
@@ -18979,7 +18995,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\vTaskRequest\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x16\n" +
 	"\x06method\x18\x02 \x01(\tR\x06method\x12#\n" +
-	"\rexpect_status\x18\x03 \x01(\rR\fexpectStatus\"\x88\t\n" +
+	"\rexpect_status\x18\x03 \x01(\rR\fexpectStatus\"\xab\t\n" +
 	"\tAlertRule\x12M\n" +
 	"\tcondition\x18\x01 \x01(\x0e2/.dockwell.resource.v1alpha1.AlertRule.ConditionR\tcondition\x12\x1c\n" +
 	"\tthreshold\x18\x02 \x01(\rR\tthreshold\x12\x1a\n" +
@@ -18987,7 +19003,7 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\bseverity\x18\x04 \x01(\x0e2..dockwell.resource.v1alpha1.AlertRule.SeverityR\bseverity\x12\x1a\n" +
 	"\bchannels\x18\x05 \x03(\tR\bchannels\x12\x16\n" +
 	"\x06repeat\x18\x06 \x01(\tR\x06repeat\x12\x1a\n" +
-	"\bdisabled\x18\a \x01(\bR\bdisabled\"\x82\x06\n" +
+	"\bdisabled\x18\a \x01(\bR\bdisabled\"\xa5\x06\n" +
 	"\tCondition\x12\x19\n" +
 	"\x15CONDITION_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x19CONDITION_OWNER_DNS_STALE\x10\x8c\x06\x12\x1a\n" +
@@ -19013,7 +19029,8 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x1aCONDITION_DNS_MOVE_PARTIAL\x10\x96\x05\x12#\n" +
 	"\x1eCONDITION_DATABASE_UNREACHABLE\x10\xa8\x05\x12 \n" +
 	"\x1bCONDITION_DATABASE_FAILOVER\x10\xb2\x05\x12\x1c\n" +
-	"\x17CONDITION_DRAIN_FAILING\x10\x82\x06\"Q\n" +
+	"\x17CONDITION_DRAIN_FAILING\x10\x82\x06\x12!\n" +
+	"\x1cCONDITION_CLOUD_NEEDS_REVIEW\x10\xaa\x06\"Q\n" +
 	"\bSeverity\x12\x18\n" +
 	"\x14SEVERITY_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10SEVERITY_WARNING\x10\x01\x12\x15\n" +
@@ -19281,10 +19298,12 @@ const file_dockwell_resource_v1alpha1_specs_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12>\n" +
 	"\x04user\x18\x02 \x01(\v2(.dockwell.resource.v1alpha1.DatabaseUserH\x00R\x04user\x12I\n" +
 	"\bdatabase\x18\x03 \x01(\v2+.dockwell.resource.v1alpha1.LogicalDatabaseH\x00R\bdatabaseB\x06\n" +
-	"\x04kind\"M\n" +
+	"\x04kind\"m\n" +
 	"\fCloudProject\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12!\n" +
-	"\tapi_token\x18\x02 \x01(\tB\x04\xc8\xf3\x18\x01R\bapiToken\"\x90\x03\n" +
+	"\tapi_token\x18\x02 \x01(\tB\x04\xc8\xf3\x18\x01R\bapiToken\x12\x1e\n" +
+	"\n" +
+	"account_id\x18\xaa\x06 \x01(\tR\taccountId\"\x90\x03\n" +
 	"\x0fCloudServerSpec\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x1a\n" +
 	"\blocation\x18\x02 \x01(\tR\blocation\x12\x1f\n" +

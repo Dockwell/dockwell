@@ -115,6 +115,8 @@ func (s *signals) of(ctx context.Context, r rule) ([]finding, error) {
 			out = append(out, finding{thing: "drain:" + key, verdict: holds, title: name + " cannot send " + what + " on " + srv, detail: "Check the connection and backlog in Integrations.", subjectID: subject, serverID: server, subjectName: name, path: "/settings/integrations", facts: Facts{Server: srv}})
 		}
 		return out, nil
+	case resourcev1.AlertRule_CONDITION_CLOUD_NEEDS_REVIEW:
+		return s.cloudNeedsReview(ctx)
 	case resourcev1.AlertRule_CONDITION_DATABASE_FAILOVER:
 		return nil, nil
 	case resourcev1.AlertRule_CONDITION_OWNER_DNS_STALE:
@@ -1311,4 +1313,56 @@ func (s *signals) loadPreviewEnvs(ctx context.Context) map[string]bool {
 		return nil
 	})
 	return s.previewEnvs
+}
+
+// cloudNeedsReview finds each server create whose answer was lost and each
+// server left behind by a cleanup that couldn't finish, and each deletion a
+// resolution named that DigitalOcean hasn't confirmed (ADR 0146). Each holds
+// since a time the store keeps, the create's attempt or when the delete
+// failed, so a restart neither resets nor skips the rule's hour.
+func (s *signals) cloudNeedsReview(ctx context.Context) ([]finding, error) {
+	var assets []store.CloudAsset
+	if err := s.e.DB.View(ctx, func(tx *store.Tx) (err error) {
+		assets, err = tx.CloudAssets(ctx, "cloud.server")
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	var out []finding
+	for i := range assets {
+		a := &assets[i]
+		at := "Hetzner"
+		if a.Provider == "digitalocean" {
+			at = "DigitalOcean"
+		}
+		switch a.State {
+		case "unsure":
+			out = append(out, finding{
+				thing: "cloud:" + a.ResourceID, verdict: holds, since: a.AttemptedAt,
+				title:     at + " didn't say whether it created " + a.Name,
+				detail:    "Review it on the Servers page. A server it made is billed until it's deleted.",
+				subjectID: a.ResourceID, subjectName: a.Name, path: "/servers",
+			})
+		case "cleanup":
+			out = append(out, finding{
+				thing: "cloud:" + a.ResourceID, verdict: holds, since: a.FailedAt,
+				title:     a.Name + " is still at " + at,
+				detail:    "Review its deletion on the Servers page. It's billed until it's deleted.",
+				subjectID: a.ResourceID, subjectName: a.Name, path: "/servers",
+			})
+		case "deleting":
+			// Held from when a delete failed; until one does, the resolution is
+			// still running.
+			if a.FailedAt.IsZero() {
+				continue
+			}
+			out = append(out, finding{
+				thing: "cloud:" + a.ResourceID, verdict: holds, since: a.FailedAt,
+				title:     at + " didn't confirm deleting " + a.Name + "'s servers",
+				detail:    "They may still be billed. Let the token delete servers, or delete them at " + at + ".",
+				subjectID: a.ResourceID, subjectName: a.Name, path: "/servers",
+			})
+		}
+	}
+	return out, nil
 }

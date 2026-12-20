@@ -158,3 +158,12 @@ describe("a database's external rule in a plan", () => {
     expect(shownName(rule("http", "", "the web app"))).toBe("http");
   });
 });
+
+describe("a cloud provider's connection in a plan (ADR 0146)", () => {
+  it("goes by its provider's name, not the resource's", () => {
+    const project = (name: string) =>
+      create(PlannedResourceSchema, { resource: { kind: "cloud.project", scope: "org_1", name } });
+    expect(shownName(project("hetzner"))).toBe("Hetzner Cloud");
+    expect(shownName(project("digitalocean"))).toBe("DigitalOcean");
+  });
+});

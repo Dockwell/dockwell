@@ -3,6 +3,7 @@
 package changes
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -65,21 +66,28 @@ func (h *Handler) PlanRemoveServer(ctx context.Context, req *connect.Request[doc
 		notes = append(more, notes...)
 	}
 	var cloudDelete *revision.Edit
+	var cloudAt string
+	if h.provision != nil {
+		cloudAt = h.provision.ProviderAt(ctx, m.GetServerId())
+	}
 	if m.GetDeleteCloudServer() {
 		if h.provision == nil {
 			return nil, provisionUnavailable()
 		}
 		if apps == revision.AppsLeave && !m.GetCompromised() {
-			return nil, authapi.Invalid(errors.New("choose to move or stop the apps before deleting the server at Hetzner"))
+			return nil, authapi.Invalid(fmt.Errorf("choose to move or stop the apps before deleting the server at %s", cmp.Or(cloudAt, "Hetzner")))
 		}
-		edit, note, err := h.provision.Removal(ctx, m.GetServerId())
+		edit, cloudNotes, err := h.provision.Removal(ctx, m.GetServerId())
 		if err != nil {
 			return nil, h.rpcError(ctx, err)
 		}
-		cloudDelete, notes = &edit, append(notes, note)
+		cloudDelete, notes = &edit, append(notes, cloudNotes...)
+	} else if h.provision != nil {
+		// A server kept at its provider is billed there: the plan says so (ADR 0146).
+		notes = append(notes, h.provision.KeptNotes(ctx, m.GetServerId())...)
 	}
 	plan, err := h.engine.RemoveServer(ctx, revision.RemoveServer{
-		Server: m.GetServerId(), Apps: apps, MoveTo: m.GetMoveTo(), Compromised: m.GetCompromised(), Summary: m.GetSummary(), Notes: notes, CloudDelete: cloudDelete,
+		Server: m.GetServerId(), Apps: apps, MoveTo: m.GetMoveTo(), Compromised: m.GetCompromised(), Summary: m.GetSummary(), Notes: notes, CloudDelete: cloudDelete, CloudAt: cloudAt,
 		RotateSetOnce: m.GetRotateSetOnce(),
 	}, who)
 	if err != nil {

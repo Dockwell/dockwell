@@ -52,6 +52,8 @@
   "cloud_entry.delete",
   "cloud_server.create",
   "cloud_server.delete",
+  "cloud_server.join_attempt",
+  "cloud_server.resolve",
   "cloudflare.gone",
   "cloudflare.kept",
   "cloudflare.let_go",

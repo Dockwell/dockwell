@@ -713,6 +713,16 @@ const TEMPLATES: readonly [RegExp, Slots, Say][] = [
     ([, name = ""], i18n) => i18n._(msg`Use ${name} for every project`),
   ],
   [/^Connect Hetzner Cloud$/, "", (_, i18n) => i18n._(msg`Connect Hetzner Cloud`)],
+  [/^Connect DigitalOcean$/, "", (_, i18n) => i18n._(msg`Connect DigitalOcean`)],
+  [/^Disconnect DigitalOcean$/, "", (_, i18n) => i18n._(msg`Disconnect DigitalOcean`)],
+  [/^Replace the DigitalOcean token$/, "", (_, i18n) => i18n._(msg`Replace the DigitalOcean token`)],
+  [/^Create (\S+) on DigitalOcean$/, "k", ([, name = ""], i18n) => i18n._(msg`Create ${name} on DigitalOcean`)],
+  [/^Delete (\S+) at DigitalOcean$/, "k", ([, name = ""], i18n) => i18n._(msg`Delete ${name} at DigitalOcean`)],
+  [
+    /^Resolve (\S+)'s create at DigitalOcean$/,
+    "k",
+    ([, name = ""], i18n) => i18n._(msg`Resolve ${name}'s create at DigitalOcean`),
+  ],
   [
     /^Connect (\S+) to (\S+), as ([A-Za-z0-9][\w.-]*) on ([A-Za-z0-9][\w.-]*)$/,
     "kkww",

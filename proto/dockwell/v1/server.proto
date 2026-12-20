@@ -53,6 +53,53 @@ service ServerService {
     option (google.api.http) = {get: "/v1/servers/hetzner/options"};
   }
 
+  // ListCloudAccounts says, for each cloud provider, whether it's connected,
+  // how many servers Dockwell made there and how many need an admin's review
+  // (ADR 0146). Below an admin it holds that summary only.
+  rpc ListCloudAccounts(ListCloudAccountsRequest) returns (ListCloudAccountsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_VIEWER;
+    option (dockwell.v1.min_role_protected) = NEEDS_VIEWER;
+    option (dockwell.v1.reach) = REACH_NAMED;
+    option (dockwell.v1.command) = {
+      noun: "servers"
+      verb: "cloud-accounts"
+    };
+    option (google.api.http) = {get: "/v1/servers/cloud/accounts"};
+  }
+
+  // ListCloudCatalog reads a connected provider's live locations, sizes with
+  // their prices, images and SSH keys, and checks the token's scopes (ADR 0146).
+  rpc ListCloudCatalog(ListCloudCatalogRequest) returns (ListCloudCatalogResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.command) = {
+      noun: "servers"
+      verb: "cloud-catalog"
+    };
+    option (google.api.http) = {get: "/v1/servers/cloud/{provider}/catalog"};
+  }
+
+  // ListCloudReview gives an admin a provider's account, the servers Dockwell
+  // made there with their recorded cost, and each create whose answer was lost,
+  // with the servers that carry its marker (ADR 0146).
+  rpc ListCloudReview(ListCloudReviewRequest) returns (ListCloudReviewResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (dockwell.v1.effect) = EFFECT_READ;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.command) = {
+      noun: "servers"
+      verb: "cloud-review"
+    };
+    option (google.api.http) = {get: "/v1/servers/cloud/{provider}/review"};
+  }
+
   // GetHostToolbox reads the host settings on one server.
   rpc GetHostToolbox(GetHostToolboxRequest) returns (GetHostToolboxResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -1673,6 +1720,126 @@ message CloudServer {
   string server_id = 4;
   string provider_id = 5;
   bool cleanup_needed = 6;
+  // The hourly and monthly prices recorded at its plan, as the provider gave
+  // them, such as "USD 0.036"; empty where the provider gives none (ADR 0146).
+  string hourly = 810;
+  string monthly = 811;
+  // It was removed from the fleet and kept at the provider, which bills it
+  // until someone deletes it there.
+  bool kept = 812;
+}
+
+// ListCloudAccountsRequest asks for every provider's summary.
+message ListCloudAccountsRequest {}
+
+// ListCloudAccountsResponse has one summary for each provider Dockwell can
+// create servers at.
+message ListCloudAccountsResponse {
+  repeated CloudProviderSummary providers = 1;
+}
+
+// CloudProviderSummary is what anyone who sees the fleet may know of a
+// provider: whether it's connected and how many servers there are Dockwell's.
+message CloudProviderSummary {
+  // "hetzner" or "digitalocean".
+  string provider = 1;
+  bool connected = 2;
+  // Servers Dockwell made there that it still records.
+  int32 servers = 3;
+  // Creates whose answer was lost and servers left behind, which need an
+  // admin's review.
+  int32 needs_review = 4;
+  // Servers removed from the fleet but kept at the provider, which it bills
+  // until someone deletes them there.
+  int32 kept = 5;
+}
+
+// ListCloudCatalogRequest names the connected provider to read.
+message ListCloudCatalogRequest {
+  string provider = 1;
+}
+
+// ListCloudCatalogResponse is a provider's live catalog.
+message ListCloudCatalogResponse {
+  string provider = 1;
+  repeated CloudChoice locations = 2;
+  repeated CloudChoice sizes = 3;
+  repeated CloudChoice images = 4;
+  repeated CloudChoice ssh_keys = 5;
+  repeated string pools = 6;
+  // Each scope Dockwell asks for, as the check found it.
+  repeated CloudCheck checks = 7;
+}
+
+// CloudCheck is one scope the token needs and whether a read proved it.
+message CloudCheck {
+  // How a scope stands.
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    // A read proved it.
+    STATE_HAS = 1;
+    // A read was refused.
+    STATE_LACKS = 2;
+    // Proving it would take a write, which the check never makes.
+    STATE_UNKNOWN = 3;
+  }
+  // The provider's name for it, such as "droplet:create".
+  string scope = 1;
+  State state = 2;
+}
+
+// ListCloudReviewRequest names the provider to review.
+message ListCloudReviewRequest {
+  string provider = 1;
+}
+
+// ListCloudReviewResponse is what an admin reviews at one provider.
+message ListCloudReviewResponse {
+  CloudAccount account = 1;
+  repeated CloudServer servers = 2;
+  repeated UnresolvedCloudCreate unresolved = 3;
+}
+
+// CloudAccount is the connected account, never its token.
+message CloudAccount {
+  string provider = 1;
+  // The account's name, as the provider gives it.
+  string name = 2;
+  // What a new token must reach: DigitalOcean's team UUID, or its user's where
+  // the token has no team.
+  string binding = 3;
+  google.protobuf.Timestamp checked_at = 4;
+  // A fingerprint of the token, to tell tokens apart without showing one.
+  string fingerprint = 5;
+}
+
+// UnresolvedCloudCreate is a create whose answer never came back, so Dockwell
+// can't tell which server, if any, it made. An admin resolves it with
+// PlanResolveCloudCreate.
+message UnresolvedCloudCreate {
+  string provider = 1;
+  // The cloud server resource the create was for, by ID.
+  string receipt = 2;
+  string name = 3;
+  google.protobuf.Timestamp attempted_at = 4;
+  // Servers at the provider that carry the create's marker. None is Dockwell's
+  // until an admin says so.
+  repeated CloudCandidate candidates = 5;
+  // Addresses that tried to join with the create's ticket, shown only.
+  repeated string join_attempts = 6;
+  // Servers a reviewed resolution deletes, by their IDs, until the provider
+  // confirms each gone; and why the last try didn't, in words.
+  repeated string deleting = 7;
+  string failure = 8;
+}
+
+// CloudCandidate is a server at the provider that carries a create's marker.
+message CloudCandidate {
+  string id = 1;
+  google.protobuf.Timestamp created_at = 2;
+  string ipv4 = 3;
+  string ipv6 = 4;
+  repeated string tags = 5;
 }
 
 // PreviewServerLossRequest identifies the source server to exclude in the preview.

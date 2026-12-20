@@ -2559,6 +2559,9 @@ msgstr "Compose template"
 msgid "Configure preview rules on {env} ({zone})"
 msgstr "Configure preview rules on {env} ({zone})"
 
+msgid "Connect DigitalOcean"
+msgstr "Connect DigitalOcean"
+
 msgid "Connect Hetzner Cloud"
 msgstr "Connect Hetzner Cloud"
 
@@ -2585,6 +2588,9 @@ msgstr "Create database {db} on {name} with new user {user}"
 
 msgid "Create the project {name}"
 msgstr "Create the project {name}"
+
+msgid "Create {name} on DigitalOcean"
+msgstr "Create {name} on DigitalOcean"
 
 msgctxt "a kind of resource, in a change's title"
 msgid "DNS provider"
@@ -2626,6 +2632,9 @@ msgstr "Delete {count} websites"
 msgid "Delete {name}"
 msgstr "Delete {name}"
 
+msgid "Delete {name} at DigitalOcean"
+msgstr "Delete {name} at DigitalOcean"
+
 msgid "Deny addresses on {serverName}"
 msgstr "Deny addresses on {serverName}"
 
@@ -2646,6 +2655,9 @@ msgstr "Disable previews on {env}"
 
 msgid "Disable {unit} on {on}"
 msgstr "Disable {unit} on {on}"
+
+msgid "Disconnect DigitalOcean"
+msgstr "Disconnect DigitalOcean"
 
 msgid "Disconnect Hetzner Cloud"
 msgstr "Disconnect Hetzner Cloud"
@@ -2922,6 +2934,12 @@ msgstr "Replace lost replica of {name}"
 
 msgid "Replace lost replicas for {name} after {after}"
 msgstr "Replace lost replicas for {name} after {after}"
+
+msgid "Replace the DigitalOcean token"
+msgstr "Replace the DigitalOcean token"
+
+msgid "Resolve {name}'s create at DigitalOcean"
+msgstr "Resolve {name}'s create at DigitalOcean"
 
 msgid "Restart stack {stack}"
 msgstr "Restart stack {stack}"
@@ -4871,6 +4889,9 @@ msgstr "Certificate renewal failed"
 
 msgid "Change failed"
 msgstr "Change failed"
+
+msgid "Cloud server needs review"
+msgstr "Cloud server needs review"
 
 msgid "DNS move stalled"
 msgstr "DNS move stalled"
@@ -14614,6 +14635,9 @@ msgstr "Disabling {name} at boot on {server}"
 msgid "Discarded"
 msgstr "Discarded"
 
+msgid "Disconnect {subject}"
+msgstr "Disconnect {subject}"
+
 msgid "Docker actions applied"
 msgstr "Docker actions applied"
 
@@ -16281,6 +16305,9 @@ msgstr "At Cloudflare"
 msgid "At DNS provider"
 msgstr "At DNS provider"
 
+msgid "At DigitalOcean"
+msgstr "At DigitalOcean"
+
 msgid "At Hetzner"
 msgstr "At Hetzner"
 
@@ -16293,20 +16320,23 @@ msgstr "Cloudflare"
 msgid "Create the Hetzner entry for {name}"
 msgstr "Create the Hetzner entry for {name}"
 
-msgid "Create {name} at Hetzner"
-msgstr "Create {name} at Hetzner"
+msgid "Create {name} at {providerName}"
+msgstr "Create {name} at {providerName}"
 
 msgid "Created the Hetzner entry for {name}"
 msgstr "Created the Hetzner entry for {name}"
 
-msgid "Created {name} at Hetzner"
-msgstr "Created {name} at Hetzner"
+msgid "Created {name} at {providerName}"
+msgstr "Created {name} at {providerName}"
 
-msgid "Delete {name} at Hetzner"
-msgstr "Delete {name} at Hetzner"
+msgid "Delete {name} at {providerName}"
+msgstr "Delete {name} at {providerName}"
 
-msgid "Deleted {name} at Hetzner"
-msgstr "Deleted {name} at Hetzner"
+msgid "Deleted {name} at {providerName}"
+msgstr "Deleted {name} at {providerName}"
+
+msgid "DigitalOcean"
+msgstr "DigitalOcean"
 
 msgid "Dockwell can't read public DNS now. It last pointed at {provider} on {confirmed}, so the fleet certificate renews there, or HTTPS stops at {expires}."
 msgstr "Dockwell can't read public DNS now. It last pointed at {provider} on {confirmed}, so the fleet certificate renews there, or HTTPS stops at {expires}."
@@ -16415,6 +16445,12 @@ msgstr "Replace the DNS record for {name} at {providerName}, keeping what was th
 
 msgid "Replaced the DNS record for {name} at {providerName}, keeping what was there"
 msgstr "Replaced the DNS record for {name} at {providerName}, keeping what was there"
+
+msgid "Resolve {name}'s lost create at {providerName}"
+msgstr "Resolve {name}'s lost create at {providerName}"
+
+msgid "Resolved {name}'s lost create at {providerName}"
+msgstr "Resolved {name}'s lost create at {providerName}"
 
 msgid "Set {name} to {to} at Cloudflare"
 msgstr "Set {name} to {to} at Cloudflare"
@@ -30501,6 +30537,66 @@ msgstr "{0}'s agent is outdated"
 msgid "Upgrade agent"
 msgstr "Upgrade agent"
 
+msgid "A server it made is billed until it's deleted."
+msgstr "A server it made is billed until it's deleted."
+
+msgid "Billed by {title} while it exists."
+msgstr "Billed by {title} while it exists."
+
+msgid "Billed by {title} while it exists: {hourly} an hour."
+msgstr "Billed by {title} while it exists: {hourly} an hour."
+
+msgid "Billed by {title} while it exists: {monthly} a month."
+msgstr "Billed by {title} while it exists: {monthly} a month."
+
+msgid "Delete at {title}"
+msgstr "Delete at {title}"
+
+msgid "Deleting {list} at {title}."
+msgstr "Deleting {list} at {title}."
+
+msgid "ID {id}"
+msgstr "ID {id}"
+
+msgid "Kept outside the fleet"
+msgstr "Kept outside the fleet"
+
+msgid "Needs an admin's review"
+msgstr "Needs an admin's review"
+
+msgid "None found yet."
+msgstr "None found yet."
+
+msgid "Resolve {name}'s create"
+msgstr "Resolve {name}'s create"
+
+msgid "Review closing it"
+msgstr "Review closing it"
+
+msgid "Servers with its tag at {title}"
+msgstr "Servers with its tag at {title}"
+
+msgid "Tried to join from {attempts}"
+msgstr "Tried to join from {attempts}"
+
+msgid "{count} at {title}"
+msgstr "{count} at {title}"
+
+msgid "{kept} at {title}, billed there"
+msgstr "{kept} at {title}, billed there"
+
+msgid "{name} is kept at {title}"
+msgstr "{name} is kept at {title}"
+
+msgid "{name} is still at {title}"
+msgstr "{name} is still at {title}"
+
+msgid "{title} didn't say whether it created {name}"
+msgstr "{title} didn't say whether it created {name}"
+
+msgid "{title} hasn't confirmed deleting {name}'s servers"
+msgstr "{title} hasn't confirmed deleting {name}'s servers"
+
 msgid "All protocols"
 msgstr "All protocols"
 
@@ -32299,6 +32395,9 @@ msgstr "Create a pool"
 msgid "Create on Hetzner"
 msgstr "Create on Hetzner"
 
+msgid "Create on {title}"
+msgstr "Create on {title}"
+
 msgid "Entry type"
 msgstr "Entry type"
 
@@ -32344,6 +32443,9 @@ msgstr "Reading servers"
 msgid "Reading the Hetzner catalog"
 msgstr "Reading the Hetzner catalog"
 
+msgid "Reading the {title} catalog"
+msgstr "Reading the {title} catalog"
+
 msgid "Review entry"
 msgstr "Review entry"
 
@@ -32365,6 +32467,10 @@ msgstr "Server name"
 msgid "Server type"
 msgstr "Server type"
 
+msgctxt "a cloud server's plan"
+msgid "Size"
+msgstr "Size"
+
 msgid "Your SSH public key"
 msgstr "Your SSH public key"
 
@@ -32374,8 +32480,17 @@ msgstr "{currency} {hourly} per hour"
 msgid "{currency} {monthly} per month"
 msgstr "{currency} {monthly} per month"
 
+msgid "{title} choices are unavailable"
+msgstr "{title} choices are unavailable"
+
+msgid "{title} is disconnected"
+msgstr "{title} is disconnected"
+
 msgid "Choose to move or stop the apps first"
 msgstr "Choose to move or stop the apps first"
+
+msgid "Delete at DigitalOcean too"
+msgstr "Delete at DigitalOcean too"
 
 msgid "Delete at Hetzner too"
 msgstr "Delete at Hetzner too"
@@ -33035,6 +33150,9 @@ msgstr "Chosen server"
 #. placeholder {0}: chosen.name
 msgid "Close {0}"
 msgstr "Close {0}"
+
+msgid "Create on DigitalOcean"
+msgstr "Create on DigitalOcean"
 
 msgid "Every other server"
 msgstr "Every other server"
@@ -34531,6 +34649,37 @@ msgstr "{0} with its agent, of a {1} budget"
 msgid "{0}, since {1}"
 msgstr "{0}, since {1}"
 
+msgid "A full-access token also reaches DigitalOcean DNS, volumes and every other product. Make one with only these scopes."
+msgstr "A full-access token also reaches DigitalOcean DNS, volumes and every other product. Make one with only these scopes."
+
+msgid "Copy scopes"
+msgstr "Copy scopes"
+
+msgid "Create servers at DigitalOcean"
+msgstr "Create servers at DigitalOcean"
+
+msgid "Custom scopes, as listed"
+msgstr "Custom scopes, as listed"
+
+msgid "Make a token"
+msgstr "Make a token"
+
+msgctxt "a token's scope"
+msgid "Missing"
+msgstr "Missing"
+
+msgid "Not connected"
+msgstr "Not connected"
+
+msgid "Scopes"
+msgstr "Scopes"
+
+msgid "Scopes copied"
+msgstr "Scopes copied"
+
+msgid "Use a custom-scoped token"
+msgstr "Use a custom-scoped token"
+
 msgid "A change goes on Activity, with what it replaced."
 msgstr "A change goes on Activity, with what it replaced."
 
@@ -34687,9 +34836,6 @@ msgstr "Missing Pull requests write"
 
 msgid "New webhook secret"
 msgstr "New webhook secret"
-
-msgid "Not connected"
-msgstr "Not connected"
 
 msgid "Organization"
 msgstr "Organization"
@@ -35109,9 +35255,6 @@ msgstr "Client <0>{clientId}</0>"
 
 msgid "Cloud providers come later."
 msgstr "Cloud providers come later."
-
-msgid "Connect DigitalOcean"
-msgstr "Connect DigitalOcean"
 
 msgid "Connect Route 53"
 msgstr "Connect Route 53"
@@ -35997,9 +36140,6 @@ msgstr "Last used"
 msgid "Loading tokens"
 msgstr "Loading tokens"
 
-msgid "Make a token"
-msgstr "Make a token"
-
 msgid "Make one for each script or integration, so you can revoke one without stopping the rest."
 msgstr "Make one for each script or integration, so you can revoke one without stopping the rest."
 
@@ -36027,9 +36167,6 @@ msgstr "Read apps' logs, which often hold what apps shouldn't print."
 
 msgid "Read servers, apps, plans and activity. Every token can, and changes nothing."
 msgstr "Read servers, apps, plans and activity. Every token can, and changes nothing."
-
-msgid "Scopes"
-msgstr "Scopes"
 
 msgid "Send servers' and apps' metrics to a drain. Never what apps print."
 msgstr "Send servers' and apps' metrics to a drain. Never what apps print."
@@ -36197,11 +36334,11 @@ msgstr "Created a deploy key"
 msgid "Created deploy key {name}"
 msgstr "Created deploy key {name}"
 
-msgid "Deleted a Hetzner server"
-msgstr "Deleted a Hetzner server"
-
 msgid "Deleted a deploy key"
 msgstr "Deleted a deploy key"
+
+msgid "Deleted a server at its provider"
+msgstr "Deleted a server at its provider"
 
 msgid "Deleted deploy key {name}"
 msgstr "Deleted deploy key {name}"
@@ -36215,8 +36352,8 @@ msgstr "Discarded {summary}"
 msgid "Ended the snooze of the updates of {app}"
 msgstr "Ended the snooze of the updates of {app}"
 
-msgid "Enrolled a Hetzner server"
-msgstr "Enrolled a Hetzner server"
+msgid "Enrolled a server created at a provider"
+msgstr "Enrolled a server created at a provider"
 
 msgid "Linked a GitHub account"
 msgstr "Linked a GitHub account"
@@ -36275,6 +36412,9 @@ msgstr "Refused a call their role doesn't cover"
 msgid "Refused a call this token can't make"
 msgstr "Refused a call this token can't make"
 
+msgid "Refused a join for a lost server create"
+msgstr "Refused a join for a lost server create"
+
 msgid "Refused to renew a server's certificate"
 msgstr "Refused to renew a server's certificate"
 
@@ -36301,6 +36441,9 @@ msgstr "Requested another SSH key removal check"
 
 msgid "Requested release of an SSH key reservation"
 msgstr "Requested release of an SSH key reservation"
+
+msgid "Resolved a lost server create"
+msgstr "Resolved a lost server create"
 
 msgid "Revoked approval for preview {name}"
 msgstr "Revoked approval for preview {name}"

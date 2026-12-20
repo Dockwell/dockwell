@@ -190,7 +190,7 @@ func (e *Engine) SetPublisher(p Publisher) { e.publisher = p }
 
 // publishing gathers the change's routes that publish, before or after, and plans
 // their steps at Cloudflare, by route.
-func (e *Engine) publishing(ctx context.Context, changeID string, items []item, reverts string, removal *Removal) (map[resource.Ref][]resource.Step, error) {
+func (e *Engine) publishing(ctx context.Context, changeID string, items []item, reverts string, removal *Removal, resolve *CloudResolve) (map[resource.Ref][]resource.Step, error) {
 	provided := map[resource.Ref][]resource.Step{}
 	var routes []PublishRoute
 	var providers []PublishProvider
@@ -215,7 +215,7 @@ func (e *Engine) publishing(ctx context.Context, changeID string, items []item, 
 			if e.cloud == nil {
 				return nil, fault.New(ErrInvalid, "cloud provisioning is unavailable on this control plane")
 			}
-			steps, err := e.cloud.PlanCloud(ctx, changeID, cloudEditOf(it, removal))
+			steps, err := e.cloud.PlanCloud(ctx, changeID, cloudEditOf(it, removal, resolve))
 			if err != nil {
 				return nil, err
 			}

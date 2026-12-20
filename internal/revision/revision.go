@@ -253,6 +253,7 @@ type Engine struct {
 	checkPostgresSyncStall func(context.Context, string, string) error
 	postgresFenceReady     func(context.Context, *resourcev1.PostgresReplica) bool
 	checkCloudProject      func(context.Context, resource.Ref, *resourcev1.CloudProject) (func(*store.Tx) error, error)
+	checkCloudResolve      func(context.Context, CloudResolve) (func(*store.Tx) error, error)
 	// controlServer is the server the control plane runs on, whose reboot stops it.
 	controlServer string
 	// firewallProxyPorts are the configured TCP ports new firewall plans except on the control server.
@@ -719,6 +720,9 @@ type Proposal struct {
 	// Removes is the server the change takes out of the fleet, if it does
 	// (ADR 0090).
 	Removes *Removal
+	// CloudResolve is the create whose answer was lost that the change resolves,
+	// and the candidates it deletes (ADR 0146).
+	CloudResolve *CloudResolve
 	// Drains are the servers the change drains, by ID (ADR 0118): while it
 	// applies, each reads as draining.
 	Drains []string
@@ -883,6 +887,9 @@ type Plan struct {
 	// Removes is the server it takes out of the fleet, if it does (ADR 0090).
 	// Its fingerprint covers it.
 	Removes *Removal `json:",omitempty"`
+	// CloudResolve is the lost create it resolves and the candidates it deletes,
+	// by ID (ADR 0146). Its fingerprint covers it.
+	CloudResolve *CloudResolve `json:",omitempty"`
 	// Drains are the servers it drains, by ID (ADR 0118). Its edits say what that
 	// does, so the fingerprint needs nothing more of it.
 	Drains []string `json:",omitempty"`
@@ -1804,7 +1811,7 @@ func (e *Engine) propose(ctx context.Context, p Proposal, reverts string, rotate
 			return nil, err
 		}
 	}
-	plan, err := e.plan(ctx, changeID, items, false, planWith{join: p.Join, sendCertificate: p.SendCertificate, drains: p.Drains, loss: p.LossMove, fleetMove: p.FleetMove, removal: p.Removes, rollout: p.Rollout, empties: p.Empties, unholds: slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Unholds }), reverts: reverts, rollsBackTo: p.RollsBackTo, previewProvenance: p.previewProvenance, previewTeardown: p.previewTeardown, previewDeployGuard: p.previewDeployGuard, previewShareOp: p.previewShareOp, previewStripSharedValues: p.previewStripSharedValues})
+	plan, err := e.plan(ctx, changeID, items, false, planWith{join: p.Join, sendCertificate: p.SendCertificate, drains: p.Drains, loss: p.LossMove, fleetMove: p.FleetMove, removal: p.Removes, cloudResolve: p.CloudResolve, rollout: p.Rollout, empties: p.Empties, unholds: slices.ContainsFunc(p.Edits, func(ed Edit) bool { return ed.Unholds }), reverts: reverts, rollsBackTo: p.RollsBackTo, previewProvenance: p.previewProvenance, previewTeardown: p.previewTeardown, previewDeployGuard: p.previewDeployGuard, previewShareOp: p.previewShareOp, previewStripSharedValues: p.previewStripSharedValues})
 	if err != nil {
 		return nil, err
 	}
@@ -3957,7 +3964,7 @@ func (e *Engine) planItems(ctx context.Context, changeID string, items []item, r
 	}
 	ref := func(r resource.Ref) string { return fmt.Sprintf("%s|%s|%s", r.Kind, stable(r.Scope), r.Name) }
 
-	plan := &Plan{LossMove: with.loss, FleetMove: with.fleetMove, Removes: removal, Empties: with.empties, Unholds: with.unholds, Notes: lossNotes, PreviewProvenance: with.previewProvenance, PreviewTeardownInfo: with.previewTeardown, PreviewDeployGuard: with.previewDeployGuard, PreviewShareOp: with.previewShareOp, PreviewStripSharedValues: with.previewStripSharedValues}
+	plan := &Plan{LossMove: with.loss, FleetMove: with.fleetMove, Removes: removal, CloudResolve: with.cloudResolve, Empties: with.empties, Unholds: with.unholds, Notes: lossNotes, PreviewProvenance: with.previewProvenance, PreviewTeardownInfo: with.previewTeardown, PreviewDeployGuard: with.previewDeployGuard, PreviewShareOp: with.previewShareOp, PreviewStripSharedValues: with.previewStripSharedValues}
 	if !rollback {
 		for i := range items {
 			it := &items[i]
@@ -4062,7 +4069,7 @@ func (e *Engine) planItems(ctx context.Context, changeID string, items []item, r
 		}
 	}
 	// Each route's steps at Cloudflare, which the control plane takes (ADR 0104).
-	provided, err := e.publishing(ctx, changeID, items, with.reverts, removal)
+	provided, err := e.publishing(ctx, changeID, items, with.reverts, removal, with.cloudResolve)
 	if err != nil {
 		return nil, err
 	}
@@ -4923,6 +4930,9 @@ func (e *Engine) planItems(ctx context.Context, changeID string, items []item, r
 				fmt.Fprintf(fp, "preview revoke %s|%s|%s\n", rc.ResourceID, rc.ConnectionName, rc.CredentialRef)
 			}
 		}
+	}
+	if r := plan.CloudResolve; r != nil {
+		fmt.Fprintf(fp, "cloud resolve %s|%d|%s|%s\n", r.Receipt, r.Version, strings.Join(r.Delete, ","), strings.Join(r.Shown, ","))
 	}
 	plan.Fingerprint = hex.EncodeToString(keyed.Sum(nil)[:16])
 	plan.plain = hex.EncodeToString(plain.Sum(nil)[:16])
@@ -5979,7 +5989,7 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 		previewShare = asked.plan.PreviewShareOp
 		previewStrip = asked.plan.PreviewStripSharedValues
 	}
-	plan, err := e.plan(ctx, c.ID, items, rollback, planWith{reviewed: reviewed, drains: drains, rollsBackTo: rollsBackTo, loss: lossMoveIn(asked), fleetMove: fleetMoveIn(asked), removal: removalIn(asked), waves: wavesIn(asked), empties: emptiesIn(asked), unholds: unholdsIn(asked), reverts: c.Reverts, previewProvenance: previewProv, previewTeardown: previewTD, previewDeployGuard: previewGuard, previewShareOp: previewShare, previewStripSharedValues: previewStrip})
+	plan, err := e.plan(ctx, c.ID, items, rollback, planWith{reviewed: reviewed, drains: drains, rollsBackTo: rollsBackTo, loss: lossMoveIn(asked), fleetMove: fleetMoveIn(asked), removal: removalIn(asked), cloudResolve: cloudResolveIn(asked), waves: wavesIn(asked), empties: emptiesIn(asked), unholds: unholdsIn(asked), reverts: c.Reverts, previewProvenance: previewProv, previewTeardown: previewTD, previewDeployGuard: previewGuard, previewShareOp: previewShare, previewStripSharedValues: previewStrip})
 	if err != nil {
 		return nil, err
 	}
@@ -6004,6 +6014,11 @@ func (e *Engine) commitOwned(ctx context.Context, c store.Change, asked *planRea
 	verifyCloud, err := e.preflightCloudProject(ctx, items)
 	if err != nil {
 		return nil, err
+	}
+	if verify, err := e.preflightCloudResolve(ctx, plan.CloudResolve); err != nil {
+		return nil, err
+	} else if verify != nil {
+		verifyCloud = append(verifyCloud, verify)
 	}
 	if err := e.holdServers(c.ID, plan, rollback, false); err != nil {
 		return nil, err
@@ -6931,7 +6946,7 @@ func (e *Engine) run(ctx context.Context, r *committed) error {
 		var err error
 		switch {
 		case cloudKind(it.ref.Kind) && e.cloud != nil:
-			edit := cloudEditOf(it, r.plan.Removes)
+			edit := cloudEditOf(it, r.plan.Removes, r.plan.CloudResolve)
 			err = e.cloud.ApplyCloud(callCtx, c, edit, step)
 		case !cloudKind(it.ref.Kind) && e.publisher != nil:
 			said, err = e.publisher.Apply(callCtx, c.ID, route, step)
@@ -8643,7 +8658,7 @@ func (e *Engine) prepareResume(ctx context.Context, changeID string, wakeOthers 
 		resumePreviewShare = planned.plan.PreviewShareOp
 		resumePreviewStrip = planned.plan.PreviewStripSharedValues
 	}
-	plan, err := e.plan(ctx, c.ID, items, false, planWith{fleetMove: move, moveCleanup: cutover, removal: removalIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts, resumed: planned.plan, previewProvenance: resumePreviewProv, previewTeardown: resumePreviewTD, previewDeployGuard: resumePreviewGuard, previewShareOp: resumePreviewShare, previewStripSharedValues: resumePreviewStrip})
+	plan, err := e.plan(ctx, c.ID, items, false, planWith{fleetMove: move, moveCleanup: cutover, removal: removalIn(planned), cloudResolve: cloudResolveIn(planned), waves: wavesIn(planned), empties: emptiesIn(planned), unholds: unholdsIn(planned), reverts: c.Reverts, resumed: planned.plan, previewProvenance: resumePreviewProv, previewTeardown: resumePreviewTD, previewDeployGuard: resumePreviewGuard, previewShareOp: resumePreviewShare, previewStripSharedValues: resumePreviewStrip})
 	if err == nil && plan.Join != "" {
 		// A join resumed is checked as it was as it committed: its server may not
 		// have been cordoned, drained or set to leave since (ADR 0145).
@@ -9754,18 +9769,26 @@ func (e *Engine) holdsToo(ctx context.Context, tx *store.Tx, items []item, move 
 		claimed[server] = true
 		held = append(held, item{id: "access " + server, ref: resource.Ref{Kind: "server.access", Scope: server, Name: "this server's firewall"}})
 	}
-	heldProject := false
+	heldProject := map[string]bool{}
 	for i := range items {
 		it := &items[i]
-		if cloudKind(it.ref.Kind) && !heldProject {
-			project, err := tx.GetResource(ctx, "cloud.project", it.ref.Scope, "hetzner")
+		// A cloud change holds the connection of the provider it runs at, so the
+		// token can't be replaced or disconnected under it (ADR 0146).
+		if provider, err := cloudProviderOf(ctx, tx, it); err != nil {
+			return nil, err
+		} else if provider != "" && !heldProject[provider] {
+			project, err := tx.GetResource(ctx, "cloud.project", it.ref.Scope, provider)
 			if err != nil && !errors.Is(err, store.ErrNotFound) {
 				return nil, err
 			}
 			if project.ID != "" {
-				held = append(held, item{id: project.ID, ref: resource.Ref{Kind: "cloud.project", Scope: it.ref.Scope, Name: "the Hetzner Cloud project"}})
+				name := "the Hetzner Cloud project"
+				if provider == "digitalocean" {
+					name = "the DigitalOcean connection"
+				}
+				held = append(held, item{id: project.ID, ref: resource.Ref{Kind: "cloud.project", Scope: it.ref.Scope, Name: name}})
 			}
-			heldProject = true
+			heldProject[provider] = true
 		}
 		if it.ref.Kind == pgreplica.Kind {
 			replica, _ := it.spec.(*resourcev1.PostgresReplica)
