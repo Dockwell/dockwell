@@ -21,10 +21,11 @@ import (
 // automatic departures. Striped locks bound the coordination state even as
 // domains come and go. No database transaction waits on DNS or an agent.
 type OwnerDNS struct {
-	KeysConfirmed func(context.Context, *store.Tx) (map[string]map[string]bool, error)
-	Records       *Records
-	Servers       func() []*dockwellv1.Server
-	Read          func(context.Context, string) (map[string]uint32, bool)
+	KeysConfirmed    func(context.Context, *store.Tx) (map[string]map[string]bool, error)
+	Records          *Records
+	Servers          func() []*dockwellv1.Server
+	HasNetworkReport func(*dockwellv1.Server) bool
+	Read             func(context.Context, string) (map[string]uint32, bool)
 	// Observe, when set, reads in Read's place and says when the reading was
 	// taken, which Check stores. fresh is a certificate try's: never a finished
 	// reading (ADR 0143, "taken afresh for each try").
@@ -149,11 +150,14 @@ func (o *OwnerDNS) Check(ctx context.Context, r *OwnerRoute, reason CheckReason)
 		for _, ip := range s.Addresses {
 			assigned[ip] = id
 		}
-		// A disconnected hub can lose the NAT address while retaining an
-		// interface address. Only a connected, complete pair rules that out.
+		// A disconnected hub can lose a NAT address while retaining an
+		// interface address. An empty family needs a current agent report.
 		if s.Leaving && srv.GetConnection() == dockwellv1.Connection_CONNECTION_CONNECTED {
 			n := srv.GetNetwork()
-			complete[id] = slices.Contains(s.Addresses, n.GetIpv4().GetAddress()) && slices.Contains(s.Addresses, n.GetIpv6().GetAddress())
+			v4, v6 := n.GetIpv4().GetAddress(), n.GetIpv6().GetAddress()
+			reported := (v4 == "" || v6 == "") && o.HasNetworkReport != nil && o.HasNetworkReport(srv)
+			complete[id] = (v4 == "" && reported || slices.Contains(s.Addresses, v4)) &&
+				(v6 == "" && reported || slices.Contains(s.Addresses, v6))
 		}
 		servers = append(servers, s)
 	}
@@ -315,8 +319,8 @@ func stopTime(d *store.OwnerDNS, server string, complete bool) time.Time {
 			until = t
 		}
 	}
-	// Without a published address, absence only counts if both current
-	// addresses are known. Otherwise wait for the server to report.
+	// Without a published address, absence only counts if both families
+	// are accounted for. Otherwise wait for the server to report.
 	if until.IsZero() && complete && d.Conclusive != 0 && d.Blind == 0 {
 		return time.UnixMilli(d.Conclusive)
 	}

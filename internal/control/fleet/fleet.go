@@ -106,6 +106,9 @@ type live struct {
 	// outside is what it last found out for itself beyond its interfaces. Nil
 	// until it has said, which an agent from before this never does.
 	outside *agentv1.Network
+	// outsideReported is cleared when the last real stream closes, even when
+	// its network summary is retained for a stream move.
+	outsideReported bool
 	// domains is what it last said of its routes' domains.
 	domains []*dockwellv1.DomainStatus
 	// proofs are what each domain's certificate showed. Unlike what's above, they stay
@@ -389,6 +392,7 @@ func (h *Hub) detach(id string) {
 	l.real--
 	if l.real <= 0 {
 		l.real, l.realSince = 0, time.Time{}
+		l.outsideReported = false
 	}
 	h.detachLocked(id, l)
 }

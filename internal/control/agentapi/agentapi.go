@@ -342,6 +342,7 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 
 	var detach func()
 	var heldStats *dockwellv1.ServerStats
+	var heldNetwork *agentv1.Network
 	var session *Session
 	var meshReport func(*agentv1.MeshReport)
 	var needsCleanup bool
@@ -489,6 +490,10 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 				h.fleet.Record(peer.ServerID, heldStats)
 				heldStats = nil
 			}
+			if heldNetwork != nil {
+				h.fleet.RecordNetwork(peer.ServerID, heldNetwork)
+				heldNetwork = nil
+			}
 		case msg := <-msgs:
 			silence.Reset(h.silence)
 			switch {
@@ -519,7 +524,11 @@ func (h *Handler) Connect(ctx context.Context, stream *connect.BidiStream[agentv
 			case msg.GetMeshReport() != nil && meshReport != nil:
 				meshReport(msg.GetMeshReport())
 			case msg.GetNetwork() != nil:
-				h.fleet.RecordNetwork(peer.ServerID, msg.GetNetwork())
+				if detach == nil {
+					heldNetwork = msg.GetNetwork()
+				} else {
+					h.fleet.RecordNetwork(peer.ServerID, msg.GetNetwork())
+				}
 			case msg.GetPreviewSleep() != nil && session != nil:
 				h.agents.reportPreviews(session, msg.GetPreviewSleep())
 			case msg.GetResult() != nil && session != nil:

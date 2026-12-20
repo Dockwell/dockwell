@@ -437,7 +437,17 @@ func (h *Hub) RecordNetwork(server string, n *agentv1.Network) {
 	if len(resource.PublicAddresses([]string{n.GetLookedUpAddress()})) == 1 {
 		kept.LookedUpAddress = n.GetLookedUpAddress()
 	}
-	h.update(server, func(l *live) { l.outside = kept })
+	h.update(server, func(l *live) { l.outside, l.outsideReported = kept, n != nil })
+}
+
+// HasNetworkReport says whether this snapshot still reflects a connected
+// agent's inventory and network report.
+func (h *Hub) HasNetworkReport(s *dockwellv1.Server) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	l := h.servers[s.GetId()]
+	return l != nil && l.real > 0 && l.outsideReported && l.inventory != nil &&
+		l.inventory == s.GetInventory() && l.network == s.GetNetwork()
 }
 
 func (h *Hub) update(server string, change func(*live)) {
