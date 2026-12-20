@@ -42,7 +42,16 @@ func TestTwoAppsShareAMongoDBOnRealDocker(t *testing.T) {
 	for _, app := range []string{"shop", "blog"} {
 		step := resource.Step{Ref: resource.Ref{Kind: UserKind, Scope: env, Name: app}, Action: resource.ActionCreate}
 		ctx := resource.WithValues(t.Context(), map[string]string{passwordUse: "a-password-for-" + app})
-		if err := d.Apply(ctx, step, &resourcev1.DatabaseUser{Service: "db", Password: strings.ToUpper(app) + "_DATABASE_PASSWORD"}); err != nil {
+		user := &resourcev1.DatabaseUser{Service: "db", Password: strings.ToUpper(app) + "_DATABASE_PASSWORD"}
+		err := d.Apply(ctx, step, user)
+		// The container has no memory cap. Under runner pressure the kernel can
+		// kill the Node-based mongosh process. Making the same user again is safe.
+		if err != nil && strings.HasPrefix(err.Error(), "MongoDB didn't answer, with code 137:") {
+			t.Logf("making %s's user: mongosh was killed (exit 137), retrying once", app)
+			if err := d.Apply(ctx, step, user); err != nil {
+				t.Fatalf("making %s's user after mongosh was killed (exit 137): %v", app, err)
+			}
+		} else if err != nil {
 			t.Fatalf("making %s's user: %v", app, err)
 		}
 		if err := d.Verify(t.Context(), step.Ref, &resourcev1.DatabaseUser{Service: "db"}); err != nil {

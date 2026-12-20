@@ -1051,6 +1051,17 @@ func verifyProductionRollback(ctx context.Context, t *testing.T, ns []string, re
 	if err != nil || !rev.TouchesAccess(plan) {
 		t.Fatalf("preferred IPv4 recovery lacked a public passkey review: %v, %v", plan, err)
 	}
+	// Keep traffic on the retained Tailscale ingress from roaming the peer
+	// back during the reviewed move. Leave path discovery and its receipts
+	// open so the controller can still confirm the rollback target.
+	for _, name := range ns {
+		pathNamespaceNFT(ctx, t, name, `table inet reviewed_path_fixture {
+	chain inbound { type filter hook prerouting priority -150; policy accept;
+		iifname "tailscale0" udp dport 51820 @th,64,32 != 0x44575032 drop
+	}
+}
+`)
+	}
 	reviewedAt := time.Now()
 	if err := rev.ApplyBy(ctx, plan.Change, by); err != nil {
 		t.Fatal(err)
@@ -1069,8 +1080,17 @@ func verifyProductionRollback(ctx context.Context, t *testing.T, ns []string, re
 	// one agent installs the move later than the other, as one finishing a
 	// sample first does, either can report a real full-size miss in between,
 	// which the controller counts.
-	wait("a full-size pass as each peer's latest pinned echo on the reviewed IPv4 path", 20*time.Second, func(event pathStreamEvent) bool {
+	// Allow two kernel handshake retries and three stream samples. Each
+	// sample can hold both echoes for up to one timeout before sending them,
+	// then wait another timeout for their replies.
+	const handshakeRetry = 5 * time.Second // WireGuard REKEY_TIMEOUT
+	const fullSizePassLimit = 2*handshakeRetry + 3*(paths.PathEchoInterval+2*echoTimeout)
+	wait("a full-size pass as each peer's latest pinned echo on the reviewed IPv4 path", fullSizePassLimit, func(event pathStreamEvent) bool {
 		i := event.Peer
+		if event.Sent.GetGeneration() > reviewed && len(event.Sent.GetPeers()) == 1 && event.Sent.GetPeers()[0].GetEndpoint() == tailscale[i].GetPeers()[0].GetEndpoint() {
+			t.Fatalf("controller restored Tailscale before the full-size blackhole (counted misses: peer 1 full=%d, liveness=%d; peer 2 full=%d, liveness=%d)",
+				echoes.full[0].count, echoes.liveness[0].count, echoes.full[1].count, echoes.liveness[1].count)
+		}
 		destination := ipv4[i].GetPeers()[0].GetEndpoint()
 		if d := event.Applied; d.GetGeneration() == reviewed && !installed[i] {
 			if d.GetPathLease().GetId() != "" || len(d.GetPeers()) != 1 ||
@@ -1095,16 +1115,8 @@ func verifyProductionRollback(ctx context.Context, t *testing.T, ns []string, re
 
 	blackhole := time.Now()
 	for _, name := range ns {
-		// Keep discovery, the WireGuard handshake and small IPv4 echoes
-		// working. Isolate the selected path from roaming on old ingress
-		// until the controller sends the restore.
-		pathNamespaceNFT(ctx, t, name, `add rule inet upstream inbound iifname "wan0" udp dport 51820 ip length > 1360 @th,64,32 != 0x44575032 drop
-table inet reviewed_path_fixture {
-	chain inbound { type filter hook prerouting priority -150; policy accept;
-		iifname "tailscale0" udp dport 51820 @th,64,32 != 0x44575032 drop
-	}
-}
-`)
+		// Keep discovery, the WireGuard handshake and small IPv4 echoes working.
+		pathNamespaceNFT(ctx, t, name, `add rule inet upstream inbound iifname "wan0" udp dport 51820 ip length > 1360 @th,64,32 != 0x44575032 drop`)
 	}
 	t.Log("production rollback: blocking full-size public WireGuard packets")
 
