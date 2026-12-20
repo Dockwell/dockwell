@@ -13,9 +13,36 @@ import { useChangeSheet } from "../changes/ChangeSheet";
 import { useFleet } from "./useFleet";
 import "./ProvisionServer.css";
 
-export function useHetznerOptions(catalog = false) {
+export function useHetznerOptions(catalog = false, enabled = true) {
   const may = useMay()(ServerService.method.listHetznerOptions);
-  return useQuery(ServerService.method.listHetznerOptions, { catalog }, { enabled: may.allowed });
+  return useQuery(ServerService.method.listHetznerOptions, { catalog }, { enabled: may.allowed && enabled });
+}
+
+/** Providers Dockwell creates servers at, other than Hetzner, by their API names (ADR 0146). */
+export type CloudProvider = "hetzner" | "digitalocean";
+
+export const providerTitle = (provider: string) => (provider === "digitalocean" ? "DigitalOcean" : "Hetzner");
+
+/** Each provider's summary: connected or not, and counts, which anyone who sees the fleet may read. */
+export function useCloudAccounts() {
+  const may = useMay()(ServerService.method.listCloudAccounts);
+  return useQuery(ServerService.method.listCloudAccounts, {}, { enabled: may.allowed });
+}
+
+/** A connected provider's live catalog and its token's checks, an admin's read. */
+export function useCloudCatalog(provider: string, enabled = true) {
+  const may = useMay()(ServerService.method.listCloudCatalog, { install: true });
+  return useQuery(
+    ServerService.method.listCloudCatalog,
+    { provider },
+    { enabled: may.allowed && enabled, retry: false },
+  );
+}
+
+/** What an admin reviews at a provider: its servers with their cost, and creates whose answer was lost. */
+export function useCloudReview(provider: string, enabled = true) {
+  const may = useMay()(ServerService.method.listCloudReview, { install: true });
+  return useQuery(ServerService.method.listCloudReview, { provider }, { enabled: may.allowed && enabled });
 }
 
 const byLocation = (choices: readonly CloudChoice[], location: string) =>
@@ -58,27 +85,34 @@ function Price({ price }: { price: CloudPrice | undefined }) {
   );
 }
 
-function CatalogState({ read }: { read: ReturnType<typeof useHetznerOptions> }) {
+function CatalogState({
+  read,
+  provider = "hetzner",
+}: {
+  read: { error: unknown; data?: unknown; refetch: () => unknown };
+  provider?: string;
+}) {
   const { t } = useLingui();
+  const title = providerTitle(provider);
   if (read.error)
     return (
       <Callout
         tone="critical"
-        title={t`Hetzner choices are unavailable`}
+        title={provider === "hetzner" ? t`Hetzner choices are unavailable` : t`${title} choices are unavailable`}
         actions={
           <Button onClick={() => void read.refetch()}>
             <Trans>Try again</Trans>
           </Button>
         }
       >
-        {sentence(read.error)}
+        {sentence(read.error as Error)}
       </Callout>
     );
   if (read.data)
     return (
       <Callout
         tone="info"
-        title={t`Hetzner is disconnected`}
+        title={provider === "hetzner" ? t`Hetzner is disconnected` : t`${title} is disconnected`}
         actions={
           <RouterButtonLink to="/settings/integrations">
             <Trans>Open Integrations</Trans>
@@ -86,12 +120,36 @@ function CatalogState({ read }: { read: ReturnType<typeof useHetznerOptions> }) 
         }
       />
     );
-  return <Loading label={t`Reading the Hetzner catalog`} />;
+  return <Loading label={provider === "hetzner" ? t`Reading the Hetzner catalog` : t`Reading the ${title} catalog`} />;
 }
 
-export function ProvisionServerSheet({ close, refresh }: { close: () => void; refresh: () => void }) {
+export function ProvisionServerSheet({
+  close,
+  refresh,
+  provider = "hetzner",
+}: {
+  close: () => void;
+  refresh: () => void;
+  provider?: CloudProvider;
+}) {
   const { t } = useLingui();
-  const read = useHetznerOptions(true);
+  const hetzner = useHetznerOptions(true, provider === "hetzner");
+  const other = useCloudCatalog(provider, provider !== "hetzner");
+  const read =
+    provider === "hetzner"
+      ? hetzner
+      : {
+          ...other,
+          data: other.data && {
+            connected: true,
+            locations: other.data.locations,
+            serverTypes: other.data.sizes,
+            images: other.data.images,
+            sshKeys: other.data.sshKeys,
+            pools: other.data.pools,
+          },
+        };
+  const title = providerTitle(provider);
   const client = createClient(ChangeService, useTransport());
   const sheet = useChangeSheet();
   const [name, setName] = useState("");
@@ -107,7 +165,11 @@ export function ProvisionServerSheet({ close, refresh }: { close: () => void; re
   const types = byLocation(data?.serverTypes ?? [], location);
   const serverType = chosen(types, type);
   const selectedType = types.find((value) => value.name === serverType);
-  const images = (data?.images ?? []).filter((value) => value.architecture === selectedType?.architecture);
+  const images = (data?.images ?? []).filter(
+    (value) =>
+      value.architecture === selectedType?.architecture &&
+      (!value.locations.length || value.locations.includes(location)),
+  );
   const selectedImage = chosen(images, image);
   const price = selectedType?.prices.find((p) => p.location === location);
   const valid = /^[a-z][a-z0-9-]{0,62}$/.test(name) && !name.endsWith("-") && price && selectedImage;
@@ -117,6 +179,7 @@ export function ProvisionServerSheet({ close, refresh }: { close: () => void; re
       kind: "plan",
       make: () =>
         client.planProvisionServer({
+          provider: provider === "hetzner" ? "" : provider,
           name,
           location,
           serverType,
@@ -132,7 +195,7 @@ export function ProvisionServerSheet({ close, refresh }: { close: () => void; re
   return (
     <Sheet
       open
-      title={t`Create on Hetzner`}
+      title={provider === "hetzner" ? t`Create on Hetzner` : t`Create on ${title}`}
       onClose={close}
       className="app-sheet"
       footer={
@@ -158,7 +221,9 @@ export function ProvisionServerSheet({ close, refresh }: { close: () => void; re
                 onChange={(e) => setRegion(e.target.value)}
               />
               <SelectField
-                label={t`Server type`}
+                label={
+                  provider === "hetzner" ? t`Server type` : t({ message: "Size", context: "a cloud server's plan" })
+                }
                 value={serverType}
                 options={optionsFor(types)}
                 onChange={(e) => setType(e.target.value)}
@@ -207,7 +272,7 @@ export function ProvisionServerSheet({ close, refresh }: { close: () => void; re
           </Advanced>
         </div>
       ) : (
-        <CatalogState read={read} />
+        <CatalogState read={read} provider={provider} />
       )}
     </Sheet>
   );

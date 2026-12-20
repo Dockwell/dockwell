@@ -2554,6 +2554,9 @@ msgstr "Compose 模板"
 msgid "Configure preview rules on {env} ({zone})"
 msgstr "为 {env} 设置预览规则（{zone}）"
 
+msgid "Connect DigitalOcean"
+msgstr "连接 DigitalOcean"
+
 msgid "Connect Hetzner Cloud"
 msgstr "连接 Hetzner Cloud"
 
@@ -2580,6 +2583,9 @@ msgstr "在 {name} 上创建数据库 {db} 及新用户 {user}"
 
 msgid "Create the project {name}"
 msgstr "创建项目 {name}"
+
+msgid "Create {name} on DigitalOcean"
+msgstr "在 DigitalOcean 创建 {name}"
 
 msgctxt "a kind of resource, in a change's title"
 msgid "DNS provider"
@@ -2621,6 +2627,9 @@ msgstr "删除 {count} 个网站"
 msgid "Delete {name}"
 msgstr "删除 {name}"
 
+msgid "Delete {name} at DigitalOcean"
+msgstr "在 DigitalOcean 删除 {name}"
+
 msgid "Deny addresses on {serverName}"
 msgstr "在 {serverName} 上拒绝这些地址"
 
@@ -2641,6 +2650,9 @@ msgstr "关闭 {env} 的预览"
 
 msgid "Disable {unit} on {on}"
 msgstr "在 {on} 上禁用 {unit}"
+
+msgid "Disconnect DigitalOcean"
+msgstr "断开 DigitalOcean"
 
 msgid "Disconnect Hetzner Cloud"
 msgstr "断开 Hetzner Cloud"
@@ -2917,6 +2929,12 @@ msgstr "替换 {name} 丢失的副本"
 
 msgid "Replace lost replicas for {name} after {after}"
 msgstr "{name} 的副本丢失 {after}后进行替换"
+
+msgid "Replace the DigitalOcean token"
+msgstr "更换 DigitalOcean 令牌"
+
+msgid "Resolve {name}'s create at DigitalOcean"
+msgstr "处理 {name} 在 DigitalOcean 的创建"
 
 msgid "Restart stack {stack}"
 msgstr "重启栈 {stack}"
@@ -4866,6 +4884,9 @@ msgstr "证书续期失败"
 
 msgid "Change failed"
 msgstr "变更失败"
+
+msgid "Cloud server needs review"
+msgstr "云服务器待审核"
 
 msgid "DNS move stalled"
 msgstr "DNS 迁移停滞"
@@ -16288,20 +16309,23 @@ msgstr "Cloudflare"
 msgid "Create the Hetzner entry for {name}"
 msgstr "为 {name} 创建 Hetzner 入口"
 
-msgid "Create {name} at Hetzner"
-msgstr "在 Hetzner 创建 {name}"
+msgid "Create {name} at {providerName}"
+msgstr "在 {providerName} 创建 {name}"
 
 msgid "Created the Hetzner entry for {name}"
 msgstr "已为 {name} 创建 Hetzner 入口"
 
-msgid "Created {name} at Hetzner"
-msgstr "已在 Hetzner 创建 {name}"
+msgid "Created {name} at {providerName}"
+msgstr "已在 {providerName} 创建 {name}"
 
-msgid "Delete {name} at Hetzner"
-msgstr "在 Hetzner 删除 {name}"
+msgid "Delete {name} at {providerName}"
+msgstr "在 {providerName} 删除 {name}"
 
-msgid "Deleted {name} at Hetzner"
-msgstr "已在 Hetzner 删除 {name}"
+msgid "Deleted {name} at {providerName}"
+msgstr "已在 {providerName} 删除 {name}"
+
+msgid "DigitalOcean"
+msgstr "DigitalOcean"
 
 msgid "Dockwell can't read public DNS now. It last pointed at {provider} on {confirmed}, so the fleet certificate renews there, or HTTPS stops at {expires}."
 msgstr "Dockwell 现在无法读取公开 DNS。它在 {confirmed} 最后指向 {provider}，因此集群证书通过它续签，否则 HTTPS 将于 {expires} 停止工作。"
@@ -30496,6 +30520,48 @@ msgstr "{0} 的代理已过时"
 msgid "Upgrade agent"
 msgstr "升级代理"
 
+msgid "A server it made is billed until it's deleted."
+msgstr "它创建的服务器在删除前会持续计费。"
+
+msgid "Billed by {title} while it exists."
+msgstr "存在期间由 {title} 计费。"
+
+msgid "Billed by {title} while it exists: {hourly} an hour."
+msgstr "存在期间由 {title} 计费：每小时 {hourly}。"
+
+msgid "Billed by {title} while it exists: {monthly} a month."
+msgstr "存在期间由 {title} 计费：每月 {monthly}。"
+
+msgid "ID {id}"
+msgstr "ID {id}"
+
+msgid "Needs an admin's review"
+msgstr "需要管理员审核"
+
+msgid "None found yet."
+msgstr "尚未找到。"
+
+msgid "Resolve {name}'s create"
+msgstr "处理 {name} 的创建"
+
+msgid "Review closing it"
+msgstr "查看关闭计划"
+
+msgid "Servers with its tag at {title}"
+msgstr "{title} 上带有其标签的服务器"
+
+msgid "Tried to join from {attempts}"
+msgstr "曾尝试从 {attempts} 加入"
+
+msgid "{count} at {title}"
+msgstr "{title} 上 {count} 项"
+
+msgid "{name} is still at {title}"
+msgstr "{name} 仍在 {title}"
+
+msgid "{title} didn't say whether it created {name}"
+msgstr "{title} 未告知是否创建了 {name}"
+
 msgid "All protocols"
 msgstr "全部协议"
 
@@ -32294,6 +32360,9 @@ msgstr "创建服务器池"
 msgid "Create on Hetzner"
 msgstr "在 Hetzner 创建"
 
+msgid "Create on {title}"
+msgstr "在 {title} 创建"
+
 msgid "Entry type"
 msgstr "入口类型"
 
@@ -32339,6 +32408,9 @@ msgstr "正在读取服务器"
 msgid "Reading the Hetzner catalog"
 msgstr "正在读取 Hetzner 目录"
 
+msgid "Reading the {title} catalog"
+msgstr "正在读取 {title} 目录"
+
 msgid "Review entry"
 msgstr "查看入口计划"
 
@@ -32360,6 +32432,10 @@ msgstr "服务器名称"
 msgid "Server type"
 msgstr "服务器类型"
 
+msgctxt "a cloud server's plan"
+msgid "Size"
+msgstr "规格"
+
 msgid "Your SSH public key"
 msgstr "你的 SSH 公钥"
 
@@ -32369,8 +32445,17 @@ msgstr "每小时 {currency} {hourly}"
 msgid "{currency} {monthly} per month"
 msgstr "每月 {currency} {monthly}"
 
+msgid "{title} choices are unavailable"
+msgstr "{title} 的选项不可用"
+
+msgid "{title} is disconnected"
+msgstr "{title} 未连接"
+
 msgid "Choose to move or stop the apps first"
 msgstr "请先选择迁移或停止应用"
+
+msgid "Delete at DigitalOcean too"
+msgstr "同时在 DigitalOcean 删除"
 
 msgid "Delete at Hetzner too"
 msgstr "同时在 Hetzner 删除"
@@ -33030,6 +33115,9 @@ msgstr "选中的服务器"
 #. placeholder {0}: chosen.name
 msgid "Close {0}"
 msgstr "关闭 {0}"
+
+msgid "Create on DigitalOcean"
+msgstr "在 DigitalOcean 创建"
 
 msgid "Every other server"
 msgstr "其他所有服务器"
@@ -34526,6 +34614,37 @@ msgstr "{0}（含其代理），预算为 {1}"
 msgid "{0}, since {1}"
 msgstr "{0}，自 {1} 起"
 
+msgid "A full-access token also reaches DigitalOcean DNS, volumes and every other product. Make one with only these scopes."
+msgstr "完全访问令牌还能访问 DigitalOcean DNS、卷和其他所有产品。请创建只含这些范围的令牌。"
+
+msgid "Copy scopes"
+msgstr "复制范围"
+
+msgid "Create servers at DigitalOcean"
+msgstr "在 DigitalOcean 创建服务器"
+
+msgid "Custom scopes, as listed"
+msgstr "自定义范围，如上所列"
+
+msgid "Make a token"
+msgstr "创建令牌"
+
+msgctxt "a token's scope"
+msgid "Missing"
+msgstr "缺少"
+
+msgid "Not connected"
+msgstr "未连接"
+
+msgid "Scopes"
+msgstr "范围"
+
+msgid "Scopes copied"
+msgstr "已复制范围"
+
+msgid "Use a custom-scoped token"
+msgstr "使用自定义范围的令牌"
+
 msgid "A change goes on Activity, with what it replaced."
 msgstr "每次更改都会连同被替换的值记入动态。"
 
@@ -34682,9 +34801,6 @@ msgstr "缺少 Pull requests 写入权限"
 
 msgid "New webhook secret"
 msgstr "新 Webhook 密钥"
-
-msgid "Not connected"
-msgstr "未连接"
 
 msgid "Organization"
 msgstr "组织"
@@ -35104,9 +35220,6 @@ msgstr "客户端 <0>{clientId}</0>"
 
 msgid "Cloud providers come later."
 msgstr "云服务商将在之后推出。"
-
-msgid "Connect DigitalOcean"
-msgstr "连接 DigitalOcean"
 
 msgid "Connect Route 53"
 msgstr "连接 Route 53"
@@ -35992,9 +36105,6 @@ msgstr "上次使用"
 msgid "Loading tokens"
 msgstr "正在加载令牌"
 
-msgid "Make a token"
-msgstr "创建令牌"
-
 msgid "Make one for each script or integration, so you can revoke one without stopping the rest."
 msgstr "为每个脚本或集成各创建一个，这样撤销其中一个时不会影响其他。"
 
@@ -36022,9 +36132,6 @@ msgstr "读取应用日志，其中常含有应用不该打印的内容。"
 
 msgid "Read servers, apps, plans and activity. Every token can, and changes nothing."
 msgstr "读取服务器、应用、计划和动态。所有令牌都可以，且不做任何更改。"
-
-msgid "Scopes"
-msgstr "范围"
 
 msgid "Send servers' and apps' metrics to a drain. Never what apps print."
 msgstr "将服务器和应用的指标发送到转发目标，绝不包含应用输出的内容。"
@@ -36192,11 +36299,11 @@ msgstr "创建了部署密钥"
 msgid "Created deploy key {name}"
 msgstr "创建了部署密钥 {name}"
 
-msgid "Deleted a Hetzner server"
-msgstr "已删除 Hetzner 服务器"
-
 msgid "Deleted a deploy key"
 msgstr "删除了部署密钥"
+
+msgid "Deleted a server at its provider"
+msgstr "已在服务商处删除服务器"
 
 msgid "Deleted deploy key {name}"
 msgstr "删除了部署密钥 {name}"
@@ -36210,8 +36317,8 @@ msgstr "已舍弃 {summary}"
 msgid "Ended the snooze of the updates of {app}"
 msgstr "结束了 {app} 更新的推迟"
 
-msgid "Enrolled a Hetzner server"
-msgstr "Hetzner 服务器已加入"
+msgid "Enrolled a server created at a provider"
+msgstr "已登记在服务商处创建的服务器"
 
 msgid "Linked a GitHub account"
 msgstr "关联了 GitHub 账号"
@@ -36270,6 +36377,9 @@ msgstr "拒绝了其角色无权发起的调用"
 msgid "Refused a call this token can't make"
 msgstr "拒绝了此令牌无权发起的调用"
 
+msgid "Refused a join for a lost server create"
+msgstr "已拒绝未确认创建的服务器加入"
+
 msgid "Refused to renew a server's certificate"
 msgstr "拒绝续签某台服务器的证书"
 
@@ -36296,6 +36406,9 @@ msgstr "请求重新检查能否移除 SSH 密钥"
 
 msgid "Requested release of an SSH key reservation"
 msgstr "请求解除 SSH 密钥预留"
+
+msgid "Resolved a lost server create"
+msgstr "已处理未确认的服务器创建"
 
 msgid "Revoked approval for preview {name}"
 msgstr "已撤销对预览 {name} 的批准"

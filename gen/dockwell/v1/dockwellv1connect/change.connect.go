@@ -47,6 +47,12 @@ const (
 	// ChangeServicePlanDeleteCloudServerProcedure is the fully-qualified name of the ChangeService's
 	// PlanDeleteCloudServer RPC.
 	ChangeServicePlanDeleteCloudServerProcedure = "/dockwell.v1.ChangeService/PlanDeleteCloudServer"
+	// ChangeServicePlanCloudProjectProcedure is the fully-qualified name of the ChangeService's
+	// PlanCloudProject RPC.
+	ChangeServicePlanCloudProjectProcedure = "/dockwell.v1.ChangeService/PlanCloudProject"
+	// ChangeServicePlanResolveCloudCreateProcedure is the fully-qualified name of the ChangeService's
+	// PlanResolveCloudCreate RPC.
+	ChangeServicePlanResolveCloudCreateProcedure = "/dockwell.v1.ChangeService/PlanResolveCloudCreate"
 	// ChangeServicePlanFleetEntryProcedure is the fully-qualified name of the ChangeService's
 	// PlanFleetEntry RPC.
 	ChangeServicePlanFleetEntryProcedure = "/dockwell.v1.ChangeService/PlanFleetEntry"
@@ -147,6 +153,13 @@ type ChangeServiceClient interface {
 	PlanProvisionServer(context.Context, *connect.Request[v1.PlanProvisionServerRequest]) (*connect.Response[v1.PlanProvisionServerResponse], error)
 	// PlanDeleteCloudServer prepares a change for review before writing to Hetzner.
 	PlanDeleteCloudServer(context.Context, *connect.Request[v1.PlanDeleteCloudServerRequest]) (*connect.Response[v1.PlanDeleteCloudServerResponse], error)
+	// PlanCloudProject prepares connecting, replacing or disconnecting a cloud
+	// provider's token, after a check that creates nothing (ADR 0146).
+	PlanCloudProject(context.Context, *connect.Request[v1.PlanCloudProjectRequest]) (*connect.Response[v1.PlanCloudProjectResponse], error)
+	// PlanResolveCloudCreate prepares resolving a create whose answer was lost:
+	// deleting the servers it names by ID, or none, and closing the create
+	// with its ticket (ADR 0146).
+	PlanResolveCloudCreate(context.Context, *connect.Request[v1.PlanResolveCloudCreateRequest]) (*connect.Response[v1.PlanResolveCloudCreateResponse], error)
 	// PlanFleetEntry prepares a change for review before writing to Hetzner.
 	PlanFleetEntry(context.Context, *connect.Request[v1.PlanFleetEntryRequest]) (*connect.Response[v1.PlanFleetEntryResponse], error)
 	// ProposeChange plans a set of edits and records them as a planned
@@ -355,6 +368,18 @@ func NewChangeServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(changeServiceMethods.ByName("PlanDeleteCloudServer")),
 			connect.WithClientOptions(opts...),
 		),
+		planCloudProject: connect.NewClient[v1.PlanCloudProjectRequest, v1.PlanCloudProjectResponse](
+			httpClient,
+			baseURL+ChangeServicePlanCloudProjectProcedure,
+			connect.WithSchema(changeServiceMethods.ByName("PlanCloudProject")),
+			connect.WithClientOptions(opts...),
+		),
+		planResolveCloudCreate: connect.NewClient[v1.PlanResolveCloudCreateRequest, v1.PlanResolveCloudCreateResponse](
+			httpClient,
+			baseURL+ChangeServicePlanResolveCloudCreateProcedure,
+			connect.WithSchema(changeServiceMethods.ByName("PlanResolveCloudCreate")),
+			connect.WithClientOptions(opts...),
+		),
 		planFleetEntry: connect.NewClient[v1.PlanFleetEntryRequest, v1.PlanFleetEntryResponse](
 			httpClient,
 			baseURL+ChangeServicePlanFleetEntryProcedure,
@@ -547,6 +572,8 @@ type changeServiceClient struct {
 	planHetznerProject      *connect.Client[v1.PlanHetznerProjectRequest, v1.PlanHetznerProjectResponse]
 	planProvisionServer     *connect.Client[v1.PlanProvisionServerRequest, v1.PlanProvisionServerResponse]
 	planDeleteCloudServer   *connect.Client[v1.PlanDeleteCloudServerRequest, v1.PlanDeleteCloudServerResponse]
+	planCloudProject        *connect.Client[v1.PlanCloudProjectRequest, v1.PlanCloudProjectResponse]
+	planResolveCloudCreate  *connect.Client[v1.PlanResolveCloudCreateRequest, v1.PlanResolveCloudCreateResponse]
 	planFleetEntry          *connect.Client[v1.PlanFleetEntryRequest, v1.PlanFleetEntryResponse]
 	proposeChange           *connect.Client[v1.ProposeChangeRequest, v1.ProposeChangeResponse]
 	getChange               *connect.Client[v1.GetChangeRequest, v1.GetChangeResponse]
@@ -597,6 +624,16 @@ func (c *changeServiceClient) PlanProvisionServer(ctx context.Context, req *conn
 // PlanDeleteCloudServer calls dockwell.v1.ChangeService.PlanDeleteCloudServer.
 func (c *changeServiceClient) PlanDeleteCloudServer(ctx context.Context, req *connect.Request[v1.PlanDeleteCloudServerRequest]) (*connect.Response[v1.PlanDeleteCloudServerResponse], error) {
 	return c.planDeleteCloudServer.CallUnary(ctx, req)
+}
+
+// PlanCloudProject calls dockwell.v1.ChangeService.PlanCloudProject.
+func (c *changeServiceClient) PlanCloudProject(ctx context.Context, req *connect.Request[v1.PlanCloudProjectRequest]) (*connect.Response[v1.PlanCloudProjectResponse], error) {
+	return c.planCloudProject.CallUnary(ctx, req)
+}
+
+// PlanResolveCloudCreate calls dockwell.v1.ChangeService.PlanResolveCloudCreate.
+func (c *changeServiceClient) PlanResolveCloudCreate(ctx context.Context, req *connect.Request[v1.PlanResolveCloudCreateRequest]) (*connect.Response[v1.PlanResolveCloudCreateResponse], error) {
+	return c.planResolveCloudCreate.CallUnary(ctx, req)
 }
 
 // PlanFleetEntry calls dockwell.v1.ChangeService.PlanFleetEntry.
@@ -759,6 +796,13 @@ type ChangeServiceHandler interface {
 	PlanProvisionServer(context.Context, *connect.Request[v1.PlanProvisionServerRequest]) (*connect.Response[v1.PlanProvisionServerResponse], error)
 	// PlanDeleteCloudServer prepares a change for review before writing to Hetzner.
 	PlanDeleteCloudServer(context.Context, *connect.Request[v1.PlanDeleteCloudServerRequest]) (*connect.Response[v1.PlanDeleteCloudServerResponse], error)
+	// PlanCloudProject prepares connecting, replacing or disconnecting a cloud
+	// provider's token, after a check that creates nothing (ADR 0146).
+	PlanCloudProject(context.Context, *connect.Request[v1.PlanCloudProjectRequest]) (*connect.Response[v1.PlanCloudProjectResponse], error)
+	// PlanResolveCloudCreate prepares resolving a create whose answer was lost:
+	// deleting the servers it names by ID, or none, and closing the create
+	// with its ticket (ADR 0146).
+	PlanResolveCloudCreate(context.Context, *connect.Request[v1.PlanResolveCloudCreateRequest]) (*connect.Response[v1.PlanResolveCloudCreateResponse], error)
 	// PlanFleetEntry prepares a change for review before writing to Hetzner.
 	PlanFleetEntry(context.Context, *connect.Request[v1.PlanFleetEntryRequest]) (*connect.Response[v1.PlanFleetEntryResponse], error)
 	// ProposeChange plans a set of edits and records them as a planned
@@ -963,6 +1007,18 @@ func NewChangeServiceHandler(svc ChangeServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(changeServiceMethods.ByName("PlanDeleteCloudServer")),
 		connect.WithHandlerOptions(opts...),
 	)
+	changeServicePlanCloudProjectHandler := connect.NewUnaryHandler(
+		ChangeServicePlanCloudProjectProcedure,
+		svc.PlanCloudProject,
+		connect.WithSchema(changeServiceMethods.ByName("PlanCloudProject")),
+		connect.WithHandlerOptions(opts...),
+	)
+	changeServicePlanResolveCloudCreateHandler := connect.NewUnaryHandler(
+		ChangeServicePlanResolveCloudCreateProcedure,
+		svc.PlanResolveCloudCreate,
+		connect.WithSchema(changeServiceMethods.ByName("PlanResolveCloudCreate")),
+		connect.WithHandlerOptions(opts...),
+	)
 	changeServicePlanFleetEntryHandler := connect.NewUnaryHandler(
 		ChangeServicePlanFleetEntryProcedure,
 		svc.PlanFleetEntry,
@@ -1156,6 +1212,10 @@ func NewChangeServiceHandler(svc ChangeServiceHandler, opts ...connect.HandlerOp
 			changeServicePlanProvisionServerHandler.ServeHTTP(w, r)
 		case ChangeServicePlanDeleteCloudServerProcedure:
 			changeServicePlanDeleteCloudServerHandler.ServeHTTP(w, r)
+		case ChangeServicePlanCloudProjectProcedure:
+			changeServicePlanCloudProjectHandler.ServeHTTP(w, r)
+		case ChangeServicePlanResolveCloudCreateProcedure:
+			changeServicePlanResolveCloudCreateHandler.ServeHTTP(w, r)
 		case ChangeServicePlanFleetEntryProcedure:
 			changeServicePlanFleetEntryHandler.ServeHTTP(w, r)
 		case ChangeServiceProposeChangeProcedure:
@@ -1239,6 +1299,14 @@ func (UnimplementedChangeServiceHandler) PlanProvisionServer(context.Context, *c
 
 func (UnimplementedChangeServiceHandler) PlanDeleteCloudServer(context.Context, *connect.Request[v1.PlanDeleteCloudServerRequest]) (*connect.Response[v1.PlanDeleteCloudServerResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.PlanDeleteCloudServer is not implemented"))
+}
+
+func (UnimplementedChangeServiceHandler) PlanCloudProject(context.Context, *connect.Request[v1.PlanCloudProjectRequest]) (*connect.Response[v1.PlanCloudProjectResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.PlanCloudProject is not implemented"))
+}
+
+func (UnimplementedChangeServiceHandler) PlanResolveCloudCreate(context.Context, *connect.Request[v1.PlanResolveCloudCreateRequest]) (*connect.Response[v1.PlanResolveCloudCreateResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ChangeService.PlanResolveCloudCreate is not implemented"))
 }
 
 func (UnimplementedChangeServiceHandler) PlanFleetEntry(context.Context, *connect.Request[v1.PlanFleetEntryRequest]) (*connect.Response[v1.PlanFleetEntryResponse], error) {

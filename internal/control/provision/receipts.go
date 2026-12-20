@@ -1,0 +1,790 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package provision
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	spec "github.com/dockwell/dockwell/gen/dockwell/resource/v1alpha1"
+	api "github.com/dockwell/dockwell/gen/dockwell/v1"
+	"github.com/dockwell/dockwell/internal/fault"
+	"github.com/dockwell/dockwell/internal/id"
+	"github.com/dockwell/dockwell/internal/resource"
+	"github.com/dockwell/dockwell/internal/resource/cloud"
+	"github.com/dockwell/dockwell/internal/revision"
+	"github.com/dockwell/dockwell/internal/store"
+)
+
+// planAge is how old a server's plan may be when it applies, as prices and
+// availability move (ADR 0146).
+const planAge = time.Hour
+
+// searchFor is how long Dockwell keeps looking for a lost create's servers.
+const searchFor = 24 * time.Hour
+
+// errUnsure is a create whose answer was lost.
+var errUnsure = errors.New("the create's outcome is unknown")
+
+// dollars says a US dollar price as people read it.
+func dollars(p Price) (hourly, monthly string) {
+	sign := p.Currency + " "
+	if p.Currency == "USD" {
+		sign = "$"
+	}
+	if p.Hourly != "" {
+		hourly = sign + p.Hourly
+	}
+	if p.Monthly != "" {
+		monthly = sign + p.Monthly
+	}
+	return hourly, monthly
+}
+
+// costLine is the plan's one line of what a server costs, and from when.
+func costLine(provider, name string, p Price) string {
+	hourly, monthly := dollars(p)
+	at := Title(provider)
+	switch {
+	case hourly != "" && monthly != "":
+		return fmt.Sprintf("%s bills %s from when it's created: %s an hour, at most %s a month, until it's deleted. Stopping it doesn't stop billing.", at, name, hourly, monthly)
+	case monthly != "":
+		return fmt.Sprintf("%s lists this plan at %s a month. It's billed from when %s is created until it's deleted, stopped or not.", at, monthly, name)
+	default:
+		return fmt.Sprintf("%s bills %s from when it's created until it's deleted. Stopping it doesn't stop billing.", at, name)
+	}
+}
+
+// planServerAt plans a server at a provider other than Hetzner (ADR 0146).
+func (m *Manager) planServerAt(ctx context.Context, req *api.PlanProvisionServerRequest, by revision.By) (*revision.Plan, error) {
+	provider := req.GetProvider()
+	if provider != DigitalOcean {
+		return nil, fault.New(revision.ErrInvalid, "choose Hetzner or DigitalOcean")
+	}
+	title := Title(provider)
+	name := strings.TrimSpace(req.GetName())
+	assignment, err := planLabels(name, req)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := m.installURL(); err != nil {
+		return nil, err
+	}
+	if _, err := m.joinURLs(ctx); err != nil {
+		return nil, err
+	}
+	project, p, err := m.connectedAt(ctx, provider)
+	if err != nil {
+		return nil, err
+	}
+	if m.Fleet != nil && slices.ContainsFunc(m.Fleet(), func(server *api.Server) bool { return strings.EqualFold(server.GetName(), name) }) {
+		return nil, fault.New(revision.ErrInvalid, "a server in this fleet is already named %s. Choose another name", name)
+	}
+	taken, err := p.ServerNameTaken(ctx, name)
+	if err != nil {
+		return nil, fault.New(revision.ErrInvalid, "%w", err)
+	}
+	if taken {
+		return nil, fault.New(revision.ErrInvalid, "%s already has a server named %s. Choose another name", title, name)
+	}
+	c, err := p.Catalog(ctx)
+	if err != nil {
+		return nil, fault.New(revision.ErrInvalid, "%w", err)
+	}
+	m.order(&c)
+	location := req.GetLocation()
+	if location == "" && len(c.Locations) > 0 {
+		location = c.Locations[0].Name
+	}
+	byCost(c.Types, location)
+	t := choose(c.Types, req.GetServerType())
+	if req.GetServerType() == "" {
+		for _, candidate := range c.Types {
+			if usable(candidate, location) {
+				t = candidate
+				break
+			}
+		}
+	}
+	image := req.GetImage()
+	if image == "" && len(c.Images) > 0 {
+		image = c.Images[0].Name
+	}
+	img := choose(c.Images, image)
+	if choose(c.Locations, location).Name == "" || !usable(t, location) || img.Name == "" ||
+		len(img.Locations) > 0 && !slices.Contains(img.Locations, location) ||
+		req.GetSshKey() != "" && choose(c.Keys, req.GetSshKey()).Name == "" {
+		return nil, fault.New(revision.ErrInvalid, "choose a region, size, image and optional SSH key that %s offers together", title)
+	}
+	ref, err := m.ref(ctx, cloud.ServerKind, name)
+	if err != nil {
+		return nil, err
+	}
+	if assignment == nil {
+		assignment = map[string]string{}
+	}
+	if assignment["region"] == "" {
+		assignment["region"] = location
+	}
+	price := at(t.Prices, location)
+	sshNote := "No SSH key. Dockwell connects through the agent."
+	var publicKey string
+	if supplied := strings.TrimSpace(req.GetSshPublicKey()); supplied != "" {
+		pub, _, opts, rest, err := ssh.ParseAuthorizedKey([]byte(supplied))
+		if err != nil || len(opts) != 0 || len(bytes.TrimSpace(rest)) != 0 || len(supplied) > 16<<10 || req.GetSshKey() != "" {
+			return nil, fault.New(revision.ErrInvalid, "choose one account key or paste one SSH public key without options")
+		}
+		publicKey = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))
+		sshNote = "Cloud-init installs the public key " + ssh.FingerprintSHA256(pub) + "."
+	} else if req.GetSshKey() != "" {
+		sshNote = title + " installs the SSH key " + choose(c.Keys, req.GetSshKey()).Label + "."
+	}
+	return m.propose(ctx, by, "Create "+name+" on DigitalOcean",
+		revision.Edit{Ref: ref, MustCreate: true, Spec: &spec.CloudServerSpec{
+			Provider: provider,
+			Location: location, ServerType: t.Name, Image: image, SshKey: req.GetSshKey(), SshPublicKey: publicKey, Labels: assignment,
+			ConnectionRevision: int32(project.Revision), Cost: cost(price), //nolint:gosec // the revision number fits the public API
+		}},
+		revision.Note{Ref: ref, Message: fmt.Sprintf("%s in %s with %s, IPv6 on, and no %s backups or agent.", t.Name, location, image, title)},
+		revision.Note{Ref: ref, Message: costLine(provider, name, price)},
+		revision.Note{Ref: ref, Message: unprovenDelete(provider)},
+		revision.Note{Ref: ref, Message: sshNote})
+}
+
+// planCloudAt gives the steps of a server edit at a provider other than
+// Hetzner. They carry the provider's name, so the plan says where it runs.
+func (m *Manager) planCloudAt(ctx context.Context, provider, change string, edit revision.CloudEdit) ([]resource.Step, error) {
+	makeStep := providerSteps(provider, edit)
+	at := Title(provider)
+	if edit.Resolve != nil {
+		return m.planResolveSteps(ctx, provider, edit, makeStep)
+	}
+	if edit.Before == nil && edit.After == nil {
+		a, err := m.asset(ctx, edit.ID)
+		if errors.Is(err, store.ErrNotFound) || err == nil && a.State != stateCleanup {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if edit.Before != nil && edit.After != nil {
+		return nil, fault.New(revision.ErrInvalid, "remove the existing %s server before replacing it", at)
+	}
+	if edit.After == nil {
+		if _, _, err := m.connectedAt(ctx, provider); err != nil {
+			return nil, err
+		}
+		a, err := m.asset(ctx, edit.ID)
+		if err == nil && a.State == stateUnsure {
+			return nil, fault.New(revision.ErrInvalid, "%s's create at %s is unresolved. Review it on the Servers page", edit.Ref.Name, at)
+		}
+		return []resource.Step{makeStep(resource.ActionDelete, resource.ProviderDeleteServer, "Delete the server and its local disks after evacuation")}, nil
+	}
+	if existing, err := m.asset(ctx, edit.ID); err == nil && existing.ChangeID != change {
+		return nil, fault.New(revision.ErrInvalid, "the earlier %s server still needs removal. Review its cleanup first", at)
+	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	row, _, err := m.connectedAt(ctx, provider)
+	if err != nil {
+		return nil, err
+	}
+	s, ok := edit.After.(*spec.CloudServerSpec)
+	if !ok {
+		return nil, fault.New(revision.ErrInvalid, "choose a supported %s resource", at)
+	}
+	if int(s.GetConnectionRevision()) != row.Revision {
+		a, err := m.asset(ctx, edit.ID)
+		if err != nil || a.ChangeID != change {
+			return nil, fault.New(revision.ErrInvalid, "the %s token changed. Review a new plan", at)
+		}
+	}
+	return []resource.Step{
+		makeStep(resource.ActionCreate, resource.ProviderCreateServer, s.GetServerType()+" in "+s.GetLocation()+" · "+s.GetCost()),
+		makeStep(resource.ActionCreate, resource.ProviderWaitForServer, "Install and enroll the agent"),
+	}, nil
+}
+
+// applyCloudAt runs a reviewed step at a provider other than Hetzner.
+func (m *Manager) applyCloudAt(ctx context.Context, provider string, change store.Change, edit revision.CloudEdit, step resource.ProviderStep) error {
+	project, p, err := m.connectedAt(ctx, provider)
+	if err != nil {
+		return err
+	}
+	switch step.Action {
+	case resource.ProviderCreateServer, resource.ProviderWaitForServer:
+		s, ok := edit.After.(*spec.CloudServerSpec)
+		if !ok {
+			return errors.New("the reviewed server settings are missing")
+		}
+		return m.runAt(ctx, p, provider, project.Revision, change, edit, step.Action, s)
+	case resource.ProviderDeleteServer:
+		a, err := m.asset(ctx, edit.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if edit.Resolve != nil {
+			return m.applyResolve(ctx, p, change, a, *edit.Resolve)
+		}
+		if a.ServerID != "" && a.ServerID != edit.RemovedServer {
+			if err := m.checkOutsideFleet(ctx, a.ServerID); err != nil {
+				return err
+			}
+		}
+		ctx, cancel := context.WithTimeout(ctx, operationTimeout)
+		defer cancel()
+		var deletion error
+		if a.State == stateCleanup && a.TokenID != "" && a.ServerID == "" {
+			deletion = m.cleanupAt(ctx, p, change, &a, false)
+		} else {
+			deletion = deleteRecorded(ctx, p, &a)
+		}
+		if deletion != nil {
+			if errors.Is(deletion, context.Canceled) {
+				return deletion
+			}
+			a.State = stateCleanup
+			keep, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer done()
+			return errors.Join(fmt.Errorf("%s is still at %s and may still be billed. Review its deletion on the Servers page: %w", a.Name, Title(provider), revision.ErrCloudCleanup), deletion, m.record(keep, a))
+		}
+		return m.complete(ctx, a, change, "cloud_server.delete", true)
+	default:
+		return fmt.Errorf("the plan has an operation %s doesn't run", Title(provider))
+	}
+}
+
+func (m *Manager) runAt(ctx context.Context, p Servers, provider string, connection int, change store.Change, edit revision.CloudEdit, step resource.ProviderAction, s *spec.CloudServerSpec) error {
+	at := Title(provider)
+	a, err := m.asset(ctx, edit.ID)
+	if errors.Is(err, store.ErrNotFound) && step == resource.ProviderCreateServer {
+		if connection != int(s.GetConnectionRevision()) {
+			return fmt.Errorf("the %s token changed. Review a new plan", at)
+		}
+		if age := time.Since(change.CreatedAt); !change.CreatedAt.IsZero() && age > planAge {
+			return fmt.Errorf("the prices %s gave for this plan are over an hour old. Review a new plan", at)
+		}
+		a = m.newAsset(change, edit, s.GetLocation())
+		a.Provider = provider
+		if err := m.record(ctx, a); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	if a.ChangeID != change.ID {
+		return fmt.Errorf("another change owns this %s server. Review its activity", at)
+	}
+	switch a.State {
+	case stateReady:
+		return nil
+	case stateCleanup:
+		return cleanupError(a)
+	case stateUnsure, stateClosed:
+		return unsureError(a)
+	}
+	if step == resource.ProviderCreateServer {
+		err = m.startAt(ctx, p, change, &a, s)
+	} else {
+		err = m.waitServer(ctx, change, &a)
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, errUnsure) {
+		return err
+	}
+	clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), operationTimeout)
+	defer cancel()
+	if a.ProviderKey == "" && errors.Is(err, ErrRefused) {
+		// A refused create made nothing: the ticket goes, and so does the receipt.
+		return errors.Join(fmt.Errorf("%w. %s made nothing, and Dockwell revoked the join ticket", err, at),
+			m.cleanupWith(clean, change, &a, true, func() error { return nil }))
+	}
+	if cleanup := m.cleanupAt(clean, p, change, &a, true); cleanup != nil {
+		return errors.Join(err, cleanupError(a), cleanup)
+	}
+	return fmt.Errorf("%w. Dockwell cleaned up the %s server and its join ticket", err, at)
+}
+
+func unsureError(a store.CloudAsset) error {
+	return fmt.Errorf("%s didn't answer whether it created %s, so Dockwell won't send the create again. Review it on the Servers page: %w",
+		Title(providerOf(a)), a.Name, errors.Join(revision.ErrCloudCleanup, errUnsure))
+}
+
+// unsure records a create whose answer was lost.
+func (m *Manager) unsure(ctx context.Context, a *store.CloudAsset) error {
+	a.State = stateUnsure
+	keep, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer done()
+	if err := m.record(keep, *a); err != nil {
+		return errors.Join(unsureError(*a), err)
+	}
+	return unsureError(*a)
+}
+
+// startAt sends the create once and waits for the server to run. Only the
+// create's own answer names Dockwell's server: a create whose answer is lost is
+// never sent again (ADR 0146).
+func (m *Manager) startAt(ctx context.Context, p Servers, change store.Change, a *store.CloudAsset, s *spec.CloudServerSpec) error {
+	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
+	defer cancel()
+	at := Title(providerOf(*a))
+	if a.ProviderKey == "" {
+		if !a.AttemptedAt.IsZero() {
+			return m.unsure(ctx, a)
+		}
+		if a.TokenID != "" {
+			// The create was never sent, and the ticket's secret was never kept.
+			if _, err := m.Identity.RevokeTicket(ctx, actor(change), a.TokenID); err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+			a.TokenID = ""
+		}
+		install, err := m.installURL()
+		if err != nil {
+			return err
+		}
+		urls, err := m.joinURLs(ctx)
+		if err != nil {
+			return err
+		}
+		ticket, err := m.Identity.CreateLabeledTicket(ctx, urls[0], actor(change), joinTTL, s.GetLabels(), urls[1:]...)
+		if err != nil {
+			return err
+		}
+		a.TokenID, a.ExpiresAt, a.AttemptedAt = ticket.TokenID, ticket.ExpiresAt, time.Now().UTC().Truncate(time.Millisecond)
+		if err := m.record(ctx, *a); err != nil {
+			return err
+		}
+		data := cloudInit(a.Name, install, m.Releases, m.Version, ticket.Value, s.GetSshPublicKey(), s.GetSshKey() != "")
+		node, action, err := p.CreateServer(ctx, ServerSpec{
+			Name: a.Name, Location: s.GetLocation(), Type: s.GetServerType(), Image: s.GetImage(), SSHKey: s.GetSshKey(),
+			UserData: data, Owner: a.Marker, Labels: s.GetLabels(),
+		})
+		if node.ID != "" {
+			a.ProviderKey, a.ProviderClaim = node.ID, node.ID
+			a.ActionID, _ = strconv.ParseInt(action, 10, 64)
+			if rerr := m.record(context.WithoutCancel(ctx), *a); rerr != nil {
+				return errors.Join(err, rerr)
+			}
+		}
+		switch {
+		case err != nil && node.ID == "" && errors.Is(err, ErrRefused):
+			return err
+		case err != nil && node.ID == "":
+			m.log().WarnContext(ctx, "a cloud create's answer was lost", slog.String("server", a.Name), slog.Any("error", err))
+			return m.unsure(ctx, a)
+		case err != nil:
+			return err
+		case node.ID == "":
+			return m.unsure(ctx, a)
+		}
+	}
+	if err := p.Wait(ctx, providerID(a.ActionID)); err != nil {
+		return err
+	}
+	for interval := time.Second; ; interval = min(2*interval, 10*time.Second) {
+		node, err := p.Server(ctx, a.ProviderKey)
+		if err != nil {
+			return err
+		}
+		if node.Status == "active" {
+			a.ActionID = 0
+			a.IPv4, a.IPv6 = address(node.Address), ""
+			if node.IPv6.IsValid() {
+				a.IPv6 = netip.PrefixFrom(node.IPv6, 128).String()
+			}
+			if a.IPv4 == "" && a.IPv6 == "" {
+				return fmt.Errorf("the %s server has no public address to join from", at)
+			}
+			return m.record(ctx, *a)
+		}
+		if node.Status != "new" && node.Status != "" {
+			return fmt.Errorf("the new %s server didn't start", at)
+		}
+		if err := pause(ctx, interval); err != nil {
+			return err
+		}
+	}
+}
+
+// cleanupAt revokes a failed server's ticket, or the server that used it, and
+// deletes it by its recorded ID alone.
+func (m *Manager) cleanupAt(ctx context.Context, p Servers, change store.Change, a *store.CloudAsset, forget bool) error {
+	return m.cleanupWith(ctx, change, a, forget, func() error { return deleteRecorded(ctx, p, a) })
+}
+
+// deleteRecorded deletes the server whose ID the create's answer gave, after
+// reading it again and finding the marker still on it. It never searches the
+// marker for another server, and never deletes by tag (ADR 0146).
+func deleteRecorded(ctx context.Context, p Servers, a *store.CloudAsset) error {
+	at := Title(providerOf(*a))
+	if a.ProviderKey == "" {
+		if a.State == stateUnsure || !a.AttemptedAt.IsZero() {
+			return fmt.Errorf("%s's create at %s is unresolved, so Dockwell can't tell which server to delete. Review it on the Servers page", a.Name, at)
+		}
+		return nil
+	}
+	found, err := p.Server(ctx, a.ProviderKey)
+	if errors.Is(err, ErrMissing) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !found.Marked(a.Marker) {
+		return fmt.Errorf("%s at %s no longer has Dockwell's tag, so Dockwell won't delete it. Delete it at %s if it's yours to remove", a.Name, at, at)
+	}
+	action, err := p.DeleteServer(ctx, a.ProviderKey)
+	if errors.Is(err, ErrMissing) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return p.Wait(ctx, action)
+}
+
+// planDeleteAt reviews deleting what's left of a server at a provider other
+// than Hetzner.
+func (m *Manager) planDeleteAt(ctx context.Context, row store.Resource, a store.CloudAsset, by revision.By) (*revision.Plan, error) {
+	at := Title(providerOf(a))
+	if a.State == stateUnsure {
+		return nil, fault.New(revision.ErrInvalid, "%s's create at %s is unresolved. Review it on the Servers page", a.Name, at)
+	}
+	if err := m.checkOutsideFleet(ctx, a.ServerID); err != nil {
+		return nil, fault.New(revision.ErrInvalid, "remove the server from the fleet and choose to delete it at %s in the same plan", at)
+	}
+	edit, note := cloudDelete(row, a)
+	notes, err := m.removalNotes(ctx, a, note)
+	if err != nil {
+		return nil, err
+	}
+	return m.Engine.Propose(ctx, revision.Proposal{
+		Summary: "Delete " + a.Name + " at DigitalOcean", Actor: by.Actor, Via: by.Via, Edits: []revision.Edit{edit}, Notes: notes,
+		IfNothing: fault.New(revision.ErrInvalid, "this change would leave %s as it is", a.Name),
+	})
+}
+
+// removalNotes say what deleting a server at its provider loses beyond its
+// disks: the provider's own backups, which Dockwell turns off, and the
+// snapshots made from it, which stay and are billed (ADR 0146).
+func (m *Manager) removalNotes(ctx context.Context, a store.CloudAsset, disk revision.Note) ([]revision.Note, error) {
+	notes := []revision.Note{disk}
+	at := Title(providerOf(a))
+	_, p, err := m.connectedAt(ctx, providerOf(a))
+	if err != nil {
+		return nil, err
+	}
+	if a.ProviderKey == "" {
+		return notes, nil
+	}
+	server, err := p.Server(ctx, a.ProviderKey)
+	if err != nil && !errors.Is(err, ErrMissing) {
+		return nil, fault.New(revision.ErrInvalid, "%w", err)
+	}
+	if n := len(server.Backups); n > 0 {
+		notes = append(notes, revision.Note{Ref: disk.Ref, Message: fmt.Sprintf(
+			"%s lists %d backups of its own for %s, which someone turned on there. Dockwell doesn't decide what %s keeps of them.", at, n, a.Name, at)})
+	}
+	snapshots, err := p.Snapshots(ctx, a.ProviderKey)
+	switch {
+	case err != nil && !errors.Is(err, ErrMissing):
+		return nil, fault.New(revision.ErrInvalid, "%w", err)
+	case snapshots > 0:
+		notes = append(notes, revision.Note{Ref: disk.Ref, Message: fmt.Sprintf("%d snapshots made from %s stay at %s, and are still billed.", snapshots, a.Name, at)})
+	case snapshots < 0:
+		notes = append(notes, revision.Note{Ref: disk.Ref, Message: "Snapshots made at " + at + " stay, and are still billed."})
+	}
+	return notes, nil
+}
+
+// PlanResolve plans resolving a create whose answer was lost: deleting the
+// candidates an admin names, by their IDs, or none, and closing the create
+// with its ticket as the plan commits (ADR 0146).
+func (m *Manager) PlanResolve(ctx context.Context, req *api.PlanResolveCloudCreateRequest, by revision.By) (*revision.Plan, error) {
+	provider := req.GetProvider()
+	if provider != DigitalOcean {
+		return nil, fault.New(revision.ErrInvalid, "only a create at DigitalOcean can be unresolved")
+	}
+	at := Title(provider)
+	var row store.Resource
+	var a store.CloudAsset
+	err := m.DB.View(ctx, func(tx *store.Tx) (err error) {
+		if row, err = tx.GetResourceByID(ctx, req.GetReceipt()); err != nil {
+			return err
+		}
+		a, err = tx.CloudAsset(ctx, req.GetReceipt())
+		return err
+	})
+	if errors.Is(err, store.ErrNotFound) || err == nil && (providerOf(a) != provider || a.Kind != string(cloud.ServerKind)) {
+		return nil, fault.New(revision.ErrInvalid, "there's no such create at %s. Reload the Servers page", at)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if a.State != stateUnsure || a.ProviderKey != "" {
+		return nil, fault.New(revision.ErrInvalid, "%s's create isn't waiting for review any more. Reload the Servers page", a.Name)
+	}
+	_, p, err := m.connectedAt(ctx, provider)
+	if err != nil {
+		return nil, err
+	}
+	found, err := p.FindServers(ctx, a.Marker)
+	if err != nil {
+		return nil, fault.New(revision.ErrInvalid, "%w", err)
+	}
+	ids := slices.Clone(req.GetDeleteIds())
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	ref := resource.Ref{Kind: cloud.ServerKind, Scope: row.Scope, Name: row.Name}
+	var notes []revision.Note
+	for _, deleteID := range ids {
+		i := slices.IndexFunc(found, func(s Server) bool { return s.ID == deleteID })
+		if i < 0 {
+			return nil, fault.New(revision.ErrInvalid, "%s server %s doesn't carry %s's tag. Choose from the servers the review lists", at, deleteID, a.Name)
+		}
+		if err := m.unclaimed(ctx, provider, deleteID, a.ResourceID); err != nil {
+			return nil, err
+		}
+		notes = append(notes, revision.Note{Ref: ref, Message: fmt.Sprintf("Delete %s server %s%s. A tag can be copied, so check it's the server you mean.", at, deleteID, where(found[i]))})
+	}
+	if left := len(found) - len(ids); left > 0 {
+		notes = append(notes, revision.Note{Ref: ref, Message: fmt.Sprintf("%d servers with %s's tag stay at %s, and are still billed.", left, a.Name, at)})
+	}
+	notes = append(notes, revision.Note{Ref: ref, Message: fmt.Sprintf("Close %s's create and revoke its join ticket as the plan applies.", a.Name)})
+	return m.Engine.Propose(ctx, revision.Proposal{
+		Summary: "Resolve " + a.Name + "'s create at DigitalOcean", Actor: by.Actor, Via: by.Via,
+		Edits: []revision.Edit{{Ref: ref, Base: row.Revision}}, Notes: notes,
+		CloudResolve: &revision.CloudResolve{Receipt: a.ResourceID, Delete: ids},
+		IfNothing:    fault.New(revision.ErrInvalid, "this change would leave %s's create as it is", a.Name),
+	})
+}
+
+func where(s Server) string {
+	var parts []string
+	if !s.Created.IsZero() {
+		parts = append(parts, "made "+s.Created.UTC().Format("2006-01-02 15:04 MST"))
+	}
+	if addr := address(s.Address); addr != "" {
+		parts = append(parts, "at "+addr)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return ", " + strings.Join(parts, ", ")
+}
+
+// unclaimed refuses a server another receipt holds the claim to.
+func (m *Manager) unclaimed(ctx context.Context, provider, serverID, receipt string) error {
+	return m.DB.View(ctx, func(tx *store.Tx) error { return unclaimedIn(ctx, tx, provider, serverID, receipt) })
+}
+
+func unclaimedIn(ctx context.Context, tx *store.Tx, provider, serverID, receipt string) error {
+	all, err := tx.CloudAssets(ctx, string(cloud.ServerKind))
+	if err != nil {
+		return err
+	}
+	for i := range all {
+		a := &all[i]
+		if providerOf(*a) == provider && a.ProviderClaim == serverID && a.ResourceID != receipt {
+			return fault.New(revision.ErrStale, "%s server %s is %s, which Dockwell made, so a resolution can't delete it. Review a new plan", Title(provider), serverID, a.Name)
+		}
+	}
+	return nil
+}
+
+// planResolveSteps checks again, live, that a lost create is as it was
+// reviewed, and gives the one step that resolves it.
+func (m *Manager) planResolveSteps(ctx context.Context, provider string, edit revision.CloudEdit, makeStep func(resource.Action, resource.ProviderAction, string) resource.Step) ([]resource.Step, error) {
+	at := Title(provider)
+	a, err := m.asset(ctx, edit.ID)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case a.State == stateClosed:
+		// Resolved as it committed; the step deletes what it named.
+	case a.State != stateUnsure || a.ProviderKey != "":
+		return nil, fault.New(revision.ErrStale, "%s's create changed since review. Review a new plan", a.Name)
+	default:
+		_, p, err := m.connectedAt(ctx, provider)
+		if err != nil {
+			return nil, err
+		}
+		found, err := p.FindServers(ctx, a.Marker)
+		if err != nil {
+			return nil, err
+		}
+		for _, deleteID := range edit.Resolve.Delete {
+			if !slices.ContainsFunc(found, func(s Server) bool { return s.ID == deleteID }) {
+				return nil, fault.New(revision.ErrStale, "%s server %s no longer carries %s's tag. Review a new plan", at, deleteID, a.Name)
+			}
+		}
+	}
+	to := "Close the create and leave the servers with its tag at " + at
+	if len(edit.Resolve.Delete) > 0 {
+		to = "Delete " + at + " servers " + strings.Join(edit.Resolve.Delete, ", ") + ", then close the create"
+	}
+	return []resource.Step{makeStep(resource.ActionDelete, resource.ProviderDeleteServer, to)}, nil
+}
+
+// CheckResolve gives what runs inside a resolution's commit: it refuses a
+// receipt that changed since review, revokes its ticket and closes it, all in
+// that one transaction (ADR 0146).
+func (m *Manager) CheckResolve(ctx context.Context, r revision.CloudResolve) (func(*store.Tx) error, error) {
+	return func(tx *store.Tx) error {
+		a, err := tx.CloudAsset(ctx, r.Receipt)
+		if errors.Is(err, store.ErrNotFound) {
+			return fault.New(revision.ErrStale, "the create this plan resolves is gone. Review a new plan")
+		}
+		if err != nil {
+			return err
+		}
+		if a.State != stateUnsure || a.ProviderKey != "" {
+			return fault.New(revision.ErrStale, "%s's create changed since review. Review a new plan", a.Name)
+		}
+		if a.TokenID != "" {
+			tok, err := tx.GetJoinToken(ctx, a.TokenID)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+			if err == nil && tok.UsedAt != nil {
+				return fault.New(revision.ErrStale, "a server joined with %s's ticket since review. Review a new plan", a.Name)
+			}
+			if err == nil {
+				if err := tx.ExpireJoinToken(ctx, a.TokenID, time.Now()); err != nil {
+					if errors.Is(err, store.ErrConflict) {
+						return fault.New(revision.ErrStale, "a server joined with %s's ticket since review. Review a new plan", a.Name)
+					}
+					return err
+				}
+			}
+		}
+		for _, deleteID := range r.Delete {
+			if err := unclaimedIn(ctx, tx, providerOf(a), deleteID, a.ResourceID); err != nil {
+				return err
+			}
+		}
+		a.State = stateClosed
+		return tx.PutCloudAsset(ctx, a)
+	}, nil
+}
+
+// applyResolve deletes the candidates a resolution named, each read again and
+// still carrying the marker, and keeps the closed receipt.
+func (m *Manager) applyResolve(ctx context.Context, p Servers, change store.Change, a store.CloudAsset, r revision.CloudResolve) error {
+	at := Title(providerOf(a))
+	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
+	defer cancel()
+	for _, deleteID := range r.Delete {
+		if err := m.unclaimed(ctx, providerOf(a), deleteID, a.ResourceID); err != nil {
+			return err
+		}
+		found, err := p.Server(ctx, deleteID)
+		if errors.Is(err, ErrMissing) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !found.Marked(a.Marker) {
+			return fmt.Errorf("%s server %s no longer has %s's tag, so Dockwell won't delete it. Delete it at %s if it's yours to remove", at, deleteID, a.Name, at)
+		}
+		action, err := p.DeleteServer(ctx, deleteID)
+		if errors.Is(err, ErrMissing) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if err := p.Wait(ctx, action); err != nil {
+			return err
+		}
+	}
+	return m.DB.Update(ctx, func(tx *store.Tx) error {
+		return tx.RecordEvent(ctx, store.Event{
+			ID: id.New(id.Event), At: time.Now(), Actor: actor(change), Surface: change.AppliedVia,
+			Action: "cloud_server.resolve", Subject: a.Name, Detail: strings.Join(r.Delete, ","),
+		})
+	})
+}
+
+// Watch reconciles lost creates as the control plane starts, then looks for
+// their servers every hour for a day after each was sent (ADR 0146). It
+// returns when ctx ends.
+func (m *Manager) Watch(ctx context.Context) {
+	for {
+		m.reconcile(ctx, time.Now())
+		if pause(ctx, time.Hour) != nil {
+			return
+		}
+	}
+}
+
+// reconcile marks a create sent but never answered, which no run is waiting
+// on, as unsure, and records which servers carry each unsure create's marker.
+func (m *Manager) reconcile(ctx context.Context, now time.Time) {
+	for _, provider := range Providers {
+		if provider == Hetzner {
+			continue
+		}
+		assets, err := m.assetsAt(ctx, provider)
+		if err != nil {
+			m.log().WarnContext(ctx, "couldn't read cloud receipts", slog.Any("error", err))
+			return
+		}
+		var p Servers
+		for i := range assets {
+			a := &assets[i]
+			if a.State == stateCreating && a.ProviderKey == "" && !a.AttemptedAt.IsZero() && now.Sub(a.AttemptedAt) > operationTimeout {
+				a.State = stateUnsure
+				if err := m.record(ctx, *a); err != nil {
+					m.log().WarnContext(ctx, "couldn't record a lost create", slog.String("server", a.Name), slog.Any("error", err))
+					continue
+				}
+			}
+			if a.State != stateUnsure || now.Sub(a.AttemptedAt) > searchFor {
+				continue
+			}
+			if p == nil {
+				if _, p, err = m.connectedAt(ctx, provider); err != nil {
+					break
+				}
+			}
+			found, err := p.FindServers(ctx, a.Marker)
+			if err != nil {
+				m.log().WarnContext(ctx, "couldn't look for a lost create's servers", slog.String("server", a.Name), slog.Any("error", err))
+				continue
+			}
+			ids := make([]string, 0, len(found))
+			for i := range found {
+				ids = append(ids, found[i].ID)
+			}
+			if joined := strings.Join(ids, ","); joined != a.Configured {
+				a.Configured = joined
+				if err := m.record(ctx, *a); err != nil {
+					m.log().WarnContext(ctx, "couldn't record a lost create's servers", slog.String("server", a.Name), slog.Any("error", err))
+				}
+			}
+		}
+	}
+}

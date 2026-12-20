@@ -282,7 +282,11 @@ function RemoveServerSheet({
           />
           <span className="app-front-text">
             <span className="app-front-name">
-              <Trans>Delete at Hetzner too</Trans>
+              {server.cloud.provider === "digitalocean" ? (
+                <Trans>Delete at DigitalOcean too</Trans>
+              ) : (
+                <Trans>Delete at Hetzner too</Trans>
+              )}
             </span>
             <span className="app-front-hint">
               {canDeleteCloud

@@ -103,6 +103,7 @@ ChangeService.ListDrift                              read         viewer     vie
 ChangeService.ManageDockerUpgrade                    apply        admin      admin      install  session
 ChangeService.ManageSshKeyRotation                   apply        admin      admin      install  session
 ChangeService.PlanAgentUpgrade                       plan         admin      admin      install  session
+ChangeService.PlanCloudProject                       plan         admin      admin      install  session
 ChangeService.PlanCordonServer                       plan         admin      admin      install
 ChangeService.PlanDeleteCloudServer                  plan         admin      admin      install  session
 ChangeService.PlanDockerUpgrade                      plan         admin      admin      install  session
@@ -115,6 +116,7 @@ ChangeService.PlanInstallUpdates                     plan         admin      adm
 ChangeService.PlanProvisionServer                    plan         admin      admin      install  session
 ChangeService.PlanReboot                             plan         admin      admin      install  session
 ChangeService.PlanRemoveServer                       plan         admin      admin      install  session
+ChangeService.PlanResolveCloudCreate                 plan         admin      admin      install  session
 ChangeService.PlanServerLabels                       plan         admin      admin      install
 ChangeService.PlanServerMesh                         plan         admin      admin      install  session
 ChangeService.PlanSshKeyRotation                     plan         admin      admin      install  session
@@ -344,6 +346,9 @@ ServerService.GetServer                              read         viewer     vie
 ServerService.GetServerDiskUse                       read         admin      admin      install
 ServerService.GetServerHistory                       read         admin      admin      install
 ServerService.GetServerMesh                          read         admin      admin      install
+ServerService.ListCloudAccounts                      read         viewer     viewer     named
+ServerService.ListCloudCatalog                       read         admin      admin      install
+ServerService.ListCloudReview                        read         admin      admin      install
 ServerService.ListHetznerOptions                     read         admin      admin      install
 ServerService.ListJoinTickets                        read         admin      admin      install
 ServerService.ListServers                            read         viewer     viewer     named

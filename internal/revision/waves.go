@@ -62,6 +62,7 @@ type planWith struct {
 	fleetMove       *FleetMove
 	moveCleanup     bool
 	removal         *Removal
+	cloudResolve    *CloudResolve
 	rollout         *Rollout
 	waves           *Waves
 	// rollsBackTo is the historical revision selected through RollBackTo.
@@ -164,6 +165,14 @@ func wavesIn(p *planRead) *Waves {
 
 // emptiesIn is the app change p starts on an empty database of another engine, as
 // it was planned.
+// cloudResolveIn is the lost create a change planned before resolves (ADR 0146).
+func cloudResolveIn(p *planRead) *CloudResolve {
+	if p == nil || p.plan == nil {
+		return nil
+	}
+	return p.plan.CloudResolve
+}
+
 func emptiesIn(p *planRead) string {
 	if p == nil || p.plan == nil {
 		return ""

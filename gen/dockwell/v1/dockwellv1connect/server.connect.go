@@ -38,6 +38,15 @@ const (
 	// ServerServiceListHetznerOptionsProcedure is the fully-qualified name of the ServerService's
 	// ListHetznerOptions RPC.
 	ServerServiceListHetznerOptionsProcedure = "/dockwell.v1.ServerService/ListHetznerOptions"
+	// ServerServiceListCloudAccountsProcedure is the fully-qualified name of the ServerService's
+	// ListCloudAccounts RPC.
+	ServerServiceListCloudAccountsProcedure = "/dockwell.v1.ServerService/ListCloudAccounts"
+	// ServerServiceListCloudCatalogProcedure is the fully-qualified name of the ServerService's
+	// ListCloudCatalog RPC.
+	ServerServiceListCloudCatalogProcedure = "/dockwell.v1.ServerService/ListCloudCatalog"
+	// ServerServiceListCloudReviewProcedure is the fully-qualified name of the ServerService's
+	// ListCloudReview RPC.
+	ServerServiceListCloudReviewProcedure = "/dockwell.v1.ServerService/ListCloudReview"
 	// ServerServiceGetHostToolboxProcedure is the fully-qualified name of the ServerService's
 	// GetHostToolbox RPC.
 	ServerServiceGetHostToolboxProcedure = "/dockwell.v1.ServerService/GetHostToolbox"
@@ -100,6 +109,17 @@ const (
 type ServerServiceClient interface {
 	// ListHetznerOptions shows connection status and, on request, live project choices.
 	ListHetznerOptions(context.Context, *connect.Request[v1.ListHetznerOptionsRequest]) (*connect.Response[v1.ListHetznerOptionsResponse], error)
+	// ListCloudAccounts says, for each cloud provider, whether it's connected,
+	// how many servers Dockwell made there and how many need an admin's review
+	// (ADR 0146). Below an admin it holds that summary only.
+	ListCloudAccounts(context.Context, *connect.Request[v1.ListCloudAccountsRequest]) (*connect.Response[v1.ListCloudAccountsResponse], error)
+	// ListCloudCatalog reads a connected provider's live locations, sizes with
+	// their prices, images and SSH keys, and checks the token's scopes (ADR 0146).
+	ListCloudCatalog(context.Context, *connect.Request[v1.ListCloudCatalogRequest]) (*connect.Response[v1.ListCloudCatalogResponse], error)
+	// ListCloudReview gives an admin a provider's account, the servers Dockwell
+	// made there with their recorded cost, and each create whose answer was lost,
+	// with the servers that carry its marker (ADR 0146).
+	ListCloudReview(context.Context, *connect.Request[v1.ListCloudReviewRequest]) (*connect.Response[v1.ListCloudReviewResponse], error)
 	// GetHostToolbox reads the host settings on one server.
 	GetHostToolbox(context.Context, *connect.Request[v1.GetHostToolboxRequest]) (*connect.Response[v1.GetHostToolboxResponse], error)
 	// GetServerMesh reads the fleet's private network and recent peer health.
@@ -224,6 +244,27 @@ func NewServerServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			httpClient,
 			baseURL+ServerServiceListHetznerOptionsProcedure,
 			connect.WithSchema(serverServiceMethods.ByName("ListHetznerOptions")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		listCloudAccounts: connect.NewClient[v1.ListCloudAccountsRequest, v1.ListCloudAccountsResponse](
+			httpClient,
+			baseURL+ServerServiceListCloudAccountsProcedure,
+			connect.WithSchema(serverServiceMethods.ByName("ListCloudAccounts")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		listCloudCatalog: connect.NewClient[v1.ListCloudCatalogRequest, v1.ListCloudCatalogResponse](
+			httpClient,
+			baseURL+ServerServiceListCloudCatalogProcedure,
+			connect.WithSchema(serverServiceMethods.ByName("ListCloudCatalog")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		listCloudReview: connect.NewClient[v1.ListCloudReviewRequest, v1.ListCloudReviewResponse](
+			httpClient,
+			baseURL+ServerServiceListCloudReviewProcedure,
+			connect.WithSchema(serverServiceMethods.ByName("ListCloudReview")),
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
@@ -359,6 +400,9 @@ func NewServerServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 // serverServiceClient implements ServerServiceClient.
 type serverServiceClient struct {
 	listHetznerOptions     *connect.Client[v1.ListHetznerOptionsRequest, v1.ListHetznerOptionsResponse]
+	listCloudAccounts      *connect.Client[v1.ListCloudAccountsRequest, v1.ListCloudAccountsResponse]
+	listCloudCatalog       *connect.Client[v1.ListCloudCatalogRequest, v1.ListCloudCatalogResponse]
+	listCloudReview        *connect.Client[v1.ListCloudReviewRequest, v1.ListCloudReviewResponse]
 	getHostToolbox         *connect.Client[v1.GetHostToolboxRequest, v1.GetHostToolboxResponse]
 	getServerMesh          *connect.Client[v1.GetServerMeshRequest, v1.GetServerMeshResponse]
 	previewServerLoss      *connect.Client[v1.PreviewServerLossRequest, v1.PreviewServerLossResponse]
@@ -383,6 +427,21 @@ type serverServiceClient struct {
 // ListHetznerOptions calls dockwell.v1.ServerService.ListHetznerOptions.
 func (c *serverServiceClient) ListHetznerOptions(ctx context.Context, req *connect.Request[v1.ListHetznerOptionsRequest]) (*connect.Response[v1.ListHetznerOptionsResponse], error) {
 	return c.listHetznerOptions.CallUnary(ctx, req)
+}
+
+// ListCloudAccounts calls dockwell.v1.ServerService.ListCloudAccounts.
+func (c *serverServiceClient) ListCloudAccounts(ctx context.Context, req *connect.Request[v1.ListCloudAccountsRequest]) (*connect.Response[v1.ListCloudAccountsResponse], error) {
+	return c.listCloudAccounts.CallUnary(ctx, req)
+}
+
+// ListCloudCatalog calls dockwell.v1.ServerService.ListCloudCatalog.
+func (c *serverServiceClient) ListCloudCatalog(ctx context.Context, req *connect.Request[v1.ListCloudCatalogRequest]) (*connect.Response[v1.ListCloudCatalogResponse], error) {
+	return c.listCloudCatalog.CallUnary(ctx, req)
+}
+
+// ListCloudReview calls dockwell.v1.ServerService.ListCloudReview.
+func (c *serverServiceClient) ListCloudReview(ctx context.Context, req *connect.Request[v1.ListCloudReviewRequest]) (*connect.Response[v1.ListCloudReviewResponse], error) {
+	return c.listCloudReview.CallUnary(ctx, req)
 }
 
 // GetHostToolbox calls dockwell.v1.ServerService.GetHostToolbox.
@@ -484,6 +543,17 @@ func (c *serverServiceClient) GetContainerHistory(ctx context.Context, req *conn
 type ServerServiceHandler interface {
 	// ListHetznerOptions shows connection status and, on request, live project choices.
 	ListHetznerOptions(context.Context, *connect.Request[v1.ListHetznerOptionsRequest]) (*connect.Response[v1.ListHetznerOptionsResponse], error)
+	// ListCloudAccounts says, for each cloud provider, whether it's connected,
+	// how many servers Dockwell made there and how many need an admin's review
+	// (ADR 0146). Below an admin it holds that summary only.
+	ListCloudAccounts(context.Context, *connect.Request[v1.ListCloudAccountsRequest]) (*connect.Response[v1.ListCloudAccountsResponse], error)
+	// ListCloudCatalog reads a connected provider's live locations, sizes with
+	// their prices, images and SSH keys, and checks the token's scopes (ADR 0146).
+	ListCloudCatalog(context.Context, *connect.Request[v1.ListCloudCatalogRequest]) (*connect.Response[v1.ListCloudCatalogResponse], error)
+	// ListCloudReview gives an admin a provider's account, the servers Dockwell
+	// made there with their recorded cost, and each create whose answer was lost,
+	// with the servers that carry its marker (ADR 0146).
+	ListCloudReview(context.Context, *connect.Request[v1.ListCloudReviewRequest]) (*connect.Response[v1.ListCloudReviewResponse], error)
 	// GetHostToolbox reads the host settings on one server.
 	GetHostToolbox(context.Context, *connect.Request[v1.GetHostToolboxRequest]) (*connect.Response[v1.GetHostToolboxResponse], error)
 	// GetServerMesh reads the fleet's private network and recent peer health.
@@ -604,6 +674,27 @@ func NewServerServiceHandler(svc ServerServiceHandler, opts ...connect.HandlerOp
 		ServerServiceListHetznerOptionsProcedure,
 		svc.ListHetznerOptions,
 		connect.WithSchema(serverServiceMethods.ByName("ListHetznerOptions")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	serverServiceListCloudAccountsHandler := connect.NewUnaryHandler(
+		ServerServiceListCloudAccountsProcedure,
+		svc.ListCloudAccounts,
+		connect.WithSchema(serverServiceMethods.ByName("ListCloudAccounts")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	serverServiceListCloudCatalogHandler := connect.NewUnaryHandler(
+		ServerServiceListCloudCatalogProcedure,
+		svc.ListCloudCatalog,
+		connect.WithSchema(serverServiceMethods.ByName("ListCloudCatalog")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	serverServiceListCloudReviewHandler := connect.NewUnaryHandler(
+		ServerServiceListCloudReviewProcedure,
+		svc.ListCloudReview,
+		connect.WithSchema(serverServiceMethods.ByName("ListCloudReview")),
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
@@ -737,6 +828,12 @@ func NewServerServiceHandler(svc ServerServiceHandler, opts ...connect.HandlerOp
 		switch r.URL.Path {
 		case ServerServiceListHetznerOptionsProcedure:
 			serverServiceListHetznerOptionsHandler.ServeHTTP(w, r)
+		case ServerServiceListCloudAccountsProcedure:
+			serverServiceListCloudAccountsHandler.ServeHTTP(w, r)
+		case ServerServiceListCloudCatalogProcedure:
+			serverServiceListCloudCatalogHandler.ServeHTTP(w, r)
+		case ServerServiceListCloudReviewProcedure:
+			serverServiceListCloudReviewHandler.ServeHTTP(w, r)
 		case ServerServiceGetHostToolboxProcedure:
 			serverServiceGetHostToolboxHandler.ServeHTTP(w, r)
 		case ServerServiceGetServerMeshProcedure:
@@ -786,6 +883,18 @@ type UnimplementedServerServiceHandler struct{}
 
 func (UnimplementedServerServiceHandler) ListHetznerOptions(context.Context, *connect.Request[v1.ListHetznerOptionsRequest]) (*connect.Response[v1.ListHetznerOptionsResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ServerService.ListHetznerOptions is not implemented"))
+}
+
+func (UnimplementedServerServiceHandler) ListCloudAccounts(context.Context, *connect.Request[v1.ListCloudAccountsRequest]) (*connect.Response[v1.ListCloudAccountsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ServerService.ListCloudAccounts is not implemented"))
+}
+
+func (UnimplementedServerServiceHandler) ListCloudCatalog(context.Context, *connect.Request[v1.ListCloudCatalogRequest]) (*connect.Response[v1.ListCloudCatalogResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ServerService.ListCloudCatalog is not implemented"))
+}
+
+func (UnimplementedServerServiceHandler) ListCloudReview(context.Context, *connect.Request[v1.ListCloudReviewRequest]) (*connect.Response[v1.ListCloudReviewResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("dockwell.v1.ServerService.ListCloudReview is not implemented"))
 }
 
 func (UnimplementedServerServiceHandler) GetHostToolbox(context.Context, *connect.Request[v1.GetHostToolboxRequest]) (*connect.Response[v1.GetHostToolboxResponse], error) {

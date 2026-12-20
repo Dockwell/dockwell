@@ -292,6 +292,8 @@ func Word(c resourcev1.AlertRule_Condition) string {
 		return "automatic database failover"
 	case resourcev1.AlertRule_CONDITION_DRAIN_FAILING:
 		return "a drain that cannot keep up"
+	case resourcev1.AlertRule_CONDITION_CLOUD_NEEDS_REVIEW:
+		return "a cloud server that needs review"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED:
 		return "a DNS move that stalls"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:
@@ -349,6 +351,8 @@ func Title(r *resourcev1.AlertRule) string {
 		return "Database automatic failover"
 	case resourcev1.AlertRule_CONDITION_DRAIN_FAILING:
 		return "Drain failing"
+	case resourcev1.AlertRule_CONDITION_CLOUD_NEEDS_REVIEW:
+		return "Cloud server needs review"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED:
 		return "DNS move stalled"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:
@@ -407,6 +411,8 @@ func Expression(r *resourcev1.AlertRule) string {
 		return "database.failover != ok"
 	case resourcev1.AlertRule_CONDITION_DRAIN_FAILING:
 		return "drain.delivery != ok"
+	case resourcev1.AlertRule_CONDITION_CLOUD_NEEDS_REVIEW:
+		return "cloud.server.review != none"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_STALLED:
 		return "dns.move.waiting_on != none"
 	case resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE:
@@ -480,6 +486,9 @@ func Defaults() []Default {
 		{"dns-move-coverage", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DNS_MOVE_COVERAGE, Duration: FormatDuration(DNSMoveGapFor), Severity: critical, Repeat: "4h"}},
 		{"owner-dns-stale", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_OWNER_DNS_STALE, Severity: warning, Repeat: "24h"}},
 		{"dns-move-partial", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_DNS_MOVE_PARTIAL, Duration: FormatDuration(DNSMovePartialFor), Severity: warning, Repeat: "24h"}},
+		// A lost create or a server left behind may cost money while it waits, so
+		// an hour of it is worth a word; the hour counts from the store (ADR 0146).
+		{"cloud-needs-review", &resourcev1.AlertRule{Condition: resourcev1.AlertRule_CONDITION_CLOUD_NEEDS_REVIEW, Duration: "1h", Severity: warning, Repeat: "24h"}},
 	}
 	return slices.Clip(rules)
 }

@@ -592,13 +592,16 @@ func runControl(ctx context.Context, stdio IO, g *globalFlags, logger *slog.Logg
 		Releases:       releasesURL(stdio),
 		CatalogSources: filepath.Join(dir.Control(), "catalog-sources"),
 		// A test asks no host it doesn't run, so a source moves only when asked.
-		CatalogFollow:    !isSet(stdio.Getenv(envTest)),
-		DNSAPI:           dnsAPI(stdio.Getenv, logger),
-		HetznerDNSAPI:    hetznerDNSAPI(stdio.Getenv, logger),
-		DNSEndpoints:     guardedDNSEndpoints(stdio.Getenv, logger),
-		DelegationReader: delegationReader(stdio.Getenv, logger),
-		GitHub:           gitHub(stdio.Getenv, logger),
-		GitLab:           gitLab(stdio.Getenv, logger),
+		CatalogFollow: !isSet(stdio.Getenv(envTest)),
+		DNSAPI:        dnsAPI(stdio.Getenv, logger),
+		HetznerDNSAPI: hetznerDNSAPI(stdio.Getenv, logger),
+		DNSEndpoints:  guardedDNSEndpoints(stdio.Getenv, logger),
+		// Under DOCKWELL_TEST, Droplets are made only at the stand-in that
+		// DOCKWELL_TEST_DIGITALOCEAN names, or nowhere (ADR 0146).
+		DigitalOceanServers: digitalOceanServers(stdio.Getenv),
+		DelegationReader:    delegationReader(stdio.Getenv, logger),
+		GitHub:              gitHub(stdio.Getenv, logger),
+		GitLab:              gitLab(stdio.Getenv, logger),
 		// Certificates by DNS come from the panel's CA, and a test with none of its
 		// own gets none (ADR 0088).
 		CertificateCA:          f.acmeDirector,
@@ -1389,6 +1392,17 @@ func guardedDNSEndpoints(getenv func(string) string, logger *slog.Logger) map[st
 		out[kind] = dnsproviders.Endpoint{Base: base, Client: &http.Client{Timeout: 15 * time.Second}}
 	}
 	return out
+}
+
+// digitalOceanServers is where the control plane creates Droplets: DigitalOcean
+// itself, unless this is a test, which reaches only the stand-in
+// DOCKWELL_TEST_DIGITALOCEAN names, and with none an address that never
+// resolves (RFC 2606).
+func digitalOceanServers(getenv func(string) string) string {
+	if !isSet(getenv(envTest)) {
+		return ""
+	}
+	return cmp.Or(getenv(envTestDigitalOcean), "http://digitalocean.invalid")
 }
 
 // envTestDelegation names, in a test, a loopback HTTP stand-in for public NS

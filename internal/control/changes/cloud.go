@@ -62,6 +62,36 @@ func (h *Handler) PlanDeleteCloudServer(ctx context.Context, req *connect.Reques
 	return connect.NewResponse(&api.PlanDeleteCloudServerResponse{Change: change}), nil
 }
 
+// PlanCloudProject proposes connecting, replacing or disconnecting a
+// provider's token (ADR 0146).
+func (h *Handler) PlanCloudProject(ctx context.Context, req *connect.Request[api.PlanCloudProjectRequest]) (*connect.Response[api.PlanCloudProjectResponse], error) {
+	if h.provision == nil {
+		return nil, provisionUnavailable()
+	}
+	change, err := h.Planned(ctx, func(by revision.By) (*revision.Plan, error) {
+		return h.provision.PlanCloudProject(ctx, req.Msg, by)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&api.PlanCloudProjectResponse{Change: change}), nil
+}
+
+// PlanResolveCloudCreate reviews resolving a create whose answer was lost
+// (ADR 0146).
+func (h *Handler) PlanResolveCloudCreate(ctx context.Context, req *connect.Request[api.PlanResolveCloudCreateRequest]) (*connect.Response[api.PlanResolveCloudCreateResponse], error) {
+	if h.provision == nil {
+		return nil, provisionUnavailable()
+	}
+	change, err := h.Planned(ctx, func(by revision.By) (*revision.Plan, error) {
+		return h.provision.PlanResolve(ctx, req.Msg, by)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&api.PlanResolveCloudCreateResponse{Change: change}), nil
+}
+
 // PlanFleetEntry reviews a fleet domain's entry change.
 func (h *Handler) PlanFleetEntry(ctx context.Context, req *connect.Request[api.PlanFleetEntryRequest]) (*connect.Response[api.PlanFleetEntryResponse], error) {
 	if h.provision == nil {

@@ -38,7 +38,8 @@ export function useProviderLine(): (p: ProviderStep, tense: ProviderTense, write
   return (p, tense, writes = true) => {
     const { name, target, to } = p;
     const done = tense === "done";
-    const providerName = providerKindOf(p) === "hetzner" ? t`Hetzner` : t`Cloudflare`;
+    const kind = providerKindOf(p);
+    const providerName = kind === "hetzner" ? t`Hetzner` : kind === "digitalocean" ? t`DigitalOcean` : t`Cloudflare`;
     // A step that writes nothing lets go of what's there, or hands it over, as it is
     // (the review's B-M3).
     if (!writes) {
@@ -59,11 +60,11 @@ export function useProviderLine(): (p: ProviderStep, tense: ProviderTense, write
       case ProviderAction.RELEASE_DNS:
         return done ? t`Released DNS management for ${name}` : t`Release DNS management for ${name}`;
       case ProviderAction.CREATE_SERVER:
-        return done ? t`Created ${name} at Hetzner` : t`Create ${name} at Hetzner`;
+        return done ? t`Created ${name} at ${providerName}` : t`Create ${name} at ${providerName}`;
       case ProviderAction.WAIT_FOR_SERVER:
         return done ? t`${name} joined Dockwell` : t`Wait for ${name} to join Dockwell`;
       case ProviderAction.DELETE_SERVER:
-        return done ? t`Deleted ${name} at Hetzner` : t`Delete ${name} at Hetzner`;
+        return done ? t`Deleted ${name} at ${providerName}` : t`Delete ${name} at ${providerName}`;
       case ProviderAction.CREATE_ENTRY:
         return done ? t`Created the Hetzner entry for ${name}` : t`Create the Hetzner entry for ${name}`;
       case ProviderAction.DELETE_ENTRY:

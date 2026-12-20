@@ -8425,6 +8425,151 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/Status'
+    /v1/servers/cloud/accounts:
+        get:
+            tags:
+                - ServerService
+            description: |-
+                ListCloudAccounts says, for each cloud provider, whether it's connected,
+                 how many servers Dockwell made there and how many need an admin's review
+                 (ADR 0146). Below an admin it holds that summary only.
+            operationId: ServerService_ListCloudAccounts
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListCloudAccountsResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/servers/cloud/{provider}/catalog:
+        get:
+            tags:
+                - ServerService
+            description: |-
+                ListCloudCatalog reads a connected provider's live locations, sizes with
+                 their prices, images and SSH keys, and checks the token's scopes (ADR 0146).
+            operationId: ServerService_ListCloudCatalog
+            parameters:
+                - name: provider
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListCloudCatalogResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/servers/cloud/{provider}/review:
+        get:
+            tags:
+                - ServerService
+            description: |-
+                ListCloudReview gives an admin a provider's account, the servers Dockwell
+                 made there with their recorded cost, and each create whose answer was lost,
+                 with the servers that carry its marker (ADR 0146).
+            operationId: ServerService_ListCloudReview
+            parameters:
+                - name: provider
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListCloudReviewResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/servers/cloud/{provider}:planConnection:
+        post:
+            tags:
+                - ChangeService
+            description: |-
+                PlanCloudProject prepares connecting, replacing or disconnecting a cloud
+                 provider's token, after a check that creates nothing (ADR 0146).
+            operationId: ChangeService_PlanCloudProject
+            parameters:
+                - name: provider
+                  in: path
+                  description: '"hetzner" or "digitalocean".'
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlanCloudProjectRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanCloudProjectResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
+    /v1/servers/cloud/{provider}:planResolveCreate:
+        post:
+            tags:
+                - ChangeService
+            description: |-
+                PlanResolveCloudCreate prepares resolving a create whose answer was lost:
+                 deleting the servers it names by ID, or none, and closing the create
+                 with its ticket (ADR 0146).
+            operationId: ChangeService_PlanResolveCloudCreate
+            parameters:
+                - name: provider
+                  in: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/PlanResolveCloudCreateRequest'
+                required: true
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanResolveCloudCreateResponse'
+                default:
+                    description: Default error response
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Status'
     /v1/servers/hetzner/options:
         get:
             tags:
@@ -14760,6 +14905,7 @@ components:
                         - CONDITION_DATABASE_UNREACHABLE
                         - CONDITION_DATABASE_FAILOVER
                         - CONDITION_DRAIN_FAILING
+                        - CONDITION_CLOUD_NEEDS_REVIEW
                     type: string
                     description: What the rule watches for, and how much it matters,
                         as it did when it fired.
@@ -14868,6 +15014,7 @@ components:
                         - CONDITION_DATABASE_UNREACHABLE
                         - CONDITION_DATABASE_FAILOVER
                         - CONDITION_DRAIN_FAILING
+                        - CONDITION_CLOUD_NEEDS_REVIEW
                     type: string
                     description: The built-in rule's condition, or unset for a rule
                         named by a person.
@@ -15373,6 +15520,7 @@ components:
                         - CONDITION_DATABASE_UNREACHABLE
                         - CONDITION_DATABASE_FAILOVER
                         - CONDITION_DRAIN_FAILING
+                        - CONDITION_CLOUD_NEEDS_REVIEW
                     type: string
                     description: What it watches for.
                     format: enum
@@ -15479,6 +15627,7 @@ components:
                         - CONDITION_DATABASE_UNREACHABLE
                         - CONDITION_DATABASE_FAILOVER
                         - CONDITION_DRAIN_FAILING
+                        - CONDITION_CLOUD_NEEDS_REVIEW
                     type: string
                     description: Message ID for the condition's title, independent
                         of the rule's name.
@@ -19998,6 +20147,61 @@ components:
                 end:
                     $ref: '#/components/schemas/TerminalEnd'
             description: CloseTerminalResponse says how it ended.
+        CloudAccount:
+            type: object
+            properties:
+                provider:
+                    type: string
+                name:
+                    type: string
+                    description: The account's name, as the provider gives it.
+                binding:
+                    type: string
+                    description: |-
+                        What a new token must reach: DigitalOcean's team UUID, or its user's where
+                         the token has no team.
+                checkedAt:
+                    type: string
+                    format: date-time
+                fingerprint:
+                    type: string
+                    description: A fingerprint of the token, to tell tokens apart
+                        without showing one.
+            description: CloudAccount is the connected account, never its token.
+        CloudCandidate:
+            type: object
+            properties:
+                id:
+                    type: string
+                createdAt:
+                    type: string
+                    format: date-time
+                ipv4:
+                    type: string
+                ipv6:
+                    type: string
+                tags:
+                    type: array
+                    items:
+                        type: string
+            description: CloudCandidate is a server at the provider that carries a
+                create's marker.
+        CloudCheck:
+            type: object
+            properties:
+                scope:
+                    type: string
+                    description: The provider's name for it, such as "droplet:create".
+                state:
+                    enum:
+                        - STATE_UNSPECIFIED
+                        - STATE_HAS
+                        - STATE_LACKS
+                        - STATE_UNKNOWN
+                    type: string
+                    format: enum
+            description: CloudCheck is one scope the token needs and whether a read
+                proved it.
         CloudChoice:
             type: object
             properties:
@@ -20028,6 +20232,27 @@ components:
                 currency:
                     type: string
             description: CloudPrice is a gross provider rate in a location.
+        CloudProviderSummary:
+            type: object
+            properties:
+                provider:
+                    type: string
+                    description: '"hetzner" or "digitalocean".'
+                connected:
+                    type: boolean
+                servers:
+                    type: integer
+                    description: Servers Dockwell made there that it still records.
+                    format: int32
+                needsReview:
+                    type: integer
+                    description: |-
+                        Creates whose answer was lost and servers left behind, which need an
+                         admin's review.
+                    format: int32
+            description: |-
+                CloudProviderSummary is what anyone who sees the fleet may know of a
+                 provider: whether it's connected and how many servers there are Dockwell's.
         CloudServer:
             type: object
             properties:
@@ -20043,6 +20268,13 @@ components:
                     type: string
                 cleanupNeeded:
                     type: boolean
+                hourly:
+                    type: string
+                    description: |-
+                        The hourly and monthly prices recorded at its plan, as the provider gave
+                         them, such as "USD 0.036"; empty where the provider gives none (ADR 0146).
+                monthly:
+                    type: string
             description: CloudServer identifies a server created through a cloud provider.
         CloudTrafficEntry:
             type: object
@@ -27771,6 +28003,7 @@ components:
                         - CONDITION_DATABASE_UNREACHABLE
                         - CONDITION_DATABASE_FAILOVER
                         - CONDITION_DRAIN_FAILING
+                        - CONDITION_CLOUD_NEEDS_REVIEW
                     type: string
                     description: |-
                         What its title says, apart, for the panel to say in its own language: the
@@ -34208,6 +34441,62 @@ components:
                     description: Pass it as page_token for the next page. Empty on
                         the last page.
             description: ListChangesResponse is a page of changes.
+        ListCloudAccountsResponse:
+            type: object
+            properties:
+                providers:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CloudProviderSummary'
+            description: |-
+                ListCloudAccountsResponse has one summary for each provider Dockwell can
+                 create servers at.
+        ListCloudCatalogResponse:
+            type: object
+            properties:
+                provider:
+                    type: string
+                locations:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CloudChoice'
+                sizes:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CloudChoice'
+                images:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CloudChoice'
+                sshKeys:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CloudChoice'
+                pools:
+                    type: array
+                    items:
+                        type: string
+                checks:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CloudCheck'
+                    description: Each scope Dockwell asks for, as the check found
+                        it.
+            description: ListCloudCatalogResponse is a provider's live catalog.
+        ListCloudReviewResponse:
+            type: object
+            properties:
+                account:
+                    $ref: '#/components/schemas/CloudAccount'
+                servers:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CloudServer'
+                unresolved:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/UnresolvedCloudCreate'
+            description: ListCloudReviewResponse is what an admin reviews at one provider.
         ListComposeTemplatesResponse:
             type: object
             properties:
@@ -37786,6 +38075,26 @@ components:
                         - $ref: '#/components/schemas/Change'
                     description: The change, planned, with its plan.
             description: PlanAgentUpgradeResponse carries the planned upgrade.
+        PlanCloudProjectRequest:
+            type: object
+            properties:
+                provider:
+                    type: string
+                    description: '"hetzner" or "digitalocean".'
+                apiToken:
+                    type: string
+                    description: The token, scoped as the provider allows. Read this
+                        from a file or standard input in the CLI.
+                disconnect:
+                    type: boolean
+            description: PlanCloudProjectRequest names the provider and its token.
+        PlanCloudProjectResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: PlanCloudProjectResponse carries the connection plan for
+                review.
         PlanComposeWorkspaceRequest:
             type: object
             properties:
@@ -38683,6 +38992,11 @@ components:
                     type: string
                     description: An optional public key installed by cloud-init instead
                         of a project key.
+                provider:
+                    type: string
+                    description: |-
+                        The provider to create it at: "digitalocean", or empty for Hetzner
+                         (ADR 0146).
             description: PlanProvisionServerRequest names live choices from ListHetznerOptions.
         PlanProvisionServerResponse:
             type: object
@@ -38801,6 +39115,30 @@ components:
                         - $ref: '#/components/schemas/Change'
                     description: The change, planned, with its plan.
             description: PlanRemoveServerResponse carries the planned removal.
+        PlanResolveCloudCreateRequest:
+            type: object
+            properties:
+                provider:
+                    type: string
+                receipt:
+                    type: string
+                    description: The create, as ListCloudReview names it.
+                deleteIds:
+                    type: array
+                    items:
+                        type: string
+                    description: Candidates to delete. Empty closes the create and
+                        leaves every candidate.
+            description: |-
+                PlanResolveCloudCreateRequest names a create whose answer was lost and the
+                 servers to delete, by their IDs at the provider.
+        PlanResolveCloudCreateResponse:
+            type: object
+            properties:
+                change:
+                    $ref: '#/components/schemas/Change'
+            description: PlanResolveCloudCreateResponse carries the resolution plan
+                for review.
         PlanRollout:
             type: object
             properties:
@@ -50623,6 +50961,37 @@ components:
             type: object
             properties: {}
             description: UnpinFolderResponse is empty once the pin is gone.
+        UnresolvedCloudCreate:
+            type: object
+            properties:
+                provider:
+                    type: string
+                receipt:
+                    type: string
+                    description: The cloud server resource the create was for, by
+                        ID.
+                name:
+                    type: string
+                attemptedAt:
+                    type: string
+                    format: date-time
+                candidates:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CloudCandidate'
+                    description: |-
+                        Servers at the provider that carry the create's marker. None is Dockwell's
+                         until an admin says so.
+                joinAttempts:
+                    type: array
+                    items:
+                        type: string
+                    description: Addresses that tried to join with the create's ticket,
+                        shown only.
+            description: |-
+                UnresolvedCloudCreate is a create whose answer never came back, so Dockwell
+                 can't tell which server, if any, it made. An admin resolves it with
+                 PlanResolveCloudCreate.
         UpdateProfileRequest:
             type: object
             properties:

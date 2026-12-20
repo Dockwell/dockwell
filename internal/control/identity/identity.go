@@ -454,6 +454,7 @@ func (a *Authority) join(ctx context.Context, tokenID string, secret, csr []byte
 	defer deadline.Stop()
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
+	noted := false
 	for {
 		err := a.db.Update(ctx, func(tx *store.Tx) error {
 			tok, err := tx.GetJoinToken(ctx, tokenID)
@@ -487,6 +488,10 @@ func (a *Authority) join(ctx context.Context, tokenID string, secret, csr []byte
 		if !errors.Is(err, errCloudAddressPending) {
 			return err
 		}
+		if !noted {
+			noted = true
+			a.noteCloudJoinAttempt(ctx, tokenID, peer)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -494,6 +499,36 @@ func (a *Authority) join(ctx context.Context, tokenID string, secret, csr []byte
 			return ErrTicketRejected
 		case <-ticker.C:
 		}
+	}
+}
+
+// CloudJoinAttempt is the audit action for a join refused because its cloud
+// server's addresses were never recorded, as for a create whose answer was lost.
+// It's shown to an admin, never acted on (ADR 0146).
+const CloudJoinAttempt = "cloud_server.join_attempt"
+
+// noteCloudJoinAttempt records, once for each ticket and address, an address
+// that tried to join with a cloud ticket whose server has no address.
+func (a *Authority) noteCloudJoinAttempt(ctx context.Context, tokenID, peer string) {
+	source, _ := netip.ParseAddr(peer)
+	if addr, err := netip.ParseAddrPort(peer); err == nil {
+		source = addr.Addr()
+	}
+	if !source.IsValid() {
+		return
+	}
+	source = source.Unmap()
+	sum := sha256.Sum256([]byte(tokenID + "/" + source.String()))
+	ctx = context.WithoutCancel(ctx)
+	err := a.db.Update(ctx, func(tx *store.Tx) error {
+		_, err := tx.RecordEventOnce(ctx, store.Event{
+			ID: fmt.Sprintf("%s_join%x", id.Event, sum[:10]), At: a.now(), Actor: "system", Surface: store.SurfaceAutomatic,
+			Action: CloudJoinAttempt, Subject: tokenID, Detail: source.String(),
+		})
+		return err
+	})
+	if err != nil {
+		a.logger.Warn("couldn't record a cloud join attempt", slog.String("ticket", tokenID), slog.Any("error", err))
 	}
 }
 

@@ -2977,6 +2977,10 @@ message AlertRule {
     // a restore generation mismatch (ADR 0137, block 690 to 699).
     CONDITION_DATABASE_FAILOVER = 690;
     CONDITION_DRAIN_FAILING = 770;
+    // A server create whose answer was lost, or a server left behind after a
+    // failed cleanup, has waited an hour for an admin's review while it may cost
+    // money (ADR 0146).
+    CONDITION_CLOUD_NEEDS_REVIEW = 810;
   }
   // How much it matters, which a message says and a channel can choose by.
   enum Severity {
@@ -3592,6 +3596,9 @@ message PostgresReplicaAccount {
 message CloudProject {
   string provider = 1;
   string api_token = 2 [(sensitive) = true];
+  // The account the token reached when it was checked, which a new token must
+  // reach too: DigitalOcean's team UUID, or its user's (ADR 0146).
+  string account_id = 810;
 }
 
 // CloudServerSpec is the reviewed specification of a provider-created server.

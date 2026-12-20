@@ -46,6 +46,7 @@ import {
   useControlVersion,
   useOutdatedAgents,
 } from "./AgentUpdate";
+import { CloudReviewRows } from "./CloudReview";
 import { CopyButton } from "./CopyButton";
 import { Connecting, FleetUnreadNote, usePageReconnecting } from "./FleetNotes";
 import { LabelChips } from "./LabelChips";
@@ -66,7 +67,7 @@ import {
   withoutRegion,
 } from "./labels";
 import { MeshCard } from "./MeshCard";
-import { ProvisionServerSheet, useHetznerOptions } from "./ProvisionServer";
+import { type CloudProvider, ProvisionServerSheet, useCloudAccounts, useHetznerOptions } from "./ProvisionServer";
 import { RenameServerSheet } from "./RenameServerSheet";
 import { SchedulingState, useSchedulingMenu } from "./Scheduling";
 import { ServerInspector } from "./ServerInspector";
@@ -128,10 +129,12 @@ export function ServersPage({
   const [adding, setAddingHere] = useState(false);
   const join = useJoinStart();
   const cloud = useHetznerOptions();
+  const accounts = useCloudAccounts();
+  const doConnected = !!accounts.data?.providers.find((p) => p.provider === "digitalocean")?.connected;
   const changeSheet = useChangeSheet();
   const changes = createClient(ChangeService, useTransport());
   const [cloudChoice, setCloudChoice] = useState(false);
-  const [provisioning, setProvisioning] = useState(false);
+  const [provisioning, setProvisioning] = useState<CloudProvider | undefined>();
   const refreshCloud = () => void cloud.refetch();
   // The address opens it, whenever it comes to ask, as from the command bar while this page is open: the sheet
   // takes the ticket that click started, if it's fresh, or offers Show the command (#800's review, M1).
@@ -144,7 +147,7 @@ export function ServersPage({
   // Closing the sheet takes its word out of the address, so a reload doesn't open it again.
   const setAdding = (open: boolean) => {
     // The ticket starts in the click itself, so its passkey may be asked for there (#800).
-    if (open && cloud.data?.connected) {
+    if (open && (cloud.data?.connected || doConnected)) {
       setCloudChoice(true);
       return;
     }
@@ -368,18 +371,34 @@ export function ServersPage({
               )}
             </Callout>
           ))}
+      {fleet.status === "live" && (
+        <CloudReviewRows provider="digitalocean" inFleet={(id) => fleetServers.some((server) => server.id === id)} />
+      )}
       {cloudChoice && (
         <Sheet open title={t`Add server`} onClose={() => setCloudChoice(false)}>
           <div className="cloud-server-choice">
-            <Button
-              variant="primary"
-              onClick={() => {
-                setCloudChoice(false);
-                setProvisioning(true);
-              }}
-            >
-              <Trans>Create on Hetzner</Trans>
-            </Button>
+            {cloud.data?.connected && (
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setCloudChoice(false);
+                  setProvisioning("hetzner");
+                }}
+              >
+                <Trans>Create on Hetzner</Trans>
+              </Button>
+            )}
+            {doConnected && (
+              <Button
+                variant={cloud.data?.connected ? "secondary" : "primary"}
+                onClick={() => {
+                  setCloudChoice(false);
+                  setProvisioning("digitalocean");
+                }}
+              >
+                <Trans>Create on DigitalOcean</Trans>
+              </Button>
+            )}
             <Button
               variant="secondary"
               onClick={() => {
@@ -393,7 +412,16 @@ export function ServersPage({
           </div>
         </Sheet>
       )}
-      {provisioning && <ProvisionServerSheet close={() => setProvisioning(false)} refresh={refreshCloud} />}
+      {provisioning && (
+        <ProvisionServerSheet
+          provider={provisioning}
+          close={() => setProvisioning(undefined)}
+          refresh={() => {
+            refreshCloud();
+            void accounts.refetch();
+          }}
+        />
+      )}
       {/* ?add opens it only for someone who may add a server (ADR 0059). */}
       {adding && mayAdd.allowed ? (
         <AddServerSheet control={control} started={join.started} onClose={() => setAdding(false)} />

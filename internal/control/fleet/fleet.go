@@ -14,6 +14,7 @@
 package fleet
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -224,7 +225,13 @@ func New(ctx context.Context, db *store.DB, logger *slog.Logger) (*Hub, error) {
 		for i := range assets {
 			a := &assets[i]
 			if a.ServerID != "" && a.State == "ready" {
-				h.cloud[a.ServerID] = &dockwellv1.CloudServer{Provider: "hetzner", Name: a.Name, Location: a.Location, ServerId: a.ServerID, ProviderId: strconv.FormatInt(a.ProviderID, 10)}
+				// Each server says its own provider and ID, which every server receipt
+				// with a known ID keeps as text (ADR 0146).
+				provider, key := cmp.Or(a.Provider, "hetzner"), a.ProviderKey
+				if key == "" && a.ProviderID > 0 {
+					key = strconv.FormatInt(a.ProviderID, 10)
+				}
+				h.cloud[a.ServerID] = &dockwellv1.CloudServer{Provider: provider, Name: a.Name, Location: a.Location, ServerId: a.ServerID, ProviderId: key}
 			}
 		}
 		for i := range servers {

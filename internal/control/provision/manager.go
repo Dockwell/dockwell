@@ -39,18 +39,22 @@ const (
 
 // Manager plans cloud changes and keeps their provider operation receipts.
 type Manager struct {
-	DB          *store.DB
-	Secrets     *secrets.Keeper
-	Engine      *revision.Engine
-	Identity    *identity.Authority
-	Releases    string
-	Version     string
-	Factory     func(string) Provider
-	Fleet       func() []*api.Server
-	Joined      func(string) bool
-	Removed     func(string)
-	UpdateCloud func(*api.CloudServer)
-	EntryRoutes EntryRoutes
+	DB       *store.DB
+	Secrets  *secrets.Keeper
+	Engine   *revision.Engine
+	Identity *identity.Authority
+	Releases string
+	Version  string
+	Factory  func(string) Provider
+	// Servers replaces the clients of providers other than Hetzner, for tests.
+	Servers func(provider, token string) Servers
+	// DigitalOceanBase replaces DigitalOcean's API address, for a stand-in.
+	DigitalOceanBase string
+	Fleet            func() []*api.Server
+	Joined           func(string) bool
+	Removed          func(string)
+	UpdateCloud      func(*api.CloudServer)
+	EntryRoutes      EntryRoutes
 	// CheckDNS verifies that a replacement Hetzner Cloud project token can still
 	// reach and write the DNS zones of any Hetzner DNS provider reusing it (M3).
 	CheckDNS func(ctx context.Context, token string, zones []string) error
@@ -63,6 +67,7 @@ type Manager struct {
 	entryOperations sync.Map
 	targetChecks    sync.Map
 	budget          requestBudget
+	doBudget        doBudget
 	entryDrain      time.Duration
 }
 
@@ -172,7 +177,10 @@ func (m *Manager) propose(ctx context.Context, by revision.By, summary string, e
 // It snapshots all dns.provider IDs and revisions before network I/O and
 // returns a verifier that runs inside the revision store write transaction,
 // failing with revision.ErrStale if any DNS provider changed concurrently (D7).
-func (m *Manager) CheckProjectCommit(ctx context.Context, _ resource.Ref, s *spec.CloudProject) (func(*store.Tx) error, error) {
+func (m *Manager) CheckProjectCommit(ctx context.Context, ref resource.Ref, s *spec.CloudProject) (func(*store.Tx) error, error) {
+	if ref.Name != "" && ref.Name != Hetzner {
+		return m.checkProjectCommitAt(ctx, ref.Name, s)
+	}
 	if s == nil {
 		snap, err := m.snapshotDNSProviders(ctx)
 		if err != nil {
@@ -366,7 +374,7 @@ func (m *Manager) Options(ctx context.Context, catalog bool) (*api.ListHetznerOp
 	}
 	for i := range assets {
 		a := &assets[i]
-		if a.State != stateCreating {
+		if a.State != stateCreating && providerOf(*a) == Hetzner {
 			out.Servers = append(out.Servers, cloudServer(*a))
 		}
 	}
@@ -393,10 +401,16 @@ func (m *Manager) Options(ctx context.Context, catalog bool) (*api.ListHetznerOp
 
 func cloudServer(a store.CloudAsset) *api.CloudServer {
 	return &api.CloudServer{
-		Provider: Hetzner, Name: a.Name, Location: a.Location, ServerId: a.ServerID,
-		ProviderId: providerID(a.ProviderID), CleanupNeeded: a.State == stateCleanup,
+		Provider: providerOf(a), Name: a.Name, Location: a.Location, ServerId: a.ServerID,
+		ProviderId: keyOf(a), CleanupNeeded: a.State == stateCleanup,
 	}
 }
+
+// providerOf is where a receipt's server is: Hetzner unless it says otherwise.
+func providerOf(a store.CloudAsset) string { return cmp.Or(a.Provider, Hetzner) }
+
+// keyOf is a receipt's provider ID as text: its key, or Hetzner's number.
+func keyOf(a store.CloudAsset) string { return cmp.Or(a.ProviderKey, providerID(a.ProviderID)) }
 
 func providerID(id int64) string {
 	if id <= 0 {
@@ -498,7 +512,7 @@ func (m *Manager) order(c *Catalog) {
 	byCost(c.Types, region)
 	byCost(c.Balancers, region)
 	slices.SortStableFunc(c.Images, func(a, b Choice) int {
-		first := func(c Choice) bool { return c.Name == "ubuntu-24.04" }
+		first := func(c Choice) bool { return c.Name == "ubuntu-24.04" || c.Name == "ubuntu-24-04-x64" }
 		switch {
 		case first(a) && !first(b):
 			return -1
@@ -516,25 +530,13 @@ func usable(t Choice, location string) bool {
 
 // PlanServer validates a server's catalog choices and gives an administrator a plan.
 func (m *Manager) PlanServer(ctx context.Context, req *api.PlanProvisionServerRequest, by revision.By) (*revision.Plan, error) {
+	if provider := req.GetProvider(); provider != "" && provider != Hetzner {
+		return m.planServerAt(ctx, req, by)
+	}
 	name := strings.TrimSpace(req.GetName())
-	if err := (cloud.Server{}).CheckName(name); err != nil {
-		return nil, fault.New(revision.ErrInvalid, "%w", err)
-	}
-	assignment, err := labels.Apply(nil, req.GetLabels(), nil)
+	assignment, err := planLabels(name, req)
 	if err != nil {
-		return nil, fault.New(revision.ErrInvalid, "%w", err)
-	}
-	if req.GetPool() != "" {
-		if assignment == nil {
-			assignment = map[string]string{}
-		}
-		if v := assignment["pool"]; v != "" && v != req.GetPool() {
-			return nil, fault.New(revision.ErrInvalid, "choose one pool for this server")
-		}
-		assignment["pool"] = req.GetPool()
-	}
-	if err := resource.CheckLabels(assignment); err != nil {
-		return nil, fault.New(revision.ErrInvalid, "%w", err)
+		return nil, err
 	}
 	if _, err := m.installURL(); err != nil {
 		return nil, err
@@ -622,6 +624,30 @@ func (m *Manager) PlanServer(ctx context.Context, req *api.PlanProvisionServerRe
 		revision.Note{Ref: ref, Message: sshNote})
 }
 
+// planLabels checks a new server's name and gives the labels it joins with.
+func planLabels(name string, req *api.PlanProvisionServerRequest) (map[string]string, error) {
+	if err := (cloud.Server{}).CheckName(name); err != nil {
+		return nil, fault.New(revision.ErrInvalid, "%w", err)
+	}
+	assignment, err := labels.Apply(nil, req.GetLabels(), nil)
+	if err != nil {
+		return nil, fault.New(revision.ErrInvalid, "%w", err)
+	}
+	if req.GetPool() != "" {
+		if assignment == nil {
+			assignment = map[string]string{}
+		}
+		if v := assignment["pool"]; v != "" && v != req.GetPool() {
+			return nil, fault.New(revision.ErrInvalid, "choose one pool for this server")
+		}
+		assignment["pool"] = req.GetPool()
+	}
+	if err := resource.CheckLabels(assignment); err != nil {
+		return nil, fault.New(revision.ErrInvalid, "%w", err)
+	}
+	return assignment, nil
+}
+
 func (m *Manager) asset(ctx context.Context, id string) (store.CloudAsset, error) {
 	var a store.CloudAsset
 	err := m.DB.View(ctx, func(tx *store.Tx) (err error) {
@@ -661,6 +687,9 @@ func (m *Manager) PlanDeleteServer(ctx context.Context, name string, by revision
 	if a.State == stateCreating {
 		return nil, fault.New(revision.ErrInvalid, "this server's provisioning is still running. Open its change to follow it")
 	}
+	if providerOf(a) != Hetzner {
+		return m.planDeleteAt(ctx, row, a, by)
+	}
 	if err := m.checkOutsideFleet(ctx, a.ServerID); err != nil {
 		return nil, err
 	}
@@ -690,18 +719,19 @@ func (m *Manager) checkOutsideFleet(ctx context.Context, serverID string) error 
 func cloudDelete(row store.Resource, a store.CloudAsset) (revision.Edit, revision.Note) {
 	ref := resource.Ref{Kind: cloud.ServerKind, Scope: row.Scope, Name: row.Name}
 	return revision.Edit{Ref: ref, Base: row.Revision},
-		revision.Note{Ref: ref, Message: fmt.Sprintf("Permanently delete %s at Hetzner and lose its local disks and backups stored only on them.", a.Name)}
+		revision.Note{Ref: ref, Message: fmt.Sprintf("Permanently delete %s at %s and lose its local disks and backups stored only on them.", a.Name, Title(providerOf(a)))}
 }
 
-// Removal returns the provider deletion edit to run after server evacuation.
-func (m *Manager) Removal(ctx context.Context, serverID string) (revision.Edit, revision.Note, error) {
+// Removal returns the provider deletion edit to run after server evacuation,
+// with what the plan says is lost.
+func (m *Manager) Removal(ctx context.Context, serverID string) (revision.Edit, []revision.Note, error) {
 	var assets []store.CloudAsset
 	err := m.DB.View(ctx, func(tx *store.Tx) (err error) {
 		assets, err = tx.CloudAssets(ctx, string(cloud.ServerKind))
 		return err
 	})
 	if err != nil {
-		return revision.Edit{}, revision.Note{}, err
+		return revision.Edit{}, nil, err
 	}
 	for i := range assets {
 		a := &assets[i]
@@ -714,12 +744,16 @@ func (m *Manager) Removal(ctx context.Context, serverID string) (revision.Edit, 
 			return err
 		})
 		if err != nil {
-			return revision.Edit{}, revision.Note{}, err
+			return revision.Edit{}, nil, err
 		}
 		edit, note := cloudDelete(row, *a)
-		return edit, note, nil
+		if providerOf(*a) != Hetzner {
+			notes, err := m.removalNotes(ctx, *a, note)
+			return edit, notes, err
+		}
+		return edit, []revision.Note{note}, nil
 	}
-	return revision.Edit{}, revision.Note{}, fault.New(revision.ErrInvalid, "this server has no Hetzner resource managed by Dockwell")
+	return revision.Edit{}, nil, fault.New(revision.ErrInvalid, "this server has no Hetzner resource managed by Dockwell")
 }
 
 func (m *Manager) record(ctx context.Context, a store.CloudAsset) error {

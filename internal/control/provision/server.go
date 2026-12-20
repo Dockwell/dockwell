@@ -83,6 +83,11 @@ func cloudInit(name, installURL, releases, version, ticket, publicKey string, pr
 
 // PlanCloud returns the reviewed provider steps for one cloud edit.
 func (m *Manager) PlanCloud(ctx context.Context, change string, edit revision.CloudEdit) ([]resource.Step, error) {
+	if provider, err := m.editProvider(ctx, edit); err != nil {
+		return nil, err
+	} else if provider != Hetzner {
+		return m.planCloudAt(ctx, provider, change, edit)
+	}
 	if edit.Before == nil && edit.After == nil {
 		a, err := m.asset(ctx, edit.ID)
 		if errors.Is(err, store.ErrNotFound) || err == nil && (a.State != stateCleanup && a.State != stateDraining) {
@@ -171,6 +176,11 @@ func (m *Manager) PlanCloud(ctx context.Context, change string, edit revision.Cl
 
 // ApplyCloud runs a reviewed provider step against its durable receipt.
 func (m *Manager) ApplyCloud(ctx context.Context, change store.Change, edit revision.CloudEdit, step resource.ProviderStep) error {
+	if provider, err := m.editProvider(ctx, edit); err != nil {
+		return err
+	} else if provider != Hetzner {
+		return m.applyCloudAt(ctx, provider, change, edit, step)
+	}
 	project, p, err := m.connected(ctx)
 	if err != nil {
 		return err
@@ -436,14 +446,20 @@ func (m *Manager) complete(ctx context.Context, a store.CloudAsset, c store.Chan
 }
 
 func cleanupError(a store.CloudAsset) error {
-	asset := a.Name
-	if a.ProviderID > 0 {
-		asset += " (Hetzner ID " + providerID(a.ProviderID) + ")"
+	asset, at := a.Name, Title(providerOf(a))
+	if key := keyOf(a); key != "" {
+		asset += " (" + at + " ID " + key + ")"
 	}
-	return fmt.Errorf("cleanup at Hetzner needs attention for %s. Review its delete plan in Dockwell: %w", asset, revision.ErrCloudCleanup)
+	return fmt.Errorf("cleanup at %s needs attention for %s. Review its delete plan in Dockwell: %w", at, asset, revision.ErrCloudCleanup)
 }
 
 func (m *Manager) cleanupServer(ctx context.Context, p Provider, change store.Change, a *store.CloudAsset, forget bool) error {
+	return m.cleanupWith(ctx, change, a, forget, func() error { return removeServer(ctx, p, a) })
+}
+
+// cleanupWith revokes a failed server's ticket, or the server that used it, and
+// then deletes it at the provider with remove.
+func (m *Manager) cleanupWith(ctx context.Context, change store.Change, a *store.CloudAsset, forget bool, remove func() error) error {
 	var revoke error
 	if a.TokenID != "" {
 		_, err := m.Identity.RevokeTicket(ctx, actor(change), a.TokenID)
@@ -468,7 +484,7 @@ func (m *Manager) cleanupServer(ctx context.Context, p Provider, change store.Ch
 			revoke = err
 		}
 	}
-	deletion := removeServer(ctx, p, a)
+	deletion := remove()
 	if revoke != nil || deletion != nil {
 		a.State = stateCleanup
 		return errors.Join(revoke, deletion, m.record(ctx, *a))

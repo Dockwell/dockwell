@@ -113,6 +113,43 @@ service ChangeService {
     };
   }
 
+  // PlanCloudProject prepares connecting, replacing or disconnecting a cloud
+  // provider's token, after a check that creates nothing (ADR 0146).
+  rpc PlanCloudProject(PlanCloudProjectRequest) returns (PlanCloudProjectResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.command) = {
+      noun: "servers"
+      verb: "connect-cloud"
+    };
+    option (google.api.http) = {
+      post: "/v1/servers/cloud/{provider}:planConnection"
+      body: "*"
+    };
+  }
+
+  // PlanResolveCloudCreate prepares resolving a create whose answer was lost:
+  // deleting the servers it names by ID, or none, and closing the create
+  // with its ticket (ADR 0146).
+  rpc PlanResolveCloudCreate(PlanResolveCloudCreateRequest) returns (PlanResolveCloudCreateResponse) {
+    option (dockwell.v1.effect) = EFFECT_PLAN;
+    option (dockwell.v1.min_role) = NEEDS_ADMIN;
+    option (dockwell.v1.min_role_protected) = NEEDS_ADMIN;
+    option (dockwell.v1.reach) = REACH_INSTALL;
+    option (dockwell.v1.needs_session) = true;
+    option (dockwell.v1.command) = {
+      noun: "servers"
+      verb: "resolve-cloud-create"
+    };
+    option (google.api.http) = {
+      post: "/v1/servers/cloud/{provider}:planResolveCreate"
+      body: "*"
+    };
+  }
+
   // PlanFleetEntry prepares a change for review before writing to Hetzner.
   rpc PlanFleetEntry(PlanFleetEntryRequest) returns (PlanFleetEntryResponse) {
     option (dockwell.v1.effect) = EFFECT_PLAN;
@@ -4206,6 +4243,38 @@ message PlanProvisionServerRequest {
   string ssh_key = 7;
   // An optional public key installed by cloud-init instead of a project key.
   string ssh_public_key = 8;
+  // The provider to create it at: "digitalocean", or empty for Hetzner
+  // (ADR 0146).
+  string provider = 810;
+}
+
+// PlanCloudProjectRequest names the provider and its token.
+message PlanCloudProjectRequest {
+  // "hetzner" or "digitalocean".
+  string provider = 1;
+  // The token, scoped as the provider allows. Read this from a file or standard input in the CLI.
+  string api_token = 2 [(dockwell.resource.v1alpha1.sensitive) = true];
+  bool disconnect = 3;
+}
+
+// PlanCloudProjectResponse carries the connection plan for review.
+message PlanCloudProjectResponse {
+  Change change = 1;
+}
+
+// PlanResolveCloudCreateRequest names a create whose answer was lost and the
+// servers to delete, by their IDs at the provider.
+message PlanResolveCloudCreateRequest {
+  string provider = 1;
+  // The create, as ListCloudReview names it.
+  string receipt = 2;
+  // Candidates to delete. Empty closes the create and leaves every candidate.
+  repeated string delete_ids = 3;
+}
+
+// PlanResolveCloudCreateResponse carries the resolution plan for review.
+message PlanResolveCloudCreateResponse {
+  Change change = 1;
 }
 
 // PlanProvisionServerResponse carries the provisioning plan for review.

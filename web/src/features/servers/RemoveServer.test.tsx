@@ -143,6 +143,29 @@ describe("Removing a server", () => {
     expect(await within(review).findByText("Stays on the server")).toBeVisible();
   });
 
+  it("offers to delete a server Dockwell made at DigitalOcean there too, and says what's lost (ADR 0146)", async () => {
+    const user = userEvent.setup();
+    const plan = vi.fn((req: PlanRemoveServerRequest) => ({ change: removal(req.compromised) }));
+    const made = aServer({
+      id: "srv_2",
+      name: "hz-2",
+      cloud: { provider: "digitalocean", name: "hz-2", providerId: "501" },
+    });
+    const servers = feed<WatchServersResponse>();
+    servers.push(changed(hz1), changed(made), snapshotComplete);
+    renderAt("/servers/srv_2", { ...api(plan), servers: { watchServers: servers.stream } });
+    await user.click(await screen.findByRole("button", { name: /^Actions for / }));
+    await user.click(screen.getByRole("menuitem", { name: "Remove from fleet" }));
+    const sheet = await screen.findByRole("dialog", { name: "Remove server" });
+    await user.click(within(sheet).getByRole("radio", { name: /Stop them/ }));
+    const remove = within(sheet).getByRole("checkbox", { name: /Delete at DigitalOcean too/ });
+    expect(sheet).toHaveTextContent("Its local disks and backups stored only there will be lost");
+    await user.click(remove);
+    await user.click(within(sheet).getByRole("button", { name: "Plan removal" }));
+    await waitFor(() => expect(plan).toHaveBeenCalledTimes(1));
+    expect(plan.mock.calls[0]?.[0]).toMatchObject({ serverId: "srv_2", deleteCloudServer: true });
+  });
+
   it("is in the command bar on a phone, which has no header menu", async () => {
     onPhone();
     const user = userEvent.setup();
